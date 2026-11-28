@@ -5,7 +5,7 @@ import type { Session, Target } from "@/lib/client"
 import { DEPLOY_SECTIONS, type DeploySection } from "@/lib/console-views"
 import { AgentUpgradePanel } from "./agent-upgrade-panel"
 import { DeployGuideBody } from "./deploy-guide"
-import { StatusBanner } from "./ui"
+import { PageHeader, StatusBanner } from "./ui"
 
 const CicdGuide = dynamic(() => import("./cicd-guide").then((m) => m.CicdGuide), {
   loading: () => <div role="status" className="p-6 text-sm text-muted-foreground">正在加载 CI/CD 接入指引…</div>,
@@ -32,6 +32,11 @@ export function DeployView({ section, onSection, session, target, kubernetesAvai
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      <PageHeader
+        title="发布部署"
+        description="通过受审查的接入、升级、工作负载发布与 CI/CD 流程完成 Agent 和应用交付。"
+        badge={target ? <span className="font-mono text-xs">{target.cluster}/{target.instance}</span> : "平台级流程"}
+      />
       {section === "workload" && kubernetesAvailable === false ? (
         <div className="p-4"><StatusBanner tone="warning">当前目标没有可用的 Kubernetes 集群，无法通过 Helm 发布工作负载。</StatusBanner></div>
       ) : active === "workload" && target ? (
