@@ -213,6 +213,7 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	admin("/v1/admin/users", h.HandleAdminUsers)
 	admin("/v1/admin/users/password", h.HandleAdminUserPassword)
 	admin("/v1/admin/users/disable", h.HandleAdminUserDisable)
+	admin("/v1/admin/users/delete", h.HandleAdminUserDelete)
 	admin("/v1/admin/grants", h.HandleAdminGrants)
 	admin("/v1/admin/instances", h.HandleAdminInstances)
 	admin("/v1/admin/instances/archive", h.HandleAdminInstanceArchive)

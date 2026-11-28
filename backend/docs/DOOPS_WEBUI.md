@@ -290,6 +290,7 @@ by the Gateway on authenticated use, and the console cookie is refreshed when
   [design/COMMAND_FILTER.md](design/COMMAND_FILTER.md). A damaged filter file is
   logged and treated as empty so a moderation setting cannot take the Gateway's
   AI and terminal paths offline.
+- 平台管理「用户」页签支持创建账号、重置密码、停用/启用与永久删除，并与 Gateway fail-closed 不变量保持一致：当前登录管理员账号在列表中标注「当前账号」并禁用自停用与自删除，仅剩一位活跃平台管理员时同样禁用停用与删除；普通用户可随时停用或经二次确认弹窗永久删除（原子清理其令牌与目标授权、保留历史审计记录，若仍持有未吊销凭据或关联资源则返回 `409` 并给出明确中文提示）；行内停用/启用与删除按钮采用同步单飞行并发锁防双击，遇到 `403` 时会提示核对当前浏览器会话是否已切换账号。
 - 管理员实例页将在线、近期离线、历史和已归档记录分开计数。历史和已归档记录默认折叠；
   只有离线记录可归档、恢复或退役删除，点击对应操作直接提交。归档和退役删除都不会自动删除 target 授权、令牌、凭据绑定或审计历史，
   退役删除后会提示仍指向该目标的关联引用数量，Agent 重新连接时会自动恢复记录。离线超过 14 天的实例记录由 Gateway 自动删除，授权仍保留。

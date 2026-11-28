@@ -1,11 +1,21 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
+)
+
+var (
+	ErrCannotDisableSelf          = errors.New("cannot disable current user")
+	ErrCannotDisableLastAdmin     = errors.New("cannot disable the last active admin")
+	ErrCannotDeleteSelf           = errors.New("cannot delete current user")
+	ErrCannotDeleteLastAdmin      = errors.New("cannot delete the last active admin")
+	ErrUserHasActiveCredentials   = errors.New("user owns active credentials")
+	ErrUserHasReferencedResources = errors.New("user is referenced by existing credentials or platform resources")
 )
 
 // UserSummary 用于管理后台列出用户，附带授权数量统计。
@@ -133,6 +143,193 @@ func (s *GatewayStore) SetUserDisabled(userID string, disabled bool) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// SetUserDisabledByAdmin 管理员启用/停用用户，内置自停用与最后一位活跃管理员保护。
+// 普通用户始终允许停用；只有停用自己或停用最后一位未停用的平台管理员才会被 fail-closed 拒绝。
+func (s *GatewayStore) SetUserDisabledByAdmin(actorUserID, targetUserID string, disabled bool) error {
+	actorUserID = strings.TrimSpace(actorUserID)
+	targetUserID = strings.TrimSpace(targetUserID)
+	if targetUserID == "" {
+		return fmt.Errorf("user id is required")
+	}
+	val := 0
+	if disabled {
+		val = 1
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var isAdmin, currentDisabled int
+	if err := tx.QueryRow(`SELECT is_admin, disabled FROM users WHERE id = ?`, targetUserID).Scan(&isAdmin, &currentDisabled); err != nil {
+		return err
+	}
+	if disabled {
+		if actorUserID != "" && actorUserID == targetUserID {
+			return ErrCannotDisableSelf
+		}
+		if isAdmin == 1 && currentDisabled == 0 {
+			var otherActiveAdmins int
+			if err := tx.QueryRow(`SELECT COUNT(1) FROM users WHERE is_admin = 1 AND disabled = 0 AND id <> ?`, targetUserID).Scan(&otherActiveAdmins); err != nil {
+				return err
+			}
+			if otherActiveAdmins == 0 {
+				return ErrCannotDisableLastAdmin
+			}
+		}
+	}
+
+	res, err := tx.Exec(`UPDATE users SET disabled = ? WHERE id = ?`, val, targetUserID)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		var present int
+		if err := tx.QueryRow(`SELECT COUNT(1) FROM users WHERE id = ?`, targetUserID).Scan(&present); err != nil {
+			return err
+		}
+		if present == 0 {
+			return sql.ErrNoRows
+		}
+	}
+	return tx.Commit()
+}
+
+// DeleteUser 删除指定用户及其令牌与授权（不含调用方自删检查，供内部调用）。
+func (s *GatewayStore) DeleteUser(userID string) error {
+	return s.DeleteUserByAdmin("", userID)
+}
+
+// DeleteUserByAdmin 在单事务内原子删除用户、该用户的 tokens 与 grants，同时保留历史 audit_events。
+// 对自删、最后一位活跃管理员、持有未吊销凭据以及存在外键引用的历史凭据/平台资源 fail-closed 拒绝。
+func (s *GatewayStore) DeleteUserByAdmin(actorUserID, targetUserID string) error {
+	actorUserID = strings.TrimSpace(actorUserID)
+	targetUserID = strings.TrimSpace(targetUserID)
+	if targetUserID == "" {
+		return fmt.Errorf("user id is required")
+	}
+	// 在开启事务前检查可选表是否存在，避免单连接 SQLite 在写事务中二次查元信息阻塞。
+	ctx := context.Background()
+	hasCredentialBundles := s.tableExists(ctx, "credential_bundles")
+	hasInspectionPlans := s.tableExists(ctx, "inspection_plans")
+	hasPersonalAssets := s.tableExists(ctx, "personal_asset_records")
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var isAdmin, currentDisabled int
+	if err := tx.QueryRow(`SELECT is_admin, disabled FROM users WHERE id = ?`, targetUserID).Scan(&isAdmin, &currentDisabled); err != nil {
+		return err
+	}
+	if actorUserID != "" && actorUserID == targetUserID {
+		return ErrCannotDeleteSelf
+	}
+	if isAdmin == 1 && currentDisabled == 0 {
+		var otherActiveAdmins int
+		if err := tx.QueryRow(`SELECT COUNT(1) FROM users WHERE is_admin = 1 AND disabled = 0 AND id <> ?`, targetUserID).Scan(&otherActiveAdmins); err != nil {
+			return err
+		}
+		if otherActiveAdmins == 0 {
+			return ErrCannotDeleteLastAdmin
+		}
+	}
+
+	if err := checkUserDeleteBlockers(tx, targetUserID, hasCredentialBundles, hasInspectionPlans, hasPersonalAssets); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(`DELETE FROM tokens WHERE user_id = ?`, targetUserID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM grants WHERE user_id = ?`, targetUserID); err != nil {
+		return err
+	}
+	res, err := tx.Exec(`DELETE FROM users WHERE id = ?`, targetUserID)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return sql.ErrNoRows
+	}
+	return tx.Commit()
+}
+
+func checkUserDeleteBlockers(tx *sql.Tx, userID string, hasCredentialBundles, hasInspectionPlans, hasPersonalAssets bool) error {
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(1) FROM credentials WHERE owner_id = ? AND state <> ?`,
+		userID, string(CredentialStateRevoked)).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return ErrUserHasActiveCredentials
+	}
+	if err := tx.QueryRow(`SELECT COUNT(1) FROM credential_grants WHERE grantee_id = ? AND state IN (?, ?)`,
+		userID, string(CredentialStateActive), string(CredentialStateRevoking)).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return ErrUserHasActiveCredentials
+	}
+	if hasCredentialBundles {
+		if err := tx.QueryRow(`SELECT COUNT(1) FROM credential_bundles WHERE owner_id = ? AND state <> ?`,
+			userID, string(CredentialStateRevoked)).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return ErrUserHasActiveCredentials
+		}
+	}
+
+	// 检查其余指向 users(id) 的外键引用（MySQL InnoDB 严格执行外键约束），零 Schema 变更下 fail-closed 拒绝。
+	refChecks := []struct {
+		query string
+		args  []any
+	}{
+		{`SELECT COUNT(1) FROM credentials WHERE owner_id = ? OR created_by = ?`, []any{userID, userID}},
+		{`SELECT COUNT(1) FROM credential_versions WHERE created_by = ?`, []any{userID}},
+		{`SELECT COUNT(1) FROM credential_grants WHERE grantee_id = ? OR created_by = ?`, []any{userID, userID}},
+	}
+	if hasCredentialBundles {
+		refChecks = append(refChecks, struct {
+			query string
+			args  []any
+		}{`SELECT COUNT(1) FROM credential_bundles WHERE owner_id = ? OR created_by = ?`, []any{userID, userID}})
+	}
+	if hasInspectionPlans {
+		refChecks = append(refChecks, struct {
+			query string
+			args  []any
+		}{`SELECT COUNT(1) FROM inspection_plans WHERE executor = ?`, []any{userID}})
+	}
+	if hasPersonalAssets {
+		refChecks = append(refChecks, struct {
+			query string
+			args  []any
+		}{`SELECT COUNT(1) FROM personal_asset_records WHERE owner = ?`, []any{userID}})
+	}
+	for _, check := range refChecks {
+		if err := tx.QueryRow(check.query, check.args...).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return ErrUserHasReferencedResources
+		}
+	}
+	return nil
 }
 
 // ListGrants 返回授权规则；userID 为空时返回全部并填充用户名。

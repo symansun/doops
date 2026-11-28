@@ -296,6 +296,33 @@ Content-Type: application/json
 {"user_id":"usr_xxx","disabled":true}
 ```
 
+`POST /v1/admin/users/disable` 也支持以 `{"user":"alice","disabled":true}` 指定用户名（包含已停用账号的重新启用）。普通用户可随时停用或启用；停用后该用户已签发的登录 Token 与个人 API Key 立即返回 `401 gateway_auth_user_disabled`，密码登录返回 `401 gateway_login_invalid_credentials`。为防止管理员误锁死平台，停用当前调用方自身（`cannot disable current user`）或停用最后一位活跃平台管理员（`cannot disable the last active admin`）会返回 `409 Conflict`。
+
+永久删除用户（提供 `POST` 与 `DELETE` 两种等效入口，均受 `auditAdminMutation` 审计保护）：
+
+```http
+POST /v1/admin/users/delete
+Authorization: Bearer <ADMIN_USER_TOKEN>
+Content-Type: application/json
+
+{"user_id":"usr_xxx"}
+```
+
+```http
+DELETE /v1/admin/users?id=usr_xxx
+Authorization: Bearer <ADMIN_USER_TOKEN>
+```
+
+删除用户会在单事务内原子清理该用户的 `tokens`、`grants` 与 `users` 行，并**保留全部历史 `audit_events` 审计记录**；成功返回 `200`（`{"user_id":"usr_xxx","deleted":true}`）。`POST /v1/admin/users/delete` 同样支持通过 `"user"` 指定用户名。
+
+状态码与 fail-closed 安全不变量：
+
+- `401`：未认证或令牌失效
+- `403`：非平台管理员
+- `400`：缺少 `user_id` / `user` 或请求体无效
+- `404`：用户不存在
+- `409`：禁止删除当前登录管理员自身（`cannot delete current user`）、禁止删除最后一位活跃平台管理员（`cannot delete the last active admin`）、目标用户仍持有未吊销托管凭据或凭据组（`user owns active credentials`），或目标用户仍被历史凭据/巡检计划/个人资产台账引用（`user is referenced by existing credentials or platform resources`，需先处理关联或改用停用）
+
 ## 管理员维护 Target Grants
 
 列出用户 grant 时，`user` 查询参数接收 `user_id`：

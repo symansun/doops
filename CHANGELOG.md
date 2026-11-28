@@ -8,6 +8,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- 补齐平台管理员永久删除用户闭环（Gateway + CLI + Web 控制台，零数据库 Schema 变更）：
+  - **Gateway Store 与 HTTP 契约**：新增受 `auditAdminMutation` 审计保护的 `POST /v1/admin/users/delete` 与 `DELETE /v1/admin/users?id=<user_id>` 端点（支持 `user_id` 与 `user` 用户名），在单事务内原子清理该用户的 `tokens`、`grants` 与 `users` 行并严格保留全部历史 `audit_events`；对自删、删除最后一位活跃平台管理员、持有未吊销托管凭据/凭据组或存在外键引用的历史凭据与平台资源执行 fail-closed `409 Conflict` 保护，并同步登记 `affected_rows_manifest.json`。
+  - **CLI 与 Web 控制台**：新增 `doops admin user delete --target <t> (--user-id <id>|--user <username>)`；平台管理「用户」页签补齐「删除」按钮（Radix 二次确认弹窗、同步单飞行防双击锁与清晰中文冲突提示）及演示模式 `demoDeleteUser`。
+
+### Fixed
+
+- 强化管理员用户停用/启用安全边界与会话错配诊断：为 `POST /v1/admin/users/disable` 补齐自停用与最后一位活跃管理员 `409 Conflict` 保护（保持普通用户可随时停用、停用后立即失效全部 Token 并拒绝重新登录、以及 MySQL `RowsAffected` 幂等复验），支持按用户名重新启用已停用账号；控制台 `Session` 补充 `userId` 透传并在「用户」页签标注「当前账号」、为停用/启用增加单飞行锁并在 `403` 时提示核对当前浏览器会话是否已切换非管理员账号。
+
 ### Changed
 
 - 全站前端彻底框架化重构（标准 **shadcn/ui + Radix UI + Tailwind CSS v4 + TanStack Table v8**），消除手写 CSS 组件、任意 `px` 布局与硬编码色值：

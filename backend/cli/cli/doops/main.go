@@ -256,7 +256,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			return
 		}
 		if len(cmdArgs) < 2 {
-			fmt.Println("Usage: doops admin user <list|create|password|disable> ...")
+			fmt.Println("Usage: doops admin user <list|create|password|disable|delete> ...")
 			fmt.Println("       doops admin grant <list|add|delete> ...")
 			fmt.Println("       doops admin instance <list|archive|unarchive|delete> ...")
 			fmt.Println("       doops admin proxy <list|set|delete> ...")
@@ -275,7 +275,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			return
 		}
 		if cmdArgs[0] != "token" || cmdArgs[1] != "create" {
-			fmt.Println("Usage: doops admin user <list|create|password|disable> ...")
+			fmt.Println("Usage: doops admin user <list|create|password|disable|delete> ...")
 			fmt.Println("       doops admin grant <list|add|delete> ...")
 			fmt.Println("       doops admin instance <list|archive|unarchive|delete> ...")
 			fmt.Println("       doops admin proxy <list|set|delete> ...")

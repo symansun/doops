@@ -91,7 +91,7 @@ DoOps 提供执行通道、target 授权和审计；是否发布及业务准入�
 | OCI 镜像 | `doops image -h` 和 `doops registry sync -h` 提供构建、复制和同步参数。 |
 | 一次配置凭据 | `doops -session <s> credential configure --target <t> --id <id>`（默认从 stdin 读取版本输入） |
 | 开发凭据预检 | `doops -session <s> credential preflight --manifest .agent/doops-credentials.yaml` |
-| 用户与授权 | `doops -session <s> admin user list --target <t>`。创建、改密、停用及目标授权见 [CLI 使用指南](docs/DOOPS_USAGE_GUIDE.md)。 |
+| 用户与授权 | `doops -session <s> admin user list --target <t>`。创建、改密、停用、删除及目标授权见 [CLI 使用指南](docs/DOOPS_USAGE_GUIDE.md)。 |
 | 实例台账 | `doops -session <s> admin instance list --target <t> [--include-history]`（离线归档、恢复及退役删除见 [Gateway 隧道文档](docs/DOOPS_GATEWAY_TUNNEL.md)）。 |
 | 网站代理路由 | `doops -session <s> admin proxy list --target <t>`（更新使用 `set --id`，只改传入字段）。 |
 | token | `doops -session <s> admin token list --target <t>`（普通 ask 不提供）。 |

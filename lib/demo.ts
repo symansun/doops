@@ -996,7 +996,30 @@ export function demoCreateUser(body: { name: string; admin?: boolean }): void {
 }
 export function demoSetUserDisabled(body: { user_id: string; disabled: boolean }): void {
   const u = demoUsers.find((x) => x.id === body.user_id)
-  if (u) u.disabled = body.disabled
+  if (!u) throw new Error("用户不存在，请刷新用户列表")
+  if (body.disabled && u.is_admin && !u.disabled) {
+    const otherActiveAdmins = demoUsers.filter((x) => x.id !== u.id && x.is_admin && !x.disabled).length
+    if (otherActiveAdmins === 0) throw new Error("不能停用最后一位活跃的平台管理员")
+  }
+  u.disabled = body.disabled
+}
+export function demoDeleteUser(body: { user_id: string }): { user_id: string; deleted: boolean } {
+  const idx = demoUsers.findIndex((x) => x.id === body.user_id)
+  if (idx < 0) throw new Error("用户不存在，请刷新用户列表")
+  const target = demoUsers[idx]
+  if (target.id === "usr_admin01") throw new Error("不能删除当前登录的管理员账号")
+  if (target.is_admin && !target.disabled) {
+    const otherActiveAdmins = demoUsers.filter((x) => x.id !== target.id && x.is_admin && !x.disabled).length
+    if (otherActiveAdmins === 0) throw new Error("不能删除最后一位活跃的平台管理员")
+  }
+  demoUsers.splice(idx, 1)
+  for (let i = demoGrants.length - 1; i >= 0; i -= 1) {
+    if (demoGrants[i].user_id === target.id) demoGrants.splice(i, 1)
+  }
+  for (let i = demoTokens.length - 1; i >= 0; i -= 1) {
+    if (demoTokens[i].user_id === target.id) demoTokens.splice(i, 1)
+  }
+  return { user_id: target.id, deleted: true }
 }
 export function demoListGrants(user?: string): AdminGrant[] {
   const list = user ? demoGrants.filter((g) => g.user_id === user) : demoGrants

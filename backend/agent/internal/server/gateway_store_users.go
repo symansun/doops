@@ -64,6 +64,19 @@ func (s *GatewayStore) FindUserByName(name string) (GatewayUser, error) {
 	return user, nil
 }
 
+// FindUserByNameAny 按用户名查找用户（包含已停用账号），供管理员管理接口与审计元数据使用。
+func (s *GatewayStore) FindUserByNameAny(name string) (GatewayUser, error) {
+	var user GatewayUser
+	var created string
+	err := s.db.QueryRow(`SELECT id, name, password_hash, created_at FROM users WHERE name = ?`,
+		strings.TrimSpace(name)).Scan(&user.ID, &user.Name, &user.PasswordHash, &created)
+	if err != nil {
+		return GatewayUser{}, err
+	}
+	user.CreatedAt, _ = parseTime(created)
+	return user, nil
+}
+
 func (s *GatewayStore) SetUserPassword(userID, password string) error {
 	userID = strings.TrimSpace(userID)
 	if userID == "" {

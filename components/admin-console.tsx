@@ -30,6 +30,7 @@ import {
   createUser,
   setUserPassword,
   setUserDisabled,
+  deleteUser,
   listGrants,
   createGrant,
   deleteGrant,
@@ -419,7 +420,10 @@ function UsersView({ session }: { session: Session }) {
   const [password, setPassword] = useState("")
   const [admin, setAdmin] = useState(false)
   const [busy, setBusy] = useState(false)
-  const { prompt, dialog } = useAppDialog()
+  const [busyUserId, setBusyUserId] = useState("")
+  const [busyAction, setBusyAction] = useState<"" | "toggle" | "delete">("")
+  const actionRef = useRef(false)
+  const { prompt, confirm, dialog } = useAppDialog()
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -456,16 +460,50 @@ function UsersView({ session }: { session: Session }) {
   }
 
   async function toggleDisabled(u: AdminUser) {
+    if (actionRef.current) return
+    actionRef.current = true
+    setBusyUserId(u.id)
+    setBusyAction("toggle")
     setError("")
     try {
       await setUserDisabled(session, { user_id: u.id, disabled: !u.disabled })
       await load()
     } catch (e) {
       setError((e as Error).message)
+    } finally {
+      actionRef.current = false
+      setBusyUserId("")
+      setBusyAction("")
+    }
+  }
+
+  async function removeUser(u: AdminUser) {
+    if (actionRef.current) return
+    actionRef.current = true
+    try {
+      const ok = await confirm({
+        title: "删除用户",
+        message: `确定永久删除用户「${u.name}」吗？该用户的令牌与目标授权将一并清理，历史审计记录会保留；若该用户仍持有未吊销凭据或关联资源，删除会被拒绝。`,
+        confirmLabel: "确认删除",
+        danger: true,
+      })
+      if (!ok) return
+      setBusyUserId(u.id)
+      setBusyAction("delete")
+      setError("")
+      await deleteUser(session, { user_id: u.id })
+      await load()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      actionRef.current = false
+      setBusyUserId("")
+      setBusyAction("")
     }
   }
 
   async function resetPassword(u: AdminUser) {
+    if (actionRef.current) return
     const pw = await prompt({
       title: "设置新密码",
       message: `为用户「${u.name}」设置新密码。`,
@@ -473,13 +511,16 @@ function UsersView({ session }: { session: Session }) {
       inputType: "password",
       confirmLabel: "保存",
     })
-    if (!pw) return
+    if (!pw || actionRef.current) return
+    actionRef.current = true
     setError("")
     try {
       await setUserPassword(session, { user_id: u.id, password: pw })
       await load()
     } catch (e) {
       setError((e as Error).message)
+    } finally {
+      actionRef.current = false
     }
   }
 
@@ -552,51 +593,102 @@ function UsersView({ session }: { session: Session }) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {displayRows.map((u) => (
-              <TableRow key={u.id} className={u.disabled ? "opacity-50" : ""}>
-                <TableCell className="font-medium text-foreground">{u.name}</TableCell>
-                <TableCell>
-                  {u.is_admin ? (
-                    <Badge variant="primary">admin</Badge>
-                  ) : (
-                    <span className="text-xs text-muted-foreground">user</span>
-                  )}
-                </TableCell>
-                <TableCell className="text-xs text-muted-foreground">{u.grant_count}</TableCell>
-                <TableCell>
-                  <Badge variant={u.disabled ? "danger" : "success"}>
-                    {u.disabled ? "已停用" : "正常"}
-                  </Badge>
-                </TableCell>
-                <TableCell className="text-xs text-muted-foreground">{fmtTime(u.created_at)}</TableCell>
-                <TableCell>
-                  <div className="flex items-center justify-end gap-1.5">
-                    <Button
-                      onClick={() => resetPassword(u)}
-                      size="sm"
-                    >
-                      改密码
-                    </Button>
-                    <Button
-                      onClick={() => toggleDisabled(u)}
-                      size="sm"
-                      variant={u.disabled ? "default" : "danger-outline"}
-                      className={u.disabled ? "text-success" : undefined}
-                    >
-                      {u.disabled ? (
-                        <>
-                          <CheckIcon width={12} height={12} /> 启用
-                        </>
-                      ) : (
-                        <>
-                          <BanIcon width={12} height={12} /> 停用
-                        </>
-                      )}
-                    </Button>
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
+            {displayRows.map((u) => {
+              const isSelf = Boolean(
+                (session.userId && session.userId === u.id) ||
+                (!session.userId && session.username && session.username === u.name),
+              )
+              const isLastActiveAdmin = u.is_admin && !u.disabled && userSummary.admins <= 1
+              const disableBlocked = !u.disabled && (isSelf || isLastActiveAdmin)
+              const deleteBlocked = isSelf || isLastActiveAdmin
+              const rowToggling = busyUserId === u.id && busyAction === "toggle"
+              const rowDeleting = busyUserId === u.id && busyAction === "delete"
+              return (
+                <TableRow key={u.id} className={u.disabled ? "opacity-50" : ""}>
+                  <TableCell className="font-medium text-foreground">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span>{u.name}</span>
+                      {isSelf && <Badge variant="outline">当前账号</Badge>}
+                    </span>
+                  </TableCell>
+                  <TableCell>
+                    {u.is_admin ? (
+                      <Badge variant="primary">admin</Badge>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">user</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">{u.grant_count}</TableCell>
+                  <TableCell>
+                    <Badge variant={u.disabled ? "danger" : "success"}>
+                      {u.disabled ? "已停用" : "正常"}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">{fmtTime(u.created_at)}</TableCell>
+                  <TableCell>
+                    <div className="flex items-center justify-end gap-1.5">
+                      <Button
+                        type="button"
+                        onClick={() => resetPassword(u)}
+                        disabled={!!busyUserId}
+                        size="sm"
+                      >
+                        改密码
+                      </Button>
+                      <Button
+                        type="button"
+                        onClick={() => toggleDisabled(u)}
+                        disabled={!!busyUserId || disableBlocked}
+                        title={
+                          !u.disabled && isSelf
+                            ? "不能停用当前登录账号"
+                            : !u.disabled && isLastActiveAdmin
+                              ? "不能停用最后一位活跃管理员"
+                              : undefined
+                        }
+                        size="sm"
+                        variant={u.disabled ? "default" : "danger-outline"}
+                        className={u.disabled ? "text-success" : undefined}
+                      >
+                        {rowToggling ? (
+                          "处理中…"
+                        ) : u.disabled ? (
+                          <>
+                            <CheckIcon width={12} height={12} /> 启用
+                          </>
+                        ) : (
+                          <>
+                            <BanIcon width={12} height={12} /> 停用
+                          </>
+                        )}
+                      </Button>
+                      <Button
+                        type="button"
+                        onClick={() => removeUser(u)}
+                        disabled={!!busyUserId || deleteBlocked}
+                        title={
+                          isSelf
+                            ? "不能删除当前登录账号"
+                            : isLastActiveAdmin
+                              ? "不能删除最后一位活跃管理员"
+                              : undefined
+                        }
+                        size="sm"
+                        variant="danger-outline"
+                      >
+                        {rowDeleting ? (
+                          "处理中…"
+                        ) : (
+                          <>
+                            <TrashIcon width={12} height={12} /> 删除
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              )
+            })}
             {!rows.length && !loading && (
               <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">

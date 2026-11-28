@@ -394,6 +394,8 @@ printf '%s' '<PASSWORD_FROM_SECURE_INPUT>' | \
 ```bash
 doops admin user disable --target <gateway-target> --user-id <user-id> --disabled=true
 doops admin user disable --target <gateway-target> --user-id <user-id> --disabled=false
+doops admin user delete --target <gateway-target> --user-id <user-id>
+doops admin user delete --target <gateway-target> --user <username>
 ```
 
 先确认请求对应的精确路由，并检查同名用户：

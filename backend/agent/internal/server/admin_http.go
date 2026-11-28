@@ -24,7 +24,13 @@ type adminUserPasswordRequest struct {
 
 type adminUserDisableRequest struct {
 	UserID   string `json:"user_id"`
+	User     string `json:"user"`
 	Disabled bool   `json:"disabled"`
+}
+
+type adminUserDeleteRequest struct {
+	UserID string `json:"user_id"`
+	User   string `json:"user"`
 }
 
 type adminGrantRequest struct {
@@ -80,9 +86,10 @@ func (h *GatewayHub) readAdminInstanceRequest(w http.ResponseWriter, r *http.Req
 	return req, true
 }
 
-// HandleAdminUsers 处理 GET(列出) 与 POST(创建) 用户。
+// HandleAdminUsers 处理 GET(列出)、POST(创建) 与 DELETE(删除) 用户。
 func (h *GatewayHub) HandleAdminUsers(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	auth, ok := h.requireAdminAuth(w, r)
+	if !ok {
 		return
 	}
 	switch r.Method {
@@ -119,6 +126,8 @@ func (h *GatewayHub) HandleAdminUsers(w http.ResponseWriter, r *http.Request) {
 			"name":     user.Name,
 			"is_admin": req.Admin,
 		})
+	case http.MethodDelete:
+		h.deleteAdminUser(w, auth.UserID, strings.TrimSpace(r.URL.Query().Get("id")), "")
 	default:
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 	}
@@ -152,7 +161,8 @@ func (h *GatewayHub) HandleAdminUserPassword(w http.ResponseWriter, r *http.Requ
 
 // HandleAdminUserDisable 启用/停用用户。
 func (h *GatewayHub) HandleAdminUserDisable(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
+	auth, ok := h.requireAdminAuth(w, r)
+	if !ok {
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -164,15 +174,89 @@ func (h *GatewayHub) HandleAdminUserDisable(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
-	if err := h.store.SetUserDisabled(req.UserID, req.Disabled); err != nil {
+	req.UserID = strings.TrimSpace(req.UserID)
+	req.User = strings.TrimSpace(req.User)
+	if req.UserID == "" && req.User == "" {
+		http.Error(w, "user id is required", http.StatusBadRequest)
+		return
+	}
+	userID, err := h.resolveUserIDAny(req.UserID, req.User)
+	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			http.Error(w, "user not found", http.StatusNotFound)
 			return
 		}
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, "failed to update user status", http.StatusInternalServerError)
 		return
 	}
-	writeJSONHTTP(w, map[string]interface{}{"user_id": req.UserID, "disabled": req.Disabled})
+	if err := h.store.SetUserDisabledByAdmin(auth.UserID, userID, req.Disabled); err != nil {
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			http.Error(w, "user not found", http.StatusNotFound)
+		case errors.Is(err, ErrCannotDisableSelf):
+			http.Error(w, ErrCannotDisableSelf.Error(), http.StatusConflict)
+		case errors.Is(err, ErrCannotDisableLastAdmin):
+			http.Error(w, ErrCannotDisableLastAdmin.Error(), http.StatusConflict)
+		default:
+			http.Error(w, "failed to update user status", http.StatusInternalServerError)
+		}
+		return
+	}
+	writeJSONHTTP(w, map[string]interface{}{"user_id": userID, "disabled": req.Disabled})
+}
+
+// HandleAdminUserDelete 处理 POST /v1/admin/users/delete，永久删除用户及其令牌和目标授权。
+func (h *GatewayHub) HandleAdminUserDelete(w http.ResponseWriter, r *http.Request) {
+	auth, ok := h.requireAdminAuth(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req adminUserDeleteRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	h.deleteAdminUser(w, auth.UserID, req.UserID, req.User)
+}
+
+func (h *GatewayHub) deleteAdminUser(w http.ResponseWriter, actorUserID, rawUserID, rawUserName string) {
+	rawUserID = strings.TrimSpace(rawUserID)
+	rawUserName = strings.TrimSpace(rawUserName)
+	if rawUserID == "" && rawUserName == "" {
+		http.Error(w, "user id is required", http.StatusBadRequest)
+		return
+	}
+	targetUserID, err := h.resolveUserIDAny(rawUserID, rawUserName)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "user not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, "failed to delete user", http.StatusInternalServerError)
+		return
+	}
+	if err := h.store.DeleteUserByAdmin(actorUserID, targetUserID); err != nil {
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			http.Error(w, "user not found", http.StatusNotFound)
+		case errors.Is(err, ErrCannotDeleteSelf):
+			http.Error(w, ErrCannotDeleteSelf.Error(), http.StatusConflict)
+		case errors.Is(err, ErrCannotDeleteLastAdmin):
+			http.Error(w, ErrCannotDeleteLastAdmin.Error(), http.StatusConflict)
+		case errors.Is(err, ErrUserHasActiveCredentials):
+			http.Error(w, ErrUserHasActiveCredentials.Error(), http.StatusConflict)
+		case errors.Is(err, ErrUserHasReferencedResources):
+			http.Error(w, ErrUserHasReferencedResources.Error(), http.StatusConflict)
+		default:
+			http.Error(w, "failed to delete user", http.StatusInternalServerError)
+		}
+		return
+	}
+	writeJSONHTTP(w, map[string]interface{}{"user_id": targetUserID, "deleted": true})
 }
 
 // HandleAdminGrants 处理 GET(列出)、POST(新增)、DELETE(删除) 授权。
@@ -365,20 +449,25 @@ func (h *GatewayHub) HandleAdminInstanceDelete(w http.ResponseWriter, r *http.Re
 	}
 }
 
-func (h *GatewayHub) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
+func (h *GatewayHub) requireAdminAuth(w http.ResponseWriter, r *http.Request) (TokenAuth, bool) {
 	auth, err := h.authenticateUser(r)
 	if err != nil {
 		h.writeUserAuthError(w, r, err)
-		return false
+		return TokenAuth{}, false
 	}
 	if !h.store.UserIsPlatformAdmin(auth.UserID) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
-		return false
+		return TokenAuth{}, false
 	}
-	return true
+	return auth, true
 }
 
-// resolveUserID 优先用 user_id，否则按用户名查找。
+func (h *GatewayHub) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
+	_, ok := h.requireAdminAuth(w, r)
+	return ok
+}
+
+// resolveUserID 优先用 user_id，否则按未停用用户名查找。
 func (h *GatewayHub) resolveUserID(userID, userName string) (string, error) {
 	if id := strings.TrimSpace(userID); id != "" {
 		if _, err := h.store.FindUserByID(id); err != nil {
@@ -387,6 +476,21 @@ func (h *GatewayHub) resolveUserID(userID, userName string) (string, error) {
 		return id, nil
 	}
 	user, err := h.store.FindUserByName(userName)
+	if err != nil {
+		return "", err
+	}
+	return user.ID, nil
+}
+
+// resolveUserIDAny 优先用 user_id，否则按用户名查找（包含已停用账号）。
+func (h *GatewayHub) resolveUserIDAny(userID, userName string) (string, error) {
+	if id := strings.TrimSpace(userID); id != "" {
+		if _, err := h.store.FindUserByID(id); err != nil {
+			return "", err
+		}
+		return id, nil
+	}
+	user, err := h.store.FindUserByNameAny(userName)
 	if err != nil {
 		return "", err
 	}

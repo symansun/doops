@@ -65,6 +65,16 @@ type gatewayAdminUserDisableRequest struct {
 	Disabled bool   `json:"disabled"`
 }
 
+type gatewayAdminUserDeleteRequest struct {
+	UserID string `json:"user_id,omitempty"`
+	User   string `json:"user,omitempty"`
+}
+
+type gatewayAdminUserDeleteResponse struct {
+	UserID  string `json:"user_id"`
+	Deleted bool   `json:"deleted"`
+}
+
 type gatewayAdminUserPasswordRequest struct {
 	UserID   string `json:"user_id,omitempty"`
 	User     string `json:"user,omitempty"`
@@ -120,6 +130,33 @@ func GatewayAdminUserDisable(gateway, adminToken, userID string, disabled bool) 
 	}
 	_, err = gatewayAdminRequest("POST", gateway, adminToken, "/v1/admin/users/disable", nil, body)
 	return err
+}
+
+func GatewayAdminUserDelete(gateway, adminToken, userID, userName string) (gatewayAdminUserDeleteResponse, error) {
+	userID = strings.TrimSpace(userID)
+	userName = strings.TrimSpace(userName)
+	if userID == "" && userName == "" {
+		return gatewayAdminUserDeleteResponse{}, fmt.Errorf("user id or user is required")
+	}
+	if userID != "" && userName != "" {
+		return gatewayAdminUserDeleteResponse{}, fmt.Errorf("user id and user are mutually exclusive")
+	}
+	body, err := json.Marshal(gatewayAdminUserDeleteRequest{UserID: userID, User: userName})
+	if err != nil {
+		return gatewayAdminUserDeleteResponse{}, err
+	}
+	raw, err := gatewayAdminRequest("POST", gateway, adminToken, "/v1/admin/users/delete", nil, body)
+	if err != nil {
+		return gatewayAdminUserDeleteResponse{}, err
+	}
+	var parsed gatewayAdminUserDeleteResponse
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return gatewayAdminUserDeleteResponse{}, err
+	}
+	if !parsed.Deleted || strings.TrimSpace(parsed.UserID) == "" {
+		return gatewayAdminUserDeleteResponse{}, fmt.Errorf("gateway user delete returned unexpected response")
+	}
+	return parsed, nil
 }
 
 func GatewayAdminUserPassword(gateway, adminToken, userID, userName, password string) error {
@@ -203,6 +240,8 @@ func runAdminUsers(args []string, servers []Server, configErr error) {
 		runAdminUserPassword(args[1:], servers, configErr)
 	case "disable":
 		runAdminUserDisable(args[1:], servers, configErr)
+	case "delete", "rm":
+		runAdminUserDelete(args[1:], servers, configErr)
 	default:
 		printAdminUsersUsage()
 		os.Exit(1)
@@ -265,6 +304,30 @@ func runAdminUserDisable(args []string, servers []Server, configErr error) {
 		os.Exit(1)
 	}
 	fmt.Printf("user_id=%s disabled=%t\n", userID, disabled)
+}
+
+func runAdminUserDelete(args []string, servers []Server, configErr error) {
+	var target, userID, userName string
+	fs := flag.NewFlagSet("admin user delete", flag.ExitOnError)
+	fs.StringVar(&target, "target", "", "Configured gateway target whose admin token should be used")
+	fs.StringVar(&userID, "user-id", "", "Gateway user id")
+	fs.StringVar(&userName, "user", "", "Gateway username")
+	fs.Parse(args)
+	if strings.TrimSpace(userID) == "" && strings.TrimSpace(userName) == "" {
+		fmt.Println("Error: exactly one of --user-id or --user is required")
+		os.Exit(1)
+	}
+	if strings.TrimSpace(userID) != "" && strings.TrimSpace(userName) != "" {
+		fmt.Println("Error: --user-id and --user are mutually exclusive")
+		os.Exit(1)
+	}
+	gateway, token := applyTarget(target, servers, configErr)
+	res, err := GatewayAdminUserDelete(gateway, token, userID, userName)
+	if err != nil {
+		fmt.Printf("Error: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("user_id=%s deleted=%t\n", res.UserID, res.Deleted)
 }
 
 func runAdminUserList(args []string, servers []Server, configErr error) {
@@ -594,6 +657,7 @@ func printAdminUsersUsage() {
 	fmt.Println("       doops admin user create --target <gateway-target> --user <username> (--password-stdin|--generate-password) [--grant-target <target>] [--name label] [--expires 720h]")
 	fmt.Println("       doops admin user password --target <gateway-target> (--user-id <id>|--user <username>) (--password-stdin|--generate-password)")
 	fmt.Println("       doops admin user disable --target <gateway-target> --user-id <id> [--disabled=true|false]")
+	fmt.Println("       doops admin user delete --target <gateway-target> (--user-id <id>|--user <username>)")
 }
 
 func printAdminGrantsUsage() {

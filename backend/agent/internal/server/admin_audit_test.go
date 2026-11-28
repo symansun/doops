@@ -185,6 +185,20 @@ func TestAdminMutationRoutesAuditAndFailClosed(t *testing.T) {
 		{"disable", func(t *testing.T, f *adminAuditFixture) request {
 			return request{"POST", "/v1/admin/users/disable", map[string]any{"user_id": f.user.ID, "disabled": true, "payload": adminAuditCanary}}
 		}},
+		{"user-delete", func(t *testing.T, f *adminAuditFixture) request {
+			victim, err := f.store.CreateUserWithPassword(CreateUserRequest{Name: "audit-delete-victim", Password: "synthetic-victim-password"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return request{"POST", "/v1/admin/users/delete", map[string]any{"user_id": victim.ID, "payload": adminAuditCanary}}
+		}},
+		{"user-delete-query", func(t *testing.T, f *adminAuditFixture) request {
+			victim, err := f.store.CreateUserWithPassword(CreateUserRequest{Name: "audit-delete-query-victim", Password: "synthetic-victim-password"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return request{"DELETE", "/v1/admin/users?id=" + victim.ID, nil}
+		}},
 		{"grant-create", func(t *testing.T, f *adminAuditFixture) request {
 			return request{"POST", "/v1/admin/grants", map[string]any{"user_id": f.user.ID, "cluster": "dev", "instance": "node", "payload": adminAuditCanary}}
 		}},
@@ -293,6 +307,9 @@ func TestTargetAdminCannotMutateGlobalResources(t *testing.T) {
 		}},
 		{"disable-admin", "POST", "/v1/admin/users/disable", func(f *adminAuditFixture) any {
 			return map[string]any{"user_id": f.adminAuth.UserID, "disabled": true}
+		}},
+		{"delete-admin", "POST", "/v1/admin/users/delete", func(f *adminAuditFixture) any {
+			return map[string]any{"user_id": f.adminAuth.UserID}
 		}},
 		{"grant-self-platform", "POST", "/v1/admin/grants", func(f *adminAuditFixture) any {
 			return map[string]any{"user_id": f.user.ID, "cluster": "*", "instance": "*", "actions": []string{"admin"}}
