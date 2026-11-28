@@ -28,6 +28,9 @@ import {
   isFailedAuditStatus,
   isTargetKubernetes,
   resolveDefaultActivityTab,
+  resolveFleetWaterlineState,
+  resolveNodeLoadTone,
+  summarizeNodeIssueBadge,
   summarizeRunTitle,
   type AssetDashboardSummary,
   type ClusterFilterMode,
@@ -349,7 +352,10 @@ export function DashboardPanel({
       ? "bg-warning"
       : "bg-success"
 
-  const hasResourceSample = Boolean(monitorSummary && monitorSummary.covered_assets > 0)
+  const waterline = useMemo(
+    () => resolveFleetWaterlineState(monitorSummary, telemetryByTarget),
+    [monitorSummary, telemetryByTarget],
+  )
   const issueTone: "success" | "warning" | "danger" | "muted" = hasCriticalIssue
     ? "danger"
     : totalIssueCount > 0 || recentFailed > 0
@@ -465,7 +471,9 @@ export function DashboardPanel({
             <ResourceWaterlineKpiCard
               loading={monitorLoading && !monitorSummary}
               summary={monitorSummary}
-              hasSample={hasResourceSample}
+              hasSample={waterline.hasSample}
+              isStale={waterline.isStale}
+              sampledNodes={waterline.sampledNodes}
               onlineCount={metrics.agentConnections}
               collecting={collectingFleet}
               onRunCheck={canRunFleetCheck ? () => void handleRunFleetHealthCheck() : undefined}
@@ -610,6 +618,8 @@ function ResourceWaterlineKpiCard({
   loading,
   summary,
   hasSample,
+  isStale,
+  sampledNodes,
   onlineCount,
   collecting,
   onRunCheck,
@@ -618,6 +628,8 @@ function ResourceWaterlineKpiCard({
   loading: boolean
   summary: MonitorOverviewData["summary"] | null
   hasSample: boolean
+  isStale: boolean
+  sampledNodes: number
   onlineCount: number
   collecting: boolean
   onRunCheck?: () => void
@@ -645,7 +657,11 @@ function ResourceWaterlineKpiCard({
               onClick={onOpenMonitor}
               className="inline-flex items-center gap-0.5 text-2xs text-muted-foreground hover:text-foreground"
             >
-              {hasSample && summary ? `覆盖 ${summary.covered_assets}/${summary.total_assets}` : "监控"}
+              {hasSample && summary
+                ? isStale
+                  ? `历史采样 ${sampledNodes}/${Math.max(summary.total_assets, onlineCount)} · 已过期`
+                  : `覆盖 ${summary.covered_assets}/${summary.total_assets}`
+                : "监控"}
               <ChevronRightIcon width={11} height={11} />
             </button>
           )}
@@ -800,7 +816,7 @@ function AttentionSection({
                 {item.severity === "critical" ? "严重" : item.severity === "warning" ? "告警" : "离线"}
               </Badge>
               <span className="truncate font-mono font-medium text-foreground">{item.title}</span>
-              <span className="min-w-0 truncate text-muted-foreground">{item.detail}</span>
+              <span className="min-w-0 truncate text-muted-foreground" title={item.detail}>{item.detail}</span>
             </div>
             <div className="flex shrink-0 items-center gap-1">
               {item.targetKey && inspectionEnabled && onOpenDestination && (
@@ -970,12 +986,8 @@ function NodeWorkbenchSection({
                         : "bg-success"
                   const visibleTags = tags.slice(0, 2)
                   const extraTags = Math.max(0, tags.length - visibleTags.length)
-                  const loadTone =
-                    telemetry?.status === "critical"
-                      ? "text-destructive"
-                      : telemetry?.status === "warning"
-                        ? "text-warning"
-                        : "text-muted-foreground"
+                  const loadTone = resolveNodeLoadTone(telemetry)
+                  const issueBadge = summarizeNodeIssueBadge(telemetry)
                   return (
                     <TableRow key={target.key} className="group">
                       <TableCell className="py-2">
@@ -1040,6 +1052,11 @@ function NodeWorkbenchSection({
                             <Badge variant="warning">独占中</Badge>
                           ) : (
                             <span className="text-xs text-muted-foreground">空闲</span>
+                          )}
+                          {issueBadge && (
+                            <Badge variant={issueBadge.variant} title={issueBadge.title}>
+                              {issueBadge.label}
+                            </Badge>
                           )}
                           {(target.active_ops || 0) > 0 && telemetry && (
                             <Badge variant="warning">{target.active_ops} 运行</Badge>

@@ -156,6 +156,15 @@ export interface MonitorRunItemRecord {
   diff?: MonitorRunDiff | null
 }
 
+export interface MonitorResourceIssue {
+  id?: string
+  name: string
+  category?: string
+  status: string
+  value?: string
+  detail?: string
+}
+
 export interface MonitorResourceSnapshot {
   id?: number
   cluster: string
@@ -193,6 +202,8 @@ export interface MonitorResourceSnapshot {
   kernel_info?: string
   tags: string[]
   details?: Record<string, unknown>
+  issues?: MonitorResourceIssue[]
+  issue_summary?: string
 }
 
 export interface MonitorOverviewSummary {
