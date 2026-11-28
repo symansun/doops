@@ -33,7 +33,7 @@ export function manifestWarning(value: unknown): string | undefined {
 const targetModeLabels = { kubernetes: "K8s", docker: "Docker", linux: "Linux" }
 
 export function targetModeLabel(mode?: Target["mode"]): string {
-  return (mode && targetModeLabels[mode]) || "未上报"
+  return (mode && targetModeLabels[mode]) || "常规主机"
 }
 
 export interface AuditEvent {

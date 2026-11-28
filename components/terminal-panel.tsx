@@ -666,8 +666,8 @@ export function TerminalPanel({
         {lines.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-muted-foreground">
             <TerminalIcon width={28} height={28} />
-            <p className="text-sm">在 {target.instance} 上执行确定性 Shell 命令（doops_shell）</p>
-            <p className="text-xs">需要 exec 权限 · Enter 执行 · Shift+Enter 换行 · ↑/↓ 历史 · 选中输出右键可复制或发给 AI</p>
+            <p className="text-sm">在 {target.instance} 上执行 Shell 命令</p>
+            <p className="text-xs">需要目标访问权限 · Enter 执行 · Shift+Enter 换行 · ↑/↓ 历史 · 选中输出右键可复制或发给 AI</p>
           </div>
         )}
         {lines.map((l, i) => {

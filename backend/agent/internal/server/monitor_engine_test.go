@@ -582,8 +582,8 @@ func TestMonitorOverviewEnrichesSnapshotIssuesByCheckCategory(t *testing.T) {
 	if len(disk.Issues) != 1 || disk.Issues[0].ID != "host.disk" || disk.Issues[0].Category != "resource" {
 		t.Fatalf("disk snapshot issues = %+v, want host.disk resource", disk.Issues)
 	}
-	if !strings.Contains(disk.IssueSummary, "磁盘容量") {
-		t.Fatalf("disk snapshot issue_summary = %q, want disk summary", disk.IssueSummary)
+	if !strings.Contains(disk.IssueSummary, "磁盘容量") || !strings.Contains(disk.IssueSummary, "/host/raid5 94.98%") {
+		t.Fatalf("disk snapshot issue_summary = %q, want disk summary with mount value", disk.IssueSummary)
 	}
 
 	okSnap := byInst["node-ok"]

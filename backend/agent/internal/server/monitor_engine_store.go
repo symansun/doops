@@ -1107,6 +1107,12 @@ func formatMonitorResourceIssueSummary(issues []monitorResourceIssue, fallbackRe
 	value := strings.TrimSpace(primary.Value)
 	var text string
 	switch {
+	case label != "" && primary.Category == "resource" && value != "":
+		if detail != "" && !strings.Contains(detail, value) {
+			text = label + " " + value + "：" + detail
+		} else {
+			text = label + " " + value
+		}
 	case label != "" && detail != "":
 		text = label + "：" + detail
 	case label != "" && value != "":
