@@ -6,7 +6,7 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
-## [0.3.83] — 2026-11-30
+## [0.3.84] — 2026-11-30
 
 ### Changed
 
@@ -19,6 +19,12 @@
 
 - 修复 AI 助手（`AgentUiPanel` / `lib/agent-ui-runtime.ts`）在绑定模型后向 `snapshot.metadata` 重复注入 `id="model"` 导致 React 报错 `Encountered two children with the same key, 'model'` 且顶栏模型名显示两次的问题。
 - 修复演示模式下「知识库（`doops_kb`）」未模拟结构化列表/读写导致 JSON 解析报错，以及「插件中心 → MCP 工具服务」首屏显示红色错误横幅的问题；修复 `lib/console-guards.test.mjs` 在含非 ASCII 字符的工作目录路径下无法定位 `components.json` 的缺陷。
+
+## [0.3.83] — 2026-11-30
+
+### Removed
+
+- 控制台不再对 `@agent-cloud/agent-ui@0.3.66` 应用本地 pnpm patch，安装和镜像构建直接使用已发布的包。
 
 ## [0.3.82] — 2026-11-29
 
