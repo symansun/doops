@@ -885,7 +885,11 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 	if err := rows.Err(); err != nil {
 		return monitorOverviewResponse{}, err
 	}
+	// Close the snapshot cursor before enrichment queries so SQLite's
+	// single-connection pool stays free.
+	_ = rows.Close()
 	resources = dedupeMonitorOverviewHostSnapshots(resources)
+	h.store.enrichMonitorResourceIssues(ctx, resources)
 
 	// Aggregate summary stats.
 	var summary monitorOverviewSummary
@@ -1077,6 +1081,179 @@ func dedupeMonitorOverviewHostSnapshots(resources []monitorResourceSnapshot) []m
 		}
 	}
 	return out
+}
+
+func monitorIssueSeverityRank(status string) int {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "critical", "error", "failed":
+		return 0
+	case "warning":
+		return 1
+	default:
+		return 2
+	}
+}
+
+func formatMonitorResourceIssueSummary(issues []monitorResourceIssue, fallbackReason string) string {
+	if len(issues) == 0 {
+		return truncateMonitorIssueText(strings.TrimSpace(fallbackReason), 180)
+	}
+	primary := issues[0]
+	label := strings.TrimSpace(primary.Name)
+	if label == "" {
+		label = strings.TrimSpace(primary.ID)
+	}
+	detail := strings.TrimSpace(primary.Detail)
+	value := strings.TrimSpace(primary.Value)
+	var text string
+	switch {
+	case label != "" && primary.Category == "resource" && value != "":
+		if detail != "" && !strings.Contains(detail, value) {
+			text = label + " " + value + "：" + detail
+		} else {
+			text = label + " " + value
+		}
+	case label != "" && detail != "":
+		text = label + "：" + detail
+	case label != "" && value != "":
+		text = label + " " + value
+	case detail != "":
+		text = detail
+	case value != "":
+		text = value
+	default:
+		text = label
+	}
+	if len(issues) > 1 {
+		text = fmt.Sprintf("%s（共 %d 项异常）", text, len(issues))
+	}
+	return truncateMonitorIssueText(text, 180)
+}
+
+func truncateMonitorIssueText(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return strings.TrimSpace(string(runes[:maxRunes-1])) + "…"
+}
+
+// enrichMonitorResourceIssues attaches concrete abnormal checks from
+// monitor_run_items to warning/critical/error snapshots returned by
+// /v1/monitor/overview. Read-only and zero schema change: works immediately
+// for both historical and newly collected snapshots.
+func (s *GatewayStore) enrichMonitorResourceIssues(ctx context.Context, resources []monitorResourceSnapshot) {
+	if s == nil || s.db == nil || len(resources) == 0 {
+		return
+	}
+	runIDSet := map[string]struct{}{}
+	runIDs := make([]string, 0)
+	for _, r := range resources {
+		if r.RunID == "" {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(r.Status)) {
+		case "warning", "critical", "error", "failed":
+			if _, seen := runIDSet[r.RunID]; !seen {
+				runIDSet[r.RunID] = struct{}{}
+				runIDs = append(runIDs, r.RunID)
+			}
+		}
+	}
+	if len(runIDs) == 0 {
+		return
+	}
+
+	placeholders := make([]string, len(runIDs))
+	args := make([]any, len(runIDs))
+	for i, id := range runIDs {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	query := `SELECT run_id, cluster, instance, asset_id, strategy, checks_json, reason
+		FROM monitor_run_items WHERE run_id IN (` + strings.Join(placeholders, ",") + `) ORDER BY id DESC`
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+
+	type itemFindings struct {
+		issues []monitorResourceIssue
+		reason string
+	}
+	byAssetKey := map[string]itemFindings{}
+	byStrategyKey := map[string]itemFindings{}
+	for rows.Next() {
+		var runID, cluster, instance, assetID, strategy, checksRaw, reason string
+		if err := rows.Scan(&runID, &cluster, &instance, &assetID, &strategy, &checksRaw, &reason); err != nil {
+			continue
+		}
+		var checks []api.MonitorInspectCheck
+		if strings.TrimSpace(checksRaw) != "" {
+			_ = json.Unmarshal([]byte(checksRaw), &checks)
+		}
+		abnormal := make([]monitorResourceIssue, 0)
+		for _, c := range checks {
+			st := strings.ToLower(strings.TrimSpace(c.Status))
+			if st != "warning" && st != "critical" && st != "error" && st != "failed" {
+				continue
+			}
+			abnormal = append(abnormal, monitorResourceIssue{
+				ID:       strings.TrimSpace(c.ID),
+				Name:     strings.TrimSpace(c.Name),
+				Category: strings.ToLower(strings.TrimSpace(c.Category)),
+				Status:   st,
+				Value:    truncateMonitorIssueText(strings.TrimSpace(c.Value), 80),
+				Detail:   truncateMonitorIssueText(strings.TrimSpace(c.Detail), 160),
+			})
+		}
+		sort.SliceStable(abnormal, func(i, j int) bool {
+			return monitorIssueSeverityRank(abnormal[i].Status) < monitorIssueSeverityRank(abnormal[j].Status)
+		})
+		if len(abnormal) > 6 {
+			abnormal = abnormal[:6]
+		}
+		f := itemFindings{issues: abnormal, reason: strings.TrimSpace(reason)}
+		assetKey := runID + "\x00" + cluster + "\x00" + instance + "\x00" + assetID
+		if _, exists := byAssetKey[assetKey]; !exists {
+			byAssetKey[assetKey] = f
+		}
+		if strategy != "" {
+			stratKey := runID + "\x00" + cluster + "\x00" + instance + "\x00" + strategy
+			if _, exists := byStrategyKey[stratKey]; !exists {
+				byStrategyKey[stratKey] = f
+			}
+		}
+	}
+
+	for i := range resources {
+		r := &resources[i]
+		if r.RunID == "" {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(r.Status)) {
+		case "warning", "critical", "error", "failed":
+		default:
+			continue
+		}
+		assetKey := r.RunID + "\x00" + r.Cluster + "\x00" + r.Instance + "\x00" + r.AssetID
+		f, ok := byAssetKey[assetKey]
+		if !ok && r.Strategy != "" {
+			stratKey := r.RunID + "\x00" + r.Cluster + "\x00" + r.Instance + "\x00" + r.Strategy
+			f, ok = byStrategyKey[stratKey]
+		}
+		if !ok {
+			continue
+		}
+		if len(f.issues) > 0 {
+			r.Issues = f.issues
+		}
+		r.IssueSummary = formatMonitorResourceIssueSummary(f.issues, f.reason)
+	}
 }
 
 func (s *GatewayStore) readOpenThresholdAlerts(ctx context.Context, auth TokenAuth, isAdmin bool, clusterFilter string) []monitorOpenThresholdAlert {

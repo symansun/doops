@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/user/doops/agent/api"
 )
 
 func monitorEngineFixture(t *testing.T) *executionLifecycleFixture {
@@ -476,4 +478,116 @@ func TestMonitorRunsTargetFilterAndAuthorization(t *testing.T) {
 		t.Fatalf("operator node-a filtered = %+v, want 2 runs", opOK)
 	}
 	f.http(t, operator, "GET", "/v1/monitor/runs?cluster=dev&instance=node-b", "", 403)
+}
+
+func TestMonitorOverviewEnrichesSnapshotIssuesByCheckCategory(t *testing.T) {
+	f := monitorEngineFixture(t)
+	nowMs := time.Now().UTC().UnixMilli()
+	ctx := context.Background()
+
+	cpuLow, memLow, diskOK := 0.6, 12.3, 72.9
+	diskHot := 94.98
+
+	run := monitorRunRecord{
+		ID:            "run_issue_enrich_1",
+		TriggerKind:   "scheduled",
+		TriggeredBy:   "system",
+		Status:        "warning",
+		Skills:        []string{"inspect-vm-host"},
+		TotalTargets:  3,
+		TotalAssets:   3,
+		PassedChecks:  20,
+		WarningChecks: 2,
+		StartedAtMs:   nowMs - 5000,
+		FinishedAtMs:  nowMs - 1000,
+		DurationMs:    4000,
+		Summary:       "发现 2 项告警",
+	}
+	items := []monitorRunItemRecord{
+		{
+			RunID: run.ID, Cluster: "dev", Instance: "node-compliance",
+			AssetID: "inspect-vm-host", AssetName: "虚机与物理机系统巡检 Skill", AssetKind: "skill",
+			Strategy: "skill:inspect-vm-host", CollectorMethod: "skill_script", Status: "warning",
+			StartedAtMs: nowMs - 4000, FinishedAtMs: nowMs - 2000,
+			Checks: []api.MonitorInspectCheck{
+				{ID: "host.cpu", Name: "CPU 使用率", Category: "resource", Status: "pass", Value: "0.6%"},
+				{ID: "host.sysctl", Name: "内核参数合规 (M4)", Category: "compliance", Status: "warning", Value: "5/6 合规", Detail: "偏离项：kernel.kptr_restrict=0(期望>=1)"},
+			},
+		},
+		{
+			RunID: run.ID, Cluster: "dev", Instance: "node-disk",
+			AssetID: "inspect-vm-host", AssetName: "虚机与物理机系统巡检 Skill", AssetKind: "skill",
+			Strategy: "skill:inspect-vm-host", CollectorMethod: "skill_script", Status: "warning",
+			StartedAtMs: nowMs - 4000, FinishedAtMs: nowMs - 2000,
+			Checks: []api.MonitorInspectCheck{
+				{ID: "host.disk", Name: "磁盘容量（按卷去重）", Category: "resource", Status: "warning", Value: "/host/raid5 94.98%", Detail: "去重总容量 29399.45 GiB，已用 27559.8 GiB"},
+			},
+		},
+		{
+			RunID: run.ID, Cluster: "dev", Instance: "node-ok",
+			AssetID: "inspect-vm-host", AssetName: "虚机与物理机系统巡检 Skill", AssetKind: "skill",
+			Strategy: "skill:inspect-vm-host", CollectorMethod: "skill_script", Status: "pass",
+			StartedAtMs: nowMs - 4000, FinishedAtMs: nowMs - 2000,
+			Checks: []api.MonitorInspectCheck{
+				{ID: "host.cpu", Name: "CPU 使用率", Category: "resource", Status: "pass", Value: "5%"},
+			},
+		},
+	}
+	snapshots := []monitorResourceSnapshot{
+		{
+			Cluster: "dev", Instance: "node-compliance", AssetID: "inspect-vm-host", AssetName: "虚机与物理机系统巡检 Skill",
+			AssetKind: "skill", Strategy: "skill:inspect-vm-host", CollectorMethod: "skill_script",
+			CollectedAtMs: nowMs - 2000, RunID: run.ID, Status: "warning",
+			CPUPercent: &cpuLow, MemoryPercent: &memLow, DiskPercent: &diskOK,
+		},
+		{
+			Cluster: "dev", Instance: "node-disk", AssetID: "inspect-vm-host", AssetName: "虚机与物理机系统巡检 Skill",
+			AssetKind: "skill", Strategy: "skill:inspect-vm-host", CollectorMethod: "skill_script",
+			CollectedAtMs: nowMs - 2000, RunID: run.ID, Status: "warning",
+			CPUPercent: &cpuLow, MemoryPercent: &memLow, DiskPercent: &diskHot,
+		},
+		{
+			Cluster: "dev", Instance: "node-ok", AssetID: "inspect-vm-host", AssetName: "虚机与物理机系统巡检 Skill",
+			AssetKind: "skill", Strategy: "skill:inspect-vm-host", CollectorMethod: "skill_script",
+			CollectedAtMs: nowMs - 2000, RunID: run.ID, Status: "pass",
+			CPUPercent: &cpuLow, MemoryPercent: &memLow, DiskPercent: &diskOK,
+		},
+	}
+	if err := f.store.CreateMonitorRun(ctx, run); err != nil {
+		t.Fatalf("CreateMonitorRun: %v", err)
+	}
+	if _, err := f.store.PersistMonitorRunResults(ctx, run, items, snapshots, nil); err != nil {
+		t.Fatalf("PersistMonitorRunResults: %v", err)
+	}
+
+	raw := f.http(t, f.admin, "GET", "/v1/monitor/overview?range=24h", "", 200)
+	var ov monitorOverviewResponse
+	if err := json.Unmarshal(raw, &ov); err != nil {
+		t.Fatalf("decode overview: %v", err)
+	}
+	byInst := map[string]monitorResourceSnapshot{}
+	for _, r := range ov.Resources {
+		byInst[r.Instance] = r
+	}
+
+	comp := byInst["node-compliance"]
+	if len(comp.Issues) != 1 || comp.Issues[0].ID != "host.sysctl" || comp.Issues[0].Category != "compliance" {
+		t.Fatalf("compliance snapshot issues = %+v, want host.sysctl compliance", comp.Issues)
+	}
+	if !strings.Contains(comp.IssueSummary, "kernel.kptr_restrict=0") {
+		t.Fatalf("compliance snapshot issue_summary = %q, want sysctl detail", comp.IssueSummary)
+	}
+
+	disk := byInst["node-disk"]
+	if len(disk.Issues) != 1 || disk.Issues[0].ID != "host.disk" || disk.Issues[0].Category != "resource" {
+		t.Fatalf("disk snapshot issues = %+v, want host.disk resource", disk.Issues)
+	}
+	if !strings.Contains(disk.IssueSummary, "磁盘容量") || !strings.Contains(disk.IssueSummary, "/host/raid5 94.98%") {
+		t.Fatalf("disk snapshot issue_summary = %q, want disk summary with mount value", disk.IssueSummary)
+	}
+
+	okSnap := byInst["node-ok"]
+	if len(okSnap.Issues) != 0 || okSnap.IssueSummary != "" {
+		t.Fatalf("healthy snapshot should have no issues, got issues=%+v summary=%q", okSnap.Issues, okSnap.IssueSummary)
+	}
 }

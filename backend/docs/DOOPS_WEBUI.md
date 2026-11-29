@@ -99,7 +99,7 @@
 
 在「AI 助手」的空会话中，「工作」模式提供 DoOps 自带的运行巡检、发布与交付、网站与数据库模板。点击模板只会把文字填入输入框（已有草稿会保留），可补充信息、编辑后再发送。模板默认用于只读检查或拟定发布方案，不会自动执行。模板卡片最多两行，显示标题和正文的开头。
 
-目标选择器和 Agent 概览按 `mode` 显示 K8s、Docker、Linux 或「未上报」。菜单和模板先看 `kubernetes_available`：探测为 `false` 就按无可用集群处理。其余情况下，有已确认清单时使用在线目标的 `manifest_cluster_available`；首次确认前该字段缺省，使用 `kubernetes_available`。两者都未上报时，保留入口和模板。
+目标选择器和 Agent 概览按 `mode` 显示 K8s、Docker、Linux 或「常规主机」。菜单和模板先看 `kubernetes_available`：探测为 `false` 就按无可用集群处理。其余情况下，有已确认清单时使用在线目标的 `manifest_cluster_available`；首次确认前该字段缺省，使用 `kubernetes_available`。两者都未上报时，保留入口和模板。
 
 判断结果为 `false` 时，隐藏 K8s 与「发布工作负载」入口，移除 Kubernetes 排障模板和「发布与交付」组。直接进入相应页面会提示该目标没有可用的 Kubernetes 集群。例如，API 可达但已确认清单中只有冲突集群时，也会隐藏这些入口。
 
@@ -168,22 +168,6 @@ token. Disconnect only clears the browser cookie;
 revocation remains a separate explicit action. Password-login tokens are renewed
 by the Gateway on authenticated use, and the console cookie is refreshed when
 `GET /api/session` succeeds; administrator-issued service tokens are not renewed.
-
-The username menu opens `账号设置` for the current account. `修改密码` submits
-the current password and a new password to `POST /v1/account/password`; the new
-password must contain at least 12 Unicode characters, including lowercase,
-uppercase, a digit and a symbol, and must differ from the current password.
-On `200 {"updated":true}`, Gateway revokes every token for that user, so the
-console clears its session and returns to the login page. `停用账号` calls
-`POST /v1/account/disable` with an empty JSON object; a successful
-`{"disabled":true}` response revokes every token and the account can only be
-re-enabled by a platform administrator. `删除账号` calls `DELETE /v1/account`
-with an empty JSON object; a successful `{"deleted":true}` response removes the
-account and immediately ends the session. The delete action is destructive and
-is blocked with a clear conflict message when active credentials, platform
-resource references or the last-active-admin guard apply. Invalid credentials
-or policy input stays on the form with the Gateway status; it never silently
-falls back to an administrator action.
 
 - AI conversation uses the shared Agent Cloud `AgentWorkspace`, v2 runtime,
   queue and store. The host supplies only Gateway transport, target/session
@@ -306,7 +290,7 @@ falls back to an administrator action.
   [design/COMMAND_FILTER.md](design/COMMAND_FILTER.md). A damaged filter file is
   logged and treated as empty so a moderation setting cannot take the Gateway's
   AI and terminal paths offline.
-- 平台管理「用户」页签仅管理员可见，支持创建账号、重置其他用户密码、停用/启用与永久删除，并与 Gateway fail-closed 不变量保持一致：当前登录管理员账号在列表中标注「当前账号」并禁用管理员自停用与自删除，仅剩一位活跃平台管理员时同样禁用停用与删除；普通用户不能进入此页或调用 `/v1/admin/users*`，自己的改密、停用和删除统一从顶栏「账号设置」发起。管理员对其他用户的删除仍以原子清理令牌与目标授权、保留历史审计记录为规则，若仍持有未吊销凭据或关联资源则返回 `409` 并给出明确中文提示；行内停用/启用与删除按钮采用同步单飞行并发锁防双击，遇到 `403` 时会提示核对当前浏览器会话是否已切换账号。
+- 平台管理「用户」页签支持创建账号、重置密码、停用/启用与永久删除，并与 Gateway fail-closed 不变量保持一致：当前登录管理员账号在列表中标注「当前账号」并禁用自停用与自删除，仅剩一位活跃平台管理员时同样禁用停用与删除；普通用户可随时停用或经二次确认弹窗永久删除（原子清理其令牌与目标授权、保留历史审计记录，若仍持有未吊销凭据或关联资源则返回 `409` 并给出明确中文提示）；行内停用/启用与删除按钮采用同步单飞行并发锁防双击，遇到 `403` 时会提示核对当前浏览器会话是否已切换账号。
 - 管理员实例页将在线、近期离线、历史和已归档记录分开计数。历史和已归档记录默认折叠；
   只有离线记录可归档、恢复或退役删除，点击对应操作直接提交。归档和退役删除都不会自动删除 target 授权、令牌、凭据绑定或审计历史，
   退役删除后会提示仍指向该目标的关联引用数量，Agent 重新连接时会自动恢复记录。离线超过 14 天的实例记录由 Gateway 自动删除，授权仍保留。

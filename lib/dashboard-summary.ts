@@ -1,5 +1,16 @@
 import type { AuditEvent, Target } from "./client.ts"
-import type { MonitorOverviewData, MonitorResourceSnapshot, MonitorRunRecord } from "./monitor-engine.ts"
+import {
+  formatMonitorIssuesForDisplay,
+  formatThresholdMetricLabel,
+  formatThresholdValue,
+} from "./humanize-messages.ts"
+import type {
+  MonitorOverviewData,
+  MonitorOverviewSummary,
+  MonitorResourceIssue,
+  MonitorResourceSnapshot,
+  MonitorRunRecord,
+} from "./monitor-engine.ts"
 import type { MonitorLatestMetricItem } from "./monitor-metrics.ts"
 import type { PluginView } from "./plugins/types.ts"
 
@@ -51,6 +62,20 @@ export interface TargetTelemetry {
   diskPercent: number | null
   stale: boolean
   collectedAtMs: number
+  issues?: MonitorResourceIssue[]
+  issueSummary?: string
+}
+
+export interface FleetWaterlineState {
+  hasSample: boolean
+  isStale: boolean
+  sampledNodes: number
+}
+
+export interface NodeIssueBadge {
+  label: string
+  title: string
+  variant: "danger" | "warning"
 }
 
 export type ClusterFilterMode = "all" | "k8s" | "host" | "busy"
@@ -83,6 +108,7 @@ export interface DashboardAttentionItem {
   severity: AttentionSeverity
   title: string
   detail: string
+  tooltip?: string
   targetKey?: string
   target?: Target
   runId?: string
@@ -121,18 +147,6 @@ const ATTENTION_RANK: Record<AttentionSeverity, number> = {
   critical: 0,
   warning: 1,
   offline: 2,
-}
-
-const THRESHOLD_METRIC_LABELS: Record<string, string> = {
-  cpu_percent: "CPU 使用率",
-  memory_percent: "内存使用率",
-  disk_percent: "磁盘占比",
-  load_1m: "1 分钟负载",
-  disk_latency_ms: "磁盘延迟",
-  response_time_ms: "响应延迟",
-  error_rate: "错误率",
-  gpu_percent: "GPU 利用率",
-  gpu_temp_max_c: "GPU 温度",
 }
 
 const HIGH_SIGNAL_TAG_KEYS = new Set([
@@ -190,7 +204,7 @@ export function buildTargetModeBreakdown(targets: Target[]): TargetModeBreakdown
   if (k8s > 0) parts.push(`K8s ${k8s}`)
   if (linux > 0) parts.push(`Linux ${linux}`)
   if (docker > 0) parts.push(`Docker ${docker}`)
-  if (other > 0) parts.push(`其他 ${other}`)
+  if (other > 0) parts.push(`常规主机 ${other}`)
   return {
     k8s,
     linux,
@@ -305,9 +319,150 @@ export function indexHostTelemetry(resources?: MonitorResourceSnapshot[] | null)
       diskPercent: snap.disk_percent ?? null,
       stale: Boolean(snap.stale),
       collectedAtMs: snap.collected_at_ms,
+      issues: snap.issues?.length ? snap.issues : undefined,
+      issueSummary: snap.issue_summary || undefined,
     })
   }
   return result
+}
+
+function hasElevatedResourceMetrics(snap: {
+  cpu_percent?: number | null
+  memory_percent?: number | null
+  disk_percent?: number | null
+}): boolean {
+  return (
+    (snap.cpu_percent != null && snap.cpu_percent >= 80) ||
+    (snap.memory_percent != null && snap.memory_percent >= 80) ||
+    (snap.disk_percent != null && snap.disk_percent >= 80)
+  )
+}
+
+/**
+ * Formats the truthful, plain-Chinese reason why a monitor snapshot entered
+ * warning/critical status. Never blames healthy CPU/memory numbers as "资源异常"
+ * and avoids exposing internal rubric codes or raw sysctl parameter names as the
+ * primary text.
+ */
+export function formatResourceSnapshotAttentionDetail(snap: MonitorResourceSnapshot): string {
+  const formatted = snap.issues?.length
+    ? formatMonitorIssuesForDisplay(snap.issues, { diskPercent: snap.disk_percent })
+    : null
+  if (formatted) return formatted.summary
+  if (snap.issue_summary && snap.issue_summary.trim()) {
+    return `巡检提醒 · ${snap.issue_summary.trim()}`
+  }
+  const parts: string[] = []
+  if (snap.cpu_percent != null) parts.push(`CPU ${snap.cpu_percent.toFixed(1)}%`)
+  if (snap.memory_percent != null) parts.push(`内存 ${snap.memory_percent.toFixed(1)}%`)
+  if (snap.disk_percent != null) parts.push(`磁盘 ${snap.disk_percent.toFixed(1)}%`)
+  if (parts.length > 0 && hasElevatedResourceMetrics(snap)) {
+    return `资源偏高 · ${parts.join(" · ")}`
+  }
+  if (parts.length > 0) {
+    return `巡检存在提醒项（${snap.asset_name || snap.asset_id}，请点击监控或报告查看明细）`
+  }
+  return `${snap.asset_name || snap.asset_id} 运行状态需关注`
+}
+
+/**
+ * Produces the full hover tooltip for a snapshot alert, combining the plain-Chinese
+ * explanation with the exact raw inspection details for engineers.
+ */
+export function formatResourceSnapshotAttentionTooltip(snap: MonitorResourceSnapshot): string {
+  const formatted = snap.issues?.length
+    ? formatMonitorIssuesForDisplay(snap.issues, { diskPercent: snap.disk_percent })
+    : null
+  if (formatted) return formatted.tooltip
+  return formatResourceSnapshotAttentionDetail(snap)
+}
+
+/**
+ * Colors the CPU/Memory inline telemetry text strictly by actual CPU/Memory load
+ * rather than painting healthy "CPU 1% · 内存 12%" orange because of a sysctl
+ * compliance warning.
+ */
+export function resolveNodeLoadTone(telemetry?: TargetTelemetry): "text-destructive" | "text-warning" | "text-muted-foreground" {
+  if (!telemetry) return "text-muted-foreground"
+  const cpu = telemetry.cpuPercent ?? -1
+  const mem = telemetry.memoryPercent ?? -1
+  if (cpu >= 90 || mem >= 90) return "text-destructive"
+  if (cpu >= 80 || mem >= 80) return "text-warning"
+  return "text-muted-foreground"
+}
+
+/**
+ * Produces a concise, user-understandable secondary badge for the node table when a
+ * node has an abnormal check (for example security hardening advice, high disk usage,
+ * or container mount dedup notice) that is not visible in the CPU/Memory numbers alone.
+ */
+export function summarizeNodeIssueBadge(telemetry?: TargetTelemetry): NodeIssueBadge | null {
+  if (!telemetry || (telemetry.status !== "critical" && telemetry.status !== "warning")) {
+    return null
+  }
+  const variant: "danger" | "warning" = telemetry.status === "critical" ? "danger" : "warning"
+  const formatted = telemetry.issues?.length
+    ? formatMonitorIssuesForDisplay(telemetry.issues, { diskPercent: telemetry.diskPercent })
+    : null
+  if (formatted) {
+    const primaryRaw = telemetry.issues?.[0]
+    if (
+      primaryRaw?.category === "resource" &&
+      primaryRaw.id === "host.cpu_memory" &&
+      ((telemetry.cpuPercent != null && telemetry.cpuPercent >= 80) ||
+        (telemetry.memoryPercent != null && telemetry.memoryPercent >= 80))
+    ) {
+      return null
+    }
+    return {
+      label: formatted.primary.badgeLabel,
+      title: formatted.tooltip,
+      variant,
+    }
+  }
+  if (telemetry.diskPercent != null && telemetry.diskPercent >= 80) {
+    return {
+      label: `磁盘 ${telemetry.diskPercent.toFixed(0)}%`,
+      title: telemetry.issueSummary || `磁盘使用率已达 ${telemetry.diskPercent.toFixed(1)}%，建议及时清理空间`,
+      variant,
+    }
+  }
+  if (
+    (telemetry.cpuPercent != null && telemetry.cpuPercent >= 80) ||
+    (telemetry.memoryPercent != null && telemetry.memoryPercent >= 80)
+  ) {
+    return null
+  }
+  return {
+    label: "巡检提醒",
+    title: telemetry.issueSummary || "巡检发现待关注项，请点击查看监控或报告详情",
+    variant,
+  }
+}
+
+/**
+ * Reconciles fleet waterline KPI state so stale-but-present host snapshots still
+ * show the latest fleet averages labeled as stale rather than contradicting the
+ * node table below with "尚未采样 · 覆盖 0/N 节点".
+ */
+export function resolveFleetWaterlineState(
+  summary: MonitorOverviewSummary | null | undefined,
+  telemetryByTarget: Map<string, TargetTelemetry>,
+): FleetWaterlineState {
+  let telemetrySampled = 0
+  for (const t of telemetryByTarget.values()) {
+    if (t.cpuPercent != null || t.memoryPercent != null || t.diskPercent != null) {
+      telemetrySampled++
+    }
+  }
+  const covered = summary?.covered_assets ?? 0
+  const sampledNodes = Math.max(covered, telemetrySampled)
+  const hasSample = Boolean(summary && (covered > 0 || (sampledNodes > 0 && summary.last_collected_at_ms > 0)))
+  return {
+    hasSample,
+    isStale: hasSample && covered === 0,
+    sampledNodes,
+  }
 }
 
 export function isTargetBusyOrAlerting(target: Target, telemetry?: TargetTelemetry): boolean {
@@ -464,8 +619,9 @@ export function buildAttentionItems(input: {
   for (const alert of input.monitorOverview?.threshold_alerts ?? []) {
     const targetKey = `${alert.cluster}/${alert.instance}`
     alertedTargetKeys.add(targetKey)
-    const metricLabel = THRESHOLD_METRIC_LABELS[alert.metric] || alert.metric
-    const deviceSuffix = alert.device_id ? ` (${alert.device_id})` : ""
+    const metricLabel = formatThresholdMetricLabel(alert.metric)
+    const thresholdText = formatThresholdValue(alert.metric, alert.threshold)
+    const deviceSuffix = alert.device_id ? `（${alert.device_id}）` : ""
     const snap = worstSnapByTarget.get(targetKey)
     const liveParts: string[] = []
     if (snap?.cpu_percent != null) liveParts.push(`CPU ${snap.cpu_percent.toFixed(1)}%`)
@@ -474,7 +630,7 @@ export function buildAttentionItems(input: {
       id: `threshold:${targetKey}:${alert.metric}:${alert.device_id || ""}`,
       severity: "critical",
       title: targetKey,
-      detail: `${metricLabel}${deviceSuffix} 超过阈值 ${alert.threshold}${liveParts.length > 0 ? `（${liveParts.join(" · ")}）` : ""}`,
+      detail: `${metricLabel}${deviceSuffix}超过预设阈值 ${thresholdText}${liveParts.length > 0 ? `（当前 ${liveParts.join(" · ")}）` : ""}`,
       targetKey,
       target: onlineMap.get(targetKey),
       kind: "threshold_alert",
@@ -484,17 +640,15 @@ export function buildAttentionItems(input: {
   // 2. Critical / warning resource snapshots (deduplicated per target already covered by an open threshold alert).
   for (const [targetKey, snap] of worstSnapByTarget.entries()) {
     if (alertedTargetKeys.has(targetKey)) continue
-    const parts: string[] = []
-    if (snap.cpu_percent != null) parts.push(`CPU ${snap.cpu_percent.toFixed(1)}%`)
-    if (snap.memory_percent != null) parts.push(`内存 ${snap.memory_percent.toFixed(1)}%`)
-    if (snap.disk_percent != null) parts.push(`磁盘 ${snap.disk_percent.toFixed(1)}%`)
     items.push({
       id: `resource:${targetKey}`,
       severity: snap.status === "critical" ? "critical" : "warning",
       title: targetKey,
-      detail: parts.length > 0 ? `资源异常 · ${parts.join(" · ")}` : `${snap.asset_name || snap.asset_id} 状态异常`,
+      detail: formatResourceSnapshotAttentionDetail(snap),
+      tooltip: formatResourceSnapshotAttentionTooltip(snap),
       targetKey,
       target: onlineMap.get(targetKey),
+      runId: snap.run_id || undefined,
       kind: "resource_health",
     })
   }
@@ -510,8 +664,8 @@ export function buildAttentionItems(input: {
       title: run.schedule_name || (run.skills?.length ? run.skills.join(", ") : "巡检任务"),
       detail:
         run.failed_checks > 0
-          ? `巡检发现 ${run.failed_checks} 项严重异常${run.warning_checks > 0 ? ` · ${run.warning_checks} 项告警` : ""}`
-          : run.summary || "巡检执行失败",
+          ? `巡检发现 ${run.failed_checks} 项严重异常${run.warning_checks > 0 ? ` · ${run.warning_checks} 项提醒` : ""}`
+          : run.summary || "巡检任务执行失败，请查看报告确认原因",
       runId: run.id,
       kind: "failed_run",
     })
@@ -525,7 +679,7 @@ export function buildAttentionItems(input: {
       id: `offline:${t.key}`,
       severity: "offline",
       title: t.key,
-      detail: "已登记 Agent 当前离线（可查阅历史监控曲线）",
+      detail: "节点当前已离线，暂无法实时连接（仍可查看历史监控数据）",
       targetKey: t.key,
       kind: "offline_target",
     })

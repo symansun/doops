@@ -28,6 +28,9 @@ import {
   isFailedAuditStatus,
   isTargetKubernetes,
   resolveDefaultActivityTab,
+  resolveFleetWaterlineState,
+  resolveNodeLoadTone,
+  summarizeNodeIssueBadge,
   summarizeRunTitle,
   type AssetDashboardSummary,
   type ClusterFilterMode,
@@ -40,6 +43,12 @@ import {
 } from "@/lib/dashboard-summary"
 import { emptyTargetsCopy } from "@/lib/empty-targets"
 import { targetModeLabel } from "@/lib/gateway"
+import {
+  humanizeAuditAction,
+  humanizeAuditActor,
+  humanizeAuditCommand,
+  humanizeAuditStatus,
+} from "@/lib/humanize-messages"
 import {
   describeMonitorStatus,
   fetchMonitorOverview,
@@ -349,7 +358,10 @@ export function DashboardPanel({
       ? "bg-warning"
       : "bg-success"
 
-  const hasResourceSample = Boolean(monitorSummary && monitorSummary.covered_assets > 0)
+  const waterline = useMemo(
+    () => resolveFleetWaterlineState(monitorSummary, telemetryByTarget),
+    [monitorSummary, telemetryByTarget],
+  )
   const issueTone: "success" | "warning" | "danger" | "muted" = hasCriticalIssue
     ? "danger"
     : totalIssueCount > 0 || recentFailed > 0
@@ -444,16 +456,28 @@ export function DashboardPanel({
           <KpiCard
             label="健康与告警"
             value={totalIssueCount}
-            valueSuffix={totalIssueCount > 0 ? "项异常" : targets.length > 0 ? "全部正常" : undefined}
+            valueSuffix={totalIssueCount > 0 ? "项待关注" : targets.length > 0 ? "全部正常" : undefined}
             valueTone={hasCriticalIssue ? "danger" : totalIssueCount > 0 ? "warning" : targets.length > 0 ? "success" : undefined}
             icon={ShieldIcon}
             tone={issueTone}
             hint={
               totalIssueCount > 0
-                ? `${attention.items.filter((i) => i.severity === "critical").length} 严重 · ${attention.items.filter((i) => i.severity !== "critical").length} 告警/离线`
+                ? [
+                    attention.items.filter((i) => i.severity === "critical").length > 0
+                      ? `${attention.items.filter((i) => i.severity === "critical").length} 严重`
+                      : "",
+                    attention.items.filter((i) => i.severity === "warning").length > 0
+                      ? `${attention.items.filter((i) => i.severity === "warning").length} 告警/提醒`
+                      : "",
+                    attention.items.filter((i) => i.severity === "offline").length > 0
+                      ? `${attention.items.filter((i) => i.severity === "offline").length} 离线`
+                      : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
                 : recentFailed > 0
                   ? `近期操作失败 ${recentFailed} 次`
-                  : "无活跃阈值告警或失败任务"
+                  : "全部节点运行正常，无待处理异常"
             }
             onClick={
               onOpenDestination && inspectionEnabled
@@ -465,7 +489,9 @@ export function DashboardPanel({
             <ResourceWaterlineKpiCard
               loading={monitorLoading && !monitorSummary}
               summary={monitorSummary}
-              hasSample={hasResourceSample}
+              hasSample={waterline.hasSample}
+              isStale={waterline.isStale}
+              sampledNodes={waterline.sampledNodes}
               onlineCount={metrics.agentConnections}
               collecting={collectingFleet}
               onRunCheck={canRunFleetCheck ? () => void handleRunFleetHealthCheck() : undefined}
@@ -481,7 +507,7 @@ export function DashboardPanel({
               value={metrics.activeSessions}
               icon={UsersIcon}
               tone={metrics.activeSessions > 0 ? "primary" : "muted"}
-              hint="控制台与终端 RPC 会话"
+              hint="当前打开的控制台与终端连接"
             />
           )}
           <KpiCard
@@ -610,6 +636,8 @@ function ResourceWaterlineKpiCard({
   loading,
   summary,
   hasSample,
+  isStale,
+  sampledNodes,
   onlineCount,
   collecting,
   onRunCheck,
@@ -618,6 +646,8 @@ function ResourceWaterlineKpiCard({
   loading: boolean
   summary: MonitorOverviewData["summary"] | null
   hasSample: boolean
+  isStale: boolean
+  sampledNodes: number
   onlineCount: number
   collecting: boolean
   onRunCheck?: () => void
@@ -643,9 +673,18 @@ function ResourceWaterlineKpiCard({
             <button
               type="button"
               onClick={onOpenMonitor}
+              title={
+                hasSample && isStale
+                  ? "数据来自最近一次巡检，距今已超过 15 分钟；可点击右上角「一键全网体检」更新"
+                  : undefined
+              }
               className="inline-flex items-center gap-0.5 text-2xs text-muted-foreground hover:text-foreground"
             >
-              {hasSample && summary ? `覆盖 ${summary.covered_assets}/${summary.total_assets}` : "监控"}
+              {hasSample && summary
+                ? isStale
+                  ? `最近采样 ${sampledNodes}/${Math.max(summary.total_assets, onlineCount)}（超 15 分钟）`
+                  : `覆盖 ${summary.covered_assets}/${summary.total_assets}`
+                : "监控"}
               <ChevronRightIcon width={11} height={11} />
             </button>
           )}
@@ -800,7 +839,7 @@ function AttentionSection({
                 {item.severity === "critical" ? "严重" : item.severity === "warning" ? "告警" : "离线"}
               </Badge>
               <span className="truncate font-mono font-medium text-foreground">{item.title}</span>
-              <span className="min-w-0 truncate text-muted-foreground">{item.detail}</span>
+              <span className="min-w-0 truncate text-muted-foreground" title={item.tooltip || item.detail}>{item.detail}</span>
             </div>
             <div className="flex shrink-0 items-center gap-1">
               {item.targetKey && inspectionEnabled && onOpenDestination && (
@@ -955,7 +994,7 @@ function NodeWorkbenchSection({
               <TableHeader>
                 <TableRow>
                   <TableHead>节点（实例 / 分组）</TableHead>
-                  <TableHead className="hidden md:table-cell">业务与栈标签</TableHead>
+                  <TableHead className="hidden md:table-cell">业务标签</TableHead>
                   <TableHead>实时水位 / 状态</TableHead>
                   <TableHead className="text-right">快捷操作</TableHead>
                 </TableRow>
@@ -970,12 +1009,8 @@ function NodeWorkbenchSection({
                         : "bg-success"
                   const visibleTags = tags.slice(0, 2)
                   const extraTags = Math.max(0, tags.length - visibleTags.length)
-                  const loadTone =
-                    telemetry?.status === "critical"
-                      ? "text-destructive"
-                      : telemetry?.status === "warning"
-                        ? "text-warning"
-                        : "text-muted-foreground"
+                  const loadTone = resolveNodeLoadTone(telemetry)
+                  const issueBadge = summarizeNodeIssueBadge(telemetry)
                   return (
                     <TableRow key={target.key} className="group">
                       <TableCell className="py-2">
@@ -1040,6 +1075,11 @@ function NodeWorkbenchSection({
                             <Badge variant="warning">独占中</Badge>
                           ) : (
                             <span className="text-xs text-muted-foreground">空闲</span>
+                          )}
+                          {issueBadge && (
+                            <Badge variant={issueBadge.variant} title={issueBadge.title}>
+                              {issueBadge.label}
+                            </Badge>
                           )}
                           {(target.active_ops || 0) > 0 && telemetry && (
                             <Badge variant="warning">{target.active_ops} 运行</Badge>
@@ -1181,10 +1221,20 @@ function NodeWorkbenchSection({
                               ))}
                             </div>
                             {telemetry && (telemetry.cpuPercent != null || telemetry.memoryPercent != null) && (
-                              <div className="mt-0.5 pl-3.5 font-mono text-2xs tabular-nums text-muted-foreground">
-                                {telemetry.cpuPercent != null ? `CPU ${telemetry.cpuPercent.toFixed(0)}%` : ""}
-                                {telemetry.cpuPercent != null && telemetry.memoryPercent != null ? " · " : ""}
-                                {telemetry.memoryPercent != null ? `内存 ${telemetry.memoryPercent.toFixed(0)}%` : ""}
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 pl-3.5">
+                                <span className={`font-mono text-2xs tabular-nums ${resolveNodeLoadTone(telemetry)}`}>
+                                  {telemetry.cpuPercent != null ? `CPU ${telemetry.cpuPercent.toFixed(0)}%` : ""}
+                                  {telemetry.cpuPercent != null && telemetry.memoryPercent != null ? " · " : ""}
+                                  {telemetry.memoryPercent != null ? `内存 ${telemetry.memoryPercent.toFixed(0)}%` : ""}
+                                </span>
+                                {(() => {
+                                  const badge = summarizeNodeIssueBadge(telemetry)
+                                  return badge ? (
+                                    <Badge variant={badge.variant} title={badge.title}>
+                                      {badge.label}
+                                    </Badge>
+                                  ) : null
+                                })()}
                               </div>
                             )}
                           </div>
@@ -1319,7 +1369,7 @@ function CoreAssetsCard({
   if (cmdbEnabled) {
     const machineHint =
       machineTags.totalMachines > 0
-        ? `已打标 ${machineTags.taggedMachines} · 未打标 ${machineTags.untaggedMachines}`
+        ? `已打标签 ${machineTags.taggedMachines} · 未打标签 ${machineTags.untaggedMachines}`
         : "物理机与虚拟机"
     tiles.push({
       id: "machines",
@@ -1334,7 +1384,7 @@ function CoreAssetsCard({
       id: "clusters",
       label: "K8s 集群",
       value: dashboard ? String(dashboard.clusters.length) : "—",
-      hint: dashboard ? `${totalNamespaces} 命名空间` : "Kubernetes 集群台账",
+      hint: dashboard ? `${totalNamespaces} 个命名空间` : "Kubernetes 集群台账",
       dest: { view: "assets", area: "clusters" },
     })
   }
@@ -1343,7 +1393,7 @@ function CoreAssetsCard({
       id: "systems",
       label: "业务系统",
       value: dashboard ? String(dashboard.systems) : "—",
-      hint: "服役系统与依赖拓扑",
+      hint: "已登记业务系统与关联关系",
       dest: { view: "assets", area: "systems" },
     })
   }
@@ -1388,9 +1438,10 @@ function CoreAssetsCard({
           <button
             type="button"
             onClick={() => onOpenDestination({ view: "assets", area: "machines" })}
+            title="这些机器尚未分配到具体业务系统，点击前往机器台账整理"
             className="text-2xs text-warning hover:underline"
           >
-            {unassignedCount} 台待归属
+            {unassignedCount} 台待分配业务
           </button>
         ) : null}
       </div>
@@ -1604,21 +1655,28 @@ function ActivityFeedCard({
   )
 }
 
-// 命令摘要只显示一行；超长或含 base64 时悬停看完整内容，点击展开。
+// 命令摘要只显示一行；系统内部调用翻译为易懂中文并在悬停时保留原始标识，超长命令可点击展开。
 function RecentActivityRow({ event }: { event: AuditEvent }) {
   const [expanded, setExpanded] = useState(false)
-  const preview = commandPreview(event.command_summary || event.action || "操作")
+  const humanized = humanizeAuditCommand(event)
+  const preview = commandPreview(humanized.label)
+  const hoverTitle = humanized.isInternal
+    ? `${humanized.label}（系统内部调用：${humanized.raw}）`
+    : preview.shortened
+      ? preview.title
+      : preview.full
   const targetLabel =
     event.cluster && event.instance ? `${event.cluster}/${event.instance}` : event.instance || ""
-  const actorAndTarget = [event.user_id, targetLabel].filter(Boolean).join(" · ")
+  const actorLabel = humanizeAuditActor(event.user_id)
+  const actorAndTarget = [actorLabel, targetLabel].filter(Boolean).join(" · ")
   return (
     <div className="py-2 text-xs first:pt-0 last:pb-0">
       <div className="flex items-center gap-1.5">
-        <ActionBadge action={event.action} />
+        <ActionBadge action={event.action} commandSummary={event.command_summary} />
         {preview.shortened ? (
           <button
             type="button"
-            title={preview.title}
+            title={hoverTitle}
             aria-expanded={expanded}
             onClick={() => setExpanded((v) => !v)}
             className="min-w-0 flex-1 truncate text-left text-foreground hover:underline"
@@ -1626,7 +1684,7 @@ function RecentActivityRow({ event }: { event: AuditEvent }) {
             {preview.text}
           </button>
         ) : (
-          <span title={preview.full} className="min-w-0 flex-1 truncate text-foreground">
+          <span title={hoverTitle} className="min-w-0 flex-1 truncate text-foreground">
             {preview.text}
           </span>
         )}
@@ -1640,7 +1698,7 @@ function RecentActivityRow({ event }: { event: AuditEvent }) {
       )}
       {expanded && (
         <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted/60 px-3 py-2 font-mono text-xs text-muted-foreground">
-          {preview.full}
+          {humanized.raw || preview.full}
         </pre>
       )}
     </div>
@@ -1765,29 +1823,11 @@ function StatusPill({ busy, activeOps = 0, status }: { busy?: boolean; activeOps
   return <Badge className="rounded-full">空闲</Badge>
 }
 
-function ActionBadge({ action }: { action?: string }) {
-  const map: Record<string, string> = {
-    exec: "命令",
-    shell: "命令",
-    ask: "AI",
-    agent_prompt: "AI",
-    read: "读取",
-    file_read: "读取",
-    write: "写入",
-    file_write: "写入",
-    push: "上传",
-    pull: "下载",
-    info: "信息",
-    node_info: "信息",
-    check: "检查",
-    check_deployment: "检查",
-    clean: "清理",
-    clean_workspace: "清理",
-  }
-  const key = (action || "").replace(/^doops_/, "")
+function ActionBadge({ action, commandSummary }: { action?: string; commandSummary?: string }) {
+  const label = humanizeAuditAction(action, { compact: true, commandSummary })
   return (
-    <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
-      {map[key] || key || "操作"}
+    <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground" title={action || undefined}>
+      {label}
     </span>
   )
 }
@@ -1797,8 +1837,8 @@ function StatusTag({ status }: { status?: string }) {
   const ok = status === "success" || status === "ok" || status === "completed"
   const fail = isFailedAuditStatus(status)
   const cls = ok ? "text-success" : fail ? "text-destructive" : "text-muted-foreground"
-  const label = ok ? "成功" : fail ? "失败" : status
-  return <span className={`shrink-0 text-2xs ${cls}`}>{label}</span>
+  const label = humanizeAuditStatus(status)
+  return <span className={`shrink-0 text-2xs ${cls}`} title={status}>{label}</span>
 }
 
 function busyReasonLabel(reason: string): string {

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import type { Session, Target } from "@/lib/client"
+import { humanizeAuditActor } from "@/lib/humanize-messages"
 import { describeInspectionRunTitle } from "@/lib/inspection-run-groups"
 import {
   ASSET_KIND_LABELS,
@@ -239,7 +240,7 @@ export function MonitorRunDetailView({
                 <span>
                   任务：<strong className="text-foreground">{describeInspectionRunTitle(run, skillNameBySlug, scheduleById)}</strong>
                   {" · "}触发：{TRIGGER_LABELS[run.trigger_kind] || run.trigger_kind}
-                  {" · "}执行人：{run.triggered_by || "system"}
+                  {" · "}执行人：{humanizeAuditActor(run.triggered_by)}
                 </span>
                 <span className="font-mono">
                   {fmtStamp(run.started_at_ms)} · 耗时 {fmtDuration(run.duration_ms)}
@@ -382,7 +383,11 @@ export function MonitorRunDetailView({
                         <Badge variant={itSt.variant}>{itSt.label}</Badge>
                         <strong className="text-sm text-foreground">{it.asset_name || it.asset_id}</strong>
                         <span className="font-mono text-xs text-muted-foreground">{it.cluster}/{it.instance}</span>
-                        {drivenSkillSlug && <Badge variant="primary">Skill: {drivenSkillSlug}</Badge>}
+                        {drivenSkillSlug && (
+                          <Badge variant="primary" title={`Skill: ${drivenSkillSlug}`}>
+                            {skillBySlug.get(drivenSkillSlug)?.name || drivenSkillSlug}
+                          </Badge>
+                        )}
                         <Badge variant="outline">{COLLECTOR_METHOD_LABELS[it.collector_method] || it.collector_method}</Badge>
                         <Badge variant="outline">{ASSET_KIND_LABELS[it.asset_kind] || it.asset_kind}</Badge>
                       </div>

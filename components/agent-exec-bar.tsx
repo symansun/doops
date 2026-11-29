@@ -216,7 +216,7 @@ export function AgentExecBar({
                   type="button"
                   size="sm"
                   variant={splitMode ? "ghost" : "default"}
-                  title={splitMode ? "通过独立 doops_shell 单条执行（不经过同屏交互终端）" : undefined}
+                  title={splitMode ? "单独执行此命令（不影响同屏交互终端会话）" : undefined}
                   onClick={() => { setOpen(true); void execute(block.command) }}
                   disabled={running || stopPending}
                 >
@@ -275,7 +275,7 @@ export function AgentExecBar({
                 }
               }}
               rows={1}
-              placeholder={`在 ${target.instance} 上执行（doops_shell，需要该目标的授权）`}
+              placeholder={`在 ${target.instance} 上执行命令（需要该节点的访问权限）`}
               className="flex-1 resize-y font-mono"
             />
             {running ? (

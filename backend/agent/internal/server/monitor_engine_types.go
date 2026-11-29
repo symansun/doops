@@ -211,42 +211,58 @@ type monitorRunItemRecord struct {
 }
 
 type monitorResourceSnapshot struct {
-	ID                int64          `json:"id,omitempty"`
-	Cluster           string         `json:"cluster"`
-	Instance          string         `json:"instance"`
-	AssetID           string         `json:"asset_id"`
-	AssetName         string         `json:"asset_name"`
-	AssetKind         string         `json:"asset_kind"`
-	Strategy          string         `json:"strategy"`
-	CollectorMethod   string         `json:"collector_method"`
-	CollectedAtMs     int64          `json:"collected_at_ms"`
-	RunID             string         `json:"run_id,omitempty"`
-	Status            string         `json:"status"`
-	Online            bool           `json:"online"`
-	Stale             bool           `json:"stale"`
-	CPUCores          *float64       `json:"cpu_cores,omitempty"`
-	CPUTotalCores     *float64       `json:"cpu_total_cores,omitempty"`
-	CPUPercent        *float64       `json:"cpu_percent,omitempty"`
-	MemoryUsedBytes   *float64       `json:"memory_used_bytes,omitempty"`
-	MemoryTotalBytes  *float64       `json:"memory_total_bytes,omitempty"`
-	MemoryPercent     *float64       `json:"memory_percent,omitempty"`
-	DiskUsedBytes     *float64       `json:"disk_used_bytes,omitempty"`
-	DiskTotalBytes    *float64       `json:"disk_total_bytes,omitempty"`
-	DiskPercent       *float64       `json:"disk_percent,omitempty"`
-	NetBytesPerSec    *float64       `json:"net_bytes_per_sec,omitempty"`
-	DiskIOPS          *float64       `json:"disk_iops,omitempty"`
-	DiskLatencyMs     *float64       `json:"disk_latency_ms,omitempty"`
-	GPUPercent        *float64       `json:"gpu_percent,omitempty"`
-	ResponseTimeMs    *float64       `json:"response_time_ms,omitempty"`
-	ErrorRate         *float64       `json:"error_rate,omitempty"`
-	ActiveConnections *float64       `json:"active_connections,omitempty"`
-	RequestsPerSec    *float64       `json:"requests_per_sec,omitempty"`
-	UptimeSeconds     *float64       `json:"uptime_seconds,omitempty"`
-	Load1m            *float64       `json:"load_1m,omitempty"`
-	OSInfo            string         `json:"os_info,omitempty"`
-	KernelInfo        string         `json:"kernel_info,omitempty"`
-	Tags              []string       `json:"tags"`
-	Details           map[string]any `json:"details,omitempty"`
+	ID                int64                  `json:"id,omitempty"`
+	Cluster           string                 `json:"cluster"`
+	Instance          string                 `json:"instance"`
+	AssetID           string                 `json:"asset_id"`
+	AssetName         string                 `json:"asset_name"`
+	AssetKind         string                 `json:"asset_kind"`
+	Strategy          string                 `json:"strategy"`
+	CollectorMethod   string                 `json:"collector_method"`
+	CollectedAtMs     int64                  `json:"collected_at_ms"`
+	RunID             string                 `json:"run_id,omitempty"`
+	Status            string                 `json:"status"`
+	Online            bool                   `json:"online"`
+	Stale             bool                   `json:"stale"`
+	CPUCores          *float64               `json:"cpu_cores,omitempty"`
+	CPUTotalCores     *float64               `json:"cpu_total_cores,omitempty"`
+	CPUPercent        *float64               `json:"cpu_percent,omitempty"`
+	MemoryUsedBytes   *float64               `json:"memory_used_bytes,omitempty"`
+	MemoryTotalBytes  *float64               `json:"memory_total_bytes,omitempty"`
+	MemoryPercent     *float64               `json:"memory_percent,omitempty"`
+	DiskUsedBytes     *float64               `json:"disk_used_bytes,omitempty"`
+	DiskTotalBytes    *float64               `json:"disk_total_bytes,omitempty"`
+	DiskPercent       *float64               `json:"disk_percent,omitempty"`
+	NetBytesPerSec    *float64               `json:"net_bytes_per_sec,omitempty"`
+	DiskIOPS          *float64               `json:"disk_iops,omitempty"`
+	DiskLatencyMs     *float64               `json:"disk_latency_ms,omitempty"`
+	GPUPercent        *float64               `json:"gpu_percent,omitempty"`
+	ResponseTimeMs    *float64               `json:"response_time_ms,omitempty"`
+	ErrorRate         *float64               `json:"error_rate,omitempty"`
+	ActiveConnections *float64               `json:"active_connections,omitempty"`
+	RequestsPerSec    *float64               `json:"requests_per_sec,omitempty"`
+	UptimeSeconds     *float64               `json:"uptime_seconds,omitempty"`
+	Load1m            *float64               `json:"load_1m,omitempty"`
+	OSInfo            string                 `json:"os_info,omitempty"`
+	KernelInfo        string                 `json:"kernel_info,omitempty"`
+	Tags              []string               `json:"tags"`
+	Details           map[string]any         `json:"details,omitempty"`
+	Issues            []monitorResourceIssue `json:"issues,omitempty"`
+	IssueSummary      string                 `json:"issue_summary,omitempty"`
+}
+
+// monitorResourceIssue carries the concrete abnormal inspection check(s) that
+// caused a monitorResourceSnapshot to enter warning/critical/error status so
+// callers (for example the Console Home attention panel) can report the real
+// cause (compliance drift vs disk usage vs security alert) instead of blaming
+// healthy CPU/memory numbers.
+type monitorResourceIssue struct {
+	ID       string `json:"id,omitempty"`
+	Name     string `json:"name"`
+	Category string `json:"category,omitempty"`
+	Status   string `json:"status"`
+	Value    string `json:"value,omitempty"`
+	Detail   string `json:"detail,omitempty"`
 }
 
 type monitorOverviewSummary struct {
