@@ -24,7 +24,7 @@ import {
   type MCPSyncTargetResult,
   type PlatformMCPServerRecord,
 } from "@/lib/mcp-registry"
-import { Badge, Button, Card, CardContent, EmptyState, FilterBar, Inline, Input, PageHeader, Select, Skeleton, Stack, StatusBanner, Switch, Textarea } from "./ui"
+import { Badge, Button, Card, CardContent, EmptyState, FilterBar, Inline, Input, PageHeader, PageSection, Select, Skeleton, Stack, StatusBanner, Switch, Textarea } from "./ui"
 
 function fmtStamp(ms?: number): string {
   if (!ms || !Number.isFinite(ms)) return "尚未探测"
@@ -48,11 +48,13 @@ function parseKeyValueLines(raw: string, sep: "=" | ":"): Record<string, string>
 export function MCPRegistryPanel({
   session,
   targets,
+  embedded = false,
   onOpenSkills,
   onOpenInspection,
 }: {
   session: Session
   targets: Target[]
+  embedded?: boolean
   onOpenSkills?: () => void
   onOpenInspection?: () => void
 }) {
@@ -288,39 +290,55 @@ export function MCPRegistryPanel({
   const customCount = servers.filter((s) => s.scope === "custom").length
   const totalTools = servers.reduce((sum, s) => sum + (s.tools?.length || 0), 0)
 
+  const headerBadges = (
+    <>
+      <Badge variant="outline">内置 {systemCount}</Badge>
+      <Badge variant="outline">自定义 {customCount}</Badge>
+      {totalTools > 0 && <Badge variant="primary">已探测工具 {totalTools}</Badge>}
+    </>
+  )
+  const headerActions = (
+    <>
+      {!embedded && onOpenSkills && (
+        <Button size="sm" variant="ghost" onClick={onOpenSkills}>
+          Skill 管理
+        </Button>
+      )}
+      {onOpenInspection && (
+        <Button size="sm" variant="ghost" onClick={onOpenInspection}>
+          智能巡检
+        </Button>
+      )}
+      {isAdmin && (
+        <Button size="sm" variant="primary" onClick={() => (formOpen ? setFormOpen(false) : openNewForm())}>
+          <Plus width={14} height={14} />
+          {formOpen ? "收起表单" : "接入 MCP"}
+        </Button>
+      )}
+    </>
+  )
+
   return (
     <section aria-label="MCP 管理" className="space-y-4">
-      <PageHeader
-        title="MCP 管理"
-        badge={
-          <>
-            <Badge variant="outline">内置 {systemCount}</Badge>
-            <Badge variant="outline">自定义 {customCount}</Badge>
-            {totalTools > 0 && <Badge variant="primary">已探测工具 {totalTools}</Badge>}
-          </>
-        }
-        description="管理 Agent 真实挂载的 MCP Server（stdio / HTTP / SSE），执行真实 JSON-RPC tools/list 探测并同步至目标 settings.json，供 AI 助手与智能巡检统一调用。"
-        actions={
-          <>
-            {onOpenSkills && (
-              <Button size="sm" variant="ghost" onClick={onOpenSkills}>
-                Skill 管理
-              </Button>
-            )}
-            {onOpenInspection && (
-              <Button size="sm" variant="ghost" onClick={onOpenInspection}>
-                智能巡检
-              </Button>
-            )}
-            {isAdmin && (
-              <Button size="sm" variant="primary" onClick={() => (formOpen ? setFormOpen(false) : openNewForm())}>
-                <Plus width={14} height={14} />
-                {formOpen ? "收起表单" : "接入 MCP"}
-              </Button>
-            )}
-          </>
-        }
-      />
+      {embedded ? (
+        <PageSection
+          title={
+            <span className="inline-flex flex-wrap items-center gap-2">
+              <span>MCP 工具服务</span>
+              {headerBadges}
+            </span>
+          }
+          description="管理 Agent 真实挂载的 MCP Server（stdio / HTTP / SSE），执行真实 JSON-RPC tools/list 探测并同步至目标 settings.json。"
+          actions={headerActions}
+        />
+      ) : (
+        <PageHeader
+          title="MCP 管理"
+          badge={headerBadges}
+          description="管理 Agent 真实挂载的 MCP Server（stdio / HTTP / SSE），执行真实 JSON-RPC tools/list 探测并同步至目标 settings.json，供 AI 助手与智能巡检统一调用。"
+          actions={headerActions}
+        />
+      )}
 
       {/* Action Toolbar */}
       <FilterBar className="justify-between">
@@ -369,6 +387,11 @@ export function MCPRegistryPanel({
         </Inline>
       </FilterBar>
 
+      {session.demo && (
+        <StatusBanner tone="info">
+          演示模式：当前展示内置 MCP 工具服务示例清单；接入自定义 MCP、执行在线 tools/list 探测或同步到节点需连接真实 Gateway 会话。
+        </StatusBanner>
+      )}
       {error && <StatusBanner tone="error">{error}</StatusBanner>}
       {notice && <StatusBanner tone="info">{notice}</StatusBanner>}
 

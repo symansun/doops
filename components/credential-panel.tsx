@@ -366,11 +366,11 @@ export function CredentialPanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-card px-4 py-3">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-card/60 px-4 py-3 sm:px-6">
+        <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <KeyIcon width={17} height={17} className="text-primary" />
-            <h2 className="text-sm font-semibold text-foreground">凭据资源</h2>
+            <KeyIcon width={17} height={17} className="shrink-0 text-primary" />
+            <h2 className="text-base font-semibold tracking-tight text-foreground">凭据资源</h2>
           </div>
           <p className="mt-0.5 text-xs text-muted-foreground">
             {target
@@ -378,7 +378,7 @@ export function CredentialPanel({
               : "我管理的凭据 · 绑定或导入需先选择目标"}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           {target && <SegmentedControl
             value={view}
             onChange={setView}
@@ -415,7 +415,7 @@ export function CredentialPanel({
         <StatusBanner
           tone={modelActivated ? "success" : "info"}
           compact
-          className="flex flex-wrap items-center justify-between gap-2 rounded-none border-x-0 border-t-0 px-4"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-none border-x-0 border-t-0 px-4 sm:px-6"
         >
           <span className="min-w-0 flex-1 text-xs">
             {modelActivated
@@ -436,7 +436,7 @@ export function CredentialPanel({
       <div
         role="group"
         aria-label="按凭据类型筛选"
-        className="flex flex-wrap items-center gap-1.5 border-b bg-muted/20 px-4 py-2"
+        className="flex flex-wrap items-center gap-1.5 border-b bg-card/30 px-4 py-2 sm:px-6"
       >
         <Button
           type="button"
@@ -463,12 +463,12 @@ export function CredentialPanel({
       </div>
 
       {error && (
-        <StatusBanner tone="error" compact className="rounded-none border-x-0 border-t-0 px-4">
+        <StatusBanner tone="error" compact className="rounded-none border-x-0 border-t-0 px-4 sm:px-6">
           {error}
         </StatusBanner>
       )}
       {notice && (
-        <StatusBanner tone="success" compact className="flex items-center gap-2 rounded-none border-x-0 border-t-0 px-4">
+        <StatusBanner tone="success" compact className="flex items-center gap-2 rounded-none border-x-0 border-t-0 px-4 sm:px-6">
           <CheckIcon width={14} height={14} /> {notice}
         </StatusBanner>
       )}
@@ -491,18 +491,18 @@ export function CredentialPanel({
         />
       )}
 
-      <div className="min-h-0 flex-1 overflow-auto">
-        <Table bare className="min-w-full border-collapse text-sm">
-          <TableHeader className="sticky top-0 z-20 bg-card">
+      <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
+        <Table wrapperClassName="rounded-lg border bg-card" className="min-w-full border-collapse text-sm">
+          <TableHeader className="bg-muted/30">
             <TableRow className="hover:bg-transparent">
               <TableHead className="w-60 px-4 py-2.5">名称</TableHead>
               <TableHead className="w-32">类型</TableHead>
-              <TableHead className="w-16">归属</TableHead>
-              <TableHead className="w-20">状态</TableHead>
+              <TableHead className="w-20">归属</TableHead>
+              <TableHead className="w-24">状态</TableHead>
               <TableHead>
                 {view === "target" ? "目标绑定" : "版本 / 目标绑定"}
               </TableHead>
-              <TableHead className="sticky right-0 w-60 border-l bg-card text-right">操作</TableHead>
+              <TableHead className="px-4 text-right">操作</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -599,7 +599,7 @@ export function CredentialPanel({
                     </div>
                   )}
                 </TableCell>
-                <TableCell className="sticky right-0 z-10 border-l border-border/60 bg-background py-3 align-top">
+                <TableCell className="px-4 py-3 align-top">
                   <div className="flex flex-wrap justify-end gap-1.5 [&>button]:whitespace-nowrap">
                     <Button size="sm" onClick={() => setAction({ kind: "version", credential: resource, version })}>详情</Button>
                     {target && view === "managed" && resource.state === "active" && canImportFromSecret(resource.type) && (

@@ -139,12 +139,12 @@ function Toolbar({
   children?: React.ReactNode
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-card/50 px-4 py-3">
-      <div>
-        <h2 className="text-sm font-semibold text-foreground">{title}</h2>
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-card/60 px-4 py-3 sm:px-6">
+      <div className="min-w-0 flex-1">
+        <h2 className="text-base font-semibold tracking-tight text-foreground">{title}</h2>
         <p className="text-xs text-muted-foreground">{desc}</p>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         {children}
         <Button
           onClick={onRefresh}
@@ -302,7 +302,7 @@ function InstancesView({ session }: { session: Session }) {
         </div>
       )}
       <div className="p-4">
-        <Table>
+        <Table wrapperClassName="rounded-lg border bg-card">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead>状态</TableHead>
@@ -581,7 +581,7 @@ function UsersView({ session }: { session: Session }) {
       )}
 
       <div className="p-4">
-        <Table>
+        <Table wrapperClassName="rounded-lg border bg-card">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead>用户名</TableHead>
@@ -890,7 +890,7 @@ function GrantsView({ session }: { session: Session }) {
       )}
 
       <div className="p-4">
-        <Table>
+        <Table wrapperClassName="rounded-lg border bg-card">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead>用户</TableHead>
@@ -1087,7 +1087,7 @@ function TokensView({ session }: { session: Session }) {
       )}
 
       <div className="p-4">
-        <Table>
+        <Table wrapperClassName="rounded-lg border bg-card">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead>备注名</TableHead>

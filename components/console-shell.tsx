@@ -1738,8 +1738,8 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             </section>
           ) : tab === "ask" ? null : (
             <>
-              {/* files / ask / kb / terminal 面板自带头部，避免重复占一行 */}
-              {tab !== "files" && tab !== "kb" && tab !== "terminal" && (
+              {/* files / ask / kb / terminal / credentials 面板自带头部或不使用会话输入，避免重复占一行 */}
+              {tab !== "files" && tab !== "kb" && tab !== "terminal" && tab !== "credentials" && (
                 <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-b bg-card px-4 py-1.5">
                   <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     session

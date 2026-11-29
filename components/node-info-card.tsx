@@ -84,7 +84,7 @@ export function NodeInfoCard({
         <h3 className="text-sm font-semibold text-foreground">节点信息</h3>
       </div>
       <p className="mt-1 text-xs text-muted-foreground">
-        通过 doops_node_info 读取 {target.instance} 的系统信息与工具链可用性。
+        实时采集 {target.instance} 的系统运行信息、磁盘内存状态与工具链可用性。
       </p>
       <div className="mt-3">
         <Button size="sm" onClick={() => void readNodeInfo()} disabled={running || !online}>

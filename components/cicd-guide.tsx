@@ -177,10 +177,10 @@ jobs:
   }, [provider, gw])
 
   return (
-    <div className="px-4 py-10">
+    <div className="px-4 py-6 sm:px-6">
       {/* 标题 */}
       <PageHeader
-        className="mb-8"
+        className="mb-6"
         title="将 DoOps 接入 CI/CD"
         badge={
           <Badge variant="outline" className="gap-1">

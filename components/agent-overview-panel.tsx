@@ -78,21 +78,23 @@ export function AgentOverviewPanel({
   ]
 
   return (
-    <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card/60 px-4 sm:px-6">
         <PageTabs
           ariaLabel="Agent 概览视图"
           value={subTab}
           onChange={changeSubTab}
           items={items}
+          className="border-b-0 bg-transparent px-0"
         />
         {monitorEnabled && onOpenResourceMonitor && (
-          <Button type="button" size="sm" variant="ghost" onClick={onOpenResourceMonitor}>
+          <Button type="button" size="sm" variant="ghost" className="shrink-0" onClick={onOpenResourceMonitor}>
             查看资源监控
           </Button>
         )}
       </div>
 
+      <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4 sm:p-6">
       {subTab === "summary" && (
         <div className="space-y-4">
           <CurrentMachineSection selected={target} />
@@ -157,6 +159,7 @@ export function AgentOverviewPanel({
           />
         </div>
       )}
+      </div>
     </div>
   )
 }
