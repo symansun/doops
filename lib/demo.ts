@@ -903,6 +903,56 @@ export async function demoCallTool(
     return
   }
 
+  if (tool === "doops_kb") {
+    const operation = String(args.operation || "list")
+    const name = String(args.name || "").trim()
+    onEvent({ type: "open" })
+    await sleep(120)
+    if (operation === "list") {
+      const documents = Object.keys(DEMO_KB)
+        .map((path) => path.replace(/^\/root\/kb\//, ""))
+        .sort((a, b) => a.localeCompare(b))
+        .map((docName) => ({ name: docName }))
+      onEvent({
+        type: "result",
+        result: { content: [{ type: "text", text: JSON.stringify({ root: "/root/kb", documents }) }] },
+      })
+      onEvent({ type: "done" })
+      return
+    }
+    if (operation === "read") {
+      const fullPath = `/root/kb/${name}`
+      if (!Object.prototype.hasOwnProperty.call(DEMO_KB, fullPath)) {
+        demoToolError(onEvent, `知识库文档不存在：${name}`)
+      }
+      onEvent({
+        type: "result",
+        result: { content: [{ type: "text", text: DEMO_KB[fullPath] }] },
+      })
+      onEvent({ type: "done" })
+      return
+    }
+    if (operation === "write") {
+      if (!name) demoToolError(onEvent, "文档名不能为空")
+      DEMO_KB[`/root/kb/${name}`] = String(args.content ?? "")
+      onEvent({
+        type: "result",
+        result: { content: [{ type: "text", text: "写入成功 (演示模式)" }] },
+      })
+      onEvent({ type: "done" })
+      return
+    }
+    if (operation === "delete") {
+      delete DEMO_KB[`/root/kb/${name}`]
+      onEvent({
+        type: "result",
+        result: { content: [{ type: "text", text: "删除成功 (演示模式)" }] },
+      })
+      onEvent({ type: "done" })
+      return
+    }
+  }
+
   // 以下两个工具的参数、成功文本和报错文本与 Agent 一致
   // （backend/agent/internal/server/workspace_upload.go）；失败时和真实 callTool
   // 一样先推 error 事件再抛出同一错误。

@@ -835,6 +835,7 @@ export function PluginCenterPanel({
             session={session}
             targets={targets}
             initialSlug={initialSkillSlug}
+            embedded
             onOpenInspection={onOpenInspection}
             onOpenMcp={() => onSubTabChange("mcp")}
           />
@@ -844,6 +845,7 @@ export function PluginCenterPanel({
           <MCPRegistryPanel
             session={session}
             targets={targets}
+            embedded
             onOpenSkills={() => onSubTabChange("skills")}
             onOpenInspection={() => onOpenInspection?.()}
           />

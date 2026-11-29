@@ -529,6 +529,8 @@ const AUDIT_ACTION_LABELS: Record<string, { full: string; compact: string }> = {
   admin: { full: "平台管理", compact: "管理" },
   "edge:admin": { full: "边缘通道管理", compact: "通道" },
   "edge:view": { full: "查看边缘通道", compact: "通道" },
+  "monitor:run": { full: "定时巡检", compact: "巡检" },
+  "asset_monitor:collect": { full: "资源指标采集", compact: "采集" },
 }
 
 const AUDIT_STATUS_LABELS: Record<string, string> = {

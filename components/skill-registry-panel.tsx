@@ -41,7 +41,7 @@ import {
   type SkillSyncTargetResult,
 } from "@/lib/skills-registry"
 import { InspectionArtifactViewer } from "./inspection-artifact-viewer"
-import { Badge, Button, Card, CardContent, EmptyState, FilterBar, Inline, Input, PageHeader, PageTabs, Select, Skeleton, Stack, StatusBanner, Switch, Textarea } from "./ui"
+import { Badge, Button, Card, CardContent, EmptyState, FilterBar, Inline, Input, PageHeader, PageSection, PageTabs, Select, Skeleton, Stack, StatusBanner, Switch, Textarea } from "./ui"
 
 const CUSTOM_SKILL_TEMPLATE = `---
 name: custom-nginx-audit
@@ -72,12 +72,14 @@ export function SkillRegistryPanel({
   session,
   targets,
   initialSlug,
+  embedded = false,
   onOpenInspection,
   onOpenMcp,
 }: {
   session: Session
   targets: Target[]
   initialSlug?: string
+  embedded?: boolean
   onOpenInspection?: (runId?: string) => void
   onOpenMcp?: () => void
 }) {
@@ -539,45 +541,61 @@ export function SkillRegistryPanel({
 
   const onlineTargetsCount = onlineTargets.length
 
+  const headerBadges = (
+    <>
+      <Badge variant="primary">系统 {counts.system}</Badge>
+      <Badge variant="success">自定义 {counts.custom}</Badge>
+      <Badge variant="outline">在线 Agent {onlineTargetsCount}</Badge>
+    </>
+  )
+  const headerActions = (
+    <>
+      <Button size="sm" variant="primary" onClick={() => openNewSkill("custom")}>
+        <Upload width={14} height={14} />
+        上传 / 新建 Skill
+      </Button>
+      <Button size="sm" disabled={busy || onlineTargetsCount === 0} onClick={() => void handleSync()}>
+        <Send width={14} height={14} />
+        同步至在线 Agent
+      </Button>
+      {!embedded && onOpenMcp && (
+        <Button size="sm" variant="ghost" onClick={onOpenMcp}>
+          MCP 管理
+        </Button>
+      )}
+      {onOpenInspection && (
+        <Button size="sm" variant="ghost" onClick={() => onOpenInspection()}>
+          智能巡检
+        </Button>
+      )}
+      <Button size="sm" variant="ghost" disabled={loading || agentLoading} onClick={reload}>
+        <RefreshCw width={14} height={14} className={loading || agentLoading ? "animate-spin" : ""} />
+        刷新
+      </Button>
+    </>
+  )
+
   return (
     <section aria-label="Skill 管理" className="space-y-4">
-      <PageHeader
-        title="Skill 管理"
-        badge={
-          <>
-            <Badge variant="primary">系统 {counts.system}</Badge>
-            <Badge variant="success">自定义 {counts.custom}</Badge>
-            <Badge variant="outline">在线 Agent {onlineTargetsCount}</Badge>
-          </>
-        }
-        description="文件目录化托管 Skill（支持 .md / .zip），统一同步至在线 Agent /root/.agent/skills/ 并直接在线试跑验证，供 AI 助手与智能巡检共同调用。"
-        actions={
-          <>
-            <Button size="sm" variant="primary" onClick={() => openNewSkill("custom")}>
-              <Upload width={14} height={14} />
-              上传 / 新建 Skill
-            </Button>
-            <Button size="sm" disabled={busy || onlineTargetsCount === 0} onClick={() => void handleSync()}>
-              <Send width={14} height={14} />
-              同步至在线 Agent
-            </Button>
-            {onOpenMcp && (
-              <Button size="sm" variant="ghost" onClick={onOpenMcp}>
-                MCP 管理
-              </Button>
-            )}
-            {onOpenInspection && (
-              <Button size="sm" variant="ghost" onClick={() => onOpenInspection()}>
-                智能巡检
-              </Button>
-            )}
-            <Button size="sm" variant="ghost" disabled={loading || agentLoading} onClick={reload}>
-              <RefreshCw width={14} height={14} className={loading || agentLoading ? "animate-spin" : ""} />
-              刷新
-            </Button>
-          </>
-        }
-      />
+      {embedded ? (
+        <PageSection
+          title={
+            <span className="inline-flex flex-wrap items-center gap-2">
+              <span>Skill 能力包</span>
+              {headerBadges}
+            </span>
+          }
+          description="文件目录化托管 Skill（支持 .md / .zip），统一同步至在线 Agent /root/.agent/skills/ 并直接在线试跑验证。"
+          actions={headerActions}
+        />
+      ) : (
+        <PageHeader
+          title="Skill 管理"
+          badge={headerBadges}
+          description="文件目录化托管 Skill（支持 .md / .zip），统一同步至在线 Agent /root/.agent/skills/ 并直接在线试跑验证，供 AI 助手与智能巡检共同调用。"
+          actions={headerActions}
+        />
+      )}
 
       <PageTabs
         ariaLabel="Skill 管理视图"

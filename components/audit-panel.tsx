@@ -126,7 +126,24 @@ export function AuditPanel({
 
   return (
     <div className="flex h-full flex-col">
-      <FilterBar className="justify-between gap-3 rounded-none border-x-0 border-t-0 bg-card px-4 py-3">
+      {!operationId && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-card/60 px-4 py-3 sm:px-6">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <HistoryIcon width={16} height={16} className="shrink-0 text-primary" />
+              <h2 className="text-base font-semibold tracking-tight text-foreground">审计记录</h2>
+              <Badge variant="outline" className="font-mono">{target.cluster}/{target.instance}</Badge>
+            </div>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              追溯命令执行、AI 操作、凭据变更与巡检运行的完整回执与耗时。
+            </p>
+          </div>
+          <Button onClick={() => load()} disabled={loading} size="sm" className="shrink-0">
+            <RefreshIcon width={14} height={14} className={loading ? "animate-spin" : ""} /> 刷新
+          </Button>
+        </div>
+      )}
+      <FilterBar className="justify-between gap-3 rounded-none border-x-0 border-t-0 bg-card/30 px-4 py-2.5 sm:px-6">
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <Select
             value={scope}
@@ -209,13 +226,15 @@ export function AuditPanel({
           {scope === "session" && (
             <span className="break-all font-mono text-sm text-foreground">{sessionId}</span>
           )}
-          <Button
-            onClick={() => load()}
-            disabled={loading}
-            size="sm"
-          >
-            <RefreshIcon width={14} height={14} className={loading ? "animate-spin" : ""} /> 刷新
-          </Button>
+          {operationId && (
+            <Button
+              onClick={() => load()}
+              disabled={loading}
+              size="sm"
+            >
+              <RefreshIcon width={14} height={14} className={loading ? "animate-spin" : ""} /> 刷新
+            </Button>
+          )}
         </div>
         <div className="flex w-full flex-wrap items-center gap-3 text-sm text-muted-foreground">
           <label className="flex min-w-0 flex-wrap items-center gap-2">开始时间<Input type="datetime-local" aria-label="开始时间" value={since} onChange={(e) => setSince(e.target.value)} /></label>
@@ -224,7 +243,7 @@ export function AuditPanel({
         </div>
       </FilterBar>
 
-      <div className="flex-1 overflow-y-auto p-4">
+      <div className="flex-1 overflow-y-auto p-4 sm:p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <p className="max-w-4xl text-sm leading-6 text-muted-foreground">
             普通用户仅查看本人记录；管理员可查看全局，凭据审计另按授权范围可见。

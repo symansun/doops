@@ -2,7 +2,7 @@
 
 import { Boxes, Send, Square } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
-import { Button, Checkbox, Input, Select, SegmentedControl, StatusBanner } from "./ui"
+import { Button, Card, CardContent, Checkbox, Input, Select, SegmentedControl, StatusBanner } from "./ui"
 import { callTool, extractText, type Session, type Target, type ToolCancel } from "@/lib/client"
 import {
   appendImageOutput,
@@ -217,11 +217,11 @@ export function ImagePanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-card px-4 py-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <Boxes aria-hidden="true" className="size-4 text-primary" />
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-card/60 px-4 py-3 sm:px-6">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <Boxes aria-hidden="true" className="size-4 shrink-0 text-primary" />
           <div className="min-w-0">
-            <h2 className="truncate text-sm font-semibold text-foreground">镜像工作台</h2>
+            <h2 className="truncate text-base font-semibold tracking-tight text-foreground">镜像工作台</h2>
             <p className="truncate text-xs text-muted-foreground">BuildKit · Skopeo · {target.cluster}/{target.instance}</p>
           </div>
         </div>
@@ -234,11 +234,13 @@ export function ImagePanel({
         />
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        <form
-          className="flex w-full flex-col gap-3"
-          onSubmit={(event) => { event.preventDefault(); void run() }}
-        >
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+        <Card>
+          <CardContent className="p-4 sm:p-5">
+            <form
+              className="flex w-full flex-col gap-3"
+              onSubmit={(event) => { event.preventDefault(); void run() }}
+            >
           <p className="text-xs text-muted-foreground">{current.hint}。私有 Registry 使用 Gateway 为本目标下发的 authfile，界面不接收凭据内容；只有目标把 authfile 放在别处时才需要填写远端路径。</p>
           <fieldset disabled={running} className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
             {mode === "build" && (
@@ -341,6 +343,8 @@ export function ImagePanel({
             {stopNote && <span role="status" className="text-xs text-muted-foreground">{stopNote}</span>}
           </div>
         </form>
+          </CardContent>
+        </Card>
 
         {summary && (
           <section aria-label="执行结果" className="mt-4 w-full rounded-md border bg-card p-3 text-xs">
