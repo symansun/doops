@@ -839,6 +839,7 @@ func (h *GatewayHub) populatePlatformUsage(
 		whereParts = append(whereParts, "(user_id = ? OR credential_id IN (SELECT id FROM credentials WHERE owner_id = ?))")
 		args = append(args, auth.UserID, auth.UserID)
 	}
+	whereParts, args = appendVisibleTargetFilter(whereParts, args, visibleTargetKeys, isAdmin)
 	whereClause := strings.Join(whereParts, " AND ")
 
 	type actionAccum struct {
@@ -1172,6 +1173,7 @@ func (h *GatewayHub) populatePlatformUsage(
 		runWhere = append(runWhere, "(user_id = ? OR credential_id IN (SELECT id FROM credentials WHERE owner_id = ?))")
 		runArgs = append(runArgs, auth.UserID, auth.UserID)
 	}
+	runWhere, runArgs = appendVisibleTargetFilter(runWhere, runArgs, visibleTargetKeys, isAdmin)
 	runningOps, err := queryPlatformAuditItems(ctx, tx, strings.Join(runWhere, " AND "), runArgs, 30, now, resolveUserName)
 	if err != nil {
 		return err
@@ -1194,6 +1196,32 @@ func (h *GatewayHub) populatePlatformUsage(
 		resp.DetachedTasks = h.listVisibleDetachedTasks(auth.UserID, isAdmin, resp.Cluster, resolveUserName)
 	}
 	return nil
+}
+
+func appendVisibleTargetFilter(where []string, args []any, visibleTargetKeys map[string]bool, isAdmin bool) ([]string, []any) {
+	if isAdmin {
+		return where, args
+	}
+	targetClauses := make([]string, 0, len(visibleTargetKeys))
+	targetKeys := make([]string, 0, len(visibleTargetKeys))
+	for key := range visibleTargetKeys {
+		targetKeys = append(targetKeys, key)
+	}
+	sort.Strings(targetKeys)
+	for _, key := range targetKeys {
+		cluster, instance, ok := strings.Cut(key, "/")
+		if !ok || cluster == "" || instance == "" {
+			continue
+		}
+		targetClauses = append(targetClauses, "(cluster = ? AND instance = ?)")
+		args = append(args, cluster, instance)
+	}
+	targetScope := "(cluster = '' AND instance = '')"
+	if len(targetClauses) > 0 {
+		targetScope += " OR " + strings.Join(targetClauses, " OR ")
+	}
+	where = append(where, "("+targetScope+")")
+	return where, args
 }
 
 func queryPlatformAuditItems(

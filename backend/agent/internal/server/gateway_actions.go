@@ -26,6 +26,7 @@ const (
 	ActionCredentialRevoke   GatewayAction = "credential:revoke"
 	ActionCredentialAudit    GatewayAction = "credential:audit"
 	ActionAdmin              GatewayAction = "admin"
+	ActionAccount            GatewayAction = "account"
 	ActionEdgeAdmin          GatewayAction = "edge:admin"
 	ActionEdgeView           GatewayAction = "edge:view"
 )

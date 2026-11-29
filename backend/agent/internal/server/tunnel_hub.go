@@ -76,6 +76,42 @@ type targetResponse struct {
 	Targets []GatewayTarget `json:"targets"`
 }
 
+type publicGatewayTarget struct {
+	Cluster                  string    `json:"cluster"`
+	Instance                 string    `json:"instance"`
+	Key                      string    `json:"key"`
+	ConnectedAt              time.Time `json:"connected_at"`
+	LastSeen                 time.Time `json:"last_seen"`
+	Busy                     bool      `json:"busy"`
+	Status                   string    `json:"status"`
+	Enrolled                 bool      `json:"enrolled"`
+	Mode                     string    `json:"mode,omitempty"`
+	KubernetesAvailable      *bool     `json:"kubernetes_available,omitempty"`
+	ManifestRevision         uint64    `json:"manifest_revision,omitempty"`
+	ManifestClusterAvailable *bool     `json:"manifest_cluster_available,omitempty"`
+}
+
+type publicTargetResponse struct {
+	Targets []publicGatewayTarget `json:"targets"`
+}
+
+func publicGatewayTargetFrom(target GatewayTarget) publicGatewayTarget {
+	return publicGatewayTarget{
+		Cluster:                  target.Cluster,
+		Instance:                 target.Instance,
+		Key:                      target.Key,
+		ConnectedAt:              target.ConnectedAt,
+		LastSeen:                 target.LastSeen,
+		Busy:                     target.Busy,
+		Status:                   target.Status,
+		Enrolled:                 target.Enrolled,
+		Mode:                     target.Mode,
+		KubernetesAvailable:      target.KubernetesAvailable,
+		ManifestRevision:         target.ManifestRevision,
+		ManifestClusterAvailable: target.ManifestClusterAvailable,
+	}
+}
+
 func NewGatewayHub(store *GatewayStore, opts GatewayHubOptions) *GatewayHub {
 	registry, err := NewAgentRegistry(store)
 	if err != nil {
@@ -164,6 +200,9 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/ws", HandleRetiredInboundWS)
 	mux.HandleFunc("/v1/auth/login", h.HandleAuthLogin)
 	mux.HandleFunc("/v1/auth/me", h.HandleAuthMe)
+	mux.HandleFunc("/v1/account/password", h.HandleAccountPassword)
+	mux.HandleFunc("/v1/account/disable", h.HandleAccountDisable)
+	mux.HandleFunc("/v1/account", h.HandleAccountDelete)
 	mux.HandleFunc("/v1/agent/connect", h.HandleAgentConnect)
 	mux.HandleFunc("/v1/edge/connect", h.HandleEdgeConnect)
 	mux.HandleFunc("/v1/rpc", h.HandleClientRPC)
@@ -342,7 +381,15 @@ func (h *GatewayHub) HandleTargets(w http.ResponseWriter, r *http.Request) {
 			filtered = append(filtered, target)
 		}
 	}
-	writeJSONHTTP(w, targetResponse{Targets: filtered})
+	if h.store.UserIsPlatformAdmin(auth.UserID) {
+		writeJSONHTTP(w, targetResponse{Targets: filtered})
+		return
+	}
+	public := make([]publicGatewayTarget, 0, len(filtered))
+	for _, target := range filtered {
+		public = append(public, publicGatewayTargetFrom(target))
+	}
+	writeJSONHTTP(w, publicTargetResponse{Targets: public})
 }
 
 func (h *GatewayHub) HandleClientRPC(w http.ResponseWriter, r *http.Request) {

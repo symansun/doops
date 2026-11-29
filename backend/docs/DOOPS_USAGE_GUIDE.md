@@ -398,6 +398,19 @@ doops admin user delete --target <gateway-target> --user-id <user-id>
 doops admin user delete --target <gateway-target> --user <username>
 ```
 
+普通用户不需要管理员代办自己的账号操作。登录控制台后，点击顶栏用户名进入「账号设置」：
+
+- 「修改密码」提交当前密码和新密码。新密码至少 12 个 Unicode 字符，必须同时包含小写字母、
+  大写字母、数字和符号，且不能与当前密码相同；成功后当前账号的全部 token 会被撤销，
+  控制台清除会话并回到登录页。
+- 「停用账号」会立即停用当前账号并撤销全部 token；再次启用只能由平台管理员完成。
+- 「删除账号」是不可逆操作，会先检查活动凭据、平台资源引用和最后一位活跃管理员保护；
+  检查失败时账号保留并显示服务端冲突原因。
+
+账号设置对应 Gateway 的 `POST /v1/account/password`、`POST /v1/account/disable` 和
+`DELETE /v1/account`。这些接口只作用于当前 token 对应的用户。平台管理员维护其他用户时
+继续使用上面的 `doops admin user ...` 命令；管理员接口不会向普通用户开放。
+
 先确认请求对应的精确路由，并检查同名用户：
 
 ```bash
