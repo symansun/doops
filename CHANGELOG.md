@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.83] — 2026-11-30
+
+### Removed
+
+- 控制台不再对 `@agent-cloud/agent-ui@0.3.66` 应用本地 pnpm patch，安装和镜像构建直接使用已发布的包。
+
 ## [0.3.82] — 2026-11-29
 
 ### Added
