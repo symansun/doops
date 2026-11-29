@@ -18,6 +18,41 @@ var (
 	ErrUserHasReferencedResources = errors.New("user is referenced by existing credentials or platform resources")
 )
 
+func (s *GatewayStore) DisableUserSelf(userID string) error {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return sql.ErrNoRows
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var isAdmin, disabled int
+	if err := tx.QueryRow(`SELECT is_admin, disabled FROM users WHERE id = ?`, userID).Scan(&isAdmin, &disabled); err != nil {
+		return err
+	}
+	if disabled != 0 {
+		return nil
+	}
+	if isAdmin != 0 {
+		var otherActiveAdmins int
+		if err := tx.QueryRow(`SELECT COUNT(1) FROM users WHERE is_admin = 1 AND disabled = 0 AND id <> ?`, userID).Scan(&otherActiveAdmins); err != nil {
+			return err
+		}
+		if otherActiveAdmins == 0 {
+			return ErrCannotDisableLastAdmin
+		}
+	}
+	if _, err := tx.Exec(`UPDATE users SET disabled = 1 WHERE id = ?`, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM tokens WHERE user_id = ?`, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // UserSummary 用于管理后台列出用户，附带授权数量统计。
 type UserSummary struct {
 	ID         string    `json:"id"`
@@ -208,7 +243,7 @@ func (s *GatewayStore) DeleteUser(userID string) error {
 }
 
 // DeleteUserByAdmin 在单事务内原子删除用户、该用户的 tokens 与 grants，同时保留历史 audit_events。
-// 对自删、最后一位活跃管理员、持有未吊销凭据以及存在外键引用的历史凭据/平台资源 fail-closed 拒绝。
+// 管理员调用方自删、删除最后一位活跃管理员、持有未吊销凭据以及存在外键引用的历史凭据/平台资源时 fail-closed 拒绝。
 func (s *GatewayStore) DeleteUserByAdmin(actorUserID, targetUserID string) error {
 	actorUserID = strings.TrimSpace(actorUserID)
 	targetUserID = strings.TrimSpace(targetUserID)

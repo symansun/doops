@@ -74,6 +74,39 @@ func TestAdminReadScopeGlobalResources(t *testing.T) {
 	assertAdminReadScopeNoAudit(t, f.store)
 }
 
+func TestAdminGrantsListUsesExplicitUserIDQuery(t *testing.T) {
+	f := newAdminAuditFixture(t)
+	if err := f.store.GrantUser(f.user.ID, ScopeGrant{Cluster: "dev", Instance: "node"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		path string
+		want int
+	}{
+		{"user id", "/v1/admin/grants?user_id=" + f.user.ID, http.StatusOK},
+		{"legacy user", "/v1/admin/grants?user=" + f.user.ID, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := credentialHTTPRequest(t, f.mux, f.adminToken, http.MethodGet, tc.path, nil)
+			if response.Code != tc.want {
+				t.Fatalf("GET %s = HTTP %d %s, want %d", tc.path, response.Code, response.Body.String(), tc.want)
+			}
+			if tc.want == http.StatusOK {
+				var payload struct {
+					Grants []StoredGrant `json:"grants"`
+				}
+				if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+					t.Fatal(err)
+				}
+				if len(payload.Grants) != 1 || payload.Grants[0].UserID != f.user.ID {
+					t.Fatalf("filtered grants = %#v", payload.Grants)
+				}
+			}
+		})
+	}
+}
+
 func TestAdminReadScopeCollectionsFilterResources(t *testing.T) {
 	f := newAdminReadScopeFixture(t)
 	for _, tc := range []struct{ path, key string }{

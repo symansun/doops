@@ -185,7 +185,7 @@ func GatewayAdminUserPassword(gateway, adminToken, userID, userName, password st
 func GatewayAdminGrantsList(gateway, adminToken, userID string) ([]gatewayAdminGrant, error) {
 	query := url.Values{}
 	if strings.TrimSpace(userID) != "" {
-		query.Set("user", strings.TrimSpace(userID))
+		query.Set("user_id", strings.TrimSpace(userID))
 	}
 	raw, err := gatewayAdminRequest("GET", gateway, adminToken, "/v1/admin/grants", query, nil)
 	if err != nil {

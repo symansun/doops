@@ -6,13 +6,13 @@ import dynamic from "next/dynamic"
 import type { AgentSessionRuntime, AgentSessionSnapshot, ComposerPrefill } from "@agent-cloud/agent-ui"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { clearServerSession, fetchTargets, restoreServerSession, sessionIsAdmin, type Session, type Target } from "@/lib/client"
+import { AccountMenu } from "@/components/account-menu"
 import { isLostGatewaySession } from "@/lib/gateway-auth"
 import { randomSession, resolveDefaultGateway, targetClusterAvailable } from "@/lib/gateway"
 import { isDemoAllowed } from "@/lib/demo-policy"
 import { DEMO_TOKEN } from "@/lib/demo"
 import { errorAfterRefresh, reconcileSelected, reconcileTargets, workspaceTargets, type TargetRef, type RefreshTrigger } from "@/lib/console-refresh"
 import { assetRequest, setDemoAssetsActive } from "@/lib/assets"
-import { displayUserName } from "@/lib/session-display"
 import { NETWORK_FAILURE_MESSAGE, subscribeNetworkStatus } from "@/lib/network-error"
 import { CONSOLE_HOME, assetKinds, credentialsDestination, targetTabLabel, type AdminTab, type AgentOverviewSubTab, type AutomationSubTab, type CatalogKind, type AssetArea, type ConsoleNavEntry, type ConsoleView, type DeploySection, type PluginCenterSubTab, type ResourceMonitorSubTab, type TargetTab as Tab } from "@/lib/console-views"
 import { buildAdminRedirectUrl, buildConsoleSearch, parseConsoleSearch } from "@/lib/console-url"
@@ -84,7 +84,6 @@ import { Button, SplitResizeHandle, StatusBanner } from "./ui"
 import {
   SparkIcon,
   HistoryIcon,
-  LogoutIcon,
   ServerIcon,
   HelpIcon,
 } from "./icons"
@@ -769,8 +768,8 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     writeLocal(ONBOARD_KEY, "1")
   }
 
-  function logout() {
-    if (blockTerminalSwitch()) return
+  function logout(force = false) {
+    if (!force && blockTerminalSwitch()) return
     if (disconnecting) return
     setDisconnecting(true)
     const current = session
@@ -1219,7 +1218,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             isAdmin={isAdmin}
             needsTarget={needsTarget}
           />
-          <span className="hidden text-xs text-muted-foreground lg:inline">{displayUserName(session)}</span>
+          <AccountMenu session={session} onLogout={() => logout()} onAccountClosed={() => logout(true)} />
           <Button asChild size="sm" className="hidden md:inline-flex">
             <Link
               href="/blog"
@@ -1259,13 +1258,6 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             className="hidden sm:inline-flex"
           >
             <HelpIcon width={14} height={14} /> <span className="hidden lg:inline">帮助</span>
-          </Button>
-          <Button
-            onClick={logout}
-            title="断开连接"
-            size="sm"
-          >
-            <LogoutIcon width={14} height={14} /> <span className="hidden sm:inline">断开</span>
           </Button>
         </div>
       </header>

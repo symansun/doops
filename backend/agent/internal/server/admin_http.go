@@ -266,7 +266,12 @@ func (h *GatewayHub) HandleAdminGrants(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		grants, err := h.store.ListGrants(strings.TrimSpace(r.URL.Query().Get("user")))
+		query := r.URL.Query()
+		if _, legacy := query["user"]; legacy {
+			http.Error(w, "query parameter user was renamed to user_id", http.StatusBadRequest)
+			return
+		}
+		grants, err := h.store.ListGrants(strings.TrimSpace(query.Get("user_id")))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
