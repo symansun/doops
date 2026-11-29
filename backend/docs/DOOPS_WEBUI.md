@@ -536,19 +536,14 @@ and document previews use bounded reading widths. Desktop and mobile share the s
 components. Use `components/ui.tsx` for buttons, inputs, selects, textareas, segmented
 controls and page tabs; keep business behavior and permission checks in the host panel.
 
-The pinned `@agent-cloud/agent-ui@0.3.66` display patch is tracked in `patches/`
-and applied by pnpm in local and Docker builds through `patchedDependencies`
-in `pnpm-workspace.yaml`. Tool activity remains in the conversation list, and 0.3 keeps
+The console uses the published `@agent-cloud/agent-ui@0.3.66` package without a
+local pnpm patch. Tool activity remains in the conversation list, and 0.3 keeps
 execution evidence in the "Execution trace" drawer whose trigger counts interactions
 and runs, so tool rows are not rendered a second time inline. Titles that repeat the
-workspace path or translated tool label are omitted by the SDK; the patch keeps
-textual progress stages/messages on the tool row (including progress without a
-fraction), keeps `ActivityTimelineRun` expanded once active until the user
-manually toggles it, and applies DoOps's dark surface/syntax theme to the
-read-only CodeMirror artifact and diff viewers. Internal session metadata files
-written by the Agent (`target.json` and `.target-*.tmp`) are excluded from
-work-mode deliverables, and empty sessions do not load or open the deliverables
-pane before a conversation starts.
+workspace path or translated tool label are omitted by the SDK. Dark editor surfaces
+come from `app/globals.css`. Internal session metadata files written by the Agent
+(`target.json` and `.target-*.tmp`) are excluded from work-mode deliverables, and
+empty sessions do not load or open the deliverables pane before a conversation starts.
 
 ## Agent 概览中的资源清单
 
