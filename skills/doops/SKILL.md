@@ -79,7 +79,7 @@ DoOps 提供执行通道、target 授权和审计；是否发布及业务准入�
 | DoSql 自然语言 | `doops -session <s> sql --target <t> --mode query\|plan\|discover [--database <name>] --request '<req>'` |
 | DoSql 原样查询 | `doops -session <s> sql --target <t> --mode query (--sql '<sql>'\|--file <f>) [--credential <name>]` |
 | DoSql 原样变更 | `doops -session <s> sql --target <t> --mode apply (--sql '<sql>'\|--file <f>) [--credential <name>] [--verify '<select>'] [--dry-run]` |
-| DoSql 治理与迁移 | `doops -session <s> sql --target <t> --mode inspect\|diff\|status\|versions\|history [--database <name>]`（`lint`/`datadiff`/`pack`/`migrate`/`backfill` 参数见 `docs/DOOPS_USAGE_GUIDE.md`） |
+| DoSql 治理与迁移 | `doops -session <s> sql --target <t> --mode inspect\|diff\|status\|versions\|history [--database <name>]`（`lint`/`datadiff`/跨环境对比见 `docs/DOOPS_USAGE_GUIDE.md`） |
 | DoSql 跨库复制表 | `doops -session <s> sql --target <t> --mode apply --copy-from <源库> --database <目标库> --tables a,b [--dry-run]` |
 | K8s 只读 | `doops k8s --target <t> get pods -n <ns> -l <selector>` 或 `doops k8s --target <t> logs <resource> -n <ns> --tail 100`。其他操作的参数见 `doops k8s -h`。 |
 | Helm 只读 | `doops k8s --target <t> helm list -n <ns>` 列出 release。`doops k8s --target <t> helm status <release> -n <ns>` 查看指定 release。`helm values` 返回键路径。 |

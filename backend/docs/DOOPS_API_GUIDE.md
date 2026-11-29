@@ -949,6 +949,17 @@ Gateway 持有 Agent RPC、lease 与审计直到真实终态；`detach` 在转�
 - `GET /v1/background-tasks/<audit_id>` → 任务视图加 `output`（最后 64 KiB 脱敏输出）；不存在、非本人或授权失效返回 `404 {"error":"background_task_not_found"}`
 - `POST /v1/background-tasks/<audit_id>/cancel` → 运行中返回 `202 {"audit_id":N,"cancel_requested":true}`（仅 ACK，等待真实终态）；已终态返回 `409 {"error":"background_task_finished"}`
 
+### 跨环境数据库差异对比（`POST /v1/sql/compare`）
+
+Gateway 作为无数据库直连权限的中立控制面，统一编排两个 DoOps 目标之间（支持网络完全隔离的跨集群/跨机房目标）以及离线快照文件（`dosql.bundle/v1` `SchemaBundle`）的数据库差异对比。对比方向固定为：`source` 为基准期望环境，`target` 为待核对/待补齐环境，生成的 `sync_sql` 用于把 `target` 同步到 `source`，绝不自动执行写入。
+
+- **双目标最小权限与凭据隔离**：调用方必须同时对所有在线端点（`source` 与/或 `target`）拥有目标访问授权（`UserCanUseTarget`），任一端无权即 fail-closed 返回 `403 target_forbidden` 且不触达任一 Agent。每个在线目标的数据库凭据仅在各自节点独立解析与物化，严禁跨目标透传连接串、密码或凭据绑定；每端采集调用都携带调用方身份记入审计事件并共享同一个 `correlation_id`。
+- **三层比对范围（`scopes`）**：默认执行 `["migrations", "schema"]`（传入 `options.data_tables` 时自动加入 `"data"`）：
+  1. `migrations`：只读识别并比对 `dosql_schema_migrations`、`flyway_schema_history`、`databasechangelog`、`schema_migrations` 与 `alembic_version` 迁移账本（落后、超前、分叉、校验和不一致与失败记录）。
+  2. `schema`：通过 `dosqlir` 对 MySQL 5.7/8.0 与 PostgreSQL 做规范化结构比对（表、列、主键、索引含前缀与部分索引、外键、视图、触发器、字符集与排序规则，自动忽略整型显示宽度与自增计数器噪音，检测类型缩窄与疑似列重命名，按 5 阶段拓扑依赖生成 DDL，默认以 `-- [DESTRUCTIVE]` 注释保护高危破坏语句）。
+  3. `data`：面向配置表/字典表的分布式行级比对（仅两端均在线时可用）。Gateway 通过 `data_probe` / `data_chunk_checksums` / `data_key_digests` / `data_rows_by_keys` 只读下推至各自 Agent：≤20,000 行采用 2-RTT 主键摘要，更大表自动切换 $k$-ary Merkle 分片二分；支持单整型键、字符串键与复合自然键（`key_columns`）及 `ignore_columns`；疑似密码/令牌/密钥列自动脱敏为 `[REDACTED]`；默认仅生成幂等 `UPSERT`，仅在 `options.include_deletes=true` 时生成 `DELETE`。
+- **离线快照与旧版 Agent 降级**：`source` 或 `target` 可传入 `bundle`（`doops sql --mode inspect --out <file>` 导出）实现空隙网络对比；若某侧 Agent 版本低于 `v0.3.85`，`schema` 对比自动兼容旧版 `inspect` 结构并输出中文能力降级提示，`data` 对比返回 `502 agent_datadiff_unsupported`。
+
 ### 终端单次 AI 命令生成（`POST /v1/terminal/ai`）
 
 面向交互终端的轻量单次模型调用，直接由 Gateway 使用目标已激活的 `modelProvider` 凭据调用上游模型（支持 OpenAI 兼容 `/chat/completions` 与 Anthropic `/messages`，禁用重定向、仅允许 HTTPS、256 KiB 响应上限），不创建多轮 `do-agent` 会话，不经 Agent 转发，且不在任何响应/错误/审计中回传密钥。

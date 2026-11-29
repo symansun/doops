@@ -80,7 +80,7 @@ import { ConsoleNav } from "./console-nav"
 import { SessionInput } from "./session-input"
 import { OnboardingGuide } from "./onboarding-guide"
 import { WhatsNewDialog, type WhatsNewMode } from "./whats-new-dialog"
-import { Button, SplitResizeHandle, StatusBanner } from "./ui"
+import { Button, SegmentedControl, SplitResizeHandle, StatusBanner } from "./ui"
 import {
   SparkIcon,
   HistoryIcon,
@@ -104,6 +104,7 @@ const pluginPanelLoading = (label: string) => () => (
 const AutomationPanel = dynamic(() => import("./automation-panel").then((m) => m.AutomationPanel), { loading: pluginPanelLoading("自动化工作台") })
 const FilesPanel = dynamic(() => import("./files-panel").then((m) => m.FilesPanel), { loading: pluginPanelLoading("部署包管理") })
 const DatabasePanel = dynamic(() => import("./database-panel").then((m) => m.DatabasePanel), { loading: pluginPanelLoading("数据库工作台") })
+const DatabaseCompare = dynamic(() => import("./database-compare").then((m) => m.DatabaseCompare), { loading: pluginPanelLoading("跨环境数据库对比") })
 const WebsitePanel = dynamic(() => import("./website-panel").then((m) => m.WebsitePanel), { loading: pluginPanelLoading("网站工作台") })
 const K8sPanel = dynamic(() => import("./k8s-panel").then((m) => m.K8sPanel), { loading: pluginPanelLoading("Kubernetes 面板") })
 const ImagePanel = dynamic(() => import("./image-panel").then((m) => m.ImagePanel), { loading: pluginPanelLoading("镜像工作台") })
@@ -214,6 +215,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   // 没有可用的在线目标时点了资产台账，就在目标选择器上就地说明原因。
   const [needsTarget, setNeedsTarget] = useState(false)
   const [catalogKind, setCatalogKind] = useState<CatalogKind>("database")
+  const [databaseCatalogView, setDatabaseCatalogView] = useState<"catalog" | "compare">("catalog")
   const [activePluginId, setActivePluginId] = useState<string>("")
   const [catalogContext, setCatalogContext] = useState<{row: CatalogRow; targetKey: string; sessionId: string; scope:string} | null>(null)
   const [assetNamespace, setAssetNamespace] = useState("")
@@ -1422,27 +1424,53 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       ) : view === "catalog" ? (
         catalogKind === "credentials" ? <CredentialPanel key={`credentials-${consoleScopeKey(session)}-${selected?.key ?? "none"}`} session={session} target={selected ?? undefined} isAdmin={isAdmin} initialView="managed" />
           : catalogKind === "k8s" ? null : <PluginErrorBoundary pluginId={currentOwningPlugin?.id ?? catalogKind} pluginName={currentOwningPlugin?.name} onGoHome={() => openView(CONSOLE_HOME)}>
-              <ResourceCatalogPanel
-                key={JSON.stringify([consoleScopeKey(session), catalogKind])}
-                kind={catalogKind}
-                targets={directory}
-                selectedTarget={onlineSelected}
-                onOpenTargetTool={(target) => {
-                  const check = canNavigateDestination({ view: "console", tab: catalogKind }, pluginState, { kubernetesAvailable: target.kubernetes_available })
-                  if (!check.ok) { setError(check.reason); return }
-                  if (target.key !== selected?.key && !selectTarget(target)) return
-                  setCatalogContext(null)
-                  openView("console")
-                  selectTab(catalogKind)
-                }}
-                onOperate={(row,target)=>{
-                  const check = canNavigateDestination({ view: "console", tab: row.kind }, pluginState, { kubernetesAvailable: target.kubernetes_available })
-                  if (!check.ok) { setError(check.reason); return }
-                  if (!selectTarget(target)) return
-                  const id=randomSession();setSessionId(id);setAssetOrigin(null);setCatalogContext({row,targetKey:target.key,sessionId:id,scope:consoleScopeKey(session)})
-                  openView("console");selectTab(row.kind)
-                }}
-              />{!session.demo && <LegacyAssetNotes key={catalogKind} kind={catalogKind}/>}</PluginErrorBoundary>
+              {catalogKind === "database" && (
+                <div className="border-b bg-card px-4 py-2">
+                  <SegmentedControl
+                    value={databaseCatalogView}
+                    ariaLabel="数据库平台视图"
+                    onChange={setDatabaseCatalogView}
+                    options={[
+                      { value: "catalog", label: "数据库台账" },
+                      { value: "compare", label: "跨环境数据库对比" },
+                    ]}
+                  />
+                </div>
+              )}
+              {catalogKind === "database" && databaseCatalogView === "compare" ? (
+                <div className="min-h-0 flex-1 overflow-y-auto p-4">
+                  <DatabaseCompare
+                    key={`compare-${consoleScopeKey(session)}`}
+                    session={session}
+                    targets={directory}
+                    defaultSourceTarget={onlineSelected}
+                  />
+                </div>
+              ) : (
+                <>
+                  <ResourceCatalogPanel
+                    key={JSON.stringify([consoleScopeKey(session), catalogKind])}
+                    kind={catalogKind}
+                    targets={directory}
+                    selectedTarget={onlineSelected}
+                    onOpenTargetTool={(target) => {
+                      const check = canNavigateDestination({ view: "console", tab: catalogKind }, pluginState, { kubernetesAvailable: target.kubernetes_available })
+                      if (!check.ok) { setError(check.reason); return }
+                      if (target.key !== selected?.key && !selectTarget(target)) return
+                      setCatalogContext(null)
+                      openView("console")
+                      selectTab(catalogKind)
+                    }}
+                    onOperate={(row,target)=>{
+                      const check = canNavigateDestination({ view: "console", tab: row.kind }, pluginState, { kubernetesAvailable: target.kubernetes_available })
+                      if (!check.ok) { setError(check.reason); return }
+                      if (!selectTarget(target)) return
+                      const id=randomSession();setSessionId(id);setAssetOrigin(null);setCatalogContext({row,targetKey:target.key,sessionId:id,scope:consoleScopeKey(session)})
+                      openView("console");selectTab(row.kind)
+                    }}
+                  />{!session.demo && <LegacyAssetNotes key={catalogKind} kind={catalogKind}/>}
+                </>
+              )}</PluginErrorBoundary>
       ) : view === "assets" ? (
         <PluginErrorBoundary pluginId={currentOwningPlugin?.id ?? assetPage.section} pluginName={currentOwningPlugin?.name} onGoHome={() => openView(CONSOLE_HOME)}><AssetInventory
           key={consoleScopeKey(session)}
@@ -1746,6 +1774,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                     key={`database-${selected.key}-${sessionId}`} initialHint={resource ? resourceAddress(resource) : undefined}
                     session={session}
                     target={selected}
+                    targets={directory}
                     sessionId={sessionId}
                     onRunningChange={setSkillRunning}
                   />

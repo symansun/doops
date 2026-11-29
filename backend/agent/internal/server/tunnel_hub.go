@@ -241,6 +241,7 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/background-tasks", h.HandleBackgroundTasks)
 	mux.HandleFunc("/v1/background-tasks/", h.HandleBackgroundTask)
 	mux.HandleFunc("/v1/terminal/ai", h.HandleTerminalAI)
+	mux.HandleFunc("/v1/sql/compare", h.HandleSQLCompare)
 	mux.HandleFunc("/v1/executions/", h.HandleExecution)
 	mux.HandleFunc("/v1/credential-bundles", h.resourceCatalogHandler(h.HandleCredentialBundles))
 	mux.HandleFunc("/v1/credentials", h.resourceCatalogHandler(h.HandleCredentials))

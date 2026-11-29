@@ -55,7 +55,7 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
-          for mod in backend/agent backend/gateway backend/cli; do
+          for mod in backend/dosqlir backend/agent backend/gateway backend/cli; do
             unformatted=$(cd "${mod}" && gofmt -l .)
             if [ -n "${unformatted}" ]; then
               echo "::error::gofmt found unformatted Go files in ${mod}; run gofmt -w on them"
@@ -66,12 +66,12 @@ jobs:
           if [ "${failed}" -ne 0 ]; then
             exit 1
           fi
-          echo "gofmt clean across backend/agent, backend/gateway, backend/cli"
+          echo "gofmt clean across backend/dosqlir, backend/agent, backend/gateway, backend/cli"
 
       - name: Vet Go modules
         run: |
           set -euo pipefail
-          for mod in backend/agent backend/gateway backend/cli; do
+          for mod in backend/dosqlir backend/agent backend/gateway backend/cli; do
             (cd "${mod}" && go vet ./...)
           done
 
@@ -85,6 +85,10 @@ jobs:
 
       - name: Install Go test dependencies
         run: python3 -m pip install --quiet pytest pyyaml
+
+      - name: Test dosqlir
+        working-directory: backend/dosqlir
+        run: go test -timeout 5m ./...
 
       - name: Test agent
         working-directory: backend/agent

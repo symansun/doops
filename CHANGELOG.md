@@ -6,6 +6,16 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.85] — 2026-11-30
+
+### Added
+
+- 新增**跨环境与离线（空隙网络）数据库差异对比**完整闭环，覆盖无外部依赖共享引擎 `backend/dosqlir`、Agent DoSql 采集与分布式数据比对引擎、Gateway 控制面编排接口、CLI 与 Web 控制台：
+  - **三层权威对比模型（`backend/dosqlir`）**：统一支持迁移账本对账（自动识别 DoSql / Flyway / Liquibase / golang-migrate / Alembic 的落后、超前、分叉与校验和篡改）、MySQL 5.7/8.0 与 PostgreSQL 规范化表结构对比（含表、列、主键、前缀/部分索引、外键、视图、触发器与字符集排序规则，自动忽略整型显示宽度与自增计数噪音，检测类型缩窄与疑似列重命名，按 5 阶段依赖序生成 DDL 并默认以 `-- [DESTRUCTIVE]` 注释保护破坏性变更）以及配置/字典表分布式行级对比。
+  - **跨目标安全编排与网络隔离支持（Gateway `POST /v1/sql/compare`）**：两个环境数据库无需网络互通，凭据严格留在各自节点独立物化且绝不跨目标传递；调用前对两端目标执行 fail-closed 双目标授权校验（`UserCanUseTarget`），全链路共享 `correlation_id` 审计；分布式数据对比自动在 ≤20,000 行 2-RTT 主键摘要与 $k$-ary Merkle 分片二分之间切换，支持复合自然键、`ignore_columns` 忽略列与敏感列自动脱敏（`[REDACTED]`），默认仅生成幂等 `UPSERT`（`DELETE` 需显式开启）；兼容旧版 Agent 透明降级并提示升级。
+  - **CLI 离线与跨环境命令扩展**：支持 `doops sql --mode inspect --out <bundle.json>` 导出无凭据 `dosql.bundle/v1` 快照，支持 `doops sql --mode diff --from-target/--to-target`、`--from-file/--to-file`、`--data-manifest`、`--out-sql`、`--fail-on-drift`（漂移返回退出码 `2`）及跨目标 `doops sql --mode datadiff --from-target ...`。
+  - **Web 控制台跨环境数据库对比工作台**：在侧栏「数据库」台账与单目标「数据库」工作台新增「跨环境数据库对比」页签（通过 Next.js BFF `POST /api/sql/compare` 安全代理），支持双端在线节点或上传离线 `.bundle.json` 快照比对、一键互换基准方向、配置表行级对比、通俗中文结论卡与高危风险筛选，以及一键复制/下载 `sync.sql`。
+
 ## [0.3.84] — 2026-11-30
 
 ### Changed

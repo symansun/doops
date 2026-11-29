@@ -69,8 +69,8 @@ if [[ "${skill_bytes}" -gt 12288 ]]; then
 fi
 
 if [[ "${CHECK_GOFMT}" -eq 1 ]]; then
-  echo "==> 3a. gofmt across backend/agent, backend/gateway, backend/cli"
-  for mod in backend/agent backend/gateway backend/cli; do
+  echo "==> 3a. gofmt across backend/dosqlir, backend/agent, backend/gateway, backend/cli"
+  for mod in backend/dosqlir backend/agent backend/gateway backend/cli; do
     unformatted="$(cd "${mod}" && env -u GOROOT gofmt -l .)"
     if [[ -n "${unformatted}" ]]; then
       echo "error: unformatted Go files in ${mod}:" >&2
@@ -80,8 +80,8 @@ if [[ "${CHECK_GOFMT}" -eq 1 ]]; then
   done
 fi
 
-echo "==> 3. go vet across backend/agent, backend/gateway, backend/cli"
-for mod in backend/agent backend/gateway backend/cli; do
+echo "==> 3. go vet across backend/dosqlir, backend/agent, backend/gateway, backend/cli"
+for mod in backend/dosqlir backend/agent backend/gateway backend/cli; do
   (cd "${mod}" && env -u GOROOT go vet ./...)
 done
 
