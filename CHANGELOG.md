@@ -6,6 +6,20 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.83] — 2026-11-30
+
+### Changed
+
+- 优化声明式场景插件工作台（`SkillPluginHost`，含「应用挖掘与自动打标」「GPU 算力治理」「主机安全治理」等）及全站控制台页面布局与排版一致性：
+  - 移除 `SkillPluginHost` 页头与内容区多余的 `mx-auto max-w-6xl` 窄栏居中限制，使页头、功能页签（`PageTabs`）与主工作区在全宽工作台内严格左右齐平，消除宽屏大面积留白与页签错位；统一页头与页签浅卡底色，桌面端标题说明与操作区单行左右分布，采集态升级为实时状态卡 + `<Skeleton>` 骨架屏预览，空态复用 `<EmptyState>`，并按项数自适应网格列数（`kpi_grid` / 采集参数 / 趋势图 / 内联资产目录）。
+  - 完善 `<PageHeader>` 左侧标题区 `flex-1` 伸缩布局并消除 `<PageTabs>` 的 1px 纵向微滚动条；为「发布部署（`DeployView`）」页头补齐内距、底边框、浅卡表面与 `<Badge>` 徽标；将「Agent 运行监控（`AssetPlatformPanel`）」的集群筛选与时间范围控件收口至独立 `<FilterBar>`，避免宽屏下页头按钮整排折行。
+  - 统一整改控制台多页视觉与容器规范：「Agent 概览（`AgentOverviewPanel`）」顶部页签由缩窄小块升级为全宽通栏页签条并消除多余滚动条；「凭据资源（`CredentialPanel`）」与「平台管理（`AdminConsole`）」表格统一套用 `rounded-lg border bg-card` 外框并移除悬空右侧分割线；「审计记录（`AuditPanel`）」补齐独立页头与 `monitor:run` / `asset_monitor:collect` 中文动作转译；「镜像工作台（`ImagePanel`）」与「升级现有 Agent（`AgentUpgradePanel`）」表单统一收口至 `<Card>` 与语义横幅；「插件中心」内嵌 Skill / MCP 页签消除双层 `<h1>` 标题堆叠与冗余跨页签按钮；隐藏凭据页冗余的顶部 `session` 栏。
+
+### Fixed
+
+- 修复 AI 助手（`AgentUiPanel` / `lib/agent-ui-runtime.ts`）在绑定模型后向 `snapshot.metadata` 重复注入 `id="model"` 导致 React 报错 `Encountered two children with the same key, 'model'` 且顶栏模型名显示两次的问题。
+- 修复演示模式下「知识库（`doops_kb`）」未模拟结构化列表/读写导致 JSON 解析报错，以及「插件中心 → MCP 工具服务」首屏显示红色错误横幅的问题；修复 `lib/console-guards.test.mjs` 在含非 ASCII 字符的工作目录路径下无法定位 `components.json` 的缺陷。
+
 ## [0.3.82] — 2026-11-29
 
 ### Added
