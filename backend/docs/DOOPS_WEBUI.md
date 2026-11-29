@@ -4,7 +4,7 @@
 
 登录页使用标准正文字号，表单标签和输入提示采用浅色，博客链接使用浅蓝色并带下划线。恢复会话和断开连接时，居中的主状态使用区分于辅助说明的大字。
 
-登录后的顶栏以 34 px 高显示 DoOps 标志与字标，右上角是目标 Agent 选择器：显示当前目标的集群/实例和在线状态，展开为挂在顶层的不透明面板（支持 `Esc` 关闭，目标数 ≥ 6 时提供实例/集群快捷搜索），可随时在任意页面切换目标或返回全部 Agent。登录后默认进入「首页」，首页以「全网运行指挥台」为定位（不展示冗余场景提示横幅、重复插件按钮条或与左栏重复的纯文字导航）：顶栏为单行紧凑指挥条（`运行总览`、实时态势胶囊与「一键全网体检 / 接入 Agent / 刷新」动作）；下方一行 4 列均衡 KPI 卡片分别展示在线节点与运行形态分布（`K8s / Linux / Docker`，与 K8s 集群台账口径解耦）、健康与告警、全网资源水位（3 条 CPU / 内存 / 磁盘微进度条，未采样时显式标明「尚未采样」并提供「立即体检」一键触发，极简模式回退为活跃会话）与任务调度；存在阈值告警（自动合并同目标实时 CPU/内存快照防重复行）、异常资源、失败巡检或离线目标时，在主区上方按需浮现「待处理异常」聚焦区（默认展前 3 项可展开，全网健康时零占位）；主区采用左右双栏——左侧承载默认高密度「实时节点工作台」（支持「列表 / 分组」视图切换、按类型与关键词搜索节点/IP/业务标签、内联展示机器台账业务/技术栈标签与实时水位，悬停呈现「AI / 终端 / 监控」快捷操作），以及数据优先的「专项能力监测」（全未采集时压为紧凑单行快速进入条，已有实采数据时按严重度展开实时指标卡）；右侧聚合按启用模块自适应的「核心资产规模」（机器台账含打标覆盖率与待归属提醒、K8s 集群与命名空间、业务系统、网站 / 数据库受管目录）与支持切换「操作审计 / 巡检记录」的「近期动态」（展示操作人、目标、相对时间与全部记录入口；普通用户在全局审计 403 时自动默认展示本人可见的巡检记录）。未连接 Agent 时仍可查看首页；单台机器的完整状态在「目标运维 → Agent 概览」，工具和 CI/CD 接入从左侧菜单打开。
+登录后的顶栏以 34 px 高显示 DoOps 标志与字标，右上角依次提供当前用户名菜单和目标 Agent 选择器。用户名菜单显示当前账号与「账号设置」「退出登录」入口；「账号设置」对普通用户和平台管理员都可用，不能通过用户名菜单查看或操作其他账号。目标 Agent 选择器显示当前目标的集群/实例和在线状态，展开为挂在顶层的不透明面板（支持 `Esc` 关闭，目标数 ≥ 6 时提供实例/集群快捷搜索），可随时在任意页面切换目标或返回全部 Agent。登录后默认进入「首页」，首页以「全网运行指挥台」为定位（不展示冗余场景提示横幅、重复插件按钮条或与左栏重复的纯文字导航）：顶栏为单行紧凑指挥条（`运行总览`、实时态势胶囊与「一键全网体检 / 接入 Agent / 刷新」动作）；下方一行 4 列均衡 KPI 卡片分别展示在线节点与运行形态分布（`K8s / Linux / Docker`，与 K8s 集群台账口径解耦）、健康与告警、全网资源水位（3 条 CPU / 内存/磁盘微进度条，未采样时显式标明「尚未采样」并提供「立即体检」一键触发，极简模式回退为活跃会话）与任务调度；存在阈值告警（自动合并同目标实时 CPU/内存快照防重复行）、异常资源、失败巡检或离线目标时，在主区上方按需浮现「待处理异常」聚焦区（默认展前 3 项可展开，全网健康时零占位）；主区采用左右双栏——左侧承载默认高密度「实时节点工作台」（支持「列表 / 分组」视图切换、按类型与关键词搜索节点/IP/业务标签、内联展示机器台账业务/技术栈标签与实时水位，悬停呈现「AI / 终端 / 监控」快捷操作），以及数据优先的「专项能力监测」（全未采集时压为紧凑单行快速进入条，已有实采数据时按严重度展开实时指标卡）；右侧聚合按启用模块自适应的「核心资产规模」（机器台账含打标覆盖率与待归属提醒、K8s 集群与命名空间、业务系统、网站 / 数据库受管目录）与支持切换「操作审计 / 巡检记录」的「近期动态」（展示操作人、目标、相对时间与全部记录入口；普通用户在全局审计 403 时自动默认展示本人可见的巡检记录）。未连接 Agent 时仍可查看首页；单台机器的完整状态在「目标运维 → Agent 概览」，工具和 CI/CD 接入从左侧菜单打开。
 
 主导航位于左侧。桌面侧栏可独立滚动，窄屏点左上角「菜单」打开左侧抽屉，选择入口或按 Esc 收起。导航、目标运维、资产台账、监控与巡检、场景与扩展、发布部署以及平台管理按组排列；当前页用蓝底、亮边和粗体标识。平台管理和「Agent管理」仅管理员可见。目标相关入口共享右上角选择的目标；尚未选定 Agent 时先显示 Agent 目录，选定后直达所点工具。「资产台账」「监控与巡检」「插件中心」等平台级视图读取 Gateway 持久化数据，无在线 Agent 目标时也可直接进入；仅「发布工作负载」和「升级 Agent」依赖在线目标，未选在线目标时置灰并给出提示。刷新或断线后，仍获授权的目标会保留。离线时导航仍可使用，可查看登记资产、历史指标、凭据和审计记录；需要 Agent 执行的工具会提示等待连接，当前目标重新上线后自动恢复。
 
@@ -169,6 +169,22 @@ revocation remains a separate explicit action. Password-login tokens are renewed
 by the Gateway on authenticated use, and the console cookie is refreshed when
 `GET /api/session` succeeds; administrator-issued service tokens are not renewed.
 
+The username menu opens `账号设置` for the current account. `修改密码` submits
+the current password and a new password to `POST /v1/account/password`; the new
+password must contain at least 12 Unicode characters, including lowercase,
+uppercase, a digit and a symbol, and must differ from the current password.
+On `200 {"updated":true}`, Gateway revokes every token for that user, so the
+console clears its session and returns to the login page. `停用账号` calls
+`POST /v1/account/disable` with an empty JSON object; a successful
+`{"disabled":true}` response revokes every token and the account can only be
+re-enabled by a platform administrator. `删除账号` calls `DELETE /v1/account`
+with an empty JSON object; a successful `{"deleted":true}` response removes the
+account and immediately ends the session. The delete action is destructive and
+is blocked with a clear conflict message when active credentials, platform
+resource references or the last-active-admin guard apply. Invalid credentials
+or policy input stays on the form with the Gateway status; it never silently
+falls back to an administrator action.
+
 - AI conversation uses the shared Agent Cloud `AgentWorkspace`, v2 runtime,
   queue and store. The host supplies only Gateway transport, target/session
   routing and deployment forms. The session API requires the Agent's
@@ -290,7 +306,7 @@ by the Gateway on authenticated use, and the console cookie is refreshed when
   [design/COMMAND_FILTER.md](design/COMMAND_FILTER.md). A damaged filter file is
   logged and treated as empty so a moderation setting cannot take the Gateway's
   AI and terminal paths offline.
-- 平台管理「用户」页签支持创建账号、重置密码、停用/启用与永久删除，并与 Gateway fail-closed 不变量保持一致：当前登录管理员账号在列表中标注「当前账号」并禁用自停用与自删除，仅剩一位活跃平台管理员时同样禁用停用与删除；普通用户可随时停用或经二次确认弹窗永久删除（原子清理其令牌与目标授权、保留历史审计记录，若仍持有未吊销凭据或关联资源则返回 `409` 并给出明确中文提示）；行内停用/启用与删除按钮采用同步单飞行并发锁防双击，遇到 `403` 时会提示核对当前浏览器会话是否已切换账号。
+- 平台管理「用户」页签仅管理员可见，支持创建账号、重置其他用户密码、停用/启用与永久删除，并与 Gateway fail-closed 不变量保持一致：当前登录管理员账号在列表中标注「当前账号」并禁用管理员自停用与自删除，仅剩一位活跃平台管理员时同样禁用停用与删除；普通用户不能进入此页或调用 `/v1/admin/users*`，自己的改密、停用和删除统一从顶栏「账号设置」发起。管理员对其他用户的删除仍以原子清理令牌与目标授权、保留历史审计记录为规则，若仍持有未吊销凭据或关联资源则返回 `409` 并给出明确中文提示；行内停用/启用与删除按钮采用同步单飞行并发锁防双击，遇到 `403` 时会提示核对当前浏览器会话是否已切换账号。
 - 管理员实例页将在线、近期离线、历史和已归档记录分开计数。历史和已归档记录默认折叠；
   只有离线记录可归档、恢复或退役删除，点击对应操作直接提交。归档和退役删除都不会自动删除 target 授权、令牌、凭据绑定或审计历史，
   退役删除后会提示仍指向该目标的关联引用数量，Agent 重新连接时会自动恢复记录。离线超过 14 天的实例记录由 Gateway 自动删除，授权仍保留。

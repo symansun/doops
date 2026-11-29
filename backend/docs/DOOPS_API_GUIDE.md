@@ -254,6 +254,61 @@ Authorization: Bearer <DOOPS_GATEWAY_USER_TOKEN>
 认证失败保留上面的具体 401 类别，存储不可用为 503；非 GET 请求返回 405。
 管理端 token list 如果遇到损坏的 expiry，会明确报错，不把它当成永不过期。
 
+## 用户自助账户管理
+
+以下接口只作用于 `Authorization` 头中当前 token 对应的用户。普通用户和平台管理员都可以
+调用自己的账户接口，不需要 `admin` 权限或 target grant；请求体中不得指定其他用户 ID。
+密码只允许出现在 HTTPS JSON request body，不得写入 URL、argv、日志或审计正文。
+
+修改自己的密码：
+
+```http
+POST /v1/account/password
+Authorization: Bearer <DOOPS_GATEWAY_USER_TOKEN>
+Content-Type: application/json
+
+{"current_password":"<CURRENT_PASSWORD_FROM_SECURE_INPUT>","new_password":"<NEW_PASSWORD_FROM_SECURE_INPUT>"}
+```
+
+新密码必须至少包含 12 个 Unicode 字符，并同时包含小写字母、大写字母、数字和符号；
+不能与当前密码相同。成功返回 `200 {"updated":true}`，Gateway 随即撤销该用户的全部
+token（包括发起请求的 token）。控制台收到成功响应后清除本地会话并回到登录页；调用方
+不能继续使用旧 token。当前密码错误或 token 认证失败时返回 `401`；请求字段缺失或密码策略
+不满足时返回 `400`。
+
+停用自己的账号：
+
+```http
+POST /v1/account/disable
+Authorization: Bearer <DOOPS_GATEWAY_USER_TOKEN>
+Content-Type: application/json
+
+{}
+```
+
+成功返回 `200 {"disabled":true}`，账号立即停用并撤销该用户的全部 token，因此当前会话
+也会回到登录页。停用后的账号不能登录或调用任何 Gateway 接口；重新启用只能由平台管理员
+通过管理员用户接口完成。停用最后一位活跃平台管理员返回 `409 Conflict`，不会改变账号状态。
+
+永久删除自己的账号：
+
+```http
+DELETE /v1/account
+Authorization: Bearer <DOOPS_GATEWAY_USER_TOKEN>
+Content-Type: application/json
+
+{}
+```
+
+成功返回 `200 {"deleted":true}`，账号、令牌和目标授权按管理员删除接口的原子规则清理，
+历史审计记录保留，且当前会话立即失效。若账号仍拥有未吊销托管凭据或凭据组、仍被凭据/
+巡检计划/个人资产台账等平台资源引用，或删除会移除最后一位活跃平台管理员，返回
+`409 Conflict` 并保留账号；应先处理关联或改用停用。请求缺失或 JSON 无效返回 `400`，
+未认证或 token 已失效返回 `401`。
+
+自助接口不会提供“恢复删除”或“替他人操作”路径。平台管理员维护其他用户仍使用下面的
+`/v1/admin/users*` 接口；管理员接口继续承担自停用、自删除和最后管理员保护。
+
 ## 管理员创建和维护用户
 
 这些接口要求调用方持有 `admin` 权限。用户密码只允许出现在 HTTPS JSON request body，
@@ -296,7 +351,7 @@ Content-Type: application/json
 {"user_id":"usr_xxx","disabled":true}
 ```
 
-`POST /v1/admin/users/disable` 也支持以 `{"user":"alice","disabled":true}` 指定用户名（包含已停用账号的重新启用）。普通用户可随时停用或启用；停用后该用户已签发的登录 Token 与个人 API Key 立即返回 `401 gateway_auth_user_disabled`，密码登录返回 `401 gateway_login_invalid_credentials`。为防止管理员误锁死平台，停用当前调用方自身（`cannot disable current user`）或停用最后一位活跃平台管理员（`cannot disable the last active admin`）会返回 `409 Conflict`。
+`POST /v1/admin/users/disable` 也支持以 `{"user":"alice","disabled":true}` 指定用户名（包含已停用账号的重新启用）。该接口只允许平台管理员使用；普通用户应使用上面的自助账户接口，不能借此启用或停用其他账号。停用后该用户已签发的登录 Token 与个人 API Key 立即返回 `401 gateway_auth_user_disabled`，密码登录返回 `401 gateway_login_invalid_credentials`。为防止管理员误锁死平台，停用当前调用方自身（`cannot disable current user`）或停用最后一位活跃平台管理员（`cannot disable the last active admin`）会返回 `409 Conflict`。
 
 永久删除用户（提供 `POST` 与 `DELETE` 两种等效入口，均受 `auditAdminMutation` 审计保护）：
 
@@ -325,12 +380,15 @@ Authorization: Bearer <ADMIN_USER_TOKEN>
 
 ## 管理员维护 Target Grants
 
-列出用户 grant 时，`user` 查询参数接收 `user_id`：
+列出用户 grant 时，使用 `user_id` 查询参数：
 
 ```http
-GET /v1/admin/grants?user=usr_xxx
+GET /v1/admin/grants?user_id=usr_xxx
 Authorization: Bearer <ADMIN_USER_TOKEN>
 ```
+
+旧的 `user` 查询参数不再兼容，使用时返回 `400 Bad Request`；它不会按用户名
+或用户 ID 静默解释。
 
 创建精确 grant：
 
@@ -538,7 +596,7 @@ GET /v1/targets
 Authorization: Bearer <USER_TOKEN>
 ```
 
-响应：
+平台管理员响应包含目标的完整运行时状态：
 
 ```json
 {
@@ -547,6 +605,7 @@ Authorization: Bearer <USER_TOKEN>
       "cluster": "doops-oilan",
       "instance": "oilan-node",
       "key": "doops-oilan/oilan-node",
+      "token_id": "enrollment-token-id",
       "release_commit": "0123456789abcdef0123456789abcdef01234567",
       "mode": "kubernetes",
       "kubernetes_available": true,
@@ -567,6 +626,34 @@ Authorization: Bearer <USER_TOKEN>
 }
 ```
 
+普通用户的响应仍按 grant 过滤，但只返回用于选择和展示目标的公共字段：
+
+```json
+{
+  "targets": [
+    {
+      "cluster": "doops-oilan",
+      "instance": "oilan-node",
+      "key": "doops-oilan/oilan-node",
+      "connected_at": "2026-05-14T12:00:00Z",
+      "last_seen": "2026-05-14T12:00:10Z",
+      "busy": false,
+      "status": "active",
+      "enrolled": true,
+      "mode": "kubernetes",
+      "kubernetes_available": true,
+      "manifest_revision": 7,
+      "manifest_cluster_available": true
+    }
+  ]
+}
+```
+
+普通用户响应不包含 `remote`、`token_id`、`release_commit`、`busy_reason`、
+`active_ops`、`queued_ops`、`resources` 或 `sessions` 等内部连接、版本和运行时
+并发元数据。`token_id` 是 enrollment 会话的标识，不是 enrollment token 秘密；
+它仅在平台管理员响应中返回。
+
 常见错误：
 
 - `401 Unauthorized`：token 缺失、无效、过期或已撤销。
@@ -576,7 +663,9 @@ Authorization: Bearer <USER_TOKEN>
 
 本次在线连接确认清单后，`GET /v1/targets` 才返回 `manifest_revision` 和布尔字段 `manifest_cluster_available`。当该版清单的 Kubernetes API 可达，且至少有一条 `verified` 或 `discovered` 的 `cluster` 时，后者为 `true`。即使 API 可达，只有失联或冲突的集群时也会返回 `false`。首次确认前两字段均省略。控制台按这两个可用性字段筛选导航和提示词模板，详见 [WebUI 指南](DOOPS_WEBUI.md#ai-助手常用提示词)。
 `enrolled` 为布尔值：`true` 表示该在线会话用本 target 的 enrollment token 认证，
-`false` 表示它是未绑定 enrollment token 的开放注册连接。接口不返回 enrollment token 或其 ID；
+`false` 表示它是未绑定 enrollment token 的开放注册连接。普通用户响应不返回
+enrollment token ID；平台管理员响应可能包含 `token_id`，但不返回 enrollment token
+秘密本身。
 默认开放模式下未 enrollment 的 target 仍可正常接收与使用凭据，当 Gateway 启用
 `-require-agent-enrollment` 或 `-require-enrolled-credential-delivery` 时，未 enrollment 目标
 不会收到凭据，显式使用凭据返回 `409 credential_target_unenrolled`。
@@ -599,6 +688,7 @@ Authorization: Bearer <USER_TOKEN>
 - `range`：`1h`、`24h`（默认）、`7d`、`30d`；其它值返回 `400 invalid_platform_monitor_range`。
 - `cluster`：可选集群名筛选；非法标识符返回 `400 invalid_platform_monitor_cluster`。
 - 响应包含 `scope`（管理员为 `global`，普通用户为 `self`）、`clusters`、`agent_summary`、`agents`（含离线持久 `release_commit` 与时窗重连计数）、`connection_events`、`load_trend`（仅全局管理员返回分钟级并发/排队水位）、`usage_summary`（含大模型 `input_tokens`/`output_tokens`/`total_tokens`）、`trend`、`by_action`、`by_model`、`by_target`、`by_user`、`running_ops`、`detached_tasks` 和 `recent_issues`。常规 `agent:upgrade` 的 `observing` 轮询不计入调用统计；接口不返回 enrollment token ID、用户令牌秘钥或后台任务输出正文。
+- 普通用户的 `self` 视图只包含当前仍获授权的目标，以及无目标归属的本人范围记录；撤销目标授权后，该目标的历史统计、运行任务和问题记录立即从视图中消失。
 
 ## 目标资源清单
 

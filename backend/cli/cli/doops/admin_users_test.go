@@ -30,7 +30,7 @@ func TestGatewayAdminUserAndGrantRequests(t *testing.T) {
 			}
 			_ = json.NewEncoder(w).Encode(gatewayAdminUserCreateResponse{ID: "usr_1", Name: "alice"})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/admin/grants":
-			if got := r.URL.Query().Get("user"); got != "usr_1" {
+			if got := r.URL.Query().Get("user_id"); got != "usr_1" {
 				t.Fatalf("grant user query = %q", got)
 			}
 			_ = json.NewEncoder(w).Encode(gatewayAdminGrantsResponse{
