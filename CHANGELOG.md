@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.87] — 2026-11-30
+
+### Fixed
+
+- 修复交互终端中文输入法守卫（`lib/terminal-ime.ts`）在 `@xterm/xterm@6.0.0` 捕获阶段同步上屏同一 `insertText` 事件时的重复发送问题，确保所有拼音、标点、语音及粘贴上屏路径均做到零丢字且零重复。
+
 ## [0.3.86] — 2026-11-30
 
 ### Fixed

@@ -70,6 +70,10 @@ export function installTerminalImeGuard(opts: TerminalImeGuardOptions): Terminal
   let disposed = false
   let composing = false
   let emittedSeq = 0
+  // xterm._inputEvent 在 capture 阶段同步触发 onData，晚于它注册的 onInput 监听器
+  // 会在同一同步事件分发栈中紧接着运行；用同 tick 消费缓冲识别已同步发出的文本，避免重复发送。
+  let syncEmitted = ""
+  let syncClearScheduled = false
   const emitLog: Array<{ seq: number; data: string }> = []
   let activePending: {
     data: string
@@ -79,12 +83,30 @@ export function installTerminalImeGuard(opts: TerminalImeGuardOptions): Terminal
   } | null = null
   const extraTimers = new Set<ReturnType<typeof setTimeout>>()
 
-  const recordEmit = (data: string) => {
+  const consumeSyncEmitted = (target: string): boolean => {
+    if (!target || !syncEmitted) return false
+    const idx = syncEmitted.indexOf(target)
+    if (idx < 0) return false
+    syncEmitted = syncEmitted.slice(0, idx) + syncEmitted.slice(idx + target.length)
+    return true
+  }
+
+  const recordEmit = (data: string, fromXterm = false) => {
     if (!data) return
     emittedSeq += 1
     emitLog.push({ seq: emittedSeq, data })
     if (emitLog.length > MAX_EMIT_LOG) {
       emitLog.splice(0, emitLog.length - MAX_EMIT_LOG)
+    }
+    if (fromXterm) {
+      syncEmitted += data
+      if (!syncClearScheduled) {
+        syncClearScheduled = true
+        queueMicrotask(() => {
+          syncClearScheduled = false
+          syncEmitted = ""
+        })
+      }
     }
   }
 
@@ -151,6 +173,18 @@ export function installTerminalImeGuard(opts: TerminalImeGuardOptions): Terminal
     if (inputType === "insertFromPaste" || inputType === "insertCompositionText") return
     const data = typeof ie.data === "string" ? ie.data : ""
     if (!shouldGuardImeInput(inputType, data)) return
+    // 若 xterm._inputEvent 已在本次 input 事件的 capture 阶段同步发出同一段文本，直接消费且不再补发。
+    if (consumeSyncEmitted(data)) {
+      const expectedValue = textarea.value
+      const timer = schedule(() => {
+        extraTimers.delete(timer)
+        if (!disposed && !composing && textarea.value === expectedValue && textarea.value !== "") {
+          textarea.value = ""
+        }
+      }, delayMs)
+      extraTimers.add(timer)
+      return
+    }
     queueFallbackCheck(data)
   }
 
@@ -160,7 +194,7 @@ export function installTerminalImeGuard(opts: TerminalImeGuardOptions): Terminal
 
   return {
     notifyXtermData(data: string) {
-      recordEmit(data)
+      recordEmit(data, true)
     },
     dispose() {
       disposed = true
