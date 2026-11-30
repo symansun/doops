@@ -168,7 +168,6 @@ func TestFailuresNameTheNextCommand(t *testing.T) {
 		{"no targets yet says how to log in first", targetNotFound(nil, "x"), []string{"next: doops login --gateway"}},
 		{"typo in command suggests the closest", unknownCommand("exce"), []string{`did you mean "exec"`, "next: doops exec -h"}},
 		{"unknown command points to the guide", unknownCommand("frobnicate"), []string{"next: doops guide"}},
-		{"nested ssh in exec becomes a doops ssh command", sshCommandSuggestion("t", "ssh ops@db 'uptime'"), []string{"doops ssh --target t --host ops@db --"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

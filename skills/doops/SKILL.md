@@ -48,7 +48,7 @@ DoOps 提供执行通道、target 授权和审计；是否发布及业务准入�
 - 进入 K8s Agent 所在节点只走 `doops exec` 里的 `nsenter`，该 Deployment 的
   `hostAccess.enabled` 必须为 `true`。不要用 `kubectl exec`、`docker exec` 或直连 `42222`
   绕过；`hostNetwork` 保持关闭，`/host` 只读。细节见 `docs/PHYSICAL_HOST_ACCESS.md`。
-- 嵌套 SSH 只用 `doops ssh` 的结构化入口，不拼进 `exec --cmd`。
+- 嵌套 SSH 可选 `doops ssh` 或原生 `exec`，禁止内联凭据。
 - 小文本用 `read`/`write`，目录和大文件用 `push`/`pull`，不用 base64、tar 或分片替代。
   `pull` 会 `reset --hard` 已有 Git 目标，必须用新目录，不能指向业务仓库。
 - 长任务用 `exec --bg`，不在 `exec` 里用 `&`、`nohup`、`setsid`。

@@ -6,7 +6,7 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
-## [Unreleased]
+## [0.3.89] — 2026-11-30
 
 ### Added
 
@@ -15,10 +15,13 @@
 
 ### Changed
 
+- 解除 `doops exec` 对 `ssh` 命令的前端硬拦截：`doops ssh` 回归与 `doops k8s` 一致的可选结构化入口定位，不再拒绝通过 `doops exec` 执行原生 `ssh` 命令。
+- 放宽 `doops ssh`（CLI 与 Agent `doops_ssh`）选项校验：改为仅校验 argv 边界与格式（拒绝位置参数、空值、控制换行及非法端口/超时），放行 `-v`、`-t`、`-J`、`-F`、`-l` 及标准 `-o Key=Value` 选项，不再对已获目标完整操作权限的运维人员做多余的窄白名单拦截。
 - 为 [DOOPS_WEBUI.md](backend/docs/DOOPS_WEBUI.md) 补充面向用户手册的顶部指引与章节标题，明确其作为控制台详细行为与工程契约参考的职责边界；为历史项目验收参考稿 [DOOPS_ACCEPTANCE_USER_MANUAL.md](backend/docs/DOOPS_ACCEPTANCE_USER_MANUAL.md) 添加范围与版本演进说明。
 
 ### Fixed
 
+- 修复 `doops ssh` 在 OpenSSH 鉴权失败（`Permission denied`）或建连失败（`Connection refused` / `Host key verification failed` 等）退出码 `255` 时被误判为 `execution_outcome_unknown` 的问题：远端命令未启动前的确定性客户端错误现在标记 `sshPreExecFailure: true` 并按确定性 `error` 返回与审计，仅在会话中途断连或无法确认远端结果时保留 `execution_outcome_unknown`。
 - 修正 `README.md`、`README.en.md` 与 `README.ru.md` 中关于根目录 `.env.example` 不存在的自相矛盾描述，统一指向仓库根目录 `.env.example` 与 `backend/docs/CONFIGURATION.md`。
 
 ## [0.3.88] — 2026-11-30

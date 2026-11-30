@@ -191,8 +191,7 @@ registry.example.com/doops-agent:<release>
 5. `helm version --short` 可运行。
 6. `ssh -V` 可运行，且镜像中不存在 `sshd`。
 7. `doops exec` 能读取 `hostname/date/df/free`；K8S 节点另验 `kubectl get nodes`，独立 Docker 不要求 K8S。
-8. `doops ssh` 能代理用户明确给出的结构化 SSH 客户端命令；不得把多层 SSH
-   拼进 `doops exec` 字符串、内联凭据或启动 SSH 服务端。
+8. `doops ssh` 能代理用户明确给出的结构化 SSH 客户端命令（可选入口，不强制拦截 `doops exec` 原生 `ssh`），且不内联凭据或启动 SSH 服务端。
 9. `doops ask` 能通过 doagent ACP HTTP 调用工具并返回结论。
 
 镜像构建必须完成 base label 与前 6 项镜像内自检；第 7 至 9 项必须在 Agent 滚动更新后对真实 target 执行。
