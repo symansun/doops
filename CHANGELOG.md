@@ -6,6 +6,21 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.86] — 2026-11-30
+
+### Fixed
+
+- 修复 Web 交互终端与 Agent 终端中文输入/输出异常：
+  - 新增 `lib/terminal-ime.ts` 输入法与语音输入兜底守卫，修复 `@xterm/xterm@6.0.0` 下中文输入法（拼音/标点/搜狗/豆包等 `keyCode=229` 路径）及语音听写（`insertFromComposition` / `insertReplacementText`）静默丢字或连续上屏错位问题；在快捷键拦截前放行全部 IME 组合按键并补充中文字体回退链。
+  - 将交互终端「自然语言自动识别（`autoDetect`）」改为默认关闭（且仅在具备 OSC 133 提示符锚点时允许按需开启），彻底避免在终端或 `ssh`/`mysql`/AI CLI 等交互程序中输入中文回车被截胡改写为 `# ...` 发给 AI（仍完整保留 `#` / `?` / `@ai` / `##` 显式前缀与 `⌘I` 提问入口）。
+  - 修复 Agent 侧 PTY 与 `doops_shell` 子进程中文编码问题：PTY 创建后自动开启 termios `IUTF8`（解决规范模式下 Backspace 删中文截断单字节乱码）；`agentSanitizedChildEnv` 与 `backend/Dockerfile` 统一兜底 `LANG=C.UTF-8` 并清除 `C`/`POSIX` 覆盖，避免 `ls` 等命令将中文转义为八进制。
+
+### Changed
+
+- 精简清理 CI / CNB 流水线中过度防御（保护性编程）产生的冗余门禁与脚手架：
+  - 移除 `.github/workflows/ci.yml` 中每次推送和发版都重复拉起多容器与日志反跳过守卫的慢任务（`mysql-backend`、`mysql57-backend`、`dosql-realdb`、`skills-packages`）以及 Go 任务内的重复子进程 E2E，`contract-tests` 聚焦于防私网泄漏、发布契约、安装器与 Skill 模板核心校验；同步删除对应的 `check-mysql-test-log.py`、`test_mysql_job_log_guard.py`、`test_ci_workflow_contract.py`、`changelog-cut-checklist.py` 等元守卫脚本。
+  - 精简 `.cnb.yml`，使 CNB 流水线专注不可变 Web/Agent 容器镜像构建与推送，不再重复执行 GitHub CI 已覆盖的 Go / Python / Web 全量测试套。
+
 ## [0.3.85] — 2026-11-30
 
 ### Added

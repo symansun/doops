@@ -46,6 +46,9 @@ LABEL org.l8ai.doagent.index.digest="${DO_AGENT_INDEX_DIGEST}"
 LABEL org.l8ai.doagent.platform="${DO_AGENT_PLATFORM}"
 LABEL org.l8ai.doagent.platform.digest="${DO_AGENT_PLATFORM_DIGEST}"
 
+ENV LANG=C.UTF-8 \
+    LC_CTYPE=C.UTF-8
+
 COPY --from=builder /app/doops-agent /app/doops-agent
 COPY --from=builder /app/doops-shell /app/doops-shell
 COPY --from=doagent-runtime /usr/local/bin/do-agent /usr/local/bin/do-agent

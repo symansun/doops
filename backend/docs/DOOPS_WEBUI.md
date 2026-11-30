@@ -419,7 +419,8 @@ by the Gateway on authenticated use, and the console cookie is refreshed when
   - **「粘贴到终端」**（仅「交互终端」）：在浏览器允许读取剪贴板时将文本经统一输入队列写入当前 PTY 并同步更新乐观行缓冲。
   终端采用合并后的单行极简顶栏（整合「交互终端 / 命令」切换、连接状态与当前目录、**「提示命令 | 派给 AI」双模式切换**、`AI 提问`、**「AI 协同」** 可拖拽分栏开关、重连/断开与会话选择；空终端隐藏静态引导条，仅在有命令记录或全屏程序时按需展示最近命令块）：
   - **模式 1 · 「提示命令」（单次快答，不污染 AI 助手）**：默认模式或输入 `# <问题>` / `? <问题>` / `？<问题>` 固定触发单次模型调用，经 BFF `POST /api/terminal-ai` 直调 Gateway `POST /v1/terminal/ai`，复用该目标已激活的 `modelProvider` 凭据并记录 `terminal:ai` 审计与 Token 用量（提问正文与有界最近命令上下文原样透传，不做终端文本自动脱敏，Gateway 托管 `modelProvider` 凭据本身仍严格隔离不回传），在终端底部紧凑展示建议命令，支持「插入」「运行」（安全命令携带 `source=ai_suggestion` + `suggestion_id` 经敏感词与 `commandDenyRules` 校验，高风险命令或旧版 Agent 仅允许「插入」）「复制」及「派给 AI →」。
-  - **模式 2 · 「派给 AI」（直接拍给 AI 助手自主执行）**：切换顶栏为「派给 AI」后直接输入自然语言，或在任意模式下输入 `@ai <任务>` / `## <任务>`，或在 `⌘I` / `Ctrl+Shift+I` 提问框点击「派给 AI」（`⌘+Enter` / `Ctrl+Enter`），自动附带当前目标、目录与最近命令块上下文并展开右侧「AI 协同」分栏直接交由 DoAgent 多轮排查执行。
+  - **模式 2 · 「派给 AI」（直接拍给 AI 助手自主执行）**：使用 `@ai <任务>` / `## <任务>` 前缀，或在 `⌘I` / `Ctrl+Shift+I` 提问框点击「派给 AI」（`⌘+Enter` / `Ctrl+Enter`），自动附带当前目标、目录与最近命令块上下文并展开右侧「AI 协同」分栏直接交由 DoAgent 多轮排查执行。自然语言自动拦截默认关闭（避免在终端或交互程序中输入中文回车被误改写为 `# ...`），可在行内提问栏按需手动开启（仅在支持 OSC 133 提示符锚点的目标上生效）。
+  - **中文输入法 / 语音输入与 UTF-8 支持**：交互终端接入 `lib/terminal-ime.ts` 输入法守卫（覆盖中文拼音、中文标点、搜狗/豆包/系统听写等 `insertFromComposition` / `insertReplacementText` / `keyCode=229` 上屏路径，零丢字零重复并在非组合态清理残余缓冲），补充中文字体回退链；Agent 侧 PTY 与子进程统一确保 UTF-8 locale（兜底 `LANG=C.UTF-8` 并移除 `C`/`POSIX` 覆盖）并开启 termios `IUTF8`，保证中文回显与退格删除正常。
   - 交互终端在 bash ≥ 4.4 目标上由 Agent 为每个终端生成独立 rcfile 注入 **OSC 133（A/B/C/D）与 OSC 7（动态 cwd）**（不改全局 `/root/.bashrc`，保留 `_doops_audit`，终端关闭时自动清理；`/bin/sh` 或旧版 bash/Agent 自动降级，无 OSC 133 时用 POSIX `Ctrl-U` 清行提交注释并支持 `⌘+↑↓` / `Ctrl+Shift+↑↓` 块跳转、`exit 127` 兜底「转 AI 提问」与备用屏放行）；侧栏头部支持一键切换到独立「AI 助手」完整视图，分栏宽度可通过中间拖拽分隔线自由调节；在分栏态下 AI 助手底部隐藏冗余手动命令输入框，建议命令优先「填入终端」/「终端运行」（安全命令经 `source=ai_suggestion` 过滤，高风险命令仅填入等待人工回车确认）。
 
 Explicit execution and management buttons submit their operation directly,

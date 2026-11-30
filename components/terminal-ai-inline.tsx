@@ -347,7 +347,7 @@ export function TerminalAiInline({
               )}
               <label
                 className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap"
-                title="开启后，在终端提示符直接输入中文自然语言并回车即可触发 AI"
+                title="默认关闭，避免拦截终端中文输入；开启后仅在支持的 Shell 提示符下把整行自然语言回车转给 AI（平时推荐直接用 # / ? / @ai 前缀）"
               >
                 <Checkbox
                   checked={autoDetect}

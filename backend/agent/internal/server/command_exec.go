@@ -30,10 +30,53 @@ func filterAgentSensitiveEnv(env []string) []string {
 	return out
 }
 
+func isLegacyNonUTF8Locale(val string) bool {
+	trimmed := strings.TrimSpace(val)
+	return trimmed == "" || strings.EqualFold(trimmed, "C") || strings.EqualFold(trimmed, "POSIX")
+}
+
+// ensureUTF8LocaleEnv 确保子进程默认具备 UTF-8 locale（避免容器缺 LANG 或继承 C/POSIX 时
+// ls/shell/python 将中文转义为八进制或乱码），同时保留已配置的 zh_CN.UTF-8 / en_US.UTF-8 等有效值。
+func ensureUTF8LocaleEnv(env []string) []string {
+	out := make([]string, 0, len(env)+1)
+	hasLang := false
+	for _, kv := range env {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			out = append(out, kv)
+			continue
+		}
+		switch k {
+		case "LANG":
+			hasLang = true
+			if isLegacyNonUTF8Locale(v) {
+				out = append(out, "LANG=C.UTF-8")
+			} else {
+				out = append(out, kv)
+			}
+		case "LC_ALL", "LC_CTYPE":
+			// 若显式被设成 C/POSIX，丢弃覆盖项让有效 UTF-8 LANG 生效；
+			// 空值或已有 UTF-8 值原样保留。
+			trimmed := strings.TrimSpace(v)
+			if strings.EqualFold(trimmed, "C") || strings.EqualFold(trimmed, "POSIX") {
+				continue
+			}
+			out = append(out, kv)
+		default:
+			out = append(out, kv)
+		}
+	}
+	if !hasLang {
+		out = append(out, "LANG=C.UTF-8")
+	}
+	return out
+}
+
 // agentSanitizedChildEnv returns os.Environ() with Agent control-plane secrets
-// stripped, plus any explicit extra KEY=VALUE entries for the child process.
+// stripped, UTF-8 locale defaults ensured, plus any explicit extra KEY=VALUE
+// entries for the child process.
 func agentSanitizedChildEnv(extra ...string) []string {
-	return append(filterAgentSensitiveEnv(os.Environ()), extra...)
+	return ensureUTF8LocaleEnv(append(filterAgentSensitiveEnv(os.Environ()), extra...))
 }
 
 // -----------------------------------------------------------------------------

@@ -513,7 +513,7 @@ export function TerminalPanel({
                 variant="ghost"
                 aria-pressed={aiMode === "suggest"}
                 data-testid="terminal-ai-mode-suggest"
-                title="模式 1：输入自然语言 / # / ? 单次生成建议命令（不打开 AI 协同）"
+                title="模式 1：用 # / ? 前缀或点「AI 提问」单次生成建议命令（不打开 AI 协同）"
                 onClick={() => selectAiMode("suggest")}
                 className={
                   "h-6 px-2 text-2xs " +
@@ -529,7 +529,7 @@ export function TerminalPanel({
                 aria-pressed={aiMode === "assistant"}
                 data-testid="terminal-ai-mode-assistant"
                 disabled={!onAskAi || targetOffline}
-                title="模式 2：输入自然语言或 @ai / ## 直接拍给右侧 AI 助手自主执行"
+                title="模式 2：用 @ai / ## 前缀或点「AI 提问」直接拍给右侧 AI 助手自主执行"
                 onClick={() => selectAiMode("assistant")}
                 className={
                   "h-6 px-2 text-2xs " +

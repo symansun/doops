@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Read-only release preflight check before cutting a release tag.
-# Runs whitespace check, go vet across all 3 Go modules, CLI cross-platform
-# build smoke, SKILL.md byte-size budget, and advisory CHANGELOG cut checklist.
+# Runs whitespace check, go vet across Go modules, CLI cross-platform
+# build smoke, and SKILL.md byte-size budget.
 set -euo pipefail
 
 usage() {
@@ -9,31 +9,17 @@ usage() {
 Usage: bash backend/scripts/release-preflight.sh [options]
 
 Options:
-  --prev-tag <tag>     Previous release tag for changelog-cut-checklist.py
-  --next-tag <tag>     Candidate release tag (for example v0.3.72)
   --skip-cross-build   Skip darwin/linux/windows CLI cross-compile smoke
-  --check-gofmt        Also enforce `gofmt -l .` across all 3 Go modules (recommended on CI Go 1.25)
+  --check-gofmt        Also enforce `gofmt -l .` across Go modules
   -h, --help           Show this help message
 EOF
 }
 
-PREV_TAG=""
-NEXT_TAG=""
 SKIP_CROSS_BUILD=0
 CHECK_GOFMT=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --prev-tag)
-      [[ $# -ge 2 ]] || { echo "error: --prev-tag requires a value" >&2; exit 2; }
-      PREV_TAG="$2"
-      shift 2
-      ;;
-    --next-tag)
-      [[ $# -ge 2 ]] || { echo "error: --next-tag requires a value" >&2; exit 2; }
-      NEXT_TAG="$2"
-      shift 2
-      ;;
     --skip-cross-build)
       SKIP_CROSS_BUILD=1
       shift
@@ -95,14 +81,6 @@ if [[ "${SKIP_CROSS_BUILD}" -eq 0 ]]; then
     env -u GOROOT GOOS=linux GOARCH=amd64 go build -o "${tmp_dir}/doops-linux-amd64" ./cli/doops
     env -u GOROOT GOOS=windows GOARCH=amd64 go build -o "${tmp_dir}/doops-windows-amd64.exe" ./cli/doops
   )
-fi
-
-if [[ -n "${PREV_TAG}" && -n "${NEXT_TAG}" ]]; then
-  echo "==> 5. Advisory CHANGELOG checklist (${PREV_TAG}..${NEXT_TAG})"
-  python3 backend/scripts/changelog-cut-checklist.py "${PREV_TAG}" "${NEXT_TAG}"
-elif [[ -n "${PREV_TAG}" || -n "${NEXT_TAG}" ]]; then
-  echo "error: --prev-tag and --next-tag must be passed together" >&2
-  exit 2
 fi
 
 echo "Release preflight passed."

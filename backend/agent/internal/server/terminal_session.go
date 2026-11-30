@@ -116,6 +116,12 @@ if [ -z "$__DOOPS_BASHRC_DONE" ] && ! declare -F _doops_audit >/dev/null 2>&1 &&
   . ~/.bashrc
 fi
 
+# 兜底 UTF-8 locale 与 PTY IUTF8，避免 /etc/profile 重置为 C/POSIX 导致中文转义或退格乱码。
+case "${LANG:-}" in ""|C|POSIX) export LANG=C.UTF-8 ;; esac
+case "${LC_CTYPE:-}" in C|POSIX) unset LC_CTYPE ;; esac
+case "${LC_ALL:-}" in C|POSIX) unset LC_ALL ;; esac
+stty iutf8 2>/dev/null || true
+
 if [ -z "$__DOOPS_SI" ]; then
   __DOOPS_SI=1
   __doops_si_urlencode() {
@@ -370,11 +376,7 @@ func (m *terminalManager) open(sessionID string, cols, rows int) (*terminalSessi
 	initialCwd := terminalWorkdirForSession(sessionID)
 	cmd := exec.Command(shell, args...)
 	cmd.Dir = initialCwd
-	env := agentSanitizedChildEnv("TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=doops-console")
-	if os.Getenv("LANG") == "" {
-		env = append(env, "LANG=C.UTF-8")
-	}
-	cmd.Env = env
+	cmd.Env = agentSanitizedChildEnv("TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=doops-console")
 
 	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
 	if err != nil {
@@ -383,6 +385,7 @@ func (m *terminalManager) open(sessionID string, cols, rows int) (*terminalSessi
 		}
 		return nil, fmt.Errorf("start pty: %w", err)
 	}
+	enablePTYUTF8(ptmx)
 
 	session := &terminalSession{
 		id:               termID,
