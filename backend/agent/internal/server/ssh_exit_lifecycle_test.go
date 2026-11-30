@@ -210,3 +210,55 @@ func TestSSHExitLifecycleOpenSSH(t *testing.T) {
 		})
 	}
 }
+
+func TestSSHAuthDeniedIsDeterministicErrorNotOutcomeUnknown(t *testing.T) {
+	isolateSSHExitTestClient(t)
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := &ssh.ServerConfig{
+		PasswordCallback: func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) {
+			return nil, errors.New("rejected")
+		},
+	}
+	config.AddHostKey(signer)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		conn, acceptErr := listener.Accept()
+		if acceptErr != nil {
+			return
+		}
+		defer conn.Close()
+		_, _, _, _ = ssh.NewServerConn(conn, config)
+	}()
+
+	f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
+	startSSHExitTestAgent(t, f)
+	client := f.client(t, f.admin)
+	options := []string{
+		"-p", fmt.Sprint(listener.Addr().(*net.TCPAddr).Port),
+		"-oBatchMode=yes", "-oStrictHostKeyChecking=no", "-oConnectTimeout=3",
+	}
+	lifecycleSend(t, client, 2, "doops_ssh", "ssh-auth-denied", map[string]interface{}{
+		"host": "test@127.0.0.1", "options": options, "command": []string{"true"},
+	})
+	response := lifecycleResponse(t, client, 2, "")
+	result, ok := response["result"].(map[string]interface{})
+	if !ok || result["isError"] != true || result["sshExitCode"] != float64(255) || result["sshPreExecFailure"] != true {
+		t.Fatalf("auth-denied SSH must be deterministic error with sshPreExecFailure=true, got: %#v", response)
+	}
+	requireEventually(t, 3*time.Second, func() bool { return len(f.hub.listActiveOperations()) == 0 })
+	audits, err := f.store.ListAudit(10)
+	if err != nil || len(audits) != 1 || audits[0].Status != "error" {
+		t.Fatalf("auth-denied SSH audit = %#v, %v; want status=error", audits, err)
+	}
+}

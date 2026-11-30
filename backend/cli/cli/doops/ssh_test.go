@@ -15,25 +15,30 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-func TestLooksLikeSSHCommand(t *testing.T) {
-	for _, command := range []string{"ssh ops@example.com hostname", "/usr/bin/ssh ops@example.com hostname"} {
-		if !looksLikeSSHCommand(command) {
-			t.Fatalf("expected SSH command: %q", command)
-		}
-	}
-	for _, command := range []string{"echo ssh", "sudo ssh ops@example.com hostname", "sshpass -e ssh ops@example.com hostname"} {
-		if looksLikeSSHCommand(command) {
-			t.Fatalf("unexpected direct SSH classification: %q", command)
-		}
-	}
-}
-
 func TestNormalizeSSHOptionsRequiresOpenSSHArgv(t *testing.T) {
-	got, err := normalizeSSHOptions([]string{"BatchMode=yes", "-p2222"})
+	got, err := normalizeSSHOptions([]string{
+		"BatchMode=yes",
+		"-p2222",
+		"-v",
+		"-tt",
+		"-J", "jump.example",
+		"-F", "/tmp/ssh_config",
+		"PreferredAuthentications=publickey",
+		"ProxyCommand=nc %h %p",
+	})
 	if err != nil {
 		t.Fatalf("normalize SSH options: %v", err)
 	}
-	want := []string{"-oBatchMode=yes", "-p2222"}
+	want := []string{
+		"-oBatchMode=yes",
+		"-p2222",
+		"-v",
+		"-tt",
+		"-J", "jump.example",
+		"-F", "/tmp/ssh_config",
+		"-oPreferredAuthentications=publickey",
+		"-oProxyCommand=nc %h %p",
+	}
 	if len(got) != len(want) {
 		t.Fatalf("normalized options = %#v, want %#v", got, want)
 	}
@@ -46,7 +51,7 @@ func TestNormalizeSSHOptionsRequiresOpenSSHArgv(t *testing.T) {
 	if _, err := normalizeSSHOptions([]string{"BatchMode"}); err == nil {
 		t.Fatal("unprefixed SSH option without a value must be rejected")
 	}
-	for _, rejected := range []string{"ops@evil", "-Wlocalhost:22", "ProxyCommand=nc evil 22", "-oHostName=evil", "-Jjump.example"} {
+	for _, rejected := range []string{"ops@evil", "--", "-", "-p", "-p99999", "-o", "-oNoEquals", "ConnectTimeout=abc", "-z"} {
 		if _, err := normalizeSSHOptions([]string{rejected}); err == nil {
 			t.Fatalf("SSH option %q was accepted", rejected)
 		}
@@ -281,5 +286,17 @@ func TestCLISSHRawAndQuietSuppressBannerHeartbeatAndTerminalText(t *testing.T) {
 	}
 	if missingOut != "" || !strings.Contains(missingErr, `target "no-such-target" is not configured`) {
 		t.Fatalf("missing target in ssh --raw must report on stderr only: stdout=%q stderr=%q", missingOut, missingErr)
+	}
+
+	// `doops exec` must not hard-block direct `ssh` invocations (doops ssh is optional).
+	execOut, execErr, err := run("-session", "exec-ssh-allowed", "exec", "--raw", "--target", "no-such-target", "--cmd", "ssh ops@app.internal hostname")
+	if err == nil {
+		t.Fatal("expected missing target error")
+	}
+	if strings.Contains(execOut+execErr, "run nested SSH through doops ssh") {
+		t.Fatalf("doops exec must not block ssh commands: stdout=%q stderr=%q", execOut, execErr)
+	}
+	if !strings.Contains(execErr, `target "no-such-target" is not configured`) {
+		t.Fatalf("expected normal target resolution for exec ssh, got stderr=%q", execErr)
 	}
 }

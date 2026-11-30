@@ -517,11 +517,7 @@ Use `exec` for deterministic commands, read-only checks, and known deployment sc
   `setsid ./server </dev/null >/var/log/server.log 2>&1 &`，或使用
   `systemd-run --unit=<name> --collect <command>`、容器。长任务优先用
   `exec --bg`，它把输出写入日志文件，不受行长和前台排空影响。
-标准 Agent 镜像提供出站 `ssh` 客户端。多层 SSH 必须使用结构化入口，不能把 SSH
-命令拼进 `exec --cmd` 的单个字符串；这样可在 OpenSSH 边界保留每个远端 argv，避免
-嵌套引号被远端 shell 重解析。这不会创建 SSH target，也不会启动 `sshd`。SSH 目标、
-参数、远端命令和认证材料必须来自当前明确任务，禁止把私钥或密码内联到命令、prompt、
-日志或工作区。
+标准 Agent 镜像提供出站 `ssh` 客户端。可以在 `exec` 中直接执行已授权的原生 `ssh` 命令，也可以使用可选的结构化入口 `doops ssh`，在 OpenSSH 边界保留每个远端 argv，避免嵌套引号被远端 shell 重解析。这不会创建 SSH target，也不会启动 `sshd`。SSH 目标、参数、远端命令和认证材料必须来自当前明确任务，禁止把私钥或密码内联到命令、prompt、日志或工作区。
 
 ```bash
 doops -session ops ssh --target demo --host ops@app.internal \
@@ -530,11 +526,7 @@ doops -session ops ssh --raw --target demo --host ops@app.internal \
   --option=BatchMode=yes -- cat /etc/app/status.json | jq '.status'
 ```
 
-`--option` 只接受 `-4`、`-6`、`-p`、`-i`，以及 `BatchMode`、`StrictHostKeyChecking`、
-`ConnectTimeout`、`IdentitiesOnly`、`IdentityFile` 和 `Port`。`key=value` 简写会转换为
-`-o<key>=<value>`。会改写目标或执行本地命令的选项会被拒绝。
-CLI 只拦截直接以 `ssh`、`/usr/bin/ssh` 或 `/bin/ssh` 开头的 `exec` 命令，不是完整 Shell
-分析器；包装命令仍须由调用者改用结构化入口。
+`--option` 接受标准 OpenSSH 选项旗标（如 `-4`、`-6`、`-v`、`-t`、`-p`、`-i`、`-J`、`-F`、`-l`、`-o`）以及 `key=value` 简写（自动编码为 `-o<key>=<value>`）；仅拒绝位置参数、空值、控制换行及非法端口/超时等边界破坏输入。OpenSSH 在建立连接或鉴权阶段确定失败（如 `Permission denied`、`Connection refused`、`Host key verification failed`）时直接返回失败，不再误判为 `execution_outcome_unknown`。
 
 `exec` 也可执行明确给出的原生 Helm `upgrade/install/rollback/uninstall`。该路径遵循
 target 授权、session 隔离和完整退出审计，使用命令自身的退出状态与回读结果；它不替代

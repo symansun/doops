@@ -160,6 +160,9 @@ func remoteMutationFailed(tool string, args json.RawMessage, response map[string
 			if !isError {
 				return false
 			}
+			if preExec, _ := result["sshPreExecFailure"].(bool); preExec {
+				return false
+			}
 			exitCode, ok := numericID(result["sshExitCode"])
 			return ok && exitCode == 255
 		}

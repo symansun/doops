@@ -58,15 +58,13 @@ func validatedSSHOptions(options []string) ([]string, error) {
 	args := make([]string, 0, len(options))
 	for index := 0; index < len(options); index++ {
 		option := strings.TrimSpace(options[index])
-		if option == "" || strings.ContainsRune(option, 0) {
-			return nil, fmt.Errorf("SSH options must not be empty or contain NUL")
+		if option == "" || strings.ContainsRune(option, 0) || strings.ContainsFunc(option, isSSHLineBreak) {
+			return nil, fmt.Errorf("SSH options must not be empty or contain control breaks")
 		}
 		if !strings.HasPrefix(option, "-") || option == "-" || option == "--" {
 			return nil, fmt.Errorf("SSH option must be a flag")
 		}
 		switch {
-		case option == "-4" || option == "-6":
-			args = append(args, option)
 		case option == "-p" || strings.HasPrefix(option, "-p"):
 			port, next, err := sshOptionValue("-p", option, options, index)
 			if err != nil {
@@ -76,16 +74,6 @@ func validatedSSHOptions(options []string) ([]string, error) {
 				return nil, err
 			}
 			args = appendSSHOption(args, "-p", option, port)
-			index = next
-		case option == "-i" || strings.HasPrefix(option, "-i"):
-			path, next, err := sshOptionValue("-i", option, options, index)
-			if err != nil {
-				return nil, err
-			}
-			if err := validateIdentityFile(path); err != nil {
-				return nil, err
-			}
-			args = appendSSHOption(args, "-i", option, path)
 			index = next
 		case option == "-o" || strings.HasPrefix(option, "-o"):
 			assignment, next, err := sshOptionValue("-o", option, options, index)
@@ -97,11 +85,48 @@ func validatedSSHOptions(options []string) ([]string, error) {
 			}
 			args = appendSSHOption(args, "-o", option, strings.TrimSpace(assignment))
 			index = next
+		case len(option) == 2 && sshFlagTakesValue(option[1]):
+			value, next, err := sshOptionValue(option, option, options, index)
+			if err != nil {
+				return nil, err
+			}
+			args = appendSSHOption(args, option, option, value)
+			index = next
+		case len(option) > 2 && sshFlagTakesValue(option[1]):
+			if strings.TrimSpace(option[2:]) == "" {
+				return nil, fmt.Errorf("SSH option -%c requires a value", option[1])
+			}
+			args = append(args, option)
+		case sshBooleanFlagsValid(option[1:]):
+			args = append(args, option)
 		default:
-			return nil, fmt.Errorf("SSH option is not allowed")
+			return nil, fmt.Errorf("SSH option %q is invalid", option)
 		}
 	}
 	return args, nil
+}
+
+func sshFlagTakesValue(flag byte) bool {
+	switch flag {
+	case 'B', 'b', 'c', 'D', 'E', 'e', 'F', 'I', 'i', 'J', 'L', 'l', 'm', 'O', 'o', 'P', 'p', 'Q', 'R', 'S', 'W', 'w':
+		return true
+	default:
+		return false
+	}
+}
+
+func sshBooleanFlagsValid(flags string) bool {
+	if flags == "" {
+		return false
+	}
+	for i := 0; i < len(flags); i++ {
+		switch flags[i] {
+		case '4', '6', 'A', 'a', 'C', 'f', 'G', 'g', 'K', 'k', 'M', 'N', 'n', 'q', 's', 'T', 't', 'V', 'v', 'X', 'x', 'Y', 'y':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func appendSSHOption(args []string, flag, option, value string) []string {
@@ -123,7 +148,7 @@ func sshOptionValue(flag, option string, options []string, index int) (string, i
 		return "", index, fmt.Errorf("SSH option %s requires a value", flag)
 	}
 	value := strings.TrimSpace(options[index+1])
-	if value == "" || strings.HasPrefix(value, "-") || strings.ContainsRune(value, 0) {
+	if value == "" || strings.ContainsRune(value, 0) || strings.ContainsFunc(value, isSSHLineBreak) {
 		return "", index, fmt.Errorf("SSH option %s requires a value", flag)
 	}
 	return value, index + 1, nil
@@ -138,27 +163,13 @@ func validateSSHConfigAssignment(assignment string) error {
 	value = strings.TrimSpace(value)
 	keyword, ok := sshKeyword(key)
 	if !ok || value == "" || strings.ContainsFunc(value, isSSHLineBreak) || strings.ContainsRune(value, 0) {
-		return fmt.Errorf("SSH config option is not allowed")
+		return fmt.Errorf("SSH config option is invalid")
 	}
 	switch keyword {
-	case "batchmode", "identitiesonly":
-		if !isYesOrNo(value) {
-			return fmt.Errorf("SSH config option %s has an invalid value", keyword)
-		}
-	case "stricthostkeychecking":
-		switch strings.ToLower(value) {
-		case "yes", "no", "ask", "accept-new":
-		default:
-			return fmt.Errorf("SSH config option %s has an invalid value", keyword)
-		}
 	case "connecttimeout":
 		return validateSSHTimeout(value)
 	case "port":
 		return validateSSHPort(value)
-	case "identityfile":
-		return validateIdentityFile(value)
-	default:
-		return fmt.Errorf("SSH config option %s is not allowed", keyword)
 	}
 	return nil
 }
@@ -167,18 +178,12 @@ func sshKeyword(key string) (string, bool) {
 	if key == "" || len(key) > 64 {
 		return "", false
 	}
-	for _, r := range key {
-		if r > unicode.MaxASCII || !unicode.IsLetter(r) {
+	for i, r := range key {
+		if r > unicode.MaxASCII || (!unicode.IsLetter(r) && !(i > 0 && unicode.IsDigit(r))) {
 			return "", false
 		}
 	}
-	keyword := strings.ToLower(key)
-	switch keyword {
-	case "batchmode", "stricthostkeychecking", "connecttimeout", "identitiesonly", "identityfile", "port":
-		return keyword, true
-	default:
-		return keyword, false
-	}
+	return strings.ToLower(key), true
 }
 
 func validateSSHPort(value string) error {
@@ -197,28 +202,49 @@ func validateSSHTimeout(value string) error {
 	return nil
 }
 
-func validateIdentityFile(value string) error {
-	if value == "" || strings.HasPrefix(value, "-") || strings.ContainsRune(value, 0) || strings.ContainsFunc(value, isSSHLineBreak) {
-		return fmt.Errorf("SSH identity file is invalid")
-	}
-	return nil
-}
-
-func isYesOrNo(value string) bool {
-	switch strings.ToLower(value) {
-	case "yes", "no":
-		return true
-	default:
-		return false
-	}
-}
-
 func isSSHLineBreak(r rune) bool {
 	return r == '\n' || r == '\r'
 }
 
 func isSSHControlOrSpace(r rune) bool {
 	return r <= 0x20 || r == 0x7f || r == '\n' || r == '\r'
+}
+
+// isDeterministicSSHPreExecFailure identifies OpenSSH client errors emitted
+// before the remote command is ever started (e.g. authentication rejection,
+// refused/unreachable connection, DNS failure, host key failure, bad config).
+func isDeterministicSSHPreExecFailure(stderr string) bool {
+	if strings.TrimSpace(stderr) == "" {
+		return false
+	}
+	for _, line := range strings.Split(stderr, "\n") {
+		trimmed := strings.TrimSpace(strings.TrimSuffix(line, "\r"))
+		if trimmed == "" {
+			continue
+		}
+		lower := strings.ToLower(trimmed)
+		switch {
+		case strings.Contains(lower, "permission denied (") && strings.Contains(lower, ": permission denied ("):
+			return true
+		case strings.HasPrefix(lower, "ssh: connect to host "):
+			return true
+		case strings.HasPrefix(lower, "ssh: could not resolve hostname "):
+			return true
+		case strings.Contains(lower, "host key verification failed"):
+			return true
+		case strings.Contains(lower, "too many authentication failures"):
+			return true
+		case strings.Contains(lower, "bad configuration option"):
+			return true
+		case strings.HasPrefix(lower, "can't open user config file"):
+			return true
+		case strings.Contains(lower, "no matching host key type found"),
+			strings.Contains(lower, "no matching key exchange method found"),
+			strings.Contains(lower, "no matching cipher found"):
+			return true
+		}
+	}
+	return false
 }
 
 // shellQuote returns one POSIX shell word. OpenSSH sends the final argument
