@@ -71,14 +71,31 @@ func runSQLCommand(args []string, sessionName string, servers []Server, configEr
 	mode := flags.String("mode", string(sqlModeQuery), "DoSql mode: init, query, plan, apply, discover, inspect, diff, datadiff, status, migrate, backfill, pack, versions, history, or lint")
 	projectDir := flags.String("project-dir", ".", "Project root directory for --mode init (scaffolds .dosql/)")
 	database := flags.String("database", "", "Optional logical database or asset hint")
-	diffFrom := flags.String("from", "", "Source schema ref for --mode diff (latest, live, or v<N>)")
-	diffTo := flags.String("to", "", "Target schema ref for --mode diff (live, latest, or v<N>)")
+	diffFrom := flags.String("from", "", "Source schema ref for single-target --mode diff (latest, live, or v<N>)")
+	diffTo := flags.String("to", "", "Target schema ref for single-target --mode diff (live, latest, or v<N>)")
+	fromTarget := flags.String("from-target", "", "Reference Gateway target for cross-environment --mode diff or --mode datadiff")
+	fromDB := flags.String("from-db", "", "Reference logical database name for cross-environment --mode diff or --mode datadiff")
+	fromCredential := flags.String("from-credential", "", "Reference database credential name/ID for cross-environment diff/datadiff")
+	toTarget := flags.String("to-target", "", "Audited Gateway target for cross-environment --mode diff or --mode datadiff (defaults to --target)")
+	toDB := flags.String("to-db", "", "Audited logical database name for cross-environment --mode diff or --mode datadiff (defaults to --database)")
+	toCredential := flags.String("to-credential", "", "Audited database credential name/ID for cross-environment diff/datadiff (defaults to --credential)")
+	fromFile := flags.String("from-file", "", "Offline reference SchemaBundle JSON file for --mode diff (exported via --mode inspect --out)")
+	toFile := flags.String("to-file", "", "Offline audited SchemaBundle JSON file for --mode diff")
+	outSQL := flags.String("out-sql", "", "Write annotated synchronization SQL script to this file (--mode diff / cross-target datadiff)")
+	ignoreComments := flags.Bool("ignore-comments", false, "Ignore table and column comment differences (--mode diff)")
+	ignoreCollation := flags.Bool("ignore-collation", false, "Ignore charset and collation differences (--mode diff)")
+	excludeTables := flags.String("exclude-tables", "", "Comma-separated table names to exclude from cross-environment --mode diff")
+	dataManifest := flags.String("data-manifest", "", "YAML manifest (.dosql/sync-manifest.yaml) listing reference/config tables to compare")
+	ignoreColumns := flags.String("ignore-columns", "", "Comma-separated columns to ignore in cross-target --mode datadiff (e.g. updated_at,created_at)")
+	includeDeletes := flags.Bool("include-deletes", false, "Opt-in: emit DELETE statements for extra rows in target (disabled by default)")
+	commentDestructive := flags.Bool("comment-destructive", true, "Comment out destructive DDL statements with -- [DESTRUCTIVE] in generated sync SQL")
+	failOnDrift := flags.Bool("fail-on-drift", false, "Exit with code 2 when cross-environment diff detects drift (CI/CD gate)")
 	sourceDB := flags.String("source", "", "Source database name on the same target for --mode datadiff")
 	dataDiffCols := flags.String("columns", "", "Comma-separated column list for --mode datadiff (auto-inspected when omitted)")
 	chunkSize := flags.Int64("chunk-size", 10000, "Key range chunk size for --mode datadiff")
 	generateFix := flags.Bool("generate-fix", false, "Emit INSERT/UPDATE/DELETE fix SQL for --mode datadiff")
 	migrateDir := flags.String("dir", "", "Migration directory containing V00N__desc.sql / .mongo.json for --mode status|migrate")
-	packOut := flags.String("out", "", "Output migration directory for --mode pack")
+	packOut := flags.String("out", "", "Output path: migration directory for --mode pack, or SchemaBundle JSON file for --mode inspect")
 	packDesc := flags.String("desc", "", "Short description slug for --mode pack (e.g. add_order_status)")
 	historyFile := flags.String("history-file", "", "Optional local history JSON file for offline --mode pack")
 	allSessions := flags.Bool("all-sessions", false, "Include history across all sessions for --mode history or --mode pack")
@@ -152,10 +169,48 @@ func runSQLCommand(args []string, sessionName string, servers []Server, configEr
 		sessionName = *subSession
 	}
 	sessionName = resolveSession(sessionName)
+	compareParams := cliSQLCompareParams{
+		Mode:               parsedMode,
+		FromTarget:         strings.TrimSpace(*fromTarget),
+		FromDB:             firstNonEmptyCLI(*fromDB, *sourceDB),
+		FromCredential:     strings.TrimSpace(*fromCredential),
+		FromFile:           strings.TrimSpace(*fromFile),
+		ToTarget:           firstNonEmptyCLI(*toTarget, *target),
+		ToDB:               firstNonEmptyCLI(*toDB, *database),
+		ToCredential:       firstNonEmptyCLI(*toCredential, *credential),
+		ToFile:             strings.TrimSpace(*toFile),
+		Tables:             strings.TrimSpace(*copyTables),
+		ExcludeTables:      strings.TrimSpace(*excludeTables),
+		IgnoreComments:     *ignoreComments,
+		IgnoreCollation:    *ignoreCollation,
+		CommentDestructive: *commentDestructive,
+		IncludeDeletes:     *includeDeletes,
+		GenerateFix:        *generateFix,
+		DataManifest:       strings.TrimSpace(*dataManifest),
+		SingleTable:        strings.TrimSpace(*backfillTable),
+		KeyColumn:          strings.TrimSpace(*backfillKey),
+		Columns:            strings.TrimSpace(*dataDiffCols),
+		IgnoreColumns:      strings.TrimSpace(*ignoreColumns),
+		Where:              strings.TrimSpace(*backfillWhere),
+		OutSQL:             strings.TrimSpace(*outSQL),
+		FailOnDrift:        *failOnDrift,
+	}
+	isCrossOrOffline := (parsedMode == sqlModeDiff && (strings.TrimSpace(*fromTarget) != "" ||
+		strings.TrimSpace(*toTarget) != "" ||
+		strings.TrimSpace(*fromFile) != "" ||
+		strings.TrimSpace(*toFile) != "" ||
+		strings.TrimSpace(*dataManifest) != "")) ||
+		(parsedMode == sqlModeDataDiff && strings.TrimSpace(*fromTarget) != "")
+	if isCrossOrOffline {
+		return runSQLCrossCompare(compareParams, servers, configErr)
+	}
 	if strings.TrimSpace(*target) == "" {
 		return fmt.Errorf("--target 必传，请指定 Gateway target")
 	}
 	defer func() { runErr = sqlBindingNext(runErr, strings.TrimSpace(*target)) }()
+	if parsedMode == sqlModeInspect && strings.TrimSpace(*packOut) != "" {
+		return runSQLInspectExport(*target, *database, *credential, *copyTables, strings.TrimSpace(*packOut), sessionName, servers, configErr, ss, verbose)
+	}
 	if strings.TrimSpace(*request) == "" {
 		positional := strings.TrimSpace(strings.Join(flags.Args(), " "))
 		if positional != "" {

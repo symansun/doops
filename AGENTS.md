@@ -207,8 +207,8 @@ All Web UI work across the public portal (`/`, `/cases`, `/docs`, `/blog`) and t
   `<dialog>`); dialogs use `components/ui/dialog.tsx` (`<Dialog>`/`<Modal>`); selects use Radix
   `<Select>`; tabular data uses `<Table>` / `<DataTable>`.
 - **Package manager discipline**: Always install or update Web dependencies with
-  `corepack pnpm` (`pnpm@10.18.0`, matching `package.json#packageManager`) so
-  `pnpm-workspace.yaml` `patchedDependencies` (e.g., `@agent-cloud/agent-ui`) remain intact.
+  `corepack pnpm` (`pnpm@10.18.0`, matching `package.json#packageManager`).
+  Do not add a local patch for `@agent-cloud/agent-ui`.
 - **Automated guard**: `lib/console-guards.test.mjs` enforces the whole-site UI framework rules
   above. Never weaken or bypass the guard; fix violations at the source.
 

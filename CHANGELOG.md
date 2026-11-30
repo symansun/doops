@@ -8,6 +8,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- 固化纯 CNB 的 Gateway Release 产物发布脚本（`backend/scripts/publish-cnb-gateway-release.sh`）与 Kubernetes 集群部署脚本（`backend/scripts/deploy-k8s-cnb-gateway.sh`），并在 `.cnb.yml` 与 `BUILD_DEPLOY_SOP.md` 同步落地。
+
 ### Changed
 
 - 解除 `doops exec` 对 `ssh` 命令的前端硬拦截：`doops ssh` 回归与 `doops k8s` 一致的可选结构化入口定位，不再拒绝通过 `doops exec` 执行原生 `ssh` 命令。
@@ -16,6 +20,36 @@
 ### Fixed
 
 - 修复 `doops ssh` 在 OpenSSH 鉴权失败（`Permission denied`）或建连失败（`Connection refused` / `Host key verification failed` 等）退出码 `255` 时被误判为 `execution_outcome_unknown` 的问题：远端命令未启动前的确定性客户端错误现在标记 `sshPreExecFailure: true` 并按确定性 `error` 返回与审计，仅在会话中途断连或无法确认远端结果时保留 `execution_outcome_unknown`。
+
+## [0.3.85] — 2026-11-30
+
+### Added
+
+- 新增**跨环境与离线（空隙网络）数据库差异对比**完整闭环，覆盖无外部依赖共享引擎 `backend/dosqlir`、Agent DoSql 采集与分布式数据比对引擎、Gateway 控制面编排接口、CLI 与 Web 控制台：
+  - **三层权威对比模型（`backend/dosqlir`）**：统一支持迁移账本对账（自动识别 DoSql / Flyway / Liquibase / golang-migrate / Alembic 的落后、超前、分叉与校验和篡改）、MySQL 5.7/8.0 与 PostgreSQL 规范化表结构对比（含表、列、主键、前缀/部分索引、外键、视图、触发器与字符集排序规则，自动忽略整型显示宽度与自增计数噪音，检测类型缩窄与疑似列重命名，按 5 阶段依赖序生成 DDL 并默认以 `-- [DESTRUCTIVE]` 注释保护破坏性变更）以及配置/字典表分布式行级对比。
+  - **跨目标安全编排与网络隔离支持（Gateway `POST /v1/sql/compare`）**：两个环境数据库无需网络互通，凭据严格留在各自节点独立物化且绝不跨目标传递；调用前对两端目标执行 fail-closed 双目标授权校验（`UserCanUseTarget`），全链路共享 `correlation_id` 审计；分布式数据对比自动在 ≤20,000 行 2-RTT 主键摘要与 $k$-ary Merkle 分片二分之间切换，支持复合自然键、`ignore_columns` 忽略列与敏感列自动脱敏（`[REDACTED]`），默认仅生成幂等 `UPSERT`（`DELETE` 需显式开启）；兼容旧版 Agent 透明降级并提示升级。
+  - **CLI 离线与跨环境命令扩展**：支持 `doops sql --mode inspect --out <bundle.json>` 导出无凭据 `dosql.bundle/v1` 快照，支持 `doops sql --mode diff --from-target/--to-target`、`--from-file/--to-file`、`--data-manifest`、`--out-sql`、`--fail-on-drift`（漂移返回退出码 `2`）及跨目标 `doops sql --mode datadiff --from-target ...`。
+  - **Web 控制台跨环境数据库对比工作台**：在侧栏「数据库」台账与单目标「数据库」工作台新增「跨环境数据库对比」页签（通过 Next.js BFF `POST /api/sql/compare` 安全代理），支持双端在线节点或上传离线 `.bundle.json` 快照比对、一键互换基准方向、配置表行级对比、通俗中文结论卡与高危风险筛选，以及一键复制/下载 `sync.sql`。
+
+## [0.3.84] — 2026-11-30
+
+### Changed
+
+- 优化声明式场景插件工作台（`SkillPluginHost`，含「应用挖掘与自动打标」「GPU 算力治理」「主机安全治理」等）及全站控制台页面布局与排版一致性：
+  - 移除 `SkillPluginHost` 页头与内容区多余的 `mx-auto max-w-6xl` 窄栏居中限制，使页头、功能页签（`PageTabs`）与主工作区在全宽工作台内严格左右齐平，消除宽屏大面积留白与页签错位；统一页头与页签浅卡底色，桌面端标题说明与操作区单行左右分布，采集态升级为实时状态卡 + `<Skeleton>` 骨架屏预览，空态复用 `<EmptyState>`，并按项数自适应网格列数（`kpi_grid` / 采集参数 / 趋势图 / 内联资产目录）。
+  - 完善 `<PageHeader>` 左侧标题区 `flex-1` 伸缩布局并消除 `<PageTabs>` 的 1px 纵向微滚动条；为「发布部署（`DeployView`）」页头补齐内距、底边框、浅卡表面与 `<Badge>` 徽标；将「Agent 运行监控（`AssetPlatformPanel`）」的集群筛选与时间范围控件收口至独立 `<FilterBar>`，避免宽屏下页头按钮整排折行。
+  - 统一整改控制台多页视觉与容器规范：「Agent 概览（`AgentOverviewPanel`）」顶部页签由缩窄小块升级为全宽通栏页签条并消除多余滚动条；「凭据资源（`CredentialPanel`）」与「平台管理（`AdminConsole`）」表格统一套用 `rounded-lg border bg-card` 外框并移除悬空右侧分割线；「审计记录（`AuditPanel`）」补齐独立页头与 `monitor:run` / `asset_monitor:collect` 中文动作转译；「镜像工作台（`ImagePanel`）」与「升级现有 Agent（`AgentUpgradePanel`）」表单统一收口至 `<Card>` 与语义横幅；「插件中心」内嵌 Skill / MCP 页签消除双层 `<h1>` 标题堆叠与冗余跨页签按钮；隐藏凭据页冗余的顶部 `session` 栏。
+
+### Fixed
+
+- 修复 AI 助手（`AgentUiPanel` / `lib/agent-ui-runtime.ts`）在绑定模型后向 `snapshot.metadata` 重复注入 `id="model"` 导致 React 报错 `Encountered two children with the same key, 'model'` 且顶栏模型名显示两次的问题。
+- 修复演示模式下「知识库（`doops_kb`）」未模拟结构化列表/读写导致 JSON 解析报错，以及「插件中心 → MCP 工具服务」首屏显示红色错误横幅的问题；修复 `lib/console-guards.test.mjs` 在含非 ASCII 字符的工作目录路径下无法定位 `components.json` 的缺陷。
+
+## [0.3.83] — 2026-11-30
+
+### Removed
+
+- 控制台不再对 `@agent-cloud/agent-ui@0.3.66` 应用本地 pnpm patch，安装和镜像构建直接使用已发布的包。
 
 ## [0.3.82] — 2026-11-29
 

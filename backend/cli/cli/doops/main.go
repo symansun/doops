@@ -412,6 +412,9 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 	case "sql":
 		if err := runSQLCommand(cmdArgs, *sessionName, servers, configErr, ss, *verbose); err != nil {
 			fmt.Printf("Error: %v\n", err)
+			if ec, ok := err.(interface{ ExitCode() int }); ok {
+				os.Exit(ec.ExitCode())
+			}
 			os.Exit(1)
 		}
 

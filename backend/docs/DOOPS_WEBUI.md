@@ -253,6 +253,7 @@ by the Gateway on authenticated use, and the console cookie is refreshed when
 - From a database or table switch between **数据表**, **SQL / 预检**, and **结构治理** using the selected database and credential:
   - **SQL / 预检** prefills a quoted preview query from a table. Click **执行只读 SQL** for result columns, rows, and the DoSql operation ID (**停止 SQL** requests cancellation and shows the remote outcome), or click **门禁预检** (`sql_action=lint`) to inspect execution segmentation and Policy-as-Code findings without touching the database.
   - **结构治理** exposes four strictly read-only DoSql governance views over the same `doops_agent_prompt` RPC (`operation=ask`): **Schema 结构** (`inspect`, canonical `schema_hash` plus tables, columns, indexes, and foreign keys), **版本与漂移** (`versions` + interactive `diff` between snapshots/live with suggested DDL), **变更流水** (`history` across all sessions or the current session with mode/keyword filtering), and **迁移状态** (`status`, read-only `_dosql_schema_history` inspection with dirty-revision alerting and zero DDL side effects).
+  - **跨环境数据库对比**（可从左侧台账 **数据库 → 跨环境数据库对比** 或单目标 **数据库 → 跨环境数据库对比** 进入，走 Next.js BFF `POST /api/sql/compare` 代理至 Gateway `POST /v1/sql/compare`）：支持在两个任意在线目标（即使数据库之间网络完全隔离）或上传离线 `.bundle.json` 快照之间执行迁移版本对账、规范化表结构对比与可选的配置/字典表行级数据对比；支持「互换基准与待核对」、忽略注释/排序规则、高危破坏性变更标记与默认注释保护、敏感列自动脱敏以及一键复制/下载 `sync.sql`（纯只读生成，绝不自动写入）。
 - The database operations form routes through the same `doops_agent_prompt` Gateway RPC and
   invokes the bundled DoSql skill. It reuses the selected target, session and
   Gateway audit; database connections and credentials are never stored in the
@@ -536,19 +537,14 @@ and document previews use bounded reading widths. Desktop and mobile share the s
 components. Use `components/ui.tsx` for buttons, inputs, selects, textareas, segmented
 controls and page tabs; keep business behavior and permission checks in the host panel.
 
-The pinned `@agent-cloud/agent-ui@0.3.66` display patch is tracked in `patches/`
-and applied by pnpm in local and Docker builds through `patchedDependencies`
-in `pnpm-workspace.yaml`. Tool activity remains in the conversation list, and 0.3 keeps
+The console uses the published `@agent-cloud/agent-ui@0.3.66` package without a
+local pnpm patch. Tool activity remains in the conversation list, and 0.3 keeps
 execution evidence in the "Execution trace" drawer whose trigger counts interactions
 and runs, so tool rows are not rendered a second time inline. Titles that repeat the
-workspace path or translated tool label are omitted by the SDK; the patch keeps
-textual progress stages/messages on the tool row (including progress without a
-fraction), keeps `ActivityTimelineRun` expanded once active until the user
-manually toggles it, and applies DoOps's dark surface/syntax theme to the
-read-only CodeMirror artifact and diff viewers. Internal session metadata files
-written by the Agent (`target.json` and `.target-*.tmp`) are excluded from
-work-mode deliverables, and empty sessions do not load or open the deliverables
-pane before a conversation starts.
+workspace path or translated tool label are omitted by the SDK. Dark editor surfaces
+come from `app/globals.css`. Internal session metadata files written by the Agent
+(`target.json` and `.target-*.tmp`) are excluded from work-mode deliverables, and
+empty sessions do not load or open the deliverables pane before a conversation starts.
 
 ## Agent 概览中的资源清单
 

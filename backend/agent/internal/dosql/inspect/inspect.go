@@ -2,87 +2,35 @@ package inspect
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
+
+	"github.com/user/doops/dosqlir"
 )
 
-// SchemaIR is the canonical, noise-stripped structural representation of a database.
-// Runtime noise (AUTO_INCREMENT counter, physical storage stats) is excluded from Hash.
-type SchemaIR struct {
-	Engine     string    `json:"engine"`
-	Database   string    `json:"database"`
-	SchemaHash string    `json:"schema_hash"`
-	TableCount int       `json:"table_count"`
-	Tables     []TableIR `json:"tables"`
-}
-
-type TableIR struct {
-	Name          string         `json:"name"`
-	Kind          string         `json:"kind"` // TABLE | VIEW | COLLECTION
-	Engine        string         `json:"engine,omitempty"`
-	Charset       string         `json:"charset,omitempty"`
-	EstimatedRows int64          `json:"estimated_rows,omitempty"`
-	Comment       string         `json:"comment,omitempty"`
-	Columns       []ColumnIR     `json:"columns,omitempty"`
-	Indexes       []IndexIR      `json:"indexes,omitempty"`
-	ForeignKeys   []ForeignKeyIR `json:"foreign_keys,omitempty"`
-}
-
-type ColumnIR struct {
-	Name     string `json:"name"`
-	Type     string `json:"type"`
-	Nullable bool   `json:"nullable"`
-	Default  string `json:"default,omitempty"`
-	Extra    string `json:"extra,omitempty"`
-	Comment  string `json:"comment,omitempty"`
-}
-
-type IndexIR struct {
-	Name    string   `json:"name"`
-	Unique  bool     `json:"unique"`
-	Primary bool     `json:"primary,omitempty"`
-	Columns []string `json:"columns"`
-	Type    string   `json:"type,omitempty"`
-}
-
-type ForeignKeyIR struct {
-	Name              string   `json:"name"`
-	Columns           []string `json:"columns"`
-	ReferencedTable   string   `json:"referenced_table"`
-	ReferencedColumns []string `json:"referenced_columns"`
-	OnUpdate          string   `json:"on_update,omitempty"`
-	OnDelete          string   `json:"on_delete,omitempty"`
-}
+// Type aliases preserve 100% compatibility with existing callers while sharing
+// the canonical zero-dependency IR with Gateway, Agent, and CLI.
+type (
+	SchemaIR          = dosqlir.SchemaIR
+	TableIR           = dosqlir.TableIR
+	ColumnIR          = dosqlir.ColumnIR
+	IndexIR           = dosqlir.IndexIR
+	ForeignKeyIR      = dosqlir.ForeignKeyIR
+	CheckConstraintIR = dosqlir.CheckConstraintIR
+	ViewIR            = dosqlir.ViewIR
+	TriggerIR         = dosqlir.TriggerIR
+	MigrationLedgerIR = dosqlir.MigrationLedgerIR
+	MigrationEntryIR  = dosqlir.MigrationEntryIR
+)
 
 type Options struct {
 	Tables      []string
 	SummaryOnly bool
 }
 
-// ComputeHash produces a deterministic structural hash ignoring runtime noise
-// (EstimatedRows is zeroed before hashing).
-func (s *SchemaIR) ComputeHash() string {
-	clone := SchemaIR{
-		Engine:   s.Engine,
-		Database: s.Database,
-		Tables:   make([]TableIR, len(s.Tables)),
-	}
-	for i, t := range s.Tables {
-		t.EstimatedRows = 0
-		clone.Tables[i] = t
-	}
-	sort.Slice(clone.Tables, func(i, j int) bool { return clone.Tables[i].Name < clone.Tables[j].Name })
-	raw, _ := json.Marshal(clone)
-	sum := sha256.Sum256(raw)
-	return "sha256:" + hex.EncodeToString(sum[:])
-}
-
-// InspectSQL inspects MySQL or PostgreSQL schemas via batched catalog queries.
+// InspectSQL inspects MySQL or PostgreSQL schemas via batched catalog queries,
+// including views, triggers, table/column collations, prefix indexes, and structural hashes.
 func InspectSQL(ctx context.Context, db *sql.DB, engine, database string, opts Options) (*SchemaIR, error) {
 	switch strings.ToLower(strings.TrimSpace(engine)) {
 	case "mysql":
@@ -96,6 +44,9 @@ func InspectSQL(ctx context.Context, db *sql.DB, engine, database string, opts O
 
 func inspectMySQL(ctx context.Context, db *sql.DB, database string, opts Options) (*SchemaIR, error) {
 	filter := toFilterSet(opts.Tables)
+	var serverVersion string
+	_ = db.QueryRowContext(ctx, "SELECT VERSION()").Scan(&serverVersion)
+
 	rows, err := db.QueryContext(ctx, `
 		SELECT TABLE_NAME, TABLE_TYPE, COALESCE(ENGINE,''), COALESCE(TABLE_COLLATION,''),
 		       COALESCE(TABLE_ROWS, 0), COALESCE(TABLE_COMMENT,'')
@@ -127,7 +78,7 @@ func inspectMySQL(ctx context.Context, db *sql.DB, database string, opts Options
 			charset = coll[:idx]
 		}
 		tableMap[name] = &TableIR{
-			Name: name, Kind: tKind, Engine: eng, Charset: charset,
+			Name: name, Kind: tKind, Engine: eng, Charset: charset, Collation: coll,
 			EstimatedRows: est, Comment: comment,
 		}
 		order = append(order, name)
@@ -148,35 +99,75 @@ func inspectMySQL(ctx context.Context, db *sql.DB, database string, opts Options
 		}
 	}
 
-	ir := &SchemaIR{Engine: "mysql", Database: database, TableCount: len(order), Tables: make([]TableIR, 0, len(order))}
+	var views []ViewIR
+	var triggers []TriggerIR
+	if !opts.SummaryOnly {
+		views, _ = loadMySQLViews(ctx, db, database, filter)
+		triggers, _ = loadMySQLTriggers(ctx, db, database, filter)
+	}
+
+	ir := &SchemaIR{
+		Engine:        "mysql",
+		Database:      database,
+		ServerVersion: strings.TrimSpace(serverVersion),
+		TableCount:    len(order),
+		Tables:        make([]TableIR, 0, len(order)),
+		Views:         views,
+		Triggers:      triggers,
+	}
 	for _, name := range order {
 		ir.Tables = append(ir.Tables, *tableMap[name])
 	}
 	ir.SchemaHash = ir.ComputeHash()
+	ir.StructuralHash = ir.ComputeStructuralHash()
 	return ir, nil
 }
 
 func loadMySQLColumns(ctx context.Context, db *sql.DB, database string, tables map[string]*TableIR) error {
 	rows, err := db.QueryContext(ctx, `
 		SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE,
-		       COALESCE(COLUMN_DEFAULT,''), COALESCE(EXTRA,''), COALESCE(COLUMN_COMMENT,'')
+		       COALESCE(COLUMN_DEFAULT,''), COALESCE(EXTRA,''), COALESCE(COLUMN_COMMENT,''),
+		       COALESCE(CHARACTER_SET_NAME,''), COALESCE(COLLATION_NAME,''), COALESCE(GENERATION_EXPRESSION,'')
 		FROM information_schema.COLUMNS
 		WHERE TABLE_SCHEMA = ?
 		ORDER BY TABLE_NAME, ORDINAL_POSITION`, database)
 	if err != nil {
-		return err
+		// Graceful fallback for older MySQL/MariaDB lacking GENERATION_EXPRESSION.
+		rows, err = db.QueryContext(ctx, `
+			SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE,
+			       COALESCE(COLUMN_DEFAULT,''), COALESCE(EXTRA,''), COALESCE(COLUMN_COMMENT,''),
+			       COALESCE(CHARACTER_SET_NAME,''), COALESCE(COLLATION_NAME,''), ''
+			FROM information_schema.COLUMNS
+			WHERE TABLE_SCHEMA = ?
+			ORDER BY TABLE_NAME, ORDINAL_POSITION`, database)
+		if err != nil {
+			return err
+		}
 	}
 	defer rows.Close()
+	cols, _ := rows.Columns()
 	for rows.Next() {
-		var tbl, name, colType, nullable, def, extra, comment string
-		if err := rows.Scan(&tbl, &name, &colType, &nullable, &def, &extra, &comment); err != nil {
+		var tbl, name, colType, nullable, def, extra, comment, charset, collation, genExpr string
+		var err error
+		if len(cols) >= 10 {
+			err = rows.Scan(&tbl, &name, &colType, &nullable, &def, &extra, &comment, &charset, &collation, &genExpr)
+		} else {
+			err = rows.Scan(&tbl, &name, &colType, &nullable, &def, &extra, &comment)
+		}
+		if err != nil {
 			return err
 		}
 		if t, ok := tables[tbl]; ok {
 			t.Columns = append(t.Columns, ColumnIR{
-				Name: name, Type: strings.ToLower(colType),
-				Nullable: strings.EqualFold(nullable, "YES"),
-				Default:  def, Extra: extra, Comment: comment,
+				Name:           name,
+				Type:           strings.ToLower(colType),
+				Nullable:       strings.EqualFold(nullable, "YES"),
+				Default:        def,
+				Extra:          extra,
+				Charset:        charset,
+				Collation:      collation,
+				GenerationExpr: genExpr,
+				Comment:        comment,
 			})
 		}
 	}
@@ -185,7 +176,8 @@ func loadMySQLColumns(ctx context.Context, db *sql.DB, database string, tables m
 
 func loadMySQLIndexes(ctx context.Context, db *sql.DB, database string, tables map[string]*TableIR) error {
 	rows, err := db.QueryContext(ctx, `
-		SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, COLUMN_NAME, COALESCE(INDEX_TYPE,'')
+		SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, COALESCE(COLUMN_NAME,''),
+		       COALESCE(INDEX_TYPE,''), COALESCE(SUB_PART, 0)
 		FROM information_schema.STATISTICS
 		WHERE TABLE_SCHEMA = ?
 		ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX`, database)
@@ -193,13 +185,20 @@ func loadMySQLIndexes(ctx context.Context, db *sql.DB, database string, tables m
 		return err
 	}
 	defer rows.Close()
+	cols, _ := rows.Columns()
 	type idxKey struct{ tbl, name string }
 	idxMap := map[idxKey]*IndexIR{}
 	var keys []idxKey
 	for rows.Next() {
 		var tbl, name, col, idxType string
-		var nonUnique int
-		if err := rows.Scan(&tbl, &name, &nonUnique, &col, &idxType); err != nil {
+		var nonUnique, subPart int
+		var err error
+		if len(cols) >= 6 {
+			err = rows.Scan(&tbl, &name, &nonUnique, &col, &idxType, &subPart)
+		} else {
+			err = rows.Scan(&tbl, &name, &nonUnique, &col, &idxType)
+		}
+		if err != nil {
 			return err
 		}
 		if _, ok := tables[tbl]; !ok {
@@ -214,7 +213,15 @@ func loadMySQLIndexes(ctx context.Context, db *sql.DB, database string, tables m
 			idxMap[k] = entry
 			keys = append(keys, k)
 		}
-		entry.Columns = append(entry.Columns, col)
+		if col != "" {
+			entry.Columns = append(entry.Columns, col)
+			if subPart > 0 {
+				for len(entry.SubParts) < len(entry.Columns)-1 {
+					entry.SubParts = append(entry.SubParts, 0)
+				}
+				entry.SubParts = append(entry.SubParts, subPart)
+			}
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return err
@@ -269,8 +276,62 @@ func loadMySQLForeignKeys(ctx context.Context, db *sql.DB, database string, tabl
 	return nil
 }
 
+func loadMySQLViews(ctx context.Context, db *sql.DB, database string, filter map[string]bool) ([]ViewIR, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT TABLE_NAME, COALESCE(VIEW_DEFINITION,'')
+		FROM information_schema.VIEWS
+		WHERE TABLE_SCHEMA = ?
+		ORDER BY TABLE_NAME`, database)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ViewIR
+	for rows.Next() {
+		var name, def string
+		if err := rows.Scan(&name, &def); err != nil {
+			return nil, err
+		}
+		if len(filter) > 0 && !filter[name] {
+			continue
+		}
+		// Strip schema-name qualifier in MySQL's rewritten VIEW_DEFINITION so identical
+		// views across different DB names (e.g. `zhiyong_prod`.`users` vs `zhiyong_oilan`.`users`) match.
+		cleanDef := strings.ReplaceAll(def, "`"+database+"`.", "")
+		out = append(out, ViewIR{Name: name, Definition: cleanDef})
+	}
+	return out, rows.Err()
+}
+
+func loadMySQLTriggers(ctx context.Context, db *sql.DB, database string, filter map[string]bool) ([]TriggerIR, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT TRIGGER_NAME, EVENT_OBJECT_TABLE, ACTION_TIMING, EVENT_MANIPULATION, COALESCE(ACTION_STATEMENT,'')
+		FROM information_schema.TRIGGERS
+		WHERE TRIGGER_SCHEMA = ?
+		ORDER BY TRIGGER_NAME`, database)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TriggerIR
+	for rows.Next() {
+		var name, tbl, timing, event, stmt string
+		if err := rows.Scan(&name, &tbl, &timing, &event, &stmt); err != nil {
+			return nil, err
+		}
+		if len(filter) > 0 && !filter[tbl] {
+			continue
+		}
+		out = append(out, TriggerIR{Name: name, Table: tbl, Timing: timing, Event: event, Statement: stmt})
+	}
+	return out, rows.Err()
+}
+
 func inspectPostgres(ctx context.Context, db *sql.DB, database string, opts Options) (*SchemaIR, error) {
 	filter := toFilterSet(opts.Tables)
+	var serverVersion string
+	_ = db.QueryRowContext(ctx, "SHOW server_version").Scan(&serverVersion)
+
 	rows, err := db.QueryContext(ctx, `
 		SELECT c.relname, c.relkind, COALESCE(c.reltuples::bigint, 0), COALESCE(obj_description(c.oid, 'pg_class'), '')
 		FROM pg_class c
@@ -345,38 +406,63 @@ func inspectPostgres(ctx context.Context, db *sql.DB, database string, opts Opti
 		}
 	}
 
-	ir := &SchemaIR{Engine: "postgres", Database: database, TableCount: len(order), Tables: make([]TableIR, 0, len(order))}
+	var views []ViewIR
+	var triggers []TriggerIR
+	if !opts.SummaryOnly {
+		views, _ = loadPostgresViews(ctx, db, filter)
+		triggers, _ = loadPostgresTriggers(ctx, db, filter)
+	}
+
+	ir := &SchemaIR{
+		Engine:        "postgres",
+		Database:      database,
+		ServerVersion: strings.TrimSpace(serverVersion),
+		TableCount:    len(order),
+		Tables:        make([]TableIR, 0, len(order)),
+		Views:         views,
+		Triggers:      triggers,
+	}
 	for _, name := range order {
 		ir.Tables = append(ir.Tables, *tableMap[name])
 	}
 	ir.SchemaHash = ir.ComputeHash()
+	ir.StructuralHash = ir.ComputeStructuralHash()
 	return ir, nil
 }
 
 func loadPostgresIndexes(ctx context.Context, db *sql.DB, tables map[string]*TableIR) error {
 	rows, err := db.QueryContext(ctx, `
 		SELECT t.relname, i.relname, ix.indisunique, ix.indisprimary,
-		       a.attname, COALESCE(am.amname, '')
+		       COALESCE(a.attname, ''), COALESCE(am.amname, ''),
+		       COALESCE(pg_get_expr(ix.indpred, ix.indrelid), ''),
+		       COALESCE(pg_get_expr(ix.indexprs, ix.indrelid), '')
 		FROM pg_index ix
 		JOIN pg_class t ON t.oid = ix.indrelid
 		JOIN pg_namespace n ON n.oid = t.relnamespace
 		JOIN pg_class i ON i.oid = ix.indexrelid
 		JOIN pg_am am ON am.oid = i.relam
 		JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord) ON true
-		JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+		LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum AND k.attnum > 0
 		WHERE n.nspname = current_schema() AND t.relkind IN ('r','p')
 		ORDER BY t.relname, i.relname, k.ord`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
+	cols, _ := rows.Columns()
 	type idxKey struct{ tbl, name string }
 	idxMap := map[idxKey]*IndexIR{}
 	var keys []idxKey
 	for rows.Next() {
-		var tbl, name, col, amName string
+		var tbl, name, col, amName, whereExpr, expr string
 		var unique, primary bool
-		if err := rows.Scan(&tbl, &name, &unique, &primary, &col, &amName); err != nil {
+		var err error
+		if len(cols) >= 8 {
+			err = rows.Scan(&tbl, &name, &unique, &primary, &col, &amName, &whereExpr, &expr)
+		} else {
+			err = rows.Scan(&tbl, &name, &unique, &primary, &col, &amName)
+		}
+		if err != nil {
 			return err
 		}
 		if _, ok := tables[tbl]; !ok {
@@ -385,11 +471,16 @@ func loadPostgresIndexes(ctx context.Context, db *sql.DB, tables map[string]*Tab
 		k := idxKey{tbl, name}
 		entry, seen := idxMap[k]
 		if !seen {
-			entry = &IndexIR{Name: name, Unique: unique, Primary: primary, Type: strings.ToUpper(amName)}
+			entry = &IndexIR{
+				Name: name, Unique: unique, Primary: primary,
+				Type: strings.ToUpper(amName), Where: whereExpr, Expression: expr,
+			}
 			idxMap[k] = entry
 			keys = append(keys, k)
 		}
-		entry.Columns = append(entry.Columns, col)
+		if col != "" {
+			entry.Columns = append(entry.Columns, col)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return err
@@ -450,6 +541,239 @@ func loadPostgresForeignKeys(ctx context.Context, db *sql.DB, tables map[string]
 		tables[k.tbl].ForeignKeys = append(tables[k.tbl].ForeignKeys, *fkMap[k])
 	}
 	return nil
+}
+
+func loadPostgresViews(ctx context.Context, db *sql.DB, filter map[string]bool) ([]ViewIR, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT viewname, COALESCE(definition, '')
+		FROM pg_views
+		WHERE schemaname = current_schema()
+		ORDER BY viewname`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ViewIR
+	for rows.Next() {
+		var name, def string
+		if err := rows.Scan(&name, &def); err != nil {
+			return nil, err
+		}
+		if len(filter) > 0 && !filter[name] {
+			continue
+		}
+		out = append(out, ViewIR{Name: name, Definition: def})
+	}
+	return out, rows.Err()
+}
+
+func loadPostgresTriggers(ctx context.Context, db *sql.DB, filter map[string]bool) ([]TriggerIR, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT t.tgname, c.relname, pg_get_triggerdef(t.oid)
+		FROM pg_trigger t
+		JOIN pg_class c ON c.oid = t.tgrelid
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = current_schema() AND NOT t.tgisinternal
+		ORDER BY t.tgname`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []TriggerIR
+	for rows.Next() {
+		var name, tbl, def string
+		if err := rows.Scan(&name, &tbl, &def); err != nil {
+			return nil, err
+		}
+		if len(filter) > 0 && !filter[tbl] {
+			continue
+		}
+		out = append(out, TriggerIR{Name: name, Table: tbl, Statement: def})
+	}
+	return out, rows.Err()
+}
+
+// InspectMigrationLedger probes standard schema migration history tables in read-only
+// mode (DoSql, Flyway, Liquibase, golang-migrate, Alembic) so cross-environment diffs
+// can immediately report behind/ahead/tampered migration versions.
+func InspectMigrationLedger(ctx context.Context, db *sql.DB, engine, database string) *MigrationLedgerIR {
+	eng := strings.ToLower(strings.TrimSpace(engine))
+	if eng != "mysql" && eng != "postgres" {
+		return &MigrationLedgerIR{LedgerKind: "none"}
+	}
+	existing := listTableNamesLower(ctx, db, eng, database)
+	if len(existing) == 0 {
+		return &MigrationLedgerIR{LedgerKind: "none"}
+	}
+
+	// 1. DoSql native ledger
+	if tbl, ok := existing["dosql_schema_migrations"]; ok {
+		if entries, err := queryDoSQLLedger(ctx, db, eng, tbl); err == nil {
+			return &MigrationLedgerIR{LedgerKind: "dosql", Table: tbl, Applied: entries}
+		}
+	}
+	// 2. Flyway
+	for _, cand := range []string{"flyway_schema_history", "schema_version"} {
+		if tbl, ok := existing[cand]; ok {
+			if entries, err := queryFlywayLedger(ctx, db, eng, tbl); err == nil {
+				return &MigrationLedgerIR{LedgerKind: "flyway", Table: tbl, Applied: entries}
+			}
+		}
+	}
+	// 3. Liquibase
+	if tbl, ok := existing["databasechangelog"]; ok {
+		if entries, err := queryLiquibaseLedger(ctx, db, eng, tbl); err == nil {
+			return &MigrationLedgerIR{LedgerKind: "liquibase", Table: tbl, Applied: entries}
+		}
+	}
+	// 4. golang-migrate
+	if tbl, ok := existing["schema_migrations"]; ok {
+		if entries, err := queryGolangMigrateLedger(ctx, db, eng, tbl); err == nil {
+			return &MigrationLedgerIR{LedgerKind: "golang_migrate", Table: tbl, Applied: entries}
+		}
+	}
+	// 5. Alembic
+	if tbl, ok := existing["alembic_version"]; ok {
+		if entries, err := queryAlembicLedger(ctx, db, eng, tbl); err == nil {
+			return &MigrationLedgerIR{LedgerKind: "alembic", Table: tbl, Applied: entries}
+		}
+	}
+	return &MigrationLedgerIR{LedgerKind: "none"}
+}
+
+func listTableNamesLower(ctx context.Context, db *sql.DB, engine, database string) map[string]string {
+	out := map[string]string{}
+	var rows *sql.Rows
+	var err error
+	if engine == "mysql" {
+		rows, err = db.QueryContext(ctx, `SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE'`, database)
+	} else {
+		rows, err = db.QueryContext(ctx, `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = current_schema() AND c.relkind IN ('r','p')`)
+	}
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if rows.Scan(&name) == nil {
+			out[strings.ToLower(name)] = name
+		}
+	}
+	return out
+}
+
+func quoteLedgerTable(engine, name string) string {
+	if engine == "mysql" {
+		return "`" + strings.ReplaceAll(name, "`", "``") + "`"
+	}
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
+func queryDoSQLLedger(ctx context.Context, db *sql.DB, engine, table string) ([]MigrationEntryIR, error) {
+	q := fmt.Sprintf(`SELECT CAST(version AS CHAR), COALESCE(description,''), COALESCE(checksum,''), COALESCE(status,''), COALESCE(CAST(applied_at AS CHAR),'') FROM %s ORDER BY version ASC`, quoteLedgerTable(engine, table))
+	if engine == "postgres" {
+		q = fmt.Sprintf(`SELECT version::text, COALESCE(description,''), COALESCE(checksum,''), COALESCE(status,''), COALESCE(applied_at::text,'') FROM %s ORDER BY version ASC`, quoteLedgerTable(engine, table))
+	}
+	rows, err := db.QueryContext(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MigrationEntryIR
+	for rows.Next() {
+		var ver, desc, sum, status, at string
+		if err := rows.Scan(&ver, &desc, &sum, &status, &at); err != nil {
+			return nil, err
+		}
+		ok := strings.EqualFold(status, "applied") || strings.EqualFold(status, "succeeded") || strings.EqualFold(status, "baseline")
+		out = append(out, MigrationEntryIR{Version: ver, Description: desc, Checksum: sum, Success: ok, InstalledOn: at})
+	}
+	return out, rows.Err()
+}
+
+func queryFlywayLedger(ctx context.Context, db *sql.DB, engine, table string) ([]MigrationEntryIR, error) {
+	q := fmt.Sprintf(`SELECT COALESCE(CAST(version AS CHAR),''), COALESCE(description,''), COALESCE(CAST(checksum AS CHAR),''), success, COALESCE(CAST(installed_on AS CHAR),'') FROM %s WHERE version IS NOT NULL ORDER BY installed_rank ASC`, quoteLedgerTable(engine, table))
+	if engine == "postgres" {
+		q = fmt.Sprintf(`SELECT COALESCE(version::text,''), COALESCE(description,''), COALESCE(checksum::text,''), success, COALESCE(installed_on::text,'') FROM %s WHERE version IS NOT NULL ORDER BY installed_rank ASC`, quoteLedgerTable(engine, table))
+	}
+	rows, err := db.QueryContext(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MigrationEntryIR
+	for rows.Next() {
+		var ver, desc, sum, at string
+		var ok bool
+		if err := rows.Scan(&ver, &desc, &sum, &ok, &at); err != nil {
+			return nil, err
+		}
+		out = append(out, MigrationEntryIR{Version: ver, Description: desc, Checksum: sum, Success: ok, InstalledOn: at})
+	}
+	return out, rows.Err()
+}
+
+func queryLiquibaseLedger(ctx context.Context, db *sql.DB, engine, table string) ([]MigrationEntryIR, error) {
+	q := fmt.Sprintf(`SELECT COALESCE(id,''), COALESCE(author,''), COALESCE(md5sum,''), COALESCE(exectype,''), COALESCE(CAST(dateexecuted AS CHAR),'') FROM %s ORDER BY orderexecuted ASC`, quoteLedgerTable(engine, table))
+	if engine == "postgres" {
+		q = fmt.Sprintf(`SELECT COALESCE(id,''), COALESCE(author,''), COALESCE(md5sum,''), COALESCE(exectype,''), COALESCE(dateexecuted::text,'') FROM %s ORDER BY orderexecuted ASC`, quoteLedgerTable(engine, table))
+	}
+	rows, err := db.QueryContext(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MigrationEntryIR
+	for rows.Next() {
+		var id, author, sum, execType, at string
+		if err := rows.Scan(&id, &author, &sum, &execType, &at); err != nil {
+			return nil, err
+		}
+		ok := !strings.EqualFold(execType, "FAILED")
+		out = append(out, MigrationEntryIR{Version: id, Description: author, Checksum: sum, Success: ok, InstalledOn: at})
+	}
+	return out, rows.Err()
+}
+
+func queryGolangMigrateLedger(ctx context.Context, db *sql.DB, engine, table string) ([]MigrationEntryIR, error) {
+	q := fmt.Sprintf(`SELECT CAST(version AS CHAR), dirty FROM %s ORDER BY version ASC`, quoteLedgerTable(engine, table))
+	if engine == "postgres" {
+		q = fmt.Sprintf(`SELECT version::text, dirty FROM %s ORDER BY version ASC`, quoteLedgerTable(engine, table))
+	}
+	rows, err := db.QueryContext(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MigrationEntryIR
+	for rows.Next() {
+		var ver string
+		var dirty bool
+		if err := rows.Scan(&ver, &dirty); err != nil {
+			return nil, err
+		}
+		out = append(out, MigrationEntryIR{Version: ver, Success: !dirty})
+	}
+	return out, rows.Err()
+}
+
+func queryAlembicLedger(ctx context.Context, db *sql.DB, engine, table string) ([]MigrationEntryIR, error) {
+	q := fmt.Sprintf(`SELECT version_num FROM %s`, quoteLedgerTable(engine, table))
+	rows, err := db.QueryContext(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MigrationEntryIR
+	for rows.Next() {
+		var ver string
+		if err := rows.Scan(&ver); err != nil {
+			return nil, err
+		}
+		out = append(out, MigrationEntryIR{Version: ver, Success: true})
+	}
+	return out, rows.Err()
 }
 
 func pgFKActionName(code string) string {

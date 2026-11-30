@@ -218,6 +218,28 @@ const CATEGORY_MESSAGES: Record<string, string> = {
   invalid_plugin_input: "插件输入参数值超出允许范围或类型不匹配",
   plugin_credential_ref_invalid: "凭据引用必须为合法的小写资源名，不可填写凭据明文",
   plugin_credential_ref_unbound: "引用的凭据未激活、未发布版本或未授权给目标 Agent",
+  // 跨环境数据库对比（POST /v1/sql/compare）
+  target_forbidden: "当前账号缺少其中一个目标节点的访问授权，无法执行跨环境对比",
+  gateway_draining: "Gateway 正在重启中，请稍后重试",
+  agent_datadiff_unsupported: "目标节点 Agent 版本较旧，暂不支持跨环境行级数据对比，请升级该节点 Agent 至 v0.3.85 或更高版本",
+  database_ambiguous: "目标节点绑定了多个数据库，请明确填写要对比的数据库名或凭据名",
+  data_diff_requires_online_targets: "行级数据对比需要两端目标均在线，离线快照文件仅支持表结构与迁移版本对比",
+  invalid_bundle: "上传的离线快照格式无效或缺少 schema 字段，请确认文件由 doops sql --mode inspect --out 导出",
+  endpoint_required: "请为基准环境与待核对环境各自选择在线目标节点，或上传离线快照文件",
+  invalid_scope: "对比范围参数无效（仅支持 migrations、schema、data）",
+  empty_scopes: "请至少选择一项对比范围",
+  data_tables_required: "已勾选数据对比，但尚未填写需要比对的数据表清单",
+  too_many_data_tables: "单次请求最多同时对比 50 张配置表，请拆分后再试",
+  invalid_data_table: "数据对比配置中存在未填写表名的条目，请补充后再试",
+  sql_compare_incompatible: "两个环境的数据库引擎类型不同，无法直接执行结构对比",
+  sql_inspect_parse_failed: "目标节点返回的数据库结构数据格式异常，请稍后重试",
+  sql_compare_agent_error: "目标节点执行数据库结构或数据检查失败，请检查库名、表名与连接状态",
+  sql_datadiff_failed: "配置表数据对比失败，请核对表名、主键列名和筛选条件是否正确",
+  dosql_connect_failed: "目标节点连接数据库失败，请检查数据库连通性、库名和凭据配置",
+  dosql_database_binding_missing: "目标节点尚未绑定已发布的数据库凭据，请先在「凭据」中完成绑定并发布",
+  dosql_credential_not_bound: "目标节点未找到指定的数据库凭据绑定，请核对凭据名称或留空自动匹配",
+  credential_version_not_found: "目标节点的数据库凭据尚未完成验证与发布（promote），请先发布后再试",
+  credential_authorization_changed: "凭据授权状态已变更，本次对比已安全中止，请刷新后重试",
 }
 
 // 旧版 Gateway 把 SQLite 唯一约束错误原样返回；只保留约束名，丢掉其余文本。

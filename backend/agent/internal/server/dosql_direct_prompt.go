@@ -21,6 +21,7 @@ import (
 	"github.com/user/doops/agent/internal/dosql/migrate"
 	"github.com/user/doops/agent/internal/dosql/policy"
 	"github.com/user/doops/agent/internal/dosql/recorder"
+	"github.com/user/doops/dosqlir"
 )
 
 type doSQLDirectReport struct {
@@ -193,9 +194,91 @@ func handleDirectDoSQLAction(ctx context.Context, sessionID string, args api.Age
 		if err != nil {
 			return "", doSQLFailure("dosql_inspect_failed", err.Error())
 		}
+		ledger := inspect.InspectMigrationLedger(ctx, db, target.Engine, target.Database)
 		out, _ := json.MarshalIndent(map[string]interface{}{
-			"mode": "inspect", "credential": binding.Name, "schema": ir,
+			"mode":           "inspect",
+			"bundle_version": dosqlir.BundleVersionV1,
+			"captured_at":    time.Now().UTC().Format(time.RFC3339),
+			"credential":     binding.Name,
+			"server_version": ir.ServerVersion,
+			"capabilities": dosqlir.BundleCapabilities{
+				Tables: true, Views: true, Triggers: true, Migrations: true,
+			},
+			"migrations": ledger,
+			"schema":     ir,
 		}, "", "  ")
+		return string(out), nil
+
+	case "data_probe":
+		var req dosqlir.DataProbeRequest
+		if err := json.Unmarshal(args.SQLDataDiffPayload, &req); err != nil {
+			return "", fmt.Errorf("dosql_datadiff_payload_invalid: %w", err)
+		}
+		db, err := openDoSQLDirectDB(doSQLDirectRequest{Target: target, ReadOnly: true})
+		if err != nil {
+			return "", doSQLFailure("dosql_connect_failed", err.Error())
+		}
+		defer db.Close()
+		reader := &datadiff.SQLChunkReader{DB: db, Engine: target.Engine, Database: target.Database}
+		res, err := reader.Probe(ctx, req)
+		if err != nil {
+			return "", doSQLFailure("dosql_datadiff_probe_failed", err.Error())
+		}
+		out, _ := json.Marshal(res)
+		return string(out), nil
+
+	case "data_chunk_checksums":
+		var req dosqlir.DataChunkChecksumsRequest
+		if err := json.Unmarshal(args.SQLDataDiffPayload, &req); err != nil {
+			return "", fmt.Errorf("dosql_datadiff_payload_invalid: %w", err)
+		}
+		db, err := openDoSQLDirectDB(doSQLDirectRequest{Target: target, ReadOnly: true})
+		if err != nil {
+			return "", doSQLFailure("dosql_connect_failed", err.Error())
+		}
+		defer db.Close()
+		reader := &datadiff.SQLChunkReader{DB: db, Engine: target.Engine, Database: target.Database}
+		res, err := reader.ChunkChecksums(ctx, req)
+		if err != nil {
+			return "", doSQLFailure("dosql_datadiff_checksum_failed", err.Error())
+		}
+		out, _ := json.Marshal(res)
+		return string(out), nil
+
+	case "data_key_digests":
+		var req dosqlir.DataKeyDigestsRequest
+		if err := json.Unmarshal(args.SQLDataDiffPayload, &req); err != nil {
+			return "", fmt.Errorf("dosql_datadiff_payload_invalid: %w", err)
+		}
+		db, err := openDoSQLDirectDB(doSQLDirectRequest{Target: target, ReadOnly: true})
+		if err != nil {
+			return "", doSQLFailure("dosql_connect_failed", err.Error())
+		}
+		defer db.Close()
+		reader := &datadiff.SQLChunkReader{DB: db, Engine: target.Engine, Database: target.Database}
+		res, err := reader.KeyDigests(ctx, req)
+		if err != nil {
+			return "", doSQLFailure("dosql_datadiff_digests_failed", err.Error())
+		}
+		out, _ := json.Marshal(res)
+		return string(out), nil
+
+	case "data_rows_by_keys":
+		var req dosqlir.DataFetchRowsRequest
+		if err := json.Unmarshal(args.SQLDataDiffPayload, &req); err != nil {
+			return "", fmt.Errorf("dosql_datadiff_payload_invalid: %w", err)
+		}
+		db, err := openDoSQLDirectDB(doSQLDirectRequest{Target: target, ReadOnly: true})
+		if err != nil {
+			return "", doSQLFailure("dosql_connect_failed", err.Error())
+		}
+		defer db.Close()
+		reader := &datadiff.SQLChunkReader{DB: db, Engine: target.Engine, Database: target.Database}
+		res, err := reader.FetchRowsByKeys(ctx, req)
+		if err != nil {
+			return "", doSQLFailure("dosql_datadiff_rows_failed", err.Error())
+		}
+		out, _ := json.Marshal(res)
 		return string(out), nil
 
 	case "datadiff":

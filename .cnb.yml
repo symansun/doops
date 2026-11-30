@@ -22,7 +22,7 @@ main:
           script: |
             set -eu
             failed=0
-            for mod in backend/agent backend/gateway backend/cli; do
+            for mod in backend/dosqlir backend/agent backend/gateway backend/cli; do
               unformatted=$(cd "${mod}" && gofmt -l .)
               if [ -n "${unformatted}" ]; then
                 echo "gofmt found unformatted files in ${mod}:" >&2
@@ -31,6 +31,11 @@ main:
               fi
             done
             test "${failed}" -eq 0
+        - name: dosqlir tests
+          timeout: 5m
+          script: |
+            cd backend/dosqlir
+            go test ./... -count=1 -timeout=5m
         - name: release contract tests
           timeout: 10m
           script: python3 -m pytest backend/test -q

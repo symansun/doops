@@ -41,13 +41,13 @@ export function createDoopsAgentUiRuntime(options: {
     uploadAttachment: options.readOnly ? undefined : (sessionId, file) => uploadDoopsAttachment(options, sessionId, file),
     connectionOptions: { maxConsecutiveFailures: 2 },
     projectSnapshot: (snapshot) => {
-      const model = snapshot.configuration?.find((control) => control.id === "model")?.value
       return {
         ...snapshot,
         error: agentErrorMessage(snapshot.error),
+        // AgentWorkspace already renders the active model segment with id="model" from
+        // snapshot.configuration; emitting a second id="model" here causes duplicate React keys.
         metadata: [
           { id: "target", label: "目标", value: `${options.target.cluster}/${options.target.instance}` },
-          ...(model ? [{ id: "model", label: "模型", value: model }] : []),
         ],
       }
     },

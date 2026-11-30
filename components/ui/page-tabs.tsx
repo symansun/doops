@@ -28,7 +28,7 @@ export function PageTabs<T extends string>({
   return (
     <nav
       data-slot="page-tabs"
-      className={cn("flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-card px-4", className)}
+      className={cn("docs-scroll flex shrink-0 items-center gap-1 overflow-x-auto overflow-y-hidden border-b border-border bg-card px-4", className)}
       aria-label={ariaLabel}
     >
       {items.map((item) => {

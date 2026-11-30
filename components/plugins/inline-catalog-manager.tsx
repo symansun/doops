@@ -319,7 +319,7 @@ export function InlineCatalogManager({
             尚未登记任何「{activeSchema.label}」条目。点击右上角「登记条目」并绑定到目标 Agent 后，插件执行时将自动拉取并注入 <code>{activeSchema.env_var}</code>。
           </div>
         ) : (
-          <div className="grid gap-2 sm:grid-cols-2">
+          <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
             {visibleRows.map((row) => {
               const target = targets.find(
                 (t) => t.cluster === row.cluster && t.instance === row.instance && t.status !== "offline",

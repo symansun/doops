@@ -747,32 +747,6 @@ export function AssetPlatformPanel({
                 智能巡检
               </Button>
             )}
-            <Select
-              aria-label="按集群筛选"
-              scale="sm"
-              className="w-48"
-              value={cluster}
-              disabled={!data && loading}
-              onChange={(e) => selectCluster(e.target.value)}
-            >
-              <option value="">全部集群{data ? ` (${data.clusters.length})` : ""}</option>
-              {cluster && data && !data.clusters.some((c) => c.name === cluster) && (
-                <option value={cluster}>{cluster}</option>
-              )}
-              {data?.clusters.map((item) => (
-                <option key={item.name} value={item.name}>
-                  {item.name}（在线 {item.online}/{item.total}）
-                </option>
-              ))}
-            </Select>
-
-            <SegmentedControl
-              ariaLabel="统计时间范围"
-              value={range}
-              options={PLATFORM_MONITOR_RANGES}
-              onChange={setRange}
-            />
-
             <Button size="sm" disabled={loading} onClick={() => setRevision((v) => v + 1)}>
               <RefreshIcon width={14} height={14} className={loading ? "animate-spin" : ""} />
               刷新
@@ -785,6 +759,36 @@ export function AssetPlatformPanel({
           </>
         }
       />
+
+      <FilterBar className="justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-muted-foreground">集群范围：</span>
+          <Select
+            aria-label="按集群筛选"
+            scale="sm"
+            className="w-48"
+            value={cluster}
+            disabled={!data && loading}
+            onChange={(e) => selectCluster(e.target.value)}
+          >
+            <option value="">全部集群{data ? ` (${data.clusters.length})` : ""}</option>
+            {cluster && data && !data.clusters.some((c) => c.name === cluster) && (
+              <option value={cluster}>{cluster}</option>
+            )}
+            {data?.clusters.map((item) => (
+              <option key={item.name} value={item.name}>
+                {item.name}（在线 {item.online}/{item.total}）
+              </option>
+            ))}
+          </Select>
+        </div>
+        <SegmentedControl
+          ariaLabel="统计时间范围"
+          value={range}
+          options={PLATFORM_MONITOR_RANGES}
+          onChange={setRange}
+        />
+      </FilterBar>
 
       {error && <StatusBanner tone="error">{error}</StatusBanner>}
 

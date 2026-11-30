@@ -73,9 +73,11 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
+  EmptyState,
   Input,
   PageTabs,
   Select,
+  Skeleton,
   StatusBanner,
   Switch,
   Table,
@@ -558,18 +560,20 @@ export function SkillPluginHost({
   ]
   const effectiveTab = activeTab === "actions" && !hasOperationsTab ? "workbench" : activeTab
 
+  const HostRoot = scopedTarget ? "section" : "main"
+
   return (
-    <main aria-label={`${plugin.name} 工作台`} className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* Clean Domain Workbench Header (zero developer/L2 plumbing jargon) */}
-      <header className="shrink-0 border-b border-border/60 bg-card/50 px-4 py-3 sm:px-6">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
+    <HostRoot aria-label={`${plugin.name} 工作台`} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {/* Unified full-width workbench header + tabs aligned flush with the console workspace */}
+      <header className="shrink-0 bg-card/60 px-4 pt-3.5 pb-2.5 sm:px-6">
+        <div className="flex min-w-0 flex-col gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
+          <div className="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
             <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
               <Icon width={18} height={18} aria-hidden="true" />
             </span>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-base font-semibold text-foreground">{manifest.plugin.name}</h1>
+                <h1 className="text-lg font-semibold tracking-tight text-foreground">{manifest.plugin.name}</h1>
                 {latestStatusMeta && (
                   <Badge variant={latestStatusMeta.variant}>{latestStatusMeta.label}</Badge>
                 )}
@@ -580,17 +584,22 @@ export function SkillPluginHost({
                 )}
               </div>
               {manifest.plugin.description && (
-                <p className="truncate text-xs text-muted-foreground">{manifest.plugin.description}</p>
+                <p
+                  title={manifest.plugin.description}
+                  className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-muted-foreground lg:truncate"
+                >
+                  {manifest.plugin.description}
+                </p>
               )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             {!scopedTarget && onlineTargets.length > 0 && (
               <Select
                 scale="sm"
                 aria-label="选择目标节点"
-                className="w-48 font-mono"
+                className="w-full font-mono sm:w-52"
                 value={targetScope}
                 disabled={running}
                 onChange={(e) => {
@@ -643,10 +652,11 @@ export function SkillPluginHost({
         value={effectiveTab}
         onChange={(next) => setActiveTab(next)}
         items={tabItems}
+        className="bg-card/60 px-4 sm:px-6"
       />
 
-      <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
-        <div className="mx-auto max-w-6xl space-y-4">
+      <div className="min-h-0 flex-1 overflow-auto px-4 py-4 sm:px-6 sm:py-5">
+        <div className="w-full min-w-0 space-y-4">
           {error && <StatusBanner tone="error">{error}</StatusBanner>}
           {notice && (
             <StatusBanner tone="success" compact>
@@ -705,33 +715,80 @@ export function SkillPluginHost({
 
               {/* Primary Live Domain Canvas */}
               {(loadingLatest || running) && !activeItem ? (
-                <Card>
-                  <CardContent className="flex flex-col items-center justify-center gap-2 py-12 text-center" role="status">
-                    <RefreshCw className="size-5 animate-spin text-primary" aria-hidden="true" />
-                    <p className="text-sm font-medium text-foreground">
-                      {running ? `正在实时采集 ${activeTargetLabel} 的${manifest.plugin.name}状态…` : `正在加载${manifest.plugin.name}实时数据…`}
-                    </p>
-                  </CardContent>
-                </Card>
+                <div className="space-y-4" role="status" aria-live="polite">
+                  <Card className="border-primary/30 bg-card">
+                    <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
+                          <RefreshCw className="size-4 animate-spin" aria-hidden="true" />
+                        </span>
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="text-sm font-medium text-foreground">
+                            {running
+                              ? `正在实时采集 ${activeTargetLabel} 的${manifest.plugin.name}状态…`
+                              : `正在加载${manifest.plugin.name}实时数据…`}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            只读探针采集中，完成后将自动呈现指标概览、资产明细与同步建议。
+                          </p>
+                        </div>
+                      </div>
+                      <Badge variant="primary" className="font-mono">
+                        {activeTargetLabel}
+                      </Badge>
+                    </CardContent>
+                  </Card>
+
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5" aria-hidden="true">
+                    {Array.from({ length: 5 }).map((_, idx) => (
+                      <Card key={idx}>
+                        <CardContent className="space-y-2.5 p-3.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <Skeleton className="h-3.5 w-20" />
+                            <Skeleton className="h-4 w-10 rounded-full" />
+                          </div>
+                          <Skeleton className="h-7 w-16" />
+                        </CardContent>
+                      </Card>
+                    ))}
+                  </div>
+
+                  <Card aria-hidden="true">
+                    <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
+                      <Skeleton className="h-4 w-44" />
+                      <Skeleton className="h-8 w-48" />
+                    </CardHeader>
+                    <CardContent className="space-y-2.5">
+                      {Array.from({ length: 4 }).map((_, idx) => (
+                        <div key={idx} className="grid grid-cols-4 gap-3 rounded-md border border-border/60 bg-background/40 p-3">
+                          <Skeleton className="h-4 w-20" />
+                          <Skeleton className="h-4 w-3/4" />
+                          <Skeleton className="h-4 w-1/2" />
+                          <Skeleton className="h-4 w-2/3" />
+                        </div>
+                      ))}
+                    </CardContent>
+                  </Card>
+                </div>
               ) : !activeItem ? (
-                <Card>
-                  <CardContent className="flex flex-col items-center justify-center gap-3 py-10 text-center">
+                <EmptyState
+                  icon={
                     <span className="flex size-11 items-center justify-center rounded-xl bg-primary/12 text-primary">
                       <Icon width={20} height={20} aria-hidden="true" />
                     </span>
-                    <div className="space-y-1">
-                      <p className="text-sm font-medium text-foreground">
-                        {onlineTargets.length === 0 && !scopedTarget
-                          ? "当前暂无在线 Agent 节点"
-                          : `尚未获取 ${activeTargetLabel} 的实时数据`}
-                      </p>
-                      <p className="max-w-md text-xs text-muted-foreground">
-                        {onlineTargets.length === 0 && !scopedTarget
-                          ? "接入并上线目标节点后，即可实时查看本领域状态并执行受控运维。"
-                          : manifest.plugin.description || "点击下方按钮立即采集当前节点的实时状态与资产明细。"}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-center gap-2">
+                  }
+                  title={
+                    onlineTargets.length === 0 && !scopedTarget
+                      ? "当前暂无在线 Agent 节点"
+                      : `尚未获取 ${activeTargetLabel} 的实时数据`
+                  }
+                  description={
+                    onlineTargets.length === 0 && !scopedTarget
+                      ? "接入并上线目标节点后，即可实时查看本领域状态并执行受控运维。"
+                      : manifest.plugin.description || "点击下方按钮立即采集当前节点的实时状态与资产明细。"
+                  }
+                  action={
+                    <>
                       <Button
                         size="sm"
                         variant="primary"
@@ -746,9 +803,9 @@ export function SkillPluginHost({
                           前往运维操作
                         </Button>
                       )}
-                    </div>
-                  </CardContent>
-                </Card>
+                    </>
+                  }
+                />
               ) : (
                 <div className="space-y-4">
                   <MachineTagSyncCard
@@ -794,7 +851,7 @@ export function SkillPluginHost({
                       AI 协同排查快捷入口
                     </CardTitle>
                   </CardHeader>
-                  <CardContent className="grid gap-2.5 md:grid-cols-2">
+                  <CardContent className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
                     {[
                       ...askPresets.map((p, i) => ({
                         id: `ask-${i}`,
@@ -880,7 +937,15 @@ export function SkillPluginHost({
                 </CardHeader>
                 <CardContent>
                   <form onSubmit={handleFormSubmit} className="space-y-4">
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div
+                      className={`grid gap-3 ${
+                        inputs.length <= 2
+                          ? "sm:grid-cols-2"
+                          : inputs.length === 3
+                            ? "sm:grid-cols-2 lg:grid-cols-3"
+                            : "sm:grid-cols-2 lg:grid-cols-4"
+                      }`}
+                    >
                       {inputs.map((inp) => (
                         <SkillPluginInputField
                           key={inp.key}
@@ -995,7 +1060,7 @@ export function SkillPluginHost({
           )}
         </div>
       </div>
-    </main>
+    </HostRoot>
   )
 }
 
@@ -1143,6 +1208,16 @@ function SkillPluginViewBlock({
   if (view.type === "kpi_grid") {
     const kpiItems = view.items ?? []
     if (kpiItems.length === 0) return null
+    const kpiGridCols =
+      kpiItems.length <= 2
+        ? "grid-cols-1 sm:grid-cols-2"
+        : kpiItems.length === 3
+          ? "grid-cols-1 sm:grid-cols-3"
+          : kpiItems.length === 4
+            ? "grid-cols-2 lg:grid-cols-4"
+            : kpiItems.length === 5
+              ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"
+              : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-6"
     return (
       <Card>
         {view.title && (
@@ -1150,7 +1225,7 @@ function SkillPluginViewBlock({
             <CardTitle className="text-sm">{view.title}</CardTitle>
           </CardHeader>
         )}
-        <CardContent className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <CardContent className={`grid gap-3 ${kpiGridCols}`}>
           {kpiItems.map((kpi) => {
             const metric = metricsMap.get(kpi.key)
             if (!metric) {
@@ -1404,7 +1479,7 @@ function SkillPluginTrendSection({
         ) : series.length === 0 ? (
           <p className="text-xs text-muted-foreground">当前时间范围内暂无历史时序采样点，运行多次巡检后自动绘制曲线。</p>
         ) : (
-          <div className="grid gap-3 md:grid-cols-3">
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {series.map((s) => {
               const geom = buildTrendGeometry(s.points, 220, 56, 4)
               const latest = s.points[s.points.length - 1]

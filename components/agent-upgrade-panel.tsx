@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { History, RefreshCw, Rocket, RotateCcw, Square } from "lucide-react"
 import { runAgentUpgrade, upgradeStorageKey, type AgentUpgradeOperation, type Session, type Target } from "@/lib/client"
 import { AuditPanel } from "./audit-panel"
-import { Button, Input } from "./ui"
+import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, StatusBanner } from "./ui"
 
 const agentImagePattern = /^[a-z0-9]+(?:[._-][a-z0-9]+)*(?::[0-9]{1,5})?(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)+(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[a-f0-9]{64})$/
 const phases = { dry_run: "参数预览", preflight: "预检", apply: "升级", rollback: "回滚" }
@@ -134,44 +134,59 @@ function UpgradePanel({ session, target, sessionId }: Props) {
   const disabled = running || !ready || offline || unresolved || Boolean(storageError) || session.demo === true
 
   return (
-    <section data-assist-scope="" className="flex w-full min-w-0 flex-col gap-3 px-4 py-5">
-      <h2 className="text-base font-medium">升级现有 Agent</h2>
-      <p className="break-all text-sm text-muted-foreground">{target.cluster}/{target.instance} · {sessionId}</p>
-      {!ready && <p role="status" className="text-sm text-muted-foreground">正在恢复升级记录…</p>}
-      {offline && <p role="status" className="text-sm text-warning">目标当前离线，恢复连接后可继续观察</p>}
-      {session.demo && <p role="status" className="text-sm text-muted-foreground">演示会话不执行 Agent 升级</p>}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {([["Agent 镜像", image, setImage], ["Agent 来源提交", commit, setCommit], ["Agent CI 记录 URL", ci, setCI]] as const).map(([label, value, setter]) => (
-          <label key={label} className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">{label}
-            <Input aria-label={label} value={value} disabled={running || !ready} spellCheck={false} onChange={(e) => setter(e.target.value)} />
-          </label>
-        ))}
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <Button disabled={disabled || !image || !commit || !ci} onClick={() => start("dry_run")}><RefreshCw aria-hidden="true" className="size-4 shrink-0" />参数预览</Button>
-        <Button disabled={disabled || !image || !commit || !ci} onClick={() => start("preflight")} variant="primary"><Rocket aria-hidden="true" className="size-4 shrink-0" />预检并升级</Button>
-        <Button disabled={disabled} onClick={() => start("rollback")}><RotateCcw aria-hidden="true" className="size-4 shrink-0" />回滚前一成功版本</Button>
-        {canResume && <Button disabled={running || !ready || offline} onClick={() => operation && execute(operation, true)}><RefreshCw aria-hidden="true" className="size-4 shrink-0" />恢复观察</Button>}
-        {running && <Button onClick={() => abortRef.current?.abort()}><Square aria-hidden="true" className="size-4 shrink-0" />停止观察</Button>}
-      </div>
-      {storageError && <p role="alert" className="break-words text-sm text-destructive">{storageError}</p>}
-      {operation && (
-        <div className="flex min-w-0 flex-col gap-2 border-t pt-4">
-          <p role="status" className={`text-sm font-medium ${operation.status === "verified" ? "text-success" : ["failed", "audit_failed"].includes(operation.status) ? "text-destructive" : "text-foreground"}`}>{phases[operation.phase]} · {statuses[operation.status]}</p>
-          <p className="break-all font-mono text-xs text-muted-foreground">操作 {operation.id} · session {operation.sessionId}</p>
-          {operation.job && <p className="break-all font-mono text-xs text-muted-foreground">Job {operation.namespace}/{operation.job} · release {operation.release}</p>}
-          {operation.expectedCommit && <p className="break-all font-mono text-xs text-muted-foreground">expected_release_commit={operation.expectedCommit}</p>}
-          {operation.status === "verified" && <p className="text-sm text-success">Job、实际 release_commit 与 structuredSSH 已核验</p>}
-          {operation.verificationComplete && operation.status === "audit_failed" && <p role="status" className="text-sm text-warning">{operation.phase === "preflight" ? "预检已完成，未提交升级" : operation.phase === "rollback" ? "回滚版本验收通过，审计尚未完成" : "升级版本验收通过，审计尚未完成"}</p>}
-          {operation.status === "outcome_unknown" && <p role="alert" className="text-sm text-warning">Job 可能已经创建；请恢复观察或查看本次审计核对结果，不要重复提交升级。</p>}
-          {operation.auditError && <p role="alert" className="break-words text-sm text-destructive">{operation.auditError}</p>}
-          {(error || operation.error) && <p role="alert" className="break-words text-sm text-destructive">{error || operation.error}</p>}
-          {operation.output && <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-md border p-3 text-xs">{operation.output}</pre>}
-          <Button aria-expanded={showAudit} onClick={() => setShowAudit(!showAudit)} className="self-start"><History aria-hidden="true" className="size-4" />{showAudit ? "收起本次审计" : "查看本次审计"}</Button>
-        </div>
-      )}
-      {!operation && error && <p role="alert" className="break-words text-sm text-destructive">{error}</p>}
-      {showAudit && operation && <div className="min-h-80 border-t"><AuditPanel key={operation.id} session={session} target={target} sessionId={operation.sessionId} operationId={operation.id} /></div>}
+    <section data-assist-scope="" className="flex w-full min-w-0 flex-col gap-4 p-4 sm:p-6">
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <CardTitle className="text-base">升级现有 Agent</CardTitle>
+              <CardDescription className="font-mono text-xs">
+                {target.cluster}/{target.instance} · {sessionId}
+              </CardDescription>
+            </div>
+            <Badge variant={offline ? "warning" : session.demo ? "outline" : "success"}>
+              {offline ? "目标离线" : session.demo ? "演示会话只读" : "目标在线"}
+            </Badge>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {!ready && <StatusBanner tone="info" compact>正在恢复升级记录…</StatusBanner>}
+          {offline && <StatusBanner tone="warning" compact>目标当前离线，恢复连接后可继续观察</StatusBanner>}
+          {session.demo && <StatusBanner tone="info" compact>演示会话不执行 Agent 升级</StatusBanner>}
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            {([["Agent 镜像", image, setImage], ["Agent 来源提交", commit, setCommit], ["Agent CI 记录 URL", ci, setCI]] as const).map(([label, value, setter]) => (
+              <label key={label} className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">{label}
+                <Input aria-label={label} value={value} disabled={running || !ready} spellCheck={false} onChange={(e) => setter(e.target.value)} />
+              </label>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" disabled={disabled || !image || !commit || !ci} onClick={() => start("dry_run")}><RefreshCw aria-hidden="true" className="size-3.5 shrink-0" />参数预览</Button>
+            <Button size="sm" disabled={disabled || !image || !commit || !ci} onClick={() => start("preflight")} variant="primary"><Rocket aria-hidden="true" className="size-3.5 shrink-0" />预检并升级</Button>
+            <Button size="sm" disabled={disabled} onClick={() => start("rollback")}><RotateCcw aria-hidden="true" className="size-3.5 shrink-0" />回滚前一成功版本</Button>
+            {canResume && <Button size="sm" disabled={running || !ready || offline} onClick={() => operation && execute(operation, true)}><RefreshCw aria-hidden="true" className="size-3.5 shrink-0" />恢复观察</Button>}
+            {running && <Button size="sm" onClick={() => abortRef.current?.abort()}><Square aria-hidden="true" className="size-3.5 shrink-0" />停止观察</Button>}
+          </div>
+          {storageError && <StatusBanner tone="error" compact>{storageError}</StatusBanner>}
+          {operation && (
+            <div className="flex min-w-0 flex-col gap-2 border-t pt-4">
+              <p role="status" className={`text-sm font-medium ${operation.status === "verified" ? "text-success" : ["failed", "audit_failed"].includes(operation.status) ? "text-destructive" : "text-foreground"}`}>{phases[operation.phase]} · {statuses[operation.status]}</p>
+              <p className="break-all font-mono text-xs text-muted-foreground">操作 {operation.id} · session {operation.sessionId}</p>
+              {operation.job && <p className="break-all font-mono text-xs text-muted-foreground">Job {operation.namespace}/{operation.job} · release {operation.release}</p>}
+              {operation.expectedCommit && <p className="break-all font-mono text-xs text-muted-foreground">expected_release_commit={operation.expectedCommit}</p>}
+              {operation.status === "verified" && <p className="text-sm text-success">Job、实际 release_commit 与 structuredSSH 已核验</p>}
+              {operation.verificationComplete && operation.status === "audit_failed" && <p role="status" className="text-sm text-warning">{operation.phase === "preflight" ? "预检已完成，未提交升级" : operation.phase === "rollback" ? "回滚版本验收通过，审计尚未完成" : "升级版本验收通过，审计尚未完成"}</p>}
+              {operation.status === "outcome_unknown" && <p role="alert" className="text-sm text-warning">Job 可能已经创建；请恢复观察或查看本次审计核对结果，不要重复提交升级。</p>}
+              {operation.auditError && <StatusBanner tone="error" compact>{operation.auditError}</StatusBanner>}
+              {(error || operation.error) && <StatusBanner tone="error" compact>{error || operation.error}</StatusBanner>}
+              {operation.output && <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-md border bg-background p-3 font-mono text-xs">{operation.output}</pre>}
+              <Button size="sm" aria-expanded={showAudit} onClick={() => setShowAudit(!showAudit)} className="self-start"><History aria-hidden="true" className="size-3.5" />{showAudit ? "收起本次审计" : "查看本次审计"}</Button>
+            </div>
+          )}
+          {!operation && error && <StatusBanner tone="error" compact>{error}</StatusBanner>}
+        </CardContent>
+      </Card>
+      {showAudit && operation && <div className="min-h-80 overflow-hidden rounded-lg border bg-card"><AuditPanel key={operation.id} session={session} target={target} sessionId={operation.sessionId} operationId={operation.id} /></div>}
     </section>
   )
 }
