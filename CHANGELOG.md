@@ -6,6 +6,17 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Changed
+
+- 解除 `doops exec` 对 `ssh` 命令的前端硬拦截：`doops ssh` 回归与 `doops k8s` 一致的可选结构化入口定位，不再拒绝通过 `doops exec` 执行原生 `ssh` 命令。
+- 放宽 `doops ssh`（CLI 与 Agent `doops_ssh`）选项校验：改为仅校验 argv 边界与格式（拒绝位置参数、空值、控制换行及非法端口/超时），放行 `-v`、`-t`、`-J`、`-F`、`-l` 及标准 `-o Key=Value` 选项，不再对已获目标完整操作权限的运维人员做多余的窄白名单拦截。
+
+### Fixed
+
+- 修复 `doops ssh` 在 OpenSSH 鉴权失败（`Permission denied`）或建连失败（`Connection refused` / `Host key verification failed` 等）退出码 `255` 时被误判为 `execution_outcome_unknown` 的问题：远端命令未启动前的确定性客户端错误现在标记 `sshPreExecFailure: true` 并按确定性 `error` 返回与审计，仅在会话中途断连或无法确认远端结果时保留 `execution_outcome_unknown`。
+
 ## [0.3.82] — 2026-11-29
 
 ### Added

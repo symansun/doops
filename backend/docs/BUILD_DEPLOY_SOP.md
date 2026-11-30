@@ -191,8 +191,7 @@ registry.example.com/doops-agent:<release>
 5. `helm version --short` 可运行。
 6. `ssh -V` 可运行，且镜像中不存在 `sshd`。
 7. `doops exec` 能读取 `hostname/date/df/free`；K8S 节点另验 `kubectl get nodes`，独立 Docker 不要求 K8S。
-8. `doops ssh` 能代理用户明确给出的结构化 SSH 客户端命令；不得把多层 SSH
-   拼进 `doops exec` 字符串、内联凭据或启动 SSH 服务端。
+8. `doops ssh` 能代理用户明确给出的结构化 SSH 客户端命令（可选入口，不强制拦截 `doops exec` 原生 `ssh`），且不内联凭据或启动 SSH 服务端。
 9. `doops ask` 能通过 doagent ACP HTTP 调用工具并返回结论。
 
 镜像构建必须完成 base label 与前 6 项镜像内自检；第 7 至 9 项必须在 Agent 滚动更新后对真实 target 执行。
@@ -644,3 +643,38 @@ CHANGELOG 版本号取候选 tag 去掉前导 `v`，找到的段会打印行号�
 **不要把它做成 CI 门禁**：「这条改动用户看得见吗」不能机器判定，门禁只会逼出无意义条目或
 豁免名单。0.3.38 的 pty 修复就是这样
 随版本发出去而没进更新内容的。回归用例：`backend/test/test_changelog_cut_checklist.py`。
+
+---
+
+## 八、Kubernetes 独立 Gateway + Web（CNB 制品通道）
+
+当独立站点（如校内/内网 Kubernetes 集群）仅通过 CNB 拉取镜像与 Release 制品部署 `doops-gateway` + `doops-web` 时，全程不得依赖 GitHub 制品源：
+
+1. **CNB Tag Release 产物发布**：通过 `.cnb.yml` 的 `api_trigger_release` 触发发版：
+   ```bash
+   cnb build start-build --repo <org/repo> --tag <vX.Y.Z> --event api_trigger_release
+   ```
+   流水线在同一 `CNB_COMMIT` 上依次推送不可变 Agent 镜像、Web 镜像，并调用 `backend/scripts/publish-cnb-gateway-release.sh` 构建并上传 `doops-gateway-linux-amd64` 与 `checksums.txt` 到 `https://cnb.cool/<org/repo>/-/releases/download/<vX.Y.Z>/`（`ttl=0` 永久保留）并回读校验。本地需手工补传时可直接执行：
+   ```bash
+   bash backend/scripts/publish-cnb-gateway-release.sh \
+     --tag <vX.Y.Z> \
+     --commit <40-hex-commit> \
+     --repo <org/repo>
+   ```
+2. **私有站点参数隔离**：站点域名、target 与命名空间保存在 `.gitignore` 忽略的 `backend/deploy/instances/<site>.env`（绝不提交到公开仓库），字段为 `TARGET`、`NAMESPACE`、`DOMAIN`、`CNB_REPO`、`CNB_REGISTRY`、`CNB_WEB_BASE`。
+3. **只读预检与正式升级**：经已授权的 `doops` target 执行，不读取本机 kubeconfig：
+   ```bash
+   # 1) 只读预检：核验 CNB Web 镜像不可变 digest/OCI labels、CNB Release checksums 与集群现网
+   bash backend/scripts/deploy-k8s-cnb-gateway.sh \
+     --config-file backend/deploy/instances/<site>.env \
+     --tag <vX.Y.Z> \
+     --commit <40-hex-commit> \
+     --dry-run
+
+   # 2) 正式升级：PVC 备份 gateway.db -> RES-01 SQLite 预检/迁移 -> 更新纯 CNB ConfigMap/Deployments -> 滚动与端到端验收
+   bash backend/scripts/deploy-k8s-cnb-gateway.sh \
+     --config-file backend/deploy/instances/<site>.env \
+     --tag <vX.Y.Z> \
+     --commit <40-hex-commit>
+   ```
+   脚本会拒绝任何含 `github` 的镜像或 Release 地址；发布后自动校验命名空间零 GitHub 引用、`doops-gateway version`、`https://<domain>/`、`/console`、`/health` 与 `/v1/targets`（未认证 `401`），并将校验通过的二进制缓存到 PVC `/var/lib/doops-gateway/bin/doops-gateway-<tag>`。

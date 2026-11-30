@@ -11,6 +11,8 @@ import (
 	"io"
 	"log"
 	"os"
+	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -78,7 +80,37 @@ func (gw *Gateway) handleToolSSH(call toolInvocation) {
 		return
 	}
 
-	cmdErr := waitCommandStreams(execCtx, cmd, stdoutPipe, stderrPipe, pushProgress, true)
+	var (
+		sshOutputMu sync.Mutex
+		stdoutSeen  bool
+		stderrTail  strings.Builder
+	)
+	const maxSSHStderrInspectBytes = 4096
+	onStdout := func(ev notificationEvent) {
+		if ev.Kind == "raw" && ev.Data != "" {
+			sshOutputMu.Lock()
+			stdoutSeen = true
+			sshOutputMu.Unlock()
+		}
+		pushProgress(ev)
+	}
+	onStderr := func(ev notificationEvent) {
+		if ev.Kind == "raw" && ev.Data != "" {
+			sshOutputMu.Lock()
+			if stderrTail.Len() < maxSSHStderrInspectBytes {
+				remain := maxSSHStderrInspectBytes - stderrTail.Len()
+				if len(ev.Data) > remain {
+					stderrTail.WriteString(ev.Data[:remain])
+				} else {
+					stderrTail.WriteString(ev.Data)
+				}
+			}
+			sshOutputMu.Unlock()
+		}
+		pushProgress(ev)
+	}
+
+	cmdErr := waitCommandOutput(execCtx, cmd, stdoutPipe, stderrPipe, onStdout, onStderr, true)
 	if replyToolTimeout(reqID, ctx, execCtx, timeout, cmdErr, writeJSON) {
 		return
 	}
@@ -94,10 +126,17 @@ func (gw *Gateway) handleToolSSH(call toolInvocation) {
 	writeSessionCommandAudit(sessionID, sshAuditSummary(args), currentCommandExit(cmdErr))
 	if cmdErr != nil {
 		if exitCode, ok := sshExitCode(cmdErr); ok {
+			extra := map[string]interface{}{"sshExitCode": exitCode}
+			sshOutputMu.Lock()
+			preExec := exitCode == 255 && !stdoutSeen && isDeterministicSSHPreExecFailure(stderrTail.String())
+			sshOutputMu.Unlock()
+			if preExec {
+				extra["sshPreExecFailure"] = true
+			}
 			writeJSON(buildStructuredToolErrorResponse(
 				reqID,
 				fmt.Sprintf("SSH command failed: %v", cmdErr),
-				map[string]interface{}{"sshExitCode": exitCode},
+				extra,
 			))
 		} else {
 			writeJSON(buildToolErrorResponse(reqID, fmt.Sprintf("SSH command failed: %v", cmdErr)))

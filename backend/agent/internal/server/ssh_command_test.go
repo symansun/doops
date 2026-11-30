@@ -45,14 +45,15 @@ func TestBuildSSHInvocationRejectsInvalidBoundaryValues(t *testing.T) {
 		{Host: "good host"},
 		{Host: "host", Options: []string{""}},
 		{Host: "host", Options: []string{"ops@evil"}},
-		{Host: "host", Options: []string{"-W", "evil:22"}},
-		{Host: "host", Options: []string{"-o", "ProxyCommand=nc evil 22"}},
-		{Host: "host", Options: []string{"-oProxyCommand=nc"}},
-		{Host: "host", Options: []string{"-o", "HostName=evil"}},
-		{Host: "host", Options: []string{"-o", "KnownHostsCommand=touch /tmp/x"}},
-		{Host: "host", Options: []string{"-L", "127.0.0.1:80:localhost:80"}},
-		{Host: "host", Options: []string{"-J", "jump.example"}},
-		{Host: "host", Options: []string{"-F", "/tmp/ssh_config"}},
+		{Host: "host", Options: []string{"--"}},
+		{Host: "host", Options: []string{"-"}},
+		{Host: "host", Options: []string{"-p"}},
+		{Host: "host", Options: []string{"-p", "70000"}},
+		{Host: "host", Options: []string{"-o"}},
+		{Host: "host", Options: []string{"-o", "NoEquals"}},
+		{Host: "host", Options: []string{"-o", "ConnectTimeout=notanumber"}},
+		{Host: "host", Options: []string{"-o", "Bad\nLine=yes"}},
+		{Host: "host", Options: []string{"-z"}},
 		{Host: "host", Command: []string{"bad\x00arg"}},
 	}
 	for _, params := range tests {
@@ -62,16 +63,22 @@ func TestBuildSSHInvocationRejectsInvalidBoundaryValues(t *testing.T) {
 	}
 }
 
-func TestBuildSSHInvocationAcceptsConnectionFlagsOnly(t *testing.T) {
+func TestBuildSSHInvocationAcceptsStandardOpenSSHFlags(t *testing.T) {
 	args, err := buildSSHInvocation(api.SSHParams{
 		Host: "ops@example.com",
 		Options: []string{
 			"-4",
+			"-v",
+			"-tt",
 			"-p", "2222",
+			"-J", "jump.example",
+			"-F", "/tmp/ssh_config",
 			"-oBatchMode=yes",
 			"-o", "StrictHostKeyChecking=accept-new",
 			"-o", "ConnectTimeout=5",
 			"-o", "IdentitiesOnly=yes",
+			"-o", "PreferredAuthentications=publickey,password",
+			"-o", "UserKnownHostsFile=/dev/null",
 			"-i", "/keys/id_ed25519",
 		},
 		Command: []string{"true"},
@@ -81,17 +88,45 @@ func TestBuildSSHInvocationAcceptsConnectionFlagsOnly(t *testing.T) {
 	}
 	want := []string{
 		"-4",
+		"-v",
+		"-tt",
 		"-p", "2222",
+		"-J", "jump.example",
+		"-F", "/tmp/ssh_config",
 		"-oBatchMode=yes",
 		"-o", "StrictHostKeyChecking=accept-new",
 		"-o", "ConnectTimeout=5",
 		"-o", "IdentitiesOnly=yes",
+		"-o", "PreferredAuthentications=publickey,password",
+		"-o", "UserKnownHostsFile=/dev/null",
 		"-i", "/keys/id_ed25519",
 		"ops@example.com",
 		"'true'",
 	}
 	if strings.Join(args, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("SSH argv = %#v\nwant %#v", args, want)
+	}
+}
+
+func TestIsDeterministicSSHPreExecFailure(t *testing.T) {
+	for _, sample := range []string{
+		"Authorized users only.\nroot@172.16.91.7: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password).\r\n",
+		"ssh: connect to host 127.0.0.1 port 1: Connection refused\n",
+		"ssh: Could not resolve hostname nonexistent.invalid: Name or service not known\n",
+		"Host key verification failed.\n",
+	} {
+		if !isDeterministicSSHPreExecFailure(sample) {
+			t.Fatalf("expected deterministic pre-exec failure for %q", sample)
+		}
+	}
+	for _, sample := range []string{
+		"",
+		"Connection to 127.0.0.1 closed by remote host.\n",
+		"Permission denied\n",
+	} {
+		if isDeterministicSSHPreExecFailure(sample) {
+			t.Fatalf("unexpected deterministic pre-exec classification for %q", sample)
+		}
 	}
 }
 

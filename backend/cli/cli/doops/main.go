@@ -447,7 +447,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			subFlag.BoolVar(&quietOutput, "quiet", false, "Alias for --raw: suppress [TARGETING] banner, agent progress heartbeats, and terminal wrapper text")
 		case "ssh":
 			subFlag.StringVar(&sshHost, "host", "", "SSH destination, for example ops@app.internal")
-			subFlag.Var(&sshOptions, "option", "Allowed SSH flag or key=value (repeatable, e.g. --option=BatchMode=yes)")
+			subFlag.Var(&sshOptions, "option", "OpenSSH flag or key=value (repeatable, e.g. --option=BatchMode=yes --option=-v)")
 			subFlag.BoolVar(&rawOutput, "raw", false, "Raw stdout mode: suppress [TARGETING] banner, agent progress heartbeats, and terminal wrapper text so stdout contains only raw command output (alias: --quiet)")
 			subFlag.BoolVar(&quietOutput, "quiet", false, "Alias for --raw: suppress [TARGETING] banner, agent progress heartbeats, and terminal wrapper text")
 		case "ask":
@@ -512,10 +512,6 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		}
 		if command == "exec" && strings.TrimSpace(cmdStr) == "" {
 			fmt.Fprintln(errOut, withNext("Error: exec needs a command", "doops exec --target "+target+" --cmd '<cmd>'"))
-			os.Exit(1)
-		}
-		if command == "exec" && looksLikeSSHCommand(cmdStr) {
-			fmt.Fprintln(errOut, withNext("Error: run nested SSH through doops ssh so remote quoting survives", sshCommandSuggestion(target, cmdStr)))
 			os.Exit(1)
 		}
 		if command == "ssh" && strings.TrimSpace(sshHost) == "" {

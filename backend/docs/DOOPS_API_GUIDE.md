@@ -924,13 +924,9 @@ doops -session ops ssh --target demo --host ops@app.internal \
   --option=BatchMode=yes -- bash -lc 'hostname && systemctl status api'
 ```
 
-CLI 的 `--option` 只接受不会改写连接目标的旗标：`-4`、`-6`、`-p`、`-i`，以及
-`BatchMode`、`StrictHostKeyChecking`、`ConnectTimeout`、`IdentitiesOnly`、
-`IdentityFile` 和 `Port`。`key=value` 简写编码为 `-o<key>=<value>`。位置参数、
-`ProxyCommand`、`ProxyJump`、端口转发、`HostName` 和 `KnownHostsCommand` 会被拒绝。
+CLI 的 `--option` 接受标准 OpenSSH 旗标（如 `-4`、`-6`、`-v`、`-t`、`-p`、`-i`、`-J`、`-F`、`-l`、`-o`）与 `key=value` 简写（自动编码为 `-o<key>=<value>`），仅校验 argv 边界（拒绝位置参数、空值、换行/NUL、无效端口或超时）。
 
-不要把嵌套 SSH 写进 `doops_shell.command`。原始 Shell 仍按单个
-`bash -c` 字符串执行，无法替结构化 SSH argv 推断用户想保留的引号层级。
+`doops_ssh` 是可选的结构化入口，用于在嵌套引号场景下保留远端 argv；常规场景也可直接通过 `doops_shell` 执行已授权的原生 `ssh` 命令。当 OpenSSH 在远端命令启动前因鉴权或建连明确失败（如 `Permission denied`、`Connection refused`）退出 `255` 时，结果携带 `sshPreExecFailure: true` 并记为确定性 `error`，不再误归为 `execution_outcome_unknown`。
 
 ### `doops_bg`
 
