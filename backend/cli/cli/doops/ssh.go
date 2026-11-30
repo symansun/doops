@@ -27,7 +27,7 @@ func normalizeSSHOptions(options []string) ([]string, error) {
 		}
 		if !strings.Contains(option, "=") {
 			return nil, fmt.Errorf(
-				"SSH option %q must be an OpenSSH flag or key=value; use --option=BatchMode=yes",
+				"SSH option %q must be an OpenSSH flag or key=value; for example --option=ConnectTimeout=5",
 				option,
 			)
 		}
@@ -208,4 +208,28 @@ func cliValidateTimeout(value string) error {
 		}
 	}
 	return nil
+}
+
+func sshOptionsContainBatchMode(options []string) bool {
+	for i := 0; i < len(options); i++ {
+		opt := strings.TrimSpace(options[i])
+		var assignment string
+		if opt == "-o" && i+1 < len(options) {
+			assignment = strings.TrimSpace(options[i+1])
+			i++
+		} else if strings.HasPrefix(opt, "-o") {
+			assignment = strings.TrimSpace(opt[2:])
+		}
+		if assignment == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(assignment, "=")
+		if ok && strings.EqualFold(strings.TrimSpace(k), "batchmode") {
+			val := strings.ToLower(strings.TrimSpace(v))
+			if val == "yes" || val == "true" {
+				return true
+			}
+		}
+	}
+	return false
 }

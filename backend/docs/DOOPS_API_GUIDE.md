@@ -884,23 +884,28 @@ CLI 和 Gateway（包括内部调度调用）在后台任务派发前校验，�
 
 ### `doops_ssh`
 
-通过 Agent 的出站 SSH 客户端执行结构化远端 argv。`host`、SSH `options` 和远端
-`command` 在 JSON 中分别传输；Agent 只在 OpenSSH 的远端命令边界把 `command` 的
-每个元素做 POSIX 单引号编码，避免多层 SSH 的嵌套引号被本地或远端 shell 重解析。
+通过 Agent 内置的纯 Go `golang.org/x/crypto/ssh` 统一内核执行结构化远端 argv，支持自由透传（`host`/`options`）、受管凭据（`credential_ref`）与机器台账密码（`machine_id`），**不要求目标机预配 SSH 公钥**。
 
-Agent 在 `initialize` 响应的 `capabilities.protocols.structuredSSH` 中声明
-`doops.sh/structured-ssh/v1`。Gateway 只把该能力转发给已声明的 target，并在能力
-缺失时拒绝调用；CLI 也会在发送 `tools/call` 前失败关闭。旧 Agent 不会再以
-`Unknown tool over WS: doops_ssh` 作为能力不匹配的唯一提示，必须先按受管 Agent
-升级流程替换。
+Agent 在 `initialize` 响应的 `capabilities.protocols` 中声明：
+- `structuredSSH`（`doops.sh/structured-ssh/v1`）：基础结构化 SSH 通道；
+- `nativeSSH`（`doops.sh/native-ssh/v1`，含 `passwordAuth: true`、`terminalSSH: true`）：纯 Go 内存密码 / keyboard-interactive / 可选私钥认证，以及 `doops_terminal` 远程 SSH PTY 能力。
+
+当调用携带 `credential_ref` 或 `machine_id`（或 `doops_terminal op=open` 携带 `ssh_host`/`machine_id`/`credential_ref`）时，Gateway 统一校验当前用户的目标授权与机器/凭据可见性，经私有内部通道 `doops_credential_materialize(RuntimeEnvOnly=true)` 临时下发给目标 Agent，并将句柄 `ssh_auth_handle`（禁止客户端直传）注入转发参数；Agent 握手前即从磁盘覆写清零删除临时文件，并在流式输出中对明文密码做兜底脱敏。
 
 能力声明格式：
 
 ```json
 {
-  "schemaVersion": "doops.sh/structured-ssh/v1",
-  "tool": "doops_ssh",
-  "structuredArgv": true
+  "structuredSSH": {
+    "schemaVersion": "doops.sh/structured-ssh/v1",
+    "tool": "doops_ssh",
+    "structuredArgv": true
+  },
+  "nativeSSH": {
+    "schemaVersion": "doops.sh/native-ssh/v1",
+    "passwordAuth": true,
+    "terminalSSH": true
+  }
 }
 ```
 

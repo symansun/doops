@@ -6,6 +6,19 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.90] — 2026-11-30
+
+### Added
+
+- 收敛全链路 SSH 与凭据执行架构：Agent 新增基于纯 Go `golang.org/x/crypto/ssh` 的统一内核（`nativeSSH` 能力协议），Gateway 新增统一取密解析器，支持通过 `doops ssh --credential <name>`（受管 `opaqueSecret`）或 `doops ssh --machine <asset-id>`（直接复用机器台账 `inventory_machine_login_accounts` 加密密码）进行无公钥密码 / keyboard-interactive / 可选私钥登录；凭据仅经内部私有 `doops_credential_materialize(RuntimeEnvOnly=true)` 通道临时下发，Agent 握手前即清零销毁，明文绝不落 CLI 参数、日志或审计。
+- `doops_terminal` 抽离统一 `terminalBackend` 接口，`op=open` 现支持传入远端 SSH 目标（`ssh_host` / `machine_id` / `credential_ref`）直接复用同一套 Gateway 取密与纯 Go SSH 交互 PTY 内核。
+- 基础 Agent 镜像（`backend/Dockerfile.base.light`）在 Debian 与 Alpine 分支同步补装 `sshpass`，方便原生 `doops exec` 场景使用。
+
+### Changed
+
+- `doops_ssh` 切换至纯 Go `crypto/ssh` 内核，原生区分拨号/鉴权阶段失败（`sshPreExecFailure=true`）与远端命令退出码（`1..255`）及中途断连（`execution_outcome_unknown`），移除脆弱的 OpenSSH 子进程封装与英文 stderr 正则猜测。
+- 清理 `inspect-ssh-host` 内置 Skill 与 CLI 提示中残留的“仅允许 `BatchMode=yes` / 必须预配公钥”过时限制。
+
 ## [0.3.89] — 2026-11-30
 
 ### Added

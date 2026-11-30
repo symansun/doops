@@ -171,6 +171,7 @@ func (gw *Gateway) serveWebSocketConn(conn *websocket.Conn, remoteAddr string, o
 						"protocols": map[string]interface{}{
 							"credentialPlan":              credentialPlanCapability(),
 							"structuredSSH":               structuredSSHCapability(),
+							nativeSSHProtocol:             nativeSSHCapability(),
 							"executionLifecycle":          executionLifecycleCapability(),
 							upgradeAuditProtocol:          upgradeAuditCapability(),
 							registryAuthfileProtocol:      registryAuthfileCapability(),
