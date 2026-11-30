@@ -22,6 +22,7 @@ export interface TerminalImeGuardOptions {
   textarea: TerminalImeTextareaLike | null | undefined
   onFallbackData: (data: string) => void
   delayMs?: number
+  now?: () => number
   schedule?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>
   cancelSchedule?: (id: ReturnType<typeof setTimeout>) => void
 }
@@ -64,16 +65,17 @@ export function installTerminalImeGuard(opts: TerminalImeGuardOptions): Terminal
   }
 
   const delayMs = opts.delayMs ?? 20
+  const now = opts.now ?? (() => (typeof performance !== "undefined" ? performance.now() : Date.now()))
   const schedule = opts.schedule ?? ((fn, ms) => setTimeout(fn, ms))
   const cancelSchedule = opts.cancelSchedule ?? ((id) => clearTimeout(id))
 
   let disposed = false
   let composing = false
   let emittedSeq = 0
-  // xterm._inputEvent 在 capture 阶段同步触发 onData，晚于它注册的 onInput 监听器
-  // 会在同一同步事件分发栈中紧接着运行；用同 tick 消费缓冲识别已同步发出的文本，避免重复发送。
-  let syncEmitted = ""
-  let syncClearScheduled = false
+  // Chromium 在处理真实可信事件（如语音上屏/insertText）时，会在 capture 监听器（xterm._inputEvent）
+  // 返回后立刻执行一次 microtask checkpoint 再进入 bubble 监听器（onInput），因此绝不能用
+  // queueMicrotask 清空同步标记；改用短时间窗（<= 16ms）+ 单次消费标记精确去重。
+  const recentXtermEmits: Array<{ data: string; at: number; consumed: boolean }> = []
   const emitLog: Array<{ seq: number; data: string }> = []
   let activePending: {
     data: string
@@ -83,12 +85,18 @@ export function installTerminalImeGuard(opts: TerminalImeGuardOptions): Terminal
   } | null = null
   const extraTimers = new Set<ReturnType<typeof setTimeout>>()
 
-  const consumeSyncEmitted = (target: string): boolean => {
-    if (!target || !syncEmitted) return false
-    const idx = syncEmitted.indexOf(target)
-    if (idx < 0) return false
-    syncEmitted = syncEmitted.slice(0, idx) + syncEmitted.slice(idx + target.length)
-    return true
+  const consumeRecentXtermEmit = (target: string): boolean => {
+    if (!target || recentXtermEmits.length === 0) return false
+    const ts = now()
+    for (let i = recentXtermEmits.length - 1; i >= 0; i -= 1) {
+      const item = recentXtermEmits[i]
+      if (ts - item.at > 16) break
+      if (!item.consumed && item.data === target) {
+        item.consumed = true
+        return true
+      }
+    }
+    return false
   }
 
   const recordEmit = (data: string, fromXterm = false) => {
@@ -99,13 +107,9 @@ export function installTerminalImeGuard(opts: TerminalImeGuardOptions): Terminal
       emitLog.splice(0, emitLog.length - MAX_EMIT_LOG)
     }
     if (fromXterm) {
-      syncEmitted += data
-      if (!syncClearScheduled) {
-        syncClearScheduled = true
-        queueMicrotask(() => {
-          syncClearScheduled = false
-          syncEmitted = ""
-        })
+      recentXtermEmits.push({ data, at: now(), consumed: false })
+      if (recentXtermEmits.length > MAX_EMIT_LOG) {
+        recentXtermEmits.splice(0, recentXtermEmits.length - MAX_EMIT_LOG)
       }
     }
   }
@@ -173,8 +177,8 @@ export function installTerminalImeGuard(opts: TerminalImeGuardOptions): Terminal
     if (inputType === "insertFromPaste" || inputType === "insertCompositionText") return
     const data = typeof ie.data === "string" ? ie.data : ""
     if (!shouldGuardImeInput(inputType, data)) return
-    // 若 xterm._inputEvent 已在本次 input 事件的 capture 阶段同步发出同一段文本，直接消费且不再补发。
-    if (consumeSyncEmitted(data)) {
+    // 若 xterm._inputEvent 已在本次 input 事件的 capture 阶段发出同一段文本，直接单次消费且不再补发。
+    if (consumeRecentXtermEmit(data)) {
       const expectedValue = textarea.value
       const timer = schedule(() => {
         extraTimers.delete(timer)

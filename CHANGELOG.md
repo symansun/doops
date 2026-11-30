@@ -21,6 +21,12 @@
 
 - 修正 `README.md`、`README.en.md` 与 `README.ru.md` 中关于根目录 `.env.example` 不存在的自相矛盾描述，统一指向仓库根目录 `.env.example` 与 `backend/docs/CONFIGURATION.md`。
 
+## [0.3.88] — 2026-11-30
+
+### Fixed
+
+- 修复 `lib/terminal-ime.ts` 在 Chromium 可信事件（`insertText` / 语音直出）下因 capture 与 bubble 监听器之间触发 microtask checkpoint 导致的重复上屏问题，改用短时间窗单次消费标记精确去重。
+
 ## [0.3.87] — 2026-11-30
 
 ### Fixed
