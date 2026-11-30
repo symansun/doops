@@ -1,6 +1,7 @@
 import type { Metadata } from "next"
 import { SiteFooter, SiteHeader } from "@/components/site-chrome"
 import { DocsShell } from "@/components/docs-shell"
+import { buildDocsSearchIndex } from "@/lib/docs"
 
 export const metadata: Metadata = {
   title: {
@@ -8,14 +9,15 @@ export const metadata: Metadata = {
     template: "%s · DoOps 文档中心",
   },
   description:
-    "DoOps 权威配套文档中心：客户端与集群接入、CLI 使用手册、Gateway 反向隧道、受管凭据、DoSql 数据治理、Skill-First 巡检与运维 SOP。",
+    "DoOps 权威配套文档中心：用户手册、客户端与集群接入、CLI 使用手册、Gateway 反向隧道、受管凭据、DoSql 数据治理、插件架构与运维 SOP。",
 }
 
-export default function DocsLayout({ children }: { children: React.ReactNode }) {
+export default async function DocsLayout({ children }: { children: React.ReactNode }) {
+  const searchIndex = await buildDocsSearchIndex()
   return (
     <div className="flex min-h-dvh flex-col bg-background text-foreground">
       <SiteHeader sectionBadge="Docs" />
-      <DocsShell>{children}</DocsShell>
+      <DocsShell searchIndex={searchIndex}>{children}</DocsShell>
       <SiteFooter />
     </div>
   )

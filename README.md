@@ -15,7 +15,7 @@ DoOps 将 **Web 控制台、命令行工具 (`doops` CLI)、编辑器 AI Skill (
 
 **核心贡献者：孙勇、高家祺、宋晨宇。** 具体署名顺序见[贡献者](#contributors)。
 
-[在线文档索引](backend/docs/README.md) · [系列技术博客](blog/zh/after-goodbye-ssh-what-is-doops-and-security.md) · [项目仓库](https://github.com/symansun/doops) · [问题反馈](https://github.com/symansun/doops/issues) · [贡献指南](CONTRIBUTING.md) · [安全政策](SECURITY.md) · [许可证](LICENSE)
+[用户手册](backend/docs/USER_MANUAL.md) · [在线文档索引](backend/docs/README.md) · [系列技术博客](blog/zh/after-goodbye-ssh-what-is-doops-and-security.md) · [项目仓库](https://github.com/symansun/doops) · [问题反馈](https://github.com/symansun/doops/issues) · [贡献指南](CONTRIBUTING.md) · [安全政策](SECURITY.md) · [许可证](LICENSE)
 
 > **使用前说明**：DoOps 是具有真实远程执行能力的运维软件，不是不可信任务的强隔离沙箱。正式接入生产环境前，请配置 TLS、最小权限、凭据保护、备份及部署验证。页面演示数据不代表真实环境的运行结果；当前实现边界见[已知限制](#limitations)。
 
@@ -215,7 +215,7 @@ pnpm dev
 - 页面可访问不代表模型、集群权限或部署能力已配置完成。
 - Gateway 地址必须能被 **Next.js 服务端进程**访问。Web 运行在容器中时，`localhost` 指向该容器自身。
 
-Gateway 地址在界面中填写，由服务端代理使用；当前仓库不提供根目录 `.env.example`。
+Gateway 地址在界面中填写，由服务端代理使用；控制台本地开发与生产代理白名单等环境变量模板见根目录 [`.env.example`](.env.example)（完整参考见 [配置与环境变量](backend/docs/CONFIGURATION.md)）。
 
 ### 4. 构建 Web 镜像
 
@@ -631,6 +631,7 @@ doops/
 
 | 文档 | 用途 |
 | --- | --- |
+| [DoOps 用户手册](backend/docs/USER_MANUAL.md) | 面向运维、开发与管理员的统一上手手册（核心概念、10 分钟入门、控制台、CLI 速查与排错 FAQ） |
 | [文档索引](backend/docs/README.md) | 全部产品文档的入口、按角色阅读路径与状态说明（Web 端 `/docs` 同步渲染） |
 | [集群安装指南](backend/docs/CLUSTER_INSTALL_GUIDE.md) | CLI/Skill 安装与多形态 Agent 接入参考 |
 | [CLI 使用指南](backend/docs/DOOPS_USAGE_GUIDE.md) | 命令选择、会话、同步、DoSql/DoWeb 和任务管理 |

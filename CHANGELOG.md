@@ -6,6 +6,21 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Added
+
+- 新增统一面向终端用户（普通用户与平台管理员）的 [DoOps 用户手册](backend/docs/USER_MANUAL.md)，系统覆盖核心概念与角色权限边界、让 AI 助手安装与接入 DoOps 的标准提示词与红线指示、按普通用户与管理员区分的 Web 控制台关键页面操作指南、CLI（`doops`）完整实战用法及排错 FAQ，并设为在线文档中心 `/docs` 首推入口（`/docs/user-manual`）。
+- 在线文档中心 `/docs` 补齐插件架构规范（`/docs/plugin-architecture`）与全量 Skill 产品矩阵（`/docs/skill-matrix`）目录收录，并将侧栏搜索升级为支持文档标题、H2/H3 章节标题与正文关键词检索；控制台首次引导弹窗新增直达「查看用户手册」入口。
+
+### Changed
+
+- 为 [DOOPS_WEBUI.md](backend/docs/DOOPS_WEBUI.md) 补充面向用户手册的顶部指引与章节标题，明确其作为控制台详细行为与工程契约参考的职责边界；为历史项目验收参考稿 [DOOPS_ACCEPTANCE_USER_MANUAL.md](backend/docs/DOOPS_ACCEPTANCE_USER_MANUAL.md) 添加范围与版本演进说明。
+
+### Fixed
+
+- 修正 `README.md`、`README.en.md` 与 `README.ru.md` 中关于根目录 `.env.example` 不存在的自相矛盾描述，统一指向仓库根目录 `.env.example` 与 `backend/docs/CONFIGURATION.md`。
+
 ## [0.3.87] — 2026-11-30
 
 ### Fixed

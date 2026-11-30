@@ -8,7 +8,6 @@ import {
   FileCode2,
   Layers,
   Plug,
-  Shield,
   Terminal,
 } from "lucide-react"
 import { Button } from "@/components/ui"
@@ -22,9 +21,19 @@ import {
 
 const READING_PATHS = [
   {
+    icon: BookOpen,
+    role: "新用户与运维 · 10 分钟上手",
+    title: "从零理解核心概念、登录控制台并跑通 AI 助手与日常排障",
+    steps: [
+      { label: "DoOps 用户手册（全角色必读）", href: "/docs/user-manual" },
+      { label: "Web 控制台使用与行为说明", href: "/docs/webui" },
+      { label: "受管凭据资源（含模型配置）", href: "/docs/credentials" },
+    ],
+  },
+  {
     icon: Terminal,
-    role: "开发者 · 5 分钟接入",
-    title: "装好 CLI & IDE Skill，立刻开始排障与交付",
+    role: "开发者 · CLI 与 IDE Skill",
+    title: "装好 CLI & IDE Skill，用结构化命令排障、查库与发布",
     steps: [
       { label: "客户端与集群接入", href: "/docs/cluster-install" },
       { label: "CLI 命令手册", href: "/docs/usage-guide" },
@@ -34,31 +43,21 @@ const READING_PATHS = [
   {
     icon: Layers,
     role: "平台管理员 · 自托管与纳管",
-    title: "部署 Gateway 控制面、纳管目标 Agent 与升级回滚",
+    title: "部署 Gateway 控制面、纳管目标 Agent、切换场景包与升级回滚",
     steps: [
       { label: "Agent 部署与升级指引", href: "/docs/deploy" },
       { label: "构建与部署 SOP", href: "/docs/build-deploy-sop" },
-      { label: "Gateway MySQL 运维", href: "/docs/mysql-ops" },
-    ],
-  },
-  {
-    icon: Shield,
-    role: "安全与架构审查",
-    title: "核查反向隧道协议、受管凭据边界与命令过滤机制",
-    steps: [
-      { label: "Gateway 隧道与生命周期", href: "/docs/gateway-tunnel" },
-      { label: "受管凭据资源", href: "/docs/credentials" },
-      { label: "双层命令过滤策略", href: "/docs/command-filter" },
+      { label: "场景包与插件架构", href: "/docs/plugin-architecture" },
     ],
   },
   {
     icon: Database,
-    role: "数据治理与智能巡检",
-    title: "使用 DoSql 统一治理多引擎数据库，扩展巡检 Skill",
+    role: "数据治理、安全与智能巡检",
+    title: "使用 DoSql 跨环境对比与迁移，扩展巡检 Skill 与安全策略",
     steps: [
       { label: "DoSql 数据治理引擎", href: "/docs/dosql" },
       { label: "Skill-First 智能巡检", href: "/docs/skill-first-inspection" },
-      { label: "业务 Skill 编写与集成", href: "/docs/skill-integration" },
+      { label: "双层命令过滤策略", href: "/docs/command-filter" },
     ],
   },
 ]
@@ -88,18 +87,21 @@ export default function DocsIndexPage() {
             <span>单一源 backend/docs/</span>
           </div>
           <h1 className="mt-4 text-balance text-3xl font-semibold tracking-tight sm:text-4xl">
-            面向开发者的完整工程文档
+            DoOps 用户手册与完整工程文档
           </h1>
           <p className="mt-3 max-w-2xl text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
-            本中心直接渲染仓库 <code className="font-mono text-foreground">backend/docs/</code> 下的现行权威文档与架构规范，
-            确保网页阅读与 CLI 随包安装的文档始终一致、零漂移。
+            首次使用建议先阅读《DoOps 用户手册》快速掌握控制台、CLI 与权限边界；本中心直接渲染{" "}
+            <code className="font-mono text-foreground">backend/docs/</code> 权威文档，与 CLI 随包同步文档零漂移。
           </p>
           <div className="mt-6 flex flex-wrap gap-2.5">
             <Button asChild variant="primary" size="sm">
-              <Link href="/docs/cluster-install">
-                从接入指南开始
+              <Link href="/docs/user-manual">
+                阅读用户手册
                 <ArrowRight className="size-3.5" aria-hidden="true" />
               </Link>
+            </Button>
+            <Button asChild size="sm" className="bg-background/80">
+              <Link href="/docs/cluster-install">客户端与集群接入</Link>
             </Button>
             <Button asChild size="sm" className="bg-background/80">
               <Link href="/docs/usage-guide">CLI 命令手册</Link>

@@ -36,6 +36,7 @@ Each topic has one authoritative document. Expand a rule only there; elsewhere, 
 
 | Topic | Authoritative document |
 |---|---|
+| End-user manual (console, CLI quickstart, admin, FAQ) | `backend/docs/USER_MANUAL.md` |
 | Workload delivery (`ask --apply`, Helm assets) | `backend/docs/NATURAL_LANGUAGE_DEPLOYMENT.md` |
 | Credentials | `backend/docs/CREDENTIAL_RESOURCES.md` |
 | Harbor image replication | `backend/docs/HARBOR_REPLICATION_SPEC.md` |
