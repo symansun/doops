@@ -390,8 +390,8 @@ func (c *MCPClient) RequireAgentRelease(expected string) error {
 }
 
 func validateRequiredProtocol(protocol string) error {
-	if protocol != "structuredSSH" && protocol != "executionLifecycle" {
-		return fmt.Errorf("unsupported protocol %q; supported protocols: structuredSSH, executionLifecycle", protocol)
+	if protocol != "structuredSSH" && protocol != "nativeSSH" && protocol != "executionLifecycle" {
+		return fmt.Errorf("unsupported protocol %q; supported protocols: structuredSSH, nativeSSH, executionLifecycle", protocol)
 	}
 	return nil
 }
@@ -405,6 +405,13 @@ func protocolCapabilityCompatible(protocol string, value interface{}) bool {
 			capability["schemaVersion"] == "doops.sh/structured-ssh/v1" &&
 			capability["tool"] == "doops_ssh" &&
 			capability["structuredArgv"] == true
+	case "nativeSSH":
+		capability, ok := value.(map[string]interface{})
+		return ok &&
+			len(capability) == 3 &&
+			capability["schemaVersion"] == "doops.sh/native-ssh/v1" &&
+			capability["passwordAuth"] == true &&
+			capability["terminalSSH"] == true
 	case "executionLifecycle":
 		capability, ok := value.(map[string]interface{})
 		return ok &&

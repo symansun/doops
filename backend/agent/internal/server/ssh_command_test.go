@@ -1,19 +1,21 @@
 package server
 
 import (
-	"fmt"
-	"os"
+	"crypto/ed25519"
+	"crypto/rand"
+	"net"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/user/doops/agent/api"
+	"golang.org/x/crypto/ssh"
 )
 
-func TestBuildSSHInvocationPreservesNestedShellArguments(t *testing.T) {
+func TestBuildSSHDialSpecPreservesNestedShellArguments(t *testing.T) {
 	params := api.SSHParams{
-		Options: []string{"-o", "BatchMode=yes"},
+		Options: []string{"-o", "ConnectTimeout=5", "-p", "2222"},
 		Host:    "ops@example.com",
 		Command: []string{
 			"bash",
@@ -21,15 +23,15 @@ func TestBuildSSHInvocationPreservesNestedShellArguments(t *testing.T) {
 			`printf '%s|%s|%s' "a b" "c'd" '$HOME'`,
 		},
 	}
-	args, err := buildSSHInvocation(params)
+	spec, remoteCmd, err := buildSSHDialSpec(params)
 	if err != nil {
-		t.Fatalf("build SSH invocation: %v", err)
+		t.Fatalf("build SSH dial spec: %v", err)
 	}
-	if len(args) != 4 || args[0] != "-o" || args[1] != "BatchMode=yes" || args[2] != params.Host {
-		t.Fatalf("unexpected SSH argv: %#v", args)
+	if spec.Host != "example.com" || spec.Username != "ops" || spec.Port != 2222 || spec.ConnectTimeout != 5*time.Second {
+		t.Fatalf("unexpected SSH spec: %+v", spec)
 	}
 
-	output, err := exec.Command("bash", "-c", args[3]).CombinedOutput()
+	output, err := exec.Command("bash", "-c", remoteCmd).CombinedOutput()
 	if err != nil {
 		t.Fatalf("simulate remote shell: %v\n%s", err, output)
 	}
@@ -38,11 +40,12 @@ func TestBuildSSHInvocationPreservesNestedShellArguments(t *testing.T) {
 	}
 }
 
-func TestBuildSSHInvocationRejectsInvalidBoundaryValues(t *testing.T) {
+func TestBuildSSHDialSpecRejectsInvalidBoundaryValues(t *testing.T) {
 	tests := []api.SSHParams{
 		{Host: ""},
 		{Host: "-oProxyCommand=bad"},
 		{Host: "good host"},
+		{Host: "host", Port: 70000},
 		{Host: "host", Options: []string{""}},
 		{Host: "host", Options: []string{"ops@evil"}},
 		{Host: "host", Options: []string{"--"}},
@@ -57,14 +60,14 @@ func TestBuildSSHInvocationRejectsInvalidBoundaryValues(t *testing.T) {
 		{Host: "host", Command: []string{"bad\x00arg"}},
 	}
 	for _, params := range tests {
-		if _, err := buildSSHInvocation(params); err == nil {
+		if _, _, err := buildSSHDialSpec(params); err == nil {
 			t.Fatalf("expected invalid SSH params to fail: %#v", params)
 		}
 	}
 }
 
-func TestBuildSSHInvocationAcceptsStandardOpenSSHFlags(t *testing.T) {
-	args, err := buildSSHInvocation(api.SSHParams{
+func TestBuildSSHDialSpecAcceptsStandardOpenSSHFlags(t *testing.T) {
+	spec, remoteCmd, err := buildSSHDialSpec(api.SSHParams{
 		Host: "ops@example.com",
 		Options: []string{
 			"-4",
@@ -84,49 +87,15 @@ func TestBuildSSHInvocationAcceptsStandardOpenSSHFlags(t *testing.T) {
 		Command: []string{"true"},
 	})
 	if err != nil {
-		t.Fatalf("build SSH invocation: %v", err)
+		t.Fatalf("build SSH dial spec: %v", err)
 	}
-	want := []string{
-		"-4",
-		"-v",
-		"-tt",
-		"-p", "2222",
-		"-J", "jump.example",
-		"-F", "/tmp/ssh_config",
-		"-oBatchMode=yes",
-		"-o", "StrictHostKeyChecking=accept-new",
-		"-o", "ConnectTimeout=5",
-		"-o", "IdentitiesOnly=yes",
-		"-o", "PreferredAuthentications=publickey,password",
-		"-o", "UserKnownHostsFile=/dev/null",
-		"-i", "/keys/id_ed25519",
-		"ops@example.com",
-		"'true'",
+	if spec.Network != "tcp4" || spec.Port != 2222 || spec.ProxyJump != "jump.example" ||
+		!spec.BatchMode || spec.StrictHostKey != "accept-new" || spec.ConnectTimeout != 5*time.Second ||
+		spec.KnownHostsFile != "/dev/null" || len(spec.IdentityFiles) != 1 || spec.IdentityFiles[0] != "/keys/id_ed25519" {
+		t.Fatalf("unexpected parsed spec: %+v", spec)
 	}
-	if strings.Join(args, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("SSH argv = %#v\nwant %#v", args, want)
-	}
-}
-
-func TestIsDeterministicSSHPreExecFailure(t *testing.T) {
-	for _, sample := range []string{
-		"Authorized users only.\nops@app.example: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password).\r\n",
-		"ssh: connect to host 127.0.0.1 port 1: Connection refused\n",
-		"ssh: Could not resolve hostname nonexistent.invalid: Name or service not known\n",
-		"Host key verification failed.\n",
-	} {
-		if !isDeterministicSSHPreExecFailure(sample) {
-			t.Fatalf("expected deterministic pre-exec failure for %q", sample)
-		}
-	}
-	for _, sample := range []string{
-		"",
-		"Connection to 127.0.0.1 closed by remote host.\n",
-		"Permission denied\n",
-	} {
-		if isDeterministicSSHPreExecFailure(sample) {
-			t.Fatalf("unexpected deterministic pre-exec classification for %q", sample)
-		}
+	if remoteCmd != "'true'" {
+		t.Fatalf("remoteCmd = %q want %q", remoteCmd, "'true'")
 	}
 }
 
@@ -140,15 +109,54 @@ func TestShellQuotePreservesSingleQuotes(t *testing.T) {
 }
 
 func TestAgentWebSocketStructuredSSHPreservesRemoteCommandBoundary(t *testing.T) {
-	binDir := t.TempDir()
-	argsPath := filepath.Join(t.TempDir(), "ssh-args.txt")
-	sshPath := filepath.Join(binDir, "ssh")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$DOOPS_TEST_SSH_ARGS\"\n"
-	if err := os.WriteFile(sshPath, []byte(script), 0o700); err != nil {
-		t.Fatalf("write fake ssh: %v", err)
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Setenv("DOOPS_TEST_SSH_ARGS", argsPath)
-	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	signer, err := ssh.NewSignerFromKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &ssh.ServerConfig{NoClientAuth: true}
+	cfg.AddHostKey(signer)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	received := make(chan string, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		sConn, chans, reqs, err := ssh.NewServerConn(conn, cfg)
+		if err != nil {
+			return
+		}
+		defer sConn.Close()
+		go ssh.DiscardRequests(reqs)
+		for ch := range chans {
+			channel, requests, err := ch.Accept()
+			if err != nil {
+				return
+			}
+			for req := range requests {
+				if req.Type == "exec" {
+					var p struct{ Command string }
+					_ = ssh.Unmarshal(req.Payload, &p)
+					received <- p.Command
+					_ = req.Reply(true, nil)
+					_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+					_ = channel.Close()
+					return
+				}
+				_ = req.Reply(false, nil)
+			}
+		}
+	}()
 
 	gw := NewGateway()
 	ts := newGatewayAuthorizedAgentServer(t, gw)
@@ -157,64 +165,22 @@ func TestAgentWebSocketStructuredSSHPreservesRemoteCommandBoundary(t *testing.T)
 	defer conn.Close()
 	initializeAgentTestWS(t, conn)
 
+	port := ln.Addr().(*net.TCPAddr).Port
 	result := callToolResult(t, conn, "doops_ssh", map[string]interface{}{
-		"session_id": "ssh-structured",
-		"host":       "ops@example.com",
-		"options":    []string{"-o", "BatchMode=yes"},
+		"session_id": "ssh-boundary",
+		"host":       "ops@127.0.0.1",
+		"port":       port,
 		"command": []string{
 			"bash",
 			"-lc",
-			`printf '%s' "a b" "c'd"`,
+			`printf '%s|%s' "a b" "c'd"`,
 		},
 	})
-	if errObj, ok := result["error"]; ok {
-		t.Fatalf("structured SSH returned error: %#v", errObj)
+	if isErr, _ := result["isError"].(bool); isErr {
+		t.Fatalf("expected SSH call to succeed: %#v", result)
 	}
-
-	data, err := os.ReadFile(argsPath)
-	if err != nil {
-		t.Fatalf("read fake SSH argv: %v", err)
-	}
-	want := strings.Join([]string{
-		"-o",
-		"BatchMode=yes",
-		"ops@example.com",
-		`'bash' '-lc' 'printf '"'"'%s'"'"' "a b" "c'"'"'d"'`,
-	}, "\n") + "\n"
-	if string(data) != want {
-		t.Fatalf("SSH argv boundary changed:\n got %q\nwant %q", string(data), want)
-	}
-}
-
-func TestAgentWebSocketStructuredSSHRejectsPositionalOption(t *testing.T) {
-	binDir := t.TempDir()
-	argsPath := filepath.Join(t.TempDir(), "ssh-args.txt")
-	sshPath := filepath.Join(binDir, "ssh")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$DOOPS_TEST_SSH_ARGS\"\n"
-	if err := os.WriteFile(sshPath, []byte(script), 0o700); err != nil {
-		t.Fatalf("write fake ssh: %v", err)
-	}
-	t.Setenv("DOOPS_TEST_SSH_ARGS", argsPath)
-	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-
-	gw := NewGateway()
-	ts := newGatewayAuthorizedAgentServer(t, gw)
-	defer ts.Close()
-	conn := dialAgentTestWS(t, ts.URL)
-	defer conn.Close()
-	initializeAgentTestWS(t, conn)
-
-	result := callToolResult(t, conn, "doops_ssh", map[string]interface{}{
-		"session_id": "ssh-structured",
-		"host":       "ops@good.example",
-		"options":    []string{"ops@evil.example"},
-		"command":    []string{"true"},
-	})
-	errObj, ok := result["error"].(map[string]interface{})
-	if !ok || !strings.Contains(fmt.Sprint(errObj["message"]), "SSH option must be a flag") {
-		t.Fatalf("positional SSH option must be rejected: %#v", result)
-	}
-	if _, err := os.Stat(argsPath); !os.IsNotExist(err) {
-		t.Fatal("rejected SSH option was still executed")
+	gotCmd := <-received
+	if !strings.Contains(gotCmd, `'bash' '-lc'`) {
+		t.Fatalf("unexpected remote command boundary: %q", gotCmd)
 	}
 }

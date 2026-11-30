@@ -53,7 +53,7 @@ var builtinSystemSkills = []defaultSystemSkillSpec{
 	{
 		Slug:        "inspect-ssh-host",
 		Name:        "无 Agent 远程主机 SSH 巡检 Skill",
-		Description: "由在线 Agent 通过结构化只读 BatchMode SSH 远程采集无 Agent 主机的资源水位与系统安全基线。",
+		Description: "由在线 Agent 通过统一纯 Go SSH 内核与受管凭据/台账账号只读采集无 Agent 主机的资源水位与系统安全基线。",
 		Category:    "inspection",
 	},
 	{

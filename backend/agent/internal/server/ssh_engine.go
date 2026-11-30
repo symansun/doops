@@ -1,0 +1,562 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
+	"golang.org/x/crypto/ssh/knownhosts"
+)
+
+const defaultSSHConnectTimeout = 15 * time.Second
+
+type sshDialSpec struct {
+	Host            string
+	Port            int
+	Username        string
+	Password        string
+	PrivateKeyPEM   []byte
+	Passphrase      []byte
+	IdentityFiles   []string
+	IdentityNone    bool
+	ProxyJump       string
+	Network         string // "tcp", "tcp4", "tcp6"
+	BatchMode       bool
+	ConnectTimeout  time.Duration
+	StrictHostKey   string // "", "no", "accept-new", "yes"
+	KnownHostsFile  string
+	RedactionValues []string
+}
+
+type sshConnection struct {
+	client *ssh.Client
+	jumps  []*ssh.Client
+}
+
+func (c *sshConnection) Close() error {
+	if c == nil {
+		return nil
+	}
+	var firstErr error
+	if c.client != nil {
+		if err := c.client.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	for i := len(c.jumps) - 1; i >= 0; i-- {
+		if c.jumps[i] != nil {
+			if err := c.jumps[i].Close(); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return firstErr
+}
+
+type consumedSSHAuth struct {
+	Username   string
+	Password   string
+	PrivateKey []byte
+	Passphrase []byte
+}
+
+func (a *consumedSSHAuth) Wipe() {
+	if a == nil {
+		return
+	}
+	clear(a.PrivateKey)
+	clear(a.Passphrase)
+	a.Password = ""
+	a.PrivateKey = nil
+	a.Passphrase = nil
+}
+
+// consumeSSHAuthHandle reads the Gateway-materialized runtime-opaque credential
+// file once and immediately shreds and removes it from disk before dialing.
+func consumeSSHAuthHandle(handle string) (*consumedSSHAuth, error) {
+	handle = strings.TrimSpace(handle)
+	if !validRuntimeOpaqueEnvPath(handle) {
+		return nil, errors.New("ssh_auth_handle_invalid")
+	}
+	runtimeOpaqueContexts.Lock()
+	rec, ok := runtimeOpaqueContexts.byPath[handle]
+	if ok {
+		delete(runtimeOpaqueContexts.byPath, handle)
+	}
+	runtimeOpaqueContexts.Unlock()
+	if !ok || rec == nil {
+		return nil, errors.New("ssh_auth_handle_not_found")
+	}
+	defer shredRuntimeOpaqueDir(rec.FilePath, rec.Dir)
+
+	raw, err := os.ReadFile(rec.FilePath)
+	if err != nil {
+		return nil, errors.New("ssh_auth_handle_unavailable")
+	}
+	defer clear(raw)
+
+	var kv map[string]string
+	if err := json.Unmarshal(raw, &kv); err != nil {
+		return nil, errors.New("ssh_auth_payload_invalid")
+	}
+	lookup := func(keys ...string) string {
+		for _, want := range keys {
+			if v := kv[want]; v != "" {
+				return v
+			}
+		}
+		for _, want := range keys {
+			for k, v := range kv {
+				if strings.EqualFold(k, want) && v != "" {
+					return v
+				}
+			}
+		}
+		return ""
+	}
+	out := &consumedSSHAuth{
+		Username: strings.TrimSpace(lookup("username", "SSH_USER", "USER")),
+		Password: lookup("password", "SSH_PASS", "PASS"),
+	}
+	if pk := lookup("private_key", "SSH_PRIVATE_KEY", "PRIVATE_KEY"); pk != "" {
+		out.PrivateKey = []byte(pk)
+	}
+	if pp := lookup("passphrase", "SSH_PASSPHRASE"); pp != "" {
+		out.Passphrase = []byte(pp)
+	}
+	if out.Password == "" && len(out.PrivateKey) == 0 {
+		out.Wipe()
+		return nil, errors.New("ssh_auth_material_missing: credential must contain password/SSH_PASS or private_key")
+	}
+	return out, nil
+}
+
+func dialSSH(ctx context.Context, spec sshDialSpec) (*sshConnection, error) {
+	host := strings.TrimSpace(spec.Host)
+	if host == "" {
+		return nil, errors.New("SSH host must not be empty")
+	}
+	port := spec.Port
+	if port <= 0 {
+		port = 22
+	}
+	username := strings.TrimSpace(spec.Username)
+	if username == "" {
+		if cur, err := user.Current(); err == nil && cur.Username != "" {
+			username = cur.Username
+		} else {
+			username = "root"
+		}
+	}
+	timeout := spec.ConnectTimeout
+	if timeout <= 0 {
+		timeout = defaultSSHConnectTimeout
+	}
+	network := spec.Network
+	if network == "" {
+		network = "tcp"
+	}
+
+	if spec.BatchMode && spec.Password != "" {
+		return nil, errors.New("BatchMode=yes disables password authentication; remove BatchMode=yes when using --credential or --machine")
+	}
+
+	authMethods, agentCloser, err := buildSSHAuthMethods(spec)
+	if err != nil {
+		return nil, err
+	}
+	if agentCloser != nil {
+		defer agentCloser.Close()
+	}
+
+	hostKeyCB, err := buildSSHHostKeyCallback(spec)
+	if err != nil {
+		return nil, err
+	}
+
+	clientCfg := &ssh.ClientConfig{
+		User:            username,
+		Auth:            authMethods,
+		HostKeyCallback: hostKeyCB,
+		Timeout:         timeout,
+	}
+
+	var jumps []*ssh.Client
+	closeJumps := func() {
+		for i := len(jumps) - 1; i >= 0; i-- {
+			_ = jumps[i].Close()
+		}
+	}
+
+	dialNet := func(dctx context.Context, addr string) (net.Conn, error) {
+		if len(jumps) > 0 {
+			return dialViaJumpClient(dctx, jumps[len(jumps)-1], network, addr, timeout)
+		}
+		d := &net.Dialer{Timeout: timeout}
+		return d.DialContext(dctx, network, addr)
+	}
+
+	if strings.TrimSpace(spec.ProxyJump) != "" {
+		for _, hop := range strings.Split(spec.ProxyJump, ",") {
+			hop = strings.TrimSpace(hop)
+			if hop == "" {
+				continue
+			}
+			hopUser, hopHost, hopPort := splitSSHTarget(hop, username, 22)
+			hopAddr := net.JoinHostPort(hopHost, strconv.Itoa(hopPort))
+			rawConn, err := dialNet(ctx, hopAddr)
+			if err != nil {
+				closeJumps()
+				return nil, fmt.Errorf("ssh jump %s: %w", hopAddr, err)
+			}
+			hopCfg := &ssh.ClientConfig{
+				User:            hopUser,
+				Auth:            authMethods,
+				HostKeyCallback: hostKeyCB,
+				Timeout:         timeout,
+			}
+			jumpClient, err := handshakeSSHClient(ctx, rawConn, hopAddr, hopCfg, timeout)
+			if err != nil {
+				closeJumps()
+				return nil, fmt.Errorf("ssh jump %s: %w", hopAddr, err)
+			}
+			jumps = append(jumps, jumpClient)
+		}
+	}
+
+	targetAddr := net.JoinHostPort(host, strconv.Itoa(port))
+	rawConn, err := dialNet(ctx, targetAddr)
+	if err != nil {
+		closeJumps()
+		return nil, fmt.Errorf("ssh connect %s: %w", targetAddr, err)
+	}
+	client, err := handshakeSSHClient(ctx, rawConn, targetAddr, clientCfg, timeout)
+	if err != nil {
+		closeJumps()
+		return nil, fmt.Errorf("ssh handshake %s: %w", targetAddr, err)
+	}
+	return &sshConnection{client: client, jumps: jumps}, nil
+}
+
+func dialViaJumpClient(ctx context.Context, jump *ssh.Client, network, addr string, timeout time.Duration) (net.Conn, error) {
+	type res struct {
+		c   net.Conn
+		err error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		c, err := jump.Dial(network, addr)
+		ch <- res{c: c, err: err}
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case r := <-ch:
+		return r.c, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+		return nil, fmt.Errorf("dial %s timed out after %s", addr, timeout)
+	}
+}
+
+func handshakeSSHClient(ctx context.Context, rawConn net.Conn, addr string, cfg *ssh.ClientConfig, timeout time.Duration) (*ssh.Client, error) {
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = rawConn.SetDeadline(deadline)
+	} else {
+		_ = rawConn.SetDeadline(time.Now().Add(timeout))
+	}
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = rawConn.Close()
+		case <-done:
+		}
+	}()
+	c, chans, reqs, err := ssh.NewClientConn(rawConn, addr, cfg)
+	close(done)
+	if err != nil {
+		_ = rawConn.Close()
+		return nil, err
+	}
+	_ = rawConn.SetDeadline(time.Time{})
+	return ssh.NewClient(c, chans, reqs), nil
+}
+
+func buildSSHAuthMethods(spec sshDialSpec) ([]ssh.AuthMethod, io.Closer, error) {
+	var methods []ssh.AuthMethod
+	var signers []ssh.Signer
+
+	if len(spec.PrivateKeyPEM) > 0 {
+		var (
+			signer ssh.Signer
+			err    error
+		)
+		if len(spec.Passphrase) > 0 {
+			signer, err = ssh.ParsePrivateKeyWithPassphrase(spec.PrivateKeyPEM, spec.Passphrase)
+		} else {
+			signer, err = ssh.ParsePrivateKey(spec.PrivateKeyPEM)
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("parse ssh private key: %w", err)
+		}
+		signers = append(signers, signer)
+	}
+
+	for _, keyPath := range spec.IdentityFiles {
+		expanded := expandHomePath(keyPath)
+		pemBytes, err := os.ReadFile(expanded)
+		if err != nil {
+			return nil, nil, fmt.Errorf("read identity file %s: %w", keyPath, err)
+		}
+		signer, err := ssh.ParsePrivateKey(pemBytes)
+		clear(pemBytes)
+		if err != nil {
+			return nil, nil, fmt.Errorf("parse identity file %s: %w", keyPath, err)
+		}
+		signers = append(signers, signer)
+	}
+
+	if len(signers) > 0 {
+		methods = append(methods, ssh.PublicKeys(signers...))
+	}
+
+	if spec.Password != "" {
+		pw := spec.Password
+		methods = append(methods, ssh.Password(pw))
+		methods = append(methods, ssh.KeyboardInteractive(func(_, _ string, questions []string, _ []bool) ([]string, error) {
+			answers := make([]string, len(questions))
+			for i := range questions {
+				answers[i] = pw
+			}
+			return answers, nil
+		}))
+		// When password auth was explicitly requested (via managed credential or
+		// machine vault), do not attempt unrelated local host keys that could
+		// trigger TooManyAuthenticationFailures on the remote sshd.
+		return methods, nil, nil
+	}
+
+	if len(signers) > 0 || spec.IdentityNone {
+		return methods, nil, nil
+	}
+
+	// Free/unmanaged mode: opportunistically load ssh-agent and default user
+	// keys if present, but never require them.
+	var agentConn io.Closer
+	if sock := strings.TrimSpace(os.Getenv("SSH_AUTH_SOCK")); sock != "" {
+		if conn, err := net.Dial("unix", sock); err == nil {
+			agentConn = conn
+			methods = append(methods, ssh.PublicKeysCallback(agent.NewClient(conn).Signers))
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		var defaultSigners []ssh.Signer
+		for _, name := range []string{"id_ed25519", "id_ecdsa", "id_rsa"} {
+			pemBytes, err := os.ReadFile(filepath.Join(home, ".ssh", name))
+			if err != nil {
+				continue
+			}
+			signer, parseErr := ssh.ParsePrivateKey(pemBytes)
+			clear(pemBytes)
+			if parseErr == nil {
+				defaultSigners = append(defaultSigners, signer)
+			}
+		}
+		if len(defaultSigners) > 0 {
+			methods = append(methods, ssh.PublicKeys(defaultSigners...))
+		}
+	}
+	return methods, agentConn, nil
+}
+
+func buildSSHHostKeyCallback(spec sshDialSpec) (ssh.HostKeyCallback, error) {
+	if strings.EqualFold(strings.TrimSpace(spec.StrictHostKey), "yes") {
+		khPath := strings.TrimSpace(spec.KnownHostsFile)
+		if khPath == "" {
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				khPath = filepath.Join(home, ".ssh", "known_hosts")
+			}
+		} else {
+			khPath = expandHomePath(khPath)
+		}
+		if khPath == "" || khPath == "/dev/null" {
+			return nil, errors.New("StrictHostKeyChecking=yes requires a readable UserKnownHostsFile")
+		}
+		cb, err := knownhosts.New(khPath)
+		if err != nil {
+			return nil, fmt.Errorf("load known_hosts %s: %w", khPath, err)
+		}
+		return cb, nil
+	}
+	return ssh.InsecureIgnoreHostKey(), nil
+}
+
+func splitSSHTarget(raw, defaultUser string, defaultPort int) (username, host string, port int) {
+	username = defaultUser
+	port = defaultPort
+	target := strings.TrimSpace(raw)
+	if at := strings.LastIndex(target, "@"); at >= 0 {
+		if u := strings.TrimSpace(target[:at]); u != "" {
+			username = u
+		}
+		target = strings.TrimSpace(target[at+1:])
+	}
+	if strings.HasPrefix(target, "[") {
+		if h, p, err := net.SplitHostPort(target); err == nil {
+			if pv, convErr := strconv.Atoi(p); convErr == nil && pv >= 1 && pv <= 65535 {
+				return username, h, pv
+			}
+		}
+		return username, strings.Trim(target, "[]"), port
+	}
+	if strings.Count(target, ":") == 1 {
+		if h, p, err := net.SplitHostPort(target); err == nil {
+			if pv, convErr := strconv.Atoi(p); convErr == nil && pv >= 1 && pv <= 65535 {
+				return username, h, pv
+			}
+		}
+	}
+	return username, target, port
+}
+
+func expandHomePath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			if p == "~" {
+				return home
+			}
+			return filepath.Join(home, p[2:])
+		}
+	}
+	return p
+}
+
+// sshRedactingWriter scrubs active password literals from streamed SSH output
+// before forwarding chunks to the Gateway/client.
+type sshRedactingWriter struct {
+	mu      sync.Mutex
+	secrets [][]byte
+	emit    func(string)
+}
+
+func newSSHRedactingWriter(secrets []string, emit func(string)) *sshRedactingWriter {
+	var raw [][]byte
+	for _, s := range secrets {
+		if len(s) >= 4 {
+			raw = append(raw, []byte(s))
+		}
+	}
+	return &sshRedactingWriter{secrets: raw, emit: emit}
+}
+
+func (w *sshRedactingWriter) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	out := append([]byte(nil), p...)
+	for _, sec := range w.secrets {
+		out = bytes.ReplaceAll(out, sec, []byte("[REDACTED]"))
+	}
+	w.mu.Lock()
+	w.emit(string(out))
+	w.mu.Unlock()
+	return len(p), nil
+}
+
+// runNativeSSHExec runs a single non-interactive remote command through the
+// converged pure-Go SSH engine. Returns:
+//   - exitCode: remote exit status (or 255 on pre-exec/transport failure)
+//   - preExec: true iff failure happened during dial/auth before remote command started
+//   - err: nil on exit 0; errExecutionOutcomeUnknown if transport dropped mid-command
+func runNativeSSHExec(
+	ctx context.Context,
+	spec sshDialSpec,
+	remoteCmd string,
+	onStdout func(notificationEvent),
+	onStderr func(notificationEvent),
+) (int, bool, error) {
+	conn, err := dialSSH(ctx, spec)
+	if err != nil {
+		if ctx.Err() != nil {
+			return 255, true, ctx.Err()
+		}
+		if onStderr != nil {
+			onStderr(notificationEvent{Kind: "raw", Data: err.Error() + "\n"})
+		}
+		return 255, true, err
+	}
+	defer conn.Close()
+
+	session, err := conn.client.NewSession()
+	if err != nil {
+		if ctx.Err() != nil {
+			return 255, true, ctx.Err()
+		}
+		return 255, true, fmt.Errorf("ssh new session: %w", err)
+	}
+	defer session.Close()
+
+	stdoutWriter := newSSHRedactingWriter(spec.RedactionValues, func(chunk string) {
+		if onStdout != nil {
+			onStdout(notificationEvent{Kind: "raw", Data: chunk})
+		}
+	})
+	stderrWriter := newSSHRedactingWriter(spec.RedactionValues, func(chunk string) {
+		if onStderr != nil {
+			onStderr(notificationEvent{Kind: "raw", Data: chunk})
+		}
+	})
+	session.Stdout = stdoutWriter
+	session.Stderr = stderrWriter
+
+	runDone := make(chan error, 1)
+	go func() {
+		runDone <- session.Run(remoteCmd)
+	}()
+
+	var runErr error
+	select {
+	case runErr = <-runDone:
+	case <-ctx.Done():
+		_ = session.Signal(ssh.SIGTERM)
+		_ = session.Close()
+		_ = conn.Close()
+		select {
+		case <-runDone:
+		case <-time.After(2 * time.Second):
+		}
+		return 255, false, ctx.Err()
+	}
+
+	if runErr == nil {
+		return 0, false, nil
+	}
+	var exitErr *ssh.ExitError
+	if errors.As(runErr, &exitErr) {
+		return exitErr.ExitStatus(), false, exitErr
+	}
+	var missingErr *ssh.ExitMissingError
+	if errors.As(runErr, &missingErr) {
+		return 255, false, fmt.Errorf("%w: %v", errExecutionOutcomeUnknown, missingErr)
+	}
+	if ctx.Err() != nil {
+		return 255, false, ctx.Err()
+	}
+	return 255, false, fmt.Errorf("%w: %v", errExecutionOutcomeUnknown, runErr)
+}

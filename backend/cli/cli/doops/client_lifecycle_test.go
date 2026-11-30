@@ -131,7 +131,7 @@ func TestExecutionLifecycleCLIHelp(t *testing.T) {
 		command string
 		want    string
 	}{
-		{"capabilities", "structuredSSH, executionLifecycle"},
+		{"capabilities", "structuredSSH, nativeSSH, executionLifecycle"},
 		{"exec", "requires executionLifecycle"},
 	} {
 		command := exec.Command(binary, tc.command, "--help")

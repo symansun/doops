@@ -36,28 +36,41 @@ type ShellParams struct {
 	Command   string `json:"command"`
 }
 
-// SSHParams 用于通过 argv 安全代理出站 SSH。
-// Options 只能是连接旗标，不能携带位置参数或改写目标的配置。
-// Command 中的每个元素都是远端命令的一个 argv，不能合并成一个待二次解析的字符串。
+// SSHParams 用于通过纯 Go SSH 内核安全执行远端命令。
+// 支持自由透传（host/options）、受管凭据（credential_ref）与机器台账密码（machine_id）。
+// SSHAuthHandle 仅由 Gateway 在内部私有通道物化后注入，禁止客户端直传。
 type SSHParams struct {
-	SessionID string   `json:"session_id"`
-	Options   []string `json:"options,omitempty"`
-	Host      string   `json:"host"`
-	Command   []string `json:"command,omitempty"`
+	SessionID         string   `json:"session_id"`
+	Options           []string `json:"options,omitempty"`
+	Host              string   `json:"host,omitempty"`
+	Port              int      `json:"port,omitempty"`
+	Username          string   `json:"username,omitempty"`
+	CredentialRef     string   `json:"credential_ref,omitempty"`
+	MachineID         string   `json:"machine_id,omitempty"`
+	ConnectTimeoutSec int      `json:"connect_timeout_sec,omitempty"`
+	Command           []string `json:"command,omitempty"`
+	SSHAuthHandle     string   `json:"ssh_auth_handle,omitempty"`
 }
 
 // TerminalParams 用于 doops_terminal 交互式终端（PTY）会话。
 // Op 取 open/input/read/resize/close；Term 是 open 返回的终端 id；
 // Data 是 base64 编码的输入字节，避免把控制字符塞进 JSON 字符串。
 // Cursor 是「已消费到的绝对字节位置」，由 read 返回的 cursor 原样回传即可增量拉取。
+// 当 op=open 携带 SSHHost/MachineID/CredentialRef 时，复用同一套 Gateway 取密与 Agent 纯 Go SSH 内核。
 type TerminalParams struct {
-	SessionID string `json:"session_id"`
-	Op        string `json:"op"`
-	Term      string `json:"term,omitempty"`
-	Data      string `json:"data,omitempty"`
-	Cursor    int64  `json:"cursor,omitempty"`
-	Cols      int    `json:"cols,omitempty"`
-	Rows      int    `json:"rows,omitempty"`
+	SessionID     string `json:"session_id"`
+	Op            string `json:"op"`
+	Term          string `json:"term,omitempty"`
+	Data          string `json:"data,omitempty"`
+	Cursor        int64  `json:"cursor,omitempty"`
+	Cols          int    `json:"cols,omitempty"`
+	Rows          int    `json:"rows,omitempty"`
+	SSHHost       string `json:"ssh_host,omitempty"`
+	SSHPort       int    `json:"ssh_port,omitempty"`
+	SSHUsername   string `json:"ssh_username,omitempty"`
+	CredentialRef string `json:"credential_ref,omitempty"`
+	MachineID     string `json:"machine_id,omitempty"`
+	SSHAuthHandle string `json:"ssh_auth_handle,omitempty"`
 }
 
 // ToolCallParams 用于 MCP tools/call 标准入参。

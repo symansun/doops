@@ -12,7 +12,6 @@ import (
 	"log"
 	"os"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -69,48 +68,38 @@ func (gw *Gateway) handleToolSSH(call toolInvocation) {
 		writeJSON(buildErrorResponse(reqID, -32602, "invalid SSH arguments"))
 		return
 	}
-	log.Printf("🔐 WS SSH: [%s] host=%s options=%d remote_args=%d",
-		sessionID, args.Host, len(args.Options), len(args.Command))
+	log.Printf("🔐 WS SSH: [%s] host=%s port=%d options=%d remote_args=%d managed_auth=%v",
+		sessionID, args.Host, args.Port, len(args.Options), len(args.Command), strings.TrimSpace(args.SSHAuthHandle) != "")
 
-	execCtx, cancelExec, timeout := toolDeadline(ctx, call.gatewayTimeoutMS)
-	defer releaseToolDeadline(execCtx, cancelExec)
-	cmd, stdoutPipe, stderrPipe, err := executeStructuredSSHCommand(execCtx, args)
+	spec, remoteCmd, err := buildSSHDialSpec(args)
 	if err != nil {
 		writeJSON(buildErrorResponse(reqID, -32602, err.Error()))
 		return
 	}
 
-	var (
-		sshOutputMu sync.Mutex
-		stdoutSeen  bool
-		stderrTail  strings.Builder
-	)
-	const maxSSHStderrInspectBytes = 4096
-	onStdout := func(ev notificationEvent) {
-		if ev.Kind == "raw" && ev.Data != "" {
-			sshOutputMu.Lock()
-			stdoutSeen = true
-			sshOutputMu.Unlock()
+	var consumed *consumedSSHAuth
+	if strings.TrimSpace(args.SSHAuthHandle) != "" {
+		consumed, err = consumeSSHAuthHandle(args.SSHAuthHandle)
+		if err != nil {
+			writeJSON(buildErrorResponse(reqID, -32603, err.Error()))
+			return
 		}
-		pushProgress(ev)
-	}
-	onStderr := func(ev notificationEvent) {
-		if ev.Kind == "raw" && ev.Data != "" {
-			sshOutputMu.Lock()
-			if stderrTail.Len() < maxSSHStderrInspectBytes {
-				remain := maxSSHStderrInspectBytes - stderrTail.Len()
-				if len(ev.Data) > remain {
-					stderrTail.WriteString(ev.Data[:remain])
-				} else {
-					stderrTail.WriteString(ev.Data)
-				}
-			}
-			sshOutputMu.Unlock()
+		defer consumed.Wipe()
+		if spec.Username == "" && consumed.Username != "" {
+			spec.Username = consumed.Username
 		}
-		pushProgress(ev)
+		spec.Password = consumed.Password
+		spec.PrivateKeyPEM = consumed.PrivateKey
+		spec.Passphrase = consumed.Passphrase
+		if consumed.Password != "" {
+			spec.RedactionValues = append(spec.RedactionValues, consumed.Password)
+		}
 	}
 
-	cmdErr := waitCommandOutput(execCtx, cmd, stdoutPipe, stderrPipe, onStdout, onStderr, true)
+	execCtx, cancelExec, timeout := toolDeadline(ctx, call.gatewayTimeoutMS)
+	defer releaseToolDeadline(execCtx, cancelExec)
+
+	exitCode, preExec, cmdErr := runNativeSSHExec(execCtx, spec, remoteCmd, pushProgress, pushProgress)
 	if replyToolTimeout(reqID, ctx, execCtx, timeout, cmdErr, writeJSON) {
 		return
 	}
@@ -123,24 +112,17 @@ func (gw *Gateway) handleToolSSH(call toolInvocation) {
 		writeJSON(buildErrorResponse(reqID, -32007, "operation canceled"))
 		return
 	}
-	writeSessionCommandAudit(sessionID, sshAuditSummary(args), currentCommandExit(cmdErr))
+	writeSessionCommandAudit(sessionID, sshAuditSummary(args), cmdErr)
 	if cmdErr != nil {
-		if exitCode, ok := sshExitCode(cmdErr); ok {
-			extra := map[string]interface{}{"sshExitCode": exitCode}
-			sshOutputMu.Lock()
-			preExec := exitCode == 255 && !stdoutSeen && isDeterministicSSHPreExecFailure(stderrTail.String())
-			sshOutputMu.Unlock()
-			if preExec {
-				extra["sshPreExecFailure"] = true
-			}
-			writeJSON(buildStructuredToolErrorResponse(
-				reqID,
-				fmt.Sprintf("SSH command failed: %v", cmdErr),
-				extra,
-			))
-		} else {
-			writeJSON(buildToolErrorResponse(reqID, fmt.Sprintf("SSH command failed: %v", cmdErr)))
+		extra := map[string]interface{}{"sshExitCode": exitCode}
+		if preExec {
+			extra["sshPreExecFailure"] = true
 		}
+		writeJSON(buildStructuredToolErrorResponse(
+			reqID,
+			fmt.Sprintf("SSH command failed: %v", cmdErr),
+			extra,
+		))
 	} else {
 		writeJSON(buildStreamedCommandSuccessResponse(reqID))
 	}

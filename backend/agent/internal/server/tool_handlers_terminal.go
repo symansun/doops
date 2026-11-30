@@ -80,7 +80,38 @@ func (gw *Gateway) handleToolTerminal(call toolInvocation) {
 
 	switch strings.ToLower(strings.TrimSpace(args.Op)) {
 	case "open":
-		session, err := gw.terminals.open(sessionID, args.Cols, args.Rows)
+		var (
+			session *terminalSession
+			err     error
+		)
+		if strings.TrimSpace(args.SSHHost) != "" {
+			spec, _, specErr := buildSSHDialSpec(api.SSHParams{
+				Host:     args.SSHHost,
+				Port:     args.SSHPort,
+				Username: args.SSHUsername,
+			})
+			if specErr != nil {
+				writeJSON(buildErrorResponse(reqID, -32602, specErr.Error()))
+				return
+			}
+			if strings.TrimSpace(args.SSHAuthHandle) != "" {
+				consumed, authErr := consumeSSHAuthHandle(args.SSHAuthHandle)
+				if authErr != nil {
+					writeJSON(buildErrorResponse(reqID, -32603, authErr.Error()))
+					return
+				}
+				defer consumed.Wipe()
+				if spec.Username == "" && consumed.Username != "" {
+					spec.Username = consumed.Username
+				}
+				spec.Password = consumed.Password
+				spec.PrivateKeyPEM = consumed.PrivateKey
+				spec.Passphrase = consumed.Passphrase
+			}
+			session, err = gw.terminals.openSSH(call.ctx, sessionID, spec, args.Cols, args.Rows)
+		} else {
+			session, err = gw.terminals.open(sessionID, args.Cols, args.Rows)
+		}
 		if err != nil {
 			writeJSON(buildErrorResponse(reqID, -32603, err.Error()))
 			return
