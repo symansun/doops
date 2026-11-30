@@ -168,9 +168,9 @@ func startPTYPasswordTestSSHServer(
 								_ = req.Reply(true, nil)
 							case "window-change":
 								var win struct {
-									Cols    uint32
-									Rows    uint32
-									WidthPx uint32
+									Cols     uint32
+									Rows     uint32
+									WidthPx  uint32
 									HeightPx uint32
 								}
 								if ssh.Unmarshal(req.Payload, &win) == nil {
