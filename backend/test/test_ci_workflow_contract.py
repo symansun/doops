@@ -75,6 +75,54 @@ def test_cnb_pipeline_uses_corepack_runs_dosql_and_drops_dead_master():
     assert "corepack enable" in raw
     assert "pnpm test:dosql" in raw
     assert "gofmt -l ." in raw
+    assert "publish-cnb-gateway-release.sh" in raw, ".cnb.yml api_trigger_release must publish CNB gateway release assets"
+
+
+def test_cnb_gateway_release_and_k8s_deploy_scripts_contract():
+    publish_script = ROOT / "backend" / "scripts" / "publish-cnb-gateway-release.sh"
+    deploy_script = ROOT / "backend" / "scripts" / "deploy-k8s-cnb-gateway.sh"
+    for script in (publish_script, deploy_script):
+        subprocess.run(["bash", "-n", str(script)], check=True)
+        help_res = subprocess.run(
+            ["bash", str(script), "--help"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert help_res.returncode == 0, help_res.stderr
+        bad_res = subprocess.run(
+            ["bash", str(script), "--unknown-flag"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert bad_res.returncode != 0
+
+    gh_reject = subprocess.run(
+        [
+            "bash",
+            str(deploy_script),
+            "--target",
+            "gw-example",
+            "--domain",
+            "doops.example.edu.cn",
+            "--tag",
+            "v0.3.82",
+            "--commit",
+            "0" * 40,
+            "--cnb-web-base",
+            "https://github.com",
+            "--dry-run",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert gh_reject.returncode != 0
+    assert "refuses GitHub" in gh_reject.stderr
 
 
 def test_release_preflight_script_syntax_and_cli_contract():

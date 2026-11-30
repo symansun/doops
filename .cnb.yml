@@ -308,5 +308,13 @@ $:
         - name: build release web image
           timeout: 15m
           script: DOOPS_PUBLISH_LATEST=1 DOOPS_IMAGE_REGISTRY="${CNB_DOCKER_REGISTRY}" DOOPS_IMAGE_REPOSITORY="${CNB_REPO_SLUG_LOWERCASE}" DOOPS_SOURCE_COMMIT="${CNB_COMMIT}" DOOPS_IMAGE_TAG="${CNB_BRANCH}" bash backend/scripts/build-web-image.sh
-        # CLI, Gateway and Skill assets are built by GitHub Releases. CNB mirrors
-        # the checksummed assets from that release separately.
+        - name: publish release gateway asset to CNB
+          timeout: 10m
+          script: |
+            bash backend/scripts/publish-cnb-gateway-release.sh \
+              --tag "${CNB_BRANCH}" \
+              --commit "${CNB_COMMIT}" \
+              --repo "${CNB_REPO_SLUG}"
+        # Full multi-platform CLI & Skill release assets are built by GitHub Releases.
+        # CNB publishes the release Agent/Web images and linux/amd64 Gateway binary +
+        # checksums.txt so CNB-only K8s sites deploy without depending on GitHub.
