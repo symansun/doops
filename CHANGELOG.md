@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+## [0.3.92] — 2026-12-02
+
 ### Added
 
 - **Skill 按 Agent 持久化挂载与可用范围控制**：Gateway 新增 SQLite / MySQL 对齐的持久化策略与绑定表（`platform_skill_policies`、`platform_skill_target_bindings`）及管理接口（`PUT/GET /v1/skills/<slug>/targets` 与 `POST /v1/skills` `action: "set_targets"`）。内置系统 Skill 默认为 `all`（全部 Agent），自定义 Skill 默认为 `targets`（仅指定 Agent，初始为空白名单），避免全量同步误将私密或专有 Skill 推送至无关租户 Agent。
