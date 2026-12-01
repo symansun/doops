@@ -603,7 +603,7 @@ func (s *GatewayStore) reconcileSkillDiskState(ctx context.Context, rec *platfor
 		return nil
 	}
 	metadataChanged := false
-	if rec.Scope == "system" {
+	if rec.Scope == "system" && isBuiltinSystemSkill(rec.Slug) {
 		metadata, err := parseBuiltinSkillPackageMetadata(rec.Slug, diskMD, diskFiles)
 		if err != nil {
 			return err
@@ -612,6 +612,26 @@ func (s *GatewayStore) reconcileSkillDiskState(ctx context.Context, rec *platfor
 		rec.Name = metadata.Name
 		rec.Description = metadata.Description
 		rec.Category = metadata.Category
+	} else if rec.Scope == "system" {
+		name, description := parseSkillFrontmatter(diskMD)
+		if strings.TrimSpace(name) == "" || strings.TrimSpace(description) == "" {
+			return fmt.Errorf("legacy_system_skill_invalid_frontmatter: %s", rec.Slug)
+		}
+		metadataChanged = rec.Name != name || rec.Description != description
+		rec.Name = strings.TrimSpace(name)
+		rec.Description = strings.TrimSpace(description)
+		manifest, _, err := parseSkillUIManifestFromFiles(rec.Slug, diskFiles)
+		if err != nil {
+			return err
+		}
+		if manifest != nil {
+			category, err := platformSkillCategoryFromPluginCategory(manifest.Plugin.Category)
+			if err != nil {
+				return fmt.Errorf("legacy_system_skill_invalid_category: %s: %w", rec.Slug, err)
+			}
+			metadataChanged = metadataChanged || rec.Category != category
+			rec.Category = category
+		}
 	}
 	diskSHA := computeSkillSHA256(diskMD, diskFiles)
 	if diskSHA != rec.SHA256 {

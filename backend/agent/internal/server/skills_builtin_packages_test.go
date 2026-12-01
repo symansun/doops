@@ -260,6 +260,38 @@ func TestBuiltinSkillLegacyPackageReceivesManifestMigration(t *testing.T) {
 	}
 }
 
+func TestHistoricalSystemSkillWithoutManifestRemainsReadable(t *testing.T) {
+	f := monitorEngineFixture(t)
+	const slug = "inspect-crypto-mining"
+	const skillMD = "---\nname: 历史挖矿安全巡检\ndescription: 兼容旧版持久化系统 Skill\nexec_mode: agent\n---\n\n# Legacy Skill\n"
+	if _, err := f.store.UpsertPlatformSkill(context.Background(), platformSkillRecord{
+		Slug:        slug,
+		Name:        "旧名称",
+		Description: "旧描述",
+		Scope:       "system",
+		Category:    "security",
+		Enabled:     true,
+		SkillMD:     skillMD,
+	}); err != nil {
+		t.Fatalf("seed historical system Skill: %v", err)
+	}
+
+	items, err := f.store.ListPlatformSkills(context.Background(), TokenAuth{UserID: "system"}, "system", "", false)
+	if err != nil {
+		t.Fatalf("list historical system Skill: %v", err)
+	}
+	for _, item := range items {
+		if item.Slug != slug {
+			continue
+		}
+		if item.Name != "历史挖矿安全巡检" || item.Description != "兼容旧版持久化系统 Skill" || item.Category != "security" {
+			t.Fatalf("historical system Skill metadata changed unexpectedly: %+v", item)
+		}
+		return
+	}
+	t.Fatalf("historical system Skill %q was not returned", slug)
+}
+
 // TestBuiltinSkillDispatchIsPackageDriven locks the SF-02 / D9 contract: neither
 // the builtin spec nor the platform skill record may carry a builtin_strategy /
 // strategy_id side channel. Dispatch is derived purely from the Skill package
