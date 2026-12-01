@@ -37,6 +37,13 @@ func agentSkillsRoot() string {
 	return "/root/.agent/skills"
 }
 
+func (gw *Gateway) skillsRootDir() string {
+	if gw != nil && strings.TrimSpace(gw.skillsRoot) != "" {
+		return strings.TrimSpace(gw.skillsRoot)
+	}
+	return agentSkillsRoot()
+}
+
 func (gw *Gateway) handleToolSkillSync(call toolInvocation) {
 	reqID, writeJSON := call.reqID, call.writeJSON
 	var params skillSyncParams
@@ -50,7 +57,7 @@ func (gw *Gateway) handleToolSkillSync(call toolInvocation) {
 		return
 	}
 
-	root := agentSkillsRoot()
+	root := gw.skillsRootDir()
 	if err := os.MkdirAll(root, 0755); err != nil {
 		writeJSON(buildToolErrorResponse(reqID, "skills_root_unavailable: "+err.Error()))
 		return
@@ -137,7 +144,7 @@ func (gw *Gateway) handleToolSkillSync(call toolInvocation) {
 
 func (gw *Gateway) handleToolSkillsInspect(call toolInvocation) {
 	reqID, writeJSON := call.reqID, call.writeJSON
-	root := agentSkillsRoot()
+	root := gw.skillsRootDir()
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		if os.IsNotExist(err) {

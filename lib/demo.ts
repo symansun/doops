@@ -2809,6 +2809,8 @@ interface DemoPlatformSkill {
   updated_at_ms: number
   last_run_at_ms?: number
   run_count: number
+  target_mode?: "all" | "targets"
+  target_bindings?: Array<{ cluster: string; instance: string }>
 }
 
 function demoSkillDigest(skillMD: string, files: Array<{ path: string; content: string }>): string {
@@ -3082,12 +3084,70 @@ export async function demoSkillsRequest(
       run_count: sk.run_count,
       can_edit: canEdit,
       can_delete: canDelete,
+      target_mode: sk.target_mode ?? (sk.scope === "system" ? "all" : "targets"),
+      target_bindings: sk.target_mode === "all" || (!sk.target_mode && sk.scope === "system") ? [] : (sk.target_bindings ?? []),
     }
   }
 
   if (body) {
-    const action = String(body.action || "upsert")
     const now = Date.now()
+    if (path.endsWith("/targets")) {
+      const slug = decodeURIComponent(path.slice(0, -"/targets".length))
+      const found = demoSkillsStore.find((s) => s.slug === slug)
+      if (!found) throw new Error(`Skill 不存在：${slug}`)
+      if (found.scope === "system" && !isAdmin) throw new Error("仅平台管理员可修改系统 Skill 的挂载范围")
+      if (found.scope === "custom" && !isAdmin && found.owner_id !== ownerId) throw new Error("无权修改其他用户的自定义 Skill 挂载策略")
+      const mode = body.target_mode === "all" ? "all" : "targets"
+      if (mode === "all" && !isAdmin) throw new Error("仅平台管理员可将 Skill 挂载范围设为全部 Agent")
+      const nextTargets = mode === "all"
+        ? []
+        : Array.isArray(body.targets)
+          ? (body.targets as Array<{ cluster: string; instance: string }>).map((t) => ({ cluster: t.cluster, instance: t.instance }))
+          : []
+      const prevMode = found.target_mode ?? (found.scope === "system" ? "all" : "targets")
+      const prevTargets = found.target_bindings ?? []
+      found.target_mode = mode
+      found.target_bindings = nextTargets
+      found.updated_at_ms = now
+      const prevSet = new Set(prevTargets.map((t) => `${t.cluster}/${t.instance}`))
+      const nextSet = new Set(nextTargets.map((t) => `${t.cluster}/${t.instance}`))
+      const results: Array<{ cluster: string; instance: string; action: "mount" | "unmount"; synced_count: number; status: "ok" | "offline"; detail: string }> = []
+      const pool = mode === "all"
+        ? [
+            { cluster: "prod-cn", instance: "web-01" },
+            { cluster: "prod-cn", instance: "web-02" },
+          ]
+        : nextTargets
+      for (const t of pool) {
+        const offline = t.cluster === "staging" && t.instance === "db-01"
+        results.push({
+          cluster: t.cluster,
+          instance: t.instance,
+          action: "mount",
+          synced_count: offline ? 0 : 1,
+          status: offline ? "offline" : "ok",
+          detail: offline ? "目标 Agent 当前离线，上线重连后将自动挂载" : `已挂载至 /root/.agent/skills/${slug}`,
+        })
+      }
+      if (mode === "targets" && prevMode === "targets") {
+        for (const t of prevTargets) {
+          const k = `${t.cluster}/${t.instance}`
+          if (!nextSet.has(k) && prevSet.has(k)) {
+            const offline = t.cluster === "staging" && t.instance === "db-01"
+            results.push({
+              cluster: t.cluster,
+              instance: t.instance,
+              action: "unmount",
+              synced_count: 0,
+              status: offline ? "offline" : "ok",
+              detail: offline ? "目标 Agent 当前离线，上线重连后将自动卸载" : `已从 Agent 卸载 /root/.agent/skills/${slug}`,
+            })
+          }
+        }
+      }
+      return { skill: toView(found, false), target_mode: mode, targets: nextTargets, results }
+    }
+    const action = String(body.action || "upsert")
     if (action === "upsert") {
       const slug = String(body.slug || "").trim().toLowerCase()
       if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug)) {

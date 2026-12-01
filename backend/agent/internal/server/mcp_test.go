@@ -168,7 +168,8 @@ done
 		t.Fatalf("expected empty skill_md blob in SQLite when disk-backed, got err=%v val=%q", err, dbSkillMD)
 	}
 
-	// Sync to Agent and query live loaded skills on dev/local!
+	// Bind custom skill to dev/local, then sync to Agent and query live loaded skills on dev/local!
+	f.http(t, operator, "PUT", "/v1/skills/disk-backed-skill/targets", `{"target_mode":"targets","targets":[{"cluster":"dev","instance":"local"}]}`, 200)
 	f.http(t, operator, "POST", "/v1/skills", `{"action":"sync","slug":"disk-backed-skill","targets":[{"cluster":"dev","instance":"local"}]}`, 200)
 	liveSkillsRaw := f.http(t, operator, "GET", "/v1/skills?target=dev/local", "", 200)
 	if !strings.Contains(string(liveSkillsRaw), `"agent_skills"`) || !strings.Contains(string(liveSkillsRaw), `"disk-backed-skill"`) {

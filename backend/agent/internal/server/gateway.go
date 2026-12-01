@@ -57,6 +57,9 @@ type Gateway struct {
 
 	// 交互式终端（PTY）注册表，与后台任务一样按 session 隔离。
 	terminals *terminalManager
+
+	// Optional per-instance skills root override (defaults to agentSkillsRoot()).
+	skillsRoot string
 }
 
 func NewGateway() *Gateway {

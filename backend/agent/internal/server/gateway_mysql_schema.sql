@@ -275,6 +275,24 @@ CREATE TABLE target_model_policies (
     CHECK (use_platform_model IN (0, 1))
 ) ENGINE=InnoDB;
 
+CREATE TABLE platform_skill_policies (
+    skill_slug VARCHAR(128) PRIMARY KEY,
+    target_mode VARCHAR(16) NOT NULL DEFAULT 'targets',
+    updated_by VARCHAR(191) NOT NULL DEFAULT '',
+    updated_at_ms BIGINT NOT NULL DEFAULT 0,
+    CHECK (target_mode IN ('all', 'targets'))
+) ENGINE=InnoDB;
+
+CREATE TABLE platform_skill_target_bindings (
+    skill_slug VARCHAR(128) NOT NULL,
+    cluster VARCHAR(128) NOT NULL,
+    instance VARCHAR(128) NOT NULL,
+    created_by VARCHAR(191) NOT NULL DEFAULT '',
+    created_at_ms BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (skill_slug, cluster, instance),
+    KEY idx_platform_skill_bindings_target (cluster, instance)
+) ENGINE=InnoDB;
+
 CREATE TABLE platform_skills (
     slug VARCHAR(128) PRIMARY KEY,
     name VARCHAR(128) NOT NULL,

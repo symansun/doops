@@ -267,6 +267,11 @@ func (h *GatewayHub) applyMonitorScheduleMutation(r *http.Request, auth TokenAut
 			return nil, "custom_skill_schedule_forbidden", "定时巡检计划仅支持系统 Skill，不可绑定自定义 Skill：" + strings.Join(custom, "、"), 400
 		}
 		skills := normalizeSkillSlugs(req.Skills)
+		if len(skills) > 0 && scopeMode == "targets" {
+			if status, errCode, errMsg := h.validateSkillsAllowedOnMonitorTargets(r.Context(), auth, skills, scopeMode, cleanTargets); status != 0 {
+				return nil, errCode, errMsg, status
+			}
+		}
 		var cleanInputs map[string]any
 		if len(req.Inputs) > 0 {
 			if len(skills) != 1 {
@@ -506,6 +511,16 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 				}
 				if !h.store.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
 					writeMonitorHTTPError(w, 403, "monitor_target_forbidden", "当前账号无权巡检所选目标")
+					return
+				}
+			}
+			if len(plan.Skills) > 0 {
+				checkTargets := plan.Targets
+				if plan.ScopeMode != "targets" {
+					checkTargets = h.resolveMonitorPlanTargets(r.Context(), plan)
+				}
+				if status, errCode, errMsg := h.validateSkillsAllowedOnMonitorTargets(r.Context(), auth, plan.Skills, plan.ScopeMode, checkTargets); status != 0 {
+					writeMonitorHTTPError(w, status, errCode, errMsg)
 					return
 				}
 			}
