@@ -125,15 +125,27 @@ func (s *GatewayStore) ClearPlatformSharedModelIfMatches(credentialID, actorID s
 	if credentialID == "" {
 		return false, nil
 	}
-	res, err := s.db.Exec(
-		`UPDATE platform_model_policy SET shared_credential_id = '', updated_by = ?, updated_at = ? WHERE id = ? AND shared_credential_id = ?`,
-		strings.TrimSpace(actorID), formatTime(time.Now().UTC()), platformModelPolicyRowID, credentialID,
-	)
+	var current string
+	err := s.readDB().QueryRow(
+		`SELECT shared_credential_id FROM platform_model_policy WHERE id = ?`,
+		platformModelPolicyRowID,
+	).Scan(&current)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	affected, _ := res.RowsAffected()
-	return affected > 0, nil
+	if strings.TrimSpace(current) != credentialID {
+		return false, nil
+	}
+	if _, err := s.db.Exec(
+		`UPDATE platform_model_policy SET shared_credential_id = '', updated_by = ?, updated_at = ? WHERE id = ? AND shared_credential_id = ?`,
+		strings.TrimSpace(actorID), formatTime(time.Now().UTC()), platformModelPolicyRowID, credentialID,
+	); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // TargetUsesPlatformModel reports whether (cluster, instance) inherits the
