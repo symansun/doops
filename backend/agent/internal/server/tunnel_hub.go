@@ -179,6 +179,7 @@ func NewGatewayHub(store *GatewayStore, opts GatewayHubOptions) *GatewayHub {
 	hub.registration.onRegistered = func(agent *GatewayAgent) {
 		go hub.deliverAgentCredentials(agent)
 		go hub.runAgentResourceSync(agent)
+		go hub.reconcileAgentBoundSkills(agent)
 	}
 	edge, err := NewEdgeRegistry(store)
 	if err != nil {

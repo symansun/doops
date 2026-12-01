@@ -284,6 +284,9 @@ func gatewayMySQLPrepareRuntimeSchema(ctx context.Context, store *GatewayStore) 
 	if _, err := gatewayMySQLEnsureModelPolicyTables(ctx, db); err != nil {
 		return err
 	}
+	if _, err := gatewayMySQLEnsureSkillBindingTables(ctx, db); err != nil {
+		return err
+	}
 	if _, err := gatewayMySQLEnsurePluginPhase2Columns(ctx, db); err != nil {
 		return err
 	}

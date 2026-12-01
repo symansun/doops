@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Added
+
+- **Skill 按 Agent 持久化挂载与可用范围控制**：Gateway 新增 SQLite / MySQL 对齐的持久化策略与绑定表（`platform_skill_policies`、`platform_skill_target_bindings`）及管理接口（`PUT/GET /v1/skills/<slug>/targets` 与 `POST /v1/skills` `action: "set_targets"`）。内置系统 Skill 默认为 `all`（全部 Agent），自定义 Skill 默认为 `targets`（仅指定 Agent，初始为空白名单），避免全量同步误将私密或专有 Skill 推送至无关租户 Agent。
+- **实时挂载/卸载、重连自动恢复与执行面统一拦截**：保存挂载策略时对新增在线 Agent 立即下发挂载、对移出在线 Agent 立即下发 `doops_skill_sync(remove=true)` 卸载并写入审计；Agent 上线/重连时自动按持久化清单恢复已绑定 Skill 并清理离线期间解绑的残留 Skill；全量/单 Skill 同步、在线试跑（`POST /v1/skills` `action: "run"` / `POST /v1/monitor/runs`）及定时巡检调度（`monitor_schedules`）统一走 `SkillAllowedOnTarget` 校验，未挂载目标返回稳定错误码 `skill_target_not_bound`。
+- **插件中心 Skill 挂载管理界面**：在「插件中心 → Skill 能力包」每张 Skill 卡片展示挂载状态徽标（`全部 Agent` / `已挂载 N 个 Agent` / `未挂载`），并为有权限编辑的 Skill 提供「挂载 Agent」弹窗，支持模式切换、目标勾选与逐节点即时挂载/卸载回执展示。
+
 ## [0.3.91] — 2026-12-01
 
 ### Added

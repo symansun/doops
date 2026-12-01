@@ -337,6 +337,7 @@ func TestManifestMonitorDispatchAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.http(t, user, "POST", "/v1/skills", string(skill), 200)
+	f.http(t, user, "PUT", "/v1/skills/"+slug+"/targets", `{"target_mode":"targets","targets":[{"cluster":"ops","instance":"one"}]}`, 200)
 	dir := filepath.Join(t.TempDir(), "manifest")
 	if err := os.WriteFile(dir, nil, 0600); err != nil {
 		t.Fatal(err)

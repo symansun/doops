@@ -57,6 +57,9 @@ var (
 	// MDL-01: runtime table upgrade for platform_model_policy and target_model_policies.
 	errGatewayMySQLModelPolicyInspect = errors.New("mysql_model_policy_tables_inspect_failed")
 	errGatewayMySQLModelPolicyUpgrade = errors.New("mysql_model_policy_tables_upgrade_failed")
+	// SKB-01: runtime table upgrade for platform_skill_policies and platform_skill_target_bindings.
+	errGatewayMySQLSkillBindingInspect = errors.New("mysql_skill_binding_tables_inspect_failed")
+	errGatewayMySQLSkillBindingUpgrade = errors.New("mysql_skill_binding_tables_upgrade_failed")
 
 	gatewayMySQLIdentPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 )
@@ -510,6 +513,55 @@ func gatewayMySQLEnsureModelPolicyTables(ctx context.Context, db *sql.DB) ([]str
 		}
 		if _, err := db.ExecContext(ctx, spec.ddl); err != nil {
 			return created, fmt.Errorf("%w: %s: %v", errGatewayMySQLModelPolicyUpgrade, spec.table, err)
+		}
+		created = append(created, spec.table)
+	}
+	return created, nil
+}
+
+// gatewayMySQLEnsureSkillBindingTables creates platform_skill_policies and
+// platform_skill_target_bindings on already-installed MySQL databases.
+func gatewayMySQLEnsureSkillBindingTables(ctx context.Context, db *sql.DB) ([]string, error) {
+	specs := []struct {
+		table string
+		ddl   string
+	}{
+		{
+			table: "platform_skill_policies",
+			ddl: `CREATE TABLE IF NOT EXISTS platform_skill_policies (
+    skill_slug VARCHAR(128) PRIMARY KEY,
+    target_mode VARCHAR(16) NOT NULL DEFAULT 'targets',
+    updated_by VARCHAR(191) NOT NULL DEFAULT '',
+    updated_at_ms BIGINT NOT NULL DEFAULT 0,
+    CHECK (target_mode IN ('all', 'targets'))
+) ENGINE=InnoDB`,
+		},
+		{
+			table: "platform_skill_target_bindings",
+			ddl: `CREATE TABLE IF NOT EXISTS platform_skill_target_bindings (
+    skill_slug VARCHAR(128) NOT NULL,
+    cluster VARCHAR(128) NOT NULL,
+    instance VARCHAR(128) NOT NULL,
+    created_by VARCHAR(191) NOT NULL DEFAULT '',
+    created_at_ms BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (skill_slug, cluster, instance),
+    KEY idx_platform_skill_bindings_target (cluster, instance)
+) ENGINE=InnoDB`,
+		},
+	}
+	created := make([]string, 0, len(specs))
+	for _, spec := range specs {
+		var present int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.TABLES
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND TABLE_TYPE = 'BASE TABLE'`,
+			spec.table).Scan(&present); err != nil {
+			return created, fmt.Errorf("%w: %s: %v", errGatewayMySQLSkillBindingInspect, spec.table, err)
+		}
+		if present > 0 {
+			continue
+		}
+		if _, err := db.ExecContext(ctx, spec.ddl); err != nil {
+			return created, fmt.Errorf("%w: %s: %v", errGatewayMySQLSkillBindingUpgrade, spec.table, err)
 		}
 		created = append(created, spec.table)
 	}

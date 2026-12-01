@@ -106,6 +106,12 @@ func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
 	// 4. Register an online Agent and test doops_skill_sync + Skill-driven inspection!
 	inventoryTestAgent(t, f, "local")
 
+	// Mount custom skill explicitly to dev/local (custom skills default to target_mode=targets).
+	bindRaw := f.http(t, operator, "PUT", "/v1/skills/custom-nginx-audit/targets", `{"target_mode":"targets","targets":[{"cluster":"dev","instance":"local"}]}`, 200)
+	if !strings.Contains(string(bindRaw), `"status":"ok"`) {
+		t.Fatalf("expected ok skill bind result, got: %s", string(bindRaw))
+	}
+
 	// Sync custom skill to online Agent and assert files materialized safely under skillsRoot.
 	syncRaw := f.http(t, operator, "POST", "/v1/skills", `{"action":"sync","slug":"custom-nginx-audit","targets":[{"cluster":"dev","instance":"local"}]}`, 200)
 	if !strings.Contains(string(syncRaw), `"status":"ok"`) {

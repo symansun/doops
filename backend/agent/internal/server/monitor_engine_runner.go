@@ -248,6 +248,16 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 	hasCommand := plan.Command != ""
 	hasPromptOnly := !hasCommand && plan.Prompt != "" && len(selectedSkills) == 0
 
+	skillHasAnyAllowedTarget := make(map[string]bool, len(selectedSkills))
+	for _, sk := range selectedSkills {
+		for _, tgt := range targets {
+			if allowed, err := h.store.SkillAllowedOnTarget(ctx, sk, tgt.Cluster, tgt.Instance); err == nil && allowed {
+				skillHasAnyAllowedTarget[sk.Slug] = true
+				break
+			}
+		}
+	}
+
 	sem := make(chan struct{}, 4)
 	var wg sync.WaitGroup
 	for _, tgt := range targets {
@@ -279,7 +289,53 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 					mu.Unlock()
 				}
 			}
-			if len(retestSkills) == 0 && len(retestSkips) == 0 && len(selectedSkills) == 0 && !hasCommand && !hasPromptOnly {
+
+			// Enforce SkillAllowedOnTarget on every (skill, target) pair before
+			// any offline reporting, sync, or execution.
+			targetSkills := make([]platformSkillRecord, 0, len(selectedSkills))
+			var bindingErrors []monitorRunItemRecord
+			makeBindingError := func(sk platformSkillRecord) monitorRunItemRecord {
+				nowMs := time.Now().UnixMilli()
+				item := newSkillRunItem(runID, t, sk, skillCollectorMethod(sk, hasCustomAction), tStart)
+				item.FinishedAtMs = nowMs
+				item.DurationMs = nowMs - tStart.UnixMilli()
+				item.Status = "error"
+				item.Reason = "skill_target_not_bound"
+				item.Checks = []api.MonitorInspectCheck{{
+					ID: "skill.binding", Name: sk.Name + " · 挂载范围校验", Category: sk.Category,
+					Status: "critical", Value: "skill_target_not_bound",
+					Detail: fmt.Sprintf("Skill %q 未挂载到目标 %s/%s，已拒绝执行", sk.Slug, t.Cluster, t.Instance),
+				}}
+				return item
+			}
+			for _, sk := range selectedSkills {
+				allowed, err := h.store.SkillAllowedOnTarget(ctx, sk, t.Cluster, t.Instance)
+				if err == nil && allowed {
+					targetSkills = append(targetSkills, sk)
+					continue
+				}
+				if plan.ScopeMode == "targets" || !skillHasAnyAllowedTarget[sk.Slug] {
+					bindingErrors = append(bindingErrors, makeBindingError(sk))
+				}
+			}
+			allowedRetestSkills := make([]platformSkillRecord, 0, len(retestSkills))
+			for _, sk := range retestSkills {
+				allowed, err := h.store.SkillAllowedOnTarget(ctx, sk, t.Cluster, t.Instance)
+				if err == nil && allowed {
+					allowedRetestSkills = append(allowedRetestSkills, sk)
+					continue
+				}
+				bindingErrors = append(bindingErrors, makeBindingError(sk))
+			}
+			if len(bindingErrors) > 0 {
+				mu.Lock()
+				allItems = append(allItems, bindingErrors...)
+				mu.Unlock()
+			}
+			if hasCommand && len(selectedSkills) > 0 && len(targetSkills) == 0 && plan.ScopeMode == "targets" {
+				return
+			}
+			if len(allowedRetestSkills) == 0 && len(retestSkips) == 0 && len(targetSkills) == 0 && !hasCommand && !hasPromptOnly {
 				return
 			}
 
@@ -319,13 +375,13 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 				if hasCommand {
 					appendOffline("shell-command", "自定义命令巡检", "command", "command", "shell_command")
 				}
-				for _, sk := range selectedSkills {
+				for _, sk := range targetSkills {
 					appendOffline(sk.Slug, sk.Name, "skill", "skill:"+sk.Slug, skillCollectorMethod(sk, hasCustomAction))
 				}
 				if hasPromptOnly {
 					appendOffline("custom-prompt", "提示词巡检", "prompt", "custom_prompt", "agent_prompt")
 				}
-				for _, sk := range retestSkills {
+				for _, sk := range allowedRetestSkills {
 					appendOffline(sk.Slug, sk.Name, "skill", "skill:"+sk.Slug, skillCollectorMethod(sk, hasCustomAction))
 				}
 				for _, skip := range retestSkips {
@@ -336,14 +392,14 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 			}
 
 			if hasCommand {
-				item := h.runCommandInspection(ctx, plan.Auth, t, runID, plan.Command, plan.Prompt, selectedSkills)
+				item := h.runCommandInspection(ctx, plan.Auth, t, runID, plan.Command, plan.Prompt, targetSkills)
 				mu.Lock()
 				allItems = append(allItems, item)
 				mu.Unlock()
 			} else {
 				// Dispatch each selected Skill by its package contract: a declared
 				// entrypoint runs its deterministic script, otherwise the AI drives it.
-				for _, sk := range selectedSkills {
+				for _, sk := range targetSkills {
 					var item monitorRunItemRecord
 					runInputs := plan.Inputs
 					if len(runInputs) == 0 && len(plan.RawInputs) > 0 && len(selectedSkills) == 1 {
@@ -390,7 +446,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 			}
 			// Retest replay: each legacy asset runs through the Skill package that owns
 			// the retired native strategy; unmappable assets are reported, not dropped.
-			for _, sk := range retestSkills {
+			for _, sk := range allowedRetestSkills {
 				var item monitorRunItemRecord
 				dispatchMode := resolveSkillDispatchMode(sk, hasCustomAction)
 				if dispatchMode == skillExecModeScript {
@@ -569,6 +625,9 @@ func (h *GatewayHub) runCommandInspection(
 	if len(attachedSkills) > 0 {
 		slugs := make([]string, 0, len(attachedSkills))
 		for _, sk := range attachedSkills {
+			if allowed, err := h.store.SkillAllowedOnTarget(ctx, sk, target.Cluster, target.Instance); err != nil || !allowed {
+				continue
+			}
 			_ = h.syncOneSkillToAgent(ctx, auth, target, sk)
 			slugs = append(slugs, sk.Slug)
 		}
