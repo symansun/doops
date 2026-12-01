@@ -199,6 +199,9 @@ func (h *GatewayHub) materializeCredentialVersionAttempt(
 		CredentialType: resource.Type, Scope: ref.Scope, RequiredKeys: requiredKeys,
 		Payload: json.RawMessage(payload),
 	}
+	if resource.Type == CredentialTypeModelProvider && resource.Scope == CredentialScopePersonal {
+		request.ModelOwnerID = strings.TrimSpace(resource.OwnerID)
+	}
 	for _, option := range options {
 		if option != nil {
 			option(&request)

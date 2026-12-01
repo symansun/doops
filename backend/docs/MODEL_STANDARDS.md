@@ -23,16 +23,32 @@ An Agent deploys without any model configuration. At start the entrypoint runs
 runtime MCP servers and permissions only; doagent starts and reports
 "no model configured" until a model arrives.
 
-The model comes from the Gateway as a `modelProvider` credential bound to the
-target. Delivery timing, the no-reprobe rule, and the refusal to copy another
-target's model are defined in
-[CREDENTIAL_RESOURCES.md](CREDENTIAL_RESOURCES.md#model-provider). doagent reads
-`/root/.agent/settings.json` for every new session, so delivery and rotation
-take effect without restarting it. Payload
-schema, verification (one real model call per binding) and revocation are
-defined in [CREDENTIAL_RESOURCES.md](CREDENTIAL_RESOURCES.md#model-provider).
-No Kubernetes Secret, ConfigMap or host file holds the model configuration, and
-the Chart has no model settings values.
+The model comes from the Gateway as a `modelProvider` credential. Gateway
+resolves the effective model for `(user, cluster, instance)` in a single
+precedence order shared across AI Assistant (`doops_agent_prompt`) and Terminal AI:
+
+1. **User-provided personal model (BYOK)**: an active promoted `personal`
+   `modelProvider` credential owned by the caller and bound to `(cluster, instance)`.
+   On the Agent, personal models are isolated under per-user namespaced provider
+   keys (`u_<ownerHash>_<provider>`) inside `/root/.agent/settings.json` so a
+   user's own key never overwrites the target default or another user's personal
+   model, and other users cannot select or inherit it.
+2. **Target-dedicated platform model**: an active promoted `platform`
+   `modelProvider` credential explicitly bound to `(cluster, instance)`.
+3. **Platform shared model**: one active promoted `platform` `modelProvider`
+   designated by a platform admin (`PUT /v1/admin/model-policy`), inherited
+   automatically by any Agent whose per-target `use_platform_model` switch is
+   enabled (default `true`; toggleable per Agent via
+   `PUT /v1/admin/targets/model-policy`). Turning `use_platform_model` off on an
+   Agent stops shared-token delivery and cleans up the shared model slot on that
+   Agent so it only runs with a target-dedicated or user-provided model.
+
+Delivery timing, the no-reprobe rule, and payload/verification/revocation rules
+are defined in [CREDENTIAL_RESOURCES.md](CREDENTIAL_RESOURCES.md#model-provider).
+doagent reads `/root/.agent/settings.json` for every new session, so delivery,
+rotation, and policy toggles take effect without restarting it. No Kubernetes
+Secret, ConfigMap or host file holds the model configuration, and the Chart has
+no model settings values.
 
 Model metadata reports the model selected in the current target settings. ACP initialization confirms the connection, while each new session loads the current binding, including a model delivered or rotated after startup.
 

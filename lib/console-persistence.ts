@@ -111,15 +111,21 @@ export interface RestoredSelection {
   notice: string
 }
 
+export function pickDefaultTarget(targets: readonly Target[]): Target | null {
+  if (!targets.length) return null
+  return targets.find((target) => target.status !== "offline") ?? targets[0]
+}
+
 export function restoreSelection(saved: ConsoleSelection | null, targets: readonly Target[]): RestoredSelection {
-  if (!saved) return { selected: null, sessionId: null, notice: "" }
+  if (!saved) return { selected: pickDefaultTarget(targets), sessionId: null, notice: "" }
   const match = targets.find((target) => target.key === saved.targetKey)
   if (match) return { selected: match, sessionId: saved.sessionId, notice: "" }
+  const fallback = pickDefaultTarget(targets)
   const reason = `上次选中的目标 ${saved.targetKey} 当前不在可用目标列表中（可能已离线或已取消授权）`
   return {
-    selected: null,
+    selected: fallback,
     sessionId: null,
-    notice: targets.length ? `${reason}，请重新选择 Agent` : `${reason}，当前没有可用目标`,
+    notice: fallback ? `${reason}，已自动切换到 ${fallback.key}` : `${reason}，当前没有可用目标`,
   }
 }
 

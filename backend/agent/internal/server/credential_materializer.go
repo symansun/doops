@@ -33,6 +33,10 @@ type CredentialMaterializeRequest struct {
 	// process-private 0600 JSON file outside the session workspace without
 	// creating or touching any Kubernetes Secret.
 	RuntimeEnvOnly bool `json:"runtime_env_only,omitempty"`
+	// ModelOwnerID scopes a personal modelProvider credential to an isolated
+	// user slot inside doagent's settings file so it never overwrites the
+	// target/platform default model or another user's personal model.
+	ModelOwnerID string `json:"model_owner_id,omitempty"`
 }
 
 type CredentialCleanupRequest struct {
@@ -51,6 +55,8 @@ type CredentialCleanupRequest struct {
 	AuthfileOnly bool `json:"authfile_only,omitempty"`
 	// RuntimeEnvOnly limits cleanup to the ephemeral 0600 runtime opaque file.
 	RuntimeEnvOnly bool `json:"runtime_env_only,omitempty"`
+	// ModelOwnerID identifies the isolated personal modelProvider slot to clean.
+	ModelOwnerID string `json:"model_owner_id,omitempty"`
 }
 
 type credentialTargetSnapshot struct {

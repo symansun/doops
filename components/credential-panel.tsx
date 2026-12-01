@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { Session, Target } from "@/lib/client"
 import { mapWithConcurrency } from "@/lib/console-refresh"
+import { fetchAdminModelPolicy, setPlatformSharedModel, type PlatformModelPolicy } from "@/lib/admin"
 import { randomSession } from "@/lib/gateway"
 import {
   createCredential,
@@ -172,6 +173,7 @@ export function CredentialPanel({
   const [verificationStatuses, setVerificationStatuses] = useState<
     Record<string, VerificationStatus>
   >({})
+  const [modelPolicy, setModelPolicy] = useState<PlatformModelPolicy | null>(null)
 
   const loadController = useRef<AbortController | null>(null)
 
@@ -216,6 +218,14 @@ export function CredentialPanel({
       const nextVersions = Object.fromEntries(versionEntries)
       setRows(nextRows)
       setVersionsByCredential(nextVersions)
+      if (effectiveIsAdmin && !session.demo) {
+        fetchAdminModelPolicy(session).then(
+          (policy) => {
+            if (!signal.aborted) setModelPolicy(policy)
+          },
+          () => {},
+        )
+      }
       setSelectedVersionIDs((current) => {
         const next = { ...current }
         for (const [credentialID, versions] of Object.entries(nextVersions)) {
@@ -247,6 +257,29 @@ export function CredentialPanel({
     load()
     return () => loadController.current?.abort()
   }, [load])
+
+  async function toggleSharedPlatformModel(resource: CredentialResource) {
+    if (mutationRef.current) return
+    mutationRef.current = true
+    setMutating(true)
+    setError("")
+    setNotice("")
+    const isCurrentlyShared = modelPolicy?.shared_credential_id === resource.id
+    try {
+      const next = await setPlatformSharedModel(session, isCurrentlyShared ? "" : resource.id)
+      setModelPolicy(next)
+      setNotice(
+        isCurrentlyShared
+          ? `已取消「${resource.name}」的平台公共模型设置`
+          : `已将「${resource.name}」设为平台公共模型（已开启公共模型的 Agent 将自动继承）`,
+      )
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      mutationRef.current = false
+      setMutating(false)
+    }
+  }
 
   const countsByType = useMemo(() => {
     const counts: Partial<Record<CredentialType, number>> = {}
@@ -548,7 +581,14 @@ export function CredentialPanel({
                 </TableCell>
                 <TableCell className="py-3 align-top text-xs text-foreground">{TYPE_LABELS[resource.type]}</TableCell>
                 <TableCell className="py-3 align-top text-xs text-muted-foreground">
-                  {resource.scope === "platform" ? "平台" : "个人"}
+                  <div className="flex flex-col items-start gap-1">
+                    <span>{resource.scope === "platform" ? "平台" : "个人"}</span>
+                    {resource.type === "modelProvider" &&
+                      resource.scope === "platform" &&
+                      modelPolicy?.shared_credential_id === resource.id && (
+                        <Badge variant="primary">平台公共模型</Badge>
+                      )}
+                  </div>
                 </TableCell>
                 <TableCell className="py-3 align-top">
                   <Badge variant={resource.state === "active" ? "success" : "default"}>
@@ -648,6 +688,19 @@ export function CredentialPanel({
                             激活
                           </Button>
                         )}
+                        {effectiveIsAdmin &&
+                          resource.type === "modelProvider" &&
+                          resource.scope === "platform" &&
+                          versions.some((v) => v.state === "active") && (
+                            <Button
+                              onClick={() => void toggleSharedPlatformModel(resource)}
+                              disabled={mutating}
+                              variant={modelPolicy?.shared_credential_id === resource.id ? "outline" : "default"}
+                              size="sm"
+                            >
+                              {modelPolicy?.shared_credential_id === resource.id ? "取消公共模型" : "设为公共模型"}
+                            </Button>
+                          )}
                         <Button
                           onClick={() => setAction({ kind: "binding", credential: resource })}
                           disabled={!target || mutating}

@@ -18,6 +18,7 @@ export interface Target {
   kubernetes_available?: boolean
   manifest_cluster_available?: boolean
   manifest_revision?: number
+  use_platform_model?: boolean
 }
 
 export function targetClusterAvailable(target?: Target | null): boolean | undefined {

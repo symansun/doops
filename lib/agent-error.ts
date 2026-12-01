@@ -5,7 +5,7 @@ import type { AgentSessionRuntime, AgentSessionSnapshot } from "@agent-cloud/age
 export const AGENT_MODEL_MISSING = "Gateway 还没有可下发到该节点的模型"
 // DoAgent's model comes only from the modelProvider credential Gateway materializes
 // on the target (backend/docs/CREDENTIAL_RESOURCES.md), so the hint points at credentials.
-export const AGENT_MODEL_MISSING_HINT = "该目标还没有绑定 DoAgent 模型。平台管理员可在「凭据」里为该目标绑定并激活 modelProvider 凭据"
+export const AGENT_MODEL_MISSING_HINT = "该目标还没有绑定 DoAgent 模型。可在「凭据」中绑定并激活 modelProvider 凭据（支持个人模型），或由管理员启用平台公共模型"
 
 // ConnectError prefixes its message with the RPC code, e.g. "[unavailable] ...".
 // ConnectError 可能连着带多层前缀（"[doops_operation_failed] [aborted] …"），要全部去掉。

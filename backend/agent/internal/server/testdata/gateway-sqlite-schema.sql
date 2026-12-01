@@ -964,6 +964,20 @@ CREATE TABLE platform_plugin_overrides (
 			updated_by TEXT NOT NULL DEFAULT '',
 			updated_at_ms INTEGER NOT NULL DEFAULT 0
 		);
+CREATE TABLE platform_model_policy (
+			id TEXT PRIMARY KEY CHECK (id = 'default'),
+			shared_credential_id TEXT NOT NULL DEFAULT '',
+			updated_by TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL DEFAULT ''
+		);
+CREATE TABLE target_model_policies (
+			cluster TEXT NOT NULL,
+			instance TEXT NOT NULL,
+			use_platform_model INTEGER NOT NULL DEFAULT 1 CHECK (use_platform_model IN (0, 1)),
+			updated_by TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (cluster, instance)
+		);
 CREATE TABLE webhook_deliveries (
 			id TEXT PRIMARY KEY,
 			endpoint_id TEXT NOT NULL,
