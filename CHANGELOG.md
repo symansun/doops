@@ -6,6 +6,18 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.91] — 2026-12-01
+
+### Added
+
+- **平台公共模型与 Agent 级开关**：平台管理员可在「凭据」中将任意已激活的平台级 `modelProvider` 凭据设为「平台公共模型」（`PUT /v1/admin/model-policy`），并在「平台管理 → 实例」中为每个 Agent 独立开关「使用平台公共模型」（`use_platform_model`，默认开启，`PUT /v1/admin/targets/model-policy`）；开启的 Agent 上线即自动继承公共模型，关闭后立即清理该 Agent 的公共模型槽位。
+- **用户自带模型（BYOK）与多用户隔离**：普通用户可直接在 AI 助手或「凭据」页创建并绑定个人级（`personal`）`modelProvider` 凭据，与平台公共模型、其他用户的个人模型共存且互不冲突；Agent 侧以用户隔离命名空间（`u_<ownerHash>_*`）写入 `/root/.agent/settings.json`，Gateway 对 `doops_agent_prompt` 与终端 AI 按 `个人模型 > 目标专属平台模型 > 平台公共模型` 统一解析，禁止跨用户引用他人模型槽位。
+
+### Changed
+
+- **默认自动选中首个在线 Agent**：控制台首次登录、无历史记录或上次目标失效时，自动选中第一个在线目标（全离线时选第一个可用目标），单 Agent 账号无需再手动选择一次。
+- **AI 助手未绑定模型提示去重**：合并顶部警告横幅与会话内重复的红色报错条，并向普通用户开放直达「配置模型凭据」入口。
+
 ## [0.3.90] — 2026-11-30
 
 ### Added

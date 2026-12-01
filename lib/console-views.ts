@@ -158,8 +158,9 @@ export function targetTabLabel(tab: TargetTab): string {
 }
 
 // Where "打开凭据" leads from the AI assistant and the release page. DoAgent
-// models come only from modelProvider credentials, so this is the console's
-// credentials tab, never the admin config center. Only admins get the link.
-export function credentialsDestination(isAdmin: boolean): { view: "console"; tab: "credentials" } | null {
-  return isAdmin ? { view: "console", tab: "credentials" } : null
+// models come from modelProvider credentials (platform shared/dedicated or
+// user-provided personal BYOK), so both admins and ordinary users land on the
+// console's credentials tab, never the admin config center.
+export function credentialsDestination(_isAdmin: boolean): { view: "console"; tab: "credentials" } {
+  return { view: "console", tab: "credentials" }
 }

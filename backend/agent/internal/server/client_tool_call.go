@@ -115,6 +115,10 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			writeJSON(buildErrorResponse(req.ID, -32602, "credential_bindings are gateway-managed"))
 			return nil
 		}
+		if isPersonalModelRef(promptArgs.Model) {
+			writeJSON(buildErrorResponse(req.ID, -32602, "personal model provider prefix is gateway-managed"))
+			return nil
+		}
 	}
 	var sshArgs api.SSHParams
 	if params.Name == "doops_ssh" {
@@ -279,11 +283,37 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 	}
 	// A model that was missing or rotated after connect is fetched from the
 	// Gateway before doagent runs. The same active version is not probed again.
+	// If the caller has an active personal modelProvider bound to this target,
+	// route this prompt (and metadata probe) to the caller's isolated provider slot.
 	if params.Name == "doops_agent_prompt" && h.hub != nil {
 		if category := h.hub.deliverModelProvider(ctx, cluster, instance); category != "" {
 			finishAudit("error", category, "", 0)
 			writeJSON(buildErrorResponse(req.ID, -32603, category))
 			return nil
+		}
+		if resolved, rErr := h.store.ResolveEffectiveModelProvider(auth.UserID, cluster, instance); rErr == nil && resolved != nil && resolved.Source == modelSourcePersonal {
+			rawPayload, decErr := h.store.ResolveCredentialPayload(resolved.Resource.ID, resolved.Version.ID)
+			if decErr == nil {
+				mp, parseErr := decodeModelProviderPayload(rawPayload)
+				clear(rawPayload)
+				if parseErr == nil {
+					namespacedModel, _, nsErr := namespacePersonalModelPayload(auth.UserID, mp)
+					if nsErr == nil && namespacedModel != "" {
+						targetModel := namespacedModel
+						// If caller explicitly selected another model under their own provider,
+						// namespace it into their personal slot so it never crosses users.
+						if reqModel := strings.TrimSpace(promptArgs.Model); reqModel != "" {
+							prefix := personalModelProviderPrefix(auth.UserID)
+							if p, m, ok := strings.Cut(reqModel, "/"); ok && mp.Provider[strings.TrimSpace(p)] != nil {
+								targetModel = prefix + strings.TrimSpace(p) + "/" + strings.TrimSpace(m)
+							}
+						}
+						if updated, setErr := setJSONArgumentString(params.Arguments, "model", targetModel); setErr == nil {
+							params.Arguments = updated
+						}
+					}
+				}
+			}
 		}
 	}
 	if params.Name == "doops_ssh" && !agent.StructuredSSH {

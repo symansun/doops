@@ -301,6 +301,28 @@ export function AgentUiPanel({
     () => targetCredentials?.find((item) => item.type === "modelProvider") ?? null,
     [targetCredentials],
   )
+  // Avoid rendering both our actionable top model-config banner and AgentWorkspace's
+  // internal raw error strip for the exact same missing/invalid modelProvider error.
+  // Cache the masked snapshot by reference so useSyncExternalStore stays stable.
+  const workspaceRuntime = useMemo<AgentSessionRuntime>(() => {
+    if (!modelError.isModelConfigError) return runtime
+    const maskedBySession = new Map<
+      string,
+      { raw: ReturnType<AgentSessionRuntime["getSnapshot"]>; masked: ReturnType<AgentSessionRuntime["getSnapshot"]> }
+    >()
+    return {
+      ...runtime,
+      getSnapshot: (sid) => {
+        const snap = runtime.getSnapshot(sid)
+        if (!snap.error || !classifyAgentModelError(snap.error).isModelConfigError) return snap
+        const cached = maskedBySession.get(sid)
+        if (cached && cached.raw === snap) return cached.masked
+        const masked = { ...snap, error: null }
+        maskedBySession.set(sid, { raw: snap, masked })
+        return masked
+      },
+    }
+  }, [runtime, modelError.isModelConfigError])
 
   // 历史会话：优先从目标 Agent 读取持久化的会话列表与摘要；旧版 Agent 自动回退至审计记录
   const [historyLoading, setHistoryLoading] = useState(false)
@@ -389,7 +411,7 @@ export function AgentUiPanel({
       <StatusBanner tone="warning" compact className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-none border-x-0 border-t-0 px-3 py-2">
         <span className="min-w-0 flex-1 text-xs">
           {modelError.missingModel
-            ? "当前目标尚未绑定 AI 模型服务（modelProvider 凭据），绑定并激活后即可开始对话。"
+            ? "当前目标尚未绑定 AI 模型服务（modelProvider 凭据），可配置个人模型或由管理员启用平台公共模型后开始对话。"
             : "当前目标的 AI 模型连接不可用，请核对该目标绑定的 modelProvider 凭据。"}
         </span>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -637,7 +659,7 @@ export function AgentUiPanel({
       defaultMode="work"
       startPromptGroups={startPromptGroupsForTarget(targetClusterAvailable(target))}
       locale="zh-CN"
-      runtime={runtime}
+      runtime={workspaceRuntime}
       sessionId={sessionId}
       workspaceArtifacts={terminalOpen ? undefined : workspaceArtifacts}
       toolRenderers={toolRenderers}

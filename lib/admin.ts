@@ -294,6 +294,46 @@ export async function listUsers(s: Session): Promise<AdminUser[]> {
   return (await req<{ users: AdminUser[] }>(s, "users")).users || []
 }
 
+export interface PlatformModelPolicy {
+  shared_credential_id: string
+  shared_credential_name?: string
+  shared_model_configured: boolean
+  updated_by?: string
+  updated_at?: string
+  target_overrides?: Record<string, boolean>
+}
+
+export async function fetchAdminModelPolicy(s: Session): Promise<PlatformModelPolicy> {
+  if (s.demo) return { shared_credential_id: "", shared_model_configured: false, target_overrides: {} }
+  return req<PlatformModelPolicy>(s, "model-policy")
+}
+
+export async function setPlatformSharedModel(
+  s: Session,
+  sharedCredentialId: string,
+): Promise<PlatformModelPolicy> {
+  if (s.demo) return { shared_credential_id: sharedCredentialId, shared_model_configured: Boolean(sharedCredentialId) }
+  return req<PlatformModelPolicy>(s, "model-policy", {
+    method: "PUT",
+    body: JSON.stringify({ shared_credential_id: sharedCredentialId }),
+  })
+}
+
+export async function setTargetModelPolicy(
+  s: Session,
+  body: { cluster: string; instance: string; use_platform_model: boolean },
+): Promise<{ cluster: string; instance: string; use_platform_model: boolean; sync_error?: string }> {
+  if (s.demo) return { ...body }
+  return req<{ cluster: string; instance: string; use_platform_model: boolean; sync_error?: string }>(
+    s,
+    "targets/model-policy",
+    {
+      method: "PUT",
+      body: JSON.stringify(body),
+    },
+  )
+}
+
 export async function createUser(
   s: Session,
   body: { name: string; password: string; admin?: boolean },

@@ -89,6 +89,7 @@ type publicGatewayTarget struct {
 	KubernetesAvailable      *bool     `json:"kubernetes_available,omitempty"`
 	ManifestRevision         uint64    `json:"manifest_revision,omitempty"`
 	ManifestClusterAvailable *bool     `json:"manifest_cluster_available,omitempty"`
+	UsePlatformModel         *bool     `json:"use_platform_model,omitempty"`
 }
 
 type publicTargetResponse struct {
@@ -109,6 +110,7 @@ func publicGatewayTargetFrom(target GatewayTarget) publicGatewayTarget {
 		KubernetesAvailable:      target.KubernetesAvailable,
 		ManifestRevision:         target.ManifestRevision,
 		ManifestClusterAvailable: target.ManifestClusterAvailable,
+		UsePlatformModel:         target.UsePlatformModel,
 	}
 }
 
@@ -209,6 +211,7 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/git/", h.HandleGitHTTP)
 	mux.HandleFunc("/", h.HandlePublicProxy)
 	mux.HandleFunc("/v1/targets", h.HandleTargets)
+	mux.HandleFunc("/v1/model-policy", h.HandleModelPolicy)
 	mux.HandleFunc("/v1/platform-monitor", h.HandlePlatformMonitor)
 	mux.HandleFunc("/v1/monitor/overview", h.HandleMonitorOverview)
 	mux.HandleFunc("/v1/monitor/resources/history", h.HandleMonitorResourceHistory)
@@ -265,6 +268,8 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	admin("/v1/admin/sensitive-filter", h.HandleAdminSensitiveFilter)
 	admin("/v1/admin/sensitive-filter/", h.HandleAdminSensitiveFilter)
 	admin("/v1/admin/plugins", h.HandleAdminPlugins)
+	admin("/v1/admin/model-policy", h.HandleAdminModelPolicy)
+	admin("/v1/admin/targets/model-policy", h.HandleAdminTargetModelPolicy)
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		if h.IsDraining() {
 			http.Error(w, "draining", http.StatusServiceUnavailable)
@@ -376,9 +381,15 @@ func (h *GatewayHub) HandleTargets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	targets := h.ListTargets()
+	modelPolicies, _ := h.store.ListTargetModelPolicies()
 	filtered := targets[:0]
 	for _, target := range targets {
 		if h.store.UserCanUseTarget(auth.UserID, target.Cluster, target.Instance) {
+			usePlatform := true
+			if v, ok := modelPolicies[tunnelKey(target.Cluster, target.Instance)]; ok {
+				usePlatform = v
+			}
+			target.UsePlatformModel = &usePlatform
 			filtered = append(filtered, target)
 		}
 	}
