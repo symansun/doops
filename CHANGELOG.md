@@ -10,6 +10,8 @@
 
 ### Changed
 
+- 修复存量系统 Skill 包升级时缺少新增 `plugin.yaml` 导致 Gateway 无法启动的问题：仅补写嵌入包的声明文件并保留管理员编辑内容，已有非法声明仍 fail-closed。
+
 - 收紧目标能力边界：Kubernetes API 不可用时，`mcp_doops_k8s_read` 与 `mcp_doops_helm` 均不再暴露；MCP 运行时对旧会话或直接调用返回结构化的 `kubernetes_unavailable` 校验错误，保留真实原因并阻止执行。
 
 - 巡检调度补齐目标形态执行层校验：Skill 包 `plugin.yaml` 的 `capabilities.target_modes` 现在由监控引擎在向下发执行前逐对强制校验（此前仅前端导航过滤）。目标已上报的运行模式确定不在 Skill 声明集合内时，该项以 `status=skipped`、`reason=target_mode_mismatch` 记录并拒绝下发；目标尚未上报模式时保持 fail-open。全部配对被跳过的 run 以「未执行任何巡检项」的明确构成原因判 `failed`，混合范围中真实执行的配对正常聚合，跳过项不计入通过或严重证据。

@@ -16,7 +16,7 @@ DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugi
 4. **严格 CSP 不降级**：遵守 `next.config.mjs` 的生产安全响应头（无 `'unsafe-eval'`、`frame-ancestors 'none'`、`connect-src 'self'`），绝不支持在主窗口执行未受信任的第三方 JS。
 5. **双库一致与显式兼容**：SQLite 与 MySQL（8.4 / 8.0 / 5.7.22+）共享完全一致的表结构与迁移保障；新版控制台对接旧版 Gateway（`/v1/plugins` 返回 404）时显式按 `all-in-one` 兼容渲染并向管理员展示升级提示，不做静默降级。
 
-6. **包声明单一事实源**：核心内置 Skill 的 slug 索引只保留在运行时注册表中；名称、描述、分类、入口、目标形态和 MCP 依赖从 `skills_builtin/<slug>/SKILL.md` 与 `plugin.yaml` 解析。启动 seed 或系统 Skill 重置遇到包声明缺失、非法或不一致时直接失败，不再依赖 Go 侧重复字段继续运行。
+6. **包声明单一事实源**：核心内置 Skill 的 slug 索引只保留在运行时注册表中；名称、描述、分类、入口、目标形态和 MCP 依赖从 `skills_builtin/<slug>/SKILL.md` 与 `plugin.yaml` 解析。存量包首次升级仅缺少当前版本新增的 `plugin.yaml` 时，启动 seed 会补写嵌入包声明并保留管理员编辑内容；已有声明非法或不一致时直接失败，不再依赖 Go 侧重复字段继续运行。
 
 ---
 
@@ -72,7 +72,7 @@ Core MCP 与外部插件 MCP 使用同一工具协议，但拥有不同的注册
 - **Core MCP**：`doops` 与 `dosql` 是平台执行内核的一部分，负责目标授权、凭据边界、审计、变更前校验、变更后验证与回滚证据。它们使用 MCP 协议提供工具，但工具处理器、参数 schema、目标形态门禁和运行时 attestation 必须由 Go 确定性代码实现。
 - **外部插件 MCP**：`plugins/<slug>/plugin.yaml` 声明独立 MCP Server、`target_modes`、`read_tools` 与 `apply_tools`；Gateway 持久化声明，Agent 只暴露目标形态匹配、声明允许且现场 `tools/list` 已探测到的工具。外部插件不能通过返回额外工具扩大权限，也不能注册 `doops`/`dosql` Core 域。
 - **AI 原生分工**：AI 读取 Skill 包、规划步骤、选择已授权工具、关联结果并生成解释；内核代码只决定“能否执行、对哪个目标执行、使用哪些凭据、留下什么证据”。把领域知识写进 Skill 包，把安全边界留在确定性内核，避免把授权逻辑交给提示词或模型。
-- **注册期一致性**：Gateway 启动 seed 会校验 Core MCP 声明与实际 `tools/list` 定义集合；不一致直接阻断启动。插件 MCP 的探测结果只用于收窄到声明白名单，不会把探测结果反向提升为授权。
+- **注册期一致性**：Gateway 启动 seed 会校验 Core MCP 声明与实际 `tools/list` 定义集合；不一致直接阻断启动。存量系统 Skill 包首次升级时若仅缺少当前版本新增的 `plugin.yaml`，启动会补写嵌入包中的声明并保留管理员编辑的 `SKILL.md` 与附件；已有声明非法时仍直接阻断启动。插件 MCP 的探测结果只用于收窄到声明白名单，不会把探测结果反向提升为授权。
 
 ---
 

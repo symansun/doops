@@ -241,7 +241,8 @@ func shellSingleQuote(s string) string {
 // SeedBuiltinSystemSkills indexes every builtin Skill package and materializes
 // its real directory under <dbDir>/skills/<slug>/. An existing package on disk
 // is authoritative and is never overwritten here, so an admin edit survives a
-// restart; only a first-time (or missing) package is written from the embed.
+// restart. Legacy packages missing the embedded plugin manifest receive that
+// declaration during migration before the package is validated.
 func (s *GatewayStore) SeedBuiltinSystemSkills(ctx context.Context) error {
 	nowMs := time.Now().UnixMilli()
 	for _, spec := range builtinSystemSkills {
@@ -319,6 +320,13 @@ func (s *GatewayStore) materializeBuiltinSkillPackage(ctx context.Context, spec 
 		return "", skillMD, files, nil
 	}
 	if diskMD, diskFiles, ok := s.readSkillFilesFromDisk(spec.Slug); ok {
+		migratedFiles := mergeEmbeddedBuiltinManifest(diskFiles, files)
+		if len(migratedFiles) != len(diskFiles) {
+			if _, err := s.writeSkillFilesToDisk(spec.Slug, diskMD, migratedFiles); err != nil {
+				return "", "", nil, err
+			}
+		}
+		diskFiles = migratedFiles
 		return "skills/" + spec.Slug, diskMD, diskFiles, nil
 	}
 	effectiveMD := skillMD
@@ -331,10 +339,29 @@ func (s *GatewayStore) materializeBuiltinSkillPackage(ctx context.Context, spec 
 			effectiveFiles = dbFiles
 		}
 	}
+	effectiveFiles = mergeEmbeddedBuiltinManifest(effectiveFiles, files)
 	if _, err := s.writeSkillFilesToDisk(spec.Slug, effectiveMD, effectiveFiles); err != nil {
 		return "", "", nil, err
 	}
 	return "skills/" + spec.Slug, effectiveMD, effectiveFiles, nil
+}
+
+func mergeEmbeddedBuiltinManifest(files, embeddedFiles []platformSkillFile) []platformSkillFile {
+	for _, file := range files {
+		if isPluginManifestFilePath(file.Path) {
+			return files
+		}
+	}
+	for _, file := range embeddedFiles {
+		if !isPluginManifestFilePath(file.Path) {
+			continue
+		}
+		merged := append([]platformSkillFile(nil), files...)
+		merged = append(merged, file)
+		sort.Slice(merged, func(i, j int) bool { return merged[i].Path < merged[j].Path })
+		return merged
+	}
+	return files
 }
 
 // storedBuiltinSkillContent returns the body an older build persisted in SQLite.

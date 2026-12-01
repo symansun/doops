@@ -200,6 +200,66 @@ func TestBuiltinSkillDiskMetadataDrivesIndex(t *testing.T) {
 	}
 }
 
+func TestBuiltinSkillLegacyPackageReceivesManifestMigration(t *testing.T) {
+	f := monitorEngineFixture(t)
+	slug := "inspect-vm-host"
+	skillDir := filepath.Join(f.store.dbDir, "skills", slug)
+	mdPath := filepath.Join(skillDir, "SKILL.md")
+	manifestPath := filepath.Join(skillDir, "plugin.yaml")
+	entryPath := filepath.Join(skillDir, "scripts", "inspect.sh")
+	originalManifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatalf("read embedded manifest: %v", err)
+	}
+	originalScript, err := os.ReadFile(entryPath)
+	if err != nil {
+		t.Fatalf("read embedded entrypoint: %v", err)
+	}
+	legacyMD, err := os.ReadFile(mdPath)
+	if err != nil {
+		t.Fatalf("read legacy skill body: %v", err)
+	}
+	const marker = "LEGACY_PACKAGE_EDIT"
+	if err := os.WriteFile(mdPath, append(legacyMD, []byte(marker)...), 0600); err != nil {
+		t.Fatalf("write legacy skill body: %v", err)
+	}
+	if err := os.Remove(manifestPath); err != nil {
+		t.Fatalf("remove legacy manifest: %v", err)
+	}
+
+	if err := f.store.SeedBuiltinSystemSkills(context.Background()); err != nil {
+		t.Fatalf("migrate legacy builtin package: %v", err)
+	}
+	migratedManifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatalf("read migrated manifest: %v", err)
+	}
+	if string(migratedManifest) != string(originalManifest) {
+		t.Fatalf("migration changed the embedded manifest")
+	}
+	migratedMD, err := os.ReadFile(mdPath)
+	if err != nil {
+		t.Fatalf("read migrated skill body: %v", err)
+	}
+	if !strings.Contains(string(migratedMD), marker) {
+		t.Fatalf("migration discarded the administrator skill edit")
+	}
+	migratedScript, err := os.ReadFile(entryPath)
+	if err != nil {
+		t.Fatalf("read migrated entrypoint: %v", err)
+	}
+	if string(migratedScript) != string(originalScript) {
+		t.Fatalf("migration changed the administrator entrypoint")
+	}
+	rec, err := f.store.GetPlatformSkill(context.Background(), TokenAuth{UserID: "system"}, slug)
+	if err != nil {
+		t.Fatalf("read migrated skill: %v", err)
+	}
+	if rec.UIManifestError != "" || rec.UIManifestJSON == "" {
+		t.Fatalf("migrated package has invalid UI metadata: %+v", rec)
+	}
+}
+
 // TestBuiltinSkillDispatchIsPackageDriven locks the SF-02 / D9 contract: neither
 // the builtin spec nor the platform skill record may carry a builtin_strategy /
 // strategy_id side channel. Dispatch is derived purely from the Skill package
