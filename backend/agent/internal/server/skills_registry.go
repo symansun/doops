@@ -624,17 +624,28 @@ func (s *GatewayStore) reconcileSkillDiskState(ctx context.Context, rec *platfor
 		metadataChanged = rec.Name != name || rec.Description != description
 		rec.Name = strings.TrimSpace(name)
 		rec.Description = strings.TrimSpace(description)
-		manifest, _, err := parseSkillUIManifestFromFiles(rec.Slug, diskFiles)
-		if err != nil {
-			return err
+		manifest, manifestJSON, manifestErr := parseSkillUIManifestFromFiles(rec.Slug, diskFiles)
+		if manifestErr != nil {
+			metadataChanged = metadataChanged || rec.UIManifestJSON != "" || rec.UIManifestError != manifestErr.Error()
+			rec.UIManifestJSON = ""
+			rec.UIManifestError = manifestErr.Error()
+		} else {
+			metadataChanged = metadataChanged || rec.UIManifestJSON != manifestJSON || rec.UIManifestError != ""
+			rec.UIManifestJSON = manifestJSON
+			rec.UIManifestError = ""
 		}
 		if manifest != nil {
 			category, err := platformSkillCategoryFromPluginCategory(manifest.Plugin.Category)
 			if err != nil {
-				return fmt.Errorf("legacy_system_skill_invalid_category: %s: %w", rec.Slug, err)
+				metadataChanged = metadataChanged || rec.UIManifestError != err.Error()
+				rec.UIManifestJSON = ""
+				rec.UIManifestError = err.Error()
+				manifest = nil
 			}
-			metadataChanged = metadataChanged || rec.Category != category
-			rec.Category = category
+			if manifest != nil {
+				metadataChanged = metadataChanged || rec.Category != category
+				rec.Category = category
+			}
 		}
 	}
 	diskSHA := computeSkillSHA256(diskMD, diskFiles)
@@ -660,8 +671,8 @@ func (s *GatewayStore) reconcileSkillDiskState(ctx context.Context, rec *platfor
 			}
 		}
 	} else if metadataChanged && s.db != nil && rec.Scope == "system" {
-		_, _ = s.db.ExecContext(ctx, `UPDATE platform_skills SET name=?, description=?, category=? WHERE slug=?`,
-			rec.Name, rec.Description, rec.Category, rec.Slug)
+		_, _ = s.db.ExecContext(ctx, `UPDATE platform_skills SET name=?, description=?, category=?, ui_manifest_json=?, ui_manifest_error=? WHERE slug=?`,
+			rec.Name, rec.Description, rec.Category, rec.UIManifestJSON, rec.UIManifestError, rec.Slug)
 	}
 	if includeBody {
 		rec.SkillMD = diskMD

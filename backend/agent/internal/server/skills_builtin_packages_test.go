@@ -294,6 +294,41 @@ func TestHistoricalSystemSkillWithoutManifestRemainsReadable(t *testing.T) {
 	t.Fatalf("historical system Skill %q was not returned", slug)
 }
 
+func TestHistoricalSystemSkillWithRetiredManifestInputRemainsReadable(t *testing.T) {
+	f := monitorEngineFixture(t)
+	const slug = "legacy-retired-catalog-input"
+	const skillMD = "---\nname: 历史目录 Skill\ndescription: 保留历史声明并记录兼容错误\nexec_mode: agent\n---\n"
+	if _, err := f.store.UpsertPlatformSkill(context.Background(), platformSkillRecord{
+		Slug:        slug,
+		Name:        "历史目录 Skill",
+		Description: "保留历史声明并记录兼容错误",
+		Scope:       "system",
+		Category:    "inspection",
+		Enabled:     true,
+		SkillMD:     skillMD,
+	}); err != nil {
+		t.Fatalf("seed historical system Skill: %v", err)
+	}
+	manifestPath := filepath.Join(f.store.skillStorageRoot(), slug, "plugin.yaml")
+	retiredManifest := "apiVersion: doops.sh/v1alpha1\nkind: SkillPlugin\nplugin:\n  id: skill." + slug + "\n  name: 历史目录 Skill\n  category: infrastructure\ncapabilities:\n  catalog_inputs:\n    - retired_catalog\n"
+	if err := os.WriteFile(manifestPath, []byte(retiredManifest), 0600); err != nil {
+		t.Fatalf("write retired manifest: %v", err)
+	}
+	items, err := f.store.ListPlatformSkills(context.Background(), TokenAuth{UserID: "system"}, "system", "", false)
+	if err != nil {
+		t.Fatalf("list historical Skill with retired manifest: %v", err)
+	}
+	for _, item := range items {
+		if item.Slug == slug {
+			if item.UIManifestError == "" || item.HasUIPlugin {
+				t.Fatalf("retired manifest was not recorded as an explicit compatibility error: %+v", item)
+			}
+			return
+		}
+	}
+	t.Fatalf("historical Skill %q was not returned", slug)
+}
+
 func TestPlatformSkillRowAcceptsLegacyNullColumns(t *testing.T) {
 	row := legacyNullPlatformSkillRow{}
 	store := &GatewayStore{}
