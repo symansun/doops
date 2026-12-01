@@ -16,7 +16,7 @@ DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugi
 4. **严格 CSP 不降级**：遵守 `next.config.mjs` 的生产安全响应头（无 `'unsafe-eval'`、`frame-ancestors 'none'`、`connect-src 'self'`），绝不支持在主窗口执行未受信任的第三方 JS。
 5. **双库一致与显式兼容**：SQLite 与 MySQL（8.4 / 8.0 / 5.7.22+）共享完全一致的表结构与迁移保障；新版控制台对接旧版 Gateway（`/v1/plugins` 返回 404）时显式按 `all-in-one` 兼容渲染并向管理员展示升级提示，不做静默降级。
 
-6. **包声明单一事实源**：核心内置 Skill 的 slug 索引只保留在运行时注册表中；名称、描述、分类、入口、目标形态和 MCP 依赖从 `skills_builtin/<slug>/SKILL.md` 与 `plugin.yaml` 解析。当前内置包首次升级仅缺少当前版本新增的 `plugin.yaml` 时，启动 seed 会补写嵌入包声明并保留管理员编辑内容；历史持久化系统 Skill 即使已退出当前内置目录，也按自身 `SKILL.md` 保持可读，存在声明时继续校验分类；当前内置包或历史包的已有声明非法时直接失败，不再依赖 Go 侧重复字段继续运行。
+6. **包声明单一事实源**：核心内置 Skill 的 slug 索引只保留在运行时注册表中；名称、描述、分类、入口、目标形态和 MCP 依赖从 `skills_builtin/<slug>/SKILL.md` 与 `plugin.yaml` 解析。当前内置包首次升级仅缺少当前版本新增的 `plugin.yaml` 时，启动 seed 会补写嵌入包声明并保留管理员编辑内容；历史持久化系统 Skill 即使已退出当前内置目录，也按自身 `SKILL.md` 保持可读，存在声明时继续校验分类，旧数据库中声明与存储路径列为 `NULL` 时按空值读取；当前内置包或历史包的已有声明非法时直接失败，不再依赖 Go 侧重复字段继续运行。
 
 ---
 

@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -290,6 +292,50 @@ func TestHistoricalSystemSkillWithoutManifestRemainsReadable(t *testing.T) {
 		return
 	}
 	t.Fatalf("historical system Skill %q was not returned", slug)
+}
+
+func TestPlatformSkillRowAcceptsLegacyNullColumns(t *testing.T) {
+	row := legacyNullPlatformSkillRow{}
+	store := &GatewayStore{}
+	got, err := store.scanPlatformSkillRow(row, "system", true, false)
+	if err != nil {
+		t.Fatalf("scan legacy platform Skill row: %v", err)
+	}
+	if got.Slug != "legacy-null-manifest" || got.UIManifestJSON != "" || got.UIManifestError != "" {
+		t.Fatalf("unexpected legacy platform Skill row: %+v", got)
+	}
+}
+
+type legacyNullPlatformSkillRow struct{}
+
+func (legacyNullPlatformSkillRow) Scan(dest ...any) error {
+	values := []any{
+		"legacy-null-manifest", "空声明历史 Skill", "兼容旧数据库 NULL 声明列", "system", "inspection",
+		1, "---\nname: 空声明历史 Skill\ndescription: 兼容旧数据库 NULL 声明列\n---\n", "[]", 0,
+		nil, "", "", "", int64(0), int64(0), int64(0), 0, nil, nil,
+	}
+	for i, target := range dest {
+		value := values[i]
+		switch typed := target.(type) {
+		case *string:
+			if value != nil {
+				*typed = value.(string)
+			}
+		case *int:
+			*typed = value.(int)
+		case *int64:
+			*typed = value.(int64)
+		case *sql.NullString:
+			if value == nil {
+				*typed = sql.NullString{}
+				continue
+			}
+			*typed = sql.NullString{String: value.(string), Valid: true}
+		default:
+			return fmt.Errorf("unsupported scan target %T", target)
+		}
+	}
+	return nil
 }
 
 // TestBuiltinSkillDispatchIsPackageDriven locks the SF-02 / D9 contract: neither

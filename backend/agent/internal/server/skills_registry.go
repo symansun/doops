@@ -550,21 +550,25 @@ type skillRowScanner interface {
 
 func (s *GatewayStore) scanPlatformSkillRow(sc skillRowScanner, userID string, isAdmin bool, includeBody bool) (platformSkillRecord, error) {
 	var (
-		rec        platformSkillRecord
-		enabled    int
-		skillMD    string
-		filesJSON  string
-		fileCount  int
-		storageDir string
+		rec            platformSkillRecord
+		enabled        int
+		skillMD        string
+		filesJSON      string
+		fileCount      int
+		storageDir     sql.NullString
+		uiManifestJSON sql.NullString
+		uiManifestErr  sql.NullString
 	)
 	if err := sc.Scan(
 		&rec.Slug, &rec.Name, &rec.Description, &rec.Scope, &rec.Category,
 		&enabled, &skillMD, &filesJSON, &fileCount, &storageDir, &rec.SHA256, &rec.OwnerID, &rec.OwnerName,
 		&rec.CreatedAtMs, &rec.UpdatedAtMs, &rec.LastRunAtMs, &rec.RunCount,
-		&rec.UIManifestJSON, &rec.UIManifestError,
+		&uiManifestJSON, &uiManifestErr,
 	); err != nil {
 		return rec, err
 	}
+	rec.UIManifestJSON = uiManifestJSON.String
+	rec.UIManifestError = uiManifestErr.String
 	rec.Enabled = enabled != 0
 	var legacyFiles []platformSkillFile
 	if filesJSON != "" && filesJSON != "[]" {
