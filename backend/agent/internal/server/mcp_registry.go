@@ -29,6 +29,9 @@ type platformMCPServerRecord struct {
 	Enabled         bool              `json:"enabled"`
 	AutoStart       bool              `json:"auto_start"`
 	ToolTimeoutSecs int               `json:"tool_timeout_secs"`
+	TargetModes     []string          `json:"target_modes,omitempty"`
+	ReadTools       []string          `json:"read_tools,omitempty"`
+	ApplyTools      []string          `json:"apply_tools,omitempty"`
 	LastProbeStatus string            `json:"last_probe_status,omitempty"`
 	LastProbeError  string            `json:"last_probe_error,omitempty"`
 	LastProbeAtMs   int64             `json:"last_probe_at_ms,omitempty"`
@@ -123,23 +126,37 @@ var builtinSystemMCPServers = []platformMCPServerRecord{
 func (s *GatewayStore) SeedBuiltinSystemMCPServers(ctx context.Context) error {
 	nowMs := time.Now().UnixMilli()
 	for _, spec := range builtinSystemMCPServers {
+		if len(spec.Args) == 0 {
+			return fmt.Errorf("builtin MCP server %q has no domain argument", spec.Slug)
+		}
+		contract, ok := coreMCPContractForDomain(spec.Args[len(spec.Args)-1])
+		if !ok || contract.ServerSlug != spec.Slug {
+			return fmt.Errorf("builtin MCP server %q has no matching core contract", spec.Slug)
+		}
 		var exists int
 		if err := s.db.QueryRowContext(ctx, `SELECT 1 FROM platform_mcp_servers WHERE slug=?`, spec.Slug).Scan(&exists); err == nil {
+			readToolsJSON, _ := json.Marshal(coreMCPReadToolsForTarget(contract.Domain, true))
+			applyToolsJSON, _ := json.Marshal(coreMCPApplyToolsForTarget(contract.Domain, true))
+			if _, err := s.db.ExecContext(ctx, `UPDATE platform_mcp_servers SET read_tools_json=?, apply_tools_json=? WHERE slug=? AND scope='system'`, string(readToolsJSON), string(applyToolsJSON), spec.Slug); err != nil {
+				return err
+			}
 			continue
 		}
 		argsJSON, _ := json.Marshal(spec.Args)
+		readToolsJSON, _ := json.Marshal(coreMCPReadToolsForTarget(contract.Domain, true))
+		applyToolsJSON, _ := json.Marshal(coreMCPApplyToolsForTarget(contract.Domain, true))
 		_, err := s.db.ExecContext(ctx, gatewayUpsertSQL(gatewayUpsert{
 			insert: `INSERT INTO platform_mcp_servers (
-			slug, name, description, scope, transport, command, args_json, url, env_json, headers_json,
+				slug, name, description, scope, transport, command, args_json, url, env_json, headers_json, target_modes_json, read_tools_json, apply_tools_json,
 			enabled, auto_start, tool_timeout_secs, tools_json, owner_id, owner_name, last_probe_error, created_at_ms, updated_at_ms
-		) VALUES (?, ?, ?, 'system', ?, ?, ?, '', '{}', '{}', 1, 1, ?, '[]', 'system', 'system', '', ?, ?)`,
+			) VALUES (?, ?, ?, 'system', ?, ?, ?, '', '{}', '{}', '[]', ?, ?, 1, 1, ?, '[]', 'system', 'system', '', ?, ?)`,
 			// The caller skipped the insert when the slug already exists, so slug
 			// (the table's primary key) is the only conflict INSERT OR IGNORE had
 			// to absorb; an existing row must stay exactly as stored.
 			target:    []string{"slug"},
 			doNothing: true,
 		}),
-			spec.Slug, spec.Name, spec.Description, spec.Transport, spec.Command, string(argsJSON), spec.ToolTimeoutSecs, nowMs, nowMs,
+			spec.Slug, spec.Name, spec.Description, spec.Transport, spec.Command, string(argsJSON), string(readToolsJSON), string(applyToolsJSON), spec.ToolTimeoutSecs, nowMs, nowMs,
 		)
 		if err != nil {
 			return err
@@ -154,13 +171,16 @@ func (s *GatewayStore) scanPlatformMCPServerRow(sc skillRowScanner, userID strin
 		argsRaw    string
 		envRaw     string
 		headersRaw string
+		targetRaw  string
+		readRaw    string
+		applyRaw   string
 		toolsRaw   string
 		enabledInt int
 		autoStart  int
 	)
 	if err := sc.Scan(
 		&rec.Slug, &rec.Name, &rec.Description, &rec.Scope, &rec.Transport, &rec.Command, &argsRaw, &rec.URL,
-		&envRaw, &headersRaw, &enabledInt, &autoStart, &rec.ToolTimeoutSecs,
+		&envRaw, &headersRaw, &targetRaw, &readRaw, &applyRaw, &enabledInt, &autoStart, &rec.ToolTimeoutSecs,
 		&rec.LastProbeStatus, &rec.LastProbeError, &rec.LastProbeAtMs, &rec.LastLatencyMs, &toolsRaw,
 		&rec.OwnerID, &rec.OwnerName, &rec.CreatedAtMs, &rec.UpdatedAtMs,
 	); err != nil {
@@ -169,8 +189,14 @@ func (s *GatewayStore) scanPlatformMCPServerRow(sc skillRowScanner, userID strin
 	rec.Enabled = enabledInt != 0
 	rec.AutoStart = autoStart != 0
 	rec.Args = []string{}
+	rec.ReadTools = []string{}
+	rec.ApplyTools = []string{}
+	rec.TargetModes = []string{}
 	rec.Tools = []mcpToolMeta{}
 	_ = json.Unmarshal([]byte(argsRaw), &rec.Args)
+	_ = json.Unmarshal([]byte(readRaw), &rec.ReadTools)
+	_ = json.Unmarshal([]byte(applyRaw), &rec.ApplyTools)
+	_ = json.Unmarshal([]byte(targetRaw), &rec.TargetModes)
 	envMap, err := s.decodePlatformMCPSecretMap(rec.Slug, "env", envRaw)
 	if err != nil {
 		return rec, err
@@ -197,7 +223,7 @@ func (s *GatewayStore) scanPlatformMCPServerRow(sc skillRowScanner, userID strin
 func (s *GatewayStore) ListPlatformMCPServers(ctx context.Context, auth TokenAuth) ([]platformMCPServerRecord, error) {
 	isAdmin := auth.UserID == "system" || (auth.UserID != "" && s.UserIsPlatformAdmin(auth.UserID))
 	rows, err := s.readDB().QueryContext(ctx, `SELECT slug, name, description, scope, transport, command, args_json, url,
-		env_json, headers_json, enabled, auto_start, tool_timeout_secs,
+		env_json, headers_json, target_modes_json, read_tools_json, apply_tools_json, enabled, auto_start, tool_timeout_secs,
 		last_probe_status, last_probe_error, last_probe_at_ms, last_latency_ms, tools_json,
 		owner_id, owner_name, created_at_ms, updated_at_ms
 		FROM platform_mcp_servers ORDER BY (scope='system') DESC, updated_at_ms DESC, slug ASC`)
@@ -222,7 +248,7 @@ func (s *GatewayStore) ListPlatformMCPServers(ctx context.Context, auth TokenAut
 func (s *GatewayStore) GetPlatformMCPServer(ctx context.Context, auth TokenAuth, slug string) (platformMCPServerRecord, error) {
 	isAdmin := auth.UserID == "system" || (auth.UserID != "" && s.UserIsPlatformAdmin(auth.UserID))
 	row := s.readDB().QueryRowContext(ctx, `SELECT slug, name, description, scope, transport, command, args_json, url,
-		env_json, headers_json, enabled, auto_start, tool_timeout_secs,
+		env_json, headers_json, target_modes_json, read_tools_json, apply_tools_json, enabled, auto_start, tool_timeout_secs,
 		last_probe_status, last_probe_error, last_probe_at_ms, last_latency_ms, tools_json,
 		owner_id, owner_name, created_at_ms, updated_at_ms
 		FROM platform_mcp_servers WHERE slug=?`, slug)
@@ -243,6 +269,9 @@ func (s *GatewayStore) UpsertPlatformMCPServer(ctx context.Context, rec platform
 	}
 	rec.UpdatedAtMs = nowMs
 	argsJSON, _ := json.Marshal(rec.Args)
+	targetModesJSON, _ := json.Marshal(rec.TargetModes)
+	readToolsJSON, _ := json.Marshal(rec.ReadTools)
+	applyToolsJSON, _ := json.Marshal(rec.ApplyTools)
 	envStored, err := s.encodePlatformMCPSecretMap(rec.Slug, "env", rec.Env)
 	if err != nil {
 		return rec, err
@@ -261,9 +290,9 @@ func (s *GatewayStore) UpsertPlatformMCPServer(ctx context.Context, rec platform
 	if rec.AutoStart {
 		autoInt = 1
 	}
-	_, err = s.db.ExecContext(ctx, gatewayUpsertSQL(gatewayUpsert{insert: "INSERT INTO platform_mcp_servers (\n\t\tslug, name, description, scope, transport, command, args_json, url, env_json, headers_json,\n\t\tenabled, auto_start, tool_timeout_secs, tools_json, owner_id, owner_name, last_probe_error, created_at_ms, updated_at_ms\n\t) VALUES (?, ?, ?, 'custom', ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, '', ?, ?)", target: []string{"slug"}, set: []string{"name=excluded.name", "description=excluded.description", "transport=excluded.transport", "command=excluded.command", "args_json=excluded.args_json", "url=excluded.url", "env_json=excluded.env_json", "headers_json=excluded.headers_json", "enabled=excluded.enabled", "auto_start=excluded.auto_start", "tool_timeout_secs=excluded.tool_timeout_secs", "updated_at_ms=excluded.updated_at_ms"}}),
+	_, err = s.db.ExecContext(ctx, gatewayUpsertSQL(gatewayUpsert{insert: "INSERT INTO platform_mcp_servers (\n\t\tslug, name, description, scope, transport, command, args_json, url, env_json, headers_json, target_modes_json, read_tools_json, apply_tools_json,\n\t\tenabled, auto_start, tool_timeout_secs, tools_json, owner_id, owner_name, last_probe_error, created_at_ms, updated_at_ms\n\t) VALUES (?, ?, ?, 'custom', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, '', ?, ?)", target: []string{"slug"}, set: []string{"name=excluded.name", "description=excluded.description", "transport=excluded.transport", "command=excluded.command", "args_json=excluded.args_json", "url=excluded.url", "env_json=excluded.env_json", "headers_json=excluded.headers_json", "target_modes_json=excluded.target_modes_json", "read_tools_json=excluded.read_tools_json", "apply_tools_json=excluded.apply_tools_json", "enabled=excluded.enabled", "auto_start=excluded.auto_start", "tool_timeout_secs=excluded.tool_timeout_secs", "updated_at_ms=excluded.updated_at_ms"}}),
 		rec.Slug, rec.Name, rec.Description, rec.Transport, rec.Command, string(argsJSON), rec.URL,
-		envStored, headersStored, enabledInt, autoInt, rec.ToolTimeoutSecs,
+		envStored, headersStored, string(targetModesJSON), string(readToolsJSON), string(applyToolsJSON), enabledInt, autoInt, rec.ToolTimeoutSecs,
 		rec.OwnerID, rec.OwnerName, rec.CreatedAtMs, rec.UpdatedAtMs,
 	)
 	return rec, err
@@ -321,6 +350,9 @@ func (r platformMCPServerRecord) toAgentEntry() agentMCPServerEntry {
 		Headers:         r.Headers,
 		AutoStart:       r.AutoStart,
 		ToolTimeoutSecs: r.ToolTimeoutSecs,
+		TargetModes:     append([]string(nil), r.TargetModes...),
+		ReadTools:       append([]string(nil), r.ReadTools...),
+		ApplyTools:      append([]string(nil), r.ApplyTools...),
 		ProbedTools:     probed,
 	}
 }
@@ -336,6 +368,9 @@ type mcpMutationRequest struct {
 	URL             string             `json:"url,omitempty"`
 	Env             map[string]string  `json:"env,omitempty"`
 	Headers         map[string]string  `json:"headers,omitempty"`
+	TargetModes     []string           `json:"target_modes,omitempty"`
+	ReadTools       []string           `json:"read_tools,omitempty"`
+	ApplyTools      []string           `json:"apply_tools,omitempty"`
 	Enabled         *bool              `json:"enabled,omitempty"`
 	AutoStart       *bool              `json:"auto_start,omitempty"`
 	ToolTimeoutSecs int                `json:"tool_timeout_secs,omitempty"`
@@ -490,6 +525,15 @@ func (h *GatewayHub) applyPlatformMCPMutation(ctx context.Context, auth TokenAut
 			if transportNorm != "stdio" && headersMap == nil {
 				headersMap = existing.Headers
 			}
+			if req.ReadTools == nil {
+				req.ReadTools = existing.ReadTools
+			}
+			if req.ApplyTools == nil {
+				req.ApplyTools = existing.ApplyTools
+			}
+			if req.TargetModes == nil {
+				req.TargetModes = existing.TargetModes
+			}
 		}
 		if transportNorm == "stdio" {
 			headersMap = nil
@@ -506,6 +550,9 @@ func (h *GatewayHub) applyPlatformMCPMutation(ctx context.Context, auth TokenAut
 			Headers:         headersMap,
 			AutoStart:       req.AutoStart == nil || *req.AutoStart,
 			ToolTimeoutSecs: req.ToolTimeoutSecs,
+			TargetModes:     req.TargetModes,
+			ReadTools:       req.ReadTools,
+			ApplyTools:      req.ApplyTools,
 		}
 		if err := validateMCPServerEntry(&entry); err != nil {
 			finish("invalid_mcp_config")
@@ -550,6 +597,9 @@ func (h *GatewayHub) applyPlatformMCPMutation(ctx context.Context, auth TokenAut
 			Enabled:         enabled,
 			AutoStart:       entry.AutoStart,
 			ToolTimeoutSecs: entry.ToolTimeoutSecs,
+			TargetModes:     entry.TargetModes,
+			ReadTools:       entry.ReadTools,
+			ApplyTools:      entry.ApplyTools,
 			OwnerID:         ownerID,
 			OwnerName:       ownerName,
 		}

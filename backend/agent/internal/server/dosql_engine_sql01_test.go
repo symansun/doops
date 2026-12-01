@@ -58,11 +58,11 @@ func TestSQL01DirectPromptPolicyLintAndOverride(t *testing.T) {
 }
 
 func TestSQL01DoagentAllowedToolsIncludesExecOnApply(t *testing.T) {
-	askTools := doagentAllowedTools(false, "dosql", true)
+	askTools := doagentAllowedTools(false, "dosql", true, "")
 	if !containsDoSQLString(askTools, "mcp_dosql_read") || containsDoSQLString(askTools, "mcp_dosql_exec") {
 		t.Fatalf("ask tools mismatch: %v", askTools)
 	}
-	applyTools := doagentAllowedTools(true, "dosql", true)
+	applyTools := doagentAllowedTools(true, "dosql", true, "")
 	if !containsDoSQLString(applyTools, "mcp_dosql_read") || !containsDoSQLString(applyTools, "mcp_dosql_exec") {
 		t.Fatalf("apply tools must include both mcp_dosql_read and mcp_dosql_exec: %v", applyTools)
 	}

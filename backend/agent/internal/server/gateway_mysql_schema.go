@@ -476,6 +476,9 @@ func gatewayMySQLEnsurePluginPhase2Columns(ctx context.Context, db *sql.DB) ([]s
 		{table: "platform_skills", column: "ui_manifest_json", definition: "MEDIUMTEXT NOT NULL"},
 		{table: "platform_skills", column: "ui_manifest_error", definition: "MEDIUMTEXT NOT NULL"},
 		{table: "monitor_schedules", column: "inputs_json", definition: "MEDIUMTEXT NOT NULL"},
+		{table: "platform_mcp_servers", column: "read_tools_json", definition: "MEDIUMTEXT NOT NULL"},
+		{table: "platform_mcp_servers", column: "apply_tools_json", definition: "MEDIUMTEXT NOT NULL"},
+		{table: "platform_mcp_servers", column: "target_modes_json", definition: "MEDIUMTEXT NOT NULL"},
 	}
 	added := make([]string, 0, len(specs))
 	for _, spec := range specs {

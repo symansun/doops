@@ -10,6 +10,16 @@
 
 ### Changed
 
+- 收紧目标能力边界：Kubernetes API 不可用时，`mcp_doops_k8s_read` 与 `mcp_doops_helm` 均不再暴露；MCP 运行时对旧会话或直接调用返回结构化的 `kubernetes_unavailable` 校验错误，保留真实原因并阻止执行。
+
+- 巡检调度补齐目标形态执行层校验：Skill 包 `plugin.yaml` 的 `capabilities.target_modes` 现在由监控引擎在向下发执行前逐对强制校验（此前仅前端导航过滤）。目标已上报的运行模式确定不在 Skill 声明集合内时，该项以 `status=skipped`、`reason=target_mode_mismatch` 记录并拒绝下发；目标尚未上报模式时保持 fail-open。全部配对被跳过的 run 以「未执行任何巡检项」的明确构成原因判 `failed`，混合范围中真实执行的配对正常聚合，跳过项不计入通过或严重证据。
+
+- 修复外部插件 MCP 的能力与授权声明断链：`plugin.yaml` 中的 `target_modes`、`read_tools`/`apply_tools` 现在持久化到 Gateway、同步到 Agent，并分别约束目标形态、普通会话与 `--apply` 会话。Agent 只暴露目标形态匹配且同时出现在声明工具集合与现场 `tools/list` 结果中的工具，探测到但未声明的工具不再自动获得调用权限。
+
+- 收敛 AI 原生 Skill 元数据事实源：内置 Skill 的名称、描述、分类与入口不再在 Go 注册表重复维护，改由包内 `SKILL.md` 与 `plugin.yaml` 解析；启动 seed、磁盘重载和系统 Skill 重置遇到非法包声明直接失败，避免元数据漂移后继续执行。
+
+- 建立 Core MCP 注册合约：`doops` / `dosql` 的工具清单由统一 Core contract 驱动，并在 Gateway 启动 seed 时校验声明与实际运行时工具定义；Core MCP 继续承担授权、审计与确定性执行，外部插件 MCP 继续通过自身 `plugin.yaml` 独立注册和白名单治理。
+
 - 全站前端彻底框架化重构（标准 **shadcn/ui + Radix UI + Tailwind CSS v4 + TanStack Table v8**），消除手写 CSS 组件、任意 `px` 布局与硬编码色值：
   - **框架底座与标准设计令牌**：新增标准 `components.json`，引入 `@radix-ui/react-{slot,select,label,checkbox,switch}` 与 `@tanstack/react-table`；`app/globals.css` 恢复 Tailwind v4 标准 `rem` 字号标尺（仅保留语义 `text-2xs`）并补齐 OKLCH `--sidebar-*` 令牌，移除 250+ 行手写 `.btn`/`.input`/`.segmented`/`.page-tab`/`.checkbox`/`.status-*` CSS 类；`app/console/console.css` 清除全部硬编码 hex 色值与手写侧栏样式，仅保留 `@agent-cloud/agent-ui` 作用域适配；
   - **统一组件原语体系**：全面补齐 `Button`（CVA + `asChild`）、`Input`/`Textarea`/`Label`、`Checkbox`/`RadixCheckbox`/`Switch`、Radix `Select`（替代手算 `getBoundingClientRect` 像素定位并保持 `FormData` / AI 表单辅助兼容）、`Sheet`、`Sidebar`、`DataTable`、`PageHeader`/`PageSection`/`StatCard`/`FilterBar`/`EmptyState`、`Skeleton`、`PortalContainer`，并删除重复的 `components/ui/modal.tsx`；

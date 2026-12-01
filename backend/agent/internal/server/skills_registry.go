@@ -253,6 +253,10 @@ func (s *GatewayStore) SeedBuiltinSystemSkills(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		metadata, err := parseBuiltinSkillPackageMetadata(spec.Slug, effectiveMD, effectiveFiles)
+		if err != nil {
+			return err
+		}
 		sha := computeSkillSHA256(effectiveMD, effectiveFiles)
 		fileCount := len(effectiveFiles)
 		_, uiManifestJSON, uiManifestErr := parseSkillUIManifestFromFiles(spec.Slug, effectiveFiles)
@@ -281,7 +285,7 @@ func (s *GatewayStore) SeedBuiltinSystemSkills(ctx context.Context) error {
 			target:    []string{"slug"},
 			doNothing: true,
 		}),
-			spec.Slug, spec.Name, spec.Description, spec.Category,
+			spec.Slug, metadata.Name, metadata.Description, metadata.Category,
 			dbSkillMD, dbFilesJSON, fileCount, storageDir, sha, nowMs, nowMs, uiManifestJSON, uiManifestErrStr)
 		if err != nil {
 			return err
@@ -454,10 +458,6 @@ func (s *GatewayStore) ListPlatformSkills(ctx context.Context, auth TokenAuth, s
 		where = append(where, "scope=?")
 		args = append(args, scopeFilter)
 	}
-	if categoryFilter != "" {
-		where = append(where, "category=?")
-		args = append(args, categoryFilter)
-	}
 	if !isAdmin {
 		where = append(where, "(scope='system' OR owner_id=?)")
 		args = append(args, auth.UserID)
@@ -485,10 +485,17 @@ func (s *GatewayStore) ListPlatformSkills(ctx context.Context, auth TokenAuth, s
 		return nil, err
 	}
 	rows.Close()
+	filtered := out[:0]
 	for i := range out {
-		s.reconcileSkillDiskState(ctx, &out[i], includeBody)
+		if err := s.reconcileSkillDiskState(ctx, &out[i], includeBody); err != nil {
+			return nil, err
+		}
+		if categoryFilter != "" && out[i].Category != categoryFilter {
+			continue
+		}
+		filtered = append(filtered, out[i])
 	}
-	return out, nil
+	return filtered, nil
 }
 
 func (s *GatewayStore) GetPlatformSkill(ctx context.Context, auth TokenAuth, slug string) (platformSkillRecord, error) {
@@ -504,7 +511,9 @@ func (s *GatewayStore) GetPlatformSkill(ctx context.Context, auth TokenAuth, slu
 	if !isAdmin && rec.Scope != "system" && rec.OwnerID != auth.UserID {
 		return platformSkillRecord{}, sql.ErrNoRows
 	}
-	s.reconcileSkillDiskState(ctx, &rec, true)
+	if err := s.reconcileSkillDiskState(ctx, &rec, true); err != nil {
+		return platformSkillRecord{}, err
+	}
 	return rec, nil
 }
 
@@ -561,13 +570,25 @@ func (s *GatewayStore) scanPlatformSkillRow(sc skillRowScanner, userID string, i
 // reconcileSkillDiskState loads disk-backed Skill bodies and, when manual disk
 // edits changed the package SHA-256, re-parses plugin.yaml and refreshes the DB
 // index after any open SQL rows cursor has been closed.
-func (s *GatewayStore) reconcileSkillDiskState(ctx context.Context, rec *platformSkillRecord, includeBody bool) {
+func (s *GatewayStore) reconcileSkillDiskState(ctx context.Context, rec *platformSkillRecord, includeBody bool) error {
 	diskMD, diskFiles, ok := s.readSkillFilesFromDisk(rec.Slug)
 	if !ok {
-		return
+		return nil
+	}
+	metadataChanged := false
+	if rec.Scope == "system" {
+		metadata, err := parseBuiltinSkillPackageMetadata(rec.Slug, diskMD, diskFiles)
+		if err != nil {
+			return err
+		}
+		metadataChanged = rec.Name != metadata.Name || rec.Description != metadata.Description || rec.Category != metadata.Category
+		rec.Name = metadata.Name
+		rec.Description = metadata.Description
+		rec.Category = metadata.Category
 	}
 	diskSHA := computeSkillSHA256(diskMD, diskFiles)
 	if diskSHA != rec.SHA256 {
+		metadataChanged = true
 		_, newManifestJSON, newManifestErr := parseSkillUIManifestFromFiles(rec.Slug, diskFiles)
 		newErrStr := ""
 		if newManifestErr != nil {
@@ -579,9 +600,17 @@ func (s *GatewayStore) reconcileSkillDiskState(ctx context.Context, rec *platfor
 		rec.UIManifestJSON = newManifestJSON
 		rec.UIManifestError = newErrStr
 		if s.db != nil {
-			_, _ = s.db.ExecContext(ctx, `UPDATE platform_skills SET sha256=?, file_count=?, ui_manifest_json=?, ui_manifest_error=? WHERE slug=?`,
-				diskSHA, len(diskFiles), newManifestJSON, newErrStr, rec.Slug)
+			if rec.Scope == "system" {
+				_, _ = s.db.ExecContext(ctx, `UPDATE platform_skills SET name=?, description=?, category=?, sha256=?, file_count=?, ui_manifest_json=?, ui_manifest_error=? WHERE slug=?`,
+					rec.Name, rec.Description, rec.Category, diskSHA, len(diskFiles), newManifestJSON, newErrStr, rec.Slug)
+			} else {
+				_, _ = s.db.ExecContext(ctx, `UPDATE platform_skills SET sha256=?, file_count=?, ui_manifest_json=?, ui_manifest_error=? WHERE slug=?`,
+					diskSHA, len(diskFiles), newManifestJSON, newErrStr, rec.Slug)
+			}
 		}
+	} else if metadataChanged && s.db != nil && rec.Scope == "system" {
+		_, _ = s.db.ExecContext(ctx, `UPDATE platform_skills SET name=?, description=?, category=? WHERE slug=?`,
+			rec.Name, rec.Description, rec.Category, rec.Slug)
 	}
 	if includeBody {
 		rec.SkillMD = diskMD
@@ -591,6 +620,7 @@ func (s *GatewayStore) reconcileSkillDiskState(ctx context.Context, rec *platfor
 		rec.ExecMode = resolveSkillExecMode(rec.SkillMD, rec.Entrypoint)
 	}
 	rec.HasUIPlugin = rec.UIManifestJSON != "" && rec.UIManifestError == ""
+	return nil
 }
 
 func (s *GatewayStore) UpsertPlatformSkill(ctx context.Context, rec platformSkillRecord) (platformSkillRecord, error) {
@@ -727,6 +757,9 @@ func (s *GatewayStore) reconcilePluginDeclaredMCPServer(
 		Enabled:         enabled,
 		AutoStart:       true,
 		ToolTimeoutSecs: ms.ToolTimeoutSecs,
+		TargetModes:     append([]string(nil), nextManifest.Capabilities.TargetModes...),
+		ReadTools:       append([]string(nil), ms.ReadTools...),
+		ApplyTools:      append([]string(nil), ms.ApplyTools...),
 		OwnerID:         ownerID,
 		OwnerName:       ownerName,
 	})
@@ -1095,13 +1128,18 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 				writeSkillMutationError(500, "builtin_skill_load_failed", "加载系统内置 Skill 包失败")
 				return
 			}
+			metadata, err := parseBuiltinSkillPackageMetadata(found.Slug, builtinMD, builtinFiles)
+			if err != nil {
+				writeSkillMutationError(500, "builtin_skill_metadata_invalid", "系统内置 Skill 包元数据无效")
+				return
+			}
 			existing, _ := h.store.GetPlatformSkill(r.Context(), TokenAuth{UserID: "system"}, slug)
 			saved, err := h.store.UpsertPlatformSkill(r.Context(), platformSkillRecord{
 				Slug:        found.Slug,
-				Name:        found.Name,
-				Description: found.Description,
+				Name:        metadata.Name,
+				Description: metadata.Description,
 				Scope:       "system",
-				Category:    found.Category,
+				Category:    metadata.Category,
 				Enabled:     true,
 				SkillMD:     builtinMD,
 				Files:       builtinFiles,

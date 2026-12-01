@@ -132,7 +132,7 @@ func (r targetRuntime) promptFacts() string {
 	case r.Container:
 		process = "独立容器内（非 Kubernetes 编排）"
 	}
-	kubernetes := "不可用（未配置或当前不可达），本会话不提供 `mcp_doops_k8s_read`"
+	kubernetes := "不可用（未配置或当前不可达），本会话不提供 `mcp_doops_k8s_read` 或 `mcp_doops_helm`"
 	if r.Kubernetes {
 		kubernetes = "可用"
 	}

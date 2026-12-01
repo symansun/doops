@@ -284,7 +284,8 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 			}
 
 			// Offline Agent check — never silently skipped!
-			if h.getAgent(t.Cluster, t.Instance) == nil {
+			agent := h.getAgent(t.Cluster, t.Instance)
+			if agent == nil {
 				nowMs := time.Now().UnixMilli()
 				mu.Lock()
 				offlineCount++
@@ -334,6 +335,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 				mu.Unlock()
 				return
 			}
+			targetSnapshot := agent.snapshot()
 
 			if hasCommand {
 				item := h.runCommandInspection(ctx, plan.Auth, t, runID, plan.Command, plan.Prompt, selectedSkills)
@@ -345,6 +347,12 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 				// entrypoint runs its deterministic script, otherwise the AI drives it.
 				for _, sk := range selectedSkills {
 					var item monitorRunItemRecord
+					if incompatible := skillTargetModeIncompatibility(sk, targetSnapshot); incompatible != "" {
+						mu.Lock()
+						allItems = append(allItems, newTargetModeMismatchItem(runID, t, sk, skillCollectorMethod(sk, hasCustomAction), targetSnapshot, tStart))
+						mu.Unlock()
+						continue
+					}
 					runInputs := plan.Inputs
 					if len(runInputs) == 0 && len(plan.RawInputs) > 0 && len(selectedSkills) == 1 {
 						validatedEnv, _, errCode, errMsg, status := validatePluginRunInputs(
@@ -392,6 +400,12 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 			// the retired native strategy; unmappable assets are reported, not dropped.
 			for _, sk := range retestSkills {
 				var item monitorRunItemRecord
+				if incompatible := skillTargetModeIncompatibility(sk, targetSnapshot); incompatible != "" {
+					mu.Lock()
+					allItems = append(allItems, newTargetModeMismatchItem(runID, t, sk, skillCollectorMethod(sk, hasCustomAction), targetSnapshot, tStart))
+					mu.Unlock()
+					continue
+				}
 				dispatchMode := resolveSkillDispatchMode(sk, hasCustomAction)
 				if dispatchMode == skillExecModeScript {
 					item = h.runSkillScriptInspection(ctx, plan.Auth, t, runID, sk, dispatchMode, nil)
@@ -429,7 +443,19 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 	hasCritical := false
 	hasWarning := false
 	hasError := false
+	executedItems := 0
+	modeMismatchItems := 0
 	for _, item := range allItems {
+		switch {
+		case item.Status == "offline":
+			// Offline gaps are counted through offlineCount, not item execution.
+		case item.Status == "skipped":
+			if item.Reason == "target_mode_mismatch" {
+				modeMismatchItems++
+			}
+		default:
+			executedItems++
+		}
 		if item.Status == "error" {
 			hasError = true
 		}
@@ -467,6 +493,12 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 		// decided from the plan, not guessed from the empty result.
 		run.Status = "failed"
 		run.Summary = fmt.Sprintf("未执行任何巡检项：%s（覆盖 %d 个在线目标）", monitorEmptyRunReason(plan, selectedSkills), run.TotalTargets)
+	case executedItems == 0:
+		// Every online item was refused before execution (target mode mismatch, or a
+		// mix of offline gaps and refused pairs): nothing was inspected, so this is a
+		// failed run with a decidable reason rather than a pass built on zero checks.
+		run.Status = "failed"
+		run.Summary = fmt.Sprintf("未执行任何巡检项：%s（覆盖 %d 个在线目标）", monitorUnexecutedRunReason(offlineCount, modeMismatchItems, len(allItems)), len(targets)-offlineCount)
 	case offlineCount > 0 || hasError:
 		run.Status = "partial"
 		run.Summary = fmt.Sprintf("部分完成：离线 %d，通过 %d，告警 %d，严重 %d", offlineCount, run.PassedChecks, run.WarningChecks, run.FailedChecks)
@@ -511,6 +543,23 @@ func monitorEmptyRunReason(plan monitorRunPlan, selectedSkills []platformSkillRe
 		return "请求未指定任何可执行的 Skill、提示词或命令"
 	}
 	return "目标无适用资产"
+}
+
+// monitorUnexecutedRunReason names why a run whose items were all refused or
+// offline produced zero executed inspections, so the failed summary carries
+// the composition of the gap instead of a generic apology.
+func monitorUnexecutedRunReason(offlineCount, modeMismatchItems, totalItems int) string {
+	var parts []string
+	if offlineCount > 0 {
+		parts = append(parts, fmt.Sprintf("目标离线 %d 个", offlineCount))
+	}
+	if modeMismatchItems > 0 {
+		parts = append(parts, fmt.Sprintf("目标运行模式与 Skill 声明的 target_modes 不匹配跳过 %d 项", modeMismatchItems))
+	}
+	if len(parts) == 0 {
+		return fmt.Sprintf("全部 %d 项巡检均未执行", totalItems)
+	}
+	return strings.Join(parts, "，")
 }
 
 // Use the metadata selected under the execution lease. A later registry read
@@ -1114,6 +1163,66 @@ func skillCollectorMethod(sk platformSkillRecord, hasCustomAction bool) string {
 		return "skill_script"
 	}
 	return "agent_skill"
+}
+
+// skillTargetModes decodes the Skill package's declared target modes from its
+// validated plugin.yaml projection. A missing or invalid manifest declares no
+// restriction, matching the console resolver semantics.
+func skillTargetModes(sk platformSkillRecord) []string {
+	manifest := decodeStoredSkillUIManifest(sk.UIManifestJSON)
+	if manifest == nil {
+		return nil
+	}
+	return manifest.Capabilities.TargetModes
+}
+
+// skillTargetModeIncompatibility reports the certain dispatch-level mismatch
+// between a Skill's declared target_modes and the target's reported runtime
+// mode: an empty declaration is unrestricted, an unknown target mode cannot be
+// proven incompatible (fail open), and only a reported mode outside the
+// declared set is refused before execution. Deliberately this does not gate
+// on kubernetes_available: the Kubernetes inspection contract treats an
+// unreachable API as a check finding of the target, not as a missing runtime
+// capability, unlike the model-facing mcp_doops_k8s_read tool surface.
+func skillTargetModeIncompatibility(sk platformSkillRecord, target GatewayTarget) string {
+	declared := skillTargetModes(sk)
+	if len(declared) == 0 {
+		return ""
+	}
+	mode := strings.ToLower(strings.TrimSpace(target.Mode))
+	if mode == "" {
+		return ""
+	}
+	for _, allowed := range declared {
+		if allowed == mode {
+			return ""
+		}
+	}
+	return fmt.Sprintf("目标运行模式 %s 不在 Skill 声明的 target_modes（%s）内",
+		mode, strings.Join(declared, "/"))
+}
+
+// newTargetModeMismatchItem records the refused dispatch as a skipped item
+// with a decidable reason. Skipped items never count as inspection evidence,
+// so a run whose items were all skipped still fails closed in aggregation.
+func newTargetModeMismatchItem(runID string, target monitorTargetRef, sk platformSkillRecord, collectorMethod string, snapshot GatewayTarget, started time.Time) monitorRunItemRecord {
+	nowMs := time.Now().UnixMilli()
+	item := newSkillRunItem(runID, target, sk, collectorMethod, started)
+	item.Status = "skipped"
+	item.Reason = "target_mode_mismatch"
+	item.FinishedAtMs = nowMs
+	item.DurationMs = nowMs - started.UnixMilli()
+	declared := skillTargetModes(sk)
+	mode := strings.ToLower(strings.TrimSpace(snapshot.Mode))
+	item.Evidence["target_mode"] = mode
+	item.Evidence["skill_target_modes"] = declared
+	item.Checks = []api.MonitorInspectCheck{{
+		ID: "skill.target_mode", Name: sk.Name + " · 目标形态", Category: sk.Category,
+		Status: "skipped", Value: mode,
+		Detail: fmt.Sprintf("目标运行模式 %s 不在 Skill 声明的 target_modes（%s）内，未执行巡检",
+			mode, strings.Join(declared, "/")),
+	}}
+	return item
 }
 
 // monitorRetestSkip records a retest asset that cannot be replayed through a

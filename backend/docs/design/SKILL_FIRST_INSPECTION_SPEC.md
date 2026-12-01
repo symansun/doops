@@ -19,6 +19,8 @@ DoOps 平台层定位为 **极薄的通用运维与巡检框架**，不承载写
 2. **MCP 为纯粹工具能力层**
    - 「MCP 管理」统一治理内置 MCP（`doops`、`dosql`）与自定义外部 MCP（`stdio` / `http` / `sse`），提供真实的 JSON-RPC 2.0 `initialize` + `tools/list` 探测与原子热同步（写入 `/root/.agent/doops-mcp-servers.json` 并合并进 `/root/.agent/settings.json` 与 `do-agent` 允许工具列表）。
    - 「AI 助手」与「智能巡检」共享同一套已同步 Skill 与 MCP，不存在仅归属于巡检的孤立 MCP 开关。
+   - Core MCP（`doops` / `dosql`）是受控执行内核，保留在 Go Agent/Gateway 中；外部领域 MCP 必须由插件包自包含并通过 `plugin.yaml` 注册。两者都使用 MCP 协议，但不共享隐式工具注册表。
+   - Core MCP 的工具声明与运行时 `tools/list` 在 Gateway 启动 seed 时做一致性校验；外部 MCP 只允许“目标形态匹配 + manifest 声明 + 现场探测”三者交集，禁止通过探测结果自动扩大权限。
 3. **File-First 存储（文件落盘，数据库只做轻量索引）**
    - Skill 正文与附属脚本落盘在 Gateway `<dbDir>/skills/<slug>/`，SQLite 仅保存元数据索引。
    - 巡检产物（`artifact.md`、`artifact.json`、`raw.txt`）落盘在 Gateway `<dbDir>/artifacts/<YYYY-MM-DD>/<run_id>/<item_id>/`，SQLite 仅存轻量索引（状态、摘要、路径、大小、SHA-256），支持按日期滚动清理，避免长期运行拖垮 SQLite。
@@ -64,10 +66,12 @@ required_mcp: doops
 
 | 字段 | 必需 | 说明 |
 |---|---|---|
-| `name` | 否 | 显示名称，缺省回退 `slug` |
-| `description` | 否 | 简介说明 |
+| `name` | 否 | 显示名称，缺省回退 `slug`；内置 Skill 包必须与 `plugin.yaml` 的 `plugin.name` 各自合法并由包解析 |
+| `description` | 否 | 简介说明；内置 Skill 包必须由包内 Frontmatter 提供，不能依赖 Go 注册表副本 |
 | `entrypoint` | 否 | 确定性脚本入口相对路径（如 `scripts/inspect.sh`），缺省若存在 `scripts/inspect.sh` 自动识别 |
 | `required_mcp` | 否 | 逗号分隔的推荐/依赖 MCP 标识（如 `dosql`、`doops`），供 UI 展示能力依赖 |
+
+内置 Skill 的 `plugin.yaml` 是 UI、目标形态和 MCP 依赖的声明源；`SKILL.md` Frontmatter 是运行入口和 AI 说明的声明源。Go 代码只保留包 slug 索引、安全解析器和执行内核，不重复维护这些领域元数据。
 
 ### 2.3 统一执行模型（`exec_mode`）
 
@@ -152,6 +156,7 @@ Skill 是巡检能力的唯一入口，所以「这次到底跑了什么」必�
 
 1. **请求期 fail-closed。** `POST /v1/monitor/runs` 与 `POST /v1/monitor/schedules` 的 `action=create/update`，只要请求显式给出了 `skills`，其中任一 slug 在当前平台 Skill 注册表里查不到、已停用或属于其他用户的自定义 Skill，就直接 `400 unknown_skill`，消息按请求顺序、去重后列出不认识的 slug（保留调用方写法）；定时巡检计划若引用自定义 Skill（`scope=custom`）则直接 `400 custom_skill_schedule_forbidden`。校验走调度同一份注册表读取路径（`GetPlatformSkill`），归一化沿用既有规则（`strip` + 小写 + `skillSlugPattern`）。`skills` 为空时行为不变——由 `prompt`/`command` 或默认范围决定跑什么。
 2. **运行期条件不变式。** run 结束时若 `total_targets > 0`、`offline_targets == 0` 且 `total_assets == 0`，说明一个巡检项都没执行，`status` 必须是 `failed`，`summary` 以「未执行任何巡检项」开头并带可判定原因：显式选了 Skill 但都没解析到可执行包（列出 slug）、请求本就没指定任何 Skill/提示词/命令、或目标无适用资产。这条分支排在默认分支之前，`status=success` 的「全部 N 项巡检通过」只可能来自真实执行过的检查项。
+3. **调度期目标形态校验（target_modes 执行层 enforcement）。** Skill 包可在 `plugin.yaml` 的 `capabilities.target_modes` 声明支持的目标运行模式（`kubernetes` / `docker` / `linux`），与控制台解析器使用同一份契约。监控引擎在**向目标下发执行之前**逐对校验（Skill, target)：声明为空表示无限制；目标尚未上报 `mode`（旧 Agent 或未同步）时无法证明不兼容，fail-open 照常执行；仅当目标已上报的 `mode` 确定不在声明集合内时，该项在调度期被拒绝，产出 `status=skipped`、`reason=target_mode_mismatch` 的巡检项，并在 evidence 中记录 `target_mode` 与 `skill_target_modes`。跳过项**不是执行证据**：其检查项按 `skipped` 计数，不计入通过或严重。run 结束时，剔除离线项后若所有巡检项都被跳过（或没有任何一项真实执行），`status` 必须是 `failed`，`summary` 以「未执行任何巡检项」开头并点名构成（离线数量与形态不匹配跳过数量）；混合范围中只要有一个配对真实执行，run 正常聚合，跳过项不拖累终态。`kubernetes_available` 不参与调度期判定——K8s 巡检 Skill 把 API 不可达视为目标本身的异常证据（critical 检查项），与模型面 `mcp_doops_k8s_read` 的能力隐藏是两类不同语义。
 
 `total_targets == 0` 的分支保持原样（`success` + 「当前范围无可执行的在线或已登记目标」）：那是「没有目标需要巡检」，与「有目标但没跑任何项」是两件事，前者不是缺陷证据。本规则只改判定与请求校验，不新增数据库列，`monitor_runs` 结构不变。
 

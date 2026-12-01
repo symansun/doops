@@ -250,7 +250,7 @@ func TestAgentSystemPromptNamesOnlyOfferedTools(t *testing.T) {
 	offered := map[string]bool{}
 	for _, apply := range []bool{false, true} {
 		for _, skill := range []string{"", "dosql", "doweb"} {
-			for _, tool := range doagentAllowedTools(apply, skill, true) {
+			for _, tool := range doagentAllowedTools(apply, skill, true, "") {
 				offered[tool] = true
 			}
 		}
@@ -459,7 +459,7 @@ func testAgentApplyTerminalHelmResult(t *testing.T, toolFailed, invalidArguments
 				agentSessionID,
 				authorityID,
 				int64(issuedAt),
-				doagentAllowedTools(true, "", true),
+				doagentAllowedTools(true, "", true, ""),
 				contextDigest,
 			)
 			if err != nil {

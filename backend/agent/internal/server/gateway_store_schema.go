@@ -438,6 +438,9 @@ func (s *GatewayStore) migrate() error {
 			url TEXT NOT NULL DEFAULT '',
 			env_json TEXT NOT NULL DEFAULT '{}',
 			headers_json TEXT NOT NULL DEFAULT '{}',
+				target_modes_json TEXT NOT NULL DEFAULT '[]',
+				read_tools_json TEXT NOT NULL DEFAULT '[]',
+				apply_tools_json TEXT NOT NULL DEFAULT '[]',
 			enabled INTEGER NOT NULL DEFAULT 1,
 			auto_start INTEGER NOT NULL DEFAULT 1,
 			tool_timeout_secs INTEGER NOT NULL DEFAULT 120,
@@ -620,6 +623,18 @@ func (s *GatewayStore) migrate() error {
 	}
 	if err := s.ensureColumn("agent_status", "release_commit", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
+	}
+	for _, column := range []struct {
+		name       string
+		definition string
+	}{
+		{"read_tools_json", "TEXT NOT NULL DEFAULT '[]'"},
+		{"apply_tools_json", "TEXT NOT NULL DEFAULT '[]'"},
+		{"target_modes_json", "TEXT NOT NULL DEFAULT '[]'"},
+	} {
+		if err := s.ensureColumn("platform_mcp_servers", column.name, column.definition); err != nil {
+			return err
+		}
 	}
 	for _, column := range []struct {
 		name       string

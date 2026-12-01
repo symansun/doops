@@ -46,7 +46,7 @@ func TestBuiltinSkillPackagesEmbedDiskIndexAndReset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load vm-host package: %v", err)
 	}
-	entryPath := vmHost.Entrypoint
+	entryPath := resolveSkillEntrypoint(builtinMD, builtinFiles)
 	entryContent := ""
 	if entryPath != "" {
 		found := false
@@ -139,6 +139,67 @@ func TestBuiltinSkillPackagesEmbedDiskIndexAndReset(t *testing.T) {
 	}
 }
 
+func TestBuiltinSkillDiskMetadataDrivesIndex(t *testing.T) {
+	f := monitorEngineFixture(t)
+	slug := "inspect-vm-host"
+	skillDir := filepath.Join(f.store.dbDir, "skills", slug)
+	mdPath := filepath.Join(skillDir, "SKILL.md")
+	manifestPath := filepath.Join(skillDir, "plugin.yaml")
+	originalMD, err := os.ReadFile(mdPath)
+	if err != nil {
+		t.Fatalf("read builtin SKILL.md: %v", err)
+	}
+	originalManifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatalf("read builtin plugin.yaml: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = os.WriteFile(mdPath, originalMD, 0600)
+		_ = os.WriteFile(manifestPath, originalManifest, 0600)
+	})
+
+	updatedMD := strings.Replace(string(originalMD), "name: 虚机与物理机系统巡检 Skill", "name: 磁盘重载后的主机巡检", 1)
+	updatedMD = strings.Replace(updatedMD, "description: 只读采集主机与虚机 CPU、内存、去重磁盘容量、物理块设备 I/O、网卡吞吐、NVIDIA GPU、进程与内核安全基线", "description: 磁盘重载后的主机巡检元数据", 1)
+	updatedManifest := strings.Replace(string(originalManifest), "  category: observability", "  category: ops", 1)
+	if updatedMD == string(originalMD) || updatedManifest == string(originalManifest) {
+		t.Fatal("builtin metadata fixture did not contain expected source fields")
+	}
+	if err := os.WriteFile(mdPath, []byte(updatedMD), 0600); err != nil {
+		t.Fatalf("write updated SKILL.md: %v", err)
+	}
+	if err := os.WriteFile(manifestPath, []byte(updatedManifest), 0600); err != nil {
+		t.Fatalf("write updated plugin.yaml: %v", err)
+	}
+
+	rec, err := f.store.GetPlatformSkill(context.Background(), TokenAuth{UserID: "system"}, slug)
+	if err != nil {
+		t.Fatalf("read disk metadata: %v", err)
+	}
+	if rec.Name != "磁盘重载后的主机巡检" || rec.Description != "磁盘重载后的主机巡检元数据" || rec.Category != "ops" {
+		t.Fatalf("disk metadata did not drive index: %+v", rec)
+	}
+	var dbName, dbDescription, dbCategory string
+	if err := f.store.db.QueryRowContext(context.Background(), `SELECT name, description, category FROM platform_skills WHERE slug=?`, slug).Scan(&dbName, &dbDescription, &dbCategory); err != nil {
+		t.Fatalf("read refreshed metadata index: %v", err)
+	}
+	if dbName != rec.Name || dbDescription != rec.Description || dbCategory != rec.Category {
+		t.Fatalf("metadata index is stale: name=%q description=%q category=%q record=%+v", dbName, dbDescription, dbCategory, rec)
+	}
+	filtered, err := f.store.ListPlatformSkills(context.Background(), TokenAuth{UserID: "system"}, "system", "ops", false)
+	if err != nil {
+		t.Fatalf("list refreshed metadata: %v", err)
+	}
+	found := false
+	for _, item := range filtered {
+		if item.Slug == slug {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("category filter did not use refreshed package metadata")
+	}
+}
+
 // TestBuiltinSkillDispatchIsPackageDriven locks the SF-02 / D9 contract: neither
 // the builtin spec nor the platform skill record may carry a builtin_strategy /
 // strategy_id side channel. Dispatch is derived purely from the Skill package
@@ -150,8 +211,10 @@ func TestBuiltinSkillDispatchIsPackageDriven(t *testing.T) {
 	requireNoStrategySideChannel(t, reflect.TypeOf(platformSkillRecord{}))
 
 	specType := reflect.TypeOf(defaultSystemSkillSpec{})
-	if _, ok := specType.FieldByName("Entrypoint"); !ok {
-		t.Fatal("defaultSystemSkillSpec must declare the package Entrypoint")
+	for _, name := range []string{"Name", "Description", "Category", "Entrypoint"} {
+		if _, ok := specType.FieldByName(name); ok {
+			t.Fatalf("defaultSystemSkillSpec must not duplicate package metadata field %s", name)
+		}
 	}
 	recType := reflect.TypeOf(platformSkillRecord{})
 	for _, name := range []string{"Entrypoint", "ExecMode"} {
@@ -170,23 +233,27 @@ func TestBuiltinSkillDispatchIsPackageDriven(t *testing.T) {
 		if err != nil {
 			t.Fatalf("load builtin package %s: %v", spec.Slug, err)
 		}
-		rec := platformSkillRecord{Slug: spec.Slug, Name: spec.Name, Category: spec.Category, SkillMD: md, Files: files}
+		metadata, err := parseBuiltinSkillPackageMetadata(spec.Slug, md, files)
+		if err != nil {
+			t.Fatalf("parse builtin package metadata %s: %v", spec.Slug, err)
+		}
+		rec := platformSkillRecord{Slug: spec.Slug, Name: metadata.Name, Description: metadata.Description, Category: metadata.Category, SkillMD: md, Files: files}
 		rec.Entrypoint = resolveSkillEntrypoint(rec.SkillMD, rec.Files)
 		rec.ExecMode = resolveSkillExecMode(rec.SkillMD, rec.Entrypoint)
 		if rec.ExecMode == skillExecModeAuto {
 			autoSeen++
 		}
-		if rec.Entrypoint != spec.Entrypoint {
-			t.Fatalf("%s entrypoint = %q, want declared %q", spec.Slug, rec.Entrypoint, spec.Entrypoint)
+		if rec.Entrypoint != metadata.Entrypoint {
+			t.Fatalf("%s entrypoint = %q, want package metadata %q", spec.Slug, rec.Entrypoint, metadata.Entrypoint)
 		}
 		mode := resolveSkillDispatchMode(rec, false)
-		if spec.Entrypoint != "" {
+		if metadata.Entrypoint != "" {
 			scriptSeen++
 			if mode != skillExecModeScript {
 				t.Fatalf("%s must dispatch to script, got %q", spec.Slug, mode)
 			}
-			if got := findSkillExecutableScript(rec); got != spec.Entrypoint {
-				t.Fatalf("%s runnable script = %q, want %q", spec.Slug, got, spec.Entrypoint)
+			if got := findSkillExecutableScript(rec); got != metadata.Entrypoint {
+				t.Fatalf("%s runnable script = %q, want %q", spec.Slug, got, metadata.Entrypoint)
 			}
 			if mode := resolveSkillDispatchMode(rec, true); mode != skillExecModeAgent {
 				t.Fatalf("%s with a custom action must defer to the agent path, got %q", spec.Slug, mode)

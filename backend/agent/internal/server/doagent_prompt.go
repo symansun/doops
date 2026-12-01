@@ -169,14 +169,17 @@ func (gw *Gateway) handleAgentPromptWS(ctx context.Context, reqID interface{}, d
 	manifestExecution, managed := ctx.Value(executionTargetManifestKey{}).(executionTargetManifest)
 	var targetFacts string
 	var kubernetes bool
+	var targetMode string
 	if managed {
 		targetFacts = manifestExecution.promptFacts(time.Now())
 		kubernetes = manifestExecution.Manifest.hasUsableCluster()
+		targetMode = manifestExecution.Manifest.Target.Mode
 	}
 	if !managed || manifestExecution.Manifest.Revision == 0 {
 		runtime := currentTargetRuntime(ctx)
 		targetFacts += runtime.promptFacts()
 		kubernetes = runtime.Kubernetes
+		targetMode = runtime.mode()
 	}
 	systemPrompt += targetFacts
 
@@ -386,7 +389,7 @@ func (gw *Gateway) handleAgentPromptWS(ctx context.Context, reqID interface{}, d
 	if deadline, ok := ctx.Deadline(); ok {
 		promptParams["wallClockTimeoutSecs"] = max(1, int64(time.Until(deadline)/time.Second))
 	}
-	allowedTools := doagentAllowedTools(execution.RequireToolEvidence, execution.Skill, kubernetes)
+	allowedTools := doagentAllowedTools(execution.RequireToolEvidence, execution.Skill, kubernetes, targetMode)
 	promptParams["allowedTools"] = allowedTools
 	promptParams["mutationAuthorized"] = execution.RequireToolEvidence
 	if execution.RequireToolEvidence {

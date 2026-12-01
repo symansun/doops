@@ -124,7 +124,7 @@ DoOps 不把 Skill 当作散落脚本，而是按「内核通用能力 vs 外部
 
 | Agent Skill | 所属交互承载形态 | 产品定位与核心工作流 | 权限 / 凭据 / 终端联动边界 |
 |---|---|---|---|
-| **`k8s`** | L1 专属面板 `doops.k8s` + `inspect-k8s-cluster` 伴生 | 集群工作负载查看、日志/事件排查、Helm 发布/回滚/卸载（`mcp_doops_k8s_read` + `mcp_doops_helm`） | K8s API 不可用时自动隐藏；变更以 `mcp_doops_helm` 签证回执为权威证据 |
+| **`k8s`** | L1 专属面板 `doops.k8s` + `inspect-k8s-cluster` 伴生 | 集群工作负载查看、日志/事件排查、Helm 发布/回滚/卸载（`mcp_doops_k8s_read` + `mcp_doops_helm`） | K8s API 不可用时两个工具均隐藏；旧会话直接调用返回 `kubernetes_unavailable` 且不启动执行；变更以 `mcp_doops_helm` 签证回执为权威证据 |
 | **`dosql`** | L1 专属面板 `doops.database` + `inspect-database` 伴生 | 表数据浏览、SQL 门禁预检（`lint`）、Schema 结构治理/版本漂移/只读 `status`（`SQL-08`）与受控迁移（`mcp_dosql_read` / `mcp_dosql_exec`） | 强制 Gateway 托管 `database` 凭据，零明文连接串；静态历史样本已脱敏清零 |
 | **`doweb`** | L1 专属面板 `doops.website` + `inspect-app-web` 伴生 | 声明式 SiteSpec 管理、`nginx -t` 预检、受控重载、健康验收与快照回滚（`mcp_doops_web_read` / `mcp_doops_web`） | 严禁明文 SSH；变更以 `mcp_doops_web` 签证回执为权威证据 |
 | **`image-build`** | L1 专属面板 `doops.image` + `doops.delivery` | 多语言 Dockerfile 规范核验、BuildKit (`buildctl`) OCI 镜像构建与 Harbor/Registry 同步 | 仅构建/同步明确授权目标，凭据走 `imagePull` 托管通道 |

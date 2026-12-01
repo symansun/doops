@@ -22,6 +22,9 @@ export interface PlatformMCPServerRecord {
   enabled: boolean
   auto_start: boolean
   tool_timeout_secs: number
+  target_modes?: string[]
+  read_tools?: string[]
+  apply_tools?: string[]
   last_probe_status?: string
   last_probe_error?: string
   last_probe_at_ms?: number
@@ -114,6 +117,9 @@ export function upsertPlatformMCPServer(
     url?: string
     env?: Record<string, string>
     headers?: Record<string, string>
+    target_modes?: string[]
+    read_tools?: string[]
+    apply_tools?: string[]
     enabled?: boolean
     auto_start?: boolean
     tool_timeout_secs?: number

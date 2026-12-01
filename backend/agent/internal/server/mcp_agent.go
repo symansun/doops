@@ -47,6 +47,9 @@ type agentMCPServerEntry struct {
 	Headers         map[string]string `json:"headers,omitempty"`
 	AutoStart       bool              `json:"auto_start"`
 	ToolTimeoutSecs int               `json:"tool_timeout_secs,omitempty"`
+	TargetModes     []string          `json:"target_modes,omitempty"`
+	ReadTools       []string          `json:"read_tools,omitempty"`
+	ApplyTools      []string          `json:"apply_tools,omitempty"`
 	ProbedTools     []string          `json:"probed_tools,omitempty"`
 }
 
@@ -77,6 +80,9 @@ type mcpInspectServerResult struct {
 	URL             string            `json:"url,omitempty"`
 	AutoStart       bool              `json:"auto_start"`
 	ToolTimeoutSecs int               `json:"tool_timeout_secs,omitempty"`
+	TargetModes     []string          `json:"target_modes,omitempty"`
+	ReadTools       []string          `json:"read_tools,omitempty"`
+	ApplyTools      []string          `json:"apply_tools,omitempty"`
 	Status          string            `json:"status"` // ok | error | configured
 	Error           string            `json:"error,omitempty"`
 	LatencyMs       int64             `json:"latency_ms,omitempty"`
@@ -200,14 +206,18 @@ func effectiveDoagentMCPServers() []map[string]any {
 }
 
 func customSyncedMCPAllowedTools() []string {
-	return customSyncedMCPToolsForServer("")
+	return customSyncedMCPToolsForServer("", true, "")
+}
+
+func customSyncedMCPReadTools(targetMode string) []string {
+	return customSyncedMCPToolsForServer("", false, targetMode)
 }
 
 // customSyncedMCPToolsForServer returns mcp_<server>_<tool> names for either
 // all synced custom MCP servers (serverName == "") or one specific plugin MCP
 // server (exact match on serverName), preventing cross-plugin tool bleed in
 // apply mode.
-func customSyncedMCPToolsForServer(serverName string) []string {
+func customSyncedMCPToolsForServer(serverName string, apply bool, targetMode string) []string {
 	custom := readCustomMCPServers()
 	if len(custom) == 0 {
 		return nil
@@ -218,9 +228,20 @@ func customSyncedMCPToolsForServer(serverName string) []string {
 		if serverName != "" && srv.Name != serverName {
 			continue
 		}
+		if !mcpServerSupportsTargetMode(srv.TargetModes, targetMode) {
+			continue
+		}
+		allowed := srv.ReadTools
+		if apply {
+			allowed = append(append([]string(nil), allowed...), srv.ApplyTools...)
+		}
+		probed := make(map[string]bool, len(srv.ProbedTools))
 		for _, tool := range srv.ProbedTools {
+			probed[tool] = true
+		}
+		for _, tool := range allowed {
 			tool = strings.TrimSpace(tool)
-			if tool == "" {
+			if tool == "" || !probed[tool] {
 				continue
 			}
 			full := "mcp_" + srv.Name + "_" + tool
@@ -234,6 +255,19 @@ func customSyncedMCPToolsForServer(serverName string) []string {
 	return out
 }
 
+func mcpServerSupportsTargetMode(declared []string, targetMode string) bool {
+	if len(declared) == 0 || strings.TrimSpace(targetMode) == "" {
+		return true
+	}
+	mode := strings.ToLower(strings.TrimSpace(targetMode))
+	for _, allowed := range declared {
+		if strings.ToLower(strings.TrimSpace(allowed)) == mode {
+			return true
+		}
+	}
+	return false
+}
+
 func effectiveDoagentPermissions() map[string]any {
 	allow := []string{"mcp_doops_k8s_read", "mcp_dosql_read"}
 	allow = append(allow, customSyncedMCPAllowedTools()...)
@@ -245,6 +279,25 @@ func effectiveDoagentPermissions() map[string]any {
 		},
 		"timeout_seconds": 30,
 	}
+}
+
+func normalizeMCPToolList(field string, list []string) ([]string, error) {
+	if len(list) > 32 {
+		return nil, fmt.Errorf("%s contains too many tools", field)
+	}
+	seen := make(map[string]bool, len(list))
+	out := make([]string, 0, len(list))
+	for _, raw := range list {
+		name := strings.TrimSpace(raw)
+		if !pluginMCPToolNamePattern.MatchString(name) {
+			return nil, fmt.Errorf("invalid %s tool name", field)
+		}
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	return out, nil
 }
 
 func validateMCPServerEntry(e *agentMCPServerEntry) error {
@@ -306,7 +359,36 @@ func validateMCPServerEntry(e *agentMCPServerEntry) error {
 	if e.ToolTimeoutSecs > 1800 {
 		e.ToolTimeoutSecs = 1800
 	}
+	var err error
+	if e.ReadTools, err = normalizeMCPToolList("read_tools", e.ReadTools); err != nil {
+		return err
+	}
+	if e.ApplyTools, err = normalizeMCPToolList("apply_tools", e.ApplyTools); err != nil {
+		return err
+	}
+	if e.TargetModes, err = normalizeTargetModes(e.TargetModes); err != nil {
+		return err
+	}
 	return nil
+}
+
+func normalizeTargetModes(modes []string) ([]string, error) {
+	if len(modes) > 3 {
+		return nil, errors.New("too many target modes")
+	}
+	seen := make(map[string]bool, len(modes))
+	out := make([]string, 0, len(modes))
+	for _, raw := range modes {
+		mode := strings.ToLower(strings.TrimSpace(raw))
+		if !validAgentResourceMode(mode) {
+			return nil, fmt.Errorf("invalid target mode: %s", mode)
+		}
+		if !seen[mode] {
+			seen[mode] = true
+			out = append(out, mode)
+		}
+	}
+	return out, nil
 }
 
 // probeMCPServer performs a real MCP JSON-RPC 2.0 initialize + tools/list handshake
@@ -322,6 +404,9 @@ func probeMCPServer(ctx context.Context, entry agentMCPServerEntry) mcpInspectSe
 		URL:             entry.URL,
 		AutoStart:       entry.AutoStart,
 		ToolTimeoutSecs: entry.ToolTimeoutSecs,
+		TargetModes:     append([]string(nil), entry.TargetModes...),
+		ReadTools:       append([]string(nil), entry.ReadTools...),
+		ApplyTools:      append([]string(nil), entry.ApplyTools...),
 		Tools:           []mcpToolMeta{},
 		EnvKeys:         sortedMapKeys(entry.Env),
 		HeaderKeys:      sortedMapKeys(entry.Headers),
@@ -579,6 +664,10 @@ func sortedMapKeys(m map[string]string) []string {
 func readActiveSettingsMCPServers() []agentMCPServerEntry {
 	out := make([]agentMCPServerEntry, 0, 4)
 	seen := map[string]bool{}
+	declared := make(map[string]agentMCPServerEntry)
+	for _, entry := range readCustomMCPServers() {
+		declared[entry.Name] = entry
+	}
 	if data, err := os.ReadFile(doagentSettingsPath()); err == nil {
 		var settings struct {
 			MCPServers []struct {
@@ -608,7 +697,7 @@ func readActiveSettingsMCPServers() []agentMCPServerEntry {
 						tr = "stdio"
 					}
 				}
-				out = append(out, agentMCPServerEntry{
+				entry := agentMCPServerEntry{
 					Name:            name,
 					Transport:       tr,
 					Command:         s.Command,
@@ -618,7 +707,14 @@ func readActiveSettingsMCPServers() []agentMCPServerEntry {
 					Headers:         s.Headers,
 					AutoStart:       s.AutoStart,
 					ToolTimeoutSecs: s.ToolTimeoutSecs,
-				})
+				}
+				if metadata, ok := declared[name]; ok {
+					entry.TargetModes = append([]string(nil), metadata.TargetModes...)
+					entry.ReadTools = append([]string(nil), metadata.ReadTools...)
+					entry.ApplyTools = append([]string(nil), metadata.ApplyTools...)
+					entry.ProbedTools = append([]string(nil), metadata.ProbedTools...)
+				}
+				out = append(out, entry)
 			}
 		}
 	}
@@ -773,6 +869,9 @@ func (gw *Gateway) handleToolMCPInspect(call toolInvocation) {
 				URL:             e.URL,
 				AutoStart:       e.AutoStart,
 				ToolTimeoutSecs: e.ToolTimeoutSecs,
+				TargetModes:     append([]string(nil), e.TargetModes...),
+				ReadTools:       append([]string(nil), e.ReadTools...),
+				ApplyTools:      append([]string(nil), e.ApplyTools...),
 				Status:          "configured",
 				Tools:           []mcpToolMeta{},
 				EnvKeys:         sortedMapKeys(e.Env),

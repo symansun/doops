@@ -9,10 +9,10 @@ import (
 
 // TestAllBuiltinSkillsProduceRunnableItems is the SF-02 end-to-end lock: every
 // builtin capability can still be selected from the inspection run API and
-// produces a real item driven only by its Skill package. The six packages that
-// declare scripts/inspect.sh run that script on the target Agent (CollectorMethod
-// skill_script); the two AI-driven packages stay on the agent prompt path
-// (agent_skill) instead of silently disappearing.
+// produces a real item driven only by its Skill package. Packages compatible
+// with the fixture target's reported runtime mode execute (skill_script or
+// agent_skill); packages whose declared target_modes exclude that mode must be
+// skipped with target_mode_mismatch before any execution, never dispatched.
 func TestAllBuiltinSkillsProduceRunnableItems(t *testing.T) {
 	f := monitorEngineFixture(t)
 	operator := f.user(t, "skill-dispatch-op", ScopeGrant{Cluster: "dev", Instance: "local"})
@@ -28,7 +28,11 @@ func TestAllBuiltinSkillsProduceRunnableItems(t *testing.T) {
 	for i := range builtinSystemSkills {
 		spec := builtinSystemSkills[i]
 		slugs = append(slugs, spec.Slug)
-		if spec.Entrypoint != "" {
+		md, files, err := loadBuiltinSkillPackage(spec)
+		if err != nil {
+			t.Fatalf("load builtin package %s: %v", spec.Slug, err)
+		}
+		if resolveSkillEntrypoint(md, files) != "" {
 			wantMethod[spec.Slug] = "skill_script"
 		} else {
 			wantMethod[spec.Slug] = "agent_skill"
@@ -53,7 +57,13 @@ func TestAllBuiltinSkillsProduceRunnableItems(t *testing.T) {
 	if len(runResp.Items) != len(slugs) {
 		t.Fatalf("expected %d items (one per builtin Skill), got %d: %+v", len(slugs), len(runResp.Items), runResp.Items)
 	}
+	targetMode := ""
+	if agent := f.hub.getAgent("dev", "local"); agent != nil {
+		targetMode = agent.snapshot().Mode
+	}
 	seen := map[string]bool{}
+	compatibleCount := 0
+	modeSkippedCount := 0
 	for _, it := range runResp.Items {
 		want, ok := wantMethod[it.AssetID]
 		if !ok {
@@ -63,6 +73,21 @@ func TestAllBuiltinSkillsProduceRunnableItems(t *testing.T) {
 		if it.AssetKind != "skill" || it.Strategy != "skill:"+it.AssetID {
 			t.Fatalf("item %s not bound to its Skill package: kind=%s strategy=%s", it.AssetID, it.AssetKind, it.Strategy)
 		}
+		sk, skErr := f.store.GetPlatformSkill(context.Background(), TokenAuth{UserID: "system"}, it.AssetID)
+		if skErr != nil {
+			t.Fatalf("reload skill %s for target_modes projection: %v", it.AssetID, skErr)
+		}
+		if incompatible := skillTargetModeIncompatibility(sk, GatewayTarget{Mode: targetMode}); incompatible != "" {
+			modeSkippedCount++
+			if it.Status != "skipped" || it.Reason != "target_mode_mismatch" {
+				t.Fatalf("incompatible skill %s (mode=%s) must be skipped with target_mode_mismatch, got status=%s reason=%s", it.AssetID, targetMode, it.Status, it.Reason)
+			}
+			if it.Evidence["synced"] == true {
+				t.Fatalf("incompatible skill %s must never sync or execute on mode %s: %+v", it.AssetID, targetMode, it.Evidence)
+			}
+			continue
+		}
+		compatibleCount++
 		if it.CollectorMethod != want {
 			t.Fatalf("item %s collector = %q, want %q (evidence=%+v)", it.AssetID, it.CollectorMethod, want, it.Evidence)
 		}
@@ -85,6 +110,7 @@ func TestAllBuiltinSkillsProduceRunnableItems(t *testing.T) {
 			t.Fatalf("builtin Skill %s produced no runnable item: %+v", slug, runResp.Items)
 		}
 	}
+	t.Logf("target mode %q: %d compatible skills executed, %d skipped by target_modes", targetMode, compatibleCount, modeSkippedCount)
 }
 
 // TestMonitorRunLegacyStrategyCompatibility keeps pre-SF-02 data readable: a

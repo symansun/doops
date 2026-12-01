@@ -457,11 +457,26 @@ func builtinSkillE2EVerifyScriptPackage(t *testing.T, slug, mode string) {
 	if !ok {
 		t.Fatalf("builtin Skill package %s ships scripts/inspect.sh but is not declared in builtinSystemSkills; the discovery walk and the registry are out of sync", slug)
 	}
-	if strings.TrimSpace(spec.Entrypoint) == "" {
+	skillMD, files, err := loadBuiltinSkillPackage(spec)
+	if err != nil {
+		t.Fatalf("load builtin package %s: %v", slug, err)
+	}
+	metadata, err := parseBuiltinSkillPackageMetadata(slug, skillMD, files)
+	if err != nil {
+		t.Fatalf("parse builtin package metadata %s: %v", slug, err)
+	}
+	if strings.TrimSpace(metadata.Entrypoint) == "" {
 		t.Fatalf("builtin capability %s ships scripts/inspect.sh but declares no entrypoint", slug)
 	}
 	f, operator, run, item, execLog := builtinSkillE2ERun(t, slug, mode)
 
+	if item.Reason == "target_mode_mismatch" {
+		// The dispatch gate refuses execution before sync when the fixture host's
+		// runtime mode is outside the package's declared target_modes. The gate's
+		// behavior is locked by TestMonitorRunSkipsSkillOnIncompatibleTargetMode;
+		// there is no script execution left for this pipeline test to verify.
+		t.Skipf("%s is correctly refused on this fixture target mode (%v): the pipeline has nothing to execute", slug, item.Evidence["target_mode"])
+	}
 	if item.AssetID != slug || item.AssetKind != "skill" || item.Strategy != "skill:"+slug {
 		t.Fatalf("run item is not bound to the discovered package: asset_id=%q kind=%q strategy=%q", item.AssetID, item.AssetKind, item.Strategy)
 	}
@@ -478,7 +493,7 @@ func builtinSkillE2EVerifyScriptPackage(t *testing.T, slug, mode string) {
 	// AI path. The shell execution log below is the proof it actually ran.
 	declaredMode, _ := item.Evidence["exec_mode"].(string)
 	if declaredMode == skillExecModeAgent {
-		t.Fatalf("%s dispatched to the AI path (exec_mode=agent) instead of running %s (evidence=%+v)", slug, spec.Entrypoint, item.Evidence)
+		t.Fatalf("%s dispatched to the AI path (exec_mode=agent) instead of running %s (evidence=%+v)", slug, metadata.Entrypoint, item.Evidence)
 	}
 	if declaredMode != skillExecModeAuto && declaredMode != skillExecModeScript {
 		t.Fatalf("%s evidence exec_mode = %q, want auto or script (evidence=%+v)", slug, declaredMode, item.Evidence)
@@ -531,16 +546,12 @@ func builtinSkillE2EVerifyScriptPackage(t *testing.T, slug, mode string) {
 		t.Fatalf("%s run detail item JSON does not expose the top-level dispatch_mode key: %s", slug, detailRaw)
 	}
 
-	skillMD, files, err := loadBuiltinSkillPackage(spec)
-	if err != nil {
-		t.Fatalf("load builtin package %s: %v", slug, err)
-	}
 	entrypoint := strings.TrimSpace(skillFrontmatterValue(skillMD, "entrypoint"))
 	if entrypoint == "" {
 		t.Fatalf("SKILL.md of %s declares no entrypoint (%d package files)", slug, len(files))
 	}
-	if entrypoint != spec.Entrypoint {
-		t.Errorf("entrypoint from SKILL.md frontmatter = %q, but the spec declares %q", entrypoint, spec.Entrypoint)
+	if entrypoint != metadata.Entrypoint {
+		t.Errorf("entrypoint from SKILL.md frontmatter = %q, but package metadata declares %q", entrypoint, metadata.Entrypoint)
 	}
 	if got, _ := item.Evidence["entrypoint"].(string); got != entrypoint {
 		t.Fatalf("item evidence entrypoint = %q, want the frontmatter entrypoint %q (evidence=%+v)", got, entrypoint, item.Evidence)
@@ -668,7 +679,7 @@ func TestBuiltinSkillE2E(t *testing.T) {
 	if !ok {
 		t.Fatalf("builtin capability %q is not declared in builtinSystemSkills", builtinSkillE2ESlug)
 	}
-	skillMD, _, err := loadBuiltinSkillPackage(spec)
+	skillMD, skillFiles, err := loadBuiltinSkillPackage(spec)
 	if err != nil {
 		t.Fatalf("load builtin package %s: %v", builtinSkillE2ESlug, err)
 	}
@@ -676,8 +687,12 @@ func TestBuiltinSkillE2E(t *testing.T) {
 	if entrypoint == "" {
 		t.Fatalf("SKILL.md of %s declares no entrypoint", builtinSkillE2ESlug)
 	}
-	if entrypoint != spec.Entrypoint {
-		t.Fatalf("entrypoint from SKILL.md frontmatter = %q, but the spec declares %q", entrypoint, spec.Entrypoint)
+	metadata, err := parseBuiltinSkillPackageMetadata(builtinSkillE2ESlug, skillMD, skillFiles)
+	if err != nil {
+		t.Fatalf("parse builtin package metadata %s: %v", builtinSkillE2ESlug, err)
+	}
+	if entrypoint != metadata.Entrypoint {
+		t.Fatalf("entrypoint from SKILL.md frontmatter = %q, but package metadata declares %q", entrypoint, metadata.Entrypoint)
 	}
 	if got, _ := item.Evidence["entrypoint"].(string); got != entrypoint {
 		t.Fatalf("item evidence entrypoint = %q, want the frontmatter entrypoint %q (evidence=%+v)", got, entrypoint, item.Evidence)
@@ -827,8 +842,13 @@ func TestBuiltinSkillE2EScriptlessPackages(t *testing.T) {
 		if scripted[spec.Slug] {
 			continue
 		}
-		if strings.TrimSpace(spec.Entrypoint) != "" {
-			t.Errorf("builtin capability %s declares entrypoint %q but ships no scripts/inspect.sh; the run pipeline cannot execute it", spec.Slug, spec.Entrypoint)
+		skillMD, files, err := loadBuiltinSkillPackage(spec)
+		if err != nil {
+			t.Fatalf("load builtin package %s: %v", spec.Slug, err)
+		}
+		entrypoint := resolveSkillEntrypoint(skillMD, files)
+		if strings.TrimSpace(entrypoint) != "" {
+			t.Errorf("builtin capability %s resolves entrypoint %q but ships no scripts/inspect.sh; the run pipeline cannot execute it", spec.Slug, entrypoint)
 			continue
 		}
 		t.Logf("skip %s: %s", spec.Slug, builtinSkillE2ESkipReason(t, spec))
