@@ -943,6 +943,22 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 				}
 				scope = "system"
 			}
+			if exists && scope == "system" && len(cleanFiles) == 0 {
+				for _, file := range existing.Files {
+					if isPluginManifestFilePath(file.Path) {
+						cleanFiles = append(cleanFiles, file)
+						break
+					}
+				}
+				filesBytes = 0
+				for _, file := range cleanFiles {
+					filesBytes += len(file.Content)
+				}
+			}
+			if len(req.SkillMD)+filesBytes > maxSkillTotalBytes {
+				writeSkillMutationError(400, "skill_total_too_large", "Skill 总大小超过 1 MiB 限制")
+				return
+			}
 
 			fmName, fmDesc := parseSkillFrontmatter(req.SkillMD)
 			name := strings.TrimSpace(req.Name)
