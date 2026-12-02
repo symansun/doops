@@ -8,6 +8,12 @@
 
 ## [Unreleased]
 
+## [0.3.94] — 2026-12-02
+
+### Fixed
+
+- **修复 AI 助手未绑定模型时 `/api/agent-sessions?view=snapshot` 503 循环刷新**：`AgentUiPanel` 的 `workspaceRuntime` 改为仅按 `[runtime]` 稳定缓存 Proxy 实例（不再依赖 `modelError.isModelConfigError`），彻底避免 503 切换错误态时反复触发 `AgentWorkspace` 重连循环，并新增静态守卫测试防止回归。
+
 ## [0.3.93] — 2026-12-02
 
 ### Fixed
