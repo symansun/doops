@@ -35,13 +35,14 @@ export type AgentOverviewSubTab = "summary" | "manifest" | "workspace"
 export type AutomationSubTab = "schedules" | "runs" | "bg"
 
 // Areas of the platform asset & observability views:
+// - "apps" is 应用中心 (App Center gallery of enabled declarative L2 skill dashboards)
 // - "plugins" is 插件中心 (场景与插件 / Skill / MCP; "skills"/"mcp" kept as backward-compatible aliases)
 // - "situation" is 态势感知 (Business -> Cluster -> Machine)
 // - "monitor" is 资源监控 (unified fleet overview + per-target granular series, threshold rules & Skill trends)
 // - "inspection" is a legacy alias rendered inside the unified 自动化与巡检 workbench
 // - "board" is Agent 运行监控 (Gateway/Agent tunnel, concurrency, calls & LLM tokens)
 // - "machines" / "clusters" / "systems" are CMDB ledger sections
-export type AssetArea = "plugins" | "situation" | "monitor" | "inspection" | "skills" | "mcp" | "board" | "machines" | "clusters" | "systems"
+export type AssetArea = "apps" | "plugins" | "situation" | "monitor" | "inspection" | "skills" | "mcp" | "board" | "machines" | "clusters" | "systems"
 
 export const ASSET_LEDGER_SECTIONS: { id: AssetArea; label: string }[] = [
   { id: "machines", label: "机器台账" },
@@ -117,7 +118,8 @@ const NAV: ConsoleNavEntry[] = [
   { id: "resource-monitor", label: "资源监控", destination: { view: "assets", area: "monitor" } },
   { id: "platform-monitor", label: "Agent 运行监控", destination: { view: "assets", area: "board" } },
 
-  // Plugin center & scenario extensions (场景与扩展).
+  // App center & plugin center (场景与扩展).
+  { id: "app-center", label: "应用中心", destination: { view: "assets", area: "apps" } },
   { id: "plugin-center", label: "插件中心", destination: { view: "assets", area: "plugins" } },
 
   { id: "deploy-workload", label: "发布工作负载", needsTarget: true, destination: { view: "deploy", section: "workload" } },

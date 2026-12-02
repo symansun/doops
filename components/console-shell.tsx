@@ -847,6 +847,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     setNeedsTarget(false)
     if (!opts?.preserveOrigin) setAssetOrigin(null)
     setView("assets")
+    if (area === "apps") return openAssetPage({ section: "apps" })
     if (isPluginCenterArea(area)) {
       if (area === "plugins") return openAssetPage({ section: "plugins", sub: opts?.sub ?? "scenarios" })
       if (area === "skills") return openAssetPage({ section: "skills" })
@@ -1560,10 +1561,18 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           const activeL2 = findPluginView(pluginState, activePluginId)
           if (!activeL2) {
             return (
-              <section className="min-h-0 flex-1 overflow-auto p-6">
+              <section className="min-h-0 flex-1 space-y-3 overflow-auto p-6">
                 <StatusBanner tone="warning">
-                  未找到指定的场景插件（<code>{activePluginId || "未知"}</code>），请前往插件中心确认该 Skill 是否存在。
+                  未找到指定的场景插件（<code>{activePluginId || "未知"}</code>），请前往应用中心或插件中心确认该应用是否已启用。
                 </StatusBanner>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button size="sm" variant="default" onClick={() => openAssetArea("apps")}>
+                    返回应用中心
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => openAssetArea("plugins", { sub: "scenarios" })}>
+                    前往插件中心
+                  </Button>
+                </div>
               </section>
             )
           }
@@ -1587,6 +1596,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                   openView("console")
                   selectTab("tasks")
                 }}
+                onBackToAppCenter={() => openAssetArea("apps")}
                 onOpenPluginCenter={() => openAssetArea("plugins", { sub: "scenarios" })}
               />
             </PluginErrorBoundary>
@@ -1714,6 +1724,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                       openView("console")
                       selectTab("tasks")
                     }}
+                    onBackToAppCenter={() => openAssetArea("apps")}
                     onOpenPluginCenter={() => openAssetArea("plugins", { sub: "scenarios" })}
                   />
                 </PluginErrorBoundary>

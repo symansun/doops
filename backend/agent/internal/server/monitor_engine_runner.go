@@ -13,21 +13,22 @@ import (
 )
 
 type monitorRunPlan struct {
-	ScheduleID   string
-	ScheduleName string
-	TriggerKind  string // scheduled | manual | retest
-	TriggeredBy  string
-	Auth         TokenAuth
-	ScopeMode    string // all_online | targets | tags
-	Targets      []monitorTargetRef
-	Tags         []string
-	Skills       []string
-	Prompt       string
-	Command      string
-	Inputs       map[string]string
-	RawInputs    map[string]any
-	Thresholds   api.MonitorInspectThresholds
-	RetestItems  map[string][]api.MonitorInspectAsset // keyed by cluster/instance
+	ScheduleID        string
+	ScheduleName      string
+	ScheduleCreatedBy string
+	TriggerKind       string // scheduled | manual | retest
+	TriggeredBy       string
+	Auth              TokenAuth
+	ScopeMode         string // all_online | targets | tags
+	Targets           []monitorTargetRef
+	Tags              []string
+	Skills            []string
+	Prompt            string
+	Command           string
+	Inputs            map[string]string
+	RawInputs         map[string]any
+	Thresholds        api.MonitorInspectThresholds
+	RetestItems       map[string][]api.MonitorInspectAsset // keyed by cluster/instance
 }
 
 func (h *GatewayHub) StartMonitorRunner(tickInterval time.Duration) {
@@ -62,18 +63,19 @@ func (h *GatewayHub) RunDueMonitorSchedules(ctx context.Context, now time.Time) 
 		func(s monitorScheduleRecord) {
 			defer h.monitorRunning.Delete(s.ID)
 			run, _, err := h.ExecuteMonitorRun(ctx, monitorRunPlan{
-				ScheduleID:   s.ID,
-				ScheduleName: s.Name,
-				TriggerKind:  "scheduled",
-				TriggeredBy:  "system",
-				ScopeMode:    s.ScopeMode,
-				Targets:      s.Targets,
-				Tags:         s.Tags,
-				Skills:       s.Skills,
-				Prompt:       s.Prompt,
-				Command:      s.Command,
-				RawInputs:    s.Inputs,
-				Thresholds:   s.Thresholds,
+				ScheduleID:        s.ID,
+				ScheduleName:      s.Name,
+				ScheduleCreatedBy: s.CreatedBy,
+				TriggerKind:       "scheduled",
+				TriggeredBy:       "system",
+				ScopeMode:         s.ScopeMode,
+				Targets:           s.Targets,
+				Tags:              s.Tags,
+				Skills:            s.Skills,
+				Prompt:            s.Prompt,
+				Command:           s.Command,
+				RawInputs:         s.Inputs,
+				Thresholds:        s.Thresholds,
 			})
 			if err != nil {
 				log.Printf("[gateway] scheduled monitor run failed (schedule=%s): %v", s.ID, err)
@@ -201,7 +203,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 		}
 		for _, slug := range plan.Skills {
 			sk, err := h.store.GetPlatformSkill(ctx, lookupAuth, slug)
-			if err != nil || !skillAllowedForMonitorRun(sk, plan.Auth, plan.TriggerKind, plan.ScheduleID != "") {
+			if err != nil || !h.skillAllowedForMonitorPlan(ctx, sk, plan) {
 				continue
 			}
 			drivenSkillSlugs = append(drivenSkillSlugs, sk.Slug)
