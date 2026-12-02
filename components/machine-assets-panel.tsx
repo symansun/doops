@@ -37,7 +37,7 @@ type Machine = {
   revision: number
   login_accounts?: { username: string; credential_id: string }[]
 }
-type AgentFilter = "all" | "online" | "offline" | "unbound"
+type AgentFilter = "all" | "online" | "offline"
 type PanelProps = { session: Session; targets: Target[]; directory?: Target[]; initialPage?: MachinePage; renderTargetAction: RenderAssetTargetAction; onOpenInspection?: () => void }
 type Screen = { page: "list" | "create" | "csv" | "text" } | { page: "detail" | "edit" | "login"; id: string }
 const kindLabel = { physical: "物理机", vm: "虚拟机" }
@@ -46,7 +46,6 @@ const agentFilterOptions = [
   { value: "all", label: "全部状态" },
   { value: "online", label: "Agent 在线" },
   { value: "offline", label: "Agent 离线" },
-  { value: "unbound", label: "未接入" },
 ] as const
 const capacities = [
   { key: "cpu_count", label: "CPU 数", unit: "核" },
@@ -60,7 +59,7 @@ function bindingKey({ cluster, instance }: Pick<Machine, "cluster" | "instance">
 
 function connection(machine: Machine, target?: Target) {
   if (target) return "Agent 在线"
-  return bindingKey(machine) ? "Agent 离线" : "未接入"
+  return bindingKey(machine) ? "Agent 离线" : "待配置采集目标"
 }
 
 export function MachineAssetsPanel({ session, targets, directory, initialPage, renderTargetAction, onOpenInspection }: PanelProps) {
@@ -121,7 +120,6 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
       const isOnline = bound && online.has(bindingKey(m))
       if (agentFilter === "online" && !isOnline) return false
       if (agentFilter === "offline" && (!bound || isOnline)) return false
-      if (agentFilter === "unbound" && bound) return false
     }
     if (!selectedTags.every(tag => m.tags?.includes(tag))) return false
     return [...(m.tags ?? []), m.asset_id, m.name, m.address, m.cluster && `${m.cluster}/${m.instance}`].some((field) => field?.toLowerCase().includes(term))
@@ -232,7 +230,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
                     </time>
                   ) : "未登记"}
                 </TableCell>
-                <TableCell className="text-xs"><strong>{result?.label ?? (bindingKey(m) ? "正在读取样本…" : "未接入 Agent")}</strong>
+                <TableCell className="text-xs"><strong>{result?.label ?? (bindingKey(m) ? "正在读取样本…" : "待采样")}</strong>
                   {result?.metrics && <span className="block">{result.metrics}</span>}
                   {result?.at != null && <time className="block text-muted-foreground" dateTime={new Date(result.at).toISOString()}>{new Date(result.at).toLocaleString("zh-CN", { hour12: false })}</time>}</TableCell>
                 <TableCell><div className="flex flex-wrap gap-1">
@@ -357,7 +355,7 @@ function MachineDetail({ machine, machines, target, monitorTarget, onBack, onSel
         label: target ? "查看资源监控与告警" : "查看历史监控与告警",
       })}
       {renderTargetAction({ target, origin, tab: "credentials", label: "查看当前目标可用凭据" })}
-    </div> : <p className="text-xs text-muted-foreground">关联 Agent 后可进入目标运维、资源监控和查看凭据（Agent 离线时仍可查阅历史监控与告警）。</p>}
+    </div> : <p className="text-xs text-muted-foreground">配置采集目标后可进入目标运维、资源监控和查看凭据（目标离线时仍可查阅历史监控与告警）。</p>}
   </div>
 }
 
