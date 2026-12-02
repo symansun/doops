@@ -75,6 +75,7 @@ import {
   CardTitle,
   EmptyState,
   Input,
+  Modal,
   PageTabs,
   Select,
   Skeleton,
@@ -831,6 +832,7 @@ export function SkillPluginHost({
                         item={activeItem}
                         metricsMap={metricsMap}
                         charts={parsedCharts}
+                        actions={actions}
                         hasActions={actions.length > 0}
                         onSelectResource={handleSelectResourceForAction}
                       />
@@ -1172,6 +1174,7 @@ function SkillPluginViewBlock({
   item,
   metricsMap,
   charts,
+  actions,
   hasActions,
   onSelectResource,
 }: {
@@ -1181,6 +1184,7 @@ function SkillPluginViewBlock({
   item: MonitorRunItemRecord
   metricsMap: Map<string, ExtractedMetric>
   charts: InspectionChart[]
+  actions?: SkillPluginAction[]
   hasActions?: boolean
   onSelectResource?: (contextText: string, actionId?: string) => void
 }) {
@@ -1199,6 +1203,7 @@ function SkillPluginViewBlock({
         title={view.title || "领域资产明细"}
         view={view}
         artifactJson={item.artifact_json}
+        actions={actions}
         canSelectForAction={Boolean(hasActions && onSelectResource)}
         onSelectResource={onSelectResource}
       />
@@ -1630,22 +1635,55 @@ function SkillPluginFindingsSection({
   )
 }
 
+function resolveRowActionLabel(actions: SkillPluginAction[] | undefined, rowActionId?: string): string {
+  const matched = (rowActionId ? actions?.find((a) => a.id === rowActionId) : undefined) ?? actions?.[0]
+  const rawLabel = matched?.label?.trim()
+  if (rawLabel && rawLabel.length <= 6) return rawLabel
+  if (matched?.mode === "apply") return "去处置"
+  if (matched?.mode === "plan") return "生成方案"
+  return "排查"
+}
+
+function formatDetailValue(val: unknown): string {
+  if (val === null || val === undefined || val === "") return "—"
+  if (typeof val === "object") {
+    try {
+      return JSON.stringify(val)
+    } catch {
+      return String(val)
+    }
+  }
+  return String(val)
+}
+
+function isHttpUrl(text: string): boolean {
+  return /^https?:\/\/[^\s]+$/i.test(text)
+}
+
 function SkillPluginResourceTableSection({
   title,
   view,
   artifactJson,
+  actions,
   canSelectForAction,
   onSelectResource,
 }: {
   title: string
   view: SkillPluginView
   artifactJson: unknown
+  actions?: SkillPluginAction[]
   canSelectForAction: boolean
   onSelectResource?: (contextText: string, actionId?: string) => void
 }) {
   const [query, setQuery] = useState("")
+  const [showAll, setShowAll] = useState(false)
+  const [detailRow, setDetailRow] = useState<Record<string, unknown> | null>(null)
   const sourceKey = view.source_key || "resources"
   const columns = view.columns ?? []
+  const rowActionLabel = useMemo(
+    () => resolveRowActionLabel(actions, view.row_action_id),
+    [actions, view.row_action_id],
+  )
 
   const rows = useMemo<Record<string, unknown>[]>(() => {
     if (!artifactJson || typeof artifactJson !== "object" || Array.isArray(artifactJson)) return []
@@ -1658,9 +1696,12 @@ function SkillPluginResourceTableSection({
     const q = query.trim().toLowerCase()
     if (!q) return rows
     return rows.filter((row) =>
-      columns.some((col) => String(row[col.key] ?? "").toLowerCase().includes(q)),
+      columns.some((col) => String(row[col.key] ?? "").toLowerCase().includes(q)) ||
+      Object.values(row).some((val) => String(val ?? "").toLowerCase().includes(q)),
     )
   }, [rows, columns, query])
+
+  const visibleRows = showAll ? filtered : filtered.slice(0, 80)
 
   function badgeVariantForCell(val: string): "success" | "warning" | "danger" | "outline" {
     const s = val.trim().toLowerCase()
@@ -1669,6 +1710,23 @@ function SkillPluginResourceTableSection({
     if (["critical", "error", "fail", "failed", "down"].includes(s)) return "danger"
     return "outline"
   }
+
+  const detailEntries = useMemo(() => {
+    if (!detailRow) return []
+    const seen = new Set<string>()
+    const out: Array<{ key: string; label: string; value: unknown; kind?: string }> = []
+    for (const col of columns) {
+      seen.add(col.key)
+      out.push({ key: col.key, label: col.label, value: detailRow[col.key], kind: col.kind })
+    }
+    for (const [key, value] of Object.entries(detailRow)) {
+      if (seen.has(key)) continue
+      out.push({ key, label: key, value })
+    }
+    return out
+  }, [detailRow, columns])
+
+  const detailPrimaryVal = detailRow ? String(detailRow[columns[0]?.key ?? ""] ?? "详情") : ""
 
   return (
     <Card>
@@ -1688,60 +1746,132 @@ function SkillPluginResourceTableSection({
           />
         )}
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-3">
         {rows.length === 0 ? (
           <p className="text-xs text-muted-foreground">本次运行未产出 <code>{sourceKey}</code> 资产明细。</p>
         ) : (
-          <Table wrapperClassName="rounded-md border">
-            <TableHeader className="bg-muted/30">
-              <TableRow>
-                {columns.map((col) => (
-                  <TableHead key={col.key}>{col.label}</TableHead>
-                ))}
-                {canSelectForAction && <TableHead className="w-28 text-right">协同</TableHead>}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filtered.slice(0, 80).map((row, idx) => {
-                const primaryVal = String(row[columns[0]?.key ?? ""] ?? `row-${idx + 1}`)
-                return (
-                  <TableRow key={`${primaryVal}-${idx}`}>
-                    {columns.map((col) => {
-                      const val = row[col.key]
-                      const text = val === null || val === undefined || val === "" ? "—" : String(val)
-                      if (col.kind === "badge") {
-                        return (
-                          <TableCell key={col.key}>
-                            <Badge variant={badgeVariantForCell(text)}>{text}</Badge>
-                          </TableCell>
-                        )
-                      }
-                      if (col.kind === "code") {
-                        return <TableCell key={col.key} className="font-mono text-xs text-foreground">{text}</TableCell>
-                      }
-                      if (col.kind === "number") {
-                        return <TableCell key={col.key} className="font-mono text-xs tabular-nums text-foreground">{text}</TableCell>
-                      }
-                      return <TableCell key={col.key} className="text-xs text-muted-foreground">{text}</TableCell>
-                    })}
-                    {canSelectForAction && onSelectResource && (
+          <>
+            <Table wrapperClassName="rounded-md border">
+              <TableHeader className="bg-muted/30">
+                <TableRow>
+                  {columns.map((col) => (
+                    <TableHead key={col.key}>{col.label}</TableHead>
+                  ))}
+                  <TableHead className="w-32 text-right">操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {visibleRows.map((row, idx) => {
+                  const primaryVal = String(row[columns[0]?.key ?? ""] ?? `row-${idx + 1}`)
+                  return (
+                    <TableRow key={`${primaryVal}-${idx}`}>
+                      {columns.map((col) => {
+                        const val = row[col.key]
+                        const text = val === null || val === undefined || val === "" ? "—" : String(val)
+                        if (col.kind === "badge") {
+                          return (
+                            <TableCell key={col.key}>
+                              <Badge variant={badgeVariantForCell(text)}>{text}</Badge>
+                            </TableCell>
+                          )
+                        }
+                        if (col.kind === "code") {
+                          return <TableCell key={col.key} className="font-mono text-xs text-foreground">{text}</TableCell>
+                        }
+                        if (col.kind === "number") {
+                          return <TableCell key={col.key} className="font-mono text-xs tabular-nums text-foreground">{text}</TableCell>
+                        }
+                        return <TableCell key={col.key} className="text-xs text-muted-foreground">{text}</TableCell>
+                      })}
                       <TableCell className="text-right">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => onSelectResource(`${columns[0]?.label || "对象"}: ${primaryVal}`, view.row_action_id)}
-                        >
-                          带入操作台
-                        </Button>
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setDetailRow(row)}
+                          >
+                            详情
+                          </Button>
+                          {canSelectForAction && onSelectResource && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => onSelectResource(`${columns[0]?.label || "对象"}: ${primaryVal}`, view.row_action_id)}
+                            >
+                              {rowActionLabel}
+                            </Button>
+                          )}
+                        </div>
                       </TableCell>
-                    )}
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+            {filtered.length > 80 && (
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>当前显示 {visibleRows.length} / {filtered.length} 条记录</span>
+                <Button size="sm" variant="ghost" onClick={() => setShowAll((prev) => !prev)}>
+                  {showAll ? "收起至前 80 条" : `展开全部（${filtered.length} 条）`}
+                </Button>
+              </div>
+            )}
+          </>
         )}
       </CardContent>
+
+      {detailRow && (
+        <Modal
+          open
+          onClose={() => setDetailRow(null)}
+          title={detailPrimaryVal}
+          description={`${title} · 单条明细`}
+          size="md"
+          footer={
+            canSelectForAction && onSelectResource ? (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  onSelectResource(`${columns[0]?.label || "对象"}: ${detailPrimaryVal}`, view.row_action_id)
+                  setDetailRow(null)
+                }}
+              >
+                {rowActionLabel}
+              </Button>
+            ) : undefined
+          }
+        >
+          <dl className="divide-y text-xs">
+            {detailEntries.map((entry) => {
+              const text = formatDetailValue(entry.value)
+              return (
+                <div key={entry.key} className="grid grid-cols-3 gap-3 py-2">
+                  <dt className="font-medium text-muted-foreground">{entry.label}</dt>
+                  <dd className="col-span-2 break-all text-foreground">
+                    {entry.kind === "badge" ? (
+                      <Badge variant={badgeVariantForCell(text)}>{text}</Badge>
+                    ) : isHttpUrl(text) ? (
+                      <a
+                        href={text}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-mono text-primary underline underline-offset-2"
+                      >
+                        {text}
+                      </a>
+                    ) : entry.kind === "code" || entry.kind === "number" ? (
+                      <span className="font-mono tabular-nums">{text}</span>
+                    ) : (
+                      <span>{text}</span>
+                    )}
+                  </dd>
+                </div>
+              )
+            })}
+          </dl>
+        </Modal>
+      )}
     </Card>
   )
 }
