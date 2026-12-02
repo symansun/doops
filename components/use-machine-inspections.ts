@@ -72,7 +72,7 @@ export function useMachineInspections(machines: InspectionTarget[] | null, visib
     await eachMachine(rows, signal, async m => {
       let skipped = false, failed = false
       try {
-        if (!bound(m)) { skipped = true; put(m, { label: "未接入 Agent" }, signal); return }
+        if (!bound(m)) { skipped = true; put(m, { label: "待采样" }, signal); return }
         put(m, { label: "巡检中…" }, signal)
         let report = await read(m, signal)
         if (report.gap === "binding_missing") skipped = true

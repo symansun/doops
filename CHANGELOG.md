@@ -8,12 +8,37 @@
 
 ## [Unreleased]
 
+## [0.3.97] — 2026-12-02
+
 ### Added
 
 - **新增「代码仓库」纯元数据资产台账（`repository`）**：在侧栏「资产台账」下新增由 `doops.delivery` 插件承载的「代码仓库」目录，复用 `inventory_resource_catalog` 登记托管平台（GitHub / GitLab / CNB / Gitea / 自建 Git）、HTTPS 仓库地址（拒绝内嵌账号密码、查询参数与敏感片段，按规范化主机/路径去重）、默认分支与可选受管 Git 凭据名（`credential_ref`，零密文存储），并支持一键跳转「AI 操作仓库」「构建镜像」与「Git 凭据」（自动筛选 `gitToken` 并提供返回路径）。
 - **全资产与 Agent 深度联动（`target.json` 非秘密坐标投影 + 一键 AI 排查）**：Gateway 向目标 Agent 同步的只读清单 `target.json` 现为 `repository`、`site`、`database`（严格省略 `host`/`port` 保持脱敏边界）、`image`、`machine`、`system`（仅当前目标部署摘要）及外部插件 `plugin:<slug>:<key>` 资源投影白名单非秘密 `attributes` 并在执行关联时匹配仓库 URL；前端「代码仓库 / 数据库 / 网站 / 镜像 / 机器台账 / 业务系统（按部署行）/ Agent 概览资源对账清单」全面打通「AI 排查 / AI 操作」与部署快捷跳转，点击自动切至对应在线目标并在 AI 助手预填结构化只读排查上下文。
-
 - **AI 助手原生 `@资源` 引用与「派任务」闭环**：在「AI 助手」与「终端 AI 协同」输入框接入 `@` 资源检索与芯片引用（覆盖代码仓库、数据库、网站、镜像、机器、业务系统、K8s 集群、目标实时清单、受管凭据元数据与已挂载 Skill，当前目标优先且全程零明文凭据），发送时自动注入结构化非秘密坐标；同步提供「派任务」弹窗，支持按 `@资源` 自动匹配单/多台在线 Agent 并经 AI 对话流式执行或 `POST /api/monitor/runs` 并行派发，留存可追踪的自动化执行报告。
+
+## [0.3.96] — 2026-12-02
+
+### Added
+
+- **应用中心（`app-center`）画廊视图**：新增平台内核固定导航入口「应用中心」（`?view=assets&area=apps`），集中展示全部已启用且对当前账号可见的系统内置、外部插件与本人专属自定义看板应用；支持按分类（全部 / 安全运维 / 基础设施 / 可观测 / 运维自动化 / 我的专属）与关键词检索，卡片内嵌实时 KPI 指标预览（按 32 对/批复用 `GET /v1/monitor/metrics/latest`，无样本时诚实展示「暂无采样」）并支持一键打开对应看板。
+- **管理员自有绑定目标的自定义 Skill 定时巡检**：允许平台管理员为本人拥有且已通过 `SkillAllowedOnTarget` 挂载到显式指定目标（`scope_mode=targets`）的自定义 Skill 创建并执行定时巡检计划；全网/标签范围（`all_online`/`tags`）、未挂载目标、非管理员或他人自定义 Skill 均保持严格 fail-closed 拒绝（`custom_skill_schedule_requires_targets` / `skill_target_not_bound` / `custom_skill_schedule_forbidden`），定时调度执行期同样复检创建者管理员身份、所有权与目标挂载。
+
+### Changed
+
+- **固定左侧导航栏结构**：停止将声明式 L2 插件逐一追加到左侧导航栏，全部 L2 看板统一收口至「应用中心」（保留 `plugin.yaml` `ui.slots.sidebar` 解析兼容与 `?view=plugin&plugin=skill.<slug>` 直达链接）；查看任一插件看板时左侧栏自动高亮「应用中心」，`<SkillPluginHost>` 顶栏新增「← 返回应用中心」与「插件中心」快捷返回。
+- 机器台账和态势感知不再把未配置采集目标的机器标记为“未接入 Agent”，统一显示为“待采样”，并移除对应筛选项。
+
+## [0.3.95] — 2026-12-02
+
+### Changed
+
+- **插件巡检明细表优化**：将通用资源表操作列文案由「协同 / 带入操作台」优化为「操作 / 详情 + 排查（或对应动作简称）」，新增行级「详情」弹窗以展示单条完整字段与可点击 URL 链接，并在超过 80 条记录时提供「展开全部」切换。
+
+## [0.3.94] — 2026-12-02
+
+### Fixed
+
+- **修复 AI 助手未绑定模型时 `/api/agent-sessions?view=snapshot` 503 循环刷新**：`AgentUiPanel` 的 `workspaceRuntime` 改为仅按 `[runtime]` 稳定缓存 Proxy 实例（不再依赖 `modelError.isModelConfigError`），彻底避免 503 切换错误态时反复触发 `AgentWorkspace` 重连循环，并新增静态守卫测试防止回归。
 
 ## [0.3.93] — 2026-12-02
 

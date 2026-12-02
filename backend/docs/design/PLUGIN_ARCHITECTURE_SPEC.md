@@ -20,9 +20,9 @@ DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugi
 
 ## 2. 内核与内置插件归属
 
-### 2.1 平台内核 Core Shell（11 项，不可关闭）
+### 2.1 平台内核 Core Shell（12 项，不可关闭）
 
-`home`（首页）、`overview`（Agent 概览）、`ask`（AI 助手）、`terminal`（终端）、`kb`（知识库，AI 助手默认启用 `mcp_doops_kb_read`）、`credentials`（凭据）、`audit`（审计记录）、`plugin-center`（插件中心，整合「场景与功能插件」「Skill 能力包」「MCP 工具服务」，兼容旧 `?area=skills` / `?area=mcp`）、`deploy-onboard`（首次接入）、`deploy-upgrade`（升级 Agent，[AGENTS.md](../../../AGENTS.md) 强制保留的安全升级通道）、`platform-admin`（平台管理，仅管理员）。
+`home`（首页）、`overview`（Agent 概览）、`ask`（AI 助手）、`terminal`（终端）、`kb`（知识库，AI 助手默认启用 `mcp_doops_kb_read`）、`credentials`（凭据）、`audit`（审计记录）、`app-center`（应用中心，`?view=assets&area=apps`，统一承载全部已启用的声明式 L2 看板应用，保持左侧栏固定结构）、`plugin-center`（插件中心，整合「场景与功能插件」「Skill 能力包」「MCP 工具服务」，兼容旧 `?area=skills` / `?area=mcp`）、`deploy-onboard`（首次接入）、`deploy-upgrade`（升级 Agent，[AGENTS.md](../../../AGENTS.md) 强制保留的安全升级通道）、`platform-admin`（平台管理，仅管理员）。
 
 ### 2.2 8 个 L1 第一方内置插件（`next/dynamic` 懒加载）
 
@@ -39,7 +39,7 @@ DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugi
 
 ### 2.3 核心内置 L2+ 声明式能力插件（12 个 Core Builtin System Skills + `plugin.yaml`）
 
-全部 12 个平台核心内置系统 Skill 均具备完整 L2+ `plugin.yaml` 产品清单（逐 Skill 详细页面与交互设计见 [SKILL_PRODUCT_DESIGN_MATRIX.md](SKILL_PRODUCT_DESIGN_MATRIX.md)）。其中 **4 个独立领域工作台**（`machine-workload-discovery`、`gpu-governance`、`host-security`、`attack-surface-scan`）开启侧栏挂载（`sidebar.enabled: true`），其余 8 个与 L1 内置模块职责重叠或专项巡检类 Skill（`inspect-*`）收口为 `sidebar.enabled: false`（继续通过「自动化」、目标页签与首页「专项能力监测」提供服务，避免侧栏被纯巡检脚本刷屏）；全部核心内置 Skill 受 `isBuiltinSystemSkill` 保护（`builtin: true`、`can_delete: false`，不可删除仅可覆盖或重置）：
+全部 12 个平台核心内置系统 Skill 均具备完整 L2+ `plugin.yaml` 产品清单（逐 Skill 详细页面与交互设计见 [SKILL_PRODUCT_DESIGN_MATRIX.md](SKILL_PRODUCT_DESIGN_MATRIX.md)）。全部已启用的声明式 L2 插件统一从 Core Shell 入口 **「应用中心」**（`app-center`，`?view=assets&area=apps`）浏览与进入，不再逐一追加到左侧导航栏；`plugin.yaml` 的 `ui.slots.sidebar` 字段继续保持解析兼容（用于排序权重等元数据，不再改写左侧栏菜单）。全部核心内置 Skill 受 `isBuiltinSystemSkill` 保护（`builtin: true`、`can_delete: false`，不可删除仅可覆盖或重置）：
 
 | 插件 ID | 关联 Skill（伴生 Agent Skill） | 默认所属场景 | 首页卡 | 核心视图与交互能力 |
 |---|---|---|---|---|
@@ -81,7 +81,7 @@ DNS（`plugins/dodns/`）与 Email（`plugins/doemail/`）等可选运维领域�
 
 - **L1 内置插件 `P`**：`effective(P) = (P ∈ overrides) ? overrides[P].enabled : (P ∈ scenario(active).defaults)`。
 - **系统 L2 插件 `skill.S`（`scope == "system"`）**：`effective(skill.S) = skill(S).enabled ∧ ui_manifest_valid(S) ∧ ((skill.S ∈ overrides) ? overrides[skill.S].enabled : (!manifest.plugin.opt_in ∧ (manifest.scenarios 为空 ∨ active ∈ manifest.scenarios)))`。当 `plugin.opt_in: true` 时不允许同时声明 `scenarios[]`，默认在所有场景下 `scenario_default = false`，仅当管理员通过「插件中心」显式打开开关（写入覆盖）后挂载。
-- **自定义 L2 插件 `skill.S`（`scope == "custom"`）**：`effective(skill.S) = skill(S).enabled ∧ ui_manifest_valid(S)`，不进入 `platform_plugin_overrides`，且仅向所有者本人（`owner_is_me === true`）返回与挂载至侧栏「场景扩展」（绝不污染管理员或其他用户的导航；管理员仍可在「Skill 能力包」查看全站自定义 Skill）。
+- **自定义 L2 插件 `skill.S`（`scope == "custom"`）**：`effective(skill.S) = skill(S).enabled ∧ ui_manifest_valid(S)`，不进入 `platform_plugin_overrides`，且仅向所有者本人（`owner_is_me === true`）返回并在「应用中心」展示（绝不污染管理员或其他用户的导航；管理员仍可在「Skill 能力包」查看全站自定义 Skill）。对于定时巡检（`POST /v1/monitor/schedules` 与 `scheduled` 调度器），自定义 Skill 严格失败关闭：仅当创建者为平台管理员、本人拥有该自定义 Skill、`scope_mode == "targets"` 且所选目标均已通过 `SkillAllowedOnTarget` 持久化绑定时才允许创建与执行；非管理员、他人自定义 Skill、非 `targets` 范围（`all_online`/`tags`）或未绑定目标一律拒绝（`custom_skill_schedule_forbidden` / `custom_skill_schedule_requires_targets` / `skill_target_not_bound`）。
 - **`apply_scenario`**：更新 `scenario_id`，清空全部 `platform_plugin_overrides`，`revision + 1`。
 - **`set_plugin`**：接受内置 L1 `doops.*` 或已存在且具备有效 `plugin.yaml` 的系统 L2 `skill.<slug>`（拒绝 Core ID 与自定义 L2 Skill）。若目标值等于当前场景默认值则删除覆盖行，否则写入覆盖行，`revision + 1`。
 - **`clear_override`**：管理员清理 `stale_overrides` 中的陈旧 ID，`revision + 1`。
@@ -138,7 +138,7 @@ DNS（`plugins/dodns/`）与 Email（`plugins/doemail/`）等可选运维领域�
 ## 6. 前端运行时契约
 
 - **防闪烁启动与同步**：登录态就绪后优先读取 `sessionStorage` 缓存渲染侧栏，携带 `If-None-Match` 增量刷新（window focus + 60s 轮询），登出清缓存。
-- **路由与插槽**：侧栏「场景扩展」（`extensions`）挂载已启用的系统 L2+ 与本人自定义 L2 插件（`?view=plugin&plugin=skill.<slug>`）；目标概览与目标页签支持按 `capabilities.target_modes` 过滤的 `plugin:skill.<slug>`；首页可插拔 `<HomePluginWidgetGrid>` 无硬上限截断（默认展示前 6 张并可一键展开全部，支持分类筛选与自定义显示/隐藏），按 32 对/批并发拉取 `/api/monitor/metrics/latest?pairs=...`（8s 超时独立降级）。
+- **路由与插槽**：左侧栏结构固定，不再把声明式 L2 插件逐项追加进侧栏；「场景与扩展」分组固定展示 Core Shell 入口 **「应用中心」**（`app-center`，`?view=assets&area=apps`）与 **「插件中心」**（`plugin-center`）。所有已启用且可见的系统/外部/本人自定义 L2 插件均在「应用中心」按卡片画廊呈现并支持一键进入（`?view=plugin&plugin=skill.<slug>` 直达书签继续兼容；查看任一 L2 看板时侧栏自动高亮「应用中心」，`<SkillPluginHost>` 顶栏提供「← 返回应用中心」）；目标概览与目标页签支持按 `capabilities.target_modes` 过滤的 `plugin:skill.<slug>`；首页可插拔 `<HomePluginWidgetGrid>` 无硬上限截断（默认展示前 6 张并可一键展开全部，支持分类筛选与自定义显示/隐藏），按 32 对/批并发拉取 `/api/monitor/metrics/latest?pairs=...`（8s 超时独立降级）。
 - **`<SkillPluginHost>` 渲染与诚实空态**：由 `next/dynamic` 懒加载并包裹 `<PluginErrorBoundary>`；当 `kpi_grid` 声明的指标键在本次运行中未产出时，明确显示「本次运行未输出 `<key>`」，绝不伪造 `0`。
 - **停用态与跨页守卫**：访问已停用 L1/L2 URL 时拦截渲染 `<PluginDisabledState>`；页内中途被停用保留当前页并顶部提醒；所有跨视图跳转经 `canNavigateDestination` 统一守卫。
 

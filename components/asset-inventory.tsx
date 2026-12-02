@@ -14,6 +14,7 @@ import { fetchTargets, sessionIsAdmin, type Session, type Target } from "@/lib/c
 import { canNavigateDestination } from "@/lib/plugins/resolver"
 import type { PluginStateResponse } from "@/lib/plugins/types"
 import { Button } from "./ui"
+import { AppCenterPanel } from "./plugins/app-center-panel"
 import { PluginCenterPanel } from "./plugins/plugin-center-panel"
 
 const assetPluginLoading = (label: string) => () => (
@@ -45,6 +46,7 @@ type LedgerSection = "machines" | "clusters" | "systems"
 export type ClusterListState = Pick<ClusterSourcePage, "query" | "expanded">
 type LedgerPage = { section: LedgerSection } | ({ section: "clusters" } & ClusterListState) | TargetOrigin
 export type AssetPage =
+  | { section: "apps" }
   | { section: "plugins"; sub?: PluginCenterSubTab; slug?: string }
   | { section: "situation"; clusterId?: string }
   | { section: "monitor"; sub?: ResourceMonitorSubTab; targetKey?: string; clusterId?: string }
@@ -60,6 +62,7 @@ export function assetReturnLabel(page: AssetPage) {
     const { assetId, cluster, instance, namespace } = page.source
     return `返回集群 ${assetId} · ${cluster}/${instance}${namespace ? ` · ${namespace}` : ""}`
   }
+  if (page.section === "apps") return "返回应用中心"
   if (page.section === "plugins") return "返回插件中心"
   if (page.section === "situation") return "返回态势感知"
   if (page.section === "monitor") return "返回资源监控"
@@ -236,7 +239,17 @@ export function AssetInventory({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div key={JSON.stringify([scope, page.section, isPluginCenter ? "center" : page.section === "monitor" ? "monitor" : page])} className="min-h-0 flex-1 overflow-auto p-4">
-        {isPluginCenter ? (
+        {page.section === "apps" ? (
+          <AppCenterPanel
+            session={session}
+            pluginState={pluginState ?? null}
+            pluginStatus={pluginStatus}
+            pluginError={pluginError}
+            onRefreshPlugins={onRefreshPlugins}
+            onOpenPlugin={onOpenPlugin}
+            onOpenPluginCenter={() => onPage({ section: "plugins", sub: "scenarios" })}
+          />
+        ) : isPluginCenter ? (
           <PluginCenterPanel
             session={session}
             targets={targets}
