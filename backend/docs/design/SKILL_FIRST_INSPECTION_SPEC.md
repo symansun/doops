@@ -49,7 +49,7 @@ Gateway 侧目录 `<dbDir>/skills/<slug>/` 经内部工具 `doops_skill_sync` �
 - `slug` 仅允许 `^[a-z0-9][a-z0-9-]{0,62}$`。
 - 所有附属路径必须为安全相对路径：每一级路径段均须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]*$`（禁止绝对路径、`..`、隐藏段、空白与 Shell 元字符，禁止覆盖 `SKILL.md`）。`skillScriptCommand` 组装执行命令时对 `slug` 与 `entrypoint` 均做单引号转义并在执行前复检。
 - 单个 Skill 总大小上限 `1 MiB`，最多 `16` 个附属文件。
-- 跨用户与定时调度隔离：非管理员仅可见系统 Skill（`scope=system`）与本人上传的自定义 Skill（`owner_id == user`）；批量或单点同步（`action=sync`）与手动巡检（`POST /v1/monitor/runs`）仅允许下发/执行系统 Skill 或调用者本人拥有的自定义 Skill（管理员批量同步亦不会把其他用户的自定义 Skill 推送到 Agent）；定时巡检计划（`monitor_schedules`）与 `scheduled` 调度运行仅允许绑定并执行系统 Skill，禁止引用自定义 Skill（创建/更新返回 `400 custom_skill_schedule_forbidden`）。
+- 跨用户与定时调度隔离：非管理员仅可见系统 Skill（`scope=system`）与本人上传的自定义 Skill（`owner_id == user`）；批量或单点同步（`action=sync`）与手动巡检（`POST /v1/monitor/runs`）仅允许下发/执行系统 Skill 或调用者本人拥有的自定义 Skill（管理员批量同步亦不会把其他用户的自定义 Skill 推送到 Agent）；定时巡检计划（`monitor_schedules`）与 `scheduled` 调度运行支持系统 Skill，以及满足严格失败关闭条件的管理员自有自定义 Skill（必须为平台管理员本人拥有、`scope_mode=targets` 且所选每个目标均已通过 `SkillAllowedOnTarget` 挂载；否则返回 `400 custom_skill_schedule_forbidden`、`400 custom_skill_schedule_requires_targets` 或 `400 skill_target_not_bound`，运行期同样按计划创建者仍为管理员且拥有该 Skill 复检）。
 
 ### 2.2 `SKILL.md` Frontmatter 约定
 
@@ -150,7 +150,7 @@ Skill 包根目录可选附带 `plugin.yaml`（前端 L2 声明式工作台清�
 
 Skill 是巡检能力的唯一入口，所以「这次到底跑了什么」必须能从 run 本身判断出来，不能靠摘要文案猜。两条规则同时成立：
 
-1. **请求期 fail-closed。** `POST /v1/monitor/runs` 与 `POST /v1/monitor/schedules` 的 `action=create/update`，只要请求显式给出了 `skills`，其中任一 slug 在当前平台 Skill 注册表里查不到、已停用或属于其他用户的自定义 Skill，就直接 `400 unknown_skill`，消息按请求顺序、去重后列出不认识的 slug（保留调用方写法）；定时巡检计划若引用自定义 Skill（`scope=custom`）则直接 `400 custom_skill_schedule_forbidden`。校验走调度同一份注册表读取路径（`GetPlatformSkill`），归一化沿用既有规则（`strip` + 小写 + `skillSlugPattern`）。`skills` 为空时行为不变——由 `prompt`/`command` 或默认范围决定跑什么。
+1. **请求期 fail-closed。** `POST /v1/monitor/runs` 与 `POST /v1/monitor/schedules` 的 `action=create/update`，只要请求显式给出了 `skills`，其中任一 slug 在当前平台 Skill 注册表里查不到、已停用或属于其他用户的自定义 Skill，就直接 `400 unknown_skill`，消息按请求顺序、去重后列出不认识的 slug（保留调用方写法）；定时巡检计划若引用自定义 Skill（`scope=custom`），仅当调用者为平台管理员、本人拥有该 Skill、`scope_mode=targets` 且所有目标均已挂载时放行，否则分别返回 `400 custom_skill_schedule_forbidden`、`400 custom_skill_schedule_requires_targets` 或 `400 skill_target_not_bound`。校验走调度同一份注册表读取路径（`GetPlatformSkill`），归一化沿用既有规则（`strip` + 小写 + `skillSlugPattern`）。`skills` 为空时行为不变——由 `prompt`/`command` 或默认范围决定跑什么。
 2. **运行期条件不变式。** run 结束时若 `total_targets > 0`、`offline_targets == 0` 且 `total_assets == 0`，说明一个巡检项都没执行，`status` 必须是 `failed`，`summary` 以「未执行任何巡检项」开头并带可判定原因：显式选了 Skill 但都没解析到可执行包（列出 slug）、请求本就没指定任何 Skill/提示词/命令、或目标无适用资产。这条分支排在默认分支之前，`status=success` 的「全部 N 项巡检通过」只可能来自真实执行过的检查项。
 
 `total_targets == 0` 的分支保持原样（`success` + 「当前范围无可执行的在线或已登记目标」）：那是「没有目标需要巡检」，与「有目标但没跑任何项」是两件事，前者不是缺陷证据。本规则只改判定与请求校验，不新增数据库列，`monitor_runs` 结构不变。

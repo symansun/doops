@@ -8,6 +8,7 @@
     "kb",
     "credentials",
     "audit",
+    "app-center",
     "plugin-center",
     "deploy-onboard",
     "deploy-upgrade",
@@ -67,7 +68,7 @@
     {
       "id": "minimal-workbench",
       "name": "极简 AI + 终端工作台",
-      "description": "仅保留内核能力（首页、AI 助手、终端、知识库、凭据、审计与插件中心），零冗余菜单。",
+      "description": "仅保留内核能力（首页、AI 助手、终端、知识库、凭据、审计、应用中心与插件中心），零冗余菜单。",
       "defaults": []
     }
   ],

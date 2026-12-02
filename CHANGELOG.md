@@ -8,6 +8,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- **应用中心（`app-center`）画廊视图**：新增平台内核固定导航入口「应用中心」（`?view=assets&area=apps`），集中展示全部已启用且对当前账号可见的系统内置、外部插件与本人专属自定义看板应用；支持按分类（全部 / 安全运维 / 基础设施 / 可观测 / 运维自动化 / 我的专属）与关键词检索，卡片内嵌实时 KPI 指标预览（按 32 对/批复用 `GET /v1/monitor/metrics/latest`，无样本时诚实展示「暂无采样」）并支持一键打开对应看板。
+- **管理员自有绑定目标的自定义 Skill 定时巡检**：允许平台管理员为本人拥有且已通过 `SkillAllowedOnTarget` 挂载到显式指定目标（`scope_mode=targets`）的自定义 Skill 创建并执行定时巡检计划；全网/标签范围（`all_online`/`tags`）、未挂载目标、非管理员或他人自定义 Skill 均保持严格 fail-closed 拒绝（`custom_skill_schedule_requires_targets` / `skill_target_not_bound` / `custom_skill_schedule_forbidden`），定时调度执行期同样复检创建者管理员身份、所有权与目标挂载。
+
+### Changed
+
+- **固定左侧导航栏结构**：停止将声明式 L2 插件逐一追加到左侧导航栏，全部 L2 看板统一收口至「应用中心」（保留 `plugin.yaml` `ui.slots.sidebar` 解析兼容与 `?view=plugin&plugin=skill.<slug>` 直达链接）；查看任一插件看板时左侧栏自动高亮「应用中心」，`<SkillPluginHost>` 顶栏新增「← 返回应用中心」与「插件中心」快捷返回。
+
 ## [0.3.94] — 2026-12-02
 
 ### Fixed

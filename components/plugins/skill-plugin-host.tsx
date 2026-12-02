@@ -3,11 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import {
   AlertTriangle,
+  ArrowLeft,
   CalendarPlus,
   Download,
   Layers,
   Play,
   Printer,
+  Puzzle,
   RefreshCw,
   Send,
   Sparkles,
@@ -175,6 +177,7 @@ export function SkillPluginHost({
   onFillTerminal,
   onOpenTerminalSplit,
   onOpenInspectionRun,
+  onBackToAppCenter,
   onOpenPluginCenter,
 }: {
   session: Session
@@ -187,6 +190,7 @@ export function SkillPluginHost({
   onFillTerminal?: (command: string) => void
   onOpenTerminalSplit?: (prompt?: string) => void
   onOpenInspectionRun?: (runId: string) => void
+  onBackToAppCenter?: () => void
   onOpenPluginCenter?: () => void
 }) {
   const manifest = plugin.manifest
@@ -469,10 +473,26 @@ export function SkillPluginHost({
 
   if (!manifest) {
     return (
-      <section className="min-h-0 flex-1 overflow-auto p-6">
+      <section className="min-h-0 flex-1 space-y-3 overflow-auto p-6">
         <StatusBanner tone="warning">
           插件「{plugin.name}」的声明式配置（plugin.yaml）不可用{plugin.manifest_error ? `：${plugin.manifest_error}` : ""}。
         </StatusBanner>
+        {(onBackToAppCenter || onOpenPluginCenter) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {onBackToAppCenter && (
+              <Button type="button" size="sm" variant="default" onClick={onBackToAppCenter}>
+                <ArrowLeft className="size-3.5" aria-hidden="true" />
+                返回应用中心
+              </Button>
+            )}
+            {onOpenPluginCenter && (
+              <Button type="button" size="sm" variant="ghost" onClick={onOpenPluginCenter}>
+                <Puzzle className="size-3.5" aria-hidden="true" />
+                插件中心
+              </Button>
+            )}
+          </div>
+        )}
       </section>
     )
   }
@@ -566,6 +586,24 @@ export function SkillPluginHost({
     <HostRoot aria-label={`${plugin.name} 工作台`} className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {/* Unified full-width workbench header + tabs aligned flush with the console workspace */}
       <header className="shrink-0 bg-card/60 px-4 pt-3.5 pb-2.5 sm:px-6">
+        {(onBackToAppCenter || onOpenPluginCenter) && (
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onBackToAppCenter && (
+                <Button type="button" size="sm" variant="ghost" onClick={onBackToAppCenter}>
+                  <ArrowLeft className="size-3.5" aria-hidden="true" />
+                  返回应用中心
+                </Button>
+              )}
+              {onOpenPluginCenter && (
+                <Button type="button" size="sm" variant="ghost" onClick={onOpenPluginCenter}>
+                  <Puzzle className="size-3.5" aria-hidden="true" />
+                  插件中心
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
         <div className="flex min-w-0 flex-col gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
           <div className="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
             <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">

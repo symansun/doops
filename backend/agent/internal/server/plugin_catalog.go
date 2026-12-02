@@ -31,6 +31,7 @@ var pluginCoreEntryIDs = []string{
 	"kb",
 	"credentials",
 	"audit",
+	"app-center",
 	"plugin-center",
 	"deploy-onboard",
 	"deploy-upgrade",
@@ -202,7 +203,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 			{
 				ID:          "minimal-workbench",
 				Name:        "极简 AI + 终端工作台",
-				Description: "仅保留内核能力（首页、AI 助手、终端、知识库、凭据、审计与插件中心），零冗余菜单。",
+				Description: "仅保留内核能力（首页、AI 助手、终端、知识库、凭据、审计、应用中心与插件中心），零冗余菜单。",
 				Defaults:    []string{},
 			},
 		},
