@@ -128,3 +128,32 @@ export function createVisibilityScopedRuntime<Runtime extends AgentSessionRuntim
     },
   }
 }
+
+// Wraps an AgentSessionRuntime via Proxy (never object spread, which drops class
+// prototype methods like open/close/subscribe) so specific snapshot errors can be
+// masked from AgentWorkspace while keeping every runtime method bound and stable.
+export function createErrorMaskedRuntime<Runtime extends AgentSessionRuntime>(
+  runtime: Runtime,
+  shouldMaskError: (error: string) => boolean,
+): Runtime {
+  const maskedBySession = new Map<string, { raw: AgentSessionSnapshot; masked: AgentSessionSnapshot }>()
+  const bound = new Map<PropertyKey, unknown>()
+  const getSnapshot = (sessionId: string): AgentSessionSnapshot => {
+    const snapshot = runtime.getSnapshot(sessionId)
+    if (!snapshot.error || !shouldMaskError(snapshot.error)) return snapshot
+    const cached = maskedBySession.get(sessionId)
+    if (cached && cached.raw === snapshot) return cached.masked
+    const masked: AgentSessionSnapshot = { ...snapshot, error: null }
+    maskedBySession.set(sessionId, { raw: snapshot, masked })
+    return masked
+  }
+  return new Proxy(runtime, {
+    get(target, property) {
+      if (property === "getSnapshot") return getSnapshot
+      const value = Reflect.get(target, property, target)
+      if (typeof value !== "function") return value
+      if (!bound.has(property)) bound.set(property, value.bind(target))
+      return bound.get(property)
+    },
+  })
+}

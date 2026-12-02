@@ -19,7 +19,7 @@ import {
   shouldSuppressWorkspaceError,
   workspaceArtifactsFromChanges,
 } from "@/lib/agent-code-workspace"
-import { createVisibilityScopedRuntime } from "@/lib/agent-error"
+import { createErrorMaskedRuntime, createVisibilityScopedRuntime } from "@/lib/agent-error"
 import {
   AGENT_WORKSPACE_ALLOWED_MODES,
   classifyAgentModelError,
@@ -303,25 +303,10 @@ export function AgentUiPanel({
   )
   // Avoid rendering both our actionable top model-config banner and AgentWorkspace's
   // internal raw error strip for the exact same missing/invalid modelProvider error.
-  // Cache the masked snapshot by reference so useSyncExternalStore stays stable.
+  // Use Proxy wrapping so class prototype methods (open/close/subscribe) stay intact.
   const workspaceRuntime = useMemo<AgentSessionRuntime>(() => {
     if (!modelError.isModelConfigError) return runtime
-    const maskedBySession = new Map<
-      string,
-      { raw: ReturnType<AgentSessionRuntime["getSnapshot"]>; masked: ReturnType<AgentSessionRuntime["getSnapshot"]> }
-    >()
-    return {
-      ...runtime,
-      getSnapshot: (sid) => {
-        const snap = runtime.getSnapshot(sid)
-        if (!snap.error || !classifyAgentModelError(snap.error).isModelConfigError) return snap
-        const cached = maskedBySession.get(sid)
-        if (cached && cached.raw === snap) return cached.masked
-        const masked = { ...snap, error: null }
-        maskedBySession.set(sid, { raw: snap, masked })
-        return masked
-      },
-    }
+    return createErrorMaskedRuntime(runtime, (error) => classifyAgentModelError(error).isModelConfigError)
   }, [runtime, modelError.isModelConfigError])
 
   // 历史会话：优先从目标 Agent 读取持久化的会话列表与摘要；旧版 Agent 自动回退至审计记录

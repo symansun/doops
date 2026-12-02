@@ -8,6 +8,12 @@
 
 ## [Unreleased]
 
+## [0.3.93] — 2026-12-02
+
+### Fixed
+
+- **修复 AI 助手未绑定模型时的页面崩溃**：`AgentUiPanel` 屏蔽重复模型配置报错条时改用 Proxy 封装（`createErrorMaskedRuntime`）替代对象浅拷贝（`{ ...runtime }`），避免丢失 `AgentSessionRuntime` 原型方法导致 `TypeError: runtime.open is not a function` 崩溃。
+
 ## [0.3.92] — 2026-12-02
 
 ### Added
