@@ -13,6 +13,7 @@ const resourceKindLabels: Record<string, string> = {
   site: "网站",
   credential: "凭据",
   image: "镜像",
+  repository: "代码仓库",
   container: "容器",
   container_engine: "容器引擎",
 }
@@ -97,7 +98,7 @@ export function filterManifestResources(
     if (kind && kind !== "all" && r.kind !== kind) return false
     if (state && state !== "all" && r.state !== state) return false
     if (!term) return true
-    return [r.name, r.ref, r.kind, resourceKindLabel(r.kind), r.reason ?? ""]
+    return [r.name, r.ref, r.kind, resourceKindLabel(r.kind), r.reason ?? "", ...Object.values(r.attributes ?? {})]
       .some((field) => field.toLowerCase().includes(term))
   })
 }

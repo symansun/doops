@@ -302,6 +302,7 @@ export function pluginOwningCatalogKind(kind: CatalogKind): PluginOwnerRef | nul
     case "website": id = "doops.website"; break
     case "k8s": id = "doops.k8s"; break
     case "image": id = "doops.image"; break
+    case "repository": id = "doops.delivery"; break
     case "credentials": return null
   }
   const p = id ? PLUGIN_BY_ID.get(id) : null

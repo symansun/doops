@@ -413,7 +413,16 @@ func boundTargetManifest(m *targetManifest) error {
 		return err
 	}
 	if len(data)+160 > targetManifestMaxBytes {
-		return errors.New("manifest_metadata_too_large")
+		for i := range m.Resources {
+			m.Resources[i].Attributes = nil
+		}
+		data, err = json.Marshal(m)
+		if err != nil {
+			return err
+		}
+		if len(data)+160 > targetManifestMaxBytes {
+			return errors.New("manifest_metadata_too_large")
+		}
 	}
 	return nil
 }
@@ -490,7 +499,7 @@ func declaredAgentResourcesSQLFor(dialect gatewaySQLDialect) string {
 		UNION ALL SELECT 'namespace', n.name, n.name, n.name, n.uid, '', '' FROM cluster_inventory_namespaces n WHERE n.cluster=? AND n.instance=?
 		UNION ALL SELECT CASE c.kind WHEN 'website' THEN 'site' ELSE c.kind END, c.id, c.name, '',
 		 CASE c.kind WHEN 'website' THEN COALESCE(` + domain + `,'') WHEN 'database' THEN ` + database + ` ELSE '' END, '', ''
-		 FROM inventory_resource_catalog c WHERE c.cluster=? AND c.instance=? AND c.kind IN ('website','database','image')
+		 FROM inventory_resource_catalog c WHERE c.cluster=? AND c.instance=? AND c.kind IN ('website','database','image','repository')
 		UNION ALL SELECT 'credential', c.name, c.name, c.id, '', c.type, ` + grantUse + ` FROM credentials c JOIN credential_grants g ON g.credential_id=c.id
 		 WHERE c.state='active' AND g.state='active' AND ` + grantCluster + `=? AND ` + grantInstance + `=?
 	) AS declared ORDER BY 1,2,4,7`
@@ -553,5 +562,229 @@ func declaredAgentResources(ctx context.Context, tx *sql.Tx, cluster, instance s
 		}
 		out = append(out, d)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := enrichDeclaredResourceAttributes(ctx, tx, cluster, instance, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func safeManifestAttrValue(v string) bool {
+	return v != "" && len(v) <= 253 && validManifestDisplayName(v) && !credentialScalarContainsInlineMaterial(v)
+}
+
+func sensitivePluginAttrKey(key string) bool {
+	lower := strings.ToLower(key)
+	for _, frag := range []string{"secret", "token", "password", "passwd", "apikey", "api_key", "cookie", "auth", "private"} {
+		if strings.Contains(lower, frag) {
+			return true
+		}
+	}
+	return false
+}
+
+// enrichDeclaredResourceAttributes attaches strictly whitelisted non-secret
+// operational metadata to declared manifest entries so the Agent and AI
+// assistant can resolve asset coordinates from target.json without exposing
+// secrets, raw credential IDs, arbitrary details keys, or database hosts.
+func enrichDeclaredResourceAttributes(ctx context.Context, tx *sql.Tx, cluster, instance string, out *[]declaredAgentResource) error {
+	byRef := make(map[string]int, len(*out))
+	hasMachine, hasSystem := false, false
+	for i := range *out {
+		r := (*out)[i].resource
+		byRef[r.Ref] = i
+		switch r.Kind {
+		case "machine":
+			hasMachine = true
+		case "system":
+			hasSystem = true
+		}
+	}
+
+	// 1. Catalog entries (built-in website/database/image/repository + plugin:<slug>:<key>).
+	cRows, err := tx.QueryContext(ctx, `SELECT id,kind,name,environment,details FROM inventory_resource_catalog WHERE cluster=? AND instance=? ORDER BY kind,id`, cluster, instance)
+	if err != nil {
+		return err
+	}
+	defer cRows.Close()
+	for cRows.Next() {
+		var id, kind, name, env string
+		var rawDetails []byte
+		if err := cRows.Scan(&id, &kind, &name, &env, &rawDetails); err != nil {
+			return err
+		}
+		var details map[string]string
+		if json.Unmarshal(rawDetails, &details) != nil {
+			continue
+		}
+		manifestKind := kind
+		if kind == "website" {
+			manifestKind = "site"
+		}
+		ref := observedManifestRef(manifestKind, id, cluster)
+		attrs := map[string]string{}
+		if safeManifestAttrValue(env) {
+			attrs["environment"] = env
+		}
+		switch kind {
+		case "website":
+			for _, k := range []string{"scheme", "domain", "path"} {
+				if v := details[k]; safeManifestAttrValue(v) {
+					attrs[k] = v
+				}
+			}
+		case "database":
+			// Deliberately omit host/port and unknown keys to keep RES-01 privacy boundaries intact.
+			for _, k := range []string{"engine", "database"} {
+				if v := details[k]; safeManifestAttrValue(v) {
+					attrs[k] = v
+				}
+			}
+		case "image":
+			for _, k := range []string{"registry", "repository", "version"} {
+				if v := details[k]; safeManifestAttrValue(v) {
+					attrs[k] = v
+				}
+			}
+		case "repository":
+			if v := details["provider"]; catalogRepositoryProvider(v) && safeManifestAttrValue(v) {
+				attrs["provider"] = v
+			}
+			if v := details["url"]; safeManifestAttrValue(v) {
+				if _, ok := normalizeRepositoryURL(v); ok {
+					attrs["url"] = v
+				}
+			}
+			if v := details["default_branch"]; catalogGitBranch(v) && safeManifestAttrValue(v) {
+				attrs["default_branch"] = v
+			}
+			if v := details["credential_ref"]; v != "" && catalogCredRefPart.MatchString(v) && safeManifestAttrValue(v) {
+				attrs["credential_ref"] = v
+			}
+		default:
+			if _, _, ok := parsePluginCatalogKind(kind); !ok {
+				continue
+			}
+			if !validDeclaredResourceName(kind, name) || !validObservationToken(id) || !validManifestRef(ref) {
+				continue
+			}
+			for k, v := range details {
+				if len(k) == 0 || len(k) > 64 || sensitivePluginAttrKey(k) || !safeManifestAttrValue(v) {
+					continue
+				}
+				attrs[k] = v
+			}
+			if _, exists := byRef[ref]; !exists {
+				item := declaredAgentResource{
+					resource: targetManifestResource{
+						Ref:        ref,
+						Kind:       kind,
+						Name:       name,
+						Attributes: attrs,
+					},
+				}
+				if len(item.resource.Attributes) == 0 {
+					item.resource.Attributes = nil
+				}
+				byRef[ref] = len(*out)
+				*out = append(*out, item)
+			}
+			continue
+		}
+		if idx, exists := byRef[ref]; exists && len(attrs) > 0 {
+			(*out)[idx].resource.Attributes = attrs
+		}
+	}
+	if err := cRows.Err(); err != nil {
+		return err
+	}
+
+	// 2. Machine addresses for machines declared on this target.
+	if hasMachine {
+		mRows, err := tx.QueryContext(ctx, `SELECT asset_id,address FROM inventory_machines WHERE (cluster=? AND instance=?) OR EXISTS (SELECT 1 FROM inventory_agent_assets a WHERE a.kind='machine' AND a.asset_id=inventory_machines.asset_id AND a.cluster=? AND a.instance=?)`, cluster, instance, cluster, instance)
+		if err != nil {
+			return err
+		}
+		defer mRows.Close()
+		for mRows.Next() {
+			var id, addr string
+			if err := mRows.Scan(&id, &addr); err != nil {
+				return err
+			}
+			if idx, exists := byRef["machine/"+id]; exists && safeManifestAttrValue(addr) {
+				if (*out)[idx].resource.Attributes == nil {
+					(*out)[idx].resource.Attributes = map[string]string{}
+				}
+				(*out)[idx].resource.Attributes["address"] = addr
+			}
+		}
+		if err := mRows.Err(); err != nil {
+			return err
+		}
+	}
+
+	// 3. Business system owners and per-target deployment summaries.
+	if hasSystem {
+		sRows, err := tx.QueryContext(ctx, `SELECT b.asset_id,b.owner,b.active FROM inventory_business_systems b WHERE EXISTS (SELECT 1 FROM inventory_business_deployments d WHERE d.asset_id=b.asset_id AND d.cluster=? AND d.instance=?) OR EXISTS (SELECT 1 FROM inventory_agent_assets a WHERE a.kind='system' AND a.asset_id=b.asset_id AND a.cluster=? AND a.instance=?)`, cluster, instance, cluster, instance)
+		if err != nil {
+			return err
+		}
+		defer sRows.Close()
+		for sRows.Next() {
+			var id, owner string
+			var active bool
+			if err := sRows.Scan(&id, &owner, &active); err != nil {
+				return err
+			}
+			if idx, exists := byRef["system/"+id]; exists {
+				attrs := map[string]string{"active": strconv.FormatBool(active)}
+				if safeManifestAttrValue(owner) {
+					attrs["owner"] = owner
+				}
+				(*out)[idx].resource.Attributes = attrs
+			}
+		}
+		if err := sRows.Err(); err != nil {
+			return err
+		}
+
+		dRows, err := tx.QueryContext(ctx, `SELECT asset_id,namespace,application,database_name FROM inventory_business_deployments WHERE cluster=? AND instance=? ORDER BY asset_id,namespace,application,database_name`, cluster, instance)
+		if err != nil {
+			return err
+		}
+		defer dRows.Close()
+		deploys := map[string][]string{}
+		for dRows.Next() {
+			var id, ns, app, dbName string
+			if err := dRows.Scan(&id, &ns, &app, &dbName); err != nil {
+				return err
+			}
+			entry := ns + "/" + app
+			if dbName != "" {
+				entry += "(db:" + dbName + ")"
+			}
+			if safeManifestAttrValue(entry) && len(deploys[id]) < 16 {
+				deploys[id] = append(deploys[id], entry)
+			}
+		}
+		if err := dRows.Err(); err != nil {
+			return err
+		}
+		for id, items := range deploys {
+			if idx, exists := byRef["system/"+id]; exists {
+				joined := strings.Join(items, ", ")
+				if len(joined) > 253 {
+					joined = joined[:250] + "..."
+				}
+				if (*out)[idx].resource.Attributes == nil {
+					(*out)[idx].resource.Attributes = map[string]string{}
+				}
+				(*out)[idx].resource.Attributes["deployments"] = joined
+			}
+		}
+	}
+
+	return nil
 }

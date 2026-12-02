@@ -30,7 +30,7 @@ DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugi
 |---|---|---|---|---|---|
 | `doops.inspection` | 态势感知与监控 | 态势感知、资源监控、Agent 运行监控 | `monitor` | Skill `inspect-vm-host` | — |
 | `doops.k8s` | Kubernetes 治理 | Kubernetes（集群台账） | `k8s` | Skill `inspect-k8s-cluster`、MCP `doops` | `kubernetes_available !== false` |
-| `doops.delivery` | 应用发布与交付 | 发布工作负载、部署包、CI/CD 接入 | `files` | MCP `doops` | 发布工作负载需 K8s |
+| `doops.delivery` | 应用发布与交付 | 代码仓库、发布工作负载、部署包、CI/CD 接入 | `files` | MCP `doops` | 发布工作负载需 K8s |
 | `doops.database` | 数据库治理 | 数据库 | `database` | Skill `inspect-database`、MCP `dosql` | — |
 | `doops.website` | 网站与服务 | 网站 | `website` | Skill `inspect-app-web`、MCP `doops` | — |
 | `doops.image` | 镜像构建与仓库 | 镜像 | `image` | Skill `inspect-container-runtime` | — |

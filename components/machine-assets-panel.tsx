@@ -38,7 +38,15 @@ type Machine = {
   login_accounts?: { username: string; credential_id: string }[]
 }
 type AgentFilter = "all" | "online" | "offline" | "unbound"
-type PanelProps = { session: Session; targets: Target[]; directory?: Target[]; initialPage?: MachinePage; renderTargetAction: RenderAssetTargetAction; onOpenInspection?: () => void }
+type PanelProps = {
+  session: Session
+  targets: Target[]
+  directory?: Target[]
+  initialPage?: MachinePage
+  renderTargetAction: RenderAssetTargetAction
+  onOpenInspection?: () => void
+  onAskMachine?: (machine: Machine, target: Target) => void
+}
 type Screen = { page: "list" | "create" | "csv" | "text" } | { page: "detail" | "edit" | "login"; id: string }
 const kindLabel = { physical: "物理机", vm: "虚拟机" }
 const kindOptions = [{ value: "all", label: "全部" }, { value: "physical", label: "物理机" }, { value: "vm", label: "虚拟机" }] as const
@@ -63,12 +71,12 @@ function connection(machine: Machine, target?: Target) {
   return bindingKey(machine) ? "Agent 离线" : "未接入"
 }
 
-export function MachineAssetsPanel({ session, targets, directory, initialPage, renderTargetAction, onOpenInspection }: PanelProps) {
+export function MachineAssetsPanel({ session, targets, directory, initialPage, renderTargetAction, onOpenInspection, onAskMachine }: PanelProps) {
   const identity = JSON.stringify([session.gateway, session.username, session.tokenId, session.issuedAt, session.isAdmin])
-  return <Inventory key={identity} session={session} targets={targets} directory={directory} initialPage={initialPage} renderTargetAction={renderTargetAction} onOpenInspection={onOpenInspection} />
+  return <Inventory key={identity} session={session} targets={targets} directory={directory} initialPage={initialPage} renderTargetAction={renderTargetAction} onOpenInspection={onOpenInspection} onAskMachine={onAskMachine} />
 }
 
-function Inventory({ session, targets, directory, initialPage, renderTargetAction, onOpenInspection }: PanelProps) {
+function Inventory({ session, targets, directory, initialPage, renderTargetAction, onOpenInspection, onAskMachine }: PanelProps) {
   const admin = sessionIsAdmin(session)
   const [machines, setMachines] = useState<Machine[] | null>(null)
   const [readError, setReadError] = useState("")
@@ -237,6 +245,12 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
                   {result?.at != null && <time className="block text-muted-foreground" dateTime={new Date(result.at).toISOString()}>{new Date(result.at).toLocaleString("zh-CN", { hour12: false })}</time>}</TableCell>
                 <TableCell><div className="flex flex-wrap gap-1">
                   <Button size="sm" disabled={inspection.running || !bindingKey(m)} onClick={() => inspect([m])}>巡检</Button>
+                  {onAskMachine && (
+                    <Button size="sm" variant="primary" disabled={!online.get(bindingKey(m))} onClick={() => {
+                      const t = online.get(bindingKey(m))
+                      if (t) onAskMachine(m, t)
+                    }}>AI 排查</Button>
+                  )}
                   <Button size="sm" onClick={() => detail(m.asset_id)}>详情与诊断</Button>
                 </div></TableCell>
               </TableRow>

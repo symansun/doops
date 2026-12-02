@@ -115,9 +115,10 @@
       "id": "doops.delivery",
       "tier": "builtin",
       "name": "应用发布与交付",
-      "description": "工作负载发布、目标部署包管理与 CI/CD 接入指引。",
+      "description": "代码仓库目录、工作负载发布、目标部署包管理与 CI/CD 接入指引。",
       "category": "delivery",
       "nav_ids": [
+        "repository",
         "deploy-workload",
         "files",
         "deploy-cicd"

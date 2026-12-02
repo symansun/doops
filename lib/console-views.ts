@@ -60,7 +60,7 @@ export const DEPLOY_SECTIONS: { id: DeploySection; label: string; needsTarget: b
 
 // Machines are not here on purpose: the machine ledger is their only entry, so a
 // machine is registered once instead of in a personal list and a platform table.
-export const assetKinds = { database: "数据库", website: "网站", k8s: "Kubernetes", image: "镜像", credentials: "凭据" } as const
+export const assetKinds = { database: "数据库", website: "网站", k8s: "Kubernetes", image: "镜像", repository: "代码仓库", credentials: "凭据" } as const
 export type CatalogKind = keyof typeof assetKinds
 
 export type AdminTab = "scope" | "instances" | "config" | "users" | "grants" | "tokens" | "sensitive" | "proxy" | "webhooks"

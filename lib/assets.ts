@@ -12,6 +12,9 @@ export interface ManifestResource {
   observed_at?: string
   reason?: string
   can_register?: boolean
+  credential_type?: string
+  uses?: string[]
+  attributes?: Record<string, string>
 }
 
 export interface TargetManifestResponse {

@@ -8,6 +8,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- **新增「代码仓库」纯元数据资产台账（`repository`）**：在侧栏「资产台账」下新增由 `doops.delivery` 插件承载的「代码仓库」目录，复用 `inventory_resource_catalog` 登记托管平台（GitHub / GitLab / CNB / Gitea / 自建 Git）、HTTPS 仓库地址（拒绝内嵌账号密码、查询参数与敏感片段，按规范化主机/路径去重）、默认分支与可选受管 Git 凭据名（`credential_ref`，零密文存储），并支持一键跳转「AI 操作仓库」「构建镜像」与「Git 凭据」（自动筛选 `gitToken` 并提供返回路径）。
+- **全资产与 Agent 深度联动（`target.json` 非秘密坐标投影 + 一键 AI 排查）**：Gateway 向目标 Agent 同步的只读清单 `target.json` 现为 `repository`、`site`、`database`（严格省略 `host`/`port` 保持脱敏边界）、`image`、`machine`、`system`（仅当前目标部署摘要）及外部插件 `plugin:<slug>:<key>` 资源投影白名单非秘密 `attributes` 并在执行关联时匹配仓库 URL；前端「代码仓库 / 数据库 / 网站 / 镜像 / 机器台账 / 业务系统（按部署行）/ Agent 概览资源对账清单」全面打通「AI 排查 / AI 操作」与部署快捷跳转，点击自动切至对应在线目标并在 AI 助手预填结构化只读排查上下文。
+
+- **AI 助手原生 `@资源` 引用与「派任务」闭环**：在「AI 助手」与「终端 AI 协同」输入框接入 `@` 资源检索与芯片引用（覆盖代码仓库、数据库、网站、镜像、机器、业务系统、K8s 集群、目标实时清单、受管凭据元数据与已挂载 Skill，当前目标优先且全程零明文凭据），发送时自动注入结构化非秘密坐标；同步提供「派任务」弹窗，支持按 `@资源` 自动匹配单/多台在线 Agent 并经 AI 对话流式执行或 `POST /api/monitor/runs` 并行派发，留存可追踪的自动化执行报告。
+
 ## [0.3.93] — 2026-12-02
 
 ### Fixed

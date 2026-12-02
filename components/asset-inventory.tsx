@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic"
 import { useRef, useState, type ReactNode } from "react"
+import { buildBusinessDeploymentPrompt, buildMachineAssetPrompt } from "@/lib/asset-agent-link"
 import { assetRequest } from "@/lib/assets"
 import {
   ASSET_LEDGER_SECTIONS,
@@ -31,7 +32,7 @@ const AutomationPanel = dynamic(() => import("./automation-panel").then((m) => m
 
 // Section labels come from lib/console-views.ts, which also renders them in the
 // header navigation, so the ledger never keeps a second copy of the list.
-type TargetTab = "overview" | "credentials" | "k8s" | "monitor"
+type TargetTab = "overview" | "credentials" | "k8s" | "monitor" | "terminal" | "ask"
 export type MachinePage = {
   section: "machines"; machineId: string; query?: string; tags?: string[]; kind?: "all" | "physical" | "vm"; nodesOpen?: boolean; page?: number; pageSize?: number
 }
@@ -134,6 +135,7 @@ export function AssetInventory({
   page,
   onPage,
   onOpenTarget,
+  onAskAsset,
   onOpenMonitorTarget,
   onOpenResourceMonitor,
   onOpenDirectK8s,
@@ -154,6 +156,7 @@ export function AssetInventory({
   page: AssetPage
   onPage: (page: AssetPage) => void
   onOpenTarget: OpenTarget
+  onAskAsset?: (target: Target, prompt: string, origin: AssetPage) => void
   onOpenMonitorTarget?: (target: Target, tab: WorkspaceTab, origin: AssetPage, operationId?: string) => void
   onOpenResourceMonitor?: (origin: AssetPage, targetKey?: string) => void
   onOpenDirectK8s?: (target: Target) => void
@@ -328,6 +331,7 @@ export function AssetInventory({
                 directory={directory}
                 renderTargetAction={renderTargetAction}
                 onOpenInspection={openAutomationRun ? () => openAutomationRun() : undefined}
+                onAskMachine={onAskAsset ? (machine, target) => onAskAsset(target, buildMachineAssetPrompt(machine), page) : undefined}
               />
             )}
             {page.section === "clusters" && (
@@ -345,6 +349,13 @@ export function AssetInventory({
                 session={session}
                 targets={targets}
                 onOpenSituation={situationAllowed ? () => onPage({ section: "situation" }) : undefined}
+                onOpenDeployment={(system, dep, target, tab) => {
+                  if (tab === "ask" && onAskAsset) {
+                    onAskAsset(target, buildBusinessDeploymentPrompt(system, dep), page)
+                    return
+                  }
+                  onOpenTarget(target, tab, tab === "k8s" ? dep.namespace : undefined, page)
+                }}
               />
             )}
           </>

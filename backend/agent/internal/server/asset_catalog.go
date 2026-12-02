@@ -26,13 +26,82 @@ type catalogRow struct {
 }
 
 var catalogFields = map[string][]string{
-	"database": {"engine", "host", "port", "database"},
-	"website":  {"scheme", "domain", "path"},
-	"image":    {"registry", "repository", "version"},
+	"database":   {"engine", "host", "port", "database"},
+	"website":    {"scheme", "domain", "path"},
+	"image":      {"registry", "repository", "version"},
+	"repository": {"provider", "url", "default_branch", "credential_ref"},
+}
+var catalogOptionalFields = map[string]map[string]bool{
+	"repository": {"credential_ref": true},
 }
 var hostPart = regexp.MustCompile("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$")
 var repoPart = regexp.MustCompile("^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$")
 var imageVersion = regexp.MustCompile("^([A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|sha256:[a-f0-9]{64})$")
+var gitBranchPart = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
+var catalogCredRefPart = regexp.MustCompile("^[a-z0-9][a-z0-9._-]{0,127}$")
+
+func catalogRepositoryProvider(s string) bool {
+	switch s {
+	case "GitHub", "GitLab", "CNB", "Gitea", "自建 Git":
+		return true
+	default:
+		return false
+	}
+}
+
+func catalogGitBranch(s string) bool {
+	if !gitBranchPart.MatchString(s) {
+		return false
+	}
+	if strings.Contains(s, "..") || strings.Contains(s, "@{") || strings.Contains(s, "//") ||
+		strings.HasSuffix(s, "/") || strings.HasSuffix(s, ".") || strings.HasSuffix(s, ".lock") {
+		return false
+	}
+	return true
+}
+
+func normalizeRepositoryURL(raw string) (string, bool) {
+	if raw == "" || len(raw) > 253 || strings.TrimSpace(raw) != raw || !inventoryMetadata(raw) {
+		return "", false
+	}
+	if credentialScalarContainsInlineMaterial(raw) || strings.ContainsAny(raw, " \t\r\n?#@\\") {
+		return "", false
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+		return "", false
+	}
+	host := u.Host
+	port := ""
+	if strings.Contains(host, ":") {
+		h, p, err := net.SplitHostPort(host)
+		if err != nil || !catalogPort(p) {
+			return "", false
+		}
+		host, port = h, p
+	}
+	if !catalogHost(host) {
+		return "", false
+	}
+	cleanPath := strings.TrimSuffix(u.Path, "/")
+	if cleanPath == "" || !strings.HasPrefix(cleanPath, "/") || strings.Contains(cleanPath, "//") {
+		return "", false
+	}
+	for _, seg := range strings.Split(strings.TrimPrefix(cleanPath, "/"), "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", false
+		}
+	}
+	canonicalHost := strings.ToLower(host)
+	if port != "" {
+		canonicalHost += ":" + port
+	}
+	canonicalPath := strings.TrimSuffix(cleanPath, ".git")
+	if canonicalPath == "" || canonicalPath == "/" {
+		return "", false
+	}
+	return "https://" + canonicalHost + canonicalPath, true
+}
 
 func catalogHost(s string) bool {
 	if net.ParseIP(s) != nil {
@@ -58,10 +127,21 @@ func catalogIdentity(r catalogRow) (string, bool) {
 	if len(fields) == 0 || len(d) != len(fields) {
 		return "", false
 	}
+	optional := catalogOptionalFields[r.Kind]
 	parts := []string{}
 	for _, f := range fields {
-		v := d[f]
-		if v == "" || len(v) > 253 || !inventoryMetadata(v) || strings.TrimSpace(v) != v {
+		v, exists := d[f]
+		if !exists {
+			return "", false
+		}
+		if v == "" {
+			if !optional[f] {
+				return "", false
+			}
+			parts = append(parts, "")
+			continue
+		}
+		if len(v) > 253 || !inventoryMetadata(v) || strings.TrimSpace(v) != v || credentialScalarContainsInlineMaterial(v) {
 			return "", false
 		}
 		parts = append(parts, v)
@@ -91,6 +171,16 @@ func catalogIdentity(r catalogRow) (string, bool) {
 			return "", false
 		}
 		parts[0] = strings.ToLower(parts[0])
+	case "repository":
+		canonicalURL, ok := normalizeRepositoryURL(d["url"])
+		if !catalogRepositoryProvider(d["provider"]) || !ok || !catalogGitBranch(d["default_branch"]) {
+			return "", false
+		}
+		if ref := d["credential_ref"]; ref != "" && !catalogCredRefPart.MatchString(ref) {
+			return "", false
+		}
+		// Deduplicate repositories by canonical URL + branch (independent of provider label or credential_ref).
+		parts = []string{canonicalURL, d["default_branch"]}
 	}
 	b, _ := json.Marshal(parts)
 	return string(b), true
