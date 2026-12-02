@@ -186,14 +186,13 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 		}
 	}
 
-	// Resolve the selected Skills. Execution is dispatched purely by each Skill
-	// package (entrypoint + exec_mode); builtin_strategy / strategy_id no longer
-	// influences the run (SKILL_FIRST_INSPECTION_SPEC.md 1.1 / 2.3, defect D9).
+	// Resolve the selected Skills. Every selected package is synchronized to the
+	// target Agent and executed through doagent. Legacy execution metadata is
+	// retained for evidence only.
 	var (
 		selectedSkills   []platformSkillRecord
 		drivenSkillSlugs []string
 	)
-	hasCustomAction := plan.Prompt != "" || plan.Command != ""
 	if len(plan.Skills) > 0 && plan.RetestItems == nil {
 		lookupAuth := plan.Auth
 		if lookupAuth.UserID == "" {
@@ -321,13 +320,13 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 					appendOffline("shell-command", "自定义命令巡检", "command", "command", "shell_command")
 				}
 				for _, sk := range selectedSkills {
-					appendOffline(sk.Slug, sk.Name, "skill", "skill:"+sk.Slug, skillCollectorMethod(sk, hasCustomAction))
+					appendOffline(sk.Slug, sk.Name, "skill", "skill:"+sk.Slug, skillCollectorMethod())
 				}
 				if hasPromptOnly {
 					appendOffline("custom-prompt", "提示词巡检", "prompt", "custom_prompt", "agent_prompt")
 				}
 				for _, sk := range retestSkills {
-					appendOffline(sk.Slug, sk.Name, "skill", "skill:"+sk.Slug, skillCollectorMethod(sk, hasCustomAction))
+					appendOffline(sk.Slug, sk.Name, "skill", "skill:"+sk.Slug, skillCollectorMethod())
 				}
 				for _, skip := range retestSkips {
 					allItems = append(allItems, monitorRetestSkipItem(runID, t, skip, tStart))
@@ -343,13 +342,14 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 				allItems = append(allItems, item)
 				mu.Unlock()
 			} else {
-				// Dispatch each selected Skill by its package contract: a declared
-				// entrypoint runs its deterministic script, otherwise the AI drives it.
+				// Every Skill is executed by doagent after the package is synced to
+				// the target Agent. Gateway only selects the package and supplies
+				// validated inputs.
 				for _, sk := range selectedSkills {
 					var item monitorRunItemRecord
 					if incompatible := skillTargetModeIncompatibility(sk, targetSnapshot); incompatible != "" {
 						mu.Lock()
-						allItems = append(allItems, newTargetModeMismatchItem(runID, t, sk, skillCollectorMethod(sk, hasCustomAction), targetSnapshot, tStart))
+						allItems = append(allItems, newTargetModeMismatchItem(runID, t, sk, skillCollectorMethod(), targetSnapshot, tStart))
 						mu.Unlock()
 						continue
 					}
@@ -360,7 +360,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 						)
 						if status != 0 {
 							nowMs := time.Now().UnixMilli()
-							item = newSkillRunItem(runID, t, sk, skillCollectorMethod(sk, hasCustomAction), tStart)
+							item = newSkillRunItem(runID, t, sk, skillCollectorMethod(), tStart)
 							item.FinishedAtMs = nowMs
 							item.DurationMs = nowMs - tStart.UnixMilli()
 							item.Status = "error"
@@ -376,15 +376,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 						}
 						runInputs = validatedEnv
 					}
-					// Resolve the dispatch mode once and record that same decision on the
-					// item, so the evidence can never disagree with the branch taken
-					// (SKILL_FIRST_INSPECTION_SPEC.md 2.3.1).
-					dispatchMode := resolveSkillDispatchMode(sk, hasCustomAction)
-					if dispatchMode == skillExecModeScript {
-						item = h.runSkillScriptInspection(ctx, plan.Auth, t, runID, sk, dispatchMode, runInputs)
-					} else {
-						item = h.runAgentDrivenSkillInspection(ctx, plan.Auth, t, runID, sk, plan.Prompt, dispatchMode, runInputs)
-					}
+					item = h.runAgentDrivenSkillInspection(ctx, plan.Auth, t, runID, sk, plan.Prompt, runInputs)
 					mu.Lock()
 					allItems = append(allItems, item)
 					mu.Unlock()
@@ -402,16 +394,11 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 				var item monitorRunItemRecord
 				if incompatible := skillTargetModeIncompatibility(sk, targetSnapshot); incompatible != "" {
 					mu.Lock()
-					allItems = append(allItems, newTargetModeMismatchItem(runID, t, sk, skillCollectorMethod(sk, hasCustomAction), targetSnapshot, tStart))
+					allItems = append(allItems, newTargetModeMismatchItem(runID, t, sk, skillCollectorMethod(), targetSnapshot, tStart))
 					mu.Unlock()
 					continue
 				}
-				dispatchMode := resolveSkillDispatchMode(sk, hasCustomAction)
-				if dispatchMode == skillExecModeScript {
-					item = h.runSkillScriptInspection(ctx, plan.Auth, t, runID, sk, dispatchMode, nil)
-				} else {
-					item = h.runAgentDrivenSkillInspection(ctx, plan.Auth, t, runID, sk, plan.Prompt, dispatchMode, nil)
-				}
+				item = h.runAgentDrivenSkillInspection(ctx, plan.Auth, t, runID, sk, plan.Prompt, nil)
 				mu.Lock()
 				allItems = append(allItems, item)
 				mu.Unlock()
@@ -575,15 +562,6 @@ func (h *GatewayHub) runMonitorTool(ctx context.Context, item *monitorRunItemRec
 	})
 }
 
-func monitorScriptSource(sk platformSkillRecord, path string) string {
-	for _, file := range sk.Files {
-		if file.Path == path {
-			return file.Content
-		}
-	}
-	return ""
-}
-
 func failedMonitorPrompt(item monitorRunItemRecord, err error) monitorRunItemRecord {
 	item.Status, item.Reason = "critical", "prompt_failed"
 	item.FinishedAtMs = time.Now().UnixMilli()
@@ -721,199 +699,6 @@ func markSkillSyncFailure(item monitorRunItemRecord, target monitorTargetRef, sk
 	return item
 }
 
-func isSafeShellEnvKey(k string) bool {
-	if k == "" {
-		return false
-	}
-	for i := 0; i < len(k); i++ {
-		c := k[i]
-		if (c >= 'A' && c <= 'Z') || c == '_' || (i > 0 && c >= '0' && c <= '9') {
-			continue
-		}
-		return false
-	}
-	return true
-}
-
-// skillScriptExtraEnv is a thin compatibility wrapper over the generic
-// catalogInputRegistry for legacy callers/tests querying inspect-app-web.
-func (h *GatewayHub) skillScriptExtraEnv(ctx context.Context, slug string, target monitorTargetRef) (map[string]string, int) {
-	keys, ok := legacySkillCatalogInputs[slug]
-	if !ok {
-		return nil, 0
-	}
-	env, counts := h.resolveCatalogInputsForTarget(ctx, target.Cluster, target.Instance, keys)
-	return env, counts["inspect_urls_count"]
-}
-
-// skillScriptExtraEnvForSkill delegates to the generic catalogInputRegistry and
-// returns the merged environment map plus legacy URL/domain counts.
-func (h *GatewayHub) skillScriptExtraEnvForSkill(ctx context.Context, sk platformSkillRecord, target monitorTargetRef) (map[string]string, int, int) {
-	env, counts := h.resolveSkillCatalogInputs(ctx, sk, target)
-	return env, counts["inspect_urls_count"], counts["inspect_domains_count"]
-}
-
-// skillScriptCommand builds the audited-shell command that runs one Skill
-// entrypoint. The Skill root is resolved at execution time from
-// DOOPS_AGENT_SKILLS_ROOT (default /root/.agent/skills), so tests and non-root
-// deployments share the production code path.
-func skillScriptCommand(slug, entrypoint string, target monitorTargetRef, runID string, inputSets ...map[string]string) string {
-	return skillScriptCommandWithEnv(slug, entrypoint, target, runID, nil, inputSets...)
-}
-
-func skillScriptCommandWithEnv(slug, entrypoint string, target monitorTargetRef, runID string, extraEnv map[string]string, inputSets ...map[string]string) string {
-	parts := []string{
-		`root="${DOOPS_AGENT_SKILLS_ROOT:-/root/.agent/skills}"`,
-		`dir="$root"/` + shellSingleQuote(slug),
-		`export DOOPS_SKILL_DIR="$dir"`,
-		`export DOOPS_SKILL_SLUG=` + shellSingleQuote(slug),
-		`export DOOPS_TARGET_CLUSTER=` + shellSingleQuote(target.Cluster),
-		`export DOOPS_TARGET_INSTANCE=` + shellSingleQuote(target.Instance),
-		`export DOOPS_RUN_ID=` + shellSingleQuote(runID),
-	}
-	if len(extraEnv) > 0 {
-		keys := make([]string, 0, len(extraEnv))
-		for k := range extraEnv {
-			if isSafeShellEnvKey(k) {
-				keys = append(keys, k)
-			}
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			if v := strings.TrimSpace(extraEnv[k]); v != "" {
-				parts = append(parts, "export "+k+"="+shellSingleQuote(v))
-			}
-		}
-	}
-	merged := map[string]string{}
-	for _, set := range inputSets {
-		for k, v := range set {
-			if pluginInputKeyPattern.MatchString(k) {
-				merged[k] = v
-			}
-		}
-	}
-	if len(merged) > 0 {
-		keys := make([]string, 0, len(merged))
-		for k := range merged {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			parts = append(parts, `export DOOPS_INPUT_`+k+`=`+shellSingleQuote(sanitizeSecretText(merged[k])))
-		}
-	}
-	parts = append(parts,
-		`cd "$dir"`,
-		`exec sh "$dir"/`+shellSingleQuote(entrypoint),
-	)
-	return strings.Join(parts, " && ")
-}
-
-// runSkillScriptInspection runs a Skill's deterministic entrypoint through the
-// audited doops_shell tool after syncing the package to the target Agent.
-func (h *GatewayHub) runSkillScriptInspection(
-	ctx context.Context,
-	auth TokenAuth,
-	target monitorTargetRef,
-	runID string,
-	sk platformSkillRecord,
-	dispatchMode string,
-	inputs map[string]string,
-) monitorRunItemRecord {
-	started := time.Now()
-	item := newSkillRunItem(runID, target, sk, "skill_script", started)
-	entrypoint := sk.Entrypoint
-	if entrypoint == "" {
-		entrypoint = findSkillExecutableScript(sk)
-	}
-	cleanEntrypoint, epErr := validateSkillRelPath(entrypoint)
-	if !skillSlugPattern.MatchString(sk.Slug) || epErr != nil {
-		item.Status = "error"
-		item.Reason = "invalid_skill_entrypoint"
-		item.FinishedAtMs = time.Now().UnixMilli()
-		item.DurationMs = time.Since(started).Milliseconds()
-		item.Checks = []api.MonitorInspectCheck{{
-			ID: "skill.script", Name: sk.Name, Category: sk.Category,
-			Status: "critical", Value: "入口脚本路径无效",
-			Detail: "Skill 标识或入口脚本路径不符合安全字符约束",
-		}}
-		return item
-	}
-	entrypoint = cleanEntrypoint
-	// exec_mode is what SKILL.md DECLARED; dispatch_mode is what this run actually
-	// chose. They are recorded side by side on purpose (spec 2.3.1).
-	item.DispatchMode = dispatchMode
-	item.Evidence["entrypoint"] = entrypoint
-	item.Evidence["exec_mode"] = resolveSkillExecMode(sk.SkillMD, entrypoint)
-	item.Evidence["dispatch_mode"] = dispatchMode
-	if evInputs := sanitizePluginInputsForEvidence(inputs); len(evInputs) > 0 {
-		item.Evidence["inputs"] = evInputs
-	}
-
-	if err := h.syncOneSkillToAgent(ctx, auth, target, sk); err != nil {
-		return markSkillSyncFailure(item, target, sk, started, err)
-	}
-	item.Evidence["synced"] = true
-
-	extraEnv, catalogCounts := h.resolveSkillCatalogInputs(ctx, sk, target)
-	for evKey, count := range catalogCounts {
-		if count > 0 {
-			item.Evidence[evKey] = count
-		}
-	}
-	scriptSessionID := "skill-script-" + runID + "-" + sk.Slug
-	credEnv, credCleanup, credErr := h.prepareSkillRuntimeOpaqueCredentials(ctx, auth, sk, target, scriptSessionID, inputs)
-	if credErr != nil {
-		item.FinishedAtMs = time.Now().UnixMilli()
-		item.DurationMs = time.Since(started).Milliseconds()
-		item.Status = "critical"
-		item.Reason = credentialOperationErrorCategory(credErr)
-		item.Checks = []api.MonitorInspectCheck{{
-			ID: "skill.credential", Name: sk.Name, Category: sk.Category,
-			Status: "critical", Value: "托管凭据运行时物化失败",
-			Detail: "错误类别：" + credentialOperationErrorCategory(credErr),
-		}}
-		return item
-	}
-	defer credCleanup()
-	if len(credEnv) > 0 {
-		if extraEnv == nil {
-			extraEnv = make(map[string]string, len(credEnv))
-		}
-		for k, v := range credEnv {
-			extraEnv[k] = v
-		}
-		item.Evidence["runtime_opaque_credentials"] = len(credEnv)
-	}
-	callCtx, cancel := context.WithTimeout(contextWithInternalAuditAuth(ctx, auth), 90*time.Second)
-	defer cancel()
-	rawOut, err := h.runMonitorTool(callCtx, &item, "doops_shell", map[string]any{
-		"session_id": scriptSessionID,
-		"command":    skillScriptCommandWithEnv(sk.Slug, entrypoint, target, runID, extraEnv, inputs),
-	}, monitorScriptSource(sk, entrypoint))
-	item.FinishedAtMs = time.Now().UnixMilli()
-	item.DurationMs = time.Since(started).Milliseconds()
-	cleaned := stripShellCompletionSuffix(rawOut)
-	parsed := extractInspectionArtifact(cleaned, sk.Name, sk.Category)
-	item.ArtifactFormat = parsed.Format
-	item.ArtifactMarkdown = parsed.Markdown
-	item.ArtifactJSON = parsed.JSON
-	item.RawOutput = parsed.Raw
-	item.Checks = parsed.Checks
-	item.Status = parsed.Status
-	if err != nil {
-		item.Status = "critical"
-		item.Reason = "skill_script_failed"
-		item.Checks = []api.MonitorInspectCheck{{
-			ID: "skill.script", Name: sk.Name, Category: sk.Category,
-			Status: "critical", Value: "脚本执行失败",
-			Detail: trimTail(sanitizeSecretText(err.Error()), 240),
-		}}
-	}
-	return item
-}
-
 func (h *GatewayHub) runAgentDrivenSkillInspection(
 	ctx context.Context,
 	auth TokenAuth,
@@ -921,23 +706,16 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 	runID string,
 	sk platformSkillRecord,
 	userPrompt string,
-	dispatchMode string,
 	inputs map[string]string,
 ) monitorRunItemRecord {
 	started := time.Now()
 	item := newSkillRunItem(runID, target, sk, "agent_skill", started)
-	// The scheduling decision stays "agent" even when the AI call below degrades
-	// to a bundled script: collector_method/evidence.script/evidence.fallback_from_ai
-	// record what actually executed (spec 2.3.1).
-	item.DispatchMode = dispatchMode
-	item.Evidence["dispatch_mode"] = dispatchMode
-	// Record the declared mode on this path too, with the same normalization the
-	// script path uses, so every Skill item carries both halves (spec 2.3.1).
-	declaredEntrypoint := sk.Entrypoint
-	if declaredEntrypoint == "" {
-		declaredEntrypoint = findSkillExecutableScript(sk)
+	item.DispatchMode = skillExecModeAgent
+	item.Evidence["dispatch_mode"] = skillExecModeAgent
+	item.Evidence["exec_mode"] = sk.ExecMode
+	if sk.Entrypoint != "" {
+		item.Evidence["entrypoint"] = sk.Entrypoint
 	}
-	item.Evidence["exec_mode"] = resolveSkillExecMode(sk.SkillMD, declaredEntrypoint)
 	if userPrompt != "" {
 		item.Evidence["prompt"] = trimTail(sanitizeSecretText(userPrompt), 1024)
 	}
@@ -950,7 +728,20 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 	}
 	item.Evidence["synced"] = true
 
-	instruction := buildSkillPromptInstruction(&sk, userPrompt, inputs)
+	promptInputs := make(map[string]string)
+	catalogInputs, catalogCounts := h.resolveSkillCatalogInputs(ctx, sk, target)
+	for key, value := range catalogInputs {
+		promptInputs[key] = value
+	}
+	for key, count := range catalogCounts {
+		if count > 0 {
+			item.Evidence[key] = count
+		}
+	}
+	for key, value := range inputs {
+		promptInputs[key] = value
+	}
+	instruction := buildSkillPromptInstruction(&sk, userPrompt, promptInputs)
 
 	callCtx, cancel := context.WithTimeout(contextWithInternalAuditAuth(ctx, auth), 90*time.Second)
 	defer cancel()
@@ -961,82 +752,19 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 		"skill":       sk.Slug,
 	}, sk.SkillMD)
 	if err != nil {
-		if err.Error() != "doagent_unavailable" {
-			return failedMonitorPrompt(item, err)
-		}
-		// If the Skill ships an executable script (scripts/inspect.sh or scripts/run.sh),
-		// run it directly through audited doops_shell so script-backed Skills work even without an LLM key.
-		if scriptRel := findSkillExecutableScript(sk); scriptRel != "" {
-			cleanScriptRel, epErr := validateSkillRelPath(scriptRel)
-			if !skillSlugPattern.MatchString(sk.Slug) || epErr != nil {
-				item.FinishedAtMs = time.Now().UnixMilli()
-				item.DurationMs = time.Since(started).Milliseconds()
-				item.Status = "error"
-				item.Reason = "invalid_skill_entrypoint"
-				item.Checks = []api.MonitorInspectCheck{{
-					ID: "skill.script", Name: sk.Name, Category: sk.Category,
-					Status: "critical", Value: "入口脚本路径无效",
-					Detail: "Skill 标识或入口脚本路径不符合安全字符约束",
-				}}
-				return item
-			}
-			scriptRel = cleanScriptRel
-			extraEnv, catalogCounts := h.resolveSkillCatalogInputs(ctx, sk, target)
-			for evKey, count := range catalogCounts {
-				if count > 0 {
-					item.Evidence[evKey] = count
-				}
-			}
-			scriptCmd := skillScriptCommandWithEnv(sk.Slug, scriptRel, target, runID, extraEnv, inputs)
-			shCtx, shCancel := context.WithTimeout(contextWithInternalAuditAuth(ctx, auth), 90*time.Second)
-			// The failed AI attempt keeps its own audit. This item describes the script.
-			delete(item.Evidence, "manifest_warning")
-			delete(item.Evidence, "manifest_revision")
-			delete(item.Evidence, "resource_refs")
-			shOut, shErr := h.runMonitorTool(shCtx, &item, "doops_shell", map[string]any{
-				"session_id": "skill-script-" + runID + "-" + sk.Slug,
-				"command":    scriptCmd,
-			}, monitorScriptSource(sk, cleanScriptRel))
-			shCancel()
-			item.FinishedAtMs = time.Now().UnixMilli()
-			item.DurationMs = time.Since(started).Milliseconds()
-			item.CollectorMethod = "skill_script"
-			item.Evidence["script"] = scriptRel
-			item.Evidence["fallback_from_ai"] = trimTail(sanitizeSecretText(err.Error()), 180)
-			cleaned := stripShellCompletionSuffix(shOut)
-			parsed := extractInspectionArtifact(cleaned, sk.Name, sk.Category)
-			item.ArtifactFormat = parsed.Format
-			item.ArtifactMarkdown = parsed.Markdown
-			item.ArtifactJSON = parsed.JSON
-			item.RawOutput = parsed.Raw
-			item.Checks = parsed.Checks
-			item.Status = parsed.Status
-			if shErr != nil {
-				item.Status = "critical"
-				item.Reason = "skill_script_failed"
-				item.Checks = []api.MonitorInspectCheck{{
-					ID: "skill.script", Name: sk.Name, Category: sk.Category,
-					Status: "critical", Value: "脚本执行失败",
-					Detail: trimTail(sanitizeSecretText(shErr.Error()), 240),
-				}}
-			}
-			return item
-		}
-
 		item.FinishedAtMs = time.Now().UnixMilli()
 		item.DurationMs = time.Since(started).Milliseconds()
-		cleanErr := trimTail(sanitizeSecretText(err.Error()), 240)
-		item.Status = "skipped"
-		item.Reason = "skill_synced_ai_unavailable"
+		item.Status = "critical"
+		item.Reason = "skill_execution_failed"
 		item.ArtifactFormat = "markdown"
 		item.ArtifactMarkdown = fmt.Sprintf(
-			"### Skill 已同步，等待大模型凭据或直接命令\n\n- **Skill**：`%s`（已同步至 `/root/.agent/skills/%s`）\n- **目标**：`%s/%s`\n- **未执行原因**：`%s`\n\n> 请为目标绑定 `modelProvider` 凭据以驱动 AI Skill + 提示词，或在巡检栏「直接执行命令」输入任意 Shell 命令，或在 Skill 包内附带 `scripts/inspect.sh`。",
-			sk.Slug, sk.Slug, target.Cluster, target.Instance, cleanErr,
+			"### Skill 执行失败\n\n- **Skill**：`%s`\n- **目标**：`%s/%s`\n- **错误**：`%s`",
+			sk.Slug, target.Cluster, target.Instance, trimTail(sanitizeSecretText(err.Error()), 240),
 		)
 		item.Checks = []api.MonitorInspectCheck{{
 			ID: "skill.execute", Name: sk.Name, Category: sk.Category,
-			Status: "skipped", Value: "Skill 已同步 · 待配置大模型",
-			Detail: fmt.Sprintf("Skill 已同步至目标 Agent（/root/.agent/skills/%s），但未能驱动 AI Skill 执行：%s", sk.Slug, cleanErr),
+			Status: "critical", Value: "doagent 执行失败",
+			Detail: trimTail(sanitizeSecretText(err.Error()), 240),
 		}}
 		return item
 	}
@@ -1158,10 +886,7 @@ func skillSlugForRetiredStrategy(strategy string) (string, bool) {
 }
 
 // skillCollectorMethod reports how a Skill item will be executed.
-func skillCollectorMethod(sk platformSkillRecord, hasCustomAction bool) string {
-	if resolveSkillDispatchMode(sk, hasCustomAction) == skillExecModeScript {
-		return "skill_script"
-	}
+func skillCollectorMethod() string {
 	return "agent_skill"
 }
 

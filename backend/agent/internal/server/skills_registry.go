@@ -158,9 +158,9 @@ func sanitizeSkillFiles(files []platformSkillFile) ([]platformSkillFile, int, er
 	return out, totalBytes, nil
 }
 
-// Deterministic vs AI-driven execution is a property of the Skill package, not
-// of a parallel builtin_strategy / strategy_id channel (SKILL_FIRST_INSPECTION_SPEC.md
-// 2.3, defect D9).
+// Skills are loaded and executed by doagent on the target Agent. The package
+// metadata remains available to the Gateway for validation, authorization and
+// evidence only.
 const (
 	skillExecModeAuto   = "auto"
 	skillExecModeScript = "script"
@@ -207,35 +207,6 @@ func resolveSkillExecMode(skillMD, entrypoint string) string {
 	default:
 		return skillExecModeAuto
 	}
-}
-
-// resolveSkillDispatchMode is the single dispatch decision for a Skill run.
-// A Skill with a deterministic entrypoint runs as a script; auto mode defers to
-// the AI-driven path when the caller supplied a custom prompt or command.
-func resolveSkillDispatchMode(sk platformSkillRecord, hasCustomAction bool) string {
-	entrypoint := strings.TrimSpace(sk.Entrypoint)
-	if entrypoint == "" {
-		entrypoint = findSkillExecutableScript(sk)
-	}
-	if entrypoint == "" {
-		return skillExecModeAgent
-	}
-	switch sk.ExecMode {
-	case skillExecModeAgent:
-		return skillExecModeAgent
-	case skillExecModeScript:
-		return skillExecModeScript
-	default:
-		if hasCustomAction {
-			return skillExecModeAgent
-		}
-		return skillExecModeScript
-	}
-}
-
-// shellSingleQuote renders s as a single POSIX shell word.
-func shellSingleQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
 }
 
 // SeedBuiltinSystemSkills indexes every builtin Skill package and materializes
@@ -514,8 +485,10 @@ func (s *GatewayStore) ListPlatformSkills(ctx context.Context, auth TokenAuth, s
 	rows.Close()
 	filtered := out[:0]
 	for i := range out {
-		if err := s.reconcileSkillDiskState(ctx, &out[i], includeBody); err != nil {
-			return nil, err
+		if includeBody {
+			if err := s.loadSkillDiskState(&out[i], true); err != nil {
+				return nil, err
+			}
 		}
 		if categoryFilter != "" && out[i].Category != categoryFilter {
 			continue
@@ -538,7 +511,7 @@ func (s *GatewayStore) GetPlatformSkill(ctx context.Context, auth TokenAuth, slu
 	if !isAdmin && rec.Scope != "system" && rec.OwnerID != auth.UserID {
 		return platformSkillRecord{}, sql.ErrNoRows
 	}
-	if err := s.reconcileSkillDiskState(ctx, &rec, true); err != nil {
+	if err := s.loadSkillDiskState(&rec, true); err != nil {
 		return platformSkillRecord{}, err
 	}
 	return rec, nil
@@ -598,21 +571,18 @@ func (s *GatewayStore) scanPlatformSkillRow(sc skillRowScanner, userID string, i
 	return rec, nil
 }
 
-// reconcileSkillDiskState loads disk-backed Skill bodies and, when manual disk
-// edits changed the package SHA-256, re-parses plugin.yaml and refreshes the DB
-// index after any open SQL rows cursor has been closed.
-func (s *GatewayStore) reconcileSkillDiskState(ctx context.Context, rec *platformSkillRecord, includeBody bool) error {
+// loadSkillDiskState loads the effective Skill package into the returned record.
+// Reads never repair or rewrite the platform_skills index.
+func (s *GatewayStore) loadSkillDiskState(rec *platformSkillRecord, includeBody bool) error {
 	diskMD, diskFiles, ok := s.readSkillFilesFromDisk(rec.Slug)
 	if !ok {
 		return nil
 	}
-	metadataChanged := false
 	if rec.Scope == "system" && isBuiltinSystemSkill(rec.Slug) {
 		metadata, err := parseBuiltinSkillPackageMetadata(rec.Slug, diskMD, diskFiles)
 		if err != nil {
 			return err
 		}
-		metadataChanged = rec.Name != metadata.Name || rec.Description != metadata.Description || rec.Category != metadata.Category
 		rec.Name = metadata.Name
 		rec.Description = metadata.Description
 		rec.Category = metadata.Category
@@ -621,36 +591,30 @@ func (s *GatewayStore) reconcileSkillDiskState(ctx context.Context, rec *platfor
 		if strings.TrimSpace(name) == "" || strings.TrimSpace(description) == "" {
 			return fmt.Errorf("legacy_system_skill_invalid_frontmatter: %s", rec.Slug)
 		}
-		metadataChanged = rec.Name != name || rec.Description != description
 		rec.Name = strings.TrimSpace(name)
 		rec.Description = strings.TrimSpace(description)
 		manifest, manifestJSON, manifestErr := parseSkillUIManifestFromFiles(rec.Slug, diskFiles)
 		if manifestErr != nil {
-			metadataChanged = metadataChanged || rec.UIManifestJSON != "" || rec.UIManifestError != manifestErr.Error()
 			rec.UIManifestJSON = ""
 			rec.UIManifestError = manifestErr.Error()
 		} else {
-			metadataChanged = metadataChanged || rec.UIManifestJSON != manifestJSON || rec.UIManifestError != ""
 			rec.UIManifestJSON = manifestJSON
 			rec.UIManifestError = ""
 		}
 		if manifest != nil {
 			category, err := platformSkillCategoryFromPluginCategory(manifest.Plugin.Category)
 			if err != nil {
-				metadataChanged = metadataChanged || rec.UIManifestError != err.Error()
 				rec.UIManifestJSON = ""
 				rec.UIManifestError = err.Error()
 				manifest = nil
 			}
 			if manifest != nil {
-				metadataChanged = metadataChanged || rec.Category != category
 				rec.Category = category
 			}
 		}
 	}
 	diskSHA := computeSkillSHA256(diskMD, diskFiles)
 	if diskSHA != rec.SHA256 {
-		metadataChanged = true
 		_, newManifestJSON, newManifestErr := parseSkillUIManifestFromFiles(rec.Slug, diskFiles)
 		newErrStr := ""
 		if newManifestErr != nil {
@@ -661,26 +625,15 @@ func (s *GatewayStore) reconcileSkillDiskState(ctx context.Context, rec *platfor
 		rec.FileCount = len(diskFiles)
 		rec.UIManifestJSON = newManifestJSON
 		rec.UIManifestError = newErrStr
-		if s.db != nil {
-			if rec.Scope == "system" {
-				_, _ = s.db.ExecContext(ctx, `UPDATE platform_skills SET name=?, description=?, category=?, sha256=?, file_count=?, ui_manifest_json=?, ui_manifest_error=? WHERE slug=?`,
-					rec.Name, rec.Description, rec.Category, diskSHA, len(diskFiles), newManifestJSON, newErrStr, rec.Slug)
-			} else {
-				_, _ = s.db.ExecContext(ctx, `UPDATE platform_skills SET sha256=?, file_count=?, ui_manifest_json=?, ui_manifest_error=? WHERE slug=?`,
-					diskSHA, len(diskFiles), newManifestJSON, newErrStr, rec.Slug)
-			}
-		}
-	} else if metadataChanged && s.db != nil && rec.Scope == "system" {
-		_, _ = s.db.ExecContext(ctx, `UPDATE platform_skills SET name=?, description=?, category=?, ui_manifest_json=?, ui_manifest_error=? WHERE slug=?`,
-			rec.Name, rec.Description, rec.Category, rec.UIManifestJSON, rec.UIManifestError, rec.Slug)
 	}
+	effectiveMD, effectiveFiles := diskMD, diskFiles
 	if includeBody {
 		rec.SkillMD = diskMD
 		rec.Files = diskFiles
-		rec.FileCount = len(diskFiles)
-		rec.Entrypoint = resolveSkillEntrypoint(rec.SkillMD, rec.Files)
-		rec.ExecMode = resolveSkillExecMode(rec.SkillMD, rec.Entrypoint)
 	}
+	rec.FileCount = len(diskFiles)
+	rec.Entrypoint = resolveSkillEntrypoint(effectiveMD, effectiveFiles)
+	rec.ExecMode = resolveSkillExecMode(effectiveMD, rec.Entrypoint)
 	rec.HasUIPlugin = rec.UIManifestJSON != "" && rec.UIManifestError == ""
 	return nil
 }

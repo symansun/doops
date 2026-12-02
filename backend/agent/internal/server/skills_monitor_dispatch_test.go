@@ -10,16 +10,14 @@ import (
 // TestAllBuiltinSkillsProduceRunnableItems is the SF-02 end-to-end lock: every
 // builtin capability can still be selected from the inspection run API and
 // produces a real item driven only by its Skill package. Packages compatible
-// with the fixture target's reported runtime mode execute (skill_script or
-// agent_skill); packages whose declared target_modes exclude that mode must be
+// with the fixture target's reported runtime mode execute through agent_skill;
+// packages whose declared target_modes exclude that mode must be
 // skipped with target_mode_mismatch before any execution, never dispatched.
 func TestAllBuiltinSkillsProduceRunnableItems(t *testing.T) {
 	f := monitorEngineFixture(t)
 	operator := f.user(t, "skill-dispatch-op", ScopeGrant{Cluster: "dev", Instance: "local"})
 	t.Setenv("DOOPS_AGENT_SKILLS_ROOT", t.TempDir())
-	// Point the agent-prompt path at a dead local port so the two AI-driven
-	// packages fail fast instead of depending on a developer doagent service.
-	t.Setenv("DO_AGENT_URL", "http://127.0.0.1:1")
+	manifestTestACP(t)
 	f.httpTimeout = 60 * time.Second
 	inventoryTestAgent(t, f, "local")
 
@@ -32,11 +30,9 @@ func TestAllBuiltinSkillsProduceRunnableItems(t *testing.T) {
 		if err != nil {
 			t.Fatalf("load builtin package %s: %v", spec.Slug, err)
 		}
-		if resolveSkillEntrypoint(md, files) != "" {
-			wantMethod[spec.Slug] = "skill_script"
-		} else {
-			wantMethod[spec.Slug] = "agent_skill"
-		}
+		_ = md
+		_ = files
+		wantMethod[spec.Slug] = "agent_skill"
 	}
 
 	body, err := json.Marshal(map[string]any{
@@ -97,12 +93,8 @@ func TestAllBuiltinSkillsProduceRunnableItems(t *testing.T) {
 		if it.Evidence["synced"] != true {
 			t.Fatalf("expected skill %s materialized on the target Agent: %+v", it.AssetID, it.Evidence)
 		}
-		if want == "skill_script" {
-			if ep, _ := it.Evidence["entrypoint"].(string); ep != "scripts/inspect.sh" {
-				t.Fatalf("item %s entrypoint evidence = %v", it.AssetID, it.Evidence["entrypoint"])
-			}
-		} else if it.Reason != "skill_synced_ai_unavailable" {
-			t.Fatalf("AI-driven skill %s must report the missing model path, got status=%s reason=%s", it.AssetID, it.Status, it.Reason)
+		if ep, _ := it.Evidence["entrypoint"].(string); ep != "" && ep != "scripts/inspect.sh" {
+			t.Fatalf("item %s entrypoint evidence = %v", it.AssetID, it.Evidence["entrypoint"])
 		}
 	}
 	for _, slug := range slugs {

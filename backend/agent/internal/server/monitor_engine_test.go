@@ -107,8 +107,8 @@ func TestMonitorEngineScheduledSkillRun(t *testing.T) {
 			if it.Evidence["skill_slug"] != "inspect-vm-host" || it.Evidence["synced"] != true {
 				t.Fatalf("skill item missing sync evidence: %+v", it.Evidence)
 			}
-			if it.CollectorMethod != "skill_script" {
-				t.Fatalf("expected skill_script collector for inspect-vm-host, got %+v", it)
+			if it.CollectorMethod != "agent_skill" {
+				t.Fatalf("expected agent_skill collector for inspect-vm-host, got %+v", it)
 			}
 		}
 	}

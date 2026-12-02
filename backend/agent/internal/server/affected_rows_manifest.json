@@ -620,16 +620,6 @@
     "note": "DELETE count."
   },
   {
-    "file": "personal_asset_records.go",
-    "func": "writePersonalAsset",
-    "occurrence": 1,
-    "category": "count",
-    "same_value_possible": false,
-    "mysql_reachable": true,
-    "mitigation": "not-needed",
-    "note": "0 means already exists (409) or the row is gone (409)."
-  },
-  {
     "file": "proxy_route_store.go",
     "func": "DeleteProxyRoute",
     "occurrence": 1,

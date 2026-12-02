@@ -784,8 +784,6 @@ export async function demoAssetRequest(kind: AssetEndpoint, body?: object, query
       ]
       return { assets: rows }
     }
-    case "records":
-      return { records: [] }
     default:
       return {}
   }

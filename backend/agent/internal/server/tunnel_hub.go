@@ -183,7 +183,6 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/mcp-servers", h.HandlePlatformMCPServers)
 	mux.HandleFunc("/v1/mcp-servers/", h.HandlePlatformMCPServers)
 	mux.HandleFunc("/v1/plugins", h.HandlePlugins)
-	mux.HandleFunc("/v1/assets/records", h.HandlePersonalAssetRecords)
 	mux.HandleFunc("/v1/assets/catalog", h.resourceCatalogHandler(h.HandleResourceCatalog))
 	mux.HandleFunc("/v1/assets/cluster-profiles", h.HandleClusterProfiles)
 	mux.HandleFunc("/v1/assets/workspace", h.resourceCatalogHandler(h.HandleAgentAssetScope))

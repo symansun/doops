@@ -193,14 +193,14 @@ DoOps 将全校基础设施与应用运行态拆解为 7 个观测层，并全�
 DoOps 将巡检能力抽象为 **「系统驱动 Skill」** 统一架构，入口位于左侧菜单 **「台账与监控 → Skill 管理」**（`?view=assets&area=skills`）：
 
 1. **系统 Skill（平台内置 · 可定制 · 不可删除）**：
-   - Gateway 启动后自动预置 8 项系统 Skill，覆盖 6 项原生高速直采策略（`inspect-vm-host`、`inspect-ssh-host`、`inspect-k8s-cluster`、`inspect-container-runtime`、`inspect-app-web`、`inspect-database`）与 2 项 Agent Skill 安全基线（`inspect-proxy-evasion` 违规代理/翻墙检测、`inspect-package-vuln` 软件包与补丁基线盘点）。
+   - Gateway 启动后自动预置系统 Skill，覆盖主机、容器、Kubernetes、Web、数据库和安全基线能力。所有 Skill 都通过目标 Agent 的 doagent 执行。
    - 平台管理员可在线修改系统 Skill 的 `SKILL.md` 规则正文、启停状态或随时点击 **「恢复默认」** 还原为内置定义。
 2. **自定义 Skill（支持 `.md` 与 `.zip` 上传）**：
    - 所有登录用户均可点击 **「上传 / 新建 Skill」**，直接拖拽或选择单个 `SKILL.md`（`.md`）或包含 `scripts/`、`references/` 的 `.zip` Skill 压缩包（系统自动解析 YAML frontmatter 与附属文件，单包上限 1 MiB），也可在线编写 `SKILL.md` 与附属脚本。
    - 权限边界遵循平台归属原则：创建人可编辑、启停、删除本人创建的自定义 Skill，平台管理员拥有全局治理权限。
 3. **Agent 热同步与一键驱动巡检**：
    - 点击 **「保存并同步至在线 Agent」** 或 **「同步至在线 Agent」** 后，Gateway 通过内部控制面工具 `doops_skill_sync` 将 `SKILL.md` 与附属文件原子落盘至各在线 Agent 的 `/root/.agent/skills/<slug>/`（同时可供「AI 助手」直接识别复用）。
-   - 无论是在「Skill 管理」中点击单张卡片的 **「驱动巡检」** / 顶部 **「驱动已启用巡检 Skill」**，还是在「智能巡检」的即时下发栏与定时计划中勾选系统/自定义 Skill，Gateway 一律按 Skill 包执行（包内 `entrypoint` 脚本直跑，或由 AI 按 Skill 契约驱动），实际走了哪条路径见巡检记录里的 `dispatch_mode` 与 `collector_method`，结构化检查结论归档至巡检报告。
+   - 无论是在「Skill 管理」中点击单张卡片的 **「驱动巡检」** / 顶部 **「驱动已启用巡检 Skill」**，还是在「智能巡检」的即时下发栏与定时计划中勾选系统/自定义 Skill，Gateway 都会先通过 `doops_skill_sync` 同步包，再由目标 Agent 的 doagent 加载 `SKILL.md` 执行，实际通道见巡检记录里的 `dispatch_mode=agent` 与 `collector_method=agent_skill`，结构化检查结论归档至巡检报告。
 
 ---
 

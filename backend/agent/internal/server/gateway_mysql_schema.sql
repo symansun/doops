@@ -7,7 +7,7 @@
 -- gateway_store_schema.go, and the eight tables that only the operator
 -- migrations create (agent_resource_state, agent_observations,
 -- agent_resource_audit, inventory_cluster_profiles, inventory_resource_catalog,
--- inventory_agent_assets, inventory_machine_tags, personal_asset_records) come
+-- inventory_agent_assets, inventory_machine_tags) come
 -- from backend/docs/migrations/*.sql. The dump predated all of them. Every
 -- object is converted explicitly; nothing is silently dropped. Conventions:
 --
@@ -1157,17 +1157,6 @@ CREATE TABLE inventory_machine_tags (
     PRIMARY KEY (asset_id, tag),
     FOREIGN KEY (asset_id) REFERENCES inventory_machines(asset_id) ON DELETE CASCADE,
     KEY inventory_machine_tags_by_tag (tag, asset_id)
-) ENGINE=InnoDB;
-
-CREATE TABLE personal_asset_records (
-    owner VARCHAR(64) NOT NULL,
-    kind VARCHAR(32) NOT NULL,
-    asset_id VARCHAR(128) NOT NULL,
-    name VARCHAR(128) NOT NULL,
-    environment VARCHAR(64) NOT NULL,
-    revision BIGINT NOT NULL,
-    PRIMARY KEY (owner, kind, asset_id),
-    FOREIGN KEY (owner) REFERENCES users(id)
 ) ENGINE=InnoDB;
 
 -- ===========================================================================

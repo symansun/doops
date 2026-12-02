@@ -297,18 +297,7 @@ CREATE TABLE IF NOT EXISTS inventory_agent_assets (
     PRIMARY KEY(cluster,instance,kind,asset_id)
 ) STRICT;
 
--- 12. personal_asset_records.sql
-CREATE TABLE IF NOT EXISTS personal_asset_records (
-    owner TEXT NOT NULL REFERENCES users(id),
-    kind TEXT NOT NULL,
-    asset_id TEXT NOT NULL,
-    name TEXT NOT NULL,
-    environment TEXT NOT NULL,
-    revision INTEGER NOT NULL,
-    PRIMARY KEY(owner, kind, asset_id)
-);
-
--- 13. asset_catalog.sql
+-- 12. asset_catalog.sql
 CREATE TABLE IF NOT EXISTS inventory_cluster_profiles (
  asset_id TEXT PRIMARY KEY, name TEXT NOT NULL, environment TEXT NOT NULL,
  contact TEXT NOT NULL, created_by TEXT NOT NULL, revision INTEGER NOT NULL
@@ -321,7 +310,7 @@ CREATE TABLE IF NOT EXISTS inventory_resource_catalog (
 CREATE UNIQUE INDEX IF NOT EXISTS catalog_bound_identity ON inventory_resource_catalog(kind,cluster,instance,identity_key) WHERE cluster<>'';
 CREATE UNIQUE INDEX IF NOT EXISTS catalog_pending_identity ON inventory_resource_catalog(kind,created_by,identity_key) WHERE cluster='';
 
--- 14. agent_resource_sync.sql
+-- 13. agent_resource_sync.sql
 CREATE TABLE IF NOT EXISTS agent_resource_state (
     cluster TEXT NOT NULL,
     instance TEXT NOT NULL,

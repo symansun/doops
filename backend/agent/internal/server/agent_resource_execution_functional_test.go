@@ -20,6 +20,10 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+func shellTestQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}
+
 // The model boundary is deterministic. Gateway, both WS peers, the command
 // executor, package sync, ACP requests, SSE reader and audit store are real.
 type manifestACPTurn struct {
@@ -45,7 +49,7 @@ func manifestTestACP(t *testing.T) <-chan manifestACPTurn {
 			select {
 			case turn := <-accepted:
 				for _, update := range []map[string]any{
-					{"sessionUpdate": "agent_message", "turnId": turn.id, "content": map[string]string{"type": "text", "text": `{"status":"pass"}`}},
+					{"sessionUpdate": "agent_message", "turnId": turn.id, "content": map[string]string{"type": "text", "text": "```json\n{\"status\":\"pass\",\"summary\":\"test agent result\",\"checks\":[{\"id\":\"test.agent\",\"name\":\"Agent execution\",\"status\":\"pass\",\"detail\":\"test agent returned a structured result\"}],\"metrics\":[{\"key\":\"test_metric\",\"value\":1}]}\n```"}},
 					{"sessionUpdate": "turn_finished", "turnId": turn.id, "status": "completed", "stopReason": "end_turn"},
 				} {
 					if turn.omitTerminal && update["sessionUpdate"] == "turn_finished" {
@@ -248,7 +252,7 @@ func TestManifestExecutionTurnsAndAudit(t *testing.T) {
 	// running command and the old audit after the new revision is confirmed.
 	marker := filepath.Join(t.TempDir(), "running")
 	file := filepath.Join(workspaceRoot(), "pinned-shell", "target.json")
-	cmd := fmt.Sprintf("printf ready > %s; while [ ! -f %s ]; do sleep 0.05; done; cat %s # site/orders", shellSingleQuote(marker), shellSingleQuote(marker+".finish"), shellSingleQuote(file))
+	cmd := fmt.Sprintf("printf ready > %s; while [ ! -f %s ]; do sleep 0.05; done; cat %s # site/orders", shellTestQuote(marker), shellTestQuote(marker+".finish"), shellTestQuote(file))
 	lifecycleSend(t, client, 14, "doops_shell", "pinned-shell", map[string]any{"command": cmd})
 	requireEventually(t, 4*time.Second, func() bool { _, err := os.Stat(marker); return err == nil })
 	_, err := f.store.db.Exec(`INSERT INTO cluster_inventory_sources(cluster,instance,asset_id,name,kube_system_uid,verified_at,verified_by,scope) VALUES('ops','one','cluster-id','cluster','other-uid',?,'fixture','list_namespaces')`, formatTime(time.Now().UTC()))
@@ -390,17 +394,17 @@ func TestManifestMonitorDispatchAndAudit(t *testing.T) {
 	id, item = run(map[string]any{"prompt": "inspect site/ai-site"})
 	check(item, "prompt-inspect-"+id, ActionAsk, "site/ai-site")
 	id, item = run(map[string]any{"skills": []string{slug}})
-	if item.CollectorMethod != "skill_script" {
-		t.Fatalf("script route: %+v", item)
+	if item.CollectorMethod != "agent_skill" {
+		t.Fatalf("Skill route: %+v", item)
 	}
-	check(item, "skill-script-"+id+"-"+slug, ActionExec, "site/script-site")
+	check(item, "skill-inspect-"+id+"-"+slug, ActionAsk, "site/ai-site")
 	id, item = run(map[string]any{"skills": []string{slug}, "prompt": "Inspect the deployed service"})
 	if item.CollectorMethod != "agent_skill" {
 		t.Fatalf("AI route: %+v", item)
 	}
 	check(item, "skill-inspect-"+id+"-"+slug, ActionAsk, "site/ai-site")
 	id, item = run(map[string]any{"skills": []string{slug}, "prompt": "omit terminal event"})
-	if item.Status != "critical" || item.Reason != "prompt_failed" || len(item.Checks) != 1 || !strings.Contains(item.Checks[0].Detail, "turn_finished_missing") {
+	if item.Status != "critical" || item.Reason != "skill_execution_failed" || len(item.Checks) != 1 || !strings.Contains(item.Checks[0].Detail, "turn_finished_missing") {
 		t.Fatalf("missing terminal event: %+v", item)
 	}
 	failed := checkManifestAudit(t, f, user, "skill-inspect-"+id+"-"+slug, ActionAsk, "outcome_unknown", revision, "site/ai-site")
@@ -414,24 +418,21 @@ func TestManifestMonitorDispatchAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	id, item = run(map[string]any{"skills": []string{slug}, "prompt": "check"})
-	if item.Status != "critical" || item.Reason != "prompt_failed" || len(item.Checks) != 1 || !strings.Contains(item.Checks[0].Detail, "target_manifest_audit_unavailable") {
+	if item.Status != "critical" || item.Reason != "skill_execution_failed" || len(item.Checks) != 1 || !strings.Contains(item.Checks[0].Detail, "target_manifest_audit_unavailable") {
 		t.Fatalf("audit failure: %+v", item)
 	}
-	for _, e := range manifestAuditEvents(t, f, user) {
-		if e.Session == "skill-script-"+id+"-"+slug {
-			t.Fatal("audit failure started a script")
-		}
+	if item.CollectorMethod != "agent_skill" {
+		t.Fatalf("audit failure used an unexpected collector: %+v", item)
 	}
 	if _, err := f.store.db.Exec(`DROP TRIGGER refuse_manifest_audit`); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("DO_AGENT_URL", "http://127.0.0.1:1")
 	id, item = run(map[string]any{"skills": []string{slug}, "prompt": "check"})
-	if item.DispatchMode != "agent" || item.CollectorMethod != "skill_script" || item.Evidence["fallback_from_ai"] != "doagent_unavailable" {
-		t.Fatalf("unavailable AI: %+v", item)
+	if item.DispatchMode != "agent" || item.CollectorMethod != "agent_skill" || item.Reason != "skill_execution_failed" {
+		t.Fatalf("unavailable doagent: %+v", item)
 	}
 	checkManifestAudit(t, f, user, "skill-inspect-"+id+"-"+slug, ActionAsk, "error", revision, "site/ai-site")
-	check(item, "skill-script-"+id+"-"+slug, ActionExec, "site/script-site")
 }
 
 func TestManifestCLIAskAndExec(t *testing.T) {

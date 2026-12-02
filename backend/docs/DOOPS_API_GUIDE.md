@@ -19,17 +19,14 @@
 9. [工作负载运行快照及绑定](migrations/asset_runtime_topology.sql)
 10. [机器指纹绑定及诊断样本](migrations/machine_diagnostics.sql)
 11. [Agent 资产分配](migrations/agent_asset_scope.sql)
-12. [旧版个人资产登记](migrations/personal_asset_records.sql)
-13. [业务资产台账与集群基本资料](migrations/asset_catalog.sql)
-14. [Agent 目标资源观测与清单同步](migrations/agent_resource_sync.sql)
+12. [业务资产台账与集群基本资料](migrations/asset_catalog.sql)
+13. [Agent 目标资源观测与清单同步](migrations/agent_resource_sync.sql)
 
 升级存量库时，`agent_status.mode` 和 `agent_status.kubernetes_available` 必须按引擎单独预检，缺列时由维护者显式迁移。预检 SQL、执行顺序与离线实例回读见 [Gateway 能力列迁移](DOOPS_GATEWAY_TUNNEL.md#存量-gateway-的-agent-能力列迁移)。设备/磁盘 I/O 采集见 [设备指标说明](ASSET_MONITOR_DEVICES.md#磁盘-io)。
 
 `GET /v1/assets/machines?tag=prod&tag=gateway` 返回同时匹配全部标签、当前账号有权查看的机器（包含 `created_at` 录入时间）。管理员可在 create/update 的 `machine.tags` 传字符串数组；不传保留旧值，`[]` 清除，更新必须携带 `expected_revision`。每台限 20 个标签，每项最多 32 个字符，可用中英文、数字、点、横线及下划线，自动去首尾空白、转小写和去重。CSV 重新导入不覆盖标签。`machine.created_at` 与 CSV 可选列 `created_at` 支持 `YYYY-MM-DD` 或 RFC3339 时间戳并归一化为 UTC RFC3339（非法值返回 `400 invalid_created_at`）；新建省略时默认写入当前 UTC 时间，更新省略或不含 `created_at` 列的 CSV 重复导入保留既有录入时间。
 
 若数据库文件损坏或资产表在运行期被人为删除，台账接口仍会 fail-closed 返回 `503`（例如 `machine_inventory_unavailable`）；变更前建议做好数据库备份，回滚时需评估备份时点之后的资产写入。
-
-个人登记接口 `GET /v1/assets/records?kind=database` 返回当前账号此类型的 `records`。类型为 `database`、`website`、`k8s`、`vm` 或 `image`。`POST /v1/assets/records` 使用 `op`（`create`、`update`、`delete`）、`kind`、`id`、`name`、`environment` 和 `revision`；更新和删除必须使用当前版本，冲突返回 409。记录所有者取自登录身份，不能指定；接口不维护凭据，也不连接或变更运行资源。
 
 `GET /v1/assets/catalog?kind=database|website|image` 返回当前可见的 `records`。POST 的 `op=create/update/delete` 分别创建、修改、移除台账元数据，更新及移除需传 `id` 与 `revision`。`details` 按类型分别为 `engine,host,port,database`、`scheme,domain,path`、`registry,repository,version`，不接收认证材料。未绑定目标只对创建者可见，绑定后按目标授权共享；同一范围内不可重复登记相同资源标识。
 
@@ -1449,7 +1446,7 @@ Job 的后续成功或失败终态证据才可删除。未知结果的保留规�
 
 ## 统一资源监控与策略巡检引擎（`/v1/monitor/*`）
 
-由 Gateway 统一调度，下发给目标 Agent 按 Skill 包执行（`scripts/` 入口脚本直跑或 AI 驱动），数据持久化至 `monitor_schedules`、`monitor_runs`、`monitor_run_items` 与 `monitor_resource_snapshots`，并在 `asset_monitor_series` 表存在时自动桥接写入监控时序与阈值告警。
+由 Gateway 统一调度，将 Skill 包同步给目标 Agent，再由目标 Agent 的 doagent 加载并执行，数据持久化至 `monitor_schedules`、`monitor_runs`、`monitor_run_items` 与 `monitor_resource_snapshots`，并在 `asset_monitor_series` 表存在时自动桥接写入监控时序与阈值告警。
 
 - `GET /v1/monitor/overview?range=1h|6h|24h|7d&cluster=<c>&kind=<k>&tag=<t>`：返回授权范围内的全系统资源概览（汇总 KPI、探针覆盖率、Top 资源消耗节点、分桶趋势、各资产最新快照与近期巡检运行记录）。
 - `GET /v1/monitor/resources/history?cluster=<c>&instance=<i>&asset_kind=<k>&asset_id=<a>&range=1h|6h|24h|7d`：返回单个资产的时序监控点及最新设备/K8s/容器结构化明细。

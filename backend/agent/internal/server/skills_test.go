@@ -141,13 +141,13 @@ func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
 		switch it.Strategy {
 		case "skill:inspect-vm-host":
 			sawVM = true
-			if it.CollectorMethod != "skill_script" || it.Evidence["entrypoint"] != "scripts/inspect.sh" || it.Evidence["synced"] != true {
-				t.Fatalf("expected vm-host script dispatch, got method=%s evidence=%+v", it.CollectorMethod, it.Evidence)
+			if it.CollectorMethod != "agent_skill" || it.Evidence["entrypoint"] != "scripts/inspect.sh" || it.Evidence["synced"] != true {
+				t.Fatalf("expected vm-host Agent dispatch, got method=%s evidence=%+v", it.CollectorMethod, it.Evidence)
 			}
 		case "skill:custom-nginx-audit":
 			sawCustom = true
-			if it.CollectorMethod != "skill_script" || it.Evidence["entrypoint"] != "scripts/check.sh" || it.Evidence["synced"] != true {
-				t.Fatalf("expected custom skill script dispatch, got method=%s evidence=%+v", it.CollectorMethod, it.Evidence)
+			if it.CollectorMethod != "agent_skill" || it.Evidence["entrypoint"] != "scripts/check.sh" || it.Evidence["synced"] != true {
+				t.Fatalf("expected custom Skill Agent dispatch, got method=%s evidence=%+v", it.CollectorMethod, it.Evidence)
 			}
 		}
 	}
@@ -344,7 +344,7 @@ func TestPlatformSkillsCrossUserIsolationAndScheduleBoundary(t *testing.T) {
 	}
 }
 
-func TestSkillPathValidationAndCommandQuoting(t *testing.T) {
+func TestSkillPathValidation(t *testing.T) {
 	for _, bad := range []string{
 		"scripts/a;id.sh",
 		"scripts/$(id).sh",
@@ -382,11 +382,4 @@ func TestSkillPathValidationAndCommandQuoting(t *testing.T) {
 		"files": [{"path": "scripts/a;id.sh", "content": "#!/bin/sh\necho ok\n"}]
 	}`, 400)
 
-	cmd := skillScriptCommand("my-skill", "scripts/inspect.sh", monitorTargetRef{Cluster: "dev", Instance: "local"}, "run_1")
-	if !strings.Contains(cmd, `dir="$root"/'my-skill'`) {
-		t.Fatalf("skillScriptCommand did not single-quote slug: %s", cmd)
-	}
-	if !strings.Contains(cmd, `exec sh "$dir"/'scripts/inspect.sh'`) {
-		t.Fatalf("skillScriptCommand did not single-quote entrypoint: %s", cmd)
-	}
 }

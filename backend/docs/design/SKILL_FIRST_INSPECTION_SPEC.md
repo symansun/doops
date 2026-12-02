@@ -14,6 +14,7 @@ DoOps 平台层定位为 **极薄的通用运维与巡检框架**，不承载写
    - 严禁在平台核心保留 `builtin_strategy` / `strategy_id` 双轨后门。
    - 所有系统预置巡检（虚机/物理机、容器运行时、Kubernetes、Web/应用服务、数据库、违规代理、补丁合规、远程主机）与用户自定义巡检，统一以 **自包含的 Skill 目录包** 存在。
    - 在控制台修改任意 Skill 的 `SKILL.md` 或 `scripts/` 脚本后，下次执行必须立即反映修改，不允许绕开 Skill 文件走硬编码逻辑。
+   - Gateway 只负责 Skill 包索引、授权、同步和执行证据。Skill 包同步到目标 Agent 后，统一由目标 Agent 的 doagent 加载 `SKILL.md` 并执行。Gateway 不直接运行 Skill 脚本，也不在 doagent 失败后切换到脚本路径。
    - **巡检能力的唯一来源是 Skill 包。** 原生采集器（`vm_host` / `ssh_host` / `k8s_cluster` / `container_runtime` / `app_service` / `database_service` 六条 `builtin_strategy`）与内部工具 `doops_monitor_inspect` 已整体退役，代码中不再存在；新增巡检能力只能新增或修改 Skill 包，不得复活任何原生采集分支。
    - 请求仍携带 `strategies` 或 `ssh_hosts` 时，服务端一律返回 `400`（`strategies_removed` / `ssh_hosts_removed`）并提示改用 `skill/actions`，不得静默忽略。历史 run 记录的 `strategy` 字段只读展示，不再参与分派。
 2. **MCP 为纯粹工具能力层**
@@ -49,7 +50,7 @@ Gateway 侧目录 `<dbDir>/skills/<slug>/` 经内部工具 `doops_skill_sync` �
 
 安全约束：
 - `slug` 仅允许 `^[a-z0-9][a-z0-9-]{0,62}$`。
-- 所有附属路径必须为安全相对路径：每一级路径段均须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]*$`（禁止绝对路径、`..`、隐藏段、空白与 Shell 元字符，禁止覆盖 `SKILL.md`）。`skillScriptCommand` 组装执行命令时对 `slug` 与 `entrypoint` 均做单引号转义并在执行前复检。
+- 所有附属路径必须为安全相对路径：每一级路径段均须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]*$`（禁止绝对路径、`..`、隐藏段、空白与 Shell 元字符，禁止覆盖 `SKILL.md`）。Gateway 同步前和 Agent 加载前都使用同一套相对路径约束。
 - 单个 Skill 总大小上限 `1 MiB`，最多 `16` 个附属文件。
 - 跨用户与定时调度隔离：非管理员仅可见系统 Skill（`scope=system`）与本人上传的自定义 Skill（`owner_id == user`）；批量或单点同步（`action=sync`）与手动巡检（`POST /v1/monitor/runs`）仅允许下发/执行系统 Skill 或调用者本人拥有的自定义 Skill（管理员批量同步亦不会把其他用户的自定义 Skill 推送到 Agent）；定时巡检计划（`monitor_schedules`）与 `scheduled` 调度运行仅允许绑定并执行系统 Skill，禁止引用自定义 Skill（创建/更新返回 `400 custom_skill_schedule_forbidden`）。
 
@@ -73,26 +74,19 @@ required_mcp: doops
 
 内置 Skill 的 `plugin.yaml` 是 UI、目标形态和 MCP 依赖的声明源；`SKILL.md` Frontmatter 是运行入口和 AI 说明的声明源。Go 代码只保留包 slug 索引、安全解析器和执行内核，不重复维护这些领域元数据。
 
-### 2.3 统一执行模型（`exec_mode`）
+### 2.3 统一执行模型
 
-取消 `builtin_strategy`，每个 Skill 仅通过 `exec_mode`（单次发起/试跑可选：`auto` | `script` | `agent`，默认 `auto`）统一执行：
+取消 `builtin_strategy`。所有 Skill 都由目标 Agent 的 doagent 统一执行。`exec_mode` 只作为历史包元数据保留，用于展示和兼容读取，不再决定 Gateway 的执行分支：
 
-| 模式 | 触发条件 | Agent 实际执行通道 | 适用场景 |
+| 执行通道 | 触发条件 | Agent 实际执行方式 | 适用场景 |
 |---|---|---|---|
-| **脚本直跑（`script`）** | `exec_mode=script`，或 `exec_mode=auto` 且 Skill 具备有效 `entrypoint` 且本次未传入自然语言 `prompt` | 先 `doops_skill_sync` 同步最新目录，再经审计 `doops_shell` 执行 `/root/.agent/skills/<slug>/<entrypoint>` | 高频定时采集、零 Token、百毫秒确定性输出 |
-| **AI 驱动（`agent`）** | `exec_mode=agent`，或 `exec_mode=auto` 且 Skill 无脚本入口、或本次传入了自定义 `prompt` | 先 `doops_skill_sync` 同步最新目录，再经 `doops_agent_prompt` 驱动 `do-agent` 读取 `SKILL.md`、按需运行 `scripts/` 与调用已启用的 MCP 工具 | 复杂根因分析、调用 `dosql`/`doops`/自定义 MCP、多源关联诊断 |
+| **统一 Skill 执行** | 所有系统 Skill 和自定义 Skill | 先 `doops_skill_sync` 同步最新目录，再经 `doops_agent_prompt` 驱动 doagent 读取 `SKILL.md`，按需运行包内 `scripts/` 和调用已启用的 MCP 工具 | 确定性采集、复杂根因分析、调用 `dosql`/`doops`/自定义 MCP、多源关联诊断 |
 
-脚本直跑模式向子进程注入且仅注入以下非敏感元数据环境变量与受控插件参数：
-- `DOOPS_SKILL_DIR`（如 `/root/.agent/skills/inspect-vm-host`）
-- `DOOPS_SKILL_SLUG`
-- `DOOPS_TARGET_CLUSTER`
-- `DOOPS_TARGET_INSTANCE`
-- `DOOPS_RUN_ID`
-- `DOOPS_INPUT_<KEY>`（可选，仅当该 Skill 携带合法 `plugin.yaml` 且请求通过强校验传入 `inputs` 时注入；`KEY` 匹配 `^[A-Z][A-Z0-9_]{0,31}$`，类型仅限 `number | boolean | select | credential_ref`，严禁自由文本与凭据明文，经 `shellSingleQuote` 转义与脱敏后进入受审计 `doops_shell`；详见 [插件架构规范](PLUGIN_ARCHITECTURE_SPEC.md)）
+`inputs`、资产目录和 `credential_ref` 通过结构化提示块交给 doagent。凭据只传递资源名，真实凭据仍通过受控凭据物化通道提供给目标 Agent。
 
 Skill 包根目录可选附带 `plugin.yaml`（前端 L2 声明式工作台清单，仅在 Gateway 解析并校验）；同步到目标 Agent（`doops_skill_sync`）时由 Gateway 显式排除 `plugin.yaml`，不会写入目标主机的 `/root/.agent/skills/<slug>/`。
 
-脚本可读取这些变量用于自述目标，也可以完全不读，二者都不影响判定结果；判定只依据脚本的 stdout 产物。脚本目录根由 `DOOPS_AGENT_SKILLS_ROOT` 决定（缺省 `/root/.agent/skills`），脚本以 `sh <root>/<slug>/<entrypoint>` 方式执行。
+doagent 可以加载包内脚本用于采集或检查，也可以只使用 MCP 和其他目标工具。判定依据 doagent 返回的结构化产物和执行证据。
 
 #### 2.3.1 执行证据里的「声明模式」与「调度模式」（SF-18）
 
@@ -100,31 +94,25 @@ Skill 包根目录可选附带 `plugin.yaml`（前端 L2 声明式工作台清�
 
 | 位置 | 字段 | 取值域 | 含义 |
 |---|---|---|---|
-| `evidence.exec_mode` | 声明模式 | `auto` \| `script` \| `agent` | `SKILL.md` frontmatter 里声明的 `exec_mode`（未声明按 `auto`）。它表达包作者的意图，与实际是否执行脚本无关。 |
-| `evidence.dispatch_mode`，以及明细项顶层 `dispatch_mode` | 调度模式 | `script` \| `agent` | 本次运行调用 `resolveSkillDispatchMode` 得到的调度决策：`script` 表示走受审计 `doops_shell` 直跑 `entrypoint`，`agent` 表示走 `doops_agent_prompt`。 |
+| `evidence.exec_mode` | 历史声明 | `auto` \| `script` \| `agent` | `SKILL.md` frontmatter 里的历史 `exec_mode`。它只用于兼容读取和展示，不改变当前执行通道。 |
+| `evidence.dispatch_mode`，以及明细项顶层 `dispatch_mode` | 执行通道 | `agent` | 本次运行通过 `doops_agent_prompt` 驱动目标 Agent 的 doagent。 |
 
 顶层 `dispatch_mode` 是 `evidence.dispatch_mode` 的便捷投影，两者恒等。`dispatch_mode` 为空（JSON 中省略）表示该 run 写入于本字段引入之前，读取方按「未知」处理，不得据此推断为 `agent`；旧 run 的其余字段与解析行为不受影响。
 
-声明与调度不一致是合法且常见的情况，也不代表执行出错：
-
-- `exec_mode=auto` 且包内有有效 `entrypoint`、本次未传 `prompt` ⇒ `dispatch_mode=script`（最常见的正常态，`auto` 不等于 `agent`）；
-- `exec_mode=auto` 且本次传入自定义 `prompt` ⇒ `dispatch_mode=agent`；
-- `exec_mode=script` ⇒ `dispatch_mode=script`；`exec_mode=agent` ⇒ `dispatch_mode=agent`。
-
-`dispatch_mode` 只记录**调度决策**，不记录执行中途的降级。AI 驱动路径在 `doops_agent_prompt` 失败且包内有可执行脚本时会降级为脚本直跑，此时 `collector_method=skill_script`、`evidence.script` 与 `evidence.fallback_from_ai` 记录真实执行路径，而 `dispatch_mode` 保持 `agent`（不丢失「本应按 AI 调度」这一事实）。运维与前端判断「到底跑了什么」看 `collector_method` 与实际产物，判断「本应怎么调度」看 `dispatch_mode`。
+旧 run 的 `dispatch_mode`、`collector_method` 和历史 fallback 字段仍按原值读取。新 run 不在 Gateway 侧新增脚本直跑或 AI 失败降级。
 
 ### 2.4 系统预置 Skill 包（全部真实可运行、可编辑）
 
 | Skill Slug | 默认形态 | 真实采集/能力来源 |
 |---|---|---|
-| `inspect-vm-host` | `scripts/inspect.sh`（脚本直跑 / 可切换 AI） | 只读读取 OS、内核、uptime、真实 `hostPID`/容器视角、load、CPU/核数、内存、**按底层文件系统/设备去重的磁盘挂载点（禁止多挂载点重复累加）**、物理块设备磁盘 I/O 与延迟、物理网卡实时吞吐（`/proc/net/dev`）、NVIDIA GPU 利用率/显存/温度（检出 GPU 时）、进程/僵尸进程及 Top CPU/内存短名进程、sysctl 基线、账户文件指纹 |
-| `inspect-container-runtime` | `scripts/inspect.sh`（脚本直跑 / 可切换 AI） | 自动探测 `docker` / `nerdctl` / `podman`，采集运行中容器状态、CPU、内存与 `memory_limit` 占比 |
+| `inspect-vm-host` | `scripts/inspect.sh`（由目标 Agent 的 doagent 加载执行） | 只读读取 OS、内核、uptime、真实 `hostPID`/容器视角、load、CPU/核数、内存、**按底层文件系统/设备去重的磁盘挂载点（禁止多挂载点重复累加）**、物理块设备磁盘 I/O 与延迟、物理网卡实时吞吐（`/proc/net/dev`）、NVIDIA GPU 利用率/显存/温度（检出 GPU 时）、进程/僵尸进程及 Top CPU/内存短名进程、sysctl 基线、账户文件指纹 |
+| `inspect-container-runtime` | `scripts/inspect.sh`（由目标 Agent 的 doagent 加载执行） | 自动探测 `docker` / `nerdctl` / `podman`，采集运行中容器状态、CPU、内存与 `memory_limit` 占比 |
 | `inspect-k8s-cluster` | `scripts/inspect.sh` + `required_mcp: doops` | 只读调用 `kubectl` 检查 Node Ready/压力、异常与高重启 Pod、Deployment/StatefulSet 副本、PVC、近期 Warning 事件，以及 `kubectl top` 节点（`node_usage`）与 Top 40 Pod（`pod_usage`）实时 CPU/内存 |
 | `inspect-app-web` | `scripts/inspect.sh` | 检查本机监听端口、Nginx 配置/状态及 HTTP/HTTPS 端点探测（Gateway 自动将该目标在资源目录已登记的 `website` 站点注入 `DOOPS_INSPECT_URLS`，最多 12 个且禁凭据/查询串） |
 | `inspect-database` | `SKILL.md` + `required_mcp: dosql`（AI 驱动） | 通过受管 `dosql` MCP 只读巡检数据库连通性、慢查询/锁/表空间，凭据不落脚本 |
 | `inspect-ssh-host` | `SKILL.md`（AI 驱动 / 可扩展脚本） | 通过受管 SSH 路径对无 Agent 主机执行只读基线检查 |
-| `inspect-proxy-evasion` | `scripts/inspect.sh`（脚本直跑 / 可切换 AI） | 检查代理监听端口（1080/7890/7891/8118/10808/20170/3128）、代理环境变量与可疑隧道进程 |
-| `inspect-package-vuln` | `scripts/inspect.sh`（脚本直跑 / 可切换 AI） | 检查发行版、内核、待更新安全补丁（`apt`/`dnf`/`yum`/`apk`）与重启需求标记 |
+| `inspect-proxy-evasion` | `scripts/inspect.sh`（由目标 Agent 的 doagent 加载执行） | 检查代理监听端口（1080/7890/7891/8118/10808/20170/3128）、代理环境变量与可疑隧道进程 |
+| `inspect-package-vuln` | `scripts/inspect.sh`（由目标 Agent 的 doagent 加载执行） | 检查发行版、内核、待更新安全补丁（`apt`/`dnf`/`yum`/`apk`）与重启需求标记 |
 | `gpu-governance` | `scripts/inspect.sh` + `plugin.yaml`（L2 声明式插件） | 只读探测 NVIDIA GPU 卡数、利用率、显存占比、温度、功耗、ECC 错误与占卡进程短名（支持 `DOOPS_INPUT_WARN_TEMP_C` / `WARN_MEM_PCT` / `INCLUDE_PROCESSES`） |
 | `host-security` | `scripts/inspect.sh` + `plugin.yaml`（L2 声明式插件） | 一站式只读扫描挖矿/临时目录异常进程、违规代理/穿透、SSH 加固基线与待更新补丁（支持 `DOOPS_INPUT_CHECK_PROXY` / `CHECK_UPDATES` / `SENSITIVITY`） |
 | `dns-governance` | `scripts/inspect.sh` + `plugin.yaml`（L2+ 能力插件） | 零 `dig` 依赖纯 Python DNS Wire 巡检本机 BIND/Unbound 监听与语法、公网开放递归（RA）、TCP AXFR 暴露及目录域名解析延迟（联动 `DOOPS_INSPECT_DOMAINS`） |
@@ -327,4 +315,4 @@ Skill 是巡检能力的唯一入口，所以「这次到底跑了什么」必�
 2. `inspect-vm-host` 在存在同盘多挂载点（如 `/` 与 `/root/.doops` 同属一块磁盘）的 Linux 容器/主机上，`disk_total_bytes` 必须按设备/文件系统去重，不得出现翻倍累加。
 3. 新巡检产物必须真实落盘在 `<dbDir>/artifacts/<date>/<run_id>/item_<id>/`，SQLite `monitor_run_items` 文本列为空而详情接口完整返回。
 4. 连续两次执行同一 Skill（系统或自定义）后，`GET /v1/monitor/runs/<id>` 返回准确 `diff`，`GET /v1/monitor/metrics` 返回对应时序点并在前端展示趋势图。
-5. AI Skill 驱动模式与脚本直跑模式均通过真实 Gateway + Agent 验证，全站 0 假数据、0 控制台报错、0 HTTP >= 400。
+5. Skill 通过真实 Gateway + Agent 的 `doops_skill_sync` 与 `doops_agent_prompt` 路径验证，全站 0 假数据、0 控制台报错、0 HTTP >= 400。

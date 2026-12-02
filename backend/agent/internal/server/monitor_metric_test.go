@@ -1109,7 +1109,8 @@ esac
 		t.Fatalf("expected derived app cpu point for apps/api-web-1, got %+v", derived)
 	}
 
-	// 2) Verify resolveTargetInspectURLs & skillScriptExtraEnv inject validated website catalog URLs into inspect-app-web only.
+	// 2) Verify validated website catalog URLs become prompt inputs for
+	// inspect-app-web only.
 	store, _ := openMetricTestStore(t)
 	hub := NewGatewayHub(store, GatewayHubOptions{})
 	ctx := context.Background()
@@ -1130,16 +1131,18 @@ esac
 	seedSite("other-target", "prod", "web-02", `{"scheme":"https","domain":"other.example.edu","path":"/"}`)
 
 	tgt := monitorTargetRef{Cluster: "prod", Instance: "web-01"}
-	env, count := hub.skillScriptExtraEnv(ctx, "inspect-app-web", tgt)
+	websiteSkill := platformSkillRecord{Slug: "inspect-app-web", Scope: "system"}
+	env, counts := hub.resolveSkillCatalogInputs(ctx, websiteSkill, tgt)
 	wantURLs := "http://api.example.edu/ready,https://portal.example.edu/health"
-	if count != 2 || env["DOOPS_INSPECT_URLS"] != wantURLs {
-		t.Fatalf("skillScriptExtraEnv(inspect-app-web) = (%v, %d), want %q (2)", env, count, wantURLs)
+	if counts["inspect_urls_count"] != 2 || env["DOOPS_INSPECT_URLS"] != wantURLs {
+		t.Fatalf("resolveSkillCatalogInputs(inspect-app-web) = (%v, %v), want %q (2)", env, counts, wantURLs)
 	}
-	cmdStr := skillScriptCommandWithEnv("inspect-app-web", "scripts/inspect.sh", tgt, "run_web_1", env)
-	if !strings.Contains(cmdStr, "export DOOPS_INSPECT_URLS='"+wantURLs+"'") {
-		t.Fatalf("expected single-quoted DOOPS_INSPECT_URLS in command, got: %s", cmdStr)
+	prompt := buildSkillPromptInstruction(&websiteSkill, "", env)
+	if !strings.Contains(prompt, "DOOPS_INSPECT_URLS="+wantURLs) {
+		t.Fatalf("expected catalog inputs in doagent prompt, got: %s", prompt)
 	}
-	if otherEnv, otherCount := hub.skillScriptExtraEnv(ctx, "inspect-vm-host", tgt); otherCount != 0 || len(otherEnv) != 0 {
-		t.Fatalf("non-app-web skill should not receive DOOPS_INSPECT_URLS, got (%v, %d)", otherEnv, otherCount)
+	otherSkill := platformSkillRecord{Slug: "inspect-vm-host", Scope: "system"}
+	if otherEnv, otherCounts := hub.resolveSkillCatalogInputs(ctx, otherSkill, tgt); len(otherEnv) != 0 || len(otherCounts) != 0 {
+		t.Fatalf("non-app-web Skill received catalog inputs, got (%v, %v)", otherEnv, otherCounts)
 	}
 }

@@ -98,14 +98,24 @@ func TestBuiltinSkillPackagesEmbedDiskIndexAndReset(t *testing.T) {
 		t.Fatalf("unexpected storage index storage_dir=%q file_count=%d", storageDir, fileCount)
 	}
 
-	// 3. Editing SKILL.md on disk is reflected on the next read (acceptance red line 1).
+	// 3. Editing SKILL.md on disk is reflected on the detail read.
 	const marker = "SF-01-DISK-EDIT-MARKER"
 	if err := os.WriteFile(mdPath, []byte(builtinMD+marker), 0600); err != nil {
 		t.Fatalf("edit disk SKILL.md: %v", err)
 	}
+	var beforeUpdatedAt, afterUpdatedAt int64
+	if err := f.store.db.QueryRow("SELECT updated_at_ms FROM platform_skills WHERE slug=?", "inspect-vm-host").Scan(&beforeUpdatedAt); err != nil {
+		t.Fatalf("read persisted Skill timestamp before detail read: %v", err)
+	}
 	rec, err := f.store.GetPlatformSkill(context.Background(), TokenAuth{UserID: "system"}, "inspect-vm-host")
 	if err != nil {
 		t.Fatalf("GetPlatformSkill after disk edit: %v", err)
+	}
+	if err := f.store.db.QueryRow("SELECT updated_at_ms FROM platform_skills WHERE slug=?", "inspect-vm-host").Scan(&afterUpdatedAt); err != nil {
+		t.Fatalf("read persisted Skill timestamp after detail read: %v", err)
+	}
+	if beforeUpdatedAt != afterUpdatedAt {
+		t.Fatalf("detail read unexpectedly rewrote the platform_skills index")
 	}
 	if !strings.Contains(rec.SkillMD, marker) {
 		t.Fatalf("expected disk edit reflected in skill read, got %q", rec.SkillMD)
@@ -182,10 +192,10 @@ func TestBuiltinSkillDiskMetadataDrivesIndex(t *testing.T) {
 	}
 	var dbName, dbDescription, dbCategory string
 	if err := f.store.db.QueryRowContext(context.Background(), `SELECT name, description, category FROM platform_skills WHERE slug=?`, slug).Scan(&dbName, &dbDescription, &dbCategory); err != nil {
-		t.Fatalf("read refreshed metadata index: %v", err)
+		t.Fatalf("read persisted metadata index: %v", err)
 	}
-	if dbName != rec.Name || dbDescription != rec.Description || dbCategory != rec.Category {
-		t.Fatalf("metadata index is stale: name=%q description=%q category=%q record=%+v", dbName, dbDescription, dbCategory, rec)
+	if dbName == rec.Name || dbDescription == rec.Description || dbCategory == rec.Category {
+		t.Fatalf("detail read unexpectedly rewrote metadata index: name=%q description=%q category=%q record=%+v", dbName, dbDescription, dbCategory, rec)
 	}
 	filtered, err := f.store.ListPlatformSkills(context.Background(), TokenAuth{UserID: "system"}, "system", "ops", false)
 	if err != nil {
@@ -197,8 +207,12 @@ func TestBuiltinSkillDiskMetadataDrivesIndex(t *testing.T) {
 			found = true
 		}
 	}
-	if !found {
-		t.Fatalf("category filter did not use refreshed package metadata")
+	if found {
+		t.Fatalf("category filter used disk-only metadata that was not persisted")
+	}
+	persisted, err := f.store.ListPlatformSkills(context.Background(), TokenAuth{UserID: "system"}, "system", "inspection", false)
+	if err != nil || len(persisted) == 0 {
+		t.Fatalf("persisted category index was not used: err=%v skills=%v", err, persisted)
 	}
 }
 
@@ -278,20 +292,13 @@ func TestHistoricalSystemSkillWithoutManifestRemainsReadable(t *testing.T) {
 		t.Fatalf("seed historical system Skill: %v", err)
 	}
 
-	items, err := f.store.ListPlatformSkills(context.Background(), TokenAuth{UserID: "system"}, "system", "", false)
+	item, err := f.store.GetPlatformSkill(context.Background(), TokenAuth{UserID: "system"}, slug)
 	if err != nil {
-		t.Fatalf("list historical system Skill: %v", err)
+		t.Fatalf("read historical system Skill: %v", err)
 	}
-	for _, item := range items {
-		if item.Slug != slug {
-			continue
-		}
-		if item.Name != "历史挖矿安全巡检" || item.Description != "兼容旧版持久化系统 Skill" || item.Category != "security" {
-			t.Fatalf("historical system Skill metadata changed unexpectedly: %+v", item)
-		}
-		return
+	if item.Name != "历史挖矿安全巡检" || item.Description != "兼容旧版持久化系统 Skill" || item.Category != "security" {
+		t.Fatalf("historical system Skill metadata changed unexpectedly: %+v", item)
 	}
-	t.Fatalf("historical system Skill %q was not returned", slug)
 }
 
 func TestHistoricalSystemSkillWithRetiredManifestInputRemainsReadable(t *testing.T) {
@@ -314,19 +321,13 @@ func TestHistoricalSystemSkillWithRetiredManifestInputRemainsReadable(t *testing
 	if err := os.WriteFile(manifestPath, []byte(retiredManifest), 0600); err != nil {
 		t.Fatalf("write retired manifest: %v", err)
 	}
-	items, err := f.store.ListPlatformSkills(context.Background(), TokenAuth{UserID: "system"}, "system", "", false)
+	item, err := f.store.GetPlatformSkill(context.Background(), TokenAuth{UserID: "system"}, slug)
 	if err != nil {
-		t.Fatalf("list historical Skill with retired manifest: %v", err)
+		t.Fatalf("read historical Skill with retired manifest: %v", err)
 	}
-	for _, item := range items {
-		if item.Slug == slug {
-			if item.UIManifestError == "" || item.HasUIPlugin {
-				t.Fatalf("retired manifest was not recorded as an explicit compatibility error: %+v", item)
-			}
-			return
-		}
+	if item.UIManifestError == "" || item.HasUIPlugin {
+		t.Fatalf("retired manifest was not recorded as an explicit compatibility error: %+v", item)
 	}
-	t.Fatalf("historical Skill %q was not returned", slug)
 }
 
 func TestPlatformSkillRowAcceptsLegacyNullColumns(t *testing.T) {
@@ -373,13 +374,10 @@ func (legacyNullPlatformSkillRow) Scan(dest ...any) error {
 	return nil
 }
 
-// TestBuiltinSkillDispatchIsPackageDriven locks the SF-02 / D9 contract: neither
-// the builtin spec nor the platform skill record may carry a builtin_strategy /
-// strategy_id side channel. Dispatch is derived purely from the Skill package
-// (entrypoint + exec_mode), and all eight builtin capabilities stay executable:
-// the six script-backed packages dispatch to their entrypoint script, the two
-// AI-driven packages dispatch to the agent prompt path.
-func TestBuiltinSkillDispatchIsPackageDriven(t *testing.T) {
+// TestBuiltinSkillMetadataIsPackageDriven locks the package metadata boundary.
+// The Gateway may validate and report package metadata, while execution always
+// uses the target Agent's doagent path.
+func TestBuiltinSkillMetadataIsPackageDriven(t *testing.T) {
 	requireNoStrategySideChannel(t, reflect.TypeOf(defaultSystemSkillSpec{}))
 	requireNoStrategySideChannel(t, reflect.TypeOf(platformSkillRecord{}))
 
@@ -399,7 +397,6 @@ func TestBuiltinSkillDispatchIsPackageDriven(t *testing.T) {
 	if len(builtinSystemSkills) != 12 {
 		t.Fatalf("expected 12 builtin capabilities, got %d", len(builtinSystemSkills))
 	}
-	var scriptSeen, agentSeen, autoSeen int
 	for i := range builtinSystemSkills {
 		spec := builtinSystemSkills[i]
 		md, files, err := loadBuiltinSkillPackage(spec)
@@ -413,53 +410,12 @@ func TestBuiltinSkillDispatchIsPackageDriven(t *testing.T) {
 		rec := platformSkillRecord{Slug: spec.Slug, Name: metadata.Name, Description: metadata.Description, Category: metadata.Category, SkillMD: md, Files: files}
 		rec.Entrypoint = resolveSkillEntrypoint(rec.SkillMD, rec.Files)
 		rec.ExecMode = resolveSkillExecMode(rec.SkillMD, rec.Entrypoint)
-		if rec.ExecMode == skillExecModeAuto {
-			autoSeen++
-		}
 		if rec.Entrypoint != metadata.Entrypoint {
 			t.Fatalf("%s entrypoint = %q, want package metadata %q", spec.Slug, rec.Entrypoint, metadata.Entrypoint)
 		}
-		mode := resolveSkillDispatchMode(rec, false)
-		if metadata.Entrypoint != "" {
-			scriptSeen++
-			if mode != skillExecModeScript {
-				t.Fatalf("%s must dispatch to script, got %q", spec.Slug, mode)
-			}
-			if got := findSkillExecutableScript(rec); got != metadata.Entrypoint {
-				t.Fatalf("%s runnable script = %q, want %q", spec.Slug, got, metadata.Entrypoint)
-			}
-			if mode := resolveSkillDispatchMode(rec, true); mode != skillExecModeAgent {
-				t.Fatalf("%s with a custom action must defer to the agent path, got %q", spec.Slug, mode)
-			}
-		} else {
-			agentSeen++
-			if mode != skillExecModeAgent {
-				t.Fatalf("%s without entrypoint must dispatch to agent, got %q", spec.Slug, mode)
-			}
-			if got := findSkillExecutableScript(rec); got != "" {
-				t.Fatalf("%s must not advertise a runnable script, got %q", spec.Slug, got)
-			}
+		if rec.ExecMode != skillExecModeAuto && rec.ExecMode != skillExecModeScript && rec.ExecMode != skillExecModeAgent {
+			t.Fatalf("%s has invalid execution metadata %q", spec.Slug, rec.ExecMode)
 		}
-	}
-	if scriptSeen != 10 || agentSeen != 2 || autoSeen != 12 {
-		t.Fatalf("unexpected dispatch split: script=%d agent=%d auto=%d", scriptSeen, agentSeen, autoSeen)
-	}
-
-	// exec_mode: script without a real entrypoint must degrade to the agent path.
-	degraded := platformSkillRecord{Slug: "degraded", SkillMD: "---\nname: x\ndescription: y\nexec_mode: script\n---\n", ExecMode: skillExecModeScript}
-	if mode := resolveSkillDispatchMode(degraded, false); mode != skillExecModeAgent {
-		t.Fatalf("script without entrypoint must degrade to agent, got %q", mode)
-	}
-
-	// An explicit exec_mode: agent keeps an entrypoint-bearing Skill on the AI path.
-	agentDeclared := platformSkillRecord{Slug: "inspect-vm-host", Entrypoint: "scripts/inspect.sh", ExecMode: skillExecModeAgent}
-	if mode := resolveSkillDispatchMode(agentDeclared, false); mode != skillExecModeAgent {
-		t.Fatalf("explicit exec_mode agent must stay agent, got %q", mode)
-	}
-
-	// shellSingleQuote must keep hostile slugs inert.
-	if got := shellSingleQuote("a'b"); got != `'a'\''b'` {
-		t.Fatalf("unexpected shellSingleQuote: %s", got)
 	}
 }
 

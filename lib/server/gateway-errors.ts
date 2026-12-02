@@ -159,7 +159,6 @@ const CATEGORY_MESSAGES: Record<string, string> = {
   cluster_source_in_use: "该集群仍有 Node、部署或分配关系，请先处理这些关联。",
   asset_has_sources: "该集群仍有已纳管来源，不能作为待接入登记移除。",
   asset_target_immutable: "已共享的登记不能直接转移到另一个目标。",
-  personal_asset_records_unavailable: "个人资产登记不可用，请确认 Gateway 已升级，并已执行个人登记表迁移。",
   record_conflict: "编号已存在或登记已变更，请刷新后重试。",
   invalid_label: "名称与环境仅接受基本信息，请勿填写凭据或连接串。",
   machine_inventory_unavailable: "机器台账不可用，请检查 Gateway 数据库和迁移状态",

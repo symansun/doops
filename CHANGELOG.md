@@ -10,6 +10,8 @@
 
 ### Changed
 
+- 统一 Skill 执行边界：Gateway 只负责 Skill 索引、授权、同步和证据，所有新巡检都通过 `doops_skill_sync` 下发到目标 Agent，再由 doagent 加载 `SKILL.md` 执行。移除 Gateway 侧脚本直跑、AI 失败后的脚本降级和读取 Skill 列表时的磁盘回写。
+- 移除旧版个人资产登记的运行 API、控制台入口和新安装 schema。共享资产目录继续作为当前资产登记入口，存量数据库中的历史表不由新版本自动删除。
 - 修复存量系统 Skill 包升级时缺少新增 `plugin.yaml` 导致 Gateway 无法启动的问题：仅补写嵌入包的声明文件并保留管理员编辑内容，已有非法声明仍 fail-closed。
 - 修复历史系统 Skill 记录阻断 `/v1/skills` 列表的问题：已退出当前内置目录的旧 Skill 按自身 `SKILL.md` 保持可读，当前内置包仍执行严格声明校验。
 - 兼容旧 Gateway 数据库中系统 Skill 的可空声明与存储路径列，读取时按空值处理，避免 `/v1/skills` 与 Skill 详情因历史 NULL 数据返回 503。

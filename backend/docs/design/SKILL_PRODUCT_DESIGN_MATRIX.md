@@ -21,7 +21,7 @@ DoOps 不把 Skill 当作散落脚本，而是按「内核通用能力 vs 外部
    - `minimal-workbench`（0 个插件）：纯粹 Core 内核（首页 / AI 助手 / 交互终端 / 知识库 / 凭据 / 审计 / 插件中心）。
    - `all-in-one`（12 个核心 L2+ 全开）：首页 `<HomePluginWidgetGrid>` 通过 `home_widget.enabled` 精选 8 张实时健康概览卡（`machine-workload-discovery` 属资产挖掘工作台、`inspect-ssh-host` 属按需专项、`inspect-package-vuln`/`inspect-proxy-evasion` 已由 `host-security` 首页聚合，均不占首页），支持分类筛选、自定义显隐与渐进展开，无硬上限截断；外部安装的 `dodns` / `doemail` 插件声明 `opt_in: true`，安装后按需一键启用。
 3. **只读采集零 Token 优先 + 写操作受控闭环**：
-   - 核心 10 个脚本驱动 Skill 默认零 Token 百毫秒直跑；2 个 AI/MCP 驱动 Skill（`inspect-database`、`inspect-ssh-host`）在预设与表单中如实标注 AI/MCP 路径与能力缺口，绝不伪造 0 值。
+   - 核心 Skill 统一由目标 Agent 的 doagent 加载执行，包内脚本和 MCP 依赖都通过 Skill 声明表达，能力缺口必须如实返回，绝不伪造 0 值。
    - 任意核心或外部插件工作台的「就地受控操作台」均支持 `check` / `plan` / `apply`，支持 **「终端分栏协同」** 与输出命令块 **「填入终端」**；外部插件在 `apply` 模式下通过 `customSyncedMCPToolsForServer(skill)` 严格隔离在「自身独立 MCP + 受审计 `Bash`」，不泄漏核心写 MCP 或其他插件工具。
 4. **交付最后一公里统一化**：
    - 全部核心内置与外部安装的 L2+ 工作台自动接入根因归并封顶评分引擎（`lib/inspection-scoring.ts`）与单文件自包含中文管理级 HTML / 打印 PDF 报告导出（`lib/formal-inspection-report.ts`）。

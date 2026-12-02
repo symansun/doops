@@ -256,20 +256,6 @@ func extractInspectionArtifact(raw, defaultName, defaultCategory string) parsedI
 	return out
 }
 
-// findSkillExecutableScript returns the first supported executable script path
-// bundled inside a Skill (e.g. scripts/inspect.sh or scripts/run.sh).
-func findSkillExecutableScript(sk platformSkillRecord) string {
-	preferred := []string{"scripts/inspect.sh", "scripts/run.sh", "inspect.sh", "run.sh"}
-	for _, want := range preferred {
-		for _, f := range sk.Files {
-			if f.Path == want {
-				return f.Path
-			}
-		}
-	}
-	return ""
-}
-
 func buildSkillPromptInstruction(sk *platformSkillRecord, userPrompt string, inputs map[string]string) string {
 	var sb strings.Builder
 	sb.WriteString("你正在执行 DoOps 巡检任务。你可以在当前目标上执行完成本次巡检所需的任何命令以获取真实观测数据，切勿编造或臆测结果，严禁输出任何凭据明文。\n")

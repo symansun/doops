@@ -8,7 +8,7 @@ exec_mode: auto
 # 虚机与物理机系统巡检 Skill
 
 ## 执行方式
-- **脚本直跑（默认）**：执行 `scripts/inspect.sh`，只读采集系统资源与安全基线，百毫秒输出标准 Markdown + JSON（含 `metrics[]`、`checks[]`、`charts[]`），零大模型 Token 消耗。
+- **包内脚本**：由目标 Agent 的 doagent 按本 Skill 契约加载并执行 `scripts/inspect.sh`，只读采集系统资源与安全基线，输出标准 Markdown + JSON（含 `metrics[]`、`checks[]`、`charts[]`）。
 - **AI 深度诊断**：附加自然语言提示词或选择「AI 驱动」时，`do-agent` 先运行 `scripts/inspect.sh` 获取真实数据，再结合上下文做根因分析。
 
 ## 检查项与口径

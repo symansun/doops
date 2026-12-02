@@ -8,7 +8,7 @@ exec_mode: auto
 # GPU 算力治理 Skill（L2 声明式插件）
 
 ## 执行方式
-- **脚本直跑（默认）**：执行 `scripts/inspect.sh`，调用只读 `nvidia-smi`（在 `hostPID=true` 容器内自动以只读 `nsenter -t 1 -m -- nvidia-smi` 探测宿主机 GPU），百毫秒返回标准 Markdown + JSON 产物（含 `metrics[]`、`checks[]`、`charts[]`、`gpus[]`、`gpu_processes[]`），零大模型 Token 消耗。
+- **包内脚本**：由目标 Agent 的 doagent 按本 Skill 契约加载并执行 `scripts/inspect.sh`，调用只读 `nvidia-smi`（在 `hostPID=true` 容器内自动以只读 `nsenter -t 1 -m -- nvidia-smi` 探测宿主机 GPU），返回标准 Markdown + JSON 产物（含 `metrics[]`、`checks[]`、`charts[]`、`gpus[]`、`gpu_processes[]`）。
 - **AI 深度排查**：点击「排查僵尸占卡」等 AI 预设或附加自然语言提示词时，`do-agent` 结合本 Skill 实时定位异常占卡任务并给出治理建议。
 
 ## 支持的参数（`DOOPS_INPUT_*`）

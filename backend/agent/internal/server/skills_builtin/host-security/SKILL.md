@@ -8,7 +8,7 @@ exec_mode: auto
 # 主机安全与合规治理 Skill（L2 声明式插件）
 
 ## 执行方式
-- **脚本直跑（默认）**：执行 `scripts/inspect.sh`，严格只读扫描本机进程表、监听端口、`/etc/ssh/sshd_config` 与系统包管理器待更新安全补丁，百毫秒产出 Markdown + JSON 结构化安全报告（零大模型 Token）。
+- **包内脚本**：由目标 Agent 的 doagent 按本 Skill 契约加载并执行 `scripts/inspect.sh`，严格只读扫描本机进程表、监听端口、`/etc/ssh/sshd_config` 与系统包管理器待更新安全补丁，产出 Markdown + JSON 结构化安全报告。
 - **AI 安全研判**：触发「AI 安全事件研判」预设时，`do-agent` 结合本 Skill 结果核查可疑进程属主、计划任务与登录记录并形成处置清单。
 
 ## 支持的参数（`DOOPS_INPUT_*`）

@@ -58,8 +58,8 @@ CREATE INDEX inventory_import_attempts_batch ON inventory_import_attempts(batch_
 CREATE INDEX inventory_machines_host ON inventory_machines(host_asset_id) WHERE host_asset_id IS NOT NULL;
 CREATE INDEX inventory_machines_target ON inventory_machines(cluster, instance);
 CREATE INDEX inventory_node_links_machine ON inventory_node_links(machine_id);
--- The four indexes and the eight tables from agent_resource_state to
--- personal_asset_records below come from the operator migrations under
+-- The four indexes and the seven tables from agent_resource_state to
+-- inventory_machine_tags below come from the operator migrations under
 -- backend/docs/migrations (the production dump predated them);
 -- agent_observations uses "key" as a column name, exactly as the migration does.
 CREATE UNIQUE INDEX catalog_bound_identity ON inventory_resource_catalog(kind,cluster,instance,identity_key) WHERE cluster<>'';
@@ -851,15 +851,6 @@ CREATE TABLE inventory_machine_tags (
     asset_id TEXT NOT NULL REFERENCES inventory_machines(asset_id) ON DELETE CASCADE,
     tag TEXT NOT NULL,
     PRIMARY KEY(asset_id, tag)
-);
-CREATE TABLE personal_asset_records (
-    owner TEXT NOT NULL REFERENCES users(id),
-    kind TEXT NOT NULL,
-    asset_id TEXT NOT NULL,
-    name TEXT NOT NULL,
-    environment TEXT NOT NULL,
-    revision INTEGER NOT NULL,
-    PRIMARY KEY(owner, kind, asset_id)
 );
 CREATE TRIGGER asset_runtime_deployment_drop AFTER DELETE ON inventory_business_deployments WHEN NOT EXISTS (
  SELECT 1 FROM inventory_business_deployments WHERE (cluster,instance,namespace,application)=(OLD.cluster,OLD.instance,OLD.namespace,OLD.application) AND verified_at<>'') BEGIN
