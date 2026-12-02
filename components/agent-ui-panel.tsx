@@ -303,11 +303,12 @@ export function AgentUiPanel({
   )
   // Avoid rendering both our actionable top model-config banner and AgentWorkspace's
   // internal raw error strip for the exact same missing/invalid modelProvider error.
-  // Use Proxy wrapping so class prototype methods (open/close/subscribe) stay intact.
-  const workspaceRuntime = useMemo<AgentSessionRuntime>(() => {
-    if (!modelError.isModelConfigError) return runtime
-    return createErrorMaskedRuntime(runtime, (error) => classifyAgentModelError(error).isModelConfigError)
-  }, [runtime, modelError.isModelConfigError])
+  // Keep the Proxy identity strictly keyed on [runtime] (never on modelError/snapshot)
+  // so AgentWorkspace's useEffect([runtime, sessionId]) does not re-open in a 503 loop.
+  const workspaceRuntime = useMemo<AgentSessionRuntime>(
+    () => createErrorMaskedRuntime(runtime, (error) => classifyAgentModelError(error).isModelConfigError),
+    [runtime],
+  )
 
   // 历史会话：优先从目标 Agent 读取持久化的会话列表与摘要；旧版 Agent 自动回退至审计记录
   const [historyLoading, setHistoryLoading] = useState(false)
