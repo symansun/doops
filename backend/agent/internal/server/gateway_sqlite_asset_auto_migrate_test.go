@@ -109,7 +109,7 @@ func TestSQLiteStartupAutoMigratesAllAssetTablesAndRoutes(t *testing.T) {
 			"asset_id": "SRV-AUTO-01",
 			"name":     "auto-migrated-node",
 			"kind":     "physical",
-			"tags":     []string{"prod", "zheyin"},
+			"tags":     []string{"prod", "east"},
 		},
 	}, http.StatusOK)
 
@@ -341,7 +341,7 @@ CREATE TABLE asset_monitor_alerts (
  duration_seconds INTEGER NOT NULL, opened_ms INTEGER NOT NULL, resolved_ms INTEGER
 );
 INSERT INTO asset_monitor_series(id,cluster,instance,namespace,type,asset_id,origin,metric)
- VALUES(42,'zheyin','node-239','','machine','SRV-OLD','exporter','cpu');
+ VALUES(42,'prod-east','node-01','','machine','SRV-OLD','exporter','cpu');
 INSERT INTO asset_monitor_samples(series_id,at_ms,status,value,unit)
  VALUES(42,1700000000000,'ok',55.5,'percent');
 INSERT INTO asset_monitor_rules(series_id,threshold,duration_seconds,effective_ms)
@@ -380,9 +380,9 @@ INSERT INTO asset_monitor_alerts(id,series_id,state,threshold,duration_seconds,o
 
 	// Verify newer metrics and origins (db_tps, agent_host disk_read_iops, container memory_limit) now insert cleanly.
 	for _, stmt := range []string{
-		`INSERT INTO asset_monitor_series(cluster,instance,namespace,type,asset_id,origin,metric,device_id) VALUES('zheyin','node-239','db','database','pg-main','exporter','db_tps','')`,
-		`INSERT INTO asset_monitor_series(cluster,instance,namespace,type,asset_id,origin,metric,device_id) VALUES('zheyin','node-239','','machine','SRV-OLD','agent_host','disk_read_iops','nvme0n1')`,
-		`INSERT INTO asset_monitor_series(cluster,instance,namespace,type,asset_id,origin,metric,device_id) VALUES('zheyin','node-239','app','container','web','container_stats','memory_limit','')`,
+		`INSERT INTO asset_monitor_series(cluster,instance,namespace,type,asset_id,origin,metric,device_id) VALUES('prod-east','node-01','db','database','pg-main','exporter','db_tps','')`,
+		`INSERT INTO asset_monitor_series(cluster,instance,namespace,type,asset_id,origin,metric,device_id) VALUES('prod-east','node-01','','machine','SRV-OLD','agent_host','disk_read_iops','nvme0n1')`,
+		`INSERT INTO asset_monitor_series(cluster,instance,namespace,type,asset_id,origin,metric,device_id) VALUES('prod-east','node-01','app','container','web','container_stats','memory_limit','')`,
 	} {
 		if _, err := store.db.Exec(stmt); err != nil {
 			store.Close()

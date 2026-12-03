@@ -848,19 +848,15 @@ curl -s -X POST -H "Authorization: Bearer $DOOPS_TOKEN" \
 
 ## Current Managed Targets
 
-当前文档维护口径只使用 Gateway 的 `cluster/instance` 身份，不维护推断或示例 IP：
+当前文档维护口径只使用 Gateway 的 `cluster/instance` 身份，不维护真实生产主机或示例 IP，例如：
 
-- `doops-oilan / oilan-node`，oilan 集群，标准 k3s 部署
-- `doops-edu / edu-coder`，edu-coder 集群
-- `doops-demo / demo-228` -> DEMO 集群
-- `doops-zheyin / node-239` -> 浙音集群
-- `doops-114 / vm-114` -> 114 集群
-- `doops-235 / hdu-235` -> 杭电节点
+- `prod-east / node-01` -> 标准 Kubernetes / k3s 集群节点
+- `prod-west / vm-01` -> 虚拟机 / 宿主 Agent 节点
+- `staging / app-01` -> 预发集群节点
 
 注意：
 
-- `oilan` 和 `edu-coder` 是两套不同集群，不能混写成同一个 cluster
-- 历史上的 `doops-89/master-node` 是旧链路名，不再作为当前标准纳管名称
+- 不同业务或环境集群应使用独立的 `cluster` 标识，不能混写成同一个 cluster
 
 ## Cloud Firewall Note
 

@@ -24,15 +24,12 @@ import {
   Terminal,
   Webhook,
 } from "lucide-react"
-import { isDemoAllowed } from "@/lib/demo-policy"
 import { GITHUB_REPO_URL } from "@/lib/docs-catalog"
 import { SiteFooter, SiteHeader } from "./site-chrome"
 import { LandingWorkbench } from "./landing-workbench"
 import { LandingAiTools } from "./landing-ai-tools"
 import { LandingTopology } from "./landing-topology"
 import { Button, PortalContainer } from "./ui"
-
-const DEMO_ENABLED = isDemoAllowed()
 
 const HERO_SNIPPETS = [
   {
@@ -122,8 +119,8 @@ doops -session diag-01 ask --target prod-k8s --msg '只读检查 payments 命名
   {
     id: "console",
     badge: "路径 02",
-    title: "本地启动 Web 控制台与在线演示",
-    summary: "无需部署后端，2 分钟在浏览器体验 AI 终端、DoSql、智能巡检与资产态势工作台。",
+    title: "本地启动 Web 控制台",
+    summary: "2 分钟在本地运行 Web 控制台，连接 Gateway 后体验 AI 终端、DoSql、智能巡检与资产态势工作台。",
     docHref: "/docs/webui",
     docLabel: "查看 Web 控制台指南",
     steps: [
@@ -135,14 +132,13 @@ corepack enable && pnpm install --frozen-lockfile
 pnpm dev`,
       },
       {
-        label: "2. 访问本地工作台、文档中心或演示模式",
+        label: "2. 访问本地控制台与文档中心",
         code: `# 门户首页 & 文档中心
 http://localhost:3000/
 http://localhost:3000/docs
 
-# 控制台 & 离线模拟演示（不连接真实节点）
-http://localhost:3000/console
-http://localhost:3000/console?demo=1`,
+# Web 控制台（登录后连接 Gateway）
+http://localhost:3000/console`,
       },
     ],
   },
@@ -292,14 +288,6 @@ export function LandingPage() {
                 进入控制台
               </Link>
             </Button>
-            {DEMO_ENABLED && (
-              <Button asChild size="md" className="w-full bg-card/85 sm:w-auto">
-                <Link href="/console?demo=1">
-                  <Sparkles className="size-4 text-accent" aria-hidden="true" />
-                  在线交互演示
-                </Link>
-              </Button>
-            )}
             <Button asChild size="md" className="w-full border-border/75 bg-background/70 sm:w-auto">
               <Link href="/docs">
                 <BookOpen className="size-4 text-muted-foreground" aria-hidden="true" />
@@ -979,7 +967,7 @@ export function LandingPage() {
                 用一扇可审计的门，重塑你的开发者运维体验
               </h2>
               <p className="mx-auto mt-3 max-w-xl text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
-                从一台测试机或一个在线演示开始，把终端排障、数据库治理、K8s 发布与智能巡检统一收拢到 DoOps。
+                从第一台受管节点开始，把终端排障、数据库治理、K8s 发布与智能巡检统一收拢到 DoOps。
               </p>
               <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
                 <Button asChild variant="primary" size="lg" className="w-full sm:w-auto">

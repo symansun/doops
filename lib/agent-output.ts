@@ -44,7 +44,7 @@ export function agentRunTraceLines(run: AgentRun): string[] {
   return run.trace.split("\n").map((line) => line.trimEnd()).filter((line) => line.trim())
 }
 
-// Older Agents and the demo end an answered turn with this marker.
+// Older Agents end an answered turn with this marker.
 const OPERATION_COMPLETE = "Operation complete."
 
 // The final result usually repeats the streamed answer, whole or extended.

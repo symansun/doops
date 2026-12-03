@@ -131,7 +131,7 @@ function UpgradePanel({ session, target, sessionId }: Props) {
   const unresolved = Boolean(operation && (["running", "paused", "outcome_unknown"].includes(operation.status) ||
     (operation.status === "audit_failed" && operation.job && !operation.verificationComplete)))
   const offline = target.status === "offline"
-  const disabled = running || !ready || offline || unresolved || Boolean(storageError) || session.demo === true
+  const disabled = running || !ready || offline || unresolved || Boolean(storageError)
 
   return (
     <section data-assist-scope="" className="flex w-full min-w-0 flex-col gap-4 p-4 sm:p-6">
@@ -144,15 +144,14 @@ function UpgradePanel({ session, target, sessionId }: Props) {
                 {target.cluster}/{target.instance} · {sessionId}
               </CardDescription>
             </div>
-            <Badge variant={offline ? "warning" : session.demo ? "outline" : "success"}>
-              {offline ? "目标离线" : session.demo ? "演示会话只读" : "目标在线"}
+            <Badge variant={offline ? "warning" : "success"}>
+              {offline ? "目标离线" : "目标在线"}
             </Badge>
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
           {!ready && <StatusBanner tone="info" compact>正在恢复升级记录…</StatusBanner>}
           {offline && <StatusBanner tone="warning" compact>目标当前离线，恢复连接后可继续观察</StatusBanner>}
-          {session.demo && <StatusBanner tone="info" compact>演示会话不执行 Agent 升级</StatusBanner>}
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
             {([["Agent 镜像", image, setImage], ["Agent 来源提交", commit, setCommit], ["Agent CI 记录 URL", ci, setCI]] as const).map(([label, value, setter]) => (
               <label key={label} className="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground">{label}

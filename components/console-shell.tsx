@@ -9,10 +9,8 @@ import { clearServerSession, fetchTargets, restoreServerSession, sessionIsAdmin,
 import { AccountMenu } from "@/components/account-menu"
 import { isLostGatewaySession } from "@/lib/gateway-auth"
 import { randomSession, resolveDefaultGateway, targetClusterAvailable } from "@/lib/gateway"
-import { isDemoAllowed } from "@/lib/demo-policy"
-import { DEMO_TOKEN } from "@/lib/demo"
 import { errorAfterRefresh, reconcileSelected, reconcileTargets, workspaceTargets, type TargetRef, type RefreshTrigger } from "@/lib/console-refresh"
-import { assetRequest, setDemoAssetsActive } from "@/lib/assets"
+import { assetRequest } from "@/lib/assets"
 import { buildCatalogAssetPrompt, buildManifestResourcePrompt } from "@/lib/asset-agent-link"
 import { NETWORK_FAILURE_MESSAGE, subscribeNetworkStatus } from "@/lib/network-error"
 import { CONSOLE_HOME, assetKinds, credentialsDestination, targetTabLabel, type AdminTab, type AgentOverviewSubTab, type AutomationSubTab, type CatalogKind, type AssetArea, type ConsoleNavEntry, type ConsoleView, type DeploySection, type PluginCenterSubTab, type ResourceMonitorSubTab, type TargetTab as Tab } from "@/lib/console-views"
@@ -114,10 +112,8 @@ const SkillPluginHost = dynamic(() => import("./plugins/skill-plugin-host").then
 
 
 const GW_KEY = "doops.gateway"
-const LEGACY_DEMO_KEY = "doops.demo"
 const ONBOARD_KEY = "doops.onboarded"
 const SPLIT_RATIO_KEY = "doops.console.splitRightPct"
-const DEMO_ENABLED = isDemoAllowed()
 
 // 「更新内容」的已读版本和「今天不再弹出」只写本机 localStorage。隐私模式或禁用
 // 存储时访问会抛错，按首次访问处理：手动入口仍然可用，只是每次都不弹出。
@@ -151,8 +147,6 @@ type WhatsNewOpen = {
 export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[] }) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [session, setSession] = useState<Session | null>(null)
-  setDemoAssetsActive(Boolean(session?.demo))
-  useEffect(() => () => setDemoAssetsActive(false), [])
   const [defaultGateway, setDefaultGateway] = useState("")
   const [targets, setTargets] = useState<Target[]>([])
   const [registered, setRegistered] = useState<TargetRef[]>([])
@@ -503,20 +497,6 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     if (typeof window === "undefined") return
     const saved = readLocal(GW_KEY)
     setDefaultGateway(resolveDefaultGateway(saved, window.location.origin))
-    if (!DEMO_ENABLED) {
-      removeLocal(LEGACY_DEMO_KEY)
-    }
-    // 演示模式只允许本地开发通过 URL 显式开启，不持久化 mock 会话。
-    const params = new URLSearchParams(window.location.search)
-    const wantsDemo = DEMO_ENABLED && params.get("demo") === "1"
-    if (wantsDemo) {
-      // ?demo=1&role=user 模拟普通用户界面，默认仍是管理员界面。
-      const demoAdmin = params.get("role") !== "user"
-      setSession({ gateway: "demo://local", token: DEMO_TOKEN, username: "演示用户", demo: true, isAdmin: demoAdmin })
-      if (readLocal(ONBOARD_KEY) !== "1") setShowGuide(true)
-      setAuthLoading(false)
-      return
-    }
 
     let active = true
     void restoreServerSession()
@@ -550,9 +530,8 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     try {
       const [t, catalog] = await Promise.all([
         fetchTargets(session),
-        session.demo ? Promise.resolve({ targets: [], error: "" }) :
-          assetRequest<{ targets: TargetRef[] }>("workspace", undefined, new URLSearchParams({ view: "directory" }))
-            .then(({ targets }) => ({ targets, error: "" }), (err: Error) => ({ targets: [], error: err.message })),
+        assetRequest<{ targets: TargetRef[] }>("workspace", undefined, new URLSearchParams({ view: "directory" }))
+          .then(({ targets }) => ({ targets, error: "" }), (err: Error) => ({ targets: [], error: err.message })),
       ])
       if (request !== latestRefresh.current) return
       setRegistered(catalog.targets)
@@ -579,7 +558,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       if (request !== latestRefresh.current) return
       if (isLostGatewaySession(err)) {
         try {
-          if (!session.demo) await clearServerSession()
+          await clearServerSession()
         } catch {
           // Cookie clear is best-effort; the session is already unusable.
         }
@@ -646,8 +625,8 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       setPluginStatus(cached.state.supported ? "ready" : "unsupported")
     } else {
       pluginEtagRef.current = ""
-      setPluginState(session.demo ? buildDefaultPluginState({ supported: true }) : null)
-      setPluginStatus(session.demo ? "ready" : "loading")
+      setPluginState(null)
+      setPluginStatus("loading")
     }
     setPluginError("")
     void refreshPlugins()
@@ -770,10 +749,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     pendingHomeTab.current = null
     setAssetPage({ section: "board" })
     setAssetOrigin(null)
-    if (!s.demo) {
-      writeLocal(GW_KEY, s.gateway)
-      removeLocal(LEGACY_DEMO_KEY)
-    }
+    writeLocal(GW_KEY, s.gateway)
     setSession(s)
     if (readLocal(ONBOARD_KEY) !== "1") setShowGuide(true)
   }
@@ -790,12 +766,11 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     const current = session
     void (async () => {
       try {
-        if (!current?.demo) await clearServerSession()
+        await clearServerSession()
         setError("")
       } catch (err) {
         setError((err as Error).message)
       } finally {
-        removeLocal(LEGACY_DEMO_KEY)
         if (current) {
           clearConsoleState(browserSessionStorage(), current)
           clearCachedPluginState(browserSessionStorage(), current)
@@ -1545,7 +1520,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                         },
                       })
                     } : undefined}
-                  />{!session.demo && catalogKind !== "repository" && <LegacyAssetNotes key={catalogKind} kind={catalogKind}/>}
+                  />{catalogKind !== "repository" && <LegacyAssetNotes key={catalogKind} kind={catalogKind}/>}
                 </>
               )}</PluginErrorBoundary>
       ) : view === "assets" ? (
@@ -1629,7 +1604,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           }}
           onDeployAgent={openAgentSetup}
           onRunningChange={setSkillRunning}
-        />{!session.demo && (assetPage.section==="clusters" || assetPage.section==="machines") && <LegacyAssetNotes key={assetPage.section} kind={assetPage.section==="clusters"?"k8s":"vm"}/>}</PluginErrorBoundary>
+        />{(assetPage.section==="clusters" || assetPage.section==="machines") && <LegacyAssetNotes key={assetPage.section} kind={assetPage.section==="clusters"?"k8s":"vm"}/>}</PluginErrorBoundary>
       ) : view === "deploy" ? (
         <PluginErrorBoundary pluginId={currentOwningPlugin?.id ?? deploySection} pluginName={currentOwningPlugin?.name} onGoHome={() => openView(CONSOLE_HOME)}>
           <DeployView section={deploySection} onSection={setDeploySection} session={session} target={onlineSelected} kubernetesAvailable={clusterAvailable} sessionId={sessionId} onEnterConsole={() => { openView("console"); refresh("user") }}

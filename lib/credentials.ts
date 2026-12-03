@@ -284,57 +284,6 @@ export async function listCredentials(
   view: "target" | "managed",
   signal?: AbortSignal,
 ): Promise<CredentialResource[]> {
-  if (s.demo) {
-    const managed: CredentialResource[] = [
-      {
-        id: "cred_demo_registry",
-        name: "registry-production",
-        scope: "personal",
-        type: "registry",
-        state: "active",
-        updated_at: "2026-07-18T03:20:00Z",
-      },
-      {
-        id: "cred_demo_tls",
-        name: "gateway-tls",
-        scope: "platform",
-        type: "tls",
-        state: "active",
-        updated_at: "2026-07-17T08:00:00Z",
-      },
-      {
-        id: "cred_demo_database",
-        name: "database-app",
-        scope: "personal",
-        type: "opaque",
-        state: "active",
-        updated_at: "2026-07-19T02:10:00Z",
-      },
-    ]
-    if (view === "managed") return managed.filter((credential) => credential.scope === "personal")
-    if (!target) throw new Error("请选择目标 Agent")
-    return [
-      {
-        ...managed[0],
-        bindings: [
-          {
-            id: "credgrant_demo_registry",
-            credential_id: managed[0].id,
-            state: "active",
-            scope: {
-              cluster: target.cluster,
-              instance: target.instance,
-              namespace: "apps",
-              use: "imagePull",
-              workload: { kind: "deployment", name: "oilan-api" },
-              image_repository: "registry.example.com/oilan/api",
-              image_digest: `sha256:${"a".repeat(64)}`,
-            },
-          },
-        ],
-      },
-    ]
-  }
   const qs = new URLSearchParams({ view })
   if (view === "target") {
     if (!target) throw new Error("请选择目标 Agent")
@@ -353,7 +302,6 @@ export async function listCredentialVersions(
   credentialID: string,
   signal?: AbortSignal,
 ): Promise<CredentialVersion[]> {
-  if (s.demo) throw new Error("演示模式不查询凭据版本")
   const response = await request<{ versions?: unknown }>(
     s,
     `/${encodeURIComponent(credentialID)}/versions`,
@@ -370,7 +318,6 @@ export async function listCredentialBindings(
   credentialID: string,
   signal?: AbortSignal,
 ): Promise<CredentialBinding[]> {
-  if (s.demo) throw new Error("演示模式不查询凭据绑定")
   const response = await request<{ grants?: unknown }>(
     s,
     `/${encodeURIComponent(credentialID)}/grants`,
@@ -386,7 +333,6 @@ export async function createCredential(
   s: Session,
   body: { name: string; scope: CredentialScope; type: CredentialType },
 ): Promise<CredentialResource> {
-  if (s.demo) throw new Error("演示模式不执行凭据写操作")
   return request<CredentialResource>(s, "", {
     method: "POST",
     body: JSON.stringify(body),
@@ -398,7 +344,6 @@ export async function putCredentialPayload(
   credentialID: string,
   payload: string,
 ): Promise<CredentialVersion> {
-  if (s.demo) throw new Error("演示模式不执行凭据写操作")
   return request<CredentialVersion>(s, `/${encodeURIComponent(credentialID)}/payload`, {
     method: "PUT",
     body: payload,
@@ -410,7 +355,6 @@ export async function bindCredentialToTarget(
   credentialID: string,
   scope: CredentialBindingScope,
 ): Promise<CredentialBinding> {
-  if (s.demo) throw new Error("演示模式不执行凭据写操作")
   return request<CredentialBinding>(s, `/${encodeURIComponent(credentialID)}/grants`, {
     method: "POST",
     body: JSON.stringify({ scope }),
@@ -467,7 +411,6 @@ export async function verifyCredentialVersion(
     scope: CredentialBindingScope
   },
 ): Promise<CredentialVerificationResponse> {
-  if (s.demo) throw new Error("演示模式不执行凭据写操作")
   return request<CredentialVerificationResponse>(s, `/${encodeURIComponent(credentialID)}/verify`, {
     method: "POST",
     body: JSON.stringify(body),
@@ -479,7 +422,6 @@ export async function promoteCredentialVersion(
   credentialID: string,
   versionID: string,
 ): Promise<{ credential_id: string; version_id: string; promoted: boolean }> {
-  if (s.demo) throw new Error("演示模式不执行凭据写操作")
   return request<{ credential_id: string; version_id: string; promoted: boolean }>(
     s,
     `/${encodeURIComponent(credentialID)}/promote`,
@@ -495,7 +437,6 @@ export async function revokeCredentialBinding(
   credentialID: string,
   bindingID: string,
 ): Promise<CredentialBinding> {
-  if (s.demo) throw new Error("演示模式不执行凭据写操作")
   return request<CredentialBinding>(s, `/${encodeURIComponent(credentialID)}/grants`, {
     method: "DELETE",
     body: JSON.stringify({ grant_id: bindingID }),
@@ -503,7 +444,6 @@ export async function revokeCredentialBinding(
 }
 
 export async function revokeCredential(s: Session, credentialID: string): Promise<void> {
-  if (s.demo) throw new Error("演示模式不执行凭据写操作")
   await request(s, `/${encodeURIComponent(credentialID)}/revoke`, { method: "POST" })
 }
 
@@ -732,15 +672,6 @@ export async function importCredentialFromSecret(
   credentialID: string,
   body: SecretImportRequest,
 ): Promise<CredentialVersion> {
-  if (s.demo) {
-    return {
-      id: `credver_demo_${body.secret_name.replace(/[^a-z0-9]/g, "")}`,
-      credential_id: credentialID,
-      payload_digest: `sha256:${"0".repeat(64)}`,
-      state: "staged",
-      created_at: new Date().toISOString(),
-    }
-  }
   const version = await importSecretRequest(s, `/${encodeURIComponent(credentialID)}/import-secret`, {
     method: "POST",
     body: JSON.stringify(body),
@@ -882,7 +813,7 @@ export async function createCredentialBundle(
   s: Session,
   input: CredentialBundleCreateInput,
 ): Promise<CredentialBundle> {
-  if (s.demo) throw new Error("演示模式不执行凭据写操作")
+  void s
   const invalid = validateCredentialBundleInput(input)
   if (invalid) throw new Error(invalid)
   return bundleRequest("", {
@@ -896,19 +827,8 @@ export async function createCredentialBundle(
 }
 
 export async function getCredentialBundle(s: Session, name: string): Promise<CredentialBundle> {
+  void s
   const trimmed = name.trim()
   if (!trimmed) throw new Error("请填写凭据组名称")
-  if (s.demo) {
-    if (trimmed !== "release-demo") throw new Error(BUNDLE_ERROR_MESSAGES.credential_bundle_not_found)
-    return {
-      id: "credbundle_demo_release",
-      name: "release-demo",
-      scope: "personal",
-      state: "active",
-      created_at: "2026-07-18T03:30:00Z",
-      updated_at: "2026-07-18T03:30:00Z",
-      items: [{ credential_id: "cred_demo_registry" }],
-    }
-  }
   return bundleRequest(`?${new URLSearchParams({ name: trimmed })}`)
 }

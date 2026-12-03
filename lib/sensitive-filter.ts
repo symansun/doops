@@ -198,7 +198,7 @@ export function describeSensitiveFilterError(error: unknown, op: SensitiveFilter
   if (status === 403 && (raw === "Forbidden" || raw === "forbidden")) {
     return { kind: "forbidden", message: "当前账号不是平台管理员，无权查看或修改敏感词配置。", reload: false }
   }
-  // 演示模式没有 HTTP 状态，但错误仍带 Gateway 类别，应与真实接口给出同一套中文文案。
+  // 带 Gateway 类别的错误统一映射为中文文案。
   const categoryMessage = CATEGORY_MESSAGES[raw]
   if (categoryMessage) return fail(categoryMessage, status === 404 || status === 409 || status === undefined)
   if (status === undefined) {

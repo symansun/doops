@@ -151,9 +151,8 @@ export function AgentAssets({ target, session, manage = false, onOpenMonitor }: 
   manage?: boolean
   onOpenMonitor?: () => void
 }) {
-  const demo = Boolean(session?.demo)
   const admin = session ? sessionIsAdmin(session) : false
-  const [tab, setTab] = useState<ScopeTab>(demo ? "workspace" : "manifest")
+  const [tab, setTab] = useState<ScopeTab>("manifest")
 
   if (manage) {
     return <WorkspaceScopeSection target={target} manage />
@@ -169,17 +168,15 @@ export function AgentAssets({ target, session, manage = false, onOpenMonitor }: 
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {!demo && (
-            <SegmentedControl
-              ariaLabel="资源对账视图"
-              value={tab}
-              options={[
-                { value: "manifest", label: "实时发现资源" },
-                { value: "workspace", label: "台账分配范围" },
-              ]}
-              onChange={setTab}
-            />
-          )}
+          <SegmentedControl
+            ariaLabel="资源对账视图"
+            value={tab}
+            options={[
+              { value: "manifest", label: "实时发现资源" },
+              { value: "workspace", label: "台账分配范围" },
+            ]}
+            onChange={setTab}
+          />
           {onOpenMonitor && (
             <Button type="button" size="sm" variant="ghost" onClick={onOpenMonitor}>
               前往资源监控
@@ -187,7 +184,7 @@ export function AgentAssets({ target, session, manage = false, onOpenMonitor }: 
           )}
         </div>
       </div>
-      {tab === "manifest" && !demo ? (
+      {tab === "manifest" ? (
         <TargetManifestCard target={target} mode="full" />
       ) : (
         <WorkspaceScopeSection target={target} manage={false} allowManageToggle={admin} />

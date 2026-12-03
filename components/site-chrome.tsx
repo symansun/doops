@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { ArrowUpRight, BookOpen, Menu, Sparkles, Terminal } from "lucide-react"
+import { ArrowUpRight, BookOpen, Menu, Terminal } from "lucide-react"
 import { BrandLockup, BrandMark } from "./brand"
 import {
   Badge,
@@ -17,10 +17,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "./ui"
-import { isDemoAllowed } from "@/lib/demo-policy"
 import { GITHUB_REPO_URL } from "@/lib/docs-catalog"
-
-const DEMO_ENABLED = isDemoAllowed()
 
 export const PORTAL_NAV = [
   { label: "AI 工具箱", href: "/#ai-tools", match: null },
@@ -114,14 +111,6 @@ export function SiteHeader({
               <span className="hidden font-mono text-2xs xl:inline">GitHub</span>
             </a>
           </Button>
-          {DEMO_ENABLED && (
-            <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
-              <Link href="/console?demo=1">
-                <Sparkles className="size-3.5 text-accent" aria-hidden="true" />
-                在线演示
-              </Link>
-            </Button>
-          )}
           <Button asChild variant="primary" size="sm">
             <Link href="/console">进入控制台</Link>
           </Button>
@@ -171,15 +160,7 @@ export function SiteHeader({
                   })}
                 </nav>
                 <Separator className="my-3" />
-                <div className="grid grid-cols-2 gap-2">
-                  {DEMO_ENABLED && (
-                    <Button asChild size="sm" className="justify-center">
-                      <Link href="/console?demo=1" onClick={() => setMobileOpen(false)}>
-                        <Sparkles className="size-3.5 text-accent" aria-hidden="true" />
-                        在线演示
-                      </Link>
-                    </Button>
-                  )}
+                <div className="grid grid-cols-1 gap-2">
                   <Button asChild size="sm" className="justify-center">
                     <a href={GITHUB_REPO_URL} target="_blank" rel="noreferrer">
                       <GitHubGlyph className="size-3.5" />
@@ -202,7 +183,6 @@ const FOOTER_COLUMNS = [
     heading: "产品与入口",
     links: [
       { label: "Web 控制台", href: "/console" },
-      ...(DEMO_ENABLED ? [{ label: "在线交互演示", href: "/console?demo=1" }] : []),
       { label: "核心能力矩阵", href: "/#capabilities" },
       { label: "快速上手", href: "/#quickstart" },
       { label: "使用案例", href: "/cases" },

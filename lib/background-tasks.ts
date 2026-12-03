@@ -32,10 +32,7 @@ function queryTarget(target: Target): string {
 }
 
 export async function listBackgroundTasks(session: Session, target: Target): Promise<BackgroundTaskView[]> {
-  if (session.demo) {
-    const { demoBackgroundTasks } = await import("./demo")
-    return demoBackgroundTasks(target)
-  }
+  void session
   const res = await consoleFetch(`/api/background-tasks?${queryTarget(target)}`, { cache: "no-store" })
   const data = (await res.json().catch(() => ({}))) as { tasks?: BackgroundTaskView[]; error?: string }
   if (!res.ok) throw new BackgroundTaskError(data.error || `后台任务读取失败 (${res.status})`, res.status)
@@ -43,10 +40,7 @@ export async function listBackgroundTasks(session: Session, target: Target): Pro
 }
 
 export async function getBackgroundTask(session: Session, id: number): Promise<BackgroundTaskView> {
-  if (session.demo) {
-    const { demoBackgroundTask } = await import("./demo")
-    return demoBackgroundTask(id)
-  }
+  void session
   const res = await consoleFetch(`/api/background-tasks/${id}`, { cache: "no-store" })
   const data = (await res.json().catch(() => ({}))) as BackgroundTaskView & { error?: string }
   if (!res.ok) throw new BackgroundTaskError(data.error || `后台任务读取失败 (${res.status})`, res.status)
@@ -54,10 +48,7 @@ export async function getBackgroundTask(session: Session, id: number): Promise<B
 }
 
 export async function stopBackgroundTask(session: Session, id: number): Promise<"requested" | "already_finished"> {
-  if (session.demo) {
-    const { demoStopBackgroundTask } = await import("./demo")
-    return demoStopBackgroundTask(id)
-  }
+  void session
   const res = await consoleFetch(`/api/background-tasks/${id}/cancel`, { method: "POST" })
   if (res.status === 202) return "requested"
   // A task that is already gone or already terminal is not a failed stop: the user

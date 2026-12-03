@@ -164,7 +164,6 @@ Gateway 和 Agent 若运行在同一宿主机网络中，必须避免默认端�
 
 按使用方式准备依赖：
 
-- **只体验界面**：Node.js 与 pnpm 即可，演示模式不需要后端。
 - **连接已有环境**：需要 Gateway 地址、用户 Token、已注册的 Agent 和目标授权。
 - **安装预构建 CLI**：支持 Linux/macOS 的 amd64、arm64；需 Bash、`shasum` 及常用 Unix 工具。代码同步还需要 Git。
 - **从源码构建**：需要 Go、Node.js、pnpm 和 Git。
@@ -199,10 +198,7 @@ pnpm dev
 - 首页：`http://localhost:3000/`
 - 文档中心：`http://localhost:3000/docs`
 - 控制台：`http://localhost:3000/console`
-- 模拟演示：`http://localhost:3000/console?demo=1`
 - 技术博客：`http://localhost:3000/blog`
-
-**演示模式使用本地模拟数据，不会连接真实节点，也不能用于证明部署或权限检查通过。**
 
 ### 3. 连接实际环境
 

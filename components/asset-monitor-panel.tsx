@@ -53,11 +53,7 @@ type MonitorSubTab = "series" | "skill"
 
 const stamp = (at: number) => new Date(at).toLocaleString("zh-CN", { hour12: false })
 
-async function request<T>(url: string, signal?: AbortSignal, body?: object, demo?: boolean): Promise<T> {
-  if (demo) {
-    const { demoAssetMonitorRead, demoAssetMonitorWrite } = await import("@/lib/demo")
-    return (body ? demoAssetMonitorWrite(body as Record<string, unknown>) : demoAssetMonitorRead(url)) as Promise<T>
-  }
+async function request<T>(url: string, signal?: AbortSignal, body?: object): Promise<T> {
   const r = await consoleFetch(
     url,
     body
@@ -71,16 +67,16 @@ async function request<T>(url: string, signal?: AbortSignal, body?: object, demo
   return data as T
 }
 
-function useMonitorRead<T>(url: string, revision = 0, demo?: boolean) {
+function useMonitorRead<T>(url: string, revision = 0) {
   const [state, setState] = useState<{ url: string; data?: T; error: string }>({ url: "", error: "" })
   useEffect(() => {
     if (!url) return
     const c = new AbortController()
-    request<T>(url, c.signal, undefined, demo)
+    request<T>(url, c.signal)
       .then((data) => { if (!c.signal.aborted) setState({ url, data, error: "" }) })
       .catch((e) => { if (!c.signal.aborted) setState({ url, error: (e as Error).message }) })
     return () => c.abort()
-  }, [url, revision, demo])
+  }, [url, revision])
   return state.url === url ? state : { data: undefined, error: "" }
 }
 
@@ -433,7 +429,6 @@ export function AgentMonitor({
   const [namespaces, setNamespaces] = useState<string[]>([])
   const nsDatalistId = useId()
 
-  const demo = Boolean(session.demo)
   const busy = busyMode !== ""
   const route = {
     cluster: target.cluster,
@@ -446,7 +441,7 @@ export function AgentMonitor({
     fetchPlatformSkills(session, {}, c.signal)
       .then((res) => { if (!c.signal.aborted) setSkills(res.skills || []) })
       .catch(() => {})
-    if (!demo && target.kubernetes_available !== false) {
+    if (target.kubernetes_available !== false) {
       assetRequest<TargetManifestResponse>(
         "target-manifest",
         undefined,
@@ -461,11 +456,11 @@ export function AgentMonitor({
         .catch(() => {})
     }
     return () => c.abort()
-  }, [session, demo, target.cluster, target.instance, target.kubernetes_available])
+  }, [session, target.cluster, target.instance, target.kubernetes_available])
 
   const endpoint = "/api/assets/monitor"
   const listQuery = new URLSearchParams({ ...route, ...(kind ? { type: kind } : {}) })
-  const catalog = useMonitorRead<{ assets: Asset[] }>(`${endpoint}?${listQuery}`, revision, demo)
+  const catalog = useMonitorRead<{ assets: Asset[] }>(`${endpoint}?${listQuery}`, revision)
   const assets = catalog.data?.assets
 
   useEffect(() => {
@@ -484,7 +479,7 @@ export function AgentMonitor({
 
   const asset = assets?.find((a) => monitorAssetKey(a) === selected) ?? assets?.[0]
   const detailUrl = asset ? `${endpoint}?${new URLSearchParams({ ...route, ...asset, range })}` : ""
-  const detail = useMonitorRead<Detail>(detailUrl, revision, demo)
+  const detail = useMonitorRead<Detail>(detailUrl, revision)
 
   async function collectByMode(mode: "host" | "containers" | "apps" | "k8s_pods") {
     setBusyMode(mode)
@@ -494,7 +489,6 @@ export function AgentMonitor({
         endpoint,
         undefined,
         { ...route, action: "collect", mode, ...(mode === "k8s_pods" ? { namespace: ns } : {}) },
-        demo,
       )
       const label =
         mode === "host"
@@ -569,13 +563,13 @@ export function AgentMonitor({
   }
 
   async function save(metric: string, device_id: string | undefined, rule: Rule) {
-    await request(endpoint, undefined, { ...route, ...asset, action: "rule", metric, device_id, ...rule }, demo)
+    await request(endpoint, undefined, { ...route, ...asset, action: "rule", metric, device_id, ...rule })
     refresh((x) => x + 1)
     setNotice("规则已保存，从后续样本开始判定。")
   }
 
   async function removeRule(metric: string, device_id: string | undefined) {
-    await request(endpoint, undefined, { ...route, ...asset, action: "delete_rule", metric, device_id }, demo)
+    await request(endpoint, undefined, { ...route, ...asset, action: "delete_rule", metric, device_id })
     refresh((x) => x + 1)
     setNotice("告警规则已删除。")
   }

@@ -425,10 +425,7 @@ export function buildRunReportCSV(detail: MonitorRunDetailData): string {
 }
 
 async function monitorRequest<T>(session: Session, path: string, body?: object, signal?: AbortSignal): Promise<T> {
-  if (session.demo) {
-    const { demoMonitorEngineRequest } = await import("./demo.ts")
-    return demoMonitorEngineRequest(path, body as Record<string, unknown> | undefined) as Promise<T>
-  }
+  void session
   const res = await consoleFetch(`/api/monitor/${path}`, {
     method: body ? "POST" : "GET",
     cache: "no-store",

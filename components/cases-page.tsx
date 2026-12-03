@@ -16,11 +16,8 @@ import {
   Sparkles,
   Terminal,
 } from "lucide-react"
-import { isDemoAllowed } from "@/lib/demo-policy"
 import { SiteFooter, SiteHeader } from "./site-chrome"
 import { Button, PortalContainer, SegmentedControl } from "./ui"
-
-const DEMO_ENABLED = isDemoAllowed()
 
 type ScenarioId = "all" | "delivery" | "dosql" | "terminal" | "inspect"
 
@@ -191,14 +188,12 @@ export function CasesPage() {
             以下场景均基于 DoOps 现行已实现的协议、CLI 命令与控制面契约，按研发交付与排障主线拆解落地路径。
           </p>
           <div className="mt-7 flex flex-col items-center justify-center gap-2.5 sm:flex-row">
-            {DEMO_ENABLED && (
-              <Button asChild variant="primary" size="md" className="w-full sm:w-auto">
-                <Link href="/console?demo=1">
-                  <Sparkles className="size-4" aria-hidden="true" />
-                  体验在线交互演示
-                </Link>
-              </Button>
-            )}
+            <Button asChild variant="primary" size="md" className="w-full sm:w-auto">
+              <Link href="/console">
+                <Rocket className="size-4" aria-hidden="true" />
+                进入控制台
+              </Link>
+            </Button>
             <Button asChild size="md" className="w-full bg-card/85 sm:w-auto">
               <Link href="/docs">
                 <BookOpen className="size-4 text-accent" aria-hidden="true" />
@@ -337,7 +332,7 @@ export function CasesPage() {
                 把第一个场景接入 DoOps
               </h2>
               <p className="mx-auto mt-3 max-w-xl text-pretty text-sm text-muted-foreground sm:text-base">
-                先打开在线演示体验控制台全貌，或按文档中心 5 分钟接入你的第一台测试节点。
+                登录控制台连接你的 Gateway，或按文档中心 5 分钟接入你的第一台测试节点。
               </p>
               <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
                 <Button asChild variant="primary" size="lg" className="w-full sm:w-auto">

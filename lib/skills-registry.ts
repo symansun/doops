@@ -191,10 +191,7 @@ async function skillsRequest<T>(
   signal?: AbortSignal,
   methodOverride?: "GET" | "POST" | "PUT",
 ): Promise<T> {
-  if (session.demo) {
-    const { demoSkillsRequest } = await import("./demo.ts")
-    return demoSkillsRequest(session, path, body as Record<string, unknown> | undefined) as Promise<T>
-  }
+  void session
   const url = !path ? "/api/skills" : path.startsWith("?") ? `/api/skills${path}` : `/api/skills/${path}`
   const method = methodOverride ?? (body ? "POST" : "GET")
   const res = await consoleFetch(url, {
