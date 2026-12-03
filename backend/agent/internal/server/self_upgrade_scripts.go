@@ -462,7 +462,9 @@ def refuse(reason):
     raise SystemExit("rbac_controller_identity_changed: " + reason + "; use the authorized external controller")
 
 
-if os.environ.get("DOOPS_UPGRADE_KUBECONFIG_SOURCE") != "serviceAccount" and os.path.exists("/tmp/doops-kubeconfig"):
+if os.environ.get("DOOPS_UPGRADE_KUBECONFIG_SOURCE") != "serviceAccount" and any(
+    os.path.exists(path) for path in ("/tmp/doops-kubeconfig", "/root/.kube/config")
+):
     print("controller_rbac=independent identity_source=mounted_kubeconfig")
     raise SystemExit(0)
 
