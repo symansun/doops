@@ -468,7 +468,8 @@ func buildTerminalAIPrompts(req terminalAIRequest) (string, string) {
 		userParts = append(userParts, "操作类型："+req.Action)
 	}
 	contextPrompt, question := req.ContextPrompt, req.Question
-	if strings.ToLower(strings.TrimSpace(os.Getenv("DOOPS_TERMINAL_AI_REDACTION"))) != "audit" {
+	redactionMode := strings.ToLower(strings.TrimSpace(os.Getenv("DOOPS_TERMINAL_AI_REDACTION")))
+	if redactionMode != "audit" && redactionMode != "off" {
 		contextPrompt = redactSecretText(contextPrompt)
 		question = redactSecretText(question)
 	}

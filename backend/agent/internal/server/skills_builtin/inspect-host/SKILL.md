@@ -9,12 +9,12 @@ exec_mode: auto
 
 ## 执行方式
 
-本 Skill 统一承载两种明确采集方式：Agent 本机通过 `scripts/inspect.sh` 采集，受管 SSH 主机通过 `doops_ssh` 只读检查。SSH 通道未授权或目标不可达时，结果必须写入 `checks[]` 的 `managed_ssh_channel`，状态使用 `warning` 或 `critical`，`metrics[]` 保持为空，不得伪造资源数值。两种采集方式必须使用相同的 `metrics[]`、`checks[]`、`charts[]` 和主机资源明细字段。受管 SSH 采集还必须在结果中写入 `transport: managed_ssh` 和 `ssh.channel_status`，本机采集写入 `transport: local_agent`。
+本 Skill 统一承载两种明确采集方式：Agent 本机通过 `scripts/inspect.sh` 采集，受管 SSH 主机通过 `doops_ssh` 或确定性只读通道 `doops_ssh_inspect` 检查。SSH 通道未授权或目标不可达时，结果必须写入 `checks[]` 的 `managed_ssh_channel`，状态使用 `warning` 或 `critical`，`metrics[]` 保持为空，不得伪造资源数值。两种采集方式必须使用相同的 `metrics[]`、`checks[]`、`charts[]` 和主机资源明细字段。受管 SSH 采集还必须在结果中写入 `transport: managed_ssh` 和 `ssh.channel_status`，本机采集写入 `transport: local_agent`。
 
 ### 采集通道
 
 - **Agent 本机**：执行 `scripts/inspect.sh`，用于已连接 Agent 的主机定时巡检。
-- **受管 SSH**：在已授权的 SSH 目标上使用 `doops_ssh` 执行同口径只读命令。该通道当前属于人工/AI 触发能力，只有采集到真实结果时才填写资源指标。
+- **受管 SSH**：在已授权的 SSH 目标上使用 `doops_ssh` 或确定性只读工具 `doops_ssh_inspect` 执行同口径只读命令（`doops_ssh_inspect` 拒绝任意命令参数并按固定探针与单命令超时输出结构化指标）。该通道只有采集到真实结果时才填写资源指标。
 - 两种通道属于同一产品和结果契约。一次运行只选择一个通道，不同时执行两次，也不把本机结果当作 SSH 目标结果。
 - **脚本直跑（默认）**：执行 `scripts/inspect.sh`，只读采集系统资源与安全基线，百毫秒输出标准 Markdown + JSON（含 `metrics[]`、`checks[]`、`charts[]`），零大模型 Token 消耗。
 - **AI 深度诊断**：附加自然语言提示词或选择「AI 驱动」时，`do-agent` 先运行 `scripts/inspect.sh` 获取真实数据，再结合上下文做根因分析。
