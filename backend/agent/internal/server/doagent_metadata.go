@@ -8,8 +8,12 @@ import (
 )
 
 func (gw *Gateway) handleAgentMetadataWS(ctx context.Context, doopsSessionID string) (string, error) {
+	return gw.handleAgentMetadataWSForModel(ctx, doopsSessionID, "")
+}
+
+func (gw *Gateway) handleAgentMetadataWSForModel(ctx context.Context, doopsSessionID, requestedModel string) (string, error) {
 	doagentURL := configuredDoagentURL()
-	status := inspectDoagentModelChannels()
+	status := inspectDoagentModelChannelsForModel(requestedModel)
 	if (status.status == "unconfigured" || status.status == "awaiting_model_provider") && status.settingsFound {
 		return marshalDoagentMetadataStatus(status)
 	}

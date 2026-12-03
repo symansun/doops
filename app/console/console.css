@@ -71,6 +71,15 @@
   color: color-mix(in oklch, var(--muted-foreground) 85%, transparent);
 }
 
+/* On the vertically centered start screen, open the @ mention listbox below the composer
+   so its top rows are never clipped behind the workspace header bar. */
+.agent-ui [data-conversation-start] [data-composer-root] ul[role="listbox"] {
+  bottom: auto;
+  top: 100%;
+  margin-top: 0.375rem;
+  margin-bottom: 0;
+}
+
 /* Conversation hierarchy: message body > tool label > command > metadata. */
 .agent-ui [data-agent-message-role] .text-sm.leading-6 {
   font-size: 0.9375rem;

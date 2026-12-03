@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { AssetRequestError, assetRequest, type ManifestResource, type TargetManifestResponse } from "@/lib/assets"
+import { formatManifestAttributes } from "@/lib/asset-agent-link"
 import type { TargetRef } from "@/lib/console-refresh"
 import {
   filterManifestResources,
@@ -27,9 +28,10 @@ export type TargetManifestCardProps = {
   target: TargetRef & { manifest_revision?: number; status?: string }
   mode?: "summary" | "full"
   onOpenAssets?: () => void
+  onAskResource?: (resource: ManifestResource) => void
 }
 
-export function TargetManifestCard({ target, mode = "full", onOpenAssets }: TargetManifestCardProps) {
+export function TargetManifestCard({ target, mode = "full", onOpenAssets, onAskResource }: TargetManifestCardProps) {
   const { cluster, instance, manifest_revision: revision, status } = target
   const offline = status === "offline"
   const [data, setData] = useState<TargetManifestResponse>()
@@ -199,9 +201,10 @@ export function TargetManifestCard({ target, mode = "full", onOpenAssets }: Targ
             summary.total === 0 && <p className="text-sm text-muted-foreground">此目标暂无资源记录。</p>
           ) : filtered.length > 0 ? (
             <ul aria-label="资源与核验状态" className="divide-y rounded-lg border">
-              {filtered.map(resource => <ManifestRow key={resource.ref} resource={resource} disabled={busy}
+              {filtered.map(resource => <ManifestRow key={resource.ref} resource={resource} disabled={busy} online={!offline}
                 registering={pending?.action === "register" && pending.ref === resource.ref}
-                onRegister={() => void submit({ action: "register", ref: resource.ref })} />)}
+                onRegister={() => void submit({ action: "register", ref: resource.ref })}
+                onAsk={onAskResource ? () => onAskResource(resource) : undefined} />)}
             </ul>
           ) : resources.length > 0 ? (
             <div className="space-y-2 py-4 text-center text-sm text-muted-foreground" role="status">
@@ -215,22 +218,31 @@ export function TargetManifestCard({ target, mode = "full", onOpenAssets }: Targ
   )
 }
 
-function ManifestRow({ resource, disabled, registering, onRegister }: {
+function ManifestRow({ resource, disabled, online, registering, onRegister, onAsk }: {
   resource: ManifestResource
   disabled: boolean
+  online: boolean
   registering: boolean
   onRegister: () => void
+  onAsk?: () => void
 }) {
   const state = resourceStates[resource.state]
   const sources = resource.source.map(source => source === "declared" ? "台账登记" : source === "observed" ? "Agent 观测" : source)
+  const attrSummary = formatManifestAttributes(resource.attributes)
   return (
     <li className="flex flex-wrap items-start gap-x-3 gap-y-2 px-3 py-2.5">
       <div className="min-w-0 flex-1 basis-40 space-y-1">
         <p className="break-all text-sm font-medium">{resource.name}</p>
         <p className="break-words text-xs text-muted-foreground">{[resourceKindLabel(resource.kind), ...sources].join(" · ")}</p>
+        {attrSummary && <p className="break-all font-mono text-xs text-muted-foreground">{attrSummary}</p>}
         {resource.reason && <p className={`break-words text-xs ${state.variant === "danger" ? "text-destructive" : "text-muted-foreground"}`}>{resource.reason}</p>}
       </div>
       <Badge variant={state.variant}>{state.label}</Badge>
+      {onAsk && (
+        <Button size="sm" variant="ghost" disabled={disabled || !online} onClick={onAsk}>
+          AI 排查
+        </Button>
+      )}
       {resource.state === "discovered" && resource.can_register && (
         <Button size="sm" disabled={disabled} onClick={onRegister} aria-label={`${registering ? "正在登记" : "登记"} ${resource.name}`}>
           {registering ? "正在登记…" : "登记到台账"}

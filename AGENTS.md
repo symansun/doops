@@ -97,8 +97,10 @@ local directory (`.gitignore` excludes `docs/operations/`, `docs/reviews/`, `bac
   is (user, cluster, instance) only, and a grant opens every operation on that target and its
   bound credentials. Openness is the default: do not add per-action or per-operation restrictions
   and do not narrow what a target grant covers. Platform admin is a user flag. Gateway has no
-  per-action grants, execution quotas, operation admin, unlock, audit-optimize, or repo registry;
-  do not reintroduce them. The monitor engine (`StartMonitorRunner`, `-monitor-tick`) is the sole
+  per-action grants, execution quotas, operation admin, unlock, audit-optimize, or secret-storing
+  repo registry (`git_repos`); metadata-only `repository` entries in `inventory_resource_catalog`
+  are permitted only when they store zero secrets and reference managed `gitToken`/`gitCheckout`
+  credentials by name. Do not reintroduce retired control-plane gates. The monitor engine (`StartMonitorRunner`, `-monitor-tick`) is the sole
   sanctioned scheduler: it exists solely to dispatch due `monitor_schedules` inspections through
   the audited tunnel path; do not add other Gateway-side schedulers or periodic job loops.
 - `deploy/helm/<name>/` contains runtime assets only. It must not become an environment registry,

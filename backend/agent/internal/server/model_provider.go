@@ -80,14 +80,69 @@ func decodeModelProviderPayload(payload []byte) (modelProviderPayload, error) {
 // modelProviderRecord marks which credential version supplied the model in
 // doagent's settings file. Only metadata is stored here.
 type modelProviderRecord struct {
-	CredentialID string `json:"credential_id"`
-	GrantID      string `json:"grant_id"`
-	VersionID    string `json:"version_id"`
-	Digest       string `json:"digest"`
+	CredentialID   string `json:"credential_id"`
+	GrantID        string `json:"grant_id"`
+	VersionID      string `json:"version_id"`
+	Digest         string `json:"digest"`
+	OwnerID        string `json:"owner_id,omitempty"`
+	ProviderPrefix string `json:"provider_prefix,omitempty"`
+	Model          string `json:"model,omitempty"`
+}
+
+// modelProviderRegistryRecord tracks the target default model slot plus any
+// per-user personal modelProvider slots materialized into settings.json.
+// Only non-secret metadata is stored here.
+type modelProviderRegistryRecord struct {
+	Target *modelProviderRecord           `json:"target,omitempty"`
+	Users  map[string]modelProviderRecord `json:"users,omitempty"`
+}
+
+func personalModelProviderPrefix(ownerID string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(ownerID)))
+	return "u_" + hex.EncodeToString(sum[:5]) + "_"
+}
+
+func isPersonalModelProviderKey(providerID string) bool {
+	return strings.HasPrefix(strings.TrimSpace(providerID), "u_")
+}
+
+func isPersonalModelRef(model string) bool {
+	providerID, _, ok := strings.Cut(strings.TrimSpace(model), "/")
+	return ok && isPersonalModelProviderKey(providerID)
+}
+
+func namespacePersonalModelPayload(ownerID string, payload modelProviderPayload) (string, map[string]json.RawMessage, error) {
+	prefix := personalModelProviderPrefix(ownerID)
+	out := make(map[string]json.RawMessage, len(payload.Provider))
+	for id, raw := range payload.Provider {
+		var obj map[string]any
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			return "", nil, ErrCredentialPayloadInvalid
+		}
+		opts, _ := obj["options"].(map[string]any)
+		if opts == nil {
+			opts = map[string]any{}
+		}
+		if kind, _ := opts["kind"].(string); strings.TrimSpace(kind) == "" {
+			opts["kind"] = id
+		}
+		obj["options"] = opts
+		encoded, err := json.Marshal(obj)
+		if err != nil {
+			return "", nil, ErrCredentialPayloadInvalid
+		}
+		out[prefix+id] = encoded
+	}
+	providerID, modelName, _ := strings.Cut(strings.TrimSpace(payload.Model), "/")
+	return prefix + strings.TrimSpace(providerID) + "/" + strings.TrimSpace(modelName), out, nil
 }
 
 func modelProviderRecordPath() string {
 	return filepath.Join(filepath.Dir(doagentSettingsPath()), "doops-model-provider.json")
+}
+
+func modelProviderRegistryPath() string {
+	return filepath.Join(filepath.Dir(doagentSettingsPath()), "doops-model-providers.json")
 }
 
 var modelProviderSettingsMu sync.Mutex
@@ -108,6 +163,9 @@ func recoverPendingModelSettings() error {
 	if err := os.Remove(modelProviderRecordPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	if err := os.Remove(modelProviderRegistryPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	return os.Remove(modelProviderPendingPath())
 }
 
@@ -121,6 +179,46 @@ func readModelProviderRecord() (modelProviderRecord, bool) {
 		return modelProviderRecord{}, false
 	}
 	return record, true
+}
+
+func readModelProviderRegistry() modelProviderRegistryRecord {
+	var reg modelProviderRegistryRecord
+	if data, err := os.ReadFile(modelProviderRegistryPath()); err == nil {
+		_ = json.Unmarshal(data, &reg)
+	}
+	if reg.Target == nil {
+		if legacy, ok := readModelProviderRecord(); ok {
+			reg.Target = &legacy
+		}
+	}
+	if reg.Users == nil {
+		reg.Users = map[string]modelProviderRecord{}
+	}
+	return reg
+}
+
+func writeModelProviderRegistry(reg modelProviderRegistryRecord) error {
+	if reg.Target != nil {
+		legacyData, _ := json.Marshal(reg.Target)
+		if err := writeFileAtomic0600(modelProviderRecordPath(), legacyData); err != nil {
+			return err
+		}
+	} else {
+		if err := os.Remove(modelProviderRecordPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if reg.Target == nil && len(reg.Users) == 0 {
+		if err := os.Remove(modelProviderRegistryPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	encoded, err := json.Marshal(reg)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic0600(modelProviderRegistryPath(), encoded)
 }
 
 // Runtime MCP servers and permissions every DoOps doagent session needs. They
@@ -163,22 +261,71 @@ func EnsureDoagentBaseSettings() error {
 	if err := recoverPendingModelSettings(); err != nil {
 		return errors.New("credential_target_outcome_unknown")
 	}
+	reg := readModelProviderRegistry()
 	settings := map[string]any{}
-	if _, delivered := readModelProviderRecord(); delivered {
+	if reg.Target != nil || len(reg.Users) > 0 {
 		if data, err := os.ReadFile(doagentSettingsPath()); err == nil {
 			var existing map[string]any
 			if json.Unmarshal(data, &existing) == nil {
-				for _, key := range modelSettingsKeys {
-					if value, ok := existing[key]; ok {
-						settings[key] = value
+				if reg.Target != nil {
+					for _, key := range modelSettingsKeys {
+						if key == "provider" {
+							continue
+						}
+						if value, ok := existing[key]; ok {
+							settings[key] = value
+						}
+					}
+				}
+				if existingProviders, ok := existing["provider"].(map[string]any); ok {
+					kept := map[string]any{}
+					allowedPrefixes := make([]string, 0, len(reg.Users))
+					for ownerID := range reg.Users {
+						allowedPrefixes = append(allowedPrefixes, personalModelProviderPrefix(ownerID))
+					}
+					for pid, val := range existingProviders {
+						if !isPersonalModelProviderKey(pid) {
+							if reg.Target != nil {
+								kept[pid] = val
+							}
+							continue
+						}
+						for _, prefix := range allowedPrefixes {
+							if strings.HasPrefix(pid, prefix) {
+								kept[pid] = val
+								break
+							}
+						}
+					}
+					if len(kept) > 0 {
+						settings["provider"] = kept
 					}
 				}
 			}
 		}
 	} else {
 		_ = os.Remove(modelProviderRecordPath())
+		_ = os.Remove(modelProviderRegistryPath())
 	}
 	return writeDoagentSettings(settings)
+}
+
+func readExistingDoagentModelFields() map[string]any {
+	out := map[string]any{}
+	data, err := os.ReadFile(doagentSettingsPath())
+	if err != nil {
+		return out
+	}
+	var existing map[string]any
+	if json.Unmarshal(data, &existing) != nil {
+		return out
+	}
+	for _, key := range modelSettingsKeys {
+		if value, ok := existing[key]; ok {
+			out[key] = value
+		}
+	}
+	return out
 }
 
 func writeDoagentSettings(model map[string]any) error {
@@ -269,22 +416,75 @@ func materializeModelProviderCredential(ctx context.Context, req CredentialMater
 	}
 	sum := sha256.Sum256(req.Payload)
 	digest := "sha256:" + hex.EncodeToString(sum[:])
-	model := map[string]any{"model": payload.Model, "provider": payload.Provider}
-	if payload.ImageProvider != "" {
-		model["image_provider"] = payload.ImageProvider
-	}
-	if payload.ImageModel != "" {
-		model["image_model"] = payload.ImageModel
-	}
+	ownerID := strings.TrimSpace(req.ModelOwnerID)
+
 	modelProviderSettingsMu.Lock()
 	defer modelProviderSettingsMu.Unlock()
 	if err := recoverPendingModelSettings(); err != nil {
 		return CredentialMaterialization{}, errors.New("credential_target_outcome_unknown")
 	}
-	record, _ := json.Marshal(modelProviderRecord{
-		CredentialID: req.CredentialID, GrantID: req.GrantID, VersionID: req.VersionID, Digest: digest,
-	})
-	if err := writeFileAtomic0600(modelProviderPendingPath(), record); err != nil {
+	reg := readModelProviderRegistry()
+	model := readExistingDoagentModelFields()
+	providers, _ := model["provider"].(map[string]any)
+	if providers == nil {
+		providers = map[string]any{}
+	}
+
+	var rec modelProviderRecord
+	if ownerID == "" {
+		// Target/platform slot: replace non-personal providers and top-level model,
+		// preserving any isolated personal u_* providers.
+		for k := range providers {
+			if !isPersonalModelProviderKey(k) {
+				delete(providers, k)
+			}
+		}
+		for k, v := range payload.Provider {
+			providers[k] = v
+		}
+		model["model"] = payload.Model
+		model["provider"] = providers
+		if payload.ImageProvider != "" {
+			model["image_provider"] = payload.ImageProvider
+		} else {
+			delete(model, "image_provider")
+		}
+		if payload.ImageModel != "" {
+			model["image_model"] = payload.ImageModel
+		} else {
+			delete(model, "image_model")
+		}
+		rec = modelProviderRecord{
+			CredentialID: req.CredentialID, GrantID: req.GrantID, VersionID: req.VersionID,
+			Digest: digest, Model: payload.Model,
+		}
+		reg.Target = &rec
+	} else {
+		// Personal BYOK slot: replace only this user's namespaced u_<hash>_* providers.
+		// Never touch top-level model or any other user's/target's providers.
+		prefix := personalModelProviderPrefix(ownerID)
+		namespacedModel, namespacedProviders, nsErr := namespacePersonalModelPayload(ownerID, payload)
+		if nsErr != nil {
+			return CredentialMaterialization{}, nsErr
+		}
+		for k := range providers {
+			if strings.HasPrefix(k, prefix) {
+				delete(providers, k)
+			}
+		}
+		for k, v := range namespacedProviders {
+			providers[k] = v
+		}
+		model["provider"] = providers
+		rec = modelProviderRecord{
+			CredentialID: req.CredentialID, GrantID: req.GrantID, VersionID: req.VersionID,
+			Digest: digest, OwnerID: ownerID, ProviderPrefix: prefix, Model: namespacedModel,
+		}
+		reg.Users[ownerID] = rec
+	}
+
+	pendingBytes, _ := json.Marshal(rec)
+	if err := writeFileAtomic0600(modelProviderPendingPath(), pendingBytes); err != nil {
 		return CredentialMaterialization{}, errors.New("model_settings_write_failed")
 	}
 	if err := writeDoagentSettings(model); err != nil {
@@ -293,7 +493,7 @@ func materializeModelProviderCredential(ctx context.Context, req CredentialMater
 		}
 		return CredentialMaterialization{}, errors.New("model_settings_write_failed")
 	}
-	if err := writeFileAtomic0600(modelProviderRecordPath(), record); err != nil {
+	if err := writeModelProviderRegistry(reg); err != nil {
 		return CredentialMaterialization{}, errors.New("credential_target_outcome_unknown")
 	}
 	if err := os.Remove(modelProviderPendingPath()); err != nil {
@@ -305,24 +505,19 @@ func materializeModelProviderCredential(ctx context.Context, req CredentialMater
 		Namespace:    req.Scope.Namespace, Status: "verified", Digest: digest,
 		ResourceVersion: "settings-" + strings.TrimPrefix(digest, "sha256:")[:16],
 	}
-	// No PreviousVersionID: the settings file holds one model at a time and the
-	// Gateway restores a version by delivering it again, not from this report.
 	return result, nil
 }
 
-// cleanupModelProviderCredential removes the delivered model when the
+// cleanupModelProviderCredential removes the delivered model slot when the
 // settings file still carries this credential grant (and version, unless any
-// version is requested). It reports whether it owned the cleanup, so the caller
-// does not look for a Kubernetes Secret a model credential never creates. A
-// settings file owned by another grant is left alone.
+// version is requested). Personal slots remove only that owner's u_<hash>_*
+// providers; target slots remove only top-level target model fields.
 func cleanupModelProviderCredential(req CredentialCleanupRequest) (bool, error) {
 	if req.CredentialType != "" && req.CredentialType != CredentialTypeModelProvider {
 		return false, nil
 	}
 	modelProviderSettingsMu.Lock()
 	defer modelProviderSettingsMu.Unlock()
-	// Older Gateways omitted the type. Avoid routing their Kubernetes cleanup
-	// through an inaccessible model directory on Agents without local model settings.
 	if req.CredentialType == "" {
 		if _, err := os.Lstat(modelProviderPendingPath()); errors.Is(err, os.ErrPermission) {
 			return false, nil
@@ -331,18 +526,83 @@ func cleanupModelProviderCredential(req CredentialCleanupRequest) (bool, error) 
 	if err := recoverPendingModelSettings(); err != nil {
 		return false, errors.New("credential_target_outcome_unknown")
 	}
-	record, delivered := readModelProviderRecord()
-	if !delivered || record.CredentialID != req.CredentialID || record.GrantID != req.GrantID {
-		return false, nil
+	reg := readModelProviderRegistry()
+	ownerID := strings.TrimSpace(req.ModelOwnerID)
+
+	// If ownerID was omitted by an older caller, also check personal user slots by credential+grant.
+	if ownerID == "" {
+		for uid, urec := range reg.Users {
+			if urec.CredentialID == req.CredentialID && urec.GrantID == req.GrantID {
+				ownerID = uid
+				break
+			}
+		}
 	}
-	if !req.AnyVersion && record.VersionID != req.VersionID {
-		// Another version of this grant is live; this version has nothing to remove.
+
+	if ownerID != "" {
+		urec, ok := reg.Users[ownerID]
+		if !ok || urec.CredentialID != req.CredentialID || urec.GrantID != req.GrantID {
+			return false, nil
+		}
+		if !req.AnyVersion && urec.VersionID != req.VersionID {
+			return true, nil
+		}
+		prefix := urec.ProviderPrefix
+		if prefix == "" {
+			prefix = personalModelProviderPrefix(ownerID)
+		}
+		model := readExistingDoagentModelFields()
+		if providers, ok := model["provider"].(map[string]any); ok {
+			for k := range providers {
+				if strings.HasPrefix(k, prefix) {
+					delete(providers, k)
+				}
+			}
+			if len(providers) == 0 {
+				delete(model, "provider")
+			} else {
+				model["provider"] = providers
+			}
+		}
+		delete(reg.Users, ownerID)
+		if err := writeDoagentSettings(model); err != nil {
+			return false, errors.New("credential_target_outcome_unknown")
+		}
+		if err := writeModelProviderRegistry(reg); err != nil {
+			return false, errors.New("credential_target_outcome_unknown")
+		}
 		return true, nil
 	}
-	if err := writeDoagentSettings(nil); err != nil {
+
+	if reg.Target == nil || reg.Target.CredentialID != req.CredentialID || reg.Target.GrantID != req.GrantID {
+		return false, nil
+	}
+	if !req.AnyVersion && reg.Target.VersionID != req.VersionID {
+		return true, nil
+	}
+	model := readExistingDoagentModelFields()
+	delete(model, "model")
+	delete(model, "image_provider")
+	delete(model, "image_model")
+	delete(model, "model_tiers")
+	delete(model, "default_models")
+	if providers, ok := model["provider"].(map[string]any); ok {
+		for k := range providers {
+			if !isPersonalModelProviderKey(k) {
+				delete(providers, k)
+			}
+		}
+		if len(providers) == 0 {
+			delete(model, "provider")
+		} else {
+			model["provider"] = providers
+		}
+	}
+	reg.Target = nil
+	if err := writeDoagentSettings(model); err != nil {
 		return false, errors.New("credential_target_outcome_unknown")
 	}
-	if err := os.Remove(modelProviderRecordPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := writeModelProviderRegistry(reg); err != nil {
 		return false, errors.New("credential_target_outcome_unknown")
 	}
 	return true, nil

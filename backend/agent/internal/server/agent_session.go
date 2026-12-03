@@ -79,6 +79,7 @@ type GatewayAgent struct {
 	closed           chan struct{}
 	reqID            int64
 	modelVersionID   string
+	deliveredModels  map[string]deliveredModelSlot
 	resourceSync     gatewayAgentResourceSync
 }
 
@@ -111,6 +112,14 @@ type GatewayTarget struct {
 	KubernetesAvailable      *bool    `json:"kubernetes_available,omitempty"`
 	ManifestRevision         uint64   `json:"manifest_revision,omitempty"`
 	ManifestClusterAvailable *bool    `json:"manifest_cluster_available,omitempty"`
+	UsePlatformModel         *bool    `json:"use_platform_model,omitempty"`
+}
+
+type deliveredModelSlot struct {
+	credentialID string
+	grantID      string
+	versionID    string
+	shared       bool
 }
 
 func newGatewayAgentSession(

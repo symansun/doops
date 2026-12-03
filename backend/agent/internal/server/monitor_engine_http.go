@@ -263,14 +263,19 @@ func (h *GatewayHub) applyMonitorScheduleMutation(r *http.Request, auth TokenAut
 		if unknown := h.unknownMonitorSkills(r.Context(), auth, req.Skills); len(unknown) > 0 {
 			return nil, "unknown_skill", unknownSkillMessage(unknown), 400
 		}
-		if custom := h.nonSystemMonitorSkills(r.Context(), auth, req.Skills); len(custom) > 0 {
-			return nil, "custom_skill_schedule_forbidden", "定时巡检计划仅支持系统 Skill，不可绑定自定义 Skill：" + strings.Join(custom, "、"), 400
+		if status, errCode, errMsg := h.validateScheduleCustomSkills(r.Context(), auth, req.Skills, scopeMode, cleanTargets); status != 0 {
+			return nil, errCode, errMsg, status
 		}
 		skills := normalizeSkillSlugs(req.Skills)
+		if len(skills) > 0 && scopeMode == "targets" {
+			if status, errCode, errMsg := h.validateSkillsAllowedOnMonitorTargets(r.Context(), auth, skills, scopeMode, cleanTargets); status != 0 {
+				return nil, errCode, errMsg, status
+			}
+		}
 		var cleanInputs map[string]any
 		if len(req.Inputs) > 0 {
 			if len(skills) != 1 {
-				return nil, "inputs_require_single_skill", "传入插件参数 inputs 时必须且仅能指定 1 个系统 Skill", 400
+				return nil, "inputs_require_single_skill", "传入插件参数 inputs 时必须且仅能指定 1 个 Skill", 400
 			}
 			sk, skErr := h.store.GetPlatformSkill(r.Context(), auth, skills[0])
 			if skErr != nil {
@@ -310,6 +315,9 @@ func (h *GatewayHub) applyMonitorScheduleMutation(r *http.Request, auth TokenAut
 					return nil, "schedule_not_found", "定时计划不存在", 404
 				}
 				return nil, "schedule_load_failed", "读取计划失败", 503
+			}
+			if custom := h.nonSystemMonitorSkills(r.Context(), auth, skills); len(custom) > 0 && cur.CreatedBy != auth.UserID {
+				return nil, "custom_skill_schedule_forbidden", "仅定时计划创建者本人可绑定自有自定义 Skill：" + strings.Join(custom, "、"), 400
 			}
 			rec.NextRunAtMs = cur.NextRunAtMs
 			if enabled && (rec.NextRunAtMs <= 0 || cur.IntervalSeconds != interval) {
@@ -480,6 +488,7 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 			}
 			plan.ScheduleID = sched.ID
 			plan.ScheduleName = sched.Name
+			plan.ScheduleCreatedBy = sched.CreatedBy
 			plan.ScopeMode = sched.ScopeMode
 			plan.Targets = sched.Targets
 			plan.Tags = sched.Tags
@@ -508,6 +517,16 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
+			if len(plan.Skills) > 0 {
+				checkTargets := plan.Targets
+				if plan.ScopeMode != "targets" {
+					checkTargets = h.resolveMonitorPlanTargets(r.Context(), plan)
+				}
+				if status, errCode, errMsg := h.validateSkillsAllowedOnMonitorTargets(r.Context(), auth, plan.Skills, plan.ScopeMode, checkTargets); status != 0 {
+					writeMonitorHTTPError(w, status, errCode, errMsg)
+					return
+				}
+			}
 		}
 
 		// PLG-02: strictly validate L2 plugin inputs on single-skill runs before dispatch.
@@ -517,7 +536,7 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			sk, skErr := h.store.GetPlatformSkill(r.Context(), auth, plan.Skills[0])
-			if skErr != nil || !skillAllowedForMonitorRun(sk, auth, plan.TriggerKind, plan.ScheduleID != "") {
+			if skErr != nil || !h.skillAllowedForMonitorPlan(r.Context(), sk, plan) {
 				writeMonitorHTTPError(w, 400, "unknown_skill", unknownSkillMessage(plan.Skills))
 				return
 			}
@@ -730,11 +749,10 @@ func (h *GatewayHub) HandleMonitorMetricsLatest(w http.ResponseWriter, r *http.R
 	})
 }
 
-// skillAllowedForMonitorRun enforces Skill execution trust boundaries:
-// scheduled runs (and manual runs of a saved schedule) may execute only
-// admin-controlled system Skills so a non-admin custom Skill owner cannot
-// mutate an inspection script into fleet-wide scheduled RCE; ad-hoc manual runs
-// may execute system Skills or custom Skills owned by the invoking user.
+// skillAllowedForMonitorRun enforces Skill execution trust boundaries for
+// ad-hoc manual runs (system Skills or custom Skills owned by the invoking user).
+// Scheduled runs and saved-schedule runs must use skillAllowedForMonitorPlan so
+// admin ownership, scope_mode=targets, and persisted creator status are verified.
 func skillAllowedForMonitorRun(sk platformSkillRecord, auth TokenAuth, triggerKind string, hasSchedule bool) bool {
 	if !sk.Enabled {
 		return false
@@ -745,8 +763,107 @@ func skillAllowedForMonitorRun(sk platformSkillRecord, auth TokenAuth, triggerKi
 	return skillOwnedOrSystem(sk, auth)
 }
 
+// skillAllowedForMonitorPlan enforces Skill execution trust boundaries for both
+// ad-hoc runs and scheduled runs (fail-closed):
+//   - System Skills: always allowed when enabled (per-target binding is enforced separately).
+//   - Custom Skills in scheduled / saved-schedule runs: allowed ONLY when
+//     scope_mode == "targets" with a non-empty target list, the schedule creator
+//     is STILL a platform admin, and the creator owns the custom Skill (and for
+//     manual runs of a saved schedule, the invoking user is that same admin owner).
+//   - Ad-hoc manual runs: system Skills or custom Skills owned by the invoking user.
+func (h *GatewayHub) skillAllowedForMonitorPlan(ctx context.Context, sk platformSkillRecord, plan monitorRunPlan) bool {
+	if !sk.Enabled {
+		return false
+	}
+	if sk.Scope == "system" {
+		return true
+	}
+	if plan.TriggerKind == "scheduled" || plan.ScheduleID != "" {
+		if plan.ScopeMode != "targets" || len(plan.Targets) == 0 {
+			return false
+		}
+		creatorID := strings.TrimSpace(plan.ScheduleCreatedBy)
+		if creatorID == "" && strings.TrimSpace(plan.ScheduleID) != "" && h.store != nil {
+			if sched, err := h.store.GetMonitorSchedule(ctx, strings.TrimSpace(plan.ScheduleID)); err == nil {
+				creatorID = strings.TrimSpace(sched.CreatedBy)
+			}
+		}
+		if creatorID == "" || creatorID == "system" || h.store == nil {
+			return false
+		}
+		if !h.store.UserIsPlatformAdmin(creatorID) {
+			return false
+		}
+		if sk.OwnerID == "" || sk.OwnerID != creatorID {
+			return false
+		}
+		if plan.TriggerKind != "scheduled" {
+			if plan.Auth.UserID == "" || plan.Auth.UserID != creatorID || !h.store.UserIsPlatformAdmin(plan.Auth.UserID) {
+				return false
+			}
+		}
+		return true
+	}
+	return skillOwnedOrSystem(sk, plan.Auth)
+}
+
+// validateScheduleCustomSkills enforces fail-closed rules for custom Skills in
+// POST /v1/monitor/schedules (create/update):
+//   - Caller must be a platform admin AND own the custom Skill;
+//   - scope_mode must be "targets" with a non-empty targets list (never all_online or tags).
+//
+// Per-target SkillAllowedOnTarget checks run immediately after in
+// validateSkillsAllowedOnMonitorTargets.
+func (h *GatewayHub) validateScheduleCustomSkills(
+	ctx context.Context,
+	auth TokenAuth,
+	requested []string,
+	scopeMode string,
+	targets []monitorTargetRef,
+) (int, string, string) {
+	if len(requested) == 0 {
+		return 0, "", ""
+	}
+	isAdmin := h.store != nil && auth.UserID != "" && h.store.UserIsPlatformAdmin(auth.UserID)
+	seen := make(map[string]bool, len(requested))
+	forbidden := make([]string, 0)
+	requiresTargets := make([]string, 0)
+	for _, raw := range requested {
+		label := strings.TrimSpace(raw)
+		slug := strings.ToLower(label)
+		if slug == "" || seen[slug] {
+			continue
+		}
+		seen[slug] = true
+		if !skillSlugPattern.MatchString(slug) {
+			continue
+		}
+		sk, err := h.store.GetPlatformSkill(ctx, auth, slug)
+		if err != nil {
+			continue
+		}
+		if sk.Scope == "system" {
+			continue
+		}
+		if !isAdmin || sk.OwnerID == "" || sk.OwnerID != auth.UserID {
+			forbidden = append(forbidden, label)
+			continue
+		}
+		if scopeMode != "targets" || len(targets) == 0 {
+			requiresTargets = append(requiresTargets, label)
+		}
+	}
+	if len(forbidden) > 0 {
+		return 400, "custom_skill_schedule_forbidden", "定时巡检计划仅允许平台管理员绑定本人拥有的自定义 Skill：" + strings.Join(forbidden, "、")
+	}
+	if len(requiresTargets) > 0 {
+		return 400, "custom_skill_schedule_requires_targets", "自定义 Skill 的定时巡检计划必须使用指定目标模式（scope_mode=targets）并显式绑定已挂载目标：" + strings.Join(requiresTargets, "、")
+	}
+	return 0, "", ""
+}
+
 // nonSystemMonitorSkills returns the labels of requested skills that resolve to
-// non-system (custom) packages, which are forbidden in fleet-wide schedules.
+// non-system (custom) packages.
 func (h *GatewayHub) nonSystemMonitorSkills(ctx context.Context, auth TokenAuth, requested []string) []string {
 	if len(requested) == 0 {
 		return nil

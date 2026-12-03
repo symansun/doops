@@ -630,6 +630,28 @@ function demoK8sResourceJson(kind: string, namespace: string): string {
 }
 
 export function demoAssistantReply(prompt: string): string {
+  const refLines = prompt
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => /^\[(?:引用资产:|引用凭据元数据|引用目标清单资源|调用 Skill)/.test(line))
+  if (refLines.length > 0) {
+    const taskBody = prompt
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line && !/^\[(?:引用资产:|引用凭据元数据|引用目标清单资源|调用 Skill)/.test(line))
+      .join(" ")
+    return `## 已接收 @资源 任务并完成只读核对 ✅
+
+已按非秘密元数据上下文定位以下 **${refLines.length} 项引用资源**（未读取或输出任何明文凭据）：
+
+${refLines.map((line) => `- \`${line}\``).join("\n")}
+
+### 执行结论（演示环境）
+
+- **任务要求**：${taskBody || "核对资源运行状态与配置一致性"}
+- **工作区清单核对**：已与目标 \`target.json\` 完成交叉比对，引用资源坐标一致，关联受管凭据状态均处于可用范围。
+- **下一步建议**：如需批量派发至多台节点留存报告，可点击顶部或输入框的「派任务」经任务引擎并行执行。`
+  }
   const p = prompt.toLowerCase()
   if (/漏洞|根因|异常诊断|浙音|mcp|态势|风险|排序|分析/.test(p)) {
     return `## 浙音大模型 · 多源巡检智能分析报告（\`zycm/zhejiang-conservatory-llm-72b\`）
@@ -2724,50 +2746,53 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
         generatedItems = buildStandardItems(newId, now - 1800, false, false).slice(0, 2)
       }
     } else if (reqCommand || reqPrompt) {
-      const targetCluster = reqTargets[0]?.cluster || "prod-cn"
-      const targetInstance = reqTargets[0]?.instance || "web-01"
-      const sampleJson = {
-        status: "pass",
-        summary: reqCommand ? "自定义命令采集完成并生成结构化产物" : "已按提示词执行巡检并输出 Markdown + JSON 产物",
-        target: `${targetCluster}/${targetInstance}`,
-        cpu_percent: 24.6,
-        memory_percent: 41.2,
-        open_ports: [
-          { port: 80, proto: "tcp", process: "nginx", status: "running" },
-          { port: 443, proto: "tcp", process: "nginx", status: "running" },
-          { port: 5432, proto: "tcp", process: "postgres", status: "running" },
-        ],
-      }
-      const sampleMd = `### 巡检产物摘要\n\n- **目标**：\`${targetCluster}/${targetInstance}\`\n${reqPrompt ? `- **提示词**：${reqPrompt}\n` : ""}${reqCommand ? `- **执行命令**：\`${reqCommand}\`\n` : ""}\n核心服务端口监听正常，资源水位平稳。\n\n\`\`\`json\n${JSON.stringify(sampleJson, null, 2)}\n\`\`\``
-      generatedItems = [{
-        id: 1,
-        run_id: newId,
-        cluster: targetCluster,
-        instance: targetInstance,
-        asset_id: reqCommand ? "shell-command" : "custom-prompt",
-        asset_name: reqPrompt ? reqPrompt.slice(0, 48) : "自定义命令巡检",
-        asset_kind: reqCommand ? "command" : "prompt",
-        strategy: reqCommand ? "command" : "custom_prompt",
-        collector_method: reqCommand ? "shell_command" : "agent_prompt",
-        status: "pass",
-        started_at_ms: now - 900,
-        finished_at_ms: now - 120,
-        duration_ms: 780,
-        metrics: {},
-        checks: [{
-          id: "artifact.result",
-          name: reqPrompt ? reqPrompt.slice(0, 48) : "自定义命令巡检",
-          category: reqCommand ? "command" : "prompt",
+      const dispatchTargets = reqTargets.length > 0 ? reqTargets : [{ cluster: "prod-cn", instance: "web-01" }]
+      generatedItems = dispatchTargets.map((t, idx) => {
+        const targetCluster = t.cluster || "prod-cn"
+        const targetInstance = t.instance || "web-01"
+        const sampleJson = {
           status: "pass",
-          value: "markdown+json",
-          detail: sampleJson.summary,
-        }],
-        evidence: { ...(reqPrompt ? { prompt: reqPrompt } : {}), ...(reqCommand ? { command: reqCommand } : {}) },
-        artifact_format: "markdown+json",
-        artifact_markdown: sampleMd,
-        artifact_json: sampleJson,
-        raw_output: sampleMd,
-      }]
+          summary: reqCommand ? "自定义命令采集完成并生成结构化产物" : "已按 @资源 任务提示词完成只读执行并输出结构化产物",
+          target: `${targetCluster}/${targetInstance}`,
+          cpu_percent: Number((22.4 + idx * 4.1).toFixed(1)),
+          memory_percent: Number((39.8 + idx * 5.3).toFixed(1)),
+          open_ports: [
+            { port: 80, proto: "tcp", process: "nginx", status: "running" },
+            { port: 443, proto: "tcp", process: "nginx", status: "running" },
+            { port: 5432, proto: "tcp", process: "postgres", status: "running" },
+          ],
+        }
+        const sampleMd = `### 巡检产物摘要\n\n- **目标**：\`${targetCluster}/${targetInstance}\`\n${reqPrompt ? `- **任务指令**：${reqPrompt}\n` : ""}${reqCommand ? `- **执行命令**：\`${reqCommand}\`\n` : ""}\n核心服务状态正常，已完成 @资源 上下文核对。\n\n\`\`\`json\n${JSON.stringify(sampleJson, null, 2)}\n\`\`\``
+        return {
+          id: idx + 1,
+          run_id: newId,
+          cluster: targetCluster,
+          instance: targetInstance,
+          asset_id: reqCommand ? "shell-command" : "custom-prompt",
+          asset_name: reqPrompt ? reqPrompt.slice(0, 48) : "自定义命令巡检",
+          asset_kind: reqCommand ? "command" : "prompt",
+          strategy: reqCommand ? "command" : "custom_prompt",
+          collector_method: reqCommand ? "shell_command" : "agent_prompt",
+          status: "pass",
+          started_at_ms: now - 900,
+          finished_at_ms: now - 120,
+          duration_ms: 780,
+          metrics: {},
+          checks: [{
+            id: "artifact.result",
+            name: reqPrompt ? reqPrompt.slice(0, 48) : "自定义命令巡检",
+            category: reqCommand ? "command" : "prompt",
+            status: "pass",
+            value: "markdown+json",
+            detail: sampleJson.summary,
+          }],
+          evidence: { ...(reqPrompt ? { prompt: reqPrompt } : {}), ...(reqCommand ? { command: reqCommand } : {}) },
+          artifact_format: "markdown+json",
+          artifact_markdown: sampleMd,
+          artifact_json: sampleJson,
+          raw_output: sampleMd,
+        }
+      })
     } else {
       if (reqTargets.length > 0) {
         generatedItems = generatedItems.filter((it) =>
@@ -2867,6 +2892,8 @@ interface DemoPlatformSkill {
   updated_at_ms: number
   last_run_at_ms?: number
   run_count: number
+  target_mode?: "all" | "targets"
+  target_bindings?: Array<{ cluster: string; instance: string }>
 }
 
 function demoSkillDigest(skillMD: string, files: Array<{ path: string; content: string }>): string {
@@ -3118,12 +3145,70 @@ export async function demoSkillsRequest(
       run_count: sk.run_count,
       can_edit: canEdit,
       can_delete: canDelete,
+      target_mode: sk.target_mode ?? (sk.scope === "system" ? "all" : "targets"),
+      target_bindings: sk.target_mode === "all" || (!sk.target_mode && sk.scope === "system") ? [] : (sk.target_bindings ?? []),
     }
   }
 
   if (body) {
-    const action = String(body.action || "upsert")
     const now = Date.now()
+    if (path.endsWith("/targets")) {
+      const slug = decodeURIComponent(path.slice(0, -"/targets".length))
+      const found = demoSkillsStore.find((s) => s.slug === slug)
+      if (!found) throw new Error(`Skill 不存在：${slug}`)
+      if (found.scope === "system" && !isAdmin) throw new Error("仅平台管理员可修改系统 Skill 的挂载范围")
+      if (found.scope === "custom" && !isAdmin && found.owner_id !== ownerId) throw new Error("无权修改其他用户的自定义 Skill 挂载策略")
+      const mode = body.target_mode === "all" ? "all" : "targets"
+      if (mode === "all" && !isAdmin) throw new Error("仅平台管理员可将 Skill 挂载范围设为全部 Agent")
+      const nextTargets = mode === "all"
+        ? []
+        : Array.isArray(body.targets)
+          ? (body.targets as Array<{ cluster: string; instance: string }>).map((t) => ({ cluster: t.cluster, instance: t.instance }))
+          : []
+      const prevMode = found.target_mode ?? (found.scope === "system" ? "all" : "targets")
+      const prevTargets = found.target_bindings ?? []
+      found.target_mode = mode
+      found.target_bindings = nextTargets
+      found.updated_at_ms = now
+      const prevSet = new Set(prevTargets.map((t) => `${t.cluster}/${t.instance}`))
+      const nextSet = new Set(nextTargets.map((t) => `${t.cluster}/${t.instance}`))
+      const results: Array<{ cluster: string; instance: string; action: "mount" | "unmount"; synced_count: number; status: "ok" | "offline"; detail: string }> = []
+      const pool = mode === "all"
+        ? [
+            { cluster: "prod-cn", instance: "web-01" },
+            { cluster: "prod-cn", instance: "web-02" },
+          ]
+        : nextTargets
+      for (const t of pool) {
+        const offline = t.cluster === "staging" && t.instance === "db-01"
+        results.push({
+          cluster: t.cluster,
+          instance: t.instance,
+          action: "mount",
+          synced_count: offline ? 0 : 1,
+          status: offline ? "offline" : "ok",
+          detail: offline ? "目标 Agent 当前离线，上线重连后将自动挂载" : `已挂载至 /root/.agent/skills/${slug}`,
+        })
+      }
+      if (mode === "targets" && prevMode === "targets") {
+        for (const t of prevTargets) {
+          const k = `${t.cluster}/${t.instance}`
+          if (!nextSet.has(k) && prevSet.has(k)) {
+            const offline = t.cluster === "staging" && t.instance === "db-01"
+            results.push({
+              cluster: t.cluster,
+              instance: t.instance,
+              action: "unmount",
+              synced_count: 0,
+              status: offline ? "offline" : "ok",
+              detail: offline ? "目标 Agent 当前离线，上线重连后将自动卸载" : `已从 Agent 卸载 /root/.agent/skills/${slug}`,
+            })
+          }
+        }
+      }
+      return { skill: toView(found, false), target_mode: mode, targets: nextTargets, results }
+    }
+    const action = String(body.action || "upsert")
     if (action === "upsert") {
       const slug = String(body.slug || "").trim().toLowerCase()
       if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug)) {

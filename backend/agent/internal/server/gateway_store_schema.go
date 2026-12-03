@@ -465,6 +465,34 @@ func (s *GatewayStore) migrate() error {
 			updated_by TEXT NOT NULL DEFAULT '',
 			updated_at_ms INTEGER NOT NULL DEFAULT 0
 		)`,
+		`CREATE TABLE IF NOT EXISTS platform_model_policy (
+			id TEXT PRIMARY KEY CHECK (id = 'default'),
+			shared_credential_id TEXT NOT NULL DEFAULT '',
+			updated_by TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE TABLE IF NOT EXISTS target_model_policies (
+			cluster TEXT NOT NULL,
+			instance TEXT NOT NULL,
+			use_platform_model INTEGER NOT NULL DEFAULT 1 CHECK (use_platform_model IN (0, 1)),
+			updated_by TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (cluster, instance)
+		)`,
+		`CREATE TABLE IF NOT EXISTS platform_skill_policies (
+			skill_slug TEXT PRIMARY KEY,
+			target_mode TEXT NOT NULL DEFAULT 'targets' CHECK (target_mode IN ('all', 'targets')),
+			updated_by TEXT NOT NULL DEFAULT '',
+			updated_at_ms INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE TABLE IF NOT EXISTS platform_skill_target_bindings (
+			skill_slug TEXT NOT NULL,
+			cluster TEXT NOT NULL,
+			instance TEXT NOT NULL,
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at_ms INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (skill_slug, cluster, instance)
+		)`,
 		`CREATE TABLE IF NOT EXISTS inspection_metric_points (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			collected_at_ms INTEGER NOT NULL DEFAULT 0,

@@ -537,7 +537,7 @@ export function SituationalDashboardPanel({
         subtitle: `${m.asset_id} · ${m.kind === "physical" ? "物理机" : "虚拟机"}${m.address ? ` · ${m.address}` : ""}`,
         metricLine: snap
           ? `CPU ${snap.cpu_percent != null ? `${snap.cpu_percent.toFixed(1)}%` : "—"} · 内存 ${snap.memory_percent != null ? `${snap.memory_percent.toFixed(1)}%` : "—"} · 盘 ${snap.disk_percent != null ? `${snap.disk_percent.toFixed(1)}%` : "—"}${snap.gpu_percent != null ? ` · GPU ${snap.gpu_percent.toFixed(0)}%` : ""}`
-          : specLine || (boundOnline ? "已绑定在线 Agent · 待采样" : "未接入 Agent"),
+          : specLine || (boundOnline ? "已绑定在线 Agent · 待采样" : "已登记 · 待采样"),
         status: snap ? toNodeStatus(snap.status) : m.cluster && !boundOnline ? "warning" : "ok",
         cluster: snap?.cluster || m.cluster,
         instance: snap?.instance || m.instance,
@@ -546,7 +546,7 @@ export function SituationalDashboardPanel({
           ? `采集方式：${snap.collector_method}（${snap.cluster}/${snap.instance}），最近采样 ${fmtClock(snap.collected_at_ms)}${m.tags?.length ? `；标签：${m.tags.join("、")}` : ""}。`
           : m.cluster
             ? `已绑定目标 ${m.cluster}/${m.instance}（${boundOnline ? "在线" : "离线"}），可点击发起巡检或前往资源监控采集。`
-            : "尚未绑定 Agent 目标，可在「机器台账」中完成绑定。",
+            : "尚未配置采集目标，可在「机器台账」中完成配置。",
       })
     }
 

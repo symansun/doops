@@ -400,3 +400,84 @@ func checkProjectionCredentialNames(t *testing.T, store *GatewayStore) {
 		t.Fatal("safe credentials did not recover after revocation")
 	}
 }
+
+func TestResourceProjectionRepositoryAndAttributes(t *testing.T) {
+	t.Setenv("DOOPS_GATEWAY_STORE", "sqlite")
+	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, migration := range []string{"machine_inventory", "agent_resource_sync", "cluster_inventory", "machine_diagnostics", "business_inventory", "asset_catalog", "agent_asset_scope"} {
+		ddl, err := os.ReadFile("../../../docs/migrations/" + migration + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.db.Exec(string(ddl)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	user, _ := createCredentialHTTPUser(t, store, "attr-operator", true)
+	available := true
+	if err := store.MarkAgentOnline(AgentStatus{Cluster: "prod", Instance: "app-01", Generation: 1, ConnectedAt: time.Now().UTC(), Mode: "kubernetes", KubernetesAvailable: &available}); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := store.db.Exec(q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`INSERT INTO inventory_machines(asset_id,name,kind,address,cluster,instance) VALUES ('m-app','App Node','vm','10.10.0.8','prod','app-01')`)
+	exec(`INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision) VALUES ('sys-edu','Edu Portal','alice',1,1)`)
+	exec(`INSERT INTO inventory_business_deployments(asset_id,cluster,instance,namespace,application,database_name,verified_at,verified_by) VALUES ('sys-edu','prod','app-01','edu','web','edu_db','now','alice'),('sys-edu','other','node-2','secret-ns','secret-app','secret-db','now','alice')`)
+	exec(`INSERT INTO inventory_resource_catalog(id,kind,cluster,instance,created_by,name,environment,details,identity_key,revision) VALUES
+		('repo-1','repository','prod','app-01',?,'DoOps Repo','prod','{"provider":"CNB","url":"https://cnb.cool/l8ai/ai/doops.sh","default_branch":"main","credential_ref":"git-cnb","extra":"CANARY-NO-LEAK"}','repo-1',1),
+		('img-1','image','prod','app-01',?,'DoOps Image','prod','{"registry":"docker.cnb.cool","repository":"l8ai/ai/doops.sh","version":"v0.3.88"}','img-1',1),
+		('db-1','database','prod','app-01',?,'Orders DB','prod','{"engine":"PostgreSQL","host":"pg-private.internal","port":"5432","database":"orders"}','db-1',1),
+		('plug-1','plugin:dodns:zone','prod','app-01',?,'Main Zone','prod','{"domain":"example.org","api_token":"CANARY-SECRET-KEY"}','plug-1',1)`,
+		user.ID, user.ID, user.ID, user.ID)
+
+	status, err := store.readTargetManifest(context.Background(), "prod", "app-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(status.Manifest)
+	for _, forbidden := range []string{"CANARY-NO-LEAK", "CANARY-SECRET-KEY", "pg-private.internal", "secret-ns", "secret-app"} {
+		if strings.Contains(string(raw), forbidden) {
+			t.Fatalf("manifest leaked forbidden value %q: %s", forbidden, string(raw))
+		}
+	}
+	byRef := map[string]targetManifestResource{}
+	for _, r := range status.Manifest.Resources {
+		byRef[r.Ref] = r
+	}
+	repo := byRef["repository/repo-1"]
+	if repo.Kind != "repository" || repo.Attributes["provider"] != "CNB" || repo.Attributes["url"] != "https://cnb.cool/l8ai/ai/doops.sh" || repo.Attributes["default_branch"] != "main" || repo.Attributes["credential_ref"] != "git-cnb" || repo.Attributes["environment"] != "prod" {
+		t.Fatalf("unexpected repository manifest entry: %+v", repo)
+	}
+	img := byRef["image/img-1"]
+	if img.Attributes["registry"] != "docker.cnb.cool" || img.Attributes["repository"] != "l8ai/ai/doops.sh" || img.Attributes["version"] != "v0.3.88" {
+		t.Fatalf("unexpected image attributes: %+v", img)
+	}
+	db := byRef["database/db-1"]
+	if db.Attributes["engine"] != "PostgreSQL" || db.Attributes["database"] != "orders" || db.Attributes["host"] != "" {
+		t.Fatalf("unexpected database attributes: %+v", db)
+	}
+	mach := byRef["machine/m-app"]
+	if mach.Attributes["address"] != "10.10.0.8" {
+		t.Fatalf("unexpected machine attributes: %+v", mach)
+	}
+	sys := byRef["system/sys-edu"]
+	if sys.Attributes["owner"] != "alice" || sys.Attributes["deployments"] != "edu/web(db:edu_db)" {
+		t.Fatalf("unexpected system attributes: %+v", sys)
+	}
+	plug := byRef["plugin:dodns:zone/plug-1"]
+	if plug.Kind != "plugin:dodns:zone" || plug.Attributes["domain"] != "example.org" || plug.Attributes["api_token"] != "" {
+		t.Fatalf("unexpected plugin attributes: %+v", plug)
+	}
+	refs, err := executionResourceRefs(status.Manifest, json.RawMessage(`{"instruction":"clone https://cnb.cool/l8ai/ai/doops.sh"}`), "doops_agent_prompt", "")
+	if err != nil || !slices.Contains(refs, "repository/repo-1") {
+		t.Fatalf("executionResourceRefs missed repository URL match: refs=%v err=%v", refs, err)
+	}
+}

@@ -344,6 +344,36 @@ const demoCatalogRows = [
     details: { registry: "harbor.edu.example", repository: "ai/gpu-trainer", version: "3.1.0" },
     revision: 1,
   },
+  {
+    id: "repo-edu-portal",
+    kind: "repository" as const,
+    name: "教务门户源码仓库",
+    environment: "生产",
+    cluster: "prod-cn",
+    instance: "web-01",
+    details: {
+      provider: "CNB",
+      url: "https://cnb.cool/edu/edu-portal",
+      default_branch: "main",
+      credential_ref: "git-cnb-edu",
+    },
+    revision: 1,
+  },
+  {
+    id: "repo-doops-ops",
+    kind: "repository" as const,
+    name: "集群运维编排仓库",
+    environment: "共享",
+    cluster: "prod-cn",
+    instance: "web-02",
+    details: {
+      provider: "GitHub",
+      url: "https://github.com/edu-ops/cluster-manifests",
+      default_branch: "main",
+      credential_ref: "",
+    },
+    revision: 1,
+  },
 ] as {
   id: string
   kind: string

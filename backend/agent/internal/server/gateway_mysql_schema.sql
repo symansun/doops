@@ -257,6 +257,42 @@ CREATE TABLE platform_plugin_overrides (
     CHECK (enabled IN (0, 1))
 ) ENGINE=InnoDB;
 
+CREATE TABLE platform_model_policy (
+    id VARCHAR(16) PRIMARY KEY,
+    shared_credential_id VARCHAR(128) NOT NULL DEFAULT '',
+    updated_by VARCHAR(191) NOT NULL DEFAULT '',
+    updated_at VARCHAR(64) NOT NULL DEFAULT '',
+    CHECK (id = 'default')
+) ENGINE=InnoDB;
+
+CREATE TABLE target_model_policies (
+    cluster VARCHAR(128) NOT NULL,
+    instance VARCHAR(128) NOT NULL,
+    use_platform_model BIGINT NOT NULL DEFAULT 1,
+    updated_by VARCHAR(191) NOT NULL DEFAULT '',
+    updated_at VARCHAR(64) NOT NULL DEFAULT '',
+    PRIMARY KEY (cluster, instance),
+    CHECK (use_platform_model IN (0, 1))
+) ENGINE=InnoDB;
+
+CREATE TABLE platform_skill_policies (
+    skill_slug VARCHAR(128) PRIMARY KEY,
+    target_mode VARCHAR(16) NOT NULL DEFAULT 'targets',
+    updated_by VARCHAR(191) NOT NULL DEFAULT '',
+    updated_at_ms BIGINT NOT NULL DEFAULT 0,
+    CHECK (target_mode IN ('all', 'targets'))
+) ENGINE=InnoDB;
+
+CREATE TABLE platform_skill_target_bindings (
+    skill_slug VARCHAR(128) NOT NULL,
+    cluster VARCHAR(128) NOT NULL,
+    instance VARCHAR(128) NOT NULL,
+    created_by VARCHAR(191) NOT NULL DEFAULT '',
+    created_at_ms BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (skill_slug, cluster, instance),
+    KEY idx_platform_skill_bindings_target (cluster, instance)
+) ENGINE=InnoDB;
+
 CREATE TABLE platform_skills (
     slug VARCHAR(128) PRIMARY KEY,
     name VARCHAR(128) NOT NULL,

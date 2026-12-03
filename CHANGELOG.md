@@ -14,6 +14,63 @@
 - Gateway 启动时将既有旧巡检计划、运行、检查项和证据迁入 `monitor_schedules`、`monitor_runs`、`monitor_run_items`，完成后删除旧表。无法直接表达的人工代次、整改和回执信息保存在迁移后的 `checks_json` 与 `evidence_json` 中。
 - 合并 `inspect-vm-host` 与 `inspect-ssh-host` 为唯一的 `inspect-host` Skill。主机本机脚本采集和受管 SSH 按需核查共用一套结果契约与工作台，删除独立 SSH 主机看板。Top CPU 与 Top 内存进程现在作为主机工作台资源表展示。
 - 删除监控请求中的旧主机列表兼容字段和专用错误分支。旧客户端发送未知字段时统一返回 `invalid_monitor_run_json`，不会再保留独立旧入口。
+## [0.3.97] — 2026-12-02
+
+### Added
+
+- **新增「代码仓库」纯元数据资产台账（`repository`）**：在侧栏「资产台账」下新增由 `doops.delivery` 插件承载的「代码仓库」目录，复用 `inventory_resource_catalog` 登记托管平台（GitHub / GitLab / CNB / Gitea / 自建 Git）、HTTPS 仓库地址（拒绝内嵌账号密码、查询参数与敏感片段，按规范化主机/路径去重）、默认分支与可选受管 Git 凭据名（`credential_ref`，零密文存储），并支持一键跳转「AI 操作仓库」「构建镜像」与「Git 凭据」（自动筛选 `gitToken` 并提供返回路径）。
+- **全资产与 Agent 深度联动（`target.json` 非秘密坐标投影 + 一键 AI 排查）**：Gateway 向目标 Agent 同步的只读清单 `target.json` 现为 `repository`、`site`、`database`（严格省略 `host`/`port` 保持脱敏边界）、`image`、`machine`、`system`（仅当前目标部署摘要）及外部插件 `plugin:<slug>:<key>` 资源投影白名单非秘密 `attributes` 并在执行关联时匹配仓库 URL；前端「代码仓库 / 数据库 / 网站 / 镜像 / 机器台账 / 业务系统（按部署行）/ Agent 概览资源对账清单」全面打通「AI 排查 / AI 操作」与部署快捷跳转，点击自动切至对应在线目标并在 AI 助手预填结构化只读排查上下文。
+- **AI 助手原生 `@资源` 引用与「派任务」闭环**：在「AI 助手」与「终端 AI 协同」输入框接入 `@` 资源检索与芯片引用（覆盖代码仓库、数据库、网站、镜像、机器、业务系统、K8s 集群、目标实时清单、受管凭据元数据与已挂载 Skill，当前目标优先且全程零明文凭据），发送时自动注入结构化非秘密坐标；同步提供「派任务」弹窗，支持按 `@资源` 自动匹配单/多台在线 Agent 并经 AI 对话流式执行或 `POST /api/monitor/runs` 并行派发，留存可追踪的自动化执行报告。
+
+## [0.3.96] — 2026-12-02
+
+### Added
+
+- **应用中心（`app-center`）画廊视图**：新增平台内核固定导航入口「应用中心」（`?view=assets&area=apps`），集中展示全部已启用且对当前账号可见的系统内置、外部插件与本人专属自定义看板应用；支持按分类（全部 / 安全运维 / 基础设施 / 可观测 / 运维自动化 / 我的专属）与关键词检索，卡片内嵌实时 KPI 指标预览（按 32 对/批复用 `GET /v1/monitor/metrics/latest`，无样本时诚实展示「暂无采样」）并支持一键打开对应看板。
+- **管理员自有绑定目标的自定义 Skill 定时巡检**：允许平台管理员为本人拥有且已通过 `SkillAllowedOnTarget` 挂载到显式指定目标（`scope_mode=targets`）的自定义 Skill 创建并执行定时巡检计划；全网/标签范围（`all_online`/`tags`）、未挂载目标、非管理员或他人自定义 Skill 均保持严格 fail-closed 拒绝（`custom_skill_schedule_requires_targets` / `skill_target_not_bound` / `custom_skill_schedule_forbidden`），定时调度执行期同样复检创建者管理员身份、所有权与目标挂载。
+
+### Changed
+
+- **固定左侧导航栏结构**：停止将声明式 L2 插件逐一追加到左侧导航栏，全部 L2 看板统一收口至「应用中心」（保留 `plugin.yaml` `ui.slots.sidebar` 解析兼容与 `?view=plugin&plugin=skill.<slug>` 直达链接）；查看任一插件看板时左侧栏自动高亮「应用中心」，`<SkillPluginHost>` 顶栏新增「← 返回应用中心」与「插件中心」快捷返回。
+- 机器台账和态势感知不再把未配置采集目标的机器标记为“未接入 Agent”，统一显示为“待采样”，并移除对应筛选项。
+
+## [0.3.95] — 2026-12-02
+
+### Changed
+
+- **插件巡检明细表优化**：将通用资源表操作列文案由「协同 / 带入操作台」优化为「操作 / 详情 + 排查（或对应动作简称）」，新增行级「详情」弹窗以展示单条完整字段与可点击 URL 链接，并在超过 80 条记录时提供「展开全部」切换。
+
+## [0.3.94] — 2026-12-02
+
+### Fixed
+
+- **修复 AI 助手未绑定模型时 `/api/agent-sessions?view=snapshot` 503 循环刷新**：`AgentUiPanel` 的 `workspaceRuntime` 改为仅按 `[runtime]` 稳定缓存 Proxy 实例（不再依赖 `modelError.isModelConfigError`），彻底避免 503 切换错误态时反复触发 `AgentWorkspace` 重连循环，并新增静态守卫测试防止回归。
+
+## [0.3.93] — 2026-12-02
+
+### Fixed
+
+- **修复 AI 助手未绑定模型时的页面崩溃**：`AgentUiPanel` 屏蔽重复模型配置报错条时改用 Proxy 封装（`createErrorMaskedRuntime`）替代对象浅拷贝（`{ ...runtime }`），避免丢失 `AgentSessionRuntime` 原型方法导致 `TypeError: runtime.open is not a function` 崩溃。
+
+## [0.3.92] — 2026-12-02
+
+### Added
+
+- **Skill 按 Agent 持久化挂载与可用范围控制**：Gateway 新增 SQLite / MySQL 对齐的持久化策略与绑定表（`platform_skill_policies`、`platform_skill_target_bindings`）及管理接口（`PUT/GET /v1/skills/<slug>/targets` 与 `POST /v1/skills` `action: "set_targets"`）。内置系统 Skill 默认为 `all`（全部 Agent），自定义 Skill 默认为 `targets`（仅指定 Agent，初始为空白名单），避免全量同步误将私密或专有 Skill 推送至无关租户 Agent。
+- **实时挂载/卸载、重连自动恢复与执行面统一拦截**：保存挂载策略时对新增在线 Agent 立即下发挂载、对移出在线 Agent 立即下发 `doops_skill_sync(remove=true)` 卸载并写入审计；Agent 上线/重连时自动按持久化清单恢复已绑定 Skill 并清理离线期间解绑的残留 Skill；全量/单 Skill 同步、在线试跑（`POST /v1/skills` `action: "run"` / `POST /v1/monitor/runs`）及定时巡检调度（`monitor_schedules`）统一走 `SkillAllowedOnTarget` 校验，未挂载目标返回稳定错误码 `skill_target_not_bound`。
+- **插件中心 Skill 挂载管理界面**：在「插件中心 → Skill 能力包」每张 Skill 卡片展示挂载状态徽标（`全部 Agent` / `已挂载 N 个 Agent` / `未挂载`），并为有权限编辑的 Skill 提供「挂载 Agent」弹窗，支持模式切换、目标勾选与逐节点即时挂载/卸载回执展示。
+
+## [0.3.91] — 2026-12-01
+
+### Added
+
+- **平台公共模型与 Agent 级开关**：平台管理员可在「凭据」中将任意已激活的平台级 `modelProvider` 凭据设为「平台公共模型」（`PUT /v1/admin/model-policy`），并在「平台管理 → 实例」中为每个 Agent 独立开关「使用平台公共模型」（`use_platform_model`，默认开启，`PUT /v1/admin/targets/model-policy`）；开启的 Agent 上线即自动继承公共模型，关闭后立即清理该 Agent 的公共模型槽位。
+- **用户自带模型（BYOK）与多用户隔离**：普通用户可直接在 AI 助手或「凭据」页创建并绑定个人级（`personal`）`modelProvider` 凭据，与平台公共模型、其他用户的个人模型共存且互不冲突；Agent 侧以用户隔离命名空间（`u_<ownerHash>_*`）写入 `/root/.agent/settings.json`，Gateway 对 `doops_agent_prompt` 与终端 AI 按 `个人模型 > 目标专属平台模型 > 平台公共模型` 统一解析，禁止跨用户引用他人模型槽位。
+
+### Changed
+
+- **默认自动选中首个在线 Agent**：控制台首次登录、无历史记录或上次目标失效时，自动选中第一个在线目标（全离线时选第一个可用目标），单 Agent 账号无需再手动选择一次。
+- **AI 助手未绑定模型提示去重**：合并顶部警告横幅与会话内重复的红色报错条，并向普通用户开放直达「配置模型凭据」入口。
 
 ## [0.3.90] — 2026-11-30
 

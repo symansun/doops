@@ -264,7 +264,8 @@ func (h *GatewayHub) targetManifestRequest(w http.ResponseWriter, r *http.Reques
 
 func validManifestRef(ref string) bool {
 	parts := strings.Split(ref, "/")
-	if len(parts) < 2 || len(parts) > 3 || (!validObservationKind(parts[0]) && parts[0] != "system" && parts[0] != "credential" && parts[0] != "image") {
+	_, _, isPluginKind := parsePluginCatalogKind(parts[0])
+	if len(parts) < 2 || len(parts) > 3 || (!validObservationKind(parts[0]) && parts[0] != "system" && parts[0] != "credential" && parts[0] != "image" && parts[0] != "repository" && !isPluginKind) {
 		return false
 	}
 	for _, part := range parts[1:] {
