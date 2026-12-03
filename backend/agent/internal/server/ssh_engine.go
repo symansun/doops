@@ -18,7 +18,6 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
-	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 const defaultSSHConnectTimeout = 15 * time.Second
@@ -38,7 +37,18 @@ type sshDialSpec struct {
 	ConnectTimeout  time.Duration
 	StrictHostKey   string // "", "no", "accept-new", "yes"
 	KnownHostsFile  string
+	HostKeyMode     string
+	JumpHops        []sshJumpHopSpec
 	RedactionValues []string
+}
+
+type sshJumpHopSpec struct {
+	Host, Username, Password                   string
+	Port                                       int
+	PrivateKeyPEM, Passphrase                  []byte
+	AuthHandle                                 string
+	StrictHostKey, KnownHostsFile, HostKeyMode string
+	ConnectTimeout                             time.Duration
 }
 
 type sshConnection struct {
@@ -209,7 +219,62 @@ func dialSSH(ctx context.Context, spec sshDialSpec) (*sshConnection, error) {
 		return d.DialContext(dctx, network, addr)
 	}
 
-	if strings.TrimSpace(spec.ProxyJump) != "" {
+	if len(spec.JumpHops) > 0 {
+		for index := range spec.JumpHops {
+			h := spec.JumpHops[index]
+			if strings.TrimSpace(h.AuthHandle) != "" {
+				consumed, authErr := consumeSSHAuthHandle(h.AuthHandle)
+				if authErr != nil {
+					closeJumps()
+					return nil, fmt.Errorf("jump_auth_failed hop=%d: %w", index+1, authErr)
+				}
+				h.Username, h.Password, h.PrivateKeyPEM, h.Passphrase = consumed.Username, consumed.Password, consumed.PrivateKey, consumed.Passphrase
+				defer consumed.Wipe()
+			}
+			host := strings.TrimSpace(h.Host)
+			if host == "" {
+				closeJumps()
+				return nil, fmt.Errorf("jump_unreachable hop=%d: host is empty", index+1)
+			}
+			port := h.Port
+			if port <= 0 {
+				port = 22
+			}
+			userName := strings.TrimSpace(h.Username)
+			if userName == "" {
+				userName = username
+			}
+			hopTimeout := h.ConnectTimeout
+			if hopTimeout <= 0 {
+				hopTimeout = timeout
+			}
+			hopAuth, closer, authErr := buildSSHAuthMethods(sshDialSpec{Password: h.Password, PrivateKeyPEM: h.PrivateKeyPEM, Passphrase: h.Passphrase})
+			if authErr != nil {
+				closeJumps()
+				return nil, fmt.Errorf("jump_auth_failed hop=%d: %w", index+1, authErr)
+			}
+			if closer != nil {
+				defer closer.Close()
+			}
+			hopCB, cbErr := buildSSHHostKeyCallback(sshDialSpec{StrictHostKey: h.StrictHostKey, KnownHostsFile: h.KnownHostsFile, HostKeyMode: h.HostKeyMode})
+			if cbErr != nil {
+				closeJumps()
+				return nil, fmt.Errorf("jump_auth_failed hop=%d: %w", index+1, cbErr)
+			}
+			hopAddr := net.JoinHostPort(host, strconv.Itoa(port))
+			rawConn, dialErr := dialNet(ctx, hopAddr)
+			if dialErr != nil {
+				closeJumps()
+				return nil, fmt.Errorf("jump_unreachable hop=%d: %w", index+1, dialErr)
+			}
+			jumpClient, handshakeErr := handshakeSSHClient(ctx, rawConn, hopAddr, &ssh.ClientConfig{User: userName, Auth: hopAuth, HostKeyCallback: hopCB, Timeout: hopTimeout}, hopTimeout)
+			if handshakeErr != nil {
+				closeJumps()
+				return nil, fmt.Errorf("jump_auth_failed hop=%d: %w", index+1, handshakeErr)
+			}
+			jumps = append(jumps, jumpClient)
+		}
+	} else if strings.TrimSpace(spec.ProxyJump) != "" {
 		for _, hop := range strings.Split(spec.ProxyJump, ",") {
 			hop = strings.TrimSpace(hop)
 			if hop == "" {
@@ -385,25 +450,7 @@ func buildSSHAuthMethods(spec sshDialSpec) ([]ssh.AuthMethod, io.Closer, error) 
 }
 
 func buildSSHHostKeyCallback(spec sshDialSpec) (ssh.HostKeyCallback, error) {
-	if strings.EqualFold(strings.TrimSpace(spec.StrictHostKey), "yes") {
-		khPath := strings.TrimSpace(spec.KnownHostsFile)
-		if khPath == "" {
-			if home, err := os.UserHomeDir(); err == nil && home != "" {
-				khPath = filepath.Join(home, ".ssh", "known_hosts")
-			}
-		} else {
-			khPath = expandHomePath(khPath)
-		}
-		if khPath == "" || khPath == "/dev/null" {
-			return nil, errors.New("StrictHostKeyChecking=yes requires a readable UserKnownHostsFile")
-		}
-		cb, err := knownhosts.New(khPath)
-		if err != nil {
-			return nil, fmt.Errorf("load known_hosts %s: %w", khPath, err)
-		}
-		return cb, nil
-	}
-	return ssh.InsecureIgnoreHostKey(), nil
+	return newSSHHostKeyCallback(spec)
 }
 
 func splitSSHTarget(raw, defaultUser string, defaultPort int) (username, host string, port int) {

@@ -58,19 +58,38 @@ type SSHParams struct {
 // Cursor 是「已消费到的绝对字节位置」，由 read 返回的 cursor 原样回传即可增量拉取。
 // 当 op=open 携带 SSHHost/MachineID/CredentialRef 时，复用同一套 Gateway 取密与 Agent 纯 Go SSH 内核。
 type TerminalParams struct {
-	SessionID     string `json:"session_id"`
-	Op            string `json:"op"`
-	Term          string `json:"term,omitempty"`
-	Data          string `json:"data,omitempty"`
-	Cursor        int64  `json:"cursor,omitempty"`
-	Cols          int    `json:"cols,omitempty"`
-	Rows          int    `json:"rows,omitempty"`
-	SSHHost       string `json:"ssh_host,omitempty"`
-	SSHPort       int    `json:"ssh_port,omitempty"`
-	SSHUsername   string `json:"ssh_username,omitempty"`
-	CredentialRef string `json:"credential_ref,omitempty"`
-	MachineID     string `json:"machine_id,omitempty"`
-	SSHAuthHandle string `json:"ssh_auth_handle,omitempty"`
+	SessionID         string       `json:"session_id"`
+	Op                string       `json:"op"`
+	Term              string       `json:"term,omitempty"`
+	Data              string       `json:"data,omitempty"`
+	Cursor            int64        `json:"cursor,omitempty"`
+	Cols              int          `json:"cols,omitempty"`
+	Rows              int          `json:"rows,omitempty"`
+	SSHHost           string       `json:"ssh_host,omitempty"`
+	SSHPort           int          `json:"ssh_port,omitempty"`
+	SSHUsername       string       `json:"ssh_username,omitempty"`
+	CredentialRef     string       `json:"credential_ref,omitempty"`
+	MachineID         string       `json:"machine_id,omitempty"`
+	SSHAuthHandle     string       `json:"ssh_auth_handle,omitempty"`
+	SSHStrictHostKey  string       `json:"ssh_strict_host_key,omitempty"`
+	SSHKnownHostsFile string       `json:"ssh_known_hosts_file,omitempty"`
+	SSHProxyJump      string       `json:"ssh_proxy_jump,omitempty"`
+	SSHHostKeyMode    string       `json:"ssh_host_key_mode,omitempty"`
+	SSHJumpHops       []SSHJumpHop `json:"ssh_jump_hops,omitempty"`
+}
+
+type SSHJumpHop struct {
+	Host              string `json:"host,omitempty"`
+	Port              int    `json:"port,omitempty"`
+	Username          string `json:"username,omitempty"`
+	Password          string `json:"password,omitempty"`
+	PrivateKeyPEM     string `json:"private_key_pem,omitempty"`
+	Passphrase        string `json:"passphrase,omitempty"`
+	AuthHandle        string `json:"auth_handle,omitempty"`
+	StrictHostKey     string `json:"strict_host_key,omitempty"`
+	KnownHostsFile    string `json:"known_hosts_file,omitempty"`
+	HostKeyMode       string `json:"host_key_mode,omitempty"`
+	ConnectTimeoutSec int    `json:"connect_timeout_sec,omitempty"`
 }
 
 // ToolCallParams 用于 MCP tools/call 标准入参。

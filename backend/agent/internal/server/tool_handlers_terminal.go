@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/user/doops/agent/api"
@@ -93,6 +94,17 @@ func (gw *Gateway) handleToolTerminal(call toolInvocation) {
 			if specErr != nil {
 				writeJSON(buildErrorResponse(reqID, -32602, specErr.Error()))
 				return
+			}
+			spec.StrictHostKey = strings.ToLower(strings.TrimSpace(args.SSHStrictHostKey))
+			spec.KnownHostsFile = args.SSHKnownHostsFile
+			spec.ProxyJump = args.SSHProxyJump
+			spec.HostKeyMode = args.SSHHostKeyMode
+			for _, hop := range args.SSHJumpHops {
+				h := sshJumpHopSpec{Host: strings.TrimSpace(hop.Host), Port: hop.Port, Username: strings.TrimSpace(hop.Username), AuthHandle: strings.TrimSpace(hop.AuthHandle), StrictHostKey: hop.StrictHostKey, KnownHostsFile: hop.KnownHostsFile, HostKeyMode: hop.HostKeyMode}
+				if hop.ConnectTimeoutSec > 0 {
+					h.ConnectTimeout = time.Duration(hop.ConnectTimeoutSec) * time.Second
+				}
+				spec.JumpHops = append(spec.JumpHops, h)
 			}
 			if strings.TrimSpace(args.SSHAuthHandle) != "" {
 				consumed, authErr := consumeSSHAuthHandle(args.SSHAuthHandle)
