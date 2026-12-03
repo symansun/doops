@@ -1,5 +1,6 @@
 import { TOOLS } from "@/lib/gateway"
 import { gatewayPolicyResponse, readAllowedAuth } from "@/lib/gateway-policy"
+import { forwardClientHeaders } from "@/lib/server/console-forward"
 import {
   defaultGatewayWsPool,
   extractTerminalToolPayload,
@@ -96,7 +97,7 @@ export async function POST(req: Request) {
 
   try {
     const raw = await defaultGatewayWsPool.callTool(
-      { gateway, token, cluster, instance },
+      { gateway, token, cluster, instance, clientHeaders: forwardClientHeaders(req) },
       TOOLS.terminal,
       args,
       { signal: req.signal },

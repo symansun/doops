@@ -180,10 +180,10 @@ func (h *GatewayHub) auditAdminMutation(route string, next http.HandlerFunc) htt
 			session = "admin-token-create"
 		}
 		id, err := h.store.startMutationAudit(AuditEvent{
-			UserID: auth.UserID, TokenID: auth.TokenID, Action: ActionAdmin,
+			Action:  ActionAdmin,
 			Cluster: adminAuditLabel(cluster), Instance: adminAuditLabel(instance),
 			Session: session, CommandSummary: metadata.summary(),
-		})
+		}.withAuth(auth))
 		if err != nil {
 			http.Error(w, "audit_unavailable", http.StatusServiceUnavailable)
 			return

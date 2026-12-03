@@ -900,12 +900,10 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 			return
 		}
 		auditID, _ := h.store.StartAudit(AuditEvent{
-			UserID:         auth.UserID,
-			TokenID:        auth.TokenID,
 			Action:         GatewayAction("skill:" + action),
 			Session:        "skills-registry",
 			CommandSummary: fmt.Sprintf("action=%s slug=%s", action, slug),
-		})
+		}.withAuth(auth))
 		auditStatus := "success"
 		auditErr := ""
 		defer func() {

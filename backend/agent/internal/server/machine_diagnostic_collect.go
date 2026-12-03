@@ -68,7 +68,7 @@ func (h *GatewayHub) collectMachineDiagnostic(r *http.Request, auth TokenAuth) (
 	default:
 		return nil, monitorErr(400, "invalid_diagnostic_request")
 	}
-	audit, err := h.store.StartAudit(AuditEvent{UserID: auth.UserID, TokenID: auth.TokenID, Cluster: req.Cluster, Instance: req.Instance, Session: "machine-diagnostic", Action: GatewayAction("machine:diagnostic:" + req.Action), CommandSummary: req.AssetID})
+	audit, err := h.store.StartAudit(AuditEvent{Cluster: req.Cluster, Instance: req.Instance, Session: "machine-diagnostic", Action: GatewayAction("machine:diagnostic:" + req.Action), CommandSummary: req.AssetID}.withAuth(auth))
 	if err != nil {
 		return nil, err
 	}

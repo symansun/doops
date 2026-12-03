@@ -21,6 +21,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		}
 		return writeJSON(buildErrorResponse(req.ID, -32603, "gateway_auth_unavailable"))
 	}
+	h.store.TouchTokenUsage(auth.TokenID, auth.ClientIP, time.Now().UTC())
 	ctx = contextWithInternalAuditAuth(ctx, auth)
 	var params api.ToolCallParams
 	if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -175,8 +176,6 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 	var observedModel = initialModel
 	var observedInputTokens, observedOutputTokens, observedTotalTokens int64
 	auditID, auditErr := startAudit(AuditEvent{
-		UserID:         auth.UserID,
-		TokenID:        auth.TokenID,
 		Cluster:        cluster,
 		Instance:       instance,
 		Action:         action,
@@ -186,7 +185,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		Digest:         digest,
 		Model:          initialModel,
 		StartedAt:      time.Now().UTC(),
-	})
+	}.withAuth(auth))
 	if auditErr != nil {
 		writeJSON(buildErrorResponse(req.ID, -32603, "audit_unavailable"))
 		return nil

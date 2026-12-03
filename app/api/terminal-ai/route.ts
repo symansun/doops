@@ -1,4 +1,5 @@
 import { gatewayPolicyResponse, readAllowedAuth } from "@/lib/gateway-policy"
+import { forwardClientHeaders } from "@/lib/server/console-forward"
 import { rejectCrossOriginMutation } from "@/lib/server/same-origin"
 
 export const runtime = "nodejs"
@@ -73,6 +74,7 @@ export async function POST(req: Request) {
     const upstream = await fetch(`${gateway}/v1/terminal/ai`, {
       method: "POST",
       headers: {
+        ...forwardClientHeaders(req),
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
         Accept: "application/json",

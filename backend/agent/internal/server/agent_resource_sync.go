@@ -237,7 +237,7 @@ func (h *GatewayHub) targetManifestRequest(w http.ResponseWriter, r *http.Reques
 		}
 		syncCtx, cancel := context.WithTimeout(ctx, agentResourceProbeTimeout+8*time.Second)
 		defer cancel()
-		auditID, err := h.store.StartAudit(AuditEvent{UserID: auth.UserID, TokenID: auth.TokenID, Cluster: req.Cluster, Instance: req.Instance, Action: GatewayAction("target_manifest:refresh")})
+		auditID, err := h.store.StartAudit(AuditEvent{Cluster: req.Cluster, Instance: req.Instance, Action: GatewayAction("target_manifest:refresh")}.withAuth(auth))
 		if err != nil {
 			return targetManifestStatus{}, err
 		}

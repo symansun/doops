@@ -61,6 +61,8 @@ func (s *GatewayStore) migrate() error {
 			revoked_at TEXT NOT NULL DEFAULT '',
 			created_at TEXT NOT NULL,
 			issued_via TEXT NOT NULL DEFAULT '',
+			last_used_at TEXT NOT NULL DEFAULT '',
+			last_used_ip TEXT NOT NULL DEFAULT '',
 			FOREIGN KEY(user_id) REFERENCES users(id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_tokens_kind ON tokens(kind)`,
@@ -155,8 +157,12 @@ func (s *GatewayStore) migrate() error {
 		`CREATE TABLE IF NOT EXISTS audit_events (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			user_id TEXT NOT NULL DEFAULT '',
-				token_id TEXT NOT NULL DEFAULT '',
-				cluster TEXT NOT NULL DEFAULT '',
+			username TEXT NOT NULL DEFAULT '',
+			token_id TEXT NOT NULL DEFAULT '',
+			token_name TEXT NOT NULL DEFAULT '',
+			client_ip TEXT NOT NULL DEFAULT '',
+			user_agent TEXT NOT NULL DEFAULT '',
+			cluster TEXT NOT NULL DEFAULT '',
 				instance TEXT NOT NULL DEFAULT '',
 				credential_id TEXT NOT NULL DEFAULT '',
 				credential_version_id TEXT NOT NULL DEFAULT '',
@@ -628,6 +634,12 @@ func (s *GatewayStore) migrate() error {
 	if err := s.ensureColumn("tokens", "issued_via", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	if err := s.ensureColumn("tokens", "last_used_at", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := s.ensureColumn("tokens", "last_used_ip", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
 	if err := s.backfillPasswordLoginTokens(); err != nil {
 		return err
 	}
@@ -665,6 +677,10 @@ func (s *GatewayStore) migrate() error {
 		{"output_tokens", "INTEGER NOT NULL DEFAULT 0"},
 		{"total_tokens", "INTEGER NOT NULL DEFAULT 0"},
 		{"started_at_ms", "INTEGER NOT NULL DEFAULT 0"},
+		{"username", "TEXT NOT NULL DEFAULT ''"},
+		{"token_name", "TEXT NOT NULL DEFAULT ''"},
+		{"client_ip", "TEXT NOT NULL DEFAULT ''"},
+		{"user_agent", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := s.ensureColumn("audit_events", column.name, column.definition); err != nil {
 			return err

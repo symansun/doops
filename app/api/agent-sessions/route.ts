@@ -4,6 +4,7 @@ import { CommandEnvelopeSchema, CommandReceiptSchema, SessionCursorSchema, Sessi
 import { gatewayPolicyResponse, readAllowedAuth } from "@/lib/gateway-policy"
 import { AgentGatewayError, type AgentGatewayContext } from "@/lib/server/agent-gateway-rpc"
 import { authorizedAgentSession, executeAgentCommand, listAgentSessions } from "@/lib/server/agent-session"
+import { forwardClientHeaders } from "@/lib/server/console-forward"
 import { rejectCrossOriginMutation, rejectCrossOriginRead } from "@/lib/server/same-origin"
 
 export const runtime = "nodejs"
@@ -81,7 +82,7 @@ function targetContext(req: Request, body: unknown): Omit<AgentGatewayContext, "
       throw new AgentGatewayError(`需要有效 ${key}`, 400)
     }
   }
-  return { ...auth, cluster: scope.cluster as string, instance: scope.instance as string }
+  return { ...auth, cluster: scope.cluster as string, instance: scope.instance as string, clientHeaders: forwardClientHeaders(req) }
 }
 
 function context(req: Request, body: unknown): AgentGatewayContext {

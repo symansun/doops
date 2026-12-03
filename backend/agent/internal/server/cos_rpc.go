@@ -71,15 +71,13 @@ func (h *ClientService) handleCOSToolCall(ctx context.Context, auth TokenAuth, c
 		summary += " path=" + path
 	}
 	auditID, auditErr := h.store.StartAudit(AuditEvent{
-		UserID:         auth.UserID,
-		TokenID:        auth.TokenID,
 		Cluster:        cluster,
 		Instance:       instance,
 		Action:         cosAuditAction(args.Operation),
 		Session:        strings.TrimSpace(args.SessionID),
 		CommandSummary: summary,
 		StartedAt:      time.Now().UTC(),
-	})
+	}.withAuth(auth))
 	if auditErr != nil {
 		return writeJSON(buildErrorResponse(req.ID, -32603, "audit_unavailable"))
 	}

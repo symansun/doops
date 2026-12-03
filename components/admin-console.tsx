@@ -1151,6 +1151,7 @@ function TokensView({ session }: { session: Session }) {
               <TableHead>前缀</TableHead>
               <TableHead>状态</TableHead>
               <TableHead>创建时间</TableHead>
+              <TableHead>最近使用</TableHead>
               <TableHead>过期时间</TableHead>
               <TableHead className="text-right">操作</TableHead>
             </TableRow>
@@ -1160,7 +1161,7 @@ function TokensView({ session }: { session: Session }) {
             return (
               <TableBody key={group.key || "unknown"}>
                 <TableRow className={`bg-muted/40 ${group.userDisabled ? "opacity-60" : ""}`}>
-                  <TableCell colSpan={6} className="py-2">
+                  <TableCell colSpan={7} className="py-2">
                     <button
                       type="button"
                       aria-expanded={!collapsed}
@@ -1192,6 +1193,16 @@ function TokensView({ session }: { session: Session }) {
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">{fmtTime(t.created_at)}</TableCell>
                       <TableCell className="text-xs text-muted-foreground">
+                        {gatewayTime(t.last_used_at) === null && !t.last_used_ip ? (
+                          "未使用"
+                        ) : (
+                          <div className="flex flex-col gap-0.5">
+                            <span>{gatewayTime(t.last_used_at) === null ? "—" : fmtTime(t.last_used_at)}</span>
+                            {t.last_used_ip && <span className="font-mono text-2xs text-muted-foreground">{t.last_used_ip}</span>}
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
                         {gatewayTime(t.expires_at) === null ? "不过期" : fmtTime(t.expires_at)}
                       </TableCell>
                       <TableCell>
@@ -1216,7 +1227,7 @@ function TokensView({ session }: { session: Session }) {
           {!groups.length && !loading && (
             <TableBody>
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
+                <TableCell colSpan={7} className="py-8 text-center text-sm text-muted-foreground">
                   {rows.length ? "没有未撤销的令牌，已撤销令牌已隐藏" : "暂无令牌"}
                 </TableCell>
               </TableRow>

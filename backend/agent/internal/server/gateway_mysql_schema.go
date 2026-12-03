@@ -63,6 +63,9 @@ var (
 	// MCB-01: runtime table upgrade for inventory_machine_credentials.
 	errGatewayMySQLMachineCredInspect = errors.New("mysql_machine_credentials_table_inspect_failed")
 	errGatewayMySQLMachineCredUpgrade = errors.New("mysql_machine_credentials_table_upgrade_failed")
+	// AUD-01: runtime column and index upgrade for audit_events context fields and tokens last_used tracking.
+	errGatewayMySQLAuditContextInspect = errors.New("mysql_audit_context_inspect_failed")
+	errGatewayMySQLAuditContextUpgrade = errors.New("mysql_audit_context_upgrade_failed")
 
 	gatewayMySQLIdentPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 )
@@ -641,6 +644,87 @@ func gatewayMySQLEnsurePluginPhase2Columns(ctx context.Context, db *sql.DB) ([]s
 			return added, fmt.Errorf("%w: %s.%s: %v", errGatewayMySQLPluginPhase2Upgrade, spec.table, spec.column, err)
 		}
 		added = append(added, spec.table+"."+spec.column)
+	}
+	return added, nil
+}
+
+// gatewayMySQLEnsureAuditContextSchema adds actor/IP/UA snapshot columns and
+// lookup indexes on audit_events plus last_used_at/last_used_ip on tokens for
+// already-installed MySQL 5.7/8.x databases without touching fresh installs.
+func gatewayMySQLEnsureAuditContextSchema(ctx context.Context, db *sql.DB) ([]string, error) {
+	columns := []struct {
+		table      string
+		column     string
+		definition string
+	}{
+		{table: "audit_events", column: "username", definition: "VARCHAR(128) NOT NULL DEFAULT ''"},
+		{table: "audit_events", column: "token_name", definition: "VARCHAR(128) NOT NULL DEFAULT ''"},
+		{table: "audit_events", column: "client_ip", definition: "VARCHAR(64) NOT NULL DEFAULT ''"},
+		{table: "audit_events", column: "user_agent", definition: "VARCHAR(256) NOT NULL DEFAULT ''"},
+		{table: "tokens", column: "last_used_at", definition: "VARCHAR(64) NOT NULL DEFAULT ''"},
+		{table: "tokens", column: "last_used_ip", definition: "VARCHAR(64) NOT NULL DEFAULT ''"},
+	}
+	added := make([]string, 0, len(columns)+3)
+	for _, spec := range columns {
+		var tablePresent int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.TABLES
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND TABLE_TYPE = 'BASE TABLE'`,
+			spec.table).Scan(&tablePresent); err != nil {
+			return added, fmt.Errorf("%w: %s: %v", errGatewayMySQLAuditContextInspect, spec.table, err)
+		}
+		if tablePresent == 0 {
+			continue
+		}
+		var present int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.COLUMNS
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+			spec.table, spec.column).Scan(&present); err != nil {
+			return added, fmt.Errorf("%w: %s.%s: %v", errGatewayMySQLAuditContextInspect, spec.table, spec.column, err)
+		}
+		if present > 0 {
+			continue
+		}
+		statement := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s",
+			gatewayMySQLIdentifier(spec.table), gatewayMySQLIdentifier(spec.column), spec.definition)
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			return added, fmt.Errorf("%w: %s.%s: %v", errGatewayMySQLAuditContextUpgrade, spec.table, spec.column, err)
+		}
+		added = append(added, spec.table+"."+spec.column)
+	}
+	indexes := []struct {
+		table string
+		name  string
+		expr  string
+	}{
+		{table: "audit_events", name: "idx_audit_client_ip_id", expr: "(client_ip, id DESC)"},
+		{table: "audit_events", name: "idx_audit_token_id", expr: "(token_id, id DESC)"},
+		{table: "audit_events", name: "idx_audit_username_id", expr: "(username, id DESC)"},
+	}
+	for _, spec := range indexes {
+		var tablePresent int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.TABLES
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND TABLE_TYPE = 'BASE TABLE'`,
+			spec.table).Scan(&tablePresent); err != nil {
+			return added, fmt.Errorf("%w: %s: %v", errGatewayMySQLAuditContextInspect, spec.table, err)
+		}
+		if tablePresent == 0 {
+			continue
+		}
+		var present int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.STATISTICS
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?`,
+			spec.table, spec.name).Scan(&present); err != nil {
+			return added, fmt.Errorf("%w: %s.%s: %v", errGatewayMySQLAuditContextInspect, spec.table, spec.name, err)
+		}
+		if present > 0 {
+			continue
+		}
+		statement := fmt.Sprintf("ALTER TABLE %s ADD INDEX %s %s",
+			gatewayMySQLIdentifier(spec.table), gatewayMySQLIdentifier(spec.name), spec.expr)
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			return added, fmt.Errorf("%w: %s.%s: %v", errGatewayMySQLAuditContextUpgrade, spec.table, spec.name, err)
+		}
+		added = append(added, spec.table+"."+spec.name)
 	}
 	return added, nil
 }

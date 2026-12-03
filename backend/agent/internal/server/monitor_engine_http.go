@@ -140,12 +140,10 @@ func (h *GatewayHub) HandleMonitorSchedules(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		auditID, _ := h.store.StartAudit(AuditEvent{
-			UserID:         auth.UserID,
-			TokenID:        auth.TokenID,
 			Action:         GatewayAction("monitor:schedule:" + req.Action),
 			Session:        "monitor-schedule",
 			CommandSummary: req.Name + " " + req.ID,
-		})
+		}.withAuth(auth))
 		res, code, msg, status := h.applyMonitorScheduleMutation(r, auth, req)
 		if status != http.StatusOK {
 			if auditID > 0 {

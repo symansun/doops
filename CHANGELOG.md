@@ -8,6 +8,15 @@
 
 ## [Unreleased]
 
+### Security
+
+- **登录与全链路操作审计增强（来源 IP / UA / 操作者快照 / 令牌溯源）**：
+  - 补全 `POST /v1/auth/login` 审计事件：`auth:login`（成功，fail-closed，审计失败自动吊销刚签发令牌）、`auth:login_failed`（认证失败与停用账号，对外仍统一返回 `401 gateway_login_invalid_credentials` 防枚举）、`auth:login_rate_limited`（触发 429 限流），严禁记录密码或 Token 明文。
+  - 扩展 `audit_events` 与 `GET /v1/audit`（兼容 SQLite、MySQL 5.7/8.x 自动平滑迁移、`DOOPS_AUDIT_STORAGE=file` JSONL 与 COS 归档导出）：新增 `username`、`token_name`、`client_ip`、`user_agent` 并在 RPC（`exec`/`ask`/`read`/`write`/`push`/`pull`/`agent:upgrade` 等）、Git 隧道、管理变更、账号自助、凭据、后台任务取消（`background:cancel`）、终端 AI 与巡检/资产全链路透传；`GET /v1/audit` 新增 `client_ip`、`username`、`token_id` 精确筛选并保持非管理员隔离边界。
+  - 统一可信真实客户端 IP 解析：仅当请求携带 `DOOPS_CONSOLE_FORWARD_SECRET` 合法 HMAC 签名头或来自 loopback/私网反代时采信转发 IP，公网直连忽略伪造转发头直接取 `RemoteAddr`；Web 控制台所有 BFF 路由与 WebSocket 桥接统一透传签名客户端 IP 与清理后的 `User-Agent`（终端 WS 连接池按 IP/UA 隔离防跨源误归因）。
+  - `tokens` 表新增 `last_used_at` / `last_used_ip`（60 秒轻量节流 + 来源 IP 变化即时刷盘，避免热路径写放大），通过 `GET /v1/admin/tokens` 返回并在控制台「平台管理 → 令牌」与「审计记录」页面展示与筛选。
+- **内置挖矿检测与主机安全巡检加固**：强化内置 `gpu-governance`、`host-security` 与 `inspect-host` Skill，扩展 `/root/prl*`、`/opt/prl*`、`/tmp/prl*`、`/var/tmp/prl*`、`keeper-*.sh` 与常见 GPU/CPU 挖矿进程、矿池外联及持久化痕迹扫描，并补齐自动化回归测试。
+
 ## [0.3.101] — 2026-12-03
 
 ### Fixed

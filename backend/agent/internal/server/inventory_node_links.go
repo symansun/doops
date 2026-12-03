@@ -123,7 +123,7 @@ func readInventoryNodeLinks(ctx context.Context, db inventoryReader, auth TokenA
 }
 
 func (s *GatewayStore) changeNodeLink(ctx context.Context, auth TokenAuth, req nodeLinkRequest, valid bool) error {
-	event := AuditEvent{UserID: auth.UserID, TokenID: auth.TokenID, Session: "node-links-" + randomHex(10), Action: "inventory:node:request"}
+	event := AuditEvent{Session: "node-links-" + randomHex(10), Action: "inventory:node:request"}.withAuth(auth)
 	if valid {
 		event.Action = GatewayAction("inventory:node:" + req.Action)
 		event.Cluster, event.Instance = req.Cluster, req.Instance

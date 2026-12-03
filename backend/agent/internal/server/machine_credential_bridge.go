@@ -391,12 +391,10 @@ func (h *GatewayHub) verifyMachineInventorySSH(ctx context.Context, auth TokenAu
 		return nil, err
 	}
 	auditID, auditErr := h.store.StartAudit(AuditEvent{
-		UserID:         auth.UserID,
-		TokenID:        auth.TokenID,
 		Action:         "inventory:machine:verify_ssh",
 		Session:        "machine-inventory",
 		CommandSummary: fmt.Sprintf("count=%d", len(assetIDs)),
-	})
+	}.withAuth(auth))
 	if auditErr != nil {
 		return nil, machineInventoryProblem{http.StatusServiceUnavailable, "audit_unavailable", "audit unavailable"}
 	}

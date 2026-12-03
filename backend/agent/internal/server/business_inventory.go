@@ -85,7 +85,7 @@ func (s *GatewayStore) postBusinessInventory(ctx context.Context, auth TokenAuth
 	if req.Action == "create" || req.Action == "update" {
 		action = req.Action
 	}
-	event := AuditEvent{Action: GatewayAction("inventory:system:" + action), UserID: auth.UserID, TokenID: auth.TokenID, Session: "business-inventory-" + randomHex(10)}
+	event := AuditEvent{Action: GatewayAction("inventory:system:" + action), Session: "business-inventory-" + randomHex(10)}.withAuth(auth)
 	if req.System != nil && safeMachineID(req.System.AssetID) {
 		event.CommandSummary = "asset_id=" + req.System.AssetID
 	}

@@ -1,4 +1,5 @@
 import { gatewayPolicyResponse, readAllowedAuth } from "@/lib/gateway-policy"
+import { forwardClientHeaders } from "@/lib/server/console-forward"
 import { gatewayProxyErrorResponse, gatewayUnreachableResponse } from "@/lib/server/gateway-errors"
 
 export const runtime = "nodejs"
@@ -19,6 +20,7 @@ export async function GET(req: Request) {
     }
 
     const headers: Record<string, string> = {
+      ...forwardClientHeaders(req),
       Authorization: `Bearer ${token}`,
       Accept: "application/json",
     }
