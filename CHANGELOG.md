@@ -8,6 +8,30 @@
 
 ## [Unreleased]
 
+## [0.3.105] — 2026-12-04
+
+### Security
+
+- **秘密脱敏引擎性能优化、PEM 断行安全闭环与终端 AI 出站脱敏**：
+  - 将 `redactSecretText` 正则编译由热路径迁移至包初始化预编译，新增 ASCII 大小写无关快速路径（纯净日志零额外内存分配、`~1.2 µs/op`），新增基于行状态机的 PEM 私钥区块 fail-closed 脱敏（即使私钥块被截断丢失 `END` 行也会遮盖尾部载荷），并补充 JWT、云厂商密钥、凭据 URL 与 CLI 敏感旗标规则。
+  - `POST /v1/terminal/ai` 发往上游模型前默认对提问正文与终端上下文执行脱敏（`DOOPS_TERMINAL_AI_REDACTION` 默认 `redact`，不阻断正常提问，可按需设为 `audit` 或 `off` 关闭）。
+- **SSH 主机指纹 Warn-First `accept-new` 校验与原子 `known_hosts` 写回**：
+  - 新增 `ssh_hostkey.go` 主机密钥回调：`strict_host_key` 留空时保持存量兼容透传；设为 `accept-new` 时通过 `0600` 临时文件原子替换写入 `known_hosts`，并默认采用 **Warn-First**（`host_key_mode=warn`）在指纹变更时记录明确告警而不阻断重建虚机运维，显式指定 `host_key_mode=strict` 或 `strict_host_key=yes` 时严格拒绝变更。
+
+### Added
+
+- **多跳 SSH 跳板独立凭据（`JumpHops`）与远程 SSH PTY 参数完整透传**：
+  - `doops_terminal op=open` 补齐 `ssh_host`、`ssh_port`、`ssh_user`、`ssh_options`、`jump_hops`、`strict_host_key`、`host_key_mode` 参数定义与转发，不再在 JSON 解码阶段静默丢弃。
+  - 纯 Go SSH 引擎支持 `JumpHops` 每跳独立用户名与受管 `AuthHandle` 凭据（含真实双跳内存 SSH 服务端端到端测试）。
+- **确定性只读受管 SSH 主机巡检通道（`doops_ssh_inspect`）**：
+  - 新增 `doops_ssh_inspect` 内部工具并接入 Gateway `prepareSSHRuntimeAuth` 受管取密链路（支持 `machine_id` 与 `credential_ref`），拒绝任意自定义命令，通过固定只读 Linux/容器基线探针与独立超时输出与 `inspect-host` 同口径的 `metrics[]`、`checks[]`、`charts[]` 及细粒度建连错误分类。
+
+### Fixed
+
+- **交互终端超长输入显式报错与有序分片、并发开启容量原子预占**：
+  - Agent 侧 `doops_terminal op=input` 对超过 64 KiB 的单次输入改为返回显式 JSON-RPC `-32602` 错误且零字节写入后端，消除静默截断造成命令被腰斩执行的安全隐患；Web 控制台发送队列自动按 32 KiB UTF-8 字符安全边界有序分片发送大段粘贴内容。
+  - `terminalManager` 为本地 PTY 与远程 SSH 终端开启增加原子 `pending` 容量预占与失败自动释放机制，消除并发开启绕过单会话 4 终端 / 全局 32 终端上限的竞态窗口。
+
 ## [0.3.104] — 2026-12-04
 
 ### Security

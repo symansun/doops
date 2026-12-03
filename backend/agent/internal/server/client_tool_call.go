@@ -122,7 +122,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		}
 	}
 	var sshArgs api.SSHParams
-	if params.Name == "doops_ssh" {
+	if params.Name == "doops_ssh" || params.Name == "doops_ssh_inspect" {
 		var sshParseErr error
 		sshArgs, sshParseErr = parseSSHParamsFromToolArgs(params.Arguments)
 		if sshParseErr != nil {
@@ -315,7 +315,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			}
 		}
 	}
-	if params.Name == "doops_ssh" && !agent.StructuredSSH {
+	if (params.Name == "doops_ssh" || params.Name == "doops_ssh_inspect") && !agent.StructuredSSH {
 		errMsg := fmt.Sprintf(
 			"target Agent does not advertise protocol %q; upgrade the Agent before using structured doops ssh",
 			structuredSSHProtocol,
@@ -324,7 +324,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		writeJSON(buildErrorResponse(req.ID, -32003, errMsg))
 		return nil
 	}
-	needsNativeSSH := (params.Name == "doops_ssh" && (strings.TrimSpace(sshArgs.CredentialRef) != "" || strings.TrimSpace(sshArgs.MachineID) != "")) ||
+	needsNativeSSH := ((params.Name == "doops_ssh" || params.Name == "doops_ssh_inspect") && (strings.TrimSpace(sshArgs.CredentialRef) != "" || strings.TrimSpace(sshArgs.MachineID) != "")) ||
 		(params.Name == "doops_terminal" && terminalHasSSH)
 	if needsNativeSSH && !agent.NativeSSH {
 		errMsg := fmt.Sprintf(
@@ -513,7 +513,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 	}
 	if needsNativeSSH && h.hub != nil {
 		var sshReq sshLoginResolveRequest
-		if params.Name == "doops_ssh" {
+		if params.Name == "doops_ssh" || params.Name == "doops_ssh_inspect" {
 			sshReq = sshLoginResolveRequest{
 				Host:          sshArgs.Host,
 				Port:          sshArgs.Port,
@@ -540,7 +540,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			return nil
 		}
 		defer preparedSSH.Cleanup()
-		if params.Name == "doops_ssh" {
+		if params.Name == "doops_ssh" || params.Name == "doops_ssh_inspect" {
 			sshArgs.Host = preparedSSH.Host
 			sshArgs.Port = preparedSSH.Port
 			sshArgs.Username = preparedSSH.Username

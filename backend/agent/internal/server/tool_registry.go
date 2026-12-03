@@ -43,6 +43,7 @@ var gatewayToolSpecs = []gatewayToolSpec{
 	{name: "doops_shell", visibility: clientCallable, action: constantAction(ActionExec), summary: shellCommandSummary},
 	{name: "doops_bg", visibility: clientCallable, action: constantAction(ActionExec), summary: shellCommandSummary},
 	{name: "doops_ssh", visibility: clientCallable, action: constantAction(ActionExec), summary: sshCommandSummary},
+	{name: "doops_ssh_inspect", visibility: gatewayInternal, publicDenial: "ssh_inspect_internal", action: constantAction(ActionInfo), summary: constantSummary("doops_ssh_inspect")},
 	{name: "doops_task_status", visibility: clientCallable, action: constantAction(ActionExec)},
 	{name: "doops_k8s", visibility: clientCallable, action: constantAction(ActionExec), summary: k8sCommandSummary},
 	{name: "doops_terminal", visibility: clientCallable, action: terminalToolAction, summary: terminalToolSummary},

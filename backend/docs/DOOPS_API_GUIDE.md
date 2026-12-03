@@ -897,7 +897,15 @@ Agent 在 `initialize` 响应的 `capabilities.protocols` 中声明：
 - `structuredSSH`（`doops.sh/structured-ssh/v1`）：基础结构化 SSH 通道；
 - `nativeSSH`（`doops.sh/native-ssh/v1`，含 `passwordAuth: true`、`terminalSSH: true`）：纯 Go 内存密码 / keyboard-interactive / 可选私钥认证，以及 `doops_terminal` 远程 SSH PTY 能力。
 
-当调用携带 `credential_ref` 或 `machine_id`（或 `doops_terminal op=open` 携带 `ssh_host`/`machine_id`/`credential_ref`）时，Gateway 统一校验当前用户的目标授权与机器/凭据可见性，经私有内部通道 `doops_credential_materialize(RuntimeEnvOnly=true)` 临时下发给目标 Agent，并将句柄 `ssh_auth_handle`（禁止客户端直传）注入转发参数；Agent 握手前即从磁盘覆写清零删除临时文件，并在流式输出中对明文密码做兜底脱敏。
+当调用携带 `credential_ref` 或 `machine_id`（或 `doops_terminal op=open` 携带 `ssh_host`/`ssh_port`/`ssh_user`/`ssh_options`/`jump_hops`/`strict_host_key`/`host_key_mode`/`machine_id`/`credential_ref`）时，Gateway 统一校验当前用户的目标授权与机器/凭据可见性，经私有内部通道 `doops_credential_materialize(RuntimeEnvOnly=true)` 临时下发给目标 Agent，并将句柄 `ssh_auth_handle`（禁止客户端直传）注入转发参数；Agent 握手前即从磁盘覆写清零删除临时文件，并在流式输出中对明文密码做兜底脱敏。
+
+多跳跳板与主机指纹校验：
+- 支持结构化 `jump_hops[]`（每跳独立 `host`/`port`/`username`/`credential_ref`/`ssh_auth_handle`），逐跳通过纯 Go `ssh.Client.Dial("tcp", ...)` 隧道建立多跳连接，不要求各跳共享同一用户名或凭据。
+- `strict_host_key` 默认为空以兼容存量自动化流程；设为 `accept-new` 时通过原子化临时文件写回（`0600`）管理 `known_hosts`，默认遵循 **Warn-First**（`host_key_mode=warn`）：首次连接记录指纹，指纹变更时输出明确诊断告警而不阻断重建虚机运维；显式传入 `host_key_mode=strict` 或 `strict_host_key=yes` 时在指纹冲突时拒绝连接。
+
+### `doops_ssh_inspect`
+
+面向受管 SSH 主机的确定性只读巡检工具（与 `doops_ssh` 共用 Gateway `machine_id` / `credential_ref` 受管取密与纯 Go SSH 引擎，不经过大模型自由拼装命令）。拒绝传入任意 `command` 参数，仅执行固定只读 Linux/容器基线采集探针（CPU、内存、磁盘、进程、内核 sysctl 与 `/etc/passwd`/`/etc/group` 指纹，单探针独立超时），输出与 `inspect-host` 同口径的结构化 `status`、`metrics[]`、`checks[]`、`charts[]`，并将建连/鉴权失败稳定归类为 `auth_failed`、`unreachable`、`timeout`、`command_missing` 或 `host_key_blocked`。
 
 能力声明格式：
 
@@ -973,7 +981,7 @@ Gateway 作为无数据库直连权限的中立控制面，统一编排两个 Do
 面向交互终端的轻量单次模型调用，直接由 Gateway 使用目标已激活的 `modelProvider` 凭据调用上游模型（支持 OpenAI 兼容 `/chat/completions` 与 Anthropic `/messages`，禁用重定向、仅允许 HTTPS、256 KiB 响应上限），不创建多轮 `do-agent` 会话，不经 Agent 转发，且不在任何响应/错误/审计中回传密钥。
 
 - 鉴权与门禁：要求登录用户 token（未登录 `401`）且具备目标 `(cluster, instance)` 授权（无权 `403`）；解密凭据前强制落盘 `terminal:ai` 审计记录（审计不可用 `500 credential_audit_unavailable` 失败关闭）；目标未绑定或未激活 `modelProvider` 返回 `412`，绑定多个返回 `409`。
-- 请求体：`{"cluster":"...","instance":"...","session_id":"...","question":"...","action":"ask|explain|fix|followup","cwd":"...","context_prompt":"..."}`（Web 控制台通过同源 BFF `POST /api/terminal-ai` 转发）。
+- 请求体：`{"cluster":"...","instance":"...","session_id":"...","question":"...","action":"ask|explain|fix|followup","cwd":"...","context_prompt":"..."}`（Web 控制台通过同源 BFF `POST /api/terminal-ai` 转发）。发往上游模型前默认对 `question` 与 `context_prompt` 执行秘密脱敏（PEM/Bearer/JWT/云厂商密钥/凭据 URL 替换为 `[REDACTED]`），可通过 `DOOPS_TERMINAL_AI_REDACTION=audit|off` 按需关闭。
 - 响应体：`{"ok":true,"model":"<provider>/<model>","provider":"<provider>","explanation":"...","commands":[{"command":"...","description":"..."}],"usage":{"input_tokens":N,"output_tokens":N,"total_tokens":N}}`，审计行记录模型名与 Token 用量。
 
 任务视图字段：`audit_id`、`operation_id`、`cluster`、`instance`、`session`、
