@@ -41,6 +41,7 @@ type GatewayAgent struct {
 	KubernetesAvailable    *bool     `json:"kubernetes_available,omitempty"`
 	CredentialPlanProtocol string    `json:"credential_plan_protocol,omitempty"`
 	StructuredSSH          bool      `json:"structured_ssh,omitempty"`
+	NativeSSH              bool      `json:"native_ssh,omitempty"`
 	ExecutionLifecycle     bool      `json:"execution_lifecycle,omitempty"`
 	UpgradeAudit           bool      `json:"upgrade_audit,omitempty"`
 	RegistryAuthfile       bool      `json:"registry_authfile,omitempty"`
@@ -78,6 +79,7 @@ type GatewayAgent struct {
 	closed           chan struct{}
 	reqID            int64
 	modelVersionID   string
+	deliveredModels  map[string]deliveredModelSlot
 	resourceSync     gatewayAgentResourceSync
 }
 
@@ -110,6 +112,14 @@ type GatewayTarget struct {
 	KubernetesAvailable      *bool    `json:"kubernetes_available,omitempty"`
 	ManifestRevision         uint64   `json:"manifest_revision,omitempty"`
 	ManifestClusterAvailable *bool    `json:"manifest_cluster_available,omitempty"`
+	UsePlatformModel         *bool    `json:"use_platform_model,omitempty"`
+}
+
+type deliveredModelSlot struct {
+	credentialID string
+	grantID      string
+	versionID    string
+	shared       bool
 }
 
 func newGatewayAgentSession(
@@ -227,6 +237,7 @@ func (a *GatewayAgent) applyInitializeResult(result map[string]interface{}) {
 		a.CredentialPlanProtocol = credentialPlanProtocolV2
 	}
 	a.StructuredSSH = structuredSSHCapabilityCompatible(protocols[structuredSSHProtocol])
+	a.NativeSSH = nativeSSHCapabilityCompatible(protocols[nativeSSHProtocol])
 }
 
 func (a *GatewayAgent) readLoop(lease, initialReadTimeout time.Duration) {

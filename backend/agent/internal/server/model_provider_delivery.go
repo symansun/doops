@@ -68,21 +68,80 @@ func (h *GatewayHub) deliverModelProviders(agent *GatewayAgent) {
 }
 
 // deliverModelProvider returns "" on success or when the target has no model
-// provider, and a stable error category otherwise.
+// provider, and a stable error category otherwise. It delivers:
+//  1. The target default model slot (target-dedicated platform modelProvider, or
+//     the platform shared modelProvider if the target has use_platform_model=true).
+//  2. Every active promoted personal modelProvider bound to (cluster, instance),
+//     each into its own isolated user slot.
 func (h *GatewayHub) deliverModelProvider(ctx context.Context, cluster, instance string) string {
 	bindings, err := h.store.ActiveModelProviderBindings(cluster, instance)
 	if err != nil {
 		return "model_provider_lookup_failed"
 	}
-	switch len(bindings) {
-	case 0:
-		return ""
-	case 1:
-	default:
-		// One settings file holds one model provider; refuse to pick one.
+	var platformBindings []modelProviderBinding
+	var personalBindings []modelProviderBinding
+	for _, b := range bindings {
+		if b.Resource.Scope == CredentialScopePersonal {
+			personalBindings = append(personalBindings, b)
+		} else {
+			platformBindings = append(platformBindings, b)
+		}
+	}
+	if len(platformBindings) > 1 {
+		// One target default slot holds one platform model provider; refuse to pick one.
 		return "model_provider_ambiguous"
 	}
-	binding := bindings[0]
+
+	// 1. Target default slot: dedicated platform binding > platform shared model.
+	if len(platformBindings) == 1 {
+		if cat := h.deliverSingleModelBinding(ctx, cluster, instance, platformBindings[0], "target"); cat != "" {
+			return cat
+		}
+	} else {
+		usePlatform, err := h.store.TargetUsesPlatformModel(cluster, instance)
+		if err != nil {
+			return "model_provider_lookup_failed"
+		}
+		if usePlatform {
+			policy, err := h.store.PlatformModelPolicy()
+			if err != nil {
+				return "model_provider_lookup_failed"
+			}
+			if policy.SharedModelConfigured && policy.SharedCredentialID != "" {
+				res, resErr := h.store.credentialByID(policy.SharedCredentialID)
+				if resErr == nil {
+					if ver, verErr := h.store.ActiveCredentialVersion(res.ID); verErr == nil {
+						agent := h.registry.Get(cluster, instance)
+						if agent == nil || agent.deliveredModelSlotVersion("target") != ver.ID {
+							if err := h.deliverSharedModelProviderToTarget(ctx, cluster, instance, res, ver); err != nil {
+								return credentialOperationErrorCategory(err)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// 2. Personal BYOK slots bound to this target.
+	var personalErr string
+	for _, b := range personalBindings {
+		if strings.TrimSpace(b.Resource.OwnerID) == "" {
+			continue
+		}
+		if cat := h.deliverSingleModelBinding(ctx, cluster, instance, b, "user:"+strings.TrimSpace(b.Resource.OwnerID)); cat != "" && personalErr == "" {
+			personalErr = cat
+		}
+	}
+	return personalErr
+}
+
+func (h *GatewayHub) deliverSingleModelBinding(
+	ctx context.Context,
+	cluster, instance string,
+	binding modelProviderBinding,
+	slotKey string,
+) string {
 	unlock, err := h.acquireCredentialMutationLocks(ctx, []string{binding.Resource.ID})
 	if err != nil {
 		return "operation_canceled"
@@ -99,7 +158,7 @@ func (h *GatewayHub) deliverModelProvider(ctx context.Context, cluster, instance
 		return ""
 	}
 	agent := h.registry.Get(cluster, instance)
-	if agent != nil && agent.deliveredModelVersion() == version.ID {
+	if agent != nil && agent.deliveredModelSlotVersion(slotKey) == version.ID {
 		return ""
 	}
 	scope := normalizeCredentialGrantScope(binding.Grant.Scope)
@@ -108,49 +167,113 @@ func (h *GatewayHub) deliverModelProvider(ctx context.Context, cluster, instance
 	}
 	ref := CredentialPlanReference{Name: binding.Resource.Name, Scope: scope}
 	sessionID := "model-delivery-" + randomHex(8)
-	// Native model materialization probes before replacing its fixed settings
-	// and reports no PreviousVersionID. Pre-cleanup is unnecessary: it erases
-	// a working model before a failed probe and, on a fresh standalone Agent,
-	// reaches Kubernetes Secret cleanup despite the model owning no Secret.
 	if _, _, err := h.materializeCredentialVersion(
 		ctx, cluster, instance, sessionID, binding.Resource, version, "", binding.Grant.ID, ref,
 	); err != nil {
 		return credentialOperationErrorCategory(err)
 	}
 	if agent = h.registry.Get(cluster, instance); agent != nil {
-		agent.setDeliveredModelVersion(version.ID)
+		agent.setDeliveredModelSlot(slotKey, binding.Resource.ID, binding.Grant.ID, version.ID, false)
 	}
 	return ""
 }
 
 func (a *GatewayAgent) deliveredModelVersion() string {
+	return a.deliveredModelSlotVersion("target")
+}
+
+func (a *GatewayAgent) setDeliveredModelVersion(versionID string) {
+	a.setDeliveredModelSlot("target", "", "", versionID, false)
+}
+
+func (a *GatewayAgent) deliveredModelSlotVersion(slotKey string) string {
 	if a == nil {
 		return ""
 	}
 	a.stateMu.RLock()
 	defer a.stateMu.RUnlock()
-	return a.modelVersionID
+	if slotKey == "target" && a.deliveredModels == nil {
+		return a.modelVersionID
+	}
+	return a.deliveredModels[slotKey].versionID
 }
 
-func (a *GatewayAgent) setDeliveredModelVersion(versionID string) {
+func (a *GatewayAgent) deliveredTargetSlotMeta() (credID, grantID string, shared bool) {
+	if a == nil {
+		return "", "", false
+	}
+	a.stateMu.RLock()
+	defer a.stateMu.RUnlock()
+	if a.deliveredModels == nil {
+		return "", "", false
+	}
+	m := a.deliveredModels["target"]
+	return m.credentialID, m.grantID, m.shared
+}
+
+func (a *GatewayAgent) setDeliveredModelSlot(slotKey, credID, grantID, versionID string, shared bool) {
 	if a == nil {
 		return
 	}
 	a.stateMu.Lock()
-	a.modelVersionID = versionID
-	a.stateMu.Unlock()
+	defer a.stateMu.Unlock()
+	if a.deliveredModels == nil {
+		a.deliveredModels = make(map[string]deliveredModelSlot)
+	}
+	a.deliveredModels[slotKey] = deliveredModelSlot{
+		credentialID: credID,
+		grantID:      grantID,
+		versionID:    versionID,
+		shared:       shared,
+	}
+	if slotKey == "target" {
+		a.modelVersionID = versionID
+	}
+}
+
+func (a *GatewayAgent) clearDeliveredModelSlot(slotKey, credID, grantID string) {
+	if a == nil {
+		return
+	}
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	if a.deliveredModels == nil {
+		return
+	}
+	cur, ok := a.deliveredModels[slotKey]
+	if !ok {
+		return
+	}
+	if (credID != "" && cur.credentialID != credID) || (grantID != "" && cur.grantID != grantID) {
+		return
+	}
+	delete(a.deliveredModels, slotKey)
+	if slotKey == "target" {
+		a.modelVersionID = ""
+	}
 }
 
 // modelProviderGrantConflicts reports whether another active modelProvider
-// credential is already bound to the target of scope.
-func (s *GatewayStore) modelProviderGrantConflicts(credentialID string, scope CredentialGrantScope) (bool, error) {
+// credential of the same isolation slot (platform target slot, or personal
+// owner slot) is already bound to the target of scope.
+func (s *GatewayStore) modelProviderGrantConflicts(resource CredentialResource, scope CredentialGrantScope) (bool, error) {
 	scope = normalizeCredentialGrantScope(scope)
 	bindings, err := s.ActiveModelProviderBindings(scope.Cluster, scope.Instance)
 	if err != nil {
 		return false, err
 	}
+	credID := strings.TrimSpace(resource.ID)
 	for _, binding := range bindings {
-		if binding.Resource.ID != strings.TrimSpace(credentialID) {
+		if binding.Resource.ID == credID {
+			continue
+		}
+		if resource.Scope == CredentialScopePersonal {
+			if binding.Resource.Scope == CredentialScopePersonal && binding.Resource.OwnerID == resource.OwnerID {
+				return true, nil
+			}
+			continue
+		}
+		if binding.Resource.Scope == CredentialScopePlatform {
 			return true, nil
 		}
 	}

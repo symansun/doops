@@ -9,6 +9,7 @@ export type { Target, AuditEvent, AuditSummary }
 export interface Session {
   gateway: string
   token?: string
+  userId?: string
   username?: string
   tokenId?: string
   issuedAt?: string
@@ -85,6 +86,7 @@ export async function login(
   if (!data) throw new Error("登录返回了无效响应")
   return {
     gateway: String(data.gateway || ""),
+    userId: jsonString(data, "userId"),
     username: jsonString(data, "username"),
     isAdmin: data.isAdmin === true,
     tokenId: jsonString(data, "tokenId"),
@@ -105,6 +107,7 @@ export async function restoreServerSession(): Promise<Session | null> {
   if (!jsonString(serverSession, "gateway")) throw new Error("Gateway 会话响应无效")
   return {
     gateway: String(serverSession!.gateway),
+    userId: jsonString(serverSession, "userId"),
     username: jsonString(serverSession, "username"),
     isAdmin: serverSession!.isAdmin === true,
     tokenId: jsonString(serverSession, "tokenId"),
@@ -127,6 +130,7 @@ export async function persistTokenSession(
   if (!data) throw new Error("保存会话返回了无效响应")
   return {
     gateway: String(data.gateway || ""),
+    userId: jsonString(data, "userId"),
     username: jsonString(data, "username"),
     isAdmin: data.isAdmin === true,
     tokenId: jsonString(data, "tokenId"),

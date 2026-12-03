@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import Link from "next/link"
 import { Button, Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui"
 import { ServerIcon, SparkIcon, TerminalIcon } from "./icons"
 
@@ -41,16 +42,26 @@ export function OnboardingGuide({ onClose }: { onClose: () => void }) {
           {cur.body}
         </DialogDescription>
 
-        <div className="mt-6 flex items-center justify-between">
-          <div className="flex items-center gap-1.5" aria-hidden="true">
-            {STEPS.map((_, i) => (
-              <span
-                key={i}
-                className={`h-1.5 rounded-full transition-all ${
-                  i === step ? "brand-gradient w-5" : "w-1.5 bg-muted"
-                }`}
-              />
-            ))}
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-1.5" aria-hidden="true">
+              {STEPS.map((_, i) => (
+                <span
+                  key={i}
+                  className={`h-1.5 rounded-full transition-all ${
+                    i === step ? "brand-gradient w-5" : "w-1.5 bg-muted"
+                  }`}
+                />
+              ))}
+            </div>
+            <Link
+              href="/docs/user-manual"
+              target="_blank"
+              rel="noreferrer"
+              className="text-xs text-accent hover:underline"
+            >
+              查看用户手册 ↗
+            </Link>
           </div>
           <div className="flex items-center gap-2">
             <Button onClick={onClose} variant="ghost">

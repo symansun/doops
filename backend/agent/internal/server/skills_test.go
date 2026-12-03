@@ -29,7 +29,7 @@ func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
 	}
 	var foundVM bool
 	for _, sk := range listResp.Skills {
-		if sk.Slug == "inspect-vm-host" && sk.Scope == "system" {
+		if sk.Slug == "inspect-host" && sk.Scope == "system" {
 			foundVM = true
 			if sk.CanEdit || sk.CanDelete {
 				t.Fatalf("non-admin should not have edit/delete permission on system skill: %+v", sk)
@@ -37,12 +37,12 @@ func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
 		}
 	}
 	if !foundVM {
-		t.Fatalf("missing seeded inspect-vm-host system skill")
+		t.Fatalf("missing seeded inspect-host system skill")
 	}
 
 	// System Skill detail is package-driven: it exposes the derived entrypoint /
 	// exec_mode and never a builtin_strategy / strategy_id side channel (D9).
-	vmDetailRaw := f.http(t, operator, "GET", "/v1/skills/inspect-vm-host", "", 200)
+	vmDetailRaw := f.http(t, operator, "GET", "/v1/skills/inspect-host", "", 200)
 	if strings.Contains(string(vmDetailRaw), "driver_mode") || strings.Contains(string(vmDetailRaw), "strategy_id") {
 		t.Fatalf("system skill detail still exposes dead strategy fields: %s", string(vmDetailRaw))
 	}
@@ -57,8 +57,8 @@ func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
 	}
 
 	// 2. Non-admin cannot modify or toggle a system skill (403).
-	f.http(t, operator, "POST", "/v1/skills", `{"action":"toggle","slug":"inspect-vm-host","enabled":false}`, 403)
-	f.http(t, operator, "POST", "/v1/skills", `{"action":"upsert","slug":"inspect-vm-host","skill_md":"# hack"}`, 403)
+	f.http(t, operator, "POST", "/v1/skills", `{"action":"toggle","slug":"inspect-host","enabled":false}`, 403)
+	f.http(t, operator, "POST", "/v1/skills", `{"action":"upsert","slug":"inspect-host","skill_md":"# hack"}`, 403)
 
 	// 3. Non-admin CAN upload a custom skill (including attached script file) and edit/delete their own.
 	customPayload := `{
@@ -92,19 +92,25 @@ func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
 	f.http(t, otherOp, "POST", "/v1/skills", `{"action":"delete","slug":"custom-nginx-audit"}`, 403)
 
 	// Admin CAN edit a system skill and reset it back to builtin defaults.
-	f.http(t, f.admin, "POST", "/v1/skills", `{"action":"upsert","slug":"inspect-vm-host","skill_md":"---\nname: 定制虚机巡检\ndescription: 管理员定制\n---\n# Custom VM"}`, 200)
-	detailRaw := f.http(t, f.admin, "GET", "/v1/skills/inspect-vm-host", "", 200)
-	if !strings.Contains(string(detailRaw), "定制虚机巡检") {
+	f.http(t, f.admin, "POST", "/v1/skills", `{"action":"upsert","slug":"inspect-host","skill_md":"---\nname: 定制主机巡检\ndescription: 管理员定制\n---\n# Custom Host"}`, 200)
+	detailRaw := f.http(t, f.admin, "GET", "/v1/skills/inspect-host", "", 200)
+	if !strings.Contains(string(detailRaw), "定制主机巡检") {
 		t.Fatalf("expected edited system skill name, got: %s", string(detailRaw))
 	}
-	f.http(t, f.admin, "POST", "/v1/skills", `{"action":"reset_system","slug":"inspect-vm-host"}`, 200)
-	resetRaw := f.http(t, f.admin, "GET", "/v1/skills/inspect-vm-host", "", 200)
-	if !strings.Contains(string(resetRaw), "虚机与物理机系统巡检 Skill") {
+	f.http(t, f.admin, "POST", "/v1/skills", `{"action":"reset_system","slug":"inspect-host"}`, 200)
+	resetRaw := f.http(t, f.admin, "GET", "/v1/skills/inspect-host", "", 200)
+	if !strings.Contains(string(resetRaw), "主机资源与安全基线巡检 Skill") {
 		t.Fatalf("expected reset system skill name, got: %s", string(resetRaw))
 	}
 
 	// 4. Register an online Agent and test doops_skill_sync + Skill-driven inspection!
 	inventoryTestAgent(t, f, "local")
+
+	// Mount custom skill explicitly to dev/local (custom skills default to target_mode=targets).
+	bindRaw := f.http(t, operator, "PUT", "/v1/skills/custom-nginx-audit/targets", `{"target_mode":"targets","targets":[{"cluster":"dev","instance":"local"}]}`, 200)
+	if !strings.Contains(string(bindRaw), `"status":"ok"`) {
+		t.Fatalf("expected ok skill bind result, got: %s", string(bindRaw))
+	}
 
 	// Sync custom skill to online Agent and assert files materialized safely under skillsRoot.
 	syncRaw := f.http(t, operator, "POST", "/v1/skills", `{"action":"sync","slug":"custom-nginx-audit","targets":[{"cluster":"dev","instance":"local"}]}`, 200)
@@ -124,7 +130,7 @@ func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
 	// the builtin script Skill and the custom script Skill run their entrypoint.
 	runRaw := f.http(t, operator, "POST", "/v1/monitor/runs", `{
 		"targets": [{"cluster": "dev", "instance": "local"}],
-		"skills": ["inspect-vm-host", "custom-nginx-audit"]
+		"skills": ["inspect-host", "custom-nginx-audit"]
 	}`, 200)
 	var runResp struct {
 		Run   monitorRunRecord       `json:"run"`
@@ -139,7 +145,7 @@ func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
 	var sawVM, sawCustom bool
 	for _, it := range runResp.Items {
 		switch it.Strategy {
-		case "skill:inspect-vm-host":
+		case "skill:inspect-host":
 			sawVM = true
 			if it.CollectorMethod != "agent_skill" || it.Evidence["entrypoint"] != "scripts/inspect.sh" || it.Evidence["synced"] != true {
 				t.Fatalf("expected vm-host Agent dispatch, got method=%s evidence=%+v", it.CollectorMethod, it.Evidence)
@@ -156,7 +162,7 @@ func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
 	}
 
 	// 6. System skill cannot be deleted (409); owner can delete custom skill (200).
-	f.http(t, f.admin, "POST", "/v1/skills", `{"action":"delete","slug":"inspect-vm-host"}`, 409)
+	f.http(t, f.admin, "POST", "/v1/skills", `{"action":"delete","slug":"inspect-host"}`, 409)
 	f.http(t, operator, "POST", "/v1/skills", `{"action":"delete","slug":"custom-nginx-audit"}`, 200)
 }
 
@@ -296,14 +302,19 @@ func TestPlatformSkillsCrossUserIsolationAndScheduleBoundary(t *testing.T) {
 		t.Fatalf("admin explicit sync materialized another user's custom skill onto Agent: err=%v", err)
 	}
 
-	// 3. Admin also cannot bind a custom skill (neither Alice's nor admin's own) into monitor_schedules.
+	// 3. Schedule boundary for custom Skills (fail-closed):
+	//    - Admin CANNOT bind another user's custom skill (Alice's).
+	//    - Non-admin CANNOT create schedules (403 HTTP, and 400 custom_skill_schedule_forbidden at mutation layer).
+	//    - Admin CAN bind their OWN custom skill ONLY when scope_mode="targets" AND every target is bound via SkillAllowedOnTarget.
 	f.http(t, f.admin, "POST", "/v1/skills", `{
 		"action": "upsert",
 		"slug": "admin-custom-skill",
 		"category": "inspection",
 		"skill_md": "---\nname: Admin Custom\ndescription: Custom skill\nentrypoint: scripts/inspect.sh\n---\n# Admin",
-		"files": [{"path": "scripts/inspect.sh", "content": "#!/bin/sh\necho '{\"status\":\"ok\"}'\n"}]
+		"files": [{"path": "scripts/inspect.sh", "content": "#!/bin/sh\necho '{\"status\":\"ok\",\"owner\":\"admin\"}'\n"}]
 	}`, 200)
+
+	// 3a. Admin trying another user's custom Skill -> 400 rejected.
 	schedAlice := string(f.http(t, f.admin, "POST", "/v1/monitor/schedules", `{
 		"action": "create",
 		"name": "reject-alice-custom",
@@ -314,18 +325,105 @@ func TestPlatformSkillsCrossUserIsolationAndScheduleBoundary(t *testing.T) {
 	if !strings.Contains(schedAlice, "unknown_skill") && !strings.Contains(schedAlice, "custom_skill_schedule_forbidden") {
 		t.Fatalf("schedule with alice custom skill = %s", schedAlice)
 	}
-	schedAdminCustom := string(f.http(t, f.admin, "POST", "/v1/monitor/schedules", `{
+
+	// 3b. Non-admin trying their own custom Skill -> 403 at HTTP handler, and 400 custom_skill_schedule_forbidden at validator.
+	f.http(t, alice, "POST", "/v1/monitor/schedules", `{
 		"action": "create",
-		"name": "reject-admin-custom",
+		"name": "reject-non-admin-custom",
+		"scope_mode": "targets",
+		"targets": [{"cluster": "dev", "instance": "local"}],
+		"skills": ["alice-private-skill"]
+	}`, 403)
+	aliceAuth, err := f.store.VerifyUserToken(alice.Plaintext)
+	if err != nil {
+		t.Fatalf("authenticate alice: %v", err)
+	}
+	if status, code, _ := f.hub.validateScheduleCustomSkills(
+		context.Background(),
+		aliceAuth,
+		[]string{"alice-private-skill"},
+		"targets",
+		[]monitorTargetRef{{Cluster: "dev", Instance: "local"}},
+	); status != 400 || code != "custom_skill_schedule_forbidden" {
+		t.Fatalf("non-admin validateScheduleCustomSkills = (%d, %q), want (400, custom_skill_schedule_forbidden)", status, code)
+	}
+
+	// 3c. Admin trying scope_mode="all_online" or "tags" with their own custom Skill -> 400 custom_skill_schedule_requires_targets.
+	schedAllOnline := string(f.http(t, f.admin, "POST", "/v1/monitor/schedules", `{
+		"action": "create",
+		"name": "reject-admin-custom-all-online",
+		"scope_mode": "all_online",
+		"skills": ["admin-custom-skill"]
+	}`, 400))
+	if !strings.Contains(schedAllOnline, "custom_skill_schedule_requires_targets") {
+		t.Fatalf("schedule with admin custom skill all_online = %s, want custom_skill_schedule_requires_targets", schedAllOnline)
+	}
+	schedTags := string(f.http(t, f.admin, "POST", "/v1/monitor/schedules", `{
+		"action": "create",
+		"name": "reject-admin-custom-tags",
+		"scope_mode": "tags",
+		"tags": ["gpu"],
+		"skills": ["admin-custom-skill"]
+	}`, 400))
+	if !strings.Contains(schedTags, "custom_skill_schedule_requires_targets") {
+		t.Fatalf("schedule with admin custom skill tags = %s, want custom_skill_schedule_requires_targets", schedTags)
+	}
+
+	// 3d. Admin trying unbound target with their own custom Skill -> 400 skill_target_not_bound.
+	schedUnbound := string(f.http(t, f.admin, "POST", "/v1/monitor/schedules", `{
+		"action": "create",
+		"name": "reject-admin-custom-unbound",
 		"scope_mode": "targets",
 		"targets": [{"cluster": "dev", "instance": "local"}],
 		"skills": ["admin-custom-skill"]
 	}`, 400))
-	if !strings.Contains(schedAdminCustom, "custom_skill_schedule_forbidden") {
-		t.Fatalf("schedule with admin custom skill = %s, want custom_skill_schedule_forbidden", schedAdminCustom)
+	if !strings.Contains(schedUnbound, "skill_target_not_bound") {
+		t.Fatalf("schedule with unbound admin custom skill = %s, want skill_target_not_bound", schedUnbound)
 	}
 
-	// 4. Even if a scheduled ExecuteMonitorRun is invoked directly with a custom skill, runner refuses it.
+	// 3e. Bind admin-custom-skill to dev/local -> admin creating & running scheduled inspection succeeds!
+	f.http(t, f.admin, "PUT", "/v1/skills/admin-custom-skill/targets", `{
+		"target_mode": "targets",
+		"targets": [{"cluster": "dev", "instance": "local"}]
+	}`, 200)
+	schedOKRaw := f.http(t, f.admin, "POST", "/v1/monitor/schedules", `{
+		"action": "create",
+		"name": "allow-admin-custom-bound",
+		"scope_mode": "targets",
+		"targets": [{"cluster": "dev", "instance": "local"}],
+		"skills": ["admin-custom-skill"],
+		"interval_seconds": 300
+	}`, 200)
+	var schedOKResp struct {
+		Schedule monitorScheduleRecord `json:"schedule"`
+	}
+	if err := json.Unmarshal(schedOKRaw, &schedOKResp); err != nil {
+		t.Fatalf("decode admin custom schedule: %v", err)
+	}
+	if schedOKResp.Schedule.ID == "" || schedOKResp.Schedule.CreatedBy == "" {
+		t.Fatalf("expected saved schedule with id and created_by, got %+v", schedOKResp.Schedule)
+	}
+
+	// Run via scheduled ExecuteMonitorRun with schedule creator -> succeeds and executes on dev/local.
+	adminSchedRun, adminSchedItems, err := f.hub.ExecuteMonitorRun(context.Background(), monitorRunPlan{
+		ScheduleID:        schedOKResp.Schedule.ID,
+		ScheduleName:      schedOKResp.Schedule.Name,
+		ScheduleCreatedBy: schedOKResp.Schedule.CreatedBy,
+		TriggerKind:       "scheduled",
+		TriggeredBy:       "system",
+		ScopeMode:         "targets",
+		Targets:           []monitorTargetRef{{Cluster: "dev", Instance: "local"}},
+		Skills:            []string{"admin-custom-skill"},
+	})
+	if err != nil {
+		t.Fatalf("ExecuteMonitorRun admin custom scheduled: %v", err)
+	}
+	if adminSchedRun.Status != "success" || len(adminSchedItems) != 1 || !strings.Contains(string(adminSchedItems[0].ArtifactJSON), `"owner":"admin"`) {
+		t.Fatalf("expected admin custom scheduled run to succeed on bound target, got status=%s items=%+v", adminSchedRun.Status, adminSchedItems)
+	}
+
+	// 4. Direct / unauthorized scheduled ExecuteMonitorRun invocations fail closed:
+	// 4a. Direct TriggeredBy="system" with no ScheduleCreatedBy and another user's custom skill -> refused.
 	runRec, items, err := f.hub.ExecuteMonitorRun(context.Background(), monitorRunPlan{
 		TriggerKind: "scheduled",
 		TriggeredBy: "system",
@@ -337,10 +435,63 @@ func TestPlatformSkillsCrossUserIsolationAndScheduleBoundary(t *testing.T) {
 		t.Fatalf("ExecuteMonitorRun scheduled: %v", err)
 	}
 	if len(items) != 0 || runRec.Status != "failed" {
-		t.Fatalf("scheduled run must not execute custom skill, got status=%s items=%+v", runRec.Status, items)
+		t.Fatalf("scheduled run must not execute custom skill without admin owner, got status=%s items=%+v", runRec.Status, items)
 	}
 	if _, err := os.Stat(filepath.Join(skillsRoot, "alice-private-skill")); !os.IsNotExist(err) {
 		t.Fatalf("scheduled run synced custom skill onto Agent: err=%v", err)
+	}
+
+	// 4b. Scheduled run with non-admin creator owning the custom skill -> refused fail-closed.
+	nonAdminRun, nonAdminItems, err := f.hub.ExecuteMonitorRun(context.Background(), monitorRunPlan{
+		ScheduleCreatedBy: aliceAuth.UserID,
+		TriggerKind:       "scheduled",
+		TriggeredBy:       "system",
+		ScopeMode:         "targets",
+		Targets:           []monitorTargetRef{{Cluster: "dev", Instance: "local"}},
+		Skills:            []string{"alice-private-skill"},
+	})
+	if err != nil {
+		t.Fatalf("ExecuteMonitorRun non-admin creator: %v", err)
+	}
+	if len(nonAdminItems) != 0 || nonAdminRun.Status != "failed" {
+		t.Fatalf("scheduled run with non-admin creator must fail closed, got status=%s items=%+v", nonAdminRun.Status, nonAdminItems)
+	}
+
+	// 4c. Scheduled run with admin creator but scope_mode="all_online" -> refused fail-closed.
+	fleetCustomRun, fleetCustomItems, err := f.hub.ExecuteMonitorRun(context.Background(), monitorRunPlan{
+		ScheduleCreatedBy: schedOKResp.Schedule.CreatedBy,
+		TriggerKind:       "scheduled",
+		TriggeredBy:       "system",
+		ScopeMode:         "all_online",
+		Skills:            []string{"admin-custom-skill"},
+	})
+	if err != nil {
+		t.Fatalf("ExecuteMonitorRun fleet custom: %v", err)
+	}
+	if len(fleetCustomItems) != 0 || fleetCustomRun.Status != "failed" {
+		t.Fatalf("scheduled custom skill with all_online must fail closed, got status=%s items=%+v", fleetCustomRun.Status, fleetCustomItems)
+	}
+
+	// 4d. If the target is later unbound from admin-custom-skill, scheduled run rejects with skill_target_not_bound.
+	f.http(t, f.admin, "PUT", "/v1/skills/admin-custom-skill/targets", `{
+		"target_mode": "targets",
+		"targets": []
+	}`, 200)
+	_, unboundItems, err := f.hub.ExecuteMonitorRun(context.Background(), monitorRunPlan{
+		ScheduleID:        schedOKResp.Schedule.ID,
+		ScheduleName:      schedOKResp.Schedule.Name,
+		ScheduleCreatedBy: schedOKResp.Schedule.CreatedBy,
+		TriggerKind:       "scheduled",
+		TriggeredBy:       "system",
+		ScopeMode:         "targets",
+		Targets:           []monitorTargetRef{{Cluster: "dev", Instance: "local"}},
+		Skills:            []string{"admin-custom-skill"},
+	})
+	if err != nil {
+		t.Fatalf("ExecuteMonitorRun unbound custom: %v", err)
+	}
+	if len(unboundItems) != 1 || unboundItems[0].Status != "error" || unboundItems[0].Reason != "skill_target_not_bound" {
+		t.Fatalf("expected skill_target_not_bound after unbinding admin custom skill, got %+v", unboundItems)
 	}
 }
 

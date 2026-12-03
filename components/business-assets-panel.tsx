@@ -8,18 +8,23 @@ import { Badge, Button, EmptyState, FilterBar, Input, PageHeader, Select, Skelet
 
 type Deployment = { cluster: string; instance: string; namespace: string; application: string; database: string; verified_at: string }
 type BusinessSystem = { asset_id: string; name: string; owner: string; active: boolean; revision: number; deployments: Deployment[] }
-type Props = { session: Session; targets: Target[]; onOpenSituation?: () => void }
+type Props = {
+  session: Session
+  targets: Target[]
+  onOpenSituation?: () => void
+  onOpenDeployment?: (system: BusinessSystem, deployment: Deployment, target: Target, tab: "ask" | "terminal" | "k8s") => void
+}
 const sourceKey = (cluster: string, instance: string) => JSON.stringify([cluster, instance])
 const edgeKey = (d: Omit<Deployment, "verified_at">) => JSON.stringify([d.cluster, d.instance, d.namespace, d.application, d.database])
 
-export function BusinessAssetsPanel({ session, targets, onOpenSituation }: Props) {
+export function BusinessAssetsPanel({ session, targets, onOpenSituation, onOpenDeployment }: Props) {
   const admin = sessionIsAdmin(session)
   const scope = admin ? [] : targets.map(t => sourceKey(t.cluster, t.instance)).sort()
   const identity = JSON.stringify([session.gateway, session.username, session.tokenId, session.issuedAt, admin, scope])
-  return <Ledger key={identity} session={session} targets={targets} onOpenSituation={onOpenSituation} />
+  return <Ledger key={identity} session={session} targets={targets} onOpenSituation={onOpenSituation} onOpenDeployment={onOpenDeployment} />
 }
 
-function Ledger({ session, targets, onOpenSituation }: Props) {
+function Ledger({ session, targets, onOpenSituation, onOpenDeployment }: Props) {
   const admin = sessionIsAdmin(session)
   const [systems, setSystems] = useState<BusinessSystem[] | null>(null)
   const [error, setError] = useState("")
@@ -27,6 +32,7 @@ function Ledger({ session, targets, onOpenSituation }: Props) {
   const [query, setQuery] = useState("")
   const [version, setVersion] = useState(0)
   const [editor, setEditor] = useState<{ system?: BusinessSystem } | null>(null)
+  const onlineBySource = new Map(targets.filter(t => t.status !== "offline").map(t => [sourceKey(t.cluster, t.instance), t]))
   function refresh() { setError(""); setSystems(null); setVersion(v => v + 1) }
   useEffect(() => {
     let current = true
@@ -58,8 +64,25 @@ function Ledger({ session, targets, onOpenSituation }: Props) {
       {filtered?.length ? <div className="divide-y rounded-lg border">{filtered.map(s => <details className="min-w-0 p-3" key={s.asset_id}>
         <summary className="cursor-pointer break-words text-sm"><strong>{s.name}</strong> <span className="break-all font-mono text-xs text-muted-foreground">{s.asset_id}</span> · {s.active ? "在役" : "退役"} · {s.owner}</summary>
         <div className="mt-3 space-y-2"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">部署与数据库依赖</h3>{admin && <Button size="sm" onClick={() => { setNotice(""); setEditor({ system: s }) }}>编辑系统</Button>}</div>
-          {s.deployments.length ? <Table><TableHeader><TableRow className="hover:bg-transparent">{["目标 / 命名空间", "应用", "依赖数据库", "人工核验时间"].map(title => <TableHead key={title} className="px-2 py-1.5">{title}</TableHead>)}</TableRow></TableHeader>
-            <TableBody>{s.deployments.map(d => <TableRow key={edgeKey(d)} className="break-all"><TableCell className="p-2">{d.cluster}/{d.instance}<small className="block text-muted-foreground">{d.namespace}</small></TableCell><TableCell className="p-2">{d.application}</TableCell><TableCell className="p-2">{d.database || "未登记"}</TableCell><TableCell className="p-2"><time dateTime={d.verified_at}>{formatDateTime(d.verified_at)}</time></TableCell></TableRow>)}</TableBody></Table> : <p className="text-sm text-muted-foreground">尚未登记部署关系。</p>}
+          {s.deployments.length ? <Table><TableHeader><TableRow className="hover:bg-transparent">{["目标 / 命名空间", "应用", "依赖数据库", "人工核验时间", ...(onOpenDeployment ? ["Agent 联动"] : [])].map(title => <TableHead key={title} className="px-2 py-1.5">{title}</TableHead>)}</TableRow></TableHeader>
+            <TableBody>{s.deployments.map(d => {
+              const onlineTarget = onlineBySource.get(sourceKey(d.cluster, d.instance))
+              return <TableRow key={edgeKey(d)} className="break-all">
+                <TableCell className="p-2">{d.cluster}/{d.instance}<small className="block text-muted-foreground">{d.namespace}</small></TableCell>
+                <TableCell className="p-2">{d.application}</TableCell>
+                <TableCell className="p-2">{d.database || "未登记"}</TableCell>
+                <TableCell className="p-2"><time dateTime={d.verified_at}>{formatDateTime(d.verified_at)}</time></TableCell>
+                {onOpenDeployment && (
+                  <TableCell className="p-2">
+                    <div className="flex flex-wrap gap-1">
+                      <Button size="sm" variant="primary" disabled={!onlineTarget} onClick={() => onlineTarget && onOpenDeployment(s, d, onlineTarget, "ask")}>AI 排查</Button>
+                      <Button size="sm" disabled={!onlineTarget || onlineTarget.kubernetes_available === false} onClick={() => onlineTarget && onOpenDeployment(s, d, onlineTarget, "k8s")}>K8s</Button>
+                      <Button size="sm" variant="ghost" disabled={!onlineTarget} onClick={() => onlineTarget && onOpenDeployment(s, d, onlineTarget, "terminal")}>终端</Button>
+                    </div>
+                  </TableCell>
+                )}
+              </TableRow>
+            })}</TableBody></Table> : <p className="text-sm text-muted-foreground">尚未登记部署关系。</p>}
         </div></details>)}</div> : <EmptyState role="status" title={term ? "没有匹配的业务系统。" : admin ? "尚未登记业务系统。" : "当前账号没有可见的业务系统。"} action={term ? <Button size="sm" onClick={() => setQuery("")}>清空筛选</Button> : undefined} />}</>}
   </section>
 }

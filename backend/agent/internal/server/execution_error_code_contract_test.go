@@ -58,6 +58,7 @@ var gatewayErrorCodePrefixes = map[int][]string{
 		"doagent_unavailable",
 		"gateway_auth_unavailable",
 		"operation_timeout",
+		"ssh_auth_encode_failed",
 	},
 }
 

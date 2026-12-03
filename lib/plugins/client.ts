@@ -17,21 +17,21 @@ const DEMO_L2_MANIFESTS: SkillPluginManifest[] = [
     api_version: "doops.sh/v1alpha1",
     kind: "SkillPlugin",
     plugin: {
-      id: "skill.inspect-vm-host",
-      name: "主机性能与内核体检",
-      description: "采集 CPU、内存、去重磁盘容量、物理块设备 I/O、网卡吞吐、GPU 与 M1–M5 内核安全基线",
+      id: "skill.inspect-host",
+      name: "主机资源与安全基线巡检",
+      description: "统一检查 Agent 本机或受管 SSH 主机的 CPU、内存、去重磁盘容量、物理块设备 I/O、网卡吞吐、GPU、进程与 M1–M5 内核安全基线",
       category: "observability",
       icon: "server",
       scenarios: ["host-security-ops", "ai-compute-cluster", "all-in-one"],
     },
-    capabilities: { target_modes: ["kubernetes", "docker", "linux"], requires_skills: ["inspect-vm-host"], companion_agent_skill: "shell" },
+    capabilities: { target_modes: ["kubernetes", "docker", "linux"], requires_skills: ["inspect-host"], companion_agent_skill: "shell" },
     ui: {
       slots: {
-        sidebar: { enabled: false, label: "主机性能体检", group: "extensions", order: 5 },
-        target_tab: { enabled: true, label: "主机体检", order: 5 },
+        sidebar: { enabled: false, label: "主机资源巡检", group: "extensions", order: 5 },
+        target_tab: { enabled: true, label: "主机巡检", order: 5 },
         home_widget: {
           enabled: true,
-          title: "主机性能与内核体检",
+          title: "主机资源与安全基线巡检",
           span: 1,
           metrics: [
             { key: "cpu_percent", label: "CPU 使用率", unit: "%", aggregate: "max" },
@@ -44,16 +44,20 @@ const DEMO_L2_MANIFESTS: SkillPluginManifest[] = [
       inputs: [],
       presets: [
         { id: "vm-quick-health", title: "零 Token 全面主机体检", description: "毫秒级采集 CPU、内存、去重磁盘、I/O、网卡与内核安全基线", mode: "script" },
-        { id: "vm-ai-bottleneck", title: "AI 深度瓶颈与内核基线分析", description: "结合最新主机指标与 sysctl 参数输出优先级治理方案", mode: "agent", prompt: "请运行 inspect-vm-host Skill 分析主机高负载与内核安全基线。" },
+        { id: "vm-ai-bottleneck", title: "AI 深度瓶颈与内核基线分析", description: "结合最新主机指标与 sysctl 参数输出优先级治理方案", mode: "agent", prompt: "请运行 inspect-host Skill 分析主机高负载与内核安全基线。" },
+        { id: "ssh-channel-audit", title: "受管 SSH 主机接入核查", description: "核查受管 SSH 通道授权、连通性和远程主机基线", mode: "agent", prompt: "请使用 inspect-host Skill 核查受管 SSH 通道状态，并在通道可用时采集远程主机资源与安全基线。" },
       ],
       actions: [
         { id: "vm-diag", label: "只读瓶颈溯源", description: "深度核查 Top CPU/内存进程与磁盘延迟", mode: "check", skill: "shell", prompt_template: "请只读排查当前目标主机的 CPU、内存与磁盘瓶颈。" },
         { id: "vm-sysctl-plan", label: "内核安全加固规划", description: "针对 M4 sysctl 缺口生成可回滚加固脚本", mode: "plan", skill: "shell", prompt_template: "请针对内核安全基线缺口生成可回滚加固方案。" },
+        { id: "host-process-diagnose", label: "分析进程", description: "只读分析选中主机进程的资源占用与异常原因", mode: "check", skill: "shell", prompt_template: "请只读分析当前主机巡检选中的进程资源占用，结合巡检结果判断是否存在异常，不要修改进程或主机配置。" },
       ],
       views: [
         { type: "kpi_grid", title: "主机核心资源态势", items: [{ key: "cpu_percent", label: "CPU 使用率", unit: "%" }, { key: "memory_percent", label: "内存使用率", unit: "%" }, { key: "disk_percent", label: "磁盘最高占比", unit: "%" }, { key: "load_1m", label: "1 分钟负载", unit: "" }] },
         { type: "resource_table", title: "磁盘挂载点与去重容量明细", source_key: "mounts", row_action_id: "vm-diag", columns: [{ key: "mount", label: "挂载点", kind: "code" }, { key: "source", label: "设备源", kind: "code" }, { key: "total_gib", label: "总容量(GiB)", kind: "number" }, { key: "used_pct", label: "使用率(%)", kind: "number" }] },
         { type: "checks_table", title: "资源与 M1–M8 安全基线核查" },
+        { type: "resource_table", title: "CPU Top 进程", source_key: "top_cpu_processes", row_action_id: "host-process-diagnose", columns: [{ key: "pid", label: "PID", kind: "code" }, { key: "comm", label: "进程", kind: "text" }, { key: "cpu_percent", label: "CPU(%)", kind: "number" }, { key: "memory_percent", label: "内存(%)", kind: "number" }] },
+        { type: "resource_table", title: "内存 Top 进程", source_key: "top_mem_processes", row_action_id: "host-process-diagnose", columns: [{ key: "pid", label: "PID", kind: "code" }, { key: "comm", label: "进程", kind: "text" }, { key: "cpu_percent", label: "CPU(%)", kind: "number" }, { key: "memory_percent", label: "内存(%)", kind: "number" }] },
         { type: "artifact_viewer", title: "完整主机巡检产物" },
       ],
     },
@@ -493,38 +497,6 @@ const DEMO_L2_MANIFESTS: SkillPluginManifest[] = [
     api_version: "doops.sh/v1alpha1",
     kind: "SkillPlugin",
     plugin: {
-      id: "skill.inspect-ssh-host",
-      name: "远程 SSH 主机巡检",
-      description: "按只读契约核查受管 SSH 通道授权与远程主机资源安全基线，通道未授权时如实回报缺口不伪造健康",
-      category: "ops",
-      icon: "terminal",
-      scenarios: ["host-security-ops", "all-in-one"],
-    },
-    capabilities: { target_modes: ["kubernetes", "docker", "linux"], requires_skills: ["inspect-ssh-host"], companion_agent_skill: "shell" },
-    ui: {
-      slots: {
-        sidebar: { enabled: false, label: "SSH 远程巡检", group: "extensions", order: 60 },
-        target_tab: { enabled: true, label: "SSH 巡检", order: 60 },
-        home_widget: { enabled: false, title: "SSH 远程巡检", span: 1, metrics: [] },
-      },
-      inputs: [],
-      presets: [
-        { id: "ssh-channel-audit", title: "受管 SSH 通道与基线核查", description: "AI 驱动按契约核查受管 SSH 通道可用性及远程主机基线", mode: "agent", prompt: "请严格按 inspect-ssh-host Skill 核查受管 SSH 通道状态。" },
-      ],
-      actions: [
-        { id: "ssh-channel-check", label: "核查受管 SSH 授权状态", description: "只读核查 SSH 通道依赖状态与接入边界", mode: "check", skill: "shell", prompt_template: "请只读核查受管 SSH 通道可用性与接入指引。" },
-      ],
-      views: [
-        { type: "findings_list", title: "能力缺口与远程风险" },
-        { type: "checks_table", title: "SSH 通道与基线检查项" },
-        { type: "artifact_viewer", title: "SSH 巡检完整报告" },
-      ],
-    },
-  },
-  {
-    api_version: "doops.sh/v1alpha1",
-    kind: "SkillPlugin",
-    plugin: {
       id: "skill.inspect-package-vuln",
       name: "软件包与补丁基线",
       description: "零 Token 盘点核心系统组件版本、本地待升级包与重启需求",
@@ -806,7 +778,7 @@ function computeDemoDiff(
     .filter((id) => !Object.prototype.hasOwnProperty.call(afterOverrides, id))
     .sort()
   const affected_schedules = hide.includes("doops.inspection") || hide.includes("doops.automation")
-    ? [{ id: "sched_demo01", name: "全策略定时巡检", skills: ["inspect-vm-host"], note: "定时计划将继续按原周期运行，不会被自动停用或删除" }]
+    ? [{ id: "sched_demo01", name: "全策略定时巡检", skills: ["inspect-host"], note: "定时计划将继续按原周期运行，不会被自动停用或删除" }]
     : []
   return { show, hide, dropped_overrides, affected_schedules }
 }

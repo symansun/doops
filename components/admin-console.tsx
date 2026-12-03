@@ -1,6 +1,6 @@
 "use client"
 
-import { Badge, Button, Checkbox, Input, PageTabs, Select, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
+import { Badge, Button, Checkbox, Input, PageTabs, Select, StatusBanner, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { Session } from "@/lib/client"
 import { formatDateTime } from "@/lib/format"
@@ -30,6 +30,7 @@ import {
   createUser,
   setUserPassword,
   setUserDisabled,
+  deleteUser,
   listGrants,
   createGrant,
   deleteGrant,
@@ -40,10 +41,13 @@ import {
   archiveInstance,
   unarchiveInstance,
   deleteInstance,
+  fetchAdminModelPolicy,
+  setTargetModelPolicy,
   type AdminUser,
   type AdminGrant,
   type AdminToken,
   type AdminInstance,
+  type PlatformModelPolicy,
 } from "@/lib/admin"
 import { ADMIN_TABS, type AdminTab } from "@/lib/console-views"
 import { buildAdminSearch, parseAdminTab } from "@/lib/console-url"
@@ -138,12 +142,12 @@ function Toolbar({
   children?: React.ReactNode
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-card/50 px-4 py-3">
-      <div>
-        <h2 className="text-sm font-semibold text-foreground">{title}</h2>
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-card/60 px-4 py-3 sm:px-6">
+      <div className="min-w-0 flex-1">
+        <h2 className="text-base font-semibold tracking-tight text-foreground">{title}</h2>
         <p className="text-xs text-muted-foreground">{desc}</p>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
         {children}
         <Button
           onClick={onRefresh}
@@ -186,15 +190,21 @@ function InstancesView({ session }: { session: Session }) {
   const [showHistory, setShowHistory] = useState(false)
   const [showArchived, setShowArchived] = useState(false)
   const [busyKey, setBusyKey] = useState("")
-  const [busyAction, setBusyAction] = useState<"" | "archive" | "delete">("")
+  const [busyAction, setBusyAction] = useState<"" | "archive" | "delete" | "model">("")
   const [notice, setNotice] = useState("")
+  const [modelPolicy, setModelPolicy] = useState<PlatformModelPolicy | null>(null)
   const archiveRef = useRef(false)
 
   const load = useCallback(async () => {
     setLoading(true)
     setError("")
     try {
-      setAll(await listInstances(session, { includeHistory: true }))
+      const [instancesData, policyData] = await Promise.all([
+        listInstances(session, { includeHistory: true }),
+        fetchAdminModelPolicy(session).catch(() => null),
+      ])
+      setAll(instancesData)
+      if (policyData) setModelPolicy(policyData)
       setNow(Date.now())
     } catch (e) {
       setError((e as Error).message)
@@ -241,6 +251,38 @@ function InstancesView({ session }: { session: Session }) {
     }
   }
 
+  async function togglePlatformModel(row: AdminInstance, nextValue: boolean) {
+    if (archiveRef.current) return
+    archiveRef.current = true
+    const key = `${row.cluster}/${row.instance}`
+    setBusyKey(key)
+    setBusyAction("model")
+    setError("")
+    setNotice("")
+    try {
+      const res = await setTargetModelPolicy(session, {
+        cluster: row.cluster,
+        instance: row.instance,
+        use_platform_model: nextValue,
+      })
+      setModelPolicy((prev) => ({
+        ...(prev ?? { shared_credential_id: "", shared_model_configured: false }),
+        target_overrides: { ...(prev?.target_overrides ?? {}), [key]: nextValue },
+      }))
+      setNotice(
+        res.sync_error
+          ? `${key} 公共模型开关已保存（当前下发同步提示：${res.sync_error}）`
+          : `${key} 已${nextValue ? "开启" : "关闭"}使用平台公共模型`,
+      )
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      archiveRef.current = false
+      setBusyKey("")
+      setBusyAction("")
+    }
+  }
+
   async function removeInstance(row: AdminInstance) {
     if (archiveRef.current) return
     archiveRef.current = true
@@ -276,7 +318,7 @@ function InstancesView({ session }: { session: Session }) {
     <div>
       <Toolbar
         title="实例"
-        desc={`在线 ${scope.online} · ${ACTIVE_INSTANCE_WINDOW_DAYS} 天内离线 ${scope.active - scope.online} · 历史 ${scope.history} · 已归档 ${scope.archived}`}
+        desc={`在线 ${scope.online} · ${ACTIVE_INSTANCE_WINDOW_DAYS} 天内离线 ${scope.active - scope.online} · 历史 ${scope.history} · 已归档 ${scope.archived}${modelPolicy?.shared_model_configured && modelPolicy.shared_credential_name ? ` · 公共模型：${modelPolicy.shared_credential_name}` : " · 尚未指定平台公共模型（可在「凭据」中设置）"}`}
         onRefresh={load}
         loading={loading}
       >
@@ -301,23 +343,27 @@ function InstancesView({ session }: { session: Session }) {
         </div>
       )}
       <div className="p-4">
-        <Table>
+        <Table wrapperClassName="rounded-lg border bg-card">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead>状态</TableHead>
               <TableHead>集群</TableHead>
               <TableHead>实例</TableHead>
               <TableHead>远端地址</TableHead>
+              <TableHead>公共模型</TableHead>
               <TableHead>活动/排队</TableHead>
               <TableHead>最后心跳</TableHead>
               <TableHead className="text-right">操作</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map((r) => (
+            {rows.map((r) => {
+              const rowKey = `${r.cluster}/${r.instance}`
+              const useSharedModel = modelPolicy?.target_overrides?.[rowKey] ?? true
+              return (
               <TableRow
-                key={`${r.cluster}/${r.instance}`}
-                className={`${historyKeys.has(`${r.cluster}/${r.instance}`) ? "opacity-60" : ""} ${archivedKeys.has(`${r.cluster}/${r.instance}`) ? "bg-muted/40 opacity-60" : ""}`}
+                key={rowKey}
+                className={`${historyKeys.has(rowKey) ? "opacity-60" : ""} ${archivedKeys.has(rowKey) ? "bg-muted/40 opacity-60" : ""}`}
               >
                 <TableCell>
                   <span className="flex items-center gap-2">
@@ -331,6 +377,17 @@ function InstancesView({ session }: { session: Session }) {
                 <TableCell className="font-medium text-foreground">{r.instance}</TableCell>
                 <TableCell className="font-mono text-xs text-muted-foreground">
                   {r.remote || "—"}
+                </TableCell>
+                <TableCell>
+                  <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                    <Switch
+                      aria-label={`${rowKey} 使用平台公共模型`}
+                      checked={useSharedModel}
+                      disabled={!!busyKey || r.archived || Boolean(session.demo)}
+                      onCheckedChange={(checked) => void togglePlatformModel(r, checked)}
+                    />
+                    <span className="whitespace-nowrap">{useSharedModel ? "使用公共" : "仅自带/专属"}</span>
+                  </label>
                 </TableCell>
                 <TableCell className="text-xs">
                   <span className="text-primary">{r.active_ops}</span>
@@ -346,7 +403,7 @@ function InstancesView({ session }: { session: Session }) {
                         onClick={() => changeArchive(r)}
                         disabled={!!busyKey}
                       >
-                        {busyKey === `${r.cluster}/${r.instance}` && busyAction === "archive" ? "处理中…" : r.archived ? "取消归档" : "归档"}
+                        {busyKey === rowKey && busyAction === "archive" ? "处理中…" : r.archived ? "取消归档" : "归档"}
                       </Button>
                       <Button
                         type="button"
@@ -355,16 +412,17 @@ function InstancesView({ session }: { session: Session }) {
                         onClick={() => removeInstance(r)}
                         disabled={!!busyKey}
                       >
-                        {busyKey === `${r.cluster}/${r.instance}` && busyAction === "delete" ? "处理中…" : "退役删除"}
+                        {busyKey === rowKey && busyAction === "delete" ? "处理中…" : "退役删除"}
                       </Button>
                     </div>
                   )}
                 </TableCell>
               </TableRow>
-            ))}
+              )
+            })}
             {!rows.length && !loading && (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={7} className="py-8 text-center text-sm text-muted-foreground">
+                <TableCell colSpan={8} className="py-8 text-center text-sm text-muted-foreground">
                   {groups.history.length || groups.archived.length
                     ? `没有在线或 ${ACTIVE_INSTANCE_WINDOW_DAYS} 天内离线的实例；历史和已归档实例默认折叠`
                     : cluster
@@ -419,7 +477,10 @@ function UsersView({ session }: { session: Session }) {
   const [password, setPassword] = useState("")
   const [admin, setAdmin] = useState(false)
   const [busy, setBusy] = useState(false)
-  const { prompt, dialog } = useAppDialog()
+  const [busyUserId, setBusyUserId] = useState("")
+  const [busyAction, setBusyAction] = useState<"" | "toggle" | "delete">("")
+  const actionRef = useRef(false)
+  const { prompt, confirm, dialog } = useAppDialog()
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -456,16 +517,50 @@ function UsersView({ session }: { session: Session }) {
   }
 
   async function toggleDisabled(u: AdminUser) {
+    if (actionRef.current) return
+    actionRef.current = true
+    setBusyUserId(u.id)
+    setBusyAction("toggle")
     setError("")
     try {
       await setUserDisabled(session, { user_id: u.id, disabled: !u.disabled })
       await load()
     } catch (e) {
       setError((e as Error).message)
+    } finally {
+      actionRef.current = false
+      setBusyUserId("")
+      setBusyAction("")
+    }
+  }
+
+  async function removeUser(u: AdminUser) {
+    if (actionRef.current) return
+    actionRef.current = true
+    try {
+      const ok = await confirm({
+        title: "删除用户",
+        message: `确定永久删除用户「${u.name}」吗？该用户的令牌与目标授权将一并清理，历史审计记录会保留；若该用户仍持有未吊销凭据或关联资源，删除会被拒绝。`,
+        confirmLabel: "确认删除",
+        danger: true,
+      })
+      if (!ok) return
+      setBusyUserId(u.id)
+      setBusyAction("delete")
+      setError("")
+      await deleteUser(session, { user_id: u.id })
+      await load()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      actionRef.current = false
+      setBusyUserId("")
+      setBusyAction("")
     }
   }
 
   async function resetPassword(u: AdminUser) {
+    if (actionRef.current) return
     const pw = await prompt({
       title: "设置新密码",
       message: `为用户「${u.name}」设置新密码。`,
@@ -473,13 +568,16 @@ function UsersView({ session }: { session: Session }) {
       inputType: "password",
       confirmLabel: "保存",
     })
-    if (!pw) return
+    if (!pw || actionRef.current) return
+    actionRef.current = true
     setError("")
     try {
       await setUserPassword(session, { user_id: u.id, password: pw })
       await load()
     } catch (e) {
       setError((e as Error).message)
+    } finally {
+      actionRef.current = false
     }
   }
 
@@ -540,7 +638,7 @@ function UsersView({ session }: { session: Session }) {
       )}
 
       <div className="p-4">
-        <Table>
+        <Table wrapperClassName="rounded-lg border bg-card">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead>用户名</TableHead>
@@ -552,51 +650,102 @@ function UsersView({ session }: { session: Session }) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {displayRows.map((u) => (
-              <TableRow key={u.id} className={u.disabled ? "opacity-50" : ""}>
-                <TableCell className="font-medium text-foreground">{u.name}</TableCell>
-                <TableCell>
-                  {u.is_admin ? (
-                    <Badge variant="primary">admin</Badge>
-                  ) : (
-                    <span className="text-xs text-muted-foreground">user</span>
-                  )}
-                </TableCell>
-                <TableCell className="text-xs text-muted-foreground">{u.grant_count}</TableCell>
-                <TableCell>
-                  <Badge variant={u.disabled ? "danger" : "success"}>
-                    {u.disabled ? "已停用" : "正常"}
-                  </Badge>
-                </TableCell>
-                <TableCell className="text-xs text-muted-foreground">{fmtTime(u.created_at)}</TableCell>
-                <TableCell>
-                  <div className="flex items-center justify-end gap-1.5">
-                    <Button
-                      onClick={() => resetPassword(u)}
-                      size="sm"
-                    >
-                      改密码
-                    </Button>
-                    <Button
-                      onClick={() => toggleDisabled(u)}
-                      size="sm"
-                      variant={u.disabled ? "default" : "danger-outline"}
-                      className={u.disabled ? "text-success" : undefined}
-                    >
-                      {u.disabled ? (
-                        <>
-                          <CheckIcon width={12} height={12} /> 启用
-                        </>
-                      ) : (
-                        <>
-                          <BanIcon width={12} height={12} /> 停用
-                        </>
-                      )}
-                    </Button>
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
+            {displayRows.map((u) => {
+              const isSelf = Boolean(
+                (session.userId && session.userId === u.id) ||
+                (!session.userId && session.username && session.username === u.name),
+              )
+              const isLastActiveAdmin = u.is_admin && !u.disabled && userSummary.admins <= 1
+              const disableBlocked = !u.disabled && (isSelf || isLastActiveAdmin)
+              const deleteBlocked = isSelf || isLastActiveAdmin
+              const rowToggling = busyUserId === u.id && busyAction === "toggle"
+              const rowDeleting = busyUserId === u.id && busyAction === "delete"
+              return (
+                <TableRow key={u.id} className={u.disabled ? "opacity-50" : ""}>
+                  <TableCell className="font-medium text-foreground">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span>{u.name}</span>
+                      {isSelf && <Badge variant="outline">当前账号</Badge>}
+                    </span>
+                  </TableCell>
+                  <TableCell>
+                    {u.is_admin ? (
+                      <Badge variant="primary">admin</Badge>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">user</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">{u.grant_count}</TableCell>
+                  <TableCell>
+                    <Badge variant={u.disabled ? "danger" : "success"}>
+                      {u.disabled ? "已停用" : "正常"}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">{fmtTime(u.created_at)}</TableCell>
+                  <TableCell>
+                    <div className="flex items-center justify-end gap-1.5">
+                      <Button
+                        type="button"
+                        onClick={() => resetPassword(u)}
+                        disabled={!!busyUserId}
+                        size="sm"
+                      >
+                        改密码
+                      </Button>
+                      <Button
+                        type="button"
+                        onClick={() => toggleDisabled(u)}
+                        disabled={!!busyUserId || disableBlocked}
+                        title={
+                          !u.disabled && isSelf
+                            ? "不能停用当前登录账号"
+                            : !u.disabled && isLastActiveAdmin
+                              ? "不能停用最后一位活跃管理员"
+                              : undefined
+                        }
+                        size="sm"
+                        variant={u.disabled ? "default" : "danger-outline"}
+                        className={u.disabled ? "text-success" : undefined}
+                      >
+                        {rowToggling ? (
+                          "处理中…"
+                        ) : u.disabled ? (
+                          <>
+                            <CheckIcon width={12} height={12} /> 启用
+                          </>
+                        ) : (
+                          <>
+                            <BanIcon width={12} height={12} /> 停用
+                          </>
+                        )}
+                      </Button>
+                      <Button
+                        type="button"
+                        onClick={() => removeUser(u)}
+                        disabled={!!busyUserId || deleteBlocked}
+                        title={
+                          isSelf
+                            ? "不能删除当前登录账号"
+                            : isLastActiveAdmin
+                              ? "不能删除最后一位活跃管理员"
+                              : undefined
+                        }
+                        size="sm"
+                        variant="danger-outline"
+                      >
+                        {rowDeleting ? (
+                          "处理中…"
+                        ) : (
+                          <>
+                            <TrashIcon width={12} height={12} /> 删除
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              )
+            })}
             {!rows.length && !loading && (
               <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
@@ -798,7 +947,7 @@ function GrantsView({ session }: { session: Session }) {
       )}
 
       <div className="p-4">
-        <Table>
+        <Table wrapperClassName="rounded-lg border bg-card">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead>用户</TableHead>
@@ -995,7 +1144,7 @@ function TokensView({ session }: { session: Session }) {
       )}
 
       <div className="p-4">
-        <Table>
+        <Table wrapperClassName="rounded-lg border bg-card">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead>备注名</TableHead>

@@ -5,6 +5,7 @@ import {
   FileCode2,
   FlaskConical,
   FolderOpen,
+  Link2,
   Play,
   Plus,
   RefreshCw,
@@ -26,6 +27,8 @@ import {
 import {
   SKILL_CATEGORY_LABELS,
   deletePlatformSkill,
+  describeSkillTargetBinding,
+  effectiveSkillTargetMode,
   extractSkillZipFile,
   fetchPlatformSkillDetail,
   fetchPlatformSkills,
@@ -34,14 +37,16 @@ import {
   slugifySkillName,
   syncSkillsToAgents,
   togglePlatformSkill,
+  updateSkillTargets,
   upsertPlatformSkill,
   type AgentLoadedSkillInfo,
   type PlatformSkillFile,
   type PlatformSkillRecord,
   type SkillSyncTargetResult,
+  type SkillTargetMode,
 } from "@/lib/skills-registry"
 import { InspectionArtifactViewer } from "./inspection-artifact-viewer"
-import { Badge, Button, Card, CardContent, EmptyState, FilterBar, Inline, Input, PageHeader, PageTabs, Select, Skeleton, Stack, StatusBanner, Switch, Textarea } from "./ui"
+import { Badge, Button, Card, CardContent, Checkbox, EmptyState, FilterBar, Inline, Input, Modal, PageHeader, PageSection, PageTabs, SegmentedControl, Select, Skeleton, Stack, StatusBanner, Switch, Textarea } from "./ui"
 
 const CUSTOM_SKILL_TEMPLATE = `---
 name: custom-nginx-audit
@@ -72,12 +77,14 @@ export function SkillRegistryPanel({
   session,
   targets,
   initialSlug,
+  embedded = false,
   onOpenInspection,
   onOpenMcp,
 }: {
   session: Session
   targets: Target[]
   initialSlug?: string
+  embedded?: boolean
   onOpenInspection?: (runId?: string) => void
   onOpenMcp?: () => void
 }) {
@@ -110,6 +117,14 @@ export function SkillRegistryPanel({
   const [testBusy, setTestBusy] = useState(false)
   const [testError, setTestError] = useState("")
   const [testResult, setTestResult] = useState<{ run: MonitorRunRecord; items: MonitorRunItemRecord[] } | null>(null)
+
+  // Mount Agent dialog state
+  const [bindingSkill, setBindingSkill] = useState<PlatformSkillRecord | null>(null)
+  const [bindingMode, setBindingMode] = useState<SkillTargetMode>("targets")
+  const [bindingSelected, setBindingSelected] = useState<string[]>([])
+  const [bindingBusy, setBindingBusy] = useState(false)
+  const [bindingError, setBindingError] = useState("")
+  const [bindingResults, setBindingResults] = useState<SkillSyncTargetResult[] | null>(null)
 
   // Filters
   const [filter, setFilter] = useState<FilterMode>("all")
@@ -326,14 +341,20 @@ export function SkillRegistryPanel({
       })
       setEditingExisting(skill)
       setEditorOpen(false)
+      const effectiveMode = effectiveSkillTargetMode(skill)
+      const boundCount = skill.target_bindings?.length ?? 0
       if (alsoSync) {
-        try {
-          const synced = await syncSkillsToAgents(session, { slug: skill.slug })
-          setSyncResults(synced.results || [])
-          const okCount = (synced.results || []).filter((r) => r.status === "ok").length
-          setNotice(`Skill「${skill.name}」已保存，并已同步至 ${okCount} 个在线 Agent 的 /root/.agent/skills/${skill.slug}/`)
-        } catch (syncErr) {
-          setNotice(`Skill「${skill.name}」已保存（同步在线 Agent 提示：${(syncErr as Error).message}）`)
+        if (effectiveMode === "targets" && boundCount === 0) {
+          setNotice(`Skill「${skill.name}」（${skill.slug}）已保存。自定义 Skill 默认未挂载任何 Agent，请点击「挂载 Agent」选择目标节点。`)
+        } else {
+          try {
+            const synced = await syncSkillsToAgents(session, { slug: skill.slug })
+            setSyncResults(synced.results || [])
+            const okCount = (synced.results || []).filter((r) => r.status === "ok").length
+            setNotice(`Skill「${skill.name}」已保存，并已同步至 ${okCount} 个已挂载在线 Agent 的 /root/.agent/skills/${skill.slug}/`)
+          } catch (syncErr) {
+            setNotice(`Skill「${skill.name}」已保存（同步在线 Agent 提示：${(syncErr as Error).message}）`)
+          }
         }
       } else {
         setNotice(`Skill「${skill.name}」（${skill.slug}）已保存`)
@@ -452,11 +473,93 @@ export function SkillRegistryPanel({
     }
   }
 
+  function openBindingDialog(sk: PlatformSkillRecord) {
+    setBindingSkill(sk)
+    setBindingMode(effectiveSkillTargetMode(sk))
+    setBindingSelected((sk.target_bindings || []).map((t) => `${t.cluster}/${t.instance}`))
+    setBindingError("")
+    setBindingResults(null)
+  }
+
+  function closeBindingDialog() {
+    if (bindingBusy) return
+    setBindingSkill(null)
+    setBindingError("")
+    setBindingResults(null)
+  }
+
+  function toggleBindingTarget(key: string) {
+    setBindingSelected((prev) => (prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]))
+  }
+
+  const bindingTargetOptions = useMemo(() => {
+    const map = new Map<string, { key: string; cluster: string; instance: string; online: boolean }>()
+    for (const t of targets) {
+      map.set(t.key, { key: t.key, cluster: t.cluster, instance: t.instance, online: t.status !== "offline" })
+    }
+    for (const key of bindingSelected) {
+      if (!map.has(key)) {
+        const [cluster, instance] = key.split("/")
+        if (cluster && instance) {
+          map.set(key, { key, cluster, instance, online: false })
+        }
+      }
+    }
+    return [...map.values()].sort((a, b) => a.key.localeCompare(b.key))
+  }, [targets, bindingSelected])
+
+  async function saveBindingPolicy() {
+    if (!bindingSkill || bindingBusy) return
+    setBindingBusy(true)
+    setBindingError("")
+    setBindingResults(null)
+    try {
+      const targetRefs =
+        bindingMode === "targets"
+          ? bindingSelected
+              .map((key) => {
+                const [cluster, instance] = key.split("/")
+                return cluster && instance ? { cluster, instance } : null
+              })
+              .filter((item): item is { cluster: string; instance: string } => item !== null)
+          : []
+      const res = await updateSkillTargets(session, bindingSkill.slug, {
+        target_mode: bindingMode,
+        targets: targetRefs,
+      })
+      const results = res.results || []
+      setBindingResults(results)
+      setBindingSkill(res.skill)
+      setBindingMode(res.target_mode)
+      setBindingSelected((res.targets || []).map((t) => `${t.cluster}/${t.instance}`))
+      setSyncResults(results)
+      const mounted = results.filter((r) => r.action === "mount" && r.status === "ok").length
+      const unmounted = results.filter((r) => r.action === "unmount" && r.status === "ok").length
+      setNotice(
+        res.target_mode === "all"
+          ? `已将 Skill「${bindingSkill.name}」设为全部 Agent 可用（在线同步 ${mounted} 个节点）`
+          : `已更新 Skill「${bindingSkill.name}」挂载范围：已挂载 ${res.targets.length} 个 Agent（本次在线挂载 ${mounted}、卸载 ${unmounted}）`,
+      )
+      reload()
+    } catch (err) {
+      setBindingError((err as Error).message)
+    } finally {
+      setBindingBusy(false)
+    }
+  }
+
   function openSkillTestRun(sk: PlatformSkillRecord) {
     setTestSkill(sk)
     setTestError("")
     setTestResult(null)
-    if (!testTarget && onlineTargets.length > 0) {
+    const boundKeys = new Set((sk.target_bindings || []).map((t) => `${t.cluster}/${t.instance}`))
+    const preferred =
+      effectiveSkillTargetMode(sk) === "targets"
+        ? onlineTargets.find((t) => boundKeys.has(t.key))
+        : onlineTargets[0]
+    if (preferred) {
+      setTestTarget(preferred.key)
+    } else if (!testTarget && onlineTargets.length > 0) {
       setTestTarget(onlineTargets[0].key)
     }
     setTestPrompt(`请按 Skill「${sk.slug}」执行一次只读核查，并用 Markdown + JSON 输出结构化结果。`)
@@ -539,45 +642,61 @@ export function SkillRegistryPanel({
 
   const onlineTargetsCount = onlineTargets.length
 
+  const headerBadges = (
+    <>
+      <Badge variant="primary">系统 {counts.system}</Badge>
+      <Badge variant="success">自定义 {counts.custom}</Badge>
+      <Badge variant="outline">在线 Agent {onlineTargetsCount}</Badge>
+    </>
+  )
+  const headerActions = (
+    <>
+      <Button size="sm" variant="primary" onClick={() => openNewSkill("custom")}>
+        <Upload width={14} height={14} />
+        上传 / 新建 Skill
+      </Button>
+      <Button size="sm" disabled={busy || onlineTargetsCount === 0} onClick={() => void handleSync()}>
+        <Send width={14} height={14} />
+        同步至在线 Agent
+      </Button>
+      {!embedded && onOpenMcp && (
+        <Button size="sm" variant="ghost" onClick={onOpenMcp}>
+          MCP 管理
+        </Button>
+      )}
+      {onOpenInspection && (
+        <Button size="sm" variant="ghost" onClick={() => onOpenInspection()}>
+          智能巡检
+        </Button>
+      )}
+      <Button size="sm" variant="ghost" disabled={loading || agentLoading} onClick={reload}>
+        <RefreshCw width={14} height={14} className={loading || agentLoading ? "animate-spin" : ""} />
+        刷新
+      </Button>
+    </>
+  )
+
   return (
     <section aria-label="Skill 管理" className="space-y-4">
-      <PageHeader
-        title="Skill 管理"
-        badge={
-          <>
-            <Badge variant="primary">系统 {counts.system}</Badge>
-            <Badge variant="success">自定义 {counts.custom}</Badge>
-            <Badge variant="outline">在线 Agent {onlineTargetsCount}</Badge>
-          </>
-        }
-        description="文件目录化托管 Skill（支持 .md / .zip），统一同步至在线 Agent /root/.agent/skills/ 并直接在线试跑验证，供 AI 助手与智能巡检共同调用。"
-        actions={
-          <>
-            <Button size="sm" variant="primary" onClick={() => openNewSkill("custom")}>
-              <Upload width={14} height={14} />
-              上传 / 新建 Skill
-            </Button>
-            <Button size="sm" disabled={busy || onlineTargetsCount === 0} onClick={() => void handleSync()}>
-              <Send width={14} height={14} />
-              同步至在线 Agent
-            </Button>
-            {onOpenMcp && (
-              <Button size="sm" variant="ghost" onClick={onOpenMcp}>
-                MCP 管理
-              </Button>
-            )}
-            {onOpenInspection && (
-              <Button size="sm" variant="ghost" onClick={() => onOpenInspection()}>
-                智能巡检
-              </Button>
-            )}
-            <Button size="sm" variant="ghost" disabled={loading || agentLoading} onClick={reload}>
-              <RefreshCw width={14} height={14} className={loading || agentLoading ? "animate-spin" : ""} />
-              刷新
-            </Button>
-          </>
-        }
-      />
+      {embedded ? (
+        <PageSection
+          title={
+            <span className="inline-flex flex-wrap items-center gap-2">
+              <span>Skill 能力包</span>
+              {headerBadges}
+            </span>
+          }
+          description="文件目录化托管 Skill（支持 .md / .zip），统一同步至在线 Agent /root/.agent/skills/ 并直接在线试跑验证。"
+          actions={headerActions}
+        />
+      ) : (
+        <PageHeader
+          title="Skill 管理"
+          badge={headerBadges}
+          description="文件目录化托管 Skill（支持 .md / .zip），统一同步至在线 Agent /root/.agent/skills/ 并直接在线试跑验证，供 AI 助手与智能巡检共同调用。"
+          actions={headerActions}
+        />
+      )}
 
       <PageTabs
         ariaLabel="Skill 管理视图"
@@ -609,19 +728,39 @@ export function SkillRegistryPanel({
       {syncResults.length > 0 && (
         <Card>
           <CardContent className="space-y-2 p-3">
-            <div className="text-xs font-medium text-foreground">最近一次 Agent 同步结果</div>
+            <div className="text-xs font-medium text-foreground">最近一次 Agent 挂载 / 同步结果</div>
             <div className="flex flex-wrap gap-2">
-              {syncResults.map((r) => (
-                <div key={`${r.cluster}/${r.instance}`} className="flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs">
-                  <Badge variant={r.status === "ok" ? "success" : r.status === "offline" ? "default" : "danger"}>
-                    {r.status === "ok" ? "已同步" : r.status === "offline" ? "离线" : "失败"}
-                  </Badge>
-                  <span className="font-mono text-foreground">{r.cluster}/{r.instance}</span>
-                  <span className="text-2xs text-muted-foreground">
-                    {r.status === "ok" ? `${r.synced_count} 个 Skill` : r.detail || ""}
-                  </span>
-                </div>
-              ))}
+              {syncResults.map((r) => {
+                const badgeVariant =
+                  r.status === "ok"
+                    ? r.action === "unmount"
+                      ? "outline"
+                      : "success"
+                    : r.status === "offline" || r.status === "skipped"
+                      ? "default"
+                      : "danger"
+                const badgeLabel =
+                  r.status === "ok"
+                    ? r.action === "unmount"
+                      ? "已卸载"
+                      : r.action === "mount"
+                        ? "已挂载"
+                        : "已同步"
+                    : r.status === "offline"
+                      ? "离线"
+                      : r.status === "skipped"
+                        ? "已跳过"
+                        : "失败"
+                return (
+                  <div key={`${r.action || "sync"}-${r.cluster}/${r.instance}`} className="flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs">
+                    <Badge variant={badgeVariant}>{badgeLabel}</Badge>
+                    <span className="font-mono text-foreground">{r.cluster}/{r.instance}</span>
+                    <span className="text-2xs text-muted-foreground">
+                      {r.detail || (r.status === "ok" ? `${r.synced_count} 个 Skill` : "")}
+                    </span>
+                  </div>
+                )
+              })}
             </div>
           </CardContent>
         </Card>
@@ -1055,6 +1194,7 @@ export function SkillRegistryPanel({
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
               {filteredSkills.map((sk) => {
                 const isRunningThis = runningSlug === sk.slug
+                const bindingBadge = describeSkillTargetBinding(sk)
                 return (
                   <Card key={sk.slug} className={`flex h-full flex-col transition-opacity ${sk.enabled ? "" : "opacity-65"}`}>
                     <CardContent className="flex flex-1 flex-col justify-between gap-3 p-4">
@@ -1065,6 +1205,7 @@ export function SkillRegistryPanel({
                               {sk.scope === "system" ? "系统 Skill" : "自定义 Skill"}
                             </Badge>
                             <Badge variant="outline">{SKILL_CATEGORY_LABELS[sk.category] || sk.category}</Badge>
+                            <Badge variant={bindingBadge.variant}>{bindingBadge.label}</Badge>
                             {sk.has_ui_plugin && <Badge variant="primary">L2 UI 插件</Badge>}
                             {sk.ui_manifest_error && <Badge variant="warning">plugin.yaml 异常</Badge>}
                           </div>
@@ -1126,6 +1267,12 @@ export function SkillRegistryPanel({
                           <Button size="sm" disabled={busy || onlineTargetsCount === 0} onClick={() => void handleSync(sk.slug)}>
                             同步
                           </Button>
+                          {sk.can_edit && (
+                            <Button size="sm" disabled={busy} onClick={() => openBindingDialog(sk)}>
+                              <Link2 width={12} height={12} />
+                              挂载 Agent
+                            </Button>
+                          )}
                           <Button size="sm" disabled={busy} onClick={() => void openSkillEditor(sk.slug)}>
                             {sk.can_edit ? "编辑" : "查看"}
                           </Button>
@@ -1316,6 +1463,158 @@ export function SkillRegistryPanel({
             </div>
           )}
         </div>
+      )}
+
+      {bindingSkill && (
+        <Modal
+          open={Boolean(bindingSkill)}
+          onClose={closeBindingDialog}
+          title={`挂载 Agent：${bindingSkill.name}`}
+          description={`控制 Skill「${bindingSkill.slug}」可挂载与执行的 Agent 范围；保存后立即对在线节点执行挂载或卸载，离线节点将在重连后自动生效。`}
+          size="lg"
+          footer={
+            <>
+              <Button type="button" size="sm" variant="ghost" disabled={bindingBusy} onClick={closeBindingDialog}>
+                关闭
+              </Button>
+              <Button type="button" size="sm" variant="primary" disabled={bindingBusy} onClick={() => void saveBindingPolicy()}>
+                {bindingBusy ? "正在保存并生效…" : "保存并立即生效"}
+              </Button>
+            </>
+          }
+        >
+          <Stack gap={4}>
+            <div className="space-y-2">
+              <div className="text-xs font-medium text-foreground">挂载范围模式</div>
+              <SegmentedControl
+                ariaLabel="Skill 挂载范围模式"
+                value={bindingMode}
+                disabled={bindingBusy || !isAdmin}
+                onChange={(next) => setBindingMode(next)}
+                options={[
+                  { value: "all", label: "全部 Agent (all)" },
+                  { value: "targets", label: "仅指定 Agent (targets)" },
+                ]}
+              />
+              {!isAdmin && (
+                <p className="text-xs text-muted-foreground">
+                  普通用户仅可将自己的自定义 Skill 挂载到已获授权的指定 Agent；「全部 Agent」模式仅平台管理员可开启。
+                </p>
+              )}
+            </div>
+
+            {bindingMode === "all" ? (
+              <StatusBanner tone="info">
+                开启「全部 Agent」后，该 Skill 将允许在全部 Agent 上同步、试跑与定时巡检，并在保存时立即同步至当前在线节点。
+              </StatusBanner>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-foreground">
+                    已选目标 Agent（{bindingSelected.length} / {bindingTargetOptions.length}）
+                  </span>
+                  <Inline gap={2}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={bindingBusy || bindingTargetOptions.length === 0}
+                      onClick={() => setBindingSelected(bindingTargetOptions.map((item) => item.key))}
+                    >
+                      全选
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={bindingBusy || bindingSelected.length === 0}
+                      onClick={() => setBindingSelected([])}
+                    >
+                      清空
+                    </Button>
+                  </Inline>
+                </div>
+
+                {bindingTargetOptions.length === 0 ? (
+                  <EmptyState
+                    title="暂无可挂载的目标 Agent"
+                    description="请先接入在线 Agent 或由平台管理员为当前账号授予目标 Agent 权限。"
+                  />
+                ) : (
+                  <div className="max-h-64 space-y-1.5 overflow-y-auto rounded-lg border bg-muted/20 p-2">
+                    {bindingTargetOptions.map((item) => {
+                      const checked = bindingSelected.includes(item.key)
+                      return (
+                        <label
+                          key={item.key}
+                          className="flex cursor-pointer items-center justify-between gap-2 rounded-md border bg-background px-3 py-2 text-xs transition-colors hover:bg-muted/40"
+                        >
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            <Checkbox
+                              checked={checked}
+                              disabled={bindingBusy}
+                              onChange={() => toggleBindingTarget(item.key)}
+                            />
+                            <span className="truncate font-mono text-foreground">{item.key}</span>
+                          </span>
+                          <Badge variant={item.online ? "success" : "default"}>
+                            {item.online ? "在线" : "离线"}
+                          </Badge>
+                        </label>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {bindingError && <StatusBanner tone="error">{bindingError}</StatusBanner>}
+
+            {bindingResults !== null && (
+              <div className="space-y-2">
+                <StatusBanner tone="success">
+                  挂载策略已保存并触发即时同步/卸载。
+                </StatusBanner>
+                {bindingResults.length > 0 && (
+                  <div className="space-y-1.5 rounded-lg border bg-muted/20 p-2.5">
+                    {bindingResults.map((r) => {
+                      const variant =
+                        r.status === "ok"
+                          ? r.action === "unmount"
+                            ? "outline"
+                            : "success"
+                          : r.status === "offline" || r.status === "skipped"
+                            ? "default"
+                            : "danger"
+                      const label =
+                        r.status === "ok"
+                          ? r.action === "unmount"
+                            ? "已卸载"
+                            : "已挂载"
+                          : r.status === "offline"
+                            ? "离线待生效"
+                            : r.status === "skipped"
+                              ? "已跳过"
+                              : "失败"
+                      return (
+                        <div
+                          key={`modal-${r.action || "sync"}-${r.cluster}/${r.instance}`}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background px-2.5 py-1.5 text-xs"
+                        >
+                          <span className="flex items-center gap-2">
+                            <Badge variant={variant}>{label}</Badge>
+                            <span className="font-mono text-foreground">{r.cluster}/{r.instance}</span>
+                          </span>
+                          {r.detail && <span className="text-2xs text-muted-foreground">{r.detail}</span>}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </Stack>
+        </Modal>
       )}
     </section>
   )

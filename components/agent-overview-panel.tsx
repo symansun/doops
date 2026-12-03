@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import type { ManifestResource } from "@/lib/assets"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import type { AgentOverviewSubTab, TargetTab } from "@/lib/console-views"
 import { resolveDeclarativeTargetTabPlugins } from "@/lib/plugins/resolver"
@@ -26,6 +27,7 @@ export function AgentOverviewPanel({
   onSubTabChange,
   onSelectTab,
   onOpenResourceMonitor,
+  onAskManifestResource,
   onRunningChange,
 }: {
   session: Session
@@ -40,6 +42,7 @@ export function AgentOverviewPanel({
   onSubTabChange?: (next: AgentOverviewSubTab) => void
   onSelectTab: (tab: TargetTab) => void
   onOpenResourceMonitor?: () => void
+  onAskManifestResource?: (resource: ManifestResource) => void
   onRunningChange: (running: boolean) => void
 }) {
   const demo = Boolean(session.demo)
@@ -78,21 +81,23 @@ export function AgentOverviewPanel({
   ]
 
   return (
-    <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card/60 px-4 sm:px-6">
         <PageTabs
           ariaLabel="Agent 概览视图"
           value={subTab}
           onChange={changeSubTab}
           items={items}
+          className="border-b-0 bg-transparent px-0"
         />
         {monitorEnabled && onOpenResourceMonitor && (
-          <Button type="button" size="sm" variant="ghost" onClick={onOpenResourceMonitor}>
+          <Button type="button" size="sm" variant="ghost" className="shrink-0" onClick={onOpenResourceMonitor}>
             查看资源监控
           </Button>
         )}
       </div>
 
+      <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4 sm:p-6">
       {subTab === "summary" && (
         <div className="space-y-4">
           <CurrentMachineSection selected={target} />
@@ -140,7 +145,7 @@ export function AgentOverviewPanel({
               ? "平台管理员可将「已发现未登记」资源一键登记至台账。"
               : "当前账号可只读核对实时观测差异；将新发现资源登记到台账需要平台管理员权限。"}
           </p>
-          <TargetManifestCard key={`${target.key}-full`} target={target} mode="full" />
+          <TargetManifestCard key={`${target.key}-full`} target={target} mode="full" onAskResource={onAskManifestResource} />
         </div>
       )}
 
@@ -157,6 +162,7 @@ export function AgentOverviewPanel({
           />
         </div>
       )}
+      </div>
     </div>
   )
 }

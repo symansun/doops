@@ -115,6 +115,29 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			writeJSON(buildErrorResponse(req.ID, -32602, "credential_bindings are gateway-managed"))
 			return nil
 		}
+		if isPersonalModelRef(promptArgs.Model) {
+			writeJSON(buildErrorResponse(req.ID, -32602, "personal model provider prefix is gateway-managed"))
+			return nil
+		}
+	}
+	var sshArgs api.SSHParams
+	if params.Name == "doops_ssh" {
+		var sshParseErr error
+		sshArgs, sshParseErr = parseSSHParamsFromToolArgs(params.Arguments)
+		if sshParseErr != nil {
+			writeJSON(buildErrorResponse(req.ID, -32602, sshParseErr.Error()))
+			return nil
+		}
+	}
+	var termSSHArgs terminalToolParams
+	var terminalHasSSH bool
+	if params.Name == "doops_terminal" {
+		var termParseErr error
+		termSSHArgs, terminalHasSSH, termParseErr = parseTerminalSSHRequest(params.Arguments)
+		if termParseErr != nil {
+			writeJSON(buildErrorResponse(req.ID, -32602, termParseErr.Error()))
+			return nil
+		}
 	}
 	detached, strippedArgs, detachErr := detachedArg(params.Name, params.Arguments)
 	if detachErr != nil {
@@ -260,17 +283,54 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 	}
 	// A model that was missing or rotated after connect is fetched from the
 	// Gateway before doagent runs. The same active version is not probed again.
+	// If the caller has an active personal modelProvider bound to this target,
+	// route this prompt (and metadata probe) to the caller's isolated provider slot.
 	if params.Name == "doops_agent_prompt" && h.hub != nil {
 		if category := h.hub.deliverModelProvider(ctx, cluster, instance); category != "" {
 			finishAudit("error", category, "", 0)
 			writeJSON(buildErrorResponse(req.ID, -32603, category))
 			return nil
 		}
+		if resolved, rErr := h.store.ResolveEffectiveModelProvider(auth.UserID, cluster, instance); rErr == nil && resolved != nil && resolved.Source == modelSourcePersonal {
+			rawPayload, decErr := h.store.ResolveCredentialPayload(resolved.Resource.ID, resolved.Version.ID)
+			if decErr == nil {
+				mp, parseErr := decodeModelProviderPayload(rawPayload)
+				clear(rawPayload)
+				if parseErr == nil {
+					namespacedModel, _, nsErr := namespacePersonalModelPayload(auth.UserID, mp)
+					if nsErr == nil && namespacedModel != "" {
+						targetModel := namespacedModel
+						// If caller explicitly selected another model under their own provider,
+						// namespace it into their personal slot so it never crosses users.
+						if reqModel := strings.TrimSpace(promptArgs.Model); reqModel != "" {
+							prefix := personalModelProviderPrefix(auth.UserID)
+							if p, m, ok := strings.Cut(reqModel, "/"); ok && mp.Provider[strings.TrimSpace(p)] != nil {
+								targetModel = prefix + strings.TrimSpace(p) + "/" + strings.TrimSpace(m)
+							}
+						}
+						if updated, setErr := setJSONArgumentString(params.Arguments, "model", targetModel); setErr == nil {
+							params.Arguments = updated
+						}
+					}
+				}
+			}
+		}
 	}
 	if params.Name == "doops_ssh" && !agent.StructuredSSH {
 		errMsg := fmt.Sprintf(
 			"target Agent does not advertise protocol %q; upgrade the Agent before using structured doops ssh",
 			structuredSSHProtocol,
+		)
+		finishAudit("blocked", errMsg, "", 0)
+		writeJSON(buildErrorResponse(req.ID, -32003, errMsg))
+		return nil
+	}
+	needsNativeSSH := (params.Name == "doops_ssh" && (strings.TrimSpace(sshArgs.CredentialRef) != "" || strings.TrimSpace(sshArgs.MachineID) != "")) ||
+		(params.Name == "doops_terminal" && terminalHasSSH)
+	if needsNativeSSH && !agent.NativeSSH {
+		errMsg := fmt.Sprintf(
+			"native_ssh_unsupported: target Agent does not advertise protocol %q; upgrade the Agent before using managed SSH auth or remote SSH terminal",
+			nativeSSHProtocol,
 		)
 		finishAudit("blocked", errMsg, "", 0)
 		writeJSON(buildErrorResponse(req.ID, -32003, errMsg))
@@ -449,6 +509,58 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			_ = h.hub.rollbackCredentialPrepare(opCtx, credentialPreparation.completed)
 			finishAudit("error", "credential_binding_encode_failed", "", 0)
 			writeJSON(buildErrorResponse(req.ID, -32603, "credential_binding_encode_failed"))
+			return nil
+		}
+	}
+	if needsNativeSSH && h.hub != nil {
+		var sshReq sshLoginResolveRequest
+		if params.Name == "doops_ssh" {
+			sshReq = sshLoginResolveRequest{
+				Host:          sshArgs.Host,
+				Port:          sshArgs.Port,
+				Username:      sshArgs.Username,
+				CredentialRef: sshArgs.CredentialRef,
+				MachineID:     sshArgs.MachineID,
+			}
+		} else {
+			sshReq = sshLoginResolveRequest{
+				Host:          termSSHArgs.SSHHost,
+				Port:          termSSHArgs.SSHPort,
+				Username:      termSSHArgs.SSHUsername,
+				CredentialRef: termSSHArgs.CredentialRef,
+				MachineID:     termSSHArgs.MachineID,
+			}
+		}
+		preparedSSH, sshAuthErr := h.hub.prepareSSHRuntimeAuth(
+			opCtx, auth, cluster, instance, extractSession(params.Arguments), sshReq,
+		)
+		if sshAuthErr != nil {
+			category := sshLoginErrorCategory(sshAuthErr)
+			finishAudit("blocked", category, "", 0)
+			writeJSON(buildErrorResponse(req.ID, -32003, category))
+			return nil
+		}
+		defer preparedSSH.Cleanup()
+		if params.Name == "doops_ssh" {
+			sshArgs.Host = preparedSSH.Host
+			sshArgs.Port = preparedSSH.Port
+			sshArgs.Username = preparedSSH.Username
+			sshArgs.SSHAuthHandle = preparedSSH.AuthHandle
+			sshArgs.CredentialRef = ""
+			sshArgs.MachineID = ""
+			params.Arguments, err = json.Marshal(sshArgs)
+		} else {
+			termSSHArgs.SSHHost = preparedSSH.Host
+			termSSHArgs.SSHPort = preparedSSH.Port
+			termSSHArgs.SSHUsername = preparedSSH.Username
+			termSSHArgs.SSHAuthHandle = preparedSSH.AuthHandle
+			termSSHArgs.CredentialRef = ""
+			termSSHArgs.MachineID = ""
+			params.Arguments, err = json.Marshal(termSSHArgs)
+		}
+		if err != nil {
+			finishAudit("error", "ssh_auth_encode_failed", "", 0)
+			writeJSON(buildErrorResponse(req.ID, -32603, "ssh_auth_encode_failed"))
 			return nil
 		}
 	}

@@ -12,6 +12,7 @@ import {
   findDocBySlug,
   rewriteDocLinks,
   type DocEntry,
+  type DocSearchEntry,
 } from "./docs-catalog.ts"
 import { extractMarkdownToc, type MarkdownTocItem } from "./markdown-render.ts"
 
@@ -85,4 +86,48 @@ export async function loadDocBySlug(
 
 export function allCatalogDocs(): DocEntry[] {
   return DOCS_CATALOG
+}
+
+function toPlainSearchText(markdown: string): string {
+  return markdown
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/[>*_|~]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 6000)
+}
+
+const searchIndexCache = new Map<string, Promise<DocSearchEntry[]>>()
+
+export function buildDocsSearchIndex(root: string = process.cwd()): Promise<DocSearchEntry[]> {
+  const cached = searchIndexCache.get(root)
+  if (cached) return cached
+
+  const pending = Promise.all(
+    DOCS_CATALOG.map(async (entry): Promise<DocSearchEntry> => {
+      if (!entry.sourcePath) {
+        return { slug: entry.slug, headings: [], bodyText: "" }
+      }
+      const raw = await readFile(join(docsRoot(root), entry.sourcePath), "utf8").catch(() => null)
+      if (raw === null) {
+        return { slug: entry.slug, headings: [], bodyText: "" }
+      }
+      const withoutFm = stripFrontMatter(raw)
+      const { body } = stripLeadingHeading(withoutFm)
+      const headings = extractMarkdownToc(body)
+        .filter((item) => item.level >= 2 && item.level <= 3)
+        .map((item) => item.text)
+      return {
+        slug: entry.slug,
+        headings,
+        bodyText: toPlainSearchText(body),
+      }
+    }),
+  )
+  searchIndexCache.set(root, pending)
+  return pending
 }

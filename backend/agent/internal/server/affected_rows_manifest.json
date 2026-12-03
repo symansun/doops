@@ -321,6 +321,16 @@
   },
   {
     "file": "gateway_store_admin.go",
+    "func": "DeleteUserByAdmin",
+    "occurrence": 1,
+    "category": "count",
+    "same_value_possible": false,
+    "mysql_reachable": true,
+    "mitigation": "not-needed",
+    "note": "DELETE from users reports 1 when the user row was removed and 0 when already absent; 0 maps to sql.ErrNoRows."
+  },
+  {
+    "file": "gateway_store_admin.go",
     "func": "RevokeToken",
     "occurrence": 1,
     "category": "exists",
@@ -338,6 +348,16 @@
     "mysql_reachable": true,
     "mitigation": "existence-select",
     "note": "INT-65: MySQL reports 0 when disabled already equals the requested value; the existence SELECT on users decides."
+  },
+  {
+    "file": "gateway_store_admin.go",
+    "func": "SetUserDisabledByAdmin",
+    "occurrence": 1,
+    "category": "exists",
+    "same_value_possible": true,
+    "mysql_reachable": true,
+    "mitigation": "existence-select",
+    "note": "MySQL reports 0 when disabled already equals the requested value; the existence SELECT on users in the same transaction separates present from sql.ErrNoRows."
   },
   {
     "file": "gateway_store_agent_enroll.go",

@@ -7,10 +7,12 @@ import {
   type AgentSessionRuntime,
   type AgentToolRendererRegistration,
   type CodeWorkspaceSource,
+  type ComposerHostOptions,
   type ComposerPrefill,
 } from "@agent-cloud/agent-ui"
-import { History, KeyRound, Plus, RefreshCw, Terminal as TerminalLucide } from "lucide-react"
+import { History, KeyRound, ListTodo, Plus, RefreshCw, Terminal as TerminalLucide } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { createAgentResourceReferenceSource } from "@/lib/agent-resource-mentions"
 import { auditQueryParams, randomSession, targetClusterAvailable } from "@/lib/gateway"
 import { isDoopsAgentSessionBusy } from "@/lib/agent-ui-runtime"
 import { extractAgentExecutionEntries, type AgentTimelineToolItemLike } from "@/lib/agent-execution-stream"
@@ -19,7 +21,7 @@ import {
   shouldSuppressWorkspaceError,
   workspaceArtifactsFromChanges,
 } from "@/lib/agent-code-workspace"
-import { createVisibilityScopedRuntime } from "@/lib/agent-error"
+import { createErrorMaskedRuntime, createVisibilityScopedRuntime } from "@/lib/agent-error"
 import {
   AGENT_WORKSPACE_ALLOWED_MODES,
   classifyAgentModelError,
@@ -45,6 +47,7 @@ import {
 } from "./ui"
 import { fetchAgentSessions, fetchAudit, type AuditEvent, type Session, type Target } from "@/lib/client"
 import { AgentExecBar } from "./agent-exec-bar"
+import { AgentTaskDispatchDialog } from "./agent-task-dispatch-dialog"
 
 // Legacy fallback only: audit pages are 200 rows; read up to five before grouping sessions.
 const HISTORY_EVENT_LIMIT = 1000
@@ -91,6 +94,7 @@ function relativeTime(iso: string): string {
 export function AgentUiPanel({
   session,
   target,
+  targets = [],
   onRunInTerminal,
   runtime: sourceRuntime,
   sessionId,
@@ -104,12 +108,15 @@ export function AgentUiPanel({
   onFocusToolInTerminal,
   onConfigureModel,
   onOpenCredentials,
+  onDispatchToTargetChat,
+  onOpenAutomationRun,
   reconnectNonce = 0,
   onSessionChange,
   onExecRunningChange,
 }: {
   session: Session
   target: Target
+  targets?: readonly Target[]
   onRunInTerminal?: (command: string, options?: { run?: boolean }) => void
   runtime: AgentSessionRuntime
   sessionId: string
@@ -123,13 +130,16 @@ export function AgentUiPanel({
   onFocusToolInTerminal?: (toolId: string) => void
   onConfigureModel?: (options?: { focusType?: CredentialType }) => void
   onOpenCredentials?: () => void
+  onDispatchToTargetChat?: (target: Target, prompt: string) => void
+  onOpenAutomationRun?: (runId: string) => void
   reconnectNonce?: number
   onSessionChange?: (id: string) => void
   onExecRunningChange?: (running: boolean) => void
 }) {
-  const composerOptions = useMemo(
-    () => (composerPrefill ? { prefill: composerPrefill, onPrefillApplied: onComposerPrefillApplied } : undefined),
-    [composerPrefill, onComposerPrefillApplied],
+  const [taskDialogOpen, setTaskDialogOpen] = useState(false)
+  const resourceReferences = useMemo(
+    () => createAgentResourceReferenceSource(session, target),
+    [session, target],
   )
   // 面板在其他标签下保持挂载（hidden），此时不渲染智能体连接错误，避免出现在凭据等页面里。
   // 初始可见性只在创建时读取，之后由 effect 同步。
@@ -148,6 +158,23 @@ export function AgentUiPanel({
   // 执行栏里的命令还在跑时也不能换会话：面板会重新挂载，正在执行的命令输出会丢失。
   const [execRunning, setExecRunning] = useState(false)
   const busy = isDoopsAgentSessionBusy(snapshot) || execRunning
+  const composerOptions = useMemo<ComposerHostOptions>(
+    () => ({
+      ...(composerPrefill ? { prefill: composerPrefill, onPrefillApplied: onComposerPrefillApplied } : {}),
+      references: resourceReferences,
+      referenceButton: true,
+      toolbarActions: () => [
+        {
+          key: "dispatch-task",
+          label: "向 Agent 派发任务（@资源）",
+          icon: <ListTodo aria-hidden="true" className="size-4" />,
+          disabled: busy,
+          onSelect: () => setTaskDialogOpen(true),
+        },
+      ],
+    }),
+    [composerPrefill, onComposerPrefillApplied, resourceReferences, busy],
+  )
   // 同时告诉外层：执行栏有命令在跑时不能切换目标。卸载时归零，避免外层一直被锁住。
   useEffect(() => {
     onExecRunningChange?.(execRunning)
@@ -301,6 +328,14 @@ export function AgentUiPanel({
     () => targetCredentials?.find((item) => item.type === "modelProvider") ?? null,
     [targetCredentials],
   )
+  // Avoid rendering both our actionable top model-config banner and AgentWorkspace's
+  // internal raw error strip for the exact same missing/invalid modelProvider error.
+  // Keep the Proxy identity strictly keyed on [runtime] (never on modelError/snapshot)
+  // so AgentWorkspace's useEffect([runtime, sessionId]) does not re-open in a 503 loop.
+  const workspaceRuntime = useMemo<AgentSessionRuntime>(
+    () => createErrorMaskedRuntime(runtime, (error) => classifyAgentModelError(error).isModelConfigError),
+    [runtime],
+  )
 
   // 历史会话：优先从目标 Agent 读取持久化的会话列表与摘要；旧版 Agent 自动回退至审计记录
   const [historyLoading, setHistoryLoading] = useState(false)
@@ -389,7 +424,7 @@ export function AgentUiPanel({
       <StatusBanner tone="warning" compact className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-none border-x-0 border-t-0 px-3 py-2">
         <span className="min-w-0 flex-1 text-xs">
           {modelError.missingModel
-            ? "当前目标尚未绑定 AI 模型服务（modelProvider 凭据），绑定并激活后即可开始对话。"
+            ? "当前目标尚未绑定 AI 模型服务（modelProvider 凭据），可配置个人模型或由管理员启用平台公共模型后开始对话。"
             : "当前目标的 AI 模型连接不可用，请核对该目标绑定的 modelProvider 凭据。"}
         </span>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -603,6 +638,19 @@ export function AgentUiPanel({
             </DropdownMenu>
           )}
           <Button
+            aria-label="派任务"
+            variant="ghost"
+            size="sm"
+            icon={splitMode}
+            disabled={busy}
+            onClick={() => setTaskDialogOpen(true)}
+            title="选择 @资源 向单台或多台 Agent 派发任务"
+            type="button"
+          >
+            <ListTodo aria-hidden="true" className="size-3.5" />
+            <span className={splitMode ? "sr-only" : "hidden sm:inline"}>派任务</span>
+          </Button>
+          <Button
             aria-label="新会话"
             variant="ghost"
             size="sm"
@@ -637,7 +685,7 @@ export function AgentUiPanel({
       defaultMode="work"
       startPromptGroups={startPromptGroupsForTarget(targetClusterAvailable(target))}
       locale="zh-CN"
-      runtime={runtime}
+      runtime={workspaceRuntime}
       sessionId={sessionId}
       workspaceArtifacts={terminalOpen ? undefined : workspaceArtifacts}
       toolRenderers={toolRenderers}
@@ -652,6 +700,15 @@ export function AgentUiPanel({
       splitMode={splitMode || terminalOpen}
       onRunInTerminal={onRunInTerminal}
       onRunningChange={setExecRunning}
+    />
+    <AgentTaskDispatchDialog
+      open={taskDialogOpen}
+      onClose={() => setTaskDialogOpen(false)}
+      session={session}
+      target={target}
+      targets={targets.length > 0 ? targets : [target]}
+      onDispatchToChat={onDispatchToTargetChat}
+      onOpenRunDetail={onOpenAutomationRun}
     />
     </div>
   )

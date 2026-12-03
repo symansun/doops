@@ -7,6 +7,8 @@ export interface PlatformSkillFile {
   content: string
 }
 
+export type SkillTargetMode = "all" | "targets"
+
 export interface PlatformSkillRecord {
   slug: string
   name: string
@@ -26,6 +28,8 @@ export interface PlatformSkillRecord {
   run_count: number
   can_edit: boolean
   can_delete: boolean
+  target_mode?: SkillTargetMode
+  target_bindings?: MonitorTargetRef[]
   ui_manifest_json?: string
   ui_manifest_error?: string
   has_ui_plugin?: boolean
@@ -34,9 +38,31 @@ export interface PlatformSkillRecord {
 export interface SkillSyncTargetResult {
   cluster: string
   instance: string
+  action?: "mount" | "unmount" | "sync"
   synced_count: number
-  status: "ok" | "offline" | "error"
+  status: "ok" | "offline" | "error" | "skipped"
   detail?: string
+}
+
+export function effectiveSkillTargetMode(skill: Pick<PlatformSkillRecord, "scope" | "target_mode">): SkillTargetMode {
+  if (skill.target_mode === "all" || skill.target_mode === "targets") {
+    return skill.target_mode
+  }
+  return skill.scope === "system" ? "all" : "targets"
+}
+
+export function describeSkillTargetBinding(
+  skill: Pick<PlatformSkillRecord, "scope" | "target_mode" | "target_bindings">,
+): { label: string; variant: "primary" | "success" | "warning" } {
+  const mode = effectiveSkillTargetMode(skill)
+  if (mode === "all") {
+    return { label: "全部 Agent", variant: "primary" }
+  }
+  const count = Array.isArray(skill.target_bindings) ? skill.target_bindings.length : 0
+  if (count > 0) {
+    return { label: `已挂载 ${count} 个 Agent`, variant: "success" }
+  }
+  return { label: "未挂载", variant: "warning" }
 }
 
 export interface AgentLoadedSkillInfo {
@@ -158,14 +184,21 @@ export async function extractSkillZipFile(file: File): Promise<{
   }
 }
 
-async function skillsRequest<T>(session: Session, path: string, body?: object, signal?: AbortSignal): Promise<T> {
+async function skillsRequest<T>(
+  session: Session,
+  path: string,
+  body?: object,
+  signal?: AbortSignal,
+  methodOverride?: "GET" | "POST" | "PUT",
+): Promise<T> {
   if (session.demo) {
     const { demoSkillsRequest } = await import("./demo.ts")
     return demoSkillsRequest(session, path, body as Record<string, unknown> | undefined) as Promise<T>
   }
   const url = !path ? "/api/skills" : path.startsWith("?") ? `/api/skills${path}` : `/api/skills/${path}`
+  const method = methodOverride ?? (body ? "POST" : "GET")
   const res = await consoleFetch(url, {
-    method: body ? "POST" : "GET",
+    method,
     cache: "no-store",
     signal,
     ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
@@ -241,4 +274,17 @@ export function syncSkillsToAgents(
   opts: { slug?: string; targets?: MonitorTargetRef[] } = {},
 ): Promise<{ results: SkillSyncTargetResult[] }> {
   return skillsRequest(session, "", { action: "sync", slug: opts.slug || "", targets: opts.targets })
+}
+
+export function updateSkillTargets(
+  session: Session,
+  slug: string,
+  payload: { target_mode: SkillTargetMode; targets: MonitorTargetRef[] },
+): Promise<{
+  skill: PlatformSkillRecord
+  target_mode: SkillTargetMode
+  targets: MonitorTargetRef[]
+  results: SkillSyncTargetResult[]
+}> {
+  return skillsRequest(session, `${encodeURIComponent(slug)}/targets`, payload, undefined, "PUT")
 }

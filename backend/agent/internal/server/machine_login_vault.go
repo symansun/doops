@@ -1,12 +1,14 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -156,4 +158,133 @@ func (s *GatewayStore) storeMachineLogin(tx *sql.Tx, assetID, username, password
 		return errors.New("machine login asset missing")
 	}
 	return err
+}
+
+type resolvedMachineLogin struct {
+	AssetID      string
+	Address      string
+	Username     string
+	Password     string
+	CredentialID string
+	VersionID    string
+}
+
+var (
+	errMachineLoginNotFound          = errors.New("machine_login_not_found")
+	errMachineLoginUsernameRequired  = errors.New("machine_login_username_required")
+	errMachineTargetAddressMissing   = errors.New("machine_address_missing")
+	errMachineLoginTargetUnavailable = errors.New("machine_not_found")
+)
+
+// resolveMachineLogin resolves a visible inventory machine and decrypts its
+// stored login account from inventory_machine_login_accounts under the same
+// visibility boundary as listInventoryMachines.
+func (s *GatewayStore) resolveMachineLogin(auth TokenAuth, assetID, requestedUser string) (*resolvedMachineLogin, error) {
+	assetID = strings.TrimSpace(assetID)
+	requestedUser = strings.TrimSpace(requestedUser)
+	if !safeMachineID(assetID) {
+		return nil, errMachineLoginTargetUnavailable
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	actor, err := resolveInventoryActor(context.Background(), tx, auth)
+	if err != nil {
+		return nil, err
+	}
+	if !actor.active {
+		return nil, errMachineLoginTargetUnavailable
+	}
+	var address string
+	if actor.isAdmin {
+		err = tx.QueryRow(`SELECT address FROM inventory_machines WHERE asset_id=?`, assetID).Scan(&address)
+	} else {
+		err = tx.QueryRow(`SELECT m.address FROM inventory_machines m
+ WHERE m.asset_id=? AND m.cluster<>'' AND m.instance<>''
+   AND EXISTS (SELECT 1 FROM grants g WHERE g.user_id=? AND g.cluster IN ('*',m.cluster) AND g.instance IN ('*',m.instance))`,
+			assetID, actor.userID).Scan(&address)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errMachineLoginTargetUnavailable
+	}
+	if err != nil {
+		return nil, err
+	}
+	address = strings.TrimSpace(address)
+	if address == "" {
+		return nil, errMachineTargetAddressMissing
+	}
+	if err := s.checkMachineLoginKey(tx, false); err != nil {
+		return nil, err
+	}
+
+	type acctRow struct {
+		username   string
+		credID     string
+		versionID  string
+		ciphertext string
+		digest     string
+	}
+	var rows *sql.Rows
+	if requestedUser != "" {
+		rows, err = tx.Query(`SELECT a.username,c.id,v.id,v.payload_ciphertext,v.payload_digest
+ FROM inventory_machine_login_accounts a
+ LEFT JOIN credentials c ON c.id=a.credential_id AND c.scope=? AND c.type='opaque' AND c.state='active'
+ LEFT JOIN credential_versions v ON v.id=a.version_id AND v.credential_id=c.id AND v.state='active'
+ WHERE a.asset_id=? AND a.username=?`, machineVaultScope, assetID, requestedUser)
+	} else {
+		rows, err = tx.Query(`SELECT a.username,c.id,v.id,v.payload_ciphertext,v.payload_digest
+ FROM inventory_machine_login_accounts a
+ LEFT JOIN credentials c ON c.id=a.credential_id AND c.scope=? AND c.type='opaque' AND c.state='active'
+ LEFT JOIN credential_versions v ON v.id=a.version_id AND v.credential_id=c.id AND v.state='active'
+ WHERE a.asset_id=? ORDER BY a.username`, machineVaultScope, assetID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var matched []acctRow
+	for rows.Next() {
+		var r acctRow
+		if err := rows.Scan(&r.username, &r.credID, &r.versionID, &r.ciphertext, &r.digest); err != nil {
+			return nil, err
+		}
+		matched = append(matched, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(matched) == 0 {
+		return nil, errMachineLoginNotFound
+	}
+	if len(matched) > 1 {
+		names := make([]string, len(matched))
+		for i, m := range matched {
+			names[i] = m.username
+		}
+		return nil, fmt.Errorf("%w: specify username (%s)", errMachineLoginUsernameRequired, strings.Join(names, ", "))
+	}
+	chosen := matched[0]
+	plain, err := s.decryptSecretWithAAD(chosen.ciphertext, machineLoginAAD(chosen.credID, chosen.versionID, chosen.digest, assetID, chosen.username))
+	if err != nil {
+		return nil, err
+	}
+	var payload struct {
+		Data map[string]string `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(plain), &payload); err != nil || payload.Data["username"] != chosen.username || payload.Data["password"] == "" {
+		return nil, ErrCredentialPayloadInvalid
+	}
+	return &resolvedMachineLogin{
+		AssetID:      assetID,
+		Address:      address,
+		Username:     chosen.username,
+		Password:     payload.Data["password"],
+		CredentialID: chosen.credID,
+		VersionID:    chosen.versionID,
+	}, nil
 }

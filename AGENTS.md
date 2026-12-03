@@ -36,6 +36,7 @@ Each topic has one authoritative document. Expand a rule only there; elsewhere, 
 
 | Topic | Authoritative document |
 |---|---|
+| End-user manual (console, CLI quickstart, admin, FAQ) | `backend/docs/USER_MANUAL.md` |
 | Workload delivery (`ask --apply`, Helm assets) | `backend/docs/NATURAL_LANGUAGE_DEPLOYMENT.md` |
 | Credentials | `backend/docs/CREDENTIAL_RESOURCES.md` |
 | Harbor image replication | `backend/docs/HARBOR_REPLICATION_SPEC.md` |
@@ -96,8 +97,10 @@ local directory (`.gitignore` excludes `docs/operations/`, `docs/reviews/`, `bac
   is (user, cluster, instance) only, and a grant opens every operation on that target and its
   bound credentials. Openness is the default: do not add per-action or per-operation restrictions
   and do not narrow what a target grant covers. Platform admin is a user flag. Gateway has no
-  per-action grants, execution quotas, operation admin, unlock, audit-optimize, or repo registry;
-  do not reintroduce them. The monitor engine (`StartMonitorRunner`, `-monitor-tick`) is the sole
+  per-action grants, execution quotas, operation admin, unlock, audit-optimize, or secret-storing
+  repo registry (`git_repos`); metadata-only `repository` entries in `inventory_resource_catalog`
+  are permitted only when they store zero secrets and reference managed `gitToken`/`gitCheckout`
+  credentials by name. Do not reintroduce retired control-plane gates. The monitor engine (`StartMonitorRunner`, `-monitor-tick`) is the sole
   sanctioned scheduler: it exists solely to dispatch due `monitor_schedules` inspections through
   the audited tunnel path; do not add other Gateway-side schedulers or periodic job loops.
 - `deploy/helm/<name>/` contains runtime assets only. It must not become an environment registry,
@@ -207,8 +210,8 @@ All Web UI work across the public portal (`/`, `/cases`, `/docs`, `/blog`) and t
   `<dialog>`); dialogs use `components/ui/dialog.tsx` (`<Dialog>`/`<Modal>`); selects use Radix
   `<Select>`; tabular data uses `<Table>` / `<DataTable>`.
 - **Package manager discipline**: Always install or update Web dependencies with
-  `corepack pnpm` (`pnpm@10.18.0`, matching `package.json#packageManager`) so
-  `pnpm-workspace.yaml` `patchedDependencies` (e.g., `@agent-cloud/agent-ui`) remain intact.
+  `corepack pnpm` (`pnpm@10.18.0`, matching `package.json#packageManager`).
+  Do not add a local patch for `@agent-cloud/agent-ui`.
 - **Automated guard**: `lib/console-guards.test.mjs` enforces the whole-site UI framework rules
   above. Never weaken or bypass the guard; fix violations at the source.
 

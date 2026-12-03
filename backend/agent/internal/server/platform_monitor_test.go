@@ -191,6 +191,28 @@ func TestPlatformMonitorFleetUsageAndIsolation(t *testing.T) {
 		t.Fatalf("token usage mismatch: summary=%+v models=%+v", adminView.UsageSummary, adminView.ByModel)
 	}
 
+	if err := f.store.GrantUser(aliceAuth.UserID, ScopeGrant{Cluster: "prod", Instance: "api"}); err != nil {
+		t.Fatal(err)
+	}
+	idAliceRevokedTarget, err := f.store.StartAudit(AuditEvent{
+		UserID: aliceAuth.UserID, TokenID: aliceAuth.TokenID, Cluster: "prod", Instance: "api",
+		Action: ActionExec, Session: "revoked-target", CommandSummary: "inspect revoked target",
+		StartedAt: now.Add(-15 * time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.FinishAudit(idAliceRevokedTarget, AuditFinish{
+		Status: "success", TotalTokens: 777,
+		EndedAt: now.Add(-15*time.Minute + time.Second),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.db.Exec(`DELETE FROM grants WHERE user_id = ? AND cluster = ? AND instance = ?`,
+		aliceAuth.UserID, "prod", "api"); err != nil {
+		t.Fatal(err)
+	}
+
 	// Verify idx_audit_started_ms is used for time-window scans.
 	var planID, planParent, planUnused int
 	var planDetail string

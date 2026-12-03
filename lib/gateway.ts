@@ -18,6 +18,7 @@ export interface Target {
   kubernetes_available?: boolean
   manifest_cluster_available?: boolean
   manifest_revision?: number
+  use_platform_model?: boolean
 }
 
 export function targetClusterAvailable(target?: Target | null): boolean | undefined {
@@ -33,7 +34,7 @@ export function manifestWarning(value: unknown): string | undefined {
 const targetModeLabels = { kubernetes: "K8s", docker: "Docker", linux: "Linux" }
 
 export function targetModeLabel(mode?: Target["mode"]): string {
-  return (mode && targetModeLabels[mode]) || "未上报"
+  return (mode && targetModeLabels[mode]) || "常规主机"
 }
 
 export interface AuditEvent {

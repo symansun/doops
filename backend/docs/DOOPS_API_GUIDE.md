@@ -49,7 +49,9 @@
 | `GET/POST /v1/assets/machine-diagnostics` | 按机器 `asset_id` 和绑定的 `cluster/instance` 读取主机采样，可用 `range` 和 `to_ms` 限定时窗。主机指纹、采样来源与时间共同标识证据；数据不足时界面显示具体缺口。POST `bind` 以管理员独立核对的指纹完成首次试采和绑定，`refresh` 沿被授权来源的 Agent 反向通道刷新。 |
 | `GET/POST /v1/assets/coverage` | `baseline_id=live` 预览当前台账，省略时读取最近冻结版本。`kind=machines/systems/all`、`status=covered/gap/all` 可筛选明细，`format=csv` 下载。`summary=1` 单独使用时仅返回看板摘要。管理员提交 `action=freeze` 与唯一 `baseline_id` 冻结，或以 `set_machine_active`、`machine_id`、`active`、`expected_revision` 调整机器服役状态。旧版本仍按读取者当前授权筛选。 |
 | `GET/POST /v1/assets/monitor` | 按来源 `cluster`、`instance` 读取对象或时间序列，支持 `cluster_id`、`namespace`、`type`、`asset_id`、`metric`、`origin`、`range` 等筛选，网卡、挂载点和 GPU 可用 `metric` 与 `device_id` 精确查询。普通账号可对授权目标执行 `collect` 采集主机、容器、应用或 Pod 指标；外部指标 `ingest`、阈值规则保存 `rule` 与规则删除 `delete_rule`（删除规则同步将未恢复告警收口为 `reconfigured`）需要平台管理员。Skill-First 定时与手动巡检的物理量产物也会自动桥接写入该时序并参与阈值判定。见 [宿主采样、中心提交与页面验收](ASSET_MONITOR_DEVICES.md)。 |
-| `GET/POST /v1/assets/inspections` | 读取计划与运行概览，`view=report/download` 加 `run_id` 读取本次可见报告。可预览、保存及暂停计划，启动运行、发起补检、提交证据或登记整改。`tick` 供独立执行账号处理自身到期计划。执行账号停用、到期超过取证窗口时，管理员可提交 `reconcile` 为漏期生成审计记录及报告。 |
+| `GET/POST /v1/monitor/schedules` | 读取、创建、更新、启停和删除 Skill-First 巡检计划。计划可按在线目标、指定目标或标签选择范围，绑定一个或多个 Skill，并配置输入参数、阈值、提示词或脚本命令。 |
+| `GET/POST /v1/monitor/runs` | 手动触发 Skill-First 巡检并查询运行历史。支持按计划、状态和目标筛选，运行详情通过 `GET /v1/monitor/runs/{run_id}` 读取检查项、证据、产物和跨次 diff。 |
+| `GET /v1/monitor/metrics` | 查询 Skill 产出的结构化指标时序，支持 Skill、目标和时间范围筛选。 |
 | `GET /v1/plugins` | 任意已登录用户可读，返回当前场景包、8 个内置 L1 功能插件与可见 L2 声明式 Skill 插件（系统 L2 及调用者本人拥有的自定义 L2，附 `manifest` JSON 投影与 `manifest_error`）的生效状态与 Skill/MCP 依赖就绪度（`ready`/`disabled`/`missing`），支持 `ETag` 与 `If-None-Match` 返回 `304`。非管理员的 `stale_overrides` 恒为空。详见 [插件架构规范](design/PLUGIN_ARCHITECTURE_SPEC.md)。 |
 | `POST /v1/admin/plugins` | 仅平台管理员可写（挂 `auditAdminMutation`，审计落在 `action=admin`、`session=admin-plugins`）。严格 JSON 解码，必须携带 `expected_revision`（并发冲突返回 `409 plugin_revision_conflict` 及 `current_revision`），支持 `apply_scenario`、`set_plugin`（支持 L1 `doops.*` 与系统 L2 `skill.<slug>`，拒绝 Core ID 与自定义 Skill）、`clear_override`、`reset` 与 `dry_run: true` 预览差异（含受影响但继续运行的定时计划提示）。只控制控制台 UI 装配，不改写 Skill、MCP 或定时计划，也不阻断 CLI。 |
 | `GET /v1/monitor/metrics/latest` | 任意已登录用户可读：支持精确按对查询 `pairs=<skill>:<key>,...`（单批上限 64 对）及兼容参数 `skills`（上限 24 个）+ `keys`（上限 96 个），按对独立有限扫描消除跨 Skill 饥饿，按调用者已授权目标聚合每台目标最新采样点（返回 `items[]` 与 `batch` 元数据），支撑首页无硬上限截断的可插拔 `<HomePluginWidgetGrid>` 分批并发刷新。 |
@@ -57,9 +59,9 @@
 
 无 Agent 的机器可作为未接入资产登记。新集群通过已有授权 Agent 接入，配置见 [安装指南](CLUSTER_INSTALL_GUIDE.md)。控制台的操作步骤见 [资产台账](DOOPS_WEBUI.md#资产台账)。
 
-集群看板使用 `cluster_id` 请求覆盖率，分母来自该集群的盘点底册。平台与集群概览通过 `monitor?view=alerts` 读取未恢复异常及采集中断，通过 `inspections?view=weekly` 读取本周计划和执行状态；两个接口都按当前授权筛选后汇总。
+集群看板使用 `cluster_id` 请求覆盖率，分母来自该集群的盘点底册。平台与集群概览通过统一监控接口读取未恢复异常及采集中断，并通过 `GET /v1/monitor/overview` 返回最近运行和资源趋势。
 
-监控采集器的可用输入见 [采集脚本](../scripts/asset_monitor_collector.py)，自动周检执行账号、数据源、调度周期及故障处理见 [巡检执行器](../inspection/README.md)。
+监控采集器的可用输入见 [采集脚本](../scripts/asset_monitor_collector.py)。Skill-First 巡检的调度、执行、产物和指标查询统一通过 `/v1/monitor/*` 接口完成。
 
 ## 受管凭据配置
 
@@ -251,6 +253,61 @@ Authorization: Bearer <DOOPS_GATEWAY_USER_TOKEN>
 认证失败保留上面的具体 401 类别，存储不可用为 503；非 GET 请求返回 405。
 管理端 token list 如果遇到损坏的 expiry，会明确报错，不把它当成永不过期。
 
+## 用户自助账户管理
+
+以下接口只作用于 `Authorization` 头中当前 token 对应的用户。普通用户和平台管理员都可以
+调用自己的账户接口，不需要 `admin` 权限或 target grant；请求体中不得指定其他用户 ID。
+密码只允许出现在 HTTPS JSON request body，不得写入 URL、argv、日志或审计正文。
+
+修改自己的密码：
+
+```http
+POST /v1/account/password
+Authorization: Bearer <DOOPS_GATEWAY_USER_TOKEN>
+Content-Type: application/json
+
+{"current_password":"<CURRENT_PASSWORD_FROM_SECURE_INPUT>","new_password":"<NEW_PASSWORD_FROM_SECURE_INPUT>"}
+```
+
+新密码必须至少包含 12 个 Unicode 字符，并同时包含小写字母、大写字母、数字和符号；
+不能与当前密码相同。成功返回 `200 {"updated":true}`，Gateway 随即撤销该用户的全部
+token（包括发起请求的 token）。控制台收到成功响应后清除本地会话并回到登录页；调用方
+不能继续使用旧 token。当前密码错误或 token 认证失败时返回 `401`；请求字段缺失或密码策略
+不满足时返回 `400`。
+
+停用自己的账号：
+
+```http
+POST /v1/account/disable
+Authorization: Bearer <DOOPS_GATEWAY_USER_TOKEN>
+Content-Type: application/json
+
+{}
+```
+
+成功返回 `200 {"disabled":true}`，账号立即停用并撤销该用户的全部 token，因此当前会话
+也会回到登录页。停用后的账号不能登录或调用任何 Gateway 接口；重新启用只能由平台管理员
+通过管理员用户接口完成。停用最后一位活跃平台管理员返回 `409 Conflict`，不会改变账号状态。
+
+永久删除自己的账号：
+
+```http
+DELETE /v1/account
+Authorization: Bearer <DOOPS_GATEWAY_USER_TOKEN>
+Content-Type: application/json
+
+{}
+```
+
+成功返回 `200 {"deleted":true}`，账号、令牌和目标授权按管理员删除接口的原子规则清理，
+历史审计记录保留，且当前会话立即失效。若账号仍拥有未吊销托管凭据或凭据组、仍被凭据/
+巡检计划/个人资产台账等平台资源引用，或删除会移除最后一位活跃平台管理员，返回
+`409 Conflict` 并保留账号；应先处理关联或改用停用。请求缺失或 JSON 无效返回 `400`，
+未认证或 token 已失效返回 `401`。
+
+自助接口不会提供“恢复删除”或“替他人操作”路径。平台管理员维护其他用户仍使用下面的
+`/v1/admin/users*` 接口；管理员接口继续承担自停用、自删除和最后管理员保护。
+
 ## 管理员创建和维护用户
 
 这些接口要求调用方持有 `admin` 权限。用户密码只允许出现在 HTTPS JSON request body，
@@ -293,14 +350,44 @@ Content-Type: application/json
 {"user_id":"usr_xxx","disabled":true}
 ```
 
-## 管理员维护 Target Grants
+`POST /v1/admin/users/disable` 也支持以 `{"user":"alice","disabled":true}` 指定用户名（包含已停用账号的重新启用）。该接口只允许平台管理员使用；普通用户应使用上面的自助账户接口，不能借此启用或停用其他账号。停用后该用户已签发的登录 Token 与个人 API Key 立即返回 `401 gateway_auth_user_disabled`，密码登录返回 `401 gateway_login_invalid_credentials`。为防止管理员误锁死平台，停用当前调用方自身（`cannot disable current user`）或停用最后一位活跃平台管理员（`cannot disable the last active admin`）会返回 `409 Conflict`。
 
-列出用户 grant 时，`user` 查询参数接收 `user_id`：
+永久删除用户（提供 `POST` 与 `DELETE` 两种等效入口，均受 `auditAdminMutation` 审计保护）：
 
 ```http
-GET /v1/admin/grants?user=usr_xxx
+POST /v1/admin/users/delete
+Authorization: Bearer <ADMIN_USER_TOKEN>
+Content-Type: application/json
+
+{"user_id":"usr_xxx"}
+```
+
+```http
+DELETE /v1/admin/users?id=usr_xxx
 Authorization: Bearer <ADMIN_USER_TOKEN>
 ```
+
+删除用户会在单事务内原子清理该用户的 `tokens`、`grants` 与 `users` 行，并**保留全部历史 `audit_events` 审计记录**；成功返回 `200`（`{"user_id":"usr_xxx","deleted":true}`）。`POST /v1/admin/users/delete` 同样支持通过 `"user"` 指定用户名。
+
+状态码与 fail-closed 安全不变量：
+
+- `401`：未认证或令牌失效
+- `403`：非平台管理员
+- `400`：缺少 `user_id` / `user` 或请求体无效
+- `404`：用户不存在
+- `409`：禁止删除当前登录管理员自身（`cannot delete current user`）、禁止删除最后一位活跃平台管理员（`cannot delete the last active admin`）、目标用户仍持有未吊销托管凭据或凭据组（`user owns active credentials`），或目标用户仍被历史凭据/巡检计划/个人资产台账引用（`user is referenced by existing credentials or platform resources`，需先处理关联或改用停用）
+
+## 管理员维护 Target Grants
+
+列出用户 grant 时，使用 `user_id` 查询参数：
+
+```http
+GET /v1/admin/grants?user_id=usr_xxx
+Authorization: Bearer <ADMIN_USER_TOKEN>
+```
+
+旧的 `user` 查询参数不再兼容，使用时返回 `400 Bad Request`；它不会按用户名
+或用户 ID 静默解释。
 
 创建精确 grant：
 
@@ -508,7 +595,7 @@ GET /v1/targets
 Authorization: Bearer <USER_TOKEN>
 ```
 
-响应：
+平台管理员响应包含目标的完整运行时状态：
 
 ```json
 {
@@ -517,6 +604,7 @@ Authorization: Bearer <USER_TOKEN>
       "cluster": "doops-oilan",
       "instance": "oilan-node",
       "key": "doops-oilan/oilan-node",
+      "token_id": "enrollment-token-id",
       "release_commit": "0123456789abcdef0123456789abcdef01234567",
       "mode": "kubernetes",
       "kubernetes_available": true,
@@ -537,6 +625,34 @@ Authorization: Bearer <USER_TOKEN>
 }
 ```
 
+普通用户的响应仍按 grant 过滤，但只返回用于选择和展示目标的公共字段：
+
+```json
+{
+  "targets": [
+    {
+      "cluster": "doops-oilan",
+      "instance": "oilan-node",
+      "key": "doops-oilan/oilan-node",
+      "connected_at": "2026-05-14T12:00:00Z",
+      "last_seen": "2026-05-14T12:00:10Z",
+      "busy": false,
+      "status": "active",
+      "enrolled": true,
+      "mode": "kubernetes",
+      "kubernetes_available": true,
+      "manifest_revision": 7,
+      "manifest_cluster_available": true
+    }
+  ]
+}
+```
+
+普通用户响应不包含 `remote`、`token_id`、`release_commit`、`busy_reason`、
+`active_ops`、`queued_ops`、`resources` 或 `sessions` 等内部连接、版本和运行时
+并发元数据。`token_id` 是 enrollment 会话的标识，不是 enrollment token 秘密；
+它仅在平台管理员响应中返回。
+
 常见错误：
 
 - `401 Unauthorized`：token 缺失、无效、过期或已撤销。
@@ -546,7 +662,9 @@ Authorization: Bearer <USER_TOKEN>
 
 本次在线连接确认清单后，`GET /v1/targets` 才返回 `manifest_revision` 和布尔字段 `manifest_cluster_available`。当该版清单的 Kubernetes API 可达，且至少有一条 `verified` 或 `discovered` 的 `cluster` 时，后者为 `true`。即使 API 可达，只有失联或冲突的集群时也会返回 `false`。首次确认前两字段均省略。控制台按这两个可用性字段筛选导航和提示词模板，详见 [WebUI 指南](DOOPS_WEBUI.md#ai-助手常用提示词)。
 `enrolled` 为布尔值：`true` 表示该在线会话用本 target 的 enrollment token 认证，
-`false` 表示它是未绑定 enrollment token 的开放注册连接。接口不返回 enrollment token 或其 ID；
+`false` 表示它是未绑定 enrollment token 的开放注册连接。普通用户响应不返回
+enrollment token ID；平台管理员响应可能包含 `token_id`，但不返回 enrollment token
+秘密本身。
 默认开放模式下未 enrollment 的 target 仍可正常接收与使用凭据，当 Gateway 启用
 `-require-agent-enrollment` 或 `-require-enrolled-credential-delivery` 时，未 enrollment 目标
 不会收到凭据，显式使用凭据返回 `409 credential_target_unenrolled`。
@@ -569,6 +687,7 @@ Authorization: Bearer <USER_TOKEN>
 - `range`：`1h`、`24h`（默认）、`7d`、`30d`；其它值返回 `400 invalid_platform_monitor_range`。
 - `cluster`：可选集群名筛选；非法标识符返回 `400 invalid_platform_monitor_cluster`。
 - 响应包含 `scope`（管理员为 `global`，普通用户为 `self`）、`clusters`、`agent_summary`、`agents`（含离线持久 `release_commit` 与时窗重连计数）、`connection_events`、`load_trend`（仅全局管理员返回分钟级并发/排队水位）、`usage_summary`（含大模型 `input_tokens`/`output_tokens`/`total_tokens`）、`trend`、`by_action`、`by_model`、`by_target`、`by_user`、`running_ops`、`detached_tasks` 和 `recent_issues`。常规 `agent:upgrade` 的 `observing` 轮询不计入调用统计；接口不返回 enrollment token ID、用户令牌秘钥或后台任务输出正文。
+- 普通用户的 `self` 视图只包含当前仍获授权的目标，以及无目标归属的本人范围记录；撤销目标授权后，该目标的历史统计、运行任务和问题记录立即从视图中消失。
 
 ## 目标资源清单
 
@@ -764,23 +883,28 @@ CLI 和 Gateway（包括内部调度调用）在后台任务派发前校验，�
 
 ### `doops_ssh`
 
-通过 Agent 的出站 SSH 客户端执行结构化远端 argv。`host`、SSH `options` 和远端
-`command` 在 JSON 中分别传输；Agent 只在 OpenSSH 的远端命令边界把 `command` 的
-每个元素做 POSIX 单引号编码，避免多层 SSH 的嵌套引号被本地或远端 shell 重解析。
+通过 Agent 内置的纯 Go `golang.org/x/crypto/ssh` 统一内核执行结构化远端 argv，支持自由透传（`host`/`options`）、受管凭据（`credential_ref`）与机器台账密码（`machine_id`），**不要求目标机预配 SSH 公钥**。
 
-Agent 在 `initialize` 响应的 `capabilities.protocols.structuredSSH` 中声明
-`doops.sh/structured-ssh/v1`。Gateway 只把该能力转发给已声明的 target，并在能力
-缺失时拒绝调用；CLI 也会在发送 `tools/call` 前失败关闭。旧 Agent 不会再以
-`Unknown tool over WS: doops_ssh` 作为能力不匹配的唯一提示，必须先按受管 Agent
-升级流程替换。
+Agent 在 `initialize` 响应的 `capabilities.protocols` 中声明：
+- `structuredSSH`（`doops.sh/structured-ssh/v1`）：基础结构化 SSH 通道；
+- `nativeSSH`（`doops.sh/native-ssh/v1`，含 `passwordAuth: true`、`terminalSSH: true`）：纯 Go 内存密码 / keyboard-interactive / 可选私钥认证，以及 `doops_terminal` 远程 SSH PTY 能力。
+
+当调用携带 `credential_ref` 或 `machine_id`（或 `doops_terminal op=open` 携带 `ssh_host`/`machine_id`/`credential_ref`）时，Gateway 统一校验当前用户的目标授权与机器/凭据可见性，经私有内部通道 `doops_credential_materialize(RuntimeEnvOnly=true)` 临时下发给目标 Agent，并将句柄 `ssh_auth_handle`（禁止客户端直传）注入转发参数；Agent 握手前即从磁盘覆写清零删除临时文件，并在流式输出中对明文密码做兜底脱敏。
 
 能力声明格式：
 
 ```json
 {
-  "schemaVersion": "doops.sh/structured-ssh/v1",
-  "tool": "doops_ssh",
-  "structuredArgv": true
+  "structuredSSH": {
+    "schemaVersion": "doops.sh/structured-ssh/v1",
+    "tool": "doops_ssh",
+    "structuredArgv": true
+  },
+  "nativeSSH": {
+    "schemaVersion": "doops.sh/native-ssh/v1",
+    "passwordAuth": true,
+    "terminalSSH": true
+  }
 }
 ```
 
@@ -804,13 +928,9 @@ doops -session ops ssh --target demo --host ops@app.internal \
   --option=BatchMode=yes -- bash -lc 'hostname && systemctl status api'
 ```
 
-CLI 的 `--option` 只接受不会改写连接目标的旗标：`-4`、`-6`、`-p`、`-i`，以及
-`BatchMode`、`StrictHostKeyChecking`、`ConnectTimeout`、`IdentitiesOnly`、
-`IdentityFile` 和 `Port`。`key=value` 简写编码为 `-o<key>=<value>`。位置参数、
-`ProxyCommand`、`ProxyJump`、端口转发、`HostName` 和 `KnownHostsCommand` 会被拒绝。
+CLI 的 `--option` 接受标准 OpenSSH 旗标（如 `-4`、`-6`、`-v`、`-t`、`-p`、`-i`、`-J`、`-F`、`-l`、`-o`）与 `key=value` 简写（自动编码为 `-o<key>=<value>`），仅校验 argv 边界（拒绝位置参数、空值、换行/NUL、无效端口或超时）。
 
-不要把嵌套 SSH 写进 `doops_shell.command`。原始 Shell 仍按单个
-`bash -c` 字符串执行，无法替结构化 SSH argv 推断用户想保留的引号层级。
+`doops_ssh` 是可选的结构化入口，用于在嵌套引号场景下保留远端 argv；常规场景也可直接通过 `doops_shell` 执行已授权的原生 `ssh` 命令。当 OpenSSH 在远端命令启动前因鉴权或建连明确失败（如 `Permission denied`、`Connection refused`）退出 `255` 时，结果携带 `sshPreExecFailure: true` 并记为确定性 `error`，不再误归为 `execution_outcome_unknown`。
 
 ### `doops_bg`
 
@@ -828,6 +948,17 @@ Gateway 持有 Agent RPC、lease 与审计直到真实终态；`detach` 在转�
 - `GET /v1/background-tasks?cluster=<c>&instance=<i>` → `{"tasks":[{...}]}`（无 `output` 字段，新任务在前）
 - `GET /v1/background-tasks/<audit_id>` → 任务视图加 `output`（最后 64 KiB 脱敏输出）；不存在、非本人或授权失效返回 `404 {"error":"background_task_not_found"}`
 - `POST /v1/background-tasks/<audit_id>/cancel` → 运行中返回 `202 {"audit_id":N,"cancel_requested":true}`（仅 ACK，等待真实终态）；已终态返回 `409 {"error":"background_task_finished"}`
+
+### 跨环境数据库差异对比（`POST /v1/sql/compare`）
+
+Gateway 作为无数据库直连权限的中立控制面，统一编排两个 DoOps 目标之间（支持网络完全隔离的跨集群/跨机房目标）以及离线快照文件（`dosql.bundle/v1` `SchemaBundle`）的数据库差异对比。对比方向固定为：`source` 为基准期望环境，`target` 为待核对/待补齐环境，生成的 `sync_sql` 用于把 `target` 同步到 `source`，绝不自动执行写入。
+
+- **双目标最小权限与凭据隔离**：调用方必须同时对所有在线端点（`source` 与/或 `target`）拥有目标访问授权（`UserCanUseTarget`），任一端无权即 fail-closed 返回 `403 target_forbidden` 且不触达任一 Agent。每个在线目标的数据库凭据仅在各自节点独立解析与物化，严禁跨目标透传连接串、密码或凭据绑定；每端采集调用都携带调用方身份记入审计事件并共享同一个 `correlation_id`。
+- **三层比对范围（`scopes`）**：默认执行 `["migrations", "schema"]`（传入 `options.data_tables` 时自动加入 `"data"`）：
+  1. `migrations`：只读识别并比对 `dosql_schema_migrations`、`flyway_schema_history`、`databasechangelog`、`schema_migrations` 与 `alembic_version` 迁移账本（落后、超前、分叉、校验和不一致与失败记录）。
+  2. `schema`：通过 `dosqlir` 对 MySQL 5.7/8.0 与 PostgreSQL 做规范化结构比对（表、列、主键、索引含前缀与部分索引、外键、视图、触发器、字符集与排序规则，自动忽略整型显示宽度与自增计数器噪音，检测类型缩窄与疑似列重命名，按 5 阶段拓扑依赖生成 DDL，默认以 `-- [DESTRUCTIVE]` 注释保护高危破坏语句）。
+  3. `data`：面向配置表/字典表的分布式行级比对（仅两端均在线时可用）。Gateway 通过 `data_probe` / `data_chunk_checksums` / `data_key_digests` / `data_rows_by_keys` 只读下推至各自 Agent：≤20,000 行采用 2-RTT 主键摘要，更大表自动切换 $k$-ary Merkle 分片二分；支持单整型键、字符串键与复合自然键（`key_columns`）及 `ignore_columns`；疑似密码/令牌/密钥列自动脱敏为 `[REDACTED]`；默认仅生成幂等 `UPSERT`，仅在 `options.include_deletes=true` 时生成 `DELETE`。
+- **离线快照与旧版 Agent 降级**：`source` 或 `target` 可传入 `bundle`（`doops sql --mode inspect --out <file>` 导出）实现空隙网络对比；若某侧 Agent 版本低于 `v0.3.85`，`schema` 对比自动兼容旧版 `inspect` 结构并输出中文能力降级提示，`data` 对比返回 `502 agent_datadiff_unsupported`。
 
 ### 终端单次 AI 命令生成（`POST /v1/terminal/ai`）
 
@@ -1451,7 +1582,7 @@ Job 的后续成功或失败终态证据才可删除。未知结果的保留规�
 - `GET /v1/monitor/overview?range=1h|6h|24h|7d&cluster=<c>&kind=<k>&tag=<t>`：返回授权范围内的全系统资源概览（汇总 KPI、探针覆盖率、Top 资源消耗节点、分桶趋势、各资产最新快照与近期巡检运行记录）。
 - `GET /v1/monitor/resources/history?cluster=<c>&instance=<i>&asset_kind=<k>&asset_id=<a>&range=1h|6h|24h|7d`：返回单个资产的时序监控点及最新设备/K8s/容器结构化明细。
 - `GET /v1/monitor/schedules` / `POST /v1/monitor/schedules`：查询或维护定时采集与巡检计划（`action`: `create` / `update` / `toggle` / `delete`，写操作仅平台管理员可用；Gateway 进程通过 `-monitor-tick` 默认每 15 秒认领到期计划并推进 `next_run_at_ms`）。
-- `GET /v1/monitor/runs` / `GET /v1/monitor/runs/<run_id>` / `POST /v1/monitor/runs`：查看按目标授权过滤的定时任务与巡检执行历史与明细，或立即触发手动执行（`schedule_id`、指定 `targets`、`skills`（Skill slug 列表）或 `retest_run_id` 仅复检异常/离线项）。`GET /v1/monitor/runs` 支持可选筛选参数 `schedule_id`、`status`、`limit`（最大 200）以及成对的 `cluster` 与 `instance`（按 `monitor_run_items` 精确筛选命中该目标的运行批次并在响应附带 `"target_filtered": true`；仅传其一或格式无效返回 `400 invalid_monitor_target`，无该目标授权返回 `403 monitor_target_forbidden`）。巡检能力只由 Skill 包提供：请求中仍携带 `strategies` 或 `ssh_hosts` 时返回 400（`strategies_removed` / `ssh_hosts_removed`），不再静默忽略；`skills` 里出现未注册或已停用的 slug 时返回 400（`unknown_skill`，消息按请求顺序列出这些 slug），计划创建/更新同样校验；历史 run 的 `strategy` 字段只读展示，重测时按映射表转成 Skill 包执行。离线目标记录为 `status=offline`（`reason=target_offline`）并使整次运行标为 `partial` 或 `failed`；在线目标一个巡检项都没执行时运行标为 `failed`，`summary` 以「未执行任何巡检项」开头并说明原因。
+- `GET /v1/monitor/runs` / `GET /v1/monitor/runs/<run_id>` / `POST /v1/monitor/runs`：查看按目标授权过滤的定时任务与巡检执行历史与明细，或立即触发手动执行（`schedule_id`、指定 `targets`、`skills`（Skill slug 列表）或 `retest_run_id` 仅复检异常/离线项）。`GET /v1/monitor/runs` 支持可选筛选参数 `schedule_id`、`status`、`limit`（最大 200）以及成对的 `cluster` 与 `instance`（按 `monitor_run_items` 精确筛选命中该目标的运行批次并在响应附带 `"target_filtered": true`；仅传其一或格式无效返回 `400 invalid_monitor_target`，无该目标授权返回 `403 monitor_target_forbidden`）。巡检能力只由 Skill 包提供：请求中仍携带 `strategies` 时返回 400（`strategies_removed`），不再静默忽略；请求体使用严格字段校验，未知字段直接返回 `400 invalid_monitor_run_json`；`skills` 里出现未注册或已停用的 slug 时返回 400（`unknown_skill`，消息按请求顺序列出这些 slug），计划创建/更新同样校验；历史 run 的 `strategy` 字段只读展示，重测时按映射表转成 Skill 包执行。离线目标记录为 `status=offline`（`reason=target_offline`）并使整次运行标为 `partial` 或 `failed`；在线目标一个巡检项都没执行时运行标为 `failed`，`summary` 以「未执行任何巡检项」开头并说明原因。
 
 ## 错误码
 

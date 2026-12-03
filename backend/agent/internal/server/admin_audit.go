@@ -163,9 +163,12 @@ func (h *GatewayHub) auditAdminMutation(route string, next http.HandlerFunc) htt
 			metadata.ResourceID = adminAuditID(input.ID)
 		}
 		if isAdmin && metadata.UserID == "" && input.User != "" {
-			if user, err := h.store.FindUserByName(input.User); err == nil {
+			if user, err := h.store.FindUserByNameAny(input.User); err == nil {
 				metadata.UserID = user.ID
 			}
+		}
+		if metadata.UserID == "" && route == "/v1/admin/users" && r.Method == http.MethodDelete && strings.HasPrefix(metadata.ResourceID, "usr_") {
+			metadata.UserID = metadata.ResourceID
 		}
 		if enabled := r.URL.Query().Get("enabled"); enabled == "true" || enabled == "false" {
 			value := enabled == "true"

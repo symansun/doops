@@ -630,7 +630,7 @@ func TestTerminalRCFileWrittenAndCleanedUp(t *testing.T) {
 			t.Fatalf("rcfile missing %q", needle)
 		}
 	}
-	session := &terminalSession{id: "term_rc_test", rcFile: rcPath, cmd: &exec.Cmd{}}
+	session := &terminalSession{id: "term_rc_test", rcFile: rcPath, backend: &localPTYBackend{cmd: &exec.Cmd{}, rcFile: rcPath}}
 	session.shutdown()
 	if _, err := os.Stat(rcPath); !os.IsNotExist(err) {
 		t.Fatalf("expected rcfile %s to be removed on shutdown, err=%v", rcPath, err)

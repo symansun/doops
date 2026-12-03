@@ -194,7 +194,7 @@ Keep these distinctions in mind:
 - A reachable page does not mean the model, cluster permissions, or delivery capability are configured.
 - The gateway address must be reachable from the **Next.js server process**. When the web app runs in a container, `localhost` points to that container itself.
 
-The gateway address is entered in the interface and used by the server-side proxy; the current repository does not provide a root `.env.example`.
+The gateway address is entered in the interface and used by the server-side proxy; console BFF environment templates live in root [`.env.example`](.env.example) (full reference in [CONFIGURATION.md](backend/docs/CONFIGURATION.md)).
 
 ### 4. Build the web image
 

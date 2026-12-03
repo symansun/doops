@@ -35,7 +35,7 @@ const VALID_VIEWS = new Set<ConsoleView>([CONSOLE_HOME, "console", "assets", "de
 const VALID_TABS = new Set<string>(TARGET_TABS)
 const VALID_ADMIN_TABS = new Set<string>(ADMIN_TABS.map((item) => item.id))
 export const DEFAULT_ADMIN_TAB: AdminTab = "instances"
-const VALID_AREAS = new Set<AssetArea>(["plugins", "situation", "monitor", "inspection", "skills", "mcp", "board", "machines", "clusters", "systems"])
+const VALID_AREAS = new Set<AssetArea>(["apps", "plugins", "situation", "monitor", "inspection", "skills", "mcp", "board", "machines", "clusters", "systems"])
 const VALID_PLUGIN_SUBS = new Set<PluginCenterSubTab>(["scenarios", "skills", "mcp"])
 const VALID_MONITOR_SUBS = new Set<ResourceMonitorSubTab>(["fleet", "target"])
 const VALID_OVERVIEW_SUBS = new Set<AgentOverviewSubTab>(["summary", "manifest", "workspace"])
@@ -109,7 +109,9 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
   const rawArea = params.get("area") as AssetArea | null
   const area: AssetArea = rawArea && VALID_AREAS.has(rawArea) ? rawArea : "board"
   let assetPage: AssetPage
-  if (area === "plugins") {
+  if (area === "apps") {
+    assetPage = { section: "apps" }
+  } else if (area === "plugins") {
     const rawSub = params.get("sub") as PluginCenterSubTab | null
     const sub: PluginCenterSubTab = rawSub && VALID_PLUGIN_SUBS.has(rawSub) ? rawSub : "scenarios"
     const slug = params.get("skill") ?? ""

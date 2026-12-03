@@ -118,7 +118,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		var target, required string
 		capabilitiesFlag := flag.NewFlagSet("capabilities", flag.ExitOnError)
 		capabilitiesFlag.StringVar(&target, "target", "", "Configured Gateway target")
-		capabilitiesFlag.StringVar(&required, "require", "", "Required protocol: structuredSSH, executionLifecycle")
+		capabilitiesFlag.StringVar(&required, "require", "", "Required protocol: structuredSSH, nativeSSH, executionLifecycle")
 		capabilitiesFlag.Parse(cmdArgs)
 		if target == "" || required == "" {
 			fmt.Println("Error: --target and --require are required")
@@ -256,7 +256,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			return
 		}
 		if len(cmdArgs) < 2 {
-			fmt.Println("Usage: doops admin user <list|create|password|disable> ...")
+			fmt.Println("Usage: doops admin user <list|create|password|disable|delete> ...")
 			fmt.Println("       doops admin grant <list|add|delete> ...")
 			fmt.Println("       doops admin instance <list|archive|unarchive|delete> ...")
 			fmt.Println("       doops admin proxy <list|set|delete> ...")
@@ -275,7 +275,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			return
 		}
 		if cmdArgs[0] != "token" || cmdArgs[1] != "create" {
-			fmt.Println("Usage: doops admin user <list|create|password|disable> ...")
+			fmt.Println("Usage: doops admin user <list|create|password|disable|delete> ...")
 			fmt.Println("       doops admin grant <list|add|delete> ...")
 			fmt.Println("       doops admin instance <list|archive|unarchive|delete> ...")
 			fmt.Println("       doops admin proxy <list|set|delete> ...")
@@ -412,6 +412,9 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 	case "sql":
 		if err := runSQLCommand(cmdArgs, *sessionName, servers, configErr, ss, *verbose); err != nil {
 			fmt.Printf("Error: %v\n", err)
+			if ec, ok := err.(interface{ ExitCode() int }); ok {
+				os.Exit(ec.ExitCode())
+			}
 			os.Exit(1)
 		}
 
@@ -428,7 +431,8 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		}
 
 	case "exec", "ssh", "ask", "write", "read", "info":
-		var target, cmdStr, msgStr, path, modelStr, contentStr, fileStr, sshHost, storageMode, credentialName string
+		var target, cmdStr, msgStr, path, modelStr, contentStr, fileStr, sshHost, sshMachine, sshUser, storageMode, credentialName string
+		var sshPort int
 		var credentialRefs stringListFlag
 		var databaseRefs stringListFlag
 		var repositoryRefs stringListFlag
@@ -446,8 +450,12 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			subFlag.BoolVar(&rawOutput, "raw", false, "Raw stdout mode: suppress [TARGETING] banner, agent progress heartbeats, and terminal wrapper text so stdout contains only raw command output (alias: --quiet)")
 			subFlag.BoolVar(&quietOutput, "quiet", false, "Alias for --raw: suppress [TARGETING] banner, agent progress heartbeats, and terminal wrapper text")
 		case "ssh":
-			subFlag.StringVar(&sshHost, "host", "", "SSH destination, for example ops@app.internal")
-			subFlag.Var(&sshOptions, "option", "Allowed SSH flag or key=value (repeatable, e.g. --option=BatchMode=yes)")
+			subFlag.StringVar(&sshHost, "host", "", "SSH destination, for example ops@app.internal (optional when --machine is set)")
+			subFlag.IntVar(&sshPort, "port", 0, "SSH port (optional, defaults to 22)")
+			subFlag.StringVar(&sshUser, "user", "", "SSH username override (optional)")
+			subFlag.StringVar(&credentialName, "credential", "", "Managed opaque credential name/ID bound to target for password/key auth")
+			subFlag.StringVar(&sshMachine, "machine", "", "Inventory machine asset_id to resolve address and stored login password")
+			subFlag.Var(&sshOptions, "option", "SSH option flag or key=value (repeatable, e.g. --option=ConnectTimeout=5 --option=-p2222)")
 			subFlag.BoolVar(&rawOutput, "raw", false, "Raw stdout mode: suppress [TARGETING] banner, agent progress heartbeats, and terminal wrapper text so stdout contains only raw command output (alias: --quiet)")
 			subFlag.BoolVar(&quietOutput, "quiet", false, "Alias for --raw: suppress [TARGETING] banner, agent progress heartbeats, and terminal wrapper text")
 		case "ask":
@@ -514,18 +522,26 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			fmt.Fprintln(errOut, withNext("Error: exec needs a command", "doops exec --target "+target+" --cmd '<cmd>'"))
 			os.Exit(1)
 		}
-		if command == "exec" && looksLikeSSHCommand(cmdStr) {
-			fmt.Fprintln(errOut, withNext("Error: run nested SSH through doops ssh so remote quoting survives", sshCommandSuggestion(target, cmdStr)))
-			os.Exit(1)
-		}
-		if command == "ssh" && strings.TrimSpace(sshHost) == "" {
-			fmt.Fprintln(errOut, "Error: --host 必传。用法: doops ssh --target <t> --host <user@host> -- bash -lc '...'")
-			os.Exit(1)
-		}
 		if command == "ssh" {
+			if strings.TrimSpace(sshHost) == "" && strings.TrimSpace(sshMachine) == "" {
+				fmt.Fprintln(errOut, "Error: --host 或 --machine 至少传一个。用法: doops ssh --target <t> (--host <user@host> [--credential <name>] | --machine <asset-id>) -- <cmd>")
+				os.Exit(1)
+			}
+			if strings.TrimSpace(credentialName) != "" && strings.TrimSpace(sshMachine) != "" {
+				fmt.Fprintln(errOut, "Error: --credential 与 --machine 不能同时指定，请二选一")
+				os.Exit(1)
+			}
+			if sshPort < 0 || sshPort > 65535 {
+				fmt.Fprintln(errOut, "Error: --port 必须在 1..65535 之间")
+				os.Exit(1)
+			}
 			normalizedOptions, err := normalizeSSHOptions(sshOptions)
 			if err != nil {
 				fmt.Fprintf(errOut, "Error: %v\n", err)
+				os.Exit(1)
+			}
+			if (strings.TrimSpace(credentialName) != "" || strings.TrimSpace(sshMachine) != "") && sshOptionsContainBatchMode(normalizedOptions) {
+				fmt.Fprintln(errOut, "Error: BatchMode=yes 会禁用密码认证，使用 --credential 或 --machine 时请去掉 BatchMode=yes")
 				os.Exit(1)
 			}
 			sshOptions = normalizedOptions
@@ -592,7 +608,21 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			arguments["command"] = cmdStr
 		case "ssh":
 			toolName = "doops_ssh"
-			arguments["host"] = sshHost
+			if strings.TrimSpace(sshHost) != "" {
+				arguments["host"] = strings.TrimSpace(sshHost)
+			}
+			if sshPort > 0 {
+				arguments["port"] = sshPort
+			}
+			if strings.TrimSpace(sshUser) != "" {
+				arguments["username"] = strings.TrimSpace(sshUser)
+			}
+			if strings.TrimSpace(credentialName) != "" {
+				arguments["credential_ref"] = strings.TrimSpace(credentialName)
+			}
+			if strings.TrimSpace(sshMachine) != "" {
+				arguments["machine_id"] = strings.TrimSpace(sshMachine)
+			}
 			arguments["options"] = []string(sshOptions)
 			arguments["command"] = positionalArgs
 		case "ask":
@@ -656,6 +686,12 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			if err := client.RequireProtocol("structuredSSH"); err != nil {
 				fmt.Fprintf(errOut, "Error: %v\n", err)
 				os.Exit(1)
+			}
+			if strings.TrimSpace(credentialName) != "" || strings.TrimSpace(sshMachine) != "" {
+				if err := client.RequireProtocol("nativeSSH"); err != nil {
+					fmt.Fprintf(errOut, "Error: %v\n", err)
+					os.Exit(1)
+				}
 			}
 		}
 		if err := client.Call(toolName, arguments); err != nil {

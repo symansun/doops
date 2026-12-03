@@ -361,7 +361,7 @@ func TestMonitorArtifactPruneRemovesFiles(t *testing.T) {
 		Instance:        "host-f",
 		AssetID:         "vm-host-f",
 		AssetKind:       "host",
-		Strategy:        "skill:inspect-vm-host",
+		Strategy:        "skill:inspect-host",
 		CollectorMethod: "skill_script",
 		Status:          "pass",
 	})

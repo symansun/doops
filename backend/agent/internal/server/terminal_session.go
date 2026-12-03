@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -28,6 +29,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+	"golang.org/x/crypto/ssh"
 )
 
 const (
@@ -58,6 +60,139 @@ var (
 	errTerminalClosed    = errors.New("terminal is closed")
 )
 
+type terminalBackend interface {
+	Read(p []byte) (int, error)
+	Write(p []byte) (int, error)
+	Resize(cols, rows int) error
+	Wait() int
+	Shutdown(exited func() bool)
+}
+
+type localPTYBackend struct {
+	cmd    *exec.Cmd
+	ptmx   *os.File
+	rcFile string
+}
+
+func (b *localPTYBackend) Read(p []byte) (int, error)  { return b.ptmx.Read(p) }
+func (b *localPTYBackend) Write(p []byte) (int, error) { return b.ptmx.Write(p) }
+func (b *localPTYBackend) Resize(cols, rows int) error {
+	return pty.Setsize(b.ptmx, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+}
+func (b *localPTYBackend) Wait() int {
+	err := b.cmd.Wait()
+	if err == nil {
+		return 0
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode()
+	}
+	return -1
+}
+func (b *localPTYBackend) Shutdown(exited func() bool) {
+	if b.rcFile != "" {
+		_ = os.Remove(b.rcFile)
+	}
+	proc := b.cmd.Process
+	if proc == nil {
+		_ = b.ptmx.Close()
+		return
+	}
+	_ = syscall.Kill(-proc.Pid, syscall.SIGHUP)
+	_ = b.ptmx.Close()
+
+	deadline := time.Now().Add(terminalCloseGrace)
+	for time.Now().Before(deadline) {
+		if exited() {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	_ = syscall.Kill(-proc.Pid, syscall.SIGKILL)
+}
+
+type sshPTYBackend struct {
+	conn    *sshConnection
+	session *ssh.Session
+	stdin   io.WriteCloser
+	outRead *io.PipeReader
+	outWrt  *io.PipeWriter
+	once    sync.Once
+}
+
+func startSSHPTYBackend(ctx context.Context, spec sshDialSpec, cols, rows int) (*sshPTYBackend, error) {
+	conn, err := dialSSH(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	sess, err := conn.client.NewSession()
+	if err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("ssh new session: %w", err)
+	}
+	modes := ssh.TerminalModes{
+		ssh.ECHO:          1,
+		ssh.TTY_OP_ISPEED: 14400,
+		ssh.TTY_OP_OSPEED: 14400,
+	}
+	if err := sess.RequestPty("xterm-256color", rows, cols, modes); err != nil {
+		_ = sess.Close()
+		_ = conn.Close()
+		return nil, fmt.Errorf("ssh request pty: %w", err)
+	}
+	stdin, err := sess.StdinPipe()
+	if err != nil {
+		_ = sess.Close()
+		_ = conn.Close()
+		return nil, fmt.Errorf("ssh stdin pipe: %w", err)
+	}
+	outRead, outWrt := io.Pipe()
+	sess.Stdout = outWrt
+	sess.Stderr = outWrt
+	if err := sess.Shell(); err != nil {
+		_ = outWrt.Close()
+		_ = outRead.Close()
+		_ = sess.Close()
+		_ = conn.Close()
+		return nil, fmt.Errorf("ssh start shell: %w", err)
+	}
+	return &sshPTYBackend{
+		conn:    conn,
+		session: sess,
+		stdin:   stdin,
+		outRead: outRead,
+		outWrt:  outWrt,
+	}, nil
+}
+
+func (b *sshPTYBackend) Read(p []byte) (int, error)  { return b.outRead.Read(p) }
+func (b *sshPTYBackend) Write(p []byte) (int, error) { return b.stdin.Write(p) }
+func (b *sshPTYBackend) Resize(cols, rows int) error { return b.session.WindowChange(rows, cols) }
+func (b *sshPTYBackend) Wait() int {
+	err := b.session.Wait()
+	_ = b.outWrt.Close()
+	_ = b.conn.Close()
+	if err == nil {
+		return 0
+	}
+	var exitErr *ssh.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitStatus()
+	}
+	return -1
+}
+func (b *sshPTYBackend) Shutdown(_ func() bool) {
+	b.once.Do(func() {
+		_ = b.stdin.Close()
+		_ = b.session.Signal(ssh.SIGHUP)
+		_ = b.session.Close()
+		_ = b.outWrt.Close()
+		_ = b.outRead.Close()
+		_ = b.conn.Close()
+	})
+}
+
 type terminalSession struct {
 	id               string
 	sessionID        string
@@ -65,8 +200,7 @@ type terminalSession struct {
 	shellIntegration string
 	initialCwd       string
 
-	cmd  *exec.Cmd
-	ptmx *os.File
+	backend terminalBackend
 
 	// notify 在有新输出、进程退出或会话关闭时非阻塞唤醒正在等待的长轮询 read。
 	notify chan struct{}
@@ -115,6 +249,12 @@ if [ -z "$__DOOPS_BASHRC_DONE" ] && ! declare -F _doops_audit >/dev/null 2>&1 &&
   __DOOPS_BASHRC_DONE=1
   . ~/.bashrc
 fi
+
+# 兜底 UTF-8 locale 与 PTY IUTF8，避免 /etc/profile 重置为 C/POSIX 导致中文转义或退格乱码。
+case "${LANG:-}" in ""|C|POSIX) export LANG=C.UTF-8 ;; esac
+case "${LC_CTYPE:-}" in C|POSIX) unset LC_CTYPE ;; esac
+case "${LC_ALL:-}" in C|POSIX) unset LC_ALL ;; esac
+stty iutf8 2>/dev/null || true
 
 if [ -z "$__DOOPS_SI" ]; then
   __DOOPS_SI=1
@@ -370,11 +510,7 @@ func (m *terminalManager) open(sessionID string, cols, rows int) (*terminalSessi
 	initialCwd := terminalWorkdirForSession(sessionID)
 	cmd := exec.Command(shell, args...)
 	cmd.Dir = initialCwd
-	env := agentSanitizedChildEnv("TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=doops-console")
-	if os.Getenv("LANG") == "" {
-		env = append(env, "LANG=C.UTF-8")
-	}
-	cmd.Env = env
+	cmd.Env = agentSanitizedChildEnv("TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=doops-console")
 
 	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
 	if err != nil {
@@ -383,6 +519,7 @@ func (m *terminalManager) open(sessionID string, cols, rows int) (*terminalSessi
 		}
 		return nil, fmt.Errorf("start pty: %w", err)
 	}
+	enablePTYUTF8(ptmx)
 
 	session := &terminalSession{
 		id:               termID,
@@ -390,8 +527,7 @@ func (m *terminalManager) open(sessionID string, cols, rows int) (*terminalSessi
 		rcFile:           rcFile,
 		shellIntegration: shellIntegration,
 		initialCwd:       initialCwd,
-		cmd:              cmd,
-		ptmx:             ptmx,
+		backend:          &localPTYBackend{cmd: cmd, ptmx: ptmx, rcFile: rcFile},
 		notify:           make(chan struct{}, 1),
 		lastUsed:         time.Now(),
 		cols:             cols,
@@ -409,10 +545,59 @@ func (m *terminalManager) open(sessionID string, cols, rows int) (*terminalSessi
 	return session, nil
 }
 
+// openSSH 启动一个复用纯 Go crypto/ssh 内核的交互式远端 SSH 终端会话。
+func (m *terminalManager) openSSH(ctx context.Context, sessionID string, spec sshDialSpec, cols, rows int) (*terminalSession, error) {
+	cols = terminalClampInt(cols, terminalMinCols, terminalMaxCols, 120)
+	rows = terminalClampInt(rows, terminalMinRows, terminalMaxRows, 32)
+
+	m.mu.Lock()
+	if len(m.sessions) >= terminalMaxTotal {
+		m.mu.Unlock()
+		return nil, errTerminalCapacity
+	}
+	inSession := 0
+	for _, existing := range m.sessions {
+		if existing.sessionID == sessionID {
+			inSession++
+		}
+	}
+	if inSession >= terminalMaxPerSess {
+		m.mu.Unlock()
+		return nil, errTerminalLimit
+	}
+	m.mu.Unlock()
+
+	backend, err := startSSHPTYBackend(ctx, spec, cols, rows)
+	if err != nil {
+		return nil, err
+	}
+
+	termID := newTerminalID()
+	session := &terminalSession{
+		id:        termID,
+		sessionID: sessionID,
+		backend:   backend,
+		notify:    make(chan struct{}, 1),
+		lastUsed:  time.Now(),
+		cols:      cols,
+		rows:      rows,
+	}
+
+	go session.readLoop()
+	go session.waitLoop()
+
+	m.mu.Lock()
+	m.sessions[session.id] = session
+	m.mu.Unlock()
+
+	log.Printf("🖥️ ssh terminal %s opened for session %q (%dx%d, host=%s port=%d)", session.id, sessionID, cols, rows, spec.Host, spec.Port)
+	return session, nil
+}
+
 func (s *terminalSession) readLoop() {
 	chunk := make([]byte, 32*1024)
 	for {
-		n, err := s.ptmx.Read(chunk)
+		n, err := s.backend.Read(chunk)
 		if n > 0 {
 			s.mu.Lock()
 			if !s.closed {
@@ -437,16 +622,7 @@ func (s *terminalSession) signalLocked() {
 }
 
 func (s *terminalSession) waitLoop() {
-	err := s.cmd.Wait()
-	code := 0
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			code = exitErr.ExitCode()
-		} else {
-			code = -1
-		}
-	}
+	code := s.backend.Wait()
 	s.mu.Lock()
 	s.exited = true
 	s.exitCode = code
@@ -533,7 +709,7 @@ func (s *terminalSession) write(data []byte) error {
 		data = data[:terminalInputLimit]
 	}
 	s.lastUsed = time.Now()
-	_, err := s.ptmx.Write(data)
+	_, err := s.backend.Write(data)
 	return err
 }
 
@@ -544,10 +720,10 @@ func (s *terminalSession) resize(cols, rows int) {
 	s.cols, s.rows = cols, rows
 	s.lastUsed = time.Now()
 	s.mu.Unlock()
-	_ = pty.Setsize(s.ptmx, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+	_ = s.backend.Resize(cols, rows)
 }
 
-// shutdown 先挂断进程组，再在宽限期后强杀，确保 shell 的子进程一并退出。
+// shutdown 先挂断远端/本地进程，确保 shell 子进程或 SSH 连接一并退出。
 func (s *terminalSession) shutdown() {
 	s.mu.Lock()
 	if s.closed {
@@ -556,32 +732,18 @@ func (s *terminalSession) shutdown() {
 	}
 	s.closed = true
 	s.signalLocked()
-	proc := s.cmd.Process
-	rcFile := s.rcFile
 	s.mu.Unlock()
 
-	if rcFile != "" {
-		_ = os.Remove(rcFile)
+	if s.backend != nil {
+		s.backend.Shutdown(func() bool {
+			s.mu.Lock()
+			exited := s.exited
+			s.mu.Unlock()
+			return exited
+		})
+	} else if s.rcFile != "" {
+		_ = os.Remove(s.rcFile)
 	}
-
-	if proc == nil {
-		_ = s.ptmx.Close()
-		return
-	}
-	_ = syscall.Kill(-proc.Pid, syscall.SIGHUP)
-	_ = s.ptmx.Close()
-
-	deadline := time.Now().Add(terminalCloseGrace)
-	for time.Now().Before(deadline) {
-		s.mu.Lock()
-		exited := s.exited
-		s.mu.Unlock()
-		if exited {
-			return
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	_ = syscall.Kill(-proc.Pid, syscall.SIGKILL)
 }
 
 func (m *terminalManager) lookup(sessionID, termID string) (*terminalSession, error) {

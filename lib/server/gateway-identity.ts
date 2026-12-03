@@ -24,6 +24,7 @@ export async function readGatewayIdentity(gateway: string, token: string) {
   return {
     session: {
       gateway,
+      userId: identity.user_id as string,
       username: identity.username as string,
       isAdmin: identity.is_admin as boolean,
       tokenId: identity.token_id as string,

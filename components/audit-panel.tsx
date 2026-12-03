@@ -11,6 +11,12 @@ import {
   sliceAuditPage,
   type AuditScope,
 } from "@/lib/gateway"
+import {
+  humanizeAuditAction,
+  humanizeAuditActor,
+  humanizeAuditCommand,
+  humanizeAuditStatus,
+} from "@/lib/humanize-messages"
 import { HistoryIcon, RefreshIcon } from "./icons"
 import { Badge, Button, Card, Checkbox, EmptyState, FilterBar, Input, Select, Skeleton, StatusBanner } from "./ui"
 
@@ -120,7 +126,24 @@ export function AuditPanel({
 
   return (
     <div className="flex h-full flex-col">
-      <FilterBar className="justify-between gap-3 rounded-none border-x-0 border-t-0 bg-card px-4 py-3">
+      {!operationId && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-card/60 px-4 py-3 sm:px-6">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <HistoryIcon width={16} height={16} className="shrink-0 text-primary" />
+              <h2 className="text-base font-semibold tracking-tight text-foreground">审计记录</h2>
+              <Badge variant="outline" className="font-mono">{target.cluster}/{target.instance}</Badge>
+            </div>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              追溯命令执行、AI 操作、凭据变更与巡检运行的完整回执与耗时。
+            </p>
+          </div>
+          <Button onClick={() => load()} disabled={loading} size="sm" className="shrink-0">
+            <RefreshIcon width={14} height={14} className={loading ? "animate-spin" : ""} /> 刷新
+          </Button>
+        </div>
+      )}
+      <FilterBar className="justify-between gap-3 rounded-none border-x-0 border-t-0 bg-card/30 px-4 py-2.5 sm:px-6">
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <Select
             value={scope}
@@ -181,7 +204,7 @@ export function AuditPanel({
             <option value="">全部动作</option>
             {AUDIT_ACTIONS.map((item) => (
               <option key={item} value={item}>
-                {item}
+                {humanizeAuditAction(item)} ({item})
               </option>
             ))}
           </Select>
@@ -194,7 +217,7 @@ export function AuditPanel({
             <option value="">全部状态</option>
             {AUDIT_STATUSES.map((item) => (
               <option key={item} value={item}>
-                {item}
+                {humanizeAuditStatus(item)} ({item})
               </option>
             ))}
           </Select>
@@ -203,13 +226,15 @@ export function AuditPanel({
           {scope === "session" && (
             <span className="break-all font-mono text-sm text-foreground">{sessionId}</span>
           )}
-          <Button
-            onClick={() => load()}
-            disabled={loading}
-            size="sm"
-          >
-            <RefreshIcon width={14} height={14} className={loading ? "animate-spin" : ""} /> 刷新
-          </Button>
+          {operationId && (
+            <Button
+              onClick={() => load()}
+              disabled={loading}
+              size="sm"
+            >
+              <RefreshIcon width={14} height={14} className={loading ? "animate-spin" : ""} /> 刷新
+            </Button>
+          )}
         </div>
         <div className="flex w-full flex-wrap items-center gap-3 text-sm text-muted-foreground">
           <label className="flex min-w-0 flex-wrap items-center gap-2">开始时间<Input type="datetime-local" aria-label="开始时间" value={since} onChange={(e) => setSince(e.target.value)} /></label>
@@ -218,7 +243,7 @@ export function AuditPanel({
         </div>
       </FilterBar>
 
-      <div className="flex-1 overflow-y-auto p-4">
+      <div className="flex-1 overflow-y-auto p-4 sm:p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <p className="max-w-4xl text-sm leading-6 text-muted-foreground">
             普通用户仅查看本人记录；管理员可查看全局，凭据审计另按授权范围可见。
@@ -255,59 +280,73 @@ export function AuditPanel({
           />
         )}
         <ul className="flex flex-col gap-2">
-          {events.map((e) => (
-            <Card as="li" key={e.id} className="min-w-0 p-4">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <Badge className="px-2 py-1 text-xs text-foreground">
-                  {e.action || "?"}
-                </Badge>
-                <Badge
-                  variant={
-                    e.status === "success"
-                      ? "success"
-                      : ["running", "executing", "accepted", "observing"].includes(e.status || "")
-                        ? "warning"
-                        : "danger"
-                  }
-                  className="px-2 py-1 text-xs"
-                >
-                  status={e.status || "unknown"}
-                </Badge>
-                <span className="ml-auto text-sm text-muted-foreground">
-                  {fmtTime(e.started_at)}
-                </span>
-              </div>
-              <div className="mt-3 grid min-w-0 gap-x-5 gap-y-1.5 text-sm leading-6 text-muted-foreground sm:grid-cols-2">
-                <span className="break-all"><strong className="font-medium text-foreground/80">审计 ID</strong> <span className="font-mono">{e.id}</span></span>
-                <span><strong className="font-medium text-foreground/80">耗时</strong> {duration(e)}</span>
-                <span className="break-all"><strong className="font-medium text-foreground/80">输入 / 输出</strong> {e.bytes_in ?? 0} / {e.bytes_out ?? 0} B</span>
-                {e.correlation_id && (
-                  <button className="min-w-0 break-all text-left font-mono text-primary underline underline-offset-2" onClick={() => {
-                    setOperationInput(e.correlation_id!)
-                    setCorrelationId(e.correlation_id!)
-                    setScope("operation")
-                  }} title="查询本操作的审计记录">操作 {e.correlation_id}</button>
+          {events.map((e) => {
+            const humanizedCmd = humanizeAuditCommand(e)
+            const actionLabel = humanizeAuditAction(e.action, { commandSummary: e.command_summary })
+            const statusLabel = humanizeAuditStatus(e.status)
+            const actorLabel = humanizeAuditActor(e.user_id)
+            return (
+              <Card as="li" key={e.id} className="min-w-0 p-4">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <Badge className="px-2 py-1 text-xs text-foreground" title={e.action || undefined}>
+                    {actionLabel}
+                  </Badge>
+                  <Badge
+                    variant={
+                      e.status === "success"
+                        ? "success"
+                        : ["running", "executing", "accepted", "observing"].includes(e.status || "")
+                          ? "warning"
+                          : "danger"
+                    }
+                    className="px-2 py-1 text-xs"
+                    title={e.status ? `原始状态：${e.status}` : undefined}
+                  >
+                    {statusLabel}
+                  </Badge>
+                  <span className="ml-auto text-sm text-muted-foreground">
+                    {fmtTime(e.started_at)}
+                  </span>
+                </div>
+                <div className="mt-3 grid min-w-0 gap-x-5 gap-y-1.5 text-sm leading-6 text-muted-foreground sm:grid-cols-2">
+                  <span className="break-all"><strong className="font-medium text-foreground/80">审计 ID</strong> <span className="font-mono">{e.id}</span></span>
+                  <span><strong className="font-medium text-foreground/80">耗时</strong> {duration(e)}</span>
+                  <span className="break-all"><strong className="font-medium text-foreground/80">输入 / 输出</strong> {e.bytes_in ?? 0} / {e.bytes_out ?? 0} B</span>
+                  {e.correlation_id && (
+                    <button className="min-w-0 break-all text-left font-mono text-primary underline underline-offset-2" onClick={() => {
+                      setOperationInput(e.correlation_id!)
+                      setCorrelationId(e.correlation_id!)
+                      setScope("operation")
+                    }} title="查询本操作的审计记录">操作 {e.correlation_id}</button>
+                  )}
+                  <span className="min-w-0 break-all" title={e.user_id || undefined}><strong className="font-medium text-foreground/80">执行主体</strong> {actorLabel}</span>
+                  <span className="min-w-0 break-all"><strong className="font-medium text-foreground/80">令牌</strong> <span className="font-mono">{e.token_id || "—"}</span></span>
+                  <span className="min-w-0 break-all"><strong className="font-medium text-foreground/80">目标</strong> <span className="font-mono">{e.cluster || "—"}/{e.instance || "—"}</span></span>
+                  {e.session && <span className="min-w-0 break-all font-mono"><strong className="font-sans font-medium text-foreground/80">会话</strong> {e.session}</span>}
+                </div>
+                {e.command_summary && (
+                  <div className="mt-3 rounded-md border border-border/80 bg-background/70 px-3 py-2.5 text-xs leading-6 text-foreground">
+                    {humanizedCmd.isInternal ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-medium">{humanizedCmd.label}</span>
+                        <span className="font-mono text-2xs text-muted-foreground">{humanizedCmd.raw}</span>
+                      </div>
+                    ) : (
+                      <p className="break-words font-mono">{e.command_summary}</p>
+                    )}
+                  </div>
                 )}
-                <span className="min-w-0 break-all"><strong className="font-medium text-foreground/80">用户</strong> {e.user_id || "—"}</span>
-                <span className="min-w-0 break-all"><strong className="font-medium text-foreground/80">Token</strong> <span className="font-mono">{e.token_id || "—"}</span></span>
-                <span className="min-w-0 break-all"><strong className="font-medium text-foreground/80">目标</strong> <span className="font-mono">{e.cluster || "—"}/{e.instance || "—"}</span></span>
-                {e.session && <span className="min-w-0 break-all font-mono"><strong className="font-sans font-medium text-foreground/80">Session</strong> {e.session}</span>}
-              </div>
-              {e.command_summary && (
-                <p className="mt-3 break-words rounded-md border border-border/80 bg-background/70 px-3 py-2.5 font-mono text-xs leading-6 text-foreground">
-                  {e.command_summary}
-                </p>
-              )}
-              {e.error && (
-                <StatusBanner tone="error" className="mt-3 break-words">错误：{e.error}</StatusBanner>
-              )}
-              {e.tail && (
-                <pre className="mt-3 max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border/70 bg-background/80 p-3 font-mono text-xs leading-6 text-foreground/85">
-                  {e.tail}
-                </pre>
-              )}
-            </Card>
-          ))}
+                {e.error && (
+                  <StatusBanner tone="error" className="mt-3 break-words">错误：{e.error}</StatusBanner>
+                )}
+                {e.tail && (
+                  <pre className="mt-3 max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border/70 bg-background/80 p-3 font-mono text-xs leading-6 text-foreground/85">
+                    {e.tail}
+                  </pre>
+                )}
+              </Card>
+            )
+          })}
         </ul>
         {events.length > 0 && (
           <div className="mt-4 flex justify-center">

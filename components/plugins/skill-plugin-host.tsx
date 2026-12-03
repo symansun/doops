@@ -3,11 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import {
   AlertTriangle,
+  ArrowLeft,
   CalendarPlus,
   Download,
   Layers,
   Play,
   Printer,
+  Puzzle,
   RefreshCw,
   Send,
   Sparkles,
@@ -73,9 +75,12 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
+  EmptyState,
   Input,
+  Modal,
   PageTabs,
   Select,
+  Skeleton,
   StatusBanner,
   Switch,
   Table,
@@ -173,6 +178,7 @@ export function SkillPluginHost({
   onFillTerminal,
   onOpenTerminalSplit,
   onOpenInspectionRun,
+  onBackToAppCenter,
   onOpenPluginCenter,
 }: {
   session: Session
@@ -185,6 +191,7 @@ export function SkillPluginHost({
   onFillTerminal?: (command: string) => void
   onOpenTerminalSplit?: (prompt?: string) => void
   onOpenInspectionRun?: (runId: string) => void
+  onBackToAppCenter?: () => void
   onOpenPluginCenter?: () => void
 }) {
   const manifest = plugin.manifest
@@ -467,10 +474,26 @@ export function SkillPluginHost({
 
   if (!manifest) {
     return (
-      <section className="min-h-0 flex-1 overflow-auto p-6">
+      <section className="min-h-0 flex-1 space-y-3 overflow-auto p-6">
         <StatusBanner tone="warning">
           插件「{plugin.name}」的声明式配置（plugin.yaml）不可用{plugin.manifest_error ? `：${plugin.manifest_error}` : ""}。
         </StatusBanner>
+        {(onBackToAppCenter || onOpenPluginCenter) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {onBackToAppCenter && (
+              <Button type="button" size="sm" variant="default" onClick={onBackToAppCenter}>
+                <ArrowLeft className="size-3.5" aria-hidden="true" />
+                返回应用中心
+              </Button>
+            )}
+            {onOpenPluginCenter && (
+              <Button type="button" size="sm" variant="ghost" onClick={onOpenPluginCenter}>
+                <Puzzle className="size-3.5" aria-hidden="true" />
+                插件中心
+              </Button>
+            )}
+          </div>
+        )}
       </section>
     )
   }
@@ -558,18 +581,38 @@ export function SkillPluginHost({
   ]
   const effectiveTab = activeTab === "actions" && !hasOperationsTab ? "workbench" : activeTab
 
+  const HostRoot = scopedTarget ? "section" : "main"
+
   return (
-    <main aria-label={`${plugin.name} 工作台`} className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* Clean Domain Workbench Header (zero developer/L2 plumbing jargon) */}
-      <header className="shrink-0 border-b border-border/60 bg-card/50 px-4 py-3 sm:px-6">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
+    <HostRoot aria-label={`${plugin.name} 工作台`} className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {/* Unified full-width workbench header + tabs aligned flush with the console workspace */}
+      <header className="shrink-0 bg-card/60 px-4 pt-3.5 pb-2.5 sm:px-6">
+        {(onBackToAppCenter || onOpenPluginCenter) && (
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onBackToAppCenter && (
+                <Button type="button" size="sm" variant="ghost" onClick={onBackToAppCenter}>
+                  <ArrowLeft className="size-3.5" aria-hidden="true" />
+                  返回应用中心
+                </Button>
+              )}
+              {onOpenPluginCenter && (
+                <Button type="button" size="sm" variant="ghost" onClick={onOpenPluginCenter}>
+                  <Puzzle className="size-3.5" aria-hidden="true" />
+                  插件中心
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+        <div className="flex min-w-0 flex-col gap-3 lg:flex-row lg:items-center lg:justify-between lg:gap-4">
+          <div className="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
             <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
               <Icon width={18} height={18} aria-hidden="true" />
             </span>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-base font-semibold text-foreground">{manifest.plugin.name}</h1>
+                <h1 className="text-lg font-semibold tracking-tight text-foreground">{manifest.plugin.name}</h1>
                 {latestStatusMeta && (
                   <Badge variant={latestStatusMeta.variant}>{latestStatusMeta.label}</Badge>
                 )}
@@ -580,17 +623,22 @@ export function SkillPluginHost({
                 )}
               </div>
               {manifest.plugin.description && (
-                <p className="truncate text-xs text-muted-foreground">{manifest.plugin.description}</p>
+                <p
+                  title={manifest.plugin.description}
+                  className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-muted-foreground lg:truncate"
+                >
+                  {manifest.plugin.description}
+                </p>
               )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             {!scopedTarget && onlineTargets.length > 0 && (
               <Select
                 scale="sm"
                 aria-label="选择目标节点"
-                className="w-48 font-mono"
+                className="w-full font-mono sm:w-52"
                 value={targetScope}
                 disabled={running}
                 onChange={(e) => {
@@ -643,10 +691,11 @@ export function SkillPluginHost({
         value={effectiveTab}
         onChange={(next) => setActiveTab(next)}
         items={tabItems}
+        className="bg-card/60 px-4 sm:px-6"
       />
 
-      <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
-        <div className="mx-auto max-w-6xl space-y-4">
+      <div className="min-h-0 flex-1 overflow-auto px-4 py-4 sm:px-6 sm:py-5">
+        <div className="w-full min-w-0 space-y-4">
           {error && <StatusBanner tone="error">{error}</StatusBanner>}
           {notice && (
             <StatusBanner tone="success" compact>
@@ -705,33 +754,80 @@ export function SkillPluginHost({
 
               {/* Primary Live Domain Canvas */}
               {(loadingLatest || running) && !activeItem ? (
-                <Card>
-                  <CardContent className="flex flex-col items-center justify-center gap-2 py-12 text-center" role="status">
-                    <RefreshCw className="size-5 animate-spin text-primary" aria-hidden="true" />
-                    <p className="text-sm font-medium text-foreground">
-                      {running ? `正在实时采集 ${activeTargetLabel} 的${manifest.plugin.name}状态…` : `正在加载${manifest.plugin.name}实时数据…`}
-                    </p>
-                  </CardContent>
-                </Card>
+                <div className="space-y-4" role="status" aria-live="polite">
+                  <Card className="border-primary/30 bg-card">
+                    <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
+                          <RefreshCw className="size-4 animate-spin" aria-hidden="true" />
+                        </span>
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="text-sm font-medium text-foreground">
+                            {running
+                              ? `正在实时采集 ${activeTargetLabel} 的${manifest.plugin.name}状态…`
+                              : `正在加载${manifest.plugin.name}实时数据…`}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            只读探针采集中，完成后将自动呈现指标概览、资产明细与同步建议。
+                          </p>
+                        </div>
+                      </div>
+                      <Badge variant="primary" className="font-mono">
+                        {activeTargetLabel}
+                      </Badge>
+                    </CardContent>
+                  </Card>
+
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5" aria-hidden="true">
+                    {Array.from({ length: 5 }).map((_, idx) => (
+                      <Card key={idx}>
+                        <CardContent className="space-y-2.5 p-3.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <Skeleton className="h-3.5 w-20" />
+                            <Skeleton className="h-4 w-10 rounded-full" />
+                          </div>
+                          <Skeleton className="h-7 w-16" />
+                        </CardContent>
+                      </Card>
+                    ))}
+                  </div>
+
+                  <Card aria-hidden="true">
+                    <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
+                      <Skeleton className="h-4 w-44" />
+                      <Skeleton className="h-8 w-48" />
+                    </CardHeader>
+                    <CardContent className="space-y-2.5">
+                      {Array.from({ length: 4 }).map((_, idx) => (
+                        <div key={idx} className="grid grid-cols-4 gap-3 rounded-md border border-border/60 bg-background/40 p-3">
+                          <Skeleton className="h-4 w-20" />
+                          <Skeleton className="h-4 w-3/4" />
+                          <Skeleton className="h-4 w-1/2" />
+                          <Skeleton className="h-4 w-2/3" />
+                        </div>
+                      ))}
+                    </CardContent>
+                  </Card>
+                </div>
               ) : !activeItem ? (
-                <Card>
-                  <CardContent className="flex flex-col items-center justify-center gap-3 py-10 text-center">
+                <EmptyState
+                  icon={
                     <span className="flex size-11 items-center justify-center rounded-xl bg-primary/12 text-primary">
                       <Icon width={20} height={20} aria-hidden="true" />
                     </span>
-                    <div className="space-y-1">
-                      <p className="text-sm font-medium text-foreground">
-                        {onlineTargets.length === 0 && !scopedTarget
-                          ? "当前暂无在线 Agent 节点"
-                          : `尚未获取 ${activeTargetLabel} 的实时数据`}
-                      </p>
-                      <p className="max-w-md text-xs text-muted-foreground">
-                        {onlineTargets.length === 0 && !scopedTarget
-                          ? "接入并上线目标节点后，即可实时查看本领域状态并执行受控运维。"
-                          : manifest.plugin.description || "点击下方按钮立即采集当前节点的实时状态与资产明细。"}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-center gap-2">
+                  }
+                  title={
+                    onlineTargets.length === 0 && !scopedTarget
+                      ? "当前暂无在线 Agent 节点"
+                      : `尚未获取 ${activeTargetLabel} 的实时数据`
+                  }
+                  description={
+                    onlineTargets.length === 0 && !scopedTarget
+                      ? "接入并上线目标节点后，即可实时查看本领域状态并执行受控运维。"
+                      : manifest.plugin.description || "点击下方按钮立即采集当前节点的实时状态与资产明细。"
+                  }
+                  action={
+                    <>
                       <Button
                         size="sm"
                         variant="primary"
@@ -746,9 +842,9 @@ export function SkillPluginHost({
                           前往运维操作
                         </Button>
                       )}
-                    </div>
-                  </CardContent>
-                </Card>
+                    </>
+                  }
+                />
               ) : (
                 <div className="space-y-4">
                   <MachineTagSyncCard
@@ -774,6 +870,7 @@ export function SkillPluginHost({
                         item={activeItem}
                         metricsMap={metricsMap}
                         charts={parsedCharts}
+                        actions={actions}
                         hasActions={actions.length > 0}
                         onSelectResource={handleSelectResourceForAction}
                       />
@@ -794,7 +891,7 @@ export function SkillPluginHost({
                       AI 协同排查快捷入口
                     </CardTitle>
                   </CardHeader>
-                  <CardContent className="grid gap-2.5 md:grid-cols-2">
+                  <CardContent className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
                     {[
                       ...askPresets.map((p, i) => ({
                         id: `ask-${i}`,
@@ -880,7 +977,15 @@ export function SkillPluginHost({
                 </CardHeader>
                 <CardContent>
                   <form onSubmit={handleFormSubmit} className="space-y-4">
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div
+                      className={`grid gap-3 ${
+                        inputs.length <= 2
+                          ? "sm:grid-cols-2"
+                          : inputs.length === 3
+                            ? "sm:grid-cols-2 lg:grid-cols-3"
+                            : "sm:grid-cols-2 lg:grid-cols-4"
+                      }`}
+                    >
                       {inputs.map((inp) => (
                         <SkillPluginInputField
                           key={inp.key}
@@ -995,7 +1100,7 @@ export function SkillPluginHost({
           )}
         </div>
       </div>
-    </main>
+    </HostRoot>
   )
 }
 
@@ -1107,6 +1212,7 @@ function SkillPluginViewBlock({
   item,
   metricsMap,
   charts,
+  actions,
   hasActions,
   onSelectResource,
 }: {
@@ -1116,6 +1222,7 @@ function SkillPluginViewBlock({
   item: MonitorRunItemRecord
   metricsMap: Map<string, ExtractedMetric>
   charts: InspectionChart[]
+  actions?: SkillPluginAction[]
   hasActions?: boolean
   onSelectResource?: (contextText: string, actionId?: string) => void
 }) {
@@ -1134,6 +1241,7 @@ function SkillPluginViewBlock({
         title={view.title || "领域资产明细"}
         view={view}
         artifactJson={item.artifact_json}
+        actions={actions}
         canSelectForAction={Boolean(hasActions && onSelectResource)}
         onSelectResource={onSelectResource}
       />
@@ -1143,6 +1251,16 @@ function SkillPluginViewBlock({
   if (view.type === "kpi_grid") {
     const kpiItems = view.items ?? []
     if (kpiItems.length === 0) return null
+    const kpiGridCols =
+      kpiItems.length <= 2
+        ? "grid-cols-1 sm:grid-cols-2"
+        : kpiItems.length === 3
+          ? "grid-cols-1 sm:grid-cols-3"
+          : kpiItems.length === 4
+            ? "grid-cols-2 lg:grid-cols-4"
+            : kpiItems.length === 5
+              ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"
+              : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-6"
     return (
       <Card>
         {view.title && (
@@ -1150,7 +1268,7 @@ function SkillPluginViewBlock({
             <CardTitle className="text-sm">{view.title}</CardTitle>
           </CardHeader>
         )}
-        <CardContent className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <CardContent className={`grid gap-3 ${kpiGridCols}`}>
           {kpiItems.map((kpi) => {
             const metric = metricsMap.get(kpi.key)
             if (!metric) {
@@ -1404,7 +1522,7 @@ function SkillPluginTrendSection({
         ) : series.length === 0 ? (
           <p className="text-xs text-muted-foreground">当前时间范围内暂无历史时序采样点，运行多次巡检后自动绘制曲线。</p>
         ) : (
-          <div className="grid gap-3 md:grid-cols-3">
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {series.map((s) => {
               const geom = buildTrendGeometry(s.points, 220, 56, 4)
               const latest = s.points[s.points.length - 1]
@@ -1555,22 +1673,55 @@ function SkillPluginFindingsSection({
   )
 }
 
+function resolveRowActionLabel(actions: SkillPluginAction[] | undefined, rowActionId?: string): string {
+  const matched = (rowActionId ? actions?.find((a) => a.id === rowActionId) : undefined) ?? actions?.[0]
+  const rawLabel = matched?.label?.trim()
+  if (rawLabel && rawLabel.length <= 6) return rawLabel
+  if (matched?.mode === "apply") return "去处置"
+  if (matched?.mode === "plan") return "生成方案"
+  return "排查"
+}
+
+function formatDetailValue(val: unknown): string {
+  if (val === null || val === undefined || val === "") return "—"
+  if (typeof val === "object") {
+    try {
+      return JSON.stringify(val)
+    } catch {
+      return String(val)
+    }
+  }
+  return String(val)
+}
+
+function isHttpUrl(text: string): boolean {
+  return /^https?:\/\/[^\s]+$/i.test(text)
+}
+
 function SkillPluginResourceTableSection({
   title,
   view,
   artifactJson,
+  actions,
   canSelectForAction,
   onSelectResource,
 }: {
   title: string
   view: SkillPluginView
   artifactJson: unknown
+  actions?: SkillPluginAction[]
   canSelectForAction: boolean
   onSelectResource?: (contextText: string, actionId?: string) => void
 }) {
   const [query, setQuery] = useState("")
+  const [showAll, setShowAll] = useState(false)
+  const [detailRow, setDetailRow] = useState<Record<string, unknown> | null>(null)
   const sourceKey = view.source_key || "resources"
   const columns = view.columns ?? []
+  const rowActionLabel = useMemo(
+    () => resolveRowActionLabel(actions, view.row_action_id),
+    [actions, view.row_action_id],
+  )
 
   const rows = useMemo<Record<string, unknown>[]>(() => {
     if (!artifactJson || typeof artifactJson !== "object" || Array.isArray(artifactJson)) return []
@@ -1583,9 +1734,12 @@ function SkillPluginResourceTableSection({
     const q = query.trim().toLowerCase()
     if (!q) return rows
     return rows.filter((row) =>
-      columns.some((col) => String(row[col.key] ?? "").toLowerCase().includes(q)),
+      columns.some((col) => String(row[col.key] ?? "").toLowerCase().includes(q)) ||
+      Object.values(row).some((val) => String(val ?? "").toLowerCase().includes(q)),
     )
   }, [rows, columns, query])
+
+  const visibleRows = showAll ? filtered : filtered.slice(0, 80)
 
   function badgeVariantForCell(val: string): "success" | "warning" | "danger" | "outline" {
     const s = val.trim().toLowerCase()
@@ -1594,6 +1748,23 @@ function SkillPluginResourceTableSection({
     if (["critical", "error", "fail", "failed", "down"].includes(s)) return "danger"
     return "outline"
   }
+
+  const detailEntries = useMemo(() => {
+    if (!detailRow) return []
+    const seen = new Set<string>()
+    const out: Array<{ key: string; label: string; value: unknown; kind?: string }> = []
+    for (const col of columns) {
+      seen.add(col.key)
+      out.push({ key: col.key, label: col.label, value: detailRow[col.key], kind: col.kind })
+    }
+    for (const [key, value] of Object.entries(detailRow)) {
+      if (seen.has(key)) continue
+      out.push({ key, label: key, value })
+    }
+    return out
+  }, [detailRow, columns])
+
+  const detailPrimaryVal = detailRow ? String(detailRow[columns[0]?.key ?? ""] ?? "详情") : ""
 
   return (
     <Card>
@@ -1613,60 +1784,132 @@ function SkillPluginResourceTableSection({
           />
         )}
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-3">
         {rows.length === 0 ? (
           <p className="text-xs text-muted-foreground">本次运行未产出 <code>{sourceKey}</code> 资产明细。</p>
         ) : (
-          <Table wrapperClassName="rounded-md border">
-            <TableHeader className="bg-muted/30">
-              <TableRow>
-                {columns.map((col) => (
-                  <TableHead key={col.key}>{col.label}</TableHead>
-                ))}
-                {canSelectForAction && <TableHead className="w-28 text-right">协同</TableHead>}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filtered.slice(0, 80).map((row, idx) => {
-                const primaryVal = String(row[columns[0]?.key ?? ""] ?? `row-${idx + 1}`)
-                return (
-                  <TableRow key={`${primaryVal}-${idx}`}>
-                    {columns.map((col) => {
-                      const val = row[col.key]
-                      const text = val === null || val === undefined || val === "" ? "—" : String(val)
-                      if (col.kind === "badge") {
-                        return (
-                          <TableCell key={col.key}>
-                            <Badge variant={badgeVariantForCell(text)}>{text}</Badge>
-                          </TableCell>
-                        )
-                      }
-                      if (col.kind === "code") {
-                        return <TableCell key={col.key} className="font-mono text-xs text-foreground">{text}</TableCell>
-                      }
-                      if (col.kind === "number") {
-                        return <TableCell key={col.key} className="font-mono text-xs tabular-nums text-foreground">{text}</TableCell>
-                      }
-                      return <TableCell key={col.key} className="text-xs text-muted-foreground">{text}</TableCell>
-                    })}
-                    {canSelectForAction && onSelectResource && (
+          <>
+            <Table wrapperClassName="rounded-md border">
+              <TableHeader className="bg-muted/30">
+                <TableRow>
+                  {columns.map((col) => (
+                    <TableHead key={col.key}>{col.label}</TableHead>
+                  ))}
+                  <TableHead className="w-32 text-right">操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {visibleRows.map((row, idx) => {
+                  const primaryVal = String(row[columns[0]?.key ?? ""] ?? `row-${idx + 1}`)
+                  return (
+                    <TableRow key={`${primaryVal}-${idx}`}>
+                      {columns.map((col) => {
+                        const val = row[col.key]
+                        const text = val === null || val === undefined || val === "" ? "—" : String(val)
+                        if (col.kind === "badge") {
+                          return (
+                            <TableCell key={col.key}>
+                              <Badge variant={badgeVariantForCell(text)}>{text}</Badge>
+                            </TableCell>
+                          )
+                        }
+                        if (col.kind === "code") {
+                          return <TableCell key={col.key} className="font-mono text-xs text-foreground">{text}</TableCell>
+                        }
+                        if (col.kind === "number") {
+                          return <TableCell key={col.key} className="font-mono text-xs tabular-nums text-foreground">{text}</TableCell>
+                        }
+                        return <TableCell key={col.key} className="text-xs text-muted-foreground">{text}</TableCell>
+                      })}
                       <TableCell className="text-right">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => onSelectResource(`${columns[0]?.label || "对象"}: ${primaryVal}`, view.row_action_id)}
-                        >
-                          带入操作台
-                        </Button>
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setDetailRow(row)}
+                          >
+                            详情
+                          </Button>
+                          {canSelectForAction && onSelectResource && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => onSelectResource(`${columns[0]?.label || "对象"}: ${primaryVal}`, view.row_action_id)}
+                            >
+                              {rowActionLabel}
+                            </Button>
+                          )}
+                        </div>
                       </TableCell>
-                    )}
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+            {filtered.length > 80 && (
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>当前显示 {visibleRows.length} / {filtered.length} 条记录</span>
+                <Button size="sm" variant="ghost" onClick={() => setShowAll((prev) => !prev)}>
+                  {showAll ? "收起至前 80 条" : `展开全部（${filtered.length} 条）`}
+                </Button>
+              </div>
+            )}
+          </>
         )}
       </CardContent>
+
+      {detailRow && (
+        <Modal
+          open
+          onClose={() => setDetailRow(null)}
+          title={detailPrimaryVal}
+          description={`${title} · 单条明细`}
+          size="md"
+          footer={
+            canSelectForAction && onSelectResource ? (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  onSelectResource(`${columns[0]?.label || "对象"}: ${detailPrimaryVal}`, view.row_action_id)
+                  setDetailRow(null)
+                }}
+              >
+                {rowActionLabel}
+              </Button>
+            ) : undefined
+          }
+        >
+          <dl className="divide-y text-xs">
+            {detailEntries.map((entry) => {
+              const text = formatDetailValue(entry.value)
+              return (
+                <div key={entry.key} className="grid grid-cols-3 gap-3 py-2">
+                  <dt className="font-medium text-muted-foreground">{entry.label}</dt>
+                  <dd className="col-span-2 break-all text-foreground">
+                    {entry.kind === "badge" ? (
+                      <Badge variant={badgeVariantForCell(text)}>{text}</Badge>
+                    ) : isHttpUrl(text) ? (
+                      <a
+                        href={text}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-mono text-primary underline underline-offset-2"
+                      >
+                        {text}
+                      </a>
+                    ) : entry.kind === "code" || entry.kind === "number" ? (
+                      <span className="font-mono tabular-nums">{text}</span>
+                    ) : (
+                      <span>{text}</span>
+                    )}
+                  </dd>
+                </div>
+              )
+            })}
+          </dl>
+        </Modal>
+      )}
     </Card>
   )
 }

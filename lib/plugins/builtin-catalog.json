@@ -8,6 +8,7 @@
     "kb",
     "credentials",
     "audit",
+    "app-center",
     "plugin-center",
     "deploy-onboard",
     "deploy-upgrade",
@@ -57,7 +58,7 @@
     {
       "id": "host-security-ops",
       "name": "主机与安全合规运维",
-      "description": "面向纯物理机/虚机机群的资源监控、补丁合规与安全巡检，彻底隐藏 K8s 与镜像模块。",
+      "description": "面向主机机群的资源监控、补丁合规与安全巡检，彻底隐藏 K8s 与镜像模块。",
       "defaults": [
         "doops.inspection",
         "doops.cmdb",
@@ -67,7 +68,7 @@
     {
       "id": "minimal-workbench",
       "name": "极简 AI + 终端工作台",
-      "description": "仅保留内核能力（首页、AI 助手、终端、知识库、凭据、审计与插件中心），零冗余菜单。",
+      "description": "仅保留内核能力（首页、AI 助手、终端、知识库、凭据、审计、应用中心与插件中心），零冗余菜单。",
       "defaults": []
     }
   ],
@@ -87,7 +88,7 @@
         "monitor"
       ],
       "required_skills": [
-        "inspect-vm-host"
+        "inspect-host"
       ],
       "required_mcp": []
     },
@@ -115,9 +116,10 @@
       "id": "doops.delivery",
       "tier": "builtin",
       "name": "应用发布与交付",
-      "description": "工作负载发布、目标部署包管理与 CI/CD 接入指引。",
+      "description": "代码仓库目录、工作负载发布、目标部署包管理与 CI/CD 接入指引。",
       "category": "delivery",
       "nav_ids": [
+        "repository",
         "deploy-workload",
         "files",
         "deploy-cicd"
@@ -197,7 +199,7 @@
       ],
       "target_tabs": [],
       "required_skills": [
-        "inspect-vm-host"
+        "inspect-host"
       ],
       "required_mcp": []
     },

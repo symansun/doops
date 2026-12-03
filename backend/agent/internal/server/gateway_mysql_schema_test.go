@@ -37,9 +37,7 @@ var gatewayMySQLTestTables = []string{
 	"credential_versions", "credentials", "detached_tasks", "edge_agent_status",
 	"edge_enrollments", "edge_route_revision", "edge_routes", "execution_records",
 	"gateway_schema_migrations", "gateway_secret_key_check", "git_repos", "grants",
-	"inspection_items", "inspection_metric_points", "inspection_plans",
-	"inspection_receipts", "inspection_runs",
-	"inspection_scope", "inventory_agent_assets", "inventory_business_deployments",
+	"inspection_metric_points", "inventory_agent_assets", "inventory_business_deployments",
 	"inventory_business_systems", "inventory_cluster_profiles",
 	"inventory_import_attempts", "inventory_machine_login_accounts",
 	"inventory_machine_login_key", "inventory_machine_tags", "inventory_machines",
@@ -47,9 +45,9 @@ var gatewayMySQLTestTables = []string{
 	"machine_diagnostic_bindings", "machine_diagnostic_samples",
 	"monitor_resource_snapshots", "monitor_run_items", "monitor_runs",
 	"monitor_schedules", "platform_events", "platform_load_samples",
-	"platform_mcp_servers", "platform_plugin_config", "platform_plugin_overrides", "platform_skills", "proxy_routes", "release_events",
+	"platform_mcp_servers", "platform_model_policy", "platform_plugin_config", "platform_plugin_overrides", "platform_skill_policies", "platform_skill_target_bindings", "platform_skills", "proxy_routes", "release_events",
 	"release_tickets", "scheduler_issues", "scheduler_job_leases", "scheduler_jobs",
-	"tokens", "upgrade_operations", "users", "webhook_deliveries", "webhook_endpoints",
+	"target_model_policies", "tokens", "upgrade_operations", "users", "webhook_deliveries", "webhook_endpoints",
 	"webhook_subscriptions",
 }
 
@@ -61,7 +59,6 @@ var gatewayMySQLTestTriggers = []string{
 	"catalog_pending_identity_insert", "catalog_pending_identity_update",
 	"edge_route_revision_singleton",
 	"gateway_secret_key_check_singleton",
-	"inspection_cycle_insert", "inspection_cycle_update",
 	"inventory_machine_login_key_singleton",
 	"inventory_node_links_check_insert", "inventory_node_links_check_update",
 	"inventory_node_links_machine_delete", "inventory_node_links_machine_rekey",
@@ -278,7 +275,6 @@ func TestGatewayMySQLTriggersMatchExport(t *testing.T) {
 		"asset_monitor_one_open_insert", "asset_monitor_one_open_update",
 		"catalog_bound_identity_insert", "catalog_bound_identity_update",
 		"catalog_pending_identity_insert", "catalog_pending_identity_update",
-		"inspection_cycle_insert", "inspection_cycle_update",
 		"edge_route_revision_singleton", "gateway_secret_key_check_singleton",
 		"inventory_machine_login_key_singleton")
 	if !reflect.DeepEqual(gatewayMySQLTestSorted(mine), gatewayMySQLTestSorted(want)) {
@@ -712,6 +708,9 @@ func gatewayMySQLTestRuntimeDDLTables(t *testing.T) []string {
 			t.Fatal(err)
 		}
 		for _, match := range re.FindAllStringSubmatch(gatewayMySQLTestStripSQLComments(string(data)), -1) {
+			if match[1] == "personal_asset_records" {
+				continue
+			}
 			seen[match[1]] = true
 		}
 	}

@@ -23,7 +23,24 @@ type agentModelRuntimeStatus struct {
 	channels      []agentModelChannelStatus
 }
 
+func stripPersonalProviderPrefix(id string) string {
+	// Format: u_<10-hex>_<originalProvider>
+	id = strings.TrimSpace(id)
+	if !strings.HasPrefix(id, "u_") {
+		return id
+	}
+	rest := strings.TrimPrefix(id, "u_")
+	if idx := strings.IndexByte(rest, '_'); idx > 0 && idx+1 < len(rest) {
+		return rest[idx+1:]
+	}
+	return id
+}
+
 func inspectDoagentModelChannels() agentModelRuntimeStatus {
+	return inspectDoagentModelChannelsForModel("")
+}
+
+func inspectDoagentModelChannelsForModel(requestedModel string) agentModelRuntimeStatus {
 	path := doagentSettingsPath()
 	status := agentModelRuntimeStatus{
 		status: "unconfigured",
@@ -47,8 +64,56 @@ func inspectDoagentModelChannels() agentModelRuntimeStatus {
 		return status
 	}
 
+	rawProviders, _ := settings["provider"].(map[string]interface{})
+	requestedModel = strings.TrimSpace(requestedModel)
+	if isPersonalModelRef(requestedModel) {
+		reqProvider, reqModelName, _ := strings.Cut(requestedModel, "/")
+		providers := map[string]interface{}{}
+		if rawProviders != nil {
+			if entry, ok := rawProviders[reqProvider]; ok {
+				providers[reqProvider] = entry
+			}
+		}
+		if len(providers) == 0 {
+			status.status = "awaiting_model_provider"
+			status.channels[1] = agentModelChannelStatus{
+				Name: "api_key", Status: "pending",
+				Message: "waiting for the Gateway to deliver the caller's personal modelProvider credential",
+			}
+			return status
+		}
+		apiKey, baseURL := providerCredentials(providers, reqProvider)
+		displayProvider := stripPersonalProviderPrefix(reqProvider)
+		displayModel := displayProvider + "/" + strings.TrimSpace(reqModelName)
+		status.provider = displayProvider
+		status.model = displayModel
+		status.models = []string{displayModel}
+		switch {
+		case strings.TrimSpace(apiKey) == "":
+			status.channels[1] = agentModelChannelStatus{Name: "api_key", Status: "error", Message: "API key is empty"}
+		case isPlaceholderAPIKey(apiKey):
+			status.channels[1] = agentModelChannelStatus{Name: "api_key", Status: "error", Message: "API key is still a placeholder"}
+		default:
+			msg := "personal API key configured"
+			if strings.TrimSpace(baseURL) != "" {
+				msg = "personal API key configured; baseURL=" + strings.TrimSpace(baseURL)
+			}
+			status.channels[1] = agentModelChannelStatus{Name: "api_key", Status: "ok", Message: msg}
+			status.status = "configured"
+		}
+		return status
+	}
+
 	status.model, _ = settings["model"].(string)
-	providers, _ := settings["provider"].(map[string]interface{})
+	// Exclude isolated per-user BYOK provider entries (u_<hash>_*) when inspecting
+	// the target-wide default model so one user's personal key never appears as
+	// the target's shared model for other users.
+	providers := make(map[string]interface{}, len(rawProviders))
+	for k, v := range rawProviders {
+		if !isPersonalModelProviderKey(k) {
+			providers[k] = v
+		}
+	}
 	if len(providers) > 0 {
 		status.provider = providerForSettingsModel(providers, status.model)
 		if status.provider == "" {

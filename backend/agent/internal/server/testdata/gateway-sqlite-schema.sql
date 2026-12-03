@@ -46,9 +46,6 @@ CREATE INDEX idx_release_tickets_scope_status ON release_tickets(scope, status, 
 CREATE INDEX idx_release_tickets_status ON release_tickets(status, number);
 CREATE INDEX idx_sched_issues_dedup ON scheduler_issues(repo_slug, fingerprint, created_at);
 CREATE INDEX idx_tokens_kind ON tokens(kind);
-CREATE UNIQUE INDEX inspection_cycle ON inspection_runs(plan_id,due,(trigger_kind='manual'));
-CREATE INDEX inspection_schedule ON inspection_plans(active,next_due);
-CREATE INDEX inspection_work ON inspection_items(status,deadline,id);
 CREATE INDEX idx_inspection_metric_points_run ON inspection_metric_points(run_id);
 CREATE INDEX idx_inspection_metric_points_series ON inspection_metric_points(skill_slug, metric_key, collected_at_ms);
 CREATE INDEX idx_inspection_metric_points_target ON inspection_metric_points(cluster, instance, collected_at_ms);
@@ -401,13 +398,6 @@ CREATE TABLE "grants" (
 			UNIQUE(user_id, cluster, instance),
 			FOREIGN KEY(user_id) REFERENCES users(id)
 		);
-CREATE TABLE inspection_items (
- id INTEGER PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES inspection_runs(id), asset_id TEXT NOT NULL,
- cluster TEXT NOT NULL, instance TEXT NOT NULL, cluster_id TEXT NOT NULL, check_id TEXT NOT NULL,
- generation INTEGER NOT NULL DEFAULT 1, opened INTEGER NOT NULL, deadline INTEGER NOT NULL,
- status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', repair TEXT NOT NULL DEFAULT '', repair_by TEXT NOT NULL DEFAULT '', repair_at INTEGER NOT NULL DEFAULT 0,
- UNIQUE(run_id,asset_id,cluster,instance,check_id)
-) STRICT;
 CREATE TABLE inspection_metric_points (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			collected_at_ms INTEGER NOT NULL DEFAULT 0,
@@ -422,25 +412,6 @@ CREATE TABLE inspection_metric_points (
 			unit TEXT NOT NULL DEFAULT '',
 			status TEXT NOT NULL DEFAULT ''
 		);
-CREATE TABLE inspection_plans (
- id INTEGER PRIMARY KEY, name TEXT NOT NULL, owner TEXT NOT NULL, executor TEXT NOT NULL REFERENCES users(id),
- timezone TEXT NOT NULL, weekday INTEGER NOT NULL CHECK(weekday BETWEEN 0 AND 6), clock TEXT NOT NULL,
- next_due INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1
-) STRICT;
-CREATE TABLE inspection_receipts (
- item_id INTEGER NOT NULL REFERENCES inspection_items(id), generation INTEGER NOT NULL, actor TEXT NOT NULL,
- received INTEGER NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL, evidence TEXT NOT NULL, digest TEXT NOT NULL,
- PRIMARY KEY(item_id,generation)
-) STRICT;
-CREATE TABLE inspection_runs (
- id INTEGER PRIMARY KEY, plan_id INTEGER NOT NULL REFERENCES inspection_plans(id), due INTEGER NOT NULL,
- frozen INTEGER NOT NULL, trigger_kind TEXT NOT NULL CHECK(trigger_kind IN ('manual','scheduled','reconciled'))
-) STRICT;
-CREATE TABLE inspection_scope (
- plan_id INTEGER NOT NULL REFERENCES inspection_plans(id), asset_id TEXT NOT NULL, cluster TEXT NOT NULL,
- instance TEXT NOT NULL, cluster_id TEXT NOT NULL, check_id TEXT NOT NULL,
- PRIMARY KEY(plan_id,asset_id,cluster,instance,check_id)
-) STRICT;
 CREATE TABLE inventory_business_deployments (
     asset_id TEXT NOT NULL REFERENCES inventory_business_systems(asset_id),
     cluster TEXT NOT NULL,
@@ -597,7 +568,7 @@ CREATE TABLE monitor_schedules (
 			scope_mode TEXT NOT NULL DEFAULT 'all_online',
 			targets_json TEXT NOT NULL DEFAULT '[]',
 			tags_json TEXT NOT NULL DEFAULT '[]',
-			strategies_json TEXT NOT NULL DEFAULT '["vm_host","k8s_cluster","container_runtime","app_service","database_service"]',
+			strategies_json TEXT NOT NULL DEFAULT '[]',
 			thresholds_json TEXT NOT NULL DEFAULT '{}',
 			interval_seconds INTEGER NOT NULL DEFAULT 300,
 			next_run_at_ms INTEGER NOT NULL DEFAULT 0,
@@ -957,6 +928,34 @@ CREATE TABLE platform_plugin_overrides (
 			enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
 			updated_by TEXT NOT NULL DEFAULT '',
 			updated_at_ms INTEGER NOT NULL DEFAULT 0
+		);
+CREATE TABLE platform_model_policy (
+			id TEXT PRIMARY KEY CHECK (id = 'default'),
+			shared_credential_id TEXT NOT NULL DEFAULT '',
+			updated_by TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL DEFAULT ''
+		);
+CREATE TABLE target_model_policies (
+			cluster TEXT NOT NULL,
+			instance TEXT NOT NULL,
+			use_platform_model INTEGER NOT NULL DEFAULT 1 CHECK (use_platform_model IN (0, 1)),
+			updated_by TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (cluster, instance)
+		);
+CREATE TABLE platform_skill_policies (
+			skill_slug TEXT PRIMARY KEY,
+			target_mode TEXT NOT NULL DEFAULT 'targets' CHECK (target_mode IN ('all', 'targets')),
+			updated_by TEXT NOT NULL DEFAULT '',
+			updated_at_ms INTEGER NOT NULL DEFAULT 0
+		);
+CREATE TABLE platform_skill_target_bindings (
+			skill_slug TEXT NOT NULL,
+			cluster TEXT NOT NULL,
+			instance TEXT NOT NULL,
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at_ms INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (skill_slug, cluster, instance)
 		);
 CREATE TABLE webhook_deliveries (
 			id TEXT PRIMARY KEY,

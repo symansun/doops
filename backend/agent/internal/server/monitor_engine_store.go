@@ -600,7 +600,7 @@ func (s *GatewayStore) ListMonitorRunsFiltered(ctx context.Context, auth TokenAu
 		where = append(where, "r.schedule_id=?")
 		args = append(args, filter.ScheduleID)
 	}
-	if filter.Status != "" {
+	if filter.Status != "" && isAdmin {
 		where = append(where, "r.status=?")
 		args = append(args, filter.Status)
 	}
@@ -618,7 +618,11 @@ func (s *GatewayStore) ListMonitorRunsFiltered(ctx context.Context, auth TokenAu
 		))`)
 		args = append(args, auth.UserID, auth.UserID)
 	}
-	args = append(args, limit)
+	queryLimit := limit
+	if !isAdmin && filter.Status != "" && queryLimit < 200 {
+		queryLimit = 200
+	}
+	args = append(args, queryLimit)
 	rows, err := s.db.QueryContext(ctx, `SELECT r.id, r.schedule_id, r.schedule_name, r.trigger_kind, r.triggered_by, r.status,
 		r.skills_json, r.prompt, r.command,
 		r.total_targets, r.total_assets, r.passed_checks, r.warning_checks, r.failed_checks, r.skipped_checks,
@@ -644,7 +648,180 @@ func (s *GatewayStore) ListMonitorRunsFiltered(ctx context.Context, auth TokenAu
 		rec.Skills = normalizeSkillSlugs(rec.Skills)
 		out = append(out, rec)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Close the run cursor before batch-loading visible items so SQLite's
+	// single-connection pool stays free.
+	_ = rows.Close()
+	if !isAdmin && len(out) > 0 {
+		if err := s.projectMonitorRunsForTenant(ctx, auth, out); err != nil {
+			return nil, err
+		}
+		if filter.Status != "" {
+			matched := make([]monitorRunRecord, 0, len(out))
+			for _, rec := range out {
+				if rec.Status == filter.Status {
+					matched = append(matched, rec)
+					if len(matched) >= limit {
+						break
+					}
+				}
+			}
+			out = matched
+		}
+	}
+	return out, nil
+}
+
+func (s *GatewayStore) filterVisibleMonitorSchedules(auth TokenAuth, isAdmin bool, schedules []monitorScheduleRecord) []monitorScheduleRecord {
+	if isAdmin {
+		return schedules
+	}
+	hasAnyGrant := s.UserHasAnyTargetGrant(auth.UserID)
+	visible := make([]monitorScheduleRecord, 0, len(schedules))
+	for _, sc := range schedules {
+		if sc.ScopeMode == "targets" {
+			allowedTargets := make([]monitorTargetRef, 0, len(sc.Targets))
+			for _, t := range sc.Targets {
+				if s.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
+					allowedTargets = append(allowedTargets, t)
+				}
+			}
+			if len(allowedTargets) == 0 {
+				continue
+			}
+			sc.Targets = allowedTargets
+		} else if !hasAnyGrant {
+			continue
+		}
+		visible = append(visible, sc)
+	}
+	return visible
+}
+
+// projectMonitorRunForVisibleItems recomputes a run's aggregate counters,
+// status, and summary strictly from the items visible to a non-admin tenant
+// whenever the underlying run spans targets outside that user's grants.
+func projectMonitorRunForVisibleItems(run monitorRunRecord, items []monitorRunItemRecord) monitorRunRecord {
+	if len(items) == 0 {
+		return run
+	}
+	targetSet := make(map[string]bool, len(items))
+	offlineTargets := make(map[string]bool)
+	var passed, warning, failed, skipped int
+	var hasError, hasCritical, hasWarning bool
+	for _, item := range items {
+		key := tunnelKey(item.Cluster, item.Instance)
+		targetSet[key] = true
+		switch item.Status {
+		case "offline":
+			offlineTargets[key] = true
+		case "error":
+			hasError = true
+		case "critical":
+			hasCritical = true
+		case "warning":
+			hasWarning = true
+		}
+		if len(item.Checks) > 0 {
+			for _, c := range item.Checks {
+				switch c.Status {
+				case "pass", "ok":
+					passed++
+				case "warning":
+					warning++
+					hasWarning = true
+				case "critical":
+					failed++
+					hasCritical = true
+				default:
+					skipped++
+				}
+			}
+		} else {
+			switch item.Status {
+			case "pass", "ok":
+				passed++
+			case "warning":
+				warning++
+				hasWarning = true
+			case "critical":
+				failed++
+				hasCritical = true
+			}
+		}
+	}
+	if len(items) == run.TotalAssets && len(targetSet) == run.TotalTargets {
+		return run
+	}
+	run.TotalTargets = len(targetSet)
+	run.TotalAssets = len(items)
+	run.PassedChecks = passed
+	run.WarningChecks = warning
+	run.FailedChecks = failed
+	run.SkippedChecks = skipped
+	run.OfflineTargets = len(offlineTargets)
+	run.MetricsWritten = 0
+	switch {
+	case run.OfflineTargets == run.TotalTargets && run.TotalTargets > 0:
+		run.Status = "failed"
+		run.Summary = fmt.Sprintf("全部 %d 个目标均离线", run.OfflineTargets)
+	case run.OfflineTargets > 0 || hasError:
+		run.Status = "partial"
+		run.Summary = fmt.Sprintf("部分完成：离线 %d，通过 %d，告警 %d，严重 %d", run.OfflineTargets, run.PassedChecks, run.WarningChecks, run.FailedChecks)
+	case hasCritical:
+		run.Status = "critical"
+		run.Summary = fmt.Sprintf("发现 %d 项严重异常、%d 项告警，通过 %d 项", run.FailedChecks, run.WarningChecks, run.PassedChecks)
+	case hasWarning:
+		run.Status = "warning"
+		run.Summary = fmt.Sprintf("发现 %d 项告警，通过 %d 项", run.WarningChecks, run.PassedChecks)
+	default:
+		run.Status = "success"
+		run.Summary = fmt.Sprintf("全部 %d 项巡检通过，覆盖 %d 个目标", run.PassedChecks, run.TotalTargets)
+	}
+	return run
+}
+
+func (s *GatewayStore) projectMonitorRunsForTenant(ctx context.Context, auth TokenAuth, runs []monitorRunRecord) error {
+	if len(runs) == 0 {
+		return nil
+	}
+	placeholders := make([]string, len(runs))
+	args := make([]any, 0, len(runs)+1)
+	args = append(args, auth.UserID)
+	for i, r := range runs {
+		placeholders[i] = "?"
+		args = append(args, r.ID)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT i.run_id, i.cluster, i.instance, i.status, i.checks_json
+		FROM monitor_run_items i
+		WHERE EXISTS(SELECT 1 FROM grants g WHERE g.user_id=? AND `+targetGrantPredicate(s.dialect, "g", "i.cluster", "i.instance")+`)
+		  AND i.run_id IN (`+strings.Join(placeholders, ",")+`)
+		ORDER BY i.id ASC`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	byRun := make(map[string][]monitorRunItemRecord, len(runs))
+	for rows.Next() {
+		var item monitorRunItemRecord
+		var checksRaw string
+		if err := rows.Scan(&item.RunID, &item.Cluster, &item.Instance, &item.Status, &checksRaw); err != nil {
+			return err
+		}
+		_ = json.Unmarshal([]byte(checksRaw), &item.Checks)
+		byRun[item.RunID] = append(byRun[item.RunID], item)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range runs {
+		if visibleItems := byRun[runs[i].ID]; len(visibleItems) > 0 {
+			runs[i] = projectMonitorRunForVisibleItems(runs[i], visibleItems)
+		}
+	}
+	return nil
 }
 
 // monitorItemDispatchMode reads the persisted Skill dispatch decision back out of the
@@ -681,7 +858,7 @@ func (s *GatewayStore) GetMonitorRunDetail(ctx context.Context, auth TokenAuth, 
 		FROM monitor_run_items i WHERE i.run_id=?`
 	args := []any{runID}
 	if !isAdmin {
-		query += ` AND EXISTS(SELECT 1 FROM grants g WHERE g.user_id=? AND g.cluster IN ('*', i.cluster) AND g.instance IN ('*', i.instance))`
+		query += ` AND EXISTS(SELECT 1 FROM grants g WHERE g.user_id=? AND ` + targetGrantPredicate(s.dialect, "g", "i.cluster", "i.instance") + `)`
 		args = append(args, auth.UserID)
 	}
 	query += ` ORDER BY i.id ASC`
@@ -750,6 +927,9 @@ func (s *GatewayStore) GetMonitorRunDetail(ctx context.Context, auth TokenAuth, 
 	}
 	if !isAdmin && len(items) == 0 && run.TriggeredBy != auth.UserID {
 		return run, nil, sql.ErrNoRows
+	}
+	if !isAdmin && len(items) > 0 {
+		run = projectMonitorRunForVisibleItems(run, items)
 	}
 	// Close the item cursor before the diff lookups so the single write
 	// connection is free (SQLite store runs with MaxOpenConns=1).
@@ -885,7 +1065,11 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 	if err := rows.Err(); err != nil {
 		return monitorOverviewResponse{}, err
 	}
+	// Close the snapshot cursor before enrichment queries so SQLite's
+	// single-connection pool stays free.
+	_ = rows.Close()
 	resources = dedupeMonitorOverviewHostSnapshots(resources)
+	h.store.enrichMonitorResourceIssues(ctx, resources)
 
 	// Aggregate summary stats.
 	var summary monitorOverviewSummary
@@ -917,7 +1101,7 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 		}
 		// Avoid double-counting container/k8s totals on top of host totals in fleet capacity KPIs,
 		// while still averaging all host/k8s assets (including Skill-First bridged snapshots).
-		isHostSkill := r.AssetKind == "skill" && (r.Strategy == "skill:inspect-vm-host" || r.AssetID == "inspect-vm-host")
+		isHostSkill := r.AssetKind == "skill" && (r.Strategy == "skill:inspect-host" || r.AssetID == "inspect-host")
 		isK8sSkill := r.AssetKind == "skill" && (r.Strategy == "skill:inspect-k8s-cluster" || r.AssetID == "inspect-k8s-cluster")
 		if r.AssetKind == "vm" || r.AssetKind == "physical" || r.AssetKind == "k8s" || isHostSkill || isK8sSkill {
 			if r.CPUPercent != nil {
@@ -974,8 +1158,22 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 		summary.ProbeCoveragePct = math.Round((float64(summary.CoveredAssets)/float64(denom))*1000) / 10
 	}
 
-	_ = h.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM monitor_schedules WHERE enabled=1`).Scan(&summary.ActiveSchedules)
-	_ = h.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM monitor_runs`).Scan(&summary.TotalRuns)
+	if isAdmin {
+		_ = h.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM monitor_schedules WHERE enabled=1`).Scan(&summary.ActiveSchedules)
+		_ = h.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM monitor_runs`).Scan(&summary.TotalRuns)
+	} else {
+		if schedules, schedErr := h.store.ListMonitorSchedules(ctx); schedErr == nil {
+			for _, sc := range h.store.filterVisibleMonitorSchedules(auth, false, schedules) {
+				if sc.Enabled {
+					summary.ActiveSchedules++
+				}
+			}
+		}
+		_ = h.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM monitor_runs r WHERE (r.triggered_by=? OR EXISTS(
+			SELECT 1 FROM monitor_run_items i JOIN grants g ON g.user_id=?
+			WHERE i.run_id=r.id AND `+targetGrantPredicate(h.store.dialect, "g", "i.cluster", "i.instance")+`
+		))`, auth.UserID, auth.UserID).Scan(&summary.TotalRuns)
+	}
 
 	thresholdAlerts := h.store.readOpenThresholdAlerts(ctx, auth, isAdmin, clusterFilter)
 	summary.OpenThresholdAlerts = len(thresholdAlerts)
@@ -1029,11 +1227,11 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 }
 
 func isMonitorHostSkillSnapshot(r monitorResourceSnapshot) bool {
-	return r.AssetKind == "skill" && (r.Strategy == "skill:inspect-vm-host" || r.AssetID == "inspect-vm-host")
+	return r.AssetKind == "skill" && (r.Strategy == "skill:inspect-host" || r.AssetID == "inspect-host")
 }
 
 // dedupeMonitorOverviewHostSnapshots prevents the same target Agent from being
-// listed and capacity-summed twice when both Skill-First (inspect-vm-host) and
+// listed and capacity-summed twice when both Skill-First (inspect-host) and
 // native host collection (vm/physical) have written snapshots into
 // monitor_resource_snapshots. It keeps the fresher host snapshot per target
 // (preferring the CMDB vm/physical row on equal timestamps).
@@ -1077,6 +1275,179 @@ func dedupeMonitorOverviewHostSnapshots(resources []monitorResourceSnapshot) []m
 		}
 	}
 	return out
+}
+
+func monitorIssueSeverityRank(status string) int {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "critical", "error", "failed":
+		return 0
+	case "warning":
+		return 1
+	default:
+		return 2
+	}
+}
+
+func formatMonitorResourceIssueSummary(issues []monitorResourceIssue, fallbackReason string) string {
+	if len(issues) == 0 {
+		return truncateMonitorIssueText(strings.TrimSpace(fallbackReason), 180)
+	}
+	primary := issues[0]
+	label := strings.TrimSpace(primary.Name)
+	if label == "" {
+		label = strings.TrimSpace(primary.ID)
+	}
+	detail := strings.TrimSpace(primary.Detail)
+	value := strings.TrimSpace(primary.Value)
+	var text string
+	switch {
+	case label != "" && primary.Category == "resource" && value != "":
+		if detail != "" && !strings.Contains(detail, value) {
+			text = label + " " + value + "：" + detail
+		} else {
+			text = label + " " + value
+		}
+	case label != "" && detail != "":
+		text = label + "：" + detail
+	case label != "" && value != "":
+		text = label + " " + value
+	case detail != "":
+		text = detail
+	case value != "":
+		text = value
+	default:
+		text = label
+	}
+	if len(issues) > 1 {
+		text = fmt.Sprintf("%s（共 %d 项异常）", text, len(issues))
+	}
+	return truncateMonitorIssueText(text, 180)
+}
+
+func truncateMonitorIssueText(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return strings.TrimSpace(string(runes[:maxRunes-1])) + "…"
+}
+
+// enrichMonitorResourceIssues attaches concrete abnormal checks from
+// monitor_run_items to warning/critical/error snapshots returned by
+// /v1/monitor/overview. Read-only and zero schema change: works immediately
+// for both historical and newly collected snapshots.
+func (s *GatewayStore) enrichMonitorResourceIssues(ctx context.Context, resources []monitorResourceSnapshot) {
+	if s == nil || s.db == nil || len(resources) == 0 {
+		return
+	}
+	runIDSet := map[string]struct{}{}
+	runIDs := make([]string, 0)
+	for _, r := range resources {
+		if r.RunID == "" {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(r.Status)) {
+		case "warning", "critical", "error", "failed":
+			if _, seen := runIDSet[r.RunID]; !seen {
+				runIDSet[r.RunID] = struct{}{}
+				runIDs = append(runIDs, r.RunID)
+			}
+		}
+	}
+	if len(runIDs) == 0 {
+		return
+	}
+
+	placeholders := make([]string, len(runIDs))
+	args := make([]any, len(runIDs))
+	for i, id := range runIDs {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	query := `SELECT run_id, cluster, instance, asset_id, strategy, checks_json, reason
+		FROM monitor_run_items WHERE run_id IN (` + strings.Join(placeholders, ",") + `) ORDER BY id DESC`
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+
+	type itemFindings struct {
+		issues []monitorResourceIssue
+		reason string
+	}
+	byAssetKey := map[string]itemFindings{}
+	byStrategyKey := map[string]itemFindings{}
+	for rows.Next() {
+		var runID, cluster, instance, assetID, strategy, checksRaw, reason string
+		if err := rows.Scan(&runID, &cluster, &instance, &assetID, &strategy, &checksRaw, &reason); err != nil {
+			continue
+		}
+		var checks []api.MonitorInspectCheck
+		if strings.TrimSpace(checksRaw) != "" {
+			_ = json.Unmarshal([]byte(checksRaw), &checks)
+		}
+		abnormal := make([]monitorResourceIssue, 0)
+		for _, c := range checks {
+			st := strings.ToLower(strings.TrimSpace(c.Status))
+			if st != "warning" && st != "critical" && st != "error" && st != "failed" {
+				continue
+			}
+			abnormal = append(abnormal, monitorResourceIssue{
+				ID:       strings.TrimSpace(c.ID),
+				Name:     strings.TrimSpace(c.Name),
+				Category: strings.ToLower(strings.TrimSpace(c.Category)),
+				Status:   st,
+				Value:    truncateMonitorIssueText(strings.TrimSpace(c.Value), 80),
+				Detail:   truncateMonitorIssueText(strings.TrimSpace(c.Detail), 160),
+			})
+		}
+		sort.SliceStable(abnormal, func(i, j int) bool {
+			return monitorIssueSeverityRank(abnormal[i].Status) < monitorIssueSeverityRank(abnormal[j].Status)
+		})
+		if len(abnormal) > 6 {
+			abnormal = abnormal[:6]
+		}
+		f := itemFindings{issues: abnormal, reason: strings.TrimSpace(reason)}
+		assetKey := runID + "\x00" + cluster + "\x00" + instance + "\x00" + assetID
+		if _, exists := byAssetKey[assetKey]; !exists {
+			byAssetKey[assetKey] = f
+		}
+		if strategy != "" {
+			stratKey := runID + "\x00" + cluster + "\x00" + instance + "\x00" + strategy
+			if _, exists := byStrategyKey[stratKey]; !exists {
+				byStrategyKey[stratKey] = f
+			}
+		}
+	}
+
+	for i := range resources {
+		r := &resources[i]
+		if r.RunID == "" {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(r.Status)) {
+		case "warning", "critical", "error", "failed":
+		default:
+			continue
+		}
+		assetKey := r.RunID + "\x00" + r.Cluster + "\x00" + r.Instance + "\x00" + r.AssetID
+		f, ok := byAssetKey[assetKey]
+		if !ok && r.Strategy != "" {
+			stratKey := r.RunID + "\x00" + r.Cluster + "\x00" + r.Instance + "\x00" + r.Strategy
+			f, ok = byStrategyKey[stratKey]
+		}
+		if !ok {
+			continue
+		}
+		if len(f.issues) > 0 {
+			r.Issues = f.issues
+		}
+		r.IssueSummary = formatMonitorResourceIssueSummary(f.issues, f.reason)
+	}
 }
 
 func (s *GatewayStore) readOpenThresholdAlerts(ctx context.Context, auth TokenAuth, isAdmin bool, clusterFilter string) []monitorOpenThresholdAlert {
@@ -1163,7 +1534,7 @@ func (s *GatewayStore) readMonitorTrendBuckets(
 		where = append(where, "s.asset_kind=?")
 		args = append(args, kindFilter)
 	} else {
-		where = append(where, "(s.asset_kind IN ('vm','physical','k8s') OR (s.asset_kind='skill' AND s.strategy IN ('skill:inspect-vm-host','skill:inspect-k8s-cluster')))")
+		where = append(where, "(s.asset_kind IN ('vm','physical','k8s') OR (s.asset_kind='skill' AND s.strategy IN ('skill:inspect-host','skill:inspect-k8s-cluster')))")
 	}
 	if !isAdmin {
 		where = append(where, `EXISTS(SELECT 1 FROM grants g WHERE g.user_id=? AND g.cluster IN ('*', s.cluster) AND g.instance IN ('*', s.instance))`)

@@ -156,6 +156,15 @@ export interface MonitorRunItemRecord {
   diff?: MonitorRunDiff | null
 }
 
+export interface MonitorResourceIssue {
+  id?: string
+  name: string
+  category?: string
+  status: string
+  value?: string
+  detail?: string
+}
+
 export interface MonitorResourceSnapshot {
   id?: number
   cluster: string
@@ -193,6 +202,8 @@ export interface MonitorResourceSnapshot {
   kernel_info?: string
   tags: string[]
   details?: Record<string, unknown>
+  issues?: MonitorResourceIssue[]
+  issue_summary?: string
 }
 
 export interface MonitorOverviewSummary {
@@ -312,8 +323,9 @@ export const COLLECTOR_METHOD_LABELS: Record<string, string> = {
 }
 
 export const STRATEGY_LABELS: Record<string, string> = {
-  vm_host: "虚机 / 物理机巡检",
-  ssh_host: "SSH 远程主机",
+  "inspect-host": "主机资源与安全基线巡检",
+  vm_host: "主机资源与安全基线巡检",
+  ssh_host: "主机资源与安全基线巡检",
   k8s_cluster: "K8s 集群巡检",
   container_runtime: "容器运行时",
   app_service: "应用与 Web/API",

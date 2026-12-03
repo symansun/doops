@@ -344,6 +344,36 @@ const demoCatalogRows = [
     details: { registry: "harbor.edu.example", repository: "ai/gpu-trainer", version: "3.1.0" },
     revision: 1,
   },
+  {
+    id: "repo-edu-portal",
+    kind: "repository" as const,
+    name: "教务门户源码仓库",
+    environment: "生产",
+    cluster: "prod-cn",
+    instance: "web-01",
+    details: {
+      provider: "CNB",
+      url: "https://cnb.cool/edu/edu-portal",
+      default_branch: "main",
+      credential_ref: "git-cnb-edu",
+    },
+    revision: 1,
+  },
+  {
+    id: "repo-doops-ops",
+    kind: "repository" as const,
+    name: "集群运维编排仓库",
+    environment: "共享",
+    cluster: "prod-cn",
+    instance: "web-02",
+    details: {
+      provider: "GitHub",
+      url: "https://github.com/edu-ops/cluster-manifests",
+      default_branch: "main",
+      credential_ref: "",
+    },
+    revision: 1,
+  },
 ] as {
   id: string
   kind: string
@@ -491,99 +521,6 @@ function buildDemoCoverage(query?: URLSearchParams) {
   }
 }
 
-function buildDemoWeeklyInspections(query?: URLSearchParams) {
-  const view = query?.get("view") || ""
-  const runId = Number(query?.get("run_id") || "0")
-  const checks: Record<string, string> = {
-    M1: "运行与重启基线 (M1)",
-    M2: "CPU/内存/磁盘水位 (M2)",
-    M3: "进程与异常驻留检查 (M3)",
-    M4: "内核与 sysctl 基线 (M4)",
-    M5: "账号权限与审计日志 (M5)",
-  }
-  const assets = [
-    { asset_id: "vm-web-01", cluster: "prod-cn", instance: "web-01", cluster_id: "k8s-prod-cn" },
-    { asset_id: "vm-web-02", cluster: "prod-cn", instance: "web-02", cluster_id: "k8s-prod-cn" },
-    { asset_id: "phy-gpu-01", cluster: "prod-cn", instance: "web-02", cluster_id: "k8s-prod-cn" },
-    { asset_id: "vm-db-01", cluster: "staging", instance: "db-01", cluster_id: "k8s-staging" },
-  ]
-  const nowSec = Math.floor(now() / 1000)
-  const plans = [
-    {
-      plan_id: 1,
-      name: "生产核心节点合规周检",
-      owner: "张敏",
-      executor: "ops-zhang",
-      active: 1,
-      overdue: 0,
-      executor_disabled: 0,
-      next_due: nowSec + 3 * 86_400,
-      timezone: "Asia/Shanghai",
-      weekday: 1,
-      clock: "09:00",
-      check_count: 5,
-    },
-    {
-      plan_id: 2,
-      name: "数据库与归档主机基线复核",
-      owner: "赵雪",
-      executor: "admin",
-      active: 1,
-      overdue: 0,
-      executor_disabled: 0,
-      next_due: nowSec + 5 * 86_400,
-      timezone: "Asia/Shanghai",
-      weekday: 3,
-      clock: "10:00",
-      check_count: 4,
-    },
-  ]
-  const runs = [
-    { run_id: 204, name: "生产核心节点合规周检", trigger_kind: "scheduled", due: nowSec - 2 * 86_400, checked: 10, planned: 10, gaps: 0 },
-    { run_id: 203, name: "数据库与归档主机基线复核", trigger_kind: "manual", due: nowSec - 5 * 86_400, checked: 7, planned: 8, gaps: 1 },
-  ]
-  if (view === "report" || view === "download") {
-    const picked = runs.find((r) => r.run_id === runId) || runs[0]
-    return {
-      run: { ...picked, owner: "张敏", executor: "ops-zhang" },
-      checks,
-      items: [
-        { item_id: 1, ...assets[0], check_id: "M1", status: "pass", reason: "", repair: "", repair_by: "", generation: 1 },
-        { item_id: 2, ...assets[0], check_id: "M2", status: "pass", reason: "", repair: "", repair_by: "", generation: 1 },
-        { item_id: 3, ...assets[1], check_id: "M4", status: "finding", reason: "sysctl_deviation", repair: "已排期下周窗口调整 kernel.kptr_restrict=1", repair_by: "ops-zhang", generation: 1 },
-        { item_id: 4, ...assets[2], check_id: "M2", status: "pass", reason: "", repair: "", repair_by: "", generation: 1 },
-      ],
-      history: [
-        {
-          source: "agent_host",
-          evidence_category: "collector_summary",
-          item_id: 1,
-          generation: 1,
-          status: "pass",
-          actor: "ops-zhang",
-          received: nowSec - 2 * 86_400,
-          evidence: { uptime_seconds: 864000, boot_id: "demo-boot-web01" },
-          reason: "",
-          digest: "sha256:7f4c9a12d8e301ab",
-        },
-        {
-          source: "agent_host",
-          evidence_category: "collector_summary",
-          item_id: 3,
-          generation: 1,
-          status: "finding",
-          actor: "ops-zhang",
-          received: nowSec - 2 * 86_400,
-          evidence: { deviated: ["kernel.kptr_restrict=0"] },
-          reason: "sysctl_deviation",
-          digest: "sha256:9b2e1140fc7a8821",
-        },
-      ],
-    }
-  }
-  return { plans, runs, assets, checks }
-}
-
 function buildDemoDiagnostics(query?: URLSearchParams) {
   const ts = now()
   const assetId = query?.get("asset_id") || "vm-web-01"
@@ -709,8 +646,6 @@ export async function demoAssetRequest(kind: AssetEndpoint, body?: object, query
       return buildDemoTopology()
     case "coverage":
       return buildDemoCoverage(query)
-    case "inspections":
-      return buildDemoWeeklyInspections(query)
     case "machine-diagnostics":
       if (body && (body as Record<string, unknown>).action === "refresh") {
         return { at_ms: now(), new_sample: true }

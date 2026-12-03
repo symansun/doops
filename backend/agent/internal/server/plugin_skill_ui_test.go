@@ -19,7 +19,7 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 	// 1. All 12 Core builtin system Skills must seed with valid L2+ plugin.yaml manifests and zero errors.
 	// DNS (dodns) and Email (doemail) are decoupled external installable plugins (plugins/dodns, plugins/doemail).
 	builtinL2Slugs := []string{
-		"inspect-vm-host",
+		"inspect-host",
 		"machine-workload-discovery",
 		"gpu-governance",
 		"inspect-k8s-cluster",
@@ -28,7 +28,7 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 		"inspect-app-web",
 		"attack-surface-scan",
 		"inspect-database",
-		"inspect-ssh-host",
+		"inspect-host",
 		"inspect-package-vuln",
 		"inspect-proxy-evasion",
 	}
@@ -102,12 +102,12 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 		byID2[p.ID] = p
 	}
 	wantEnabledHostSec := []string{
-		"skill.inspect-vm-host",
+		"skill.inspect-host",
 		"skill.machine-workload-discovery",
 		"skill.host-security",
 		"skill.inspect-container-runtime",
 		"skill.attack-surface-scan",
-		"skill.inspect-ssh-host",
+		"skill.inspect-host",
 		"skill.inspect-package-vuln",
 		"skill.inspect-proxy-evasion",
 	}

@@ -52,6 +52,22 @@ func (s *GatewayStore) UserCanUseTarget(userID, cluster, instance string) bool {
 	return err == nil && n > 0
 }
 
+// UserHasAnyTargetGrant reports whether an active user holds at least one
+// target grant (or is a platform admin).
+func (s *GatewayStore) UserHasAnyTargetGrant(userID string) bool {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return false
+	}
+	if s.UserIsPlatformAdmin(userID) {
+		return true
+	}
+	var n int
+	err := s.readDB().QueryRow(`SELECT COUNT(1) FROM grants g JOIN users u ON u.id = g.user_id
+		WHERE g.user_id = ? AND u.disabled = 0`, userID).Scan(&n)
+	return err == nil && n > 0
+}
+
 func (s *GatewayStore) UserIsPlatformAdmin(userID string) bool {
 	userID = strings.TrimSpace(userID)
 	if userID == "" {

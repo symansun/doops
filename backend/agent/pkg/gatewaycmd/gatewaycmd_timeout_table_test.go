@@ -29,7 +29,7 @@ func TestGatewayServeTimeoutTableReachesStartupLogs(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		logs := child.output.String()
-		if strings.Contains(logs, "[gateway] periodic monitor & inspection runner started (tick=1s)") &&
+		if strings.Contains(logs, "[gateway] periodic monitor runner started (tick=1s)") &&
 			strings.Contains(logs, "retention=1m30s, interval=2s") {
 			return
 		}

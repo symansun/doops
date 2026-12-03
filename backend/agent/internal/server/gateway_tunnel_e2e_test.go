@@ -9,7 +9,7 @@ package server
 //   - a real Agent tunnel client: the same (*Gateway).ServeGatewayWebSocketConnWithReady
 //     that cmd/agent drives, connected over a real gorilla/websocket socket to
 //     /v1/agent/connect with a target-bound enrollment token,
-//   - a real Skill package (skills_builtin/inspect-vm-host) synced through
+//   - a real Skill package (skills_builtin/inspect-host) synced through
 //     doops_skill_sync and executed through doops_agent_prompt,
 //   - real artifact files on disk and real metric rows read back through
 //     GET /v1/monitor/runs/<id> and GET /v1/monitor/metrics.
@@ -41,7 +41,7 @@ import (
 const (
 	tunnelE2ECluster  = "dev"
 	tunnelE2EInstance = "local"
-	tunnelE2ESkill    = "inspect-vm-host"
+	tunnelE2ESkill    = "inspect-host"
 )
 
 // tunnelE2EStartAgent runs the production Agent tunnel runtime against the

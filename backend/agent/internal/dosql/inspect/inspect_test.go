@@ -85,6 +85,14 @@ func (r *stubCatalogRows) Next(dest []driver.Value) error {
 func TestInspectMySQLCatalogTablesColumnsIndexesAndFKs(t *testing.T) {
 	db := openStubDB(t, []stubQueryResult{
 		{
+			match: "TABLE_TYPE = 'BASE TABLE'",
+			cols:  []string{"TABLE_NAME"},
+			rows: [][]driver.Value{
+				{"users"},
+				{"flyway_schema_history"},
+			},
+		},
+		{
 			match: "information_schema.TABLES",
 			cols:  []string{"TABLE_NAME", "TABLE_TYPE", "ENGINE", "TABLE_COLLATION", "TABLE_ROWS", "TABLE_COMMENT"},
 			rows: [][]driver.Value{
@@ -266,5 +274,107 @@ func TestComputeHashAndAtomicSnapshotStore(t *testing.T) {
 		if strings.HasPrefix(e.Name(), ".tmp-") {
 			t.Fatalf("leftover temp file in snapshot dir: %s", filepath.Join(sA.Dir, e.Name()))
 		}
+	}
+}
+
+func TestInspectMySQLViewsTriggersCollationAndMigrationLedger(t *testing.T) {
+	db := openStubDB(t, []stubQueryResult{
+		{
+			match: "SELECT VERSION()",
+			cols:  []string{"VERSION()"},
+			rows:  [][]driver.Value{{"8.0.36"}},
+		},
+		{
+			match: "TABLE_TYPE = 'BASE TABLE'",
+			cols:  []string{"TABLE_NAME"},
+			rows: [][]driver.Value{
+				{"users"},
+				{"flyway_schema_history"},
+			},
+		},
+		{
+			match: "information_schema.TABLES",
+			cols:  []string{"TABLE_NAME", "TABLE_TYPE", "ENGINE", "TABLE_COLLATION", "TABLE_ROWS", "TABLE_COMMENT"},
+			rows: [][]driver.Value{
+				{"users", "BASE TABLE", "InnoDB", "utf8mb4_0900_ai_ci", int64(42), ""},
+				{"flyway_schema_history", "BASE TABLE", "InnoDB", "utf8mb4_0900_ai_ci", int64(2), ""},
+			},
+		},
+		{
+			match: "information_schema.COLUMNS",
+			cols:  []string{"TABLE_NAME", "COLUMN_NAME", "COLUMN_TYPE", "IS_NULLABLE", "COLUMN_DEFAULT", "EXTRA", "COLUMN_COMMENT", "CHARACTER_SET_NAME", "COLLATION_NAME", "GENERATION_EXPRESSION"},
+			rows: [][]driver.Value{
+				{"users", "id", "bigint", "NO", "", "auto_increment", "", "", "", ""},
+				{"users", "email", "varchar(128)", "NO", "", "", "user email", "utf8mb4", "utf8mb4_0900_ai_ci", ""},
+			},
+		},
+		{
+			match: "information_schema.STATISTICS",
+			cols:  []string{"TABLE_NAME", "INDEX_NAME", "NON_UNIQUE", "COLUMN_NAME", "INDEX_TYPE", "SUB_PART"},
+			rows: [][]driver.Value{
+				{"users", "PRIMARY", int64(0), "id", "BTREE", int64(0)},
+				{"users", "idx_email_prefix", int64(1), "email", "BTREE", int64(32)},
+			},
+		},
+		{
+			match: "information_schema.VIEWS",
+			cols:  []string{"TABLE_NAME", "VIEW_DEFINITION"},
+			rows: [][]driver.Value{
+				{"v_active_users", "select `shop_a`.`users`.`id` AS `id` from `shop_a`.`users`"},
+			},
+		},
+		{
+			match: "information_schema.TRIGGERS",
+			cols:  []string{"TRIGGER_NAME", "EVENT_OBJECT_TABLE", "ACTION_TIMING", "EVENT_MANIPULATION", "ACTION_STATEMENT"},
+			rows: [][]driver.Value{
+				{"trg_users_audit", "users", "AFTER", "INSERT", "BEGIN INSERT INTO audit_log VALUES (NEW.id); END"},
+			},
+		},
+		{
+			match: "flyway_schema_history",
+			cols:  []string{"version", "description", "checksum", "success", "installed_on"},
+			rows: [][]driver.Value{
+				{"1", "init", "12345", true, "2026-11-01 00:00:00"},
+				{"2", "add_email", "67890", true, "2026-11-02 00:00:00"},
+			},
+		},
+	})
+
+	ir, err := InspectSQL(t.Context(), db, "mysql", "shop_a", Options{})
+	if err != nil {
+		t.Fatalf("InspectSQL mysql failed: %v", err)
+	}
+	if ir.ServerVersion != "8.0.36" {
+		t.Fatalf("ServerVersion = %q, want 8.0.36", ir.ServerVersion)
+	}
+	if ir.StructuralHash == "" {
+		t.Fatalf("expected non-empty StructuralHash")
+	}
+	if len(ir.Views) != 1 || strings.Contains(ir.Views[0].Definition, "`shop_a`.") {
+		t.Fatalf("expected view definition with schema prefix stripped, got %+v", ir.Views)
+	}
+	if len(ir.Triggers) != 1 || ir.Triggers[0].Name != "trg_users_audit" {
+		t.Fatalf("expected trigger trg_users_audit, got %+v", ir.Triggers)
+	}
+	var usersTbl *TableIR
+	for i := range ir.Tables {
+		if ir.Tables[i].Name == "users" {
+			usersTbl = &ir.Tables[i]
+		}
+	}
+	if usersTbl == nil || usersTbl.Columns[1].Collation != "utf8mb4_0900_ai_ci" {
+		t.Fatalf("expected column collation, got %+v", usersTbl)
+	}
+	if len(usersTbl.Indexes) != 2 || len(usersTbl.Indexes[1].SubParts) != 1 || usersTbl.Indexes[1].SubParts[0] != 32 {
+		t.Fatalf("expected index SubParts [32], got %+v", usersTbl.Indexes)
+	}
+
+	// Migration ledger discovery
+	ledger := InspectMigrationLedger(t.Context(), db, "mysql", "shop_a")
+	if ledger == nil || ledger.LedgerKind != "flyway" || len(ledger.Applied) != 2 {
+		t.Fatalf("unexpected migration ledger: %+v", ledger)
+	}
+	if ledger.Applied[1].Version != "2" || ledger.Applied[1].Checksum != "67890" {
+		t.Fatalf("unexpected ledger entry[1]: %+v", ledger.Applied[1])
 	}
 }

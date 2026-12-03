@@ -49,6 +49,7 @@ import {
   resolveTerminalIntentTarget,
   type TerminalAiDispatchMode,
 } from "@/lib/terminal-intent"
+import { installTerminalImeGuard, isImeKeyEvent } from "@/lib/terminal-ime"
 import {
   ShellIntegrationTracker,
   type TerminalBlock,
@@ -68,10 +69,11 @@ const AI_MIRROR_STORAGE_KEY = "doops.terminal.aiMirror"
 
 function readAutoIntentPref(): boolean {
   try {
-    // 默认开启自然语言自动识别；仅当用户显式关闭（写入 "0"）时才退回仅 # / ？ 前缀触发。
-    return typeof window !== "undefined" ? window.localStorage.getItem(AUTO_INTENT_STORAGE_KEY) !== "0" : true
+    // 默认关闭自然语言自动拦截，避免终端里直接输入的中文被误改写为 `# ...`；
+    // 仅当用户显式开启（写入 "1"）且目标支持 OSC 133 提示符锚点时才启用。
+    return typeof window !== "undefined" ? window.localStorage.getItem(AUTO_INTENT_STORAGE_KEY) === "1" : false
   } catch {
-    return true
+    return false
   }
 }
 
@@ -215,7 +217,7 @@ export function TerminalPty({
   const aiSeqRef = useRef(0)
   const longPollRef = useRef(false)
   const featuresRef = useRef<TerminalFeatures>({})
-  const autoDetectRef = useRef(true)
+  const autoDetectRef = useRef(false)
   const aiModeRef = useRef<TerminalAiDispatchMode>(aiMode)
   aiModeRef.current = aiMode
   const blockJumpIdxRef = useRef(-1)
@@ -243,7 +245,7 @@ export function TerminalPty({
   const [inlineInitialQuestion, setInlineInitialQuestion] = useState("")
   const [inlineFocusBlock, setInlineFocusBlock] = useState<TerminalBlock | null>(null)
   const [includeHistory, setIncludeHistory] = useState(true)
-  const [autoDetect, setAutoDetect] = useState(true)
+  const [autoDetect, setAutoDetect] = useState(false)
   const [singleShotState, setSingleShotState] = useState<TerminalSingleShotState>({ status: "idle" })
   const [menuState, setMenuState] = useState<TerminalContextMenuState | null>(null)
   const [actionNotice, setActionNotice] = useState("")
@@ -1191,7 +1193,8 @@ export function TerminalPty({
       convertEol: true,
       cursorBlink: true,
       fontSize: 13,
-      fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+      fontFamily:
+        '"Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans Mono CJK SC", monospace',
       scrollback: 8000,
       theme: {
         background: "#0b1220",
@@ -1272,6 +1275,8 @@ export function TerminalPty({
 
     term.attachCustomKeyEventHandler((event) => {
       if (event.type !== "keydown") return true
+      // 中文输入法组合态与 Process(229) 按键一律放行给浏览器 IME 与 xterm，不做快捷键或回车拦截。
+      if (isImeKeyEvent(event)) return true
       // M1: 备用屏一律放行；不抢占裸 Ctrl+I（Tab）与裸 Ctrl+↑↓。
       const shortcut = classifyTerminalShortcut(event, tracker.inAlternateScreen)
       if (shortcut === "inline_ai") {
@@ -1299,9 +1304,9 @@ export function TerminalPty({
         }
         return false
       }
-      // Enter：在提示符下识别 # / ？ / ? 前缀或自然语言（默认开启），改走单次 AI 调用。
-      // 同时在远端 shell 侧安全变为注释行提交，避免报 command not found。
-      if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+      // Enter：在提示符下识别显式 # / ？ / ? / @ai / ## 前缀；自然语言自动识别默认关闭，
+      // 且仅在具备 OSC 133 提示符锚点时生效，避免在交互程序或旧版 Agent 中误拦中文回车。
+      if (event.key === "Enter" && !event.shiftKey) {
         const promptReady = tracker.seenOsc133 ? tracker.atPrompt : !tracker.inAlternateScreen
         if (promptReady && !tracker.inAlternateScreen && aliveRef.current && termIdRef.current && !ctxRef.current.aiDisabled) {
           const screenLine = tracker.seenOsc133 ? tracker.readCurrentInput() : ""
@@ -1312,7 +1317,7 @@ export function TerminalPty({
               : screenLine || optLine
           optimisticInputRef.current = ""
           const intent = classifyTerminalInput(line, {
-            autoDetect: autoDetectRef.current,
+            autoDetect: autoDetectRef.current && tracker.seenOsc133,
             defaultAiMode: aiModeRef.current,
           })
           if (intent.kind === "ai" && intent.question) {
@@ -1344,7 +1349,14 @@ export function TerminalPty({
       return true
     })
 
-    term.onData(queueInput)
+    const imeGuard = installTerminalImeGuard({
+      textarea: term.textarea,
+      onFallbackData: queueInput,
+    })
+    term.onData((data) => {
+      imeGuard.notifyXtermData(data)
+      queueInput(data)
+    })
     term.onResize(() => scheduleResize())
 
     const refit = () => {
@@ -1396,6 +1408,7 @@ export function TerminalPty({
       window.removeEventListener("online", onOnline)
       document.removeEventListener("visibilitychange", onVisibilityChange)
       unsubscribeTracker()
+      imeGuard.dispose()
       tracker.dispose()
       trackerRef.current = null
       resizeObserver?.disconnect()

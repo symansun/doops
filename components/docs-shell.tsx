@@ -16,34 +16,68 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "./ui"
-import { DOC_CATEGORIES, DOCS_CATALOG, docHref, type DocEntry } from "@/lib/docs-catalog"
+import {
+  DOC_CATEGORIES,
+  DOCS_CATALOG,
+  docHref,
+  type DocEntry,
+  type DocSearchEntry,
+} from "@/lib/docs-catalog"
 import type { MarkdownTocItem } from "@/lib/markdown-render"
 
-function filterDocs(query: string): DocEntry[] {
+interface FilteredDocMatch {
+  doc: DocEntry
+  matchedHeading?: string
+}
+
+function filterDocs(query: string, searchIndex?: DocSearchEntry[]): FilteredDocMatch[] {
   const normalized = query.trim().toLowerCase()
-  if (!normalized) return DOCS_CATALOG
-  return DOCS_CATALOG.filter((doc) => {
-    const haystack = `${doc.title} ${doc.shortTitle} ${doc.description} ${doc.slug} ${doc.keywords.join(" ")}`.toLowerCase()
-    return haystack.includes(normalized)
-  })
+  if (!normalized) return DOCS_CATALOG.map((doc) => ({ doc }))
+
+  const bySlug = new Map<string, DocSearchEntry>(
+    (searchIndex ?? []).map((item) => [item.slug, item]),
+  )
+
+  const out: FilteredDocMatch[] = []
+  for (const doc of DOCS_CATALOG) {
+    const metaHaystack = `${doc.title} ${doc.shortTitle} ${doc.description} ${doc.slug} ${doc.keywords.join(" ")}`.toLowerCase()
+    const indexed = bySlug.get(doc.slug)
+    const matchedHeading = indexed?.headings.find((h) => h.toLowerCase().includes(normalized))
+    if (metaHaystack.includes(normalized)) {
+      out.push({ doc, matchedHeading })
+      continue
+    }
+    if (matchedHeading) {
+      out.push({ doc, matchedHeading })
+      continue
+    }
+    if (indexed && indexed.bodyText.toLowerCase().includes(normalized)) {
+      out.push({ doc })
+    }
+  }
+  return out
 }
 
 function SidebarList({
   query,
   pathname,
+  searchIndex,
   onSelect,
 }: {
   query: string
   pathname: string
+  searchIndex?: DocSearchEntry[]
   onSelect?: () => void
 }) {
-  const matched = useMemo(() => filterDocs(query), [query])
+  const matched = useMemo(() => filterDocs(query, searchIndex), [query, searchIndex])
 
   const grouped = useMemo(() => {
-    const allowed = new Set(matched.map((d) => d.slug))
+    const matchBySlug = new Map(matched.map((item) => [item.doc.slug, item]))
     return DOC_CATEGORIES.map((cat) => ({
       cat,
-      items: DOCS_CATALOG.filter((doc) => doc.category === cat.id && allowed.has(doc.slug)),
+      items: DOCS_CATALOG.filter((doc) => doc.category === cat.id && matchBySlug.has(doc.slug)).map(
+        (doc) => matchBySlug.get(doc.slug)!,
+      ),
     })).filter((g) => g.items.length > 0)
   }, [matched])
 
@@ -54,6 +88,8 @@ function SidebarList({
       </div>
     )
   }
+
+  const trimmedQuery = query.trim()
 
   return (
     <div className="space-y-5">
@@ -79,7 +115,7 @@ function SidebarList({
             {cat.title}
           </div>
           <ul className="space-y-0.5">
-            {items.map((doc: DocEntry) => {
+            {items.map(({ doc, matchedHeading }) => {
               const href = docHref(doc.slug)
               const active = pathname === href
               return (
@@ -90,15 +126,22 @@ function SidebarList({
                     aria-current={active ? "page" : undefined}
                     className={
                       active
-                        ? "flex items-center justify-between gap-2 rounded-lg border-l-2 border-accent bg-primary/14 px-3 py-1.5 text-xs font-medium text-foreground"
-                        : "flex items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground"
+                        ? "flex flex-col gap-0.5 rounded-lg border-l-2 border-accent bg-primary/14 px-3 py-1.5 text-xs font-medium text-foreground"
+                        : "flex flex-col gap-0.5 rounded-lg px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/55 hover:text-foreground"
                     }
                   >
-                    <span className="truncate">{doc.shortTitle}</span>
-                    {doc.status === "design" ? (
-                      <Badge variant="warning" className="font-mono">
-                        设计
-                      </Badge>
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="truncate">{doc.shortTitle}</span>
+                      {doc.status === "design" ? (
+                        <Badge variant="warning" className="font-mono">
+                          设计
+                        </Badge>
+                      ) : null}
+                    </span>
+                    {trimmedQuery && matchedHeading ? (
+                      <span className="truncate text-2xs font-normal text-accent/90">
+                        § {matchedHeading}
+                      </span>
                     ) : null}
                   </Link>
                 </li>
@@ -111,7 +154,13 @@ function SidebarList({
   )
 }
 
-export function DocsShell({ children }: { children: React.ReactNode }) {
+export function DocsShell({
+  children,
+  searchIndex,
+}: {
+  children: React.ReactNode
+  searchIndex?: DocSearchEntry[]
+}) {
   const pathname = usePathname() || "/docs"
   const router = useRouter()
   const [query, setQuery] = useState("")
@@ -135,9 +184,9 @@ export function DocsShell({ children }: { children: React.ReactNode }) {
 
   function handleSearchKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === "Enter" && query.trim()) {
-      const first = filterDocs(query)[0]
+      const first = filterDocs(query, searchIndex)[0]
       if (first) {
-        router.push(docHref(first.slug))
+        router.push(docHref(first.doc.slug))
         setDrawerOpen(false)
       }
     }
@@ -173,7 +222,7 @@ export function DocsShell({ children }: { children: React.ReactNode }) {
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   onKeyDown={handleSearchKeyDown}
-                  placeholder="筛选文档标题或关键词…"
+                  placeholder="搜索标题、章节或正文关键词…"
                   className="w-full pl-9 pr-8"
                 />
                 {query ? (
@@ -189,7 +238,12 @@ export function DocsShell({ children }: { children: React.ReactNode }) {
                   </Button>
                 ) : null}
               </div>
-              <SidebarList query={query} pathname={pathname} onSelect={() => setDrawerOpen(false)} />
+              <SidebarList
+                query={query}
+                pathname={pathname}
+                searchIndex={searchIndex}
+                onSelect={() => setDrawerOpen(false)}
+              />
             </SheetBody>
           </SheetContent>
         </Sheet>
@@ -216,7 +270,7 @@ export function DocsShell({ children }: { children: React.ReactNode }) {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={handleSearchKeyDown}
-              placeholder="搜索文档…"
+              placeholder="搜索文档或章节…"
               aria-label="搜索文档"
               className="w-full pl-9 pr-12"
             />
@@ -237,7 +291,7 @@ export function DocsShell({ children }: { children: React.ReactNode }) {
               </kbd>
             )}
           </div>
-          <SidebarList query={query} pathname={pathname} />
+          <SidebarList query={query} pathname={pathname} searchIndex={searchIndex} />
         </aside>
 
         {/* Main Document Content */}

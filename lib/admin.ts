@@ -294,6 +294,46 @@ export async function listUsers(s: Session): Promise<AdminUser[]> {
   return (await req<{ users: AdminUser[] }>(s, "users")).users || []
 }
 
+export interface PlatformModelPolicy {
+  shared_credential_id: string
+  shared_credential_name?: string
+  shared_model_configured: boolean
+  updated_by?: string
+  updated_at?: string
+  target_overrides?: Record<string, boolean>
+}
+
+export async function fetchAdminModelPolicy(s: Session): Promise<PlatformModelPolicy> {
+  if (s.demo) return { shared_credential_id: "", shared_model_configured: false, target_overrides: {} }
+  return req<PlatformModelPolicy>(s, "model-policy")
+}
+
+export async function setPlatformSharedModel(
+  s: Session,
+  sharedCredentialId: string,
+): Promise<PlatformModelPolicy> {
+  if (s.demo) return { shared_credential_id: sharedCredentialId, shared_model_configured: Boolean(sharedCredentialId) }
+  return req<PlatformModelPolicy>(s, "model-policy", {
+    method: "PUT",
+    body: JSON.stringify({ shared_credential_id: sharedCredentialId }),
+  })
+}
+
+export async function setTargetModelPolicy(
+  s: Session,
+  body: { cluster: string; instance: string; use_platform_model: boolean },
+): Promise<{ cluster: string; instance: string; use_platform_model: boolean; sync_error?: string }> {
+  if (s.demo) return { ...body }
+  return req<{ cluster: string; instance: string; use_platform_model: boolean; sync_error?: string }>(
+    s,
+    "targets/model-policy",
+    {
+      method: "PUT",
+      body: JSON.stringify(body),
+    },
+  )
+}
+
 export async function createUser(
   s: Session,
   body: { name: string; password: string; admin?: boolean },
@@ -310,12 +350,57 @@ export async function setUserPassword(
   await req(s, "users/password", { method: "POST", body: JSON.stringify(body) })
 }
 
+const USER_MUTATION_ERROR_MESSAGES: Record<string, string> = {
+  "cannot disable current user": "不能停用当前登录的管理员账号",
+  "cannot disable the last active admin": "不能停用最后一位活跃的平台管理员",
+  "cannot delete current user": "不能删除当前登录的管理员账号",
+  "cannot delete the last active admin": "不能删除最后一位活跃的平台管理员",
+  "user owns active credentials": "该用户仍持有未吊销的托管凭据或凭据组，请先吊销或转移后再删除",
+  "user is referenced by existing credentials or platform resources": "该用户仍被历史凭据、巡检计划或个人资产台账引用，无法直接删除，建议改为停用账号",
+  "user not found": "用户不存在，请刷新用户列表",
+  "user id is required": "缺少用户 ID，请刷新后重试",
+}
+
+function mapUserMutationError(err: unknown): never {
+  const status = (err as { status?: number })?.status
+  const category = (err as { category?: string })?.category
+  if (category && USER_MUTATION_ERROR_MESSAGES[category]) {
+    throw Object.assign(new Error(USER_MUTATION_ERROR_MESSAGES[category]), { status, category })
+  }
+  if (status === 403) {
+    throw Object.assign(
+      new Error("没有权限执行该操作（当前浏览器会话可能已切换为非管理员账号，请刷新页面或重新以管理员身份登录）"),
+      { status, category },
+    )
+  }
+  throw err
+}
+
 export async function setUserDisabled(
   s: Session,
   body: { user_id: string; disabled: boolean },
 ): Promise<void> {
   if (s.demo) return (await import("./demo")).demoSetUserDisabled(body)
-  await req(s, "users/disable", { method: "POST", body: JSON.stringify(body) })
+  try {
+    await req(s, "users/disable", { method: "POST", body: JSON.stringify(body) })
+  } catch (err) {
+    mapUserMutationError(err)
+  }
+}
+
+export async function deleteUser(
+  s: Session,
+  body: { user_id: string },
+): Promise<{ user_id: string; deleted: boolean }> {
+  if (s.demo) return (await import("./demo")).demoDeleteUser(body)
+  try {
+    return await req<{ user_id: string; deleted: boolean }>(s, "users/delete", {
+      method: "POST",
+      body: JSON.stringify(body),
+    })
+  } catch (err) {
+    mapUserMutationError(err)
+  }
 }
 
 // ---------- 授权 ----------

@@ -483,6 +483,11 @@ func (h *GatewayHub) handleCredentialPromote(w http.ResponseWriter, r *http.Requ
 		http.Error(w, credentialErrorCategory(err), credentialHTTPStatus(err))
 		return
 	}
+	if resource.Type == CredentialTypeModelProvider && resource.Scope == CredentialScopePlatform {
+		if policy, pErr := h.store.PlatformModelPolicy(); pErr == nil && policy.SharedCredentialID == resource.ID {
+			go h.syncAllConnectedSharedModels(resource.ID)
+		}
+	}
 	writeJSONHTTP(w, map[string]any{"credential_id": resource.ID, "version_id": body.VersionID, "promoted": true})
 }
 
@@ -556,6 +561,11 @@ func (h *GatewayHub) handleCredentialRevoke(w http.ResponseWriter, r *http.Reque
 		_ = h.finishCredentialAudit(auditID, "error", credentialErrorCategory(err))
 		http.Error(w, credentialErrorCategory(err), credentialHTTPStatus(err))
 		return
+	}
+	if resource.Type == CredentialTypeModelProvider && resource.Scope == CredentialScopePlatform {
+		if cleared, _ := h.store.ClearPlatformSharedModelIfMatches(resource.ID, auth.UserID); cleared {
+			go h.syncAllConnectedSharedModels(resource.ID)
+		}
 	}
 	materializations, err := h.store.CredentialMaterializations(resource.ID, "", "")
 	if err != nil {

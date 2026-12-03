@@ -34,8 +34,7 @@ type defaultSystemSkillSpec struct {
 // builtinSystemSkills is the single index of the system Skill packages.
 // Package metadata is parsed from each package during startup seeding.
 var builtinSystemSkills = []defaultSystemSkillSpec{
-	{Slug: "inspect-vm-host"},
-	{Slug: "inspect-ssh-host"},
+	{Slug: "inspect-host"},
 	{Slug: "inspect-k8s-cluster"},
 	{Slug: "inspect-container-runtime"},
 	{Slug: "inspect-app-web"},

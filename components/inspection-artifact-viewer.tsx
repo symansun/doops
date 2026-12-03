@@ -3,6 +3,12 @@
 import { useEffect, useMemo, useState } from "react"
 import type { Session } from "@/lib/client"
 import {
+  cleanCheckDisplayName,
+  humanizeInspectionCheckRow,
+  humanizeInspectionFieldLabel,
+  humanizeInspectionStatusLabel,
+} from "@/lib/humanize-messages"
+import {
   MONITOR_METRIC_RANGES,
   buildTrendGeometry,
   deltaDirection,
@@ -78,7 +84,7 @@ function statusBadgeVariant(val: string): "success" | "warning" | "danger" | "pr
 
 function formatScalarValue(v: unknown): string {
   if (v === null || v === undefined) return "—"
-  if (typeof v === "boolean") return v ? "true" : "false"
+  if (typeof v === "boolean") return v ? "是" : "否"
   if (typeof v === "number") {
     if (!Number.isFinite(v)) return String(v)
     return Number.isInteger(v) ? v.toLocaleString("en-US") : Number(v.toFixed(3)).toString()
@@ -106,11 +112,11 @@ function DynamicValueCell({ colKey, value }: { colKey: string; value: unknown })
     return <span className="text-muted-foreground">—</span>
   }
   if (typeof value === "boolean") {
-    return <Badge variant={value ? "success" : "outline"}>{value ? "true" : "false"}</Badge>
+    return <Badge variant={value ? "success" : "outline"}>{value ? "是" : "否"}</Badge>
   }
   if (typeof value === "string") {
     const v = STATUS_KEYS.has(colKey.toLowerCase()) ? statusBadgeVariant(value) : null
-    if (v) return <Badge variant={v}>{value}</Badge>
+    if (v) return <Badge variant={v} title={value}>{humanizeInspectionStatusLabel(value)}</Badge>
     return <span className="break-words text-xs text-foreground">{value}</span>
   }
   if (typeof value === "number") {
@@ -138,10 +144,17 @@ function DynamicValueCell({ colKey, value }: { colKey: string; value: unknown })
 }
 
 function DynamicObjectTable({ label, rows }: { label?: string; rows: Record<string, unknown>[] }) {
+  const normalizedRows = useMemo(() => {
+    if ((label || "").trim().toLowerCase() === "checks") {
+      return rows.map((row) => humanizeInspectionCheckRow(row))
+    }
+    return rows
+  }, [label, rows])
+
   const columns = useMemo(() => {
     const keys: string[] = []
     const seen = new Set<string>()
-    for (const row of rows.slice(0, 100)) {
+    for (const row of normalizedRows.slice(0, 100)) {
       for (const k of Object.keys(row)) {
         if (!seen.has(k)) {
           seen.add(k)
@@ -150,30 +163,32 @@ function DynamicObjectTable({ label, rows }: { label?: string; rows: Record<stri
       }
     }
     return keys.slice(0, 12)
-  }, [rows])
+  }, [normalizedRows])
 
-  if (rows.length === 0 || columns.length === 0) return null
+  if (normalizedRows.length === 0 || columns.length === 0) return null
 
   return (
     <div className="space-y-1.5">
       {label && (
         <div className="flex items-center gap-2">
-          <span className="font-mono text-xs font-semibold text-foreground">{label}</span>
-          <Badge variant="outline">{rows.length} 行</Badge>
+          <span className="text-xs font-semibold text-foreground" title={label}>
+            {humanizeInspectionFieldLabel(label)}
+          </span>
+          <Badge variant="outline">{normalizedRows.length} 项</Badge>
         </div>
       )}
       <Table wrapperClassName="rounded-md border">
         <TableHeader className="bg-muted/30">
           <TableRow>
             {columns.map((col) => (
-              <TableHead key={col} className="whitespace-nowrap font-mono text-2xs">
-                {col}
+              <TableHead key={col} className="whitespace-nowrap text-2xs" title={col}>
+                {humanizeInspectionFieldLabel(col)}
               </TableHead>
             ))}
           </TableRow>
         </TableHeader>
         <TableBody>
-          {rows.slice(0, 100).map((row, rIdx) => (
+          {normalizedRows.slice(0, 100).map((row, rIdx) => (
             <TableRow key={rIdx}>
               {columns.map((col) => (
                 <TableCell key={col} className="align-top text-xs">
@@ -184,8 +199,8 @@ function DynamicObjectTable({ label, rows }: { label?: string; rows: Record<stri
           ))}
         </TableBody>
       </Table>
-      {rows.length > 100 && (
-        <p className="text-2xs text-muted-foreground">已展示前 100 行（共 {rows.length} 行），完整数据请切换「JSON 产物」查看或下载。</p>
+      {normalizedRows.length > 100 && (
+        <p className="text-2xs text-muted-foreground">已展示前 100 行（共 {normalizedRows.length} 行），完整数据请切换「JSON 产物」查看或下载。</p>
       )}
     </div>
   )
@@ -280,7 +295,11 @@ function DynamicJsonNode({ data, depth = 0 }: { data: unknown; depth?: number })
     <div className="space-y-3">
       {summaryText && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-3 py-2 text-xs">
-          {statusText && <Badge variant={statusTone || "outline"}>{statusText}</Badge>}
+          {statusText && (
+            <Badge variant={statusTone || "outline"} title={statusText}>
+              {humanizeInspectionStatusLabel(statusText)}
+            </Badge>
+          )}
           <span className="font-medium text-foreground">{summaryText}</span>
         </div>
       )}
@@ -312,14 +331,14 @@ function DynamicJsonNode({ data, depth = 0 }: { data: unknown; depth?: number })
                   : ""
             return (
               <div key={k} className="rounded-md border bg-background/70 px-2.5 py-2">
-                <div className="truncate font-mono text-2xs text-muted-foreground" title={k}>
-                  {k}
+                <div className="truncate text-2xs text-muted-foreground" title={k}>
+                  {humanizeInspectionFieldLabel(k)}
                 </div>
                 <div className="mt-1 flex items-center gap-1.5">
                   {badgeTone ? (
-                    <Badge variant={badgeTone}>{v}</Badge>
+                    <Badge variant={badgeTone} title={String(v)}>{humanizeInspectionStatusLabel(String(v))}</Badge>
                   ) : typeof v === "boolean" ? (
-                    <Badge variant={v ? "success" : "outline"}>{v ? "true" : "false"}</Badge>
+                    <Badge variant={v ? "success" : "outline"}>{v ? "是" : "否"}</Badge>
                   ) : (
                     <span className="truncate font-mono text-sm font-semibold tabular-nums text-foreground" title={formatScalarValue(v)}>
                       {formatScalarValue(v)}
@@ -345,7 +364,9 @@ function DynamicJsonNode({ data, depth = 0 }: { data: unknown; depth?: number })
       {primitiveArrays.map(([k, list]) => (
         <div key={k} className="space-y-1.5">
           <div className="flex items-center gap-2">
-            <span className="font-mono text-xs font-semibold text-foreground">{k}</span>
+            <span className="text-xs font-semibold text-foreground" title={k}>
+              {humanizeInspectionFieldLabel(k)}
+            </span>
             <Badge variant="outline">{list.length}</Badge>
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -359,7 +380,9 @@ function DynamicJsonNode({ data, depth = 0 }: { data: unknown; depth?: number })
 
       {mixedArrays.map(([k, list]) => (
         <div key={k} className="space-y-1.5">
-          <span className="font-mono text-xs font-semibold text-foreground">{k}</span>
+          <span className="text-xs font-semibold text-foreground" title={k}>
+            {humanizeInspectionFieldLabel(k)}
+          </span>
           <pre className="max-h-56 overflow-auto rounded-md border bg-background p-2.5 font-mono text-2xs text-foreground">
             {JSON.stringify(list, null, 2)}
           </pre>
@@ -368,7 +391,9 @@ function DynamicJsonNode({ data, depth = 0 }: { data: unknown; depth?: number })
 
       {nestedObjects.map(([k, obj]) => (
         <div key={k} className="space-y-2 rounded-md border bg-muted/15 p-3">
-          <div className="font-mono text-xs font-semibold text-foreground">{k}</div>
+          <div className="text-xs font-semibold text-foreground" title={k}>
+            {humanizeInspectionFieldLabel(k)}
+          </div>
           <DynamicJsonNode data={obj} depth={depth + 1} />
         </div>
       ))}
@@ -407,7 +432,11 @@ function RunDiffSection({ diff }: { diff: MonitorRunDiff | null }) {
           #{diff.previous_run_id}
           {diff.previous_at_ms ? ` · ${new Date(diff.previous_at_ms).toLocaleString("zh-CN", { hour12: false })}` : ""}
         </span>
-        {diff.previous_status && <Badge variant={diffStatusVariant(diff.previous_status)}>上次 {diff.previous_status}</Badge>}
+        {diff.previous_status && (
+          <Badge variant={diffStatusVariant(diff.previous_status)} title={diff.previous_status}>
+            上次 {humanizeInspectionStatusLabel(diff.previous_status)}
+          </Badge>
+        )}
         {diff.status_changed && <DiffCheckBadge status={diff.previous_status} label="状态变化" />}
         {!diffHasChanges(diff) && <Badge variant="outline">与上次一致</Badge>}
       </div>
@@ -445,8 +474,8 @@ function RunDiffSection({ diff }: { diff: MonitorRunDiff | null }) {
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <Badge variant="warning">新增 {added.length}</Badge>
               {added.map((c, idx) => (
-                <Badge key={`a-${c.id || c.name || idx}`} variant={diffStatusVariant(c.status)}>
-                  {c.name || c.id || "未命名检查项"}
+                <Badge key={`a-${c.id || c.name || idx}`} variant={diffStatusVariant(c.status)} title={c.name || c.id}>
+                  {cleanCheckDisplayName(c.name, c.id)}
                 </Badge>
               ))}
             </div>
@@ -455,8 +484,8 @@ function RunDiffSection({ diff }: { diff: MonitorRunDiff | null }) {
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <Badge variant="success">已恢复 {resolved.length}</Badge>
               {resolved.map((c, idx) => (
-                <Badge key={`r-${c.id || c.name || idx}`} variant="outline">
-                  {c.name || c.id || "未命名检查项"}
+                <Badge key={`r-${c.id || c.name || idx}`} variant="outline" title={c.name || c.id}>
+                  {cleanCheckDisplayName(c.name, c.id)}
                 </Badge>
               ))}
             </div>
@@ -466,10 +495,14 @@ function RunDiffSection({ diff }: { diff: MonitorRunDiff | null }) {
               <Badge variant="danger">状态变化 {changed.length}</Badge>
               {changed.map((c, idx) => (
                 <span key={`c-${c.id || c.name || idx}`} className="inline-flex items-center gap-1 text-2xs text-muted-foreground">
-                  <span className="text-foreground">{c.name || c.id || "未命名检查项"}</span>
-                  <Badge variant={diffStatusVariant(c.previous_status)}>{c.previous_status}</Badge>
+                  <span className="text-foreground" title={c.name || c.id}>{cleanCheckDisplayName(c.name, c.id)}</span>
+                  <Badge variant={diffStatusVariant(c.previous_status)} title={c.previous_status}>
+                    {humanizeInspectionStatusLabel(c.previous_status)}
+                  </Badge>
                   <span>→</span>
-                  <Badge variant={diffStatusVariant(c.current_status)}>{c.current_status}</Badge>
+                  <Badge variant={diffStatusVariant(c.current_status)} title={c.current_status}>
+                    {humanizeInspectionStatusLabel(c.current_status)}
+                  </Badge>
                 </span>
               ))}
             </div>

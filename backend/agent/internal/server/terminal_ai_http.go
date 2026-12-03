@@ -149,7 +149,7 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	bindings, err := h.store.ActiveModelProviderBindings(req.Cluster, req.Instance)
+	resolved, err := h.store.ResolveEffectiveModelProvider(auth.UserID, req.Cluster, req.Instance)
 	if err != nil {
 		writeDoopsError(w, http.StatusInternalServerError, "", doopsErrorResponse{
 			Error:   "model_provider_lookup_failed",
@@ -158,37 +158,18 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	switch len(bindings) {
-	case 0:
+	if resolved == nil {
 		writeDoopsError(w, http.StatusPreconditionFailed, "", doopsErrorResponse{
 			Error:      "model_provider_not_configured",
 			Code:       "model_provider_not_configured",
 			Message:    "当前目标未绑定可用的模型服务凭据",
-			NextAction: "请在「凭据」中为该目标绑定并激活 modelProvider 凭据",
-		})
-		return
-	case 1:
-	default:
-		writeDoopsError(w, http.StatusConflict, "", doopsErrorResponse{
-			Error:      "model_provider_ambiguous",
-			Code:       "model_provider_ambiguous",
-			Message:    "当前目标绑定了多个激活的模型服务凭据",
-			NextAction: "请仅保留一个激活的 modelProvider 绑定",
+			NextAction: "请在「凭据」中配置个人模型凭据（modelProvider），或由管理员为该目标启用平台公共模型",
 		})
 		return
 	}
 
-	binding := bindings[0]
-	version, err := h.store.ActiveCredentialVersion(binding.Resource.ID)
-	if err != nil {
-		writeDoopsError(w, http.StatusPreconditionFailed, "", doopsErrorResponse{
-			Error:      "model_provider_not_promoted",
-			Code:       "model_provider_not_promoted",
-			Message:    "当前目标绑定的模型服务凭据尚未激活版本",
-			NextAction: "请在「凭据」中完成验证并激活版本",
-		})
-		return
-	}
+	binding := modelProviderBinding{Resource: resolved.Resource, Grant: resolved.Grant}
+	version := resolved.Version
 
 	// Fail closed if audit persistence is unavailable before decrypting any credential.
 	auditID, err := h.store.StartAudit(AuditEvent{

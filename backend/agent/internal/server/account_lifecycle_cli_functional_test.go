@@ -222,6 +222,18 @@ func TestAccountProvisioningLifecycleThroughCLIGatewayAndRealAgent(t *testing.T)
 		t.Fatal("token issued before disable still verifies")
 	}
 
+	// Deleting the user removes the account, tokens and grants while preserving audit history.
+	if output, err := admin.run(t, "", "admin", "user", "delete", "--target", "allowed",
+		"--user-id", userID); err != nil || !strings.Contains(output, "deleted=true") {
+		t.Fatalf("admin user delete: %v\n%s", err, output)
+	}
+	if _, err := f.store.FindUserByID(userID); err == nil {
+		t.Fatal("deleted user still exists in store")
+	}
+	if status, _ := accountPasswordLogin(t, f.server.URL, username, rotated); status != http.StatusUnauthorized {
+		t.Fatalf("deleted user password login = HTTP %d, want 401", status)
+	}
+
 	// Every administrator mutation is audited with the administrator as actor.
 	adminAuth, err := f.store.VerifyUserToken(f.admin.Plaintext)
 	if err != nil {
@@ -238,14 +250,14 @@ func TestAccountProvisioningLifecycleThroughCLIGatewayAndRealAgent(t *testing.T)
 			t.Fatalf("admin audit leaked a secret: %s", event.CommandSummary)
 		}
 		for _, route := range []string{"/v1/admin/users", "/v1/admin/grants", "/v1/admin/tokens",
-			"/v1/admin/users/password", "/v1/admin/users/disable"} {
+			"/v1/admin/users/password", "/v1/admin/users/disable", "/v1/admin/users/delete"} {
 			if strings.Contains(event.CommandSummary, `"route":"`+route+`"`) {
 				routes[route] = true
 			}
 		}
 	}
 	for _, route := range []string{"/v1/admin/users", "/v1/admin/grants", "/v1/admin/tokens",
-		"/v1/admin/users/password", "/v1/admin/users/disable"} {
+		"/v1/admin/users/password", "/v1/admin/users/disable", "/v1/admin/users/delete"} {
 		if !routes[route] {
 			t.Errorf("no admin audit event for %s", route)
 		}

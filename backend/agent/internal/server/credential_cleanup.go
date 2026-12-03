@@ -21,6 +21,9 @@ func (h *GatewayHub) cleanupCredentialVersion(ctx context.Context, request Crede
 		// not remove it.
 		arguments["authfile_only"] = true
 	}
+	if strings.TrimSpace(request.ModelOwnerID) != "" {
+		arguments["model_owner_id"] = strings.TrimSpace(request.ModelOwnerID)
+	}
 	if _, err := h.RunInternalToolCall(withoutReconnectWait(ctx), request.Cluster, request.Instance, "doops_credential_cleanup", arguments); err != nil {
 		return err
 	}
@@ -36,6 +39,9 @@ func (h *GatewayHub) cleanupCredentialMaterializationContext(
 		"grant_id": request.GrantID, "version_id": request.VersionID, "any_version": true,
 		"namespace": request.Scope.Namespace, "workload": request.Scope.Workload,
 		"credential_type": request.CredentialType,
+	}
+	if strings.TrimSpace(request.ModelOwnerID) != "" {
+		arguments["model_owner_id"] = strings.TrimSpace(request.ModelOwnerID)
 	}
 	if _, err := h.RunInternalToolCall(withoutReconnectWait(ctx), request.Cluster, request.Instance, "doops_credential_cleanup", arguments); err != nil {
 		return err

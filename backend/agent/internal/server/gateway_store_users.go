@@ -7,6 +7,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"strings"
 	"time"
+	"unicode"
 )
 
 type GatewayUser struct {
@@ -64,6 +65,19 @@ func (s *GatewayStore) FindUserByName(name string) (GatewayUser, error) {
 	return user, nil
 }
 
+// FindUserByNameAny 按用户名查找用户（包含已停用账号），供管理员管理接口与审计元数据使用。
+func (s *GatewayStore) FindUserByNameAny(name string) (GatewayUser, error) {
+	var user GatewayUser
+	var created string
+	err := s.db.QueryRow(`SELECT id, name, password_hash, created_at FROM users WHERE name = ?`,
+		strings.TrimSpace(name)).Scan(&user.ID, &user.Name, &user.PasswordHash, &created)
+	if err != nil {
+		return GatewayUser{}, err
+	}
+	user.CreatedAt, _ = parseTime(created)
+	return user, nil
+}
+
 func (s *GatewayStore) SetUserPassword(userID, password string) error {
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
@@ -100,6 +114,68 @@ func (s *GatewayStore) SetUserPassword(userID, password string) error {
 		if disabled != 0 {
 			return sql.ErrNoRows
 		}
+	}
+	return tx.Commit()
+}
+
+var ErrPasswordPolicy = errors.New("password does not meet policy")
+
+func validateSelfServicePassword(password string) error {
+	runes := []rune(password)
+	if len(runes) < 12 {
+		return ErrPasswordPolicy
+	}
+	var lower, upper, digit, special bool
+	for _, r := range runes {
+		switch {
+		case unicode.IsLower(r):
+			lower = true
+		case unicode.IsUpper(r):
+			upper = true
+		case unicode.IsDigit(r):
+			digit = true
+		case unicode.IsPunct(r) || unicode.IsSymbol(r):
+			special = true
+		}
+	}
+	if !lower || !upper || !digit || !special {
+		return ErrPasswordPolicy
+	}
+	return nil
+}
+
+func (s *GatewayStore) ChangeUserPassword(userID, currentpassword, newpassword string) error {
+	if err := validateSelfServicePassword(newpassword); err != nil {
+		return err
+	}
+	userID = strings.TrimSpace(userID)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var storedHash string
+	if err := tx.QueryRow(`SELECT password_hash FROM users WHERE id = ? AND disabled = 0`, userID).Scan(&storedHash); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrUnauthorized
+		}
+		return err
+	}
+	if storedHash == "" || bcrypt.CompareHashAndPassword([]byte(storedHash), []byte(currentpassword)) != nil {
+		return ErrUnauthorized
+	}
+	if bcrypt.CompareHashAndPassword([]byte(storedHash), []byte(newpassword)) == nil {
+		return ErrPasswordPolicy
+	}
+	hash, err := hashPassword(newpassword)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE users SET password_hash = ? WHERE id = ?`, hash, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM tokens WHERE user_id = ?`, userID); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

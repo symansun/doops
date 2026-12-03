@@ -96,7 +96,7 @@ def test_ci_checks_go_and_web_independently_without_weakening_release_gate():
         assert "if" not in job and "continue-on-error" not in job
     assert {step.get("working-directory") for step in steps_of(go)
             if step.get("run", "").startswith("go test ")} == {
-        "backend/agent", "backend/gateway", "backend/cli",
+        "backend/dosqlir", "backend/agent", "backend/gateway", "backend/cli",
     }
     assert "pnpm" not in run_text(go)
     commands = [step["run"] for step in steps_of(web) if "run" in step]

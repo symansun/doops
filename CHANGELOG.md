@@ -8,6 +8,208 @@
 
 ## [Unreleased]
 
+## [0.3.98] — 2026-12-03
+
+### Security
+
+- **多租户系统 Skill 目标绑定可见性收口**：非管理员查询 `GET /v1/skills`、`GET /v1/skills/<slug>` 与 `GET /v1/plugins`（应用中心）时，若某系统 Skill 已配置 `target_mode=targets` 且绑定的目标集合与当前用户已授权目标无交集，则自动从列表与应用中心隐藏，直接访问详情返回 `404 skill_not_found`；普通用户本人上传的 `custom` Skill 即使尚未绑定目标仍对其本人可见以便管理。
+- **监控概览、定时计划与巡检记录多租户汇总隔离**：修复非管理员调用 `GET /v1/monitor/overview` 时 `active_schedules` 与 `total_runs` 返回平台全局计数的问题；修复多目标巡检记录在 `GET /v1/monitor/runs` 与详情接口中沿用全平台 `total_targets`、`status`、`summary` 及状态筛选旁路的问题（按用户可见 `items` 严格重算）；非管理员查看多目标定时计划时自动剔除非本人授权的目标名称，无任何目标授权的账号不返回 `all_online`/`tags` 计划。
+
+### Removed
+
+- 巡检实现收敛为唯一的 Skill-First monitor 链路，移除旧资产巡检 API、独立执行器、旧表和旧控制台入口。
+- Gateway 启动时将既有旧巡检计划、运行、检查项和证据迁入 `monitor_schedules`、`monitor_runs`、`monitor_run_items`，完成后删除旧表。无法直接表达的人工代次、整改和回执信息保存在迁移后的 `checks_json` 与 `evidence_json` 中。
+- 合并 `inspect-vm-host` 与 `inspect-ssh-host` 为唯一的 `inspect-host` Skill。主机本机脚本采集和受管 SSH 按需核查共用一套结果契约与工作台，删除独立 SSH 主机看板。Top CPU 与 Top 内存进程现在作为主机工作台资源表展示。
+- 删除监控请求中的旧主机列表兼容字段和专用错误分支。旧客户端发送未知字段时统一返回 `invalid_monitor_run_json`，不会再保留独立旧入口。
+## [0.3.97] — 2026-12-02
+
+### Added
+
+- **新增「代码仓库」纯元数据资产台账（`repository`）**：在侧栏「资产台账」下新增由 `doops.delivery` 插件承载的「代码仓库」目录，复用 `inventory_resource_catalog` 登记托管平台（GitHub / GitLab / CNB / Gitea / 自建 Git）、HTTPS 仓库地址（拒绝内嵌账号密码、查询参数与敏感片段，按规范化主机/路径去重）、默认分支与可选受管 Git 凭据名（`credential_ref`，零密文存储），并支持一键跳转「AI 操作仓库」「构建镜像」与「Git 凭据」（自动筛选 `gitToken` 并提供返回路径）。
+- **全资产与 Agent 深度联动（`target.json` 非秘密坐标投影 + 一键 AI 排查）**：Gateway 向目标 Agent 同步的只读清单 `target.json` 现为 `repository`、`site`、`database`（严格省略 `host`/`port` 保持脱敏边界）、`image`、`machine`、`system`（仅当前目标部署摘要）及外部插件 `plugin:<slug>:<key>` 资源投影白名单非秘密 `attributes` 并在执行关联时匹配仓库 URL；前端「代码仓库 / 数据库 / 网站 / 镜像 / 机器台账 / 业务系统（按部署行）/ Agent 概览资源对账清单」全面打通「AI 排查 / AI 操作」与部署快捷跳转，点击自动切至对应在线目标并在 AI 助手预填结构化只读排查上下文。
+- **AI 助手原生 `@资源` 引用与「派任务」闭环**：在「AI 助手」与「终端 AI 协同」输入框接入 `@` 资源检索与芯片引用（覆盖代码仓库、数据库、网站、镜像、机器、业务系统、K8s 集群、目标实时清单、受管凭据元数据与已挂载 Skill，当前目标优先且全程零明文凭据），发送时自动注入结构化非秘密坐标；同步提供「派任务」弹窗，支持按 `@资源` 自动匹配单/多台在线 Agent 并经 AI 对话流式执行或 `POST /api/monitor/runs` 并行派发，留存可追踪的自动化执行报告。
+
+## [0.3.96] — 2026-12-02
+
+### Added
+
+- **应用中心（`app-center`）画廊视图**：新增平台内核固定导航入口「应用中心」（`?view=assets&area=apps`），集中展示全部已启用且对当前账号可见的系统内置、外部插件与本人专属自定义看板应用；支持按分类（全部 / 安全运维 / 基础设施 / 可观测 / 运维自动化 / 我的专属）与关键词检索，卡片内嵌实时 KPI 指标预览（按 32 对/批复用 `GET /v1/monitor/metrics/latest`，无样本时诚实展示「暂无采样」）并支持一键打开对应看板。
+- **管理员自有绑定目标的自定义 Skill 定时巡检**：允许平台管理员为本人拥有且已通过 `SkillAllowedOnTarget` 挂载到显式指定目标（`scope_mode=targets`）的自定义 Skill 创建并执行定时巡检计划；全网/标签范围（`all_online`/`tags`）、未挂载目标、非管理员或他人自定义 Skill 均保持严格 fail-closed 拒绝（`custom_skill_schedule_requires_targets` / `skill_target_not_bound` / `custom_skill_schedule_forbidden`），定时调度执行期同样复检创建者管理员身份、所有权与目标挂载。
+
+### Changed
+
+- **固定左侧导航栏结构**：停止将声明式 L2 插件逐一追加到左侧导航栏，全部 L2 看板统一收口至「应用中心」（保留 `plugin.yaml` `ui.slots.sidebar` 解析兼容与 `?view=plugin&plugin=skill.<slug>` 直达链接）；查看任一插件看板时左侧栏自动高亮「应用中心」，`<SkillPluginHost>` 顶栏新增「← 返回应用中心」与「插件中心」快捷返回。
+- 机器台账和态势感知不再把未配置采集目标的机器标记为“未接入 Agent”，统一显示为“待采样”，并移除对应筛选项。
+
+## [0.3.95] — 2026-12-02
+
+### Changed
+
+- **插件巡检明细表优化**：将通用资源表操作列文案由「协同 / 带入操作台」优化为「操作 / 详情 + 排查（或对应动作简称）」，新增行级「详情」弹窗以展示单条完整字段与可点击 URL 链接，并在超过 80 条记录时提供「展开全部」切换。
+
+## [0.3.94] — 2026-12-02
+
+### Fixed
+
+- **修复 AI 助手未绑定模型时 `/api/agent-sessions?view=snapshot` 503 循环刷新**：`AgentUiPanel` 的 `workspaceRuntime` 改为仅按 `[runtime]` 稳定缓存 Proxy 实例（不再依赖 `modelError.isModelConfigError`），彻底避免 503 切换错误态时反复触发 `AgentWorkspace` 重连循环，并新增静态守卫测试防止回归。
+
+## [0.3.93] — 2026-12-02
+
+### Fixed
+
+- **修复 AI 助手未绑定模型时的页面崩溃**：`AgentUiPanel` 屏蔽重复模型配置报错条时改用 Proxy 封装（`createErrorMaskedRuntime`）替代对象浅拷贝（`{ ...runtime }`），避免丢失 `AgentSessionRuntime` 原型方法导致 `TypeError: runtime.open is not a function` 崩溃。
+
+## [0.3.92] — 2026-12-02
+
+### Added
+
+- **Skill 按 Agent 持久化挂载与可用范围控制**：Gateway 新增 SQLite / MySQL 对齐的持久化策略与绑定表（`platform_skill_policies`、`platform_skill_target_bindings`）及管理接口（`PUT/GET /v1/skills/<slug>/targets` 与 `POST /v1/skills` `action: "set_targets"`）。内置系统 Skill 默认为 `all`（全部 Agent），自定义 Skill 默认为 `targets`（仅指定 Agent，初始为空白名单），避免全量同步误将私密或专有 Skill 推送至无关租户 Agent。
+- **实时挂载/卸载、重连自动恢复与执行面统一拦截**：保存挂载策略时对新增在线 Agent 立即下发挂载、对移出在线 Agent 立即下发 `doops_skill_sync(remove=true)` 卸载并写入审计；Agent 上线/重连时自动按持久化清单恢复已绑定 Skill 并清理离线期间解绑的残留 Skill；全量/单 Skill 同步、在线试跑（`POST /v1/skills` `action: "run"` / `POST /v1/monitor/runs`）及定时巡检调度（`monitor_schedules`）统一走 `SkillAllowedOnTarget` 校验，未挂载目标返回稳定错误码 `skill_target_not_bound`。
+- **插件中心 Skill 挂载管理界面**：在「插件中心 → Skill 能力包」每张 Skill 卡片展示挂载状态徽标（`全部 Agent` / `已挂载 N 个 Agent` / `未挂载`），并为有权限编辑的 Skill 提供「挂载 Agent」弹窗，支持模式切换、目标勾选与逐节点即时挂载/卸载回执展示。
+
+## [0.3.91] — 2026-12-01
+
+### Added
+
+- **平台公共模型与 Agent 级开关**：平台管理员可在「凭据」中将任意已激活的平台级 `modelProvider` 凭据设为「平台公共模型」（`PUT /v1/admin/model-policy`），并在「平台管理 → 实例」中为每个 Agent 独立开关「使用平台公共模型」（`use_platform_model`，默认开启，`PUT /v1/admin/targets/model-policy`）；开启的 Agent 上线即自动继承公共模型，关闭后立即清理该 Agent 的公共模型槽位。
+- **用户自带模型（BYOK）与多用户隔离**：普通用户可直接在 AI 助手或「凭据」页创建并绑定个人级（`personal`）`modelProvider` 凭据，与平台公共模型、其他用户的个人模型共存且互不冲突；Agent 侧以用户隔离命名空间（`u_<ownerHash>_*`）写入 `/root/.agent/settings.json`，Gateway 对 `doops_agent_prompt` 与终端 AI 按 `个人模型 > 目标专属平台模型 > 平台公共模型` 统一解析，禁止跨用户引用他人模型槽位。
+
+### Changed
+
+- **默认自动选中首个在线 Agent**：控制台首次登录、无历史记录或上次目标失效时，自动选中第一个在线目标（全离线时选第一个可用目标），单 Agent 账号无需再手动选择一次。
+- **AI 助手未绑定模型提示去重**：合并顶部警告横幅与会话内重复的红色报错条，并向普通用户开放直达「配置模型凭据」入口。
+
+## [0.3.90] — 2026-11-30
+
+### Added
+
+- 收敛全链路 SSH 与凭据执行架构：Agent 新增基于纯 Go `golang.org/x/crypto/ssh` 的统一内核（`nativeSSH` 能力协议），Gateway 新增统一取密解析器，支持通过 `doops ssh --credential <name>`（受管 `opaqueSecret`）或 `doops ssh --machine <asset-id>`（直接复用机器台账 `inventory_machine_login_accounts` 加密密码）进行无公钥密码 / keyboard-interactive / 可选私钥登录；凭据仅经内部私有 `doops_credential_materialize(RuntimeEnvOnly=true)` 通道临时下发，Agent 握手前即清零销毁，明文绝不落 CLI 参数、日志或审计。
+- `doops_terminal` 抽离统一 `terminalBackend` 接口，`op=open` 现支持传入远端 SSH 目标（`ssh_host` / `machine_id` / `credential_ref`）直接复用同一套 Gateway 取密与纯 Go SSH 交互 PTY 内核。
+- 基础 Agent 镜像（`backend/Dockerfile.base.light`）在 Debian 与 Alpine 分支同步补装 `sshpass`，方便原生 `doops exec` 场景使用。
+
+### Changed
+
+- `doops_ssh` 切换至纯 Go `crypto/ssh` 内核，原生区分拨号/鉴权阶段失败（`sshPreExecFailure=true`）与远端命令退出码（`1..255`）及中途断连（`execution_outcome_unknown`），移除脆弱的 OpenSSH 子进程封装与英文 stderr 正则猜测。
+- 清理 `inspect-ssh-host` 内置 Skill 与 CLI 提示中残留的“仅允许 `BatchMode=yes` / 必须预配公钥”过时限制。
+
+## [0.3.89] — 2026-11-30
+
+### Added
+
+- 新增统一面向终端用户（普通用户与平台管理员）的 [DoOps 用户手册](backend/docs/USER_MANUAL.md)，系统覆盖核心概念与角色权限边界、让 AI 助手安装与接入 DoOps 的标准提示词与红线指示、按普通用户与管理员区分的 Web 控制台关键页面操作指南、CLI（`doops`）完整实战用法及排错 FAQ，并设为在线文档中心 `/docs` 首推入口（`/docs/user-manual`）。
+- 在线文档中心 `/docs` 补齐插件架构规范（`/docs/plugin-architecture`）与全量 Skill 产品矩阵（`/docs/skill-matrix`）目录收录，并将侧栏搜索升级为支持文档标题、H2/H3 章节标题与正文关键词检索；控制台首次引导弹窗新增直达「查看用户手册」入口。
+
+### Changed
+
+- 解除 `doops exec` 对 `ssh` 命令的前端硬拦截：`doops ssh` 回归与 `doops k8s` 一致的可选结构化入口定位，不再拒绝通过 `doops exec` 执行原生 `ssh` 命令。
+- 放宽 `doops ssh`（CLI 与 Agent `doops_ssh`）选项校验：改为仅校验 argv 边界与格式（拒绝位置参数、空值、控制换行及非法端口/超时），放行 `-v`、`-t`、`-J`、`-F`、`-l` 及标准 `-o Key=Value` 选项，不再对已获目标完整操作权限的运维人员做多余的窄白名单拦截。
+- 为 [DOOPS_WEBUI.md](backend/docs/DOOPS_WEBUI.md) 补充面向用户手册的顶部指引与章节标题，明确其作为控制台详细行为与工程契约参考的职责边界；为历史项目验收参考稿 [DOOPS_ACCEPTANCE_USER_MANUAL.md](backend/docs/DOOPS_ACCEPTANCE_USER_MANUAL.md) 添加范围与版本演进说明。
+
+### Fixed
+
+- 修复 `doops ssh` 在 OpenSSH 鉴权失败（`Permission denied`）或建连失败（`Connection refused` / `Host key verification failed` 等）退出码 `255` 时被误判为 `execution_outcome_unknown` 的问题：远端命令未启动前的确定性客户端错误现在标记 `sshPreExecFailure: true` 并按确定性 `error` 返回与审计，仅在会话中途断连或无法确认远端结果时保留 `execution_outcome_unknown`。
+- 修正 `README.md`、`README.en.md` 与 `README.ru.md` 中关于根目录 `.env.example` 不存在的自相矛盾描述，统一指向仓库根目录 `.env.example` 与 `backend/docs/CONFIGURATION.md`。
+
+## [0.3.88] — 2026-11-30
+
+### Fixed
+
+- 修复 `lib/terminal-ime.ts` 在 Chromium 可信事件（`insertText` / 语音直出）下因 capture 与 bubble 监听器之间触发 microtask checkpoint 导致的重复上屏问题，改用短时间窗单次消费标记精确去重。
+
+## [0.3.87] — 2026-11-30
+
+### Fixed
+
+- 修复交互终端中文输入法守卫（`lib/terminal-ime.ts`）在 `@xterm/xterm@6.0.0` 捕获阶段同步上屏同一 `insertText` 事件时的重复发送问题，确保所有拼音、标点、语音及粘贴上屏路径均做到零丢字且零重复。
+
+## [0.3.86] — 2026-11-30
+
+### Fixed
+
+- 修复 Web 交互终端与 Agent 终端中文输入/输出异常：
+  - 新增 `lib/terminal-ime.ts` 输入法与语音输入兜底守卫，修复 `@xterm/xterm@6.0.0` 下中文输入法（拼音/标点/搜狗/豆包等 `keyCode=229` 路径）及语音听写（`insertFromComposition` / `insertReplacementText`）静默丢字或连续上屏错位问题；在快捷键拦截前放行全部 IME 组合按键并补充中文字体回退链。
+  - 将交互终端「自然语言自动识别（`autoDetect`）」改为默认关闭（且仅在具备 OSC 133 提示符锚点时允许按需开启），彻底避免在终端或 `ssh`/`mysql`/AI CLI 等交互程序中输入中文回车被截胡改写为 `# ...` 发给 AI（仍完整保留 `#` / `?` / `@ai` / `##` 显式前缀与 `⌘I` 提问入口）。
+  - 修复 Agent 侧 PTY 与 `doops_shell` 子进程中文编码问题：PTY 创建后自动开启 termios `IUTF8`（解决规范模式下 Backspace 删中文截断单字节乱码）；`agentSanitizedChildEnv` 与 `backend/Dockerfile` 统一兜底 `LANG=C.UTF-8` 并清除 `C`/`POSIX` 覆盖，避免 `ls` 等命令将中文转义为八进制。
+
+### Changed
+
+- 精简清理 CI / CNB 流水线中过度防御（保护性编程）产生的冗余门禁与脚手架：
+  - 移除 `.github/workflows/ci.yml` 中每次推送和发版都重复拉起多容器与日志反跳过守卫的慢任务（`mysql-backend`、`mysql57-backend`、`dosql-realdb`、`skills-packages`）以及 Go 任务内的重复子进程 E2E，`contract-tests` 聚焦于防私网泄漏、发布契约、安装器与 Skill 模板核心校验；同步删除对应的 `check-mysql-test-log.py`、`test_mysql_job_log_guard.py`、`test_ci_workflow_contract.py`、`changelog-cut-checklist.py` 等元守卫脚本。
+  - 精简 `.cnb.yml`，使 CNB 流水线专注不可变 Web/Agent 容器镜像构建与推送，不再重复执行 GitHub CI 已覆盖的 Go / Python / Web 全量测试套。
+
+## [0.3.85] — 2026-11-30
+
+### Added
+
+- 新增**跨环境与离线（空隙网络）数据库差异对比**完整闭环，覆盖无外部依赖共享引擎 `backend/dosqlir`、Agent DoSql 采集与分布式数据比对引擎、Gateway 控制面编排接口、CLI 与 Web 控制台：
+  - **三层权威对比模型（`backend/dosqlir`）**：统一支持迁移账本对账（自动识别 DoSql / Flyway / Liquibase / golang-migrate / Alembic 的落后、超前、分叉与校验和篡改）、MySQL 5.7/8.0 与 PostgreSQL 规范化表结构对比（含表、列、主键、前缀/部分索引、外键、视图、触发器与字符集排序规则，自动忽略整型显示宽度与自增计数噪音，检测类型缩窄与疑似列重命名，按 5 阶段依赖序生成 DDL 并默认以 `-- [DESTRUCTIVE]` 注释保护破坏性变更）以及配置/字典表分布式行级对比。
+  - **跨目标安全编排与网络隔离支持（Gateway `POST /v1/sql/compare`）**：两个环境数据库无需网络互通，凭据严格留在各自节点独立物化且绝不跨目标传递；调用前对两端目标执行 fail-closed 双目标授权校验（`UserCanUseTarget`），全链路共享 `correlation_id` 审计；分布式数据对比自动在 ≤20,000 行 2-RTT 主键摘要与 $k$-ary Merkle 分片二分之间切换，支持复合自然键、`ignore_columns` 忽略列与敏感列自动脱敏（`[REDACTED]`），默认仅生成幂等 `UPSERT`（`DELETE` 需显式开启）；兼容旧版 Agent 透明降级并提示升级。
+  - **CLI 离线与跨环境命令扩展**：支持 `doops sql --mode inspect --out <bundle.json>` 导出无凭据 `dosql.bundle/v1` 快照，支持 `doops sql --mode diff --from-target/--to-target`、`--from-file/--to-file`、`--data-manifest`、`--out-sql`、`--fail-on-drift`（漂移返回退出码 `2`）及跨目标 `doops sql --mode datadiff --from-target ...`。
+  - **Web 控制台跨环境数据库对比工作台**：在侧栏「数据库」台账与单目标「数据库」工作台新增「跨环境数据库对比」页签（通过 Next.js BFF `POST /api/sql/compare` 安全代理），支持双端在线节点或上传离线 `.bundle.json` 快照比对、一键互换基准方向、配置表行级对比、通俗中文结论卡与高危风险筛选，以及一键复制/下载 `sync.sql`。
+
+## [0.3.84] — 2026-11-30
+
+### Changed
+
+- 优化声明式场景插件工作台（`SkillPluginHost`，含「应用挖掘与自动打标」「GPU 算力治理」「主机安全治理」等）及全站控制台页面布局与排版一致性：
+  - 移除 `SkillPluginHost` 页头与内容区多余的 `mx-auto max-w-6xl` 窄栏居中限制，使页头、功能页签（`PageTabs`）与主工作区在全宽工作台内严格左右齐平，消除宽屏大面积留白与页签错位；统一页头与页签浅卡底色，桌面端标题说明与操作区单行左右分布，采集态升级为实时状态卡 + `<Skeleton>` 骨架屏预览，空态复用 `<EmptyState>`，并按项数自适应网格列数（`kpi_grid` / 采集参数 / 趋势图 / 内联资产目录）。
+  - 完善 `<PageHeader>` 左侧标题区 `flex-1` 伸缩布局并消除 `<PageTabs>` 的 1px 纵向微滚动条；为「发布部署（`DeployView`）」页头补齐内距、底边框、浅卡表面与 `<Badge>` 徽标；将「Agent 运行监控（`AssetPlatformPanel`）」的集群筛选与时间范围控件收口至独立 `<FilterBar>`，避免宽屏下页头按钮整排折行。
+  - 统一整改控制台多页视觉与容器规范：「Agent 概览（`AgentOverviewPanel`）」顶部页签由缩窄小块升级为全宽通栏页签条并消除多余滚动条；「凭据资源（`CredentialPanel`）」与「平台管理（`AdminConsole`）」表格统一套用 `rounded-lg border bg-card` 外框并移除悬空右侧分割线；「审计记录（`AuditPanel`）」补齐独立页头与 `monitor:run` / `asset_monitor:collect` 中文动作转译；「镜像工作台（`ImagePanel`）」与「升级现有 Agent（`AgentUpgradePanel`）」表单统一收口至 `<Card>` 与语义横幅；「插件中心」内嵌 Skill / MCP 页签消除双层 `<h1>` 标题堆叠与冗余跨页签按钮；隐藏凭据页冗余的顶部 `session` 栏。
+
+### Fixed
+
+- 修复 AI 助手（`AgentUiPanel` / `lib/agent-ui-runtime.ts`）在绑定模型后向 `snapshot.metadata` 重复注入 `id="model"` 导致 React 报错 `Encountered two children with the same key, 'model'` 且顶栏模型名显示两次的问题。
+- 修复演示模式下「知识库（`doops_kb`）」未模拟结构化列表/读写导致 JSON 解析报错，以及「插件中心 → MCP 工具服务」首屏显示红色错误横幅的问题；修复 `lib/console-guards.test.mjs` 在含非 ASCII 字符的工作目录路径下无法定位 `components.json` 的缺陷。
+
+## [0.3.83] — 2026-11-30
+
+### Removed
+
+- 控制台不再对 `@agent-cloud/agent-ui@0.3.66` 应用本地 pnpm patch，安装和镜像构建直接使用已发布的包。
+
+## [0.3.82] — 2026-11-29
+
+### Added
+
+- 补齐 Gateway 账号自助闭环：普通用户和平台管理员可在控制台顶栏用户名菜单进入「账号设置」，自行修改密码、停用账号或永久删除账号；对应 `POST /v1/account/password`、`POST /v1/account/disable` 与 `DELETE /v1/account` 均只作用于当前登录用户。
+- 新增账号设置会话收口：改密或停用成功后撤销该用户全部 token 并回到登录页，删除成功后清理账号并立即结束当前会话；删除继续执行活动凭据、平台资源引用和最后活跃管理员保护。
+
+### Changed
+
+- 收紧用户管理职责边界：普通用户不再需要管理员代改自己的密码，也不能调用 `/v1/admin/users*`；平台管理员继续负责创建账号、维护其他用户密码、停用/启用和永久删除。
+- `GET /v1/admin/grants` 现在使用明确的 `user_id` 查询参数；旧的 `user` 参数返回 `400`，避免把用户名和用户 ID 静默混用。
+- 普通用户的 `/v1/targets` 只返回已授权目标及公共状态字段；管理员保留完整运行时元数据。平台监控的历史统计、运行任务和问题记录也会随 target grant 撤销立即收敛。
+
+## [0.3.81] — 2026-11-28
+
+### Changed
+
+- 全面优化控制台首页、资源监控、巡检报告与操作审计的提示文案，消除内部编号、裸内核参数名与底层工具标识，让每一条提示都面向普通用户清晰易懂（同时在悬停与展开明细中完整保留原始技术证据供运维排查）：
+  - **巡检告警通俗中文转译（`lib/humanize-messages.ts`）**：自动去除 `(M1)`–`(M8)` / `（按卷去重）` 等内部编号与实现说明，将常见 `host.sysctl` 内核基线偏离（如 `kernel.dmesg_restrict`、`kernel.kptr_restrict` 等）转译为「普通用户可查看系统内核日志，建议开启日志访问限制」等直观建议；按实际磁盘水位区分「磁盘空间告急 / 紧张」与容器重复挂载统计提示，并将同源的 `host.disk` + `host.disk_dedup` 合并为单条清晰提示，不再在 71% 健康水位下误报多项磁盘告警。
+  - **操作审计与近期动态可读化**：首页「近期动态」与「审计记录」页自动将 `internal doops_shell`、`internal doops_skill_sync`、`internal` 执行主体及英文动作/状态代码转译为「系统自动巡检采集」「同步巡检工具包到节点」「系统自动」「成功 / 结果未知 / 已拦截」等易懂中文标签（悬停或详情保留原始调用标识）。
+  - **全站微文案一致性**：资源监控明细行与展开抽屉内联展示中文巡检提醒、中文阈值指标名与单位（`%` / `ms` / `°C`）并将 `MEM` / `已过期` 统一为 `内存` / `数据较旧`；巡检报告产物表头、状态徽标与差异对比全面中文化并转译检查项说明；节点运行形态缺省显示「常规主机」而非「未上报」，终端与快捷执行栏移除底层 `doops_shell` / `RPC 会话` 术语；Gateway `issue_summary` 为资源类告警补齐具体挂载点与使用率值。
+
+## [0.3.80] — 2026-11-28
+
+### Fixed
+
+- 修复首页「待处理异常」与「实时节点工作台」将非资源类巡检告警误标为「资源异常」以及「全网资源水位」在样本过期时误显「尚未采样 0/N」的缺陷：
+  - **Gateway `/v1/monitor/overview` 透传具体异常检查项（零 Schema 变更）**：`resources[]` 快照新增只读派生字段 `issues`（含检查项 `id`/`name`/`category`/`status`/`value`/`detail`）与 `issue_summary`，直接关联 `monitor_run_items` 异常检查明细（存量历史快照与新巡检同步生效）。
+  - **首页按真实异常类别展示并直达巡检报告**：「待处理异常」按 `合规偏离` / `安全告警` / `资源告警` / `运行异常` 展示真实触发原因（如内核参数 `host.sysctl` 偏离或磁盘容量 `/host/raid5 94.98%`）并附带「查看报告」入口，不再将正常 CPU/内存/磁盘拼成「资源异常」；「实时节点工作台」的 CPU/内存文案仅按实际负载着橙/红色，并在旁以语义徽标呈现真实告警类型（如 `合规偏离`、`磁盘 95%`）。
+  - **全网资源水位口径一致化**：存在历史采样但 `stale=true` 时继续渲染最近一次全网 CPU/内存/磁盘均值并标注「样本已过期」，消除与下方节点表实时水位自相矛盾的「尚未采样 0/N」显示。
+
+## [0.3.79] — 2026-11-28
+
+### Added
+
+- 补齐平台管理员永久删除用户闭环（Gateway + CLI + Web 控制台，零数据库 Schema 变更）：
+  - **Gateway Store 与 HTTP 契约**：新增受 `auditAdminMutation` 审计保护的 `POST /v1/admin/users/delete` 与 `DELETE /v1/admin/users?id=<user_id>` 端点（支持 `user_id` 与 `user` 用户名），在单事务内原子清理该用户的 `tokens`、`grants` 与 `users` 行并严格保留全部历史 `audit_events`；对自删、删除最后一位活跃平台管理员、持有未吊销托管凭据/凭据组或存在外键引用的历史凭据与平台资源执行 fail-closed `409 Conflict` 保护，并同步登记 `affected_rows_manifest.json`。
+  - **CLI 与 Web 控制台**：新增 `doops admin user delete --target <t> (--user-id <id>|--user <username>)`；平台管理「用户」页签补齐「删除」按钮（Radix 二次确认弹窗、同步单飞行防双击锁与清晰中文冲突提示）及演示模式 `demoDeleteUser`。
+
+### Fixed
+
+- 强化管理员用户停用/启用安全边界与会话错配诊断：为 `POST /v1/admin/users/disable` 补齐自停用与最后一位活跃管理员 `409 Conflict` 保护（保持普通用户可随时停用、停用后立即失效全部 Token 并拒绝重新登录、以及 MySQL `RowsAffected` 幂等复验），支持按用户名重新启用已停用账号；控制台 `Session` 补充 `userId` 透传并在「用户」页签标注「当前账号」、为停用/启用增加单飞行锁并在 `403` 时提示核对当前浏览器会话是否已切换非管理员账号。
+
 ### Changed
 
 - 统一 Skill 执行边界：Gateway 只负责 Skill 索引、授权、同步和证据，所有新巡检都通过 `doops_skill_sync` 下发到目标 Agent，再由 doagent 加载 `SKILL.md` 执行。移除 Gateway 侧脚本直跑、AI 失败后的脚本降级和读取 Skill 列表时的磁盘回写。

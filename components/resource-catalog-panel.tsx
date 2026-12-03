@@ -2,11 +2,12 @@
 
 import { useEffect, useMemo, useState } from "react"
 import { assetRequest } from "@/lib/assets"
+import { formatCatalogAssetAddress } from "@/lib/asset-agent-link"
 import { assetKinds } from "@/lib/console-views"
 import type { Target } from "@/lib/client"
 import { Badge, Button, DataTable, DataTableColumnHeader, EmptyState, FilterBar, Input, PageHeader, Select, Skeleton, StatusBanner, type ColumnDef } from "./ui"
 
-export type ResourceKind = "database" | "website" | "image"
+export type ResourceKind = "database" | "website" | "image" | "repository"
 export type CatalogRow = {
   id: string
   kind: ResourceKind
@@ -17,7 +18,7 @@ export type CatalogRow = {
   details: Record<string, string>
   revision: number
 }
-type Field = [key: string, label: string, example: string, options?: string[]]
+type Field = [key: string, label: string, example: string, options?: string[], optional?: boolean]
 
 const fields: Record<ResourceKind, Field[]> = {
   database: [
@@ -36,15 +37,16 @@ const fields: Record<ResourceKind, Field[]> = {
     ["repository", "仓库中的镜像路径", "team/service"],
     ["version", "Tag 或 SHA256 Digest", "1.0.0"],
   ],
+  repository: [
+    ["provider", "托管平台", "", ["CNB", "GitHub", "GitLab", "Gitea", "自建 Git"]],
+    ["url", "HTTPS 仓库地址", "https://cnb.cool/org/project"],
+    ["default_branch", "默认分支", "main"],
+    ["credential_ref", "关联 Git 凭据名（可选）", "例如 git-cnb（仅填受管凭据名，勿填令牌）", undefined, true],
+  ],
 }
 
 export function resourceAddress(r: CatalogRow) {
-  const d = r.details
-  return r.kind === "website"
-    ? d.scheme + "://" + d.domain + d.path
-    : r.kind === "image"
-      ? d.registry + "/" + d.repository + (d.version.startsWith("sha256:") ? "@" : ":") + d.version
-      : d.engine + " · " + d.host + ":" + d.port + " / " + d.database
+  return formatCatalogAssetAddress(r)
 }
 
 export function ResourceCatalogPanel({
@@ -52,12 +54,18 @@ export function ResourceCatalogPanel({
   targets,
   selectedTarget,
   onOperate,
+  onAsk,
+  onBuildImage,
+  onOpenCredentials,
   onOpenTargetTool,
 }: {
   kind: ResourceKind
   targets: Target[]
   selectedTarget?: Target | null
   onOperate: (row: CatalogRow, target: Target) => void
+  onAsk?: (row: CatalogRow, target: Target) => void
+  onBuildImage?: (row: CatalogRow, target: Target) => void
+  onOpenCredentials?: (row: CatalogRow, target: Target) => void
   onOpenTargetTool?: (target: Target) => void
 }) {
   const [rows, setRows] = useState<CatalogRow[] | null>(null)
@@ -81,7 +89,10 @@ export function ResourceCatalogPanel({
     cluster: onlineSelected?.cluster ?? "",
     instance: onlineSelected?.instance ?? "",
     details: Object.fromEntries(
-      cols.map(([key, , , options]) => [key, options?.[0] ?? (key === "port" ? "5432" : key === "path" ? "/" : "")]),
+      cols.map(([key, , , options]) => [
+        key,
+        options?.[0] ?? (key === "port" ? "5432" : key === "path" ? "/" : key === "default_branch" ? "main" : ""),
+      ]),
     ),
   })
 
@@ -128,7 +139,13 @@ export function ResourceCatalogPanel({
   )
 
   const actionLabel =
-    kind === "database" ? "打开数据库操作" : kind === "website" ? "打开站点操作" : "打开镜像操作"
+    kind === "database"
+      ? "打开数据库操作"
+      : kind === "website"
+        ? "打开站点操作"
+        : kind === "repository"
+          ? "AI 操作仓库"
+          : "打开镜像操作"
 
   const columns = useMemo<ColumnDef<CatalogRow, unknown>[]>(
     () => [
@@ -178,6 +195,21 @@ export function ResourceCatalogPanel({
               <Button size="sm" variant="primary" disabled={!target || busy} onClick={() => target && onOperate(r, target)}>
                 {actionLabel}
               </Button>
+              {kind !== "repository" && onAsk && (
+                <Button size="sm" disabled={!target || busy} onClick={() => target && onAsk(r, target)}>
+                  AI 排查
+                </Button>
+              )}
+              {kind === "repository" && onBuildImage && (
+                <Button size="sm" disabled={!target || busy} onClick={() => target && onBuildImage(r, target)}>
+                  构建镜像
+                </Button>
+              )}
+              {kind === "repository" && onOpenCredentials && (
+                <Button size="sm" disabled={!target || busy} onClick={() => target && onOpenCredentials(r, target)}>
+                  Git 凭据
+                </Button>
+              )}
               <Button
                 size="sm"
                 disabled={busy}
@@ -204,7 +236,7 @@ export function ResourceCatalogPanel({
         },
       },
     ],
-    [actionLabel, busy, onOperate, targets],
+    [actionLabel, busy, kind, onAsk, onBuildImage, onOpenCredentials, onOperate, targets],
   )
 
   return (
@@ -276,12 +308,12 @@ export function ResourceCatalogPanel({
                 onChange={(e) => edit({ ...draft, environment: e.target.value })}
               />
             </label>
-            {cols.map(([key, field, hint, options]) => (
+            {cols.map(([key, field, hint, options, optional]) => (
               <label key={key} className="flex flex-col gap-1 text-xs text-muted-foreground">
                 {field}
                 {options ? (
                   <Select
-                    value={draft.details[key]}
+                    value={draft.details[key] ?? options[0]}
                     onChange={(e) =>
                       edit({
                         ...draft,
@@ -303,13 +335,13 @@ export function ResourceCatalogPanel({
                   </Select>
                 ) : (
                   <Input
-                    required
+                    required={!optional}
                     maxLength={253}
                     placeholder={hint}
                     type={key === "port" ? "number" : "text"}
                     min={key === "port" ? 1 : undefined}
                     max={key === "port" ? 65535 : undefined}
-                    value={draft.details[key]}
+                    value={draft.details[key] ?? ""}
                     onChange={(e) => edit({ ...draft, details: { ...draft.details, [key]: e.target.value } })}
                     className="font-mono"
                   />
@@ -375,7 +407,9 @@ export function ResourceCatalogPanel({
               ? "搜索实例、引擎或库名"
               : kind === "website"
                 ? "搜索名称或域名"
-                : "搜索仓库、镜像名或版本"
+                : kind === "repository"
+                  ? "搜索仓库名、地址、分支或关联凭据"
+                  : "搜索仓库、镜像名或版本"
           }
           value={query}
           onChange={(e) => setQuery(e.target.value)}

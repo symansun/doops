@@ -48,7 +48,7 @@ DoOps 提供执行通道、target 授权和审计；是否发布及业务准入�
 - 进入 K8s Agent 所在节点只走 `doops exec` 里的 `nsenter`，该 Deployment 的
   `hostAccess.enabled` 必须为 `true`。不要用 `kubectl exec`、`docker exec` 或直连 `42222`
   绕过；`hostNetwork` 保持关闭，`/host` 只读。细节见 `docs/PHYSICAL_HOST_ACCESS.md`。
-- 嵌套 SSH 只用 `doops ssh` 的结构化入口，不拼进 `exec --cmd`。
+- 嵌套 SSH 可选 `doops ssh` 或原生 `exec`，禁止内联凭据。
 - 小文本用 `read`/`write`，目录和大文件用 `push`/`pull`，不用 base64、tar 或分片替代。
   `pull` 会 `reset --hard` 已有 Git 目标，必须用新目录，不能指向业务仓库。
 - 长任务用 `exec --bg`，不在 `exec` 里用 `&`、`nohup`、`setsid`。
@@ -73,13 +73,13 @@ DoOps 提供执行通道、target 授权和审计；是否发布及业务准入�
 | 长任务 | `doops -session <s> exec --bg --target <t> --cmd '<cmd>'` |
 | 后台任务 | `doops task list --target <t>`；`doops task status --target <t> --id <audit-id> [--follow]`；`doops task stop --target <t> --id <audit-id>` |
 | 按标签找机器 | `doops machines --target <t> [--tag <tag>]`（可重复 `--tag`，取交集；仅返回当前 Gateway 登录可见的资产元数据与录入时间 `created_at`，不取登录密码） |
-| 嵌套 SSH | `doops -session <s> ssh --target <t> --host <user@host> -- <cmd>`（命令后可追加参数） |
+| 嵌套 SSH | `doops -session <s> ssh --target <t> (--host <user@host> [--credential <name>]\|--machine <asset-id>) -- <cmd>`（免公钥直连） |
 | 诊断分析 | `doops -session <s> ask --target <t> --msg '只读检查 <对象与问题>，禁止变更；返回证据与结论'` |
 | 业务发布 | `doops -session <s> ask --target <t> --apply [--credential <name>...] --msg '<facts>'` |
 | DoSql 自然语言 | `doops -session <s> sql --target <t> --mode query\|plan\|discover [--database <name>] --request '<req>'` |
 | DoSql 原样查询 | `doops -session <s> sql --target <t> --mode query (--sql '<sql>'\|--file <f>) [--credential <name>]` |
 | DoSql 原样变更 | `doops -session <s> sql --target <t> --mode apply (--sql '<sql>'\|--file <f>) [--credential <name>] [--verify '<select>'] [--dry-run]` |
-| DoSql 治理与迁移 | `doops -session <s> sql --target <t> --mode inspect\|diff\|status\|versions\|history [--database <name>]`（`lint`/`datadiff`/`pack`/`migrate`/`backfill` 参数见 `docs/DOOPS_USAGE_GUIDE.md`） |
+| DoSql 治理与迁移 | `doops -session <s> sql --target <t> --mode inspect\|diff\|status\|versions\|history [--database <name>]`（`lint`/`datadiff`/跨环境对比见 `docs/DOOPS_USAGE_GUIDE.md`） |
 | DoSql 跨库复制表 | `doops -session <s> sql --target <t> --mode apply --copy-from <源库> --database <目标库> --tables a,b [--dry-run]` |
 | K8s 只读 | `doops k8s --target <t> get pods -n <ns> -l <selector>` 或 `doops k8s --target <t> logs <resource> -n <ns> --tail 100`。其他操作的参数见 `doops k8s -h`。 |
 | Helm 只读 | `doops k8s --target <t> helm list -n <ns>` 列出 release。`doops k8s --target <t> helm status <release> -n <ns>` 查看指定 release。`helm values` 返回键路径。 |
@@ -91,7 +91,7 @@ DoOps 提供执行通道、target 授权和审计；是否发布及业务准入�
 | OCI 镜像 | `doops image -h` 和 `doops registry sync -h` 提供构建、复制和同步参数。 |
 | 一次配置凭据 | `doops -session <s> credential configure --target <t> --id <id>`（默认从 stdin 读取版本输入） |
 | 开发凭据预检 | `doops -session <s> credential preflight --manifest .agent/doops-credentials.yaml` |
-| 用户与授权 | `doops -session <s> admin user list --target <t>`。创建、改密、停用及目标授权见 [CLI 使用指南](docs/DOOPS_USAGE_GUIDE.md)。 |
+| 用户与授权 | `doops -session <s> admin user list --target <t>`。创建、改密、停用、删除及目标授权见 [CLI 使用指南](docs/DOOPS_USAGE_GUIDE.md)。 |
 | 实例台账 | `doops -session <s> admin instance list --target <t> [--include-history]`（离线归档、恢复及退役删除见 [Gateway 隧道文档](docs/DOOPS_GATEWAY_TUNNEL.md)）。 |
 | 网站代理路由 | `doops -session <s> admin proxy list --target <t>`（更新使用 `set --id`，只改传入字段）。 |
 | token | `doops -session <s> admin token list --target <t>`（普通 ask 不提供）。 |

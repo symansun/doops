@@ -4,7 +4,7 @@
 # 依赖：mkfs.ext4、mount、python3；需以 --privileged 运行。
 set -eu
 
-SLUG_DIR=/w/inspect-vm-host
+SLUG_DIR=/w/inspect-host
 if [ "$#" -ge 1 ]; then
   SLUG_DIR="$1"
 fi

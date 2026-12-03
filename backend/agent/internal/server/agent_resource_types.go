@@ -53,17 +53,18 @@ type targetManifestTarget struct {
 }
 
 type targetManifestResource struct {
-	Ref            string   `json:"ref"`
-	Kind           string   `json:"kind"`
-	Name           string   `json:"name"`
-	State          string   `json:"state"`
-	Source         []string `json:"source"`
-	ObservedAt     string   `json:"observed_at,omitempty"`
-	Reason         string   `json:"reason,omitempty"`
-	CanRegister    bool     `json:"can_register,omitempty"`
-	Count          int      `json:"count,omitempty"`
-	CredentialType string   `json:"credential_type,omitempty"`
-	Uses           []string `json:"uses,omitempty"`
+	Ref            string            `json:"ref"`
+	Kind           string            `json:"kind"`
+	Name           string            `json:"name"`
+	State          string            `json:"state"`
+	Source         []string          `json:"source"`
+	ObservedAt     string            `json:"observed_at,omitempty"`
+	Reason         string            `json:"reason,omitempty"`
+	CanRegister    bool              `json:"can_register,omitempty"`
+	Count          int               `json:"count,omitempty"`
+	CredentialType string            `json:"credential_type,omitempty"`
+	Uses           []string          `json:"uses,omitempty"`
+	Attributes     map[string]string `json:"attributes,omitempty"`
 }
 
 type targetManifest struct {
@@ -130,7 +131,7 @@ func validDeclaredResourceName(kind, name string) bool {
 	switch kind {
 	case "credential":
 		return true // Creation accepts human-readable names; storage limits vary by engine.
-	case "site", "database", "image":
+	case "site", "database", "image", "repository":
 		return catalogText(name, false)
 	case "namespace":
 		return inventoryNamespacePattern.MatchString(name)

@@ -5,33 +5,29 @@ import (
 	"strings"
 )
 
-func looksLikeSSHCommand(command string) bool {
-	fields := strings.Fields(command)
-	if len(fields) == 0 {
-		return false
-	}
-	switch fields[0] {
-	case "ssh", "/usr/bin/ssh", "/bin/ssh":
-		return true
-	default:
-		return false
-	}
-}
-
 func normalizeSSHOptions(options []string) ([]string, error) {
 	normalized := make([]string, 0, len(options))
+	expectValueFor := ""
 	for index, option := range options {
 		option = strings.TrimSpace(option)
-		if option == "" {
+		if option == "" || strings.ContainsAny(option, "\x00\r\n") {
 			return nil, fmt.Errorf("SSH option %d must not be empty", index+1)
+		}
+		if expectValueFor != "" {
+			normalized = append(normalized, option)
+			expectValueFor = ""
+			continue
 		}
 		if strings.HasPrefix(option, "-") {
 			normalized = append(normalized, option)
+			if len(option) == 2 && cliSSHFlagTakesValue(option[1]) {
+				expectValueFor = option
+			}
 			continue
 		}
 		if !strings.Contains(option, "=") {
 			return nil, fmt.Errorf(
-				"SSH option %q must be an allowed flag or key=value; use --option=BatchMode=yes",
+				"SSH option %q must be an OpenSSH flag or key=value; for example --option=ConnectTimeout=5",
 				option,
 			)
 		}
@@ -43,33 +39,19 @@ func normalizeSSHOptions(options []string) ([]string, error) {
 	return normalized, nil
 }
 
+// validateSSHOptionArgv preserves the structured argv boundary before <host>:
+// options must be OpenSSH flags (never positional arguments or bare `--`),
+// and flag values must not be empty or contain NUL/newlines.
 func validateSSHOptionArgv(options []string) error {
 	for index := 0; index < len(options); index++ {
 		option := options[index]
+		if option == "" || strings.ContainsAny(option, "\x00\r\n") {
+			return fmt.Errorf("SSH option must not be empty or contain control breaks")
+		}
 		if !strings.HasPrefix(option, "-") || option == "-" || option == "--" {
 			return fmt.Errorf("SSH option must be a flag")
 		}
-		switch {
-		case option == "-4" || option == "-6":
-		case option == "-p" || strings.HasPrefix(option, "-p"):
-			value, next, err := cliSSHOptionValue("-p", option, options, index)
-			if err != nil {
-				return err
-			}
-			if err := cliValidatePort(value); err != nil {
-				return err
-			}
-			index = next
-		case option == "-i" || strings.HasPrefix(option, "-i"):
-			value, next, err := cliSSHOptionValue("-i", option, options, index)
-			if err != nil {
-				return err
-			}
-			if value == "" || strings.HasPrefix(value, "-") || strings.ContainsAny(value, "\r\n") {
-				return fmt.Errorf("SSH identity file is invalid")
-			}
-			index = next
-		case option == "-o" || strings.HasPrefix(option, "-o"):
+		if option == "-o" || strings.HasPrefix(option, "-o") {
 			value, next, err := cliSSHOptionValue("-o", option, options, index)
 			if err != nil {
 				return err
@@ -78,11 +60,61 @@ func validateSSHOptionArgv(options []string) error {
 				return err
 			}
 			index = next
-		default:
-			return fmt.Errorf("SSH option is not allowed")
+			continue
+		}
+		if option == "-p" || strings.HasPrefix(option, "-p") {
+			value, next, err := cliSSHOptionValue("-p", option, options, index)
+			if err != nil {
+				return err
+			}
+			if err := cliValidatePort(value); err != nil {
+				return err
+			}
+			index = next
+			continue
+		}
+		if len(option) == 2 && cliSSHFlagTakesValue(option[1]) {
+			if _, next, err := cliSSHOptionValue(option, option, options, index); err != nil {
+				return err
+			} else {
+				index = next
+			}
+			continue
+		}
+		if len(option) > 2 && cliSSHFlagTakesValue(option[1]) {
+			if strings.TrimSpace(option[2:]) == "" {
+				return fmt.Errorf("SSH option -%c requires a value", option[1])
+			}
+			continue
+		}
+		if !cliSSHBooleanFlagsValid(option[1:]) {
+			return fmt.Errorf("SSH option %q is invalid", option)
 		}
 	}
 	return nil
+}
+
+func cliSSHFlagTakesValue(flag byte) bool {
+	switch flag {
+	case 'B', 'b', 'c', 'D', 'E', 'e', 'F', 'I', 'i', 'J', 'L', 'l', 'm', 'O', 'o', 'P', 'p', 'Q', 'R', 'S', 'W', 'w':
+		return true
+	default:
+		return false
+	}
+}
+
+func cliSSHBooleanFlagsValid(flags string) bool {
+	if flags == "" {
+		return false
+	}
+	for i := 0; i < len(flags); i++ {
+		switch flags[i] {
+		case '4', '6', 'A', 'a', 'C', 'f', 'G', 'g', 'K', 'k', 'M', 'N', 'n', 'q', 's', 'T', 't', 'V', 'v', 'X', 'x', 'Y', 'y':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func cliSSHOptionValue(flag, option string, options []string, index int) (string, int, error) {
@@ -91,13 +123,13 @@ func cliSSHOptionValue(flag, option string, options []string, index int) (string
 			return "", index, fmt.Errorf("SSH option %s requires a value", flag)
 		}
 		value := strings.TrimSpace(options[index+1])
-		if value == "" || strings.HasPrefix(value, "-") {
+		if value == "" || strings.ContainsAny(value, "\x00\r\n") {
 			return "", index, fmt.Errorf("SSH option %s requires a value", flag)
 		}
 		return value, index + 1, nil
 	}
 	value := strings.TrimSpace(option[len(flag):])
-	if value == "" {
+	if value == "" || strings.ContainsAny(value, "\x00\r\n") {
 		return "", index, fmt.Errorf("SSH option %s has an invalid value", flag)
 	}
 	return value, index, nil
@@ -110,30 +142,14 @@ func cliValidateSSHAssignment(assignment string) error {
 	}
 	key = strings.ToLower(strings.TrimSpace(key))
 	value = strings.TrimSpace(value)
-	if key == "" || value == "" || strings.ContainsAny(value, "\r\n") || !cliSSHKeyword(key) {
-		return fmt.Errorf("SSH config option is not allowed")
+	if key == "" || value == "" || strings.ContainsAny(value, "\x00\r\n") || !cliSSHKeyword(key) {
+		return fmt.Errorf("SSH config option is invalid")
 	}
 	switch key {
-	case "batchmode", "identitiesonly":
-		if !strings.EqualFold(value, "yes") && !strings.EqualFold(value, "no") {
-			return fmt.Errorf("SSH config option %s has an invalid value", key)
-		}
-	case "stricthostkeychecking":
-		switch strings.ToLower(value) {
-		case "yes", "no", "ask", "accept-new":
-		default:
-			return fmt.Errorf("SSH config option %s has an invalid value", key)
-		}
-	case "connecttimeout":
-		return cliValidateTimeout(value)
 	case "port":
 		return cliValidatePort(value)
-	case "identityfile":
-		if strings.HasPrefix(value, "-") {
-			return fmt.Errorf("SSH identity file is invalid")
-		}
-	default:
-		return fmt.Errorf("SSH config option %s is not allowed", key)
+	case "connecttimeout":
+		return cliValidateTimeout(value)
 	}
 	return nil
 }
@@ -143,11 +159,11 @@ func cliSSHKeyword(key string) bool {
 		return false
 	}
 	for _, r := range key {
-		if r < 'a' || r > 'z' {
+		if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')) {
 			return false
 		}
 	}
-	return true
+	return key[0] >= 'a' && key[0] <= 'z'
 }
 
 func cliValidatePort(value string) error {
@@ -194,23 +210,26 @@ func cliValidateTimeout(value string) error {
 	return nil
 }
 
-// sshCommandSuggestion rewrites `ssh [opts] host cmd...` typed into exec as the
-// structured doops ssh call, so the caller can rerun it as printed.
-func sshCommandSuggestion(target, command string) string {
-	fields := strings.Fields(command)
-	host, rest := "<user@host>", "<remote-command>"
-	for index := 1; index < len(fields); index++ {
-		if strings.HasPrefix(fields[index], "-") {
-			if len(fields[index]) == 2 && strings.ContainsAny(fields[index][1:], "oipJlF") {
-				index++
-			}
+func sshOptionsContainBatchMode(options []string) bool {
+	for i := 0; i < len(options); i++ {
+		opt := strings.TrimSpace(options[i])
+		var assignment string
+		if opt == "-o" && i+1 < len(options) {
+			assignment = strings.TrimSpace(options[i+1])
+			i++
+		} else if strings.HasPrefix(opt, "-o") {
+			assignment = strings.TrimSpace(opt[2:])
+		}
+		if assignment == "" {
 			continue
 		}
-		host = fields[index]
-		if index+1 < len(fields) {
-			rest = strings.Join(fields[index+1:], " ")
+		k, v, ok := strings.Cut(assignment, "=")
+		if ok && strings.EqualFold(strings.TrimSpace(k), "batchmode") {
+			val := strings.ToLower(strings.TrimSpace(v))
+			if val == "yes" || val == "true" {
+				return true
+			}
 		}
-		break
 	}
-	return fmt.Sprintf("doops ssh --target %s --host %s -- %s", target, host, rest)
+	return false
 }

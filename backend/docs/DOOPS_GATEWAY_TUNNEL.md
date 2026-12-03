@@ -275,9 +275,10 @@ bash scripts/deploy-gateway.sh \
 
 管理员接口（平台管理员 `is_admin`）：
 
-- `GET/POST /v1/admin/users`
+- `GET/POST/DELETE /v1/admin/users`
 - `POST /v1/admin/users/password`
 - `POST /v1/admin/users/disable`
+- `POST /v1/admin/users/delete`
 - `GET/POST/DELETE /v1/admin/grants`
 - `GET /v1/admin/instances`、`POST /v1/admin/instances/archive`、`POST /v1/admin/instances/unarchive`、`POST /v1/admin/instances/delete`
 - `GET/POST/DELETE /v1/admin/tokens`

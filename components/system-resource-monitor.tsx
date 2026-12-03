@@ -5,6 +5,15 @@ import { resolveFleetInspectionSkills, type MonitorAssetFocus } from "@/lib/agen
 import type { Session, Target } from "@/lib/client"
 import type { TargetTab } from "@/lib/console-views"
 import {
+  formatResourceSnapshotAttentionDetail,
+  formatResourceSnapshotAttentionTooltip,
+} from "@/lib/dashboard-summary"
+import {
+  formatThresholdMetricLabel,
+  formatThresholdValue,
+  humanizeMonitorIssue,
+} from "@/lib/humanize-messages"
+import {
   ASSET_KIND_LABELS,
   COLLECTOR_METHOD_LABELS,
   MONITOR_RANGES,
@@ -324,6 +333,28 @@ function AssetDetailDrawer({
       </div>
 
       {error && <StatusBanner tone="error">{error}</StatusBanner>}
+      {resource.issues && resource.issues.length > 0 && (
+        <div className="space-y-1.5 rounded-md border border-warning/40 bg-warning/5 px-3 py-2.5 text-xs">
+          <div className="font-semibold text-foreground">当前巡检提醒（{resource.issues.length} 项）</div>
+          <ul className="space-y-1.5">
+            {resource.issues.map((issue, idx) => {
+              const h = humanizeMonitorIssue(issue, { diskPercent: resource.disk_percent })
+              const badgeVariant = issue.status === "critical" || issue.status === "error" ? "danger" : "warning"
+              return (
+                <li key={`${issue.id || issue.name}-${idx}`} className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge variant={badgeVariant}>{h.categoryLabel}</Badge>
+                    <span className="font-medium text-foreground">{h.headline}</span>
+                  </div>
+                  {h.technicalDetail && h.technicalDetail !== h.headline && (
+                    <div className="font-mono text-2xs text-muted-foreground">原始明细：{h.technicalDetail}</div>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      )}
       {loading ? (
         <p className="text-xs text-muted-foreground">正在加载历史时序与设备明细…</p>
       ) : (
@@ -670,10 +701,10 @@ export function SystemResourceMonitor({
                 <div key={`${a.cluster}/${a.instance}/${a.type}/${a.asset_id}/${a.metric}/${a.device_id || ""}/${a.opened_ms}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
                   <div className="min-w-0">
                     <strong className="text-foreground">
-                      {a.asset_id} · {a.metric}{a.device_id ? ` (${a.device_id})` : ""}
+                      {a.asset_id} · {formatThresholdMetricLabel(a.metric)}{a.device_id ? `（${a.device_id}）` : ""}
                     </strong>
                     <span className="ml-2 font-mono text-2xs text-muted-foreground">
-                      {a.cluster}/{a.instance} · 阈值 &gt; {a.threshold} / {a.duration_seconds}s · 触发于 {fmtTime(a.opened_ms)}
+                      {a.cluster}/{a.instance} · 超过阈值 {formatThresholdValue(a.metric, a.threshold)}（持续 {a.duration_seconds} 秒）· 触发于 {fmtTime(a.opened_ms)}
                     </span>
                   </div>
                   {onOpenTarget && (
@@ -786,7 +817,7 @@ export function SystemResourceMonitor({
                             CPU {formatPercent(r.cpu_percent)}
                           </Badge>
                           <Badge variant={(r.memory_percent ?? 0) >= 90 ? "danger" : (r.memory_percent ?? 0) >= 80 ? "warning" : "outline"}>
-                            MEM {formatPercent(r.memory_percent)}
+                            内存 {formatPercent(r.memory_percent)}
                           </Badge>
                         </div>
                       </div>
@@ -938,8 +969,20 @@ export function SystemResourceMonitor({
                             <TableCell>
                               <div className="flex flex-wrap items-center gap-1">
                                 <Badge variant={st.variant}>{st.label}</Badge>
-                                {r.stale && <Badge variant="outline">已过期</Badge>}
+                                {r.stale && (
+                                  <Badge variant="outline" title="最近一次采集距今超过 15 分钟">
+                                    数据较旧
+                                  </Badge>
+                                )}
                               </div>
+                              {r.online && (r.status === "warning" || r.status === "critical" || r.status === "error") && (
+                                <div
+                                  className="mt-1 max-w-52 truncate text-2xs text-muted-foreground"
+                                  title={formatResourceSnapshotAttentionTooltip(r)}
+                                >
+                                  {formatResourceSnapshotAttentionDetail(r)}
+                                </div>
+                              )}
                               <div className="mt-1 font-mono text-2xs text-muted-foreground">
                                 {fmtRelative(r.collected_at_ms)}
                               </div>

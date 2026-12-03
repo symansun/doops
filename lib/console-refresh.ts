@@ -49,11 +49,18 @@ export function reconcileTargets(previous: readonly Target[], next: readonly Tar
   return merged
 }
 
+function pickDefaultRefreshTarget(targets: readonly Target[]): Target | null {
+  if (!targets.length) return null
+  return targets.find((target) => target.status !== "offline") ?? targets[0]
+}
+
 // reconcileSelected keeps the selected target while it is still listed, and the
-// same object while its content is unchanged. An in-flight command keeps its
-// target even if a poll temporarily omits it, so the command owner stays mounted.
+// same object while its content is unchanged. When nothing is selected yet, it
+// defaults to the first online target (or first available target). When an
+// already-selected target disappears (and no command is running), selection
+// clears so the operator never runs commands on an unintended target.
 export function reconcileSelected(current: Target | null, targets: readonly Target[], commandRunning = false): Target | null {
-  if (!current) return null
+  if (!current) return pickDefaultRefreshTarget(targets)
   const still = targets.find((target) => target.key === current.key)
   if (!still) return commandRunning ? current : null
   return sameTarget(current, still) ? current : still

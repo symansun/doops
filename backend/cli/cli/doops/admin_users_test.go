@@ -30,7 +30,7 @@ func TestGatewayAdminUserAndGrantRequests(t *testing.T) {
 			}
 			_ = json.NewEncoder(w).Encode(gatewayAdminUserCreateResponse{ID: "usr_1", Name: "alice"})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/admin/grants":
-			if got := r.URL.Query().Get("user"); got != "usr_1" {
+			if got := r.URL.Query().Get("user_id"); got != "usr_1" {
 				t.Fatalf("grant user query = %q", got)
 			}
 			_ = json.NewEncoder(w).Encode(gatewayAdminGrantsResponse{
@@ -93,6 +93,59 @@ func TestGatewayAdminUserAndGrantRequests(t *testing.T) {
 
 	if len(paths) != 5 {
 		t.Fatalf("request paths = %#v", paths)
+	}
+}
+
+func TestGatewayAdminUserDeleteRequests(t *testing.T) {
+	var seen []gatewayAdminUserDeleteRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer admin-token" {
+			t.Fatalf("authorization = %q", got)
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/admin/users/delete" {
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.RequestURI())
+		}
+		var req gatewayAdminUserDeleteRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Fatalf("decode delete user: %v", err)
+		}
+		seen = append(seen, req)
+		switch {
+		case req.UserID == "usr_conflict":
+			http.Error(w, "user owns active credentials", http.StatusConflict)
+		case req.UserID == "usr_missing":
+			http.Error(w, "user not found", http.StatusNotFound)
+		case req.User == "bob":
+			_ = json.NewEncoder(w).Encode(gatewayAdminUserDeleteResponse{UserID: "usr_bob", Deleted: true})
+		default:
+			_ = json.NewEncoder(w).Encode(gatewayAdminUserDeleteResponse{UserID: req.UserID, Deleted: true})
+		}
+	}))
+	defer server.Close()
+
+	if _, err := GatewayAdminUserDelete(server.URL, "admin-token", "", ""); err == nil {
+		t.Fatal("expected error when both user id and user are empty")
+	}
+	if _, err := GatewayAdminUserDelete(server.URL, "admin-token", "usr_1", "alice"); err == nil {
+		t.Fatal("expected error when both user id and user are set")
+	}
+
+	res, err := GatewayAdminUserDelete(server.URL, "admin-token", "usr_1", "")
+	if err != nil || res.UserID != "usr_1" || !res.Deleted {
+		t.Fatalf("delete by id = %#v, %v", res, err)
+	}
+	res, err = GatewayAdminUserDelete(server.URL, "admin-token", "", "bob")
+	if err != nil || res.UserID != "usr_bob" || !res.Deleted {
+		t.Fatalf("delete by username = %#v, %v", res, err)
+	}
+	if _, err := GatewayAdminUserDelete(server.URL, "admin-token", "usr_conflict", ""); err == nil || !strings.Contains(err.Error(), "409") || !strings.Contains(err.Error(), "user owns active credentials") {
+		t.Fatalf("expected 409 conflict error, got %v", err)
+	}
+	if _, err := GatewayAdminUserDelete(server.URL, "admin-token", "usr_missing", ""); err == nil || !strings.Contains(err.Error(), "404") {
+		t.Fatalf("expected 404 not found error, got %v", err)
+	}
+	if len(seen) != 4 {
+		t.Fatalf("seen requests = %#v", seen)
 	}
 }
 

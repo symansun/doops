@@ -29,6 +29,13 @@ export interface DocEntry {
   keywords: string[]
 }
 
+export interface DocSearchEntry {
+  slug: string
+  headings: string[]
+  /** Compact plain-text body for client-side keyword search. */
+  bodyText: string
+}
+
 export const DOC_STATUS_META: Record<DocStatus, { label: string; className: string }> = {
   authoritative: {
     label: "权威指南",
@@ -73,6 +80,35 @@ export const DOC_CATEGORIES: DocCategory[] = [
 
 export const DOCS_CATALOG: DocEntry[] = [
   // Getting Started
+  {
+    slug: "user-manual",
+    sourcePath: "USER_MANUAL.md",
+    title: "DoOps 用户手册（全角色上手指南）",
+    shortTitle: "用户手册（新手必读）",
+    description: "面向普通用户与平台管理员的完整使用手册：角色权限边界、让 AI 安装接入指南、Web 控制台关键页面操作、CLI 完整用法与排错 FAQ。",
+    category: "getting-started",
+    status: "authoritative",
+    keywords: [
+      "manual",
+      "user",
+      "quickstart",
+      "faq",
+      "guide",
+      "cli",
+      "ai",
+      "install",
+      "用户手册",
+      "上手",
+      "新手",
+      "普通用户",
+      "管理员",
+      "权限",
+      "AI安装",
+      "排错",
+      "模型未配置",
+      "跨环境对比",
+    ],
+  },
   {
     slug: "cluster-install",
     sourcePath: "CLUSTER_INSTALL_GUIDE.md",
@@ -164,6 +200,26 @@ export const DOCS_CATALOG: DocEntry[] = [
     category: "capabilities",
     status: "authoritative",
     keywords: ["skill", "sop", "agent", "claude", "codex", "扩展"],
+  },
+  {
+    slug: "plugin-architecture",
+    sourcePath: "design/PLUGIN_ARCHITECTURE_SPEC.md",
+    title: "全栈场景化插件架构规范",
+    shortTitle: "场景包与插件架构",
+    description: "5 套内置场景包、8 个 L1 内置插件、L2 声明式 plugin.yaml 与外部 .zip 插件包热插拔架构规范。",
+    category: "capabilities",
+    status: "spec",
+    keywords: ["plugin", "scenario", "zip", "dodns", "doemail", "插件中心", "场景包"],
+  },
+  {
+    slug: "skill-matrix",
+    sourcePath: "design/SKILL_PRODUCT_DESIGN_MATRIX.md",
+    title: "全量 Skill 与官方外部插件产品矩阵",
+    shortTitle: "Skill 产品设计矩阵",
+    description: "12 个核心内置巡检/发现/治理 Skill 与官方外部插件（dodns / doemail）的工作台视图、操作与报告设计。",
+    category: "capabilities",
+    status: "spec",
+    keywords: ["skill", "gpu", "host-security", "attack-surface", "workload-discovery", "工作台", "矩阵"],
   },
   {
     slug: "models",

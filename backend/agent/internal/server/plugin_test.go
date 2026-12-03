@@ -167,8 +167,8 @@ func TestPluginReadETagAndUnconfiguredDefault(t *testing.T) {
 	if !state.Supported || state.Configured || state.ScenarioID != "all-in-one" || state.Revision != 0 || state.Customized {
 		t.Fatalf("unexpected default state: %+v", state)
 	}
-	if len(state.Scenarios) != 5 || len(state.Plugins) != 20 {
-		t.Fatalf("got %d scenarios, %d plugins, want 5 and 20 (8 L1 + 12 Core builtin L2+)", len(state.Scenarios), len(state.Plugins))
+	if len(state.Scenarios) != 5 || len(state.Plugins) != 19 {
+		t.Fatalf("got %d scenarios, %d plugins, want 5 and 19 (8 L1 + 11 Core builtin L2+)", len(state.Scenarios), len(state.Plugins))
 	}
 	for _, p := range state.Plugins {
 		if p.Manifest != nil && p.Manifest.Plugin.OptIn {

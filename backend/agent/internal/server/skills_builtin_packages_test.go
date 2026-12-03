@@ -37,12 +37,12 @@ func TestBuiltinSkillPackagesEmbedDiskIndexAndReset(t *testing.T) {
 		if !strings.HasPrefix(strings.TrimSpace(skillMD), "---") {
 			t.Fatalf("builtin package %s SKILL.md missing frontmatter", spec.Slug)
 		}
-		if spec.Slug == "inspect-vm-host" {
+		if spec.Slug == "inspect-host" {
 			vmHost = spec
 		}
 	}
 	if vmHost == nil {
-		t.Fatal("inspect-vm-host spec missing")
+		t.Fatal("inspect-host spec missing")
 	}
 	builtinMD, builtinFiles, err := loadBuiltinSkillPackage(*vmHost)
 	if err != nil {
@@ -64,7 +64,7 @@ func TestBuiltinSkillPackagesEmbedDiskIndexAndReset(t *testing.T) {
 	}
 
 	// 2. Seeding materializes the package and keeps SQLite a lightweight index.
-	vmDir := filepath.Join(f.store.dbDir, "skills", "inspect-vm-host")
+	vmDir := filepath.Join(f.store.dbDir, "skills", "inspect-host")
 	mdPath := filepath.Join(vmDir, "SKILL.md")
 	diskMD, err := os.ReadFile(mdPath)
 	if err != nil {
@@ -88,13 +88,13 @@ func TestBuiltinSkillPackagesEmbedDiskIndexAndReset(t *testing.T) {
 	var fileCount int
 	if err := f.store.db.QueryRowContext(context.Background(),
 		`SELECT skill_md, files_json, file_count, storage_dir FROM platform_skills WHERE slug=?`,
-		"inspect-vm-host").Scan(&dbMD, &filesJSON, &fileCount, &storageDir); err != nil {
+		"inspect-host").Scan(&dbMD, &filesJSON, &fileCount, &storageDir); err != nil {
 		t.Fatalf("query builtin index row: %v", err)
 	}
 	if dbMD != "" || filesJSON != "[]" {
 		t.Fatalf("expected lightweight SQLite index, got skill_md=%q files_json=%q", dbMD, filesJSON)
 	}
-	if storageDir != "skills/inspect-vm-host" || fileCount != len(builtinFiles) {
+	if storageDir != "skills/inspect-host" || fileCount != len(builtinFiles) {
 		t.Fatalf("unexpected storage index storage_dir=%q file_count=%d", storageDir, fileCount)
 	}
 
@@ -104,14 +104,14 @@ func TestBuiltinSkillPackagesEmbedDiskIndexAndReset(t *testing.T) {
 		t.Fatalf("edit disk SKILL.md: %v", err)
 	}
 	var beforeUpdatedAt, afterUpdatedAt int64
-	if err := f.store.db.QueryRow("SELECT updated_at_ms FROM platform_skills WHERE slug=?", "inspect-vm-host").Scan(&beforeUpdatedAt); err != nil {
+	if err := f.store.db.QueryRow("SELECT updated_at_ms FROM platform_skills WHERE slug=?", "inspect-host").Scan(&beforeUpdatedAt); err != nil {
 		t.Fatalf("read persisted Skill timestamp before detail read: %v", err)
 	}
-	rec, err := f.store.GetPlatformSkill(context.Background(), TokenAuth{UserID: "system"}, "inspect-vm-host")
+	rec, err := f.store.GetPlatformSkill(context.Background(), TokenAuth{UserID: "system"}, "inspect-host")
 	if err != nil {
 		t.Fatalf("GetPlatformSkill after disk edit: %v", err)
 	}
-	if err := f.store.db.QueryRow("SELECT updated_at_ms FROM platform_skills WHERE slug=?", "inspect-vm-host").Scan(&afterUpdatedAt); err != nil {
+	if err := f.store.db.QueryRow("SELECT updated_at_ms FROM platform_skills WHERE slug=?", "inspect-host").Scan(&afterUpdatedAt); err != nil {
 		t.Fatalf("read persisted Skill timestamp after detail read: %v", err)
 	}
 	if beforeUpdatedAt != afterUpdatedAt {
@@ -120,19 +120,19 @@ func TestBuiltinSkillPackagesEmbedDiskIndexAndReset(t *testing.T) {
 	if !strings.Contains(rec.SkillMD, marker) {
 		t.Fatalf("expected disk edit reflected in skill read, got %q", rec.SkillMD)
 	}
-	detailRaw := f.http(t, f.admin, "GET", "/v1/skills/inspect-vm-host", "", 200)
+	detailRaw := f.http(t, f.admin, "GET", "/v1/skills/inspect-host", "", 200)
 	if !strings.Contains(string(detailRaw), marker) {
 		t.Fatalf("expected disk edit reflected in HTTP detail, got %s", string(detailRaw))
 	}
 
 	// 4. reset_system restores the full builtin package, including scripts.
-	f.http(t, f.admin, "POST", "/v1/skills", `{"action":"upsert","slug":"inspect-vm-host","skill_md":"# 管理员定制正文"}`, 200)
+	f.http(t, f.admin, "POST", "/v1/skills", `{"action":"upsert","slug":"inspect-host","skill_md":"# 管理员定制正文"}`, 200)
 	if entryPath != "" {
 		if _, err := os.Stat(scriptPath); !os.IsNotExist(err) {
 			t.Fatalf("expected upsert to replace the package without scripts, err=%v", err)
 		}
 	}
-	f.http(t, f.admin, "POST", "/v1/skills", `{"action":"reset_system","slug":"inspect-vm-host"}`, 200)
+	f.http(t, f.admin, "POST", "/v1/skills", `{"action":"reset_system","slug":"inspect-host"}`, 200)
 	resetMD, err := os.ReadFile(mdPath)
 	if err != nil {
 		t.Fatalf("read SKILL.md after reset: %v", err)
@@ -153,7 +153,7 @@ func TestBuiltinSkillPackagesEmbedDiskIndexAndReset(t *testing.T) {
 
 func TestBuiltinSkillDiskMetadataDrivesIndex(t *testing.T) {
 	f := monitorEngineFixture(t)
-	slug := "inspect-vm-host"
+	slug := "inspect-host"
 	skillDir := filepath.Join(f.store.dbDir, "skills", slug)
 	mdPath := filepath.Join(skillDir, "SKILL.md")
 	manifestPath := filepath.Join(skillDir, "plugin.yaml")
@@ -170,8 +170,8 @@ func TestBuiltinSkillDiskMetadataDrivesIndex(t *testing.T) {
 		_ = os.WriteFile(manifestPath, originalManifest, 0600)
 	})
 
-	updatedMD := strings.Replace(string(originalMD), "name: 虚机与物理机系统巡检 Skill", "name: 磁盘重载后的主机巡检", 1)
-	updatedMD = strings.Replace(updatedMD, "description: 只读采集主机与虚机 CPU、内存、去重磁盘容量、物理块设备 I/O、网卡吞吐、NVIDIA GPU、进程与内核安全基线", "description: 磁盘重载后的主机巡检元数据", 1)
+	updatedMD := strings.Replace(string(originalMD), "name: 主机资源与安全基线巡检 Skill", "name: 磁盘重载后的主机巡检", 1)
+	updatedMD = strings.Replace(updatedMD, "description: 统一只读采集 Agent 本机或受管 SSH 主机的 CPU、内存、去重磁盘容量、物理块设备 I/O、网卡吞吐、NVIDIA GPU、进程与内核安全基线", "description: 磁盘重载后的主机巡检元数据", 1)
 	updatedManifest := strings.Replace(string(originalManifest), "  category: observability", "  category: ops", 1)
 	if updatedMD == string(originalMD) || updatedManifest == string(originalManifest) {
 		t.Fatal("builtin metadata fixture did not contain expected source fields")
@@ -218,7 +218,7 @@ func TestBuiltinSkillDiskMetadataDrivesIndex(t *testing.T) {
 
 func TestBuiltinSkillLegacyPackageReceivesManifestMigration(t *testing.T) {
 	f := monitorEngineFixture(t)
-	slug := "inspect-vm-host"
+	slug := "inspect-host"
 	skillDir := filepath.Join(f.store.dbDir, "skills", slug)
 	mdPath := filepath.Join(skillDir, "SKILL.md")
 	manifestPath := filepath.Join(skillDir, "plugin.yaml")
@@ -394,8 +394,8 @@ func TestBuiltinSkillMetadataIsPackageDriven(t *testing.T) {
 		}
 	}
 
-	if len(builtinSystemSkills) != 12 {
-		t.Fatalf("expected 12 builtin capabilities, got %d", len(builtinSystemSkills))
+	if len(builtinSystemSkills) != 11 {
+		t.Fatalf("expected 11 builtin capabilities after host skill consolidation, got %d", len(builtinSystemSkills))
 	}
 	for i := range builtinSystemSkills {
 		spec := builtinSystemSkills[i]

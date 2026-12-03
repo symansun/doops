@@ -76,6 +76,44 @@ type targetResponse struct {
 	Targets []GatewayTarget `json:"targets"`
 }
 
+type publicGatewayTarget struct {
+	Cluster                  string    `json:"cluster"`
+	Instance                 string    `json:"instance"`
+	Key                      string    `json:"key"`
+	ConnectedAt              time.Time `json:"connected_at"`
+	LastSeen                 time.Time `json:"last_seen"`
+	Busy                     bool      `json:"busy"`
+	Status                   string    `json:"status"`
+	Enrolled                 bool      `json:"enrolled"`
+	Mode                     string    `json:"mode,omitempty"`
+	KubernetesAvailable      *bool     `json:"kubernetes_available,omitempty"`
+	ManifestRevision         uint64    `json:"manifest_revision,omitempty"`
+	ManifestClusterAvailable *bool     `json:"manifest_cluster_available,omitempty"`
+	UsePlatformModel         *bool     `json:"use_platform_model,omitempty"`
+}
+
+type publicTargetResponse struct {
+	Targets []publicGatewayTarget `json:"targets"`
+}
+
+func publicGatewayTargetFrom(target GatewayTarget) publicGatewayTarget {
+	return publicGatewayTarget{
+		Cluster:                  target.Cluster,
+		Instance:                 target.Instance,
+		Key:                      target.Key,
+		ConnectedAt:              target.ConnectedAt,
+		LastSeen:                 target.LastSeen,
+		Busy:                     target.Busy,
+		Status:                   target.Status,
+		Enrolled:                 target.Enrolled,
+		Mode:                     target.Mode,
+		KubernetesAvailable:      target.KubernetesAvailable,
+		ManifestRevision:         target.ManifestRevision,
+		ManifestClusterAvailable: target.ManifestClusterAvailable,
+		UsePlatformModel:         target.UsePlatformModel,
+	}
+}
+
 func NewGatewayHub(store *GatewayStore, opts GatewayHubOptions) *GatewayHub {
 	registry, err := NewAgentRegistry(store)
 	if err != nil {
@@ -141,6 +179,7 @@ func NewGatewayHub(store *GatewayStore, opts GatewayHubOptions) *GatewayHub {
 	hub.registration.onRegistered = func(agent *GatewayAgent) {
 		go hub.deliverAgentCredentials(agent)
 		go hub.runAgentResourceSync(agent)
+		go hub.reconcileAgentBoundSkills(agent)
 	}
 	edge, err := NewEdgeRegistry(store)
 	if err != nil {
@@ -164,12 +203,16 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/ws", HandleRetiredInboundWS)
 	mux.HandleFunc("/v1/auth/login", h.HandleAuthLogin)
 	mux.HandleFunc("/v1/auth/me", h.HandleAuthMe)
+	mux.HandleFunc("/v1/account/password", h.HandleAccountPassword)
+	mux.HandleFunc("/v1/account/disable", h.HandleAccountDisable)
+	mux.HandleFunc("/v1/account", h.HandleAccountDelete)
 	mux.HandleFunc("/v1/agent/connect", h.HandleAgentConnect)
 	mux.HandleFunc("/v1/edge/connect", h.HandleEdgeConnect)
 	mux.HandleFunc("/v1/rpc", h.HandleClientRPC)
 	mux.HandleFunc("/v1/git/", h.HandleGitHTTP)
 	mux.HandleFunc("/", h.HandlePublicProxy)
 	mux.HandleFunc("/v1/targets", h.HandleTargets)
+	mux.HandleFunc("/v1/model-policy", h.HandleModelPolicy)
 	mux.HandleFunc("/v1/platform-monitor", h.HandlePlatformMonitor)
 	mux.HandleFunc("/v1/monitor/overview", h.HandleMonitorOverview)
 	mux.HandleFunc("/v1/monitor/resources/history", h.HandleMonitorResourceHistory)
@@ -195,12 +238,12 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/assets/topology", h.HandleAssetTopology)
 	mux.HandleFunc("/v1/assets/coverage", h.HandleAssetCoverage)
 	mux.HandleFunc("/v1/assets/monitor", h.HandleAssetMonitor)
-	mux.HandleFunc("/v1/assets/inspections", h.HandleAssetInspection)
 	mux.HandleFunc("/v1/assets/target-manifest", h.HandleTargetManifest)
 	mux.HandleFunc("/v1/audit", h.HandleAudit)
 	mux.HandleFunc("/v1/background-tasks", h.HandleBackgroundTasks)
 	mux.HandleFunc("/v1/background-tasks/", h.HandleBackgroundTask)
 	mux.HandleFunc("/v1/terminal/ai", h.HandleTerminalAI)
+	mux.HandleFunc("/v1/sql/compare", h.HandleSQLCompare)
 	mux.HandleFunc("/v1/executions/", h.HandleExecution)
 	mux.HandleFunc("/v1/credential-bundles", h.resourceCatalogHandler(h.HandleCredentialBundles))
 	mux.HandleFunc("/v1/credentials", h.resourceCatalogHandler(h.HandleCredentials))
@@ -212,6 +255,7 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	admin("/v1/admin/users", h.HandleAdminUsers)
 	admin("/v1/admin/users/password", h.HandleAdminUserPassword)
 	admin("/v1/admin/users/disable", h.HandleAdminUserDisable)
+	admin("/v1/admin/users/delete", h.HandleAdminUserDelete)
 	admin("/v1/admin/grants", h.HandleAdminGrants)
 	admin("/v1/admin/instances", h.HandleAdminInstances)
 	admin("/v1/admin/instances/archive", h.HandleAdminInstanceArchive)
@@ -223,6 +267,8 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	admin("/v1/admin/sensitive-filter", h.HandleAdminSensitiveFilter)
 	admin("/v1/admin/sensitive-filter/", h.HandleAdminSensitiveFilter)
 	admin("/v1/admin/plugins", h.HandleAdminPlugins)
+	admin("/v1/admin/model-policy", h.HandleAdminModelPolicy)
+	admin("/v1/admin/targets/model-policy", h.HandleAdminTargetModelPolicy)
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		if h.IsDraining() {
 			http.Error(w, "draining", http.StatusServiceUnavailable)
@@ -334,13 +380,27 @@ func (h *GatewayHub) HandleTargets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	targets := h.ListTargets()
+	modelPolicies, _ := h.store.ListTargetModelPolicies()
 	filtered := targets[:0]
 	for _, target := range targets {
 		if h.store.UserCanUseTarget(auth.UserID, target.Cluster, target.Instance) {
+			usePlatform := true
+			if v, ok := modelPolicies[tunnelKey(target.Cluster, target.Instance)]; ok {
+				usePlatform = v
+			}
+			target.UsePlatformModel = &usePlatform
 			filtered = append(filtered, target)
 		}
 	}
-	writeJSONHTTP(w, targetResponse{Targets: filtered})
+	if h.store.UserIsPlatformAdmin(auth.UserID) {
+		writeJSONHTTP(w, targetResponse{Targets: filtered})
+		return
+	}
+	public := make([]publicGatewayTarget, 0, len(filtered))
+	for _, target := range filtered {
+		public = append(public, publicGatewayTargetFrom(target))
+	}
+	writeJSONHTTP(w, publicTargetResponse{Targets: public})
 }
 
 func (h *GatewayHub) HandleClientRPC(w http.ResponseWriter, r *http.Request) {

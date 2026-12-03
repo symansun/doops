@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic"
 import { useRef, useState, type ReactNode } from "react"
+import { buildBusinessDeploymentPrompt, buildMachineAssetPrompt } from "@/lib/asset-agent-link"
 import { assetRequest } from "@/lib/assets"
 import {
   ASSET_LEDGER_SECTIONS,
@@ -13,6 +14,7 @@ import { fetchTargets, sessionIsAdmin, type Session, type Target } from "@/lib/c
 import { canNavigateDestination } from "@/lib/plugins/resolver"
 import type { PluginStateResponse } from "@/lib/plugins/types"
 import { Button } from "./ui"
+import { AppCenterPanel } from "./plugins/app-center-panel"
 import { PluginCenterPanel } from "./plugins/plugin-center-panel"
 
 const assetPluginLoading = (label: string) => () => (
@@ -31,7 +33,7 @@ const AutomationPanel = dynamic(() => import("./automation-panel").then((m) => m
 
 // Section labels come from lib/console-views.ts, which also renders them in the
 // header navigation, so the ledger never keeps a second copy of the list.
-type TargetTab = "overview" | "credentials" | "k8s" | "monitor"
+type TargetTab = "overview" | "credentials" | "k8s" | "monitor" | "terminal" | "ask"
 export type MachinePage = {
   section: "machines"; machineId: string; query?: string; tags?: string[]; kind?: "all" | "physical" | "vm"; nodesOpen?: boolean; page?: number; pageSize?: number
 }
@@ -44,6 +46,7 @@ type LedgerSection = "machines" | "clusters" | "systems"
 export type ClusterListState = Pick<ClusterSourcePage, "query" | "expanded">
 type LedgerPage = { section: LedgerSection } | ({ section: "clusters" } & ClusterListState) | TargetOrigin
 export type AssetPage =
+  | { section: "apps" }
   | { section: "plugins"; sub?: PluginCenterSubTab; slug?: string }
   | { section: "situation"; clusterId?: string }
   | { section: "monitor"; sub?: ResourceMonitorSubTab; targetKey?: string; clusterId?: string }
@@ -59,6 +62,7 @@ export function assetReturnLabel(page: AssetPage) {
     const { assetId, cluster, instance, namespace } = page.source
     return `返回集群 ${assetId} · ${cluster}/${instance}${namespace ? ` · ${namespace}` : ""}`
   }
+  if (page.section === "apps") return "返回应用中心"
   if (page.section === "plugins") return "返回插件中心"
   if (page.section === "situation") return "返回态势感知"
   if (page.section === "monitor") return "返回资源监控"
@@ -134,6 +138,7 @@ export function AssetInventory({
   page,
   onPage,
   onOpenTarget,
+  onAskAsset,
   onOpenMonitorTarget,
   onOpenResourceMonitor,
   onOpenDirectK8s,
@@ -154,6 +159,7 @@ export function AssetInventory({
   page: AssetPage
   onPage: (page: AssetPage) => void
   onOpenTarget: OpenTarget
+  onAskAsset?: (target: Target, prompt: string, origin: AssetPage) => void
   onOpenMonitorTarget?: (target: Target, tab: WorkspaceTab, origin: AssetPage, operationId?: string) => void
   onOpenResourceMonitor?: (origin: AssetPage, targetKey?: string) => void
   onOpenDirectK8s?: (target: Target) => void
@@ -233,7 +239,17 @@ export function AssetInventory({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div key={JSON.stringify([scope, page.section, isPluginCenter ? "center" : page.section === "monitor" ? "monitor" : page])} className="min-h-0 flex-1 overflow-auto p-4">
-        {isPluginCenter ? (
+        {page.section === "apps" ? (
+          <AppCenterPanel
+            session={session}
+            pluginState={pluginState ?? null}
+            pluginStatus={pluginStatus}
+            pluginError={pluginError}
+            onRefreshPlugins={onRefreshPlugins}
+            onOpenPlugin={onOpenPlugin}
+            onOpenPluginCenter={() => onPage({ section: "plugins", sub: "scenarios" })}
+          />
+        ) : isPluginCenter ? (
           <PluginCenterPanel
             session={session}
             targets={targets}
@@ -328,6 +344,7 @@ export function AssetInventory({
                 directory={directory}
                 renderTargetAction={renderTargetAction}
                 onOpenInspection={openAutomationRun ? () => openAutomationRun() : undefined}
+                onAskMachine={onAskAsset ? (machine, target) => onAskAsset(target, buildMachineAssetPrompt(machine), page) : undefined}
               />
             )}
             {page.section === "clusters" && (
@@ -345,6 +362,13 @@ export function AssetInventory({
                 session={session}
                 targets={targets}
                 onOpenSituation={situationAllowed ? () => onPage({ section: "situation" }) : undefined}
+                onOpenDeployment={(system, dep, target, tab) => {
+                  if (tab === "ask" && onAskAsset) {
+                    onAskAsset(target, buildBusinessDeploymentPrompt(system, dep), page)
+                    return
+                  }
+                  onOpenTarget(target, tab, tab === "k8s" ? dep.namespace : undefined, page)
+                }}
               />
             )}
           </>

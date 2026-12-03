@@ -8,6 +8,8 @@ import (
 const (
 	structuredSSHProtocol         = "structuredSSH"
 	structuredSSHSchema           = "doops.sh/structured-ssh/v1"
+	nativeSSHProtocol             = "nativeSSH"
+	nativeSSHSchema               = "doops.sh/native-ssh/v1"
 	executionLifecycleProtocol    = "executionLifecycle"
 	executionLifecycleSchema      = "doops.sh/execution-lifecycle/v1"
 	registryAuthfileProtocol      = "registryAuthfile"
@@ -87,6 +89,21 @@ func structuredSSHCapabilityCompatible(value interface{}) bool {
 	return capabilityMatches(value, structuredSSHCapability())
 }
 
+// nativeSSHCapability advertises the converged pure-Go crypto/ssh engine that
+// supports memory-only password/keyboard-interactive/key auth for both doops_ssh
+// and doops_terminal without external sshpass/SSH_ASKPASS helpers.
+func nativeSSHCapability() map[string]interface{} {
+	return map[string]interface{}{
+		"schemaVersion": nativeSSHSchema,
+		"passwordAuth":  true,
+		"terminalSSH":   true,
+	}
+}
+
+func nativeSSHCapabilityCompatible(value interface{}) bool {
+	return capabilityMatches(value, nativeSSHCapability())
+}
+
 func executionLifecycleCapability() map[string]interface{} {
 	return map[string]interface{}{
 		"schemaVersion":      executionLifecycleSchema,
@@ -137,6 +154,9 @@ func clientCapabilitiesFor(agent *GatewayAgent, detachedTimeout time.Duration) m
 	protocols := map[string]interface{}{}
 	if agent != nil && agent.StructuredSSH {
 		protocols[structuredSSHProtocol] = structuredSSHCapability()
+	}
+	if agent != nil && agent.NativeSSH {
+		protocols[nativeSSHProtocol] = nativeSSHCapability()
 	}
 	if agent != nil && agent.ExecutionLifecycle {
 		protocols[executionLifecycleProtocol] = executionLifecycleCapability()

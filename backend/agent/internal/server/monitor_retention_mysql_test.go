@@ -41,9 +41,9 @@ func seedMonitorRetentionMySQLRun(t *testing.T, store *GatewayStore, runID, sche
 	item := monitorRunItemRecord{
 		Cluster:         "local",
 		Instance:        "host-retention-mysql",
-		AssetID:         "inspect-vm-host",
+		AssetID:         "inspect-host",
 		AssetKind:       "skill",
-		Strategy:        "skill:inspect-vm-host",
+		Strategy:        "skill:inspect-host",
 		CollectorMethod: "skill_script",
 		Status:          "pass",
 		ArtifactJSON:    json.RawMessage(`{"metrics":[{"key":"cpu_percent","label":"CPU","value":42.5,"unit":"%"}]}`),

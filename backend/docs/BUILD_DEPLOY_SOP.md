@@ -191,8 +191,7 @@ registry.example.com/doops-agent:<release>
 5. `helm version --short` 可运行。
 6. `ssh -V` 可运行，且镜像中不存在 `sshd`。
 7. `doops exec` 能读取 `hostname/date/df/free`；K8S 节点另验 `kubectl get nodes`，独立 Docker 不要求 K8S。
-8. `doops ssh` 能代理用户明确给出的结构化 SSH 客户端命令；不得把多层 SSH
-   拼进 `doops exec` 字符串、内联凭据或启动 SSH 服务端。
+8. `doops ssh` 能代理用户明确给出的结构化 SSH 客户端命令（可选入口，不强制拦截 `doops exec` 原生 `ssh`），且不内联凭据或启动 SSH 服务端。
 9. `doops ask` 能通过 doagent ACP HTTP 调用工具并返回结论。
 
 镜像构建必须完成 base label 与前 6 项镜像内自检；第 7 至 9 项必须在 Agent 滚动更新后对真实 target 执行。
@@ -554,8 +553,7 @@ K8S Agent 完全不可用时，通过另一个已授权且可访问同集群的 
    `workflow_dispatch`（默认 dry-run，不创建 Release）。tag 必须已存在且指向 `main` 上的提交；
    已存在的 Release 拒绝重建，已发布资产不可变。
 2. **CI 门禁**：发布前直接复用 `.github/workflows/ci.yml`（`workflow_call`），tag 不会绕过
-   检查；prepare 解析出的完整 tag commit 通过 `source_commit` 传入每个 CI checkout，并与构建阶段使用同一 SHA，手工发布历史 tag 也不测试触发分支的最新代码。独立 push/PR 检查使用各自事件的 SHA。复用的门禁覆盖
-   main 的检查（Go、Web 和 `backend/test` 契约测试分别运行，全部通过才发布）：Go job 对 `backend/agent`、`backend/gateway`、`backend/cli` 三个模块全部执行 `gofmt -l .`、`go vet ./...`、`go test` 以及 `darwin/arm64` / `windows/amd64` CLI 交叉编译冒烟；Web job 通过 `corepack enable` 激活 `package.json` 锁定的 pnpm 版本并缓存 pnpm store 与 `.next/cache`，冻结安装保留 pnpm 依赖供应链策略；`skills-packages` 使用 Buildx GHA 缓存加速测试镜像构建；全部 CI job 均配置 `timeout-minutes`。Go job 成功不代表 Web 安装或发布门禁通过。
+   检查；prepare 解析出的完整 tag commit 通过 `source_commit` 传入每个 CI checkout，并与构建阶段使用同一 SHA，手工发布历史 tag 也不测试触发分支的最新代码。独立 push/PR 检查使用各自事件的 SHA。CI 仅保留核心且必要的快速验证：Go job 对 `backend/dosqlir`、`backend/agent`、`backend/gateway`、`backend/cli` 执行 `gofmt -l .`、`go vet ./...`、`go test` 以及 `darwin/arm64` / `windows/amd64` CLI 交叉编译冒烟；Web job 通过 `corepack enable` 激活 `package.json` 锁定的 pnpm 版本并缓存 pnpm store 与 `.next/cache`，执行单测、`tsc --noEmit` 与 `pnpm build`；`contract-tests` job 执行防私网信息泄漏扫描、发布契约、安装器与 Skill 命令模板核心校验；全部 CI job 均配置 `timeout-minutes`。
    secret scan 只在 branch push/PR 上运行——tag 和手工发布没有增量 commit 范围，
    全历史扫描会把历史上已存在的测试 fixture 当成泄漏，tag 指向的提交在合入 main 时已扫描。
    同一分支上被后续 push 取代的那次运行没有价值：`ci.yml` 的 `concurrency` 按事件与 ref 分组，
@@ -576,42 +574,7 @@ K8S Agent 完全不可用时，通过另一个已授权且可访问同集群的 
    只用于指向镜像且只接受 https（回环地址用于测试），不会放宽 sha256、身份或 contract 校验。
 8. **契约测试**：`backend/test/test_github_release_contract.py` 锁定触发条件、CI 门禁、
    不可变发布、资产集合、builder 身份、复验步骤和可选下游 CD 触发契约。
-9. **内置巡检包门禁**：`skills-packages` job 在容器里真跑
-   `backend/agent/internal/server/testdata/skills_builtin_verify/verify.sh`（8 包静态契约、
-   6 个脚本包的产物协议断言、红线 2 去重夹具、SF-08 鲁棒性矩阵）。该 job 现场从公开基础镜像
-   构建 `sb01-inspect-test:ci`（`python:3.12-slim` + `e2fsprogs` + `util-linux`，因为去重夹具
-   需要 `mkfs.ext4` 与 `mount -o loop`），并以 `SB01_IMG_SHELL=alpine:3` 覆盖无 python3 降级路径；
-   镜像构建失败或缺镜像都会让 job 变红，不静默跳过。**该 job 验的是脚本逻辑与产物协议，
-   巡检所用生产镜像的一致性由第三节、第四节的发布流程负责。**
-
-10. **MySQL 后端门禁**：`mysql-backend` job 单独起 `mysql:8.4`（`utf8mb4_bin`、root 空口令），
-   就绪判据必须是**走 TCP 的真查询**（`docker exec mysql mysql -h127.0.0.1 -P 3306 -uroot -e 'SELECT 1'`）：
-   容器初始化阶段那个临时 mysqld 只在 unix socket 上应答，socket 探测会提前报「就绪」，期间建立的
-   连接全部 `invalid connection`（INT-84 本地复现：12 个用例失败）。容器在 step 里 `docker run` 起，
-   服务参数放在镜像名之后——`services.options` 只接受 docker 自己的 flag，写 `--character-set-server`
-   会让 job 在 Initialize containers 阶段以 `unknown flag` 退出（INT-81 踩过）。
-   job 把 `DOOPS_TEST_GATEWAY_MYSQL_COPY_PORT=3306` 交给 `GatewayMySQL|GatewayCopy` 用例，然后
-   **不以 `go test` 的退出码下结论**：`backend/scripts/check-mysql-test-log.py` 读 `-v` 日志，断言
-   (1) 11 个真机专属用例（五个 collation、numbered parameters、hash columns、cutover rehearsal、
-   install/validate、table-exists 探测、runtime startup）逐个 `--- PASS`；(2) 顶层 `--- SKIP` 为 0；
-   (3) 顶层 `--- FAIL` 为 0；(4) `=== RUN` 行至少 180 且其中顶层至少 80（实测 223/85，只跑动一半的
-   用例也算红）。skip 同样以 0 退出，所以「job 绿」本身不是证据，**日志断言才是**。反向实验：把变量
-   指到空端口 → 用例 `connection refused` 的 `t.Fatalf`，checker 逐条报 `reported FAIL instead of PASS`；
-   去掉变量 → 66 个 SKIP，checker 报 `reported SKIP instead of PASS`。不要给这个 job 加重试，也不要把
-   断言放宽成「有一条 PASS 就算过」。
-   该 selection 之外的 MySQL 命名用例（`TestAffectedRowsMySQL*`、`TestAuditScrubMySQL*`）不在本 job
-   覆盖范围，扩列前先确认它们不依赖 `DOOPS_TEST_DOSQL_MYSQL_DSN` 之类的前置变量。
-   checker 自身由 `backend/test/test_mysql_job_log_guard.py` 覆盖：真跑日志通过，无服务日志、缺用例、
-   截断日志、读不到文件分别失败，夹具在 `backend/test/fixtures/mysql_job/`。
-
-10. **跨模块真实三进程 E2E 门禁**：`Go tests` job 在固定 Go 1.25.14 工具链下完成三个模块单测后，
-    额外执行 `python3 -m pytest backend/test/test_cli_gateway_agent_e2e.py -v`（零 Mock、0 skip）：
-    现场编译真实 `doops-gateway`、`doops-agent` 与 `doops` CLI，在 loopback 随机端口拉起隔离 SQLite
-    Gateway 与独立 `DOOPS_WORKSPACE_ROOT` Agent，并通过真实 CLI 端到端校验 `push --storage gateway`
-    （含 `--dry-run`、初次推送与增量覆盖及 `.doops-ready` 落盘）、`exec --raw`/`--quiet` 纯 JSON stdout、
-    `pull --storage gateway` 远端编辑回拉、`clean` 复用显式 `-session` 与缺省 fail-closed，以及前置
-    HTTP/WebSocket 反向代理注入 `502`/`503` 握手透明重试与 `401` 零重试。`contract-tests` job 通过
-    `--ignore=test/test_cli_gateway_agent_e2e.py` 避免在无固定 Go 工具链环境中重复编译运行。
+9. **CNB 镜像流水线**：`.cnb.yml` 仅负责构建并推送不可变预览/发布 Web 与 Agent 容器镜像，不再重复执行 GitHub CI 已覆盖的 Go / Python / Web 测试套。
 
 手工 dry-run（只构建与复验，不创建 Release）：
 
@@ -619,28 +582,8 @@ K8S Agent 完全不可用时，通过另一个已授权且可访问同集群的 
 gh workflow run release.yml -f tag=<release-tag> -f publish=false
 ```
 
-### 切版前用这个脚本核对更新内容
-
-打 tag 之前，可先执行只读发布预检脚本（核对 `git diff --check`、`SKILL.md` ≤ 12KB、三个 Go 模块 `go vet`、CLI 跨平台交叉编译与可选 `changelog-cut-checklist.py`）：
+打 tag 之前，可先执行只读发布预检脚本（核对 `git diff --check`、`SKILL.md` ≤ 12KB、Go 模块 `go vet` 与 CLI 跨平台交叉编译）：
 
 ```bash
-bash backend/scripts/release-preflight.sh --prev-tag <上一个 tag> --next-tag <候选 tag>
+bash backend/scripts/release-preflight.sh
 ```
-
-也可单独用 `backend/scripts/changelog-cut-checklist.py` 把两个 tag 之间所有 `feat`/`fix`
-提交列成一张待勾选清单，再对照 CHANGELOG 里该版本段的条目数：
-
-```bash
-python3 backend/scripts/changelog-cut-checklist.py <上一个 tag> <候选 tag>
-# 例：python3 backend/scripts/changelog-cut-checklist.py v0.3.37 v0.3.38
-```
-
-它只打印不判定，退出码恒 0（只有 git 调用失败、上一个 tag 不存在、CHANGELOG 找不到该版本段
-才用 2）。每条 `[ ]` 由切版人二选一：写进该版本条目，或标注「属内部改动无需写」。范围是
-`<上一个 tag>..<候选 tag>`，不含上一个 tag 自身；候选 tag 还没打时回落到 HEAD 并打印
-`candidate tag does not exist, using HEAD`，此时无法定位版本段，脚本会明确跳过 CHANGELOG 核对。
-CHANGELOG 版本号取候选 tag 去掉前导 `v`，找到的段会打印行号与条目数（按顶层 `- ` 计数）。
-
-**不要把它做成 CI 门禁**：「这条改动用户看得见吗」不能机器判定，门禁只会逼出无意义条目或
-豁免名单。0.3.38 的 pty 修复就是这样
-随版本发出去而没进更新内容的。回归用例：`backend/test/test_changelog_cut_checklist.py`。

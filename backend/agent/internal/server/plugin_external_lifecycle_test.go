@@ -352,7 +352,7 @@ func TestExternalPluginFullLifecycleDoDNSAndDoEmail(t *testing.T) {
 	// 9. Negative security contracts:
 	//    (a) Core builtin system skill cannot be deleted even by admin (409).
 	delBuiltin := doPluginRequest(t, mux, http.MethodPost, "/v1/skills", adminTok, map[string]any{
-		"action": "delete", "slug": "inspect-vm-host",
+		"action": "delete", "slug": "inspect-host",
 	}, nil)
 	if delBuiltin.Code != http.StatusConflict || !strings.Contains(delBuiltin.Body.String(), "system_skill_protected") {
 		t.Fatalf("delete builtin system skill = %d (%s), want 409 system_skill_protected", delBuiltin.Code, delBuiltin.Body.String())

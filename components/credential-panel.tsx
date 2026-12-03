@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { Session, Target } from "@/lib/client"
 import { mapWithConcurrency } from "@/lib/console-refresh"
+import { fetchAdminModelPolicy, setPlatformSharedModel, type PlatformModelPolicy } from "@/lib/admin"
 import { randomSession } from "@/lib/gateway"
 import {
   createCredential,
@@ -172,6 +173,7 @@ export function CredentialPanel({
   const [verificationStatuses, setVerificationStatuses] = useState<
     Record<string, VerificationStatus>
   >({})
+  const [modelPolicy, setModelPolicy] = useState<PlatformModelPolicy | null>(null)
 
   const loadController = useRef<AbortController | null>(null)
 
@@ -216,6 +218,14 @@ export function CredentialPanel({
       const nextVersions = Object.fromEntries(versionEntries)
       setRows(nextRows)
       setVersionsByCredential(nextVersions)
+      if (effectiveIsAdmin && !session.demo) {
+        fetchAdminModelPolicy(session).then(
+          (policy) => {
+            if (!signal.aborted) setModelPolicy(policy)
+          },
+          () => {},
+        )
+      }
       setSelectedVersionIDs((current) => {
         const next = { ...current }
         for (const [credentialID, versions] of Object.entries(nextVersions)) {
@@ -247,6 +257,29 @@ export function CredentialPanel({
     load()
     return () => loadController.current?.abort()
   }, [load])
+
+  async function toggleSharedPlatformModel(resource: CredentialResource) {
+    if (mutationRef.current) return
+    mutationRef.current = true
+    setMutating(true)
+    setError("")
+    setNotice("")
+    const isCurrentlyShared = modelPolicy?.shared_credential_id === resource.id
+    try {
+      const next = await setPlatformSharedModel(session, isCurrentlyShared ? "" : resource.id)
+      setModelPolicy(next)
+      setNotice(
+        isCurrentlyShared
+          ? `已取消「${resource.name}」的平台公共模型设置`
+          : `已将「${resource.name}」设为平台公共模型（已开启公共模型的 Agent 将自动继承）`,
+      )
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      mutationRef.current = false
+      setMutating(false)
+    }
+  }
 
   const countsByType = useMemo(() => {
     const counts: Partial<Record<CredentialType, number>> = {}
@@ -366,11 +399,11 @@ export function CredentialPanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-card px-4 py-3">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-card/60 px-4 py-3 sm:px-6">
+        <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <KeyIcon width={17} height={17} className="text-primary" />
-            <h2 className="text-sm font-semibold text-foreground">凭据资源</h2>
+            <KeyIcon width={17} height={17} className="shrink-0 text-primary" />
+            <h2 className="text-base font-semibold tracking-tight text-foreground">凭据资源</h2>
           </div>
           <p className="mt-0.5 text-xs text-muted-foreground">
             {target
@@ -378,7 +411,7 @@ export function CredentialPanel({
               : "我管理的凭据 · 绑定或导入需先选择目标"}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           {target && <SegmentedControl
             value={view}
             onChange={setView}
@@ -415,7 +448,7 @@ export function CredentialPanel({
         <StatusBanner
           tone={modelActivated ? "success" : "info"}
           compact
-          className="flex flex-wrap items-center justify-between gap-2 rounded-none border-x-0 border-t-0 px-4"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-none border-x-0 border-t-0 px-4 sm:px-6"
         >
           <span className="min-w-0 flex-1 text-xs">
             {modelActivated
@@ -436,7 +469,7 @@ export function CredentialPanel({
       <div
         role="group"
         aria-label="按凭据类型筛选"
-        className="flex flex-wrap items-center gap-1.5 border-b bg-muted/20 px-4 py-2"
+        className="flex flex-wrap items-center gap-1.5 border-b bg-card/30 px-4 py-2 sm:px-6"
       >
         <Button
           type="button"
@@ -463,12 +496,12 @@ export function CredentialPanel({
       </div>
 
       {error && (
-        <StatusBanner tone="error" compact className="rounded-none border-x-0 border-t-0 px-4">
+        <StatusBanner tone="error" compact className="rounded-none border-x-0 border-t-0 px-4 sm:px-6">
           {error}
         </StatusBanner>
       )}
       {notice && (
-        <StatusBanner tone="success" compact className="flex items-center gap-2 rounded-none border-x-0 border-t-0 px-4">
+        <StatusBanner tone="success" compact className="flex items-center gap-2 rounded-none border-x-0 border-t-0 px-4 sm:px-6">
           <CheckIcon width={14} height={14} /> {notice}
         </StatusBanner>
       )}
@@ -491,18 +524,18 @@ export function CredentialPanel({
         />
       )}
 
-      <div className="min-h-0 flex-1 overflow-auto">
-        <Table bare className="min-w-full border-collapse text-sm">
-          <TableHeader className="sticky top-0 z-20 bg-card">
+      <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
+        <Table wrapperClassName="rounded-lg border bg-card" className="min-w-full border-collapse text-sm">
+          <TableHeader className="bg-muted/30">
             <TableRow className="hover:bg-transparent">
               <TableHead className="w-60 px-4 py-2.5">名称</TableHead>
               <TableHead className="w-32">类型</TableHead>
-              <TableHead className="w-16">归属</TableHead>
-              <TableHead className="w-20">状态</TableHead>
+              <TableHead className="w-20">归属</TableHead>
+              <TableHead className="w-24">状态</TableHead>
               <TableHead>
                 {view === "target" ? "目标绑定" : "版本 / 目标绑定"}
               </TableHead>
-              <TableHead className="sticky right-0 w-60 border-l bg-card text-right">操作</TableHead>
+              <TableHead className="px-4 text-right">操作</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -548,7 +581,14 @@ export function CredentialPanel({
                 </TableCell>
                 <TableCell className="py-3 align-top text-xs text-foreground">{TYPE_LABELS[resource.type]}</TableCell>
                 <TableCell className="py-3 align-top text-xs text-muted-foreground">
-                  {resource.scope === "platform" ? "平台" : "个人"}
+                  <div className="flex flex-col items-start gap-1">
+                    <span>{resource.scope === "platform" ? "平台" : "个人"}</span>
+                    {resource.type === "modelProvider" &&
+                      resource.scope === "platform" &&
+                      modelPolicy?.shared_credential_id === resource.id && (
+                        <Badge variant="primary">平台公共模型</Badge>
+                      )}
+                  </div>
                 </TableCell>
                 <TableCell className="py-3 align-top">
                   <Badge variant={resource.state === "active" ? "success" : "default"}>
@@ -599,7 +639,7 @@ export function CredentialPanel({
                     </div>
                   )}
                 </TableCell>
-                <TableCell className="sticky right-0 z-10 border-l border-border/60 bg-background py-3 align-top">
+                <TableCell className="px-4 py-3 align-top">
                   <div className="flex flex-wrap justify-end gap-1.5 [&>button]:whitespace-nowrap">
                     <Button size="sm" onClick={() => setAction({ kind: "version", credential: resource, version })}>详情</Button>
                     {target && view === "managed" && resource.state === "active" && canImportFromSecret(resource.type) && (
@@ -648,6 +688,19 @@ export function CredentialPanel({
                             激活
                           </Button>
                         )}
+                        {effectiveIsAdmin &&
+                          resource.type === "modelProvider" &&
+                          resource.scope === "platform" &&
+                          versions.some((v) => v.state === "active") && (
+                            <Button
+                              onClick={() => void toggleSharedPlatformModel(resource)}
+                              disabled={mutating}
+                              variant={modelPolicy?.shared_credential_id === resource.id ? "outline" : "default"}
+                              size="sm"
+                            >
+                              {modelPolicy?.shared_credential_id === resource.id ? "取消公共模型" : "设为公共模型"}
+                            </Button>
+                          )}
                         <Button
                           onClick={() => setAction({ kind: "binding", credential: resource })}
                           disabled={!target || mutating}

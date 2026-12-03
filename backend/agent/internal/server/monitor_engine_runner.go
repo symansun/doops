@@ -13,21 +13,22 @@ import (
 )
 
 type monitorRunPlan struct {
-	ScheduleID   string
-	ScheduleName string
-	TriggerKind  string // scheduled | manual | retest
-	TriggeredBy  string
-	Auth         TokenAuth
-	ScopeMode    string // all_online | targets | tags
-	Targets      []monitorTargetRef
-	Tags         []string
-	Skills       []string
-	Prompt       string
-	Command      string
-	Inputs       map[string]string
-	RawInputs    map[string]any
-	Thresholds   api.MonitorInspectThresholds
-	RetestItems  map[string][]api.MonitorInspectAsset // keyed by cluster/instance
+	ScheduleID        string
+	ScheduleName      string
+	ScheduleCreatedBy string
+	TriggerKind       string // scheduled | manual | retest
+	TriggeredBy       string
+	Auth              TokenAuth
+	ScopeMode         string // all_online | targets | tags
+	Targets           []monitorTargetRef
+	Tags              []string
+	Skills            []string
+	Prompt            string
+	Command           string
+	Inputs            map[string]string
+	RawInputs         map[string]any
+	Thresholds        api.MonitorInspectThresholds
+	RetestItems       map[string][]api.MonitorInspectAsset // keyed by cluster/instance
 }
 
 func (h *GatewayHub) StartMonitorRunner(tickInterval time.Duration) {
@@ -43,7 +44,7 @@ func (h *GatewayHub) StartMonitorRunner(tickInterval time.Duration) {
 			cancel()
 		}
 	}()
-	log.Printf("[gateway] periodic monitor & inspection runner started (tick=%s)", tickInterval)
+	log.Printf("[gateway] periodic monitor runner started (tick=%s)", tickInterval)
 }
 
 // RunDueMonitorSchedules claims due enabled schedules and executes them.
@@ -62,18 +63,19 @@ func (h *GatewayHub) RunDueMonitorSchedules(ctx context.Context, now time.Time) 
 		func(s monitorScheduleRecord) {
 			defer h.monitorRunning.Delete(s.ID)
 			run, _, err := h.ExecuteMonitorRun(ctx, monitorRunPlan{
-				ScheduleID:   s.ID,
-				ScheduleName: s.Name,
-				TriggerKind:  "scheduled",
-				TriggeredBy:  "system",
-				ScopeMode:    s.ScopeMode,
-				Targets:      s.Targets,
-				Tags:         s.Tags,
-				Skills:       s.Skills,
-				Prompt:       s.Prompt,
-				Command:      s.Command,
-				RawInputs:    s.Inputs,
-				Thresholds:   s.Thresholds,
+				ScheduleID:        s.ID,
+				ScheduleName:      s.Name,
+				ScheduleCreatedBy: s.CreatedBy,
+				TriggerKind:       "scheduled",
+				TriggeredBy:       "system",
+				ScopeMode:         s.ScopeMode,
+				Targets:           s.Targets,
+				Tags:              s.Tags,
+				Skills:            s.Skills,
+				Prompt:            s.Prompt,
+				Command:           s.Command,
+				RawInputs:         s.Inputs,
+				Thresholds:        s.Thresholds,
 			})
 			if err != nil {
 				log.Printf("[gateway] scheduled monitor run failed (schedule=%s): %v", s.ID, err)
@@ -200,7 +202,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 		}
 		for _, slug := range plan.Skills {
 			sk, err := h.store.GetPlatformSkill(ctx, lookupAuth, slug)
-			if err != nil || !skillAllowedForMonitorRun(sk, plan.Auth, plan.TriggerKind, plan.ScheduleID != "") {
+			if err != nil || !h.skillAllowedForMonitorPlan(ctx, sk, plan) {
 				continue
 			}
 			drivenSkillSlugs = append(drivenSkillSlugs, sk.Slug)
@@ -247,6 +249,16 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 	hasCommand := plan.Command != ""
 	hasPromptOnly := !hasCommand && plan.Prompt != "" && len(selectedSkills) == 0
 
+	skillHasAnyAllowedTarget := make(map[string]bool, len(selectedSkills))
+	for _, sk := range selectedSkills {
+		for _, tgt := range targets {
+			if allowed, err := h.store.SkillAllowedOnTarget(ctx, sk, tgt.Cluster, tgt.Instance); err == nil && allowed {
+				skillHasAnyAllowedTarget[sk.Slug] = true
+				break
+			}
+		}
+	}
+
 	sem := make(chan struct{}, 4)
 	var wg sync.WaitGroup
 	for _, tgt := range targets {
@@ -261,9 +273,8 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 			if plan.RetestItems != nil {
 				retestAssets = plan.RetestItems[tunnelKey(t.Cluster, t.Instance)]
 			}
-			// A retest carries the asset rows of an older run. The retired native strategies
-			// are translated to the Skill package that owns the capability now; nothing is
-			// re-dispatched through the legacy strategy path (SKILL_FIRST_INSPECTION_SPEC.md 1.1).
+			// A retest carries the asset rows of an older run. Only an explicit
+			// Skill reference can be replayed.
 			var (
 				retestSkills []platformSkillRecord
 				retestSkips  []monitorRetestSkip
@@ -278,7 +289,53 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 					mu.Unlock()
 				}
 			}
-			if len(retestSkills) == 0 && len(retestSkips) == 0 && len(selectedSkills) == 0 && !hasCommand && !hasPromptOnly {
+
+			// Enforce SkillAllowedOnTarget on every (skill, target) pair before
+			// any offline reporting, sync, or execution.
+			targetSkills := make([]platformSkillRecord, 0, len(selectedSkills))
+			var bindingErrors []monitorRunItemRecord
+			makeBindingError := func(sk platformSkillRecord) monitorRunItemRecord {
+				nowMs := time.Now().UnixMilli()
+				item := newSkillRunItem(runID, t, sk, skillCollectorMethod(), tStart)
+				item.FinishedAtMs = nowMs
+				item.DurationMs = nowMs - tStart.UnixMilli()
+				item.Status = "error"
+				item.Reason = "skill_target_not_bound"
+				item.Checks = []api.MonitorInspectCheck{{
+					ID: "skill.binding", Name: sk.Name + " · 挂载范围校验", Category: sk.Category,
+					Status: "critical", Value: "skill_target_not_bound",
+					Detail: fmt.Sprintf("Skill %q 未挂载到目标 %s/%s，已拒绝执行", sk.Slug, t.Cluster, t.Instance),
+				}}
+				return item
+			}
+			for _, sk := range selectedSkills {
+				allowed, err := h.store.SkillAllowedOnTarget(ctx, sk, t.Cluster, t.Instance)
+				if err == nil && allowed {
+					targetSkills = append(targetSkills, sk)
+					continue
+				}
+				if plan.ScopeMode == "targets" || !skillHasAnyAllowedTarget[sk.Slug] {
+					bindingErrors = append(bindingErrors, makeBindingError(sk))
+				}
+			}
+			allowedRetestSkills := make([]platformSkillRecord, 0, len(retestSkills))
+			for _, sk := range retestSkills {
+				allowed, err := h.store.SkillAllowedOnTarget(ctx, sk, t.Cluster, t.Instance)
+				if err == nil && allowed {
+					allowedRetestSkills = append(allowedRetestSkills, sk)
+					continue
+				}
+				bindingErrors = append(bindingErrors, makeBindingError(sk))
+			}
+			if len(bindingErrors) > 0 {
+				mu.Lock()
+				allItems = append(allItems, bindingErrors...)
+				mu.Unlock()
+			}
+			if hasCommand && len(selectedSkills) > 0 && len(targetSkills) == 0 && plan.ScopeMode == "targets" {
+				return
+			}
+			if len(allowedRetestSkills) == 0 && len(retestSkips) == 0 && len(targetSkills) == 0 && !hasCommand && !hasPromptOnly {
 				return
 			}
 
@@ -319,13 +376,13 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 				if hasCommand {
 					appendOffline("shell-command", "自定义命令巡检", "command", "command", "shell_command")
 				}
-				for _, sk := range selectedSkills {
+				for _, sk := range targetSkills {
 					appendOffline(sk.Slug, sk.Name, "skill", "skill:"+sk.Slug, skillCollectorMethod())
 				}
 				if hasPromptOnly {
 					appendOffline("custom-prompt", "提示词巡检", "prompt", "custom_prompt", "agent_prompt")
 				}
-				for _, sk := range retestSkills {
+				for _, sk := range allowedRetestSkills {
 					appendOffline(sk.Slug, sk.Name, "skill", "skill:"+sk.Slug, skillCollectorMethod())
 				}
 				for _, skip := range retestSkips {
@@ -337,7 +394,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 			targetSnapshot := agent.snapshot()
 
 			if hasCommand {
-				item := h.runCommandInspection(ctx, plan.Auth, t, runID, plan.Command, plan.Prompt, selectedSkills)
+				item := h.runCommandInspection(ctx, plan.Auth, t, runID, plan.Command, plan.Prompt, targetSkills)
 				mu.Lock()
 				allItems = append(allItems, item)
 				mu.Unlock()
@@ -345,7 +402,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 				// Every Skill is executed by doagent after the package is synced to
 				// the target Agent. Gateway only selects the package and supplies
 				// validated inputs.
-				for _, sk := range selectedSkills {
+				for _, sk := range targetSkills {
 					var item monitorRunItemRecord
 					if incompatible := skillTargetModeIncompatibility(sk, targetSnapshot); incompatible != "" {
 						mu.Lock()
@@ -388,9 +445,9 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 					mu.Unlock()
 				}
 			}
-			// Retest replay: each legacy asset runs through the Skill package that owns
-			// the retired native strategy; unmappable assets are reported, not dropped.
-			for _, sk := range retestSkills {
+			// Retest replay only runs a Skill that is explicitly recorded on the
+			// prior item and currently allowed on this target.
+			for _, sk := range allowedRetestSkills {
 				var item monitorRunItemRecord
 				if incompatible := skillTargetModeIncompatibility(sk, targetSnapshot); incompatible != "" {
 					mu.Lock()
@@ -596,6 +653,9 @@ func (h *GatewayHub) runCommandInspection(
 	if len(attachedSkills) > 0 {
 		slugs := make([]string, 0, len(attachedSkills))
 		for _, sk := range attachedSkills {
+			if allowed, err := h.store.SkillAllowedOnTarget(ctx, sk, target.Cluster, target.Instance); err != nil || !allowed {
+				continue
+			}
 			_ = h.syncOneSkillToAgent(ctx, auth, target, sk)
 			slugs = append(slugs, sk.Slug)
 		}
@@ -661,7 +721,7 @@ func (h *GatewayHub) runCommandInspection(
 }
 
 // runAgentDrivenSkillInspection syncs a Skill to the target Agent's /root/.agent/skills/<slug>/
-// directory and drives it through doops_agent_prompt (or falls back to a bundled Skill script).
+// directory and drives it through doops_agent_prompt.
 // newSkillRunItem seeds the shared fields of one Skill execution item.
 func newSkillRunItem(runID string, target monitorTargetRef, sk platformSkillRecord, collectorMethod string, started time.Time) monitorRunItemRecord {
 	return monitorRunItemRecord{
@@ -840,7 +900,7 @@ func (h *GatewayHub) runCustomPromptInspection(
 		item.Reason = "ai_unavailable"
 		item.ArtifactFormat = "markdown"
 		item.ArtifactMarkdown = fmt.Sprintf(
-			"### 提示词巡检暂未执行（待配置大模型凭据）\n\n- **目标**：`%s/%s`\n- **提示词**：%s\n- **原因**：`%s`\n\n> 为目标绑定 `modelProvider` 凭据即可自动让 Agent 按提示词执行命令并返回 Markdown+JSON 产物；如需无大模型直接执行，可在「直接执行命令」栏输入 Shell 命令。",
+			"### 提示词巡检暂未执行（待配置大模型凭据）\n\n- **目标**：`%s/%s`\n- **提示词**：%s\n- **原因**：`%s`\n\n> 为目标绑定 `modelProvider` 凭据即可自动让 Agent 按提示词执行命令并返回 Markdown+JSON 产物。",
 			target.Cluster, target.Instance, sanitizeSecretText(title), cleanErr,
 		)
 		item.Checks = []api.MonitorInspectCheck{{
@@ -861,28 +921,13 @@ func (h *GatewayHub) runCustomPromptInspection(
 	return item
 }
 
-// retiredStrategySkillSlugs maps the native strategy identifiers that used to
-// drive inspection to the Skill package that owns the same capability today.
-// The native collectors are retired (SKILL_FIRST_INSPECTION_SPEC.md 1.1 / 2.4);
-// the map only keeps older runs, schedules and retest requests truthful.
-var retiredStrategySkillSlugs = map[string]string{
-	"vm_host":           "inspect-vm-host",
-	"ssh_host":          "inspect-ssh-host",
-	"k8s_cluster":       "inspect-k8s-cluster",
-	"container_runtime": "inspect-container-runtime",
-	"app_service":       "inspect-app-web",
-	"database_service":  "inspect-database",
-}
-
-// skillSlugForRetiredStrategy resolves the Skill package that replaced a legacy
-// native strategy. New runs carry "skill:<slug>" already, which passes through.
-func skillSlugForRetiredStrategy(strategy string) (string, bool) {
+// skillSlugForRetest resolves the Skill package recorded on a prior run.
+func skillSlugForRetest(strategy string) (string, bool) {
 	s := strings.TrimSpace(strategy)
 	if rest, ok := strings.CutPrefix(s, "skill:"); ok {
 		return rest, rest != ""
 	}
-	slug, ok := retiredStrategySkillSlugs[s]
-	return slug, ok
+	return "", false
 }
 
 // skillCollectorMethod reports how a Skill item will be executed.
@@ -954,12 +999,11 @@ func newTargetModeMismatchItem(runID string, target monitorTargetRef, sk platfor
 // Skill package, together with the reason reported to the operator.
 type monitorRetestSkip struct {
 	Asset  api.MonitorInspectAsset
-	Reason string // legacy_strategy_retired | skill_unavailable
+	Reason string // skill_reference_invalid | skill_unavailable
 }
 
-// resolveRetestSkills maps the asset rows of a previous run onto the Skill
-// packages that own their capability. Retesting never re-enters the retired
-// native dispatch path: it either replays the owning Skill or reports why not.
+// resolveRetestSkills maps the asset rows of a previous run onto their Skill
+// packages. An item without an explicit Skill reference cannot be replayed.
 func (h *GatewayHub) resolveRetestSkills(ctx context.Context, auth TokenAuth, assets []api.MonitorInspectAsset) ([]platformSkillRecord, []monitorRetestSkip) {
 	if len(assets) == 0 {
 		return nil, nil
@@ -972,9 +1016,9 @@ func (h *GatewayHub) resolveRetestSkills(ctx context.Context, auth TokenAuth, as
 	skips := make([]monitorRetestSkip, 0)
 	seen := map[string]bool{}
 	for _, a := range assets {
-		slug, ok := skillSlugForRetiredStrategy(a.Strategy)
+		slug, ok := skillSlugForRetest(a.Strategy)
 		if !ok {
-			skips = append(skips, monitorRetestSkip{Asset: a, Reason: "legacy_strategy_retired"})
+			skips = append(skips, monitorRetestSkip{Asset: a, Reason: "skill_reference_invalid"})
 			continue
 		}
 		if seen[slug] {
@@ -995,7 +1039,7 @@ func (h *GatewayHub) resolveRetestSkills(ctx context.Context, auth TokenAuth, as
 // silently drops an asset the platform can no longer inspect.
 func monitorRetestSkipItem(runID string, t monitorTargetRef, skip monitorRetestSkip, started time.Time) monitorRunItemRecord {
 	nowMs := time.Now().UnixMilli()
-	detail := "旧版原生策略 " + skip.Asset.Strategy + " 已退役，且没有 Skill 包接管该能力；请通过 skills 参数指定巡检 Skill"
+	detail := "该巡检项没有有效的 Skill 引用，无法重测；请通过 skills 参数指定巡检 Skill"
 	if skip.Reason == "skill_unavailable" {
 		detail = "该资产对应的 Skill 包不存在或已停用，无法按 Skill 包重测；请在技能库中启用后再重试"
 	}
@@ -1007,7 +1051,7 @@ func monitorRetestSkipItem(runID string, t monitorTargetRef, skip monitorRetestS
 		AssetName:       skip.Asset.AssetName,
 		AssetKind:       skip.Asset.AssetKind,
 		Strategy:        skip.Asset.Strategy,
-		CollectorMethod: "retired_strategy",
+		CollectorMethod: "skill_retest",
 		Status:          "skipped",
 		Reason:          skip.Reason,
 		StartedAtMs:     started.UnixMilli(),

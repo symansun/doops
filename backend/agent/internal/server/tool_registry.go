@@ -158,6 +158,15 @@ func terminalToolSummary(m map[string]interface{}, _ json.RawMessage) string {
 	if term != "" {
 		summary += " term=" + term
 	}
+	if host, _ := m["ssh_host"].(string); strings.TrimSpace(host) != "" {
+		summary += " ssh_host=" + strings.TrimSpace(host)
+	}
+	if machineID, _ := m["machine_id"].(string); strings.TrimSpace(machineID) != "" {
+		summary += " machine_id=" + strings.TrimSpace(machineID)
+	}
+	if credRef, _ := m["credential_ref"].(string); strings.TrimSpace(credRef) != "" {
+		summary += " credential_ref=" + strings.TrimSpace(credRef)
+	}
 	source, _ := m["source"].(string)
 	if strings.ToLower(strings.TrimSpace(source)) == terminalInputSourceAISuggestion {
 		summary += " source=" + terminalInputSourceAISuggestion
@@ -179,8 +188,21 @@ func shellCommandSummary(m map[string]interface{}, _ json.RawMessage) string {
 
 func sshCommandSummary(m map[string]interface{}, _ json.RawMessage) string {
 	host, _ := m["host"].(string)
+	machineID, _ := m["machine_id"].(string)
+	credRef, _ := m["credential_ref"].(string)
 	command, _ := m["command"].([]interface{})
-	return fmt.Sprintf("doops_ssh host=%s remote_args=%d", strings.TrimSpace(host), len(command))
+	var parts []string
+	if strings.TrimSpace(host) != "" {
+		parts = append(parts, "host="+strings.TrimSpace(host))
+	}
+	if strings.TrimSpace(machineID) != "" {
+		parts = append(parts, "machine_id="+strings.TrimSpace(machineID))
+	}
+	if strings.TrimSpace(credRef) != "" {
+		parts = append(parts, "credential_ref="+strings.TrimSpace(credRef))
+	}
+	parts = append(parts, fmt.Sprintf("remote_args=%d", len(command)))
+	return "doops_ssh " + strings.Join(parts, " ")
 }
 
 func agentPromptSummary(m map[string]interface{}, _ json.RawMessage) string {

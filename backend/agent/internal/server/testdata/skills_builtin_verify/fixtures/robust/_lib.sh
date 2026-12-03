@@ -7,7 +7,7 @@ W=${W:-/w}
 OUT=${OUT:-/out}
 CASE=${CASE:-case}
 SHIM=/shim
-PKGS="inspect-vm-host inspect-container-runtime inspect-k8s-cluster inspect-app-web inspect-package-vuln inspect-proxy-evasion"
+PKGS="inspect-host inspect-container-runtime inspect-k8s-cluster inspect-app-web inspect-package-vuln inspect-proxy-evasion"
 
 mkdir -p "$OUT" "$SHIM" 2>/dev/null || true
 

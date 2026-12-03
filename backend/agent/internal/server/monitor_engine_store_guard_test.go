@@ -16,7 +16,7 @@ import (
 // monitorStrategiesJSONDDLDefault is the frozen monitor_schedules DDL line the
 // guard accepts verbatim. Pinning the whole line means an edit that drops the
 // default fails here instead of silently changing what a fresh SQLite row gets.
-const monitorStrategiesJSONDDLDefault = "strategies_json TEXT NOT NULL DEFAULT '[\"vm_host\",\"k8s_cluster\",\"container_runtime\",\"app_service\",\"database_service\"]'"
+const monitorStrategiesJSONDDLDefault = "strategies_json TEXT NOT NULL DEFAULT '[]'"
 
 // TestMonitorStrategiesJSONHasNoRuntimeSQL pins task M-02 of the 11-22 security
 // ledger (dead code / dead flag): SF-09 retired the native strategy selector, so

@@ -23,7 +23,7 @@ prints it to stderr, and proceeds; pass that name again to continue in the same 
 | Sync OCI images | `doops -session <s> registry sync --target <t> --source-registry <src> --target-registry <dst> --tag <release> --image <name>` | Generic target-side `skopeo copy --all`, bounded timeout/retry, and manifest digest verification; auth payloads never enter CLI arguments. `--source-authfile` / `--target-authfile` are optional overrides for the authfile the Gateway delivered to the target. |
 | Build an OCI image | `doops -session <s> image build --target <t> --context <remote-dir> --output oci --output-path <remote-file>` | Generic BuildKit build; supports `--platform` and `--output image --image <ref> --push` for a registry push. |
 | Copy an OCI image | `doops -session <s> image copy --target <t> --source <ref> --destination <ref>` | Generic Skopeo transport-to-transport copy with optional authfiles and raw manifest digest verification. |
-| Run nested SSH safely | `doops -session <s> ssh [--raw\|--quiet] --target <t> --host <user@host> -- <command> [args...]` | Preserves remote argv across nested shells; `--raw` (`--quiet`) keeps stdout pure for pipelines and routes errors/`-verbose` diagnostics to stderr. |
+| Run nested SSH safely | `doops -session <s> ssh [--raw\|--quiet] --target <t> (--host <user@host> [--credential <name>]\|--machine <asset-id>) -- <command> [args...]` | Uses Agent's pure-Go `crypto/ssh` engine; supports password/keyboard-interactive/key auth via managed `--credential` or inventory `--machine` with zero plaintext in CLI args/audit and no publickey prerequisite. |
 | Run a long build | `doops -session <s> exec --bg --target <t> --cmd '<cmd>'` | Submits a Gateway-hosted detached task (requires `detachedBackground`); Ctrl-C releases the stream without stopping the task; the Gateway enforces the maximum task lifetime. |
 | List own background tasks | `doops task list --target <t>` | Owner-scoped detached tasks on the target; no admin override. |
 | Inspect a background task | `doops task status --target <t> --id <audit-id> [--follow]` | Shows status and captured output; `--follow` polls until terminal. |
@@ -35,6 +35,9 @@ prints it to stderr, and proceeds; pass that name again to continue in the same 
 | DoSql change plan | `doops -session <s> sql --target <t> --mode plan --request '<request>'` | Returns business summary, risk and verification evidence without mutation. |
 | DoSql direct SQL | `doops -session <s> sql --target <t> --mode apply [--database <name>] [--credential <name>] --sql '<sql>' [--verify '<read sql>'] [--dry-run]` | `--credential` picks one database credential bound to the target by name or ID, e.g. a migration account for DDL beside a DML-only application account. Supports batches up to 4 MiB, Policy-as-Code (`--policy` or auto-discovered `.dosql/policy.yaml`), per-request `--lock-timeout` (sets both row lock and MySQL MDL `lock_wait_timeout`) and `--statement-timeout`, MySQL `DELIMITER`/`BEGIN..END`/standalone mysqldump `/*!40101 SET ... */`, Oracle PL/SQL `/`, and SQL Server `GO`. Rollback-capable batches execute in one transaction. Postgres rolls back DDL and DML together and runs non-transactional DDL (`CONCURRENTLY`/`VACUUM`) outside a transaction block. MySQL/Oracle commit DDL implicitly: `--dry-run` rejects DDL (`dosql_dry_run_ddl_unsupported`), while real apply automatically splits mixed DDL+DML+session `SET` into ordered segments and reports `segments`, `applied`/`total`, and `implicit_commits` truthfully. Each real apply records automatic statement history, takes a per-database `version` in the hash-chained journal (`$DOOPS_DOSQL_STATE_DIR/versions/v2`, or legacy `$(dirname workspace root)/.doops-dosql-versions`), and persists a `SchemaIR` snapshot for `--mode diff`. MongoDB takes JSON operation documents (`{"collection":"c","op":"updateMany","filter":{},"update":{"$set":{}}}`): writes plus `--verify` share one transaction (`--dry-run` rolls back; replica set required), non-transactional admin ops follow implicit-commit rules, and `$where/$function/$accumulator`/`$out/$merge`/`system.*` are refused. |
 | DoSql table copy | `doops -session <s> sql --target <t> --mode apply --copy-from <src-db> --database <dst-db> --tables a,b [--dry-run]` | The Agent copies whole tables between two databases bound to the same target, so rows never pass through the 200-row result limit or the caller. Both databases must use the same engine (mysql or postgres) and the destination tables must already exist. Source is read in a read-only transaction; all batches (500 rows) insert in one destination transaction, so any failure or `--dry-run` leaves the destination untouched. Counts as one versioned apply on the destination (`dosql_copy_*` errors name the cause). |
+| DoSql cross-target diff | `doops -session <s> sql --mode diff --from-target <t> --to-target <t> [--from-db <name>] [--to-db <name>] [--ignore-comments] [--ignore-collation] [--exclude-tables a,b] [--out-sql <file>] [--fail-on-drift]` | Compares migration history, canonical schema, and optional `--data-manifest <sync-manifest.yaml>` reference tables across two DoOps targets via Gateway `POST /v1/sql/compare` even when the two databases have no network path to each other. Credentials stay strictly isolated per target. `--fail-on-drift` exits with code `2` when drift is detected; destructive DDL is commented out by default (`--comment-destructive=true`). |
+| DoSql offline snapshot & diff | `doops -session <s> sql --target <t> --mode inspect [--database <name>] --out <file>` / `doops -session <s> sql --mode diff --from-file <f1> --to-file <f2> [--out-sql <file>] [--fail-on-drift]` | Exports a credential-free `dosql.bundle/v1` `SchemaBundle` JSON snapshot (`0600`) for air-gapped environments, then compares two local files offline (zero Gateway required) or mixes `--from-file` with an online `--to-target`. |
+| DoSql cross-target data diff | `doops -session <s> sql --mode datadiff --from-target <t> --source <src-db> --target <t> --database <dst-db> --table <tbl> [--key-column k1,k2] [--ignore-columns updated_at] [--generate-fix] [--include-deletes]` | Distributed read-only row diff across two isolated targets (adaptive 2-RTT key digest or k-ary Merkle chunk bisection). Supports composite natural keys and redacts password/secret columns automatically; omits `DELETE` unless `--include-deletes` is explicitly set. |
 | DoSql target discovery | `doops -session <s> sql --target <t> --mode discover` | Uses `mcp_dosql_read` to scan non-Secret target metadata; it never stores connection secrets. |
 | DoSql repository/resource discovery | `doops -session <s> sql --target <t> --mode discover --root <repo> --resources-file <assets.json> --project <id> --environment <id> --dosql-script <path>/dosql-agent.mjs` | Scans the repository's code/config metadata and persists a metadata-only database inventory. |
 | DoWeb read-only inspection | `doops -session <s> web --target <t> --mode check --request '<site/Nginx/TLS/health request>'` | Uses the selected Gateway target and DoWeb evidence path. |
@@ -394,7 +397,22 @@ printf '%s' '<PASSWORD_FROM_SECURE_INPUT>' | \
 ```bash
 doops admin user disable --target <gateway-target> --user-id <user-id> --disabled=true
 doops admin user disable --target <gateway-target> --user-id <user-id> --disabled=false
+doops admin user delete --target <gateway-target> --user-id <user-id>
+doops admin user delete --target <gateway-target> --user <username>
 ```
+
+普通用户不需要管理员代办自己的账号操作。登录控制台后，点击顶栏用户名进入「账号设置」：
+
+- 「修改密码」提交当前密码和新密码。新密码至少 12 个 Unicode 字符，必须同时包含小写字母、
+  大写字母、数字和符号，且不能与当前密码相同；成功后当前账号的全部 token 会被撤销，
+  控制台清除会话并回到登录页。
+- 「停用账号」会立即停用当前账号并撤销全部 token；再次启用只能由平台管理员完成。
+- 「删除账号」是不可逆操作，会先检查活动凭据、平台资源引用和最后一位活跃管理员保护；
+  检查失败时账号保留并显示服务端冲突原因。
+
+账号设置对应 Gateway 的 `POST /v1/account/password`、`POST /v1/account/disable` 和
+`DELETE /v1/account`。这些接口只作用于当前 token 对应的用户。平台管理员维护其他用户时
+继续使用上面的 `doops admin user ...` 命令；管理员接口不会向普通用户开放。
 
 先确认请求对应的精确路由，并检查同名用户：
 
@@ -499,24 +517,20 @@ Use `exec` for deterministic commands, read-only checks, and known deployment sc
   `setsid ./server </dev/null >/var/log/server.log 2>&1 &`，或使用
   `systemd-run --unit=<name> --collect <command>`、容器。长任务优先用
   `exec --bg`，它把输出写入日志文件，不受行长和前台排空影响。
-标准 Agent 镜像提供出站 `ssh` 客户端。多层 SSH 必须使用结构化入口，不能把 SSH
-命令拼进 `exec --cmd` 的单个字符串；这样可在 OpenSSH 边界保留每个远端 argv，避免
-嵌套引号被远端 shell 重解析。这不会创建 SSH target，也不会启动 `sshd`。SSH 目标、
-参数、远端命令和认证材料必须来自当前明确任务，禁止把私钥或密码内联到命令、prompt、
-日志或工作区。
+标准 Agent 镜像提供出站 `ssh` / `sshpass` 客户端；同时 `doops ssh` 与 `doops_terminal` 共享 Agent 内置的纯 Go `crypto/ssh` 统一内核。可以在 `exec` 中直接执行已授权的原生 `ssh` 命令，也可以使用 `doops ssh` 直接通过受管凭据（`--credential`）或机器台账已保存账号（`--machine`）以密码、keyboard-interactive 或可选私钥方式登录无 Agent 主机，**不要求目标机预配 SSH 公钥**。凭据仅由 Gateway 校验权限后经内部私有通道临时下发，Agent 握手前即从磁盘清零销毁，明文绝不进入命令参数、prompt、日志或审计。
 
 ```bash
-doops -session ops ssh --target demo --host ops@app.internal \
-  --option=BatchMode=yes -- bash -lc 'hostname && systemctl status api'
-doops -session ops ssh --raw --target demo --host ops@app.internal \
-  --option=BatchMode=yes -- cat /etc/app/status.json | jq '.status'
+# 方式 1：复用机器台账已保存密码一键登录（自动解析地址与账号，需具备该目标授权且机器可见）
+doops -session ops ssh --target demo --machine asset-001 -- hostname
+
+# 方式 2：使用目标已绑定的受管 opaqueSecret 凭据（含 password / SSH_PASS / private_key）
+doops -session ops ssh --target demo --host ops@app.internal --credential my-ssh-pass -- hostname
+
+# 方式 3：自由透传（支持 -p/--port、-l/--user、-i、-J、-o ConnectTimeout/StrictHostKeyChecking）
+doops -session ops ssh --raw --target demo --host ops@app.internal --option=ConnectTimeout=5 -- cat /etc/app/status.json | jq '.status'
 ```
 
-`--option` 只接受 `-4`、`-6`、`-p`、`-i`，以及 `BatchMode`、`StrictHostKeyChecking`、
-`ConnectTimeout`、`IdentitiesOnly`、`IdentityFile` 和 `Port`。`key=value` 简写会转换为
-`-o<key>=<value>`。会改写目标或执行本地命令的选项会被拒绝。
-CLI 只拦截直接以 `ssh`、`/usr/bin/ssh` 或 `/bin/ssh` 开头的 `exec` 命令，不是完整 Shell
-分析器；包装命令仍须由调用者改用结构化入口。
+使用 `--credential` 或 `--machine` 时，目标 Agent 需声明 `nativeSSH` 能力且不可与 `BatchMode=yes` 同时传入。纯 Go 内核天然区分拨号/鉴权失败（`sshPreExecFailure: true`，退出码 `255`）与远端命令退出码（`1..255`），仅在会话中途断连且未收到远端退出状态时返回 `execution_outcome_unknown`。
 
 `exec` 也可执行明确给出的原生 Helm `upgrade/install/rollback/uninstall`。该路径遵循
 target 授权、session 隔离和完整退出审计，使用命令自身的退出状态与回读结果；它不替代
