@@ -499,7 +499,7 @@ try:
     except subprocess.CalledProcessError as exc:
         source_is_account = os.environ.get("DOOPS_UPGRADE_KUBECONFIG_SOURCE") == "serviceAccount"
         output = (exc.output or b"").decode("utf-8", "replace")
-        if "selfsubjectreview" not in output.lower():
+        if source_is_account and "selfsubjectreview" not in output.lower():
             raise
         if not source_is_account:
             kubeconfig = json.loads(subprocess.check_output(
