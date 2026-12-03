@@ -8,6 +8,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **修复机器台账受管 SSH 凭据按 ID 鉴权误报 `credential_grant_denied` 的问题**：`prepareMachineVaultSSHAuth` 现通过 `CredentialID` 字段向 `AuthorizeCredentialUse` 精确传递已绑定凭据的稳定 ID（同时兼容 `cred_*` 引用），避免将凭据 ID 误按名称匹配导致 `verify_ssh` 与受管 `doops_ssh` 鉴权失败，并补齐真实本地 SSH 服务端端到端回归测试。
+
 ## [0.3.99] — 2026-12-03
 
 ### Added

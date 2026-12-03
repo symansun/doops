@@ -18,6 +18,7 @@ type sshLoginResolveRequest struct {
 	Host          string
 	Port          int
 	Username      string
+	CredentialID  string
 	CredentialRef string
 	MachineID     string
 }
@@ -73,12 +74,13 @@ func (h *GatewayHub) prepareSSHRuntimeAuth(
 	if h == nil || h.store == nil {
 		return nil, errors.New("ssh_auth_unavailable")
 	}
+	credID := strings.TrimSpace(req.CredentialID)
 	credRef := strings.TrimSpace(req.CredentialRef)
 	machineID := strings.TrimSpace(req.MachineID)
-	if credRef != "" && machineID != "" {
+	if (credID != "" || credRef != "") && machineID != "" {
 		return nil, errors.New("ssh_auth_source_conflict: choose either machine_id or credential_ref, not both")
 	}
-	if credRef == "" && machineID == "" {
+	if credID == "" && credRef == "" && machineID == "" {
 		return &preparedSSHAuth{
 			Host:     strings.TrimSpace(req.Host),
 			Port:     req.Port,
@@ -99,13 +101,23 @@ func (h *GatewayHub) prepareManagedCredentialSSHAuth(
 	cluster, instance, sessionID string,
 	req sshLoginResolveRequest,
 ) (*preparedSSHAuth, error) {
+	credID := strings.TrimSpace(req.CredentialID)
 	credRef := strings.TrimSpace(req.CredentialRef)
-	if !validCredentialMetadataToken(credRef, 128) {
+	if credID == "" && strings.HasPrefix(credRef, "cred_") {
+		credID = credRef
+		credRef = ""
+	}
+	if credID != "" {
+		if !validCredentialMetadataToken(credID, 128) {
+			return nil, errors.New("credential_reference_invalid")
+		}
+	} else if !validCredentialMetadataToken(credRef, 128) {
 		return nil, errors.New("credential_reference_invalid")
 	}
 	resolved, err := h.store.AuthorizeCredentialUse(CredentialUseRequest{
-		ActorID:    auth.UserID,
-		Credential: credRef,
+		ActorID:      auth.UserID,
+		CredentialID: credID,
+		Credential:   credRef,
 		Scope: CredentialGrantScope{
 			Cluster:  cluster,
 			Instance: instance,
@@ -172,10 +184,10 @@ func (h *GatewayHub) prepareMachineVaultSSHAuth(
 			username = managed.Username
 		}
 		return h.prepareManagedCredentialSSHAuth(ctx, auth, cluster, instance, sessionID, sshLoginResolveRequest{
-			Host:          host,
-			Port:          port,
-			Username:      username,
-			CredentialRef: managed.CredentialID,
+			Host:         host,
+			Port:         port,
+			Username:     username,
+			CredentialID: managed.CredentialID,
 		})
 	}
 
