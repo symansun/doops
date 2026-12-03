@@ -36,7 +36,11 @@ type auditDocPointer struct {
 type auditDocRecord struct {
 	ID              int64                 `json:"id"`
 	UserID          string                `json:"user_id,omitempty"`
+	Username        string                `json:"username,omitempty"`
 	TokenID         string                `json:"token_id,omitempty"`
+	TokenName       string                `json:"token_name,omitempty"`
+	ClientIP        string                `json:"client_ip,omitempty"`
+	UserAgent       string                `json:"user_agent,omitempty"`
 	Cluster         string                `json:"cluster,omitempty"`
 	Instance        string                `json:"instance,omitempty"`
 	CredentialID    string                `json:"credential_id,omitempty"`
@@ -315,13 +319,15 @@ func (s *GatewayStore) takeInFlightAudit(id int64) (AuditEvent, bool) {
 func (s *GatewayStore) loadAuditEventByID(id int64) (AuditEvent, error) {
 	var ev AuditEvent
 	var action, started, ended, scopeJSON string
-	err := s.readDB().QueryRow(`SELECT id, user_id, token_id, cluster, instance, credential_id,
+	err := s.readDB().QueryRow(`SELECT id, user_id, username, token_id, token_name, client_ip, user_agent,
+		cluster, instance, credential_id,
 		credential_version_id, credential_grant_id, scope_json,
 		resource_version, digest, correlation_id, action, session,
 		command_summary, status, error, tail, bytes_in, bytes_out,
 		model, input_tokens, output_tokens, total_tokens, started_at, ended_at
 		FROM audit_events WHERE id = ?`, id).Scan(
-		&ev.ID, &ev.UserID, &ev.TokenID, &ev.Cluster, &ev.Instance,
+		&ev.ID, &ev.UserID, &ev.Username, &ev.TokenID, &ev.TokenName,
+		&ev.ClientIP, &ev.UserAgent, &ev.Cluster, &ev.Instance,
 		&ev.CredentialID, &ev.VersionID, &ev.GrantID, &scopeJSON,
 		&ev.ResourceVersion, &ev.Digest, &ev.CorrelationID,
 		&action, &ev.Session, &ev.CommandSummary, &ev.Status, &ev.Error, &ev.Tail,
@@ -357,7 +363,11 @@ func auditEventToDocRecord(ev AuditEvent) auditDocRecord {
 	return auditDocRecord{
 		ID:              ev.ID,
 		UserID:          ev.UserID,
+		Username:        ev.Username,
 		TokenID:         ev.TokenID,
+		TokenName:       ev.TokenName,
+		ClientIP:        ev.ClientIP,
+		UserAgent:       ev.UserAgent,
 		Cluster:         ev.Cluster,
 		Instance:        ev.Instance,
 		CredentialID:    ev.CredentialID,
@@ -389,7 +399,11 @@ func docRecordToAuditEvent(rec auditDocRecord) AuditEvent {
 	ev := AuditEvent{
 		ID:              rec.ID,
 		UserID:          rec.UserID,
+		Username:        rec.Username,
 		TokenID:         rec.TokenID,
+		TokenName:       rec.TokenName,
+		ClientIP:        rec.ClientIP,
+		UserAgent:       rec.UserAgent,
 		Cluster:         rec.Cluster,
 		Instance:        rec.Instance,
 		CredentialID:    rec.CredentialID,
@@ -571,6 +585,15 @@ func auditDocMatchesFilter(rec auditDocRecord, filter AuditFilter, ownedCreds ma
 		return false
 	}
 	if v := strings.TrimSpace(filter.UserID); v != "" && rec.UserID != v {
+		return false
+	}
+	if v := strings.TrimSpace(filter.Username); v != "" && rec.Username != v {
+		return false
+	}
+	if v := strings.TrimSpace(filter.TokenID); v != "" && rec.TokenID != v {
+		return false
+	}
+	if v := strings.TrimSpace(filter.ClientIP); v != "" && rec.ClientIP != v {
 		return false
 	}
 	if v := strings.TrimSpace(filter.Cluster); v != "" && rec.Cluster != v {

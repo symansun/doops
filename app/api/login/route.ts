@@ -3,7 +3,7 @@ import {
   gatewayPolicyResponse,
   setGatewaySession,
 } from "@/lib/gateway-policy"
-import { forwardHeaders } from "@/lib/server/console-forward"
+import { forwardClientHeaders } from "@/lib/server/console-forward"
 import { readGatewayIdentity } from "@/lib/server/gateway-identity"
 import { gatewayErrorResponse } from "@/lib/server/gateway-errors"
 import { rejectCrossOriginMutation } from "@/lib/server/same-origin"
@@ -33,14 +33,14 @@ export async function POST(req: Request) {
     // host. Empty when DOOPS_CONSOLE_FORWARD_SECRET or the hop count is unset.
     const res = await fetch(`${gatewayBase}/v1/auth/login`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...forwardHeaders(req) },
+      headers: { ...forwardClientHeaders(req), "Content-Type": "application/json" },
       body: JSON.stringify({ username, password, name: name || "doops-console" }),
       redirect: "manual",
     })
     if (!res.ok) return await gatewayErrorResponse(res)
     const parsed = await res.json().catch(() => null)
     if (typeof parsed?.token !== "string" || !parsed.token) return Response.json({ error: "gateway 登录响应缺少 token" }, { status: 502 })
-    const identity = await readGatewayIdentity(gatewayBase, parsed.token)
+    const identity = await readGatewayIdentity(gatewayBase, parsed.token, req)
     if (identity.error) return identity.error
     const headers = new Headers({
       "Content-Type": "application/json",

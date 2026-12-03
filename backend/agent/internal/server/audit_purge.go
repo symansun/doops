@@ -243,7 +243,7 @@ func (s *GatewayStore) PurgeAuditBefore(auth TokenAuth, before time.Time) (int64
 	if !s.UserIsPlatformAdmin(auth.UserID) {
 		return 0, ErrUnauthorized
 	}
-	result, err := s.purgeAuditBefore(auth.UserID, auth.TokenID, before)
+	result, err := s.purgeAuditBefore(auth, before)
 	return result.Deleted, err
 }
 
@@ -251,14 +251,15 @@ func (s *GatewayStore) PurgeAuditBefore(auth TokenAuth, before time.Time) (int64
 // database access only. HTTP handlers must use PurgeAuditBefore for
 // authorization.
 func (s *GatewayStore) PurgeLocalAuditBefore(before time.Time) (int64, error) {
-	result, err := s.purgeAuditBefore(fmt.Sprintf("local:uid:%d", os.Geteuid()), "", before)
+	actor := fmt.Sprintf("local:uid:%d", os.Geteuid())
+	result, err := s.purgeAuditBefore(TokenAuth{UserID: actor, UserName: actor}, before)
 	return result.Deleted, err
 }
 
 // PurgeExpiredAudit is the scheduled retention entry point. It records the run
 // under AuditRetentionActor, never as a local operator or a Gateway user.
 func (s *GatewayStore) PurgeExpiredAudit(before time.Time) (AuditPurgeResult, error) {
-	return s.purgeAuditBefore(AuditRetentionActor, "", before)
+	return s.purgeAuditBefore(TokenAuth{UserID: AuditRetentionActor, UserName: AuditRetentionActor}, before)
 }
 
 // auditPurgePause runs between deletion batches. Production sleeps the table
@@ -277,10 +278,19 @@ var auditPurgePause = func() { time.Sleep(timeouts.AuditPurgeBatchPause) }
 //     the receipt as an error with the counts already removed.
 //   - Once a batch removes fewer than AuditPurgeBatchSize ordinary rows, the
 //     same transaction proves no eligible row remains as of its commit.
-func (s *GatewayStore) purgeAuditBefore(userID, tokenID string, before time.Time) (AuditPurgeResult, error) {
+func (s *GatewayStore) purgeAuditBefore(auth TokenAuth, before time.Time) (AuditPurgeResult, error) {
 	result := AuditPurgeResult{Before: before.UTC()}
 	cutoff := formatTime(result.Before)
-	purge := auditPurgeSession{store: s, userID: userID, tokenID: tokenID, receipt: auditPurgeReceipt{Before: cutoff}}
+	purge := auditPurgeSession{
+		store:     s,
+		userID:    auth.UserID,
+		username:  sanitizeAuditUsername(auth.UserName),
+		tokenID:   auth.TokenID,
+		tokenName: sanitizeAuditTokenName(auth.TokenName),
+		clientIP:  sanitizeAuditClientIP(auth.ClientIP),
+		userAgent: sanitizeAuditUserAgent(auth.UserAgent),
+		receipt:   auditPurgeReceipt{Before: cutoff},
+	}
 
 	receiptID, err := purge.openReceipt()
 	if err != nil {
@@ -334,11 +344,15 @@ func (p *auditPurgeSession) discardReceipt() error {
 
 // auditPurgeSession is one purge and its receipt. It is confined to one goroutine.
 type auditPurgeSession struct {
-	store   *GatewayStore
-	userID  string
-	tokenID string
-	id      int64
-	receipt auditPurgeReceipt
+	store     *GatewayStore
+	userID    string
+	username  string
+	tokenID   string
+	tokenName string
+	clientIP  string
+	userAgent string
+	id        int64
+	receipt   auditPurgeReceipt
 }
 
 func (p *auditPurgeSession) openReceipt() (int64, error) {
@@ -349,9 +363,10 @@ func (p *auditPurgeSession) openReceipt() (int64, error) {
 	defer tx.Rollback()
 	nowUTC := time.Now().UTC()
 	res, err := tx.Exec(`INSERT INTO audit_events
-		(user_id, token_id, action, session, command_summary, status, error, tail, ended_at, scope_json, started_at_ms, started_at)
-		VALUES (?, ?, 'audit:purge', 'audit-purge', ?, 'running', '', '', '', '', ?, ?)`,
-		p.userID, p.tokenID, "audit:purge before="+p.receipt.Before, nowUTC.UnixMilli(), formatTime(nowUTC))
+		(user_id, username, token_id, token_name, client_ip, user_agent, action, session, command_summary, status, error, tail, ended_at, scope_json, started_at_ms, started_at)
+		VALUES (?, ?, ?, ?, ?, ?, 'audit:purge', 'audit-purge', ?, 'running', '', '', '', '', ?, ?)`,
+		p.userID, p.username, p.tokenID, p.tokenName, p.clientIP, p.userAgent,
+		"audit:purge before="+p.receipt.Before, nowUTC.UnixMilli(), formatTime(nowUTC))
 	if err != nil {
 		return 0, err
 	}

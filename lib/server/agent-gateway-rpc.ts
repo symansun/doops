@@ -8,6 +8,7 @@ export interface AgentGatewayContext {
   cluster: string
   instance: string
   sessionId: string
+  clientHeaders?: Record<string, string>
 }
 
 export interface AgentGatewayUpdate {
@@ -79,7 +80,10 @@ export function agentGatewayCall(
     const url = new URL(`${toWsBase(context.gateway)}/v1/rpc`)
     url.searchParams.set("cluster", context.cluster)
     url.searchParams.set("instance", context.instance)
-    const ws = new WebSocket(url, { headers: { Authorization: `Bearer ${context.token}` }, followRedirects: false })
+    const ws = new WebSocket(url, {
+      headers: { ...(context.clientHeaders || {}), Authorization: `Bearer ${context.token}` },
+      followRedirects: false,
+    })
     let timer = setTimeout(() => fail(new AgentGatewayError("Gateway 未返回连接结果")), 45_000)
     let dispatched = false
     let terminal = false

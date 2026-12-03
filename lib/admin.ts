@@ -48,6 +48,8 @@ export interface AdminToken {
   prefix: string
   revoked: boolean
   expires_at?: string
+  last_used_at?: string
+  last_used_ip?: string
   created_at?: string
 }
 

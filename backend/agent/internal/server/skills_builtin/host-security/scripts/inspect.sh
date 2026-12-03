@@ -41,9 +41,97 @@ if SENSITIVITY not in ("standard", "strict"):
     SENSITIVITY = "standard"
 
 MINER_PATTERNS = (
-    "xmrig", "minerd", "cpuminer", "nbminer", "t-rex", "lolminer",
-    "gminer", "phoenixminer", "ethminer", "kdevtmpfsi", "kinsing", "cryptonight",
+    "xmrig", "xmr-stak", "xmrstak", "minerd", "cpuminer", "ethminer",
+    "cgminer", "bfgminer", "ccminer", "t-rex", "nbminer", "gminer",
+    "lolminer", "phoenixminer", "nanominer", "teamredminer", "srbminer",
+    "bzminer", "rigel", "onezerominer", "dynexsolve", "aleo-prover",
+    "peakminer", "kinsing", "kdevtmpfsi", "kthreaddk", "kworkerds",
+    "watchbog", "c3pool", "moneroocean", "cryptonight", "coinhive",
+    "minergate", "nicehash", "unmineable", "hellminer", "verusminer",
+    "wildrig", "qubic-miner", "ore-miner",
 )
+MINER_BIN_RE = re.compile(
+    r"(^|[/\s_.-])(" + "|".join(re.escape(x) for x in MINER_PATTERNS) + r")(?:[._-][0-9a-z_-]{1,24})?($|[/\s_.-])",
+    re.IGNORECASE,
+)
+MINER_ARG_RE = re.compile(
+    r"stratum2?\+(?:tcp|ssl)://|"
+    r"--donate-level(?:=|\s)|--randomx|--rig-id(?:=|\s)|"
+    r"--coin(?:=|\s+)(?:monero|xmr|eth|etc|rvn|ergo|kaspa|zephyr|aleo|pearl)\b|"
+    r"--algo(?:rithm)?(?:=|\s+)(?:randomx|rx/|cn/|cryptonight|ethash|etchash|kawpow|pearlhash|autolykos2?|kheavyhash)\b|"
+    r"\b(?:supportxmr|minexmr|xmrpool|c3pool|moneroocean|nanopool|f2pool|hashvault|herominers|2miners|poolin|antpool|viabtc|nicehash|unmineable|woolypooly|flexpool|ethermine)\.(?:com|org|net|io|me|cc|xyz)\b|"
+    r"f0VMRg[A-Za-z0-9+/=]{20,}",
+    re.IGNORECASE,
+)
+GPU_MINER_UTIL_MIN = 85.0
+GPU_MINER_MEM_MAX_PCT = 5.0
+GPU_MINER_MEM_MAX_MIB = 512.0
+CPU_LOW_MEM_MAX_MIB = 256.0
+CPU_ANOMALY_MIN_ETIMES = 120
+RANDOMX_LOCKED_MEM_MIN_MIB = 256.0
+BENIGN_CPU_COMMS = {
+    "cc1", "cc1plus", "gcc", "g++", "clang", "clang++", "ld", "lld", "as",
+    "go", "compile", "link", "rustc", "cargo", "javac", "cmake", "make", "ninja",
+    "gzip", "pigz", "zstd", "xz", "bzip2", "tar", "ffmpeg", "systemd", "kubelet",
+    "kube-apiserver", "kube-controller", "kube-scheduler", "etcd", "containerd",
+    "dockerd", "runc", "calico-node", "coredns", "prometheus", "nginx", "envoy",
+}
+BENIGN_LARGE_MEM_COMMS = {
+    "mysqld", "mariadbd", "postgres", "redis-server", "mongod",
+    "clickhouse-serv", "java", "beam.smp", "qemu-system-x86",
+    "tritonserver", "ollama", "vllm", "minio",
+}
+TRUSTED_OPT_PREFIXES = (
+    "/opt/conda/", "/opt/nvidia/", "/opt/cuda/", "/opt/venv/", "/opt/pytorch/",
+    "/opt/tritonserver/", "/opt/vllm/", "/opt/ollama/", "/opt/intel/", "/opt/rocm/",
+    "/opt/containerd/", "/opt/cni/", "/opt/google/", "/opt/aws/", "/opt/qcloud/",
+    "/opt/aegis/", "/opt/java/", "/opt/jdk/", "/opt/node/", "/opt/go/", "/opt/python/",
+)
+PROTECTED_OPT_DIRNAMES = {
+    "containerd", "cni", "nvidia", "cuda", "conda", "intel", "rocm", "google",
+    "aws", "azure", "qcloud", "alibaba", "aegis", "tencent", "java", "jdk",
+}
+
+
+def is_untrusted_exe(path):
+    if not path:
+        return False
+    p = path.strip()
+    is_del = p.endswith(" (deleted)")
+    bp = p[:-10].strip() if is_del else p
+    if bp.startswith(("/tmp/", "/var/tmp/", "/dev/shm/", "/run/shm/", "/memfd:")):
+        return True
+    if is_del:
+        return not bp.startswith(("/usr/bin/", "/usr/sbin/", "/usr/lib/", "/bin/", "/sbin/"))
+    if bp.startswith("/opt/") and not bp.startswith(TRUSTED_OPT_PREFIXES):
+        if re.search(r"/(?:venv|\.venv|conda|miniconda\d*|anaconda\d*|env)/bin/(?:python[\d.]*|node|java)$", bp):
+            return False
+        return True
+    return os.path.basename(bp.split(" ", 1)[0]).startswith(".")
+
+
+def read_proc_extra(pid):
+    out = {"exe": "", "vmlck_mib": 0.0, "anon_huge_mib": 0.0}
+    if not str(pid).isdigit():
+        return out
+    try:
+        out["exe"] = os.readlink(f"/proc/{pid}/exe")
+    except Exception:
+        pass
+    try:
+        with open(f"/proc/{pid}/status", "r", encoding="utf-8", errors="ignore") as f:
+            for ln in f:
+                if ln.startswith("VmLck:"):
+                    ps = ln.split()
+                    if len(ps) >= 2:
+                        out["vmlck_mib"] = round(float(ps[1]) / 1024.0, 1)
+                elif ln.startswith("AnonHugePages:"):
+                    ps = ln.split()
+                    if len(ps) >= 2:
+                        out["anon_huge_mib"] = round(float(ps[1]) / 1024.0, 1)
+    except Exception:
+        pass
+    return out
 PROXY_NAMES = (
     "clash", "mihomo", "v2ray", "xray", "sing-box",
     "frpc", "frps", "nps", "npc", "trojan", "ss-local", "shadowsocks", "ngrok",
@@ -81,29 +169,84 @@ pending_updates = 0
 updates_note = ""
 
 my_pid = str(os.getpid())
-ps_rc, ps_out = run_rc(["ps", "-eo", "pid=,comm=,args="])
+cpu_cores = os.cpu_count() or 2
+high_cpu_thresh = 85.0 if cpu_cores <= 2 else 150.0
+ps_rc, ps_out = run_rc(["ps", "-eo", "pid=,comm=,%cpu=,rss=,etimes=,args="])
+if ps_rc != 0 or not ps_out.strip():
+    ps_rc, ps_out = run_rc(["ps", "-eo", "pid=,comm=,args="])
 ps_note = "" if ps_rc == 0 else f"ps 执行失败（rc={ps_rc}）"
 
 for line in ps_out.splitlines():
-    parts = line.strip().split(None, 2)
-    if len(parts) < 2:
+    stripped = line.strip()
+    if not stripped:
         continue
-    pid, comm = parts[0], parts[1]
-    args = parts[2] if len(parts) > 2 else comm
+    # Support both rich 6-column Linux ps (pid comm %cpu rss etimes args) and 3-column fallback
+    parts6 = stripped.split(None, 5)
+    cpu_pct = 0.0
+    rss_mib = -1.0
+    etimes = 0
+    if len(parts6) >= 6:
+        try:
+            cpu_pct = float(parts6[2])
+            rss_mib = round(float(parts6[3]) / 1024.0, 1)
+            etimes = int(parts6[4])
+            pid, comm, args = parts6[0], parts6[1], parts6[5]
+        except ValueError:
+            parts3 = stripped.split(None, 2)
+            if len(parts3) < 2:
+                continue
+            pid, comm = parts3[0], parts3[1]
+            args = parts3[2] if len(parts3) > 2 else comm
+    else:
+        parts3 = stripped.split(None, 2)
+        if len(parts3) < 2:
+            continue
+        pid, comm = parts3[0], parts3[1]
+        args = parts3[2] if len(parts3) > 2 else comm
     if pid == my_pid or "inspect.sh" in args:
         continue
     low = (comm + " " + args).lower()
-    for kw in MINER_PATTERNS:
-        if re.search(rf"(^|[/\s_-]){re.escape(kw)}($|[/\s_.-])", low):
-            item = {"category": "mining", "severity": "critical", "pid": pid, "comm": comm, "reason": f"命中挖矿特征 {kw}"}
+    m_bin = MINER_BIN_RE.search(low)
+    m_arg = MINER_ARG_RE.search(args)
+    if m_bin or m_arg:
+        hit_label = m_bin.group(2) if m_bin else (m_arg.group(0)[:48])
+        reason = f"命中挖矿特征 {hit_label}" if m_bin else f"命中挖矿/载荷参数特征 {hit_label}"
+        item = {"category": "mining", "severity": "critical", "pid": pid, "comm": comm, "reason": reason}
+        mining_suspects.append(item)
+        findings.append(item)
+    elif cpu_pct >= high_cpu_thresh and etimes >= CPU_ANOMALY_MIN_ETIMES and rss_mib >= 0.0:
+        extra = read_proc_extra(pid)
+        exe_path = extra["exe"]
+        vmlck_mib = extra["vmlck_mib"]
+        anon_huge_mib = extra["anon_huge_mib"]
+        untrusted = is_untrusted_exe(exe_path) or is_untrusted_exe(args.split()[0] if args else "")
+        comm_l = comm.lower()
+        if rss_mib <= CPU_LOW_MEM_MAX_MIB and comm_l not in BENIGN_CPU_COMMS:
+            sev = "critical" if untrusted else "warning"
+            item = {
+                "category": "mining",
+                "severity": sev,
+                "pid": pid,
+                "comm": comm,
+                "reason": f"CPU 高算力低内存行为异常（CPU {cpu_pct:.0f}% / RSS {rss_mib:.0f} MiB，疑似伪装矿工或爆破程序）",
+            }
             mining_suspects.append(item)
             findings.append(item)
-            break
-    else:
-        if SENSITIVITY == "strict" and (args.startswith("/tmp/") or args.startswith("/dev/shm/") or " /tmp/." in args):
-            item = {"category": "mining", "severity": "warning", "pid": pid, "comm": comm, "reason": "临时目录直接执行的进程（严格模式告警）"}
+        elif (vmlck_mib >= RANDOMX_LOCKED_MEM_MIN_MIB or anon_huge_mib >= 512.0) and comm_l not in BENIGN_LARGE_MEM_COMMS:
+            sev = "critical" if untrusted else "warning"
+            item = {
+                "category": "mining",
+                "severity": sev,
+                "pid": pid,
+                "comm": comm,
+                "reason": f"CPU 高算力 + 大页/锁定内存行为异常（CPU {cpu_pct:.0f}% / VmLck {vmlck_mib:.0f} MiB，疑似 RandomX 挖矿）",
+            }
             mining_suspects.append(item)
             findings.append(item)
+    elif SENSITIVITY == "strict" and (args.startswith("/tmp/") or args.startswith("/dev/shm/") or " /tmp/." in args):
+        item = {"category": "mining", "severity": "warning", "pid": pid, "comm": comm, "reason": "临时目录直接执行的进程（严格模式告警）"}
+        mining_suspects.append(item)
+        findings.append(item)
 
     if CHECK_PROXY:
         for kw in PROXY_NAMES:
@@ -112,6 +255,106 @@ for line in ps_out.splitlines():
                 proxy_suspects.append(item)
                 findings.append(item)
                 break
+
+# GPU high-compute / tiny-VRAM miner signature + GPU process name check (strictly read-only).
+nvsmi_prefix = None
+if shutil.which("nvidia-smi"):
+    nvsmi_prefix = ["nvidia-smi"]
+elif shutil.which("nsenter") and os.path.isdir("/proc/1/ns"):
+    rc_nv, _ = run_rc(["nsenter", "-t", "1", "-m", "--", "nvidia-smi", "-L"], timeout=4)
+    if rc_nv == 0:
+        nvsmi_prefix = ["nsenter", "-t", "1", "-m", "--", "nvidia-smi"]
+
+if nvsmi_prefix:
+    grc, gout = run_rc(
+        nvsmi_prefix + ["--query-gpu=index,name,utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"],
+        timeout=5,
+    )
+    gpu_high_low_cards = []
+    if grc == 0 and gout.strip():
+        for gline in gout.splitlines():
+            cols = [c.strip() for c in gline.split(",")]
+            if len(cols) < 5:
+                continue
+            try:
+                gutil = float(cols[2])
+                gmem_u = float(cols[3])
+                gmem_t = float(cols[4])
+            except ValueError:
+                continue
+            gmem_pct = (gmem_u / gmem_t) * 100.0 if gmem_t > 0 else 0.0
+            if gutil >= GPU_MINER_UTIL_MIN and (gmem_pct <= GPU_MINER_MEM_MAX_PCT or gmem_u <= GPU_MINER_MEM_MAX_MIB):
+                gpu_high_low_cards.append((cols[0], cols[1], gutil, gmem_u, gmem_t, gmem_pct))
+    prc_gpu, pout_gpu = run_rc(
+        nvsmi_prefix + ["--query-compute-apps=pid,process_name,used_gpu_memory", "--format=csv,noheader,nounits"],
+        timeout=5,
+    )
+    seen_miner_pids = {x.get("pid") for x in mining_suspects}
+    gpu_miner_found = False
+    if prc_gpu == 0 and pout_gpu.strip():
+        for pline in pout_gpu.splitlines():
+            cols = [c.strip() for c in pline.split(",")]
+            if len(cols) < 3:
+                continue
+            gpid, gproc = cols[0], os.path.basename(cols[1]) if cols[1] else "unknown"
+            m_gpu = MINER_BIN_RE.search(cols[1]) or MINER_BIN_RE.search(gproc)
+            gextra = read_proc_extra(gpid)
+            gpu_untrusted = is_untrusted_exe(cols[1]) or is_untrusted_exe(gextra["exe"])
+            if m_gpu or gpu_untrusted:
+                gpu_miner_found = True
+                if gpid not in seen_miner_pids:
+                    rsn = f"GPU 计算进程命中挖矿特征 {m_gpu.group(2)}" if m_gpu else f"GPU 计算进程来自非信任/已删除路径（{gextra['exe'] or cols[1]}）"
+                    item = {"category": "mining", "severity": "critical", "pid": gpid, "comm": gproc, "reason": rsn}
+                    mining_suspects.append(item)
+                    findings.append(item)
+                    seen_miner_pids.add(gpid)
+    if gpu_high_low_cards and not gpu_miner_found:
+        for idx, gname, gutil, gmem_u, gmem_t, gmem_pct in gpu_high_low_cards[:4]:
+            item = {
+                "category": "mining",
+                "severity": "warning",
+                "pid": "-",
+                "comm": f"GPU{idx}",
+                "reason": f"GPU{idx}({gname}) 算力 {gutil:.0f}% 但显存仅 {gmem_u:.0f}/{gmem_t:.0f} MiB ({gmem_pct:.1f}%)，符合 GPU 挖矿高算力低显存特征",
+            }
+            mining_suspects.append(item)
+            findings.append(item)
+
+# Residual known miner binary check on host/local staging directories (bounded, read-only).
+residual_roots = []
+if os.path.isdir("/proc/1/root/opt") and os.path.realpath("/proc/1/root") != "/":
+    residual_roots = ["/proc/1/root/opt", "/proc/1/root/tmp", "/proc/1/root/var/tmp", "/proc/1/root/dev/shm"]
+else:
+    residual_roots = ["/opt", "/tmp", "/var/tmp", "/dev/shm"]
+seen_res_paths = set()
+for root_dir in residual_roots:
+    if not os.path.isdir(root_dir):
+        continue
+    max_depth = 4 if root_dir.endswith("/opt") else 2
+    stack = [(root_dir, 0)]
+    scanned_dirs = 0
+    while stack and len(seen_res_paths) < 8 and scanned_dirs < 120:
+        cur_dir, depth = stack.pop()
+        scanned_dirs += 1
+        try:
+            entries = list(os.scandir(cur_dir))[:120]
+        except Exception:
+            continue
+        for ent in entries:
+            if ent.is_file(follow_symlinks=False):
+                if MINER_BIN_RE.search(ent.name):
+                    disp = ent.path.replace("/proc/1/root", "") or ent.path
+                    if disp not in seen_res_paths:
+                        seen_res_paths.add(disp)
+                        item = {"category": "mining", "severity": "warning", "pid": "-", "comm": ent.name[:48], "reason": f"磁盘残留疑似挖矿文件 {disp}"}
+                        mining_suspects.append(item)
+                        findings.append(item)
+                        if len(seen_res_paths) >= 8:
+                            break
+            elif ent.is_dir(follow_symlinks=False) and depth + 1 < max_depth:
+                if root_dir.endswith("/opt") and depth == 0 and ent.name.lower() in PROTECTED_OPT_DIRNAMES:
+                    continue
+                stack.append((ent.path, depth + 1))
 
 if CHECK_PROXY:
     port_cmd = ["ss", "-tlnH"] if shutil.which("ss") else (["netstat", "-tln"] if shutil.which("netstat") else None)

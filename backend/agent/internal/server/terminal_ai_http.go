@@ -174,8 +174,6 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 
 	// Fail closed if audit persistence is unavailable before decrypting any credential.
 	auditID, err := h.store.StartAudit(AuditEvent{
-		UserID:         auth.UserID,
-		TokenID:        auth.TokenID,
 		Cluster:        req.Cluster,
 		Instance:       req.Instance,
 		CredentialID:   binding.Resource.ID,
@@ -184,7 +182,7 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 		Action:         GatewayAction("terminal:ai"),
 		Session:        req.SessionID,
 		CommandSummary: summarizeTerminalAIQuestion(req.Action, req.Question),
-	})
+	}.withAuth(auth))
 	if err != nil {
 		writeDoopsError(w, http.StatusInternalServerError, "", doopsErrorResponse{
 			Error:   "credential_audit_unavailable",

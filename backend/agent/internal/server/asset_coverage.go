@@ -175,7 +175,7 @@ func (h *GatewayHub) HandleAssetCoverage(w http.ResponseWriter, r *http.Request)
 				action = req.Action
 			}
 		}
-		audit, err = s.StartAudit(AuditEvent{UserID: auth.UserID, TokenID: auth.TokenID, Session: "asset-coverage", Action: GatewayAction("inventory:coverage:" + action)})
+		audit, err = s.StartAudit(AuditEvent{Session: "asset-coverage", Action: GatewayAction("inventory:coverage:" + action)}.withAuth(auth))
 	}
 	if err == nil {
 		report, err = s.coverageTransaction(r, auth, q, req, audit, parseErr)

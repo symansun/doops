@@ -439,12 +439,10 @@ func (h *GatewayHub) applyPlatformMCPMutation(ctx context.Context, auth TokenAut
 	isAdmin := h.store.UserIsPlatformAdmin(auth.UserID)
 	slug := strings.ToLower(strings.TrimSpace(req.Slug))
 	auditID, _ := h.store.StartAudit(AuditEvent{
-		UserID:         auth.UserID,
-		TokenID:        auth.TokenID,
 		Action:         GatewayAction("mcp:" + req.Action),
 		Session:        "mcp-registry",
 		CommandSummary: fmt.Sprintf("action=%s slug=%s", req.Action, slug),
-	})
+	}.withAuth(auth))
 	finish := func(errCode string) {
 		if auditID <= 0 {
 			return

@@ -148,7 +148,9 @@ func (h *GatewayHub) prepareManagedCredentialSSHAuth(
 	cleanup := func() {
 		cleanCtx, cancel := context.WithTimeout(withoutReconnectWait(context.WithoutCancel(ctx)), 10*time.Second)
 		defer cancel()
-		_ = h.cleanupRuntimeOpaqueVersion(cleanCtx, matReq)
+		if h.cleanupRuntimeOpaqueVersion(cleanCtx, matReq) == nil {
+			_ = h.store.MarkCredentialMaterializationCleaned(matReq)
+		}
 	}
 	return &preparedSSHAuth{
 		Host:       strings.TrimSpace(req.Host),
@@ -252,7 +254,9 @@ func (h *GatewayHub) prepareMachineVaultSSHAuth(
 	cleanup := func() {
 		cleanCtx, cancel := context.WithTimeout(withoutReconnectWait(context.WithoutCancel(ctx)), 10*time.Second)
 		defer cancel()
-		_ = h.cleanupRuntimeOpaqueVersion(cleanCtx, matReq)
+		if h.cleanupRuntimeOpaqueVersion(cleanCtx, matReq) == nil {
+			_ = h.store.MarkCredentialMaterializationCleaned(matReq)
+		}
 	}
 
 	host := strings.TrimSpace(req.Host)

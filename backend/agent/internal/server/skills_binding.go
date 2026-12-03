@@ -464,12 +464,10 @@ func (h *GatewayHub) executeSkillSetTargets(
 ) {
 	slug = strings.ToLower(strings.TrimSpace(slug))
 	auditID, _ := h.store.StartAudit(AuditEvent{
-		UserID:         auth.UserID,
-		TokenID:        auth.TokenID,
 		Action:         GatewayAction("skill:set_targets"),
 		Session:        "skills-registry",
 		CommandSummary: fmt.Sprintf("action=set_targets slug=%s mode=%s targets=%d", slug, strings.TrimSpace(rawMode), len(rawTargets)),
-	})
+	}.withAuth(auth))
 	auditStatus := "success"
 	auditErr := ""
 	defer func() {

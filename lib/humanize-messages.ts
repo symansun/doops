@@ -497,6 +497,9 @@ export function formatMonitorIssuesForDisplay(
 /* ============================ 审计记录与内部任务文案 ============================ */
 
 const AUDIT_ACTION_LABELS: Record<string, { full: string; compact: string }> = {
+  "auth:login": { full: "密码登录", compact: "登录" },
+  "auth:login_failed": { full: "登录失败", compact: "失败" },
+  "auth:login_rate_limited": { full: "登录限流", compact: "限流" },
   exec: { full: "命令执行", compact: "命令" },
   shell: { full: "命令执行", compact: "命令" },
   ask: { full: "AI 助手", compact: "AI" },
@@ -516,6 +519,7 @@ const AUDIT_ACTION_LABELS: Record<string, { full: string; compact: string }> = {
   clean_workspace: { full: "清理工作区", compact: "清理" },
   proxy: { full: "代理转发", compact: "代理" },
   "agent:upgrade": { full: "Agent 升级", compact: "升级" },
+  "background:cancel": { full: "停止后台任务", compact: "停止" },
   "audit:purge": { full: "审计清理", compact: "清理" },
   "targets:list": { full: "节点列表", compact: "列表" },
   "credential:create": { full: "新建凭据", compact: "凭据" },
@@ -526,6 +530,7 @@ const AUDIT_ACTION_LABELS: Record<string, { full: string; compact: string }> = {
   "credential:rotate": { full: "凭据轮换", compact: "轮换" },
   "credential:revoke": { full: "凭据吊销", compact: "吊销" },
   "credential:audit": { full: "凭据审计", compact: "审计" },
+  account: { full: "账号管理", compact: "账号" },
   admin: { full: "平台管理", compact: "管理" },
   "edge:admin": { full: "边缘通道管理", compact: "通道" },
   "edge:view": { full: "查看边缘通道", compact: "通道" },
@@ -570,7 +575,9 @@ const INTERNAL_TOOL_DESCRIPTIONS: Record<string, { label: string; compactAction:
   doops_check_deployment: { label: "自动校验部署状态", compactAction: "检查" },
 }
 
-export function humanizeAuditActor(userId?: string): string {
+export function humanizeAuditActor(userId?: string, username?: string): string {
+  const cleanName = (username || "").trim()
+  if (cleanName && cleanName !== "internal" && cleanName !== "system") return cleanName
   const trimmed = (userId || "").trim()
   if (!trimmed || trimmed === "internal" || trimmed === "system") return "系统自动"
   return trimmed

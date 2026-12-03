@@ -46,12 +46,24 @@ func (h *GatewayHub) HandleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid login request", http.StatusBadRequest)
 		return
 	}
-	now := time.Now()
-	clientIP := loginClientIP(r)
-	if forwarded := consoleForwardedIP(r, h.opts.ConsoleForwardSecret, now); forwarded != "" {
-		clientIP = forwarded
-	}
+	now := time.Now().UTC()
+	clientIP := requestClientIP(r, h.opts.ConsoleForwardSecret, now)
+	userAgent := sanitizeAuditUserAgent(r.UserAgent())
+	attemptedUser := sanitizeAuditUsername(req.Username)
 	if h.loginFailures.limited(clientIP, req.Username, now, h.opts.LoginFailureLimit, h.opts.LoginFailureWindow) {
+		h.recordBestEffortAuthAudit(AuditEvent{
+			Username:       attemptedUser,
+			ClientIP:       clientIP,
+			UserAgent:      userAgent,
+			Action:         ActionAuthLoginRateLimited,
+			Session:        "auth-login",
+			CommandSummary: "auth:login_rate_limited",
+			StartedAt:      now,
+		}, AuditFinish{
+			Status:  "blocked",
+			Error:   "gateway_login_rate_limited",
+			EndedAt: time.Now().UTC(),
+		})
 		w.Header().Set("Retry-After", "60")
 		writeDoopsError(w, http.StatusTooManyRequests, "", doopsErrorResponse{
 			Error:      "rate_limited",
@@ -65,10 +77,49 @@ func (h *GatewayHub) HandleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	user, err := h.store.VerifyUserPassword(req.Username, req.Password)
 	if err != nil {
 		if !errors.Is(err, ErrUnauthorized) {
+			h.recordBestEffortAuthAudit(AuditEvent{
+				Username:       attemptedUser,
+				ClientIP:       clientIP,
+				UserAgent:      userAgent,
+				Action:         ActionAuthLoginFailed,
+				Session:        "auth-login",
+				CommandSummary: "auth:login_failed auth_unavailable",
+				StartedAt:      now,
+			}, AuditFinish{
+				Status:  "error",
+				Error:   "gateway_auth_unavailable",
+				EndedAt: time.Now().UTC(),
+			})
 			writeGatewayAuthError(w, `Bearer realm="doops-gateway"`, err)
 			return
 		}
 		h.loginFailures.record(clientIP, req.Username, now, h.opts.LoginFailureWindow)
+		failedEvent := AuditEvent{
+			Username:       attemptedUser,
+			ClientIP:       clientIP,
+			UserAgent:      userAgent,
+			Action:         ActionAuthLoginFailed,
+			Session:        "auth-login",
+			CommandSummary: "auth:login_failed invalid_credentials",
+			StartedAt:      now,
+		}
+		failedFinish := AuditFinish{
+			Status:  "error",
+			Error:   "gateway_login_invalid_credentials",
+			EndedAt: time.Now().UTC(),
+		}
+		if subjectID, subjectName, disabled, found := h.store.lookupLoginAuditSubject(req.Username); found {
+			failedEvent.UserID = subjectID
+			if subjectName != "" {
+				failedEvent.Username = sanitizeAuditUsername(subjectName)
+			}
+			if disabled {
+				failedEvent.CommandSummary = "auth:login_failed user_disabled"
+				failedFinish.Status = "blocked"
+				failedFinish.Error = "gateway_login_user_disabled"
+			}
+		}
+		h.recordBestEffortAuthAudit(failedEvent, failedFinish)
 		writeDoopsError(w, http.StatusUnauthorized, "", doopsErrorResponse{
 			Error:      "unauthorized",
 			Code:       "gateway_login_invalid_credentials",
@@ -96,6 +147,26 @@ func (h *GatewayHub) HandleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "failed to create token", http.StatusInternalServerError)
 		return
 	}
+	if err := h.recordStrictAuthAudit(AuditEvent{
+		UserID:         user.ID,
+		Username:       user.Name,
+		TokenID:        token.ID,
+		TokenName:      token.Name,
+		ClientIP:       clientIP,
+		UserAgent:      userAgent,
+		Action:         ActionAuthLogin,
+		Session:        "auth-login",
+		CommandSummary: "auth:login",
+		StartedAt:      now,
+	}, AuditFinish{
+		Status:  "success",
+		EndedAt: time.Now().UTC(),
+	}); err != nil {
+		_ = h.store.RevokeToken(token.ID)
+		http.Error(w, "audit_unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	h.store.TouchTokenUsage(token.ID, clientIP, time.Now().UTC())
 	if revoked, err := h.store.RevokeExcessPasswordLoginTokens(user.ID, token.ID, passwordLoginTokenCap, time.Now().UTC()); err != nil {
 		log.Printf("[gateway] failed to cap password-login tokens for user %s: %v", user.ID, err)
 	} else if revoked > 0 {
@@ -111,6 +182,20 @@ func (h *GatewayHub) HandleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		CreatedAt: tokenTimePtr(token.CreatedAt),
 		ExpiresAt: tokenTimePtr(token.ExpiresAt),
 	})
+}
+
+func (h *GatewayHub) recordStrictAuthAudit(event AuditEvent, finish AuditFinish) error {
+	id, err := h.store.StartAudit(event)
+	if err != nil {
+		return err
+	}
+	return h.store.FinishAudit(id, finish)
+}
+
+func (h *GatewayHub) recordBestEffortAuthAudit(event AuditEvent, finish AuditFinish) {
+	if err := h.recordStrictAuthAudit(event, finish); err != nil {
+		log.Printf("[gateway] auth audit write failed: action=%s err=%v", event.Action, err)
+	}
 }
 
 func (h *GatewayHub) HandleAuthMe(w http.ResponseWriter, r *http.Request) {
@@ -157,7 +242,21 @@ func authenticateGatewayUser(store *GatewayStore, opts GatewayHubOptions, r *htt
 	if token == "" && strings.TrimSpace(r.Header.Get("Authorization")) != "" {
 		return TokenAuth{}, authFailure(AuthFailureInvalid)
 	}
-	return verifyAndRenewUserToken(store, opts, token)
+	return verifyAndRenewUserTokenWithRequest(store, opts, token, r)
+}
+
+func verifyAndRenewUserTokenWithRequest(store *GatewayStore, opts GatewayHubOptions, token string, r *http.Request) (TokenAuth, error) {
+	auth, err := verifyAndRenewUserToken(store, opts, token)
+	if err != nil {
+		return auth, err
+	}
+	now := time.Now().UTC()
+	if r != nil {
+		auth.ClientIP = requestClientIP(r, opts.ConsoleForwardSecret, now)
+		auth.UserAgent = sanitizeAuditUserAgent(r.UserAgent())
+	}
+	store.TouchTokenUsage(auth.TokenID, auth.ClientIP, now)
+	return auth, nil
 }
 
 func verifyAndRenewUserToken(store *GatewayStore, opts GatewayHubOptions, token string) (TokenAuth, error) {

@@ -107,7 +107,7 @@ func (s *GatewayStore) writePersonalAsset(w http.ResponseWriter, r *http.Request
 	default:
 		return nil, machineBadRequest("invalid_action", "未知操作。")
 	}
-	id, err := s.StartAudit(AuditEvent{UserID: a.UserID, TokenID: a.TokenID, Action: GatewayAction("asset:record:" + req.Op), Session: "personal-inventory"})
+	id, err := s.StartAudit(AuditEvent{Action: GatewayAction("asset:record:" + req.Op), Session: "personal-inventory"}.withAuth(a))
 	if err != nil {
 		return nil, machineInventoryProblem{503, "audit_unavailable", "audit unavailable"}
 	}

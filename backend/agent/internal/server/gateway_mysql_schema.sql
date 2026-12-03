@@ -449,7 +449,12 @@ CREATE TABLE audit_events (
     output_tokens BIGINT NOT NULL DEFAULT 0,
     total_tokens BIGINT NOT NULL DEFAULT 0,
     started_at_ms BIGINT NOT NULL DEFAULT 0,
+    username VARCHAR(128) NOT NULL DEFAULT '',
+    token_name VARCHAR(128) NOT NULL DEFAULT '',
+    client_ip VARCHAR(64) NOT NULL DEFAULT '',
+    user_agent VARCHAR(256) NOT NULL DEFAULT '',
     KEY idx_audit_action_id (action, id DESC, status),
+    KEY idx_audit_client_ip_id (client_ip, id DESC),
     KEY idx_audit_session_id (session, id DESC),
     KEY idx_audit_session_target_id (session, cluster, instance, id DESC),
     KEY idx_audit_started_ms (started_at_ms DESC, id DESC),
@@ -457,10 +462,12 @@ CREATE TABLE audit_events (
     KEY idx_audit_target_action_id (cluster, instance, action, id DESC, status),
     KEY idx_audit_target_id (cluster, instance, id DESC),
     KEY idx_audit_target_status_id (cluster, instance, status, id DESC, action),
+    KEY idx_audit_token_id (token_id, id DESC),
     KEY idx_audit_user_action_id (user_id, action, id DESC, status),
     KEY idx_audit_user_id (user_id, id DESC),
     KEY idx_audit_user_session_id (user_id, session, id DESC),
-    KEY idx_audit_user_status_id (user_id, status, id DESC, action)
+    KEY idx_audit_user_status_id (user_id, status, id DESC, action),
+    KEY idx_audit_username_id (username, id DESC)
 ) ENGINE=InnoDB;
 
 CREATE TABLE detached_tasks (
@@ -878,6 +885,8 @@ CREATE TABLE tokens (
     revoked_at TEXT NOT NULL,
     created_at TEXT NOT NULL,
     issued_via VARCHAR(32) NOT NULL DEFAULT '',
+    last_used_at VARCHAR(64) NOT NULL DEFAULT '',
+    last_used_ip VARCHAR(64) NOT NULL DEFAULT '',
     FOREIGN KEY (user_id) REFERENCES users(id),
     KEY idx_tokens_kind (kind)
 ) ENGINE=InnoDB;

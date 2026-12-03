@@ -25,9 +25,9 @@ func (h *GatewayHub) HandleAccountPassword(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	auditID, auditErr := h.store.StartAudit(AuditEvent{
-		UserID: auth.UserID, TokenID: auth.TokenID, Action: ActionAccount,
+		Action:  ActionAccount,
 		Session: "account-password", CommandSummary: `{"route":"/v1/account/password","method":"POST"}`,
-	})
+	}.withAuth(auth))
 	if auditErr != nil {
 		http.Error(w, "audit_unavailable", http.StatusServiceUnavailable)
 		return
@@ -83,9 +83,9 @@ func (h *GatewayHub) HandleAccountDisable(w http.ResponseWriter, r *http.Request
 		return
 	}
 	auditID, auditErr := h.store.StartAudit(AuditEvent{
-		UserID: auth.UserID, TokenID: auth.TokenID, Action: ActionAccount,
+		Action:  ActionAccount,
 		Session: "account-disable", CommandSummary: `{"route":"/v1/account/disable","method":"POST"}`,
-	})
+	}.withAuth(auth))
 	if auditErr != nil {
 		http.Error(w, "audit_unavailable", http.StatusServiceUnavailable)
 		return
@@ -127,9 +127,9 @@ func (h *GatewayHub) HandleAccountDelete(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	auditID, auditErr := h.store.StartAudit(AuditEvent{
-		UserID: auth.UserID, TokenID: auth.TokenID, Action: ActionAccount,
+		Action:  ActionAccount,
 		Session: "account-delete", CommandSummary: `{"route":"/v1/account","method":"DELETE"}`,
-	})
+	}.withAuth(auth))
 	if auditErr != nil {
 		http.Error(w, "audit_unavailable", http.StatusServiceUnavailable)
 		return

@@ -206,7 +206,7 @@ func (h *GatewayHub) changeAssetMonitor(ctx context.Context, auth TokenAuth, req
 		return nil, err
 	}
 	session := "monitor-" + randomHex(10)
-	id, err := h.store.StartAudit(AuditEvent{UserID: auth.UserID, TokenID: auth.TokenID, Cluster: req.Cluster, Instance: req.Instance, Action: GatewayAction("asset_monitor:" + req.Action), Session: session})
+	id, err := h.store.StartAudit(AuditEvent{Cluster: req.Cluster, Instance: req.Instance, Action: GatewayAction("asset_monitor:" + req.Action), Session: session}.withAuth(auth))
 	if err != nil {
 		return nil, err
 	}

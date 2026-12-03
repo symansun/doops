@@ -68,11 +68,15 @@ type CreatedToken struct {
 }
 
 type TokenAuth struct {
-	TokenID  string
-	UserID   string
-	Kind     TokenKind
-	Cluster  string
-	Instance string
+	TokenID   string
+	UserID    string
+	UserName  string
+	TokenName string
+	ClientIP  string
+	UserAgent string
+	Kind      TokenKind
+	Cluster   string
+	Instance  string
 }
 
 func (s *GatewayStore) CreateToken(req CreateTokenRequest) (CreatedToken, error) {
@@ -128,12 +132,12 @@ func (s *GatewayStore) verifyToken(token string, kind TokenKind) (TokenAuth, err
 }
 
 func (s *GatewayStore) verifyTokenByID(token string, kind TokenKind, tokenID string) (TokenAuth, error) {
-	var id, userID, hash, cluster, instance, expires, revoked string
+	var id, userID, userName, tokenName, hash, cluster, instance, expires, revoked string
 	var disabled int
-	err := s.readDB().QueryRow(`SELECT t.id, t.user_id, t.hash, t.cluster, t.instance, t.expires_at, t.revoked_at, u.disabled
+	err := s.readDB().QueryRow(`SELECT t.id, t.user_id, u.name, t.name, t.hash, t.cluster, t.instance, t.expires_at, t.revoked_at, u.disabled
 		FROM tokens t JOIN users u ON u.id = t.user_id
 		WHERE t.id = ? AND t.kind = ?`, tokenID, string(kind)).
-		Scan(&id, &userID, &hash, &cluster, &instance, &expires, &revoked, &disabled)
+		Scan(&id, &userID, &userName, &tokenName, &hash, &cluster, &instance, &expires, &revoked, &disabled)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return TokenAuth{}, authFailure(AuthFailureInvalid)
@@ -143,7 +147,81 @@ func (s *GatewayStore) verifyTokenByID(token string, kind TokenKind, tokenID str
 	if err := s.verifyTokenHash(token, tokenID, hash); err != nil {
 		return TokenAuth{}, err
 	}
-	return classifyTokenRecord(TokenAuth{TokenID: id, UserID: userID, Kind: kind, Cluster: cluster, Instance: instance}, expires, revoked, disabled, time.Now().UTC())
+	return classifyTokenRecord(TokenAuth{
+		TokenID:   id,
+		UserID:    userID,
+		UserName:  userName,
+		TokenName: tokenName,
+		Kind:      kind,
+		Cluster:   cluster,
+		Instance:  instance,
+	}, expires, revoked, disabled, time.Now().UTC())
+}
+
+const (
+	defaultTokenUsageTouchInterval = 60 * time.Second
+	tokenUsageCacheMaxEntries      = 8192
+)
+
+// TouchTokenUsage records a verified token's latest activity timestamp and
+// client IP. Writes are throttled per token to avoid MySQL/SQLite write
+// amplification on high-frequency RPC/polling endpoints, while an IP change
+// flushes immediately so suspicious token reuse across addresses is visible.
+func (s *GatewayStore) TouchTokenUsage(tokenID, clientIP string, now time.Time) {
+	if s == nil || s.db == nil {
+		return
+	}
+	tokenID = strings.TrimSpace(tokenID)
+	if tokenID == "" {
+		return
+	}
+	nowUTC := now.UTC()
+	if nowUTC.IsZero() {
+		nowUTC = time.Now().UTC()
+	}
+	ip := sanitizeAuditClientIP(clientIP)
+
+	interval := s.tokenUsageInterval
+	if interval <= 0 {
+		interval = defaultTokenUsageTouchInterval
+	}
+
+	s.tokenUsageMu.Lock()
+	if prev, ok := s.tokenUsageLast[tokenID]; ok {
+		if prev.ip == ip && nowUTC.Sub(prev.at) < interval {
+			s.tokenUsageMu.Unlock()
+			return
+		}
+	}
+	s.tokenUsageMu.Unlock()
+
+	if _, err := s.db.Exec(`UPDATE tokens SET last_used_at = ?, last_used_ip = ? WHERE id = ?`,
+		formatTime(nowUTC), ip, tokenID); err != nil {
+		return
+	}
+
+	s.tokenUsageMu.Lock()
+	if s.tokenUsageLast == nil {
+		s.tokenUsageLast = make(map[string]tokenUsageStamp)
+	}
+	if len(s.tokenUsageLast) >= tokenUsageCacheMaxEntries {
+		cutoff := nowUTC.Add(-interval)
+		for k, v := range s.tokenUsageLast {
+			if v.at.Before(cutoff) {
+				delete(s.tokenUsageLast, k)
+			}
+		}
+		if len(s.tokenUsageLast) >= tokenUsageCacheMaxEntries {
+			for k := range s.tokenUsageLast {
+				delete(s.tokenUsageLast, k)
+				if len(s.tokenUsageLast) < tokenUsageCacheMaxEntries {
+					break
+				}
+			}
+		}
+	}
+	s.tokenUsageLast[tokenID] = tokenUsageStamp{at: nowUTC, ip: ip}
+	s.tokenUsageMu.Unlock()
 }
 
 // tokenFastHashPrefix marks the post-S-04 stored form of tokens.hash. The

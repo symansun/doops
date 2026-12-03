@@ -176,7 +176,7 @@ func (s *GatewayStore) readWorkspaceAssets(r *http.Request, auth TokenAuth) (any
 }
 
 func (s *GatewayStore) changeWorkspaceAsset(w http.ResponseWriter, r *http.Request, auth TokenAuth) (any, error) {
-	id, err := s.StartAudit(AuditEvent{UserID: auth.UserID, TokenID: auth.TokenID, Action: GatewayAction("inventory:asset:assign"), Session: "asset-scope"})
+	id, err := s.StartAudit(AuditEvent{Action: GatewayAction("inventory:asset:assign"), Session: "asset-scope"}.withAuth(auth))
 	if err != nil {
 		return nil, machineInventoryProblem{503, "audit_unavailable", "audit unavailable"}
 	}

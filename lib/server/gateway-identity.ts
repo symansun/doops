@@ -1,8 +1,9 @@
+import { forwardClientHeaders } from "@/lib/server/console-forward"
 import { gatewayErrorResponse } from "./gateway-errors"
 
-export async function readGatewayIdentity(gateway: string, token: string) {
+export async function readGatewayIdentity(gateway: string, token: string, req?: Request) {
   const response = await fetch(`${gateway}/v1/auth/me`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { ...(req ? forwardClientHeaders(req) : {}), Authorization: `Bearer ${token}` },
     cache: "no-store",
     redirect: "manual",
   })

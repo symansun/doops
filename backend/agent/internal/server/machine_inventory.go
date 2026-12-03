@@ -235,7 +235,7 @@ func (s *GatewayStore) postMachineInventory(ctx context.Context, auth TokenAuth,
 	case "create", "update", "preview", "import", "bind_credential", "unbind_credential":
 		action = req.Action
 	}
-	event := AuditEvent{UserID: auth.UserID, TokenID: auth.TokenID, Action: GatewayAction("inventory:machine:" + action), Session: "machine-inventory"}
+	event := AuditEvent{Action: GatewayAction("inventory:machine:" + action), Session: "machine-inventory"}.withAuth(auth)
 	if req.Machine != nil && safeMachineID(req.Machine.AssetID) {
 		event.CommandSummary = "asset_id=" + req.Machine.AssetID
 	}

@@ -99,10 +99,10 @@ func (h *ClientService) runInternalToolCall(ctx context.Context, cluster, instan
 		operationUserID = "internal"
 	}
 	auditID, err := h.store.StartAudit(AuditEvent{
-		UserID: operationUserID, TokenID: auth.TokenID,
+		UserID:  operationUserID,
 		Cluster: cluster, Instance: instance, Action: action, Session: extractSession(rawArgs),
 		CommandSummary: "internal " + tool,
-	})
+	}.withAuth(auth))
 	if err != nil {
 		return "", fmt.Errorf("execution_audit_unavailable")
 	}

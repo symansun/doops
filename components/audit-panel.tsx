@@ -60,6 +60,12 @@ export function AuditPanel({
   const [credentialId, setCredentialId] = useState("")
   const [operationInput, setOperationInput] = useState(operationId)
   const [correlationId, setCorrelationId] = useState(operationId)
+  const [usernameInput, setUsernameInput] = useState("")
+  const [usernameFilter, setUsernameFilter] = useState("")
+  const [tokenIdInput, setTokenIdInput] = useState("")
+  const [tokenIdFilter, setTokenIdFilter] = useState("")
+  const [clientIpInput, setClientIpInput] = useState("")
+  const [clientIpFilter, setClientIpFilter] = useState("")
   const [since, setSince] = useState("")
   const [until, setUntil] = useState("")
   const [hideObserve, setHideObserve] = useState(true)
@@ -76,7 +82,23 @@ export function AuditPanel({
       setEvents([])
       setHasMore(false)
     }
-    const plan = auditQueryParams({ scope, target, sessionId, credentialId, action, status, limit: PAGE_SIZE + 1, correlationId, beforeId, since, until, hideUpgradeObserve: hideObserve })
+    const plan = auditQueryParams({
+      scope,
+      target,
+      sessionId,
+      credentialId,
+      action,
+      status,
+      limit: PAGE_SIZE + 1,
+      correlationId,
+      username: usernameFilter,
+      tokenId: tokenIdFilter,
+      clientIp: clientIpFilter,
+      beforeId,
+      since,
+      until,
+      hideUpgradeObserve: hideObserve,
+    })
     if (!plan.ok) {
       setLoading(false)
       setLoadingMore(false)
@@ -109,7 +131,7 @@ export function AuditPanel({
     // The target poll replaces the object on every heartbeat; reload only when
     // the target itself changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, target.cluster, target.instance, sessionId, scope, action, status, credentialId, correlationId, since, until, hideObserve])
+  }, [session, target.cluster, target.instance, sessionId, scope, action, status, credentialId, correlationId, usernameFilter, tokenIdFilter, clientIpFilter, since, until, hideObserve])
 
   function submitCredential() {
     const next = credentialInput.trim()
@@ -117,6 +139,31 @@ export function AuditPanel({
     // 值没变时 load 不会重建，手动再查一次。
     if (next === credentialId) load()
     else setCredentialId(next)
+  }
+
+  function submitSubjectFilters() {
+    const nextUser = usernameInput.trim()
+    const nextToken = tokenIdInput.trim()
+    const nextIp = clientIpInput.trim()
+    setUsernameInput(nextUser)
+    setTokenIdInput(nextToken)
+    setClientIpInput(nextIp)
+    if (nextUser === usernameFilter && nextToken === tokenIdFilter && nextIp === clientIpFilter) {
+      void load()
+      return
+    }
+    setUsernameFilter(nextUser)
+    setTokenIdFilter(nextToken)
+    setClientIpFilter(nextIp)
+  }
+
+  function clearSubjectFilters() {
+    setUsernameInput("")
+    setTokenIdInput("")
+    setClientIpInput("")
+    setUsernameFilter("")
+    setTokenIdFilter("")
+    setClientIpFilter("")
   }
 
   useEffect(() => {
@@ -135,7 +182,7 @@ export function AuditPanel({
               <Badge variant="outline" className="font-mono">{target.cluster}/{target.instance}</Badge>
             </div>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              追溯命令执行、AI 操作、凭据变更与巡检运行的完整回执与耗时。
+              追溯登录认证、命令执行、AI 操作、凭据变更与巡检运行的完整来源 IP、令牌与耗时回执。
             </p>
           </div>
           <Button onClick={() => load()} disabled={loading} size="sm" className="shrink-0">
@@ -237,6 +284,44 @@ export function AuditPanel({
           )}
         </div>
         <div className="flex w-full flex-wrap items-center gap-3 text-sm text-muted-foreground">
+          <form
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault()
+              submitSubjectFilters()
+            }}
+          >
+            <Input
+              aria-label="操作用户名"
+              value={usernameInput}
+              onChange={(e) => setUsernameInput(e.target.value)}
+              placeholder="用户名"
+              spellCheck={false}
+              className="w-36"
+            />
+            <Input
+              aria-label="来源 IP"
+              value={clientIpInput}
+              onChange={(e) => setClientIpInput(e.target.value)}
+              placeholder="来源 IP"
+              spellCheck={false}
+              className="w-40 font-mono"
+            />
+            <Input
+              aria-label="令牌 ID"
+              value={tokenIdInput}
+              onChange={(e) => setTokenIdInput(e.target.value)}
+              placeholder="tok_…"
+              spellCheck={false}
+              className="w-44 font-mono"
+            />
+            <Button type="submit" size="sm" disabled={loading}>筛选</Button>
+            {(usernameFilter || tokenIdFilter || clientIpFilter || usernameInput || tokenIdInput || clientIpInput) && (
+              <Button type="button" size="sm" variant="ghost" disabled={loading} onClick={clearSubjectFilters}>
+                清空
+              </Button>
+            )}
+          </form>
           <label className="flex min-w-0 flex-wrap items-center gap-2">开始时间<Input type="datetime-local" aria-label="开始时间" value={since} onChange={(e) => setSince(e.target.value)} /></label>
           <label className="flex min-w-0 flex-wrap items-center gap-2">结束时间<Input type="datetime-local" aria-label="结束时间" value={until} onChange={(e) => setUntil(e.target.value)} /></label>
           <label className="flex items-center gap-2"><Checkbox checked={!hideObserve} onChange={(e) => setHideObserve(!e.target.checked)} />显示升级进行中的轮询</label>
@@ -284,7 +369,8 @@ export function AuditPanel({
             const humanizedCmd = humanizeAuditCommand(e)
             const actionLabel = humanizeAuditAction(e.action, { commandSummary: e.command_summary })
             const statusLabel = humanizeAuditStatus(e.status)
-            const actorLabel = humanizeAuditActor(e.user_id)
+            const actorLabel = humanizeAuditActor(e.user_id, e.username)
+            const hasTarget = Boolean(e.cluster || e.instance)
             return (
               <Card as="li" key={e.id} className="min-w-0 p-4">
                 <div className="flex flex-wrap items-center gap-2.5">
@@ -319,10 +405,38 @@ export function AuditPanel({
                       setScope("operation")
                     }} title="查询本操作的审计记录">操作 {e.correlation_id}</button>
                   )}
-                  <span className="min-w-0 break-all" title={e.user_id || undefined}><strong className="font-medium text-foreground/80">执行主体</strong> {actorLabel}</span>
-                  <span className="min-w-0 break-all"><strong className="font-medium text-foreground/80">令牌</strong> <span className="font-mono">{e.token_id || "—"}</span></span>
-                  <span className="min-w-0 break-all"><strong className="font-medium text-foreground/80">目标</strong> <span className="font-mono">{e.cluster || "—"}/{e.instance || "—"}</span></span>
+                  <span className="min-w-0 break-all" title={e.user_id || undefined}>
+                    <strong className="font-medium text-foreground/80">执行主体</strong> {actorLabel}
+                    {e.username && e.user_id && e.username !== e.user_id && (
+                      <span className="ml-1.5 font-mono text-xs text-muted-foreground">({e.user_id})</span>
+                    )}
+                  </span>
+                  <span className="min-w-0 break-all">
+                    <strong className="font-medium text-foreground/80">令牌</strong>{" "}
+                    {e.token_name ? (
+                      <>
+                        <span>{e.token_name}</span>
+                        {e.token_id && <span className="ml-1.5 font-mono text-xs text-muted-foreground">({e.token_id})</span>}
+                      </>
+                    ) : (
+                      <span className="font-mono">{e.token_id || "—"}</span>
+                    )}
+                  </span>
+                  <span className="min-w-0 break-all">
+                    <strong className="font-medium text-foreground/80">来源 IP</strong>{" "}
+                    <span className="font-mono">{e.client_ip || "—"}</span>
+                  </span>
+                  <span className="min-w-0 break-all">
+                    <strong className="font-medium text-foreground/80">目标</strong>{" "}
+                    <span className="font-mono">{hasTarget ? `${e.cluster || "—"}/${e.instance || "—"}` : "—"}</span>
+                  </span>
                   {e.session && <span className="min-w-0 break-all font-mono"><strong className="font-sans font-medium text-foreground/80">会话</strong> {e.session}</span>}
+                  {e.user_agent && (
+                    <span className="min-w-0 break-all sm:col-span-2">
+                      <strong className="font-medium text-foreground/80">客户端 UA</strong>{" "}
+                      <span className="font-mono text-xs">{e.user_agent}</span>
+                    </span>
+                  )}
                 </div>
                 {e.command_summary && (
                   <div className="mt-3 rounded-md border border-border/80 bg-background/70 px-3 py-2.5 text-xs leading-6 text-foreground">

@@ -4,6 +4,7 @@ import {
   gatewayPolicyResponse,
   readAllowedAuth,
 } from "@/lib/gateway-policy"
+import { forwardClientHeaders } from "@/lib/server/console-forward"
 import { readGatewayUpgradeRejection } from "@/lib/server/gateway-upgrade"
 import { rejectCrossOriginMutation } from "@/lib/server/same-origin"
 
@@ -253,7 +254,7 @@ export async function POST(req: Request) {
       }
       try {
         ws = new WebSocket(wsUrl, {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { ...forwardClientHeaders(req), Authorization: `Bearer ${token}` },
           followRedirects: false,
         })
       } catch (err) {

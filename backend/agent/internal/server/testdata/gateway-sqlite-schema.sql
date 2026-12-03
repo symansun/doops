@@ -3,6 +3,7 @@ CREATE INDEX cluster_inventory_asset_id ON cluster_inventory_sources(asset_id);
 CREATE INDEX idx_agent_conn_events_target ON agent_connection_events(cluster, instance, occurred_at_ms DESC);
 CREATE INDEX idx_agent_conn_events_time ON agent_connection_events(occurred_at_ms DESC, id DESC);
 CREATE INDEX idx_audit_action_id ON audit_events(action, id DESC, status);
+CREATE INDEX idx_audit_client_ip_id ON audit_events(client_ip, id DESC);
 CREATE INDEX idx_audit_session_id ON audit_events(session, id DESC);
 CREATE INDEX idx_audit_session_target_id ON audit_events(session, cluster, instance, id DESC);
 CREATE INDEX idx_audit_started_ms ON audit_events(started_at_ms DESC, id DESC);
@@ -10,10 +11,12 @@ CREATE INDEX idx_audit_status_id ON audit_events(status, id DESC, action);
 CREATE INDEX idx_audit_target_action_id ON audit_events(cluster, instance, action, id DESC, status);
 CREATE INDEX idx_audit_target_id ON audit_events(cluster, instance, id DESC);
 CREATE INDEX idx_audit_target_status_id ON audit_events(cluster, instance, status, id DESC, action);
+CREATE INDEX idx_audit_token_id ON audit_events(token_id, id DESC);
 CREATE INDEX idx_audit_user_action_id ON audit_events(user_id, action, id DESC, status);
 CREATE INDEX idx_audit_user_id ON audit_events(user_id, id DESC);
 CREATE INDEX idx_audit_user_session_id ON audit_events(user_id, session, id DESC);
 CREATE INDEX idx_audit_user_status_id ON audit_events(user_id, status, id DESC, action);
+CREATE INDEX idx_audit_username_id ON audit_events(username, id DESC);
 CREATE INDEX idx_credential_bundle_items_resource
 		ON credential_bundle_items(credential_id);
 CREATE INDEX idx_credential_grants_authorize
@@ -175,7 +178,7 @@ CREATE TABLE audit_events (
 			bytes_out INTEGER NOT NULL DEFAULT 0,
 			started_at TEXT NOT NULL,
 			ended_at TEXT NOT NULL DEFAULT ''
-		, credential_id TEXT NOT NULL DEFAULT '', credential_version_id TEXT NOT NULL DEFAULT '', credential_grant_id TEXT NOT NULL DEFAULT '', project TEXT NOT NULL DEFAULT '', environment TEXT NOT NULL DEFAULT '', template TEXT NOT NULL DEFAULT '', namespace TEXT NOT NULL DEFAULT '', resource_version TEXT NOT NULL DEFAULT '', digest TEXT NOT NULL DEFAULT '', correlation_id TEXT NOT NULL DEFAULT '', scope_json TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, total_tokens INTEGER NOT NULL DEFAULT 0, started_at_ms INTEGER NOT NULL DEFAULT 0);
+		, credential_id TEXT NOT NULL DEFAULT '', credential_version_id TEXT NOT NULL DEFAULT '', credential_grant_id TEXT NOT NULL DEFAULT '', project TEXT NOT NULL DEFAULT '', environment TEXT NOT NULL DEFAULT '', template TEXT NOT NULL DEFAULT '', namespace TEXT NOT NULL DEFAULT '', resource_version TEXT NOT NULL DEFAULT '', digest TEXT NOT NULL DEFAULT '', correlation_id TEXT NOT NULL DEFAULT '', scope_json TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, total_tokens INTEGER NOT NULL DEFAULT 0, started_at_ms INTEGER NOT NULL DEFAULT 0, username TEXT NOT NULL DEFAULT '', token_name TEXT NOT NULL DEFAULT '', client_ip TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '');
 CREATE TABLE cluster_inventory_namespaces (
     cluster TEXT NOT NULL,
     instance TEXT NOT NULL,
@@ -741,7 +744,7 @@ CREATE TABLE tokens (
 			instance TEXT NOT NULL DEFAULT '',
 			expires_at TEXT NOT NULL DEFAULT '',
 			revoked_at TEXT NOT NULL DEFAULT '',
-			created_at TEXT NOT NULL, issued_via TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL, issued_via TEXT NOT NULL DEFAULT '', last_used_at TEXT NOT NULL DEFAULT '', last_used_ip TEXT NOT NULL DEFAULT '',
 			FOREIGN KEY(user_id) REFERENCES users(id)
 		);
 CREATE TABLE upgrade_operations (

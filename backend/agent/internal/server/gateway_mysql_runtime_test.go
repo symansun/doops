@@ -159,7 +159,9 @@ func TestGatewayMySQLRuntimeSQLAudit(t *testing.T) {
 		// set as the real run, so the duplicate pragma_table_list probe in the
 		// preview is gone; the remaining nine are frozen below.
 		gatewayMySQLIssueSQLiteIntrospection: 14,
-		gatewayMySQLIssueSQLiteExplainPlan:   13,
+		// AUD-01: 13 -> 16. audit_indexes.go added three SQLite-only EXPLAIN QUERY PLAN
+		// checks for idx_audit_client_ip_id, idx_audit_token_id, and idx_audit_username_id.
+		gatewayMySQLIssueSQLiteExplainPlan: 16,
 		// INT-82a: 29 -> 30. execution_records carries its own expiry index
 		// (idx_execution_records_expiry) on the SQLite path; MySQL declares it in
 		// gateway_mysql_schema.sql, so this stays a SQLite-migrate-only site.

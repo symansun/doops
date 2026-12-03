@@ -231,11 +231,10 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 
 	auditID, _ := h.store.StartAudit(AuditEvent{
 		UserID:         plan.TriggeredBy,
-		TokenID:        plan.Auth.TokenID,
 		Action:         GatewayAction("monitor:run"),
 		Session:        "monitor-" + runID,
 		CommandSummary: fmt.Sprintf("run=%s trigger=%s targets=%d skills=%s has_prompt=%t has_cmd=%t", runID, plan.TriggerKind, len(targets), strings.Join(drivenSkillSlugs, ","), plan.Prompt != "", plan.Command != ""),
-	})
+	}.withAuth(plan.Auth))
 
 	var (
 		mu           sync.Mutex

@@ -526,12 +526,12 @@ so it keeps working with an air-gapped Gateway.
   `Sec-Fetch-Site` 为跨站的请求。同一可注册域下的兄弟站点也会被拒绝。
   默认根据 Next.js 接收到的 URL 和 Host 校验来源。TLS 在反向代理终止、公开地址与服务地址不同或有多个公开地址时，
   设置 `DOOPS_CONSOLE_ORIGIN=https://doops.example.com`（多个用英文逗号分隔）。设置后只接受这些 origin。使用正式部署脚本发布单一 HTTPS 入口时，传入 `--console-origin https://doops.example.com`。脚本会验证候选容器及切换后的容器接受该来源并拒绝跨源登录请求。
-- 控制台登录限流按真实浏览器地址计数：控制台从 `X-Forwarded-For` 取地址
+- 控制台 BFF 向 Gateway 转发的所有请求（包括 `/api/login`、`/api/session`、`/api/rpc`、`/api/admin/*`、`/api/account/*`、`/api/credentials/*`、`/api/audit`、`/api/terminal-*`、`/api/agent-sessions` 等）统一透传经清理截断的浏览器 `User-Agent` 及签名后的真实浏览器地址：控制台从 `X-Forwarded-For` 取地址
   （`DOOPS_CONSOLE_TRUSTED_PROXY_HOPS=0` 关闭转发，一层 Ingress 用 `1`，CDN + Ingress 用 `2`），
   再用 `DOOPS_CONSOLE_FORWARD_SECRET` 对 `时间戳\n地址` 做 HMAC-SHA256，通过
-  `X-DoOps-Client-IP` / `X-DoOps-Client-IP-Signature` 转发。Gateway 用同一密钥验证签名
-  （误差不超过 2 分钟）后才采用该地址。两端都配置才生效；未配置时保持原行为：所有控制台
-  登录共享控制台主机的限流桶。密钥只从环境变量注入，不写命令行参数。
+  `X-DoOps-Client-IP` / `X-DoOps-Client-IP-Signature` 转发；终端 WebSocket 连接池同步按来源 IP 与 UA 隔离池键避免跨客户端误归因。Gateway 用同一密钥验证签名
+  （误差不超过 2 分钟）后才采用该地址，同时用于登录限流、全链路操作审计与令牌最近使用 IP 追踪。两端都配置才生效；未配置时仅对登录与操作采用直连反代地址。密钥只从环境变量注入，不写命令行参数。
+- 审计记录面板（「目标运维 → 审计记录」）现支持查看与筛选登录事件（`auth:login` / `auth:login_failed` / `auth:login_rate_limited`）、操作者用户名与 ID、令牌名称与 ID、来源 IP 与客户端 UA，并提供按 `username`、`client_ip`、`token_id` 的组合筛选；「平台管理 → 令牌」列表新增「最近使用」列展示令牌的最近使用时间与来源 IP。
 - 控制台通过 `next.config.mjs` 为所有路由设置纵深防御安全响应头：完整 `Content-Security-Policy`
   （`default-src 'self'`、`base-uri 'self'`、`form-action 'self'`、`frame-ancestors 'none'`、
   `object-src 'none'`、`connect-src 'self'`、`worker-src 'self' blob:`、`img-src 'self' data: blob:`、

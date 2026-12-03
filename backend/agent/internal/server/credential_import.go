@@ -195,12 +195,12 @@ func (h *GatewayHub) handleCredentialSecretImport(w http.ResponseWriter, r *http
 		return
 	}
 	auditID, err := h.store.StartAudit(AuditEvent{
-		UserID: auth.UserID, TokenID: auth.TokenID, CredentialID: resource.ID,
-		Cluster: req.Cluster, Instance: req.Instance, Session: req.SessionID,
+		CredentialID: resource.ID,
+		Cluster:      req.Cluster, Instance: req.Instance, Session: req.SessionID,
 		CorrelationID: "credop_" + randomHex(12), Action: ActionCredentialRotate,
 		CommandSummary: "credential import Secret " + req.Namespace + "/" + req.SecretName +
 			" keys=" + strings.Join(req.Keys, ","), StartedAt: time.Now().UTC(),
-	})
+	}.withAuth(auth))
 	if err != nil {
 		http.Error(w, "credential_audit_unavailable", http.StatusInternalServerError)
 		return
