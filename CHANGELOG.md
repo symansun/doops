@@ -8,6 +8,30 @@
 
 ## [Unreleased]
 
+## [0.3.105] — 2026-12-04
+
+### Security
+
+- **秘密脱敏引擎性能优化、PEM 断行安全闭环与终端 AI 出站脱敏**：
+  - 将 `redactSecretText` 正则编译由热路径迁移至包初始化预编译，新增 ASCII 大小写无关快速路径（纯净日志零额外内存分配、`~1.2 µs/op`），新增基于行状态机的 PEM 私钥区块 fail-closed 脱敏（即使私钥块被截断丢失 `END` 行也会遮盖尾部载荷），并补充 JWT、云厂商密钥、凭据 URL 与 CLI 敏感旗标规则。
+  - `POST /v1/terminal/ai` 发往上游模型前默认对提问正文与终端上下文执行脱敏（`DOOPS_TERMINAL_AI_REDACTION` 默认 `redact`，不阻断正常提问，可按需设为 `audit` 或 `off` 关闭）。
+- **SSH 主机指纹 Warn-First `accept-new` 校验与原子 `known_hosts` 写回**：
+  - 新增 `ssh_hostkey.go` 主机密钥回调：`strict_host_key` 留空时保持存量兼容透传；设为 `accept-new` 时通过 `0600` 临时文件原子替换写入 `known_hosts`，并默认采用 **Warn-First**（`host_key_mode=warn`）在指纹变更时记录明确告警而不阻断重建虚机运维，显式指定 `host_key_mode=strict` 或 `strict_host_key=yes` 时严格拒绝变更。
+
+### Added
+
+- **多跳 SSH 跳板独立凭据（`JumpHops`）与远程 SSH PTY 参数完整透传**：
+  - `doops_terminal op=open` 补齐 `ssh_host`、`ssh_port`、`ssh_user`、`ssh_options`、`jump_hops`、`strict_host_key`、`host_key_mode` 参数定义与转发，不再在 JSON 解码阶段静默丢弃。
+  - 纯 Go SSH 引擎支持 `JumpHops` 每跳独立用户名与受管 `AuthHandle` 凭据（含真实双跳内存 SSH 服务端端到端测试）。
+- **确定性只读受管 SSH 主机巡检通道（`doops_ssh_inspect`）**：
+  - 新增 `doops_ssh_inspect` 内部工具并接入 Gateway `prepareSSHRuntimeAuth` 受管取密链路（支持 `machine_id` 与 `credential_ref`），拒绝任意自定义命令，通过固定只读 Linux/容器基线探针与独立超时输出与 `inspect-host` 同口径的 `metrics[]`、`checks[]`、`charts[]` 及细粒度建连错误分类。
+
+### Fixed
+
+- **交互终端超长输入显式报错与有序分片、并发开启容量原子预占**：
+  - Agent 侧 `doops_terminal op=input` 对超过 64 KiB 的单次输入改为返回显式 JSON-RPC `-32602` 错误且零字节写入后端，消除静默截断造成命令被腰斩执行的安全隐患；Web 控制台发送队列自动按 32 KiB UTF-8 字符安全边界有序分片发送大段粘贴内容。
+  - `terminalManager` 为本地 PTY 与远程 SSH 终端开启增加原子 `pending` 容量预占与失败自动释放机制，消除并发开启绕过单会话 4 终端 / 全局 32 终端上限的竞态窗口。
+
 ## [0.3.104] — 2026-12-04
 
 ### Security
@@ -22,31 +46,12 @@
 
 ## [0.3.103] — 2026-12-04
 
-### Security
-
-- **秘密脱敏引擎性能优化、PEM 断行安全闭环与终端 AI 出站脱敏**：
-  - 将 `redactSecretText` 正则编译由热路径迁移至包初始化预编译，新增 ASCII 大小写无关快速路径（纯净日志零额外内存分配、`~1.2 µs/op`），新增基于行状态机的 PEM 私钥区块 fail-closed 脱敏（即使私钥块被截断丢失 `END` 行也会遮盖尾部载荷），并补充 JWT、云厂商密钥、凭据 URL 与 CLI 敏感旗标规则。
-  - `POST /v1/terminal/ai` 发往上游模型前默认对提问正文与终端上下文执行脱敏（`DOOPS_TERMINAL_AI_REDACTION` 默认 `redact`，不阻断正常提问，可按需设为 `audit` 或 `off` 关闭）。
-- **SSH 主机指纹 Warn-First `accept-new` 校验与原子 `known_hosts` 写回**：
-  - 新增 `ssh_hostkey.go` 主机密钥回调：`strict_host_key` 留空时保持存量兼容透传；设为 `accept-new` 时通过 `0600` 临时文件原子替换写入 `known_hosts`，并默认采用 **Warn-First**（`host_key_mode=warn`）在指纹变更时记录明确告警而不阻断重建虚机运维，显式指定 `host_key_mode=strict` 或 `strict_host_key=yes` 时严格拒绝变更。
-
 ### Added
 
 - **无 Agent 主机经受管 SSH 自动定时与批量巡检（`scope_mode: "ssh_machines"`）**：
   - Gateway 调度引擎与执行接口（`POST /v1/monitor/schedules`、`POST /v1/monitor/runs`）新增 `scope_mode: "ssh_machines"` 与 `machine_ids`（由 `monitor_schedule_machines` 持久化，SQLite / MySQL 双引擎同步建表及运行时自动升级），支持按指定机器、按机器标签或自动覆盖全部已绑定受管 SSH 凭据的主机并发（6 路）执行零 Token 脚本 Skill（`inspect-host` / `host-security` / `machine-workload-discovery`）及只读 Shell 命令。
   - 脚本经 gzip+base64 无落盘管道下发至远端主机内存执行，认证全程走 Gateway→Agent 私有控制通道 `RuntimeEnvOnly`（按 `SessionID` 隔离，用毕即刻粉碎并标记 `cleaned`，绝不泄露明文）；非管理员与定时调度严格执行目标授权、用户启用状态与 Skill 挂载范围校验，所有检查项、指标与可视化产物统一落入标准 `monitor_runs` / `monitor_run_items` 看板与报告体系。
   - Web 控制台「机器台账」新增批量工具栏「批量 SSH 巡检」与单机详情「受管 SSH 巡检」弹窗（支持多选内置零 Token Skill、立即执行并一键跳转查看完整报告，或直接保存为周期定时巡检计划）；「自动化 → 定时任务」编辑器新增「托管 SSH 主机（无 Agent）」生效目标选项及可选标签筛选。
-- **多跳 SSH 跳板独立凭据（`JumpHops`）与远程 SSH PTY 参数完整透传**：
-  - `doops_terminal op=open` 补齐 `ssh_host`、`ssh_port`、`ssh_user`、`ssh_options`、`jump_hops`、`strict_host_key`、`host_key_mode` 参数定义与转发，不再在 JSON 解码阶段静默丢弃。
-  - 纯 Go SSH 引擎支持 `JumpHops` 每跳独立用户名与受管 `AuthHandle` 凭据（含真实双跳内存 SSH 服务端端到端测试）。
-- **确定性只读受管 SSH 主机巡检通道（`doops_ssh_inspect`）**：
-  - 新增 `doops_ssh_inspect` 内部工具并接入 Gateway `prepareSSHRuntimeAuth` 受管取密链路（支持 `machine_id` 与 `credential_ref`），拒绝任意自定义命令，通过固定只读 Linux/容器基线探针与独立超时输出与 `inspect-host` 同口径的 `metrics[]`、`checks[]`、`charts[]` 及细粒度建连错误分类。
-
-### Fixed
-
-- **交互终端超长输入显式报错与有序分片、并发开启容量原子预占**：
-  - Agent 侧 `doops_terminal op=input` 对超过 64 KiB 的单次输入改为返回显式 JSON-RPC `-32602` 错误且零字节写入后端，消除静默截断造成命令被腰斩执行的安全隐患；Web 控制台发送队列自动按 32 KiB UTF-8 字符安全边界有序分片发送大段粘贴内容。
-  - `terminalManager` 为本地 PTY 与远程 SSH 终端开启增加原子 `pending` 容量预占与失败自动释放机制，消除并发开启绕过单会话 4 终端 / 全局 32 终端上限的竞态窗口。
 
 ## [0.3.102] — 2026-12-04
 
