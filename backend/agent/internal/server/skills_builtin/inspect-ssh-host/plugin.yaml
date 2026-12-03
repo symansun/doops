@@ -1,0 +1,4 @@
+name: inspect-ssh-host
+version: 1.0.0
+entrypoint: SKILL.md
+transport: doops_ssh_inspect
