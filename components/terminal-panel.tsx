@@ -187,14 +187,12 @@ export function TerminalPanel({
 
   useEffect(() => {
     let active = true
-    setBgSupported(Boolean(session.demo))
-    if (!session.demo) {
-      // detachedBackground 是 Gateway 自有能力：老 Gateway 没有 /v1/background-tasks。
-      listBackgroundTasks(session, target)
-        .then(() => { if (active) setBgSupported(true) })
-        // 探测失败就是不可用：旧实现把 5xx/网络错误也当成支持，按钮能点但必然失败。
-        .catch(() => { if (active) setBgSupported(false) })
-    }
+    setBgSupported(false)
+    // detachedBackground 是 Gateway 自有能力：老 Gateway 没有 /v1/background-tasks。
+    listBackgroundTasks(session, target)
+      .then(() => { if (active) setBgSupported(true) })
+      // 探测失败就是不可用：旧实现把 5xx/网络错误也当成支持，按钮能点但必然失败。
+      .catch(() => { if (active) setBgSupported(false) })
     return () => { active = false }
   }, [session, target])
 
@@ -308,7 +306,6 @@ export function TerminalPanel({
     } catch (err) {
       settled = true
       const message = (err as Error).message
-      // 演示模式直接中断本地流；真实链路里停止后仍等远端终态，不会走到这里。
       // 自己请求停止导致的 abort 不是错误，别再抛一行英文 AbortError。
       if (stopRequestedRef.current && /abort/i.test(message)) {
         push({ kind: "info", text: "— 已停止本地执行流 —" })

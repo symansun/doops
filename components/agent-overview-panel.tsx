@@ -45,11 +45,9 @@ export function AgentOverviewPanel({
   onAskManifestResource?: (resource: ManifestResource) => void
   onRunningChange: (running: boolean) => void
 }) {
-  const demo = Boolean(session.demo)
   const isAdmin = sessionIsAdmin(session)
 
   const resolveTab = (requested: AgentOverviewSubTab): AgentOverviewSubTab => {
-    if (requested === "manifest" && demo) return cmdbEnabled ? "workspace" : "summary"
     if (requested === "workspace" && !cmdbEnabled) return "summary"
     return requested
   }
@@ -64,7 +62,7 @@ export function AgentOverviewPanel({
       return
     }
     setInternalSubTab(resolveTab(initialSubTab))
-  }, [controlledSubTab, initialSubTab, target.key, demo, cmdbEnabled])
+  }, [controlledSubTab, initialSubTab, target.key, cmdbEnabled])
 
   const subTab = resolveTab(controlledSubTab ?? internalSubTab)
   const changeSubTab = (next: AgentOverviewSubTab) => {
@@ -76,7 +74,7 @@ export function AgentOverviewPanel({
   const targetPlugins = resolveDeclarativeTargetTabPlugins(pluginState, target.mode)
   const items: Array<{ id: AgentOverviewSubTab; label: string }> = [
     { id: "summary", label: "运行概览" },
-    ...(!demo ? [{ id: "manifest" as const, label: "资源对账清单" }] : []),
+    { id: "manifest" as const, label: "资源对账清单" },
     ...(cmdbEnabled ? [{ id: "workspace" as const, label: "台账分配范围" }] : []),
   ]
 
@@ -118,14 +116,12 @@ export function AgentOverviewPanel({
               </div>
             </section>
           )}
-          {!demo && (
-            <TargetManifestCard
-              key={target.key}
-              target={target}
-              mode="summary"
-              onOpenAssets={() => changeSubTab("manifest")}
-            />
-          )}
+          <TargetManifestCard
+            key={target.key}
+            target={target}
+            mode="summary"
+            onOpenAssets={() => changeSubTab("manifest")}
+          />
           <NodeInfoCard
             key={`node-info-${target.key}`}
             session={session}
@@ -137,7 +133,7 @@ export function AgentOverviewPanel({
         </div>
       )}
 
-      {subTab === "manifest" && !demo && (
+      {subTab === "manifest" && (
         <div className="space-y-3">
           <p className="text-xs text-muted-foreground">
             对比该 Agent 现场观测到的资源（集群、命名空间、容器、站点、数据库等）与平台台账登记状态，支持重新同步。

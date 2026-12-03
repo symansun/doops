@@ -185,7 +185,6 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
   const [deliveriesLoading, setDeliveriesLoading] = useState(false)
   const [deliveriesError, setDeliveriesError] = useState("")
 
-  const readonly = session.demo === true
   const isBusy = busyAction !== null
   const forbidden = errorStatus(error) === 403
 
@@ -215,20 +214,20 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
   }, [busyAction])
 
   const openCreate = useCallback(() => {
-    if (readonly || isBusy) return
+    if (isBusy) return
     setEditingEndpoint(null)
     setForm(emptyForm())
     setFormError("")
     setFormOpen(true)
-  }, [isBusy, readonly])
+  }, [isBusy])
 
   const openEdit = useCallback((endpoint: AdminWebhookEndpoint) => {
-    if (readonly || isBusy) return
+    if (isBusy) return
     setEditingEndpoint(endpoint)
     setForm(formFromEndpoint(endpoint))
     setFormError("")
     setFormOpen(true)
-  }, [isBusy, readonly])
+  }, [isBusy])
 
   const toggleEvent = useCallback((value: string) => {
     setForm((current) => ({
@@ -241,7 +240,7 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
 
   const submitForm = useCallback(async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (readonly || busyAction) return
+    if (busyAction) return
 
     const name = form.name.trim()
     const url = form.url.trim()
@@ -306,10 +305,10 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
     } finally {
       setBusyAction(null)
     }
-  }, [busyAction, closeForm, confirm, editingEndpoint, form, loadEndpoints, readonly, session])
+  }, [busyAction, closeForm, confirm, editingEndpoint, form, loadEndpoints, session])
 
   const removeEndpoint = useCallback(async (endpoint: AdminWebhookEndpoint) => {
-    if (readonly || busyAction) return
+    if (busyAction) return
     const confirmed = await confirm({
       title: "删除 Webhook？",
       message: "删除后将停止投递并撤销此端点，操作不可撤销。",
@@ -326,10 +325,10 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
     } finally {
       setBusyAction(null)
     }
-  }, [busyAction, confirm, loadEndpoints, readonly, session])
+  }, [busyAction, confirm, loadEndpoints, session])
 
   const toggleEndpoint = useCallback(async (endpoint: AdminWebhookEndpoint) => {
-    if (readonly || busyAction) return
+    if (busyAction) return
     const nextEnabled = !endpoint.enabled
     const confirmed = await confirm({
       title: nextEnabled ? "启用 Webhook？" : "停用 Webhook？",
@@ -347,10 +346,10 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
     } finally {
       setBusyAction(null)
     }
-  }, [busyAction, confirm, loadEndpoints, readonly, session])
+  }, [busyAction, confirm, loadEndpoints, session])
 
   const rotateSecret = useCallback(async (endpoint: AdminWebhookEndpoint) => {
-    if (readonly || busyAction) return
+    if (busyAction) return
     const confirmed = await confirm({
       title: "轮换 Webhook Secret？",
       message: "旧 Secret 会立即失效。新 Secret 只展示一次，请确认接收方已准备好更新。",
@@ -368,10 +367,10 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
     } finally {
       setBusyAction(null)
     }
-  }, [busyAction, confirm, loadEndpoints, readonly, session])
+  }, [busyAction, confirm, loadEndpoints, session])
 
   const sendTest = useCallback(async (endpoint: AdminWebhookEndpoint) => {
-    if (readonly || busyAction) return
+    if (busyAction) return
     const confirmed = await confirm({
       title: "发送测试事件？",
       message: "这会向端点发送一次 webhook.test 测试投递，不会修改订阅事件。",
@@ -387,7 +386,7 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
     } finally {
       setBusyAction(null)
     }
-  }, [busyAction, confirm, loadEndpoints, readonly, session])
+  }, [busyAction, confirm, loadEndpoints, session])
 
   const openDeliveries = useCallback(async (endpoint: AdminWebhookEndpoint) => {
     if (busyAction) return
@@ -454,20 +453,12 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
             <RefreshIcon aria-hidden="true" />
             刷新
           </Button>
-          {!readonly ? (
-            <Button type="button" size="sm" variant="primary" onClick={openCreate} disabled={isBusy}>
-              <PlusIcon aria-hidden="true" />
-              新建端点
-            </Button>
-          ) : null}
+          <Button type="button" size="sm" variant="primary" onClick={openCreate} disabled={isBusy}>
+            <PlusIcon aria-hidden="true" />
+            新建端点
+          </Button>
         </div>
       </div>
-
-      {readonly ? (
-        <StatusBanner tone="info" compact>
-          当前为 Demo 会话：Webhook 仅提供只读视图，不会创建、修改、删除、测试、轮换 Secret 或加载可用 Secret。
-        </StatusBanner>
-      ) : null}
 
       {error ? (
         <StatusBanner tone={forbidden ? "warning" : "error"}>
@@ -490,7 +481,7 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
           <CardContent>
             {endpoints.length === 0 ? (
               <div className="rounded-md border border-dashed p-8 text-center text-sm text-muted-foreground">
-                {readonly ? "Demo 会话没有可用的 Webhook 端点。" : "还没有 Webhook 端点，创建第一个端点开始接收事件。"}
+                还没有 Webhook 端点，创建第一个端点开始接收事件。
               </div>
             ) : (
               <Table>
@@ -549,30 +540,26 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
                         </TableCell>
                         <TableCell>
                           <div className="flex min-w-56 flex-wrap justify-end gap-1.5">
-                            {!readonly ? (
-                              <>
-                                <Button type="button" size="sm" variant="ghost" onClick={() => openEdit(endpoint)} disabled={isBusy} title="编辑">
-                                  <PencilIcon aria-hidden="true" />
-                                  编辑
-                                </Button>
-                                <Button type="button" size="sm" variant="ghost" onClick={() => void toggleEndpoint(endpoint)} disabled={isBusy} title={endpoint.enabled ? "停用" : "启用"}>
-                                  {endpoint.enabled ? <BanIcon aria-hidden="true" /> : <CheckIcon aria-hidden="true" />}
-                                  {endpoint.enabled ? "停用" : "启用"}
-                                </Button>
-                                <Button type="button" size="sm" variant="ghost" onClick={() => void rotateSecret(endpoint)} disabled={isBusy} title="轮换 Secret">
-                                  <KeyIcon aria-hidden="true" />
-                                  轮换
-                                </Button>
-                                <Button type="button" size="sm" variant="ghost" onClick={() => void sendTest(endpoint)} disabled={isBusy || !endpoint.enabled} title="发送测试">
-                                  <SendIcon aria-hidden="true" />
-                                  测试
-                                </Button>
-                                <Button type="button" size="sm" variant="danger-outline" onClick={() => void removeEndpoint(endpoint)} disabled={isBusy} title="删除">
-                                  <TrashIcon aria-hidden="true" />
-                                  删除
-                                </Button>
-                              </>
-                            ) : null}
+                            <Button type="button" size="sm" variant="ghost" onClick={() => openEdit(endpoint)} disabled={isBusy} title="编辑">
+                              <PencilIcon aria-hidden="true" />
+                              编辑
+                            </Button>
+                            <Button type="button" size="sm" variant="ghost" onClick={() => void toggleEndpoint(endpoint)} disabled={isBusy} title={endpoint.enabled ? "停用" : "启用"}>
+                              {endpoint.enabled ? <BanIcon aria-hidden="true" /> : <CheckIcon aria-hidden="true" />}
+                              {endpoint.enabled ? "停用" : "启用"}
+                            </Button>
+                            <Button type="button" size="sm" variant="ghost" onClick={() => void rotateSecret(endpoint)} disabled={isBusy} title="轮换 Secret">
+                              <KeyIcon aria-hidden="true" />
+                              轮换
+                            </Button>
+                            <Button type="button" size="sm" variant="ghost" onClick={() => void sendTest(endpoint)} disabled={isBusy || !endpoint.enabled} title="发送测试">
+                              <SendIcon aria-hidden="true" />
+                              测试
+                            </Button>
+                            <Button type="button" size="sm" variant="danger-outline" onClick={() => void removeEndpoint(endpoint)} disabled={isBusy} title="删除">
+                              <TrashIcon aria-hidden="true" />
+                              删除
+                            </Button>
                             <Button type="button" size="sm" variant="ghost" onClick={() => void openDeliveries(endpoint)} disabled={isBusy} title="查看投递记录">
                               <HistoryIcon aria-hidden="true" />
                               投递

@@ -231,7 +231,6 @@
 | `DOOPS_CONSOLE_ORIGIN` | 反向代理改变对外来源时必填 | 空（从请求 URL 与 `Host` 推导） | 小写 HTTPS origin，如 `https://doops.example.com`（不含路径） | 控制台变更接口的同源 CSRF 校验基准；当 Nginx/Ingress/CDN 终止 TLS 且改变上游 `Host` 或协议时必须显式配置。 |
 | `DOOPS_CONSOLE_TRUSTED_PROXY_HOPS` | 反代登录限流时配置 | `0`（禁用转发） | 整数 `1..16`（如 Nginx 单层反代填 `1`，CDN + Nginx 填 `2`） | 指定浏览器到 Next.js 之间的可信反向代理层数，从 `X-Forwarded-For` 右侧取第 N 个合法 IP 供登录限流使用；非法值或 `0` 关闭转发。 |
 | `DOOPS_CONSOLE_FORWARD_SECRET` | 反代登录限流时配置 | 空 | 与 Gateway 侧 `DOOPS_CONSOLE_FORWARD_SECRET` 完全一致的高熵随机串 | 对 `X-DoOps-Client-IP` 做 HMAC-SHA256 签名后传给 Gateway；与 `DOOPS_CONSOLE_TRUSTED_PROXY_HOPS` 成对配置。 |
-| `NEXT_PUBLIC_DOOPS_DEMO` | 否 | 未设置（生产关闭；开发模式默认允许） | `1`（在生产构建中显式开放只读演示模式） | 决定浏览器端是否允许进入无后端的演示模式；**构建期变量**，需在 `pnpm build` 时传入才会在静态包中生效。 |
 | `NODE_ENV` | 容器镜像已置为 `production` | 开发 `development` / 生产镜像 `production` | `development` \| `production` | 控制 Cookie `Secure` 属性、严格 CSP（生产禁用 `'unsafe-eval'`）、HTTPS 强校验与 Gateway 白名单 fail-closed 开关。 |
 | `HOSTNAME` / `PORT` | 容器镜像默认 `0.0.0.0` / `3000` | `0.0.0.0` / `3000` | 绑定地址 / 端口号 | Next.js standalone 服务监听地址与端口。 |
 

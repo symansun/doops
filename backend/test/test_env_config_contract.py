@@ -70,7 +70,6 @@ ENV_TEMPLATES = {
         "DOOPS_CONSOLE_ORIGIN",
         "DOOPS_CONSOLE_TRUSTED_PROXY_HOPS",
         "DOOPS_CONSOLE_FORWARD_SECRET",
-        "NEXT_PUBLIC_DOOPS_DEMO",
     },
     ROOT / "backend" / "deploy" / "config" / "doops-gateway.env.example": {
         "DOOPS_GATEWAY_SECRET_KEY",

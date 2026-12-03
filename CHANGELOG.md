@@ -8,6 +8,14 @@
 
 ## [Unreleased]
 
+### Removed
+
+- **彻底移除 Web 控制台无后端演示模式（`?demo=1` / `NEXT_PUBLIC_DOOPS_DEMO`）**：删除全部本地演示模拟数据模块（`lib/demo.ts`、`lib/demo-assets.ts`、`lib/demo-agent-session.ts`、`lib/demo-policy.ts`），移除门户、案例页、导航栏与控制台的演示入口与所有 `session.demo` 分支；Web 控制台一律直连真实 Gateway。
+
+### Security
+
+- **清理公开仓库历史样例中的客户特定标识并强化自动化防泄露门禁**：替换历史测试夹具与文档中的非通用示例标识，并在 `backend/test/test_stale_contracts.py` 新增客户名称、域名及外部第三方专有集成标识的公开仓库扫描守卫。
+
 ## [0.3.97] — 2026-12-02
 
 ### Added

@@ -179,9 +179,6 @@ Visit:
 
 - Home page: `http://localhost:3000/`
 - Console: `http://localhost:3000/console`
-- Simulated demo: `http://localhost:3000/console?demo=1`
-
-**Demo mode uses local mock data, does not connect to real nodes, and cannot prove that a deployment or permission check succeeded.**
 
 ### 3. Connect to a real environment
 

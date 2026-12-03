@@ -233,10 +233,6 @@ export function PluginCenterPanel({
     const file = event.target.files?.[0]
     event.target.value = ""
     if (!file || !canMutate || busyKey) return
-    if (session.demo) {
-      setActionError("演示模式下暂不支持安装外部插件包，请连接真实 Gateway 后上传 .zip 插件包。")
-      return
-    }
     setBusyKey("install-zip")
     setActionError("")
     setConflictNotice(false)
@@ -280,7 +276,7 @@ export function PluginCenterPanel({
   }
 
   async function handleConfirmUninstall(plugin: PluginView) {
-    if (!canMutate || session.demo || !plugin.skill_slug || busyKey) return
+    if (!canMutate || !plugin.skill_slug || busyKey) return
     setBusyKey(`uninstall:${plugin.id}`)
     setActionError("")
     setConflictNotice(false)
@@ -311,7 +307,7 @@ export function PluginCenterPanel({
         description="统一装配控制台场景与前端功能插件，并管理 Agent Skill 能力包与 MCP 工具服务。"
         actions={
           <>
-            {canMutate && !session.demo && (
+            {canMutate && (
               <>
                 <input
                   ref={zipInputRef}
@@ -368,12 +364,6 @@ export function PluginCenterPanel({
         </TabsList>
 
         <TabsContent value="scenarios" className="mt-4 space-y-5">
-          {session.demo && (
-            <StatusBanner tone="info">
-              演示模式：你可以在当前会话中切换场景和开关功能插件，刷新页面后将恢复默认。
-            </StatusBanner>
-          )}
-
           {!state.supported && (
             <StatusBanner tone="warning">
               当前连接的 Gateway 版本尚未提供 <code>/v1/plugins</code> 接口，控制台已按「全功能模式」兼容展示。请升级 Gateway 后再调整场景与插件配置。
@@ -764,7 +754,7 @@ export function PluginCenterPanel({
                                   onCheckedChange={() => handleTogglePlugin(plugin)}
                                 />
                               )}
-                              {canMutate && !session.demo && plugin.can_delete && plugin.skill_slug && (
+                              {canMutate && plugin.can_delete && plugin.skill_slug && (
                                 <Button
                                   size="sm"
                                   variant="ghost"

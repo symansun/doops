@@ -14,15 +14,12 @@ export interface Session {
   tokenId?: string
   issuedAt?: string
   expiresAt?: string
-  demo?: boolean
   // 只决定是否显示管理入口；来自 Gateway 当前身份接口，Gateway 仍是权限边界。
   isAdmin?: boolean
 }
 
-// 演示会话默认保持原来的管理员界面，显式 isAdmin=false 时模拟普通用户；
-// 真实会话只有服务端探测为 200 时才是管理员。
+// 真实会话只有服务端探测为管理员时才显示管理入口。
 export function sessionIsAdmin(s: Session): boolean {
-  if (s.demo === true) return s.isAdmin !== false
   return s.isAdmin === true
 }
 
@@ -148,12 +145,6 @@ export async function clearServerSession(): Promise<void> {
 }
 
 export async function fetchTargets(s: Session): Promise<Target[]> {
-  if (s.demo) {
-    // ?demo=1&targets=none 模拟没有可用目标，用来查看空状态。
-    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("targets") === "none") return []
-    const { DEMO_TARGETS } = await import("./demo")
-    return DEMO_TARGETS
-  }
   const res = await consoleFetch("/api/targets", { headers: authHeaders(s) })
   const data = await readJsonObject(res)
   // message 是代理给页面的中文说明；error 可能是 Gateway 类别原文。
@@ -190,14 +181,6 @@ export async function fetchAgentSessions(
   target: Pick<Target, "cluster" | "instance">,
   signal?: AbortSignal,
 ): Promise<AgentHistorySessionListResult> {
-  if (s.demo) {
-    const { DEMO_AGENT_SESSIONS } = await import("./demo.ts")
-    const sessions = DEMO_AGENT_SESSIONS
-      .filter((item) => item.cluster === target.cluster && item.instance === target.instance)
-      .map(({ cluster: _cluster, instance: _instance, messages: _messages, ...summary }) => summary)
-      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
-    return { supported: true, sessions }
-  }
   const qs = new URLSearchParams({
     view: "list",
     cluster: target.cluster,
@@ -225,22 +208,6 @@ export async function fetchAudit(
   s: Session,
   params: Record<string, string>,
 ): Promise<{ events?: AuditEvent[]; summary?: AuditSummary; error?: string; status?: number }> {
-  if (s.demo) {
-    const { DEMO_AUDIT } = await import("./demo.ts")
-    const events = DEMO_AUDIT.filter((e) =>
-      (!params.instance || e.instance === params.instance) &&
-      (!params.cluster || e.cluster === params.cluster) &&
-      (!params.session || e.session === params.session) &&
-      (!params.action || e.action === params.action) &&
-      (!params.status || e.status === params.status) &&
-      (!params.correlation_id || e.correlation_id === params.correlation_id) &&
-      (!params.before_id || e.id < Number(params.before_id)) &&
-      (!params.since || Boolean(e.started_at && Date.parse(e.started_at) >= Date.parse(params.since))) &&
-      (!params.until || Boolean(e.started_at && Date.parse(e.started_at) < Date.parse(params.until))) &&
-      !(params.hide_upgrade_observe === "true" && e.action === "agent:upgrade" && e.status === "observing"),
-    ).sort((a, b) => b.id - a.id).slice(0, Number(params.limit) || 50)
-    return { events, summary: summarizeAuditEvents(events) }
-  }
   const qs = new URLSearchParams(params)
   const res = await consoleFetch(`/api/audit?${qs.toString()}`, { headers: authHeaders(s) })
   const data = await readJsonObject(res)
@@ -250,29 +217,6 @@ export async function fetchAudit(
     events: (Array.isArray(data.events) ? data.events : []) as AuditEvent[],
     summary: data.summary as AuditSummary | undefined,
   }
-}
-
-function summarizeAuditEvents(events: AuditEvent[]): AuditSummary {
-  const summary: AuditSummary = {
-    total: 0,
-    running: 0,
-    success: 0,
-    failed: 0,
-    bytes_in: 0,
-    bytes_out: 0,
-    status: {},
-  }
-  for (const event of events) {
-    const status = event.status || "unknown"
-    summary.total += 1
-    summary.bytes_in += event.bytes_in || 0
-    summary.bytes_out += event.bytes_out || 0
-    summary.status![status] = (summary.status![status] || 0) + 1
-    if (["running", "executing", "accepted", "observing"].includes(status)) summary.running += 1
-    else if (status === "success") summary.success += 1
-    else summary.failed += 1
-  }
-  return summary
 }
 
 // 调用一个 gateway 工具并流式返回事件
@@ -290,16 +234,6 @@ export async function callTool(
   },
   onEvent: (ev: RpcEvent) => void,
 ): Promise<void> {
-  if (s.demo) {
-    const { demoCallTool } = await import("./demo")
-    const demoController = new AbortController()
-    opts.onCancelReady?.(async () => {
-      demoController.abort()
-      return { state: "requested" as const }
-    })
-    await demoCallTool({ ...opts, signal: opts.signal || demoController.signal }, onEvent)
-    return
-  }
   const requestId = globalThis.crypto.randomUUID()
   let cancelPromise: Promise<ToolCancelResult> | undefined
   const cancel: ToolCancel = async () => {

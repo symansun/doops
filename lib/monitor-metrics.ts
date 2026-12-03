@@ -136,11 +136,8 @@ export async function fetchMonitorMetricSeries(
   opts: { skill: string; cluster: string; instance: string; range: MonitorMetricRange },
   signal?: AbortSignal,
 ): Promise<MonitorMetricSeriesResponse> {
+  void session
   const path = buildMonitorMetricsPath(opts.skill, opts.cluster, opts.instance, opts.range)
-  if (session.demo) {
-    const { demoMonitorEngineRequest } = await import("./demo.ts")
-    return (await demoMonitorEngineRequest(path, undefined)) as MonitorMetricSeriesResponse
-  }
   const res = await consoleFetch(`/api/monitor/${path}`, { cache: "no-store", signal })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
@@ -203,50 +200,16 @@ export function chunkMonitorMetricPairs(
   return batches
 }
 
-function demoLatestMetricCatalog(now: number): MonitorLatestMetricItem[] {
-  return [
-    { skill: "inspect-vm-host", key: "cpu_percent", label: "CPU 使用率", unit: "%", max: 64.5, avg: 41.2, latest: 64.5, latest_at_ms: now - 90_000, status: "pass", reporting_targets: 3 },
-    { skill: "inspect-vm-host", key: "memory_percent", label: "内存使用率", unit: "%", max: 72.8, avg: 58.1, latest: 72.8, latest_at_ms: now - 90_000, status: "pass", reporting_targets: 3 },
-    { skill: "inspect-vm-host", key: "disk_percent", label: "磁盘最高占比", unit: "%", max: 68.0, avg: 52.4, latest: 68.0, latest_at_ms: now - 90_000, status: "pass", reporting_targets: 3 },
-    { skill: "inspect-vm-host", key: "load_1m", label: "1 分钟负载", unit: "", max: 3.12, avg: 1.85, latest: 3.12, latest_at_ms: now - 90_000, status: "pass", reporting_targets: 3 },
-    { skill: "gpu-governance", key: "gpu_count", label: "检出卡数", unit: "张", max: 8, avg: 4, latest: 8, latest_at_ms: now - 120_000, status: "pass", reporting_targets: 2 },
-    { skill: "gpu-governance", key: "gpu_util_max_pct", label: "最高算力利用", unit: "%", max: 86.4, avg: 62.1, latest: 86.4, latest_at_ms: now - 120_000, status: "pass", reporting_targets: 2 },
-    { skill: "gpu-governance", key: "gpu_mem_max_pct", label: "最高显存占用", unit: "%", max: 81.2, avg: 58.4, latest: 81.2, latest_at_ms: now - 120_000, status: "pass", reporting_targets: 2 },
-    { skill: "gpu-governance", key: "gpu_temp_max_c", label: "最高卡温", unit: "°C", max: 74, avg: 66.5, latest: 74, latest_at_ms: now - 120_000, status: "pass", reporting_targets: 2 },
-    { skill: "inspect-k8s-cluster", key: "k8s_nodes_total", label: "集群节点数", unit: "个", max: 6, avg: 6, latest: 6, latest_at_ms: now - 150_000, status: "pass", reporting_targets: 1 },
-    { skill: "inspect-k8s-cluster", key: "k8s_nodes_not_ready", label: "异常节点", unit: "个", max: 0, avg: 0, latest: 0, latest_at_ms: now - 150_000, status: "pass", reporting_targets: 1 },
-    { skill: "inspect-k8s-cluster", key: "k8s_pods_abnormal", label: "异常 Pod", unit: "个", max: 1, avg: 1, latest: 1, latest_at_ms: now - 150_000, status: "warning", reporting_targets: 1 },
-    { skill: "inspect-k8s-cluster", key: "k8s_warning_events", label: "Warning 事件", unit: "条", max: 4, avg: 4, latest: 4, latest_at_ms: now - 150_000, status: "pass", reporting_targets: 1 },
-    { skill: "host-security", key: "sec_risk_total", label: "风险项合计", unit: "项", max: 1, avg: 0.5, latest: 1, latest_at_ms: now - 300_000, status: "warning", reporting_targets: 2 },
-    { skill: "host-security", key: "sec_mining_suspects", label: "疑似挖矿进程", unit: "个", max: 0, avg: 0, latest: 0, latest_at_ms: now - 300_000, status: "pass", reporting_targets: 2 },
-    { skill: "host-security", key: "sec_proxy_suspects", label: "违规代理线索", unit: "条", max: 0, avg: 0, latest: 0, latest_at_ms: now - 300_000, status: "pass", reporting_targets: 2 },
-    { skill: "host-security", key: "sec_pending_updates", label: "待更新补丁", unit: "个", max: 12, avg: 6, latest: 12, latest_at_ms: now - 300_000, status: "warning", reporting_targets: 2 },
-    { skill: "inspect-container-runtime", key: "containers_running", label: "运行中容器", unit: "个", max: 14, avg: 10, latest: 14, latest_at_ms: now - 160_000, status: "pass", reporting_targets: 2 },
-    { skill: "inspect-container-runtime", key: "container_max_mem_percent", label: "最高内存占比", unit: "%", max: 71.4, avg: 54.0, latest: 71.4, latest_at_ms: now - 160_000, status: "pass", reporting_targets: 2 },
-    { skill: "inspect-app-web", key: "tcp_listen_ports", label: "TCP 监听端口", unit: "个", max: 9, avg: 7, latest: 9, latest_at_ms: now - 200_000, status: "pass", reporting_targets: 2 },
-    { skill: "attack-surface-scan", key: "surface_risk_total", label: "暴露面风险", unit: "项", max: 2, avg: 1, latest: 2, latest_at_ms: now - 240_000, status: "warning", reporting_targets: 2 },
-    { skill: "attack-surface-scan", key: "surface_exposed_paths", label: "敏感路径命中", unit: "个", max: 0, avg: 0, latest: 0, latest_at_ms: now - 240_000, status: "pass", reporting_targets: 2 },
-    { skill: "attack-surface-scan", key: "surface_missing_csp", label: "缺 CSP 站点", unit: "个", max: 2, avg: 1, latest: 2, latest_at_ms: now - 240_000, status: "warning", reporting_targets: 2 },
-    { skill: "inspect-database", key: "active_connections", label: "活跃连接", unit: "个", max: 46, avg: 31, latest: 46, latest_at_ms: now - 260_000, status: "pass", reporting_targets: 2 },
-    { skill: "inspect-database", key: "db_lock_waits", label: "锁等待", unit: "个", max: 0, avg: 0, latest: 0, latest_at_ms: now - 260_000, status: "pass", reporting_targets: 2 },
-  ]
-}
-
 export async function fetchMonitorLatestMetrics(
   session: Session,
   opts: { skills: string[]; keys: string[] },
   signal?: AbortSignal,
 ): Promise<MonitorLatestMetricsResponse> {
+  void session
   const cleanSkills = Array.from(new Set(opts.skills.map((s) => s.trim().toLowerCase()).filter(Boolean)))
   const cleanKeys = Array.from(new Set(opts.keys.map((k) => k.trim()).filter(Boolean)))
   if (cleanSkills.length === 0 || cleanKeys.length === 0) {
     return { items: [] }
-  }
-  if (session.demo) {
-    const demoItems = demoLatestMetricCatalog(Date.now())
-    return {
-      items: demoItems.filter((item) => cleanSkills.includes(item.skill) && cleanKeys.includes(item.key)),
-    }
   }
   const path = buildMonitorLatestMetricsPath(cleanSkills, cleanKeys)
   const res = await consoleFetch(`/api/monitor/${path}`, { cache: "no-store", signal })
@@ -269,14 +232,10 @@ export async function fetchMonitorLatestMetricsForWidgets(
   signal?: AbortSignal,
   batchLimit: number = HOME_METRIC_BATCH_PAIR_LIMIT,
 ): Promise<{ items: MonitorLatestMetricItem[]; partialErrors: string[]; batchCount: number }> {
+  void session
   const batches = chunkMonitorMetricPairs(pairs, batchLimit)
   if (batches.length === 0) {
     return { items: [], partialErrors: [], batchCount: 0 }
-  }
-  if (session.demo) {
-    const allowed = new Set(batches.flat().map((p) => `${p.skill}:${p.key}`))
-    const items = demoLatestMetricCatalog(Date.now()).filter((it) => allowed.has(`${it.skill}:${it.key}`))
-    return { items, partialErrors: [], batchCount: batches.length }
   }
   const results = await Promise.allSettled(
     batches.map(async (batch) => {

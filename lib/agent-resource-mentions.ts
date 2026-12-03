@@ -602,7 +602,7 @@ export async function loadAgentResourceCatalog(
   signal?: AbortSignal,
   options?: { force?: boolean },
 ): Promise<AgentResourceOption[]> {
-  const cacheKey = `${session.gateway}|${session.userId || session.username || (session.demo ? "demo" : "")}|${target.cluster}/${target.instance}`
+  const cacheKey = `${session.gateway}|${session.userId || session.username || ""}|${target.cluster}/${target.instance}`
   const cached = resourceCache.get(cacheKey)
   if (!options?.force && cached && Date.now() - cached.at < CACHE_TTL_MS) {
     return cached.options

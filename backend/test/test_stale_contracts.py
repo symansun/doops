@@ -27,7 +27,17 @@ PRIVATE_PUBLIC_REPO_PATTERNS = (
     ("private_org_slug", re.compile(re.escape("aie" + "dulab"), re.IGNORECASE)),
     ("private_domain_root", re.compile(re.escape(".".join(("aie" + "dulab", "cn"))), re.IGNORECASE)),
     ("private_regcred", re.compile(re.escape("-".join(("aie" + "dulab", "regcred"))), re.IGNORECASE)),
-    ("campus_internal_domain", re.compile(re.escape(".".join(("zjcm", "edu", "cn"))), re.IGNORECASE)),
+    ("campus_internal_domain", re.compile(re.escape(".".join(("zj" + "cm", "edu", "cn"))), re.IGNORECASE)),
+    ("customer_identifier_1", re.compile(re.escape("zhe" + "yin"), re.IGNORECASE)),
+    ("customer_identifier_2", re.compile(r"\b" + re.escape("zj" + "cm") + r"\b", re.IGNORECASE)),
+    ("customer_identifier_3", re.compile(r"\b" + re.escape("zy" + "cm") + r"\b", re.IGNORECASE)),
+    ("customer_identifier_4", re.compile(re.escape("浙" + "音"))),
+    ("customer_identifier_5", re.compile(re.escape("浙江" + "音乐"))),
+    ("customer_identifier_6", re.compile(re.escape("zhe" + "jiang-" + "conser" + "vatory"), re.IGNORECASE)),
+    ("customer_vendor_1", re.compile(re.escape("wang" + "ruida"), re.IGNORECASE)),
+    ("customer_vendor_2", re.compile(re.escape("网瑞" + "达"))),
+    ("customer_vendor_3", re.compile(re.escape("qian" + "xin"), re.IGNORECASE)),
+    ("customer_vendor_4", re.compile(re.escape("奇安" + "信"))),
     ("private_cos_bucket", re.compile(re.escape("-".join(("zhiyong", "1253657668"))), re.IGNORECASE)),
     ("private_ssh_alias", re.compile(re.escape("-".join(("sub2api", "49"))), re.IGNORECASE)),
     ("developer_workstation_path", re.compile(re.escape("/" + "Users" + "/" + "ww" + "yz"))),
@@ -53,6 +63,10 @@ FORBIDDEN_TRACKED_PREFIXES = (
 FORBIDDEN_TRACKED_EXACT = {
     "HELM_GATE_CLEANUP.md",
     "docs/README.md",
+    "lib/demo.ts",
+    "lib/demo-assets.ts",
+    "lib/demo-agent-session.ts",
+    "lib/demo-policy.ts",
 }
 
 # Retired deployment roots and tools. None may reappear in code, CI, Charts, or docs.

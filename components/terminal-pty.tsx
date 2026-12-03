@@ -553,10 +553,6 @@ export function TerminalPty({
         flashNotice("当前目标离线，无法调用终端 AI")
         return
       }
-      if (ctxRef.current.session.demo) {
-        flashNotice("演示模式不连接真实模型服务")
-        return
-      }
 
       aiAbortRef.current?.abort()
       const controller = new AbortController()
@@ -1180,12 +1176,6 @@ export function TerminalPty({
 
   // 挂载 xterm 并启动连接/轮询；卸载时只关掉本地循环，会话由「断开」按钮或回收器结束。
   useEffect(() => {
-    if (ctxRef.current.session.demo) {
-      // 演示模式没有真实 Agent：不伪造 shell 输出，明确告知需要连真实目标。
-      setStatus("error")
-      setDetail("演示模式不连接真实集群")
-      return
-    }
     const run = ++runRef.current
     const host = hostRef.current
     if (!host) return

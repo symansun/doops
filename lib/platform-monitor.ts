@@ -1,4 +1,4 @@
-import { sessionIsAdmin, type Session } from "./client.ts"
+import type { Session } from "./client.ts"
 import { consoleFetch } from "./network-error.ts"
 
 export type PlatformMonitorRange = "1h" | "24h" | "7d" | "30d"
@@ -583,10 +583,7 @@ export async function fetchPlatformMonitor(
   options: { range: PlatformMonitorRange; cluster?: string },
   signal?: AbortSignal,
 ): Promise<PlatformMonitorData> {
-  if (session.demo) {
-    const { demoPlatformMonitor } = await import("./demo.ts")
-    return demoPlatformMonitor(sessionIsAdmin(session), options.range, options.cluster)
-  }
+  void session
   const qs = new URLSearchParams({ range: options.range })
   if (options.cluster) qs.set("cluster", options.cluster)
   const res = await consoleFetch(`/api/platform-monitor?${qs.toString()}`, {

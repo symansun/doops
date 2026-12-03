@@ -154,7 +154,7 @@ export function CredentialPanel({
   onReturn?: () => void
   onModelCredentialActivated?: () => void
 }) {
-  const effectiveIsAdmin = isAdmin ?? (session.isAdmin === true || (session.demo === true && session.isAdmin !== false))
+  const effectiveIsAdmin = isAdmin ?? session.isAdmin === true
   const [view, setView] = useState<"target" | "managed">(target ? initialView : "managed")
   const [typeFilter, setTypeFilter] = useState<CredentialType | "all">(initialTypeFilter)
   const [rows, setRows] = useState<CredentialResource[]>([])
@@ -189,9 +189,7 @@ export function CredentialPanel({
     try {
       let nextRows: CredentialResource[]
       const versionEntries: Array<[string, CredentialVersion[]]> = []
-      if (session.demo) {
-        nextRows = await listCredentials(session, target, view)
-      } else if (view === "managed") {
+      if (view === "managed") {
         // Gateway has no batch endpoint for versions and grants, so each
         // resource takes two requests; keep only a few resources in flight.
         const managedRows = await listCredentials(session, target, "managed", signal)
@@ -218,7 +216,7 @@ export function CredentialPanel({
       const nextVersions = Object.fromEntries(versionEntries)
       setRows(nextRows)
       setVersionsByCredential(nextVersions)
-      if (effectiveIsAdmin && !session.demo) {
+      if (effectiveIsAdmin) {
         fetchAdminModelPolicy(session).then(
           (policy) => {
             if (!signal.aborted) setModelPolicy(policy)
@@ -434,8 +432,7 @@ export function CredentialPanel({
           {target && <CredentialBundleButton session={session} target={target} />}
           <Button
             onClick={() => openCreateForm()}
-            disabled={session.demo}
-            title={session.demo ? "演示模式不执行凭据写操作" : "新建凭据"}
+            title="新建凭据"
             variant="primary"
             size="sm"
           >
@@ -628,7 +625,7 @@ export function CredentialPanel({
                       <BindingSummary
                         resource={resource}
                         version={version}
-                        disabled={Boolean(session.demo)}
+                        disabled={false}
                         busy={mutating}
                         onVerify={(binding) =>
                           version &&
@@ -651,7 +648,7 @@ export function CredentialPanel({
                         从 Secret 导入
                       </Button>
                     )}
-                    {view === "managed" && resource.state === "active" && !session.demo && (
+                    {view === "managed" && resource.state === "active" && (
                       <>
                         <Button
                           onClick={() => setAction({ kind: "payload", credential: resource })}
@@ -745,16 +742,14 @@ export function CredentialPanel({
                             显示全部 ({rows.length})
                           </Button>
                         )}
-                        {!session.demo && (
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            onClick={() => openCreateForm(typeFilter)}
-                            type="button"
-                          >
-                            <PlusIcon width={14} height={14} /> 新建{TYPE_LABELS[typeFilter]}凭据
-                          </Button>
-                        )}
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() => openCreateForm(typeFilter)}
+                          type="button"
+                        >
+                          <PlusIcon width={14} height={14} /> 新建{TYPE_LABELS[typeFilter]}凭据
+                        </Button>
                       </div>
                     </div>
                   ) : view === "target" ? (
@@ -840,7 +835,7 @@ export function CredentialPanel({
           busy={mutating}
           verification={action.version && verificationStatuses[`${action.credential.id}:${action.version.id}`]}
           onClose={() => setAction(null)}
-          onPromote={view === "managed" && !session.demo && action.credential.state === "active"
+          onPromote={view === "managed" && action.credential.state === "active"
             ? (version) => promote(action.credential, version) : undefined}
         />
       )}

@@ -383,7 +383,7 @@ function InstancesView({ session }: { session: Session }) {
                     <Switch
                       aria-label={`${rowKey} 使用平台公共模型`}
                       checked={useSharedModel}
-                      disabled={!!busyKey || r.archived || Boolean(session.demo)}
+                      disabled={!!busyKey || r.archived}
                       onCheckedChange={(checked) => void togglePlatformModel(r, checked)}
                     />
                     <span className="whitespace-nowrap">{useSharedModel ? "使用公共" : "仅自带/专属"}</span>

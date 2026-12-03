@@ -121,7 +121,7 @@ function ViewBundle({
           value={name}
           onChange={(event) => setName(event.target.value)}
           onKeyDown={(event) => event.key === "Enter" && name.trim() && !busy && submit()}
-          placeholder={session.demo ? "release-demo" : "release"}
+          placeholder="release"
         />
       </label>
       <Button
@@ -233,8 +233,7 @@ function CreateBundle({
       <div className="flex justify-end">
         <Button
           onClick={submit}
-          disabled={busy || session.demo}
-          title={session.demo ? "演示模式不执行凭据写操作" : undefined}
+          disabled={busy}
           variant="primary"
           size="sm"
         >

@@ -170,15 +170,10 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
   }
 }
 
-// Preserves runtime flags (`demo`, `role`) while serializing only non-sensitive UI view state.
+// Serializes only non-sensitive UI view state.
 export function buildConsoleSearch(currentSearch: string, state: ConsoleRouteState): string {
-  const current = new URLSearchParams(currentSearch)
+  void currentSearch
   const next = new URLSearchParams()
-
-  const demo = current.get("demo")
-  const role = current.get("role")
-  if (demo !== null) next.set("demo", demo)
-  if (role !== null) next.set("role", role)
 
   if (state.view === "console") {
     next.set("view", "console")
@@ -248,15 +243,10 @@ export function parseAdminTab(search: string): AdminTab {
   return raw && VALID_ADMIN_TABS.has(raw) ? (raw as AdminTab) : DEFAULT_ADMIN_TAB
 }
 
-// 只保留运行时标记（demo、role），序列化管理页签状态。
+// 序列化管理页签状态。
 export function buildAdminSearch(currentSearch: string, tab: AdminTab): string {
-  const current = new URLSearchParams(currentSearch)
+  void currentSearch
   const next = new URLSearchParams()
-
-  const demo = current.get("demo")
-  const role = current.get("role")
-  if (demo !== null) next.set("demo", demo)
-  if (role !== null) next.set("role", role)
 
   if (tab !== DEFAULT_ADMIN_TAB) next.set("tab", tab)
 
