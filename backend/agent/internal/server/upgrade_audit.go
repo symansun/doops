@@ -134,10 +134,10 @@ func (h *ClientService) auditUpgradeVerification(auth TokenAuth, cluster, instan
 		return failure(-32001, "upgrade_verification_unauthorized")
 	}
 	id, err := h.store.StartAudit(AuditEvent{
-		UserID: auth.UserID, TokenID: auth.TokenID, Cluster: cluster, Instance: instance,
+		Cluster: cluster, Instance: instance,
 		Action: ActionAgentUpgrade, Session: args.SessionID, CorrelationID: args.OperationID,
 		CommandSummary: "doops_agent_upgrade phase=verify upgrade_operation_id=" + args.OperationID + " expected_release_commit=" + args.ExpectedCommit + " required_protocol=" + args.RequiredProtocol,
-	})
+	}.withAuth(auth))
 	if err != nil {
 		return failure(-32603, "audit_unavailable")
 	}

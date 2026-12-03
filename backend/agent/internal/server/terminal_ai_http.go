@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -173,8 +174,6 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 
 	// Fail closed if audit persistence is unavailable before decrypting any credential.
 	auditID, err := h.store.StartAudit(AuditEvent{
-		UserID:         auth.UserID,
-		TokenID:        auth.TokenID,
 		Cluster:        req.Cluster,
 		Instance:       req.Instance,
 		CredentialID:   binding.Resource.ID,
@@ -183,7 +182,7 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 		Action:         GatewayAction("terminal:ai"),
 		Session:        req.SessionID,
 		CommandSummary: summarizeTerminalAIQuestion(req.Action, req.Question),
-	})
+	}.withAuth(auth))
 	if err != nil {
 		writeDoopsError(w, http.StatusInternalServerError, "", doopsErrorResponse{
 			Error:   "credential_audit_unavailable",
@@ -327,7 +326,7 @@ func validTerminalAIToken(value string) bool {
 }
 
 func summarizeTerminalAIQuestion(action, question string) string {
-	clean := strings.Join(strings.Fields(question), " ")
+	clean := strings.Join(strings.Fields(redactSecretText(question)), " ")
 	if runes := []rune(clean); len(runes) > 120 {
 		clean = string(runes[:120]) + "…"
 	}
@@ -468,10 +467,16 @@ func buildTerminalAIPrompts(req terminalAIRequest) (string, string) {
 	if req.Action != "" && req.Action != "ask" {
 		userParts = append(userParts, "操作类型："+req.Action)
 	}
-	if req.ContextPrompt != "" {
-		userParts = append(userParts, "终端上下文：\n"+req.ContextPrompt)
+	contextPrompt, question := req.ContextPrompt, req.Question
+	redactionMode := strings.ToLower(strings.TrimSpace(os.Getenv("DOOPS_TERMINAL_AI_REDACTION")))
+	if redactionMode != "audit" && redactionMode != "off" {
+		contextPrompt = redactSecretText(contextPrompt)
+		question = redactSecretText(question)
 	}
-	userParts = append(userParts, "用户请求：\n"+req.Question)
+	if contextPrompt != "" {
+		userParts = append(userParts, "终端上下文：\n"+contextPrompt)
+	}
+	userParts = append(userParts, "用户请求：\n"+question)
 	return systemPrompt, strings.Join(userParts, "\n\n")
 }
 

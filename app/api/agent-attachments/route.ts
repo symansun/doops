@@ -6,6 +6,7 @@ import {
 } from "@/lib/server/agent-attachments"
 import { AgentGatewayError } from "@/lib/server/agent-gateway-rpc"
 import { authorizedAgentSession } from "@/lib/server/agent-session"
+import { forwardClientHeaders } from "@/lib/server/console-forward"
 import { rejectCrossOriginMutation } from "@/lib/server/same-origin"
 
 export const runtime = "nodejs"
@@ -23,7 +24,7 @@ export async function POST(req: Request) {
     const cluster = requiredIdentifier(form.get("cluster"), "cluster")
     const instance = requiredIdentifier(form.get("instance"), "instance")
     const sessionId = requiredIdentifier(form.get("session_id"), "session_id")
-    const scope = { ...auth, cluster, instance, sessionId }
+    const scope = { ...auth, cluster, instance, sessionId, clientHeaders: forwardClientHeaders(req) }
     await requireVisibleAgentAttachmentTarget(scope, req.signal)
     await authorizedAgentSession(scope, req.signal)
     const file = form.get("file")

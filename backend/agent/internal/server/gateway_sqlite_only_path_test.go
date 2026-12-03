@@ -63,8 +63,8 @@ func TestSQLiteOnlyPathStillRunsOnSQLite(t *testing.T) {
 		if err != nil {
 			t.Fatalf("optimizeAuditIndexes on SQLite: %v", err)
 		}
-		if len(plans) != 13 {
-			t.Fatalf("optimizeAuditIndexes returned %d plans, want 13", len(plans))
+		if len(plans) != 16 {
+			t.Fatalf("optimizeAuditIndexes returned %d plans, want 16", len(plans))
 		}
 	})
 }

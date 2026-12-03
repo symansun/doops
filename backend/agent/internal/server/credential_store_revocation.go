@@ -38,6 +38,9 @@ func (s *GatewayStore) RevokeCredential(credentialID, actorID string) error {
 		CredentialStateRevoked, formatTime(now), resource.ID, CredentialStateRevoked); err != nil {
 		return err
 	}
+	if err := deleteMachineCredentialBindingsTx(tx, resource.ID); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -129,6 +132,9 @@ func (s *GatewayStore) finalizeCredentialRevocation(credentialID string, auditID
 		CredentialStateRevoked, formatTime(now), resource.ID, CredentialStateRevoked); err != nil {
 		return err
 	}
+	if err := deleteMachineCredentialBindingsTx(tx, resource.ID); err != nil {
+		return err
+	}
 	if auditID != 0 {
 		if err := finishAuditWith(tx, auditID, AuditFinish{Status: "success", EndedAt: now}); err != nil {
 			return fmt.Errorf("%w: %v", ErrCredentialAuditUnavailable, err)
@@ -188,6 +194,9 @@ func (s *GatewayStore) ForceFinalizeOfflineCredentialRevocation(
 		return nil, err
 	}
 	if _, err := tx.Exec(`DELETE FROM credential_verifications WHERE credential_id = ?`, resource.ID); err != nil {
+		return nil, err
+	}
+	if err := deleteMachineCredentialBindingsTx(tx, resource.ID); err != nil {
 		return nil, err
 	}
 	if auditID != 0 {

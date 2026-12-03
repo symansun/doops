@@ -42,6 +42,9 @@ func (s *GatewayStore) optimizeAuditIndexes(ctx context.Context) ([]string, erro
 		{"idx_audit_session_id", []string{"session", "id"}, "EXPLAIN QUERY PLAN SELECT id FROM audit_events WHERE session=? ORDER BY id DESC LIMIT 500", []any{"session"}},
 		{"idx_audit_session_id", []string{"session", "id"}, "EXPLAIN QUERY PLAN SELECT id FROM audit_events WHERE session=? AND action=? ORDER BY id DESC LIMIT 500", []any{"session", "action"}},
 		{"idx_audit_session_id", []string{"session", "id"}, "EXPLAIN QUERY PLAN SELECT id FROM audit_events WHERE session=? AND status=? ORDER BY id DESC LIMIT 500", []any{"session", "status"}},
+		{"idx_audit_client_ip_id", []string{"client_ip", "id"}, "EXPLAIN QUERY PLAN SELECT id FROM audit_events WHERE client_ip=? ORDER BY id DESC LIMIT 500", []any{"198.51.100.7"}},
+		{"idx_audit_token_id", []string{"token_id", "id"}, "EXPLAIN QUERY PLAN SELECT id FROM audit_events WHERE token_id=? ORDER BY id DESC LIMIT 500", []any{"tok_1234"}},
+		{"idx_audit_username_id", []string{"username", "id"}, "EXPLAIN QUERY PLAN SELECT id FROM audit_events WHERE username=? ORDER BY id DESC LIMIT 500", []any{"alice"}},
 	}
 	plans := make([]string, 0, len(definitions))
 	for _, definition := range definitions {

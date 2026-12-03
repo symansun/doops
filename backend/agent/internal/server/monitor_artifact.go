@@ -273,3 +273,17 @@ func buildSkillPromptInstruction(sk *platformSkillRecord, userPrompt string, inp
 	sb.WriteString("2. JSON 结构完全自由，可按实际巡检对象组织（例如包含 status、summary、各类数值指标字段，以及任意命名的对象数组明细供自动渲染表格）。\n")
 	return sb.String()
 }
+
+// findSkillExecutableScript returns the first supported executable script path
+// bundled inside a Skill for the managed SSH relay.
+func findSkillExecutableScript(sk platformSkillRecord) string {
+	preferred := []string{"scripts/inspect.sh", "scripts/run.sh", "inspect.sh", "run.sh"}
+	for _, want := range preferred {
+		for _, file := range sk.Files {
+			if file.Path == want {
+				return file.Path
+			}
+		}
+	}
+	return ""
+}

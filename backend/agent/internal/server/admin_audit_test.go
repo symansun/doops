@@ -110,8 +110,16 @@ func (f *adminAuditFixture) agent(t *testing.T, failed bool) {
 func (f *adminAuditFixture) state(t *testing.T) string {
 	t.Helper()
 	var snapshot bytes.Buffer
-	for _, table := range []string{"users", "grants", "tokens", "proxy_routes"} {
-		rows, err := f.store.db.Query("SELECT * FROM " + table + " ORDER BY rowid")
+	for _, query := range []string{
+		"SELECT * FROM users ORDER BY rowid",
+		"SELECT * FROM grants ORDER BY rowid",
+		// Exclude read-time authentication telemetry (last_used_at, last_used_ip),
+		// which records that a valid token authenticated even when a later gate
+		// rejects the request; every token lifecycle column stays under assertion.
+		"SELECT id, kind, user_id, name, prefix, hash, cluster, instance, expires_at, revoked_at, created_at, issued_via FROM tokens ORDER BY rowid",
+		"SELECT * FROM proxy_routes ORDER BY rowid",
+	} {
+		rows, err := f.store.db.Query(query)
 		if err != nil {
 			t.Fatal(err)
 		}

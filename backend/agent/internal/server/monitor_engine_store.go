@@ -39,7 +39,11 @@ func (s *GatewayStore) ListMonitorSchedules(ctx context.Context) ([]monitorSched
 		}
 		out = append(out, rec)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	s.loadMonitorScheduleMachines(ctx, out)
+	return out, nil
 }
 
 func (s *GatewayStore) GetMonitorSchedule(ctx context.Context, id string) (monitorScheduleRecord, error) {
@@ -47,7 +51,13 @@ func (s *GatewayStore) GetMonitorSchedule(ctx context.Context, id string) (monit
 		skills_json, prompt, command, inputs_json, thresholds_json, interval_seconds, next_run_at_ms, last_run_at_ms, last_run_id, last_status,
 		created_by, created_at, updated_at
 		FROM monitor_schedules WHERE id=?`, id)
-	return scanMonitorSchedule(row)
+	rec, err := scanMonitorSchedule(row)
+	if err != nil {
+		return rec, err
+	}
+	list := []monitorScheduleRecord{rec}
+	s.loadMonitorScheduleMachines(ctx, list)
+	return list[0], nil
 }
 
 func scanMonitorSchedule(row interface{ Scan(...any) error }) (monitorScheduleRecord, error) {
@@ -142,6 +152,9 @@ func (s *GatewayStore) SaveMonitorSchedule(ctx context.Context, rec monitorSched
 		if err != nil {
 			return rec, err
 		}
+		if err := s.saveMonitorScheduleMachines(ctx, rec.ID, rec.MachineIDs); err != nil {
+			return rec, err
+		}
 		return s.GetMonitorSchedule(ctx, rec.ID)
 	}
 
@@ -164,6 +177,9 @@ func (s *GatewayStore) SaveMonitorSchedule(ctx context.Context, rec monitorSched
 	n, _ := res.RowsAffected()
 	if n == 0 {
 		return rec, sql.ErrNoRows
+	}
+	if err := s.saveMonitorScheduleMachines(ctx, rec.ID, rec.MachineIDs); err != nil {
+		return rec, err
 	}
 	return s.GetMonitorSchedule(ctx, rec.ID)
 }
@@ -197,6 +213,9 @@ func (s *GatewayStore) DeleteMonitorSchedule(ctx context.Context, id string) err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return sql.ErrNoRows
+	}
+	if s.tableExists(ctx, "monitor_schedule_machines") {
+		_, _ = s.db.ExecContext(ctx, `DELETE FROM monitor_schedule_machines WHERE schedule_id=?`, id)
 	}
 	return nil
 }
@@ -248,6 +267,7 @@ func (s *GatewayStore) ClaimDueMonitorSchedules(ctx context.Context, now time.Ti
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	s.loadMonitorScheduleMachines(ctx, claimed)
 	return claimed, nil
 }
 
@@ -692,6 +712,37 @@ func (s *GatewayStore) filterVisibleMonitorSchedules(auth TokenAuth, isAdmin boo
 				continue
 			}
 			sc.Targets = allowedTargets
+		} else if sc.ScopeMode == monitorScopeSSHMachines {
+			if !hasAnyGrant {
+				continue
+			}
+			if len(sc.Targets) > 0 {
+				allowedTargets := make([]monitorTargetRef, 0, len(sc.Targets))
+				for _, t := range sc.Targets {
+					if s.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
+						allowedTargets = append(allowedTargets, t)
+					}
+				}
+				if len(allowedTargets) == 0 {
+					continue
+				}
+				sc.Targets = allowedTargets
+			}
+			if len(sc.MachineIDs) > 0 {
+				allowedMachines := make([]string, 0, len(sc.MachineIDs))
+				for _, id := range sc.MachineIDs {
+					var c, inst string
+					if err := s.db.QueryRow(`SELECT cluster, instance FROM inventory_machines WHERE asset_id=?`, id).Scan(&c, &inst); err == nil {
+						if strings.TrimSpace(c) != "" && strings.TrimSpace(inst) != "" && s.UserCanUseTarget(auth.UserID, c, inst) {
+							allowedMachines = append(allowedMachines, id)
+						}
+					}
+				}
+				if len(allowedMachines) == 0 {
+					continue
+				}
+				sc.MachineIDs = allowedMachines
+			}
 		} else if !hasAnyGrant {
 			continue
 		}

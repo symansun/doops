@@ -18,7 +18,7 @@ export async function GET(req: Request) {
 
   try {
     const gateway = allowedGatewayBase(stored.gateway)
-    const identity = await readGatewayIdentity(gateway, stored.token)
+    const identity = await readGatewayIdentity(gateway, stored.token, req)
     if (identity.error) {
       const headers = new Headers({ "Content-Type": "application/json" })
       const authenticationFailed = identity.error.status === 401
@@ -60,7 +60,7 @@ export async function POST(req: Request) {
 
   try {
     const gateway = allowedGatewayBase(body.gateway || "")
-    const identity = await readGatewayIdentity(gateway, token)
+    const identity = await readGatewayIdentity(gateway, token, req)
     if (identity.error) return identity.error
     const headers = new Headers({
       "Content-Type": "application/json",

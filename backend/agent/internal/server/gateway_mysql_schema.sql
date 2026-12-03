@@ -135,6 +135,14 @@ CREATE TABLE monitor_schedules (
     KEY idx_monitor_schedules_due (enabled, next_run_at_ms)
 ) ENGINE=InnoDB;
 
+CREATE TABLE monitor_schedule_machines (
+    schedule_id VARCHAR(64) NOT NULL,
+    asset_id VARCHAR(128) NOT NULL,
+    PRIMARY KEY (schedule_id, asset_id),
+    FOREIGN KEY (schedule_id) REFERENCES monitor_schedules(id) ON DELETE CASCADE,
+    KEY idx_monitor_schedule_machines_asset (asset_id, schedule_id)
+) ENGINE=InnoDB;
+
 CREATE TABLE monitor_run_items (
     id BIGINT PRIMARY KEY AUTO_INCREMENT,
     run_id VARCHAR(64) NOT NULL,
@@ -452,7 +460,12 @@ CREATE TABLE audit_events (
     output_tokens BIGINT NOT NULL DEFAULT 0,
     total_tokens BIGINT NOT NULL DEFAULT 0,
     started_at_ms BIGINT NOT NULL DEFAULT 0,
+    username VARCHAR(128) NOT NULL DEFAULT '',
+    token_name VARCHAR(128) NOT NULL DEFAULT '',
+    client_ip VARCHAR(64) NOT NULL DEFAULT '',
+    user_agent VARCHAR(256) NOT NULL DEFAULT '',
     KEY idx_audit_action_id (action, id DESC, status),
+    KEY idx_audit_client_ip_id (client_ip, id DESC),
     KEY idx_audit_session_id (session, id DESC),
     KEY idx_audit_session_target_id (session, cluster, instance, id DESC),
     KEY idx_audit_started_ms (started_at_ms DESC, id DESC),
@@ -460,10 +473,12 @@ CREATE TABLE audit_events (
     KEY idx_audit_target_action_id (cluster, instance, action, id DESC, status),
     KEY idx_audit_target_id (cluster, instance, id DESC),
     KEY idx_audit_target_status_id (cluster, instance, status, id DESC, action),
+    KEY idx_audit_token_id (token_id, id DESC),
     KEY idx_audit_user_action_id (user_id, action, id DESC, status),
     KEY idx_audit_user_id (user_id, id DESC),
     KEY idx_audit_user_session_id (user_id, session, id DESC),
-    KEY idx_audit_user_status_id (user_id, status, id DESC, action)
+    KEY idx_audit_user_status_id (user_id, status, id DESC, action),
+    KEY idx_audit_username_id (username, id DESC)
 ) ENGINE=InnoDB;
 
 CREATE TABLE detached_tasks (
@@ -881,6 +896,8 @@ CREATE TABLE tokens (
     revoked_at TEXT NOT NULL,
     created_at TEXT NOT NULL,
     issued_via VARCHAR(32) NOT NULL DEFAULT '',
+    last_used_at VARCHAR(64) NOT NULL DEFAULT '',
+    last_used_ip VARCHAR(64) NOT NULL DEFAULT '',
     FOREIGN KEY (user_id) REFERENCES users(id),
     KEY idx_tokens_kind (kind)
 ) ENGINE=InnoDB;
@@ -1025,6 +1042,19 @@ CREATE TABLE inventory_machine_login_accounts (
     FOREIGN KEY (version_id) REFERENCES credential_versions(id),
     UNIQUE KEY inventory_machine_login_credential (credential_id),
     UNIQUE KEY inventory_machine_login_version (version_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE inventory_machine_credentials (
+    asset_id VARCHAR(128) NOT NULL,
+    credential_id VARCHAR(64) NOT NULL,
+    ssh_port BIGINT NOT NULL DEFAULT 22 CHECK (ssh_port BETWEEN 1 AND 65535),
+    username VARCHAR(128) NOT NULL DEFAULT '',
+    updated_by VARCHAR(64) NOT NULL DEFAULT '',
+    updated_at VARCHAR(64) NOT NULL DEFAULT '',
+    PRIMARY KEY (asset_id),
+    FOREIGN KEY (asset_id) REFERENCES inventory_machines(asset_id) ON DELETE CASCADE,
+    FOREIGN KEY (credential_id) REFERENCES credentials(id),
+    KEY idx_inventory_machine_credentials_cred (credential_id, asset_id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE inventory_machine_login_key (

@@ -159,7 +159,7 @@ func (h *GatewayHub) handleRuntimeTopology(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	session := "runtime-" + randomHex(12)
-	auditID, err := h.store.StartAudit(AuditEvent{UserID: auth.UserID, TokenID: auth.TokenID, Cluster: req.Cluster, Instance: req.Instance, Action: GatewayAction("asset_topology:" + req.Action), Session: session, CommandSummary: req.AssetID + "/" + req.Namespace + " " + req.Application + " " + req.Workload})
+	auditID, err := h.store.StartAudit(AuditEvent{Cluster: req.Cluster, Instance: req.Instance, Action: GatewayAction("asset_topology:" + req.Action), Session: session, CommandSummary: req.AssetID + "/" + req.Namespace + " " + req.Application + " " + req.Workload}.withAuth(auth))
 	if err == nil {
 		err = h.applyRuntime(r.Context(), auth, req, session, auditID)
 		if err != nil {

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 var errInvalidAuditFilter = errors.New("invalid audit filter")
@@ -27,12 +28,31 @@ func (h *GatewayHub) visibleAuditEvents(auth TokenAuth, query url.Values) ([]Aud
 	if !isAdmin && userID != "" && userID != auth.UserID {
 		return nil, ErrUnauthorized
 	}
+	rawUsername := query.Get("username")
+	if err := validateAuditFilterValue("username", rawUsername, 128); err != nil {
+		return nil, err
+	}
+	username := strings.TrimSpace(rawUsername)
+	if !isAdmin && username != "" && auth.UserName != "" && !strings.EqualFold(username, auth.UserName) {
+		return nil, ErrUnauthorized
+	}
+	rawTokenID := query.Get("token_id")
+	if err := validateAuditFilterValue("token_id", rawTokenID, 64); err != nil {
+		return nil, err
+	}
+	tokenID := strings.TrimSpace(rawTokenID)
+	rawClientIP := query.Get("client_ip")
+	if err := validateAuditFilterValue("client_ip", rawClientIP, 64); err != nil {
+		return nil, err
+	}
+	clientIP := strings.TrimSpace(rawClientIP)
 	limit, _ := strconv.Atoi(query.Get("limit"))
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
 	filter := AuditFilter{
-		UserID: userID, Cluster: query.Get("cluster"), Instance: query.Get("instance"),
+		UserID: userID, Username: username, TokenID: tokenID, ClientIP: clientIP,
+		Cluster: query.Get("cluster"), Instance: query.Get("instance"),
 		Session: query.Get("session"), Action: GatewayAction(query.Get("action")),
 		Status: query.Get("status"), Limit: limit,
 		CorrelationID: strings.TrimSpace(query.Get("correlation_id")),
@@ -76,4 +96,17 @@ func (h *GatewayHub) visibleAuditEvents(auth TokenAuth, query url.Values) ([]Aud
 		return nil, err
 	}
 	return events, loadManifestAudit(context.Background(), h.store.db, events)
+}
+
+func validateAuditFilterValue(name, raw string, maxLen int) error {
+	if raw == "" {
+		return nil
+	}
+	if strings.IndexFunc(raw, unicode.IsControl) >= 0 {
+		return fmt.Errorf("%w: %s contains control characters", errInvalidAuditFilter, name)
+	}
+	if len(strings.TrimSpace(raw)) > maxLen {
+		return fmt.Errorf("%w: %s exceeds maximum length", errInvalidAuditFilter, name)
+	}
+	return nil
 }

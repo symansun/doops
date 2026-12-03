@@ -19,9 +19,10 @@ type monitorRunPlan struct {
 	TriggerKind       string // scheduled | manual | retest
 	TriggeredBy       string
 	Auth              TokenAuth
-	ScopeMode         string // all_online | targets | tags
+	ScopeMode         string // all_online | targets | tags | ssh_machines
 	Targets           []monitorTargetRef
 	Tags              []string
+	MachineIDs        []string
 	Skills            []string
 	Prompt            string
 	Command           string
@@ -71,6 +72,7 @@ func (h *GatewayHub) RunDueMonitorSchedules(ctx context.Context, now time.Time) 
 				ScopeMode:         s.ScopeMode,
 				Targets:           s.Targets,
 				Tags:              s.Tags,
+				MachineIDs:        s.MachineIDs,
 				Skills:            s.Skills,
 				Prompt:            s.Prompt,
 				Command:           s.Command,
@@ -210,6 +212,10 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 		}
 	}
 
+	if plan.ScopeMode == monitorScopeSSHMachines && plan.RetestItems == nil {
+		return h.executeSSHMachineMonitorRun(ctx, plan, selectedSkills, drivenSkillSlugs, started)
+	}
+
 	targets := h.resolveMonitorPlanTargets(ctx, plan)
 	run := monitorRunRecord{
 		ID:           runID,
@@ -228,13 +234,15 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 		return run, nil, err
 	}
 
-	auditID, _ := h.store.StartAudit(AuditEvent{
+	auditID, auditStartErr := h.store.StartAudit(AuditEvent{
 		UserID:         plan.TriggeredBy,
-		TokenID:        plan.Auth.TokenID,
 		Action:         GatewayAction("monitor:run"),
 		Session:        "monitor-" + runID,
 		CommandSummary: fmt.Sprintf("run=%s trigger=%s targets=%d skills=%s has_prompt=%t has_cmd=%t", runID, plan.TriggerKind, len(targets), strings.Join(drivenSkillSlugs, ","), plan.Prompt != "", plan.Command != ""),
-	})
+	}.withAuth(plan.Auth))
+	if auditStartErr != nil {
+		log.Printf("[gateway] monitor run audit start failed: run=%s err=%v", runID, auditStartErr)
+	}
 
 	var (
 		mu           sync.Mutex
@@ -617,6 +625,15 @@ func (h *GatewayHub) runMonitorTool(ctx context.Context, item *monitorRunItemRec
 		item.Evidence["manifest_revision"] = use.revision
 		item.Evidence["resource_refs"] = use.refs
 	})
+}
+
+func monitorScriptSource(sk platformSkillRecord, path string) string {
+	for _, file := range sk.Files {
+		if file.Path == path {
+			return file.Content
+		}
+	}
+	return ""
 }
 
 func failedMonitorPrompt(item monitorRunItemRecord, err error) monitorRunItemRecord {

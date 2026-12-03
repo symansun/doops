@@ -45,6 +45,23 @@ CREATE TABLE IF NOT EXISTS inventory_machine_login_accounts (
     PRIMARY KEY (asset_id, username)
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS inventory_machine_credentials (
+    asset_id TEXT NOT NULL PRIMARY KEY REFERENCES inventory_machines(asset_id) ON DELETE CASCADE,
+    credential_id TEXT NOT NULL REFERENCES credentials(id),
+    ssh_port INTEGER NOT NULL DEFAULT 22 CHECK (ssh_port BETWEEN 1 AND 65535),
+    username TEXT NOT NULL DEFAULT '',
+    updated_by TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_inventory_machine_credentials_cred ON inventory_machine_credentials(credential_id, asset_id);
+
+CREATE TABLE IF NOT EXISTS monitor_schedule_machines (
+    schedule_id TEXT NOT NULL REFERENCES monitor_schedules(id) ON DELETE CASCADE,
+    asset_id TEXT NOT NULL,
+    PRIMARY KEY (schedule_id, asset_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_monitor_schedule_machines_asset ON monitor_schedule_machines(asset_id, schedule_id);
+
 CREATE TABLE IF NOT EXISTS inventory_machine_tags (
     asset_id TEXT NOT NULL REFERENCES inventory_machines(asset_id) ON DELETE CASCADE,
     tag TEXT NOT NULL,

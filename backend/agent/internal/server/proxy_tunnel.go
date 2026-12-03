@@ -86,9 +86,15 @@ func (h *GatewayHub) HandlePublicProxy(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	resourceKey := proxyResourceKey(route.ID, r.Method)
 	auditID, err := h.store.StartAudit(AuditEvent{
-		UserID:  "proxy",
-		Cluster: route.Cluster, Instance: route.Instance, Action: ActionProxy,
-		CommandSummary: "proxy " + route.ID, StartedAt: time.Now().UTC(),
+		UserID:         "proxy",
+		Username:       "proxy",
+		ClientIP:       requestClientIP(r, h.opts.ConsoleForwardSecret, time.Now().UTC()),
+		UserAgent:      sanitizeAuditUserAgent(r.UserAgent()),
+		Cluster:        route.Cluster,
+		Instance:       route.Instance,
+		Action:         ActionProxy,
+		CommandSummary: "proxy " + route.ID,
+		StartedAt:      time.Now().UTC(),
 	})
 	if err != nil {
 		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)

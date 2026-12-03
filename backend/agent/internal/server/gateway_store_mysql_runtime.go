@@ -287,7 +287,13 @@ func gatewayMySQLPrepareRuntimeSchema(ctx context.Context, store *GatewayStore) 
 	if _, err := gatewayMySQLEnsureSkillBindingTables(ctx, db); err != nil {
 		return err
 	}
+	if _, err := gatewayMySQLEnsureMachineCredentialTables(ctx, db); err != nil {
+		return err
+	}
 	if _, err := gatewayMySQLEnsurePluginPhase2Columns(ctx, db); err != nil {
+		return err
+	}
+	if _, err := gatewayMySQLEnsureAuditContextSchema(ctx, db); err != nil {
 		return err
 	}
 	// INT-33: run the same startup seeds SQLite's migrate() runs. The MySQL path

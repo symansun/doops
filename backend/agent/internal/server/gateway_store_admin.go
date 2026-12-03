@@ -76,17 +76,19 @@ type StoredGrant struct {
 
 // TokenInfo 表示一条令牌的元信息（不含明文，明文仅创建时返回一次）。
 type TokenInfo struct {
-	ID        string     `json:"id"`
-	Kind      string     `json:"kind"`
-	UserID    string     `json:"user_id,omitempty"`
-	UserName  string     `json:"user_name,omitempty"`
-	Name      string     `json:"name"`
-	Prefix    string     `json:"prefix"`
-	Cluster   string     `json:"cluster,omitempty"`
-	Instance  string     `json:"instance,omitempty"`
-	Revoked   bool       `json:"revoked"`
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
-	CreatedAt time.Time  `json:"created_at"`
+	ID         string     `json:"id"`
+	Kind       string     `json:"kind"`
+	UserID     string     `json:"user_id,omitempty"`
+	UserName   string     `json:"user_name,omitempty"`
+	Name       string     `json:"name"`
+	Prefix     string     `json:"prefix"`
+	Cluster    string     `json:"cluster,omitempty"`
+	Instance   string     `json:"instance,omitempty"`
+	Revoked    bool       `json:"revoked"`
+	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	LastUsedIP string     `json:"last_used_ip,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
 }
 
 // ListUsers 返回全部用户，并附带授权数量及是否具备 admin 权限。
@@ -406,10 +408,10 @@ func (s *GatewayStore) ListTokens(kind TokenKind) ([]TokenInfo, error) {
 		err  error
 	)
 	if strings.TrimSpace(string(kind)) != "" {
-		rows, err = s.db.Query(`SELECT t.id, t.kind, t.user_id, u.name, t.name, t.prefix, t.cluster, t.instance, t.expires_at, t.revoked_at, t.created_at
+		rows, err = s.db.Query(`SELECT t.id, t.kind, t.user_id, u.name, t.name, t.prefix, t.cluster, t.instance, t.expires_at, t.revoked_at, t.created_at, t.last_used_at, t.last_used_ip
 			FROM tokens t LEFT JOIN users u ON u.id = t.user_id WHERE t.kind = ? ORDER BY t.created_at DESC`, string(kind))
 	} else {
-		rows, err = s.db.Query(`SELECT t.id, t.kind, t.user_id, u.name, t.name, t.prefix, t.cluster, t.instance, t.expires_at, t.revoked_at, t.created_at
+		rows, err = s.db.Query(`SELECT t.id, t.kind, t.user_id, u.name, t.name, t.prefix, t.cluster, t.instance, t.expires_at, t.revoked_at, t.created_at, t.last_used_at, t.last_used_ip
 			FROM tokens t LEFT JOIN users u ON u.id = t.user_id ORDER BY t.created_at DESC`)
 	}
 	if err != nil {
@@ -419,9 +421,9 @@ func (s *GatewayStore) ListTokens(kind TokenKind) ([]TokenInfo, error) {
 	var tokens []TokenInfo
 	for rows.Next() {
 		var t TokenInfo
-		var userID, userName, expires, revoked, created sql.NullString
+		var userID, userName, expires, revoked, created, lastUsedAt, lastUsedIP sql.NullString
 		if err := rows.Scan(&t.ID, &t.Kind, &userID, &userName, &t.Name, &t.Prefix,
-			&t.Cluster, &t.Instance, &expires, &revoked, &created); err != nil {
+			&t.Cluster, &t.Instance, &expires, &revoked, &created, &lastUsedAt, &lastUsedIP); err != nil {
 			return nil, err
 		}
 		if userID.Valid {
@@ -440,6 +442,14 @@ func (s *GatewayStore) ListTokens(kind TokenKind) ([]TokenInfo, error) {
 		t.Revoked = revoked.Valid && revoked.String != ""
 		if created.Valid {
 			t.CreatedAt, _ = parseTime(created.String)
+		}
+		if lastUsedAt.Valid && lastUsedAt.String != "" {
+			if parsed, parseErr := parseTime(lastUsedAt.String); parseErr == nil {
+				t.LastUsedAt = &parsed
+			}
+		}
+		if lastUsedIP.Valid && lastUsedIP.String != "" {
+			t.LastUsedIP = lastUsedIP.String
 		}
 		tokens = append(tokens, t)
 	}

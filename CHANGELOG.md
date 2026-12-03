@@ -8,6 +8,89 @@
 
 ## [Unreleased]
 
+## [0.3.106] — 2026-12-04
+
+### Fixed
+
+- **修复 Web 控制台 CI 中 `agent-attachments.test.mjs` 冷构建 Gateway 超时问题**：为 `.github/workflows/ci.yml` 的 `Web console checks` 任务补充固定版本 Go 工具链与模块缓存，并将测试内 `go build` 超时由 60s 提升至 180s，消除冷缓存下载依赖触发 `ETIMEDOUT` 阻断发布门禁的问题。
+
+## [0.3.105] — 2026-12-04
+
+### Security
+
+- **秘密脱敏引擎性能优化、PEM 断行安全闭环与终端 AI 出站脱敏**：
+  - 将 `redactSecretText` 正则编译由热路径迁移至包初始化预编译，新增 ASCII 大小写无关快速路径（纯净日志零额外内存分配、`~1.2 µs/op`），新增基于行状态机的 PEM 私钥区块 fail-closed 脱敏（即使私钥块被截断丢失 `END` 行也会遮盖尾部载荷），并补充 JWT、云厂商密钥、凭据 URL 与 CLI 敏感旗标规则。
+  - `POST /v1/terminal/ai` 发往上游模型前默认对提问正文与终端上下文执行脱敏（`DOOPS_TERMINAL_AI_REDACTION` 默认 `redact`，不阻断正常提问，可按需设为 `audit` 或 `off` 关闭）。
+- **SSH 主机指纹 Warn-First `accept-new` 校验与原子 `known_hosts` 写回**：
+  - 新增 `ssh_hostkey.go` 主机密钥回调：`strict_host_key` 留空时保持存量兼容透传；设为 `accept-new` 时通过 `0600` 临时文件原子替换写入 `known_hosts`，并默认采用 **Warn-First**（`host_key_mode=warn`）在指纹变更时记录明确告警而不阻断重建虚机运维，显式指定 `host_key_mode=strict` 或 `strict_host_key=yes` 时严格拒绝变更。
+
+### Added
+
+- **多跳 SSH 跳板独立凭据（`JumpHops`）与远程 SSH PTY 参数完整透传**：
+  - `doops_terminal op=open` 补齐 `ssh_host`、`ssh_port`、`ssh_user`、`ssh_options`、`jump_hops`、`strict_host_key`、`host_key_mode` 参数定义与转发，不再在 JSON 解码阶段静默丢弃。
+  - 纯 Go SSH 引擎支持 `JumpHops` 每跳独立用户名与受管 `AuthHandle` 凭据（含真实双跳内存 SSH 服务端端到端测试）。
+- **确定性只读受管 SSH 主机巡检通道（`doops_ssh_inspect`）**：
+  - 新增 `doops_ssh_inspect` 内部工具并接入 Gateway `prepareSSHRuntimeAuth` 受管取密链路（支持 `machine_id` 与 `credential_ref`），拒绝任意自定义命令，通过固定只读 Linux/容器基线探针与独立超时输出与 `inspect-host` 同口径的 `metrics[]`、`checks[]`、`charts[]` 及细粒度建连错误分类。
+
+### Fixed
+
+- **交互终端超长输入显式报错与有序分片、并发开启容量原子预占**：
+  - Agent 侧 `doops_terminal op=input` 对超过 64 KiB 的单次输入改为返回显式 JSON-RPC `-32602` 错误且零字节写入后端，消除静默截断造成命令被腰斩执行的安全隐患；Web 控制台发送队列自动按 32 KiB UTF-8 字符安全边界有序分片发送大段粘贴内容。
+  - `terminalManager` 为本地 PTY 与远程 SSH 终端开启增加原子 `pending` 容量预占与失败自动释放机制，消除并发开启绕过单会话 4 终端 / 全局 32 终端上限的竞态窗口。
+
+## [0.3.104] — 2026-12-04
+
+### Security
+
+- **补全鉴权拒绝、越权访问与节点接入拒绝审计，并消除文件审计单行超长盲区**：
+  - 新增三类安全审计动作并内置按来源 IP / 路由 / 错误码限流防洪泛，严禁记录任何令牌或密码明文：
+    - `auth:token_rejected`：记录所有携带 Bearer / Git Token 的认证拒绝（`401`，未携带令牌的匿名探测仅限流记录服务端日志避免污染审计库）；当已撤销、过期或已停用账号的真实令牌通过哈希核验后被拒时，自动关联 `user_id`/`username`/`token_id`/`token_name` 与真实 `client_ip`/`user_agent`，第一时间暴露失窃旧令牌重放，同时对未知/伪造令牌零枚举暴露。
+    - `auth:forbidden`：补全 `/v1/rpc`、`/v1/git/` 与 `POST /v1/monitor/schedules` 越权访问（`403`）审计留痕（只读管理查询与审计范围越权 `403` 同步输出限流服务端安全日志，保持只读请求不写审计库的既有契约）。
+    - `agent:connect_rejected`：记录 `/v1/agent/connect` 与 `/v1/edge/connect` 的无效/缺失 Enrollment Token 拒绝，并将 Agent/Edge 会话的 `remote` 地址统一解析为可信真实来源 IP（替代反代后的 `127.0.0.1`）。
+  - Skill（`upsert`/`delete`/`set_targets`）、MCP Server 与定时巡检计划变更统一改为审计写入 fail-closed（`503 audit_unavailable`），消除静默忽略 `StartAudit` 错误的审计漏记缺陷；同步为无 Agent SSH 批量巡检（`monitor:run`）补齐完整操作者/令牌/来源 IP 审计透传与启动错误日志。
+  - 修复 `DOOPS_AUDIT_STORAGE=file` 文件审计读取器在遇到单行超过 `1 MiB` 记录时整天历史日志被静默丢弃的问题（改为单行有界跳过并告警），并将文件侧 `username` 筛选统一为大小写不敏感匹配；控制台审计面板同步增加新安全事件的中文标签与筛选项。
+
+## [0.3.103] — 2026-12-04
+
+### Added
+
+- **无 Agent 主机经受管 SSH 自动定时与批量巡检（`scope_mode: "ssh_machines"`）**：
+  - Gateway 调度引擎与执行接口（`POST /v1/monitor/schedules`、`POST /v1/monitor/runs`）新增 `scope_mode: "ssh_machines"` 与 `machine_ids`（由 `monitor_schedule_machines` 持久化，SQLite / MySQL 双引擎同步建表及运行时自动升级），支持按指定机器、按机器标签或自动覆盖全部已绑定受管 SSH 凭据的主机并发（6 路）执行零 Token 脚本 Skill（`inspect-host` / `host-security` / `machine-workload-discovery`）及只读 Shell 命令。
+  - 脚本经 gzip+base64 无落盘管道下发至远端主机内存执行，认证全程走 Gateway→Agent 私有控制通道 `RuntimeEnvOnly`（按 `SessionID` 隔离，用毕即刻粉碎并标记 `cleaned`，绝不泄露明文）；非管理员与定时调度严格执行目标授权、用户启用状态与 Skill 挂载范围校验，所有检查项、指标与可视化产物统一落入标准 `monitor_runs` / `monitor_run_items` 看板与报告体系。
+  - Web 控制台「机器台账」新增批量工具栏「批量 SSH 巡检」与单机详情「受管 SSH 巡检」弹窗（支持多选内置零 Token Skill、立即执行并一键跳转查看完整报告，或直接保存为周期定时巡检计划）；「自动化 → 定时任务」编辑器新增「托管 SSH 主机（无 Agent）」生效目标选项及可选标签筛选。
+
+## [0.3.102] — 2026-12-04
+
+### Security
+
+- **登录与全链路操作审计增强（来源 IP / UA / 操作者快照 / 令牌溯源）**：
+  - 补全 `POST /v1/auth/login` 审计事件：`auth:login`（成功，fail-closed，审计失败自动吊销刚签发令牌）、`auth:login_failed`（认证失败与停用账号，对外仍统一返回 `401 gateway_login_invalid_credentials` 防枚举）、`auth:login_rate_limited`（触发 429 限流），严禁记录密码或 Token 明文。
+  - 扩展 `audit_events` 与 `GET /v1/audit`（兼容 SQLite、MySQL 5.7/8.x 自动平滑迁移、`DOOPS_AUDIT_STORAGE=file` JSONL 与 COS 归档导出）：新增 `username`、`token_name`、`client_ip`、`user_agent` 并在 RPC（`exec`/`ask`/`read`/`write`/`push`/`pull`/`agent:upgrade` 等）、Git 隧道、管理变更、账号自助、凭据、后台任务取消（`background:cancel`）、终端 AI 与巡检/资产全链路透传；`GET /v1/audit` 新增 `client_ip`、`username`、`token_id` 精确筛选并保持非管理员隔离边界。
+  - 统一可信真实客户端 IP 解析：仅当请求携带 `DOOPS_CONSOLE_FORWARD_SECRET` 合法 HMAC 签名头或来自 loopback/私网反代时采信转发 IP，公网直连忽略伪造转发头直接取 `RemoteAddr`；Web 控制台所有 BFF 路由与 WebSocket 桥接统一透传签名客户端 IP 与清理后的 `User-Agent`（终端 WS 连接池按 IP/UA 隔离防跨源误归因）。
+  - `tokens` 表新增 `last_used_at` / `last_used_ip`（60 秒轻量节流 + 来源 IP 变化即时刷盘，避免热路径写放大），通过 `GET /v1/admin/tokens` 返回并在控制台「平台管理 → 令牌」与「审计记录」页面展示与筛选。
+- **内置挖矿检测与主机安全巡检加固**：强化内置 `gpu-governance`、`host-security` 与 `inspect-host` Skill，扩展 `/root/prl*`、`/opt/prl*`、`/tmp/prl*`、`/var/tmp/prl*`、`keeper-*.sh` 与常见 GPU/CPU 挖矿进程、矿池外联及持久化痕迹扫描，并补齐自动化回归测试。
+
+## [0.3.101] — 2026-12-03
+
+### Fixed
+
+- **修复多主机并发共享同一受管 SSH 凭据时的物化上下文键竞态**：`credentialMaterializationContextKey` 现针对临时单次会话（`RuntimeEnvOnly=true`）将 `SessionID` 纳入唯一上下文键，避免多台主机并发 `verify_ssh` 或受管 SSH 巡检时相互覆写 `credential_materializations` 记录导致 `sql.ErrNoRows`（`credential_not_found`），并在句柄销毁后即时标记对应记录为 `cleaned`。
+
+## [0.3.100] — 2026-12-03
+
+### Fixed
+
+- **修复机器台账受管 SSH 凭据按 ID 鉴权误报 `credential_grant_denied` 的问题**：`prepareMachineVaultSSHAuth` 现通过 `CredentialID` 字段向 `AuthorizeCredentialUse` 精确传递已绑定凭据的稳定 ID（同时兼容 `cred_*` 引用），避免将凭据 ID 误按名称匹配导致 `verify_ssh` 与受管 `doops_ssh` 鉴权失败，并补齐真实本地 SSH 服务端端到端回归测试。
+
+## [0.3.99] — 2026-12-03
+
+### Added
+
+- **机器台账与受管凭据中心打通（1 对 N 受管 SSH 凭据绑定 + 实时只读连通性校验）**：
+  - Gateway 新增 `inventory_machine_credentials` 映射表（SQLite 与 MySQL 双引擎同步建表及运行时自动升级），支持 `POST /v1/assets/machines` 的 `bind_credential`（单台/批量最多 200 台绑定同一份受管 `opaque` 凭据，并可同事务绑定中转 Agent 节点、自定义 SSH 端口与可选登录用户名覆写）、`unbind_credential`（批量解绑）与 `verify_ssh`（批量最多 50 台并发只读 SSH 探测 `hostname && uname -sr`，全程经 Gateway 私有控制通道 `RuntimeEnvOnly` 下发密文句柄并在执行后立即粉碎，零明文泄露）；`GET /v1/assets/machines` 支持 `?credential_id=` 反查并回传 `ssh_credential` 状态（含 `active_version` 与 `grant_ready`）。
+  - 既有机器 SSH 认证解析链路（`prepareMachineVaultSSHAuth`）自动优先解析机器绑定的受管 `opaque` 凭据并平滑兼容历史登录保管域；吊销受管凭据时所有吊销路径自动级联清理关联的 `inventory_machine_credentials` 绑定记录。
+  - Web 控制台「凭据管理」在通用密钥（`opaque`）表单中新增「主机 SSH（密码）」与「主机 SSH（私钥）」快捷预设（私钥自动切换多行输入，提交或关闭立即清空敏感态）；「机器台账」新增多选勾选与批量工具栏（批量绑定受管 SSH 凭据、批量验证 SSH 连通、批量解绑凭据）、行内受管凭据徽章、内联 SSH 校验结果表及单机详情绑定/测试/解绑入口。
+
 ## [0.3.98] — 2026-12-03
 
 ### Security

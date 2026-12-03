@@ -29,6 +29,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import socket
 import subprocess
@@ -42,6 +43,36 @@ ZOMBIE_WARN = 5
 DISK_IO_WARN_MS, DISK_IO_CRIT_MS = 50.0, 200.0  # 对齐 monitor_engine_types.go:20 DiskLatencyWarnMs 默认 50ms
 GPU_MEM_WARN, GPU_MEM_CRIT = 92.0, 98.0
 GPU_TEMP_WARN, GPU_TEMP_CRIT = 85.0, 92.0
+GPU_MINER_UTIL_MIN = 85.0
+GPU_MINER_MEM_MAX_PCT = 5.0
+GPU_MINER_MEM_MAX_MIB = 512.0
+GPU_MINER_PROC_RE = re.compile(
+    r"(^|[/\s_.-])(peakminer|xmrig|xmr-stak|minerd|cpuminer|ethminer|cgminer|ccminer|t-rex|nbminer|gminer|"
+    r"lolminer|phoenixminer|nanominer|teamredminer|srbminer|bzminer|rigel|onezerominer|dynexsolve|aleo-prover|"
+    r"wildrig|hellminer|verusminer|qubic-miner|ore-miner|kdevtmpfsi|kinsing)(?:[._-][0-9a-z_-]{1,24})?($|[/\s_.-])",
+    re.IGNORECASE,
+)
+GPU_TRUSTED_OPT_PREFIXES = (
+    "/opt/conda/", "/opt/nvidia/", "/opt/cuda/", "/opt/venv/", "/opt/pytorch/",
+    "/opt/tritonserver/", "/opt/vllm/", "/opt/ollama/", "/opt/intel/", "/opt/rocm/",
+)
+
+
+def _is_untrusted_gpu_path(path):
+    if not path:
+        return False
+    p = path.strip()
+    is_del = p.endswith(" (deleted)")
+    bp = p[:-10].strip() if is_del else p
+    if bp.startswith(("/tmp/", "/var/tmp/", "/dev/shm/", "/run/shm/", "/memfd:")):
+        return True
+    if is_del:
+        return not bp.startswith(("/usr/bin/", "/usr/sbin/", "/usr/lib/", "/bin/", "/sbin/"))
+    if bp.startswith("/opt/") and not bp.startswith(GPU_TRUSTED_OPT_PREFIXES):
+        if re.search(r"/(?:venv|\.venv|conda|miniconda\d*|anaconda\d*|env)/bin/(?:python[\d.]*|node|java)$", bp):
+            return False
+        return True
+    return os.path.basename(bp.split(" ", 1)[0]).startswith(".")
 COMPACT_JSON_THRESHOLD_BYTES = 12 * 1024  # 超过 12 KiB 切换紧凑单行 JSON，兼顾 AI 工具 16 KiB 缓冲
 MAX_PAYLOAD_BYTES = 200 * 1024  # spec L28 单条产物硬上限 256 KiB，预留保护余量
 HARD_CAP_BYTES = 256 * 1024  # spec L28 单条产物硬上限（整条 stdout，含 Markdown 正文）
@@ -528,13 +559,17 @@ def collect_gpus(allow_host_nsenter=False):
                 nvsmi = cand
                 break
     if nvsmi:
-        out = run_cmd([nvsmi] + query_args, timeout=5)
+        prefix = [nvsmi]
+        out = run_cmd(prefix + query_args, timeout=5)
+    else:
+        prefix = None
     if not out.strip() and allow_host_nsenter:
         nsenter = shutil.which("nsenter")
         if nsenter:
-            out = run_cmd([nsenter, "-t", "1", "-m", "--", "nvidia-smi"] + query_args, timeout=5)
+            prefix = [nsenter, "-t", "1", "-m", "--", "nvidia-smi"]
+            out = run_cmd(prefix + query_args, timeout=5)
     if not out.strip():
-        return []
+        return [], []
     gpus = []
     for line in out.splitlines():
         parts = [p.strip() for p in line.split(",")]
@@ -569,7 +604,22 @@ def collect_gpus(allow_host_nsenter=False):
         if gpu_uuid:
             gpu_row["uuid"] = gpu_uuid
         gpus.append(gpu_row)
-    return gpus[:32]
+    gpu_procs = []
+    if gpus and prefix:
+        pout = run_cmd(prefix + ["--query-compute-apps=pid,process_name,used_gpu_memory", "--format=csv,noheader,nounits"], timeout=5)
+        for pline in pout.splitlines():
+            pcols = [c.strip() for c in pline.split(",")]
+            if len(pcols) < 3:
+                continue
+            comm = os.path.basename(pcols[1])[:48] if pcols[1] else "unknown"
+            exe_path = ""
+            if pcols[0].isdigit():
+                try:
+                    exe_path = os.readlink("/proc/%s/exe" % pcols[0])
+                except Exception:
+                    exe_path = ""
+            gpu_procs.append({"pid": pcols[0], "comm": comm, "raw_path": pcols[1], "exe_path": exe_path, "used_mib": _parse_float_opt(pcols[2])})
+    return gpus[:32], gpu_procs[:32]
 
 def fmt_bytes(n):
     """人类可读字节数（检查项 detail 用，不做单位换算精度承诺）。"""
@@ -674,7 +724,7 @@ mounts, disk_total, disk_used, disk_pct, worst_mount, dedup_uncertain = collect_
 uptime_sec = collect_uptime()
 proc_total, zombies = collect_processes()
 top_cpu_procs, top_mem_procs = collect_top_processes()
-gpus = collect_gpus(allow_host_nsenter=(in_container and host_pid))
+gpus, gpu_procs = collect_gpus(allow_host_nsenter=(in_container and host_pid))
 sysctl_rows = collect_sysctl()
 
 checks = []
@@ -781,6 +831,7 @@ gpu_avg_util = None
 gpu_mem_pct = None
 gpu_temp_max = None
 gpu_st = "pass"
+gpu_util_st = "pass"
 if gpus:
     utils = [g["util_pct"] for g in gpus if g["util_pct"] is not None]
     temps = [g["temp_c"] for g in gpus if g["temp_c"] is not None]
@@ -789,9 +840,28 @@ if gpus:
     gpu_avg_util = round(sum(utils) / len(utils), 2) if utils else None
     gpu_mem_pct = round((mem_used_sum / float(mem_total_sum)) * 100.0, 2) if mem_total_sum > 0 else None
     gpu_temp_max = round(max(temps), 1) if temps else None
-    if (gpu_temp_max is not None and gpu_temp_max >= GPU_TEMP_CRIT) or (gpu_mem_pct is not None and gpu_mem_pct >= GPU_MEM_CRIT):
+    gpu_miner_procs = [
+        p for p in gpu_procs
+        if GPU_MINER_PROC_RE.search(p.get("comm") or "")
+        or GPU_MINER_PROC_RE.search(p.get("raw_path") or "")
+        or _is_untrusted_gpu_path(p.get("raw_path") or "")
+        or _is_untrusted_gpu_path(p.get("exe_path") or "")
+    ]
+    gpu_high_low = [
+        g for g in gpus
+        if (g["util_pct"] is not None and g["util_pct"] >= GPU_MINER_UTIL_MIN)
+        and (
+            (g["mem_pct"] is not None and g["mem_pct"] <= GPU_MINER_MEM_MAX_PCT)
+            or (g["mem_used_mib"] is not None and g["mem_used_mib"] <= GPU_MINER_MEM_MAX_MIB)
+        )
+    ]
+    if gpu_miner_procs:
+        gpu_util_st = "critical"
+    elif gpu_high_low:
+        gpu_util_st = "warning"
+    if (gpu_temp_max is not None and gpu_temp_max >= GPU_TEMP_CRIT) or (gpu_mem_pct is not None and gpu_mem_pct >= GPU_MEM_CRIT) or gpu_util_st == "critical":
         gpu_st = "critical"
-    elif (gpu_temp_max is not None and gpu_temp_max >= GPU_TEMP_WARN) or (gpu_mem_pct is not None and gpu_mem_pct >= GPU_MEM_WARN):
+    elif (gpu_temp_max is not None and gpu_temp_max >= GPU_TEMP_WARN) or (gpu_mem_pct is not None and gpu_mem_pct >= GPU_MEM_WARN) or gpu_util_st == "warning":
         gpu_st = "warning"
     gpu_briefs = [
         "GPU%d(%s): 算力 %s%%, 显存 %s/%s MiB, 温度 %s°C" % (
@@ -803,13 +873,18 @@ if gpus:
         )
         for g in gpus[:4]
     ]
+    anomaly_note = ""
+    if gpu_miner_procs:
+        anomaly_note = "；疑似挖矿进程：" + ", ".join("%s(pid=%s)" % (p["comm"], p["pid"]) for p in gpu_miner_procs[:4])
+    elif gpu_high_low:
+        anomaly_note = "；告警：检测到高算力低显存特征（算力≥85% 且显存≤5%/≤512 MiB，疑似 GPU 挖矿，请核查占卡进程）"
     add_check(
         "host.gpu",
         "GPU 算力与显存 (M8)",
         "resource",
         gpu_st,
         "%d 卡 · 均算力 %s%% · 显存 %s%%" % (len(gpus), gpu_avg_util if gpu_avg_util is not None else "-", gpu_mem_pct if gpu_mem_pct is not None else "-"),
-        "最高温度 %s°C；%s" % (gpu_temp_max if gpu_temp_max is not None else "-", "；".join(gpu_briefs)),
+        "最高温度 %s°C；%s%s" % (gpu_temp_max if gpu_temp_max is not None else "-", "；".join(gpu_briefs), anomaly_note),
     )
 
 if proc_total is None:
@@ -879,7 +954,7 @@ if net_total_bps is not None:
 if gpus:
     metrics.append({"key": "gpu_count", "label": "GPU 数量", "value": len(gpus), "unit": "", "status": "pass"})
     if gpu_avg_util is not None:
-        metrics.append({"key": "gpu_percent", "label": "GPU 平均利用率", "value": gpu_avg_util, "unit": "%", "status": "pass"})
+        metrics.append({"key": "gpu_percent", "label": "GPU 平均利用率", "value": gpu_avg_util, "unit": "%", "status": gpu_util_st})
     if gpu_mem_pct is not None:
         gpu_mem_st = "critical" if gpu_mem_pct >= GPU_MEM_CRIT else ("warning" if gpu_mem_pct >= GPU_MEM_WARN else "pass")
         metrics.append({"key": "gpu_memory_percent", "label": "GPU 显存使用率", "value": gpu_mem_pct, "unit": "%", "status": gpu_mem_st})
@@ -894,7 +969,7 @@ chart_series = [
 ]
 if gpus:
     if gpu_avg_util is not None:
-        chart_series.append({"label": "GPU 算力 (%d卡)" % len(gpus), "value": gpu_avg_util, "status": "pass"})
+        chart_series.append({"label": "GPU 算力 (%d卡)" % len(gpus), "value": gpu_avg_util, "status": gpu_util_st})
     if gpu_mem_pct is not None:
         gpu_mem_st = "critical" if gpu_mem_pct >= GPU_MEM_CRIT else ("warning" if gpu_mem_pct >= GPU_MEM_WARN else "pass")
         chart_series.append({"label": "GPU 显存", "value": gpu_mem_pct, "status": gpu_mem_st})

@@ -310,7 +310,7 @@ func catalogDecode(w http.ResponseWriter, r *http.Request, v any) bool {
 	return d.Decode(v) == nil && d.Decode(new(any)) == io.EOF
 }
 func (s *GatewayStore) catalogChange(ctx context.Context, a TokenAuth, action string, change func(*sql.Tx) error) error {
-	id, err := s.StartAudit(AuditEvent{UserID: a.UserID, TokenID: a.TokenID, Action: GatewayAction(action), Session: "asset-catalog"})
+	id, err := s.StartAudit(AuditEvent{Action: GatewayAction(action), Session: "asset-catalog"}.withAuth(a))
 	if err != nil {
 		return assetIssue(503, "audit_unavailable")
 	}
