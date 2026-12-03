@@ -36,8 +36,12 @@ const (
 
 // TokenAuthError keeps the authentication failure category while preserving
 // errors.Is(err, ErrUnauthorized) for callers that only need the auth boundary.
+// Subject is populated only when the presented token secret verified against a
+// stored hash before rejection (revoked, expired, or disabled user), so unknown
+// tokens can never enumerate stored token IDs.
 type TokenAuthError struct {
-	Reason AuthFailureReason
+	Reason  AuthFailureReason
+	Subject *TokenAuth
 }
 
 func (e *TokenAuthError) Error() string {
@@ -47,6 +51,11 @@ func (e *TokenAuthError) Error() string {
 func (e *TokenAuthError) Unwrap() error { return ErrUnauthorized }
 
 func authFailure(reason AuthFailureReason) error { return &TokenAuthError{Reason: reason} }
+
+func authFailureWithSubject(reason AuthFailureReason, subject TokenAuth) error {
+	copySubject := subject
+	return &TokenAuthError{Reason: reason, Subject: &copySubject}
+}
 
 type CreateTokenRequest struct {
 	Kind      TokenKind
@@ -336,18 +345,18 @@ func (s *GatewayStore) upgradeEnrollmentHash(table enrollmentHashTable, id, lega
 
 func classifyTokenRecord(auth TokenAuth, expires, revoked string, disabled int, now time.Time) (TokenAuth, error) {
 	if disabled != 0 {
-		return TokenAuth{}, authFailure(AuthFailureUserDisabled)
+		return TokenAuth{}, authFailureWithSubject(AuthFailureUserDisabled, auth)
 	}
 	if revoked != "" {
-		return TokenAuth{}, authFailure(AuthFailureRevoked)
+		return TokenAuth{}, authFailureWithSubject(AuthFailureRevoked, auth)
 	}
 	if expires != "" {
 		exp, err := parseTime(expires)
 		if err != nil {
-			return TokenAuth{}, authFailure(AuthFailureInvalidExpiry)
+			return TokenAuth{}, authFailureWithSubject(AuthFailureInvalidExpiry, auth)
 		}
 		if !now.Before(exp) {
-			return TokenAuth{}, authFailure(AuthFailureExpired)
+			return TokenAuth{}, authFailureWithSubject(AuthFailureExpired, auth)
 		}
 	}
 	return auth, nil

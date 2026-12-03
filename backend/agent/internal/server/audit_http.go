@@ -63,6 +63,7 @@ func (h *GatewayHub) HandleAudit(w http.ResponseWriter, r *http.Request) {
 		events, err := h.visibleAuditEvents(auth, r.URL.Query())
 		if err != nil {
 			if errors.Is(err, ErrUnauthorized) {
+				logAuthForbidden(h.securityAudit, r, auth, "audit_scope_forbidden")
 				http.Error(w, "Forbidden", http.StatusForbidden)
 			} else if errors.Is(err, errInvalidAuditFilter) {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -114,6 +115,7 @@ func (h *GatewayHub) HandleAudit(w http.ResponseWriter, r *http.Request) {
 		writeJSONHTTP(w, auditResponse{Events: records})
 	case http.MethodDelete:
 		if !isAdmin {
+			logAuthForbidden(h.securityAudit, r, auth, "audit_purge_forbidden")
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}

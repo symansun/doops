@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -438,19 +439,26 @@ func (h *GatewayHub) HandlePlatformMCPServers(w http.ResponseWriter, r *http.Req
 func (h *GatewayHub) applyPlatformMCPMutation(ctx context.Context, auth TokenAuth, req mcpMutationRequest) (any, string, string, int) {
 	isAdmin := h.store.UserIsPlatformAdmin(auth.UserID)
 	slug := strings.ToLower(strings.TrimSpace(req.Slug))
-	auditID, _ := h.store.StartAudit(AuditEvent{
+	auditID, startErr := h.store.StartAudit(AuditEvent{
 		Action:         GatewayAction("mcp:" + req.Action),
 		Session:        "mcp-registry",
 		CommandSummary: fmt.Sprintf("action=%s slug=%s", req.Action, slug),
 	}.withAuth(auth))
+	if startErr != nil {
+		return nil, "audit_unavailable", "审计服务不可用，已拒绝 MCP Server 变更", http.StatusServiceUnavailable
+	}
 	finish := func(errCode string) {
 		if auditID <= 0 {
 			return
 		}
+		var err error
 		if errCode == "" {
-			_ = h.store.FinishAudit(auditID, AuditFinish{Status: "success"})
+			err = h.store.FinishAudit(auditID, AuditFinish{Status: "success"})
 		} else {
-			_ = h.store.FinishAudit(auditID, AuditFinish{Status: "error", Error: errCode})
+			err = h.store.FinishAudit(auditID, AuditFinish{Status: "error", Error: errCode})
+		}
+		if err != nil {
+			log.Printf("[gateway] mcp audit finish failed: id=%d action=%s err=%v", auditID, req.Action, err)
 		}
 	}
 

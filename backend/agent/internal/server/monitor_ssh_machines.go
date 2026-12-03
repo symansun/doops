@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log"
 	"sort"
 	"strings"
 	"sync"
@@ -365,13 +366,15 @@ func (h *GatewayHub) executeSSHMachineMonitorRun(
 		return run, nil, err
 	}
 
-	auditID, _ := h.store.StartAudit(AuditEvent{
+	auditID, auditStartErr := h.store.StartAudit(AuditEvent{
 		UserID:         plan.TriggeredBy,
-		TokenID:        plan.Auth.TokenID,
 		Action:         GatewayAction("monitor:run"),
 		Session:        "monitor-" + runID,
 		CommandSummary: fmt.Sprintf("run=%s trigger=%s mode=ssh_machines machines=%d skills=%s has_cmd=%t", runID, plan.TriggerKind, len(machines), strings.Join(drivenSkillSlugs, ","), hasCommand),
-	})
+	}.withAuth(plan.Auth))
+	if auditStartErr != nil {
+		log.Printf("[gateway] ssh monitor run audit start failed: run=%s err=%v", runID, auditStartErr)
+	}
 
 	var (
 		mu           sync.Mutex

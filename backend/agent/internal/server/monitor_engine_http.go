@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -127,6 +128,7 @@ func (h *GatewayHub) HandleMonitorSchedules(w http.ResponseWriter, r *http.Reque
 		})
 	case http.MethodPost:
 		if !h.store.UserIsPlatformAdmin(auth.UserID) {
+			recordAuthForbidden(h.store, h.securityAudit, r, auth, "", "", "monitor_schedule_forbidden")
 			writeMonitorHTTPError(w, 403, "monitor_schedule_forbidden", "仅平台管理员可维护定时巡检计划")
 			return
 		}
@@ -140,21 +142,29 @@ func (h *GatewayHub) HandleMonitorSchedules(w http.ResponseWriter, r *http.Reque
 		if rejectLegacyStrategyParams(w, req.Strategies) {
 			return
 		}
-		auditID, _ := h.store.StartAudit(AuditEvent{
+		auditID, startErr := h.store.StartAudit(AuditEvent{
 			Action:         GatewayAction("monitor:schedule:" + req.Action),
 			Session:        "monitor-schedule",
 			CommandSummary: req.Name + " " + req.ID,
 		}.withAuth(auth))
+		if startErr != nil {
+			writeMonitorHTTPError(w, http.StatusServiceUnavailable, "audit_unavailable", "审计服务不可用，已拒绝巡检计划变更")
+			return
+		}
 		res, code, msg, status := h.applyMonitorScheduleMutation(r, auth, req)
 		if status != http.StatusOK {
 			if auditID > 0 {
-				_ = h.store.FinishAudit(auditID, AuditFinish{Status: "error", Error: code})
+				if err := h.store.FinishAudit(auditID, AuditFinish{Status: "error", Error: code}); err != nil {
+					log.Printf("[gateway] monitor schedule audit finish failed: id=%d err=%v", auditID, err)
+				}
 			}
 			writeMonitorHTTPError(w, status, code, msg)
 			return
 		}
 		if auditID > 0 {
-			_ = h.store.FinishAudit(auditID, AuditFinish{Status: "success"})
+			if err := h.store.FinishAudit(auditID, AuditFinish{Status: "success"}); err != nil {
+				log.Printf("[gateway] monitor schedule audit finish failed: id=%d err=%v", auditID, err)
+			}
 		}
 		writeJSONHTTP(w, res)
 	default:

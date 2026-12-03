@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -539,33 +540,69 @@ func (s *GatewayStore) queryAuditDocRecords(filter AuditFilter, limit int, seenI
 	return out, nil
 }
 
+// readJSONLLineBounded reads a single newline-delimited line from br up to
+// maxBytes. If a single line exceeds maxBytes, the remainder of that line is
+// drained so subsequent lines in the same day's audit log remain readable
+// instead of blacking out the entire day file.
+func readJSONLLineBounded(br *bufio.Reader, maxBytes int) (line []byte, oversized bool, err error) {
+	for {
+		chunk, isPrefix, readErr := br.ReadLine()
+		if !oversized {
+			if len(line)+len(chunk) > maxBytes {
+				oversized = true
+				line = nil
+			} else if len(chunk) > 0 {
+				line = append(line, chunk...)
+			}
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) && (len(line) > 0 || oversized) {
+				return line, oversized, nil
+			}
+			return line, oversized, readErr
+		}
+		if !isPrefix {
+			return line, oversized, nil
+		}
+	}
+}
+
 func readAuditDocFileFiltered(path string, filter AuditFilter, seenIDs map[int64]bool, ownedCreds map[string]bool) ([]AuditEvent, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 64<<10), auditDocMaxScanBytes)
+	br := bufio.NewReaderSize(f, 64<<10)
 	var matches []AuditEvent
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
+	for {
+		rawLine, oversized, readErr := readJSONLLineBounded(br, auditDocMaxScanBytes)
+		if oversized {
+			log.Printf("[gateway] skipping oversized audit doc record in %s (exceeds %d bytes)", filepath.Base(path), auditDocMaxScanBytes)
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
 			continue
 		}
-		var rec auditDocRecord
-		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			continue
+		if len(rawLine) > 0 {
+			line := strings.TrimSpace(string(rawLine))
+			if line != "" {
+				var rec auditDocRecord
+				if err := json.Unmarshal([]byte(line), &rec); err == nil {
+					if !seenIDs[rec.ID] && auditDocMatchesFilter(rec, filter, ownedCreds) {
+						matches = append(matches, docRecordToAuditEvent(rec))
+					}
+				}
+			}
 		}
-		if seenIDs[rec.ID] {
-			continue
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				return matches, nil
+			}
+			return matches, readErr
 		}
-		if !auditDocMatchesFilter(rec, filter, ownedCreds) {
-			continue
-		}
-		matches = append(matches, docRecordToAuditEvent(rec))
 	}
-	return matches, scanner.Err()
+	return matches, nil
 }
 
 func auditDocMatchesFilter(rec auditDocRecord, filter AuditFilter, ownedCreds map[string]bool) bool {
@@ -587,7 +624,7 @@ func auditDocMatchesFilter(rec auditDocRecord, filter AuditFilter, ownedCreds ma
 	if v := strings.TrimSpace(filter.UserID); v != "" && rec.UserID != v {
 		return false
 	}
-	if v := strings.TrimSpace(filter.Username); v != "" && rec.Username != v {
+	if v := strings.TrimSpace(filter.Username); v != "" && !strings.EqualFold(rec.Username, v) {
 		return false
 	}
 	if v := strings.TrimSpace(filter.TokenID); v != "" && rec.TokenID != v {
@@ -648,14 +685,19 @@ func (s *GatewayStore) readAuditDocDateFileIDs(date string) map[int64]bool {
 		return ids
 	}
 	defer f.Close()
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 64<<10), auditDocMaxScanBytes)
-	for scanner.Scan() {
-		var probe struct {
-			ID int64 `json:"id"`
+	br := bufio.NewReaderSize(f, 64<<10)
+	for {
+		rawLine, oversized, readErr := readJSONLLineBounded(br, auditDocMaxScanBytes)
+		if !oversized && len(rawLine) > 0 {
+			var probe struct {
+				ID int64 `json:"id"`
+			}
+			if err := json.Unmarshal(rawLine, &probe); err == nil && probe.ID > 0 {
+				ids[probe.ID] = true
+			}
 		}
-		if err := json.Unmarshal(scanner.Bytes(), &probe); err == nil && probe.ID > 0 {
-			ids[probe.ID] = true
+		if readErr != nil {
+			break
 		}
 	}
 	return ids

@@ -531,7 +531,7 @@ so it keeps working with an air-gapped Gateway.
   再用 `DOOPS_CONSOLE_FORWARD_SECRET` 对 `时间戳\n地址` 做 HMAC-SHA256，通过
   `X-DoOps-Client-IP` / `X-DoOps-Client-IP-Signature` 转发；终端 WebSocket 连接池同步按来源 IP 与 UA 隔离池键避免跨客户端误归因。Gateway 用同一密钥验证签名
   （误差不超过 2 分钟）后才采用该地址，同时用于登录限流、全链路操作审计与令牌最近使用 IP 追踪。两端都配置才生效；未配置时仅对登录与操作采用直连反代地址。密钥只从环境变量注入，不写命令行参数。
-- 审计记录面板（「目标运维 → 审计记录」）现支持查看与筛选登录事件（`auth:login` / `auth:login_failed` / `auth:login_rate_limited`）、操作者用户名与 ID、令牌名称与 ID、来源 IP 与客户端 UA，并提供按 `username`、`client_ip`、`token_id` 的组合筛选；「平台管理 → 令牌」列表新增「最近使用」列展示令牌的最近使用时间与来源 IP。
+- 审计记录面板（「目标运维 → 审计记录」）现支持查看与筛选登录与安全事件（`auth:login` / `auth:login_failed` / `auth:login_rate_limited` / `auth:token_rejected` / `auth:forbidden` / `agent:connect_rejected`）、操作者用户名与 ID、令牌名称与 ID、来源 IP 与客户端 UA，并提供按 `username`、`client_ip`、`token_id` 的组合筛选；「平台管理 → 令牌」列表新增「最近使用」列展示令牌的最近使用时间与来源 IP。
 - 控制台通过 `next.config.mjs` 为所有路由设置纵深防御安全响应头：完整 `Content-Security-Policy`
   （`default-src 'self'`、`base-uri 'self'`、`form-action 'self'`、`frame-ancestors 'none'`、
   `object-src 'none'`、`connect-src 'self'`、`worker-src 'self' blob:`、`img-src 'self' data: blob:`、
