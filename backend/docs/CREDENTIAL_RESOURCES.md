@@ -21,7 +21,12 @@ Gateway 在配置的数据库（SQLite 或 MySQL）中持久化元数据、加�
 inventory 和 audit。`DOOPS_GATEWAY_SECRET_KEY` 是必需的加密主密钥；Gateway 不自动生成
 替代 key。
 
-机器台账保存的 SSH 登录信息属于独立的 `machine_login` 保管域。管理员可查看已保存的账号和引用，但 Skill 不提供读取密码或按标签导出凭据的方法。台账标签只用于发现资产，不授予 SSH 或目标权限。
+机器台账支持直接复用凭据中心内已激活的受管 `opaque` 凭据实现 **1 对 N 主机 SSH 登录托管**（`inventory_machine_credentials` 映射表保存 `asset_id`、`credential_id`、`ssh_port` 与可选 `username` 覆写，不复制密文）。平台管理员可通过 `POST /v1/assets/machines` 提交：
+- `action: "bind_credential"`：为单台或批量（最多 200 台）机器绑定同一份 active `opaque` 凭据，可选同步绑定中转 Agent 目标（`cluster`/`instance`）、SSH 端口与用户名；
+- `action: "unbind_credential"`：批量解除机器与受管 SSH 凭据的绑定；
+- `action: "verify_ssh"`：经每台机器绑定的中转 Agent 执行并发只读 SSH 连通性探测（最多 50 台/次，10 秒超时，仅运行 `hostname && uname -sr`），密文严格经 Gateway→Agent 私有控制通道（`RuntimeEnvOnly`）下发并在建立连接后立即粉碎，接口响应与审计记录绝不包含口令或私钥明文。
+
+受管 `opaque` 凭据吊销时（含在线/离线强制吊销），Gateway 在同一事务内自动清理所有指向该凭据的 `inventory_machine_credentials` 绑定；已吊销凭据不可再绑定到机器。通过 `GET /v1/assets/machines?credential_id=<id>` 可按凭据反查所有已绑定主机（遵循当前用户的机器可见性隔离）。既有 `machine_login` 保管域仅作为历史只读/兼容回退保留，新接入与轮换统一通过凭据中心的 `opaque` 凭据生命周期（创建 → 写入版本 → 授权中转 Agent 目标 `opaqueSecret` → 验证 → 激活 → 绑定机器）管理。台账标签只用于发现资产，不授予 SSH 或目标权限。
 
 ### 目标清单中的凭据引用
 

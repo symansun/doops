@@ -1024,6 +1024,19 @@ CREATE TABLE inventory_machine_login_accounts (
     UNIQUE KEY inventory_machine_login_version (version_id)
 ) ENGINE=InnoDB;
 
+CREATE TABLE inventory_machine_credentials (
+    asset_id VARCHAR(128) NOT NULL,
+    credential_id VARCHAR(64) NOT NULL,
+    ssh_port BIGINT NOT NULL DEFAULT 22 CHECK (ssh_port BETWEEN 1 AND 65535),
+    username VARCHAR(128) NOT NULL DEFAULT '',
+    updated_by VARCHAR(64) NOT NULL DEFAULT '',
+    updated_at VARCHAR(64) NOT NULL DEFAULT '',
+    PRIMARY KEY (asset_id),
+    FOREIGN KEY (asset_id) REFERENCES inventory_machines(asset_id) ON DELETE CASCADE,
+    FOREIGN KEY (credential_id) REFERENCES credentials(id),
+    KEY idx_inventory_machine_credentials_cred (credential_id, asset_id)
+) ENGINE=InnoDB;
+
 CREATE TABLE inventory_machine_login_key (
     singleton BIGINT PRIMARY KEY AUTO_INCREMENT,
     key_mac VARCHAR(191) NOT NULL
