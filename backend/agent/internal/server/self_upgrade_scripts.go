@@ -506,13 +506,16 @@ try:
                 ["kubectl", "config", "view", "--minify", "-o", "json"],
                 timeout=30,
             ))
-            context = kubeconfig.get("contexts") or []
+            contexts = kubeconfig.get("contexts") or []
             users = kubeconfig.get("users") or []
-            if len(context) != 1 or len(users) != 1:
-                refuse("the mounted kubeconfig has no unambiguous authenticated user")
-            context_user = ((context[0].get("context") or {}).get("user") or "")
-            user_name = users[0].get("name") or ""
-            if not context_user or context_user != user_name:
+            current_context = kubeconfig.get("current-context") or ""
+            selected_context = next(
+                (item for item in contexts if item.get("name") == current_context), None
+            )
+            if selected_context is None:
+                refuse("the mounted kubeconfig current context is missing")
+            context_user = ((selected_context.get("context") or {}).get("user") or "")
+            if not context_user or not any(item.get("name") == context_user for item in users):
                 refuse("the mounted kubeconfig user is not self-consistent")
             if context_user.startswith("system:serviceaccount:"):
                 refuse("the mounted kubeconfig unexpectedly uses a ServiceAccount")
