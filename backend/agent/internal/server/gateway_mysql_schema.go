@@ -575,19 +575,15 @@ func gatewayMySQLEnsureSkillBindingTables(ctx context.Context, db *sql.DB) ([]st
 }
 
 // gatewayMySQLEnsureMachineCredentialTables creates inventory_machine_credentials
-// on already-installed MySQL databases.
+// and monitor_schedule_machines on already-installed MySQL databases.
 func gatewayMySQLEnsureMachineCredentialTables(ctx context.Context, db *sql.DB) ([]string, error) {
-	const table = "inventory_machine_credentials"
-	var present int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.TABLES
-		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND TABLE_TYPE = 'BASE TABLE'`,
-		table).Scan(&present); err != nil {
-		return nil, fmt.Errorf("%w: %s: %v", errGatewayMySQLMachineCredInspect, table, err)
-	}
-	if present > 0 {
-		return nil, nil
-	}
-	const ddl = `CREATE TABLE IF NOT EXISTS inventory_machine_credentials (
+	specs := []struct {
+		table string
+		ddl   string
+	}{
+		{
+			table: "inventory_machine_credentials",
+			ddl: `CREATE TABLE IF NOT EXISTS inventory_machine_credentials (
     asset_id VARCHAR(128) NOT NULL,
     credential_id VARCHAR(64) NOT NULL,
     ssh_port BIGINT NOT NULL DEFAULT 22 CHECK (ssh_port BETWEEN 1 AND 65535),
@@ -598,11 +594,36 @@ func gatewayMySQLEnsureMachineCredentialTables(ctx context.Context, db *sql.DB) 
     FOREIGN KEY (asset_id) REFERENCES inventory_machines(asset_id) ON DELETE CASCADE,
     FOREIGN KEY (credential_id) REFERENCES credentials(id),
     KEY idx_inventory_machine_credentials_cred (credential_id, asset_id)
-) ENGINE=InnoDB`
-	if _, err := db.ExecContext(ctx, ddl); err != nil {
-		return nil, fmt.Errorf("%w: %s: %v", errGatewayMySQLMachineCredUpgrade, table, err)
+) ENGINE=InnoDB`,
+		},
+		{
+			table: "monitor_schedule_machines",
+			ddl: `CREATE TABLE IF NOT EXISTS monitor_schedule_machines (
+    schedule_id VARCHAR(64) NOT NULL,
+    asset_id VARCHAR(128) NOT NULL,
+    PRIMARY KEY (schedule_id, asset_id),
+    FOREIGN KEY (schedule_id) REFERENCES monitor_schedules(id) ON DELETE CASCADE,
+    KEY idx_monitor_schedule_machines_asset (asset_id, schedule_id)
+) ENGINE=InnoDB`,
+		},
 	}
-	return []string{table}, nil
+	var added []string
+	for _, spec := range specs {
+		var present int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.TABLES
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND TABLE_TYPE = 'BASE TABLE'`,
+			spec.table).Scan(&present); err != nil {
+			return added, fmt.Errorf("%w: %s: %v", errGatewayMySQLMachineCredInspect, spec.table, err)
+		}
+		if present > 0 {
+			continue
+		}
+		if _, err := db.ExecContext(ctx, spec.ddl); err != nil {
+			return added, fmt.Errorf("%w: %s: %v", errGatewayMySQLMachineCredUpgrade, spec.table, err)
+		}
+		added = append(added, spec.table)
+	}
+	return added, nil
 }
 
 // gatewayMySQLEnsurePluginPhase2Columns adds the PLG-02 declarative UI manifest

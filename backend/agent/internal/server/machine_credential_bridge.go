@@ -328,9 +328,21 @@ func (s *GatewayStore) resolveMachineManagedSSHCredential(auth TokenAuth, assetI
 	}
 	defer tx.Rollback()
 
-	actor, err := resolveInventoryActor(context.Background(), tx, auth)
-	if err != nil {
-		return nil, err
+	var actor inventoryActor
+	if strings.TrimSpace(auth.TokenID) != "" {
+		actor, err = resolveInventoryActor(context.Background(), tx, auth)
+		if err != nil {
+			return nil, err
+		}
+	} else if uid := strings.TrimSpace(auth.UserID); uid != "" {
+		// Internal Gateway monitor schedules execute on behalf of their creator
+		// without an HTTP bearer token; still fail closed if the user is disabled/deleted.
+		var isAdmin bool
+		if uErr := tx.QueryRow(`SELECT is_admin FROM users WHERE id=? AND disabled=0`, uid).Scan(&isAdmin); uErr == nil {
+			actor = inventoryActor{active: true, isAdmin: isAdmin, userID: uid}
+		} else if !errors.Is(uErr, sql.ErrNoRows) {
+			return nil, uErr
+		}
 	}
 	if !actor.active {
 		return nil, errMachineLoginTargetUnavailable

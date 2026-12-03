@@ -17,6 +17,8 @@ import { useMachineInspections } from "./use-machine-inspections"
 import { MachineCsvImport } from "./machine-csv-import"
 import { MachineBatchTagPanel } from "./machine-batch-tag-panel"
 import { MachineCredentialBindModal } from "./machine-credential-bind-modal"
+import { MachineSSHInspectModal } from "./machine-ssh-inspect-modal"
+import type { MonitorRunRecord } from "@/lib/monitor-engine"
 import type { MachinePage, RenderAssetTargetAction } from "./asset-inventory"
 import { AssetNodeLinks } from "./asset-node-links"
 
@@ -111,6 +113,8 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
   const [batchDiscoveryOpen, setBatchDiscoveryOpen] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [bindModalMachines, setBindModalMachines] = useState<Machine[] | null>(null)
+  const [sshInspectModalMachines, setSshInspectModalMachines] = useState<Machine[] | null>(null)
+  const [lastSshRun, setLastSshRun] = useState<MonitorRunRecord | null>(null)
   const [credNotice, setCredNotice] = useState("")
   const [credError, setCredError] = useState("")
   const [verifyingSSH, setVerifyingSSH] = useState(false)
@@ -301,7 +305,19 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
         )}
         {inspection.progress && <p role="status" className="text-sm">{inspection.running ? "巡检进行中" : "巡检结束"}：已处理 {inspection.progress.done}/{inspection.progress.total} 台，跳过 {inspection.progress.skipped} 台，请求失败 {inspection.progress.failed} 台。</p>}
         {credError && <StatusBanner tone="error">{credError}</StatusBanner>}
-        {credNotice && <StatusBanner tone="info">{credNotice}</StatusBanner>}
+        {credNotice && (
+          <StatusBanner tone="info" className="flex flex-wrap items-center justify-between gap-2">
+            <span>{credNotice}</span>
+            {lastSshRun && (
+              <a
+                href={`/console?view=console&tab=tasks&sub=runs&run=${encodeURIComponent(lastSshRun.id)}`}
+                className="font-medium text-primary underline underline-offset-4"
+              >
+                查看巡检报告 →
+              </a>
+            )}
+          </StatusBanner>
+        )}
         {verifyResults && verifyResults.length > 0 && (
           <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
             <div className="flex items-center justify-between gap-2 text-xs font-medium">
@@ -338,6 +354,9 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
             <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" variant="primary" disabled={verifyingSSH} onClick={() => setBindModalMachines(selectedMachines)}>
                 批量绑定受管 SSH 凭据
+              </Button>
+              <Button size="sm" variant="primary" disabled={verifyingSSH} onClick={() => setSshInspectModalMachines(selectedMachines)}>
+                批量 SSH 巡检
               </Button>
               <Button size="sm" disabled={verifyingSSH} onClick={() => void runVerifySSH(selectedMachines.map((m) => m.asset_id))}>
                 {verifyingSSH ? "验证中…" : "批量验证 SSH 连通"}
@@ -481,6 +500,13 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
               >
                 {verifyingSSH ? "验证中…" : "测试 SSH 连通"}
               </Button>
+              <Button
+                size="sm"
+                disabled={verifyingSSH || (!selected.ssh_credential && !selected.login_accounts?.length)}
+                onClick={() => setSshInspectModalMachines([selected])}
+              >
+                受管 SSH 巡检
+              </Button>
               {selected.ssh_credential && (
                 <Button size="sm" variant="ghost" disabled={verifyingSSH} onClick={() => void runUnbindCredential([selected.asset_id])}>
                   解绑凭据
@@ -490,7 +516,19 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
             </div>
           </div>
           {credError && <StatusBanner tone="error">{credError}</StatusBanner>}
-          {credNotice && <StatusBanner tone="info">{credNotice}</StatusBanner>}
+          {credNotice && (
+          <StatusBanner tone="info" className="flex flex-wrap items-center justify-between gap-2">
+            <span>{credNotice}</span>
+            {lastSshRun && (
+              <a
+                href={`/console?view=console&tab=tasks&sub=runs&run=${encodeURIComponent(lastSshRun.id)}`}
+                className="font-medium text-primary underline underline-offset-4"
+              >
+                查看巡检报告 →
+              </a>
+            )}
+          </StatusBanner>
+        )}
           {verifyResults && verifyResults.some((r) => r.asset_id === selected.asset_id) && (() => {
             const item = verifyResults.find((r) => r.asset_id === selected.asset_id)!
             return (
@@ -535,6 +573,20 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
             if (notice) setCredNotice(notice)
             setSelectedIds([])
             refresh()
+          }}
+        />
+      )}
+      {admin && (
+        <MachineSSHInspectModal
+          open={Boolean(sshInspectModalMachines && sshInspectModalMachines.length > 0)}
+          session={session}
+          machines={sshInspectModalMachines ?? []}
+          onClose={() => setSshInspectModalMachines(null)}
+          onCompleted={(notice, run) => {
+            setCredError("")
+            setCredNotice(notice)
+            setLastSshRun(run ?? null)
+            setSelectedIds([])
           }}
         />
       )}

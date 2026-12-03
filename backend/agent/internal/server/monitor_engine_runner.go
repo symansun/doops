@@ -19,9 +19,10 @@ type monitorRunPlan struct {
 	TriggerKind       string // scheduled | manual | retest
 	TriggeredBy       string
 	Auth              TokenAuth
-	ScopeMode         string // all_online | targets | tags
+	ScopeMode         string // all_online | targets | tags | ssh_machines
 	Targets           []monitorTargetRef
 	Tags              []string
+	MachineIDs        []string
 	Skills            []string
 	Prompt            string
 	Command           string
@@ -71,6 +72,7 @@ func (h *GatewayHub) RunDueMonitorSchedules(ctx context.Context, now time.Time) 
 				ScopeMode:         s.ScopeMode,
 				Targets:           s.Targets,
 				Tags:              s.Tags,
+				MachineIDs:        s.MachineIDs,
 				Skills:            s.Skills,
 				Prompt:            s.Prompt,
 				Command:           s.Command,
@@ -209,6 +211,10 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 			drivenSkillSlugs = append(drivenSkillSlugs, sk.Slug)
 			selectedSkills = append(selectedSkills, sk)
 		}
+	}
+
+	if plan.ScopeMode == monitorScopeSSHMachines && plan.RetestItems == nil {
+		return h.executeSSHMachineMonitorRun(ctx, plan, selectedSkills, drivenSkillSlugs, started)
 	}
 
 	targets := h.resolveMonitorPlanTargets(ctx, plan)
