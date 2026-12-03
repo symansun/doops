@@ -523,8 +523,10 @@ try:
         if source_is_account and "selfsubjectreview" not in output.lower():
             raise
         if not source_is_account:
-            with open(mounted_kubeconfig, encoding="utf-8") as fh:
-                kubeconfig = yaml.safe_load(fh)
+            kubeconfig = json.loads(subprocess.check_output(
+                ["kubectl", "config", "view", "--minify", "-o", "json"],
+                timeout=30,
+            ))
             if not isinstance(kubeconfig, dict):
                 refuse("the mounted kubeconfig is not a mapping")
             contexts = kubeconfig.get("contexts") or []
