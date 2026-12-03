@@ -4,17 +4,97 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/user/doops/agent/api"
 )
+
+type terminalCountingBackend struct {
+	mu     sync.Mutex
+	writes int
+}
+
+func (b *terminalCountingBackend) Read([]byte) (int, error) { return 0, os.ErrClosed }
+func (b *terminalCountingBackend) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	b.writes += len(p)
+	b.mu.Unlock()
+	return len(p), nil
+}
+func (b *terminalCountingBackend) Resize(int, int) error { return nil }
+func (b *terminalCountingBackend) Wait() int             { return 0 }
+func (b *terminalCountingBackend) Shutdown(func() bool)  {}
+
+func TestTerminalInputTooLargeIsRejectedWithoutWrite(t *testing.T) {
+	backend := &terminalCountingBackend{}
+	session := &terminalSession{id: "term-large", sessionID: "session-large", backend: backend}
+	err := session.write(make([]byte, terminalInputLimit+1))
+	if !errors.Is(err, errTerminalInputTooLarge) || !strings.Contains(err.Error(), "65537") {
+		t.Fatalf("unexpected oversized input error: %v", err)
+	}
+	if backend.writes != 0 {
+		t.Fatalf("oversized input wrote %d bytes", backend.writes)
+	}
+
+	gw := NewGateway()
+	t.Cleanup(gw.terminals.closeAll)
+	gw.terminals.sessions[session.id] = session
+	data := base64.StdEncoding.EncodeToString(make([]byte, terminalInputLimit+1))
+	resp := terminalTestCall(t, gw, "session-large", `{"op":"input","term":"term-large","data":"`+data+`"}`)
+	if resp.Error == nil || resp.Error.Code != -32602 || !strings.Contains(resp.Error.Message, "terminal input too large") {
+		t.Fatalf("expected JSON-RPC parameter error, got %+v", resp.Error)
+	}
+}
+
+func TestTerminalConcurrentOpenRespectsCapacity(t *testing.T) {
+	m := newTerminalManager()
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	opened := make([]*terminalSession, 0, 20)
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s, err := m.open("concurrent", 80, 24)
+			if err == nil {
+				mu.Lock()
+				opened = append(opened, s)
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if len(opened) > terminalMaxPerSess || len(opened) > terminalMaxTotal {
+		t.Fatalf("opened %d terminals beyond capacity", len(opened))
+	}
+	for _, s := range opened {
+		_ = m.close("concurrent", s.id)
+	}
+}
+
+func TestTerminalReserveReleaseAfterStartupFailure(t *testing.T) {
+	m := newTerminalManager()
+	termID, _, release, err := m.reserve("failed-start")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if termID == "" || len(m.pending) != 1 {
+		t.Fatalf("reservation missing: term=%q pending=%d", termID, len(m.pending))
+	}
+	release()
+	if len(m.pending) != 0 || len(m.sessions) != 0 {
+		t.Fatalf("reservation leaked: pending=%d sessions=%d", len(m.pending), len(m.sessions))
+	}
+}
 
 const testNL = "\n"
 
