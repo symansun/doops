@@ -14,10 +14,11 @@ import (
 )
 
 type ClientService struct {
-	hub      *GatewayHub
-	store    *GatewayStore
-	registry *AgentRegistry
-	opts     GatewayHubOptions
+	hub           *GatewayHub
+	store         *GatewayStore
+	registry      *AgentRegistry
+	opts          GatewayHubOptions
+	securityAudit *securityAuditLimiter
 
 	draining atomic.Bool
 
@@ -40,14 +41,15 @@ func NewClientService(
 	opts GatewayHubOptions,
 ) *ClientService {
 	return &ClientService{
-		store:       store,
-		registry:    registry,
-		opts:        opts,
-		activeOps:   make(map[string]*gatewayActiveOperation),
-		idle:        make(chan struct{}),
-		clientConns: make(map[*websocket.Conn]struct{}),
-		detached:    newDetachedTaskRegistry(store),
-		executions:  newExecutionRegistry(opts.ExecutionResumeTTL),
+		store:         store,
+		registry:      registry,
+		opts:          opts,
+		securityAudit: newSecurityAuditLimiter(securityAuditWindow, securityAuditBurst, securityAuditMaxKeys),
+		activeOps:     make(map[string]*gatewayActiveOperation),
+		idle:          make(chan struct{}),
+		clientConns:   make(map[*websocket.Conn]struct{}),
+		detached:      newDetachedTaskRegistry(store),
+		executions:    newExecutionRegistry(opts.ExecutionResumeTTL),
 	}
 }
 

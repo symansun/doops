@@ -8,6 +8,16 @@
 
 ## [Unreleased]
 
+### Security
+
+- **补全鉴权拒绝、越权访问与节点接入拒绝审计，并消除文件审计单行超长盲区**：
+  - 新增三类安全审计动作并内置按来源 IP / 路由 / 错误码限流防洪泛，严禁记录任何令牌或密码明文：
+    - `auth:token_rejected`：记录所有携带 Bearer / Git Token 的认证拒绝（`401`，未携带令牌的匿名探测仅限流记录服务端日志避免污染审计库）；当已撤销、过期或已停用账号的真实令牌通过哈希核验后被拒时，自动关联 `user_id`/`username`/`token_id`/`token_name` 与真实 `client_ip`/`user_agent`，第一时间暴露失窃旧令牌重放，同时对未知/伪造令牌零枚举暴露。
+    - `auth:forbidden`：补全 `/v1/rpc`、`/v1/git/` 与 `POST /v1/monitor/schedules` 越权访问（`403`）审计留痕（只读管理查询与审计范围越权 `403` 同步输出限流服务端安全日志，保持只读请求不写审计库的既有契约）。
+    - `agent:connect_rejected`：记录 `/v1/agent/connect` 与 `/v1/edge/connect` 的无效/缺失 Enrollment Token 拒绝，并将 Agent/Edge 会话的 `remote` 地址统一解析为可信真实来源 IP（替代反代后的 `127.0.0.1`）。
+  - Skill（`upsert`/`delete`/`set_targets`）、MCP Server 与定时巡检计划变更统一改为审计写入 fail-closed（`503 audit_unavailable`），消除静默忽略 `StartAudit` 错误的审计漏记缺陷；同步为无 Agent SSH 批量巡检（`monitor:run`）补齐完整操作者/令牌/来源 IP 审计透传与启动错误日志。
+  - 修复 `DOOPS_AUDIT_STORAGE=file` 文件审计读取器在遇到单行超过 `1 MiB` 记录时整天历史日志被静默丢弃的问题（改为单行有界跳过并告警），并将文件侧 `username` 筛选统一为大小写不敏感匹配；控制台审计面板同步增加新安全事件的中文标签与筛选项。
+
 ## [0.3.103] — 2026-12-04
 
 ### Added

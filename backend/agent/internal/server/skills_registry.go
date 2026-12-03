@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"net/http"
 	"os"
 	"path"
@@ -899,18 +900,24 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 			h.executeSkillSetTargets(w, r, auth, slug, req.TargetMode, req.Targets)
 			return
 		}
-		auditID, _ := h.store.StartAudit(AuditEvent{
+		auditID, startErr := h.store.StartAudit(AuditEvent{
 			Action:         GatewayAction("skill:" + action),
 			Session:        "skills-registry",
 			CommandSummary: fmt.Sprintf("action=%s slug=%s", action, slug),
 		}.withAuth(auth))
+		if startErr != nil {
+			writeSkillHTTPError(w, http.StatusServiceUnavailable, "audit_unavailable", "审计服务不可用，已拒绝 Skill 变更")
+			return
+		}
 		auditStatus := "success"
 		auditErr := ""
 		defer func() {
 			if auditID <= 0 {
 				return
 			}
-			_ = h.store.FinishAudit(auditID, AuditFinish{Status: auditStatus, Error: auditErr})
+			if err := h.store.FinishAudit(auditID, AuditFinish{Status: auditStatus, Error: auditErr}); err != nil {
+				log.Printf("[gateway] skill audit finish failed: id=%d action=%s err=%v", auditID, action, err)
+			}
 		}()
 		writeSkillMutationError := func(status int, code, msg string) {
 			auditStatus = "error"

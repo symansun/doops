@@ -270,11 +270,13 @@ func verifyAndRenewUserToken(store *GatewayStore, opts GatewayHubOptions, token 
 	return auth, nil
 }
 
-func (h *ClientService) writeUserAuthError(w http.ResponseWriter, _ *http.Request, err error) {
+func (h *ClientService) writeUserAuthError(w http.ResponseWriter, r *http.Request, err error) {
+	recordTokenAuthRejected(h.store, h.opts, h.securityAudit, r, err)
 	writeGatewayAuthError(w, `Bearer realm="doops-gateway"`, err)
 }
 
-func (h *GatewayHub) writeUserAuthError(w http.ResponseWriter, _ *http.Request, err error) {
+func (h *GatewayHub) writeUserAuthError(w http.ResponseWriter, r *http.Request, err error) {
+	recordTokenAuthRejected(h.store, h.opts, h.securityAudit, r, err)
 	writeGatewayAuthError(w, `Bearer realm="doops-gateway"`, err)
 }
 

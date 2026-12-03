@@ -42,6 +42,7 @@ func (h *ClientService) HandleGitHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	auth, err := h.authenticateGitUser(r)
 	if err != nil {
+		recordTokenAuthRejected(h.store, h.opts, h.securityAudit, r, err)
 		writeGitAuthError(w, err)
 		return
 	}
@@ -51,6 +52,7 @@ func (h *ClientService) HandleGitHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !h.store.UserCanUseTarget(auth.UserID, cluster, instance) {
+		recordAuthForbidden(h.store, h.securityAudit, r, auth, cluster, instance, "target_forbidden")
 		http.Error(w, fmt.Sprintf("forbidden: %s on %s/%s", action, cluster, instance), http.StatusForbidden)
 		return
 	}

@@ -126,6 +126,7 @@ func (h *GatewayHub) auditAdminMutation(route string, next http.HandlerFunc) htt
 		switch r.Method {
 		case http.MethodGet, http.MethodHead:
 			if !isAdmin {
+				logAuthForbidden(h.securityAudit, r, auth, "admin_required")
 				http.Error(w, "Forbidden", http.StatusForbidden)
 				return
 			}

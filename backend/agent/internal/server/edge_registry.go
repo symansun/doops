@@ -107,6 +107,7 @@ func (h *GatewayHub) HandleEdgeConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	enrollment, err := h.store.VerifyEdgeEnrollment(bearerToken(r), cluster, instance)
 	if err != nil {
+		recordAgentConnectRejected(h.store, h.opts.ConsoleForwardSecret, h.securityAudit, r, "edge", cluster, instance, "edge_enrollment_auth_failed")
 		writeDoopsError(w, http.StatusUnauthorized, `Bearer realm="doops-edge"`, doopsErrorResponse{
 			Error:      "unauthorized",
 			Code:       "edge_enrollment_auth_failed",
@@ -120,12 +121,16 @@ func (h *GatewayHub) HandleEdgeConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "too many edge sessions", http.StatusConflict)
 		return
 	}
+	remoteAddr := requestClientIP(r, h.opts.ConsoleForwardSecret, time.Now().UTC())
+	if remoteAddr == "" {
+		remoteAddr = r.RemoteAddr
+	}
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		log.Printf("[gateway] edge websocket upgrade failed: %v", err)
 		return
 	}
-	session := newEdgeGatewaySession(cluster, instance, r.RemoteAddr, conn)
+	session := newEdgeGatewaySession(cluster, instance, remoteAddr, conn)
 	if err := h.edge.register(session); err != nil {
 		log.Printf("[gateway] edge register failed: %s: %v", tunnelKey(cluster, instance), err)
 		session.ws.close()
