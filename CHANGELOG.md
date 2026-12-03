@@ -8,6 +8,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **修复多主机并发共享同一受管 SSH 凭据时的物化上下文键竞态**：`credentialMaterializationContextKey` 现针对临时单次会话（`RuntimeEnvOnly=true`）将 `SessionID` 纳入唯一上下文键，避免多台主机并发 `verify_ssh` 或受管 SSH 巡检时相互覆写 `credential_materializations` 记录导致 `sql.ErrNoRows`（`credential_not_found`），并在句柄销毁后即时标记对应记录为 `cleaned`。
+
 ## [0.3.100] — 2026-12-03
 
 ### Fixed
