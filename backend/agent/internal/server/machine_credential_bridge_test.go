@@ -338,16 +338,22 @@ func TestMachineCredentialBridgeLiveVerifySSH(t *testing.T) {
 		return raw
 	}
 
-	// Register inventory machine pointing at loopback test SSH server and bound to dev/local.
-	httpCall("POST", "/v1/assets/machines", `{
-		"action": "create",
-		"machine": {
-			"asset_id": "live-ssh-host-1",
-			"name": "Live SSH Host 1",
-			"kind": "vm",
-			"address": "127.0.0.1"
-		}
-	}`, 200)
+	// Register 6 inventory machines sharing the same managed credential to exercise
+	// full concurrent verify_ssh worker fan-out without materialization intent races.
+	assetIDs := make([]string, 0, 6)
+	for i := 1; i <= 6; i++ {
+		id := fmt.Sprintf("live-ssh-host-%d", i)
+		assetIDs = append(assetIDs, id)
+		httpCall("POST", "/v1/assets/machines", fmt.Sprintf(`{
+			"action": "create",
+			"machine": {
+				"asset_id": %q,
+				"name": "Live SSH Host %d",
+				"kind": "vm",
+				"address": "127.0.0.1"
+			}
+		}`, id, i), 200)
+	}
 
 	cred, err := f.store.CreateCredential(CredentialCreateRequest{
 		Name:      "live-ssh-cred",
@@ -383,23 +389,24 @@ func TestMachineCredentialBridgeLiveVerifySSH(t *testing.T) {
 		t.Fatalf("CreateCredentialGrant: %v", err)
 	}
 
-	// Bind machine to managed credential + relay target dev/local + test SSH port.
+	// Batch-bind all 6 machines to the same managed credential + relay target dev/local + test SSH port.
+	assetIDsJSON, _ := json.Marshal(assetIDs)
 	bindBody := fmt.Sprintf(`{
 		"action": "bind_credential",
-		"asset_ids": ["live-ssh-host-1"],
+		"asset_ids": %s,
 		"credential_id": %q,
 		"cluster": "dev",
 		"instance": "local",
 		"ssh_port": %d
-	}`, cred.ID, sshPort)
+	}`, string(assetIDsJSON), cred.ID, sshPort)
 	httpCall("POST", "/v1/assets/machines", bindBody, 200)
 
-	// Live verify_ssh must resolve by CredentialID, materialize via private RuntimeEnvOnly channel,
-	// execute read-only probe over real SSH, return hostname + OS, and never leak the canary secret.
-	raw := httpCall("POST", "/v1/assets/machines", `{
+	// Concurrent verify_ssh across all 6 machines must succeed 6/6 with isolated RuntimeEnvOnly
+	// context keys, return hostname + OS, clean up materialization records, and never leak the canary.
+	raw := httpCall("POST", "/v1/assets/machines", fmt.Sprintf(`{
 		"action": "verify_ssh",
-		"asset_ids": ["live-ssh-host-1"]
-	}`, 200)
+		"asset_ids": %s
+	}`, string(assetIDsJSON)), 200)
 	if strings.Contains(string(raw), canaryPass) {
 		t.Fatalf("canary password leaked in verify_ssh response: %s", string(raw))
 	}
@@ -412,11 +419,16 @@ func TestMachineCredentialBridgeLiveVerifySSH(t *testing.T) {
 	if err := json.Unmarshal(raw, &verifyResp); err != nil {
 		t.Fatalf("decode verifyResp: %v", err)
 	}
-	if verifyResp.Total != 1 || verifyResp.OK != 1 || verifyResp.Failed != 0 || len(verifyResp.Results) != 1 {
-		t.Fatalf("expected 1 ok verify_ssh result, got %+v", verifyResp)
+	if verifyResp.Total != 6 || verifyResp.OK != 6 || verifyResp.Failed != 0 || len(verifyResp.Results) != 6 {
+		t.Fatalf("expected 6/6 ok verify_ssh results, got %+v", verifyResp)
 	}
-	r := verifyResp.Results[0]
-	if r.Status != "ok" || r.Hostname != "demo-linux-01" || r.OS != "Linux 5.15.0" {
-		t.Fatalf("unexpected verify_ssh result: %+v", r)
+	for _, r := range verifyResp.Results {
+		if r.Status != "ok" || r.Hostname != "demo-linux-01" || r.OS != "Linux 5.15.0" {
+			t.Fatalf("unexpected verify_ssh result: %+v", r)
+		}
+	}
+	var uncleaned int
+	if err := f.store.readDB().QueryRow(`SELECT COUNT(1) FROM credential_materializations WHERE credential_id = ? AND status <> 'cleaned'`, cred.ID).Scan(&uncleaned); err != nil || uncleaned != 0 {
+		t.Fatalf("expected 0 uncleaned runtime-env materializations, got %d (err=%v)", uncleaned, err)
 	}
 }
