@@ -70,7 +70,7 @@ func classifySSHInspectError(err error) error {
 	category := "unreachable"
 	if strings.Contains(s, "auth") || strings.Contains(s, "permission") {
 		category = "auth_failed"
-	} else if strings.Contains(s, "timeout") || errors.Is(err, context.DeadlineExceeded) {
+	} else if strings.Contains(s, "timeout") || strings.Contains(s, "deadline") || errors.Is(err, context.DeadlineExceeded) {
 		category = "timeout"
 	} else if strings.Contains(s, "known_hosts") || strings.Contains(s, "host key") {
 		category = "host_key_blocked"
@@ -80,6 +80,9 @@ func classifySSHInspectError(err error) error {
 	return fmt.Errorf("%s: %w", category, err)
 }
 func runSSHInspectCommand(ctx context.Context, conn *sshConnection, command string, opts sshInspectOptions) ([]byte, error) {
+	if conn == nil || conn.client == nil {
+		return nil, errors.New("unreachable: nil ssh connection")
+	}
 	cctx, cancel := context.WithTimeout(ctx, opts.CommandTimeout)
 	defer cancel()
 	sess, err := conn.client.NewSession()
