@@ -53,12 +53,17 @@ const (
 )
 
 var (
-	errTerminalNotFound  = errors.New("terminal not found or already closed")
-	errTerminalForbidden = errors.New("terminal does not belong to this session")
-	errTerminalLimit     = errors.New("this session already has the maximum number of terminals")
-	errTerminalCapacity  = errors.New("gateway terminal capacity reached")
-	errTerminalClosed    = errors.New("terminal is closed")
+	errTerminalNotFound      = errors.New("terminal not found or already closed")
+	errTerminalForbidden     = errors.New("terminal does not belong to this session")
+	errTerminalLimit         = errors.New("this session already has the maximum number of terminals")
+	errTerminalCapacity      = errors.New("gateway terminal capacity reached")
+	errTerminalClosed        = errors.New("terminal is closed")
+	errTerminalInputTooLarge = errors.New("terminal input too large")
 )
+
+func terminalInputTooLargeError(size int) error {
+	return fmt.Errorf("%w: %d bytes (maximum %d)", errTerminalInputTooLarge, size, terminalInputLimit)
+}
 
 type terminalBackend interface {
 	Read(p []byte) (int, error)
@@ -385,12 +390,61 @@ func cleanupStaleTerminalRCFilesInDir(dir string, maxAge time.Duration, now time
 type terminalManager struct {
 	mu       sync.Mutex
 	sessions map[string]*terminalSession
+	pending  map[string]string
 }
 
 func newTerminalManager() *terminalManager {
 	// 启动时惰性清理超过 24 小时的孤儿 rcfile（Agent 崩溃残留），不触碰活跃会话文件。
 	go cleanupStaleTerminalRCFiles(24 * time.Hour)
-	return &terminalManager{sessions: make(map[string]*terminalSession)}
+	return &terminalManager{sessions: make(map[string]*terminalSession), pending: make(map[string]string)}
+}
+
+// reserve atomically claims capacity before starting a local PTY or SSH dial.
+func (m *terminalManager) reserve(sessionID string) (string, func(*terminalSession), func(), error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.sessions == nil {
+		m.sessions = make(map[string]*terminalSession)
+	}
+	if m.pending == nil {
+		m.pending = make(map[string]string)
+	}
+	if len(m.sessions)+len(m.pending) >= terminalMaxTotal {
+		return "", nil, nil, errTerminalCapacity
+	}
+	inSession := 0
+	for _, existing := range m.sessions {
+		if existing.sessionID == sessionID {
+			inSession++
+		}
+	}
+	for _, existingSessionID := range m.pending {
+		if existingSessionID == sessionID {
+			inSession++
+		}
+	}
+	if inSession >= terminalMaxPerSess {
+		return "", nil, nil, errTerminalLimit
+	}
+	termID := newTerminalID()
+	m.pending[termID] = sessionID
+	var once sync.Once
+	commit := func(session *terminalSession) {
+		once.Do(func() {
+			m.mu.Lock()
+			delete(m.pending, termID)
+			m.sessions[termID] = session
+			m.mu.Unlock()
+		})
+	}
+	release := func() {
+		once.Do(func() {
+			m.mu.Lock()
+			delete(m.pending, termID)
+			m.mu.Unlock()
+		})
+	}
+	return termID, commit, release, nil
 }
 
 // terminalShell 选一个能提供 login shell 语义的解释器。
@@ -474,26 +528,14 @@ func (m *terminalManager) open(sessionID string, cols, rows int) (*terminalSessi
 	cols = terminalClampInt(cols, terminalMinCols, terminalMaxCols, 120)
 	rows = terminalClampInt(rows, terminalMinRows, terminalMaxRows, 32)
 
-	m.mu.Lock()
-	if len(m.sessions) >= terminalMaxTotal {
-		m.mu.Unlock()
-		return nil, errTerminalCapacity
+	termID, commit, release, err := m.reserve(sessionID)
+	if err != nil {
+		return nil, err
 	}
-	inSession := 0
-	for _, existing := range m.sessions {
-		if existing.sessionID == sessionID {
-			inSession++
-		}
-	}
-	if inSession >= terminalMaxPerSess {
-		m.mu.Unlock()
-		return nil, errTerminalLimit
-	}
-	m.mu.Unlock()
+	defer release()
 
 	ensureInterruptibleShell()
 
-	termID := newTerminalID()
 	shell := terminalShell()
 	args := []string{"-l"}
 	rcFile := ""
@@ -537,9 +579,7 @@ func (m *terminalManager) open(sessionID string, cols, rows int) (*terminalSessi
 	go session.readLoop()
 	go session.waitLoop()
 
-	m.mu.Lock()
-	m.sessions[session.id] = session
-	m.mu.Unlock()
+	commit(session)
 
 	log.Printf("🖥️ terminal %s opened for session %q (%dx%d, pid %d)", session.id, sessionID, cols, rows, cmd.Process.Pid)
 	return session, nil
@@ -550,29 +590,17 @@ func (m *terminalManager) openSSH(ctx context.Context, sessionID string, spec ss
 	cols = terminalClampInt(cols, terminalMinCols, terminalMaxCols, 120)
 	rows = terminalClampInt(rows, terminalMinRows, terminalMaxRows, 32)
 
-	m.mu.Lock()
-	if len(m.sessions) >= terminalMaxTotal {
-		m.mu.Unlock()
-		return nil, errTerminalCapacity
+	termID, commit, release, err := m.reserve(sessionID)
+	if err != nil {
+		return nil, err
 	}
-	inSession := 0
-	for _, existing := range m.sessions {
-		if existing.sessionID == sessionID {
-			inSession++
-		}
-	}
-	if inSession >= terminalMaxPerSess {
-		m.mu.Unlock()
-		return nil, errTerminalLimit
-	}
-	m.mu.Unlock()
+	defer release()
 
 	backend, err := startSSHPTYBackend(ctx, spec, cols, rows)
 	if err != nil {
 		return nil, err
 	}
 
-	termID := newTerminalID()
 	session := &terminalSession{
 		id:        termID,
 		sessionID: sessionID,
@@ -586,9 +614,7 @@ func (m *terminalManager) openSSH(ctx context.Context, sessionID string, spec ss
 	go session.readLoop()
 	go session.waitLoop()
 
-	m.mu.Lock()
-	m.sessions[session.id] = session
-	m.mu.Unlock()
+	commit(session)
 
 	log.Printf("🖥️ ssh terminal %s opened for session %q (%dx%d, host=%s port=%d)", session.id, sessionID, cols, rows, spec.Host, spec.Port)
 	return session, nil
@@ -706,7 +732,7 @@ func (s *terminalSession) write(data []byte) error {
 		return fmt.Errorf("terminal process has exited with code %d", s.exitCode)
 	}
 	if len(data) > terminalInputLimit {
-		data = data[:terminalInputLimit]
+		return terminalInputTooLargeError(len(data))
 	}
 	s.lastUsed = time.Now()
 	_, err := s.backend.Write(data)
