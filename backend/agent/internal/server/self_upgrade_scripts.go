@@ -499,8 +499,25 @@ try:
     except subprocess.CalledProcessError as exc:
         source_is_account = os.environ.get("DOOPS_UPGRADE_KUBECONFIG_SOURCE") == "serviceAccount"
         output = (exc.output or b"").decode("utf-8", "replace")
-        if not source_is_account or "SelfSubjectReview" not in output:
+        if "SelfSubjectReview" not in output:
             raise
+        if not source_is_account:
+            kubeconfig = json.loads(subprocess.check_output(
+                ["kubectl", "config", "view", "--minify", "-o", "json"],
+                timeout=30,
+            ))
+            context = kubeconfig.get("contexts") or []
+            users = kubeconfig.get("users") or []
+            if len(context) != 1 or len(users) != 1:
+                refuse("the mounted kubeconfig has no unambiguous authenticated user")
+            context_user = ((context[0].get("context") or {}).get("user") or "")
+            user_name = users[0].get("name") or ""
+            if not context_user or context_user != user_name:
+                refuse("the mounted kubeconfig user is not self-consistent")
+            if context_user.startswith("system:serviceaccount:"):
+                refuse("the mounted kubeconfig unexpectedly uses a ServiceAccount")
+            print("controller_rbac=independent identity_source=mounted_kubeconfig")
+            raise SystemExit(0)
         pod = json.loads(subprocess.check_output(
             ["kubectl", "-n", namespace, "get", "pod", os.environ["HOSTNAME"], "-o", "json"],
             timeout=30,
