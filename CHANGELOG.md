@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+## [0.3.98] — 2026-12-03
+
 ### Security
 
 - **多租户系统 Skill 目标绑定可见性收口**：非管理员查询 `GET /v1/skills`、`GET /v1/skills/<slug>` 与 `GET /v1/plugins`（应用中心）时，若某系统 Skill 已配置 `target_mode=targets` 且绑定的目标集合与当前用户已授权目标无交集，则自动从列表与应用中心隐藏，直接访问详情返回 `404 skill_not_found`；普通用户本人上传的 `custom` Skill 即使尚未绑定目标仍对其本人可见以便管理。
