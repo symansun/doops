@@ -462,8 +462,9 @@ def refuse(reason):
     raise SystemExit("rbac_controller_identity_changed: " + reason + "; use the authorized external controller")
 
 
-if os.environ.get("DOOPS_UPGRADE_KUBECONFIG_SOURCE") != "serviceAccount" and os.path.exists("/root/.kube/config"):
-    with open("/root/.kube/config", encoding="utf-8") as fh:
+mounted_kubeconfig = os.environ.get("KUBECONFIG", "/root/.kube/config")
+if os.environ.get("DOOPS_UPGRADE_KUBECONFIG_SOURCE") != "serviceAccount" and os.path.exists(mounted_kubeconfig):
+    with open(mounted_kubeconfig, encoding="utf-8") as fh:
         kubeconfig = yaml.safe_load(fh)
     if not isinstance(kubeconfig, dict):
         refuse("the mounted kubeconfig is not a mapping")
@@ -518,7 +519,7 @@ try:
         if source_is_account and "selfsubjectreview" not in output.lower():
             raise
         if not source_is_account:
-            with open("/root/.kube/config", encoding="utf-8") as fh:
+            with open(mounted_kubeconfig, encoding="utf-8") as fh:
                 kubeconfig = yaml.safe_load(fh)
             if not isinstance(kubeconfig, dict):
                 refuse("the mounted kubeconfig is not a mapping")
