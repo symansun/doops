@@ -8,8 +8,11 @@ exec_mode: auto
 # 主机安全与合规治理 Skill（L2 声明式插件）
 
 ## 执行方式
-- **脚本直跑（默认）**：执行 `scripts/inspect.sh`，严格只读扫描本机进程表、监听端口、`/etc/ssh/sshd_config` 与系统包管理器待更新安全补丁，百毫秒产出 Markdown + JSON 结构化安全报告（零大模型 Token）。
-- **AI 安全研判**：触发「AI 安全事件研判」预设时，`do-agent` 结合本 Skill 结果核查可疑进程属主、计划任务与登录记录并形成处置清单。
+- **脚本直跑（默认）**：执行 `scripts/inspect.sh`，严格只读扫描本机进程表（含主流 CPU/GPU 矿工名及后缀变体、Stratum/币种参数与 base64 ELF 载荷）、CPU 高算力低内存/大页锁定内存行为指纹（防改名）、GPU 高算力低显存异常及非信任路径占卡进程、常见落盘目录（`/opt` 深度 4、`/tmp`、`/var/tmp`、`/dev/shm`）残留矿工文件、监听端口、`/etc/ssh/sshd_config` 与系统包管理器待更新安全补丁，百毫秒产出 Markdown + JSON 结构化安全报告（零大模型 Token）。
+- **四阶段事件闭环联动（发现 → 溯源 → 应急止血/清理 → 根因加固）**：
+  1. 检出挖矿或 CPU/内存/GPU 异常算力指纹时，立即联动 `inspect-crypto-mining`（`scripts/trace.sh`）执行攻击链路只读溯源：按最早失陷时间线（T0）核查公网 IP/防火墙、NFS `/etc/exports`（重点排查 `no_root_squash` 暴露 `/data/kube`）、公网 `6443/10250/2379` 与 NodePort、越权 `cluster-admin` ServiceAccount、敏感挂载与业务审计日志；
+  2. 确认活跃恶意算力时，交由伴生清理 Skill `remediate-crypto-mining` 按 `MODE=contain`（P0 缩容止血保现场）→ `MODE=dry_run`（全节点并行预检）→ 人工确认后 `MODE=apply`（全节点并行清理与容器 `/tmp` 滚动重建）→ 复跑归零验收执行受控处置；
+  3. 清理完成后按溯源结果执行根因修复：封堵暴露端口与 NFS 共享、修改后台弱口令、轮换已暴露 kubeconfig/DB/Redis/SA 凭据、回收非必要 `cluster-admin` 与特权 `hostPath` 权限，并保持定时零 Token 监测。
 
 ## 支持的参数（`DOOPS_INPUT_*`）
 - `DOOPS_INPUT_CHECK_PROXY`：是否开启违规代理/穿透进程与常见代理端口检测（默认 `true`）。
