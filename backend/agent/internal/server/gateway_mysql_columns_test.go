@@ -424,9 +424,7 @@ var gatewayMySQLTestUniqueKeyTranslations = map[string]string{
 // gatewayMySQLTestUniqueKeyExclusions lists the SQLite unique keys the DDL
 // deliberately does not declare, with the reason MySQL cannot express them as
 // an index without changing their meaning.
-var gatewayMySQLTestUniqueKeyExclusions = map[string]string{
-	"inspection_runs|inspection_cycle": "due is TEXT, so a MySQL unique key would need a prefix and a prefix would merge distinct due values; the native DDL enforces the key with the inspection_cycle_insert and inspection_cycle_update triggers",
-}
+var gatewayMySQLTestUniqueKeyExclusions = map[string]string{}
 
 type gatewayMySQLUniqueKey struct {
 	table         string

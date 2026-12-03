@@ -6,7 +6,7 @@
 # 依赖：python3；无需特权。
 set -eu
 
-SLUG_DIR=/w/inspect-vm-host
+SLUG_DIR=/w/inspect-host
 if [ "$#" -ge 1 ]; then
   SLUG_DIR="$1"
 fi

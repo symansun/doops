@@ -38,7 +38,7 @@ export type AutomationSubTab = "schedules" | "runs" | "bg"
 // - "plugins" is 插件中心 (场景与插件 / Skill / MCP; "skills"/"mcp" kept as backward-compatible aliases)
 // - "situation" is 态势感知 (Business -> Cluster -> Machine)
 // - "monitor" is 资源监控 (unified fleet overview + per-target granular series, threshold rules & Skill trends)
-// - "inspection" is a legacy alias rendered inside the unified 自动化与巡检 workbench
+// - "inspection" is the unified 自动化与巡检 workbench
 // - "board" is Agent 运行监控 (Gateway/Agent tunnel, concurrency, calls & LLM tokens)
 // - "machines" / "clusters" / "systems" are CMDB ledger sections
 export type AssetArea = "plugins" | "situation" | "monitor" | "inspection" | "skills" | "mcp" | "board" | "machines" | "clusters" | "systems"

@@ -297,7 +297,7 @@ function SkillTrendsView({
 }) {
   const skillOptions = useMemo(() => resolveTrendSkillOptions(target, skills), [target, skills])
 
-  const [selectedSkill, setSelectedSkill] = useState(skillOptions[0]?.slug || "inspect-vm-host")
+  const [selectedSkill, setSelectedSkill] = useState(skillOptions[0]?.slug || "inspect-host")
   const [range, setRange] = useState<SkillTrendRange>("24h")
   const [data, setData] = useState<MonitorMetricSeriesResponse | null>(null)
   const [loading, setLoading] = useState(true)
@@ -305,7 +305,7 @@ function SkillTrendsView({
 
   const activeSkill = skillOptions.some((o) => o.slug === selectedSkill)
     ? selectedSkill
-    : (skillOptions[0]?.slug || "inspect-vm-host")
+    : (skillOptions[0]?.slug || "inspect-host")
 
   useEffect(() => {
     const c = new AbortController()

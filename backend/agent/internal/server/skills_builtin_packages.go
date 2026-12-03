@@ -44,17 +44,11 @@ type defaultSystemSkillSpec struct {
 // fails closed when a spec has no matching package.
 var builtinSystemSkills = []defaultSystemSkillSpec{
 	{
-		Slug:        "inspect-vm-host",
-		Name:        "虚机与物理机系统巡检 Skill",
-		Description: "通过 Agent 本机只读探测 CPU、内存、内核、磁盘容量与 I/O、网卡流量、NVIDIA GPU 及 M1–M5 主机安全基线。",
+		Slug:        "inspect-host",
+		Name:        "主机资源与安全基线巡检 Skill",
+		Description: "统一检查 Agent 本机或受管 SSH 主机的 CPU、内存、内核、磁盘容量与 I/O、网卡流量、NVIDIA GPU、进程与主机安全基线。",
 		Category:    "inspection",
 		Entrypoint:  "scripts/inspect.sh",
-	},
-	{
-		Slug:        "inspect-ssh-host",
-		Name:        "无 Agent 远程主机 SSH 巡检 Skill",
-		Description: "由在线 Agent 通过统一纯 Go SSH 内核与受管凭据/台账账号只读采集无 Agent 主机的资源水位与系统安全基线。",
-		Category:    "inspection",
 	},
 	{
 		Slug:        "inspect-k8s-cluster",

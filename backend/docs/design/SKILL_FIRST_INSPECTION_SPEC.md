@@ -12,10 +12,10 @@ DoOps 平台层定位为 **极薄的通用运维与巡检框架**，不承载写
 
 1. **Skill-First（一切巡检能力 100% 进 Skill 包）**
    - 严禁在平台核心保留 `builtin_strategy` / `strategy_id` 双轨后门。
-   - 所有系统预置巡检（虚机/物理机、容器运行时、Kubernetes、Web/应用服务、数据库、违规代理、补丁合规、远程主机）与用户自定义巡检，统一以 **自包含的 Skill 目录包** 存在。
+   - 所有系统预置巡检（主机、容器运行时、Kubernetes、Web/应用服务、数据库、违规代理、补丁合规）与用户自定义巡检，统一以 **自包含的 Skill 目录包** 存在。
    - 在控制台修改任意 Skill 的 `SKILL.md` 或 `scripts/` 脚本后，下次执行必须立即反映修改，不允许绕开 Skill 文件走硬编码逻辑。
-   - **巡检能力的唯一来源是 Skill 包。** 原生采集器（`vm_host` / `ssh_host` / `k8s_cluster` / `container_runtime` / `app_service` / `database_service` 六条 `builtin_strategy`）与内部工具 `doops_monitor_inspect` 已整体退役，代码中不再存在；新增巡检能力只能新增或修改 Skill 包，不得复活任何原生采集分支。
-   - 请求仍携带 `strategies` 或 `ssh_hosts` 时，服务端一律返回 `400`（`strategies_removed` / `ssh_hosts_removed`）并提示改用 `skill/actions`，不得静默忽略。历史 run 记录的 `strategy` 字段只读展示，不再参与分派。
+   - **巡检能力的唯一来源是 Skill 包。** 原生采集器与旧资产巡检链路已整体退役，新增巡检能力只能新增或修改 Skill 包，不得复活任何原生采集分支。
+   - 请求仍携带 `strategies` 时，服务端返回 `400 strategies_removed` 并提示改用 `skill/actions`，不得静默忽略。请求体使用严格字段校验，未知字段返回 `400 invalid_monitor_run_json`。历史 run 记录的 `strategy` 字段只读展示，不再参与分派。
 2. **MCP 为纯粹工具能力层**
    - 「MCP 管理」统一治理内置 MCP（`doops`、`dosql`）与自定义外部 MCP（`stdio` / `http` / `sse`），提供真实的 JSON-RPC 2.0 `initialize` + `tools/list` 探测与原子热同步（写入 `/root/.agent/doops-mcp-servers.json` 并合并进 `/root/.agent/settings.json` 与 `do-agent` 允许工具列表）。
    - 「AI 助手」与「智能巡检」共享同一套已同步 Skill 与 MCP，不存在仅归属于巡检的孤立 MCP 开关。
@@ -55,8 +55,8 @@ Gateway 侧目录 `<dbDir>/skills/<slug>/` 经内部工具 `doops_skill_sync` �
 
 ```yaml
 ---
-name: 虚机与物理机系统巡检 Skill
-description: 只读采集 CPU、内存、去重磁盘容量、运行时长、进程与内核安全基线
+name: 主机资源与安全基线巡检 Skill
+description: 只读采集 Agent 本机或受管 SSH 主机的 CPU、内存、去重磁盘容量、运行时长、进程与内核安全基线
 entrypoint: scripts/inspect.sh
 required_mcp: doops
 ---
@@ -79,7 +79,7 @@ required_mcp: doops
 | **AI 驱动（`agent`）** | `exec_mode=agent`，或 `exec_mode=auto` 且 Skill 无脚本入口、或本次传入了自定义 `prompt` | 先 `doops_skill_sync` 同步最新目录，再经 `doops_agent_prompt` 驱动 `do-agent` 读取 `SKILL.md`、按需运行 `scripts/` 与调用已启用的 MCP 工具 | 复杂根因分析、调用 `dosql`/`doops`/自定义 MCP、多源关联诊断 |
 
 脚本直跑模式向子进程注入且仅注入以下非敏感元数据环境变量与受控插件参数：
-- `DOOPS_SKILL_DIR`（如 `/root/.agent/skills/inspect-vm-host`）
+- `DOOPS_SKILL_DIR`（如 `/root/.agent/skills/inspect-host`）
 - `DOOPS_SKILL_SLUG`
 - `DOOPS_TARGET_CLUSTER`
 - `DOOPS_TARGET_INSTANCE`
@@ -113,12 +113,11 @@ Skill 包根目录可选附带 `plugin.yaml`（前端 L2 声明式工作台清�
 
 | Skill Slug | 默认形态 | 真实采集/能力来源 |
 |---|---|---|
-| `inspect-vm-host` | `scripts/inspect.sh`（脚本直跑 / 可切换 AI） | 只读读取 OS、内核、uptime、真实 `hostPID`/容器视角、load、CPU/核数、内存、**按底层文件系统/设备去重的磁盘挂载点（禁止多挂载点重复累加）**、物理块设备磁盘 I/O 与延迟、物理网卡实时吞吐（`/proc/net/dev`）、NVIDIA GPU 利用率/显存/温度（检出 GPU 时）、进程/僵尸进程及 Top CPU/内存短名进程、sysctl 基线、账户文件指纹 |
+| `inspect-host` | `scripts/inspect.sh`（脚本直跑 / 可切换 AI） | 只读读取 OS、内核、uptime、真实 `hostPID`/容器视角、load、CPU/核数、内存、**按底层文件系统/设备去重的磁盘挂载点（禁止多挂载点重复累加）**、物理块设备磁盘 I/O 与延迟、物理网卡实时吞吐（`/proc/net/dev`）、NVIDIA GPU 利用率/显存/温度（检出 GPU 时）、进程/僵尸进程及 Top CPU/内存短名进程、sysctl 基线、账户文件指纹 |
 | `inspect-container-runtime` | `scripts/inspect.sh`（脚本直跑 / 可切换 AI） | 自动探测 `docker` / `nerdctl` / `podman`，采集运行中容器状态、CPU、内存与 `memory_limit` 占比 |
 | `inspect-k8s-cluster` | `scripts/inspect.sh` + `required_mcp: doops` | 只读调用 `kubectl` 检查 Node Ready/压力、异常与高重启 Pod、Deployment/StatefulSet 副本、PVC、近期 Warning 事件，以及 `kubectl top` 节点（`node_usage`）与 Top 40 Pod（`pod_usage`）实时 CPU/内存 |
 | `inspect-app-web` | `scripts/inspect.sh` | 检查本机监听端口、Nginx 配置/状态及 HTTP/HTTPS 端点探测（Gateway 自动将该目标在资源目录已登记的 `website` 站点注入 `DOOPS_INSPECT_URLS`，最多 12 个且禁凭据/查询串） |
 | `inspect-database` | `SKILL.md` + `required_mcp: dosql`（AI 驱动） | 通过受管 `dosql` MCP 只读巡检数据库连通性、慢查询/锁/表空间，凭据不落脚本 |
-| `inspect-ssh-host` | `SKILL.md`（AI 驱动 / 可扩展脚本） | 通过受管 SSH 路径对无 Agent 主机执行只读基线检查 |
 | `inspect-proxy-evasion` | `scripts/inspect.sh`（脚本直跑 / 可切换 AI） | 检查代理监听端口（1080/7890/7891/8118/10808/20170/3128）、代理环境变量与可疑隧道进程 |
 | `inspect-package-vuln` | `scripts/inspect.sh`（脚本直跑 / 可切换 AI） | 检查发行版、内核、待更新安全补丁（`apt`/`dnf`/`yum`/`apk`）与重启需求标记 |
 | `gpu-governance` | `scripts/inspect.sh` + `plugin.yaml`（L2 声明式插件） | 只读探测 NVIDIA GPU 卡数、利用率、显存占比、温度、功耗、ECC 错误与占卡进程短名（支持 `DOOPS_INPUT_WARN_TEMP_C` / `WARN_MEM_PCT` / `INCLUDE_PROCESSES`） |
@@ -129,7 +128,7 @@ Skill 包根目录可选附带 `plugin.yaml`（前端 L2 声明式工作台清�
 
 平台管理员可在控制台编辑上述系统 Skill 的 `SKILL.md` 与 `scripts/`，也可一键 `reset_system` 恢复内置默认。
 
-历史兼容：早期 run 记录里的 `strategy` 值（`vm_host`、`ssh_host`、`k8s_cluster`、`container_runtime`、`app_service`、`database_service`）在重测（`retest_run_id`）时按上表映射到对应 Skill 包并重新执行；映射不到的历史资产保留为 `skipped` 项并给出 `legacy_strategy_retired` 原因，不静默丢失。
+历史兼容：早期 run 记录里的 `strategy` 字段只读展示。重测必须显式提供 `skill:<slug>`，旧采集器标识不会再次参与分派。
 
 #### 2.4.1 退役采集器的能力落点（D6：不静默删能力）
 
@@ -137,8 +136,8 @@ Skill 包根目录可选附带 `plugin.yaml`（前端 L2 声明式工作台清�
 
 | 退役 strategy | 承接 Skill 包 | 覆盖状态 |
 |---|---|---|
-| `vm_host` | `inspect-vm-host` | 已覆盖：uptime、CPU/内存、磁盘容量（按底层设备去重）、`host.disk_io`（读 `/proc/diskstats` 物理块设备的读写次数/字节/平均延迟，排除分区与 `loop`/`dm-`/`md` 等虚拟设备；延迟阈值默认 50 ms，对齐 `DiskLatencyWarnMs`）、进程/僵尸、sysctl 基线、登录安全基线 |
-| `ssh_host` | `inspect-ssh-host` | 部分覆盖：包内契约已含 CPU/内存/磁盘/uptime/内核安全基线，但平台当前没有 AI 可见的受管 SSH 通道，只能如实上报 `managed_ssh_channel=unavailable`。能力缺口不在包内容，在 AI 工具白名单（另立任务，不在 SF-09/SF-13 范围） |
+| `vm_host` | `inspect-host` | 已覆盖：uptime、CPU/内存、磁盘容量（按底层设备去重）、`host.disk_io`（读 `/proc/diskstats` 物理块设备的读写次数/字节/平均延迟，排除分区与 `loop`/`dm-`/`md` 等虚拟设备；延迟阈值默认 50 ms，对齐 `DiskLatencyWarnMs`）、进程/僵尸、sysctl 基线、登录安全基线 |
+| `ssh_host` | `inspect-host` | 部分覆盖：包内契约已含 CPU/内存/磁盘/uptime/内核安全基线，但平台当前没有 AI 可见的受管 SSH 通道，只能如实上报 `managed_ssh_channel=unavailable`。能力缺口不在包内容，在 AI 工具白名单（另立任务，不在 SF-09/SF-13 范围） |
 | `k8s_cluster` | `inspect-k8s-cluster` | 已覆盖：apiserver 连通、节点/工作负载/Pod/PVC/事件、`k8s.metrics`（`kubectl top` 取节点与 Pod 实时 CPU/内存；metrics-server 未安装或无权限时该检查记 `warning` 并写明原因，不改变集群健康结论） |
 | `container_runtime` | `inspect-container-runtime` | 已覆盖：runtime 可用性、容器内存上限与用量 |
 | `app_service` | `inspect-app-web` | 已覆盖：本机监听、Nginx 配置、HTTP 探活（状态码/延迟/证书剩余天数/安全响应头） |
@@ -183,13 +182,13 @@ Skill 是巡检能力的唯一入口，所以「这次到底跑了什么」必�
 
 写入规则：
 - 新产生的巡检记录一律落盘至 `artifact_dir`，SQLite 对应文本列（`artifact_markdown` / `artifact_json` / `raw_output`）置空不再重复存储大文本。
-- 读取 `GET /v1/monitor/runs/<id>` 时，优先从 `artifact_dir` 透明加载；若 `artifact_dir` 为空（历史升级前旧数据），自动回读 SQLite 旧文本列，保证平滑无损升级。
+   - 读取 `GET /v1/monitor/runs/<id>` 时，优先从 `artifact_dir` 透明加载。已迁移的旧运行正文和证据均已写入统一的 `monitor_run_items` JSON 字段。
 
 产物可用状态（`artifact_state`）：
 - run 详情返回的每个 item 都带 `artifact_state`：`present` = 正文可渲染（从磁盘文件读出，或 `artifact_dir` 为空时从 SQLite 文本列回退）；`missing` = `artifact_dir` 有值但该目录下读不到任何产物文件（`artifact.md` / `artifact.json` / `raw.txt` 全不可读）。`artifact_truncated=true` 只出现在 `present` 下，表示文件在但被 256 KiB 上限截断，是 `present` 的子状态而不是第三个取值。
 - `missing` 是**正常生命周期状态**，不是异常：§3.3 的保留策略按「先删文件、后删索引行」执行，两步之间天然存在「索引行指向已删目录」的窗口；目录删不掉但行已删、运维手工删目录、挂载丢失也会落到 `missing`。run 级别的 `artifact_state` 是聚合：任一 item 为 `missing` 即 `missing`，否则 `present`（无 item 的运行也是 `present`）。
 - 接口仍返回 200，`run` 与 `items` 结构完整，只是正文为空；不得用 4xx——run 本身存在，只是附件没了。前端对 `missing` 的话术：「本次巡检的原始产物已被保留策略清理（默认保留 30 天），正文不可用；指标趋势仍按 90 天保留」。手工删除与挂载异常无法和保留策略区分，话术只说明产物文件已不存在/不可读，不断言具体原因。`present` 但正文为空只会来自本就没有产物的 gap 行（如 target offline）或空产物，不是丢失。
-- 老数据（`artifact_dir` 为空、从 SQLite 文本列回退）必须有正文并报 `present`，不得误报 `missing`。
+- 迁移后的历史运行按统一 `monitor_run_items` 字段读取，产物状态遵循当前 `artifact_state` 规则。
 - 落盘前统一执行凭据脱敏（`redactSecretText`）与 `maxInspectionArtifactBytes` 字节上限保护：Markdown 与原始输出按字节截断并追加 `... [truncated]`；JSON 不得截断成非法结构，超限时改写为 `{"truncated":true,"original_bytes":N,"limit_bytes":262144}` 信封，截断后的原文保留在 `raw.txt`。上限按单个文件（`artifact.md` / `artifact.json` / `raw.txt`）各自 ≤256 KiB 执行，不做单条记录合计。
 - 超期记录由 §3.3 的保留策略清理：删除对应磁盘产物目录并回收空日期目录。
 
@@ -259,7 +258,7 @@ Skill 是巡检能力的唯一入口，所以「这次到底跑了什么」必�
 }
 ```
 
-- `series_points[]`（可选）与**内置 Skill 物理量自动桥接**：产物可通过顶层 `series_points[]` 按 `MonitorInspectSeriesPoint` 契约显式声明资产指标点；同时 Gateway 持久化层还会对 `inspect-vm-host`（CPU 核数、内存字节、物理网卡吞吐、非共享挂载点容量、带 `GPU-<uuid>` 的 GPU 利用率）、`inspect-container-runtime`（容器 CPU/内存/内存上限）、`inspect-k8s-cluster`（节点 CPU/内存与按命名空间隔离的 Top 40 Pod CPU/内存）与 `inspect-app-web`（由资源目录自动注入 `DOOPS_INSPECT_URLS` 探测的站点响应时间与错误率）的真实物理量字段自动投影桥接（显式 `series_points[]` 同键优先，不覆盖）。所有点位统一经 `/v1/assets/monitor` 同一套校验（指标白名单 + 固定单位 + `device_id` 形态 + `at_ms` 不晚于当前）写入 `asset_monitor_series` / `asset_monitor_samples` 并参与 `asset_monitor_rules` 阈值告警判定；不合法点位静默丢弃，单项产物最多取前 200 条。
+- `series_points[]`（可选）与**内置 Skill 物理量自动桥接**：产物可通过顶层 `series_points[]` 按 `MonitorInspectSeriesPoint` 契约显式声明资产指标点；同时 Gateway 持久化层还会对 `inspect-host`（CPU 核数、内存字节、物理网卡吞吐、非共享挂载点容量、带 `GPU-<uuid>` 的 GPU 利用率）、`inspect-container-runtime`（容器 CPU/内存/内存上限）、`inspect-k8s-cluster`（节点 CPU/内存与按命名空间隔离的 Top 40 Pod CPU/内存）与 `inspect-app-web`（由资源目录自动注入 `DOOPS_INSPECT_URLS` 探测的站点响应时间与错误率）的真实物理量字段自动投影桥接（显式 `series_points[]` 同键优先，不覆盖）。所有点位统一经 `/v1/assets/monitor` 同一套校验（指标白名单 + 固定单位 + `device_id` 形态 + `at_ms` 不晚于当前）写入 `asset_monitor_series` / `asset_monitor_samples` 并参与 `asset_monitor_rules` 阈值告警判定；不合法点位静默丢弃，单项产物最多取前 200 条。
 
 ### 4.2 通用异构指标时序表（`inspection_metric_points`）
 
@@ -295,7 +294,7 @@ Skill 是巡检能力的唯一入口，所以「这次到底跑了什么」必�
    - `line`：按 series 顺序等距排布折点，横向 0..100、纵向按 `value / max` 归一化（0 在底部）；横轴刻度取 `label`；单点时居中，不产生 `NaN`。
    - 降级：`type` 不属于三者、`series` 缺失/为空、或 series 内 `value` 非数值（字符串、`null`、`NaN`/`Infinity`）时，跳过该项（非数值项单独跳过，绝不按 0 补画）；归一化后无任何可渲染图表时整个图表区不出现，不留空框。
    - 与 `artifact_state` 的关系：`missing`（正文不可用）时不渲染图表区，只保留记录里的指标/检查项，避免用残缺存档画图。
-   - 现状：系统 Skill 目前只产出 `bar`（`inspect-vm-host` 的「主机核心资源水位」，三条 series = CPU/内存/磁盘水位）；`gauge` / `line` 由 `lib/testdata/inspection-charts-vm-host.json` 夹具与 `lib/inspection-charts.test.mjs` 覆盖，在真实产物出现前不宣称端到端已验证。
+   - 现状：系统 Skill 目前只产出 `bar`（`inspect-host` 的「主机核心资源水位」，三条 series = CPU/内存/磁盘水位）；`gauge` / `line` 由 `lib/testdata/inspection-charts-vm-host.json` 夹具与 `lib/inspection-charts.test.mjs` 覆盖，在真实产物出现前不宣称端到端已验证。
 4. **零硬编码动态结构渲染（`DynamicJsonNode`）**：Markdown 正文 + 结论横幅 + 标量 KPI / 进度条 + 对象数组动态表格 + 嵌套分组卡片。
 5. **三态切换与导出**：始终支持「可视化 / Markdown / JSON」切换、复制与 `.md`/`.json` 下载。
 
@@ -318,8 +317,8 @@ Skill 是巡检能力的唯一入口，所以「这次到底跑了什么」必�
 
 ## 5. 验收红线
 
-1. 修改系统 Skill（如 `inspect-vm-host`）的 `scripts/inspect.sh` 后直接试跑，返回结果必须真实反映修改内容。
-2. `inspect-vm-host` 在存在同盘多挂载点（如 `/` 与 `/root/.doops` 同属一块磁盘）的 Linux 容器/主机上，`disk_total_bytes` 必须按设备/文件系统去重，不得出现翻倍累加。
+1. 修改系统 Skill（如 `inspect-host`）的 `scripts/inspect.sh` 后直接试跑，返回结果必须真实反映修改内容。
+2. `inspect-host` 在存在同盘多挂载点（如 `/` 与 `/root/.doops` 同属一块磁盘）的 Linux 容器/主机上，`disk_total_bytes` 必须按设备/文件系统去重，不得出现翻倍累加。
 3. 新巡检产物必须真实落盘在 `<dbDir>/artifacts/<date>/<run_id>/item_<id>/`，SQLite `monitor_run_items` 文本列为空而详情接口完整返回。
 4. 连续两次执行同一 Skill（系统或自定义）后，`GET /v1/monitor/runs/<id>` 返回准确 `diff`，`GET /v1/monitor/metrics` 返回对应时序点并在前端展示趋势图。
 5. AI Skill 驱动模式与脚本直跑模式均通过真实 Gateway + Agent 验证，全站 0 假数据、0 控制台报错、0 HTTP >= 400。

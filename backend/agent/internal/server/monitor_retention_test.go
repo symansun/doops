@@ -58,7 +58,7 @@ func insertMetricPruneParityRows(t *testing.T, db *sql.DB, rows []metricPrunePar
 			metric_key, metric_label, value, unit, status
 		) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 			row.collectedAtMs, "run_parity", "sched_parity", "local", "host_a",
-			"inspect-vm-host", row.metricKey, row.metricKey, 1.0, "count", "ok",
+			"inspect-host", row.metricKey, row.metricKey, 1.0, "count", "ok",
 		); err != nil {
 			t.Fatalf("insert metric point %s: %v", row.metricKey, err)
 		}
@@ -294,9 +294,9 @@ func seedMonitorRetentionRun(t *testing.T, store *GatewayStore, runID, scheduleI
 	item := monitorRunItemRecord{
 		Cluster:         "local",
 		Instance:        "host-retention",
-		AssetID:         "inspect-vm-host",
+		AssetID:         "inspect-host",
 		AssetKind:       "skill",
-		Strategy:        "skill:inspect-vm-host",
+		Strategy:        "skill:inspect-host",
 		CollectorMethod: "skill_script",
 		Status:          "pass",
 	}
@@ -404,7 +404,7 @@ func TestMonitorRetentionMetricsOutliveArtifactRows(t *testing.T) {
 	seedMonitorRetentionRun(t, store, "run_ret_metrics", "sched_ret_metrics", collectedAtMs, "success", false)
 	seedMonitorRetentionRun(t, store, "run_ret_metrics_newer", "sched_ret_metrics", now.Add(-time.Hour).UnixMilli(), "success", false)
 	if _, err := store.db.Exec("INSERT INTO inspection_metric_points(collected_at_ms, run_id, schedule_id, cluster, instance, skill_slug, metric_key, value) VALUES(?,?,?,?,?,?,?,?)",
-		collectedAtMs, "run_ret_metrics", "sched_ret_metrics", "local", "host-retention", "inspect-vm-host", "host.cpu_percent", 42.5); err != nil {
+		collectedAtMs, "run_ret_metrics", "sched_ret_metrics", "local", "host-retention", "inspect-host", "host.cpu_percent", 42.5); err != nil {
 		t.Fatalf("insert metric point: %v", err)
 	}
 

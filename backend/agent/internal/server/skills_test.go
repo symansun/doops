@@ -29,7 +29,7 @@ func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
 	}
 	var foundVM bool
 	for _, sk := range listResp.Skills {
-		if sk.Slug == "inspect-vm-host" && sk.Scope == "system" {
+		if sk.Slug == "inspect-host" && sk.Scope == "system" {
 			foundVM = true
 			if sk.CanEdit || sk.CanDelete {
 				t.Fatalf("non-admin should not have edit/delete permission on system skill: %+v", sk)
@@ -37,12 +37,12 @@ func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
 		}
 	}
 	if !foundVM {
-		t.Fatalf("missing seeded inspect-vm-host system skill")
+		t.Fatalf("missing seeded inspect-host system skill")
 	}
 
 	// System Skill detail is package-driven: it exposes the derived entrypoint /
 	// exec_mode and never a builtin_strategy / strategy_id side channel (D9).
-	vmDetailRaw := f.http(t, operator, "GET", "/v1/skills/inspect-vm-host", "", 200)
+	vmDetailRaw := f.http(t, operator, "GET", "/v1/skills/inspect-host", "", 200)
 	if strings.Contains(string(vmDetailRaw), "driver_mode") || strings.Contains(string(vmDetailRaw), "strategy_id") {
 		t.Fatalf("system skill detail still exposes dead strategy fields: %s", string(vmDetailRaw))
 	}
@@ -57,8 +57,8 @@ func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
 	}
 
 	// 2. Non-admin cannot modify or toggle a system skill (403).
-	f.http(t, operator, "POST", "/v1/skills", `{"action":"toggle","slug":"inspect-vm-host","enabled":false}`, 403)
-	f.http(t, operator, "POST", "/v1/skills", `{"action":"upsert","slug":"inspect-vm-host","skill_md":"# hack"}`, 403)
+	f.http(t, operator, "POST", "/v1/skills", `{"action":"toggle","slug":"inspect-host","enabled":false}`, 403)
+	f.http(t, operator, "POST", "/v1/skills", `{"action":"upsert","slug":"inspect-host","skill_md":"# hack"}`, 403)
 
 	// 3. Non-admin CAN upload a custom skill (including attached script file) and edit/delete their own.
 	customPayload := `{
@@ -92,14 +92,14 @@ func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
 	f.http(t, otherOp, "POST", "/v1/skills", `{"action":"delete","slug":"custom-nginx-audit"}`, 403)
 
 	// Admin CAN edit a system skill and reset it back to builtin defaults.
-	f.http(t, f.admin, "POST", "/v1/skills", `{"action":"upsert","slug":"inspect-vm-host","skill_md":"---\nname: 定制虚机巡检\ndescription: 管理员定制\n---\n# Custom VM"}`, 200)
-	detailRaw := f.http(t, f.admin, "GET", "/v1/skills/inspect-vm-host", "", 200)
-	if !strings.Contains(string(detailRaw), "定制虚机巡检") {
+	f.http(t, f.admin, "POST", "/v1/skills", `{"action":"upsert","slug":"inspect-host","skill_md":"---\nname: 定制主机巡检\ndescription: 管理员定制\n---\n# Custom Host"}`, 200)
+	detailRaw := f.http(t, f.admin, "GET", "/v1/skills/inspect-host", "", 200)
+	if !strings.Contains(string(detailRaw), "定制主机巡检") {
 		t.Fatalf("expected edited system skill name, got: %s", string(detailRaw))
 	}
-	f.http(t, f.admin, "POST", "/v1/skills", `{"action":"reset_system","slug":"inspect-vm-host"}`, 200)
-	resetRaw := f.http(t, f.admin, "GET", "/v1/skills/inspect-vm-host", "", 200)
-	if !strings.Contains(string(resetRaw), "虚机与物理机系统巡检 Skill") {
+	f.http(t, f.admin, "POST", "/v1/skills", `{"action":"reset_system","slug":"inspect-host"}`, 200)
+	resetRaw := f.http(t, f.admin, "GET", "/v1/skills/inspect-host", "", 200)
+	if !strings.Contains(string(resetRaw), "主机资源与安全基线巡检 Skill") {
 		t.Fatalf("expected reset system skill name, got: %s", string(resetRaw))
 	}
 
@@ -124,7 +124,7 @@ func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
 	// the builtin script Skill and the custom script Skill run their entrypoint.
 	runRaw := f.http(t, operator, "POST", "/v1/monitor/runs", `{
 		"targets": [{"cluster": "dev", "instance": "local"}],
-		"skills": ["inspect-vm-host", "custom-nginx-audit"]
+		"skills": ["inspect-host", "custom-nginx-audit"]
 	}`, 200)
 	var runResp struct {
 		Run   monitorRunRecord       `json:"run"`
@@ -139,7 +139,7 @@ func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
 	var sawVM, sawCustom bool
 	for _, it := range runResp.Items {
 		switch it.Strategy {
-		case "skill:inspect-vm-host":
+		case "skill:inspect-host":
 			sawVM = true
 			if it.CollectorMethod != "skill_script" || it.Evidence["entrypoint"] != "scripts/inspect.sh" || it.Evidence["synced"] != true {
 				t.Fatalf("expected vm-host script dispatch, got method=%s evidence=%+v", it.CollectorMethod, it.Evidence)
@@ -156,7 +156,7 @@ func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
 	}
 
 	// 6. System skill cannot be deleted (409); owner can delete custom skill (200).
-	f.http(t, f.admin, "POST", "/v1/skills", `{"action":"delete","slug":"inspect-vm-host"}`, 409)
+	f.http(t, f.admin, "POST", "/v1/skills", `{"action":"delete","slug":"inspect-host"}`, 409)
 	f.http(t, operator, "POST", "/v1/skills", `{"action":"delete","slug":"custom-nginx-audit"}`, 200)
 }
 

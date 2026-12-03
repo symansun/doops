@@ -315,7 +315,7 @@ func (s *GatewayStore) migrate() error {
 			scope_mode TEXT NOT NULL DEFAULT 'all_online',
 			targets_json TEXT NOT NULL DEFAULT '[]',
 			tags_json TEXT NOT NULL DEFAULT '[]',
-			strategies_json TEXT NOT NULL DEFAULT '["vm_host","k8s_cluster","container_runtime","app_service","database_service"]',
+			strategies_json TEXT NOT NULL DEFAULT '[]',
 			thresholds_json TEXT NOT NULL DEFAULT '{}',
 			interval_seconds INTEGER NOT NULL DEFAULT 300,
 			next_run_at_ms INTEGER NOT NULL DEFAULT 0,

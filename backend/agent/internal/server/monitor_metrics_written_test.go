@@ -45,16 +45,16 @@ func writtenTestItem(runID string) monitorRunItemRecord {
 		RunID:           runID,
 		Cluster:         "local",
 		Instance:        "host-metrics",
-		AssetID:         "inspect-vm-host",
+		AssetID:         "inspect-host",
 		AssetName:       "host-metrics",
 		AssetKind:       "vm",
-		Strategy:        "skill:inspect-vm-host",
+		Strategy:        "skill:inspect-host",
 		CollectorMethod: "skill_script",
 		StartedAtMs:     1764000000100,
 		FinishedAtMs:    1764000000900,
 		Status:          "pass",
 		Checks:          []api.MonitorInspectCheck{{ID: "host.cpu_memory", Status: "pass", Detail: "ok"}},
-		Evidence:        map[string]any{"skill_slug": "inspect-vm-host"},
+		Evidence:        map[string]any{"skill_slug": "inspect-host"},
 	}
 }
 
@@ -123,9 +123,9 @@ func TestMonitorRunWithStrategySnapshotSkipsTheBridge(t *testing.T) {
 	provided := []monitorResourceSnapshot{{
 		Cluster:         "local",
 		Instance:        "host-metrics",
-		AssetID:         "inspect-vm-host",
+		AssetID:         "inspect-host",
 		AssetKind:       "vm",
-		Strategy:        "skill:inspect-vm-host",
+		Strategy:        "skill:inspect-host",
 		CollectorMethod: "skill_script",
 	}}
 

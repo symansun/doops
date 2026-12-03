@@ -35,12 +35,12 @@ func TestBuiltinSkillPackagesEmbedDiskIndexAndReset(t *testing.T) {
 		if !strings.HasPrefix(strings.TrimSpace(skillMD), "---") {
 			t.Fatalf("builtin package %s SKILL.md missing frontmatter", spec.Slug)
 		}
-		if spec.Slug == "inspect-vm-host" {
+		if spec.Slug == "inspect-host" {
 			vmHost = spec
 		}
 	}
 	if vmHost == nil {
-		t.Fatal("inspect-vm-host spec missing")
+		t.Fatal("inspect-host spec missing")
 	}
 	builtinMD, builtinFiles, err := loadBuiltinSkillPackage(*vmHost)
 	if err != nil {
@@ -62,7 +62,7 @@ func TestBuiltinSkillPackagesEmbedDiskIndexAndReset(t *testing.T) {
 	}
 
 	// 2. Seeding materializes the package and keeps SQLite a lightweight index.
-	vmDir := filepath.Join(f.store.dbDir, "skills", "inspect-vm-host")
+	vmDir := filepath.Join(f.store.dbDir, "skills", "inspect-host")
 	mdPath := filepath.Join(vmDir, "SKILL.md")
 	diskMD, err := os.ReadFile(mdPath)
 	if err != nil {
@@ -86,13 +86,13 @@ func TestBuiltinSkillPackagesEmbedDiskIndexAndReset(t *testing.T) {
 	var fileCount int
 	if err := f.store.db.QueryRowContext(context.Background(),
 		`SELECT skill_md, files_json, file_count, storage_dir FROM platform_skills WHERE slug=?`,
-		"inspect-vm-host").Scan(&dbMD, &filesJSON, &fileCount, &storageDir); err != nil {
+		"inspect-host").Scan(&dbMD, &filesJSON, &fileCount, &storageDir); err != nil {
 		t.Fatalf("query builtin index row: %v", err)
 	}
 	if dbMD != "" || filesJSON != "[]" {
 		t.Fatalf("expected lightweight SQLite index, got skill_md=%q files_json=%q", dbMD, filesJSON)
 	}
-	if storageDir != "skills/inspect-vm-host" || fileCount != len(builtinFiles) {
+	if storageDir != "skills/inspect-host" || fileCount != len(builtinFiles) {
 		t.Fatalf("unexpected storage index storage_dir=%q file_count=%d", storageDir, fileCount)
 	}
 
@@ -101,26 +101,26 @@ func TestBuiltinSkillPackagesEmbedDiskIndexAndReset(t *testing.T) {
 	if err := os.WriteFile(mdPath, []byte(builtinMD+marker), 0600); err != nil {
 		t.Fatalf("edit disk SKILL.md: %v", err)
 	}
-	rec, err := f.store.GetPlatformSkill(context.Background(), TokenAuth{UserID: "system"}, "inspect-vm-host")
+	rec, err := f.store.GetPlatformSkill(context.Background(), TokenAuth{UserID: "system"}, "inspect-host")
 	if err != nil {
 		t.Fatalf("GetPlatformSkill after disk edit: %v", err)
 	}
 	if !strings.Contains(rec.SkillMD, marker) {
 		t.Fatalf("expected disk edit reflected in skill read, got %q", rec.SkillMD)
 	}
-	detailRaw := f.http(t, f.admin, "GET", "/v1/skills/inspect-vm-host", "", 200)
+	detailRaw := f.http(t, f.admin, "GET", "/v1/skills/inspect-host", "", 200)
 	if !strings.Contains(string(detailRaw), marker) {
 		t.Fatalf("expected disk edit reflected in HTTP detail, got %s", string(detailRaw))
 	}
 
 	// 4. reset_system restores the full builtin package, including scripts.
-	f.http(t, f.admin, "POST", "/v1/skills", `{"action":"upsert","slug":"inspect-vm-host","skill_md":"# 管理员定制正文"}`, 200)
+	f.http(t, f.admin, "POST", "/v1/skills", `{"action":"upsert","slug":"inspect-host","skill_md":"# 管理员定制正文"}`, 200)
 	if entryPath != "" {
 		if _, err := os.Stat(scriptPath); !os.IsNotExist(err) {
 			t.Fatalf("expected upsert to replace the package without scripts, err=%v", err)
 		}
 	}
-	f.http(t, f.admin, "POST", "/v1/skills", `{"action":"reset_system","slug":"inspect-vm-host"}`, 200)
+	f.http(t, f.admin, "POST", "/v1/skills", `{"action":"reset_system","slug":"inspect-host"}`, 200)
 	resetMD, err := os.ReadFile(mdPath)
 	if err != nil {
 		t.Fatalf("read SKILL.md after reset: %v", err)
@@ -160,8 +160,8 @@ func TestBuiltinSkillDispatchIsPackageDriven(t *testing.T) {
 		}
 	}
 
-	if len(builtinSystemSkills) != 12 {
-		t.Fatalf("expected 12 builtin capabilities, got %d", len(builtinSystemSkills))
+	if len(builtinSystemSkills) != 11 {
+		t.Fatalf("expected 11 builtin capabilities after host skill consolidation, got %d", len(builtinSystemSkills))
 	}
 	var scriptSeen, agentSeen, autoSeen int
 	for i := range builtinSystemSkills {
@@ -201,7 +201,7 @@ func TestBuiltinSkillDispatchIsPackageDriven(t *testing.T) {
 			}
 		}
 	}
-	if scriptSeen != 10 || agentSeen != 2 || autoSeen != 12 {
+	if scriptSeen != 10 || agentSeen != 1 || autoSeen != 11 {
 		t.Fatalf("unexpected dispatch split: script=%d agent=%d auto=%d", scriptSeen, agentSeen, autoSeen)
 	}
 
@@ -212,7 +212,7 @@ func TestBuiltinSkillDispatchIsPackageDriven(t *testing.T) {
 	}
 
 	// An explicit exec_mode: agent keeps an entrypoint-bearing Skill on the AI path.
-	agentDeclared := platformSkillRecord{Slug: "inspect-vm-host", Entrypoint: "scripts/inspect.sh", ExecMode: skillExecModeAgent}
+	agentDeclared := platformSkillRecord{Slug: "inspect-host", Entrypoint: "scripts/inspect.sh", ExecMode: skillExecModeAgent}
 	if mode := resolveSkillDispatchMode(agentDeclared, false); mode != skillExecModeAgent {
 		t.Fatalf("explicit exec_mode agent must stay agent, got %q", mode)
 	}

@@ -14,14 +14,13 @@
 4. [业务系统与部署关系](migrations/business_inventory.sql)
 5. [服务器服役状态与覆盖率基线](migrations/asset_coverage.sql)
 6. [监控样本与规则](migrations/asset_monitor.sql)
-7. [巡检计划、运行与取证记录](migrations/asset_inspection.sql)
-8. [集群盘点底册及冻结版本](migrations/asset_coverage_registers.sql)
-9. [工作负载运行快照及绑定](migrations/asset_runtime_topology.sql)
-10. [机器指纹绑定及诊断样本](migrations/machine_diagnostics.sql)
-11. [Agent 资产分配](migrations/agent_asset_scope.sql)
-12. [旧版个人资产登记](migrations/personal_asset_records.sql)
-13. [业务资产台账与集群基本资料](migrations/asset_catalog.sql)
-14. [Agent 目标资源观测与清单同步](migrations/agent_resource_sync.sql)
+7. [集群盘点底册及冻结版本](migrations/asset_coverage_registers.sql)
+8. [工作负载运行快照及绑定](migrations/asset_runtime_topology.sql)
+9. [机器指纹绑定及诊断样本](migrations/machine_diagnostics.sql)
+10. [Agent 资产分配](migrations/agent_asset_scope.sql)
+11. [旧版个人资产登记](migrations/personal_asset_records.sql)
+12. [业务资产台账与集群基本资料](migrations/asset_catalog.sql)
+13. [Agent 目标资源观测与清单同步](migrations/agent_resource_sync.sql)
 
 升级存量库时，`agent_status.mode` 和 `agent_status.kubernetes_available` 必须按引擎单独预检，缺列时由维护者显式迁移。预检 SQL、执行顺序与离线实例回读见 [Gateway 能力列迁移](DOOPS_GATEWAY_TUNNEL.md#存量-gateway-的-agent-能力列迁移)。设备/磁盘 I/O 采集见 [设备指标说明](ASSET_MONITOR_DEVICES.md#磁盘-io)。
 
@@ -52,7 +51,9 @@
 | `GET/POST /v1/assets/machine-diagnostics` | 按机器 `asset_id` 和绑定的 `cluster/instance` 读取主机采样，可用 `range` 和 `to_ms` 限定时窗。主机指纹、采样来源与时间共同标识证据；数据不足时界面显示具体缺口。POST `bind` 以管理员独立核对的指纹完成首次试采和绑定，`refresh` 沿被授权来源的 Agent 反向通道刷新。 |
 | `GET/POST /v1/assets/coverage` | `baseline_id=live` 预览当前台账，省略时读取最近冻结版本。`kind=machines/systems/all`、`status=covered/gap/all` 可筛选明细，`format=csv` 下载。`summary=1` 单独使用时仅返回看板摘要。管理员提交 `action=freeze` 与唯一 `baseline_id` 冻结，或以 `set_machine_active`、`machine_id`、`active`、`expected_revision` 调整机器服役状态。旧版本仍按读取者当前授权筛选。 |
 | `GET/POST /v1/assets/monitor` | 按来源 `cluster`、`instance` 读取对象或时间序列，支持 `cluster_id`、`namespace`、`type`、`asset_id`、`metric`、`origin`、`range` 等筛选，网卡、挂载点和 GPU 可用 `metric` 与 `device_id` 精确查询。普通账号可对授权目标执行 `collect` 采集主机、容器、应用或 Pod 指标；外部指标 `ingest`、阈值规则保存 `rule` 与规则删除 `delete_rule`（删除规则同步将未恢复告警收口为 `reconfigured`）需要平台管理员。Skill-First 定时与手动巡检的物理量产物也会自动桥接写入该时序并参与阈值判定。见 [宿主采样、中心提交与页面验收](ASSET_MONITOR_DEVICES.md)。 |
-| `GET/POST /v1/assets/inspections` | 读取计划与运行概览，`view=report/download` 加 `run_id` 读取本次可见报告。可预览、保存及暂停计划，启动运行、发起补检、提交证据或登记整改。`tick` 供独立执行账号处理自身到期计划。执行账号停用、到期超过取证窗口时，管理员可提交 `reconcile` 为漏期生成审计记录及报告。 |
+| `GET/POST /v1/monitor/schedules` | 读取、创建、更新、启停和删除 Skill-First 巡检计划。计划可按在线目标、指定目标或标签选择范围，绑定一个或多个 Skill，并配置输入参数、阈值、提示词或脚本命令。 |
+| `GET/POST /v1/monitor/runs` | 手动触发 Skill-First 巡检并查询运行历史。支持按计划、状态和目标筛选，运行详情通过 `GET /v1/monitor/runs/{run_id}` 读取检查项、证据、产物和跨次 diff。 |
+| `GET /v1/monitor/metrics` | 查询 Skill 产出的结构化指标时序，支持 Skill、目标和时间范围筛选。 |
 | `GET /v1/plugins` | 任意已登录用户可读，返回当前场景包、8 个内置 L1 功能插件与可见 L2 声明式 Skill 插件（系统 L2 及调用者本人拥有的自定义 L2，附 `manifest` JSON 投影与 `manifest_error`）的生效状态与 Skill/MCP 依赖就绪度（`ready`/`disabled`/`missing`），支持 `ETag` 与 `If-None-Match` 返回 `304`。非管理员的 `stale_overrides` 恒为空。详见 [插件架构规范](design/PLUGIN_ARCHITECTURE_SPEC.md)。 |
 | `POST /v1/admin/plugins` | 仅平台管理员可写（挂 `auditAdminMutation`，审计落在 `action=admin`、`session=admin-plugins`）。严格 JSON 解码，必须携带 `expected_revision`（并发冲突返回 `409 plugin_revision_conflict` 及 `current_revision`），支持 `apply_scenario`、`set_plugin`（支持 L1 `doops.*` 与系统 L2 `skill.<slug>`，拒绝 Core ID 与自定义 Skill）、`clear_override`、`reset` 与 `dry_run: true` 预览差异（含受影响但继续运行的定时计划提示）。只控制控制台 UI 装配，不改写 Skill、MCP 或定时计划，也不阻断 CLI。 |
 | `GET /v1/monitor/metrics/latest` | 任意已登录用户可读：支持精确按对查询 `pairs=<skill>:<key>,...`（单批上限 64 对）及兼容参数 `skills`（上限 24 个）+ `keys`（上限 96 个），按对独立有限扫描消除跨 Skill 饥饿，按调用者已授权目标聚合每台目标最新采样点（返回 `items[]` 与 `batch` 元数据），支撑首页无硬上限截断的可插拔 `<HomePluginWidgetGrid>` 分批并发刷新。 |
@@ -60,9 +61,9 @@
 
 无 Agent 的机器可作为未接入资产登记。新集群通过已有授权 Agent 接入，配置见 [安装指南](CLUSTER_INSTALL_GUIDE.md)。控制台的操作步骤见 [资产台账](DOOPS_WEBUI.md#资产台账)。
 
-集群看板使用 `cluster_id` 请求覆盖率，分母来自该集群的盘点底册。平台与集群概览通过 `monitor?view=alerts` 读取未恢复异常及采集中断，通过 `inspections?view=weekly` 读取本周计划和执行状态；两个接口都按当前授权筛选后汇总。
+集群看板使用 `cluster_id` 请求覆盖率，分母来自该集群的盘点底册。平台与集群概览通过统一监控接口读取未恢复异常及采集中断，并通过 `GET /v1/monitor/overview` 返回最近运行和资源趋势。
 
-监控采集器的可用输入见 [采集脚本](../scripts/asset_monitor_collector.py)，自动周检执行账号、数据源、调度周期及故障处理见 [巡检执行器](../inspection/README.md)。
+监控采集器的可用输入见 [采集脚本](../scripts/asset_monitor_collector.py)。Skill-First 巡检的调度、执行、产物和指标查询统一通过 `/v1/monitor/*` 接口完成。
 
 ## 受管凭据配置
 
@@ -1583,7 +1584,7 @@ Job 的后续成功或失败终态证据才可删除。未知结果的保留规�
 - `GET /v1/monitor/overview?range=1h|6h|24h|7d&cluster=<c>&kind=<k>&tag=<t>`：返回授权范围内的全系统资源概览（汇总 KPI、探针覆盖率、Top 资源消耗节点、分桶趋势、各资产最新快照与近期巡检运行记录）。
 - `GET /v1/monitor/resources/history?cluster=<c>&instance=<i>&asset_kind=<k>&asset_id=<a>&range=1h|6h|24h|7d`：返回单个资产的时序监控点及最新设备/K8s/容器结构化明细。
 - `GET /v1/monitor/schedules` / `POST /v1/monitor/schedules`：查询或维护定时采集与巡检计划（`action`: `create` / `update` / `toggle` / `delete`，写操作仅平台管理员可用；Gateway 进程通过 `-monitor-tick` 默认每 15 秒认领到期计划并推进 `next_run_at_ms`）。
-- `GET /v1/monitor/runs` / `GET /v1/monitor/runs/<run_id>` / `POST /v1/monitor/runs`：查看按目标授权过滤的定时任务与巡检执行历史与明细，或立即触发手动执行（`schedule_id`、指定 `targets`、`skills`（Skill slug 列表）或 `retest_run_id` 仅复检异常/离线项）。`GET /v1/monitor/runs` 支持可选筛选参数 `schedule_id`、`status`、`limit`（最大 200）以及成对的 `cluster` 与 `instance`（按 `monitor_run_items` 精确筛选命中该目标的运行批次并在响应附带 `"target_filtered": true`；仅传其一或格式无效返回 `400 invalid_monitor_target`，无该目标授权返回 `403 monitor_target_forbidden`）。巡检能力只由 Skill 包提供：请求中仍携带 `strategies` 或 `ssh_hosts` 时返回 400（`strategies_removed` / `ssh_hosts_removed`），不再静默忽略；`skills` 里出现未注册或已停用的 slug 时返回 400（`unknown_skill`，消息按请求顺序列出这些 slug），计划创建/更新同样校验；历史 run 的 `strategy` 字段只读展示，重测时按映射表转成 Skill 包执行。离线目标记录为 `status=offline`（`reason=target_offline`）并使整次运行标为 `partial` 或 `failed`；在线目标一个巡检项都没执行时运行标为 `failed`，`summary` 以「未执行任何巡检项」开头并说明原因。
+- `GET /v1/monitor/runs` / `GET /v1/monitor/runs/<run_id>` / `POST /v1/monitor/runs`：查看按目标授权过滤的定时任务与巡检执行历史与明细，或立即触发手动执行（`schedule_id`、指定 `targets`、`skills`（Skill slug 列表）或 `retest_run_id` 仅复检异常/离线项）。`GET /v1/monitor/runs` 支持可选筛选参数 `schedule_id`、`status`、`limit`（最大 200）以及成对的 `cluster` 与 `instance`（按 `monitor_run_items` 精确筛选命中该目标的运行批次并在响应附带 `"target_filtered": true`；仅传其一或格式无效返回 `400 invalid_monitor_target`，无该目标授权返回 `403 monitor_target_forbidden`）。巡检能力只由 Skill 包提供：请求中仍携带 `strategies` 时返回 400（`strategies_removed`），不再静默忽略；请求体使用严格字段校验，未知字段直接返回 `400 invalid_monitor_run_json`；`skills` 里出现未注册或已停用的 slug 时返回 400（`unknown_skill`，消息按请求顺序列出这些 slug），计划创建/更新同样校验；历史 run 的 `strategy` 字段只读展示，重测时按映射表转成 Skill 包执行。离线目标记录为 `status=offline`（`reason=target_offline`）并使整次运行标为 `partial` 或 `failed`；在线目标一个巡检项都没执行时运行标为 `failed`，`summary` 以「未执行任何巡检项」开头并说明原因。
 
 ## 错误码
 

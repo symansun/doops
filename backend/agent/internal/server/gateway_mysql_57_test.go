@@ -276,7 +276,7 @@ func TestMySQL57GatewayEndToEnd(t *testing.T) {
 		t.Fatalf("reconcileAgentResources on MySQL 5.7: %v", err)
 	}
 
-	// Exercise CTE-free inventory, workspace, topology, monitor summary, and inspection reads.
+	// Exercise CTE-free inventory, workspace, topology, and monitor summary.
 	if clusters, err := store.listInventoryClusters(ctx, auth); err != nil || len(clusters) != 0 {
 		t.Fatalf("listInventoryClusters: len=%d err=%v", len(clusters), err)
 	}
@@ -294,14 +294,6 @@ func TestMySQL57GatewayEndToEnd(t *testing.T) {
 	reqScopeManage := httptest.NewRequest(http.MethodGet, "/v1/assets/workspace?view=manage&cluster=c57&instance=i57", nil)
 	if _, err := store.readWorkspaceAssets(reqScopeManage, auth); err != nil {
 		t.Fatalf("readWorkspaceAssets(manage / workspaceCatalog) on MySQL 5.7: %v", err)
-	}
-	reqInsp := httptest.NewRequest(http.MethodGet, "/v1/assets/inspections?view=overview", nil)
-	if _, err := store.inspectionRead(reqInsp, auth); err != nil {
-		t.Fatalf("inspectionRead(overview) on MySQL 5.7: %v", err)
-	}
-	reqWeekly := httptest.NewRequest(http.MethodGet, "/v1/assets/inspections?view=weekly", nil)
-	if _, err := store.inspectionRead(reqWeekly, auth); err != nil {
-		t.Fatalf("inspectionRead(weekly) on MySQL 5.7: %v", err)
 	}
 	reqAlerts := httptest.NewRequest(http.MethodGet, "/v1/assets/monitor?view=alerts", nil)
 	if _, err := store.readMonitorSummary(ctx, auth, reqAlerts.URL.Query()); err != nil {

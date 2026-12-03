@@ -123,7 +123,7 @@ func TestMonitorRunLegacyStrategyCompatibility(t *testing.T) {
 		Reason:          "legacy_reason",
 		StartedAtMs:     now,
 		FinishedAtMs:    now,
-		Evidence:        map[string]any{"skill_slug": "inspect-vm-host"},
+		Evidence:        map[string]any{"skill_slug": "inspect-host"},
 	}}
 	if _, err := f.store.PersistMonitorRunResults(context.Background(), run, items, nil, nil); err != nil {
 		t.Fatalf("persist legacy run: %v", err)

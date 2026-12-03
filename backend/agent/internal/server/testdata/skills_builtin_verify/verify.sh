@@ -64,11 +64,11 @@ IMG_PY=${SB01_IMG_PYTHON:-doops-t2-agent:v0.3.21}
 IMG_SH=${SB01_IMG_SHELL:-alpine:3}
 CANARY=sb01-canary-pass
 
-ALL_SLUGS="inspect-vm-host inspect-container-runtime inspect-k8s-cluster inspect-app-web inspect-package-vuln inspect-proxy-evasion"
-ALL_PKGS="inspect-vm-host inspect-container-runtime inspect-k8s-cluster inspect-app-web inspect-package-vuln inspect-proxy-evasion inspect-database inspect-ssh-host"
+ALL_SLUGS="inspect-host inspect-container-runtime inspect-k8s-cluster inspect-app-web inspect-package-vuln inspect-proxy-evasion"
+ALL_PKGS="inspect-host inspect-container-runtime inspect-k8s-cluster inspect-app-web inspect-package-vuln inspect-proxy-evasion inspect-database inspect-host"
 STATIC_ONLY=${SB01_STATIC_ONLY:-0}
 ROBUST_ONLY=${SB01_ROBUST_ONLY:-0}
-ROBUST_ALL_PKGS="inspect-vm-host;inspect-container-runtime;inspect-k8s-cluster;inspect-app-web;inspect-package-vuln;inspect-proxy-evasion"
+ROBUST_ALL_PKGS="inspect-host;inspect-container-runtime;inspect-k8s-cluster;inspect-app-web;inspect-package-vuln;inspect-proxy-evasion"
 ROBUST_ALL_FALLBACK=$(printf '%s\n' "$ROBUST_ALL_PKGS" | tr ';' '\n' | sed 's/$/:status=warning,degraded=1/' | tr '\n' ';')
 NO_PRIV=${SB01_NO_PRIVILEGED:-0}
 if [ "$#" -gt 0 ]; then
@@ -197,7 +197,7 @@ check_static() { # slug -> 包目录/frontmatter/路径/字节/执行位/require
     record FAIL "static:$slug" "0" "required_mcp 应为 $want，实际 ${have:-无}"
     return
   fi
-  if [ "$slug" = inspect-ssh-host ]; then
+  if [ "$slug" = inspect-host ]; then
     if ! grep -q 'managed_ssh_channel' "$md"; then
       record FAIL "static:$slug" "0" "SKILL.md 未声明受管通道退化分支 check id=managed_ssh_channel"
       return
@@ -265,7 +265,7 @@ check_pkg() {
     return
   fi
   extra="--require-target"
-  if [ "$slug" = inspect-vm-host ]; then
+  if [ "$slug" = inspect-host ]; then
     extra="--require-target --require-metric disk_total_bytes --require-metric disk_used_bytes --require-metric disk_percent"
   fi
   # shellcheck disable=SC2086
@@ -275,7 +275,7 @@ check_pkg() {
   fi
 
   case "$slug" in
-    inspect-vm-host|inspect-container-runtime|inspect-k8s-cluster)
+    inspect-host|inspect-container-runtime|inspect-k8s-cluster)
       if ! image_ok "$IMG_SH"; then
         record FAIL "$slug" "$(($(now) - t0))" "缺少无 python3 镜像 $IMG_SH"
         return
@@ -472,29 +472,29 @@ else
 
     echo ""
     echo "-- SB-02 能力补齐：host.disk_io（分区/虚拟设备排除 + 延迟告警）与 k8s.metrics（正向 + 降级） --"
-    check_capability_or_warn disk_io cap_disk_io.sh 'inspect-vm-host:check=host.disk_io,checkstatus=host.disk_io:pass,metric=disk_io_reads|disk_io_writes|disk_io_read_bytes|disk_io_write_bytes|disk_io_latency_ms,metricval=disk_io_reads:4000|disk_io_writes:6000|disk_io_read_bytes:419430400|disk_io_write_bytes:629145600|disk_io_latency_ms:0.67'
-    check_capability_or_warn disk_io_latency cap_disk_io_latency.sh 'inspect-vm-host:status=warning,check=host.disk_io,checkstatus=host.disk_io:warning,metricval=disk_io_latency_ms:60'
-    check_capability_or_warn disk_io_missing cap_disk_io_missing.sh 'inspect-vm-host:check=host.disk_io,checkstatus=host.disk_io:warning,nometric=disk_io_reads|disk_io_write_bytes,detail=/proc/diskstats'
+    check_capability_or_warn disk_io cap_disk_io.sh 'inspect-host:check=host.disk_io,checkstatus=host.disk_io:pass,metric=disk_io_reads|disk_io_writes|disk_io_read_bytes|disk_io_write_bytes|disk_io_latency_ms,metricval=disk_io_reads:4000|disk_io_writes:6000|disk_io_read_bytes:419430400|disk_io_write_bytes:629145600|disk_io_latency_ms:0.67'
+    check_capability_or_warn disk_io_latency cap_disk_io_latency.sh 'inspect-host:status=warning,check=host.disk_io,checkstatus=host.disk_io:warning,metricval=disk_io_latency_ms:60'
+    check_capability_or_warn disk_io_missing cap_disk_io_missing.sh 'inspect-host:check=host.disk_io,checkstatus=host.disk_io:warning,nometric=disk_io_reads|disk_io_write_bytes,detail=/proc/diskstats'
     check_capability k8s_metrics cap_k8s_metrics.sh 'inspect-k8s-cluster:status=pass,check=k8s.metrics,checkstatus=k8s.metrics:pass,metricval=k8s_node_cpu_millicores:2000|k8s_node_memory_bytes:4294967296|k8s_pod_cpu_millicores:300|k8s_pod_memory_bytes:671088640|k8s_pods_with_usage:2'
     check_capability k8s_metrics_gap cap_k8s_metrics_gap.sh 'inspect-k8s-cluster:status=pass,check=k8s.metrics,checkstatus=k8s.metrics:warning,nometric=k8s_node_cpu_millicores|k8s_pod_cpu_millicores,detail=Metrics API'
   fi
 
   echo ""
   echo "-- SF-08 鲁棒性矩阵（畸形环境真跑；每行给出是否降级与理由） --"
-  check_robust longline case_longline.sh 'inspect-vm-host:max=262144'
-  check_robust nonutf8 case_nonutf8.sh 'inspect-vm-host:minmounts=1,forbid=未采集到可去重'
+  check_robust longline case_longline.sh 'inspect-host:max=262144'
+  check_robust nonutf8 case_nonutf8.sh 'inspect-host:minmounts=1,forbid=未采集到可去重'
   check_robust locale_c case_locale_c.sh "$ROBUST_ALL_PKGS"
   check_robust locale_ja case_locale_ja.sh "$ROBUST_ALL_PKGS"
-  check_robust tz case_tz.sh 'inspect-vm-host;inspect-k8s-cluster'
-  check_robust no_df case_no_df.sh 'inspect-vm-host:status=warning,degraded=1,check=host.disk'
+  check_robust tz case_tz.sh 'inspect-host;inspect-k8s-cluster'
+  check_robust no_df case_no_df.sh 'inspect-host:status=warning,degraded=1,check=host.disk'
   check_robust no_free case_no_free.sh "$ROBUST_ALL_PKGS"
   check_robust no_awk case_no_awk.sh "$ROBUST_ALL_PKGS"
   check_robust no_python3 case_no_python3.sh "$ROBUST_ALL_FALLBACK"
-  check_robust_or_warn proc_meminfo case_proc_meminfo.sh 'inspect-vm-host:status=warning,degraded=1'
-  check_robust_or_warn proc_loadavg case_proc_loadavg.sh 'inspect-vm-host:degraded=1'
-  check_robust mounts_symlink case_mounts_symlink.sh 'inspect-vm-host:mount=/tmp/lp/a'
-  check_robust mounts_space case_mounts_space.sh 'inspect-vm-host:mount=/mnt/我的 数据'
-  check_robust mounts_many case_mounts_many.sh 'inspect-vm-host:check=output.size'
+  check_robust_or_warn proc_meminfo case_proc_meminfo.sh 'inspect-host:status=warning,degraded=1'
+  check_robust_or_warn proc_loadavg case_proc_loadavg.sh 'inspect-host:degraded=1'
+  check_robust mounts_symlink case_mounts_symlink.sh 'inspect-host:mount=/tmp/lp/a'
+  check_robust mounts_space case_mounts_space.sh 'inspect-host:mount=/mnt/我的 数据'
+  check_robust mounts_many case_mounts_many.sh 'inspect-host:check=output.size'
 fi
 
 echo ""

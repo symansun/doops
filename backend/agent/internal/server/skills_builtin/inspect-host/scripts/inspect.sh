@@ -11,7 +11,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\r\n'; }
   HOST_J=$(esc "$HOST")
   KERN_J=$(esc "$KERN")
-  printf '## 虚机与物理机系统巡检（%s）\n\n' "$HOST"
+  printf '## 主机资源与安全基线巡检（%s）\n\n' "$HOST"
   cat <<'MD'
 - **综合结论**：`warning` — 缺少 python3，仅输出基础系统信息
 
@@ -500,9 +500,9 @@ def collect_top_processes():
         comm = parts[3].strip()[:48]
         if not comm or comm == "ps":
             continue
-        rows.append({"pid": pid, "cpu_pct": pcpu, "mem_pct": pmem, "comm": comm})
-    top_cpu = sorted(rows, key=lambda r: (-r["cpu_pct"], -r["mem_pct"]))[:5]
-    top_mem = sorted(rows, key=lambda r: (-r["mem_pct"], -r["cpu_pct"]))[:5]
+        rows.append({"pid": pid, "cpu_percent": pcpu, "memory_percent": pmem, "comm": comm})
+    top_cpu = sorted(rows, key=lambda r: (-r["cpu_percent"], -r["memory_percent"]))[:5]
+    top_mem = sorted(rows, key=lambda r: (-r["memory_percent"], -r["cpu_percent"]))[:5]
     return top_cpu, top_mem
 
 def _parse_float_opt(raw):
@@ -900,6 +900,8 @@ if gpus:
         chart_series.append({"label": "GPU 显存", "value": gpu_mem_pct, "status": gpu_mem_st})
 
 payload = {
+    "transport": "local_agent",
+    "ssh": {"channel_status": "not_applicable"},
     "target": _target_identity(),
     "status": overall,
     "summary": summary,
@@ -937,7 +939,7 @@ payload = {
 payload = finish(payload)
 
 md_lines = [
-    "## 虚机与物理机系统巡检（%s）" % hostname,
+    "## 主机资源与安全基线巡检（%s）" % hostname,
     "",
     "- **综合结论**：`%s` — %s" % (overall, summary),
     "- **系统信息**：%s / %s（%d 核 · %s）" % (os_info, kernel_info, cores, view_scope),

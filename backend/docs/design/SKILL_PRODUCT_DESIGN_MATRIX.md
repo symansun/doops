@@ -1,6 +1,6 @@
 # DoOps 全量 Skill 与官方外部插件产品设计矩阵
 
-> 本文是 DoOps 平台全部核心内置 Skill（**12 个平台核心内置 L2+ 巡检/发现/治理 Skill** + **7 个 Agent 镜像操作 Skill** + **1 个操作员外部 CLI Skill**）与 **2 个官方独立可安装全栈插件包（`plugins/dodns/` 与 `plugins/doemail/`，零内核耦合，`PLG-03`）** 的权威产品设计文档。
+> 本文是 DoOps 平台全部核心内置 Skill（**11 个平台核心内置 L2+ 巡检/发现/治理 Skill** + **7 个 Agent 镜像操作 Skill** + **1 个操作员外部 CLI Skill**）与 **2 个官方独立可安装全栈插件包（`plugins/dodns/` 与 `plugins/doemail/`，零内核耦合，`PLG-03`）** 的权威产品设计文档。
 > 底层插件协议与外部插件安装契约见 [PLUGIN_ARCHITECTURE_SPEC.md](PLUGIN_ARCHITECTURE_SPEC.md)，全栈插件演进规范见 [CAPABILITY_PLUGIN_INTEGRATION_SPEC.md](CAPABILITY_PLUGIN_INTEGRATION_SPEC.md)。
 
 ---
@@ -10,27 +10,27 @@
 DoOps 不把 Skill 当作散落脚本，而是按「内核通用能力 vs 外部可插拔领域插件」与「读写风险边界」分层装配进控制台与 CLI，严守四条信息架构准则：
 
 1. **四层能力定位清晰分离**：
-   - **Layer 1 · 核心内置巡检、发现与治理 Skill（12/12 全量 L2+ `plugin.yaml` 化）**：全部通过统一 `<SkillPluginHost>` 自动生成独立产品工作台（KPI 卡片、风险发现与根因封顶健康分、可检索领域资产明细表、图表、历史趋势、就地 `ui.actions` 操作台、终端分栏联动、一键中文 HTML/PDF 管理报告导出；含 `suggested_tags` 的发现型 Skill 自动挂载 `<MachineTagSyncCard>` 一键合并同步至 CMDB 机器台账）。
+   - **Layer 1 · 核心内置巡检、发现与治理 Skill（11/11 全量 L2+ `plugin.yaml` 化）**：全部通过统一 `<SkillPluginHost>` 自动生成独立产品工作台（KPI 卡片、风险发现与根因封顶健康分、可检索领域资产明细表、图表、历史趋势、就地 `ui.actions` 操作台、终端分栏联动、一键中文 HTML/PDF 管理报告导出；含 `suggested_tags` 的发现型 Skill 自动挂载 `<MachineTagSyncCard>` 一键合并同步至 CMDB 机器台账）。
    - **Layer 1B · 官方外部可安装全栈插件包（`plugins/dodns/`、`plugins/doemail/`，零内核硬编码）**：不在 DoOps 核心二进制、基础镜像或核心前端中写死任何 DNS/邮件代码；每个插件包自含 `SKILL.md`、`plugin.yaml`（含 `opt_in: true`、`catalog_schemas[]` 声明式资产目录与 `mcp_server` 独立 MCP 声明）、只读巡检脚本与独立 stdio MCP Server（`mcp/server.py` / `mcp/server.mjs`）。平台管理员在「插件中心 → 安装插件包 (.zip)」一键安装，即可动态获得资产目录 CRUD、侧栏工作台、受隔离独立 MCP 与一键卸载清理。
    - **Layer 2 · Agent 镜像内置操作 Skill（7 个）**：分为「L1 专属高频交互面板（`k8s`/`dosql`/`doweb`/`image-build`）」「Core 内核交互入口（`shell`）」「核心安全伴生只读工具（`dosecurity`）」「内部 AI 支撑能力（`distill`）」，均受 `PermissionEngine`、Gateway 审计与受管凭据通道保护；`ask --apply` 统一开放受审计 `Bash` 并与交互终端联动。
    - **Layer 3 · 操作员外部 CLI Skill（1 个 `skills/doops/SKILL.md`）**：面向外部 AI 编程/运维助手（Claude Code / Codex / OpenCode / Antigravity）的唯一标准版本化接入契约。
 2. **场景包按角色精准投放，绝不全量堆砌**：
-   - `ai-compute-cluster`（5 个核心 L2+）：`inspect-vm-host`、`machine-workload-discovery`、`gpu-governance`、`inspect-k8s-cluster`、`host-security`。
+   - `ai-compute-cluster`（5 个核心 L2+）：`inspect-host`、`machine-workload-discovery`、`gpu-governance`、`inspect-k8s-cluster`、`host-security`。
    - `app-delivery-web`（6 个核心 L2+）：`machine-workload-discovery`、`inspect-k8s-cluster`、`inspect-container-runtime`、`inspect-app-web`、`attack-surface-scan`、`inspect-database`。
-   - `host-security-ops`（8 个核心 L2+）：`inspect-vm-host`、`machine-workload-discovery`、`host-security`、`inspect-container-runtime`、`attack-surface-scan`、`inspect-ssh-host`、`inspect-package-vuln`、`inspect-proxy-evasion`。
+   - `host-security-ops`（7 个核心 L2+）：`inspect-host`、`machine-workload-discovery`、`host-security`、`inspect-container-runtime`、`attack-surface-scan`、`inspect-package-vuln`、`inspect-proxy-evasion`。
    - `minimal-workbench`（0 个插件）：纯粹 Core 内核（首页 / AI 助手 / 交互终端 / 知识库 / 凭据 / 审计 / 插件中心）。
-   - `all-in-one`（12 个核心 L2+ 全开）：首页 `<HomePluginWidgetGrid>` 通过 `home_widget.enabled` 精选 8 张实时健康概览卡（`machine-workload-discovery` 属资产挖掘工作台、`inspect-ssh-host` 属按需专项、`inspect-package-vuln`/`inspect-proxy-evasion` 已由 `host-security` 首页聚合，均不占首页），支持分类筛选、自定义显隐与渐进展开，无硬上限截断；外部安装的 `dodns` / `doemail` 插件声明 `opt_in: true`，安装后按需一键启用。
+   - `all-in-one`（11 个核心 L2+ 全开）：首页 `<HomePluginWidgetGrid>` 通过 `home_widget.enabled` 精选 8 张实时健康概览卡（`machine-workload-discovery` 属资产挖掘工作台、`inspect-host` 属按需专项、`inspect-package-vuln`/`inspect-proxy-evasion` 已由 `host-security` 首页聚合，均不占首页），支持分类筛选、自定义显隐与渐进展开，无硬上限截断；外部安装的 `dodns` / `doemail` 插件声明 `opt_in: true`，安装后按需一键启用。
 3. **只读采集零 Token 优先 + 写操作受控闭环**：
-   - 核心 10 个脚本驱动 Skill 默认零 Token 百毫秒直跑；2 个 AI/MCP 驱动 Skill（`inspect-database`、`inspect-ssh-host`）在预设与表单中如实标注 AI/MCP 路径与能力缺口，绝不伪造 0 值。
+   - 核心 10 个脚本驱动 Skill 默认零 Token 百毫秒直跑；`inspect-database` 保持 AI/MCP 驱动，主机 Skill 的受管 SSH 采集作为同一 Skill 的按需通道在预设与表单中如实标注 AI/MCP 路径与能力缺口，绝不伪造 0 值。
    - 任意核心或外部插件工作台的「就地受控操作台」均支持 `check` / `plan` / `apply`，支持 **「终端分栏协同」** 与输出命令块 **「填入终端」**；外部插件在 `apply` 模式下通过 `customSyncedMCPToolsForServer(skill)` 严格隔离在「自身独立 MCP + 受审计 `Bash`」，不泄漏核心写 MCP 或其他插件工具。
 4. **交付最后一公里统一化**：
    - 全部核心内置与外部安装的 L2+ 工作台自动接入根因归并封顶评分引擎（`lib/inspection-scoring.ts`）与单文件自包含中文管理级 HTML / 打印 PDF 报告导出（`lib/formal-inspection-report.ts`）。
 
 ---
 
-## 2. 核心内置（12 个）与官方外部插件（2 个）逐项产品设计
+## 2. 核心内置（11 个）与官方外部插件（2 个）逐项产品设计
 
-### 2.1 `inspect-vm-host` — 主机性能与内核体检
+### 2.1 `inspect-host` — 主机资源与安全基线巡检
 - **产品定位与用户**：Linux 运维 / SRE / 算力节点管理员的核心单机与机群健康体检中心。
 - **挂载位与场景**：Sidebar(`order: 5`) + Target Tab(`order: 5`, `linux/docker/kubernetes`) + Home Widget(`cpu_percent` / `memory_percent` / `disk_percent` / `load_1m`)；场景：`host-security-ops`、`ai-compute-cluster`、`all-in-one`。
 - **视图流水线**：`kpi_grid`（CPU / 内存 / 磁盘最高占比 / 1m 负载 / 进程数 / 磁盘平均延迟）→ `charts`（核心资源水位柱图）→ `resource_table`（`mounts`：挂载点、设备源、总容量 GiB、已用 GiB、占比 %，点击行带入排查上下文）→ `checks_table`（M1–M8 内核安全与硬件基线）→ `trend_series`（24h 曲线）→ `artifact_viewer`。
@@ -90,24 +90,19 @@ DoOps 不把 Skill 当作散落脚本，而是按「内核通用能力 vs 外部
 - **按需挂载与声明式目录**：声明 `opt_in: true`（安装后默认关闭、**Home Widget 关闭**、不预推每小时定时计划；管理员在「插件中心」启用后挂载至 Sidebar(`order: 50`) + Target Tab(`order: 50`)）；通过 `catalog_schemas: [domain]` 动态声明 `plugin:doemail:domain` 资产目录（由 `<InlineCatalogManager>` 通用渲染并自动注入 `DOOPS_PLUGIN_MAIL_DOMAINS`）。
 - **独立 MCP 与零明文红线**：通过 `mcp_server` 自动注册随包独立的 Node stdio MCP（`${SKILL_DIR}/mcp/server.mjs`），提供 DNS 认证规划/评估、多语言开发者接入指南、K8s 邮件运行时检查规划、账号/监听规划与工作区清单校验，递归拒收任何明文密码/令牌并强制使用 `passwordSecretRef` Secret URI。
 
-### 2.11 `inspect-ssh-host` — 无 Agent 远程主机巡检
-- **产品定位与用户**：混合云/堡垒机管理员，对尚未部署 Agent 的传统 Linux 主机核查只读 BatchMode SSH 通道就绪度与远程基线。
-- **挂载位与场景**：Sidebar(`order: 60`) + Target Tab(`order: 60`) + **Home Widget 关闭**（专项按需工具，不干扰首页主视图）；场景：`host-security-ops`、`all-in-one`。
-- **诚实边界设计**：如实声明 AI 驱动与 `doops_ssh` 通道边界——未授予受管 SSH 通道时绝不伪造数据，在 `checks_table` / `findings_list` 显式展示 `managed_ssh_channel=unavailable` 及授权步骤；操作台提供 `ssh-channel-check`（只读核对机器台账与 `doops_ssh` 可用性）与终端分栏协同。
-
-### 2.12 `inspect-package-vuln` — 软件包与补丁合规审计
+### 2.11 `inspect-package-vuln` — 软件包与补丁合规审计
 - **产品定位与用户**：系统安全与等保合规运维人员，深度盘点 OpenSSL / OpenSSH / Nginx / 内核等关键组件版本、本地缓存待升级补丁数与 `/var/run/reboot-required` 重启需求。
 - **挂载位与场景**：Sidebar(`order: 65`) + Target Tab(`order: 65`) + **Home Widget 关闭**（首页补丁概览已由 `host-security` 汇总，避免重复卡片）；场景：`host-security-ops`、`all-in-one`。
 - **视图流水线**：`kpi_grid`（已盘点核心组件 / 本地待升级包数）→ `resource_table`（`packages`：组件名、当前版本、包管理器，支持按关键字检索组件版本）→ `checks_table`（组件盘点 / 待升级统计 / 重启需求）→ `trend_series`（7d）→ `artifact_viewer`。
 - **操作台与终端联动**：`pkg-audit-plan`（`plan`，`shell`：只读分析待升级包影响范围与维护窗口方案）、`pkg-upgrade-apply`（`apply`，`shell`：受审计 Bash 执行明确指定的安全补丁更新与验证，可联动终端复核）。
 
-### 2.13 `inspect-proxy-evasion` — 违规代理与穿透专项排查
+### 2.12 `inspect-proxy-evasion` — 违规代理与穿透专项排查
 - **产品定位与用户**：安全值班与高校/政企合规管理员，专项定位 `clash`/`mihomo`/`v2ray`/`xray`/`frpc`/`trojan`/`ngrok` 等未备案代理进程、常见代理监听端口及代理环境变量。
 - **挂载位与场景**：Sidebar(`order: 70`) + Target Tab(`order: 70`) + **Home Widget 关闭**（首页风险数已由 `host-security` 汇总）；场景：`host-security-ops`、`all-in-one`。
 - **视图流水线**：`kpi_grid`（疑似代理进程数 / 常见代理监听端口数 / 代理环境变量数）→ `resource_table`（`suspect_processes`：PID、进程名、命中特征、风险状态，点击行带入溯源）→ `checks_table` → `trend_series`（7d）→ `artifact_viewer`。
 - **操作台与终端联动**：`proxy-trace-check`（`check`，`shell`：只读核查命中进程的二进制路径、父进程、systemd/crontab 自启项与外联地址）、`proxy-contain-apply`（`apply`，`shell`：受审计 Bash 执行明确授权的进程终止与持久化清理，支持终端分栏协同）。
 
-### 2.14 `machine-workload-discovery` — 机器部署分析与自动打标
+### 2.13 `machine-workload-discovery` — 机器部署分析与自动打标
 - **产品定位与用户**：CMDB 管理员、多机房资产梳理与 SRE 团队，快速摸清每台机器「到底部署了什么」——数据库及版本（MySQL/PostgreSQL/Redis/MongoDB/ES/ClickHouse/达梦等）、语言运行时及版本（Java/Python/PHP/Node/Go/.NET/Ruby）、Web/中间件及版本、业务系统与应用版本，并自动挖掘符合 DoOps 机器台账规范的标签。
 - **挂载位与场景**：Sidebar(`order: 8`) + Target Tab(`order: 8`, 「应用与标签」) + **Home Widget 关闭**（属资产梳理与打标工作台，不与实时健康 KPI 争抢首页）；场景：`all-in-one`、`app-delivery-web`、`host-security-ops`、`ai-compute-cluster`。
 - **双轨挖掘引擎与参数**：

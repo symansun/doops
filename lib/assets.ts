@@ -1,7 +1,7 @@
 import { consoleFetch, httpGatewayErrorMessage, readJsonObject } from "./network-error.ts"
 import type { Target } from "./gateway"
 
-export type AssetEndpoint = "catalog" | "cluster-profiles" | "records" | "workspace" | "machines" | "clusters" | "node-links" | "dashboard" | "systems" | "topology" | "coverage" | "monitor" | "inspections" | "machine-diagnostics" | "target-manifest"
+export type AssetEndpoint = "catalog" | "cluster-profiles" | "records" | "workspace" | "machines" | "clusters" | "node-links" | "dashboard" | "systems" | "topology" | "coverage" | "monitor" | "machine-diagnostics" | "target-manifest"
 
 export interface ManifestResource {
   ref: string

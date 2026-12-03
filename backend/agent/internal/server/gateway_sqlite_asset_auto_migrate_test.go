@@ -82,7 +82,7 @@ func TestSQLiteStartupAutoMigratesAllAssetTablesAndRoutes(t *testing.T) {
 		return out
 	}
 
-	// All asset, monitoring, inspection, catalog, and workspace GET routes must
+	// All asset, monitoring, catalog, and workspace GET routes must
 	// respond 200 immediately on a freshly started SQLite Gateway with zero manual SQL.
 	for _, path := range []string{
 		"/v1/assets/machines",
@@ -93,7 +93,6 @@ func TestSQLiteStartupAutoMigratesAllAssetTablesAndRoutes(t *testing.T) {
 		"/v1/assets/topology",
 		"/v1/assets/coverage?baseline_id=live",
 		"/v1/assets/monitor?view=alerts",
-		"/v1/assets/inspections",
 		"/v1/assets/records?kind=database",
 		"/v1/assets/catalog?kind=database",
 		"/v1/assets/cluster-profiles",

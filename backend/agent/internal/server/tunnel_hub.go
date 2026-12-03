@@ -235,7 +235,6 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/assets/topology", h.HandleAssetTopology)
 	mux.HandleFunc("/v1/assets/coverage", h.HandleAssetCoverage)
 	mux.HandleFunc("/v1/assets/monitor", h.HandleAssetMonitor)
-	mux.HandleFunc("/v1/assets/inspections", h.HandleAssetInspection)
 	mux.HandleFunc("/v1/assets/target-manifest", h.HandleTargetManifest)
 	mux.HandleFunc("/v1/audit", h.HandleAudit)
 	mux.HandleFunc("/v1/background-tasks", h.HandleBackgroundTasks)

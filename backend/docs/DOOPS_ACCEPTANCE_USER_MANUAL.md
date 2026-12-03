@@ -197,7 +197,7 @@ DoOps 将全校基础设施与应用运行态拆解为 7 个观测层，并全�
 DoOps 将巡检能力抽象为 **「系统驱动 Skill」** 统一架构，入口位于左侧菜单 **「台账与监控 → Skill 管理」**（`?view=assets&area=skills`）：
 
 1. **系统 Skill（平台内置 · 可定制 · 不可删除）**：
-   - Gateway 启动后自动预置 8 项系统 Skill，覆盖 6 项原生高速直采策略（`inspect-vm-host`、`inspect-ssh-host`、`inspect-k8s-cluster`、`inspect-container-runtime`、`inspect-app-web`、`inspect-database`）与 2 项 Agent Skill 安全基线（`inspect-proxy-evasion` 违规代理/翻墙检测、`inspect-package-vuln` 软件包与补丁基线盘点）。
+   - Gateway 启动后自动预置 7 项系统 Skill，覆盖 5 项原生高速直采 Skill（`inspect-host`、`inspect-k8s-cluster`、`inspect-container-runtime`、`inspect-app-web`、`inspect-database`），其中受管 SSH 是 `inspect-host` 的按需采集通道与 2 项 Agent Skill 安全基线（`inspect-proxy-evasion` 违规代理/翻墙检测、`inspect-package-vuln` 软件包与补丁基线盘点）。
    - 平台管理员可在线修改系统 Skill 的 `SKILL.md` 规则正文、启停状态或随时点击 **「恢复默认」** 还原为内置定义。
 2. **自定义 Skill（支持 `.md` 与 `.zip` 上传）**：
    - 所有登录用户均可点击 **「上传 / 新建 Skill」**，直接拖拽或选择单个 `SKILL.md`（`.md`）或包含 `scripts/`、`references/` 的 `.zip` Skill 压缩包（系统自动解析 YAML frontmatter 与附属文件，单包上限 1 MiB），也可在线编写 `SKILL.md` 与附属脚本。

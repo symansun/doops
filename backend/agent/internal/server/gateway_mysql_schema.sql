@@ -750,74 +750,6 @@ CREATE TABLE inspection_metric_points (
     KEY idx_inspection_metric_points_target (cluster, instance, collected_at_ms)
 ) ENGINE=InnoDB;
 
-CREATE TABLE inspection_plans (
-    id BIGINT PRIMARY KEY AUTO_INCREMENT,
-    name VARCHAR(128) NOT NULL,
-    owner VARCHAR(64) NOT NULL,
-    executor VARCHAR(64) NOT NULL,
-    timezone VARCHAR(64) NOT NULL,
-    weekday BIGINT NOT NULL CHECK (weekday BETWEEN 0 AND 6),
-    clock VARCHAR(32) NOT NULL,
-    next_due BIGINT NOT NULL,
-    active BIGINT NOT NULL DEFAULT 1,
-    FOREIGN KEY (executor) REFERENCES users(id),
-    KEY inspection_schedule (active, next_due)
-) ENGINE=InnoDB;
-
-CREATE TABLE inspection_runs (
-    id BIGINT PRIMARY KEY AUTO_INCREMENT,
-    plan_id BIGINT NOT NULL,
-    due BIGINT NOT NULL,
-    frozen BIGINT NOT NULL,
-    trigger_kind VARCHAR(32) NOT NULL CHECK (trigger_kind IN ('manual', 'scheduled', 'reconciled')),
-    FOREIGN KEY (plan_id) REFERENCES inspection_plans(id)
-) ENGINE=InnoDB;
-
-CREATE TABLE inspection_items (
-    id BIGINT PRIMARY KEY AUTO_INCREMENT,
-    run_id BIGINT NOT NULL,
-    asset_id VARCHAR(128) NOT NULL,
-    cluster VARCHAR(64) NOT NULL,
-    instance VARCHAR(64) NOT NULL,
-    cluster_id VARCHAR(64) NOT NULL,
-    check_id VARCHAR(64) NOT NULL,
-    generation BIGINT NOT NULL DEFAULT 1,
-    opened BIGINT NOT NULL,
-    deadline BIGINT NOT NULL,
-    status VARCHAR(32) NOT NULL,
-    reason TEXT NOT NULL,
-    repair TEXT NOT NULL,
-    repair_by VARCHAR(191) NOT NULL DEFAULT '',
-    repair_at BIGINT NOT NULL DEFAULT 0,
-    FOREIGN KEY (run_id) REFERENCES inspection_runs(id),
-    UNIQUE KEY inspection_items_run_asset (run_id, asset_id, cluster, instance, check_id),
-    KEY inspection_work (status, deadline, id)
-) ENGINE=InnoDB;
-
-CREATE TABLE inspection_receipts (
-    item_id BIGINT NOT NULL,
-    generation BIGINT NOT NULL,
-    actor VARCHAR(64) NOT NULL,
-    received BIGINT NOT NULL,
-    status VARCHAR(32) NOT NULL,
-    reason TEXT NOT NULL,
-    evidence TEXT NOT NULL,
-    digest VARCHAR(191) NOT NULL,
-    PRIMARY KEY (item_id, generation),
-    FOREIGN KEY (item_id) REFERENCES inspection_items(id)
-) ENGINE=InnoDB;
-
-CREATE TABLE inspection_scope (
-    plan_id BIGINT NOT NULL,
-    asset_id VARCHAR(128) NOT NULL,
-    cluster VARCHAR(64) NOT NULL,
-    instance VARCHAR(64) NOT NULL,
-    cluster_id VARCHAR(64) NOT NULL,
-    check_id VARCHAR(64) NOT NULL,
-    PRIMARY KEY (plan_id, asset_id, cluster, instance, check_id),
-    FOREIGN KEY (plan_id) REFERENCES inspection_plans(id)
-) ENGINE=InnoDB;
-
 CREATE TABLE machine_diagnostic_bindings (
     asset_id VARCHAR(128) PRIMARY KEY,
     cluster VARCHAR(64) NOT NULL,
@@ -1180,10 +1112,6 @@ CREATE TABLE personal_asset_records (
 --     trigger did), because a MySQL trigger cannot portably distinguish the
 --     two without application help. The application already deletes
 --     diagnostics explicitly before re-targeting (see asset_monitor_store).
---   * inspection_cycle: the SQLite partial UNIQUE INDEX on
---     inspection_runs(plan_id, due) WHERE trigger_kind='manual' becomes
---     BEFORE INSERT/UPDATE enforcer triggers, because MySQL cannot express a
---     conditional unique index.
 -- ===========================================================================
 
 DELIMITER ;;
@@ -1312,29 +1240,6 @@ BEGIN
         WHERE series_id = NEW.series_id AND state = 'open'
           AND NOT (series_id = NEW.series_id AND opened_ms = NEW.opened_ms)) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'one open alert per series';
-    END IF;
-END;;
-
--- Replaces SQLite's expression UNIQUE INDEX on inspection_runs(plan_id, due,
--- (trigger_kind='manual')), which made the triple unique only among manual
--- runs. A plain MySQL index cannot express that; enforce it with triggers.
-CREATE TRIGGER inspection_cycle_insert BEFORE INSERT ON inspection_runs
-FOR EACH ROW
-BEGIN
-    IF NEW.trigger_kind = 'manual' AND EXISTS (SELECT 1 FROM inspection_runs
-        WHERE plan_id = NEW.plan_id AND due = NEW.due AND trigger_kind = 'manual'
-          AND id <> NEW.id) THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'duplicate manual inspection cycle';
-    END IF;
-END;;
-
-CREATE TRIGGER inspection_cycle_update BEFORE UPDATE ON inspection_runs
-FOR EACH ROW
-BEGIN
-    IF NEW.trigger_kind = 'manual' AND EXISTS (SELECT 1 FROM inspection_runs
-        WHERE plan_id = NEW.plan_id AND due = NEW.due AND trigger_kind = 'manual'
-          AND id <> NEW.id) THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'duplicate manual inspection cycle';
     END IF;
 END;;
 

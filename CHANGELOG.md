@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Removed
+
+- 巡检实现收敛为唯一的 Skill-First monitor 链路，移除旧资产巡检 API、独立执行器、旧表和旧控制台入口。
+- Gateway 启动时将既有旧巡检计划、运行、检查项和证据迁入 `monitor_schedules`、`monitor_runs`、`monitor_run_items`，完成后删除旧表。无法直接表达的人工代次、整改和回执信息保存在迁移后的 `checks_json` 与 `evidence_json` 中。
+- 合并 `inspect-vm-host` 与 `inspect-ssh-host` 为唯一的 `inspect-host` Skill。主机本机脚本采集和受管 SSH 按需核查共用一套结果契约与工作台，删除独立 SSH 主机看板。Top CPU 与 Top 内存进程现在作为主机工作台资源表展示。
+- 删除监控请求中的旧主机列表兼容字段和专用错误分支。旧客户端发送未知字段时统一返回 `invalid_monitor_run_json`，不会再保留独立旧入口。
+
 ## [0.3.90] — 2026-11-30
 
 ### Added

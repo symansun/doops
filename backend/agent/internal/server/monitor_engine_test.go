@@ -42,7 +42,7 @@ func TestMonitorEngineScheduledSkillRun(t *testing.T) {
 
 	schedBody := `{"action":"create","name":"全校定时巡检","description":"按 Skill 包巡检","scope_mode":"targets",` +
 		`"targets":[{"cluster":"dev","instance":"local"},{"cluster":"dev","instance":"offline-node"}],` +
-		`"skills":["inspect-vm-host"],"interval_seconds":300}`
+		`"skills":["inspect-host"],"interval_seconds":300}`
 	f.http(t, operator, "POST", "/v1/monitor/schedules", schedBody, 403)
 	schedRaw := f.http(t, f.admin, "POST", "/v1/monitor/schedules", schedBody, 200)
 	if strings.Contains(string(schedRaw), "\"strategies\"") {
@@ -55,7 +55,7 @@ func TestMonitorEngineScheduledSkillRun(t *testing.T) {
 		t.Fatalf("create schedule: %s", schedRaw)
 	}
 	schedID := schedResp.Schedule.ID
-	if len(schedResp.Schedule.Skills) != 1 || schedResp.Schedule.Skills[0] != "inspect-vm-host" {
+	if len(schedResp.Schedule.Skills) != 1 || schedResp.Schedule.Skills[0] != "inspect-host" {
 		t.Fatalf("schedule did not keep skill selection: %+v", schedResp.Schedule)
 	}
 
@@ -103,14 +103,14 @@ func TestMonitorEngineScheduledSkillRun(t *testing.T) {
 		}
 		if it.Instance == "local" {
 			sawSkill = true
-			if it.AssetID != "inspect-vm-host" || it.AssetKind != "skill" {
+			if it.AssetID != "inspect-host" || it.AssetKind != "skill" {
 				t.Fatalf("unexpected skill item identity: %+v", it)
 			}
-			if it.Evidence["skill_slug"] != "inspect-vm-host" || it.Evidence["synced"] != true {
+			if it.Evidence["skill_slug"] != "inspect-host" || it.Evidence["synced"] != true {
 				t.Fatalf("skill item missing sync evidence: %+v", it.Evidence)
 			}
 			if it.CollectorMethod != "skill_script" {
-				t.Fatalf("expected skill_script collector for inspect-vm-host, got %+v", it)
+				t.Fatalf("expected skill_script collector for inspect-host, got %+v", it)
 			}
 		}
 	}
@@ -167,8 +167,8 @@ func TestMonitorRunRejectsLegacyStrategies(t *testing.T) {
 		t.Fatalf("expected strategies_removed, got %s", raw)
 	}
 	raw = f.http(t, admin, "POST", "/v1/monitor/runs", `{"targets":[{"cluster":"dev","instance":"local"}],"ssh_hosts":[{"asset_id":"srv-remote"}]}`, 400)
-	if !strings.Contains(string(raw), "ssh_hosts_removed") {
-		t.Fatalf("expected ssh_hosts_removed, got %s", raw)
+	if !strings.Contains(string(raw), "invalid_monitor_run_json") {
+		t.Fatalf("expected unknown ssh_hosts field to use strict JSON error, got %s", raw)
 	}
 	raw = f.http(t, admin, "POST", "/v1/monitor/schedules",
 		`{"action":"create","name":"legacy","scope_mode":"all_online","strategies":["vm_host"],"interval_seconds":300}`, 400)
@@ -179,7 +179,7 @@ func TestMonitorRunRejectsLegacyStrategies(t *testing.T) {
 
 // TestMonitorRunLegacyStrategiesRecordReadOnly proves rows written before SF-09
 // (item.Strategy = native strategy id, schedule strategies_json populated) stay
-// readable and can be retested through the matching Skill package.
+// readable while retest refuses to invent a Skill reference for those rows.
 func TestMonitorRunLegacyStrategiesRecordReadOnly(t *testing.T) {
 	f := monitorEngineFixture(t)
 	f.httpTimeout = 60 * time.Second
@@ -206,7 +206,7 @@ func TestMonitorRunLegacyStrategiesRecordReadOnly(t *testing.T) {
 		RunID: "run_legacy_sf09", Cluster: "dev", Instance: "local", AssetID: "srv-local", AssetName: "Local VM",
 		AssetKind: "vm", Strategy: "vm_host", CollectorMethod: "agent_local", Status: "critical",
 		Reason: "legacy_cpu_critical", StartedAtMs: nowMs - 900, FinishedAtMs: nowMs, DurationMs: 900,
-		Evidence: map[string]any{"skill_slug": "inspect-vm-host"},
+		Evidence: map[string]any{"skill_slug": "inspect-host"},
 	}
 	if _, err := f.store.PersistMonitorRunResults(ctx, run, []monitorRunItemRecord{item}, nil, nil); err != nil {
 		t.Fatal(err)
@@ -234,17 +234,14 @@ func TestMonitorRunLegacyStrategiesRecordReadOnly(t *testing.T) {
 	if err := json.Unmarshal(retestRaw, &retest); err != nil || retest.Run.TriggerKind != "retest" {
 		t.Fatalf("unexpected retest response: %s", retestRaw)
 	}
-	sawReplayed := false
+	sawSkipped := false
 	for _, it := range retest.Items {
-		if it.Strategy == "skill:inspect-vm-host" {
-			sawReplayed = true
-		}
-		if it.CollectorMethod == "agent_local" || it.Strategy == "vm_host" {
-			t.Fatalf("retest replayed the retired native collector: %+v", it)
+		if it.Strategy == "vm_host" && it.Status == "skipped" && it.Reason == "skill_reference_invalid" {
+			sawSkipped = true
 		}
 	}
-	if !sawReplayed {
-		t.Fatalf("expected retest to replay vm_host through inspect-vm-host skill, got %+v", retest.Items)
+	if !sawSkipped {
+		t.Fatalf("expected retest to preserve the legacy item as an explicit skipped record, got %+v", retest.Items)
 	}
 }
 
@@ -261,7 +258,7 @@ func TestMonitorScheduleLegacyStrategiesColumnStillLoads(t *testing.T) {
 	if _, err := f.store.db.Exec(`INSERT INTO monitor_schedules(id,name,description,enabled,scope_mode,targets_json,tags_json,`+
 		`strategies_json,skills_json,prompt,command,thresholds_json,interval_seconds,next_run_at_ms,created_by,created_at,updated_at)`+
 		`VALUES('sched_m02_legacy','legacy','',0,'all_online','[]','[]',`+
-		`'["vm_host","k8s_cluster"]','["inspect-vm-host"]','','','{}',300,0,'system',?,?)`, stamp, stamp); err != nil {
+		`'["vm_host","k8s_cluster"]','["inspect-host"]','','','{}',300,0,'system',?,?)`, stamp, stamp); err != nil {
 		t.Fatal(err)
 	}
 
@@ -269,7 +266,7 @@ func TestMonitorScheduleLegacyStrategiesColumnStillLoads(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a row with a populated strategies_json must still load: %v", err)
 	}
-	if len(legacy.Skills) != 1 || legacy.Skills[0] != "inspect-vm-host" {
+	if len(legacy.Skills) != 1 || legacy.Skills[0] != "inspect-host" {
 		t.Fatalf("legacy row lost its Skill slugs: %+v", legacy.Skills)
 	}
 	if raw, err := json.Marshal(legacy); err != nil || strings.Contains(string(raw), "strategies") {
@@ -281,7 +278,7 @@ func TestMonitorScheduleLegacyStrategiesColumnStillLoads(t *testing.T) {
 	// coexist in one table.
 	fresh, err := f.store.SaveMonitorSchedule(ctx, monitorScheduleRecord{
 		Name: "fresh", Enabled: true, ScopeMode: "all_online",
-		Skills: []string{"inspect-vm-host"}, IntervalSeconds: 300, CreatedBy: "system",
+		Skills: []string{"inspect-host"}, IntervalSeconds: 300, CreatedBy: "system",
 	}, false)
 	if err != nil {
 		t.Fatalf("creating a schedule after the retirement failed: %v", err)
@@ -325,7 +322,7 @@ func TestMonitorScheduleLegacyStrategiesColumnStillLoads(t *testing.T) {
 			continue
 		}
 		sawLegacy = true
-		if len(rec.Skills) != 1 || rec.Skills[0] != "inspect-vm-host" {
+		if len(rec.Skills) != 1 || rec.Skills[0] != "inspect-host" {
 			t.Fatalf("claimed legacy row lost its Skill slugs: %+v", rec.Skills)
 		}
 	}
@@ -340,34 +337,14 @@ func TestMonitorEngineRetiredInternalToolAbsent(t *testing.T) {
 	if _, ok := gatewayToolIndex["doops_monitor_inspect"]; ok {
 		t.Fatal("doops_monitor_inspect must not be registered after SF-09")
 	}
-	if retiredStrategySkillSlugs["vm_host"] != "inspect-vm-host" {
-		t.Fatalf("unexpected legacy mapping: %+v", retiredStrategySkillSlugs)
-	}
-	for legacy, slug := range retiredStrategySkillSlugs {
-		got, ok := skillSlugForRetiredStrategy(legacy)
-		if !ok || got != slug {
-			t.Fatalf("legacy %s -> %q, want %q", legacy, got, slug)
-		}
-	}
-	if slug, ok := skillSlugForRetiredStrategy("skill:inspect-app-web"); !ok || slug != "inspect-app-web" {
+	if slug, ok := skillSlugForRetest("skill:inspect-app-web"); !ok || slug != "inspect-app-web" {
 		t.Fatalf("skill: prefix should pass through, got %q %v", slug, ok)
 	}
-	if _, ok := skillSlugForRetiredStrategy("unknown_strategy"); ok {
-		t.Fatal("unknown legacy strategy must not map to a skill")
+	if _, ok := skillSlugForRetest("unknown_strategy"); ok {
+		t.Fatal("a strategy without a Skill reference must not map to a Skill")
 	}
-	// Nail down the mapping table: every target slug must still exist in the
-	// builtin package list, so a future rename cannot silently break retests.
-	builtin := map[string]bool{}
-	for _, spec := range builtinSystemSkills {
-		builtin[spec.Slug] = true
-	}
-	for legacy, slug := range retiredStrategySkillSlugs {
-		if !builtin[slug] {
-			t.Fatalf("legacy strategy %q maps to %q, which is not a builtin Skill package", legacy, slug)
-		}
-	}
-	if len(retiredStrategySkillSlugs) != 6 {
-		t.Fatalf("retired strategy mapping should cover 6 native collectors, got %d", len(retiredStrategySkillSlugs))
+	if _, ok := skillSlugForRetest("vm_host"); ok {
+		t.Fatal("native strategy identifiers must not be accepted for retests")
 	}
 }
 
@@ -493,7 +470,7 @@ func TestMonitorOverviewEnrichesSnapshotIssuesByCheckCategory(t *testing.T) {
 		TriggerKind:   "scheduled",
 		TriggeredBy:   "system",
 		Status:        "warning",
-		Skills:        []string{"inspect-vm-host"},
+		Skills:        []string{"inspect-host"},
 		TotalTargets:  3,
 		TotalAssets:   3,
 		PassedChecks:  20,
@@ -506,8 +483,8 @@ func TestMonitorOverviewEnrichesSnapshotIssuesByCheckCategory(t *testing.T) {
 	items := []monitorRunItemRecord{
 		{
 			RunID: run.ID, Cluster: "dev", Instance: "node-compliance",
-			AssetID: "inspect-vm-host", AssetName: "虚机与物理机系统巡检 Skill", AssetKind: "skill",
-			Strategy: "skill:inspect-vm-host", CollectorMethod: "skill_script", Status: "warning",
+			AssetID: "inspect-host", AssetName: "主机资源与安全基线巡检 Skill", AssetKind: "skill",
+			Strategy: "skill:inspect-host", CollectorMethod: "skill_script", Status: "warning",
 			StartedAtMs: nowMs - 4000, FinishedAtMs: nowMs - 2000,
 			Checks: []api.MonitorInspectCheck{
 				{ID: "host.cpu", Name: "CPU 使用率", Category: "resource", Status: "pass", Value: "0.6%"},
@@ -516,8 +493,8 @@ func TestMonitorOverviewEnrichesSnapshotIssuesByCheckCategory(t *testing.T) {
 		},
 		{
 			RunID: run.ID, Cluster: "dev", Instance: "node-disk",
-			AssetID: "inspect-vm-host", AssetName: "虚机与物理机系统巡检 Skill", AssetKind: "skill",
-			Strategy: "skill:inspect-vm-host", CollectorMethod: "skill_script", Status: "warning",
+			AssetID: "inspect-host", AssetName: "主机资源与安全基线巡检 Skill", AssetKind: "skill",
+			Strategy: "skill:inspect-host", CollectorMethod: "skill_script", Status: "warning",
 			StartedAtMs: nowMs - 4000, FinishedAtMs: nowMs - 2000,
 			Checks: []api.MonitorInspectCheck{
 				{ID: "host.disk", Name: "磁盘容量（按卷去重）", Category: "resource", Status: "warning", Value: "/host/raid5 94.98%", Detail: "去重总容量 29399.45 GiB，已用 27559.8 GiB"},
@@ -525,8 +502,8 @@ func TestMonitorOverviewEnrichesSnapshotIssuesByCheckCategory(t *testing.T) {
 		},
 		{
 			RunID: run.ID, Cluster: "dev", Instance: "node-ok",
-			AssetID: "inspect-vm-host", AssetName: "虚机与物理机系统巡检 Skill", AssetKind: "skill",
-			Strategy: "skill:inspect-vm-host", CollectorMethod: "skill_script", Status: "pass",
+			AssetID: "inspect-host", AssetName: "主机资源与安全基线巡检 Skill", AssetKind: "skill",
+			Strategy: "skill:inspect-host", CollectorMethod: "skill_script", Status: "pass",
 			StartedAtMs: nowMs - 4000, FinishedAtMs: nowMs - 2000,
 			Checks: []api.MonitorInspectCheck{
 				{ID: "host.cpu", Name: "CPU 使用率", Category: "resource", Status: "pass", Value: "5%"},
@@ -535,20 +512,20 @@ func TestMonitorOverviewEnrichesSnapshotIssuesByCheckCategory(t *testing.T) {
 	}
 	snapshots := []monitorResourceSnapshot{
 		{
-			Cluster: "dev", Instance: "node-compliance", AssetID: "inspect-vm-host", AssetName: "虚机与物理机系统巡检 Skill",
-			AssetKind: "skill", Strategy: "skill:inspect-vm-host", CollectorMethod: "skill_script",
+			Cluster: "dev", Instance: "node-compliance", AssetID: "inspect-host", AssetName: "主机资源与安全基线巡检 Skill",
+			AssetKind: "skill", Strategy: "skill:inspect-host", CollectorMethod: "skill_script",
 			CollectedAtMs: nowMs - 2000, RunID: run.ID, Status: "warning",
 			CPUPercent: &cpuLow, MemoryPercent: &memLow, DiskPercent: &diskOK,
 		},
 		{
-			Cluster: "dev", Instance: "node-disk", AssetID: "inspect-vm-host", AssetName: "虚机与物理机系统巡检 Skill",
-			AssetKind: "skill", Strategy: "skill:inspect-vm-host", CollectorMethod: "skill_script",
+			Cluster: "dev", Instance: "node-disk", AssetID: "inspect-host", AssetName: "主机资源与安全基线巡检 Skill",
+			AssetKind: "skill", Strategy: "skill:inspect-host", CollectorMethod: "skill_script",
 			CollectedAtMs: nowMs - 2000, RunID: run.ID, Status: "warning",
 			CPUPercent: &cpuLow, MemoryPercent: &memLow, DiskPercent: &diskHot,
 		},
 		{
-			Cluster: "dev", Instance: "node-ok", AssetID: "inspect-vm-host", AssetName: "虚机与物理机系统巡检 Skill",
-			AssetKind: "skill", Strategy: "skill:inspect-vm-host", CollectorMethod: "skill_script",
+			Cluster: "dev", Instance: "node-ok", AssetID: "inspect-host", AssetName: "主机资源与安全基线巡检 Skill",
+			AssetKind: "skill", Strategy: "skill:inspect-host", CollectorMethod: "skill_script",
 			CollectedAtMs: nowMs - 2000, RunID: run.ID, Status: "pass",
 			CPUPercent: &cpuLow, MemoryPercent: &memLow, DiskPercent: &diskOK,
 		},

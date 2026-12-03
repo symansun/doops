@@ -16,5 +16,5 @@ cat > /tmp/diskstats <<'DS'
  259       1 nvme0n1p1 1000 0 204800 300 1000 0 204800 600 0 900 900
 DS
 bind_diskstats /tmp/diskstats
-run_pkg inspect-vm-host
+run_pkg inspect-host
 ok

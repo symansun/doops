@@ -338,7 +338,6 @@ type monitorRunTriggerRequest struct {
 	Command     string                       `json:"command,omitempty"`
 	Inputs      map[string]any               `json:"inputs,omitempty"`
 	Thresholds  api.MonitorInspectThresholds `json:"thresholds,omitempty"`
-	SSHHosts    []api.MonitorInspectAsset    `json:"ssh_hosts,omitempty"`
 }
 
 func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
@@ -409,7 +408,7 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 			writeMonitorHTTPError(w, 400, "invalid_monitor_run_json", "巡检触发参数格式无效")
 			return
 		}
-		if rejectLegacyStrategyParams(w, req.Strategies) || rejectLegacySSHHosts(w, req.SSHHosts) {
+		if rejectLegacyStrategyParams(w, req.Strategies) {
 			return
 		}
 		// An explicit skill selection is a promise about what will run: refuse a slug
@@ -834,15 +833,5 @@ func rejectLegacyStrategyParams(w http.ResponseWriter, strategies []string) bool
 		return false
 	}
 	writeMonitorHTTPError(w, 400, "strategies_removed", "strategies 已移除，请改用 skill/actions：巡检能力由 Skill 包提供")
-	return true
-}
-
-// rejectLegacySSHHosts refuses the retired inline SSH host list; SSH inspection
-// is delivered by the inspect-ssh-host Skill package now.
-func rejectLegacySSHHosts(w http.ResponseWriter, hosts []api.MonitorInspectAsset) bool {
-	if len(hosts) == 0 {
-		return false
-	}
-	writeMonitorHTTPError(w, 400, "ssh_hosts_removed", "ssh_hosts 已移除，请改用 inspect-ssh-host Skill 包")
 	return true
 }

@@ -43,7 +43,7 @@ import (
 )
 
 const (
-	builtinSkillE2ESlug    = "inspect-vm-host"
+	builtinSkillE2ESlug    = "inspect-host"
 	builtinSkillE2EImage   = "python:3.12-slim"
 	builtinSkillE2EModeEnv = "DOOPS_INT07_FORCE_SHELL_MODE"
 	builtinSkillE2ELogEnv  = "DOOPS_INT07_EXEC_LOG"

@@ -5,7 +5,7 @@
 # 但两者确为同一卷。断言：只计一次（不得 128MiB 翻倍）、不得并入 "/"、并给出不确定性告警。
 set -eu
 
-SLUG_DIR=/w/inspect-vm-host
+SLUG_DIR=/w/inspect-host
 if [ "$#" -ge 1 ]; then
   SLUG_DIR="$1"
 fi

@@ -434,7 +434,7 @@ type MonitorInspectAsset struct {
 	AssetID   string   `json:"asset_id"`
 	AssetName string   `json:"asset_name,omitempty"`
 	AssetKind string   `json:"asset_kind"` // vm | physical | k8s | container | app | database
-	Strategy  string   `json:"strategy"`   // vm_host | ssh_host | k8s_cluster | container_runtime | app_service | database_service
+	Strategy  string   `json:"strategy"`   // skill:<slug>; historical native values remain read-only
 	Address   string   `json:"address,omitempty"`
 	Port      int      `json:"port,omitempty"`
 	SSHUser   string   `json:"ssh_user,omitempty"`

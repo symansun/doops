@@ -921,7 +921,7 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 		}
 		// Avoid double-counting container/k8s totals on top of host totals in fleet capacity KPIs,
 		// while still averaging all host/k8s assets (including Skill-First bridged snapshots).
-		isHostSkill := r.AssetKind == "skill" && (r.Strategy == "skill:inspect-vm-host" || r.AssetID == "inspect-vm-host")
+		isHostSkill := r.AssetKind == "skill" && (r.Strategy == "skill:inspect-host" || r.AssetID == "inspect-host")
 		isK8sSkill := r.AssetKind == "skill" && (r.Strategy == "skill:inspect-k8s-cluster" || r.AssetID == "inspect-k8s-cluster")
 		if r.AssetKind == "vm" || r.AssetKind == "physical" || r.AssetKind == "k8s" || isHostSkill || isK8sSkill {
 			if r.CPUPercent != nil {
@@ -1033,11 +1033,11 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 }
 
 func isMonitorHostSkillSnapshot(r monitorResourceSnapshot) bool {
-	return r.AssetKind == "skill" && (r.Strategy == "skill:inspect-vm-host" || r.AssetID == "inspect-vm-host")
+	return r.AssetKind == "skill" && (r.Strategy == "skill:inspect-host" || r.AssetID == "inspect-host")
 }
 
 // dedupeMonitorOverviewHostSnapshots prevents the same target Agent from being
-// listed and capacity-summed twice when both Skill-First (inspect-vm-host) and
+// listed and capacity-summed twice when both Skill-First (inspect-host) and
 // native host collection (vm/physical) have written snapshots into
 // monitor_resource_snapshots. It keeps the fresher host snapshot per target
 // (preferring the CMDB vm/physical row on equal timestamps).
@@ -1340,7 +1340,7 @@ func (s *GatewayStore) readMonitorTrendBuckets(
 		where = append(where, "s.asset_kind=?")
 		args = append(args, kindFilter)
 	} else {
-		where = append(where, "(s.asset_kind IN ('vm','physical','k8s') OR (s.asset_kind='skill' AND s.strategy IN ('skill:inspect-vm-host','skill:inspect-k8s-cluster')))")
+		where = append(where, "(s.asset_kind IN ('vm','physical','k8s') OR (s.asset_kind='skill' AND s.strategy IN ('skill:inspect-host','skill:inspect-k8s-cluster')))")
 	}
 	if !isAdmin {
 		where = append(where, `EXISTS(SELECT 1 FROM grants g WHERE g.user_id=? AND g.cluster IN ('*', s.cluster) AND g.instance IN ('*', s.instance))`)

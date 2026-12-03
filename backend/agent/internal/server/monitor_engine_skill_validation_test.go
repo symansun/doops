@@ -22,17 +22,17 @@ func TestMonitorRunRejectsUnknownSkill(t *testing.T) {
 	}
 
 	mixedRaw := f.http(t, f.admin, "POST", "/v1/monitor/runs",
-		`{"scope_mode":"targets","targets":[{"cluster":"dev","instance":"local"}],"skills":["inspect-vm-host","ghost-one","ghost-two"]}`, 400)
+		`{"scope_mode":"targets","targets":[{"cluster":"dev","instance":"local"}],"skills":["inspect-host","ghost-one","ghost-two"]}`, 400)
 	mixed := string(mixedRaw)
 	if !strings.Contains(mixed, "ghost-one") || !strings.Contains(mixed, "ghost-two") {
 		t.Fatalf("mixed selection response = %s, want both unknown slugs listed", mixed)
 	}
-	if strings.Contains(mixed, "inspect-vm-host") {
+	if strings.Contains(mixed, "inspect-host") {
 		t.Fatalf("mixed selection response = %s, want only the unknown slugs listed", mixed)
 	}
 
 	okRaw := f.http(t, f.admin, "POST", "/v1/monitor/runs",
-		`{"scope_mode":"targets","targets":[{"cluster":"dev","instance":"local"}],"skills":["inspect-vm-host"]}`, 200)
+		`{"scope_mode":"targets","targets":[{"cluster":"dev","instance":"local"}],"skills":["inspect-host"]}`, 200)
 	var okResp struct {
 		Run monitorRunRecord `json:"run"`
 	}
@@ -46,7 +46,7 @@ func TestMonitorRunRejectsUnknownSkill(t *testing.T) {
 		t.Fatalf("unknown skill schedule = %s, want unknown_skill naming no-such-skill", badSched)
 	}
 	f.http(t, f.admin, "POST", "/v1/monitor/schedules",
-		`{"action":"create","name":"有效 Skill 计划","scope_mode":"targets","targets":[{"cluster":"dev","instance":"local"}],"skills":["inspect-vm-host"]}`, 200)
+		`{"action":"create","name":"有效 Skill 计划","scope_mode":"targets","targets":[{"cluster":"dev","instance":"local"}],"skills":["inspect-host"]}`, 200)
 }
 
 // A run over an online target with nothing executable must fail with a decidable
