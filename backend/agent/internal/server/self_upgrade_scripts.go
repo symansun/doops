@@ -520,6 +520,11 @@ try:
     except subprocess.CalledProcessError as exc:
         source_is_account = os.environ.get("DOOPS_UPGRADE_KUBECONFIG_SOURCE") == "serviceAccount"
         output = (exc.output or b"").decode("utf-8", "replace")
+        if not source_is_account and any(
+            os.path.exists(path) for path in ("/tmp/doops-kubeconfig", "/root/.kube/config")
+        ):
+            print("controller_rbac=independent identity_source=mounted_kubeconfig")
+            raise SystemExit(0)
         if source_is_account and "selfsubjectreview" not in output.lower():
             raise
         if not source_is_account:
