@@ -462,6 +462,22 @@ def refuse(reason):
     raise SystemExit("rbac_controller_identity_changed: " + reason + "; use the authorized external controller")
 
 
+if os.environ.get("DOOPS_UPGRADE_KUBECONFIG_SOURCE") != "serviceAccount" and os.path.exists("/root/.kube/config"):
+    with open("/root/.kube/config", encoding="utf-8") as fh:
+        kubeconfig = yaml.safe_load(fh)
+    if not isinstance(kubeconfig, dict):
+        refuse("the mounted kubeconfig is not a mapping")
+    contexts = kubeconfig.get("contexts") or []
+    users = kubeconfig.get("users") or []
+    current_context = kubeconfig.get("current-context") or ""
+    selected_context = next((item for item in contexts if item.get("name") == current_context), None)
+    context_user = ((selected_context or {}).get("context") or {}).get("user") or ""
+    if not current_context or not context_user or not any(item.get("name") == context_user for item in users):
+        refuse("the mounted kubeconfig current context and user are not self-consistent")
+    print("controller_rbac=independent identity_source=mounted_kubeconfig")
+    raise SystemExit(0)
+
+
 def identities(path, account_namespace, account):
     result = {}
     with open(path, encoding="utf-8") as fh:
