@@ -8,6 +8,11 @@
 
 ## [Unreleased]
 
+### Security
+
+- **多租户系统 Skill 目标绑定可见性收口**：非管理员查询 `GET /v1/skills`、`GET /v1/skills/<slug>` 与 `GET /v1/plugins`（应用中心）时，若某系统 Skill 已配置 `target_mode=targets` 且绑定的目标集合与当前用户已授权目标无交集，则自动从列表与应用中心隐藏，直接访问详情返回 `404 skill_not_found`；普通用户本人上传的 `custom` Skill 即使尚未绑定目标仍对其本人可见以便管理。
+- **监控概览、定时计划与巡检记录多租户汇总隔离**：修复非管理员调用 `GET /v1/monitor/overview` 时 `active_schedules` 与 `total_runs` 返回平台全局计数的问题；修复多目标巡检记录在 `GET /v1/monitor/runs` 与详情接口中沿用全平台 `total_targets`、`status`、`summary` 及状态筛选旁路的问题（按用户可见 `items` 严格重算）；非管理员查看多目标定时计划时自动剔除非本人授权的目标名称，无任何目标授权的账号不返回 `all_online`/`tags` 计划。
+
 ### Removed
 
 - 巡检实现收敛为唯一的 Skill-First monitor 链路，移除旧资产巡检 API、独立执行器、旧表和旧控制台入口。

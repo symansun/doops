@@ -119,25 +119,7 @@ func (h *GatewayHub) HandleMonitorSchedules(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		isAdmin := h.store.UserIsPlatformAdmin(auth.UserID)
-		if !isAdmin {
-			visible := make([]monitorScheduleRecord, 0, len(schedules))
-			for _, s := range schedules {
-				if s.ScopeMode == "targets" {
-					matched := false
-					for _, t := range s.Targets {
-						if h.store.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
-							matched = true
-							break
-						}
-					}
-					if !matched {
-						continue
-					}
-				}
-				visible = append(visible, s)
-			}
-			schedules = visible
-		}
+		schedules = h.store.filterVisibleMonitorSchedules(auth, isAdmin, schedules)
 		writeJSONHTTP(w, map[string]any{
 			"schedules": schedules,
 			"defaults":  defaultMonitorThresholds(),
