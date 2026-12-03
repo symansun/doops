@@ -1,10 +1,16 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/ssh"
 )
 
 func TestMachineCredentialBridgeLifecycleIsolationRevocationAndRedaction(t *testing.T) {
@@ -293,5 +299,124 @@ func TestMachineCredentialBridgeLifecycleIsolationRevocationAndRedaction(t *test
 	var leakCount int
 	if err := f.store.readDB().QueryRow(`SELECT COUNT(1) FROM audit_events WHERE command_summary LIKE ? OR tail LIKE ?`, "%"+canarySecret+"%", "%"+canarySecret+"%").Scan(&leakCount); err != nil || leakCount != 0 {
 		t.Fatalf("audit leak check failed: count=%d err=%v", leakCount, err)
+	}
+}
+
+func TestMachineCredentialBridgeLiveVerifySSH(t *testing.T) {
+	f, adminID, _ := setupSSHConvergedFixture(t)
+	adminTok, err := f.store.CreateToken(CreateTokenRequest{Kind: "user", UserID: adminID, Name: "admin-verify-ssh"})
+	if err != nil {
+		t.Fatalf("CreateToken: %v", err)
+	}
+	adminToken := adminTok.Plaintext
+	canaryPass := "synth-ssh-canary-aaaa"
+
+	sshPort := startPasswordTestSSHServer(t, "root", canaryPass, false, func(ch ssh.Channel, command string) {
+		_, _ = io.WriteString(ch, "demo-linux-01\nLinux 5.15.0\n")
+		_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+	})
+
+	httpCall := func(method, path, body string, wantStatus int) []byte {
+		t.Helper()
+		req, err := http.NewRequest(method, f.server.URL+path, bytes.NewBufferString(body))
+		if err != nil {
+			t.Fatalf("NewRequest: %v", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+adminToken)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("Do %s %s: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != wantStatus {
+			t.Fatalf("%s %s status=%d want=%d body=%s", method, path, resp.StatusCode, wantStatus, string(raw))
+		}
+		return raw
+	}
+
+	// Register inventory machine pointing at loopback test SSH server and bound to dev/local.
+	httpCall("POST", "/v1/assets/machines", `{
+		"action": "create",
+		"machine": {
+			"asset_id": "live-ssh-host-1",
+			"name": "Live SSH Host 1",
+			"kind": "vm",
+			"address": "127.0.0.1"
+		}
+	}`, 200)
+
+	cred, err := f.store.CreateCredential(CredentialCreateRequest{
+		Name:      "live-ssh-cred",
+		Scope:     CredentialScopePlatform,
+		Type:      CredentialTypeOpaque,
+		OwnerID:   adminID,
+		CreatedBy: adminID,
+	})
+	if err != nil {
+		t.Fatalf("CreateCredential: %v", err)
+	}
+	payload, _ := json.Marshal(map[string]map[string]string{
+		"data": {"username": "root", "password": canaryPass},
+	})
+	if _, err := f.store.PutCredentialVersion(CredentialVersionPutRequest{
+		CredentialID: cred.ID,
+		Payload:      payload,
+		CreatedBy:    adminID,
+		Activate:     true,
+	}); err != nil {
+		t.Fatalf("PutCredentialVersion: %v", err)
+	}
+	if _, err := f.store.CreateCredentialGrant(CredentialGrantCreateRequest{
+		CredentialID: cred.ID,
+		Scope: CredentialGrantScope{
+			Cluster:   "dev",
+			Instance:  "local",
+			Namespace: "doops",
+			Use:       CredentialUseOpaqueSecret,
+		},
+		CreatedBy: adminID,
+	}); err != nil {
+		t.Fatalf("CreateCredentialGrant: %v", err)
+	}
+
+	// Bind machine to managed credential + relay target dev/local + test SSH port.
+	bindBody := fmt.Sprintf(`{
+		"action": "bind_credential",
+		"asset_ids": ["live-ssh-host-1"],
+		"credential_id": %q,
+		"cluster": "dev",
+		"instance": "local",
+		"ssh_port": %d
+	}`, cred.ID, sshPort)
+	httpCall("POST", "/v1/assets/machines", bindBody, 200)
+
+	// Live verify_ssh must resolve by CredentialID, materialize via private RuntimeEnvOnly channel,
+	// execute read-only probe over real SSH, return hostname + OS, and never leak the canary secret.
+	raw := httpCall("POST", "/v1/assets/machines", `{
+		"action": "verify_ssh",
+		"asset_ids": ["live-ssh-host-1"]
+	}`, 200)
+	if strings.Contains(string(raw), canaryPass) {
+		t.Fatalf("canary password leaked in verify_ssh response: %s", string(raw))
+	}
+	var verifyResp struct {
+		Total   int                      `json:"total"`
+		OK      int                      `json:"ok"`
+		Failed  int                      `json:"failed"`
+		Results []machineSSHVerifyResult `json:"results"`
+	}
+	if err := json.Unmarshal(raw, &verifyResp); err != nil {
+		t.Fatalf("decode verifyResp: %v", err)
+	}
+	if verifyResp.Total != 1 || verifyResp.OK != 1 || verifyResp.Failed != 0 || len(verifyResp.Results) != 1 {
+		t.Fatalf("expected 1 ok verify_ssh result, got %+v", verifyResp)
+	}
+	r := verifyResp.Results[0]
+	if r.Status != "ok" || r.Hostname != "demo-linux-01" || r.OS != "Linux 5.15.0" {
+		t.Fatalf("unexpected verify_ssh result: %+v", r)
 	}
 }
