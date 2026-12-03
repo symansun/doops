@@ -146,6 +146,12 @@ export function scheduleAppliesToTarget(
 ): boolean {
   if (!target) return true
   if (schedule.scope_mode === "all_online") return true
+  if (schedule.scope_mode === "ssh_machines") {
+    if (!schedule.targets || schedule.targets.length === 0) return true
+    return schedule.targets.some(
+      (ref) => ref.cluster === target.cluster && ref.instance === target.instance,
+    )
+  }
   if (schedule.scope_mode === "targets") {
     return (schedule.targets || []).some(
       (ref) => ref.cluster === target.cluster && ref.instance === target.instance,
@@ -155,10 +161,17 @@ export function scheduleAppliesToTarget(
 }
 
 export function describeScheduleScopeForTarget(
-  schedule: Pick<MonitorScheduleRecord, "scope_mode" | "targets" | "tags">,
+  schedule: Pick<MonitorScheduleRecord, "scope_mode" | "targets" | "tags" | "machine_ids">,
   target: { cluster: string; instance: string } | null,
 ): string {
   if (schedule.scope_mode === "all_online") return "全部在线目标"
+  if (schedule.scope_mode === "ssh_machines") {
+    const mCount = schedule.machine_ids?.length ?? 0
+    if (mCount > 0) return `托管 SSH 主机 (${mCount} 台)`
+    const tagCount = schedule.tags?.length ?? 0
+    if (tagCount > 0) return `托管 SSH 主机 · 标签 (${tagCount})`
+    return "全部托管 SSH 主机"
+  }
   if (schedule.scope_mode === "tags") {
     const count = schedule.tags?.length ?? 0
     return count > 0 ? `按标签 (${count})` : "按标签筛选"
@@ -218,7 +231,7 @@ export function validateAutomationScheduleInput(input: {
   command: string
   prompt: string
   skills: readonly string[]
-  scopeMode: "all_online" | "targets"
+  scopeMode: "all_online" | "targets" | "ssh_machines"
   hasTarget: boolean
   selectedTargetsCount?: number
 }): string | null {

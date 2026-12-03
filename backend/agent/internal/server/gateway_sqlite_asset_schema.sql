@@ -55,6 +55,13 @@ CREATE TABLE IF NOT EXISTS inventory_machine_credentials (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_inventory_machine_credentials_cred ON inventory_machine_credentials(credential_id, asset_id);
 
+CREATE TABLE IF NOT EXISTS monitor_schedule_machines (
+    schedule_id TEXT NOT NULL REFERENCES monitor_schedules(id) ON DELETE CASCADE,
+    asset_id TEXT NOT NULL,
+    PRIMARY KEY (schedule_id, asset_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_monitor_schedule_machines_asset ON monitor_schedule_machines(asset_id, schedule_id);
+
 CREATE TABLE IF NOT EXISTS inventory_machine_tags (
     asset_id TEXT NOT NULL REFERENCES inventory_machines(asset_id) ON DELETE CASCADE,
     tag TEXT NOT NULL,

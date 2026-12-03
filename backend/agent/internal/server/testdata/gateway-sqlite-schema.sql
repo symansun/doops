@@ -591,6 +591,12 @@ CREATE TABLE monitor_schedules (
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL
 		, skills_json TEXT NOT NULL DEFAULT '[]', prompt TEXT NOT NULL DEFAULT '', command TEXT NOT NULL DEFAULT '', inputs_json TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE monitor_schedule_machines (
+    schedule_id TEXT NOT NULL REFERENCES monitor_schedules(id) ON DELETE CASCADE,
+    asset_id TEXT NOT NULL,
+    PRIMARY KEY (schedule_id, asset_id)
+) STRICT;
+CREATE INDEX idx_monitor_schedule_machines_asset ON monitor_schedule_machines(asset_id, schedule_id);
 CREATE TABLE platform_load_samples (
 			at_ms INTEGER PRIMARY KEY,
 			online_agents INTEGER NOT NULL DEFAULT 0,

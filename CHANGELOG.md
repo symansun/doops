@@ -20,6 +20,10 @@
 
 ### Added
 
+- **无 Agent 主机经受管 SSH 自动定时与批量巡检（`scope_mode: "ssh_machines"`）**：
+  - Gateway 调度引擎与执行接口（`POST /v1/monitor/schedules`、`POST /v1/monitor/runs`）新增 `scope_mode: "ssh_machines"` 与 `machine_ids`（由 `monitor_schedule_machines` 持久化，SQLite / MySQL 双引擎同步建表及运行时自动升级），支持按指定机器、按机器标签或自动覆盖全部已绑定受管 SSH 凭据的主机并发（6 路）执行零 Token 脚本 Skill（`inspect-host` / `host-security` / `machine-workload-discovery`）及只读 Shell 命令。
+  - 脚本经 gzip+base64 无落盘管道下发至远端主机内存执行，认证全程走 Gateway→Agent 私有控制通道 `RuntimeEnvOnly`（按 `SessionID` 隔离，用毕即刻粉碎并标记 `cleaned`，绝不泄露明文）；非管理员与定时调度严格执行目标授权、用户启用状态与 Skill 挂载范围校验，所有检查项、指标与可视化产物统一落入标准 `monitor_runs` / `monitor_run_items` 看板与报告体系。
+  - Web 控制台「机器台账」新增批量工具栏「批量 SSH 巡检」与单机详情「受管 SSH 巡检」弹窗（支持多选内置零 Token Skill、立即执行并一键跳转查看完整报告，或直接保存为周期定时巡检计划）；「自动化 → 定时任务」编辑器新增「托管 SSH 主机（无 Agent）」生效目标选项及可选标签筛选。
 - **多跳 SSH 跳板独立凭据（`JumpHops`）与远程 SSH PTY 参数完整透传**：
   - `doops_terminal op=open` 补齐 `ssh_host`、`ssh_port`、`ssh_user`、`ssh_options`、`jump_hops`、`strict_host_key`、`host_key_mode` 参数定义与转发，不再在 JSON 解码阶段静默丢弃。
   - 纯 Go SSH 引擎支持 `JumpHops` 每跳独立用户名与受管 `AuthHandle` 凭据（含真实双跳内存 SSH 服务端端到端测试）。

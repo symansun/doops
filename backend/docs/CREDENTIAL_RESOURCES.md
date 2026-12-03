@@ -26,6 +26,8 @@ inventory 和 audit。`DOOPS_GATEWAY_SECRET_KEY` 是必需的加密主密钥；G
 - `action: "unbind_credential"`：批量解除机器与受管 SSH 凭据的绑定；
 - `action: "verify_ssh"`：经每台机器绑定的中转 Agent 执行并发只读 SSH 连通性探测（最多 50 台/次，10 秒超时，仅运行 `hostname && uname -sr`），密文严格经 Gateway→Agent 私有控制通道（`RuntimeEnvOnly`）下发并在建立连接后立即粉碎，接口响应与审计记录绝不包含口令或私钥明文。
 
+此外，监控与定时调度引擎（`POST /v1/monitor/schedules`、`POST /v1/monitor/runs`）支持 `scope_mode: "ssh_machines"`（可按 `machine_ids`、`tags` 或自动覆盖全部已绑定受管 SSH 凭据的主机），经各主机绑定的中转 Agent 与 `doops_ssh` 并发执行零 Token 脚本 Skill（如 `inspect-host` / `host-security` / `machine-workload-discovery`）或只读 Shell 命令；定时调度在执行期复检计划创建者启用状态、目标授权与 Skill 挂载范围，执行结束后立即粉碎 `RuntimeEnvOnly` 句柄并标记对应物化记录为 `cleaned`。
+
 受管 `opaque` 凭据吊销时（含在线/离线强制吊销），Gateway 在同一事务内自动清理所有指向该凭据的 `inventory_machine_credentials` 绑定；已吊销凭据不可再绑定到机器。通过 `GET /v1/assets/machines?credential_id=<id>` 可按凭据反查所有已绑定主机（遵循当前用户的机器可见性隔离）。既有 `machine_login` 保管域仅作为历史只读/兼容回退保留，新接入与轮换统一通过凭据中心的 `opaque` 凭据生命周期（创建 → 写入版本 → 授权中转 Agent 目标 `opaqueSecret` → 验证 → 激活 → 绑定机器）管理。台账标签只用于发现资产，不授予 SSH 或目标权限。
 
 ### 目标清单中的凭据引用
