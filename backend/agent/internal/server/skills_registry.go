@@ -491,6 +491,16 @@ func (s *GatewayStore) ListPlatformSkills(ctx context.Context, auth TokenAuth, s
 		s.reconcileSkillDiskState(ctx, &out[i], includeBody)
 	}
 	s.hydrateSkillTargetPolicies(ctx, auth, isAdmin, out)
+	if !isAdmin {
+		visible := make([]platformSkillRecord, 0, len(out))
+		for _, rec := range out {
+			if rec.Scope == "system" && rec.TargetMode == skillTargetModeTargets && len(rec.TargetBindings) == 0 {
+				continue
+			}
+			visible = append(visible, rec)
+		}
+		out = visible
+	}
 	return out, nil
 }
 
@@ -510,6 +520,9 @@ func (s *GatewayStore) GetPlatformSkill(ctx context.Context, auth TokenAuth, slu
 	s.reconcileSkillDiskState(ctx, &rec, true)
 	single := []platformSkillRecord{rec}
 	s.hydrateSkillTargetPolicies(ctx, auth, isAdmin, single)
+	if !isAdmin && single[0].Scope == "system" && single[0].TargetMode == skillTargetModeTargets && len(single[0].TargetBindings) == 0 {
+		return platformSkillRecord{}, sql.ErrNoRows
+	}
 	return single[0], nil
 }
 

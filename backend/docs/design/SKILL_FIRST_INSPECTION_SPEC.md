@@ -49,7 +49,7 @@ Gateway 侧目录 `<dbDir>/skills/<slug>/` 经内部工具 `doops_skill_sync` �
 - `slug` 仅允许 `^[a-z0-9][a-z0-9-]{0,62}$`。
 - 所有附属路径必须为安全相对路径：每一级路径段均须匹配 `^[A-Za-z0-9][A-Za-z0-9._-]*$`（禁止绝对路径、`..`、隐藏段、空白与 Shell 元字符，禁止覆盖 `SKILL.md`）。`skillScriptCommand` 组装执行命令时对 `slug` 与 `entrypoint` 均做单引号转义并在执行前复检。
 - 单个 Skill 总大小上限 `1 MiB`，最多 `16` 个附属文件。
-- 跨用户与定时调度隔离：非管理员仅可见系统 Skill（`scope=system`）与本人上传的自定义 Skill（`owner_id == user`）；批量或单点同步（`action=sync`）与手动巡检（`POST /v1/monitor/runs`）仅允许下发/执行系统 Skill 或调用者本人拥有的自定义 Skill（管理员批量同步亦不会把其他用户的自定义 Skill 推送到 Agent）；定时巡检计划（`monitor_schedules`）与 `scheduled` 调度运行支持系统 Skill，以及满足严格失败关闭条件的管理员自有自定义 Skill（必须为平台管理员本人拥有、`scope_mode=targets` 且所选每个目标均已通过 `SkillAllowedOnTarget` 挂载；否则返回 `400 custom_skill_schedule_forbidden`、`400 custom_skill_schedule_requires_targets` 或 `400 skill_target_not_bound`，运行期同样按计划创建者仍为管理员且拥有该 Skill 复检）。
+- 跨用户与定时调度隔离：非管理员仅可见未绑定特定目标的系统 Skill（`scope=system` 且 `target_mode=all`）、至少绑定到其已授权目标之一的系统 Skill（`scope=system` 且 `target_mode=targets` 且过滤后可见目标非空；否则列表隐藏、详情返回 `404 skill_not_found`、应用中心插件同步隐藏），以及本人上传的自定义 Skill（`owner_id == user`，即便尚未绑定目标仍对本人可见以便管理）；批量或单点同步（`action=sync`）与手动巡检（`POST /v1/monitor/runs`）仅允许下发/执行上述可见的系统 Skill 或调用者本人拥有的自定义 Skill（管理员批量同步亦不会把其他用户的自定义 Skill 推送到 Agent）；定时巡检计划（`monitor_schedules`）与 `scheduled` 调度运行支持系统 Skill，以及满足严格失败关闭条件的管理员自有自定义 Skill（必须为平台管理员本人拥有、`scope_mode=targets` 且所选每个目标均已通过 `SkillAllowedOnTarget` 挂载；否则返回 `400 custom_skill_schedule_forbidden`、`400 custom_skill_schedule_requires_targets` 或 `400 skill_target_not_bound`，运行期同样按计划创建者仍为管理员且拥有该 Skill 复检）。非管理员读取监控概览（`GET /v1/monitor/overview`）、计划列表（`GET /v1/monitor/schedules`）与巡检记录（`GET /v1/monitor/runs` 及详情）时，计划数、运行总数、多目标计划的目标清单以及跨多目标巡检记录的汇总计数、状态与摘要均严格按当前用户的已授权目标范围重算与脱敏，不透出平台全局计数或其他租户目标信息。
 
 ### 2.2 `SKILL.md` Frontmatter 约定
 
