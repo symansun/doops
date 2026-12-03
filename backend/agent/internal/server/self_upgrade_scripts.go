@@ -490,9 +490,36 @@ def identities(path, account_namespace, account):
 
 
 try:
-    authentication = json.loads(subprocess.check_output(
-        ["kubectl", "auth", "whoami", "-o", "json"], timeout=30,
-    ))
+    try:
+        authentication = json.loads(subprocess.check_output(
+            ["kubectl", "auth", "whoami", "-o", "json"],
+            stderr=subprocess.STDOUT,
+            timeout=30,
+        ))
+    except subprocess.CalledProcessError as exc:
+        source_is_account = os.environ.get("DOOPS_UPGRADE_KUBECONFIG_SOURCE") == "serviceAccount"
+        output = (exc.output or b"").decode("utf-8", "replace")
+        if not source_is_account or "SelfSubjectReview" not in output:
+            raise
+        pod = json.loads(subprocess.check_output(
+            ["kubectl", "-n", namespace, "get", "pod", os.environ["HOSTNAME"], "-o", "json"],
+            timeout=30,
+        ))
+        pod_spec = pod.get("spec") or {}
+        account = pod_spec.get("serviceAccountName") or "default"
+        if not account or pod_spec.get("automountServiceAccountToken") is False:
+            refuse("the controller Pod does not expose a ServiceAccount token")
+        token_dir = "/var/run/secrets/kubernetes.io/serviceaccount"
+        if not all(os.path.exists(os.path.join(token_dir, name)) for name in ("namespace", "token", "ca.crt")):
+            refuse("the controller ServiceAccount token mount is incomplete")
+        with open(os.path.join(token_dir, "namespace"), encoding="utf-8") as fh:
+            token_namespace = fh.read().strip()
+        if token_namespace != namespace:
+            refuse("the controller ServiceAccount token namespace does not match the release")
+        if identities(before_path, namespace, account) != identities(after_path, namespace, account):
+            refuse("Helm would change the controller ServiceAccount or its RBAC bindings")
+        print("controller_rbac=unchanged identity_source=serviceAccount")
+        raise SystemExit(0)
     username = ((authentication.get("status") or {}).get("userInfo") or {}).get("username")
     if not isinstance(username, str) or not username:
         refuse("Kubernetes did not return the controller authentication identity")
