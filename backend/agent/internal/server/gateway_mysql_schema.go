@@ -60,6 +60,9 @@ var (
 	// SKB-01: runtime table upgrade for platform_skill_policies and platform_skill_target_bindings.
 	errGatewayMySQLSkillBindingInspect = errors.New("mysql_skill_binding_tables_inspect_failed")
 	errGatewayMySQLSkillBindingUpgrade = errors.New("mysql_skill_binding_tables_upgrade_failed")
+	// MCB-01: runtime table upgrade for inventory_machine_credentials.
+	errGatewayMySQLMachineCredInspect = errors.New("mysql_machine_credentials_table_inspect_failed")
+	errGatewayMySQLMachineCredUpgrade = errors.New("mysql_machine_credentials_table_upgrade_failed")
 
 	gatewayMySQLIdentPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 )
@@ -566,6 +569,37 @@ func gatewayMySQLEnsureSkillBindingTables(ctx context.Context, db *sql.DB) ([]st
 		created = append(created, spec.table)
 	}
 	return created, nil
+}
+
+// gatewayMySQLEnsureMachineCredentialTables creates inventory_machine_credentials
+// on already-installed MySQL databases.
+func gatewayMySQLEnsureMachineCredentialTables(ctx context.Context, db *sql.DB) ([]string, error) {
+	const table = "inventory_machine_credentials"
+	var present int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.TABLES
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND TABLE_TYPE = 'BASE TABLE'`,
+		table).Scan(&present); err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", errGatewayMySQLMachineCredInspect, table, err)
+	}
+	if present > 0 {
+		return nil, nil
+	}
+	const ddl = `CREATE TABLE IF NOT EXISTS inventory_machine_credentials (
+    asset_id VARCHAR(128) NOT NULL,
+    credential_id VARCHAR(64) NOT NULL,
+    ssh_port BIGINT NOT NULL DEFAULT 22 CHECK (ssh_port BETWEEN 1 AND 65535),
+    username VARCHAR(128) NOT NULL DEFAULT '',
+    updated_by VARCHAR(64) NOT NULL DEFAULT '',
+    updated_at VARCHAR(64) NOT NULL DEFAULT '',
+    PRIMARY KEY (asset_id),
+    FOREIGN KEY (asset_id) REFERENCES inventory_machines(asset_id) ON DELETE CASCADE,
+    FOREIGN KEY (credential_id) REFERENCES credentials(id),
+    KEY idx_inventory_machine_credentials_cred (credential_id, asset_id)
+) ENGINE=InnoDB`
+	if _, err := db.ExecContext(ctx, ddl); err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", errGatewayMySQLMachineCredUpgrade, table, err)
+	}
+	return []string{table}, nil
 }
 
 // gatewayMySQLEnsurePluginPhase2Columns adds the PLG-02 declarative UI manifest

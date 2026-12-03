@@ -153,6 +153,32 @@ func (h *GatewayHub) prepareMachineVaultSSHAuth(
 	cluster, instance, sessionID string,
 	req sshLoginResolveRequest,
 ) (*preparedSSHAuth, error) {
+	// Prefer a managed opaque credential bound in inventory_machine_credentials
+	// so 1-to-N credential reuse, rotation, and revocation flow through the
+	// standard Credentials Center lifecycle.
+	if managed, mErr := h.store.resolveMachineManagedSSHCredential(auth, req.MachineID); mErr != nil {
+		return nil, mErr
+	} else if managed != nil {
+		host := strings.TrimSpace(req.Host)
+		if host == "" {
+			host = managed.Address
+		}
+		port := req.Port
+		if port <= 0 {
+			port = managed.SSHPort
+		}
+		username := strings.TrimSpace(req.Username)
+		if username == "" {
+			username = managed.Username
+		}
+		return h.prepareManagedCredentialSSHAuth(ctx, auth, cluster, instance, sessionID, sshLoginResolveRequest{
+			Host:          host,
+			Port:          port,
+			Username:      username,
+			CredentialRef: managed.CredentialID,
+		})
+	}
+
 	login, err := h.store.resolveMachineLogin(auth, req.MachineID, req.Username)
 	if err != nil {
 		return nil, err

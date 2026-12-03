@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -21,6 +22,12 @@ type machineInventoryRequest struct {
 	ExpectedRevision *int64                 `json:"expected_revision"`
 	PreviewToken     *string                `json:"preview_token"`
 	CSV              *string                `json:"csv"`
+	AssetIDs         []string               `json:"asset_ids,omitempty"`
+	CredentialID     string                 `json:"credential_id,omitempty"`
+	SSHPort          *int                   `json:"ssh_port,omitempty"`
+	Username         *string                `json:"username,omitempty"`
+	Cluster          *string                `json:"cluster,omitempty"`
+	Instance         *string                `json:"instance,omitempty"`
 }
 
 type machineInventoryProblem struct {
@@ -74,6 +81,14 @@ func readInventoryRequest(w http.ResponseWriter, r *http.Request) (machineInvent
 		if req.CSV == nil || req.Machine != nil || req.ExpectedRevision != nil {
 			return req, machineBadRequest("invalid_inventory_request", "expected a csv string")
 		}
+	case "bind_credential":
+		if req.Machine != nil || req.CSV != nil || req.PreviewToken != nil || req.Scope != nil || req.ExpectedRevision != nil {
+			return req, machineBadRequest("invalid_inventory_request", "unexpected field for bind_credential")
+		}
+	case "unbind_credential", "verify_ssh":
+		if req.Machine != nil || req.CSV != nil || req.PreviewToken != nil || req.Scope != nil || req.ExpectedRevision != nil || req.CredentialID != "" || req.SSHPort != nil || req.Username != nil || req.Cluster != nil || req.Instance != nil {
+			return req, machineBadRequest("invalid_inventory_request", "unexpected field for "+req.Action)
+		}
 	default:
 		return machineInventoryRequest{}, machineBadRequest("invalid_inventory_request", "unsupported inventory action")
 	}
@@ -96,7 +111,11 @@ func (h *GatewayHub) HandleMachineInventory(w http.ResponseWriter, r *http.Reque
 		result, err = h.store.readMachineInventory(r, auth)
 	case http.MethodPost:
 		req, parseErr := readInventoryRequest(w, r)
-		result, err = h.store.postMachineInventory(r.Context(), auth, req, parseErr)
+		if parseErr == nil && req.Action == "verify_ssh" {
+			result, err = h.verifyMachineInventorySSH(r.Context(), auth, req)
+		} else {
+			result, err = h.store.postMachineInventory(r.Context(), auth, req, parseErr)
+		}
 	default:
 		w.Header().Set("Allow", "GET, POST")
 		err = machineInventoryProblem{http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed"}
@@ -154,6 +173,16 @@ func (s *GatewayStore) readMachineInventory(r *http.Request, auth TokenAuth) (an
 		return nil, err
 	}
 	populateMachineSampleTimestamps(tx, machines)
+	populateMachineSSHCredentials(tx, machines)
+	if credFilter := strings.TrimSpace(query.Get("credential_id")); credFilter != "" {
+		filtered := make([]inventoryMachine, 0, len(machines))
+		for _, m := range machines {
+			if m.SSHCredential != nil && (m.SSHCredential.CredentialID == credFilter || m.SSHCredential.CredentialName == credFilter) {
+				filtered = append(filtered, m)
+			}
+		}
+		machines = filtered
+	}
 	return map[string]any{"machines": machines}, nil
 }
 
@@ -203,7 +232,7 @@ func (s *GatewayStore) postMachineInventory(ctx context.Context, auth TokenAuth,
 	// Action is from the decoder's allowlist. Invalid payloads get a fixed label.
 	action := "request"
 	switch req.Action {
-	case "create", "update", "preview", "import":
+	case "create", "update", "preview", "import", "bind_credential", "unbind_credential":
 		action = req.Action
 	}
 	event := AuditEvent{UserID: auth.UserID, TokenID: auth.TokenID, Action: GatewayAction("inventory:machine:" + action), Session: "machine-inventory"}
@@ -247,7 +276,19 @@ func (s *GatewayStore) applyMachineInventory(ctx context.Context, auth TokenAuth
 	}
 	var result any
 	finish := AuditFinish{Status: "success"}
-	if req.Machine != nil {
+	if req.Action == "bind_credential" {
+		res, fin, err := s.applyMachineBindCredential(tx, auth, req)
+		if err != nil {
+			return nil, err
+		}
+		result, finish = res, fin
+	} else if req.Action == "unbind_credential" {
+		res, fin, err := s.applyMachineUnbindCredential(tx, req)
+		if err != nil {
+			return nil, err
+		}
+		result, finish = res, fin
+	} else if req.Machine != nil {
 		m, err := saveInventoryMachine(tx, *req.Machine, req.ExpectedRevision)
 		if err != nil {
 			return nil, err

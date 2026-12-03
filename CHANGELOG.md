@@ -8,6 +8,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- **机器台账与受管凭据中心打通（1 对 N 受管 SSH 凭据绑定 + 实时只读连通性校验）**：
+  - Gateway 新增 `inventory_machine_credentials` 映射表（SQLite 与 MySQL 双引擎同步建表及运行时自动升级），支持 `POST /v1/assets/machines` 的 `bind_credential`（单台/批量最多 200 台绑定同一份受管 `opaque` 凭据，并可同事务绑定中转 Agent 节点、自定义 SSH 端口与可选登录用户名覆写）、`unbind_credential`（批量解绑）与 `verify_ssh`（批量最多 50 台并发只读 SSH 探测 `hostname && uname -sr`，全程经 Gateway 私有控制通道 `RuntimeEnvOnly` 下发密文句柄并在执行后立即粉碎，零明文泄露）；`GET /v1/assets/machines` 支持 `?credential_id=` 反查并回传 `ssh_credential` 状态（含 `active_version` 与 `grant_ready`）。
+  - 既有机器 SSH 认证解析链路（`prepareMachineVaultSSHAuth`）自动优先解析机器绑定的受管 `opaque` 凭据并平滑兼容历史登录保管域；吊销受管凭据时所有吊销路径自动级联清理关联的 `inventory_machine_credentials` 绑定记录。
+  - Web 控制台「凭据管理」在通用密钥（`opaque`）表单中新增「主机 SSH（密码）」与「主机 SSH（私钥）」快捷预设（私钥自动切换多行输入，提交或关闭立即清空敏感态）；「机器台账」新增多选勾选与批量工具栏（批量绑定受管 SSH 凭据、批量验证 SSH 连通、批量解绑凭据）、行内受管凭据徽章、内联 SSH 校验结果表及单机详情绑定/测试/解绑入口。
+
 ## [0.3.98] — 2026-12-03
 
 ### Security

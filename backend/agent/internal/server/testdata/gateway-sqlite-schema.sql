@@ -442,6 +442,15 @@ CREATE TABLE inventory_machine_login_accounts (
     version_id TEXT NOT NULL UNIQUE REFERENCES credential_versions(id),
     PRIMARY KEY (asset_id, username)
 ) STRICT;
+CREATE TABLE inventory_machine_credentials (
+    asset_id TEXT NOT NULL PRIMARY KEY REFERENCES inventory_machines(asset_id) ON DELETE CASCADE,
+    credential_id TEXT NOT NULL REFERENCES credentials(id),
+    ssh_port INTEGER NOT NULL DEFAULT 22 CHECK (ssh_port BETWEEN 1 AND 65535),
+    username TEXT NOT NULL DEFAULT '',
+    updated_by TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE INDEX idx_inventory_machine_credentials_cred ON inventory_machine_credentials(credential_id, asset_id);
 CREATE TABLE inventory_machine_login_key (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     key_mac TEXT NOT NULL
