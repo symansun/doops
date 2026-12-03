@@ -69,9 +69,54 @@ func redactSecretText(s string) string {
 	return b.String()
 }
 
+var redactionMarkersLower = []string{
+	"private key", "://", "bearer", "basic", "?", "&", "=", "--",
+	"eyj", "akia", "asia", "aida", "aroa", "ghp_", "github_pat_",
+	"glpat-", "xox", "aiza", "sk-", "pk_", "token", "secret",
+	"cookie", "password", "passwd", "api_key", "api-key",
+}
+
 func redactionMayContainSecret(s string) bool {
-	for _, marker := range []string{"PRIVATE KEY", "://", "Bearer", "Basic", "?", "&", "=", "--", "eyJ", "AKIA", "ASIA", "AIDA", "AROA", "ghp_", "github_pat_", "glpat-", "xox", "AIza", "sk-", "pk_", "token", "secret", "cookie", "password", "api_key", "api-key"} {
-		if strings.Contains(s, marker) || strings.Contains(strings.ToLower(s), strings.ToLower(marker)) {
+	for _, marker := range redactionMarkersLower {
+		if containsFoldASCII(s, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// containsFoldASCII performs a zero-allocation case-insensitive substring check
+// where needle is already lowercase ASCII.
+func containsFoldASCII(haystack, needleLower string) bool {
+	n := len(needleLower)
+	if n == 0 {
+		return true
+	}
+	if len(haystack) < n {
+		return false
+	}
+	first := needleLower[0]
+	limit := len(haystack) - n
+	for i := 0; i <= limit; i++ {
+		c := haystack[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != first {
+			continue
+		}
+		matched := true
+		for j := 1; j < n; j++ {
+			hc := haystack[i+j]
+			if hc >= 'A' && hc <= 'Z' {
+				hc += 'a' - 'A'
+			}
+			if hc != needleLower[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
 			return true
 		}
 	}

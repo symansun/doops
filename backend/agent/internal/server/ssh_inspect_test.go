@@ -23,8 +23,9 @@ func TestSSHInspectOutputSchema(t *testing.T) {
 }
 func TestSSHInspectSecurityFingerprints(t *testing.T) {
 	r := &SSHInspectReport{Checks: []map[string]interface{}{}}
-	parseSSHInspectOutput("security", []byte("kptr_restrict=2\nabc /etc/passwd"), r)
-	if len(r.Checks) != 1 || r.Checks[0]["name"] != "kptr_restrict" {
+	hash := strings.Repeat("a", 64)
+	parseSSHInspectOutput("security", []byte("kptr_restrict=2\n"+hash+"  /etc/passwd\nabc /etc/invalid"), r)
+	if len(r.Checks) != 2 || r.Checks[0]["name"] != "kptr_restrict" || r.Checks[1]["name"] != "/etc/passwd_fingerprint" || r.Checks[1]["value"] != hash {
 		t.Fatalf("checks=%v", r.Checks)
 	}
 }

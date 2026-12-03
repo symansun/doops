@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -39,6 +40,12 @@ func newSSHHostKeyCallback(spec sshDialSpec) (ssh.HostKeyCallback, error) {
 	if strict == "no" || path == "/dev/null" {
 		return func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			sshHostKeyDiagnostic("host_key_check=disabled", key)
+			return nil
+		}, nil
+	}
+	if strict == "" {
+		return func(hostname string, _ net.Addr, key ssh.PublicKey) error {
+			sshHostKeyDiagnostic(fmt.Sprintf("host_key_check=legacy_unset host=%s observed_fp=%s", hostname, ssh.FingerprintSHA256(key)), key)
 			return nil
 		}, nil
 	}
@@ -99,7 +106,7 @@ func appendKnownHostAtomic(path, hostname string, key ssh.PublicKey) error {
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	line := knownhosts.HashHostname(hostname) + " " + string(ssh.MarshalAuthorizedKey(key))
+	line := knownhosts.HashHostname(hostname) + " " + strings.TrimRight(string(ssh.MarshalAuthorizedKey(key)), "\r\n")
 	if len(data) > 0 && data[len(data)-1] != '\n' {
 		data = append(data, '\n')
 	}
@@ -125,4 +132,10 @@ func appendKnownHostAtomic(path, hostname string, key ssh.PublicKey) error {
 	return os.Rename(tmpName, path)
 }
 
-func sshHostKeyDiagnostic(message string, key ssh.PublicKey) { _ = message; _ = key }
+func sshHostKeyDiagnostic(message string, key ssh.PublicKey) {
+	if key != nil {
+		log.Printf("[ssh-hostkey] %s key_type=%s", message, key.Type())
+		return
+	}
+	log.Printf("[ssh-hostkey] %s", message)
+}

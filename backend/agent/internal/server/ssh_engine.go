@@ -228,7 +228,10 @@ func dialSSH(ctx context.Context, spec sshDialSpec) (*sshConnection, error) {
 					closeJumps()
 					return nil, fmt.Errorf("jump_auth_failed hop=%d: %w", index+1, authErr)
 				}
-				h.Username, h.Password, h.PrivateKeyPEM, h.Passphrase = consumed.Username, consumed.Password, consumed.PrivateKey, consumed.Passphrase
+				if strings.TrimSpace(h.Username) == "" && consumed.Username != "" {
+					h.Username = consumed.Username
+				}
+				h.Password, h.PrivateKeyPEM, h.Passphrase = consumed.Password, consumed.PrivateKey, consumed.Passphrase
 				defer consumed.Wipe()
 			}
 			host := strings.TrimSpace(h.Host)

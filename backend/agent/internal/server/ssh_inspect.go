@@ -35,7 +35,7 @@ var sshInspectCommands = map[string]string{
 	"ports":    "(ss -H -lntup 2>/dev/null || netstat -lntu 2>/dev/null) | head -64",
 	"who":      "who | head -32",
 	"process":  "(ps -eo pid,comm,%cpu,rss,state --sort=-%cpu 2>/dev/null || ps -eo pid,comm) | head -11; cat /proc/sys/kernel/random/boot_id",
-	"security": "for f in kptr_restrict dmesg_restrict randomize_va_space protected_hardlinks protected_symlinks tcp_syncookies; do printf '%s=' \"$f\"; cat /proc/sys/kernel/$f 2>/dev/null; done; sha256sum /etc/passwd /etc/group",
+	"security": "for pair in kptr_restrict:/proc/sys/kernel/kptr_restrict dmesg_restrict:/proc/sys/kernel/dmesg_restrict randomize_va_space:/proc/sys/kernel/randomize_va_space protected_hardlinks:/proc/sys/fs/protected_hardlinks protected_symlinks:/proc/sys/fs/protected_symlinks tcp_syncookies:/proc/sys/net/ipv4/tcp_syncookies; do k=${pair%%:*}; p=${pair#*:}; printf '%s=' \"$k\"; cat \"$p\" 2>/dev/null; printf '\n'; done; sha256sum /etc/passwd /etc/group 2>/dev/null",
 }
 
 func runSSHHostInspect(ctx context.Context, spec sshDialSpec, opts sshInspectOptions) (*SSHInspectReport, error) {
@@ -143,8 +143,8 @@ func parseSSHInspectOutput(name string, out []byte, r *SSHInspectReport) {
 				r.Checks = append(r.Checks, map[string]interface{}{"name": f[0], "status": "pass", "value": strings.TrimSpace(f[1])})
 			} else {
 				f := strings.Fields(line)
-				if len(f) == 2 && len(f[1]) == 64 {
-					r.Checks = append(r.Checks, map[string]interface{}{"name": f[0] + "_fingerprint", "status": "pass", "value": f[1]})
+				if len(f) == 2 && len(f[0]) == 64 {
+					r.Checks = append(r.Checks, map[string]interface{}{"name": f[1] + "_fingerprint", "status": "pass", "value": f[0]})
 				}
 			}
 		}
