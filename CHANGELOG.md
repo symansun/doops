@@ -8,6 +8,12 @@
 
 ## [Unreleased]
 
+## [0.3.106] — 2026-12-04
+
+### Fixed
+
+- **修复 Web 控制台 CI 中 `agent-attachments.test.mjs` 冷构建 Gateway 超时问题**：为 `.github/workflows/ci.yml` 的 `Web console checks` 任务补充固定版本 Go 工具链与模块缓存，并将测试内 `go build` 超时由 60s 提升至 180s，消除冷缓存下载依赖触发 `ETIMEDOUT` 阻断发布门禁的问题。
+
 ## [0.3.105] — 2026-12-04
 
 ### Security
