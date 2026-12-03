@@ -175,19 +175,19 @@ func TestTenantIsolationMonitorOverviewSchedulesAndRunProjection(t *testing.T) {
 
 	// Seed 2 runs: one admin-only critical run, and one multi-target run (admin critical + node-b warning).
 	adminRun := monitorRunRecord{
-		ID:            "run_admin_only",
-		TriggerKind:   "scheduled",
-		TriggeredBy:   "system",
-		Status:        "critical",
-		Skills:        []string{"inspect-host"},
-		TotalTargets:  1,
-		TotalAssets:   1,
-		FailedChecks:  1,
-		PassedChecks:  2,
-		StartedAtMs:   nowMs - 8000,
-		FinishedAtMs:  nowMs - 7000,
-		DurationMs:    1000,
-		Summary:       "发现 1 项严重异常、0 项告警，通过 2 项",
+		ID:           "run_admin_only",
+		TriggerKind:  "scheduled",
+		TriggeredBy:  "system",
+		Status:       "critical",
+		Skills:       []string{"inspect-host"},
+		TotalTargets: 1,
+		TotalAssets:  1,
+		FailedChecks: 1,
+		PassedChecks: 2,
+		StartedAtMs:  nowMs - 8000,
+		FinishedAtMs: nowMs - 7000,
+		DurationMs:   1000,
+		Summary:      "发现 1 项严重异常、0 项告警，通过 2 项",
 	}
 	if err := f.store.CreateMonitorRun(ctx, adminRun); err != nil {
 		t.Fatalf("create adminRun: %v", err)
