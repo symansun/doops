@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+## [0.3.103] — 2026-12-04
+
 ### Added
 
 - **无 Agent 主机经受管 SSH 自动定时与批量巡检（`scope_mode: "ssh_machines"`）**：
