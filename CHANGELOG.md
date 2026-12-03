@@ -6,6 +6,26 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+- 将 `inspect-crypto-mining` 从 AI-only 提示词执行改为 Agent 本机确定性只读脚本，复用主机安全扫描能力并输出独立 `crypto_*` 指标，避免因模型超时导致挖矿巡检没有当天数据。
+- 资产查询支持动态 `attributes` 字段，后端保留旧 `details` 兼容结构，支持数字、布尔值、数组和嵌套对象，控制台支持动态搜索、可读展示与敏感字段掩码。
+- 修复定时巡检执行失败只写日志的问题。执行异常现在会持久化为终态失败运行、失败执行项和脱敏原因，调度领取失败会留下失败审计记录。新增 Gateway 全量 MongoDB 迁移契约，明确 Mongo-only 启动、离线校验、切换与回滚门禁，未实现前继续拒绝 `DOOPS_GATEWAY_STORE=mongodb`。
+
+### Added
+
+- 容器云资产纳管复用集群资产台账与在线 Agent 发现流程，已将浙音主集群 `doops-zheyin/node-239` 作为首个真实集群纳管。
+- 扩展 `inspect-k8s-cluster` Skill 的只读集群画像与指标采集，覆盖节点压力和可分配容量、Namespace、Pod Pending/Failed/累计重启、Deployment/StatefulSet/DaemonSet、PVC、Service、Ingress、Job/CronJob、Warning 事件以及节点和 Pod 实时用量。
+- 巡检控制台新增全部 Deployment、StatefulSet、DaemonSet、Job 与 CronJob 的逐项清单，支持按名称、命名空间和状态筛选，副本数与资源状态按实际 API 结果展示。
+
+### Fixed
+
+- 修复巡检 Skill AI 路径失败后错误改跑脚本、定时计划授权绕过、停用计划可触发、无目标执行成功、失效 Skill 静默跳过和运行记录越权可见问题。
+- 将 Agent enrollment 改为默认严格校验，关闭未确认 Agent 通过 `cluster/instance` 冒认目标的默认路径。
+
+- 修复 Skill-First 巡检在 AI 驱动路径不可用时错误改跑包内脚本的问题。现在保留真实的 Agent 执行模式和明确失败原因，避免把模式失败伪装成脚本巡检结果。
+- 修复定时巡检以 `system` 身份绕过目标授权的问题。定时执行按计划创建者当前有效的目标授权重新解析目标，授权撤销后不再继续下发巡检。
+
 ## [0.3.90] — 2026-11-30
 
 ### Added

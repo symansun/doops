@@ -84,6 +84,13 @@ var builtinSystemSkills = []defaultSystemSkillSpec{
 		Category:    "inspection",
 	},
 	{
+		Slug:        "inspect-crypto-mining",
+		Name:        "集群与主机挖矿行为安全巡检 Skill",
+		Description: "通过 Agent 确定性只读脚本扫描挖矿进程、异常临时进程和主机安全线索。",
+		Category:    "security",
+		Entrypoint:  "scripts/inspect.sh",
+	},
+	{
 		Slug:        "inspect-proxy-evasion",
 		Name:        "主机违规代理与内网穿透巡检 Skill",
 		Description: "由系统驱动 Agent Skill 检查主机是否存在未备案代理/翻墙/穿透进程（clash、v2ray、xray、frpc、trojan 等）及异常监听端口。",

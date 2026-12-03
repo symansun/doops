@@ -107,7 +107,7 @@ Skill 包根目录可选附带 `plugin.yaml`（前端 L2 声明式工作台清�
 - `exec_mode=auto` 且本次传入自定义 `prompt` ⇒ `dispatch_mode=agent`；
 - `exec_mode=script` ⇒ `dispatch_mode=script`；`exec_mode=agent` ⇒ `dispatch_mode=agent`。
 
-`dispatch_mode` 只记录**调度决策**，不记录执行中途的降级。AI 驱动路径在 `doops_agent_prompt` 失败且包内有可执行脚本时会降级为脚本直跑，此时 `collector_method=skill_script`、`evidence.script` 与 `evidence.fallback_from_ai` 记录真实执行路径，而 `dispatch_mode` 保持 `agent`（不丢失「本应按 AI 调度」这一事实）。运维与前端判断「到底跑了什么」看 `collector_method` 与实际产物，判断「本应怎么调度」看 `dispatch_mode`。
+`dispatch_mode` 记录本次唯一允许的执行路径。AI 驱动路径调用 `doops_agent_prompt` 失败时，巡检项必须保留 `collector_method=agent_skill`，并以 `skill_synced_ai_unavailable` 等明确原因结束。不得把 AI 失败改写成脚本成功，也不得以另一种执行模式覆盖原始失败。
 
 ### 2.4 系统预置 Skill 包（全部真实可运行、可编辑）
 
@@ -115,7 +115,7 @@ Skill 包根目录可选附带 `plugin.yaml`（前端 L2 声明式工作台清�
 |---|---|---|
 | `inspect-vm-host` | `scripts/inspect.sh`（脚本直跑 / 可切换 AI） | 只读读取 OS、内核、uptime、真实 `hostPID`/容器视角、load、CPU/核数、内存、**按底层文件系统/设备去重的磁盘挂载点（禁止多挂载点重复累加）**、物理块设备磁盘 I/O 与延迟、物理网卡实时吞吐（`/proc/net/dev`）、NVIDIA GPU 利用率/显存/温度（检出 GPU 时）、进程/僵尸进程及 Top CPU/内存短名进程、sysctl 基线、账户文件指纹 |
 | `inspect-container-runtime` | `scripts/inspect.sh`（脚本直跑 / 可切换 AI） | 自动探测 `docker` / `nerdctl` / `podman`，采集运行中容器状态、CPU、内存与 `memory_limit` 占比 |
-| `inspect-k8s-cluster` | `scripts/inspect.sh` + `required_mcp: doops` | 只读调用 `kubectl` 检查 Node Ready/压力、异常与高重启 Pod、Deployment/StatefulSet 副本、PVC、近期 Warning 事件，以及 `kubectl top` 节点（`node_usage`）与 Top 40 Pod（`pod_usage`）实时 CPU/内存 |
+| `inspect-k8s-cluster` | `scripts/inspect.sh` + `required_mcp: doops` | 只读调用 `kubectl` 检查容器云集群资产画像、Node Ready/压力与可分配容量、Namespace、异常与高重启 Pod、Deployment/StatefulSet/DaemonSet 副本及完整 `workload_inventory`、PVC、Service、Ingress、Job/CronJob 及完整 `batch_inventory`、近期 Warning 事件，以及 `kubectl top` 节点（`node_usage`）与 Top 40 Pod（`pod_usage`）实时 CPU/内存；各类资源读取失败必须保留 warning 证据，不得写成 0 |
 | `inspect-app-web` | `scripts/inspect.sh` | 检查本机监听端口、Nginx 配置/状态及 HTTP/HTTPS 端点探测（Gateway 自动将该目标在资源目录已登记的 `website` 站点注入 `DOOPS_INSPECT_URLS`，最多 12 个且禁凭据/查询串） |
 | `inspect-database` | `SKILL.md` + `required_mcp: dosql`（AI 驱动） | 通过受管 `dosql` MCP 只读巡检数据库连通性、慢查询/锁/表空间，凭据不落脚本 |
 | `inspect-ssh-host` | `SKILL.md`（AI 驱动 / 可扩展脚本） | 通过受管 SSH 路径对无 Agent 主机执行只读基线检查 |
@@ -123,6 +123,7 @@ Skill 包根目录可选附带 `plugin.yaml`（前端 L2 声明式工作台清�
 | `inspect-package-vuln` | `scripts/inspect.sh`（脚本直跑 / 可切换 AI） | 检查发行版、内核、待更新安全补丁（`apt`/`dnf`/`yum`/`apk`）与重启需求标记 |
 | `gpu-governance` | `scripts/inspect.sh` + `plugin.yaml`（L2 声明式插件） | 只读探测 NVIDIA GPU 卡数、利用率、显存占比、温度、功耗、ECC 错误与占卡进程短名（支持 `DOOPS_INPUT_WARN_TEMP_C` / `WARN_MEM_PCT` / `INCLUDE_PROCESSES`） |
 | `host-security` | `scripts/inspect.sh` + `plugin.yaml`（L2 声明式插件） | 一站式只读扫描挖矿/临时目录异常进程、违规代理/穿透、SSH 加固基线与待更新补丁（支持 `DOOPS_INPUT_CHECK_PROXY` / `CHECK_UPDATES` / `SENSITIVITY`） |
+| `inspect-crypto-mining` | `scripts/inspect.sh` + `plugin.yaml` | Agent 本机确定性只读扫描挖矿/临时目录异常进程、违规代理/穿透、SSH 加固基线与待更新补丁，输出独立 `crypto_*` 指标，不依赖大模型 |
 | `dns-governance` | `scripts/inspect.sh` + `plugin.yaml`（L2+ 能力插件） | 零 `dig` 依赖纯 Python DNS Wire 巡检本机 BIND/Unbound 监听与语法、公网开放递归（RA）、TCP AXFR 暴露及目录域名解析延迟（联动 `DOOPS_INSPECT_DOMAINS`） |
 | `attack-surface-scan` | `scripts/inspect.sh` + `plugin.yaml`（L2+ 能力插件） | 消费 `DOOPS_INSPECT_URLS` 低速只读检查 OWASP 6 项安全响应头、8 类敏感路径暴露（抗 SPA 200 误报且零正文回显）、公开登录面与可选 `nuclei` 缺口 |
 | `mail-governance` | `scripts/inspect.sh` + `plugin.yaml`（L2+ 能力插件） | 纯 Python DNS Wire 校验邮件域 MX/SPF/DKIM/DMARC、TCP 25/587/993 探活与 IMAPS 证书剩余天数，以及 K8s 邮件 Pod/PVC 健康 |
@@ -139,7 +140,7 @@ Skill 包根目录可选附带 `plugin.yaml`（前端 L2 声明式工作台清�
 |---|---|---|
 | `vm_host` | `inspect-vm-host` | 已覆盖：uptime、CPU/内存、磁盘容量（按底层设备去重）、`host.disk_io`（读 `/proc/diskstats` 物理块设备的读写次数/字节/平均延迟，排除分区与 `loop`/`dm-`/`md` 等虚拟设备；延迟阈值默认 50 ms，对齐 `DiskLatencyWarnMs`）、进程/僵尸、sysctl 基线、登录安全基线 |
 | `ssh_host` | `inspect-ssh-host` | 部分覆盖：包内契约已含 CPU/内存/磁盘/uptime/内核安全基线，但平台当前没有 AI 可见的受管 SSH 通道，只能如实上报 `managed_ssh_channel=unavailable`。能力缺口不在包内容，在 AI 工具白名单（另立任务，不在 SF-09/SF-13 范围） |
-| `k8s_cluster` | `inspect-k8s-cluster` | 已覆盖：apiserver 连通、节点/工作负载/Pod/PVC/事件、`k8s.metrics`（`kubectl top` 取节点与 Pod 实时 CPU/内存；metrics-server 未安装或无权限时该检查记 `warning` 并写明原因，不改变集群健康结论） |
+| `k8s_cluster` | `inspect-k8s-cluster` | 已覆盖：apiserver 连通、集群资产画像、节点/工作负载/Pod/PVC/Service/Ingress/Job/CronJob/事件、节点压力与容量、Pod Pending/Failed/累计重启、控制器未就绪、`k8s.metrics`（`kubectl top` 取节点与 Pod 实时 CPU/内存；metrics-server 未安装或无权限时该检查记 `warning` 并写明原因，不改变集群健康结论） |
 | `container_runtime` | `inspect-container-runtime` | 已覆盖：runtime 可用性、容器内存上限与用量 |
 | `app_service` | `inspect-app-web` | 已覆盖：本机监听、Nginx 配置、HTTP 探活（状态码/延迟/证书剩余天数/安全响应头） |
 | `database_service` | `inspect-database` | 已覆盖：受管数据库只读连通性、活跃连接、锁等待与慢查询概况（AI 驱动，无确定性脚本） |
