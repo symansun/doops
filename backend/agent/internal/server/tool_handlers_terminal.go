@@ -12,6 +12,7 @@ package server
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"strings"
 	"unicode"
 
@@ -148,7 +149,11 @@ func (gw *Gateway) handleToolTerminal(call toolInvocation) {
 			}
 		}
 		if err := gw.terminals.write(sessionID, args.Term, payload); err != nil {
-			writeJSON(buildErrorResponse(reqID, -32603, err.Error()))
+			if errors.Is(err, errTerminalInputTooLarge) {
+				writeJSON(buildErrorResponse(reqID, -32602, err.Error()))
+			} else {
+				writeJSON(buildErrorResponse(reqID, -32603, err.Error()))
+			}
 			return
 		}
 		if summary := terminalAuditSummary(payload); summary != "" {

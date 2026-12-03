@@ -113,6 +113,28 @@ export interface TerminalTargetRef {
 
 export type TerminalFetch = typeof fetch
 
+const TERMINAL_INPUT_CHUNK_BYTES = 32 * 1024
+
+function splitTerminalInput(encoded: string): string[] {
+  if (!encoded) return [encoded]
+  let binary: string
+  try {
+    binary = atob(encoded)
+  } catch {
+    return [encoded]
+  }
+  if (binary.length <= TERMINAL_INPUT_CHUNK_BYTES) return [encoded]
+  const chunks: string[] = []
+  for (let offset = 0; offset < binary.length; ) {
+    let end = Math.min(offset + TERMINAL_INPUT_CHUNK_BYTES, binary.length)
+    while (end < binary.length && (binary.charCodeAt(end) & 0xc0) === 0x80 && end > offset) end -= 1
+    if (end === offset) end = Math.min(offset + TERMINAL_INPUT_CHUNK_BYTES, binary.length)
+    chunks.push(btoa(binary.slice(offset, end)))
+    offset = end
+  }
+  return chunks
+}
+
 export function supportsTerminalLongPoll(payload: TerminalPayload | null | undefined): boolean {
   return payload?.features?.long_poll === true
 }
@@ -223,30 +245,36 @@ export async function terminalRequest(
   options: { signal?: AbortSignal; fetchImpl?: TerminalFetch } = {},
 ): Promise<TerminalPayload> {
   const fetcher = options.fetchImpl ?? consoleFetch
-  const res = await fetcher("/api/terminal-input", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      cluster: target.cluster,
-      instance: target.instance,
-      session_id: sessionId,
-      ...args,
-    }),
-    signal: options.signal,
-  })
-  let payload: (TerminalPayload & { error?: string; code?: number }) | null = null
-  try {
-    payload = (await res.json()) as TerminalPayload & { error?: string; code?: number }
-  } catch {
-    payload = null
+  const chunks = args.op === "input" && typeof args.data === "string" ? splitTerminalInput(args.data) : [null]
+  let lastPayload: TerminalPayload | null = null
+  for (const chunk of chunks) {
+    const requestArgs = chunk === null ? args : { ...args, data: chunk }
+    const res = await fetcher("/api/terminal-input", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        cluster: target.cluster,
+        instance: target.instance,
+        session_id: sessionId,
+        ...requestArgs,
+      }),
+      signal: options.signal,
+    })
+    let payload: (TerminalPayload & { error?: string; code?: number }) | null = null
+    try {
+      payload = (await res.json()) as TerminalPayload & { error?: string; code?: number }
+    } catch {
+      payload = null
+    }
+    if (!res.ok) {
+      throw new TerminalTransportError(payload?.error || `终端调用失败 (${res.status})`, res.status, payload?.code)
+    }
+    if (!payload || typeof payload !== "object") {
+      throw new TerminalTransportError("终端返回了无法解析的结果", 502)
+    }
+    lastPayload = payload
   }
-  if (!res.ok) {
-    throw new TerminalTransportError(payload?.error || `终端调用失败 (${res.status})`, res.status, payload?.code)
-  }
-  if (!payload || typeof payload !== "object") {
-    throw new TerminalTransportError("终端返回了无法解析的结果", 502)
-  }
-  return payload
+  return lastPayload as TerminalPayload
 }
 
 export async function streamTerminalOutput(
