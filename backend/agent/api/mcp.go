@@ -40,16 +40,21 @@ type ShellParams struct {
 // 支持自由透传（host/options）、受管凭据（credential_ref）与机器台账密码（machine_id）。
 // SSHAuthHandle 仅由 Gateway 在内部私有通道物化后注入，禁止客户端直传。
 type SSHParams struct {
-	SessionID         string   `json:"session_id"`
-	Options           []string `json:"options,omitempty"`
-	Host              string   `json:"host,omitempty"`
-	Port              int      `json:"port,omitempty"`
-	Username          string   `json:"username,omitempty"`
-	CredentialRef     string   `json:"credential_ref,omitempty"`
-	MachineID         string   `json:"machine_id,omitempty"`
-	ConnectTimeoutSec int      `json:"connect_timeout_sec,omitempty"`
-	Command           []string `json:"command,omitempty"`
-	SSHAuthHandle     string   `json:"ssh_auth_handle,omitempty"`
+	SessionID         string       `json:"session_id"`
+	Options           []string     `json:"options,omitempty"`
+	Host              string       `json:"host,omitempty"`
+	Port              int          `json:"port,omitempty"`
+	Username          string       `json:"username,omitempty"`
+	CredentialRef     string       `json:"credential_ref,omitempty"`
+	MachineID         string       `json:"machine_id,omitempty"`
+	ConnectTimeoutSec int          `json:"connect_timeout_sec,omitempty"`
+	Command           []string     `json:"command,omitempty"`
+	SSHAuthHandle     string       `json:"ssh_auth_handle,omitempty"`
+	SSHStrictHostKey  string       `json:"ssh_strict_host_key,omitempty"`
+	SSHKnownHostsFile string       `json:"ssh_known_hosts_file,omitempty"`
+	SSHProxyJump      string       `json:"ssh_proxy_jump,omitempty"`
+	SSHHostKeyMode    string       `json:"ssh_host_key_mode,omitempty"`
+	SSHJumpHops       []SSHJumpHop `json:"ssh_jump_hops,omitempty"`
 }
 
 // TerminalParams 用于 doops_terminal 交互式终端（PTY）会话。

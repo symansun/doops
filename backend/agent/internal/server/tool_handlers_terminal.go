@@ -101,6 +101,13 @@ func (gw *Gateway) handleToolTerminal(call toolInvocation) {
 			spec.HostKeyMode = args.SSHHostKeyMode
 			for _, hop := range args.SSHJumpHops {
 				h := sshJumpHopSpec{Host: strings.TrimSpace(hop.Host), Port: hop.Port, Username: strings.TrimSpace(hop.Username), AuthHandle: strings.TrimSpace(hop.AuthHandle), StrictHostKey: hop.StrictHostKey, KnownHostsFile: hop.KnownHostsFile, HostKeyMode: hop.HostKeyMode}
+				h.Password = hop.Password
+				if hop.PrivateKeyPEM != "" {
+					h.PrivateKeyPEM = []byte(hop.PrivateKeyPEM)
+				}
+				if hop.Passphrase != "" {
+					h.Passphrase = []byte(hop.Passphrase)
+				}
 				if hop.ConnectTimeoutSec > 0 {
 					h.ConnectTimeout = time.Duration(hop.ConnectTimeoutSec) * time.Second
 				}
