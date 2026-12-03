@@ -44,7 +44,7 @@ var gatewayMySQLTestTables = []string{
 	"inventory_node_links", "inventory_resource_catalog",
 	"machine_diagnostic_bindings", "machine_diagnostic_samples",
 	"monitor_resource_snapshots", "monitor_run_items", "monitor_runs",
-	"monitor_schedules", "personal_asset_records", "platform_events", "platform_load_samples",
+	"monitor_schedule_machines", "monitor_schedules", "personal_asset_records", "platform_events", "platform_load_samples",
 	"platform_mcp_servers", "platform_model_policy", "platform_plugin_config", "platform_plugin_overrides", "platform_skill_policies", "platform_skill_target_bindings", "platform_skills", "proxy_routes", "release_events",
 	"release_tickets", "scheduler_issues", "scheduler_job_leases", "scheduler_jobs",
 	"target_model_policies", "tokens", "upgrade_operations", "users", "webhook_deliveries", "webhook_endpoints",

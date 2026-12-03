@@ -46,9 +46,10 @@ export interface MonitorScheduleRecord {
   name: string
   description: string
   enabled: boolean
-  scope_mode: "all_online" | "targets" | "tags"
+  scope_mode: "all_online" | "targets" | "tags" | "ssh_machines"
   targets: MonitorTargetRef[]
   tags: string[]
+  machine_ids?: string[]
   skills?: string[]
   prompt?: string
   command?: string
@@ -320,6 +321,8 @@ export const COLLECTOR_METHOD_LABELS: Record<string, string> = {
   agent_prompt: "AI 提示词",
   shell_command: "Shell 命令",
   skill_script: "Skill 脚本",
+  ssh_skill_script: "受管 SSH 脚本采集",
+  ssh_command: "受管 SSH 命令采集",
 }
 
 export const STRATEGY_LABELS: Record<string, string> = {
@@ -546,6 +549,7 @@ export function triggerMonitorRun(
     scope_mode?: string
     targets?: MonitorTargetRef[]
     tags?: string[]
+    machine_ids?: string[]
     skills?: string[]
     prompt?: string
     command?: string

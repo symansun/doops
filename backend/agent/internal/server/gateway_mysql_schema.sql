@@ -135,6 +135,14 @@ CREATE TABLE monitor_schedules (
     KEY idx_monitor_schedules_due (enabled, next_run_at_ms)
 ) ENGINE=InnoDB;
 
+CREATE TABLE monitor_schedule_machines (
+    schedule_id VARCHAR(64) NOT NULL,
+    asset_id VARCHAR(128) NOT NULL,
+    PRIMARY KEY (schedule_id, asset_id),
+    FOREIGN KEY (schedule_id) REFERENCES monitor_schedules(id) ON DELETE CASCADE,
+    KEY idx_monitor_schedule_machines_asset (asset_id, schedule_id)
+) ENGINE=InnoDB;
+
 CREATE TABLE monitor_run_items (
     id BIGINT PRIMARY KEY AUTO_INCREMENT,
     run_id VARCHAR(64) NOT NULL,
