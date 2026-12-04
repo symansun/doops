@@ -1,16 +1,18 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
+import type { TerminalAiRiskAssessment } from "@/lib/terminal-ai"
+import { resolveTerminalCommandRiskDisplay } from "@/lib/terminal-ai"
 import type { TerminalInlineContextResult } from "@/lib/terminal-ai-context"
 import type { TerminalAiDispatchMode } from "@/lib/terminal-intent"
-import { Button, Checkbox, Textarea } from "./ui"
+import { Badge, Button, Checkbox, Textarea } from "./ui"
 import { SendIcon, SparkIcon } from "./icons"
 
 export interface TerminalSingleShotCommand {
   id: string
   command: string
   description?: string
-  risk: string | null
+  risk: string | TerminalAiRiskAssessment | null
 }
 
 export type TerminalSingleShotState =
@@ -235,9 +237,11 @@ export function TerminalAiInline({
           {aiState.commands.length > 0 && (
             <div className="max-h-44 space-y-1 overflow-y-auto">
               {aiState.commands.map((sug) => {
-                const canRun = canInsert && supportsInputSource && !sug.risk
-                const runTitle = sug.risk
-                  ? `高风险命令仅支持插入后手动回车：${sug.risk}`
+                const riskDisplay = resolveTerminalCommandRiskDisplay(sug.risk)
+                const isHighRisk = riskDisplay.requiresConfirm
+                const canRun = canInsert && supportsInputSource && !isHighRisk
+                const runTitle = isHighRisk
+                  ? `${riskDisplay.badgeLabel}命令仅支持插入后手动回车：${riskDisplay.tooltip}`
                   : !supportsInputSource
                     ? "旧版 Agent 不支持来源过滤，仅支持插入后手动回车"
                     : insertDisabledReason || "经安全过滤后直接在当前终端运行"
@@ -247,13 +251,30 @@ export function TerminalAiInline({
                     className="flex flex-wrap items-center justify-between gap-2 rounded bg-black/35 px-2.5 py-1.5"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs text-foreground">
-                        <span className="select-none text-primary">$ </span>
-                        {sug.command}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="min-w-0 flex-1 overflow-x-auto whitespace-pre-wrap break-all font-mono text-xs text-foreground">
+                          <span className="select-none text-primary">$ </span>
+                          {sug.command}
+                        </div>
+                        {riskDisplay.showBadge && (
+                          <Badge
+                            variant={riskDisplay.badgeVariant}
+                            title={riskDisplay.tooltip}
+                            data-testid="terminal-ai-risk-badge"
+                            data-risk-level={riskDisplay.level}
+                          >
+                            {riskDisplay.badgeLabel}
+                          </Badge>
+                        )}
                       </div>
-                      {sug.risk && (
-                        <div className="mt-0.5 text-2xs text-destructive">
-                          ⚠ 高风险：{sug.risk}（仅插入）
+                      {isHighRisk && (
+                        <div className="mt-0.5 text-2xs text-destructive" title={riskDisplay.tooltip}>
+                          ⚠ {riskDisplay.badgeLabel}：{riskDisplay.tooltip}（仅插入）
+                        </div>
+                      )}
+                      {!isHighRisk && riskDisplay.showBadge && riskDisplay.reasons.length > 0 && (
+                        <div className="mt-0.5 text-2xs text-warning" title={riskDisplay.tooltip}>
+                          提示：{riskDisplay.tooltip}
                         </div>
                       )}
                     </div>
@@ -272,7 +293,7 @@ export function TerminalAiInline({
                       >
                         插入
                       </Button>
-                      {!sug.risk && (
+                      {!isHighRisk && (
                         <Button
                           type="button"
                           size="sm"
