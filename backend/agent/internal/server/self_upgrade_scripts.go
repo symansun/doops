@@ -341,7 +341,7 @@ PY
 )" || {
   case "$rollback_baseline_probe" in
     *rollback_baseline_image_unavailable*)
-      local_runtime_verified="$(python3 -c 'import json,sys; x=json.load(sys.stdin); print("1" if x.get("local_runtime_verified") and x.get("image_pull_policy") == "IfNotPresent" else "0")' <<<"$baseline")"
+      local_runtime_verified="$(python3 -c 'import json,sys; print("1" if json.load(sys.stdin).get("local_runtime_verified") else "0")' <<<"$baseline")"
       if [ "$local_runtime_verified" != "1" ] && [ "${DOOPS_UPGRADE_ALLOW_MISSING_ROLLBACK_BASELINE:-0}" != "1" ]; then
         failure_category=rollback_baseline_image_unavailable
         echo "$rollback_baseline_probe" >&2
@@ -419,7 +419,7 @@ print(json.dumps({"image": image, "digest": digest, "node": spec["nodeName"],
                  "tolerations": spec.get("tolerations") or [],
                  "node_selector": spec.get("nodeSelector") or {},
                  "image_pull_policy": container.get("imagePullPolicy") or "Always",
-                 "local_runtime_verified": True,
+                 "local_runtime_verified": (container.get("imagePullPolicy") or "Always") == "IfNotPresent",
                  "image_pull_secrets": spec.get("imagePullSecrets") or []}))
 PY
 )"
