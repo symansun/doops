@@ -809,7 +809,7 @@ func TestBuildMonitorOverviewAggregatesSkillHostSnapshots(t *testing.T) {
 		AssetName:       "gpu-01",
 		AssetKind:       "skill",
 		Strategy:        "skill:inspect-host",
-		CollectorMethod: "skill_script",
+		CollectorMethod: "agent_skill",
 		StartedAtMs:     now - 5_000,
 		FinishedAtMs:    now - 1_000,
 		Status:          "pass",
@@ -917,10 +917,10 @@ func TestDerivedSkillSeriesBridgeToAssetMonitorAndAlerts(t *testing.T) {
 		t.Fatalf("create run: %v", err)
 	}
 	items := []monitorRunItemRecord{
-		{RunID: run.ID, Cluster: "prod", Instance: "node-gpu", AssetID: "inspect-host", AssetKind: "skill", Strategy: "skill:inspect-host", CollectorMethod: "skill_script", StartedAtMs: nowMs - 3900, FinishedAtMs: nowMs - 3500, Status: "pass", ArtifactJSON: json.RawMessage(vmArtifact), Evidence: map[string]any{"skill_slug": "inspect-host"}},
-		{RunID: run.ID, Cluster: "prod", Instance: "node-gpu", AssetID: "inspect-container-runtime", AssetKind: "skill", Strategy: "skill:inspect-container-runtime", CollectorMethod: "skill_script", StartedAtMs: nowMs - 3800, FinishedAtMs: nowMs - 3400, Status: "pass", ArtifactJSON: json.RawMessage(containerArtifact), Evidence: map[string]any{"skill_slug": "inspect-container-runtime"}},
-		{RunID: run.ID, Cluster: "prod", Instance: "node-gpu", AssetID: "inspect-k8s-cluster", AssetKind: "skill", Strategy: "skill:inspect-k8s-cluster", CollectorMethod: "skill_script", StartedAtMs: nowMs - 3700, FinishedAtMs: nowMs - 3300, Status: "pass", ArtifactJSON: json.RawMessage(k8sArtifact), Evidence: map[string]any{"skill_slug": "inspect-k8s-cluster"}},
-		{RunID: run.ID, Cluster: "prod", Instance: "node-gpu", AssetID: "inspect-app-web", AssetKind: "skill", Strategy: "skill:inspect-app-web", CollectorMethod: "skill_script", StartedAtMs: nowMs - 3600, FinishedAtMs: nowMs - 3200, Status: "warning", ArtifactJSON: json.RawMessage(appArtifact), Evidence: map[string]any{"skill_slug": "inspect-app-web"}},
+		{RunID: run.ID, Cluster: "prod", Instance: "node-gpu", AssetID: "inspect-host", AssetKind: "skill", Strategy: "skill:inspect-host", CollectorMethod: "agent_skill", StartedAtMs: nowMs - 3900, FinishedAtMs: nowMs - 3500, Status: "pass", ArtifactJSON: json.RawMessage(vmArtifact), Evidence: map[string]any{"skill_slug": "inspect-host"}},
+		{RunID: run.ID, Cluster: "prod", Instance: "node-gpu", AssetID: "inspect-container-runtime", AssetKind: "skill", Strategy: "skill:inspect-container-runtime", CollectorMethod: "agent_skill", StartedAtMs: nowMs - 3800, FinishedAtMs: nowMs - 3400, Status: "pass", ArtifactJSON: json.RawMessage(containerArtifact), Evidence: map[string]any{"skill_slug": "inspect-container-runtime"}},
+		{RunID: run.ID, Cluster: "prod", Instance: "node-gpu", AssetID: "inspect-k8s-cluster", AssetKind: "skill", Strategy: "skill:inspect-k8s-cluster", CollectorMethod: "agent_skill", StartedAtMs: nowMs - 3700, FinishedAtMs: nowMs - 3300, Status: "pass", ArtifactJSON: json.RawMessage(k8sArtifact), Evidence: map[string]any{"skill_slug": "inspect-k8s-cluster"}},
+		{RunID: run.ID, Cluster: "prod", Instance: "node-gpu", AssetID: "inspect-app-web", AssetKind: "skill", Strategy: "skill:inspect-app-web", CollectorMethod: "agent_skill", StartedAtMs: nowMs - 3600, FinishedAtMs: nowMs - 3200, Status: "warning", ArtifactJSON: json.RawMessage(appArtifact), Evidence: map[string]any{"skill_slug": "inspect-app-web"}},
 	}
 	if _, err := store.PersistMonitorRunResults(ctx, run, items, nil, nil); err != nil {
 		t.Fatalf("persist run: %v", err)
@@ -1015,7 +1015,7 @@ func TestDerivedSkillSeriesBridgeToAssetMonitorAndAlerts(t *testing.T) {
 		}
 		it2 := monitorRunItemRecord{
 			RunID: r2.ID, Cluster: "prod", Instance: "node-gpu", AssetID: "inspect-host", AssetKind: "skill",
-			Strategy: "skill:inspect-host", CollectorMethod: "skill_script", StartedAtMs: ts - 50, FinishedAtMs: ts,
+			Strategy: "skill:inspect-host", CollectorMethod: "agent_skill", StartedAtMs: ts - 50, FinishedAtMs: ts,
 			Status: "pass", ArtifactJSON: json.RawMessage(vmArtifact), Evidence: map[string]any{"skill_slug": "inspect-host"},
 		}
 		if _, err := store.PersistMonitorRunResults(ctx, r2, []monitorRunItemRecord{it2}, nil, nil); err != nil {

@@ -2619,7 +2619,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
             asset_name: `${sk.name} (${sk.slug})`,
             asset_kind: "skill",
             strategy: `skill:${sk.slug}`,
-            collector_method: "skill_script",
+            collector_method: "agent_skill",
             status: String(baseHost?.status || "pass"),
             started_at_ms: now - 1200,
             finished_at_ms: now - 420,

@@ -49,7 +49,7 @@ func writtenTestItem(runID string) monitorRunItemRecord {
 		AssetName:       "host-metrics",
 		AssetKind:       "vm",
 		Strategy:        "skill:inspect-host",
-		CollectorMethod: "skill_script",
+		CollectorMethod: "agent_skill",
 		StartedAtMs:     1764000000100,
 		FinishedAtMs:    1764000000900,
 		Status:          "pass",
@@ -126,7 +126,7 @@ func TestMonitorRunWithStrategySnapshotSkipsTheBridge(t *testing.T) {
 		AssetID:         "inspect-host",
 		AssetKind:       "vm",
 		Strategy:        "skill:inspect-host",
-		CollectorMethod: "skill_script",
+		CollectorMethod: "agent_skill",
 	}}
 
 	written, err := store.PersistMonitorRunResults(context.Background(), run, []monitorRunItemRecord{item}, provided, nil)

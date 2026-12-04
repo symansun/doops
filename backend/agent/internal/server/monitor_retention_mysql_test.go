@@ -44,7 +44,7 @@ func seedMonitorRetentionMySQLRun(t *testing.T, store *GatewayStore, runID, sche
 		AssetID:         "inspect-host",
 		AssetKind:       "skill",
 		Strategy:        "skill:inspect-host",
-		CollectorMethod: "skill_script",
+		CollectorMethod: "agent_skill",
 		Status:          "pass",
 		ArtifactJSON:    json.RawMessage(`{"metrics":[{"key":"cpu_percent","label":"CPU","value":42.5,"unit":"%"}]}`),
 	}

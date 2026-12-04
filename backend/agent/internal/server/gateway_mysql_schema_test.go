@@ -708,9 +708,6 @@ func gatewayMySQLTestRuntimeDDLTables(t *testing.T) []string {
 			t.Fatal(err)
 		}
 		for _, match := range re.FindAllStringSubmatch(gatewayMySQLTestStripSQLComments(string(data)), -1) {
-			if match[1] == "personal_asset_records" {
-				continue
-			}
 			seen[match[1]] = true
 		}
 	}

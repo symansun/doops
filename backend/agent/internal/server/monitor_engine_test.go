@@ -484,7 +484,7 @@ func TestMonitorOverviewEnrichesSnapshotIssuesByCheckCategory(t *testing.T) {
 		{
 			RunID: run.ID, Cluster: "dev", Instance: "node-compliance",
 			AssetID: "inspect-host", AssetName: "主机资源与安全基线巡检 Skill", AssetKind: "skill",
-			Strategy: "skill:inspect-host", CollectorMethod: "skill_script", Status: "warning",
+			Strategy: "skill:inspect-host", CollectorMethod: "agent_skill", Status: "warning",
 			StartedAtMs: nowMs - 4000, FinishedAtMs: nowMs - 2000,
 			Checks: []api.MonitorInspectCheck{
 				{ID: "host.cpu", Name: "CPU 使用率", Category: "resource", Status: "pass", Value: "0.6%"},
@@ -494,7 +494,7 @@ func TestMonitorOverviewEnrichesSnapshotIssuesByCheckCategory(t *testing.T) {
 		{
 			RunID: run.ID, Cluster: "dev", Instance: "node-disk",
 			AssetID: "inspect-host", AssetName: "主机资源与安全基线巡检 Skill", AssetKind: "skill",
-			Strategy: "skill:inspect-host", CollectorMethod: "skill_script", Status: "warning",
+			Strategy: "skill:inspect-host", CollectorMethod: "agent_skill", Status: "warning",
 			StartedAtMs: nowMs - 4000, FinishedAtMs: nowMs - 2000,
 			Checks: []api.MonitorInspectCheck{
 				{ID: "host.disk", Name: "磁盘容量（按卷去重）", Category: "resource", Status: "warning", Value: "/host/raid5 94.98%", Detail: "去重总容量 29399.45 GiB，已用 27559.8 GiB"},
@@ -503,7 +503,7 @@ func TestMonitorOverviewEnrichesSnapshotIssuesByCheckCategory(t *testing.T) {
 		{
 			RunID: run.ID, Cluster: "dev", Instance: "node-ok",
 			AssetID: "inspect-host", AssetName: "主机资源与安全基线巡检 Skill", AssetKind: "skill",
-			Strategy: "skill:inspect-host", CollectorMethod: "skill_script", Status: "pass",
+			Strategy: "skill:inspect-host", CollectorMethod: "agent_skill", Status: "pass",
 			StartedAtMs: nowMs - 4000, FinishedAtMs: nowMs - 2000,
 			Checks: []api.MonitorInspectCheck{
 				{ID: "host.cpu", Name: "CPU 使用率", Category: "resource", Status: "pass", Value: "5%"},
@@ -513,19 +513,19 @@ func TestMonitorOverviewEnrichesSnapshotIssuesByCheckCategory(t *testing.T) {
 	snapshots := []monitorResourceSnapshot{
 		{
 			Cluster: "dev", Instance: "node-compliance", AssetID: "inspect-host", AssetName: "主机资源与安全基线巡检 Skill",
-			AssetKind: "skill", Strategy: "skill:inspect-host", CollectorMethod: "skill_script",
+			AssetKind: "skill", Strategy: "skill:inspect-host", CollectorMethod: "agent_skill",
 			CollectedAtMs: nowMs - 2000, RunID: run.ID, Status: "warning",
 			CPUPercent: &cpuLow, MemoryPercent: &memLow, DiskPercent: &diskOK,
 		},
 		{
 			Cluster: "dev", Instance: "node-disk", AssetID: "inspect-host", AssetName: "主机资源与安全基线巡检 Skill",
-			AssetKind: "skill", Strategy: "skill:inspect-host", CollectorMethod: "skill_script",
+			AssetKind: "skill", Strategy: "skill:inspect-host", CollectorMethod: "agent_skill",
 			CollectedAtMs: nowMs - 2000, RunID: run.ID, Status: "warning",
 			CPUPercent: &cpuLow, MemoryPercent: &memLow, DiskPercent: &diskHot,
 		},
 		{
 			Cluster: "dev", Instance: "node-ok", AssetID: "inspect-host", AssetName: "主机资源与安全基线巡检 Skill",
-			AssetKind: "skill", Strategy: "skill:inspect-host", CollectorMethod: "skill_script",
+			AssetKind: "skill", Strategy: "skill:inspect-host", CollectorMethod: "agent_skill",
 			CollectedAtMs: nowMs - 2000, RunID: run.ID, Status: "pass",
 			CPUPercent: &cpuLow, MemoryPercent: &memLow, DiskPercent: &diskOK,
 		},

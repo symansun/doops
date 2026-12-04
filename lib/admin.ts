@@ -358,7 +358,7 @@ const USER_MUTATION_ERROR_MESSAGES: Record<string, string> = {
   "cannot delete current user": "不能删除当前登录的管理员账号",
   "cannot delete the last active admin": "不能删除最后一位活跃的平台管理员",
   "user owns active credentials": "该用户仍持有未吊销的托管凭据或凭据组，请先吊销或转移后再删除",
-  "user is referenced by existing credentials or platform resources": "该用户仍被历史凭据、巡检计划或个人资产台账引用，无法直接删除，建议改为停用账号",
+  "user is referenced by existing credentials or platform resources": "该用户仍被凭据、巡检计划或其他平台资源引用，无法直接删除，建议改为停用账号",
   "user not found": "用户不存在，请刷新用户列表",
   "user id is required": "缺少用户 ID，请刷新后重试",
 }

@@ -307,7 +307,7 @@ Content-Type: application/json
 
 成功返回 `200 {"deleted":true}`，账号、令牌和目标授权按管理员删除接口的原子规则清理，
 历史审计记录保留，且当前会话立即失效。若账号仍拥有未吊销托管凭据或凭据组、仍被凭据/
-巡检计划/个人资产台账等平台资源引用，或删除会移除最后一位活跃平台管理员，返回
+巡检计划或其他平台资源引用，或删除会移除最后一位活跃平台管理员，返回
 `409 Conflict` 并保留账号；应先处理关联或改用停用。请求缺失或 JSON 无效返回 `400`，
 未认证或 token 已失效返回 `401`。
 
@@ -381,7 +381,7 @@ Authorization: Bearer <ADMIN_USER_TOKEN>
 - `403`：非平台管理员
 - `400`：缺少 `user_id` / `user` 或请求体无效
 - `404`：用户不存在
-- `409`：禁止删除当前登录管理员自身（`cannot delete current user`）、禁止删除最后一位活跃平台管理员（`cannot delete the last active admin`）、目标用户仍持有未吊销托管凭据或凭据组（`user owns active credentials`），或目标用户仍被历史凭据/巡检计划/个人资产台账引用（`user is referenced by existing credentials or platform resources`，需先处理关联或改用停用）
+- `409`：禁止删除当前登录管理员自身（`cannot delete current user`）、禁止删除最后一位活跃平台管理员（`cannot delete the last active admin`）、目标用户仍持有未吊销托管凭据或凭据组（`user owns active credentials`），或目标用户仍被凭据、巡检计划或其他平台资源引用（`user is referenced by existing credentials or platform resources`，需先处理关联或改用停用）
 
 ## 管理员维护 Target Grants
 

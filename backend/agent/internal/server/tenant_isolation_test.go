@@ -196,7 +196,7 @@ func TestTenantIsolationMonitorOverviewSchedulesAndRunProjection(t *testing.T) {
 		{
 			RunID: adminRun.ID, Cluster: "dev", Instance: "admin-node",
 			AssetID: "inspect-host", AssetName: "主机巡检", AssetKind: "skill",
-			Strategy: "skill:inspect-host", CollectorMethod: "skill_script", Status: "critical",
+			Strategy: "skill:inspect-host", CollectorMethod: "agent_skill", Status: "critical",
 			StartedAtMs: nowMs - 8000, FinishedAtMs: nowMs - 7000,
 			Checks: []api.MonitorInspectCheck{
 				{ID: "c1", Name: "Disk", Status: "critical"},
@@ -232,7 +232,7 @@ func TestTenantIsolationMonitorOverviewSchedulesAndRunProjection(t *testing.T) {
 		{
 			RunID: fleetRun.ID, Cluster: "dev", Instance: "admin-node",
 			AssetID: "inspect-host", AssetName: "主机巡检", AssetKind: "skill",
-			Strategy: "skill:inspect-host", CollectorMethod: "skill_script", Status: "critical",
+			Strategy: "skill:inspect-host", CollectorMethod: "agent_skill", Status: "critical",
 			StartedAtMs: nowMs - 4000, FinishedAtMs: nowMs - 3500,
 			Checks: []api.MonitorInspectCheck{
 				{ID: "a1", Name: "Disk", Status: "critical"},
@@ -244,7 +244,7 @@ func TestTenantIsolationMonitorOverviewSchedulesAndRunProjection(t *testing.T) {
 		{
 			RunID: fleetRun.ID, Cluster: "dev", Instance: "node-b",
 			AssetID: "inspect-host", AssetName: "主机巡检", AssetKind: "skill",
-			Strategy: "skill:inspect-host", CollectorMethod: "skill_script", Status: "warning",
+			Strategy: "skill:inspect-host", CollectorMethod: "agent_skill", Status: "warning",
 			StartedAtMs: nowMs - 4000, FinishedAtMs: nowMs - 3500,
 			Checks: []api.MonitorInspectCheck{
 				{ID: "b1", Name: "Sysctl", Status: "warning"},
