@@ -815,6 +815,13 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 			item.Evidence[key] = count
 		}
 	}
+	if sk.Slug == imageDiscoverySkillSlug {
+		if imgEnv := h.store.ResolveImageDiscoveryEnvForTarget(ctx, target.Cluster, target.Instance); len(imgEnv) > 0 {
+			for k, v := range imgEnv {
+				promptInputs[k] = v
+			}
+		}
+	}
 	for key, value := range inputs {
 		promptInputs[key] = value
 	}
@@ -848,13 +855,31 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 
 	item.FinishedAtMs = time.Now().UnixMilli()
 	item.DurationMs = time.Since(started).Milliseconds()
-	parsed := extractInspectionArtifact(rawOut, sk.Name, sk.Category)
+	cleanedOut := rawOut
+	var imageLedgerPayload *ImageDiscoveryPayload
+	if sk.Slug == imageDiscoverySkillSlug {
+		cleanedOut, imageLedgerPayload = extractImageLedgerTrailer(cleanedOut)
+	}
+	parsed := extractInspectionArtifact(cleanedOut, sk.Name, sk.Category)
 	item.ArtifactFormat = parsed.Format
 	item.ArtifactMarkdown = parsed.Markdown
 	item.ArtifactJSON = parsed.JSON
 	item.RawOutput = parsed.Raw
 	item.Checks = parsed.Checks
 	item.Status = parsed.Status
+	if sk.Slug == imageDiscoverySkillSlug {
+		if imageLedgerPayload == nil {
+			imageLedgerPayload = parseImageDiscoveryPayloadFromArtifact(item.ArtifactJSON)
+		}
+		if imageLedgerPayload != nil {
+			if regN, repoN, ingestErr := h.store.IngestImageDiscoveryResult(ctx, target.Cluster, target.Instance, runID, imageLedgerPayload); ingestErr == nil {
+				item.Evidence["image_ledger_registries_synced"] = regN
+				item.Evidence["image_ledger_repositories_synced"] = repoN
+			} else {
+				log.Printf("[gateway] image ledger ingest failed (%s/%s): %v", target.Cluster, target.Instance, ingestErr)
+			}
+		}
+	}
 	return item
 }
 

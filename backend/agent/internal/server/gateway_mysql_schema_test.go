@@ -39,6 +39,7 @@ var gatewayMySQLTestTables = []string{
 	"gateway_schema_migrations", "gateway_secret_key_check", "git_repos", "grants",
 	"inspection_metric_points", "inventory_agent_assets", "inventory_business_deployments",
 	"inventory_business_systems", "inventory_cluster_profiles",
+	"inventory_image_registries", "inventory_image_repositories",
 	"inventory_import_attempts", "inventory_machine_credentials", "inventory_machine_login_accounts",
 	"inventory_machine_login_key", "inventory_machine_tags", "inventory_machines",
 	"inventory_node_links", "inventory_resource_catalog",

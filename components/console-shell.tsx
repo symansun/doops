@@ -108,6 +108,7 @@ const DatabaseCompare = dynamic(() => import("./database-compare").then((m) => m
 const WebsitePanel = dynamic(() => import("./website-panel").then((m) => m.WebsitePanel), { loading: pluginPanelLoading("网站工作台") })
 const K8sPanel = dynamic(() => import("./k8s-panel").then((m) => m.K8sPanel), { loading: pluginPanelLoading("Kubernetes 面板") })
 const ImagePanel = dynamic(() => import("./image-panel").then((m) => m.ImagePanel), { loading: pluginPanelLoading("镜像工作台") })
+const ImageLedgerPanel = dynamic(() => import("./image-ledger-panel").then((m) => m.ImageLedgerPanel), { loading: pluginPanelLoading("镜像台账") })
 const AgentMonitor = dynamic(() => import("./asset-monitor-panel").then((m) => m.AgentMonitor), { loading: pluginPanelLoading("资源监控") })
 const SkillPluginHost = dynamic(() => import("./plugins/skill-plugin-host").then((m) => m.SkillPluginHost), { loading: pluginPanelLoading("声明式插件工作台") })
 
@@ -1487,6 +1488,28 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                     defaultSourceTarget={onlineSelected}
                   />
                 </div>
+              ) : catalogKind === "image" ? (
+                <ImageLedgerPanel
+                  key={`image-ledger-${consoleScopeKey(session)}`}
+                  session={session}
+                  targets={directory}
+                  selectedTarget={onlineSelected}
+                  onOpenTargetTool={(target) => {
+                    const check = canNavigateDestination({ view: "console", tab: "image" }, pluginState, { kubernetesAvailable: target.kubernetes_available })
+                    if (!check.ok) { setError(check.reason); return }
+                    if (target.key !== selected?.key && !selectTarget(target)) return
+                    setCatalogContext(null)
+                    openView("console")
+                    selectTab("image")
+                  }}
+                  onOperate={(row, target) => {
+                    const check = canNavigateDestination({ view: "console", tab: "image" }, pluginState, { kubernetesAvailable: target.kubernetes_available })
+                    if (!check.ok) { setError(check.reason); return }
+                    if (!selectTarget(target)) return
+                    const id = randomSession(); setSessionId(id); setAssetOrigin(null); setCatalogContext({ row, targetKey: target.key, sessionId: id, scope: consoleScopeKey(session) })
+                    openView("console"); selectTab("image")
+                  }}
+                />
               ) : (
                 <>
                   <ResourceCatalogPanel

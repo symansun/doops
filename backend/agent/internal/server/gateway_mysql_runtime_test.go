@@ -168,7 +168,9 @@ func TestGatewayMySQLRuntimeSQLAudit(t *testing.T) {
 		// Webhook adds eight SQLite-only indexes (three platform_events, one
 		// webhook_endpoints, one webhook_subscriptions, three webhook_deliveries);
 		// the native MySQL DDL declares them inline.
-		gatewayMySQLIssueCreateIndexIfAbsent: 38,
+		// Image ledger adds four SQLite-only indexes (one inventory_image_registries,
+		// three inventory_image_repositories); the native MySQL DDL declares them inline.
+		gatewayMySQLIssueCreateIndexIfAbsent: 42,
 		gatewayMySQLIssueDropIndexIfAbsent:   2,
 		gatewayMySQLIssueAutoIncrement:       8,
 		gatewayMySQLIssuePartialIndex:        1,
