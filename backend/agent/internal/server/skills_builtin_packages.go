@@ -119,6 +119,12 @@ var builtinSystemSkills = []defaultSystemSkillSpec{
 		Category:    "ops",
 		Entrypoint:  "scripts/inspect.sh",
 	},
+	{
+		Slug:        "asset-inventory",
+		Name:        "资产编目与变更计划 Skill",
+		Description: "将一句话资产需求解析为结构化查询或变更计划，复用现有资产接口并在预览确认后受审计写入。",
+		Category:    "ops",
+	},
 }
 
 func isBuiltinSystemSkill(slug string) bool {

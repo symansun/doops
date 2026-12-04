@@ -56,6 +56,33 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 		}
 	}
 
+	var hostManifest map[string]any
+	hostRaw, err := store.GetPlatformSkill(ctx, TokenAuth{UserID: "system"}, "machine-workload-discovery")
+	if err != nil {
+		t.Fatalf("GetPlatformSkill(machine-workload-discovery): %v", err)
+	}
+	if err := json.Unmarshal([]byte(hostRaw.UIManifestJSON), &hostManifest); err != nil {
+		t.Fatalf("decode machine workload manifest: %v", err)
+	}
+	slots := hostManifest["ui"].(map[string]any)["slots"].(map[string]any)
+	if enabled, ok := slots["machine_tag_sync"].(map[string]any)["enabled"].(bool); !ok || !enabled {
+		t.Fatalf("machine-workload-discovery must declare machine_tag_sync.enabled=true: %v", slots)
+	}
+
+	// gpu_workbench is a manifest view, so a future Skill can opt into the same renderer without a slug special case.
+	gpuRaw, err := store.GetPlatformSkill(ctx, TokenAuth{UserID: "system"}, "gpu-governance")
+	if err != nil {
+		t.Fatalf("GetPlatformSkill(gpu-governance): %v", err)
+	}
+	var gpuManifest map[string]any
+	if err := json.Unmarshal([]byte(gpuRaw.UIManifestJSON), &gpuManifest); err != nil {
+		t.Fatalf("decode gpu manifest: %v", err)
+	}
+	views := gpuManifest["ui"].(map[string]any)["views"].([]any)
+	if len(views) == 0 || views[0].(map[string]any)["type"] != "gpu_workbench" {
+		t.Fatalf("gpu-governance must declare gpu_workbench first: %v", views)
+	}
+
 	// 2. GET /v1/plugins exposes all 12 Core builtin declarative L2+ plugins with manifests and builtin=true.
 	rec := doPluginRequest(t, mux, http.MethodGet, "/v1/plugins", userTok, nil, nil)
 	if rec.Code != http.StatusOK {

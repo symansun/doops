@@ -50,6 +50,8 @@ export type SkillPluginViewType =
   | "artifact_viewer"
   | "resource_table"
   | "findings_list"
+  | "gpu_workbench"
+  | "asset_inventory"
 export type SkillPluginTargetMode = "kubernetes" | "docker" | "linux"
 export type SkillPluginWidgetAggregate = "max" | "avg" | "latest"
 export type SkillPluginCatalogInput =
@@ -157,6 +159,11 @@ export interface SkillPluginSlots {
   target_tab?: SkillPluginTargetTabSlot
   home_widget?: SkillPluginHomeWidgetSlot
   ask_presets?: SkillPluginAskPreset[]
+  machine_tag_sync?: SkillPluginMachineTagSyncSlot
+}
+
+export interface SkillPluginMachineTagSyncSlot {
+  enabled: boolean
 }
 
 export interface SkillPluginSelectOption {

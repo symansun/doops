@@ -8,6 +8,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- 新增内置 `asset-inventory` Skill。用户可以在目标 Skill 工作台输入一句话生成结构化资产查询或变更预览，确认后复用现有资产接口逐项写入，并展示版本冲突、权限错误、部分失败和回读结果。
+- 新增由插件 manifest 驱动的资产编目视图类型 `asset_inventory`，资产工作台不依赖具体 Skill slug。
+
 ### Removed
 
 - 巡检实现收敛为唯一的 Skill-First monitor 链路，移除旧资产巡检 API、独立执行器、旧表和旧控制台入口。

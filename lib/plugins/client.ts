@@ -561,6 +561,38 @@ const DEMO_L2_MANIFESTS: SkillPluginManifest[] = [
       ],
     },
   },
+  {
+    api_version: "doops.sh/v1alpha1",
+    kind: "SkillPlugin",
+    plugin: {
+      id: "skill.asset-inventory",
+      name: "一句话资产编目",
+      description: "将自然语言资产需求解析为结构化查询或受控变更计划",
+      category: "ops",
+      icon: "layers",
+      scenarios: ["all-in-one", "app-delivery-web", "host-security-ops", "ai-compute-cluster"],
+    },
+    capabilities: {
+      target_modes: ["kubernetes", "docker", "linux"],
+      requires_skills: ["asset-inventory"],
+      companion_agent_skill: "shell",
+    },
+    ui: {
+      slots: {
+        sidebar: { enabled: true, label: "一句话资产编目", group: "extensions", order: 20 },
+        target_tab: { enabled: true, label: "资产编目", order: 20 },
+        home_widget: { enabled: false, title: "一句话资产编目", span: 1, metrics: [] },
+      },
+      inputs: [],
+      presets: [
+        { id: "asset-inventory-plan", title: "生成资产查询或变更预览", description: "输入一句话需求，先读取事实再生成结构化计划", mode: "agent", prompt: "请使用 asset-inventory Skill 生成资产查询或变更预览。" },
+      ],
+      actions: [],
+      views: [
+        { type: "asset_inventory", title: "一句话资产编目" },
+      ],
+    },
+  },
 ]
 
 function buildDemoL2Plugins(scenarioId: string, overrides: Record<string, boolean>): PluginView[] {

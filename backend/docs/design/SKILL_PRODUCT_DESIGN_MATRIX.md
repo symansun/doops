@@ -113,6 +113,13 @@ DoOps 不把 Skill 当作散落脚本，而是按「内核通用能力 vs 外部
   - 视图：`kpi_grid`（5 项）→ `resource_table`（`workloads`：分类、组件/业务系统、版本、技术栈、部署形态、端口、识别依据）→ `resource_table`（`suggested_tags`：推荐标签、维度、置信度、来源、证据）→ `charts` → `checks_table` → `artifact_viewer`。
 - **安全与合规红线**：绝对只读，严禁读取 `.env`、`application.yml`、`wp-config.php`、`settings.py` 或任何密码/私钥文件；命令行与镜像证据强制脱敏；标签严格按 `machine_inventory_store.go` 规则（小写、`<= 32` 字、`<= 20` 个、不含凭据词）清洗校验，绝不静默篡改台账。
 
+### 2.14 `asset-inventory` — 一句话资产编目与变更计划
+- **产品定位与用户**：CMDB 管理员和运维人员，用自然语言查询资产、核对范围并生成受控变更计划。
+- **挂载位与场景**：由 `plugin.yaml` 的 `asset_inventory` 视图动态挂载到 Skill 工作台，适用于 `all-in-one`、`app-delivery-web`、`host-security-ops`、`ai-compute-cluster`。
+- **工作流**：用户输入一句话 → Agent 只读读取现有资产事实 → 页面展示结构化计划、当前版本、拟变更和验证步骤 → 用户明确确认 → 控制台逐项调用 `/api/assets/*` → 回读并展示每项审计结果。未确认、计划过期、权限不足、版本冲突或目标不可用时停止对应写入。
+- **资产范围**：个人资产记录、业务资产目录、机器台账、业务系统台账和 Agent 台账分配。机器与业务系统写入沿用平台管理员校验和 `expected_revision` 乐观锁，分配操作沿用 `/v1/assets/workspace`。
+- **安全边界**：计划解析拒绝密码、Token、私钥、Secret 和凭据载荷，禁止 SQL、Shell、临时脚本和旁路写入。前端只负责预览与提交，真实权限、审计和一致性由 Gateway 资产 API 负责。
+
 ---
 
 ## 3. Layer 2：7 个 Agent 镜像核心操作 Skill 产品设计矩阵

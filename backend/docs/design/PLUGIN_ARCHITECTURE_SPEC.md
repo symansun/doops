@@ -34,7 +34,7 @@ DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugi
 | `doops.database` | 数据库治理 | 数据库 | `database` | Skill `inspect-database`、MCP `dosql` | — |
 | `doops.website` | 网站与服务 | 网站 | `website` | Skill `inspect-app-web`、MCP `doops` | — |
 | `doops.image` | 镜像构建与仓库 | 镜像 | `image` | Skill `inspect-container-runtime` | — |
-| `doops.cmdb` | 资产台账（CMDB） | 机器台账、业务系统（并向 Agent 概览提供「台账分配范围」页签） | — | Skill `inspect-host` | — |
+| `doops.cmdb` | 资产台账（CMDB） | 机器台账、业务系统（并向 Agent 概览提供「台账分配范围」页签） | — | Skill `inspect-host`、`asset-inventory` | — |
 | `doops.automation` | 自动化与巡检 | 自动化（含兼容旧 `?area=inspection` 书签） | `tasks` | — | — |
 
 ### 2.3 核心内置 L2+ 声明式能力插件（11 个 Core Builtin System Skills + `plugin.yaml`）

@@ -839,6 +839,29 @@ export async function demoCallTool(
     }
     const prompt = String(args.instruction || args.prompt || args.task || "")
     const p = prompt.toLowerCase()
+    if (p.includes("asset-inventory") || p.includes("资产编目") || p.includes("资产需求")) {
+      const plan = {
+        intent: "change",
+        scope: "prod-cn/web-01",
+        status: "previewed",
+        plan_id: "demo-asset-plan-1",
+        requires_confirmation: true,
+        assets: [{ endpoint: "catalog", kind: "database", name: "订单数据库", environment: "production" }],
+        changes: [{
+          endpoint: "catalog",
+          operation: "create",
+          kind: "database",
+          name: "订单数据库",
+          environment: "production",
+          details: { engine: "PostgreSQL", host: "orders-db.data.svc", port: "5432", database: "orders" },
+        }],
+        checks: ["目标范围已解析", "资产字段已脱敏", "等待用户明确确认"],
+        errors: [],
+      }
+      onEvent({ type: "result", result: { content: [{ type: "text", text: JSON.stringify(plan) }] } })
+      onEvent({ type: "done" })
+      return
+    }
     let chunks: string[]
     const summary = demoAssistantReply(prompt)
 

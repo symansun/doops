@@ -2,6 +2,7 @@ import { consoleFetch, httpGatewayErrorMessage, readJsonObject } from "./network
 import type { Target } from "./gateway"
 
 export type AssetEndpoint = "catalog" | "cluster-profiles" | "records" | "workspace" | "machines" | "clusters" | "node-links" | "dashboard" | "systems" | "topology" | "coverage" | "monitor" | "machine-diagnostics" | "target-manifest"
+export type AssetMutationEndpoint = Extract<AssetEndpoint, "catalog" | "records" | "workspace" | "machines" | "systems">
 
 export interface ManifestResource {
   ref: string
@@ -74,4 +75,18 @@ export async function assetRequest<T>(kind: AssetEndpoint, body?: object, query?
     throw new AssetRequestError("读取资产返回了无效响应", 502)
   }
   return data as T
+}
+
+export function assetMutationEndpoint(kind: string): AssetMutationEndpoint | null {
+  const normalized = kind.trim().replace(/^\/+/, "").replace(/^v1\/assets\//, "")
+  switch (normalized) {
+    case "catalog":
+    case "records":
+    case "workspace":
+    case "machines":
+    case "systems":
+      return normalized
+    default:
+      return null
+  }
 }
