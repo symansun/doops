@@ -16,6 +16,9 @@ import {
 import { useMachineInspections } from "./use-machine-inspections"
 import { MachineCsvImport } from "./machine-csv-import"
 import { MachineBatchTagPanel } from "./machine-batch-tag-panel"
+import { MachineCredentialBindModal } from "./machine-credential-bind-modal"
+import { MachineSSHInspectModal } from "./machine-ssh-inspect-modal"
+import type { MonitorRunRecord } from "@/lib/monitor-engine"
 import type { MachinePage, RenderAssetTargetAction } from "./asset-inventory"
 import { AssetNodeLinks } from "./asset-node-links"
 
@@ -36,6 +39,27 @@ type Machine = {
   tags?: string[]
   revision: number
   login_accounts?: { username: string; credential_id: string }[]
+  ssh_credential?: {
+    credential_id: string
+    credential_name: string
+    credential_state: string
+    ssh_port: number
+    username?: string
+  }
+}
+type MachineSSHVerifyResult = {
+  asset_id: string
+  name: string
+  address: string
+  cluster?: string
+  instance?: string
+  ssh_port: number
+  status: "ok" | "error"
+  error_code?: string
+  message?: string
+  hostname?: string
+  os?: string
+  duration_ms: number
 }
 type AgentFilter = "all" | "online" | "offline"
 type PanelProps = {
@@ -87,6 +111,14 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
   const [selectedTags, setSelectedTags] = useState<string[]>(initialPage?.tags ?? [])
   const [query, setQuery] = useState(initialPage?.query ?? "")
   const [batchDiscoveryOpen, setBatchDiscoveryOpen] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [bindModalMachines, setBindModalMachines] = useState<Machine[] | null>(null)
+  const [sshInspectModalMachines, setSshInspectModalMachines] = useState<Machine[] | null>(null)
+  const [lastSshRun, setLastSshRun] = useState<MonitorRunRecord | null>(null)
+  const [credNotice, setCredNotice] = useState("")
+  const [credError, setCredError] = useState("")
+  const [verifyingSSH, setVerifyingSSH] = useState(false)
+  const [verifyResults, setVerifyResults] = useState<MachineSSHVerifyResult[] | null>(null)
   const [page, setPage] = useState<number>(initialPage?.page ?? 1)
   const [pageSize, setPageSize] = useState<number>(initialPage?.pageSize ?? DEFAULT_MACHINE_PAGE_SIZE)
 
@@ -137,6 +169,64 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
 
   function inspect(rows: Machine[]) {
     void inspection.inspect(rows, m => online.has(bindingKey(m)))
+  }
+
+  const selectedSet = new Set(selectedIds)
+  const selectedMachines = (machines ?? []).filter((m) => selectedSet.has(m.asset_id))
+  const pageSelectableIds = paged.items.map((m) => m.asset_id)
+  const allPageSelected = pageSelectableIds.length > 0 && pageSelectableIds.every((id) => selectedSet.has(id))
+
+  function toggleRowSelection(assetId: string, checked: boolean) {
+    setSelectedIds((cur) => (checked ? (cur.includes(assetId) ? cur : [...cur, assetId]) : cur.filter((id) => id !== assetId)))
+  }
+
+  function togglePageSelection(checked: boolean) {
+    setSelectedIds((cur) => {
+      if (checked) {
+        const next = new Set(cur)
+        for (const id of pageSelectableIds) next.add(id)
+        return [...next]
+      }
+      const drop = new Set(pageSelectableIds)
+      return cur.filter((id) => !drop.has(id))
+    })
+  }
+
+  async function runVerifySSH(ids: string[]) {
+    if (!ids.length || verifyingSSH) return
+    setVerifyingSSH(true)
+    setCredError("")
+    setCredNotice("")
+    setVerifyResults(null)
+    try {
+      const res = await assetRequest<{ total: number; ok: number; failed: number; results: MachineSSHVerifyResult[] }>("machines", {
+        action: "verify_ssh",
+        asset_ids: ids,
+      })
+      setVerifyResults(res.results ?? [])
+      setCredNotice(`SSH 连通性验证完成：共 ${res.total} 台，通过 ${res.ok} 台，失败 ${res.failed} 台。`)
+    } catch (cause) {
+      setCredError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setVerifyingSSH(false)
+    }
+  }
+
+  async function runUnbindCredential(ids: string[]) {
+    if (!ids.length || verifyingSSH) return
+    setCredError("")
+    setCredNotice("")
+    try {
+      const res = await assetRequest<{ unbound: number }>("machines", {
+        action: "unbind_credential",
+        asset_ids: ids,
+      })
+      setCredNotice(`已解除 ${res.unbound} 台机器的受管 SSH 凭据绑定。`)
+      setSelectedIds((cur) => cur.filter((id) => !ids.includes(id)))
+      refresh()
+    } catch (cause) {
+      setCredError(cause instanceof Error ? cause.message : String(cause))
+    }
   }
 
   const groupedTags = availableTags.reduce<Record<string, string[]>>((acc, tag) => {
@@ -214,11 +304,76 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
           />
         )}
         {inspection.progress && <p role="status" className="text-sm">{inspection.running ? "巡检进行中" : "巡检结束"}：已处理 {inspection.progress.done}/{inspection.progress.total} 台，跳过 {inspection.progress.skipped} 台，请求失败 {inspection.progress.failed} 台。</p>}
+        {credError && <StatusBanner tone="error">{credError}</StatusBanner>}
+        {credNotice && (
+          <StatusBanner tone="info" className="flex flex-wrap items-center justify-between gap-2">
+            <span>{credNotice}</span>
+            {lastSshRun && (
+              <a
+                href={`/console?view=console&tab=tasks&sub=runs&run=${encodeURIComponent(lastSshRun.id)}`}
+                className="font-medium text-primary underline underline-offset-4"
+              >
+                查看巡检报告 →
+              </a>
+            )}
+          </StatusBanner>
+        )}
+        {verifyResults && verifyResults.length > 0 && (
+          <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
+            <div className="flex items-center justify-between gap-2 text-xs font-medium">
+              <span>SSH 连通性验证明细（{verifyResults.length} 台）</span>
+              <Button size="sm" variant="ghost" onClick={() => setVerifyResults(null)}>关闭明细</Button>
+            </div>
+            <Table wrapperClassName="rounded-md border">
+              <TableHeader className="bg-muted/40">
+                <TableRow className="hover:bg-transparent">
+                  <TableHead>机器</TableHead>
+                  <TableHead>地址 / 端口</TableHead>
+                  <TableHead>结果</TableHead>
+                  <TableHead>主机名 / 系统或原因</TableHead>
+                  <TableHead className="whitespace-nowrap">耗时</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {verifyResults.map((r) => (
+                  <TableRow key={r.asset_id}>
+                    <TableCell className="text-xs font-medium">{r.name || r.asset_id}<span className="block font-mono text-muted-foreground">{r.asset_id}</span></TableCell>
+                    <TableCell className="font-mono text-xs">{r.address || "-"}:{r.ssh_port}</TableCell>
+                    <TableCell><Badge variant={r.status === "ok" ? "success" : "danger"}>{r.status === "ok" ? "连通" : "失败"}</Badge></TableCell>
+                    <TableCell className="text-xs">{r.status === "ok" ? `${r.hostname || "-"} · ${r.os || ""}` : `${r.error_code ? `[${r.error_code}] ` : ""}${r.message || "验证失败"}`}</TableCell>
+                    <TableCell className="whitespace-nowrap font-mono text-xs text-muted-foreground">{r.duration_ms}ms</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+        {admin && selectedMachines.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/40 p-3 text-xs">
+            <span className="font-medium">已选 {selectedMachines.length} 台机器</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="primary" disabled={verifyingSSH} onClick={() => setBindModalMachines(selectedMachines)}>
+                批量绑定受管 SSH 凭据
+              </Button>
+              <Button size="sm" variant="primary" disabled={verifyingSSH} onClick={() => setSshInspectModalMachines(selectedMachines)}>
+                批量 SSH 巡检
+              </Button>
+              <Button size="sm" disabled={verifyingSSH} onClick={() => void runVerifySSH(selectedMachines.map((m) => m.asset_id))}>
+                {verifyingSSH ? "验证中…" : "批量验证 SSH 连通"}
+              </Button>
+              <Button size="sm" variant="ghost" disabled={verifyingSSH} onClick={() => void runUnbindCredential(selectedMachines.map((m) => m.asset_id))}>
+                批量解绑凭据
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setSelectedIds([])}>清空选择</Button>
+            </div>
+          </div>
+        )}
         {filtered.length ? <>
           <Table wrapperClassName="rounded-lg border">
             <TableHeader className="bg-muted/40"><TableRow className="hover:bg-transparent">
+              {admin && <TableHead className="w-10"><Checkbox aria-label="全选当前页机器" checked={allPageSelected} onChange={(e) => togglePageSelection(e.target.checked)} /></TableHead>}
               <TableHead>机器 / 资产编号</TableHead><TableHead>类型</TableHead>
-              <TableHead className="hidden sm:table-cell">管理地址</TableHead><TableHead>Agent</TableHead>
+              <TableHead className="hidden sm:table-cell">管理地址</TableHead><TableHead>Agent / SSH 凭据</TableHead>
               <TableHead className="whitespace-nowrap">录入时间</TableHead>
               <TableHead>主机巡检 / 采样时间</TableHead><TableHead>操作</TableHead>
             </TableRow></TableHeader>
@@ -226,11 +381,22 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
               const target = online.get(bindingKey(m))
               const result = inspection.results[inspectionKey(m)]
               return <TableRow key={m.asset_id}>
+                {admin && <TableCell><Checkbox aria-label={`选择 ${m.name}`} checked={selectedSet.has(m.asset_id)} onChange={(e) => toggleRowSelection(m.asset_id, e.target.checked)} /></TableCell>}
                 <TableCell><button type="button" onClick={() => detail(m.asset_id)} className="block break-all text-left font-medium text-primary hover:underline">{m.name}<span className="block font-mono text-xs text-muted-foreground">{m.asset_id}</span></button>{!!m.tags?.length && <div className="mt-1 flex flex-wrap gap-1">{m.tags.map(tag => <Badge key={tag}>{tag}</Badge>)}</div>}</TableCell>
                 <TableCell className="whitespace-nowrap">{kindLabel[m.kind]}</TableCell>
                 <TableCell className="hidden break-all font-mono text-xs sm:table-cell">{m.address || "未登记"}</TableCell>
                 <TableCell className="text-xs"><span className={target ? "text-success" : "text-muted-foreground"}>{connection(m, target)}</span>
-                  {bindingKey(m) && <span className="hidden break-all font-mono text-muted-foreground md:block">{m.cluster}/{m.instance}</span>}</TableCell>
+                  {bindingKey(m) && <span className="hidden break-all font-mono text-muted-foreground md:block">{m.cluster}/{m.instance}</span>}
+                  {m.ssh_credential ? (
+                    <div className="mt-1 flex flex-wrap items-center gap-1">
+                      <Badge variant={m.ssh_credential.credential_state === "active" ? "primary" : "warning"} className="font-mono">
+                        SSH:{m.ssh_credential.credential_name}:{m.ssh_credential.ssh_port}
+                      </Badge>
+                    </div>
+                  ) : m.login_accounts?.length ? (
+                    <div className="mt-1"><Badge variant="outline">历史账号 {m.login_accounts.length}</Badge></div>
+                  ) : null}
+                </TableCell>
                 <TableCell className="whitespace-nowrap font-mono text-xs text-muted-foreground">
                   {m.created_at ? (
                     <time dateTime={m.created_at} title={formatMachineCreatedDetail(m.created_at)}>
@@ -321,10 +487,72 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
           origin={{ section: "machines", machineId: selected.asset_id, kind, query, tags: selectedTags, nodesOpen, page: paged.page, pageSize: paged.pageSize }} renderTargetAction={renderTargetAction} />
         <MachineDiagnosticPanel isAdmin={admin} key={JSON.stringify([selected.asset_id, selected.cluster, selected.instance])} assetId={selected.asset_id} cluster={selected.cluster} instance={selected.instance} />
         {admin && <section aria-label="机器登录凭据" className="space-y-2 border-t pt-3">
-          <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="font-medium">机器登录凭据</h4>
-            <Button size="sm" onClick={() => setScreen({ page: "login", id: selected.asset_id })}>添加登录凭据</Button></div>
-          {selected.login_accounts?.length ? <ul>{selected.login_accounts.map(login => <li className="text-sm" key={login.credential_id}>{login.username} · 已保存</li>)}</ul>
-            : <p className="text-sm text-muted-foreground">{Array.isArray(selected.login_accounts) ? "尚无已保存的账号" : "未取得登录凭据状态"}</p>}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="font-medium">机器受管 SSH 凭据</h4>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="primary" onClick={() => setBindModalMachines([selected])}>
+                {selected.ssh_credential ? "更换受管凭据" : "绑定受管凭据"}
+              </Button>
+              <Button
+                size="sm"
+                disabled={verifyingSSH || (!selected.ssh_credential && !selected.login_accounts?.length)}
+                onClick={() => void runVerifySSH([selected.asset_id])}
+              >
+                {verifyingSSH ? "验证中…" : "测试 SSH 连通"}
+              </Button>
+              <Button
+                size="sm"
+                disabled={verifyingSSH || (!selected.ssh_credential && !selected.login_accounts?.length)}
+                onClick={() => setSshInspectModalMachines([selected])}
+              >
+                受管 SSH 巡检
+              </Button>
+              {selected.ssh_credential && (
+                <Button size="sm" variant="ghost" disabled={verifyingSSH} onClick={() => void runUnbindCredential([selected.asset_id])}>
+                  解绑凭据
+                </Button>
+              )}
+              <Button size="sm" variant="ghost" onClick={() => setScreen({ page: "login", id: selected.asset_id })}>CSV 导入独立账号</Button>
+            </div>
+          </div>
+          {credError && <StatusBanner tone="error">{credError}</StatusBanner>}
+          {credNotice && (
+          <StatusBanner tone="info" className="flex flex-wrap items-center justify-between gap-2">
+            <span>{credNotice}</span>
+            {lastSshRun && (
+              <a
+                href={`/console?view=console&tab=tasks&sub=runs&run=${encodeURIComponent(lastSshRun.id)}`}
+                className="font-medium text-primary underline underline-offset-4"
+              >
+                查看巡检报告 →
+              </a>
+            )}
+          </StatusBanner>
+        )}
+          {verifyResults && verifyResults.some((r) => r.asset_id === selected.asset_id) && (() => {
+            const item = verifyResults.find((r) => r.asset_id === selected.asset_id)!
+            return (
+              <StatusBanner tone={item.status === "ok" ? "success" : "error"}>
+                {item.status === "ok"
+                  ? `SSH 连通正常（${item.duration_ms}ms）：主机名 ${item.hostname || "-"}，系统 ${item.os || "-"}`
+                  : `SSH 验证失败（${item.error_code || "error"}）：${item.message || "无法连接"}`}
+              </StatusBanner>
+            )
+          })()}
+          {selected.ssh_credential ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 p-3 text-sm">
+              <Badge variant={selected.ssh_credential.credential_state === "active" ? "success" : "warning"}>
+                {selected.ssh_credential.credential_state === "active" ? "已绑定受管凭据" : "凭据异常"}
+              </Badge>
+              <span className="font-mono font-medium">{selected.ssh_credential.credential_name || selected.ssh_credential.credential_id}</span>
+              <span className="font-mono text-xs text-muted-foreground">端口 {selected.ssh_credential.ssh_port}</span>
+              {selected.ssh_credential.username && <span className="font-mono text-xs text-muted-foreground">覆盖用户 {selected.ssh_credential.username}</span>}
+            </div>
+          ) : selected.login_accounts?.length ? (
+            <ul>{selected.login_accounts.map(login => <li className="text-sm" key={login.credential_id}>{login.username} · 已保存（历史独立保险库）</li>)}</ul>
+          ) : (
+            <p className="text-sm text-muted-foreground">尚无受管 SSH 凭据绑定。点击右上角「绑定受管凭据」即可复用凭据中心的通用密钥（opaque）并支持一对多统一轮换。</p>
+          )}
         </section>}
         <AssetNodeLinks key={selected.asset_id} machineId={selected.asset_id} session={session} open={nodesOpen} onOpenChange={(open) => {
           setNodesOpen(open)
@@ -334,6 +562,34 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
       {admin && machines && (screen.page === "create" || (screen.page === "edit" && selected)) && <MachineForm initialKind={kind === "vm" ? "vm" : "physical"} key={selected?.asset_id ?? ""}
         machine={selected} machines={machines} online={online} onCancel={() => selected ? detail(selected.asset_id) : back()}
         onReload={refresh} onSaved={(id) => { detail(id); refresh() }} />}
+      {admin && (
+        <MachineCredentialBindModal
+          open={Boolean(bindModalMachines && bindModalMachines.length > 0)}
+          session={session}
+          machines={bindModalMachines ?? []}
+          targets={directory ?? targets}
+          onClose={() => setBindModalMachines(null)}
+          onBound={(notice) => {
+            if (notice) setCredNotice(notice)
+            setSelectedIds([])
+            refresh()
+          }}
+        />
+      )}
+      {admin && (
+        <MachineSSHInspectModal
+          open={Boolean(sshInspectModalMachines && sshInspectModalMachines.length > 0)}
+          session={session}
+          machines={sshInspectModalMachines ?? []}
+          onClose={() => setSshInspectModalMachines(null)}
+          onCompleted={(notice, run) => {
+            setCredError("")
+            setCredNotice(notice)
+            setLastSshRun(run ?? null)
+            setSelectedIds([])
+          }}
+        />
+      )}
     </section>
   )
 }

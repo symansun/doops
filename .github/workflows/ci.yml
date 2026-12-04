@@ -103,6 +103,15 @@ jobs:
         with:
           node-version: 24
 
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.14"
+          cache-dependency-path: |
+            backend/dosqlir/go.sum
+            backend/agent/go.sum
+            backend/gateway/go.sum
+
       - name: Enable pnpm
         run: corepack enable
 

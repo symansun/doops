@@ -235,3 +235,40 @@ func (gw *Gateway) handleToolTaskStatus(call toolInvocation) {
 		writeJSON(buildSuccessResponse(reqID, resultText))
 	}
 }
+
+// handleToolSSHInspect executes the fixed, read-only SSH inspection collection.
+// It deliberately rejects command arguments so callers cannot turn this route
+// into a general SSH shell.
+func (gw *Gateway) handleToolSSHInspect(call toolInvocation) {
+	var args api.SSHParams
+	if err := json.Unmarshal(call.args, &args); err != nil || len(args.Command) != 0 {
+		call.writeJSON(buildErrorResponse(call.reqID, -32602, "doops_ssh_inspect accepts no custom command"))
+		return
+	}
+	spec, _, err := buildSSHDialSpec(args)
+	if err != nil {
+		call.writeJSON(buildErrorResponse(call.reqID, -32602, err.Error()))
+		return
+	}
+	if strings.TrimSpace(args.SSHAuthHandle) != "" {
+		consumed, e := consumeSSHAuthHandle(args.SSHAuthHandle)
+		if e != nil {
+			call.writeJSON(buildErrorResponse(call.reqID, -32603, e.Error()))
+			return
+		}
+		defer consumed.Wipe()
+		if spec.Username == "" {
+			spec.Username = consumed.Username
+		}
+		spec.Password = consumed.Password
+		spec.PrivateKeyPEM = consumed.PrivateKey
+		spec.Passphrase = consumed.Passphrase
+		spec.RedactionValues = append(spec.RedactionValues, consumed.Password)
+	}
+	report, e := runSSHHostInspect(call.ctx, spec, sshInspectOptions{})
+	if e != nil {
+		call.writeJSON(buildErrorResponse(call.reqID, -32003, e.Error()))
+		return
+	}
+	call.writeJSON(map[string]interface{}{"jsonrpc": "2.0", "id": call.reqID, "result": report})
+}

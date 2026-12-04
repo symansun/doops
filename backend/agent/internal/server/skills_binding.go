@@ -463,20 +463,24 @@ func (h *GatewayHub) executeSkillSetTargets(
 	rawTargets []monitorTargetRef,
 ) {
 	slug = strings.ToLower(strings.TrimSpace(slug))
-	auditID, _ := h.store.StartAudit(AuditEvent{
-		UserID:         auth.UserID,
-		TokenID:        auth.TokenID,
+	auditID, startErr := h.store.StartAudit(AuditEvent{
 		Action:         GatewayAction("skill:set_targets"),
 		Session:        "skills-registry",
 		CommandSummary: fmt.Sprintf("action=set_targets slug=%s mode=%s targets=%d", slug, strings.TrimSpace(rawMode), len(rawTargets)),
-	})
+	}.withAuth(auth))
+	if startErr != nil {
+		writeSkillHTTPError(w, http.StatusServiceUnavailable, "audit_unavailable", "审计服务不可用，已拒绝 Skill 目标绑定变更")
+		return
+	}
 	auditStatus := "success"
 	auditErr := ""
 	defer func() {
 		if auditID <= 0 {
 			return
 		}
-		_ = h.store.FinishAudit(auditID, AuditFinish{Status: auditStatus, Error: auditErr})
+		if err := h.store.FinishAudit(auditID, AuditFinish{Status: auditStatus, Error: auditErr}); err != nil {
+			log.Printf("[gateway] skill target binding audit finish failed: id=%d slug=%s err=%v", auditID, slug, err)
+		}
 	}()
 	fail := func(status int, code, msg string) {
 		auditStatus = "error"

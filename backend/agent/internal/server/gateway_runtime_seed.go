@@ -42,6 +42,9 @@ func gatewayRuntimeSeedSteps() []gatewayRuntimeSeedStep {
 		{
 			name: "builtin-mcp-servers",
 			run: func(ctx context.Context, s *GatewayStore) error {
+				if err := validateCoreMCPContracts(); err != nil {
+					return err
+				}
 				return s.SeedBuiltinSystemMCPServers(ctx)
 			},
 		},

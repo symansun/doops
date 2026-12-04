@@ -7,15 +7,13 @@ import (
 
 func (h *GatewayHub) startCredentialAudit(auth TokenAuth, action GatewayAction, credentialID, summary string) (int64, error) {
 	return h.store.StartAudit(AuditEvent{
-		UserID:         auth.UserID,
-		TokenID:        auth.TokenID,
 		CredentialID:   credentialID,
 		CorrelationID:  "credop_" + randomHex(12),
 		Action:         action,
 		Session:        credentialID,
 		CommandSummary: summary,
 		StartedAt:      time.Now().UTC(),
-	})
+	}.withAuth(auth))
 }
 
 func (h *GatewayHub) finishCredentialAudit(id int64, status, category string) error {

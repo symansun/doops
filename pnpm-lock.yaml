@@ -4,13 +4,18 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  '@agent-cloud/agent-ui@0.3.66':
+    hash: 097349d137523504def4dba7c121d093f65f367e82f63529ae09622c704566ae
+    path: patches/@agent-cloud__agent-ui@0.3.66.patch
+
 importers:
 
   .:
     dependencies:
       '@agent-cloud/agent-ui':
         specifier: 0.3.66
-        version: 0.3.66(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(@xterm/addon-fit@0.11.0)(@xterm/xterm@6.0.0)(lucide-react@0.577.0(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react-markdown@10.1.0(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)(remark-gfm@4.0.1)
+        version: 0.3.66(patch_hash=097349d137523504def4dba7c121d093f65f367e82f63529ae09622c704566ae)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(@xterm/addon-fit@0.11.0)(@xterm/xterm@6.0.0)(lucide-react@0.577.0(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react-markdown@10.1.0(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)(remark-gfm@4.0.1)
       '@bufbuild/protobuf':
         specifier: 2.16.0
         version: 2.16.0
@@ -3540,7 +3545,7 @@ packages:
 
 snapshots:
 
-  '@agent-cloud/agent-ui@0.3.66(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(@xterm/addon-fit@0.11.0)(@xterm/xterm@6.0.0)(lucide-react@0.577.0(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react-markdown@10.1.0(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)(remark-gfm@4.0.1)':
+  '@agent-cloud/agent-ui@0.3.66(patch_hash=097349d137523504def4dba7c121d093f65f367e82f63529ae09622c704566ae)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(@xterm/addon-fit@0.11.0)(@xterm/xterm@6.0.0)(lucide-react@0.577.0(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react-markdown@10.1.0(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)(remark-gfm@4.0.1)':
     dependencies:
       '@bufbuild/protobuf': 2.16.0
       '@codemirror/commands': 6.11.1

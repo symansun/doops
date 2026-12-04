@@ -19,6 +19,8 @@ type AgentRegistrationHandler struct {
 	// in doops-gateway; operators can opt into strict enforcement with
 	// -require-agent-enrollment / DOOPS_REQUIRE_AGENT_ENROLLMENT=1.
 	allowOpenRegistration bool
+	consoleForwardSecret  []byte
+	securityAudit         *securityAuditLimiter
 	draining              atomic.Bool
 	acknowledge           func(*GatewayAgent) error
 	// onRegistered runs after an Agent is registered, outside the read loop.
@@ -79,12 +81,18 @@ func (h *AgentRegistrationHandler) ServeHTTP(w http.ResponseWriter, r *http.Requ
 			http.Error(w, "agent enrollment unavailable", http.StatusServiceUnavailable)
 			return
 		} else {
+			recordAgentConnectRejected(h.registry.store, h.consoleForwardSecret, h.securityAudit, r, "agent", cluster, instance, "agent_enrollment_auth_failed")
 			writeAgentEnrollmentRequired(w)
 			return
 		}
 	} else if locked || !h.allowOpenRegistration {
+		recordAgentConnectRejected(h.registry.store, h.consoleForwardSecret, h.securityAudit, r, "agent", cluster, instance, "agent_enrollment_auth_failed")
 		writeAgentEnrollmentRequired(w)
 		return
+	}
+	remoteAddr := requestClientIP(r, h.consoleForwardSecret, time.Now().UTC())
+	if remoteAddr == "" {
+		remoteAddr = r.RemoteAddr
 	}
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -95,7 +103,7 @@ func (h *AgentRegistrationHandler) ServeHTTP(w http.ResponseWriter, r *http.Requ
 		cluster,
 		instance,
 		enrollmentID,
-		r.RemoteAddr,
+		remoteAddr,
 		conn,
 		h.messageBudget,
 	)
@@ -130,6 +138,7 @@ func (h *AgentRegistrationHandler) ServeHTTP(w http.ResponseWriter, r *http.Requ
 	}
 	if err := h.registry.RegisterWithEnrollment(session, enrollmentID); err != nil {
 		if errors.Is(err, ErrAgentEnrollmentRequired) {
+			recordAgentConnectRejected(h.registry.store, h.consoleForwardSecret, h.securityAudit, r, "agent", cluster, instance, "agent_enrollment_auth_failed")
 			log.Printf("[gateway] agent registration closed while connecting: %s", session.Key)
 			_ = conn.Close()
 			<-session.closed

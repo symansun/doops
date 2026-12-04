@@ -114,9 +114,10 @@ type monitorScheduleRecord struct {
 	Name            string                       `json:"name"`
 	Description     string                       `json:"description"`
 	Enabled         bool                         `json:"enabled"`
-	ScopeMode       string                       `json:"scope_mode"` // all_online | targets | tags
+	ScopeMode       string                       `json:"scope_mode"` // all_online | targets | tags | ssh_machines
 	Targets         []monitorTargetRef           `json:"targets"`
 	Tags            []string                     `json:"tags"`
+	MachineIDs      []string                     `json:"machine_ids,omitempty"`
 	Skills          []string                     `json:"skills,omitempty"`
 	Prompt          string                       `json:"prompt,omitempty"`
 	Command         string                       `json:"command,omitempty"`

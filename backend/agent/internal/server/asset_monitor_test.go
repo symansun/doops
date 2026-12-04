@@ -534,7 +534,7 @@ printf '{"Name":"/web-nginx","CPUPerc":"50.00%%","MemUsage":"128MiB / 512MiB"}\n
 		AssetName:        "local (inspect-host)",
 		AssetKind:        "skill",
 		Strategy:         "skill:inspect-host",
-		CollectorMethod:  "skill_script",
+		CollectorMethod:  "agent_skill",
 		CollectedAtMs:    nowMs - 30_000,
 		Status:           "ok",
 		CPUCores:         &olderUsed,

@@ -45,6 +45,23 @@ CREATE TABLE IF NOT EXISTS inventory_machine_login_accounts (
     PRIMARY KEY (asset_id, username)
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS inventory_machine_credentials (
+    asset_id TEXT NOT NULL PRIMARY KEY REFERENCES inventory_machines(asset_id) ON DELETE CASCADE,
+    credential_id TEXT NOT NULL REFERENCES credentials(id),
+    ssh_port INTEGER NOT NULL DEFAULT 22 CHECK (ssh_port BETWEEN 1 AND 65535),
+    username TEXT NOT NULL DEFAULT '',
+    updated_by TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_inventory_machine_credentials_cred ON inventory_machine_credentials(credential_id, asset_id);
+
+CREATE TABLE IF NOT EXISTS monitor_schedule_machines (
+    schedule_id TEXT NOT NULL REFERENCES monitor_schedules(id) ON DELETE CASCADE,
+    asset_id TEXT NOT NULL,
+    PRIMARY KEY (schedule_id, asset_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_monitor_schedule_machines_asset ON monitor_schedule_machines(asset_id, schedule_id);
+
 CREATE TABLE IF NOT EXISTS inventory_machine_tags (
     asset_id TEXT NOT NULL REFERENCES inventory_machines(asset_id) ON DELETE CASCADE,
     tag TEXT NOT NULL,
@@ -266,18 +283,7 @@ CREATE TABLE IF NOT EXISTS inventory_agent_assets (
     PRIMARY KEY(cluster,instance,kind,asset_id)
 ) STRICT;
 
--- 12. personal_asset_records.sql
-CREATE TABLE IF NOT EXISTS personal_asset_records (
-    owner TEXT NOT NULL REFERENCES users(id),
-    kind TEXT NOT NULL,
-    asset_id TEXT NOT NULL,
-    name TEXT NOT NULL,
-    environment TEXT NOT NULL,
-    revision INTEGER NOT NULL,
-    PRIMARY KEY(owner, kind, asset_id)
-);
-
--- 13. asset_catalog.sql
+-- 12. asset_catalog.sql
 CREATE TABLE IF NOT EXISTS inventory_cluster_profiles (
  asset_id TEXT PRIMARY KEY, name TEXT NOT NULL, environment TEXT NOT NULL,
  contact TEXT NOT NULL, created_by TEXT NOT NULL, revision INTEGER NOT NULL
@@ -290,7 +296,7 @@ CREATE TABLE IF NOT EXISTS inventory_resource_catalog (
 CREATE UNIQUE INDEX IF NOT EXISTS catalog_bound_identity ON inventory_resource_catalog(kind,cluster,instance,identity_key) WHERE cluster<>'';
 CREATE UNIQUE INDEX IF NOT EXISTS catalog_pending_identity ON inventory_resource_catalog(kind,created_by,identity_key) WHERE cluster='';
 
--- 14. agent_resource_sync.sql
+-- 13. agent_resource_sync.sql
 CREATE TABLE IF NOT EXISTS agent_resource_state (
     cluster TEXT NOT NULL,
     instance TEXT NOT NULL,

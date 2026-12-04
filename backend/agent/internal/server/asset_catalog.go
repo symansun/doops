@@ -34,6 +34,7 @@ var catalogFields = map[string][]string{
 var catalogOptionalFields = map[string]map[string]bool{
 	"repository": {"credential_ref": true},
 }
+var assetLabel = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._()（）/-]{0,79}$`)
 var hostPart = regexp.MustCompile("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$")
 var repoPart = regexp.MustCompile("^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$")
 var imageVersion = regexp.MustCompile("^([A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|sha256:[a-f0-9]{64})$")
@@ -309,7 +310,7 @@ func catalogDecode(w http.ResponseWriter, r *http.Request, v any) bool {
 	return d.Decode(v) == nil && d.Decode(new(any)) == io.EOF
 }
 func (s *GatewayStore) catalogChange(ctx context.Context, a TokenAuth, action string, change func(*sql.Tx) error) error {
-	id, err := s.StartAudit(AuditEvent{UserID: a.UserID, TokenID: a.TokenID, Action: GatewayAction(action), Session: "asset-catalog"})
+	id, err := s.StartAudit(AuditEvent{Action: GatewayAction(action), Session: "asset-catalog"}.withAuth(a))
 	if err != nil {
 		return assetIssue(503, "audit_unavailable")
 	}

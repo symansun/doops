@@ -297,7 +297,7 @@ func seedMonitorRetentionRun(t *testing.T, store *GatewayStore, runID, scheduleI
 		AssetID:         "inspect-host",
 		AssetKind:       "skill",
 		Strategy:        "skill:inspect-host",
-		CollectorMethod: "skill_script",
+		CollectorMethod: "agent_skill",
 		Status:          "pass",
 	}
 	if withArtifact {

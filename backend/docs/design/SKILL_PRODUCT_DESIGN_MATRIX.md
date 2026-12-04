@@ -21,7 +21,7 @@ DoOps 不把 Skill 当作散落脚本，而是按「内核通用能力 vs 外部
    - `minimal-workbench`（0 个插件）：纯粹 Core 内核（首页 / AI 助手 / 交互终端 / 知识库 / 凭据 / 审计 / 插件中心）。
    - `all-in-one`（11 个核心 L2+ 全开）：首页 `<HomePluginWidgetGrid>` 通过 `home_widget.enabled` 精选 8 张实时健康概览卡（`machine-workload-discovery` 属资产挖掘工作台、`inspect-host` 属按需专项、`inspect-package-vuln`/`inspect-proxy-evasion` 已由 `host-security` 首页聚合，均不占首页），支持分类筛选、自定义显隐与渐进展开，无硬上限截断；外部安装的 `dodns` / `doemail` 插件声明 `opt_in: true`，安装后按需一键启用。
 3. **只读采集零 Token 优先 + 写操作受控闭环**：
-   - 核心 10 个脚本驱动 Skill 默认零 Token 百毫秒直跑；`inspect-database` 保持 AI/MCP 驱动，主机 Skill 的受管 SSH 采集作为同一 Skill 的按需通道在预设与表单中如实标注 AI/MCP 路径与能力缺口，绝不伪造 0 值。
+   - 核心 Skill 统一由目标 Agent 的 doagent 加载执行，包内脚本和 MCP 依赖都通过 Skill 声明表达，能力缺口必须如实返回，绝不伪造 0 值。
    - 任意核心或外部插件工作台的「就地受控操作台」均支持 `check` / `plan` / `apply`，支持 **「终端分栏协同」** 与输出命令块 **「填入终端」**；外部插件在 `apply` 模式下通过 `customSyncedMCPToolsForServer(skill)` 严格隔离在「自身独立 MCP + 受审计 `Bash`」，不泄漏核心写 MCP 或其他插件工具。
 4. **交付最后一公里统一化**：
    - 全部核心内置与外部安装的 L2+ 工作台自动接入根因归并封顶评分引擎（`lib/inspection-scoring.ts`）与单文件自包含中文管理级 HTML / 打印 PDF 报告导出（`lib/formal-inspection-report.ts`）。
@@ -117,7 +117,7 @@ DoOps 不把 Skill 当作散落脚本，而是按「内核通用能力 vs 外部
 - **产品定位与用户**：CMDB 管理员和运维人员，用自然语言查询资产、核对范围并生成受控变更计划。
 - **挂载位与场景**：由 `plugin.yaml` 的 `asset_inventory` 视图动态挂载到 Skill 工作台，适用于 `all-in-one`、`app-delivery-web`、`host-security-ops`、`ai-compute-cluster`。
 - **工作流**：用户输入一句话 → Agent 只读读取现有资产事实 → 页面展示结构化计划、当前版本、拟变更和验证步骤 → 用户明确确认 → 控制台逐项调用 `/api/assets/*` → 回读并展示每项审计结果。未确认、计划过期、权限不足、版本冲突或目标不可用时停止对应写入。
-- **资产范围**：个人资产记录、业务资产目录、机器台账、业务系统台账和 Agent 台账分配。机器与业务系统写入沿用平台管理员校验和 `expected_revision` 乐观锁，分配操作沿用 `/v1/assets/workspace`。
+- **资产范围**：业务资产目录、机器台账、业务系统台账和 Agent 台账分配。机器与业务系统写入沿用平台管理员校验和 `expected_revision` 乐观锁，分配操作沿用 `/v1/assets/workspace`。
 - **安全边界**：计划解析拒绝密码、Token、私钥、Secret 和凭据载荷，禁止 SQL、Shell、临时脚本和旁路写入。前端只负责预览与提交，真实权限、审计和一致性由 Gateway 资产 API 负责。
 
 ---
@@ -126,7 +126,7 @@ DoOps 不把 Skill 当作散落脚本，而是按「内核通用能力 vs 外部
 
 | Agent Skill | 所属交互承载形态 | 产品定位与核心工作流 | 权限 / 凭据 / 终端联动边界 |
 |---|---|---|---|
-| **`k8s`** | L1 专属面板 `doops.k8s` + `inspect-k8s-cluster` 伴生 | 集群工作负载查看、日志/事件排查、Helm 发布/回滚/卸载（`mcp_doops_k8s_read` + `mcp_doops_helm`） | K8s API 不可用时自动隐藏；变更以 `mcp_doops_helm` 签证回执为权威证据 |
+| **`k8s`** | L1 专属面板 `doops.k8s` + `inspect-k8s-cluster` 伴生 | 集群工作负载查看、日志/事件排查、Helm 发布/回滚/卸载（`mcp_doops_k8s_read` + `mcp_doops_helm`） | K8s API 不可用时两个工具均隐藏；旧会话直接调用返回 `kubernetes_unavailable` 且不启动执行；变更以 `mcp_doops_helm` 签证回执为权威证据 |
 | **`dosql`** | L1 专属面板 `doops.database` + `inspect-database` 伴生 | 表数据浏览、SQL 门禁预检（`lint`）、Schema 结构治理/版本漂移/只读 `status`（`SQL-08`）与受控迁移（`mcp_dosql_read` / `mcp_dosql_exec`） | 强制 Gateway 托管 `database` 凭据，零明文连接串；静态历史样本已脱敏清零 |
 | **`doweb`** | L1 专属面板 `doops.website` + `inspect-app-web` 伴生 | 声明式 SiteSpec 管理、`nginx -t` 预检、受控重载、健康验收与快照回滚（`mcp_doops_web_read` / `mcp_doops_web`） | 严禁明文 SSH；变更以 `mcp_doops_web` 签证回执为权威证据 |
 | **`image-build`** | L1 专属面板 `doops.image` + `doops.delivery` | 多语言 Dockerfile 规范核验、BuildKit (`buildctl`) OCI 镜像构建与 Harbor/Registry 同步 | 仅构建/同步明确授权目标，凭据走 `imagePull` 托管通道 |

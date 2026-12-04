@@ -73,6 +73,7 @@
 | `DOOPS_CONSOLE_FORWARD_SECRET` | Web 反代登录限流时必填 | 空 | 高熵共享随机串（须与 Web 控制台侧完全一致，不可作为 CLI flag 传入） | 校验 Web 控制台登录代理附带的 `X-DoOps-Client-IP` / `X-DoOps-Client-IP-Signature` HMAC 签名，避免所有浏览器登录共享同一个反代 IP 限流桶。未配置时忽略转发头、按直接对端 IP 限流。 |
 | `DOOPS_ALLOWED_WS_ORIGINS` | 反向代理跨端口/多域名时配置 | 空（仅允许与请求 `Host` 同主机同端口） | 逗号分隔的来源列表，如 `https://console.example.com,https://doops.example.com:8443` | 浏览器访问 Gateway WebSocket 时的 `Origin` 白名单（非浏览器客户端不带 `Origin` 默认放行；直连 TLS 拒绝明文 `http://` 降级来源）。 |
 | `DOOPS_ALLOW_ALL_WS_ORIGINS` | 仅本地开发 | `0` | `1`（放开所有 `Origin`） | **仅限本地调试**，生产环境禁止开启。 |
+| `DOOPS_TERMINAL_AI_REDACTION` | 否 | `redact` | `redact` \| `audit` \| `off` | 控制 `POST /v1/terminal/ai` 发往上游模型的终端上下文与提问正文自动脱敏策略。默认 `redact`（对 PEM 私钥、Authorization/Bearer、JWT、云厂商密钥、凭据 URL 等替换为 `[REDACTED]`，绝不阻断正常 AI 使用）；设为 `audit` 或 `off` 时跳过出站正文替换（受管 `modelProvider` 凭据本身始终严格隔离不回传）。 |
 
 ### 2.6 巡检留存、目标资源同步与宿主机诊断
 

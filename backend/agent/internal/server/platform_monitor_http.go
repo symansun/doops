@@ -1234,7 +1234,7 @@ func queryPlatformAuditItems(
 	resolveUserName func(string) string,
 ) ([]platformAuditItem, error) {
 	queryArgs := append(append([]any(nil), args...), limit)
-	rows, err := tx.QueryContext(ctx, `SELECT id, user_id, cluster, instance, action, session,
+	rows, err := tx.QueryContext(ctx, `SELECT id, user_id, username, cluster, instance, action, session,
 		command_summary, status, error, correlation_id, model, total_tokens, bytes_in, bytes_out, started_at, ended_at
 		FROM audit_events WHERE `+whereClause+` ORDER BY id DESC LIMIT ?`, queryArgs...)
 	if err != nil {
@@ -1244,13 +1244,17 @@ func queryPlatformAuditItems(
 	out := []platformAuditItem{}
 	for rows.Next() {
 		var item platformAuditItem
-		var startedRaw, endedRaw string
-		if err := rows.Scan(&item.ID, &item.UserID, &item.Cluster, &item.Instance, &item.Action, &item.Session,
+		var storedUsername, startedRaw, endedRaw string
+		if err := rows.Scan(&item.ID, &item.UserID, &storedUsername, &item.Cluster, &item.Instance, &item.Action, &item.Session,
 			&item.CommandSummary, &item.Status, &item.Error, &item.CorrelationID, &item.Model, &item.TotalTokens,
 			&item.BytesIn, &item.BytesOut, &startedRaw, &endedRaw); err != nil {
 			return nil, err
 		}
-		item.UserName = resolveUserName(item.UserID)
+		if storedUsername != "" {
+			item.UserName = storedUsername
+		} else {
+			item.UserName = resolveUserName(item.UserID)
+		}
 		startedAt, _ := parseTime(startedRaw)
 		item.StartedAt = formatOptionalTime(startedAt)
 		if endedRaw != "" {

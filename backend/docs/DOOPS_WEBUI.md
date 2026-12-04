@@ -23,7 +23,7 @@
   - 首页不再弹出「选择场景包」引导条或重复展示插件快捷按钮条；场景包切换、单项插件启停与外部 `.zip` 插件包安装统一收口在「插件中心」。
   - 直接访问已停用插件的 URL 或书签时会展示停用提示页（管理员可一键启用，不下载已停用插件的 JS chunk）；正在某插件页操作时被管理员中途停用不会强制踢出，仅在顶部提醒「离开后不可再进入」；对接旧版 Gateway（`/v1/plugins` 返回 404）时显式按全功能模式兼容展示并向管理员提示升级。
 - **「Agent 运行监控」**（原「平台监控」，`?view=assets&area=board`）：纯粹面向 **Agent 隧道与控制面维度**，按「运行总览」「Agent 节点」「使用排行」「运行与异常」切换同一时间窗（`1h` / `24h` / `7d` / `30d`）与集群筛选下的连接、版本漂移与离线聚合、并发水位、调用与大模型 Token 统计，并支持一键跳转至「资源监控」。
-- **「机器台账」**（`?view=assets&area=machines`）：负责机器登记、自定义标签、Agent 在线/离线状态筛选与快捷主机采样。
+- **「机器台账」**（`?view=assets&area=machines`）：负责机器登记、自定义标签、Agent 在线/离线状态筛选、快捷主机采样，以及与「凭据管理」「自动化巡检」打通的 **1 对 N 受管 SSH 凭据托管与无 Agent 巡检**：管理员可在「凭据管理」用「主机 SSH（密码）」或「主机 SSH（私钥）」预设录入通用密钥（`opaque`）并完成授权、验证与激活，再在「机器台账」勾选单台或多台主机执行「批量绑定受管 SSH 凭据」（支持同步指定中转 Agent 节点、SSH 端口与可选用户名覆写）、「批量验证 SSH 连通」（经中转 Agent 只读探测并内联展示每台主机的连通状态、主机名与内核信息）、「批量 SSH 巡检」（选择内置零 Token Skill 立即并发采集并一键查看完整可视化报告，或直接保存为周期定时巡检计划）及「批量解绑凭据」，单机详情面板同样支持绑定/更换凭据、实时测试 SSH 连通、受管 SSH 巡检与解绑；「自动化 → 定时任务」编辑器亦支持选择「托管 SSH 主机（无 Agent）」按全量或标签动态调度。
 - **「业务系统」**（`?view=assets&area=systems`）：负责业务系统及部署、数据库依赖关系台账维护。
 
 ## 自动化与资产登记
@@ -35,14 +35,14 @@
 
 「资产 → Kubernetes」是集群台账的唯一菜单入口。可登记待接入集群（自动编号、名称、环境、负责人）；创建者可选择自己获授权的在线 Agent 做只读发现、预览并确认关联。未接入时只对创建者可见；关联后按实际来源授权展示。同一集群有多个来源时，修改整份资料需要有权访问所有来源。工作负载操作使用选中行的来源和命名空间。解除来源关联和移出待接入登记不会销毁真实集群；存在 Node、部署或分配关系时须先处理依赖。
 
-数据库按引擎、主机、端口、库名登记；网站按协议、域名、访问路径登记；镜像按仓库地址、镜像路径和 Tag 或 Digest 登记；代码仓库按托管平台（GitHub / GitLab / CNB / Gitea / 自建 Git）、HTTPS 仓库地址、默认分支与可选受管 Git 凭据名（`credential_ref`，仅存凭据名称，绝不保存令牌或口令）登记。未绑定目标时是个人待接入资料；显式选择目标后，获授权用户共同维护，操作入口绑定该条记录的 Agent。登记不是连通性验证。旧版个人登记单独只读展示，不自动公开。凭据沿用原管理和授权流程。
+数据库按引擎、主机、端口、库名登记；网站按协议、域名、访问路径登记；镜像按仓库地址、镜像路径和 Tag 或 Digest 登记；代码仓库按托管平台（GitHub / GitLab / CNB / Gitea / 自建 Git）、HTTPS 仓库地址、默认分支与可选受管 Git 凭据名（`credential_ref`，仅存凭据名称，绝不保存令牌或口令）登记。未绑定目标时是个人待接入资料；显式选择目标后，获授权用户共同维护，操作入口绑定该条记录的 Agent。登记不是连通性验证。凭据沿用原管理和授权流程。
 
 ### 资产台账与 Agent 联动
 
 所有已关联到目标 Agent 的资产通过两条链路与 Agent 深度联动（全程零明文凭据）：
 
 - **自动下发非秘密资产上下文（`target.json`）**：Gateway 在下发目标资源清单（`targetManifest`）时，为当前目标已登记的 `repository`（`provider`/`url`/`default_branch`/`credential_ref`）、`site`（`scheme`/`domain`/`path`）、`database`（仅 `engine`/`database`，不下发 `host`/`port`）、`image`（`registry`/`repository`/`reference`）、`machine`（`address`）、`system`（`owner` 与本目标 `deployments` 摘要）及已安装外部插件的 `plugin:<slug>:<key>` 资产投影白名单非秘密 `attributes`；`Agent 概览 → 资源对账清单` 原地展示各资产坐标摘要，Agent 在 `ask` / `ask --apply` 会话中可直接读取 `target.json` 获取准确坐标并按 `credential_ref` 沿用已绑定凭据，不再反复询问地址或分支。
-- **全资产一键进入 AI 助手**：代码仓库台账每行提供「AI 操作仓库」「构建镜像」「Git 凭据」（直达目标凭据管理并预筛选 `gitToken`，支持一键返回）；数据库、网站、镜像、机器台账、业务系统（按每条部署行提供「AI 排查 / K8s / 终端」）与「Agent 概览 → 资源对账清单」每行均提供「AI 排查」入口，点击后自动切换至该资产关联的在线目标并在「AI 助手」预填结构化非秘密排查上下文（仅预填输入框、不自动执行变更）。
+- **全资产一键进入 AI 助手**：代码仓库台账每行提供「AI 操作仓库」「构建镜像」「Git 凭据」，数据库、网站、镜像、机器台账、业务系统与「Agent 概览 → 资源对账清单」提供「AI 排查」入口。入口自动切换至关联目标并预填结构化非秘密排查上下文，不自动执行变更。
 
 「平台管理」跳转到独立页面 `/console/admin`，集中实例、配置中心、用户、权限、令牌、敏感词、代理路由、出站 Webhook 和 Agent管理。仅管理员可见，直接访问也会核对当前会话；直接访问 `/console?view=admin`（支持携带 `?tab=<adminTab>`）时，管理员会自动跳转至 `/console/admin`（保留 `demo`/`role` 与页签参数），非管理员展示明确的权限提示与「返回首页」入口，不再静默回落首页。
 
@@ -68,7 +68,7 @@
 
 ## 表单辅助填写
 
-仅在资产录入与编辑表单（机器台账新增/编辑、集群台账登记/编辑/导入、业务系统登记/编辑、数据库/网站/镜像资产登记及个人资产登记）内提供「AI 辅助填写」，只描述非敏感字段；登录、巡检调度、Skill 管理、平台管理与常规操作弹窗不显示该入口。选择「使用本地模型生成」才会在浏览器下载模型并通过 WebGPU 推理；网络或设备不支持时仍可手填，或按「字段名：值」使用无模型的键值解析。建议先预览，已有值默认不勾选。填入后仍须自行保存或执行。密码、令牌、私钥、凭据载荷和任意命令不作为填写目标。
+仅在资产录入与编辑表单（机器台账新增/编辑、集群台账登记/编辑/导入、业务系统登记/编辑、数据库/网站/镜像资产登记）内提供「AI 辅助填写」，只描述非敏感字段；登录、巡检调度、Skill 管理、平台管理与常规操作弹窗不显示该入口。选择「使用本地模型生成」才会在浏览器下载模型并通过 WebGPU 推理；网络或设备不支持时仍可手填，或按「字段名：值」使用无模型的键值解析。建议先预览，已有值默认不勾选。填入后仍须自行保存或执行。密码、令牌、私钥、凭据载荷和任意命令不作为填写目标。
 
 ## 前端组件层
 
@@ -428,7 +428,7 @@ by the Gateway on authenticated use, and the console cookie is refreshed when
   inherited `SIG_IGN` from systemd/Kubernetes, it takes SIGINT over itself so the PTY
   shell and its foreground jobs get the default disposition back — otherwise an
   interactive bash keeps ignoring it and Ctrl-C only echoes `^`C. The Agent keeps at most 4 terminals per session and 32
-  overall and reaps an idle one after 30 minutes; 「断开」 sends `close`, which hangs up
+  overall (atomically reserving capacity before spawning local PTY or remote SSH handshakes so concurrent opens cannot overshoot limits) and reaps an idle one after 30 minutes; terminal inputs larger than 64 KiB are rejected with an explicit JSON-RPC `-32602` error instead of silent truncation, and the web console automatically chunks large pastes in ordered 32 KiB UTF-8-safe segments. 「断开」 sends `close`, which hangs up
   the process group. 「命令」 keeps the single `doops_shell` execution with exit code,
   「后台运行」 and 「停止」 for deterministic one-shot commands, and is the fallback when
   an Agent predates `doops_terminal`.
@@ -439,7 +439,7 @@ by the Gateway on authenticated use, and the console cookie is refreshed when
   - **「填入 AI 协同输入框 / 填入 AI 输入框」**：展开右侧同屏「AI 协同」分栏并将选中终端片段追加到输入框，便于补充说明后再回车提交。
   - **「粘贴到终端」**（仅「交互终端」）：在浏览器允许读取剪贴板时将文本经统一输入队列写入当前 PTY 并同步更新乐观行缓冲。
   终端采用合并后的单行极简顶栏（整合「交互终端 / 命令」切换、连接状态与当前目录、**「提示命令 | 派给 AI」双模式切换**、`AI 提问`、**「AI 协同」** 可拖拽分栏开关、重连/断开与会话选择；空终端隐藏静态引导条，仅在有命令记录或全屏程序时按需展示最近命令块）：
-  - **模式 1 · 「提示命令」（单次快答，不污染 AI 助手）**：默认模式或输入 `# <问题>` / `? <问题>` / `？<问题>` 固定触发单次模型调用，经 BFF `POST /api/terminal-ai` 直调 Gateway `POST /v1/terminal/ai`，复用该目标已激活的 `modelProvider` 凭据并记录 `terminal:ai` 审计与 Token 用量（提问正文与有界最近命令上下文原样透传，不做终端文本自动脱敏，Gateway 托管 `modelProvider` 凭据本身仍严格隔离不回传），在终端底部紧凑展示建议命令，支持「插入」「运行」（安全命令携带 `source=ai_suggestion` + `suggestion_id` 经敏感词与 `commandDenyRules` 校验，高风险命令或旧版 Agent 仅允许「插入」）「复制」及「派给 AI →」。
+  - **模式 1 · 「提示命令」（单次快答，不污染 AI 助手）**：默认模式或输入 `# <问题>` / `? <问题>` / `？<问题>` 固定触发单次模型调用，经 BFF `POST /api/terminal-ai` 直调 Gateway `POST /v1/terminal/ai`，复用该目标已激活的 `modelProvider` 凭据并记录 `terminal:ai` 审计与 Token 用量（默认对发往上游模型的提问正文与终端上下文执行秘密脱敏，PEM/Bearer/JWT/云厂商密钥/凭据 URL 等自动替换为 `[REDACTED]`，可通过 `DOOPS_TERMINAL_AI_REDACTION=audit|off` 按需关闭；Gateway 托管 `modelProvider` 凭据本身始终严格隔离不回传），在终端底部紧凑展示建议命令，支持「插入」「运行」（安全命令携带 `source=ai_suggestion` + `suggestion_id` 经敏感词与 `commandDenyRules` 校验，高风险命令或旧版 Agent 仅允许「插入」）「复制」及「派给 AI →」。
   - **模式 2 · 「派给 AI」（直接拍给 AI 助手自主执行）**：使用 `@ai <任务>` / `## <任务>` 前缀，或在 `⌘I` / `Ctrl+Shift+I` 提问框点击「派给 AI」（`⌘+Enter` / `Ctrl+Enter`），自动附带当前目标、目录与最近命令块上下文并展开右侧「AI 协同」分栏直接交由 DoAgent 多轮排查执行。自然语言自动拦截默认关闭（避免在终端或交互程序中输入中文回车被误改写为 `# ...`），可在行内提问栏按需手动开启（仅在支持 OSC 133 提示符锚点的目标上生效）。
   - **中文输入法 / 语音输入与 UTF-8 支持**：交互终端接入 `lib/terminal-ime.ts` 输入法守卫（覆盖中文拼音、中文标点、搜狗/豆包/系统听写等 `insertFromComposition` / `insertReplacementText` / `keyCode=229` 上屏路径，零丢字零重复并在非组合态清理残余缓冲），补充中文字体回退链；Agent 侧 PTY 与子进程统一确保 UTF-8 locale（兜底 `LANG=C.UTF-8` 并移除 `C`/`POSIX` 覆盖）并开启 termios `IUTF8`，保证中文回显与退格删除正常。
   - 交互终端在 bash ≥ 4.4 目标上由 Agent 为每个终端生成独立 rcfile 注入 **OSC 133（A/B/C/D）与 OSC 7（动态 cwd）**（不改全局 `/root/.bashrc`，保留 `_doops_audit`，终端关闭时自动清理；`/bin/sh` 或旧版 bash/Agent 自动降级，无 OSC 133 时用 POSIX `Ctrl-U` 清行提交注释并支持 `⌘+↑↓` / `Ctrl+Shift+↑↓` 块跳转、`exit 127` 兜底「转 AI 提问」与备用屏放行）；侧栏头部支持一键切换到独立「AI 助手」完整视图，分栏宽度可通过中间拖拽分隔线自由调节；在分栏态下 AI 助手底部隐藏冗余手动命令输入框，建议命令优先「填入终端」/「终端运行」（安全命令经 `source=ai_suggestion` 过滤，高风险命令仅填入等待人工回车确认）。
@@ -526,12 +526,12 @@ so it keeps working with an air-gapped Gateway.
   `Sec-Fetch-Site` 为跨站的请求。同一可注册域下的兄弟站点也会被拒绝。
   默认根据 Next.js 接收到的 URL 和 Host 校验来源。TLS 在反向代理终止、公开地址与服务地址不同或有多个公开地址时，
   设置 `DOOPS_CONSOLE_ORIGIN=https://doops.example.com`（多个用英文逗号分隔）。设置后只接受这些 origin。使用正式部署脚本发布单一 HTTPS 入口时，传入 `--console-origin https://doops.example.com`。脚本会验证候选容器及切换后的容器接受该来源并拒绝跨源登录请求。
-- 控制台登录限流按真实浏览器地址计数：控制台从 `X-Forwarded-For` 取地址
+- 控制台 BFF 向 Gateway 转发的所有请求（包括 `/api/login`、`/api/session`、`/api/rpc`、`/api/admin/*`、`/api/account/*`、`/api/credentials/*`、`/api/audit`、`/api/terminal-*`、`/api/agent-sessions` 等）统一透传经清理截断的浏览器 `User-Agent` 及签名后的真实浏览器地址：控制台从 `X-Forwarded-For` 取地址
   （`DOOPS_CONSOLE_TRUSTED_PROXY_HOPS=0` 关闭转发，一层 Ingress 用 `1`，CDN + Ingress 用 `2`），
   再用 `DOOPS_CONSOLE_FORWARD_SECRET` 对 `时间戳\n地址` 做 HMAC-SHA256，通过
-  `X-DoOps-Client-IP` / `X-DoOps-Client-IP-Signature` 转发。Gateway 用同一密钥验证签名
-  （误差不超过 2 分钟）后才采用该地址。两端都配置才生效；未配置时保持原行为：所有控制台
-  登录共享控制台主机的限流桶。密钥只从环境变量注入，不写命令行参数。
+  `X-DoOps-Client-IP` / `X-DoOps-Client-IP-Signature` 转发；终端 WebSocket 连接池同步按来源 IP 与 UA 隔离池键避免跨客户端误归因。Gateway 用同一密钥验证签名
+  （误差不超过 2 分钟）后才采用该地址，同时用于登录限流、全链路操作审计与令牌最近使用 IP 追踪。两端都配置才生效；未配置时仅对登录与操作采用直连反代地址。密钥只从环境变量注入，不写命令行参数。
+- 审计记录面板（「目标运维 → 审计记录」）现支持查看与筛选登录与安全事件（`auth:login` / `auth:login_failed` / `auth:login_rate_limited` / `auth:token_rejected` / `auth:forbidden` / `agent:connect_rejected`）、操作者用户名与 ID、令牌名称与 ID、来源 IP 与客户端 UA，并提供按 `username`、`client_ip`、`token_id` 的组合筛选；「平台管理 → 令牌」列表新增「最近使用」列展示令牌的最近使用时间与来源 IP。
 - 控制台通过 `next.config.mjs` 为所有路由设置纵深防御安全响应头：完整 `Content-Security-Policy`
   （`default-src 'self'`、`base-uri 'self'`、`form-action 'self'`、`frame-ancestors 'none'`、
   `object-src 'none'`、`connect-src 'self'`、`worker-src 'self' blob:`、`img-src 'self' data: blob:`、

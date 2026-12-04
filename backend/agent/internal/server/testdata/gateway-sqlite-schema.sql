@@ -3,6 +3,7 @@ CREATE INDEX cluster_inventory_asset_id ON cluster_inventory_sources(asset_id);
 CREATE INDEX idx_agent_conn_events_target ON agent_connection_events(cluster, instance, occurred_at_ms DESC);
 CREATE INDEX idx_agent_conn_events_time ON agent_connection_events(occurred_at_ms DESC, id DESC);
 CREATE INDEX idx_audit_action_id ON audit_events(action, id DESC, status);
+CREATE INDEX idx_audit_client_ip_id ON audit_events(client_ip, id DESC);
 CREATE INDEX idx_audit_session_id ON audit_events(session, id DESC);
 CREATE INDEX idx_audit_session_target_id ON audit_events(session, cluster, instance, id DESC);
 CREATE INDEX idx_audit_started_ms ON audit_events(started_at_ms DESC, id DESC);
@@ -10,10 +11,12 @@ CREATE INDEX idx_audit_status_id ON audit_events(status, id DESC, action);
 CREATE INDEX idx_audit_target_action_id ON audit_events(cluster, instance, action, id DESC, status);
 CREATE INDEX idx_audit_target_id ON audit_events(cluster, instance, id DESC);
 CREATE INDEX idx_audit_target_status_id ON audit_events(cluster, instance, status, id DESC, action);
+CREATE INDEX idx_audit_token_id ON audit_events(token_id, id DESC);
 CREATE INDEX idx_audit_user_action_id ON audit_events(user_id, action, id DESC, status);
 CREATE INDEX idx_audit_user_id ON audit_events(user_id, id DESC);
 CREATE INDEX idx_audit_user_session_id ON audit_events(user_id, session, id DESC);
 CREATE INDEX idx_audit_user_status_id ON audit_events(user_id, status, id DESC, action);
+CREATE INDEX idx_audit_username_id ON audit_events(username, id DESC);
 CREATE INDEX idx_credential_bundle_items_resource
 		ON credential_bundle_items(credential_id);
 CREATE INDEX idx_credential_grants_authorize
@@ -55,8 +58,8 @@ CREATE INDEX inventory_import_attempts_batch ON inventory_import_attempts(batch_
 CREATE INDEX inventory_machines_host ON inventory_machines(host_asset_id) WHERE host_asset_id IS NOT NULL;
 CREATE INDEX inventory_machines_target ON inventory_machines(cluster, instance);
 CREATE INDEX inventory_node_links_machine ON inventory_node_links(machine_id);
--- The four indexes and the eight tables from agent_resource_state to
--- personal_asset_records below come from the operator migrations under
+-- The four indexes and the seven tables from agent_resource_state to
+-- inventory_machine_tags below come from the operator migrations under
 -- backend/docs/migrations (the production dump predated them);
 -- agent_observations uses "key" as a column name, exactly as the migration does.
 CREATE UNIQUE INDEX catalog_bound_identity ON inventory_resource_catalog(kind,cluster,instance,identity_key) WHERE cluster<>'';
@@ -175,7 +178,7 @@ CREATE TABLE audit_events (
 			bytes_out INTEGER NOT NULL DEFAULT 0,
 			started_at TEXT NOT NULL,
 			ended_at TEXT NOT NULL DEFAULT ''
-		, credential_id TEXT NOT NULL DEFAULT '', credential_version_id TEXT NOT NULL DEFAULT '', credential_grant_id TEXT NOT NULL DEFAULT '', project TEXT NOT NULL DEFAULT '', environment TEXT NOT NULL DEFAULT '', template TEXT NOT NULL DEFAULT '', namespace TEXT NOT NULL DEFAULT '', resource_version TEXT NOT NULL DEFAULT '', digest TEXT NOT NULL DEFAULT '', correlation_id TEXT NOT NULL DEFAULT '', scope_json TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, total_tokens INTEGER NOT NULL DEFAULT 0, started_at_ms INTEGER NOT NULL DEFAULT 0);
+		, credential_id TEXT NOT NULL DEFAULT '', credential_version_id TEXT NOT NULL DEFAULT '', credential_grant_id TEXT NOT NULL DEFAULT '', project TEXT NOT NULL DEFAULT '', environment TEXT NOT NULL DEFAULT '', template TEXT NOT NULL DEFAULT '', namespace TEXT NOT NULL DEFAULT '', resource_version TEXT NOT NULL DEFAULT '', digest TEXT NOT NULL DEFAULT '', correlation_id TEXT NOT NULL DEFAULT '', scope_json TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, total_tokens INTEGER NOT NULL DEFAULT 0, started_at_ms INTEGER NOT NULL DEFAULT 0, username TEXT NOT NULL DEFAULT '', token_name TEXT NOT NULL DEFAULT '', client_ip TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '');
 CREATE TABLE cluster_inventory_namespaces (
     cluster TEXT NOT NULL,
     instance TEXT NOT NULL,
@@ -442,6 +445,15 @@ CREATE TABLE inventory_machine_login_accounts (
     version_id TEXT NOT NULL UNIQUE REFERENCES credential_versions(id),
     PRIMARY KEY (asset_id, username)
 ) STRICT;
+CREATE TABLE inventory_machine_credentials (
+    asset_id TEXT NOT NULL PRIMARY KEY REFERENCES inventory_machines(asset_id) ON DELETE CASCADE,
+    credential_id TEXT NOT NULL REFERENCES credentials(id),
+    ssh_port INTEGER NOT NULL DEFAULT 22 CHECK (ssh_port BETWEEN 1 AND 65535),
+    username TEXT NOT NULL DEFAULT '',
+    updated_by TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE INDEX idx_inventory_machine_credentials_cred ON inventory_machine_credentials(credential_id, asset_id);
 CREATE TABLE inventory_machine_login_key (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     key_mac TEXT NOT NULL
@@ -579,6 +591,12 @@ CREATE TABLE monitor_schedules (
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL
 		, skills_json TEXT NOT NULL DEFAULT '[]', prompt TEXT NOT NULL DEFAULT '', command TEXT NOT NULL DEFAULT '', inputs_json TEXT NOT NULL DEFAULT '{}');
+CREATE TABLE monitor_schedule_machines (
+    schedule_id TEXT NOT NULL REFERENCES monitor_schedules(id) ON DELETE CASCADE,
+    asset_id TEXT NOT NULL,
+    PRIMARY KEY (schedule_id, asset_id)
+) STRICT;
+CREATE INDEX idx_monitor_schedule_machines_asset ON monitor_schedule_machines(asset_id, schedule_id);
 CREATE TABLE platform_load_samples (
 			at_ms INTEGER PRIMARY KEY,
 			online_agents INTEGER NOT NULL DEFAULT 0,
@@ -599,6 +617,9 @@ CREATE TABLE platform_mcp_servers (
 			url TEXT NOT NULL DEFAULT '',
 			env_json TEXT NOT NULL DEFAULT '{}',
 			headers_json TEXT NOT NULL DEFAULT '{}',
+			target_modes_json TEXT NOT NULL DEFAULT '[]',
+			read_tools_json TEXT NOT NULL DEFAULT '[]',
+			apply_tools_json TEXT NOT NULL DEFAULT '[]',
 			enabled INTEGER NOT NULL DEFAULT 1,
 			auto_start INTEGER NOT NULL DEFAULT 1,
 			tool_timeout_secs INTEGER NOT NULL DEFAULT 120,
@@ -732,7 +753,7 @@ CREATE TABLE tokens (
 			instance TEXT NOT NULL DEFAULT '',
 			expires_at TEXT NOT NULL DEFAULT '',
 			revoked_at TEXT NOT NULL DEFAULT '',
-			created_at TEXT NOT NULL, issued_via TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL, issued_via TEXT NOT NULL DEFAULT '', last_used_at TEXT NOT NULL DEFAULT '', last_used_ip TEXT NOT NULL DEFAULT '',
 			FOREIGN KEY(user_id) REFERENCES users(id)
 		);
 CREATE TABLE upgrade_operations (
@@ -819,15 +840,6 @@ CREATE TABLE inventory_machine_tags (
     asset_id TEXT NOT NULL REFERENCES inventory_machines(asset_id) ON DELETE CASCADE,
     tag TEXT NOT NULL,
     PRIMARY KEY(asset_id, tag)
-);
-CREATE TABLE personal_asset_records (
-    owner TEXT NOT NULL REFERENCES users(id),
-    kind TEXT NOT NULL,
-    asset_id TEXT NOT NULL,
-    name TEXT NOT NULL,
-    environment TEXT NOT NULL,
-    revision INTEGER NOT NULL,
-    PRIMARY KEY(owner, kind, asset_id)
 );
 CREATE TRIGGER asset_runtime_deployment_drop AFTER DELETE ON inventory_business_deployments WHEN NOT EXISTS (
  SELECT 1 FROM inventory_business_deployments WHERE (cluster,instance,namespace,application)=(OLD.cluster,OLD.instance,OLD.namespace,OLD.application) AND verified_at<>'') BEGIN

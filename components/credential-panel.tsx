@@ -1544,51 +1544,98 @@ function PayloadDialog({
           </div>
         ) : (
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>键值对（数据库连接可填写 connection_uri）</span>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => setOpaqueEntries((current) => [...current, { key: "", value: "" }])}
-              >
-                <PlusIcon width={12} height={12} /> 添加键值
-              </Button>
-            </div>
-            {opaqueEntries.map((entry, index) => (
-              <div key={index} className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto]">
-                <Input
-                  value={entry.key}
-                  onChange={(event) =>
-                    setOpaqueEntries((current) =>
-                      current.map((item, idx) => (idx === index ? { ...item, key: event.target.value } : item)),
-                    )
-                  }
-                  placeholder="键名，例如 connection_uri"
-                />
-                <Input
-                  type="password"
-                  autoComplete="new-password"
-                  value={entry.value}
-                  onChange={(event) =>
-                    setOpaqueEntries((current) =>
-                      current.map((item, idx) => (idx === index ? { ...item, value: event.target.value } : item)),
-                    )
-                  }
-                  placeholder="密钥值（提交后不回显）"
-                />
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span>键值对（数据库可填 connection_uri，主机 SSH 可使用下方模板）</span>
+              <div className="flex flex-wrap items-center gap-1.5">
                 <Button
                   type="button"
                   size="sm"
                   variant="ghost"
-                  disabled={opaqueEntries.length <= 1}
                   onClick={() =>
-                    setOpaqueEntries((current) => current.filter((_, idx) => idx !== index))
+                    setOpaqueEntries([
+                      { key: "username", value: "root" },
+                      { key: "password", value: "" },
+                    ])
                   }
                 >
-                  移除
+                  主机 SSH（密码）
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    setOpaqueEntries([
+                      { key: "username", value: "root" },
+                      { key: "private_key", value: "" },
+                      { key: "passphrase", value: "" },
+                    ])
+                  }
+                >
+                  主机 SSH（私钥）
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setOpaqueEntries((current) => [...current, { key: "", value: "" }])}
+                >
+                  <PlusIcon width={12} height={12} /> 添加键值
                 </Button>
               </div>
-            ))}
+            </div>
+            {opaqueEntries.map((entry, index) => {
+              const isPrivateKey = /private[_-]?key/i.test(entry.key)
+              const isPlainField = /^username$/i.test(entry.key.trim())
+              return (
+                <div key={index} className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto]">
+                  <Input
+                    value={entry.key}
+                    onChange={(event) =>
+                      setOpaqueEntries((current) =>
+                        current.map((item, idx) => (idx === index ? { ...item, key: event.target.value } : item)),
+                      )
+                    }
+                    placeholder="键名，例如 username / password / connection_uri"
+                  />
+                  {isPrivateKey ? (
+                    <Textarea
+                      rows={4}
+                      className="w-full resize-y font-mono text-xs"
+                      value={entry.value}
+                      onChange={(event) =>
+                        setOpaqueEntries((current) =>
+                          current.map((item, idx) => (idx === index ? { ...item, value: event.target.value } : item)),
+                        )
+                      }
+                      placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+                    />
+                  ) : (
+                    <Input
+                      type={isPlainField ? "text" : "password"}
+                      autoComplete="new-password"
+                      value={entry.value}
+                      onChange={(event) =>
+                        setOpaqueEntries((current) =>
+                          current.map((item, idx) => (idx === index ? { ...item, value: event.target.value } : item)),
+                        )
+                      }
+                      placeholder={isPlainField ? "登录用户名，例如 root" : "密钥值（提交后不回显）"}
+                    />
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={opaqueEntries.length <= 1}
+                    onClick={() =>
+                      setOpaqueEntries((current) => current.filter((_, idx) => idx !== index))
+                    }
+                  >
+                    移除
+                  </Button>
+                </div>
+              )
+            })}
           </div>
         )}
 

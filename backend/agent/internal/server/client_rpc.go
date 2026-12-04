@@ -36,6 +36,7 @@ func (h *ClientService) HandleClientRPC(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if !h.store.UserCanUseTarget(auth.UserID, cluster, instance) {
+		recordAuthForbidden(h.store, h.securityAudit, r, auth, cluster, instance, "target_forbidden")
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}

@@ -23,108 +23,76 @@ var builtinSkillPackagesFS embed.FS
 
 const builtinSkillPackagesRoot = "skills_builtin"
 
-// defaultSystemSkillSpec is the metadata index of one builtin Skill package.
-// Entrypoint names the deterministic script entry declared by the package; an
-// empty Entrypoint means "auto-detect", matching the SKILL.md frontmatter
-// contract (frontmatter entrypoint wins, otherwise scripts/inspect.sh).
-//
-// There is deliberately no driver mode / strategy id here: execution is
-// dispatched purely by the Skill package (entrypoint + exec_mode), per
-// SKILL_FIRST_INSPECTION_SPEC.md 2.3 (defect D9).
+// defaultSystemSkillSpec is the immutable index of one builtin Skill package.
+// The package files own its name, description, category, entrypoint, and
+// execution declarations. Keeping only the slug here prevents a second
+// runtime registry from drifting away from the embedded package.
 type defaultSystemSkillSpec struct {
-	Slug        string
+	Slug string
+}
+
+// builtinSystemSkills is the single index of the system Skill packages.
+// Package metadata is parsed from each package during startup seeding.
+var builtinSystemSkills = []defaultSystemSkillSpec{
+	{Slug: "inspect-host"},
+	{Slug: "inspect-k8s-cluster"},
+	{Slug: "inspect-container-runtime"},
+	{Slug: "inspect-app-web"},
+	{Slug: "inspect-database"},
+	{Slug: "inspect-proxy-evasion"},
+	{Slug: "inspect-package-vuln"},
+	{Slug: "gpu-governance"},
+	{Slug: "host-security"},
+	{Slug: "attack-surface-scan"},
+	{Slug: "machine-workload-discovery"},
+	{Slug: "asset-inventory"},
+}
+
+type builtinSkillPackageMetadata struct {
 	Name        string
 	Description string
 	Category    string
 	Entrypoint  string
 }
 
-// builtinSystemSkills is the single definition of the system Skill set.
-// Keep this in sync with the skills_builtin/ directory tree; the loader below
-// fails closed when a spec has no matching package.
-var builtinSystemSkills = []defaultSystemSkillSpec{
-	{
-		Slug:        "inspect-host",
-		Name:        "主机资源与安全基线巡检 Skill",
-		Description: "统一检查 Agent 本机或受管 SSH 主机的 CPU、内存、内核、磁盘容量与 I/O、网卡流量、NVIDIA GPU、进程与主机安全基线。",
-		Category:    "inspection",
-		Entrypoint:  "scripts/inspect.sh",
-	},
-	{
-		Slug:        "inspect-k8s-cluster",
-		Name:        "Kubernetes 容器集群巡检 Skill",
-		Description: "通过 Agent 内置只读 kubectl 巡检 K8s 节点健康压力、异常/高重启 Pod、控制器副本、PVC 绑定、Warning 事件及资源水位。",
-		Category:    "inspection",
-		Entrypoint:  "scripts/inspect.sh",
-	},
-	{
-		Slug:        "inspect-container-runtime",
-		Name:        "容器运行时巡检 Skill",
-		Description: "自动识别 Docker / nerdctl / Podman，采集运行中容器 CPU、内存与内存上限（memory_limit）占比。",
-		Category:    "inspection",
-		Entrypoint:  "scripts/inspect.sh",
-	},
-	{
-		Slug:        "inspect-app-web",
-		Name:        "应用服务与 Web 安全巡检 Skill",
-		Description: "探测已登记站点 HTTP/HTTPS 可用性、响应延迟、错误率、TLS 证书剩余天数、安全响应头及本机 Nginx 并发请求速率。",
-		Category:    "inspection",
-		Entrypoint:  "scripts/inspect.sh",
-	},
-	{
-		Slug:        "inspect-database",
-		Name:        "数据库运行与连通性巡检 Skill",
-		Description: "探测已登记数据库实例（PostgreSQL / MySQL / Redis 等）的 TCP 连通性与建连延迟，识别实例不可达或高延迟风险。",
-		Category:    "inspection",
-	},
-	{
-		Slug:        "inspect-proxy-evasion",
-		Name:        "主机违规代理与内网穿透巡检 Skill",
-		Description: "由系统驱动 Agent Skill 检查主机是否存在未备案代理/翻墙/穿透进程（clash、v2ray、xray、frpc、trojan 等）及异常监听端口。",
-		Category:    "security",
-		Entrypoint:  "scripts/inspect.sh",
-	},
-	{
-		Slug:        "inspect-package-vuln",
-		Name:        "主机软件包与补丁基线巡检 Skill",
-		Description: "由系统驱动 Agent Skill 只读盘点本机已安装关键软件包版本（OpenSSL、OpenSSH、Nginx、内核等）与待更新安全补丁概况。",
-		Category:    "security",
-		Entrypoint:  "scripts/inspect.sh",
-	},
-	{
-		Slug:        "gpu-governance",
-		Name:        "GPU 算力治理 Skill",
-		Description: "L2 声明式场景插件：只读采集 NVIDIA GPU 利用率、显存占比、温度、ECC 错误与占卡进程，支持动态阈值与定时巡检。",
-		Category:    "inspection",
-		Entrypoint:  "scripts/inspect.sh",
-	},
-	{
-		Slug:        "host-security",
-		Name:        "主机安全与合规治理 Skill",
-		Description: "L2 声明式场景插件：一站式只读扫描挖矿进程、违规代理穿透、SSH 加固基线与待更新安全补丁，支持灵敏度参数与趋势汇总。",
-		Category:    "security",
-		Entrypoint:  "scripts/inspect.sh",
-	},
-	{
-		Slug:        "attack-surface-scan",
-		Name:        "外部暴露面与安全基线扫描 Skill",
-		Description: "L2+ 声明式安全能力插件：低速只读核查已登记站点的 OWASP 安全响应头、敏感路径暴露（防 SPA 误报且零正文回显）与公开登录面。",
-		Category:    "security",
-		Entrypoint:  "scripts/inspect.sh",
-	},
-	{
-		Slug:        "machine-workload-discovery",
-		Name:        "机器部署分析与自动打标 Skill",
-		Description: "L2+ 声明式能力插件：零 Token 只读挖掘机器已部署的数据库及版本、Java/Python/PHP/Node/Go 语言运行时、Web/中间件与业务系统及版本，生成符合机器台账规范的推荐标签。",
-		Category:    "ops",
-		Entrypoint:  "scripts/inspect.sh",
-	},
-	{
-		Slug:        "asset-inventory",
-		Name:        "资产编目与变更计划 Skill",
-		Description: "将一句话资产需求解析为结构化查询或变更计划，复用现有资产接口并在预览确认后受审计写入。",
-		Category:    "ops",
-	},
+func parseBuiltinSkillPackageMetadata(slug, skillMD string, files []platformSkillFile) (builtinSkillPackageMetadata, error) {
+	name, description := parseSkillFrontmatter(skillMD)
+	if strings.TrimSpace(name) == "" || strings.TrimSpace(description) == "" {
+		return builtinSkillPackageMetadata{}, fmt.Errorf("builtin_skill_invalid_frontmatter: %s", slug)
+	}
+	manifest, _, err := parseSkillUIManifestFromFiles(slug, files)
+	if err != nil {
+		return builtinSkillPackageMetadata{}, fmt.Errorf("builtin_skill_invalid_manifest: %s: %w", slug, err)
+	}
+	if manifest == nil {
+		return builtinSkillPackageMetadata{}, fmt.Errorf("builtin_skill_manifest_missing: %s", slug)
+	}
+	category, err := platformSkillCategoryFromPluginCategory(manifest.Plugin.Category)
+	if err != nil {
+		return builtinSkillPackageMetadata{}, fmt.Errorf("builtin_skill_invalid_category: %s: %w", slug, err)
+	}
+	return builtinSkillPackageMetadata{
+		Name:        strings.TrimSpace(name),
+		Description: strings.TrimSpace(description),
+		Category:    category,
+		Entrypoint:  resolveSkillEntrypoint(skillMD, files),
+	}, nil
+}
+
+// platformSkillCategoryFromPluginCategory is the explicit projection from the
+// plugin manifest taxonomy to the legacy Skill list filter. The manifest is the
+// source of truth; this mapping is only an API representation boundary.
+func platformSkillCategoryFromPluginCategory(category string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(category)) {
+	case "security":
+		return "security", nil
+	case "ops":
+		return "ops", nil
+	case "observability", "infrastructure", "delivery", "data":
+		return "inspection", nil
+	default:
+		return "", fmt.Errorf("unsupported plugin category %q", category)
+	}
 }
 
 func isBuiltinSystemSkill(slug string) bool {
@@ -172,18 +140,7 @@ func loadBuiltinSkillPackage(spec defaultSystemSkillSpec) (string, []platformSki
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 
-	entrypoint := strings.TrimSpace(spec.Entrypoint)
-	if fromFrontmatter := skillFrontmatterValue(skillMD, "entrypoint"); fromFrontmatter != "" {
-		entrypoint = fromFrontmatter
-	}
-	if entrypoint == "" {
-		for _, f := range files {
-			if f.Path == "scripts/inspect.sh" {
-				entrypoint = f.Path
-				break
-			}
-		}
-	}
+	entrypoint := resolveSkillEntrypoint(skillMD, files)
 	if entrypoint != "" {
 		found := false
 		for _, f := range files {

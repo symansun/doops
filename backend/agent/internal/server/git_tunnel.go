@@ -42,6 +42,7 @@ func (h *ClientService) HandleGitHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	auth, err := h.authenticateGitUser(r)
 	if err != nil {
+		recordTokenAuthRejected(h.store, h.opts, h.securityAudit, r, err)
 		writeGitAuthError(w, err)
 		return
 	}
@@ -51,6 +52,7 @@ func (h *ClientService) HandleGitHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !h.store.UserCanUseTarget(auth.UserID, cluster, instance) {
+		recordAuthForbidden(h.store, h.securityAudit, r, auth, cluster, instance, "target_forbidden")
 		http.Error(w, fmt.Sprintf("forbidden: %s on %s/%s", action, cluster, instance), http.StatusForbidden)
 		return
 	}
@@ -64,15 +66,13 @@ func (h *ClientService) HandleGitHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancelOp()
 	resourceKey := gitResourceKey(action, cluster, instance, session)
 	auditID, err := h.store.StartAudit(AuditEvent{
-		UserID:         auth.UserID,
-		TokenID:        auth.TokenID,
 		Cluster:        cluster,
 		Instance:       instance,
 		Action:         action,
 		Session:        session,
 		CommandSummary: string(action),
 		StartedAt:      time.Now().UTC(),
-	})
+	}.withAuth(auth))
 	if err != nil {
 		http.Error(w, "audit_unavailable", http.StatusInternalServerError)
 		return
@@ -172,7 +172,7 @@ func gitResourceKey(action GatewayAction, cluster, instance, session string) str
 
 func (h *ClientService) authenticateGitUser(r *http.Request) (TokenAuth, error) {
 	if _, password, ok := r.BasicAuth(); ok && strings.TrimSpace(password) != "" {
-		return verifyAndRenewUserToken(h.store, h.opts, password)
+		return verifyAndRenewUserTokenWithRequest(h.store, h.opts, password, r)
 	}
 	return h.authenticateUser(r)
 }

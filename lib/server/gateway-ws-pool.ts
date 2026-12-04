@@ -21,6 +21,7 @@ export interface GatewayWsPoolKey {
   token: string
   cluster: string
   instance: string
+  clientHeaders?: Record<string, string>
 }
 
 export interface GatewayWsPoolOptions {
@@ -59,8 +60,14 @@ const DEFAULT_CALL_TIMEOUT_MS = 20_000
 const DEFAULT_INIT_TIMEOUT_MS = 15_000
 
 export function poolKeyHash(scope: GatewayWsPoolKey): string {
+  const clientIp = scope.clientHeaders?.["X-DoOps-Client-IP"] || ""
+  const userAgent = scope.clientHeaders?.["User-Agent"] || ""
+  const parts =
+    clientIp || userAgent
+      ? [scope.gateway, scope.token, scope.cluster, scope.instance, clientIp, userAgent]
+      : [scope.gateway, scope.token, scope.cluster, scope.instance]
   return createHash("sha256")
-    .update(JSON.stringify([scope.gateway, scope.token, scope.cluster, scope.instance]))
+    .update(JSON.stringify(parts))
     .digest("hex")
 }
 
@@ -219,7 +226,7 @@ export class GatewayWsPool {
       scope.cluster,
     )}&instance=${encodeURIComponent(scope.instance)}`
 
-    const ws = this.createWebSocket(wsUrl, { Authorization: `Bearer ${scope.token}` })
+    const ws = this.createWebSocket(wsUrl, { ...(scope.clientHeaders || {}), Authorization: `Bearer ${scope.token}` })
     let resolveReady!: () => void
     let rejectReady!: (err: Error) => void
     let readySettled = false

@@ -1,8 +1,8 @@
 import { consoleFetch, httpGatewayErrorMessage, readJsonObject } from "./network-error.ts"
 import type { Target } from "./gateway"
 
-export type AssetEndpoint = "catalog" | "cluster-profiles" | "records" | "workspace" | "machines" | "clusters" | "node-links" | "dashboard" | "systems" | "topology" | "coverage" | "monitor" | "machine-diagnostics" | "target-manifest"
-export type AssetMutationEndpoint = Extract<AssetEndpoint, "catalog" | "records" | "workspace" | "machines" | "systems">
+export type AssetEndpoint = "catalog" | "cluster-profiles" | "workspace" | "machines" | "clusters" | "node-links" | "dashboard" | "systems" | "topology" | "coverage" | "monitor" | "inspections" | "machine-diagnostics" | "target-manifest"
+export type AssetMutationEndpoint = Extract<AssetEndpoint, "catalog" | "workspace" | "machines" | "systems">
 
 export interface ManifestResource {
   ref: string
@@ -81,7 +81,6 @@ export function assetMutationEndpoint(kind: string): AssetMutationEndpoint | nul
   const normalized = kind.trim().replace(/^\/+/, "").replace(/^v1\/assets\//, "")
   switch (normalized) {
     case "catalog":
-    case "records":
     case "workspace":
     case "machines":
     case "systems":

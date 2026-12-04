@@ -69,6 +69,7 @@ type GatewayHub struct {
 	credentialMutationLocks sync.Map
 	monitorRunning          sync.Map
 	loginFailures           *loginFailureLimiter
+	securityAudit           *securityAuditLimiter
 	webhook                 *webhookDispatcher
 }
 
@@ -165,6 +166,7 @@ func NewGatewayHub(store *GatewayStore, opts GatewayHubOptions) *GatewayHub {
 		bgCtx:         bgCtx,
 		bgCancel:      bgCancel,
 		loginFailures: newLoginFailureLimiter(),
+		securityAudit: newSecurityAuditLimiter(securityAuditWindow, securityAuditBurst, securityAuditMaxKeys),
 	}
 	hub.registration = NewAgentRegistrationHandler(
 		registry,
@@ -172,8 +174,11 @@ func NewGatewayHub(store *GatewayStore, opts GatewayHubOptions) *GatewayHub {
 		newGatewayMessageBudget(gatewayMessageBudgetMaxBytes),
 		allowOpenRegistration,
 	)
+	hub.registration.consoleForwardSecret = opts.ConsoleForwardSecret
+	hub.registration.securityAudit = hub.securityAudit
 	hub.client = NewClientService(store, registry, opts)
 	hub.client.hub = hub
+	hub.client.securityAudit = hub.securityAudit
 	hub.webhook = newWebhookDispatcher(store, opts.WebhookRetention)
 	store.webhookWake = hub.webhook.Wake
 	hub.registration.onRegistered = func(agent *GatewayAgent) {
@@ -226,7 +231,6 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/mcp-servers", h.HandlePlatformMCPServers)
 	mux.HandleFunc("/v1/mcp-servers/", h.HandlePlatformMCPServers)
 	mux.HandleFunc("/v1/plugins", h.HandlePlugins)
-	mux.HandleFunc("/v1/assets/records", h.HandlePersonalAssetRecords)
 	mux.HandleFunc("/v1/assets/catalog", h.resourceCatalogHandler(h.HandleResourceCatalog))
 	mux.HandleFunc("/v1/assets/cluster-profiles", h.HandleClusterProfiles)
 	mux.HandleFunc("/v1/assets/workspace", h.resourceCatalogHandler(h.HandleAgentAssetScope))

@@ -41,7 +41,7 @@ DoOps 已在 `PLG-01` / `PLG-02` 落地了「极薄内核 Core Shell + L1 内置
 1. **授权模型零改变**：目标授权保持 `(user, cluster, instance)` 与平台管理员标记 `is_admin`。任何 L1/L2+ 能力插件开关只控制 UI 装配与路由可见性，**绝不**演化为按插件/按操作权限门禁；`TestPluginTablesOnlyReadByPluginFiles` AST 守卫持续生效。
 2. **变更通道失败关闭（Fail-Closed）**：
    - `ask --apply` 会话保持**无 `Bash` 工具**，所有受控基础设施变更必须走结构化内置 MCP 工具，受 `DO_AGENT_MUTATION_AUTHORITY_SECRET` 变更签证、`DisallowUnknownFields` 严格参数校验与 Gateway 审计先行约束。
-   - L2+ 脚本直跑参数严格保留 **Q3 禁令（禁止自由文本 `text` 输入类型）**，只允许 `number | boolean | select | credential_ref` 与 Gateway 严格校验后的资产目录注入。
+   - L2+ Skill 输入严格保留 **Q3 禁令（禁止自由文本 `text` 输入类型）**，只允许 `number | boolean | select | credential_ref` 与 Gateway 严格校验后的资产目录注入。
 3. **凭据隔离红线**：明文密码、API Key、TSIG/DNSSEC 私钥、Cookie、邮箱口令**绝不**进入 Skill 源码、`plugin.yaml`、`DOOPS_INPUT_*`、自然语言提示词、审计记录、巡检产物或导出报告。L2+ `credential_ref` 仅传递资源名；真实密钥仅在目标授权通过后经 Gateway 私有物化通道交付给目标 Agent。
 4. **严格 CSP 与零未受信任前端代码**：保持 `next.config.mjs` 安全头（无 `'unsafe-eval'`、`frame-ancestors 'none'`、`connect-src 'self'`）；前端只消费 Gateway 校验后的 JSON 声明或一等仓库内 `next/dynamic` 懒加载组件。
 5. **SQLite 与 MySQL 5.7/8.0/8.4 双库同构**：优先复用现有表结构（零不必要 DDL）；如涉及新表/新列，必须三方一致（SQLite 运行期迁移 + 冻结导出 + MySQL 5.7 `innodb_large_prefix=OFF` 兼容 DDL），并过全套 parity 与 `affected_rows` 守卫。
@@ -116,7 +116,7 @@ flowchart TB
 | `dns_zones` | `kind='dns_zone'`（Phase 2 启用） | `DOOPS_INSPECT_DNS_ZONES` | 合法 FQDN 根域 + 可选权威服务器元信息（非秘密），最多 24 个 |
 | `mail_domains` | `kind='mail_domain'`（Phase 2 启用） | `DOOPS_INSPECT_MAIL_DOMAINS` | 合法邮件域与主机名（非秘密），最多 16 个 |
 
-Gateway 在 `skillScriptExtraEnv` 中按 `manifest.Capabilities.CatalogInputs` 统一构建环境变量，经 `shellSingleQuote` 转义后下发，并将注入计数写入 `evidence.catalog_inputs`。
+Gateway 按 `manifest.Capabilities.CatalogInputs` 统一构建结构化输入，经 doagent 提示词下发，并将注入计数写入 `evidence.catalog_inputs`。
 
 #### (2) `capabilities.companion_agent_skill`：双态 Skill 显式关联
 
@@ -138,7 +138,7 @@ Gateway 在 `skillScriptExtraEnv` 中按 `manifest.Capabilities.CatalogInputs` �
 
 #### (4) `ui.actions`：就地受控操作面板（只读 / 计划 / 受控变更）
 
-为使每个能力插件都能像 `WebsitePanel` 一样完成「巡检 → 规划 → 受控执行」闭环，同时**绝不放宽脚本直跑 Q3 禁令**，`plugin.yaml` 新增 `ui.actions[]`（上限 6 项）：
+为使每个能力插件都能像 `WebsitePanel` 一样完成「巡检 → 规划 → 受控执行」闭环，同时**绝不放宽输入 Q3 禁令**，`plugin.yaml` 新增 `ui.actions[]`（上限 6 项）：
 
 ```yaml
 ui:
@@ -388,7 +388,7 @@ ui:
 
 将各源能力仓库的冗杂脚本与客户定制内容去重清洗后，提炼为 **5 组原子核心能力**（全部归口到 DoOps 统一插件模型）：
 
-| Skill 能力包 | 观测态核心能力（零重依赖脚本直跑 `scripts/inspect.sh`） | 运维态核心能力（`skills/agent/` 工具与 Runbook） | 关键指标键（`metrics[]`） | 安全与依赖硬边界 |
+| Skill 能力包 | 观测态核心能力（由目标 Agent 的 doagent 加载包内脚本或 MCP） | 运维态核心能力（`skills/agent/` 工具与 Runbook） | 关键指标键（`metrics[]`） | 安全与依赖硬边界 |
 |---|---|---|---|---|
 | **DoDNS** (`dns-governance` + `dodns`) | ① 53/5353 监听与 `named`/`unbound` 服务状态探测<br>② `/etc/bind/named.conf*` 与 zone 文件自动发现 + `named-checkconf`/`named-checkzone`/`unbound-checkconf` 语法校验<br>③ 纯 Python DNS Wire 协议（零 `dig` 依赖）探测公网开放递归（RD/RA 位）与 TCP AXFR 区域传送暴露<br>④ 本机 zone 顶点与 `DOOPS_INSPECT_DOMAINS` 解析延迟与 RCODE 一致性核验 | ① 纯 Python `dodns.py`（`query` / `check-recursion` / `zone-list` / `zone-render` / `record-add` / `record-replace` / `record-delete`），强制时间戳备份 + `YYYYMMDDNN` SOA 序列号递增<br>② 脱敏版 `ensure-alidns-record.mjs`（支持 A/AAAA/CNAME/TXT/MX，幂等更新 + 公共解析等待）<br>③ DNS 与 Web 路由边界决策 Runbook | `dns_risk_total`<br>`dns_zones_total`<br>`dns_latency_max_ms`<br>`dns_open_recursion`<br>`dns_axfr_exposed`<br>`dns_query_failed` | 零私有 IP/客户域；AliDNS 凭据绝不入 Skill/L2 参数，缺凭据 fail-closed；无 BIND/Unbound 节点按目录域名巡检并如实报本机服务缺口 |
 | **DoSecurity 暴露面** (`attack-surface-scan` + `dosecurity`) | ① 消费 `DOOPS_INSPECT_URLS`（来自目标 `website` 目录），低速限流 + 请求预算硬上限<br>② 完整 OWASP 6 项安全响应头基线（CSP / HSTS / X-Frame-Options / X-Content-Type-Options / Referrer-Policy / Permissions-Policy）+ `Server`/`X-Powered-By` 版本指纹泄露<br>③ 8 类敏感路径只读探测（`.git/config`、`.env`、Swagger/OpenAPI、`server-status`、`actuator/env`）<br>④ 公开登录面/后台入口识别（信息级治理提示）<br>⑤ 可选 `nuclei` 只读 allowlist 探测（未安装显式写入 `coverage_gaps[]`） | ① `dosecurity_plan.mjs`：授权范围校验、低速扫描计划生成、历史产物去噪汇总与脱敏凭据引用规范化<br>② 只读扫描纪律手册（严禁爆破、默认口令、利用、DoS、fuzzing） | `surface_risk_total`<br>`surface_urls_scanned`<br>`surface_exposed_paths`<br>`surface_missing_csp`<br>`surface_missing_headers`<br>`surface_login_surfaces` | 敏感路径严格要求 `200<=status<300` + 根路径哈希防 SPA 200 误报；命中 `.env`/`.git` **严禁回显响应正文**防二次泄密；不开放破坏性 `apply` |

@@ -20,12 +20,43 @@ fi
 python3 - <<'PY'
 import json
 import os
+import re
 import shutil
 import subprocess
 from datetime import datetime, timezone
 
 MAX_PAYLOAD_BYTES = 200 * 1024
 HARD_CAP_BYTES = 256 * 1024
+GPU_MINER_UTIL_MIN = 85.0
+GPU_MINER_MEM_MAX_PCT = 5.0
+GPU_MINER_MEM_MAX_MIB = 512.0
+GPU_MINER_PROC_RE = re.compile(
+    r"(^|[/\s_.-])(peakminer|xmrig|xmr-stak|minerd|cpuminer|ethminer|cgminer|ccminer|t-rex|nbminer|gminer|"
+    r"lolminer|phoenixminer|nanominer|teamredminer|srbminer|bzminer|rigel|onezerominer|dynexsolve|aleo-prover|"
+    r"wildrig|hellminer|verusminer|qubic-miner|ore-miner|kdevtmpfsi|kinsing)(?:[._-][0-9a-z_-]{1,24})?($|[/\s_.-])",
+    re.IGNORECASE,
+)
+TRUSTED_OPT_PREFIXES = (
+    "/opt/conda/", "/opt/nvidia/", "/opt/cuda/", "/opt/venv/", "/opt/pytorch/",
+    "/opt/tritonserver/", "/opt/vllm/", "/opt/ollama/", "/opt/intel/", "/opt/rocm/",
+)
+
+
+def is_untrusted_gpu_path(path):
+    if not path:
+        return False
+    p = path.strip()
+    is_del = p.endswith(" (deleted)")
+    bp = p[:-10].strip() if is_del else p
+    if bp.startswith(("/tmp/", "/var/tmp/", "/dev/shm/", "/run/shm/", "/memfd:")):
+        return True
+    if is_del:
+        return not bp.startswith(("/usr/bin/", "/usr/sbin/", "/usr/lib/", "/bin/", "/sbin/"))
+    if bp.startswith("/opt/") and not bp.startswith(TRUSTED_OPT_PREFIXES):
+        if re.search(r"/(?:venv|\.venv|conda|miniconda\d*|anaconda\d*|env)/bin/(?:python[\d.]*|node|java)$", bp):
+            return False
+        return True
+    return os.path.basename(bp.split(" ", 1)[0]).startswith(".")
 
 def _env_float(name, default, lo, hi):
     raw = os.environ.get(name, "").strip()
@@ -141,10 +172,18 @@ if prefix:
                 if len(cols) < 4:
                     continue
                 comm = os.path.basename(cols[2]) if cols[2] else "unknown"
+                exe_path = ""
+                if cols[1].isdigit():
+                    try:
+                        exe_path = os.readlink(f"/proc/{cols[1]}/exe")
+                    except Exception:
+                        exe_path = ""
                 gpu_procs.append({
                     "gpu_uuid": cols[0],
                     "pid": cols[1],
                     "process": comm,
+                    "raw_path": cols[2],
+                    "exe_path": exe_path,
                     "used_mib": parse_float(cols[3]),
                 })
 
@@ -176,23 +215,60 @@ else:
     temp_st = "critical" if temp_max >= CRIT_TEMP else ("warning" if temp_max >= WARN_TEMP else "pass")
     ecc_st = "critical" if ecc_total > 0 else "pass"
 
-    statuses = [mem_st, temp_st, ecc_st]
+    miner_gpu_procs = [
+        p for p in gpu_procs
+        if GPU_MINER_PROC_RE.search(p.get("process") or "")
+        or GPU_MINER_PROC_RE.search(p.get("raw_path") or "")
+        or is_untrusted_gpu_path(p.get("raw_path") or "")
+        or is_untrusted_gpu_path(p.get("exe_path") or "")
+    ]
+    high_util_low_mem = [
+        g for g in gpus
+        if (g["util_percent"] is not None and g["util_percent"] >= GPU_MINER_UTIL_MIN)
+        and (
+            (g["mem_percent"] is not None and g["mem_percent"] <= GPU_MINER_MEM_MAX_PCT)
+            or (g["mem_used_mib"] is not None and g["mem_used_mib"] <= GPU_MINER_MEM_MAX_MIB)
+        )
+    ]
+    if miner_gpu_procs:
+        anomaly_st = "critical"
+        anomaly_val = f"命中矿工进程 {len(miner_gpu_procs)} 个"
+        anomaly_detail = "检测到疑似 GPU 挖矿计算进程：" + "；".join(
+            f"{p['process']}(pid={p['pid']}, 显存 {p['used_mib']} MiB)" for p in miner_gpu_procs[:4]
+        )
+    elif high_util_low_mem:
+        anomaly_st = "warning"
+        anomaly_val = f"高算力低显存 {len(high_util_low_mem)} 卡"
+        anomaly_detail = "检测到高算力低显存异常（疑似 GPU 挖矿或未登记算力占用，建议核查占卡进程）：" + "；".join(
+            f"GPU{g['index']}({g['name']}) 算力 {g['util_percent']:.0f}% / 显存 {g['mem_used_mib']:.0f} MiB({g['mem_percent']:.1f}%)"
+            for g in high_util_low_mem[:4]
+        )
+    else:
+        anomaly_st = "pass"
+        anomaly_val = "0 项异常"
+        anomaly_detail = "未检出高算力低显存（算力≥90% 且显存≤5%）或已知 GPU 挖矿进程"
+
+    anomaly_count = len(miner_gpu_procs) if miner_gpu_procs else len(high_util_low_mem)
+    util_st = anomaly_st
+    statuses = [mem_st, temp_st, ecc_st, anomaly_st]
     overall = "critical" if "critical" in statuses else ("warning" if "warning" in statuses else "pass")
-    summary = f"检出 {len(gpus)} 张 GPU：最高算力 {util_max:.1f}%、最高显存 {mem_max:.1f}%、最高卡温 {temp_max:.1f}°C、活跃占卡进程 {len(gpu_procs)} 个"
+    summary = f"检出 {len(gpus)} 张 GPU：最高算力 {util_max:.1f}%、最高显存 {mem_max:.1f}%、最高卡温 {temp_max:.1f}°C、活跃占卡进程 {len(gpu_procs)} 个" + (f"（{anomaly_val}）" if anomaly_st != "pass" else "")
 
     metrics = [
         {"key": "gpu_count", "label": "GPU 卡数", "value": len(gpus), "unit": "张", "status": "pass"},
-        {"key": "gpu_util_avg_pct", "label": "平均利用率", "value": util_avg, "unit": "%", "status": "pass"},
-        {"key": "gpu_util_max_pct", "label": "最高利用率", "value": util_max, "unit": "%", "status": "pass"},
+        {"key": "gpu_util_avg_pct", "label": "平均利用率", "value": util_avg, "unit": "%", "status": util_st},
+        {"key": "gpu_util_max_pct", "label": "最高利用率", "value": util_max, "unit": "%", "status": util_st},
         {"key": "gpu_mem_max_pct", "label": "最高显存占比", "value": mem_max, "unit": "%", "status": mem_st},
         {"key": "gpu_temp_max_c", "label": "最高温度", "value": temp_max, "unit": "°C", "status": temp_st},
         {"key": "gpu_ecc_uncorrected", "label": "ECC 未纠正错误", "value": ecc_total, "unit": "次", "status": ecc_st},
-        {"key": "gpu_process_count", "label": "活跃占卡进程", "value": len(gpu_procs), "unit": "个", "status": "pass"},
+        {"key": "gpu_process_count", "label": "活跃占卡进程", "value": len(gpu_procs), "unit": "个", "status": "critical" if miner_gpu_procs else "pass"},
+        {"key": "gpu_anomaly_count", "label": "算力异常/矿工线索", "value": anomaly_count, "unit": "项", "status": anomaly_st},
     ]
     checks = [
         {"id": "gpu.memory", "name": "GPU 显存水位", "category": "infrastructure", "status": mem_st, "value": f"{mem_max:.1f}%", "threshold": f"告警 {WARN_MEM:.0f}% / 严重 {CRIT_MEM:.0f}%", "detail": f"共 {len(gpus)} 张卡，最高显存占比 {mem_max:.1f}%"},
         {"id": "gpu.temperature", "name": "GPU 温度监控", "category": "infrastructure", "status": temp_st, "value": f"{temp_max:.1f}°C", "threshold": f"告警 {WARN_TEMP:.0f}°C / 严重 {CRIT_TEMP:.0f}°C", "detail": f"最高核心温度 {temp_max:.1f}°C（探测模式：{probe_mode}）"},
         {"id": "gpu.ecc", "name": "GPU ECC 硬件健康", "category": "infrastructure", "status": ecc_st, "value": f"{ecc_total} 次", "threshold": "0 次", "detail": "未检出未纠正 ECC 错误" if ecc_total == 0 else f"发现 {ecc_total} 次未纠正 ECC 硬件错误，建议隔离排障"},
+        {"id": "gpu.anomaly", "name": "GPU 算力异常与挖矿特征", "category": "security", "status": anomaly_st, "value": anomaly_val, "threshold": "算力≥90% 且显存≤5% 或命中矿工名", "detail": anomaly_detail},
     ]
     charts = [
         {
@@ -201,7 +277,7 @@ else:
             "unit": "%",
             "max": 100,
             "series": [
-                {"label": f"GPU{g['index']} 利用率", "value": g["util_percent"] or 0.0, "status": "pass"}
+                {"label": f"GPU{g['index']} 利用率", "value": g["util_percent"] or 0.0, "status": util_st}
                 for g in gpus
             ] + [
                 {"label": f"GPU{g['index']} 显存", "value": g["mem_percent"] or 0.0, "status": mem_st}

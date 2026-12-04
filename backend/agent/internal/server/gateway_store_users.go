@@ -78,6 +78,19 @@ func (s *GatewayStore) FindUserByNameAny(name string) (GatewayUser, error) {
 	return user, nil
 }
 
+// lookupLoginAuditSubject looks up a user by exact username (including disabled
+// users) strictly for server-side login failure audit classification. It is
+// never used to alter the unauthenticated HTTP response.
+func (s *GatewayStore) lookupLoginAuditSubject(name string) (userID, userName string, disabled bool, found bool) {
+	var d int
+	err := s.readDB().QueryRow(`SELECT id, name, disabled FROM users WHERE name = ?`,
+		strings.TrimSpace(name)).Scan(&userID, &userName, &d)
+	if err != nil {
+		return "", "", false, false
+	}
+	return userID, userName, d != 0, true
+}
+
 func (s *GatewayStore) SetUserPassword(userID, password string) error {
 	userID = strings.TrimSpace(userID)
 	if userID == "" {

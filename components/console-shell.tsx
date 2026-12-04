@@ -71,7 +71,6 @@ import { KnowledgeBase } from "./knowledge-base"
 import { AuditPanel } from "./audit-panel"
 import { CredentialPanel } from "./credential-panel"
 import { ResourceCatalogPanel, resourceAddress, type CatalogRow } from "./resource-catalog-panel"
-import { LegacyAssetNotes } from "./legacy-asset-notes"
 import { AssetInventory, assetReturnLabel, type AssetPage } from "./asset-inventory"
 import { AgentDirectory } from "./agent-asset-scope"
 import { AgentOverviewPanel } from "./agent-overview-panel"
@@ -1545,7 +1544,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                         },
                       })
                     } : undefined}
-                  />{!session.demo && catalogKind !== "repository" && <LegacyAssetNotes key={catalogKind} kind={catalogKind}/>}
+                  />
                 </>
               )}</PluginErrorBoundary>
       ) : view === "assets" ? (
@@ -1629,7 +1628,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           }}
           onDeployAgent={openAgentSetup}
           onRunningChange={setSkillRunning}
-        />{!session.demo && (assetPage.section==="clusters" || assetPage.section==="machines") && <LegacyAssetNotes key={assetPage.section} kind={assetPage.section==="clusters"?"k8s":"vm"}/>}</PluginErrorBoundary>
+        /></PluginErrorBoundary>
       ) : view === "deploy" ? (
         <PluginErrorBoundary pluginId={currentOwningPlugin?.id ?? deploySection} pluginName={currentOwningPlugin?.name} onGoHome={() => openView(CONSOLE_HOME)}>
           <DeployView section={deploySection} onSection={setDeploySection} session={session} target={onlineSelected} kubernetesAvailable={clusterAvailable} sessionId={sessionId} onEnterConsole={() => { openView("console"); refresh("user") }}

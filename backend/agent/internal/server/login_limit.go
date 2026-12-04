@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // loginIPLimitMultiplier gives one client address room for several accounts
@@ -285,4 +286,51 @@ func consoleForwardedIP(r *http.Request, secret []byte, now time.Time) string {
 		return ""
 	}
 	return ip
+}
+
+// requestClientIP resolves the caller's real IP address for audit logging,
+// token last-used tracking, and login rate limiting. A valid HMAC-signed
+// X-DoOps-Client-IP header from the Web Console takes precedence; otherwise
+// loginClientIP trusts X-Real-IP / rightmost X-Forwarded-For only from
+// loopback or private proxy peers and falls back to RemoteAddr for direct peers.
+func requestClientIP(r *http.Request, consoleForwardSecret []byte, now time.Time) string {
+	if r == nil {
+		return ""
+	}
+	if forwarded := consoleForwardedIP(r, consoleForwardSecret, now); forwarded != "" {
+		return forwarded
+	}
+	return sanitizeAuditClientIP(loginClientIP(r))
+}
+
+func sanitizeAuditText(raw string, maxBytes int) string {
+	if raw == "" || maxBytes <= 0 {
+		return ""
+	}
+	raw = normalizeUTF8ForStore(raw)
+	var b strings.Builder
+	b.Grow(min(len(raw), maxBytes))
+	for _, r := range raw {
+		if unicode.IsControl(r) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return truncateUTF8Bytes(strings.TrimSpace(b.String()), maxBytes)
+}
+
+func sanitizeAuditUsername(raw string) string {
+	return sanitizeAuditText(raw, 128)
+}
+
+func sanitizeAuditTokenName(raw string) string {
+	return sanitizeAuditText(raw, 128)
+}
+
+func sanitizeAuditClientIP(raw string) string {
+	return sanitizeAuditText(raw, 64)
+}
+
+func sanitizeAuditUserAgent(raw string) string {
+	return sanitizeAuditText(raw, 256)
 }

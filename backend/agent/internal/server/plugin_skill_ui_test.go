@@ -175,7 +175,7 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 	}
 }
 
-func TestPluginManifestValidationMatrixAndDiskReindex(t *testing.T) {
+func TestPluginManifestValidationMatrixAndDiskRead(t *testing.T) {
 	store, _, mux, adminTok, userTok := newPluginTestServer(t)
 
 	badCases := []struct {
@@ -295,15 +295,15 @@ ui:
 		t.Fatalf("override custom L2 = %d (%s), want 400 invalid_plugin_id", customOv.Code, customOv.Body.String())
 	}
 
-	// Manual disk edit to plugin.yaml must re-parse on the next read via SHA drift.
+	// Manual disk edit is visible through an explicit Skill detail read.
 	manifestPath := filepath.Join(store.dbDir, "skills", "custom-disk-check", "plugin.yaml")
 	updatedYAML := strings.Replace(validYAML, "磁盘自检插件", "磁盘热更新名", 1)
 	if err := os.WriteFile(manifestPath, []byte(updatedYAML), 0600); err != nil {
 		t.Fatalf("rewrite disk plugin.yaml: %v", err)
 	}
-	listRec := doPluginRequest(t, mux, http.MethodGet, "/v1/plugins", userTok, nil, nil)
-	if !strings.Contains(listRec.Body.String(), "磁盘热更新名") {
-		t.Fatalf("disk plugin.yaml edit was not reflected in GET /v1/plugins: %s", listRec.Body.String())
+	detail, err := store.GetPlatformSkill(context.Background(), TokenAuth{UserID: "system"}, "custom-disk-check")
+	if err != nil || !strings.Contains(detail.UIManifestJSON, "磁盘热更新名") {
+		t.Fatalf("disk plugin.yaml edit was not reflected in Skill detail: %+v err=%v", detail, err)
 	}
 }
 
@@ -568,14 +568,6 @@ ui:
 		t.Fatal("CANARY SECRET LEAKED IN RUN RESPONSE!")
 	}
 
-	// Verify skillScriptCommand quoting & AI prompt block formatting pass name only, never payload.
-	cmd := skillScriptCommand("db-conn-check", "scripts/inspect.sh", monitorTargetRef{Cluster: "prod", Instance: "node-a"}, "run_1", map[string]string{
-		"DB_CRED":     "canary-db-cred",
-		"TIMEOUT_SEC": "12",
-	})
-	if !strings.Contains(cmd, "export DOOPS_INPUT_DB_CRED='canary-db-cred'") || !strings.Contains(cmd, "export DOOPS_INPUT_TIMEOUT_SEC='12'") {
-		t.Fatalf("skillScriptCommand missing DOOPS_INPUT_* exports: %s", cmd)
-	}
 	prompt := buildSkillPromptInstruction(&platformSkillRecord{Slug: "db-conn-check"}, "检查连接", map[string]string{
 		"DB_CRED":     "canary-db-cred",
 		"TIMEOUT_SEC": "12",
@@ -789,9 +781,9 @@ func TestPluginL2PlusManifestValidationAndCatalogInjection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get attack-surface-scan: %v", err)
 	}
-	surfEnv, uCount, dCount := hub.skillScriptExtraEnvForSkill(ctx, surfSkill, tgt)
-	if uCount != 2 || dCount != 0 || !strings.Contains(surfEnv["DOOPS_INSPECT_URLS"], "https://app.example.com/") {
-		t.Fatalf("attack-surface-scan catalog injection mismatch: env=%v u=%d d=%d", surfEnv, uCount, dCount)
+	surfEnv, surfCounts := hub.resolveSkillCatalogInputs(ctx, surfSkill, tgt)
+	if surfCounts["inspect_urls_count"] != 2 || surfCounts["inspect_domains_count"] != 0 || !strings.Contains(surfEnv["DOOPS_INSPECT_URLS"], "https://app.example.com/") {
+		t.Fatalf("attack-surface-scan catalog injection mismatch: env=%v counts=%v", surfEnv, surfCounts)
 	}
 
 	dbEnv, dbCounts := hub.resolveCatalogInputsForTarget(ctx, "prod", "node-1", []string{"database_refs"})
@@ -802,8 +794,8 @@ func TestPluginL2PlusManifestValidationAndCatalogInjection(t *testing.T) {
 	// Custom skills MUST NEVER receive automatic catalog_inputs injection even if declared in plugin.yaml.
 	customSkill := surfSkill
 	customSkill.Scope = "custom"
-	customEnv, cu, cd := hub.skillScriptExtraEnvForSkill(ctx, customSkill, tgt)
-	if len(customEnv) != 0 || cu != 0 || cd != 0 {
-		t.Fatalf("custom skill must not receive catalog injection, got env=%v u=%d d=%d", customEnv, cu, cd)
+	customEnv, customCounts := hub.resolveSkillCatalogInputs(ctx, customSkill, tgt)
+	if len(customEnv) != 0 || len(customCounts) != 0 {
+		t.Fatalf("custom skill must not receive catalog injection, got env=%v counts=%v", customEnv, customCounts)
 	}
 }

@@ -93,7 +93,6 @@ func TestSQLiteStartupAutoMigratesAllAssetTablesAndRoutes(t *testing.T) {
 		"/v1/assets/topology",
 		"/v1/assets/coverage?baseline_id=live",
 		"/v1/assets/monitor?view=alerts",
-		"/v1/assets/records?kind=database",
 		"/v1/assets/catalog?kind=database",
 		"/v1/assets/cluster-profiles",
 		"/v1/assets/workspace?view=directory",

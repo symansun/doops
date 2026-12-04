@@ -588,7 +588,11 @@ func ensureExportedRowInAuditDocLog(store *GatewayStore, dateSeen map[string]map
 	ev := AuditEvent{
 		ID:              id,
 		UserID:          exportString(fields["user_id"]),
+		Username:        exportString(fields["username"]),
 		TokenID:         exportString(fields["token_id"]),
+		TokenName:       exportString(fields["token_name"]),
+		ClientIP:        exportString(fields["client_ip"]),
+		UserAgent:       exportString(fields["user_agent"]),
 		Cluster:         exportString(fields["cluster"]),
 		Instance:        exportString(fields["instance"]),
 		CredentialID:    exportString(fields["credential_id"]),

@@ -256,20 +256,6 @@ func extractInspectionArtifact(raw, defaultName, defaultCategory string) parsedI
 	return out
 }
 
-// findSkillExecutableScript returns the first supported executable script path
-// bundled inside a Skill (e.g. scripts/inspect.sh or scripts/run.sh).
-func findSkillExecutableScript(sk platformSkillRecord) string {
-	preferred := []string{"scripts/inspect.sh", "scripts/run.sh", "inspect.sh", "run.sh"}
-	for _, want := range preferred {
-		for _, f := range sk.Files {
-			if f.Path == want {
-				return f.Path
-			}
-		}
-	}
-	return ""
-}
-
 func buildSkillPromptInstruction(sk *platformSkillRecord, userPrompt string, inputs map[string]string) string {
 	var sb strings.Builder
 	sb.WriteString("你正在执行 DoOps 巡检任务。你可以在当前目标上执行完成本次巡检所需的任何命令以获取真实观测数据，切勿编造或臆测结果，严禁输出任何凭据明文。\n")
@@ -286,4 +272,18 @@ func buildSkillPromptInstruction(sk *platformSkillRecord, userPrompt string, inp
 	sb.WriteString("1. 请输出一份结构清晰的 Markdown 巡检报告，并在末尾附带一个合法的 ```json ... ``` 代码块（或者直接输出纯 JSON）。\n")
 	sb.WriteString("2. JSON 结构完全自由，可按实际巡检对象组织（例如包含 status、summary、各类数值指标字段，以及任意命名的对象数组明细供自动渲染表格）。\n")
 	return sb.String()
+}
+
+// findSkillExecutableScript returns the first supported executable script path
+// bundled inside a Skill for the managed SSH relay.
+func findSkillExecutableScript(sk platformSkillRecord) string {
+	preferred := []string{"scripts/inspect.sh", "scripts/run.sh", "inspect.sh", "run.sh"}
+	for _, want := range preferred {
+		for _, file := range sk.Files {
+			if file.Path == want {
+				return file.Path
+			}
+		}
+	}
+	return ""
 }

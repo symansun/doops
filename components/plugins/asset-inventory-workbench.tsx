@@ -157,16 +157,6 @@ function changeBody(change: InventoryChange): Record<string, unknown> {
       ...(revision !== undefined ? { expected_revision: revision } : {}),
     }
   }
-  if (endpoint === "records") {
-    return {
-      op: action === "update" || action === "delete" ? action : "create",
-      kind: change.kind || "service",
-      id: change.asset_id || change.id || "",
-      name: change.name || "",
-      environment: change.environment || "",
-      ...(revision !== undefined ? { revision } : {}),
-    }
-  }
   if (endpoint === "catalog") {
     return {
       op: action === "update" || action === "delete" ? action : "create",
@@ -194,7 +184,7 @@ function changeBody(change: InventoryChange): Record<string, unknown> {
 
 function verificationQuery(endpoint: AssetMutationEndpoint, body: Record<string, unknown>): URLSearchParams | undefined {
   const query = new URLSearchParams()
-  if (endpoint === "catalog" || endpoint === "records") {
+  if (endpoint === "catalog") {
     const kind = typeof body.kind === "string" ? body.kind.trim() : ""
     if (!kind) return undefined
     query.set("kind", kind)
@@ -257,7 +247,7 @@ export function AssetInventoryWorkbench({
               "请使用 asset-inventory Skill 处理下面的一句话。",
               "只返回 JSON 对象，不要 Markdown。查询或变更都必须先读取当前事实和 revision。",
               "变更计划必须停在 previewed，changes 中为每项提供 endpoint、operation、body 或 request、expected_revision。",
-              "允许 endpoint 仅为 catalog、records、workspace、machines、systems。不要包含密码、Token、私钥或凭据载荷。",
+              "允许 endpoint 仅为 catalog、workspace、machines、systems。不要包含密码、Token、私钥或凭据载荷。",
               `目标节点：${target.cluster}/${target.instance}`,
               `用户需求：${sentence}`,
             ].join("\n"),

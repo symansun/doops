@@ -33,11 +33,12 @@ type machineInventoryInput struct {
 
 type inventoryMachine struct {
 	machineInventoryInput
-	Revision      int64           `json:"revision"`
-	TargetStatus  string          `json:"target_status"`
-	LastSeen      string          `json:"last_seen,omitempty"`
-	LastSampleMs  *int64          `json:"last_sample_ms,omitempty"`
-	LoginAccounts json.RawMessage `json:"login_accounts,omitempty"`
+	Revision      int64                        `json:"revision"`
+	TargetStatus  string                       `json:"target_status"`
+	LastSeen      string                       `json:"last_seen,omitempty"`
+	LastSampleMs  *int64                       `json:"last_sample_ms,omitempty"`
+	LoginAccounts json.RawMessage              `json:"login_accounts,omitempty"`
+	SSHCredential *machineSSHCredentialBinding `json:"ssh_credential,omitempty"`
 }
 
 var machineAssetID = regexp.MustCompile(`^[[:alnum:]][[:alnum:]_.-]{0,127}$`)

@@ -14,11 +14,11 @@
 4. [业务系统与部署关系](migrations/business_inventory.sql)
 5. [服务器服役状态与覆盖率基线](migrations/asset_coverage.sql)
 6. [监控样本与规则](migrations/asset_monitor.sql)
-7. [集群盘点底册及冻结版本](migrations/asset_coverage_registers.sql)
-8. [工作负载运行快照及绑定](migrations/asset_runtime_topology.sql)
-9. [机器指纹绑定及诊断样本](migrations/machine_diagnostics.sql)
-10. [Agent 资产分配](migrations/agent_asset_scope.sql)
-11. [旧版个人资产登记](migrations/personal_asset_records.sql)
+7. [巡检计划、运行与取证记录](migrations/asset_inspection.sql)
+8. [集群盘点底册及冻结版本](migrations/asset_coverage_registers.sql)
+9. [工作负载运行快照及绑定](migrations/asset_runtime_topology.sql)
+10. [机器指纹绑定及诊断样本](migrations/machine_diagnostics.sql)
+11. [Agent 资产分配](migrations/agent_asset_scope.sql)
 12. [业务资产台账与集群基本资料](migrations/asset_catalog.sql)
 13. [Agent 目标资源观测与清单同步](migrations/agent_resource_sync.sql)
 
@@ -27,8 +27,6 @@
 `GET /v1/assets/machines?tag=prod&tag=gateway` 返回同时匹配全部标签、当前账号有权查看的机器（包含 `created_at` 录入时间）。管理员可在 create/update 的 `machine.tags` 传字符串数组；不传保留旧值，`[]` 清除，更新必须携带 `expected_revision`。每台限 20 个标签，每项最多 32 个字符，可用中英文、数字、点、横线及下划线，自动去首尾空白、转小写和去重。CSV 重新导入不覆盖标签。`machine.created_at` 与 CSV 可选列 `created_at` 支持 `YYYY-MM-DD` 或 RFC3339 时间戳并归一化为 UTC RFC3339（非法值返回 `400 invalid_created_at`）；新建省略时默认写入当前 UTC 时间，更新省略或不含 `created_at` 列的 CSV 重复导入保留既有录入时间。
 
 若数据库文件损坏或资产表在运行期被人为删除，台账接口仍会 fail-closed 返回 `503`（例如 `machine_inventory_unavailable`）；变更前建议做好数据库备份，回滚时需评估备份时点之后的资产写入。
-
-个人登记接口 `GET /v1/assets/records?kind=database` 返回当前账号此类型的 `records`。类型为 `database`、`website`、`k8s`、`vm` 或 `image`。`POST /v1/assets/records` 使用 `op`（`create`、`update`、`delete`）、`kind`、`id`、`name`、`environment` 和 `revision`；更新和删除必须使用当前版本，冲突返回 409。记录所有者取自登录身份，不能指定；接口不维护凭据，也不连接或变更运行资源。
 
 `GET /v1/assets/catalog?kind=database|website|image` 返回当前可见的 `records`。POST 的 `op=create/update/delete` 分别创建、修改、移除台账元数据，更新及移除需传 `id` 与 `revision`。`details` 按类型分别为 `engine,host,port,database`、`scheme,domain,path`、`registry,repository,version`，不接收认证材料。未绑定目标只对创建者可见，绑定后按目标授权共享；同一范围内不可重复登记相同资源标识。
 
@@ -223,9 +221,15 @@ Content-Type: application/json
 
 常见错误：
 
-- `401 Unauthorized`：用户名或密码错误。
-- `503 Service Unavailable` / `gateway_auth_unavailable`：无法读取或校验账号认证数据，不能据此判断密码错误。
+- `401 Unauthorized`：用户名或密码错误（含账号已停用；HTTP 响应统一返回 `gateway_login_invalid_credentials` 避免枚举账号）。
+- `429 Too Many Requests` / `gateway_login_rate_limited`：触发登录失败限流，响应携带 `Retry-After`。
+- `503 Service Unavailable` / `gateway_auth_unavailable` 或 `audit_unavailable`：无法读取账号认证数据或无法落盘登录成功审计（登录成功遵循 fail-closed，审计写入失败会自动吊销刚签发的 token）。
 - `400 Bad Request`：请求体不是合法 JSON。
+
+登录审计与客户端 IP 溯源：
+
+- `POST /v1/auth/login` 会将每次登录结果写入审计（同步支持 SQLite、MySQL 与 `DOOPS_AUDIT_STORAGE=file`）：成功记 `action=auth:login`（`status=success`，含 `user_id`、`username`、`token_id`、`token_name`、`client_ip`、`user_agent`），认证失败或账号停用记 `action=auth:login_failed`（错误码区分 `gateway_login_invalid_credentials`、`gateway_login_user_disabled`、`gateway_auth_unavailable`），触发限流记 `action=auth:login_rate_limited`（`status=blocked`）。**审计记录绝不写入密码或 Token 明文。**
+- Gateway 统一提取真实 `client_ip`：当请求携带通过 `DOOPS_CONSOLE_FORWARD_SECRET` 验签的 `X-DoOps-Client-IP` / `X-DoOps-Client-IP-Signature` 时采用控制台转发的浏览器 IP；否则仅当直连对端为 loopback 或私网反代时才信任 `X-Real-IP` / 最右侧 `X-Forwarded-For`，公网直连来源一律防伪造直接取 `RemoteAddr`。`user_agent` 会剥离控制字符并截断至 256 字节。
 
 ## 当前身份与 Token 元数据
 
@@ -303,7 +307,7 @@ Content-Type: application/json
 
 成功返回 `200 {"deleted":true}`，账号、令牌和目标授权按管理员删除接口的原子规则清理，
 历史审计记录保留，且当前会话立即失效。若账号仍拥有未吊销托管凭据或凭据组、仍被凭据/
-巡检计划/个人资产台账等平台资源引用，或删除会移除最后一位活跃平台管理员，返回
+巡检计划或其他平台资源引用，或删除会移除最后一位活跃平台管理员，返回
 `409 Conflict` 并保留账号；应先处理关联或改用停用。请求缺失或 JSON 无效返回 `400`，
 未认证或 token 已失效返回 `401`。
 
@@ -377,7 +381,7 @@ Authorization: Bearer <ADMIN_USER_TOKEN>
 - `403`：非平台管理员
 - `400`：缺少 `user_id` / `user` 或请求体无效
 - `404`：用户不存在
-- `409`：禁止删除当前登录管理员自身（`cannot delete current user`）、禁止删除最后一位活跃平台管理员（`cannot delete the last active admin`）、目标用户仍持有未吊销托管凭据或凭据组（`user owns active credentials`），或目标用户仍被历史凭据/巡检计划/个人资产台账引用（`user is referenced by existing credentials or platform resources`，需先处理关联或改用停用）
+- `409`：禁止删除当前登录管理员自身（`cannot delete current user`）、禁止删除最后一位活跃平台管理员（`cannot delete the last active admin`）、目标用户仍持有未吊销托管凭据或凭据组（`user owns active credentials`），或目标用户仍被凭据、巡检计划或其他平台资源引用（`user is referenced by existing credentials or platform resources`，需先处理关联或改用停用）
 
 ## 管理员维护 Target Grants
 
@@ -583,9 +587,9 @@ doops admin token create \
   --expires 720h
 ```
 
-常见错误：
+`GET /v1/admin/tokens` 列出用户令牌元数据（不含明文），每条记录包含 `last_used_at` 与 `last_used_ip`（验签通过及长连接 RPC 复用期间按 60 秒轻量节流并在来源 IP 变更时立即刷盘，避免高频写放大）。
 
-- `401 Unauthorized`：管理员 token 缺失、无效、过期或已撤销。
+常见错误：
 - `403 Forbidden`：token 有效，但没有 `admin` 权限。
 - `404 Not Found`：目标用户不存在。
 - `400 Bad Request`：请求体非法，或 `expires` 不是合法正数 duration。
@@ -891,7 +895,15 @@ Agent 在 `initialize` 响应的 `capabilities.protocols` 中声明：
 - `structuredSSH`（`doops.sh/structured-ssh/v1`）：基础结构化 SSH 通道；
 - `nativeSSH`（`doops.sh/native-ssh/v1`，含 `passwordAuth: true`、`terminalSSH: true`）：纯 Go 内存密码 / keyboard-interactive / 可选私钥认证，以及 `doops_terminal` 远程 SSH PTY 能力。
 
-当调用携带 `credential_ref` 或 `machine_id`（或 `doops_terminal op=open` 携带 `ssh_host`/`machine_id`/`credential_ref`）时，Gateway 统一校验当前用户的目标授权与机器/凭据可见性，经私有内部通道 `doops_credential_materialize(RuntimeEnvOnly=true)` 临时下发给目标 Agent，并将句柄 `ssh_auth_handle`（禁止客户端直传）注入转发参数；Agent 握手前即从磁盘覆写清零删除临时文件，并在流式输出中对明文密码做兜底脱敏。
+当调用携带 `credential_ref` 或 `machine_id`（或 `doops_terminal op=open` 携带 `ssh_host`/`ssh_port`/`ssh_user`/`ssh_options`/`jump_hops`/`strict_host_key`/`host_key_mode`/`machine_id`/`credential_ref`）时，Gateway 统一校验当前用户的目标授权与机器/凭据可见性，经私有内部通道 `doops_credential_materialize(RuntimeEnvOnly=true)` 临时下发给目标 Agent，并将句柄 `ssh_auth_handle`（禁止客户端直传）注入转发参数；Agent 握手前即从磁盘覆写清零删除临时文件，并在流式输出中对明文密码做兜底脱敏。
+
+多跳跳板与主机指纹校验：
+- 支持结构化 `jump_hops[]`（每跳独立 `host`/`port`/`username`/`credential_ref`/`ssh_auth_handle`），逐跳通过纯 Go `ssh.Client.Dial("tcp", ...)` 隧道建立多跳连接，不要求各跳共享同一用户名或凭据。
+- `strict_host_key` 默认为空以兼容存量自动化流程；设为 `accept-new` 时通过原子化临时文件写回（`0600`）管理 `known_hosts`，默认遵循 **Warn-First**（`host_key_mode=warn`）：首次连接记录指纹，指纹变更时输出明确诊断告警而不阻断重建虚机运维；显式传入 `host_key_mode=strict` 或 `strict_host_key=yes` 时在指纹冲突时拒绝连接。
+
+### `doops_ssh_inspect`
+
+面向受管 SSH 主机的确定性只读巡检工具（与 `doops_ssh` 共用 Gateway `machine_id` / `credential_ref` 受管取密与纯 Go SSH 引擎，不经过大模型自由拼装命令）。拒绝传入任意 `command` 参数，仅执行固定只读 Linux/容器基线采集探针（CPU、内存、磁盘、进程、内核 sysctl 与 `/etc/passwd`/`/etc/group` 指纹，单探针独立超时），输出与 `inspect-host` 同口径的结构化 `status`、`metrics[]`、`checks[]`、`charts[]`，并将建连/鉴权失败稳定归类为 `auth_failed`、`unreachable`、`timeout`、`command_missing` 或 `host_key_blocked`。
 
 能力声明格式：
 
@@ -967,7 +979,7 @@ Gateway 作为无数据库直连权限的中立控制面，统一编排两个 Do
 面向交互终端的轻量单次模型调用，直接由 Gateway 使用目标已激活的 `modelProvider` 凭据调用上游模型（支持 OpenAI 兼容 `/chat/completions` 与 Anthropic `/messages`，禁用重定向、仅允许 HTTPS、256 KiB 响应上限），不创建多轮 `do-agent` 会话，不经 Agent 转发，且不在任何响应/错误/审计中回传密钥。
 
 - 鉴权与门禁：要求登录用户 token（未登录 `401`）且具备目标 `(cluster, instance)` 授权（无权 `403`）；解密凭据前强制落盘 `terminal:ai` 审计记录（审计不可用 `500 credential_audit_unavailable` 失败关闭）；目标未绑定或未激活 `modelProvider` 返回 `412`，绑定多个返回 `409`。
-- 请求体：`{"cluster":"...","instance":"...","session_id":"...","question":"...","action":"ask|explain|fix|followup","cwd":"...","context_prompt":"..."}`（Web 控制台通过同源 BFF `POST /api/terminal-ai` 转发）。
+- 请求体：`{"cluster":"...","instance":"...","session_id":"...","question":"...","action":"ask|explain|fix|followup","cwd":"...","context_prompt":"..."}`（Web 控制台通过同源 BFF `POST /api/terminal-ai` 转发）。发往上游模型前默认对 `question` 与 `context_prompt` 执行秘密脱敏（PEM/Bearer/JWT/云厂商密钥/凭据 URL 替换为 `[REDACTED]`），可通过 `DOOPS_TERMINAL_AI_REDACTION=audit|off` 按需关闭。
 - 响应体：`{"ok":true,"model":"<provider>/<model>","provider":"<provider>","explanation":"...","commands":[{"command":"...","description":"..."}],"usage":{"input_tokens":N,"output_tokens":N,"total_tokens":N}}`，审计行记录模型名与 Token 用量。
 
 任务视图字段：`audit_id`、`operation_id`、`cluster`、`instance`、`session`、
@@ -1373,7 +1385,7 @@ revision、description 都归属于本次 mutation 时才包含 `release deploye
 Doops 有三层进展数据：
 
 - WebSocket 流：实时 `notifications/message` 输出。
-- Gateway 审计库：按 user、token、target、action、session、status、命令摘要、输出尾部和时间记录持久事件。
+- Gateway 审计库：按 `user_id`、`username`（用户名快照）、`token_id`、`token_name`（令牌名快照）、`client_ip`（可信真实来源 IP）、`user_agent`、target、action、session、status、命令摘要、输出尾部和时间记录持久事件；覆盖登录认证（`auth:login` / `auth:login_failed` / `auth:login_rate_limited`）、鉴权与越权拦截（`auth:token_rejected` 覆盖携带令牌的 401 拒绝，其中已撤销/过期/停用令牌经哈希核验后关联具体 `token_id`/`username` 且绝不落盘明文；`auth:forbidden` 覆盖 `/v1/rpc`、`/v1/git/` 与定时巡检变更 403；`agent:connect_rejected` 覆盖 Agent/Edge 注册鉴权拒绝，均带反洪泛限流）、RPC 工具（`exec`/`ask`/`read`/`write`/`push`/`pull`/`info`/`check`/`clean`/`agent:upgrade` 等）、Git 隧道、管理变更（`admin`）、账号自助（`account`）、后台任务取消（`background:cancel`）、终端 AI（`terminal:ai`）、凭据生命周期（`credential:*`）与 Skill / MCP / 巡检计划变更（均 fail-closed）。Gateway 启动时在 SQLite 与 MySQL（含 5.7/8.x）上幂等补齐新增列与索引，同时完整写入 `DOOPS_AUDIT_STORAGE=file` 的 JSONL（单行超长容错跳过、用户名筛选大小写不敏感）与 COS 归档导出。
 - `GET /v1/audit` 的执行事件可带 `manifest_revision` 和 `resource_refs`。前者是本次调用固定的版本，后者是与该版相匹配的稳定引用，例如 `namespace/local/default`。Gateway 从参数、命令、指令或巡检传入的脚本文本提取引用，也按凭据名称匹配 `credential/<name>`、按凭据绑定的数据库资产匹配 `database/<ID>`。`doops_k8s` 还可记录已核验或已发现的集群。没有匹配项时可省略 `resource_refs`。
 - 本连接缺少已确认版本时，公开调用的终态携带 `result.manifest_warning`，该轮执行审计可省略 `manifest_revision` 和 `resource_refs`。按 `cluster`、`instance`、`session` 回读 ask、exec 或巡检执行。巡检运行项的 `evidence` 在有版本时记录 `manifest_revision`、`resource_refs`，缺版本时记录 `manifest_warning`。若已有版本而审计关联写入失败，返回 `target_manifest_audit_unavailable`。人工刷新以 `action=target_manifest:refresh` 查询，登记以 `action=target_manifest:register`、`session=asset-catalog` 查询。凭据使用及物化另有独立审计。
 - 目标工作区审计：`/root/ws/<session>/.doops-audit-log` 记录该 session 内执行过的 shell 命令。
@@ -1388,9 +1400,10 @@ Authorization: Bearer <USER_TOKEN>
 查询权限：
 
 - 普通用户返回自己的全部操作，以及引用其拥有的凭据的事件。`user_id` 可省略、等于当前
-  用户 ID 或 `self`；指定其他用户返回 `403`。
+  用户 ID 或 `self`；指定其他用户返回 `403`。指定与当前用户名不一致的 `username` 同样返回 `403`。
 - 平台管理员可查询全部用户；`view=global` 要求平台管理员，否则 `403`。`view=global`
   不取消其他过滤条件，平台管理员也可用 `user_id=self` 只查本人。
+- 支持按 `username`、`token_id`、`client_ip` 精确过滤（兼容数据库与 `DOOPS_AUDIT_STORAGE=file` 历史归档查询；含控制字符或超长参数返回 `400`），且非管理员仍严格受限于本人与自有凭据可见边界。
 - 过滤和权限检查在 `limit` 截断前完成；`limit` 为 1–500，省略或超范围时为 100。
   审计存储读取失败返回 `503 audit_unavailable`，不伪装成空列表。
 - `before_id` 为上一页末条 ID，返回更早记录；`correlation_id` 精确匹配操作编号；
@@ -1405,7 +1418,11 @@ Authorization: Bearer <USER_TOKEN>
     {
       "id": 123,
       "user_id": "usr_xxx",
+      "username": "alice",
       "token_id": "tok_xxx",
+      "token_name": "ci deploy token",
+      "client_ip": "198.51.100.7",
+      "user_agent": "doops-cli/0.3.98",
       "cluster": "doops-oilan",
       "instance": "oilan-node",
       "action": "ask",
@@ -1437,6 +1454,8 @@ GET /v1/audit?view=global
 GET /v1/audit?view=global&session=cred_xxx
 GET /v1/audit?correlation_id=upg-example-20261111&limit=50&before_id=123
 GET /v1/audit?action=agent:upgrade&hide_upgrade_observe=true&since=2026-11-01T00:00:00Z
+GET /v1/audit?view=global&action=auth:login_failed&client_ip=198.51.100.7
+GET /v1/audit?view=global&username=alice&token_id=tok_xxx
 ```
 
 凭据的资源级审计（写入版本、激活、授权、验证、吊销）不带 `cluster/instance`，
@@ -1579,7 +1598,7 @@ Job 的后续成功或失败终态证据才可删除。未知结果的保留规�
 
 ## 统一资源监控与策略巡检引擎（`/v1/monitor/*`）
 
-由 Gateway 统一调度，下发给目标 Agent 按 Skill 包执行（`scripts/` 入口脚本直跑或 AI 驱动），数据持久化至 `monitor_schedules`、`monitor_runs`、`monitor_run_items` 与 `monitor_resource_snapshots`，并在 `asset_monitor_series` 表存在时自动桥接写入监控时序与阈值告警。
+由 Gateway 统一调度，将 Skill 包同步给目标 Agent，再由目标 Agent 的 doagent 加载并执行，数据持久化至 `monitor_schedules`、`monitor_runs`、`monitor_run_items` 与 `monitor_resource_snapshots`，并在 `asset_monitor_series` 表存在时自动桥接写入监控时序与阈值告警。
 
 - `GET /v1/monitor/overview?range=1h|6h|24h|7d&cluster=<c>&kind=<k>&tag=<t>`：返回授权范围内的全系统资源概览（汇总 KPI、探针覆盖率、Top 资源消耗节点、分桶趋势、各资产最新快照与近期巡检运行记录）。
 - `GET /v1/monitor/resources/history?cluster=<c>&instance=<i>&asset_kind=<k>&asset_id=<a>&range=1h|6h|24h|7d`：返回单个资产的时序监控点及最新设备/K8s/容器结构化明细。

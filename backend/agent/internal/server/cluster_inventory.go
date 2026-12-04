@@ -129,9 +129,9 @@ func (h *GatewayHub) observeClusterInventory(ctx context.Context, auth TokenAuth
 	row := inventoryCluster{AssetID: req.AssetID, Name: req.Name, Cluster: req.Cluster, Instance: req.Instance,
 		Scope: scope, VerifiedBy: auth.UserID, Status: "online"}
 	session := "inventory-" + randomHex(10)
-	auditID, err := h.store.StartAudit(AuditEvent{UserID: auth.UserID, TokenID: auth.TokenID, Cluster: req.Cluster, Instance: req.Instance,
+	auditID, err := h.store.StartAudit(AuditEvent{Cluster: req.Cluster, Instance: req.Instance,
 		Action: GatewayAction("cluster_inventory:" + req.Action), Session: session,
-		CommandSummary: fmt.Sprintf("asset_id=%s scope=%s namespace=%s", req.AssetID, scope, req.Namespace)})
+		CommandSummary: fmt.Sprintf("asset_id=%s scope=%s namespace=%s", req.AssetID, scope, req.Namespace)}.withAuth(auth))
 	if err != nil {
 		return row, err
 	}
