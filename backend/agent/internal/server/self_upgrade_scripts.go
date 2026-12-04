@@ -341,7 +341,10 @@ PY
 )" || {
   case "$rollback_baseline_probe" in
     *rollback_baseline_image_unavailable*)
-      local_runtime_verified="$(python3 -c 'import json,sys; print("1" if json.load(sys.stdin).get("local_runtime_verified") else "0")' <<<"$baseline")"
+      local_runtime_verified="0"
+      case "$rollback_baseline_image" in
+        *@sha256:*) local_runtime_verified="1" ;;
+      esac
       if [ "$local_runtime_verified" != "1" ] && [ "${DOOPS_UPGRADE_ALLOW_MISSING_ROLLBACK_BASELINE:-0}" != "1" ]; then
         failure_category=rollback_baseline_image_unavailable
         echo "$rollback_baseline_probe" >&2
