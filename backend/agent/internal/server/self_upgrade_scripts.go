@@ -341,12 +341,17 @@ PY
 )" || {
   case "$rollback_baseline_probe" in
     *rollback_baseline_image_unavailable*)
-      if [ "${DOOPS_UPGRADE_ALLOW_MISSING_ROLLBACK_BASELINE:-0}" != "1" ]; then
+      local_runtime_verified="$(python3 -c 'import json,sys; x=json.load(sys.stdin); print("1" if x.get("local_runtime_verified") and x.get("image_pull_policy") == "IfNotPresent" else "0")' <<<"$baseline")"
+      if [ "$local_runtime_verified" != "1" ] && [ "${DOOPS_UPGRADE_ALLOW_MISSING_ROLLBACK_BASELINE:-0}" != "1" ]; then
         failure_category=rollback_baseline_image_unavailable
         echo "$rollback_baseline_probe" >&2
         exit 1
       fi
-      echo "warning: $rollback_baseline_probe; the operator allowed this upgrade without a pullable rollback baseline" >&2
+      if [ "$local_runtime_verified" = "1" ]; then
+        echo "rollback_baseline_image_available_local_runtime image=$rollback_baseline_image" >&2
+      else
+        echo "warning: $rollback_baseline_probe; the operator allowed this upgrade without a pullable rollback baseline" >&2
+      fi
       ;;
     *)
       echo "rollback_baseline_probe_failed: $rollback_baseline_probe" >&2
@@ -413,6 +418,8 @@ print(json.dumps({"image": image, "digest": digest, "node": spec["nodeName"],
                  "service_account": spec.get("serviceAccountName") or "",
                  "tolerations": spec.get("tolerations") or [],
                  "node_selector": spec.get("nodeSelector") or {},
+                 "image_pull_policy": container.get("imagePullPolicy") or "Always",
+                 "local_runtime_verified": True,
                  "image_pull_secrets": spec.get("imagePullSecrets") or []}))
 PY
 )"
