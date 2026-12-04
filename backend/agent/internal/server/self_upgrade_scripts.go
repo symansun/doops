@@ -418,8 +418,8 @@ print(json.dumps({"image": image, "digest": digest, "node": spec["nodeName"],
                  "service_account": spec.get("serviceAccountName") or "",
                  "tolerations": spec.get("tolerations") or [],
                  "node_selector": spec.get("nodeSelector") or {},
-                 "image_pull_policy": container.get("imagePullPolicy") or "Always",
-                 "local_runtime_verified": (container.get("imagePullPolicy") or "Always") == "IfNotPresent",
+                 "image_pull_policy": container.get("imagePullPolicy") or ("IfNotPresent" if "@sha256:" in image else "Always"),
+                 "local_runtime_verified": (container.get("imagePullPolicy") or ("IfNotPresent" if "@sha256:" in image else "Always")) == "IfNotPresent",
                  "image_pull_secrets": spec.get("imagePullSecrets") or []}))
 PY
 )"
