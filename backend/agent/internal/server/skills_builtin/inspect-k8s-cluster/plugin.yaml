@@ -3,7 +3,7 @@ kind: SkillPlugin
 plugin:
   id: skill.inspect-k8s-cluster
   name: K8s 集群深度体检
-  description: 只读巡检 Node 健康压力、异常与高重启 Pod、控制器副本、PVC 绑定、Warning 事件及 Top40 Pod 资源用量
+  description: 只读巡检容器云集群资产、Node 健康压力、异常与高重启 Pod、Namespace 聚合用量、控制器副本、PVC、Service、Ingress、Job/CronJob、Warning 事件及资源用量
   category: infrastructure
   icon: layers
   scenarios:
@@ -38,17 +38,17 @@ ui:
           label: 集群节点数
           unit: "个"
           aggregate: max
-        - key: k8s_nodes_not_ready
+        - key: node_bad
           label: 异常节点
           unit: "个"
           aggregate: max
-        - key: k8s_pods_abnormal
+        - key: pod_bad
           label: 异常 Pod
           unit: "个"
           aggregate: max
-        - key: k8s_warning_events
-          label: Warning 事件
-          unit: "条"
+        - key: pod_pending
+          label: Pending Pod
+          unit: "个"
           aggregate: max
     ask_presets:
       - title: 排查异常 Pod 与近期 Warning 事件
@@ -84,7 +84,7 @@ ui:
         - key: k8s_nodes_total
           label: 节点总数
           unit: "个"
-        - key: k8s_nodes_not_ready
+        - key: node_bad
           label: 异常节点
           unit: "个"
           warn_threshold: 1
@@ -92,19 +92,96 @@ ui:
         - key: k8s_pods_total
           label: Pod 总数
           unit: "个"
-        - key: k8s_pods_abnormal
+        - key: pod_bad
           label: 异常 Pod
           unit: "个"
           warn_threshold: 1
           crit_threshold: 3
-        - key: k8s_warning_events
+        - key: pod_pending
+          label: Pending Pod
+          unit: "个"
+          warn_threshold: 1
+          crit_threshold: 10
+        - key: pod_restart
+          label: Pod 累计重启
+          unit: "次"
+          warn_threshold: 1
+          crit_threshold: 20
+        - key: ctl_bad
+          label: 未就绪控制器
+          unit: "个"
+          warn_threshold: 1
+          crit_threshold: 3
+        - key: event_warn
           label: Warning 事件
           unit: "条"
           warn_threshold: 20
           crit_threshold: 100
-        - key: k8s_pods_with_usage
-          label: 有用量 Pod
-          unit: "个"
+        - key: node_cpu_cap
+          label: 节点可分配 CPU 总量
+          unit: "m"
+        - key: node_cpu_pct
+          label: 节点 CPU 使用率
+          unit: "%"
+        - key: node_mem_cap
+          label: 节点可分配内存总量
+          unit: "B"
+        - key: node_mem_pct
+          label: 节点内存使用率
+          unit: "%"
+    - type: resource_table
+      title: 工作负载清单
+      source_key: workload_inventory
+      columns:
+        - key: kind
+          label: 类型
+          kind: badge
+        - key: namespace
+          label: 命名空间
+          kind: badge
+        - key: name
+          label: 资源名称
+          kind: code
+        - key: desired
+          label: 期望副本
+          kind: number
+        - key: ready
+          label: 就绪副本
+          kind: number
+        - key: available
+          label: 可用副本
+          kind: number
+        - key: updated
+          label: 已更新
+          kind: number
+        - key: status
+          label: 状态
+          kind: badge
+    - type: resource_table
+      title: Job、CronJob 清单
+      source_key: batch_inventory
+      columns:
+        - key: kind
+          label: 类型
+          kind: badge
+        - key: namespace
+          label: 命名空间
+          kind: badge
+        - key: name
+          label: 资源名称
+          kind: code
+        - key: desired
+          label: 目标完成数
+          kind: number
+        - key: ready
+          label: 已完成数
+          kind: number
+        - key: available
+          label: 活跃数
+          kind: number
+        - key: status
+          label: 状态
+          kind: badge
     - type: resource_table
       title: Top 40 高负载 Pod 实时用量
       source_key: pod_usage
@@ -117,10 +194,29 @@ ui:
           label: Pod 名称
           kind: code
         - key: cpu_millicores
-          label: CPU(m)
+          label: CPU
           kind: number
         - key: memory_bytes
-          label: 内存(Bytes)
+          label: 内存
+          kind: number
+    - type: resource_table
+      title: Namespace 资源聚合
+      source_key: namespace_usage
+      columns:
+        - key: namespace
+          label: 命名空间
+          kind: badge
+        - key: cpu_millicores
+          label: CPU
+          kind: number
+        - key: memory_bytes
+          label: 内存
+          kind: number
+        - key: pod_bad
+          label: 异常 Pod
+          kind: number
+        - key: restart_count
+          label: 重启数
           kind: number
     - type: checks_table
       title: 集群基线检查明细
@@ -129,7 +225,12 @@ ui:
       metric_keys:
         - k8s_pods_abnormal
         - k8s_nodes_not_ready
+        - k8s_pods_pending
+        - k8s_workloads_unready
         - k8s_warning_events
+        - k8s_namespaces_with_usage
+        - k8s_namespace_cpu_millicores
+        - k8s_namespace_memory_bytes
       range: 24h
     - type: artifact_viewer
       title: 完整 K8s 巡检产物

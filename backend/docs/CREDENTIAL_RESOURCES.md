@@ -823,7 +823,7 @@ Grant：`active -> revoking -> revoked`。
 
 任何 CLI、Web、audit、verification 或 Agent 输出都不得出现 payload value。内部
 Gateway-to-Agent 凭据控制面会把解密 payload 临时传给目标 doops-agent 物化工具；
-payload 不进入公开 prompt、doagent 上下文或 metadata binding。在默认开放注册模式下，
+payload 不进入公开 prompt、doagent 上下文或 metadata binding。在显式开放注册模式下，
 未绑定 enrollment token 的目标也可正常接收重连交付与凭据物化；当 Gateway 开启
 `-require-agent-enrollment` / `DOOPS_REQUIRE_AGENT_ENROLLMENT=1` 或
 `-require-enrolled-credential-delivery` / `DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY=1` 时，

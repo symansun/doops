@@ -2,7 +2,7 @@
 BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS asset_monitor_series (
  id INTEGER PRIMARY KEY, cluster TEXT NOT NULL, instance TEXT NOT NULL, namespace TEXT NOT NULL,
- type TEXT NOT NULL CHECK(type IN ('machine','os','kernel','process','container','app','database')),
+ type TEXT NOT NULL CHECK(type IN ('machine','os','kernel','process','container','app','database','namespace')),
  asset_id TEXT NOT NULL, origin TEXT NOT NULL CHECK(origin IN ('k8s_top','agent_host','container_stats','app_probe','exporter')),
  metric TEXT NOT NULL CHECK(metric IN ('cpu','memory','memory_limit','gpu','network','requests','response_time_ms','active_connections','error_rate','db_tps','db_lock_waits','storage','storage_total','storage_available',
     'disk_read_iops','disk_write_iops','disk_read_bytes_per_second','disk_write_bytes_per_second','disk_read_latency_ms','disk_write_latency_ms')),

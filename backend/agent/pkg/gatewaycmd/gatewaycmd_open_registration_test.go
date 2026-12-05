@@ -33,20 +33,20 @@ func TestResolveGatewayEnrollmentPolicy(t *testing.T) {
 		return func(k string) string { return values[k] }
 	}
 
-	t.Run("default opens registration and credential delivery", func(t *testing.T) {
-		p, err := resolveGatewayEnrollmentPolicy(envMap(nil), nil, false, true, true, false)
+	t.Run("default requires enrollment and blocks unenrolled credentials", func(t *testing.T) {
+		p, err := resolveGatewayEnrollmentPolicy(envMap(nil), nil, true, false, false, false)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if p.RequireAgentEnrollment || !p.AllowOpenAgentRegistration || !p.AllowUnenrolledCredentialDelivery {
-			t.Fatalf("default policy = %+v, want require=false allowOpen=true allowUnenrolledCreds=true", p)
+		if !p.RequireAgentEnrollment || p.AllowOpenAgentRegistration || p.AllowUnenrolledCredentialDelivery {
+			t.Fatalf("default policy = %+v, want strict enrollment", p)
 		}
 	})
 
 	t.Run("DOOPS_REQUIRE_AGENT_ENROLLMENT=1 enables strict mode", func(t *testing.T) {
 		p, err := resolveGatewayEnrollmentPolicy(
 			envMap(map[string]string{"DOOPS_REQUIRE_AGENT_ENROLLMENT": "1"}),
-			nil, false, true, true, false,
+			nil, true, false, false, false,
 		)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -63,7 +63,7 @@ func TestResolveGatewayEnrollmentPolicy(t *testing.T) {
 				"DOOPS_ALLOW_OPEN_AGENT_REGISTRATION":        "1",
 				"DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY": "1",
 			}),
-			nil, false, true, true, false,
+			nil, true, false, false, false,
 		)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -79,7 +79,7 @@ func TestResolveGatewayEnrollmentPolicy(t *testing.T) {
 	t.Run("legacy DOOPS_ALLOW_OPEN_AGENT_REGISTRATION=0 enables strict mode", func(t *testing.T) {
 		p, err := resolveGatewayEnrollmentPolicy(
 			envMap(map[string]string{"DOOPS_ALLOW_OPEN_AGENT_REGISTRATION": "0"}),
-			nil, false, true, true, false,
+			nil, true, false, false, false,
 		)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -105,7 +105,10 @@ func TestResolveGatewayEnrollmentPolicy(t *testing.T) {
 
 	t.Run("open registration with DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY=1 restricts credentials only", func(t *testing.T) {
 		p, err := resolveGatewayEnrollmentPolicy(
-			envMap(map[string]string{"DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY": "1"}),
+			envMap(map[string]string{
+				"DOOPS_ALLOW_OPEN_AGENT_REGISTRATION":        "1",
+				"DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY": "1",
+			}),
 			nil, false, true, true, false,
 		)
 		if err != nil {
@@ -118,7 +121,10 @@ func TestResolveGatewayEnrollmentPolicy(t *testing.T) {
 
 	t.Run("open registration with legacy DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY=0 restricts credentials only", func(t *testing.T) {
 		p, err := resolveGatewayEnrollmentPolicy(
-			envMap(map[string]string{"DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY": "0"}),
+			envMap(map[string]string{
+				"DOOPS_ALLOW_OPEN_AGENT_REGISTRATION":        "1",
+				"DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY": "0",
+			}),
 			nil, false, true, true, false,
 		)
 		if err != nil {
@@ -132,12 +138,15 @@ func TestResolveGatewayEnrollmentPolicy(t *testing.T) {
 	t.Run("invalid strict env fails closed", func(t *testing.T) {
 		if _, err := resolveGatewayEnrollmentPolicy(
 			envMap(map[string]string{"DOOPS_REQUIRE_AGENT_ENROLLMENT": "maybe"}),
-			nil, false, true, true, false,
+			nil, true, false, false, false,
 		); err == nil {
 			t.Fatal("expected error for invalid DOOPS_REQUIRE_AGENT_ENROLLMENT")
 		}
 		if _, err := resolveGatewayEnrollmentPolicy(
-			envMap(map[string]string{"DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY": "maybe"}),
+			envMap(map[string]string{
+				"DOOPS_ALLOW_OPEN_AGENT_REGISTRATION":        "1",
+				"DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY": "maybe",
+			}),
 			nil, false, true, true, false,
 		); err == nil {
 			t.Fatal("expected error for invalid DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY")
@@ -197,7 +206,7 @@ func assertAgentEnrollmentRefused(t *testing.T, url string, header http.Header) 
 }
 
 func TestGatewayServeOpenRegistrationFromEnvironment(t *testing.T) {
-	t.Run("default allows unenrolled new target and protects confirmed target", func(t *testing.T) {
+	t.Run("default rejects unenrolled new target and protects confirmed target", func(t *testing.T) {
 		t.Setenv("DOOPS_REQUIRE_AGENT_ENROLLMENT", "")
 		t.Setenv("DOOPS_ALLOW_OPEN_AGENT_REGISTRATION", "")
 		t.Setenv("DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY", "")
@@ -223,13 +232,9 @@ func TestGatewayServeOpenRegistrationFromEnvironment(t *testing.T) {
 		child := startGatewayLockHelper(t, gatewayServeTestArgs(dbPath, port)...)
 		waitGatewayLockTestHealth(t, child, port)
 
-		// Unenrolled Agent on a fresh target is admitted by default.
+		// Unenrolled Agent on a fresh target is rejected by default.
 		openURL := fmt.Sprintf("ws://127.0.0.1:%d/v1/agent/connect?cluster=dev&instance=open", port)
-		conn, _, err := websocket.DefaultDialer.Dial(openURL, nil)
-		if err != nil {
-			t.Fatalf("default open registration rejected an unenrolled Agent: %v\n%s", err, child.output.String())
-		}
-		_ = conn.Close()
+		assertAgentEnrollmentRefused(t, openURL, nil)
 
 		// Presenting an invalid Bearer token never falls back to open registration.
 		assertAgentEnrollmentRefused(t, openURL, http.Header{"Authorization": []string{"Bearer invalid-canary-token"}})
@@ -239,7 +244,7 @@ func TestGatewayServeOpenRegistrationFromEnvironment(t *testing.T) {
 		assertAgentEnrollmentRefused(t, lockedURL, nil)
 
 		// And accepts its valid enrollment token.
-		conn, _, err = websocket.DefaultDialer.Dial(lockedURL, http.Header{"Authorization": []string{"Bearer " + locked.Plaintext}})
+		conn, _, err := websocket.DefaultDialer.Dial(lockedURL, http.Header{"Authorization": []string{"Bearer " + locked.Plaintext}})
 		if err != nil {
 			t.Fatalf("confirmed target refused its valid enrollment token: %v\n%s", err, child.output.String())
 		}

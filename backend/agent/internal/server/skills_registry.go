@@ -1377,6 +1377,7 @@ func (h *GatewayHub) syncSkillsToTargets(ctx context.Context, auth TokenAuth, sl
 			st = "error"
 			detail = lastErr
 		} else if lastErr != "" {
+			st = "error"
 			detail += "（部分失败：" + lastErr + "）"
 		}
 		results = append(results, skillSyncTargetResult{

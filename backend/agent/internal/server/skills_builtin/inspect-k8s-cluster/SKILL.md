@@ -1,6 +1,6 @@
 ---
 name: Kubernetes 容器集群巡检 Skill
-description: 只读检查 K8s Node、异常/高重启 Pod、控制器副本、PVC 绑定与 Warning 事件
+description: 只读检查 K8s 集群资产、Node、异常/高重启 Pod、控制器副本、PVC 绑定、Service/Ingress、Job/CronJob 与 Warning 事件
 entrypoint: scripts/inspect.sh
 required_mcp: doops
 ---
@@ -8,11 +8,16 @@ required_mcp: doops
 # Kubernetes 容器集群巡检 Skill
 
 ## 核心检查项
-1. **节点健康**：校验全部 Node Ready 状态与 Memory/Disk/PID 压力。
+1. **节点健康**：校验全部 Node Ready 状态、Memory/Disk/PID 压力与节点数量。
 2. **Pod 异常与高重启**：识别 CrashLoopBackOff、OOMKilled、Pending、Failed 及重启次数 ≥ 5 的容器。
-3. **控制器副本**：校验 Deployment 与 StatefulSet 的 readyReplicas == spec.replicas。
-4. **PVC 与事件**：检出非 Bound 状态 PVC 与近期 Warning 事件。
-5. **实时资源用量**：通过 `kubectl top nodes` 与 `kubectl top pods -A` 采集节点（`node_usage`）及 Top 40 Pod（`pod_usage`）的 CPU/内存用量并自动桥接至 Agent 监控曲线；metrics-server 不可用时仅记告警检查项，不掩盖集群资源状态。
+3. **集群基线**：统计命名空间、Pod、控制器和 PVC 数量。
+4. **控制器副本**：校验 Deployment、StatefulSet 与 DaemonSet 的实际副本状态，并输出全部控制器清单 `workload_inventory`，逐项展示命名空间、名称、期望副本、就绪副本、可用副本、已更新副本和状态。
+5. **PVC 与事件**：检出非 Bound 状态 PVC 与近期 Warning 事件。
+6. **实时资源用量**：通过 `kubectl top nodes` 与 `kubectl top pods -A` 采集节点（`node_usage`）及 Top 40 Pod（`pod_usage`）的 CPU/内存用量并自动桥接至 Agent 监控曲线；metrics-server 不可用时仅记告警检查项，不掩盖集群资源状态。
+7. **容器云资产画像**：采集命名空间、Service、Ingress、Job、CronJob、PVC 绑定数与节点可分配 CPU/内存/Pod 容量，写入 `asset_inventory` 和稳定指标。
+8. **采集完整性**：每类资源单独记录 API 读取失败原因。缺少权限或 API 不可用时输出 warning，不把缺失数据伪装成 0。
+9. **Namespace 资源聚合**：按命名空间聚合 `kubectl top pods -A` 的 CPU、内存、Pod 数、异常 Pod 数和累计重启数，写入 `namespace_usage`。Pod 用量接口缺失时保留命名空间状态与 warning，不写入伪造的 CPU/内存 0。
+10. **批处理工作负载清单**：输出全部 Job 与 CronJob 的 `batch_inventory`，展示目标完成数、已完成数、活跃数和状态。
 
 ## 协作方式
 - 默认执行 `scripts/inspect.sh` 快速采集结构化结果。

@@ -15,14 +15,57 @@ import (
 )
 
 type catalogRow struct {
-	ID          string            `json:"id"`
-	Kind        string            `json:"kind"`
-	Name        string            `json:"name"`
-	Environment string            `json:"environment"`
-	Cluster     string            `json:"cluster"`
-	Instance    string            `json:"instance"`
-	Details     map[string]string `json:"details"`
-	Revision    int64             `json:"revision"`
+	ID          string `json:"id"`
+	Kind        string `json:"kind"`
+	Name        string `json:"name"`
+	Environment string `json:"environment"`
+	Cluster     string `json:"cluster"`
+	Instance    string `json:"instance"`
+	// Details keeps the original stable catalog fields for existing clients.
+	Details map[string]string `json:"details"`
+	// Attributes carries arbitrary JSON-compatible asset fields. It is returned
+	// separately so callers can render fields they do not know in advance.
+	Attributes map[string]any `json:"attributes,omitempty"`
+	Revision   int64          `json:"revision"`
+}
+
+func catalogAttributeMap(r catalogRow) map[string]any {
+	out := make(map[string]any, len(r.Details)+len(r.Attributes))
+	for key, value := range r.Details {
+		out[key] = value
+	}
+	for key, value := range r.Attributes {
+		out[key] = value
+	}
+	return out
+}
+
+func catalogStringDetails(values map[string]any) map[string]string {
+	out := make(map[string]string)
+	for key, value := range values {
+		if text, ok := value.(string); ok {
+			out[key] = text
+		}
+	}
+	return out
+}
+
+func catalogIdentityDetails(kind string, values map[string]any, schema *SkillPluginCatalogSchema) map[string]string {
+	fields := catalogFields[kind]
+	if schema != nil {
+		fields = make([]string, 0, len(schema.Fields))
+		for _, field := range schema.Fields {
+			fields = append(fields, field.Key)
+		}
+	}
+	all := catalogStringDetails(values)
+	out := make(map[string]string, len(fields))
+	for _, field := range fields {
+		if value, ok := all[field]; ok {
+			out[field] = value
+		}
+	}
+	return out
 }
 
 var catalogFields = map[string][]string{
@@ -390,7 +433,17 @@ func (h *GatewayHub) HandleResourceCatalog(w http.ResponseWriter, r *http.Reques
 				break
 			}
 			if err = json.Unmarshal(details, &item.Details); err != nil {
-				break
+				var values map[string]any
+				if err = json.Unmarshal(details, &values); err != nil {
+					break
+				}
+				item.Details = catalogStringDetails(values)
+				item.Attributes = make(map[string]any)
+				for key, value := range values {
+					if _, ok := value.(string); !ok {
+						item.Attributes[key] = value
+					}
+				}
 			}
 			out = append(out, item)
 		}
@@ -419,9 +472,13 @@ func (h *GatewayHub) HandleResourceCatalog(w http.ResponseWriter, r *http.Reques
 		var identity string
 		var valid bool
 		if pluginSchema != nil {
-			identity, valid = pluginCatalogIdentity(pluginSchema, req.catalogRow)
+			identity, valid = pluginCatalogIdentity(pluginSchema, catalogRow{
+				Kind: req.Kind, Details: catalogIdentityDetails(req.Kind, catalogAttributeMap(req.catalogRow), pluginSchema),
+			})
 		} else {
-			identity, valid = catalogIdentity(req.catalogRow)
+			identity, valid = catalogIdentity(catalogRow{
+				Kind: req.Kind, Details: catalogIdentityDetails(req.Kind, catalogAttributeMap(req.catalogRow), nil),
+			})
 		}
 		if req.Op != "delete" && (!valid || !catalogText(req.Name, false) || !catalogText(req.Environment, true) || ((req.Cluster != "" || req.Instance != "") && (!monitorID(req.Cluster) || !monitorID(req.Instance)))) {
 			catalogHTTP(w, nil, assetIssue(400, "invalid_asset_details"))
@@ -470,7 +527,7 @@ func (h *GatewayHub) HandleResourceCatalog(w http.ResponseWriter, r *http.Reques
 					return assetIssue(403, "inventory_forbidden")
 				}
 			}
-			b, _ := json.Marshal(req.Details)
+			b, _ := json.Marshal(catalogAttributeMap(req.catalogRow))
 			var res sql.Result
 			if req.Op == "create" {
 				res, e = tx.Exec(gatewayUpsertSQL(gatewayUpsert{insert: "INSERT INTO inventory_resource_catalog(id,kind,cluster,instance,created_by,name,environment,details,identity_key,revision) VALUES(?,?,?,?,?,?,?,?,?,1)", doNothing: true}), req.ID, req.Kind, req.Cluster, req.Instance, a.UserID, req.Name, req.Environment, string(b), identity)

@@ -27,7 +27,7 @@ var monitorUnits = map[string]string{
 	"disk_read_bytes_per_second": "bytes/s", "disk_write_bytes_per_second": "bytes/s",
 	"disk_read_latency_ms": "ms", "disk_write_latency_ms": "ms",
 }
-var monitorKinds = map[string]bool{"machine": true, "os": true, "kernel": true, "process": true, "container": true, "app": true, "database": true}
+var monitorKinds = map[string]bool{"machine": true, "os": true, "kernel": true, "process": true, "container": true, "app": true, "database": true, "namespace": true}
 var monitorOrigins = map[string]bool{"k8s_top": true, "agent_host": true, "container_stats": true, "app_probe": true, "exporter": true}
 var monitorRanges = map[string]time.Duration{"1h": time.Hour, "6h": 6 * time.Hour, "24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour}
 

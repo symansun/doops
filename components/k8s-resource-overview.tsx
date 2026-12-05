@@ -37,7 +37,7 @@ export function K8sResourceOverview({ session, target, sessionId, initialNamespa
   )
 
   const group = overview?.[kind]
-  const namespaced = kind === "deployments" || kind === "pods"
+  const namespaced = kind !== "nodes" && kind !== "namespaces"
   const term = filter.trim().toLowerCase()
   const items = useMemo(
     () => group?.items.filter((item) => item.name.includes(term) || item.namespace?.includes(term)) ?? [],

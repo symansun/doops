@@ -853,6 +853,7 @@ func (s *GatewayStore) ensureAssetMonitorSeriesSchema() error {
 		{"database", "exporter", "db_tps", "", "probe-db"},
 		{"machine", "agent_host", "disk_read_iops", "nvme0n1", "probe-disk"},
 		{"container", "container_stats", "memory_limit", "", "probe-ctr"},
+		{"namespace", "k8s_top", "cpu", "", "probe-namespace"},
 	}
 	for _, p := range probes {
 		_, probeErr := tx.Exec(

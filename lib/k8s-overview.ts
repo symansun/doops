@@ -4,6 +4,10 @@ import { callTool, type Session, type Target } from "./client.ts"
 export const K8S_OVERVIEW_QUERIES = [
   { key: "pods", label: "Pod", kind: "pods", allNamespaces: true },
   { key: "deployments", label: "Deployment", kind: "deployments", allNamespaces: true },
+  { key: "statefulsets", label: "StatefulSet", kind: "statefulsets", allNamespaces: true },
+  { key: "daemonsets", label: "DaemonSet", kind: "daemonsets", allNamespaces: true },
+  { key: "jobs", label: "Job", kind: "jobs", allNamespaces: true },
+  { key: "cronjobs", label: "CronJob", kind: "cronjobs", allNamespaces: true },
   { key: "namespaces", label: "命名空间", kind: "namespaces", allNamespaces: false },
   { key: "nodes", label: "节点", kind: "nodes", allNamespaces: false },
 ] as const
@@ -70,11 +74,30 @@ function itemFor(key: K8sOverviewKey, item: Record<string, unknown>): K8sResourc
     resource.memory = stringValue(capacity?.memory)
   } else if (key === "namespaces") {
     resource.status = stringValue(status.phase) || "Unknown"
-  } else if (key === "deployments") {
+  } else if (key === "deployments" || key === "statefulsets") {
     const desired = numberValue(spec.replicas) ?? 0
     const ready = numberValue(status.readyReplicas) ?? 0
     resource.ready = `${ready}/${desired}`
     resource.status = ready >= desired ? "Ready" : ready > 0 ? "Progressing" : "Unavailable"
+  } else if (key === "daemonsets") {
+    const desired = numberValue(status.desiredNumberScheduled)
+    const ready = numberValue(status.numberReady)
+    if (desired !== undefined && ready !== undefined) {
+      resource.ready = `${ready}/${desired}`
+      resource.status = ready >= desired ? "Ready" : ready > 0 ? "Progressing" : "Unavailable"
+    } else {
+      resource.status = "Unknown"
+    }
+  } else if (key === "jobs") {
+    const desired = numberValue(spec.completions)
+    const succeeded = numberValue(status.succeeded) ?? 0
+    const failed = numberValue(status.failed) ?? 0
+    resource.ready = desired === undefined ? `${succeeded}` : `${succeeded}/${desired}`
+    resource.status = failed > 0 ? "Failed" : desired !== undefined && succeeded >= desired ? "Complete" : "Running"
+  } else if (key === "cronjobs") {
+    const active = Array.isArray(status.active) ? status.active.length : 0
+    resource.ready = `${active} active`
+    resource.status = spec.suspend === true ? "Suspended" : status.lastScheduleTime ? "Scheduled" : "Pending"
   } else {
     resource.status = stringValue(status.phase) || "Unknown"
     const containerStatuses = Array.isArray(status.containerStatuses) ? status.containerStatuses : []

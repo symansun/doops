@@ -317,7 +317,7 @@ func TestSQLiteStartupUpgradesLegacyAssetMonitorSeriesSchema(t *testing.T) {
 	if _, err := rawDB.Exec(`
 CREATE TABLE asset_monitor_series (
  id INTEGER PRIMARY KEY, cluster TEXT NOT NULL, instance TEXT NOT NULL, namespace TEXT NOT NULL,
- type TEXT NOT NULL CHECK(type IN ('machine','os','kernel','process','app','database')),
+ type TEXT NOT NULL CHECK(type IN ('machine','os','kernel','process','container','app','database','namespace')),
  asset_id TEXT NOT NULL, origin TEXT NOT NULL CHECK(origin IN ('k8s_top','exporter')),
  metric TEXT NOT NULL CHECK(metric IN ('cpu','memory','gpu','network','requests','storage')),
  UNIQUE(cluster,instance,type,asset_id,namespace,origin,metric)

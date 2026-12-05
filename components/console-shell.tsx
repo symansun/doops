@@ -1897,7 +1897,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                 )}
                 {tab === "website" && (
                   <WebsitePanel
-                    key={`website-${selected.key}-${sessionId}`} initialDomain={resource?.details.domain}
+                    key={`website-${selected.key}-${sessionId}`} initialDomain={resource?.details.domain ? String(resource.details.domain) : undefined}
                     session={session}
                     target={selected}
                     sessionId={sessionId}
