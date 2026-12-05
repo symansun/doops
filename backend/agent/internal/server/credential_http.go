@@ -329,6 +329,12 @@ func (h *GatewayHub) handleCredentialGrants(w http.ResponseWriter, r *http.Reque
 			http.Error(w, category, status)
 			return
 		}
+		if resource.Type == CredentialTypeOpaque {
+			h.evictSSHPoolForCredentialBestEffort(auth, resource.ID, sshPoolTarget{
+				Cluster:  grant.Scope.Cluster,
+				Instance: grant.Scope.Instance,
+			})
+		}
 		writeJSONHTTP(w, grant)
 		return
 	}
@@ -488,6 +494,9 @@ func (h *GatewayHub) handleCredentialPromote(w http.ResponseWriter, r *http.Requ
 			go h.syncAllConnectedSharedModels(resource.ID)
 		}
 	}
+	if resource.Type == CredentialTypeOpaque {
+		h.evictSSHPoolForCredentialBestEffort(auth, resource.ID)
+	}
 	writeJSONHTTP(w, map[string]any{"credential_id": resource.ID, "version_id": body.VersionID, "promoted": true})
 }
 
@@ -622,6 +631,9 @@ func (h *GatewayHub) handleCredentialRevoke(w http.ResponseWriter, r *http.Reque
 		_ = h.finishCredentialAudit(auditID, "error", credentialErrorCategory(err))
 		http.Error(w, credentialErrorCategory(err), credentialHTTPStatus(err))
 		return
+	}
+	if resource.Type == CredentialTypeOpaque {
+		h.evictSSHPoolForCredentialBestEffort(auth, resource.ID)
 	}
 	writeJSONHTTP(w, map[string]any{"credential_id": resource.ID, "revoked": true})
 }

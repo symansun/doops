@@ -266,6 +266,7 @@ func TestPlatformSkillsCrossUserIsolationAndScheduleBoundary(t *testing.T) {
 	f := monitorEngineFixture(t)
 	alice := f.user(t, "skill-alice", ScopeGrant{Cluster: "dev", Instance: "local"})
 	bob := f.user(t, "skill-bob", ScopeGrant{Cluster: "dev", Instance: "local"})
+	manifestTestACP(t)
 	inventoryTestAgent(t, f, "local")
 
 	skillsRoot := t.TempDir()
@@ -418,7 +419,7 @@ func TestPlatformSkillsCrossUserIsolationAndScheduleBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExecuteMonitorRun admin custom scheduled: %v", err)
 	}
-	if adminSchedRun.Status != "success" || len(adminSchedItems) != 1 || !strings.Contains(string(adminSchedItems[0].ArtifactJSON), `"owner":"admin"`) {
+	if adminSchedRun.Status != "success" || len(adminSchedItems) != 1 || adminSchedItems[0].CollectorMethod != "agent_skill" || adminSchedItems[0].Evidence["synced"] != true || !strings.Contains(string(adminSchedItems[0].ArtifactJSON), `"test agent result"`) {
 		t.Fatalf("expected admin custom scheduled run to succeed on bound target, got status=%s items=%+v", adminSchedRun.Status, adminSchedItems)
 	}
 

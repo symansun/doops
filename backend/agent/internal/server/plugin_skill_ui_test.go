@@ -16,11 +16,12 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 	store, _, mux, adminTok, userTok := newPluginTestServer(t)
 	ctx := context.Background()
 
-	// 1. All 12 Core builtin system Skills must seed with valid L2+ plugin.yaml manifests and zero errors.
+	// 1. All 13 Core builtin system Skills must seed with valid L2+ plugin.yaml manifests and zero errors.
 	// DNS (dodns) and Email (doemail) are decoupled external installable plugins (plugins/dodns, plugins/doemail).
 	builtinL2Slugs := []string{
 		"inspect-host",
 		"machine-workload-discovery",
+		"image-registry-discovery",
 		"gpu-governance",
 		"inspect-k8s-cluster",
 		"host-security",
@@ -139,6 +140,7 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 		"skill.inspect-proxy-evasion",
 	}
 	wantHiddenHostSec := []string{
+		"skill.image-registry-discovery",
 		"skill.gpu-governance",
 		"skill.inspect-k8s-cluster",
 		"skill.inspect-app-web",

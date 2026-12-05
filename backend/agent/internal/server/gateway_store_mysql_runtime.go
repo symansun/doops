@@ -287,6 +287,9 @@ func gatewayMySQLPrepareRuntimeSchema(ctx context.Context, store *GatewayStore) 
 	if _, err := gatewayMySQLEnsureSkillBindingTables(ctx, db); err != nil {
 		return err
 	}
+	if _, err := gatewayMySQLEnsureImageLedgerTables(ctx, db); err != nil {
+		return err
+	}
 	if _, err := gatewayMySQLEnsureMachineCredentialTables(ctx, db); err != nil {
 		return err
 	}

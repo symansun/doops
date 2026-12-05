@@ -38,6 +38,8 @@ var sshInspectCommands = map[string]string{
 	"security": "for pair in kptr_restrict:/proc/sys/kernel/kptr_restrict dmesg_restrict:/proc/sys/kernel/dmesg_restrict randomize_va_space:/proc/sys/kernel/randomize_va_space protected_hardlinks:/proc/sys/fs/protected_hardlinks protected_symlinks:/proc/sys/fs/protected_symlinks tcp_syncookies:/proc/sys/net/ipv4/tcp_syncookies; do k=${pair%%:*}; p=${pair#*:}; printf '%s=' \"$k\"; cat \"$p\" 2>/dev/null; printf '\n'; done; sha256sum /etc/passwd /etc/group 2>/dev/null",
 }
 
+var errSSHInspectNewSession = errors.New("ssh inspect new session failed")
+
 func runSSHHostInspect(ctx context.Context, spec sshDialSpec, opts sshInspectOptions) (*SSHInspectReport, error) {
 	if opts.CommandTimeout <= 0 {
 		opts.CommandTimeout = 5 * time.Second
@@ -45,15 +47,35 @@ func runSSHHostInspect(ctx context.Context, spec sshDialSpec, opts sshInspectOpt
 	if opts.MaxOutput <= 0 {
 		opts.MaxOutput = 64 << 10
 	}
-	conn, err := dialSSH(ctx, spec)
+	pool := resolveSSHPool(spec)
+	conn, fromPool, release, err := pool.AcquireConn(ctx, spec)
 	if err != nil {
 		return nil, classifySSHInspectError(err)
 	}
-	defer conn.Close()
+	healthy := true
+	defer func() {
+		release(healthy)
+	}()
 	report := &SSHInspectReport{Status: "pass", Transport: "managed_ssh", Metrics: []map[string]interface{}{}, Checks: []map[string]interface{}{}, Charts: []map[string]interface{}{}, Diagnostic: map[string]interface{}{"source": "ssh-procfs"}}
+	redialed := false
 	for name, command := range sshInspectCommands {
 		out, runErr := runSSHInspectCommand(ctx, conn, command, opts)
+		if runErr != nil && fromPool && !redialed && errors.Is(runErr, errSSHInspectNewSession) {
+			redialed = true
+			freshConn, freshRelease, redialErr := pool.RedialConn(ctx, spec, conn)
+			if redialErr != nil {
+				healthy = false
+				return nil, classifySSHInspectError(redialErr)
+			}
+			conn = freshConn
+			release = freshRelease
+			fromPool = false
+			out, runErr = runSSHInspectCommand(ctx, conn, command, opts)
+		}
 		if runErr != nil {
+			if errors.Is(runErr, errSSHInspectNewSession) || ctx.Err() != nil {
+				healthy = false
+			}
 			report.Status = "warning"
 			report.Checks = append(report.Checks, map[string]interface{}{"name": name, "status": "warning", "detail": classifySSHInspectError(runErr).Error()})
 			continue
@@ -87,7 +109,7 @@ func runSSHInspectCommand(ctx context.Context, conn *sshConnection, command stri
 	defer cancel()
 	sess, err := conn.client.NewSession()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", errSSHInspectNewSession, err)
 	}
 	defer sess.Close()
 	ch := make(chan struct {

@@ -1,4 +1,5 @@
 import { consoleFetch } from "./network-error.ts"
+import { normalizeTerminalAiRisk, type TerminalAiRiskAssessment } from "./terminal-ai.ts"
 
 export interface TerminalFeatures {
   long_poll?: boolean
@@ -144,6 +145,7 @@ export type TerminalAiAction = "ask" | "explain" | "fix" | "followup"
 export interface TerminalAiCommand {
   command: string
   description?: string
+  risk?: TerminalAiRiskAssessment
 }
 
 export interface TerminalAiUsage {
@@ -229,10 +231,19 @@ export async function requestTerminalAi(
     provider: typeof payload.provider === "string" ? payload.provider : "",
     explanation: typeof payload.explanation === "string" ? payload.explanation : "",
     commands: Array.isArray(payload.commands)
-      ? payload.commands.filter(
-          (item): item is TerminalAiCommand =>
-            Boolean(item) && typeof item === "object" && typeof item.command === "string" && item.command.trim().length > 0,
-        )
+      ? payload.commands
+          .filter(
+            (item): item is TerminalAiCommand =>
+              Boolean(item) && typeof item === "object" && typeof item.command === "string" && item.command.trim().length > 0,
+          )
+          .map((item) => {
+            const normalizedRisk = normalizeTerminalAiRisk(item.risk)
+            return {
+              command: item.command,
+              ...(item.description ? { description: item.description } : {}),
+              ...(normalizedRisk ? { risk: normalizedRisk } : {}),
+            }
+          })
       : [],
     usage: payload.usage,
   }

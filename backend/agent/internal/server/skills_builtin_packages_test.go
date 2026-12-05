@@ -394,8 +394,8 @@ func TestBuiltinSkillMetadataIsPackageDriven(t *testing.T) {
 		}
 	}
 
-	if len(builtinSystemSkills) != 11 {
-		t.Fatalf("expected 11 builtin capabilities after host skill consolidation, got %d", len(builtinSystemSkills))
+	if len(builtinSystemSkills) != 13 {
+		t.Fatalf("expected 13 builtin capabilities, got %d", len(builtinSystemSkills))
 	}
 	for i := range builtinSystemSkills {
 		spec := builtinSystemSkills[i]

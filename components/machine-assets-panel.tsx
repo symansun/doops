@@ -18,6 +18,9 @@ import { MachineCsvImport } from "./machine-csv-import"
 import { MachineBatchTagPanel } from "./machine-batch-tag-panel"
 import { MachineCredentialBindModal } from "./machine-credential-bind-modal"
 import { MachineSSHInspectModal } from "./machine-ssh-inspect-modal"
+import { MachineSSHTerminalModal } from "./machine-ssh-terminal-modal"
+import { MachineSFTPBrowserModal } from "./machine-sftp-browser-modal"
+import { canOpenMachineSSH } from "@/lib/machine-ssh"
 import type { MonitorRunRecord } from "@/lib/monitor-engine"
 import type { MachinePage, RenderAssetTargetAction } from "./asset-inventory"
 import { AssetNodeLinks } from "./asset-node-links"
@@ -114,6 +117,8 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [bindModalMachines, setBindModalMachines] = useState<Machine[] | null>(null)
   const [sshInspectModalMachines, setSshInspectModalMachines] = useState<Machine[] | null>(null)
+  const [sshTerminalMachine, setSshTerminalMachine] = useState<Machine | null>(null)
+  const [sftpBrowserMachine, setSftpBrowserMachine] = useState<Machine | null>(null)
   const [lastSshRun, setLastSshRun] = useState<MonitorRunRecord | null>(null)
   const [credNotice, setCredNotice] = useState("")
   const [credError, setCredError] = useState("")
@@ -415,6 +420,12 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
                       if (t) onAskMachine(m, t)
                     }}>AI 排查</Button>
                   )}
+                  {canOpenMachineSSH(m).ok && (
+                    <>
+                      <Button size="sm" disabled={!online.get(bindingKey(m))} onClick={() => setSshTerminalMachine(m)}>SSH 终端</Button>
+                      <Button size="sm" disabled={!online.get(bindingKey(m))} onClick={() => setSftpBrowserMachine(m)}>文件浏览</Button>
+                    </>
+                  )}
                   <Button size="sm" onClick={() => detail(m.asset_id)}>详情与诊断</Button>
                 </div></TableCell>
               </TableRow>
@@ -507,6 +518,22 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
               >
                 受管 SSH 巡检
               </Button>
+              <Button
+                size="sm"
+                disabled={!canOpenMachineSSH(selected).ok}
+                title={canOpenMachineSSH(selected).reason}
+                onClick={() => setSshTerminalMachine(selected)}
+              >
+                SSH 终端
+              </Button>
+              <Button
+                size="sm"
+                disabled={!canOpenMachineSSH(selected).ok}
+                title={canOpenMachineSSH(selected).reason}
+                onClick={() => setSftpBrowserMachine(selected)}
+              >
+                文件浏览
+              </Button>
               {selected.ssh_credential && (
                 <Button size="sm" variant="ghost" disabled={verifyingSSH} onClick={() => void runUnbindCredential([selected.asset_id])}>
                   解绑凭据
@@ -590,6 +617,19 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
           }}
         />
       )}
+      <MachineSSHTerminalModal
+        open={Boolean(sshTerminalMachine)}
+        session={session}
+        machine={sshTerminalMachine}
+        machines={machines ?? []}
+        onClose={() => setSshTerminalMachine(null)}
+      />
+      <MachineSFTPBrowserModal
+        open={Boolean(sftpBrowserMachine)}
+        session={session}
+        machine={sftpBrowserMachine}
+        onClose={() => setSftpBrowserMachine(null)}
+      />
     </section>
   )
 }
