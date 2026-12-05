@@ -60,6 +60,9 @@ var (
 	// SKB-01: runtime table upgrade for platform_skill_policies and platform_skill_target_bindings.
 	errGatewayMySQLSkillBindingInspect = errors.New("mysql_skill_binding_tables_inspect_failed")
 	errGatewayMySQLSkillBindingUpgrade = errors.New("mysql_skill_binding_tables_upgrade_failed")
+	// IMG-01: runtime table upgrade for inventory_image_registries and inventory_image_repositories.
+	errGatewayMySQLImageLedgerInspect = errors.New("mysql_image_ledger_tables_inspect_failed")
+	errGatewayMySQLImageLedgerUpgrade = errors.New("mysql_image_ledger_tables_upgrade_failed")
 	// MCB-01: runtime table upgrade for inventory_machine_credentials.
 	errGatewayMySQLMachineCredInspect = errors.New("mysql_machine_credentials_table_inspect_failed")
 	errGatewayMySQLMachineCredUpgrade = errors.New("mysql_machine_credentials_table_upgrade_failed")
@@ -568,6 +571,104 @@ func gatewayMySQLEnsureSkillBindingTables(ctx context.Context, db *sql.DB) ([]st
 		}
 		if _, err := db.ExecContext(ctx, spec.ddl); err != nil {
 			return created, fmt.Errorf("%w: %s: %v", errGatewayMySQLSkillBindingUpgrade, spec.table, err)
+		}
+		created = append(created, spec.table)
+	}
+	return created, nil
+}
+
+// gatewayMySQLEnsureImageLedgerTables creates inventory_image_registries and
+// inventory_image_repositories on already-installed MySQL databases.
+func gatewayMySQLEnsureImageLedgerTables(ctx context.Context, db *sql.DB) ([]string, error) {
+	specs := []struct {
+		table string
+		ddl   string
+	}{
+		{
+			table: "inventory_image_registries",
+			ddl: `CREATE TABLE IF NOT EXISTS inventory_image_registries (
+    id VARCHAR(64) PRIMARY KEY,
+    identity_key VARCHAR(64) NOT NULL,
+    cluster VARCHAR(64) NOT NULL,
+    instance VARCHAR(64) NOT NULL,
+    registry VARCHAR(253) NOT NULL,
+    name VARCHAR(128) NOT NULL DEFAULT '',
+    endpoint_url TEXT NOT NULL,
+    provider VARCHAR(32) NOT NULL DEFAULT 'harbor',
+    harbor_version VARCHAR(64) NOT NULL DEFAULT '',
+    credential_name VARCHAR(128) NOT NULL DEFAULT '',
+    tls_insecure BIGINT NOT NULL DEFAULT 1,
+    auto_discovered BIGINT NOT NULL DEFAULT 0,
+    enabled BIGINT NOT NULL DEFAULT 1,
+    scan_status VARCHAR(32) NOT NULL DEFAULT 'pending',
+    last_scanned_at VARCHAR(64) NOT NULL DEFAULT '',
+    last_scan_run_id VARCHAR(64) NOT NULL DEFAULT '',
+    last_scan_error TEXT NOT NULL,
+    project_count BIGINT NOT NULL DEFAULT 0,
+    repository_count BIGINT NOT NULL DEFAULT 0,
+    tag_count BIGINT NOT NULL DEFAULT 0,
+    created_by VARCHAR(191) NOT NULL DEFAULT '',
+    created_at VARCHAR(64) NOT NULL DEFAULT '',
+    updated_at VARCHAR(64) NOT NULL DEFAULT '',
+    revision BIGINT NOT NULL DEFAULT 1,
+    UNIQUE KEY idx_image_registries_identity (identity_key),
+    KEY idx_image_registries_target (cluster, instance)
+) ENGINE=InnoDB`,
+		},
+		{
+			table: "inventory_image_repositories",
+			ddl: `CREATE TABLE IF NOT EXISTS inventory_image_repositories (
+    id VARCHAR(64) PRIMARY KEY,
+    identity_key VARCHAR(64) NOT NULL,
+    cluster VARCHAR(64) NOT NULL,
+    instance VARCHAR(64) NOT NULL,
+    registry_id VARCHAR(64) NOT NULL DEFAULT '',
+    registry VARCHAR(253) NOT NULL,
+    project VARCHAR(128) NOT NULL,
+    repository VARCHAR(255) NOT NULL,
+    image_name VARCHAR(255) NOT NULL,
+    project_public BIGINT NOT NULL DEFAULT 1,
+    source_kind VARCHAR(32) NOT NULL DEFAULT 'harbor',
+    latest_tag VARCHAR(128) NOT NULL DEFAULT '',
+    latest_digest VARCHAR(128) NOT NULL DEFAULT '',
+    latest_pushed_at VARCHAR(64) NOT NULL DEFAULT '',
+    tag_count BIGINT NOT NULL DEFAULT 0,
+    artifact_count BIGINT NOT NULL DEFAULT 0,
+    pull_count BIGINT NOT NULL DEFAULT 0,
+    total_size_bytes BIGINT NOT NULL DEFAULT 0,
+    running_count BIGINT NOT NULL DEFAULT 0,
+    vuln_critical BIGINT NOT NULL DEFAULT 0,
+    vuln_high BIGINT NOT NULL DEFAULT 0,
+    vuln_medium BIGINT NOT NULL DEFAULT 0,
+    vuln_low BIGINT NOT NULL DEFAULT 0,
+    vuln_status VARCHAR(32) NOT NULL DEFAULT 'unscanned',
+    tags_json MEDIUMTEXT NOT NULL,
+    workloads_json MEDIUMTEXT NOT NULL,
+    first_seen_at VARCHAR(64) NOT NULL DEFAULT '',
+    last_seen_at VARCHAR(64) NOT NULL DEFAULT '',
+    last_scan_run_id VARCHAR(64) NOT NULL DEFAULT '',
+    stale BIGINT NOT NULL DEFAULT 0,
+    updated_at VARCHAR(64) NOT NULL DEFAULT '',
+    UNIQUE KEY idx_image_repos_identity (identity_key),
+    KEY idx_image_repos_target (cluster, instance),
+    KEY idx_image_repos_project (project),
+    KEY idx_image_repos_registry (registry_id)
+) ENGINE=InnoDB`,
+		},
+	}
+	created := make([]string, 0, len(specs))
+	for _, spec := range specs {
+		var present int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.TABLES
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND TABLE_TYPE = 'BASE TABLE'`,
+			spec.table).Scan(&present); err != nil {
+			return created, fmt.Errorf("%w: %s: %v", errGatewayMySQLImageLedgerInspect, spec.table, err)
+		}
+		if present > 0 {
+			continue
+		}
+		if _, err := db.ExecContext(ctx, spec.ddl); err != nil {
+			return created, fmt.Errorf("%w: %s: %v", errGatewayMySQLImageLedgerUpgrade, spec.table, err)
 		}
 		created = append(created, spec.table)
 	}

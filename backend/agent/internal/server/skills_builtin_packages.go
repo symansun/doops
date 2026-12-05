@@ -46,6 +46,7 @@ var builtinSystemSkills = []defaultSystemSkillSpec{
 	{Slug: "attack-surface-scan"},
 	{Slug: "machine-workload-discovery"},
 	{Slug: "asset-inventory"},
+	{Slug: "image-registry-discovery"},
 }
 
 type builtinSkillPackageMetadata struct {

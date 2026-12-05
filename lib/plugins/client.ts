@@ -104,6 +104,45 @@ const DEMO_L2_MANIFESTS: SkillPluginManifest[] = [
     api_version: "doops.sh/v1alpha1",
     kind: "SkillPlugin",
     plugin: {
+      id: "skill.image-registry-discovery",
+      name: "镜像与 Harbor 资产发现",
+      description: "零 Token 自动发现并扫描 Harbor 仓库与运行态容器镜像，按项目/镜像采集版本、Digest 与漏洞摘要并同步至镜像台账",
+      category: "delivery",
+      icon: "layers",
+      scenarios: ["all-in-one", "app-delivery-web", "ai-compute-cluster"],
+    },
+    capabilities: { target_modes: ["kubernetes", "docker", "linux"], requires_skills: ["image-registry-discovery"], companion_agent_skill: "image-build" },
+    ui: {
+      slots: {
+        sidebar: { enabled: false, label: "镜像资产发现", group: "extensions", order: 12 },
+        target_tab: { enabled: true, label: "镜像发现", order: 12 },
+        home_widget: { enabled: false, title: "镜像与 Harbor 资产发现", span: 1, metrics: [] },
+      },
+      inputs: [
+        { key: "SCAN_HARBOR", label: "扫描 Harbor 仓库", type: "boolean", default: true },
+        { key: "SCAN_RUNTIME", label: "扫描运行态容器镜像", type: "boolean", default: true },
+        { key: "MAX_TAGS_PER_REPO", label: "单镜像版本上限", type: "number", default: 10, min: 1, max: 50, step: 1 },
+        { key: "HARBOR_CREDENTIAL", label: "Harbor 托管凭据", type: "credential_ref", credential_use: "opaqueSecret" },
+      ],
+      presets: [
+        { id: "harbor-full-discovery", title: "全量 Harbor 与运行镜像发现", description: "零 Token 自动发现 Harbor 项目、镜像、版本与漏洞摘要，并同步更新镜像台账", mode: "script", inputs: { SCAN_HARBOR: true, SCAN_RUNTIME: true, MAX_TAGS_PER_REPO: 10 } },
+      ],
+      actions: [
+        { id: "image-vuln-plan", label: "生成镜像版本与漏洞治理方案", description: "梳理高危漏洞与版本漂移治理建议", mode: "plan", skill: "image-build", prompt_template: "请结合最新 image-registry-discovery 扫描结果梳理高危漏洞与版本漂移治理方案。" },
+      ],
+      views: [
+        { type: "kpi_grid", title: "镜像与 Harbor 资产概览", items: [{ key: "image_registries_total", label: "Harbor / 仓库源", unit: "个" }, { key: "image_projects_total", label: "项目总数", unit: "个" }, { key: "image_repositories_total", label: "镜像仓库数", unit: "个" }, { key: "image_tags_total", label: "已收录版本", unit: "个" }, { key: "image_running_repos_total", label: "运行中镜像", unit: "个" }] },
+        { type: "resource_table", title: "Harbor 项目概览", source_key: "projects", columns: [{ key: "registry", label: "仓库地址", kind: "code" }, { key: "project", label: "项目名称", kind: "code" }, { key: "visibility", label: "可见性", kind: "badge" }, { key: "repository_count", label: "镜像数", kind: "number" }, { key: "running_count", label: "运行中", kind: "number" }] },
+        { type: "resource_table", title: "镜像仓库清单", source_key: "repositories", row_action_id: "image-vuln-plan", columns: [{ key: "project", label: "项目", kind: "code" }, { key: "image_name", label: "镜像", kind: "code" }, { key: "registry", label: "仓库源", kind: "code" }, { key: "latest_tag", label: "最新版本", kind: "code" }, { key: "tag_count", label: "版本数", kind: "number" }] },
+        { type: "checks_table", title: "发现与扫描核查明细" },
+        { type: "artifact_viewer", title: "原始发现报告" },
+      ],
+    },
+  },
+  {
+    api_version: "doops.sh/v1alpha1",
+    kind: "SkillPlugin",
+    plugin: {
       id: "skill.gpu-governance",
       name: "GPU 算力治理",
       description: "监控 NVIDIA GPU 利用率、显存占用、温度与 ECC 健康，定位异常占卡进程",
