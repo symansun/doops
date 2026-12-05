@@ -235,10 +235,12 @@ func selfUpgradeJobManifest(jobName, namespace string, pod selfUpgradePod, plan 
 	if pod.volume != nil {
 		container["volumeMounts"] = []jobVolumeMount{pod.mount}
 		podSpec["volumes"] = []json.RawMessage{pod.volume}
+		env = append(env, map[string]string{"name": "DOOPS_UPGRADE_KUBECONFIG_SOURCE", "value": "mounted"})
 	} else {
 		env = append(env, map[string]string{"name": "DOOPS_UPGRADE_KUBECONFIG_SOURCE", "value": "serviceAccount"})
 		container["env"] = env
 	}
+	container["env"] = env
 	if pod.serviceAccountName != "" {
 		podSpec["serviceAccountName"] = pod.serviceAccountName
 	}

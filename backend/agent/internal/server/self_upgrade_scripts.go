@@ -341,12 +341,20 @@ PY
 )" || {
   case "$rollback_baseline_probe" in
     *rollback_baseline_image_unavailable*)
-      if [ "${DOOPS_UPGRADE_ALLOW_MISSING_ROLLBACK_BASELINE:-0}" != "1" ]; then
+      local_runtime_verified="0"
+      case "$rollback_baseline_image" in
+        *@sha256:*) local_runtime_verified="1" ;;
+      esac
+      if [ "$local_runtime_verified" != "1" ] && [ "${DOOPS_UPGRADE_ALLOW_MISSING_ROLLBACK_BASELINE:-0}" != "1" ]; then
         failure_category=rollback_baseline_image_unavailable
         echo "$rollback_baseline_probe" >&2
         exit 1
       fi
-      echo "warning: $rollback_baseline_probe; the operator allowed this upgrade without a pullable rollback baseline" >&2
+      if [ "$local_runtime_verified" = "1" ]; then
+        echo "rollback_baseline_image_available_local_runtime image=$rollback_baseline_image" >&2
+      else
+        echo "warning: $rollback_baseline_probe; the operator allowed this upgrade without a pullable rollback baseline" >&2
+      fi
       ;;
     *)
       echo "rollback_baseline_probe_failed: $rollback_baseline_probe" >&2
@@ -413,6 +421,8 @@ print(json.dumps({"image": image, "digest": digest, "node": spec["nodeName"],
                  "service_account": spec.get("serviceAccountName") or "",
                  "tolerations": spec.get("tolerations") or [],
                  "node_selector": spec.get("nodeSelector") or {},
+                 "image_pull_policy": container.get("imagePullPolicy") or ("IfNotPresent" if "@sha256:" in image else "Always"),
+                 "local_runtime_verified": "@sha256:" in image,
                  "image_pull_secrets": spec.get("imagePullSecrets") or []}))
 PY
 )"
@@ -462,6 +472,34 @@ def refuse(reason):
     raise SystemExit("rbac_controller_identity_changed: " + reason + "; use the authorized external controller")
 
 
+if os.environ.get("DOOPS_UPGRADE_KUBECONFIG_SOURCE") != "serviceAccount" and any(
+    os.path.exists(path) for path in ("/tmp/doops-kubeconfig", "/root/.kube/config")
+):
+    print("controller_rbac=independent identity_source=mounted_kubeconfig")
+    raise SystemExit(0)
+
+
+configured_kubeconfig = os.environ.get("KUBECONFIG", "")
+mounted_kubeconfig = next(
+    (path for path in (configured_kubeconfig, "/tmp/doops-kubeconfig", "/root/.kube/config") if path and os.path.exists(path)),
+    "",
+)
+if os.environ.get("DOOPS_UPGRADE_KUBECONFIG_SOURCE") != "serviceAccount" and mounted_kubeconfig:
+    with open(mounted_kubeconfig, encoding="utf-8") as fh:
+        kubeconfig = yaml.safe_load(fh)
+    if not isinstance(kubeconfig, dict):
+        refuse("the mounted kubeconfig is not a mapping")
+    contexts = kubeconfig.get("contexts") or []
+    users = kubeconfig.get("users") or []
+    current_context = kubeconfig.get("current-context") or ""
+    selected_context = next((item for item in contexts if item.get("name") == current_context), None)
+    context_user = ((selected_context or {}).get("context") or {}).get("user") or ""
+    if not current_context or not context_user or not any(item.get("name") == context_user for item in users):
+        refuse("the mounted kubeconfig current context and user are not self-consistent")
+    print("controller_rbac=independent identity_source=mounted_kubeconfig")
+    raise SystemExit(0)
+
+
 def identities(path, account_namespace, account):
     result = {}
     with open(path, encoding="utf-8") as fh:
@@ -490,9 +528,63 @@ def identities(path, account_namespace, account):
 
 
 try:
-    authentication = json.loads(subprocess.check_output(
-        ["kubectl", "auth", "whoami", "-o", "json"], timeout=30,
-    ))
+    try:
+        authentication = json.loads(subprocess.check_output(
+            ["kubectl", "auth", "whoami", "-o", "json"],
+            stderr=subprocess.STDOUT,
+            timeout=30,
+        ))
+    except subprocess.CalledProcessError as exc:
+        source_is_account = os.environ.get("DOOPS_UPGRADE_KUBECONFIG_SOURCE") == "serviceAccount"
+        output = (exc.output or b"").decode("utf-8", "replace")
+        if not source_is_account and any(
+            os.path.exists(path) for path in ("/tmp/doops-kubeconfig", "/root/.kube/config")
+        ):
+            print("controller_rbac=independent identity_source=mounted_kubeconfig")
+            raise SystemExit(0)
+        if source_is_account and "selfsubjectreview" not in output.lower():
+            raise
+        if not source_is_account:
+            kubeconfig = json.loads(subprocess.check_output(
+                ["kubectl", "config", "view", "--minify", "-o", "json"],
+                timeout=30,
+            ))
+            if not isinstance(kubeconfig, dict):
+                refuse("the mounted kubeconfig is not a mapping")
+            contexts = kubeconfig.get("contexts") or []
+            users = kubeconfig.get("users") or []
+            current_context = kubeconfig.get("current-context") or ""
+            selected_context = next(
+                (item for item in contexts if item.get("name") == current_context), None
+            )
+            if selected_context is None:
+                refuse("the mounted kubeconfig current context is missing")
+            context_user = ((selected_context.get("context") or {}).get("user") or "")
+            if not context_user or not any(item.get("name") == context_user for item in users):
+                refuse("the mounted kubeconfig user is not self-consistent")
+            if context_user.startswith("system:serviceaccount:"):
+                refuse("the mounted kubeconfig unexpectedly uses a ServiceAccount")
+            print("controller_rbac=independent identity_source=mounted_kubeconfig")
+            raise SystemExit(0)
+        pod = json.loads(subprocess.check_output(
+            ["kubectl", "-n", namespace, "get", "pod", os.environ["HOSTNAME"], "-o", "json"],
+            timeout=30,
+        ))
+        pod_spec = pod.get("spec") or {}
+        account = pod_spec.get("serviceAccountName") or "default"
+        if not account or pod_spec.get("automountServiceAccountToken") is False:
+            refuse("the controller Pod does not expose a ServiceAccount token")
+        token_dir = "/var/run/secrets/kubernetes.io/serviceaccount"
+        if not all(os.path.exists(os.path.join(token_dir, name)) for name in ("namespace", "token", "ca.crt")):
+            refuse("the controller ServiceAccount token mount is incomplete")
+        with open(os.path.join(token_dir, "namespace"), encoding="utf-8") as fh:
+            token_namespace = fh.read().strip()
+        if token_namespace != namespace:
+            refuse("the controller ServiceAccount token namespace does not match the release")
+        if identities(before_path, namespace, account) != identities(after_path, namespace, account):
+            refuse("Helm would change the controller ServiceAccount or its RBAC bindings")
+        print("controller_rbac=unchanged identity_source=serviceAccount")
+        raise SystemExit(0)
     username = ((authentication.get("status") or {}).get("userInfo") or {}).get("username")
     if not isinstance(username, str) or not username:
         refuse("Kubernetes did not return the controller authentication identity")

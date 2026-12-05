@@ -1,0 +1,50 @@
+apiVersion: doops.sh/v1alpha1
+kind: SkillPlugin
+plugin:
+  id: skill.inspect-crypto-mining
+  name: 挖矿行为安全巡检
+  description: 通过 Agent 确定性只读脚本扫描挖矿进程、异常临时进程和主机安全线索
+  category: security
+  icon: shield
+  scenarios:
+    - host-security-ops
+    - all-in-one
+capabilities:
+  target_modes:
+    - kubernetes
+    - docker
+    - linux
+  requires_skills:
+    - inspect-crypto-mining
+  companion_agent_skill: shell
+ui:
+  slots:
+    target_tab:
+      enabled: true
+      label: 挖矿安全巡检
+      order: 75
+    home_widget:
+      enabled: false
+  presets:
+    - id: crypto-mining-readonly
+      title: 只读挖矿与主机安全扫描
+      description: 确定性脚本扫描挖矿、代理、SSH 和补丁线索
+      mode: check
+      skill: inspect-crypto-mining
+  views:
+    - type: kpi_grid
+      title: 挖矿与主机安全指标
+      items:
+        - key: crypto_risk_total
+          label: 风险项合计
+          unit: 项
+        - key: crypto_mining_suspects
+          label: 挖矿线索
+          unit: 个
+        - key: crypto_pending_updates
+          label: 待更新软件包
+          unit: 个
+    - type: findings_list
+      title: 风险明细
+    - type: checks_table
+      title: 只读扫描明细
