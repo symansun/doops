@@ -130,6 +130,15 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			return nil
 		}
 	}
+	var sftpArgs api.SSHSFTPParams
+	if params.Name == "doops_ssh_sftp" {
+		var sftpParseErr error
+		sftpArgs, sftpParseErr = parseSSHSFTPParamsFromToolArgs(params.Arguments)
+		if sftpParseErr != nil {
+			writeJSON(buildErrorResponse(req.ID, -32602, sftpParseErr.Error()))
+			return nil
+		}
+	}
 	var termSSHArgs terminalToolParams
 	var terminalHasSSH bool
 	if params.Name == "doops_terminal" {
@@ -325,10 +334,11 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		return nil
 	}
 	needsNativeSSH := ((params.Name == "doops_ssh" || params.Name == "doops_ssh_inspect") && (strings.TrimSpace(sshArgs.CredentialRef) != "" || strings.TrimSpace(sshArgs.MachineID) != "")) ||
+		(params.Name == "doops_ssh_sftp" && (strings.TrimSpace(sftpArgs.CredentialRef) != "" || strings.TrimSpace(sftpArgs.MachineID) != "")) ||
 		(params.Name == "doops_terminal" && terminalHasSSH)
-	if needsNativeSSH && !agent.NativeSSH {
+	if (needsNativeSSH || params.Name == "doops_ssh_sftp") && !agent.NativeSSH {
 		errMsg := fmt.Sprintf(
-			"native_ssh_unsupported: target Agent does not advertise protocol %q; upgrade the Agent before using managed SSH auth or remote SSH terminal",
+			"native_ssh_unsupported: target Agent does not advertise protocol %q; upgrade the Agent before using managed SSH auth, SFTP, or remote SSH terminal",
 			nativeSSHProtocol,
 		)
 		finishAudit("blocked", errMsg, "", 0)
@@ -513,7 +523,8 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 	}
 	if needsNativeSSH && h.hub != nil {
 		var sshReq sshLoginResolveRequest
-		if params.Name == "doops_ssh" || params.Name == "doops_ssh_inspect" {
+		switch params.Name {
+		case "doops_ssh", "doops_ssh_inspect":
 			sshReq = sshLoginResolveRequest{
 				Host:          sshArgs.Host,
 				Port:          sshArgs.Port,
@@ -521,7 +532,15 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 				CredentialRef: sshArgs.CredentialRef,
 				MachineID:     sshArgs.MachineID,
 			}
-		} else {
+		case "doops_ssh_sftp":
+			sshReq = sshLoginResolveRequest{
+				Host:          sftpArgs.Host,
+				Port:          sftpArgs.Port,
+				Username:      sftpArgs.Username,
+				CredentialRef: sftpArgs.CredentialRef,
+				MachineID:     sftpArgs.MachineID,
+			}
+		default:
 			sshReq = sshLoginResolveRequest{
 				Host:          termSSHArgs.SSHHost,
 				Port:          termSSHArgs.SSHPort,
@@ -540,7 +559,8 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			return nil
 		}
 		defer preparedSSH.Cleanup()
-		if params.Name == "doops_ssh" || params.Name == "doops_ssh_inspect" {
+		switch params.Name {
+		case "doops_ssh", "doops_ssh_inspect":
 			sshArgs.Host = preparedSSH.Host
 			sshArgs.Port = preparedSSH.Port
 			sshArgs.Username = preparedSSH.Username
@@ -548,7 +568,15 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			sshArgs.CredentialRef = ""
 			sshArgs.MachineID = ""
 			params.Arguments, err = json.Marshal(sshArgs)
-		} else {
+		case "doops_ssh_sftp":
+			sftpArgs.Host = preparedSSH.Host
+			sftpArgs.Port = preparedSSH.Port
+			sftpArgs.Username = preparedSSH.Username
+			sftpArgs.SSHAuthHandle = preparedSSH.AuthHandle
+			sftpArgs.CredentialRef = ""
+			sftpArgs.MachineID = ""
+			params.Arguments, err = json.Marshal(sftpArgs)
+		default:
 			termSSHArgs.SSHHost = preparedSSH.Host
 			termSSHArgs.SSHPort = preparedSSH.Port
 			termSSHArgs.SSHUsername = preparedSSH.Username

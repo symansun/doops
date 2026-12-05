@@ -97,6 +97,38 @@ type SSHJumpHop struct {
 	ConnectTimeoutSec int    `json:"connect_timeout_sec,omitempty"`
 }
 
+// SSHPoolEvictParams 用于内部控制工具 doops_ssh_pool_evict 立即驱逐匹配的空闲 SSH 连接池条目。
+type SSHPoolEvictParams struct {
+	SessionID    string `json:"session_id,omitempty"`
+	CredentialID string `json:"credential_id,omitempty"`
+	Host         string `json:"host,omitempty"`
+	All          bool   `json:"all,omitempty"`
+}
+
+// SSHSFTPParams 用于通过纯 Go 只读 SFTP v3 客户端浏览目录、查看文件属性和读取远端文件。
+// SSHAuthHandle 仅由 Gateway 在内部私有通道物化后注入，禁止客户端直传。
+type SSHSFTPParams struct {
+	SessionID         string       `json:"session_id"`
+	Host              string       `json:"host,omitempty"`
+	Port              int          `json:"port,omitempty"`
+	Username          string       `json:"username,omitempty"`
+	MachineID         string       `json:"machine_id,omitempty"`
+	CredentialRef     string       `json:"credential_ref,omitempty"`
+	SSHAuthHandle     string       `json:"ssh_auth_handle,omitempty"`
+	Options           []string     `json:"options,omitempty"`
+	JumpHops          []SSHJumpHop `json:"jump_hops,omitempty"`
+	StrictHostKey     string       `json:"strict_host_key,omitempty"`
+	KnownHostsFile    string       `json:"known_hosts_file,omitempty"`
+	ProxyJump         string       `json:"proxy_jump,omitempty"`
+	HostKeyMode       string       `json:"host_key_mode,omitempty"`
+	ConnectTimeoutSec int          `json:"connect_timeout_sec,omitempty"`
+	Op                string       `json:"op"`
+	Path              string       `json:"path,omitempty"`
+	Root              string       `json:"root,omitempty"`
+	MaxBytes          int          `json:"max_bytes,omitempty"`
+	TimeoutSeconds    int          `json:"timeout_seconds,omitempty"`
+}
+
 // ToolCallParams 用于 MCP tools/call 标准入参。
 // TimeoutMS 只在 Agent 声明 toolDeadline 能力时由 Gateway 填写：它表示 Gateway
 // 愿意等待本次调用的上限，Agent 必须早于该时刻给出终态回复。
