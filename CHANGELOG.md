@@ -8,6 +8,12 @@
 
 ## [Unreleased]
 
+## [0.3.111] — 2026-12-05
+
+### Fixed
+
+- **修复 Agent 自升级门禁在 mounted kubeconfig 集群上的误阻塞**：不再依赖集群未启用的 SelfSubjectReview API，并正确识别本地 immutable digest 回滚基线，恢复预检、apply、Ready、Gateway 重连和 release commit 的完整验证链路。
+
 ## [0.3.108] — 2026-12-05
 
 ### Fixed
