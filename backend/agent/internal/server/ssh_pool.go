@@ -663,7 +663,7 @@ type sshPoolTarget struct {
 // matching idle pooled SSH connections. It is strictly best-effort and never
 // fails or delays credential revocation or promotion if an agent is offline or
 // does not support doops_ssh_pool_evict.
-func (h *GatewayHub) evictSSHPoolForCredentialBestEffort(credentialID string, extraTargets ...sshPoolTarget) {
+func (h *GatewayHub) evictSSHPoolForCredentialBestEffort(auth TokenAuth, credentialID string, extraTargets ...sshPoolTarget) {
 	if h == nil || h.registry == nil || strings.TrimSpace(credentialID) == "" {
 		return
 	}
@@ -700,12 +700,14 @@ func (h *GatewayHub) evictSSHPoolForCredentialBestEffort(credentialID string, ex
 		return
 	}
 	credID := strings.TrimSpace(credentialID)
-	go func() {
-		ctx, cancel := context.WithTimeout(withoutReconnectWait(context.Background()), 5*time.Second)
-		defer cancel()
-		args := map[string]any{"credential_id": credID}
-		for _, t := range targets {
-			_, _ = h.RunInternalToolCall(ctx, t.Cluster, t.Instance, "doops_ssh_pool_evict", args)
-		}
-	}()
+	baseCtx := withoutReconnectWait(context.Background())
+	if strings.TrimSpace(auth.UserID) != "" {
+		baseCtx = contextWithInternalAuditAuth(baseCtx, auth)
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 2*time.Second)
+	defer cancel()
+	args := map[string]any{"credential_id": credID}
+	for _, t := range targets {
+		_, _ = h.RunInternalToolCall(ctx, t.Cluster, t.Instance, "doops_ssh_pool_evict", args)
+	}
 }
