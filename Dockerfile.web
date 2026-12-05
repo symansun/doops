@@ -31,6 +31,12 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV HOSTNAME=0.0.0.0
 ENV PORT=3000
 
+# Ensure system root CAs exist for both Next.js and Go binaries (e.g., doops-gateway
+# bootstrapped in this image calling outbound HTTPS LLM / webhook endpoints).
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+
 COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
 COPY public ./public

@@ -91,7 +91,7 @@ export function MachineSSHTerminalModal({
   const [aiQuestion, setAiQuestion] = useState("")
   const [aiState, setAiState] = useState<InlineAiState>({ status: "idle" })
 
-  const hostRef = useRef<HTMLDivElement | null>(null)
+  const [hostEl, setHostEl] = useState<HTMLDivElement | null>(null)
   const termRef = useRef<Terminal | null>(null)
   const fitRef = useRef<FitAddon | null>(null)
   const runRef = useRef(0)
@@ -206,7 +206,7 @@ export function MachineSSHTerminalModal({
       return
     }
 
-    const host = hostRef.current
+    const host = hostEl
     if (!host) return
 
     const sid = randomSession("ssh")
@@ -489,6 +489,7 @@ export function MachineSSHTerminalModal({
     availability.reason,
     closeRemoteTerm,
     flashNotice,
+    hostEl,
     hostKeyMode,
     machine,
     open,
@@ -781,7 +782,7 @@ export function MachineSSHTerminalModal({
             className="min-h-80 h-96 w-full flex-1 overflow-hidden rounded-lg border bg-background p-2"
             aria-label="交互式 SSH 终端画布"
           >
-            <div ref={hostRef} className="h-full w-full" />
+            <div ref={setHostEl} className="h-full w-full" />
           </div>
 
           <div className="space-y-2 border-t pt-2">

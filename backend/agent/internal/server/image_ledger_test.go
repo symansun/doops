@@ -469,3 +469,31 @@ func TestImageDiscoveryScriptAgainstMockHarborAndCanaryRedaction(t *testing.T) {
 		t.Fatalf("IngestImageDiscoveryResult = (%d, %d, %v), want (1, 2, nil)", regN, repoN, err)
 	}
 }
+
+func TestBuildImageDiscoveryDirectCommand(t *testing.T) {
+	cmd := buildImageDiscoveryDirectCommand(
+		monitorTargetRef{Cluster: "demo-cluster", Instance: "node-1"},
+		map[string]string{
+			"SCAN_HARBOR":                  "true",
+			"MAX_TAGS_PER_REPO":            "15",
+			"DOOPS_IMAGE_REGISTRY_SOURCES": `[{"registry":"registry.example.com"}]`,
+			"bad;key":                      "ignored",
+		},
+	)
+	for _, want := range []string{
+		`DOOPS_TARGET_CLUSTER='demo-cluster'`,
+		`DOOPS_TARGET_INSTANCE='node-1'`,
+		`DOOPS_IMAGE_SCAN_BUDGET_SECONDS='42'`,
+		`DOOPS_INPUT_SCAN_HARBOR='true'`,
+		`DOOPS_INPUT_MAX_TAGS_PER_REPO='15'`,
+		`DOOPS_IMAGE_REGISTRY_SOURCES='[{"registry":"registry.example.com"}]'`,
+		`sh "${DOOPS_AGENT_SKILLS_ROOT:-/root/.agent/skills}/image-registry-discovery/scripts/inspect.sh"`,
+	} {
+		if !strings.Contains(cmd, want) {
+			t.Fatalf("command missing %q:\n%s", want, cmd)
+		}
+	}
+	if strings.Contains(cmd, "bad;key") || strings.Contains(cmd, "ignored") {
+		t.Fatalf("unsafe env key leaked into command: %s", cmd)
+	}
+}
