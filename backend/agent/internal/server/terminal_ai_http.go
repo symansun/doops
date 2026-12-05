@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -694,6 +695,11 @@ func invokeTerminalAIUpstream(
 		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
 			return "", terminalAIUsage{}, 499, "terminal_ai_canceled", "已取消模型调用"
 		}
+		epHost := ""
+		if parsedURL, parseErr := url.Parse(ep.URL); parseErr == nil {
+			epHost = parsedURL.Host
+		}
+		log.Printf("[gateway] terminal_ai upstream transport error (host=%s): %s", epHost, sanitizeSecretText(err.Error()))
 		return "", terminalAIUsage{}, http.StatusBadGateway, "terminal_ai_upstream_failed", "连接模型服务失败，请稍后重试"
 	}
 	defer resp.Body.Close()

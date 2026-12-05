@@ -433,7 +433,12 @@ func (h *GatewayHub) handleScanImageLedger(ctx context.Context, auth TokenAuth, 
 		inputs["HARBOR_CREDENTIAL"] = cleanCred
 	}
 
-	run, items, err := h.ExecuteMonitorRun(ctx, monitorRunPlan{
+	// Detach from HTTP client cancellation with a bounded timeout so an Ingress
+	// or browser timeout never aborts an in-flight scan mid-ingestion or leaves
+	// an orphaned "running" monitor_runs row.
+	scanCtx, cancelScan := context.WithTimeout(context.WithoutCancel(ctx), 95*time.Second)
+	defer cancelScan()
+	run, items, err := h.ExecuteMonitorRun(scanCtx, monitorRunPlan{
 		ScheduleName: "镜像与 Harbor 台账扫描",
 		TriggerKind:  "manual",
 		TriggeredBy:  auth.UserID,

@@ -8,6 +8,17 @@
 
 ## [Unreleased]
 
+## [0.3.112] — 2026-12-06
+
+### Fixed
+
+- **修复 Web 镜像缺少系统根证书导致 Gateway 出站 HTTPS（Terminal AI）失败问题**：
+  - 在 `Dockerfile.web` 的 `runner` 阶段安装 `ca-certificates`，确保复用 Web 镜像运行的 `doops-gateway` 调用外部 HTTPS 模型与 Webhook 接口时具备完整根证书链；同时在 `POST /v1/terminal/ai` 上游网络异常时记录脱敏传输错误日志便于排障。
+- **修复「SSH 终端」弹窗首次打开因 Portal 挂载竞态停留在「未连接」的问题**：
+  - 将 `MachineSSHTerminalModal` 的终端容器引用由被动 `useRef` 改为回调 ref 状态（`hostEl`），确保 Radix `<Dialog>` Portal 挂载后立即初始化 xterm.js 并自动发起受管 SSH 会话，无需手动点击「重连」。
+- **优化 Harbor 镜像台账自动发现（`image-registry-discovery`）执行链路与超时韧性**：
+  - 针对无自定义提示词的镜像台账自动发现改由 Gateway 直接经 `doops_shell` 执行已同步的零 Token 采集脚本 `scripts/inspect.sh`（默认 42s 预算，完整保留无损 gzip 台账 trailer），避免 LLM 多轮探索拖垮大集群扫描并触碰 Ingress 60s 504；同时将 `POST /v1/assets/images`（`action=scan`）的落库执行上下文与客户端断连解耦，防止遗留孤儿 `running` 记录。
+
 ## [0.3.111] — 2026-12-05
 
 ### Fixed

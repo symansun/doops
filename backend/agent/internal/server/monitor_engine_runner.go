@@ -825,16 +825,34 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 	for key, value := range inputs {
 		promptInputs[key] = value
 	}
-	instruction := buildSkillPromptInstruction(&sk, userPrompt, promptInputs)
 
-	callCtx, cancel := context.WithTimeout(contextWithInternalAuditAuth(ctx, auth), 90*time.Second)
-	defer cancel()
-	rawOut, err := h.runMonitorTool(callCtx, &item, "doops_agent_prompt", map[string]any{
-		"session_id":  "skill-inspect-" + runID + "-" + sk.Slug,
-		"instruction": instruction,
-		"operation":   "ask",
-		"skill":       sk.Slug,
-	}, sk.SkillMD)
+	var (
+		rawOut string
+		err    error
+	)
+	if sk.Slug == imageDiscoverySkillSlug && strings.TrimSpace(userPrompt) == "" {
+		// Deterministic zero-token direct script execution for Harbor + runtime
+		// image discovery so the lossless gzipped ledger trailer is preserved
+		// verbatim and large clusters complete well within Ingress timeouts.
+		cmd := buildImageDiscoveryDirectCommand(target, promptInputs)
+		callCtx, cancel := context.WithTimeout(contextWithInternalAuditAuth(ctx, auth), 75*time.Second)
+		defer cancel()
+		rawOut, err = h.runMonitorTool(callCtx, &item, "doops_shell", map[string]any{
+			"session_id": "skill-inspect-" + runID + "-" + sk.Slug,
+			"command":    cmd,
+		}, monitorScriptSource(sk, "scripts/inspect.sh"))
+	} else {
+		instruction := buildSkillPromptInstruction(&sk, userPrompt, promptInputs)
+
+		callCtx, cancel := context.WithTimeout(contextWithInternalAuditAuth(ctx, auth), 90*time.Second)
+		defer cancel()
+		rawOut, err = h.runMonitorTool(callCtx, &item, "doops_agent_prompt", map[string]any{
+			"session_id":  "skill-inspect-" + runID + "-" + sk.Slug,
+			"instruction": instruction,
+			"operation":   "ask",
+			"skill":       sk.Slug,
+		}, sk.SkillMD)
+	}
 	if err != nil {
 		item.FinishedAtMs = time.Now().UnixMilli()
 		item.DurationMs = time.Since(started).Milliseconds()
@@ -881,6 +899,58 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 		}
 	}
 	return item
+}
+
+func isSafeShellEnvKey(key string) bool {
+	if key == "" {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' {
+			if i == 0 && c >= '0' && c <= '9' {
+				return false
+			}
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// buildImageDiscoveryDirectCommand constructs a strictly quoted doops_shell
+// command that invokes the synced image-registry-discovery/scripts/inspect.sh
+// directly (zero LLM tokens, deterministic lossless gzip trailer).
+func buildImageDiscoveryDirectCommand(target monitorTargetRef, promptInputs map[string]string) string {
+	envMap := map[string]string{
+		"DOOPS_TARGET_CLUSTER":            strings.TrimSpace(target.Cluster),
+		"DOOPS_TARGET_INSTANCE":           strings.TrimSpace(target.Instance),
+		"DOOPS_IMAGE_SCAN_BUDGET_SECONDS": "42",
+	}
+	for rawKey, val := range promptInputs {
+		key := strings.ToUpper(strings.TrimSpace(rawKey))
+		if !isSafeShellEnvKey(key) {
+			continue
+		}
+		if !strings.HasPrefix(key, "DOOPS_") {
+			key = "DOOPS_INPUT_" + key
+		}
+		if !isSafeShellEnvKey(key) {
+			continue
+		}
+		envMap[key] = val
+	}
+	keys := make([]string, 0, len(envMap))
+	for k := range envMap {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var parts []string
+	for _, k := range keys {
+		parts = append(parts, k+"="+shellQuote(envMap[k]))
+	}
+	parts = append(parts, `sh "${DOOPS_AGENT_SKILLS_ROOT:-/root/.agent/skills}/image-registry-discovery/scripts/inspect.sh"`)
+	return strings.Join(parts, " ")
 }
 
 // runCustomPromptInspection runs a free-form natural-language inspection prompt
