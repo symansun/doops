@@ -51,9 +51,11 @@ func sqlBindingNext(err error, target string) error {
 			"doops sql --target "+target+" --mode query --sql 'select 1'"))
 	case strings.Contains(message, "dosql_database_not_bound"):
 		return fmt.Errorf("%s", withNext(message,
-			"doops credential list --target "+target+"   # databases already bound",
-			"doops guide database   # choose Secret keys for the requested database's engine",
-			importSecret+"   # bind the requested database, then rerun with the original --database; do not switch databases"))
+			"doops sql --target "+target+" --mode discover --database <database> --request 'identify workload, Service, SecretRef and database connection facts'",
+			"doops credential list --target "+target+"   # reuse an existing active database credentialRef when it matches",
+			"doops sql --target "+target+" --mode query --database <credentialRef-or-workload-name> --sql 'select 1'   # retry with the existing binding",
+			"doops guide database   # only configure a new binding when no existing credentialRef matches",
+			importSecret+"   # create a new binding only after the existing credential list has no match"))
 	case strings.Contains(message, "dosql_database_required"):
 		return fmt.Errorf("%s", withNext(message, "rerun with --database <database> (the database part of engine/database in the list above)"))
 	case strings.Contains(message, "credential_version_not_found"):

@@ -450,8 +450,11 @@ doops -session db-setup credential configure \
 - `phase=promoted` 表示受管凭据已激活；opaque/database 验证的是 Secret 物化与内容一致性，
   不是数据库登录或 SQL 执行成功。业务验收仍通过 DoSql 完成。
 
-数据库凭据激活后，`doops -session <s> sql --target <t> ...` 自动使用当前 target 上全部 active database 绑定，
-不再引用资源名；多个数据库凭据时用 `--database <name>` 选择目标库。其他 use 仍通过 `--credential <name>` 引用。
+数据库凭据激活后，`doops -session <s> sql --target <t> ...` 自动使用当前 target 上全部 active database 绑定。
+`--database <name>` 优先按真实数据库名选择；也接受当前 target 上唯一的数据库 credentialRef、
+Secret 名，或 credentialRef 中的完整名称片段（例如 `dataservice` 匹配
+`zheyin-dataservice-mysql`），解析后仍以受管凭据声明的真实数据库名执行。多个 active
+绑定同时匹配时失败并列出候选，不静默选择。其他 use 仍通过 `--credential <name>` 引用。
 旧的分步命令保留给轮换、权限维护和故障诊断；Web 的版本/授权管理仍使用相同底层 API。
 Secret 导入需要 Gateway 和目标 Agent 都发布此能力；旧端报错时应升级，不绕过到 shell 取密。
 

@@ -10,7 +10,15 @@
 
 ### Changed
 
+- 新增平台管理员 Agent 编排 P0 控制面，可记录 Agent 实例、镜像 digest、Skill profile、生命周期状态并复用 target grant 分配用户。
+- Agent 编排创建接口增加严格未知字段拒绝、请求幂等校验和管理员 Skill 目录查询，assignment 与 target grant 使用同一事务。
+- 修正编排失败后的清理闭环，允许 `failed -> deleting -> deleted`，重复删除保持幂等；安全基线和 CrowdSec 的只读限制不再阻塞已授权的 DoOps 修复、回滚和清理路径。
+- 新增系统管理员侧 `security-baseline` 与 `crowdsec-admin` Skill，并加强 Kubernetes/Helm、Dockerfile/OCI 构建和供应链证据审查。
 - 机器台账和态势感知不再把未配置采集目标的机器标记为“未接入 Agent”，统一显示为“待采样”，并移除对应筛选项。
+
+### Fixed
+
+- 修复 DoSql 已存在 active database credentialRef 时，用户使用 workload、Service 或 credentialRef 名称作为数据库标识仍被 `dosql_database_not_bound` 阻塞的问题。现在会在唯一匹配时复用受管凭据并执行其真实数据库名，多个匹配则明确返回候选。
 
 ## [0.3.95] — 2026-12-02
 
