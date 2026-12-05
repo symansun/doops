@@ -575,7 +575,7 @@ doops -session agent-upgrade upgrade \
 | --- | --- | --- |
 | `DOOPS_GATEWAY_STORE` / `DOOPS_GATEWAY_MYSQL_DSN` | Gateway 控制面存储引擎（默认 `sqlite`，可选 `mysql`） | 非法值或缺失 DSN 启动即 fail-closed；MySQL 模式宿主机跑离线命令前先 `source /etc/doops-gateway.env` |
 | `DOOPS_GATEWAY_SECRET_KEY` | Gateway 加密受管凭据的 32+ 字节主密钥 | 启用凭据功能时安全注入（`0600`）、持久保存并独立备份 |
-| `DOOPS_REQUIRE_AGENT_ENROLLMENT` | 可选，设为 `1` 开启全量强制 Agent 注册密钥 | 默认 `0`（开放注册：未登记新节点免密钥连入并可用凭据；已确认过 enrollment token 的存量节点始终强制校验） |
+| `DOOPS_REQUIRE_AGENT_ENROLLMENT` | Agent 注册密钥策略 | 默认 `1`，所有 Agent 必须使用目标专属 enrollment token；迁移期间可显式设置为 `0` |
 | `DOOPS_AGENT_ENROLL_TOKEN` | 可选的 Agent enrollment token | 优先用环境变量（Helm：`gateway.enrollmentTokenSecret`），不要用 `-enroll-token` 命令行参数；不要填 user token；详见 [Gateway 隧道](backend/docs/DOOPS_GATEWAY_TUNNEL.md) |
 | `DOOPS_CONSOLE_ALLOWED_GATEWAYS` | **Web 控制台生产必填**，服务端代理 Gateway origin 白名单 | 生产环境留空返回 403（fail-closed），非回环目标必须 `https://` |
 | `DOOPS_CONSOLE_ORIGIN` | 可选，Web 控制台对外的 HTTPS origin，如 `https://doops.example.com` | 控制台变更请求校验同源 CSRF；反向代理改写对外来源时须显式配置 |
@@ -587,7 +587,7 @@ doops -session agent-upgrade upgrade \
 
 ### 权限与凭据原则
 
-1. 用户 Token 用于操作 Gateway。默认开放注册下，尚未确认过 enrollment token 的新 target 可免密钥接入；一旦为某 target 签发并连通过 enrollment token（或在 Gateway 开启 `DOOPS_REQUIRE_AGENT_ENROLLMENT=1`），该目标后续注册强制校验其专属 enrollment token。
+1. 用户 Token 用于操作 Gateway。默认严格注册要求所有 Agent 使用目标专属 enrollment token。只有明确设置 `DOOPS_REQUIRE_AGENT_ENROLLMENT=0` 或 `--allow-open-agent-registration` 才会启用迁移期开放注册。
 2. **明确授权范围与动作**：不要将 `admin`、通配符或省略 actions 的授权当作普通用户模板。
 3. **审阅管理端的默认授权**：不同创建入口的默认行为可能不同，不要假定所有新用户天然符合最小权限。
 4. **限制高权限能力**：`exec`、集群凭据、宿主目录和运行时 socket 都可能具有较大影响范围。

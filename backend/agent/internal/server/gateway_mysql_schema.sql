@@ -897,7 +897,7 @@ CREATE TABLE asset_monitor_series (
     cluster VARCHAR(64) NOT NULL,
     instance VARCHAR(64) NOT NULL,
     namespace VARCHAR(128) NOT NULL,
-    type VARCHAR(32) NOT NULL CHECK (type IN ('machine', 'os', 'kernel', 'process', 'container', 'app', 'database')),
+    type VARCHAR(32) NOT NULL CHECK (type IN ('machine', 'os', 'kernel', 'process', 'container', 'app', 'database', 'namespace')),
     asset_id VARCHAR(128) NOT NULL,
     origin VARCHAR(32) NOT NULL CHECK (origin IN ('k8s_top', 'agent_host', 'container_stats', 'app_probe', 'exporter')),
     metric VARCHAR(32) NOT NULL CHECK (metric IN (

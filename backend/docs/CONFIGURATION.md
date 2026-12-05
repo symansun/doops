@@ -33,7 +33,7 @@
 
 | 变量 | 必填 | 默认值 | 合法取值 / 格式 | 说明与失败行为 |
 | --- | --- | --- | --- | --- |
-| `DOOPS_GATEWAY_STORE` | 否 | `sqlite` | `sqlite` \| `mysql` | 选择 Gateway 控制面存储引擎。未设置时默认 `sqlite`（路径由 `-db` 指定，默认 `/var/lib/doops-gateway/gateway.db`）；填写其它值启动直接报错 `gateway_store_invalid`，绝不静默回退。详见 [MySQL 运维手册](GATEWAY_MYSQL_OPERATIONS.md)。 |
+| `DOOPS_GATEWAY_STORE` | 否 | `sqlite` | `sqlite` \| `mysql` | 选择 Gateway 控制面存储引擎。未设置时默认 `sqlite`（路径由 `-db` 指定，默认 `/var/lib/doops-gateway/gateway.db`）；MongoDB 尚未实现，填写 `mongodb` 或其它值启动直接报错 `gateway_store_invalid`，绝不静默回退。MongoDB 迁移边界见 [Gateway MongoDB migration plan](GATEWAY_MONGODB_MIGRATION_PLAN.md)。 |
 | `DOOPS_GATEWAY_MYSQL_DSN` | MySQL 必填 | 空 | Go `go-sql-driver/mysql` DSN，如 `user:pass@tcp(db.example.com:3306)/doops?parseTime=true` | 当 `DOOPS_GATEWAY_STORE=mysql`、以及执行 `store mysql-copy` / `audit-scrub` / `audit export` / `store backup` 时必须配置。缺失或格式错误时 fail-closed 拒绝启动，口令不会写入日志。 |
 | `DOOPS_GATEWAY_DATA_DIR` | 否 | `/var/lib/doops-gateway` | 绝对路径目录（启动会自动创建 `skills/` 与 `artifacts/`，`0700`） | **仅在 `DOOPS_GATEWAY_STORE=mysql` 时生效**，保存落盘的 Skill 包、File-First 巡检产物及文件化审计目录（SQLite 模式自动沿用 `-db` 所在目录）。相对路径报 `gateway_data_dir_invalid`，目录不可写报 `gateway_data_dir_unwritable` 并拒绝启动。 |
 | `DOOPS_AUDIT_STORAGE` | 否 | `db` | `db` \| `file` | 控制审计大正文存储方式：`db` 全量内联存在数据库；`file` 开启 File-First 审计文档存储（普通操作 `tail` 写入 `<dataDir>/audit/docs/YYYY-MM-DD/`、终态记录追加到 `<dataDir>/audit/records/YYYY-MM-DD.jsonl`，热库仅存轻量指针，支持热库清理后无缝回读）。非法值报 `gateway_audit_storage_invalid`、目录不可写报 `gateway_audit_doc_dir_unwritable` 并拒绝启动。 |
@@ -49,10 +49,10 @@
 
 | 变量 | 必填 | 默认值 | 合法取值 / 格式 | 说明与失败行为 |
 | --- | --- | --- | --- | --- |
-| `DOOPS_REQUIRE_AGENT_ENROLLMENT` | 否 | `0`（默认开放注册） | `1`/`true`/`yes`/`on` 或 `0`/`false`/`no`/`off` | **主开关（对应 `-require-agent-enrollment`）**。默认关闭：尚未确认过 enrollment token 的新 target 可直接免密钥注册，且可正常接收模型与受管凭据；**已确认过 enrollment token 的存量 target 始终强制校验其专属密钥**（无 token 或错误/跨目标 token 一律返回 `401 agent_enrollment_auth_failed`）。设为 `1` 后，所有 Agent（含全新 target）必须提前通过 `doops-gateway enroll create` 签发密钥才能连入，且自动禁止向未登记会话下发凭据。非法布尔值或与 `-allow-open-agent-registration` 冲突时 fail-closed 拒绝启动。 |
-| `DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY` | 否 | `0`（跟随主开关） | `1`/`true`/`yes`/`on` 或 `0`/`false`/`no`/`off` | **细粒度凭据门禁（对应 `-require-enrolled-credential-delivery`）**。仅在默认开放注册模式下有意义：设为 `1` 时仍允许无密钥新 Agent 连入执行命令，但拒绝向其自动投递或物化/导入任何模型与受管凭据（显式用凭据报 `409 credential_target_unenrolled`）。非法值或与 `-allow-unenrolled-credential-delivery` 冲突时拒绝启动。 |
-| `DOOPS_ALLOW_OPEN_AGENT_REGISTRATION` | 否（兼容旧变量） | 继承主开关（默认开放） | `1`/`true`/`yes`/`on` 或 `0`/`false`/`no`/`off` | 历史兼容开关（对应 `-allow-open-agent-registration`）。仅在未设置 `DOOPS_REQUIRE_AGENT_ENROLLMENT` 时生效；显式设为 `0`/`false` 等价于开启强制密钥校验。新部署请统一使用 `DOOPS_REQUIRE_AGENT_ENROLLMENT`。 |
-| `DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY` | 否（兼容旧变量） | 继承主开关（开放模式为 `1`，严格模式强制 `0`） | `1`/`true`/`yes`/`on` 或 `0`/`false`/`no`/`off` | 历史兼容开关（对应 `-allow-unenrolled-credential-delivery`）。仅在开放注册模式且未设置 `DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY` 时生效；若同时设置了 `DOOPS_REQUIRE_AGENT_ENROLLMENT=1`，该变量会被强制忽略并打印启动告警（CLI 显式混用两项参数直接报错退出）。 |
+| `DOOPS_REQUIRE_AGENT_ENROLLMENT` | 否 | `1`（默认严格注册） | `1`/`true`/`yes`/`on` 或 `0`/`false`/`no`/`off` | **主开关（对应 `-require-agent-enrollment`）**。默认要求所有 Agent 预先通过 `doops-gateway enroll create` 获取目标专属密钥，未携带密钥或密钥错配一律返回 `401 agent_enrollment_auth_failed`。显式设为 `0` 才进入迁移期开放注册。 |
+| `DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY` | 否 | `0`（跟随主开关） | `1`/`true`/`yes`/`on` 或 `0`/`false`/`no`/`off` | **细粒度凭据门禁（对应 `-require-enrolled-credential-delivery`）**。仅在显式开放注册模式下有意义：设为 `1` 时仍允许无密钥新 Agent 连入执行命令，但拒绝向其自动投递或物化/导入任何模型与受管凭据（显式用凭据报 `409 credential_target_unenrolled`）。非法值或与 `-allow-unenrolled-credential-delivery` 冲突时拒绝启动。 |
+| `DOOPS_ALLOW_OPEN_AGENT_REGISTRATION` | 否（兼容旧变量） | `0` | `1`/`true`/`yes`/`on` 或 `0`/`false`/`no`/`off` | 历史兼容开关（对应 `-allow-open-agent-registration`）。仅用于迁移期显式开启开放注册。 |
+| `DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY` | 否（兼容旧变量） | `0` | `1`/`true`/`yes`/`on` 或 `0`/`false`/`no`/`off` | 历史兼容开关。严格注册模式下始终禁止向未登记会话下发凭据。 |
 
 ### 2.4 对象存储（COS / S3 兼容，用于工作区快照与审计/库归档）
 

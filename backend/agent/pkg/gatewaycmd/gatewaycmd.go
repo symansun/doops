@@ -77,17 +77,13 @@ func serve(args []string) {
 	webhookRetention := fs.Duration("webhook-retention", 720*time.Hour, "Delete terminal webhook deliveries and their events older than this; 0 keeps every row")
 	edgeListen := fs.String("edge-listen", "", "TCP listen address for Edge public traffic; empty disables it")
 	edgeProxyProtocol := fs.Bool("edge-proxy-protocol", true, "Require PROXY protocol on Edge listener (must be true behind nginx stream)")
-	// Agent registration is open by default for targets without a confirmed
-	// enrollment, and unenrolled targets can receive credentials in open mode.
-	// Operators can opt into strict enrollment token enforcement with
-	// -require-agent-enrollment / DOOPS_REQUIRE_AGENT_ENROLLMENT=1 (or restrict
-	// credential delivery alone with -require-enrolled-credential-delivery /
-	// DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY=1). Legacy flags and
-	// environment variables stay accepted for compatibility.
-	requireAgentEnrollment := fs.Bool("require-agent-enrollment", false, "Require every Agent to present its target enrollment token (DOOPS_REQUIRE_AGENT_ENROLLMENT=1 sets the same switch; default: open registration for targets without a confirmed enrollment)")
-	allowOpenAgentRegistration := fs.Bool("allow-open-agent-registration", true, "Allow Agents without an enrollment token on targets that have no confirmed enrollment (default: true; set -require-agent-enrollment or DOOPS_REQUIRE_AGENT_ENROLLMENT=1 to require tokens)")
-	requireEnrolledCredentialDelivery := fs.Bool("require-enrolled-credential-delivery", false, "Refuse delivering or using managed credentials on unenrolled Agents even while open registration is enabled (DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY=1 sets the same switch)")
-	allowUnenrolledCredentialDelivery := fs.Bool("allow-unenrolled-credential-delivery", true, "Allow delivering and using managed credentials on unenrolled Agents while open registration is enabled (default: true unless -require-agent-enrollment or -require-enrolled-credential-delivery is set)")
+	// Agent registration is strict by default. Operators can explicitly opt
+	// into the legacy migration mode with -allow-open-agent-registration or
+	// DOOPS_ALLOW_OPEN_AGENT_REGISTRATION=1.
+	requireAgentEnrollment := fs.Bool("require-agent-enrollment", true, "Require every Agent to present its target enrollment token (default: true)")
+	allowOpenAgentRegistration := fs.Bool("allow-open-agent-registration", false, "Allow Agents without an enrollment token on targets that have no confirmed enrollment (default: false)")
+	requireEnrolledCredentialDelivery := fs.Bool("require-enrolled-credential-delivery", false, "Refuse delivering or using managed credentials on unenrolled Agents while open registration is enabled")
+	allowUnenrolledCredentialDelivery := fs.Bool("allow-unenrolled-credential-delivery", false, "Allow delivering and using managed credentials on unenrolled Agents while open registration is enabled (default: false)")
 	fs.Parse(args)
 
 	explicitFlags := map[string]bool{}
@@ -746,16 +742,9 @@ func parseEnvBoolFlag(raw string) (bool, bool) {
 // resolveGatewayEnrollmentPolicy computes the Gateway's agent enrollment and
 // unenrolled credential policy from environment variables and explicit flags.
 //
-// Default behavior (when no flag or env override is set):
-//   - Open registration is enabled for targets without a confirmed enrollment.
-//   - Unenrolled targets can receive and use managed credentials.
-//   - Targets that already confirmed an enrollment token remain enforced.
-//
-// Strict behavior (when DOOPS_REQUIRE_AGENT_ENROLLMENT=1, -require-agent-enrollment,
-// DOOPS_ALLOW_OPEN_AGENT_REGISTRATION=0, or -allow-open-agent-registration=false
-// is set):
-//   - Every Agent must present a valid enrollment token for its exact target.
-//   - Unenrolled credential delivery is always disabled.
+// Default behavior requires a valid target enrollment token for every Agent.
+// Migration mode is explicit through DOOPS_REQUIRE_AGENT_ENROLLMENT=0 or
+// -allow-open-agent-registration.
 func resolveGatewayEnrollmentPolicy(
 	getenv func(string) string,
 	explicitFlags map[string]bool,
@@ -773,7 +762,7 @@ func resolveGatewayEnrollmentPolicy(
 		return gatewayEnrollmentPolicy{}, errors.New("conflicting flags: -require-enrolled-credential-delivery and -allow-unenrolled-credential-delivery disagree")
 	}
 
-	requireEnrollment := false
+	requireEnrollment := true
 	if raw := strings.TrimSpace(getenv("DOOPS_REQUIRE_AGENT_ENROLLMENT")); raw != "" {
 		val, ok := parseEnvBoolFlag(raw)
 		if !ok {
@@ -807,7 +796,7 @@ func resolveGatewayEnrollmentPolicy(
 		}, nil
 	}
 
-	allowUnenrolledCreds := true
+	allowUnenrolledCreds := false
 	if raw := strings.TrimSpace(getenv("DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY")); raw != "" {
 		val, ok := parseEnvBoolFlag(raw)
 		if !ok {
@@ -838,9 +827,9 @@ func agentEnrollmentPolicy(policy gatewayEnrollmentPolicy) string {
 		return "enrollment token required for every Agent (-require-agent-enrollment)"
 	}
 	if policy.AllowUnenrolledCredentialDelivery {
-		return "open registration enabled by default for targets without a confirmed enrollment (set DOOPS_REQUIRE_AGENT_ENROLLMENT=1 or -require-agent-enrollment to require enrollment tokens)"
+		return "open registration enabled explicitly for targets without a confirmed enrollment"
 	}
-	return "open registration enabled for targets without a confirmed enrollment; credential delivery requires enrollment (-require-enrolled-credential-delivery)"
+	return "open registration enabled explicitly for targets without a confirmed enrollment; credential delivery requires enrollment"
 }
 
 // logOpenRegistrationNotice reports the active open-registration mode once at
@@ -848,9 +837,9 @@ func agentEnrollmentPolicy(policy gatewayEnrollmentPolicy) string {
 // target key is logged; enrollment tokens and token IDs are never printed.
 func logOpenRegistrationNotice(hub *server.GatewayHub, allowUnenrolledCreds bool) {
 	if allowUnenrolledCreds {
-		log.Printf("[gateway] open agent registration is active for targets without a confirmed enrollment (unenrolled credential delivery enabled); targets with a confirmed enrollment remain protected. Set DOOPS_REQUIRE_AGENT_ENROLLMENT=1 or -require-agent-enrollment to require enrollment tokens for all Agents.")
+		log.Printf("[gateway] explicit migration mode: open agent registration is active for targets without a confirmed enrollment (unenrolled credential delivery enabled); targets with a confirmed enrollment remain protected.")
 	} else {
-		log.Printf("[gateway] open agent registration is active for targets without a confirmed enrollment; unenrolled Agents receive no credentials. Set DOOPS_REQUIRE_AGENT_ENROLLMENT=1 or -require-agent-enrollment to require enrollment tokens for all Agents.")
+		log.Printf("[gateway] explicit migration mode: open agent registration is active for targets without a confirmed enrollment; unenrolled Agents receive no credentials.")
 	}
 	unenrolled := 0
 	for _, target := range hub.ListTargets() {

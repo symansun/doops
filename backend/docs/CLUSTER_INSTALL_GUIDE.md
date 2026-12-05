@@ -105,7 +105,7 @@ doops -session preflight exec --target <自动发现的 target> --cmd hostname
    `~/.agent/skills/doops/config.json`；已有路由的名称、别名和描述不会被改写。
    因此操作员不需要事先知道 Agent 的 `cluster/instance`。
    `doops targets` 的 `ENROLLED` 列显示该 target 是否用专属 enrollment token
-   连接：`NO (not enrolled)` 表示该 Agent 通过默认开放注册以 `cluster/instance` 连入；
+   连接：`NO (not enrolled)` 表示该 Agent 通过显式开启的开放注册以 `cluster/instance` 连入；
    若需锁定该 target 身份或 Gateway 开启了 `DOOPS_REQUIRE_AGENT_ENROLLMENT=1`，可为其签发
    enrollment token 并重启该 Agent，步骤见
    [DOOPS_GATEWAY_TUNNEL.md](DOOPS_GATEWAY_TUNNEL.md)。
@@ -303,7 +303,7 @@ Kubernetes `cluster-admin` 也不等于已取得其他节点或 hypervisor 的�
 ## 空服务器 Docker 首装
 
 支持使用 systemd 的 Ubuntu/Debian，amd64/arm64（所选发布镜像必须包含对应架构）。
-这是首次安装入口，不用于覆盖已有容器。Gateway 默认开放注册，不传 `--enroll-token-file`
+这是首次安装入口，不用于覆盖已有容器。Gateway 默认要求 enrollment token，必须传入 `--enroll-token-file`
 即可直接连入；若目标 Gateway 开启了 `DOOPS_REQUIRE_AGENT_ENROLLMENT=1` 或希望锁定该 target 身份，
 先在 Gateway 执行 `doops-gateway enroll create -cluster <cluster> -instance <instance>`，
 把输出的明文写入仅 root 可读的文件（含 `DOOPS_AGENT_ENROLL_TOKEN=<token>`），用

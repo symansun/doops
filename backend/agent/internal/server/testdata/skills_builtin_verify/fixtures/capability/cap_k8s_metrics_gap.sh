@@ -25,7 +25,11 @@ case "$args" in
   *"top nodes"*|*"top pods"*) echo "error: Metrics API not available" >&2; exit 1 ;;
   *"get nodes"*) cat /tmp/k8s/nodes.json ;;
   *"get pods"*) cat /tmp/k8s/pods.json ;;
-  *"get deployments,statefulsets"*) cat /tmp/k8s/empty.json ;;
+  *"get deployments,statefulsets,daemonsets"*) cat /tmp/k8s/empty.json ;;
+  *"get namespaces"*) cat /tmp/k8s/empty.json ;;
+  *"get jobs,cronjobs"*) cat /tmp/k8s/empty.json ;;
+  *"get services"*) cat /tmp/k8s/empty.json ;;
+  *"get ingresses"*) cat /tmp/k8s/empty.json ;;
   *"get pvc"*) cat /tmp/k8s/empty.json ;;
   *"get events"*) cat /tmp/k8s/empty.json ;;
   *) echo "unexpected kubectl args: $args" >&2; exit 1 ;;

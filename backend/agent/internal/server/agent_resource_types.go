@@ -31,11 +31,12 @@ var (
 )
 
 type agentResourceObservation struct {
-	Kind     string `json:"kind"`
-	Key      string `json:"key"`
-	Name     string `json:"name"`
-	Identity string `json:"identity,omitempty"`
-	Count    int    `json:"count,omitempty"`
+	Kind       string         `json:"kind"`
+	Key        string         `json:"key"`
+	Name       string         `json:"name"`
+	Identity   string         `json:"identity,omitempty"`
+	Count      int            `json:"count,omitempty"`
+	Attributes map[string]any `json:"attributes,omitempty"`
 }
 
 type agentResourceSnapshot struct {
@@ -53,18 +54,18 @@ type targetManifestTarget struct {
 }
 
 type targetManifestResource struct {
-	Ref            string            `json:"ref"`
-	Kind           string            `json:"kind"`
-	Name           string            `json:"name"`
-	State          string            `json:"state"`
-	Source         []string          `json:"source"`
-	ObservedAt     string            `json:"observed_at,omitempty"`
-	Reason         string            `json:"reason,omitempty"`
-	CanRegister    bool              `json:"can_register,omitempty"`
-	Count          int               `json:"count,omitempty"`
-	CredentialType string            `json:"credential_type,omitempty"`
-	Uses           []string          `json:"uses,omitempty"`
-	Attributes     map[string]string `json:"attributes,omitempty"`
+	Ref            string         `json:"ref"`
+	Kind           string         `json:"kind"`
+	Name           string         `json:"name"`
+	State          string         `json:"state"`
+	Source         []string       `json:"source"`
+	ObservedAt     string         `json:"observed_at,omitempty"`
+	Reason         string         `json:"reason,omitempty"`
+	CanRegister    bool           `json:"can_register,omitempty"`
+	Count          int            `json:"count,omitempty"`
+	CredentialType string         `json:"credential_type,omitempty"`
+	Uses           []string       `json:"uses,omitempty"`
+	Attributes     map[string]any `json:"attributes,omitempty"`
 }
 
 type targetManifest struct {

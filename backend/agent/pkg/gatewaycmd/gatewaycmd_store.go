@@ -2,6 +2,7 @@ package gatewaycmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,13 +11,13 @@ import (
 	"github.com/user/doops/agent/internal/server"
 )
 
-// store dispatches the store subcommands: SQLite to MySQL cutover, historical
-// audit URL scrub, and point-in-time store backup.
+// store dispatches store migration, audit, backup and MongoDB preflight commands.
 func store(args []string) {
 	if len(args) == 0 {
 		fmt.Fprint(os.Stderr, storeMySQLCopyUsage)
 		fmt.Fprint(os.Stderr, storeAuditScrubUsage)
 		fmt.Fprint(os.Stderr, storeBackupUsage)
+		fmt.Fprint(os.Stderr, storeMongoPreflightUsage)
 		os.Exit(server.GatewayMySQLCopyExitUsage)
 	}
 	switch args[0] {
@@ -26,12 +27,53 @@ func store(args []string) {
 		storeAuditScrub(args[1:])
 	case "backup":
 		storeBackup(args[1:])
+	case "mongo-preflight":
+		storeMongoPreflight(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "unknown store command: %s\n\n", args[0])
 		fmt.Fprint(os.Stderr, storeMySQLCopyUsage)
 		fmt.Fprint(os.Stderr, storeAuditScrubUsage)
 		fmt.Fprint(os.Stderr, storeBackupUsage)
+		fmt.Fprint(os.Stderr, storeMongoPreflightUsage)
 		os.Exit(server.GatewayMySQLCopyExitUsage)
+	}
+}
+
+const storeMongoPreflightUsage = `doops-gateway store mongo-preflight -confirm-database <name>
+
+Read DOOPS_GATEWAY_MONGODB_URI and DOOPS_GATEWAY_MONGODB_DATABASE from the
+environment and verify a TLS-enabled, replica-set MongoDB destination is
+reachable and empty. The URI is never printed and the command performs no
+writes. This is a migration gate, not a Gateway runtime backend switch.
+`
+
+func storeMongoPreflight(args []string) {
+	fs := flag.NewFlagSet("store mongo-preflight", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	confirm := fs.String("confirm-database", "", "Database name that must match the URI/database environment")
+	fs.Usage = func() { fmt.Fprint(fs.Output(), storeMongoPreflightUsage) }
+	switch err := fs.Parse(args); {
+	case err == nil:
+	case errors.Is(err, flag.ErrHelp):
+		return
+	default:
+		os.Exit(server.GatewayMySQLCopyExitUsage)
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintf(os.Stderr, "unexpected argument: %s\n\n", fs.Arg(0))
+		fmt.Fprint(os.Stderr, storeMongoPreflightUsage)
+		os.Exit(server.GatewayMySQLCopyExitUsage)
+	}
+	database := os.Getenv(server.GatewayMongoDatabaseEnv)
+	result, err := server.RunGatewayMongoPreflight(context.Background(), server.GatewayMongoPreflightOptions{
+		URI:             os.Getenv(server.GatewayMongoURIEnv),
+		Database:        database,
+		ConfirmDatabase: *confirm,
+	})
+	_ = json.NewEncoder(os.Stdout).Encode(result)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(server.GatewayMySQLCopyExitRuntime)
 	}
 }
 

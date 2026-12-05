@@ -902,6 +902,19 @@ func (s *GatewayStore) GetMonitorRunDetail(ctx context.Context, auth TokenAuth, 
 	_ = json.Unmarshal([]byte(skillsRaw), &run.Skills)
 	run.Skills = normalizeSkillSlugs(run.Skills)
 	isAdmin := s.UserIsPlatformAdmin(auth.UserID)
+	if !isAdmin {
+		var visible int
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM monitor_run_items i
+			WHERE i.run_id=? AND EXISTS(
+				SELECT 1 FROM grants g
+				WHERE g.user_id=? AND g.cluster IN ('*', i.cluster) AND g.instance IN ('*', i.instance)
+			)`, runID, auth.UserID).Scan(&visible); err != nil {
+			return run, nil, err
+		}
+		if visible == 0 {
+			return run, nil, sql.ErrNoRows
+		}
+	}
 	query := `SELECT i.id, i.run_id, i.cluster, i.instance, i.asset_id, i.asset_name, i.asset_kind, i.strategy, i.collector_method,
 		i.status, i.reason, i.started_at_ms, i.finished_at_ms, i.duration_ms, i.metrics_json, i.checks_json, i.evidence_json,
 		i.artifact_format, i.artifact_markdown, i.artifact_json, i.raw_output,
