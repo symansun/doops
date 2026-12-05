@@ -8,6 +8,14 @@
 
 ## [Unreleased]
 
+## [0.3.108] — 2026-12-05
+
+### Fixed
+
+- **补齐多跳 SSH 跳板机（`ssh_jump_hops` / `jump_hops`）的 Gateway 逐跳受管凭据物化**：
+  - 为 `api.SSHJumpHop` 补齐 `machine_id` 与 `credential_ref` 字段，并在 Gateway `tools/call` 全量 SSH 工具路径（`doops_ssh`、`doops_ssh_inspect`、`doops_ssh_sftp`、`doops_terminal op=open`）为每一跳跳板机独立执行目标授权校验与 `RuntimeEnvOnly` 私有通道取密（按 `<session>-hop<i>` 隔离临时句柄，支持跳板机与目标机复用同一凭据或各用独立凭据，失败时自动回滚清理已物化句柄）。
+  - Gateway 入口显式拒绝客户端在跳板机参数中直传 `auth_handle` 或明文 `password` / `private_key_pem` / `passphrase`（返回 `-32602`），并限制单次最多 4 跳；Agent 侧在入池与拨号前统一消费销毁每跳 `auth_handle`，同步写入连接池链路摘要与输出脱敏集合。
+
 ## [0.3.107] — 2026-12-05
 
 ### Added

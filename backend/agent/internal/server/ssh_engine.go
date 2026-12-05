@@ -169,6 +169,54 @@ func consumeSSHAuthHandle(handle string) (*consumedSSHAuth, error) {
 	return out, nil
 }
 
+// consumeSSHJumpHopHandles eagerly consumes and shreds every Gateway-injected
+// AuthHandle on spec.JumpHops before connection pooling or dialing so hop
+// credential/version IDs enter sshJumpChainDigest, hop secrets are added to
+// output redaction, and pool hits never leave unshredded handle files behind.
+func consumeSSHJumpHopHandles(spec *sshDialSpec) (func(), error) {
+	if spec == nil || len(spec.JumpHops) == 0 {
+		return func() {}, nil
+	}
+	consumed := make([]*consumedSSHAuth, 0, len(spec.JumpHops))
+	wipeAll := func() {
+		for _, item := range consumed {
+			item.Wipe()
+		}
+		for i := range spec.JumpHops {
+			clear(spec.JumpHops[i].PrivateKeyPEM)
+			clear(spec.JumpHops[i].Passphrase)
+			spec.JumpHops[i].Password = ""
+			spec.JumpHops[i].PrivateKeyPEM = nil
+			spec.JumpHops[i].Passphrase = nil
+		}
+	}
+	for i := range spec.JumpHops {
+		handle := strings.TrimSpace(spec.JumpHops[i].AuthHandle)
+		if handle == "" {
+			continue
+		}
+		item, err := consumeSSHAuthHandle(handle)
+		if err != nil {
+			wipeAll()
+			return func() {}, fmt.Errorf("jump_auth_failed hop=%d: %w", i+1, err)
+		}
+		consumed = append(consumed, item)
+		if strings.TrimSpace(spec.JumpHops[i].Username) == "" && item.Username != "" {
+			spec.JumpHops[i].Username = item.Username
+		}
+		spec.JumpHops[i].Password = item.Password
+		spec.JumpHops[i].PrivateKeyPEM = item.PrivateKey
+		spec.JumpHops[i].Passphrase = item.Passphrase
+		spec.JumpHops[i].CredentialID = item.CredentialID
+		spec.JumpHops[i].VersionID = item.VersionID
+		spec.JumpHops[i].AuthHandle = ""
+		if item.Password != "" {
+			spec.RedactionValues = append(spec.RedactionValues, item.Password)
+		}
+	}
+	return wipeAll, nil
+}
+
 func dialSSH(ctx context.Context, spec sshDialSpec) (*sshConnection, error) {
 	host := strings.TrimSpace(spec.Host)
 	if host == "" {
