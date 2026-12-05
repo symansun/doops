@@ -175,8 +175,8 @@ func selfUpgradeJobManifest(jobName, namespace string, pod selfUpgradePod, plan 
 		"doops.sh/source-commit":           plan.evidence.SourceCommit, "doops.sh/ci-url": plan.evidence.CIURL,
 		"doops.sh/requester-id": plan.evidence.RequesterID, "doops.sh/audit-id": fmt.Sprint(plan.evidence.AuditID),
 		"doops.sh/session-id": plan.evidence.SessionID, "doops.sh/phase": plan.phase,
-		"doops.sh/created-at": time.Now().UTC().Format(time.RFC3339Nano),
-		"doops.sh/job":        jobName,
+		"doops.sh/created-at":                      time.Now().UTC().Format(time.RFC3339Nano),
+		"doops.sh/job":                             jobName,
 		"doops.sh/allow-missing-rollback-baseline": fmt.Sprint(plan.allowMissingRollbackBaseline),
 	}
 	for _, key := range []string{"upgrade-operation-id", "expected-release-commit", "source-commit", "ci-url",
