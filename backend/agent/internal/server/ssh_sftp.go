@@ -319,6 +319,9 @@ func parseSSHSFTPParamsFromToolArgs(raw json.RawMessage) (api.SSHSFTPParams, err
 	if strings.TrimSpace(p.CredentialRef) != "" && strings.TrimSpace(p.MachineID) != "" {
 		return api.SSHSFTPParams{}, errors.New("choose either machine_id or credential_ref, not both")
 	}
+	if err := validateClientSSHJumpHops(p.JumpHops); err != nil {
+		return api.SSHSFTPParams{}, err
+	}
 	if _, err := validateSSHSFTPRequest(p); err != nil {
 		return api.SSHSFTPParams{}, err
 	}

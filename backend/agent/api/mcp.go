@@ -87,6 +87,8 @@ type SSHJumpHop struct {
 	Host              string `json:"host,omitempty"`
 	Port              int    `json:"port,omitempty"`
 	Username          string `json:"username,omitempty"`
+	CredentialRef     string `json:"credential_ref,omitempty"`
+	MachineID         string `json:"machine_id,omitempty"`
 	Password          string `json:"password,omitempty"`
 	PrivateKeyPEM     string `json:"private_key_pem,omitempty"`
 	Passphrase        string `json:"passphrase,omitempty"`

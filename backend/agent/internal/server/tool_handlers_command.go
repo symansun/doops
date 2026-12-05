@@ -100,6 +100,12 @@ func (gw *Gateway) handleToolSSH(call toolInvocation) {
 			spec.RedactionValues = append(spec.RedactionValues, consumed.Password)
 		}
 	}
+	wipeJumpHops, jumpAuthErr := consumeSSHJumpHopHandles(&spec)
+	if jumpAuthErr != nil {
+		writeJSON(buildErrorResponse(reqID, -32603, jumpAuthErr.Error()))
+		return
+	}
+	defer wipeJumpHops()
 
 	execCtx, cancelExec, timeout := toolDeadline(ctx, call.gatewayTimeoutMS)
 	defer releaseToolDeadline(execCtx, cancelExec)
@@ -275,6 +281,12 @@ func (gw *Gateway) handleToolSSHInspect(call toolInvocation) {
 		spec.VersionID = consumed.VersionID
 		spec.RedactionValues = append(spec.RedactionValues, consumed.Password)
 	}
+	wipeJumpHops, jumpAuthErr := consumeSSHJumpHopHandles(&spec)
+	if jumpAuthErr != nil {
+		call.writeJSON(buildErrorResponse(call.reqID, -32603, jumpAuthErr.Error()))
+		return
+	}
+	defer wipeJumpHops()
 	report, e := runSSHHostInspect(call.ctx, spec, sshInspectOptions{})
 	if e != nil {
 		call.writeJSON(buildErrorResponse(call.reqID, -32003, e.Error()))
@@ -326,6 +338,12 @@ func (gw *Gateway) handleToolSSHSFTP(call toolInvocation) {
 			spec.RedactionValues = append(spec.RedactionValues, consumed.Password)
 		}
 	}
+	wipeJumpHops, jumpAuthErr := consumeSSHJumpHopHandles(&spec)
+	if jumpAuthErr != nil {
+		writeJSON(buildErrorResponse(reqID, -32603, jumpAuthErr.Error()))
+		return
+	}
+	defer wipeJumpHops()
 
 	execCtx, cancelExec, timeout := toolDeadline(ctx, call.gatewayTimeoutMS)
 	defer releaseToolDeadline(execCtx, cancelExec)

@@ -128,6 +128,12 @@ func (gw *Gateway) handleToolTerminal(call toolInvocation) {
 				spec.PrivateKeyPEM = consumed.PrivateKey
 				spec.Passphrase = consumed.Passphrase
 			}
+			wipeJumpHops, jumpAuthErr := consumeSSHJumpHopHandles(&spec)
+			if jumpAuthErr != nil {
+				writeJSON(buildErrorResponse(reqID, -32603, jumpAuthErr.Error()))
+				return
+			}
+			defer wipeJumpHops()
 			session, err = gw.terminals.openSSH(call.ctx, sessionID, spec, args.Cols, args.Rows)
 		} else {
 			session, err = gw.terminals.open(sessionID, args.Cols, args.Rows)

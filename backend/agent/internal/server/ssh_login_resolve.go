@@ -12,7 +12,10 @@ import (
 	"github.com/user/doops/agent/api"
 )
 
-const machineLoginSyntheticGrantID = "cgr_machine_login"
+const (
+	machineLoginSyntheticGrantID = "cgr_machine_login"
+	maxSSHJumpHops               = 4
+)
 
 type sshLoginResolveRequest struct {
 	Host          string
@@ -33,7 +36,9 @@ type preparedSSHAuth struct {
 
 func (p *preparedSSHAuth) Cleanup() {
 	if p != nil && p.cleanup != nil {
-		p.cleanup()
+		fn := p.cleanup
+		p.cleanup = nil
+		fn()
 	}
 }
 
@@ -272,6 +277,96 @@ func (h *GatewayHub) prepareMachineVaultSSHAuth(
 	}, nil
 }
 
+func validateClientSSHJumpHops(hops []api.SSHJumpHop) error {
+	if len(hops) > maxSSHJumpHops {
+		return fmt.Errorf("ssh_jump_hops exceeds maximum of %d hops", maxSSHJumpHops)
+	}
+	for i, hop := range hops {
+		if strings.TrimSpace(hop.AuthHandle) != "" {
+			return fmt.Errorf("ssh_jump_hops[%d].auth_handle is gateway-managed", i)
+		}
+		if hop.Password != "" || hop.PrivateKeyPEM != "" || hop.Passphrase != "" {
+			return fmt.Errorf("ssh_jump_hops[%d] plaintext credentials are not allowed; use machine_id or credential_ref", i)
+		}
+		if strings.TrimSpace(hop.CredentialRef) != "" && strings.TrimSpace(hop.MachineID) != "" {
+			return fmt.Errorf("ssh_jump_hops[%d]: choose either machine_id or credential_ref, not both", i)
+		}
+	}
+	return nil
+}
+
+func sshJumpHopsNeedManagedAuth(hops []api.SSHJumpHop) bool {
+	for _, hop := range hops {
+		if strings.TrimSpace(hop.CredentialRef) != "" || strings.TrimSpace(hop.MachineID) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// prepareSSHJumpHopsAuth resolves and materializes independent per-hop managed
+// credentials or inventory machine logins for each entry in hops, using distinct
+// per-hop session suffixes so multiple hops and the target host never collide
+// even when they share the same managed credential.
+func (h *GatewayHub) prepareSSHJumpHopsAuth(
+	ctx context.Context,
+	auth TokenAuth,
+	cluster, instance, sessionID string,
+	hops []api.SSHJumpHop,
+) ([]api.SSHJumpHop, func(), error) {
+	if len(hops) == 0 {
+		return hops, func() {}, nil
+	}
+	baseSession := strings.TrimSpace(sessionID)
+	if baseSession == "" {
+		baseSession = "ssh"
+	}
+	resolved := make([]api.SSHJumpHop, len(hops))
+	cleanups := make([]func(), 0, len(hops))
+	cleaned := false
+	runCleanups := func() {
+		if cleaned {
+			return
+		}
+		cleaned = true
+		for i := len(cleanups) - 1; i >= 0; i-- {
+			cleanups[i]()
+		}
+	}
+	for i, hop := range hops {
+		out := hop
+		out.Password = ""
+		out.PrivateKeyPEM = ""
+		out.Passphrase = ""
+		out.AuthHandle = ""
+		if strings.TrimSpace(hop.CredentialRef) == "" && strings.TrimSpace(hop.MachineID) == "" {
+			resolved[i] = out
+			continue
+		}
+		hopSessionID := fmt.Sprintf("%s-hop%d", baseSession, i)
+		prepared, err := h.prepareSSHRuntimeAuth(ctx, auth, cluster, instance, hopSessionID, sshLoginResolveRequest{
+			Host:          hop.Host,
+			Port:          hop.Port,
+			Username:      hop.Username,
+			CredentialRef: hop.CredentialRef,
+			MachineID:     hop.MachineID,
+		})
+		if err != nil {
+			runCleanups()
+			return nil, func() {}, err
+		}
+		cleanups = append(cleanups, prepared.Cleanup)
+		out.Host = prepared.Host
+		out.Port = prepared.Port
+		out.Username = prepared.Username
+		out.AuthHandle = prepared.AuthHandle
+		out.CredentialRef = ""
+		out.MachineID = ""
+		resolved[i] = out
+	}
+	return resolved, runCleanups, nil
+}
+
 func parseSSHParamsFromToolArgs(raw json.RawMessage) (api.SSHParams, error) {
 	var p api.SSHParams
 	if err := json.Unmarshal(raw, &p); err != nil {
@@ -282,6 +377,9 @@ func parseSSHParamsFromToolArgs(raw json.RawMessage) (api.SSHParams, error) {
 	}
 	if strings.TrimSpace(p.CredentialRef) != "" && strings.TrimSpace(p.MachineID) != "" {
 		return api.SSHParams{}, fmt.Errorf("choose either machine_id or credential_ref, not both")
+	}
+	if err := validateClientSSHJumpHops(p.SSHJumpHops); err != nil {
+		return api.SSHParams{}, err
 	}
 	return p, nil
 }
@@ -294,10 +392,17 @@ func parseTerminalSSHRequest(raw json.RawMessage) (terminalToolParams, bool, err
 	if strings.TrimSpace(p.SSHAuthHandle) != "" {
 		return terminalToolParams{}, false, fmt.Errorf("ssh_auth_handle is gateway-managed")
 	}
+	if err := validateClientSSHJumpHops(p.SSHJumpHops); err != nil {
+		return terminalToolParams{}, false, err
+	}
 	isOpen := strings.EqualFold(strings.TrimSpace(p.Op), "open")
-	hasSSH := strings.TrimSpace(p.SSHHost) != "" || strings.TrimSpace(p.MachineID) != "" || strings.TrimSpace(p.CredentialRef) != ""
+	hasTarget := strings.TrimSpace(p.SSHHost) != "" || strings.TrimSpace(p.MachineID) != "" || strings.TrimSpace(p.CredentialRef) != ""
+	hasSSH := hasTarget || len(p.SSHJumpHops) > 0
 	if !isOpen && hasSSH {
 		return terminalToolParams{}, false, fmt.Errorf("SSH target parameters are only valid for terminal op=open")
+	}
+	if len(p.SSHJumpHops) > 0 && !hasTarget {
+		return terminalToolParams{}, false, fmt.Errorf("ssh_jump_hops requires an SSH target (ssh_host, machine_id, or credential_ref)")
 	}
 	if hasSSH && strings.TrimSpace(p.CredentialRef) != "" && strings.TrimSpace(p.MachineID) != "" {
 		return terminalToolParams{}, false, fmt.Errorf("choose either machine_id or credential_ref, not both")
