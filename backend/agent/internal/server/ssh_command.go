@@ -33,6 +33,7 @@ func buildSSHDialSpec(params api.SSHParams) (sshDialSpec, string, error) {
 		Username:       userFromHost,
 		Network:        "tcp",
 		ConnectTimeout: defaultSSHConnectTimeout,
+		SessionID:      strings.TrimSpace(params.SessionID),
 	}
 	if portFromHost > 0 {
 		spec.Port = portFromHost
@@ -55,6 +56,21 @@ func buildSSHDialSpec(params api.SSHParams) (sshDialSpec, string, error) {
 
 	if err := applySSHOptions(&spec, params.Options); err != nil {
 		return sshDialSpec{}, "", err
+	}
+	if strings.TrimSpace(params.SSHStrictHostKey) != "" {
+		spec.StrictHostKey = strings.ToLower(strings.TrimSpace(params.SSHStrictHostKey))
+	}
+	if strings.TrimSpace(params.SSHKnownHostsFile) != "" {
+		spec.KnownHostsFile = strings.TrimSpace(params.SSHKnownHostsFile)
+	}
+	if strings.TrimSpace(params.SSHProxyJump) != "" {
+		spec.ProxyJump = strings.TrimSpace(params.SSHProxyJump)
+	}
+	if strings.TrimSpace(params.SSHHostKeyMode) != "" {
+		spec.HostKeyMode = strings.ToLower(strings.TrimSpace(params.SSHHostKeyMode))
+	}
+	if len(params.SSHJumpHops) > 0 {
+		spec.JumpHops = convertSSHJumpHops(params.SSHJumpHops)
 	}
 
 	if len(params.Command) == 0 {
@@ -275,6 +291,33 @@ func isSSHControlOrSpace(r rune) bool {
 // remote shell string, so each original argv must be quoted here.
 func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
+}
+
+func convertSSHJumpHops(hops []api.SSHJumpHop) []sshJumpHopSpec {
+	out := make([]sshJumpHopSpec, 0, len(hops))
+	for _, hop := range hops {
+		h := sshJumpHopSpec{
+			Host:           strings.TrimSpace(hop.Host),
+			Port:           hop.Port,
+			Username:       strings.TrimSpace(hop.Username),
+			Password:       hop.Password,
+			AuthHandle:     strings.TrimSpace(hop.AuthHandle),
+			StrictHostKey:  hop.StrictHostKey,
+			KnownHostsFile: hop.KnownHostsFile,
+			HostKeyMode:    hop.HostKeyMode,
+		}
+		if hop.PrivateKeyPEM != "" {
+			h.PrivateKeyPEM = []byte(hop.PrivateKeyPEM)
+		}
+		if hop.Passphrase != "" {
+			h.Passphrase = []byte(hop.Passphrase)
+		}
+		if hop.ConnectTimeoutSec > 0 {
+			h.ConnectTimeout = time.Duration(hop.ConnectTimeoutSec) * time.Second
+		}
+		out = append(out, h)
+	}
+	return out
 }
 
 func sshAuditSummary(params api.SSHParams) string {

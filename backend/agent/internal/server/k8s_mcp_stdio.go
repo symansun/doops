@@ -26,6 +26,7 @@ var (
 	helmMutationOperations = []string{
 		"upgrade-install", "rollback", "uninstall",
 	}
+	errKubernetesUnavailable = errors.New("kubernetes_unavailable: the Kubernetes API is not reachable or authenticated for this target")
 )
 
 type k8sMCPRequest struct {
@@ -92,7 +93,7 @@ func runK8SMCPStdioDomainContext(
 		case "notifications/initialized":
 			continue
 		case "tools/list":
-			tools, err := mcpToolsForDomain(domain)
+			tools, err := mcpToolsForDomainContext(ctx, domain)
 			if err != nil {
 				response = mcpErrorResponse(request.ID, -32602, err.Error())
 				break
@@ -125,24 +126,8 @@ func runK8SMCPStdioDomainContext(
 	return scanner.Err()
 }
 
-func mcpToolsForDomain(domain string) ([]interface{}, error) {
-	switch domain {
-	case mcpDomainDoops:
-		return []interface{}{
-			k8sMCPToolDefinition(k8sReadMCPToolName, k8sReadOperations, "Read Kubernetes state through the canonical doops_k8s contract. For operation=events, omit resource for namespace-wide events; an object filter must be kind/name. Never use Bash or kubectl as a fallback."),
-			helmMCPToolDefinition(),
-			webMCPToolDefinition(webReadMCPToolName, webReadOperations, "Read a target-local DoWeb site, Nginx or health state without mutation."),
-			webMCPToolDefinition(webMCPToolName, webMutationOperations, "Mutate a target-local DoWeb site through SiteSpec, validation, health and rollback evidence."),
-			kbReadMCPToolDefinition(),
-		}, nil
-	case mcpDomainDoSQL:
-		return []interface{}{
-			doSQLMCPToolDefinition(doSQLReadMCPToolName, doSQLReadOperations, "Run a Gateway-authorized, read-only DoSql operation (discover, query, inspect schema, versions, history, lint) through the unified Go database engine."),
-			doSQLMCPToolDefinition(doSQLExecMCPToolName, doSQLExecOperations, "Execute a Gateway-authorized DoSql schema/data mutation (apply, lint) through the unified Go database engine with policy enforcement, auto-segmentation, timeouts, and automatic recording."),
-		}, nil
-	default:
-		return nil, fmt.Errorf("unsupported MCP domain %q", domain)
-	}
+func mcpToolsForDomainContext(ctx context.Context, domain string) ([]interface{}, error) {
+	return coreMCPToolsForTarget(domain, currentTargetRuntime(ctx).Kubernetes)
 }
 
 func callK8SMCPTool(
@@ -165,6 +150,18 @@ func callK8SMCPToolDomain(
 	}
 	if !mcpToolBelongsToDomain(call.Name, domain) {
 		return mcpErrorResponse(request.ID, -32601, "unknown tool")
+	}
+	if (call.Name == k8sReadMCPToolName || call.Name == helmMCPToolName) && !currentTargetRuntime(ctx).Kubernetes {
+		if call.Name == helmMCPToolName {
+			return helmMCPFailureResponse(request.ID, &helmToolFailure{
+				cause: errKubernetesUnavailable, phase: "validation", executionStarted: false,
+			})
+		}
+		return buildStructuredToolErrorResponse(request.ID, errKubernetesUnavailable.Error(), map[string]interface{}{
+			"errorCode":        "kubernetes_unavailable",
+			"phase":            "validation",
+			"executionStarted": false,
+		})
 	}
 	switch call.Name {
 	case k8sReadMCPToolName:
@@ -291,6 +288,9 @@ func helmMCPFailureResponse(id interface{}, err error) api.JSONRPCResponse {
 	if errors.Is(err, errExecutionOutcomeUnknown) {
 		fields["executionOutcome"] = "unknown"
 	}
+	if errors.Is(err, errKubernetesUnavailable) {
+		fields["errorCode"] = "kubernetes_unavailable"
+	}
 	// DoAgent gives the model MCP text content while preserving structuredContent
 	// for attestation. Expose the same facts so a retry decision can use them too.
 	facts, _ := json.Marshal(fields)
@@ -327,15 +327,21 @@ func capToolOutput(text string) string {
 // before doagent's own MCP tool timeout. Helm uses the tighter helmToolDeadline.
 
 func readOnlyMCPTool(name string) bool {
-	return name == k8sReadMCPToolName || name == webReadMCPToolName || name == kbReadMCPToolName
+	for _, contract := range coreMCPContracts {
+		if tool, ok := coreMCPToolContractForName(contract, name); ok {
+			return tool.ReadOnly
+		}
+	}
+	return false
 }
 
 func mcpToolBelongsToDomain(name, domain string) bool {
-	if domain == mcpDomainDoSQL {
-		return name == doSQLReadMCPToolName || name == doSQLExecMCPToolName
+	contract, ok := coreMCPContractForDomain(domain)
+	if !ok {
+		return false
 	}
-	return name == k8sReadMCPToolName || name == helmMCPToolName || name == webReadMCPToolName ||
-		name == webMCPToolName || name == kbReadMCPToolName
+	_, ok = coreMCPToolContractForName(contract, name)
+	return ok
 }
 
 // kbReadOperations is the read-only half of doops_kb. The knowledge base is

@@ -26,6 +26,9 @@ type toolInvocation struct {
 var agentToolHandlers = map[string]func(*Gateway, toolInvocation){
 	"doops_shell":                  (*Gateway).handleToolShell,
 	"doops_ssh":                    (*Gateway).handleToolSSH,
+	"doops_ssh_sftp":               (*Gateway).handleToolSSHSFTP,
+	"doops_ssh_inspect":            (*Gateway).handleToolSSHInspect,
+	"doops_ssh_pool_evict":         (*Gateway).handleToolSSHPoolEvict,
 	"doops_database_inventory":     (*Gateway).handleToolDatabaseInventory,
 	"doops_node_info":              (*Gateway).handleToolNodeInfo,
 	"doops_k8s":                    (*Gateway).handleToolK8s,

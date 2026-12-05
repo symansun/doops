@@ -31,6 +31,7 @@ var pluginCoreEntryIDs = []string{
 	"kb",
 	"credentials",
 	"audit",
+	"app-center",
 	"plugin-center",
 	"deploy-onboard",
 	"deploy-upgrade",
@@ -192,7 +193,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 			{
 				ID:          "host-security-ops",
 				Name:        "主机与安全合规运维",
-				Description: "面向纯物理机/虚机机群的资源监控、补丁合规与安全巡检，彻底隐藏 K8s 与镜像模块。",
+				Description: "面向主机机群的资源监控、补丁合规与安全巡检，彻底隐藏 K8s 与镜像模块。",
 				Defaults: []string{
 					"doops.inspection",
 					"doops.cmdb",
@@ -202,7 +203,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 			{
 				ID:          "minimal-workbench",
 				Name:        "极简 AI + 终端工作台",
-				Description: "仅保留内核能力（首页、AI 助手、终端、知识库、凭据、审计与插件中心），零冗余菜单。",
+				Description: "仅保留内核能力（首页、AI 助手、终端、知识库、凭据、审计、应用中心与插件中心），零冗余菜单。",
 				Defaults:    []string{},
 			},
 		},
@@ -215,7 +216,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 				Category:       "observability",
 				NavIDs:         []string{"situational-awareness", "resource-monitor", "platform-monitor"},
 				TargetTabs:     []string{"monitor"},
-				RequiredSkills: []string{"inspect-vm-host"},
+				RequiredSkills: []string{"inspect-host"},
 				RequiredMCP:    []string{},
 			},
 			{
@@ -234,9 +235,9 @@ func builtinPluginCatalog() PluginCatalogExport {
 				ID:             "doops.delivery",
 				Tier:           "builtin",
 				Name:           "应用发布与交付",
-				Description:    "工作负载发布、目标部署包管理与 CI/CD 接入指引。",
+				Description:    "代码仓库目录、工作负载发布、目标部署包管理与 CI/CD 接入指引。",
 				Category:       "delivery",
-				NavIDs:         []string{"deploy-workload", "files", "deploy-cicd"},
+				NavIDs:         []string{"repository", "deploy-workload", "files", "deploy-cicd"},
 				TargetTabs:     []string{"files"},
 				RequiredSkills: []string{},
 				RequiredMCP:    []string{"doops"},
@@ -282,7 +283,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 				Category:       "infrastructure",
 				NavIDs:         []string{"ledger-machines", "ledger-systems"},
 				TargetTabs:     []string{},
-				RequiredSkills: []string{"inspect-vm-host"},
+				RequiredSkills: []string{"inspect-host"},
 				RequiredMCP:    []string{},
 			},
 			{

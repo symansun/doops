@@ -9,20 +9,47 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/user/doops/agent/internal/dispatcher"
 )
 
 const (
-	terminalAIRequestTimeout    = 30 * time.Second
-	terminalAIMaxRequestBytes   = 128 * 1024
-	terminalAIMaxResponseBytes  = 256 * 1024
-	terminalAIMaxQuestionRunes  = 4000
-	terminalAIMaxContextRunes   = 32000
-	terminalAIMaxCommands       = 4
-	terminalAIMaxExplanationLen = 1200
+	terminalAIRequestTimeout      = 30 * time.Second
+	terminalAIMaxRequestBytes     = 128 * 1024
+	terminalAIMaxResponseBytes    = 256 * 1024
+	terminalAIMaxQuestionRunes    = 4000
+	terminalAIMaxContextRunes     = 32000
+	terminalAIMaxCommands         = 4
+	terminalAIMaxExplanationLen   = 1200
+	terminalAISessionOwnershipTTL = 30 * time.Minute
+	terminalAISessionOwnershipCap = 4096
 )
+
+var errTerminalAISessionOwnedByOther = errors.New("terminal session owned by another user")
+
+type terminalAISessionOwnerKey struct {
+	hub      *GatewayHub
+	cluster  string
+	instance string
+	session  string
+}
+
+type terminalAISessionOwnerEntry struct {
+	userID    string
+	updatedAt time.Time
+}
+
+var terminalAISessionOwners = struct {
+	mu      sync.Mutex
+	entries map[terminalAISessionOwnerKey]terminalAISessionOwnerEntry
+}{
+	entries: make(map[terminalAISessionOwnerKey]terminalAISessionOwnerEntry),
+}
 
 // terminalAIAllowLoopbackForTest lets unit tests point modelProvider baseURL at
 // httptest.NewServer without relaxing production HTTPS enforcement.
@@ -42,8 +69,9 @@ type terminalAIRequest struct {
 }
 
 type terminalAICommand struct {
-	Command     string `json:"command"`
-	Description string `json:"description,omitempty"`
+	Command     string                     `json:"command"`
+	Description string                     `json:"description,omitempty"`
+	Risk        *dispatcher.RiskAssessment `json:"risk,omitempty"`
 }
 
 // UnmarshalJSON accepts both {"command":"...","description":"..."} objects and
@@ -131,10 +159,10 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if err := validateTerminalAIRequest(&req); err != nil {
+	if errCode, err := validateTerminalAIRequest(&req); err != nil {
 		writeDoopsError(w, http.StatusBadRequest, "", doopsErrorResponse{
-			Error:   "invalid_request",
-			Code:    "invalid_request",
+			Error:   errCode,
+			Code:    errCode,
 			Message: err.Error(),
 		})
 		return
@@ -149,7 +177,16 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	bindings, err := h.store.ActiveModelProviderBindings(req.Cluster, req.Instance)
+	if err := h.checkTerminalAISessionOwner(auth, req.Cluster, req.Instance, req.SessionID); err != nil {
+		writeDoopsError(w, http.StatusForbidden, "", doopsErrorResponse{
+			Error:   "session_forbidden",
+			Code:    "session_forbidden",
+			Message: "该终端会话归属其他用户，当前账号无权复用",
+		})
+		return
+	}
+
+	resolved, err := h.store.ResolveEffectiveModelProvider(auth.UserID, req.Cluster, req.Instance)
 	if err != nil {
 		writeDoopsError(w, http.StatusInternalServerError, "", doopsErrorResponse{
 			Error:   "model_provider_lookup_failed",
@@ -158,42 +195,21 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	switch len(bindings) {
-	case 0:
+	if resolved == nil {
 		writeDoopsError(w, http.StatusPreconditionFailed, "", doopsErrorResponse{
 			Error:      "model_provider_not_configured",
 			Code:       "model_provider_not_configured",
 			Message:    "当前目标未绑定可用的模型服务凭据",
-			NextAction: "请在「凭据」中为该目标绑定并激活 modelProvider 凭据",
-		})
-		return
-	case 1:
-	default:
-		writeDoopsError(w, http.StatusConflict, "", doopsErrorResponse{
-			Error:      "model_provider_ambiguous",
-			Code:       "model_provider_ambiguous",
-			Message:    "当前目标绑定了多个激活的模型服务凭据",
-			NextAction: "请仅保留一个激活的 modelProvider 绑定",
+			NextAction: "请在「凭据」中配置个人模型凭据（modelProvider），或由管理员为该目标启用平台公共模型",
 		})
 		return
 	}
 
-	binding := bindings[0]
-	version, err := h.store.ActiveCredentialVersion(binding.Resource.ID)
-	if err != nil {
-		writeDoopsError(w, http.StatusPreconditionFailed, "", doopsErrorResponse{
-			Error:      "model_provider_not_promoted",
-			Code:       "model_provider_not_promoted",
-			Message:    "当前目标绑定的模型服务凭据尚未激活版本",
-			NextAction: "请在「凭据」中完成验证并激活版本",
-		})
-		return
-	}
+	binding := modelProviderBinding{Resource: resolved.Resource, Grant: resolved.Grant}
+	version := resolved.Version
 
 	// Fail closed if audit persistence is unavailable before decrypting any credential.
 	auditID, err := h.store.StartAudit(AuditEvent{
-		UserID:         auth.UserID,
-		TokenID:        auth.TokenID,
 		Cluster:        req.Cluster,
 		Instance:       req.Instance,
 		CredentialID:   binding.Resource.ID,
@@ -202,7 +218,7 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 		Action:         GatewayAction("terminal:ai"),
 		Session:        req.SessionID,
 		CommandSummary: summarizeTerminalAIQuestion(req.Action, req.Question),
-	})
+	}.withAuth(auth))
 	if err != nil {
 		writeDoopsError(w, http.StatusInternalServerError, "", doopsErrorResponse{
 			Error:   "credential_audit_unavailable",
@@ -211,6 +227,7 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	h.bindTerminalAISessionOwner(auth.UserID, req.Cluster, req.Instance, req.SessionID)
 
 	finishErr := func(status int, code, msg string) {
 		_ = h.store.FinishAudit(auditID, AuditFinish{
@@ -270,6 +287,7 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	commands = attachTerminalAICommandRisk(commands)
 
 	_ = h.store.FinishAudit(auditID, AuditFinish{
 		Status:       "success",
@@ -294,7 +312,11 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 	writeJSONHTTP(w, resp)
 }
 
-func validateTerminalAIRequest(req *terminalAIRequest) error {
+func validateTerminalAIRequest(req *terminalAIRequest) (string, error) {
+	if hasTerminalAIControlChars(req.SessionID) || len(req.SessionID) > 128 {
+		return "invalid_session_id", errors.New("无效的 session_id")
+	}
+
 	req.Cluster = strings.TrimSpace(req.Cluster)
 	req.Instance = strings.TrimSpace(req.Instance)
 	req.SessionID = strings.TrimSpace(req.SessionID)
@@ -304,16 +326,16 @@ func validateTerminalAIRequest(req *terminalAIRequest) error {
 	req.ContextPrompt = strings.TrimSpace(req.ContextPrompt)
 
 	if !validTerminalAIToken(req.Cluster) || !validTerminalAIToken(req.Instance) {
-		return errors.New("缺少或无效的 cluster / instance")
+		return "invalid_request", errors.New("缺少或无效的 cluster / instance")
 	}
 	if !validTerminalAIToken(req.SessionID) {
-		return errors.New("需要有效的 session_id")
+		return "invalid_session_id", errors.New("需要有效的 session_id")
 	}
 	if req.Question == "" {
-		return errors.New("提问内容不能为空")
+		return "invalid_request", errors.New("提问内容不能为空")
 	}
 	if len([]rune(req.Question)) > terminalAIMaxQuestionRunes {
-		return errors.New("提问内容过长")
+		return "invalid_request", errors.New("提问内容过长")
 	}
 	if req.Action == "" {
 		req.Action = "ask"
@@ -321,7 +343,7 @@ func validateTerminalAIRequest(req *terminalAIRequest) error {
 	switch req.Action {
 	case "ask", "explain", "fix", "followup":
 	default:
-		return errors.New("不支持的操作类型")
+		return "invalid_request", errors.New("不支持的操作类型")
 	}
 	if len(req.Cwd) > 512 {
 		req.Cwd = truncateUTF8Bytes(req.Cwd, 512)
@@ -329,7 +351,118 @@ func validateTerminalAIRequest(req *terminalAIRequest) error {
 	if runes := []rune(req.ContextPrompt); len(runes) > terminalAIMaxContextRunes {
 		req.ContextPrompt = string(runes[:terminalAIMaxContextRunes])
 	}
+	return "", nil
+}
+
+func hasTerminalAIControlChars(value string) bool {
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		if c < 0x20 || c == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *GatewayHub) checkTerminalAISessionOwner(auth TokenAuth, cluster, instance, sessionID string) error {
+	if sessionID == "" || auth.UserID == "" {
+		return nil
+	}
+	now := time.Now()
+	key := terminalAISessionOwnerKey{
+		hub:      h,
+		cluster:  cluster,
+		instance: instance,
+		session:  sessionID,
+	}
+
+	terminalAISessionOwners.mu.Lock()
+	if entry, ok := terminalAISessionOwners.entries[key]; ok {
+		if now.Sub(entry.updatedAt) > terminalAISessionOwnershipTTL {
+			delete(terminalAISessionOwners.entries, key)
+		} else if entry.userID != auth.UserID {
+			terminalAISessionOwners.mu.Unlock()
+			return errTerminalAISessionOwnedByOther
+		}
+	}
+	terminalAISessionOwners.mu.Unlock()
+
+	if h.store != nil {
+		events, err := h.store.ListAuditFiltered(AuditFilter{
+			Cluster:  cluster,
+			Instance: instance,
+			Session:  sessionID,
+			Limit:    5,
+		})
+		if err == nil {
+			for _, ev := range events {
+				if ev.UserID == "" {
+					continue
+				}
+				if ev.Status != "running" && ev.Status != "success" {
+					continue
+				}
+				active := ev.Status == "running" || ev.EndedAt.IsZero() || now.Sub(ev.StartedAt) <= terminalAISessionOwnershipTTL
+				if !active {
+					continue
+				}
+				if ev.UserID != auth.UserID {
+					return errTerminalAISessionOwnedByOther
+				}
+				break
+			}
+		}
+	}
 	return nil
+}
+
+func (h *GatewayHub) bindTerminalAISessionOwner(userID, cluster, instance, sessionID string) {
+	if userID == "" || sessionID == "" {
+		return
+	}
+	now := time.Now()
+	key := terminalAISessionOwnerKey{
+		hub:      h,
+		cluster:  cluster,
+		instance: instance,
+		session:  sessionID,
+	}
+	terminalAISessionOwners.mu.Lock()
+	defer terminalAISessionOwners.mu.Unlock()
+	if len(terminalAISessionOwners.entries) >= terminalAISessionOwnershipCap {
+		var oldestKey terminalAISessionOwnerKey
+		var oldestTime time.Time
+		for k, v := range terminalAISessionOwners.entries {
+			if now.Sub(v.updatedAt) > terminalAISessionOwnershipTTL {
+				delete(terminalAISessionOwners.entries, k)
+				continue
+			}
+			if oldestTime.IsZero() || v.updatedAt.Before(oldestTime) {
+				oldestTime = v.updatedAt
+				oldestKey = k
+			}
+		}
+		if len(terminalAISessionOwners.entries) >= terminalAISessionOwnershipCap && !oldestTime.IsZero() {
+			delete(terminalAISessionOwners.entries, oldestKey)
+		}
+	}
+	terminalAISessionOwners.entries[key] = terminalAISessionOwnerEntry{
+		userID:    userID,
+		updatedAt: now,
+	}
+}
+
+func attachTerminalAICommandRisk(commands []terminalAICommand) []terminalAICommand {
+	if len(commands) == 0 {
+		return commands
+	}
+	out := make([]terminalAICommand, len(commands))
+	for i, item := range commands {
+		assessed := dispatcher.Assess(item.Command)
+		item.Risk = &assessed
+		out[i] = item
+	}
+	return out
 }
 
 func validTerminalAIToken(value string) bool {
@@ -346,7 +479,7 @@ func validTerminalAIToken(value string) bool {
 }
 
 func summarizeTerminalAIQuestion(action, question string) string {
-	clean := strings.Join(strings.Fields(question), " ")
+	clean := strings.Join(strings.Fields(redactSecretText(question)), " ")
 	if runes := []rune(clean); len(runes) > 120 {
 		clean = string(runes[:120]) + "…"
 	}
@@ -487,10 +620,16 @@ func buildTerminalAIPrompts(req terminalAIRequest) (string, string) {
 	if req.Action != "" && req.Action != "ask" {
 		userParts = append(userParts, "操作类型："+req.Action)
 	}
-	if req.ContextPrompt != "" {
-		userParts = append(userParts, "终端上下文：\n"+req.ContextPrompt)
+	contextPrompt, question := req.ContextPrompt, req.Question
+	redactionMode := strings.ToLower(strings.TrimSpace(os.Getenv("DOOPS_TERMINAL_AI_REDACTION")))
+	if redactionMode != "audit" && redactionMode != "off" {
+		contextPrompt = redactSecretText(contextPrompt)
+		question = redactSecretText(question)
 	}
-	userParts = append(userParts, "用户请求：\n"+req.Question)
+	if contextPrompt != "" {
+		userParts = append(userParts, "终端上下文：\n"+contextPrompt)
+	}
+	userParts = append(userParts, "用户请求：\n"+question)
 	return systemPrompt, strings.Join(userParts, "\n\n")
 }
 

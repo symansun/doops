@@ -9,5 +9,5 @@ cat > /tmp/diskstats <<'DS'
    8       0 sda 1000 0 204800 60000 1000 0 409600 60000 0 2000 2000
 DS
 bind_diskstats /tmp/diskstats
-run_pkg inspect-vm-host
+run_pkg inspect-host
 ok

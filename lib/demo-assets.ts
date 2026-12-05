@@ -344,6 +344,36 @@ const demoCatalogRows = [
     details: { registry: "harbor.edu.example", repository: "ai/gpu-trainer", version: "3.1.0" },
     revision: 1,
   },
+  {
+    id: "repo-edu-portal",
+    kind: "repository" as const,
+    name: "教务门户源码仓库",
+    environment: "生产",
+    cluster: "prod-cn",
+    instance: "web-01",
+    details: {
+      provider: "CNB",
+      url: "https://cnb.cool/edu/edu-portal",
+      default_branch: "main",
+      credential_ref: "git-cnb-edu",
+    },
+    revision: 1,
+  },
+  {
+    id: "repo-doops-ops",
+    kind: "repository" as const,
+    name: "集群运维编排仓库",
+    environment: "共享",
+    cluster: "prod-cn",
+    instance: "web-02",
+    details: {
+      provider: "GitHub",
+      url: "https://github.com/edu-ops/cluster-manifests",
+      default_branch: "main",
+      credential_ref: "",
+    },
+    revision: 1,
+  },
 ] as {
   id: string
   kind: string
@@ -491,99 +521,6 @@ function buildDemoCoverage(query?: URLSearchParams) {
   }
 }
 
-function buildDemoWeeklyInspections(query?: URLSearchParams) {
-  const view = query?.get("view") || ""
-  const runId = Number(query?.get("run_id") || "0")
-  const checks: Record<string, string> = {
-    M1: "运行与重启基线 (M1)",
-    M2: "CPU/内存/磁盘水位 (M2)",
-    M3: "进程与异常驻留检查 (M3)",
-    M4: "内核与 sysctl 基线 (M4)",
-    M5: "账号权限与审计日志 (M5)",
-  }
-  const assets = [
-    { asset_id: "vm-web-01", cluster: "prod-cn", instance: "web-01", cluster_id: "k8s-prod-cn" },
-    { asset_id: "vm-web-02", cluster: "prod-cn", instance: "web-02", cluster_id: "k8s-prod-cn" },
-    { asset_id: "phy-gpu-01", cluster: "prod-cn", instance: "web-02", cluster_id: "k8s-prod-cn" },
-    { asset_id: "vm-db-01", cluster: "staging", instance: "db-01", cluster_id: "k8s-staging" },
-  ]
-  const nowSec = Math.floor(now() / 1000)
-  const plans = [
-    {
-      plan_id: 1,
-      name: "生产核心节点合规周检",
-      owner: "张敏",
-      executor: "ops-zhang",
-      active: 1,
-      overdue: 0,
-      executor_disabled: 0,
-      next_due: nowSec + 3 * 86_400,
-      timezone: "Asia/Shanghai",
-      weekday: 1,
-      clock: "09:00",
-      check_count: 5,
-    },
-    {
-      plan_id: 2,
-      name: "数据库与归档主机基线复核",
-      owner: "赵雪",
-      executor: "admin",
-      active: 1,
-      overdue: 0,
-      executor_disabled: 0,
-      next_due: nowSec + 5 * 86_400,
-      timezone: "Asia/Shanghai",
-      weekday: 3,
-      clock: "10:00",
-      check_count: 4,
-    },
-  ]
-  const runs = [
-    { run_id: 204, name: "生产核心节点合规周检", trigger_kind: "scheduled", due: nowSec - 2 * 86_400, checked: 10, planned: 10, gaps: 0 },
-    { run_id: 203, name: "数据库与归档主机基线复核", trigger_kind: "manual", due: nowSec - 5 * 86_400, checked: 7, planned: 8, gaps: 1 },
-  ]
-  if (view === "report" || view === "download") {
-    const picked = runs.find((r) => r.run_id === runId) || runs[0]
-    return {
-      run: { ...picked, owner: "张敏", executor: "ops-zhang" },
-      checks,
-      items: [
-        { item_id: 1, ...assets[0], check_id: "M1", status: "pass", reason: "", repair: "", repair_by: "", generation: 1 },
-        { item_id: 2, ...assets[0], check_id: "M2", status: "pass", reason: "", repair: "", repair_by: "", generation: 1 },
-        { item_id: 3, ...assets[1], check_id: "M4", status: "finding", reason: "sysctl_deviation", repair: "已排期下周窗口调整 kernel.kptr_restrict=1", repair_by: "ops-zhang", generation: 1 },
-        { item_id: 4, ...assets[2], check_id: "M2", status: "pass", reason: "", repair: "", repair_by: "", generation: 1 },
-      ],
-      history: [
-        {
-          source: "agent_host",
-          evidence_category: "collector_summary",
-          item_id: 1,
-          generation: 1,
-          status: "pass",
-          actor: "ops-zhang",
-          received: nowSec - 2 * 86_400,
-          evidence: { uptime_seconds: 864000, boot_id: "demo-boot-web01" },
-          reason: "",
-          digest: "sha256:7f4c9a12d8e301ab",
-        },
-        {
-          source: "agent_host",
-          evidence_category: "collector_summary",
-          item_id: 3,
-          generation: 1,
-          status: "finding",
-          actor: "ops-zhang",
-          received: nowSec - 2 * 86_400,
-          evidence: { deviated: ["kernel.kptr_restrict=0"] },
-          reason: "sysctl_deviation",
-          digest: "sha256:9b2e1140fc7a8821",
-        },
-      ],
-    }
-  }
-  return { plans, runs, assets, checks }
-}
-
 function buildDemoDiagnostics(query?: URLSearchParams) {
   const ts = now()
   const assetId = query?.get("asset_id") || "vm-web-01"
@@ -709,8 +646,6 @@ export async function demoAssetRequest(kind: AssetEndpoint, body?: object, query
       return buildDemoTopology()
     case "coverage":
       return buildDemoCoverage(query)
-    case "inspections":
-      return buildDemoWeeklyInspections(query)
     case "machine-diagnostics":
       if (body && (body as Record<string, unknown>).action === "refresh") {
         return { at_ms: now(), new_sample: true }
@@ -784,8 +719,151 @@ export async function demoAssetRequest(kind: AssetEndpoint, body?: object, query
       ]
       return { assets: rows }
     }
-    case "records":
-      return { records: [] }
+    case "images": {
+      const b = body as Record<string, unknown> | undefined
+      const demoImageRepos = [
+        {
+          id: "imgp_demo_edu",
+          cluster: "prod-cn",
+          instance: "web-02",
+          registry_id: "imgr_demo_harbor",
+          registry: "harbor.edu.example",
+          project: "apps",
+          repository: "apps/edu-portal",
+          image_name: "edu-portal",
+          project_public: true,
+          source_kind: "harbor",
+          latest_tag: "2.4.1",
+          latest_digest: "sha256:88a1c390f2b0d4816c3e2b6b0f1b908b22c4a3d10c7e9821f30d62a51209ab01",
+          latest_pushed_at: isoAgo(120),
+          tag_count: 3,
+          artifact_count: 3,
+          pull_count: 428,
+          total_size_bytes: 184 * 1024 * 1024,
+          running_count: 1,
+          vuln_critical: 0,
+          vuln_high: 1,
+          vuln_medium: 4,
+          vuln_low: 9,
+          vuln_status: "scanned",
+          tags: [
+            { name: "2.4.1", digest: "sha256:88a1c390f2b0d4816c3e2b6b0f1b908b22c4a3d10c7e9821f30d62a51209ab01", size_bytes: 64 * 1024 * 1024, pushed_at: isoAgo(120), arch: "amd64", os: "linux", vuln_critical: 0, vuln_high: 1, vuln_medium: 4, vuln_low: 9, scan_status: "scanned" },
+            { name: "2.4.0", digest: "sha256:77b2d190f2b0d4816c3e2b6b0f1b908b22c4a3d10c7e9821f30d62a51209ab02", size_bytes: 62 * 1024 * 1024, pushed_at: isoAgo(1440), arch: "amd64", os: "linux", vuln_critical: 0, vuln_high: 2, vuln_medium: 5, vuln_low: 11, scan_status: "scanned" },
+            { name: "2.3.9", digest: "sha256:66c3e290f2b0d4816c3e2b6b0f1b908b22c4a3d10c7e9821f30d62a51209ab03", size_bytes: 58 * 1024 * 1024, pushed_at: isoAgo(4320), arch: "amd64", os: "linux", vuln_critical: 1, vuln_high: 4, vuln_medium: 7, vuln_low: 14, scan_status: "scanned" },
+          ],
+          workloads: [{ namespace: "apps", kind: "Deployment", name: "edu-portal", tag: "2.4.1" }],
+          first_seen_at: isoAgo(10080),
+          last_seen_at: isoAgo(15),
+          stale: false,
+          updated_at: isoAgo(15),
+        },
+        {
+          id: "imgp_demo_sso",
+          cluster: "prod-cn",
+          instance: "web-02",
+          registry_id: "imgr_demo_harbor",
+          registry: "harbor.edu.example",
+          project: "auth",
+          repository: "auth/sso-gateway",
+          image_name: "sso-gateway",
+          project_public: false,
+          source_kind: "harbor",
+          latest_tag: "1.9.0",
+          latest_digest: "sha256:99d4f390f2b0d4816c3e2b6b0f1b908b22c4a3d10c7e9821f30d62a51209ab04",
+          latest_pushed_at: isoAgo(360),
+          tag_count: 2,
+          artifact_count: 2,
+          pull_count: 312,
+          total_size_bytes: 96 * 1024 * 1024,
+          running_count: 1,
+          vuln_critical: 0,
+          vuln_high: 0,
+          vuln_medium: 2,
+          vuln_low: 5,
+          vuln_status: "scanned",
+          tags: [
+            { name: "1.9.0", digest: "sha256:99d4f390f2b0d4816c3e2b6b0f1b908b22c4a3d10c7e9821f30d62a51209ab04", size_bytes: 49 * 1024 * 1024, pushed_at: isoAgo(360), arch: "amd64", os: "linux", vuln_critical: 0, vuln_high: 0, vuln_medium: 2, vuln_low: 5, scan_status: "scanned" },
+            { name: "1.8.8", digest: "sha256:55e5a490f2b0d4816c3e2b6b0f1b908b22c4a3d10c7e9821f30d62a51209ab05", size_bytes: 47 * 1024 * 1024, pushed_at: isoAgo(2880), arch: "amd64", os: "linux", vuln_critical: 0, vuln_high: 0, vuln_medium: 3, vuln_low: 6, scan_status: "scanned" },
+          ],
+          workloads: [{ namespace: "auth", kind: "Deployment", name: "sso-gateway", tag: "1.8.8" }],
+          first_seen_at: isoAgo(10080),
+          last_seen_at: isoAgo(15),
+          stale: false,
+          updated_at: isoAgo(15),
+        },
+      ]
+      const repoId = query?.get("repo_id")
+      if (repoId) {
+        const found = demoImageRepos.find((r) => r.id === repoId) ?? demoImageRepos[0]
+        return { repository: found }
+      }
+      if (b?.action === "scan") {
+        return {
+          run: { id: "run_demo_img", status: "pass", summary: "演示模式：同步 1 个 Harbor 源、2 个镜像仓库" },
+          synced_registries: 1,
+          synced_repositories: 2,
+        }
+      }
+      if (b?.action) return { ok: true }
+      return {
+        registries: [
+          {
+            id: "imgr_demo_harbor",
+            cluster: "prod-cn",
+            instance: "web-02",
+            registry: "harbor.edu.example",
+            name: "集群 Harbor (harbor.edu.example)",
+            endpoint_url: "http://harbor-core.harbor-system.svc",
+            provider: "harbor",
+            harbor_version: "v2.11.1",
+            credential_name: "registry-production",
+            tls_insecure: true,
+            auto_discovered: true,
+            enabled: true,
+            scan_status: "ok",
+            last_scanned_at: isoAgo(15),
+            last_scan_run_id: "run_demo_img",
+            last_scan_error: "",
+            project_count: 2,
+            repository_count: 2,
+            tag_count: 5,
+            created_by: "system",
+            created_at: isoAgo(10080),
+            updated_at: isoAgo(15),
+            revision: 1,
+          },
+        ],
+        projects: [
+          { cluster: "prod-cn", instance: "web-02", registry: "harbor.edu.example", project: "apps", public: true, source_kind: "harbor", repository_count: 1, tag_count: 3, running_count: 1, vuln_critical: 0, vuln_high: 1, latest_pushed_at: isoAgo(120) },
+          { cluster: "prod-cn", instance: "web-02", registry: "harbor.edu.example", project: "auth", public: false, source_kind: "harbor", repository_count: 1, tag_count: 2, running_count: 1, vuln_critical: 0, vuln_high: 0, latest_pushed_at: isoAgo(360) },
+        ],
+        repositories: demoImageRepos.map(({ tags: _t, workloads: _w, ...rest }) => rest),
+        summary: {
+          registries_total: 1,
+          projects_total: 2,
+          repositories_total: 2,
+          tags_total: 5,
+          running_repos_total: 2,
+          vuln_critical_total: 0,
+          vuln_high_total: 1,
+          stale_repos_total: 0,
+          total_size_bytes: 280 * 1024 * 1024,
+        },
+        schedules: [
+          {
+            id: "sched_demo_harbor",
+            name: "Harbor 镜像台账自动扫描",
+            enabled: true,
+            scope_mode: "all_online",
+            skills: ["image-registry-discovery"],
+            interval_seconds: 21600,
+            last_run_at_ms: Date.now() - 15 * 60_000,
+            last_run_status: "pass",
+            last_run_summary: "同步 1 个 Harbor 源、2 个镜像仓库",
+          },
+        ],
+      }
+    }
     default:
       return {}
   }

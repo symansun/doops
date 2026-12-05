@@ -69,8 +69,9 @@ func (s *GatewayStore) createCredentialGrant(req CredentialGrantCreateRequest, a
 		if grant.Scope.Use != CredentialUseModelProvider {
 			return CredentialGrant{}, errors.New("credential_use_mismatch")
 		}
-		// doagent has one settings file, so a target takes one model provider.
-		conflict, err := s.modelProviderGrantConflicts(resource.ID, grant.Scope)
+		// Each target takes at most one platform modelProvider and at most one
+		// personal modelProvider per user, so platform and BYOK coexist cleanly.
+		conflict, err := s.modelProviderGrantConflicts(resource, grant.Scope)
 		if err != nil {
 			return CredentialGrant{}, err
 		}

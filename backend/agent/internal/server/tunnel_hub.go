@@ -69,6 +69,7 @@ type GatewayHub struct {
 	credentialMutationLocks sync.Map
 	monitorRunning          sync.Map
 	loginFailures           *loginFailureLimiter
+	securityAudit           *securityAuditLimiter
 	webhook                 *webhookDispatcher
 }
 
@@ -89,6 +90,7 @@ type publicGatewayTarget struct {
 	KubernetesAvailable      *bool     `json:"kubernetes_available,omitempty"`
 	ManifestRevision         uint64    `json:"manifest_revision,omitempty"`
 	ManifestClusterAvailable *bool     `json:"manifest_cluster_available,omitempty"`
+	UsePlatformModel         *bool     `json:"use_platform_model,omitempty"`
 }
 
 type publicTargetResponse struct {
@@ -109,6 +111,7 @@ func publicGatewayTargetFrom(target GatewayTarget) publicGatewayTarget {
 		KubernetesAvailable:      target.KubernetesAvailable,
 		ManifestRevision:         target.ManifestRevision,
 		ManifestClusterAvailable: target.ManifestClusterAvailable,
+		UsePlatformModel:         target.UsePlatformModel,
 	}
 }
 
@@ -163,6 +166,7 @@ func NewGatewayHub(store *GatewayStore, opts GatewayHubOptions) *GatewayHub {
 		bgCtx:         bgCtx,
 		bgCancel:      bgCancel,
 		loginFailures: newLoginFailureLimiter(),
+		securityAudit: newSecurityAuditLimiter(securityAuditWindow, securityAuditBurst, securityAuditMaxKeys),
 	}
 	hub.registration = NewAgentRegistrationHandler(
 		registry,
@@ -170,13 +174,17 @@ func NewGatewayHub(store *GatewayStore, opts GatewayHubOptions) *GatewayHub {
 		newGatewayMessageBudget(gatewayMessageBudgetMaxBytes),
 		allowOpenRegistration,
 	)
+	hub.registration.consoleForwardSecret = opts.ConsoleForwardSecret
+	hub.registration.securityAudit = hub.securityAudit
 	hub.client = NewClientService(store, registry, opts)
 	hub.client.hub = hub
+	hub.client.securityAudit = hub.securityAudit
 	hub.webhook = newWebhookDispatcher(store, opts.WebhookRetention)
 	store.webhookWake = hub.webhook.Wake
 	hub.registration.onRegistered = func(agent *GatewayAgent) {
 		go hub.deliverAgentCredentials(agent)
 		go hub.runAgentResourceSync(agent)
+		go hub.reconcileAgentBoundSkills(agent)
 	}
 	edge, err := NewEdgeRegistry(store)
 	if err != nil {
@@ -209,6 +217,7 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/git/", h.HandleGitHTTP)
 	mux.HandleFunc("/", h.HandlePublicProxy)
 	mux.HandleFunc("/v1/targets", h.HandleTargets)
+	mux.HandleFunc("/v1/model-policy", h.HandleModelPolicy)
 	mux.HandleFunc("/v1/platform-monitor", h.HandlePlatformMonitor)
 	mux.HandleFunc("/v1/monitor/overview", h.HandleMonitorOverview)
 	mux.HandleFunc("/v1/monitor/resources/history", h.HandleMonitorResourceHistory)
@@ -222,8 +231,8 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/mcp-servers", h.HandlePlatformMCPServers)
 	mux.HandleFunc("/v1/mcp-servers/", h.HandlePlatformMCPServers)
 	mux.HandleFunc("/v1/plugins", h.HandlePlugins)
-	mux.HandleFunc("/v1/assets/records", h.HandlePersonalAssetRecords)
 	mux.HandleFunc("/v1/assets/catalog", h.resourceCatalogHandler(h.HandleResourceCatalog))
+	mux.HandleFunc("/v1/assets/images", h.HandleImageLedger)
 	mux.HandleFunc("/v1/assets/cluster-profiles", h.HandleClusterProfiles)
 	mux.HandleFunc("/v1/assets/workspace", h.resourceCatalogHandler(h.HandleAgentAssetScope))
 	mux.HandleFunc("/v1/assets/machines", h.resourceCatalogHandler(h.HandleMachineInventory))
@@ -235,7 +244,6 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/assets/topology", h.HandleAssetTopology)
 	mux.HandleFunc("/v1/assets/coverage", h.HandleAssetCoverage)
 	mux.HandleFunc("/v1/assets/monitor", h.HandleAssetMonitor)
-	mux.HandleFunc("/v1/assets/inspections", h.HandleAssetInspection)
 	mux.HandleFunc("/v1/assets/target-manifest", h.HandleTargetManifest)
 	mux.HandleFunc("/v1/audit", h.HandleAudit)
 	mux.HandleFunc("/v1/background-tasks", h.HandleBackgroundTasks)
@@ -265,6 +273,8 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	admin("/v1/admin/sensitive-filter", h.HandleAdminSensitiveFilter)
 	admin("/v1/admin/sensitive-filter/", h.HandleAdminSensitiveFilter)
 	admin("/v1/admin/plugins", h.HandleAdminPlugins)
+	admin("/v1/admin/model-policy", h.HandleAdminModelPolicy)
+	admin("/v1/admin/targets/model-policy", h.HandleAdminTargetModelPolicy)
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		if h.IsDraining() {
 			http.Error(w, "draining", http.StatusServiceUnavailable)
@@ -376,9 +386,15 @@ func (h *GatewayHub) HandleTargets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	targets := h.ListTargets()
+	modelPolicies, _ := h.store.ListTargetModelPolicies()
 	filtered := targets[:0]
 	for _, target := range targets {
 		if h.store.UserCanUseTarget(auth.UserID, target.Cluster, target.Instance) {
+			usePlatform := true
+			if v, ok := modelPolicies[tunnelKey(target.Cluster, target.Instance)]; ok {
+				usePlatform = v
+			}
+			target.UsePlatformModel = &usePlatform
 			filtered = append(filtered, target)
 		}
 	}

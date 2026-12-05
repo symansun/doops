@@ -120,6 +120,8 @@ var pluginAllowedViewTypes = map[string]bool{
 	"artifact_viewer": true,
 	"resource_table":  true,
 	"findings_list":   true,
+	"gpu_workbench":   true,
+	"asset_inventory": true,
 }
 
 var pluginAllowedColumnKinds = map[string]bool{
@@ -242,10 +244,15 @@ type SkillPluginUI struct {
 }
 
 type SkillPluginSlots struct {
-	Sidebar    *SkillPluginSidebarSlot    `yaml:"sidebar,omitempty" json:"sidebar,omitempty"`
-	TargetTab  *SkillPluginTargetTabSlot  `yaml:"target_tab,omitempty" json:"target_tab,omitempty"`
-	HomeWidget *SkillPluginHomeWidgetSlot `yaml:"home_widget,omitempty" json:"home_widget,omitempty"`
-	AskPresets []SkillPluginAskPreset     `yaml:"ask_presets,omitempty" json:"ask_presets,omitempty"`
+	Sidebar        *SkillPluginSidebarSlot        `yaml:"sidebar,omitempty" json:"sidebar,omitempty"`
+	TargetTab      *SkillPluginTargetTabSlot      `yaml:"target_tab,omitempty" json:"target_tab,omitempty"`
+	HomeWidget     *SkillPluginHomeWidgetSlot     `yaml:"home_widget,omitempty" json:"home_widget,omitempty"`
+	AskPresets     []SkillPluginAskPreset         `yaml:"ask_presets,omitempty" json:"ask_presets,omitempty"`
+	MachineTagSync *SkillPluginMachineTagSyncSlot `yaml:"machine_tag_sync,omitempty" json:"machine_tag_sync,omitempty"`
+}
+
+type SkillPluginMachineTagSyncSlot struct {
+	Enabled bool `yaml:"enabled" json:"enabled"`
 }
 
 type SkillPluginSidebarSlot struct {
@@ -328,7 +335,7 @@ type SkillPluginTableColumn struct {
 }
 
 type SkillPluginView struct {
-	Type        string                   `yaml:"type" json:"type"` // kpi_grid | checks_table | charts | trend_series | artifact_viewer | resource_table | findings_list
+	Type        string                   `yaml:"type" json:"type"` // kpi_grid | checks_table | charts | trend_series | artifact_viewer | resource_table | findings_list | gpu_workbench | asset_inventory
 	Title       string                   `yaml:"title,omitempty" json:"title,omitempty"`
 	Items       []SkillPluginKPIItem     `yaml:"items,omitempty" json:"items,omitempty"`
 	MetricKeys  []string                 `yaml:"metric_keys,omitempty" json:"metric_keys,omitempty"`
@@ -670,6 +677,9 @@ func normalizeAndValidateSkillPluginManifest(slug string, m SkillPluginManifest)
 			met.Aggregate = agg
 		}
 	}
+	if m.UI.Slots.MachineTagSync != nil && !m.UI.Slots.MachineTagSync.Enabled {
+		m.UI.Slots.MachineTagSync = nil
+	}
 	if len(m.UI.Slots.AskPresets) > maxPluginAskPresets {
 		return m, &pluginManifestError{Field: "ui.slots.ask_presets", Reason: fmt.Sprintf("最多声明 %d 个 AI 快捷指令", maxPluginAskPresets)}
 	}
@@ -912,7 +922,7 @@ func normalizeAndValidateSkillPluginManifest(slug string, m SkillPluginManifest)
 		prefix := fmt.Sprintf("ui.views[%d]", i)
 		v.Type = strings.ToLower(strings.TrimSpace(v.Type))
 		if !pluginAllowedViewTypes[v.Type] {
-			return m, &pluginManifestError{Field: prefix + ".type", Reason: "视图类型仅支持 kpi_grid / checks_table / charts / trend_series / artifact_viewer / resource_table / findings_list"}
+			return m, &pluginManifestError{Field: prefix + ".type", Reason: "视图类型仅支持 kpi_grid / checks_table / charts / trend_series / artifact_viewer / resource_table / findings_list / gpu_workbench / asset_inventory"}
 		}
 		if v.Title, err = validatePlainTextField(prefix+".title", v.Title, 0, 24, false); err != nil {
 			return m, err

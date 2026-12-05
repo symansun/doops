@@ -18,6 +18,10 @@ CREATE INDEX IF NOT EXISTS idx_audit_session_target_id ON audit_events(session, 
 -- the session and leave the target empty. Without it a session plus status
 -- filter would walk the status index instead.
 CREATE INDEX IF NOT EXISTS idx_audit_session_id ON audit_events(session, id DESC);
+-- Forensics filters: client IP, token ID, and username snapshot lookups.
+CREATE INDEX IF NOT EXISTS idx_audit_client_ip_id ON audit_events(client_ip, id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_token_id ON audit_events(token_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_username_id ON audit_events(username, id DESC);
 -- Retention scans rows by age: audit_events(started_at) range plus id for the
 -- keyed batch delete. Created last so it never displaces the filter indexes
 -- above for queries that also match on user, target, status or action.

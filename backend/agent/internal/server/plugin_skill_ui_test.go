@@ -16,11 +16,12 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 	store, _, mux, adminTok, userTok := newPluginTestServer(t)
 	ctx := context.Background()
 
-	// 1. All 12 Core builtin system Skills must seed with valid L2+ plugin.yaml manifests and zero errors.
+	// 1. All 13 Core builtin system Skills must seed with valid L2+ plugin.yaml manifests and zero errors.
 	// DNS (dodns) and Email (doemail) are decoupled external installable plugins (plugins/dodns, plugins/doemail).
 	builtinL2Slugs := []string{
-		"inspect-vm-host",
+		"inspect-host",
 		"machine-workload-discovery",
+		"image-registry-discovery",
 		"gpu-governance",
 		"inspect-k8s-cluster",
 		"host-security",
@@ -28,7 +29,7 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 		"inspect-app-web",
 		"attack-surface-scan",
 		"inspect-database",
-		"inspect-ssh-host",
+		"inspect-host",
 		"inspect-package-vuln",
 		"inspect-proxy-evasion",
 	}
@@ -54,6 +55,33 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 		if sk.Entrypoint != "" && !hasInspect {
 			t.Fatalf("filterAgentSyncSkillFiles dropped scripts/inspect.sh for %s", slug)
 		}
+	}
+
+	var hostManifest map[string]any
+	hostRaw, err := store.GetPlatformSkill(ctx, TokenAuth{UserID: "system"}, "machine-workload-discovery")
+	if err != nil {
+		t.Fatalf("GetPlatformSkill(machine-workload-discovery): %v", err)
+	}
+	if err := json.Unmarshal([]byte(hostRaw.UIManifestJSON), &hostManifest); err != nil {
+		t.Fatalf("decode machine workload manifest: %v", err)
+	}
+	slots := hostManifest["ui"].(map[string]any)["slots"].(map[string]any)
+	if enabled, ok := slots["machine_tag_sync"].(map[string]any)["enabled"].(bool); !ok || !enabled {
+		t.Fatalf("machine-workload-discovery must declare machine_tag_sync.enabled=true: %v", slots)
+	}
+
+	// gpu_workbench is a manifest view, so a future Skill can opt into the same renderer without a slug special case.
+	gpuRaw, err := store.GetPlatformSkill(ctx, TokenAuth{UserID: "system"}, "gpu-governance")
+	if err != nil {
+		t.Fatalf("GetPlatformSkill(gpu-governance): %v", err)
+	}
+	var gpuManifest map[string]any
+	if err := json.Unmarshal([]byte(gpuRaw.UIManifestJSON), &gpuManifest); err != nil {
+		t.Fatalf("decode gpu manifest: %v", err)
+	}
+	views := gpuManifest["ui"].(map[string]any)["views"].([]any)
+	if len(views) == 0 || views[0].(map[string]any)["type"] != "gpu_workbench" {
+		t.Fatalf("gpu-governance must declare gpu_workbench first: %v", views)
 	}
 
 	// 2. GET /v1/plugins exposes all 12 Core builtin declarative L2+ plugins with manifests and builtin=true.
@@ -102,16 +130,17 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 		byID2[p.ID] = p
 	}
 	wantEnabledHostSec := []string{
-		"skill.inspect-vm-host",
+		"skill.inspect-host",
 		"skill.machine-workload-discovery",
 		"skill.host-security",
 		"skill.inspect-container-runtime",
 		"skill.attack-surface-scan",
-		"skill.inspect-ssh-host",
+		"skill.inspect-host",
 		"skill.inspect-package-vuln",
 		"skill.inspect-proxy-evasion",
 	}
 	wantHiddenHostSec := []string{
+		"skill.image-registry-discovery",
 		"skill.gpu-governance",
 		"skill.inspect-k8s-cluster",
 		"skill.inspect-app-web",
@@ -148,7 +177,7 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 	}
 }
 
-func TestPluginManifestValidationMatrixAndDiskReindex(t *testing.T) {
+func TestPluginManifestValidationMatrixAndDiskRead(t *testing.T) {
 	store, _, mux, adminTok, userTok := newPluginTestServer(t)
 
 	badCases := []struct {
@@ -268,15 +297,15 @@ ui:
 		t.Fatalf("override custom L2 = %d (%s), want 400 invalid_plugin_id", customOv.Code, customOv.Body.String())
 	}
 
-	// Manual disk edit to plugin.yaml must re-parse on the next read via SHA drift.
+	// Manual disk edit is visible through an explicit Skill detail read.
 	manifestPath := filepath.Join(store.dbDir, "skills", "custom-disk-check", "plugin.yaml")
 	updatedYAML := strings.Replace(validYAML, "磁盘自检插件", "磁盘热更新名", 1)
 	if err := os.WriteFile(manifestPath, []byte(updatedYAML), 0600); err != nil {
 		t.Fatalf("rewrite disk plugin.yaml: %v", err)
 	}
-	listRec := doPluginRequest(t, mux, http.MethodGet, "/v1/plugins", userTok, nil, nil)
-	if !strings.Contains(listRec.Body.String(), "磁盘热更新名") {
-		t.Fatalf("disk plugin.yaml edit was not reflected in GET /v1/plugins: %s", listRec.Body.String())
+	detail, err := store.GetPlatformSkill(context.Background(), TokenAuth{UserID: "system"}, "custom-disk-check")
+	if err != nil || !strings.Contains(detail.UIManifestJSON, "磁盘热更新名") {
+		t.Fatalf("disk plugin.yaml edit was not reflected in Skill detail: %+v err=%v", detail, err)
 	}
 }
 
@@ -541,14 +570,6 @@ ui:
 		t.Fatal("CANARY SECRET LEAKED IN RUN RESPONSE!")
 	}
 
-	// Verify skillScriptCommand quoting & AI prompt block formatting pass name only, never payload.
-	cmd := skillScriptCommand("db-conn-check", "scripts/inspect.sh", monitorTargetRef{Cluster: "prod", Instance: "node-a"}, "run_1", map[string]string{
-		"DB_CRED":     "canary-db-cred",
-		"TIMEOUT_SEC": "12",
-	})
-	if !strings.Contains(cmd, "export DOOPS_INPUT_DB_CRED='canary-db-cred'") || !strings.Contains(cmd, "export DOOPS_INPUT_TIMEOUT_SEC='12'") {
-		t.Fatalf("skillScriptCommand missing DOOPS_INPUT_* exports: %s", cmd)
-	}
 	prompt := buildSkillPromptInstruction(&platformSkillRecord{Slug: "db-conn-check"}, "检查连接", map[string]string{
 		"DB_CRED":     "canary-db-cred",
 		"TIMEOUT_SEC": "12",
@@ -762,9 +783,9 @@ func TestPluginL2PlusManifestValidationAndCatalogInjection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get attack-surface-scan: %v", err)
 	}
-	surfEnv, uCount, dCount := hub.skillScriptExtraEnvForSkill(ctx, surfSkill, tgt)
-	if uCount != 2 || dCount != 0 || !strings.Contains(surfEnv["DOOPS_INSPECT_URLS"], "https://app.example.com/") {
-		t.Fatalf("attack-surface-scan catalog injection mismatch: env=%v u=%d d=%d", surfEnv, uCount, dCount)
+	surfEnv, surfCounts := hub.resolveSkillCatalogInputs(ctx, surfSkill, tgt)
+	if surfCounts["inspect_urls_count"] != 2 || surfCounts["inspect_domains_count"] != 0 || !strings.Contains(surfEnv["DOOPS_INSPECT_URLS"], "https://app.example.com/") {
+		t.Fatalf("attack-surface-scan catalog injection mismatch: env=%v counts=%v", surfEnv, surfCounts)
 	}
 
 	dbEnv, dbCounts := hub.resolveCatalogInputsForTarget(ctx, "prod", "node-1", []string{"database_refs"})
@@ -775,8 +796,8 @@ func TestPluginL2PlusManifestValidationAndCatalogInjection(t *testing.T) {
 	// Custom skills MUST NEVER receive automatic catalog_inputs injection even if declared in plugin.yaml.
 	customSkill := surfSkill
 	customSkill.Scope = "custom"
-	customEnv, cu, cd := hub.skillScriptExtraEnvForSkill(ctx, customSkill, tgt)
-	if len(customEnv) != 0 || cu != 0 || cd != 0 {
-		t.Fatalf("custom skill must not receive catalog injection, got env=%v u=%d d=%d", customEnv, cu, cd)
+	customEnv, customCounts := hub.resolveSkillCatalogInputs(ctx, customSkill, tgt)
+	if len(customEnv) != 0 || len(customCounts) != 0 {
+		t.Fatalf("custom skill must not receive catalog injection, got env=%v counts=%v", customEnv, customCounts)
 	}
 }

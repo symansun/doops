@@ -38,6 +38,8 @@ ui:
       - title: 深度识别业务系统与版本并生成标签
         description: 结合进程、Nginx 站点、容器与构建元数据挖掘自研业务系统及规范 CMDB 标签
         prompt: 请使用 machine-workload-discovery Skill 只读分析当前机器部署了哪些数据库及版本、Java/Python/PHP/Node/Go 运行时及版本、Web/中间件和具体业务系统及版本，输出规范的 key=value 机器台账标签建议（严禁读取 .env 或密码文件）。
+    machine_tag_sync:
+      enabled: true
   inputs:
     - key: SCAN_CONTAINERS
       label: 扫描运行中容器

@@ -457,8 +457,8 @@ func deriveArtifactSeriesPoints(item monitorRunItemRecord, collectedAtMs int64, 
 		})
 	}
 
-	// 1) Host metrics (inspect-vm-host or any artifact with host physical units).
-	if hostID != "" && (slug == "inspect-vm-host" || len(parsed.Mounts) > 0 || len(parsed.NetworkInterfaces) > 0 || len(parsed.GPUs) > 0) {
+	// 1) Host metrics (inspect-host or any artifact with host physical units).
+	if hostID != "" && (slug == "inspect-host" || len(parsed.Mounts) > 0 || len(parsed.NetworkInterfaces) > 0 || len(parsed.GPUs) > 0) {
 		if cores, ok := metricVals["cpu_cores"]; ok && cores >= 0 {
 			appendOK("machine", hostID, "", "agent_host", "cpu", "", cores)
 		} else if totalCores, okT := metricVals["cpu_total_cores"]; okT && totalCores > 0 {

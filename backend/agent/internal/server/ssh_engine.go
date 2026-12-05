@@ -18,7 +18,6 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
-	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 const defaultSSHConnectTimeout = 15 * time.Second
@@ -38,17 +37,39 @@ type sshDialSpec struct {
 	ConnectTimeout  time.Duration
 	StrictHostKey   string // "", "no", "accept-new", "yes"
 	KnownHostsFile  string
+	HostKeyMode     string
+	JumpHops        []sshJumpHopSpec
 	RedactionValues []string
+	SessionID       string
+	Cluster         string
+	Instance        string
+	CredentialID    string
+	VersionID       string
+	Pool            *sshConnPool
+}
+
+type sshJumpHopSpec struct {
+	Host, Username, Password                   string
+	Port                                       int
+	PrivateKeyPEM, Passphrase                  []byte
+	AuthHandle                                 string
+	CredentialID, VersionID                    string
+	StrictHostKey, KnownHostsFile, HostKeyMode string
+	ConnectTimeout                             time.Duration
 }
 
 type sshConnection struct {
-	client *ssh.Client
-	jumps  []*ssh.Client
+	client     *ssh.Client
+	jumps      []*ssh.Client
+	keepAlives []*sshKeepAliveHandle
 }
 
 func (c *sshConnection) Close() error {
 	if c == nil {
 		return nil
+	}
+	for _, ka := range c.keepAlives {
+		ka.Stop()
 	}
 	var firstErr error
 	if c.client != nil {
@@ -67,10 +88,12 @@ func (c *sshConnection) Close() error {
 }
 
 type consumedSSHAuth struct {
-	Username   string
-	Password   string
-	PrivateKey []byte
-	Passphrase []byte
+	Username     string
+	Password     string
+	PrivateKey   []byte
+	Passphrase   []byte
+	CredentialID string
+	VersionID    string
 }
 
 func (a *consumedSSHAuth) Wipe() {
@@ -128,8 +151,10 @@ func consumeSSHAuthHandle(handle string) (*consumedSSHAuth, error) {
 		return ""
 	}
 	out := &consumedSSHAuth{
-		Username: strings.TrimSpace(lookup("username", "SSH_USER", "USER")),
-		Password: lookup("password", "SSH_PASS", "PASS"),
+		Username:     strings.TrimSpace(lookup("username", "SSH_USER", "USER")),
+		Password:     lookup("password", "SSH_PASS", "PASS"),
+		CredentialID: strings.TrimSpace(rec.CredentialID),
+		VersionID:    strings.TrimSpace(rec.VersionID),
 	}
 	if pk := lookup("private_key", "SSH_PRIVATE_KEY", "PRIVATE_KEY"); pk != "" {
 		out.PrivateKey = []byte(pk)
@@ -194,8 +219,14 @@ func dialSSH(ctx context.Context, spec sshDialSpec) (*sshConnection, error) {
 		Timeout:         timeout,
 	}
 
+	keepAliveMode := resolveSSHKeepAliveMode(os.Getenv)
+
 	var jumps []*ssh.Client
+	var keepAlives []*sshKeepAliveHandle
 	closeJumps := func() {
+		for _, ka := range keepAlives {
+			ka.Stop()
+		}
 		for i := len(jumps) - 1; i >= 0; i-- {
 			_ = jumps[i].Close()
 		}
@@ -205,11 +236,77 @@ func dialSSH(ctx context.Context, spec sshDialSpec) (*sshConnection, error) {
 		if len(jumps) > 0 {
 			return dialViaJumpClient(dctx, jumps[len(jumps)-1], network, addr, timeout)
 		}
-		d := &net.Dialer{Timeout: timeout}
-		return d.DialContext(dctx, network, addr)
+		d := newSSHNetDialer(timeout, keepAliveMode)
+		rawConn, dialErr := d.DialContext(dctx, network, addr)
+		if dialErr != nil {
+			return nil, dialErr
+		}
+		_ = applySSHTCPKeepAlive(rawConn, keepAliveMode)
+		return rawConn, nil
 	}
 
-	if strings.TrimSpace(spec.ProxyJump) != "" {
+	if len(spec.JumpHops) > 0 {
+		for index := range spec.JumpHops {
+			h := spec.JumpHops[index]
+			if strings.TrimSpace(h.AuthHandle) != "" {
+				consumed, authErr := consumeSSHAuthHandle(h.AuthHandle)
+				if authErr != nil {
+					closeJumps()
+					return nil, fmt.Errorf("jump_auth_failed hop=%d: %w", index+1, authErr)
+				}
+				if strings.TrimSpace(h.Username) == "" && consumed.Username != "" {
+					h.Username = consumed.Username
+				}
+				h.Password, h.PrivateKeyPEM, h.Passphrase = consumed.Password, consumed.PrivateKey, consumed.Passphrase
+				defer consumed.Wipe()
+			}
+			host := strings.TrimSpace(h.Host)
+			if host == "" {
+				closeJumps()
+				return nil, fmt.Errorf("jump_unreachable hop=%d: host is empty", index+1)
+			}
+			port := h.Port
+			if port <= 0 {
+				port = 22
+			}
+			userName := strings.TrimSpace(h.Username)
+			if userName == "" {
+				userName = username
+			}
+			hopTimeout := h.ConnectTimeout
+			if hopTimeout <= 0 {
+				hopTimeout = timeout
+			}
+			hopAuth, closer, authErr := buildSSHAuthMethods(sshDialSpec{Password: h.Password, PrivateKeyPEM: h.PrivateKeyPEM, Passphrase: h.Passphrase})
+			if authErr != nil {
+				closeJumps()
+				return nil, fmt.Errorf("jump_auth_failed hop=%d: %w", index+1, authErr)
+			}
+			if closer != nil {
+				defer closer.Close()
+			}
+			hopCB, cbErr := buildSSHHostKeyCallback(sshDialSpec{StrictHostKey: h.StrictHostKey, KnownHostsFile: h.KnownHostsFile, HostKeyMode: h.HostKeyMode})
+			if cbErr != nil {
+				closeJumps()
+				return nil, fmt.Errorf("jump_auth_failed hop=%d: %w", index+1, cbErr)
+			}
+			hopAddr := net.JoinHostPort(host, strconv.Itoa(port))
+			rawConn, dialErr := dialNet(ctx, hopAddr)
+			if dialErr != nil {
+				closeJumps()
+				return nil, fmt.Errorf("jump_unreachable hop=%d: %w", index+1, dialErr)
+			}
+			jumpClient, handshakeErr := handshakeSSHClient(ctx, rawConn, hopAddr, &ssh.ClientConfig{User: userName, Auth: hopAuth, HostKeyCallback: hopCB, Timeout: hopTimeout}, hopTimeout)
+			if handshakeErr != nil {
+				closeJumps()
+				return nil, fmt.Errorf("jump_auth_failed hop=%d: %w", index+1, handshakeErr)
+			}
+			jumps = append(jumps, jumpClient)
+			if keepAliveMode == sshKeepAliveSSH {
+				keepAlives = append(keepAlives, startSSHKeepAlive(jumpClient, sshKeepAliveOptions{}))
+			}
+		}
+	} else if strings.TrimSpace(spec.ProxyJump) != "" {
 		for _, hop := range strings.Split(spec.ProxyJump, ",") {
 			hop = strings.TrimSpace(hop)
 			if hop == "" {
@@ -234,6 +331,9 @@ func dialSSH(ctx context.Context, spec sshDialSpec) (*sshConnection, error) {
 				return nil, fmt.Errorf("ssh jump %s: %w", hopAddr, err)
 			}
 			jumps = append(jumps, jumpClient)
+			if keepAliveMode == sshKeepAliveSSH {
+				keepAlives = append(keepAlives, startSSHKeepAlive(jumpClient, sshKeepAliveOptions{}))
+			}
 		}
 	}
 
@@ -248,7 +348,10 @@ func dialSSH(ctx context.Context, spec sshDialSpec) (*sshConnection, error) {
 		closeJumps()
 		return nil, fmt.Errorf("ssh handshake %s: %w", targetAddr, err)
 	}
-	return &sshConnection{client: client, jumps: jumps}, nil
+	if keepAliveMode == sshKeepAliveSSH {
+		keepAlives = append(keepAlives, startSSHKeepAlive(client, sshKeepAliveOptions{}))
+	}
+	return &sshConnection{client: client, jumps: jumps, keepAlives: keepAlives}, nil
 }
 
 func dialViaJumpClient(ctx context.Context, jump *ssh.Client, network, addr string, timeout time.Duration) (net.Conn, error) {
@@ -385,25 +488,7 @@ func buildSSHAuthMethods(spec sshDialSpec) ([]ssh.AuthMethod, io.Closer, error) 
 }
 
 func buildSSHHostKeyCallback(spec sshDialSpec) (ssh.HostKeyCallback, error) {
-	if strings.EqualFold(strings.TrimSpace(spec.StrictHostKey), "yes") {
-		khPath := strings.TrimSpace(spec.KnownHostsFile)
-		if khPath == "" {
-			if home, err := os.UserHomeDir(); err == nil && home != "" {
-				khPath = filepath.Join(home, ".ssh", "known_hosts")
-			}
-		} else {
-			khPath = expandHomePath(khPath)
-		}
-		if khPath == "" || khPath == "/dev/null" {
-			return nil, errors.New("StrictHostKeyChecking=yes requires a readable UserKnownHostsFile")
-		}
-		cb, err := knownhosts.New(khPath)
-		if err != nil {
-			return nil, fmt.Errorf("load known_hosts %s: %w", khPath, err)
-		}
-		return cb, nil
-	}
-	return ssh.InsecureIgnoreHostKey(), nil
+	return newSSHHostKeyCallback(spec)
 }
 
 func splitSSHTarget(raw, defaultUser string, defaultPort int) (username, host string, port int) {
@@ -491,7 +576,8 @@ func runNativeSSHExec(
 	onStdout func(notificationEvent),
 	onStderr func(notificationEvent),
 ) (int, bool, error) {
-	conn, err := dialSSH(ctx, spec)
+	pool := resolveSSHPool(spec)
+	_, session, _, release, err := pool.OpenSession(ctx, spec)
 	if err != nil {
 		if ctx.Err() != nil {
 			return 255, true, ctx.Err()
@@ -501,16 +587,11 @@ func runNativeSSHExec(
 		}
 		return 255, true, err
 	}
-	defer conn.Close()
-
-	session, err := conn.client.NewSession()
-	if err != nil {
-		if ctx.Err() != nil {
-			return 255, true, ctx.Err()
-		}
-		return 255, true, fmt.Errorf("ssh new session: %w", err)
-	}
-	defer session.Close()
+	healthy := false
+	defer func() {
+		_ = session.Close()
+		release(healthy)
+	}()
 
 	stdoutWriter := newSSHRedactingWriter(spec.RedactionValues, func(chunk string) {
 		if onStdout != nil {
@@ -536,7 +617,7 @@ func runNativeSSHExec(
 	case <-ctx.Done():
 		_ = session.Signal(ssh.SIGTERM)
 		_ = session.Close()
-		_ = conn.Close()
+		release(false)
 		select {
 		case <-runDone:
 		case <-time.After(2 * time.Second):
@@ -545,10 +626,12 @@ func runNativeSSHExec(
 	}
 
 	if runErr == nil {
+		healthy = true
 		return 0, false, nil
 	}
 	var exitErr *ssh.ExitError
 	if errors.As(runErr, &exitErr) {
+		healthy = true
 		return exitErr.ExitStatus(), false, exitErr
 	}
 	var missingErr *ssh.ExitMissingError

@@ -1,6 +1,6 @@
 "use client"
 
-import { Badge, Button, Checkbox, Input, PageTabs, Select, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
+import { Badge, Button, Checkbox, Input, PageTabs, Select, StatusBanner, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { Session } from "@/lib/client"
 import { formatDateTime } from "@/lib/format"
@@ -41,10 +41,13 @@ import {
   archiveInstance,
   unarchiveInstance,
   deleteInstance,
+  fetchAdminModelPolicy,
+  setTargetModelPolicy,
   type AdminUser,
   type AdminGrant,
   type AdminToken,
   type AdminInstance,
+  type PlatformModelPolicy,
 } from "@/lib/admin"
 import { ADMIN_TABS, type AdminTab } from "@/lib/console-views"
 import { buildAdminSearch, parseAdminTab } from "@/lib/console-url"
@@ -187,15 +190,21 @@ function InstancesView({ session }: { session: Session }) {
   const [showHistory, setShowHistory] = useState(false)
   const [showArchived, setShowArchived] = useState(false)
   const [busyKey, setBusyKey] = useState("")
-  const [busyAction, setBusyAction] = useState<"" | "archive" | "delete">("")
+  const [busyAction, setBusyAction] = useState<"" | "archive" | "delete" | "model">("")
   const [notice, setNotice] = useState("")
+  const [modelPolicy, setModelPolicy] = useState<PlatformModelPolicy | null>(null)
   const archiveRef = useRef(false)
 
   const load = useCallback(async () => {
     setLoading(true)
     setError("")
     try {
-      setAll(await listInstances(session, { includeHistory: true }))
+      const [instancesData, policyData] = await Promise.all([
+        listInstances(session, { includeHistory: true }),
+        fetchAdminModelPolicy(session).catch(() => null),
+      ])
+      setAll(instancesData)
+      if (policyData) setModelPolicy(policyData)
       setNow(Date.now())
     } catch (e) {
       setError((e as Error).message)
@@ -242,6 +251,38 @@ function InstancesView({ session }: { session: Session }) {
     }
   }
 
+  async function togglePlatformModel(row: AdminInstance, nextValue: boolean) {
+    if (archiveRef.current) return
+    archiveRef.current = true
+    const key = `${row.cluster}/${row.instance}`
+    setBusyKey(key)
+    setBusyAction("model")
+    setError("")
+    setNotice("")
+    try {
+      const res = await setTargetModelPolicy(session, {
+        cluster: row.cluster,
+        instance: row.instance,
+        use_platform_model: nextValue,
+      })
+      setModelPolicy((prev) => ({
+        ...(prev ?? { shared_credential_id: "", shared_model_configured: false }),
+        target_overrides: { ...(prev?.target_overrides ?? {}), [key]: nextValue },
+      }))
+      setNotice(
+        res.sync_error
+          ? `${key} 公共模型开关已保存（当前下发同步提示：${res.sync_error}）`
+          : `${key} 已${nextValue ? "开启" : "关闭"}使用平台公共模型`,
+      )
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      archiveRef.current = false
+      setBusyKey("")
+      setBusyAction("")
+    }
+  }
+
   async function removeInstance(row: AdminInstance) {
     if (archiveRef.current) return
     archiveRef.current = true
@@ -277,7 +318,7 @@ function InstancesView({ session }: { session: Session }) {
     <div>
       <Toolbar
         title="实例"
-        desc={`在线 ${scope.online} · ${ACTIVE_INSTANCE_WINDOW_DAYS} 天内离线 ${scope.active - scope.online} · 历史 ${scope.history} · 已归档 ${scope.archived}`}
+        desc={`在线 ${scope.online} · ${ACTIVE_INSTANCE_WINDOW_DAYS} 天内离线 ${scope.active - scope.online} · 历史 ${scope.history} · 已归档 ${scope.archived}${modelPolicy?.shared_model_configured && modelPolicy.shared_credential_name ? ` · 公共模型：${modelPolicy.shared_credential_name}` : " · 尚未指定平台公共模型（可在「凭据」中设置）"}`}
         onRefresh={load}
         loading={loading}
       >
@@ -309,16 +350,20 @@ function InstancesView({ session }: { session: Session }) {
               <TableHead>集群</TableHead>
               <TableHead>实例</TableHead>
               <TableHead>远端地址</TableHead>
+              <TableHead>公共模型</TableHead>
               <TableHead>活动/排队</TableHead>
               <TableHead>最后心跳</TableHead>
               <TableHead className="text-right">操作</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map((r) => (
+            {rows.map((r) => {
+              const rowKey = `${r.cluster}/${r.instance}`
+              const useSharedModel = modelPolicy?.target_overrides?.[rowKey] ?? true
+              return (
               <TableRow
-                key={`${r.cluster}/${r.instance}`}
-                className={`${historyKeys.has(`${r.cluster}/${r.instance}`) ? "opacity-60" : ""} ${archivedKeys.has(`${r.cluster}/${r.instance}`) ? "bg-muted/40 opacity-60" : ""}`}
+                key={rowKey}
+                className={`${historyKeys.has(rowKey) ? "opacity-60" : ""} ${archivedKeys.has(rowKey) ? "bg-muted/40 opacity-60" : ""}`}
               >
                 <TableCell>
                   <span className="flex items-center gap-2">
@@ -332,6 +377,17 @@ function InstancesView({ session }: { session: Session }) {
                 <TableCell className="font-medium text-foreground">{r.instance}</TableCell>
                 <TableCell className="font-mono text-xs text-muted-foreground">
                   {r.remote || "—"}
+                </TableCell>
+                <TableCell>
+                  <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                    <Switch
+                      aria-label={`${rowKey} 使用平台公共模型`}
+                      checked={useSharedModel}
+                      disabled={!!busyKey || r.archived || Boolean(session.demo)}
+                      onCheckedChange={(checked) => void togglePlatformModel(r, checked)}
+                    />
+                    <span className="whitespace-nowrap">{useSharedModel ? "使用公共" : "仅自带/专属"}</span>
+                  </label>
                 </TableCell>
                 <TableCell className="text-xs">
                   <span className="text-primary">{r.active_ops}</span>
@@ -347,7 +403,7 @@ function InstancesView({ session }: { session: Session }) {
                         onClick={() => changeArchive(r)}
                         disabled={!!busyKey}
                       >
-                        {busyKey === `${r.cluster}/${r.instance}` && busyAction === "archive" ? "处理中…" : r.archived ? "取消归档" : "归档"}
+                        {busyKey === rowKey && busyAction === "archive" ? "处理中…" : r.archived ? "取消归档" : "归档"}
                       </Button>
                       <Button
                         type="button"
@@ -356,16 +412,17 @@ function InstancesView({ session }: { session: Session }) {
                         onClick={() => removeInstance(r)}
                         disabled={!!busyKey}
                       >
-                        {busyKey === `${r.cluster}/${r.instance}` && busyAction === "delete" ? "处理中…" : "退役删除"}
+                        {busyKey === rowKey && busyAction === "delete" ? "处理中…" : "退役删除"}
                       </Button>
                     </div>
                   )}
                 </TableCell>
               </TableRow>
-            ))}
+              )
+            })}
             {!rows.length && !loading && (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={7} className="py-8 text-center text-sm text-muted-foreground">
+                <TableCell colSpan={8} className="py-8 text-center text-sm text-muted-foreground">
                   {groups.history.length || groups.archived.length
                     ? `没有在线或 ${ACTIVE_INSTANCE_WINDOW_DAYS} 天内离线的实例；历史和已归档实例默认折叠`
                     : cluster
@@ -1094,6 +1151,7 @@ function TokensView({ session }: { session: Session }) {
               <TableHead>前缀</TableHead>
               <TableHead>状态</TableHead>
               <TableHead>创建时间</TableHead>
+              <TableHead>最近使用</TableHead>
               <TableHead>过期时间</TableHead>
               <TableHead className="text-right">操作</TableHead>
             </TableRow>
@@ -1103,7 +1161,7 @@ function TokensView({ session }: { session: Session }) {
             return (
               <TableBody key={group.key || "unknown"}>
                 <TableRow className={`bg-muted/40 ${group.userDisabled ? "opacity-60" : ""}`}>
-                  <TableCell colSpan={6} className="py-2">
+                  <TableCell colSpan={7} className="py-2">
                     <button
                       type="button"
                       aria-expanded={!collapsed}
@@ -1135,6 +1193,16 @@ function TokensView({ session }: { session: Session }) {
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">{fmtTime(t.created_at)}</TableCell>
                       <TableCell className="text-xs text-muted-foreground">
+                        {gatewayTime(t.last_used_at) === null && !t.last_used_ip ? (
+                          "未使用"
+                        ) : (
+                          <div className="flex flex-col gap-0.5">
+                            <span>{gatewayTime(t.last_used_at) === null ? "—" : fmtTime(t.last_used_at)}</span>
+                            {t.last_used_ip && <span className="font-mono text-2xs text-muted-foreground">{t.last_used_ip}</span>}
+                          </div>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
                         {gatewayTime(t.expires_at) === null ? "不过期" : fmtTime(t.expires_at)}
                       </TableCell>
                       <TableCell>
@@ -1159,7 +1227,7 @@ function TokensView({ session }: { session: Session }) {
           {!groups.length && !loading && (
             <TableBody>
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
+                <TableCell colSpan={7} className="py-8 text-center text-sm text-muted-foreground">
                   {rows.length ? "没有未撤销的令牌，已撤销令牌已隐藏" : "暂无令牌"}
                 </TableCell>
               </TableRow>

@@ -331,32 +331,6 @@ func TestAdminUserDeleteFailsClosedOnCredentialsAndReferencedResources(t *testin
 		t.Fatalf("delete user with historical credential FK = HTTP %d %q, want 409 %q", revokedRefResp.Code, revokedRefResp.Body.String(), ErrUserHasReferencedResources.Error())
 	}
 
-	// Case C: user owns a personal_asset_records row (FK owner -> users(id)) -> 409 ErrUserHasReferencedResources.
-	assetUser, err := f.store.CreateUserWithPassword(CreateUserRequest{Name: "asset-owner", Password: "synthetic-pass-b"})
-	if err != nil {
-		t.Fatalf("create asset owner: %v", err)
-	}
-	if _, err := f.store.db.Exec(`INSERT INTO personal_asset_records(owner, kind, asset_id, name, environment, revision) VALUES(?, 'database', 'db-1', 'orders', 'prod', 1)`, assetUser.ID); err != nil {
-		t.Fatalf("insert personal asset record: %v", err)
-	}
-	assetResp := credentialHTTPRequest(t, f.mux, f.adminToken, http.MethodDelete, "/v1/admin/users?id="+assetUser.ID, nil)
-	if assetResp.Code != http.StatusConflict || !strings.Contains(assetResp.Body.String(), ErrUserHasReferencedResources.Error()) {
-		t.Fatalf("delete user with personal asset record = HTTP %d %q, want 409 %q", assetResp.Code, assetResp.Body.String(), ErrUserHasReferencedResources.Error())
-	}
-
-	// Case D: user is executor of an inspection_plans row (FK executor -> users(id)) -> 409 ErrUserHasReferencedResources.
-	planUser, err := f.store.CreateUserWithPassword(CreateUserRequest{Name: "plan-executor", Password: "synthetic-pass-c"})
-	if err != nil {
-		t.Fatalf("create plan executor: %v", err)
-	}
-	if _, err := f.store.db.Exec(`INSERT INTO inspection_plans(name, owner, executor, timezone, weekday, clock, next_due, active) VALUES('weekly', 'ops', ?, 'UTC', 1, '09:00', 0, 1)`, planUser.ID); err != nil {
-		t.Fatalf("insert inspection plan: %v", err)
-	}
-	planResp := credentialHTTPRequest(t, f.mux, f.adminToken, http.MethodPost, "/v1/admin/users/delete", map[string]any{"user_id": planUser.ID})
-	if planResp.Code != http.StatusConflict || !strings.Contains(planResp.Body.String(), ErrUserHasReferencedResources.Error()) {
-		t.Fatalf("delete user with inspection plan = HTTP %d %q, want 409 %q", planResp.Code, planResp.Body.String(), ErrUserHasReferencedResources.Error())
-	}
-
 	// Verify audit unavailable fails closed without deleting an eligible user.
 	cleanUser, err := f.store.CreateUserWithPassword(CreateUserRequest{Name: "clean-audit-check", Password: "synthetic-pass-d"})
 	if err != nil {

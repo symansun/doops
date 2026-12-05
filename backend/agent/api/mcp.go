@@ -40,16 +40,21 @@ type ShellParams struct {
 // 支持自由透传（host/options）、受管凭据（credential_ref）与机器台账密码（machine_id）。
 // SSHAuthHandle 仅由 Gateway 在内部私有通道物化后注入，禁止客户端直传。
 type SSHParams struct {
-	SessionID         string   `json:"session_id"`
-	Options           []string `json:"options,omitempty"`
-	Host              string   `json:"host,omitempty"`
-	Port              int      `json:"port,omitempty"`
-	Username          string   `json:"username,omitempty"`
-	CredentialRef     string   `json:"credential_ref,omitempty"`
-	MachineID         string   `json:"machine_id,omitempty"`
-	ConnectTimeoutSec int      `json:"connect_timeout_sec,omitempty"`
-	Command           []string `json:"command,omitempty"`
-	SSHAuthHandle     string   `json:"ssh_auth_handle,omitempty"`
+	SessionID         string       `json:"session_id"`
+	Options           []string     `json:"options,omitempty"`
+	Host              string       `json:"host,omitempty"`
+	Port              int          `json:"port,omitempty"`
+	Username          string       `json:"username,omitempty"`
+	CredentialRef     string       `json:"credential_ref,omitempty"`
+	MachineID         string       `json:"machine_id,omitempty"`
+	ConnectTimeoutSec int          `json:"connect_timeout_sec,omitempty"`
+	Command           []string     `json:"command,omitempty"`
+	SSHAuthHandle     string       `json:"ssh_auth_handle,omitempty"`
+	SSHStrictHostKey  string       `json:"ssh_strict_host_key,omitempty"`
+	SSHKnownHostsFile string       `json:"ssh_known_hosts_file,omitempty"`
+	SSHProxyJump      string       `json:"ssh_proxy_jump,omitempty"`
+	SSHHostKeyMode    string       `json:"ssh_host_key_mode,omitempty"`
+	SSHJumpHops       []SSHJumpHop `json:"ssh_jump_hops,omitempty"`
 }
 
 // TerminalParams 用于 doops_terminal 交互式终端（PTY）会话。
@@ -58,19 +63,70 @@ type SSHParams struct {
 // Cursor 是「已消费到的绝对字节位置」，由 read 返回的 cursor 原样回传即可增量拉取。
 // 当 op=open 携带 SSHHost/MachineID/CredentialRef 时，复用同一套 Gateway 取密与 Agent 纯 Go SSH 内核。
 type TerminalParams struct {
-	SessionID     string `json:"session_id"`
-	Op            string `json:"op"`
-	Term          string `json:"term,omitempty"`
-	Data          string `json:"data,omitempty"`
-	Cursor        int64  `json:"cursor,omitempty"`
-	Cols          int    `json:"cols,omitempty"`
-	Rows          int    `json:"rows,omitempty"`
-	SSHHost       string `json:"ssh_host,omitempty"`
-	SSHPort       int    `json:"ssh_port,omitempty"`
-	SSHUsername   string `json:"ssh_username,omitempty"`
-	CredentialRef string `json:"credential_ref,omitempty"`
-	MachineID     string `json:"machine_id,omitempty"`
-	SSHAuthHandle string `json:"ssh_auth_handle,omitempty"`
+	SessionID         string       `json:"session_id"`
+	Op                string       `json:"op"`
+	Term              string       `json:"term,omitempty"`
+	Data              string       `json:"data,omitempty"`
+	Cursor            int64        `json:"cursor,omitempty"`
+	Cols              int          `json:"cols,omitempty"`
+	Rows              int          `json:"rows,omitempty"`
+	SSHHost           string       `json:"ssh_host,omitempty"`
+	SSHPort           int          `json:"ssh_port,omitempty"`
+	SSHUsername       string       `json:"ssh_username,omitempty"`
+	CredentialRef     string       `json:"credential_ref,omitempty"`
+	MachineID         string       `json:"machine_id,omitempty"`
+	SSHAuthHandle     string       `json:"ssh_auth_handle,omitempty"`
+	SSHStrictHostKey  string       `json:"ssh_strict_host_key,omitempty"`
+	SSHKnownHostsFile string       `json:"ssh_known_hosts_file,omitempty"`
+	SSHProxyJump      string       `json:"ssh_proxy_jump,omitempty"`
+	SSHHostKeyMode    string       `json:"ssh_host_key_mode,omitempty"`
+	SSHJumpHops       []SSHJumpHop `json:"ssh_jump_hops,omitempty"`
+}
+
+type SSHJumpHop struct {
+	Host              string `json:"host,omitempty"`
+	Port              int    `json:"port,omitempty"`
+	Username          string `json:"username,omitempty"`
+	Password          string `json:"password,omitempty"`
+	PrivateKeyPEM     string `json:"private_key_pem,omitempty"`
+	Passphrase        string `json:"passphrase,omitempty"`
+	AuthHandle        string `json:"auth_handle,omitempty"`
+	StrictHostKey     string `json:"strict_host_key,omitempty"`
+	KnownHostsFile    string `json:"known_hosts_file,omitempty"`
+	HostKeyMode       string `json:"host_key_mode,omitempty"`
+	ConnectTimeoutSec int    `json:"connect_timeout_sec,omitempty"`
+}
+
+// SSHPoolEvictParams 用于内部控制工具 doops_ssh_pool_evict 立即驱逐匹配的空闲 SSH 连接池条目。
+type SSHPoolEvictParams struct {
+	SessionID    string `json:"session_id,omitempty"`
+	CredentialID string `json:"credential_id,omitempty"`
+	Host         string `json:"host,omitempty"`
+	All          bool   `json:"all,omitempty"`
+}
+
+// SSHSFTPParams 用于通过纯 Go 只读 SFTP v3 客户端浏览目录、查看文件属性和读取远端文件。
+// SSHAuthHandle 仅由 Gateway 在内部私有通道物化后注入，禁止客户端直传。
+type SSHSFTPParams struct {
+	SessionID         string       `json:"session_id"`
+	Host              string       `json:"host,omitempty"`
+	Port              int          `json:"port,omitempty"`
+	Username          string       `json:"username,omitempty"`
+	MachineID         string       `json:"machine_id,omitempty"`
+	CredentialRef     string       `json:"credential_ref,omitempty"`
+	SSHAuthHandle     string       `json:"ssh_auth_handle,omitempty"`
+	Options           []string     `json:"options,omitempty"`
+	JumpHops          []SSHJumpHop `json:"jump_hops,omitempty"`
+	StrictHostKey     string       `json:"strict_host_key,omitempty"`
+	KnownHostsFile    string       `json:"known_hosts_file,omitempty"`
+	ProxyJump         string       `json:"proxy_jump,omitempty"`
+	HostKeyMode       string       `json:"host_key_mode,omitempty"`
+	ConnectTimeoutSec int          `json:"connect_timeout_sec,omitempty"`
+	Op                string       `json:"op"`
+	Path              string       `json:"path,omitempty"`
+	Root              string       `json:"root,omitempty"`
+	MaxBytes          int          `json:"max_bytes,omitempty"`
+	TimeoutSeconds    int          `json:"timeout_seconds,omitempty"`
 }
 
 // ToolCallParams 用于 MCP tools/call 标准入参。
@@ -434,7 +490,7 @@ type MonitorInspectAsset struct {
 	AssetID   string   `json:"asset_id"`
 	AssetName string   `json:"asset_name,omitempty"`
 	AssetKind string   `json:"asset_kind"` // vm | physical | k8s | container | app | database
-	Strategy  string   `json:"strategy"`   // vm_host | ssh_host | k8s_cluster | container_runtime | app_service | database_service
+	Strategy  string   `json:"strategy"`   // skill:<slug>; historical native values remain read-only
 	Address   string   `json:"address,omitempty"`
 	Port      int      `json:"port,omitempty"`
 	SSHUser   string   `json:"ssh_user,omitempty"`

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -85,16 +86,29 @@ done
 
 	// Register both custom MCP servers via POST /v1/mcp-servers (platform admin only).
 	stdioPayload, _ := json.Marshal(map[string]any{
-		"action":      "upsert",
-		"slug":        "net-tools",
-		"name":        "网络探测 MCP",
-		"description": "真实 stdio MCP 测试",
-		"transport":   "stdio",
-		"command":     "/bin/sh",
-		"args":        []string{stdioScript},
+		"action":       "upsert",
+		"slug":         "net-tools",
+		"name":         "网络探测 MCP",
+		"description":  "真实 stdio MCP 测试",
+		"transport":    "stdio",
+		"command":      "/bin/sh",
+		"args":         []string{stdioScript},
+		"target_modes": []string{"linux"},
+		"read_tools":   []string{"check_ports"},
+		"apply_tools":  []string{"disk_health"},
 	})
 	f.http(t, operator, "POST", "/v1/mcp-servers", string(stdioPayload), 403)
 	f.http(t, f.admin, "POST", "/v1/mcp-servers", string(stdioPayload), 200)
+	var stdioRecord platformMCPServerRecord
+	if raw := f.http(t, f.admin, "GET", "/v1/mcp-servers/net-tools", "", 200); json.Unmarshal(raw, &struct {
+		Server *platformMCPServerRecord `json:"server"`
+	}{Server: &stdioRecord}) != nil {
+		t.Fatalf("decode persisted net-tools MCP declaration")
+	}
+	if !strings.EqualFold(stdioRecord.Transport, "stdio") || !reflect.DeepEqual(stdioRecord.TargetModes, []string{"linux"}) || !reflect.DeepEqual(stdioRecord.ReadTools, []string{"check_ports"}) || !reflect.DeepEqual(stdioRecord.ApplyTools, []string{"disk_health"}) {
+		t.Fatalf("MCP declaration did not round-trip through Gateway: %+v", stdioRecord)
+	}
+	f.http(t, f.admin, "POST", "/v1/mcp-servers", `{"action":"upsert","slug":"invalid-tools","transport":"stdio","command":"node","read_tools":["invalid tool"]}`, 400)
 
 	httpPayload, _ := json.Marshal(map[string]any{
 		"action":      "upsert",
@@ -103,6 +117,7 @@ done
 		"description": "真实 HTTP MCP 测试",
 		"transport":   "http",
 		"url":         httpMCP.URL,
+		"read_tools":  []string{"prom_query"},
 	})
 	f.http(t, f.admin, "POST", "/v1/mcp-servers", string(httpPayload), 200)
 
@@ -139,7 +154,7 @@ done
 	if !strings.Contains(settingsText, `"openai/gpt-test"`) || !strings.Contains(settingsText, `"net-tools"`) || !strings.Contains(settingsText, `"prom-mcp"`) || !strings.Contains(settingsText, `"mcp_net-tools_check_ports"`) {
 		t.Fatalf("settings.json missing preserved model or synced custom MCPs/allowed tools: %s", settingsText)
 	}
-	allowed := doagentAllowedTools(false, "", false)
+	allowed := doagentAllowedTools(false, "", false, "")
 	foundCustomAllowed := false
 	for _, tool := range allowed {
 		if tool == "mcp_net-tools_check_ports" {
@@ -148,6 +163,10 @@ done
 	}
 	if !foundCustomAllowed {
 		t.Fatalf("expected mcp_net-tools_check_ports in doagentAllowedTools, got %v", allowed)
+	}
+	applyAllowed := doagentAllowedTools(true, "net-tools", false, "")
+	if !sliceContainsString(applyAllowed, "mcp_net-tools_disk_health") || sliceContainsString(allowed, "mcp_net-tools_disk_health") {
+		t.Fatalf("read/apply MCP declaration boundary is incorrect: read=%v apply=%v", allowed, applyAllowed)
 	}
 
 	// 5. Verify disk-backed Skill storage + live Agent loaded-skills inspection (GET /v1/skills?target=dev/local).
@@ -168,7 +187,8 @@ done
 		t.Fatalf("expected empty skill_md blob in SQLite when disk-backed, got err=%v val=%q", err, dbSkillMD)
 	}
 
-	// Sync to Agent and query live loaded skills on dev/local!
+	// Bind custom skill to dev/local, then sync to Agent and query live loaded skills on dev/local!
+	f.http(t, operator, "PUT", "/v1/skills/disk-backed-skill/targets", `{"target_mode":"targets","targets":[{"cluster":"dev","instance":"local"}]}`, 200)
 	f.http(t, operator, "POST", "/v1/skills", `{"action":"sync","slug":"disk-backed-skill","targets":[{"cluster":"dev","instance":"local"}]}`, 200)
 	liveSkillsRaw := f.http(t, operator, "GET", "/v1/skills?target=dev/local", "", 200)
 	if !strings.Contains(string(liveSkillsRaw), `"agent_skills"`) || !strings.Contains(string(liveSkillsRaw), `"disk-backed-skill"`) {
@@ -230,12 +250,13 @@ func TestPlatformMCPSecurityAdminBoundaryAndSecretProtection(t *testing.T) {
 
 	// 1. Both zero-grant user and target-granted non-admin are denied custom MCP mutations and sync.
 	upsertBody, _ := json.Marshal(map[string]any{
-		"action":    "upsert",
-		"slug":      "sec-http",
-		"name":      "Sec HTTP MCP",
-		"transport": "http",
-		"url":       httpMCP.URL,
-		"headers":   map[string]string{"Authorization": "Bearer " + hdrCanary},
+		"action":     "upsert",
+		"slug":       "sec-http",
+		"name":       "Sec HTTP MCP",
+		"transport":  "http",
+		"url":        httpMCP.URL,
+		"read_tools": []string{"sec_check"},
+		"headers":    map[string]string{"Authorization": "Bearer " + hdrCanary},
 	})
 	for _, tc := range []struct {
 		name string
@@ -266,12 +287,13 @@ func TestPlatformMCPSecurityAdminBoundaryAndSecretProtection(t *testing.T) {
 	f.http(t, f.admin, "POST", "/v1/mcp-servers", string(upsertBody), 200)
 
 	stdioBody, _ := json.Marshal(map[string]any{
-		"action":    "upsert",
-		"slug":      "sec-stdio",
-		"name":      "Sec Stdio MCP",
-		"transport": "stdio",
-		"command":   "/bin/true",
-		"env":       map[string]string{"MCP_CANARY_TOKEN": envCanary},
+		"action":     "upsert",
+		"slug":       "sec-stdio",
+		"name":       "Sec Stdio MCP",
+		"transport":  "stdio",
+		"command":    "/bin/true",
+		"env":        map[string]string{"MCP_CANARY_TOKEN": envCanary},
+		"read_tools": []string{"check"},
 	})
 	f.http(t, f.admin, "POST", "/v1/mcp-servers", string(stdioBody), 200)
 

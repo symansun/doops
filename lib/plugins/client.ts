@@ -17,21 +17,21 @@ const DEMO_L2_MANIFESTS: SkillPluginManifest[] = [
     api_version: "doops.sh/v1alpha1",
     kind: "SkillPlugin",
     plugin: {
-      id: "skill.inspect-vm-host",
-      name: "主机性能与内核体检",
-      description: "采集 CPU、内存、去重磁盘容量、物理块设备 I/O、网卡吞吐、GPU 与 M1–M5 内核安全基线",
+      id: "skill.inspect-host",
+      name: "主机资源与安全基线巡检",
+      description: "统一检查 Agent 本机或受管 SSH 主机的 CPU、内存、去重磁盘容量、物理块设备 I/O、网卡吞吐、GPU、进程与 M1–M5 内核安全基线",
       category: "observability",
       icon: "server",
       scenarios: ["host-security-ops", "ai-compute-cluster", "all-in-one"],
     },
-    capabilities: { target_modes: ["kubernetes", "docker", "linux"], requires_skills: ["inspect-vm-host"], companion_agent_skill: "shell" },
+    capabilities: { target_modes: ["kubernetes", "docker", "linux"], requires_skills: ["inspect-host"], companion_agent_skill: "shell" },
     ui: {
       slots: {
-        sidebar: { enabled: false, label: "主机性能体检", group: "extensions", order: 5 },
-        target_tab: { enabled: true, label: "主机体检", order: 5 },
+        sidebar: { enabled: false, label: "主机资源巡检", group: "extensions", order: 5 },
+        target_tab: { enabled: true, label: "主机巡检", order: 5 },
         home_widget: {
           enabled: true,
-          title: "主机性能与内核体检",
+          title: "主机资源与安全基线巡检",
           span: 1,
           metrics: [
             { key: "cpu_percent", label: "CPU 使用率", unit: "%", aggregate: "max" },
@@ -44,16 +44,20 @@ const DEMO_L2_MANIFESTS: SkillPluginManifest[] = [
       inputs: [],
       presets: [
         { id: "vm-quick-health", title: "零 Token 全面主机体检", description: "毫秒级采集 CPU、内存、去重磁盘、I/O、网卡与内核安全基线", mode: "script" },
-        { id: "vm-ai-bottleneck", title: "AI 深度瓶颈与内核基线分析", description: "结合最新主机指标与 sysctl 参数输出优先级治理方案", mode: "agent", prompt: "请运行 inspect-vm-host Skill 分析主机高负载与内核安全基线。" },
+        { id: "vm-ai-bottleneck", title: "AI 深度瓶颈与内核基线分析", description: "结合最新主机指标与 sysctl 参数输出优先级治理方案", mode: "agent", prompt: "请运行 inspect-host Skill 分析主机高负载与内核安全基线。" },
+        { id: "ssh-channel-audit", title: "受管 SSH 主机接入核查", description: "核查受管 SSH 通道授权、连通性和远程主机基线", mode: "agent", prompt: "请使用 inspect-host Skill 核查受管 SSH 通道状态，并在通道可用时采集远程主机资源与安全基线。" },
       ],
       actions: [
         { id: "vm-diag", label: "只读瓶颈溯源", description: "深度核查 Top CPU/内存进程与磁盘延迟", mode: "check", skill: "shell", prompt_template: "请只读排查当前目标主机的 CPU、内存与磁盘瓶颈。" },
         { id: "vm-sysctl-plan", label: "内核安全加固规划", description: "针对 M4 sysctl 缺口生成可回滚加固脚本", mode: "plan", skill: "shell", prompt_template: "请针对内核安全基线缺口生成可回滚加固方案。" },
+        { id: "host-process-diagnose", label: "分析进程", description: "只读分析选中主机进程的资源占用与异常原因", mode: "check", skill: "shell", prompt_template: "请只读分析当前主机巡检选中的进程资源占用，结合巡检结果判断是否存在异常，不要修改进程或主机配置。" },
       ],
       views: [
         { type: "kpi_grid", title: "主机核心资源态势", items: [{ key: "cpu_percent", label: "CPU 使用率", unit: "%" }, { key: "memory_percent", label: "内存使用率", unit: "%" }, { key: "disk_percent", label: "磁盘最高占比", unit: "%" }, { key: "load_1m", label: "1 分钟负载", unit: "" }] },
         { type: "resource_table", title: "磁盘挂载点与去重容量明细", source_key: "mounts", row_action_id: "vm-diag", columns: [{ key: "mount", label: "挂载点", kind: "code" }, { key: "source", label: "设备源", kind: "code" }, { key: "total_gib", label: "总容量(GiB)", kind: "number" }, { key: "used_pct", label: "使用率(%)", kind: "number" }] },
         { type: "checks_table", title: "资源与 M1–M8 安全基线核查" },
+        { type: "resource_table", title: "CPU Top 进程", source_key: "top_cpu_processes", row_action_id: "host-process-diagnose", columns: [{ key: "pid", label: "PID", kind: "code" }, { key: "comm", label: "进程", kind: "text" }, { key: "cpu_percent", label: "CPU(%)", kind: "number" }, { key: "memory_percent", label: "内存(%)", kind: "number" }] },
+        { type: "resource_table", title: "内存 Top 进程", source_key: "top_mem_processes", row_action_id: "host-process-diagnose", columns: [{ key: "pid", label: "PID", kind: "code" }, { key: "comm", label: "进程", kind: "text" }, { key: "cpu_percent", label: "CPU(%)", kind: "number" }, { key: "memory_percent", label: "内存(%)", kind: "number" }] },
         { type: "artifact_viewer", title: "完整主机巡检产物" },
       ],
     },
@@ -93,6 +97,45 @@ const DEMO_L2_MANIFESTS: SkillPluginManifest[] = [
         { type: "resource_table", title: "已部署数据库、运行时与业务系统清单", source_key: "workloads", row_action_id: "workload-deep-inspect", columns: [{ key: "category", label: "分类", kind: "badge" }, { key: "name", label: "组件 / 业务系统", kind: "code" }, { key: "version", label: "版本", kind: "code" }, { key: "runtime_stack", label: "技术栈", kind: "badge" }, { key: "run_mode", label: "部署形态", kind: "badge" }] },
         { type: "resource_table", title: "挖掘标签建议（可直接同步台账）", source_key: "suggested_tags", row_action_id: "workload-tag-plan", columns: [{ key: "tag", label: "推荐标签", kind: "code" }, { key: "category", label: "标签维度", kind: "badge" }, { key: "confidence", label: "置信度", kind: "badge" }, { key: "source", label: "挖掘来源", kind: "text" }] },
         { type: "artifact_viewer", title: "完整部署挖掘产物" },
+      ],
+    },
+  },
+  {
+    api_version: "doops.sh/v1alpha1",
+    kind: "SkillPlugin",
+    plugin: {
+      id: "skill.image-registry-discovery",
+      name: "镜像与 Harbor 资产发现",
+      description: "零 Token 自动发现并扫描 Harbor 仓库与运行态容器镜像，按项目/镜像采集版本、Digest 与漏洞摘要并同步至镜像台账",
+      category: "delivery",
+      icon: "layers",
+      scenarios: ["all-in-one", "app-delivery-web", "ai-compute-cluster"],
+    },
+    capabilities: { target_modes: ["kubernetes", "docker", "linux"], requires_skills: ["image-registry-discovery"], companion_agent_skill: "image-build" },
+    ui: {
+      slots: {
+        sidebar: { enabled: false, label: "镜像资产发现", group: "extensions", order: 12 },
+        target_tab: { enabled: true, label: "镜像发现", order: 12 },
+        home_widget: { enabled: false, title: "镜像与 Harbor 资产发现", span: 1, metrics: [] },
+      },
+      inputs: [
+        { key: "SCAN_HARBOR", label: "扫描 Harbor 仓库", type: "boolean", default: true },
+        { key: "SCAN_RUNTIME", label: "扫描运行态容器镜像", type: "boolean", default: true },
+        { key: "MAX_TAGS_PER_REPO", label: "单镜像版本上限", type: "number", default: 10, min: 1, max: 50, step: 1 },
+        { key: "HARBOR_CREDENTIAL", label: "Harbor 托管凭据", type: "credential_ref", credential_use: "opaqueSecret" },
+      ],
+      presets: [
+        { id: "harbor-full-discovery", title: "全量 Harbor 与运行镜像发现", description: "零 Token 自动发现 Harbor 项目、镜像、版本与漏洞摘要，并同步更新镜像台账", mode: "script", inputs: { SCAN_HARBOR: true, SCAN_RUNTIME: true, MAX_TAGS_PER_REPO: 10 } },
+      ],
+      actions: [
+        { id: "image-vuln-plan", label: "生成镜像版本与漏洞治理方案", description: "梳理高危漏洞与版本漂移治理建议", mode: "plan", skill: "image-build", prompt_template: "请结合最新 image-registry-discovery 扫描结果梳理高危漏洞与版本漂移治理方案。" },
+      ],
+      views: [
+        { type: "kpi_grid", title: "镜像与 Harbor 资产概览", items: [{ key: "image_registries_total", label: "Harbor / 仓库源", unit: "个" }, { key: "image_projects_total", label: "项目总数", unit: "个" }, { key: "image_repositories_total", label: "镜像仓库数", unit: "个" }, { key: "image_tags_total", label: "已收录版本", unit: "个" }, { key: "image_running_repos_total", label: "运行中镜像", unit: "个" }] },
+        { type: "resource_table", title: "Harbor 项目概览", source_key: "projects", columns: [{ key: "registry", label: "仓库地址", kind: "code" }, { key: "project", label: "项目名称", kind: "code" }, { key: "visibility", label: "可见性", kind: "badge" }, { key: "repository_count", label: "镜像数", kind: "number" }, { key: "running_count", label: "运行中", kind: "number" }] },
+        { type: "resource_table", title: "镜像仓库清单", source_key: "repositories", row_action_id: "image-vuln-plan", columns: [{ key: "project", label: "项目", kind: "code" }, { key: "image_name", label: "镜像", kind: "code" }, { key: "registry", label: "仓库源", kind: "code" }, { key: "latest_tag", label: "最新版本", kind: "code" }, { key: "tag_count", label: "版本数", kind: "number" }] },
+        { type: "checks_table", title: "发现与扫描核查明细" },
+        { type: "artifact_viewer", title: "原始发现报告" },
       ],
     },
   },
@@ -493,38 +536,6 @@ const DEMO_L2_MANIFESTS: SkillPluginManifest[] = [
     api_version: "doops.sh/v1alpha1",
     kind: "SkillPlugin",
     plugin: {
-      id: "skill.inspect-ssh-host",
-      name: "远程 SSH 主机巡检",
-      description: "按只读契约核查受管 SSH 通道授权与远程主机资源安全基线，通道未授权时如实回报缺口不伪造健康",
-      category: "ops",
-      icon: "terminal",
-      scenarios: ["host-security-ops", "all-in-one"],
-    },
-    capabilities: { target_modes: ["kubernetes", "docker", "linux"], requires_skills: ["inspect-ssh-host"], companion_agent_skill: "shell" },
-    ui: {
-      slots: {
-        sidebar: { enabled: false, label: "SSH 远程巡检", group: "extensions", order: 60 },
-        target_tab: { enabled: true, label: "SSH 巡检", order: 60 },
-        home_widget: { enabled: false, title: "SSH 远程巡检", span: 1, metrics: [] },
-      },
-      inputs: [],
-      presets: [
-        { id: "ssh-channel-audit", title: "受管 SSH 通道与基线核查", description: "AI 驱动按契约核查受管 SSH 通道可用性及远程主机基线", mode: "agent", prompt: "请严格按 inspect-ssh-host Skill 核查受管 SSH 通道状态。" },
-      ],
-      actions: [
-        { id: "ssh-channel-check", label: "核查受管 SSH 授权状态", description: "只读核查 SSH 通道依赖状态与接入边界", mode: "check", skill: "shell", prompt_template: "请只读核查受管 SSH 通道可用性与接入指引。" },
-      ],
-      views: [
-        { type: "findings_list", title: "能力缺口与远程风险" },
-        { type: "checks_table", title: "SSH 通道与基线检查项" },
-        { type: "artifact_viewer", title: "SSH 巡检完整报告" },
-      ],
-    },
-  },
-  {
-    api_version: "doops.sh/v1alpha1",
-    kind: "SkillPlugin",
-    plugin: {
       id: "skill.inspect-package-vuln",
       name: "软件包与补丁基线",
       description: "零 Token 盘点核心系统组件版本、本地待升级包与重启需求",
@@ -586,6 +597,38 @@ const DEMO_L2_MANIFESTS: SkillPluginManifest[] = [
         { type: "resource_table", title: "疑似代理与穿透进程", source_key: "suspect_processes", row_action_id: "proxy-trace-check", columns: [{ key: "pid", label: "PID", kind: "code" }, { key: "comm", label: "进程名", kind: "code" }, { key: "matched", label: "命中特征", kind: "text" }, { key: "status", label: "级别", kind: "badge" }] },
         { type: "checks_table", title: "进程、端口与环境检查" },
         { type: "artifact_viewer", title: "完整代理检测报告" },
+      ],
+    },
+  },
+  {
+    api_version: "doops.sh/v1alpha1",
+    kind: "SkillPlugin",
+    plugin: {
+      id: "skill.asset-inventory",
+      name: "一句话资产编目",
+      description: "将自然语言资产需求解析为结构化查询或受控变更计划",
+      category: "ops",
+      icon: "layers",
+      scenarios: ["all-in-one", "app-delivery-web", "host-security-ops", "ai-compute-cluster"],
+    },
+    capabilities: {
+      target_modes: ["kubernetes", "docker", "linux"],
+      requires_skills: ["asset-inventory"],
+      companion_agent_skill: "shell",
+    },
+    ui: {
+      slots: {
+        sidebar: { enabled: true, label: "一句话资产编目", group: "extensions", order: 20 },
+        target_tab: { enabled: true, label: "资产编目", order: 20 },
+        home_widget: { enabled: false, title: "一句话资产编目", span: 1, metrics: [] },
+      },
+      inputs: [],
+      presets: [
+        { id: "asset-inventory-plan", title: "生成资产查询或变更预览", description: "输入一句话需求，先读取事实再生成结构化计划", mode: "agent", prompt: "请使用 asset-inventory Skill 生成资产查询或变更预览。" },
+      ],
+      actions: [],
+      views: [
+        { type: "asset_inventory", title: "一句话资产编目" },
       ],
     },
   },
@@ -806,7 +849,7 @@ function computeDemoDiff(
     .filter((id) => !Object.prototype.hasOwnProperty.call(afterOverrides, id))
     .sort()
   const affected_schedules = hide.includes("doops.inspection") || hide.includes("doops.automation")
-    ? [{ id: "sched_demo01", name: "全策略定时巡检", skills: ["inspect-vm-host"], note: "定时计划将继续按原周期运行，不会被自动停用或删除" }]
+    ? [{ id: "sched_demo01", name: "全策略定时巡检", skills: ["inspect-host"], note: "定时计划将继续按原周期运行，不会被自动停用或删除" }]
     : []
   return { show, hide, dropped_overrides, affected_schedules }
 }

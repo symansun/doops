@@ -233,6 +233,9 @@ export async function fetchAudit(
       (!params.session || e.session === params.session) &&
       (!params.action || e.action === params.action) &&
       (!params.status || e.status === params.status) &&
+      (!params.username || e.username === params.username) &&
+      (!params.token_id || e.token_id === params.token_id) &&
+      (!params.client_ip || e.client_ip === params.client_ip) &&
       (!params.correlation_id || e.correlation_id === params.correlation_id) &&
       (!params.before_id || e.id < Number(params.before_id)) &&
       (!params.since || Boolean(e.started_at && Date.parse(e.started_at) >= Date.parse(params.since))) &&

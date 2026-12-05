@@ -610,7 +610,7 @@ export function TerminalPty({
             id: buildSuggestionId(turnKey, idx, item.command),
             command: item.command,
             description: item.description,
-            risk: destructiveCommandReason(item.command),
+            risk: item.risk && item.risk.level !== "low" ? item.risk : destructiveCommandReason(item.command),
           }))
           if (opts.aiBlockId) tracker?.markBlockAiStatus(opts.aiBlockId, "answered")
           setSingleShotState({

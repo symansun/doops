@@ -5,7 +5,7 @@
 # host.disk_dedup 不确定性告警（不静默）。
 set -eu
 
-SLUG_DIR=/w/inspect-vm-host
+SLUG_DIR=/w/inspect-host
 if [ "$#" -ge 1 ]; then
   SLUG_DIR="$1"
 fi

@@ -506,7 +506,7 @@ printf '{"Name":"/web-nginx","CPUPerc":"50.00%%","MemUsage":"128MiB / 512MiB"}\n
 	client.http(t, op, "POST", monitorPath, `{"action":"collect","mode":"containers","cluster":"dev","instance":"local"}`, 200)
 	client.http(t, op, "POST", monitorPath, `{"action":"collect","mode":"k8s_pods","cluster":"dev","instance":"local","namespace":"orders"}`, 200)
 
-	// Register a CMDB machine + tag and write an older Skill-First inspect-vm-host
+	// Register a CMDB machine + tag and write an older Skill-First inspect-host
 	// snapshot to verify: (1) host bridge inherits CMDB capacity/tags and derives
 	// warning status on high utilization, (2) BuildMonitorOverview deduplicates
 	// Skill-First vs native host rows for the same target without double-counting,
@@ -530,11 +530,11 @@ printf '{"Name":"/web-nginx","CPUPerc":"50.00%%","MemUsage":"128MiB / 512MiB"}\n
 	if err := insertMonitorResourceSnapshot(t.Context(), tx, "run-older", monitorResourceSnapshot{
 		Cluster:          "dev",
 		Instance:         "local",
-		AssetID:          "inspect-vm-host",
-		AssetName:        "local (inspect-vm-host)",
+		AssetID:          "inspect-host",
+		AssetName:        "local (inspect-host)",
 		AssetKind:        "skill",
-		Strategy:         "skill:inspect-vm-host",
-		CollectorMethod:  "skill_script",
+		Strategy:         "skill:inspect-host",
+		CollectorMethod:  "agent_skill",
 		CollectedAtMs:    nowMs - 30_000,
 		Status:           "ok",
 		CPUCores:         &olderUsed,
@@ -610,7 +610,7 @@ printf '{"Name":"/web-nginx","CPUPerc":"50.00%%","MemUsage":"128MiB / 512MiB"}\n
 				t.Fatalf("expected bridged app latency 12.5ms, got %+v", r.ResponseTimeMs)
 			}
 		}
-		if r.AssetKind == "skill" && r.AssetID == "inspect-vm-host" {
+		if r.AssetKind == "skill" && r.AssetID == "inspect-host" {
 			foundSkillHost = true
 		}
 	}
@@ -619,7 +619,7 @@ printf '{"Name":"/web-nginx","CPUPerc":"50.00%%","MemUsage":"128MiB / 512MiB"}\n
 			foundContainer, foundK8sPodsApp, foundHost, foundApp, overview.Resources)
 	}
 	if foundSkillHost {
-		t.Fatalf("expected older skill:inspect-vm-host snapshot to be deduplicated against fresher native host snapshot; resources=%+v", overview.Resources)
+		t.Fatalf("expected older skill:inspect-host snapshot to be deduplicated against fresher native host snapshot; resources=%+v", overview.Resources)
 	}
 	if overview.Summary.TotalCPUCores != 8 {
 		t.Fatalf("expected deduplicated TotalCPUCores=8 (no double-counting), got %v", overview.Summary.TotalCPUCores)

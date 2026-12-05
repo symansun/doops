@@ -88,14 +88,31 @@ export function targetMatchesPluginModes(
   return modes.includes(normalized)
 }
 
-// §3.2 #4: Custom L2 plugins are mounted into Sidebar / Home / Target tabs ONLY
-// for their owner (owner_is_me === true), never polluting admins' navigation with
-// other users' custom Skill plugins.
+// Declarative L2 plugins visible inside 「应用中心」 (App Center), preserving
+// strict per-user isolation (system plugins + signed-in user's own custom plugins).
 export function isDeclarativePluginVisibleInNav(plugin: PluginView): boolean {
-  if (plugin.tier !== "declarative" || !plugin.effective || !plugin.manifest) return false
+  if (plugin.tier !== "declarative" || !plugin.effective || !plugin.manifest || Boolean(plugin.manifest_error)) {
+    return false
+  }
   return plugin.scope === "system" || plugin.owner_is_me === true
 }
 
+export function resolveAppCenterPlugins(
+  state: PluginStateResponse | null | undefined,
+): PluginView[] {
+  if (!state) return []
+  return state.plugins
+    .filter((plugin) => isDeclarativePluginVisibleInNav(plugin))
+    .sort((a, b) => {
+      const orderA = a.manifest?.ui.slots.sidebar?.order ?? 100
+      const orderB = b.manifest?.ui.slots.sidebar?.order ?? 100
+      if (orderA !== orderB) return orderA - orderB
+      return a.id.localeCompare(b.id)
+    })
+}
+
+// Retained for backward-compatible manifest metadata inspection; declarative L2
+// plugins are now launched from 「应用中心」 rather than injected into the left sidebar.
 export function resolveDeclarativeSidebarPlugins(
   state: PluginStateResponse | null | undefined,
 ): PluginView[] {
@@ -288,6 +305,7 @@ export function pluginOwningAssetArea(area: AssetArea): PluginOwnerRef | null {
       const p = PLUGIN_BY_ID.get("doops.cmdb")
       return p ? toOwnerRef(p) : null
     }
+    case "apps":
     case "plugins":
     case "skills":
     case "mcp":
@@ -302,6 +320,7 @@ export function pluginOwningCatalogKind(kind: CatalogKind): PluginOwnerRef | nul
     case "website": id = "doops.website"; break
     case "k8s": id = "doops.k8s"; break
     case "image": id = "doops.image"; break
+    case "repository": id = "doops.delivery"; break
     case "credentials": return null
   }
   const p = id ? PLUGIN_BY_ID.get(id) : null
@@ -416,23 +435,8 @@ export function resolveConsoleNavItems({
     })
   }
 
-  // Phase 2: mount enabled declarative L2 plugins into 「场景扩展」 (extensions).
-  if (pluginsReady && pluginState) {
-    for (const plugin of resolveDeclarativeSidebarPlugins(pluginState)) {
-      const label = plugin.manifest?.ui.slots.sidebar?.label || plugin.name
-      items.push({
-        entry: {
-          id: plugin.id,
-          label,
-          destination: { view: "plugin", pluginId: plugin.id },
-        },
-        pluginId: plugin.id,
-        icon: plugin.manifest?.plugin.icon || "layers",
-        disabled: false,
-      })
-    }
-  }
-
+  // Declarative L2 plugins are no longer injected into the fixed left sidebar;
+  // users browse and launch all enabled L2 apps from Core Shell 「应用中心」 (app-center).
   return items
 }
 

@@ -74,9 +74,11 @@ gateway store: backend=mysql address=10.0.0.12:3306 database=doops_gateway data_
 
 ## 5. 数据落在哪
 
-- **库内**：全部业务表（用户、授权、审计、巡检计划与运行、指标时序、凭据元数据与密文、资源清单等）与 `gateway_schema_migrations` 台账。
+- **库内**：全部业务表（用户、授权、审计、Skill-First 巡检计划与运行、指标时序、凭据元数据与密文、资源清单等）与 `gateway_schema_migrations` 台账。
 - **磁盘**：`DOOPS_GATEWAY_DATA_DIR` 下的 Skill 包与巡检产物（`artifacts/<日期>/<run_id>/item_<id>/`，单文件上限 256 KiB，内容与库内索引的 sha256/字节数一一对应）。
 - **为什么不能只备份库**：产物正文在磁盘、索引在库内。只还原库会让详情页出现 `artifact_state=missing`（保留策略与删除都会这样显式呈现，不会假装正常）；只还原磁盘则索引对不上。库与目录必须成对备份、成对还原。
+
+已有数据库升级时，Gateway 会在启动阶段把旧资产巡检计划、运行、检查项和证据一次性迁入 `monitor_schedules`、`monitor_runs`、`monitor_run_items`，然后删除旧表。迁移后的计划默认停用，重新启用前必须绑定 Skill。旧 generation、repair 和 evidence 回执会写入迁移运行的 `checks_json` 与 `evidence_json`，迁移失败会阻止 Gateway 启动。
 
 保留策略（都会打日志）：
 

@@ -199,6 +199,9 @@ func (h *GatewayHub) materializeCredentialVersionAttempt(
 		CredentialType: resource.Type, Scope: ref.Scope, RequiredKeys: requiredKeys,
 		Payload: json.RawMessage(payload),
 	}
+	if resource.Type == CredentialTypeModelProvider && resource.Scope == CredentialScopePersonal {
+		request.ModelOwnerID = strings.TrimSpace(resource.OwnerID)
+	}
 	for _, option := range options {
 		if option != nil {
 			option(&request)
@@ -391,9 +394,13 @@ func credentialReferenceFromRequest(request CredentialMaterializeRequest) Creden
 
 func credentialMaterializationContextKey(request CredentialMaterializeRequest) string {
 	scopeJSON, _ := json.Marshal(normalizeCredentialGrantScope(request.Scope))
-	return strings.Join([]string{
+	parts := []string{
 		request.Cluster, request.Instance, request.GrantID, string(scopeJSON),
-	}, "\x00")
+	}
+	if request.RuntimeEnvOnly && strings.TrimSpace(request.SessionID) != "" {
+		parts = append(parts, "runtime-env", strings.TrimSpace(request.SessionID))
+	}
+	return strings.Join(parts, "\x00")
 }
 
 func credentialOperationErrorCategory(err error) string {

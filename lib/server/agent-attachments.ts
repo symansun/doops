@@ -16,6 +16,7 @@ export interface AgentAttachmentScope {
   cluster: string
   instance: string
   sessionId: string
+  clientHeaders?: Record<string, string>
 }
 
 export interface AgentAttachmentReference {
@@ -38,7 +39,7 @@ export async function requireVisibleAgentAttachmentTarget(scope: AgentAttachment
   let response: Response
   try {
     response = await fetch(`${scope.gateway}/v1/targets`, {
-      headers: { Authorization: `Bearer ${scope.token}` },
+      headers: { ...(scope.clientHeaders || {}), Authorization: `Bearer ${scope.token}` },
       cache: "no-store", redirect: "manual", signal,
     })
   } catch {

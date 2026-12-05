@@ -10,8 +10,11 @@ function resolveSkillPath(segments?: string[]): string | null {
   if (!segments || segments.length === 0) {
     return "/v1/skills"
   }
-  if (segments.length === 1 && SAFE_SLUG.test(segments[0])) {
+  if (segments.length === 1 && (SAFE_SLUG.test(segments[0]) || segments[0] === "run")) {
     return `/v1/skills/${segments[0]}`
+  }
+  if (segments.length === 2 && SAFE_SLUG.test(segments[0]) && segments[1] === "targets") {
+    return `/v1/skills/${segments[0]}/targets`
   }
   return null
 }
@@ -32,3 +35,4 @@ async function handleSkills(req: Request, ctx: { params: Promise<{ path?: string
 
 export const GET = handleSkills
 export const POST = handleSkills
+export const PUT = handleSkills

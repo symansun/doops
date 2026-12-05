@@ -1,7 +1,8 @@
 import { consoleFetch, httpGatewayErrorMessage, readJsonObject } from "./network-error.ts"
 import type { Target } from "./gateway"
 
-export type AssetEndpoint = "catalog" | "cluster-profiles" | "records" | "workspace" | "machines" | "clusters" | "node-links" | "dashboard" | "systems" | "topology" | "coverage" | "monitor" | "inspections" | "machine-diagnostics" | "target-manifest"
+export type AssetEndpoint = "catalog" | "images" | "cluster-profiles" | "workspace" | "machines" | "clusters" | "node-links" | "dashboard" | "systems" | "topology" | "coverage" | "monitor" | "inspections" | "machine-diagnostics" | "target-manifest"
+export type AssetMutationEndpoint = Extract<AssetEndpoint, "catalog" | "workspace" | "machines" | "systems">
 
 export interface ManifestResource {
   ref: string
@@ -12,6 +13,9 @@ export interface ManifestResource {
   observed_at?: string
   reason?: string
   can_register?: boolean
+  credential_type?: string
+  uses?: string[]
+  attributes?: Record<string, string>
 }
 
 export interface TargetManifestResponse {
@@ -71,4 +75,17 @@ export async function assetRequest<T>(kind: AssetEndpoint, body?: object, query?
     throw new AssetRequestError("读取资产返回了无效响应", 502)
   }
   return data as T
+}
+
+export function assetMutationEndpoint(kind: string): AssetMutationEndpoint | null {
+  const normalized = kind.trim().replace(/^\/+/, "").replace(/^v1\/assets\//, "")
+  switch (normalized) {
+    case "catalog":
+    case "workspace":
+    case "machines":
+    case "systems":
+      return normalized
+    default:
+      return null
+  }
 }

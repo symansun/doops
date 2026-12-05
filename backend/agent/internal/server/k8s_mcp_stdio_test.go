@@ -101,6 +101,66 @@ func TestK8SMCPStdioExposesBoundedDomainTools(t *testing.T) {
 	}
 }
 
+func TestK8SMCPStdioHidesKubernetesToolsWhenAPIUnavailable(t *testing.T) {
+	stubKubernetesProbe(t, false)
+	input := strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}` + "\n",
+	)
+	var output bytes.Buffer
+	if err := RunK8SMCPStdio(input, &output); err != nil {
+		t.Fatalf("run MCP server: %v", err)
+	}
+	response := decodeK8SMCPResponse(t, output.Bytes())
+	result, _ := response["result"].(map[string]interface{})
+	tools, _ := result["tools"].([]interface{})
+	names := make([]string, 0, len(tools))
+	for _, value := range tools {
+		tool, _ := value.(map[string]interface{})
+		names = append(names, tool["name"].(string))
+	}
+	if strings.Join(names, ",") != "web_read,web,kb_read" {
+		t.Fatalf("unavailable Kubernetes target exposed Kubernetes tools: %#v", names)
+	}
+}
+
+func TestK8SMCPStdioRejectsKubernetesToolsWhenAPIUnavailable(t *testing.T) {
+	stubKubernetesProbe(t, false)
+	for _, testCase := range []struct {
+		name      string
+		arguments string
+	}{
+		{name: "k8s_read", arguments: `{"operation":"get","kind":"pod","resource":"app"}`},
+		{name: "helm", arguments: `{"operation":"uninstall","release":"app","namespace":"apps"}`},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			input := strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"` + testCase.name + `","arguments":` + testCase.arguments + "}}\n")
+			var output bytes.Buffer
+			if err := runK8SMCPStdioContext(t.Context(), input, &output, func() (string, error) {
+				return "capability-test", nil
+			}); err != nil {
+				t.Fatalf("run MCP server: %v", err)
+			}
+			response := decodeK8SMCPResponse(t, output.Bytes())
+			result, _ := response["result"].(map[string]interface{})
+			if result["isError"] != true {
+				t.Fatalf("unavailable Kubernetes tool was not rejected: %#v", response)
+			}
+			facts := result
+			if testCase.name == "helm" {
+				facts, _ = result["structuredContent"].(map[string]interface{})
+			}
+			if facts["errorCode"] != "kubernetes_unavailable" || facts["phase"] != "validation" || facts["executionStarted"] != false {
+				t.Fatalf("missing Kubernetes capability facts: %#v", result)
+			}
+			content, _ := result["content"].([]interface{})
+			text := content[0].(map[string]interface{})["text"].(string)
+			if !strings.Contains(text, "kubernetes_unavailable") {
+				t.Fatalf("root cause was hidden: %q", text)
+			}
+		})
+	}
+}
+
 func TestK8SMCPStdioExposesIndependentDoSQLTools(t *testing.T) {
 	input := strings.NewReader(
 		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}` + "\n",

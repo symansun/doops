@@ -1,0 +1,173 @@
+apiVersion: doops.sh/v1alpha1
+kind: SkillPlugin
+plugin:
+  id: skill.asset-inventory
+  name: 资产编目与变更计划
+  description: 将一句话资产需求解析为结构化查询或变更计划，复用现有资产接口并在预览确认后受审计写入
+  category: ops
+  icon: layers
+  scenarios:
+    - all-in-one
+    - app-delivery-web
+    - host-security-ops
+    - ai-compute-cluster
+capabilities:
+  target_modes:
+    - kubernetes
+    - docker
+    - linux
+ui:
+  slots:
+    sidebar:
+      enabled: true
+      label: 资产编目
+      group: extensions
+      order: 20
+    target_tab:
+      enabled: true
+      label: 资产编目
+      order: 20
+    home_widget:
+      enabled: true
+      title: 资产编目
+      span: 1
+      metrics:
+        - key: asset_total
+          label: 资产总数
+          unit: "项"
+          aggregate: latest
+        - key: asset_coverage_pct
+          label: 覆盖率
+          unit: "%"
+          aggregate: latest
+        - key: asset_plan_pending
+          label: 待确认计划
+          unit: "项"
+          aggregate: latest
+    ask_presets:
+      - title: 盘点目标资产
+        description: 读取当前目标的资产目录、关联和覆盖状态
+        prompt: 请使用 asset-inventory Skill 解析这句话，先通过现有 /v1/assets/* 接口只读盘点当前目标资产，按资产类型、状态、版本和覆盖缺口输出结构化 JSON；不要执行 SQL、不要读取凭据、不要写入台账。
+      - title: 生成变更计划
+        description: 基于当前事实生成可审阅的资产差异计划
+        prompt: 请使用 asset-inventory Skill 把用户需求解析为结构化变更计划，先读取当前资产与 revision，再输出 before、changes、impact、expected_revision、verification 和 rollback；只预览，不执行写入，严禁 SQL 和凭据载荷。
+  inputs:
+    - key: ASSET_SCOPE
+      label: 资产范围
+      description: 控制只读盘点和计划的范围
+      type: select
+      default: target
+      options:
+        - value: target
+          label: 当前目标
+        - value: directory
+          label: 全局目录
+        - value: all
+          label: 目标与目录
+    - key: INCLUDE_TOPOLOGY
+      label: 包含拓扑
+      description: 是否读取拓扑、关联和覆盖证据
+      type: boolean
+      default: true
+    - key: REQUIRE_PREVIEW
+      label: 强制预览
+      description: 变更动作是否必须先生成预览计划
+      type: boolean
+      default: true
+  presets:
+    - id: target-asset-read
+      title: 当前目标只读盘点
+      description: 读取当前目标的机器、集群、系统和目录资产
+      mode: agent
+      prompt: 请按 asset-inventory Skill 的一句话解析契约，只读查询当前目标资产，使用已授权的 /v1/assets/* 接口，输出资产列表、状态、revision、覆盖缺口和 checks。空结果、接口错误或授权不足必须显式返回，禁止猜测和静默失败。
+      inputs:
+        ASSET_SCOPE: target
+        INCLUDE_TOPOLOGY: true
+        REQUIRE_PREVIEW: true
+    - id: directory-asset-read
+      title: 全局目录检索
+      description: 只读检索可见资产目录并按条件归并
+      mode: agent
+      prompt: 请按 asset-inventory Skill 只读检索可见全局资产目录，按用户的一句话条件归并 machine、cluster、system、database、website、image、repository 记录，保留来源 endpoint、revision、状态和错误，不执行写入。
+      inputs:
+        ASSET_SCOPE: directory
+        INCLUDE_TOPOLOGY: false
+        REQUIRE_PREVIEW: true
+    - id: change-plan-preview
+      title: 变更计划预览
+      description: 读取当前版本并生成待确认的结构化变更计划
+      mode: agent
+      prompt: 请按 asset-inventory Skill 先读取当前资产和 revision，再把用户的一句话需求转换为结构化变更计划。必须展示 before、changes、impact、expected_revision、verification、rollback 和 plan_id，只停在 previewed，等待用户明确确认后再执行。
+      inputs:
+        ASSET_SCOPE: target
+        INCLUDE_TOPOLOGY: true
+        REQUIRE_PREVIEW: true
+  actions:
+    - id: asset-read
+      label: 只读盘点资产
+      description: 通过现有资产接口读取目录、关联、拓扑和覆盖证据
+      mode: check
+      skill: asset-inventory
+      prompt_template: 请使用 asset-inventory Skill 只读盘点选定范围的资产，复用现有 /v1/assets/* 接口，输出资产事实、来源 endpoint、revision、checks 和 errors。严禁 SQL、凭据、旁路接口和静默失败。
+    - id: asset-plan
+      label: 生成变更计划
+      description: 根据当前资产事实输出结构化差异、影响、验证和回滚计划
+      mode: plan
+      skill: asset-inventory
+      prompt_template: 请使用 asset-inventory Skill 先读取当前值和 revision，再生成结构化变更计划。必须包含 plan_id、endpoint、method、scope、before、changes、impact、expected_revision、verification 和 rollback，只预览不写入，严禁 SQL 与凭据载荷。
+    - id: asset-apply
+      label: 应用已确认计划
+      description: 仅提交与当前预览摘要一致且已明确确认的受审计资产变更
+      mode: apply
+      skill: asset-inventory
+      prompt_template: 请使用 asset-inventory Skill 仅在用户明确确认同一个 plan_id 或预览摘要后应用计划。提交前重新校验目标、权限和 expected_revision，复用现有 /v1/assets/* 写接口，完成后回读验证并返回 audit。确认缺失、预览过期、版本冲突或接口失败时停止，严禁 SQL、凭据和静默成功。
+  views:
+    - type: kpi_grid
+      title: 资产概览
+      items:
+        - key: asset_total
+          label: 资产总数
+          unit: "项"
+        - key: asset_coverage_pct
+          label: 覆盖率
+          unit: "%"
+        - key: asset_plan_pending
+          label: 待确认计划
+          unit: "项"
+    - type: resource_table
+      title: 资产目录明细
+      source_key: assets
+      row_action_id: asset-read
+      columns:
+        - key: asset_id
+          label: 资产 ID
+          kind: code
+        - key: kind
+          label: 类型
+          kind: badge
+        - key: name
+          label: 名称
+          kind: text
+        - key: environment
+          label: 环境
+          kind: text
+        - key: cluster
+          label: 集群
+          kind: text
+        - key: instance
+          label: 实例
+          kind: text
+        - key: status
+          label: 状态
+          kind: badge
+        - key: revision
+          label: 版本
+          kind: number
+    - type: checks_table
+      title: 目录核查明细
+    - type: findings_list
+      title: 覆盖缺口与冲突
+    - type: artifact_viewer
+      title: 结构化计划与审计结果
+    - type: asset_inventory
+      title: 一句话资产编目

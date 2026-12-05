@@ -80,9 +80,6 @@ function describeMonitorError(err: unknown): string {
   if (code === "strategies_removed" || message.includes("strategies_removed") || message.includes("strategies 已移除")) {
     return "巡检能力已改为由 Skill 包提供，请刷新后重新发起"
   }
-  if (code === "ssh_hosts_removed" || message.includes("ssh_hosts_removed") || message.includes("ssh_hosts 已移除")) {
-    return "SSH 主机巡检已改为由 inspect-ssh-host Skill 包提供，请刷新后重新发起"
-  }
   return message
 }
 
@@ -212,7 +209,7 @@ export function MonitorTaskWorkspace({
         setPlatformSkills(fetchedSkills)
         if (!quickSkillsInitialized && fetchedSkills.length > 0) {
           const defaultSkill =
-            fetchedSkills.find((s) => s.enabled && s.slug === "inspect-vm-host") ||
+            fetchedSkills.find((s) => s.enabled && s.slug === "inspect-host") ||
             fetchedSkills.find((s) => s.enabled)
           setQuickSkills(defaultSkill ? [defaultSkill.slug] : [])
           setQuickSkillsInitialized(true)

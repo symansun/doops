@@ -17,7 +17,7 @@ func TestMaterializedBuiltinScriptsAreExecutable(t *testing.T) {
 		t.Fatalf("open store: %v", err)
 	}
 	defer store.Close()
-	for _, slug := range []string{"inspect-vm-host", "inspect-container-runtime"} {
+	for _, slug := range []string{"inspect-host", "inspect-container-runtime"} {
 		script := filepath.Join(store.skillStorageRoot(), slug, "scripts", "inspect.sh")
 		info, err := os.Stat(script)
 		if err != nil {

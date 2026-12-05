@@ -13,6 +13,7 @@ import { isDemoAllowed } from "@/lib/demo-policy"
 import { DEMO_TOKEN } from "@/lib/demo"
 import { errorAfterRefresh, reconcileSelected, reconcileTargets, workspaceTargets, type TargetRef, type RefreshTrigger } from "@/lib/console-refresh"
 import { assetRequest, setDemoAssetsActive } from "@/lib/assets"
+import { buildCatalogAssetPrompt, buildManifestResourcePrompt } from "@/lib/asset-agent-link"
 import { NETWORK_FAILURE_MESSAGE, subscribeNetworkStatus } from "@/lib/network-error"
 import { CONSOLE_HOME, assetKinds, credentialsDestination, targetTabLabel, type AdminTab, type AgentOverviewSubTab, type AutomationSubTab, type CatalogKind, type AssetArea, type ConsoleNavEntry, type ConsoleView, type DeploySection, type PluginCenterSubTab, type ResourceMonitorSubTab, type TargetTab as Tab } from "@/lib/console-views"
 import { buildAdminRedirectUrl, buildConsoleSearch, parseConsoleSearch } from "@/lib/console-url"
@@ -70,7 +71,6 @@ import { KnowledgeBase } from "./knowledge-base"
 import { AuditPanel } from "./audit-panel"
 import { CredentialPanel } from "./credential-panel"
 import { ResourceCatalogPanel, resourceAddress, type CatalogRow } from "./resource-catalog-panel"
-import { LegacyAssetNotes } from "./legacy-asset-notes"
 import { AssetInventory, assetReturnLabel, type AssetPage } from "./asset-inventory"
 import { AgentDirectory } from "./agent-asset-scope"
 import { AgentOverviewPanel } from "./agent-overview-panel"
@@ -108,6 +108,7 @@ const DatabaseCompare = dynamic(() => import("./database-compare").then((m) => m
 const WebsitePanel = dynamic(() => import("./website-panel").then((m) => m.WebsitePanel), { loading: pluginPanelLoading("网站工作台") })
 const K8sPanel = dynamic(() => import("./k8s-panel").then((m) => m.K8sPanel), { loading: pluginPanelLoading("Kubernetes 面板") })
 const ImagePanel = dynamic(() => import("./image-panel").then((m) => m.ImagePanel), { loading: pluginPanelLoading("镜像工作台") })
+const ImageLedgerPanel = dynamic(() => import("./image-ledger-panel").then((m) => m.ImageLedgerPanel), { loading: pluginPanelLoading("镜像台账") })
 const AgentMonitor = dynamic(() => import("./asset-monitor-panel").then((m) => m.AgentMonitor), { loading: pluginPanelLoading("资源监控") })
 const SkillPluginHost = dynamic(() => import("./plugins/skill-plugin-host").then((m) => m.SkillPluginHost), { loading: pluginPanelLoading("声明式插件工作台") })
 
@@ -178,6 +179,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   const [splitRightPct, setSplitRightPct] = useState(45)
   const splitContainerRef = useRef<HTMLDivElement | null>(null)
   const [aiComposerPrefill, setAiComposerPrefill] = useState<ComposerPrefill | undefined>(undefined)
+  const pendingAskPrefill = useRef<{ targetKey: string; sessionId: string; text: string } | null>(null)
   const [terminalAiNotice, setTerminalAiNotice] = useState("")
   const terminalRunning = useRef(false)
   const [view, setView] = useState<ConsoleView>(CONSOLE_HOME)
@@ -356,7 +358,18 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     }
   }, [agentRuntime, tab, terminalAiOpen, view])
   useEffect(() => {
-    setAiComposerPrefill(undefined)
+    const pending = pendingAskPrefill.current
+    if (pending && pending.targetKey === selected?.key && pending.sessionId === sessionId) {
+      pendingAskPrefill.current = null
+      setAiComposerPrefill({
+        id: crypto.randomUUID(),
+        sessionId,
+        text: pending.text,
+        mode: "append",
+      })
+    } else {
+      setAiComposerPrefill(undefined)
+    }
     setTerminalAiNotice("")
     setAskFocusedToolId(undefined)
   }, [selected?.key, sessionId])
@@ -847,6 +860,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     setNeedsTarget(false)
     if (!opts?.preserveOrigin) setAssetOrigin(null)
     setView("assets")
+    if (area === "apps") return openAssetPage({ section: "apps" })
     if (isPluginCenterArea(area)) {
       if (area === "plugins") return openAssetPage({ section: "plugins", sub: opts?.sub ?? "scenarios" })
       if (area === "skills") return openAssetPage({ section: "skills" })
@@ -1034,6 +1048,34 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     selectTab("ask")
   }
 
+  function openTargetAskWithPrompt(target: Target, prompt: string, origin?: AssetPage | null) {
+    if (target.status === "offline") {
+      setError(`目标 ${target.cluster}/${target.instance} 当前离线，无法发送到 AI 助手`)
+      return
+    }
+    const sameTarget = selected?.key === target.key
+    if (!sameTarget) {
+      if (!selectTarget(target)) return
+      const nextSessionId = randomSession()
+      setSessionId(nextSessionId)
+      pendingAskPrefill.current = { targetKey: target.key, sessionId: nextSessionId, text: prompt }
+    } else {
+      if (agentRuntime) setOpenedAgentRuntime(agentRuntime)
+      setAiComposerPrefill({
+        id: crypto.randomUUID(),
+        sessionId,
+        text: prompt,
+        mode: "append",
+      })
+    }
+    setError("")
+    if (origin && session) {
+      setAssetOrigin({ page: origin, targetKey: target.key, scope: consoleScopeKey(session) })
+    }
+    openView("console")
+    selectTab("ask")
+  }
+
   function openTerminalWithCommand(command?: string, options?: { openAiSplit?: boolean; aiPrompt?: string }) {
     if (!selected) {
       setError("请先选择目标节点，再打开交互终端")
@@ -1161,7 +1203,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   const showAgentPanel = view === "console" && (tab === "ask" || (tab === "terminal" && terminalAiOpen)) && Boolean(onlineSelected)
   const agentBusy = agentBusyView(agentSnapshot, tab, showAgentPanel)
 
-  const resource = catalogContext && catalogContext.targetKey === selected?.key && catalogContext.sessionId === sessionId && catalogContext.row.kind === tab && catalogContext.scope === consoleScopeKey(session) ? catalogContext.row : null
+  const resource = catalogContext && catalogContext.targetKey === selected?.key && catalogContext.sessionId === sessionId && (catalogContext.row.kind as string) === tab && catalogContext.scope === consoleScopeKey(session) ? catalogContext.row : null
   const fromAsset =
     assetOrigin?.scope === consoleScopeKey(session) &&
     ((view === "console" && assetOrigin.targetKey === selected?.key && targets.some(t => t.key === selected.key && t.status !== "offline")) ||
@@ -1446,6 +1488,28 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                     defaultSourceTarget={onlineSelected}
                   />
                 </div>
+              ) : catalogKind === "image" ? (
+                <ImageLedgerPanel
+                  key={`image-ledger-${consoleScopeKey(session)}`}
+                  session={session}
+                  targets={directory}
+                  selectedTarget={onlineSelected}
+                  onOpenTargetTool={(target) => {
+                    const check = canNavigateDestination({ view: "console", tab: "image" }, pluginState, { kubernetesAvailable: target.kubernetes_available })
+                    if (!check.ok) { setError(check.reason); return }
+                    if (target.key !== selected?.key && !selectTarget(target)) return
+                    setCatalogContext(null)
+                    openView("console")
+                    selectTab("image")
+                  }}
+                  onOperate={(row, target) => {
+                    const check = canNavigateDestination({ view: "console", tab: "image" }, pluginState, { kubernetesAvailable: target.kubernetes_available })
+                    if (!check.ok) { setError(check.reason); return }
+                    if (!selectTarget(target)) return
+                    const id = randomSession(); setSessionId(id); setAssetOrigin(null); setCatalogContext({ row, targetKey: target.key, sessionId: id, scope: consoleScopeKey(session) })
+                    openView("console"); selectTab("image")
+                  }}
+                />
               ) : (
                 <>
                   <ResourceCatalogPanel
@@ -1453,7 +1517,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                     kind={catalogKind}
                     targets={directory}
                     selectedTarget={onlineSelected}
-                    onOpenTargetTool={(target) => {
+                    onOpenTargetTool={catalogKind === "repository" ? undefined : (target) => {
                       const check = canNavigateDestination({ view: "console", tab: catalogKind }, pluginState, { kubernetesAvailable: target.kubernetes_available })
                       if (!check.ok) { setError(check.reason); return }
                       if (target.key !== selected?.key && !selectTarget(target)) return
@@ -1461,14 +1525,49 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                       openView("console")
                       selectTab(catalogKind)
                     }}
-                    onOperate={(row,target)=>{
+                    onOperate={(row, target) => {
+                      if (row.kind === "repository") {
+                        openTargetAskWithPrompt(target, buildCatalogAssetPrompt(row))
+                        return
+                      }
                       const check = canNavigateDestination({ view: "console", tab: row.kind }, pluginState, { kubernetesAvailable: target.kubernetes_available })
                       if (!check.ok) { setError(check.reason); return }
                       if (!selectTarget(target)) return
-                      const id=randomSession();setSessionId(id);setAssetOrigin(null);setCatalogContext({row,targetKey:target.key,sessionId:id,scope:consoleScopeKey(session)})
-                      openView("console");selectTab(row.kind)
+                      const id = randomSession(); setSessionId(id); setAssetOrigin(null); setCatalogContext({ row, targetKey: target.key, sessionId: id, scope: consoleScopeKey(session) })
+                      openView("console"); selectTab(row.kind)
                     }}
-                  />{!session.demo && <LegacyAssetNotes key={catalogKind} kind={catalogKind}/>}
+                    onAsk={(row, target) => {
+                      openTargetAskWithPrompt(target, buildCatalogAssetPrompt(row))
+                    }}
+                    onBuildImage={catalogKind === "repository" && (!pluginState || isPluginEnabled(pluginState, "doops.image")) ? (_row, target) => {
+                      const check = canNavigateDestination({ view: "console", tab: "image" }, pluginState, { kubernetesAvailable: target.kubernetes_available })
+                      if (!check.ok) { setError(check.reason); return }
+                      if (target.key !== selected?.key && !selectTarget(target)) return
+                      setCatalogContext(null)
+                      openView("console")
+                      selectTab("image")
+                    } : undefined}
+                    onOpenCredentials={catalogKind === "repository" ? (row, target) => {
+                      if (blockTerminalSwitch()) return
+                      if (target.key !== selected?.key && !selectTarget(target)) return
+                      openView("console")
+                      selectTab("credentials")
+                      const credRef = (row.details.credential_ref ?? "").trim()
+                      setCredentialLaunch({
+                        nonce: Date.now(),
+                        initialView: "managed",
+                        focusType: "gitToken",
+                        returnTo: {
+                          view: "catalog",
+                          tab: "ask",
+                          label: "返回代码仓库台账",
+                          description: credRef
+                            ? `当前仓库「${row.name}」引用受管 Git 凭据「${credRef}」；可在此核对绑定、验证并激活后返回。`
+                            : `正在为仓库「${row.name}」管理 Git 令牌凭据（gitToken / gitCheckout）；私有仓库绑定并激活后，可在仓库台账填入凭据名。`,
+                        },
+                      })
+                    } : undefined}
+                  />
                 </>
               )}</PluginErrorBoundary>
       ) : view === "assets" ? (
@@ -1530,6 +1629,9 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             setAssetOrigin({ page: origin, targetKey: target.key, scope: consoleScopeKey(session) })
             selectTab(tab)
           }}
+          onAskAsset={(target, prompt, origin) => {
+            openTargetAskWithPrompt(target, prompt, origin)
+          }}
           onOpenMonitorTarget={(target, nextTab, origin, operationId) => {
             if (nextTab === "monitor") {
               const check = canNavigateDestination({ view: "assets", area: "monitor" }, pluginState)
@@ -1549,7 +1651,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           }}
           onDeployAgent={openAgentSetup}
           onRunningChange={setSkillRunning}
-        />{!session.demo && (assetPage.section==="clusters" || assetPage.section==="machines") && <LegacyAssetNotes key={assetPage.section} kind={assetPage.section==="clusters"?"k8s":"vm"}/>}</PluginErrorBoundary>
+        /></PluginErrorBoundary>
       ) : view === "deploy" ? (
         <PluginErrorBoundary pluginId={currentOwningPlugin?.id ?? deploySection} pluginName={currentOwningPlugin?.name} onGoHome={() => openView(CONSOLE_HOME)}>
           <DeployView section={deploySection} onSection={setDeploySection} session={session} target={onlineSelected} kubernetesAvailable={clusterAvailable} sessionId={sessionId} onEnterConsole={() => { openView("console"); refresh("user") }}
@@ -1560,10 +1662,18 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           const activeL2 = findPluginView(pluginState, activePluginId)
           if (!activeL2) {
             return (
-              <section className="min-h-0 flex-1 overflow-auto p-6">
+              <section className="min-h-0 flex-1 space-y-3 overflow-auto p-6">
                 <StatusBanner tone="warning">
-                  未找到指定的场景插件（<code>{activePluginId || "未知"}</code>），请前往插件中心确认该 Skill 是否存在。
+                  未找到指定的场景插件（<code>{activePluginId || "未知"}</code>），请前往应用中心或插件中心确认该应用是否已启用。
                 </StatusBanner>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button size="sm" variant="default" onClick={() => openAssetArea("apps")}>
+                    返回应用中心
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => openAssetArea("plugins", { sub: "scenarios" })}>
+                    前往插件中心
+                  </Button>
+                </div>
               </section>
             )
           }
@@ -1587,6 +1697,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                   openView("console")
                   selectTab("tasks")
                 }}
+                onBackToAppCenter={() => openAssetArea("apps")}
                 onOpenPluginCenter={() => openAssetArea("plugins", { sub: "scenarios" })}
               />
             </PluginErrorBoundary>
@@ -1680,6 +1791,10 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               }}
               onSelectTab={selectTab}
               onOpenResourceMonitor={() => openAssetArea("monitor", { monitorSub: "target", targetKey: selected.key })}
+              onAskManifestResource={(manifestRes) => {
+                if (!onlineSelected) return
+                openTargetAskWithPrompt(onlineSelected, buildManifestResourcePrompt(manifestRes))
+              }}
               onRunningChange={setSkillRunning}
             />
           ) : tab.startsWith("plugin:skill.") ? (
@@ -1714,6 +1829,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                       openView("console")
                       selectTab("tasks")
                     }}
+                    onBackToAppCenter={() => openAssetArea("apps")}
                     onOpenPluginCenter={() => openAssetArea("plugins", { sub: "scenarios" })}
                   />
                 </PluginErrorBoundary>
@@ -1874,6 +1990,9 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                       if (targetRoute.view === "deploy") {
                         openView("deploy")
                         setDeploySection("workload")
+                      } else if (targetRoute.view === "catalog") {
+                        openView("catalog")
+                        setCatalogKind("repository")
                       } else {
                         openView("console")
                         selectTab(targetRoute.tab)
@@ -1950,6 +2069,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             key={`ask-${selected.key}-${sessionId}`}
             session={session}
             target={selected}
+            targets={directory}
             onRunInTerminal={runInTerminal}
             runtime={agentRuntime}
             sessionId={sessionId}
@@ -1963,6 +2083,15 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             onFocusToolInTerminal={focusToolInTerminal}
             onConfigureModel={openCredentialsFromAssistant}
             onOpenCredentials={openTargetCredentialsFromAssistant}
+            onDispatchToTargetChat={(nextTarget, prompt) => {
+              openTargetAskWithPrompt(nextTarget, prompt)
+            }}
+            onOpenAutomationRun={!pluginState || isPluginEnabled(pluginState, "doops.automation") ? (runId) => {
+              setTasksSub("runs")
+              setTasksRunId(runId)
+              openView("console")
+              selectTab("tasks")
+            } : undefined}
             reconnectNonce={agentReconnectNonce}
             onSessionChange={changeSession}
             onExecRunningChange={setExecRunning}

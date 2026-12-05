@@ -16,34 +16,36 @@ DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugi
 4. **严格 CSP 不降级**：遵守 `next.config.mjs` 的生产安全响应头（无 `'unsafe-eval'`、`frame-ancestors 'none'`、`connect-src 'self'`），绝不支持在主窗口执行未受信任的第三方 JS。
 5. **双库一致与显式兼容**：SQLite 与 MySQL（8.4 / 8.0 / 5.7.22+）共享完全一致的表结构与迁移保障；新版控制台对接旧版 Gateway（`/v1/plugins` 返回 404）时显式按 `all-in-one` 兼容渲染并向管理员展示升级提示，不做静默降级。
 
+6. **包声明单一事实源**：核心内置 Skill 的 slug 索引只保留在运行时注册表中；名称、描述、分类、入口、目标形态和 MCP 依赖从 `skills_builtin/<slug>/SKILL.md` 与 `plugin.yaml` 解析。当前内置包首次升级仅缺少当前版本新增的 `plugin.yaml` 时，启动 seed 会补写嵌入包声明并保留管理员编辑内容；历史持久化系统 Skill 即使已退出当前内置目录，也按自身 `SKILL.md` 保持可读，存在声明时继续校验分类，旧数据库中声明与存储路径列为 `NULL` 时按空值读取；当前内置包的已有声明非法时直接失败，历史包的退役声明保留 `ui_manifest_error` 并保持 Skill 可读，不再依赖 Go 侧重复字段继续运行。
+
 ---
 
 ## 2. 内核与内置插件归属
 
-### 2.1 平台内核 Core Shell（11 项，不可关闭）
+### 2.1 平台内核 Core Shell（12 项，不可关闭）
 
-`home`（首页）、`overview`（Agent 概览）、`ask`（AI 助手）、`terminal`（终端）、`kb`（知识库，AI 助手默认启用 `mcp_doops_kb_read`）、`credentials`（凭据）、`audit`（审计记录）、`plugin-center`（插件中心，整合「场景与功能插件」「Skill 能力包」「MCP 工具服务」，兼容旧 `?area=skills` / `?area=mcp`）、`deploy-onboard`（首次接入）、`deploy-upgrade`（升级 Agent，[AGENTS.md](../../../AGENTS.md) 强制保留的安全升级通道）、`platform-admin`（平台管理，仅管理员）。
+`home`（首页）、`overview`（Agent 概览）、`ask`（AI 助手）、`terminal`（终端）、`kb`（知识库，AI 助手默认启用 `mcp_doops_kb_read`）、`credentials`（凭据）、`audit`（审计记录）、`app-center`（应用中心，`?view=assets&area=apps`，统一承载全部已启用的声明式 L2 看板应用，保持左侧栏固定结构）、`plugin-center`（插件中心，整合「场景与功能插件」「Skill 能力包」「MCP 工具服务」，兼容旧 `?area=skills` / `?area=mcp`）、`deploy-onboard`（首次接入）、`deploy-upgrade`（升级 Agent，[AGENTS.md](../../../AGENTS.md) 强制保留的安全升级通道）、`platform-admin`（平台管理，仅管理员）。
 
 ### 2.2 8 个 L1 第一方内置插件（`next/dynamic` 懒加载）
 
 | 插件 ID | 名称 | 接管入口 | 目标页签 | 依赖能力（仅展示就绪态） | 能力过滤 |
 |---|---|---|---|---|---|
-| `doops.inspection` | 态势感知与监控 | 态势感知、资源监控、Agent 运行监控 | `monitor` | Skill `inspect-vm-host` | — |
+| `doops.inspection` | 态势感知与监控 | 态势感知、资源监控、Agent 运行监控 | `monitor` | Skill `inspect-host` | — |
 | `doops.k8s` | Kubernetes 治理 | Kubernetes（集群台账） | `k8s` | Skill `inspect-k8s-cluster`、MCP `doops` | `kubernetes_available !== false` |
-| `doops.delivery` | 应用发布与交付 | 发布工作负载、部署包、CI/CD 接入 | `files` | MCP `doops` | 发布工作负载需 K8s |
+| `doops.delivery` | 应用发布与交付 | 代码仓库、发布工作负载、部署包、CI/CD 接入 | `files` | MCP `doops` | 发布工作负载需 K8s |
 | `doops.database` | 数据库治理 | 数据库 | `database` | Skill `inspect-database`、MCP `dosql` | — |
 | `doops.website` | 网站与服务 | 网站 | `website` | Skill `inspect-app-web`、MCP `doops` | — |
 | `doops.image` | 镜像构建与仓库 | 镜像 | `image` | Skill `inspect-container-runtime` | — |
-| `doops.cmdb` | 资产台账（CMDB） | 机器台账、业务系统（并向 Agent 概览提供「台账分配范围」页签） | — | Skill `inspect-vm-host` | — |
+| `doops.cmdb` | 资产台账（CMDB） | 机器台账、业务系统（并向 Agent 概览提供「台账分配范围」页签） | — | Skill `inspect-host`、`asset-inventory` | — |
 | `doops.automation` | 自动化与巡检 | 自动化（含兼容旧 `?area=inspection` 书签） | `tasks` | — | — |
 
-### 2.3 核心内置 L2+ 声明式能力插件（12 个 Core Builtin System Skills + `plugin.yaml`）
+### 2.3 核心内置 L2+ 声明式能力插件（11 个 Core Builtin System Skills + `plugin.yaml`）
 
-全部 12 个平台核心内置系统 Skill 均具备完整 L2+ `plugin.yaml` 产品清单（逐 Skill 详细页面与交互设计见 [SKILL_PRODUCT_DESIGN_MATRIX.md](SKILL_PRODUCT_DESIGN_MATRIX.md)）。其中 **4 个独立领域工作台**（`machine-workload-discovery`、`gpu-governance`、`host-security`、`attack-surface-scan`）开启侧栏挂载（`sidebar.enabled: true`），其余 8 个与 L1 内置模块职责重叠或专项巡检类 Skill（`inspect-*`）收口为 `sidebar.enabled: false`（继续通过「自动化」、目标页签与首页「专项能力监测」提供服务，避免侧栏被纯巡检脚本刷屏）；全部核心内置 Skill 受 `isBuiltinSystemSkill` 保护（`builtin: true`、`can_delete: false`，不可删除仅可覆盖或重置）：
+全部 11 个平台核心内置系统 Skill 均具备完整 L2+ `plugin.yaml` 产品清单（逐 Skill 详细页面与交互设计见 [SKILL_PRODUCT_DESIGN_MATRIX.md](SKILL_PRODUCT_DESIGN_MATRIX.md)）。全部已启用的声明式 L2 插件统一从 Core Shell 入口 **「应用中心」**（`app-center`，`?view=assets&area=apps`）浏览与进入，不再逐一追加到左侧导航栏；`plugin.yaml` 的 `ui.slots.sidebar` 字段继续保持解析兼容（用于排序权重等元数据，不再改写左侧栏菜单）。其中 **4 个独立领域工作台**（`machine-workload-discovery`、`gpu-governance`、`host-security`、`attack-surface-scan`）开启侧栏挂载（`sidebar.enabled: true`），其余 7 个与 L1 内置模块职责重叠或专项巡检类 Skill（`inspect-*`）收口为 `sidebar.enabled: false`（继续通过「自动化」、目标页签与首页「专项能力监测」提供服务，避免侧栏被纯巡检脚本刷屏）；全部核心内置 Skill 受 `isBuiltinSystemSkill` 保护（`builtin: true`、`can_delete: false`，不可删除仅可覆盖或重置）：
 
 | 插件 ID | 关联 Skill（伴生 Agent Skill） | 默认所属场景 | 首页卡 | 核心视图与交互能力 |
 |---|---|---|---|---|
-| `skill.inspect-vm-host` | `inspect-vm-host`（`shell`） | `host-security-ops`、`ai-compute-cluster`、`all-in-one` | ✓ | 主机 CPU/内存/去重磁盘/I/O/M1–M8 基线、`mounts` 资源表、`vm-diag`/`vm-sysctl-plan` 操作台 |
+| `skill.inspect-host` | `inspect-host`（`shell`） | `host-security-ops`、`ai-compute-cluster`、`all-in-one` | ✓ | 主机 CPU/内存/去重磁盘/I/O/M1–M8 基线、`mounts` 资源表、`vm-diag`/`vm-sysctl-plan` 操作台 |
 | `skill.machine-workload-discovery` | `machine-workload-discovery`（`shell`） | `all-in-one`、`app-delivery-web`、`host-security-ops`、`ai-compute-cluster` | — | 零 Token 挖掘数据库/运行时（Java/Python/PHP/Node/Go）/业务系统及版本、`workloads` + `suggested_tags` 双表、一键合并同步至机器台账 |
 | `skill.gpu-governance` | `gpu-governance`（`shell`） | `ai-compute-cluster`、`all-in-one` | ✓ | NVIDIA GPU 利用率/显存/温度/ECC、阈值表单、`gpus` 单卡资源表、`gpu-zombie-check`/`gpu-thermal-plan` |
 | `skill.inspect-k8s-cluster` | `inspect-k8s-cluster`（`k8s`） | `ai-compute-cluster`、`app-delivery-web`、`all-in-one` | ✓ | 仅 K8s 目标可见；Node/Pod/PVC/事件、`pod_usage` Top40 资源表、`k8s-triage`/`k8s-remediate-plan` |
@@ -52,7 +54,6 @@ DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugi
 | `skill.inspect-app-web` | `inspect-app-web`（`doweb`） | `app-delivery-web`、`all-in-one` | ✓ | 联动 `website_urls` 探活 HTTP/TLS 证书与 `nginx -t`、`endpoints` 资源表、`web-avail-check`/`web-cert-plan` |
 | `skill.attack-surface-scan` | `attack-surface-scan`（`dosecurity`） | `host-security-ops`、`app-delivery-web`、`all-in-one` | ✓ | 联动 `website_urls` 低速只读扫描 OWASP 安全头、8 类敏感路径（抗 SPA 误报零回显）、根因评分与报告导出 |
 | `skill.inspect-database` | `inspect-database`（`dosql`） | `app-delivery-web`、`all-in-one` | ✓ | AI 驱动 + `required_mcp: dosql` + `database_refs`、零明文凭据只读体检、`db-health-check`/`db-schema-plan` |
-| `skill.inspect-ssh-host` | `inspect-ssh-host`（`shell`） | `host-security-ops`、`all-in-one` | — | AI 驱动按需核查受管 `doops_ssh` 通道授权边界，未授权如实报 `managed_ssh_channel=unavailable` 绝不伪造 |
 | `skill.inspect-package-vuln` | `inspect-package-vuln`（`shell`） | `host-security-ops`、`all-in-one` | — | 零 Token 盘点 dpkg/rpm/apk 核心组件与待升级补丁、`packages` 资源表、`pkg-audit-plan`/`pkg-upgrade-apply` |
 | `skill.inspect-proxy-evasion` | `inspect-proxy-evasion`（`shell`） | `host-security-ops`、`all-in-one` | — | 零 Token 扫描代理进程/端口/脱敏环境变量、`suspect_processes` 资源表、`proxy-trace-check`/`proxy-contain-apply` |
 
@@ -61,7 +62,16 @@ DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugi
 DNS（`plugins/dodns/`）与 Email（`plugins/doemail/`）等可选运维领域能力已彻底解耦为**外部自包含可安装插件包**，不编译进 `doops-gateway`/`doops-agent` Go 二进制、不打入 Agent 基础镜像、不在核心前端硬编码字段或菜单；管理员可通过「插件中心 → 安装插件包 (.zip)」或 `POST /v1/skills`（`scope: "system"`）一键安装、按需启用与彻底卸载（`builtin: false`、`can_delete: true`）：
 
 - **自声明资产目录（`catalog_schemas[]`）**：复用 `inventory_resource_catalog`（零 DDL），以 `kind = "plugin:<slug>:<key>"` 动态存储并校验（字段类型仅限 `domain | host | ip | port | label | enum`，严格拒收含 `secret`/`token`/`password`/`key` 等敏感命名键）；巡检执行时自动批量注入 `DOOPS_PLUGIN_*` 环境变量，前端 `<InlineCatalogManager>` 完全按 `manifest.catalog_schemas` 动态渲染表单与列表。
-- **插件自带独立 MCP Server（`mcp_server`）**：插件包内可随附独立 stdio MCP 脚本（如 `${SKILL_DIR}/mcp/server.py` / `server.mjs`），管理员安装/启停/卸载系统插件时由 Gateway 自动向 `platform_mcp_servers` 完成注册、同步开关与清理（严禁覆盖内核 `doops`/`dosql`、严禁 `sh`/`bash` 命令与 `${SKILL_DIR}` 路径逃逸）；Agent 侧 `mcp_agent.go` 安全展开 `${SKILL_DIR}` 并经 `customSyncedMCPToolsForServer(skill)` 将外部插件的 `ask --apply` 工具边界严格隔离在「自身 MCP + 受审计 `Bash`」，不泄漏任何核心写 MCP 或其他插件工具。
+- **插件自带独立 MCP Server（`mcp_server`）**：插件包内可随附独立 stdio MCP 脚本（如 `${SKILL_DIR}/mcp/server.py` / `server.mjs`），管理员安装/启停/卸载系统插件时由 Gateway 自动向 `platform_mcp_servers` 完成注册、同步开关与清理（严禁覆盖内核 `doops`/`dosql`、严禁 `sh`/`bash` 命令与 `${SKILL_DIR}` 路径逃逸）；Agent 侧 `mcp_agent.go` 安全展开 `${SKILL_DIR}`，按 `target_modes`、`read_tools` 与 `apply_tools` 计算目标形态和会话级工具边界，将外部插件的 `ask --apply` 隔离在「自身声明 MCP + 受审计 `Bash`」，不泄漏任何核心写 MCP 或其他插件工具。
+
+Core MCP 与外部插件 MCP 使用同一工具协议，但拥有不同的注册边界：`doops`/`dosql` 的工具由 Go Core contract 驱动并在启动 seed 校验；插件 MCP 的工具只能来自自身 `plugin.yaml` 的 `read_tools`/`apply_tools` 与现场 `tools/list` 的交集。
+
+### 2.5 Core MCP 与外部插件 MCP 的边界
+
+- **Core MCP**：`doops` 与 `dosql` 是平台执行内核的一部分，负责目标授权、凭据边界、审计、变更前校验、变更后验证与回滚证据。它们使用 MCP 协议提供工具，但工具处理器、参数 schema、目标形态门禁和运行时 attestation 必须由 Go 确定性代码实现。
+- **外部插件 MCP**：`plugins/<slug>/plugin.yaml` 声明独立 MCP Server、`target_modes`、`read_tools` 与 `apply_tools`；Gateway 持久化声明，Agent 只暴露目标形态匹配、声明允许且现场 `tools/list` 已探测到的工具。外部插件不能通过返回额外工具扩大权限，也不能注册 `doops`/`dosql` Core 域。
+- **AI 原生分工**：AI 读取 Skill 包、规划步骤、选择已授权工具、关联结果并生成解释；内核代码只决定“能否执行、对哪个目标执行、使用哪些凭据、留下什么证据”。把领域知识写进 Skill 包，把安全边界留在确定性内核，避免把授权逻辑交给提示词或模型。
+- **注册期一致性**：Gateway 启动 seed 会校验 Core MCP 声明与实际 `tools/list` 定义集合；不一致直接阻断启动。存量系统 Skill 包首次升级时若仅缺少当前版本新增的 `plugin.yaml`，启动会补写嵌入包中的声明并保留管理员编辑的 `SKILL.md` 与附件；已有声明非法时仍直接阻断启动。插件 MCP 的探测结果只用于收窄到声明白名单，不会把探测结果反向提升为授权。
 
 ---
 
@@ -71,17 +81,17 @@ DNS（`plugins/dodns/`）与 Email（`plugins/doemail/`）等可选运维领域�
 
 | 场景 ID | 名称 | 默认启用的 L1 插件 | 默认启用的核心内置 L2+ 插件 |
 |---|---|---|---|
-| `all-in-one` | 全功能模式（存量升级默认） | 全部 8 个 L1 插件 | 全部 12 个核心内置 L2+ 插件（含 8 个首页卡片）；已安装的外部 `opt_in: true` 插件默认关闭、按需启用 |
-| `ai-compute-cluster` | AI 算力 / 高校集群 | `doops.inspection`、`doops.k8s`、`doops.cmdb`、`doops.automation` | `skill.inspect-vm-host`、`skill.machine-workload-discovery`、`skill.gpu-governance`、`skill.inspect-k8s-cluster`、`skill.host-security`（5 个） |
+| `all-in-one` | 全功能模式（存量升级默认） | 全部 8 个 L1 插件 | 全部 11 个核心内置 L2+ 插件（含 8 个首页卡片）；已安装的外部 `opt_in: true` 插件默认关闭、按需启用 |
+| `ai-compute-cluster` | AI 算力 / 高校集群 | `doops.inspection`、`doops.k8s`、`doops.cmdb`、`doops.automation` | `skill.inspect-host`、`skill.machine-workload-discovery`、`skill.gpu-governance`、`skill.inspect-k8s-cluster`、`skill.host-security`（5 个） |
 | `app-delivery-web` | 应用交付与 Web 运维 | `doops.inspection`、`doops.k8s`、`doops.delivery`、`doops.database`、`doops.website`、`doops.image`、`doops.automation` | `skill.machine-workload-discovery`、`skill.inspect-k8s-cluster`、`skill.inspect-container-runtime`、`skill.inspect-app-web`、`skill.attack-surface-scan`、`skill.inspect-database`（6 个） |
-| `host-security-ops` | 主机与安全合规运维 | `doops.inspection`、`doops.cmdb`、`doops.automation` | `skill.inspect-vm-host`、`skill.machine-workload-discovery`、`skill.host-security`、`skill.inspect-container-runtime`、`skill.attack-surface-scan`、`skill.inspect-ssh-host`、`skill.inspect-package-vuln`、`skill.inspect-proxy-evasion`（8 个） |
+| `host-security-ops` | 主机与安全合规运维 | `doops.inspection`、`doops.cmdb`、`doops.automation` | `skill.inspect-host`、`skill.machine-workload-discovery`、`skill.host-security`、`skill.inspect-container-runtime`、`skill.attack-surface-scan`、`skill.inspect-package-vuln`、`skill.inspect-proxy-evasion`（7 个） |
 | `minimal-workbench` | 极简 AI + 终端工作台 | 无（仅保留 Core Shell） | — |
 
 ### 3.2 生效公式与写入语义
 
 - **L1 内置插件 `P`**：`effective(P) = (P ∈ overrides) ? overrides[P].enabled : (P ∈ scenario(active).defaults)`。
 - **系统 L2 插件 `skill.S`（`scope == "system"`）**：`effective(skill.S) = skill(S).enabled ∧ ui_manifest_valid(S) ∧ ((skill.S ∈ overrides) ? overrides[skill.S].enabled : (!manifest.plugin.opt_in ∧ (manifest.scenarios 为空 ∨ active ∈ manifest.scenarios)))`。当 `plugin.opt_in: true` 时不允许同时声明 `scenarios[]`，默认在所有场景下 `scenario_default = false`，仅当管理员通过「插件中心」显式打开开关（写入覆盖）后挂载。
-- **自定义 L2 插件 `skill.S`（`scope == "custom"`）**：`effective(skill.S) = skill(S).enabled ∧ ui_manifest_valid(S)`，不进入 `platform_plugin_overrides`，且仅向所有者本人（`owner_is_me === true`）返回与挂载至侧栏「场景扩展」（绝不污染管理员或其他用户的导航；管理员仍可在「Skill 能力包」查看全站自定义 Skill）。
+- **自定义 L2 插件 `skill.S`（`scope == "custom"`）**：`effective(skill.S) = skill(S).enabled ∧ ui_manifest_valid(S)`，不进入 `platform_plugin_overrides`，且仅向所有者本人（`owner_is_me === true`）返回并在「应用中心」展示（绝不污染管理员或其他用户的导航；管理员仍可在「Skill 能力包」查看全站自定义 Skill）。对于定时巡检（`POST /v1/monitor/schedules` 与 `scheduled` 调度器），自定义 Skill 严格失败关闭：仅当创建者为平台管理员、本人拥有该自定义 Skill、`scope_mode == "targets"` 且所选目标均已通过 `SkillAllowedOnTarget` 持久化绑定时才允许创建与执行；非管理员、他人自定义 Skill、非 `targets` 范围（`all_online`/`tags`）或未绑定目标一律拒绝（`custom_skill_schedule_forbidden` / `custom_skill_schedule_requires_targets` / `skill_target_not_bound`）。
 - **`apply_scenario`**：更新 `scenario_id`，清空全部 `platform_plugin_overrides`，`revision + 1`。
 - **`set_plugin`**：接受内置 L1 `doops.*` 或已存在且具备有效 `plugin.yaml` 的系统 L2 `skill.<slug>`（拒绝 Core ID 与自定义 L2 Skill）。若目标值等于当前场景默认值则删除覆盖行，否则写入覆盖行，`revision + 1`。
 - **`clear_override`**：管理员清理 `stale_overrides` 中的陈旧 ID，`revision + 1`。
@@ -107,7 +117,7 @@ DNS（`plugins/dodns/`）与 Email（`plugins/doemail/`）等可选运维领域�
 - **`ui.actions[]`（上限 6 项）**：声明就地受控操作面板动作（`mode: check | plan | apply`，绑定 `skill`、可选 `credential_use` 与 `prompt_template`），通过既有受审计 `doops_agent_prompt` 流式返回真实执行证据，绝不绕过 `doagentAllowedTools` 变更白名单。
 - **`capabilities.catalog_inputs[]`（仅系统 Skill 生效）**：由 Gateway 通用声明式注册表（`plugin_catalog_inputs.go`）统一校验并单次批量查询核心 `inventory_resource_catalog`（`website`/`database`/`image`），白名单支持 `website_urls`（`DOOPS_INSPECT_URLS`）、`website_domains`（`DOOPS_INSPECT_DOMAINS`）、`database_refs`（`DOOPS_CATALOG_DATABASES`）与 `image_refs`（`DOOPS_CATALOG_IMAGES`），自定义 Skill 绝不触发目录自动注入；可选 `capabilities.companion_agent_skill` 声明伴生 Agent 运维 Skill。
 - **`catalog_schemas[]`（上限 4 组，每组 1..6 字段）**：允许任意外部插件自声明领域资产目录 Schema，零 DDL 存储于 `inventory_resource_catalog`（`kind = "plugin:<slug>:<key>"`），`env_var` 须匹配 `^DOOPS_PLUGIN_[A-Z0-9_]{1,40}$`，字段类型仅限 `domain | host | ip | port | label | enum` 且强制拒收含 `secret`/`password`/`token`/`key`/`credential` 等敏感命名键，安装后由 `<InlineCatalogManager>` 动态渲染表单并在系统插件执行时自动注入 `DOOPS_PLUGIN_*`。
-- **`mcp_server`（可选，单插件最多 1 个）**：允许外部插件声明随包附带的独立 stdio MCP（如 `command: python3` / `node`，`args: ["${SKILL_DIR}/mcp/server.py"]`）或受控 HTTP/SSE MCP；严格禁止使用内核保留标识 `doops`/`dosql`、禁止 `sh`/`bash` 等 shell 解释器命令、禁止 `${SKILL_DIR}` 路径逃逸与内联密钥参数。管理员安装、启停或卸载系统插件时由 Gateway 自动同步至 `platform_mcp_servers`。
+- **`mcp_server`（可选，单插件最多 1 个）**：允许外部插件声明随包附带的独立 stdio MCP（如 `command: python3` / `node`，`args: ["${SKILL_DIR}/mcp/server.py"]`）或受控 HTTP/SSE MCP；严格禁止使用内核保留标识 `doops`/`dosql`、禁止 `sh`/`bash` 等 shell 解释器命令、禁止 `${SKILL_DIR}` 路径逃逸与内联密钥参数。`target_modes` 约束 MCP 允许运行的目标形态，`read_tools` 与 `apply_tools` 是该 MCP 的授权声明，分别约束普通会话和 `--apply` 会话。Gateway 将三组声明同步到 `platform_mcp_servers`，Agent 只把目标形态匹配且同时出现在声明集合与现场 `tools/list` 探测结果中的工具加入白名单，未声明工具即使被探测到也不会获得调用权限。管理员安装、启停或卸载系统插件时由 Gateway 自动同步至 `platform_mcp_servers`。
 
 ### 4.3 `inputs` 全链路执行与 `credential_ref` 安全边界（T2）
 
@@ -115,7 +125,7 @@ DNS（`plugins/dodns/`）与 Email（`plugins/doemail/`）等可选运维领域�
   - **单 Skill 硬约束**：传入非空 `inputs` 但 `len(skills) != 1` 时返回 `400 inputs_require_single_skill`。
   - **强校验与防泄露**：未声明键返回 `400 unknown_plugin_input`；类型/范围/枚举违规或疑似内联凭据明文返回 `400 invalid_plugin_input`。
   - **`credential_ref` 失败关闭**：名称须为合法小写资源名（否则 `400 plugin_credential_ref_invalid`），必须已激活、有已发布 active 版本且已授权绑定到本次运行范围内的每一个目标（否则 `400 plugin_credential_ref_unbound` 或 `403 monitor_target_forbidden`）；定时计划在运行期按目标复检绑定状态；全链路**只传递凭据资源名，绝不解密或传递凭据载荷**。
-- **注入方式**：脚本直跑经 `skillScriptCommand` 以 `shellSingleQuote` 注入 `export DOOPS_INPUT_<KEY>='<escaped>'`（经 `sanitizeSecretText` 脱敏并记录在受审计 `doops_shell` 与 `evidence.inputs`）；AI 驱动模式以定界块 `<<DOOPS_INPUTS>>...<<END_DOOPS_INPUTS>>` 附加至提示词末尾。
+- **注入方式**：Gateway 将通过校验的输入以结构化定界块 `<<DOOPS_INPUTS>>...<<END_DOOPS_INPUTS>>` 附加至 doagent 提示词，并在 `evidence.inputs` 中记录脱敏值。
 
 ---
 
@@ -138,7 +148,7 @@ DNS（`plugins/dodns/`）与 Email（`plugins/doemail/`）等可选运维领域�
 ## 6. 前端运行时契约
 
 - **防闪烁启动与同步**：登录态就绪后优先读取 `sessionStorage` 缓存渲染侧栏，携带 `If-None-Match` 增量刷新（window focus + 60s 轮询），登出清缓存。
-- **路由与插槽**：侧栏「场景扩展」（`extensions`）挂载已启用的系统 L2+ 与本人自定义 L2 插件（`?view=plugin&plugin=skill.<slug>`）；目标概览与目标页签支持按 `capabilities.target_modes` 过滤的 `plugin:skill.<slug>`；首页可插拔 `<HomePluginWidgetGrid>` 无硬上限截断（默认展示前 6 张并可一键展开全部，支持分类筛选与自定义显示/隐藏），按 32 对/批并发拉取 `/api/monitor/metrics/latest?pairs=...`（8s 超时独立降级）。
+- **路由与插槽**：左侧栏结构固定，不再把声明式 L2 插件逐项追加进侧栏；「场景与扩展」分组固定展示 Core Shell 入口 **「应用中心」**（`app-center`，`?view=assets&area=apps`）与 **「插件中心」**（`plugin-center`）。所有已启用且可见的系统/外部/本人自定义 L2 插件均在「应用中心」按卡片画廊呈现并支持一键进入（`?view=plugin&plugin=skill.<slug>` 直达书签继续兼容；查看任一 L2 看板时侧栏自动高亮「应用中心」，`<SkillPluginHost>` 顶栏提供「← 返回应用中心」）；目标概览与目标页签支持按 `capabilities.target_modes` 过滤的 `plugin:skill.<slug>`；首页可插拔 `<HomePluginWidgetGrid>` 无硬上限截断（默认展示前 6 张并可一键展开全部，支持分类筛选与自定义显示/隐藏），按 32 对/批并发拉取 `/api/monitor/metrics/latest?pairs=...`（8s 超时独立降级）。
 - **`<SkillPluginHost>` 渲染与诚实空态**：由 `next/dynamic` 懒加载并包裹 `<PluginErrorBoundary>`；当 `kpi_grid` 声明的指标键在本次运行中未产出时，明确显示「本次运行未输出 `<key>`」，绝不伪造 `0`。
 - **停用态与跨页守卫**：访问已停用 L1/L2 URL 时拦截渲染 `<PluginDisabledState>`；页内中途被停用保留当前页并顶部提醒；所有跨视图跳转经 `canNavigateDestination` 统一守卫。
 

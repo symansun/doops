@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -169,11 +170,11 @@ func TestExternalPluginFullLifecycleDoDNSAndDoEmail(t *testing.T) {
 	}
 
 	dodnsMCP, err := store.GetPlatformMCPServer(ctx, TokenAuth{UserID: "system"}, "dodns")
-	if err != nil || !dodnsMCP.Enabled || dodnsMCP.Command != "python3" || len(dodnsMCP.Args) != 1 || dodnsMCP.Args[0] != "${SKILL_DIR}/mcp/server.py" {
+	if err != nil || !dodnsMCP.Enabled || dodnsMCP.Command != "python3" || len(dodnsMCP.Args) != 1 || dodnsMCP.Args[0] != "${SKILL_DIR}/mcp/server.py" || !slices.Equal(dodnsMCP.TargetModes, []string{"kubernetes", "docker", "linux"}) || !slices.Equal(dodnsMCP.ReadTools, []string{"query", "check_recursion", "zone_render", "zone_check"}) || !slices.Contains(dodnsMCP.ApplyTools, "record_add") {
 		t.Fatalf("auto-registered dodns MCP mismatch: rec=%+v err=%v", dodnsMCP, err)
 	}
 	doemailMCP, err := store.GetPlatformMCPServer(ctx, TokenAuth{UserID: "system"}, "doemail")
-	if err != nil || !doemailMCP.Enabled || doemailMCP.Command != "node" || len(doemailMCP.Args) != 1 || doemailMCP.Args[0] != "${SKILL_DIR}/mcp/server.mjs" {
+	if err != nil || !doemailMCP.Enabled || doemailMCP.Command != "node" || len(doemailMCP.Args) != 1 || doemailMCP.Args[0] != "${SKILL_DIR}/mcp/server.mjs" || !slices.Equal(doemailMCP.TargetModes, []string{"kubernetes", "docker", "linux"}) || !slices.Contains(doemailMCP.ReadTools, "dns_plan") || !slices.Contains(doemailMCP.ApplyTools, "account_create_plan") {
 		t.Fatalf("auto-registered doemail MCP mismatch: rec=%+v err=%v", doemailMCP, err)
 	}
 
@@ -351,7 +352,7 @@ func TestExternalPluginFullLifecycleDoDNSAndDoEmail(t *testing.T) {
 	// 9. Negative security contracts:
 	//    (a) Core builtin system skill cannot be deleted even by admin (409).
 	delBuiltin := doPluginRequest(t, mux, http.MethodPost, "/v1/skills", adminTok, map[string]any{
-		"action": "delete", "slug": "inspect-vm-host",
+		"action": "delete", "slug": "inspect-host",
 	}, nil)
 	if delBuiltin.Code != http.StatusConflict || !strings.Contains(delBuiltin.Body.String(), "system_skill_protected") {
 		t.Fatalf("delete builtin system skill = %d (%s), want 409 system_skill_protected", delBuiltin.Code, delBuiltin.Body.String())

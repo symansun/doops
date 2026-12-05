@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"net/http"
 	"os"
 	"path"
@@ -62,6 +63,8 @@ type platformSkillRecord struct {
 	RunCount        int                 `json:"run_count"`
 	CanEdit         bool                `json:"can_edit"`
 	CanDelete       bool                `json:"can_delete"`
+	TargetMode      string              `json:"target_mode"`
+	TargetBindings  []monitorTargetRef  `json:"target_bindings"`
 	UIManifestJSON  string              `json:"ui_manifest_json,omitempty"`
 	UIManifestError string              `json:"ui_manifest_error,omitempty"`
 	HasUIPlugin     bool                `json:"has_ui_plugin,omitempty"`
@@ -158,9 +161,9 @@ func sanitizeSkillFiles(files []platformSkillFile) ([]platformSkillFile, int, er
 	return out, totalBytes, nil
 }
 
-// Deterministic vs AI-driven execution is a property of the Skill package, not
-// of a parallel builtin_strategy / strategy_id channel (SKILL_FIRST_INSPECTION_SPEC.md
-// 2.3, defect D9).
+// Skills are loaded and executed by doagent on the target Agent. The package
+// metadata remains available to the Gateway for validation, authorization and
+// evidence only.
 const (
 	skillExecModeAuto   = "auto"
 	skillExecModeScript = "script"
@@ -209,31 +212,7 @@ func resolveSkillExecMode(skillMD, entrypoint string) string {
 	}
 }
 
-// resolveSkillDispatchMode is the single dispatch decision for a Skill run.
-// A Skill with a deterministic entrypoint runs as a script; auto mode defers to
-// the AI-driven path when the caller supplied a custom prompt or command.
-func resolveSkillDispatchMode(sk platformSkillRecord, hasCustomAction bool) string {
-	entrypoint := strings.TrimSpace(sk.Entrypoint)
-	if entrypoint == "" {
-		entrypoint = findSkillExecutableScript(sk)
-	}
-	if entrypoint == "" {
-		return skillExecModeAgent
-	}
-	switch sk.ExecMode {
-	case skillExecModeAgent:
-		return skillExecModeAgent
-	case skillExecModeScript:
-		return skillExecModeScript
-	default:
-		if hasCustomAction {
-			return skillExecModeAgent
-		}
-		return skillExecModeScript
-	}
-}
-
-// shellSingleQuote renders s as a single POSIX shell word.
+// shellSingleQuote renders a value as one POSIX shell word for the managed SSH relay.
 func shellSingleQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
 }
@@ -241,7 +220,8 @@ func shellSingleQuote(s string) string {
 // SeedBuiltinSystemSkills indexes every builtin Skill package and materializes
 // its real directory under <dbDir>/skills/<slug>/. An existing package on disk
 // is authoritative and is never overwritten here, so an admin edit survives a
-// restart; only a first-time (or missing) package is written from the embed.
+// restart. Legacy packages missing the embedded plugin manifest receive that
+// declaration during migration before the package is validated.
 func (s *GatewayStore) SeedBuiltinSystemSkills(ctx context.Context) error {
 	nowMs := time.Now().UnixMilli()
 	for _, spec := range builtinSystemSkills {
@@ -250,6 +230,10 @@ func (s *GatewayStore) SeedBuiltinSystemSkills(ctx context.Context) error {
 			return err
 		}
 		storageDir, effectiveMD, effectiveFiles, err := s.materializeBuiltinSkillPackage(ctx, spec, skillMD, files)
+		if err != nil {
+			return err
+		}
+		metadata, err := parseBuiltinSkillPackageMetadata(spec.Slug, effectiveMD, effectiveFiles)
 		if err != nil {
 			return err
 		}
@@ -281,7 +265,7 @@ func (s *GatewayStore) SeedBuiltinSystemSkills(ctx context.Context) error {
 			target:    []string{"slug"},
 			doNothing: true,
 		}),
-			spec.Slug, spec.Name, spec.Description, spec.Category,
+			spec.Slug, metadata.Name, metadata.Description, metadata.Category,
 			dbSkillMD, dbFilesJSON, fileCount, storageDir, sha, nowMs, nowMs, uiManifestJSON, uiManifestErrStr)
 		if err != nil {
 			return err
@@ -315,6 +299,13 @@ func (s *GatewayStore) materializeBuiltinSkillPackage(ctx context.Context, spec 
 		return "", skillMD, files, nil
 	}
 	if diskMD, diskFiles, ok := s.readSkillFilesFromDisk(spec.Slug); ok {
+		migratedFiles := mergeEmbeddedBuiltinManifest(diskFiles, files)
+		if len(migratedFiles) != len(diskFiles) {
+			if _, err := s.writeSkillFilesToDisk(spec.Slug, diskMD, migratedFiles); err != nil {
+				return "", "", nil, err
+			}
+		}
+		diskFiles = migratedFiles
 		return "skills/" + spec.Slug, diskMD, diskFiles, nil
 	}
 	effectiveMD := skillMD
@@ -327,10 +318,29 @@ func (s *GatewayStore) materializeBuiltinSkillPackage(ctx context.Context, spec 
 			effectiveFiles = dbFiles
 		}
 	}
+	effectiveFiles = mergeEmbeddedBuiltinManifest(effectiveFiles, files)
 	if _, err := s.writeSkillFilesToDisk(spec.Slug, effectiveMD, effectiveFiles); err != nil {
 		return "", "", nil, err
 	}
 	return "skills/" + spec.Slug, effectiveMD, effectiveFiles, nil
+}
+
+func mergeEmbeddedBuiltinManifest(files, embeddedFiles []platformSkillFile) []platformSkillFile {
+	for _, file := range files {
+		if isPluginManifestFilePath(file.Path) {
+			return files
+		}
+	}
+	for _, file := range embeddedFiles {
+		if !isPluginManifestFilePath(file.Path) {
+			continue
+		}
+		merged := append([]platformSkillFile(nil), files...)
+		merged = append(merged, file)
+		sort.Slice(merged, func(i, j int) bool { return merged[i].Path < merged[j].Path })
+		return merged
+	}
+	return files
 }
 
 // storedBuiltinSkillContent returns the body an older build persisted in SQLite.
@@ -454,10 +464,6 @@ func (s *GatewayStore) ListPlatformSkills(ctx context.Context, auth TokenAuth, s
 		where = append(where, "scope=?")
 		args = append(args, scopeFilter)
 	}
-	if categoryFilter != "" {
-		where = append(where, "category=?")
-		args = append(args, categoryFilter)
-	}
 	if !isAdmin {
 		where = append(where, "(scope='system' OR owner_id=?)")
 		args = append(args, auth.UserID)
@@ -485,10 +491,30 @@ func (s *GatewayStore) ListPlatformSkills(ctx context.Context, auth TokenAuth, s
 		return nil, err
 	}
 	rows.Close()
+	filtered := out[:0]
 	for i := range out {
-		s.reconcileSkillDiskState(ctx, &out[i], includeBody)
+		if includeBody {
+			if err := s.loadSkillDiskState(&out[i], true); err != nil {
+				return nil, err
+			}
+		}
+		if categoryFilter != "" && out[i].Category != categoryFilter {
+			continue
+		}
+		filtered = append(filtered, out[i])
 	}
-	return out, nil
+	s.hydrateSkillTargetPolicies(ctx, auth, isAdmin, filtered)
+	if !isAdmin {
+		visible := make([]platformSkillRecord, 0, len(filtered))
+		for _, rec := range filtered {
+			if rec.Scope == "system" && rec.TargetMode == skillTargetModeTargets && len(rec.TargetBindings) == 0 {
+				continue
+			}
+			visible = append(visible, rec)
+		}
+		filtered = visible
+	}
+	return filtered, nil
 }
 
 func (s *GatewayStore) GetPlatformSkill(ctx context.Context, auth TokenAuth, slug string) (platformSkillRecord, error) {
@@ -504,8 +530,15 @@ func (s *GatewayStore) GetPlatformSkill(ctx context.Context, auth TokenAuth, slu
 	if !isAdmin && rec.Scope != "system" && rec.OwnerID != auth.UserID {
 		return platformSkillRecord{}, sql.ErrNoRows
 	}
-	s.reconcileSkillDiskState(ctx, &rec, true)
-	return rec, nil
+	if err := s.loadSkillDiskState(&rec, true); err != nil {
+		return platformSkillRecord{}, err
+	}
+	single := []platformSkillRecord{rec}
+	s.hydrateSkillTargetPolicies(ctx, auth, isAdmin, single)
+	if !isAdmin && single[0].Scope == "system" && single[0].TargetMode == skillTargetModeTargets && len(single[0].TargetBindings) == 0 {
+		return platformSkillRecord{}, sql.ErrNoRows
+	}
+	return single[0], nil
 }
 
 type skillRowScanner interface {
@@ -514,21 +547,25 @@ type skillRowScanner interface {
 
 func (s *GatewayStore) scanPlatformSkillRow(sc skillRowScanner, userID string, isAdmin bool, includeBody bool) (platformSkillRecord, error) {
 	var (
-		rec        platformSkillRecord
-		enabled    int
-		skillMD    string
-		filesJSON  string
-		fileCount  int
-		storageDir string
+		rec            platformSkillRecord
+		enabled        int
+		skillMD        string
+		filesJSON      string
+		fileCount      int
+		storageDir     sql.NullString
+		uiManifestJSON sql.NullString
+		uiManifestErr  sql.NullString
 	)
 	if err := sc.Scan(
 		&rec.Slug, &rec.Name, &rec.Description, &rec.Scope, &rec.Category,
 		&enabled, &skillMD, &filesJSON, &fileCount, &storageDir, &rec.SHA256, &rec.OwnerID, &rec.OwnerName,
 		&rec.CreatedAtMs, &rec.UpdatedAtMs, &rec.LastRunAtMs, &rec.RunCount,
-		&rec.UIManifestJSON, &rec.UIManifestError,
+		&uiManifestJSON, &uiManifestErr,
 	); err != nil {
 		return rec, err
 	}
+	rec.UIManifestJSON = uiManifestJSON.String
+	rec.UIManifestError = uiManifestErr.String
 	rec.Enabled = enabled != 0
 	var legacyFiles []platformSkillFile
 	if filesJSON != "" && filesJSON != "[]" {
@@ -558,13 +595,47 @@ func (s *GatewayStore) scanPlatformSkillRow(sc skillRowScanner, userID string, i
 	return rec, nil
 }
 
-// reconcileSkillDiskState loads disk-backed Skill bodies and, when manual disk
-// edits changed the package SHA-256, re-parses plugin.yaml and refreshes the DB
-// index after any open SQL rows cursor has been closed.
-func (s *GatewayStore) reconcileSkillDiskState(ctx context.Context, rec *platformSkillRecord, includeBody bool) {
+// loadSkillDiskState loads the effective Skill package into the returned record.
+// Reads never repair or rewrite the platform_skills index.
+func (s *GatewayStore) loadSkillDiskState(rec *platformSkillRecord, includeBody bool) error {
 	diskMD, diskFiles, ok := s.readSkillFilesFromDisk(rec.Slug)
 	if !ok {
-		return
+		return nil
+	}
+	if rec.Scope == "system" && isBuiltinSystemSkill(rec.Slug) {
+		metadata, err := parseBuiltinSkillPackageMetadata(rec.Slug, diskMD, diskFiles)
+		if err != nil {
+			return err
+		}
+		rec.Name = metadata.Name
+		rec.Description = metadata.Description
+		rec.Category = metadata.Category
+	} else if rec.Scope == "system" {
+		name, description := parseSkillFrontmatter(diskMD)
+		if strings.TrimSpace(name) == "" || strings.TrimSpace(description) == "" {
+			return fmt.Errorf("legacy_system_skill_invalid_frontmatter: %s", rec.Slug)
+		}
+		rec.Name = strings.TrimSpace(name)
+		rec.Description = strings.TrimSpace(description)
+		manifest, manifestJSON, manifestErr := parseSkillUIManifestFromFiles(rec.Slug, diskFiles)
+		if manifestErr != nil {
+			rec.UIManifestJSON = ""
+			rec.UIManifestError = manifestErr.Error()
+		} else {
+			rec.UIManifestJSON = manifestJSON
+			rec.UIManifestError = ""
+		}
+		if manifest != nil {
+			category, err := platformSkillCategoryFromPluginCategory(manifest.Plugin.Category)
+			if err != nil {
+				rec.UIManifestJSON = ""
+				rec.UIManifestError = err.Error()
+				manifest = nil
+			}
+			if manifest != nil {
+				rec.Category = category
+			}
+		}
 	}
 	diskSHA := computeSkillSHA256(diskMD, diskFiles)
 	if diskSHA != rec.SHA256 {
@@ -578,19 +649,17 @@ func (s *GatewayStore) reconcileSkillDiskState(ctx context.Context, rec *platfor
 		rec.FileCount = len(diskFiles)
 		rec.UIManifestJSON = newManifestJSON
 		rec.UIManifestError = newErrStr
-		if s.db != nil {
-			_, _ = s.db.ExecContext(ctx, `UPDATE platform_skills SET sha256=?, file_count=?, ui_manifest_json=?, ui_manifest_error=? WHERE slug=?`,
-				diskSHA, len(diskFiles), newManifestJSON, newErrStr, rec.Slug)
-		}
 	}
+	effectiveMD, effectiveFiles := diskMD, diskFiles
 	if includeBody {
 		rec.SkillMD = diskMD
 		rec.Files = diskFiles
-		rec.FileCount = len(diskFiles)
-		rec.Entrypoint = resolveSkillEntrypoint(rec.SkillMD, rec.Files)
-		rec.ExecMode = resolveSkillExecMode(rec.SkillMD, rec.Entrypoint)
 	}
+	rec.FileCount = len(diskFiles)
+	rec.Entrypoint = resolveSkillEntrypoint(effectiveMD, effectiveFiles)
+	rec.ExecMode = resolveSkillExecMode(effectiveMD, rec.Entrypoint)
 	rec.HasUIPlugin = rec.UIManifestJSON != "" && rec.UIManifestError == ""
+	return nil
 }
 
 func (s *GatewayStore) UpsertPlatformSkill(ctx context.Context, rec platformSkillRecord) (platformSkillRecord, error) {
@@ -650,7 +719,18 @@ func (s *GatewayStore) UpsertPlatformSkill(ctx context.Context, rec platformSkil
 		enabledInt, dbSkillMD, dbFilesJSON, rec.FileCount, storageDir, rec.SHA256, rec.OwnerID, rec.OwnerName,
 		rec.CreatedAtMs, rec.UpdatedAtMs, rec.LastRunAtMs, rec.RunCount, rec.UIManifestJSON, rec.UIManifestError,
 	)
-	return rec, err
+	if err != nil {
+		return rec, err
+	}
+	mode, bindings, policyErr := s.GetSkillTargetPolicy(ctx, rec.Slug, rec.Scope)
+	if policyErr == nil {
+		rec.TargetMode = mode
+		rec.TargetBindings = bindings
+	} else {
+		rec.TargetMode = defaultSkillTargetMode(rec.Scope)
+		rec.TargetBindings = []monitorTargetRef{}
+	}
+	return rec, nil
 }
 
 func (s *GatewayStore) TogglePlatformSkill(ctx context.Context, slug string, enabled bool) error {
@@ -683,6 +763,7 @@ func (s *GatewayStore) DeletePlatformSkill(ctx context.Context, slug string) err
 		_ = os.RemoveAll(filepath.Join(root, slug))
 	}
 	s.cleanupSkillPluginOverride(ctx, slug)
+	s.DeleteSkillTargetPolicy(ctx, slug)
 	return nil
 }
 
@@ -727,6 +808,9 @@ func (s *GatewayStore) reconcilePluginDeclaredMCPServer(
 		Enabled:         enabled,
 		AutoStart:       true,
 		ToolTimeoutSecs: ms.ToolTimeoutSecs,
+		TargetModes:     append([]string(nil), nextManifest.Capabilities.TargetModes...),
+		ReadTools:       append([]string(nil), ms.ReadTools...),
+		ApplyTools:      append([]string(nil), ms.ApplyTools...),
 		OwnerID:         ownerID,
 		OwnerName:       ownerName,
 	})
@@ -745,7 +829,7 @@ func (s *GatewayStore) RecordPlatformSkillRun(ctx context.Context, slugs []strin
 }
 
 type skillMutationRequest struct {
-	Action      string              `json:"action"` // upsert | toggle | delete | reset_system | sync
+	Action      string              `json:"action"` // upsert | toggle | delete | reset_system | sync | set_targets | run
 	Slug        string              `json:"slug"`
 	Name        string              `json:"name,omitempty"`
 	Description string              `json:"description,omitempty"`
@@ -754,7 +838,9 @@ type skillMutationRequest struct {
 	Enabled     *bool               `json:"enabled,omitempty"`
 	SkillMD     string              `json:"skill_md,omitempty"`
 	Files       []platformSkillFile `json:"files,omitempty"`
+	TargetMode  string              `json:"target_mode,omitempty"`
 	Targets     []monitorTargetRef  `json:"targets,omitempty"`
+	Prompt      string              `json:"prompt,omitempty"`
 }
 
 func writeSkillHTTPError(w http.ResponseWriter, status int, code, msg string) {
@@ -773,6 +859,14 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 	switch r.Method {
 	case http.MethodGet:
 		if subPath != "" {
+			if targetSlug, suffix, hasSlash := strings.Cut(subPath, "/"); hasSlash {
+				if suffix == "targets" {
+					h.handleSkillTargetsGet(w, r, auth, targetSlug)
+					return
+				}
+				writeSkillHTTPError(w, 404, "skill_route_invalid", "不支持的 Skill 路径")
+				return
+			}
 			if !skillSlugPattern.MatchString(subPath) {
 				writeSkillHTTPError(w, 400, "invalid_skill_slug", "Skill 标识仅支持小写字母、数字和连字符")
 				return
@@ -827,8 +921,16 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 		}
 		writeJSONHTTP(w, resp)
 
+	case http.MethodPut:
+		targetSlug, suffix, hasSlash := strings.Cut(subPath, "/")
+		if !hasSlash || suffix != "targets" {
+			writeSkillHTTPError(w, 405, "method_not_allowed", "仅支持 PUT /v1/skills/<slug>/targets")
+			return
+		}
+		h.handleSkillTargetsPut(w, r, auth, targetSlug)
+
 	case http.MethodPost:
-		if subPath != "" {
+		if subPath != "" && subPath != "run" {
 			writeSkillHTTPError(w, 405, "method_not_allowed", "不支持对该路径 POST")
 			return
 		}
@@ -841,24 +943,34 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 		}
 		isAdmin := h.store.UserIsPlatformAdmin(auth.UserID)
 		action := strings.TrimSpace(req.Action)
-		if action == "" {
+		if subPath == "run" {
+			action = "run"
+		} else if action == "" {
 			action = "upsert"
 		}
 		slug := strings.ToLower(strings.TrimSpace(req.Slug))
-		auditID, _ := h.store.StartAudit(AuditEvent{
-			UserID:         auth.UserID,
-			TokenID:        auth.TokenID,
+		if action == "set_targets" {
+			h.executeSkillSetTargets(w, r, auth, slug, req.TargetMode, req.Targets)
+			return
+		}
+		auditID, startErr := h.store.StartAudit(AuditEvent{
 			Action:         GatewayAction("skill:" + action),
 			Session:        "skills-registry",
 			CommandSummary: fmt.Sprintf("action=%s slug=%s", action, slug),
-		})
+		}.withAuth(auth))
+		if startErr != nil {
+			writeSkillHTTPError(w, http.StatusServiceUnavailable, "audit_unavailable", "审计服务不可用，已拒绝 Skill 变更")
+			return
+		}
 		auditStatus := "success"
 		auditErr := ""
 		defer func() {
 			if auditID <= 0 {
 				return
 			}
-			_ = h.store.FinishAudit(auditID, AuditFinish{Status: auditStatus, Error: auditErr})
+			if err := h.store.FinishAudit(auditID, AuditFinish{Status: auditStatus, Error: auditErr}); err != nil {
+				log.Printf("[gateway] skill audit finish failed: id=%d action=%s err=%v", auditID, action, err)
+			}
 		}()
 		writeSkillMutationError := func(status int, code, msg string) {
 			auditStatus = "error"
@@ -909,6 +1021,22 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 					return
 				}
 				scope = "system"
+			}
+			if exists && scope == "system" && len(cleanFiles) == 0 {
+				for _, file := range existing.Files {
+					if isPluginManifestFilePath(file.Path) {
+						cleanFiles = append(cleanFiles, file)
+						break
+					}
+				}
+				filesBytes = 0
+				for _, file := range cleanFiles {
+					filesBytes += len(file.Content)
+				}
+			}
+			if len(req.SkillMD)+filesBytes > maxSkillTotalBytes {
+				writeSkillMutationError(400, "skill_total_too_large", "Skill 总大小超过 1 MiB 限制")
+				return
 			}
 
 			fmName, fmDesc := parseSkillFrontmatter(req.SkillMD)
@@ -1061,9 +1189,17 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 				writeSkillMutationError(403, "skill_owner_required", "无权删除其他用户的自定义 Skill")
 				return
 			}
+			prevMode, prevBoundTargets, _ := h.store.GetSkillTargetPolicy(r.Context(), slug, existing.Scope)
 			if err := h.store.DeletePlatformSkill(r.Context(), slug); err != nil {
 				writeSkillMutationError(503, "skill_delete_failed", "删除 Skill 失败")
 				return
+			}
+			if prevMode == skillTargetModeTargets {
+				for _, t := range prevBoundTargets {
+					if h.getAgent(t.Cluster, t.Instance) != nil {
+						_ = h.removeSkillFromAgent(r.Context(), auth, t, slug)
+					}
+				}
 			}
 			if existing.Scope == "system" {
 				if m := decodeStoredSkillUIManifest(existing.UIManifestJSON); m != nil && m.MCPServer != nil {
@@ -1095,13 +1231,18 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 				writeSkillMutationError(500, "builtin_skill_load_failed", "加载系统内置 Skill 包失败")
 				return
 			}
+			metadata, err := parseBuiltinSkillPackageMetadata(found.Slug, builtinMD, builtinFiles)
+			if err != nil {
+				writeSkillMutationError(500, "builtin_skill_metadata_invalid", "系统内置 Skill 包元数据无效")
+				return
+			}
 			existing, _ := h.store.GetPlatformSkill(r.Context(), TokenAuth{UserID: "system"}, slug)
 			saved, err := h.store.UpsertPlatformSkill(r.Context(), platformSkillRecord{
 				Slug:        found.Slug,
-				Name:        found.Name,
-				Description: found.Description,
+				Name:        metadata.Name,
+				Description: metadata.Description,
 				Scope:       "system",
-				Category:    found.Category,
+				Category:    metadata.Category,
 				Enabled:     true,
 				SkillMD:     builtinMD,
 				Files:       builtinFiles,
@@ -1127,21 +1268,29 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 			}
 			writeJSONHTTP(w, map[string]any{"results": results})
 
+		case "run":
+			status, code, msg := h.handleSkillActionRun(w, r, auth, slug, req.Targets, req.Prompt)
+			if status != 200 {
+				writeSkillMutationError(status, code, msg)
+				return
+			}
+
 		default:
 			writeSkillMutationError(400, "invalid_skill_action", "不支持的 Skill 操作")
 		}
 
 	default:
-		w.Header().Set("Allow", "GET, POST")
-		writeSkillHTTPError(w, 405, "method_not_allowed", "仅支持 GET / POST")
+		w.Header().Set("Allow", "GET, POST, PUT")
+		writeSkillHTTPError(w, 405, "method_not_allowed", "仅支持 GET / POST / PUT")
 	}
 }
 
 type skillSyncTargetResult struct {
 	Cluster     string `json:"cluster"`
 	Instance    string `json:"instance"`
+	Action      string `json:"action,omitempty"` // mount | unmount | sync
 	SyncedCount int    `json:"synced_count"`
-	Status      string `json:"status"` // ok | offline | error
+	Status      string `json:"status"` // ok | offline | error | skipped
 	Detail      string `json:"detail,omitempty"`
 }
 
@@ -1190,13 +1339,32 @@ func (h *GatewayHub) syncSkillsToTargets(ctx context.Context, auth TokenAuth, sl
 	for _, t := range targets {
 		if h.getAgent(t.Cluster, t.Instance) == nil {
 			results = append(results, skillSyncTargetResult{
-				Cluster: t.Cluster, Instance: t.Instance, Status: "offline", Detail: "目标 Agent 当前离线",
+				Cluster: t.Cluster, Instance: t.Instance, Action: "sync", Status: "offline", Detail: "目标 Agent 当前离线",
+			})
+			continue
+		}
+		allowedSkills := make([]platformSkillRecord, 0, len(skills))
+		for _, sk := range skills {
+			allowed, err := h.store.SkillAllowedOnTarget(ctx, sk, t.Cluster, t.Instance)
+			if err == nil && allowed {
+				allowedSkills = append(allowedSkills, sk)
+			}
+		}
+		if len(allowedSkills) == 0 {
+			st := "ok"
+			detail := "该目标 Agent 无待同步的已绑定 Skill"
+			if slug != "" {
+				st = "skipped"
+				detail = "Skill 未挂载到该目标 Agent（skill_target_not_bound）"
+			}
+			results = append(results, skillSyncTargetResult{
+				Cluster: t.Cluster, Instance: t.Instance, Action: "sync", SyncedCount: 0, Status: st, Detail: detail,
 			})
 			continue
 		}
 		synced := 0
 		var lastErr string
-		for _, sk := range skills {
+		for _, sk := range allowedSkills {
 			if err := h.syncOneSkillToAgent(ctx, auth, t, sk); err != nil {
 				lastErr = err.Error()
 			} else {
@@ -1204,7 +1372,7 @@ func (h *GatewayHub) syncSkillsToTargets(ctx context.Context, auth TokenAuth, sl
 			}
 		}
 		st := "ok"
-		detail := fmt.Sprintf("已同步 %d / %d 个 Skill 到 Agent", synced, len(skills))
+		detail := fmt.Sprintf("已同步 %d / %d 个 Skill 到 Agent", synced, len(allowedSkills))
 		if lastErr != "" && synced == 0 {
 			st = "error"
 			detail = lastErr
@@ -1212,7 +1380,7 @@ func (h *GatewayHub) syncSkillsToTargets(ctx context.Context, auth TokenAuth, sl
 			detail += "（部分失败：" + lastErr + "）"
 		}
 		results = append(results, skillSyncTargetResult{
-			Cluster: t.Cluster, Instance: t.Instance, SyncedCount: synced, Status: st, Detail: detail,
+			Cluster: t.Cluster, Instance: t.Instance, Action: "sync", SyncedCount: synced, Status: st, Detail: detail,
 		})
 	}
 	return results, nil

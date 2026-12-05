@@ -129,7 +129,7 @@ func (gw *Gateway) handleToolAgentPrompt(call toolInvocation) {
 			writeJSON(buildErrorResponse(reqID, -32602, "response_format is only supported for agent prompts"))
 			return
 		}
-		result, err := gw.handleAgentMetadataWS(ctx, sessionID)
+		result, err := gw.handleAgentMetadataWSForModel(ctx, sessionID, args.Model)
 		if err != nil {
 			writeJSON(buildErrorResponse(reqID, -32603, err.Error()))
 		} else {

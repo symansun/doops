@@ -690,7 +690,7 @@ func TestInspectVMHostGPUShimAndHostViewScope(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 required")
 	}
-	scriptPath := filepath.Join("skills_builtin", "inspect-vm-host", "scripts", "inspect.sh")
+	scriptPath := filepath.Join("skills_builtin", "inspect-host", "scripts", "inspect.sh")
 
 	shimDir := t.TempDir()
 	shimPath := filepath.Join(shimDir, "nvidia-smi")
@@ -707,9 +707,9 @@ func TestInspectVMHostGPUShimAndHostViewScope(t *testing.T) {
 	)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("inspect-vm-host failed: %v\n%s", err, string(out))
+		t.Fatalf("inspect-host failed: %v\n%s", err, string(out))
 	}
-	parsed := extractInspectionArtifact(string(out), "inspect-vm-host", "inspection")
+	parsed := extractInspectionArtifact(string(out), "inspect-host", "inspection")
 	if parsed.Format != "markdown+json" || len(parsed.JSON) == 0 {
 		t.Fatalf("expected markdown+json artifact, got format=%q len=%d", parsed.Format, len(parsed.JSON))
 	}
@@ -805,16 +805,16 @@ func TestBuildMonitorOverviewAggregatesSkillHostSnapshots(t *testing.T) {
 		RunID:           run.ID,
 		Cluster:         "prod",
 		Instance:        "gpu-01",
-		AssetID:         "inspect-vm-host",
+		AssetID:         "inspect-host",
 		AssetName:       "gpu-01",
 		AssetKind:       "skill",
-		Strategy:        "skill:inspect-vm-host",
-		CollectorMethod: "skill_script",
+		Strategy:        "skill:inspect-host",
+		CollectorMethod: "agent_skill",
 		StartedAtMs:     now - 5_000,
 		FinishedAtMs:    now - 1_000,
 		Status:          "pass",
 		ArtifactJSON:    json.RawMessage(artifact),
-		Evidence:        map[string]any{"skill_slug": "inspect-vm-host"},
+		Evidence:        map[string]any{"skill_slug": "inspect-host"},
 	}
 	run.Status = "success"
 	if _, err := store.PersistMonitorRunResults(ctx, run, []monitorRunItemRecord{item}, nil, nil); err != nil {
@@ -848,7 +848,7 @@ func TestBuildMonitorOverviewAggregatesSkillHostSnapshots(t *testing.T) {
 		samples += b.Samples
 	}
 	if samples == 0 {
-		t.Errorf("expected non-zero trend bucket samples for skill:inspect-vm-host snapshots")
+		t.Errorf("expected non-zero trend bucket samples for skill:inspect-host snapshots")
 	}
 }
 
@@ -917,10 +917,10 @@ func TestDerivedSkillSeriesBridgeToAssetMonitorAndAlerts(t *testing.T) {
 		t.Fatalf("create run: %v", err)
 	}
 	items := []monitorRunItemRecord{
-		{RunID: run.ID, Cluster: "prod", Instance: "node-gpu", AssetID: "inspect-vm-host", AssetKind: "skill", Strategy: "skill:inspect-vm-host", CollectorMethod: "skill_script", StartedAtMs: nowMs - 3900, FinishedAtMs: nowMs - 3500, Status: "pass", ArtifactJSON: json.RawMessage(vmArtifact), Evidence: map[string]any{"skill_slug": "inspect-vm-host"}},
-		{RunID: run.ID, Cluster: "prod", Instance: "node-gpu", AssetID: "inspect-container-runtime", AssetKind: "skill", Strategy: "skill:inspect-container-runtime", CollectorMethod: "skill_script", StartedAtMs: nowMs - 3800, FinishedAtMs: nowMs - 3400, Status: "pass", ArtifactJSON: json.RawMessage(containerArtifact), Evidence: map[string]any{"skill_slug": "inspect-container-runtime"}},
-		{RunID: run.ID, Cluster: "prod", Instance: "node-gpu", AssetID: "inspect-k8s-cluster", AssetKind: "skill", Strategy: "skill:inspect-k8s-cluster", CollectorMethod: "skill_script", StartedAtMs: nowMs - 3700, FinishedAtMs: nowMs - 3300, Status: "pass", ArtifactJSON: json.RawMessage(k8sArtifact), Evidence: map[string]any{"skill_slug": "inspect-k8s-cluster"}},
-		{RunID: run.ID, Cluster: "prod", Instance: "node-gpu", AssetID: "inspect-app-web", AssetKind: "skill", Strategy: "skill:inspect-app-web", CollectorMethod: "skill_script", StartedAtMs: nowMs - 3600, FinishedAtMs: nowMs - 3200, Status: "warning", ArtifactJSON: json.RawMessage(appArtifact), Evidence: map[string]any{"skill_slug": "inspect-app-web"}},
+		{RunID: run.ID, Cluster: "prod", Instance: "node-gpu", AssetID: "inspect-host", AssetKind: "skill", Strategy: "skill:inspect-host", CollectorMethod: "agent_skill", StartedAtMs: nowMs - 3900, FinishedAtMs: nowMs - 3500, Status: "pass", ArtifactJSON: json.RawMessage(vmArtifact), Evidence: map[string]any{"skill_slug": "inspect-host"}},
+		{RunID: run.ID, Cluster: "prod", Instance: "node-gpu", AssetID: "inspect-container-runtime", AssetKind: "skill", Strategy: "skill:inspect-container-runtime", CollectorMethod: "agent_skill", StartedAtMs: nowMs - 3800, FinishedAtMs: nowMs - 3400, Status: "pass", ArtifactJSON: json.RawMessage(containerArtifact), Evidence: map[string]any{"skill_slug": "inspect-container-runtime"}},
+		{RunID: run.ID, Cluster: "prod", Instance: "node-gpu", AssetID: "inspect-k8s-cluster", AssetKind: "skill", Strategy: "skill:inspect-k8s-cluster", CollectorMethod: "agent_skill", StartedAtMs: nowMs - 3700, FinishedAtMs: nowMs - 3300, Status: "pass", ArtifactJSON: json.RawMessage(k8sArtifact), Evidence: map[string]any{"skill_slug": "inspect-k8s-cluster"}},
+		{RunID: run.ID, Cluster: "prod", Instance: "node-gpu", AssetID: "inspect-app-web", AssetKind: "skill", Strategy: "skill:inspect-app-web", CollectorMethod: "agent_skill", StartedAtMs: nowMs - 3600, FinishedAtMs: nowMs - 3200, Status: "warning", ArtifactJSON: json.RawMessage(appArtifact), Evidence: map[string]any{"skill_slug": "inspect-app-web"}},
 	}
 	if _, err := store.PersistMonitorRunResults(ctx, run, items, nil, nil); err != nil {
 		t.Fatalf("persist run: %v", err)
@@ -1014,9 +1014,9 @@ func TestDerivedSkillSeriesBridgeToAssetMonitorAndAlerts(t *testing.T) {
 			t.Fatal(err)
 		}
 		it2 := monitorRunItemRecord{
-			RunID: r2.ID, Cluster: "prod", Instance: "node-gpu", AssetID: "inspect-vm-host", AssetKind: "skill",
-			Strategy: "skill:inspect-vm-host", CollectorMethod: "skill_script", StartedAtMs: ts - 50, FinishedAtMs: ts,
-			Status: "pass", ArtifactJSON: json.RawMessage(vmArtifact), Evidence: map[string]any{"skill_slug": "inspect-vm-host"},
+			RunID: r2.ID, Cluster: "prod", Instance: "node-gpu", AssetID: "inspect-host", AssetKind: "skill",
+			Strategy: "skill:inspect-host", CollectorMethod: "agent_skill", StartedAtMs: ts - 50, FinishedAtMs: ts,
+			Status: "pass", ArtifactJSON: json.RawMessage(vmArtifact), Evidence: map[string]any{"skill_slug": "inspect-host"},
 		}
 		if _, err := store.PersistMonitorRunResults(ctx, r2, []monitorRunItemRecord{it2}, nil, nil); err != nil {
 			t.Fatal(err)
@@ -1109,7 +1109,8 @@ esac
 		t.Fatalf("expected derived app cpu point for apps/api-web-1, got %+v", derived)
 	}
 
-	// 2) Verify resolveTargetInspectURLs & skillScriptExtraEnv inject validated website catalog URLs into inspect-app-web only.
+	// 2) Verify validated website catalog URLs become prompt inputs for
+	// inspect-app-web only.
 	store, _ := openMetricTestStore(t)
 	hub := NewGatewayHub(store, GatewayHubOptions{})
 	ctx := context.Background()
@@ -1130,16 +1131,18 @@ esac
 	seedSite("other-target", "prod", "web-02", `{"scheme":"https","domain":"other.example.edu","path":"/"}`)
 
 	tgt := monitorTargetRef{Cluster: "prod", Instance: "web-01"}
-	env, count := hub.skillScriptExtraEnv(ctx, "inspect-app-web", tgt)
+	websiteSkill := platformSkillRecord{Slug: "inspect-app-web", Scope: "system"}
+	env, counts := hub.resolveSkillCatalogInputs(ctx, websiteSkill, tgt)
 	wantURLs := "http://api.example.edu/ready,https://portal.example.edu/health"
-	if count != 2 || env["DOOPS_INSPECT_URLS"] != wantURLs {
-		t.Fatalf("skillScriptExtraEnv(inspect-app-web) = (%v, %d), want %q (2)", env, count, wantURLs)
+	if counts["inspect_urls_count"] != 2 || env["DOOPS_INSPECT_URLS"] != wantURLs {
+		t.Fatalf("resolveSkillCatalogInputs(inspect-app-web) = (%v, %v), want %q (2)", env, counts, wantURLs)
 	}
-	cmdStr := skillScriptCommandWithEnv("inspect-app-web", "scripts/inspect.sh", tgt, "run_web_1", env)
-	if !strings.Contains(cmdStr, "export DOOPS_INSPECT_URLS='"+wantURLs+"'") {
-		t.Fatalf("expected single-quoted DOOPS_INSPECT_URLS in command, got: %s", cmdStr)
+	prompt := buildSkillPromptInstruction(&websiteSkill, "", env)
+	if !strings.Contains(prompt, "DOOPS_INSPECT_URLS="+wantURLs) {
+		t.Fatalf("expected catalog inputs in doagent prompt, got: %s", prompt)
 	}
-	if otherEnv, otherCount := hub.skillScriptExtraEnv(ctx, "inspect-vm-host", tgt); otherCount != 0 || len(otherEnv) != 0 {
-		t.Fatalf("non-app-web skill should not receive DOOPS_INSPECT_URLS, got (%v, %d)", otherEnv, otherCount)
+	otherSkill := platformSkillRecord{Slug: "inspect-host", Scope: "system"}
+	if otherEnv, otherCounts := hub.resolveSkillCatalogInputs(ctx, otherSkill, tgt); len(otherEnv) != 0 || len(otherCounts) != 0 {
+		t.Fatalf("non-app-web Skill received catalog inputs, got (%v, %v)", otherEnv, otherCounts)
 	}
 }

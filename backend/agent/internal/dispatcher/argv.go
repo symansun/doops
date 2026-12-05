@@ -225,3 +225,241 @@ func normalizePath(value string) string {
 	}
 	return joined
 }
+
+// parsedSimpleCommand is one shell pipeline/list element tokenized for risk
+// assessment. Unlike splitSimpleCommands (which stays unchanged for Check), it
+// preserves write-redirection targets (>, >>, >|, &>, &>>) and pipe linkage.
+type parsedSimpleCommand struct {
+	words        []word
+	writeTargets []string
+	pipedToNext  bool
+}
+
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// splitRiskCommands splits shell text into simple commands while tracking
+// write-redirection targets and pipe relationships without mutating
+// splitSimpleCommands behavior used by Check.
+func splitRiskCommands(text string) []parsedSimpleCommand {
+	var commands []parsedSimpleCommand
+	var words []word
+	var writeTargets []string
+	var value, raw strings.Builder
+	start := -1
+	var quote byte
+	pendingWriteRedirect := false
+	skipNextWord := false
+
+	begin := func(index int) {
+		if start < 0 {
+			start = index
+		}
+	}
+	resetWord := func() {
+		value.Reset()
+		raw.Reset()
+		start = -1
+	}
+	flushWord := func() {
+		if start < 0 {
+			return
+		}
+		w := word{value: value.String(), raw: raw.String(), offset: start}
+		resetWord()
+		if pendingWriteRedirect {
+			pendingWriteRedirect = false
+			if w.value != "" {
+				writeTargets = append(writeTargets, w.value)
+			}
+			return
+		}
+		if skipNextWord {
+			skipNextWord = false
+			return
+		}
+		words = append(words, w)
+	}
+	flushCommand := func(piped bool) {
+		flushWord()
+		pendingWriteRedirect = false
+		skipNextWord = false
+		if len(words) > 0 || len(writeTargets) > 0 {
+			commands = append(commands, parsedSimpleCommand{
+				words:        words,
+				writeTargets: writeTargets,
+				pipedToNext:  piped,
+			})
+		}
+		words = nil
+		writeTargets = nil
+	}
+	handleRedirectPrefix := func() {
+		if start >= 0 && raw.String() == value.String() && isAllDigits(value.String()) {
+			// Unquoted fd prefix such as "2>" or "1>>": belongs to the redirect.
+			resetWord()
+			return
+		}
+		flushWord()
+	}
+
+	for index := 0; index < len(text); index++ {
+		c := text[index]
+		switch quote {
+		case '\'':
+			raw.WriteByte(c)
+			if c == '\'' {
+				quote = 0
+				continue
+			}
+			value.WriteByte(c)
+		case '"':
+			if c == '"' {
+				quote = 0
+				raw.WriteByte(c)
+				continue
+			}
+			if c == '\\' && index+1 < len(text) {
+				next := text[index+1]
+				if next == '"' || next == '\\' || next == '$' || next == '`' {
+					value.WriteByte(next)
+					raw.WriteByte('\\')
+					raw.WriteByte(next)
+					index++
+					continue
+				}
+			}
+			value.WriteByte(c)
+			raw.WriteByte(c)
+		default:
+			switch c {
+			case ' ', '\t', '\r':
+				flushWord()
+			case '#':
+				if start < 0 {
+					for index+1 < len(text) && text[index+1] != '\n' {
+						index++
+					}
+					continue
+				}
+				begin(index)
+				value.WriteByte(c)
+				raw.WriteByte(c)
+			case '\n', ';':
+				flushCommand(false)
+			case '|':
+				if index+1 < len(text) && text[index+1] == '|' {
+					index++
+					flushCommand(false)
+				} else if index+1 < len(text) && text[index+1] == '&' {
+					index++
+					flushCommand(true)
+				} else {
+					flushCommand(true)
+				}
+			case '&':
+				if index+1 < len(text) && text[index+1] == '&' {
+					index++
+					flushCommand(false)
+				} else if index+1 < len(text) && text[index+1] == '>' {
+					flushWord()
+					index++
+					if index+1 < len(text) && text[index+1] == '>' {
+						index++
+					}
+					pendingWriteRedirect = true
+					skipNextWord = false
+				} else {
+					flushCommand(false)
+				}
+			case '>':
+				handleRedirectPrefix()
+				if index+1 < len(text) && text[index+1] == '>' {
+					index++
+					pendingWriteRedirect = true
+					skipNextWord = false
+				} else if index+1 < len(text) && text[index+1] == '|' {
+					index++
+					pendingWriteRedirect = true
+					skipNextWord = false
+				} else if index+1 < len(text) && text[index+1] == '&' {
+					index++
+					// Check for fd duplication/close such as 2>&1 or >&-.
+					if index+1 < len(text) && (text[index+1] == '-' || (text[index+1] >= '0' && text[index+1] <= '9')) {
+						if text[index+1] == '-' {
+							index++
+						} else {
+							for index+1 < len(text) && text[index+1] >= '0' && text[index+1] <= '9' {
+								index++
+							}
+						}
+					} else {
+						pendingWriteRedirect = true
+						skipNextWord = false
+					}
+				} else {
+					pendingWriteRedirect = true
+					skipNextWord = false
+				}
+			case '<':
+				handleRedirectPrefix()
+				if index+1 < len(text) && text[index+1] == '>' {
+					index++
+					pendingWriteRedirect = true
+					skipNextWord = false
+				} else if index+1 < len(text) && text[index+1] == '<' {
+					index++
+					if index+1 < len(text) && (text[index+1] == '<' || text[index+1] == '-') {
+						index++
+					}
+					skipNextWord = true
+					pendingWriteRedirect = false
+				} else if index+1 < len(text) && text[index+1] == '&' {
+					index++
+					if index+1 < len(text) && (text[index+1] == '-' || (text[index+1] >= '0' && text[index+1] <= '9')) {
+						if text[index+1] == '-' {
+							index++
+						} else {
+							for index+1 < len(text) && text[index+1] >= '0' && text[index+1] <= '9' {
+								index++
+							}
+						}
+					} else {
+						skipNextWord = true
+						pendingWriteRedirect = false
+					}
+				} else {
+					skipNextWord = true
+					pendingWriteRedirect = false
+				}
+			case '\'', '"':
+				begin(index)
+				quote = c
+				raw.WriteByte(c)
+			case '\\':
+				if index+1 < len(text) {
+					index++
+					begin(index - 1)
+					value.WriteByte(text[index])
+					raw.WriteByte('\\')
+					raw.WriteByte(text[index])
+				}
+			default:
+				begin(index)
+				value.WriteByte(c)
+				raw.WriteByte(c)
+			}
+		}
+	}
+	flushCommand(false)
+	return commands
+}

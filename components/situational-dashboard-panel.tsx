@@ -309,7 +309,7 @@ export function SituationalDashboardPanel({
     try {
       const res = await triggerMonitorRun(session, {
         scope_mode: "all_online",
-        skills: ["inspect-vm-host"],
+        skills: ["inspect-host"],
       })
       const nextRound = inspectRounds + 1
       setInspectRounds(nextRound)
@@ -537,7 +537,7 @@ export function SituationalDashboardPanel({
         subtitle: `${m.asset_id} · ${m.kind === "physical" ? "物理机" : "虚拟机"}${m.address ? ` · ${m.address}` : ""}`,
         metricLine: snap
           ? `CPU ${snap.cpu_percent != null ? `${snap.cpu_percent.toFixed(1)}%` : "—"} · 内存 ${snap.memory_percent != null ? `${snap.memory_percent.toFixed(1)}%` : "—"} · 盘 ${snap.disk_percent != null ? `${snap.disk_percent.toFixed(1)}%` : "—"}${snap.gpu_percent != null ? ` · GPU ${snap.gpu_percent.toFixed(0)}%` : ""}`
-          : specLine || (boundOnline ? "已绑定在线 Agent · 待采样" : "未接入 Agent"),
+          : specLine || (boundOnline ? "已绑定在线 Agent · 待采样" : "已登记 · 待采样"),
         status: snap ? toNodeStatus(snap.status) : m.cluster && !boundOnline ? "warning" : "ok",
         cluster: snap?.cluster || m.cluster,
         instance: snap?.instance || m.instance,
@@ -546,7 +546,7 @@ export function SituationalDashboardPanel({
           ? `采集方式：${snap.collector_method}（${snap.cluster}/${snap.instance}），最近采样 ${fmtClock(snap.collected_at_ms)}${m.tags?.length ? `；标签：${m.tags.join("、")}` : ""}。`
           : m.cluster
             ? `已绑定目标 ${m.cluster}/${m.instance}（${boundOnline ? "在线" : "离线"}），可点击发起巡检或前往资源监控采集。`
-            : "尚未绑定 Agent 目标，可在「机器台账」中完成绑定。",
+            : "尚未配置采集目标，可在「机器台账」中完成配置。",
       })
     }
 
@@ -793,7 +793,7 @@ export function SituationalDashboardPanel({
             {inspectRounds > 0 && <Badge variant="primary">本会话已采集 {inspectRounds} 轮</Badge>}
           </>
         }
-        description="自上而下打通业务系统、应用与数据库、Kubernetes 集群到物理机/GPU/虚机/SSH 机器资源的全局立体架构与实时运行态势。"
+        description="自上而下打通业务系统、应用与数据库、Kubernetes 集群到主机/GPU/受管 SSH 资源的全局立体架构与实时运行态势。"
         actions={
           <>
             <Button size="sm" variant="primary" disabled={inspecting} onClick={() => void triggerGlobalInspection()}>

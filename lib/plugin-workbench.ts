@@ -207,7 +207,7 @@ export function shouldAutoLiveProbe(input: {
   return !hasRequiredCred
 }
 
-const REPORT_VIEW_TYPES = new Set<SkillPluginView["type"]>(["trend_series", "checks_table", "artifact_viewer"])
+const REPORT_VIEW_TYPES = new Set<SkillPluginView["type"]>(["trend_series", "checks_table", "artifact_viewer", "gpu_workbench", "asset_inventory"])
 
 /**
  * Separates live domain overview views (Tab 1: 实时工作台) from historical/audit

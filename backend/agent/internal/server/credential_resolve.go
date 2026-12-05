@@ -343,13 +343,13 @@ func (h *GatewayHub) materializeExplicitCredentialApply(
 		// cluster/instance is request text keeps them and its scope JSON out.
 		target := credentialTargetAudit(item.Reference.Scope, item.Authorized.Grant.ID)
 		auditID, err := h.store.StartAudit(AuditEvent{
-			UserID: auth.UserID, TokenID: auth.TokenID, Cluster: target.Cluster, Instance: target.Instance,
+			Cluster: target.Cluster, Instance: target.Instance,
 			CredentialID: item.Authorized.Resource.ID, VersionID: item.Authorized.Version.ID,
 			GrantID: item.Authorized.Grant.ID, Scope: target.Scope,
 			CorrelationID: "credapply_" + randomHex(12), Action: ActionCredentialUse,
 			Session: sessionID, CommandSummary: "credential materialize use=" + string(item.Reference.Scope.Use),
 			StartedAt: time.Now().UTC(),
-		})
+		}.withAuth(auth))
 		if err != nil {
 			_ = h.rollbackCredentialPrepare(ctx, preparation.completed)
 			return credentialApplyPreparation{}, ErrCredentialAuditUnavailable

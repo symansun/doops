@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { Session, Target } from "@/lib/client"
 import { mapWithConcurrency } from "@/lib/console-refresh"
+import { fetchAdminModelPolicy, setPlatformSharedModel, type PlatformModelPolicy } from "@/lib/admin"
 import { randomSession } from "@/lib/gateway"
 import {
   createCredential,
@@ -172,6 +173,7 @@ export function CredentialPanel({
   const [verificationStatuses, setVerificationStatuses] = useState<
     Record<string, VerificationStatus>
   >({})
+  const [modelPolicy, setModelPolicy] = useState<PlatformModelPolicy | null>(null)
 
   const loadController = useRef<AbortController | null>(null)
 
@@ -216,6 +218,14 @@ export function CredentialPanel({
       const nextVersions = Object.fromEntries(versionEntries)
       setRows(nextRows)
       setVersionsByCredential(nextVersions)
+      if (effectiveIsAdmin && !session.demo) {
+        fetchAdminModelPolicy(session).then(
+          (policy) => {
+            if (!signal.aborted) setModelPolicy(policy)
+          },
+          () => {},
+        )
+      }
       setSelectedVersionIDs((current) => {
         const next = { ...current }
         for (const [credentialID, versions] of Object.entries(nextVersions)) {
@@ -247,6 +257,29 @@ export function CredentialPanel({
     load()
     return () => loadController.current?.abort()
   }, [load])
+
+  async function toggleSharedPlatformModel(resource: CredentialResource) {
+    if (mutationRef.current) return
+    mutationRef.current = true
+    setMutating(true)
+    setError("")
+    setNotice("")
+    const isCurrentlyShared = modelPolicy?.shared_credential_id === resource.id
+    try {
+      const next = await setPlatformSharedModel(session, isCurrentlyShared ? "" : resource.id)
+      setModelPolicy(next)
+      setNotice(
+        isCurrentlyShared
+          ? `已取消「${resource.name}」的平台公共模型设置`
+          : `已将「${resource.name}」设为平台公共模型（已开启公共模型的 Agent 将自动继承）`,
+      )
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      mutationRef.current = false
+      setMutating(false)
+    }
+  }
 
   const countsByType = useMemo(() => {
     const counts: Partial<Record<CredentialType, number>> = {}
@@ -548,7 +581,14 @@ export function CredentialPanel({
                 </TableCell>
                 <TableCell className="py-3 align-top text-xs text-foreground">{TYPE_LABELS[resource.type]}</TableCell>
                 <TableCell className="py-3 align-top text-xs text-muted-foreground">
-                  {resource.scope === "platform" ? "平台" : "个人"}
+                  <div className="flex flex-col items-start gap-1">
+                    <span>{resource.scope === "platform" ? "平台" : "个人"}</span>
+                    {resource.type === "modelProvider" &&
+                      resource.scope === "platform" &&
+                      modelPolicy?.shared_credential_id === resource.id && (
+                        <Badge variant="primary">平台公共模型</Badge>
+                      )}
+                  </div>
                 </TableCell>
                 <TableCell className="py-3 align-top">
                   <Badge variant={resource.state === "active" ? "success" : "default"}>
@@ -648,6 +688,19 @@ export function CredentialPanel({
                             激活
                           </Button>
                         )}
+                        {effectiveIsAdmin &&
+                          resource.type === "modelProvider" &&
+                          resource.scope === "platform" &&
+                          versions.some((v) => v.state === "active") && (
+                            <Button
+                              onClick={() => void toggleSharedPlatformModel(resource)}
+                              disabled={mutating}
+                              variant={modelPolicy?.shared_credential_id === resource.id ? "outline" : "default"}
+                              size="sm"
+                            >
+                              {modelPolicy?.shared_credential_id === resource.id ? "取消公共模型" : "设为公共模型"}
+                            </Button>
+                          )}
                         <Button
                           onClick={() => setAction({ kind: "binding", credential: resource })}
                           disabled={!target || mutating}
@@ -1491,51 +1544,98 @@ function PayloadDialog({
           </div>
         ) : (
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>键值对（数据库连接可填写 connection_uri）</span>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => setOpaqueEntries((current) => [...current, { key: "", value: "" }])}
-              >
-                <PlusIcon width={12} height={12} /> 添加键值
-              </Button>
-            </div>
-            {opaqueEntries.map((entry, index) => (
-              <div key={index} className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto]">
-                <Input
-                  value={entry.key}
-                  onChange={(event) =>
-                    setOpaqueEntries((current) =>
-                      current.map((item, idx) => (idx === index ? { ...item, key: event.target.value } : item)),
-                    )
-                  }
-                  placeholder="键名，例如 connection_uri"
-                />
-                <Input
-                  type="password"
-                  autoComplete="new-password"
-                  value={entry.value}
-                  onChange={(event) =>
-                    setOpaqueEntries((current) =>
-                      current.map((item, idx) => (idx === index ? { ...item, value: event.target.value } : item)),
-                    )
-                  }
-                  placeholder="密钥值（提交后不回显）"
-                />
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span>键值对（数据库可填 connection_uri，主机 SSH 可使用下方模板）</span>
+              <div className="flex flex-wrap items-center gap-1.5">
                 <Button
                   type="button"
                   size="sm"
                   variant="ghost"
-                  disabled={opaqueEntries.length <= 1}
                   onClick={() =>
-                    setOpaqueEntries((current) => current.filter((_, idx) => idx !== index))
+                    setOpaqueEntries([
+                      { key: "username", value: "root" },
+                      { key: "password", value: "" },
+                    ])
                   }
                 >
-                  移除
+                  主机 SSH（密码）
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    setOpaqueEntries([
+                      { key: "username", value: "root" },
+                      { key: "private_key", value: "" },
+                      { key: "passphrase", value: "" },
+                    ])
+                  }
+                >
+                  主机 SSH（私钥）
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setOpaqueEntries((current) => [...current, { key: "", value: "" }])}
+                >
+                  <PlusIcon width={12} height={12} /> 添加键值
                 </Button>
               </div>
-            ))}
+            </div>
+            {opaqueEntries.map((entry, index) => {
+              const isPrivateKey = /private[_-]?key/i.test(entry.key)
+              const isPlainField = /^username$/i.test(entry.key.trim())
+              return (
+                <div key={index} className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto]">
+                  <Input
+                    value={entry.key}
+                    onChange={(event) =>
+                      setOpaqueEntries((current) =>
+                        current.map((item, idx) => (idx === index ? { ...item, key: event.target.value } : item)),
+                      )
+                    }
+                    placeholder="键名，例如 username / password / connection_uri"
+                  />
+                  {isPrivateKey ? (
+                    <Textarea
+                      rows={4}
+                      className="w-full resize-y font-mono text-xs"
+                      value={entry.value}
+                      onChange={(event) =>
+                        setOpaqueEntries((current) =>
+                          current.map((item, idx) => (idx === index ? { ...item, value: event.target.value } : item)),
+                        )
+                      }
+                      placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+                    />
+                  ) : (
+                    <Input
+                      type={isPlainField ? "text" : "password"}
+                      autoComplete="new-password"
+                      value={entry.value}
+                      onChange={(event) =>
+                        setOpaqueEntries((current) =>
+                          current.map((item, idx) => (idx === index ? { ...item, value: event.target.value } : item)),
+                        )
+                      }
+                      placeholder={isPlainField ? "登录用户名，例如 root" : "密钥值（提交后不回显）"}
+                    />
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={opaqueEntries.length <= 1}
+                    onClick={() =>
+                      setOpaqueEntries((current) => current.filter((_, idx) => idx !== index))
+                    }
+                  >
+                    移除
+                  </Button>
+                </div>
+              )
+            })}
           </div>
         )}
 

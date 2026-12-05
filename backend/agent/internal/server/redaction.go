@@ -5,42 +5,142 @@ import (
 	"strings"
 )
 
-// sanitizeSecretText redacts and keeps only the last 1200 bytes, cut on a rune
-// boundary. That is right for error text but drops the start of query results.
-func sanitizeSecretText(s string) string {
-	return utf8Tail(redactSecretText(s), 1200)
+var (
+	rePEMBegin      = regexp.MustCompile(`(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)
+	rePEMEnd        = regexp.MustCompile(`(?i)-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+	reInlinePEM     = regexp.MustCompile(`(?is)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+	reURLUserInfo   = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^/@\s]+@`)
+	reQuerySecret   = regexp.MustCompile(`(?i)([?&](?:[A-Za-z0-9._-]*(?:token|password|secret|signature|credential|api[_-]?key)|sig|auth|authorization|cookie)=)[^&#\s]+`)
+	reBearerAuth    = regexp.MustCompile(`(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]{8,}`)
+	reBasicAuth     = regexp.MustCompile(`(?i)(\bBasic\s+)[A-Za-z0-9+/=._-]{8,}`)
+	reKVSecret      = regexp.MustCompile(`(?i)((?:authorization|cookie|password|passwd|pwd|token|secret|api[_-]?key)[A-Za-z0-9_.-]*[=:])([^\s,;"'}\\\]]+)`)
+	reSpaceSecret   = regexp.MustCompile(`(?i)((?:authorization|cookie|password|token|secret) )([^\s]{8,})`)
+	reCLIFlagSecret = regexp.MustCompile(`(?i)(--(?:token|password|passwd|secret|api-?key|auth-?token)(?:=|\s+))([^\s"';]+)`)
+	reAWSAccessKey  = regexp.MustCompile(`\b(?:AKIA|ASIA|AIDA|AROA)[0-9A-Z]{16}\b`)
+	reJWT           = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)
+	reVendorToken   = regexp.MustCompile(`\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|sk-(?:live|test|proj)?-?[A-Za-z0-9_-]{20,}|pk_(?:live|test)_[A-Za-z0-9]{16,})\b`)
+)
+
+func sanitizeSecretText(s string) string { return utf8Tail(redactSecretText(s), 1200) }
+
+func redactSecretText(s string) string {
+	if s == "" || !redactionMayContainSecret(s) {
+		return s
+	}
+	lines := strings.SplitAfter(s, "\n")
+	var b strings.Builder
+	changed := false
+	inPEM := false
+	for _, raw := range lines {
+		line, ending := raw, ""
+		if strings.HasSuffix(line, "\n") {
+			line, ending = line[:len(line)-1], "\n"
+		}
+		if inPEM {
+			changed = true
+			b.WriteString("[REDACTED PRIVATE KEY]")
+			b.WriteString(ending)
+			if rePEMEnd.MatchString(line) {
+				inPEM = false
+			}
+			continue
+		}
+		if rePEMBegin.MatchString(line) {
+			changed = true
+			if rePEMEnd.MatchString(line) {
+				b.WriteString(reInlinePEM.ReplaceAllString(line, "[REDACTED PRIVATE KEY]"))
+			} else {
+				b.WriteString("[REDACTED PRIVATE KEY]")
+				inPEM = true
+			}
+			b.WriteString(ending)
+			continue
+		}
+		redacted := redactSecretLine(line)
+		if redacted != line {
+			changed = true
+		}
+		b.WriteString(redacted)
+		b.WriteString(ending)
+	}
+	if !changed {
+		return s
+	}
+	return b.String()
 }
 
-// redactSecretText redacts without truncating, for data that must stay complete.
-func redactSecretText(s string) string {
-	if s == "" {
-		return ""
+var redactionMarkersLower = []string{
+	"private key", "://", "bearer", "basic", "?", "&", "=", "--",
+	"eyj", "akia", "asia", "aida", "aroa", "ghp_", "github_pat_",
+	"glpat-", "xox", "aiza", "sk-", "pk_", "token", "secret",
+	"cookie", "password", "passwd", "api_key", "api-key",
+}
+
+func redactionMayContainSecret(s string) bool {
+	for _, marker := range redactionMarkersLower {
+		if containsFoldASCII(s, marker) {
+			return true
+		}
 	}
-	replacers := []*regexp.Regexp{
-		regexp.MustCompile(`(?is)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`),
-		regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^/@\s]+@`),
-		regexp.MustCompile(`(?i)([?&](?:[A-Za-z0-9._-]*(?:token|password|secret|signature|credential|api[_-]?key)|sig|auth|authorization|cookie)=)[^&#\s]+`),
-		regexp.MustCompile(`sk-[A-Za-z0-9_-]+`),
-		regexp.MustCompile(`(?i)(api[_-]?key[=:])[^ ,}\n]+`),
-		regexp.MustCompile(`(?i)(api[_-]?key )[A-Za-z0-9._~+/=-]{20,}`),
-		regexp.MustCompile(`(?i)(Bearer )[A-Za-z0-9._-]+`),
-		regexp.MustCompile(`(?i)(Basic )[A-Za-z0-9+/=._-]+`),
-		regexp.MustCompile(`(?i)((?:authorization|cookie|password|token|secret)[_-]?[A-Za-z0-9_-]*[=:])[^ ,}\n]+`),
-		// The space-separated form only counts as a credential when the value is
-		// long enough to be one. "token too long" is prose, not a secret.
-		regexp.MustCompile(`(?i)((?:authorization|cookie|password|token|secret)[_-]?[A-Za-z0-9_-]* )[A-Za-z0-9._~+/=-]{20,}`),
+	return false
+}
+
+// containsFoldASCII performs a zero-allocation case-insensitive substring check
+// where needle is already lowercase ASCII.
+func containsFoldASCII(haystack, needleLower string) bool {
+	n := len(needleLower)
+	if n == 0 {
+		return true
 	}
-	s = replacers[0].ReplaceAllString(s, "...REDACTED PRIVATE KEY...")
-	for _, replacer := range replacers[1:] {
-		s = replacer.ReplaceAllString(s, "${1}...REDACTED")
+	if len(haystack) < n {
+		return false
 	}
+	first := needleLower[0]
+	limit := len(haystack) - n
+	for i := 0; i <= limit; i++ {
+		c := haystack[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != first {
+			continue
+		}
+		matched := true
+		for j := 1; j < n; j++ {
+			hc := haystack[i+j]
+			if hc >= 'A' && hc <= 'Z' {
+				hc += 'a' - 'A'
+			}
+			if hc != needleLower[j] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+func redactSecretLine(s string) string {
+	s = reInlinePEM.ReplaceAllString(s, "[REDACTED PRIVATE KEY]")
+	s = reURLUserInfo.ReplaceAllString(s, "${1}...REDACTED@")
+	s = reQuerySecret.ReplaceAllString(s, "${1}...REDACTED")
+	s = reBearerAuth.ReplaceAllString(s, "${1}...REDACTED")
+	s = reBasicAuth.ReplaceAllString(s, "${1}...REDACTED")
+	s = reKVSecret.ReplaceAllString(s, "${1}...REDACTED")
+	s = reSpaceSecret.ReplaceAllString(s, "${1}...REDACTED")
+	s = reCLIFlagSecret.ReplaceAllString(s, "${1}...REDACTED")
+	s = reAWSAccessKey.ReplaceAllString(s, "...REDACTED")
+	s = reJWT.ReplaceAllString(s, "...REDACTED")
+	s = reVendorToken.ReplaceAllString(s, "...REDACTED")
 	for _, pattern := range credentialInlineMaterialPatterns {
 		s = pattern.ReplaceAllString(s, "...REDACTED")
 	}
 	return s
 }
 
-// redactDoagentValue redacts every string without truncating it, for answers.
 func redactDoagentValue(value interface{}) interface{} {
 	return mapDoagentValue(value, redactSecretText)
 }

@@ -18,6 +18,7 @@ export interface Target {
   kubernetes_available?: boolean
   manifest_cluster_available?: boolean
   manifest_revision?: number
+  use_platform_model?: boolean
 }
 
 export function targetClusterAvailable(target?: Target | null): boolean | undefined {
@@ -39,7 +40,11 @@ export function targetModeLabel(mode?: Target["mode"]): string {
 export interface AuditEvent {
   id: number
   user_id?: string
+  username?: string
   token_id?: string
+  token_name?: string
+  client_ip?: string
+  user_agent?: string
   cluster?: string
   instance?: string
   action?: string
@@ -68,6 +73,12 @@ export interface AuditSummary {
 export type AuditScope = "target" | "session" | "self" | "global" | "credential" | "operation"
 
 export const AUDIT_ACTIONS = [
+  "auth:login",
+  "auth:login_failed",
+  "auth:login_rate_limited",
+  "auth:token_rejected",
+  "auth:forbidden",
+  "agent:connect_rejected",
   "exec",
   "ask",
   "terminal:ai",
@@ -80,6 +91,7 @@ export const AUDIT_ACTIONS = [
   "clean",
   "proxy",
   "agent:upgrade",
+  "background:cancel",
   "audit:purge",
   "targets:list",
   "credential:create",
@@ -90,6 +102,7 @@ export const AUDIT_ACTIONS = [
   "credential:rotate",
   "credential:revoke",
   "credential:audit",
+  "account",
   "admin",
   "edge:admin",
   "edge:view",
@@ -120,6 +133,9 @@ export interface AuditQueryInput {
   status: string
   limit: number
   correlationId?: string
+  username?: string
+  tokenId?: string
+  clientIp?: string
   beforeId?: number
   since?: string
   until?: string
@@ -181,6 +197,9 @@ export function auditQueryParams(input: AuditQueryInput): AuditQueryPlan {
   if (input.hideUpgradeObserve !== undefined) params.hide_upgrade_observe = String(input.hideUpgradeObserve)
   if (input.action) params.action = input.action
   if (input.status) params.status = input.status
+  if (input.username?.trim()) params.username = input.username.trim()
+  if (input.tokenId?.trim()) params.token_id = input.tokenId.trim()
+  if (input.clientIp?.trim()) params.client_ip = input.clientIp.trim()
   return { ok: true, params }
 }
 

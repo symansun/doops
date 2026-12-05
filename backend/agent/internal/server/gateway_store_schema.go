@@ -61,6 +61,8 @@ func (s *GatewayStore) migrate() error {
 			revoked_at TEXT NOT NULL DEFAULT '',
 			created_at TEXT NOT NULL,
 			issued_via TEXT NOT NULL DEFAULT '',
+			last_used_at TEXT NOT NULL DEFAULT '',
+			last_used_ip TEXT NOT NULL DEFAULT '',
 			FOREIGN KEY(user_id) REFERENCES users(id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_tokens_kind ON tokens(kind)`,
@@ -155,8 +157,12 @@ func (s *GatewayStore) migrate() error {
 		`CREATE TABLE IF NOT EXISTS audit_events (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			user_id TEXT NOT NULL DEFAULT '',
-				token_id TEXT NOT NULL DEFAULT '',
-				cluster TEXT NOT NULL DEFAULT '',
+			username TEXT NOT NULL DEFAULT '',
+			token_id TEXT NOT NULL DEFAULT '',
+			token_name TEXT NOT NULL DEFAULT '',
+			client_ip TEXT NOT NULL DEFAULT '',
+			user_agent TEXT NOT NULL DEFAULT '',
+			cluster TEXT NOT NULL DEFAULT '',
 				instance TEXT NOT NULL DEFAULT '',
 				credential_id TEXT NOT NULL DEFAULT '',
 				credential_version_id TEXT NOT NULL DEFAULT '',
@@ -315,7 +321,7 @@ func (s *GatewayStore) migrate() error {
 			scope_mode TEXT NOT NULL DEFAULT 'all_online',
 			targets_json TEXT NOT NULL DEFAULT '[]',
 			tags_json TEXT NOT NULL DEFAULT '[]',
-			strategies_json TEXT NOT NULL DEFAULT '["vm_host","k8s_cluster","container_runtime","app_service","database_service"]',
+			strategies_json TEXT NOT NULL DEFAULT '[]',
 			thresholds_json TEXT NOT NULL DEFAULT '{}',
 			interval_seconds INTEGER NOT NULL DEFAULT 300,
 			next_run_at_ms INTEGER NOT NULL DEFAULT 0,
@@ -438,6 +444,9 @@ func (s *GatewayStore) migrate() error {
 			url TEXT NOT NULL DEFAULT '',
 			env_json TEXT NOT NULL DEFAULT '{}',
 			headers_json TEXT NOT NULL DEFAULT '{}',
+				target_modes_json TEXT NOT NULL DEFAULT '[]',
+				read_tools_json TEXT NOT NULL DEFAULT '[]',
+				apply_tools_json TEXT NOT NULL DEFAULT '[]',
 			enabled INTEGER NOT NULL DEFAULT 1,
 			auto_start INTEGER NOT NULL DEFAULT 1,
 			tool_timeout_secs INTEGER NOT NULL DEFAULT 120,
@@ -465,6 +474,97 @@ func (s *GatewayStore) migrate() error {
 			updated_by TEXT NOT NULL DEFAULT '',
 			updated_at_ms INTEGER NOT NULL DEFAULT 0
 		)`,
+		`CREATE TABLE IF NOT EXISTS platform_model_policy (
+			id TEXT PRIMARY KEY CHECK (id = 'default'),
+			shared_credential_id TEXT NOT NULL DEFAULT '',
+			updated_by TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE TABLE IF NOT EXISTS target_model_policies (
+			cluster TEXT NOT NULL,
+			instance TEXT NOT NULL,
+			use_platform_model INTEGER NOT NULL DEFAULT 1 CHECK (use_platform_model IN (0, 1)),
+			updated_by TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (cluster, instance)
+		)`,
+		`CREATE TABLE IF NOT EXISTS platform_skill_policies (
+			skill_slug TEXT PRIMARY KEY,
+			target_mode TEXT NOT NULL DEFAULT 'targets' CHECK (target_mode IN ('all', 'targets')),
+			updated_by TEXT NOT NULL DEFAULT '',
+			updated_at_ms INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE TABLE IF NOT EXISTS platform_skill_target_bindings (
+			skill_slug TEXT NOT NULL,
+			cluster TEXT NOT NULL,
+			instance TEXT NOT NULL,
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at_ms INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (skill_slug, cluster, instance)
+		)`,
+		`CREATE TABLE IF NOT EXISTS inventory_image_registries (
+			id TEXT PRIMARY KEY,
+			identity_key TEXT NOT NULL UNIQUE,
+			cluster TEXT NOT NULL,
+			instance TEXT NOT NULL,
+			registry TEXT NOT NULL,
+			name TEXT NOT NULL DEFAULT '',
+			endpoint_url TEXT NOT NULL DEFAULT '',
+			provider TEXT NOT NULL DEFAULT 'harbor',
+			harbor_version TEXT NOT NULL DEFAULT '',
+			credential_name TEXT NOT NULL DEFAULT '',
+			tls_insecure INTEGER NOT NULL DEFAULT 1,
+			auto_discovered INTEGER NOT NULL DEFAULT 0,
+			enabled INTEGER NOT NULL DEFAULT 1,
+			scan_status TEXT NOT NULL DEFAULT 'pending',
+			last_scanned_at TEXT NOT NULL DEFAULT '',
+			last_scan_run_id TEXT NOT NULL DEFAULT '',
+			last_scan_error TEXT NOT NULL DEFAULT '',
+			project_count INTEGER NOT NULL DEFAULT 0,
+			repository_count INTEGER NOT NULL DEFAULT 0,
+			tag_count INTEGER NOT NULL DEFAULT 0,
+			created_by TEXT NOT NULL DEFAULT '',
+			created_at TEXT NOT NULL DEFAULT '',
+			updated_at TEXT NOT NULL DEFAULT '',
+			revision INTEGER NOT NULL DEFAULT 1
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_image_registries_target ON inventory_image_registries(cluster, instance)`,
+		`CREATE TABLE IF NOT EXISTS inventory_image_repositories (
+			id TEXT PRIMARY KEY,
+			identity_key TEXT NOT NULL UNIQUE,
+			cluster TEXT NOT NULL,
+			instance TEXT NOT NULL,
+			registry_id TEXT NOT NULL DEFAULT '',
+			registry TEXT NOT NULL,
+			project TEXT NOT NULL,
+			repository TEXT NOT NULL,
+			image_name TEXT NOT NULL,
+			project_public INTEGER NOT NULL DEFAULT 1,
+			source_kind TEXT NOT NULL DEFAULT 'harbor',
+			latest_tag TEXT NOT NULL DEFAULT '',
+			latest_digest TEXT NOT NULL DEFAULT '',
+			latest_pushed_at TEXT NOT NULL DEFAULT '',
+			tag_count INTEGER NOT NULL DEFAULT 0,
+			artifact_count INTEGER NOT NULL DEFAULT 0,
+			pull_count INTEGER NOT NULL DEFAULT 0,
+			total_size_bytes INTEGER NOT NULL DEFAULT 0,
+			running_count INTEGER NOT NULL DEFAULT 0,
+			vuln_critical INTEGER NOT NULL DEFAULT 0,
+			vuln_high INTEGER NOT NULL DEFAULT 0,
+			vuln_medium INTEGER NOT NULL DEFAULT 0,
+			vuln_low INTEGER NOT NULL DEFAULT 0,
+			vuln_status TEXT NOT NULL DEFAULT 'unscanned',
+			tags_json TEXT NOT NULL DEFAULT '[]',
+			workloads_json TEXT NOT NULL DEFAULT '[]',
+			first_seen_at TEXT NOT NULL DEFAULT '',
+			last_seen_at TEXT NOT NULL DEFAULT '',
+			last_scan_run_id TEXT NOT NULL DEFAULT '',
+			stale INTEGER NOT NULL DEFAULT 0,
+			updated_at TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_image_repos_target ON inventory_image_repositories(cluster, instance)`,
+		`CREATE INDEX IF NOT EXISTS idx_image_repos_project ON inventory_image_repositories(project)`,
+		`CREATE INDEX IF NOT EXISTS idx_image_repos_registry ON inventory_image_repositories(registry_id)`,
 		`CREATE TABLE IF NOT EXISTS inspection_metric_points (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			collected_at_ms INTEGER NOT NULL DEFAULT 0,
@@ -600,6 +700,12 @@ func (s *GatewayStore) migrate() error {
 	if err := s.ensureColumn("tokens", "issued_via", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	if err := s.ensureColumn("tokens", "last_used_at", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := s.ensureColumn("tokens", "last_used_ip", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
 	if err := s.backfillPasswordLoginTokens(); err != nil {
 		return err
 	}
@@ -625,6 +731,18 @@ func (s *GatewayStore) migrate() error {
 		name       string
 		definition string
 	}{
+		{"read_tools_json", "TEXT NOT NULL DEFAULT '[]'"},
+		{"apply_tools_json", "TEXT NOT NULL DEFAULT '[]'"},
+		{"target_modes_json", "TEXT NOT NULL DEFAULT '[]'"},
+	} {
+		if err := s.ensureColumn("platform_mcp_servers", column.name, column.definition); err != nil {
+			return err
+		}
+	}
+	for _, column := range []struct {
+		name       string
+		definition string
+	}{
 		{"credential_id", "TEXT NOT NULL DEFAULT ''"},
 		{"credential_version_id", "TEXT NOT NULL DEFAULT ''"},
 		{"credential_grant_id", "TEXT NOT NULL DEFAULT ''"},
@@ -637,6 +755,10 @@ func (s *GatewayStore) migrate() error {
 		{"output_tokens", "INTEGER NOT NULL DEFAULT 0"},
 		{"total_tokens", "INTEGER NOT NULL DEFAULT 0"},
 		{"started_at_ms", "INTEGER NOT NULL DEFAULT 0"},
+		{"username", "TEXT NOT NULL DEFAULT ''"},
+		{"token_name", "TEXT NOT NULL DEFAULT ''"},
+		{"client_ip", "TEXT NOT NULL DEFAULT ''"},
+		{"user_agent", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if err := s.ensureColumn("audit_events", column.name, column.definition); err != nil {
 			return err

@@ -12,5 +12,5 @@ make_shim df <<'SH'
 cat /tmp/df.out
 SH
 require_shim_path
-run_pkg inspect-vm-host
+run_pkg inspect-host
 ok

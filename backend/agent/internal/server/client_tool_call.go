@@ -21,6 +21,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		}
 		return writeJSON(buildErrorResponse(req.ID, -32603, "gateway_auth_unavailable"))
 	}
+	h.store.TouchTokenUsage(auth.TokenID, auth.ClientIP, time.Now().UTC())
 	ctx = contextWithInternalAuditAuth(ctx, auth)
 	var params api.ToolCallParams
 	if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -115,13 +116,26 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			writeJSON(buildErrorResponse(req.ID, -32602, "credential_bindings are gateway-managed"))
 			return nil
 		}
+		if isPersonalModelRef(promptArgs.Model) {
+			writeJSON(buildErrorResponse(req.ID, -32602, "personal model provider prefix is gateway-managed"))
+			return nil
+		}
 	}
 	var sshArgs api.SSHParams
-	if params.Name == "doops_ssh" {
+	if params.Name == "doops_ssh" || params.Name == "doops_ssh_inspect" {
 		var sshParseErr error
 		sshArgs, sshParseErr = parseSSHParamsFromToolArgs(params.Arguments)
 		if sshParseErr != nil {
 			writeJSON(buildErrorResponse(req.ID, -32602, sshParseErr.Error()))
+			return nil
+		}
+	}
+	var sftpArgs api.SSHSFTPParams
+	if params.Name == "doops_ssh_sftp" {
+		var sftpParseErr error
+		sftpArgs, sftpParseErr = parseSSHSFTPParamsFromToolArgs(params.Arguments)
+		if sftpParseErr != nil {
+			writeJSON(buildErrorResponse(req.ID, -32602, sftpParseErr.Error()))
 			return nil
 		}
 	}
@@ -171,8 +185,6 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 	var observedModel = initialModel
 	var observedInputTokens, observedOutputTokens, observedTotalTokens int64
 	auditID, auditErr := startAudit(AuditEvent{
-		UserID:         auth.UserID,
-		TokenID:        auth.TokenID,
 		Cluster:        cluster,
 		Instance:       instance,
 		Action:         action,
@@ -182,7 +194,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		Digest:         digest,
 		Model:          initialModel,
 		StartedAt:      time.Now().UTC(),
-	})
+	}.withAuth(auth))
 	if auditErr != nil {
 		writeJSON(buildErrorResponse(req.ID, -32603, "audit_unavailable"))
 		return nil
@@ -279,14 +291,40 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 	}
 	// A model that was missing or rotated after connect is fetched from the
 	// Gateway before doagent runs. The same active version is not probed again.
+	// If the caller has an active personal modelProvider bound to this target,
+	// route this prompt (and metadata probe) to the caller's isolated provider slot.
 	if params.Name == "doops_agent_prompt" && h.hub != nil {
 		if category := h.hub.deliverModelProvider(ctx, cluster, instance); category != "" {
 			finishAudit("error", category, "", 0)
 			writeJSON(buildErrorResponse(req.ID, -32603, category))
 			return nil
 		}
+		if resolved, rErr := h.store.ResolveEffectiveModelProvider(auth.UserID, cluster, instance); rErr == nil && resolved != nil && resolved.Source == modelSourcePersonal {
+			rawPayload, decErr := h.store.ResolveCredentialPayload(resolved.Resource.ID, resolved.Version.ID)
+			if decErr == nil {
+				mp, parseErr := decodeModelProviderPayload(rawPayload)
+				clear(rawPayload)
+				if parseErr == nil {
+					namespacedModel, _, nsErr := namespacePersonalModelPayload(auth.UserID, mp)
+					if nsErr == nil && namespacedModel != "" {
+						targetModel := namespacedModel
+						// If caller explicitly selected another model under their own provider,
+						// namespace it into their personal slot so it never crosses users.
+						if reqModel := strings.TrimSpace(promptArgs.Model); reqModel != "" {
+							prefix := personalModelProviderPrefix(auth.UserID)
+							if p, m, ok := strings.Cut(reqModel, "/"); ok && mp.Provider[strings.TrimSpace(p)] != nil {
+								targetModel = prefix + strings.TrimSpace(p) + "/" + strings.TrimSpace(m)
+							}
+						}
+						if updated, setErr := setJSONArgumentString(params.Arguments, "model", targetModel); setErr == nil {
+							params.Arguments = updated
+						}
+					}
+				}
+			}
+		}
 	}
-	if params.Name == "doops_ssh" && !agent.StructuredSSH {
+	if (params.Name == "doops_ssh" || params.Name == "doops_ssh_inspect") && !agent.StructuredSSH {
 		errMsg := fmt.Sprintf(
 			"target Agent does not advertise protocol %q; upgrade the Agent before using structured doops ssh",
 			structuredSSHProtocol,
@@ -295,11 +333,12 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		writeJSON(buildErrorResponse(req.ID, -32003, errMsg))
 		return nil
 	}
-	needsNativeSSH := (params.Name == "doops_ssh" && (strings.TrimSpace(sshArgs.CredentialRef) != "" || strings.TrimSpace(sshArgs.MachineID) != "")) ||
+	needsNativeSSH := ((params.Name == "doops_ssh" || params.Name == "doops_ssh_inspect") && (strings.TrimSpace(sshArgs.CredentialRef) != "" || strings.TrimSpace(sshArgs.MachineID) != "")) ||
+		(params.Name == "doops_ssh_sftp" && (strings.TrimSpace(sftpArgs.CredentialRef) != "" || strings.TrimSpace(sftpArgs.MachineID) != "")) ||
 		(params.Name == "doops_terminal" && terminalHasSSH)
-	if needsNativeSSH && !agent.NativeSSH {
+	if (needsNativeSSH || params.Name == "doops_ssh_sftp") && !agent.NativeSSH {
 		errMsg := fmt.Sprintf(
-			"native_ssh_unsupported: target Agent does not advertise protocol %q; upgrade the Agent before using managed SSH auth or remote SSH terminal",
+			"native_ssh_unsupported: target Agent does not advertise protocol %q; upgrade the Agent before using managed SSH auth, SFTP, or remote SSH terminal",
 			nativeSSHProtocol,
 		)
 		finishAudit("blocked", errMsg, "", 0)
@@ -484,7 +523,8 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 	}
 	if needsNativeSSH && h.hub != nil {
 		var sshReq sshLoginResolveRequest
-		if params.Name == "doops_ssh" {
+		switch params.Name {
+		case "doops_ssh", "doops_ssh_inspect":
 			sshReq = sshLoginResolveRequest{
 				Host:          sshArgs.Host,
 				Port:          sshArgs.Port,
@@ -492,7 +532,15 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 				CredentialRef: sshArgs.CredentialRef,
 				MachineID:     sshArgs.MachineID,
 			}
-		} else {
+		case "doops_ssh_sftp":
+			sshReq = sshLoginResolveRequest{
+				Host:          sftpArgs.Host,
+				Port:          sftpArgs.Port,
+				Username:      sftpArgs.Username,
+				CredentialRef: sftpArgs.CredentialRef,
+				MachineID:     sftpArgs.MachineID,
+			}
+		default:
 			sshReq = sshLoginResolveRequest{
 				Host:          termSSHArgs.SSHHost,
 				Port:          termSSHArgs.SSHPort,
@@ -511,7 +559,8 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			return nil
 		}
 		defer preparedSSH.Cleanup()
-		if params.Name == "doops_ssh" {
+		switch params.Name {
+		case "doops_ssh", "doops_ssh_inspect":
 			sshArgs.Host = preparedSSH.Host
 			sshArgs.Port = preparedSSH.Port
 			sshArgs.Username = preparedSSH.Username
@@ -519,7 +568,15 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			sshArgs.CredentialRef = ""
 			sshArgs.MachineID = ""
 			params.Arguments, err = json.Marshal(sshArgs)
-		} else {
+		case "doops_ssh_sftp":
+			sftpArgs.Host = preparedSSH.Host
+			sftpArgs.Port = preparedSSH.Port
+			sftpArgs.Username = preparedSSH.Username
+			sftpArgs.SSHAuthHandle = preparedSSH.AuthHandle
+			sftpArgs.CredentialRef = ""
+			sftpArgs.MachineID = ""
+			params.Arguments, err = json.Marshal(sftpArgs)
+		default:
 			termSSHArgs.SSHHost = preparedSSH.Host
 			termSSHArgs.SSHPort = preparedSSH.Port
 			termSSHArgs.SSHUsername = preparedSSH.Username
