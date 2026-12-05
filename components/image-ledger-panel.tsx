@@ -1469,7 +1469,7 @@ export function ImageLedgerPanel({
                   <Input
                     disabled={busy}
                     className="font-mono"
-                    placeholder="repo.zjcm.edu.cn 或 172.16.50.212"
+                    placeholder="registry.example.com 或 198.51.100.10"
                     value={regDraft.registry}
                     onChange={(e) => setRegDraft((d) => (d ? { ...d, registry: e.target.value } : d))}
                   />

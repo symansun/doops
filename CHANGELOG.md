@@ -8,10 +8,28 @@
 
 ## [Unreleased]
 
+## [0.3.107] — 2026-12-05
+
 ### Added
 
-- 新增内置 `asset-inventory` Skill。用户可以在目标 Skill 工作台输入一句话生成结构化资产查询或变更预览，确认后复用现有资产接口逐项写入，并展示版本冲突、权限错误、部分失败和回读结果。
-- 新增由插件 manifest 驱动的资产编目视图类型 `asset_inventory`，资产工作台不依赖具体 Skill slug。
+- **无 Agent 机器一键 Web SSH 交互终端与跳板机直连**：
+  - 在「机器台账」为已配置中转 Agent 与受管 SSH 凭据的机器新增「SSH 终端」入口（`MachineSSHTerminalModal`），直接通过 `doops_terminal op=open` 打开 xterm.js 实时交互终端，支持同中转 Agent 下可视化选择跳板机（`ssh_jump_hops`）、切换 `Warn-First / Strict` HostKey 校验模式与内联单次终端 AI 建议。
+- **纯 Go 受管 SSH 只读 SFTP 文件浏览器（`doops_ssh_sftp`）**：
+  - Agent 新增零外部依赖的 RFC draft-02 纯 Go SFTP v3 只读后端（支持 `list`/`stat`/`read`，复用 Gateway `prepareSSHRuntimeAuth` 受管取密），强制路径穿越拦截与 `LSTAT` 符号链接阻断（`sftp_symlink_blocked`），目录单次上限 500 项、文件读取上限 4 MiB；前端新增「文件浏览」弹窗（`MachineSFTPBrowserModal`），支持面包屑导航、权限/体积展示、UTF-8 文本预览与文件下载。
+- **SSH 保活与单会话空闲连接复用（`DOOPS_SSH_KEEPALIVE` / `DOOPS_SSH_POOL`）**：
+  - 默认启用 OS 级 TCP KeepAlive（`DOOPS_SSH_KEEPALIVE=tcp`，Idle 20s / Interval 10s / Count 3），并支持可选 `ssh` 模式下的 Single-Flight `keepalive@openssh.com`（遇到不支持心跳的受限堡垒机自动无感降级）。
+  - 新增默认关闭的按会话空闲 SSH 连接池（`DOOPS_SSH_POOL=on`），以 9 元组 SHA-256 严格隔离、内存中零明文凭据缓存、断链透明回退重连，并在凭据吊销/提升时通过内部工具 `doops_ssh_pool_evict` 立即驱逐。
+- **Harbor 镜像台账自动发现工作台（`image-registry-discovery`）**：
+  - 新增内置 `image-registry-discovery` Skill 及 SQLite / MySQL 镜像台账持久化表与 HTTP 接口（`/v1/assets/images`），支持 Harbor v2 API 与运行态容器镜像自动发现、受管凭据绑定、周期定时扫描计划及控制台「镜像仓库」多维检索与反查。
+- **内置 `asset-inventory` 资产编目 Skill 工作台**：
+  - 新增内置 `asset-inventory` Skill 及由插件 manifest 驱动的 `asset_inventory` 视图类型，支持在目标 Skill 工作台通过一句话生成结构化资产查询或变更预览，确认后复用既有资产接口逐项写入并回读验证。
+
+### Security
+
+- **Agent 容器自动 `GOMEMLIMIT` 软限护栏**：
+  - 新增 `ApplyAgentMemoryLimit()`，在未显式设置 `GOMEMLIMIT` 时优先读取 `DOOPS_MEMORY_LIMIT_MIB`（`≥ 64 MiB`），否则自动探测 cgroup v2/v1 内存上限 × 80% 并钳制在 `[128 MiB, 8 GiB]`，降低多终端或大日志巡检触发 K8s OOMKill 的风险。
+- **增量命令风险评估（`dispatcher.Assess`）与终端 AI 风险徽章及 `session_id` 归属校验**：
+  - 在保持现有硬拒策略零破坏的前提下，新增写重定向目标识别（`/dev/sd*`、`/proc/sysrq-trigger`、`/etc/shadow`、`authorized_keys`）与最多 4 层包装拆包（`sudo`/`env`/`command`/`xargs`/`sh -c`/`bash -c`），为 `POST /v1/terminal/ai` 返回的每条建议命令附加只读 `risk` 评估与语义徽章（默认仅提醒不拦阻），并增加 `session_id` 格式与归属一致性校验。
 
 ### Removed
 

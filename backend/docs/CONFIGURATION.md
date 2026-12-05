@@ -145,6 +145,8 @@
 | `DOOPS_GATEWAY_URL` | Helm/容器模板使用 | 空 | `https://gateway.example.com`（本地回环可 `http://127.0.0.1:42222`） | Helm `templates/deployment.yaml` 将其传给 `-gateway-url`。**注意**：直接运行裸二进制 `doops-agent` 时须显式传 `-gateway-url` 参数。 |
 | `DOOPS_GATEWAY_CLUSTER` | Helm/容器模板必填 | 空 | `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$` | 目标所属集群标识；同时被自升级预检与 DoSql 资产上下文读取。直接运行裸二进制须显式传 `-cluster`。 |
 | `DOOPS_GATEWAY_INSTANCE` | Helm/容器模板必填 | 空 | `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$` | 集群内唯一实例标识；同一 `cluster/instance` 不可被两台机器同时复用。直接运行裸二进制须显式传 `-instance`。 |
+| `DOOPS_CLUSTER` | 否（兼容别名） | 空（回退 `DOOPS_GATEWAY_CLUSTER`） | `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$` | Agent 所属集群标识的兼容环境变量名（供 SSH 连接池池键隔离等运行时上下文回退读取）。 |
+| `DOOPS_INSTANCE` | 否（兼容别名） | 空（回退 `DOOPS_GATEWAY_INSTANCE`） | `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$` | Agent 实例标识的兼容环境变量名（供 SSH 连接池池键隔离等运行时上下文回退读取）。 |
 | `DOOPS_AGENT_ENROLL_TOKEN` | 否（严格模式或已锁定 target 时必填） | 空 | `dga_aen_aen_<24hex>_<64hex>`（由 `doops-gateway enroll create` 签发） | Agent 专属注册密钥。**必须通过环境变量或 K8s `secretKeyRef`（`gateway.enrollmentTokenSecret`）注入，禁止放在命令行 `-enroll-token` 参数中**；不要填 Gateway user token。首次以此密钥连通过后，该 target 将永久锁定校验此密钥。 |
 | `DOOPS_ALLOW_INSECURE_GATEWAY` | 否（仅开发） | `0` | `1`（放开非回环明文 `http://`/`ws://` Gateway） | 默认仅允许 `https://`/`wss://` 及回环地址 `127.0.0.1`/`localhost`；生产环境严禁设为 `1`。 |
 | `DOOPS_KUBECONFIG_SOURCE` | 否（容器入口） | `mounted` | `mounted` \| `serviceAccount` | 由 `sandbox-entrypoint.sh` 读取（对应 Helm `kubeconfig.source`）：`mounted` 使用挂载的 `/root/.kube/config`；`serviceAccount` 使用 Pod 专用 ServiceAccount 短期投射 Token（拒绝 `default` SA）。 |
@@ -177,6 +179,11 @@
 | `DOOPS_MAX_FILE_WRITE_BYTES` | `16777216`（16 MiB） | 正整数（字节） | `doops write` 单文件写入上限。 |
 | `DOOPS_WORKSPACE_PULL_CHUNK_BYTES` | `524288`（512 KiB） | 正整数（字节） | `doops pull --storage gateway` 分块拉取单块字节数。 |
 | `DOOPS_MAX_WS_MESSAGE_BYTES` | `33554432`（32 MiB） | 正整数（字节） | Gateway ↔ Agent WebSocket 单条消息字节上限（两侧须匹配）。 |
+| `DOOPS_MEMORY_LIMIT_MIB` | 自动（cgroup v2/v1 × 80%，钳制于 `128 MiB..8 GiB`） | 正整数 `≥ 64`（MiB） | Agent 进程软内存上限（`GOMEMLIMIT` 未显式设置时生效）；设为 `< 64` 或非法值记告警并回退 cgroup 自动探测，绝不阻断启动。 |
+| `DOOPS_SSH_KEEPALIVE` | `tcp` | `off` \| `tcp` \| `ssh` | Agent 纯 Go SSH 拨号保活模式：默认 `tcp` 开启 OS 级 TCP KeepAlive（Idle 20s / Interval 10s / Count 3，不向堡垒机发额外 SSH 全局请求）；`ssh` 叠加 Single-Flight `keepalive@openssh.com` 并支持不支持心跳的堡垒机自动降级；`off` 关闭保活。 |
+| `DOOPS_SSH_POOL` | `off` | `off` \| `on`（兼容 `1`/`true`） | 单会话内空闲 SSH 连接池（默认关闭）；开启后按 9 元组 SHA-256 池键隔离复用非交互 SSH 连接，内存零明文缓存，凭据吊销或提升时由 Gateway 触发 `doops_ssh_pool_evict` 立即驱逐。 |
+| `DOOPS_IMAGE_SCAN_BUDGET_SECONDS` | `58` | 正数（秒） | `image-registry-discovery` 镜像与 Harbor 自动发现脚本软时间预算上限。 |
+| `DOOPS_IMAGE_MAX_REPOS_PER_REGISTRY` | `2000` | 正整数 | `image-registry-discovery` 单个 Harbor / Registry 最多拉取的仓库条数上限。 |
 
 ### 3.5 AI 引擎（`doagent`）与工具集成覆盖
 
@@ -260,7 +267,7 @@
 | --- | --- | --- |
 | `DO_AGENT_MUTATION_AUTHORITY_SECRET`、`DO_AGENT_MUTATION_AUTHORITY_TOKEN`、`DO_AGENT_SHELL`、`DO_AGENT_BASH_WAIT_FOR_EXIT` | `sandbox-entrypoint.sh` / Agent | Agent 进程与 `doops-shell` 之间的本地变更鉴权密钥、短期令牌与受控 Shell 包装参数；容器启动自动生成 64 位随机十六进制密钥并从通用环境清除导出。 |
 | `DOOPS_UPGRADE_*`（含 `DOOPS_UPGRADE_OPERATION_ID`、`DOOPS_UPGRADE_IMAGE`、`DOOPS_UPGRADE_DIGEST`、`DOOPS_UPGRADE_REPOSITORY`、`DOOPS_UPGRADE_TAG`、`DOOPS_UPGRADE_RELEASE`、`DOOPS_UPGRADE_NAMESPACE`、`DOOPS_UPGRADE_WORKLOAD`、`DOOPS_UPGRADE_REVISION`、`DOOPS_UPGRADE_BASELINE`、`DOOPS_UPGRADE_KUBECONFIG_SOURCE`、`DOOPS_UPGRADE_EXPECTED_RELEASE_COMMIT`、`DOOPS_UPGRADE_VERIFICATION_STAGE`、`DOOPS_UPGRADE_ALLOW_MISSING_ROLLBACK_BASELINE`、`DOOPS_UPGRADE_ROLLBACK_OUTCOME`） | `doops upgrade` 控制器 Job | 独立 Kubernetes 升级/预检/回滚 Job 的只读执行上下文，由升级控制器自动拼装。 |
-| `DOOPS_SKILL_DIR`、`DOOPS_SKILL_SLUG`、`DOOPS_TARGET_CLUSTER`、`DOOPS_TARGET_INSTANCE`、`DOOPS_RUN_ID`、`DOOPS_CATALOG_DATABASES`、`DOOPS_CATALOG_IMAGES`、`DOOPS_INSPECT_URLS`、`DOOPS_INSPECT_DOMAINS`、`DOOPS_PLUGIN_*`、`DOOPS_INPUT_*` | Gateway 巡检调度器 | 运行系统 Skill 或插件巡检脚本时，由 Gateway 按当前目标授权目录、运行上下文与受控输入自动单引号安全注入。 |
+| `DOOPS_SKILL_DIR`、`DOOPS_SKILL_SLUG`、`DOOPS_TARGET_CLUSTER`、`DOOPS_TARGET_INSTANCE`、`DOOPS_RUN_ID`、`DOOPS_CATALOG_DATABASES`、`DOOPS_CATALOG_IMAGES`、`DOOPS_INSPECT_URLS`、`DOOPS_INSPECT_DOMAINS`、`DOOPS_IMAGE_REGISTRY_SOURCES`、`DOOPS_IMAGE_MACHINE_HINTS`、`DOOPS_REGISTRY_AUTHFILE`、`DOOPS_PLUGIN_*`、`DOOPS_INPUT_*` | Gateway 巡检调度器 | 运行系统 Skill 或插件巡检脚本时，由 Gateway 按当前目标授权目录、运行上下文与受控输入自动单引号安全注入（其中 `DOOPS_IMAGE_REGISTRY_SOURCES`/`DOOPS_IMAGE_MACHINE_HINTS`/`DOOPS_REGISTRY_AUTHFILE` 仅在 `image-registry-discovery` 执行期间按授权上下文注入，绝不落库明文凭据）。 |
 | `DOOPS_CRED_FILE_*` | Agent `runtime-opaque` 物化器 | 指向一次性 `0600` 运行时凭据文件的临时路径，任务结束后自动覆写粉碎。 |
 | `DOOPS_GIT_TOKEN_FILE`、`DOOPS_GIT_USERNAME`、`DOOPS_GIT_SECRET` | `doops push` / `doops pull` 与 Agent 凭据探测 | CLI 同步工作区或 Agent 探活 Git 凭据时传递给临时 `GIT_ASKPASS` helper 的一次性令牌路径/内存变量，退出即清理，不落盘、不进日志。 |
 | `DOOPS_SESSION` | Agent Shell 审计钩子 | 标识当前 bash 会话审计日志文件（`/root/.doops/audit/<session>.log`）。 |

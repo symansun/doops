@@ -905,6 +905,15 @@ Agent 在 `initialize` 响应的 `capabilities.protocols` 中声明：
 
 面向受管 SSH 主机的确定性只读巡检工具（与 `doops_ssh` 共用 Gateway `machine_id` / `credential_ref` 受管取密与纯 Go SSH 引擎，不经过大模型自由拼装命令）。拒绝传入任意 `command` 参数，仅执行固定只读 Linux/容器基线采集探针（CPU、内存、磁盘、进程、内核 sysctl 与 `/etc/passwd`/`/etc/group` 指纹，单探针独立超时），输出与 `inspect-host` 同口径的结构化 `status`、`metrics[]`、`checks[]`、`charts[]`，并将建连/鉴权失败稳定归类为 `auth_failed`、`unreachable`、`timeout`、`command_missing` 或 `host_key_blocked`。
 
+### `doops_ssh_sftp` 与 `doops_ssh_pool_evict`
+
+- `doops_ssh_sftp`：基于纯 Go `crypto/ssh` 子系统实现的只读 SFTP v3 工具（零额外依赖），支持 `op=list|stat|read`（拒绝任何写/删/改权操作），与 `doops_ssh` 共用 Gateway `prepareSSHRuntimeAuth` 受管取密（支持 `machine_id` / `credential_ref`、禁止客户端直传 `ssh_auth_handle`）。强制路径穿越防御与符号链接只读隔离（读取前先 `LSTAT`，遇到符号链接返回 `sftp_symlink_blocked`），目录单次上限 500 项、文件读取默认 256 KiB / 硬顶 4 MiB（合法 UTF-8 且 ≤ 512 KiB 同时回传 `text`）。
+- `doops_ssh_pool_evict`：仅限 Gateway 内部控制通道调用；当 `DOOPS_SSH_POOL=on` 启用单会话空闲 SSH 连接池时，受管凭据吊销或提升触发异步驱逐以立即断开匹配连接。
+
+### Harbor 与镜像台账自动发现（`GET/POST /v1/assets/images`）
+
+支持基于目标权限隔离的 Harbor / Registry 实例登记、自动发现（`image-registry-discovery` Skill 覆盖 Harbor v2 API、K8s/Containerd/Docker 运行态镜像与定时扫描计划）、项目/仓库/Tag/运行实例反查及受管凭据引用（零明文口令入库）。
+
 能力声明格式：
 
 ```json
@@ -980,7 +989,7 @@ Gateway 作为无数据库直连权限的中立控制面，统一编排两个 Do
 
 - 鉴权与门禁：要求登录用户 token（未登录 `401`）且具备目标 `(cluster, instance)` 授权（无权 `403`）；解密凭据前强制落盘 `terminal:ai` 审计记录（审计不可用 `500 credential_audit_unavailable` 失败关闭）；目标未绑定或未激活 `modelProvider` 返回 `412`，绑定多个返回 `409`。
 - 请求体：`{"cluster":"...","instance":"...","session_id":"...","question":"...","action":"ask|explain|fix|followup","cwd":"...","context_prompt":"..."}`（Web 控制台通过同源 BFF `POST /api/terminal-ai` 转发）。发往上游模型前默认对 `question` 与 `context_prompt` 执行秘密脱敏（PEM/Bearer/JWT/云厂商密钥/凭据 URL 替换为 `[REDACTED]`），可通过 `DOOPS_TERMINAL_AI_REDACTION=audit|off` 按需关闭。
-- 响应体：`{"ok":true,"model":"<provider>/<model>","provider":"<provider>","explanation":"...","commands":[{"command":"...","description":"..."}],"usage":{"input_tokens":N,"output_tokens":N,"total_tokens":N}}`，审计行记录模型名与 Token 用量。
+- 响应体：`{"ok":true,"model":"<provider>/<model>","provider":"<provider>","explanation":"...","commands":[{"command":"...","description":"...","risk":{"level":"low|medium|high|critical","reasons":["..."],"requires_confirm":false}}],"usage":{"input_tokens":N,"output_tokens":N,"total_tokens":N}}`，审计行记录模型名与 Token 用量。每条建议命令经 `dispatcher.Assess` 增量风险评估（含写重定向目标识别与 4 层包装拆包）附带只读 `risk` 元数据，同时校验非空 `session_id` 格式与归属一致性。
 
 任务视图字段：`audit_id`、`operation_id`、`cluster`、`instance`、`session`、
 `command_summary`、`status`、`started_at`、`finished_at`、`task_id`、`cancel_requested`。

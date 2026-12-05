@@ -452,7 +452,7 @@ export function mapMachineSSHError(err: unknown, context: "ssh" | "sftp" = "ssh"
       hint: "该机器尚未配置管理地址（IP 或主机名），请先在机器详情页补充地址。",
     }
   }
-  if (context === "sftp" && (text.includes("no such file") || text.includes("not exist") || text.includes("sftp_not_found"))) {
+  if (context === "sftp" && (text.includes("no such file") || text.includes("not exist") || text.includes("sftp_not_found") || text.includes("sftp_no_such_file"))) {
     return {
       code: "sftp_not_found",
       message: rawMessage,
@@ -550,7 +550,7 @@ export function parseSFTPReadPayload(raw: unknown, fallbackPath = "/"): SFTPRead
   const obj = extractRpcResultObject(raw)
   const path = typeof obj.path === "string" && obj.path.trim() ? normalizeSFTPPath(obj.path) : normalizeSFTPPath(fallbackPath)
   const size = typeof obj.size === "number" && Number.isFinite(obj.size) ? Math.max(0, obj.size) : 0
-  const is_binary = obj.is_binary === true
+  const is_binary = obj.is_binary === true || obj.is_utf8 === false
   const text = typeof obj.text === "string" ? obj.text : ""
   const content_base64 = typeof obj.content_base64 === "string" ? obj.content_base64 : ""
   return {

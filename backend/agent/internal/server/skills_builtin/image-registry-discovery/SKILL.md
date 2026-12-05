@@ -12,7 +12,7 @@ entrypoint: scripts/inspect.sh
 
 ## 发现与采集范围
 1. **Harbor 实例自动发现**：
-   - Kubernetes 集群内 `harbor-core` / `harbor` Service、Ingress（如 `repo.zjcm.edu.cn`）与 `EXT_ENDPOINT` 配置；
+   - Kubernetes 集群内 `harbor-core` / `harbor` Service、Ingress（如 `registry.example.com`）与 `EXT_ENDPOINT` 配置；
    - DoOps 机器台账中命名或标签包含 `harbor` / `registry` 的独立主机（经 Gateway 只读元数据线索注入，探测 `/api/v2.0/systeminfo`）；
    - 已在镜像台账中登记的自定义 Harbor / OCI 仓库源。
 2. **项目、镜像与版本采集（Harbor v2.0 API）**：

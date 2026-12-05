@@ -201,7 +201,7 @@ export function validateImageRegistryDraft(draft: ImageRegistryDraft): string | 
   }
   const rawRegistry = draft.registry.trim()
   if (!rawRegistry) {
-    return "请填写镜像仓库地址（例如 repo.zjcm.edu.cn 或 172.16.50.212）"
+    return "请填写镜像仓库地址（例如 registry.example.com 或 198.51.100.10）"
   }
   if (rawRegistry.includes("@") || rawRegistry.includes("://") || !REGISTRY_HOST_PATTERN.test(rawRegistry)) {
     return "镜像仓库地址格式无效，请只填写主机名或 主机:端口（严禁包含凭据或协议前缀）"
@@ -214,7 +214,7 @@ export function validateImageRegistryDraft(draft: ImageRegistryDraft): string | 
         return "API 端点地址必须是干净的 http:// 或 https:// 地址，不能包含用户名、密码或查询参数"
       }
     } catch {
-      return "API 端点地址格式无效（示例 http://harbor-core.harbor-system.svc 或 https://repo.zjcm.edu.cn）"
+      return "API 端点地址格式无效（示例 http://harbor-core.harbor-system.svc 或 https://registry.example.com）"
     }
   }
   const cred = draft.credential_name.trim()

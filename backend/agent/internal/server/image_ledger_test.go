@@ -19,20 +19,20 @@ func TestImageLedgerStoreIngestQueryDetailAndStale(t *testing.T) {
 	f := monitorEngineFixture(t)
 	ctx := context.Background()
 
-	// Create a non-admin user granted only cluster "zheyin" / "node-239".
-	opTok := f.user(t, "op-zy", ScopeGrant{Cluster: "zheyin", Instance: "node-239"})
+	// Create a non-admin user granted only cluster "demo-cluster" / "node-239".
+	opTok := f.user(t, "op-zy", ScopeGrant{Cluster: "demo-cluster", Instance: "node-239"})
 
-	// Pre-register a manual registry name on zheyin/node-239 via HTTP.
+	// Pre-register a manual registry name on demo-cluster/node-239 via HTTP.
 	f.http(t, f.admin, http.MethodPost, "/v1/assets/images",
-		`{"action":"upsert_registry","cluster":"zheyin","instance":"node-239","registry":"repo.zjcm.edu.cn","name":"浙音核心 Harbor","endpoint_url":"http://harbor-core.harbor-system.svc","provider":"harbor"}`,
+		`{"action":"upsert_registry","cluster":"demo-cluster","instance":"node-239","registry":"registry.example.com","name":"示例核心 Harbor","endpoint_url":"http://harbor-core.harbor-system.svc","provider":"harbor"}`,
 		http.StatusOK)
 
-	// First discovery ingest on zheyin/node-239 + another cluster other/node-1.
+	// First discovery ingest on demo-cluster/node-239 + another cluster other/node-1.
 	payload1 := &ImageDiscoveryPayload{
 		ScannedAt: "2026-12-02T01:00:00Z",
 		Registries: []imageDiscoveredRegistry{
 			{
-				Registry:        "repo.zjcm.edu.cn",
+				Registry:        "registry.example.com",
 				EndpointURL:     "http://harbor-core.harbor-system.svc",
 				Name:            "Auto Name Should Not Overwrite",
 				Provider:        "harbor",
@@ -45,9 +45,9 @@ func TestImageLedgerStoreIngestQueryDetailAndStale(t *testing.T) {
 				TagCount:        3,
 			},
 			{
-				Registry:        "172.16.50.212",
-				EndpointURL:     "http://172.16.50.212",
-				Name:            "Harbor01 (172.16.50.212)",
+				Registry:        "198.51.100.10",
+				EndpointURL:     "http://198.51.100.10",
+				Name:            "Harbor01 (198.51.100.10)",
 				Provider:        "harbor",
 				HarborVersion:   "v2.11.1",
 				TLSInsecure:     true,
@@ -60,7 +60,7 @@ func TestImageLedgerStoreIngestQueryDetailAndStale(t *testing.T) {
 		},
 		Repositories: []imageDiscoveredRepoEntry{
 			{
-				Registry:       "repo.zjcm.edu.cn",
+				Registry:       "registry.example.com",
 				Project:        "k8s-deploy",
 				Repository:     "k8s-deploy/edu-api",
 				ImageName:      "edu-api",
@@ -84,7 +84,7 @@ func TestImageLedgerStoreIngestQueryDetailAndStale(t *testing.T) {
 				},
 			},
 			{
-				Registry:       "repo.zjcm.edu.cn",
+				Registry:       "registry.example.com",
 				Project:        "library",
 				Repository:     "library/nginx",
 				ImageName:      "nginx",
@@ -97,7 +97,7 @@ func TestImageLedgerStoreIngestQueryDetailAndStale(t *testing.T) {
 				Tags:           []ImageTagEntry{{Name: "1.25.3"}},
 			},
 			{
-				Registry:       "172.16.50.212",
+				Registry:       "198.51.100.10",
 				Project:        "authx-platform",
 				Repository:     "authx-platform/gateway",
 				ImageName:      "gateway",
@@ -111,7 +111,7 @@ func TestImageLedgerStoreIngestQueryDetailAndStale(t *testing.T) {
 		},
 	}
 
-	regN, repoN, err := f.store.IngestImageDiscoveryResult(ctx, "zheyin", "node-239", "run_1", payload1)
+	regN, repoN, err := f.store.IngestImageDiscoveryResult(ctx, "demo-cluster", "node-239", "run_1", payload1)
 	if err != nil || regN != 2 || repoN != 3 {
 		t.Fatalf("IngestImageDiscoveryResult = (%d, %d, %v), want (2, 3, nil)", regN, repoN, err)
 	}
@@ -126,7 +126,7 @@ func TestImageLedgerStoreIngestQueryDetailAndStale(t *testing.T) {
 		t.Fatalf("Ingest other cluster: %v", err)
 	}
 
-	// Verify operator only sees zheyin/node-239 and custom registry name was preserved.
+	// Verify operator only sees demo-cluster/node-239 and custom registry name was preserved.
 	var opRes imageLedgerResponse
 	if err := json.Unmarshal(f.http(t, opTok, http.MethodGet, "/v1/assets/images", "", http.StatusOK), &opRes); err != nil {
 		t.Fatalf("unmarshal op ledger: %v", err)
@@ -136,8 +136,8 @@ func TestImageLedgerStoreIngestQueryDetailAndStale(t *testing.T) {
 	}
 	foundPreservedName := false
 	for _, r := range opRes.Registries {
-		if r.Registry == "repo.zjcm.edu.cn" {
-			if r.Name != "浙音核心 Harbor" {
+		if r.Registry == "registry.example.com" {
+			if r.Name != "示例核心 Harbor" {
 				t.Fatalf("expected custom registry name preserved, got %q", r.Name)
 			}
 			if r.HarborVersion != "v2.5.6" {
@@ -147,7 +147,7 @@ func TestImageLedgerStoreIngestQueryDetailAndStale(t *testing.T) {
 		}
 	}
 	if !foundPreservedName {
-		t.Fatalf("repo.zjcm.edu.cn registry missing")
+		t.Fatalf("registry.example.com registry missing")
 	}
 
 	// Verify detail endpoint returns full tags[] and workloads[] for authorized repo.
@@ -191,7 +191,7 @@ func TestImageLedgerStoreIngestQueryDetailAndStale(t *testing.T) {
 			payload1.Repositories[2],
 		},
 	}
-	if _, _, err := f.store.IngestImageDiscoveryResult(ctx, "zheyin", "node-239", "run_3", payload2); err != nil {
+	if _, _, err := f.store.IngestImageDiscoveryResult(ctx, "demo-cluster", "node-239", "run_3", payload2); err != nil {
 		t.Fatalf("second ingest: %v", err)
 	}
 	var activeRes imageLedgerResponse
@@ -211,12 +211,12 @@ func TestImageLedgerHTTPCRUDAuthAndCredentialBoundary(t *testing.T) {
 	f := monitorEngineFixture(t)
 	opTok := f.user(t, "op-limited", ScopeGrant{Cluster: "unrelated", Instance: "node-1"})
 
-	// Non-admin without grant on zheyin/node-239 gets 403 on upsert_registry and scan.
+	// Non-admin without grant on demo-cluster/node-239 gets 403 on upsert_registry and scan.
 	f.http(t, opTok, http.MethodPost, "/v1/assets/images",
-		`{"action":"upsert_registry","cluster":"zheyin","instance":"node-239","registry":"repo.zjcm.edu.cn","endpoint_url":"http://harbor-core.harbor-system.svc"}`,
+		`{"action":"upsert_registry","cluster":"demo-cluster","instance":"node-239","registry":"registry.example.com","endpoint_url":"http://harbor-core.harbor-system.svc"}`,
 		http.StatusForbidden)
 	f.http(t, opTok, http.MethodPost, "/v1/assets/images",
-		`{"action":"scan","cluster":"zheyin","instance":"node-239"}`,
+		`{"action":"scan","cluster":"demo-cluster","instance":"node-239"}`,
 		http.StatusForbidden)
 	f.http(t, opTok, http.MethodPost, "/v1/assets/images",
 		`{"action":"upsert_schedule","schedule_name":"s1","interval_seconds":3600}`,
@@ -224,15 +224,15 @@ func TestImageLedgerHTTPCRUDAuthAndCredentialBoundary(t *testing.T) {
 
 	// Admin cannot save inline credentials in endpoint_url or credential_name.
 	f.http(t, f.admin, http.MethodPost, "/v1/assets/images",
-		`{"action":"upsert_registry","cluster":"zheyin","instance":"node-239","registry":"repo.zjcm.edu.cn","endpoint_url":"https://admin:SecretPass123@repo.zjcm.edu.cn"}`,
+		`{"action":"upsert_registry","cluster":"demo-cluster","instance":"node-239","registry":"registry.example.com","endpoint_url":"https://admin:SecretPass123@registry.example.com"}`,
 		http.StatusBadRequest)
 	f.http(t, f.admin, http.MethodPost, "/v1/assets/images",
-		`{"action":"upsert_registry","cluster":"zheyin","instance":"node-239","registry":"repo.zjcm.edu.cn","credential_name":"nonexistent-cred"}`,
+		`{"action":"upsert_registry","cluster":"demo-cluster","instance":"node-239","registry":"registry.example.com","credential_name":"nonexistent-cred"}`,
 		http.StatusBadRequest)
 
 	// Admin can create registry source + auto-scan schedule, then query & delete both.
 	createReg := f.http(t, f.admin, http.MethodPost, "/v1/assets/images",
-		`{"action":"upsert_registry","cluster":"zheyin","instance":"node-239","registry":"172.16.50.212","name":"Harbor01","endpoint_url":"http://172.16.50.212","provider":"harbor"}`,
+		`{"action":"upsert_registry","cluster":"demo-cluster","instance":"node-239","registry":"198.51.100.10","name":"Harbor01","endpoint_url":"http://198.51.100.10","provider":"harbor"}`,
 		http.StatusOK)
 	var regResp struct {
 		ID string `json:"id"`
@@ -242,7 +242,7 @@ func TestImageLedgerHTTPCRUDAuthAndCredentialBoundary(t *testing.T) {
 	}
 
 	createSched := f.http(t, f.admin, http.MethodPost, "/v1/assets/images",
-		`{"action":"upsert_schedule","schedule_name":"浙音 Harbor 定时扫描","scope_mode":"targets","targets":[{"cluster":"zheyin","instance":"node-239"}],"interval_seconds":21600}`,
+		`{"action":"upsert_schedule","schedule_name":"示例 Harbor 定时扫描","scope_mode":"targets","targets":[{"cluster":"demo-cluster","instance":"node-239"}],"interval_seconds":21600}`,
 		http.StatusOK)
 	var schedResp struct {
 		Schedule struct {
@@ -267,10 +267,10 @@ func TestImageLedgerHTTPCRUDAuthAndCredentialBoundary(t *testing.T) {
 		t.Fatalf("expected 1 registry & 1 schedule, got regs=%d scheds=%d", len(ledger.Registries), len(ledger.Schedules))
 	}
 
-	// ResolveImageDiscoveryEnvForTarget returns metadata JSON containing 172.16.50.212.
-	env := f.store.ResolveImageDiscoveryEnvForTarget(context.Background(), "zheyin", "node-239")
-	if !strings.Contains(env["DOOPS_IMAGE_REGISTRY_SOURCES"], "172.16.50.212") {
-		t.Fatalf("expected DOOPS_IMAGE_REGISTRY_SOURCES to contain 172.16.50.212, got %+v", env)
+	// ResolveImageDiscoveryEnvForTarget returns metadata JSON containing 198.51.100.10.
+	env := f.store.ResolveImageDiscoveryEnvForTarget(context.Background(), "demo-cluster", "node-239")
+	if !strings.Contains(env["DOOPS_IMAGE_REGISTRY_SOURCES"], "198.51.100.10") {
+		t.Fatalf("expected DOOPS_IMAGE_REGISTRY_SOURCES to contain 198.51.100.10, got %+v", env)
 	}
 
 	f.http(t, f.admin, http.MethodPost, "/v1/assets/images",
@@ -283,10 +283,10 @@ func TestImageLedgerLosslessTrailerExtraction(t *testing.T) {
 	payload := ImageDiscoveryPayload{
 		ScannedAt: "2026-12-02T03:00:00Z",
 		Registries: []imageDiscoveredRegistry{
-			{Registry: "repo.zjcm.edu.cn", EndpointURL: "http://harbor-core.harbor-system.svc", HarborVersion: "v2.5.6", ScanStatus: "ok"},
+			{Registry: "registry.example.com", EndpointURL: "http://harbor-core.harbor-system.svc", HarborVersion: "v2.5.6", ScanStatus: "ok"},
 		},
 		Repositories: []imageDiscoveredRepoEntry{
-			{Registry: "repo.zjcm.edu.cn", Project: "zhiyong", Repository: "zhiyong/course-api", ImageName: "course-api", SourceKind: "harbor", TagCount: 2, LatestTag: "sha-abc123", Tags: []ImageTagEntry{{Name: "sha-abc123"}, {Name: "sha-def456"}}},
+			{Registry: "registry.example.com", Project: "zhiyong", Repository: "zhiyong/course-api", ImageName: "course-api", SourceKind: "harbor", TagCount: 2, LatestTag: "sha-abc123", Tags: []ImageTagEntry{{Name: "sha-abc123"}, {Name: "sha-def456"}}},
 		},
 	}
 	rawJSON, _ := json.Marshal(payload)
@@ -409,7 +409,7 @@ func TestImageDiscoveryScriptAgainstMockHarborAndCanaryRedaction(t *testing.T) {
 	scriptPath := filepath.Join("skills_builtin", "image-registry-discovery", "scripts", "inspect.sh")
 	cmd := exec.Command("sh", scriptPath)
 	cmd.Env = append(os.Environ(),
-		"DOOPS_TARGET_CLUSTER=doops-zheyin",
+		"DOOPS_TARGET_CLUSTER=doops-demo-cluster",
 		"DOOPS_TARGET_INSTANCE=node-239",
 		"DOOPS_INPUT_SCAN_HARBOR=true",
 		"DOOPS_INPUT_SCAN_RUNTIME=false",
@@ -464,7 +464,7 @@ func TestImageDiscoveryScriptAgainstMockHarborAndCanaryRedaction(t *testing.T) {
 
 	// Ingest script output into GatewayStore and verify end-to-end DB persistence.
 	f := monitorEngineFixture(t)
-	regN, repoN, err := f.store.IngestImageDiscoveryResult(context.Background(), "doops-zheyin", "node-239", "run_mock", payload)
+	regN, repoN, err := f.store.IngestImageDiscoveryResult(context.Background(), "doops-demo-cluster", "node-239", "run_mock", payload)
 	if err != nil || regN != 1 || repoN != 2 {
 		t.Fatalf("IngestImageDiscoveryResult = (%d, %d, %v), want (1, 2, nil)", regN, repoN, err)
 	}

@@ -19,15 +19,15 @@ import (
 )
 
 const (
-	terminalAIRequestTimeout    = 30 * time.Second
-	terminalAIMaxRequestBytes   = 128 * 1024
-	terminalAIMaxResponseBytes  = 256 * 1024
-	terminalAIMaxQuestionRunes  = 4000
-	terminalAIMaxContextRunes   = 32000
-	terminalAIMaxCommands          = 4
-	terminalAIMaxExplanationLen    = 1200
-	terminalAISessionOwnershipTTL  = 30 * time.Minute
-	terminalAISessionOwnershipCap  = 4096
+	terminalAIRequestTimeout      = 30 * time.Second
+	terminalAIMaxRequestBytes     = 128 * 1024
+	terminalAIMaxResponseBytes    = 256 * 1024
+	terminalAIMaxQuestionRunes    = 4000
+	terminalAIMaxContextRunes     = 32000
+	terminalAIMaxCommands         = 4
+	terminalAIMaxExplanationLen   = 1200
+	terminalAISessionOwnershipTTL = 30 * time.Minute
+	terminalAISessionOwnershipCap = 4096
 )
 
 var errTerminalAISessionOwnedByOther = errors.New("terminal session owned by another user")
