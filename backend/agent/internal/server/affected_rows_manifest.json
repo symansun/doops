@@ -490,6 +490,26 @@
     "note": "maps 0->ErrNoRows and >1->error; each caller must pass an UPDATE that always changes the row."
   },
   {
+    "file": "image_ledger_http.go",
+    "func": "handleUpsertImageRegistry",
+    "occurrence": 1,
+    "category": "count",
+    "same_value_possible": false,
+    "mysql_reachable": true,
+    "mitigation": "not-needed",
+    "note": "UPDATE IGNORE increments revision=revision+1 so an existing row always changes; 0 indicates a unique identity_key conflict (409)."
+  },
+  {
+    "file": "image_ledger_http.go",
+    "func": "handleUpsertImageRegistry",
+    "occurrence": 2,
+    "category": "count",
+    "same_value_possible": false,
+    "mysql_reachable": true,
+    "mitigation": "not-needed",
+    "note": "upsert(doNothing) conflict reports 0 as already-exists (409); MySQL and SQLite agree on 0/1."
+  },
+  {
     "file": "instance_retention.go",
     "func": "PruneOfflineAgentStatus",
     "occurrence": 1,
