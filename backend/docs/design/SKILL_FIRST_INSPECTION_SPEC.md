@@ -1,7 +1,7 @@
-# Skill-First 巡检与能力框架规范（Spec）
+# 能力包优先 巡检与能力框架规范（Spec）
 
 > 状态：权威架构规范（生效中）。
-> 适用范围：Gateway 巡检调度与产物存储、Agent Skill/MCP 运行时、Web 控制台「Skill 管理 / MCP 管理 / 智能巡检」。
+> 适用范围：Gateway 巡检调度与产物存储、Agent 能力包/工具服务运行时、Web 控制台「能力包管理 / 工具服务管理 / 自动化」。
 > 相关文档：[DOOPS_WEBUI.md](../DOOPS_WEBUI.md)、[DOOPS_API_GUIDE.md](../DOOPS_API_GUIDE.md)、[CREDENTIAL_RESOURCES.md](../CREDENTIAL_RESOURCES.md)。
 
 ---
@@ -10,21 +10,21 @@
 
 DoOps 平台层定位为 **极薄的通用运维与巡检框架**，不承载写死的业务巡检逻辑：
 
-1. **Skill-First（一切巡检能力 100% 进 Skill 包）**
+1. **能力包优先（一切巡检能力 100% 进 Skill 包）**
    - 严禁在平台核心保留 `builtin_strategy` / `strategy_id` 双轨后门。
    - 所有系统预置巡检（虚机/物理机、容器运行时、Kubernetes、Web/应用服务、数据库、违规代理、补丁合规、远程主机）与用户自定义巡检，统一以 **自包含的 Skill 目录包** 存在。
    - 在控制台修改任意 Skill 的 `SKILL.md` 或 `scripts/` 脚本后，下次执行必须立即反映修改，不允许绕开 Skill 文件走硬编码逻辑。
    - **巡检能力的唯一来源是 Skill 包。** 原生采集器（`vm_host` / `ssh_host` / `k8s_cluster` / `container_runtime` / `app_service` / `database_service` 六条 `builtin_strategy`）与内部工具 `doops_monitor_inspect` 已整体退役，代码中不再存在；新增巡检能力只能新增或修改 Skill 包，不得复活任何原生采集分支。
    - 请求仍携带 `strategies` 或 `ssh_hosts` 时，服务端一律返回 `400`（`strategies_removed` / `ssh_hosts_removed`）并提示改用 `skill/actions`，不得静默忽略。历史 run 记录的 `strategy` 字段只读展示，不再参与分派。
 2. **MCP 为纯粹工具能力层**
-   - 「MCP 管理」统一治理内置 MCP（`doops`、`dosql`）与自定义外部 MCP（`stdio` / `http` / `sse`），提供真实的 JSON-RPC 2.0 `initialize` + `tools/list` 探测与原子热同步（写入 `/root/.agent/doops-mcp-servers.json` 并合并进 `/root/.agent/settings.json` 与 `do-agent` 允许工具列表）。
-   - 「AI 助手」与「智能巡检」共享同一套已同步 Skill 与 MCP，不存在仅归属于巡检的孤立 MCP 开关。
+   - 「工具服务管理」统一治理内置工具服务（`doops`、`dosql`）与自定义外部工具服务（`stdio` / `http` / `sse`），提供真实的 JSON-RPC 2.0 `initialize` + `tools/list` 探测与原子热同步（写入 `/root/.agent/doops-mcp-servers.json` 并合并进 `/root/.agent/settings.json` 与 `do-agent` 允许工具列表）。
+   - 「AI 助手」与「自动化」共享同一套已同步能力包与工具服务，不存在仅归属于巡检的孤立工具服务开关。
 3. **File-First 存储（文件落盘，数据库只做轻量索引）**
    - Skill 正文与附属脚本落盘在 Gateway `<dbDir>/skills/<slug>/`，SQLite 仅保存元数据索引。
    - 巡检产物（`artifact.md`、`artifact.json`、`raw.txt`）落盘在 Gateway `<dbDir>/artifacts/<YYYY-MM-DD>/<run_id>/<item_id>/`，SQLite 仅存轻量索引（状态、摘要、路径、大小、SHA-256），支持按日期滚动清理，避免长期运行拖垮 SQLite。
 4. **异构零锁死 + 轻量可选协议（面向源源不断的巡检流）**
    - 任意 Skill、提示词或临时 Shell 命令可输出任何结构的 `JSON`、`Markdown + JSON`、`Markdown` 或纯文本，前端动态可视化器不得写死业务字段。
-   - 同时定义轻量可选输出约定（`status` / `summary` / `metrics[]` / `checks[]` / `charts[]`）：遵守该约定时自动解锁 **通用时序趋势曲线、跨次对比 Diff、通用图表原语** 与「态势感知」指标桥接。
+   - 同时定义轻量可选输出约定（`status` / `summary` / `metrics[]` / `checks[]` / `charts[]`）：遵守该约定时自动解锁 **通用时序趋势曲线、跨次对比 Diff、通用图表原语** 与「业务态势」指标桥接。
 5. **真实可信与安全边界**
    - 沿用 `(user, cluster, instance)` 目标授权模型；离线节点必须显式报错/标缺口，不得伪造结果或静默降级为演示数据。
    - 凭据载荷严禁进入 Skill 源码、命令参数、环境变量、日志或巡检产物；所有产物在落盘前执行凭据脱敏与字节上限保护（单条上限 `256 KiB`）。
@@ -266,7 +266,7 @@ Skill 是巡检能力的唯一入口，所以「这次到底跑了什么」必�
 - Gateway 解析产物时，自动从 `metrics[]`（或合法数值型顶层指标字段）提取数值点，写入：
   `inspection_metric_points(id, collected_at_ms, run_id, schedule_id, cluster, instance, skill_slug, metric_key, metric_label, value, unit, status)`。
 - **`items[].metrics` 不是 Skill 巡检的指标来源**（SF-09 退役原生采集器后全仓已无代码给 item 级 `metrics_json` 赋值）：Skill 运行的 `items[].metrics` 恒为 `{}`，读方不得把空对象解释为「本次没有指标」；真实指标只有两处——产物 `artifact.json` 的 `metrics[]`，以及上面这张时序表（`GET /v1/monitor/metrics`）。该列保留只为让退役前写入的历史 run 仍能如实回放。
-- 当 `skill_slug` 输出标准主机/容器指标键（如 `cpu_total_cores`、`cpu_cores`、`cpu_percent`、`memory_percent`、`disk_percent`、`load_1m`、`uptime_seconds`、`memory_used_bytes`、`memory_total_bytes`、`disk_used_bytes`、`disk_total_bytes`、`net_bytes_per_sec`、`disk_io_latency_ms`/`disk_latency_ms`、`gpu_percent` 及 `host.os`/`host.kernel`）时，自动桥接写入 `monitor_resource_snapshots`，持续驱动「态势感知」真实快照。
+- 当 `skill_slug` 输出标准主机/容器指标键（如 `cpu_total_cores`、`cpu_cores`、`cpu_percent`、`memory_percent`、`disk_percent`、`load_1m`、`uptime_seconds`、`memory_used_bytes`、`memory_total_bytes`、`disk_used_bytes`、`disk_total_bytes`、`net_bytes_per_sec`、`disk_io_latency_ms`/`disk_latency_ms`、`gpu_percent` 及 `host.os`/`host.kernel`）时，自动桥接写入 `monitor_resource_snapshots`，持续驱动「业务态势」真实快照。
 - 对外提供只读查询接口：
   `GET /v1/monitor/metrics?skill=<slug>&target=<cluster/instance>&range=<1h|6h|24h|7d|30d>`
   按 `metric_key` 聚合返回时间序列点，任何新编写的自定义 Skill 只要输出 `metrics[]` 即自动获得历史趋势曲线。
@@ -312,7 +312,7 @@ Skill 是巡检能力的唯一入口，所以「这次到底跑了什么」必�
    - 支持「当前目标相关 / 全部记录」、按来源（`all` / `scheduled` / `adhoc` / `retest`，由 `filterInspectionRunsBySource` 计算）、按状态与关键词搜索，点击任意记录原地打开动态产物报告与复检异常项。
 3. **目标精确过滤与跨页直达**：
    - `GET /v1/monitor/runs` 接收成对 `cluster` 与 `instance` 参数时，校验目标格式与调用者目标授权，经 `monitor_run_items` 精确筛选命中该目标的执行记录并返回 `"target_filtered": true`；对接未升级旧版 Gateway 时回退为基于计划范围的兼容过滤，点开多目标记录详情时支持「仅当前目标 / 全部目标」切换；
-   - 态势感知、资源监控、插件中心、Skill 能力包、Agent 运行监控、机器台账与 L2 `<SkillPluginHost>` 的「查看报告 / 巡检」跳转全部直达统一「自动化」工作台并在原地打开目标执行报告。
+   - 业务态势、机器资源、能力配置、能力包、Agent 连接与用量、机器资产与 L2 `<SkillPluginHost>` 的「查看报告 / 巡检」跳转全部直达统一「自动化」工作台并在原地打开目标执行报告。
 
 ---
 

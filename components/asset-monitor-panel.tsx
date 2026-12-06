@@ -326,7 +326,7 @@ function SkillTrendsView({
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-3 text-sm">
         <label>
-          巡检 Skill
+          巡检能力包
           <Select value={activeSkill} onChange={(e) => setSelectedSkill(e.target.value)}>
             {skillOptions.map((o) => {
               const cat = SKILL_CATEGORY_LABELS[o.category]
@@ -353,16 +353,16 @@ function SkillTrendsView({
           disabled={busy || target.status === "offline"}
           onClick={() => void onRunSkill(activeSkill)}
         >
-          {busy ? "执行中…" : "执行当前 Skill"}
+          {busy ? "执行中…" : "执行当前能力包"}
         </Button>
       </div>
       {error ? (
         <p role="alert" className="text-sm text-destructive">{error}</p>
       ) : loading && !data ? (
-        <p role="status" className="text-sm text-muted-foreground">正在读取 Skill 巡检趋势…</p>
+        <p role="status" className="text-sm text-muted-foreground">正在读取能力包巡检趋势…</p>
       ) : !data?.series?.length ? (
         <p className="text-sm text-muted-foreground">
-          所选时间范围内尚无 <code className="font-mono">{activeSkill}</code> 的巡检指标样本，可点击左侧「执行当前 Skill」或上方「一键巡检采集」立即采样。
+          所选时间范围内尚无 <code className="font-mono">{activeSkill}</code> 的巡检指标样本，可点击左侧「执行当前能力包」或上方「一键巡检采集」立即采样。
         </p>
       ) : (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -524,7 +524,7 @@ export function AgentMonitor({
       const targetSkills = resolveTargetInspectionSkills(target, skills)
       if (!targetSkills.length) {
         setMissingSkillsHint(true)
-        setNotice("当前目标没有已启用的系统巡检 Skill，请先在「场景与扩展 → 插件中心 → Skill 能力包」启用。")
+        setNotice("当前目标没有已启用的系统巡检能力，请先在「能力中心 → 能力配置 → 能力包」启用。")
         return
       }
       const res = await triggerMonitorRun(session, {
@@ -533,7 +533,7 @@ export function AgentMonitor({
         skills: targetSkills,
       })
       setNotice(
-        `一键巡检采集完成（#${res.run.id}，Skill: ${targetSkills.join("、")}）：${res.run.summary || `写入 ${res.run.metrics_written} 条指标`}`,
+        `一键巡检采集完成（#${res.run.id}，能力包：${targetSkills.join("、")}）：${res.run.summary || `写入 ${res.run.metrics_written} 条指标`}`,
       )
       refresh((x) => x + 1)
     } catch (e) {
@@ -553,7 +553,7 @@ export function AgentMonitor({
         skills: [slug],
       })
       setNotice(
-        `Skill ${slug} 执行完成（#${res.run.id}）：${res.run.summary || `写入 ${res.run.metrics_written} 条指标`}`,
+        `能力包 ${slug} 执行完成（#${res.run.id}）：${res.run.summary || `写入 ${res.run.metrics_written} 条指标`}`,
       )
       refresh((x) => x + 1)
     } catch (e) {
@@ -588,14 +588,14 @@ export function AgentMonitor({
           value={subTab}
           options={[
             { value: "series", label: "资产时序与告警" },
-            { value: "skill", label: "Skill 巡检趋势" },
+            { value: "skill", label: "能力包巡检趋势" },
           ]}
           onChange={setSubTab}
         />
         <div className="flex flex-wrap items-center gap-2">
           {onOpenInspection && (
             <Button type="button" size="sm" variant="ghost" onClick={onOpenInspection}>
-              前往智能巡检
+              前往自动化
             </Button>
           )}
           <Button type="button" size="sm" onClick={() => refresh((x) => x + 1)}>
@@ -617,7 +617,7 @@ export function AgentMonitor({
               {busyMode === "inspect" ? "巡检采集中…" : "一键巡检采集"}
             </Button>
             <span className="text-xs text-muted-foreground">
-              按目标能力执行已启用的系统巡检 Skill（主机 / 容器 / 站点{target.kubernetes_available !== false ? " / K8s 节点与 Pod" : ""}），结果自动桥接至时序与告警。
+              按目标能力执行已启用的系统巡检能力包（主机 / 容器 / 站点{target.kubernetes_available !== false ? " / K8s 节点与 Pod" : ""}），结果自动桥接至时序与告警。
             </span>
           </div>
         </div>
@@ -691,7 +691,7 @@ export function AgentMonitor({
           <span>{notice}</span>
           {missingSkillsHint && onOpenSkillCenter && (
             <Button type="button" size="sm" variant="ghost" onClick={onOpenSkillCenter}>
-              前往 Skill 能力包
+              前往能力包
             </Button>
           )}
         </div>
@@ -754,7 +754,7 @@ export function AgentMonitor({
             <p role="status">正在读取授权来源…</p>
           ) : !asset ? (
             <p className="text-sm text-muted-foreground">
-              当前来源和类型尚无监控样本。若目标 Agent 在线，可点击上方「一键巡检采集」或展开「按需原生采样」即时采集，也可切换至「Skill 巡检趋势」查看历史巡检指标。
+              当前来源和类型尚无监控样本。若目标 Agent 在线，可点击上方「一键巡检采集」或展开「按需原生采样」即时采集，也可切换至「能力包巡检趋势」查看历史巡检指标。
             </p>
           ) : !detail.data ? (
             <p role="status">正在读取时间序列…</p>

@@ -74,7 +74,7 @@ const NODE_DETAILS: Record<
     badge: "目标执行端 · doops-agent + Domain Skills",
     title: "运行在目标侧的无状态执行通道与领域 Skill 引擎",
     summary:
-      "在受管节点提供真实 PTY 终端、结构化 K8s/Helm、DoSql 五引擎数据治理、DoWeb 站点交付、BuildKit 镜像构建以及 8 大 Skill-First 巡检，并由双层命令过滤器守住高危防线。",
+      "在受管节点提供真实 PTY 终端、结构化 K8s/Helm、DoSql 五引擎数据治理、DoWeb 站点交付、BuildKit 镜像构建以及 8 大 能力包巡检，并由双层命令过滤器守住高危防线。",
     specs: [
       "结构化 argv AST 规则 + 正则兜底两层命令过滤，拦截 rm -rf / 等变体",
       "AI 诊断（ask）与受控变更（ask --apply）严格隔离工具白名单",

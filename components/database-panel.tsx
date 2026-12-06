@@ -138,7 +138,7 @@ export function DatabasePanel({
           onChange={setPanelView}
           options={[
             { value: "manage", label: "当前目标数据库" },
-            { value: "compare", label: "跨环境数据库对比" },
+            { value: "compare", label: "数据库差异检查" },
           ]}
         />
       </div>

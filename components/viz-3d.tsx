@@ -692,7 +692,7 @@ export function LayeredArchitecture3D({
       key: "platform" as const,
       label: "L2 · Kubernetes 集群与编排层（Cluster）",
       emptyText: "暂未关联 Kubernetes 集群",
-      actionLabel: "管理集群台账",
+      actionLabel: "管理集群资产",
       accent: "border-primary/35 bg-primary/12",
       tagColor: "text-primary",
       cols: "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3",
@@ -702,7 +702,7 @@ export function LayeredArchitecture3D({
       key: "infra" as const,
       label: "L1 · 机器资源层（物理机 / GPU / 虚拟机 / SSH 托管主机）",
       emptyText: "暂未登记或采集到机器资源",
-      actionLabel: "管理机器台账",
+      actionLabel: "管理机器资产",
       accent: "border-success/30 bg-success/10",
       tagColor: "text-success",
       cols: "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4",
@@ -973,7 +973,7 @@ export function ResourceBars3D({
   if (items.length === 0) {
     return (
       <div className="doops-3d-stage rounded-lg border border-primary/20 p-6 text-center text-xs text-muted-foreground">
-        暂无实时机器或集群资源采样快照，可前往「智能巡检」发起巡检或点击「立即发起全网巡检」拉取真实指标。
+        暂无实时机器或集群资源采样快照，可前往「自动化」发起采集或点击「采集主机基线」拉取真实指标。
       </div>
     )
   }

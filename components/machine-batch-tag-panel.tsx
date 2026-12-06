@@ -81,7 +81,7 @@ export function MachineBatchTagPanel({
       setPlans(built)
       setSelectedByAsset(initialChecks)
       setNotice(
-        `已完成 ${uniqueTargets.length} 个在线 Agent 节点的只读部署挖掘（#${res.run.id}，耗时 ${res.run.duration_ms} ms），请勾选确认后合并写入机器台账。`,
+        `已完成 ${uniqueTargets.length} 个在线 Agent 节点的只读部署挖掘（#${res.run.id}，耗时 ${res.run.duration_ms} ms），请勾选确认后合并写入机器资产。`,
       )
     } catch (err) {
       setError(err instanceof Error ? err.message : "批量执行部署挖掘失败")
@@ -141,7 +141,7 @@ export function MachineBatchTagPanel({
       setError(`部分机器标签写入失败（成功 ${succeeded}/${actionablePlans.length}）：${failed.join("；")}`)
     }
     if (succeeded > 0) {
-      setNotice(`已批量将挖掘标签合并写入 ${succeeded} 台机器的 CMDB 台账（保留原有手工标签，已记入审计）。`)
+      setNotice(`已批量将挖掘标签合并写入 ${succeeded} 台机器的 CMDB 资产记录（保留原有手工标签，已记入审计）。`)
       onApplied()
     }
   }
@@ -177,7 +177,7 @@ export function MachineBatchTagPanel({
       </CardHeader>
       <CardContent className="space-y-3 text-xs">
         <p className="text-muted-foreground">
-          只读执行 <code>machine-workload-discovery</code> 识别各节点运行中的数据库、中间件、编程语言/框架（Java/Python/PHP/Node/Go）与业务应用版本（绝不读取 <code>.env</code> 或口令），支持一键合并写入机器台账标签。
+          只读执行 <code>machine-workload-discovery</code> 识别各节点运行中的数据库、中间件、编程语言/框架（Java/Python/PHP/Node/Go）与业务应用版本（绝不读取 <code>.env</code> 或口令），支持一键合并写入机器资产标签。
         </p>
         {uniqueTargets.length === 0 && (
           <StatusBanner tone="warning">
@@ -282,11 +282,11 @@ export function MachineBatchTagPanel({
                 >
                   <Tag className="size-3.5" aria-hidden="true" />
                   {applying
-                    ? "正在批量写入台账…"
+                    ? "正在批量写入资产…"
                     : `批量写入已勾选标签（${actionablePlans.length} 台）`}
                 </Button>
               ) : (
-                <Badge variant="outline">仅平台管理员可批量写入机器台账</Badge>
+                <Badge variant="outline">仅平台管理员可批量写入机器资产</Badge>
               )}
             </div>
           </div>

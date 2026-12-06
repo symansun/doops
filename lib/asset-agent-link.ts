@@ -53,14 +53,14 @@ export function buildCatalogAssetPrompt(row: CatalogAssetLike): string {
       const credNote = d.credential_ref
         ? `，关联 Git 凭据「${d.credential_ref}」（请走受管 gitCheckout 凭据，不要输出明文令牌）`
         : ""
-      return `请基于资产台账中的代码仓库「${row.name}」${envNote}：平台 ${d.provider || "Git"}，地址 ${d.url}，默认分支 ${d.default_branch || "main"}${credNote}。请先读取工作区 target.json 核对元数据并协助检查仓库状态或执行后续操作：`
+      return `请基于资源目录中的代码仓库「${row.name}」${envNote}：平台 ${d.provider || "Git"}，地址 ${d.url}，默认分支 ${d.default_branch || "main"}${credNote}。请先读取工作区 target.json 核对元数据并协助检查仓库状态或执行后续操作：`
     }
     case "database":
-      return `请基于资产台账中的数据库「${row.name}」${envNote}：${d.engine} 数据库 ${d.database}（${d.host}:${d.port}）。请先核对 target.json 与已绑定的受管数据库凭据，协助只读巡检或查询：`
+      return `请基于资源目录中的数据库「${row.name}」${envNote}：${d.engine} 数据库 ${d.database}（${d.host}:${d.port}）。请先核对 target.json 与已绑定的受管数据库凭据，协助只读巡检或查询：`
     case "website":
-      return `请基于资产台账中的网站「${row.name}」${envNote}：${d.scheme}://${d.domain}${d.path}。请先核对站点配置、TLS 与健康状态：`
+      return `请基于资源目录中的网站「${row.name}」${envNote}：${d.scheme}://${d.domain}${d.path}。请先核对站点配置、TLS 与健康状态：`
     case "image":
-      return `请基于资产台账中的容器镜像「${row.name}」${envNote}：${formatCatalogAssetAddress(row)}。请协助核对目标集群中的镜像使用情况、拉取或构建同步：`
+      return `请基于资源目录中的镜像「${row.name}」${envNote}：${formatCatalogAssetAddress(row)}。请协助核对目标集群中的镜像使用情况、拉取或构建同步：`
   }
 }
 
@@ -71,7 +71,7 @@ export function buildBusinessDeploymentPrompt(system: BusinessSystemLike, dep: B
 
 export function buildMachineAssetPrompt(machine: MachineAssetLike): string {
   const addrPart = machine.address ? `（地址 ${machine.address}）` : ""
-  return `请基于机器台账「${machine.name}」（编号 ${machine.asset_id}）${addrPart}，巡检主机负载、内存、磁盘、关键进程与系统健康状态：`
+  return `请基于机器资产「${machine.name}」（编号 ${machine.asset_id}）${addrPart}，巡检主机负载、内存、磁盘、关键进程与系统健康状态：`
 }
 
 export function formatManifestAttributes(attrs?: Record<string, string>): string {

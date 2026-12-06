@@ -138,7 +138,7 @@ export function MachineCsvImport({ machines, machine, textMode = false, onClose,
       <label className="grid gap-1.5 text-sm">登录密码<Input ref={password} disabled={!!busy} type="password" autoComplete="new-password" onChange={resetResult} /></label>
     </div> : <>
       <label className="grid max-w-xl gap-1.5 text-sm">导入内容<Select value={scope} disabled={!!busy} onChange={(e) => { setScope(e.target.value); setFile(null); resetResult() }}>
-        <option value="">请选择要导入的内容</option><option value={metadata}>机器台账</option><option value={withLogins}>机器和登录凭据</option>
+        <option value="">请选择要导入的内容</option><option value={metadata}>机器资产</option><option value={withLogins}>机器和登录凭据</option>
       </Select></label>
       {scope && <label className="grid max-w-xl gap-1.5 text-sm">{loginMode ? "选择 XLSX 或 UTF-8 CSV 文件" : "选择 UTF-8 CSV 文件"}
         <input key={scope} ref={fileInput} type="file" accept={loginMode ? ".xlsx,.csv" : ".csv"} disabled={!!busy} onChange={e => { setFile(e.target.files?.[0] ?? null); resetResult() }} />

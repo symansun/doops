@@ -251,7 +251,7 @@ export function MonitorRunDetailView({
                 <div className="space-y-2 rounded-md border bg-muted/20 p-3 text-xs">
                   {run.skills && run.skills.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-muted-foreground">关联 Skill：</span>
+                      <span className="text-muted-foreground">关联能力包：</span>
                       {run.skills.map((slug) => (
                         <Badge key={slug} variant="primary">
                           {skillBySlug.get(slug)?.name || slug}
@@ -344,10 +344,10 @@ export function MonitorRunDetailView({
                     <option value="skipped">跳过</option>
                   </Select>
                   <Select scale="sm" className="w-52" value={itemStrategyFilter} onChange={(e) => setItemStrategyFilter(e.target.value)}>
-                    <option value="">全部来源 / Skill</option>
+                    <option value="">全部来源 / 能力包</option>
                     {Array.from(new Set(scopeItems.map((i) => i.strategy))).map((k) => (
                       <option key={k} value={k}>
-                        {k.startsWith("skill:") ? `Skill: ${k.slice(6)}` : STRATEGY_LABELS[k] || k}
+                        {k.startsWith("skill:") ? `能力包：${k.slice(6)}` : STRATEGY_LABELS[k] || k}
                       </option>
                     ))}
                   </Select>
@@ -384,7 +384,7 @@ export function MonitorRunDetailView({
                         <strong className="text-sm text-foreground">{it.asset_name || it.asset_id}</strong>
                         <span className="font-mono text-xs text-muted-foreground">{it.cluster}/{it.instance}</span>
                         {drivenSkillSlug && (
-                          <Badge variant="primary" title={`Skill: ${drivenSkillSlug}`}>
+                          <Badge variant="primary" title={`能力包：${drivenSkillSlug}`}>
                             {skillBySlug.get(drivenSkillSlug)?.name || drivenSkillSlug}
                           </Badge>
                         )}

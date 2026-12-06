@@ -5,12 +5,10 @@ import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import type { AutomationSubTab } from "@/lib/console-views"
 import {
   backgroundTaskTabBadge,
-  scheduleAppliesToTarget,
   summarizeBackgroundTasks,
   type TaskStatusSummary,
 } from "@/lib/automation"
 import { listBackgroundTasks } from "@/lib/background-tasks"
-import { fetchMonitorSchedules } from "@/lib/monitor-engine"
 import { BackgroundTasksPanel } from "./background-tasks-panel"
 import { MonitorTaskWorkspace } from "./monitor-task-workspace"
 import { Badge, Button, Card, CardContent, Inline, PageHeader, PageTabs, Stack } from "./ui"
@@ -48,7 +46,6 @@ export function AutomationPanel({
   const onlineTargets = targets.filter((t) => t.status !== "offline")
   const [internalTab, setInternalTab] = useState<AutomationTab>(activeTab ?? (initialRunId ? "runs" : "schedules"))
   const [taskSummary, setTaskSummary] = useState<TaskStatusSummary | null>(null)
-  const [scheduleCounts, setScheduleCounts] = useState<{ targetCount: number; totalCount: number } | null>(null)
 
   const currentTab: AutomationTab = activeTab ?? internalTab
   const selectSubTab = useCallback(
@@ -66,21 +63,6 @@ export function AutomationPanel({
       onTabChange?.("schedules")
     }
   }, [focusedScheduleId, activeTab, onTabChange])
-
-  useEffect(() => {
-    const ctrl = new AbortController()
-    fetchMonitorSchedules(session, ctrl.signal)
-      .then((res) => {
-        if (ctrl.signal.aborted) return
-        const list = res.schedules || []
-        const targetCount = list.filter((s) => scheduleAppliesToTarget(s, selectedTarget)).length
-        setScheduleCounts({ targetCount, totalCount: list.length })
-      })
-      .catch(() => {
-        if (!ctrl.signal.aborted) setScheduleCounts(null)
-      })
-    return () => ctrl.abort()
-  }, [session, selectedTarget])
 
   // Preload lightweight background task summary for the selected target so Tab 3
   // shows a highlighted 「运行中 N」 badge immediately when active commands exist,
@@ -100,17 +82,6 @@ export function AutomationPanel({
       cancelled = true
     }
   }, [session, selectedTarget?.key])
-
-  const schedulesTabLabel = (
-    <span className="inline-flex items-center gap-1.5">
-      <span>定时任务</span>
-      {scheduleCounts !== null && (
-        <span className="font-mono text-2xs opacity-80">
-          ({selectedTarget ? scheduleCounts.targetCount : scheduleCounts.totalCount})
-        </span>
-      )}
-    </span>
-  )
 
   const bgBadge = backgroundTaskTabBadge(taskSummary)
   const bgTabLabel = (
@@ -139,13 +110,13 @@ export function AutomationPanel({
         }
         description={
           <>
-            统一管理定时任务与 Skill 巡检、查看全部执行记录与报告，并托管当前目标的一次性后台命令（<code className="font-mono text-xs">exec --bg</code>）。
+            统一管理计划任务与巡检、查看执行记录与报告，并托管当前目标的一次性后台命令（<code className="font-mono text-xs">exec --bg</code>）。
           </>
         }
         actions={
           onOpenSkills ? (
             <Button size="sm" variant="ghost" onClick={onOpenSkills}>
-              Skill 管理
+              巡检能力
             </Button>
           ) : undefined
         }
@@ -156,7 +127,7 @@ export function AutomationPanel({
         value={currentTab}
         onChange={(next) => selectSubTab(next as AutomationTab)}
         items={[
-          { id: "schedules", label: schedulesTabLabel },
+          { id: "schedules", label: "计划任务" },
           { id: "runs", label: "执行记录" },
           { id: "bg", label: bgTabLabel },
         ]}
@@ -172,7 +143,6 @@ export function AutomationPanel({
           focusedScheduleId={focusedScheduleId}
           onSelectRun={onRunIdChange}
           onClearInitialRun={() => onRunIdChange?.("")}
-          onScheduleCountChange={setScheduleCounts}
           onOpenSkills={onOpenSkills}
         />
       ) : selectedTarget ? (

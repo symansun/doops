@@ -38,7 +38,7 @@ export const DEFAULT_ADMIN_TAB: AdminTab = "instances"
 const VALID_AREAS = new Set<AssetArea>(["apps", "plugins", "situation", "monitor", "inspection", "skills", "mcp", "board", "machines", "clusters", "systems"])
 const VALID_PLUGIN_SUBS = new Set<PluginCenterSubTab>(["scenarios", "skills", "mcp"])
 const VALID_MONITOR_SUBS = new Set<ResourceMonitorSubTab>(["fleet", "target"])
-const VALID_OVERVIEW_SUBS = new Set<AgentOverviewSubTab>(["summary", "manifest", "workspace"])
+const VALID_OVERVIEW_SUBS = new Set<AgentOverviewSubTab>(["summary"])
 const VALID_AUTOMATION_SUBS = new Set<AutomationSubTab>(["schedules", "runs", "bg"])
 const VALID_DEPLOY = new Set<DeploySection>(DEPLOY_SECTIONS.map((item) => item.id))
 const VALID_CATALOG = new Set<string>(Object.keys(assetKinds))
@@ -75,12 +75,10 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
       : undefined
   const rawOverviewSub = params.get("sub") as AgentOverviewSubTab | null
   const overviewSub: AgentOverviewSubTab | undefined =
-    view === "console" && (tab === "overview" || tab === "assets")
+    view === "console" && tab === "overview"
       ? (rawOverviewSub && VALID_OVERVIEW_SUBS.has(rawOverviewSub)
           ? rawOverviewSub
-          : tab === "assets"
-            ? "manifest"
-            : undefined)
+          : "summary")
       : undefined
 
   const rawTasksSub = params.get("sub") as AutomationSubTab | null

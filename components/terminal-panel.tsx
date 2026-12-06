@@ -458,6 +458,7 @@ export function TerminalPanel({
 
   return (
     <div className="flex h-full flex-col">
+      <p className="border-b border-border/60 bg-muted/20 px-3 py-1 text-2xs text-muted-foreground">交互式命令、输出查看和当前命令辅助。</p>
       <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-card/80 px-3 py-1.5 text-xs">
         <SegmentedControl
           value={mode}

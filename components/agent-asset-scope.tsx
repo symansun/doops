@@ -2,14 +2,11 @@
 
 import { useEffect, useMemo, useState } from "react"
 import { assetRequest } from "@/lib/assets"
-import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
+import { type Session, type Target } from "@/lib/client"
 import type { TargetRef } from "@/lib/console-refresh"
 import { filterWorkspaceAssets, resourceKindLabel, type WorkspaceAssetRow } from "@/lib/target-manifest"
 import { AgentPicker } from "./agent-picker"
-import { TargetManifestCard } from "./target-manifest-card"
-import { Button, EmptyState, Input, PageHeader, SegmentedControl, Select, Skeleton, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
-
-type ScopeTab = "manifest" | "workspace"
+import { Button, EmptyState, Input, PageHeader, Select, Skeleton, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
 
 export function WorkspaceScopeSection({ target, manage, allowManageToggle = false }: {
   target: TargetRef
@@ -65,13 +62,13 @@ export function WorkspaceScopeSection({ target, manage, allowManageToggle = fals
     <section className="card-surface min-w-0 space-y-3 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-semibold">
-          {target.cluster}/{target.instance} · {effectiveManage ? "台账资产分配范围" : "台账关联与分配资产"}
+          {target.cluster}/{target.instance} · {effectiveManage ? "Agent 可管理范围" : "Agent 关联资产"}
           {assets ? ` (${assets.length})` : ""}
         </h3>
         <div className="flex flex-wrap gap-2">
           {allowManageToggle && !manage && (
             <Button size="sm" variant={editing ? "primary" : "default"} disabled={busy} onClick={() => setEditing(v => !v)}>
-              {editing ? "完成分配" : "管理分配范围"}
+              {editing ? "完成设置" : "设置可管理范围"}
             </Button>
           )}
           <Button size="sm" disabled={busy} onClick={() => setRevision(v => v + 1)}>刷新</Button>
@@ -80,7 +77,7 @@ export function WorkspaceScopeSection({ target, manage, allowManageToggle = fals
       {error && <StatusBanner tone="error">{error}</StatusBanner>}
       {assets && assets.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Select aria-label="按台账类型筛选" scale="sm" value={kindFilter} onChange={e => setKindFilter(e.target.value)}>
+          <Select aria-label="按资产类型筛选" scale="sm" value={kindFilter} onChange={e => setKindFilter(e.target.value)}>
             <option value="all">全部类型</option>
             <option value="machine">机器</option>
             <option value="cluster">集群</option>
@@ -90,7 +87,7 @@ export function WorkspaceScopeSection({ target, manage, allowManageToggle = fals
             type="search"
             scale="sm"
             className="w-full sm:w-64"
-            aria-label="搜索台账资产"
+            aria-label="搜索资产"
             placeholder="搜索名称、编号或管理地址"
             value={query}
             onChange={e => setQuery(e.target.value)}
@@ -102,12 +99,12 @@ export function WorkspaceScopeSection({ target, manage, allowManageToggle = fals
       ) : !assets.length ? (
         <p className="text-sm text-muted-foreground">
           {effectiveManage
-            ? "请先在平台资产台账登记机器、集群或业务系统。"
-            : "当前 Agent 暂无台账关联或手工分配的资产；平台管理员可点击右上角「管理分配范围」就地分配，或切换至「实时发现资源」查看 Agent 自动探测到的集群、命名空间、数据库与凭据。"}
+            ? "请先在资产登记中登记机器、集群或业务系统。"
+            : "当前 Agent 尚未关联可管理资产；平台管理员可在「平台管理 → Agent 管理」设置范围。"}
         </p>
       ) : !filtered.length ? (
         <div className="space-y-2 py-4 text-center text-sm text-muted-foreground" role="status">
-          <p>没有匹配当前筛选条件的台账资产。</p>
+          <p>没有匹配当前筛选条件的资产。</p>
           <Button size="sm" onClick={() => { setKindFilter("all"); setQuery("") }}>清除筛选</Button>
         </div>
       ) : (
@@ -128,7 +125,7 @@ export function WorkspaceScopeSection({ target, manage, allowManageToggle = fals
                   <small className="block font-mono text-muted-foreground">{row.asset_id}</small>
                 </TableCell>
                 <TableCell className="font-mono text-xs">{row.address || "—"}</TableCell>
-                <TableCell>{[row.linked && "台账关联", row.assigned && "平台分配"].filter(Boolean).join("、") || "未分配"}</TableCell>
+                <TableCell>{[row.linked && "资产关联", row.assigned && "平台分配"].filter(Boolean).join("、") || "未分配"}</TableCell>
                 {effectiveManage && (
                   <TableCell>
                     <Button size="sm" disabled={busy || (row.linked && !row.assigned)} onClick={() => void toggle(row)}>
@@ -151,10 +148,6 @@ export function AgentAssets({ target, session, manage = false, onOpenMonitor }: 
   manage?: boolean
   onOpenMonitor?: () => void
 }) {
-  const demo = Boolean(session?.demo)
-  const admin = session ? sessionIsAdmin(session) : false
-  const [tab, setTab] = useState<ScopeTab>(demo ? "workspace" : "manifest")
-
   if (manage) {
     return <WorkspaceScopeSection target={target} manage />
   }
@@ -163,35 +156,20 @@ export function AgentAssets({ target, session, manage = false, onOpenMonitor }: 
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-lg font-semibold">{target.cluster}/{target.instance} · 资源对账与范围</h2>
+            <h2 className="text-lg font-semibold">{target.cluster}/{target.instance} · Agent 可管理范围</h2>
           <p className="text-xs text-muted-foreground">
-            统一查看该 Agent 实时探测并同步的资源清单（集群、命名空间、数据库、容器、凭据等）与平台台账分配范围。
+            查看该 Agent 可以操作的机器、集群与业务系统。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {!demo && (
-            <SegmentedControl
-              ariaLabel="资源对账视图"
-              value={tab}
-              options={[
-                { value: "manifest", label: "实时发现资源" },
-                { value: "workspace", label: "台账分配范围" },
-              ]}
-              onChange={setTab}
-            />
-          )}
           {onOpenMonitor && (
             <Button type="button" size="sm" variant="ghost" onClick={onOpenMonitor}>
-              前往资源监控
+              前往机器资源
             </Button>
           )}
         </div>
       </div>
-      {tab === "manifest" && !demo ? (
-        <TargetManifestCard target={target} mode="full" />
-      ) : (
-        <WorkspaceScopeSection target={target} manage={false} allowManageToggle={admin} />
-      )}
+      <WorkspaceScopeSection target={target} manage={false} allowManageToggle={false} />
     </div>
   )
 }
@@ -240,8 +218,8 @@ export function AgentDirectory({ targets, error, loading, isAdmin, onRefresh, on
 
 export function PlatformAssetScope({ targets, loading, error }: { targets: TargetRef[]; loading: boolean; error: string }) {
   return <div className="space-y-4">
-    <h2 className="text-lg font-semibold">Agent管理</h2>
-    <p className="text-sm text-muted-foreground">跨 Agent 集中分配机器、集群或业务系统（单目标就地调整与实时发现资源对账请前往「目标运维 → Agent 概览」）。同一资产可分配给多个 Agent；台账直接关联由对应资产详情维护。</p>
+    <h2 className="text-lg font-semibold">Agent 管理</h2>
+    <p className="text-sm text-muted-foreground">设置每个 Agent 可以操作的机器、集群或业务系统。同一资产可以分配给多个 Agent，直接关联在资产详情中维护。</p>
     {error ? <StatusBanner tone="error">{error}</StatusBanner> : targets.length ? (
       <AgentPicker targets={targets} label="目标 Agent">{target => <WorkspaceScopeSection target={target} manage />}</AgentPicker>
     ) : <p role="status">{loading ? "正在读取 Agent…" : "平台尚未登记 Agent。"}</p>}

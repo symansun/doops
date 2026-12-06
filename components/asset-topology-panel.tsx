@@ -7,7 +7,7 @@ import { Badge, Button, Inline, Input, SegmentedControl, Select } from "./ui"
 const kinds = { cluster: "集群", workload: "工作负载", pod: "Pod", source: "访问来源", system: "业务系统", application: "应用", database: "数据库", node: "K8s Node", machine: "机器" }
 const verbs = { scheduled_on: "调度至", controls: "控制", bound_workload: "绑定工作负载", observes: "已发现", member_of: "属于", maps_to: "映射到", hosted_on: "由其承载", bound_to: "绑定来源", contains: "包含应用", deployed_to: "部署于", uses: "依赖数据库" }
 const layers = { business: "业务依赖", deployment: "运行部署", physical: "物理承载" }
-const records = { pod_node_name: "Pod.spec.nodeName", controller_uid: "控制器 UID 引用", runtime_binding: "管理员确认的工作负载 UID", cluster_inventory_sources: "集群发现", inventory_node_links: "人工绑定 Node", "inventory_machines.host_asset_id": "机器台账宿主记录", "inventory_machines.target": "机器台账来源绑定", business_deployment: "人工核验业务部署" }
+const records = { pod_node_name: "Pod.spec.nodeName", controller_uid: "控制器 UID 引用", runtime_binding: "管理员确认的工作负载 UID", cluster_inventory_sources: "集群发现", inventory_node_links: "人工绑定 Node", "inventory_machines.host_asset_id": "机器资产宿主记录", "inventory_machines.target": "机器资产来源绑定", business_deployment: "人工核验业务部署" }
 
 type AssetNode = { id: string; kind: keyof typeof kinds; ref: string; name: string; namespace?: string }
 type Evidence = { record: keyof typeof records; cluster?: string; instance?: string; namespace?: string; status?: string; verified_at?: string }
@@ -33,7 +33,7 @@ function Proof({ evidence }: { evidence: Evidence[] }) {
     <span className="font-medium text-foreground">{records[p.record]}</span>
     {p.cluster && <code className="ml-2 break-all">{p.cluster}/{p.instance}</code>}
     {p.namespace && <span> · {p.namespace}</span>}{p.status === "offline" && <span> · 来源离线</span>}
-    <span className="block">{p.verified_at ? `核验于 ${new Date(p.verified_at).toLocaleString("zh-CN", { hour12: false })}` : "台账未记录关系核验时间"}</span>
+    <span className="block">{p.verified_at ? `核验于 ${new Date(p.verified_at).toLocaleString("zh-CN", { hour12: false })}` : "资产记录未保存关系核验时间"}</span>
   </li>)}</ul>
 }
 
@@ -356,7 +356,7 @@ function RuntimeControls({ scopes, canBind, read }: { scopes: RuntimeScope[]; ca
     {!scopes.length && <p className="text-sm text-muted-foreground">暂无可见且已纳管的命名空间。</p>}
     {scope && <><p className="text-sm">{scope.observed_at ? `最近成功快照 ${new Date(scope.observed_at).toLocaleString()}` : "尚无成功快照"} · {scope.workloads.length} 个工作负载</p>
       <Button size="sm" disabled={busy || scope.status !== "online"} onClick={() => void act("collect")}>{busy ? "处理中…" : "采集运行快照"}</Button>
-      {canBind && scope.revision && <div className="flex flex-wrap items-end gap-2"><label className="text-sm">台账应用<Select value={app} onChange={e => setApp(e.target.value)}><option value="">选择已核验应用</option>{scope.applications.map(a => <option key={a}>{a}</option>)}</Select></label>
+      {canBind && scope.revision && <div className="flex flex-wrap items-end gap-2"><label className="text-sm">业务系统<Select value={app} onChange={e => setApp(e.target.value)}><option value="">选择已核验应用</option>{scope.applications.map(a => <option key={a}>{a}</option>)}</Select></label>
         <label className="min-w-0 max-w-full text-sm">观测工作负载<Select value={uid} onChange={e => setUID(e.target.value)}><option value="">选择工作负载及 UID</option>{scope.workloads.map(w => <option key={w.uid} value={w.uid}>{w.kind}/{w.name} · {w.uid}</option>)}</Select></label>
         <Button size="sm" disabled={busy || scope.status !== "online" || !scope.applications.includes(app) || !scope.workloads.some(w => w.uid === uid) || scope.bindings.some(b => b.application === app && b.uid === uid)} onClick={() => void act("bind")}>确认绑定</Button></div>}
       {scope.bindings.map(b => <p className="break-all text-sm" key={JSON.stringify([b.application,b.uid])}>{b.application} → {b.uid} {canBind && <Button size="sm" disabled={busy} onClick={() => void act("unbind",b.application,b.uid)}>解除绑定</Button>}</p>)}
@@ -429,7 +429,7 @@ function TopologyScope({ clusterId }: { clusterId?: string }) {
       </div>
       {selected && <aside className="card-surface space-y-3 p-4"><div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-xs text-muted-foreground">{kinds[selected.kind]} · {impact ? "多跳影响" : "一跳关系"}</p><h3 className="break-all font-semibold">{selected.name}</h3><code className="break-all text-xs">{selected.id}</code></div><Button size="sm" onClick={() => setID("")}>返回筛选结果</Button></div>
         <SegmentedControl ariaLabel="展开方向" value={direction} onChange={d => { setDirection(d); void read() }} options={[{ value: "out", label: "依赖谁" }, { value: "in", label: "影响谁（反查）" }, ...(["machine", "node", "pod", "workload"].includes(selected.kind) ? [{ value: "impact" as const, label: "受影响业务（多跳）" }] : [])]} />
-        {impact && <p role="status" className="text-sm">{impact.systems} 个受影响业务系统 · 按最近成功快照及当前台账跨关系层追溯</p>}
+        {impact && <p role="status" className="text-sm">{impact.systems} 个受影响业务系统 · 按最近成功快照及当前资产记录跨关系层追溯</p>}
         {ns && <p className="text-xs text-muted-foreground">从 {ns} 展开，包含当前授权范围内的跨命名空间关系。</p>}
       </aside>}
       <div className="space-y-3"><p className="text-xs text-muted-foreground" role="status">{linked.size + isolated.length} 个结果节点 · {edges.length} 条{impact ? "路径" : selected ? "一跳" : ""}关系</p>

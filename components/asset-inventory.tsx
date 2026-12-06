@@ -23,12 +23,12 @@ const assetPluginLoading = (label: string) => () => (
   </div>
 )
 
-const MachineAssetsPanel = dynamic(() => import("./machine-assets-panel").then((m) => m.MachineAssetsPanel), { loading: assetPluginLoading("机器台账") })
-const ClusterAssetsPanel = dynamic(() => import("./cluster-assets-panel").then((m) => m.ClusterAssetsPanel), { loading: assetPluginLoading("集群台账") })
-const AssetPlatformPanel = dynamic(() => import("./asset-platform-panel").then((m) => m.AssetPlatformPanel), { loading: assetPluginLoading("Agent 运行监控") })
-const BusinessAssetsPanel = dynamic(() => import("./business-assets-panel").then((m) => m.BusinessAssetsPanel), { loading: assetPluginLoading("业务系统台账") })
-const SituationalDashboardPanel = dynamic(() => import("./situational-dashboard-panel").then((m) => m.SituationalDashboardPanel), { loading: assetPluginLoading("态势感知") })
-const ResourceMonitorHub = dynamic(() => import("./resource-monitor-hub").then((m) => m.ResourceMonitorHub), { loading: assetPluginLoading("资源监控") })
+const MachineAssetsPanel = dynamic(() => import("./machine-assets-panel").then((m) => m.MachineAssetsPanel), { loading: assetPluginLoading("机器资产") })
+const ClusterAssetsPanel = dynamic(() => import("./cluster-assets-panel").then((m) => m.ClusterAssetsPanel), { loading: assetPluginLoading("集群资产") })
+const AssetPlatformPanel = dynamic(() => import("./asset-platform-panel").then((m) => m.AssetPlatformPanel), { loading: assetPluginLoading("Agent 连接与用量") })
+const BusinessAssetsPanel = dynamic(() => import("./business-assets-panel").then((m) => m.BusinessAssetsPanel), { loading: assetPluginLoading("业务系统") })
+const SituationalDashboardPanel = dynamic(() => import("./situational-dashboard-panel").then((m) => m.SituationalDashboardPanel), { loading: assetPluginLoading("业务态势") })
+const ResourceMonitorHub = dynamic(() => import("./resource-monitor-hub").then((m) => m.ResourceMonitorHub), { loading: assetPluginLoading("机器资源") })
 const AutomationPanel = dynamic(() => import("./automation-panel").then((m) => m.AutomationPanel), { loading: assetPluginLoading("自动化工作台") })
 
 // Section labels come from lib/console-views.ts, which also renders them in the
@@ -62,14 +62,14 @@ export function assetReturnLabel(page: AssetPage) {
     const { assetId, cluster, instance, namespace } = page.source
     return `返回集群 ${assetId} · ${cluster}/${instance}${namespace ? ` · ${namespace}` : ""}`
   }
-  if (page.section === "apps") return "返回应用中心"
-  if (page.section === "plugins") return "返回插件中心"
-  if (page.section === "situation") return "返回态势感知"
-  if (page.section === "monitor") return "返回资源监控"
+  if (page.section === "apps") return "返回应用看板"
+  if (page.section === "plugins") return "返回能力配置"
+  if (page.section === "situation") return "返回业务态势"
+  if (page.section === "monitor") return "返回机器资源"
   if (page.section === "inspection") return "返回自动化"
-  if (page.section === "skills") return "返回插件中心"
-  if (page.section === "mcp") return "返回插件中心"
-  if (page.section === "board") return "返回 Agent 运行监控"
+  if (page.section === "skills") return "返回能力配置"
+  if (page.section === "mcp") return "返回能力配置"
+  if (page.section === "board") return "返回 Agent 连接与用量"
   return `返回${ASSET_LEDGER_SECTIONS.find(item => item.id === page.section)!.label}`
 }
 
@@ -96,13 +96,13 @@ async function verifyTarget(
       .then(({ clusters }) => clusters.some(row => row.asset_id === origin.source.assetId && matchesTarget(row) &&
         (!origin.source.namespace || row.namespaces.some(ns => ns.name === origin.source.namespace))))
   const [visible, bound] = await Promise.all([fetchTargets(session), binding])
-  if (!bound) throw new Error("资产关联或可见范围已变化。请刷新台账。")
+  if (!bound) throw new Error("资产关联或可见范围已变化。请刷新资产列表。")
   const online = visible.find(item => matchesTarget(item) && item.status !== "offline")
   if (online) return online
   if (options?.allowOffline) {
     return options.directory?.find(matchesTarget) ?? { ...target, status: "offline" }
   }
-  throw new Error("目标已离线或当前账号无权访问。请刷新台账。")
+  throw new Error("目标已离线或当前账号无权访问。请刷新资产列表。")
 }
 
 function TargetActionButton({ target, label, disabledReason, restoreFocus, enter }: {
@@ -330,7 +330,6 @@ export function AssetInventory({
               : undefined}
             onOpenSituation={() => onPage({ section: "situation" })}
             onOpenResourceMonitor={openResourceMonitor}
-            onOpenInspection={openAutomationRun ? () => openAutomationRun() : undefined}
             onDeployAgent={onDeployAgent}
             onRunningChange={onRunningChange}
           />

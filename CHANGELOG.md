@@ -8,12 +8,14 @@
 
 ## [Unreleased]
 
+- **收口资源清单入口并重整导航语义**：Agent 概览只保留运行状态与资源同步摘要，现场发现资源可在目标清单中登记为资产；移除没有处理闭环的独立同步入口，资产登记、资源目录、凭据管理、监控中心、能力中心和交付中心按用户任务分组。
+
 ## [0.3.97] — 2026-12-02
 
 ### Added
 
 - **新增「代码仓库」纯元数据资产台账（`repository`）**：在侧栏「资产台账」下新增由 `doops.delivery` 插件承载的「代码仓库」目录，复用 `inventory_resource_catalog` 登记托管平台（GitHub / GitLab / CNB / Gitea / 自建 Git）、HTTPS 仓库地址（拒绝内嵌账号密码、查询参数与敏感片段，按规范化主机/路径去重）、默认分支与可选受管 Git 凭据名（`credential_ref`，零密文存储），并支持一键跳转「AI 操作仓库」「构建镜像」与「Git 凭据」（自动筛选 `gitToken` 并提供返回路径）。
-- **全资产与 Agent 深度联动（`target.json` 非秘密坐标投影 + 一键 AI 排查）**：Gateway 向目标 Agent 同步的只读清单 `target.json` 现为 `repository`、`site`、`database`（严格省略 `host`/`port` 保持脱敏边界）、`image`、`machine`、`system`（仅当前目标部署摘要）及外部插件 `plugin:<slug>:<key>` 资源投影白名单非秘密 `attributes` 并在执行关联时匹配仓库 URL；前端「代码仓库 / 数据库 / 网站 / 镜像 / 机器台账 / 业务系统（按部署行）/ Agent 概览资源对账清单」全面打通「AI 排查 / AI 操作」与部署快捷跳转，点击自动切至对应在线目标并在 AI 助手预填结构化只读排查上下文。
+- **全资产与 Agent 深度联动（`target.json` 非秘密坐标投影 + 一键 AI 排查）**：Gateway 向目标 Agent 同步的只读清单 `target.json` 现为 `repository`、`site`、`database`（严格省略 `host`/`port` 保持脱敏边界）、`image`、`machine`、`system`（仅当前目标部署摘要）及外部插件 `plugin:<slug>:<key>` 资源投影白名单非秘密 `attributes` 并在执行关联时匹配仓库 URL；前端「代码仓库 / 数据库 / 网站 / 镜像 / 机器台账 / 业务系统（按部署行）/ Agent 概览资源清单」全面打通「AI 排查 / AI 操作」与部署快捷跳转，点击自动切至对应在线目标并在 AI 助手预填结构化只读排查上下文。
 - **AI 助手原生 `@资源` 引用与「派任务」闭环**：在「AI 助手」与「终端 AI 协同」输入框接入 `@` 资源检索与芯片引用（覆盖代码仓库、数据库、网站、镜像、机器、业务系统、K8s 集群、目标实时清单、受管凭据元数据与已挂载 Skill，当前目标优先且全程零明文凭据），发送时自动注入结构化非秘密坐标；同步提供「派任务」弹窗，支持按 `@资源` 自动匹配单/多台在线 Agent 并经 AI 对话流式执行或 `POST /api/monitor/runs` 并行派发，留存可追踪的自动化执行报告。
 
 ## [0.3.96] — 2026-12-02
@@ -394,7 +396,7 @@
 
 - 整合控制台「资产台账」「资源监控」「Agent 概览」与侧栏导航分组，消除「Agent 资产 / Agent 监控 / 台账与监控」功能重叠与监控数据双轨漂移（`MON-03`）：
   - **统一「资源监控」中心（`?view=assets&area=monitor`）**：将原隐藏在态势感知第三页签的全网「系统资源监控」与原「Agent 监控」整合为双页签中心（「全网资源总览」+「单目标时序与告警」），修复全网「立即全量采集」未传 Skill 列表导致空运行失败的问题并新增「仅看异常 / 离线」筛选与告警/详情抽屉精准下钻定位；支持离线机器详情直达历史监控且不中断当前工作区会话、顶栏切换目标与监控页联动不踢出离线目标、统一态势/运行监控/机器台账返回面包屑；态势感知回归「全局态势总览」「业务→集群→机器拓扑」两张纯态势页签；清理 `AssetMonitorPanel` 死代码并补齐原生采集方式中文标签；保留 `?view=console&tab=monitor` 旧书签兼容。
-  - **「Agent 资产」收口进「Agent 概览」**：目标工作区的「Agent 概览」改为三页签（「运行概览」「资源对账清单」「台账分配范围」，支持 `?view=console&sub=manifest|workspace` URL 持久化），原「Agent 资产」不再单独占用一级菜单，保留 `?view=console&tab=assets` 旧书签兼容（即使 `doops.cmdb` 停用仍可访问 Core Shell 的「资源对账清单」），并移除未使用的旧 `?view=assets&area=scope` 路由；平台管理「Agent管理」聚焦跨 Agent 分配范围维护。
+  - **「Agent 资产」职责拆分**：Agent 概览只保留运行概览与同步摘要；台账分配范围进入「平台管理 → Agent管理」。旧 `?view=console&tab=assets` 书签继续进入 Agent 概览。
   - **正交侧栏分组与「Agent 运行监控」命名**：左侧导航重组为「导航 / 目标运维 / 资产台账 / 监控与巡检 / 场景与扩展 / 发布部署 / 平台管理」，将原「平台监控」更名为「Agent 运行监控」（保留 `?view=assets&area=board` 路由与隧道/并发/调用/Token 定位），将「插件中心」归入「场景与扩展」并与 L2 声明式插件同组；同步 `plugin_catalog.go` 与 `lib/plugins/builtin-catalog.json`（保持 11 项 Core Shell 与 8 个 L1 插件 ID 不变）。
   - **补齐原生采样双向同步、主机快照去重与零在线目标可访问性**：Gateway `POST /v1/assets/monitor` `action=collect` 在落盘 `asset_monitor_samples` 的同一事务内自动将 `host`（附带 CMDB 标签、容量回退与高水位状态）/ `apps` / `containers` / `k8s_pods`（归类至 `app` 避免虚增 K8s 集群数）采样点桥接写入 `monitor_resource_snapshots`，并在 `BuildMonitorOverview` 对同目标 Skill-First 与原生主机快照按时间去重杜绝容量双倍计数；解除控制台在无在线 Agent 时对平台级台账、态势感知、资源监控、智能巡检、Agent 运行监控与插件中心的误拦截（仅「发布工作负载」与「升级 Agent」依赖在线目标）。
 

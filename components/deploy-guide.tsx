@@ -183,7 +183,7 @@ const STEPS: Step[] = [
           <Link href="/console" className="text-accent underline-offset-4 hover:underline">
             控制台
           </Link>{" "}
-          点击「刷新」，即可看到在线目标，随后可使用 AI 交互终端、DoSql、智能巡检与 K8s 交付能力。
+          点击「刷新」，即可看到在线目标，随后可使用 AI 交互终端、DoSql、自动化巡检与 K8s 交付能力。
         </p>
       </div>
     ),

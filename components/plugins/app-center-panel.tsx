@@ -136,9 +136,9 @@ export function AppCenterPanel({
   }
 
   return (
-    <section aria-label="应用中心" className="min-w-0 space-y-4">
+    <section aria-label="应用看板" className="min-w-0 space-y-4">
       <PageHeader
-        title="应用中心"
+        title="应用看板"
         badge={
           <Badge variant="outline" className="font-mono">
             共 {allApps.length} 个可用应用
@@ -214,7 +214,7 @@ export function AppCenterPanel({
       </FilterBar>
 
       {pluginStatus === "loading" && allApps.length === 0 ? (
-        <div role="status" aria-label="正在加载应用中心" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div role="status" aria-label="正在加载应用看板" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: 6 }).map((_, index) => (
             <Card key={index}>
               <CardContent className="space-y-3 p-4">
@@ -239,7 +239,7 @@ export function AppCenterPanel({
         <EmptyState
           icon={<LayoutGrid className="size-8" aria-hidden="true" />}
           title="当前暂无已启用的看板应用"
-          description="前往插件中心切换场景包、启用内置运维/安全插件，或安装自定义与外部插件包。"
+          description="前往能力配置切换场景包、启用内置运维/安全插件，或安装自定义与外部插件包。"
           action={
             <Button type="button" size="sm" variant="primary" onClick={onOpenPluginCenter}>
               <Puzzle className="size-3.5" aria-hidden="true" />

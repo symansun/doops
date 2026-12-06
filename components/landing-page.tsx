@@ -123,7 +123,7 @@ doops -session diag-01 ask --target prod-k8s --msg '只读检查 payments 命名
     id: "console",
     badge: "路径 02",
     title: "本地启动 Web 控制台与在线演示",
-    summary: "无需部署后端，2 分钟在浏览器体验 AI 终端、DoSql、智能巡检与资产态势工作台。",
+    summary: "无需部署后端，2 分钟在浏览器体验 AI 终端、DoSql、自动化巡检与资产态势工作台。",
     docHref: "/docs/webui",
     docLabel: "查看 Web 控制台指南",
     steps: [
@@ -175,7 +175,7 @@ doops-gateway serve -db "$DB" -port 42222`,
 const FAQS = [
   {
     q: "DoOps 和传统堡垒机或「frp + SSH」有什么本质区别？",
-    a: "堡垒机管的是人的终端会话，frp 解决的是单条隧道；DoOps 是面向开发者和 AI 的统一操作面。Web 控制台、CLI、IDE 里的 AI 编码助手（Skill）与 CI/CD 共享同一套结构化工具、受管凭据、目标授权与全链路审计，支持 K8s Helm 证据化交付、DoSql 多引擎治理与 Skill-First 巡检。",
+    a: "堡垒机管的是人的终端会话，frp 解决的是单条隧道；DoOps 是面向开发者和 AI 的统一操作面。Web 控制台、CLI、IDE 里的 AI 编码助手（Skill）与 CI/CD 共享同一套结构化工具、受管凭据、目标授权与全链路审计，支持 K8s Helm 证据化交付、DoSql 多引擎治理与 能力包巡检。",
   },
   {
     q: "Gateway 一定要部署在公网吗？企业内网可以用吗？",
@@ -191,7 +191,7 @@ const FAQS = [
   },
   {
     q: "控制面数据怎么存储？团队规模扩大后如何扩展？",
-    a: "默认使用单文件 SQLite，零外部依赖即可跑起完整控制面、资产台账与巡检产物；生产环境需要更高并发与高可用备份时，可设 DOOPS_GATEWAY_STORE=mysql 切换至 MySQL 8.4 后端，并使用内置的 doops-gateway store mysql-copy 完成带校验的快照割接。",
+    a: "默认使用单文件 SQLite，零外部依赖即可跑起完整控制面、资产记录与巡检产物；生产环境需要更高并发与高可用备份时，可设 DOOPS_GATEWAY_STORE=mysql 切换至 MySQL 8.4 后端，并使用内置的 doops-gateway store mysql-copy 完成带校验的快照割接。",
   },
 ]
 
@@ -486,7 +486,7 @@ export function LandingPage() {
               </div>
             </article>
 
-            {/* Bento 3: Skill-First Inspection (enriched with live telemetry mini-bars!) */}
+            {/* Bento 3: automated inspection (enriched with live telemetry mini-bars!) */}
             <article className="card-surface card-interactive flex flex-col justify-between p-6">
               <div>
                 <div className="flex items-center justify-between">
@@ -501,10 +501,10 @@ export function LandingPage() {
                   </Link>
                 </div>
                 <h3 className="mt-4 text-lg font-semibold text-card-foreground">
-                  Skill-First 智能巡检与资产态势
+                  能力包自动化巡检与资产态势
                 </h3>
                 <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                  内置 8 大巡检 Skill 包与自定义 MCP / Skill 仓库，File-First 落盘产物自带图表、历史趋势与上次对比。
+                  内置 8 大巡检能力包与自定义工具服务目录，File-First 落盘产物自带图表、历史趋势与上次对比。
                 </p>
               </div>
               <div className="mt-5 space-y-3">
@@ -979,7 +979,7 @@ export function LandingPage() {
                 用一扇可审计的门，重塑你的开发者运维体验
               </h2>
               <p className="mx-auto mt-3 max-w-xl text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
-                从一台测试机或一个在线演示开始，把终端排障、数据库治理、K8s 发布与智能巡检统一收拢到 DoOps。
+                从一台测试机或一个在线演示开始，把终端排障、数据库治理、K8s 发布与自动化巡检统一收拢到 DoOps。
               </p>
               <div className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
                 <Button asChild variant="primary" size="lg" className="w-full sm:w-auto">

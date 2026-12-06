@@ -30,11 +30,13 @@ import {
 
 const groups = [
   ["home", "导航"],
-  ["console", "目标运维"],
-  ["ledger", "资产台账"],
-  ["observability", "监控与态势"],
-  ["extensions", "场景与扩展"],
-  ["deploy", "发布部署"],
+  ["console", "运维工作台"],
+  ["ledger", "资产登记"],
+  ["catalog", "资源目录"],
+  ["security", "凭据管理"],
+  ["observability", "监控中心"],
+  ["extensions", "能力中心"],
+  ["deploy", "交付中心"],
   ["admin", "平台管理"],
 ] as const
 
@@ -112,7 +114,10 @@ export function ConsoleNav({
 
   function groupOf(entry: ConsoleNavEntry): string {
     if (entry.id === "app-center" || entry.id === "plugin-center" || entry.destination.view === "plugin") return "extensions"
-    if (entry.destination.view === "catalog") return "ledger"
+    if (entry.id === "files") return "deploy"
+    if (entry.destination.view === "catalog") {
+      return entry.destination.kind === "credentials" ? "security" : "catalog"
+    }
     if (entry.destination.view === "assets") {
       switch (entry.destination.area) {
         case "machines":

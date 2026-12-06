@@ -108,15 +108,15 @@ const SCENARIOS: Scenario[] = [
     challenge:
       "节点分散在 NAT 和防火墙后，健康巡检脚本版本五花八门，历史趋势与上次巡检差异难以直观比对，告警通道各自为政。",
     workflow:
-      "各区域节点部署 doops-agent 主动反向连入统一或分域 Gateway，启用 8 大内置 Skill-First 巡检包按计划调度执行；产物以 File-First 落盘并生成水位图表、上次对比与历史趋势，异常事件通过 HMAC-SHA256 出站 Webhook 推送到团队告警平台。",
+      "各区域节点部署 doops-agent 主动反向连入统一或分域 Gateway，启用 8 大内置能力包按计划执行自动化巡检；产物以 File-First 落盘并生成水位图表、上次对比与历史趋势，异常事件通过 HMAC-SHA256 出站 Webhook 推送到团队告警平台。",
     command: "doops -session fleet targets --target edge-cluster --admission",
     outcomes: [
-      "业务系统 → 集群 → 机器台账关联，支持盘点覆盖率对账",
+      "业务系统 → 集群 → 机器资产关联，支持巡检结果追溯",
       "巡检产物自动渲染水位条、仪表盘、趋势曲线与 Diff",
       "Agent 升级由独立 Job 备份、核验与失败自动回滚",
     ],
     docHref: "/docs/skill-first-inspection",
-    docLabel: "Skill-First 智能巡检规范",
+    docLabel: "能力包自动化巡检规范",
   },
 ]
 
@@ -125,7 +125,7 @@ const FILTERS: { id: ScenarioId; label: string }[] = [
   { id: "delivery", label: "AI 编码交付" },
   { id: "dosql", label: "DoSql 数据治理" },
   { id: "terminal", label: "AI 交互终端" },
-  { id: "inspect", label: "智能巡检" },
+  { id: "inspect", label: "自动化巡检" },
 ]
 
 function CommandLine({ cmd }: { cmd: string }) {
@@ -309,7 +309,7 @@ export function CasesPage() {
               { icon: Terminal, label: "AI 交互终端 (PTY + OSC 133)" },
               { icon: Boxes, label: "K8s & Helm 证据化交付" },
               { icon: Database, label: "DoSql 五引擎数据治理" },
-              { icon: Radar, label: "Skill-First 智能巡检" },
+              { icon: Radar, label: "能力包自动化巡检" },
               { icon: Shield, label: "受管凭据 & Fail-Closed 审计" },
             ].map((cap) => {
               const Icon = cap.icon

@@ -168,7 +168,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 			{
 				ID:          "ai-compute-cluster",
 				Name:        "AI 算力 / 高校集群",
-				Description: "聚焦 GPU 与 K8s 算力集群巡检、态势感知、机器台账与安全治理，隐藏低频业务交付入口。",
+				Description: "聚焦 GPU 与 K8s 算力集群巡检、态势感知、机器资产与安全治理，隐藏低频业务交付入口。",
 				Defaults: []string{
 					"doops.inspection",
 					"doops.k8s",
@@ -203,7 +203,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 			{
 				ID:          "minimal-workbench",
 				Name:        "极简 AI + 终端工作台",
-				Description: "仅保留内核能力（首页、AI 助手、终端、知识库、凭据、审计、应用中心与插件中心），零冗余菜单。",
+				Description: "仅保留内核能力（首页、AI 助手、终端、知识库、凭据、审计、应用看板与能力配置），零冗余菜单。",
 				Defaults:    []string{},
 			},
 		},
@@ -211,8 +211,8 @@ func builtinPluginCatalog() PluginCatalogExport {
 			{
 				ID:             "doops.inspection",
 				Tier:           "builtin",
-				Name:           "态势感知与监控",
-				Description:    "态势感知大盘、全网与单目标资源及阈值告警监控与 Agent 运行监控。",
+				Name:           "业务态势与监控",
+				Description:    "业务态势、全网与单目标机器资源及阈值告警、Agent 连接与用量。",
 				Category:       "observability",
 				NavIDs:         []string{"situational-awareness", "resource-monitor", "platform-monitor"},
 				TargetTabs:     []string{"monitor"},
@@ -223,7 +223,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 				ID:                 "doops.k8s",
 				Tier:               "builtin",
 				Name:               "Kubernetes 治理",
-				Description:        "集群资产台账与目标 Kubernetes 工作负载、Pod、事件和命名空间操作。",
+				Description:        "集群资产登记与目标 Kubernetes 工作负载、Pod、事件和命名空间操作。",
 				Category:           "infrastructure",
 				NavIDs:             []string{"k8s"},
 				TargetTabs:         []string{"k8s"},
@@ -235,7 +235,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 				ID:             "doops.delivery",
 				Tier:           "builtin",
 				Name:           "应用发布与交付",
-				Description:    "代码仓库目录、工作负载发布、目标部署包管理与 CI/CD 接入指引。",
+				Description:    "代码仓库目录、工作负载发布、目标文件工作区与 CI/CD 接入指引。",
 				Category:       "delivery",
 				NavIDs:         []string{"repository", "deploy-workload", "files", "deploy-cicd"},
 				TargetTabs:     []string{"files"},
@@ -278,8 +278,8 @@ func builtinPluginCatalog() PluginCatalogExport {
 			{
 				ID:             "doops.cmdb",
 				Tier:           "builtin",
-				Name:           "资产台账（CMDB）",
-				Description:    "机器台账、业务系统拓扑台账及 Agent 概览中的台账分配范围。",
+				Name:           "资产登记（CMDB）",
+				Description:    "机器、集群、业务系统登记及平台管理中的 Agent 可管理范围。",
 				Category:       "infrastructure",
 				NavIDs:         []string{"ledger-machines", "ledger-systems"},
 				TargetTabs:     []string{},

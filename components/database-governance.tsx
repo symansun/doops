@@ -534,7 +534,7 @@ export function DatabaseGovernance({
           )}
 
           {statusReport.status.applied.length === 0 ? (
-            <p role="status" className="py-5 text-center text-sm text-muted-foreground">当前库尚未启用 <code>_dosql_schema_history</code> 迁移台账</p>
+            <p role="status" className="py-5 text-center text-sm text-muted-foreground">当前库尚未启用 <code>_dosql_schema_history</code> 迁移记录</p>
           ) : (
             <Table wrapperClassName="overflow-auto rounded-lg border border-border/60" className="text-xs">
               <TableHeader className="bg-muted/40">

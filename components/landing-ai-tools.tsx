@@ -352,8 +352,8 @@ export function LandingAiTools() {
                   </div>
 
                   <div className="rounded-lg border border-border/65 bg-background/85 p-3 text-xs text-muted-foreground">
-                    <span className="font-medium text-foreground">平台自定义 MCP Registry：</span>
-                    平台管理员可集中登记团队内部 MCP Server 并一键同步至目标 Agent；敏感{" "}
+                    <span className="font-medium text-foreground">平台工具服务目录：</span>
+                    平台管理员可集中登记团队内部工具服务并一键同步至目标 Agent；敏感{" "}
                     <code className="font-mono text-foreground">env</code> 与{" "}
                     <code className="font-mono text-foreground">headers</code> 经{" "}
                     <code className="font-mono text-foreground">DOOPS_GATEWAY_SECRET_KEY</code> AEAD 加密落库，API 仅返回键名。

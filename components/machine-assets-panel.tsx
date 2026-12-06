@@ -147,15 +147,16 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
   }, {})
 
   return (
-    <section aria-label="机器台账" className="card-surface min-w-0 space-y-4 p-4">
+    <section aria-label="机器资产" className="card-surface min-w-0 space-y-4 p-4">
       <PageHeader
-        title="机器台账"
+        title="机器资产"
         badge={machines ? <Badge variant="outline" className="font-mono">{machines.length}</Badge> : undefined}
+        description="平台长期登记的主机资产，维护归属、环境和标签。"
         actions={
           <>
             {admin && screen.page === "create" && <Button size="sm" onClick={() => setScreen({ page: "text" })}>文本导入</Button>}
             {screen.page === "list" && <>
-              {onOpenInspection && <Button size="sm" variant="ghost" onClick={onOpenInspection}>前往智能巡检</Button>}
+              {onOpenInspection && <Button size="sm" variant="ghost" onClick={onOpenInspection}>前往自动化</Button>}
               <Button
                 size="sm"
                 variant={batchDiscoveryOpen ? "primary" : "default"}
@@ -177,8 +178,8 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
       />
       {machines === null && (
         readError ? <StatusBanner tone="error" className="flex flex-wrap items-center justify-between gap-2">
-          <span className="break-words">读取机器台账失败。{readError}</span><Button size="sm" onClick={refresh}>重新读取台账</Button>
-        </StatusBanner> : <div role="status" className="space-y-2.5"><span className="sr-only">正在读取机器台账…</span><Skeleton className="h-10 w-full" /><Skeleton className="h-44 w-full" /></div>
+          <span className="break-words">读取机器资产失败。{readError}</span><Button size="sm" onClick={refresh}>重新读取资产</Button>
+        </StatusBanner> : <div role="status" className="space-y-2.5"><span className="sr-only">正在读取机器资产…</span><Skeleton className="h-10 w-full" /><Skeleton className="h-44 w-full" /></div>
       )}
       {admin && (screen.page === "csv" || screen.page === "text") && <MachineCsvImport key={screen.page} textMode={screen.page === "text"} machines={machines ?? []} onClose={back} onReadback={refresh} />}
       {admin && screen.page === "login" && <MachineCsvImport machines={[]} machine={{asset_id: screen.id, name: selected?.name ?? screen.id}} onClose={() => detail(screen.id)} onReadback={refresh} />}
@@ -254,10 +255,10 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
               </TableRow>
             })}</TableBody>
           </Table>
-          <nav aria-label="机器台账分页" className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs text-muted-foreground">
+          <nav aria-label="机器资产分页" className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs text-muted-foreground">
             <span>
               显示第 {paged.startIndex}–{paged.endIndex} 条，共 {paged.totalItems} 条
-              {filtered.length !== machines.length ? `（台账共 ${machines.length} 台）` : ""}
+              {filtered.length !== machines.length ? `（共 ${machines.length} 台资产）` : ""}
             </span>
             <div className="flex flex-wrap items-center gap-2">
               <label className="inline-flex items-center gap-1.5">
@@ -305,7 +306,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
           action={machines.length > 0 ? <Button size="sm" onClick={() => { setQuery(""); setKind("all"); setAgentFilter("all"); setSelectedTags([]); setPage(1) }}>清除筛选</Button> : undefined}
         />}
       </>}
-      {machines && "id" in screen && !selected && <div role="status" className="space-y-2 text-sm"><p>这台机器已不在可见台账中。</p><Button size="sm" onClick={back}>返回台账</Button></div>}
+      {machines && "id" in screen && !selected && <div role="status" className="space-y-2 text-sm"><p>这台机器已不在当前可见资产中。</p><Button size="sm" onClick={back}>返回资产列表</Button></div>}
       {screen.page === "detail" && selected && machines && <>
         <MachineDetail
           machine={selected}
@@ -355,7 +356,7 @@ function MachineDetail({ machine, machines, target, monitorTarget, onBack, onSel
   const relation = (m: Machine) => <Button key={m.asset_id} size="sm" className="max-w-full whitespace-normal break-all text-left" onClick={() => onSelect(m.asset_id)}>{m.name} · {m.asset_id}</Button>
   return <div className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="break-all font-semibold">{machine.name}</h3>
-      <div className="flex flex-wrap gap-2"><Button size="sm" onClick={onBack}>返回台账</Button>{onEdit && <Button variant="primary" size="sm" onClick={onEdit}>编辑机器</Button>}</div></div>
+      <div className="flex flex-wrap gap-2"><Button size="sm" onClick={onBack}>返回资产列表</Button>{onEdit && <Button variant="primary" size="sm" onClick={onEdit}>编辑机器</Button>}</div></div>
     <dl className="grid grid-cols-2 gap-4 rounded-lg border p-4 sm:grid-cols-3 lg:grid-cols-4">{facts.map(([label, value]) => <div key={label} className="min-w-0">
       <dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 break-all text-sm">{value}</dd></div>)}</dl>
     <div className="space-y-2"><h4 className="text-sm font-medium">{machine.kind === "vm" ? "宿主物理机" : "名下虚拟机"}</h4>
@@ -366,10 +367,10 @@ function MachineDetail({ machine, machines, target, monitorTarget, onBack, onSel
         target: monitorTarget ?? target,
         origin,
         tab: "monitor",
-        label: target ? "查看资源监控与告警" : "查看历史监控与告警",
+        label: target ? "查看机器资源与告警" : "查看历史机器资源与告警",
       })}
       {renderTargetAction({ target, origin, tab: "credentials", label: "查看当前目标可用凭据" })}
-    </div> : <p className="text-xs text-muted-foreground">配置采集目标后可进入目标运维、资源监控和查看凭据（目标离线时仍可查阅历史监控与告警）。</p>}
+    </div> : <p className="text-xs text-muted-foreground">配置采集目标后可进入目标运维、机器资源和查看凭据（目标离线时仍可查阅历史指标与告警）。</p>}
   </div>
 }
 
@@ -432,7 +433,7 @@ function MachineForm({ initialKind, machine, machines, online, onCancel, onSaved
         {Array.from(online, ([key, t]) => <option key={key} value={key}>{t.cluster}/{t.instance}</option>)}
       </Select></label>
     </fieldset>
-    {error && <StatusBanner tone="error" className="space-y-2"><p className="break-words">{error}</p><Button type="button" size="sm" disabled={busy} onClick={onReload}>放弃草稿并重新读取台账</Button></StatusBanner>}
+    {error && <StatusBanner tone="error" className="space-y-2"><p className="break-words">{error}</p><Button type="button" size="sm" disabled={busy} onClick={onReload}>放弃草稿并重新读取资产</Button></StatusBanner>}
     <div className="flex flex-wrap gap-2"><Button type="submit" size="sm" variant="primary" disabled={busy || unavailable}>{busy ? "正在保存…" : "保存机器"}</Button><Button type="button" size="sm" disabled={busy} onClick={onCancel}>取消</Button></div>
   </form>
 }

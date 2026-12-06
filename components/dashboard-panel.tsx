@@ -236,7 +236,7 @@ export function DashboardPanel({
         setAssetDashboard(assetResult.value)
       } else if (assetResult.status === "rejected") {
         setAssetDashboard(null)
-        setAssetDashboardError(assetResult.reason instanceof Error ? assetResult.reason.message : "台账统计暂不可用")
+        setAssetDashboardError(assetResult.reason instanceof Error ? assetResult.reason.message : "资产统计暂不可用")
       } else {
         setAssetDashboard(null)
       }
@@ -282,7 +282,7 @@ export function DashboardPanel({
       if (fleetSkills.length === 0) {
         setFleetNotice({
           tone: "error",
-          text: "当前没有已启用的系统巡检 Skill，请先在「插件中心 → Skill 能力包」启用。",
+          text: "当前没有已启用的系统巡检能力，请先在「能力配置 → 能力包」启用。",
         })
         return
       }
@@ -1120,8 +1120,8 @@ function NodeWorkbenchSection({
                               size="sm"
                               variant="ghost"
                               className="px-2"
-                              title={`查看 ${target.instance} 资源监控`}
-                              aria-label={`查看 ${target.instance} 资源监控`}
+                              title={`查看 ${target.instance} 机器资源`}
+                              aria-label={`查看 ${target.instance} 机器资源`}
                               onClick={() =>
                                 onOpenDestination({
                                   view: "assets",
@@ -1269,8 +1269,8 @@ function NodeWorkbenchSection({
                                 size="sm"
                                 variant="ghost"
                                 className="px-2"
-                                title={`查看 ${machine.instance} 资源监控`}
-                                aria-label={`查看 ${machine.instance} 资源监控`}
+                                title={`查看 ${machine.instance} 机器资源`}
+                                aria-label={`查看 ${machine.instance} 机器资源`}
                                 onClick={() =>
                                   onOpenDestination({
                                     view: "assets",
@@ -1373,7 +1373,7 @@ function CoreAssetsCard({
         : "物理机与虚拟机"
     tiles.push({
       id: "machines",
-      label: "机器台账",
+      label: "机器资产",
       value: dashboard ? String(dashboard.machines) : "—",
       hint: machineHint,
       dest: { view: "assets", area: "machines" },
@@ -1384,7 +1384,7 @@ function CoreAssetsCard({
       id: "clusters",
       label: "K8s 集群",
       value: dashboard ? String(dashboard.clusters.length) : "—",
-      hint: dashboard ? `${totalNamespaces} 个命名空间` : "Kubernetes 集群台账",
+      hint: dashboard ? `${totalNamespaces} 个命名空间` : "Kubernetes 集群资产",
       dest: { view: "assets", area: "clusters" },
     })
   }
@@ -1438,7 +1438,7 @@ function CoreAssetsCard({
           <button
             type="button"
             onClick={() => onOpenDestination({ view: "assets", area: "machines" })}
-            title="这些机器尚未分配到具体业务系统，点击前往机器台账整理"
+            title="这些机器尚未分配到具体业务系统，点击前往机器资产整理"
             className="text-2xs text-warning hover:underline"
           >
             {unassignedCount} 台待分配业务

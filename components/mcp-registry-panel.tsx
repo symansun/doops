@@ -196,7 +196,7 @@ export function MCPRegistryPanel({
       }
       const res = await upsertPlatformMCPServer(session, payload)
       setFormOpen(false)
-      setNotice(`已保存 MCP「${res.server.name}」（${res.server.slug}），可点击「探测工具」验证连通性并「同步到在线 Agent」使其生效。`)
+      setNotice(`已保存工具服务「${res.server.name}」（${res.server.slug}），可点击「探测工具」验证连通性并「同步到在线 Agent」使其生效。`)
       reload()
     } catch (err) {
       setError((err as Error).message)
@@ -247,7 +247,7 @@ export function MCPRegistryPanel({
       const res = await syncMCPServersToAgents(session)
       setSyncResults(res.results || [])
       const ok = (res.results || []).filter((r) => r.status === "ok").length
-      setNotice(`已将启用的自定义 MCP 同步至 ${ok}/${res.results.length} 个在线 Agent 的 /root/.agent/settings.json（AI 助手与智能巡检统一生效）。`)
+      setNotice(`已将启用的自定义工具服务同步至 ${ok}/${res.results.length} 个在线 Agent 的 /root/.agent/settings.json（AI 助手与自动化统一生效）。`)
       reload()
     } catch (err) {
       setError((err as Error).message)
@@ -277,7 +277,7 @@ export function MCPRegistryPanel({
     setError("")
     try {
       await deletePlatformMCPServer(session, srv.slug)
-      setNotice(`已删除自定义 MCP「${srv.name}」，点击「同步到在线 Agent」可从目标配置移除。`)
+      setNotice(`已删除自定义工具服务「${srv.name}」，点击「同步到在线 Agent」可从目标配置移除。`)
       reload()
     } catch (err) {
       setError((err as Error).message)
@@ -301,41 +301,41 @@ export function MCPRegistryPanel({
     <>
       {!embedded && onOpenSkills && (
         <Button size="sm" variant="ghost" onClick={onOpenSkills}>
-          Skill 管理
+          能力包管理
         </Button>
       )}
       {onOpenInspection && (
         <Button size="sm" variant="ghost" onClick={onOpenInspection}>
-          智能巡检
+          自动化
         </Button>
       )}
       {isAdmin && (
         <Button size="sm" variant="primary" onClick={() => (formOpen ? setFormOpen(false) : openNewForm())}>
           <Plus width={14} height={14} />
-          {formOpen ? "收起表单" : "接入 MCP"}
+          {formOpen ? "收起表单" : "接入工具服务"}
         </Button>
       )}
     </>
   )
 
   return (
-    <section aria-label="MCP 管理" className="space-y-4">
+    <section aria-label="工具服务管理" className="space-y-4">
       {embedded ? (
         <PageSection
           title={
             <span className="inline-flex flex-wrap items-center gap-2">
-              <span>MCP 工具服务</span>
+              <span>工具服务</span>
               {headerBadges}
             </span>
           }
-          description="管理 Agent 真实挂载的 MCP Server（stdio / HTTP / SSE），执行真实 JSON-RPC tools/list 探测并同步至目标 settings.json。"
+          description="管理 Agent 真实挂载的 工具服务（stdio / HTTP / SSE），执行真实 JSON-RPC tools/list 探测并同步至目标 settings.json。"
           actions={headerActions}
         />
       ) : (
         <PageHeader
-          title="MCP 管理"
+          title="工具服务管理"
           badge={headerBadges}
-          description="管理 Agent 真实挂载的 MCP Server（stdio / HTTP / SSE），执行真实 JSON-RPC tools/list 探测并同步至目标 settings.json，供 AI 助手与智能巡检统一调用。"
+          description="管理 Agent 真实挂载的工具服务（stdio / HTTP / SSE），执行真实 JSON-RPC tools/list 探测并同步至目标 settings.json，供 AI 助手与自动化统一调用。"
           actions={headerActions}
         />
       )}
@@ -389,7 +389,7 @@ export function MCPRegistryPanel({
 
       {session.demo && (
         <StatusBanner tone="info">
-          演示模式：当前展示内置 MCP 工具服务示例清单；接入自定义 MCP、执行在线 tools/list 探测或同步到节点需连接真实 Gateway 会话。
+          演示模式：当前展示内置工具服务示例清单；接入自定义工具服务、执行在线 tools/list 探测或同步到节点需连接真实 Gateway 会话。
         </StatusBanner>
       )}
       {error && <StatusBanner tone="error">{error}</StatusBanner>}
@@ -417,7 +417,7 @@ export function MCPRegistryPanel({
             <form onSubmit={(e) => void handleSave(e)} className="space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-foreground">
-                  {editingSlug ? `编辑自定义 MCP：${editingSlug}` : "接入外部 MCP Server"}
+                  {editingSlug ? `编辑自定义工具服务：${editingSlug}` : "接入外部 工具服务"}
                 </h2>
                 <span className="text-2xs text-muted-foreground">
                   仅配置协议参数，切勿在普通环境变量或 Header 中粘贴高危明文私钥
@@ -554,7 +554,7 @@ export function MCPRegistryPanel({
 
               <Inline gap={2}>
                 <Button type="submit" size="sm" variant="primary" disabled={busy}>
-                  {busy ? "保存中…" : editingSlug ? "保存修改" : "保存 MCP"}
+                  {busy ? "保存中…" : editingSlug ? "保存修改" : "保存工具服务"}
                 </Button>
                 <Button type="button" size="sm" variant="ghost" onClick={() => setFormOpen(false)}>
                   取消
@@ -565,23 +565,23 @@ export function MCPRegistryPanel({
         </Card>
       )}
 
-      {/* Real MCP Server List */}
+      {/* Real 工具服务 List */}
       {loading && servers.length === 0 ? (
         <div role="status" className="space-y-3">
-          <span className="sr-only">正在加载 MCP Server 注册表…</span>
+          <span className="sr-only">正在加载 工具服务 注册表…</span>
           <Skeleton className="h-28 w-full" />
           <Skeleton className="h-28 w-full" />
         </div>
       ) : servers.length === 0 ? (
         <EmptyState
           icon={<Plug className="size-6" aria-hidden="true" />}
-          title="尚未接入 MCP Server"
-          description="点击右上角「接入 MCP」配置 stdio / HTTP / SSE 工具服务，并同步至在线 Agent。"
+          title="尚未接入工具服务 Server"
+          description="点击右上角「接入工具服务」配置 stdio / HTTP / SSE 工具服务，并同步至在线 Agent。"
           action={
             isAdmin ? (
               <Button size="sm" variant="primary" onClick={openNewForm}>
                 <Plus width={14} height={14} />
-                接入 MCP
+                接入工具服务
               </Button>
             ) : undefined
           }
@@ -703,7 +703,7 @@ export function MCPRegistryPanel({
                   {isExpanded && tools.length > 0 && (
                     <div className="space-y-1.5 border-t pt-2.5">
                       <div className="text-2xs font-medium text-muted-foreground">
-                        真实探测到的 MCP 工具（AI 助手与智能巡检中可直接调用）：
+                        真实探测到的工具服务（AI 助手与自动化中可直接调用）：
                       </div>
                       <div className="grid gap-2 sm:grid-cols-2">
                         {tools.map((tool) => {

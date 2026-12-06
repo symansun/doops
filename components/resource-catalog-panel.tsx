@@ -229,7 +229,7 @@ export function ResourceCatalogPanel({
                   setRemove(r)
                 }}
               >
-                移出台账
+                移除目录项
               </Button>
             </div>
           )
@@ -242,9 +242,9 @@ export function ResourceCatalogPanel({
   return (
     <main className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
       <PageHeader
-        title={`${label}台账`}
+        title={`${label}目录`}
         badge={rows ? <Badge variant="outline" className="font-mono">{rows.length}</Badge> : undefined}
-        description="统一登记资产位置与归属 Agent；已选定在线目标时也可直接进入该节点的实时操作面板。"
+        description="保存可复用的连接信息并绑定管理 Agent；选中在线 Agent 后，可从资源进入该目标的实时操作。"
         actions={
           <>
             {onlineSelected && onOpenTargetTool && (
@@ -252,7 +252,7 @@ export function ResourceCatalogPanel({
                 size="sm"
                 disabled={busy}
                 onClick={() => onOpenTargetTool(onlineSelected)}
-                title={`无需预先登记台账，直接进入 ${onlineSelected.cluster}/${onlineSelected.instance} 的${label}操作面板`}
+                title={`无需先添加目录项，直接进入 ${onlineSelected.cluster}/${onlineSelected.instance} 的${label}操作面板`}
               >
                 直接操作当前目标（{onlineSelected.instance}）
               </Button>
@@ -385,7 +385,7 @@ export function ResourceCatalogPanel({
       {remove && (
         <div className="card-surface flex flex-wrap items-center gap-2 p-3 text-sm">
           <span>
-            从台账移除「{remove.name}」？不会删除实际{label}。
+            从资源目录移除「{remove.name}」？不会删除实际{label}。
           </span>
           <Button variant="danger" size="sm" disabled={busy} onClick={() => void save(remove, "delete")}>
             确认移除
@@ -418,14 +418,14 @@ export function ResourceCatalogPanel({
 
       {!rows && !error ? (
         <div role="status" className="space-y-2">
-          <span className="sr-only">正在读取台账…</span>
+          <span className="sr-only">正在读取资源目录…</span>
           <Skeleton className="h-12 w-full" />
           <Skeleton className="h-36 w-full" />
         </div>
       ) : rows && visible.length === 0 ? (
         <EmptyState
           role="status"
-          title={query ? "没有匹配的资产。" : `尚未登记可见的${label}。`}
+          title={query ? "没有匹配的资源。" : `资源目录中暂无可见的${label}。`}
           action={query ? <Button size="sm" onClick={() => setQuery("")}>清空筛选</Button> : undefined}
         />
       ) : rows ? (

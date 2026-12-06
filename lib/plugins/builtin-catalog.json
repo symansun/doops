@@ -33,7 +33,7 @@
     {
       "id": "ai-compute-cluster",
       "name": "AI 算力 / 高校集群",
-      "description": "聚焦 GPU 与 K8s 算力集群巡检、态势感知、机器台账与安全治理，隐藏低频业务交付入口。",
+      "description": "聚焦 GPU 与 K8s 算力集群巡检、态势感知、机器资产与安全治理，隐藏低频业务交付入口。",
       "defaults": [
         "doops.inspection",
         "doops.k8s",
@@ -68,7 +68,7 @@
     {
       "id": "minimal-workbench",
       "name": "极简 AI + 终端工作台",
-      "description": "仅保留内核能力（首页、AI 助手、终端、知识库、凭据、审计、应用中心与插件中心），零冗余菜单。",
+      "description": "仅保留内核能力（首页、AI 助手、终端、知识库、凭据、审计、应用看板与能力配置），零冗余菜单。",
       "defaults": []
     }
   ],
@@ -76,8 +76,8 @@
     {
       "id": "doops.inspection",
       "tier": "builtin",
-      "name": "态势感知与监控",
-      "description": "态势感知大盘、全网与单目标资源及阈值告警监控与 Agent 运行监控。",
+      "name": "业务态势与监控",
+      "description": "业务态势、全网与单目标机器资源及阈值告警、Agent 连接与用量。",
       "category": "observability",
       "nav_ids": [
         "situational-awareness",
@@ -96,7 +96,7 @@
       "id": "doops.k8s",
       "tier": "builtin",
       "name": "Kubernetes 治理",
-      "description": "集群资产台账与目标 Kubernetes 工作负载、Pod、事件和命名空间操作。",
+      "description": "集群资产登记与目标 Kubernetes 工作负载、Pod、事件和命名空间操作。",
       "category": "infrastructure",
       "nav_ids": [
         "k8s"
@@ -116,7 +116,7 @@
       "id": "doops.delivery",
       "tier": "builtin",
       "name": "应用发布与交付",
-      "description": "代码仓库目录、工作负载发布、目标部署包管理与 CI/CD 接入指引。",
+      "description": "代码仓库目录、工作负载发布、目标文件工作区与 CI/CD 接入指引。",
       "category": "delivery",
       "nav_ids": [
         "repository",
@@ -190,8 +190,8 @@
     {
       "id": "doops.cmdb",
       "tier": "builtin",
-      "name": "资产台账（CMDB）",
-      "description": "机器台账、业务系统拓扑台账及 Agent 概览中的台账分配范围。",
+      "name": "资产登记（CMDB）",
+      "description": "机器、集群、业务系统登记及平台管理中的 Agent 可管理范围。",
       "category": "infrastructure",
       "nav_ids": [
         "ledger-machines",

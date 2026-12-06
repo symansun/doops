@@ -2919,7 +2919,7 @@ description: 无 Agent 远程 Linux 主机结构化只读 SSH 巡检 Skill
 # 无 Agent 远程主机 SSH 巡检 Skill
 
 ## 目标范围
-覆盖已登记在机器台账中、通过跳板或同网段在线 Agent 纳管的远程 Linux 主机。
+覆盖已登记为机器资产、通过跳板或同网段在线 Agent 纳管的远程 Linux 主机。
 
 ## 核心检查项
 1. **SSH 连通性**：以 \`BatchMode=yes\` 只读连接测试主机可达性。

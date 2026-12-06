@@ -139,7 +139,7 @@ function FleetTrendChart({ data }: { data: MonitorOverviewData }) {
       </div>
       {!hasAny ? (
         <div className="flex h-40 items-center justify-center rounded-md border border-dashed text-xs text-muted-foreground">
-          所选时间窗内暂无时序样本。点击上方「立即全量采集」或配置定时任务后即可生成趋势曲线。
+          所选时间窗内暂无时序样本。点击上方「采集全部资源」或配置定时任务后即可生成趋势曲线。
         </div>
       ) : (
         <svg viewBox={`0 0 ${width} ${height}`} className="h-44 w-full overflow-visible rounded-md border bg-background/60 p-2">
@@ -618,7 +618,7 @@ export function SystemResourceMonitor({
       }
       const fleetSkills = resolveFleetInspectionSkills(onlineTargets, activeSkills)
       if (!fleetSkills.length) {
-        setError("当前没有已启用的系统巡检 Skill，请先在「场景与扩展 → 插件中心 → Skill 能力包」启用。")
+        setError("当前没有已启用的系统巡检能力，请先在「能力中心 → 能力配置 → 能力包」启用。")
         return
       }
       const targetRefs = onlineTargets.map((t) => ({ cluster: t.cluster, instance: t.instance }))
@@ -628,7 +628,7 @@ export function SystemResourceMonitor({
         skills: fleetSkills,
       })
       setNotice(
-        `全量巡检采集完成（#${res.run.id}，Skill: ${fleetSkills.join("、")}）：${res.run.summary || `写入 ${res.run.metrics_written} 条指标`}`,
+        `全量巡检采集完成（#${res.run.id}，能力包：${fleetSkills.join("、")}）：${res.run.summary || `写入 ${res.run.metrics_written} 条指标`}`,
       )
       reload()
     } catch (err) {
@@ -660,13 +660,13 @@ export function SystemResourceMonitor({
     <Stack gap={4}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="space-y-0.5">
-          <h2 className="text-base font-semibold text-foreground">全系统机器与资产资源监控</h2>
+          <h2 className="text-base font-semibold text-foreground">全系统机器资源</h2>
           <p className="text-xs text-muted-foreground">
-            汇总各 Agent 经系统巡检 Skill、本机直采、K8s API、HTTP 与数据库探针收集的实时与历史资源状态。
+            汇总各 Agent 经系统巡检能力包、本机直采、K8s API、HTTP 与数据库探针收集的实时与历史资源状态。
           </p>
         </div>
         <Inline gap={2} className="flex-wrap">
-          <SegmentedControl ariaLabel="资源监控时间窗" value={range} options={MONITOR_RANGES} onChange={setRange} />
+          <SegmentedControl ariaLabel="机器资源时间窗" value={range} options={MONITOR_RANGES} onChange={setRange} />
           <Button
             size="sm"
             variant="primary"
@@ -675,7 +675,7 @@ export function SystemResourceMonitor({
             onClick={() => void collectAllNow()}
           >
             <RocketIcon width={14} height={14} />
-            {collecting ? "下发采集中…" : "立即全量采集"}
+            {collecting ? "下发采集中…" : "采集全部资源"}
           </Button>
           <Button size="sm" disabled={loading} onClick={reload}>
             <RefreshIcon width={14} height={14} className={loading ? "animate-spin" : ""} />
@@ -887,7 +887,7 @@ export function SystemResourceMonitor({
 
               {filteredResources.length === 0 ? (
                 <div className="rounded-md border border-dashed py-10 text-center text-sm text-muted-foreground">
-                  暂无已收集的资产资源快照。请点击右上角「立即全量采集」向在线 Agent 下发首次采集任务。
+                  暂无已收集的资产资源快照。请点击右上角「采集全部资源」向在线 Agent 下发首次采集任务。
                 </div>
               ) : (
                 <Table wrapperClassName="rounded-lg border">

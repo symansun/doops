@@ -53,7 +53,7 @@ name: custom-nginx-audit
 description: 只读核查主机 Nginx 配置基线、TLS 证书与访问日志异常
 ---
 
-# Nginx 安全与配置只读巡检 Skill
+# Nginx 安全与配置只读巡检能力包
 
 ## 检查项
 1. **配置文件语法与安全头**：只读检查 \`nginx -t\`、是否启用 \`server_tokens off\` 及 HSTS / X-Content-Type-Options。
@@ -266,7 +266,7 @@ export function SkillRegistryPanel({
         setFormSkillMD(extracted.skillMD)
         setFormFiles(extracted.files)
         setUploadSummary(
-          `已解析 Skill 压缩包「${file.name}」：提取 SKILL.md 与 ${extracted.files.length} 个附属文件`,
+          `已解析能力包「${file.name}」：提取 SKILL.md 与 ${extracted.files.length} 个附属文件`,
         )
       } else if (lower.endsWith(".md") || lower.endsWith(".markdown") || lower.endsWith(".txt")) {
         const text = await file.text()
@@ -280,7 +280,7 @@ export function SkillRegistryPanel({
         setFormSkillMD(text)
         setUploadSummary(`已载入文档「${file.name}」（${text.length} 字符）`)
       } else {
-        throw new Error("仅支持上传 SKILL.md（.md / .markdown）或标准 Skill 压缩包（.zip）")
+        throw new Error("仅支持上传 SKILL.md（.md / .markdown）或标准能力包压缩包（.zip）")
       }
     } catch (err) {
       setError((err as Error).message)
@@ -321,7 +321,7 @@ export function SkillRegistryPanel({
     if (busy || editorReadOnly) return
     const slug = slugifySkillName(formSlug)
     if (!slug) {
-      setError("请填写有效的 Skill 标识（仅支持小写字母、数字和短横线）")
+      setError("请填写有效的能力包标识（仅支持小写字母、数字和短横线）")
       return
     }
     setBusy(true)
@@ -345,19 +345,19 @@ export function SkillRegistryPanel({
       const boundCount = skill.target_bindings?.length ?? 0
       if (alsoSync) {
         if (effectiveMode === "targets" && boundCount === 0) {
-          setNotice(`Skill「${skill.name}」（${skill.slug}）已保存。自定义 Skill 默认未挂载任何 Agent，请点击「挂载 Agent」选择目标节点。`)
+          setNotice(`能力包「${skill.name}」（${skill.slug}）已保存。自定义能力包默认未挂载任何 Agent，请点击「挂载 Agent」选择目标节点。`)
         } else {
           try {
             const synced = await syncSkillsToAgents(session, { slug: skill.slug })
             setSyncResults(synced.results || [])
             const okCount = (synced.results || []).filter((r) => r.status === "ok").length
-            setNotice(`Skill「${skill.name}」已保存，并已同步至 ${okCount} 个已挂载在线 Agent 的 /root/.agent/skills/${skill.slug}/`)
+            setNotice(`能力包「${skill.name}」已保存，并已同步至 ${okCount} 个已挂载在线 Agent 的 /root/.agent/skills/${skill.slug}/`)
           } catch (syncErr) {
-            setNotice(`Skill「${skill.name}」已保存（同步在线 Agent 提示：${(syncErr as Error).message}）`)
+            setNotice(`能力包「${skill.name}」已保存（同步在线 Agent 提示：${(syncErr as Error).message}）`)
           }
         }
       } else {
-        setNotice(`Skill「${skill.name}」（${skill.slug}）已保存`)
+        setNotice(`能力包「${skill.name}」（${skill.slug}）已保存`)
       }
       reload()
     } catch (err) {
@@ -373,7 +373,7 @@ export function SkillRegistryPanel({
     setError("")
     try {
       await togglePlatformSkill(session, sk.slug, !sk.enabled)
-      setNotice(`已${sk.enabled ? "停用" : "启用"} Skill「${sk.name}」`)
+      setNotice(`已${sk.enabled ? "停用" : "启用"} 能力包「${sk.name}」`)
       reload()
     } catch (err) {
       setError((err as Error).message)
@@ -388,7 +388,7 @@ export function SkillRegistryPanel({
     setError("")
     try {
       await deletePlatformSkill(session, sk.slug)
-      setNotice(`已删除自定义 Skill「${sk.name}」（${sk.slug}）`)
+      setNotice(`已删除自定义能力包「${sk.name}」（${sk.slug}）`)
       if (editingExisting?.slug === sk.slug) setEditorOpen(false)
       reload()
     } catch (err) {
@@ -404,7 +404,7 @@ export function SkillRegistryPanel({
     setError("")
     try {
       const { skill } = await resetSystemSkill(session, sk.slug)
-      setNotice(`系统 Skill「${skill.name}」已恢复内置默认定义`)
+      setNotice(`系统能力包「${skill.name}」已恢复内置默认定义`)
       if (editingExisting?.slug === sk.slug) {
         setEditingExisting(skill)
         setFormName(skill.name)
@@ -437,10 +437,10 @@ export function SkillRegistryPanel({
       const totalCount = (res.results || []).length
       setNotice(
         slug
-          ? `已将 Skill「${slug}」同步至 ${okCount}/${totalCount} 个目标 Agent`
+          ? `已将能力包「${slug}」同步至 ${okCount}/${totalCount} 个目标 Agent`
           : targetKey
-            ? `已将全部已启用平台 Skill 同步至 ${targetKey}（/root/.agent/skills/）`
-            : `已将全部已启用 Skill 同步至 ${okCount}/${totalCount} 个目标 Agent（/root/.agent/skills/）`,
+            ? `已将全部已启用能力包 同步至 ${targetKey}（/root/.agent/skills/）`
+            : `已将全部已启用能力包 同步至 ${okCount}/${totalCount} 个目标 Agent（/root/.agent/skills/）`,
       )
       setAgentRevision((v) => v + 1)
     } catch (err) {
@@ -537,8 +537,8 @@ export function SkillRegistryPanel({
       const unmounted = results.filter((r) => r.action === "unmount" && r.status === "ok").length
       setNotice(
         res.target_mode === "all"
-          ? `已将 Skill「${bindingSkill.name}」设为全部 Agent 可用（在线同步 ${mounted} 个节点）`
-          : `已更新 Skill「${bindingSkill.name}」挂载范围：已挂载 ${res.targets.length} 个 Agent（本次在线挂载 ${mounted}、卸载 ${unmounted}）`,
+          ? `已将能力包「${bindingSkill.name}」设为全部 Agent 可用（在线同步 ${mounted} 个节点）`
+          : `已更新 能力包「${bindingSkill.name}」挂载范围：已挂载 ${res.targets.length} 个 Agent（本次在线挂载 ${mounted}、卸载 ${unmounted}）`,
       )
       reload()
     } catch (err) {
@@ -562,7 +562,7 @@ export function SkillRegistryPanel({
     } else if (!testTarget && onlineTargets.length > 0) {
       setTestTarget(onlineTargets[0].key)
     }
-    setTestPrompt(`请按 Skill「${sk.slug}」执行一次只读核查，并用 Markdown + JSON 输出结构化结果。`)
+    setTestPrompt(`请按 能力包「${sk.slug}」执行一次只读核查，并用 Markdown + JSON 输出结构化结果。`)
   }
 
   async function executeSkillTestRun(e: FormEvent) {
@@ -653,7 +653,7 @@ export function SkillRegistryPanel({
     <>
       <Button size="sm" variant="primary" onClick={() => openNewSkill("custom")}>
         <Upload width={14} height={14} />
-        上传 / 新建 Skill
+        上传 / 新建能力包
       </Button>
       <Button size="sm" disabled={busy || onlineTargetsCount === 0} onClick={() => void handleSync()}>
         <Send width={14} height={14} />
@@ -661,12 +661,12 @@ export function SkillRegistryPanel({
       </Button>
       {!embedded && onOpenMcp && (
         <Button size="sm" variant="ghost" onClick={onOpenMcp}>
-          MCP 管理
+          工具服务管理
         </Button>
       )}
       {onOpenInspection && (
         <Button size="sm" variant="ghost" onClick={() => onOpenInspection()}>
-          智能巡检
+          自动化
         </Button>
       )}
       <Button size="sm" variant="ghost" disabled={loading || agentLoading} onClick={reload}>
@@ -677,36 +677,36 @@ export function SkillRegistryPanel({
   )
 
   return (
-    <section aria-label="Skill 管理" className="space-y-4">
+    <section aria-label="能力包管理" className="space-y-4">
       {embedded ? (
         <PageSection
           title={
             <span className="inline-flex flex-wrap items-center gap-2">
-              <span>Skill 能力包</span>
+              <span>能力包</span>
               {headerBadges}
             </span>
           }
-          description="文件目录化托管 Skill（支持 .md / .zip），统一同步至在线 Agent /root/.agent/skills/ 并直接在线试跑验证。"
+          description="文件目录化托管能力包（支持 .md / .zip），统一同步至在线 Agent /root/.agent/skills/ 并直接在线试跑验证。"
           actions={headerActions}
         />
       ) : (
         <PageHeader
-          title="Skill 管理"
+          title="能力包管理"
           badge={headerBadges}
-          description="文件目录化托管 Skill（支持 .md / .zip），统一同步至在线 Agent /root/.agent/skills/ 并直接在线试跑验证，供 AI 助手与智能巡检共同调用。"
+          description="文件目录化托管能力包（支持 .md / .zip），统一同步至在线 Agent /root/.agent/skills/ 并直接在线试跑验证，供 AI 助手与自动化共同调用。"
           actions={headerActions}
         />
       )}
 
       <PageTabs
-        ariaLabel="Skill 管理视图"
+        ariaLabel="能力包管理视图"
         value={activeTab}
         onChange={(next) => setActiveTab(next as SkillPanelTab)}
         items={[
-          { id: "registry", label: `平台 Skill 仓库 (${counts.total})` },
+          { id: "registry", label: `平台能力包仓库 (${counts.total})` },
           {
             id: "agent",
-            label: agentSkills.length > 0 ? `Agent 运行态 Skill (${agentSkills.length})` : "Agent 运行态 Skill",
+            label: agentSkills.length > 0 ? `Agent 运行态能力包 (${agentSkills.length})` : "Agent 运行态能力包",
           },
         ]}
       />
@@ -756,7 +756,7 @@ export function SkillRegistryPanel({
                     <Badge variant={badgeVariant}>{badgeLabel}</Badge>
                     <span className="font-mono text-foreground">{r.cluster}/{r.instance}</span>
                     <span className="text-2xs text-muted-foreground">
-                      {r.detail || (r.status === "ok" ? `${r.synced_count} 个 Skill` : "")}
+                      {r.detail || (r.status === "ok" ? `${r.synced_count} 个能力包` : "")}
                     </span>
                   </div>
                 )
@@ -806,7 +806,7 @@ export function SkillRegistryPanel({
                   </Select>
                 </label>
                 <label className="text-xs text-muted-foreground sm:col-span-2">
-                  附加提示词（可选；留空则直接按 Skill 默认指令运行）
+                  附加提示词（可选；留空则直接按能力包默认指令运行）
                   <Input
                     scale="sm"
                     className="mt-1"
@@ -825,7 +825,7 @@ export function SkillRegistryPanel({
                 </Button>
                 {testResult && onOpenInspection && (
                   <Button type="button" size="sm" variant="ghost" onClick={() => onOpenInspection(testResult.run.id)}>
-                    在智能巡检中查看 #{testResult.run.id}
+                    在自动化中查看 #{testResult.run.id}
                   </Button>
                 )}
               </Inline>
@@ -889,14 +889,14 @@ export function SkillRegistryPanel({
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-semibold text-foreground">
                   {editorReadOnly
-                    ? `查看 Skill：${editingExisting?.name}`
+                    ? `查看能力包：${editingExisting?.name}`
                     : editingExisting
-                      ? `编辑${editingExisting.scope === "system" ? "系统" : "自定义"} Skill：${editingExisting.slug}`
-                      : "上传 / 新建 Skill"}
+                      ? `编辑${editingExisting.scope === "system" ? "系统" : "自定义"}能力包：${editingExisting.slug}`
+                      : "上传 / 新建能力包"}
                 </h2>
                 {editingExisting && (
                   <Badge variant={editingExisting.scope === "system" ? "primary" : "success"}>
-                    {editingExisting.scope === "system" ? "系统 Skill" : "自定义 Skill"}
+                    {editingExisting.scope === "system" ? "系统能力包" : "自定义能力包"}
                   </Badge>
                 )}
               </div>
@@ -919,7 +919,7 @@ export function SkillRegistryPanel({
               >
                 <div className="space-y-0.5 text-xs">
                   <div className="font-medium text-foreground">
-                    拖拽或选择本地 `.md`（SKILL.md）或 `.zip`（完整 Skill 压缩包）导入
+                    拖拽或选择本地 `.md`（SKILL.md）或 `.zip`（完整能力包压缩包）导入
                   </div>
                   <div className="text-muted-foreground">
                     自动解析 YAML frontmatter（name / description）以及压缩包内的 `scripts/`、`references/` 附属文件（总大小 ≤ 1 MiB）。
@@ -944,7 +944,7 @@ export function SkillRegistryPanel({
                       size="sm"
                       onClick={() => {
                         setFormSlug("custom-nginx-audit")
-                        setFormName("Nginx 安全与配置只读巡检 Skill")
+                        setFormName("Nginx 安全与配置只读巡检能力包")
                         setFormDesc("只读核查主机 Nginx 配置基线、TLS 证书与访问日志异常")
                         setFormCategory("security")
                         setFormSkillMD(CUSTOM_SKILL_TEMPLATE)
@@ -954,7 +954,7 @@ export function SkillRegistryPanel({
                             content: "#!/usr/bin/env sh\nset -eu\nnginx -t 2>&1 || true\n",
                           },
                         ])
-                        setUploadSummary("已填充示例巡检 Skill 与只读脚本，可直接保存测试")
+                        setUploadSummary("已填充示例巡检能力包与只读脚本，可直接保存测试")
                       }}
                     >
                       填入示例模板
@@ -967,7 +967,7 @@ export function SkillRegistryPanel({
             <form onSubmit={(e) => void saveSkill(e, true)} className="space-y-3">
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <label className="text-xs text-muted-foreground">
-                  Skill 标识（slug）
+                  能力包标识（slug）
                   <Input
                     scale="sm"
                     required
@@ -985,13 +985,13 @@ export function SkillRegistryPanel({
                     required
                     disabled={editorReadOnly}
                     className="mt-1"
-                    placeholder="如 Nginx 配置安全巡检 Skill"
+                    placeholder="如 Nginx 配置安全巡检能力包"
                     value={formName}
                     onChange={(e) => setFormName(e.target.value)}
                   />
                 </label>
                 <label className="text-xs text-muted-foreground">
-                  Skill 归属
+                  能力包归属
                   <Select
                     scale="sm"
                     className="mt-1"
@@ -999,8 +999,8 @@ export function SkillRegistryPanel({
                     value={formScope}
                     onChange={(e) => setFormScope(e.target.value as "system" | "custom")}
                   >
-                    <option value="custom">自定义 Skill（用户上传）</option>
-                    {isAdmin && <option value="system">系统 Skill（平台内置）</option>}
+                    <option value="custom">自定义能力包（用户上传）</option>
+                    {isAdmin && <option value="system">系统能力包（平台内置）</option>}
                   </Select>
                 </label>
                 <label className="text-xs text-muted-foreground">
@@ -1025,7 +1025,7 @@ export function SkillRegistryPanel({
                   scale="sm"
                   disabled={editorReadOnly}
                   className="mt-1"
-                  placeholder="一句话描述该 Skill 的检查目标、适用范围与只读约束"
+                  placeholder="一句话描述该能力包的检查目标、适用范围与只读约束"
                   value={formDesc}
                   onChange={(e) => setFormDesc(e.target.value)}
                 />
@@ -1140,7 +1140,7 @@ export function SkillRegistryPanel({
         <>
           {/* Filter Toolbar */}
           <FilterBar className="justify-between">
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Skill 筛选">
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="能力包筛选">
               {(
                 [
                   ["all", `全部 (${counts.total})`],
@@ -1164,7 +1164,7 @@ export function SkillRegistryPanel({
             <Input
               scale="sm"
               className="w-full sm:w-60"
-              placeholder="搜索 Skill 名称、slug 或说明…"
+              placeholder="搜索能力包名称、slug 或说明…"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -1173,15 +1173,15 @@ export function SkillRegistryPanel({
           {/* Skills Grid */}
           {loading && skills.length === 0 ? (
             <div role="status" className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-              <span className="sr-only">正在加载平台 Skill 仓库…</span>
+              <span className="sr-only">正在加载平台能力包仓库…</span>
               <Skeleton className="h-44 w-full" />
               <Skeleton className="h-44 w-full" />
               <Skeleton className="h-44 w-full" />
             </div>
           ) : filteredSkills.length === 0 ? (
             <EmptyState
-              title="当前筛选条件下暂无 Skill"
-              description="点击右上角「上传 / 新建 Skill」即可导入 .md 或 .zip Skill 包。"
+              title="当前筛选条件下暂无能力包"
+              description="点击右上角「上传 / 新建能力包」即可导入 .md 或 .zip 能力包。"
               action={
                 query || filter !== "all" ? (
                   <Button size="sm" onClick={() => { setFilter("all"); setQuery("") }}>
@@ -1202,7 +1202,7 @@ export function SkillRegistryPanel({
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <Badge variant={sk.scope === "system" ? "primary" : "success"}>
-                              {sk.scope === "system" ? "系统 Skill" : "自定义 Skill"}
+                              {sk.scope === "system" ? "系统能力包" : "自定义能力包"}
                             </Badge>
                             <Badge variant="outline">{SKILL_CATEGORY_LABELS[sk.category] || sk.category}</Badge>
                             <Badge variant={bindingBadge.variant}>{bindingBadge.label}</Badge>
@@ -1259,7 +1259,7 @@ export function SkillRegistryPanel({
                           <Button
                             size="sm"
                             disabled={busy || !sk.enabled || onlineTargetsCount === 0}
-                            onClick={() => void handleDriveInspection([sk.slug], `Skill「${sk.name}」巡检`)}
+                            onClick={() => void handleDriveInspection([sk.slug], `能力包「${sk.name}」巡检`)}
                           >
                             <Play width={12} height={12} />
                             {isRunningThis ? "执行中…" : "全量巡检"}
@@ -1344,7 +1344,7 @@ export function SkillRegistryPanel({
                 <Input
                   scale="sm"
                   className="w-52"
-                  placeholder="搜索 Agent 已加载 Skill…"
+                  placeholder="搜索 Agent 已加载能力包…"
                   value={agentQuery}
                   onChange={(e) => setAgentQuery(e.target.value)}
                 />
@@ -1354,7 +1354,7 @@ export function SkillRegistryPanel({
                   onClick={() => void handleSync(undefined, selectedTarget)}
                 >
                   <Send width={13} height={13} />
-                  同步平台 Skill 到此节点
+                  同步平台能力包到此节点
                 </Button>
                 <Button
                   size="sm"
@@ -1374,7 +1374,7 @@ export function SkillRegistryPanel({
           {onlineTargetsCount === 0 ? (
             <Card>
               <CardContent className="py-10 text-center text-sm text-muted-foreground">
-                当前没有在线的 Agent 节点，无法实时读取运行态 Skill 目录。
+                当前没有在线的 Agent 节点，无法实时读取运行态能力包目录。
               </CardContent>
             </Card>
           ) : agentLoading && agentSkills.length === 0 ? (
@@ -1385,8 +1385,8 @@ export function SkillRegistryPanel({
             <Card>
               <CardContent className="py-10 text-center text-sm text-muted-foreground">
                 {agentSkills.length === 0
-                  ? `${selectedTarget} 的 ${agentSkillsRoot || "/root/.agent/skills"} 目录暂未发现 Skill，可点击右上角「同步平台 Skill 到此节点」。`
-                  : "当前搜索条件下无匹配的 Agent 运行态 Skill。"}
+                  ? `${selectedTarget} 的 ${agentSkillsRoot || "/root/.agent/skills"} 目录暂未发现能力包，可点击右上角「同步平台能力包到此节点」。`
+                  : "当前搜索条件下无匹配的 Agent 运行态能力包。"}
               </CardContent>
             </Card>
           ) : (
@@ -1417,7 +1417,7 @@ export function SkillRegistryPanel({
                         </div>
 
                         <p className="text-xs leading-relaxed text-muted-foreground">
-                          {as.description || managed?.description || "Agent 运行时已挂载该 Skill，可供 AI 助手与巡检直接调用。"}
+                          {as.description || managed?.description || "Agent 运行时已挂载该能力包，可供 AI 助手与巡检直接调用。"}
                         </p>
                       </div>
 
@@ -1470,7 +1470,7 @@ export function SkillRegistryPanel({
           open={Boolean(bindingSkill)}
           onClose={closeBindingDialog}
           title={`挂载 Agent：${bindingSkill.name}`}
-          description={`控制 Skill「${bindingSkill.slug}」可挂载与执行的 Agent 范围；保存后立即对在线节点执行挂载或卸载，离线节点将在重连后自动生效。`}
+          description={`控制能力包「${bindingSkill.slug}」可挂载与执行的 Agent 范围；保存后立即对在线节点执行挂载或卸载，离线节点将在重连后自动生效。`}
           size="lg"
           footer={
             <>
@@ -1487,7 +1487,7 @@ export function SkillRegistryPanel({
             <div className="space-y-2">
               <div className="text-xs font-medium text-foreground">挂载范围模式</div>
               <SegmentedControl
-                ariaLabel="Skill 挂载范围模式"
+                ariaLabel="能力包挂载范围模式"
                 value={bindingMode}
                 disabled={bindingBusy || !isAdmin}
                 onChange={(next) => setBindingMode(next)}
@@ -1498,14 +1498,14 @@ export function SkillRegistryPanel({
               />
               {!isAdmin && (
                 <p className="text-xs text-muted-foreground">
-                  普通用户仅可将自己的自定义 Skill 挂载到已获授权的指定 Agent；「全部 Agent」模式仅平台管理员可开启。
+                  普通用户仅可将自己的自定义能力包挂载到已获授权的指定 Agent；「全部 Agent」模式仅平台管理员可开启。
                 </p>
               )}
             </div>
 
             {bindingMode === "all" ? (
               <StatusBanner tone="info">
-                开启「全部 Agent」后，该 Skill 将允许在全部 Agent 上同步、试跑与定时巡检，并在保存时立即同步至当前在线节点。
+                开启「全部 Agent」后，该能力包将允许在全部 Agent 上同步、试跑与定时巡检，并在保存时立即同步至当前在线节点。
               </StatusBanner>
             ) : (
               <div className="space-y-2">

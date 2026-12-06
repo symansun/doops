@@ -174,7 +174,7 @@ export function MonitorScheduleEditor({
               {isEditing ? "编辑定时任务" : "新建定时任务"}
             </h2>
             <span className="text-2xs text-muted-foreground">
-              支持系统 Skill 巡检、Shell 命令或 AI 提示词，由 Gateway 统一按周期调度
+              支持系统能力巡检、Shell 命令或 AI 提示词，由 Gateway 统一按周期调度
             </span>
           </div>
 
@@ -278,10 +278,10 @@ export function MonitorScheduleEditor({
           {systemSkills.length > 0 && (
             <div className="space-y-1.5 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
-                <span>关联系统 Skill（可选，已选 {selectedSkills.length}；周期任务仅支持系统 Skill）</span>
+                <span>关联系统能力（可选，已选 {selectedSkills.length}；周期任务仅支持系统能力）</span>
                 {onOpenSkills && (
                   <Button type="button" size="sm" variant="link" className="h-auto p-0 text-xs" onClick={onOpenSkills}>
-                    管理 Skill 能力包 →
+                    管理能力包 →
                   </Button>
                 )}
               </div>
@@ -308,7 +308,7 @@ export function MonitorScheduleEditor({
             <Textarea
               rows={2}
               className="w-full font-mono text-xs"
-              placeholder="例如：nginx -t && df -h /（留空则由所选 Skill 或 AI 提示词驱动）"
+              placeholder="例如：nginx -t && df -h /（留空则由所选能力包或 AI 提示词驱动）"
               value={command}
               onChange={(e) => setCommand(e.target.value)}
             />

@@ -27,11 +27,10 @@ type Action = { action: "refresh" } | { action: "register"; ref: string }
 export type TargetManifestCardProps = {
   target: TargetRef & { manifest_revision?: number; status?: string }
   mode?: "summary" | "full"
-  onOpenAssets?: () => void
   onAskResource?: (resource: ManifestResource) => void
 }
 
-export function TargetManifestCard({ target, mode = "full", onOpenAssets, onAskResource }: TargetManifestCardProps) {
+export function TargetManifestCard({ target, mode = "full", onAskResource }: TargetManifestCardProps) {
   const { cluster, instance, manifest_revision: revision, status } = target
   const offline = status === "offline"
   const [data, setData] = useState<TargetManifestResponse>()
@@ -44,6 +43,7 @@ export function TargetManifestCard({ target, mode = "full", onOpenAssets, onAskR
   const [kindFilter, setKindFilter] = useState("all")
   const [stateFilter, setStateFilter] = useState("all")
   const [query, setQuery] = useState("")
+  const [expanded, setExpanded] = useState(mode === "full")
   const submitting = useRef<AbortController | null>(null)
 
   useEffect(() => () => submitting.current?.abort(), [])
@@ -79,7 +79,7 @@ export function TargetManifestCard({ target, mode = "full", onOpenAssets, onAskR
       const result = await assetRequest<TargetManifestResponse>("target-manifest", { cluster, instance, ...action }, undefined, request.signal)
       if (request.signal.aborted) return
       setData(result)
-      setNotice(action.action === "refresh" ? "已请求重新同步。" : "已登记到资产台账。")
+      setNotice(action.action === "refresh" ? "已请求重新同步。" : "已登记为资产。")
     } catch (error) {
       if (!request.signal.aborted) setActionError((error as Error).message)
     } finally {
@@ -94,26 +94,31 @@ export function TargetManifestCard({ target, mode = "full", onOpenAssets, onAskR
   const resources = useMemo(() => manifest?.resources ?? [], [manifest])
   const summary = useMemo(() => summarizeManifestResources(resources), [resources])
   const filtered = useMemo(
-    () => (mode === "full" ? filterManifestResources(resources, { kind: kindFilter, state: stateFilter, query }) : []),
-    [mode, resources, kindFilter, stateFilter, query],
+    () => (mode === "full" || expanded ? filterManifestResources(resources, { kind: kindFilter, state: stateFilter, query }) : []),
+    [expanded, mode, resources, kindFilter, stateFilter, query],
   )
   const busy = loading || Boolean(pending)
-  const isSummary = mode === "summary"
+  const isSummary = mode === "summary" && !expanded
 
   return (
     <Card as="section" aria-labelledby="target-manifest-title">
       <CardContent className="space-y-4 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 id="target-manifest-title" className="text-base font-semibold">
-              资源清单{data ? ` (${summary.total})` : ""}
-            </h3>
-            {sync && <Badge variant={sync.variant}>{sync.label}</Badge>}
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 id="target-manifest-title" className="text-base font-semibold">
+                资源清单{data ? ` (${summary.total})` : ""}
+              </h3>
+              {sync && <Badge variant={sync.variant}>{sync.label}</Badge>}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Agent 现场观测到的资源及其登记状态。需要纳入平台管理时，可将新发现资源登记为资产。
+            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {isSummary && onOpenAssets && (
-              <Button size="sm" variant="primary" onClick={onOpenAssets}>
-                {summary.total > 0 ? `查看全部资源 (${summary.total})` : "查看资源对账清单"}
+            {mode === "summary" && data && (
+              <Button size="sm" variant="outline" onClick={() => setExpanded(value => !value)}>
+                {expanded ? "收起清单" : "展开资源清单"}
               </Button>
             )}
             {readError && !forbidden ? (
@@ -140,7 +145,7 @@ export function TargetManifestCard({ target, mode = "full", onOpenAssets, onAskR
               <dd>{data.last_observed_at ? <time dateTime={data.last_observed_at}>{new Date(data.last_observed_at).toLocaleString("zh-CN", { hour12: false })}</time> : "暂无"}</dd>
             </div>
           </dl>
-          {!data.supported && <StatusBanner tone="warning" compact>升级 Agent 后可同步观测结果，现有台账登记仍可查看。</StatusBanner>}
+          {!data.supported && <StatusBanner tone="warning" compact>升级 Agent 后可同步观测结果，现有资产登记仍可查看。</StatusBanner>}
           {manifest?.truncated && <StatusBanner compact>{truncatedResourceSummary(manifest)}</StatusBanner>}
           {summary.total > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -168,9 +173,12 @@ export function TargetManifestCard({ target, mode = "full", onOpenAssets, onAskR
               {summary.byState.lost + summary.byState.conflict > 0 && (
                 <Badge variant="danger">异常 {summary.byState.lost + summary.byState.conflict}</Badge>
               )}
+              <p className="basis-full text-xs text-muted-foreground">
+                资源清单用于查看 Agent 现场发现与平台登记的同步状态。现场发现的资源可在此登记为资产。
+              </p>
             </div>
           )}
-          {!isSummary && resources.length > 0 && (
+          {(mode === "full" || expanded) && resources.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <Select aria-label="按资源类型筛选" scale="sm" value={kindFilter} onChange={e => setKindFilter(e.target.value)}>
@@ -227,7 +235,7 @@ function ManifestRow({ resource, disabled, online, registering, onRegister, onAs
   onAsk?: () => void
 }) {
   const state = resourceStates[resource.state]
-  const sources = resource.source.map(source => source === "declared" ? "台账登记" : source === "observed" ? "Agent 观测" : source)
+  const sources = resource.source.map(source => source === "declared" ? "平台登记" : source === "observed" ? "Agent 观测" : source)
   const attrSummary = formatManifestAttributes(resource.attributes)
   return (
     <li className="flex flex-wrap items-start gap-x-3 gap-y-2 px-3 py-2.5">
@@ -245,7 +253,7 @@ function ManifestRow({ resource, disabled, online, registering, onRegister, onAs
       )}
       {resource.state === "discovered" && resource.can_register && (
         <Button size="sm" disabled={disabled} onClick={onRegister} aria-label={`${registering ? "正在登记" : "登记"} ${resource.name}`}>
-          {registering ? "正在登记…" : "登记到台账"}
+          {registering ? "正在登记…" : resource.kind === "site" || resource.kind === "database" ? "去资源目录登记" : "登记为资产"}
         </Button>
       )}
     </li>

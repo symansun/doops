@@ -137,7 +137,7 @@ export function ClusterAssetsPanel({ session, targets, selectedTarget, initialPa
 
   return <section aria-label="K8s 集群资产" className="space-y-4">
     <PageHeader
-      title="Kubernetes 集群台账"
+      title="Kubernetes 集群资产"
       description="登记待接入的集群，或从 Agent 验证并纳管。命名空间来自实际发现。"
       actions={
         <>
@@ -185,8 +185,8 @@ export function ClusterAssetsPanel({ session, targets, selectedTarget, initialPa
     <FilterBar>
       <Input type="search" scale="sm" className="w-full sm:max-w-sm" aria-label="搜索集群资产" placeholder="搜索资产编号、集群或命名空间" value={query} onChange={(e) => setQuery(e.target.value)} />
     </FilterBar>
-    {!reading&&!readError&&pending.filter(matches).map(p=><article key={p.id} className="card-surface space-y-2 p-4"><h3 className="font-semibold">{p.name} · 待接入</h3><p className="text-sm">{p.environment||"未填环境"} · {p.contact||"未填负责人"} · 未验证命名空间</p><div className="flex flex-wrap gap-2"><Button size="sm" onClick={()=>{setOpen(false);setConfirm(null);setEditor(p)}}>编辑资料</Button><Button size="sm" disabled={!online.length} onClick={()=>start(undefined,p)}>关联来源 Agent</Button><Button size="sm" onClick={()=>{setOpen(false);setEditor(null);setConfirm({profile:p})}}>移出台账</Button></div></article>)}
-    {readError ? <StatusBanner tone="error">{readError}</StatusBanner> : reading ? <div role="status" className="space-y-3"><span className="sr-only">正在读取台账…</span><Skeleton className="h-24 w-full" /><Skeleton className="h-24 w-full" /></div>
+    {!reading&&!readError&&pending.filter(matches).map(p=><article key={p.id} className="card-surface space-y-2 p-4"><h3 className="font-semibold">{p.name} · 待接入</h3><p className="text-sm">{p.environment||"未填环境"} · {p.contact||"未填负责人"} · 未验证命名空间</p><div className="flex flex-wrap gap-2"><Button size="sm" onClick={()=>{setOpen(false);setConfirm(null);setEditor(p)}}>编辑资料</Button><Button size="sm" disabled={!online.length} onClick={()=>start(undefined,p)}>关联来源 Agent</Button><Button size="sm" onClick={()=>{setOpen(false);setEditor(null);setConfirm({profile:p})}}>移除资产</Button></div></article>)}
+    {readError ? <StatusBanner tone="error">{readError}</StatusBanner> : reading ? <div role="status" className="space-y-3"><span className="sr-only">正在读取集群资产…</span><Skeleton className="h-24 w-full" /><Skeleton className="h-24 w-full" /></div>
       : !visible.length && !pending.some(matches) ? <EmptyState title={records.length ? "无匹配集群" : "当前没有可见的集群资产"} description={records.length ? "可尝试清空关键词后重新筛选。" : "点击右上角「登记待接入集群」或从在线 Agent 发现并纳管。"} action={query ? <Button size="sm" onClick={() => setQuery("")}>清空筛选</Button> : undefined} />
       : [...byAsset].map(([id, sources]) => <article key={id} className="card-surface space-y-3 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">

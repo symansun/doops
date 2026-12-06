@@ -65,7 +65,7 @@ export function MachineTagSyncCard({
       })
       .catch((err) => {
         if (!active) return
-        setLoadError(err instanceof Error ? err.message : "读取机器台账失败")
+        setLoadError(err instanceof Error ? err.message : "读取机器资产失败")
       })
       .finally(() => {
         if (active) setLoadingMachines(false)
@@ -124,10 +124,10 @@ export function MachineTagSyncCard({
         setReloadTick((n) => n + 1)
       }
       setSaveSuccess(
-        `已成功合并写入 ${mergePlan.added.length} 个新标签到机器「${activeMachine.name}」（共 ${mergePlan.merged.length}/${MAX_MACHINE_TAGS} 个，已记入机器台账审计）`,
+        `已成功合并写入 ${mergePlan.added.length} 个新标签到机器「${activeMachine.name}」（共 ${mergePlan.merged.length}/${MAX_MACHINE_TAGS} 个，已记入机器资产审计）`,
       )
     } catch (err) {
-      setSaveError(err instanceof Error ? err.message : "写入机器台账标签失败")
+      setSaveError(err instanceof Error ? err.message : "写入机器资产标签失败")
     } finally {
       setSaving(false)
     }
@@ -139,7 +139,7 @@ export function MachineTagSyncCard({
         <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-sm">
           <span className="flex items-center gap-1.5">
             <Tag className="size-4 text-primary" aria-hidden="true" />
-            一键同步挖掘标签至「机器台账」（CMDB）
+            一键同步挖掘标签至「机器资产」（CMDB）
           </span>
           <div className="flex items-center gap-1.5">
             <Badge variant="outline">
@@ -153,7 +153,7 @@ export function MachineTagSyncCard({
               onClick={() => setReloadTick((n) => n + 1)}
             >
               <RefreshCw className={`size-3.5 ${loadingMachines ? "animate-spin" : ""}`} aria-hidden="true" />
-              刷新台账
+              刷新资产
             </Button>
           </div>
         </CardTitle>
@@ -191,7 +191,7 @@ export function MachineTagSyncCard({
           </div>
         ) : !loadingMachines ? (
           <div className="rounded-md border border-dashed bg-muted/15 px-3 py-2 text-muted-foreground">
-            当前目标 <code className="font-mono">{cluster}/{instance}</code> 尚未在「机器台账」绑定对应机器记录。请先到「机器台账」关联此目标，或点击下方「复制推荐标签」手工粘贴。
+            当前目标 <code className="font-mono">{cluster}/{instance}</code> 尚未在「机器资产」绑定对应机器记录。请先到「机器资产」关联此目标，或点击下方「复制推荐标签」手工粘贴。
           </div>
         ) : null}
 
@@ -234,7 +234,7 @@ export function MachineTagSyncCard({
 
         {mergePlan.exceedsLimit && (
           <StatusBanner tone="warning">
-            合并后标签总数（{mergePlan.merged.length}）超过机器台账上限（{MAX_MACHINE_TAGS} 个），请先取消勾选至少 {mergePlan.overflowCount} 个标签后再写入。
+            合并后标签总数（{mergePlan.merged.length}）超过机器资产上限（{MAX_MACHINE_TAGS} 个），请先取消勾选至少 {mergePlan.overflowCount} 个标签后再写入。
           </StatusBanner>
         )}
 
@@ -257,13 +257,13 @@ export function MachineTagSyncCard({
               >
                 <Tag className="size-3.5" aria-hidden="true" />
                 {saving
-                  ? "正在写入机器台账…"
+                  ? "正在写入机器资产…"
                   : mergePlan.added.length === 0
-                    ? "台账标签已是最新"
-                    : `写入机器台账 (+${mergePlan.added.length})`}
+                    ? "资产标签已是最新"
+                    : `写入机器资产 (+${mergePlan.added.length})`}
               </Button>
             ) : (
-              <Badge variant="outline">仅平台管理员可写入机器台账</Badge>
+              <Badge variant="outline">仅平台管理员可写入机器资产</Badge>
             )}
           </div>
         </div>

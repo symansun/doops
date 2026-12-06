@@ -420,8 +420,9 @@ export function AgentUiPanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-    {modelError.isModelConfigError && (
-      <StatusBanner tone="warning" compact className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-none border-x-0 border-t-0 px-3 py-2">
+      <p className="border-b border-border/60 bg-muted/20 px-3 py-1 text-2xs text-muted-foreground">提出完整运维目标并追踪执行过程。</p>
+      {modelError.isModelConfigError && (
+        <StatusBanner tone="warning" compact className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-none border-x-0 border-t-0 px-3 py-2">
         <span className="min-w-0 flex-1 text-xs">
           {modelError.missingModel
             ? "当前目标尚未绑定 AI 模型服务（modelProvider 凭据），可配置个人模型或由管理员启用平台公共模型后开始对话。"
@@ -449,8 +450,8 @@ export function AgentUiPanel({
             重新检查连接
           </Button>
         </div>
-      </StatusBanner>
-    )}
+        </StatusBanner>
+      )}
     <AgentWorkspace
       className="agent-ui min-h-0 flex-1"
       clientLabel="doops-console"

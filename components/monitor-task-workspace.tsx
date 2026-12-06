@@ -78,10 +78,10 @@ function describeMonitorError(err: unknown): string {
   const message = (err as Error)?.message || "请求执行器失败"
   const code = (err as { code?: string })?.code || ""
   if (code === "strategies_removed" || message.includes("strategies_removed") || message.includes("strategies 已移除")) {
-    return "巡检能力已改为由 Skill 包提供，请刷新后重新发起"
+    return "巡检能力已改为由能力包提供，请刷新后重新发起"
   }
   if (code === "ssh_hosts_removed" || message.includes("ssh_hosts_removed") || message.includes("ssh_hosts 已移除")) {
-    return "SSH 主机巡检已改为由 inspect-ssh-host Skill 包提供，请刷新后重新发起"
+    return "SSH 主机巡检已改为由 inspect-ssh-host 能力包提供，请刷新后重新发起"
   }
   return message
 }
@@ -772,7 +772,7 @@ export function MonitorTaskWorkspace({
                     variant={skillPickerOpen ? "primary" : "default"}
                     onClick={() => setSkillPickerOpen((v) => !v)}
                   >
-                    关联 Skill ({quickSkills.length}/{enabledSkills.length}) {skillPickerOpen ? "▴" : "▾"}
+                    关联能力包 ({quickSkills.length}/{enabledSkills.length}) {skillPickerOpen ? "▴" : "▾"}
                   </Button>
                   <Button
                     type="button"
@@ -801,7 +801,7 @@ export function MonitorTaskWorkspace({
               {skillPickerOpen && (
                 <div className="space-y-2 border-t pt-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                    <span>选择关联 Skill（即时执行支持系统与本人自定义 Skill）：</span>
+                    <span>选择关联能力包（即时执行支持系统与本人自定义能力包）：</span>
                     <Inline gap={2}>
                       <Button
                         type="button"
@@ -829,7 +829,7 @@ export function MonitorTaskWorkspace({
                           className="h-auto p-0 text-xs"
                           onClick={onOpenSkills}
                         >
-                          管理 Skill 能力包 →
+                          管理能力包 →
                         </Button>
                       )}
                     </Inline>
@@ -882,7 +882,7 @@ export function MonitorTaskWorkspace({
             scale="sm"
             aria-label={activeTab === "schedules" ? "搜索定时任务" : "搜索执行记录"}
             className="w-56"
-            placeholder={activeTab === "schedules" ? "搜索任务名、Skill 或命令…" : "搜索任务名、Skill、命令或 ID…"}
+            placeholder={activeTab === "schedules" ? "搜索任务名、能力包或命令…" : "搜索任务名、能力包、命令或 ID…"}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
@@ -982,7 +982,7 @@ export function MonitorTaskWorkspace({
               : "当前筛选条件下没有匹配的定时任务"}
           </p>
           <p className="text-xs text-muted-foreground">
-            新建定时任务后可按周期自动执行系统 Skill 巡检、Shell 命令或 AI 提示词，展开任意任务即可查看历史执行记录。
+            新建定时任务后可按周期自动执行系统能力巡检、Shell 命令或 AI 提示词，展开任意任务即可查看历史执行记录。
           </p>
           <Inline gap={2} wrap>
             {isAdmin && (

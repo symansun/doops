@@ -43,7 +43,7 @@ const KIND_FILTERS: Array<{ value: KindFilter; label: string }> = [
   { value: "image", label: "镜像" },
   { value: "cluster", label: "集群" },
   { value: "credential", label: "凭据" },
-  { value: "skill", label: "Skill" },
+  { value: "skill", label: "能力包" },
 ]
 
 function itemStatusBadge(status: string): { label: string; variant: "success" | "warning" | "danger" | "default" } {
@@ -201,7 +201,7 @@ export function AgentTaskDispatchDialog({
     }
 
     if (!cleanInstruction && !cleanCommand && referencedSkills.length === 0) {
-      setSubmitError("请填写 AI 任务说明、@一个 Skill，或提供只读 Shell 命令。")
+      setSubmitError("请填写 AI 任务说明、@一个能力包，或提供只读 Shell 命令。")
       return
     }
 
@@ -251,7 +251,7 @@ export function AgentTaskDispatchDialog({
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
           <span className="text-xs text-muted-foreground">
             已选 {selectedResources.length} 项 @资源 · 目标 {activeTargets.length} 台在线 Agent
-            {referencedSkills.length > 0 ? ` · ${referencedSkills.length} 项 Skill` : ""}
+            {referencedSkills.length > 0 ? ` · ${referencedSkills.length} 项能力包` : ""}
           </span>
           <div className="flex items-center gap-2">
             {result && onOpenRunDetail && (
@@ -341,7 +341,7 @@ export function AgentTaskDispatchDialog({
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索资源名、代码仓库、数据库、机器、业务系统、凭据或 Skill…"
+              placeholder="搜索资源名、代码仓库、数据库、机器、业务系统、凭据或能力包…"
               aria-label="搜索 @资源"
               className="min-w-48 flex-1"
             />
@@ -480,7 +480,7 @@ export function AgentTaskDispatchDialog({
 
           {mode === "run" && (
             <label className="block space-y-1">
-              <span className="text-xs text-muted-foreground">可选 Shell 命令（与 AI 任务/Skill 组合派发，留空仅执行 AI 或已 @ 的 Skill）</span>
+              <span className="text-xs text-muted-foreground">可选 Shell 命令（与 AI 任务/能力包组合派发，留空仅执行 AI 或已 @ 的能力包）</span>
               <Input
                 value={shellCommand}
                 onChange={(e) => setShellCommand(e.target.value)}

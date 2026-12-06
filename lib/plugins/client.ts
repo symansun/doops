@@ -64,7 +64,7 @@ const DEMO_L2_MANIFESTS: SkillPluginManifest[] = [
     plugin: {
       id: "skill.machine-workload-discovery",
       name: "应用挖掘与自动打标",
-      description: "零 Token 只读挖掘机器已部署的数据库、语言运行时（Java/Python/PHP/Node/Go）、中间件与业务系统及版本，生成可一键同步至机器台账的规范标签",
+      description: "零 Token 只读挖掘机器已部署的数据库、语言运行时（Java/Python/PHP/Node/Go）、中间件与业务系统及版本，生成可一键同步至机器资产的规范标签",
       category: "ops",
       icon: "sparkles",
       scenarios: ["all-in-one", "app-delivery-web", "host-security-ops", "ai-compute-cluster"],
@@ -86,7 +86,7 @@ const DEMO_L2_MANIFESTS: SkillPluginManifest[] = [
       ],
       actions: [
         { id: "workload-deep-inspect", label: "深入分析所选部署组件", description: "只读核查所选组件版本、端口与依赖", mode: "check", skill: "shell", prompt_template: "请只读分析所选部署组件的精确版本、监听端口与关联依赖。" },
-        { id: "workload-tag-plan", label: "完善业务标签与分类建议", description: "梳理符合机器台账规范的业务标签体系", mode: "plan", skill: "shell", prompt_template: "请结合当前部署挖掘结果整理符合 DoOps 机器台账规范的标签方案。" },
+        { id: "workload-tag-plan", label: "完善业务标签与分类建议", description: "梳理符合机器资产规范的业务标签体系", mode: "plan", skill: "shell", prompt_template: "请结合当前部署挖掘结果整理符合 DoOps 机器资产规范的标签方案。" },
       ],
       views: [
         { type: "kpi_grid", title: "部署与标签挖掘概览", items: [{ key: "workloads_total", label: "已识别部署项", unit: "项" }, { key: "databases_detected", label: "数据库与存储", unit: "个" }, { key: "runtimes_detected", label: "语言运行时", unit: "种" }, { key: "apps_detected", label: "业务系统/应用", unit: "个" }, { key: "suggested_tags_count", label: "挖掘推荐标签", unit: "个" }] },

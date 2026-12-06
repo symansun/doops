@@ -311,17 +311,17 @@ export function DatabaseCompare({
   const missingMigrationsCount = report?.migration_diff?.missing_in_target?.length ?? 0
 
   return (
-    <section className="min-w-0 space-y-4" aria-label="跨环境数据库对比">
+    <section className="min-w-0 space-y-4" aria-label="数据库差异检查">
       <div className="card-surface space-y-4 p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <GitCompareArrows className="size-4 text-primary" aria-hidden="true" />
-              <h2 className="text-base font-semibold">跨环境数据库差异对比</h2>
+              <h2 className="text-base font-semibold">数据库差异检查</h2>
               <Badge variant="primary">支持网络隔离与离线快照</Badge>
             </div>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              两环境数据库无需网络互通，凭据严格留在各自节点执行只读采集；对比结果按「待核对环境 → 基准环境」生成审阅用同步 SQL，绝不自动写入任何库。
+              两环境数据库无需网络互通，凭据严格留在各自节点执行只读采集。结果用于审阅结构、迁移状态和配置数据差异，并生成仅供审阅的同步 SQL，不会自动写入数据库。
             </p>
           </div>
           <Button type="button" size="sm" variant="outline" disabled={running} onClick={swapSides}>
@@ -522,7 +522,7 @@ export function DatabaseCompare({
               </div>
             </div>
             <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
-              <div className="text-xs text-muted-foreground">迁移版本对账</div>
+            <div className="text-xs text-muted-foreground">迁移状态检查</div>
               <div className="mt-1 flex items-baseline gap-2">
                 <span className="text-lg font-semibold">
                   {report.migration_diff?.available ? `${missingMigrationsCount} 项落后` : "无迁移表"}

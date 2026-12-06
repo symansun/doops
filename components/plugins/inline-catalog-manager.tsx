@@ -129,7 +129,7 @@ export function InlineCatalogManager({
     try {
       await assetRequest("catalog", buildPluginCatalogPayload(row, "delete"))
       setPendingDelete(null)
-      setNotice(`已从台账移除${activeSchema.label}「${row.name}」（不影响线上实际服务）。`)
+      setNotice(`已从资源目录移除${activeSchema.label}「${row.name}」（不影响线上实际服务）。`)
       await loadRows()
     } catch (err) {
       setError(err instanceof Error ? err.message : "移除插件资产目录记录失败")

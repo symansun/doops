@@ -84,9 +84,9 @@ export function ResourceMonitorHub({
   const onlineCount = targets.filter((t) => t.status !== "offline").length
 
   return (
-    <section aria-label="资源监控" className="space-y-4">
+    <section aria-label="机器资源" className="space-y-4">
       <PageHeader
-        title="资源监控"
+        title="机器资源"
         badge={
           <>
             <Badge variant="outline">全网汇总与单目标时序</Badge>
@@ -95,22 +95,22 @@ export function ResourceMonitorHub({
             </Badge>
           </>
         }
-        description="统一查看全网主机、集群、容器、应用与数据库的实时资源水位，以及单目标设备级曲线、阈值告警规则与 Skill 巡检趋势。"
+        description="统一查看全网主机、集群、容器、应用与数据库的实时资源水位，以及单目标设备级曲线、阈值告警规则与能力包巡检趋势。"
         actions={
           <>
             {onOpenSituation && (
               <Button size="sm" variant="ghost" onClick={onOpenSituation}>
-                态势感知
+                业务态势
               </Button>
             )}
             {onOpenInspection && (
               <Button size="sm" variant="ghost" onClick={() => onOpenInspection()}>
-                智能巡检
+                自动化
               </Button>
             )}
             {onOpenPlatformMonitor && (
               <Button size="sm" variant="ghost" onClick={onOpenPlatformMonitor}>
-                Agent 运行监控
+                Agent 连接与用量
               </Button>
             )}
           </>
@@ -118,7 +118,7 @@ export function ResourceMonitorHub({
       />
 
       <PageTabs
-        ariaLabel="资源监控视图"
+        ariaLabel="机器资源视图"
         value={subTab}
         onChange={(next) => onSubTabChange(next as ResourceMonitorSubTab, activeTarget?.key)}
         items={[

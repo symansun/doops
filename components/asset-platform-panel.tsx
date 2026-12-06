@@ -383,7 +383,6 @@ export interface PlatformMonitorPanelProps {
   onOpenTarget?: (target: Target, tab: TargetTab, operationId?: string) => void
   onOpenSituation?: () => void
   onOpenResourceMonitor?: (targetKey?: string) => void
-  onOpenInspection?: () => void
   onDeployAgent?: () => void
   onRunningChange?: (running: boolean) => void
 }
@@ -396,7 +395,6 @@ export function AssetPlatformPanel({
   onOpenTarget,
   onOpenSituation,
   onOpenResourceMonitor,
-  onOpenInspection,
   onDeployAgent,
   onRunningChange,
 }: PlatformMonitorPanelProps) {
@@ -709,9 +707,9 @@ export function AssetPlatformPanel({
   )
 
   return (
-    <section aria-label="Agent 运行监控" className="space-y-4">
+    <section aria-label="Agent 连接与用量" className="space-y-4">
       <PageHeader
-        title="Agent 运行监控"
+        title="Agent 连接与用量"
         badge={
           <>
             <Badge variant="outline">隧道与控制面</Badge>
@@ -729,22 +727,17 @@ export function AssetPlatformPanel({
             )}
           </>
         }
-        description="集中监控 Agent 隧道在线与版本一致性、并发与排队水位、调用量、大模型 Token 消耗及运行异常；主机、集群与应用资源指标请前往「资源监控」。"
+        description="集中查看 Agent 隧道在线与版本一致性、并发与排队水位、调用量、大模型 Token 消耗及运行异常；主机、集群与应用资源指标请前往「机器资源」。"
         actions={
           <>
             {onOpenSituation && (
               <Button size="sm" variant="ghost" onClick={onOpenSituation}>
-                态势感知
+                业务态势
               </Button>
             )}
             {onOpenResourceMonitor && (
               <Button size="sm" variant="ghost" onClick={() => onOpenResourceMonitor()}>
-                资源监控
-              </Button>
-            )}
-            {onOpenInspection && (
-              <Button size="sm" variant="ghost" onClick={onOpenInspection}>
-                智能巡检
+                机器资源
               </Button>
             )}
             <Button size="sm" disabled={loading} onClick={() => setRevision((v) => v + 1)}>
@@ -863,7 +856,7 @@ export function AssetPlatformPanel({
           </Grid>
 
           <PageTabs
-            ariaLabel="Agent 运行监控视图"
+          ariaLabel="Agent 连接与用量视图"
             value={tab}
             onChange={setTab}
             items={[
@@ -1091,7 +1084,7 @@ export function AssetPlatformPanel({
                                   }
                                 }}
                               >
-                                {agent.activity === "online" ? "进入工作区" : "资源监控"}
+                                {agent.activity === "online" ? "进入工作区" : "机器资源"}
                               </Button>
                             )}
                           </div>
@@ -1335,7 +1328,7 @@ export function AssetPlatformPanel({
                                             }
                                           }}
                                         >
-                                          资源监控
+                                          机器资源
                                         </Button>
                                         {onOpenTarget && (
                                           <Button

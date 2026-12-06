@@ -69,8 +69,8 @@ const MODES: {
   },
   {
     id: "inspect",
-    label: "Skill-First 巡检",
-    shortLabel: "智能巡检",
+    label: "能力包巡检",
+    shortLabel: "自动化巡检",
     icon: Radar,
     target: "prod-cluster / 12 nodes",
     session: "inspect-daily",

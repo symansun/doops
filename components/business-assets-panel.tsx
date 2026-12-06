@@ -44,13 +44,13 @@ function Ledger({ session, targets, onOpenSituation, onOpenDeployment }: Props) 
   }, [version])
   const term = query.trim().toLowerCase()
   const filtered = systems?.filter(s => [s.asset_id, s.name, s.owner, ...s.deployments.flatMap(d => [d.cluster, d.instance, d.namespace, d.application, d.database])].some(field => field.toLowerCase().includes(term)))
-  return <section aria-label="业务系统台账" className="card-surface min-w-0 space-y-4 p-4">
+  return <section aria-label="业务系统资产" className="card-surface min-w-0 space-y-4 p-4">
     <PageHeader
-      title="业务系统台账"
+      title="业务系统资产"
       badge={systems ? <Badge variant="outline" className="font-mono">{systems.length}</Badge> : undefined}
-      description="维护业务系统与集群部署、数据库依赖的核验关系；全局业务→集群→机器立体架构与拓扑请在「态势感知」查看。"
+      description="维护业务系统与集群部署、数据库依赖的核验关系；全局业务→集群→机器立体架构与拓扑请在「业务态势」查看。"
       actions={!editor ? <>
-        {onOpenSituation && <Button size="sm" variant="ghost" onClick={onOpenSituation}>前往态势感知</Button>}
+        {onOpenSituation && <Button size="sm" variant="ghost" onClick={onOpenSituation}>前往业务态势</Button>}
         <Button size="sm" onClick={refresh} disabled={!systems && !error}>刷新</Button>
         {admin && <Button size="sm" variant="primary" disabled={!systems} onClick={() => { setNotice(""); setEditor({}) }}>登记系统</Button>}
       </> : undefined}

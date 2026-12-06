@@ -506,7 +506,7 @@ export async function compareDatabases(session: Session, req: SqlCompareRequest)
     const msg =
       (parsed && typeof parsed.message === "string" && parsed.message) ||
       (parsed && typeof parsed.error === "string" && parsed.error) ||
-      `跨环境数据库对比失败（HTTP ${response.status}）`
+      `数据库差异检查失败（HTTP ${response.status}）`
     throw new Error(msg)
   }
   if (!parsed || typeof parsed.verdict !== "string") {

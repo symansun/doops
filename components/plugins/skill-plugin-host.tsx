@@ -483,13 +483,13 @@ export function SkillPluginHost({
             {onBackToAppCenter && (
               <Button type="button" size="sm" variant="default" onClick={onBackToAppCenter}>
                 <ArrowLeft className="size-3.5" aria-hidden="true" />
-                返回应用中心
+                返回应用看板
               </Button>
             )}
             {onOpenPluginCenter && (
               <Button type="button" size="sm" variant="ghost" onClick={onOpenPluginCenter}>
                 <Puzzle className="size-3.5" aria-hidden="true" />
-                插件中心
+                能力配置
               </Button>
             )}
           </div>
@@ -593,13 +593,13 @@ export function SkillPluginHost({
               {onBackToAppCenter && (
                 <Button type="button" size="sm" variant="ghost" onClick={onBackToAppCenter}>
                   <ArrowLeft className="size-3.5" aria-hidden="true" />
-                  返回应用中心
+                  返回应用看板
                 </Button>
               )}
               {onOpenPluginCenter && (
                 <Button type="button" size="sm" variant="ghost" onClick={onOpenPluginCenter}>
                   <Puzzle className="size-3.5" aria-hidden="true" />
-                  插件中心
+                  能力配置
                 </Button>
               )}
             </div>

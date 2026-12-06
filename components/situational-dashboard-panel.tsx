@@ -141,7 +141,7 @@ function SituationalTrendChart({ overview }: { overview: MonitorOverviewData }) 
   if (!buckets.length) {
     return (
       <p className="py-12 text-center text-xs text-muted-foreground">
-        所选时间窗内暂无时序采样点，可点击「立即发起全网巡检」触发实时采集。
+        所选时间窗内暂无时序采样点，可点击「采集主机基线」触发实时采集。
       </p>
     )
   }
@@ -413,7 +413,7 @@ export function SituationalDashboardPanel({
             layer: "app",
             title: d.application,
             subtitle: `${d.cluster}/${d.instance} · ns:${d.namespace}`,
-            metricLine: d.database ? `依赖库 ${d.database} · 待 HTTP 探活` : "业务台账已登记 · 待采集指标",
+            metricLine: d.database ? `依赖库 ${d.database} · 待 HTTP 探活` : "业务系统已登记 · 待采集指标",
             status: onlineTargetSet.has(`${d.cluster}/${d.instance}`) ? "ok" : "warning",
             cluster: d.cluster,
             instance: d.instance,
@@ -452,7 +452,7 @@ export function SituationalDashboardPanel({
         assetId: c.asset_id,
         impactNote: snap
           ? `已关联 K8s 巡检快照（${snap.cluster}/${snap.instance}），最近同步 ${fmtClock(snap.collected_at_ms)}。`
-          : `集群台账共登记 ${c.sources?.length ?? 0} 个 Agent 来源、${nsCount} 个命名空间。`,
+          : `集群资产共登记 ${c.sources?.length ?? 0} 个 Agent 来源、${nsCount} 个命名空间。`,
       })
     }
     for (const r of resources.filter((item) => item.asset_kind === "k8s")) {
@@ -545,8 +545,8 @@ export function SituationalDashboardPanel({
         impactNote: snap
           ? `采集方式：${snap.collector_method}（${snap.cluster}/${snap.instance}），最近采样 ${fmtClock(snap.collected_at_ms)}${m.tags?.length ? `；标签：${m.tags.join("、")}` : ""}。`
           : m.cluster
-            ? `已绑定目标 ${m.cluster}/${m.instance}（${boundOnline ? "在线" : "离线"}），可点击发起巡检或前往资源监控采集。`
-            : "尚未配置采集目标，可在「机器台账」中完成配置。",
+            ? `已绑定目标 ${m.cluster}/${m.instance}（${boundOnline ? "在线" : "离线"}），可点击发起巡检或前往机器资源采集。`
+            : "尚未配置采集目标，可在「机器资产」中完成配置。",
       })
     }
 
@@ -784,9 +784,9 @@ export function SituationalDashboardPanel({
   }
 
   return (
-    <section aria-label="态势感知" className="space-y-4">
+    <section aria-label="业务态势" className="space-y-4">
       <PageHeader
-        title="态势感知"
+        title="业务态势"
         badge={
           <>
             <Badge variant="primary">业务 → 集群 → 机器整体视角</Badge>
@@ -798,24 +798,24 @@ export function SituationalDashboardPanel({
           <>
             <Button size="sm" variant="primary" disabled={inspecting} onClick={() => void triggerGlobalInspection()}>
               <RocketIcon width={14} height={14} />
-              {inspecting ? "正在采集巡检…" : "立即发起全网巡检"}
+              {inspecting ? "正在采集主机基线…" : "采集主机基线"}
             </Button>
             <Button size="sm" onClick={() => setReportOpen((v) => !v)}>
               {reportOpen ? "收起安全报表" : "多维度安全报表"}
             </Button>
             {onOpenResourceMonitor && (
               <Button size="sm" variant="ghost" onClick={() => onOpenResourceMonitor()}>
-                资源监控 ({resources.length})
+                机器资源 ({resources.length})
               </Button>
             )}
             {onOpenInspection && (
               <Button size="sm" variant="ghost" onClick={() => onOpenInspection()}>
-                前往智能巡检
+                前往自动化
               </Button>
             )}
             {onOpenPlatformMonitor && (
               <Button size="sm" variant="ghost" onClick={onOpenPlatformMonitor}>
-                Agent 运行监控
+                Agent 连接与用量
               </Button>
             )}
             <Button size="sm" disabled={loading} onClick={reload}>
@@ -827,7 +827,7 @@ export function SituationalDashboardPanel({
       />
 
       <PageTabs
-        ariaLabel="态势感知视图"
+        ariaLabel="业务态势视图"
         value={subTab}
         onChange={(next) => setSubTab(next as SituationTab)}
         items={[
@@ -965,7 +965,7 @@ export function SituationalDashboardPanel({
                           {activeSystemsCount} <span className="text-xs font-normal text-muted-foreground">套</span>
                         </div>
                         <div className="mt-0.5 truncate text-2xs text-muted-foreground">
-                          {activeSystemsCount > 0 ? "已登记业务台账" : "点击登记业务 →"}
+                          {activeSystemsCount > 0 ? "已登记业务系统" : "点击登记业务 →"}
                         </div>
                       </button>
                     </TiltCard3D>
@@ -1001,7 +1001,7 @@ export function SituationalDashboardPanel({
                           {clusterLayerCount} <span className="text-xs font-normal text-muted-foreground">个</span>
                         </div>
                         <div className="mt-0.5 truncate text-2xs text-muted-foreground">
-                          台账 {clusters.length} · 实采 {resources.filter((r) => r.asset_kind === "k8s").length}
+                          资产 {clusters.length} · 实采 {resources.filter((r) => r.asset_kind === "k8s").length}
                         </div>
                       </button>
                     </TiltCard3D>
@@ -1360,7 +1360,7 @@ export function SituationalDashboardPanel({
                     <p className="rounded-lg border border-dashed bg-background/40 p-4 text-xs text-muted-foreground">
                       {latestRun
                         ? "最近一轮巡检未检出异常风险项，当前架构各层运行平稳。"
-                        : "尚无巡检执行记录，点击顶部「立即发起全网巡检」或前往「智能巡检」启动周期任务。"}
+                        : "尚无巡检执行记录，点击顶部「采集主机基线」或前往「自动化」启动周期任务。"}
                     </p>
                   )}
                 </div>
@@ -1375,12 +1375,12 @@ export function SituationalDashboardPanel({
                         {fmtDateTime(latestRun.started_at_ms)}
                       </span>
                     ) : (
-                      <span>巡检记录由「智能巡检」统一归档</span>
+                      <span>巡检记录由「自动化」统一归档</span>
                     )}
                   </div>
                   {onOpenInspection && (
                     <Button size="sm" variant="primary" onClick={() => onOpenInspection(latestRun?.id)}>
-                      前往智能巡检 →
+                      前往自动化 →
                     </Button>
                   )}
                 </div>

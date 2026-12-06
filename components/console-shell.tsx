@@ -103,13 +103,13 @@ const pluginPanelLoading = (label: string) => () => (
 // PLG-01 Q2: L1 built-in plugin views are code-split via next/dynamic so
 // disabled plugins never download their panel chunks on initial /console load.
 const AutomationPanel = dynamic(() => import("./automation-panel").then((m) => m.AutomationPanel), { loading: pluginPanelLoading("自动化工作台") })
-const FilesPanel = dynamic(() => import("./files-panel").then((m) => m.FilesPanel), { loading: pluginPanelLoading("部署包管理") })
+const FilesPanel = dynamic(() => import("./files-panel").then((m) => m.FilesPanel), { loading: pluginPanelLoading("文件工作区") })
 const DatabasePanel = dynamic(() => import("./database-panel").then((m) => m.DatabasePanel), { loading: pluginPanelLoading("数据库工作台") })
-const DatabaseCompare = dynamic(() => import("./database-compare").then((m) => m.DatabaseCompare), { loading: pluginPanelLoading("跨环境数据库对比") })
+const DatabaseCompare = dynamic(() => import("./database-compare").then((m) => m.DatabaseCompare), { loading: pluginPanelLoading("数据库差异检查") })
 const WebsitePanel = dynamic(() => import("./website-panel").then((m) => m.WebsitePanel), { loading: pluginPanelLoading("网站工作台") })
 const K8sPanel = dynamic(() => import("./k8s-panel").then((m) => m.K8sPanel), { loading: pluginPanelLoading("Kubernetes 面板") })
 const ImagePanel = dynamic(() => import("./image-panel").then((m) => m.ImagePanel), { loading: pluginPanelLoading("镜像工作台") })
-const AgentMonitor = dynamic(() => import("./asset-monitor-panel").then((m) => m.AgentMonitor), { loading: pluginPanelLoading("资源监控") })
+const AgentMonitor = dynamic(() => import("./asset-monitor-panel").then((m) => m.AgentMonitor), { loading: pluginPanelLoading("机器资源") })
 const SkillPluginHost = dynamic(() => import("./plugins/skill-plugin-host").then((m) => m.SkillPluginHost), { loading: pluginPanelLoading("声明式插件工作台") })
 
 
@@ -214,7 +214,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   }, [])
   const pendingHomeTab = useRef<Tab | null>(null)
   const [deploySection, setDeploySection] = useState<DeploySection>("onboard")
-  // 没有可用的在线目标时点了资产台账，就在目标选择器上就地说明原因。
+  // 没有可用的在线目标时点了资产入口，就在目标选择器上就地说明原因。
   const [needsTarget, setNeedsTarget] = useState(false)
   const [catalogKind, setCatalogKind] = useState<CatalogKind>("database")
   const [databaseCatalogView, setDatabaseCatalogView] = useState<"catalog" | "compare">("catalog")
@@ -239,7 +239,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   const activeMountedPluginRef = useRef<string | null>(null)
   const pluginStateRef = useRef<PluginStateResponse | null>(null)
   pluginStateRef.current = pluginState
-  // 平台资产台账 reopens the section the user last read; the header owns the area.
+  // 平台资产入口 reopens the section the user last read; the header owns the area.
   const lastLedger = useRef<AssetPage>({ section: "machines" })
   const urlInitializedRef = useRef(false)
   const poppingHistoryRef = useRef(false)
@@ -685,13 +685,14 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       urlInitializedRef.current = true
       const initial = parseConsoleSearch(window.location.search)
       poppingHistoryRef.current = true
-      setView(initial.view)
-      setTab(initial.tab)
-      setOverviewSub(initial.overviewSub ?? (initial.tab === "assets" ? "manifest" : "summary"))
+      const legacyAssetsRoute = initial.tab === "assets"
+      setView(legacyAssetsRoute ? "console" : initial.view)
+      setTab(legacyAssetsRoute ? "overview" : initial.tab)
+      setOverviewSub("summary")
       setTasksSub(initial.tasksSub ?? (initial.tasksRunId ? "runs" : "schedules"))
       setTasksRunId(initial.tasksRunId ?? "")
       setAdminTab(initial.adminTab)
-      setAssetPage(initial.assetPage)
+      setAssetPage(legacyAssetsRoute ? { section: "board" } : initial.assetPage)
       setDeploySection(initial.deploySection)
       setCatalogKind(initial.catalogKind)
       setActivePluginId(initial.pluginId ?? "")
@@ -733,13 +734,14 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       const parsed = parseConsoleSearch(window.location.search)
       poppingHistoryRef.current = true
       setError("")
-      setView(parsed.view)
-      setTab(parsed.tab)
-      setOverviewSub(parsed.overviewSub ?? (parsed.tab === "assets" ? "manifest" : "summary"))
+      const legacyAssetsRoute = parsed.tab === "assets"
+      setView(legacyAssetsRoute ? "console" : parsed.view)
+      setTab(legacyAssetsRoute ? "overview" : parsed.tab)
+      setOverviewSub("summary")
       setTasksSub(parsed.tasksSub ?? (parsed.tasksRunId ? "runs" : "schedules"))
       setTasksRunId(parsed.tasksRunId ?? "")
       setAdminTab(parsed.adminTab)
-      setAssetPage(parsed.assetPage)
+      setAssetPage(legacyAssetsRoute ? { section: "board" } : parsed.assetPage)
       setDeploySection(parsed.deploySection)
       setCatalogKind(parsed.catalogKind)
       setActivePluginId(parsed.pluginId ?? "")
@@ -837,7 +839,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   }
 
   // 仅真正依赖在线目标执行的发布动作（工作负载发布 / 升级 Agent）拦截无在线目标导航；
-  // 平台级台账、态势感知、资源监控、智能巡检、Agent 运行监控与插件中心均读取 Gateway 持久化状态，无在线 Agent 也可进入。
+  // 平台级资产登记、业务态势、机器资源、自动化、Agent 连接与用量和能力配置均读取 Gateway 持久化状态，无在线 Agent 也可进入。
   function blockMissingOnlineTarget(destination: ConsoleNavEntry["destination"]): boolean {
     if (
       destination.view === "deploy" &&
@@ -850,7 +852,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     return false
   }
 
-  // 态势感知、资源监控、智能巡检、插件中心（整合 Skill/MCP）、Agent 运行监控与台账各自独立；台账记忆上次打开的分节。
+  // 业务态势、机器资源、自动化、能力配置、Agent 连接与用量和资产登记各自独立；资产登记记忆上次打开的分节。
   function openAssetArea(
     area: AssetArea,
     opts?: { sub?: PluginCenterSubTab; monitorSub?: ResourceMonitorSubTab; targetKey?: string; preserveOrigin?: boolean },
@@ -985,8 +987,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     if (next !== "k8s") setAssetNamespace("")
     if (next !== "audit") setAuditOperationId("")
     if (next !== "credentials") setCredentialLaunch(null)
-    if (next === "assets") setOverviewSub("manifest")
-    else if (next === "overview" && tab !== "overview") setOverviewSub("summary")
+    if (next === "overview" && tab !== "overview") setOverviewSub("summary")
     setTab(next)
   }
 
@@ -1407,7 +1408,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           </Button>
         </StatusBanner>
       )}
-      {view === "console" && resource && <div className="flex flex-wrap items-center gap-2 border-b p-2 text-sm"><Button size="sm" onClick={()=>{if(!blockTerminalSwitch()){setCatalogKind(resource.kind);openView("catalog")}}}>返回资产台账</Button>{resource.name} · {resourceAddress(resource)}</div>}
+      {view === "console" && resource && <div className="flex flex-wrap items-center gap-2 border-b p-2 text-sm"><Button size="sm" onClick={()=>{if(!blockTerminalSwitch()){setCatalogKind(resource.kind);openView("catalog")}}}>返回资源目录</Button>{resource.name} · {resourceAddress(resource)}</div>}
       {fromAsset && assetOrigin && (
         <section aria-label="目标上下文" className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-card px-4 py-2">
           <Button
@@ -1473,8 +1474,8 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                     ariaLabel="数据库平台视图"
                     onChange={setDatabaseCatalogView}
                     options={[
-                      { value: "catalog", label: "数据库台账" },
-                      { value: "compare", label: "跨环境数据库对比" },
+                      { value: "catalog", label: "数据库目录" },
+                      { value: "compare", label: "数据库差异检查" },
                     ]}
                   />
                 </div>
@@ -1538,10 +1539,10 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                         returnTo: {
                           view: "catalog",
                           tab: "ask",
-                          label: "返回代码仓库台账",
+                          label: "返回代码仓库目录",
                           description: credRef
                             ? `当前仓库「${row.name}」引用受管 Git 凭据「${credRef}」；可在此核对绑定、验证并激活后返回。`
-                            : `正在为仓库「${row.name}」管理 Git 令牌凭据（gitToken / gitCheckout）；私有仓库绑定并激活后，可在仓库台账填入凭据名。`,
+                            : `正在为仓库「${row.name}」管理 Git 令牌凭据（gitToken / gitCheckout）；私有仓库绑定并激活后，可在仓库目录填入凭据名。`,
                         },
                       })
                     } : undefined}
@@ -1642,14 +1643,14 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             return (
               <section className="min-h-0 flex-1 space-y-3 overflow-auto p-6">
                 <StatusBanner tone="warning">
-                  未找到指定的场景插件（<code>{activePluginId || "未知"}</code>），请前往应用中心或插件中心确认该应用是否已启用。
+                  未找到指定的场景插件（<code>{activePluginId || "未知"}</code>），请前往应用看板或能力配置确认该应用是否已启用。
                 </StatusBanner>
                 <div className="flex flex-wrap items-center gap-2">
                   <Button size="sm" variant="default" onClick={() => openAssetArea("apps")}>
-                    返回应用中心
+                    返回应用看板
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => openAssetArea("plugins", { sub: "scenarios" })}>
-                    前往插件中心
+                    前往能力配置
                   </Button>
                 </div>
               </section>
@@ -1752,7 +1753,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             </section>
           ) : !selected ? (
             <AgentDirectory targets={directory} isAdmin={isAdmin} error={directoryError} loading={loading} onRefresh={() => refresh("user")} onDeploy={openAgentSetup} onEnter={chooseWorkspaceTarget} />
-          ) : tab === "overview" || tab === "assets" ? (
+          ) : tab === "overview" ? (
             <AgentOverviewPanel
               key={selected.key}
               session={session}
@@ -1760,13 +1761,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               sessionId={sessionId}
               online={Boolean(onlineSelected)}
               pluginState={pluginState}
-              cmdbEnabled={!pluginState || isPluginEnabled(pluginState, "doops.cmdb")}
               monitorEnabled={!pluginState || isPluginEnabled(pluginState, "doops.inspection")}
-              subTab={overviewSub}
-              onSubTabChange={(next) => {
-                if (tab === "assets") setTab("overview")
-                setOverviewSub(next)
-              }}
               onSelectTab={selectTab}
               onOpenResourceMonitor={() => openAssetArea("monitor", { monitorSub: "target", targetKey: selected.key })}
               onAskManifestResource={(manifestRes) => {
@@ -1825,7 +1820,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                   {selected.cluster}/{selected.instance} · 单目标时序与告警
                 </div>
                 <Button size="sm" variant="ghost" onClick={() => openAssetArea("monitor", { monitorSub: "target", targetKey: selected.key })}>
-                  在统一资源监控中打开
+                  在机器资源中打开
                 </Button>
               </div>
               <AgentMonitor
