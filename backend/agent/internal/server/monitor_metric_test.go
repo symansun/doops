@@ -23,6 +23,31 @@ import (
 
 const metricTestSkillSlug = "web-inspector"
 
+func TestEvidenceEnvelopeCompatibilityAndGenericHostPath(t *testing.T) {
+	envelope := api.EvidenceEnvelope{
+		Version: 1, Source: "agent", Subject: "node-1", CollectedAt: "2026-12-06T00:00:00Z",
+		Metrics: []api.MonitorInspectMetric{{Key: "cpu_cores", Value: 8}},
+	}
+	raw, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateEvidenceEnvelope(raw); err != nil {
+		t.Fatalf("valid envelope rejected: %v", err)
+	}
+	if err := validateEvidenceEnvelope(json.RawMessage(`{"version":1,"source":"agent"}`)); err == nil {
+		t.Fatal("malformed envelope accepted")
+	}
+	legacy := json.RawMessage(`{"metrics":[{"key":"cpu_cores","value":4}]}`)
+	if err := validateEvidenceEnvelope(legacy); err != nil {
+		t.Fatalf("legacy artifact rejected: %v", err)
+	}
+	points := deriveArtifactSeriesPoints(monitorRunItemRecord{ArtifactJSON: raw, Instance: "node-1"}, time.Now().UnixMilli(), "host-node-1")
+	if len(points) != 1 || points[0].Metric != "cpu" || points[0].Value == nil || *points[0].Value != 8 {
+		t.Fatalf("generic envelope did not produce host metric: %+v", points)
+	}
+}
+
 func openMetricTestStore(t *testing.T) (*GatewayStore, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "gateway.db")

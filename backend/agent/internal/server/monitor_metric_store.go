@@ -9,6 +9,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/url"
 	"path"
@@ -363,11 +364,34 @@ func sanitizeDerivedAssetID(raw string) string {
 //
 // Only real physical-unit quantities are projected (never percentage-only
 // placeholders), keeping synthetic unit fixtures unaffected.
+func validateEvidenceEnvelope(raw json.RawMessage) error {
+	if len(raw) == 0 || !json.Valid(raw) {
+		return fmt.Errorf("evidence envelope must be valid JSON")
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return fmt.Errorf("evidence envelope must be an object: %w", err)
+	}
+	if _, versioned := fields["version"]; !versioned {
+		return nil // legacy artifacts predate the envelope and remain readable
+	}
+	var envelope api.EvidenceEnvelope
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return fmt.Errorf("invalid evidence envelope: %w", err)
+	}
+	if envelope.Version != 1 || strings.TrimSpace(envelope.Source) == "" || strings.TrimSpace(envelope.Subject) == "" || strings.TrimSpace(envelope.CollectedAt) == "" {
+		return fmt.Errorf("invalid evidence envelope: version 1 requires source, subject, and collected_at")
+	}
+	return nil
+}
+
 func deriveArtifactSeriesPoints(item monitorRunItemRecord, collectedAtMs int64, hostAssetID string) []api.MonitorInspectSeriesPoint {
 	if len(item.ArtifactJSON) == 0 || !json.Valid(item.ArtifactJSON) || collectedAtMs <= 0 {
 		return nil
 	}
-	slug := monitorItemSkillSlug(item)
+	if err := validateEvidenceEnvelope(item.ArtifactJSON); err != nil {
+		return nil
+	}
 	hostID := strings.TrimSpace(hostAssetID)
 	if !monitorID(hostID) {
 		hostID = sanitizeDerivedAssetID(item.Instance)
@@ -434,6 +458,13 @@ func deriveArtifactSeriesPoints(item monitorRunItemRecord, collectedAtMs int64, 
 			metricVals[strings.TrimSpace(m.Key)] = v
 		}
 	}
+	hasHostMetrics := false
+	for _, key := range []string{"cpu_cores", "cpu_total_cores", "cpu_percent", "memory_used_bytes", "net_bytes_per_sec"} {
+		if _, ok := metricVals[key]; ok {
+			hasHostMetrics = true
+			break
+		}
+	}
 
 	out := make([]api.MonitorInspectSeriesPoint, 0, 16)
 	appendOK := func(assetType, assetID, ns, origin, metric, deviceID string, val float64) {
@@ -463,7 +494,7 @@ func deriveArtifactSeriesPoints(item monitorRunItemRecord, collectedAtMs int64, 
 	}
 
 	// 1) Host metrics (inspect-host or any artifact with host physical units).
-	if hostID != "" && (slug == "inspect-host" || len(parsed.Mounts) > 0 || len(parsed.NetworkInterfaces) > 0 || len(parsed.GPUs) > 0) {
+	if hostID != "" && (hasHostMetrics || len(parsed.Mounts) > 0 || len(parsed.NetworkInterfaces) > 0 || len(parsed.GPUs) > 0) {
 		if cores, ok := metricVals["cpu_cores"]; ok && cores >= 0 {
 			appendOK("machine", hostID, "", "agent_host", "cpu", "", cores)
 		} else if totalCores, okT := metricVals["cpu_total_cores"]; okT && totalCores > 0 {

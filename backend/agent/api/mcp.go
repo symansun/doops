@@ -530,6 +530,28 @@ type MonitorInspectCheck struct {
 	Detail    string `json:"detail,omitempty"`
 }
 
+// EvidenceEnvelope is the versioned, skill-agnostic inspection payload. The
+// inventory object may contain collector-specific measurements while the
+// stable fields make provenance and presentation metadata explicit.
+type EvidenceEnvelope struct {
+	Version     int                    `json:"version"`
+	Source      string                 `json:"source"`
+	Subject     string                 `json:"subject"`
+	CollectedAt string                 `json:"collected_at"`
+	Metrics     []MonitorInspectMetric `json:"metrics,omitempty"`
+	Findings    []MonitorInspectCheck  `json:"findings,omitempty"`
+	Inventory   map[string]any         `json:"inventory,omitempty"`
+	UIHints     map[string]any         `json:"ui_hints,omitempty"`
+}
+
+type MonitorInspectMetric struct {
+	Key    string `json:"key"`
+	Value  any    `json:"value"`
+	Unit   string `json:"unit,omitempty"`
+	Label  string `json:"label,omitempty"`
+	Status string `json:"status,omitempty"`
+}
+
 // MonitorInspectMetrics holds normalized scalar metrics extracted for one asset.
 type MonitorInspectMetrics struct {
 	CPUCores          *float64 `json:"cpu_cores,omitempty"`
