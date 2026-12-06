@@ -13,6 +13,11 @@ description: DoSecurity 授权低速只读安全评估技能。用于生成低�
 2. **凭据零落盘**：资产记录仅允许保留 `secretRef` 引用名，任何明文 `password`、`token`、`cookie`、`privateKey`、`apiKey` 字段必须直接丢弃，绝不落盘或进入报告。
 3. **敏感路径零正文回显**：探测到 `/.env`、`/.git/config`、`/actuator/env` 等敏感路径暴露时，只记录路径、HTTP 状态码与规则名，绝不输出响应正文内容。
 4. **覆盖缺口诚实上报**：工具缺失（如未安装 `nuclei`）或请求预算达到上限时必须明确写入 `coverage_gaps`，不得将空结果解释为“无漏洞”。
+5. Kubernetes 安全基线、镜像漏洞/SBOM/SLSA、OPA/Gatekeeper、Kyverno 和 CrowdSec
+   运维检查分别使用 `security-baseline` 与 `crowdsec-admin` Skill。两者只读检查，
+   不从 Secret、环境变量、kubeconfig、LAPI token 或 Registry authfile 读取凭据。
+6. 任何封禁、策略发布、策略删除、镜像签名、bouncer 安装、主机防火墙变更或服务重启，
+   先输出影响范围、证据、备份和回滚方案，交给 DoOps 受审计入口执行。
 
 ## 内置脚本
 
