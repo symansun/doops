@@ -255,6 +255,7 @@ func (s *GatewayStore) DeleteUserByAdmin(actorUserID, targetUserID string) error
 	// 在开启事务前检查可选表是否存在，避免单连接 SQLite 在写事务中二次查元信息阻塞。
 	ctx := context.Background()
 	hasCredentialBundles := s.tableExists(ctx, "credential_bundles")
+	hasAgentInstanceAssignments := s.tableExists(ctx, "agent_instance_assignments")
 
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -279,7 +280,7 @@ func (s *GatewayStore) DeleteUserByAdmin(actorUserID, targetUserID string) error
 		}
 	}
 
-	if err := checkUserDeleteBlockers(tx, targetUserID, hasCredentialBundles); err != nil {
+	if err := checkUserDeleteBlockers(tx, targetUserID, hasCredentialBundles, hasAgentInstanceAssignments); err != nil {
 		return err
 	}
 
@@ -303,7 +304,7 @@ func (s *GatewayStore) DeleteUserByAdmin(actorUserID, targetUserID string) error
 	return tx.Commit()
 }
 
-func checkUserDeleteBlockers(tx *sql.Tx, userID string, hasCredentialBundles bool) error {
+func checkUserDeleteBlockers(tx *sql.Tx, userID string, hasCredentialBundles, hasAgentInstanceAssignments bool) error {
 	var n int
 	if err := tx.QueryRow(`SELECT COUNT(1) FROM credentials WHERE owner_id = ? AND state <> ?`,
 		userID, string(CredentialStateRevoked)).Scan(&n); err != nil {
@@ -343,6 +344,12 @@ func checkUserDeleteBlockers(tx *sql.Tx, userID string, hasCredentialBundles boo
 			query string
 			args  []any
 		}{`SELECT COUNT(1) FROM credential_bundles WHERE owner_id = ? OR created_by = ?`, []any{userID, userID}})
+	}
+	if hasAgentInstanceAssignments {
+		refChecks = append(refChecks, struct {
+			query string
+			args  []any
+		}{`SELECT COUNT(1) FROM agent_instance_assignments WHERE user_id = ?`, []any{userID}})
 	}
 	for _, check := range refChecks {
 		if err := tx.QueryRow(check.query, check.args...).Scan(&n); err != nil {

@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -70,6 +71,7 @@ func probeAgentDatabases(ctx context.Context) ([]agentResourceObservation, bool)
 		return nil, false
 	}
 	rows := make([]agentResourceObservation, 0, len(candidates))
+	probeTargets := make([]doSQLDatabaseCandidate, 0, len(candidates))
 	byKey := map[string]int{}
 	for _, c := range candidates {
 		if !inventoryNamespacePattern.MatchString(c.Namespace) || !validObservationToken(c.Service) || !catalogHost(c.Service) {
@@ -89,16 +91,28 @@ func probeAgentDatabases(ctx context.Context) ([]agentResourceObservation, bool)
 			continue
 		}
 		byKey[key] = len(rows)
-		availability, reason := databaseEndpointAvailability(ctx, c)
+		probeTargets = append(probeTargets, c)
 		rows = append(rows, agentResourceObservation{
-			Kind:               "database",
-			Key:                key,
-			Name:               c.Service,
-			Identity:           identity,
-			Availability:       availability,
-			AvailabilityReason: reason,
+			Kind:     "database",
+			Key:      key,
+			Name:     c.Service,
+			Identity: identity,
 		})
 	}
+	sem := make(chan struct{}, 6)
+	var wg sync.WaitGroup
+	for i := range probeTargets {
+		wg.Add(1)
+		go func(idx int, cand doSQLDatabaseCandidate) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			availability, reason := databaseEndpointAvailability(ctx, cand)
+			rows[idx].Availability = availability
+			rows[idx].AvailabilityReason = reason
+		}(i, probeTargets[i])
+	}
+	wg.Wait()
 	return rows, true
 }
 

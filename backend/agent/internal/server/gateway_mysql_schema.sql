@@ -399,7 +399,7 @@ CREATE TABLE platform_skills (
 CREATE TABLE agent_instances (
     id VARCHAR(64) PRIMARY KEY,
     request_id VARCHAR(128) NOT NULL UNIQUE,
-    name VARCHAR(63) NOT NULL UNIQUE,
+    name VARCHAR(63) NOT NULL,
     tenant_id VARCHAR(63) NOT NULL,
     cluster VARCHAR(63) NOT NULL,
     instance VARCHAR(63) NOT NULL,
@@ -416,7 +416,8 @@ CREATE TABLE agent_instances (
     created_by VARCHAR(64) NOT NULL,
     created_at VARCHAR(64) NOT NULL,
     updated_at VARCHAR(64) NOT NULL,
-    UNIQUE KEY idx_agent_instances_target (cluster, instance),
+    KEY idx_agent_instances_name (name),
+    KEY idx_agent_instances_target (cluster, instance),
     KEY idx_agent_instances_status (status, updated_at)
 ) ENGINE=InnoDB;
 

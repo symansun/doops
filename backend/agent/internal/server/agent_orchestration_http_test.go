@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -252,5 +254,164 @@ func TestAdminAgentInstanceDeleteAllowsFailedCleanup(t *testing.T) {
 	response := credentialHTTPRequest(t, f.mux, f.adminToken, http.MethodPost, "/v1/admin/agent-instances/"+instance.ID+"/delete", nil)
 	if response.Code != http.StatusOK {
 		t.Fatalf("failed cleanup delete: HTTP %d: %s", response.Code, response.Body.String())
+	}
+}
+
+func TestAdminAgentInstanceRebuildAfterFailedOrDeleted(t *testing.T) {
+	f := newAdminAuditFixture(t)
+	first, err := f.store.CreateAgentInstance(t.Context(), AgentInstanceCreateRequest{
+		RequestID: "req-rebuild-1", Name: "tenant-a-agent-rebuild", TenantID: "tenant-a",
+		Cluster: "tenant-a", Instance: "agent-rebuild", Namespace: "doops-agents",
+		GatewayURL: "https://gateway.example.com", ImageRepository: "registry.example.com/doops-agent",
+		ImageDigest:  "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		SkillProfile: "system-admin", SkillSlugs: []string{"k8s"}, CreatedBy: f.adminAuth.UserID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.UpdateAgentInstanceStatus(t.Context(), first.ID, "failed", "initial failure"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Same name and (cluster, instance) can be recreated once previous instance failed.
+	secondBody := map[string]any{
+		"request_id":        "req-rebuild-2",
+		"name":              "tenant-a-agent-rebuild",
+		"tenant_id":         "tenant-a",
+		"cluster":           "tenant-a",
+		"instance":          "agent-rebuild",
+		"namespace":         "doops-agents",
+		"gateway_url":       "https://gateway.example.com",
+		"image_repository":  "registry.example.com/doops-agent",
+		"image_digest":      "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		"skill_profile":     "system-admin",
+		"skill_slugs":       []string{"k8s", "inspect-host"},
+		"kubeconfig_source": "serviceAccount",
+	}
+	resp := credentialHTTPRequest(t, f.mux, f.adminToken, http.MethodPost, "/v1/admin/agent-instances", secondBody)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("rebuild after failed: HTTP %d: %s", resp.Code, resp.Body.String())
+	}
+	var second AgentInstance
+	if err := json.Unmarshal(resp.Body.Bytes(), &second); err != nil {
+		t.Fatal(err)
+	}
+	if second.ID == first.ID {
+		t.Fatalf("expected new instance ID after failed rebuild, got same %s", second.ID)
+	}
+
+	// Active duplicate name or target returns 409 Conflict (never raw DB 500).
+	secondBody["request_id"] = "req-rebuild-conflict"
+	conflictResp := credentialHTTPRequest(t, f.mux, f.adminToken, http.MethodPost, "/v1/admin/agent-instances", secondBody)
+	if conflictResp.Code != http.StatusConflict {
+		t.Fatalf("active duplicate create: HTTP %d: %s", conflictResp.Code, conflictResp.Body.String())
+	}
+
+	// Delete transitions pending -> deleting and finally deleted; then another rebuild succeeds.
+	delResp := credentialHTTPRequest(t, f.mux, f.adminToken, http.MethodPost, "/v1/admin/agent-instances/"+second.ID+"/delete", nil)
+	if delResp.Code != http.StatusOK {
+		t.Fatalf("delete pending: HTTP %d: %s", delResp.Code, delResp.Body.String())
+	}
+	if err := f.store.UpdateAgentInstanceStatus(t.Context(), second.ID, "deleted", ""); err != nil {
+		t.Fatal(err)
+	}
+	// Idempotent delete on deleted returns 200.
+	idemDel := credentialHTTPRequest(t, f.mux, f.adminToken, http.MethodPost, "/v1/admin/agent-instances/"+second.ID+"/delete", nil)
+	if idemDel.Code != http.StatusOK {
+		t.Fatalf("idempotent delete: HTTP %d: %s", idemDel.Code, idemDel.Body.String())
+	}
+	secondBody["request_id"] = "req-rebuild-3"
+	thirdResp := credentialHTTPRequest(t, f.mux, f.adminToken, http.MethodPost, "/v1/admin/agent-instances", secondBody)
+	if thirdResp.Code != http.StatusOK {
+		t.Fatalf("rebuild after deleted: HTTP %d: %s", thirdResp.Code, thirdResp.Body.String())
+	}
+}
+
+func TestAdminAgentInstanceDeleteAtomicallyRevokesGrantsAndBlocksUserDelete(t *testing.T) {
+	f := newAdminAuditFixture(t)
+	user, err := f.store.CreateUser("assigned-user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance, err := f.store.CreateAgentInstance(t.Context(), AgentInstanceCreateRequest{
+		RequestID: "req-atomic-del", Name: "tenant-a-agent-atomic", TenantID: "tenant-a",
+		Cluster: "tenant-a", Instance: "agent-atomic", Namespace: "doops-agents",
+		GatewayURL: "https://gateway.example.com", ImageRepository: "registry.example.com/doops-agent",
+		ImageDigest:  "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+		SkillProfile: "system-admin", SkillSlugs: []string{"k8s"}, CreatedBy: f.adminAuth.UserID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"provisioning", "waiting_for_agent", "verifying", "ready"} {
+		if err := f.store.UpdateAgentInstanceStatus(t.Context(), instance.ID, status, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assignResp := credentialHTTPRequest(t, f.mux, f.adminToken, http.MethodPost, "/v1/admin/agent-instances/"+instance.ID+"/assignments", map[string]any{"user_id": user.ID})
+	if assignResp.Code != http.StatusOK {
+		t.Fatalf("assign: HTTP %d: %s", assignResp.Code, assignResp.Body.String())
+	}
+
+	// User referenced by agent_instance_assignments cannot be deleted with raw FK error; fails closed cleanly.
+	if err := f.store.DeleteUserByAdmin(f.adminAuth.UserID, user.ID); !errors.Is(err, ErrUserHasReferencedResources) {
+		t.Fatalf("DeleteUserByAdmin with assignment = %v, want ErrUserHasReferencedResources", err)
+	}
+
+	delResp := credentialHTTPRequest(t, f.mux, f.adminToken, http.MethodPost, "/v1/admin/agent-instances/"+instance.ID+"/delete", nil)
+	if delResp.Code != http.StatusOK {
+		t.Fatalf("delete ready instance: HTTP %d: %s", delResp.Code, delResp.Body.String())
+	}
+	grants, err := f.store.ListGrants(user.ID)
+	if err != nil || len(grants) != 0 {
+		t.Fatalf("expected grants revoked atomically, got %#v, %v", grants, err)
+	}
+	assignments, err := f.store.ListAgentAssignments(t.Context(), instance.ID)
+	if err != nil || len(assignments) != 1 || assignments[0].RevokedAt == "" {
+		t.Fatalf("expected assignment marked revoked, got %#v, %v", assignments, err)
+	}
+	// Historical assignment still blocks hard user deletion cleanly (FK preservation).
+	if err := f.store.DeleteUserByAdmin(f.adminAuth.UserID, user.ID); !errors.Is(err, ErrUserHasReferencedResources) {
+		t.Fatalf("DeleteUserByAdmin with historical assignment = %v, want ErrUserHasReferencedResources", err)
+	}
+}
+
+func TestAgentOrchestrationSkillCatalogMatchesRepoSkills(t *testing.T) {
+	for _, retired := range []string{"inspect-vm-host", "inspect-ssh-host"} {
+		if _, ok := agentOrchestrationKnownSkills[retired]; ok {
+			t.Fatalf("retired skill %q must not remain in agentOrchestrationKnownSkills", retired)
+		}
+	}
+	builtinEntries, err := os.ReadDir("skills_builtin")
+	if err != nil {
+		t.Fatalf("read skills_builtin: %v", err)
+	}
+	for _, entry := range builtinEntries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), "_") {
+			continue
+		}
+		skillMD := filepath.Join("skills_builtin", entry.Name(), "SKILL.md")
+		if _, err := os.Stat(skillMD); err != nil {
+			continue
+		}
+		if _, ok := agentOrchestrationKnownSkills[entry.Name()]; !ok {
+			t.Fatalf("builtin skill %q missing from agentOrchestrationKnownSkills", entry.Name())
+		}
+	}
+	agentSkillsDir := filepath.Join("..", "..", "..", "..", "skills", "agent")
+	agentEntries, err := os.ReadDir(agentSkillsDir)
+	if err != nil {
+		t.Fatalf("read skills/agent: %v", err)
+	}
+	for _, entry := range agentEntries {
+		if !entry.IsDir() {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(agentSkillsDir, entry.Name(), "SKILL.md")); err != nil {
+			continue
+		}
+		if _, ok := agentOrchestrationKnownSkills[entry.Name()]; !ok {
+			t.Fatalf("agent skill %q missing from agentOrchestrationKnownSkills", entry.Name())
+		}
 	}
 }

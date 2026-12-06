@@ -179,3 +179,104 @@ func (s *GatewayStore) RevokeAgentInstanceAssignment(ctx context.Context, instan
 	}
 	return tx.Commit()
 }
+
+// RequestDeleteAgentInstance atomically validates the deleting transition,
+// revokes active assignments (and any grants they created), and marks the
+// instance deleting inside one transaction. Deleted instances return
+// idempotently without error.
+func (s *GatewayStore) RequestDeleteAgentInstance(ctx context.Context, instanceID, reason string) (AgentInstance, error) {
+	instanceID = strings.TrimSpace(instanceID)
+	if instanceID == "" {
+		return AgentInstance{}, fmt.Errorf("%w: instance id", ErrAgentInstanceInvalid)
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return AgentInstance{}, err
+	}
+	defer func() {
+		_ = tx.Rollback()
+	}()
+
+	selectSQL := `SELECT ` + agentInstanceColumns + ` FROM agent_instances WHERE id=?`
+	if s.dialect == gatewayDialectMySQL {
+		selectSQL += ` FOR UPDATE`
+	}
+	rec, err := scanAgentInstance(tx.QueryRowContext(ctx, selectSQL, instanceID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return AgentInstance{}, ErrAgentInstanceNotFound
+	}
+	if err != nil {
+		return AgentInstance{}, err
+	}
+	if rec.Status == "deleted" {
+		return rec, nil
+	}
+	if allowed := agentOrchestrationStatusTransitions[rec.Status]; allowed == nil {
+		return AgentInstance{}, fmt.Errorf("%w: current status %q", ErrAgentInstanceTransition, rec.Status)
+	} else if _, ok := allowed["deleting"]; !ok {
+		return AgentInstance{}, fmt.Errorf("%w: %s -> deleting", ErrAgentInstanceTransition, rec.Status)
+	}
+
+	type activeAssignment struct {
+		userID       string
+		grantCreated bool
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT user_id, grant_created FROM agent_instance_assignments WHERE instance_id=? AND revoked_at=''`,
+		instanceID,
+	)
+	if err != nil {
+		return AgentInstance{}, err
+	}
+	var active []activeAssignment
+	for rows.Next() {
+		var userID string
+		var grantCreated int
+		if err := rows.Scan(&userID, &grantCreated); err != nil {
+			_ = rows.Close()
+			return AgentInstance{}, err
+		}
+		active = append(active, activeAssignment{userID: userID, grantCreated: grantCreated != 0})
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return AgentInstance{}, err
+	}
+	_ = rows.Close()
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if len(active) > 0 {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE agent_instance_assignments SET revoked_at=? WHERE instance_id=? AND revoked_at=''`,
+			now, instanceID,
+		); err != nil {
+			return AgentInstance{}, err
+		}
+		for _, item := range active {
+			if !item.grantCreated {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx,
+				`DELETE FROM grants WHERE user_id=? AND cluster=? AND instance=?`,
+				item.userID, rec.Cluster, rec.Instance,
+			); err != nil {
+				return AgentInstance{}, err
+			}
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE agent_instances SET status='deleting', failure_reason=?, updated_at=? WHERE id=?`,
+		reason, now, instanceID,
+	); err != nil {
+		return AgentInstance{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return AgentInstance{}, err
+	}
+	rec.Status = "deleting"
+	rec.FailureReason = reason
+	rec.UpdatedAt = now
+	return rec, nil
+}

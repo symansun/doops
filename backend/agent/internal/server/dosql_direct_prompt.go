@@ -923,7 +923,7 @@ func resolveDirectDoSQLBinding(ctx context.Context, bindings []api.AgentCredenti
 // doSQLBindingAliasMatches accepts stable operator-facing resource names in
 // addition to the actual database name. A workload/service name such as
 // "dataservice" commonly appears as a token in a managed credentialRef such
-// as "zheyin-dataservice-mysql". The match is only used when the caller's
+// as "app-dataservice-mysql". The match is only used when the caller's
 // value is a complete name token and the caller still receives the resolved
 // database from the credential payload.
 func doSQLBindingAliasMatches(candidate doSQLBindingCandidate, requested string) bool {
@@ -946,7 +946,9 @@ func doSQLBindingAliasMatches(candidate doSQLBindingCandidate, requested string)
 	}
 	if len(parts) == 1 {
 		switch strings.ToLower(parts[0]) {
-		case "mysql", "postgres", "postgresql", "mongodb", "mongo", "mssql", "sqlserver", "oracle", "database", "db":
+		case "mysql", "postgres", "postgresql", "mongodb", "mongo", "mssql", "sqlserver", "oracle", "database", "db",
+			"prod", "production", "dev", "development", "test", "testing", "staging", "stage",
+			"qa", "uat", "default", "main", "app", "service", "svc", "cluster", "primary", "master", "slave", "replica":
 			return false
 		}
 	}

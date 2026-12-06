@@ -870,7 +870,7 @@ func gatewayMySQLEnsureAgentOrchestrationTables(ctx context.Context, db *sql.DB)
 			ddl: `CREATE TABLE IF NOT EXISTS agent_instances (
     id VARCHAR(64) PRIMARY KEY,
     request_id VARCHAR(128) NOT NULL UNIQUE,
-    name VARCHAR(63) NOT NULL UNIQUE,
+    name VARCHAR(63) NOT NULL,
     tenant_id VARCHAR(63) NOT NULL,
     cluster VARCHAR(63) NOT NULL,
     instance VARCHAR(63) NOT NULL,
@@ -887,7 +887,8 @@ func gatewayMySQLEnsureAgentOrchestrationTables(ctx context.Context, db *sql.DB)
     created_by VARCHAR(64) NOT NULL,
     created_at VARCHAR(64) NOT NULL,
     updated_at VARCHAR(64) NOT NULL,
-    UNIQUE KEY idx_agent_instances_target (cluster, instance),
+    KEY idx_agent_instances_name (name),
+    KEY idx_agent_instances_target (cluster, instance),
     KEY idx_agent_instances_status (status, updated_at)
 ) ENGINE=InnoDB`,
 		},
@@ -923,6 +924,57 @@ func gatewayMySQLEnsureAgentOrchestrationTables(ctx context.Context, db *sql.DB)
 			return added, fmt.Errorf("%w: %s: %v", errGatewayMySQLOrchestrationUpgrade, spec.table, err)
 		}
 		added = append(added, spec.table)
+	}
+	// Replace any legacy unconditional UNIQUE indexes on agent_instances.name or
+	// (cluster, instance) from v0.3.115 with non-unique lookup indexes so failed
+	// or deleted instances can be recreated.
+	rows, err := db.QueryContext(ctx, `SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'agent_instances' AND NON_UNIQUE = 0 AND INDEX_NAME IN ('name', 'idx_agent_instances_target')`)
+	if err != nil {
+		return added, fmt.Errorf("%w: agent_instances indexes: %v", errGatewayMySQLOrchestrationInspect, err)
+	}
+	var uniqueIndexes []string
+	for rows.Next() {
+		var idxName string
+		if err := rows.Scan(&idxName); err != nil {
+			_ = rows.Close()
+			return added, fmt.Errorf("%w: agent_instances indexes: %v", errGatewayMySQLOrchestrationInspect, err)
+		}
+		uniqueIndexes = append(uniqueIndexes, idxName)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return added, fmt.Errorf("%w: agent_instances indexes: %v", errGatewayMySQLOrchestrationInspect, err)
+	}
+	_ = rows.Close()
+	for _, idxName := range uniqueIndexes {
+		stmt := fmt.Sprintf("ALTER TABLE agent_instances DROP INDEX %s", gatewayMySQLIdentifier(idxName))
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			return added, fmt.Errorf("%w: agent_instances drop index %s: %v", errGatewayMySQLOrchestrationUpgrade, idxName, err)
+		}
+		added = append(added, "agent_instances.drop_"+idxName)
+	}
+	for _, idxSpec := range []struct {
+		name string
+		expr string
+	}{
+		{name: "idx_agent_instances_name", expr: "(name)"},
+		{name: "idx_agent_instances_target", expr: "(cluster, instance)"},
+	} {
+		var idxPresent int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.STATISTICS
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'agent_instances' AND INDEX_NAME = ?`,
+			idxSpec.name).Scan(&idxPresent); err != nil {
+			return added, fmt.Errorf("%w: agent_instances.%s: %v", errGatewayMySQLOrchestrationInspect, idxSpec.name, err)
+		}
+		if idxPresent > 0 {
+			continue
+		}
+		stmt := fmt.Sprintf("ALTER TABLE agent_instances ADD INDEX %s %s", gatewayMySQLIdentifier(idxSpec.name), idxSpec.expr)
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			return added, fmt.Errorf("%w: agent_instances.%s: %v", errGatewayMySQLOrchestrationUpgrade, idxSpec.name, err)
+		}
+		added = append(added, "agent_instances."+idxSpec.name)
 	}
 	var colPresent int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.COLUMNS

@@ -85,10 +85,11 @@ var agentOrchestrationDigestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`
 var agentOrchestrationKnownSkills = map[string]struct{}{
 	"k8s": {}, "image-build": {}, "security-baseline": {}, "crowdsec-admin": {},
 	"dosecurity": {}, "dosql": {}, "doweb": {}, "shell": {}, "distill": {},
-	"inspect-vm-host": {}, "inspect-ssh-host": {}, "inspect-k8s-cluster": {},
+	"inspect-host": {}, "inspect-k8s-cluster": {},
 	"inspect-container-runtime": {}, "inspect-app-web": {}, "inspect-database": {},
-	"inspect-proxy-evasion": {}, "inspect-package-vuln": {}, "gpu-governance": {},
-	"host-security": {}, "attack-surface-scan": {}, "machine-workload-discovery": {},
+	"inspect-proxy-evasion": {}, "inspect-package-vuln": {}, "inspect-crypto-mining": {},
+	"gpu-governance": {}, "host-security": {}, "attack-surface-scan": {},
+	"machine-workload-discovery": {}, "image-registry-discovery": {}, "asset-inventory": {},
 }
 
 var agentOrchestrationKnownProfiles = map[string]struct{}{
@@ -232,7 +233,16 @@ func (s *GatewayStore) CreateAgentInstance(ctx context.Context, req AgentInstanc
 		return AgentInstance{}, err
 	}
 	req.SkillSlugs = normalizeAgentSkillSlugs(req.SkillSlugs)
-	if existing, err := scanAgentInstance(s.db.QueryRowContext(ctx,
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return AgentInstance{}, err
+	}
+	defer func() {
+		_ = tx.Rollback()
+	}()
+
+	if existing, err := scanAgentInstance(tx.QueryRowContext(ctx,
 		`SELECT `+agentInstanceColumns+` FROM agent_instances WHERE request_id=?`, req.RequestID)); err == nil {
 		if sameAgentInstanceCreateRequest(existing, req) {
 			return existing, nil
@@ -241,13 +251,13 @@ func (s *GatewayStore) CreateAgentInstance(ctx context.Context, req AgentInstanc
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return AgentInstance{}, err
 	}
-	// Ensure the exact target and name cannot be claimed by two desired instances.
-	if _, err := scanAgentInstance(s.db.QueryRowContext(ctx, `SELECT `+agentInstanceColumns+` FROM agent_instances WHERE cluster=? AND instance=? AND status NOT IN ('deleted','failed')`, req.Cluster, req.Instance)); err == nil {
+	// Ensure the exact target and name cannot be claimed by two active desired instances.
+	if _, err := scanAgentInstance(tx.QueryRowContext(ctx, `SELECT `+agentInstanceColumns+` FROM agent_instances WHERE cluster=? AND instance=? AND status NOT IN ('deleted','failed')`, req.Cluster, req.Instance)); err == nil {
 		return AgentInstance{}, fmt.Errorf("%w: cluster/instance already exists", ErrAgentInstanceConflict)
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return AgentInstance{}, err
 	}
-	if _, err := scanAgentInstance(s.db.QueryRowContext(ctx, `SELECT `+agentInstanceColumns+` FROM agent_instances WHERE name=? AND status NOT IN ('deleted','failed')`, req.Name)); err == nil {
+	if _, err := scanAgentInstance(tx.QueryRowContext(ctx, `SELECT `+agentInstanceColumns+` FROM agent_instances WHERE name=? AND status NOT IN ('deleted','failed')`, req.Name)); err == nil {
 		return AgentInstance{}, fmt.Errorf("%w: name already exists", ErrAgentInstanceConflict)
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return AgentInstance{}, err
@@ -255,11 +265,34 @@ func (s *GatewayStore) CreateAgentInstance(ctx context.Context, req AgentInstanc
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	rec := AgentInstance{ID: "ai-" + randomHex(16), RequestID: req.RequestID, Name: req.Name, TenantID: req.TenantID, Cluster: req.Cluster, Instance: req.Instance, Namespace: req.Namespace, GatewayURL: req.GatewayURL, ImageRepository: req.ImageRepository, ImageDigest: req.ImageDigest, SkillProfile: req.SkillProfile, SkillSlugs: req.SkillSlugs, HostAccess: false, Kubeconfig: "serviceAccount", Status: "pending", CreatedBy: req.CreatedBy, CreatedAt: now, UpdatedAt: now}
 	payload, _ := json.Marshal(rec.SkillSlugs)
-	_, err := s.db.ExecContext(ctx, `INSERT INTO agent_instances (`+agentInstanceColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, rec.ID, rec.RequestID, rec.Name, rec.TenantID, rec.Cluster, rec.Instance, rec.Namespace, rec.GatewayURL, rec.ImageRepository, rec.ImageDigest, rec.SkillProfile, string(payload), 0, rec.Kubeconfig, rec.Status, "", rec.CreatedBy, rec.CreatedAt, rec.UpdatedAt)
-	if err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO agent_instances (`+agentInstanceColumns+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, rec.ID, rec.RequestID, rec.Name, rec.TenantID, rec.Cluster, rec.Instance, rec.Namespace, rec.GatewayURL, rec.ImageRepository, rec.ImageDigest, rec.SkillProfile, string(payload), 0, rec.Kubeconfig, rec.Status, "", rec.CreatedBy, rec.CreatedAt, rec.UpdatedAt); err != nil {
+		if isAgentInstanceUniqueErr(err) {
+			_ = tx.Rollback()
+			if existing, lookupErr := scanAgentInstance(s.db.QueryRowContext(ctx,
+				`SELECT `+agentInstanceColumns+` FROM agent_instances WHERE request_id=?`, req.RequestID)); lookupErr == nil {
+				if sameAgentInstanceCreateRequest(existing, req) {
+					return existing, nil
+				}
+				return AgentInstance{}, fmt.Errorf("%w: request_id already used", ErrAgentInstanceConflict)
+			}
+			return AgentInstance{}, fmt.Errorf("%w: agent instance already exists", ErrAgentInstanceConflict)
+		}
+		return AgentInstance{}, err
+	}
+	if err := tx.Commit(); err != nil {
 		return AgentInstance{}, err
 	}
 	return rec, nil
+}
+
+func isAgentInstanceUniqueErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "UNIQUE constraint failed") ||
+		strings.Contains(msg, "Duplicate entry") ||
+		strings.Contains(strings.ToLower(msg), "unique constraint")
 }
 
 func sameAgentInstanceCreateRequest(existing AgentInstance, req AgentInstanceCreateRequest) bool {

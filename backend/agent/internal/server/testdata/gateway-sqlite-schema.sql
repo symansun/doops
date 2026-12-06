@@ -91,7 +91,7 @@ CREATE TABLE agent_enrollments (
 CREATE TABLE agent_instances (
  id TEXT PRIMARY KEY,
  request_id TEXT NOT NULL UNIQUE,
- name TEXT NOT NULL UNIQUE,
+ name TEXT NOT NULL,
  tenant_id TEXT NOT NULL,
  cluster TEXT NOT NULL,
  instance TEXT NOT NULL,
@@ -107,8 +107,7 @@ CREATE TABLE agent_instances (
  failure_reason TEXT NOT NULL DEFAULT '',
  created_by TEXT NOT NULL,
  created_at TEXT NOT NULL,
- updated_at TEXT NOT NULL,
- UNIQUE(cluster, instance)
+ updated_at TEXT NOT NULL
 );
 CREATE INDEX idx_agent_instances_status ON agent_instances(status, updated_at DESC);
 CREATE TABLE agent_instance_assignments (

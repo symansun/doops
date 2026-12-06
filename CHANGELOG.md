@@ -8,6 +8,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **加固 Agent 编排 P0 控制面重建、原子删除与用户外键保护**（注：P0 仅记录期望状态与目标分配，Provisioner 落地工作负载将在后续阶段接入）：
+  - 移除 `agent_instances.name` 与 `(cluster, instance)` 的无条件数据库唯一约束（同步补齐 MySQL 启动时平滑迁移），使 `failed`/`deleted` 实例可同名称/目标重建，并发创建冲突统一返回 `409 Conflict`。
+  - 将 `POST /v1/admin/agent-instances/{id}/delete` 收敛为单事务原子撤销授权与更新状态，并将非法状态迁移映射为 `409 Conflict`；`DeleteUserByAdmin` / 自助删号新增 `agent_instance_assignments` 引用保护，防止外键冲突返回 500。
+  - 同步 `agentOrchestrationKnownSkills` 至现行 `inspect-host`、`inspect-crypto-mining`、`image-registry-discovery` 与 `asset-inventory`（移除已合并下线的 `inspect-vm-host` / `inspect-ssh-host`），并补充漂移守卫测试。
+- **优化数据库 Endpoint 可达性探测与 DoSql 别名匹配边界**：`probeAgentDatabases` 改为最多 6 路有界并发探测以降低多库集群阻塞耗时；DoSql 单 token 别名匹配过滤常见环境与通用占位词，避免误匹配无关凭据。
+
 ## [0.3.115] — 2026-12-06
 
 ### Fixed

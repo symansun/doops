@@ -38,11 +38,11 @@ type agentSkillDescriptor struct {
 }
 
 func (h *GatewayHub) HandleAdminAgentInstances(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
-		return
-	}
 	switch r.Method {
 	case http.MethodGet:
+		if !h.requireAdmin(w, r) {
+			return
+		}
 		instances, err := h.store.ListAgentInstances(r.Context())
 		if err != nil {
 			http.Error(w, "failed to list agent instances", http.StatusInternalServerError)
@@ -50,12 +50,12 @@ func (h *GatewayHub) HandleAdminAgentInstances(w http.ResponseWriter, r *http.Re
 		}
 		writeJSONHTTP(w, map[string]any{"instances": instances})
 	case http.MethodPost:
-		var req agentInstanceCreateHTTPRequest
-		if err := decodeAgentOrchestrationJSON(w, r, &req); err != nil {
-			return
-		}
 		auth, ok := h.requireAdminAuth(w, r)
 		if !ok {
+			return
+		}
+		var req agentInstanceCreateHTTPRequest
+		if err := decodeAgentOrchestrationJSON(w, r, &req); err != nil {
 			return
 		}
 		instance, err := h.store.CreateAgentInstance(r.Context(), AgentInstanceCreateRequest{
@@ -72,6 +72,9 @@ func (h *GatewayHub) HandleAdminAgentInstances(w http.ResponseWriter, r *http.Re
 		}
 		writeJSONHTTP(w, instance)
 	default:
+		if !h.requireAdmin(w, r) {
+			return
+		}
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 	}
 }
@@ -105,16 +108,19 @@ func (h *GatewayHub) HandleAdminAgentSkillCatalog(w http.ResponseWriter, r *http
 }
 
 func (h *GatewayHub) HandleAdminAgentInstance(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
-		return
-	}
 	id, action, ok := parseAgentInstancePath(r.URL.Path)
 	if !ok {
+		if !h.requireAdmin(w, r) {
+			return
+		}
 		http.Error(w, "agent instance id is required", http.StatusBadRequest)
 		return
 	}
 	switch action {
 	case "":
+		if !h.requireAdmin(w, r) {
+			return
+		}
 		if r.Method != http.MethodGet {
 			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 			return
@@ -135,6 +141,9 @@ func (h *GatewayHub) HandleAdminAgentInstance(w http.ResponseWriter, r *http.Req
 	case "delete":
 		h.handleAgentInstanceDelete(w, r, id)
 	default:
+		if !h.requireAdmin(w, r) {
+			return
+		}
 		http.Error(w, "unknown agent instance action", http.StatusNotFound)
 	}
 }
@@ -142,6 +151,9 @@ func (h *GatewayHub) HandleAdminAgentInstance(w http.ResponseWriter, r *http.Req
 func (h *GatewayHub) handleAgentInstanceAssignment(w http.ResponseWriter, r *http.Request, id string) {
 	switch r.Method {
 	case http.MethodGet:
+		if !h.requireAdmin(w, r) {
+			return
+		}
 		assignments, err := h.store.ListAgentAssignments(r.Context(), id)
 		if err != nil {
 			http.Error(w, "failed to list assignments", http.StatusInternalServerError)
@@ -149,12 +161,12 @@ func (h *GatewayHub) handleAgentInstanceAssignment(w http.ResponseWriter, r *htt
 		}
 		writeJSONHTTP(w, map[string]any{"assignments": assignments})
 	case http.MethodPost:
-		var req agentInstanceAssignmentHTTP
-		if err := decodeAgentOrchestrationJSON(w, r, &req); err != nil {
-			return
-		}
 		auth, ok := h.requireAdminAuth(w, r)
 		if !ok {
+			return
+		}
+		var req agentInstanceAssignmentHTTP
+		if err := decodeAgentOrchestrationJSON(w, r, &req); err != nil {
 			return
 		}
 		userID, err := h.resolveUserID(req.UserID, req.User)
@@ -173,6 +185,9 @@ func (h *GatewayHub) handleAgentInstanceAssignment(w http.ResponseWriter, r *htt
 		}
 		writeJSONHTTP(w, map[string]any{"assignment": assignment, "target_granted": true})
 	case http.MethodDelete:
+		if !h.requireAdmin(w, r) {
+			return
+		}
 		userID := strings.TrimSpace(r.URL.Query().Get("user_id"))
 		if userID == "" {
 			http.Error(w, "user_id is required", http.StatusBadRequest)
@@ -188,50 +203,27 @@ func (h *GatewayHub) handleAgentInstanceAssignment(w http.ResponseWriter, r *htt
 		}
 		writeJSONHTTP(w, map[string]any{"instance_id": id, "user_id": userID, "revoked": true})
 	default:
+		if !h.requireAdmin(w, r) {
+			return
+		}
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 	}
 }
 
 func (h *GatewayHub) handleAgentInstanceDelete(w http.ResponseWriter, r *http.Request, id string) {
+	if !h.requireAdmin(w, r) {
+		return
+	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	instance, err := h.store.GetAgentInstance(r.Context(), id)
+	instance, err := h.store.RequestDeleteAgentInstance(r.Context(), id, "administrator requested deletion")
 	if err != nil {
 		writeAgentOrchestrationError(w, err)
 		return
 	}
-	if instance.Status == "deleted" {
-		writeJSONHTTP(w, map[string]any{"instance": id, "status": "deleted", "target_grants_revoked": true})
-		return
-	}
-	assignments, err := h.store.ListAgentAssignments(r.Context(), id)
-	if err != nil {
-		http.Error(w, "failed to list assignments", http.StatusInternalServerError)
-		return
-	}
-	for _, assignment := range assignments {
-		if assignment.RevokedAt == "" {
-			if err := h.store.RevokeAgentInstanceAssignment(r.Context(), id, assignment.UserID); err != nil {
-				http.Error(w, "failed to revoke assignment", http.StatusInternalServerError)
-				return
-			}
-		}
-	}
-	if err := h.store.UpdateAgentInstanceStatus(r.Context(), id, "deleting", "administrator requested deletion"); err != nil {
-		writeAgentOrchestrationError(w, err)
-		return
-	}
-	writeJSONHTTP(w, map[string]any{"instance": id, "status": "deleting", "target_grants_revoked": true})
-}
-
-func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(dst); err != nil {
-		http.Error(w, "invalid request", http.StatusBadRequest)
-		return err
-	}
-	return nil
+	writeJSONHTTP(w, map[string]any{"instance": instance.ID, "status": instance.Status, "target_grants_revoked": true})
 }
 
 func decodeAgentOrchestrationJSON(w http.ResponseWriter, r *http.Request, dst any) error {
@@ -272,7 +264,7 @@ func writeAgentOrchestrationError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrAgentInstanceNotFound):
 		http.Error(w, err.Error(), http.StatusNotFound)
-	case errors.Is(err, ErrAgentInstanceConflict):
+	case errors.Is(err, ErrAgentInstanceConflict), errors.Is(err, ErrAgentInstanceTransition):
 		http.Error(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, ErrAgentInstanceInvalid):
 		http.Error(w, err.Error(), http.StatusBadRequest)

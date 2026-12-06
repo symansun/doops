@@ -34,7 +34,7 @@ func TestResolveDirectDoSQLBindingAcceptsUniqueBindingName(t *testing.T) {
 
 func TestResolveDirectDoSQLBindingAcceptsWorkloadAliasFromCredentialRef(t *testing.T) {
 	bindings := []api.AgentCredentialBinding{{
-		Name:         "zheyin-dataservice-mysql",
+		Name:         "app-dataservice-mysql",
 		ResourceName: "caas-mysql-secret",
 		Use:          "database",
 	}}
@@ -46,14 +46,14 @@ func TestResolveDirectDoSQLBindingAcceptsWorkloadAliasFromCredentialRef(t *testi
 	if err != nil {
 		t.Fatalf("resolve workload alias: %v", err)
 	}
-	if got.Binding.Name != "zheyin-dataservice-mysql" || got.Database != "middleware_platform" {
+	if got.Binding.Name != "app-dataservice-mysql" || got.Database != "middleware_platform" {
 		t.Fatalf("resolved = %#v, want dataservice credential and middleware_platform database", got)
 	}
 }
 
 func TestResolveDirectDoSQLBindingRejectsAmbiguousWorkloadAlias(t *testing.T) {
 	bindings := []api.AgentCredentialBinding{
-		{Name: "zheyin-dataservice-mysql", ResourceName: "dataservice-mysql-a", Use: "database"},
+		{Name: "app-dataservice-mysql", ResourceName: "dataservice-mysql-a", Use: "database"},
 		{Name: "backup-dataservice-mysql", ResourceName: "dataservice-mysql-b", Use: "database"},
 	}
 	read := func(context.Context, api.AgentCredentialBinding) (map[string]string, error) {
@@ -63,5 +63,27 @@ func TestResolveDirectDoSQLBindingRejectsAmbiguousWorkloadAlias(t *testing.T) {
 	if _, err := resolveDirectDoSQLBinding(context.Background(), bindings, "dataservice", read); err == nil ||
 		!strings.Contains(err.Error(), "dosql_credential_ambiguous") {
 		t.Fatalf("error = %v, want dosql_credential_ambiguous", err)
+	}
+}
+
+func TestResolveDirectDoSQLBindingRejectsGenericEnvTokens(t *testing.T) {
+	bindings := []api.AgentCredentialBinding{{
+		Name:         "prod-billing-mysql",
+		ResourceName: "prod-billing-secret",
+		Use:          "database",
+	}}
+	read := func(context.Context, api.AgentCredentialBinding) (map[string]string, error) {
+		return map[string]string{"SPRING_DATASOURCE_URL": "jdbc:mysql://db:3306/billing"}, nil
+	}
+
+	for _, generic := range []string{"prod", "app", "service", "mysql"} {
+		if _, err := resolveDirectDoSQLBinding(context.Background(), bindings, generic, read); err == nil ||
+			!strings.Contains(err.Error(), "dosql_database_not_bound") {
+			t.Fatalf("generic token %q error = %v, want dosql_database_not_bound", generic, err)
+		}
+	}
+	got, err := resolveDirectDoSQLBinding(context.Background(), bindings, "billing", read)
+	if err != nil || got.Database != "billing" {
+		t.Fatalf("specific workload alias = %#v, %v", got, err)
 	}
 }
