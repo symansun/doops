@@ -1,12 +1,4 @@
-import {
-  computeMergedMachineTags,
-  normalizeSuggestedTags,
-  type MachineInventorySummary,
-  type SuggestedMachineTag,
-} from "./machine-tag-discovery.ts"
 import type { SkillPluginCatalogField, SkillPluginCatalogSchema } from "./plugins/types.ts"
-
-export type MachineTagMergePlan = ReturnType<typeof computeMergedMachineTags>
 
 export type PluginCatalogRow = {
   id: string
@@ -209,60 +201,4 @@ export function buildPluginCatalogPayload(
     details: row.details,
     revision: row.revision,
   }
-}
-
-export type BatchMachineRunItemLike = {
-  cluster: string
-  instance: string
-  status?: string
-  reason?: string
-  artifact_json?: unknown
-  error?: string
-  checks?: { status?: string; detail?: string; name?: string }[]
-}
-
-export type BatchMachineTagPlan = {
-  machine: MachineInventorySummary
-  targetKey: string
-  runStatus: string
-  runError?: string
-  suggested: SuggestedMachineTag[]
-  mergePlan: MachineTagMergePlan
-}
-
-export function buildBatchMachineTagPlans(
-  machines: MachineInventorySummary[],
-  runItems: BatchMachineRunItemLike[],
-): BatchMachineTagPlan[] {
-  const byTarget = new Map<string, BatchMachineRunItemLike>()
-  for (const item of runItems || []) {
-    if (!item.cluster || !item.instance) continue
-    byTarget.set(`${item.cluster}/${item.instance}`, item)
-  }
-  const plans: BatchMachineTagPlan[] = []
-  for (const machine of machines || []) {
-    if (!machine.cluster || !machine.instance) continue
-    const targetKey = `${machine.cluster}/${machine.instance}`
-    const matched = byTarget.get(targetKey)
-    if (!matched) continue
-    const suggested = normalizeSuggestedTags(matched.artifact_json)
-    const mergePlan = computeMergedMachineTags(
-      machine.tags ?? [],
-      suggested.map((s) => s.tag),
-    )
-    const failedStatus = matched.status === "error" || matched.status === "offline"
-    const checkDetail = matched.checks?.find((c) => c.status === "critical" || c.status === "error")?.detail
-    const runError =
-      matched.error ||
-      (failedStatus ? checkDetail || matched.reason || `采集状态异常 (${matched.status})` : undefined)
-    plans.push({
-      machine,
-      targetKey,
-      runStatus: matched.status || "ok",
-      runError,
-      suggested,
-      mergePlan,
-    })
-  }
-  return plans
 }

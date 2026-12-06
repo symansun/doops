@@ -8,6 +8,10 @@
 
 ## [Unreleased]
 
+### Removed
+
+- 移除机器台账中的「批量部署挖掘与打标」入口及其批量写入实现。部署发现继续作为单台智能巡检结果使用，标签必须逐台确认并通过现有审计乐观锁写入。
+
 ### Changed
 
 - 新增平台管理员 Agent 编排 P0 控制面，可记录 Agent 实例、镜像 digest、Skill profile、生命周期状态并复用 target grant 分配用户。

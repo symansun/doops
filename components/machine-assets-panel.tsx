@@ -15,7 +15,6 @@ import {
 } from "@/lib/machine-pagination"
 import { useMachineInspections } from "./use-machine-inspections"
 import { MachineCsvImport } from "./machine-csv-import"
-import { MachineBatchTagPanel } from "./machine-batch-tag-panel"
 import type { MachinePage, RenderAssetTargetAction } from "./asset-inventory"
 import { AssetNodeLinks } from "./asset-node-links"
 
@@ -78,7 +77,6 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
   const [agentFilter, setAgentFilter] = useState<AgentFilter>("all")
   const [selectedTags, setSelectedTags] = useState<string[]>(initialPage?.tags ?? [])
   const [query, setQuery] = useState(initialPage?.query ?? "")
-  const [batchDiscoveryOpen, setBatchDiscoveryOpen] = useState(false)
   const [page, setPage] = useState<number>(initialPage?.page ?? 1)
   const [pageSize, setPageSize] = useState<number>(initialPage?.pageSize ?? DEFAULT_MACHINE_PAGE_SIZE)
 
@@ -148,14 +146,6 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
             {admin && screen.page === "create" && <Button size="sm" onClick={() => setScreen({ page: "text" })}>文本导入</Button>}
             {screen.page === "list" && <>
               {onOpenInspection && <Button size="sm" variant="ghost" onClick={onOpenInspection}>前往智能巡检</Button>}
-              <Button
-                size="sm"
-                variant={batchDiscoveryOpen ? "primary" : "default"}
-                disabled={!filtered.length || inspection.running}
-                onClick={() => setBatchDiscoveryOpen((open) => !open)}
-              >
-                {batchDiscoveryOpen ? "收起部署挖掘打标" : "批量部署挖掘与打标"}
-              </Button>
               <Button size="sm" variant="primary" disabled={!filtered.length || inspection.running} onClick={() => inspect(filtered)}>{inspection.running ? "检测中…" : "快捷主机采样"}</Button>
               <Button size="sm" onClick={refresh} disabled={inspection.running || (!machines && !readError)}>刷新</Button>
               {admin && <>
@@ -196,15 +186,6 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
           {selectedTags.length > 0 && <Button size="sm" onClick={() => { setSelectedTags([]); setPage(1) }}>清除标签</Button>}
         </fieldset>}
         <p className="text-xs text-muted-foreground">巡检范围：当前筛选的 {filtered.length} 台机器{paged.totalPages > 1 ? `（当前第 ${paged.page}/${paged.totalPages} 页，每页 ${paged.pageSize} 台）` : ""}。列表显示最近样本，CPU 或内存使用率达到 90% 时提示偏高。</p>
-        {batchDiscoveryOpen && (
-          <MachineBatchTagPanel
-            session={session}
-            machines={filtered}
-            onlineTargets={online}
-            onClose={() => setBatchDiscoveryOpen(false)}
-            onApplied={refresh}
-          />
-        )}
         {inspection.progress && <p role="status" className="text-sm">{inspection.running ? "巡检进行中" : "巡检结束"}：已处理 {inspection.progress.done}/{inspection.progress.total} 台，跳过 {inspection.progress.skipped} 台，请求失败 {inspection.progress.failed} 台。</p>}
         {filtered.length ? <>
           <Table wrapperClassName="rounded-lg border">

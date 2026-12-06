@@ -535,7 +535,7 @@ so it keeps working with an air-gapped Gateway.
   与 `X-Content-Type-Options: nosniff`，流式读端点同时拒绝跨站 `Sec-Fetch-Site` 与外源 `Origin` 请求，
   `/api/rpc` 对并发活动连接施加有界上限。
 - 模型密钥在凭证管理中录入、验证并启用。配置中心记录模型配置与凭证引用，打开时会清除旧浏览器配置里的 API 密钥字段。
-- **L2+ 能力插件工作台与机器部署打标**：当内置或自定义 L2+ 插件声明 `capabilities.catalog_inputs` 包含 `dns_zones` / `mail_domains` 时，`<SkillPluginHost>` 自动在工作台内嵌「DNS Zone / 邮件域资产目录」管理器（支持就地登记、编辑、移除并关联目标 Agent，零侧栏膨胀、零敏感字段），保存后自动注入下次巡检环境变量；「机器台账」顶栏提供「批量部署挖掘与打标」，可对当前筛选的在线机器批量运行 `machine-workload-discovery` 并按机预览标签差异，经平台管理员确认后通过受审计乐观锁接口合并写入 CMDB 标签（单台结果页亦内嵌 `<MachineTagSyncCard>`）。
+- **L2+ 能力插件工作台与机器部署打标**：当内置或自定义 L2+ 插件声明 `capabilities.catalog_inputs` 包含 `dns_zones` / `mail_domains` 时，`<SkillPluginHost>` 自动在工作台内嵌「DNS Zone / 邮件域资产目录」管理器（支持就地登记、编辑、移除并关联目标 Agent，零侧栏膨胀、零敏感字段），保存后自动注入下次巡检环境变量；机器台账只在单台目标的巡检结果页内嵌 `<MachineTagSyncCard>`，由管理员确认后经受审计乐观锁接口合并写入标签，不提供跨机器批量挖掘和批量写入入口。
 - 「监控与态势」由职责清晰的三项独立入口组成：「态势感知」（全局态势与四层影响拓扑）、「资源监控」（整合跨 Agent 全网资源总览与单目标细粒度时序、阈值告警规则及 `/api/monitor/metrics` 全类别 Skill 趋势）与「Agent 运行监控」（隧道状态、并发水位、调用与大模型 Token 消耗）；定时任务、即时巡检与执行报告统一收口在「目标运维 → 自动化」。
 
 ## Console layout and shared controls
