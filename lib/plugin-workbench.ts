@@ -1,5 +1,13 @@
 import type { PluginView, SkillPluginView } from "./plugins/types.ts"
 
+export type SkillPluginEvidenceRenderer = "structured" | "gpu_workbench"
+
+export function resolveSkillPluginEvidenceRenderer(
+  view: Pick<SkillPluginView, "type">,
+): SkillPluginEvidenceRenderer {
+  return view.type === "gpu_workbench" ? "gpu_workbench" : "structured"
+}
+
 export interface GpuDeviceRecord {
   index: string
   name: string

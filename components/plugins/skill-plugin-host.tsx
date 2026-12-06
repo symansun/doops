@@ -68,7 +68,11 @@ import { AssetInventoryWorkbench } from "@/components/plugins/asset-inventory-wo
 import { InlineCatalogManager } from "@/components/plugins/inline-catalog-manager"
 import { MachineTagSyncCard } from "@/components/plugins/machine-tag-sync-card"
 import { CONSOLE_NAV_ICONS } from "@/components/plugins/registry"
-import { shouldAutoLiveProbe, splitPluginViewsForTabs } from "@/lib/plugin-workbench"
+import {
+  resolveSkillPluginEvidenceRenderer,
+  shouldAutoLiveProbe,
+  splitPluginViewsForTabs,
+} from "@/lib/plugin-workbench"
 import {
   Badge,
   Button,
@@ -857,7 +861,7 @@ export function SkillPluginHost({
                     />
                   )}
                   {liveViews.map((view, idx) => (
-                    <SkillPluginViewBlock
+                    <SkillPluginEvidenceRenderer
                       key={`${view.type}-${idx}`}
                       session={session}
                       skillSlug={skillSlug}
@@ -1207,6 +1211,32 @@ function SkillPluginInputField({
   )
 }
 
+function SkillPluginEvidenceRenderer(props: SkillPluginViewRendererProps) {
+  if (resolveSkillPluginEvidenceRenderer(props.view) === "gpu_workbench") {
+    return (
+      <GpuGovernanceWorkbench
+        artifactJson={props.item.artifact_json}
+        targetLabel={`${props.item.cluster}/${props.item.instance}`}
+        hasActions={Boolean(props.hasActions)}
+        onSelectResource={props.onSelectResource}
+      />
+    )
+  }
+  return <SkillPluginViewBlock {...props} />
+}
+
+type SkillPluginViewRendererProps = {
+  session: Session
+  skillSlug: string
+  view: SkillPluginView
+  item: MonitorRunItemRecord
+  metricsMap: Map<string, ExtractedMetric>
+  charts: InspectionChart[]
+  actions?: SkillPluginAction[]
+  hasActions?: boolean
+  onSelectResource?: (contextText: string, actionId?: string) => void
+}
+
 function SkillPluginViewBlock({
   session,
   skillSlug,
@@ -1217,33 +1247,12 @@ function SkillPluginViewBlock({
   actions,
   hasActions,
   onSelectResource,
-}: {
-  session: Session
-  skillSlug: string
-  view: SkillPluginView
-  item: MonitorRunItemRecord
-  metricsMap: Map<string, ExtractedMetric>
-  charts: InspectionChart[]
-  actions?: SkillPluginAction[]
-  hasActions?: boolean
-  onSelectResource?: (contextText: string, actionId?: string) => void
-}) {
+}: SkillPluginViewRendererProps) {
   if (view.type === "findings_list") {
     return (
       <SkillPluginFindingsSection
         title={view.title || "风险发现与覆盖缺口"}
         artifactJson={item.artifact_json}
-      />
-    )
-  }
-
-  if (view.type === "gpu_workbench") {
-    return (
-      <GpuGovernanceWorkbench
-        artifactJson={item.artifact_json}
-        targetLabel={`${item.cluster}/${item.instance}`}
-        hasActions={Boolean(hasActions)}
-        onSelectResource={onSelectResource}
       />
     )
   }
