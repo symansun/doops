@@ -32,6 +32,8 @@ type monitorRunPlan struct {
 	RetestItems       map[string][]api.MonitorInspectAsset // keyed by cluster/instance
 }
 
+const monitorScheduleRunTimeout = 5 * time.Minute
+
 func (h *GatewayHub) StartMonitorRunner(tickInterval time.Duration) {
 	if tickInterval <= 0 {
 		return
@@ -40,9 +42,7 @@ func (h *GatewayHub) StartMonitorRunner(tickInterval time.Duration) {
 		ticker := time.NewTicker(tickInterval)
 		defer ticker.Stop()
 		for range ticker.C {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			h.RunDueMonitorSchedules(ctx, time.Now().UTC())
-			cancel()
+			h.RunDueMonitorSchedules(context.Background(), time.Now().UTC())
 		}
 	}()
 	log.Printf("[gateway] periodic monitor runner started (tick=%s)", tickInterval)
@@ -51,7 +51,9 @@ func (h *GatewayHub) StartMonitorRunner(tickInterval time.Duration) {
 // RunDueMonitorSchedules claims due enabled schedules and executes them.
 // Safe to call directly from tests without background goroutines.
 func (h *GatewayHub) RunDueMonitorSchedules(ctx context.Context, now time.Time) []monitorRunRecord {
-	due, err := h.store.ClaimDueMonitorSchedules(ctx, now, 4)
+	claimCtx, claimCancel := context.WithTimeout(ctx, 30*time.Second)
+	due, err := h.store.ClaimDueMonitorSchedules(claimCtx, now, 4)
+	claimCancel()
 	if err != nil {
 		log.Printf("[gateway] claim due monitor schedules failed: %v", err)
 		return nil
@@ -63,7 +65,9 @@ func (h *GatewayHub) RunDueMonitorSchedules(ctx context.Context, now time.Time) 
 		}
 		func(s monitorScheduleRecord) {
 			defer h.monitorRunning.Delete(s.ID)
-			run, _, err := h.ExecuteMonitorRun(ctx, monitorRunPlan{
+			runCtx, cancel := context.WithTimeout(ctx, monitorScheduleRunTimeout)
+			defer cancel()
+			run, _, err := h.ExecuteMonitorRun(runCtx, monitorRunPlan{
 				ScheduleID:        s.ID,
 				ScheduleName:      s.Name,
 				ScheduleCreatedBy: s.CreatedBy,

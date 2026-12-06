@@ -15,6 +15,7 @@
   - 将 `POST /v1/admin/agent-instances/{id}/delete` 收敛为单事务原子撤销授权与更新状态，并将非法状态迁移映射为 `409 Conflict`；`DeleteUserByAdmin` / 自助删号新增 `agent_instance_assignments` 引用保护，防止外键冲突返回 500。
   - 同步 `agentOrchestrationKnownSkills` 至现行 `inspect-host`、`inspect-crypto-mining`、`image-registry-discovery` 与 `asset-inventory`（移除已合并下线的 `inspect-vm-host` / `inspect-ssh-host`），并补充漂移守卫测试。
 - **优化数据库 Endpoint 可达性探测与 DoSql 别名匹配边界**：`probeAgentDatabases` 改为最多 6 路有界并发探测以降低多库集群阻塞耗时；DoSql 单 token 别名匹配过滤常见环境与通用占位词，避免误匹配无关凭据。
+- **独立隔离定时巡检计划执行超时**：`RunDueMonitorSchedules` 为每条到期定时巡检计划分配独立的 5 分钟执行超时（`monitorScheduleRunTimeout`），不再共享单次 tick 的 2 分钟总超时，避免单条慢任务连带取消同批后续计划。
 
 ## [0.3.115] — 2026-12-06
 
