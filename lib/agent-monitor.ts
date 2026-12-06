@@ -141,19 +141,18 @@ export const MONITOR_RANGE_MS: Record<AgentMonitorRange, number> = {
 export const SKILL_TREND_RANGES: readonly SkillTrendRange[] = ["1h", "6h", "24h", "7d", "30d"]
 
 export const CORE_TARGET_INSPECTION_SKILLS = [
-  "inspect-vm-host",
+  "inspect-host",
   "inspect-container-runtime",
   "inspect-app-web",
   "inspect-k8s-cluster",
 ] as const
 
 export const SKILL_TREND_LABELS: Record<string, string> = {
-  "inspect-vm-host": "虚机 / 物理机巡检",
+  "inspect-host": "主机资源与安全基线巡检",
   "inspect-container-runtime": "容器运行时巡检",
   "inspect-k8s-cluster": "K8s 集群巡检",
   "inspect-app-web": "应用 / Web 巡检",
   "inspect-database": "数据库巡检",
-  "inspect-ssh-host": "SSH 主机巡检",
   "inspect-crypto-mining": "挖矿行为安全巡检",
   "inspect-package-vuln": "软件包与漏洞基线巡检",
   "inspect-proxy-evasion": "代理与穿透检测巡检",

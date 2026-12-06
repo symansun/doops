@@ -60,6 +60,15 @@ var (
 	// SKB-01: runtime table upgrade for platform_skill_policies and platform_skill_target_bindings.
 	errGatewayMySQLSkillBindingInspect = errors.New("mysql_skill_binding_tables_inspect_failed")
 	errGatewayMySQLSkillBindingUpgrade = errors.New("mysql_skill_binding_tables_upgrade_failed")
+	// IMG-01: runtime table upgrade for inventory_image_registries and inventory_image_repositories.
+	errGatewayMySQLImageLedgerInspect = errors.New("mysql_image_ledger_tables_inspect_failed")
+	errGatewayMySQLImageLedgerUpgrade = errors.New("mysql_image_ledger_tables_upgrade_failed")
+	// MCB-01: runtime table upgrade for inventory_machine_credentials.
+	errGatewayMySQLMachineCredInspect = errors.New("mysql_machine_credentials_table_inspect_failed")
+	errGatewayMySQLMachineCredUpgrade = errors.New("mysql_machine_credentials_table_upgrade_failed")
+	// AUD-01: runtime column and index upgrade for audit_events context fields and tokens last_used tracking.
+	errGatewayMySQLAuditContextInspect = errors.New("mysql_audit_context_inspect_failed")
+	errGatewayMySQLAuditContextUpgrade = errors.New("mysql_audit_context_upgrade_failed")
 
 	gatewayMySQLIdentPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 )
@@ -568,6 +577,156 @@ func gatewayMySQLEnsureSkillBindingTables(ctx context.Context, db *sql.DB) ([]st
 	return created, nil
 }
 
+// gatewayMySQLEnsureImageLedgerTables creates inventory_image_registries and
+// inventory_image_repositories on already-installed MySQL databases.
+func gatewayMySQLEnsureImageLedgerTables(ctx context.Context, db *sql.DB) ([]string, error) {
+	specs := []struct {
+		table string
+		ddl   string
+	}{
+		{
+			table: "inventory_image_registries",
+			ddl: `CREATE TABLE IF NOT EXISTS inventory_image_registries (
+    id VARCHAR(64) PRIMARY KEY,
+    identity_key VARCHAR(64) NOT NULL,
+    cluster VARCHAR(64) NOT NULL,
+    instance VARCHAR(64) NOT NULL,
+    registry VARCHAR(253) NOT NULL,
+    name VARCHAR(128) NOT NULL DEFAULT '',
+    endpoint_url TEXT NOT NULL,
+    provider VARCHAR(32) NOT NULL DEFAULT 'harbor',
+    harbor_version VARCHAR(64) NOT NULL DEFAULT '',
+    credential_name VARCHAR(128) NOT NULL DEFAULT '',
+    tls_insecure BIGINT NOT NULL DEFAULT 1,
+    auto_discovered BIGINT NOT NULL DEFAULT 0,
+    enabled BIGINT NOT NULL DEFAULT 1,
+    scan_status VARCHAR(32) NOT NULL DEFAULT 'pending',
+    last_scanned_at VARCHAR(64) NOT NULL DEFAULT '',
+    last_scan_run_id VARCHAR(64) NOT NULL DEFAULT '',
+    last_scan_error TEXT NOT NULL,
+    project_count BIGINT NOT NULL DEFAULT 0,
+    repository_count BIGINT NOT NULL DEFAULT 0,
+    tag_count BIGINT NOT NULL DEFAULT 0,
+    created_by VARCHAR(191) NOT NULL DEFAULT '',
+    created_at VARCHAR(64) NOT NULL DEFAULT '',
+    updated_at VARCHAR(64) NOT NULL DEFAULT '',
+    revision BIGINT NOT NULL DEFAULT 1,
+    UNIQUE KEY idx_image_registries_identity (identity_key),
+    KEY idx_image_registries_target (cluster, instance)
+) ENGINE=InnoDB`,
+		},
+		{
+			table: "inventory_image_repositories",
+			ddl: `CREATE TABLE IF NOT EXISTS inventory_image_repositories (
+    id VARCHAR(64) PRIMARY KEY,
+    identity_key VARCHAR(64) NOT NULL,
+    cluster VARCHAR(64) NOT NULL,
+    instance VARCHAR(64) NOT NULL,
+    registry_id VARCHAR(64) NOT NULL DEFAULT '',
+    registry VARCHAR(253) NOT NULL,
+    project VARCHAR(128) NOT NULL,
+    repository VARCHAR(255) NOT NULL,
+    image_name VARCHAR(255) NOT NULL,
+    project_public BIGINT NOT NULL DEFAULT 1,
+    source_kind VARCHAR(32) NOT NULL DEFAULT 'harbor',
+    latest_tag VARCHAR(128) NOT NULL DEFAULT '',
+    latest_digest VARCHAR(128) NOT NULL DEFAULT '',
+    latest_pushed_at VARCHAR(64) NOT NULL DEFAULT '',
+    tag_count BIGINT NOT NULL DEFAULT 0,
+    artifact_count BIGINT NOT NULL DEFAULT 0,
+    pull_count BIGINT NOT NULL DEFAULT 0,
+    total_size_bytes BIGINT NOT NULL DEFAULT 0,
+    running_count BIGINT NOT NULL DEFAULT 0,
+    vuln_critical BIGINT NOT NULL DEFAULT 0,
+    vuln_high BIGINT NOT NULL DEFAULT 0,
+    vuln_medium BIGINT NOT NULL DEFAULT 0,
+    vuln_low BIGINT NOT NULL DEFAULT 0,
+    vuln_status VARCHAR(32) NOT NULL DEFAULT 'unscanned',
+    tags_json MEDIUMTEXT NOT NULL,
+    workloads_json MEDIUMTEXT NOT NULL,
+    first_seen_at VARCHAR(64) NOT NULL DEFAULT '',
+    last_seen_at VARCHAR(64) NOT NULL DEFAULT '',
+    last_scan_run_id VARCHAR(64) NOT NULL DEFAULT '',
+    stale BIGINT NOT NULL DEFAULT 0,
+    updated_at VARCHAR(64) NOT NULL DEFAULT '',
+    UNIQUE KEY idx_image_repos_identity (identity_key),
+    KEY idx_image_repos_target (cluster, instance),
+    KEY idx_image_repos_project (project),
+    KEY idx_image_repos_registry (registry_id)
+) ENGINE=InnoDB`,
+		},
+	}
+	created := make([]string, 0, len(specs))
+	for _, spec := range specs {
+		var present int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.TABLES
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND TABLE_TYPE = 'BASE TABLE'`,
+			spec.table).Scan(&present); err != nil {
+			return created, fmt.Errorf("%w: %s: %v", errGatewayMySQLImageLedgerInspect, spec.table, err)
+		}
+		if present > 0 {
+			continue
+		}
+		if _, err := db.ExecContext(ctx, spec.ddl); err != nil {
+			return created, fmt.Errorf("%w: %s: %v", errGatewayMySQLImageLedgerUpgrade, spec.table, err)
+		}
+		created = append(created, spec.table)
+	}
+	return created, nil
+}
+
+// gatewayMySQLEnsureMachineCredentialTables creates inventory_machine_credentials
+// and monitor_schedule_machines on already-installed MySQL databases.
+func gatewayMySQLEnsureMachineCredentialTables(ctx context.Context, db *sql.DB) ([]string, error) {
+	specs := []struct {
+		table string
+		ddl   string
+	}{
+		{
+			table: "inventory_machine_credentials",
+			ddl: `CREATE TABLE IF NOT EXISTS inventory_machine_credentials (
+    asset_id VARCHAR(128) NOT NULL,
+    credential_id VARCHAR(64) NOT NULL,
+    ssh_port BIGINT NOT NULL DEFAULT 22 CHECK (ssh_port BETWEEN 1 AND 65535),
+    username VARCHAR(128) NOT NULL DEFAULT '',
+    updated_by VARCHAR(64) NOT NULL DEFAULT '',
+    updated_at VARCHAR(64) NOT NULL DEFAULT '',
+    PRIMARY KEY (asset_id),
+    FOREIGN KEY (asset_id) REFERENCES inventory_machines(asset_id) ON DELETE CASCADE,
+    FOREIGN KEY (credential_id) REFERENCES credentials(id),
+    KEY idx_inventory_machine_credentials_cred (credential_id, asset_id)
+) ENGINE=InnoDB`,
+		},
+		{
+			table: "monitor_schedule_machines",
+			ddl: `CREATE TABLE IF NOT EXISTS monitor_schedule_machines (
+    schedule_id VARCHAR(64) NOT NULL,
+    asset_id VARCHAR(128) NOT NULL,
+    PRIMARY KEY (schedule_id, asset_id),
+    FOREIGN KEY (schedule_id) REFERENCES monitor_schedules(id) ON DELETE CASCADE,
+    KEY idx_monitor_schedule_machines_asset (asset_id, schedule_id)
+) ENGINE=InnoDB`,
+		},
+	}
+	var added []string
+	for _, spec := range specs {
+		var present int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.TABLES
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND TABLE_TYPE = 'BASE TABLE'`,
+			spec.table).Scan(&present); err != nil {
+			return added, fmt.Errorf("%w: %s: %v", errGatewayMySQLMachineCredInspect, spec.table, err)
+		}
+		if present > 0 {
+			continue
+		}
+		if _, err := db.ExecContext(ctx, spec.ddl); err != nil {
+			return added, fmt.Errorf("%w: %s: %v", errGatewayMySQLMachineCredUpgrade, spec.table, err)
+		}
+		added = append(added, spec.table)
+	}
+	return added, nil
+}
+
 // gatewayMySQLEnsurePluginPhase2Columns adds the PLG-02 declarative UI manifest
 // and schedule input columns on already-installed MySQL databases without
 // touching fresh installs (which create them directly from gateway_mysql_schema.sql).
@@ -580,6 +739,9 @@ func gatewayMySQLEnsurePluginPhase2Columns(ctx context.Context, db *sql.DB) ([]s
 		{table: "platform_skills", column: "ui_manifest_json", definition: "MEDIUMTEXT NOT NULL"},
 		{table: "platform_skills", column: "ui_manifest_error", definition: "MEDIUMTEXT NOT NULL"},
 		{table: "monitor_schedules", column: "inputs_json", definition: "MEDIUMTEXT NOT NULL"},
+		{table: "platform_mcp_servers", column: "read_tools_json", definition: "MEDIUMTEXT NOT NULL"},
+		{table: "platform_mcp_servers", column: "apply_tools_json", definition: "MEDIUMTEXT NOT NULL"},
+		{table: "platform_mcp_servers", column: "target_modes_json", definition: "MEDIUMTEXT NOT NULL"},
 	}
 	added := make([]string, 0, len(specs))
 	for _, spec := range specs {
@@ -607,6 +769,87 @@ func gatewayMySQLEnsurePluginPhase2Columns(ctx context.Context, db *sql.DB) ([]s
 			return added, fmt.Errorf("%w: %s.%s: %v", errGatewayMySQLPluginPhase2Upgrade, spec.table, spec.column, err)
 		}
 		added = append(added, spec.table+"."+spec.column)
+	}
+	return added, nil
+}
+
+// gatewayMySQLEnsureAuditContextSchema adds actor/IP/UA snapshot columns and
+// lookup indexes on audit_events plus last_used_at/last_used_ip on tokens for
+// already-installed MySQL 5.7/8.x databases without touching fresh installs.
+func gatewayMySQLEnsureAuditContextSchema(ctx context.Context, db *sql.DB) ([]string, error) {
+	columns := []struct {
+		table      string
+		column     string
+		definition string
+	}{
+		{table: "audit_events", column: "username", definition: "VARCHAR(128) NOT NULL DEFAULT ''"},
+		{table: "audit_events", column: "token_name", definition: "VARCHAR(128) NOT NULL DEFAULT ''"},
+		{table: "audit_events", column: "client_ip", definition: "VARCHAR(64) NOT NULL DEFAULT ''"},
+		{table: "audit_events", column: "user_agent", definition: "VARCHAR(256) NOT NULL DEFAULT ''"},
+		{table: "tokens", column: "last_used_at", definition: "VARCHAR(64) NOT NULL DEFAULT ''"},
+		{table: "tokens", column: "last_used_ip", definition: "VARCHAR(64) NOT NULL DEFAULT ''"},
+	}
+	added := make([]string, 0, len(columns)+3)
+	for _, spec := range columns {
+		var tablePresent int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.TABLES
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND TABLE_TYPE = 'BASE TABLE'`,
+			spec.table).Scan(&tablePresent); err != nil {
+			return added, fmt.Errorf("%w: %s: %v", errGatewayMySQLAuditContextInspect, spec.table, err)
+		}
+		if tablePresent == 0 {
+			continue
+		}
+		var present int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.COLUMNS
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+			spec.table, spec.column).Scan(&present); err != nil {
+			return added, fmt.Errorf("%w: %s.%s: %v", errGatewayMySQLAuditContextInspect, spec.table, spec.column, err)
+		}
+		if present > 0 {
+			continue
+		}
+		statement := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s",
+			gatewayMySQLIdentifier(spec.table), gatewayMySQLIdentifier(spec.column), spec.definition)
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			return added, fmt.Errorf("%w: %s.%s: %v", errGatewayMySQLAuditContextUpgrade, spec.table, spec.column, err)
+		}
+		added = append(added, spec.table+"."+spec.column)
+	}
+	indexes := []struct {
+		table string
+		name  string
+		expr  string
+	}{
+		{table: "audit_events", name: "idx_audit_client_ip_id", expr: "(client_ip, id DESC)"},
+		{table: "audit_events", name: "idx_audit_token_id", expr: "(token_id, id DESC)"},
+		{table: "audit_events", name: "idx_audit_username_id", expr: "(username, id DESC)"},
+	}
+	for _, spec := range indexes {
+		var tablePresent int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.TABLES
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND TABLE_TYPE = 'BASE TABLE'`,
+			spec.table).Scan(&tablePresent); err != nil {
+			return added, fmt.Errorf("%w: %s: %v", errGatewayMySQLAuditContextInspect, spec.table, err)
+		}
+		if tablePresent == 0 {
+			continue
+		}
+		var present int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.STATISTICS
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?`,
+			spec.table, spec.name).Scan(&present); err != nil {
+			return added, fmt.Errorf("%w: %s.%s: %v", errGatewayMySQLAuditContextInspect, spec.table, spec.name, err)
+		}
+		if present > 0 {
+			continue
+		}
+		statement := fmt.Sprintf("ALTER TABLE %s ADD INDEX %s %s",
+			gatewayMySQLIdentifier(spec.table), gatewayMySQLIdentifier(spec.name), spec.expr)
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			return added, fmt.Errorf("%w: %s.%s: %v", errGatewayMySQLAuditContextUpgrade, spec.table, spec.name, err)
+		}
+		added = append(added, spec.table+"."+spec.name)
 	}
 	return added, nil
 }
@@ -691,7 +934,6 @@ var gatewayMySQLMigrationWideColumns = []gatewayMySQLMigrationWideColumn{
 	{table: "audit_events", column: "correlation_id", minChars: gatewayMySQLWideVarcharWidth, definition: "VARCHAR(191) NOT NULL DEFAULT ''"},
 	{table: "detached_tasks", column: "session", minChars: gatewayMySQLWideVarcharWidth, definition: "VARCHAR(191) NOT NULL"},
 	{table: "release_tickets", column: "plan_digest", minChars: gatewayMySQLWideVarcharWidth, definition: "VARCHAR(191) NOT NULL DEFAULT ''"},
-	{table: "inspection_receipts", column: "digest", minChars: gatewayMySQLWideVarcharWidth, definition: "VARCHAR(191) NOT NULL"},
 	{table: "inventory_import_attempts", column: "receipt", minChars: gatewayMySQLMediumTextChars, definition: "MEDIUMTEXT NOT NULL"},
 }
 

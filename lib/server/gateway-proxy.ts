@@ -1,4 +1,5 @@
 import { readAllowedAuth } from "@/lib/gateway-policy"
+import { forwardClientHeaders } from "@/lib/server/console-forward"
 import { gatewayProxyErrorResponse, gatewayUnreachableResponse } from "@/lib/server/gateway-errors"
 import { rejectCrossOriginMutation } from "@/lib/server/same-origin"
 
@@ -70,6 +71,7 @@ export async function proxyGatewayRequest(
   const init: RequestInit = {
     method: req.method,
     headers: {
+      ...forwardClientHeaders(req),
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },

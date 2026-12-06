@@ -1,0 +1,173 @@
+apiVersion: doops.sh/v1alpha1
+kind: SkillPlugin
+plugin:
+  id: skill.image-registry-discovery
+  name: 镜像与 Harbor 资产发现
+  description: 零 Token 自动发现并扫描 Harbor 仓库与运行态容器镜像，按项目/镜像采集版本、Digest 与漏洞摘要并同步至镜像台账
+  category: delivery
+  icon: layers
+  scenarios:
+    - all-in-one
+    - app-delivery-web
+    - ai-compute-cluster
+capabilities:
+  target_modes:
+    - kubernetes
+    - docker
+    - linux
+  requires_skills:
+    - image-registry-discovery
+  companion_agent_skill: image-build
+ui:
+  slots:
+    sidebar:
+      enabled: false
+      label: 镜像资产发现
+      group: extensions
+      order: 12
+    target_tab:
+      enabled: true
+      label: 镜像发现
+      order: 12
+    home_widget:
+      enabled: false
+      title: 镜像与 Harbor 资产发现
+      span: 1
+    ask_presets:
+      - title: 盘点 Harbor 镜像与高危漏洞风险
+        description: 自动扫描目标 Harbor 项目、仓库版本与集群运行镜像，分析版本漂移与高危漏洞
+        prompt: 请使用 image-registry-discovery Skill 只读扫描当前目标可达的 Harbor 实例与集群运行中镜像，按项目汇总镜像数量、版本分布、运行中镜像版本漂移与高危漏洞风险，严禁输出任何凭据内容。
+  inputs:
+    - key: SCAN_HARBOR
+      label: 扫描 Harbor 仓库
+      description: 自动发现并采集集群内、已登记及机群线索中的 Harbor 项目、镜像与版本
+      type: boolean
+      default: true
+    - key: SCAN_RUNTIME
+      label: 扫描运行态容器镜像
+      description: 采集 K8s Pod 与容器运行时正在使用的镜像，并与 Harbor 台账关联工作负载
+      type: boolean
+      default: true
+    - key: MAX_TAGS_PER_REPO
+      label: 单镜像版本上限
+      description: 每个镜像仓库最多采集的最新版本（Tag）数量
+      type: number
+      default: 10
+      min: 1
+      max: 50
+      step: 1
+    - key: HARBOR_CREDENTIAL
+      label: Harbor 托管凭据
+      description: 可选：指定绑定到本目标的 DoOps 托管凭据（opaqueSecret）以访问私有项目；已绑定 registry 凭据会自动生效
+      type: credential_ref
+      credential_use: opaqueSecret
+  presets:
+    - id: harbor-full-discovery
+      title: 全量 Harbor 与运行镜像发现
+      description: 零 Token 自动发现 Harbor 项目、镜像、版本与漏洞摘要，并同步更新镜像台账
+      mode: script
+      inputs:
+        SCAN_HARBOR: true
+        SCAN_RUNTIME: true
+        MAX_TAGS_PER_REPO: 10
+    - id: harbor-deep-tags
+      title: 深度版本与历史 Tag 扫描
+      description: 每个镜像最多采集 30 个版本及 Trivy 漏洞详情
+      mode: script
+      inputs:
+        SCAN_HARBOR: true
+        SCAN_RUNTIME: true
+        MAX_TAGS_PER_REPO: 30
+    - id: runtime-images-only
+      title: 仅盘点集群运行中镜像
+      description: 快速扫描 K8s Pod 与容器运行时正在使用的镜像及版本
+      mode: script
+      inputs:
+        SCAN_HARBOR: false
+        SCAN_RUNTIME: true
+        MAX_TAGS_PER_REPO: 5
+  actions:
+    - id: image-vuln-plan
+      label: 生成镜像版本与漏洞治理方案
+      description: 基于扫描结果梳理高危漏洞镜像、未使用僵尸镜像与版本漂移治理建议
+      mode: plan
+      skill: image-build
+      prompt_template: 请结合最新 image-registry-discovery 扫描结果，按项目整理存在高危漏洞（Critical/High）或与 Harbor 最新版本发生漂移的运行中镜像，给出可落地的版本升级、保留策略与镜像同步治理建议，严禁直接执行变更或输出任何凭据。
+  views:
+    - type: kpi_grid
+      title: 镜像与 Harbor 资产概览
+      items:
+        - key: image_registries_total
+          label: Harbor / 仓库源
+          unit: "个"
+        - key: image_projects_total
+          label: 项目总数
+          unit: "个"
+        - key: image_repositories_total
+          label: 镜像仓库数
+          unit: "个"
+        - key: image_tags_total
+          label: 已收录版本
+          unit: "个"
+        - key: image_running_repos_total
+          label: 运行中镜像
+          unit: "个"
+        - key: image_vuln_high_total
+          label: 严重/高危漏洞
+          unit: "项"
+          warn_threshold: 1
+          crit_threshold: 20
+    - type: resource_table
+      title: Harbor 项目概览
+      source_key: projects
+      columns:
+        - key: registry
+          label: 仓库地址
+          kind: code
+        - key: project
+          label: 项目名称
+          kind: code
+        - key: visibility
+          label: 可见性
+          kind: badge
+        - key: repository_count
+          label: 镜像数
+          kind: number
+        - key: running_count
+          label: 运行中
+          kind: number
+        - key: vuln_high_plus
+          label: 高危漏洞
+          kind: number
+    - type: resource_table
+      title: 镜像仓库清单
+      source_key: repositories
+      row_action_id: image-vuln-plan
+      columns:
+        - key: project
+          label: 项目
+          kind: code
+        - key: image_name
+          label: 镜像
+          kind: code
+        - key: registry
+          label: 仓库源
+          kind: code
+        - key: latest_tag
+          label: 最新版本
+          kind: code
+        - key: tag_count
+          label: 版本数
+          kind: number
+        - key: running_count
+          label: 运行负载
+          kind: number
+    - type: checks_table
+      title: 发现与扫描核查明细
+    - type: artifact_viewer
+      title: 原始发现报告
+schedule_template:
+  name: Harbor 镜像台账自动扫描
+  description: 定期自动发现 Harbor 仓库与运行态容器镜像，按项目更新镜像台账与漏洞摘要
+  interval_seconds: 21600
+  scope_mode: all_online

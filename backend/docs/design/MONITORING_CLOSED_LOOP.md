@@ -1,6 +1,6 @@
 # 监控与巡检闭环产品设计（提案）
 
-> 状态：核心闭环已实现（`monitor_engine_*.go`、`/v1/monitor/*`、`system-resource-monitor.tsx`、`inspection-center-panel.tsx`）。权威行为见 `DOOPS_API_GUIDE.md`、`DOOPS_WEBUI.md`、`ASSET_MONITOR_DEVICES.md`。
+> 状态：成功路径与可追踪失败路径已实现（`monitor_engine_*.go`、`/v1/monitor/*`、`system-resource-monitor.tsx`、`inspection-center-panel.tsx`）。调度领取失败会留下错误审计，已创建运行的执行失败会落为终态 `failed` 运行和失败执行项。权威行为见 `DOOPS_API_GUIDE.md`、`DOOPS_WEBUI.md`、`ASSET_MONITOR_DEVICES.md`。
 
 ## 1. 核心模型：资产归 Agent，任务由 Gateway 下发
 
@@ -120,8 +120,16 @@ flowchart LR
 
 ## 8. 风险与取舍
 
+### 8.1 失败路径验收
+
+定时计划领取失败必须产生 `monitor:run` 错误审计。计划领取成功但执行失败时，运行必须保留可查询的 `monitor_run`，并在 `monitor_run_items` 中写入脱敏失败原因，运行状态为 `failed`，调度最近状态同步为失败。持久化失败必须继续返回错误并记录审计，不能改写为成功，也不能切换到另一个存储后端。
+
+- Given 到期计划领取成功，When Agent 执行或结果持久化失败，Then 运行详情可按运行 ID 查询到失败项、脱敏原因和终态状态。
+- Given 到期计划领取失败，When 调度 tick 返回，Then `monitor-scheduler` 会话存在错误审计记录。
+- Given Mongo 存储不可用，When Gateway 启动或保存巡检结果，Then Gateway fail-closed，不向 SQLite 或 MySQL 回写。
+
 - **规模**：每 Agent 并发与单资产超时可配；单资产失败隔离。样本量大时 SQLite 降采样（分钟→小时），超过阈值提供外部 TSDB 写出。
 - **Agent 版本**：下发前检查能力版本，旧 Agent 返回 `unsupported`。
 - **SSH 风险**：只读白名单、主机密钥固定、凭据 managed、证据脱敏；写操作（补丁、整改）只走现有审计通道且人工确认。
-- **与现有实现的关系**：磁盘 I/O、连接数、响应时间、错误率代码已有（工作区未提交），按"验收并补齐"处理；现有巡检计划与证据（`asset_inspection*.go`）是 P0 的扩展对象，需先确认其"执行人提交证据"流程如何改为"Agent 自动执行"。
+- **与现有实现的关系**：磁盘 I/O、连接数、响应时间、错误率代码已有（工作区未提交），按"验收并补齐"处理。巡检计划、证据和产物统一由 Skill-First monitor 引擎生成和保存。
 - 验收口径遵循 AGENTS.md：行为变更同步更新权威文档与 CHANGELOG。

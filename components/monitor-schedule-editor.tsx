@@ -23,7 +23,7 @@ import {
   Textarea,
 } from "./ui"
 
-type ScopeChoice = "current" | "targets" | "all_online"
+type ScopeChoice = "current" | "targets" | "all_online" | "ssh_machines"
 
 function toggleItem(items: string[], value: string): string[] {
   return items.includes(value) ? items.filter((v) => v !== value) : [...items, value]
@@ -34,6 +34,10 @@ function initialScopeChoice(
   selectedTarget: Target | null,
 ): { scopeChoice: ScopeChoice; targetKeys: string[] } {
   if (editing) {
+    if (editing.scope_mode === "ssh_machines") {
+      const keys = (editing.targets || []).map((t) => `${t.cluster}/${t.instance}`)
+      return { scopeChoice: "ssh_machines", targetKeys: keys }
+    }
     if (editing.scope_mode !== "targets") {
       return { scopeChoice: "all_online", targetKeys: selectedTarget ? [selectedTarget.key] : [] }
     }
@@ -75,6 +79,8 @@ export function MonitorScheduleEditor({
   const [description, setDescription] = useState("")
   const [scopeChoice, setScopeChoice] = useState<ScopeChoice>("all_online")
   const [selectedTargetKeys, setSelectedTargetKeys] = useState<string[]>([])
+  const [sshTagsInput, setSshTagsInput] = useState("")
+  const [sshMachineIds, setSshMachineIds] = useState<string[]>([])
   const [intervalSeconds, setIntervalSeconds] = useState(3600)
   const [selectedSkills, setSelectedSkills] = useState<string[]>([])
   const [prompt, setPrompt] = useState("")
@@ -94,6 +100,8 @@ export function MonitorScheduleEditor({
       setSelectedSkills(editingSchedule.skills || [])
       setPrompt(editingSchedule.prompt || "")
       setCommand(editingSchedule.command || "")
+      setSshTagsInput((editingSchedule.tags || []).join(", "))
+      setSshMachineIds(editingSchedule.machine_ids || [])
       return
     }
     setName("")
@@ -102,19 +110,26 @@ export function MonitorScheduleEditor({
     setSelectedSkills([])
     setPrompt("")
     setCommand("")
+    setSshTagsInput("")
+    setSshMachineIds([])
   }, [editingSchedule, selectedTarget])
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     if (saving) return
 
-    const scopeMode: "all_online" | "targets" = scopeChoice === "all_online" ? "all_online" : "targets"
+    const scopeMode: "all_online" | "targets" | "ssh_machines" =
+      scopeChoice === "all_online"
+        ? "all_online"
+        : scopeChoice === "ssh_machines"
+          ? "ssh_machines"
+          : "targets"
     const resolvedTargets =
       scopeChoice === "current"
         ? selectedTarget
           ? [{ cluster: selectedTarget.cluster, instance: selectedTarget.instance }]
           : []
-        : scopeChoice === "targets"
+        : scopeChoice === "targets" || scopeChoice === "ssh_machines"
           ? selectedTargetKeys
               .map((key) => {
                 const idx = key.indexOf("/")
@@ -123,6 +138,13 @@ export function MonitorScheduleEditor({
               })
               .filter((item): item is { cluster: string; instance: string } => item !== null)
           : []
+    const parsedSshTags =
+      scopeMode === "ssh_machines"
+        ? sshTagsInput
+            .split(/[,，\s]+/)
+            .map((t) => t.trim())
+            .filter(Boolean)
+        : []
 
     const validationErr = validateAutomationScheduleInput({
       name,
@@ -148,7 +170,9 @@ export function MonitorScheduleEditor({
         description: description.trim(),
         enabled: editingSchedule ? editingSchedule.enabled : true,
         scope_mode: scopeMode,
-        targets: scopeMode === "targets" ? resolvedTargets : [],
+        targets: scopeMode === "targets" || scopeMode === "ssh_machines" ? resolvedTargets : [],
+        tags: scopeMode === "ssh_machines" ? parsedSshTags : [],
+        machine_ids: scopeMode === "ssh_machines" ? sshMachineIds : [],
         skills: selectedSkills,
         prompt: prompt.trim(),
         command: command.trim(),
@@ -227,9 +251,43 @@ export function MonitorScheduleEditor({
                 )}
                 <option value="all_online">全部在线目标 ({onlineCount})</option>
                 <option value="targets">指定 Agent 目标</option>
+                <option value="ssh_machines">托管 SSH 主机（无 Agent）</option>
               </Select>
             </label>
           </Grid>
+
+          {scopeChoice === "ssh_machines" && (
+            <div className="space-y-2 rounded-md border bg-muted/20 p-2.5 text-xs">
+              <p className="text-muted-foreground">
+                通过每台主机绑定的受管 SSH 凭据与中转 Agent 自动执行零 Token 脚本 Skill（如主机资源与安全基线、主机安全与合规、部署分析与自动打标）或只读 Shell 命令。
+              </p>
+              {sshMachineIds.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-foreground">已锁定指定机器：{sshMachineIds.length} 台</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="link"
+                    className="h-auto p-0 text-xs text-muted-foreground"
+                    onClick={() => setSshMachineIds([])}
+                  >
+                    改为按全部/标签动态匹配
+                  </Button>
+                </div>
+              )}
+              {sshMachineIds.length === 0 && (
+                <label className="block space-y-1">
+                  <span className="text-muted-foreground">按机器标签筛选（可选，逗号分隔；留空则自动覆盖所有已绑定受管 SSH 凭据的主机）</span>
+                  <Input
+                    scale="sm"
+                    placeholder="例如：业务=核心集群, 操作系统=Kylin"
+                    value={sshTagsInput}
+                    onChange={(e) => setSshTagsInput(e.target.value)}
+                  />
+                </label>
+              )}
+            </div>
+          )}
 
           {scopeChoice === "targets" && (
             <div className="space-y-1.5 rounded-md border bg-muted/20 p-2.5 text-xs">

@@ -15,7 +15,11 @@ type AuditEvent struct {
 	ManifestRevision uint64
 	ResourceRefs     []string
 	UserID           string
+	Username         string
 	TokenID          string
+	TokenName        string
+	ClientIP         string
+	UserAgent        string
 	Cluster          string
 	Instance         string
 	CredentialID     string
@@ -62,8 +66,33 @@ type AuditFinish struct {
 	EndedAt         time.Time
 }
 
+func (e AuditEvent) withAuth(auth TokenAuth) AuditEvent {
+	if e.UserID == "" {
+		e.UserID = auth.UserID
+	}
+	if e.Username == "" {
+		e.Username = auth.UserName
+	}
+	if e.TokenID == "" {
+		e.TokenID = auth.TokenID
+	}
+	if e.TokenName == "" {
+		e.TokenName = auth.TokenName
+	}
+	if e.ClientIP == "" {
+		e.ClientIP = auth.ClientIP
+	}
+	if e.UserAgent == "" {
+		e.UserAgent = auth.UserAgent
+	}
+	return e
+}
+
 type AuditFilter struct {
 	UserID             string
+	Username           string
+	TokenID            string
+	ClientIP           string
 	Cluster            string
 	Instance           string
 	Session            string
@@ -91,16 +120,24 @@ func (s *GatewayStore) StartAudit(event AuditEvent) (int64, error) {
 		return 0, err
 	}
 	startedUTC := event.StartedAt.UTC()
+	username := sanitizeAuditUsername(event.Username)
+	tokenName := sanitizeAuditTokenName(event.TokenName)
+	clientIP := sanitizeAuditClientIP(event.ClientIP)
+	userAgent := sanitizeAuditUserAgent(event.UserAgent)
+	commandSummary := strings.ToValidUTF8(event.CommandSummary, "\uFFFD")
+	status := firstNonEmpty(event.Status, "running")
+	model := strings.TrimSpace(event.Model)
 	res, err := s.db.Exec(`INSERT INTO audit_events
-		(user_id, token_id, cluster, instance, credential_id, credential_version_id,
+		(user_id, username, token_id, token_name, client_ip, user_agent, cluster, instance, credential_id, credential_version_id,
 		 credential_grant_id, scope_json, resource_version, digest, correlation_id, action,
 		 session, command_summary, status, model, error, tail, ended_at, started_at_ms, started_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', ?, ?)`,
-		event.UserID, event.TokenID, event.Cluster, event.Instance, event.CredentialID,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', ?, ?)`,
+		event.UserID, username, event.TokenID, tokenName, clientIP, userAgent,
+		event.Cluster, event.Instance, event.CredentialID,
 		event.VersionID, event.GrantID, scopeJSON, event.ResourceVersion, event.Digest,
 		event.CorrelationID, string(event.Action),
-		event.Session, strings.ToValidUTF8(event.CommandSummary, "\uFFFD"), firstNonEmpty(event.Status, "running"),
-		strings.TrimSpace(event.Model), startedUTC.UnixMilli(), formatTime(startedUTC))
+		event.Session, commandSummary, status,
+		model, startedUTC.UnixMilli(), formatTime(startedUTC))
 	if err != nil {
 		return 0, err
 	}
@@ -110,10 +147,14 @@ func (s *GatewayStore) StartAudit(event AuditEvent) (int64, error) {
 	}
 	if s.auditDocStoreEnabled() {
 		event.ID = id
+		event.Username = username
+		event.TokenName = tokenName
+		event.ClientIP = clientIP
+		event.UserAgent = userAgent
 		event.StartedAt = startedUTC
-		event.CommandSummary = strings.ToValidUTF8(event.CommandSummary, "\uFFFD")
-		event.Status = firstNonEmpty(event.Status, "running")
-		event.Model = strings.TrimSpace(event.Model)
+		event.CommandSummary = commandSummary
+		event.Status = status
+		event.Model = model
 		s.rememberInFlightAudit(event)
 	}
 	return id, nil
@@ -339,7 +380,8 @@ func (s *GatewayStore) ListAuditFiltered(filter AuditFilter) ([]AuditEvent, erro
 	for rows.Next() {
 		var ev AuditEvent
 		var action, started, ended, scopeJSON string
-		if err := rows.Scan(&ev.ID, &ev.UserID, &ev.TokenID, &ev.Cluster, &ev.Instance,
+		if err := rows.Scan(&ev.ID, &ev.UserID, &ev.Username, &ev.TokenID, &ev.TokenName,
+			&ev.ClientIP, &ev.UserAgent, &ev.Cluster, &ev.Instance,
 			&ev.CredentialID, &ev.VersionID, &ev.GrantID, &scopeJSON,
 			&ev.ResourceVersion, &ev.Digest, &ev.CorrelationID,
 			&action, &ev.Session, &ev.CommandSummary, &ev.Status, &ev.Error, &ev.Tail,
@@ -424,6 +466,18 @@ func auditFilterQuery(filter AuditFilter) (string, []any) {
 		conditions = append(conditions, "user_id = ?")
 		args = append(args, v)
 	}
+	if v := strings.TrimSpace(filter.Username); v != "" {
+		conditions = append(conditions, "username = ?")
+		args = append(args, v)
+	}
+	if v := strings.TrimSpace(filter.TokenID); v != "" {
+		conditions = append(conditions, "token_id = ?")
+		args = append(args, v)
+	}
+	if v := strings.TrimSpace(filter.ClientIP); v != "" {
+		conditions = append(conditions, "client_ip = ?")
+		args = append(args, v)
+	}
 	if v := strings.TrimSpace(filter.Cluster); v != "" {
 		conditions = append(conditions, "cluster = ?")
 		args = append(args, v)
@@ -448,7 +502,8 @@ func auditFilterQuery(filter AuditFilter) (string, []any) {
 		conditions = append(conditions, `(user_id = ? OR credential_id IN (SELECT id FROM credentials WHERE owner_id = ?))`)
 		args = append(args, v, v)
 	}
-	query := `SELECT id, user_id, token_id, cluster, instance, credential_id,
+	query := `SELECT id, user_id, username, token_id, token_name, client_ip, user_agent,
+			cluster, instance, credential_id,
 			credential_version_id, credential_grant_id, scope_json,
 			resource_version, digest, correlation_id, action, session,
 			command_summary, status, error, tail, bytes_in, bytes_out,

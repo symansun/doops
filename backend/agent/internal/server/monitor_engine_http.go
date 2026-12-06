@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -95,6 +96,7 @@ type monitorScheduleMutationRequest struct {
 	ScopeMode       string                       `json:"scope_mode,omitempty"`
 	Targets         []monitorTargetRef           `json:"targets,omitempty"`
 	Tags            []string                     `json:"tags,omitempty"`
+	MachineIDs      []string                     `json:"machine_ids,omitempty"`
 	Strategies      []string                     `json:"strategies,omitempty"`
 	Skills          []string                     `json:"skills,omitempty"`
 	Prompt          string                       `json:"prompt,omitempty"`
@@ -119,31 +121,14 @@ func (h *GatewayHub) HandleMonitorSchedules(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		isAdmin := h.store.UserIsPlatformAdmin(auth.UserID)
-		if !isAdmin {
-			visible := make([]monitorScheduleRecord, 0, len(schedules))
-			for _, s := range schedules {
-				if s.ScopeMode == "targets" {
-					matched := false
-					for _, t := range s.Targets {
-						if h.store.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
-							matched = true
-							break
-						}
-					}
-					if !matched {
-						continue
-					}
-				}
-				visible = append(visible, s)
-			}
-			schedules = visible
-		}
+		schedules = h.store.filterVisibleMonitorSchedules(auth, isAdmin, schedules)
 		writeJSONHTTP(w, map[string]any{
 			"schedules": schedules,
 			"defaults":  defaultMonitorThresholds(),
 		})
 	case http.MethodPost:
 		if !h.store.UserIsPlatformAdmin(auth.UserID) {
+			recordAuthForbidden(h.store, h.securityAudit, r, auth, "", "", "monitor_schedule_forbidden")
 			writeMonitorHTTPError(w, 403, "monitor_schedule_forbidden", "仅平台管理员可维护定时巡检计划")
 			return
 		}
@@ -157,23 +142,29 @@ func (h *GatewayHub) HandleMonitorSchedules(w http.ResponseWriter, r *http.Reque
 		if rejectLegacyStrategyParams(w, req.Strategies) {
 			return
 		}
-		auditID, _ := h.store.StartAudit(AuditEvent{
-			UserID:         auth.UserID,
-			TokenID:        auth.TokenID,
+		auditID, startErr := h.store.StartAudit(AuditEvent{
 			Action:         GatewayAction("monitor:schedule:" + req.Action),
 			Session:        "monitor-schedule",
 			CommandSummary: req.Name + " " + req.ID,
-		})
+		}.withAuth(auth))
+		if startErr != nil {
+			writeMonitorHTTPError(w, http.StatusServiceUnavailable, "audit_unavailable", "审计服务不可用，已拒绝巡检计划变更")
+			return
+		}
 		res, code, msg, status := h.applyMonitorScheduleMutation(r, auth, req)
 		if status != http.StatusOK {
 			if auditID > 0 {
-				_ = h.store.FinishAudit(auditID, AuditFinish{Status: "error", Error: code})
+				if err := h.store.FinishAudit(auditID, AuditFinish{Status: "error", Error: code}); err != nil {
+					log.Printf("[gateway] monitor schedule audit finish failed: id=%d err=%v", auditID, err)
+				}
 			}
 			writeMonitorHTTPError(w, status, code, msg)
 			return
 		}
 		if auditID > 0 {
-			_ = h.store.FinishAudit(auditID, AuditFinish{Status: "success"})
+			if err := h.store.FinishAudit(auditID, AuditFinish{Status: "success"}); err != nil {
+				log.Printf("[gateway] monitor schedule audit finish failed: id=%d err=%v", auditID, err)
+			}
 		}
 		writeJSONHTTP(w, res)
 	default:
@@ -221,8 +212,8 @@ func (h *GatewayHub) applyMonitorScheduleMutation(r *http.Request, auth TokenAut
 		if scopeMode == "" {
 			scopeMode = "all_online"
 		}
-		if scopeMode != "all_online" && scopeMode != "targets" && scopeMode != "tags" {
-			return nil, "invalid_scope_mode", "范围模式仅支持 all_online、targets、tags", 400
+		if scopeMode != "all_online" && scopeMode != "targets" && scopeMode != "tags" && scopeMode != monitorScopeSSHMachines {
+			return nil, "invalid_scope_mode", "范围模式仅支持 all_online、targets、tags、ssh_machines", 400
 		}
 		if scopeMode == "targets" && len(req.Targets) == 0 {
 			return nil, "targets_required", "指定目标模式至少需要选择一个 Agent 目标", 400
@@ -237,6 +228,10 @@ func (h *GatewayHub) applyMonitorScheduleMutation(r *http.Request, auth TokenAut
 		cleanTags, tagErr := normalizeMachineTags(req.Tags)
 		if tagErr != nil {
 			return nil, "invalid_tags", tagErr.Error(), 400
+		}
+		cleanMachineIDs, machineErr := normalizeMonitorMachineIDs(req.MachineIDs)
+		if machineErr != nil {
+			return nil, machineErr.Error(), "指定的机器资产编号格式无效或数量超过上限（最多 200 台）", 400
 		}
 		if scopeMode == "tags" && len(cleanTags) == 0 {
 			return nil, "tags_required", "按标签筛选模式至少需要提供一个标签", 400
@@ -297,6 +292,7 @@ func (h *GatewayHub) applyMonitorScheduleMutation(r *http.Request, auth TokenAut
 			ScopeMode:       scopeMode,
 			Targets:         cleanTargets,
 			Tags:            cleanTags,
+			MachineIDs:      cleanMachineIDs,
 			Skills:          skills,
 			Prompt:          prompt,
 			Command:         command,
@@ -340,13 +336,13 @@ type monitorRunTriggerRequest struct {
 	ScopeMode   string                       `json:"scope_mode,omitempty"`
 	Targets     []monitorTargetRef           `json:"targets,omitempty"`
 	Tags        []string                     `json:"tags,omitempty"`
+	MachineIDs  []string                     `json:"machine_ids,omitempty"`
 	Strategies  []string                     `json:"strategies,omitempty"`
 	Skills      []string                     `json:"skills,omitempty"`
 	Prompt      string                       `json:"prompt,omitempty"`
 	Command     string                       `json:"command,omitempty"`
 	Inputs      map[string]any               `json:"inputs,omitempty"`
 	Thresholds  api.MonitorInspectThresholds `json:"thresholds,omitempty"`
-	SSHHosts    []api.MonitorInspectAsset    `json:"ssh_hosts,omitempty"`
 }
 
 func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
@@ -417,7 +413,7 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 			writeMonitorHTTPError(w, 400, "invalid_monitor_run_json", "巡检触发参数格式无效")
 			return
 		}
-		if rejectLegacyStrategyParams(w, req.Strategies) || rejectLegacySSHHosts(w, req.SSHHosts) {
+		if rejectLegacyStrategyParams(w, req.Strategies) {
 			return
 		}
 		// An explicit skill selection is a promise about what will run: refuse a slug
@@ -438,6 +434,12 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		cleanMachineIDs, machineErr := normalizeMonitorMachineIDs(req.MachineIDs)
+		if machineErr != nil {
+			writeMonitorHTTPError(w, 400, machineErr.Error(), "指定的机器资产编号格式无效或数量超过上限（最多 200 台）")
+			return
+		}
+
 		plan := monitorRunPlan{
 			TriggerKind: "manual",
 			TriggeredBy: auth.UserID,
@@ -445,6 +447,7 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 			ScopeMode:   req.ScopeMode,
 			Targets:     req.Targets,
 			Tags:        req.Tags,
+			MachineIDs:  cleanMachineIDs,
 			Skills:      normalizeSkillSlugs(req.Skills),
 			Prompt:      cleanPrompt,
 			Command:     cleanCommand,
@@ -493,6 +496,7 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 			plan.ScopeMode = sched.ScopeMode
 			plan.Targets = sched.Targets
 			plan.Tags = sched.Tags
+			plan.MachineIDs = sched.MachineIDs
 			plan.Skills = sched.Skills
 			plan.Prompt = sched.Prompt
 			plan.Command = sched.Command
@@ -500,13 +504,19 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 			plan.Thresholds = sched.Thresholds
 		} else {
 			if plan.ScopeMode == "" {
-				if len(plan.Targets) > 0 {
+				if len(plan.MachineIDs) > 0 {
+					plan.ScopeMode = monitorScopeSSHMachines
+				} else if len(plan.Targets) > 0 {
 					plan.ScopeMode = "targets"
 				} else if len(plan.Tags) > 0 {
 					plan.ScopeMode = "tags"
 				} else {
 					plan.ScopeMode = "all_online"
 				}
+			}
+			if plan.ScopeMode != "all_online" && plan.ScopeMode != "targets" && plan.ScopeMode != "tags" && plan.ScopeMode != monitorScopeSSHMachines {
+				writeMonitorHTTPError(w, 400, "invalid_scope_mode", "范围模式仅支持 all_online、targets、tags、ssh_machines")
+				return
 			}
 			for _, t := range plan.Targets {
 				if !monitorID(t.Cluster) || !monitorID(t.Instance) {
@@ -520,7 +530,9 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 			}
 			if len(plan.Skills) > 0 {
 				checkTargets := plan.Targets
-				if plan.ScopeMode != "targets" {
+				if plan.ScopeMode == monitorScopeSSHMachines {
+					checkTargets = h.resolveSSHMachineRelayTargets(r.Context(), plan)
+				} else if plan.ScopeMode != "targets" {
 					checkTargets = h.resolveMonitorPlanTargets(r.Context(), plan)
 				}
 				if status, errCode, errMsg := h.validateSkillsAllowedOnMonitorTargets(r.Context(), auth, plan.Skills, plan.ScopeMode, checkTargets); status != 0 {
@@ -542,6 +554,9 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			resolvedTargets := h.resolveMonitorPlanTargets(r.Context(), plan)
+			if plan.ScopeMode == monitorScopeSSHMachines {
+				resolvedTargets = h.resolveSSHMachineRelayTargets(r.Context(), plan)
+			}
 			envInputs, _, errCode, errMsg, status := validatePluginRunInputs(
 				r.Context(), h.store, auth, sk, req.Inputs, resolvedTargets, false,
 			)
@@ -951,15 +966,5 @@ func rejectLegacyStrategyParams(w http.ResponseWriter, strategies []string) bool
 		return false
 	}
 	writeMonitorHTTPError(w, 400, "strategies_removed", "strategies 已移除，请改用 skill/actions：巡检能力由 Skill 包提供")
-	return true
-}
-
-// rejectLegacySSHHosts refuses the retired inline SSH host list; SSH inspection
-// is delivered by the inspect-ssh-host Skill package now.
-func rejectLegacySSHHosts(w http.ResponseWriter, hosts []api.MonitorInspectAsset) bool {
-	if len(hosts) == 0 {
-		return false
-	}
-	writeMonitorHTTPError(w, 400, "ssh_hosts_removed", "ssh_hosts 已移除，请改用 inspect-ssh-host Skill 包")
 	return true
 }

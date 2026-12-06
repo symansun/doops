@@ -309,7 +309,7 @@ export function SituationalDashboardPanel({
     try {
       const res = await triggerMonitorRun(session, {
         scope_mode: "all_online",
-        skills: ["inspect-vm-host"],
+        skills: ["inspect-host"],
       })
       const nextRound = inspectRounds + 1
       setInspectRounds(nextRound)
@@ -793,7 +793,7 @@ export function SituationalDashboardPanel({
             {inspectRounds > 0 && <Badge variant="primary">本会话已采集 {inspectRounds} 轮</Badge>}
           </>
         }
-        description="自上而下打通业务系统、应用与数据库、Kubernetes 集群到物理机/GPU/虚机/SSH 机器资源的全局立体架构与实时运行态势。"
+        description="自上而下打通业务系统、应用与数据库、Kubernetes 集群到主机/GPU/受管 SSH 资源的全局立体架构与实时运行态势。"
         actions={
           <>
             <Button size="sm" variant="primary" disabled={inspecting} onClick={() => void triggerGlobalInspection()}>

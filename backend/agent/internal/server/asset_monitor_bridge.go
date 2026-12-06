@@ -188,7 +188,7 @@ func bridgeNativeHostSnapshot(ctx context.Context, tx *sql.Tx, req monitorReques
 			SELECT cpu_total_cores, memory_total_bytes
 			FROM monitor_resource_snapshots
 			WHERE cluster=? AND instance=?
-			  AND (asset_kind IN ('vm', 'physical') OR (asset_kind='skill' AND (strategy='skill:inspect-vm-host' OR asset_id='inspect-vm-host')))
+			  AND (asset_kind IN ('vm', 'physical') OR (asset_kind='skill' AND (strategy='skill:inspect-host' OR asset_id='inspect-host')))
 			  AND (cpu_total_cores IS NOT NULL OR memory_total_bytes IS NOT NULL)
 			ORDER BY collected_at_ms DESC, id DESC
 			LIMIT 1`, req.Cluster, req.Instance).Scan(&prevCPU, &prevMem); err == nil {

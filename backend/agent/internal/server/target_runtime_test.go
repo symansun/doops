@@ -34,7 +34,7 @@ func TestTargetWithoutKubernetesIsNotOfferedKubernetesReads(t *testing.T) {
 			t.Fatalf("probe result %v was not reported: %#v", available, runtime)
 		}
 		for _, skill := range []string{"", "dosql", "doweb"} {
-			tools := doagentAllowedTools(false, skill, runtime.Kubernetes)
+			tools := doagentAllowedTools(false, skill, runtime.Kubernetes, runtime.mode())
 			if sliceContainsString(tools, "mcp_doops_k8s_read") != available {
 				t.Fatalf("kubernetes=%v skill=%q tools=%#v", available, skill, tools)
 			}
@@ -42,13 +42,12 @@ func TestTargetWithoutKubernetesIsNotOfferedKubernetesReads(t *testing.T) {
 				t.Fatalf("host diagnostics were lost: %#v", tools)
 			}
 		}
-		// An authorized release keeps its mutation tool so a failure is real evidence.
-		if !sliceContainsString(doagentAllowedTools(true, "", runtime.Kubernetes), "mcp_doops_helm") {
-			t.Fatal("apply lost its Helm tool")
+		if sliceContainsString(doagentAllowedTools(true, "", runtime.Kubernetes, runtime.mode()), "mcp_doops_helm") != available {
+			t.Fatalf("kubernetes=%v apply tools=%#v", available, doagentAllowedTools(true, "", runtime.Kubernetes, runtime.mode()))
 		}
 		facts := runtime.promptFacts()
 		if strings.Contains(facts, "Kubernetes API：可用") != available ||
-			strings.Contains(facts, "不提供 `mcp_doops_k8s_read`") == available {
+			strings.Contains(facts, "不提供 `mcp_doops_k8s_read` 或 `mcp_doops_helm`") == available {
 			t.Fatalf("prompt facts disagree with the probe: %s", facts)
 		}
 	}

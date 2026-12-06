@@ -159,14 +159,18 @@ func TestGatewayMySQLRuntimeSQLAudit(t *testing.T) {
 		// set as the real run, so the duplicate pragma_table_list probe in the
 		// preview is gone; the remaining nine are frozen below.
 		gatewayMySQLIssueSQLiteIntrospection: 14,
-		gatewayMySQLIssueSQLiteExplainPlan:   13,
+		// AUD-01: 13 -> 16. audit_indexes.go added three SQLite-only EXPLAIN QUERY PLAN
+		// checks for idx_audit_client_ip_id, idx_audit_token_id, and idx_audit_username_id.
+		gatewayMySQLIssueSQLiteExplainPlan: 16,
 		// INT-82a: 29 -> 30. execution_records carries its own expiry index
 		// (idx_execution_records_expiry) on the SQLite path; MySQL declares it in
 		// gateway_mysql_schema.sql, so this stays a SQLite-migrate-only site.
 		// Webhook adds eight SQLite-only indexes (three platform_events, one
 		// webhook_endpoints, one webhook_subscriptions, three webhook_deliveries);
 		// the native MySQL DDL declares them inline.
-		gatewayMySQLIssueCreateIndexIfAbsent: 38,
+		// Image ledger adds four SQLite-only indexes (one inventory_image_registries,
+		// three inventory_image_repositories); the native MySQL DDL declares them inline.
+		gatewayMySQLIssueCreateIndexIfAbsent: 42,
 		gatewayMySQLIssueDropIndexIfAbsent:   2,
 		gatewayMySQLIssueAutoIncrement:       8,
 		gatewayMySQLIssuePartialIndex:        1,
@@ -2227,10 +2231,6 @@ func TestGatewayMySQLTimeSQLRendersForBothDialects(t *testing.T) {
 	}
 	sites := []site{
 		{"inventory grant freshness", inventoryGrantsSQL(gatewayDialectSQLite), inventoryGrantsSQL(gatewayDialectMySQL)},
-		{"inspection work window", inspectionWorkWindowSQL(gatewayDialectSQLite), inspectionWorkWindowSQL(gatewayDialectMySQL)},
-		{"inspection overdue", inspectionOverdueSQL(gatewayDialectSQLite), inspectionOverdueSQL(gatewayDialectMySQL)},
-		{"inspection state", inspectionStateAt(gatewayEpochNowFor(gatewayDialectSQLite)), inspectionStateAt(gatewayEpochNowFor(gatewayDialectMySQL))},
-		{"inspection reason", inspectionReasonAt(gatewayEpochNowFor(gatewayDialectSQLite)), inspectionReasonAt(gatewayEpochNowFor(gatewayDialectMySQL))},
 		{"diagnostic verified_at", diagnosticVerifiedAtSQL(gatewayDialectSQLite), diagnosticVerifiedAtSQL(gatewayDialectMySQL)},
 	}
 	for _, s := range sites {
@@ -2254,8 +2254,6 @@ func TestGatewayMySQLTimeSQLRendersForBothDialects(t *testing.T) {
 	// otherwise the wiring could silently keep a stale literal.
 	for name, query := range map[string]string{
 		"inventoryGrants": inventoryGrants(),
-		"inspectState":    inspectStateSQL(),
-		"inspectReason":   inspectReasonSQL(),
 	} {
 		if !strings.Contains(query, "unixepoch()") {
 			t.Errorf("%s does not render the database clock through the dialect layer: %q", name, query)
@@ -2341,20 +2339,6 @@ func TestGatewayMySQLTimeComparisonsExecuteOnMySQL(t *testing.T) {
 			want: "3",
 			build: func(dialect gatewaySQLDialect) (string, []any) {
 				return "SELECT id FROM int17_deployments d WHERE " + diagnosticVerifiedAtSQL(dialect) + " ORDER BY id", []any{diagnosticVerifiedAtArg(1577836799000)}
-			},
-		},
-		{
-			name: "inspection work window at the pinned clock",
-			want: "1,4",
-			build: func(dialect gatewaySQLDialect) (string, []any) {
-				return "SELECT id FROM int17_items s WHERE " + inspectionWorkWindowAt(int17PinnedClock) + " ORDER BY id", nil
-			},
-		},
-		{
-			name: "inspection overdue at the pinned clock",
-			want: "1",
-			build: func(dialect gatewaySQLDialect) (string, []any) {
-				return "SELECT id FROM int17_plans p WHERE " + inspectionOverdueAt(int17PinnedClock) + " ORDER BY id", nil
 			},
 		},
 	}

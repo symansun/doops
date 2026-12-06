@@ -12,6 +12,7 @@
   "doops_node_info",
   "doops_shell",
   "doops_ssh",
+  "doops_ssh_sftp",
   "doops_task_status",
   "doops_terminal",
   "doops_web",

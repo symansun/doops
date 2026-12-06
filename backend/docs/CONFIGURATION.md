@@ -33,7 +33,7 @@
 
 | 变量 | 必填 | 默认值 | 合法取值 / 格式 | 说明与失败行为 |
 | --- | --- | --- | --- | --- |
-| `DOOPS_GATEWAY_STORE` | 否 | `sqlite` | `sqlite` \| `mysql` | 选择 Gateway 控制面存储引擎。未设置时默认 `sqlite`（路径由 `-db` 指定，默认 `/var/lib/doops-gateway/gateway.db`）；填写其它值启动直接报错 `gateway_store_invalid`，绝不静默回退。详见 [MySQL 运维手册](GATEWAY_MYSQL_OPERATIONS.md)。 |
+| `DOOPS_GATEWAY_STORE` | 否 | `sqlite` | `sqlite` \| `mysql` | 选择 Gateway 控制面存储引擎。未设置时默认 `sqlite`（路径由 `-db` 指定，默认 `/var/lib/doops-gateway/gateway.db`）；MongoDB 尚未实现，填写 `mongodb` 或其它值启动直接报错 `gateway_store_invalid`，绝不静默回退。MongoDB 迁移边界见 [Gateway MongoDB migration plan](GATEWAY_MONGODB_MIGRATION_PLAN.md)。 |
 | `DOOPS_GATEWAY_MYSQL_DSN` | MySQL 必填 | 空 | Go `go-sql-driver/mysql` DSN，如 `user:pass@tcp(db.example.com:3306)/doops?parseTime=true` | 当 `DOOPS_GATEWAY_STORE=mysql`、以及执行 `store mysql-copy` / `audit-scrub` / `audit export` / `store backup` 时必须配置。缺失或格式错误时 fail-closed 拒绝启动，口令不会写入日志。 |
 | `DOOPS_GATEWAY_DATA_DIR` | 否 | `/var/lib/doops-gateway` | 绝对路径目录（启动会自动创建 `skills/` 与 `artifacts/`，`0700`） | **仅在 `DOOPS_GATEWAY_STORE=mysql` 时生效**，保存落盘的 Skill 包、File-First 巡检产物及文件化审计目录（SQLite 模式自动沿用 `-db` 所在目录）。相对路径报 `gateway_data_dir_invalid`，目录不可写报 `gateway_data_dir_unwritable` 并拒绝启动。 |
 | `DOOPS_AUDIT_STORAGE` | 否 | `db` | `db` \| `file` | 控制审计大正文存储方式：`db` 全量内联存在数据库；`file` 开启 File-First 审计文档存储（普通操作 `tail` 写入 `<dataDir>/audit/docs/YYYY-MM-DD/`、终态记录追加到 `<dataDir>/audit/records/YYYY-MM-DD.jsonl`，热库仅存轻量指针，支持热库清理后无缝回读）。非法值报 `gateway_audit_storage_invalid`、目录不可写报 `gateway_audit_doc_dir_unwritable` 并拒绝启动。 |
@@ -49,10 +49,10 @@
 
 | 变量 | 必填 | 默认值 | 合法取值 / 格式 | 说明与失败行为 |
 | --- | --- | --- | --- | --- |
-| `DOOPS_REQUIRE_AGENT_ENROLLMENT` | 否 | `0`（默认开放注册） | `1`/`true`/`yes`/`on` 或 `0`/`false`/`no`/`off` | **主开关（对应 `-require-agent-enrollment`）**。默认关闭：尚未确认过 enrollment token 的新 target 可直接免密钥注册，且可正常接收模型与受管凭据；**已确认过 enrollment token 的存量 target 始终强制校验其专属密钥**（无 token 或错误/跨目标 token 一律返回 `401 agent_enrollment_auth_failed`）。设为 `1` 后，所有 Agent（含全新 target）必须提前通过 `doops-gateway enroll create` 签发密钥才能连入，且自动禁止向未登记会话下发凭据。非法布尔值或与 `-allow-open-agent-registration` 冲突时 fail-closed 拒绝启动。 |
-| `DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY` | 否 | `0`（跟随主开关） | `1`/`true`/`yes`/`on` 或 `0`/`false`/`no`/`off` | **细粒度凭据门禁（对应 `-require-enrolled-credential-delivery`）**。仅在默认开放注册模式下有意义：设为 `1` 时仍允许无密钥新 Agent 连入执行命令，但拒绝向其自动投递或物化/导入任何模型与受管凭据（显式用凭据报 `409 credential_target_unenrolled`）。非法值或与 `-allow-unenrolled-credential-delivery` 冲突时拒绝启动。 |
-| `DOOPS_ALLOW_OPEN_AGENT_REGISTRATION` | 否（兼容旧变量） | 继承主开关（默认开放） | `1`/`true`/`yes`/`on` 或 `0`/`false`/`no`/`off` | 历史兼容开关（对应 `-allow-open-agent-registration`）。仅在未设置 `DOOPS_REQUIRE_AGENT_ENROLLMENT` 时生效；显式设为 `0`/`false` 等价于开启强制密钥校验。新部署请统一使用 `DOOPS_REQUIRE_AGENT_ENROLLMENT`。 |
-| `DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY` | 否（兼容旧变量） | 继承主开关（开放模式为 `1`，严格模式强制 `0`） | `1`/`true`/`yes`/`on` 或 `0`/`false`/`no`/`off` | 历史兼容开关（对应 `-allow-unenrolled-credential-delivery`）。仅在开放注册模式且未设置 `DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY` 时生效；若同时设置了 `DOOPS_REQUIRE_AGENT_ENROLLMENT=1`，该变量会被强制忽略并打印启动告警（CLI 显式混用两项参数直接报错退出）。 |
+| `DOOPS_REQUIRE_AGENT_ENROLLMENT` | 否 | `1`（默认严格注册） | `1`/`true`/`yes`/`on` 或 `0`/`false`/`no`/`off` | **主开关（对应 `-require-agent-enrollment`）**。默认要求所有 Agent 预先通过 `doops-gateway enroll create` 获取目标专属密钥，未携带密钥或密钥错配一律返回 `401 agent_enrollment_auth_failed`。显式设为 `0` 才进入迁移期开放注册。 |
+| `DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY` | 否 | `0`（跟随主开关） | `1`/`true`/`yes`/`on` 或 `0`/`false`/`no`/`off` | **细粒度凭据门禁（对应 `-require-enrolled-credential-delivery`）**。仅在显式开放注册模式下有意义：设为 `1` 时仍允许无密钥新 Agent 连入执行命令，但拒绝向其自动投递或物化/导入任何模型与受管凭据（显式用凭据报 `409 credential_target_unenrolled`）。非法值或与 `-allow-unenrolled-credential-delivery` 冲突时拒绝启动。 |
+| `DOOPS_ALLOW_OPEN_AGENT_REGISTRATION` | 否（兼容旧变量） | `0` | `1`/`true`/`yes`/`on` 或 `0`/`false`/`no`/`off` | 历史兼容开关（对应 `-allow-open-agent-registration`）。仅用于迁移期显式开启开放注册。 |
+| `DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY` | 否（兼容旧变量） | `0` | `1`/`true`/`yes`/`on` 或 `0`/`false`/`no`/`off` | 历史兼容开关。严格注册模式下始终禁止向未登记会话下发凭据。 |
 
 ### 2.4 对象存储（COS / S3 兼容，用于工作区快照与审计/库归档）
 
@@ -73,6 +73,7 @@
 | `DOOPS_CONSOLE_FORWARD_SECRET` | Web 反代登录限流时必填 | 空 | 高熵共享随机串（须与 Web 控制台侧完全一致，不可作为 CLI flag 传入） | 校验 Web 控制台登录代理附带的 `X-DoOps-Client-IP` / `X-DoOps-Client-IP-Signature` HMAC 签名，避免所有浏览器登录共享同一个反代 IP 限流桶。未配置时忽略转发头、按直接对端 IP 限流。 |
 | `DOOPS_ALLOWED_WS_ORIGINS` | 反向代理跨端口/多域名时配置 | 空（仅允许与请求 `Host` 同主机同端口） | 逗号分隔的来源列表，如 `https://console.example.com,https://doops.example.com:8443` | 浏览器访问 Gateway WebSocket 时的 `Origin` 白名单（非浏览器客户端不带 `Origin` 默认放行；直连 TLS 拒绝明文 `http://` 降级来源）。 |
 | `DOOPS_ALLOW_ALL_WS_ORIGINS` | 仅本地开发 | `0` | `1`（放开所有 `Origin`） | **仅限本地调试**，生产环境禁止开启。 |
+| `DOOPS_TERMINAL_AI_REDACTION` | 否 | `redact` | `redact` \| `audit` \| `off` | 控制 `POST /v1/terminal/ai` 发往上游模型的终端上下文与提问正文自动脱敏策略。默认 `redact`（对 PEM 私钥、Authorization/Bearer、JWT、云厂商密钥、凭据 URL 等替换为 `[REDACTED]`，绝不阻断正常 AI 使用）；设为 `audit` 或 `off` 时跳过出站正文替换（受管 `modelProvider` 凭据本身始终严格隔离不回传）。 |
 
 ### 2.6 巡检留存、目标资源同步与宿主机诊断
 
@@ -144,6 +145,8 @@
 | `DOOPS_GATEWAY_URL` | Helm/容器模板使用 | 空 | `https://gateway.example.com`（本地回环可 `http://127.0.0.1:42222`） | Helm `templates/deployment.yaml` 将其传给 `-gateway-url`。**注意**：直接运行裸二进制 `doops-agent` 时须显式传 `-gateway-url` 参数。 |
 | `DOOPS_GATEWAY_CLUSTER` | Helm/容器模板必填 | 空 | `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$` | 目标所属集群标识；同时被自升级预检与 DoSql 资产上下文读取。直接运行裸二进制须显式传 `-cluster`。 |
 | `DOOPS_GATEWAY_INSTANCE` | Helm/容器模板必填 | 空 | `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$` | 集群内唯一实例标识；同一 `cluster/instance` 不可被两台机器同时复用。直接运行裸二进制须显式传 `-instance`。 |
+| `DOOPS_CLUSTER` | 否（兼容别名） | 空（回退 `DOOPS_GATEWAY_CLUSTER`） | `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$` | Agent 所属集群标识的兼容环境变量名（供 SSH 连接池池键隔离等运行时上下文回退读取）。 |
+| `DOOPS_INSTANCE` | 否（兼容别名） | 空（回退 `DOOPS_GATEWAY_INSTANCE`） | `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$` | Agent 实例标识的兼容环境变量名（供 SSH 连接池池键隔离等运行时上下文回退读取）。 |
 | `DOOPS_AGENT_ENROLL_TOKEN` | 否（严格模式或已锁定 target 时必填） | 空 | `dga_aen_aen_<24hex>_<64hex>`（由 `doops-gateway enroll create` 签发） | Agent 专属注册密钥。**必须通过环境变量或 K8s `secretKeyRef`（`gateway.enrollmentTokenSecret`）注入，禁止放在命令行 `-enroll-token` 参数中**；不要填 Gateway user token。首次以此密钥连通过后，该 target 将永久锁定校验此密钥。 |
 | `DOOPS_ALLOW_INSECURE_GATEWAY` | 否（仅开发） | `0` | `1`（放开非回环明文 `http://`/`ws://` Gateway） | 默认仅允许 `https://`/`wss://` 及回环地址 `127.0.0.1`/`localhost`；生产环境严禁设为 `1`。 |
 | `DOOPS_KUBECONFIG_SOURCE` | 否（容器入口） | `mounted` | `mounted` \| `serviceAccount` | 由 `sandbox-entrypoint.sh` 读取（对应 Helm `kubeconfig.source`）：`mounted` 使用挂载的 `/root/.kube/config`；`serviceAccount` 使用 Pod 专用 ServiceAccount 短期投射 Token（拒绝 `default` SA）。 |
@@ -176,6 +179,11 @@
 | `DOOPS_MAX_FILE_WRITE_BYTES` | `16777216`（16 MiB） | 正整数（字节） | `doops write` 单文件写入上限。 |
 | `DOOPS_WORKSPACE_PULL_CHUNK_BYTES` | `524288`（512 KiB） | 正整数（字节） | `doops pull --storage gateway` 分块拉取单块字节数。 |
 | `DOOPS_MAX_WS_MESSAGE_BYTES` | `33554432`（32 MiB） | 正整数（字节） | Gateway ↔ Agent WebSocket 单条消息字节上限（两侧须匹配）。 |
+| `DOOPS_MEMORY_LIMIT_MIB` | 自动（cgroup v2/v1 × 80%，钳制于 `128 MiB..8 GiB`） | 正整数 `≥ 64`（MiB） | Agent 进程软内存上限（`GOMEMLIMIT` 未显式设置时生效）；设为 `< 64` 或非法值记告警并回退 cgroup 自动探测，绝不阻断启动。 |
+| `DOOPS_SSH_KEEPALIVE` | `tcp` | `off` \| `tcp` \| `ssh` | Agent 纯 Go SSH 拨号保活模式：默认 `tcp` 开启 OS 级 TCP KeepAlive（Idle 20s / Interval 10s / Count 3，不向堡垒机发额外 SSH 全局请求）；`ssh` 叠加 Single-Flight `keepalive@openssh.com` 并支持不支持心跳的堡垒机自动降级；`off` 关闭保活。 |
+| `DOOPS_SSH_POOL` | `off` | `off` \| `on`（兼容 `1`/`true`） | 单会话内空闲 SSH 连接池（默认关闭）；开启后按 9 元组 SHA-256 池键隔离复用非交互 SSH 连接，内存零明文缓存，凭据吊销或提升时由 Gateway 触发 `doops_ssh_pool_evict` 立即驱逐。 |
+| `DOOPS_IMAGE_SCAN_BUDGET_SECONDS` | `58` | 正数（秒） | `image-registry-discovery` 镜像与 Harbor 自动发现脚本软时间预算上限。 |
+| `DOOPS_IMAGE_MAX_REPOS_PER_REGISTRY` | `2000` | 正整数 | `image-registry-discovery` 单个 Harbor / Registry 最多拉取的仓库条数上限。 |
 
 ### 3.5 AI 引擎（`doagent`）与工具集成覆盖
 
@@ -259,7 +267,7 @@
 | --- | --- | --- |
 | `DO_AGENT_MUTATION_AUTHORITY_SECRET`、`DO_AGENT_MUTATION_AUTHORITY_TOKEN`、`DO_AGENT_SHELL`、`DO_AGENT_BASH_WAIT_FOR_EXIT` | `sandbox-entrypoint.sh` / Agent | Agent 进程与 `doops-shell` 之间的本地变更鉴权密钥、短期令牌与受控 Shell 包装参数；容器启动自动生成 64 位随机十六进制密钥并从通用环境清除导出。 |
 | `DOOPS_UPGRADE_*`（含 `DOOPS_UPGRADE_OPERATION_ID`、`DOOPS_UPGRADE_IMAGE`、`DOOPS_UPGRADE_DIGEST`、`DOOPS_UPGRADE_REPOSITORY`、`DOOPS_UPGRADE_TAG`、`DOOPS_UPGRADE_RELEASE`、`DOOPS_UPGRADE_NAMESPACE`、`DOOPS_UPGRADE_WORKLOAD`、`DOOPS_UPGRADE_REVISION`、`DOOPS_UPGRADE_BASELINE`、`DOOPS_UPGRADE_KUBECONFIG_SOURCE`、`DOOPS_UPGRADE_EXPECTED_RELEASE_COMMIT`、`DOOPS_UPGRADE_VERIFICATION_STAGE`、`DOOPS_UPGRADE_ALLOW_MISSING_ROLLBACK_BASELINE`、`DOOPS_UPGRADE_ROLLBACK_OUTCOME`） | `doops upgrade` 控制器 Job | 独立 Kubernetes 升级/预检/回滚 Job 的只读执行上下文，由升级控制器自动拼装。 |
-| `DOOPS_SKILL_DIR`、`DOOPS_SKILL_SLUG`、`DOOPS_TARGET_CLUSTER`、`DOOPS_TARGET_INSTANCE`、`DOOPS_RUN_ID`、`DOOPS_CATALOG_DATABASES`、`DOOPS_CATALOG_IMAGES`、`DOOPS_INSPECT_URLS`、`DOOPS_INSPECT_DOMAINS`、`DOOPS_PLUGIN_*`、`DOOPS_INPUT_*` | Gateway 巡检调度器 | 运行系统 Skill 或插件巡检脚本时，由 Gateway 按当前目标授权目录、运行上下文与受控输入自动单引号安全注入。 |
+| `DOOPS_SKILL_DIR`、`DOOPS_SKILL_SLUG`、`DOOPS_TARGET_CLUSTER`、`DOOPS_TARGET_INSTANCE`、`DOOPS_RUN_ID`、`DOOPS_CATALOG_DATABASES`、`DOOPS_CATALOG_IMAGES`、`DOOPS_INSPECT_URLS`、`DOOPS_INSPECT_DOMAINS`、`DOOPS_IMAGE_REGISTRY_SOURCES`、`DOOPS_IMAGE_MACHINE_HINTS`、`DOOPS_REGISTRY_AUTHFILE`、`DOOPS_PLUGIN_*`、`DOOPS_INPUT_*` | Gateway 巡检调度器 | 运行系统 Skill 或插件巡检脚本时，由 Gateway 按当前目标授权目录、运行上下文与受控输入自动单引号安全注入（其中 `DOOPS_IMAGE_REGISTRY_SOURCES`/`DOOPS_IMAGE_MACHINE_HINTS`/`DOOPS_REGISTRY_AUTHFILE` 仅在 `image-registry-discovery` 执行期间按授权上下文注入，绝不落库明文凭据）。 |
 | `DOOPS_CRED_FILE_*` | Agent `runtime-opaque` 物化器 | 指向一次性 `0600` 运行时凭据文件的临时路径，任务结束后自动覆写粉碎。 |
 | `DOOPS_GIT_TOKEN_FILE`、`DOOPS_GIT_USERNAME`、`DOOPS_GIT_SECRET` | `doops push` / `doops pull` 与 Agent 凭据探测 | CLI 同步工作区或 Agent 探活 Git 凭据时传递给临时 `GIT_ASKPASS` helper 的一次性令牌路径/内存变量，退出即清理，不落盘、不进日志。 |
 | `DOOPS_SESSION` | Agent Shell 审计钩子 | 标识当前 bash 会话审计日志文件（`/root/.doops/audit/<session>.log`）。 |

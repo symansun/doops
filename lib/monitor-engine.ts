@@ -46,9 +46,10 @@ export interface MonitorScheduleRecord {
   name: string
   description: string
   enabled: boolean
-  scope_mode: "all_online" | "targets" | "tags"
+  scope_mode: "all_online" | "targets" | "tags" | "ssh_machines"
   targets: MonitorTargetRef[]
   tags: string[]
+  machine_ids?: string[]
   skills?: string[]
   prompt?: string
   command?: string
@@ -309,6 +310,7 @@ export const ASSET_KIND_LABELS: Record<string, string> = {
 export const COLLECTOR_METHOD_LABELS: Record<string, string> = {
   agent_local: "Agent 本机",
   agent_host: "Agent 主机直采",
+  agent_skill: "Agent 执行 Skill",
   container_stats: "容器运行时统计",
   app_probe: "应用 HTTP 探针",
   ssh: "SSH 只读",
@@ -316,15 +318,17 @@ export const COLLECTOR_METHOD_LABELS: Record<string, string> = {
   http_probe: "HTTP/TLS 探针",
   dosql: "DoSql 只读",
   tcp_probe: "TCP 探针",
-  agent_skill: "Agent Skill",
   agent_prompt: "AI 提示词",
   shell_command: "Shell 命令",
-  skill_script: "Skill 脚本",
+  skill_script: "历史 Skill 脚本",
+  ssh_skill_script: "受管 SSH 脚本采集",
+  ssh_command: "受管 SSH 命令采集",
 }
 
 export const STRATEGY_LABELS: Record<string, string> = {
-  vm_host: "虚机 / 物理机巡检",
-  ssh_host: "SSH 远程主机",
+  "inspect-host": "主机资源与安全基线巡检",
+  vm_host: "主机资源与安全基线巡检",
+  ssh_host: "主机资源与安全基线巡检",
   k8s_cluster: "K8s 集群巡检",
   container_runtime: "容器运行时",
   app_service: "应用与 Web/API",
@@ -545,6 +549,7 @@ export function triggerMonitorRun(
     scope_mode?: string
     targets?: MonitorTargetRef[]
     tags?: string[]
+    machine_ids?: string[]
     skills?: string[]
     prompt?: string
     command?: string

@@ -119,7 +119,12 @@ func executionResourceRefs(m targetManifest, raw json.RawMessage, tool, skillSou
 		credential := r.Kind == "credential" && slices.Contains(credentialNames, r.Name)
 		asset := args.Asset != "" && r.Ref == r.Kind+"/"+args.Asset
 		cluster := tool == "doops_k8s" && r.Kind == "cluster" && (r.State == "verified" || r.State == "discovered")
-		repoURL := r.Kind == "repository" && r.Attributes["url"] != "" && explicit[r.Attributes["url"]]
+		repoURL := false
+		if r.Kind == "repository" {
+			if url, ok := r.Attributes["url"].(string); ok {
+				repoURL = url != "" && explicit[url]
+			}
+		}
 		if explicit[r.Ref] || credential || asset || cluster || repoURL {
 			refs = append(refs, r.Ref)
 		}

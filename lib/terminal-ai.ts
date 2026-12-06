@@ -10,6 +10,136 @@ const ANSI_OSC = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g
 export type TerminalModeKind = "pty" | "command"
 export type TerminalAiActionMode = "execute" | "prefill"
 
+export type TerminalAiRiskLevel = "low" | "medium" | "high" | "critical"
+
+export interface TerminalAiRiskAssessment {
+  level: TerminalAiRiskLevel
+  reasons?: string[]
+  requires_confirm: boolean
+}
+
+export interface TerminalAiCommandPayload {
+  command: string
+  description?: string
+  risk?: TerminalAiRiskAssessment
+}
+
+export interface TerminalCommandRiskDisplay {
+  showBadge: boolean
+  level: TerminalAiRiskLevel
+  badgeVariant: "default" | "warning" | "danger"
+  badgeLabel: string
+  reasons: string[]
+  tooltip: string
+  requiresConfirm: boolean
+}
+
+const VALID_TERMINAL_AI_RISK_LEVELS = new Set<TerminalAiRiskLevel>(["low", "medium", "high", "critical"])
+
+export function normalizeTerminalAiRisk(raw: unknown): TerminalAiRiskAssessment | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+  const record = raw as Record<string, unknown>
+  const rawLevel = typeof record.level === "string" ? record.level.trim().toLowerCase() : ""
+  if (!VALID_TERMINAL_AI_RISK_LEVELS.has(rawLevel as TerminalAiRiskLevel)) return null
+  const level = rawLevel as TerminalAiRiskLevel
+  const reasons = Array.isArray(record.reasons)
+    ? record.reasons
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0)
+    : []
+  const requiresConfirm =
+    typeof record.requires_confirm === "boolean"
+      ? record.requires_confirm
+      : level === "high" || level === "critical"
+  return {
+    level,
+    ...(reasons.length > 0 ? { reasons } : {}),
+    requires_confirm: requiresConfirm,
+  }
+}
+
+export function normalizeTerminalAiCommands(raw: unknown): TerminalAiCommandPayload[] {
+  if (!Array.isArray(raw)) return []
+  const out: TerminalAiCommandPayload[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue
+    const rec = item as Record<string, unknown>
+    const command = typeof rec.command === "string" ? rec.command.trim() : ""
+    if (!command) continue
+    const description = typeof rec.description === "string" && rec.description.trim() ? rec.description.trim() : undefined
+    const risk = normalizeTerminalAiRisk(rec.risk)
+    out.push({
+      command,
+      ...(description ? { description } : {}),
+      ...(risk ? { risk } : {}),
+    })
+  }
+  return out
+}
+
+export function resolveTerminalCommandRiskDisplay(
+  risk: string | TerminalAiRiskAssessment | null | undefined,
+): TerminalCommandRiskDisplay {
+  if (typeof risk === "string") {
+    const reason = risk.trim()
+    if (!reason) {
+      return {
+        showBadge: false,
+        level: "low",
+        badgeVariant: "default",
+        badgeLabel: "",
+        reasons: [],
+        tooltip: "",
+        requiresConfirm: false,
+      }
+    }
+    return {
+      showBadge: true,
+      level: "high",
+      badgeVariant: "danger",
+      badgeLabel: "高风险",
+      reasons: [reason],
+      tooltip: reason,
+      requiresConfirm: true,
+    }
+  }
+
+  const normalized = normalizeTerminalAiRisk(risk)
+  if (!normalized || normalized.level === "low") {
+    return {
+      showBadge: false,
+      level: "low",
+      badgeVariant: "default",
+      badgeLabel: "",
+      reasons: [],
+      tooltip: "",
+      requiresConfirm: false,
+    }
+  }
+
+  const reasons = normalized.reasons ?? []
+  const badgeLabel =
+    normalized.level === "critical"
+      ? "极高风险"
+      : normalized.level === "high"
+        ? "高风险"
+        : "中风险"
+  const badgeVariant = normalized.level === "medium" ? "warning" : "danger"
+  const tooltip = reasons.length > 0 ? reasons.join("；") : badgeLabel
+  const requiresConfirm = normalized.requires_confirm || normalized.level === "high" || normalized.level === "critical"
+
+  return {
+    showBadge: true,
+    level: normalized.level,
+    badgeVariant,
+    badgeLabel,
+    reasons,
+    tooltip,
+    requiresConfirm,
+  }
+}
+
 export interface TerminalSelectionSummary {
   hasSelection: boolean
   lines: number

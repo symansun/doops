@@ -21,6 +21,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		}
 		return writeJSON(buildErrorResponse(req.ID, -32603, "gateway_auth_unavailable"))
 	}
+	h.store.TouchTokenUsage(auth.TokenID, auth.ClientIP, time.Now().UTC())
 	ctx = contextWithInternalAuditAuth(ctx, auth)
 	var params api.ToolCallParams
 	if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -121,11 +122,20 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		}
 	}
 	var sshArgs api.SSHParams
-	if params.Name == "doops_ssh" {
+	if params.Name == "doops_ssh" || params.Name == "doops_ssh_inspect" {
 		var sshParseErr error
 		sshArgs, sshParseErr = parseSSHParamsFromToolArgs(params.Arguments)
 		if sshParseErr != nil {
 			writeJSON(buildErrorResponse(req.ID, -32602, sshParseErr.Error()))
+			return nil
+		}
+	}
+	var sftpArgs api.SSHSFTPParams
+	if params.Name == "doops_ssh_sftp" {
+		var sftpParseErr error
+		sftpArgs, sftpParseErr = parseSSHSFTPParamsFromToolArgs(params.Arguments)
+		if sftpParseErr != nil {
+			writeJSON(buildErrorResponse(req.ID, -32602, sftpParseErr.Error()))
 			return nil
 		}
 	}
@@ -175,8 +185,6 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 	var observedModel = initialModel
 	var observedInputTokens, observedOutputTokens, observedTotalTokens int64
 	auditID, auditErr := startAudit(AuditEvent{
-		UserID:         auth.UserID,
-		TokenID:        auth.TokenID,
 		Cluster:        cluster,
 		Instance:       instance,
 		Action:         action,
@@ -186,7 +194,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		Digest:         digest,
 		Model:          initialModel,
 		StartedAt:      time.Now().UTC(),
-	})
+	}.withAuth(auth))
 	if auditErr != nil {
 		writeJSON(buildErrorResponse(req.ID, -32603, "audit_unavailable"))
 		return nil
@@ -316,7 +324,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			}
 		}
 	}
-	if params.Name == "doops_ssh" && !agent.StructuredSSH {
+	if (params.Name == "doops_ssh" || params.Name == "doops_ssh_inspect") && !agent.StructuredSSH {
 		errMsg := fmt.Sprintf(
 			"target Agent does not advertise protocol %q; upgrade the Agent before using structured doops ssh",
 			structuredSSHProtocol,
@@ -325,11 +333,14 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		writeJSON(buildErrorResponse(req.ID, -32003, errMsg))
 		return nil
 	}
-	needsNativeSSH := (params.Name == "doops_ssh" && (strings.TrimSpace(sshArgs.CredentialRef) != "" || strings.TrimSpace(sshArgs.MachineID) != "")) ||
+	needsNativeSSH := ((params.Name == "doops_ssh" || params.Name == "doops_ssh_inspect") &&
+		(strings.TrimSpace(sshArgs.CredentialRef) != "" || strings.TrimSpace(sshArgs.MachineID) != "" || sshJumpHopsNeedManagedAuth(sshArgs.SSHJumpHops))) ||
+		(params.Name == "doops_ssh_sftp" &&
+			(strings.TrimSpace(sftpArgs.CredentialRef) != "" || strings.TrimSpace(sftpArgs.MachineID) != "" || sshJumpHopsNeedManagedAuth(sftpArgs.JumpHops))) ||
 		(params.Name == "doops_terminal" && terminalHasSSH)
-	if needsNativeSSH && !agent.NativeSSH {
+	if (needsNativeSSH || params.Name == "doops_ssh_sftp") && !agent.NativeSSH {
 		errMsg := fmt.Sprintf(
-			"native_ssh_unsupported: target Agent does not advertise protocol %q; upgrade the Agent before using managed SSH auth or remote SSH terminal",
+			"native_ssh_unsupported: target Agent does not advertise protocol %q; upgrade the Agent before using managed SSH auth, SFTP, or remote SSH terminal",
 			nativeSSHProtocol,
 		)
 		finishAudit("blocked", errMsg, "", 0)
@@ -513,8 +524,11 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		}
 	}
 	if needsNativeSSH && h.hub != nil {
+		sshSessionID := extractSession(params.Arguments)
 		var sshReq sshLoginResolveRequest
-		if params.Name == "doops_ssh" {
+		var jumpHops []api.SSHJumpHop
+		switch params.Name {
+		case "doops_ssh", "doops_ssh_inspect":
 			sshReq = sshLoginResolveRequest{
 				Host:          sshArgs.Host,
 				Port:          sshArgs.Port,
@@ -522,7 +536,17 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 				CredentialRef: sshArgs.CredentialRef,
 				MachineID:     sshArgs.MachineID,
 			}
-		} else {
+			jumpHops = sshArgs.SSHJumpHops
+		case "doops_ssh_sftp":
+			sshReq = sshLoginResolveRequest{
+				Host:          sftpArgs.Host,
+				Port:          sftpArgs.Port,
+				Username:      sftpArgs.Username,
+				CredentialRef: sftpArgs.CredentialRef,
+				MachineID:     sftpArgs.MachineID,
+			}
+			jumpHops = sftpArgs.JumpHops
+		default:
 			sshReq = sshLoginResolveRequest{
 				Host:          termSSHArgs.SSHHost,
 				Port:          termSSHArgs.SSHPort,
@@ -530,9 +554,10 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 				CredentialRef: termSSHArgs.CredentialRef,
 				MachineID:     termSSHArgs.MachineID,
 			}
+			jumpHops = termSSHArgs.SSHJumpHops
 		}
 		preparedSSH, sshAuthErr := h.hub.prepareSSHRuntimeAuth(
-			opCtx, auth, cluster, instance, extractSession(params.Arguments), sshReq,
+			opCtx, auth, cluster, instance, sshSessionID, sshReq,
 		)
 		if sshAuthErr != nil {
 			category := sshLoginErrorCategory(sshAuthErr)
@@ -541,24 +566,49 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			return nil
 		}
 		defer preparedSSH.Cleanup()
-		if params.Name == "doops_ssh" {
+		preparedHops, cleanupHops, hopAuthErr := h.hub.prepareSSHJumpHopsAuth(
+			opCtx, auth, cluster, instance, sshSessionID, jumpHops,
+		)
+		if hopAuthErr != nil {
+			preparedSSH.Cleanup()
+			category := sshLoginErrorCategory(hopAuthErr)
+			finishAudit("blocked", category, "", 0)
+			writeJSON(buildErrorResponse(req.ID, -32003, category))
+			return nil
+		}
+		defer cleanupHops()
+		switch params.Name {
+		case "doops_ssh", "doops_ssh_inspect":
 			sshArgs.Host = preparedSSH.Host
 			sshArgs.Port = preparedSSH.Port
 			sshArgs.Username = preparedSSH.Username
 			sshArgs.SSHAuthHandle = preparedSSH.AuthHandle
 			sshArgs.CredentialRef = ""
 			sshArgs.MachineID = ""
+			sshArgs.SSHJumpHops = preparedHops
 			params.Arguments, err = json.Marshal(sshArgs)
-		} else {
+		case "doops_ssh_sftp":
+			sftpArgs.Host = preparedSSH.Host
+			sftpArgs.Port = preparedSSH.Port
+			sftpArgs.Username = preparedSSH.Username
+			sftpArgs.SSHAuthHandle = preparedSSH.AuthHandle
+			sftpArgs.CredentialRef = ""
+			sftpArgs.MachineID = ""
+			sftpArgs.JumpHops = preparedHops
+			params.Arguments, err = json.Marshal(sftpArgs)
+		default:
 			termSSHArgs.SSHHost = preparedSSH.Host
 			termSSHArgs.SSHPort = preparedSSH.Port
 			termSSHArgs.SSHUsername = preparedSSH.Username
 			termSSHArgs.SSHAuthHandle = preparedSSH.AuthHandle
 			termSSHArgs.CredentialRef = ""
 			termSSHArgs.MachineID = ""
+			termSSHArgs.SSHJumpHops = preparedHops
 			params.Arguments, err = json.Marshal(termSSHArgs)
 		}
 		if err != nil {
+			cleanupHops()
+			preparedSSH.Cleanup()
 			finishAudit("error", "ssh_auth_encode_failed", "", 0)
 			writeJSON(buildErrorResponse(req.ID, -32603, "ssh_auth_encode_failed"))
 			return nil

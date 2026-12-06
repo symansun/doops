@@ -7,5 +7,5 @@
 
 : > /tmp/empty
 bind_diskstats /tmp/empty
-run_pkg inspect-vm-host
+run_pkg inspect-host
 ok

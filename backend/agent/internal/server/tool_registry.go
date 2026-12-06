@@ -43,6 +43,9 @@ var gatewayToolSpecs = []gatewayToolSpec{
 	{name: "doops_shell", visibility: clientCallable, action: constantAction(ActionExec), summary: shellCommandSummary},
 	{name: "doops_bg", visibility: clientCallable, action: constantAction(ActionExec), summary: shellCommandSummary},
 	{name: "doops_ssh", visibility: clientCallable, action: constantAction(ActionExec), summary: sshCommandSummary},
+	{name: "doops_ssh_sftp", visibility: clientCallable, action: constantAction(ActionExec), summary: sshSFTPSummary},
+	{name: "doops_ssh_inspect", visibility: gatewayInternal, publicDenial: "ssh_inspect_internal", action: constantAction(ActionInfo), summary: constantSummary("doops_ssh_inspect")},
+	{name: "doops_ssh_pool_evict", visibility: gatewayInternal, publicDenial: "ssh_pool_evict_internal", action: constantAction(ActionInfo), summary: constantSummary("doops_ssh_pool_evict")},
 	{name: "doops_task_status", visibility: clientCallable, action: constantAction(ActionExec)},
 	{name: "doops_k8s", visibility: clientCallable, action: constantAction(ActionExec), summary: k8sCommandSummary},
 	{name: "doops_terminal", visibility: clientCallable, action: terminalToolAction, summary: terminalToolSummary},
@@ -203,6 +206,28 @@ func sshCommandSummary(m map[string]interface{}, _ json.RawMessage) string {
 	}
 	parts = append(parts, fmt.Sprintf("remote_args=%d", len(command)))
 	return "doops_ssh " + strings.Join(parts, " ")
+}
+
+func sshSFTPSummary(m map[string]interface{}, _ json.RawMessage) string {
+	op, _ := m["op"].(string)
+	host, _ := m["host"].(string)
+	machineID, _ := m["machine_id"].(string)
+	credRef, _ := m["credential_ref"].(string)
+	pathVal, _ := m["path"].(string)
+	parts := []string{"op=" + strings.ToLower(strings.TrimSpace(op))}
+	if strings.TrimSpace(host) != "" {
+		parts = append(parts, "host="+strings.TrimSpace(host))
+	}
+	if strings.TrimSpace(machineID) != "" {
+		parts = append(parts, "machine_id="+strings.TrimSpace(machineID))
+	}
+	if strings.TrimSpace(credRef) != "" {
+		parts = append(parts, "credential_ref="+strings.TrimSpace(credRef))
+	}
+	if strings.TrimSpace(pathVal) != "" {
+		parts = append(parts, "path="+trimTail(strings.TrimSpace(pathVal), 200))
+	}
+	return trimTail("doops_ssh_sftp "+strings.Join(parts, " "), 512)
 }
 
 func agentPromptSummary(m map[string]interface{}, _ json.RawMessage) string {

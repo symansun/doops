@@ -16,7 +16,11 @@ type auditRecord struct {
 	ResourceRefs     []string              `json:"resource_refs,omitzero"`
 	ID               int64                 `json:"id"`
 	UserID           string                `json:"user_id"`
+	Username         string                `json:"username,omitempty"`
 	TokenID          string                `json:"token_id"`
+	TokenName        string                `json:"token_name,omitempty"`
+	ClientIP         string                `json:"client_ip,omitempty"`
+	UserAgent        string                `json:"user_agent,omitempty"`
 	Cluster          string                `json:"cluster"`
 	Instance         string                `json:"instance"`
 	CredentialID     string                `json:"credential_id,omitempty"`
@@ -59,6 +63,7 @@ func (h *GatewayHub) HandleAudit(w http.ResponseWriter, r *http.Request) {
 		events, err := h.visibleAuditEvents(auth, r.URL.Query())
 		if err != nil {
 			if errors.Is(err, ErrUnauthorized) {
+				logAuthForbidden(h.securityAudit, r, auth, "audit_scope_forbidden")
 				http.Error(w, "Forbidden", http.StatusForbidden)
 			} else if errors.Is(err, errInvalidAuditFilter) {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -74,7 +79,11 @@ func (h *GatewayHub) HandleAudit(w http.ResponseWriter, r *http.Request) {
 				ResourceRefs:     event.ResourceRefs,
 				ID:               event.ID,
 				UserID:           event.UserID,
+				Username:         event.Username,
 				TokenID:          event.TokenID,
+				TokenName:        event.TokenName,
+				ClientIP:         event.ClientIP,
+				UserAgent:        event.UserAgent,
 				Cluster:          event.Cluster,
 				Instance:         event.Instance,
 				CredentialID:     event.CredentialID,
@@ -106,6 +115,7 @@ func (h *GatewayHub) HandleAudit(w http.ResponseWriter, r *http.Request) {
 		writeJSONHTTP(w, auditResponse{Events: records})
 	case http.MethodDelete:
 		if !isAdmin {
+			logAuthForbidden(h.securityAudit, r, auth, "audit_purge_forbidden")
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}

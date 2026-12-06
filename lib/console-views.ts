@@ -35,13 +35,13 @@ export type AgentOverviewSubTab = "summary"
 export type AutomationSubTab = "schedules" | "runs" | "bg"
 
 // Areas of the platform asset & observability views:
-// - "apps" is 应用看板 (App Center gallery of enabled declarative L2 skill dashboards)
-// - "plugins" is 能力配置 (场景与插件 / Skill / MCP; "skills"/"mcp" kept as backward-compatible aliases)
+// - "apps" is 应用看板 (gallery of enabled declarative L2 skill dashboards)
+// - "plugins" is 能力配置 (场景与能力包 / 工具服务; "skills"/"mcp" kept as protocol aliases)
 // - "situation" is 业务态势 (Business -> Cluster -> Machine)
-// - "monitor" is 机器资源 (unified fleet overview + per-target granular series, threshold rules & Skill trends)
-// - "inspection" is a legacy alias rendered inside the unified 自动化与巡检 workbench
+// - "monitor" is 机器资源 (unified fleet overview + per-target granular series, threshold rules & capability trends)
+// - "inspection" is the unified 自动化与巡检 workbench
 // - "board" is Agent 连接与用量 (Gateway/Agent tunnel, concurrency, calls & LLM tokens)
-// - "machines" / "clusters" / "systems" are CMDB ledger sections
+// - "machines" / "clusters" / "systems" are asset registration sections
 export type AssetArea = "apps" | "plugins" | "situation" | "monitor" | "inspection" | "skills" | "mcp" | "board" | "machines" | "clusters" | "systems"
 
 export const ASSET_LEDGER_SECTIONS: { id: AssetArea; label: string }[] = [
@@ -103,7 +103,7 @@ const NAV: ConsoleNavEntry[] = [
   { id: "audit", label: "审计记录", destination: { view: "console", tab: "audit" } },
   { id: "kb", label: "知识库", destination: { view: "console", tab: "kb" } },
 
-  // Unified CMDB asset ledgers (资产登记).
+  // Unified CMDB asset registration (资产登记).
   { id: "ledger-machines", label: "机器资产", destination: { view: "assets", area: "machines" } },
   { id: "k8s", label: "集群资产", destination: { view: "assets", area: "clusters" } },
   { id: "ledger-systems", label: "业务系统", destination: { view: "assets", area: "systems" } },

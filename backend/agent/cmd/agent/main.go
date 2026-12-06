@@ -54,6 +54,11 @@ func main() {
 	if err := dispatcher.ValidateConfig(); err != nil {
 		log.Fatal(err)
 	}
+	if limitBytes, source, applied := server.ApplyAgentMemoryLimit(); applied {
+		log.Printf("🧠 memory soft limit applied: %d MiB (source=%s)", limitBytes/(1024*1024), source)
+	} else {
+		log.Printf("🧠 memory soft limit unchanged (source=%s)", source)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "database-runner" {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()

@@ -7,7 +7,7 @@
 -- gateway_store_schema.go, and the eight tables that only the operator
 -- migrations create (agent_resource_state, agent_observations,
 -- agent_resource_audit, inventory_cluster_profiles, inventory_resource_catalog,
--- inventory_agent_assets, inventory_machine_tags, personal_asset_records) come
+-- inventory_agent_assets, inventory_machine_tags) come
 -- from backend/docs/migrations/*.sql. The dump predated all of them. Every
 -- object is converted explicitly; nothing is silently dropped. Conventions:
 --
@@ -135,6 +135,14 @@ CREATE TABLE monitor_schedules (
     KEY idx_monitor_schedules_due (enabled, next_run_at_ms)
 ) ENGINE=InnoDB;
 
+CREATE TABLE monitor_schedule_machines (
+    schedule_id VARCHAR(64) NOT NULL,
+    asset_id VARCHAR(128) NOT NULL,
+    PRIMARY KEY (schedule_id, asset_id),
+    FOREIGN KEY (schedule_id) REFERENCES monitor_schedules(id) ON DELETE CASCADE,
+    KEY idx_monitor_schedule_machines_asset (asset_id, schedule_id)
+) ENGINE=InnoDB;
+
 CREATE TABLE monitor_run_items (
     id BIGINT PRIMARY KEY AUTO_INCREMENT,
     run_id VARCHAR(64) NOT NULL,
@@ -225,6 +233,9 @@ CREATE TABLE platform_mcp_servers (
     url TEXT NOT NULL,
     env_json TEXT NOT NULL,
     headers_json TEXT NOT NULL,
+    target_modes_json TEXT NOT NULL,
+    read_tools_json TEXT NOT NULL,
+    apply_tools_json TEXT NOT NULL,
     enabled BIGINT NOT NULL DEFAULT 1,
     auto_start BIGINT NOT NULL DEFAULT 1,
     tool_timeout_secs BIGINT NOT NULL DEFAULT 120,
@@ -291,6 +302,73 @@ CREATE TABLE platform_skill_target_bindings (
     created_at_ms BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY (skill_slug, cluster, instance),
     KEY idx_platform_skill_bindings_target (cluster, instance)
+) ENGINE=InnoDB;
+
+CREATE TABLE inventory_image_registries (
+    id VARCHAR(64) PRIMARY KEY,
+    identity_key VARCHAR(64) NOT NULL,
+    cluster VARCHAR(64) NOT NULL,
+    instance VARCHAR(64) NOT NULL,
+    registry VARCHAR(253) NOT NULL,
+    name VARCHAR(128) NOT NULL DEFAULT '',
+    endpoint_url TEXT NOT NULL,
+    provider VARCHAR(32) NOT NULL DEFAULT 'harbor',
+    harbor_version VARCHAR(64) NOT NULL DEFAULT '',
+    credential_name VARCHAR(128) NOT NULL DEFAULT '',
+    tls_insecure BIGINT NOT NULL DEFAULT 1,
+    auto_discovered BIGINT NOT NULL DEFAULT 0,
+    enabled BIGINT NOT NULL DEFAULT 1,
+    scan_status VARCHAR(32) NOT NULL DEFAULT 'pending',
+    last_scanned_at VARCHAR(64) NOT NULL DEFAULT '',
+    last_scan_run_id VARCHAR(64) NOT NULL DEFAULT '',
+    last_scan_error TEXT NOT NULL,
+    project_count BIGINT NOT NULL DEFAULT 0,
+    repository_count BIGINT NOT NULL DEFAULT 0,
+    tag_count BIGINT NOT NULL DEFAULT 0,
+    created_by VARCHAR(191) NOT NULL DEFAULT '',
+    created_at VARCHAR(64) NOT NULL DEFAULT '',
+    updated_at VARCHAR(64) NOT NULL DEFAULT '',
+    revision BIGINT NOT NULL DEFAULT 1,
+    UNIQUE KEY idx_image_registries_identity (identity_key),
+    KEY idx_image_registries_target (cluster, instance)
+) ENGINE=InnoDB;
+
+CREATE TABLE inventory_image_repositories (
+    id VARCHAR(64) PRIMARY KEY,
+    identity_key VARCHAR(64) NOT NULL,
+    cluster VARCHAR(64) NOT NULL,
+    instance VARCHAR(64) NOT NULL,
+    registry_id VARCHAR(64) NOT NULL DEFAULT '',
+    registry VARCHAR(253) NOT NULL,
+    project VARCHAR(128) NOT NULL,
+    repository VARCHAR(255) NOT NULL,
+    image_name VARCHAR(255) NOT NULL,
+    project_public BIGINT NOT NULL DEFAULT 1,
+    source_kind VARCHAR(32) NOT NULL DEFAULT 'harbor',
+    latest_tag VARCHAR(128) NOT NULL DEFAULT '',
+    latest_digest VARCHAR(128) NOT NULL DEFAULT '',
+    latest_pushed_at VARCHAR(64) NOT NULL DEFAULT '',
+    tag_count BIGINT NOT NULL DEFAULT 0,
+    artifact_count BIGINT NOT NULL DEFAULT 0,
+    pull_count BIGINT NOT NULL DEFAULT 0,
+    total_size_bytes BIGINT NOT NULL DEFAULT 0,
+    running_count BIGINT NOT NULL DEFAULT 0,
+    vuln_critical BIGINT NOT NULL DEFAULT 0,
+    vuln_high BIGINT NOT NULL DEFAULT 0,
+    vuln_medium BIGINT NOT NULL DEFAULT 0,
+    vuln_low BIGINT NOT NULL DEFAULT 0,
+    vuln_status VARCHAR(32) NOT NULL DEFAULT 'unscanned',
+    tags_json MEDIUMTEXT NOT NULL,
+    workloads_json MEDIUMTEXT NOT NULL,
+    first_seen_at VARCHAR(64) NOT NULL DEFAULT '',
+    last_seen_at VARCHAR(64) NOT NULL DEFAULT '',
+    last_scan_run_id VARCHAR(64) NOT NULL DEFAULT '',
+    stale BIGINT NOT NULL DEFAULT 0,
+    updated_at VARCHAR(64) NOT NULL DEFAULT '',
+    UNIQUE KEY idx_image_repos_identity (identity_key),
+    KEY idx_image_repos_target (cluster, instance),
+    KEY idx_image_repos_project (project),
+    KEY idx_image_repos_registry (registry_id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE platform_skills (
@@ -449,7 +527,12 @@ CREATE TABLE audit_events (
     output_tokens BIGINT NOT NULL DEFAULT 0,
     total_tokens BIGINT NOT NULL DEFAULT 0,
     started_at_ms BIGINT NOT NULL DEFAULT 0,
+    username VARCHAR(128) NOT NULL DEFAULT '',
+    token_name VARCHAR(128) NOT NULL DEFAULT '',
+    client_ip VARCHAR(64) NOT NULL DEFAULT '',
+    user_agent VARCHAR(256) NOT NULL DEFAULT '',
     KEY idx_audit_action_id (action, id DESC, status),
+    KEY idx_audit_client_ip_id (client_ip, id DESC),
     KEY idx_audit_session_id (session, id DESC),
     KEY idx_audit_session_target_id (session, cluster, instance, id DESC),
     KEY idx_audit_started_ms (started_at_ms DESC, id DESC),
@@ -457,10 +540,12 @@ CREATE TABLE audit_events (
     KEY idx_audit_target_action_id (cluster, instance, action, id DESC, status),
     KEY idx_audit_target_id (cluster, instance, id DESC),
     KEY idx_audit_target_status_id (cluster, instance, status, id DESC, action),
+    KEY idx_audit_token_id (token_id, id DESC),
     KEY idx_audit_user_action_id (user_id, action, id DESC, status),
     KEY idx_audit_user_id (user_id, id DESC),
     KEY idx_audit_user_session_id (user_id, session, id DESC),
-    KEY idx_audit_user_status_id (user_id, status, id DESC, action)
+    KEY idx_audit_user_status_id (user_id, status, id DESC, action),
+    KEY idx_audit_username_id (username, id DESC)
 ) ENGINE=InnoDB;
 
 CREATE TABLE detached_tasks (
@@ -786,74 +871,6 @@ CREATE TABLE inspection_metric_points (
     KEY idx_inspection_metric_points_target (cluster, instance, collected_at_ms)
 ) ENGINE=InnoDB;
 
-CREATE TABLE inspection_plans (
-    id BIGINT PRIMARY KEY AUTO_INCREMENT,
-    name VARCHAR(128) NOT NULL,
-    owner VARCHAR(64) NOT NULL,
-    executor VARCHAR(64) NOT NULL,
-    timezone VARCHAR(64) NOT NULL,
-    weekday BIGINT NOT NULL CHECK (weekday BETWEEN 0 AND 6),
-    clock VARCHAR(32) NOT NULL,
-    next_due BIGINT NOT NULL,
-    active BIGINT NOT NULL DEFAULT 1,
-    FOREIGN KEY (executor) REFERENCES users(id),
-    KEY inspection_schedule (active, next_due)
-) ENGINE=InnoDB;
-
-CREATE TABLE inspection_runs (
-    id BIGINT PRIMARY KEY AUTO_INCREMENT,
-    plan_id BIGINT NOT NULL,
-    due BIGINT NOT NULL,
-    frozen BIGINT NOT NULL,
-    trigger_kind VARCHAR(32) NOT NULL CHECK (trigger_kind IN ('manual', 'scheduled', 'reconciled')),
-    FOREIGN KEY (plan_id) REFERENCES inspection_plans(id)
-) ENGINE=InnoDB;
-
-CREATE TABLE inspection_items (
-    id BIGINT PRIMARY KEY AUTO_INCREMENT,
-    run_id BIGINT NOT NULL,
-    asset_id VARCHAR(128) NOT NULL,
-    cluster VARCHAR(64) NOT NULL,
-    instance VARCHAR(64) NOT NULL,
-    cluster_id VARCHAR(64) NOT NULL,
-    check_id VARCHAR(64) NOT NULL,
-    generation BIGINT NOT NULL DEFAULT 1,
-    opened BIGINT NOT NULL,
-    deadline BIGINT NOT NULL,
-    status VARCHAR(32) NOT NULL,
-    reason TEXT NOT NULL,
-    repair TEXT NOT NULL,
-    repair_by VARCHAR(191) NOT NULL DEFAULT '',
-    repair_at BIGINT NOT NULL DEFAULT 0,
-    FOREIGN KEY (run_id) REFERENCES inspection_runs(id),
-    UNIQUE KEY inspection_items_run_asset (run_id, asset_id, cluster, instance, check_id),
-    KEY inspection_work (status, deadline, id)
-) ENGINE=InnoDB;
-
-CREATE TABLE inspection_receipts (
-    item_id BIGINT NOT NULL,
-    generation BIGINT NOT NULL,
-    actor VARCHAR(64) NOT NULL,
-    received BIGINT NOT NULL,
-    status VARCHAR(32) NOT NULL,
-    reason TEXT NOT NULL,
-    evidence TEXT NOT NULL,
-    digest VARCHAR(191) NOT NULL,
-    PRIMARY KEY (item_id, generation),
-    FOREIGN KEY (item_id) REFERENCES inspection_items(id)
-) ENGINE=InnoDB;
-
-CREATE TABLE inspection_scope (
-    plan_id BIGINT NOT NULL,
-    asset_id VARCHAR(128) NOT NULL,
-    cluster VARCHAR(64) NOT NULL,
-    instance VARCHAR(64) NOT NULL,
-    cluster_id VARCHAR(64) NOT NULL,
-    check_id VARCHAR(64) NOT NULL,
-    PRIMARY KEY (plan_id, asset_id, cluster, instance, check_id),
-    FOREIGN KEY (plan_id) REFERENCES inspection_plans(id)
-) ENGINE=InnoDB;
-
 CREATE TABLE machine_diagnostic_bindings (
     asset_id VARCHAR(128) PRIMARY KEY,
     cluster VARCHAR(64) NOT NULL,
@@ -880,7 +897,7 @@ CREATE TABLE asset_monitor_series (
     cluster VARCHAR(64) NOT NULL,
     instance VARCHAR(64) NOT NULL,
     namespace VARCHAR(128) NOT NULL,
-    type VARCHAR(32) NOT NULL CHECK (type IN ('machine', 'os', 'kernel', 'process', 'container', 'app', 'database')),
+    type VARCHAR(32) NOT NULL CHECK (type IN ('machine', 'os', 'kernel', 'process', 'container', 'app', 'database', 'namespace')),
     asset_id VARCHAR(128) NOT NULL,
     origin VARCHAR(32) NOT NULL CHECK (origin IN ('k8s_top', 'agent_host', 'container_stats', 'app_probe', 'exporter')),
     metric VARCHAR(32) NOT NULL CHECK (metric IN (
@@ -946,6 +963,8 @@ CREATE TABLE tokens (
     revoked_at TEXT NOT NULL,
     created_at TEXT NOT NULL,
     issued_via VARCHAR(32) NOT NULL DEFAULT '',
+    last_used_at VARCHAR(64) NOT NULL DEFAULT '',
+    last_used_ip VARCHAR(64) NOT NULL DEFAULT '',
     FOREIGN KEY (user_id) REFERENCES users(id),
     KEY idx_tokens_kind (kind)
 ) ENGINE=InnoDB;
@@ -1092,6 +1111,19 @@ CREATE TABLE inventory_machine_login_accounts (
     UNIQUE KEY inventory_machine_login_version (version_id)
 ) ENGINE=InnoDB;
 
+CREATE TABLE inventory_machine_credentials (
+    asset_id VARCHAR(128) NOT NULL,
+    credential_id VARCHAR(64) NOT NULL,
+    ssh_port BIGINT NOT NULL DEFAULT 22 CHECK (ssh_port BETWEEN 1 AND 65535),
+    username VARCHAR(128) NOT NULL DEFAULT '',
+    updated_by VARCHAR(64) NOT NULL DEFAULT '',
+    updated_at VARCHAR(64) NOT NULL DEFAULT '',
+    PRIMARY KEY (asset_id),
+    FOREIGN KEY (asset_id) REFERENCES inventory_machines(asset_id) ON DELETE CASCADE,
+    FOREIGN KEY (credential_id) REFERENCES credentials(id),
+    KEY idx_inventory_machine_credentials_cred (credential_id, asset_id)
+) ENGINE=InnoDB;
+
 CREATE TABLE inventory_machine_login_key (
     singleton BIGINT PRIMARY KEY AUTO_INCREMENT,
     key_mac VARCHAR(191) NOT NULL
@@ -1192,17 +1224,6 @@ CREATE TABLE inventory_machine_tags (
     KEY inventory_machine_tags_by_tag (tag, asset_id)
 ) ENGINE=InnoDB;
 
-CREATE TABLE personal_asset_records (
-    owner VARCHAR(64) NOT NULL,
-    kind VARCHAR(32) NOT NULL,
-    asset_id VARCHAR(128) NOT NULL,
-    name VARCHAR(128) NOT NULL,
-    environment VARCHAR(64) NOT NULL,
-    revision BIGINT NOT NULL,
-    PRIMARY KEY (owner, kind, asset_id),
-    FOREIGN KEY (owner) REFERENCES users(id)
-) ENGINE=InnoDB;
-
 -- ===========================================================================
 -- Triggers
 --
@@ -1216,10 +1237,6 @@ CREATE TABLE personal_asset_records (
 --     trigger did), because a MySQL trigger cannot portably distinguish the
 --     two without application help. The application already deletes
 --     diagnostics explicitly before re-targeting (see asset_monitor_store).
---   * inspection_cycle: the SQLite partial UNIQUE INDEX on
---     inspection_runs(plan_id, due) WHERE trigger_kind='manual' becomes
---     BEFORE INSERT/UPDATE enforcer triggers, because MySQL cannot express a
---     conditional unique index.
 -- ===========================================================================
 
 DELIMITER ;;
@@ -1348,29 +1365,6 @@ BEGIN
         WHERE series_id = NEW.series_id AND state = 'open'
           AND NOT (series_id = NEW.series_id AND opened_ms = NEW.opened_ms)) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'one open alert per series';
-    END IF;
-END;;
-
--- Replaces SQLite's expression UNIQUE INDEX on inspection_runs(plan_id, due,
--- (trigger_kind='manual')), which made the triple unique only among manual
--- runs. A plain MySQL index cannot express that; enforce it with triggers.
-CREATE TRIGGER inspection_cycle_insert BEFORE INSERT ON inspection_runs
-FOR EACH ROW
-BEGIN
-    IF NEW.trigger_kind = 'manual' AND EXISTS (SELECT 1 FROM inspection_runs
-        WHERE plan_id = NEW.plan_id AND due = NEW.due AND trigger_kind = 'manual'
-          AND id <> NEW.id) THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'duplicate manual inspection cycle';
-    END IF;
-END;;
-
-CREATE TRIGGER inspection_cycle_update BEFORE UPDATE ON inspection_runs
-FOR EACH ROW
-BEGIN
-    IF NEW.trigger_kind = 'manual' AND EXISTS (SELECT 1 FROM inspection_runs
-        WHERE plan_id = NEW.plan_id AND due = NEW.due AND trigger_kind = 'manual'
-          AND id <> NEW.id) THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'duplicate manual inspection cycle';
     END IF;
 END;;
 

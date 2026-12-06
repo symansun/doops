@@ -210,10 +210,10 @@ func TestGatewayMySQLRuntimeStartup(t *testing.T) {
 	if edgeVersions != 1 {
 		t.Errorf("edge_route_revision holds %d rows, want exactly 1", edgeVersions)
 	}
-	inspectScript := filepath.Join(dataDir, "skills", "inspect-vm-host", "scripts", "inspect.sh")
+	inspectScript := filepath.Join(dataDir, "skills", "inspect-host", "scripts", "inspect.sh")
 	info, err := os.Stat(inspectScript)
 	if err != nil {
-		t.Fatalf("the seeded inspect-vm-host package is not on disk: %v", err)
+		t.Fatalf("the seeded inspect-host package is not on disk: %v", err)
 	}
 	if info.Mode().Perm()&0111 == 0 {
 		t.Errorf("%s mode = %v, want an executable bit", inspectScript, info.Mode().Perm())

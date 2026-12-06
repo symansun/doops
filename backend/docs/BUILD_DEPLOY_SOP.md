@@ -63,12 +63,10 @@ CLI 安装必须把 Release Asset 内嵌 commit 对应的 skill/docs 一起安�
 自动释放锁，不能删除 `.lock` 文件强行接管。首次升级到此版本必须先停止未实现该锁
 的旧服务；这不是跨主机分布式租约。
 
-Gateway 默认开启开放注册（对尚未确认过 enrollment 的 target 免密钥可接入并接收凭据），
-同时保留对已确认 enrollment 目标的强校验（详见 [DOOPS_GATEWAY_TUNNEL.md](DOOPS_GATEWAY_TUNNEL.md)）。
-需要强制所有 Agent 都携带注册密钥时，在 `/etc/doops-gateway.env` 设置
-`DOOPS_REQUIRE_AGENT_ENROLLMENT=1`（或启动参数 `-require-agent-enrollment`）；部署脚本用
-`--require-agent-enrollment` 幂等写入。若需恢复默认开放注册，使用
-`--allow-open-agent-registration` 移除 `DOOPS_REQUIRE_AGENT_ENROLLMENT`；若仅需在开放注册模式下禁止向未登记 Agent 投递凭据，
+Gateway 默认要求所有 Agent 携带目标 enrollment token。
+需要显式开启迁移期开放注册时，在 `/etc/doops-gateway.env` 设置
+`DOOPS_REQUIRE_AGENT_ENROLLMENT=0`（或启动参数 `-allow-open-agent-registration`）；部署脚本用
+`--allow-open-agent-registration` 幂等写入。若仅需在开放注册模式下禁止向未登记 Agent 投递凭据，
 使用 `--require-enrolled-credential-delivery`（对应 `DOOPS_REQUIRE_ENROLLED_CREDENTIAL_DELIVERY=1`）。
 不传上述开关时，部署脚本保持目标主机既有 `/etc/doops-gateway.env` 策略不变。
 
@@ -94,7 +92,7 @@ bash scripts/deploy-gateway.sh \
 - **公开 GitHub 仓库与私有运维资产严格隔离**：公开仓库只保留通用代码、SOP、脚本与占位符（如 `<gateway-ssh-host>`、`<private-gateway-domain>`、`203.0.113.10`）；私有环境域名、公网 IP、云数据库地址、SSH 配置、密钥与环境档案只保存在目标宿主机受限文件（如 `/etc/doops-gateway.env` 与 `/root/doops-ops/DEPLOYMENT_NOTES.md`，权限 `0600`）及私有 CNB 流水线/镜像仓库中，严禁提交到公开 GitHub 的代码、脚本、测试、文档、台账或提交信息。
 - SSH 地址与用户：由运维密钥库或宿主机本地档案保管，文档、示例和提交信息只保留占位符。
 - 公共示例 Gateway URL：`https://doops.l8ai.cn`
-- 私有 Gateway（`https://<private-gateway-domain>`）默认遵循开放注册策略（已确认 enrollment 的生产目标继续强制校验 token，新目标可直接接入并下发凭据）；如需按安全策略收紧为全量必须注册密钥，发布时追加 `--require-agent-enrollment`，恢复默认开放注册时使用 `--allow-open-agent-registration --allow-unenrolled-credential-delivery`。
+- 私有 Gateway（`https://<private-gateway-domain>`）默认要求所有 Agent 使用 enrollment token。迁移期如需开放注册，显式使用 `--allow-open-agent-registration --allow-unenrolled-credential-delivery`，完成目标身份核验后再恢复严格模式。
 - SSH 凭据、生产 IP、私有域名、数据库端点和登录用户禁止写入公开仓库、日志、提交信息和文档正文。
 
 这条脚本只走 SSH/SCP，在宿主机真实 root 下完成：

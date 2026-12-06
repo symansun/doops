@@ -69,6 +69,17 @@ type GatewayStore struct {
 	auditDocMode  string
 	auditDocMu    sync.Mutex
 	auditInFlight map[int64]AuditEvent
+
+	// Throttled token last-used tracking avoids write amplification on hot
+	// authenticated endpoints while still recording IP changes immediately.
+	tokenUsageMu       sync.Mutex
+	tokenUsageLast     map[string]tokenUsageStamp
+	tokenUsageInterval time.Duration
+}
+
+type tokenUsageStamp struct {
+	at time.Time
+	ip string
 }
 
 // StoreBackend names the backend the store actually opened. Startup logging

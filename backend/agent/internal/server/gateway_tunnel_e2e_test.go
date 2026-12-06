@@ -9,8 +9,8 @@ package server
 //   - a real Agent tunnel client: the same (*Gateway).ServeGatewayWebSocketConnWithReady
 //     that cmd/agent drives, connected over a real gorilla/websocket socket to
 //     /v1/agent/connect with a target-bound enrollment token,
-//   - a real Skill package (skills_builtin/inspect-vm-host) synced through
-//     doops_skill_sync and executed through doops_shell,
+//   - a real Skill package (skills_builtin/inspect-host) synced through
+//     doops_skill_sync and executed through doops_agent_prompt,
 //   - real artifact files on disk and real metric rows read back through
 //     GET /v1/monitor/runs/<id> and GET /v1/monitor/metrics.
 //
@@ -41,7 +41,7 @@ import (
 const (
 	tunnelE2ECluster  = "dev"
 	tunnelE2EInstance = "local"
-	tunnelE2ESkill    = "inspect-vm-host"
+	tunnelE2ESkill    = "inspect-host"
 )
 
 // tunnelE2EStartAgent runs the production Agent tunnel runtime against the
@@ -79,9 +79,7 @@ func tunnelE2EStartAgent(t *testing.T, f *executionLifecycleFixture, cluster, in
 func tunnelE2EEnv(t *testing.T) (*executionLifecycleFixture, CreatedToken, func()) {
 	t.Helper()
 	t.Setenv("DOOPS_AGENT_SKILLS_ROOT", t.TempDir())
-	// A local runner has no AI endpoint. If a package silently fell back to the
-	// AI-driven dispatch mode, the run must fail here instead of hanging.
-	t.Setenv("DO_AGENT_URL", "http://127.0.0.1:1")
+	manifestTestACP(t)
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{RequireAgentEnrollment: true})
 	f.httpTimeout = 120 * time.Second
 	operator := f.user(t, "tunnel-e2e-op", ScopeGrant{Cluster: tunnelE2ECluster, Instance: tunnelE2EInstance})
@@ -167,8 +165,8 @@ func TestGatewayTunnelE2ESkillRunRoundTrip(t *testing.T) {
 	if item.AssetID != tunnelE2ESkill || item.AssetKind != "skill" || item.Strategy != "skill:"+tunnelE2ESkill {
 		t.Fatalf("run item is not bound to the dispatched Skill: asset_id=%q kind=%q strategy=%q", item.AssetID, item.AssetKind, item.Strategy)
 	}
-	if item.CollectorMethod != "skill_script" {
-		t.Fatalf("collector method = %q, want skill_script (evidence=%+v)", item.CollectorMethod, item.Evidence)
+	if item.CollectorMethod != "agent_skill" {
+		t.Fatalf("collector method = %q, want agent_skill (evidence=%+v)", item.CollectorMethod, item.Evidence)
 	}
 	if item.Evidence["synced"] != true {
 		t.Fatalf("the Skill package was not materialized on the Agent: %+v", item.Evidence)

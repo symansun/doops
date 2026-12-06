@@ -82,7 +82,7 @@ func TestSQLiteStartupAutoMigratesAllAssetTablesAndRoutes(t *testing.T) {
 		return out
 	}
 
-	// All asset, monitoring, inspection, catalog, and workspace GET routes must
+	// All asset, monitoring, catalog, and workspace GET routes must
 	// respond 200 immediately on a freshly started SQLite Gateway with zero manual SQL.
 	for _, path := range []string{
 		"/v1/assets/machines",
@@ -93,8 +93,6 @@ func TestSQLiteStartupAutoMigratesAllAssetTablesAndRoutes(t *testing.T) {
 		"/v1/assets/topology",
 		"/v1/assets/coverage?baseline_id=live",
 		"/v1/assets/monitor?view=alerts",
-		"/v1/assets/inspections",
-		"/v1/assets/records?kind=database",
 		"/v1/assets/catalog?kind=database",
 		"/v1/assets/cluster-profiles",
 		"/v1/assets/workspace?view=directory",
@@ -319,7 +317,7 @@ func TestSQLiteStartupUpgradesLegacyAssetMonitorSeriesSchema(t *testing.T) {
 	if _, err := rawDB.Exec(`
 CREATE TABLE asset_monitor_series (
  id INTEGER PRIMARY KEY, cluster TEXT NOT NULL, instance TEXT NOT NULL, namespace TEXT NOT NULL,
- type TEXT NOT NULL CHECK(type IN ('machine','os','kernel','process','app','database')),
+ type TEXT NOT NULL CHECK(type IN ('machine','os','kernel','process','container','app','database','namespace')),
  asset_id TEXT NOT NULL, origin TEXT NOT NULL CHECK(origin IN ('k8s_top','exporter')),
  metric TEXT NOT NULL CHECK(metric IN ('cpu','memory','gpu','network','requests','storage')),
  UNIQUE(cluster,instance,type,asset_id,namespace,origin,metric)

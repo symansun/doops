@@ -157,6 +157,7 @@ GATEWAY_CONTRACT_TEST = r'''
 package server
 
 import (
+    "context"
     "encoding/json"
     "os"
     "reflect"
@@ -180,7 +181,7 @@ func TestSQLDocumentationContract(t *testing.T) {
     }
     if err := json.Unmarshal(raw, &cases); err != nil { t.Fatal(err) }
     t.Run("documented MCP tools are registered and model-visible", func(t *testing.T) {
-        tools, err := mcpToolsForDomain(mcpDomainDoSQL)
+        tools, err := mcpToolsForDomainContext(context.Background(), mcpDomainDoSQL)
         if err != nil { t.Fatal(err) }
         var names []string
         for _, tool := range tools {
@@ -191,7 +192,7 @@ func TestSQLDocumentationContract(t *testing.T) {
                 modes = []bool{true}
             }
             for _, apply := range modes {
-                if !sliceContainsString(doagentAllowedTools(apply, "dosql", false), "mcp_dosql_"+name) {
+                if !sliceContainsString(doagentAllowedTools(apply, "dosql", false, ""), "mcp_dosql_"+name) {
                     t.Fatalf("registered tool %q unavailable to DoSql (apply=%v)", name, apply)
                 }
             }

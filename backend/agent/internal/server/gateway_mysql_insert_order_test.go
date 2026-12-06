@@ -25,8 +25,6 @@ var gatewayMySQLUnlistedInsertSites = map[string]int{}
 // behavior-preserving, because each value still lands in the column it landed in
 // before. Dropping or reordering a name now changes the binding and fails here.
 var gatewayMySQLPositionalInsertSites = map[string]int{
-	"inspection_receipts":        2, // 8 values: item, generation, actor, received, status, reason, evidence, digest
-	"inspection_scope":           1, // 6 values: plan, asset, cluster, instance, cluster_id, check
 	"inventory_cluster_profiles": 3, // 6 values: asset, name, environment, contact, created_by, revision
 }
 

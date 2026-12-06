@@ -46,7 +46,40 @@ func TestCatalogBusinessWorkflows(t *testing.T) {
 		return v.ID
 	}
 	entry := map[string]any{"kind": "database", "op": "create", "name": "orders", "details": map[string]string{"engine": "PostgreSQL", "host": "db.example.test", "port": "5432", "database": "orders"}}
+	entry["attributes"] = map[string]any{
+		"tier":     "gold",
+		"replicas": 3,
+		"labels":   []any{"critical", "billing"},
+		"capacity": map[string]any{"unit": "GiB", "value": 256},
+	}
 	id := idOf(call(f.user, "catalog", entry, 200))
+	var created struct {
+		Details    map[string]string `json:"details"`
+		Attributes map[string]any    `json:"attributes"`
+	}
+	var listed struct {
+		Records []struct {
+			ID         string            `json:"id"`
+			Details    map[string]string `json:"details"`
+			Attributes map[string]any    `json:"attributes"`
+		} `json:"records"`
+	}
+	if err := json.Unmarshal([]byte(call(f.user, "catalog?kind=database", nil, 200)), &listed); err != nil {
+		t.Fatal(err)
+	}
+	for _, record := range listed.Records {
+		if record.ID == id {
+			created.Details = record.Details
+			created.Attributes = record.Attributes
+		}
+	}
+	if created.Attributes == nil && len(listed.Records) > 0 {
+		created.Details = listed.Records[0].Details
+		created.Attributes = listed.Records[0].Attributes
+	}
+	if created.Details["tier"] != "gold" || created.Attributes["replicas"] == nil {
+		t.Fatalf("dynamic attributes were not preserved: details=%+v attributes=%+v", created.Details, created.Attributes)
+	}
 	call(f.user, "catalog", entry, 409)
 	if strings.Contains(call(f.admin, "catalog?kind=database", nil, 200), id) {
 		t.Fatal("private pending record visible")

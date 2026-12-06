@@ -2,7 +2,7 @@
 
 | 操作 | Gateway 权限与取数范围 |
 | --- | --- |
-| `GET /v1/assets/monitor` | 有效用户凭据和对应 `cluster`、`instance` 的读取授权。指定 `cluster_id` 时还会检查集群台账绑定。 |
+| `GET /v1/assets/monitor` | 有效用户凭据和对应 `cluster`、`instance` 的读取授权。指定 `cluster_id` 时还会检查集群资产绑定。 |
 | `POST`，`action=collect` | 普通账号可对获授的在线目标指定一个命名空间。Gateway 通过该目标的 Agent 执行固定的 `kubectl top pods --namespace …`，需要指标服务可用且 Agent 身份能读取该命名空间的 Pod 指标。结果为 Pod CPU 和内存。用户的目标授权本身不细分 namespace。 |
 | `POST`，`action=ingest` 或 `rule` | 要求有效的平台管理员用户凭据和已登记、未归档的目标。普通账号即使能读取该目标，写入仍返回 403。管理员身份在 Gateway 中涵盖所有目标。 |
 

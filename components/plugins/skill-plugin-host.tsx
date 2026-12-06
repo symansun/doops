@@ -64,6 +64,7 @@ import {
 import { AgentRunOutput } from "@/components/agent-run-output"
 import { InspectionArtifactViewer } from "@/components/inspection-artifact-viewer"
 import { GpuGovernanceWorkbench } from "@/components/plugins/gpu-workbench-view"
+import { AssetInventoryWorkbench } from "@/components/plugins/asset-inventory-workbench"
 import { InlineCatalogManager } from "@/components/plugins/inline-catalog-manager"
 import { MachineTagSyncCard } from "@/components/plugins/machine-tag-sync-card"
 import { CONSOLE_NAV_ICONS } from "@/components/plugins/registry"
@@ -568,7 +569,7 @@ export function SkillPluginHost({
   const { liveViews, reportViews } = splitPluginViewsForTabs(views)
   const hasOperationsTab = actions.length > 0 || agentPresets.length > 0 || askPresets.length > 0
   const primaryAiPrompt = agentPresets[0]?.prompt || askPresets[0]?.prompt
-  const isGpuWorkbench = skillSlug === "gpu-governance"
+  const hasMachineTagSync = manifest.ui.slots.machine_tag_sync?.enabled === true
   const activeTargetLabel = activeItem
     ? `${activeItem.cluster}/${activeItem.instance}`
     : scopedTarget?.key || (targetScope && targetScope !== "all_online" ? targetScope : `全部在线节点 (${onlineTargets.length})`)
@@ -847,35 +848,28 @@ export function SkillPluginHost({
                 />
               ) : (
                 <div className="space-y-4">
-                  <MachineTagSyncCard
-                    session={session}
-                    cluster={activeItem.cluster}
-                    instance={activeItem.instance}
-                    artifactJson={activeItem.artifact_json}
-                  />
-                  {isGpuWorkbench ? (
-                    <GpuGovernanceWorkbench
+                  {hasMachineTagSync && (
+                    <MachineTagSyncCard
+                      session={session}
+                      cluster={activeItem.cluster}
+                      instance={activeItem.instance}
                       artifactJson={activeItem.artifact_json}
-                      targetLabel={`${activeItem.cluster}/${activeItem.instance}`}
+                    />
+                  )}
+                  {liveViews.map((view, idx) => (
+                    <SkillPluginViewBlock
+                      key={`${view.type}-${idx}`}
+                      session={session}
+                      skillSlug={skillSlug}
+                      view={view}
+                      item={activeItem}
+                      metricsMap={metricsMap}
+                      charts={parsedCharts}
+                      actions={actions}
                       hasActions={actions.length > 0}
                       onSelectResource={handleSelectResourceForAction}
                     />
-                  ) : (
-                    liveViews.map((view, idx) => (
-                      <SkillPluginViewBlock
-                        key={`${view.type}-${idx}`}
-                        session={session}
-                        skillSlug={skillSlug}
-                        view={view}
-                        item={activeItem}
-                        metricsMap={metricsMap}
-                        charts={parsedCharts}
-                        actions={actions}
-                        hasActions={actions.length > 0}
-                        onSelectResource={handleSelectResourceForAction}
-                      />
-                    ))
-                  )}
+                  ))}
                 </div>
               )}
             </div>
@@ -1075,8 +1069,16 @@ export function SkillPluginHost({
                 </div>
               )}
 
+              {reportViews.some((view) => view.type === "asset_inventory") && (
+                <AssetInventoryWorkbench
+                  session={session}
+                  sessionId={sessionId}
+                  target={resolvedCredentialTarget}
+                  view={reportViews.find((view) => view.type === "asset_inventory")!}
+                />
+              )}
               {activeItem ? (
-                reportViews.map((view, idx) => (
+                reportViews.filter((view) => view.type !== "asset_inventory").map((view, idx) => (
                   <SkillPluginViewBlock
                     key={`${view.type}-${idx}`}
                     session={session}
@@ -1231,6 +1233,27 @@ function SkillPluginViewBlock({
       <SkillPluginFindingsSection
         title={view.title || "风险发现与覆盖缺口"}
         artifactJson={item.artifact_json}
+      />
+    )
+  }
+
+  if (view.type === "gpu_workbench") {
+    return (
+      <GpuGovernanceWorkbench
+        artifactJson={item.artifact_json}
+        targetLabel={`${item.cluster}/${item.instance}`}
+        hasActions={Boolean(hasActions)}
+        onSelectResource={onSelectResource}
+      />
+    )
+  }
+
+  if (view.type === "asset_inventory") {
+    return (
+      <AssetInventoryWorkbench
+        session={session}
+        target={{ cluster: item.cluster, instance: item.instance, key: `${item.cluster}/${item.instance}` }}
+        view={view}
       />
     )
   }

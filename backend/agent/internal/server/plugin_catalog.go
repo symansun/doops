@@ -193,7 +193,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 			{
 				ID:          "host-security-ops",
 				Name:        "主机与安全合规运维",
-				Description: "面向纯物理机/虚机机群的资源监控、补丁合规与安全巡检，彻底隐藏 K8s 与镜像模块。",
+				Description: "面向主机机群的资源监控、补丁合规与安全巡检，彻底隐藏 K8s 与镜像模块。",
 				Defaults: []string{
 					"doops.inspection",
 					"doops.cmdb",
@@ -216,7 +216,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 				Category:       "observability",
 				NavIDs:         []string{"situational-awareness", "resource-monitor", "platform-monitor"},
 				TargetTabs:     []string{"monitor"},
-				RequiredSkills: []string{"inspect-vm-host"},
+				RequiredSkills: []string{"inspect-host"},
 				RequiredMCP:    []string{},
 			},
 			{
@@ -283,7 +283,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 				Category:       "infrastructure",
 				NavIDs:         []string{"ledger-machines", "ledger-systems"},
 				TargetTabs:     []string{},
-				RequiredSkills: []string{"inspect-vm-host"},
+				RequiredSkills: []string{"inspect-host"},
 				RequiredMCP:    []string{},
 			},
 			{

@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 
 MAX_PAYLOAD_BYTES = 200 * 1024  # spec L28 单条产物硬上限 256 KiB，预留保护余量
 HARD_CAP_BYTES = 256 * 1024  # spec L28 单条产物硬上限（整条 stdout，含 Markdown 正文）
-TRIM_LIST_KEYS = ("abnormal_pods", "unready_workloads", "checks", "node_usage", "pod_usage")
+TRIM_LIST_KEYS = ("abnormal_pods", "unready_workloads", "checks", "node_usage", "pod_usage", "namespace_usage", "asset_inventory")
 
 def _target_identity():
     """消费平台注入的目标身份（monitor_engine_runner.go:938-953）；缺失时保持 null，不编造。"""
@@ -146,6 +146,25 @@ def parse_mem_bytes(tok):
             return int(round(float(tok[:-len(suf)]) * mult))
     return int(float(tok))
 
+def parse_quantity(tok):
+    if tok is None:
+        return None
+    tok = str(tok).strip()
+    if not tok:
+        return None
+    if tok.endswith("m"):
+        return int(round(float(tok[:-1])))
+    for suffix, multiplier in (
+        ("Ki", 1024), ("Mi", 1024 ** 2), ("Gi", 1024 ** 3), ("Ti", 1024 ** 4),
+        ("K", 1000), ("M", 1000 ** 2), ("G", 1000 ** 3), ("T", 1000 ** 4),
+    ):
+        if tok.endswith(suffix):
+            return int(round(float(tok[:-len(suffix)]) * multiplier))
+    try:
+        return int(float(tok))
+    except ValueError:
+        return None
+
 def collect_usage():
     """metrics-server 实时用量（kubectl top）。返回 (nodes, pods_agg, reason)；reason 说明缺哪一步。"""
     out, err = krun(["top", "nodes", "--no-headers"])
@@ -171,8 +190,9 @@ def collect_usage():
     pout, perr = krun(["top", "pods", "-A", "--no-headers"])
     if pout is None:
         return nodes_use, None, "kubectl top pods 失败：%s（节点用量已采集，Pod 用量缺失）" % perr[:160]
-    agg = {"with_usage": 0, "cpu_millicores": 0, "memory_bytes": 0, "pods": []}
+    agg = {"with_usage": 0, "cpu_millicores": 0, "memory_bytes": 0, "pods": [], "namespace_usage": []}
     pod_rows = []
+    namespace_rows = {}
     for line in pout.splitlines():
         parts = line.split()
         if len(parts) < 4:
@@ -189,10 +209,19 @@ def collect_usage():
                 "cpu_millicores": cpu_m,
                 "memory_bytes": mem_b,
             })
+            row = namespace_rows.setdefault(parts[0], {"namespace": parts[0], "cpu_millicores": 0, "memory_bytes": 0, "pod_count": 0})
+            row["cpu_millicores"] += cpu_m
+            row["memory_bytes"] += mem_b
+            row["pod_count"] += 1
         except ValueError:
             continue
     pod_rows.sort(key=lambda r: (r["cpu_millicores"], r["memory_bytes"]), reverse=True)
     agg["pods"] = pod_rows[:40]
+    agg["namespace_usage"] = sorted(
+        namespace_rows.values(),
+        key=lambda r: (r["cpu_millicores"], r["memory_bytes"]),
+        reverse=True,
+    )
     return nodes_use, agg, ""
 
 nodes_doc, err = kget(["get", "nodes", "-o", "json"])
@@ -211,20 +240,49 @@ if nodes_doc is None:
 
 nodes = nodes_doc.get("items") or []
 not_ready_nodes = []
+pressured_nodes = []
+node_capacity_cpu = 0
+node_capacity_memory = 0
+node_capacity_pods = 0
+node_capacity_complete = True
 for n in nodes:
-    name = (n.get("metadata") or {}).get("name", "")
+    meta = n.get("metadata") or {}
+    name = meta.get("name", "")
     conds = {c.get("type"): c.get("status") for c in ((n.get("status") or {}).get("conditions") or [])}
     if conds.get("Ready") != "True":
         not_ready_nodes.append(name)
+    if any(conds.get(key) == "True" for key in ("MemoryPressure", "DiskPressure", "PIDPressure")):
+        pressured_nodes.append(name)
+    alloc = (n.get("status") or {}).get("allocatable") or {}
+    cpu = parse_quantity(alloc.get("cpu"))
+    memory = parse_quantity(alloc.get("memory"))
+    pod_capacity = parse_quantity(alloc.get("pods"))
+    if cpu is None or memory is None or pod_capacity is None:
+        node_capacity_complete = False
+    else:
+        node_capacity_cpu += cpu
+        node_capacity_memory += memory
+        node_capacity_pods += pod_capacity
 
-pods_doc, _ = kget(["get", "pods", "-A", "-o", "json"])
+namespaces_doc, namespaces_err = kget(["get", "namespaces", "-o", "json"])
+namespace_count = len((namespaces_doc or {}).get("items") or [])
+
+pods_doc, pods_err = kget(["get", "pods", "-A", "-o", "json"])
 pods = (pods_doc or {}).get("items") or []
 bad_pods = []
+pending_pods = 0
+failed_pods = 0
+pod_restart_total = 0
 for p in pods:
     meta = p.get("metadata") or {}
     st = p.get("status") or {}
     phase = st.get("phase", "")
     restarts = sum(int(cs.get("restartCount") or 0) for cs in (st.get("containerStatuses") or []))
+    pod_restart_total += restarts
+    if phase == "Pending":
+        pending_pods += 1
+    elif phase == "Failed":
+        failed_pods += 1
     reason = ""
     for cs in (st.get("containerStatuses") or []):
         w = (cs.get("state") or {}).get("waiting") or {}
@@ -234,22 +292,129 @@ for p in pods:
     if phase not in ("Running", "Succeeded") or restarts >= 5 or reason in ("CrashLoopBackOff", "OOMKilled", "ImagePullBackOff", "ErrImagePull"):
         bad_pods.append({"namespace": meta.get("namespace", ""), "pod": meta.get("name", ""), "phase": phase, "restarts": restarts, "reason": reason or phase, "status": "critical" if reason in ("CrashLoopBackOff", "OOMKilled") else "warning"})
 
-wl_doc, _ = kget(["get", "deployments,statefulsets", "-A", "-o", "json"])
-unready_wl = []
-for w in ((wl_doc or {}).get("items") or []):
-    desired = int((w.get("spec") or {}).get("replicas") or 0)
-    ready = int((w.get("status") or {}).get("readyReplicas") or 0)
-    if desired > 0 and ready < desired:
-        meta = w.get("metadata") or {}
-        unready_wl.append({"kind": w.get("kind", ""), "namespace": meta.get("namespace", ""), "name": meta.get("name", ""), "ready": f"{ready}/{desired}", "status": "warning"})
+wl_doc, wl_err = kget(["get", "deployments,statefulsets,daemonsets", "-A", "-o", "json"])
+workloads = ((wl_doc or {}).get("items") or [])
 
-pvc_doc, _ = kget(["get", "pvc", "-A", "-o", "json"])
-unbound_pvcs = [f"{(x.get('metadata') or {}).get('namespace','')}/{(x.get('metadata') or {}).get('name','')}" for x in ((pvc_doc or {}).get("items") or []) if (x.get("status") or {}).get("phase") != "Bound"]
+def controller_inventory_row(w):
+    meta = w.get("metadata") or {}
+    spec = w.get("spec") or {}
+    status = w.get("status") or {}
+    kind = w.get("kind", "")
+    if kind == "DaemonSet":
+        desired = status.get("desiredNumberScheduled")
+        ready = status.get("numberReady")
+        available = status.get("numberAvailable")
+        updated = status.get("updatedNumberScheduled")
+    else:
+        desired = spec.get("replicas")
+        ready = status.get("readyReplicas")
+        available = status.get("availableReplicas")
+        updated = status.get("updatedReplicas")
+    values = (desired, ready, available, updated)
+    known = all(isinstance(value, (int, float)) for value in values)
+    if not known:
+        health = "unknown"
+    elif desired == 0 and ready == 0:
+        health = "scaled-to-zero"
+    elif ready < desired or (available is not None and available < desired):
+        health = "warning"
+    else:
+        health = "healthy"
+    return {
+        "kind": kind,
+        "namespace": meta.get("namespace", ""),
+        "name": meta.get("name", ""),
+        "desired": desired,
+        "ready": ready,
+        "available": available,
+        "updated": updated,
+        "status": health,
+    }
 
-ev_doc, _ = kget(["get", "events", "-A", "--field-selector", "type=Warning", "-o", "json"])
+workload_inventory = [controller_inventory_row(w) for w in workloads]
+unready_wl = [
+    {
+        "kind": row["kind"],
+        "namespace": row["namespace"],
+        "name": row["name"],
+        "ready": f'{row["ready"]}/{row["desired"]}',
+        "status": "warning",
+    }
+    for row in workload_inventory
+    if row["status"] == "warning"
+]
+
+pvc_doc, pvc_err = kget(["get", "pvc", "-A", "-o", "json"])
+pvcs = ((pvc_doc or {}).get("items") or [])
+unbound_pvcs = [f"{(x.get('metadata') or {}).get('namespace','')}/{(x.get('metadata') or {}).get('name','')}" for x in pvcs if (x.get("status") or {}).get("phase") != "Bound"]
+
+ev_doc, ev_err = kget(["get", "events", "-A", "--field-selector", "type=Warning", "-o", "json"])
 warn_events = len((ev_doc or {}).get("items") or [])
 
-node_st = "critical" if not_ready_nodes else "pass"
+workload_extra_doc, workload_extra_err = kget(["get", "jobs,cronjobs", "-A", "-o", "json"])
+workload_extra = (workload_extra_doc or {}).get("items") or []
+services_doc, services_err = kget(["get", "services", "-A", "-o", "json"])
+services = (services_doc or {}).get("items") or []
+ingresses_doc, ingresses_err = kget(["get", "ingresses", "-A", "-o", "json"])
+ingresses = (ingresses_doc or {}).get("items") or []
+collection_errors = []
+for resource, error in (
+    ("Namespace", namespaces_err), ("Pod", pods_err), ("Controller", wl_err),
+    ("PVC", pvc_err), ("Warning 事件", ev_err), ("Job/CronJob", workload_extra_err),
+    ("Service", services_err), ("Ingress", ingresses_err),
+):
+    if error:
+        collection_errors.append({"resource": resource, "detail": error[:180]})
+extra_workload_counts = {}
+for item in workload_extra:
+    kind = item.get("kind", "")
+    extra_workload_counts[kind] = extra_workload_counts.get(kind, 0) + 1
+
+def batch_inventory_row(item):
+    meta = item.get("metadata") or {}
+    spec = item.get("spec") or {}
+    status = item.get("status") or {}
+    kind = item.get("kind", "")
+    if kind == "Job":
+        desired = spec.get("completions")
+        ready = status.get("succeeded")
+        available = status.get("active")
+        updated = None
+        if status.get("failed"):
+            health = "failed"
+        elif status.get("active"):
+            health = "running"
+        elif desired is not None and ready == desired:
+            health = "healthy"
+        elif status:
+            health = "warning"
+        else:
+            health = "unknown"
+    else:
+        desired = None
+        ready = None
+        available = len(status.get("active") or [])
+        updated = None
+        if spec.get("suspend"):
+            health = "suspended"
+        elif status.get("lastScheduleTime"):
+            health = "running" if available else "healthy"
+        else:
+            health = "unknown"
+    return {
+        "kind": kind,
+        "namespace": meta.get("namespace", ""),
+        "name": meta.get("name", ""),
+        "desired": desired,
+        "ready": ready,
+        "available": available,
+        "updated": updated,
+        "status": health,
+    }
+
+batch_inventory = [batch_inventory_row(item) for item in workload_extra]
+
+node_st = "critical" if not_ready_nodes else ("warning" if pressured_nodes else "pass")
 pod_st = "critical" if any(x["status"] == "critical" for x in bad_pods) else ("warning" if bad_pods else "pass")
 wl_st = "warning" if unready_wl else "pass"
 pvc_st = "warning" if unbound_pvcs else "pass"
@@ -257,14 +422,54 @@ overall = "critical" if "critical" in (node_st, pod_st) else ("warning" if "warn
 
 # metrics-server 实时用量（k8s.metrics）：不可用时只记 check 原因，不改集群健康结论（overall 只由四类资源状态决定）
 usage_nodes, usage_pods, usage_err = collect_usage()
+namespace_status = {}
+for pod in pods:
+    meta = pod.get("metadata") or {}
+    namespace = meta.get("namespace", "")
+    state = namespace_status.setdefault(namespace, {"namespace": namespace, "pod_count": 0, "abnormal_pod_count": 0, "restart_count": 0})
+    state["pod_count"] += 1
+    restarts = sum(int(cs.get("restartCount") or 0) for cs in (pod.get("status") or {}).get("containerStatuses") or [])
+    state["restart_count"] += restarts
+    if any(x.get("namespace") == namespace and x.get("pod") == meta.get("name") for x in bad_pods):
+        state["abnormal_pod_count"] += 1
+namespace_usage = []
+if usage_pods and usage_pods.get("namespace_usage"):
+    for row in usage_pods["namespace_usage"]:
+        merged = dict(row)
+        merged.update(namespace_status.get(row["namespace"], {}))
+        namespace_usage.append(merged)
+    seen_namespaces = {row["namespace"] for row in namespace_usage}
+    for namespace, state in namespace_status.items():
+        if namespace not in seen_namespaces:
+            namespace_usage.append({**state, "cpu_millicores": None, "memory_bytes": None, "usage_status": "warning"})
+else:
+    for state in namespace_status.values():
+        namespace_usage.append({**state, "cpu_millicores": None, "memory_bytes": None, "usage_status": "warning" if usage_err else "pass"})
+for row in namespace_usage:
+    row.setdefault("usage_status", "pass" if not usage_err else "warning")
+    if node_capacity_complete and node_capacity_cpu > 0 and row.get("cpu_millicores") is not None:
+        row["cpu_percent_of_allocatable"] = round(row["cpu_millicores"] / node_capacity_cpu * 100, 1)
+    if node_capacity_complete and node_capacity_memory > 0 and row.get("memory_bytes") is not None:
+        row["memory_percent_of_allocatable"] = round(row["memory_bytes"] / node_capacity_memory * 100, 1)
+namespace_usage.sort(key=lambda x: (x.get("cpu_millicores") or 0, x.get("memory_bytes") or 0, x.get("pod_count") or 0), reverse=True)
 usage_metrics = []
 if usage_nodes:
     usage_metrics.append({"key": "k8s_node_cpu_millicores", "label": "节点 CPU 合计", "value": sum(n["cpu_millicores"] for n in usage_nodes), "unit": "m", "status": "pass"})
     usage_metrics.append({"key": "k8s_node_memory_bytes", "label": "节点内存合计", "value": sum(n["memory_bytes"] for n in usage_nodes), "unit": "B", "status": "pass"})
+    if node_capacity_complete and node_capacity_cpu > 0:
+        usage_metrics.append({"key": "node_cpu_cap", "label": "节点可分配 CPU 总量", "value": node_capacity_cpu, "unit": "m", "status": "pass"})
+        usage_metrics.append({"key": "node_cpu_pct", "label": "节点 CPU 使用率", "value": round(sum(n["cpu_millicores"] for n in usage_nodes) / node_capacity_cpu * 100, 1), "unit": "%", "status": "pass"})
+    if node_capacity_complete and node_capacity_memory > 0:
+        usage_metrics.append({"key": "node_mem_cap", "label": "节点可分配内存总量", "value": node_capacity_memory, "unit": "B", "status": "pass"})
+        usage_metrics.append({"key": "node_mem_pct", "label": "节点内存使用率", "value": round(sum(n["memory_bytes"] for n in usage_nodes) / node_capacity_memory * 100, 1), "unit": "%", "status": "pass"})
 if usage_pods:
     usage_metrics.append({"key": "k8s_pod_cpu_millicores", "label": "Pod CPU 合计", "value": usage_pods["cpu_millicores"], "unit": "m", "status": "pass"})
     usage_metrics.append({"key": "k8s_pod_memory_bytes", "label": "Pod 内存合计", "value": usage_pods["memory_bytes"], "unit": "B", "status": "pass"})
-    usage_metrics.append({"key": "k8s_pods_with_usage", "label": "有用量的 Pod 数", "value": usage_pods["with_usage"], "unit": "", "status": "pass"})
+    usage_metrics.append({"key": "pod_usage", "label": "有用量的 Pod 数", "value": usage_pods["with_usage"], "unit": "", "status": "pass"})
+    if node_capacity_complete and node_capacity_cpu > 0:
+        usage_metrics.append({"key": "pod_cpu_pct", "label": "Pod CPU 占可分配量", "value": round(usage_pods["cpu_millicores"] / node_capacity_cpu * 100, 1), "unit": "%", "status": "pass"})
+    if node_capacity_complete and node_capacity_memory > 0:
+        usage_metrics.append({"key": "pod_mem_pct", "label": "Pod 内存占可分配量", "value": round(usage_pods["memory_bytes"] / node_capacity_memory * 100, 1), "unit": "%", "status": "pass"})
 if usage_err:
     usage_chk = {"id": "k8s.metrics", "name": "metrics-server 实时用量", "category": "resource", "status": "warning", "value": "unavailable", "detail": usage_err[:240]}
 else:
@@ -273,12 +478,21 @@ else:
 
 checks = [
     {"id": "k8s.nodes", "name": "节点 Ready 状态", "category": "availability", "status": node_st, "value": f"{len(nodes)-len(not_ready_nodes)}/{len(nodes)} Ready", "detail": "全部节点就绪" if not not_ready_nodes else "异常节点：" + ", ".join(not_ready_nodes[:10])},
+    {"id": "k8s.pressure", "name": "节点资源压力", "category": "resource", "status": "warning" if pressured_nodes else "pass", "value": f"{len(pressured_nodes)} 个有压力", "detail": "未发现 Memory/Disk/PID 压力" if not pressured_nodes else "压力节点：" + ", ".join(pressured_nodes[:10])},
     {"id": "k8s.pods", "name": "异常与高重启 Pod", "category": "workload", "status": pod_st, "value": f"{len(bad_pods)}/{len(pods)} 异常", "detail": "未发现异常 Pod" if not bad_pods else f"发现 {len(bad_pods)} 个异常或高重启 Pod"},
-    {"id": "k8s.workloads", "name": "控制器副本就绪", "category": "workload", "status": wl_st, "value": f"{len(unready_wl)} 个未就绪", "detail": "全部 Deployment/StatefulSet 副本一致" if not unready_wl else f"{len(unready_wl)} 个控制器副本不足"},
+    {"id": "k8s.workloads", "name": "控制器副本就绪", "category": "workload", "status": wl_st, "value": f"{len(unready_wl)} 个未就绪", "detail": "全部 Deployment/StatefulSet/DaemonSet 副本一致" if not unready_wl else f"{len(unready_wl)} 个控制器副本不足"},
     {"id": "k8s.pvc", "name": "PVC 绑定状态", "category": "storage", "status": pvc_st, "value": f"{len(unbound_pvcs)} 未绑定", "detail": "全部 PVC 已 Bound" if not unbound_pvcs else ", ".join(unbound_pvcs[:8])},
     {"id": "k8s.events", "name": "Warning 事件数", "category": "events", "status": "warning" if warn_events > 20 else "pass", "value": str(warn_events), "detail": f"集群当前 Warning 事件 {warn_events} 条"},
     usage_chk,
 ]
+checks.append({
+    "id": "k8s.asset_collection",
+    "name": "集群资产采集完整性",
+    "category": "availability",
+    "status": "warning" if collection_errors else "pass",
+    "value": "%d 类资源采集失败" % len(collection_errors) if collection_errors else "全部资源类型已采集",
+    "detail": "；".join("%s：%s" % (x["resource"], x["detail"]) for x in collection_errors[:8]) if collection_errors else "节点、命名空间、工作负载、Pod、PVC、Service、Ingress 与 Warning 事件均已读取",
+})
 summary = f"K8s 集群：{len(nodes)} 节点（{len(not_ready_nodes)} 异常），{len(pods)} Pod（{len(bad_pods)} 异常），{len(unready_wl)} 控制器未就绪，{warn_events} 条 Warning 事件"
 
 payload = {
@@ -288,18 +502,81 @@ payload = {
     "collected_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     "metrics": [
         {"key": "k8s_nodes_total", "label": "节点总数", "value": len(nodes), "unit": "", "status": node_st},
-        {"key": "k8s_nodes_not_ready", "label": "异常节点数", "value": len(not_ready_nodes), "unit": "", "status": node_st},
+        {"key": "node_bad", "label": "异常节点数", "value": len(not_ready_nodes), "unit": "", "status": node_st},
+        {"key": "node_pressure", "label": "资源压力节点数", "value": len(pressured_nodes), "unit": "", "status": "warning" if pressured_nodes else "pass"},
         {"key": "k8s_pods_total", "label": "Pod 总数", "value": len(pods), "unit": "", "status": "pass"},
-        {"key": "k8s_pods_abnormal", "label": "异常 Pod 数", "value": len(bad_pods), "unit": "", "status": pod_st},
-        {"key": "k8s_warning_events", "label": "Warning 事件数", "value": warn_events, "unit": "", "status": "warning" if warn_events > 20 else "pass"},
+        {"key": "pod_bad", "label": "异常 Pod 数", "value": len(bad_pods), "unit": "", "status": pod_st},
+        {"key": "pod_pending", "label": "Pending Pod 数", "value": pending_pods, "unit": "个", "status": "warning" if pending_pods else "pass"},
+        {"key": "pod_fail", "label": "Failed Pod 数", "value": failed_pods, "unit": "个", "status": "warning" if failed_pods else "pass"},
+        {"key": "pod_restart", "label": "Pod 累计重启数", "value": pod_restart_total, "unit": "次", "status": "warning" if pod_restart_total else "pass"},
+        {"key": "ctl_total", "label": "控制器总数", "value": len(workloads), "unit": "个", "status": "pass"},
+        {"key": "ctl_bad", "label": "未就绪控制器数", "value": len(unready_wl), "unit": "个", "status": wl_st},
+        {"key": "event_warn", "label": "Warning 事件数", "value": warn_events, "unit": "", "status": "warning" if warn_events > 20 else "pass"},
     ],
     "checks": checks,
     "abnormal_pods": bad_pods[:30],
+    "workload_inventory": workload_inventory,
+    "batch_inventory": batch_inventory,
     "unready_workloads": unready_wl[:20],
     "node_usage": usage_nodes[:50],
     "pod_usage": (usage_pods or {}).get("pods", [])[:40],
+    "namespace_usage": namespace_usage[:100],
+    "namespace_usage_status": "warning" if usage_err else "pass",
+    "asset_inventory": {
+        "namespaces": namespace_count if namespaces_doc is not None else None,
+        "services": len(services) if services_doc is not None else None,
+        "ingresses": len(ingresses) if ingresses_doc is not None else None,
+        "jobs": extra_workload_counts.get("Job", 0) if workload_extra_doc is not None else None,
+        "cronjobs": extra_workload_counts.get("CronJob", 0) if workload_extra_doc is not None else None,
+        "pvcs": len(pvcs) if pvc_doc is not None else None,
+        "bound_pvcs": sum(1 for x in pvcs if (x.get("status") or {}).get("phase") == "Bound") if pvc_doc is not None else None,
+        "allocatable": {
+            "cpu_millicores": node_capacity_cpu if node_capacity_complete else None,
+            "memory_bytes": node_capacity_memory if node_capacity_complete else None,
+            "pods": node_capacity_pods if node_capacity_complete else None,
+        },
+        "collection_errors": collection_errors,
+    },
 }
 payload["metrics"].extend(usage_metrics)
+if usage_pods is not None:
+    payload["metrics"].extend([
+        {"key": "ns_usage", "label": "有用量命名空间", "value": len([x for x in namespace_usage if x.get("cpu_millicores") is not None or x.get("memory_bytes") is not None]), "unit": "个", "status": "pass"},
+        {"key": "ns_cpu", "label": "命名空间 CPU 合计", "value": sum(x["cpu_millicores"] for x in namespace_usage if x.get("cpu_millicores") is not None), "unit": "m", "status": "pass"},
+        {"key": "ns_mem", "label": "命名空间内存合计", "value": sum(x["memory_bytes"] for x in namespace_usage if x.get("memory_bytes") is not None), "unit": "B", "status": "pass"},
+    ])
+else:
+    payload["checks"].append({
+        "id": "k8s.namespace_usage",
+        "name": "Namespace 资源用量",
+        "category": "resource",
+        "status": "warning",
+        "value": "未采集",
+        "detail": usage_err[:240],
+    })
+if namespaces_doc is not None:
+    payload["metrics"].append({"key": "ns_total", "label": "命名空间总数", "value": namespace_count, "unit": "", "status": "pass"})
+if services_doc is not None:
+    payload["metrics"].append({"key": "svc_total", "label": "Service 总数", "value": len(services), "unit": "", "status": "pass"})
+if ingresses_doc is not None:
+    payload["metrics"].append({"key": "ing_total", "label": "Ingress 总数", "value": len(ingresses), "unit": "", "status": "pass"})
+if workload_extra_doc is not None:
+    payload["metrics"].extend([
+        {"key": "k8s_jobs_total", "label": "Job 总数", "value": extra_workload_counts.get("Job", 0), "unit": "", "status": "pass"},
+        {"key": "cron_total", "label": "CronJob 总数", "value": extra_workload_counts.get("CronJob", 0), "unit": "", "status": "pass"},
+    ])
+if pvc_doc is not None:
+    payload["metrics"].extend([
+        {"key": "k8s_pvcs_total", "label": "PVC 总数", "value": len(pvcs), "unit": "个", "status": "pass"},
+        {"key": "pvc_bad", "label": "未绑定 PVC 数", "value": len(unbound_pvcs), "unit": "个", "status": pvc_st},
+        {"key": "pvc_bound", "label": "已绑定 PVC", "value": sum(1 for x in pvcs if (x.get("status") or {}).get("phase") == "Bound"), "unit": "", "status": pvc_st},
+    ])
+if node_capacity_complete:
+    payload["metrics"].extend([
+        {"key": "node_cpu_cap", "label": "可分配 CPU", "value": node_capacity_cpu, "unit": "m", "status": "pass"},
+        {"key": "node_mem_cap", "label": "可分配内存", "value": node_capacity_memory, "unit": "B", "status": "pass"},
+        {"key": "k8s_allocatable_pods", "label": "可分配 Pod 容量", "value": node_capacity_pods, "unit": "", "status": "pass"},
+    ])
 finish(payload)
 usage_line = "- 实时用量：%s" % ("未采集（%s）" % usage_err[:160] if usage_err else "%d 节点 / %d Pod 有用量数据，节点 CPU 合计 %dm、内存合计 %s" % (len(usage_nodes), (usage_pods or {}).get("with_usage", 0), sum(n["cpu_millicores"] for n in usage_nodes), sum(n["memory_bytes"] for n in usage_nodes)))
 emit(["## Kubernetes 集群巡检", "", "- %s" % summary, usage_line], payload)

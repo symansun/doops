@@ -45,6 +45,23 @@ CREATE TABLE IF NOT EXISTS inventory_machine_login_accounts (
     PRIMARY KEY (asset_id, username)
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS inventory_machine_credentials (
+    asset_id TEXT NOT NULL PRIMARY KEY REFERENCES inventory_machines(asset_id) ON DELETE CASCADE,
+    credential_id TEXT NOT NULL REFERENCES credentials(id),
+    ssh_port INTEGER NOT NULL DEFAULT 22 CHECK (ssh_port BETWEEN 1 AND 65535),
+    username TEXT NOT NULL DEFAULT '',
+    updated_by TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_inventory_machine_credentials_cred ON inventory_machine_credentials(credential_id, asset_id);
+
+CREATE TABLE IF NOT EXISTS monitor_schedule_machines (
+    schedule_id TEXT NOT NULL REFERENCES monitor_schedules(id) ON DELETE CASCADE,
+    asset_id TEXT NOT NULL,
+    PRIMARY KEY (schedule_id, asset_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_monitor_schedule_machines_asset ON monitor_schedule_machines(asset_id, schedule_id);
+
 CREATE TABLE IF NOT EXISTS inventory_machine_tags (
     asset_id TEXT NOT NULL REFERENCES inventory_machines(asset_id) ON DELETE CASCADE,
     tag TEXT NOT NULL,
@@ -146,7 +163,7 @@ CREATE TABLE IF NOT EXISTS asset_coverage_baselines (
 -- 6. asset_monitor.sql
 CREATE TABLE IF NOT EXISTS asset_monitor_series (
  id INTEGER PRIMARY KEY, cluster TEXT NOT NULL, instance TEXT NOT NULL, namespace TEXT NOT NULL,
- type TEXT NOT NULL CHECK(type IN ('machine','os','kernel','process','container','app','database')),
+ type TEXT NOT NULL CHECK(type IN ('machine','os','kernel','process','container','app','database','namespace')),
  asset_id TEXT NOT NULL, origin TEXT NOT NULL CHECK(origin IN ('k8s_top','agent_host','container_stats','app_probe','exporter')),
  metric TEXT NOT NULL CHECK(metric IN ('cpu','memory','memory_limit','gpu','network','requests','response_time_ms','active_connections','error_rate','db_tps','db_lock_waits','storage','storage_total','storage_available',
     'disk_read_iops','disk_write_iops','disk_read_bytes_per_second','disk_write_bytes_per_second','disk_read_latency_ms','disk_write_latency_ms')),
@@ -180,38 +197,7 @@ CREATE TABLE IF NOT EXISTS asset_monitor_alerts (
 ) WITHOUT ROWID;
 CREATE UNIQUE INDEX IF NOT EXISTS asset_monitor_one_open ON asset_monitor_alerts(series_id) WHERE state='open';
 
--- 7. asset_inspection.sql
-CREATE TABLE IF NOT EXISTS inspection_plans (
- id INTEGER PRIMARY KEY, name TEXT NOT NULL, owner TEXT NOT NULL, executor TEXT NOT NULL REFERENCES users(id),
- timezone TEXT NOT NULL, weekday INTEGER NOT NULL CHECK(weekday BETWEEN 0 AND 6), clock TEXT NOT NULL,
- next_due INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1
-) STRICT;
-CREATE INDEX IF NOT EXISTS inspection_schedule ON inspection_plans(active,next_due);
-CREATE TABLE IF NOT EXISTS inspection_scope (
- plan_id INTEGER NOT NULL REFERENCES inspection_plans(id), asset_id TEXT NOT NULL, cluster TEXT NOT NULL,
- instance TEXT NOT NULL, cluster_id TEXT NOT NULL, check_id TEXT NOT NULL,
- PRIMARY KEY(plan_id,asset_id,cluster,instance,check_id)
-) STRICT;
-CREATE TABLE IF NOT EXISTS inspection_runs (
- id INTEGER PRIMARY KEY, plan_id INTEGER NOT NULL REFERENCES inspection_plans(id), due INTEGER NOT NULL,
- frozen INTEGER NOT NULL, trigger_kind TEXT NOT NULL CHECK(trigger_kind IN ('manual','scheduled','reconciled'))
-) STRICT;
-CREATE UNIQUE INDEX IF NOT EXISTS inspection_cycle ON inspection_runs(plan_id,due,(trigger_kind='manual'));
-CREATE TABLE IF NOT EXISTS inspection_items (
- id INTEGER PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES inspection_runs(id), asset_id TEXT NOT NULL,
- cluster TEXT NOT NULL, instance TEXT NOT NULL, cluster_id TEXT NOT NULL, check_id TEXT NOT NULL,
- generation INTEGER NOT NULL DEFAULT 1, opened INTEGER NOT NULL, deadline INTEGER NOT NULL,
- status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', repair TEXT NOT NULL DEFAULT '', repair_by TEXT NOT NULL DEFAULT '', repair_at INTEGER NOT NULL DEFAULT 0,
- UNIQUE(run_id,asset_id,cluster,instance,check_id)
-) STRICT;
-CREATE INDEX IF NOT EXISTS inspection_work ON inspection_items(status,deadline,id);
-CREATE TABLE IF NOT EXISTS inspection_receipts (
- item_id INTEGER NOT NULL REFERENCES inspection_items(id), generation INTEGER NOT NULL, actor TEXT NOT NULL,
- received INTEGER NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL, evidence TEXT NOT NULL, digest TEXT NOT NULL,
- PRIMARY KEY(item_id,generation)
-) STRICT;
-
--- 8. asset_coverage_registers.sql
+-- 7. asset_coverage_registers.sql
 CREATE TABLE IF NOT EXISTS asset_coverage_registers (
     scope TEXT PRIMARY KEY NOT NULL,
     revision INTEGER NOT NULL CHECK(revision > 0),
@@ -297,18 +283,7 @@ CREATE TABLE IF NOT EXISTS inventory_agent_assets (
     PRIMARY KEY(cluster,instance,kind,asset_id)
 ) STRICT;
 
--- 12. personal_asset_records.sql
-CREATE TABLE IF NOT EXISTS personal_asset_records (
-    owner TEXT NOT NULL REFERENCES users(id),
-    kind TEXT NOT NULL,
-    asset_id TEXT NOT NULL,
-    name TEXT NOT NULL,
-    environment TEXT NOT NULL,
-    revision INTEGER NOT NULL,
-    PRIMARY KEY(owner, kind, asset_id)
-);
-
--- 13. asset_catalog.sql
+-- 12. asset_catalog.sql
 CREATE TABLE IF NOT EXISTS inventory_cluster_profiles (
  asset_id TEXT PRIMARY KEY, name TEXT NOT NULL, environment TEXT NOT NULL,
  contact TEXT NOT NULL, created_by TEXT NOT NULL, revision INTEGER NOT NULL
@@ -321,7 +296,7 @@ CREATE TABLE IF NOT EXISTS inventory_resource_catalog (
 CREATE UNIQUE INDEX IF NOT EXISTS catalog_bound_identity ON inventory_resource_catalog(kind,cluster,instance,identity_key) WHERE cluster<>'';
 CREATE UNIQUE INDEX IF NOT EXISTS catalog_pending_identity ON inventory_resource_catalog(kind,created_by,identity_key) WHERE cluster='';
 
--- 14. agent_resource_sync.sql
+-- 13. agent_resource_sync.sql
 CREATE TABLE IF NOT EXISTS agent_resource_state (
     cluster TEXT NOT NULL,
     instance TEXT NOT NULL,

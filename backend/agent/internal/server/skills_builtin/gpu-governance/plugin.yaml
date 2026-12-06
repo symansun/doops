@@ -113,6 +113,8 @@ ui:
       skill: shell
       prompt_template: 请结合所选 GPU 的温度、显存水位与 ECC 未纠正错误计数，制定安全的任务迁移、节点隔离（cordon）或硬件排查方案，严禁直接驱逐或修改集群状态。
   views:
+    - type: gpu_workbench
+      title: GPU 算力与占卡进程
     - type: kpi_grid
       title: 算力关键指标
       items:

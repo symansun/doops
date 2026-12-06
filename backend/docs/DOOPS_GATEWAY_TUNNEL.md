@@ -213,7 +213,7 @@ bash scripts/deploy-gateway.sh \
   `/etc/doops-gateway.env`）。明文只出现在该命令的标准输出里。把 token 放到该 Agent 的环境变量
   `DOOPS_AGENT_ENROLL_TOKEN`（Helm 用可选的 `gateway.enrollmentTokenSecret` 引用 Secret 注入；
   不要放在 `-enroll-token` 命令行参数里，参数会出现在进程列表和 Pod spec 中）。
-  token 本身即可完成首次连接并确认该 target，之后**即使 Gateway 保持默认开放注册**，
+  token 本身即可完成首次连接并确认该 target，之后**即使 Gateway 保持显式开放注册**，
   该已确认 target 的后续连接也必须携带其 enrollment token，防止被无 token 连接顶替。
   不要使用 Gateway user token 或受管凭据。
 - 带 token 的连接始终验证：token 无效、已吊销，或属于另一个 target 时返回 `401`
@@ -295,7 +295,7 @@ bash scripts/deploy-gateway.sh \
 隧道与代理接口：
 
 - `WS /v1/agent/connect?cluster=<cluster>&instance=<instance>`，可选带 `Authorization: Bearer <enrollment token>`。
-  默认开放注册对尚未确认 enrollment 的 target 接受无 token 连接（会话标记为 `enrolled=false`）；
+  显式开放注册对尚未确认 enrollment 的 target 接受无 token 连接（会话标记为 `enrolled=false`）；
   已确认 enrollment 的 target 或启用 `-require-agent-enrollment` / `DOOPS_REQUIRE_AGENT_ENROLLMENT=1` 时，
   必须携带绑定该 target 的有效 enrollment token，否则返回 `401 agent_enrollment_auth_failed`
 - `WS /v1/rpc?cluster=<cluster>&instance=<instance>`

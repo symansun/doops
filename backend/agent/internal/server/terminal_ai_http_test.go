@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/user/doops/agent/internal/dispatcher"
 )
 
 func setupTerminalAIFixture(t *testing.T) (*GatewayHub, *http.ServeMux, string, string) {
@@ -407,4 +409,180 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
+}
+
+func TestTerminalAI_CommandRiskMetadataPopulated(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		// Intentionally include a spoofed "low" risk on rm -rf /etc to confirm
+		// Gateway always computes authoritative risk via dispatcher.Assess.
+		_, _ = w.Write([]byte(`{
+			"choices":[{"message":{"content":"{\"explanation\":\"混合风险测试。\",\"commands\":[{\"command\":\"lscpu\",\"description\":\"查 CPU\"},{\"command\":\"systemctl reload nginx\",\"description\":\"重载配置\"},{\"command\":\"kubectl -n prod delete pod api-0\",\"description\":\"删 Pod\"},{\"command\":\"rm -rf /etc\",\"description\":\"危险删除\",\"risk\":{\"level\":\"low\",\"requires_confirm\":false}}]}"}}],
+			"usage":{"prompt_tokens":40,"completion_tokens":30,"total_tokens":70}
+		}`))
+	}))
+	defer upstream.Close()
+
+	prevTransport := terminalAIHTTPTransport
+	terminalAIHTTPTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		clone := req.Clone(req.Context())
+		clone.URL.Scheme = "http"
+		clone.URL.Host = strings.TrimPrefix(upstream.URL, "http://")
+		return http.DefaultTransport.RoundTrip(clone)
+	})
+	t.Cleanup(func() { terminalAIHTTPTransport = prevTransport })
+
+	hub, mux, aliceTok, _ := setupTerminalAIFixture(t)
+	bindActiveModelProvider(t, hub.store, "mp-risk", "prod", "node-1",
+		`{"model":"deepseek/deepseek-flash","provider":{"deepseek":{"options":{"apiKey":"sk-synthetic-risk-canary","baseURL":"https://api.deepseek.com","kind":"openai"}}}}`)
+
+	rr := postTerminalAI(mux, aliceTok, map[string]any{
+		"cluster": "prod", "instance": "node-1", "session_id": "risk-s1", "question": "测试命令风险分级",
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rr.Code, rr.Body.String())
+	}
+
+	var parsed terminalAIResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &parsed); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(parsed.Commands) != 4 {
+		t.Fatalf("got %d commands, want 4: %+v", len(parsed.Commands), parsed.Commands)
+	}
+
+	want := []struct {
+		level   dispatcher.RiskLevel
+		confirm bool
+	}{
+		{dispatcher.RiskLow, false},
+		{dispatcher.RiskMedium, false},
+		{dispatcher.RiskHigh, true},
+		{dispatcher.RiskCritical, true},
+	}
+	for i, tc := range want {
+		cmd := parsed.Commands[i]
+		if cmd.Risk == nil {
+			t.Fatalf("commands[%d] (%q) missing risk assessment", i, cmd.Command)
+		}
+		if cmd.Risk.Level != tc.level || cmd.Risk.RequiresConfirm != tc.confirm {
+			t.Fatalf("commands[%d] (%q) risk = %+v, want level=%q requires_confirm=%v",
+				i, cmd.Command, cmd.Risk, tc.level, tc.confirm)
+		}
+		if tc.level != dispatcher.RiskLow && len(cmd.Risk.Reasons) == 0 {
+			t.Fatalf("commands[%d] (%q) expected non-empty risk reasons", i, cmd.Command)
+		}
+	}
+}
+
+func TestTerminalAI_SessionIDValidationAndOwnershipBinding(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"choices":[{"message":{"content":"{\"explanation\":\"查看负载。\",\"commands\":[{\"command\":\"uptime\",\"description\":\"系统负载\"}]}"}}],
+			"usage":{"prompt_tokens":10,"completion_tokens":10,"total_tokens":20}
+		}`))
+	}))
+	defer upstream.Close()
+
+	prevTransport := terminalAIHTTPTransport
+	terminalAIHTTPTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		clone := req.Clone(req.Context())
+		clone.URL.Scheme = "http"
+		clone.URL.Host = strings.TrimPrefix(upstream.URL, "http://")
+		return http.DefaultTransport.RoundTrip(clone)
+	})
+	t.Cleanup(func() { terminalAIHTTPTransport = prevTransport })
+
+	hub, mux, aliceTok, bobTok := setupTerminalAIFixture(t)
+	bindActiveModelProvider(t, hub.store, "mp-sess", "prod", "node-1",
+		`{"model":"deepseek/deepseek-flash","provider":{"deepseek":{"options":{"apiKey":"sk-synthetic-sess-canary","baseURL":"https://api.deepseek.com","kind":"openai"}}}}`)
+
+	// Grant bob access to the same target so ownership check is exercised independently of UserCanUseTarget.
+	users, err := hub.store.ListUsers()
+	if err != nil {
+		t.Fatalf("list users: %v", err)
+	}
+	var aliceID, bobID string
+	for _, u := range users {
+		if u.Name == "alice" {
+			aliceID = u.ID
+		}
+		if u.Name == "bob" {
+			bobID = u.ID
+		}
+	}
+	if aliceID == "" || bobID == "" {
+		t.Fatalf("expected alice and bob users, got %+v", users)
+	}
+	if err := hub.store.GrantUser(bobID, ScopeGrant{Cluster: "prod", Instance: "node-1"}); err != nil {
+		t.Fatalf("grant bob: %v", err)
+	}
+
+	// 1. Control chars and >128 char session_id rejected with 400 invalid_session_id.
+	for _, badSession := range []string{
+		"sess\nnewline",
+		"sess\x00null",
+		"sess\rinject",
+		strings.Repeat("a", 129),
+	} {
+		rr := postTerminalAI(mux, aliceTok, map[string]any{
+			"cluster": "prod", "instance": "node-1", "session_id": badSession, "question": "查负载",
+		})
+		if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "invalid_session_id") {
+			t.Fatalf("session_id=%q: status=%d body=%s, want 400 invalid_session_id", badSession, rr.Code, rr.Body.String())
+		}
+	}
+
+	// 2. Alice establishes ownership of session "shared-s1" via first call.
+	if rr := postTerminalAI(mux, aliceTok, map[string]any{
+		"cluster": "prod", "instance": "node-1", "session_id": "shared-s1", "question": "查负载",
+	}); rr.Code != http.StatusOK {
+		t.Fatalf("alice initial call status=%d body=%s", rr.Code, rr.Body.String())
+	}
+
+	// 3. Alice reusing her own session stays allowed.
+	if rr := postTerminalAI(mux, aliceTok, map[string]any{
+		"cluster": "prod", "instance": "node-1", "session_id": "shared-s1", "question": "再查一次",
+	}); rr.Code != http.StatusOK {
+		t.Fatalf("alice repeat call status=%d body=%s", rr.Code, rr.Body.String())
+	}
+
+	// 4. Bob reusing Alice's active session is rejected with 403 session_forbidden.
+	if rr := postTerminalAI(mux, bobTok, map[string]any{
+		"cluster": "prod", "instance": "node-1", "session_id": "shared-s1", "question": "复用别人会话",
+	}); rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "session_forbidden") {
+		t.Fatalf("bob hijack status=%d body=%s, want 403 session_forbidden", rr.Code, rr.Body.String())
+	}
+
+	// 5. Bob using his own fresh stateless session succeeds.
+	if rr := postTerminalAI(mux, bobTok, map[string]any{
+		"cluster": "prod", "instance": "node-1", "session_id": "bob-stateless-1", "question": "查负载",
+	}); rr.Code != http.StatusOK {
+		t.Fatalf("bob fresh session status=%d body=%s", rr.Code, rr.Body.String())
+	}
+
+	// 6. Active terminal session recorded only in audit store (no in-memory entry yet)
+	// blocks another user while allowing the session owner.
+	if _, err := hub.store.StartAudit(AuditEvent{
+		UserID:   aliceID,
+		Username: "alice",
+		Cluster:  "prod",
+		Instance: "node-1",
+		Action:   GatewayAction("terminal"),
+		Session:  "active-pty-audit-1",
+		Status:   "running",
+	}); err != nil {
+		t.Fatalf("seed active terminal audit: %v", err)
+	}
+	if rr := postTerminalAI(mux, bobTok, map[string]any{
+		"cluster": "prod", "instance": "node-1", "session_id": "active-pty-audit-1", "question": "查负载",
+	}); rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "session_forbidden") {
+		t.Fatalf("bob on alice audited terminal session: status=%d body=%s, want 403 session_forbidden", rr.Code, rr.Body.String())
+	}
+	if rr := postTerminalAI(mux, aliceTok, map[string]any{
+		"cluster": "prod", "instance": "node-1", "session_id": "active-pty-audit-1", "question": "查负载",
+	}); rr.Code != http.StatusOK {
+		t.Fatalf("alice on own audited terminal session: status=%d body=%s, want 200", rr.Code, rr.Body.String())
+	}
 }

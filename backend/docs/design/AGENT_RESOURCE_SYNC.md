@@ -73,7 +73,7 @@
 
 - 每轮提问或每次执行开始时，把当前清单复制到会话工作区 `target.json`，本轮固定使用这一版。
 - 系统提示词只放摘要（接入模式、各类资源数量与名称、清单版本）；细节由模型用 `Read` 读取。
-- AI 工具清单由清单决定：清单中没有可用集群时不提供 `mcp_doops_k8s_read`。
+- AI 工具清单由清单决定：清单中没有可用集群时不提供 `mcp_doops_k8s_read` 或 `mcp_doops_helm`；MCP 运行时也拒绝绕过清单的 Kubernetes 工具调用。
 - 审计记录写入所用清单版本与引用到的资源引用名。
 - Agent 与 Gateway 断连超过阈值时，清单标为“可能过期”并写入提示词；执行不中断。
 
@@ -140,7 +140,7 @@ Given/When/Then 矩阵。
 | P1-1 | Agent 判定接入模式与 K8s API 可达性 | `backend/agent/internal/server/target_runtime.go`（已有探测草稿） | 三种模式各有单测；可达性探测有超时与缓存 | T1 |
 | P1-2 | 注册与心跳上报接入模式、K8s 可达性 | `tunnel_hub.go`、Agent 侧连接代码 | 新老 Agent 与新老 Gateway 四种组合均可连接；老 Agent 显示“未上报” | T1 |
 | P1-3 | Gateway 持久化并经 API 返回接入模式 | `gateway_store.go`、目标列表接口 | 重启 Gateway 后仍可读；离线 Agent 保留最后上报值 | T1 |
-| P1-4 | AI 工具清单与提示词由上报结果决定 | `doagent_tools.go`、`handler_ws.go`、`skills/system_prompt.md` | 非 K8s 目标的普通 ask 不含 `mcp_doops_k8s_read`；`--apply` 的 mutation 工具不受影响；独立 Docker 目标巡检不再整轮报错 | T1 |
+| P1-4 | AI 工具清单与提示词由上报结果决定 | `doagent_tools.go`、`handler_ws.go`、`skills/system_prompt.md` | 非 K8s 目标的 ask/apply 均不含 `mcp_doops_k8s_read` 与 `mcp_doops_helm`；独立 Docker 目标巡检不再整轮报错 | T1 |
 | P1-5 | 控制台展示接入模式 | 目标选择器、Agent 概览 | 徽标显示 K8s / Docker / Linux / 未上报；浏览器实测 | T1 |
 
 ### 第二期：清单生成、下发与引用
@@ -226,3 +226,4 @@ Given/When/Then 矩阵。
 | 同一会话多次 ask 与 exec，巡检分别调用脚本和 AI | 逐轮核对 `target.json`、发往 ACP 的事实、执行结果和 `GET /v1/audit` 的版本及引用。巡检运行项还核对 `evidence`；缺清单可继续，有版本而审计写入失败会报错。见 `TestManifestExecutionTurnsAndAudit` 与 `TestManifestMonitorDispatchAndAudit`。 |
 | 管理员与普通用户使用控制台 | 浏览器验证发现、登记确认、普通用户拒绝、三次完整缺失、身份冲突、离线进入和重连。大清单显示全部 1,403 个命名空间的总数并展示前 50 条。生产构建中，集群身份冲突期间收起 K8s/Helm 入口与模板，直接访问给出原因，身份恢复后重新开放。 |
 | 存量库缺少一种或两种能力字段 | 两种数据库各验证三种布局。执行显式增列后重启，原离线记录和未知、真、假三个可达状态均可读回。见 `TestAgentStatusCapabilitiesMigration` 和 §8 的安装指南。 |
+| 非 Kubernetes 目标执行 ask/apply | 工具白名单和 MCP 运行时均隐藏或拒绝 K8s/Helm；返回 `kubernetes_unavailable` 与 `phase=validation`，不启动执行。 |

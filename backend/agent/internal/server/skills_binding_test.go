@@ -71,7 +71,7 @@ func TestSkillAgentBindingLifecycleIsolationReconnectAndGuards(t *testing.T) {
 	}
 
 	// Built-in system skills still default to target_mode=all.
-	sysDetailRaw := f.http(t, f.admin, "GET", "/v1/skills/inspect-vm-host", "", 200)
+	sysDetailRaw := f.http(t, f.admin, "GET", "/v1/skills/inspect-host", "", 200)
 	var sysDetail struct {
 		Skill platformSkillRecord `json:"skill"`
 	}
@@ -193,14 +193,14 @@ func TestSkillAgentBindingLifecycleIsolationReconnectAndGuards(t *testing.T) {
 		t.Fatalf("expected skill_target_not_bound on POST /v1/monitor/runs, got: %s", runMonitorErr)
 	}
 
-	// Scheduled inspection guard: create schedule for system skill inspect-vm-host on Agent A,
-	// then restrict inspect-vm-host to Agent B only -> schedule dispatch on Agent A fails with skill_target_not_bound!
+	// Scheduled inspection guard: create schedule for system skill inspect-host on Agent A,
+	// then restrict inspect-host to Agent B only -> schedule dispatch on Agent A fails with skill_target_not_bound!
 	schedRaw := f.http(t, f.admin, "POST", "/v1/monitor/schedules", `{
 		"action": "create",
 		"name": "agent-a-vm-check",
 		"scope_mode": "targets",
 		"targets": [{"cluster": "dev", "instance": "agent-a"}],
-		"skills": ["inspect-vm-host"],
+		"skills": ["inspect-host"],
 		"interval_seconds": 300
 	}`, 200)
 	var schedResp struct {
@@ -209,13 +209,13 @@ func TestSkillAgentBindingLifecycleIsolationReconnectAndGuards(t *testing.T) {
 	if err := json.Unmarshal(schedRaw, &schedResp); err != nil {
 		t.Fatalf("decode schedule: %v", err)
 	}
-	// Restrict inspect-vm-host to Agent B only (unmounting from Agent A).
-	f.http(t, f.admin, "PUT", "/v1/skills/inspect-vm-host/targets", `{
+	// Restrict inspect-host to Agent B only (unmounting from Agent A).
+	f.http(t, f.admin, "PUT", "/v1/skills/inspect-host/targets", `{
 		"target_mode": "targets",
 		"targets": [{"cluster": "dev", "instance": "agent-b"}]
 	}`, 200)
-	if _, err := os.Stat(filepath.Join(rootA, "inspect-vm-host")); !os.IsNotExist(err) {
-		t.Fatalf("expected inspect-vm-host unmounted from Agent A, err=%v", err)
+	if _, err := os.Stat(filepath.Join(rootA, "inspect-host")); !os.IsNotExist(err) {
+		t.Fatalf("expected inspect-host unmounted from Agent A, err=%v", err)
 	}
 	// Creating a new schedule targeting unbound Agent A must be rejected with skill_target_not_bound.
 	newSchedErr := string(f.http(t, f.admin, "POST", "/v1/monitor/schedules", `{
@@ -223,7 +223,7 @@ func TestSkillAgentBindingLifecycleIsolationReconnectAndGuards(t *testing.T) {
 		"name": "unbound-sched",
 		"scope_mode": "targets",
 		"targets": [{"cluster": "dev", "instance": "agent-a"}],
-		"skills": ["inspect-vm-host"],
+		"skills": ["inspect-host"],
 		"interval_seconds": 300
 	}`, 400))
 	if !strings.Contains(newSchedErr, "skill_target_not_bound") {
@@ -236,7 +236,7 @@ func TestSkillAgentBindingLifecycleIsolationReconnectAndGuards(t *testing.T) {
 		TriggeredBy: "system",
 		ScopeMode:   "targets",
 		Targets:     []monitorTargetRef{{Cluster: "dev", Instance: "agent-a"}},
-		Skills:      []string{"inspect-vm-host"},
+		Skills:      []string{"inspect-host"},
 	})
 	if err != nil {
 		t.Fatalf("ExecuteMonitorRun scheduled: %v", err)
@@ -244,7 +244,7 @@ func TestSkillAgentBindingLifecycleIsolationReconnectAndGuards(t *testing.T) {
 	if len(schedItems) != 1 || schedItems[0].Status != "error" || schedItems[0].Reason != "skill_target_not_bound" {
 		t.Fatalf("expected scheduled run item error=skill_target_not_bound, got %+v", schedItems)
 	}
-	if _, err := os.Stat(filepath.Join(rootA, "inspect-vm-host")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(rootA, "inspect-host")); !os.IsNotExist(err) {
 		t.Fatalf("scheduled dispatch synced unbound skill to Agent A, err=%v", err)
 	}
 
@@ -254,7 +254,7 @@ func TestSkillAgentBindingLifecycleIsolationReconnectAndGuards(t *testing.T) {
 	f.http(t, tenantOp, "PUT", "/v1/skills/admin-only-ops/targets", `{"target_mode":"targets","targets":[{"cluster":"dev","instance":"agent-b"}]}`, 403)
 	f.http(t, tenantOp, "POST", "/v1/skills", `{"action":"set_targets","slug":"admin-only-ops","target_mode":"targets","targets":[{"cluster":"dev","instance":"agent-b"}]}`, 403)
 	// Cannot modify system skill bindings (403).
-	f.http(t, tenantOp, "PUT", "/v1/skills/inspect-vm-host/targets", `{"target_mode":"all","targets":[]}`, 403)
+	f.http(t, tenantOp, "PUT", "/v1/skills/inspect-host/targets", `{"target_mode":"all","targets":[]}`, 403)
 
 	// Tenant creates their own custom skill.
 	f.http(t, tenantOp, "POST", "/v1/skills", `{

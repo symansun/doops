@@ -100,9 +100,9 @@ func TestAuditIndexMaintenanceCancellationReleasesTheStoreConnection(t *testing.
 
 func TestGatewayStoreStartupCreatesAuditIndexes(t *testing.T) {
 	want := []string{
-		"idx_audit_action_id", "idx_audit_session_id", "idx_audit_session_target_id", "idx_audit_started_at", "idx_audit_started_ms", "idx_audit_status_id",
-		"idx_audit_target_action_id", "idx_audit_target_id", "idx_audit_target_status_id",
-		"idx_audit_user_action_id", "idx_audit_user_id", "idx_audit_user_session_id", "idx_audit_user_status_id",
+		"idx_audit_action_id", "idx_audit_client_ip_id", "idx_audit_session_id", "idx_audit_session_target_id", "idx_audit_started_at", "idx_audit_started_ms", "idx_audit_status_id",
+		"idx_audit_target_action_id", "idx_audit_target_id", "idx_audit_target_status_id", "idx_audit_token_id",
+		"idx_audit_user_action_id", "idx_audit_user_id", "idx_audit_user_session_id", "idx_audit_user_status_id", "idx_audit_username_id",
 	}
 	path := t.TempDir() + "/gateway.db"
 	for range 2 {

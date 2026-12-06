@@ -205,10 +205,10 @@ export function chunkMonitorMetricPairs(
 
 function demoLatestMetricCatalog(now: number): MonitorLatestMetricItem[] {
   return [
-    { skill: "inspect-vm-host", key: "cpu_percent", label: "CPU 使用率", unit: "%", max: 64.5, avg: 41.2, latest: 64.5, latest_at_ms: now - 90_000, status: "pass", reporting_targets: 3 },
-    { skill: "inspect-vm-host", key: "memory_percent", label: "内存使用率", unit: "%", max: 72.8, avg: 58.1, latest: 72.8, latest_at_ms: now - 90_000, status: "pass", reporting_targets: 3 },
-    { skill: "inspect-vm-host", key: "disk_percent", label: "磁盘最高占比", unit: "%", max: 68.0, avg: 52.4, latest: 68.0, latest_at_ms: now - 90_000, status: "pass", reporting_targets: 3 },
-    { skill: "inspect-vm-host", key: "load_1m", label: "1 分钟负载", unit: "", max: 3.12, avg: 1.85, latest: 3.12, latest_at_ms: now - 90_000, status: "pass", reporting_targets: 3 },
+    { skill: "inspect-host", key: "cpu_percent", label: "CPU 使用率", unit: "%", max: 64.5, avg: 41.2, latest: 64.5, latest_at_ms: now - 90_000, status: "pass", reporting_targets: 3 },
+    { skill: "inspect-host", key: "memory_percent", label: "内存使用率", unit: "%", max: 72.8, avg: 58.1, latest: 72.8, latest_at_ms: now - 90_000, status: "pass", reporting_targets: 3 },
+    { skill: "inspect-host", key: "disk_percent", label: "磁盘最高占比", unit: "%", max: 68.0, avg: 52.4, latest: 68.0, latest_at_ms: now - 90_000, status: "pass", reporting_targets: 3 },
+    { skill: "inspect-host", key: "load_1m", label: "1 分钟负载", unit: "", max: 3.12, avg: 1.85, latest: 3.12, latest_at_ms: now - 90_000, status: "pass", reporting_targets: 3 },
     { skill: "gpu-governance", key: "gpu_count", label: "检出卡数", unit: "张", max: 8, avg: 4, latest: 8, latest_at_ms: now - 120_000, status: "pass", reporting_targets: 2 },
     { skill: "gpu-governance", key: "gpu_util_max_pct", label: "最高算力利用", unit: "%", max: 86.4, avg: 62.1, latest: 86.4, latest_at_ms: now - 120_000, status: "pass", reporting_targets: 2 },
     { skill: "gpu-governance", key: "gpu_mem_max_pct", label: "最高显存占用", unit: "%", max: 81.2, avg: 58.4, latest: 81.2, latest_at_ms: now - 120_000, status: "pass", reporting_targets: 2 },

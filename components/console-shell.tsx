@@ -71,7 +71,6 @@ import { KnowledgeBase } from "./knowledge-base"
 import { AuditPanel } from "./audit-panel"
 import { CredentialPanel } from "./credential-panel"
 import { ResourceCatalogPanel, resourceAddress, type CatalogRow } from "./resource-catalog-panel"
-import { LegacyAssetNotes } from "./legacy-asset-notes"
 import { AssetInventory, assetReturnLabel, type AssetPage } from "./asset-inventory"
 import { AgentDirectory } from "./agent-asset-scope"
 import { AgentOverviewPanel } from "./agent-overview-panel"
@@ -109,6 +108,7 @@ const DatabaseCompare = dynamic(() => import("./database-compare").then((m) => m
 const WebsitePanel = dynamic(() => import("./website-panel").then((m) => m.WebsitePanel), { loading: pluginPanelLoading("网站工作台") })
 const K8sPanel = dynamic(() => import("./k8s-panel").then((m) => m.K8sPanel), { loading: pluginPanelLoading("Kubernetes 面板") })
 const ImagePanel = dynamic(() => import("./image-panel").then((m) => m.ImagePanel), { loading: pluginPanelLoading("镜像工作台") })
+const ImageLedgerPanel = dynamic(() => import("./image-ledger-panel").then((m) => m.ImageLedgerPanel), { loading: pluginPanelLoading("镜像台账") })
 const AgentMonitor = dynamic(() => import("./asset-monitor-panel").then((m) => m.AgentMonitor), { loading: pluginPanelLoading("机器资源") })
 const SkillPluginHost = dynamic(() => import("./plugins/skill-plugin-host").then((m) => m.SkillPluginHost), { loading: pluginPanelLoading("声明式插件工作台") })
 
@@ -1489,6 +1489,28 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                     defaultSourceTarget={onlineSelected}
                   />
                 </div>
+              ) : catalogKind === "image" ? (
+                <ImageLedgerPanel
+                  key={`image-ledger-${consoleScopeKey(session)}`}
+                  session={session}
+                  targets={directory}
+                  selectedTarget={onlineSelected}
+                  onOpenTargetTool={(target) => {
+                    const check = canNavigateDestination({ view: "console", tab: "image" }, pluginState, { kubernetesAvailable: target.kubernetes_available })
+                    if (!check.ok) { setError(check.reason); return }
+                    if (target.key !== selected?.key && !selectTarget(target)) return
+                    setCatalogContext(null)
+                    openView("console")
+                    selectTab("image")
+                  }}
+                  onOperate={(row, target) => {
+                    const check = canNavigateDestination({ view: "console", tab: "image" }, pluginState, { kubernetesAvailable: target.kubernetes_available })
+                    if (!check.ok) { setError(check.reason); return }
+                    if (!selectTarget(target)) return
+                    const id = randomSession(); setSessionId(id); setAssetOrigin(null); setCatalogContext({ row, targetKey: target.key, sessionId: id, scope: consoleScopeKey(session) })
+                    openView("console"); selectTab("image")
+                  }}
+                />
               ) : (
                 <>
                   <ResourceCatalogPanel
@@ -1546,7 +1568,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                         },
                       })
                     } : undefined}
-                  />{!session.demo && catalogKind !== "repository" && <LegacyAssetNotes key={catalogKind} kind={catalogKind}/>}
+                  />
                 </>
               )}</PluginErrorBoundary>
       ) : view === "assets" ? (
@@ -1630,7 +1652,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           }}
           onDeployAgent={openAgentSetup}
           onRunningChange={setSkillRunning}
-        />{!session.demo && (assetPage.section==="clusters" || assetPage.section==="machines") && <LegacyAssetNotes key={assetPage.section} kind={assetPage.section==="clusters"?"k8s":"vm"}/>}</PluginErrorBoundary>
+        /></PluginErrorBoundary>
       ) : view === "deploy" ? (
         <PluginErrorBoundary pluginId={currentOwningPlugin?.id ?? deploySection} pluginName={currentOwningPlugin?.name} onGoHome={() => openView(CONSOLE_HOME)}>
           <DeployView section={deploySection} onSection={setDeploySection} session={session} target={onlineSelected} kubernetesAvailable={clusterAvailable} sessionId={sessionId} onEnterConsole={() => { openView("console"); refresh("user") }}
@@ -1870,7 +1892,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                 )}
                 {tab === "website" && (
                   <WebsitePanel
-                    key={`website-${selected.key}-${sessionId}`} initialDomain={resource?.details.domain}
+                    key={`website-${selected.key}-${sessionId}`} initialDomain={resource?.details.domain ? String(resource.details.domain) : undefined}
                     session={session}
                     target={selected}
                     sessionId={sessionId}

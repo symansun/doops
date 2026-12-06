@@ -19,6 +19,17 @@ type agentObservationRow struct {
 	misses int
 }
 
+func stringAttributes(values map[string]string) map[string]any {
+	if len(values) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(values))
+	for key, value := range values {
+		out[key] = value
+	}
+	return out
+}
+
 type declaredAgentResource struct {
 	resource      targetManifestResource
 	key, identity string
@@ -354,7 +365,7 @@ func mergeAgentResources(cluster string, declared []declaredAgentResource, obser
 		if ok && d.identity != "" {
 			used[o.Kind+"/"+o.Key] = true
 			r.Source = append(r.Source, "observed")
-			r.ObservedAt, r.Count = o.seen, o.Count
+			r.ObservedAt, r.Count, r.Attributes = o.seen, o.Count, o.Attributes
 			switch {
 			case o.misses >= threshold:
 				r.State, r.Reason = "lost", "连续完整观测中缺少该资源"
@@ -378,7 +389,7 @@ func mergeAgentResources(cluster string, declared []declaredAgentResource, obser
 		if used[o.Kind+"/"+o.Key] || o.misses > 0 {
 			continue
 		}
-		r := targetManifestResource{Ref: observedManifestRef(o.Kind, o.Key, cluster), Kind: o.Kind, Name: o.Name, State: "discovered", Source: []string{"observed"}, ObservedAt: o.seen, Count: o.Count}
+		r := targetManifestResource{Ref: observedManifestRef(o.Kind, o.Key, cluster), Kind: o.Kind, Name: o.Name, State: "discovered", Source: []string{"observed"}, ObservedAt: o.seen, Count: o.Count, Attributes: o.Attributes}
 		r.CanRegister = o.Identity != "" && (o.Kind == "cluster" || o.Kind == "namespace" && clusterVerified)
 		switch o.Kind {
 		case "site":
@@ -637,6 +648,7 @@ func enrichDeclaredResourceAttributes(ctx context.Context, tx *sql.Tx, cluster, 
 			}
 		case "database":
 			// Deliberately omit host/port and unknown keys to keep RES-01 privacy boundaries intact.
+			attrs["host"] = ""
 			for _, k := range []string{"engine", "database"} {
 				if v := details[k]; safeManifestAttrValue(v) {
 					attrs[k] = v
@@ -671,6 +683,10 @@ func enrichDeclaredResourceAttributes(ctx context.Context, tx *sql.Tx, cluster, 
 				continue
 			}
 			for k, v := range details {
+				if sensitivePluginAttrKey(k) {
+					attrs[k] = ""
+					continue
+				}
 				if len(k) == 0 || len(k) > 64 || sensitivePluginAttrKey(k) || !safeManifestAttrValue(v) {
 					continue
 				}
@@ -682,7 +698,7 @@ func enrichDeclaredResourceAttributes(ctx context.Context, tx *sql.Tx, cluster, 
 						Ref:        ref,
 						Kind:       kind,
 						Name:       name,
-						Attributes: attrs,
+						Attributes: stringAttributes(attrs),
 					},
 				}
 				if len(item.resource.Attributes) == 0 {
@@ -694,7 +710,7 @@ func enrichDeclaredResourceAttributes(ctx context.Context, tx *sql.Tx, cluster, 
 			continue
 		}
 		if idx, exists := byRef[ref]; exists && len(attrs) > 0 {
-			(*out)[idx].resource.Attributes = attrs
+			(*out)[idx].resource.Attributes = stringAttributes(attrs)
 		}
 	}
 	if err := cRows.Err(); err != nil {
@@ -715,7 +731,7 @@ func enrichDeclaredResourceAttributes(ctx context.Context, tx *sql.Tx, cluster, 
 			}
 			if idx, exists := byRef["machine/"+id]; exists && safeManifestAttrValue(addr) {
 				if (*out)[idx].resource.Attributes == nil {
-					(*out)[idx].resource.Attributes = map[string]string{}
+					(*out)[idx].resource.Attributes = map[string]any{}
 				}
 				(*out)[idx].resource.Attributes["address"] = addr
 			}
@@ -743,7 +759,7 @@ func enrichDeclaredResourceAttributes(ctx context.Context, tx *sql.Tx, cluster, 
 				if safeManifestAttrValue(owner) {
 					attrs["owner"] = owner
 				}
-				(*out)[idx].resource.Attributes = attrs
+				(*out)[idx].resource.Attributes = stringAttributes(attrs)
 			}
 		}
 		if err := sRows.Err(); err != nil {
@@ -779,7 +795,7 @@ func enrichDeclaredResourceAttributes(ctx context.Context, tx *sql.Tx, cluster, 
 					joined = joined[:250] + "..."
 				}
 				if (*out)[idx].resource.Attributes == nil {
-					(*out)[idx].resource.Attributes = map[string]string{}
+					(*out)[idx].resource.Attributes = map[string]any{}
 				}
 				(*out)[idx].resource.Attributes["deployments"] = joined
 			}

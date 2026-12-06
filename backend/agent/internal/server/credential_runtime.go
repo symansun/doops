@@ -394,9 +394,13 @@ func credentialReferenceFromRequest(request CredentialMaterializeRequest) Creden
 
 func credentialMaterializationContextKey(request CredentialMaterializeRequest) string {
 	scopeJSON, _ := json.Marshal(normalizeCredentialGrantScope(request.Scope))
-	return strings.Join([]string{
+	parts := []string{
 		request.Cluster, request.Instance, request.GrantID, string(scopeJSON),
-	}, "\x00")
+	}
+	if request.RuntimeEnvOnly && strings.TrimSpace(request.SessionID) != "" {
+		parts = append(parts, "runtime-env", strings.TrimSpace(request.SessionID))
+	}
+	return strings.Join(parts, "\x00")
 }
 
 func credentialOperationErrorCategory(err error) string {

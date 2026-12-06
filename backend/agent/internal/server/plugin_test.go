@@ -167,8 +167,8 @@ func TestPluginReadETagAndUnconfiguredDefault(t *testing.T) {
 	if !state.Supported || state.Configured || state.ScenarioID != "all-in-one" || state.Revision != 0 || state.Customized {
 		t.Fatalf("unexpected default state: %+v", state)
 	}
-	if len(state.Scenarios) != 5 || len(state.Plugins) != 20 {
-		t.Fatalf("got %d scenarios, %d plugins, want 5 and 20 (8 L1 + 12 Core builtin L2+)", len(state.Scenarios), len(state.Plugins))
+	if len(state.Scenarios) != 5 || len(state.Plugins) != 21 {
+		t.Fatalf("got %d scenarios, %d plugins, want 5 and 21 (8 L1 + 13 Core builtin L2+)", len(state.Scenarios), len(state.Plugins))
 	}
 	for _, p := range state.Plugins {
 		if p.Manifest != nil && p.Manifest.Plugin.OptIn {
@@ -294,9 +294,9 @@ func TestPluginScenarioLifecycleDryRunOverridesConflictAuditAndSideEffectFree(t 
 	if err := json.Unmarshal(dryRec.Body.Bytes(), &dryResp); err != nil {
 		t.Fatalf("unmarshal dryResp: %v", err)
 	}
-	// host-security-ops hides 5 L1 plugins + 4 Core L2+ plugins (gpu-governance, inspect-k8s-cluster,
-	// inspect-app-web, inspect-database) = 9 total, keeping the 8 Core host/security L2+ plugins active.
-	if !dryResp.DryRun || dryResp.Revision != 0 || len(dryResp.Diff.Hide) != 9 {
+	// host-security-ops hides 5 L1 plugins + 5 Core L2+ plugins (gpu-governance, image-registry-discovery,
+	// inspect-k8s-cluster, inspect-app-web, inspect-database) = 10 total, keeping the 8 Core host/security L2+ plugins active.
+	if !dryResp.DryRun || dryResp.Revision != 0 || len(dryResp.Diff.Hide) != 10 {
 		t.Fatalf("unexpected dryResp: %+v", dryResp)
 	}
 	if len(dryResp.Diff.AffectedSchedules) != 1 || dryResp.Diff.AffectedSchedules[0].ID != sched.ID {

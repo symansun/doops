@@ -412,6 +412,11 @@ func deriveArtifactSeriesPoints(item monitorRunItemRecord, collectedAtMs int64, 
 			CPUMillicores *float64 `json:"cpu_millicores"`
 			MemoryBytes   *float64 `json:"memory_bytes"`
 		} `json:"pod_usage"`
+		NamespaceUsage []struct {
+			Namespace     string   `json:"namespace"`
+			CPUMillicores *float64 `json:"cpu_millicores"`
+			MemoryBytes   *float64 `json:"memory_bytes"`
+		} `json:"namespace_usage"`
 		Endpoints []struct {
 			URL        string   `json:"url"`
 			StatusCode int      `json:"status_code"`
@@ -457,8 +462,8 @@ func deriveArtifactSeriesPoints(item monitorRunItemRecord, collectedAtMs int64, 
 		})
 	}
 
-	// 1) Host metrics (inspect-vm-host or any artifact with host physical units).
-	if hostID != "" && (slug == "inspect-vm-host" || len(parsed.Mounts) > 0 || len(parsed.NetworkInterfaces) > 0 || len(parsed.GPUs) > 0) {
+	// 1) Host metrics (inspect-host or any artifact with host physical units).
+	if hostID != "" && (slug == "inspect-host" || len(parsed.Mounts) > 0 || len(parsed.NetworkInterfaces) > 0 || len(parsed.GPUs) > 0) {
 		if cores, ok := metricVals["cpu_cores"]; ok && cores >= 0 {
 			appendOK("machine", hostID, "", "agent_host", "cpu", "", cores)
 		} else if totalCores, okT := metricVals["cpu_total_cores"]; okT && totalCores > 0 {
@@ -584,6 +589,21 @@ func deriveArtifactSeriesPoints(item monitorRunItemRecord, collectedAtMs int64, 
 		}
 		if p.MemoryBytes != nil && *p.MemoryBytes >= 0 {
 			appendOK("app", pid, ns, "k8s_top", "memory", "", *p.MemoryBytes)
+		}
+	}
+	// 3c) K8s Namespace usage (inspect-k8s-cluster).
+	seenNamespaces := map[string]bool{}
+	for _, n := range parsed.NamespaceUsage {
+		ns := strings.TrimSpace(n.Namespace)
+		if ns == "" || !inventoryNamespacePattern.MatchString(ns) || seenNamespaces[ns] {
+			continue
+		}
+		seenNamespaces[ns] = true
+		if n.CPUMillicores != nil && *n.CPUMillicores >= 0 {
+			appendOK("namespace", ns, ns, "k8s_top", "cpu", "", *n.CPUMillicores/1000.0)
+		}
+		if n.MemoryBytes != nil && *n.MemoryBytes >= 0 {
+			appendOK("namespace", ns, ns, "k8s_top", "memory", "", *n.MemoryBytes)
 		}
 	}
 

@@ -67,6 +67,7 @@ func (h *GatewayHub) recordCredentialRedeliveryFailure(cluster, instance, kind, 
 	summary := kind + " redelivery failed for " + cluster + "/" + instance + " category=" + category
 	id, err := h.store.StartAudit(AuditEvent{
 		UserID:         "system",
+		Username:       "system",
 		Cluster:        cluster,
 		Instance:       instance,
 		Action:         ActionCredentialRedeliver,

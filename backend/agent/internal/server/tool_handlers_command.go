@@ -76,6 +76,9 @@ func (gw *Gateway) handleToolSSH(call toolInvocation) {
 		writeJSON(buildErrorResponse(reqID, -32602, err.Error()))
 		return
 	}
+	if spec.SessionID == "" {
+		spec.SessionID = sessionID
+	}
 
 	var consumed *consumedSSHAuth
 	if strings.TrimSpace(args.SSHAuthHandle) != "" {
@@ -91,10 +94,18 @@ func (gw *Gateway) handleToolSSH(call toolInvocation) {
 		spec.Password = consumed.Password
 		spec.PrivateKeyPEM = consumed.PrivateKey
 		spec.Passphrase = consumed.Passphrase
+		spec.CredentialID = consumed.CredentialID
+		spec.VersionID = consumed.VersionID
 		if consumed.Password != "" {
 			spec.RedactionValues = append(spec.RedactionValues, consumed.Password)
 		}
 	}
+	wipeJumpHops, jumpAuthErr := consumeSSHJumpHopHandles(&spec)
+	if jumpAuthErr != nil {
+		writeJSON(buildErrorResponse(reqID, -32603, jumpAuthErr.Error()))
+		return
+	}
+	defer wipeJumpHops()
 
 	execCtx, cancelExec, timeout := toolDeadline(ctx, call.gatewayTimeoutMS)
 	defer releaseToolDeadline(execCtx, cancelExec)
@@ -234,4 +245,153 @@ func (gw *Gateway) handleToolTaskStatus(call toolInvocation) {
 			info.TaskID, info.PID, info.Status, info.ExitCode, info.LogPath, info.LogTail)
 		writeJSON(buildSuccessResponse(reqID, resultText))
 	}
+}
+
+// handleToolSSHInspect executes the fixed, read-only SSH inspection collection.
+// It deliberately rejects command arguments so callers cannot turn this route
+// into a general SSH shell.
+func (gw *Gateway) handleToolSSHInspect(call toolInvocation) {
+	var args api.SSHParams
+	if err := json.Unmarshal(call.args, &args); err != nil || len(args.Command) != 0 {
+		call.writeJSON(buildErrorResponse(call.reqID, -32602, "doops_ssh_inspect accepts no custom command"))
+		return
+	}
+	spec, _, err := buildSSHDialSpec(args)
+	if err != nil {
+		call.writeJSON(buildErrorResponse(call.reqID, -32602, err.Error()))
+		return
+	}
+	if spec.SessionID == "" {
+		spec.SessionID = call.sessionID
+	}
+	if strings.TrimSpace(args.SSHAuthHandle) != "" {
+		consumed, e := consumeSSHAuthHandle(args.SSHAuthHandle)
+		if e != nil {
+			call.writeJSON(buildErrorResponse(call.reqID, -32603, e.Error()))
+			return
+		}
+		defer consumed.Wipe()
+		if spec.Username == "" {
+			spec.Username = consumed.Username
+		}
+		spec.Password = consumed.Password
+		spec.PrivateKeyPEM = consumed.PrivateKey
+		spec.Passphrase = consumed.Passphrase
+		spec.CredentialID = consumed.CredentialID
+		spec.VersionID = consumed.VersionID
+		spec.RedactionValues = append(spec.RedactionValues, consumed.Password)
+	}
+	wipeJumpHops, jumpAuthErr := consumeSSHJumpHopHandles(&spec)
+	if jumpAuthErr != nil {
+		call.writeJSON(buildErrorResponse(call.reqID, -32603, jumpAuthErr.Error()))
+		return
+	}
+	defer wipeJumpHops()
+	report, e := runSSHHostInspect(call.ctx, spec, sshInspectOptions{})
+	if e != nil {
+		call.writeJSON(buildErrorResponse(call.reqID, -32003, e.Error()))
+		return
+	}
+	call.writeJSON(map[string]interface{}{"jsonrpc": "2.0", "id": call.reqID, "result": report})
+}
+
+// handleToolSSHSFTP runs read-only SFTP v3 operations (list, stat, read) over
+// the converged pure-Go SSH engine.
+func (gw *Gateway) handleToolSSHSFTP(call toolInvocation) {
+	ctx, reqID, argBytes, writeJSON, sessionID := call.ctx, call.reqID, call.args, call.writeJSON, call.sessionID
+	var args api.SSHSFTPParams
+	if err := json.Unmarshal(argBytes, &args); err != nil {
+		writeJSON(buildErrorResponse(reqID, -32602, "invalid SSH SFTP arguments"))
+		return
+	}
+	if _, err := validateSSHSFTPRequest(args); err != nil {
+		writeJSON(buildErrorResponse(reqID, -32602, err.Error()))
+		return
+	}
+	spec, err := buildSSHSFTPDialSpec(args)
+	if err != nil {
+		writeJSON(buildErrorResponse(reqID, -32602, err.Error()))
+		return
+	}
+	if spec.SessionID == "" {
+		spec.SessionID = sessionID
+	}
+	log.Printf("📁 WS SSH SFTP: [%s] op=%s host=%s port=%d managed_auth=%v",
+		sessionID, strings.ToLower(strings.TrimSpace(args.Op)), spec.Host, spec.Port, strings.TrimSpace(args.SSHAuthHandle) != "")
+
+	if strings.TrimSpace(args.SSHAuthHandle) != "" {
+		consumed, authErr := consumeSSHAuthHandle(args.SSHAuthHandle)
+		if authErr != nil {
+			writeJSON(buildErrorResponse(reqID, -32603, authErr.Error()))
+			return
+		}
+		defer consumed.Wipe()
+		if spec.Username == "" && consumed.Username != "" {
+			spec.Username = consumed.Username
+		}
+		spec.Password = consumed.Password
+		spec.PrivateKeyPEM = consumed.PrivateKey
+		spec.Passphrase = consumed.Passphrase
+		spec.CredentialID = consumed.CredentialID
+		spec.VersionID = consumed.VersionID
+		if consumed.Password != "" {
+			spec.RedactionValues = append(spec.RedactionValues, consumed.Password)
+		}
+	}
+	wipeJumpHops, jumpAuthErr := consumeSSHJumpHopHandles(&spec)
+	if jumpAuthErr != nil {
+		writeJSON(buildErrorResponse(reqID, -32603, jumpAuthErr.Error()))
+		return
+	}
+	defer wipeJumpHops()
+
+	execCtx, cancelExec, timeout := toolDeadline(ctx, call.gatewayTimeoutMS)
+	defer releaseToolDeadline(execCtx, cancelExec)
+
+	res, sftpErr := runSSHSFTP(execCtx, spec, args)
+	if replyToolTimeout(reqID, ctx, execCtx, timeout, sftpErr, writeJSON) {
+		return
+	}
+	if execCtx.Err() != nil {
+		writeJSON(buildErrorResponse(reqID, -32007, "operation canceled"))
+		return
+	}
+	writeSessionCommandAudit(sessionID, fmt.Sprintf("sftp op=%s host=%s port=%d path=%s",
+		strings.ToLower(strings.TrimSpace(args.Op)), spec.Host, spec.Port, strings.TrimSpace(args.Path)), sftpErr)
+	if sftpErr != nil {
+		writeJSON(buildToolErrorResponse(reqID, sftpErr.Error()))
+		return
+	}
+	encoded, err := json.Marshal(res)
+	if err != nil {
+		writeJSON(buildErrorResponse(reqID, -32603, "sftp_result_encode_failed"))
+		return
+	}
+	writeJSON(buildSuccessResponse(reqID, string(encoded)))
+}
+
+// handleToolSSHPoolEvict is a Gateway-internal control tool that immediately
+// closes and removes matching idle pooled SSH connections on this Agent.
+func (gw *Gateway) handleToolSSHPoolEvict(call toolInvocation) {
+	var args api.SSHPoolEvictParams
+	if err := json.Unmarshal(call.args, &args); err != nil {
+		call.writeJSON(buildErrorResponse(call.reqID, -32602, "invalid SSH pool evict arguments"))
+		return
+	}
+	filter := sshPoolEvictFilter{
+		SessionID:    args.SessionID,
+		CredentialID: args.CredentialID,
+		Host:         args.Host,
+		All:          args.All,
+	}
+	if filter.empty() {
+		call.writeJSON(buildErrorResponse(call.reqID, -32602, "at least one of session_id, credential_id, host, or all=true is required"))
+		return
+	}
+	evicted := defaultSSHPool.Evict(filter)
+	encoded, _ := json.Marshal(map[string]any{
+		"ok":      true,
+		"evicted": evicted,
+	})
+	call.writeJSON(buildSuccessResponse(call.reqID, string(encoded)))
 }

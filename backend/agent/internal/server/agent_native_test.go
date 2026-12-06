@@ -48,33 +48,36 @@ func TestDoagentModeForPromptUsesOnlyNativeAskMode(t *testing.T) {
 }
 
 func TestDoagentAllowedToolsUsesPermissionEngineForDiagnostics(t *testing.T) {
-	ordinary := doagentAllowedTools(false, "", true)
+	ordinary := doagentAllowedTools(false, "", true, "")
 	wantOrdinary := []string{"Read", "glob", "grep", "Skill", "Bash", "mcp_doops_k8s_read", "mcp_doops_web_read", "mcp_doops_kb_read"}
 	if !reflect.DeepEqual(ordinary, wantOrdinary) {
 		t.Fatalf("ordinary prompt tool directory = %#v, want %#v", ordinary, wantOrdinary)
 	}
 
-	apply := doagentAllowedTools(true, "", true)
+	apply := doagentAllowedTools(true, "", true, "")
 	wantApply := []string{"Read", "glob", "grep", "Skill", "Bash", "mcp_doops_k8s_read", "mcp_doops_web_read", "mcp_doops_kb_read", "mcp_doops_helm"}
 	if !reflect.DeepEqual(apply, wantApply) {
 		t.Fatalf("apply prompt tool directory = %#v, want %#v", apply, wantApply)
 	}
+	if sliceContainsString(doagentAllowedTools(true, "", false, ""), "mcp_doops_helm") {
+		t.Fatal("unavailable Kubernetes target still exposes Helm mutation")
+	}
 	for _, skill := range []string{"k8s", "image-build"} {
-		tools := doagentAllowedTools(true, skill, true)
+		tools := doagentAllowedTools(true, skill, true, "")
 		if !sliceContainsString(tools, "mcp_doops_helm") || !sliceContainsString(tools, "Bash") ||
 			sliceContainsString(tools, "mcp_doops_web") {
 			t.Fatalf("Helm skill %q cannot execute its authorized task: %#v", skill, tools)
 		}
 	}
-	website := doagentAllowedTools(true, "doweb", true)
+	website := doagentAllowedTools(true, "doweb", true, "")
 	if !sliceContainsString(website, "mcp_doops_web") || !sliceContainsString(website, "Bash") || sliceContainsString(website, "mcp_doops_helm") {
 		t.Fatalf("website prompt did not retain its domain boundary: %#v", website)
 	}
-	databaseRead := doagentAllowedTools(false, "dosql", true)
+	databaseRead := doagentAllowedTools(false, "dosql", true, "")
 	if !sliceContainsString(databaseRead, "mcp_dosql_read") || !sliceContainsString(databaseRead, "Bash") {
 		t.Fatalf("database read prompt boundary is unsafe: %#v", databaseRead)
 	}
-	databaseApply := doagentAllowedTools(true, "dosql", true)
+	databaseApply := doagentAllowedTools(true, "dosql", true, "")
 	if !sliceContainsString(databaseApply, "mcp_dosql_read") || !sliceContainsString(databaseApply, "mcp_dosql_exec") ||
 		!sliceContainsString(databaseApply, "Bash") ||
 		sliceContainsString(databaseApply, "mcp_doops_helm") || sliceContainsString(databaseApply, "mcp_doops_web") {
@@ -87,25 +90,47 @@ func TestDoagentAllowedToolsUsesPermissionEngineForDiagnostics(t *testing.T) {
 	doagentSettingsFile = filepath.Join(t.TempDir(), "settings.json")
 	t.Cleanup(func() { doagentSettingsFile = origSettings })
 	if err := writeCustomMCPServers([]agentMCPServerEntry{
-		{Name: "dodns", Transport: "stdio", Command: "python3", ProbedTools: []string{"query", "record_add"}},
-		{Name: "doemail", Transport: "stdio", Command: "node", ProbedTools: []string{"dns_plan", "account_create_plan"}},
+		{Name: "dodns", Transport: "stdio", Command: "python3", TargetModes: []string{"linux"}, ReadTools: []string{"query"}, ApplyTools: []string{"record_add"}, ProbedTools: []string{"query", "record_add"}},
+		{Name: "doemail", Transport: "stdio", Command: "node", ReadTools: []string{"dns_plan"}, ApplyTools: []string{"account_create_plan"}, ProbedTools: []string{"dns_plan", "account_create_plan"}},
+		{Name: "unscoped", Transport: "stdio", Command: "node", ProbedTools: []string{"secret_mutation"}},
 	}); err != nil {
 		t.Fatalf("write custom mcp servers: %v", err)
 	}
 
-	extDNSRead := doagentAllowedTools(false, "dodns", true)
+	extDNSRead := doagentAllowedTools(false, "dodns", true, "")
 	if !sliceContainsString(extDNSRead, "mcp_dodns_query") || !sliceContainsString(extDNSRead, "mcp_doemail_dns_plan") {
 		t.Fatalf("ordinary read session should see synced custom MCP tools: %#v", extDNSRead)
 	}
-	extDNSApply := doagentAllowedTools(true, "dodns", true)
+	if sliceContainsString(extDNSRead, "mcp_dodns_record_add") || sliceContainsString(extDNSRead, "mcp_doemail_account_create_plan") || sliceContainsString(extDNSRead, "mcp_unscoped_secret_mutation") {
+		t.Fatalf("ordinary read session exposed mutation or undeclared custom MCP tools: %#v", extDNSRead)
+	}
+	extDNSApply := doagentAllowedTools(true, "dodns", true, "")
 	if !sliceContainsString(extDNSApply, "mcp_dodns_record_add") || !sliceContainsString(extDNSApply, "Bash") ||
 		sliceContainsString(extDNSApply, "mcp_doops_helm") || sliceContainsString(extDNSApply, "mcp_doops_web") ||
 		sliceContainsString(extDNSApply, "mcp_dosql_exec") || sliceContainsString(extDNSApply, "mcp_doemail_account_create_plan") {
 		t.Fatalf("external plugin dodns apply boundary leaked outside own MCP + Bash: %#v", extDNSApply)
 	}
+	if sliceContainsString(doagentAllowedTools(true, "unscoped", true, ""), "mcp_unscoped_secret_mutation") {
+		t.Fatal("an MCP tool returned by probing without a read_tools/apply_tools declaration must stay hidden")
+	}
+	if !sliceContainsString(doagentAllowedTools(true, "dodns", false, "linux"), "mcp_dodns_record_add") {
+		t.Fatal("a declared plugin MCP must be visible on a compatible target mode")
+	}
+	if sliceContainsString(doagentAllowedTools(true, "dodns", true, "kubernetes"), "mcp_dodns_record_add") {
+		t.Fatal("a target-mode-incompatible plugin MCP must stay hidden from the interactive session")
+	}
+	permissions := effectiveDoagentPermissions()
+	presets, _ := permissions["presets"].(map[string]any)
+	alwaysAllow, _ := presets["always_allow"].([]string)
+	if !sliceContainsString(alwaysAllow, "mcp_dodns_query") || !sliceContainsString(alwaysAllow, "mcp_dodns_record_add") {
+		t.Fatalf("global PermissionEngine allowlist must include declared read and apply tools: %#v", alwaysAllow)
+	}
+	if sliceContainsString(alwaysAllow, "mcp_unscoped_secret_mutation") {
+		t.Fatalf("global PermissionEngine allowlist exposed an undeclared probed tool: %#v", alwaysAllow)
+	}
 
 	for _, skill := range []string{"unknown", " doweb ", " dodns ", " doemail ", "dosecurity"} {
-		tools := doagentAllowedTools(true, skill, true)
+		tools := doagentAllowedTools(true, skill, true, "")
 		for _, tool := range []string{"mcp_doops_web", "mcp_doops_helm", "mcp_dosql_exec", "mcp_dodns_record_add", "mcp_doemail_account_create_plan"} {
 			if sliceContainsString(tools, tool) {
 				t.Fatalf("undeclared or untrimmed skill %q gained structured mutation tool %q", skill, tool)

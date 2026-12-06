@@ -455,6 +455,19 @@ func (h *GatewayHub) HandleBackgroundTask(w http.ResponseWriter, r *http.Request
 			_, _ = w.Write([]byte(`{"error":"background_task_finished"}`))
 			return
 		}
+		if h.store != nil {
+			now := time.Now().UTC()
+			if cancelAuditID, cancelAuditErr := h.store.StartAudit(AuditEvent{
+				Cluster:        task.Cluster,
+				Instance:       task.Instance,
+				Action:         ActionBackgroundCancel,
+				Session:        "background-cancel",
+				CommandSummary: fmt.Sprintf("cancel background task audit_id=%d session=%s", auditID, task.Session),
+				StartedAt:      now,
+			}.withAuth(auth)); cancelAuditErr == nil {
+				_ = h.store.FinishAudit(cancelAuditID, AuditFinish{Status: "success", EndedAt: time.Now().UTC()})
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
 		_, _ = fmt.Fprintf(w, `{"audit_id":%d,"cancel_requested":true}`, auditID)
