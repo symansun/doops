@@ -250,6 +250,16 @@
     "note": "CAS executing->outcome_unknown always changes status."
   },
   {
+    "file": "execution_audit.go",
+    "func": "RecoverInterruptedMonitorRuns",
+    "occurrence": 1,
+    "category": "exists",
+    "same_value_possible": false,
+    "mysql_reachable": true,
+    "mitigation": "not-needed",
+    "note": "CAS running->failed only updates stale rows; 0 means another writer already finalized the run."
+  },
+  {
     "file": "gateway_audit_export.go",
     "func": "deleteAuditIDBatchTx",
     "occurrence": 1,

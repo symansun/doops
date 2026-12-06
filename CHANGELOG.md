@@ -16,6 +16,7 @@
   - 同步 `agentOrchestrationKnownSkills` 至现行 `inspect-host`、`inspect-crypto-mining`、`image-registry-discovery` 与 `asset-inventory`（移除已合并下线的 `inspect-vm-host` / `inspect-ssh-host`），并补充漂移守卫测试。
 - **优化数据库 Endpoint 可达性探测与 DoSql 别名匹配边界**：`probeAgentDatabases` 改为最多 6 路有界并发探测以降低多库集群阻塞耗时；DoSql 单 token 别名匹配过滤常见环境与通用占位词，避免误匹配无关凭据。
 - **独立隔离定时巡检计划执行超时**：`RunDueMonitorSchedules` 为每条到期定时巡检计划分配独立的 5 分钟执行超时（`monitorScheduleRunTimeout`），不再共享单次 tick 的 2 分钟总超时，避免单条慢任务连带取消同批后续计划。
+- **修复定时巡检超时后的僵尸运行记录**：终态落库改用独立的 30 秒持久化超时上下文，避免复用已过期的执行上下文；Gateway 启动时将超过 5 分钟仍为 `running` 的遗留 run 收敛为 `failed`，并同步对应计划状态。
 
 ## [0.3.115] — 2026-12-06
 

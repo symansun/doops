@@ -156,6 +156,35 @@ func TestMonitorEngineScheduledSkillRun(t *testing.T) {
 	f.http(t, f.admin, "POST", "/v1/monitor/schedules", fmt.Sprintf(`{"action":"delete","id":"%s"}`, schedID), 200)
 }
 
+func TestPersistMonitorRunResultsAfterExecutionIgnoresCanceledExecutionContext(t *testing.T) {
+	f := monitorEngineFixture(t)
+	run := monitorRunRecord{
+		ID:          "run-canceled-context",
+		TriggerKind: "scheduled",
+		Status:      "running",
+		StartedAtMs: time.Now().UTC().Add(-time.Minute).UnixMilli(),
+	}
+	if err := f.store.CreateMonitorRun(context.Background(), run); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	run.Status = "failed"
+	run.FinishedAtMs = time.Now().UTC().UnixMilli()
+	run.DurationMs = time.Minute.Milliseconds()
+	run.Summary = "timed out"
+	if _, err := persistMonitorRunResultsAfterExecution(ctx, f.store, run, nil, nil, nil); err != nil {
+		t.Fatalf("persist with canceled execution context: %v", err)
+	}
+	var status string
+	if err := f.store.db.QueryRow("SELECT status FROM monitor_runs WHERE id=?", run.ID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "failed" {
+		t.Fatalf("persisted status = %q, want failed", status)
+	}
+}
+
 // TestMonitorRunRejectsLegacyStrategies locks the SF-09 removal: the retired
 // native selector must fail loudly instead of silently selecting collectors.
 func TestMonitorRunRejectsLegacyStrategies(t *testing.T) {

@@ -564,7 +564,7 @@ func (h *GatewayHub) executeSSHMachineMonitorRun(
 		run.Summary = fmt.Sprintf("全部 %d 项巡检通过，覆盖 %d 台 SSH 托管主机", run.PassedChecks, run.TotalTargets)
 	}
 
-	written, err := h.store.PersistMonitorRunResults(ctx, run, allItems, allSnapshots, allSeries)
+	written, err := persistMonitorRunResultsAfterExecution(ctx, h.store, run, allItems, allSnapshots, allSeries)
 	if err != nil {
 		if auditID > 0 {
 			_ = h.store.FinishAudit(auditID, AuditFinish{Status: "error", Error: "monitor_persist_failed"})

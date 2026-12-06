@@ -33,6 +33,20 @@ type monitorRunPlan struct {
 }
 
 const monitorScheduleRunTimeout = 5 * time.Minute
+const monitorRunPersistTimeout = 30 * time.Second
+
+func persistMonitorRunResultsAfterExecution(
+	ctx context.Context,
+	store *GatewayStore,
+	run monitorRunRecord,
+	items []monitorRunItemRecord,
+	snapshots []monitorResourceSnapshot,
+	seriesPoints []monitorSeriesBridgeEntry,
+) (int, error) {
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), monitorRunPersistTimeout)
+	defer cancel()
+	return store.PersistMonitorRunResults(persistCtx, run, items, snapshots, seriesPoints)
+}
 
 func (h *GatewayHub) StartMonitorRunner(tickInterval time.Duration) {
 	if tickInterval <= 0 {
@@ -569,7 +583,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 		run.Summary = fmt.Sprintf("全部 %d 项巡检通过，覆盖 %d 个目标", run.PassedChecks, run.TotalTargets)
 	}
 
-	written, err := h.store.PersistMonitorRunResults(ctx, run, allItems, allSnapshots, allSeries)
+	written, err := persistMonitorRunResultsAfterExecution(ctx, h.store, run, allItems, allSnapshots, allSeries)
 	if err != nil {
 		if auditID > 0 {
 			_ = h.store.FinishAudit(auditID, AuditFinish{Status: "error", Error: "monitor_persist_failed"})

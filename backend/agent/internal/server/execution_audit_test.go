@@ -147,6 +147,68 @@ func TestExecutionAuditDispatchAndRecoverySurviveReopen(t *testing.T) {
 	}
 }
 
+func TestRecoverInterruptedMonitorRunsClosesOnlyStaleRows(t *testing.T) {
+	store := openExecutionAuditTestStore(t, filepath.Join(t.TempDir(), "gateway.db"))
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	oldStarted := now.Add(-monitorScheduleRunTimeout - time.Minute)
+	recentStarted := now.Add(-monitorScheduleRunTimeout + time.Minute)
+	if _, err := store.db.Exec(`INSERT INTO monitor_schedules(
+		id, name, created_at, updated_at, last_run_id, last_status
+	) VALUES(?,?,?,?,?,?)`, "sched-recovery", "recovery", formatTime(now), formatTime(now), "run-old", "running"); err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range []struct {
+		id        string
+		startedAt time.Time
+	}{
+		{id: "run-old", startedAt: oldStarted},
+		{id: "run-recent", startedAt: recentStarted},
+	} {
+		if _, err := store.db.Exec(`INSERT INTO monitor_runs(
+			id, schedule_id, trigger_kind, status, started_at_ms
+		) VALUES(?,?,?,?,?)`, run.id, "sched-recovery", "scheduled", "running", run.startedAt.UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	recoveryStarted := time.Now().UTC().UnixMilli()
+	if err := store.RecoverInterruptedExecutions(); err != nil {
+		t.Fatal(err)
+	}
+	recoveryFinished := time.Now().UTC().UnixMilli()
+	var status, summary string
+	var finishedAt, duration int64
+	if err := store.db.QueryRow(`SELECT status, finished_at_ms, duration_ms, summary
+		FROM monitor_runs WHERE id=?`, "run-old").Scan(&status, &finishedAt, &duration, &summary); err != nil {
+		t.Fatal(err)
+	}
+	if status != "failed" || finishedAt < recoveryStarted || finishedAt > recoveryFinished || duration != finishedAt-oldStarted.UnixMilli() || summary != interruptedMonitorRunSummary {
+		t.Fatalf("stale monitor run was not recovered: status=%q finished=%d duration=%d summary=%q", status, finishedAt, duration, summary)
+	}
+	if err := store.db.QueryRow("SELECT status FROM monitor_runs WHERE id=?", "run-recent").Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "running" {
+		t.Fatalf("recent monitor run changed status to %q", status)
+	}
+	var lastStatus string
+	if err := store.db.QueryRow("SELECT last_status FROM monitor_schedules WHERE id=?", "sched-recovery").Scan(&lastStatus); err != nil {
+		t.Fatal(err)
+	}
+	if lastStatus != "failed" {
+		t.Fatalf("schedule status = %q, want failed", lastStatus)
+	}
+	if err := store.RecoverInterruptedExecutions(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.db.QueryRow("SELECT status, summary FROM monitor_runs WHERE id=?", "run-old").Scan(&status, &summary); err != nil {
+		t.Fatal(err)
+	}
+	if status != "failed" || summary != interruptedMonitorRunSummary {
+		t.Fatalf("recovery was not idempotent: status=%q summary=%q", status, summary)
+	}
+}
+
 func TestExecutionAuditRejectsInvalidTransitions(t *testing.T) {
 	for _, status := range []string{"running", "executing", "outcome_unknown", "success", "error", "resolved_manually"} {
 		t.Run(status, func(t *testing.T) {

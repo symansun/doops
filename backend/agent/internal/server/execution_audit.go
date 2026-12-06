@@ -9,6 +9,7 @@ import (
 
 const interruptedExecutionError = "gateway restarted before execution completion was recorded; outcome unknown; machine terminal evidence required"
 const interruptedAdmissionError = "gateway operation ended without a persisted terminal result"
+const interruptedMonitorRunSummary = "Gateway restarted before monitor run completion was recorded"
 
 // MarkExecutionDispatched must succeed before sending an operation to an agent.
 func (s *GatewayStore) MarkExecutionDispatched(id int64) error {
@@ -112,7 +113,80 @@ func (s *GatewayStore) RecoverInterruptedExecutions() error {
 		interruptedAdmissionError, interruptedAdmissionError, formatTime(time.Now().UTC())); err != nil {
 		return err
 	}
-	return s.recoverAndPruneDetachedTasks(time.Now().UTC())
+	if err := s.recoverAndPruneDetachedTasks(time.Now().UTC()); err != nil {
+		return err
+	}
+	return s.RecoverInterruptedMonitorRuns(time.Now().UTC())
+}
+
+// RecoverInterruptedMonitorRuns closes scheduled runs that outlived the
+// execution timeout before the Gateway restarted. Recent running rows remain
+// untouched because they may still belong to an active process in tests or a
+// controlled store reopen.
+func (s *GatewayStore) RecoverInterruptedMonitorRuns(now time.Time) error {
+	cutoffMs := now.Add(-monitorScheduleRunTimeout).UnixMilli()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.Query(`SELECT id, schedule_id, started_at_ms
+		FROM monitor_runs
+		WHERE status = 'running' AND started_at_ms > 0 AND started_at_ms < ?`, cutoffMs)
+	if err != nil {
+		return err
+	}
+	type staleMonitorRun struct {
+		id          string
+		scheduleID  string
+		startedAtMs int64
+	}
+	var stale []staleMonitorRun
+	for rows.Next() {
+		var run staleMonitorRun
+		if err := rows.Scan(&run.id, &run.scheduleID, &run.startedAtMs); err != nil {
+			rows.Close()
+			return err
+		}
+		stale = append(stale, run)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+
+	finishedAtMs := now.UnixMilli()
+	updatedAt := formatTime(now.UTC())
+	for _, run := range stale {
+		durationMs := finishedAtMs - run.startedAtMs
+		if durationMs < 0 {
+			durationMs = 0
+		}
+		result, err := tx.Exec(`UPDATE monitor_runs SET
+			status='failed', finished_at_ms=?, duration_ms=?, summary=?
+			WHERE id=? AND status='running'`,
+			finishedAtMs, durationMs, interruptedMonitorRunSummary, run.id)
+		if err != nil {
+			return err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected != 1 || run.scheduleID == "" {
+			continue
+		}
+		if _, err := tx.Exec(`UPDATE monitor_schedules SET last_status='failed', updated_at=?
+			WHERE id=? AND last_run_id=?`, updatedAt, run.scheduleID, run.id); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
 }
 
 // UnresolvedExecutions includes dispatched executions without terminal evidence
