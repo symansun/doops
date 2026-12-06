@@ -74,6 +74,40 @@ func (s *GatewayStore) migrate() error {
 			FOREIGN KEY(user_id) REFERENCES users(id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_grants_user ON grants(user_id)`,
+		`CREATE TABLE IF NOT EXISTS agent_instances (
+			id TEXT PRIMARY KEY,
+			request_id TEXT NOT NULL UNIQUE,
+			name TEXT NOT NULL UNIQUE,
+			tenant_id TEXT NOT NULL,
+			cluster TEXT NOT NULL,
+			instance TEXT NOT NULL,
+			namespace TEXT NOT NULL,
+			gateway_url TEXT NOT NULL DEFAULT '',
+			image_repository TEXT NOT NULL,
+			image_digest TEXT NOT NULL,
+			skill_profile TEXT NOT NULL DEFAULT '',
+			skill_slugs_json TEXT NOT NULL,
+			host_access INTEGER NOT NULL DEFAULT 0 CHECK (host_access IN (0, 1)),
+			kubeconfig_source TEXT NOT NULL DEFAULT 'serviceAccount',
+			status TEXT NOT NULL DEFAULT 'pending',
+			failure_reason TEXT NOT NULL DEFAULT '',
+			created_by TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			UNIQUE(cluster, instance)
+		)`,
+		`CREATE TABLE IF NOT EXISTS agent_instance_assignments (
+			instance_id TEXT NOT NULL,
+			user_id TEXT NOT NULL,
+			role TEXT NOT NULL,
+			created_by TEXT NOT NULL,
+			created_at TEXT NOT NULL,
+			revoked_at TEXT NOT NULL DEFAULT '',
+			grant_created INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY(instance_id, user_id),
+			FOREIGN KEY(instance_id) REFERENCES agent_instances(id) ON DELETE CASCADE,
+			FOREIGN KEY(user_id) REFERENCES users(id)
+		)`,
 		`CREATE TABLE IF NOT EXISTS agent_status (
 			cluster TEXT NOT NULL,
 			instance TEXT NOT NULL,
@@ -580,6 +614,12 @@ func (s *GatewayStore) migrate() error {
 			return err
 		}
 	}
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_agent_instances_status ON agent_instances(status, updated_at DESC)`); err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_agent_assignments_user ON agent_instance_assignments(user_id, revoked_at, created_at DESC)`); err != nil {
+		return err
+	}
 	// The bootstrap rows (the migration ledger baseline and the edge route
 	// revision) are seeded once, at the end of this function, from
 	// gatewayStoreBootstrapRows. They used to be written here and in migrateEdge,
@@ -647,6 +687,9 @@ func (s *GatewayStore) migrate() error {
 		return err
 	}
 	if err := s.ensureColumn("agent_status", "release_commit", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		return err
+	}
+	if err := s.ensureColumn("agent_instance_assignments", "grant_created", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
 	for _, column := range []struct {
