@@ -8,10 +8,28 @@
 
 ## [Unreleased]
 
+### Added
+
+- 新增平台管理员 Agent 编排 P0 控制面，可记录 Agent 实例、镜像 digest、Skill profile、生命周期状态并复用 target grant 分配用户。
+- 新增系统管理员侧 `security-baseline` 与 `crowdsec-admin` Skill，并加强 Kubernetes/Helm、Dockerfile/OCI 构建和供应链证据审查。
+
+### Changed
+
+- **收口资源清单入口并重整导航语义**：Agent 概览只保留运行状态与资源同步摘要，现场发现资源可在目标清单中登记为资产；移除没有处理闭环的独立同步入口，资产登记、资源目录、凭据管理、监控中心、能力中心和交付中心按用户任务分组。
+- Agent 编排创建接口增加严格未知字段拒绝、请求幂等校验和管理员 Skill 目录查询，assignment 与 target grant 使用同一事务。
+- 修正编排失败后的清理闭环，允许 `failed -> deleting -> deleted`，重复删除保持幂等；安全基线和 CrowdSec 的只读限制不再阻塞已授权的 DoOps 修复、回滚和清理路径。
+
+### Fixed
+
 - **修复旧版 Kubernetes 集群（无 `SelfSubjectReview`）能力探测误报与全局「集群资产」侧栏误禁用问题**：
   - Agent 运行时探针 `authenticatedKubernetesAPI` 在 `kubectl auth whoami` 因集群缺少 `SelfSubjectReview` 或命令不受支持而失败时，自动降级为 `kubectl auth can-i create selfsubjectaccessreviews.authorization.k8s.io` 与 `kubectl get namespace kube-system` 认证探测；对未认证（`Unauthorized` / `system:anonymous` / `system:unauthenticated`）及 API 不可达仍保持 fail-closed。
   - 将左侧栏全局「集群资产」台账入口与当前选中单个目标的 `kubernetes_available` 状态解耦，仅对目标绑定的 K8s 实时资源工作台与「发布工作负载」保留 `kubernetes_available === false` 门控。
-- **收口资源清单入口并重整导航语义**：Agent 概览只保留运行状态与资源同步摘要，现场发现资源可在目标清单中登记为资产；移除没有处理闭环的独立同步入口，资产登记、资源目录、凭据管理、监控中心、能力中心和交付中心按用户任务分组。
+- 修复 DoSql 已存在 active database credentialRef 时，用户使用 workload、Service 或 credentialRef 名称作为数据库标识仍被 `dosql_database_not_bound` 阻塞的问题。现在会在唯一匹配时复用受管凭据并执行其真实数据库名，多个匹配则明确返回候选。
+- 数据库资源观测自动记录 endpoint TCP 可达状态和稳定原因码，并与 DoSql 的凭据 `verified` 结果分开，避免把 Service 存在误报成数据库可用。
+
+### Removed
+
+- 移除机器台账中的「批量部署挖掘与打标」入口及其批量写入实现。部署发现继续作为单台智能巡检结果使用，标签必须逐台确认并通过现有审计乐观锁写入。
 
 ## [0.3.112] — 2026-12-06
 

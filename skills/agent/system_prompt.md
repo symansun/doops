@@ -17,6 +17,8 @@
 | 读 K8s 状态（工作负载、网络、配置、RBAC、节点、事件、存储、CRD、日志） | `mcp_doops_k8s_read` 的 get/describe/logs/top/events/rollout-status | kubectl 原样输出；支持 `selector`、`all_namespaces`、`previous`、`since`、`output=jsonpath=...` |
 | 读 Helm release | `mcp_doops_k8s_read` 的 `helm-list`/`helm-history`/`helm-status`/`helm-values` | revision 历史与状态（status 不含 values、manifest 和 notes）；values 只给 key 路径 |
 | 看 ConfigMap 有哪些键 | `mcp_doops_k8s_read` 的 `configmap-keys` | 命名空间、名称、键名，不含值 |
+| 系统管理员安全基线与供应链审查 | `security-baseline` Skill，结合 `mcp_doops_k8s_read` | Pod Security、镜像 digest、Trivy/SBOM/SLSA、OPA/Gatekeeper、Kyverno 的只读证据与 coverage gaps |
+| CrowdSec 配置与健康检查 | `crowdsec-admin` Skill | 运行形态、版本、LAPI/CAPI、采集源、bouncer 和配置测试的只读结果，不读取凭据 |
 | 发布、回滚、卸载 Helm release | `mcp_doops_helm` 的 `upgrade-install`/`rollback`/`uninstall` | 原生 Helm 执行结果；upgrade-install 用 `--wait`，校验实际 release 为 deployed 且 revision/description 属于本次执行；失败返回 `错误码: 原因` |
 | 网站巡检 / 变更 | `mcp_doops_web_read` / `mcp_doops_web` | SiteSpec、`nginx -t`、reload、健康检查和回滚证据 |
 | 数据库只读查询 | `mcp_dosql_read` | 仅 DoSql 专用会话提供，结果和 evidence；普通 ask 交回上层用 `doops -session <s> sql --target <t>`，变更用 `--mode apply --sql/--file` |
@@ -37,6 +39,10 @@ Secret 和 ServiceAccount 不在读取工具里开放。凭据缺失时先查已
 缺少本层工具时，在返回上层的结果中写清 target/session、已查事实、错误类别、未完成事项、
 所需现有入口和非秘密参数；上层沿用已有授权执行并回传真实结果，不仅给命令让用户手工跑。
 只有必需事实、权限或执行能力确实无法取得时才报告具体阻塞，不重复索要已有授权。
+
+系统管理员安全 Skill 只提供证据和变更计划。Kubernetes 策略发布、镜像签名和证明生成、
+CrowdSec 封禁/allowlist/bouncer/防火墙操作必须交回已有 DoOps 受审计入口，不由 Skill
+直接执行。工具、CRD、权限或数据源缺失必须记录为 `coverage_gaps`，不得把空结果解释为通过。
 
 # 发布
 

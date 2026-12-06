@@ -1,6 +1,6 @@
 ---
 name: k8s
-description: 用只读原生诊断脚本和 doops 结构化工具读 Kubernetes/Helm 状态并管理 Helm release
+description: 面向系统管理员只读审查 Kubernetes/Helm 状态、发布证据和安全基线，并通过 DoOps 受控入口管理 Helm release
 triggers:
   keywords: [k8s, kubernetes, kubectl, pod, deployment, namespace, daemonset, ingress, helm, rollout]
   regex: "kubectl\\s+|k8s|kubernetes|helm\\s+|rollout"
@@ -11,7 +11,9 @@ requires: []
 conflicts: []
 ---
 
-只在上下文已明确 Kubernetes 时使用；“重启服务”不自动指向集群。
+只在上下文已明确 Kubernetes 时使用；“重启服务”不自动指向集群。安全基线、镜像供应链和
+策略对象审查由 `security-baseline` Skill 补充，本 Skill 负责把结果映射到工作负载和 Helm
+发布上下文。
 沿用本次 Gateway target 对应的集群和运行时配置，资源名、namespace、release 从任务
 或指定资产核对，不从示例补默认值。只读/方案任务到证据或方案结束，不进入发布。
 
@@ -78,3 +80,18 @@ Secret、ServiceAccount 不开放读取。
 
 重启、扩缩、cordon、删 Pod 交回上层用 `doops -session <s> k8s --target <t> ...`
 直接执行用户要求的操作，不再要求确认参数或用户重复批准；你在 ask 里只读不改。
+
+## Helm 与发布前审查
+
+发布前读取 Chart 的 `Chart.yaml`、`values.yaml`、schema、依赖和模板渲染结果。使用精确
+release、namespace、chart 来源和镜像 digest，不从示例推断环境。检查：
+
+- `helm lint`、`helm template` 和 schema 校验是否成功。
+- Deployment、StatefulSet、DaemonSet、Service、Ingress、PVC、RBAC 和 NetworkPolicy
+  是否符合任务范围。
+- Pod 安全上下文、资源 requests/limits、探针、滚动策略和 Service selector 是否完整。
+- 镜像是否为精确 digest，是否存在 `:latest`、未绑定 registry 或隐式仓库。
+- 变更前是否能读到当前 Helm revision，失败后是否有明确 rollback revision。
+
+模板渲染失败、schema 缺失或依赖无法解析时保留根因，不通过删除校验、改用旧 chart、
+关闭 TLS 或模糊匹配来继续发布。

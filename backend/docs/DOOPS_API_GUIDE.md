@@ -112,6 +112,31 @@ version 后只向 HTTP 返回版本元数据。公开 RPC 禁止调用该工具�
 
 Gateway 负责鉴权、授权、目标路由、按 target/session 作用域的并发隔离（target 级独占只用于 Agent 自升级）、审计记录、WebSocket JSON-RPC 转发和 Git HTTP 反向隧道。
 
+## Agent 编排控制面
+
+平台管理员可以通过下列接口维护受控 Agent 实例的期望状态和用户分配：
+
+```text
+GET  /v1/admin/agent-skill-catalog
+GET  /v1/admin/agent-instances
+POST /v1/admin/agent-instances
+GET  /v1/admin/agent-instances/{id}
+GET  /v1/admin/agent-instances/{id}/assignments
+POST /v1/admin/agent-instances/{id}/assignments
+DELETE /v1/admin/agent-instances/{id}/assignments?user_id=<id>
+POST /v1/admin/agent-instances/{id}/delete
+```
+
+创建请求必须使用受控的 `doops-agents` namespace、完整镜像 digest、已注册 Skill
+profile 和 `serviceAccount` kubeconfig 来源。请求体启用严格字段校验，不接受 enrollment
+token、Secret、kubeconfig 或 registry auth。`request_id` 对相同请求幂等，对同一请求标识的
+不同内容返回 `409`。Agent 只有进入 `ready` 状态后才能分配给用户。分配与精确
+`cluster + instance` target grant 在同一事务中提交，回收只删除编排模块创建的 grant。
+
+这些接口只记录编排期望状态，不让 Gateway 进程直接创建 Kubernetes Pod。Provisioner 必须
+通过受审计的 Agent-side Helm/Deployment Job 落地资源，并在回写 `ready` 前核对 Pod Ready、
+Gateway 重连、enrollment、镜像 digest、`release_commit` 和 Skill 挂载结果。
+
 ## 基础地址和鉴权
 
 生产环境建议使用 HTTPS / WSS：
@@ -714,7 +739,7 @@ Authorization: Bearer <USER_TOKEN>
     "revision": 2,
     "digest": "sha256:4ca217439b73c5806e45ef813efea9d36f7bd383c12d944fd5596c25b34d40a1",
     "generated_at": "2026-11-22T08:00:00Z",
-    "resources": [{"ref":"cluster/current","kind":"cluster","name":"current","state":"discovered","source":["observed"],"observed_at":"2026-11-22T08:00:05Z","can_register":true}],
+    "resources": [{"ref":"database/observed/caas-system:caas-mysql:mysql","kind":"database","name":"caas-mysql","state":"discovered","source":["observed"],"observed_at":"2026-11-22T08:00:05Z","availability":"endpoint_available","availability_reason":"service_endpoint_connection_succeeded","can_register":true}],
     "counts": {"cluster":1}
   },
   "last_observed_at": "2026-11-22T08:00:05Z",
@@ -725,6 +750,11 @@ Authorization: Bearer <USER_TOKEN>
 ```
 
 `manifest.revision` 与 `generated_at` 随清单内容变化。`supported` 取最近一次握手的持久记录，`applied_revision` 和 `last_observed_at` 只属于该次连接。新连接一经登记，`applied_revision=0` 且省略 `last_observed_at`。已协商协议时立即返回 `supported=true`，首次观测前仍可能显示历史投影，其时间与版本不能当作本连接的观测或确认。未声明协议的旧 Agent 返回 `supported=false`，只显示登记事实。离线后 `online=false`，其余字段仍反映最近一次连接；若最后连入的是旧 Agent，离线响应仍为 `supported=false`，不会带出前一个 Agent 的观测或确认版本。
+
+数据库资源观测会自动记录 `availability`。`endpoint_available` 表示 Agent 到数据库
+Service 地址和端口的 TCP 连接成功，`endpoint_unavailable` 表示地址或端口未解析或连接失败。
+`availability_reason` 只记录稳定原因码。该字段只证明网络 endpoint 可达，不代表数据库凭据
+验证成功。凭据和数据库登录仍以 DoSql 执行证据中的 `result.status=verified` 为准。
 
 每类条目的总数在 `manifest.counts`，无条目时该字段可省略。清单按 256 KiB 传输预算生成，超预算时 `manifest.truncated=true`，保留完整计数和按 `ref` 排序的每类前 50 条，截断后仍超限则生成失败。可选的 `resources[].count` 是条目自身报告的数量，例如 `container/docker` 报告该引擎中的容器数。条目描述身份与来源；接口中没有 `resources[].access` 授权字段，能执行哪些操作要按目标、工具和凭据绑定判断。
 

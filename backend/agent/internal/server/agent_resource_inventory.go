@@ -7,10 +7,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func probeAgentMachine(ctx context.Context, r targetRuntime) ([]agentResourceObservation, bool) {
@@ -87,9 +89,32 @@ func probeAgentDatabases(ctx context.Context) ([]agentResourceObservation, bool)
 			continue
 		}
 		byKey[key] = len(rows)
-		rows = append(rows, agentResourceObservation{Kind: "database", Key: key, Name: c.Service, Identity: identity})
+		availability, reason := databaseEndpointAvailability(ctx, c)
+		rows = append(rows, agentResourceObservation{
+			Kind:               "database",
+			Key:                key,
+			Name:               c.Service,
+			Identity:           identity,
+			Availability:       availability,
+			AvailabilityReason: reason,
+		})
 	}
 	return rows, true
+}
+
+func databaseEndpointAvailability(ctx context.Context, candidate doSQLDatabaseCandidate) (string, string) {
+	if candidate.Host == "" || candidate.Port <= 0 {
+		return "endpoint_unavailable", "service_endpoint_or_port_unresolved"
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	address := net.JoinHostPort(candidate.Host, strconv.Itoa(candidate.Port))
+	conn, err := (&net.Dialer{}).DialContext(dialCtx, "tcp", address)
+	if err != nil {
+		return "endpoint_unavailable", "service_endpoint_connection_failed"
+	}
+	_ = conn.Close()
+	return "endpoint_available", "service_endpoint_connection_succeeded"
 }
 
 func manualCatalogRegistration(kind string) string {

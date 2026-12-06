@@ -19,14 +19,15 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// gatewayMySQLTestTables is the expected set of 75 application tables: the 67
+// gatewayMySQLTestTables is the expected set of 77 application tables: the 67
 // tables of the production export plus the eight tables that only the operator
 // migrations under backend/docs/migrations create. Keeping the list literal
 // makes an accidental drop of a CREATE TABLE a hard test failure, not a silent
 // omission. The schema must contain exactly these tables — the copier refuses
 // any extra table.
 var gatewayMySQLTestTables = []string{
-	"agent_connection_events", "agent_enrollments", "agent_observations",
+	"agent_connection_events", "agent_enrollments", "agent_instance_assignments",
+	"agent_instances", "agent_observations",
 	"agent_resource_audit", "agent_resource_state", "agent_status",
 	"asset_coverage_baselines", "asset_coverage_cluster_versions",
 	"asset_coverage_registers", "asset_monitor_alerts", "asset_monitor_rules",

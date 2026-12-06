@@ -170,7 +170,9 @@ func TestGatewayMySQLRuntimeSQLAudit(t *testing.T) {
 		// the native MySQL DDL declares them inline.
 		// Image ledger adds four SQLite-only indexes (one inventory_image_registries,
 		// three inventory_image_repositories); the native MySQL DDL declares them inline.
-		gatewayMySQLIssueCreateIndexIfAbsent: 42,
+		// Agent orchestration adds two SQLite-only indexes (idx_agent_instances_status,
+		// idx_agent_assignments_user); the native MySQL DDL declares them inline.
+		gatewayMySQLIssueCreateIndexIfAbsent: 44,
 		gatewayMySQLIssueDropIndexIfAbsent:   2,
 		gatewayMySQLIssueAutoIncrement:       8,
 		gatewayMySQLIssuePartialIndex:        1,

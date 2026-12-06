@@ -854,7 +854,8 @@ type doSQLSecretReader func(context.Context, api.AgentCredentialBinding) (map[st
 
 // resolveDirectDoSQLBinding picks the target's database binding without a
 // caller-chosen credential: one binding is used as is, several are told apart
-// by the database each credential points to. Errors carry names only.
+// by the database each credential points to or by a unique operator-facing
+// credential/workload alias. Errors carry names only.
 func resolveDirectDoSQLBinding(ctx context.Context, bindings []api.AgentCredentialBinding, database string, read doSQLSecretReader) (doSQLBindingCandidate, error) {
 	var databaseBindings []api.AgentCredentialBinding
 	for _, binding := range bindings {
@@ -898,7 +899,7 @@ func resolveDirectDoSQLBinding(ctx context.Context, bindings []api.AgentCredenti
 		// Accept it as an alias for the database name when it is unique, so a
 		// valid listed binding does not fail as if it were unbound.
 		for _, candidate := range candidates {
-			if candidate.Binding.Name == database || candidate.Binding.ResourceName == database {
+			if doSQLBindingAliasMatches(candidate, database) {
 				matches = append(matches, candidate)
 			}
 		}
@@ -917,6 +918,60 @@ func resolveDirectDoSQLBinding(ctx context.Context, bindings []api.AgentCredenti
 	sort.Strings(names)
 	return doSQLBindingCandidate{}, fmt.Errorf("dosql_credential_ambiguous: credentials %s all point to %q; revoke the duplicate binding",
 		strings.Join(names, ","), database)
+}
+
+// doSQLBindingAliasMatches accepts stable operator-facing resource names in
+// addition to the actual database name. A workload/service name such as
+// "dataservice" commonly appears as a token in a managed credentialRef such
+// as "zheyin-dataservice-mysql". The match is only used when the caller's
+// value is a complete name token and the caller still receives the resolved
+// database from the credential payload.
+func doSQLBindingAliasMatches(candidate doSQLBindingCandidate, requested string) bool {
+	requested = strings.TrimSpace(requested)
+	if requested == "" {
+		return false
+	}
+	if candidate.Binding.Name == requested || candidate.Binding.ResourceName == requested {
+		return true
+	}
+	if slash := strings.LastIndex(requested, "/"); slash >= 0 {
+		requested = requested[slash+1:]
+	}
+	requested = strings.TrimSpace(requested)
+	parts := strings.FieldsFunc(requested, func(r rune) bool {
+		return r == '-' || r == '_' || r == '.' || r == ':' || r == ' '
+	})
+	if len(parts) == 0 {
+		return false
+	}
+	if len(parts) == 1 {
+		switch strings.ToLower(parts[0]) {
+		case "mysql", "postgres", "postgresql", "mongodb", "mongo", "mssql", "sqlserver", "oracle", "database", "db":
+			return false
+		}
+	}
+	aliases := []string{candidate.Binding.Name, candidate.Binding.ResourceName}
+	for _, alias := range aliases {
+		aliasParts := strings.FieldsFunc(strings.ToLower(alias), func(r rune) bool {
+			return r == '-' || r == '_' || r == '.' || r == ':' || r == ' '
+		})
+		if len(aliasParts) < len(parts) {
+			continue
+		}
+		for start := 0; start+len(parts) <= len(aliasParts); start++ {
+			match := true
+			for i, part := range parts {
+				if !strings.EqualFold(aliasParts[start+i], part) {
+					match = false
+					break
+				}
+			}
+			if match {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func loadDoSQLBindingCandidate(ctx context.Context, binding api.AgentCredentialBinding, read doSQLSecretReader) (doSQLBindingCandidate, error) {

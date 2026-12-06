@@ -7,6 +7,10 @@
 
 ## 1. 全站产品信息架构（IA）与防过载原则
 
+系统管理员 Skill 包含 Kubernetes/Helm 发布审查、Dockerfile/OCI 构建审查、Kubernetes
+安全基线、Trivy/SBOM/SLSA、OPA/Gatekeeper、Kyverno 和 CrowdSec 配置健康检查。它们
+只提供系统管理员的只读证据与受控变更计划，不向普通用户暴露凭据、策略发布或主机处置权限。
+
 DoOps 不把 Skill 当作散落脚本，而是按「内核通用能力 vs 外部可插拔领域插件」与「读写风险边界」分层装配进控制台与 CLI，严守四条信息架构准则：
 
 1. **四层能力定位清晰分离**：
@@ -109,7 +113,7 @@ DoOps 不把 Skill 当作散落脚本，而是按「内核通用能力 vs 外部
   - 受控参数（严守 Q3 禁自由文本）：`SCAN_CONTAINERS`（Docker/nerdctl/Podman 镜像与 Tag）、`SCAN_WEBROOTS`（Nginx vhost 与 `/var/www`/`/opt`/`/srv` 下的 `package.json`/`composer.json`/`pyproject.toml`/`wp-includes/version.php`/`META-INF/MANIFEST.MF`）、`INCLUDE_INSTALLED_RUNTIMES`（是否额外探测未常驻的已安装运行时）。
   - 预设：零 Token 部署挖掘与打标（默认只读运行态）、全量栈与已安装运行时盘点、**AI 深度业务系统语义识别**（针对非标准自研业务系统进一步只读归纳名称与版本）。
 - **视图流水线与 CMDB 一键打标闭环**：
-  - 顶部 `<MachineTagSyncCard>`（当产物含 `suggested_tags` 自动呈现）：自动匹配当前目标 `(cluster, instance)` 的「机器台账」记录，展示「现有标签（完整保留）+ 勾选新标签（支持取消勾选与 20 标签上限实时门禁）」，平台管理员一键经既有受审计 `POST /api/assets/machines`（`action: "update"` + 乐观锁 `expected_revision`）合并写入，普通用户可一键复制标签清单；同时「机器台账」顶栏提供「批量部署挖掘与打标」（`<MachineBatchTagPanel>`），可对当前筛选的全部在线机器一次发起 `machine-workload-discovery` 并按机预览差异后批量合并写入标签。
+  - 顶部 `<MachineTagSyncCard>`（当产物含 `suggested_tags` 自动呈现）：自动匹配当前目标 `(cluster, instance)` 的「机器台账」记录，展示「现有标签（完整保留）+ 勾选新标签（支持取消勾选与 20 标签上限实时门禁）」，平台管理员一键经既有受审计 `POST /api/assets/machines`（`action: "update"` + 乐观锁 `expected_revision`）合并写入，普通用户可一键复制标签清单。标签写入只跟随单台巡检结果，不提供跨机器批量挖掘和批量合并。
   - 视图：`kpi_grid`（5 项）→ `resource_table`（`workloads`：分类、组件/业务系统、版本、技术栈、部署形态、端口、识别依据）→ `resource_table`（`suggested_tags`：推荐标签、维度、置信度、来源、证据）→ `charts` → `checks_table` → `artifact_viewer`。
 - **安全与合规红线**：绝对只读，严禁读取 `.env`、`application.yml`、`wp-config.php`、`settings.py` 或任何密码/私钥文件；命令行与镜像证据强制脱敏；标签严格按 `machine_inventory_store.go` 规则（小写、`<= 32` 字、`<= 20` 个、不含凭据词）清洗校验，绝不静默篡改台账。
 

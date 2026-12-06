@@ -31,12 +31,14 @@ var (
 )
 
 type agentResourceObservation struct {
-	Kind       string         `json:"kind"`
-	Key        string         `json:"key"`
-	Name       string         `json:"name"`
-	Identity   string         `json:"identity,omitempty"`
-	Count      int            `json:"count,omitempty"`
-	Attributes map[string]any `json:"attributes,omitempty"`
+	Kind               string         `json:"kind"`
+	Key                string         `json:"key"`
+	Name               string         `json:"name"`
+	Identity           string         `json:"identity,omitempty"`
+	Count              int            `json:"count,omitempty"`
+	Availability       string         `json:"availability,omitempty"`
+	AvailabilityReason string         `json:"availability_reason,omitempty"`
+	Attributes         map[string]any `json:"attributes,omitempty"`
 }
 
 type agentResourceSnapshot struct {
@@ -54,18 +56,20 @@ type targetManifestTarget struct {
 }
 
 type targetManifestResource struct {
-	Ref            string         `json:"ref"`
-	Kind           string         `json:"kind"`
-	Name           string         `json:"name"`
-	State          string         `json:"state"`
-	Source         []string       `json:"source"`
-	ObservedAt     string         `json:"observed_at,omitempty"`
-	Reason         string         `json:"reason,omitempty"`
-	CanRegister    bool           `json:"can_register,omitempty"`
-	Count          int            `json:"count,omitempty"`
-	CredentialType string         `json:"credential_type,omitempty"`
-	Uses           []string       `json:"uses,omitempty"`
-	Attributes     map[string]any `json:"attributes,omitempty"`
+	Ref                string         `json:"ref"`
+	Kind               string         `json:"kind"`
+	Name               string         `json:"name"`
+	State              string         `json:"state"`
+	Source             []string       `json:"source"`
+	ObservedAt         string         `json:"observed_at,omitempty"`
+	Reason             string         `json:"reason,omitempty"`
+	Availability       string         `json:"availability,omitempty"`
+	AvailabilityReason string         `json:"availability_reason,omitempty"`
+	CanRegister        bool           `json:"can_register,omitempty"`
+	Count              int            `json:"count,omitempty"`
+	CredentialType     string         `json:"credential_type,omitempty"`
+	Uses               []string       `json:"uses,omitempty"`
+	Attributes         map[string]any `json:"attributes,omitempty"`
 }
 
 type targetManifest struct {
@@ -125,6 +129,10 @@ func validManifestDisplayName(name string) bool {
 	return strings.TrimSpace(name) != "" && utf8.ValidString(name) && inventoryMetadata(name) && !manifestSensitiveName.MatchString(name)
 }
 
+func validOptionalManifestDisplayName(name string) bool {
+	return name == "" || validManifestDisplayName(name)
+}
+
 func validDeclaredResourceName(kind, name string) bool {
 	if !validManifestDisplayName(name) {
 		return false
@@ -163,6 +171,15 @@ func validObservationToken(value string) bool {
 	return resourceIdentityToken.MatchString(value) && inventoryMetadata(value)
 }
 
+func validObservationAvailability(value string) bool {
+	switch value {
+	case "", "endpoint_available", "endpoint_unavailable":
+		return true
+	default:
+		return false
+	}
+}
+
 // Only database probes have hierarchical keys: namespace/service/engine.
 func validObservationKey(kind, key string) bool {
 	if !strings.Contains(key, "/") {
@@ -176,7 +193,9 @@ func validObservationKey(kind, key string) bool {
 
 func (r agentResourceObservation) valid() bool {
 	return validObservationKind(r.Kind) && validObservationKey(r.Kind, r.Key) && validObservationToken(r.Name) &&
-		(r.Identity == "" || validObservationToken(r.Identity)) && r.Count >= 0 && (r.Kind == "container" || r.Count == 0)
+		(r.Identity == "" || validObservationToken(r.Identity)) && r.Count >= 0 &&
+		validObservationAvailability(r.Availability) && validOptionalManifestDisplayName(r.AvailabilityReason) &&
+		(r.Kind == "container" || r.Count == 0)
 }
 
 func (s *agentResourceSnapshot) canonicalize() {

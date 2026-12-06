@@ -88,6 +88,42 @@ CREATE TABLE agent_enrollments (
 		confirmed_at TEXT NOT NULL DEFAULT '',
 		created_at TEXT NOT NULL
 	);
+CREATE TABLE agent_instances (
+ id TEXT PRIMARY KEY,
+ request_id TEXT NOT NULL UNIQUE,
+ name TEXT NOT NULL UNIQUE,
+ tenant_id TEXT NOT NULL,
+ cluster TEXT NOT NULL,
+ instance TEXT NOT NULL,
+ namespace TEXT NOT NULL,
+ gateway_url TEXT NOT NULL,
+ image_repository TEXT NOT NULL,
+ image_digest TEXT NOT NULL,
+ skill_profile TEXT NOT NULL DEFAULT '',
+ skill_slugs_json TEXT NOT NULL,
+ host_access INTEGER NOT NULL DEFAULT 0 CHECK (host_access IN (0,1)),
+ kubeconfig_source TEXT NOT NULL DEFAULT 'serviceAccount',
+ status TEXT NOT NULL DEFAULT 'pending',
+ failure_reason TEXT NOT NULL DEFAULT '',
+ created_by TEXT NOT NULL,
+ created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL,
+ UNIQUE(cluster, instance)
+);
+CREATE INDEX idx_agent_instances_status ON agent_instances(status, updated_at DESC);
+CREATE TABLE agent_instance_assignments (
+ instance_id TEXT NOT NULL,
+ user_id TEXT NOT NULL,
+ role TEXT NOT NULL,
+ created_by TEXT NOT NULL,
+ created_at TEXT NOT NULL,
+ revoked_at TEXT NOT NULL DEFAULT '',
+ grant_created INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(instance_id, user_id),
+ FOREIGN KEY(instance_id) REFERENCES agent_instances(id) ON DELETE CASCADE,
+ FOREIGN KEY(user_id) REFERENCES users(id)
+);
+CREATE INDEX idx_agent_assignments_user ON agent_instance_assignments(user_id, revoked_at, created_at DESC);
 CREATE TABLE agent_status (
 			cluster TEXT NOT NULL,
 			instance TEXT NOT NULL,

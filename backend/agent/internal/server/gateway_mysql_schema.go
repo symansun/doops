@@ -69,6 +69,9 @@ var (
 	// AUD-01: runtime column and index upgrade for audit_events context fields and tokens last_used tracking.
 	errGatewayMySQLAuditContextInspect = errors.New("mysql_audit_context_inspect_failed")
 	errGatewayMySQLAuditContextUpgrade = errors.New("mysql_audit_context_upgrade_failed")
+	// ORC-01: runtime table upgrade for agent_instances and agent_instance_assignments.
+	errGatewayMySQLOrchestrationInspect = errors.New("mysql_orchestration_tables_inspect_failed")
+	errGatewayMySQLOrchestrationUpgrade = errors.New("mysql_orchestration_tables_upgrade_failed")
 
 	gatewayMySQLIdentPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 )
@@ -850,6 +853,87 @@ func gatewayMySQLEnsureAuditContextSchema(ctx context.Context, db *sql.DB) ([]st
 			return added, fmt.Errorf("%w: %s.%s: %v", errGatewayMySQLAuditContextUpgrade, spec.table, spec.name, err)
 		}
 		added = append(added, spec.table+"."+spec.name)
+	}
+	return added, nil
+}
+
+// gatewayMySQLEnsureAgentOrchestrationTables creates agent_instances and
+// agent_instance_assignments on already-installed MySQL databases and ensures
+// grant_created exists when upgrading an older table.
+func gatewayMySQLEnsureAgentOrchestrationTables(ctx context.Context, db *sql.DB) ([]string, error) {
+	specs := []struct {
+		table string
+		ddl   string
+	}{
+		{
+			table: "agent_instances",
+			ddl: `CREATE TABLE IF NOT EXISTS agent_instances (
+    id VARCHAR(64) PRIMARY KEY,
+    request_id VARCHAR(128) NOT NULL UNIQUE,
+    name VARCHAR(63) NOT NULL UNIQUE,
+    tenant_id VARCHAR(63) NOT NULL,
+    cluster VARCHAR(63) NOT NULL,
+    instance VARCHAR(63) NOT NULL,
+    namespace VARCHAR(63) NOT NULL,
+    gateway_url TEXT NOT NULL,
+    image_repository TEXT NOT NULL,
+    image_digest CHAR(71) NOT NULL,
+    skill_profile VARCHAR(128) NOT NULL DEFAULT '',
+    skill_slugs_json TEXT NOT NULL,
+    host_access BIGINT NOT NULL DEFAULT 0,
+    kubeconfig_source VARCHAR(32) NOT NULL DEFAULT 'serviceAccount',
+    status VARCHAR(32) NOT NULL DEFAULT 'pending',
+    failure_reason TEXT NOT NULL,
+    created_by VARCHAR(64) NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE KEY idx_agent_instances_target (cluster, instance),
+    KEY idx_agent_instances_status (status, updated_at)
+) ENGINE=InnoDB`,
+		},
+		{
+			table: "agent_instance_assignments",
+			ddl: `CREATE TABLE IF NOT EXISTS agent_instance_assignments (
+    instance_id VARCHAR(64) NOT NULL,
+    user_id VARCHAR(64) NOT NULL,
+    role VARCHAR(64) NOT NULL,
+    created_by VARCHAR(64) NOT NULL,
+    created_at TEXT NOT NULL,
+    revoked_at TEXT NOT NULL DEFAULT '',
+    grant_created BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (instance_id, user_id),
+    FOREIGN KEY (instance_id) REFERENCES agent_instances(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    KEY idx_agent_assignments_user (user_id, revoked_at, created_at)
+) ENGINE=InnoDB`,
+		},
+	}
+	var added []string
+	for _, spec := range specs {
+		var present int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.TABLES
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND TABLE_TYPE = 'BASE TABLE'`,
+			spec.table).Scan(&present); err != nil {
+			return added, fmt.Errorf("%w: %s: %v", errGatewayMySQLOrchestrationInspect, spec.table, err)
+		}
+		if present > 0 {
+			continue
+		}
+		if _, err := db.ExecContext(ctx, spec.ddl); err != nil {
+			return added, fmt.Errorf("%w: %s: %v", errGatewayMySQLOrchestrationUpgrade, spec.table, err)
+		}
+		added = append(added, spec.table)
+	}
+	var colPresent int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.COLUMNS
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'agent_instance_assignments' AND COLUMN_NAME = 'grant_created'`).Scan(&colPresent); err != nil {
+		return added, fmt.Errorf("%w: agent_instance_assignments.grant_created: %v", errGatewayMySQLOrchestrationInspect, err)
+	}
+	if colPresent == 0 {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE agent_instance_assignments ADD COLUMN grant_created BIGINT NOT NULL DEFAULT 0`); err != nil {
+			return added, fmt.Errorf("%w: agent_instance_assignments.grant_created: %v", errGatewayMySQLOrchestrationUpgrade, err)
+		}
+		added = append(added, "agent_instance_assignments.grant_created")
 	}
 	return added, nil
 }

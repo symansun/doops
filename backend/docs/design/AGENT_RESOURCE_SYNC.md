@@ -93,6 +93,8 @@
       "state": "verified",
       "source": ["declared", "observed"],
       "observed_at": "2026-11-22T07:59:30Z",
+      "availability": "endpoint_available",
+      "availability_reason": "service_endpoint_connection_succeeded",
       "access": {"tool": "Bash"}
     }
   ]
@@ -107,7 +109,7 @@
 | `cluster/<asset_id>` | `cluster_inventory_sources` | API 可达性、`kube-system` UID |
 | `namespace/<cluster>/<name>` | `cluster_inventory_namespaces` | 命名空间列表 |
 | `system/<asset_id>` | `inventory_business_deployments` | 无 |
-| `database/<id>`、`site/<id>` | `inventory_resource_catalog` | 第四期扩展 |
+| `database/<id>`、`site/<id>` | `inventory_resource_catalog` | 数据库现场观测已记录 endpoint TCP 可达状态；目录对账仍按引擎、主机、端口和库名执行 |
 | `credential/<name>` | `credential_grants` 中绑定到本目标的凭据 | 无 |
 
 ### 4.5 安全边界

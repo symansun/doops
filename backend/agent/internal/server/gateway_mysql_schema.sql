@@ -396,6 +396,44 @@ CREATE TABLE platform_skills (
     KEY idx_platform_skills_scope (scope, category, enabled)
 ) ENGINE=InnoDB;
 
+CREATE TABLE agent_instances (
+    id VARCHAR(64) PRIMARY KEY,
+    request_id VARCHAR(128) NOT NULL UNIQUE,
+    name VARCHAR(63) NOT NULL UNIQUE,
+    tenant_id VARCHAR(63) NOT NULL,
+    cluster VARCHAR(63) NOT NULL,
+    instance VARCHAR(63) NOT NULL,
+    namespace VARCHAR(63) NOT NULL,
+    gateway_url TEXT NOT NULL,
+    image_repository TEXT NOT NULL,
+    image_digest CHAR(71) NOT NULL,
+    skill_profile VARCHAR(128) NOT NULL DEFAULT '',
+    skill_slugs_json TEXT NOT NULL,
+    host_access BIGINT NOT NULL DEFAULT 0,
+    kubeconfig_source VARCHAR(32) NOT NULL DEFAULT 'serviceAccount',
+    status VARCHAR(32) NOT NULL DEFAULT 'pending',
+    failure_reason TEXT NOT NULL,
+    created_by VARCHAR(64) NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE KEY idx_agent_instances_target (cluster, instance),
+    KEY idx_agent_instances_status (status, updated_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE agent_instance_assignments (
+    instance_id VARCHAR(64) NOT NULL,
+    user_id VARCHAR(64) NOT NULL,
+    role VARCHAR(64) NOT NULL,
+    created_by VARCHAR(64) NOT NULL,
+    created_at TEXT NOT NULL,
+    revoked_at TEXT NOT NULL DEFAULT '',
+    grant_created BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (instance_id, user_id),
+    FOREIGN KEY (instance_id) REFERENCES agent_instances(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id),
+    KEY idx_agent_assignments_user (user_id, revoked_at, created_at)
+) ENGINE=InnoDB;
+
 CREATE TABLE proxy_routes (
     id VARCHAR(64) PRIMARY KEY,
     host VARCHAR(253) NOT NULL UNIQUE,

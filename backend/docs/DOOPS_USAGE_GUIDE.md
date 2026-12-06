@@ -78,8 +78,10 @@ Gateway 直接解析保存的 target/database 绑定和 active version，不让�
 不带 `--credential` 时，Gateway 按 ID 绑定当前 target 上全部 active 的
 `use=database` 凭据。只有一个绑定时直接使用；有多个时按 `--database` 匹配凭据指向的数据库，
 未指定时返回 `dosql_database_required` 并列出各绑定指向的 `engine/database`。
-`--database` 的值取列表里的 **database 部分**（例如 `lab_management`）；
-为兼容从 `credential list` 复制名称的习惯，也接受唯一的 credential/binding 名并解析到其 database。
+`--database` 的值优先取列表里的 **database 部分**（例如 `lab_management`）；
+也接受当前 target 上唯一的 credentialRef、Secret 名，或 credentialRef 中的完整名称片段
+（例如 `dataservice` 匹配 `zheyin-dataservice-mysql`），并解析到受管凭据声明的真实 database。
+多个 active 绑定同时匹配时返回 `dosql_credential_ambiguous` 并列出候选，不静默选择。
 同一数据库绑了多个账号时用 `--credential <name>` 选择账号。
 
 真实 apply 返回 `version`、`journal_path` 和 `evidence_path`；query/dry-run 返回
