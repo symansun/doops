@@ -720,3 +720,71 @@ func gatewayMySQLTestRuntimeDDLTables(t *testing.T) []string {
 	sort.Strings(out)
 	return out
 }
+
+// TestGatewayMySQLNoTextDefaultOrUnprefixedKey prevents MySQL Error 1101 (TEXT
+// literal DEFAULT) and Error 1170 (unprefixed BLOB/TEXT column in a key).
+func TestGatewayMySQLNoTextDefaultOrUnprefixedKey(t *testing.T) {
+	statements, err := gatewayMySQLStatements(gatewayMySQLSchemaSQL)
+	if err != nil {
+		t.Fatalf("split embedded DDL: %v", err)
+	}
+	tableNameRe := regexp.MustCompile(`(?i)^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-z0-9_]+)\s*\(`)
+	colDefRe := regexp.MustCompile(`(?i)^([a-z0-9_]+)\s+(tinytext|text|mediumtext|longtext|tinyblob|blob|mediumblob|longblob)\b(.*)$`)
+	keyColsRe := regexp.MustCompile(`(?i)^(?:primary\s+key|unique\s+key\s+[a-z0-9_]+|key\s+[a-z0-9_]+)\s*\(([^)]+)\)`)
+
+	for _, stmt := range statements {
+		trimmed := strings.TrimSpace(stmt)
+		match := tableNameRe.FindStringSubmatch(trimmed)
+		if match == nil {
+			continue
+		}
+		tableName := match[1]
+		openIdx := strings.IndexByte(trimmed, '(')
+		closeIdx := strings.LastIndexByte(trimmed, ')')
+		if openIdx < 0 || closeIdx <= openIdx {
+			t.Fatalf("table %s: malformed CREATE TABLE body", tableName)
+		}
+		lines := strings.Split(trimmed[openIdx+1:closeIdx], "\n")
+		textCols := map[string]bool{}
+		for _, rawLine := range lines {
+			line := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rawLine), ","))
+			if line == "" || strings.HasPrefix(line, "--") {
+				continue
+			}
+			upper := strings.ToUpper(line)
+			if strings.HasPrefix(upper, "PRIMARY KEY") || strings.HasPrefix(upper, "UNIQUE ") ||
+				strings.HasPrefix(upper, "KEY ") || strings.HasPrefix(upper, "FOREIGN KEY") ||
+				strings.HasPrefix(upper, "CONSTRAINT ") || strings.HasPrefix(upper, "CHECK ") {
+				continue
+			}
+			if colMatch := colDefRe.FindStringSubmatch(line); colMatch != nil {
+				colName := strings.ToLower(colMatch[1])
+				restUpper := strings.ToUpper(colMatch[3])
+				textCols[colName] = true
+				if strings.Contains(restUpper, " DEFAULT ") {
+					t.Fatalf("table %s column %s: BLOB/TEXT column cannot declare a literal DEFAULT (MySQL Error 1101)", tableName, colName)
+				}
+				if strings.Contains(restUpper, "PRIMARY KEY") || strings.Contains(restUpper, " UNIQUE") {
+					t.Fatalf("table %s column %s: BLOB/TEXT column cannot have inline PRIMARY KEY or UNIQUE (MySQL Error 1170)", tableName, colName)
+				}
+			}
+		}
+		for _, rawLine := range lines {
+			line := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rawLine), ","))
+			keyMatch := keyColsRe.FindStringSubmatch(line)
+			if keyMatch == nil {
+				continue
+			}
+			for _, part := range strings.Split(keyMatch[1], ",") {
+				colSpec := strings.TrimSpace(part)
+				if strings.Contains(colSpec, "(") {
+					continue
+				}
+				colName := strings.ToLower(strings.Fields(colSpec)[0])
+				if textCols[colName] {
+					t.Fatalf("table %s key %q: BLOB/TEXT column %s indexed without prefix length (MySQL Error 1170)", tableName, line, colName)
+				}
+			}
+		}
+	}
+}

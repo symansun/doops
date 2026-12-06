@@ -8,6 +8,13 @@
 
 ## [Unreleased]
 
+## [0.3.115] — 2026-12-06
+
+### Fixed
+
+- **修复 Agent 编排表在 MySQL 启动迁移时触发 `Error 1170` / `Error 1101` 的问题**：
+  - 将 `agent_instances` 与 `agent_instance_assignments` 中参与索引或带默认空串的时间字段（`created_at`、`updated_at`、`revoked_at`）由 `TEXT` 调整为 `VARCHAR(64)`，同步更新嵌入式 DDL 与运行时建表脚本，并补充 `TestGatewayMySQLNoTextDefaultOrUnprefixedKey` 静态回归门禁防止再次引入。
+
 ## [0.3.114] — 2026-12-06
 
 ### Added

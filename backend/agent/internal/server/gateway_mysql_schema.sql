@@ -414,8 +414,8 @@ CREATE TABLE agent_instances (
     status VARCHAR(32) NOT NULL DEFAULT 'pending',
     failure_reason TEXT NOT NULL,
     created_by VARCHAR(64) NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
+    created_at VARCHAR(64) NOT NULL,
+    updated_at VARCHAR(64) NOT NULL,
     UNIQUE KEY idx_agent_instances_target (cluster, instance),
     KEY idx_agent_instances_status (status, updated_at)
 ) ENGINE=InnoDB;
@@ -425,8 +425,8 @@ CREATE TABLE agent_instance_assignments (
     user_id VARCHAR(64) NOT NULL,
     role VARCHAR(64) NOT NULL,
     created_by VARCHAR(64) NOT NULL,
-    created_at TEXT NOT NULL,
-    revoked_at TEXT NOT NULL DEFAULT '',
+    created_at VARCHAR(64) NOT NULL,
+    revoked_at VARCHAR(64) NOT NULL DEFAULT '',
     grant_created BIGINT NOT NULL DEFAULT 0,
     PRIMARY KEY (instance_id, user_id),
     FOREIGN KEY (instance_id) REFERENCES agent_instances(id) ON DELETE CASCADE,
