@@ -709,7 +709,7 @@ func monitorMetricClampText(s string, limit int) string {
 // row plus one per bridged snapshot), because the run's metrics_written counter
 // promises "how many metrics this run wrote" and Skill-driven runs write their
 // metrics here, not through the legacy strategy snapshots.
-func persistInspectionMetricExtractions(ctx context.Context, tx *sql.Tx, run monitorRunRecord, items []monitorRunItemRecord, extractions []monitorMetricExtraction, snapshots []monitorResourceSnapshot) (int, error) {
+func persistInspectionMetricExtractions(ctx context.Context, tx *sql.Tx, run monitorRunRecord, items []monitorRunItemRecord, extractions []monitorMetricExtraction, snapshots []monitorResourceSnapshot, snapshotStore monitorSnapshotStore) (int, error) {
 	if len(items) != len(extractions) {
 		return 0, nil
 	}
@@ -765,7 +765,7 @@ func persistInspectionMetricExtractions(ctx context.Context, tx *sql.Tx, run mon
 			// bridging again would duplicate the same point.
 			continue
 		}
-		if err := bridgeInspectionMetricSnapshot(ctx, tx, run, item, extraction); err != nil {
+		if err := bridgeInspectionMetricSnapshot(ctx, tx, run, item, extraction, snapshotStore); err != nil {
 			return 0, err
 		}
 		written++
@@ -773,7 +773,7 @@ func persistInspectionMetricExtractions(ctx context.Context, tx *sql.Tx, run mon
 	return written, nil
 }
 
-func bridgeInspectionMetricSnapshot(ctx context.Context, tx *sql.Tx, run monitorRunRecord, item monitorRunItemRecord, extraction monitorMetricExtraction) error {
+func bridgeInspectionMetricSnapshot(ctx context.Context, tx *sql.Tx, run monitorRunRecord, item monitorRunItemRecord, extraction monitorMetricExtraction, snapshotStore monitorSnapshotStore) error {
 	snap := monitorResourceSnapshot{
 		Cluster:         item.Cluster,
 		Instance:        item.Instance,
@@ -847,7 +847,7 @@ func bridgeInspectionMetricSnapshot(ctx context.Context, tx *sql.Tx, run monitor
 			}
 		}
 	}
-	return insertMonitorResourceSnapshot(ctx, tx, run.ID, snap)
+	return snapshotStore.InsertResourceSnapshot(ctx, tx, run.ID, snap)
 }
 
 // ListInspectionMetricSeries returns the trend points for one skill on one

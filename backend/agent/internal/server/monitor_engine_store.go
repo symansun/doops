@@ -302,6 +302,7 @@ func (s *GatewayStore) PersistMonitorRunResults(
 		return 0, err
 	}
 	defer tx.Rollback()
+	snapshotStore := monitorSnapshotStore(sqlMonitorSnapshotStore{})
 
 	// Extract trend metrics once; the same extraction both feeds
 	// inspection_metric_points and records the skipped-entry count on evidence.
@@ -355,12 +356,12 @@ func (s *GatewayStore) PersistMonitorRunResults(
 	}
 
 	for _, snapshot := range snapshots {
-		if err := insertMonitorResourceSnapshot(ctx, tx, run.ID, snapshot); err != nil {
+		if err := snapshotStore.InsertResourceSnapshot(ctx, tx, run.ID, snapshot); err != nil {
 			return 0, err
 		}
 	}
 
-	metricRows, err := persistInspectionMetricExtractions(ctx, tx, run, items, extractions, snapshots)
+	metricRows, err := persistInspectionMetricExtractions(ctx, tx, run, items, extractions, snapshots, snapshotStore)
 	if err != nil {
 		return 0, err
 	}
@@ -525,34 +526,6 @@ func (s *GatewayStore) PersistMonitorRunResults(
 		s.webhookWake()
 	}
 	return run.MetricsWritten, nil
-}
-
-// insertMonitorResourceSnapshot appends one resource snapshot row. Strategy-
-// provided snapshots and the inspection-metric bridge (spec §4.2) share it so
-// there stays exactly one canonical snapshot table.
-func insertMonitorResourceSnapshot(ctx context.Context, tx *sql.Tx, runID string, snapshot monitorResourceSnapshot) error {
-	tagsJSON, _ := json.Marshal(snapshot.Tags)
-	detailsJSON, _ := json.Marshal(sanitizeMonitorEvidence(snapshot.Details))
-	_, err := tx.ExecContext(ctx, `INSERT INTO monitor_resource_snapshots(
-		cluster, instance, asset_id, asset_name, asset_kind, strategy, collector_method,
-		collected_at_ms, run_id, status,
-		cpu_cores, cpu_total_cores, cpu_percent,
-		memory_used_bytes, memory_total_bytes, memory_percent,
-		disk_used_bytes, disk_total_bytes, disk_percent,
-		net_bytes_per_sec, disk_iops, disk_latency_ms, gpu_percent,
-		response_time_ms, error_rate, active_connections, requests_per_sec,
-		uptime_seconds, load_1m, os_info, kernel_info, tags_json, details_json
-	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		snapshot.Cluster, snapshot.Instance, snapshot.AssetID, snapshot.AssetName, snapshot.AssetKind, snapshot.Strategy, snapshot.CollectorMethod,
-		snapshot.CollectedAtMs, runID, snapshot.Status,
-		snapshot.CPUCores, snapshot.CPUTotalCores, snapshot.CPUPercent,
-		snapshot.MemoryUsedBytes, snapshot.MemoryTotalBytes, snapshot.MemoryPercent,
-		snapshot.DiskUsedBytes, snapshot.DiskTotalBytes, snapshot.DiskPercent,
-		snapshot.NetBytesPerSec, snapshot.DiskIOPS, snapshot.DiskLatencyMs, snapshot.GPUPercent,
-		snapshot.ResponseTimeMs, snapshot.ErrorRate, snapshot.ActiveConnections, snapshot.RequestsPerSec,
-		snapshot.UptimeSeconds, snapshot.Load1m, snapshot.OSInfo, snapshot.KernelInfo, string(tagsJSON), string(detailsJSON),
-	)
-	return err
 }
 
 // persistMonitorRunItemArtifact writes the sanitized payload to
