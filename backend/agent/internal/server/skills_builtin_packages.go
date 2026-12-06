@@ -31,22 +31,28 @@ type defaultSystemSkillSpec struct {
 	Slug string
 }
 
-// builtinSystemSkills is the single index of the system Skill packages.
-// Package metadata is parsed from each package during startup seeding.
-var builtinSystemSkills = []defaultSystemSkillSpec{
-	{Slug: "inspect-host"},
-	{Slug: "inspect-k8s-cluster"},
-	{Slug: "inspect-container-runtime"},
-	{Slug: "inspect-app-web"},
-	{Slug: "inspect-database"},
-	{Slug: "inspect-proxy-evasion"},
-	{Slug: "inspect-package-vuln"},
-	{Slug: "gpu-governance"},
-	{Slug: "host-security"},
-	{Slug: "attack-surface-scan"},
-	{Slug: "machine-workload-discovery"},
-	{Slug: "asset-inventory"},
-	{Slug: "image-registry-discovery"},
+// builtinSystemSkills is derived from the embedded package directories. The
+// package tree is the authoritative Skill registry, so adding or removing a
+// package cannot silently leave a stale slug-only index behind.
+var builtinSystemSkills = discoverBuiltinSkillSpecs()
+
+func discoverBuiltinSkillSpecs() []defaultSystemSkillSpec {
+	entries, err := fs.ReadDir(builtinSkillPackagesFS, builtinSkillPackagesRoot)
+	if err != nil {
+		panic(fmt.Sprintf("discover builtin skills: %v", err))
+	}
+	specs := make([]defaultSystemSkillSpec, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), "_") {
+			continue
+		}
+		specs = append(specs, defaultSystemSkillSpec{Slug: entry.Name()})
+	}
+	sort.Slice(specs, func(i, j int) bool { return specs[i].Slug < specs[j].Slug })
+	if len(specs) == 0 {
+		panic("discover builtin skills: no package directories found")
+	}
+	return specs
 }
 
 type builtinSkillPackageMetadata struct {

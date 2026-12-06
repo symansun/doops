@@ -394,8 +394,8 @@ func TestBuiltinSkillMetadataIsPackageDriven(t *testing.T) {
 		}
 	}
 
-	if len(builtinSystemSkills) != 13 {
-		t.Fatalf("expected 13 builtin capabilities, got %d", len(builtinSystemSkills))
+	if len(builtinSystemSkills) == 0 {
+		t.Fatal("expected at least one builtin capability")
 	}
 	for i := range builtinSystemSkills {
 		spec := builtinSystemSkills[i]
@@ -415,6 +415,37 @@ func TestBuiltinSkillMetadataIsPackageDriven(t *testing.T) {
 		}
 		if rec.ExecMode != skillExecModeAuto && rec.ExecMode != skillExecModeScript && rec.ExecMode != skillExecModeAgent {
 			t.Fatalf("%s has invalid execution metadata %q", spec.Slug, rec.ExecMode)
+		}
+	}
+}
+
+func TestBuiltinSkillRegistryMatchesEmbeddedPackages(t *testing.T) {
+	entries, err := fs.ReadDir(builtinSkillPackagesFS, builtinSkillPackagesRoot)
+	if err != nil {
+		t.Fatalf("read embedded builtin Skill packages: %v", err)
+	}
+	discovered := make(map[string]bool)
+	for _, entry := range entries {
+		if entry.IsDir() && !strings.HasPrefix(entry.Name(), "_") {
+			discovered[entry.Name()] = true
+		}
+	}
+	indexed := make(map[string]bool, len(builtinSystemSkills))
+	for _, spec := range builtinSystemSkills {
+		if indexed[spec.Slug] {
+			t.Fatalf("builtin Skill %q is indexed more than once", spec.Slug)
+		}
+		indexed[spec.Slug] = true
+		if !discovered[spec.Slug] {
+			t.Fatalf("builtin Skill %q is indexed but has no embedded package", spec.Slug)
+		}
+		if _, _, err := loadBuiltinSkillPackage(spec); err != nil {
+			t.Fatalf("indexed builtin Skill %q cannot be loaded: %v", spec.Slug, err)
+		}
+	}
+	for slug := range discovered {
+		if !indexed[slug] {
+			t.Fatalf("embedded builtin Skill %q is not discoverable from the registry", slug)
 		}
 	}
 }

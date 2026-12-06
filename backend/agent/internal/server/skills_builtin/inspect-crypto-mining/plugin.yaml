@@ -29,8 +29,7 @@ ui:
     - id: crypto-mining-readonly
       title: 只读挖矿与主机安全扫描
       description: 确定性脚本扫描挖矿、代理、SSH 和补丁线索
-      mode: check
-      skill: inspect-crypto-mining
+      mode: script
   views:
     - type: kpi_grid
       title: 挖矿与主机安全指标
