@@ -144,7 +144,7 @@ export const ALL_CONSOLE_NAV_ENTRIES: readonly ConsoleNavEntry[] = NAV
 // admin request.
 export function consoleNavEntries(isAdmin: boolean, kubernetesAvailable?: boolean): ConsoleNavEntry[] {
   return NAV.filter(entry => (!entry.admin || isAdmin) &&
-    (kubernetesAvailable !== false || (entry.id !== "k8s" && entry.id !== "deploy-workload")))
+    (kubernetesAvailable !== false || entry.id !== "deploy-workload"))
 }
 
 // Always looks up labels against the complete catalog (never a plugin-filtered

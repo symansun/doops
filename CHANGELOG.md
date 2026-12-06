@@ -8,6 +8,9 @@
 
 ## [Unreleased]
 
+- **修复旧版 Kubernetes 集群（无 `SelfSubjectReview`）能力探测误报与全局「集群资产」侧栏误禁用问题**：
+  - Agent 运行时探针 `authenticatedKubernetesAPI` 在 `kubectl auth whoami` 因集群缺少 `SelfSubjectReview` 或命令不受支持而失败时，自动降级为 `kubectl auth can-i create selfsubjectaccessreviews.authorization.k8s.io` 与 `kubectl get namespace kube-system` 认证探测；对未认证（`Unauthorized` / `system:anonymous` / `system:unauthenticated`）及 API 不可达仍保持 fail-closed。
+  - 将左侧栏全局「集群资产」台账入口与当前选中单个目标的 `kubernetes_available` 状态解耦，仅对目标绑定的 K8s 实时资源工作台与「发布工作负载」保留 `kubernetes_available === false` 门控。
 - **收口资源清单入口并重整导航语义**：Agent 概览只保留运行状态与资源同步摘要，现场发现资源可在目标清单中登记为资产；移除没有处理闭环的独立同步入口，资产登记、资源目录、凭据管理、监控中心、能力中心和交付中心按用户任务分组。
 
 ## [0.3.112] — 2026-12-06

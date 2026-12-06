@@ -179,7 +179,21 @@ func runAgentResourceProbe(ctx context.Context, limit int, name string, args ...
 	})
 }
 
+func runAgentResourceProbeWithStderr(ctx context.Context, limit int, name string, args ...string) ([]byte, []byte, error) {
+	return runBoundedProbeCommand(ctx, limit, true, func(ctx context.Context) *exec.Cmd {
+		return exec.CommandContext(ctx, name, args...)
+	})
+}
+
 func agentResourceProbeOutput(ctx context.Context, limit int, command func(context.Context) *exec.Cmd) ([]byte, error) {
+	stdout, _, err := runBoundedProbeCommand(ctx, limit, false, command)
+	if err != nil {
+		return nil, err
+	}
+	return stdout, nil
+}
+
+func runBoundedProbeCommand(ctx context.Context, limit int, captureStderr bool, command func(context.Context) *exec.Cmd) ([]byte, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	cmd := command(ctx)
@@ -194,13 +208,22 @@ func agentResourceProbeOutput(ctx context.Context, limit int, command func(conte
 	cmd.WaitDelay = 250 * time.Millisecond
 	output := agentProbeBuffer{limit: limit}
 	cmd.Stdout = &output
+	var stderr agentProbeBuffer
+	if captureStderr {
+		stderrLimit := limit
+		if stderrLimit < 16<<10 {
+			stderrLimit = 16 << 10
+		}
+		stderr = agentProbeBuffer{limit: stderrLimit}
+		cmd.Stderr = &stderr
+	}
 	if err := cmd.Run(); err != nil {
-		return nil, err
+		return output.data.Bytes(), stderr.data.Bytes(), err
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return output.data.Bytes(), stderr.data.Bytes(), err
 	}
-	return output.data.Bytes(), nil
+	return output.data.Bytes(), stderr.data.Bytes(), nil
 }
 
 type agentProbeBuffer struct {

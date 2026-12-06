@@ -122,7 +122,7 @@
 
 目标选择器和 Agent 概览按 `mode` 显示 K8s、Docker、Linux 或「常规主机」。菜单和模板先看 `kubernetes_available`：探测为 `false` 就按无可用集群处理。其余情况下，有已确认清单时使用在线目标的 `manifest_cluster_available`；首次确认前该字段缺省，使用 `kubernetes_available`。两者都未上报时，保留入口和模板。
 
-判断结果为 `false` 时，隐藏 K8s 与「发布工作负载」入口，移除 Kubernetes 排障模板和「发布与交付」组。直接进入相应页面会提示该目标没有可用的 Kubernetes 集群。例如，API 可达但已确认清单中只有冲突集群时，也会隐藏这些入口。
+判断结果为 `false` 时，隐藏或禁用绑定当前目标的实时 K8s 视图与「发布工作负载」入口，并移除 Kubernetes 排障模板和「发布与交付」组；全局「集群资产」台账仍保持可访问，以便用户浏览已登记集群或切换至其他在线 Agent。直接进入目标绑定页面会提示该目标没有可用的 Kubernetes 集群。例如，API 可达但已确认清单中只有冲突集群时，也会隐藏这些目标级入口。
 
 维护者可在 [DoOps 提示词配置](../../lib/doops-start-prompts.ts) 调整分组、标题和正文；控制台通过 Agent UI 的 `startPromptGroups` 注入，不修改 Agent 的系统提示词。
 

@@ -31,7 +31,7 @@ DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugi
 | 插件 ID | 名称 | 接管入口 | 目标页签 | 依赖能力（仅展示就绪态） | 能力过滤 |
 |---|---|---|---|---|---|
 | `doops.inspection` | 业务态势与监控 | 业务态势、机器资源、Agent 连接与用量 | `monitor` | Skill `inspect-host` | — |
-| `doops.k8s` | Kubernetes 治理 | Kubernetes（集群资产） | `k8s` | Skill `inspect-k8s-cluster`、MCP `doops` | `kubernetes_available !== false` |
+| `doops.k8s` | Kubernetes 治理 | 集群资产（全局台账） | `k8s` | Skill `inspect-k8s-cluster`、MCP `doops` | 仅目标级 K8s 实时工作台与「发布工作负载」受 `kubernetes_available !== false` 门控，全局集群资产台账不受单目标状态禁用 |
 | `doops.delivery` | 应用发布与交付 | 代码仓库、发布工作负载、文件工作区、CI/CD 接入 | `files` | MCP `doops` | 发布工作负载需 K8s |
 | `doops.database` | 数据库治理 | 数据库 | `database` | Skill `inspect-database`、MCP `dosql` | — |
 | `doops.website` | 网站与服务 | 网站 | `website` | Skill `inspect-app-web`、MCP `doops` | — |

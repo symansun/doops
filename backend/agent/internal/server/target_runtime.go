@@ -28,7 +28,8 @@ var (
 	targetRuntimeExpires time.Time
 	targetRuntimeProbing chan struct{}
 
-	probeKubernetesAPI = authenticatedKubernetesAPI
+	probeKubernetesAPI    = authenticatedKubernetesAPI
+	runKubernetesProbeCmd = runAgentResourceProbeWithStderr
 )
 
 func currentTargetRuntime(ctx context.Context) targetRuntime {
@@ -87,28 +88,79 @@ func localTargetRuntime() targetRuntime {
 }
 
 func authenticatedKubernetesAPI(ctx context.Context) bool {
-	data, err := runAgentResourceProbe(ctx, 16<<10, "kubectl", "--request-timeout=4s", "auth", "whoami", "--output=json")
-	var review struct {
-		Status struct {
-			UserInfo struct {
-				Username string
-				Groups   []string
+	data, stderr, err := runKubernetesProbeCmd(ctx, 16<<10, "kubectl", "--request-timeout=4s", "auth", "whoami", "--output=json")
+	if err == nil {
+		var review struct {
+			Status struct {
+				UserInfo struct {
+					Username string
+					Groups   []string
+				}
 			}
 		}
+		if json.Unmarshal(data, &review) != nil {
+			return false
+		}
+		user := review.Status.UserInfo
+		if user.Username == "" || user.Username == "system:anonymous" {
+			return false
+		}
+		for _, group := range user.Groups {
+			if group == "system:unauthenticated" {
+				return false
+			}
+		}
+		return true
 	}
-	if err != nil || json.Unmarshal(data, &review) != nil {
+	if !isWhoamiUnsupportedError(stderr, err) {
 		return false
 	}
-	user := review.Status.UserInfo
-	if user.Username == "" || user.Username == "system:anonymous" {
-		return false
+	// Fallback A: Kubernetes < 1.27 clusters without SelfSubjectReview still
+	// expose SelfSubjectAccessReview to authenticated users (system:basic-user).
+	if out, _, canIErr := runKubernetesProbeCmd(ctx, 1024, "kubectl", "--request-timeout=4s", "auth", "can-i", "create", "selfsubjectaccessreviews.authorization.k8s.io"); canIErr == nil && strings.TrimSpace(string(out)) == "yes" {
+		return true
 	}
-	for _, group := range user.Groups {
-		if group == "system:unauthenticated" {
+	// Fallback B: custom RBAC clusters without system:basic-user that grant namespace read.
+	if out, _, nsErr := runKubernetesProbeCmd(ctx, 256, "kubectl", "--request-timeout=4s", "get", "namespace", "kube-system", "--output=jsonpath={.metadata.uid}"); nsErr == nil && validObservationToken(strings.TrimSpace(string(out))) {
+		return true
+	}
+	return false
+}
+
+func isWhoamiUnsupportedError(stderr []byte, err error) bool {
+	msg := strings.ToLower(string(stderr))
+	if err != nil {
+		msg += "\n" + strings.ToLower(err.Error())
+	}
+	for _, blocked := range []string{
+		"unauthorized",
+		"system:anonymous",
+		"system:unauthenticated",
+		"connection refused",
+		"no such host",
+		"i/o timeout",
+		"context deadline exceeded",
+		"executable file not found",
+		"invalid configuration",
+	} {
+		if strings.Contains(msg, blocked) {
 			return false
 		}
 	}
-	return true
+	for _, unsupported := range []string{
+		"selfsubjectreview",
+		"unknown command",
+		"the server could not find the requested resource",
+		"the server doesn't have a resource type",
+		"404 page not found",
+		"not implemented",
+		"method not allowed",
+	} {
+		if strings.Contains(msg, unsupported) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r targetRuntime) mode() string {

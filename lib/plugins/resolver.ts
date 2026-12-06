@@ -422,7 +422,7 @@ export function resolveConsoleNavItems({
       disabledReason = "请先选择在线 Agent"
     } else if (
       kubernetesAvailable === false &&
-      (entry.id === "k8s" || entry.id === "deploy-workload")
+      entry.id === "deploy-workload"
     ) {
       disabled = true
       disabledReason = "当前目标不支持 Kubernetes"
