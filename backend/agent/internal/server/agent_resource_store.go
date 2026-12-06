@@ -355,6 +355,7 @@ func mergeAgentResources(cluster string, declared []declaredAgentResource, obser
 			used[o.Kind+"/"+o.Key] = true
 			r.Source = append(r.Source, "observed")
 			r.ObservedAt, r.Count = o.seen, o.Count
+			r.Availability, r.AvailabilityReason = o.Availability, o.AvailabilityReason
 			switch {
 			case o.misses >= threshold:
 				r.State, r.Reason = "lost", "连续完整观测中缺少该资源"
@@ -378,7 +379,17 @@ func mergeAgentResources(cluster string, declared []declaredAgentResource, obser
 		if used[o.Kind+"/"+o.Key] || o.misses > 0 {
 			continue
 		}
-		r := targetManifestResource{Ref: observedManifestRef(o.Kind, o.Key, cluster), Kind: o.Kind, Name: o.Name, State: "discovered", Source: []string{"observed"}, ObservedAt: o.seen, Count: o.Count}
+		r := targetManifestResource{
+			Ref:                observedManifestRef(o.Kind, o.Key, cluster),
+			Kind:               o.Kind,
+			Name:               o.Name,
+			State:              "discovered",
+			Source:             []string{"observed"},
+			ObservedAt:         o.seen,
+			Availability:       o.Availability,
+			AvailabilityReason: o.AvailabilityReason,
+			Count:              o.Count,
+		}
 		r.CanRegister = o.Identity != "" && (o.Kind == "cluster" || o.Kind == "namespace" && clusterVerified)
 		switch o.Kind {
 		case "site":

@@ -19,6 +19,7 @@
 ### Fixed
 
 - 修复 DoSql 已存在 active database credentialRef 时，用户使用 workload、Service 或 credentialRef 名称作为数据库标识仍被 `dosql_database_not_bound` 阻塞的问题。现在会在唯一匹配时复用受管凭据并执行其真实数据库名，多个匹配则明确返回候选。
+- 数据库资源观测自动记录 endpoint TCP 可达状态和稳定原因码，并与 DoSql 的凭据 `verified` 结果分开，避免把 Service 存在误报成数据库可用。
 
 ## [0.3.95] — 2026-12-02
 
