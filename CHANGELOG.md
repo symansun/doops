@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+## [0.3.114] — 2026-12-06
+
 ### Added
 
 - 新增平台管理员 Agent 编排 P0 控制面，可记录 Agent 实例、镜像 digest、Skill profile、生命周期状态并复用 target grant 分配用户。
