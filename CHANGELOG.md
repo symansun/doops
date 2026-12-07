@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Added
+
+- **完成 Gateway MongoDB 控制面运行时支持（`DOOPS_GATEWAY_STORE=mongodb`）**：`MongoGatewayStore` 全面覆盖全部 10 项持久化契约（审计、认证与令牌、Webhook Outbox、目标与登记、受管凭据生命周期、Skills/MCP/模型策略、镜像台账、监控调度与指标、运行时/代理/敏感词配置、管理后台/编排）及执行恢复、后台任务、Edge 路由快照与密钥校验，并接入 `GatewayRuntimeStore` 与 `doops-gateway` 启动入口（强制要求 TLS 副本集 URI、主密钥校验和可写 `DOOPS_GATEWAY_DATA_DIR`，未就绪时 fail-closed 拒绝启动）。
+
 ## [0.3.118] — 2026-12-07
 
 ### Added

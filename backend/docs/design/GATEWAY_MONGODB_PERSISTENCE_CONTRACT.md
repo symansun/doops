@@ -85,8 +85,11 @@ and `adminPersistence` (`startMutationAudit`/`LoadManifestAudit` on `audit_event
 users/tokens/grants management in `users`/`targets`/`system_state`, offline agent
 status archive/decommission, agent orchestration & assignments, and webhook
 endpoint/outbox management — all 10 of 10 persistence contracts implemented on
-`MongoGatewayStore`). `DOOPS_GATEWAY_STORE=mongodb` remains fail-closed until
-runtime hub/service/CLI wiring (M2) and live parity verification (M3) complete.
+`MongoGatewayStore`), plus `GatewayRuntimeStore` runtime wiring across
+`GatewayHub`, `ClientService`, `EdgeRegistry`, `executionRegistry`,
+`detachedTaskRegistry`, `audit_purge`, and `gatewaycmd`. `DOOPS_GATEWAY_STORE=mongodb`
+is enabled in `OpenGatewayRuntimeStore`, enforcing fail-closed TLS, replica-set,
+master-key, and writable `DOOPS_GATEWAY_DATA_DIR` checks on startup.
 
 ## Target MongoDB collections
 

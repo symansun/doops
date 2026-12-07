@@ -95,6 +95,14 @@ func (s *GatewayStore) FinalizeExecution(id int64) error {
 	return nil
 }
 
+func (s *GatewayStore) AuditEventStatus(id int64) (string, error) {
+	var status string
+	if err := s.db.QueryRow("SELECT status FROM audit_events WHERE id = ?", id).Scan(&status); err != nil {
+		return "", err
+	}
+	return status, nil
+}
+
 // RecoverInterruptedExecutions runs at hub construction, before accepting work.
 func (s *GatewayStore) RecoverInterruptedExecutions() error {
 	if _, err := s.db.Exec(`UPDATE audit_events

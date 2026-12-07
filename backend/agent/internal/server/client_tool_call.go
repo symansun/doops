@@ -480,7 +480,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 	if len(authorizedCredentials) != 0 {
 		for index := range authorizedCredentials {
 			item := &authorizedCredentials[index]
-			resolved, refreshErr := h.hub.store.AuthorizeCredentialUse(CredentialUseRequest{
+			resolved, refreshErr := h.hub.credentialStore.AuthorizeCredentialUse(CredentialUseRequest{
 				ActorID: auth.UserID, CredentialID: item.Authorized.Resource.ID, Scope: item.Reference.Scope,
 			})
 			if refreshErr != nil || h.store.validateUserTokenAuth(auth) != nil ||

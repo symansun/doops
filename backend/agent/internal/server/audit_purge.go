@@ -647,7 +647,7 @@ func (h *GatewayHub) StartAuditRetention(retention, interval time.Duration) {
 
 func (h *GatewayHub) runAuditRetention(retention time.Duration) {
 	cutoff := time.Now().UTC().Add(-retention)
-	result, err := h.store.PurgeExpiredAudit(cutoff)
+	result, err := h.lifecycleStore.PurgeExpiredAudit(cutoff)
 	if err != nil {
 		log.Printf("[gateway] audit retention failed after deleting %d rows in %d batches before %s: %v",
 			result.Deleted, result.Batches, result.Before.Format(time.RFC3339), err)
@@ -678,7 +678,7 @@ func (h *GatewayHub) StartExpiredTokenCleanup(interval time.Duration) {
 }
 
 func (h *GatewayHub) pruneExpiredTokens() {
-	deleted, err := h.store.DeleteExpiredTokens(time.Now().UTC().Add(-ExpiredTokenGrace))
+	deleted, err := h.lifecycleStore.DeleteExpiredTokens(time.Now().UTC().Add(-ExpiredTokenGrace))
 	if err != nil {
 		log.Printf("[gateway] expired token cleanup failed: %v", err)
 		return

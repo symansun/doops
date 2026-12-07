@@ -56,7 +56,7 @@ func (h *GatewayHub) HandleAudit(w http.ResponseWriter, r *http.Request) {
 		h.writeUserAuthError(w, r, err)
 		return
 	}
-	isAdmin := h.store.UserIsPlatformAdmin(auth.UserID)
+	isAdmin := h.adminStore.UserIsPlatformAdmin(auth.UserID)
 
 	switch r.Method {
 	case http.MethodGet:
@@ -129,7 +129,7 @@ func (h *GatewayHub) HandleAudit(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid before; use RFC3339", http.StatusBadRequest)
 			return
 		}
-		deleted, err := h.store.PurgeAuditBefore(auth, before)
+		deleted, err := h.lifecycleStore.PurgeAuditBefore(auth, before)
 		if err != nil {
 			http.Error(w, "audit_purge_failed", http.StatusServiceUnavailable)
 			return

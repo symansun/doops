@@ -19,7 +19,7 @@ import (
 const defaultEdgeMaxSessionsPerTarget = 8
 
 type EdgeRegistry struct {
-	store *GatewayStore
+	store edgeRoutePersistence
 
 	mu          sync.Mutex
 	sessions    map[string][]*edgeGatewaySession
@@ -37,7 +37,7 @@ type edgeGatewaySession struct {
 	streams    map[uint32]net.Conn
 }
 
-func NewEdgeRegistry(store *GatewayStore) (*EdgeRegistry, error) {
+func NewEdgeRegistry(store edgeRoutePersistence) (*EdgeRegistry, error) {
 	if store == nil {
 		return nil, errors.New("gateway store is required")
 	}

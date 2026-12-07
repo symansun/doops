@@ -603,6 +603,31 @@ func (s *MongoGatewayStore) resolveMachineManagedSSHCredential(auth TokenAuth, a
 	}, nil
 }
 
+// ProxyRouteByHost resolves a reverse proxy route by normalized host.
+func (s *MongoGatewayStore) ProxyRouteByHost(host string) (ProxyRoute, error) {
+	if s == nil || s.database == nil {
+		return ProxyRoute{}, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	normalized, err := normalizeProxyHost(host)
+	if err != nil {
+		return ProxyRoute{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var doc mongoProxyRouteDoc
+	err = s.Collection("targets").FindOne(ctx, bson.D{
+		{Key: "kind", Value: "proxy_route"},
+		{Key: "route.host", Value: normalized},
+	}).Decode(&doc)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return ProxyRoute{}, sql.ErrNoRows
+	}
+	if err != nil {
+		return ProxyRoute{}, err
+	}
+	return proxyRouteFromMongo(doc.Route), nil
+}
+
 // ListProxyRoutes returns all persisted proxy routes sorted by host.
 func (s *MongoGatewayStore) ListProxyRoutes() ([]ProxyRoute, error) {
 	if s == nil || s.database == nil {

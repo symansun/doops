@@ -275,8 +275,8 @@ func (s *ClientService) unresolvedExecutionsLocked(cluster, instance string) ([]
 				if !errors.Is(err, sql.ErrNoRows) {
 					return nil, fmt.Errorf("persist execution outcome unknown for audit-%d: %w", event.ID, err)
 				}
-				var status string
-				if readErr := s.store.db.QueryRow("SELECT status FROM audit_events WHERE id = ?", event.ID).Scan(&status); readErr != nil {
+				status, readErr := s.store.AuditEventStatus(event.ID)
+				if readErr != nil {
 					return nil, fmt.Errorf("read concurrent execution outcome for audit-%d: %w", event.ID, readErr)
 				}
 				if status == "executing" {

@@ -25,6 +25,7 @@ type runtimePersistence interface {
 	resolveMachineLogin(TokenAuth, string, string) (*resolvedMachineLogin, error)
 	resolveMachineManagedSSHCredential(TokenAuth, string) (*resolvedManagedMachineSSH, error)
 
+	ProxyRouteByHost(string) (ProxyRoute, error)
 	ListProxyRoutes() ([]ProxyRoute, error)
 	UpsertProxyRoute(ProxyRouteInput) (ProxyRoute, error)
 	DeleteProxyRoute(string) error

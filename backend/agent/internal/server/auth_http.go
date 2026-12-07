@@ -239,11 +239,20 @@ func (h *ClientService) authenticateUser(r *http.Request) (TokenAuth, error) {
 }
 
 func (h *GatewayHub) authPersistence() authPersistence {
-	return h.store
+	if h.lifecycleStore != nil {
+		return h.lifecycleStore
+	}
+	if h.store != nil {
+		return h.store
+	}
+	return nil
 }
 
 func (h *ClientService) authPersistence() authPersistence {
-	return h.store
+	if h.store != nil {
+		return h.store
+	}
+	return nil
 }
 
 func authenticateGatewayUser(store authPersistence, opts GatewayHubOptions, r *http.Request) (TokenAuth, error) {

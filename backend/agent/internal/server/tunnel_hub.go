@@ -58,6 +58,7 @@ type GatewayHubOptions struct {
 
 type GatewayHub struct {
 	store            *GatewayStore
+	lifecycleStore   GatewayRuntimeStore
 	credentialStore  credentialPersistence
 	targetStore      targetPersistence
 	monitorStore     monitorPersistence
@@ -125,6 +126,14 @@ func publicGatewayTargetFrom(target GatewayTarget) publicGatewayTarget {
 }
 
 func NewGatewayHub(store *GatewayStore, opts GatewayHubOptions) *GatewayHub {
+	return NewGatewayHubRuntime(store, opts)
+}
+
+func NewGatewayHubRuntime(store GatewayRuntimeStore, opts GatewayHubOptions) *GatewayHub {
+	if store == nil {
+		panic("gateway store is required")
+	}
+	sqlStore, _ := store.(*GatewayStore)
 	registry, err := NewAgentRegistry(store)
 	if err != nil {
 		panic(err)
@@ -169,7 +178,8 @@ func NewGatewayHub(store *GatewayStore, opts GatewayHubOptions) *GatewayHub {
 	}
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	hub := &GatewayHub{
-		store:            store,
+		store:            sqlStore,
+		lifecycleStore:   store,
 		credentialStore:  store,
 		targetStore:      store,
 		monitorStore:     store,
@@ -196,7 +206,7 @@ func NewGatewayHub(store *GatewayStore, opts GatewayHubOptions) *GatewayHub {
 	hub.client.hub = hub
 	hub.client.securityAudit = hub.securityAudit
 	hub.webhook = newWebhookDispatcher(store, opts.WebhookRetention)
-	store.webhookWake = hub.webhook.Wake
+	store.setWebhookWake(hub.webhook.Wake)
 	hub.registration.onRegistered = func(agent *GatewayAgent) {
 		go hub.deliverAgentCredentials(agent)
 		go hub.runAgentResourceSync(agent)
@@ -405,7 +415,7 @@ func (h *GatewayHub) HandleTargets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	targets := h.ListTargets()
-	modelPolicies, _ := h.store.ListTargetModelPolicies()
+	modelPolicies, _ := h.skillsStore.ListTargetModelPolicies()
 	filtered := targets[:0]
 	for _, target := range targets {
 		if h.targetStore.UserCanUseTarget(auth.UserID, target.Cluster, target.Instance) {

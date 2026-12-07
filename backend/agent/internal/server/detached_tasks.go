@@ -139,12 +139,12 @@ func (t *detachedTask) view(withOutput bool) detachedTaskView {
 // survive Gateway restarts for detachedTaskRetention; running entries interrupted
 // by a Gateway restart recover deterministically as outcome_unknown.
 type detachedTaskRegistry struct {
-	store *GatewayStore
+	store detachedTaskPersistence
 	mu    sync.Mutex
 	tasks map[int64]*detachedTask
 }
 
-func newDetachedTaskRegistry(store *GatewayStore) *detachedTaskRegistry {
+func newDetachedTaskRegistry(store detachedTaskPersistence) *detachedTaskRegistry {
 	r := &detachedTaskRegistry{store: store, tasks: make(map[int64]*detachedTask)}
 	if store != nil {
 		_ = store.recoverAndPruneDetachedTasks(time.Now().UTC())
@@ -226,7 +226,7 @@ func (r *detachedTaskRegistry) evictLocked(now time.Time) {
 	}
 	if r.store != nil && len(evicted) > 0 {
 		for _, id := range evicted {
-			_, _ = r.store.db.Exec(`DELETE FROM detached_tasks WHERE audit_id = ?`, id)
+			_ = r.store.deleteDetachedTask(id)
 		}
 	}
 }
@@ -275,7 +275,7 @@ func (r *detachedTaskRegistry) requestCancel(task *detachedTask) bool {
 	auditID := task.AuditID
 	r.mu.Unlock()
 	if r.store != nil {
-		_, _ = r.store.db.Exec(`UPDATE detached_tasks SET cancel_requested = 1 WHERE audit_id = ?`, auditID)
+		_ = r.store.markDetachedTaskCancelRequested(auditID)
 	}
 	if cancelFn != nil {
 		cancelFn()
@@ -321,6 +321,22 @@ func (s *GatewayStore) finishDetachedTask(auditID int64, status string, finished
 	_, err := s.db.Exec(`UPDATE detached_tasks SET status = ?, finished_at = ?, finished_at_ms = ?
 		WHERE audit_id = ? AND status = 'running'`,
 		status, formatTime(utc), utc.UnixMilli(), auditID)
+	return err
+}
+
+func (s *GatewayStore) deleteDetachedTask(auditID int64) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	_, err := s.db.Exec(`DELETE FROM detached_tasks WHERE audit_id = ?`, auditID)
+	return err
+}
+
+func (s *GatewayStore) markDetachedTaskCancelRequested(auditID int64) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	_, err := s.db.Exec(`UPDATE detached_tasks SET cancel_requested = 1 WHERE audit_id = ?`, auditID)
 	return err
 }
 

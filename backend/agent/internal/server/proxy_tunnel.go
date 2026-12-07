@@ -59,7 +59,7 @@ func (h *GatewayHub) HandlePublicProxy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "proxy host is invalid", http.StatusBadRequest)
 		return
 	}
-	route, err := h.store.ProxyRouteByHost(host)
+	route, err := h.runtimeStore.ProxyRouteByHost(host)
 	if errors.Is(err, sql.ErrNoRows) {
 		http.NotFound(w, r)
 		return
@@ -85,7 +85,7 @@ func (h *GatewayHub) HandlePublicProxy(w http.ResponseWriter, r *http.Request) {
 	opCtx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	resourceKey := proxyResourceKey(route.ID, r.Method)
-	auditID, err := h.store.StartAudit(AuditEvent{
+	auditID, err := h.adminStore.StartAudit(AuditEvent{
 		UserID:         "proxy",
 		Username:       "proxy",
 		ClientIP:       requestClientIP(r, h.opts.ConsoleForwardSecret, time.Now().UTC()),

@@ -115,21 +115,31 @@ func serve(args []string) {
 	if *detachedTaskTimeout <= 0 {
 		log.Fatal("-detached-task-timeout must be positive")
 	}
-	resolvedDBPath, err := canonicalGatewayDBPath(*dbPath)
+	backend, err := server.GatewayStoreBackend()
 	if err != nil {
 		log.Fatal(err)
 	}
-	dbLock, err := acquireGatewayDBLock(resolvedDBPath)
-	if err != nil {
-		log.Fatal(err)
+	var (
+		dbLock         *os.File
+		resolvedDBPath string
+	)
+	if backend != "mongodb" {
+		resolvedDBPath, err = canonicalGatewayDBPath(*dbPath)
+		if err != nil {
+			log.Fatal(err)
+		}
+		dbLock, err = acquireGatewayDBLock(resolvedDBPath)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer dbLock.Close()
 	}
-	defer dbLock.Close()
 
-	store, err := server.OpenGatewayStore(resolvedDBPath)
+	store, err := server.OpenGatewayRuntimeStore(context.Background(), resolvedDBPath)
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer store.Close()
+	defer store.CloseStore()
 
 	consoleForwardSecret := strings.TrimSpace(os.Getenv("DOOPS_CONSOLE_FORWARD_SECRET"))
 
@@ -139,15 +149,17 @@ func serve(args []string) {
 	keyState, err := store.VerifySecretKey()
 	if err != nil {
 		log.Printf("[gateway] refusing to start: master key check failed for database %s: %s", store.StoreLocation(), secretKeyStartupMessage(err))
-		_ = store.Close()
-		_ = dbLock.Close()
+		_ = store.CloseStore()
+		if dbLock != nil {
+			_ = dbLock.Close()
+		}
 		os.Exit(1)
 	}
 	if keyState == server.GatewaySecretKeyAbsent {
 		log.Printf("[gateway] warning: DOOPS_GATEWAY_SECRET_KEY is not set; credential features stay unavailable until it is configured")
 	}
 
-	hub := server.NewGatewayHub(store, server.GatewayHubOptions{
+	hub := server.NewGatewayHubRuntime(store, server.GatewayHubOptions{
 		LoginTokenTTL:              *loginTokenTTL,
 		LoginTokenMaxLifetime:      *loginTokenMaxLifetime,
 		OperationTimeout:           *operationTimeout,
@@ -179,7 +191,7 @@ func serve(args []string) {
 	// DOOPS_GATEWAY_MYSQL_DSN, so printing the SQLite path here pointed operators
 	// at a database file the process never touched (D18).
 	log.Printf("   database: %s", store.StoreLocation())
-	if store.StoreBackend() == "mysql" {
+	if store.StoreBackend() == "mysql" || store.StoreBackend() == "mongodb" {
 		log.Printf("   data dir: %s", store.StoreDataDir())
 	}
 	if store.AuditStorageMode() == "file" {
@@ -232,8 +244,10 @@ func serve(args []string) {
 		hub.CloseTunnels()
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("[gateway] http server stopped: %v", err)
-			_ = store.Close()
-			_ = dbLock.Close()
+			_ = store.CloseStore()
+			if dbLock != nil {
+				_ = dbLock.Close()
+			}
 			os.Exit(1)
 		}
 		return
@@ -474,8 +488,8 @@ func userCreate(args []string) {
 			userPasswordStdinFlag, userGeneratePasswordFlag)
 		os.Exit(2)
 	}
-	store := mustStore(*dbPath)
-	defer store.Close()
+	store := mustRuntimeStore(*dbPath)
+	defer store.CloseStore()
 	u, err := store.CreateUserWithPassword(server.CreateUserRequest{Name: *name, Password: password})
 	if err != nil {
 		log.Fatal(err)
@@ -504,8 +518,8 @@ func userPasswd(args []string) {
 			userPasswordStdinFlag, userGeneratePasswordFlag)
 		os.Exit(2)
 	}
-	store := mustStore(*dbPath)
-	defer store.Close()
+	store := mustRuntimeStore(*dbPath)
+	defer store.CloseStore()
 	u, err := store.FindUserByName(*name)
 	if err != nil {
 		log.Fatal(err)
@@ -531,8 +545,8 @@ func enroll(args []string) {
 		fs := flag.NewFlagSet("enroll list", flag.ExitOnError)
 		dbPath := fs.String("db", defaultGatewayDB, "SQLite database path")
 		fs.Parse(args[1:])
-		store := mustStore(*dbPath)
-		defer store.Close()
+		store := mustRuntimeStore(*dbPath)
+		defer store.CloseStore()
 		rows, err := store.ListAgentEnrollments()
 		if err != nil {
 			log.Fatal(err)
@@ -549,8 +563,8 @@ func enroll(args []string) {
 		if strings.TrimSpace(*id) == "" {
 			log.Fatal("enrollment id is required")
 		}
-		store := mustStore(*dbPath)
-		defer store.Close()
+		store := mustRuntimeStore(*dbPath)
+		defer store.CloseStore()
 		if err := store.RevokeAgentEnrollment(*id); err != nil {
 			log.Fatal(err)
 		}
@@ -561,8 +575,8 @@ func enroll(args []string) {
 		instance := fs.String("instance", "", "Instance name")
 		dbPath := fs.String("db", defaultGatewayDB, "SQLite database path")
 		fs.Parse(args[1:])
-		store := mustStore(*dbPath)
-		defer store.Close()
+		store := mustRuntimeStore(*dbPath)
+		defer store.CloseStore()
 		created, err := store.CreateAgentEnrollment(*cluster, *instance)
 		if err != nil {
 			log.Fatal(err)
@@ -583,8 +597,8 @@ func userToken(args []string) {
 	dbPath := fs.String("db", defaultGatewayDB, "SQLite database path")
 	expires := fs.Duration("expires", 0, "Optional token TTL, e.g. 720h")
 	fs.Parse(args[1:])
-	store := mustStore(*dbPath)
-	defer store.Close()
+	store := mustRuntimeStore(*dbPath)
+	defer store.CloseStore()
 	u, err := store.FindUserByName(*userName)
 	if err != nil {
 		log.Fatal(err)
@@ -609,8 +623,8 @@ func grant(args []string) {
 	admin := fs.Bool("admin", false, "Make the user a platform admin instead of granting a target")
 	dbPath := fs.String("db", defaultGatewayDB, "SQLite database path")
 	fs.Parse(args)
-	store := mustStore(*dbPath)
-	defer store.Close()
+	store := mustRuntimeStore(*dbPath)
+	defer store.CloseStore()
 	u, err := store.FindUserByName(*userName)
 	if err != nil {
 		log.Fatal(err)
@@ -656,8 +670,8 @@ func auditList(args []string) {
 	action := fs.String("action", "", "Filter by action")
 	status := fs.String("status", "", "Filter by status")
 	fs.Parse(args)
-	store := mustStore(*dbPath)
-	defer store.Close()
+	store := mustRuntimeStore(*dbPath)
+	defer store.CloseStore()
 	events, err := store.ListAuditFiltered(server.AuditFilter{
 		UserID:   *userID,
 		Cluster:  *cluster,
@@ -708,6 +722,14 @@ func auditPurge(args []string) {
 
 func mustStore(path string) *server.GatewayStore {
 	store, err := server.OpenGatewayStore(path)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return store
+}
+
+func mustRuntimeStore(path string) server.GatewayRuntimeStore {
+	store, err := server.OpenGatewayRuntimeStore(context.Background(), path)
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -115,7 +115,7 @@ func (s *GatewayStore) readDB() *sql.DB {
 }
 
 // gatewayStoreBackend reads DOOPS_GATEWAY_STORE. An empty value keeps the
-// historical SQLite store; anything other than the two supported names is a
+// historical SQLite store; anything other than the three supported names is a
 // startup error rather than a silent fallback, because a typo must never move
 // production data to a backend the operator did not choose.
 func gatewayStoreBackend() (string, error) {
@@ -124,18 +124,22 @@ func gatewayStoreBackend() (string, error) {
 		return "sqlite", nil
 	case "mysql":
 		return "mysql", nil
+	case "mongodb":
+		return "mongodb", nil
 	default:
-		return "", fmt.Errorf("gateway_store_invalid: DOOPS_GATEWAY_STORE=%q is not a supported backend (allowed: sqlite, mysql)", backend)
+		return "", fmt.Errorf("gateway_store_invalid: DOOPS_GATEWAY_STORE=%q is not a supported backend (allowed: sqlite, mysql, mongodb)", backend)
 	}
 }
 
-// OpenGatewayStore opens the Gateway's one store. The backend is selected by
-// DOOPS_GATEWAY_STORE; the default path, file permissions, migration and read
-// pool below are the historic SQLite behaviour and stay byte-identical.
+// OpenGatewayStore opens the Gateway's SQL store (sqlite or mysql). Callers that
+// support MongoDB must call OpenGatewayRuntimeStore instead.
 func OpenGatewayStore(path string) (*GatewayStore, error) {
 	backend, err := gatewayStoreBackend()
 	if err != nil {
 		return nil, err
+	}
+	if backend == "mongodb" {
+		return nil, errors.New("gateway_store_mongodb_requires_runtime_open: use OpenGatewayRuntimeStore for DOOPS_GATEWAY_STORE=mongodb")
 	}
 	if backend == "mysql" {
 		store, err := openGatewayMySQLStore(context.Background())

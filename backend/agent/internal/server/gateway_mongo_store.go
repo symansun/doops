@@ -31,6 +31,9 @@ type MongoGatewayStore struct {
 	database *mongo.Database
 	name     string
 
+	dataDir       string
+	sanitizedHost string
+
 	tokenUsageMu       sync.Mutex
 	tokenUsageLast     map[string]tokenUsageStamp
 	tokenUsageInterval time.Duration
@@ -319,6 +322,14 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 				Keys:    bson.D{{Key: "route.host", Value: 1}},
 				Options: options.Index().SetName("proxy_route_host_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "proxy_route"}}),
 			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "edge_route.hostname", Value: 1}},
+				Options: options.Index().SetName("edge_route_hostname_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "edge_route"}, {Key: "edge_route.hostname", Value: bson.D{{Key: "$gt", Value: ""}}}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}},
+				Options: options.Index().SetName("edge_agent_status_target_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "edge_agent_status"}}),
+			},
 		)
 	case "assets":
 		models = append(models,
@@ -480,6 +491,17 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 			mongo.IndexModel{
 				Keys:    bson.D{{Key: "metric.skill", Value: 1}, {Key: "metric.key", Value: 1}, {Key: "observed_at_ms", Value: -1}},
 				Options: options.Index().SetName("inspection_metric_skill_key_time").SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inspection_metric_point"}}),
+			},
+		)
+	case "executions":
+		models = append(models,
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "execution.id", Value: 1}},
+				Options: options.Index().SetName("execution_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "execution_record"}, {Key: "execution.id", Value: bson.D{{Key: "$gt", Value: ""}}}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "detached.audit_id", Value: 1}},
+				Options: options.Index().SetName("detached_task_audit_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "detached_task"}, {Key: "detached.audit_id", Value: bson.D{{Key: "$gt", Value: int64(0)}}}}),
 			},
 		)
 	case "audit_events":

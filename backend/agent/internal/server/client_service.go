@@ -15,7 +15,7 @@ import (
 
 type ClientService struct {
 	hub           *GatewayHub
-	store         *GatewayStore
+	store         GatewayRuntimeStore
 	runtimeStore  runtimePersistence
 	registry      *AgentRegistry
 	opts          GatewayHubOptions
@@ -37,7 +37,7 @@ type ClientService struct {
 }
 
 func NewClientService(
-	store *GatewayStore,
+	store GatewayRuntimeStore,
 	registry *AgentRegistry,
 	opts GatewayHubOptions,
 ) *ClientService {

@@ -215,7 +215,7 @@ type executionRegistry struct {
 	mu        sync.Mutex
 	records   map[string]*executionRecord
 	ttl       time.Duration
-	store     *GatewayStore
+	store     executionPersistence
 	lastPurge time.Time
 }
 
@@ -253,7 +253,7 @@ func (r *executionRegistry) purgeLocked(now time.Time) {
 
 // restore loads persisted records into memory. It runs once, when the hub is
 // built, before any request can be served.
-func (r *executionRegistry) restore(store *GatewayStore, now time.Time) error {
+func (r *executionRegistry) restore(store executionPersistence, now time.Time) error {
 	if store == nil {
 		return nil
 	}
