@@ -327,6 +327,24 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 				Keys:    bson.D{{Key: "materialization.id", Value: 1}},
 				Options: options.Index().SetName("credential_materialization_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "credential_materialization"}}),
 			},
+			mongo.IndexModel{
+				Keys: bson.D{
+					{Key: "verification.version_id", Value: 1},
+					{Key: "verification.grant_id", Value: 1},
+					{Key: "verification.use", Value: 1},
+					{Key: "verification.context_key", Value: 1},
+				},
+				Options: options.Index().SetName("credential_verification_key_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "credential_verification"}}),
+			},
+			mongo.IndexModel{
+				Keys: bson.D{
+					{Key: "materialization.version_id", Value: 1},
+					{Key: "materialization.grant_id", Value: 1},
+					{Key: "materialization.use", Value: 1},
+					{Key: "materialization.context_key", Value: 1},
+				},
+				Options: options.Index().SetName("credential_materialization_key_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "credential_materialization"}}),
+			},
 		)
 	case "runs":
 		models = append(models, mongo.IndexModel{

@@ -49,6 +49,87 @@ func TestGatewayMongoCredentialStoreFailClosedWhenUninitialized(t *testing.T) {
 	if err := nilStore.validateUserTokenAuth(TokenAuth{Kind: TokenKindUser, TokenID: "tok_1", UserID: "usr_1"}); err == nil {
 		t.Fatal("nil MongoGatewayStore validateUserTokenAuth must fail closed")
 	}
+	if _, err := nilStore.ListCredentialAccess("usr_1", "prod", "main"); err == nil {
+		t.Fatal("nil MongoGatewayStore ListCredentialAccess must fail closed")
+	}
+	if _, err := nilStore.BeginCredentialRevocation("cred_1", "usr_1"); err == nil {
+		t.Fatal("nil MongoGatewayStore BeginCredentialRevocation must fail closed")
+	}
+	if err := nilStore.FinalizeCredentialRevocationAudited("cred_1", 0); err == nil {
+		t.Fatal("nil MongoGatewayStore FinalizeCredentialRevocationAudited must fail closed")
+	}
+	if _, err := nilStore.ForceFinalizeOfflineCredentialRevocation("cred_1", "reason", 0); err == nil {
+		t.Fatal("nil MongoGatewayStore ForceFinalizeOfflineCredentialRevocation must fail closed")
+	}
+	if _, err := nilStore.ClearPlatformSharedModelIfMatches("cred_1", "usr_1"); err == nil {
+		t.Fatal("nil MongoGatewayStore ClearPlatformSharedModelIfMatches must fail closed")
+	}
+	if _, err := nilStore.PlatformModelPolicy(); err == nil {
+		t.Fatal("nil MongoGatewayStore PlatformModelPolicy must fail closed")
+	}
+	if _, err := nilStore.CreateCredentialGrantAudited(CredentialGrantCreateRequest{CredentialID: "cred_1", CreatedBy: "usr_1"}, 0); err == nil {
+		t.Fatal("nil MongoGatewayStore CreateCredentialGrantAudited must fail closed")
+	}
+	if _, err := nilStore.BeginCredentialGrantRevocation("cred_1", "grant_1", "usr_1"); err == nil {
+		t.Fatal("nil MongoGatewayStore BeginCredentialGrantRevocation must fail closed")
+	}
+	if _, err := nilStore.FinalizeCredentialGrantRevocation("cred_1", "grant_1", 0); err == nil {
+		t.Fatal("nil MongoGatewayStore FinalizeCredentialGrantRevocation must fail closed")
+	}
+	if _, _, err := nilStore.ForceFinalizeOfflineCredentialGrantRevocation("cred_1", "grant_1", "reason", 0); err == nil {
+		t.Fatal("nil MongoGatewayStore ForceFinalizeOfflineCredentialGrantRevocation must fail closed")
+	}
+	if _, err := nilStore.ActiveCredentialGrants("cred_1"); err == nil {
+		t.Fatal("nil MongoGatewayStore ActiveCredentialGrants must fail closed")
+	}
+	if _, err := nilStore.CredentialGrants("cred_1"); err == nil {
+		t.Fatal("nil MongoGatewayStore CredentialGrants must fail closed")
+	}
+	if _, err := nilStore.CredentialGrantsForContext("cred_1", CredentialGrantScope{Cluster: "prod", Instance: "main"}); err == nil {
+		t.Fatal("nil MongoGatewayStore CredentialGrantsForContext must fail closed")
+	}
+	if err := nilStore.RecordCredentialVerification(CredentialVerification{CredentialID: "cred_1"}); err == nil {
+		t.Fatal("nil MongoGatewayStore RecordCredentialVerification must fail closed")
+	}
+	if err := nilStore.RecordCredentialVerificationsAudited(nil, 0, AuditFinish{}); err == nil {
+		t.Fatal("nil MongoGatewayStore RecordCredentialVerificationsAudited must fail closed")
+	}
+	if _, err := nilStore.CredentialVerifications("cred_1", "credver_1"); err == nil {
+		t.Fatal("nil MongoGatewayStore CredentialVerifications must fail closed")
+	}
+	if _, err := nilStore.AuthorizeCredentialUse(CredentialUseRequest{ActorID: "usr_1", CredentialID: "cred_1"}); err == nil {
+		t.Fatal("nil MongoGatewayStore AuthorizeCredentialUse must fail closed")
+	}
+	if _, err := nilStore.HasUnpromotedDatabaseBinding("prod", "main"); err == nil {
+		t.Fatal("nil MongoGatewayStore HasUnpromotedDatabaseBinding must fail closed")
+	}
+	if _, err := nilStore.RecordCredentialMaterializationIntent(CredentialMaterializeRequest{CredentialID: "cred_1"}); err == nil {
+		t.Fatal("nil MongoGatewayStore RecordCredentialMaterializationIntent must fail closed")
+	}
+	if err := nilStore.CompleteCredentialMaterialization("credmat_1", CredentialMaterialization{}); err == nil {
+		t.Fatal("nil MongoGatewayStore CompleteCredentialMaterialization must fail closed")
+	}
+	if err := nilStore.MarkCredentialMaterializationUnknown("credmat_1", "cat"); err == nil {
+		t.Fatal("nil MongoGatewayStore MarkCredentialMaterializationUnknown must fail closed")
+	}
+	if err := nilStore.MarkCredentialMaterializationFailed(CredentialMaterializationRecord{ID: "credmat_1"}, "cat"); err == nil {
+		t.Fatal("nil MongoGatewayStore MarkCredentialMaterializationFailed must fail closed")
+	}
+	if err := nilStore.MarkCredentialMaterializationCleaned(CredentialMaterializeRequest{}); err == nil {
+		t.Fatal("nil MongoGatewayStore MarkCredentialMaterializationCleaned must fail closed")
+	}
+	if err := nilStore.MarkCredentialMaterializationContextCleaned(CredentialMaterializeRequest{}); err == nil {
+		t.Fatal("nil MongoGatewayStore MarkCredentialMaterializationContextCleaned must fail closed")
+	}
+	if _, err := nilStore.CredentialMaterializations("cred_1", "", ""); err == nil {
+		t.Fatal("nil MongoGatewayStore CredentialMaterializations must fail closed")
+	}
+	if _, err := nilStore.ResolveCredentialBundle("usr_1", "bundle"); err == nil {
+		t.Fatal("nil MongoGatewayStore ResolveCredentialBundle must fail closed")
+	}
+	if _, err := nilStore.CreateCredentialBundleAudited(CredentialBundleCreateRequest{Name: "bundle", CreatedBy: "usr_1"}, 0); err == nil {
+		t.Fatal("nil MongoGatewayStore CreateCredentialBundleAudited must fail closed")
+	}
 
 	emptyStore := &MongoGatewayStore{}
 	if _, err := emptyStore.CredentialByID("cred_1"); err == nil {
@@ -59,6 +140,9 @@ func TestGatewayMongoCredentialStoreFailClosedWhenUninitialized(t *testing.T) {
 	}
 	if err := emptyStore.validateUserTokenAuth(TokenAuth{Kind: TokenKindUser, TokenID: "tok_1", UserID: "usr_1"}); err == nil {
 		t.Fatal("uninitialized MongoGatewayStore validateUserTokenAuth must fail closed")
+	}
+	if _, err := emptyStore.AuthorizeCredentialUse(CredentialUseRequest{ActorID: "usr_1", CredentialID: "cred_1"}); err == nil {
+		t.Fatal("uninitialized MongoGatewayStore AuthorizeCredentialUse must fail closed")
 	}
 }
 
@@ -106,6 +190,89 @@ func TestGatewayMongoCredentialDocBuilders(t *testing.T) {
 	}
 	if strings.Contains(string(rawCred), canaryPlain) || strings.Contains(string(rawVer), canaryPlain) {
 		t.Fatal("credential metadata docs must never contain plaintext payload material")
+	}
+
+	grantDoc := buildMongoCredentialGrantDoc(CredentialGrant{
+		ID:           "credgrant_1",
+		CredentialID: "cred_123",
+		State:        CredentialStateActive,
+		CreatedBy:    "usr_alice",
+		CreatedAt:    now,
+	}, `{"cluster":"zheyin","instance":"zjcm","use":"opaqueSecret"}`)
+	rawGrant, err := bson.MarshalExtJSON(grantDoc, false, false)
+	if err != nil {
+		t.Fatalf("marshal credential grant doc: %v", err)
+	}
+	for _, want := range []string{`"kind":"credential_grant"`, `"id":"credgrant_1"`, `"credential_id":"cred_123"`} {
+		if !strings.Contains(string(rawGrant), want) {
+			t.Fatalf("credential grant doc missing %s: %s", want, rawGrant)
+		}
+	}
+
+	verifyDoc := buildMongoCredentialVerificationDoc(CredentialVerification{
+		ID:           "credverify_1",
+		CredentialID: "cred_123",
+		VersionID:    "credver_456",
+		GrantID:      "credgrant_1",
+		Use:          CredentialUseOpaqueSecret,
+		Request:      CredentialMaterializeRequest{Cluster: "zheyin", Instance: "zjcm", Scope: CredentialGrantScope{Cluster: "zheyin", Instance: "zjcm", Namespace: "default", Use: CredentialUseOpaqueSecret}},
+		Status:       "verified",
+		VerifiedAt:   now,
+	}, `{"cluster":"zheyin","instance":"zjcm"}`, `{"status":"verified"}`)
+	rawVerify, err := bson.MarshalExtJSON(verifyDoc, false, false)
+	if err != nil {
+		t.Fatalf("marshal credential verification doc: %v", err)
+	}
+	for _, want := range []string{`"kind":"credential_verification"`, `"grant_id":"credgrant_1"`, `"status":"verified"`} {
+		if !strings.Contains(string(rawVerify), want) {
+			t.Fatalf("credential verification doc missing %s: %s", want, rawVerify)
+		}
+	}
+
+	matDoc := buildMongoCredentialMaterializationDoc(CredentialMaterializationRecord{
+		ID:           "credmat_1",
+		CredentialID: "cred_123",
+		VersionID:    "credver_456",
+		GrantID:      "credgrant_1",
+		Use:          CredentialUseOpaqueSecret,
+		ContextKey:   "ctx_1",
+		Status:       "pending",
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}, `{"cluster":"zheyin","instance":"zjcm"}`, `{}`)
+	rawMat, err := bson.MarshalExtJSON(matDoc, false, false)
+	if err != nil {
+		t.Fatalf("marshal credential materialization doc: %v", err)
+	}
+	for _, want := range []string{`"kind":"credential_materialization"`, `"id":"credmat_1"`, `"status":"pending"`} {
+		if !strings.Contains(string(rawMat), want) {
+			t.Fatalf("credential materialization doc missing %s: %s", want, rawMat)
+		}
+	}
+
+	bundleDoc := buildMongoCredentialBundleDoc(CredentialBundle{
+		ID:        "credbundle_1",
+		Name:      "deploy-bundle",
+		Scope:     CredentialScopePlatform,
+		State:     CredentialStateActive,
+		CreatedBy: "usr_admin",
+		CreatedAt: now,
+		UpdatedAt: now,
+		Items:     []CredentialBundleItem{{CredentialID: "cred_123"}},
+	})
+	rawBundle, err := bson.MarshalExtJSON(bundleDoc, false, false)
+	if err != nil {
+		t.Fatalf("marshal credential bundle doc: %v", err)
+	}
+	for _, want := range []string{`"kind":"credential_bundle"`, `"name":"deploy-bundle"`, `"cred_123"`} {
+		if !strings.Contains(string(rawBundle), want) {
+			t.Fatalf("credential bundle doc missing %s: %s", want, rawBundle)
+		}
+	}
+	for _, raw := range [][]byte{rawGrant, rawVerify, rawMat, rawBundle} {
+		if strings.Contains(string(raw), canaryPlain) {
+			t.Fatal("credential lifecycle docs must never contain plaintext canary material")
+		}
 	}
 }
 
@@ -237,5 +404,177 @@ func TestGatewayMongoCredentialVersionLifecycleIntegration(t *testing.T) {
 	}
 	if _, err := store.ResolveCredentialPayload(aliceCred.ID, v2.ID); !errors.Is(err, ErrSecretKeyUnavailable) {
 		t.Fatalf("missing key resolve err = %v, want ErrSecretKeyUnavailable", err)
+	}
+}
+
+func TestGatewayMongoCredentialFullLifecycleIntegration(t *testing.T) {
+	store := openGatewayMongoIntegrationStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	testKey := make([]byte, 32)
+	for i := range testKey {
+		testKey[i] = byte(i + 17)
+	}
+	t.Setenv("DOOPS_GATEWAY_SECRET_KEY", base64.StdEncoding.EncodeToString(testKey))
+
+	if _, err := store.Collection("users").InsertMany(ctx, []any{
+		buildMongoUserDoc(GatewayUser{ID: "usr_admin", Name: "cred-lc-admin", PasswordHash: "h", CreatedAt: now}, false, true),
+		buildMongoUserDoc(GatewayUser{ID: "usr_op", Name: "cred-lc-op", PasswordHash: "h", CreatedAt: now}, false, false),
+	}); err != nil {
+		t.Fatalf("seed users: %v", err)
+	}
+	if _, err := store.Collection("targets").InsertOne(ctx, buildMongoTargetGrantDoc("usr_op", "zheyin", "zjcm", now)); err != nil {
+		t.Fatalf("seed target grant: %v", err)
+	}
+
+	cred, err := store.CreateCredentialAudited(CredentialCreateRequest{
+		Name:      "zheyin-opaque-canary",
+		Scope:     CredentialScopePlatform,
+		Type:      CredentialTypeOpaque,
+		CreatedBy: "usr_admin",
+	}, 0)
+	if err != nil {
+		t.Fatalf("CreateCredentialAudited: %v", err)
+	}
+
+	scope := CredentialGrantScope{
+		Cluster:   "zheyin",
+		Instance:  "zjcm",
+		Namespace: "default",
+		Use:       CredentialUseOpaqueSecret,
+	}
+	grant, err := store.CreateCredentialGrantAudited(CredentialGrantCreateRequest{
+		CredentialID: cred.ID,
+		Scope:        scope,
+		CreatedBy:    "usr_admin",
+	}, 0)
+	if err != nil {
+		t.Fatalf("CreateCredentialGrantAudited: %v", err)
+	}
+
+	payload := json.RawMessage(`{"data":{"token":"SYNTHETIC_LC_CANARY"}}`)
+	staged, err := store.PutCredentialVersionAudited(CredentialVersionPutRequest{
+		CredentialID: cred.ID,
+		Payload:      payload,
+		CreatedBy:    "usr_admin",
+	}, 0)
+	if err != nil {
+		t.Fatalf("PutCredentialVersionAudited: %v", err)
+	}
+
+	verifyReq := CredentialMaterializeRequest{
+		Cluster:        "zheyin",
+		Instance:       "zjcm",
+		CredentialID:   cred.ID,
+		GrantID:        grant.ID,
+		VersionID:      staged.ID,
+		CredentialType: CredentialTypeOpaque,
+		Scope:          scope,
+	}
+	if err := store.RecordCredentialVerification(CredentialVerification{
+		CredentialID: cred.ID,
+		VersionID:    staged.ID,
+		GrantID:      grant.ID,
+		Use:          CredentialUseOpaqueSecret,
+		Request:      verifyReq,
+		Evidence:     CredentialMaterialization{CredentialID: cred.ID, GrantID: grant.ID, VersionID: staged.ID, Namespace: "default", Status: "verified"},
+		Status:       "verified",
+	}); err != nil {
+		t.Fatalf("RecordCredentialVerification: %v", err)
+	}
+	vers, err := store.CredentialVerifications(cred.ID, staged.ID)
+	if err != nil || len(vers) != 1 {
+		t.Fatalf("CredentialVerifications = (%+v, %v), want 1", vers, err)
+	}
+
+	if err := store.PromoteCredentialVersionAudited(cred.ID, staged.ID, "usr_admin", 0); err != nil {
+		t.Fatalf("PromoteCredentialVersionAudited: %v", err)
+	}
+
+	authUse, err := store.AuthorizeCredentialUse(CredentialUseRequest{
+		ActorID:      "usr_op",
+		CredentialID: cred.ID,
+		Scope:        scope,
+	})
+	if err != nil || authUse.Version.ID != staged.ID || authUse.Grant.ID != grant.ID {
+		t.Fatalf("AuthorizeCredentialUse = (%+v, %v)", authUse, err)
+	}
+
+	access, err := store.ListCredentialAccess("usr_op", "zheyin", "zjcm")
+	if err != nil || len(access) != 1 {
+		t.Fatalf("ListCredentialAccess = (%+v, %v), want 1", access, err)
+	}
+
+	intent, err := store.RecordCredentialMaterializationIntent(verifyReq)
+	if err != nil {
+		t.Fatalf("RecordCredentialMaterializationIntent: %v", err)
+	}
+	if err := store.CompleteCredentialMaterialization(intent.ID, CredentialMaterialization{
+		CredentialID: cred.ID,
+		GrantID:      grant.ID,
+		VersionID:    staged.ID,
+		Namespace:    "default",
+		Status:       "verified",
+	}); err != nil {
+		t.Fatalf("CompleteCredentialMaterialization: %v", err)
+	}
+
+	if _, err := store.BeginCredentialGrantRevocation(cred.ID, grant.ID, "usr_admin"); err != nil {
+		t.Fatalf("BeginCredentialGrantRevocation: %v", err)
+	}
+	if _, err := store.FinalizeCredentialGrantRevocation(cred.ID, grant.ID, 0); !errors.Is(err, ErrCredentialCleanupPending) {
+		t.Fatalf("FinalizeCredentialGrantRevocation before clean err = %v, want ErrCredentialCleanupPending", err)
+	}
+	if err := store.MarkCredentialMaterializationCleaned(verifyReq); err != nil {
+		t.Fatalf("MarkCredentialMaterializationCleaned: %v", err)
+	}
+	revGrant, err := store.FinalizeCredentialGrantRevocation(cred.ID, grant.ID, 0)
+	if err != nil || revGrant.State != CredentialStateRevoked {
+		t.Fatalf("FinalizeCredentialGrantRevocation = (%+v, %v)", revGrant, err)
+	}
+
+	// Bundle create and resolve.
+	bundle, err := store.CreateCredentialBundleAudited(CredentialBundleCreateRequest{
+		Name:      "zheyin-bundle",
+		Scope:     CredentialScopePlatform,
+		CreatedBy: "usr_admin",
+		Items:     []CredentialBundleItem{{CredentialID: cred.ID}},
+	}, 0)
+	if err != nil {
+		t.Fatalf("CreateCredentialBundleAudited: %v", err)
+	}
+	resolvedBundle, err := store.ResolveCredentialBundle("usr_op", bundle.Name)
+	if err != nil || len(resolvedBundle.Items) != 1 || resolvedBundle.Items[0].CredentialID != cred.ID {
+		t.Fatalf("ResolveCredentialBundle = (%+v, %v)", resolvedBundle, err)
+	}
+
+	// Force-offline resource revocation when a pending materialization exists.
+	grant2, err := store.CreateCredentialGrantAudited(CredentialGrantCreateRequest{
+		CredentialID: cred.ID,
+		Scope:        scope,
+		CreatedBy:    "usr_admin",
+	}, 0)
+	if err != nil {
+		t.Fatalf("CreateCredentialGrantAudited grant2: %v", err)
+	}
+	intent2Req := verifyReq
+	intent2Req.GrantID = grant2.ID
+	if _, err := store.RecordCredentialMaterializationIntent(intent2Req); err != nil {
+		t.Fatalf("RecordCredentialMaterializationIntent grant2: %v", err)
+	}
+	if _, err := store.BeginCredentialRevocation(cred.ID, "usr_admin"); err != nil {
+		t.Fatalf("BeginCredentialRevocation: %v", err)
+	}
+	if err := store.FinalizeCredentialRevocationAudited(cred.ID, 0); !errors.Is(err, ErrCredentialCleanupPending) {
+		t.Fatalf("FinalizeCredentialRevocationAudited err = %v, want ErrCredentialCleanupPending", err)
+	}
+	abandoned, err := store.ForceFinalizeOfflineCredentialRevocation(cred.ID, "target retired", 0)
+	if err != nil || len(abandoned) != 1 || abandoned[0] != "zheyin/zjcm" {
+		t.Fatalf("ForceFinalizeOfflineCredentialRevocation = (%v, %v), want [zheyin/zjcm]", abandoned, err)
+	}
+	reloadedCred, err := store.CredentialByID(cred.ID)
+	if err != nil || reloadedCred.State != CredentialStateRevoked {
+		t.Fatalf("expected revoked credential, got (%+v, %v)", reloadedCred, err)
 	}
 }
