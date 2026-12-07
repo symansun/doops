@@ -261,9 +261,28 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 			},
 		)
 	case "targets":
+		models = append(models,
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}},
+				Options: options.Index().SetName("target_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "agent_instance"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}},
+				Options: options.Index().SetName("agent_status_target_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "agent_status"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "enrollment.id", Value: 1}},
+				Options: options.Index().SetName("agent_enrollment_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "agent_enrollment"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "grant.user_id", Value: 1}, {Key: "grant.cluster", Value: 1}, {Key: "grant.instance", Value: 1}},
+				Options: options.Index().SetName("grant_user_target_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "grant"}}),
+			},
+		)
+	case "assets":
 		models = append(models, mongo.IndexModel{
 			Keys:    bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}},
-			Options: options.Index().SetName("target_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "agent_instance"}}),
+			Options: options.Index().SetName("agent_resource_state_target_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "agent_resource_state"}}),
 		})
 	case "credentials":
 		models = append(models, mongo.IndexModel{
@@ -276,10 +295,16 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 			Options: options.Index().SetName("schedule_run_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "run"}}),
 		})
 	case "observations":
-		models = append(models, mongo.IndexModel{
-			Keys:    bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}, {Key: "metric.key", Value: 1}, {Key: "observed_at", Value: -1}},
-			Options: options.Index().SetName("target_metric_time"),
-		})
+		models = append(models,
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}, {Key: "metric.key", Value: 1}, {Key: "observed_at", Value: -1}},
+				Options: options.Index().SetName("target_metric_time"),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "sample.at_ms", Value: 1}},
+				Options: options.Index().SetName("platform_load_sample_at_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "platform_load_sample"}}),
+			},
+		)
 	case "audit_events":
 		models = append(models, mongo.IndexModel{
 			Keys:    bson.D{{Key: "audit.id", Value: 1}},
