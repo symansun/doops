@@ -223,14 +223,14 @@ ui:
     - type: trend_series
       title: 集群异常与事件趋势
       metric_keys:
-        - k8s_pods_abnormal
-        - k8s_nodes_not_ready
-        - k8s_pods_pending
-        - k8s_workloads_unready
-        - k8s_warning_events
-        - k8s_namespaces_with_usage
-        - k8s_namespace_cpu_millicores
-        - k8s_namespace_memory_bytes
+        - pod_bad
+        - node_bad
+        - pod_pending
+        - ctl_bad
+        - event_warn
+        - ns_usage
+        - ns_cpu
+        - ns_mem
       range: 24h
     - type: artifact_viewer
       title: 完整 K8s 巡检产物

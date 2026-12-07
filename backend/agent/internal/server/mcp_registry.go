@@ -238,7 +238,7 @@ func (s *GatewayStore) ListPlatformMCPServers(ctx context.Context, auth TokenAut
 		if err != nil {
 			return nil, err
 		}
-		if !isAdmin && rec.Scope != "system" && !rec.Enabled {
+		if !isAdmin && rec.Scope != "system" && (!rec.Enabled || rec.OwnerID != auth.UserID) {
 			continue
 		}
 		out = append(out, rec)
@@ -257,7 +257,7 @@ func (s *GatewayStore) GetPlatformMCPServer(ctx context.Context, auth TokenAuth,
 	if err != nil {
 		return rec, err
 	}
-	if !isAdmin && rec.Scope != "system" && !rec.Enabled {
+	if !isAdmin && rec.Scope != "system" && (!rec.Enabled || rec.OwnerID != auth.UserID) {
 		return platformMCPServerRecord{}, sql.ErrNoRows
 	}
 	return rec, nil
@@ -711,6 +711,10 @@ func (h *GatewayHub) applyPlatformMCPMutation(ctx context.Context, auth TokenAut
 		if slug != "" {
 			rec, err := h.store.GetPlatformMCPServer(ctx, auth, slug)
 			if err != nil {
+				if !isAdmin && errors.Is(err, sql.ErrNoRows) {
+					finish("mcp_admin_required")
+					return nil, "mcp_admin_required", "仅平台管理员可探测自定义 MCP Server", 403
+				}
 				finish("mcp_not_found")
 				return nil, "mcp_not_found", "待探测的 MCP Server 不存在", 404
 			}

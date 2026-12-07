@@ -112,6 +112,8 @@ export interface CredentialReturnContext {
 }
 
 type Action =
+  | { kind: "revoke"; credential: CredentialResource }
+  | { kind: "revokeBinding"; credential: CredentialResource; binding: CredentialBinding }
   | { kind: "payload"; credential: CredentialResource }
   | { kind: "binding"; credential: CredentialResource }
   | { kind: "import"; credential: CredentialResource }
@@ -606,7 +608,7 @@ export function CredentialPanel({
                           version &&
                           setAction({ kind: "verify", credential: resource, version, binding })
                         }
-                        onRevoke={(binding) => revokeBinding(resource, binding)}
+                        onRevoke={(binding) => setAction({ kind: "revokeBinding", credential: resource, binding })}
                       />
                       {versions.length > 0 && (
                         <VersionSummary
@@ -634,7 +636,7 @@ export function CredentialPanel({
                           version &&
                           setAction({ kind: "verify", credential: resource, version, binding })
                         }
-                        onRevoke={(binding) => revokeBinding(resource, binding)}
+                        onRevoke={(binding) => setAction({ kind: "revokeBinding", credential: resource, binding })}
                       />
                     </div>
                   )}
@@ -710,7 +712,7 @@ export function CredentialPanel({
                           <ShieldIcon width={12} height={12} /> 绑定目标
                         </Button>
                         <Button
-                          onClick={() => revoke(resource)}
+                          onClick={() => setAction({ kind: "revoke", credential: resource })}
                           disabled={mutating}
                           title="吊销凭据"
                           aria-label="吊销凭据"
@@ -860,6 +862,66 @@ export function CredentialPanel({
           }}
           onError={setError}
         />
+      )}
+      {action?.kind === "revoke" && (
+        <Modal
+          title={`吊销凭据「${action.credential.name}」？`}
+          description="吊销后该凭据进入终态，已绑定目标上的物化内容会被清理，无法恢复。"
+          size="md"
+          onClose={() => setAction(null)}
+          data-testid="credential-revoke-confirm"
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button type="button" onClick={() => setAction(null)}>取消</Button>
+              <Button
+                type="button"
+                variant="danger"
+                disabled={mutating}
+                onClick={() => {
+                  const resource = action.credential
+                  setAction(null)
+                  void revoke(resource)
+                }}
+              >
+                确认吊销
+              </Button>
+            </div>
+          }
+        >
+          <StatusBanner tone="warning" compact>
+            依赖该凭据的发布、数据库连接、镜像拉取或模型调用会在吊销后失败。若只想让某个目标停用，请改用该目标的「解除绑定」。
+          </StatusBanner>
+        </Modal>
+      )}
+      {action?.kind === "revokeBinding" && (
+        <Modal
+          title={`解除「${action.credential.name}」的目标绑定？`}
+          description={`目标：${action.binding.scope.cluster}/${action.binding.scope.instance}（命名空间 ${action.binding.scope.namespace || "-"}）`}
+          size="md"
+          onClose={() => setAction(null)}
+          data-testid="credential-binding-revoke-confirm"
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button type="button" onClick={() => setAction(null)}>取消</Button>
+              <Button
+                type="button"
+                variant="danger"
+                disabled={mutating}
+                onClick={() => {
+                  const { credential, binding } = action
+                  setAction(null)
+                  void revokeBinding(credential, binding)
+                }}
+              >
+                确认解除
+              </Button>
+            </div>
+          }
+        >
+          <StatusBanner tone="warning" compact>
+            解除后该目标将无法再使用此凭据；凭据本身和其它目标的绑定不受影响。
+          </StatusBanner>
+        </Modal>
       )}
     </div>
   )

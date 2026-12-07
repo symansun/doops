@@ -121,6 +121,13 @@ done
 	})
 	f.http(t, f.admin, "POST", "/v1/mcp-servers", string(httpPayload), 200)
 
+	// Non-admin operator sees only system MCP servers, never admin's custom MCP servers.
+	opListRaw := f.http(t, operator, "GET", "/v1/mcp-servers", "", 200)
+	if strings.Contains(string(opListRaw), `"net-tools"`) || strings.Contains(string(opListRaw), `"prom-mcp"`) {
+		t.Fatalf("non-admin GET /v1/mcp-servers leaked admin custom MCPs: %s", string(opListRaw))
+	}
+	f.http(t, operator, "GET", "/v1/mcp-servers/net-tools", "", 404)
+
 	// 3. Probe the stdio MCP server via Gateway -> Agent doops_mcp_inspect and verify REAL tools persisted!
 	f.http(t, operator, "POST", "/v1/mcp-servers", `{"action":"probe","slug":"net-tools","target":{"cluster":"dev","instance":"local"}}`, 403)
 	probeRaw := f.http(t, f.admin, "POST", "/v1/mcp-servers", `{"action":"probe","slug":"net-tools","target":{"cluster":"dev","instance":"local"}}`, 200)

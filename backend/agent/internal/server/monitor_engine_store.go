@@ -672,6 +672,15 @@ func (s *GatewayStore) filterVisibleMonitorSchedules(auth TokenAuth, isAdmin boo
 		return schedules
 	}
 	hasAnyGrant := s.UserHasAnyTargetGrant(auth.UserID)
+	hasGrantedSSHMachine := false
+	if hasAnyGrant {
+		var dummy int
+		if err := s.db.QueryRow(`SELECT 1 FROM inventory_machines m
+			JOIN grants g ON g.user_id=? AND `+targetGrantPredicate(s.dialect, "g", "m.cluster", "m.instance")+`
+			WHERE m.active=1 LIMIT 1`, auth.UserID).Scan(&dummy); err == nil {
+			hasGrantedSSHMachine = true
+		}
+	}
 	visible := make([]monitorScheduleRecord, 0, len(schedules))
 	for _, sc := range schedules {
 		if sc.ScopeMode == "targets" {
@@ -715,9 +724,44 @@ func (s *GatewayStore) filterVisibleMonitorSchedules(auth TokenAuth, isAdmin boo
 					continue
 				}
 				sc.MachineIDs = allowedMachines
+			} else if len(sc.Targets) == 0 && !hasGrantedSSHMachine {
+				continue
 			}
 		} else if !hasAnyGrant {
 			continue
+		}
+		sc.CreatedBy = ""
+		if sc.LastRunID != "" {
+			itemRows, itemErr := s.db.Query(`SELECT i.cluster, i.instance, i.status, i.checks_json
+				FROM monitor_run_items i
+				WHERE i.run_id=? AND EXISTS(SELECT 1 FROM grants g WHERE g.user_id=? AND `+targetGrantPredicate(s.dialect, "g", "i.cluster", "i.instance")+`)
+				ORDER BY i.id ASC`, sc.LastRunID, auth.UserID)
+			if itemErr != nil {
+				sc.LastRunID = ""
+				sc.LastStatus = ""
+			} else {
+				var items []monitorRunItemRecord
+				for itemRows.Next() {
+					var item monitorRunItemRecord
+					var checksRaw string
+					if scanErr := itemRows.Scan(&item.Cluster, &item.Instance, &item.Status, &checksRaw); scanErr == nil {
+						_ = json.Unmarshal([]byte(checksRaw), &item.Checks)
+						items = append(items, item)
+					}
+				}
+				_ = itemRows.Close()
+				if len(items) == 0 {
+					sc.LastRunID = ""
+					sc.LastStatus = ""
+				} else {
+					projected := projectMonitorRunForVisibleItems(monitorRunRecord{
+						ID:           sc.LastRunID,
+						TotalTargets: -1,
+						TotalAssets:  -1,
+					}, items)
+					sc.LastStatus = projected.Status
+				}
+			}
 		}
 		visible = append(visible, sc)
 	}

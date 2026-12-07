@@ -247,16 +247,22 @@ func TestPlatformMonitorHTTPReportsVersionDriftAndOfflineTotal(t *testing.T) {
 		t.Fatalf("offline/archived agents must not be marked drifted")
 	}
 
-	// Non-admin user sees drift and offline_total scoped strictly to granted targets.
+	// Non-admin user sees offline_total scoped strictly to granted targets, without
+	// gateway release commit, fleet drift counts, or internal remote addresses.
 	rawOps := f.http(t, ops, http.MethodGet, "/v1/platform-monitor?range=24h", "", http.StatusOK)
 	var opsView platformMonitorResponse
 	if err := json.Unmarshal(rawOps, &opsView); err != nil {
 		t.Fatal(err)
 	}
-	if opsView.AgentSummary.GatewayReleaseCommit != gatewayCommit ||
-		opsView.AgentSummary.DriftedOnline != 1 ||
+	if opsView.AgentSummary.GatewayReleaseCommit != "" ||
+		opsView.AgentSummary.DriftedOnline != 0 ||
 		opsView.AgentSummary.OfflineTotal != 1 {
 		t.Fatalf("scoped ops summary mismatch: %+v", opsView.AgentSummary)
+	}
+	for _, agent := range opsView.Agents {
+		if agent.Remote != "" || agent.VersionDrifted {
+			t.Fatalf("non-admin agent leaked remote or version_drifted: %+v", agent)
+		}
 	}
 
 	// Dev build (non-hex commit) omits gateway_release_commit and falls back to multi-version drift.

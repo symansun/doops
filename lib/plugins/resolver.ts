@@ -447,13 +447,40 @@ export type NavigationCheckResult =
 // Unified cross-page navigation guard used by AssetInventory, ResourceCatalog,
 // AutomationPanel, and Dashboard widgets so jumps into disabled plugins fail
 // gracefully with a clear disabled reason instead of landing on dead views.
+export function isAdminDestination(dest: ConsoleNavEntry["destination"]): boolean {
+  if (dest.view === "admin") return true
+  if (dest.view === "assets" && (dest.area === "skills" || dest.area === "mcp")) return true
+  return ALL_CONSOLE_NAV_ENTRIES.some((entry) => {
+    if (!entry.admin) return false
+    const d = entry.destination
+    if (d.view !== dest.view) return false
+    switch (d.view) {
+      case "assets":
+        return dest.view === "assets" && d.area === dest.area
+      case "deploy":
+        return dest.view === "deploy" && d.section === dest.section
+      case "console":
+        return dest.view === "console" && d.tab === dest.tab
+      case "catalog":
+        return dest.view === "catalog" && d.kind === dest.kind
+      case "plugin":
+        return dest.view === "plugin" && d.pluginId === dest.pluginId
+      default:
+        return true
+    }
+  })
+}
+
 export function canNavigateDestination(
   dest: ConsoleNavEntry["destination"],
   pluginState: PluginStateResponse | null | undefined,
   options: { kubernetesAvailable?: boolean; isAdmin?: boolean; targetMode?: string } = {},
 ): NavigationCheckResult {
-  if (dest.view === "admin" && options.isAdmin === false) {
-    return { ok: false, reason: "仅平台管理员可访问平台管理" }
+  if (options.isAdmin === false && isAdminDestination(dest)) {
+    return {
+      ok: false,
+      reason: dest.view === "admin" ? "仅平台管理员可访问平台管理" : "仅平台管理员可访问该页面",
+    }
   }
   const owner = pluginOwningDestination(dest, pluginState)
   if (owner && pluginState && !isPluginEnabled(pluginState, owner.id)) {

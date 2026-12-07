@@ -201,7 +201,7 @@ export function AuditPanel({
             <option value="target">该目标</option>
             <option value="session">本会话</option>
             <option value="self">本人跨目标</option>
-            <option value="global" disabled={!sessionIsAdmin(session)}>全局（管理员）</option>
+            {sessionIsAdmin(session) && <option value="global">全局（管理员）</option>}
             <option value="credential">按凭据</option>
             <option value="operation">按操作</option>
           </Select>

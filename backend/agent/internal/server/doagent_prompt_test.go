@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -673,5 +674,76 @@ func testAgentApplyTerminalHelmResult(t *testing.T, toolFailed, invalidArguments
 	structured, _ := response["structuredContent"].(map[string]interface{})
 	if structured["kind"] != "doops.verified-mutation" || structured["verified"] != true {
 		t.Fatalf("verified mutation structured result missing: %#v", response)
+	}
+}
+
+func TestBuildDoagentSystemPromptOutputModes(t *testing.T) {
+	base := "# Base\n\nKeep evidence factual."
+	facts := "目标运行环境: linux"
+
+	interactive := buildDoagentSystemPrompt(base, facts, "console-abc123", "")
+	if !strings.Contains(interactive, "禁止在回答末尾附加原始 ```json 汇总块") {
+		t.Fatalf("interactive prompt must suppress redundant trailing JSON blocks, got:\n%s", interactive)
+	}
+	if !strings.Contains(interactive, base) || !strings.Contains(interactive, facts) {
+		t.Fatalf("interactive prompt lost base or target facts:\n%s", interactive)
+	}
+
+	jsonMode := buildDoagentSystemPrompt(base, facts, "console-abc123", "json")
+	if strings.Contains(jsonMode, "禁止在回答末尾附加原始") {
+		t.Fatalf("response_format=json must not suppress JSON output:\n%s", jsonMode)
+	}
+
+	inspectMode := buildDoagentSystemPrompt(base, facts, "skill-inspect-run_123-inspect-host", "")
+	if strings.Contains(inspectMode, "禁止在回答末尾附加原始") {
+		t.Fatalf("automated inspect session must not suppress JSON output:\n%s", inspectMode)
+	}
+}
+
+func TestResolveDoagentTargetContextNamespaceScopedK8s(t *testing.T) {
+	k8sTrue := true
+	k8sFalse := false
+
+	// Namespace-scoped K8s agent: KubernetesAvailable=true, no registered CMDB cluster yet (hasUsableCluster() == false).
+	ctxNamespaceK8s := context.WithValue(context.Background(), executionTargetManifestKey{}, executionTargetManifest{
+		Manifest: targetManifest{
+			Revision: 2,
+			Target: targetManifestTarget{
+				Cluster:             "zheyin",
+				Instance:            "yingong",
+				Mode:                "kubernetes",
+				KubernetesAvailable: &k8sTrue,
+			},
+			Resources: nil,
+		},
+		LastObservedAt: time.Now().UTC().Format(time.RFC3339),
+	})
+	facts, k8s, mode := resolveDoagentTargetContext(ctxNamespaceK8s)
+	if !k8s {
+		t.Fatalf("expected kubernetes=true for namespace-scoped K8s target with KubernetesAvailable=true, got false")
+	}
+	if mode != "kubernetes" || !strings.Contains(facts, "当前目标清单版本 2") {
+		t.Fatalf("unexpected target context: mode=%q facts=%q", mode, facts)
+	}
+
+	// Non-K8s target with explicit KubernetesAvailable=false stays false.
+	ctxLinux := context.WithValue(context.Background(), executionTargetManifestKey{}, executionTargetManifest{
+		Manifest: targetManifest{
+			Revision: 2,
+			Target: targetManifestTarget{
+				Cluster:             "zheyin",
+				Instance:            "host-1",
+				Mode:                "linux",
+				KubernetesAvailable: &k8sFalse,
+			},
+		},
+		LastObservedAt: time.Now().UTC().Format(time.RFC3339),
+	})
+	_, k8sLinux, modeLinux := resolveDoagentTargetContext(ctxLinux)
+	if k8sLinux {
+		t.Fatalf("expected kubernetes=false when Target.KubernetesAvailable=false")
+	}
+	if modeLinux != "linux" {
+		t.Fatalf("expected mode=linux, got %q", modeLinux)
 	}
 }

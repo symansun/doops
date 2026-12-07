@@ -108,6 +108,50 @@ var doagentPromptSessionSequence atomic.Uint64
 
 const doagentPromptExecutionTimeout = 60 * time.Minute
 
+const doagentInteractiveOutputPolicy = `# 输出模式
+- 当前为面向人工阅读的交互式对话：请直接使用简洁清晰的中文 Markdown（结论、表格、必要时的 bash 命令块）回答。
+- 除非用户在本轮明确要求 JSON 格式，否则禁止在回答末尾附加原始 ` + "```json" + ` 汇总块。`
+
+func isAutomatedInspectSession(sessionID string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(sessionID)), "skill-inspect-")
+}
+
+func buildDoagentSystemPrompt(basePrompt, targetFacts, doopsSessionID, responseFormat string) string {
+	var parts []string
+	if base := strings.TrimSpace(basePrompt); base != "" {
+		parts = append(parts, base)
+	}
+	if strings.TrimSpace(responseFormat) != "json" && !isAutomatedInspectSession(doopsSessionID) {
+		parts = append(parts, doagentInteractiveOutputPolicy)
+	}
+	if facts := strings.TrimSpace(targetFacts); facts != "" {
+		parts = append(parts, facts)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func resolveDoagentTargetContext(ctx context.Context) (targetFacts string, kubernetes bool, targetMode string) {
+	manifestExecution, managed := ctx.Value(executionTargetManifestKey{}).(executionTargetManifest)
+	if managed {
+		targetFacts = manifestExecution.promptFacts(time.Now())
+		targetMode = manifestExecution.Manifest.Target.Mode
+		if manifestExecution.Manifest.Revision > 0 {
+			usable := manifestExecution.Manifest.hasUsableCluster()
+			if k8s := manifestExecution.Manifest.Target.KubernetesAvailable; k8s != nil {
+				kubernetes = *k8s || usable
+			} else {
+				kubernetes = usable || currentTargetRuntime(ctx).Kubernetes
+			}
+			return targetFacts, kubernetes, targetMode
+		}
+	}
+	rt := currentTargetRuntime(ctx)
+	targetFacts += rt.promptFacts()
+	kubernetes = rt.Kubernetes
+	targetMode = rt.mode()
+	return targetFacts, kubernetes, targetMode
+}
+
 func (gw *Gateway) handleAgentPromptWS(ctx context.Context, reqID interface{}, doopsSessionID string, instr string, attachments []api.AgentPromptAttachment, model string, responseFormat string, execution agentPromptExecutionContext, pushProgress notificationSender, writeJSON func(v interface{})) {
 	ctx, cancelExecution := context.WithTimeout(ctx, doagentPromptExecutionTimeout)
 	defer cancelExecution()
@@ -157,31 +201,24 @@ func (gw *Gateway) handleAgentPromptWS(ctx context.Context, reqID interface{}, d
 		entry.lastUsed = time.Now()
 		gw.sessionMapMu.Unlock()
 	}
-	var systemPrompt string
+	var basePrompt string
+	var promptLoadedPath string
 	sysPromptPaths := []string{"/app/skills/system_prompt.md", "/app/self-docs/agent/skills/system_prompt.md"}
 	for _, sp := range sysPromptPaths {
 		if data, err := os.ReadFile(sp); err == nil {
-			systemPrompt = string(data)
-			log.Printf("📋 首次会话，已注入系统提示词: %s (%d bytes)", sp, len(data))
+			basePrompt = string(data)
+			promptLoadedPath = sp
 			break
 		}
 	}
-	manifestExecution, managed := ctx.Value(executionTargetManifestKey{}).(executionTargetManifest)
-	var targetFacts string
-	var kubernetes bool
-	var targetMode string
-	if managed {
-		targetFacts = manifestExecution.promptFacts(time.Now())
-		kubernetes = manifestExecution.Manifest.hasUsableCluster()
-		targetMode = manifestExecution.Manifest.Target.Mode
+	if promptLoadedPath == "" {
+		log.Printf("⚠️ [doagent] system prompt file not found in %v; continuing with runtime prompt policy only", sysPromptPaths)
+	} else if targetSessionID == "" {
+		log.Printf("📋 首次会话，已注入系统提示词: %s (%d bytes)", promptLoadedPath, len(basePrompt))
 	}
-	if !managed || manifestExecution.Manifest.Revision == 0 {
-		runtime := currentTargetRuntime(ctx)
-		targetFacts += runtime.promptFacts()
-		kubernetes = runtime.Kubernetes
-		targetMode = runtime.mode()
-	}
-	systemPrompt += targetFacts
+	_, managed := ctx.Value(executionTargetManifestKey{}).(executionTargetManifest)
+	targetFacts, kubernetes, targetMode := resolveDoagentTargetContext(ctx)
+	systemPrompt := buildDoagentSystemPrompt(basePrompt, targetFacts, doopsSessionID, responseFormat)
 
 	// 首次会话：创建 doagent session 并注入系统提示词
 	if targetSessionID == "" {

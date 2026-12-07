@@ -395,7 +395,9 @@ export function DashboardPanel({
                 onClick={() => void handleRunFleetHealthCheck()}
               >
                 <Zap size={13} className={collectingFleet ? "animate-pulse" : ""} aria-hidden="true" />
-                {collectingFleet ? "全网体检中…" : "一键全网体检"}
+                {collectingFleet
+                  ? (isAdmin ? "全网体检中…" : "体检中…")
+                  : (isAdmin ? "一键全网体检" : "一键体检")}
               </Button>
             )}
             {isAdmin && (
@@ -447,7 +449,7 @@ export function DashboardPanel({
             hint={managedError ? "实例状态暂不可用" : modeBreakdown.label}
             onClick={
               onOpenDestination && inspectionEnabled
-                ? () => onOpenDestination({ view: "assets", area: "board" })
+                ? () => onOpenDestination({ view: "assets", area: isAdmin ? "board" : "monitor" })
                 : onOpenDestination && cmdbEnabled
                   ? () => onOpenDestination({ view: "assets", area: "machines" })
                   : undefined
@@ -487,6 +489,7 @@ export function DashboardPanel({
           />
           {inspectionEnabled ? (
             <ResourceWaterlineKpiCard
+              isAdmin={isAdmin}
               loading={monitorLoading && !monitorSummary}
               summary={monitorSummary}
               hasSample={waterline.hasSample}
@@ -633,6 +636,7 @@ function computeTargetMetrics(targets: Target[]) {
 }
 
 function ResourceWaterlineKpiCard({
+  isAdmin,
   loading,
   summary,
   hasSample,
@@ -643,6 +647,7 @@ function ResourceWaterlineKpiCard({
   onRunCheck,
   onOpenMonitor,
 }: {
+  isAdmin: boolean
   loading: boolean
   summary: MonitorOverviewData["summary"] | null
   hasSample: boolean
@@ -667,7 +672,7 @@ function ResourceWaterlineKpiCard({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <Gauge size={14} className="text-primary" aria-hidden="true" />
-            <span>全网资源水位</span>
+            <span>{isAdmin ? "全网资源水位" : "节点资源水位"}</span>
           </div>
           {onOpenMonitor && (
             <button
@@ -675,7 +680,7 @@ function ResourceWaterlineKpiCard({
               onClick={onOpenMonitor}
               title={
                 hasSample && isStale
-                  ? "数据来自最近一次巡检，距今已超过 15 分钟；可点击右上角「一键全网体检」更新"
+                  ? `数据来自最近一次巡检，距今已超过 15 分钟；可点击右上角「${isAdmin ? "一键全网体检" : "一键体检"}」更新`
                   : undefined
               }
               className="inline-flex items-center gap-0.5 text-2xs text-muted-foreground hover:text-foreground"

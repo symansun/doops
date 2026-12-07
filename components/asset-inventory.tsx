@@ -199,9 +199,12 @@ export function AssetInventory({
       }
     }} />
   }
-  const automationAllowed = canNavigateDestination({ view: "console", tab: "tasks" }, pluginState).ok
-  const situationAllowed = canNavigateDestination({ view: "assets", area: "situation" }, pluginState).ok
-  const resourceMonitorAllowed = canNavigateDestination({ view: "assets", area: "monitor" }, pluginState).ok
+  const isAdmin = sessionIsAdmin(session)
+  const automationAllowed = canNavigateDestination({ view: "console", tab: "tasks" }, pluginState, { isAdmin }).ok
+  const situationAllowed = canNavigateDestination({ view: "assets", area: "situation" }, pluginState, { isAdmin }).ok
+  const boardAllowed = canNavigateDestination({ view: "assets", area: "board" }, pluginState, { isAdmin }).ok
+  const pluginsAllowed = canNavigateDestination({ view: "assets", area: "plugins" }, pluginState, { isAdmin }).ok
+  const resourceMonitorAllowed = canNavigateDestination({ view: "assets", area: "monitor" }, pluginState, { isAdmin }).ok
   const openAutomationRun = automationAllowed
     ? (runId?: string) => {
         if (onOpenAutomation) {
@@ -247,7 +250,7 @@ export function AssetInventory({
             pluginError={pluginError}
             onRefreshPlugins={onRefreshPlugins}
             onOpenPlugin={onOpenPlugin}
-            onOpenPluginCenter={() => onPage({ section: "plugins", sub: "scenarios" })}
+            onOpenPluginCenter={pluginsAllowed ? () => onPage({ section: "plugins", sub: "scenarios" }) : undefined}
           />
         ) : isPluginCenter ? (
           <PluginCenterPanel
@@ -273,9 +276,9 @@ export function AssetInventory({
               : undefined}
             onOpenInspection={openAutomationRun}
             onOpenResourceMonitor={openResourceMonitor}
-            onOpenPlatformMonitor={() => onPage({ section: "board" })}
+            onOpenPlatformMonitor={boardAllowed ? () => onPage({ section: "board" }) : undefined}
             onOpenArea={(area) => {
-              const check = canNavigateDestination({ view: "assets", area }, pluginState)
+              const check = canNavigateDestination({ view: "assets", area }, pluginState, { isAdmin })
               if (!check.ok) return
               onPage(area === "clusters" ? { section: "clusters", query: "", expanded: [] } : { section: area })
             }}
@@ -306,8 +309,8 @@ export function AssetInventory({
             }
             onOpenInspection={openAutomationRun}
             onOpenSituation={situationAllowed ? () => onPage({ section: "situation" }) : undefined}
-            onOpenPlatformMonitor={() => onPage({ section: "board" })}
-            onOpenSkillCenter={() => onPage({ section: "plugins", sub: "skills" })}
+            onOpenPlatformMonitor={boardAllowed ? () => onPage({ section: "board" }) : undefined}
+            onOpenSkillCenter={pluginsAllowed ? () => onPage({ section: "plugins", sub: "skills" }) : undefined}
             onDeployAgent={onDeployAgent}
           />
         ) : page.section === "inspection" ? (

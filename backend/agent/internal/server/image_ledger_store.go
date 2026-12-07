@@ -706,12 +706,39 @@ func (s *GatewayStore) QueryImageLedger(ctx context.Context, auth TokenAuth, fil
 		return resp, nil
 	}
 
+	// Pre-load non-admin target grants before opening row cursors; MySQL rejects
+	// a second query on the same tx while regRows/repoRows are still streaming.
+	type targetGrantPair struct{ cluster, instance string }
+	var grantedPairs []targetGrantPair
+	if !actor.isAdmin {
+		gRows, gErr := tx.QueryContext(ctx, `SELECT cluster, instance FROM grants WHERE user_id = ?`, auth.UserID)
+		if gErr != nil {
+			return resp, gErr
+		}
+		for gRows.Next() {
+			var p targetGrantPair
+			if scanErr := gRows.Scan(&p.cluster, &p.instance); scanErr != nil {
+				gRows.Close()
+				return resp, scanErr
+			}
+			grantedPairs = append(grantedPairs, p)
+		}
+		if gErr := gRows.Err(); gErr != nil {
+			gRows.Close()
+			return resp, gErr
+		}
+		gRows.Close()
+	}
 	canSeeTarget := func(cluster, instance string) bool {
 		if actor.isAdmin {
 			return true
 		}
-		ok, e := actor.canUseTarget(ctx, tx, cluster, instance)
-		return e == nil && ok
+		for _, g := range grantedPairs {
+			if (g.cluster == "*" || g.cluster == cluster) && (g.instance == "*" || g.instance == instance) {
+				return true
+			}
+		}
+		return false
 	}
 
 	// 1. Load registries

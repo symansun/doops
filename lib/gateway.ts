@@ -22,8 +22,8 @@ export interface Target {
 }
 
 export function targetClusterAvailable(target?: Target | null): boolean | undefined {
-  if (target?.kubernetes_available === false) return false
-  return target?.manifest_cluster_available ?? target?.kubernetes_available
+  if (typeof target?.kubernetes_available === "boolean") return target.kubernetes_available
+  return target?.manifest_cluster_available
 }
 
 export function manifestWarning(value: unknown): string | undefined {

@@ -55,7 +55,7 @@ export function AppCenterPanel({
   pluginError?: string
   onRefreshPlugins?: () => Promise<void>
   onOpenPlugin?: (pluginId: string) => void
-  onOpenPluginCenter: () => void
+  onOpenPluginCenter?: () => void
 }) {
   const [filter, setFilter] = useState<AppCenterFilterId>("all")
   const [query, setQuery] = useState("")
@@ -160,10 +160,12 @@ export function AppCenterPanel({
               />
               {refreshing ? "刷新中…" : "刷新"}
             </Button>
-            <Button type="button" size="sm" variant="primary" onClick={onOpenPluginCenter}>
-              <Puzzle className="size-3.5" aria-hidden="true" />
-              管理插件与能力包
-            </Button>
+            {onOpenPluginCenter && (
+              <Button type="button" size="sm" variant="primary" onClick={onOpenPluginCenter}>
+                <Puzzle className="size-3.5" aria-hidden="true" />
+                管理插件与能力包
+              </Button>
+            )}
           </>
         }
       />
@@ -239,12 +241,14 @@ export function AppCenterPanel({
         <EmptyState
           icon={<LayoutGrid className="size-8" aria-hidden="true" />}
           title="当前暂无已启用的看板应用"
-          description="前往能力配置切换场景包、启用内置运维/安全插件，或安装自定义与外部插件包。"
+          description={onOpenPluginCenter ? "前往能力配置切换场景包、启用内置运维/安全插件，或安装自定义与外部插件包。" : "当前暂无已启用的看板应用，可联系平台管理员启用场景与插件。"}
           action={
-            <Button type="button" size="sm" variant="primary" onClick={onOpenPluginCenter}>
-              <Puzzle className="size-3.5" aria-hidden="true" />
-              管理插件与能力包
-            </Button>
+            onOpenPluginCenter ? (
+              <Button type="button" size="sm" variant="primary" onClick={onOpenPluginCenter}>
+                <Puzzle className="size-3.5" aria-hidden="true" />
+                管理插件与能力包
+              </Button>
+            ) : undefined
           }
         />
       ) : filteredApps.length === 0 ? (

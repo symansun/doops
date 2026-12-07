@@ -205,7 +205,7 @@ func TestModelPolicySharedToggleAndBYOKIsolation(t *testing.T) {
 
 	// 13. Non-admin GET /v1/model-policy exposes only non-secret summary.
 	nonAdminPolicy := f.http(t, tokB, http.MethodGet, "/v1/model-policy", "", http.StatusOK)
-	if strings.Contains(string(nonAdminPolicy), "shared_credential_id") || strings.Contains(string(nonAdminPolicy), userBCanary) {
-		t.Fatalf("non-admin /v1/model-policy leaked admin id or secret: %s", string(nonAdminPolicy))
+	if strings.Contains(string(nonAdminPolicy), "shared_credential_id") || strings.Contains(string(nonAdminPolicy), "shared_credential_name") || strings.Contains(string(nonAdminPolicy), userBCanary) {
+		t.Fatalf("non-admin /v1/model-policy leaked admin id/name or secret: %s", string(nonAdminPolicy))
 	}
 }

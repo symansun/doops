@@ -10,6 +10,8 @@
 
 ### Fixed
 
+- **修复自动巡检被 AI 分析阻断的问题**：带确定性入口的 Skill 现在先由目标 Agent 通过受审计脚本通道完成基础采集，巡检产物不再依赖模型终态；巡检项执行失败会使运行和顶层 `monitor:run` 审计进入失败语义，内部巡检审计同步记录稳定超时类别与输入输出字节。
+
 - **加固 Agent 编排 P0 控制面重建、原子删除与用户外键保护**（注：P0 仅记录期望状态与目标分配，Provisioner 落地工作负载将在后续阶段接入）：
   - 移除 `agent_instances.name` 与 `(cluster, instance)` 的无条件数据库唯一约束（同步补齐 MySQL 启动时平滑迁移），使 `failed`/`deleted` 实例可同名称/目标重建，并发创建冲突统一返回 `409 Conflict`。
   - 将 `POST /v1/admin/agent-instances/{id}/delete` 收敛为单事务原子撤销授权与更新状态，并将非法状态迁移映射为 `409 Conflict`；`DeleteUserByAdmin` / 自助删号新增 `agent_instance_assignments` 引用保护，防止外键冲突返回 500。
@@ -17,6 +19,17 @@
 - **优化数据库 Endpoint 可达性探测与 DoSql 别名匹配边界**：`probeAgentDatabases` 改为最多 6 路有界并发探测以降低多库集群阻塞耗时；DoSql 单 token 别名匹配过滤常见环境与通用占位词，避免误匹配无关凭据。
 - **独立隔离定时巡检计划执行超时**：`RunDueMonitorSchedules` 为每条到期定时巡检计划分配独立的 5 分钟执行超时（`monitorScheduleRunTimeout`），不再共享单次 tick 的 2 分钟总超时，避免单条慢任务连带取消同批后续计划。
 - **修复定时巡检超时后的僵尸运行记录**：终态落库改用独立的 30 秒持久化超时上下文，避免复用已过期的执行上下文；Gateway 启动时将超过 5 分钟仍为 `running` 的遗留 run 收敛为 `failed`，并同步对应计划状态。
+- **修复 Kubernetes 集群体检趋势图始终为空的问题**：`inspect-k8s-cluster` 的 `trend_series.metric_keys` 仍使用旧长键名（`k8s_pods_abnormal` 等），而脚本与首页卡片已改用短键名（`pod_bad`、`node_bad`、`pod_pending`、`ctl_bad`、`event_warn`、`ns_usage`、`ns_cpu`、`ns_mem`），键名对不上导致趋势无数据。现已对齐，并新增 `TestBuiltinPluginMetricKeysAreEmittedByTheirScripts` 契约测试，强制所有内置插件在 `plugin.yaml` 中声明的趋势、KPI 与首页指标键必须由其脚本产出。注意：该趋势图在升级前的历史点沿用旧键名，升级后曲线从新键重新开始。
+- **为凭据「吊销」与目标「解除绑定」增加二次确认**：两个危险操作此前单击即执行，现统一先弹出确认框说明影响范围，确认后才调用接口。
+- **收敛 AI 助手普通对话输出边界并修复命名空间级 K8s 工具暴露**：
+  - 在 [system_prompt.md](skills/agent/system_prompt.md) 与 [doagent_prompt.go](backend/agent/internal/server/doagent_prompt.go) 中明确普通交互对话使用中文 Markdown 回答、禁止附带冗余 ` ```json ` 汇总块（仅 `response_format=json`、`skill-inspect-*` 自动巡检与用户显式要求时保留）；同时将系统提示词加载日志收敛为仅首次创建会话输出并对缺失文件打印告警。
+  - 修复 `resolveDoagentTargetContext` 对仅有命名空间级 RBAC、尚未登记 CMDB 集群资产但 `kubernetes_available=true` 的目标（如 `zheyin/yingong`）误判 `kubernetes=false` 导致 `mcp_doops_k8s_read` 工具不可用的问题。
+
+### Security
+
+- **收口普通用户的平台级信息暴露与控制台菜单边界**：
+  - 后端收紧普通用户权限隔离：`GET /v1/monitor/schedules` 隐藏管理员或未包含其授权主机的巡检计划、清空 `created_by` 并按本人授权目标重算 `last_status`；`GET /v1/mcp-servers`（及 `GET /v1/mcp-servers/<slug>`）对普通用户仅返回 `system` 或本人创建的自定义 MCP；`GET /v1/platform-monitor` 对普通用户剥离 `gateway_release_commit`、`drifted_online`、`version_drifted` 与节点内网 `remote` 地址；`GET /v1/model-policy` 对普通用户不再返回内部共享凭据名称 `shared_credential_name`。
+  - 控制台收敛普通用户视图与导航守卫：将「业务态势」「Agent 连接与用量」「能力配置」「升级 Agent」「首次接入」收口为平台管理员专属并同步路由守卫；审计范围选择器隐藏「全局（管理员）」；首页卡片按管理员与普通用户区分全网/节点视角文案。
 
 ## [0.3.115] — 2026-12-06
 

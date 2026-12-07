@@ -172,6 +172,14 @@ func TestTenantIsolationMonitorOverviewSchedulesAndRunProjection(t *testing.T) {
 		"interval_seconds": 900,
 		"enabled": true
 	}`, 200)
+	f.http(t, f.admin, "POST", "/v1/monitor/schedules", `{
+		"action": "create",
+		"name": "SSH Fleet Check",
+		"scope_mode": "ssh_machines",
+		"skills": ["inspect-host"],
+		"interval_seconds": 900,
+		"enabled": true
+	}`, 200)
 
 	// Seed 2 runs: one admin-only critical run, and one multi-target run (admin critical + node-b warning).
 	adminRun := monitorRunRecord{
@@ -261,7 +269,11 @@ func TestTenantIsolationMonitorOverviewSchedulesAndRunProjection(t *testing.T) {
 		t.Fatalf("persist fleetRun: %v", err)
 	}
 
-	// 1. Schedules: tenant-b sees 2 schedules (admin-only hidden; shared schedule's targets redacted to node-b only).
+	if _, err := f.store.db.Exec(`UPDATE monitor_schedules SET last_run_id=?, last_status='critical' WHERE name='Fleet Baseline Check'`, fleetRun.ID); err != nil {
+		t.Fatalf("seed Fleet Baseline Check last_run_id: %v", err)
+	}
+
+	// 1. Schedules: tenant-b sees 2 schedules (admin-only and unscoped ssh_machines hidden; shared schedule's targets redacted to node-b only).
 	var schedB struct {
 		Schedules []monitorScheduleRecord `json:"schedules"`
 	}
@@ -272,8 +284,14 @@ func TestTenantIsolationMonitorOverviewSchedulesAndRunProjection(t *testing.T) {
 		t.Fatalf("tenant-b schedules count = %d, want 2 (%+v)", len(schedB.Schedules), schedB.Schedules)
 	}
 	for _, sc := range schedB.Schedules {
-		if sc.Name == "Admin Only Check" {
-			t.Fatalf("tenant-b must not see Admin Only Check")
+		if sc.Name == "Admin Only Check" || sc.Name == "SSH Fleet Check" {
+			t.Fatalf("tenant-b must not see %s", sc.Name)
+		}
+		if sc.CreatedBy != "" {
+			t.Fatalf("non-admin schedule %s leaked created_by=%q", sc.Name, sc.CreatedBy)
+		}
+		if sc.Name == "Fleet Baseline Check" && sc.LastStatus != "warning" {
+			t.Fatalf("Fleet Baseline Check last_status = %q, want projected tenant warning", sc.LastStatus)
 		}
 		if sc.Name == "Shared Target Check" {
 			if len(sc.Targets) != 1 || sc.Targets[0].Instance != "node-b" {
@@ -298,8 +316,8 @@ func TestTenantIsolationMonitorOverviewSchedulesAndRunProjection(t *testing.T) {
 	if err := json.Unmarshal(f.http(t, f.admin, "GET", "/v1/monitor/overview?range=24h", "", 200), &ovAdmin); err != nil {
 		t.Fatalf("decode admin overview: %v", err)
 	}
-	if ovAdmin.Summary.ActiveSchedules != 3 || ovAdmin.Summary.TotalRuns != 2 {
-		t.Fatalf("admin overview summary = schedules:%d runs:%d, want 3/2", ovAdmin.Summary.ActiveSchedules, ovAdmin.Summary.TotalRuns)
+	if ovAdmin.Summary.ActiveSchedules != 4 || ovAdmin.Summary.TotalRuns != 2 {
+		t.Fatalf("admin overview summary = schedules:%d runs:%d, want 4/2", ovAdmin.Summary.ActiveSchedules, ovAdmin.Summary.TotalRuns)
 	}
 
 	if err := json.Unmarshal(f.http(t, tenantB, "GET", "/v1/monitor/overview?range=24h", "", 200), &ovB); err != nil {

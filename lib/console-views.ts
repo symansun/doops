@@ -114,17 +114,17 @@ const NAV: ConsoleNavEntry[] = [
     })),
 
   // Unified observability (监控中心).
-  { id: "situational-awareness", label: "业务态势", destination: { view: "assets", area: "situation" } },
+  { id: "situational-awareness", label: "业务态势", admin: true, destination: { view: "assets", area: "situation" } },
   { id: "resource-monitor", label: "机器资源", destination: { view: "assets", area: "monitor" } },
-  { id: "platform-monitor", label: "Agent 连接与用量", destination: { view: "assets", area: "board" } },
+  { id: "platform-monitor", label: "Agent 连接与用量", admin: true, destination: { view: "assets", area: "board" } },
 
   // App dashboards & capability configuration (能力中心).
   { id: "app-center", label: "应用看板", destination: { view: "assets", area: "apps" } },
-  { id: "plugin-center", label: "能力配置", destination: { view: "assets", area: "plugins" } },
+  { id: "plugin-center", label: "能力配置", admin: true, destination: { view: "assets", area: "plugins" } },
 
   { id: "deploy-workload", label: "发布工作负载", needsTarget: true, destination: { view: "deploy", section: "workload" } },
-  { id: "deploy-upgrade", label: "升级 Agent", needsTarget: true, destination: { view: "deploy", section: "upgrade" } },
-  { id: "deploy-onboard", label: "首次接入", destination: { view: "deploy", section: "onboard" } },
+  { id: "deploy-upgrade", label: "升级 Agent", admin: true, needsTarget: true, destination: { view: "deploy", section: "upgrade" } },
+  { id: "deploy-onboard", label: "首次接入", admin: true, destination: { view: "deploy", section: "onboard" } },
   { id: "deploy-cicd", label: "CI/CD 接入", destination: { view: "deploy", section: "cicd" } },
   { id: "platform-admin", label: "平台管理", admin: true, destination: { view: "admin" } },
 ]

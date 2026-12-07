@@ -1,7 +1,7 @@
 "use client"
 
 import dynamic from "next/dynamic"
-import type { Session, Target } from "@/lib/client"
+import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import { DEPLOY_SECTIONS, type DeploySection } from "@/lib/console-views"
 import { AgentUpgradePanel } from "./agent-upgrade-panel"
 import { DeployGuideBody } from "./deploy-guide"
@@ -28,13 +28,15 @@ export function DeployView({ section, onSection, session, target, kubernetesAvai
   // Only passed for platform admins: where the target's modelProvider binding is configured.
   onOpenCredentials?: () => void
 }) {
-  const active = !target && DEPLOY_SECTIONS.find((item) => item.id === section)?.needsTarget ? "onboard" : section
+  const isAdmin = sessionIsAdmin(session)
+  const fallbackSection: DeploySection = isAdmin ? "onboard" : "cicd"
+  const active = !target && DEPLOY_SECTIONS.find((item) => item.id === section)?.needsTarget ? fallbackSection : section
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
         title="交付中心"
-        description="首次接入和升级 Agent，发布 Kubernetes 工作负载，或配置外部 CI/CD 连接。"
+        description={isAdmin ? "首次接入和升级 Agent，发布 Kubernetes 工作负载，或配置外部 CI/CD 连接。" : "发布 Kubernetes 工作负载或查看外部 CI/CD 接入方式。"}
         className="shrink-0 border-b bg-card/60 px-4 py-3 sm:px-6"
         badge={
           target ? (
@@ -42,15 +44,17 @@ export function DeployView({ section, onSection, session, target, kubernetesAvai
               {target.cluster}/{target.instance}
             </Badge>
           ) : (
-            <Badge variant="outline">平台级流程</Badge>
+            <Badge variant="outline">{isAdmin ? "平台级流程" : "交付流程"}</Badge>
           )
         }
       />
-      {section === "workload" && kubernetesAvailable === false ? (
+      {!isAdmin && (active === "upgrade" || active === "onboard") ? (
+        <div className="p-4"><StatusBanner tone="warning">仅平台管理员可访问该页面。</StatusBanner></div>
+      ) : section === "workload" && kubernetesAvailable === false ? (
         <div className="p-4"><StatusBanner tone="warning">当前目标没有可用的 Kubernetes 集群，无法通过 Helm 发布工作负载。</StatusBanner></div>
       ) : active === "workload" && target ? (
         <WorkloadDeployPanel key={`workload-${target.key}`} session={session} target={target}
-          onOpenCredentials={onOpenCredentials} onOpenUpgrade={() => onSection("upgrade")} />
+          onOpenCredentials={onOpenCredentials} onOpenUpgrade={isAdmin ? () => onSection("upgrade") : undefined} />
       ) : active === "upgrade" && target ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <AgentUpgradePanel key={target.key} session={session} target={target} sessionId={sessionId} />

@@ -390,13 +390,17 @@ func (h *GatewayHub) buildPlatformMonitor(
 		}
 		visibleTargetKeys[key] = true
 
+		remoteAddr := st.Remote
+		if !isAdmin {
+			remoteAddr = ""
+		}
 		row := platformMonitorAgent{
 			Cluster:       st.Cluster,
 			Instance:      st.Instance,
 			Key:           key,
 			Enrolled:      st.TokenID != "",
 			ReleaseCommit: st.ReleaseCommit,
-			Remote:        st.Remote,
+			Remote:        remoteAddr,
 			Sessions:      []string{},
 			Resources:     []string{},
 		}
@@ -415,7 +419,7 @@ func (h *GatewayHub) buildPlatformMonitor(
 			if live.ReleaseCommit != "" {
 				row.ReleaseCommit = live.ReleaseCommit
 			}
-			if live.Remote != "" {
+			if isAdmin && live.Remote != "" {
 				row.Remote = live.Remote
 			}
 			if meaningfulInstanceTime(live.ConnectedAt) {
@@ -495,10 +499,18 @@ func (h *GatewayHub) buildPlatformMonitor(
 		}
 	}
 	agentSummary.OfflineTotal = agentSummary.RecentOffline + agentSummary.History
-	agentSummary.GatewayReleaseCommit, agentSummary.DriftedOnline = applyPlatformAgentVersionDrift(
-		allVisibleAgents,
-		release.Commit,
-	)
+	if isAdmin {
+		agentSummary.GatewayReleaseCommit, agentSummary.DriftedOnline = applyPlatformAgentVersionDrift(
+			allVisibleAgents,
+			release.Commit,
+		)
+	} else {
+		agentSummary.GatewayReleaseCommit = ""
+		agentSummary.DriftedOnline = 0
+		for i := range allVisibleAgents {
+			allVisibleAgents[i].VersionDrifted = false
+		}
+	}
 
 	agentSummary.Versions = make([]platformMonitorVersionCount, 0, len(versionCounts))
 	for commit, count := range versionCounts {

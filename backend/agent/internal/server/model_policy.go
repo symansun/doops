@@ -469,7 +469,6 @@ func (h *GatewayHub) HandleModelPolicy(w http.ResponseWriter, r *http.Request) {
 	if !h.store.UserIsPlatformAdmin(auth.UserID) {
 		writeJSONHTTP(w, map[string]any{
 			"shared_model_configured": policy.SharedModelConfigured,
-			"shared_credential_name":  policy.SharedCredentialName,
 		})
 		return
 	}

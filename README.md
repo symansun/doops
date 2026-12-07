@@ -49,7 +49,7 @@ DoOps 关注的是从“连接目标”到“执行任务并检查结果”的�
 - **开发与交付协作**：将代码同步到指定会话工作区，执行构建或诊断，再拉回产物。
 - **AI 辅助排障**：将需要探索的问题交给目标节点上的 doagent，查看执行事件和结果。
 - **Kubernetes 环境发布**：通过明确的 `ask --apply` 任务、受管凭据、Helm 资产和执行证据推进发布。
-- **直接执行明确操作**：Kubernetes、网站变更与控制台操作不再要求额外确认字段、确认框或二次弹窗；用户发起的操作沿用目标权限执行并返回实际结果。
+- **避免冗余审批门禁与关键删除确认**：日常运维与 Kubernetes/网站交付直接沿用目标权限执行并返回真实结果；对**凭据吊销**和**目标解绑**等高风险管理操作保留显式二次确认弹窗。
 - **团队运维管理**：管理用户、Token、目标授权、活动操作和审计记录。
 - **受控巡检与问题分析**：通过 `ask`、DoSql、DoWeb 和 Kubernetes 只读入口执行检查并保留审计证据。
 - **教学与实验环境**：在受控环境中学习网关、Agent、权限、工作区和声明式部署的协作方式。
@@ -68,10 +68,10 @@ DoOps 不替代 Kubernetes 本身，也不是完整的监控时序数据库、IT
 | 确定性命令与后台任务 | `exec` 运行命令并返回输出；`exec --bg` 支持后台任务、日志及状态查询 | 命令经 Agent 双层（argv AST + 正则）拒绝规则防护；后台任务不保证跨 Agent 重启持久化 |
 | 快照与工作区同步 | `push/pull` 默认使用 COS 快照；`--storage gateway` 通过 Git HTTP 同步当前工作区 | 拉取与清理存在覆盖、删除风险；不是永久备份机制 |
 | 小文本文件操作 | 在指定 session 内执行 `read/write` | 使用工作区相对路径；大文件和二进制使用 `push/pull` |
-| AI 运维与自然语言交付 | `ask` 只读排障，`ask --apply` 按任务指定的 target、release、namespace 和 Chart 经结构化 `mcp_doops_helm` 执行并回读终态 | 需可用 doagent 服务与 `modelProvider` 受管凭据；不信任模型口头总结，以实测回执为准 |
+| AI 运维与自然语言交付 | `ask` 只读排障（面向人工输出简洁 Markdown，不附冗余 JSON 块；命名空间级 K8s 目标自动保留 `mcp_doops_k8s_read`），`ask --apply` 经结构化 `mcp_doops_helm` 执行并回读终态 | 需可用 doagent 服务与 `modelProvider` 受管凭据；仅自动化巡检与显式 `response_format=json` 输出 JSON；以实测回执为准 |
 | DoSql 统一数据治理引擎 | 原生 Go 引擎支持 PG/MySQL/Oracle/MSSQL/MongoDB：`query`/`plan`/`discover`/`inspect`/`diff`/`datadiff`/`migrate`/`backfill` 与 `.dosql/policy.yaml` 门禁 | 凭据走 `credential_mode=auto` 内部物化，不进入 prompt；每次变更写入哈希链版本日志 |
 | DoWeb 站点交付 | SiteSpec 渲染 Nginx 配置、`nginx -t`、平滑 reload、健康检查与自动回滚 | 仅 `skill=doweb` 变更路径开放网站写工具；事实缺失时阻断不猜测 |
-| Skill-First 智能巡检 | 内置 8 大巡检 Skill 包（VM/容器/K8s/站点/漏洞/代理/数据库/SSH）、File-First 产物、图表可视化、历史趋势与上次对比 | 定时巡检仅允许系统 Skill；自定义 MCP 写操作仅平台管理员可用 |
+| Skill-First 智能巡检 | 内置 8 大 L1 能力插件与 14 个核心内置 Skill 包（包目录自动派生注册）、确定性脚本采集、单计划 5 分钟独立超时隔离与重启僵尸任务自动收敛 | 定时巡检仅允许系统 Skill；巡检趋势指标键经契约测试与脚本严格对齐；自定义 MCP 写操作仅平台管理员可用 |
 | 凭据资源管理 | 版本化凭据（`create → stage → grant → verify → promote`）、Bundle、主密钥原地轮换、离线强制终结与 `.agent/doops-credentials.yaml` 预检 | 启用加密存储需稳定注入并备份 `DOOPS_GATEWAY_SECRET_KEY`；审计 URL 自动脱敏 |
 | Agent 独立控制器升级 | `doops upgrade` 通过独立 K8s Job 执行预检、备份、digest/commit 核验与失败自动回滚 | Kubernetes 与独立 Docker 路径能力不同，Agent 进程绝不自行替换自身 |
 
@@ -96,7 +96,7 @@ flowchart TB
     CLI[doops CLI / 项目 Skill]
     Proxy[Next.js API 代理]
     Gateway[doops-gateway]
-    Store[(SQLite 控制面数据)]
+    Store[(SQLite / MySQL 控制面数据)]
     Agent[目标节点 doops-agent]
     Runtime[Shell / Git / 文件 / BuildKit / Kubernetes]
     Doagent[doagent ACP 服务]
@@ -588,7 +588,7 @@ doops -session agent-upgrade upgrade \
 ### 权限与凭据原则
 
 1. 用户 Token 用于操作 Gateway。默认严格注册要求所有 Agent 使用目标专属 enrollment token。只有明确设置 `DOOPS_REQUIRE_AGENT_ENROLLMENT=0` 或 `--allow-open-agent-registration` 才会启用迁移期开放注册。
-2. **明确授权范围与动作**：不要将 `admin`、通配符或省略 actions 的授权当作普通用户模板。
+2. **双层授权模型与平台信息收口**：DoOps 仅以**用户是否平台管理员 (`is_admin`)** 与 **`(user, cluster, instance)` 目标授权**作为权限边界，不引入细粒度动作/环境授权表。平台级视图（`业务态势`、`Agent 连接与用量`、`能力配置`、`升级 Agent`、`首次接入`、`平台管理`）及全局信息（Gateway release commit、节点内网地址、管理员自定义 MCP、全局/未命中目标的 SSH 巡检计划、共享模型内部凭据名）仅平台管理员可见；普通用户仅能操作与查看本人被授权目标，定时巡检状态与执行记录按本人可见目标实时投影裁剪。
 3. **审阅管理端的默认授权**：不同创建入口的默认行为可能不同，不要假定所有新用户天然符合最小权限。
 4. **限制高权限能力**：`exec`、集群凭据、宿主目录和运行时 socket 都可能具有较大影响范围。
 5. **不把目录隔离当安全隔离**：当前 Helm Chart 包含特权容器配置，须针对可信运维人员和受控环境部署。

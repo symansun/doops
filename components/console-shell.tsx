@@ -951,7 +951,8 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       if (next !== "admin") setAdminTab(undefined)
       if (next !== "console") setCredentialLaunch(null)
       if (next === "assets") {
-        openAssetPage(session && assetOrigin?.scope === consoleScopeKey(session) && assetOrigin.targetKey === selected?.key ? assetOrigin.page : { section: "board" })
+        const defaultSection = isAdmin ? "board" : "apps"
+        openAssetPage(session && assetOrigin?.scope === consoleScopeKey(session) && assetOrigin.targetKey === selected?.key ? assetOrigin.page : { section: defaultSection })
       }
       setAssetOrigin(null)
     }
@@ -959,9 +960,9 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       const canWorkload = Boolean(onlineSelected) && canNavigateDestination(
         { view: "deploy", section: "workload" },
         pluginState,
-        { kubernetesAvailable: selected?.kubernetes_available },
+        { kubernetesAvailable: selected?.kubernetes_available, isAdmin },
       ).ok
-      setDeploySection(canWorkload ? "workload" : "onboard")
+      setDeploySection(canWorkload ? "workload" : (isAdmin ? "onboard" : "cicd"))
     }
     setError("")
     setNeedsTarget(false)
@@ -1571,6 +1572,15 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                   />
                 </>
               )}</PluginErrorBoundary>
+      ) : view === "assets" && !isAdmin && (assetPage.section === "board" || assetPage.section === "situation" || assetPage.section === "plugins" || assetPage.section === "skills" || assetPage.section === "mcp") ? (
+        <section className="min-h-0 flex-1 overflow-auto p-6">
+          <div className="max-w-xl space-y-3">
+            <StatusBanner tone="warning">
+              当前账号不是平台管理员，无法访问该平台级页面。
+            </StatusBanner>
+            <Button size="sm" onClick={() => openView(CONSOLE_HOME)}>返回首页</Button>
+          </div>
+        </section>
       ) : view === "assets" ? (
         <PluginErrorBoundary pluginId={currentOwningPlugin?.id ?? assetPage.section} pluginName={currentOwningPlugin?.name} onGoHome={() => openView(CONSOLE_HOME)}><AssetInventory
           key={consoleScopeKey(session)}
@@ -1671,9 +1681,11 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                   <Button size="sm" variant="default" onClick={() => openAssetArea("apps")}>
                     返回应用看板
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => openAssetArea("plugins", { sub: "scenarios" })}>
-                    前往能力配置
-                  </Button>
+                  {isAdmin && (
+                    <Button size="sm" variant="ghost" onClick={() => openAssetArea("plugins", { sub: "scenarios" })}>
+                      前往能力配置
+                    </Button>
+                  )}
                 </div>
               </section>
             )
