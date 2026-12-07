@@ -57,6 +57,7 @@ type GatewayHubOptions struct {
 
 type GatewayHub struct {
 	store        *GatewayStore
+	monitorStore monitorPersistence
 	opts         GatewayHubOptions
 	registry     *AgentRegistry
 	registration *AgentRegistrationHandler
@@ -161,6 +162,7 @@ func NewGatewayHub(store *GatewayStore, opts GatewayHubOptions) *GatewayHub {
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	hub := &GatewayHub{
 		store:         store,
+		monitorStore:  store,
 		opts:          opts,
 		registry:      registry,
 		bgCtx:         bgCtx,

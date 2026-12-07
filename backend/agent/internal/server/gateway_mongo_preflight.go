@@ -72,6 +72,14 @@ func ValidateGatewayMongoPreflightOptions(opts GatewayMongoPreflightOptions) err
 }
 
 func RunGatewayMongoPreflight(ctx context.Context, opts GatewayMongoPreflightOptions) (GatewayMongoPreflightResult, error) {
+	return runGatewayMongoPreflight(ctx, opts, true)
+}
+
+func runGatewayMongoRuntimePreflight(ctx context.Context, opts GatewayMongoPreflightOptions) (GatewayMongoPreflightResult, error) {
+	return runGatewayMongoPreflight(ctx, opts, false)
+}
+
+func runGatewayMongoPreflight(ctx context.Context, opts GatewayMongoPreflightOptions, requireEmpty bool) (GatewayMongoPreflightResult, error) {
 	result := GatewayMongoPreflightResult{Status: "failed"}
 	if err := ValidateGatewayMongoPreflightOptions(opts); err != nil {
 		result.FailureCategory = err.Error()
@@ -128,7 +136,7 @@ func RunGatewayMongoPreflight(ctx context.Context, opts GatewayMongoPreflightOpt
 	result.CollectionNames = append([]string(nil), collections...)
 	result.Collections = len(collections)
 	result.Empty = len(collections) == 0
-	if !result.Empty {
+	if requireEmpty && !result.Empty {
 		result.FailureCategory = "gateway_mongodb_destination_not_empty"
 		return result, errors.New(result.FailureCategory)
 	}

@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- **新增 Gateway MySQL → MongoDB 离线迁移底座**：按 11 个 MongoDB 聚合 collection 覆盖全部 81 张 SQL 源表，增加 replica-set/TLS/事务门禁、空目标校验、逐表计数与稳定摘要回读、`store mongo-migrate` 命令，以及监控持久化契约抽离。该命令不会自动修改 `DOOPS_GATEWAY_STORE` 或切换运行中的 Gateway。
 - **加固 Agent 编排 P0 控制面重建、原子删除与用户外键保护**（注：P0 仅记录期望状态与目标分配，Provisioner 落地工作负载将在后续阶段接入）：
   - 移除 `agent_instances.name` 与 `(cluster, instance)` 的无条件数据库唯一约束（同步补齐 MySQL 启动时平滑迁移），使 `failed`/`deleted` 实例可同名称/目标重建，并发创建冲突统一返回 `409 Conflict`。
   - 将 `POST /v1/admin/agent-instances/{id}/delete` 收敛为单事务原子撤销授权与更新状态，并将非法状态迁移映射为 `409 Conflict`；`DeleteUserByAdmin` / 自助删号新增 `agent_instance_assignments` 引用保护，防止外键冲突返回 500。

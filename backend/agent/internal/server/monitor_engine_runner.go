@@ -52,7 +52,7 @@ func (h *GatewayHub) StartMonitorRunner(tickInterval time.Duration) {
 // Safe to call directly from tests without background goroutines.
 func (h *GatewayHub) RunDueMonitorSchedules(ctx context.Context, now time.Time) []monitorRunRecord {
 	claimCtx, claimCancel := context.WithTimeout(ctx, 30*time.Second)
-	due, err := h.store.ClaimDueMonitorSchedules(claimCtx, now, 4)
+	due, err := h.monitorStore.ClaimDueMonitorSchedules(claimCtx, now, 4)
 	claimCancel()
 	if err != nil {
 		log.Printf("[gateway] claim due monitor schedules failed: %v", err)
@@ -96,12 +96,12 @@ func (h *GatewayHub) RunDueMonitorSchedules(ctx context.Context, now time.Time) 
 func (h *GatewayHub) resolveMonitorPlanTargets(ctx context.Context, plan monitorRunPlan) []monitorTargetRef {
 	seen := map[string]bool{}
 	out := []monitorTargetRef{}
-	isAdmin := plan.TriggeredBy == "system" || (plan.Auth.UserID != "" && h.store.UserIsPlatformAdmin(plan.Auth.UserID))
+	isAdmin := plan.TriggeredBy == "system" || (plan.Auth.UserID != "" && h.monitorStore.UserIsPlatformAdmin(plan.Auth.UserID))
 	allowed := func(cluster, instance string) bool {
 		if isAdmin {
 			return true
 		}
-		return plan.Auth.UserID != "" && h.store.UserCanUseTarget(plan.Auth.UserID, cluster, instance)
+		return plan.Auth.UserID != "" && h.monitorStore.UserCanUseTarget(plan.Auth.UserID, cluster, instance)
 	}
 	add := func(cluster, instance string) {
 		cluster = strings.TrimSpace(cluster)
@@ -136,21 +136,11 @@ func (h *GatewayHub) resolveMonitorPlanTargets(ctx context.Context, plan monitor
 			add(t.Cluster, t.Instance)
 		}
 	case "tags":
-		if h.store.tableExists(ctx, "inventory_machines") && h.store.tableExists(ctx, "inventory_machine_tags") && len(plan.Tags) > 0 {
-			for _, tag := range plan.Tags {
-				rows, err := h.store.db.QueryContext(ctx, `SELECT DISTINCT m.cluster, m.instance
-					FROM inventory_machines m JOIN inventory_machine_tags t ON t.asset_id=m.asset_id
-					WHERE m.cluster<>'' AND m.instance<>'' AND t.tag=?`, strings.ToLower(strings.TrimSpace(tag)))
-				if err != nil {
-					continue
+		if len(plan.Tags) > 0 {
+			if taggedTargets, err := h.monitorStore.ListMonitorTargetsByTags(ctx, plan.Tags); err == nil {
+				for _, target := range taggedTargets {
+					add(target.Cluster, target.Instance)
 				}
-				for rows.Next() {
-					var c, inst string
-					if rows.Scan(&c, &inst) == nil {
-						add(c, inst)
-					}
-				}
-				rows.Close()
 			}
 		}
 	default: // all_online
@@ -158,7 +148,7 @@ func (h *GatewayHub) resolveMonitorPlanTargets(ctx context.Context, plan monitor
 			add(t.Cluster, t.Instance)
 		}
 		// Include non-archived registered targets that have bound machines so offline gaps are visible too.
-		if statuses, err := h.store.ListAgentStatus(); err == nil {
+		if statuses, err := h.monitorStore.ListAgentStatus(); err == nil {
 			for _, st := range statuses {
 				if meaningfulInstanceTime(st.ArchivedAt) {
 					continue
@@ -207,7 +197,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 			lookupAuth.UserID = "system"
 		}
 		for _, slug := range plan.Skills {
-			sk, err := h.store.GetPlatformSkill(ctx, lookupAuth, slug)
+			sk, err := h.monitorStore.GetPlatformSkill(ctx, lookupAuth, slug)
 			if err != nil || !h.skillAllowedForMonitorPlan(ctx, sk, plan) {
 				continue
 			}
@@ -234,11 +224,11 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 		TotalTargets: len(targets),
 		StartedAtMs:  started.UnixMilli(),
 	}
-	if err := h.store.CreateMonitorRun(ctx, run); err != nil {
+	if err := h.monitorStore.CreateMonitorRun(ctx, run); err != nil {
 		return run, nil, err
 	}
 
-	auditID, auditStartErr := h.store.StartAudit(AuditEvent{
+	auditID, auditStartErr := h.monitorStore.StartAudit(AuditEvent{
 		UserID:         plan.TriggeredBy,
 		Action:         GatewayAction("monitor:run"),
 		Session:        "monitor-" + runID,
@@ -264,7 +254,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 	skillHasAnyAllowedTarget := make(map[string]bool, len(selectedSkills))
 	for _, sk := range selectedSkills {
 		for _, tgt := range targets {
-			if allowed, err := h.store.SkillAllowedOnTarget(ctx, sk, tgt.Cluster, tgt.Instance); err == nil && allowed {
+			if allowed, err := h.monitorStore.SkillAllowedOnTarget(ctx, sk, tgt.Cluster, tgt.Instance); err == nil && allowed {
 				skillHasAnyAllowedTarget[sk.Slug] = true
 				break
 			}
@@ -321,7 +311,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 				return item
 			}
 			for _, sk := range selectedSkills {
-				allowed, err := h.store.SkillAllowedOnTarget(ctx, sk, t.Cluster, t.Instance)
+				allowed, err := h.monitorStore.SkillAllowedOnTarget(ctx, sk, t.Cluster, t.Instance)
 				if err == nil && allowed {
 					targetSkills = append(targetSkills, sk)
 					continue
@@ -332,7 +322,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 			}
 			allowedRetestSkills := make([]platformSkillRecord, 0, len(retestSkills))
 			for _, sk := range retestSkills {
-				allowed, err := h.store.SkillAllowedOnTarget(ctx, sk, t.Cluster, t.Instance)
+				allowed, err := h.monitorStore.SkillAllowedOnTarget(ctx, sk, t.Cluster, t.Instance)
 				if err == nil && allowed {
 					allowedRetestSkills = append(allowedRetestSkills, sk)
 					continue
@@ -486,7 +476,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 		recordedSkillSlugs = append(recordedSkillSlugs, slug)
 	}
 	if len(recordedSkillSlugs) > 0 {
-		h.store.RecordPlatformSkillRun(ctx, recordedSkillSlugs, time.Now().UnixMilli())
+		h.monitorStore.RecordPlatformSkillRun(ctx, recordedSkillSlugs, time.Now().UnixMilli())
 	}
 
 	sort.Slice(allItems, func(i, j int) bool {
@@ -569,10 +559,10 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 		run.Summary = fmt.Sprintf("全部 %d 项巡检通过，覆盖 %d 个目标", run.PassedChecks, run.TotalTargets)
 	}
 
-	written, err := h.store.PersistMonitorRunResults(ctx, run, allItems, allSnapshots, allSeries)
+	written, err := h.monitorStore.PersistMonitorRunResults(ctx, run, allItems, allSnapshots, allSeries)
 	if err != nil {
 		if auditID > 0 {
-			_ = h.store.FinishAudit(auditID, AuditFinish{Status: "error", Error: "monitor_persist_failed"})
+			_ = h.monitorStore.FinishAudit(auditID, AuditFinish{Status: "error", Error: "monitor_persist_failed"})
 		}
 		return run, allItems, err
 	}
@@ -581,7 +571,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 	// just stored. It is throttled, so the common path costs one atomic read.
 	h.maybePruneMonitorRetention()
 	if auditID > 0 {
-		_ = h.store.FinishAudit(auditID, AuditFinish{
+		_ = h.monitorStore.FinishAudit(auditID, AuditFinish{
 			Status:         "success",
 			CommandSummary: fmt.Sprintf("run=%s status=%s assets=%d written=%d", run.ID, run.Status, run.TotalAssets, written),
 		})
@@ -674,7 +664,7 @@ func (h *GatewayHub) runCommandInspection(
 	if len(attachedSkills) > 0 {
 		slugs := make([]string, 0, len(attachedSkills))
 		for _, sk := range attachedSkills {
-			if allowed, err := h.store.SkillAllowedOnTarget(ctx, sk, target.Cluster, target.Instance); err != nil || !allowed {
+			if allowed, err := h.monitorStore.SkillAllowedOnTarget(ctx, sk, target.Cluster, target.Instance); err != nil || !allowed {
 				continue
 			}
 			_ = h.syncOneSkillToAgent(ctx, auth, target, sk)
@@ -820,7 +810,7 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 		}
 	}
 	if sk.Slug == imageDiscoverySkillSlug {
-		if imgEnv := h.store.ResolveImageDiscoveryEnvForTarget(ctx, target.Cluster, target.Instance); len(imgEnv) > 0 {
+		if imgEnv := h.monitorStore.ResolveImageDiscoveryEnvForTarget(ctx, target.Cluster, target.Instance); len(imgEnv) > 0 {
 			for k, v := range imgEnv {
 				promptInputs[k] = v
 			}
@@ -894,7 +884,7 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 			imageLedgerPayload = parseImageDiscoveryPayloadFromArtifact(item.ArtifactJSON)
 		}
 		if imageLedgerPayload != nil {
-			if regN, repoN, ingestErr := h.store.IngestImageDiscoveryResult(ctx, target.Cluster, target.Instance, runID, imageLedgerPayload); ingestErr == nil {
+			if regN, repoN, ingestErr := h.monitorStore.IngestImageDiscoveryResult(ctx, target.Cluster, target.Instance, runID, imageLedgerPayload); ingestErr == nil {
 				item.Evidence["image_ledger_registries_synced"] = regN
 				item.Evidence["image_ledger_repositories_synced"] = repoN
 			} else {
@@ -1140,7 +1130,7 @@ func (h *GatewayHub) resolveRetestSkills(ctx context.Context, auth TokenAuth, as
 		if seen[slug] {
 			continue
 		}
-		sk, err := h.store.GetPlatformSkill(ctx, lookupAuth, slug)
+		sk, err := h.monitorStore.GetPlatformSkill(ctx, lookupAuth, slug)
 		if err != nil || !sk.Enabled {
 			skips = append(skips, monitorRetestSkip{Asset: a, Reason: "skill_unavailable"})
 			continue

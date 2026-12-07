@@ -112,8 +112,8 @@ func sanitizeAuditRoute(rawPath string) string {
 	return clean
 }
 
-func recordBestEffortSecurityAudit(store *GatewayStore, event AuditEvent, finish AuditFinish) {
-	if store == nil || store.db == nil {
+func recordBestEffortSecurityAudit(store auditPersistence, event AuditEvent, finish AuditFinish) {
+	if store == nil {
 		return
 	}
 	id, err := store.StartAudit(event)
@@ -259,7 +259,12 @@ func logAuthForbidden(limiter *securityAuditLimiter, r *http.Request, auth Token
 		auth.UserID, sanitizeAuditUsername(auth.UserName), auth.TokenID, sanitizeAuditClientIP(auth.ClientIP), r.Method, route, cleanReason)
 }
 
-func recordAgentConnectRejected(store *GatewayStore, consoleForwardSecret []byte, limiter *securityAuditLimiter, r *http.Request, kind, cluster, instance, code string) {
+type auditPersistence interface {
+	StartAudit(AuditEvent) (int64, error)
+	FinishAudit(int64, AuditFinish) error
+}
+
+func recordAgentConnectRejected(store auditPersistence, consoleForwardSecret []byte, limiter *securityAuditLimiter, r *http.Request, kind, cluster, instance, code string) {
 	if r == nil {
 		return
 	}

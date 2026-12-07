@@ -573,7 +573,7 @@ doops -session agent-upgrade upgrade \
 
 | 配置或参数 | 作用 | 注意事项 |
 | --- | --- | --- |
-| `DOOPS_GATEWAY_STORE` / `DOOPS_GATEWAY_MYSQL_DSN` | Gateway 控制面存储引擎（默认 `sqlite`，可选 `mysql`） | 非法值或缺失 DSN 启动即 fail-closed；MySQL 模式宿主机跑离线命令前先 `source /etc/doops-gateway.env` |
+| `DOOPS_GATEWAY_STORE` / `DOOPS_GATEWAY_MYSQL_DSN` | Gateway 控制面存储引擎（默认 `sqlite`，可选 `mysql`） | 非法值或缺失 DSN 启动即 fail-closed；MySQL 模式宿主机跑离线命令前先 `source /etc/doops-gateway.env`；Mongo 迁移使用 `store mongo-migrate`，不会自动切换运行时 |
 | `DOOPS_GATEWAY_SECRET_KEY` | Gateway 加密受管凭据的 32+ 字节主密钥 | 启用凭据功能时安全注入（`0600`）、持久保存并独立备份 |
 | `DOOPS_REQUIRE_AGENT_ENROLLMENT` | Agent 注册密钥策略 | 默认 `1`，所有 Agent 必须使用目标专属 enrollment token；迁移期间可显式设置为 `0` |
 | `DOOPS_AGENT_ENROLL_TOKEN` | 可选的 Agent enrollment token | 优先用环境变量（Helm：`gateway.enrollmentTokenSecret`），不要用 `-enroll-token` 命令行参数；不要填 user token；详见 [Gateway 隧道](backend/docs/DOOPS_GATEWAY_TUNNEL.md) |

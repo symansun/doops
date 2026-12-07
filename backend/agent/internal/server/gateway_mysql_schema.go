@@ -12,8 +12,8 @@ import (
 )
 
 // The native MySQL 8.4 schema for the Gateway store. It is the explicit,
-// reviewable conversion of the production SQLite export (58 tables, 48 named
-// indexes, 12 triggers, 38 foreign keys). Install it only into an EMPTY
+// reviewable conversion of the production SQLite export (81 tables, named
+// indexes, triggers, and foreign keys). Install it only into an EMPTY
 // schema: the installer fails closed when any user table already exists, so a
 // typo in the target database name cannot mutate an unrelated database. The
 // offline copier (gateway_mysql_copy.go) then validates the installed schema

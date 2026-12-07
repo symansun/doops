@@ -46,6 +46,37 @@ func (s *GatewayStore) ListMonitorSchedules(ctx context.Context) ([]monitorSched
 	return out, nil
 }
 
+func (s *GatewayStore) ListMonitorTargetsByTags(ctx context.Context, tags []string) ([]monitorTargetRef, error) {
+	if len(tags) == 0 || !s.tableExists(ctx, "inventory_machines") || !s.tableExists(ctx, "inventory_machine_tags") {
+		return nil, nil
+	}
+	placeholders := make([]string, len(tags))
+	args := make([]any, len(tags))
+	for i, tag := range tags {
+		placeholders[i] = "?"
+		args[i] = strings.ToLower(strings.TrimSpace(tag))
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT m.cluster, m.instance
+		FROM inventory_machines m JOIN inventory_machine_tags t ON t.asset_id=m.asset_id
+		WHERE m.cluster<>'' AND m.instance<>'' AND t.tag IN (`+strings.Join(placeholders, ",")+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	targets := make([]monitorTargetRef, 0)
+	for rows.Next() {
+		var target monitorTargetRef
+		if err := rows.Scan(&target.Cluster, &target.Instance); err != nil {
+			return nil, err
+		}
+		targets = append(targets, target)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return targets, nil
+}
+
 func (s *GatewayStore) GetMonitorSchedule(ctx context.Context, id string) (monitorScheduleRecord, error) {
 	row := s.db.QueryRowContext(ctx, `SELECT id, name, description, enabled, scope_mode, targets_json, tags_json,
 		skills_json, prompt, command, inputs_json, thresholds_json, interval_seconds, next_run_at_ms, last_run_at_ms, last_run_id, last_status,
@@ -1024,48 +1055,7 @@ func scanResourceSnapshot(row interface{ Scan(...any) error }) (monitorResourceS
 	return snap, nil
 }
 
-func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, rangeKey, clusterFilter, kindFilter, tagFilter string) (monitorOverviewResponse, error) {
-	rName, window, bucketCount, ok := monitorEngineRangeDuration(rangeKey)
-	if !ok {
-		return monitorOverviewResponse{}, errors.New("invalid_monitor_range")
-	}
-	now := time.Now().UTC()
-	toMs := now.UnixMilli()
-	fromMs := now.Add(-window).UnixMilli()
-	isAdmin := h.store.UserIsPlatformAdmin(auth.UserID)
-	scope := "self"
-	if isAdmin {
-		scope = "global"
-	}
-
-	// Build live target status map.
-	liveTargets := make(map[string]bool)
-	for _, t := range h.ListTargets() {
-		if isAdmin || h.store.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
-			if clusterFilter == "" || t.Cluster == clusterFilter {
-				liveTargets[tunnelKey(t.Cluster, t.Instance)] = true
-			}
-		}
-	}
-	statuses, _ := h.store.ListAgentStatus()
-	knownTargets := make(map[string]bool)
-	for _, st := range statuses {
-		if meaningfulInstanceTime(st.ArchivedAt) {
-			continue
-		}
-		if !isAdmin && !h.store.UserCanUseTarget(auth.UserID, st.Cluster, st.Instance) {
-			continue
-		}
-		if clusterFilter != "" && st.Cluster != clusterFilter {
-			continue
-		}
-		knownTargets[tunnelKey(st.Cluster, st.Instance)] = true
-	}
-	for k := range liveTargets {
-		knownTargets[k] = true
-	}
-
-	// Query latest snapshot per (cluster, instance, asset_kind, asset_id).
+func (s *GatewayStore) ListLatestMonitorResourceSnapshots(ctx context.Context, auth TokenAuth, isAdmin bool, clusterFilter, kindFilter string) ([]monitorResourceSnapshot, error) {
 	where := []string{"1=1"}
 	args := []any{}
 	if clusterFilter != "" {
@@ -1080,8 +1070,7 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 		where = append(where, `EXISTS(SELECT 1 FROM grants g WHERE g.user_id=? AND g.cluster IN ('*', s.cluster) AND g.instance IN ('*', s.instance))`)
 		args = append(args, auth.UserID)
 	}
-
-	latestSQL := `SELECT s.id, s.cluster, s.instance, s.asset_id, s.asset_name, s.asset_kind,
+	rows, err := s.db.QueryContext(ctx, `SELECT s.id, s.cluster, s.instance, s.asset_id, s.asset_name, s.asset_kind,
 		s.strategy, s.collector_method, s.collected_at_ms, s.run_id, s.status,
 		s.cpu_cores, s.cpu_total_cores, s.cpu_percent,
 		s.memory_used_bytes, s.memory_total_bytes, s.memory_percent,
@@ -1095,21 +1084,88 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 			FROM monitor_resource_snapshots
 			GROUP BY cluster, instance, asset_kind, asset_id
 		) latest ON latest.max_id = s.id
-		WHERE ` + strings.Join(where, " AND ") + `
-		ORDER BY s.cluster, s.instance, s.asset_kind, s.asset_id`
+		WHERE `+strings.Join(where, " AND ")+`
+		ORDER BY s.cluster, s.instance, s.asset_kind, s.asset_id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]monitorResourceSnapshot, 0)
+	for rows.Next() {
+		snapshot, err := scanResourceSnapshot(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, snapshot)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
 
-	rows, err := h.store.db.QueryContext(ctx, latestSQL, args...)
+func (s *GatewayStore) CountMonitorRuns(ctx context.Context, auth TokenAuth, isAdmin bool) (int, error) {
+	var count int
+	if isAdmin {
+		err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM monitor_runs`).Scan(&count)
+		return count, err
+	}
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM monitor_runs r WHERE (r.triggered_by=? OR EXISTS(
+		SELECT 1 FROM monitor_run_items i JOIN grants g ON g.user_id=?
+		WHERE i.run_id=r.id AND `+targetGrantPredicate(s.dialect, "g", "i.cluster", "i.instance")+`
+	))`, auth.UserID, auth.UserID).Scan(&count)
+	return count, err
+}
+
+func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, rangeKey, clusterFilter, kindFilter, tagFilter string) (monitorOverviewResponse, error) {
+	rName, window, bucketCount, ok := monitorEngineRangeDuration(rangeKey)
+	if !ok {
+		return monitorOverviewResponse{}, errors.New("invalid_monitor_range")
+	}
+	now := time.Now().UTC()
+	toMs := now.UnixMilli()
+	fromMs := now.Add(-window).UnixMilli()
+	isAdmin := h.monitorStore.UserIsPlatformAdmin(auth.UserID)
+	scope := "self"
+	if isAdmin {
+		scope = "global"
+	}
+
+	// Build live target status map.
+	liveTargets := make(map[string]bool)
+	for _, t := range h.ListTargets() {
+		if isAdmin || h.monitorStore.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
+			if clusterFilter == "" || t.Cluster == clusterFilter {
+				liveTargets[tunnelKey(t.Cluster, t.Instance)] = true
+			}
+		}
+	}
+	statuses, _ := h.monitorStore.ListAgentStatus()
+	knownTargets := make(map[string]bool)
+	for _, st := range statuses {
+		if meaningfulInstanceTime(st.ArchivedAt) {
+			continue
+		}
+		if !isAdmin && !h.monitorStore.UserCanUseTarget(auth.UserID, st.Cluster, st.Instance) {
+			continue
+		}
+		if clusterFilter != "" && st.Cluster != clusterFilter {
+			continue
+		}
+		knownTargets[tunnelKey(st.Cluster, st.Instance)] = true
+	}
+	for k := range liveTargets {
+		knownTargets[k] = true
+	}
+
+	// Query latest snapshot per (cluster, instance, asset_kind, asset_id).
+	resources, err := h.monitorStore.ListLatestMonitorResourceSnapshots(ctx, auth, isAdmin, clusterFilter, kindFilter)
 	if err != nil {
 		return monitorOverviewResponse{}, err
 	}
-	defer rows.Close()
-	resources := []monitorResourceSnapshot{}
 	tagFilterLower := strings.ToLower(strings.TrimSpace(tagFilter))
-	for rows.Next() {
-		snap, err := scanResourceSnapshot(rows)
-		if err != nil {
-			return monitorOverviewResponse{}, err
-		}
+	filteredResources := make([]monitorResourceSnapshot, 0, len(resources))
+	for _, snap := range resources {
 		if tagFilterLower != "" {
 			matched := false
 			for _, t := range snap.Tags {
@@ -1124,14 +1180,9 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 		}
 		snap.Online = liveTargets[tunnelKey(snap.Cluster, snap.Instance)]
 		snap.Stale = toMs-snap.CollectedAtMs > 15*60*1000
-		resources = append(resources, snap)
+		filteredResources = append(filteredResources, snap)
 	}
-	if err := rows.Err(); err != nil {
-		return monitorOverviewResponse{}, err
-	}
-	// Close the snapshot cursor before enrichment queries so SQLite's
-	// single-connection pool stays free.
-	_ = rows.Close()
+	resources = filteredResources
 	resources = dedupeMonitorOverviewHostSnapshots(resources)
 	h.store.enrichMonitorResourceIssues(ctx, resources)
 
@@ -1222,21 +1273,19 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 		summary.ProbeCoveragePct = math.Round((float64(summary.CoveredAssets)/float64(denom))*1000) / 10
 	}
 
-	if isAdmin {
-		_ = h.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM monitor_schedules WHERE enabled=1`).Scan(&summary.ActiveSchedules)
-		_ = h.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM monitor_runs`).Scan(&summary.TotalRuns)
-	} else {
-		if schedules, schedErr := h.store.ListMonitorSchedules(ctx); schedErr == nil {
-			for _, sc := range h.store.filterVisibleMonitorSchedules(auth, false, schedules) {
-				if sc.Enabled {
-					summary.ActiveSchedules++
-				}
+	if schedules, schedErr := h.monitorStore.ListMonitorSchedules(ctx); schedErr == nil {
+		visible := schedules
+		if !isAdmin {
+			visible = h.store.filterVisibleMonitorSchedules(auth, false, schedules)
+		}
+		for _, schedule := range visible {
+			if schedule.Enabled {
+				summary.ActiveSchedules++
 			}
 		}
-		_ = h.store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM monitor_runs r WHERE (r.triggered_by=? OR EXISTS(
-			SELECT 1 FROM monitor_run_items i JOIN grants g ON g.user_id=?
-			WHERE i.run_id=r.id AND `+targetGrantPredicate(h.store.dialect, "g", "i.cluster", "i.instance")+`
-		))`, auth.UserID, auth.UserID).Scan(&summary.TotalRuns)
+	}
+	if totalRuns, countErr := h.monitorStore.CountMonitorRuns(ctx, auth, isAdmin); countErr == nil {
+		summary.TotalRuns = totalRuns
 	}
 
 	thresholdAlerts := h.store.readOpenThresholdAlerts(ctx, auth, isAdmin, clusterFilter)
@@ -1666,22 +1715,8 @@ func (s *GatewayStore) readMonitorTrendBuckets(
 	return out, rows.Err()
 }
 
-func (h *GatewayHub) ReadMonitorResourceHistory(ctx context.Context, auth TokenAuth, cluster, instance, assetKind, assetID, rangeKey string) (monitorHistoryResponse, error) {
-	if !monitorID(cluster) || !monitorID(instance) || !monitorID(assetID) {
-		return monitorHistoryResponse{}, fmt.Errorf("invalid_monitor_target")
-	}
-	if !h.store.UserCanUseTarget(auth.UserID, cluster, instance) {
-		return monitorHistoryResponse{}, ErrForbidden
-	}
-	rName, window, _, ok := monitorEngineRangeDuration(rangeKey)
-	if !ok {
-		return monitorHistoryResponse{}, fmt.Errorf("invalid_monitor_range")
-	}
-	now := time.Now().UTC()
-	toMs := now.UnixMilli()
-	fromMs := now.Add(-window).UnixMilli()
-
-	query := `SELECT id, cluster, instance, asset_id, asset_name, asset_kind,
+func (s *GatewayStore) ListMonitorResourceHistory(ctx context.Context, cluster, instance, assetKind, assetID string, fromMs, toMs int64) ([]monitorResourceSnapshot, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, cluster, instance, asset_id, asset_name, asset_kind,
 		strategy, collector_method, collected_at_ms, run_id, status,
 		cpu_cores, cpu_total_cores, cpu_percent,
 		memory_used_bytes, memory_total_bytes, memory_percent,
@@ -1692,25 +1727,49 @@ func (h *GatewayHub) ReadMonitorResourceHistory(ctx context.Context, auth TokenA
 		FROM monitor_resource_snapshots
 		WHERE cluster=? AND instance=? AND asset_id=? AND (?='' OR asset_kind=?)
 			AND collected_at_ms BETWEEN ? AND ?
-		ORDER BY collected_at_ms ASC LIMIT 1000`
-	rows, err := h.store.db.QueryContext(ctx, query, cluster, instance, assetID, assetKind, assetKind, fromMs, toMs)
+		ORDER BY collected_at_ms ASC LIMIT 1000`, cluster, instance, assetID, assetKind, assetKind, fromMs, toMs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	points := make([]monitorResourceSnapshot, 0)
+	for rows.Next() {
+		snapshot, err := scanResourceSnapshot(rows)
+		if err != nil {
+			return nil, err
+		}
+		points = append(points, snapshot)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return points, nil
+}
+
+func (h *GatewayHub) ReadMonitorResourceHistory(ctx context.Context, auth TokenAuth, cluster, instance, assetKind, assetID, rangeKey string) (monitorHistoryResponse, error) {
+	if !monitorID(cluster) || !monitorID(instance) || !monitorID(assetID) {
+		return monitorHistoryResponse{}, fmt.Errorf("invalid_monitor_target")
+	}
+	if !h.monitorStore.UserCanUseTarget(auth.UserID, cluster, instance) {
+		return monitorHistoryResponse{}, ErrForbidden
+	}
+	rName, window, _, ok := monitorEngineRangeDuration(rangeKey)
+	if !ok {
+		return monitorHistoryResponse{}, fmt.Errorf("invalid_monitor_range")
+	}
+	now := time.Now().UTC()
+	toMs := now.UnixMilli()
+	fromMs := now.Add(-window).UnixMilli()
+
+	points, err := h.monitorStore.ListMonitorResourceHistory(ctx, cluster, instance, assetKind, assetID, fromMs, toMs)
 	if err != nil {
 		return monitorHistoryResponse{}, err
 	}
-	defer rows.Close()
-	points := []monitorResourceSnapshot{}
 	online := h.getAgent(cluster, instance) != nil
-	for rows.Next() {
-		snap, err := scanResourceSnapshot(rows)
-		if err != nil {
-			return monitorHistoryResponse{}, err
-		}
+	for index := range points {
+		snap := &points[index]
 		snap.Online = online
 		snap.Stale = toMs-snap.CollectedAtMs > 15*60*1000
-		points = append(points, snap)
-	}
-	if err := rows.Err(); err != nil {
-		return monitorHistoryResponse{}, err
 	}
 	resp := monitorHistoryResponse{
 		Cluster:   cluster,
