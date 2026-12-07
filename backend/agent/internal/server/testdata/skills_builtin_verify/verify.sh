@@ -494,7 +494,7 @@ else
     check_capability_or_warn disk_io cap_disk_io.sh 'inspect-host:check=host.disk_io,checkstatus=host.disk_io:pass,metric=disk_io_reads|disk_io_writes|disk_io_read_bytes|disk_io_write_bytes|disk_io_latency_ms,metricval=disk_io_reads:4000|disk_io_writes:6000|disk_io_read_bytes:419430400|disk_io_write_bytes:629145600|disk_io_latency_ms:0.67'
     check_capability_or_warn disk_io_latency cap_disk_io_latency.sh 'inspect-host:status=warning,check=host.disk_io,checkstatus=host.disk_io:warning,metricval=disk_io_latency_ms:60'
     check_capability_or_warn disk_io_missing cap_disk_io_missing.sh 'inspect-host:check=host.disk_io,checkstatus=host.disk_io:warning,nometric=disk_io_reads|disk_io_write_bytes,detail=/proc/diskstats'
-    check_capability k8s_metrics cap_k8s_metrics.sh 'inspect-k8s-cluster:status=pass,check=k8s.metrics,checkstatus=k8s.metrics:pass,metricval=k8s_node_cpu_millicores:2000|k8s_node_memory_bytes:4294967296|k8s_pod_cpu_millicores:300|k8s_pod_memory_bytes:671088640|k8s_pods_with_usage:2'
+    check_capability k8s_metrics cap_k8s_metrics.sh 'inspect-k8s-cluster:status=pass,check=k8s.metrics,checkstatus=k8s.metrics:pass,metricval=k8s_node_cpu_millicores:2000|k8s_node_memory_bytes:4294967296|k8s_pod_cpu_millicores:300|k8s_pod_memory_bytes:671088640|pod_usage:2'
     check_capability k8s_metrics_gap cap_k8s_metrics_gap.sh 'inspect-k8s-cluster:status=pass,check=k8s.metrics,checkstatus=k8s.metrics:warning,nometric=k8s_node_cpu_millicores|k8s_pod_cpu_millicores,detail=Metrics API'
   fi
 
