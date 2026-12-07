@@ -71,6 +71,8 @@ func (f *executionLifecycleFixture) open(t *testing.T) {
 	server := httptest.NewServer(mux)
 	t.Cleanup(func() {
 		server.Close()
+		hub.CloseTunnels()
+		hub.StopWebhookDispatcher(3 * time.Second)
 		requireEventually(t, 3*time.Second, func() bool { return len(hub.listActiveOperations()) == 0 })
 	})
 	f.hub, f.server = hub, server

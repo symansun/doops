@@ -14,7 +14,7 @@ DoOps 平台层定位为 **极薄的通用运维与巡检框架**，不承载写
    - 严禁在平台核心保留 `builtin_strategy` / `strategy_id` 双轨后门。
    - 所有系统预置巡检（主机、容器运行时、Kubernetes、Web/应用服务、数据库、违规代理、补丁合规）与用户自定义巡检，统一以 **自包含的 Skill 目录包** 存在。
    - 在控制台修改任意 Skill 的 `SKILL.md` 或 `scripts/` 脚本后，下次执行必须立即反映修改，不允许绕开 Skill 文件走硬编码逻辑。
-   - Gateway 只负责 Skill 包索引、授权、同步和执行证据。Skill 包同步到目标 Agent 后，统一由目标 Agent 的 doagent 加载 `SKILL.md` 并执行。Gateway 不直接运行 Skill 脚本，也不在 doagent 失败后切换到脚本路径。
+   - Gateway 只负责 Skill 包索引、授权、同步和执行证据。带确定性 `entrypoint` 且未显式声明 `exec_mode: agent` 的 Skill，在目标 Agent 完成同步后先通过受审计的 `doops_shell` 执行入口脚本，产出基础采集结果；提示词巡检和显式 `exec_mode: agent` 的 Skill 通过目标 Agent 的 doagent 加载 `SKILL.md`。采集阶段不依赖模型终态。
    - **巡检能力的唯一来源是 Skill 包。** 原生采集器（`vm_host` / `ssh_host` / `k8s_cluster` / `container_runtime` / `app_service` / `database_service` 六条 `builtin_strategy`）与内部工具 `doops_monitor_inspect` 已整体退役，代码中不再存在；新增巡检能力只能新增或修改 Skill 包，不得复活任何原生采集分支。
    - 请求仍携带 `strategies` 或 `ssh_hosts` 时，服务端一律返回 `400`（`strategies_removed` / `ssh_hosts_removed`）并提示改用 `skill/actions`，不得静默忽略。历史 run 记录的 `strategy` 字段只读展示，不再参与分派。
    - 请求体使用严格字段校验，未知字段返回 `400 invalid_monitor_run_json`。历史 run 记录的 `strategy` 字段只读展示，不再参与分派。
@@ -77,18 +77,19 @@ required_mcp: doops
 
 ### 2.3 统一执行模型
 
-取消 `builtin_strategy`。所有 Skill 都由目标 Agent 的 doagent 统一执行。`exec_mode` 只作为历史包元数据保留，用于展示和兼容读取，不再决定 Gateway 的执行分支：
+取消 `builtin_strategy`。所有巡检能力仍来自 Skill 包。确定性入口负责基础采集，提示词或显式 Agent 模式负责 AI 驱动分析，二者共享同步、授权和审计边界：
 
 | 执行通道 | 触发条件 | Agent 实际执行方式 | 适用场景 |
 |---|---|---|---|
-| **统一 Skill 执行** | 所有系统 Skill 和自定义 Skill | 先 `doops_skill_sync` 同步最新目录，再经 `doops_agent_prompt` 驱动 doagent 读取 `SKILL.md`，按需运行包内 `scripts/` 和调用已启用的 MCP 工具 | 确定性采集、复杂根因分析、调用 `dosql`/`doops`/自定义 MCP、多源关联诊断 |
+| **脚本采集** | 有 `entrypoint` 且未显式声明 `exec_mode: agent`，没有额外提示词 | 先 `doops_skill_sync` 同步最新目录，再经受审计的 `doops_shell` 在目标 Agent 执行入口脚本并解析产物 | 确定性采集与基础巡检 |
+| **Agent 分析** | 有额外提示词，或显式声明 `exec_mode: agent`，或没有可用入口脚本 | 先 `doops_skill_sync`，再经 `doops_agent_prompt` 驱动 doagent 读取 `SKILL.md`，按需调用包内脚本和 MCP 工具 | 复杂根因分析、调用 `dosql`/`doops`/自定义 MCP、多源关联诊断 |
 
 `inputs`、资产目录和 `credential_ref` 通过结构化提示块交给 doagent。凭据只传递资源名，真实凭据仍通过受控凭据物化通道提供给目标 Agent。
 `inputs`、资产目录和 `credential_ref` 通过结构化提示块交给 doagent。凭据只传递资源名，真实凭据仍通过受控凭据物化通道提供给目标 Agent。
 
 Skill 包根目录可选附带 `plugin.yaml`（前端 L2 声明式工作台清单，仅在 Gateway 解析并校验）；同步到目标 Agent（`doops_skill_sync`）时由 Gateway 显式排除 `plugin.yaml`，不会写入目标主机的 `/root/.agent/skills/<slug>/`。
 
-doagent 可以加载包内脚本用于采集或检查，也可以只使用 MCP 和其他目标工具。判定依据 doagent 返回的结构化产物和执行证据。
+脚本采集结果与 Agent 分析结果都按同一产物协议落盘。脚本采集成功后，即使后续分析失败，运行仍保留可用的基础巡检结果并记录分析失败状态。
 
 #### 2.3.1 执行证据里的「声明模式」与「调度模式」（SF-18）
 
@@ -97,11 +98,11 @@ doagent 可以加载包内脚本用于采集或检查，也可以只使用 MCP �
 | 位置 | 字段 | 取值域 | 含义 |
 |---|---|---|---|
 | `evidence.exec_mode` | 历史声明 | `auto` \| `script` \| `agent` | `SKILL.md` frontmatter 里的历史 `exec_mode`。它只用于兼容读取和展示，不改变当前执行通道。 |
-| `evidence.dispatch_mode`，以及明细项顶层 `dispatch_mode` | 执行通道 | `agent` | 本次运行通过 `doops_agent_prompt` 驱动目标 Agent 的 doagent。 |
+| `evidence.dispatch_mode`，以及明细项顶层 `dispatch_mode` | 执行通道 | `script` / `agent` | `script` 表示目标 Agent 通过受审计 `doops_shell` 执行 Skill 入口脚本，`agent` 表示通过 `doops_agent_prompt` 驱动 doagent。 |
 
 顶层 `dispatch_mode` 是 `evidence.dispatch_mode` 的便捷投影，两者恒等。`dispatch_mode` 为空（JSON 中省略）表示该 run 写入于本字段引入之前，读取方按「未知」处理，不得据此推断为 `agent`；旧 run 的其余字段与解析行为不受影响。
 
-旧 run 的 `dispatch_mode`、`collector_method` 和历史 fallback 字段仍按原值读取。新 run 不在 Gateway 侧新增脚本直跑或 AI 失败降级。
+旧 run 的 `dispatch_mode`、`collector_method` 和历史 fallback 字段仍按原值读取。新 run 的脚本采集是 Skill 包声明的正式执行模式，采集阶段不依赖模型终态；提示词或显式 Agent 模式的执行失败按巡检失败记录。
 
 ### 2.4 系统预置 Skill 包（全部真实可运行、可编辑）
 

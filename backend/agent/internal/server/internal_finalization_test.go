@@ -135,6 +135,58 @@ func TestReadOnlyFinalizationRetriesOriginalTerminalEvidence(t *testing.T) {
 	}
 }
 
+func TestInternalToolCallAuditRecordsBytes(t *testing.T) {
+	f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
+	remote := f.agent(t, "internal-audit-bytes")
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.hub.RunInternalToolCall(context.Background(), "dev", "local", "doops_shell",
+			map[string]interface{}{"session_id": "internal-audit-bytes", "command": "true"})
+		done <- err
+	}()
+	remote.complete(t, remote.call(t, "doops_shell", "internal-audit-bytes"), "")
+	if err := <-done; err != nil {
+		t.Fatalf("internal call failed: %v", err)
+	}
+	events, err := f.store.ListAuditFiltered(AuditFilter{Session: "internal-audit-bytes"})
+	if err != nil || len(events) != 1 {
+		t.Fatalf("internal audit history = %#v, %v", events, err)
+	}
+	if events[0].BytesIn <= 0 || events[0].BytesOut <= 0 {
+		t.Fatalf("internal audit bytes = in=%d out=%d, want both positive", events[0].BytesIn, events[0].BytesOut)
+	}
+}
+
+func TestInternalToolCallDeadlineAuditUsesStableTimeoutCategory(t *testing.T) {
+	f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
+	remote := f.agent(t, "internal-audit-timeout")
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.hub.RunInternalToolCall(ctx, "dev", "local", "doops_node_info",
+			map[string]interface{}{"session_id": "internal-audit-timeout", "section": "vm_metrics"})
+		done <- err
+	}()
+	call := remote.call(t, "doops_node_info", "internal-audit-timeout")
+	select {
+	case <-remote.cancels:
+		remote.complete(t, call, "")
+	case <-time.After(3 * time.Second):
+		t.Fatal("internal call did not request cancellation")
+	}
+	if err := <-done; err == nil {
+		t.Fatal("internal deadline call unexpectedly succeeded")
+	}
+	events, err := f.store.ListAuditFiltered(AuditFilter{Session: "internal-audit-timeout"})
+	if err != nil || len(events) != 1 {
+		t.Fatalf("internal timeout audit history = %#v, %v", events, err)
+	}
+	if events[0].Status != "timeout" || events[0].Error != "operation_timeout" {
+		t.Fatalf("internal timeout audit = status=%q error=%q, want timeout/operation_timeout", events[0].Status, events[0].Error)
+	}
+}
+
 func TestRejectedAdmissionRetriesAuditWithoutBlockingNewWork(t *testing.T) {
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
 	if _, err := f.store.db.Exec(`CREATE TRIGGER fail_offline_completion

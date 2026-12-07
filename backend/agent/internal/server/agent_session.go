@@ -56,31 +56,32 @@ type GatewayAgent struct {
 	ActiveOps              int       `json:"active_ops,omitempty"`
 	QueuedOps              int       `json:"queued_ops,omitempty"`
 
-	stateMu          sync.RWMutex
-	conn             *websocket.Conn
-	writeMu          sync.Mutex
-	dataWriteState   websocketDataWriteState
-	heartbeatPayload string
-	lastProgressAck  time.Time
-	queueMu          sync.Mutex
-	queued           int
-	opsMu            sync.Mutex
-	stateChanged     chan struct{}
-	upgradeWaiters   int
-	writers          int
-	sessionWriters   map[string]int
-	readers          int
-	resources        map[string]*agentResourceSlot
-	pendingMu        sync.Mutex
-	pending          map[int64]*gatewayMessageQueue
-	activeByRequest  map[int64]*gatewayMessageQueue
-	activeSessions   map[string]int
-	messageBudget    *gatewayMessageBudget
-	closed           chan struct{}
-	reqID            int64
-	modelVersionID   string
-	deliveredModels  map[string]deliveredModelSlot
-	resourceSync     gatewayAgentResourceSync
+	stateMu           sync.RWMutex
+	conn              *websocket.Conn
+	writeMu           sync.Mutex
+	dataWriteState    websocketDataWriteState
+	heartbeatPayload  string
+	lastProgressAck   time.Time
+	queueMu           sync.Mutex
+	queued            int
+	opsMu             sync.Mutex
+	stateChanged      chan struct{}
+	upgradeWaiters    int
+	writers           int
+	sessionWriters    map[string]int
+	readers           int
+	resources         map[string]*agentResourceSlot
+	pendingMu         sync.Mutex
+	pending           map[int64]*gatewayMessageQueue
+	activeByRequest   map[int64]*gatewayMessageQueue
+	activeSessions    map[string]int
+	messageBudget     *gatewayMessageBudget
+	cancelWaitTimeout time.Duration
+	closed            chan struct{}
+	reqID             int64
+	modelVersionID    string
+	deliveredModels   map[string]deliveredModelSlot
+	resourceSync      gatewayAgentResourceSync
 }
 
 type agentResourceSlot struct {
@@ -350,7 +351,11 @@ func (a *GatewayAgent) waitPendingCancel(queue *gatewayMessageQueue) error {
 	default:
 	}
 	a.cancelPending(queue, true)
-	timer := time.NewTimer(executionCancellationTimeout)
+	timeout := a.cancelWaitTimeout
+	if timeout <= 0 {
+		timeout = executionCancellationTimeout
+	}
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case <-queue.terminal:
@@ -358,7 +363,7 @@ func (a *GatewayAgent) waitPendingCancel(queue *gatewayMessageQueue) error {
 	case <-a.closed:
 		return fmt.Errorf("%w: agent disconnected before acknowledging cancellation", errExecutionOutcomeUnknown)
 	case <-timer.C:
-		return fmt.Errorf("%w: agent did not acknowledge cancellation within %s", errExecutionOutcomeUnknown, executionCancellationTimeout)
+		return fmt.Errorf("%w: agent did not acknowledge cancellation within %s", errExecutionOutcomeUnknown, timeout)
 	}
 }
 

@@ -176,10 +176,17 @@ func (h *ClientService) runInternalToolCall(ctx context.Context, cluster, instan
 		if finalErr != nil {
 			// The Agent's error envelope is free text and can quote the URL a tool
 			// tried to reach, so it crosses the audit scrub boundary before it is
-			// persisted. Status and category handling stay exactly as before.
-			status, errMsg = "error", scrubAuditError(finalErr.Error())
-			if errors.Is(finalErr, context.Canceled) {
-				status = "canceled"
+			// persisted. Gateway-owned cancellation and timeout categories remain
+			// stable across internal and client execution paths.
+			switch {
+			case errors.Is(finalErr, context.Canceled):
+				status, errMsg = "canceled", "operation_canceled"
+			case errors.Is(finalErr, errGatewayOperationTimeout), errors.Is(finalErr, context.DeadlineExceeded):
+				status, errMsg = "timeout", "operation_timeout"
+			case errors.Is(finalErr, errExecutionOutcomeUnknown):
+				status, errMsg = "error", scrubAuditError(finalErr.Error())
+			default:
+				status, errMsg = "error", scrubAuditError(finalErr.Error())
 			}
 			if errors.Is(finalErr, errExecutionOutcomeUnknown) {
 				status = "blocked"
@@ -188,7 +195,11 @@ func (h *ClientService) runInternalToolCall(ctx context.Context, cluster, instan
 				}
 			}
 		}
-		if err := h.finishExecutionAudit(auditID, AuditFinish{Status: status, Error: errMsg, EndedAt: time.Now().UTC()}); err != nil {
+		if err := h.finishExecutionAudit(auditID, AuditFinish{
+			Status: status, Error: errMsg,
+			BytesIn: int64(len(rawArgs)), BytesOut: int64(len(output)),
+			EndedAt: time.Now().UTC(),
+		}); err != nil {
 			finalErr = fmt.Errorf("execution_audit_completion_failed: %w", err)
 			if dispatched && requiresExecutionOutcomeGuard(action, tool, rawArgs, resourceKey) {
 				finalErr = fmt.Errorf("%w: %v", errExecutionOutcomeUnknown, finalErr)

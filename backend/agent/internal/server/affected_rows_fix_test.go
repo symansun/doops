@@ -94,7 +94,6 @@ func readAppliedRevision(t *testing.T, store *GatewayStore, cluster, instance st
 
 // TestUnarchiveAgentStatusRepeatedCallSucceeds covers cases 1 and 2 on SQLite.
 func TestUnarchiveAgentStatusRepeatedCallSucceeds(t *testing.T) {
-	t.Parallel()
 	store := newAffectedRowsSQLiteStore(t)
 	seedOfflineAgent(t, store, "cluster-a", "agent-1", 3)
 
@@ -132,7 +131,6 @@ func TestUnarchiveAgentStatusRepeatedCallSucceeds(t *testing.T) {
 
 // TestSetUserDisabledRepeatedCallSucceeds covers cases 3 and 4 on SQLite.
 func TestSetUserDisabledRepeatedCallSucceeds(t *testing.T) {
-	t.Parallel()
 	store := newAffectedRowsSQLiteStore(t)
 	user, err := store.CreateUser("operator")
 	if err != nil {
@@ -166,7 +164,6 @@ func TestSetUserDisabledRepeatedCallSucceeds(t *testing.T) {
 // TestSaveAgentResourceAppliedRepeatedRevisionSucceeds covers cases 5 and 6 on
 // SQLite.
 func TestSaveAgentResourceAppliedRepeatedRevisionSucceeds(t *testing.T) {
-	t.Parallel()
 	store := newAffectedRowsSQLiteStore(t)
 	createAgentResourceStateTable(t, store)
 	ctx := context.Background()

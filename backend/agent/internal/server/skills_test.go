@@ -419,7 +419,7 @@ func TestPlatformSkillsCrossUserIsolationAndScheduleBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ExecuteMonitorRun admin custom scheduled: %v", err)
 	}
-	if adminSchedRun.Status != "success" || len(adminSchedItems) != 1 || adminSchedItems[0].CollectorMethod != "agent_skill" || adminSchedItems[0].Evidence["synced"] != true || !strings.Contains(string(adminSchedItems[0].ArtifactJSON), `"test agent result"`) {
+	if adminSchedRun.Status != "success" || len(adminSchedItems) != 1 || adminSchedItems[0].CollectorMethod != "agent_skill" || adminSchedItems[0].Evidence["synced"] != true || adminSchedItems[0].DispatchMode != skillExecModeScript || !strings.Contains(string(adminSchedItems[0].ArtifactJSON), `"owner":"admin"`) {
 		t.Fatalf("expected admin custom scheduled run to succeed on bound target, got status=%s items=%+v", adminSchedRun.Status, adminSchedItems)
 	}
 

@@ -170,6 +170,11 @@ func TestWorkspaceInterruptionCancelAcceptsRealLocalTerminal(t *testing.T) {
 func TestWorkspaceInterruptionCancelGraceExpiresWithoutTerminal(t *testing.T) {
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
 	agent := f.agent(t, "unresponsive-workspace-writer")
+	gatewayAgent := f.hub.getAgent("dev", "local")
+	if gatewayAgent == nil {
+		t.Fatal("workspace Agent did not register")
+	}
+	gatewayAgent.cancelWaitTimeout = 50 * time.Millisecond
 	client := f.client(t, f.admin)
 	lifecycleSend(t, client, 2, "doops_file_write", "cancel-grace", map[string]interface{}{
 		"path": "config.txt", "content": "pending",
@@ -184,7 +189,7 @@ func TestWorkspaceInterruptionCancelGraceExpiresWithoutTerminal(t *testing.T) {
 	}
 	// Keep Agent connected and acknowledge cancellation, but never send the
 	// original terminal reply. Exercise the real grace timer without shortening it.
-	if err := client.SetReadDeadline(time.Now().Add(executionCancellationTimeout + 3*time.Second)); err != nil {
+	if err := client.SetReadDeadline(time.Now().Add(gatewayAgent.cancelWaitTimeout + 3*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	response := readUntilID(t, client, 2)

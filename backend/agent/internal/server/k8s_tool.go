@@ -499,37 +499,43 @@ type configMapKeysObject struct {
 func runConfigMapKeysCommand(ctx context.Context, args []string, push notificationSender) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd, err := dispatcher.CommandContext(ctx, "kubectl", args...)
+	cmd, err := dispatcher.CommandContext(context.WithoutCancel(ctx), "kubectl", args...)
 	if err != nil {
 		return err
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	stdout, err := cmd.StdoutPipe()
+	cmd, stdout, stderr, err := startRawCommand(ctx, cmd)
 	if err != nil {
 		return fmt.Errorf("start kubectl: %w", err)
 	}
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start kubectl: %w", err)
+	var output bytes.Buffer
+	var diagnostic bytes.Buffer
+	tooLarge := false
+	collect := func(dst *bytes.Buffer, event notificationEvent) {
+		if event.Kind != "raw" || tooLarge {
+			return
+		}
+		if dst == &output && output.Len()+len(event.Data) > configMapKeysOutputLimit {
+			tooLarge = true
+			cancel()
+			return
+		}
+		dst.WriteString(event.Data)
 	}
-	output, readErr := io.ReadAll(io.LimitReader(stdout, int64(configMapKeysOutputLimit)+1))
-	if len(output) > configMapKeysOutputLimit {
-		cancel()
-		_ = cmd.Wait()
+	waitErr := waitCommandOutput(ctx, cmd, stdout, stderr,
+		func(event notificationEvent) { collect(&output, event) },
+		func(event notificationEvent) { collect(&diagnostic, event) }, false)
+	if tooLarge {
 		return fmt.Errorf("configmap listing exceeds %d bytes; narrow it to one namespace or a selector", configMapKeysOutputLimit)
 	}
-	if err := cmd.Wait(); err != nil {
-		detail := sanitizeSecretText(strings.TrimSpace(stderr.String()))
+	if waitErr != nil {
+		detail := sanitizeSecretText(strings.TrimSpace(diagnostic.String()))
 		if detail == "" {
-			detail = err.Error()
+			detail = waitErr.Error()
 		}
 		return fmt.Errorf("kubectl %s failed: %s", strings.Join(args, " "), detail)
 	}
-	if readErr != nil {
-		return fmt.Errorf("read kubectl output: %w", readErr)
-	}
 	var document configMapKeysObject
-	if err := json.Unmarshal(output, &document); err != nil {
+	if err := json.Unmarshal(output.Bytes(), &document); err != nil {
 		// The decoder's message can quote input; the input holds values.
 		return fmt.Errorf("decode configmaps: kubectl output is not ConfigMap JSON")
 	}

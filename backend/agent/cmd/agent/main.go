@@ -132,6 +132,7 @@ func main() {
 	}
 
 	gw := server.NewGateway()
+	gw.StartBackgroundWorkers()
 
 	// Start TTL GC running in the background routines
 	// Max age: 1 day, Interval: every 1 hour

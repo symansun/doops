@@ -6,7 +6,6 @@ import (
 )
 
 func TestUserCanUseTarget(t *testing.T) {
-	t.Parallel()
 	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +74,6 @@ func TestUserCanUseTarget(t *testing.T) {
 }
 
 func TestGrantUserIsIdempotent(t *testing.T) {
-	t.Parallel()
 	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +97,6 @@ func TestGrantUserIsIdempotent(t *testing.T) {
 }
 
 func TestMigrateGrantActionsConvertsLegacyGrants(t *testing.T) {
-	t.Parallel()
 	path := filepath.Join(t.TempDir(), "gateway.db")
 	store, err := OpenGatewayStore(path)
 	if err != nil {

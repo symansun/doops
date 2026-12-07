@@ -34,6 +34,9 @@ func executionBootRecord(t *testing.T, f *executionLifecycleFixture, token Creat
 // The side-effect log is the evidence: one "run" line means the command really
 // ran once; two mean the restart re-ran it.
 func TestExecutionAgentRestartDoesNotRerunCommand(t *testing.T) {
+	if testing.Short() {
+		t.Skip("agent restart resume acceptance is a long-running E2E test")
+	}
 	f, operator := executionResumeEnv(t, 20*time.Second)
 	client := f.client(t, operator)
 	marker := filepath.Join(t.TempDir(), "boot-marker")

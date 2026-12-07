@@ -253,11 +253,12 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 	}
 
 	var (
-		mu           sync.Mutex
-		allItems     []monitorRunItemRecord
-		allSnapshots []monitorResourceSnapshot
-		allSeries    []monitorSeriesBridgeEntry
-		offlineCount int
+		mu               sync.Mutex
+		allItems         []monitorRunItemRecord
+		allSnapshots     []monitorResourceSnapshot
+		allSeries        []monitorSeriesBridgeEntry
+		offlineCount     int
+		executionFailure bool
 
 		retestSkillSlugs = map[string]bool{}
 	)
@@ -519,6 +520,9 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 		if item.Status == "error" {
 			hasError = true
 		}
+		if monitorItemExecutionFailed(item) {
+			executionFailure = true
+		}
 		for _, c := range item.Checks {
 			switch c.Status {
 			case "pass":
@@ -544,6 +548,9 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 	case len(targets) == 0:
 		run.Status = "success"
 		run.Summary = "当前范围无可执行的在线或已登记目标"
+	case executionFailure:
+		run.Status = "failed"
+		run.Summary = fmt.Sprintf("巡检执行失败：离线 %d，通过 %d，告警 %d，严重 %d", offlineCount, run.PassedChecks, run.WarningChecks, run.FailedChecks)
 	case offlineCount == len(targets):
 		run.Status = "failed"
 		run.Summary = fmt.Sprintf("全部 %d 个目标均离线", offlineCount)
@@ -585,12 +592,30 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 	// just stored. It is throttled, so the common path costs one atomic read.
 	h.maybePruneMonitorRetention()
 	if auditID > 0 {
-		_ = h.monitorStore.FinishAudit(auditID, AuditFinish{
-			Status:         "success",
-			CommandSummary: fmt.Sprintf("run=%s status=%s assets=%d written=%d", run.ID, run.Status, run.TotalAssets, written),
-		})
+		_ = h.monitorStore.FinishAudit(auditID, monitorRunAuditFinish(run, fmt.Sprintf("run=%s status=%s assets=%d written=%d", run.ID, run.Status, run.TotalAssets, written)))
 	}
 	return run, allItems, nil
+}
+
+func monitorItemExecutionFailed(item monitorRunItemRecord) bool {
+	if item.Status == "error" {
+		return true
+	}
+	switch item.Reason {
+	case "command_failed", "prompt_failed", "skill_execution_failed", "skill_sync_failed", "ssh_skill_script_failed":
+		return true
+	default:
+		return false
+	}
+}
+
+func monitorRunAuditFinish(run monitorRunRecord, summary string) AuditFinish {
+	finish := AuditFinish{Status: "success", CommandSummary: summary}
+	if run.Status == "failed" || run.Status == "partial" {
+		finish.Status = "error"
+		finish.Error = "monitor_run_failed"
+	}
+	return finish
 }
 
 // monitorEmptyRunReason names why a run with online targets produced no item, so the
@@ -845,10 +870,31 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 		cmd := buildImageDiscoveryDirectCommand(target, promptInputs)
 		callCtx, cancel := context.WithTimeout(contextWithInternalAuditAuth(ctx, auth), 75*time.Second)
 		defer cancel()
+		item.DispatchMode = skillExecModeScript
+		item.Evidence["dispatch_mode"] = skillExecModeScript
 		rawOut, err = h.runMonitorTool(callCtx, &item, "doops_shell", map[string]any{
 			"session_id": "skill-inspect-" + runID + "-" + sk.Slug,
 			"command":    cmd,
 		}, monitorScriptSource(sk, "scripts/inspect.sh"))
+	} else if strings.TrimSpace(userPrompt) == "" && strings.TrimSpace(sk.Entrypoint) != "" && sk.ExecMode != skillExecModeAgent {
+		// Deterministic Skill entrypoints are the collection stage of a monitor
+		// run. They execute through the audited Agent shell after synchronization,
+		// so an unavailable or slow model cannot prevent the basic inspection
+		// artifact from being produced. Agent-mode Skills remain AI-driven.
+		entrypoint, entryErr := validateSkillRelPath(sk.Entrypoint)
+		if entryErr != nil {
+			err = entryErr
+		} else {
+			item.DispatchMode = skillExecModeScript
+			item.Evidence["dispatch_mode"] = skillExecModeScript
+			command := buildSkillEntrypointCommand(sk, entrypoint, target, runID, promptInputs)
+			callCtx, cancel := context.WithTimeout(contextWithInternalAuditAuth(ctx, auth), 90*time.Second)
+			defer cancel()
+			rawOut, err = h.runMonitorTool(callCtx, &item, "doops_shell", map[string]any{
+				"session_id": "skill-inspect-" + runID + "-" + sk.Slug,
+				"command":    command,
+			}, monitorScriptSource(sk, entrypoint))
+		}
 	} else {
 		instruction := buildSkillPromptInstruction(&sk, userPrompt, promptInputs)
 
@@ -907,6 +953,39 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 		}
 	}
 	return item
+}
+
+func buildSkillEntrypointCommand(
+	sk platformSkillRecord,
+	entrypoint string,
+	target monitorTargetRef,
+	runID string,
+	inputs map[string]string,
+) string {
+	parts := []string{
+		`root="${DOOPS_AGENT_SKILLS_ROOT:-/root/.agent/skills}"`,
+		`dir="$root"/` + shellQuote(sk.Slug),
+		`export DOOPS_SKILL_DIR="$dir"`,
+		"export DOOPS_SKILL_SLUG=" + shellQuote(sk.Slug),
+		"export DOOPS_TARGET_CLUSTER=" + shellQuote(strings.TrimSpace(target.Cluster)),
+		"export DOOPS_TARGET_INSTANCE=" + shellQuote(strings.TrimSpace(target.Instance)),
+		"export DOOPS_RUN_ID=" + shellQuote(runID),
+	}
+	keys := make([]string, 0, len(inputs))
+	for key := range inputs {
+		if pluginInputKeyPattern.MatchString(key) {
+			keys = append(keys, key)
+		}
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		parts = append(parts, "export DOOPS_INPUT_"+key+"="+shellQuote(sanitizeSecretText(inputs[key])))
+	}
+	parts = append(parts,
+		`cd "$dir"`,
+		`exec sh "$dir"/`+shellQuote(entrypoint),
+	)
+	return strings.Join(parts, " && ")
 }
 
 func isSafeShellEnvKey(key string) bool {

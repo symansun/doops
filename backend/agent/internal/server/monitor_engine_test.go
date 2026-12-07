@@ -185,6 +185,42 @@ func TestPersistMonitorRunResultsAfterExecutionIgnoresCanceledExecutionContext(t
 	}
 }
 
+func TestMonitorRunAuditFinishReflectsExecutionFailure(t *testing.T) {
+	failed := monitorRunAuditFinish(monitorRunRecord{Status: "failed"}, "run=run_failed status=failed")
+	if failed.Status != "error" || failed.Error != "monitor_run_failed" {
+		t.Fatalf("failed run audit = %+v, want error/monitor_run_failed", failed)
+	}
+	partial := monitorRunAuditFinish(monitorRunRecord{Status: "partial"}, "run=run_partial status=partial")
+	if partial.Status != "error" || partial.Error != "monitor_run_failed" {
+		t.Fatalf("partial run audit = %+v, want error/monitor_run_failed", partial)
+	}
+	critical := monitorRunAuditFinish(monitorRunRecord{Status: "critical"}, "run=run_critical status=critical")
+	if critical.Status != "success" || critical.Error != "" {
+		t.Fatalf("critical finding audit = %+v, want successful execution audit", critical)
+	}
+}
+
+func TestBuildSkillEntrypointCommandUsesSyncedTargetSkillAndInputs(t *testing.T) {
+	command := buildSkillEntrypointCommand(
+		platformSkillRecord{Slug: "inspect-k8s-cluster"},
+		"scripts/inspect.sh",
+		monitorTargetRef{Cluster: "doops-zheyin", Instance: "node-239"},
+		"run_1234",
+		map[string]string{"NAMESPACE": "kube-system"},
+	)
+	for _, want := range []string{
+		`DOOPS_TARGET_CLUSTER='doops-zheyin'`,
+		`DOOPS_TARGET_INSTANCE='node-239'`,
+		`DOOPS_RUN_ID='run_1234'`,
+		`DOOPS_INPUT_NAMESPACE='kube-system'`,
+		`exec sh "$dir"/'scripts/inspect.sh'`,
+	} {
+		if !strings.Contains(command, want) {
+			t.Fatalf("entrypoint command missing %q: %s", want, command)
+		}
+	}
+}
+
 // TestMonitorRunRejectsLegacyStrategies locks the SF-09 removal: the retired
 // native selector must fail loudly instead of silently selecting collectors.
 func TestMonitorRunRejectsLegacyStrategies(t *testing.T) {

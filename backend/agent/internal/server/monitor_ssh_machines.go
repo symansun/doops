@@ -514,10 +514,13 @@ func (h *GatewayHub) executeSSHMachineMonitorRun(
 		return ki < kj
 	})
 
-	hasCritical, hasWarning, hasError := false, false, false
+	hasCritical, hasWarning, hasError, executionFailure := false, false, false, false
 	for _, item := range allItems {
 		if item.Status == "error" {
 			hasError = true
+		}
+		if monitorItemExecutionFailed(item) {
+			executionFailure = true
 		}
 		for _, c := range item.Checks {
 			switch c.Status {
@@ -544,6 +547,9 @@ func (h *GatewayHub) executeSSHMachineMonitorRun(
 	case len(machines) == 0:
 		run.Status = "success"
 		run.Summary = "当前范围无可执行的受管 SSH 托管主机"
+	case executionFailure:
+		run.Status = "failed"
+		run.Summary = fmt.Sprintf("巡检执行失败：中转离线 %d，通过 %d，告警 %d，严重 %d（覆盖 %d 台主机）", offlineCount, run.PassedChecks, run.WarningChecks, run.FailedChecks, run.TotalTargets)
 	case offlineCount == len(machines):
 		run.Status = "failed"
 		run.Summary = fmt.Sprintf("全部 %d 台主机的中转 Agent 均离线", offlineCount)
@@ -574,10 +580,7 @@ func (h *GatewayHub) executeSSHMachineMonitorRun(
 	run.MetricsWritten = written
 	h.maybePruneMonitorRetention()
 	if auditID > 0 {
-		_ = h.store.FinishAudit(auditID, AuditFinish{
-			Status:         "success",
-			CommandSummary: fmt.Sprintf("run=%s mode=ssh_machines status=%s assets=%d written=%d", run.ID, run.Status, run.TotalAssets, written),
-		})
+		_ = h.store.FinishAudit(auditID, monitorRunAuditFinish(run, fmt.Sprintf("run=%s mode=ssh_machines status=%s assets=%d written=%d", run.ID, run.Status, run.TotalAssets, written)))
 	}
 	return run, allItems, nil
 }

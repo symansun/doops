@@ -398,7 +398,7 @@ func TestManifestMonitorDispatchAndAudit(t *testing.T) {
 	if item.CollectorMethod != "agent_skill" {
 		t.Fatalf("Skill route: %+v", item)
 	}
-	check(item, "skill-inspect-"+id+"-"+slug, ActionAsk, "site/ai-site")
+	check(item, "skill-inspect-"+id+"-"+slug, ActionExec, "site/script-site")
 	id, item = run(map[string]any{"skills": []string{slug}, "prompt": "Inspect the deployed service"})
 	if item.CollectorMethod != "agent_skill" {
 		t.Fatalf("AI route: %+v", item)

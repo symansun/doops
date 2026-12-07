@@ -248,6 +248,9 @@ func executionResumeMarkerCount(t *testing.T, path, want string) int {
 // tunnel is down for the whole window, the command keeps running, the Agent
 // reconnects, and the same execution ID returns the terminal state.
 func TestExecutionResumeAfterTunnelDrop(t *testing.T) {
+	if testing.Short() {
+		t.Skip("execution resume tunnel acceptance is a long-running E2E test")
+	}
 	window := executionResumeWindow(t)
 	f, operator := executionResumeEnv(t, window+20*time.Second)
 	agent := newExecutionResumeE2EAgent(t, f)
@@ -294,6 +297,9 @@ func TestExecutionResumeAfterTunnelDrop(t *testing.T) {
 // upper bound: no reconnect means a definite "the result is not recoverable"
 // answer, never a query that hangs.
 func TestExecutionResumeWithoutReconnectFailsBounded(t *testing.T) {
+	if testing.Short() {
+		t.Skip("execution resume tunnel acceptance is a long-running E2E test")
+	}
 	grace := 3 * time.Second
 	f, operator := executionResumeEnv(t, grace)
 	agent := newExecutionResumeE2EAgent(t, f)
@@ -334,6 +340,9 @@ func TestExecutionResumeWithoutReconnectFailsBounded(t *testing.T) {
 // tunnel is down. The reconnect must return that stored terminal state and must
 // not start the command a second time.
 func TestExecutionResumeCompletedBeforeReconnect(t *testing.T) {
+	if testing.Short() {
+		t.Skip("execution resume tunnel acceptance is a long-running E2E test")
+	}
 	f, operator := executionResumeEnv(t, 30*time.Second)
 	agent := newExecutionResumeE2EAgent(t, f)
 	conn := f.client(t, operator)
@@ -372,6 +381,9 @@ func TestExecutionResumeCompletedBeforeReconnect(t *testing.T) {
 // state, and re-sending the same execution ID with different arguments resumes
 // the stored execution instead of running something new.
 func TestExecutionResumeIsIdempotent(t *testing.T) {
+	if testing.Short() {
+		t.Skip("execution resume tunnel acceptance is a long-running E2E test")
+	}
 	f, operator := executionResumeEnv(t, 10*time.Second)
 	_ = newExecutionResumeE2EAgent(t, f)
 	conn := f.client(t, operator)

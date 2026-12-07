@@ -54,6 +54,7 @@ type Gateway struct {
 	gitHandler http.Handler
 
 	proxyAllowHosts map[string]struct{}
+	workersOnce     sync.Once
 
 	// 交互式终端（PTY）注册表，与后台任务一样按 session 隔离。
 	terminals *terminalManager
@@ -63,16 +64,27 @@ type Gateway struct {
 }
 
 func NewGateway() *Gateway {
-	gw := &Gateway{
+	return &Gateway{
 		tasks:           make(map[string]*bgTask),
 		sessionMap:      make(map[string]*sessionEntry),
 		proxyAllowHosts: proxyAllowlistFromEnv(),
 		terminals:       newTerminalManager(),
 	}
-	gw.startSessionReaper()
-	gw.startTaskReaper()
-	gw.terminals.startReaper()
-	return gw
+}
+
+// StartBackgroundWorkers starts the long-lived Agent housekeeping loops. Tests
+// and short-lived protocol fixtures can construct a Gateway without spawning
+// goroutines that outlive the fixture. The production Agent calls this once
+// before serving its reverse tunnel.
+func (gw *Gateway) StartBackgroundWorkers() {
+	if gw == nil {
+		return
+	}
+	gw.workersOnce.Do(func() {
+		gw.startSessionReaper()
+		gw.startTaskReaper()
+		gw.terminals.startReaper()
+	})
 }
 
 func proxyAllowlistFromEnv() map[string]struct{} {

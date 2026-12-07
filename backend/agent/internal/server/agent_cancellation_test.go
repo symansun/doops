@@ -400,6 +400,7 @@ func TestGatewayCleansUnknownBackgroundTasks(t *testing.T) {
 func TestGatewayAutomaticallyReapsExpiredBackgroundTasks(t *testing.T) {
 	withTimeoutField(t, func(t *timeoutDefaults) { t.CompletedTaskMaxAge = 100 * time.Millisecond })
 	gw := NewGateway()
+	gw.StartBackgroundWorkers()
 	gw.tasksMu.Lock()
 	gw.tasks["expired-task"] = &bgTask{
 		TaskID:     "expired-task",
