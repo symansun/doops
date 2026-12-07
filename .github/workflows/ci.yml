@@ -36,7 +36,7 @@ jobs:
         with:
           go-version: "1.25.14"
           cache-dependency-path: |
-            backend/dosqlir/go.sum
+            backend/dosqlir/go.mod
             backend/agent/go.sum
             backend/gateway/go.sum
             backend/cli/go.sum
@@ -108,7 +108,7 @@ jobs:
         with:
           go-version: "1.25.14"
           cache-dependency-path: |
-            backend/dosqlir/go.sum
+            backend/dosqlir/go.mod
             backend/agent/go.sum
             backend/gateway/go.sum
 
@@ -169,6 +169,21 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25.14"
+          cache-dependency-path: |
+            backend/dosqlir/go.mod
+            backend/agent/go.sum
+            backend/gateway/go.sum
+            backend/cli/go.sum
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+
       - name: Cache pip packages
         uses: actions/cache@v4
         with:
@@ -180,15 +195,42 @@ jobs:
       - name: Install test dependencies
         run: python3 -m pip install --quiet pytest pyyaml
 
-      - name: Run core release & leak checks
+      - name: Run all backend tests
         working-directory: backend
+        run: python3 -m pytest test -q
+
+  skills-packages:
+    name: Skill packages (real-run)
+    # Run every bundled inspection package through static, protocol and malformed
+    # environment checks. The verifier derives its package list from the checked
+    # out skills_builtin tree, so adding a package cannot silently leave it untested.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_commit || github.sha }}
+
+      - name: Install shellcheck
         run: |
-          python3 -m pytest \
-            test/test_stale_contracts.py \
-            test/test_github_release_contract.py \
-            test/test_install_contract.py \
-            test/test_sql_skill_contract.py \
-            -q
+          sudo apt-get update
+          sudo apt-get -y install shellcheck
+
+      - name: Build inspection test image
+        run: |
+          docker build --quiet -t sb01-inspect-test:ci - <<'DOCKERFILE'
+          FROM python:3.12-slim
+          RUN apt-get update \
+              && apt-get install -y --no-install-recommends e2fsprogs util-linux \
+              && rm -rf /var/lib/apt/lists/*
+          DOCKERFILE
+
+      - name: Verify bundled inspection packages
+        env:
+          SB01_IMG_PYTHON: sb01-inspect-test:ci
+          SB01_IMG_SHELL: alpine:3
+        run: sh backend/agent/internal/server/testdata/skills_builtin_verify/verify.sh
 
   secret-scan:
     name: Secret scan

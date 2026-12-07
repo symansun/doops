@@ -2,10 +2,10 @@
 # SB-01 内置巡检 Skill 包校验器（POSIX sh，macOS / BSD 兼容；不依赖 bash 4、不依赖 GNU coreutils 特性）
 #
 # 一条命令跑完全部内置巡检 Skill 包：
-#   A0. 静态契约（全部 8 包，含无脚本的 database / ssh-host）：SKILL.md、frontmatter 的
+#   A0. 静态契约（skills_builtin 下全部内置包，含无脚本包）：SKILL.md、frontmatter 的
 #       name/description、无绝对路径与 ..、required_mcp 对齐 spec 2.4、附属文件 ≤16 个且 ≤1 MiB、
 #       scripts/*.sh 可执行（spec 2.1 / 2.2 / 2.4）
-#   A. 静态：6 个脚本包 sh -n + shellcheck -s sh
+#   A. 静态：所有包含 scripts/inspect.sh 的脚本包 sh -n + shellcheck -s sh
 #   B. docker 真跑：python3 正路径 + 无 python3 降级路径 + app-web 凭据脱敏场景
 #   C. 协议断言（spec 4.1）：status ∈ {pass,warning,critical}、status/summary/metrics/checks 齐备、
 #      metrics/checks 字段与命名、无 status=skipped、单条 ≤256 KiB、无 userinfo 凭据
@@ -64,11 +64,30 @@ IMG_PY=${SB01_IMG_PYTHON:-doops-t2-agent:v0.3.21}
 IMG_SH=${SB01_IMG_SHELL:-alpine:3}
 CANARY=sb01-canary-pass
 
-ALL_SLUGS="inspect-host inspect-container-runtime inspect-k8s-cluster inspect-app-web inspect-package-vuln inspect-proxy-evasion"
-ALL_PKGS="inspect-host inspect-container-runtime inspect-k8s-cluster inspect-app-web inspect-package-vuln inspect-proxy-evasion inspect-database inspect-host"
 STATIC_ONLY=${SB01_STATIC_ONLY:-0}
 ROBUST_ONLY=${SB01_ROBUST_ONLY:-0}
-ROBUST_ALL_PKGS="inspect-host;inspect-container-runtime;inspect-k8s-cluster;inspect-app-web;inspect-package-vuln;inspect-proxy-evasion"
+ALL_PKGS=""
+ALL_SLUGS=""
+for pkg_dir in "$W"/*; do
+  [ -d "$pkg_dir" ] || continue
+  slug=${pkg_dir##*/}
+  case "$slug" in
+    _*) continue ;;
+  esac
+  ALL_PKGS="${ALL_PKGS}${ALL_PKGS:+ }${slug}"
+  if [ -f "$pkg_dir/scripts/inspect.sh" ]; then
+    ALL_SLUGS="${ALL_SLUGS}${ALL_SLUGS:+ }${slug}"
+  fi
+done
+if [ -z "$ALL_PKGS" ]; then
+  echo "FATAL: skills_builtin 下未发现内置包" >&2
+  exit 2
+fi
+if [ -z "$ALL_SLUGS" ]; then
+  echo "FATAL: skills_builtin 下未发现 scripts/inspect.sh" >&2
+  exit 2
+fi
+ROBUST_ALL_PKGS=$(printf '%s\n' "$ALL_SLUGS" | tr ' ' ';')
 ROBUST_ALL_FALLBACK=$(printf '%s\n' "$ROBUST_ALL_PKGS" | tr ';' '\n' | sed 's/$/:status=warning,degraded=1/' | tr '\n' ';')
 NO_PRIV=${SB01_NO_PRIVILEGED:-0}
 if [ "$#" -gt 0 ]; then
@@ -439,7 +458,7 @@ echo "SB-01 校验开始：python3 镜像=${IMG_PY}；无 python3 镜像=${IMG_S
 echo "工作区 W=$W"
 echo ""
 if [ "$ROBUST_ONLY" != 1 ]; then
-  echo "-- 包静态契约（spec 2.1 / 2.2 / 2.4；全部 8 包） --"
+  echo "-- 包静态契约（spec 2.1 / 2.2 / 2.4；全部内置包） --"
   for pkg in $ALL_PKGS; do
     check_static "$pkg"
   done

@@ -1138,12 +1138,12 @@ summary = (
 )
 
 metrics = [
-    {"key": "image_registries_total", "value": len(registries_out), "unit": "count"},
-    {"key": "image_projects_total", "value": len(projects_out), "unit": "count"},
-    {"key": "image_repositories_total", "value": len(repositories_out), "unit": "count"},
-    {"key": "image_tags_total", "value": tags_total, "unit": "count"},
-    {"key": "image_running_repos_total", "value": running_repos_total, "unit": "count"},
-    {"key": "image_vuln_high_total", "value": vuln_high_total, "unit": "count"},
+    {"key": "image_registries_total", "label": "Harbor 源数量", "value": len(registries_out), "unit": "count", "status": "pass"},
+    {"key": "image_projects_total", "label": "项目数量", "value": len(projects_out), "unit": "count", "status": "pass"},
+    {"key": "image_repositories_total", "label": "镜像仓库数量", "value": len(repositories_out), "unit": "count", "status": "pass"},
+    {"key": "image_tags_total", "label": "镜像版本数量", "value": tags_total, "unit": "count", "status": "pass"},
+    {"key": "image_running_repos_total", "label": "运行中仓库数量", "value": running_repos_total, "unit": "count", "status": "pass"},
+    {"key": "image_vuln_high_total", "label": "高危漏洞数量", "value": vuln_high_total, "unit": "count", "status": "warning" if vuln_high_total > 0 else "pass"},
 ]
 
 top_projects = sorted(projects_out, key=lambda p: p["repository_count"], reverse=True)[:10]

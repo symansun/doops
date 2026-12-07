@@ -461,8 +461,11 @@ func TestResourceProjectionRepositoryAndAttributes(t *testing.T) {
 		t.Fatalf("unexpected image attributes: %+v", img)
 	}
 	db := byRef["database/db-1"]
-	if db.Attributes["engine"] != "PostgreSQL" || db.Attributes["database"] != "orders" || db.Attributes["host"] != "" {
+	if db.Attributes["engine"] != "PostgreSQL" || db.Attributes["database"] != "orders" {
 		t.Fatalf("unexpected database attributes: %+v", db)
+	}
+	if _, exists := db.Attributes["host"]; exists {
+		t.Fatalf("database host key must be omitted from manifest: %+v", db.Attributes)
 	}
 	mach := byRef["machine/m-app"]
 	if mach.Attributes["address"] != "10.10.0.8" {
@@ -473,8 +476,11 @@ func TestResourceProjectionRepositoryAndAttributes(t *testing.T) {
 		t.Fatalf("unexpected system attributes: %+v", sys)
 	}
 	plug := byRef["plugin:dodns:zone/plug-1"]
-	if plug.Kind != "plugin:dodns:zone" || plug.Attributes["domain"] != "example.org" || plug.Attributes["api_token"] != "" {
+	if plug.Kind != "plugin:dodns:zone" || plug.Attributes["domain"] != "example.org" {
 		t.Fatalf("unexpected plugin attributes: %+v", plug)
+	}
+	if _, exists := plug.Attributes["api_token"]; exists {
+		t.Fatalf("plugin sensitive key must be omitted from manifest: %+v", plug.Attributes)
 	}
 	refs, err := executionResourceRefs(status.Manifest, json.RawMessage(`{"instruction":"clone https://cnb.cool/l8ai/ai/doops.sh"}`), "doops_agent_prompt", "")
 	if err != nil || !slices.Contains(refs, "repository/repo-1") {

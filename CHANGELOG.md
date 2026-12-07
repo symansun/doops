@@ -12,6 +12,18 @@
 
 - **新增 Gateway MySQL → MongoDB 离线迁移底座**：按 11 个 MongoDB 聚合 collection 覆盖全部 81 张 SQL 源表，增加 replica-set/TLS/事务门禁、空目标校验、逐表计数与稳定摘要回读、`store mongo-migrate` 命令，以及监控、认证、凭据、审计与 Webhook 持久化契约抽离。该命令不会自动修改 `DOOPS_GATEWAY_STORE` 或切换运行中的 Gateway。
 
+### Security
+
+- **Agent 注册默认策略改为严格 enrollment token 模式**：Gateway 默认要求每个 Agent 出示目标专属 enrollment token，并关闭开放注册及未登记会话凭据下发。存量 Agent 迁移期间必须显式设置 `DOOPS_REQUIRE_AGENT_ENROLLMENT=0` 或 `--allow-open-agent-registration`，完成 token 签发后再恢复严格模式。
+
+### Fixed
+
+- **修复 K8s 集群巡检的资源与工作负载状态误报**：CPU 统一按毫核计算，`0/N` Deployment、StatefulSet 和 DaemonSet 在状态字段省略时按实际未就绪处理，巡检载荷裁剪覆盖工作负载与批处理清单，并移除重复资源指标。
+- **修复动态资产与 Agent 资源清单的数据边界**：目录属性经过键名、嵌套深度、条目数、载荷大小和敏感内容校验，读写保持 `details`/`attributes` 往返一致；观测为空时保留已声明资产属性，Manifest 不再输出敏感字段名或空值占位。
+- **修复监控调度与 Agent 编排并发窗口**：同一 Gateway 的监控 Runner 不再重叠执行，单轮计划采用有界批量并发且保持稳定返回顺序，MySQL 创建 Agent 时按名称和目标使用连接级锁串行化活跃实例检查。
+- **修复控制台插件指标映射**：恢复 GPU、安全、K8s KPI 和 Namespace 资源表的真实指标键，避免重复卡片键和错误趋势数据。
+- **修复测试脚本腐化与巡检协议漂移**：CI 恢复内置 Skill 的真实执行校验，动态覆盖全部 14 个内置包和 12 个脚本入口；补齐遗漏的 Web 测试入口、严格 enrollment E2E 注册路径与镜像台账指标字段。
+
 ## [0.3.117] — 2026-12-07
 
 ### Fixed

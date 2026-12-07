@@ -47,6 +47,39 @@ func TestMergeAgentResourcesStates(t *testing.T) {
 	}
 }
 
+func TestMergeAgentResourcesPreservesDeclaredAttributesWithoutObservedAttributes(t *testing.T) {
+	declared := []declaredAgentResource{{
+		key:      "web-1",
+		identity: "vm-1",
+		resource: targetManifestResource{
+			Ref:        "machine/web-1",
+			Kind:       "machine",
+			Name:       "web-1",
+			Attributes: map[string]any{"address": "10.0.0.8", "environment": "prod"},
+		},
+	}}
+	observed := []agentObservationRow{{
+		agentResourceObservation: agentResourceObservation{
+			Kind:     "machine",
+			Key:      "web-1",
+			Name:     "web-1",
+			Identity: "vm-1",
+		},
+		seen: "2026-11-24T01:00:00Z",
+	}}
+
+	out := mergeAgentResources("ops", declared, observed, 3)
+	if len(out) != 1 {
+		t.Fatalf("merged resources = %d, want 1", len(out))
+	}
+	if got := out[0].Attributes["address"]; got != "10.0.0.8" {
+		t.Fatalf("declared address = %#v, want preserved value", got)
+	}
+	if got := out[0].Attributes["environment"]; got != "prod" {
+		t.Fatalf("declared environment = %#v, want preserved value", got)
+	}
+}
+
 func TestBoundTargetManifestTruncatesPerKind(t *testing.T) {
 	manifest := targetManifest{Target: targetManifestTarget{Cluster: "ops", Instance: "left"}, Revision: 1}
 	for i := 0; i < 3000; i++ {

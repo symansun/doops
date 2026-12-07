@@ -365,7 +365,10 @@ func mergeAgentResources(cluster string, declared []declaredAgentResource, obser
 		if ok && d.identity != "" {
 			used[o.Kind+"/"+o.Key] = true
 			r.Source = append(r.Source, "observed")
-			r.ObservedAt, r.Count, r.Attributes = o.seen, o.Count, o.Attributes
+			r.ObservedAt, r.Count = o.seen, o.Count
+			if len(o.Attributes) > 0 {
+				r.Attributes = o.Attributes
+			}
 			r.Availability, r.AvailabilityReason = o.Availability, o.AvailabilityReason
 			switch {
 			case o.misses >= threshold:
@@ -660,7 +663,6 @@ func enrichDeclaredResourceAttributes(ctx context.Context, tx *sql.Tx, cluster, 
 			}
 		case "database":
 			// Deliberately omit host/port and unknown keys to keep RES-01 privacy boundaries intact.
-			attrs["host"] = ""
 			for _, k := range []string{"engine", "database"} {
 				if v := details[k]; safeManifestAttrValue(v) {
 					attrs[k] = v
@@ -696,10 +698,9 @@ func enrichDeclaredResourceAttributes(ctx context.Context, tx *sql.Tx, cluster, 
 			}
 			for k, v := range details {
 				if sensitivePluginAttrKey(k) {
-					attrs[k] = ""
 					continue
 				}
-				if len(k) == 0 || len(k) > 64 || sensitivePluginAttrKey(k) || !safeManifestAttrValue(v) {
+				if len(k) == 0 || len(k) > 64 || !safeManifestAttrValue(v) {
 					continue
 				}
 				attrs[k] = v

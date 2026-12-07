@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -19,6 +22,8 @@ var (
 	ErrAgentInstanceInvalid    = errors.New("agent_instance_invalid")
 	ErrAgentInstanceTransition = errors.New("agent_instance_invalid_transition")
 )
+
+var agentInstanceCreateMu sync.Mutex
 
 type AgentInstance struct {
 	ID              string   `json:"id"`
@@ -234,12 +239,44 @@ func (s *GatewayStore) CreateAgentInstance(ctx context.Context, req AgentInstanc
 	}
 	req.SkillSlugs = normalizeAgentSkillSlugs(req.SkillSlugs)
 
-	tx, err := s.db.BeginTx(ctx, nil)
+	isMySQL := s.backend == "mysql" || s.dialect == gatewayDialectMySQL
+	if !isMySQL {
+		agentInstanceCreateMu.Lock()
+		defer agentInstanceCreateMu.Unlock()
+	}
+
+	var (
+		conn  *sql.Conn
+		locks []string
+		tx    *sql.Tx
+		err   error
+	)
+	if isMySQL {
+		conn, err = s.db.Conn(ctx)
+		if err != nil {
+			return AgentInstance{}, err
+		}
+		locks, err = acquireAgentInstanceCreateLocks(ctx, conn, req)
+		if err != nil {
+			_ = conn.Close()
+			return AgentInstance{}, err
+		}
+		defer func() {
+			releaseAgentInstanceCreateLocks(ctx, conn, locks)
+			_ = conn.Close()
+		}()
+		tx, err = conn.BeginTx(ctx, nil)
+	} else {
+		tx, err = s.db.BeginTx(ctx, nil)
+	}
 	if err != nil {
 		return AgentInstance{}, err
 	}
+	committed := false
 	defer func() {
-		_ = tx.Rollback()
+		if !committed {
+			_ = tx.Rollback()
+		}
 	}()
 
 	if existing, err := scanAgentInstance(tx.QueryRowContext(ctx,
@@ -282,7 +319,41 @@ func (s *GatewayStore) CreateAgentInstance(ctx context.Context, req AgentInstanc
 	if err := tx.Commit(); err != nil {
 		return AgentInstance{}, err
 	}
+	committed = true
 	return rec, nil
+}
+
+func agentInstanceCreateLockName(kind, value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return "doops:agent-instance:" + kind + ":" + hex.EncodeToString(sum[:16])
+}
+
+func acquireAgentInstanceCreateLocks(ctx context.Context, conn *sql.Conn, req AgentInstanceCreateRequest) ([]string, error) {
+	locks := []string{
+		agentInstanceCreateLockName("name", req.Name),
+		agentInstanceCreateLockName("target", req.Cluster+"\x00"+req.Instance),
+	}
+	sort.Strings(locks)
+	acquired := make([]string, 0, len(locks))
+	for _, lock := range locks {
+		var ok int
+		if err := conn.QueryRowContext(ctx, "SELECT GET_LOCK(?, 10)", lock).Scan(&ok); err != nil {
+			releaseAgentInstanceCreateLocks(ctx, conn, acquired)
+			return nil, err
+		}
+		if ok != 1 {
+			releaseAgentInstanceCreateLocks(ctx, conn, acquired)
+			return nil, fmt.Errorf("%w: creation lock timeout", ErrAgentInstanceConflict)
+		}
+		acquired = append(acquired, lock)
+	}
+	return acquired, nil
+}
+
+func releaseAgentInstanceCreateLocks(ctx context.Context, conn *sql.Conn, locks []string) {
+	for i := len(locks) - 1; i >= 0; i-- {
+		_, _ = conn.ExecContext(ctx, "SELECT RELEASE_LOCK(?)", locks[i])
+	}
 }
 
 func isAgentInstanceUniqueErr(err error) bool {

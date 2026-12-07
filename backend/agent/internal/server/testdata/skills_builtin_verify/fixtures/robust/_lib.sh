@@ -7,7 +7,15 @@ W=${W:-/w}
 OUT=${OUT:-/out}
 CASE=${CASE:-case}
 SHIM=/shim
-PKGS="inspect-host inspect-container-runtime inspect-k8s-cluster inspect-app-web inspect-package-vuln inspect-proxy-evasion"
+PKGS=""
+for pkg_dir in "$W"/*; do
+  [ -f "$pkg_dir/scripts/inspect.sh" ] || continue
+  PKGS="${PKGS}${PKGS:+ }${pkg_dir##*/}"
+done
+[ -n "$PKGS" ] || {
+  echo "ROBUST_FAIL $CASE no-inspection-packages"
+  exit 1
+}
 
 mkdir -p "$OUT" "$SHIM" 2>/dev/null || true
 

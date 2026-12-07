@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -29,28 +30,20 @@ type catalogRow struct {
 	Revision   int64          `json:"revision"`
 }
 
-func catalogAttributeMap(r catalogRow) map[string]any {
-	out := make(map[string]any, len(r.Details)+len(r.Attributes))
-	for key, value := range r.Details {
-		out[key] = value
-	}
-	for key, value := range r.Attributes {
-		out[key] = value
-	}
-	return out
+type catalogStoredValues struct {
+	Details    map[string]string `json:"details,omitempty"`
+	Attributes map[string]any    `json:"attributes,omitempty"`
 }
 
-func catalogStringDetails(values map[string]any) map[string]string {
-	out := make(map[string]string)
-	for key, value := range values {
-		if text, ok := value.(string); ok {
-			out[key] = text
-		}
-	}
-	return out
-}
+var catalogAttributeKey = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,63}$`)
 
-func catalogIdentityDetails(kind string, values map[string]any, schema *SkillPluginCatalogSchema) map[string]string {
+const (
+	catalogMaxAttributeDepth   = 4
+	catalogMaxAttributeEntries = 128
+	catalogMaxStoredBytes      = 3072
+)
+
+func catalogFieldsFor(kind string, schema *SkillPluginCatalogSchema) map[string]bool {
 	fields := catalogFields[kind]
 	if schema != nil {
 		fields = make([]string, 0, len(schema.Fields))
@@ -58,14 +51,209 @@ func catalogIdentityDetails(kind string, values map[string]any, schema *SkillPlu
 			fields = append(fields, field.Key)
 		}
 	}
-	all := catalogStringDetails(values)
-	out := make(map[string]string, len(fields))
+	out := make(map[string]bool, len(fields))
 	for _, field := range fields {
-		if value, ok := all[field]; ok {
-			out[field] = value
+		out[field] = true
+	}
+	return out
+}
+
+func catalogIdentityDetails(kind string, values map[string]any, schema *SkillPluginCatalogSchema) map[string]string {
+	fields := catalogFieldsFor(kind, schema)
+	out := make(map[string]string, len(fields))
+	for key := range fields {
+		if value, ok := values[key].(string); ok {
+			out[key] = value
 		}
 	}
 	return out
+}
+
+func catalogStoredValuesMap(stored catalogStoredValues) map[string]any {
+	out := make(map[string]any, len(stored.Details)+len(stored.Attributes))
+	for key, value := range stored.Details {
+		out[key] = value
+	}
+	for key, value := range stored.Attributes {
+		out[key] = value
+	}
+	return out
+}
+
+func validCatalogAttributeKey(key string) bool {
+	if strings.EqualFold(key, "details") || strings.EqualFold(key, "attributes") {
+		return false
+	}
+	return catalogAttributeKey.MatchString(key) && inventoryMetadata(key) && !sensitivePluginAttrKey(key)
+}
+
+func sanitizeCatalogAttribute(value any, depth int, entries *int) (any, bool) {
+	if depth > catalogMaxAttributeDepth {
+		return nil, false
+	}
+	*entries++
+	if *entries > catalogMaxAttributeEntries {
+		return nil, false
+	}
+	switch value := value.(type) {
+	case nil, bool, float64:
+		return value, true
+	case string:
+		if len(value) > 253 || !inventoryMetadata(value) || credentialScalarContainsInlineMaterial(value) {
+			return nil, false
+		}
+		return value, true
+	case []any:
+		out := make([]any, len(value))
+		for i, item := range value {
+			normalized, ok := sanitizeCatalogAttribute(item, depth+1, entries)
+			if !ok {
+				return nil, false
+			}
+			out[i] = normalized
+		}
+		return out, true
+	case map[string]any:
+		out := make(map[string]any, len(value))
+		for key, item := range value {
+			if !validCatalogAttributeKey(key) {
+				return nil, false
+			}
+			normalized, ok := sanitizeCatalogAttribute(item, depth+1, entries)
+			if !ok {
+				return nil, false
+			}
+			out[key] = normalized
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
+func catalogStoredValuesForWrite(r catalogRow, schema *SkillPluginCatalogSchema) (catalogStoredValues, bool) {
+	fields := catalogFieldsFor(r.Kind, schema)
+	details := make(map[string]string, len(r.Details))
+	attributes := make(map[string]any, len(r.Attributes)+len(r.Details))
+	entries := 0
+	for key, value := range r.Details {
+		if fields[key] {
+			details[key] = value
+			continue
+		}
+		if !validCatalogAttributeKey(key) {
+			return catalogStoredValues{}, false
+		}
+		normalized, ok := sanitizeCatalogAttribute(value, 0, &entries)
+		if !ok {
+			return catalogStoredValues{}, false
+		}
+		attributes[key] = normalized
+	}
+	for key, value := range r.Attributes {
+		if fields[key] || !validCatalogAttributeKey(key) {
+			return catalogStoredValues{}, false
+		}
+		normalized, ok := sanitizeCatalogAttribute(value, 0, &entries)
+		if !ok {
+			return catalogStoredValues{}, false
+		}
+		if existing, exists := attributes[key]; exists {
+			if !reflect.DeepEqual(existing, normalized) {
+				return catalogStoredValues{}, false
+			}
+			continue
+		}
+		attributes[key] = normalized
+	}
+	stored := catalogStoredValues{Details: details, Attributes: attributes}
+	if len(details) == 0 {
+		stored.Details = nil
+	}
+	if len(attributes) == 0 {
+		stored.Attributes = nil
+	}
+	raw, err := json.Marshal(catalogStoredValuesMap(stored))
+	return stored, err == nil && len(raw) <= catalogMaxStoredBytes
+}
+
+func catalogStoredValuesFromJSON(raw []byte, kind string, schema *SkillPluginCatalogSchema) (catalogStoredValues, error) {
+	var envelope struct {
+		Details    map[string]string `json:"details"`
+		Attributes map[string]any    `json:"attributes"`
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &object); err != nil {
+		return catalogStoredValues{}, err
+	}
+	if detailsRaw, hasDetails := object["details"]; hasDetails && len(object) <= 2 {
+		if attrsRaw, hasAttributes := object["attributes"]; hasAttributes {
+			if (string(detailsRaw) == "null" || len(detailsRaw) == 0 || detailsRaw[0] == '{') &&
+				(string(attrsRaw) == "null" || len(attrsRaw) == 0 || attrsRaw[0] == '{') {
+				if err := json.Unmarshal(raw, &envelope); err != nil {
+					return catalogStoredValues{}, err
+				}
+				flat := make(map[string]any, len(envelope.Details)+len(envelope.Attributes))
+				for key, value := range envelope.Details {
+					flat[key] = value
+				}
+				for key, value := range envelope.Attributes {
+					if _, exists := flat[key]; exists {
+						return catalogStoredValues{}, errors.New("duplicate_catalog_attribute")
+					}
+					flat[key] = value
+				}
+				flattened, err := json.Marshal(flat)
+				if err != nil {
+					return catalogStoredValues{}, err
+				}
+				return catalogStoredValuesFromJSON(flattened, kind, schema)
+			}
+		}
+	}
+	var flat map[string]any
+	flat = make(map[string]any, len(object))
+	for key, value := range object {
+		var decoded any
+		if err := json.Unmarshal(value, &decoded); err != nil {
+			return catalogStoredValues{}, err
+		}
+		flat[key] = decoded
+	}
+	fields := catalogFieldsFor(kind, schema)
+	stored := catalogStoredValues{Details: make(map[string]string), Attributes: make(map[string]any)}
+	for key, value := range flat {
+		if fields[key] {
+			text, ok := value.(string)
+			if !ok {
+				continue
+			}
+			stored.Details[key] = text
+			continue
+		}
+		if !validCatalogAttributeKey(key) {
+			continue
+		}
+		entries := 0
+		normalized, ok := sanitizeCatalogAttribute(value, 0, &entries)
+		if !ok {
+			continue
+		}
+		stored.Attributes[key] = normalized
+		if text, ok := normalized.(string); ok {
+			// Preserve the legacy response shape for clients that rendered
+			// arbitrary string attributes through Details, while retaining the
+			// value in Attributes so a read/write cycle cannot lose it.
+			stored.Details[key] = text
+		}
+	}
+	if len(stored.Details) == 0 {
+		stored.Details = nil
+	}
+	if len(stored.Attributes) == 0 {
+		stored.Attributes = nil
+	}
+	return stored, nil
 }
 
 var catalogFields = map[string][]string{
@@ -400,8 +588,11 @@ func (h *GatewayHub) HandleResourceCatalog(w http.ResponseWriter, r *http.Reques
 	switch r.Method {
 	case "GET":
 		kind := r.URL.Query().Get("kind")
+		var pluginSchema *SkillPluginCatalogSchema
 		if len(catalogFields[kind]) == 0 {
-			if _, ok := h.resolvePluginCatalogSchema(ctx, a, kind); !ok {
+			var ok bool
+			pluginSchema, ok = h.resolvePluginCatalogSchema(ctx, a, kind)
+			if !ok {
 				catalogHTTP(w, nil, assetIssue(400, "invalid_kind"))
 				return
 			}
@@ -432,19 +623,13 @@ func (h *GatewayHub) HandleResourceCatalog(w http.ResponseWriter, r *http.Reques
 			if err = rows.Scan(&item.ID, &item.Kind, &item.Name, &item.Environment, &item.Cluster, &item.Instance, &details, &item.Revision); err != nil {
 				break
 			}
-			if err = json.Unmarshal(details, &item.Details); err != nil {
-				var values map[string]any
-				if err = json.Unmarshal(details, &values); err != nil {
-					break
-				}
-				item.Details = catalogStringDetails(values)
-				item.Attributes = make(map[string]any)
-				for key, value := range values {
-					if _, ok := value.(string); !ok {
-						item.Attributes[key] = value
-					}
-				}
+			stored, parseErr := catalogStoredValuesFromJSON(details, item.Kind, pluginSchema)
+			if parseErr != nil {
+				err = parseErr
+				break
 			}
+			item.Details = stored.Details
+			item.Attributes = stored.Attributes
 			out = append(out, item)
 		}
 		if err == nil {
@@ -471,14 +656,24 @@ func (h *GatewayHub) HandleResourceCatalog(w http.ResponseWriter, r *http.Reques
 		}
 		var identity string
 		var valid bool
-		if pluginSchema != nil {
-			identity, valid = pluginCatalogIdentity(pluginSchema, catalogRow{
-				Kind: req.Kind, Details: catalogIdentityDetails(req.Kind, catalogAttributeMap(req.catalogRow), pluginSchema),
-			})
-		} else {
-			identity, valid = catalogIdentity(catalogRow{
-				Kind: req.Kind, Details: catalogIdentityDetails(req.Kind, catalogAttributeMap(req.catalogRow), nil),
-			})
+		var stored catalogStoredValues
+		if req.Op != "delete" {
+			var ok bool
+			stored, ok = catalogStoredValuesForWrite(req.catalogRow, pluginSchema)
+			if !ok {
+				catalogHTTP(w, nil, assetIssue(400, "invalid_asset_details"))
+				return
+			}
+			values := catalogStoredValuesMap(stored)
+			if pluginSchema != nil {
+				identity, valid = pluginCatalogIdentity(pluginSchema, catalogRow{
+					Kind: req.Kind, Details: catalogIdentityDetails(req.Kind, values, pluginSchema),
+				})
+			} else {
+				identity, valid = catalogIdentity(catalogRow{
+					Kind: req.Kind, Details: catalogIdentityDetails(req.Kind, values, nil),
+				})
+			}
 		}
 		if req.Op != "delete" && (!valid || !catalogText(req.Name, false) || !catalogText(req.Environment, true) || ((req.Cluster != "" || req.Instance != "") && (!monitorID(req.Cluster) || !monitorID(req.Instance)))) {
 			catalogHTTP(w, nil, assetIssue(400, "invalid_asset_details"))
@@ -527,7 +722,7 @@ func (h *GatewayHub) HandleResourceCatalog(w http.ResponseWriter, r *http.Reques
 					return assetIssue(403, "inventory_forbidden")
 				}
 			}
-			b, _ := json.Marshal(catalogAttributeMap(req.catalogRow))
+			b, _ := json.Marshal(catalogStoredValuesMap(stored))
 			var res sql.Result
 			if req.Op == "create" {
 				res, e = tx.Exec(gatewayUpsertSQL(gatewayUpsert{insert: "INSERT INTO inventory_resource_catalog(id,kind,cluster,instance,created_by,name,environment,details,identity_key,revision) VALUES(?,?,?,?,?,?,?,?,?,1)", doNothing: true}), req.ID, req.Kind, req.Cluster, req.Instance, a.UserID, req.Name, req.Environment, string(b), identity)

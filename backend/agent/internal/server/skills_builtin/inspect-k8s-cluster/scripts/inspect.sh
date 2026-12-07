@@ -35,7 +35,16 @@ from datetime import datetime, timezone
 
 MAX_PAYLOAD_BYTES = 200 * 1024  # spec L28 单条产物硬上限 256 KiB，预留保护余量
 HARD_CAP_BYTES = 256 * 1024  # spec L28 单条产物硬上限（整条 stdout，含 Markdown 正文）
-TRIM_LIST_KEYS = ("abnormal_pods", "unready_workloads", "checks", "node_usage", "pod_usage", "namespace_usage", "asset_inventory")
+TRIM_LIST_KEYS = (
+    "abnormal_pods",
+    "unready_workloads",
+    "checks",
+    "node_usage",
+    "pod_usage",
+    "namespace_usage",
+    "workload_inventory",
+    "batch_inventory",
+)
 
 def _target_identity():
     """消费平台注入的目标身份（monitor_engine_runner.go:938-953）；缺失时保持 null，不编造。"""
@@ -129,7 +138,11 @@ def krun(args, timeout=25):
         return None, str(e)
 
 def parse_cpu_millicores(tok):
-    tok = tok.strip()
+    if tok is None:
+        return None
+    tok = str(tok).strip()
+    if not tok:
+        return None
     if tok.endswith("n"):
         return int(round(float(tok[:-1]) / 1e6))
     if tok.endswith("u"):
@@ -139,7 +152,11 @@ def parse_cpu_millicores(tok):
     return int(round(float(tok) * 1000))
 
 def parse_mem_bytes(tok):
-    tok = tok.strip()
+    if tok is None:
+        return None
+    tok = str(tok).strip()
+    if not tok:
+        return None
     units = (("Ki", 1024), ("Mi", 1024 ** 2), ("Gi", 1024 ** 3), ("Ti", 1024 ** 4), ("K", 1000), ("M", 1000 ** 2), ("G", 1000 ** 3), ("T", 1000 ** 4))
     for suf, mult in units:
         if tok.endswith(suf):
@@ -254,8 +271,8 @@ for n in nodes:
     if any(conds.get(key) == "True" for key in ("MemoryPressure", "DiskPressure", "PIDPressure")):
         pressured_nodes.append(name)
     alloc = (n.get("status") or {}).get("allocatable") or {}
-    cpu = parse_quantity(alloc.get("cpu"))
-    memory = parse_quantity(alloc.get("memory"))
+    cpu = parse_cpu_millicores(alloc.get("cpu"))
+    memory = parse_mem_bytes(alloc.get("memory"))
     pod_capacity = parse_quantity(alloc.get("pods"))
     if cpu is None or memory is None or pod_capacity is None:
         node_capacity_complete = False
@@ -298,24 +315,35 @@ workloads = ((wl_doc or {}).get("items") or [])
 def controller_inventory_row(w):
     meta = w.get("metadata") or {}
     spec = w.get("spec") or {}
-    status = w.get("status") or {}
+    raw_status = w.get("status")
+    status = raw_status if isinstance(raw_status, dict) else {}
+    status_present = isinstance(raw_status, dict)
     kind = w.get("kind", "")
+
+    def status_count(key):
+        value = status.get(key)
+        if value is not None:
+            return value
+        return 0 if status_present else None
+
     if kind == "DaemonSet":
-        desired = status.get("desiredNumberScheduled")
-        ready = status.get("numberReady")
+        desired = status_count("desiredNumberScheduled")
+        ready = status_count("numberReady")
         available = status.get("numberAvailable")
-        updated = status.get("updatedNumberScheduled")
+        updated = status_count("updatedNumberScheduled")
     else:
         desired = spec.get("replicas")
-        ready = status.get("readyReplicas")
+        if desired is None:
+            desired = 1
+        ready = status_count("readyReplicas")
         available = status.get("availableReplicas")
-        updated = status.get("updatedReplicas")
-    values = (desired, ready, available, updated)
-    known = all(isinstance(value, (int, float)) for value in values)
-    if not known:
-        health = "unknown"
-    elif desired == 0 and ready == 0:
+        updated = status_count("updatedReplicas")
+    values = (desired, ready, updated)
+    known = status_present and all(isinstance(value, (int, float)) for value in values)
+    if desired == 0 and ready in (None, 0):
         health = "scaled-to-zero"
+    elif not known:
+        health = "unknown"
     elif ready < desired or (available is not None and available < desired):
         health = "warning"
     else:
@@ -457,10 +485,8 @@ if usage_nodes:
     usage_metrics.append({"key": "k8s_node_cpu_millicores", "label": "节点 CPU 合计", "value": sum(n["cpu_millicores"] for n in usage_nodes), "unit": "m", "status": "pass"})
     usage_metrics.append({"key": "k8s_node_memory_bytes", "label": "节点内存合计", "value": sum(n["memory_bytes"] for n in usage_nodes), "unit": "B", "status": "pass"})
     if node_capacity_complete and node_capacity_cpu > 0:
-        usage_metrics.append({"key": "node_cpu_cap", "label": "节点可分配 CPU 总量", "value": node_capacity_cpu, "unit": "m", "status": "pass"})
         usage_metrics.append({"key": "node_cpu_pct", "label": "节点 CPU 使用率", "value": round(sum(n["cpu_millicores"] for n in usage_nodes) / node_capacity_cpu * 100, 1), "unit": "%", "status": "pass"})
     if node_capacity_complete and node_capacity_memory > 0:
-        usage_metrics.append({"key": "node_mem_cap", "label": "节点可分配内存总量", "value": node_capacity_memory, "unit": "B", "status": "pass"})
         usage_metrics.append({"key": "node_mem_pct", "label": "节点内存使用率", "value": round(sum(n["memory_bytes"] for n in usage_nodes) / node_capacity_memory * 100, 1), "unit": "%", "status": "pass"})
 if usage_pods:
     usage_metrics.append({"key": "k8s_pod_cpu_millicores", "label": "Pod CPU 合计", "value": usage_pods["cpu_millicores"], "unit": "m", "status": "pass"})

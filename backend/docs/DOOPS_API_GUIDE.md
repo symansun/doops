@@ -28,7 +28,7 @@
 
 若数据库文件损坏或资产表在运行期被人为删除，台账接口仍会 fail-closed 返回 `503`（例如 `machine_inventory_unavailable`）；变更前建议做好数据库备份，回滚时需评估备份时点之后的资产写入。
 
-`GET /v1/assets/catalog?kind=database|website|image` 返回当前可见的 `records`。POST 的 `op=create/update/delete` 分别创建、修改、移除台账元数据，更新及移除需传 `id` 与 `revision`。`details` 按类型分别为 `engine,host,port,database`、`scheme,domain,path`、`registry,repository,version`，不接收认证材料。未绑定目标只对创建者可见，绑定后按目标授权共享；同一范围内不可重复登记相同资源标识。
+`GET /v1/assets/catalog?kind=database|website|image` 返回当前可见的 `records`。POST 的 `op=create/update/delete` 分别创建、修改、移除台账元数据，更新及移除需传 `id` 与 `revision`。`details` 按类型分别为 `engine,host,port,database`、`scheme,domain,path`、`registry,repository,version`，动态插件目录字段通过 `attributes` 返回。目录字段仅允许受声明 Schema 或属性键规则约束的非敏感 JSON 值，拒绝内联凭据、敏感字段名、过深嵌套和超大载荷，不接收认证材料。历史平面 `details` JSON 仍可读取，动态字符串属性为兼容旧客户端会同时出现在 `details` 和 `attributes`。未绑定目标只对创建者可见，绑定后按目标授权共享；同一范围内不可重复登记相同资源标识。
 
 `GET /v1/assets/cluster-profiles` 返回可见集群基本资料；POST 接受 `create/update/delete/unlink`。待接入资料确认关联使用集群接口 `action=attach`，要求是创建者、具有对应目标授权且来源尚未纳管，仍执行现场验证。删除已纳管的资料须先解除来源关联。
 

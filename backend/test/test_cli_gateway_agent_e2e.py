@@ -471,6 +471,36 @@ def e2e_stack(
             break
     assert token, f"could not parse token from gateway output: {token_res.stdout!r}"
 
+    enrollment_res = subprocess.run(
+        [
+            str(built_binaries.gateway),
+            "enroll",
+            "create",
+            "-cluster",
+            CLUSTER,
+            "-instance",
+            INSTANCE,
+            "-db",
+            str(db_path),
+        ],
+        env=gw_env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert enrollment_res.returncode == 0, (
+        f"enrollment create failed: {enrollment_res.stdout}\n{enrollment_res.stderr}"
+    )
+    enrollment_token = ""
+    for line in enrollment_res.stdout.splitlines():
+        if line.startswith("token="):
+            enrollment_token = line.split("=", 1)[1].strip()
+            break
+    assert enrollment_token, (
+        f"could not parse enrollment token from gateway output: "
+        f"{enrollment_res.stdout!r}"
+    )
+
     gateway_log = run_dir / "gateway.log"
     agent_log = run_dir / "agent.log"
     gw_proc: subprocess.Popen[bytes] | None = None
@@ -530,6 +560,7 @@ def e2e_stack(
         )
         agent_env["DOOPS_WORKSPACE_ROOT"] = str(workspace_root)
         agent_env["DOOPS_AGENT_SKILLS_ROOT"] = str(agent_skills_root)
+        agent_env["DOOPS_AGENT_ENROLL_TOKEN"] = enrollment_token
 
         agent_proc = subprocess.Popen(
             [

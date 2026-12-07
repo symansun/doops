@@ -56,7 +56,13 @@ func (h *GatewayHub) StartMonitorRunner(tickInterval time.Duration) {
 		ticker := time.NewTicker(tickInterval)
 		defer ticker.Stop()
 		for range ticker.C {
-			h.RunDueMonitorSchedules(context.Background(), time.Now().UTC())
+			if !h.monitorRunnerRunning.CompareAndSwap(false, true) {
+				continue
+			}
+			go func() {
+				defer h.monitorRunnerRunning.Store(false)
+				h.RunDueMonitorSchedules(context.Background(), time.Now().UTC())
+			}()
 		}
 	}()
 	log.Printf("[gateway] periodic monitor runner started (tick=%s)", tickInterval)
@@ -73,11 +79,17 @@ func (h *GatewayHub) RunDueMonitorSchedules(ctx context.Context, now time.Time) 
 		return nil
 	}
 	runs := make([]monitorRunRecord, 0, len(due))
+	var (
+		wg sync.WaitGroup
+		mu sync.Mutex
+	)
 	for _, sched := range due {
 		if _, busy := h.monitorRunning.LoadOrStore(sched.ID, true); busy {
 			continue
 		}
-		func(s monitorScheduleRecord) {
+		wg.Add(1)
+		go func(s monitorScheduleRecord) {
+			defer wg.Done()
 			defer h.monitorRunning.Delete(s.ID)
 			runCtx, cancel := context.WithTimeout(ctx, monitorScheduleRunTimeout)
 			defer cancel()
@@ -101,9 +113,15 @@ func (h *GatewayHub) RunDueMonitorSchedules(ctx context.Context, now time.Time) 
 				log.Printf("[gateway] scheduled monitor run failed (schedule=%s): %v", s.ID, err)
 				return
 			}
+			mu.Lock()
 			runs = append(runs, run)
+			mu.Unlock()
 		}(sched)
 	}
+	wg.Wait()
+	sort.Slice(runs, func(i, j int) bool {
+		return runs[i].ScheduleID < runs[j].ScheduleID
+	})
 	return runs
 }
 

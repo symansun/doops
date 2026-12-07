@@ -167,3 +167,51 @@ func TestCatalogBusinessWorkflows(t *testing.T) {
 	call(f.user, "catalog", map[string]any{"kind": "repository", "op": "delete", "id": repoID, "revision": 1}, 200)
 	call(f.user, "catalog", map[string]any{"kind": "repository", "op": "delete", "id": pubID, "revision": 1}, 200)
 }
+
+func TestCatalogDynamicAttributesStayBoundedAndRoundTrip(t *testing.T) {
+	stored, ok := catalogStoredValuesForWrite(catalogRow{
+		Kind: "database",
+		Details: map[string]string{
+			"engine": "PostgreSQL",
+			"host":   "db.example.test",
+			"port":   "5432",
+			"tier":   "gold",
+		},
+		Attributes: map[string]any{
+			"replicas":  float64(3),
+			"placement": map[string]any{"zone": "a"},
+		},
+	}, nil)
+	if !ok {
+		t.Fatal("valid dynamic attributes were rejected")
+	}
+	raw, err := json.Marshal(catalogStoredValuesMap(stored))
+	if err != nil {
+		t.Fatal(err)
+	}
+	roundTrip, err := catalogStoredValuesFromJSON(raw, "database", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if roundTrip.Details["tier"] != "gold" {
+		t.Fatalf("dynamic string detail was not preserved: %#v", roundTrip.Details)
+	}
+	if got, ok := roundTrip.Attributes["replicas"].(float64); !ok || got != 3 {
+		t.Fatalf("dynamic numeric attribute was not preserved: %#v", roundTrip.Attributes)
+	}
+	if _, ok := roundTrip.Attributes["placement"]; !ok {
+		t.Fatalf("dynamic nested attribute was not preserved: %#v", roundTrip.Attributes)
+	}
+
+	if _, ok := catalogStoredValuesForWrite(catalogRow{
+		Kind: "database",
+		Details: map[string]string{
+			"engine": "PostgreSQL",
+			"host":   "db.example.test",
+			"port":   "5432",
+		},
+		Attributes: map[string]any{"token": "synthetic-secret-canary"},
+	}, nil); ok {
+		t.Fatal("sensitive attribute was accepted")
+	}
+}

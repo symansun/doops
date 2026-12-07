@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -74,6 +75,7 @@ type GatewayHub struct {
 
 	credentialMutationLocks sync.Map
 	monitorRunning          sync.Map
+	monitorRunnerRunning    atomic.Bool
 	loginFailures           *loginFailureLimiter
 	securityAudit           *securityAuditLimiter
 	webhook                 *webhookDispatcher
