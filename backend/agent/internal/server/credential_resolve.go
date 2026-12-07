@@ -41,7 +41,7 @@ func (h *GatewayHub) resolveExplicitCredentials(
 	if len(names) == 0 && !autoDatabase && !autoHelm {
 		return nil, nil
 	}
-	if !h.store.UserCanUseTarget(auth.UserID, cluster, instance) {
+	if !h.credentialStore.UserCanUseTarget(auth.UserID, cluster, instance) {
 		return nil, ErrCredentialForbidden
 	}
 	var targetEntries []CredentialListEntry
@@ -50,7 +50,7 @@ func (h *GatewayHub) resolveExplicitCredentials(
 		if targetEntriesLoaded {
 			return targetEntries, nil
 		}
-		entries, err := h.store.ListCredentialAccess(auth.UserID, cluster, instance)
+		entries, err := h.credentialStore.ListCredentialAccess(auth.UserID, cluster, instance)
 		if err != nil {
 			return nil, err
 		}
@@ -108,7 +108,7 @@ func (h *GatewayHub) resolveExplicitCredentials(
 		if len(names) == 0 {
 			// Discovery only lists promoted credentials; report an unpromoted
 			// database binding as a lifecycle gap, not a missing binding.
-			unpromoted, err := h.store.HasUnpromotedDatabaseBinding(cluster, instance)
+			unpromoted, err := h.credentialStore.HasUnpromotedDatabaseBinding(cluster, instance)
 			if err != nil {
 				return nil, err
 			}
@@ -131,7 +131,7 @@ func (h *GatewayHub) resolveExplicitCredentials(
 		} else {
 			request.Credential = name
 		}
-		resolved, err := h.store.AuthorizeCredentialUse(request)
+		resolved, err := h.credentialStore.AuthorizeCredentialUse(request)
 		if err != nil {
 			if errors.Is(err, ErrCredentialAmbiguous) {
 				if entries, listErr := loadTargetEntries(); listErr == nil {
@@ -342,7 +342,7 @@ func (h *GatewayHub) materializeExplicitCredentialApply(
 		// The audit carries only validated identifiers: a scope whose
 		// cluster/instance is request text keeps them and its scope JSON out.
 		target := credentialTargetAudit(item.Reference.Scope, item.Authorized.Grant.ID)
-		auditID, err := h.store.StartAudit(AuditEvent{
+		auditID, err := h.credentialStore.StartAudit(AuditEvent{
 			Cluster: target.Cluster, Instance: target.Instance,
 			CredentialID: item.Authorized.Resource.ID, VersionID: item.Authorized.Version.ID,
 			GrantID: item.Authorized.Grant.ID, Scope: target.Scope,
@@ -359,7 +359,7 @@ func (h *GatewayHub) materializeExplicitCredentialApply(
 			item.Authorized.Version.ID, item.Authorized.Grant.ID, item.Reference,
 		)
 		if err != nil {
-			_ = h.store.FinishAudit(auditID, AuditFinish{
+			_ = h.credentialStore.FinishAudit(auditID, AuditFinish{
 				Status: "error", Error: credentialOperationErrorCategory(err), EndedAt: time.Now().UTC(),
 			})
 			_ = h.rollbackCredentialPrepare(ctx, preparation.completed)
@@ -369,7 +369,7 @@ func (h *GatewayHub) materializeExplicitCredentialApply(
 			Materialization: materialization, Item: item, SessionID: sessionID,
 		}
 		preparation.completed = append(preparation.completed, completed)
-		if err := h.store.RecordCredentialVerification(CredentialVerification{
+		if err := h.credentialStore.RecordCredentialVerification(CredentialVerification{
 			CredentialID: item.Authorized.Resource.ID, VersionID: item.Authorized.Version.ID,
 			GrantID: item.Authorized.Grant.ID, Use: item.Reference.Scope.Use,
 			Request: request, Evidence: materialization,
@@ -377,7 +377,7 @@ func (h *GatewayHub) materializeExplicitCredentialApply(
 			_ = h.rollbackCredentialPrepare(ctx, preparation.completed)
 			return credentialApplyPreparation{}, err
 		}
-		if err := h.store.FinishAudit(auditID, AuditFinish{
+		if err := h.credentialStore.FinishAudit(auditID, AuditFinish{
 			Status: "success", Scope: target.Scope, ResourceVersion: materialization.ResourceVersion,
 			Digest: materialization.Digest, EndedAt: time.Now().UTC(),
 		}); err != nil {
@@ -448,7 +448,7 @@ func (h *GatewayHub) rollbackCredentialPrepare(ctx context.Context, completed []
 			}
 			continue
 		}
-		previous, err := h.store.CredentialVersionByID(request.CredentialID, entry.Materialization.PreviousVersionID)
+		previous, err := h.credentialStore.CredentialVersionByID(request.CredentialID, entry.Materialization.PreviousVersionID)
 		if err != nil {
 			rollbackErr = err
 			continue

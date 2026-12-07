@@ -27,7 +27,7 @@ func (h *GatewayHub) cleanupCredentialVersion(ctx context.Context, request Crede
 	if _, err := h.RunInternalToolCall(withoutReconnectWait(ctx), request.Cluster, request.Instance, "doops_credential_cleanup", arguments); err != nil {
 		return err
 	}
-	return h.store.MarkCredentialMaterializationCleaned(request)
+	return h.credentialStore.MarkCredentialMaterializationCleaned(request)
 }
 
 func (h *GatewayHub) cleanupCredentialMaterializationContext(
@@ -46,7 +46,7 @@ func (h *GatewayHub) cleanupCredentialMaterializationContext(
 	if _, err := h.RunInternalToolCall(withoutReconnectWait(ctx), request.Cluster, request.Instance, "doops_credential_cleanup", arguments); err != nil {
 		return err
 	}
-	return h.store.MarkCredentialMaterializationContextCleaned(request)
+	return h.credentialStore.MarkCredentialMaterializationContextCleaned(request)
 }
 
 func (h *GatewayHub) cleanupCredentialGrantMaterializations(
@@ -54,7 +54,7 @@ func (h *GatewayHub) cleanupCredentialGrantMaterializations(
 	credentialID string,
 	grantID string,
 ) error {
-	materializations, err := h.store.CredentialMaterializations(credentialID, "", grantID)
+	materializations, err := h.credentialStore.CredentialMaterializations(credentialID, "", grantID)
 	if err != nil {
 		return err
 	}
@@ -88,7 +88,7 @@ func (h *GatewayHub) cleanupCredentialMaterializationContexts(
 // target that still holds a context of the credential needing a cleanup. It is
 // best effort: a failed read returns no targets and the caller still fails.
 func (h *GatewayHub) uncleanedCredentialTargets(credentialID string) []string {
-	records, err := h.store.CredentialMaterializations(credentialID, "", "")
+	records, err := h.credentialStore.CredentialMaterializations(credentialID, "", "")
 	if err != nil {
 		return nil
 	}

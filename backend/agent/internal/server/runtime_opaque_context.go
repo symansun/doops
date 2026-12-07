@@ -191,7 +191,7 @@ func (h *GatewayHub) prepareSkillRuntimeOpaqueCredentials(
 	sessionID string,
 	inputs map[string]string,
 ) (map[string]string, func(), error) {
-	if h == nil || h.store == nil || len(inputs) == 0 {
+	if h == nil || h.credentialStore == nil || len(inputs) == 0 {
 		return nil, func() {}, nil
 	}
 	manifest := decodeStoredSkillUIManifest(sk.UIManifestJSON)
@@ -225,7 +225,7 @@ func (h *GatewayHub) prepareSkillRuntimeOpaqueCredentials(
 			// Scheduled/system runs resolve bound active opaque credentials on the target.
 			continue
 		}
-		resolved, err := h.store.AuthorizeCredentialUse(CredentialUseRequest{
+		resolved, err := h.credentialStore.AuthorizeCredentialUse(CredentialUseRequest{
 			ActorID:    actorID,
 			Credential: credName,
 			Scope: CredentialGrantScope{

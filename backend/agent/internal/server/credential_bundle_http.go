@@ -24,12 +24,12 @@ func (h *GatewayHub) HandleCredentialBundles(w http.ResponseWriter, r *http.Requ
 			http.Error(w, "credential bundle name is required", http.StatusBadRequest)
 			return
 		}
-		bundle, err := h.store.ResolveCredentialBundle(auth.UserID, name)
+		bundle, err := h.credentialStore.ResolveCredentialBundle(auth.UserID, name)
 		if err != nil {
 			http.Error(w, credentialErrorCategory(err), credentialHTTPStatus(err))
 			return
 		}
-		if bundle.Scope == CredentialScopePlatform && !h.store.UserIsPlatformAdmin(auth.UserID) {
+		if bundle.Scope == CredentialScopePlatform && !h.credentialStore.UserIsPlatformAdmin(auth.UserID) {
 			http.Error(w, credentialErrorCategory(ErrCredentialBundleNotFound), http.StatusNotFound)
 			return
 		}
@@ -40,7 +40,7 @@ func (h *GatewayHub) HandleCredentialBundles(w http.ResponseWriter, r *http.Requ
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if body.Scope == CredentialScopePlatform && !h.store.UserIsPlatformAdmin(auth.UserID) {
+		if body.Scope == CredentialScopePlatform && !h.credentialStore.UserIsPlatformAdmin(auth.UserID) {
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
@@ -54,7 +54,7 @@ func (h *GatewayHub) HandleCredentialBundles(w http.ResponseWriter, r *http.Requ
 		if !ok {
 			return
 		}
-		bundle, err := h.store.CreateCredentialBundleAudited(CredentialBundleCreateRequest{
+		bundle, err := h.credentialStore.CreateCredentialBundleAudited(CredentialBundleCreateRequest{
 			Name: body.Name, Scope: body.Scope, OwnerID: ownerID, CreatedBy: auth.UserID, Items: body.Items,
 		}, auditID)
 		if err != nil {

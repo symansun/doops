@@ -66,7 +66,7 @@ func (h *GatewayHub) HandleCredentials(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if body.Scope == CredentialScopePlatform && !h.store.UserIsPlatformAdmin(auth.UserID) {
+		if body.Scope == CredentialScopePlatform && !h.credentialStore.UserIsPlatformAdmin(auth.UserID) {
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
@@ -80,7 +80,7 @@ func (h *GatewayHub) HandleCredentials(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		resource, err := h.store.CreateCredentialAudited(CredentialCreateRequest{
+		resource, err := h.credentialStore.CreateCredentialAudited(CredentialCreateRequest{
 			Name: body.Name, Scope: body.Scope, Type: body.Type, OwnerID: ownerID, CreatedBy: auth.UserID,
 		}, auditID)
 		if err != nil {
@@ -106,7 +106,7 @@ func (h *GatewayHub) HandleCredential(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	resource, err := h.store.CredentialByID(id)
+	resource, err := h.credentialStore.CredentialByID(id)
 	if err != nil {
 		http.Error(w, credentialErrorCategory(err), credentialHTTPStatus(err))
 		return
@@ -126,7 +126,7 @@ func (h *GatewayHub) HandleCredential(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		if !h.store.UserIsPlatformAdmin(auth.UserID) &&
+		if !h.credentialStore.UserIsPlatformAdmin(auth.UserID) &&
 			(resource.Scope != CredentialScopePersonal || resource.OwnerID != auth.UserID) {
 			writeJSONHTTP(w, credentialTargetListEntry{
 				ID:        resource.ID,
@@ -168,13 +168,13 @@ func (h *GatewayHub) handleCredentialHistory(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !h.store.UserIsPlatformAdmin(auth.UserID) &&
+	if !h.credentialStore.UserIsPlatformAdmin(auth.UserID) &&
 		(resource.Scope != CredentialScopePersonal || resource.OwnerID != auth.UserID) {
 		http.NotFound(w, r)
 		return
 	}
 	if grants {
-		entries, err := h.store.CredentialGrants(resource.ID)
+		entries, err := h.credentialStore.CredentialGrants(resource.ID)
 		if err != nil {
 			http.Error(w, "credential_metadata_unavailable", http.StatusInternalServerError)
 			return
@@ -182,7 +182,7 @@ func (h *GatewayHub) handleCredentialHistory(w http.ResponseWriter, r *http.Requ
 		writeJSONHTTP(w, map[string]interface{}{"grants": entries})
 		return
 	}
-	versions, err := h.store.CredentialVersions(resource.ID)
+	versions, err := h.credentialStore.CredentialVersions(resource.ID)
 	if err != nil {
 		http.Error(w, "credential_metadata_unavailable", http.StatusInternalServerError)
 		return
@@ -215,7 +215,7 @@ func (h *GatewayHub) handleCredentialPayload(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	defer unlock()
-	if h.store.validateUserTokenAuth(auth) != nil || !h.canRotateCredential(auth.UserID, resource) {
+	if h.credentialStore.validateUserTokenAuth(auth) != nil || !h.canRotateCredential(auth.UserID, resource) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -224,7 +224,7 @@ func (h *GatewayHub) handleCredentialPayload(w http.ResponseWriter, r *http.Requ
 		clear(payload)
 		return
 	}
-	version, err := h.store.PutCredentialVersionAudited(CredentialVersionPutRequest{
+	version, err := h.credentialStore.PutCredentialVersionAudited(CredentialVersionPutRequest{
 		CredentialID: resource.ID, Payload: payload, CreatedBy: auth.UserID,
 	}, auditID)
 	clear(payload)
@@ -247,7 +247,7 @@ func (h *GatewayHub) handleCredentialGrants(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	defer releaseCredentialLocks()
-	if h.store.validateUserTokenAuth(auth) != nil {
+	if h.credentialStore.validateUserTokenAuth(auth) != nil {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -258,11 +258,11 @@ func (h *GatewayHub) handleCredentialGrants(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		if resource.Scope == CredentialScopePersonal {
-			if resource.OwnerID != auth.UserID && !h.store.UserIsPlatformAdmin(auth.UserID) {
+			if resource.OwnerID != auth.UserID && !h.credentialStore.UserIsPlatformAdmin(auth.UserID) {
 				http.Error(w, "Forbidden", http.StatusForbidden)
 				return
 			}
-		} else if !h.store.UserIsPlatformAdmin(auth.UserID) {
+		} else if !h.credentialStore.UserIsPlatformAdmin(auth.UserID) {
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
@@ -279,7 +279,7 @@ func (h *GatewayHub) handleCredentialGrants(w http.ResponseWriter, r *http.Reque
 		if !ok {
 			return
 		}
-		grant, err := h.store.BeginCredentialGrantRevocation(resource.ID, body.GrantID, auth.UserID)
+		grant, err := h.credentialStore.BeginCredentialGrantRevocation(resource.ID, body.GrantID, auth.UserID)
 		if err != nil {
 			_ = h.finishCredentialAudit(auditID, "error", credentialErrorCategory(err))
 			http.Error(w, credentialErrorCategory(err), credentialHTTPStatus(err))
@@ -287,7 +287,7 @@ func (h *GatewayHub) handleCredentialGrants(w http.ResponseWriter, r *http.Reque
 		}
 		target := credentialTargetAudit(grant.Scope, grant.ID)
 		if body.ForceOffline {
-			materializations, err := h.store.CredentialMaterializations(resource.ID, "", grant.ID)
+			materializations, err := h.credentialStore.CredentialMaterializations(resource.ID, "", grant.ID)
 			if err != nil {
 				_ = h.finishCredentialTargetAudit(auditID, target, "error", "credential_cleanup_context_unavailable")
 				http.Error(w, "credential_cleanup_context_unavailable", http.StatusInternalServerError)
@@ -299,7 +299,7 @@ func (h *GatewayHub) handleCredentialGrants(w http.ResponseWriter, r *http.Reque
 				http.Error(w, errCat+": "+strings.Join(online, ", "), http.StatusConflict)
 				return
 			}
-			grant, _, err = h.store.ForceFinalizeOfflineCredentialGrantRevocation(resource.ID, grant.ID, reason, auditID)
+			grant, _, err = h.credentialStore.ForceFinalizeOfflineCredentialGrantRevocation(resource.ID, grant.ID, reason, auditID)
 			if err != nil {
 				_ = h.finishCredentialTargetAudit(auditID, target, "error", credentialErrorCategory(err))
 				http.Error(w, credentialErrorCategory(err), credentialHTTPStatus(err))
@@ -316,7 +316,7 @@ func (h *GatewayHub) handleCredentialGrants(w http.ResponseWriter, r *http.Reque
 			http.Error(w, category, status)
 			return
 		}
-		grant, err = h.store.FinalizeCredentialGrantRevocation(resource.ID, grant.ID, auditID)
+		grant, err = h.credentialStore.FinalizeCredentialGrantRevocation(resource.ID, grant.ID, auditID)
 		if err != nil {
 			category, status := credentialErrorCategory(err), credentialHTTPStatus(err)
 			if errors.Is(err, ErrCredentialCleanupPending) {
@@ -345,15 +345,15 @@ func (h *GatewayHub) handleCredentialGrants(w http.ResponseWriter, r *http.Reque
 	}
 	if resource.Scope == CredentialScopePersonal {
 		if resource.OwnerID == auth.UserID {
-			if !h.store.UserCanUseTarget(auth.UserID, body.Scope.Cluster, body.Scope.Instance) {
+			if !h.credentialStore.UserCanUseTarget(auth.UserID, body.Scope.Cluster, body.Scope.Instance) {
 				http.Error(w, "Forbidden", http.StatusForbidden)
 				return
 			}
-		} else if !h.store.UserIsPlatformAdmin(auth.UserID) {
+		} else if !h.credentialStore.UserIsPlatformAdmin(auth.UserID) {
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
-	} else if !h.store.UserIsPlatformAdmin(auth.UserID) {
+	} else if !h.credentialStore.UserIsPlatformAdmin(auth.UserID) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -369,7 +369,7 @@ func (h *GatewayHub) handleCredentialGrants(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	grant, err := h.store.CreateCredentialGrantAudited(CredentialGrantCreateRequest{
+	grant, err := h.credentialStore.CreateCredentialGrantAudited(CredentialGrantCreateRequest{
 		CredentialID: resource.ID,
 		Scope:        body.Scope,
 		CreatedBy:    auth.UserID,
@@ -397,7 +397,7 @@ func (h *GatewayHub) handleCredentialPromote(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	defer releaseCredentialLocks()
-	if h.store.validateUserTokenAuth(auth) != nil || !h.canRotateCredential(auth.UserID, resource) {
+	if h.credentialStore.validateUserTokenAuth(auth) != nil || !h.canRotateCredential(auth.UserID, resource) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -412,7 +412,7 @@ func (h *GatewayHub) handleCredentialPromote(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	version, err := h.store.CredentialVersionByID(resource.ID, body.VersionID)
+	version, err := h.credentialStore.CredentialVersionByID(resource.ID, body.VersionID)
 	if err != nil {
 		_ = h.finishCredentialAudit(auditID, "error", credentialErrorCategory(err))
 		http.Error(w, credentialErrorCategory(err), credentialHTTPStatus(err))
@@ -423,13 +423,13 @@ func (h *GatewayHub) handleCredentialPromote(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "credential_version_not_staged", http.StatusConflict)
 		return
 	}
-	grants, err := h.store.ActiveCredentialGrants(resource.ID)
+	grants, err := h.credentialStore.ActiveCredentialGrants(resource.ID)
 	if err != nil {
 		_ = h.finishCredentialAudit(auditID, "error", "credential_grants_unavailable")
 		http.Error(w, "credential_grants_unavailable", http.StatusInternalServerError)
 		return
 	}
-	verifications, err := h.store.CredentialVerifications(resource.ID, version.ID)
+	verifications, err := h.credentialStore.CredentialVerifications(resource.ID, version.ID)
 	if err != nil {
 		_ = h.finishCredentialAudit(auditID, "error", "credential_verifications_unavailable")
 		http.Error(w, "credential_verifications_unavailable", http.StatusInternalServerError)
@@ -441,7 +441,7 @@ func (h *GatewayHub) handleCredentialPromote(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "credential_verification_required", http.StatusConflict)
 		return
 	}
-	previous, previousErr := h.store.CredentialVersionByState(resource.ID, CredentialVersionActive)
+	previous, previousErr := h.credentialStore.CredentialVersionByState(resource.ID, CredentialVersionActive)
 	if previousErr != nil && !errors.Is(previousErr, ErrCredentialVersionNotFound) {
 		_ = h.finishCredentialAudit(auditID, "error", credentialErrorCategory(previousErr))
 		http.Error(w, credentialErrorCategory(previousErr), credentialHTTPStatus(previousErr))
@@ -479,7 +479,7 @@ func (h *GatewayHub) handleCredentialPromote(w http.ResponseWriter, r *http.Requ
 		verification.Evidence = evidence
 		applied = append(applied, verification)
 	}
-	if err := h.store.PromoteCredentialVersionAudited(resource.ID, body.VersionID, auth.UserID, auditID); err != nil {
+	if err := h.credentialStore.PromoteCredentialVersionAudited(resource.ID, body.VersionID, auth.UserID, auditID); err != nil {
 		if rollbackErr := h.rollbackCredentialPromotion(r.Context(), resource, previous, previousErr, applied); rollbackErr != nil {
 			_ = h.finishCredentialAudit(auditID, "error", "credential_promotion_outcome_unknown")
 			http.Error(w, "credential_promotion_outcome_unknown", http.StatusBadGateway)
@@ -490,7 +490,7 @@ func (h *GatewayHub) handleCredentialPromote(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if resource.Type == CredentialTypeModelProvider && resource.Scope == CredentialScopePlatform {
-		if policy, pErr := h.store.PlatformModelPolicy(); pErr == nil && policy.SharedCredentialID == resource.ID {
+		if policy, pErr := h.credentialStore.PlatformModelPolicy(); pErr == nil && policy.SharedCredentialID == resource.ID {
 			go h.syncAllConnectedSharedModels(resource.ID)
 		}
 	}
@@ -530,11 +530,11 @@ func (h *GatewayHub) handleCredentialRevoke(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if resource.Scope == CredentialScopePersonal {
-		if resource.OwnerID != auth.UserID && !h.store.UserIsPlatformAdmin(auth.UserID) {
+		if resource.OwnerID != auth.UserID && !h.credentialStore.UserIsPlatformAdmin(auth.UserID) {
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
-	} else if !h.store.UserIsPlatformAdmin(auth.UserID) {
+	} else if !h.credentialStore.UserIsPlatformAdmin(auth.UserID) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -544,7 +544,7 @@ func (h *GatewayHub) handleCredentialRevoke(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	defer releaseCredentialLocks()
-	if h.store.validateUserTokenAuth(auth) != nil {
+	if h.credentialStore.validateUserTokenAuth(auth) != nil {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -566,17 +566,17 @@ func (h *GatewayHub) handleCredentialRevoke(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	if _, err := h.store.BeginCredentialRevocation(resource.ID, auth.UserID); err != nil {
+	if _, err := h.credentialStore.BeginCredentialRevocation(resource.ID, auth.UserID); err != nil {
 		_ = h.finishCredentialAudit(auditID, "error", credentialErrorCategory(err))
 		http.Error(w, credentialErrorCategory(err), credentialHTTPStatus(err))
 		return
 	}
 	if resource.Type == CredentialTypeModelProvider && resource.Scope == CredentialScopePlatform {
-		if cleared, _ := h.store.ClearPlatformSharedModelIfMatches(resource.ID, auth.UserID); cleared {
+		if cleared, _ := h.credentialStore.ClearPlatformSharedModelIfMatches(resource.ID, auth.UserID); cleared {
 			go h.syncAllConnectedSharedModels(resource.ID)
 		}
 	}
-	materializations, err := h.store.CredentialMaterializations(resource.ID, "", "")
+	materializations, err := h.credentialStore.CredentialMaterializations(resource.ID, "", "")
 	if err != nil {
 		_ = h.finishCredentialAudit(auditID, "error", "credential_cleanup_context_unavailable")
 		http.Error(w, "credential_cleanup_context_unavailable", http.StatusInternalServerError)
@@ -589,7 +589,7 @@ func (h *GatewayHub) handleCredentialRevoke(w http.ResponseWriter, r *http.Reque
 			http.Error(w, errCat+": "+strings.Join(online, ", "), http.StatusConflict)
 			return
 		}
-		abandonedTargets, err := h.store.ForceFinalizeOfflineCredentialRevocation(resource.ID, reason, auditID)
+		abandonedTargets, err := h.credentialStore.ForceFinalizeOfflineCredentialRevocation(resource.ID, reason, auditID)
 		if err != nil {
 			_ = h.finishCredentialAudit(auditID, "error", credentialErrorCategory(err))
 			http.Error(w, credentialErrorCategory(err), credentialHTTPStatus(err))
@@ -615,7 +615,7 @@ func (h *GatewayHub) handleCredentialRevoke(w http.ResponseWriter, r *http.Reque
 		http.Error(w, category+": "+strings.Join(unfinished, ", "), status)
 		return
 	}
-	if err := h.store.FinalizeCredentialRevocationAudited(resource.ID, auditID); err != nil {
+	if err := h.credentialStore.FinalizeCredentialRevocationAudited(resource.ID, auditID); err != nil {
 		if errors.Is(err, ErrCredentialCleanupPending) {
 			// Same as for a grant: a use that began before the revocation left a
 			// context after the cleanup ran, so the resource stays revoking.
@@ -644,7 +644,7 @@ func (h *GatewayHub) canViewCredential(
 	cluster string,
 	instance string,
 ) bool {
-	if h.store.UserIsPlatformAdmin(actorID) {
+	if h.credentialStore.UserIsPlatformAdmin(actorID) {
 		return true
 	}
 	if resource.Scope == CredentialScopePersonal && resource.OwnerID == actorID {
@@ -652,10 +652,10 @@ func (h *GatewayHub) canViewCredential(
 	}
 	cluster = strings.TrimSpace(cluster)
 	instance = strings.TrimSpace(instance)
-	if cluster == "" || instance == "" || !h.store.UserCanUseTarget(actorID, cluster, instance) {
+	if cluster == "" || instance == "" || !h.credentialStore.UserCanUseTarget(actorID, cluster, instance) {
 		return false
 	}
-	entries, err := h.store.ListCredentialAccess(actorID, cluster, instance)
+	entries, err := h.credentialStore.ListCredentialAccess(actorID, cluster, instance)
 	if err != nil {
 		return false
 	}
@@ -680,11 +680,11 @@ func (h *GatewayHub) handleCredentialList(w http.ResponseWriter, r *http.Request
 			http.Error(w, "credential target list requires cluster and instance", http.StatusBadRequest)
 			return
 		}
-		if !h.store.UserCanUseTarget(auth.UserID, cluster, instance) {
+		if !h.credentialStore.UserCanUseTarget(auth.UserID, cluster, instance) {
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
-		entries, err := h.store.ListCredentialAccess(auth.UserID, cluster, instance)
+		entries, err := h.credentialStore.ListCredentialAccess(auth.UserID, cluster, instance)
 		if err != nil {
 			http.Error(w, "failed to list target credentials", http.StatusInternalServerError)
 			return
@@ -727,10 +727,10 @@ func (h *GatewayHub) handleCredentialList(w http.ResponseWriter, r *http.Request
 		return
 	}
 	filter := CredentialListFilter{ActorID: auth.UserID}
-	if h.store.UserIsPlatformAdmin(auth.UserID) {
+	if h.credentialStore.UserIsPlatformAdmin(auth.UserID) {
 		filter.ActorID = ""
 	}
-	resources, err := h.store.ListCredentials(filter)
+	resources, err := h.credentialStore.ListCredentials(filter)
 	if err != nil {
 		http.Error(w, "failed to list managed credentials", http.StatusInternalServerError)
 		return
@@ -745,14 +745,14 @@ func (h *GatewayHub) canRotateCredential(actorID string, resource CredentialReso
 	if resource.Scope == CredentialScopePersonal && resource.OwnerID == actorID {
 		return true
 	}
-	return h.store.UserIsPlatformAdmin(actorID)
+	return h.credentialStore.UserIsPlatformAdmin(actorID)
 }
 
 func (h *GatewayHub) canVerifyCredential(actorID string, resource CredentialResource) bool {
 	if resource.Scope == CredentialScopePersonal && resource.OwnerID == actorID {
 		return true
 	}
-	return h.store.UserIsPlatformAdmin(actorID)
+	return h.credentialStore.UserIsPlatformAdmin(actorID)
 }
 
 func credentialPath(path string) (id, operation string, ok bool) {
@@ -819,7 +819,7 @@ func (h *GatewayHub) validateForceOfflineRevocationRequest(actorID string, force
 		}
 		return "", "", 0
 	}
-	if !h.store.UserIsPlatformAdmin(actorID) {
+	if !h.credentialStore.UserIsPlatformAdmin(actorID) {
 		return "", "credential_force_offline_forbidden", http.StatusForbidden
 	}
 	if reason == "" || utf8.RuneCountInString(reason) > 256 {
