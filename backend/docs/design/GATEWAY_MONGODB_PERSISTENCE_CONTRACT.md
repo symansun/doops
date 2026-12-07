@@ -57,8 +57,12 @@ handlers now use `runtimePersistence` (`GatewayHub.runtimeStore`).
 
 Phase 2 has started with `MongoGatewayStore` implementing `auditPersistence`
 (`StartAudit` and `FinishAudit` against `audit_events` plus an atomic
-`system_state` counter). `DOOPS_GATEWAY_STORE=mongodb` remains fail-closed until
-every persistence contract has a MongoDB implementation.
+`system_state` counter), `authPersistence` (`users` and `tokens` documents in the
+`users` collection), and `webhookPersistence` (`ClaimDueWebhookDelivery`,
+`CompleteWebhookDelivery`, `FailWebhookDelivery`, `NextWebhookDueAt`, and
+`PruneWebhookData` on the `outbox` collection). `DOOPS_GATEWAY_STORE=mongodb`
+remains fail-closed until every persistence contract has a MongoDB
+implementation.
 
 ## Target MongoDB collections
 

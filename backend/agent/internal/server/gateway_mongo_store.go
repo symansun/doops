@@ -136,6 +136,10 @@ func validateGatewayMongoRuntimeCollections(names []string) error {
 	return nil
 }
 
+func (s *MongoGatewayStore) decryptSecretWithAAD(ciphertext string, aad []byte) (string, error) {
+	return (*GatewayStore)(nil).decryptSecretWithAAD(ciphertext, aad)
+}
+
 func (s *MongoGatewayStore) Collection(name string) *mongo.Collection {
 	return s.database.Collection(name)
 }
@@ -282,10 +286,24 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 			Options: options.Index().SetName("audit_id_unique").SetUnique(true),
 		})
 	case "outbox":
-		models = append(models, mongo.IndexModel{
-			Keys:    bson.D{{Key: "event.idempotency_key", Value: 1}},
-			Options: options.Index().SetName("event_idempotency_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "event"}}),
-		})
+		models = append(models,
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "event.idempotency_key", Value: 1}},
+				Options: options.Index().SetName("event_idempotency_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "event"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "event.id", Value: 1}},
+				Options: options.Index().SetName("event_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "event"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "endpoint.id", Value: 1}},
+				Options: options.Index().SetName("endpoint_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "endpoint"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "delivery.id", Value: 1}},
+				Options: options.Index().SetName("delivery_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "delivery"}}),
+			},
+		)
 	case "system_state":
 		models = []mongo.IndexModel{
 			{
