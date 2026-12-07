@@ -38,6 +38,11 @@ registrations. The current SQL store satisfies it. This is the first step
 toward replacing the `targets` aggregate without exposing raw SQL handles to
 the Agent registry.
 
+The Skills, MCP servers, plugins, model policy, and target-binding paths now
+use `skillsPersistence` (`GatewayHub.skillsStore`), removing direct `*GatewayStore`
+and `readDB()` coupling from those HTTP and delivery paths while keeping the
+SQL store implementation behind the contract.
+
 ## Target MongoDB collections
 
 The 81-table SQL schema is the source coverage boundary, not the target

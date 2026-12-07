@@ -74,7 +74,7 @@ func (h *GatewayHub) deliverModelProviders(agent *GatewayAgent) {
 //  2. Every active promoted personal modelProvider bound to (cluster, instance),
 //     each into its own isolated user slot.
 func (h *GatewayHub) deliverModelProvider(ctx context.Context, cluster, instance string) string {
-	bindings, err := h.store.ActiveModelProviderBindings(cluster, instance)
+	bindings, err := h.skillsStore.ActiveModelProviderBindings(cluster, instance)
 	if err != nil {
 		return "model_provider_lookup_failed"
 	}
@@ -98,19 +98,19 @@ func (h *GatewayHub) deliverModelProvider(ctx context.Context, cluster, instance
 			return cat
 		}
 	} else {
-		usePlatform, err := h.store.TargetUsesPlatformModel(cluster, instance)
+		usePlatform, err := h.skillsStore.TargetUsesPlatformModel(cluster, instance)
 		if err != nil {
 			return "model_provider_lookup_failed"
 		}
 		if usePlatform {
-			policy, err := h.store.PlatformModelPolicy()
+			policy, err := h.skillsStore.PlatformModelPolicy()
 			if err != nil {
 				return "model_provider_lookup_failed"
 			}
 			if policy.SharedModelConfigured && policy.SharedCredentialID != "" {
-				res, resErr := h.store.credentialByID(policy.SharedCredentialID)
+				res, resErr := h.skillsStore.credentialByID(policy.SharedCredentialID)
 				if resErr == nil {
-					if ver, verErr := h.store.ActiveCredentialVersion(res.ID); verErr == nil {
+					if ver, verErr := h.skillsStore.ActiveCredentialVersion(res.ID); verErr == nil {
 						agent := h.registry.Get(cluster, instance)
 						if agent == nil || agent.deliveredModelSlotVersion("target") != ver.ID {
 							if err := h.deliverSharedModelProviderToTarget(ctx, cluster, instance, res, ver); err != nil {
@@ -149,10 +149,10 @@ func (h *GatewayHub) deliverSingleModelBinding(
 	defer unlock()
 	// The binding was read before the credential lock. A grant revoked while
 	// this delivery waited for the lock has nothing to deliver any more.
-	if err := h.store.CredentialGrantUsable(binding.Resource.ID, binding.Grant.ID); err != nil {
+	if err := h.skillsStore.CredentialGrantUsable(binding.Resource.ID, binding.Grant.ID); err != nil {
 		return ""
 	}
-	version, err := h.store.ActiveCredentialVersion(binding.Resource.ID)
+	version, err := h.skillsStore.ActiveCredentialVersion(binding.Resource.ID)
 	if err != nil {
 		// A credential that was never promoted has nothing to deliver.
 		return ""

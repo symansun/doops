@@ -871,7 +871,7 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 				writeSkillHTTPError(w, 400, "invalid_skill_slug", "Skill 标识仅支持小写字母、数字和连字符")
 				return
 			}
-			rec, err := h.store.GetPlatformSkill(r.Context(), auth, subPath)
+			rec, err := h.skillsStore.GetPlatformSkill(r.Context(), auth, subPath)
 			if err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					writeSkillHTTPError(w, 404, "skill_not_found", "Skill 不存在或无权查看")
@@ -885,7 +885,7 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 		}
 		q := r.URL.Query()
 		includeBody := q.Get("include_body") == "1" || q.Get("include_body") == "true"
-		items, err := h.store.ListPlatformSkills(r.Context(), auth, strings.TrimSpace(q.Get("scope")), strings.TrimSpace(q.Get("category")), includeBody)
+		items, err := h.skillsStore.ListPlatformSkills(r.Context(), auth, strings.TrimSpace(q.Get("scope")), strings.TrimSpace(q.Get("category")), includeBody)
 		if err != nil {
 			writeSkillHTTPError(w, 503, "skill_store_unavailable", "无法读取 Skill 列表")
 			return
@@ -897,7 +897,7 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 				writeSkillHTTPError(w, 400, "invalid_target", "目标格式应为 cluster/instance")
 				return
 			}
-			if !h.store.UserIsPlatformAdmin(auth.UserID) && !h.store.UserCanUseTarget(auth.UserID, cluster, instance) {
+			if !h.skillsStore.UserIsPlatformAdmin(auth.UserID) && !h.skillsStore.UserCanUseTarget(auth.UserID, cluster, instance) {
 				writeSkillHTTPError(w, 403, "target_forbidden", "当前账号无权查看该目标已加载的 Skill")
 				return
 			}
@@ -941,7 +941,7 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 			writeSkillHTTPError(w, 400, "invalid_skill_json", "Skill 请求格式无效或超出 1 MiB 大小限制")
 			return
 		}
-		isAdmin := h.store.UserIsPlatformAdmin(auth.UserID)
+		isAdmin := h.skillsStore.UserIsPlatformAdmin(auth.UserID)
 		action := strings.TrimSpace(req.Action)
 		if subPath == "run" {
 			action = "run"
@@ -953,7 +953,7 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 			h.executeSkillSetTargets(w, r, auth, slug, req.TargetMode, req.Targets)
 			return
 		}
-		auditID, startErr := h.store.StartAudit(AuditEvent{
+		auditID, startErr := h.skillsStore.StartAudit(AuditEvent{
 			Action:         GatewayAction("skill:" + action),
 			Session:        "skills-registry",
 			CommandSummary: fmt.Sprintf("action=%s slug=%s", action, slug),
@@ -968,7 +968,7 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 			if auditID <= 0 {
 				return
 			}
-			if err := h.store.FinishAudit(auditID, AuditFinish{Status: auditStatus, Error: auditErr}); err != nil {
+			if err := h.skillsStore.FinishAudit(auditID, AuditFinish{Status: auditStatus, Error: auditErr}); err != nil {
 				log.Printf("[gateway] skill audit finish failed: id=%d action=%s err=%v", auditID, action, err)
 			}
 		}()
@@ -1002,7 +1002,7 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 				return
 			}
 
-			existing, existErr := h.store.GetPlatformSkill(r.Context(), TokenAuth{UserID: "system"}, slug)
+			existing, existErr := h.skillsStore.GetPlatformSkill(r.Context(), TokenAuth{UserID: "system"}, slug)
 			exists := existErr == nil
 			scope := "custom"
 			if exists {
@@ -1098,16 +1098,15 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 
 			ownerID := auth.UserID
 			ownerName := auth.UserID
-			var dbUserName string
-			if h.store.readDB().QueryRowContext(r.Context(), `SELECT name FROM users WHERE id=?`, auth.UserID).Scan(&dbUserName) == nil && strings.TrimSpace(dbUserName) != "" {
-				ownerName = strings.TrimSpace(dbUserName)
+			if dbUserName, ok := h.skillsStore.LookupUserNameByID(r.Context(), auth.UserID); ok {
+				ownerName = dbUserName
 			}
 			if exists {
 				ownerID = existing.OwnerID
 				ownerName = existing.OwnerName
 			}
 
-			saved, err := h.store.UpsertPlatformSkill(r.Context(), platformSkillRecord{
+			saved, err := h.skillsStore.UpsertPlatformSkill(r.Context(), platformSkillRecord{
 				Slug:        slug,
 				Name:        name,
 				Description: desc,
@@ -1131,7 +1130,7 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 				if exists {
 					prevManifest = decodeStoredSkillUIManifest(existing.UIManifestJSON)
 				}
-				h.store.reconcilePluginDeclaredMCPServer(r.Context(), prevManifest, parsedManifest, saved.Enabled, ownerID, ownerName)
+				h.skillsStore.reconcilePluginDeclaredMCPServer(r.Context(), prevManifest, parsedManifest, saved.Enabled, ownerID, ownerName)
 			}
 			saved.CanEdit = true
 			saved.CanDelete = saved.Scope == "custom" || (saved.Scope == "system" && isAdmin && !isBuiltinSystemSkill(saved.Slug))
@@ -1142,7 +1141,7 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 				writeSkillMutationError(400, "invalid_toggle_request", "请提供有效的 Skill 标识与开关状态")
 				return
 			}
-			existing, err := h.store.GetPlatformSkill(r.Context(), TokenAuth{UserID: "system"}, slug)
+			existing, err := h.skillsStore.GetPlatformSkill(r.Context(), TokenAuth{UserID: "system"}, slug)
 			if err != nil {
 				writeSkillMutationError(404, "skill_not_found", "Skill 不存在")
 				return
@@ -1155,16 +1154,16 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 				writeSkillMutationError(403, "skill_owner_required", "无权修改其他用户的自定义 Skill")
 				return
 			}
-			if err := h.store.TogglePlatformSkill(r.Context(), slug, *req.Enabled); err != nil {
+			if err := h.skillsStore.TogglePlatformSkill(r.Context(), slug, *req.Enabled); err != nil {
 				writeSkillMutationError(503, "skill_toggle_failed", "更新 Skill 开关失败")
 				return
 			}
 			if existing.Scope == "system" {
 				if m := decodeStoredSkillUIManifest(existing.UIManifestJSON); m != nil && m.MCPServer != nil {
-					_ = h.store.TogglePlatformMCPServer(r.Context(), m.MCPServer.Slug, *req.Enabled)
+					_ = h.skillsStore.TogglePlatformMCPServer(r.Context(), m.MCPServer.Slug, *req.Enabled)
 				}
 			}
-			updated, _ := h.store.GetPlatformSkill(r.Context(), auth, slug)
+			updated, _ := h.skillsStore.GetPlatformSkill(r.Context(), auth, slug)
 			writeJSONHTTP(w, map[string]any{"skill": updated})
 
 		case "delete":
@@ -1172,7 +1171,7 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 				writeSkillMutationError(400, "invalid_skill_slug", "请提供有效的 Skill 标识")
 				return
 			}
-			existing, err := h.store.GetPlatformSkill(r.Context(), TokenAuth{UserID: "system"}, slug)
+			existing, err := h.skillsStore.GetPlatformSkill(r.Context(), TokenAuth{UserID: "system"}, slug)
 			if err != nil {
 				writeSkillMutationError(404, "skill_not_found", "Skill 不存在")
 				return
@@ -1189,8 +1188,8 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 				writeSkillMutationError(403, "skill_owner_required", "无权删除其他用户的自定义 Skill")
 				return
 			}
-			prevMode, prevBoundTargets, _ := h.store.GetSkillTargetPolicy(r.Context(), slug, existing.Scope)
-			if err := h.store.DeletePlatformSkill(r.Context(), slug); err != nil {
+			prevMode, prevBoundTargets, _ := h.skillsStore.GetSkillTargetPolicy(r.Context(), slug, existing.Scope)
+			if err := h.skillsStore.DeletePlatformSkill(r.Context(), slug); err != nil {
 				writeSkillMutationError(503, "skill_delete_failed", "删除 Skill 失败")
 				return
 			}
@@ -1203,7 +1202,7 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 			}
 			if existing.Scope == "system" {
 				if m := decodeStoredSkillUIManifest(existing.UIManifestJSON); m != nil && m.MCPServer != nil {
-					_ = h.store.DeletePlatformMCPServer(r.Context(), m.MCPServer.Slug)
+					_ = h.skillsStore.DeletePlatformMCPServer(r.Context(), m.MCPServer.Slug)
 				}
 			}
 			writeJSONHTTP(w, map[string]any{"deleted": slug})
@@ -1236,8 +1235,8 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 				writeSkillMutationError(500, "builtin_skill_metadata_invalid", "系统内置 Skill 包元数据无效")
 				return
 			}
-			existing, _ := h.store.GetPlatformSkill(r.Context(), TokenAuth{UserID: "system"}, slug)
-			saved, err := h.store.UpsertPlatformSkill(r.Context(), platformSkillRecord{
+			existing, _ := h.skillsStore.GetPlatformSkill(r.Context(), TokenAuth{UserID: "system"}, slug)
+			saved, err := h.skillsStore.UpsertPlatformSkill(r.Context(), platformSkillRecord{
 				Slug:        found.Slug,
 				Name:        metadata.Name,
 				Description: metadata.Description,
@@ -1304,7 +1303,7 @@ func skillOwnedOrSystem(sk platformSkillRecord, auth TokenAuth) bool {
 func (h *GatewayHub) syncSkillsToTargets(ctx context.Context, auth TokenAuth, slug string, requested []monitorTargetRef) ([]skillSyncTargetResult, error) {
 	var skills []platformSkillRecord
 	if slug != "" {
-		rec, err := h.store.GetPlatformSkill(ctx, auth, slug)
+		rec, err := h.skillsStore.GetPlatformSkill(ctx, auth, slug)
 		if err != nil {
 			return nil, fmt.Errorf("skill %q not found or forbidden", slug)
 		}
@@ -1313,7 +1312,7 @@ func (h *GatewayHub) syncSkillsToTargets(ctx context.Context, auth TokenAuth, sl
 		}
 		skills = []platformSkillRecord{rec}
 	} else {
-		all, err := h.store.ListPlatformSkills(ctx, auth, "", "", true)
+		all, err := h.skillsStore.ListPlatformSkills(ctx, auth, "", "", true)
 		if err != nil {
 			return nil, err
 		}
@@ -1345,7 +1344,7 @@ func (h *GatewayHub) syncSkillsToTargets(ctx context.Context, auth TokenAuth, sl
 		}
 		allowedSkills := make([]platformSkillRecord, 0, len(skills))
 		for _, sk := range skills {
-			allowed, err := h.store.SkillAllowedOnTarget(ctx, sk, t.Cluster, t.Instance)
+			allowed, err := h.skillsStore.SkillAllowedOnTarget(ctx, sk, t.Cluster, t.Instance)
 			if err == nil && allowed {
 				allowedSkills = append(allowedSkills, sk)
 			}

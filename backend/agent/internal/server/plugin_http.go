@@ -48,24 +48,24 @@ func (h *GatewayHub) HandlePlugins(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if h.store == nil {
+	if h.skillsStore == nil {
 		writePluginHTTPError(w, http.StatusServiceUnavailable, "store_unavailable", "Gateway 存储暂不可用", nil)
 		return
 	}
 
 	ctx := r.Context()
-	isAdmin := h.store.UserIsPlatformAdmin(auth.UserID)
+	isAdmin := h.skillsStore.UserIsPlatformAdmin(auth.UserID)
 
-	cfg, overrides, err := h.store.GetPluginConfig(ctx)
+	cfg, overrides, err := h.skillsStore.GetPluginConfig(ctx)
 	if err != nil {
 		writePluginHTTPError(w, http.StatusInternalServerError, "plugin_config_read_failed", "读取插件配置失败", nil)
 		return
 	}
-	skills, err := h.store.ListPlatformSkills(ctx, auth, "", "", false)
+	skills, err := h.skillsStore.ListPlatformSkills(ctx, auth, "", "", false)
 	if err != nil {
 		skills = nil
 	}
-	mcps, err := h.store.ListPlatformMCPServers(ctx, auth)
+	mcps, err := h.skillsStore.ListPlatformMCPServers(ctx, auth)
 	if err != nil {
 		mcps = nil
 	}
@@ -116,7 +116,7 @@ func (h *GatewayHub) HandleAdminPlugins(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	if h.store == nil || !h.store.UserIsPlatformAdmin(auth.UserID) {
+	if h.skillsStore == nil || !h.skillsStore.UserIsPlatformAdmin(auth.UserID) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -186,7 +186,7 @@ func (h *GatewayHub) HandleAdminPlugins(w http.ResponseWriter, r *http.Request) 
 			}
 		} else if skillPluginIDPattern.MatchString(req.PluginID) {
 			slug := strings.TrimPrefix(req.PluginID, "skill.")
-			sk, skErr := h.store.GetPlatformSkill(r.Context(), TokenAuth{UserID: "system"}, slug)
+			sk, skErr := h.skillsStore.GetPlatformSkill(r.Context(), TokenAuth{UserID: "system"}, slug)
 			if skErr != nil || sk.Scope != "system" || decodeStoredSkillUIManifest(sk.UIManifestJSON) == nil || strings.TrimSpace(sk.UIManifestError) != "" {
 				writePluginHTTPError(w, http.StatusBadRequest, "invalid_plugin_id", "仅支持对已存在且带有有效 plugin.yaml 的系统 Skill 插件进行平台级开关", nil)
 				return
@@ -202,7 +202,7 @@ func (h *GatewayHub) HandleAdminPlugins(w http.ResponseWriter, r *http.Request) 
 		// no extra fields required
 	}
 
-	result, err := h.store.MutatePluginConfig(r.Context(), params)
+	result, err := h.skillsStore.MutatePluginConfig(r.Context(), params)
 	if err != nil {
 		var conflict *pluginRevisionConflictError
 		if errors.As(err, &conflict) {

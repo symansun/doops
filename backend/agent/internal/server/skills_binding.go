@@ -354,13 +354,13 @@ func (h *GatewayHub) removeSkillFromAgent(ctx context.Context, auth TokenAuth, t
 // reconnects so mounted custom/bound Skills survive Pod restarts and Skills
 // unbound while offline are cleaned up.
 func (h *GatewayHub) reconcileAgentBoundSkills(agent *GatewayAgent) {
-	if agent == nil || h == nil || h.store == nil {
+	if agent == nil || h == nil || h.skillsStore == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(h.bgCtx, 45*time.Second)
 	defer cancel()
 
-	toMount, restricted, err := h.store.ListAgentReconcileSkills(ctx, agent.Cluster, agent.Instance)
+	toMount, restricted, err := h.skillsStore.ListAgentReconcileSkills(ctx, agent.Cluster, agent.Instance)
 	if err != nil {
 		log.Printf("[gateway] agent skill reconcile lookup failed: %s err=%v", agent.Key, err)
 		return
@@ -416,8 +416,8 @@ func (h *GatewayHub) handleSkillTargetsGet(w http.ResponseWriter, r *http.Reques
 		writeSkillHTTPError(w, 400, "invalid_skill_slug", "Skill 标识仅支持小写字母、数字和连字符")
 		return
 	}
-	isAdmin := h.store.UserIsPlatformAdmin(auth.UserID)
-	existing, err := h.store.GetPlatformSkill(r.Context(), TokenAuth{UserID: "system"}, slug)
+	isAdmin := h.skillsStore.UserIsPlatformAdmin(auth.UserID)
+	existing, err := h.skillsStore.GetPlatformSkill(r.Context(), TokenAuth{UserID: "system"}, slug)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeSkillHTTPError(w, 404, "skill_not_found", "Skill 不存在")
@@ -430,12 +430,12 @@ func (h *GatewayHub) handleSkillTargetsGet(w http.ResponseWriter, r *http.Reques
 		writeSkillHTTPError(w, 403, "skill_owner_required", "无权查看其他用户的自定义 Skill 挂载策略")
 		return
 	}
-	mode, targets, err := h.store.GetSkillTargetPolicy(r.Context(), slug, existing.Scope)
+	mode, targets, err := h.skillsStore.GetSkillTargetPolicy(r.Context(), slug, existing.Scope)
 	if err != nil {
 		writeSkillHTTPError(w, 503, "skill_store_unavailable", "无法读取 Skill 挂载策略")
 		return
 	}
-	visible := h.store.filterVisibleSkillTargets(auth, isAdmin, targets)
+	visible := h.skillsStore.filterVisibleSkillTargets(auth, isAdmin, targets)
 	writeJSONHTTP(w, map[string]any{
 		"slug":        slug,
 		"target_mode": mode,
@@ -463,7 +463,7 @@ func (h *GatewayHub) executeSkillSetTargets(
 	rawTargets []monitorTargetRef,
 ) {
 	slug = strings.ToLower(strings.TrimSpace(slug))
-	auditID, startErr := h.store.StartAudit(AuditEvent{
+	auditID, startErr := h.skillsStore.StartAudit(AuditEvent{
 		Action:         GatewayAction("skill:set_targets"),
 		Session:        "skills-registry",
 		CommandSummary: fmt.Sprintf("action=set_targets slug=%s mode=%s targets=%d", slug, strings.TrimSpace(rawMode), len(rawTargets)),
@@ -478,7 +478,7 @@ func (h *GatewayHub) executeSkillSetTargets(
 		if auditID <= 0 {
 			return
 		}
-		if err := h.store.FinishAudit(auditID, AuditFinish{Status: auditStatus, Error: auditErr}); err != nil {
+		if err := h.skillsStore.FinishAudit(auditID, AuditFinish{Status: auditStatus, Error: auditErr}); err != nil {
 			log.Printf("[gateway] skill target binding audit finish failed: id=%d slug=%s err=%v", auditID, slug, err)
 		}
 	}()
@@ -506,8 +506,8 @@ func (h *GatewayHub) executeSkillSetTargets(
 		cleanTargets = []monitorTargetRef{}
 	}
 
-	isAdmin := h.store.UserIsPlatformAdmin(auth.UserID)
-	existing, err := h.store.GetPlatformSkill(r.Context(), TokenAuth{UserID: "system"}, slug)
+	isAdmin := h.skillsStore.UserIsPlatformAdmin(auth.UserID)
+	existing, err := h.skillsStore.GetPlatformSkill(r.Context(), TokenAuth{UserID: "system"}, slug)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			fail(404, "skill_not_found", "Skill 不存在")
@@ -530,20 +530,20 @@ func (h *GatewayHub) executeSkillSetTargets(
 	}
 	if !isAdmin {
 		for _, t := range cleanTargets {
-			if !h.store.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
+			if !h.skillsStore.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
 				fail(403, "skill_target_forbidden", fmt.Sprintf("当前账号无权向目标 %s/%s 挂载 Skill", t.Cluster, t.Instance))
 				return
 			}
 		}
 	}
 
-	prevMode, prevTargets, err := h.store.GetSkillTargetPolicy(r.Context(), slug, existing.Scope)
+	prevMode, prevTargets, err := h.skillsStore.GetSkillTargetPolicy(r.Context(), slug, existing.Scope)
 	if err != nil {
 		fail(503, "skill_policy_read_failed", "读取原挂载策略失败")
 		return
 	}
 
-	if err := h.store.SetSkillTargetPolicy(r.Context(), slug, nextMode, cleanTargets, auth.UserID); err != nil {
+	if err := h.skillsStore.SetSkillTargetPolicy(r.Context(), slug, nextMode, cleanTargets, auth.UserID); err != nil {
 		fail(503, "skill_policy_save_failed", "保存 Skill 挂载策略失败")
 		return
 	}
@@ -565,7 +565,7 @@ func (h *GatewayHub) executeSkillSetTargets(
 		candidates[tunnelKey(t.Cluster, t.Instance)] = t
 	}
 	for _, online := range h.ListTargets() {
-		if !isAdmin && !h.store.UserCanUseTarget(auth.UserID, online.Cluster, online.Instance) {
+		if !isAdmin && !h.skillsStore.UserCanUseTarget(auth.UserID, online.Cluster, online.Instance) {
 			continue
 		}
 		candidates[tunnelKey(online.Cluster, online.Instance)] = monitorTargetRef{
@@ -645,7 +645,7 @@ func (h *GatewayHub) executeSkillSetTargets(
 		}
 	}
 
-	updated, err := h.store.GetPlatformSkill(r.Context(), auth, slug)
+	updated, err := h.skillsStore.GetPlatformSkill(r.Context(), auth, slug)
 	if err != nil {
 		updated = existing
 		updated.TargetMode = nextMode
@@ -670,7 +670,7 @@ func (h *GatewayHub) handleSkillActionRun(
 	if !skillSlugPattern.MatchString(slug) {
 		return 400, "invalid_skill_slug", "Skill 标识仅支持小写字母、数字和连字符"
 	}
-	sk, err := h.store.GetPlatformSkill(r.Context(), auth, slug)
+	sk, err := h.skillsStore.GetPlatformSkill(r.Context(), auth, slug)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return 404, "skill_not_found", "Skill 不存在或无权访问"
@@ -698,10 +698,10 @@ func (h *GatewayHub) handleSkillActionRun(
 			return 400, "invalid_target", "目标集群/实例格式无效"
 		}
 		for _, t := range cleanTargets {
-			if !h.store.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
+			if !h.skillsStore.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
 				return 403, "monitor_target_forbidden", "当前账号无权巡检所选目标"
 			}
-			allowed, err := h.store.SkillAllowedOnTarget(r.Context(), sk, t.Cluster, t.Instance)
+			allowed, err := h.skillsStore.SkillAllowedOnTarget(r.Context(), sk, t.Cluster, t.Instance)
 			if err != nil {
 				return 503, "skill_policy_check_failed", "校验 Skill 挂载策略失败"
 			}
@@ -716,7 +716,7 @@ func (h *GatewayHub) handleSkillActionRun(
 		if len(resolved) > 0 {
 			anyAllowed := false
 			for _, t := range resolved {
-				if allowed, err := h.store.SkillAllowedOnTarget(r.Context(), sk, t.Cluster, t.Instance); err == nil && allowed {
+				if allowed, err := h.skillsStore.SkillAllowedOnTarget(r.Context(), sk, t.Cluster, t.Instance); err == nil && allowed {
 					anyAllowed = true
 					break
 				}
@@ -752,13 +752,13 @@ func (h *GatewayHub) validateSkillsAllowedOnMonitorTargets(
 		lookupAuth.UserID = "system"
 	}
 	for _, slug := range slugs {
-		sk, err := h.store.GetPlatformSkill(ctx, lookupAuth, slug)
+		sk, err := h.skillsStore.GetPlatformSkill(ctx, lookupAuth, slug)
 		if err != nil {
 			continue
 		}
 		if scopeMode == "targets" {
 			for _, t := range targets {
-				allowed, err := h.store.SkillAllowedOnTarget(ctx, sk, t.Cluster, t.Instance)
+				allowed, err := h.skillsStore.SkillAllowedOnTarget(ctx, sk, t.Cluster, t.Instance)
 				if err != nil {
 					return 503, "skill_policy_check_failed", "校验 Skill 挂载策略失败"
 				}
@@ -769,7 +769,7 @@ func (h *GatewayHub) validateSkillsAllowedOnMonitorTargets(
 		} else {
 			anyAllowed := false
 			for _, t := range targets {
-				allowed, err := h.store.SkillAllowedOnTarget(ctx, sk, t.Cluster, t.Instance)
+				allowed, err := h.skillsStore.SkillAllowedOnTarget(ctx, sk, t.Cluster, t.Instance)
 				if err != nil {
 					return 503, "skill_policy_check_failed", "校验 Skill 挂载策略失败"
 				}

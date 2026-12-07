@@ -399,7 +399,7 @@ func (h *GatewayHub) HandlePlatformMCPServers(w http.ResponseWriter, r *http.Req
 				writeMCPHTTPError(w, 400, "invalid_mcp_slug", "MCP 标识仅支持小写字母、数字、下划线和连字符")
 				return
 			}
-			rec, err := h.store.GetPlatformMCPServer(r.Context(), auth, subPath)
+			rec, err := h.skillsStore.GetPlatformMCPServer(r.Context(), auth, subPath)
 			if err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					writeMCPHTTPError(w, 404, "mcp_not_found", "MCP Server 不存在或无权查看")
@@ -411,7 +411,7 @@ func (h *GatewayHub) HandlePlatformMCPServers(w http.ResponseWriter, r *http.Req
 			writeJSONHTTP(w, map[string]any{"server": rec})
 			return
 		}
-		servers, err := h.store.ListPlatformMCPServers(r.Context(), auth)
+		servers, err := h.skillsStore.ListPlatformMCPServers(r.Context(), auth)
 		if err != nil {
 			writeMCPHTTPError(w, 503, "mcp_store_unavailable", "无法读取 MCP Server 列表")
 			return
@@ -423,8 +423,8 @@ func (h *GatewayHub) HandlePlatformMCPServers(w http.ResponseWriter, r *http.Req
 				writeMCPHTTPError(w, 400, "invalid_target", "目标格式应为 cluster/instance")
 				return
 			}
-			isAdmin := h.store.UserIsPlatformAdmin(auth.UserID)
-			if !isAdmin && !h.store.UserCanUseTarget(auth.UserID, cluster, instance) {
+			isAdmin := h.skillsStore.UserIsPlatformAdmin(auth.UserID)
+			if !isAdmin && !h.skillsStore.UserCanUseTarget(auth.UserID, cluster, instance) {
 				writeMCPHTTPError(w, 403, "target_forbidden", "当前账号无权访问该目标")
 				return
 			}
@@ -436,9 +436,9 @@ func (h *GatewayHub) HandlePlatformMCPServers(w http.ResponseWriter, r *http.Req
 				resp["agent_servers"] = live
 				if probe && isAdmin {
 					for _, item := range live {
-						h.store.SavePlatformMCPProbeResult(r.Context(), item)
+						h.skillsStore.SavePlatformMCPProbeResult(r.Context(), item)
 					}
-					if refreshed, err := h.store.ListPlatformMCPServers(r.Context(), auth); err == nil {
+					if refreshed, err := h.skillsStore.ListPlatformMCPServers(r.Context(), auth); err == nil {
 						resp["servers"] = refreshed
 					}
 				}
@@ -472,9 +472,9 @@ func (h *GatewayHub) HandlePlatformMCPServers(w http.ResponseWriter, r *http.Req
 }
 
 func (h *GatewayHub) applyPlatformMCPMutation(ctx context.Context, auth TokenAuth, req mcpMutationRequest) (any, string, string, int) {
-	isAdmin := h.store.UserIsPlatformAdmin(auth.UserID)
+	isAdmin := h.skillsStore.UserIsPlatformAdmin(auth.UserID)
 	slug := strings.ToLower(strings.TrimSpace(req.Slug))
-	auditID, startErr := h.store.StartAudit(AuditEvent{
+	auditID, startErr := h.skillsStore.StartAudit(AuditEvent{
 		Action:         GatewayAction("mcp:" + req.Action),
 		Session:        "mcp-registry",
 		CommandSummary: fmt.Sprintf("action=%s slug=%s", req.Action, slug),
@@ -488,9 +488,9 @@ func (h *GatewayHub) applyPlatformMCPMutation(ctx context.Context, auth TokenAut
 		}
 		var err error
 		if errCode == "" {
-			err = h.store.FinishAudit(auditID, AuditFinish{Status: "success"})
+			err = h.skillsStore.FinishAudit(auditID, AuditFinish{Status: "success"})
 		} else {
-			err = h.store.FinishAudit(auditID, AuditFinish{Status: "error", Error: errCode})
+			err = h.skillsStore.FinishAudit(auditID, AuditFinish{Status: "error", Error: errCode})
 		}
 		if err != nil {
 			log.Printf("[gateway] mcp audit finish failed: id=%d action=%s err=%v", auditID, req.Action, err)
@@ -511,7 +511,7 @@ func (h *GatewayHub) applyPlatformMCPMutation(ctx context.Context, auth TokenAut
 			finish("builtin_mcp_immutable")
 			return nil, "builtin_mcp_immutable", "内置系统 MCP（doops / dosql）由 Agent 镜像托管，不可覆盖", 409
 		}
-		existing, existErr := h.store.GetPlatformMCPServer(ctx, TokenAuth{UserID: "system"}, slug)
+		existing, existErr := h.skillsStore.GetPlatformMCPServer(ctx, TokenAuth{UserID: "system"}, slug)
 		if existErr == nil {
 			if existing.Scope == "system" {
 				finish("builtin_mcp_immutable")
@@ -581,9 +581,8 @@ func (h *GatewayHub) applyPlatformMCPMutation(ctx context.Context, auth TokenAut
 		}
 		ownerID := auth.UserID
 		ownerName := auth.UserID
-		var dbUserName string
-		if h.store.readDB().QueryRowContext(ctx, `SELECT name FROM users WHERE id=?`, auth.UserID).Scan(&dbUserName) == nil && strings.TrimSpace(dbUserName) != "" {
-			ownerName = strings.TrimSpace(dbUserName)
+		if dbUserName, ok := h.skillsStore.LookupUserNameByID(ctx, auth.UserID); ok {
+			ownerName = dbUserName
 		}
 		if existErr == nil && existing.OwnerID != "" {
 			ownerID = existing.OwnerID
@@ -609,7 +608,7 @@ func (h *GatewayHub) applyPlatformMCPMutation(ctx context.Context, auth TokenAut
 			OwnerID:         ownerID,
 			OwnerName:       ownerName,
 		}
-		if _, err := h.store.UpsertPlatformMCPServer(ctx, rec); err != nil {
+		if _, err := h.skillsStore.UpsertPlatformMCPServer(ctx, rec); err != nil {
 			if errors.Is(err, ErrSecretKeyUnavailable) {
 				finish("mcp_secret_key_unavailable")
 				return nil, "mcp_secret_key_unavailable", "保存 MCP 敏感环境变量或请求头前需配置 DOOPS_GATEWAY_SECRET_KEY", 503
@@ -617,7 +616,7 @@ func (h *GatewayHub) applyPlatformMCPMutation(ctx context.Context, auth TokenAut
 			finish("mcp_save_failed")
 			return nil, "mcp_save_failed", "保存 MCP Server 配置失败", 503
 		}
-		saved, _ := h.store.GetPlatformMCPServer(ctx, auth, slug)
+		saved, _ := h.skillsStore.GetPlatformMCPServer(ctx, auth, slug)
 		finish("")
 		return map[string]any{"server": saved}, "", "", 200
 
@@ -630,7 +629,7 @@ func (h *GatewayHub) applyPlatformMCPMutation(ctx context.Context, auth TokenAut
 			finish("invalid_mcp_toggle")
 			return nil, "invalid_mcp_toggle", "缺少 MCP 标识或启用状态", 400
 		}
-		existing, err := h.store.GetPlatformMCPServer(ctx, TokenAuth{UserID: "system"}, slug)
+		existing, err := h.skillsStore.GetPlatformMCPServer(ctx, TokenAuth{UserID: "system"}, slug)
 		if err != nil {
 			finish("mcp_not_found")
 			return nil, "mcp_not_found", "MCP Server 不存在", 404
@@ -639,11 +638,11 @@ func (h *GatewayHub) applyPlatformMCPMutation(ctx context.Context, auth TokenAut
 			finish("builtin_mcp_immutable")
 			return nil, "builtin_mcp_immutable", "内置系统 MCP 不可停用", 409
 		}
-		if err := h.store.TogglePlatformMCPServer(ctx, slug, *req.Enabled); err != nil {
+		if err := h.skillsStore.TogglePlatformMCPServer(ctx, slug, *req.Enabled); err != nil {
 			finish("mcp_toggle_failed")
 			return nil, "mcp_toggle_failed", "切换 MCP 状态失败", 503
 		}
-		updated, _ := h.store.GetPlatformMCPServer(ctx, auth, slug)
+		updated, _ := h.skillsStore.GetPlatformMCPServer(ctx, auth, slug)
 		finish("")
 		return map[string]any{"server": updated}, "", "", 200
 
@@ -656,7 +655,7 @@ func (h *GatewayHub) applyPlatformMCPMutation(ctx context.Context, auth TokenAut
 			finish("invalid_mcp_slug")
 			return nil, "invalid_mcp_slug", "缺少 MCP 标识", 400
 		}
-		existing, err := h.store.GetPlatformMCPServer(ctx, TokenAuth{UserID: "system"}, slug)
+		existing, err := h.skillsStore.GetPlatformMCPServer(ctx, TokenAuth{UserID: "system"}, slug)
 		if err != nil {
 			finish("mcp_not_found")
 			return nil, "mcp_not_found", "MCP Server 不存在", 404
@@ -665,7 +664,7 @@ func (h *GatewayHub) applyPlatformMCPMutation(ctx context.Context, auth TokenAut
 			finish("builtin_mcp_immutable")
 			return nil, "builtin_mcp_immutable", "内置系统 MCP 不可删除", 409
 		}
-		if err := h.store.DeletePlatformMCPServer(ctx, slug); err != nil {
+		if err := h.skillsStore.DeletePlatformMCPServer(ctx, slug); err != nil {
 			finish("mcp_delete_failed")
 			return nil, "mcp_delete_failed", "删除 MCP Server 失败", 503
 		}
@@ -692,7 +691,7 @@ func (h *GatewayHub) applyPlatformMCPMutation(ctx context.Context, auth TokenAut
 		} else {
 			online := h.ListTargets()
 			for _, t := range online {
-				if isAdmin || h.store.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
+				if isAdmin || h.skillsStore.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
 					target = monitorTargetRef{Cluster: t.Cluster, Instance: t.Instance}
 					break
 				}
@@ -702,14 +701,14 @@ func (h *GatewayHub) applyPlatformMCPMutation(ctx context.Context, auth TokenAut
 			finish("no_online_target")
 			return nil, "no_online_target", "当前没有可用于探测的在线 Agent 目标", 400
 		}
-		if !isAdmin && !h.store.UserCanUseTarget(auth.UserID, target.Cluster, target.Instance) {
+		if !isAdmin && !h.skillsStore.UserCanUseTarget(auth.UserID, target.Cluster, target.Instance) {
 			finish("target_forbidden")
 			return nil, "target_forbidden", "当前账号无权探测该目标", 403
 		}
 		var adHoc *agentMCPServerEntry
 		probeName := slug
 		if slug != "" {
-			rec, err := h.store.GetPlatformMCPServer(ctx, auth, slug)
+			rec, err := h.skillsStore.GetPlatformMCPServer(ctx, auth, slug)
 			if err != nil {
 				if !isAdmin && errors.Is(err, sql.ErrNoRows) {
 					finish("mcp_admin_required")
@@ -735,10 +734,10 @@ func (h *GatewayHub) applyPlatformMCPMutation(ctx context.Context, auth TokenAut
 		}
 		if isAdmin {
 			for _, item := range live {
-				h.store.SavePlatformMCPProbeResult(ctx, item)
+				h.skillsStore.SavePlatformMCPProbeResult(ctx, item)
 			}
 		}
-		servers, _ := h.store.ListPlatformMCPServers(ctx, auth)
+		servers, _ := h.skillsStore.ListPlatformMCPServers(ctx, auth)
 		finish("")
 		return map[string]any{
 			"target":        target,
@@ -763,8 +762,8 @@ type mcpSyncTargetResult struct {
 }
 
 func (h *GatewayHub) syncMCPServersToTargets(ctx context.Context, auth TokenAuth, requested []monitorTargetRef) ([]mcpSyncTargetResult, error) {
-	isAdmin := h.store.UserIsPlatformAdmin(auth.UserID)
-	allServers, err := h.store.ListPlatformMCPServers(ctx, TokenAuth{UserID: "system"})
+	isAdmin := h.skillsStore.UserIsPlatformAdmin(auth.UserID)
+	allServers, err := h.skillsStore.ListPlatformMCPServers(ctx, TokenAuth{UserID: "system"})
 	if err != nil {
 		return nil, err
 	}
@@ -781,14 +780,14 @@ func (h *GatewayHub) syncMCPServersToTargets(ctx context.Context, auth TokenAuth
 			if !monitorID(t.Cluster) || !monitorID(t.Instance) {
 				return nil, fmt.Errorf("invalid target %s/%s", t.Cluster, t.Instance)
 			}
-			if !isAdmin && !h.store.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
+			if !isAdmin && !h.skillsStore.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
 				return nil, fmt.Errorf("forbidden target %s/%s", t.Cluster, t.Instance)
 			}
 			targets = append(targets, t)
 		}
 	} else {
 		for _, t := range h.ListTargets() {
-			if isAdmin || h.store.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
+			if isAdmin || h.skillsStore.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
 				targets = append(targets, monitorTargetRef{Cluster: t.Cluster, Instance: t.Instance})
 			}
 		}
@@ -821,7 +820,7 @@ func (h *GatewayHub) syncMCPServersToTargets(ctx context.Context, auth TokenAuth
 		}
 		_ = json.Unmarshal([]byte(strings.TrimSpace(rawOut)), &parsed)
 		for _, pr := range parsed.ProbeResults {
-			h.store.SavePlatformMCPProbeResult(ctx, pr)
+			h.skillsStore.SavePlatformMCPProbeResult(ctx, pr)
 		}
 		results = append(results, mcpSyncTargetResult{
 			Cluster:      tgt.Cluster,

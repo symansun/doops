@@ -303,7 +303,7 @@ func (h *GatewayHub) deliverSharedModelProviderToTarget(
 	if agent := h.getAgent(cluster, instance); agent != nil && agent.TokenID == "" && !h.opts.AllowUnenrolledCredentialDelivery {
 		return ErrCredentialTargetUnenrolled
 	}
-	payload, err := h.store.ResolveCredentialPayload(resource.ID, version.ID)
+	payload, err := h.skillsStore.ResolveCredentialPayload(resource.ID, version.ID)
 	if err != nil {
 		return err
 	}
@@ -381,7 +381,7 @@ func (h *GatewayHub) syncTargetModelDelivery(ctx context.Context, cluster, insta
 	// enabled, clean it up first.
 	prevCredID, prevGrantID, prevShared := agent.deliveredTargetSlotMeta()
 	if prevShared && prevCredID != "" {
-		resolved, err := h.store.ResolveEffectiveModelProvider("", cluster, instance)
+		resolved, err := h.skillsStore.ResolveEffectiveModelProvider("", cluster, instance)
 		if err == nil {
 			needCleanup := resolved == nil || resolved.Source != modelSourcePlatform || resolved.Resource.ID != prevCredID
 			if needCleanup {
@@ -411,7 +411,7 @@ func (h *GatewayHub) ensureEffectiveModelDelivered(
 	ctx context.Context,
 	userID, cluster, instance string,
 ) (*ResolvedModelProvider, error) {
-	resolved, err := h.store.ResolveEffectiveModelProvider(userID, cluster, instance)
+	resolved, err := h.skillsStore.ResolveEffectiveModelProvider(userID, cluster, instance)
 	if err != nil || resolved == nil {
 		return resolved, err
 	}
@@ -461,18 +461,18 @@ func (h *GatewayHub) HandleModelPolicy(w http.ResponseWriter, r *http.Request) {
 		h.writeUserAuthError(w, r, err)
 		return
 	}
-	policy, err := h.store.PlatformModelPolicy()
+	policy, err := h.skillsStore.PlatformModelPolicy()
 	if err != nil {
 		http.Error(w, "model_policy_lookup_failed", http.StatusInternalServerError)
 		return
 	}
-	if !h.store.UserIsPlatformAdmin(auth.UserID) {
+	if !h.skillsStore.UserIsPlatformAdmin(auth.UserID) {
 		writeJSONHTTP(w, map[string]any{
 			"shared_model_configured": policy.SharedModelConfigured,
 		})
 		return
 	}
-	targets, err := h.store.ListTargetModelPolicies()
+	targets, err := h.skillsStore.ListTargetModelPolicies()
 	if err != nil {
 		http.Error(w, "model_policy_lookup_failed", http.StatusInternalServerError)
 		return
@@ -512,7 +512,7 @@ func (h *GatewayHub) HandleAdminModelPolicy(w http.ResponseWriter, r *http.Reque
 		if !ok {
 			return
 		}
-		policy, prevCredID, err := h.store.SetPlatformSharedModel(body.SharedCredentialID, auth.UserID)
+		policy, prevCredID, err := h.skillsStore.SetPlatformSharedModel(body.SharedCredentialID, auth.UserID)
 		if err != nil {
 			_ = h.finishCredentialAudit(auditID, "error", credentialErrorCategory(err))
 			http.Error(w, credentialErrorCategory(err), credentialHTTPStatus(err))
@@ -562,13 +562,13 @@ func (h *GatewayHub) HandleAdminTargetModelPolicy(w http.ResponseWriter, r *http
 	if !ok {
 		return
 	}
-	if err := h.store.SetTargetUsePlatformModel(body.Cluster, body.Instance, body.UsePlatformModel, auth.UserID); err != nil {
+	if err := h.skillsStore.SetTargetUsePlatformModel(body.Cluster, body.Instance, body.UsePlatformModel, auth.UserID); err != nil {
 		_ = h.finishCredentialAudit(auditID, "error", "target_model_policy_update_failed")
 		http.Error(w, "target_model_policy_update_failed", http.StatusInternalServerError)
 		return
 	}
 	_ = h.finishCredentialAudit(auditID, "success", "")
-	policy, _ := h.store.PlatformModelPolicy()
+	policy, _ := h.skillsStore.PlatformModelPolicy()
 	syncCategory := h.syncTargetModelDelivery(r.Context(), body.Cluster, body.Instance, policy.SharedCredentialID)
 	writeJSONHTTP(w, map[string]any{
 		"cluster":            body.Cluster,
@@ -584,7 +584,7 @@ func (h *GatewayHub) requirePlatformAdmin(w http.ResponseWriter, r *http.Request
 		h.writeUserAuthError(w, r, err)
 		return TokenAuth{}, false
 	}
-	if !h.store.UserIsPlatformAdmin(auth.UserID) {
+	if !h.skillsStore.UserIsPlatformAdmin(auth.UserID) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return TokenAuth{}, false
 	}
