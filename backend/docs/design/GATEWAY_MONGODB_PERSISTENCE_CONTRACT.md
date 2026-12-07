@@ -55,6 +55,11 @@ The runtime, proxy-routing, sensitive-filter, detached-task, execution-resume,
 terminal-AI, upgrade-audit, registry-delivery, COS, SQL-compare, and SSH-login
 handlers now use `runtimePersistence` (`GatewayHub.runtimeStore`).
 
+Phase 2 has started with `MongoGatewayStore` implementing `auditPersistence`
+(`StartAudit` and `FinishAudit` against `audit_events` plus an atomic
+`system_state` counter). `DOOPS_GATEWAY_STORE=mongodb` remains fail-closed until
+every persistence contract has a MongoDB implementation.
+
 ## Target MongoDB collections
 
 The 81-table SQL schema is the source coverage boundary, not the target
