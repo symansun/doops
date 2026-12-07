@@ -605,4 +605,40 @@ func (s *MongoGatewayStore) RevokeExcessPasswordLoginTokens(userID, keepTokenID 
 	return revoked, nil
 }
 
+func (s *MongoGatewayStore) validateUserTokenAuth(auth TokenAuth) error {
+	if s == nil || s.database == nil {
+		return errors.New("gateway_mongodb_store_uninitialized")
+	}
+	if auth.Kind != TokenKindUser || auth.TokenID == "" || auth.UserID == "" {
+		return authFailure(AuthFailureInvalid)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	var tokenDoc mongoUserAggregateDoc
+	err := s.Collection("users").FindOne(ctx, bson.D{
+		{Key: "kind", Value: "token"},
+		{Key: "token.id", Value: auth.TokenID},
+		{Key: "token.kind", Value: string(auth.Kind)},
+	}).Decode(&tokenDoc)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return authFailure(AuthFailureInvalid)
+	}
+	if err != nil {
+		return err
+	}
+	if tokenDoc.Token.UserID != auth.UserID {
+		return authFailure(AuthFailureInvalid)
+	}
+	user, found, err := s.findUserByIDAny(ctx, tokenDoc.Token.UserID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return authFailure(AuthFailureInvalid)
+	}
+	_, err = classifyTokenRecord(auth, tokenDoc.Token.ExpiresAt, tokenDoc.Token.RevokedAt, user.Disabled, time.Now().UTC())
+	return err
+}
+
 var _ authPersistence = (*MongoGatewayStore)(nil)

@@ -204,6 +204,12 @@ func (s *MongoGatewayStore) StartAudit(event AuditEvent) (int64, error) {
 }
 
 func (s *MongoGatewayStore) FinishAudit(id int64, finish AuditFinish) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return s.finishAuditInContext(ctx, id, finish)
+}
+
+func (s *MongoGatewayStore) finishAuditInContext(ctx context.Context, id int64, finish AuditFinish) error {
 	if id == 0 {
 		return nil
 	}
@@ -217,8 +223,6 @@ func (s *MongoGatewayStore) FinishAudit(id int64, finish AuditFinish) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
 
 	res, err := s.Collection("audit_events").UpdateOne(
 		ctx,

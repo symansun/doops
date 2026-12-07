@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/cipher"
 	"errors"
 	"fmt"
 	"sort"
@@ -134,6 +135,14 @@ func validateGatewayMongoRuntimeCollections(names []string) error {
 		}
 	}
 	return nil
+}
+
+func (s *MongoGatewayStore) secretGCM() (cipher.AEAD, error) {
+	return (*GatewayStore)(nil).secretGCM()
+}
+
+func (s *MongoGatewayStore) encryptSecretWithAAD(plaintext string, aad []byte) (string, error) {
+	return (*GatewayStore)(nil).encryptSecretWithAAD(plaintext, aad)
 }
 
 func (s *MongoGatewayStore) decryptSecretWithAAD(ciphertext string, aad []byte) (string, error) {
@@ -285,10 +294,40 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 			Options: options.Index().SetName("agent_resource_state_target_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "agent_resource_state"}}),
 		})
 	case "credentials":
-		models = append(models, mongo.IndexModel{
-			Keys:    bson.D{{Key: "credential.name", Value: 1}},
-			Options: options.Index().SetName("credential_name_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "credential"}}),
-		})
+		models = append(models,
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "credential.name", Value: 1}},
+				Options: options.Index().SetName("credential_name_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "credential"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "credential.id", Value: 1}},
+				Options: options.Index().SetName("credential_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "credential"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "version.id", Value: 1}},
+				Options: options.Index().SetName("credential_version_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "credential_version"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "version.credential_id", Value: 1}},
+				Options: options.Index().SetName("credential_version_active_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "credential_version"}, {Key: "version.state", Value: string(CredentialVersionActive)}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "grant.id", Value: 1}},
+				Options: options.Index().SetName("credential_grant_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "credential_grant"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "bundle.id", Value: 1}},
+				Options: options.Index().SetName("credential_bundle_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "credential_bundle"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "bundle.name", Value: 1}},
+				Options: options.Index().SetName("credential_bundle_name_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "credential_bundle"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "materialization.id", Value: 1}},
+				Options: options.Index().SetName("credential_materialization_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "credential_materialization"}}),
+			},
+		)
 	case "runs":
 		models = append(models, mongo.IndexModel{
 			Keys:    bson.D{{Key: "schedule.id", Value: 1}, {Key: "run.id", Value: 1}},
