@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -28,6 +29,10 @@ type MongoGatewayStore struct {
 	client   *mongo.Client
 	database *mongo.Database
 	name     string
+
+	tokenUsageMu       sync.Mutex
+	tokenUsageLast     map[string]tokenUsageStamp
+	tokenUsageInterval time.Duration
 }
 
 type GatewayMongoOpenOptions struct {
@@ -241,10 +246,16 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 	}
 	switch name {
 	case "users":
-		models = append(models, mongo.IndexModel{
-			Keys:    bson.D{{Key: "user.name", Value: 1}},
-			Options: options.Index().SetName("user_name_unique").SetUnique(true),
-		})
+		models = append(models,
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "user.name", Value: 1}},
+				Options: options.Index().SetName("user_name_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "user"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "token.id", Value: 1}},
+				Options: options.Index().SetName("token_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "token"}}),
+			},
+		)
 	case "targets":
 		models = append(models, mongo.IndexModel{
 			Keys:    bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}},
