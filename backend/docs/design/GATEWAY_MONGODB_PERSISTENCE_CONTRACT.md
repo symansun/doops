@@ -43,6 +43,10 @@ use `skillsPersistence` (`GatewayHub.skillsStore`), removing direct `*GatewaySto
 and `readDB()` coupling from those HTTP and delivery paths while keeping the
 SQL store implementation behind the contract.
 
+The admin, account, token, audit, webhook-management, and agent-orchestration
+handlers now use `adminPersistence` (`GatewayHub.adminStore`), replacing direct
+`*GatewayStore` and `h.store.db` access in `audit_access.go`.
+
 ## Target MongoDB collections
 
 The 81-table SQL schema is the source coverage boundary, not the target

@@ -62,7 +62,7 @@ func (h *GatewayHub) HandleAdminWebhooks(w http.ResponseWriter, r *http.Request)
 	if path == "" {
 		switch r.Method {
 		case http.MethodGet:
-			eps, err := h.store.ListWebhookEndpoints(r.Context())
+			eps, err := h.adminStore.ListWebhookEndpoints(r.Context())
 			if err != nil {
 				writeWebhookError(w, err)
 				return
@@ -92,7 +92,7 @@ func (h *GatewayHub) HandleAdminWebhooks(w http.ResponseWriter, r *http.Request)
 	case "":
 		switch r.Method {
 		case http.MethodGet:
-			ep, err := h.store.GetWebhookEndpoint(r.Context(), id)
+			ep, err := h.adminStore.GetWebhookEndpoint(r.Context(), id)
 			if err != nil {
 				writeWebhookError(w, err)
 				return
@@ -101,7 +101,7 @@ func (h *GatewayHub) HandleAdminWebhooks(w http.ResponseWriter, r *http.Request)
 		case http.MethodPatch, http.MethodPut:
 			h.updateAdminWebhook(w, r, id)
 		case http.MethodDelete:
-			if err := h.store.DeleteWebhookEndpoint(r.Context(), id); err != nil {
+			if err := h.adminStore.DeleteWebhookEndpoint(r.Context(), id); err != nil {
 				writeWebhookError(w, err)
 				return
 			}
@@ -114,7 +114,7 @@ func (h *GatewayHub) HandleAdminWebhooks(w http.ResponseWriter, r *http.Request)
 			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		secret, err := h.store.RotateWebhookSecret(r.Context(), id)
+		secret, err := h.adminStore.RotateWebhookSecret(r.Context(), id)
 		if err != nil {
 			writeWebhookError(w, err)
 			return
@@ -131,7 +131,7 @@ func (h *GatewayHub) HandleAdminWebhooks(w http.ResponseWriter, r *http.Request)
 			h.writeUserAuthError(w, r, err)
 			return
 		}
-		eventID, err := h.store.EnqueueWebhookTestEvent(r.Context(), id, auth.UserID)
+		eventID, err := h.adminStore.EnqueueWebhookTestEvent(r.Context(), id, auth.UserID)
 		if err != nil {
 			writeWebhookError(w, err)
 			return
@@ -146,7 +146,7 @@ func (h *GatewayHub) HandleAdminWebhooks(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		deliveries, err := h.store.ListWebhookDeliveries(r.Context(), id, limit)
+		deliveries, err := h.adminStore.ListWebhookDeliveries(r.Context(), id, limit)
 		if err != nil {
 			writeWebhookError(w, err)
 			return
@@ -168,7 +168,7 @@ func (h *GatewayHub) createAdminWebhook(w http.ResponseWriter, r *http.Request) 
 		h.writeUserAuthError(w, r, err)
 		return
 	}
-	ep, secret, err := h.store.CreateWebhookEndpoint(r.Context(), WebhookCreateInput{
+	ep, secret, err := h.adminStore.CreateWebhookEndpoint(r.Context(), WebhookCreateInput{
 		Name: req.Name, Description: req.Description, URL: req.URL, EventTypes: req.EventTypes,
 		ScopeCluster: req.ScopeCluster, ScopeInstance: req.ScopeInstance, Enabled: req.Enabled, CreatedBy: auth.UserID,
 	})
@@ -189,7 +189,7 @@ func (h *GatewayHub) updateAdminWebhook(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	ep, err := h.store.UpdateWebhookEndpoint(r.Context(), id, WebhookUpdateInput{
+	ep, err := h.adminStore.UpdateWebhookEndpoint(r.Context(), id, WebhookUpdateInput{
 		Name: req.Name, Description: req.Description, URL: req.URL, EventTypes: req.EventTypes,
 		EventTypesSet: req.EventTypes != nil, ScopeCluster: req.ScopeCluster, ScopeInstance: req.ScopeInstance, Enabled: req.Enabled,
 	})

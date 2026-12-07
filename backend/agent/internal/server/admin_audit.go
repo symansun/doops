@@ -122,7 +122,7 @@ func (h *GatewayHub) auditAdminMutation(route string, next http.HandlerFunc) htt
 			h.writeUserAuthError(w, r, err)
 			return
 		}
-		isAdmin := h.store.UserIsPlatformAdmin(auth.UserID)
+		isAdmin := h.adminStore.UserIsPlatformAdmin(auth.UserID)
 		switch r.Method {
 		case http.MethodGet, http.MethodHead:
 			if !isAdmin {
@@ -164,7 +164,7 @@ func (h *GatewayHub) auditAdminMutation(route string, next http.HandlerFunc) htt
 			metadata.ResourceID = adminAuditID(input.ID)
 		}
 		if isAdmin && metadata.UserID == "" && input.User != "" {
-			if user, err := h.store.FindUserByNameAny(input.User); err == nil {
+			if user, err := h.adminStore.FindUserByNameAny(input.User); err == nil {
 				metadata.UserID = user.ID
 			}
 		}
@@ -180,7 +180,7 @@ func (h *GatewayHub) auditAdminMutation(route string, next http.HandlerFunc) htt
 		if route == "/v1/admin/tokens" && r.Method == http.MethodPost {
 			session = "admin-token-create"
 		}
-		id, err := h.store.startMutationAudit(AuditEvent{
+		id, err := h.adminStore.startMutationAudit(AuditEvent{
 			Action:  ActionAdmin,
 			Cluster: adminAuditLabel(cluster), Instance: adminAuditLabel(instance),
 			Session: session, CommandSummary: metadata.summary(),
@@ -193,7 +193,7 @@ func (h *GatewayHub) auditAdminMutation(route string, next http.HandlerFunc) htt
 		completed := false
 		defer func() {
 			if !completed {
-				_ = h.store.FinishAudit(id, AuditFinish{Status: "error", Error: "handler_interrupted"})
+				_ = h.adminStore.FinishAudit(id, AuditFinish{Status: "error", Error: "handler_interrupted"})
 			}
 		}()
 		if bodyErr != nil {
@@ -244,7 +244,7 @@ func (h *GatewayHub) auditAdminMutation(route string, next http.HandlerFunc) htt
 			}
 		}
 		completed = true
-		if err := h.store.FinishAudit(id, AuditFinish{
+		if err := h.adminStore.FinishAudit(id, AuditFinish{
 			Status: status, Error: category, CommandSummary: metadata.summary(),
 			BytesIn: int64(len(payload)), BytesOut: int64(response.body.Len()), EndedAt: time.Now().UTC(),
 		}); err != nil {

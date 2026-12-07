@@ -25,13 +25,13 @@ func (h *GatewayHub) handleAdminTokens(w http.ResponseWriter, r *http.Request) {
 		h.writeUserAuthError(w, r, err)
 		return
 	}
-	if !h.store.UserIsPlatformAdmin(auth.UserID) {
+	if !h.adminStore.UserIsPlatformAdmin(auth.UserID) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
 	switch r.Method {
 	case http.MethodGet:
-		tokens, err := h.store.ListTokens(TokenKindUser)
+		tokens, err := h.adminStore.ListTokens(TokenKindUser)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -44,7 +44,7 @@ func (h *GatewayHub) handleAdminTokens(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "missing id", http.StatusBadRequest)
 			return
 		}
-		if err := h.store.RevokeToken(id); err != nil {
+		if err := h.adminStore.RevokeToken(id); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				http.Error(w, "token not found", http.StatusNotFound)
 				return
@@ -65,7 +65,7 @@ func (h *GatewayHub) handleAdminTokens(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid token request", http.StatusBadRequest)
 		return
 	}
-	user, err := h.store.FindUserByName(req.User)
+	user, err := h.adminStore.FindUserByName(req.User)
 	if err != nil {
 		http.Error(w, "user not found", http.StatusNotFound)
 		return
@@ -83,7 +83,7 @@ func (h *GatewayHub) handleAdminTokens(w http.ResponseWriter, r *http.Request) {
 		}
 		createReq.ExpiresAt = time.Now().UTC().Add(ttl)
 	}
-	token, err := h.store.CreateToken(createReq)
+	token, err := h.adminStore.CreateToken(createReq)
 	if err != nil {
 		http.Error(w, "failed to create token", http.StatusInternalServerError)
 		return

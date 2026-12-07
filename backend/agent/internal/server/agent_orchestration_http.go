@@ -43,7 +43,7 @@ func (h *GatewayHub) HandleAdminAgentInstances(w http.ResponseWriter, r *http.Re
 		if !h.requireAdmin(w, r) {
 			return
 		}
-		instances, err := h.store.ListAgentInstances(r.Context())
+		instances, err := h.adminStore.ListAgentInstances(r.Context())
 		if err != nil {
 			http.Error(w, "failed to list agent instances", http.StatusInternalServerError)
 			return
@@ -58,7 +58,7 @@ func (h *GatewayHub) HandleAdminAgentInstances(w http.ResponseWriter, r *http.Re
 		if err := decodeAgentOrchestrationJSON(w, r, &req); err != nil {
 			return
 		}
-		instance, err := h.store.CreateAgentInstance(r.Context(), AgentInstanceCreateRequest{
+		instance, err := h.adminStore.CreateAgentInstance(r.Context(), AgentInstanceCreateRequest{
 			RequestID: req.RequestID, Name: req.Name, TenantID: req.TenantID,
 			Cluster: req.Cluster, Instance: req.Instance, Namespace: req.Namespace,
 			GatewayURL: req.GatewayURL, ImageRepository: req.ImageRepository,
@@ -125,12 +125,12 @@ func (h *GatewayHub) HandleAdminAgentInstance(w http.ResponseWriter, r *http.Req
 			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		instance, err := h.store.GetAgentInstance(r.Context(), id)
+		instance, err := h.adminStore.GetAgentInstance(r.Context(), id)
 		if err != nil {
 			writeAgentOrchestrationError(w, err)
 			return
 		}
-		assignments, err := h.store.ListAgentAssignments(r.Context(), id)
+		assignments, err := h.adminStore.ListAgentAssignments(r.Context(), id)
 		if err != nil {
 			http.Error(w, "failed to list assignments", http.StatusInternalServerError)
 			return
@@ -154,7 +154,7 @@ func (h *GatewayHub) handleAgentInstanceAssignment(w http.ResponseWriter, r *htt
 		if !h.requireAdmin(w, r) {
 			return
 		}
-		assignments, err := h.store.ListAgentAssignments(r.Context(), id)
+		assignments, err := h.adminStore.ListAgentAssignments(r.Context(), id)
 		if err != nil {
 			http.Error(w, "failed to list assignments", http.StatusInternalServerError)
 			return
@@ -178,7 +178,7 @@ func (h *GatewayHub) handleAgentInstanceAssignment(w http.ResponseWriter, r *htt
 		if role == "" {
 			role = "operator"
 		}
-		assignment, err := h.store.AssignAgentInstanceWithGrant(r.Context(), id, userID, role, auth.UserID)
+		assignment, err := h.adminStore.AssignAgentInstanceWithGrant(r.Context(), id, userID, role, auth.UserID)
 		if err != nil {
 			writeAgentOrchestrationError(w, err)
 			return
@@ -193,7 +193,7 @@ func (h *GatewayHub) handleAgentInstanceAssignment(w http.ResponseWriter, r *htt
 			http.Error(w, "user_id is required", http.StatusBadRequest)
 			return
 		}
-		if err := h.store.RevokeAgentInstanceAssignment(r.Context(), id, userID); err != nil {
+		if err := h.adminStore.RevokeAgentInstanceAssignment(r.Context(), id, userID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				http.Error(w, "assignment not found", http.StatusNotFound)
 				return
@@ -218,7 +218,7 @@ func (h *GatewayHub) handleAgentInstanceDelete(w http.ResponseWriter, r *http.Re
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	instance, err := h.store.RequestDeleteAgentInstance(r.Context(), id, "administrator requested deletion")
+	instance, err := h.adminStore.RequestDeleteAgentInstance(r.Context(), id, "administrator requested deletion")
 	if err != nil {
 		writeAgentOrchestrationError(w, err)
 		return

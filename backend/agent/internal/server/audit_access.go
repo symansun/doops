@@ -17,7 +17,7 @@ var errInvalidAuditFilter = errors.New("invalid audit filter")
 // events that reference a credential they own. The scope is applied in SQL
 // before LIMIT, so another user's events cannot fill the page.
 func (h *GatewayHub) visibleAuditEvents(auth TokenAuth, query url.Values) ([]AuditEvent, error) {
-	isAdmin := h.store.UserIsPlatformAdmin(auth.UserID)
+	isAdmin := h.adminStore.UserIsPlatformAdmin(auth.UserID)
 	if strings.TrimSpace(query.Get("view")) == "global" && !isAdmin {
 		return nil, ErrUnauthorized
 	}
@@ -91,11 +91,11 @@ func (h *GatewayHub) visibleAuditEvents(auth TokenAuth, query url.Values) ([]Aud
 	if !isAdmin {
 		filter.VisibleToUser = auth.UserID
 	}
-	events, err := h.store.ListAuditFiltered(filter)
+	events, err := h.adminStore.ListAuditFiltered(filter)
 	if err != nil {
 		return nil, err
 	}
-	return events, loadManifestAudit(context.Background(), h.store.db, events)
+	return events, h.adminStore.LoadManifestAudit(context.Background(), events)
 }
 
 func validateAuditFilterValue(name, raw string, maxLen int) error {

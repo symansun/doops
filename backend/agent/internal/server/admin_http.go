@@ -94,7 +94,7 @@ func (h *GatewayHub) HandleAdminUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		users, err := h.store.ListUsers()
+		users, err := h.adminStore.ListUsers()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -110,13 +110,13 @@ func (h *GatewayHub) HandleAdminUsers(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "name is required", http.StatusBadRequest)
 			return
 		}
-		user, err := h.store.CreateUserWithPassword(CreateUserRequest{Name: req.Name, Password: req.Password})
+		user, err := h.adminStore.CreateUserWithPassword(CreateUserRequest{Name: req.Name, Password: req.Password})
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		if req.Admin {
-			if err := h.store.SetUserAdmin(user.ID, true); err != nil {
+			if err := h.adminStore.SetUserAdmin(user.ID, true); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
@@ -152,7 +152,7 @@ func (h *GatewayHub) HandleAdminUserPassword(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "user not found", http.StatusNotFound)
 		return
 	}
-	if err := h.store.SetUserPassword(userID, req.Password); err != nil {
+	if err := h.adminStore.SetUserPassword(userID, req.Password); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -189,7 +189,7 @@ func (h *GatewayHub) HandleAdminUserDisable(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "failed to update user status", http.StatusInternalServerError)
 		return
 	}
-	if err := h.store.SetUserDisabledByAdmin(auth.UserID, userID, req.Disabled); err != nil {
+	if err := h.adminStore.SetUserDisabledByAdmin(auth.UserID, userID, req.Disabled); err != nil {
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			http.Error(w, "user not found", http.StatusNotFound)
@@ -239,7 +239,7 @@ func (h *GatewayHub) deleteAdminUser(w http.ResponseWriter, actorUserID, rawUser
 		http.Error(w, "failed to delete user", http.StatusInternalServerError)
 		return
 	}
-	if err := h.store.DeleteUserByAdmin(actorUserID, targetUserID); err != nil {
+	if err := h.adminStore.DeleteUserByAdmin(actorUserID, targetUserID); err != nil {
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			http.Error(w, "user not found", http.StatusNotFound)
@@ -271,7 +271,7 @@ func (h *GatewayHub) HandleAdminGrants(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "query parameter user was renamed to user_id", http.StatusBadRequest)
 			return
 		}
-		grants, err := h.store.ListGrants(strings.TrimSpace(query.Get("user_id")))
+		grants, err := h.adminStore.ListGrants(strings.TrimSpace(query.Get("user_id")))
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -293,7 +293,7 @@ func (h *GatewayHub) HandleAdminGrants(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		grant := ScopeGrant{Cluster: req.Cluster, Instance: req.Instance}
-		if err := h.store.GrantUser(userID, grant); err != nil {
+		if err := h.adminStore.GrantUser(userID, grant); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -304,7 +304,7 @@ func (h *GatewayHub) HandleAdminGrants(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid id", http.StatusBadRequest)
 			return
 		}
-		if err := h.store.DeleteGrant(id); err != nil {
+		if err := h.adminStore.DeleteGrant(id); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				http.Error(w, "grant not found", http.StatusNotFound)
 				return
@@ -336,7 +336,7 @@ func (h *GatewayHub) HandleAdminInstances(w http.ResponseWriter, r *http.Request
 		http.Error(w, "invalid include", http.StatusBadRequest)
 		return
 	}
-	statuses, err := h.store.ListAgentStatus()
+	statuses, err := h.adminStore.ListAgentStatus()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -375,7 +375,7 @@ func (h *GatewayHub) HandleAdminInstanceArchive(w http.ResponseWriter, r *http.R
 		h.writeUserAuthError(w, r, err)
 		return
 	}
-	if !h.store.UserIsPlatformAdmin(auth.UserID) {
+	if !h.adminStore.UserIsPlatformAdmin(auth.UserID) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -383,7 +383,7 @@ func (h *GatewayHub) HandleAdminInstanceArchive(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
-	status, err := h.store.ArchiveAgentStatus(req.Cluster, req.Instance, auth.UserID, time.Now().UTC())
+	status, err := h.adminStore.ArchiveAgentStatus(req.Cluster, req.Instance, auth.UserID, time.Now().UTC())
 	switch {
 	case err == nil:
 		writeJSONHTTP(w, adminInstanceStatus(status))
@@ -410,7 +410,7 @@ func (h *GatewayHub) HandleAdminInstanceUnarchive(w http.ResponseWriter, r *http
 	if !ok {
 		return
 	}
-	status, err := h.store.UnarchiveAgentStatus(req.Cluster, req.Instance)
+	status, err := h.adminStore.UnarchiveAgentStatus(req.Cluster, req.Instance)
 	if errors.Is(err, ErrAgentStatusNotFound) {
 		http.Error(w, "instance not found", http.StatusNotFound)
 		return
@@ -441,7 +441,7 @@ func (h *GatewayHub) HandleAdminInstanceDelete(w http.ResponseWriter, r *http.Re
 		http.Error(w, "instance is online", http.StatusConflict)
 		return
 	}
-	result, err := h.store.DeleteOfflineAgentStatus(req.Cluster, req.Instance)
+	result, err := h.adminStore.DeleteOfflineAgentStatus(req.Cluster, req.Instance)
 	switch {
 	case err == nil:
 		writeJSONHTTP(w, result)
@@ -460,7 +460,7 @@ func (h *GatewayHub) requireAdminAuth(w http.ResponseWriter, r *http.Request) (T
 		h.writeUserAuthError(w, r, err)
 		return TokenAuth{}, false
 	}
-	if !h.store.UserIsPlatformAdmin(auth.UserID) {
+	if !h.adminStore.UserIsPlatformAdmin(auth.UserID) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return TokenAuth{}, false
 	}
@@ -475,12 +475,12 @@ func (h *GatewayHub) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 // resolveUserID 优先用 user_id，否则按未停用用户名查找。
 func (h *GatewayHub) resolveUserID(userID, userName string) (string, error) {
 	if id := strings.TrimSpace(userID); id != "" {
-		if _, err := h.store.FindUserByID(id); err != nil {
+		if _, err := h.adminStore.FindUserByID(id); err != nil {
 			return "", err
 		}
 		return id, nil
 	}
-	user, err := h.store.FindUserByName(userName)
+	user, err := h.adminStore.FindUserByName(userName)
 	if err != nil {
 		return "", err
 	}
@@ -490,12 +490,12 @@ func (h *GatewayHub) resolveUserID(userID, userName string) (string, error) {
 // resolveUserIDAny 优先用 user_id，否则按用户名查找（包含已停用账号）。
 func (h *GatewayHub) resolveUserIDAny(userID, userName string) (string, error) {
 	if id := strings.TrimSpace(userID); id != "" {
-		if _, err := h.store.FindUserByID(id); err != nil {
+		if _, err := h.adminStore.FindUserByID(id); err != nil {
 			return "", err
 		}
 		return id, nil
 	}
-	user, err := h.store.FindUserByNameAny(userName)
+	user, err := h.adminStore.FindUserByNameAny(userName)
 	if err != nil {
 		return "", err
 	}

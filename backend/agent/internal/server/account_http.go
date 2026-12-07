@@ -24,7 +24,7 @@ func (h *GatewayHub) HandleAccountPassword(w http.ResponseWriter, r *http.Reques
 		h.writeUserAuthError(w, r, err)
 		return
 	}
-	auditID, auditErr := h.store.StartAudit(AuditEvent{
+	auditID, auditErr := h.adminStore.StartAudit(AuditEvent{
 		Action:  ActionAccount,
 		Session: "account-password", CommandSummary: `{"route":"/v1/account/password","method":"POST"}`,
 	}.withAuth(auth))
@@ -47,7 +47,7 @@ func (h *GatewayHub) HandleAccountPassword(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "new passwords do not match", http.StatusBadRequest)
 		return
 	}
-	err = h.store.ChangeUserPassword(auth.UserID, req.CurrentPassword, req.NewPassword)
+	err = h.adminStore.ChangeUserPassword(auth.UserID, req.CurrentPassword, req.NewPassword)
 	switch {
 	case err == nil:
 		if !h.finishAccountAudit(w, auditID, "success", "") {
@@ -82,7 +82,7 @@ func (h *GatewayHub) HandleAccountDisable(w http.ResponseWriter, r *http.Request
 		h.writeUserAuthError(w, r, err)
 		return
 	}
-	auditID, auditErr := h.store.StartAudit(AuditEvent{
+	auditID, auditErr := h.adminStore.StartAudit(AuditEvent{
 		Action:  ActionAccount,
 		Session: "account-disable", CommandSummary: `{"route":"/v1/account/disable","method":"POST"}`,
 	}.withAuth(auth))
@@ -90,7 +90,7 @@ func (h *GatewayHub) HandleAccountDisable(w http.ResponseWriter, r *http.Request
 		http.Error(w, "audit_unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	if err := h.store.DisableUserSelf(auth.UserID); err != nil {
+	if err := h.adminStore.DisableUserSelf(auth.UserID); err != nil {
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			if !h.finishAccountAudit(w, auditID, "error", "user not found") {
@@ -126,7 +126,7 @@ func (h *GatewayHub) HandleAccountDelete(w http.ResponseWriter, r *http.Request)
 		h.writeUserAuthError(w, r, err)
 		return
 	}
-	auditID, auditErr := h.store.StartAudit(AuditEvent{
+	auditID, auditErr := h.adminStore.StartAudit(AuditEvent{
 		Action:  ActionAccount,
 		Session: "account-delete", CommandSummary: `{"route":"/v1/account","method":"DELETE"}`,
 	}.withAuth(auth))
@@ -134,7 +134,7 @@ func (h *GatewayHub) HandleAccountDelete(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "audit_unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	if err := h.store.DeleteUser(auth.UserID); err != nil {
+	if err := h.adminStore.DeleteUser(auth.UserID); err != nil {
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			if !h.finishAccountAudit(w, auditID, "error", "user not found") {
@@ -161,7 +161,7 @@ func (h *GatewayHub) HandleAccountDelete(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *GatewayHub) finishAccountAudit(w http.ResponseWriter, id int64, status, auditError string) bool {
-	if err := h.store.FinishAudit(id, AuditFinish{Status: status, Error: auditError, EndedAt: time.Now().UTC()}); err != nil {
+	if err := h.adminStore.FinishAudit(id, AuditFinish{Status: status, Error: auditError, EndedAt: time.Now().UTC()}); err != nil {
 		http.Error(w, "audit_completion_failed; mutation outcome requires verification", http.StatusServiceUnavailable)
 		return false
 	}

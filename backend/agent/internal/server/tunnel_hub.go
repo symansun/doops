@@ -61,6 +61,7 @@ type GatewayHub struct {
 	targetStore     targetPersistence
 	monitorStore    monitorPersistence
 	skillsStore     skillsPersistence
+	adminStore      adminPersistence
 	opts            GatewayHubOptions
 	registry        *AgentRegistry
 	registration    *AgentRegistrationHandler
@@ -169,6 +170,7 @@ func NewGatewayHub(store *GatewayStore, opts GatewayHubOptions) *GatewayHub {
 		targetStore:     store,
 		monitorStore:    store,
 		skillsStore:     store,
+		adminStore:      store,
 		opts:            opts,
 		registry:        registry,
 		bgCtx:           bgCtx,
