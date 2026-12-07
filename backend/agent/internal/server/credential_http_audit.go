@@ -6,7 +6,7 @@ import (
 )
 
 func (h *GatewayHub) startCredentialAudit(auth TokenAuth, action GatewayAction, credentialID, summary string) (int64, error) {
-	return h.store.StartAudit(AuditEvent{
+	return h.credentialStore.StartAudit(AuditEvent{
 		CredentialID:   credentialID,
 		CorrelationID:  "credop_" + randomHex(12),
 		Action:         action,
@@ -17,7 +17,7 @@ func (h *GatewayHub) startCredentialAudit(auth TokenAuth, action GatewayAction, 
 }
 
 func (h *GatewayHub) finishCredentialAudit(id int64, status, category string) error {
-	return h.store.FinishAudit(id, AuditFinish{
+	return h.credentialStore.FinishAudit(id, AuditFinish{
 		Status:  status,
 		Error:   category,
 		EndedAt: time.Now().UTC(),
@@ -51,7 +51,7 @@ func (h *GatewayHub) finishCredentialTargetAudit(id int64, target AuditFinish, s
 	target.Status = status
 	target.Error = category
 	target.EndedAt = time.Now().UTC()
-	return h.store.FinishAudit(id, target)
+	return h.credentialStore.FinishAudit(id, target)
 }
 
 func (h *GatewayHub) requireCredentialAudit(

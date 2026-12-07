@@ -52,7 +52,7 @@ func (h *GatewayHub) handleCredentialVerify(
 		http.Error(w, "invalid credential verify request", http.StatusBadRequest)
 		return
 	}
-	if !h.store.UserCanUseTarget(auth.UserID, body.Scope.Cluster, body.Scope.Instance) {
+	if !h.credentialStore.UserCanUseTarget(auth.UserID, body.Scope.Cluster, body.Scope.Instance) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -62,12 +62,12 @@ func (h *GatewayHub) handleCredentialVerify(
 		return
 	}
 	defer unlock()
-	if h.store.validateUserTokenAuth(auth) != nil || !h.canVerifyCredential(auth.UserID, resource) ||
-		!h.store.UserCanUseTarget(auth.UserID, body.Scope.Cluster, body.Scope.Instance) {
+	if h.credentialStore.validateUserTokenAuth(auth) != nil || !h.canVerifyCredential(auth.UserID, resource) ||
+		!h.credentialStore.UserCanUseTarget(auth.UserID, body.Scope.Cluster, body.Scope.Instance) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
-	version, err := h.store.CredentialVersionByID(resource.ID, body.VersionID)
+	version, err := h.credentialStore.CredentialVersionByID(resource.ID, body.VersionID)
 	if err != nil {
 		http.Error(w, credentialErrorCategory(err), credentialHTTPStatus(err))
 		return
@@ -76,12 +76,12 @@ func (h *GatewayHub) handleCredentialVerify(
 		http.Error(w, "credential_version_not_staged", http.StatusConflict)
 		return
 	}
-	grants, err := h.store.CredentialGrantsForContext(resource.ID, body.Scope)
+	grants, err := h.credentialStore.CredentialGrantsForContext(resource.ID, body.Scope)
 	if err != nil {
 		http.Error(w, credentialErrorCategory(err), credentialHTTPStatus(err))
 		return
 	}
-	active, activeErr := h.store.ActiveCredentialVersion(resource.ID)
+	active, activeErr := h.credentialStore.ActiveCredentialVersion(resource.ID)
 	if activeErr != nil && !errors.Is(activeErr, ErrCredentialVersionNotFound) {
 		http.Error(w, credentialErrorCategory(activeErr), credentialHTTPStatus(activeErr))
 		return
@@ -128,7 +128,7 @@ func (h *GatewayHub) handleCredentialVerify(
 				h.writeCredentialVerificationError(w, auditID, failure, "credential_verification_outcome_unknown", http.StatusBadGateway)
 				return
 			}
-			if err := h.store.MarkCredentialMaterializationCleaned(request); err != nil {
+			if err := h.credentialStore.MarkCredentialMaterializationCleaned(request); err != nil {
 				h.writeCredentialVerificationError(w, auditID, failure, "credential_verification_outcome_unknown", http.StatusBadGateway)
 				return
 			}
@@ -155,7 +155,7 @@ func (h *GatewayHub) handleCredentialVerify(
 		success.Scope = &auditScope
 	}
 	success.EndedAt = time.Now().UTC()
-	if err := h.store.RecordCredentialVerificationsAudited(verifications, auditID, success); err != nil {
+	if err := h.credentialStore.RecordCredentialVerificationsAudited(verifications, auditID, success); err != nil {
 		h.writeCredentialVerificationError(w, auditID, failure, "credential_verification_persist_failed", http.StatusInternalServerError)
 		return
 	}

@@ -39,7 +39,7 @@ var webhookRetryBackoff = []time.Duration{
 }
 
 type webhookDispatcher struct {
-	store     *GatewayStore
+	store     webhookPersistence
 	client    *http.Client
 	retention time.Duration
 	wake      chan struct{}
@@ -49,7 +49,7 @@ type webhookDispatcher struct {
 	done   chan struct{}
 }
 
-func newWebhookDispatcher(store *GatewayStore, retention time.Duration) *webhookDispatcher {
+func newWebhookDispatcher(store webhookPersistence, retention time.Duration) *webhookDispatcher {
 	d := &webhookDispatcher{
 		store:     store,
 		retention: retention,

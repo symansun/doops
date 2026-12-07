@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Added
+
+- **新增 Gateway MySQL → MongoDB 离线迁移底座**：按 11 个 MongoDB 聚合 collection 覆盖全部 81 张 SQL 源表，增加 replica-set/TLS/事务门禁、空目标校验、逐表计数与稳定摘要回读、`store mongo-migrate` 命令，以及监控、认证、凭据、审计与 Webhook 持久化契约抽离。该命令不会自动修改 `DOOPS_GATEWAY_STORE` 或切换运行中的 Gateway。
+
 ## [0.3.117] — 2026-12-07
 
 ### Fixed

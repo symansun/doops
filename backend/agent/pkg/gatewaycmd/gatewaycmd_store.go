@@ -11,13 +11,14 @@ import (
 	"github.com/user/doops/agent/internal/server"
 )
 
-// store dispatches store migration, audit, backup and MongoDB preflight commands.
+// store dispatches store migration, audit, backup and MongoDB commands.
 func store(args []string) {
 	if len(args) == 0 {
 		fmt.Fprint(os.Stderr, storeMySQLCopyUsage)
 		fmt.Fprint(os.Stderr, storeAuditScrubUsage)
 		fmt.Fprint(os.Stderr, storeBackupUsage)
 		fmt.Fprint(os.Stderr, storeMongoPreflightUsage)
+		fmt.Fprint(os.Stderr, storeMongoMigrateUsage)
 		os.Exit(server.GatewayMySQLCopyExitUsage)
 	}
 	switch args[0] {
@@ -29,14 +30,60 @@ func store(args []string) {
 		storeBackup(args[1:])
 	case "mongo-preflight":
 		storeMongoPreflight(args[1:])
+	case "mongo-migrate":
+		storeMongoMigrate(args[1:])
 	default:
 		fmt.Fprintf(os.Stderr, "unknown store command: %s\n\n", args[0])
 		fmt.Fprint(os.Stderr, storeMySQLCopyUsage)
 		fmt.Fprint(os.Stderr, storeAuditScrubUsage)
 		fmt.Fprint(os.Stderr, storeBackupUsage)
 		fmt.Fprint(os.Stderr, storeMongoPreflightUsage)
+		fmt.Fprint(os.Stderr, storeMongoMigrateUsage)
 		os.Exit(server.GatewayMySQLCopyExitUsage)
 	}
+}
+
+const storeMongoMigrateUsage = `doops-gateway store mongo-migrate -confirm-source-database <name> -confirm-destination-database <name>
+  [-source-data-dir <dir> -target-data-dir <dir>]
+
+Copy the current Gateway MySQL database into an empty MongoDB database and
+verify every source table count and stable row digest before reporting
+success. Connection strings are read only from DOOPS_GATEWAY_MYSQL_DSN,
+DOOPS_GATEWAY_MONGODB_URI, and DOOPS_GATEWAY_MONGODB_DATABASE. This command
+does not switch the Gateway runtime backend. When both data directories are
+provided, artifacts/, skills/, and audit/ are copied and verified by digest.
+`
+
+func storeMongoMigrate(args []string) {
+	fs := flag.NewFlagSet("store mongo-migrate", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	source := fs.String("confirm-source-database", "", "Source database name that must match DOOPS_GATEWAY_MYSQL_DSN")
+	destination := fs.String("confirm-destination-database", "", "Destination database name that must match DOOPS_GATEWAY_MONGODB_DATABASE")
+	sourceDataDir := fs.String("source-data-dir", "", "Source Gateway data directory containing artifacts/, skills/, and audit/")
+	targetDataDir := fs.String("target-data-dir", "", "Empty destination Gateway data directory")
+	fs.Usage = func() { fmt.Fprint(fs.Output(), storeMongoMigrateUsage) }
+	switch err := fs.Parse(args); {
+	case err == nil:
+	case errors.Is(err, flag.ErrHelp):
+		return
+	default:
+		os.Exit(server.GatewayMongoMigrationExitUsage)
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintf(os.Stderr, "unexpected argument: %s\n\n", fs.Arg(0))
+		fmt.Fprint(os.Stderr, storeMongoMigrateUsage)
+		os.Exit(server.GatewayMongoMigrationExitUsage)
+	}
+	code, err := server.RunGatewayMongoMigration(context.Background(), server.GatewayMongoMigrationOptions{
+		ConfirmSourceDatabase:      *source,
+		ConfirmDestinationDatabase: *destination,
+		SourceDataDir:              *sourceDataDir,
+		TargetDataDir:              *targetDataDir,
+	}, os.Stdout)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+	}
+	os.Exit(code)
 }
 
 const storeMongoPreflightUsage = `doops-gateway store mongo-preflight -confirm-database <name>

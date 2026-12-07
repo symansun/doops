@@ -170,7 +170,7 @@ func (h *GatewayHub) handleCredentialSecretImport(w http.ResponseWriter, r *http
 		http.Error(w, "credential_import_type_invalid", http.StatusBadRequest)
 		return
 	}
-	if !h.canRotateCredential(auth.UserID, resource) || !h.store.UserCanUseTarget(auth.UserID, req.Cluster, req.Instance) {
+	if !h.canRotateCredential(auth.UserID, resource) || !h.credentialStore.UserCanUseTarget(auth.UserID, req.Cluster, req.Instance) {
 		http.Error(w, "credential_import_forbidden", http.StatusForbidden)
 		return
 	}
@@ -180,21 +180,21 @@ func (h *GatewayHub) handleCredentialSecretImport(w http.ResponseWriter, r *http
 		return
 	}
 	defer unlock()
-	if h.store.validateUserTokenAuth(auth) != nil || !h.canRotateCredential(auth.UserID, resource) ||
-		!h.store.UserCanUseTarget(auth.UserID, req.Cluster, req.Instance) {
+	if h.credentialStore.validateUserTokenAuth(auth) != nil || !h.canRotateCredential(auth.UserID, resource) ||
+		!h.credentialStore.UserCanUseTarget(auth.UserID, req.Cluster, req.Instance) {
 		http.Error(w, "credential_import_forbidden", http.StatusForbidden)
 		return
 	}
-	resource, err = h.store.CredentialByID(resource.ID)
+	resource, err = h.credentialStore.CredentialByID(resource.ID)
 	if err != nil || resource.State != CredentialStateActive {
 		http.Error(w, "credential_revoked", http.StatusConflict)
 		return
 	}
-	if _, err := h.store.secretGCM(); err != nil {
+	if _, err := h.credentialStore.secretGCM(); err != nil {
 		http.Error(w, "credential_key_unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	auditID, err := h.store.StartAudit(AuditEvent{
+	auditID, err := h.credentialStore.StartAudit(AuditEvent{
 		CredentialID: resource.ID,
 		Cluster:      req.Cluster, Instance: req.Instance, Session: req.SessionID,
 		CorrelationID: "credop_" + randomHex(12), Action: ActionCredentialRotate,
@@ -247,12 +247,12 @@ func (h *GatewayHub) handleCredentialSecretImport(w http.ResponseWriter, r *http
 			return
 		}
 	}
-	if h.store.validateUserTokenAuth(auth) != nil || !h.canRotateCredential(auth.UserID, resource) ||
-		!h.store.UserCanUseTarget(auth.UserID, req.Cluster, req.Instance) {
+	if h.credentialStore.validateUserTokenAuth(auth) != nil || !h.canRotateCredential(auth.UserID, resource) ||
+		!h.credentialStore.UserCanUseTarget(auth.UserID, req.Cluster, req.Instance) {
 		fail("credential_import_forbidden", http.StatusForbidden)
 		return
 	}
-	version, err := h.store.PutCredentialVersionAudited(CredentialVersionPutRequest{
+	version, err := h.credentialStore.PutCredentialVersionAudited(CredentialVersionPutRequest{
 		CredentialID: resource.ID, Payload: bytes.TrimSpace(imported.Payload), CreatedBy: auth.UserID,
 	}, auditID)
 	if err != nil {

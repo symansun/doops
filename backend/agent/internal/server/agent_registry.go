@@ -75,7 +75,7 @@ type AgentRegistry struct {
 	// allowOpenRegistration admits a session without an enrollment token to a
 	// target without a confirmed enrollment; see GatewayHubOptions.
 	allowOpenRegistration bool
-	store                 *GatewayStore
+	store                 targetPersistence
 
 	registering keyedMutex
 
@@ -87,7 +87,25 @@ type AgentRegistry struct {
 	lastSampleAtUnix atomic.Int64
 }
 
-func NewAgentRegistry(store *GatewayStore) (*AgentRegistry, error) {
+type targetPersistence interface {
+	MarkAllAgentsOffline() error
+	ListAgentStatus() ([]AgentStatus, error)
+	TargetHasActiveAgentEnrollment(string, string) (bool, error)
+	ConfirmAgentEnrollment(string) error
+	VerifyAgentEnrollment(string, string, string) (AgentEnrollment, error)
+	MarkAgentOnline(AgentStatus) error
+	MarkAgentOffline(string, string, uint64, time.Time) error
+	TouchAgentsContext(context.Context, []AgentHeartbeatUpdate) error
+	RecordPlatformLoadSample(PlatformLoadSample) error
+	UserCanUseTarget(string, string, string) bool
+	UserIsPlatformAdmin(string) bool
+	StartAudit(AuditEvent) (int64, error)
+	FinishAudit(int64, AuditFinish) error
+}
+
+var _ targetPersistence = (*GatewayStore)(nil)
+
+func NewAgentRegistry(store targetPersistence) (*AgentRegistry, error) {
 	if store == nil {
 		return nil, fmt.Errorf("gateway store is required")
 	}

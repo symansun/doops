@@ -181,7 +181,7 @@ func (h *GatewayHub) materializeCredentialVersionAttempt(
 		return CredentialMaterialization{}, CredentialMaterializeRequest{}, fmt.Errorf(
 			"%w: target %s", ErrCredentialTargetUnenrolled, tunnelKey(cluster, instance))
 	}
-	payload, err := h.store.ResolveCredentialPayload(resource.ID, version.ID)
+	payload, err := h.credentialStore.ResolveCredentialPayload(resource.ID, version.ID)
 	if err != nil {
 		return CredentialMaterialization{}, CredentialMaterializeRequest{}, err
 	}
@@ -209,35 +209,35 @@ func (h *GatewayHub) materializeCredentialVersionAttempt(
 	}
 	intentRequest := request
 	intentRequest.Payload = nil
-	intent, err := h.store.RecordCredentialMaterializationIntent(intentRequest)
+	intent, err := h.credentialStore.RecordCredentialMaterializationIntent(intentRequest)
 	if err != nil {
 		return CredentialMaterialization{}, intentRequest, err
 	}
 	toolArgs, err := credentialToolArguments(request)
 	if err != nil {
-		_ = h.store.MarkCredentialMaterializationFailed(intent, "credential_request_encode_failed")
+		_ = h.credentialStore.MarkCredentialMaterializationFailed(intent, "credential_request_encode_failed")
 		return CredentialMaterialization{}, intentRequest, err
 	}
 	resultText, err := h.RunInternalToolCall(ctx, cluster, instance, "doops_credential_materialize", toolArgs)
 	if err != nil {
-		_ = h.store.MarkCredentialMaterializationFailed(intent, credentialOperationErrorCategory(err))
+		_ = h.credentialStore.MarkCredentialMaterializationFailed(intent, credentialOperationErrorCategory(err))
 		return CredentialMaterialization{}, intentRequest, err
 	}
 	var materialization CredentialMaterialization
 	if err := json.Unmarshal([]byte(strings.TrimSpace(resultText)), &materialization); err != nil {
-		_ = h.store.MarkCredentialMaterializationUnknown(intent.ID, "credential_materialization_result_invalid")
+		_ = h.credentialStore.MarkCredentialMaterializationUnknown(intent.ID, "credential_materialization_result_invalid")
 		return CredentialMaterialization{}, intentRequest, err
 	}
 	if materialization.CredentialID != resource.ID || materialization.VersionID != version.ID ||
 		materialization.Namespace != ref.Scope.Namespace || materialization.Status != "verified" {
-		_ = h.store.MarkCredentialMaterializationUnknown(intent.ID, "credential_materialization_result_mismatch")
+		_ = h.credentialStore.MarkCredentialMaterializationUnknown(intent.ID, "credential_materialization_result_mismatch")
 		return CredentialMaterialization{}, intentRequest, ErrCredentialPayloadInvalid
 	}
 	materialization.GrantID = grantID
 	if err := h.validateCredentialMaterializationResult(
 		materialization, resource, grantID, ref, requiredKeys, expectedPreviousVersionID,
 	); err != nil {
-		_ = h.store.MarkCredentialMaterializationUnknown(intent.ID, err.Error())
+		_ = h.credentialStore.MarkCredentialMaterializationUnknown(intent.ID, err.Error())
 		if recoverBindingFailure {
 			if recoveryErr := h.recoverRejectedCredentialMaterialization(
 				ctx, intentRequest, resource, version, expectedPreviousVersionID, grantID, ref,
@@ -247,8 +247,8 @@ func (h *GatewayHub) materializeCredentialVersionAttempt(
 		}
 		return CredentialMaterialization{}, intentRequest, err
 	}
-	if err := h.store.CompleteCredentialMaterialization(intent.ID, materialization); err != nil {
-		_ = h.store.MarkCredentialMaterializationUnknown(intent.ID, "credential_materialization_inventory_failed")
+	if err := h.credentialStore.CompleteCredentialMaterialization(intent.ID, materialization); err != nil {
+		_ = h.credentialStore.MarkCredentialMaterializationUnknown(intent.ID, "credential_materialization_inventory_failed")
 		return CredentialMaterialization{}, intentRequest, err
 	}
 	return materialization, intentRequest, nil
@@ -286,7 +286,7 @@ func (h *GatewayHub) recoverRejectedCredentialMaterialization(
 	if expectedPreviousVersionID == "" {
 		return h.cleanupCredentialVersion(ctx, request)
 	}
-	previous, err := h.store.CredentialVersionByID(resource.ID, expectedPreviousVersionID)
+	previous, err := h.credentialStore.CredentialVersionByID(resource.ID, expectedPreviousVersionID)
 	if err != nil {
 		return err
 	}
@@ -296,7 +296,7 @@ func (h *GatewayHub) recoverRejectedCredentialMaterialization(
 	); err != nil {
 		return err
 	}
-	return h.store.MarkCredentialMaterializationCleaned(request)
+	return h.credentialStore.MarkCredentialMaterializationCleaned(request)
 }
 
 func (h *GatewayHub) validateCredentialMaterializationResult(

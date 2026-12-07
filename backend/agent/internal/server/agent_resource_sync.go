@@ -226,7 +226,7 @@ func (h *GatewayHub) targetManifestRequest(w http.ResponseWriter, r *http.Reques
 	if !monitorID(req.Cluster) || !monitorID(req.Instance) {
 		return targetManifestStatus{}, machineBadRequest("invalid_target", "请选择具体的 Agent。")
 	}
-	if !h.store.UserCanUseTarget(auth.UserID, req.Cluster, req.Instance) {
+	if !h.targetStore.UserCanUseTarget(auth.UserID, req.Cluster, req.Instance) {
 		return targetManifestStatus{}, machineInventoryProblem{403, "inventory_forbidden", "当前账号无权使用该目标。"}
 	}
 	ctx := r.Context()
@@ -237,7 +237,7 @@ func (h *GatewayHub) targetManifestRequest(w http.ResponseWriter, r *http.Reques
 		}
 		syncCtx, cancel := context.WithTimeout(ctx, agentResourceProbeTimeout+8*time.Second)
 		defer cancel()
-		auditID, err := h.store.StartAudit(AuditEvent{Cluster: req.Cluster, Instance: req.Instance, Action: GatewayAction("target_manifest:refresh")}.withAuth(auth))
+		auditID, err := h.targetStore.StartAudit(AuditEvent{Cluster: req.Cluster, Instance: req.Instance, Action: GatewayAction("target_manifest:refresh")}.withAuth(auth))
 		if err != nil {
 			return targetManifestStatus{}, err
 		}
@@ -246,7 +246,7 @@ func (h *GatewayHub) targetManifestRequest(w http.ResponseWriter, r *http.Reques
 		if err != nil {
 			finish = AuditFinish{Status: "error", Error: manifestHTTPProblem(err).code}
 		}
-		if auditErr := h.store.FinishAudit(auditID, finish); auditErr != nil {
+		if auditErr := h.targetStore.FinishAudit(auditID, finish); auditErr != nil {
 			return targetManifestStatus{}, auditErr
 		}
 		if err != nil {

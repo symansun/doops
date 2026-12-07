@@ -33,7 +33,65 @@ DOOPS_GATEWAY_MONGODB_DATABASE='doops_gateway' \
 doops-gateway store mongo-preflight -confirm-database doops_gateway
 ```
 
-The command never prints the URI and fails when the URI is missing or invalid, TLS is disabled, the server is not a replica set, transactions are unavailable, the database cannot be listed, or the destination contains any collection. It does not enable MongoDB runtime storage.
+The command never prints the URI and fails when the URI is missing or invalid, TLS is disabled, the server is not a replica set, transactions are unavailable, the database cannot be listed, or the destination contains any collection. It does not enable MongoDB runtime storage. The runtime opener uses a separate existing-database validation path after migration, so a populated database with the expected schema marker can be reopened safely.
+
+After the Mongo runtime bootstrap is prepared, the offline migration command
+is:
+
+```text
+DOOPS_GATEWAY_MYSQL_DSN='...' \
+DOOPS_GATEWAY_MONGODB_URI='mongodb://.../doops_gateway?tls=true' \
+DOOPS_GATEWAY_MONGODB_DATABASE='doops_gateway' \
+doops-gateway store mongo-migrate \
+  -confirm-source-database zjcm \
+  -confirm-destination-database doops_gateway \
+  -source-data-dir /var/lib/doops-gateway/mysql-data \
+  -target-data-dir /var/lib/doops-gateway/mongodb-data
+```
+
+The command reads both connection strings only from environment variables,
+requires the Mongo destination to be empty, imports all 81 source tables into
+the eleven aggregate collections, and verifies per-table counts and stable
+digests in source-row order before reporting success. The source snapshot uses
+MySQL repeatable-read isolation so a long read does not take serializable range
+locks. It does not change `DOOPS_GATEWAY_STORE` or
+switch a running Gateway. When both data-directory flags are supplied, the
+`artifacts/`, `skills/`, and `audit/` trees are copied and verified by byte
+count and SHA-256. The two data-directory flags are required as a pair and the
+destination cannot be nested under the source.
+
+### Phase 0 status — inventory captured 2026-12-06
+
+The current Gateway implementation has 674 Go files under
+`backend/agent/internal/server`, with 135 runtime files importing
+`database/sql`. The complete native MySQL schema and SQLite fixture each
+declare 81 tables. SQLite creates an initial inline subset and then loads the
+embedded asset/monitor/resource schema, so the inline bootstrap subset must
+not be mistaken for the complete SQLite surface. The source-to-collection
+mapping must cover all 81 objects and their foreign keys, triggers, uniqueness
+rules, and seed rows before a MongoDB runtime is enabled.
+
+The inventory has identified direct SQL transaction coupling in monitor run
+persistence, credential lifecycle, audit lifecycle, webhook outbox, asset and
+inventory changes, machine diagnostics, agent orchestration, and topology
+reads. These paths currently accept `*sql.DB` or `*sql.Tx` directly. The
+MongoDB implementation therefore requires a persistence contract and cannot
+be added by extending the backend selector.
+
+File-first state is part of the persistence contract. Inspection artifacts are
+stored below `artifacts/`, audit documents below `audit/`, and persisted Skill
+packages below `skills/` under the Gateway data directory. The MongoDB mapping
+must retain stable references, hashes, sizes, and retention metadata for these
+files, and backup/restore must cover them together with the database snapshot.
+
+The detailed working ledger is kept in the ignored local file
+`.local/mongodb-gateway-migration-progress.md` so each continuation can
+rebuild the migration state without relying on chat history.
+
+The Phase 1 source-to-aggregate manifest is maintained in
+[GATEWAY_MONGODB_SOURCE_MAPPING.md](design/GATEWAY_MONGODB_SOURCE_MAPPING.md).
+It intentionally maps the 81-table SQL surface into a smaller set of MongoDB
+aggregates and must be updated together with the importer and parity verifier.
 
 ### Phase 0 — contract freeze
 

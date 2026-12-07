@@ -56,12 +56,15 @@ type GatewayHubOptions struct {
 }
 
 type GatewayHub struct {
-	store        *GatewayStore
-	opts         GatewayHubOptions
-	registry     *AgentRegistry
-	registration *AgentRegistrationHandler
-	client       *ClientService
-	edge         *EdgeRegistry
+	store           *GatewayStore
+	credentialStore credentialPersistence
+	targetStore     targetPersistence
+	monitorStore    monitorPersistence
+	opts            GatewayHubOptions
+	registry        *AgentRegistry
+	registration    *AgentRegistrationHandler
+	client          *ClientService
+	edge            *EdgeRegistry
 
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
@@ -160,13 +163,16 @@ func NewGatewayHub(store *GatewayStore, opts GatewayHubOptions) *GatewayHub {
 	}
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	hub := &GatewayHub{
-		store:         store,
-		opts:          opts,
-		registry:      registry,
-		bgCtx:         bgCtx,
-		bgCancel:      bgCancel,
-		loginFailures: newLoginFailureLimiter(),
-		securityAudit: newSecurityAuditLimiter(securityAuditWindow, securityAuditBurst, securityAuditMaxKeys),
+		store:           store,
+		credentialStore: store,
+		targetStore:     store,
+		monitorStore:    store,
+		opts:            opts,
+		registry:        registry,
+		bgCtx:           bgCtx,
+		bgCancel:        bgCancel,
+		loginFailures:   newLoginFailureLimiter(),
+		securityAudit:   newSecurityAuditLimiter(securityAuditWindow, securityAuditBurst, securityAuditMaxKeys),
 	}
 	hub.registration = NewAgentRegistrationHandler(
 		registry,
@@ -392,7 +398,7 @@ func (h *GatewayHub) HandleTargets(w http.ResponseWriter, r *http.Request) {
 	modelPolicies, _ := h.store.ListTargetModelPolicies()
 	filtered := targets[:0]
 	for _, target := range targets {
-		if h.store.UserCanUseTarget(auth.UserID, target.Cluster, target.Instance) {
+		if h.targetStore.UserCanUseTarget(auth.UserID, target.Cluster, target.Instance) {
 			usePlatform := true
 			if v, ok := modelPolicies[tunnelKey(target.Cluster, target.Instance)]; ok {
 				usePlatform = v
@@ -401,7 +407,7 @@ func (h *GatewayHub) HandleTargets(w http.ResponseWriter, r *http.Request) {
 			filtered = append(filtered, target)
 		}
 	}
-	if h.store.UserIsPlatformAdmin(auth.UserID) {
+	if h.targetStore.UserIsPlatformAdmin(auth.UserID) {
 		writeJSONHTTP(w, targetResponse{Targets: filtered})
 		return
 	}

@@ -114,6 +114,7 @@ func TestPluginTablesOnlyReadByPluginFiles(t *testing.T) {
 		"gateway_mysql_schema.go":        true,
 		"gateway_store_mysql_runtime.go": true,
 		"gateway_mysql_copy.go":          true,
+		"gateway_mongo_source_mapping.go": true,
 	}
 	entries, err := os.ReadDir(".")
 	if err != nil {

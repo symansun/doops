@@ -1,0 +1,287 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+)
+
+const gatewayMongoSchemaVersion = 1
+
+const (
+	gatewayMongoSchemaCollection = "system_state"
+	gatewayMongoSchemaDocumentID = "gateway_schema"
+)
+
+// MongoGatewayStore owns the MongoDB connection and transaction boundary for
+// the Gateway control plane. It is deliberately not wired into the runtime
+// backend selector until every persistence contract has a Mongo
+// implementation.
+type MongoGatewayStore struct {
+	client   *mongo.Client
+	database *mongo.Database
+	name     string
+}
+
+type GatewayMongoOpenOptions struct {
+	URI      string
+	Database string
+	Timeout  time.Duration
+}
+
+func ValidateGatewayMongoOpenOptions(opts GatewayMongoOpenOptions) error {
+	return ValidateGatewayMongoPreflightOptions(GatewayMongoPreflightOptions{
+		URI:             opts.URI,
+		Database:        opts.Database,
+		ConfirmDatabase: opts.Database,
+		Timeout:         opts.Timeout,
+	})
+}
+
+// OpenGatewayMongoStore validates the target before creating any collection or
+// index. A non-empty destination is rejected so an accidental database name
+// cannot merge with unrelated data.
+func OpenGatewayMongoStore(ctx context.Context, opts GatewayMongoOpenOptions) (*MongoGatewayStore, error) {
+	if err := ValidateGatewayMongoOpenOptions(opts); err != nil {
+		return nil, err
+	}
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	databaseName := strings.Trim(strings.TrimSpace(opts.Database), "/")
+	preflight, err := runGatewayMongoRuntimePreflight(ctx, GatewayMongoPreflightOptions{
+		URI:             opts.URI,
+		Database:        databaseName,
+		ConfirmDatabase: databaseName,
+		Timeout:         timeout,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("gateway_mongodb_preflight_failed: %w", err)
+	}
+	if !preflight.Empty {
+		if err := validateGatewayMongoRuntimeCollections(preflight.CollectionNames); err != nil {
+			return nil, err
+		}
+		client, err := mongo.Connect(options.Client().
+			ApplyURI(opts.URI).
+			SetRetryWrites(true).
+			SetServerSelectionTimeout(timeout))
+		if err != nil {
+			return nil, fmt.Errorf("gateway_mongodb_connect_failed: %w", err)
+		}
+		var state struct {
+			ID string `bson:"_id"`
+		}
+		markerCtx, markerCancel := context.WithTimeout(ctx, timeout)
+		err = client.Database(databaseName).Collection(gatewayMongoSchemaCollection).
+			FindOne(markerCtx, bson.D{{Key: "_id", Value: gatewayMongoSchemaDocumentID}}).Decode(&state)
+		markerCancel()
+		_ = client.Disconnect(context.Background())
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return nil, errors.New("gateway_mongodb_schema_marker_missing")
+		}
+		if err != nil {
+			return nil, fmt.Errorf("gateway_mongodb_schema_marker_read_failed: %w", err)
+		}
+	}
+	if !preflight.Transactions || preflight.ReplicaSet == "" {
+		return nil, errors.New("gateway_mongodb_transactions_unavailable")
+	}
+
+	client, err := mongo.Connect(options.Client().
+		ApplyURI(opts.URI).
+		SetRetryWrites(true).
+		SetServerSelectionTimeout(timeout))
+	if err != nil {
+		return nil, fmt.Errorf("gateway_mongodb_connect_failed: %w", err)
+	}
+	store := &MongoGatewayStore{
+		client:   client,
+		database: client.Database(databaseName),
+		name:     databaseName,
+	}
+	if err := store.bootstrap(ctx); err != nil {
+		_ = store.Close(context.Background())
+		return nil, err
+	}
+	return store, nil
+}
+
+func validateGatewayMongoRuntimeCollections(names []string) error {
+	seen := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		if _, ok := gatewayMongoAggregateCollections[name]; !ok {
+			return fmt.Errorf("gateway_mongodb_collection_unknown: %s", name)
+		}
+		seen[name] = struct{}{}
+	}
+	for name := range gatewayMongoAggregateCollections {
+		if _, ok := seen[name]; !ok {
+			return fmt.Errorf("gateway_mongodb_collection_missing: %s", name)
+		}
+	}
+	return nil
+}
+
+func (s *MongoGatewayStore) Collection(name string) *mongo.Collection {
+	return s.database.Collection(name)
+}
+
+func (s *MongoGatewayStore) DatabaseName() string { return s.name }
+
+func (s *MongoGatewayStore) Close(ctx context.Context) error {
+	if s == nil || s.client == nil {
+		return nil
+	}
+	return s.client.Disconnect(ctx)
+}
+
+// WithTransaction runs one idempotent unit of work in a replica-set
+// transaction. Callers must use the callback context for every operation that
+// belongs to the transaction.
+func (s *MongoGatewayStore) WithTransaction(ctx context.Context, fn func(context.Context) error) error {
+	if s == nil || s.client == nil {
+		return errors.New("gateway_mongodb_store_closed")
+	}
+	session, err := s.client.StartSession()
+	if err != nil {
+		return fmt.Errorf("gateway_mongodb_session_failed: %w", err)
+	}
+	defer session.EndSession(context.Background())
+	_, err = session.WithTransaction(ctx, func(txCtx context.Context) (any, error) {
+		if err := fn(txCtx); err != nil {
+			return nil, err
+		}
+		return nil, nil
+	})
+	if err != nil {
+		return fmt.Errorf("gateway_mongodb_transaction_failed: %w", err)
+	}
+	return nil
+}
+
+func (s *MongoGatewayStore) bootstrap(ctx context.Context) error {
+	names := make([]string, 0, len(gatewayMongoAggregateCollections))
+	for name := range gatewayMongoAggregateCollections {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if err := s.database.CreateCollection(ctx, name); err != nil {
+			var commandErr mongo.CommandError
+			if !errors.As(err, &commandErr) || commandErr.Code != 48 {
+				return fmt.Errorf("gateway_mongodb_collection_bootstrap_failed: %s: %w", name, err)
+			}
+		}
+		indexes, err := gatewayMongoCollectionIndexes(name)
+		if err != nil {
+			return err
+		}
+		if len(indexes) == 0 {
+			continue
+		}
+		if _, err := s.Collection(name).Indexes().CreateMany(ctx, indexes); err != nil {
+			return fmt.Errorf("gateway_mongodb_index_bootstrap_failed: %s: %w", name, err)
+		}
+	}
+	return s.verifySchemaVersion(ctx)
+}
+
+func (s *MongoGatewayStore) verifySchemaVersion(ctx context.Context) error {
+	state := s.Collection(gatewayMongoSchemaCollection)
+	var current struct {
+		ID      string `bson:"_id"`
+		Version int    `bson:"version"`
+	}
+	err := state.FindOne(ctx, bson.D{{Key: "_id", Value: gatewayMongoSchemaDocumentID}}).Decode(&current)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		_, err = state.InsertOne(ctx, bson.D{
+			{Key: "_id", Value: gatewayMongoSchemaDocumentID},
+			{Key: "version", Value: gatewayMongoSchemaVersion},
+			{Key: "updated_at", Value: time.Now().UTC()},
+		})
+		if mongo.IsDuplicateKeyError(err) {
+			return s.verifySchemaVersion(ctx)
+		}
+		if err != nil {
+			return fmt.Errorf("gateway_mongodb_schema_version_write_failed: %w", err)
+		}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("gateway_mongodb_schema_version_read_failed: %w", err)
+	}
+	if current.Version != gatewayMongoSchemaVersion {
+		return fmt.Errorf("gateway_mongodb_schema_version_mismatch: have %d want %d", current.Version, gatewayMongoSchemaVersion)
+	}
+	return nil
+}
+
+func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
+	if _, ok := gatewayMongoAggregateCollections[name]; !ok {
+		return nil, fmt.Errorf("gateway_mongodb_collection_unknown: %s", name)
+	}
+	models := []mongo.IndexModel{
+		{
+			Keys:    bson.D{{Key: "kind", Value: 1}, {Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}, {Key: "updated_at", Value: -1}},
+			Options: options.Index().SetName("kind_target_updated"),
+		},
+		{
+			Keys:    bson.D{{Key: "status", Value: 1}, {Key: "updated_at", Value: -1}},
+			Options: options.Index().SetName("status_updated"),
+		},
+	}
+	switch name {
+	case "users":
+		models = append(models, mongo.IndexModel{
+			Keys:    bson.D{{Key: "user.name", Value: 1}},
+			Options: options.Index().SetName("user_name_unique").SetUnique(true),
+		})
+	case "targets":
+		models = append(models, mongo.IndexModel{
+			Keys:    bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}},
+			Options: options.Index().SetName("target_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "agent_instance"}}),
+		})
+	case "credentials":
+		models = append(models, mongo.IndexModel{
+			Keys:    bson.D{{Key: "credential.name", Value: 1}},
+			Options: options.Index().SetName("credential_name_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "credential"}}),
+		})
+	case "runs":
+		models = append(models, mongo.IndexModel{
+			Keys:    bson.D{{Key: "schedule.id", Value: 1}, {Key: "run.id", Value: 1}},
+			Options: options.Index().SetName("schedule_run_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "run"}}),
+		})
+	case "observations":
+		models = append(models, mongo.IndexModel{
+			Keys:    bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}, {Key: "metric.key", Value: 1}, {Key: "observed_at", Value: -1}},
+			Options: options.Index().SetName("target_metric_time"),
+		})
+	case "audit_events":
+		models = append(models, mongo.IndexModel{
+			Keys:    bson.D{{Key: "audit.id", Value: 1}},
+			Options: options.Index().SetName("audit_id_unique").SetUnique(true),
+		})
+	case "outbox":
+		models = append(models, mongo.IndexModel{
+			Keys:    bson.D{{Key: "event.idempotency_key", Value: 1}},
+			Options: options.Index().SetName("event_idempotency_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "event"}}),
+		})
+	case "system_state":
+		models = []mongo.IndexModel{
+			{
+				Keys:    bson.D{{Key: "kind", Value: 1}, {Key: "updated_at", Value: -1}},
+				Options: options.Index().SetName("kind_updated"),
+			},
+		}
+	}
+	return models, nil
+}

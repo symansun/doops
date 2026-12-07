@@ -50,6 +50,7 @@ func (h *GatewayHub) HandleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	clientIP := requestClientIP(r, h.opts.ConsoleForwardSecret, now)
 	userAgent := sanitizeAuditUserAgent(r.UserAgent())
 	attemptedUser := sanitizeAuditUsername(req.Username)
+	store := h.authPersistence()
 	if h.loginFailures.limited(clientIP, req.Username, now, h.opts.LoginFailureLimit, h.opts.LoginFailureWindow) {
 		h.recordBestEffortAuthAudit(AuditEvent{
 			Username:       attemptedUser,
@@ -74,7 +75,7 @@ func (h *GatewayHub) HandleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	user, err := h.store.VerifyUserPassword(req.Username, req.Password)
+	user, err := store.VerifyUserPassword(req.Username, req.Password)
 	if err != nil {
 		if !errors.Is(err, ErrUnauthorized) {
 			h.recordBestEffortAuthAudit(AuditEvent{
@@ -108,7 +109,7 @@ func (h *GatewayHub) HandleAuthLogin(w http.ResponseWriter, r *http.Request) {
 			Error:   "gateway_login_invalid_credentials",
 			EndedAt: time.Now().UTC(),
 		}
-		if subjectID, subjectName, disabled, found := h.store.lookupLoginAuditSubject(req.Username); found {
+		if subjectID, subjectName, disabled, found := store.lookupLoginAuditSubject(req.Username); found {
 			failedEvent.UserID = subjectID
 			if subjectName != "" {
 				failedEvent.Username = sanitizeAuditUsername(subjectName)
@@ -136,7 +137,7 @@ func (h *GatewayHub) HandleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = "password login"
 	}
-	token, err := h.store.CreateToken(CreateTokenRequest{
+	token, err := store.CreateToken(CreateTokenRequest{
 		Kind:      TokenKindUser,
 		UserID:    user.ID,
 		Name:      name,
@@ -162,12 +163,12 @@ func (h *GatewayHub) HandleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		Status:  "success",
 		EndedAt: time.Now().UTC(),
 	}); err != nil {
-		_ = h.store.RevokeToken(token.ID)
+		_ = store.RevokeToken(token.ID)
 		http.Error(w, "audit_unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	h.store.TouchTokenUsage(token.ID, clientIP, time.Now().UTC())
-	if revoked, err := h.store.RevokeExcessPasswordLoginTokens(user.ID, token.ID, passwordLoginTokenCap, time.Now().UTC()); err != nil {
+	store.TouchTokenUsage(token.ID, clientIP, time.Now().UTC())
+	if revoked, err := store.RevokeExcessPasswordLoginTokens(user.ID, token.ID, passwordLoginTokenCap, time.Now().UTC()); err != nil {
 		log.Printf("[gateway] failed to cap password-login tokens for user %s: %v", user.ID, err)
 	} else if revoked > 0 {
 		log.Printf("[gateway] revoked %d older password-login token(s) for user %s", revoked, user.ID)
@@ -185,11 +186,11 @@ func (h *GatewayHub) HandleAuthLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *GatewayHub) recordStrictAuthAudit(event AuditEvent, finish AuditFinish) error {
-	id, err := h.store.StartAudit(event)
+	id, err := h.authPersistence().StartAudit(event)
 	if err != nil {
 		return err
 	}
-	return h.store.FinishAudit(id, finish)
+	return h.authPersistence().FinishAudit(id, finish)
 }
 
 func (h *GatewayHub) recordBestEffortAuthAudit(event AuditEvent, finish AuditFinish) {
@@ -210,7 +211,7 @@ func (h *GatewayHub) HandleAuthMe(w http.ResponseWriter, r *http.Request) {
 		h.writeUserAuthError(w, r, err)
 		return
 	}
-	info, isAdmin, err := h.store.CurrentUserTokenInfo(auth)
+	info, isAdmin, err := h.authPersistence().CurrentUserTokenInfo(auth)
 	if err != nil {
 		h.writeUserAuthError(w, r, err)
 		return
@@ -230,14 +231,22 @@ func tokenTimePtr(value time.Time) *time.Time {
 }
 
 func (h *GatewayHub) authenticateUser(r *http.Request) (TokenAuth, error) {
-	return authenticateGatewayUser(h.store, h.opts, r)
+	return authenticateGatewayUser(h.authPersistence(), h.opts, r)
 }
 
 func (h *ClientService) authenticateUser(r *http.Request) (TokenAuth, error) {
-	return authenticateGatewayUser(h.store, h.opts, r)
+	return authenticateGatewayUser(h.authPersistence(), h.opts, r)
 }
 
-func authenticateGatewayUser(store *GatewayStore, opts GatewayHubOptions, r *http.Request) (TokenAuth, error) {
+func (h *GatewayHub) authPersistence() authPersistence {
+	return h.store
+}
+
+func (h *ClientService) authPersistence() authPersistence {
+	return h.store
+}
+
+func authenticateGatewayUser(store authPersistence, opts GatewayHubOptions, r *http.Request) (TokenAuth, error) {
 	token := bearerToken(r)
 	if token == "" && strings.TrimSpace(r.Header.Get("Authorization")) != "" {
 		return TokenAuth{}, authFailure(AuthFailureInvalid)
@@ -245,7 +254,7 @@ func authenticateGatewayUser(store *GatewayStore, opts GatewayHubOptions, r *htt
 	return verifyAndRenewUserTokenWithRequest(store, opts, token, r)
 }
 
-func verifyAndRenewUserTokenWithRequest(store *GatewayStore, opts GatewayHubOptions, token string, r *http.Request) (TokenAuth, error) {
+func verifyAndRenewUserTokenWithRequest(store authPersistence, opts GatewayHubOptions, token string, r *http.Request) (TokenAuth, error) {
 	auth, err := verifyAndRenewUserToken(store, opts, token)
 	if err != nil {
 		return auth, err
@@ -259,7 +268,7 @@ func verifyAndRenewUserTokenWithRequest(store *GatewayStore, opts GatewayHubOpti
 	return auth, nil
 }
 
-func verifyAndRenewUserToken(store *GatewayStore, opts GatewayHubOptions, token string) (TokenAuth, error) {
+func verifyAndRenewUserToken(store authPersistence, opts GatewayHubOptions, token string) (TokenAuth, error) {
 	auth, err := store.VerifyUserToken(token)
 	if err != nil {
 		return auth, err
@@ -271,12 +280,12 @@ func verifyAndRenewUserToken(store *GatewayStore, opts GatewayHubOptions, token 
 }
 
 func (h *ClientService) writeUserAuthError(w http.ResponseWriter, r *http.Request, err error) {
-	recordTokenAuthRejected(h.store, h.opts, h.securityAudit, r, err)
+	recordTokenAuthRejected(h.authPersistence(), h.opts, h.securityAudit, r, err)
 	writeGatewayAuthError(w, `Bearer realm="doops-gateway"`, err)
 }
 
 func (h *GatewayHub) writeUserAuthError(w http.ResponseWriter, r *http.Request, err error) {
-	recordTokenAuthRejected(h.store, h.opts, h.securityAudit, r, err)
+	recordTokenAuthRejected(h.authPersistence(), h.opts, h.securityAudit, r, err)
 	writeGatewayAuthError(w, `Bearer realm="doops-gateway"`, err)
 }
 

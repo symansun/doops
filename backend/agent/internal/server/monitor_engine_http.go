@@ -115,19 +115,19 @@ func (h *GatewayHub) HandleMonitorSchedules(w http.ResponseWriter, r *http.Reque
 	}
 	switch r.Method {
 	case http.MethodGet:
-		schedules, err := h.store.ListMonitorSchedules(r.Context())
+		schedules, err := h.monitorStore.ListMonitorSchedules(r.Context())
 		if err != nil {
 			writeMonitorHTTPError(w, 503, "monitor_schedules_unavailable", "无法读取定时巡检计划")
 			return
 		}
-		isAdmin := h.store.UserIsPlatformAdmin(auth.UserID)
+		isAdmin := h.monitorStore.UserIsPlatformAdmin(auth.UserID)
 		schedules = h.store.filterVisibleMonitorSchedules(auth, isAdmin, schedules)
 		writeJSONHTTP(w, map[string]any{
 			"schedules": schedules,
 			"defaults":  defaultMonitorThresholds(),
 		})
 	case http.MethodPost:
-		if !h.store.UserIsPlatformAdmin(auth.UserID) {
+		if !h.monitorStore.UserIsPlatformAdmin(auth.UserID) {
 			recordAuthForbidden(h.store, h.securityAudit, r, auth, "", "", "monitor_schedule_forbidden")
 			writeMonitorHTTPError(w, 403, "monitor_schedule_forbidden", "仅平台管理员可维护定时巡检计划")
 			return
@@ -142,7 +142,7 @@ func (h *GatewayHub) HandleMonitorSchedules(w http.ResponseWriter, r *http.Reque
 		if rejectLegacyStrategyParams(w, req.Strategies) {
 			return
 		}
-		auditID, startErr := h.store.StartAudit(AuditEvent{
+		auditID, startErr := h.monitorStore.StartAudit(AuditEvent{
 			Action:         GatewayAction("monitor:schedule:" + req.Action),
 			Session:        "monitor-schedule",
 			CommandSummary: req.Name + " " + req.ID,
@@ -154,7 +154,7 @@ func (h *GatewayHub) HandleMonitorSchedules(w http.ResponseWriter, r *http.Reque
 		res, code, msg, status := h.applyMonitorScheduleMutation(r, auth, req)
 		if status != http.StatusOK {
 			if auditID > 0 {
-				if err := h.store.FinishAudit(auditID, AuditFinish{Status: "error", Error: code}); err != nil {
+				if err := h.monitorStore.FinishAudit(auditID, AuditFinish{Status: "error", Error: code}); err != nil {
 					log.Printf("[gateway] monitor schedule audit finish failed: id=%d err=%v", auditID, err)
 				}
 			}
@@ -162,7 +162,7 @@ func (h *GatewayHub) HandleMonitorSchedules(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		if auditID > 0 {
-			if err := h.store.FinishAudit(auditID, AuditFinish{Status: "success"}); err != nil {
+			if err := h.monitorStore.FinishAudit(auditID, AuditFinish{Status: "success"}); err != nil {
 				log.Printf("[gateway] monitor schedule audit finish failed: id=%d err=%v", auditID, err)
 			}
 		}
@@ -180,7 +180,7 @@ func (h *GatewayHub) applyMonitorScheduleMutation(r *http.Request, auth TokenAut
 		if strings.TrimSpace(req.ID) == "" {
 			return nil, "invalid_schedule_id", "缺少计划 ID", 400
 		}
-		if err := h.store.DeleteMonitorSchedule(ctx, req.ID); err != nil {
+		if err := h.monitorStore.DeleteMonitorSchedule(ctx, req.ID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, "schedule_not_found", "定时计划不存在", 404
 			}
@@ -191,7 +191,7 @@ func (h *GatewayHub) applyMonitorScheduleMutation(r *http.Request, auth TokenAut
 		if strings.TrimSpace(req.ID) == "" || req.Enabled == nil {
 			return nil, "invalid_schedule_toggle", "缺少计划 ID 或启用状态", 400
 		}
-		updated, err := h.store.ToggleMonitorSchedule(ctx, req.ID, *req.Enabled)
+		updated, err := h.monitorStore.ToggleMonitorSchedule(ctx, req.ID, *req.Enabled)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, "schedule_not_found", "定时计划不存在", 404
@@ -272,7 +272,7 @@ func (h *GatewayHub) applyMonitorScheduleMutation(r *http.Request, auth TokenAut
 			if len(skills) != 1 {
 				return nil, "inputs_require_single_skill", "传入插件参数 inputs 时必须且仅能指定 1 个 Skill", 400
 			}
-			sk, skErr := h.store.GetPlatformSkill(r.Context(), auth, skills[0])
+			sk, skErr := h.monitorStore.GetPlatformSkill(r.Context(), auth, skills[0])
 			if skErr != nil {
 				return nil, "unknown_skill", unknownSkillMessage(skills), 400
 			}
@@ -305,7 +305,7 @@ func (h *GatewayHub) applyMonitorScheduleMutation(r *http.Request, auth TokenAut
 			if rec.ID == "" {
 				return nil, "invalid_schedule_id", "更新计划需要提供 ID", 400
 			}
-			cur, err := h.store.GetMonitorSchedule(ctx, rec.ID)
+			cur, err := h.monitorStore.GetMonitorSchedule(ctx, rec.ID)
 			if err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					return nil, "schedule_not_found", "定时计划不存在", 404
@@ -320,7 +320,7 @@ func (h *GatewayHub) applyMonitorScheduleMutation(r *http.Request, auth TokenAut
 				rec.NextRunAtMs = time.Now().UTC().Add(time.Duration(interval) * time.Second).UnixMilli()
 			}
 		}
-		saved, err := h.store.SaveMonitorSchedule(ctx, rec, req.Action == "update")
+		saved, err := h.monitorStore.SaveMonitorSchedule(ctx, rec, req.Action == "update")
 		if err != nil {
 			return nil, "schedule_save_failed", "保存计划失败", 503
 		}
@@ -358,7 +358,7 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		if subPath != "" {
-			run, items, err := h.store.GetMonitorRunDetail(r.Context(), auth, subPath)
+			run, items, err := h.monitorStore.GetMonitorRunDetail(r.Context(), auth, subPath)
 			if err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					writeMonitorHTTPError(w, 404, "monitor_run_not_found", "巡检执行记录不存在或无权查看")
@@ -381,11 +381,11 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 			writeMonitorHTTPError(w, 400, "invalid_monitor_target", "按目标筛选执行记录须同时提供有效的 cluster 与 instance")
 			return
 		}
-		if cluster != "" && !h.store.UserIsPlatformAdmin(auth.UserID) && !h.store.UserCanUseTarget(auth.UserID, cluster, instance) {
+		if cluster != "" && !h.monitorStore.UserIsPlatformAdmin(auth.UserID) && !h.monitorStore.UserCanUseTarget(auth.UserID, cluster, instance) {
 			writeMonitorHTTPError(w, 403, "monitor_target_forbidden", "当前账号无权查看该目标的执行记录")
 			return
 		}
-		runs, err := h.store.ListMonitorRunsFiltered(r.Context(), auth, monitorRunListFilter{
+		runs, err := h.monitorStore.ListMonitorRunsFiltered(r.Context(), auth, monitorRunListFilter{
 			ScheduleID: strings.TrimSpace(q.Get("schedule_id")),
 			Status:     strings.TrimSpace(q.Get("status")),
 			Cluster:    cluster,
@@ -455,7 +455,7 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if strings.TrimSpace(req.RetestRunID) != "" {
-			prevRun, prevItems, err := h.store.GetMonitorRunDetail(r.Context(), auth, strings.TrimSpace(req.RetestRunID))
+			prevRun, prevItems, err := h.monitorStore.GetMonitorRunDetail(r.Context(), auth, strings.TrimSpace(req.RetestRunID))
 			if err != nil {
 				writeMonitorHTTPError(w, 404, "retest_run_not_found", "待复检的历史运行记录不存在")
 				return
@@ -481,7 +481,7 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 			plan.ScheduleName = prevRun.ScheduleName
 			plan.RetestItems = retestMap
 		} else if strings.TrimSpace(req.ScheduleID) != "" {
-			sched, err := h.store.GetMonitorSchedule(r.Context(), strings.TrimSpace(req.ScheduleID))
+			sched, err := h.monitorStore.GetMonitorSchedule(r.Context(), strings.TrimSpace(req.ScheduleID))
 			if err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
 					writeMonitorHTTPError(w, 404, "schedule_not_found", "定时巡检计划不存在")
@@ -523,7 +523,7 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 					writeMonitorHTTPError(w, 400, "invalid_target", "目标集群/实例格式无效")
 					return
 				}
-				if !h.store.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
+				if !h.monitorStore.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
 					writeMonitorHTTPError(w, 403, "monitor_target_forbidden", "当前账号无权巡检所选目标")
 					return
 				}
@@ -548,7 +548,7 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 				writeMonitorHTTPError(w, 400, "inputs_require_single_skill", "传入插件参数 inputs 时必须且仅能指定 1 个 Skill")
 				return
 			}
-			sk, skErr := h.store.GetPlatformSkill(r.Context(), auth, plan.Skills[0])
+			sk, skErr := h.monitorStore.GetPlatformSkill(r.Context(), auth, plan.Skills[0])
 			if skErr != nil || !h.skillAllowedForMonitorPlan(r.Context(), sk, plan) {
 				writeMonitorHTTPError(w, 400, "unknown_skill", unknownSkillMessage(plan.Skills))
 				return
@@ -612,14 +612,14 @@ func (h *GatewayHub) HandleMonitorMetrics(w http.ResponseWriter, r *http.Request
 		writeMonitorHTTPError(w, 400, "invalid_monitor_metrics_range", "时间范围仅支持 1h、6h、24h、7d、30d")
 		return
 	}
-	if !h.store.UserIsPlatformAdmin(auth.UserID) && !h.store.UserCanUseTarget(auth.UserID, cluster, instance) {
+	if !h.monitorStore.UserIsPlatformAdmin(auth.UserID) && !h.monitorStore.UserCanUseTarget(auth.UserID, cluster, instance) {
 		writeMonitorHTTPError(w, 403, "monitor_metrics_forbidden", "无权查看该目标的指标时序")
 		return
 	}
 	now := time.Now().UTC()
 	toMs := now.UnixMilli()
 	fromMs := now.Add(-window).UnixMilli()
-	series, err := h.store.ListInspectionMetricSeries(r.Context(), cluster, instance, skill, fromMs, toMs)
+	series, err := h.monitorStore.ListInspectionMetricSeries(r.Context(), cluster, instance, skill, fromMs, toMs)
 	if err != nil {
 		writeMonitorHTTPError(w, 503, "monitor_metrics_unavailable", "无法读取巡检指标时序")
 		return
@@ -657,12 +657,12 @@ func (h *GatewayHub) HandleMonitorMetricsLatest(w http.ResponseWriter, r *http.R
 	rawSkills := strings.TrimSpace(q.Get("skills"))
 	rawKeys := strings.TrimSpace(q.Get("keys"))
 
-	isAdmin := h.store.UserIsPlatformAdmin(auth.UserID)
+	isAdmin := h.monitorStore.UserIsPlatformAdmin(auth.UserID)
 	allow := func(cluster, instance string) bool {
 		if isAdmin {
 			return true
 		}
-		return h.store.UserCanUseTarget(auth.UserID, cluster, instance)
+		return h.monitorStore.UserCanUseTarget(auth.UserID, cluster, instance)
 	}
 
 	if rawPairs != "" {
@@ -690,7 +690,7 @@ func (h *GatewayHub) HandleMonitorMetricsLatest(w http.ResponseWriter, r *http.R
 			writeMonitorHTTPError(w, 400, "invalid_monitor_metrics_query", fmt.Sprintf("pairs 参数单批须包含 1 至 %d 组指标对", maxLatestMonitorMetricPairs))
 			return
 		}
-		items, err := h.store.ListLatestInspectionMetricPairs(r.Context(), pairs, allow)
+		items, err := h.monitorStore.ListLatestInspectionMetricPairs(r.Context(), pairs, allow)
 		if err != nil {
 			writeMonitorHTTPError(w, 503, "monitor_metrics_unavailable", "无法读取最新聚合指标")
 			return
@@ -751,7 +751,7 @@ func (h *GatewayHub) HandleMonitorMetricsLatest(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	items, err := h.store.ListLatestInspectionMetrics(r.Context(), skills, keys, allow)
+	items, err := h.monitorStore.ListLatestInspectionMetrics(r.Context(), skills, keys, allow)
 	if err != nil {
 		writeMonitorHTTPError(w, 503, "monitor_metrics_unavailable", "无法读取最新聚合指标")
 		return
@@ -800,21 +800,21 @@ func (h *GatewayHub) skillAllowedForMonitorPlan(ctx context.Context, sk platform
 		}
 		creatorID := strings.TrimSpace(plan.ScheduleCreatedBy)
 		if creatorID == "" && strings.TrimSpace(plan.ScheduleID) != "" && h.store != nil {
-			if sched, err := h.store.GetMonitorSchedule(ctx, strings.TrimSpace(plan.ScheduleID)); err == nil {
+			if sched, err := h.monitorStore.GetMonitorSchedule(ctx, strings.TrimSpace(plan.ScheduleID)); err == nil {
 				creatorID = strings.TrimSpace(sched.CreatedBy)
 			}
 		}
 		if creatorID == "" || creatorID == "system" || h.store == nil {
 			return false
 		}
-		if !h.store.UserIsPlatformAdmin(creatorID) {
+		if !h.monitorStore.UserIsPlatformAdmin(creatorID) {
 			return false
 		}
 		if sk.OwnerID == "" || sk.OwnerID != creatorID {
 			return false
 		}
 		if plan.TriggerKind != "scheduled" {
-			if plan.Auth.UserID == "" || plan.Auth.UserID != creatorID || !h.store.UserIsPlatformAdmin(plan.Auth.UserID) {
+			if plan.Auth.UserID == "" || plan.Auth.UserID != creatorID || !h.monitorStore.UserIsPlatformAdmin(plan.Auth.UserID) {
 				return false
 			}
 		}
@@ -840,7 +840,7 @@ func (h *GatewayHub) validateScheduleCustomSkills(
 	if len(requested) == 0 {
 		return 0, "", ""
 	}
-	isAdmin := h.store != nil && auth.UserID != "" && h.store.UserIsPlatformAdmin(auth.UserID)
+	isAdmin := h.store != nil && auth.UserID != "" && h.monitorStore.UserIsPlatformAdmin(auth.UserID)
 	seen := make(map[string]bool, len(requested))
 	forbidden := make([]string, 0)
 	requiresTargets := make([]string, 0)
@@ -854,7 +854,7 @@ func (h *GatewayHub) validateScheduleCustomSkills(
 		if !skillSlugPattern.MatchString(slug) {
 			continue
 		}
-		sk, err := h.store.GetPlatformSkill(ctx, auth, slug)
+		sk, err := h.monitorStore.GetPlatformSkill(ctx, auth, slug)
 		if err != nil {
 			continue
 		}
@@ -896,7 +896,7 @@ func (h *GatewayHub) nonSystemMonitorSkills(ctx context.Context, auth TokenAuth,
 		if !skillSlugPattern.MatchString(slug) {
 			continue
 		}
-		sk, err := h.store.GetPlatformSkill(ctx, auth, slug)
+		sk, err := h.monitorStore.GetPlatformSkill(ctx, auth, slug)
 		if err == nil && sk.Scope != "system" {
 			custom = append(custom, label)
 		}
@@ -932,7 +932,7 @@ func (h *GatewayHub) unknownMonitorSkills(ctx context.Context, auth TokenAuth, r
 		}
 		// Read the same registry row the scheduler resolves at run time; a disabled
 		// package or another user's custom package is not executable here.
-		sk, err := h.store.GetPlatformSkill(ctx, lookupAuth, slug)
+		sk, err := h.monitorStore.GetPlatformSkill(ctx, lookupAuth, slug)
 		if err != nil || !skillAllowedForMonitorRun(sk, auth, "manual", false) {
 			unknown = append(unknown, label)
 		}
