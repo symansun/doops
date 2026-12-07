@@ -1,0 +1,1383 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"math"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/user/doops/agent/api"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
+)
+
+type mongoMonitorRunItemRecord struct {
+	Seq              int64                     `bson:"seq"`
+	ID               int64                     `bson:"id"`
+	RunID            string                    `bson:"run_id"`
+	Cluster          string                    `bson:"cluster"`
+	Instance         string                    `bson:"instance"`
+	AssetID          string                    `bson:"asset_id"`
+	AssetName        string                    `bson:"asset_name"`
+	AssetKind        string                    `bson:"asset_kind"`
+	Strategy         string                    `bson:"strategy"`
+	CollectorMethod  string                    `bson:"collector_method"`
+	Status           string                    `bson:"status"`
+	Reason           string                    `bson:"reason"`
+	StartedAtMs      int64                     `bson:"started_at_ms"`
+	FinishedAtMs     int64                     `bson:"finished_at_ms"`
+	DurationMs       int64                     `bson:"duration_ms"`
+	Metrics          api.MonitorInspectMetrics `bson:"metrics"`
+	Checks           []api.MonitorInspectCheck `bson:"checks"`
+	EvidenceJSON     string                    `bson:"evidence_json"`
+	ArtifactFormat   string                    `bson:"artifact_format"`
+	ArtifactMarkdown string                    `bson:"artifact_markdown"`
+	ArtifactJSON     string                    `bson:"artifact_json"`
+	RawOutput        string                    `bson:"raw_output"`
+}
+
+type mongoMonitorSnapshotRecord struct {
+	Seq               int64          `bson:"seq"`
+	ID                int64          `bson:"id"`
+	Cluster           string         `bson:"cluster"`
+	Instance          string         `bson:"instance"`
+	AssetID           string         `bson:"asset_id"`
+	AssetName         string         `bson:"asset_name"`
+	AssetKind         string         `bson:"asset_kind"`
+	Strategy          string         `bson:"strategy"`
+	CollectorMethod   string         `bson:"collector_method"`
+	CollectedAtMs     int64          `bson:"collected_at_ms"`
+	RunID             string         `bson:"run_id"`
+	Status            string         `bson:"status"`
+	CPUCores          *float64       `bson:"cpu_cores,omitempty"`
+	CPUTotalCores     *float64       `bson:"cpu_total_cores,omitempty"`
+	CPUPercent        *float64       `bson:"cpu_percent,omitempty"`
+	MemoryUsedBytes   *float64       `bson:"memory_used_bytes,omitempty"`
+	MemoryTotalBytes  *float64       `bson:"memory_total_bytes,omitempty"`
+	MemoryPercent     *float64       `bson:"memory_percent,omitempty"`
+	DiskUsedBytes     *float64       `bson:"disk_used_bytes,omitempty"`
+	DiskTotalBytes    *float64       `bson:"disk_total_bytes,omitempty"`
+	DiskPercent       *float64       `bson:"disk_percent,omitempty"`
+	NetBytesPerSec    *float64       `bson:"net_bytes_per_sec,omitempty"`
+	DiskIOPS          *float64       `bson:"disk_iops,omitempty"`
+	DiskLatencyMs     *float64       `bson:"disk_latency_ms,omitempty"`
+	GPUPercent        *float64       `bson:"gpu_percent,omitempty"`
+	ResponseTimeMs    *float64       `bson:"response_time_ms,omitempty"`
+	ErrorRate         *float64       `bson:"error_rate,omitempty"`
+	ActiveConnections *float64       `bson:"active_connections,omitempty"`
+	RequestsPerSec    *float64       `bson:"requests_per_sec,omitempty"`
+	UptimeSeconds     *float64       `bson:"uptime_seconds,omitempty"`
+	Load1m            *float64       `bson:"load_1m,omitempty"`
+	OSInfo            string         `bson:"os_info"`
+	KernelInfo        string         `bson:"kernel_info"`
+	Tags              []string       `bson:"tags"`
+	Details           map[string]any `bson:"details,omitempty"`
+}
+
+type mongoInspectionMetricPointRecord struct {
+	Seq           int64   `bson:"seq"`
+	Skill         string  `bson:"skill"`
+	Key           string  `bson:"key"`
+	Label         string  `bson:"label"`
+	Unit          string  `bson:"unit"`
+	Cluster       string  `bson:"cluster"`
+	Instance      string  `bson:"instance"`
+	CollectedAtMs int64   `bson:"collected_at_ms"`
+	Value         float64 `bson:"value"`
+	Status        string  `bson:"status"`
+	RunID         string  `bson:"run_id"`
+}
+
+type mongoRunsAggregateDoc struct {
+	Kind      string                     `bson:"kind"`
+	Status    string                     `bson:"status"`
+	UpdatedAt string                     `bson:"updated_at"`
+	Schedule  monitorScheduleRecord      `bson:"schedule,omitempty"`
+	Run       monitorRunRecord           `bson:"run,omitempty"`
+	Item      mongoMonitorRunItemRecord  `bson:"item,omitempty"`
+	Snap      mongoMonitorSnapshotRecord `bson:"snap,omitempty"`
+}
+
+type mongoInspectionMetricDoc struct {
+	Kind         string                           `bson:"kind"`
+	Status       string                           `bson:"status"`
+	UpdatedAt    string                           `bson:"updated_at"`
+	ObservedAt   string                           `bson:"observed_at"`
+	ObservedAtMs int64                            `bson:"observed_at_ms"`
+	Target       bson.D                           `bson:"target"`
+	Metric       mongoInspectionMetricPointRecord `bson:"metric"`
+}
+
+func buildMongoMonitorScheduleDoc(rec monitorScheduleRecord) bson.D {
+	status := "disabled"
+	if rec.Enabled {
+		status = "enabled"
+	}
+	if rec.Targets == nil {
+		rec.Targets = []monitorTargetRef{}
+	}
+	if rec.Tags == nil {
+		rec.Tags = []string{}
+	}
+	rec.Skills = normalizeSkillSlugs(rec.Skills)
+	rec.Thresholds = normalizeMonitorThresholds(rec.Thresholds)
+	return bson.D{
+		{Key: "kind", Value: "monitor_schedule"},
+		{Key: "status", Value: status},
+		{Key: "updated_at", Value: rec.UpdatedAt},
+		{Key: "schedule", Value: rec},
+	}
+}
+
+func buildMongoMonitorRunDoc(run monitorRunRecord, now time.Time) bson.D {
+	run.Skills = normalizeSkillSlugs(run.Skills)
+	return bson.D{
+		{Key: "kind", Value: "monitor_run"},
+		{Key: "status", Value: run.Status},
+		{Key: "updated_at", Value: formatTime(now.UTC())},
+		{Key: "run", Value: run},
+	}
+}
+
+func buildMongoMonitorRunItemDoc(runID string, seq int64, item monitorRunItemRecord, evidenceJSON, artifactJSONStr string, now time.Time) bson.D {
+	checks := item.Checks
+	if checks == nil {
+		checks = []api.MonitorInspectCheck{}
+	}
+	return bson.D{
+		{Key: "kind", Value: "monitor_run_item"},
+		{Key: "status", Value: item.Status},
+		{Key: "updated_at", Value: formatTime(now.UTC())},
+		{Key: "item", Value: mongoMonitorRunItemRecord{
+			Seq:              seq,
+			ID:               seq,
+			RunID:            runID,
+			Cluster:          item.Cluster,
+			Instance:         item.Instance,
+			AssetID:          item.AssetID,
+			AssetName:        item.AssetName,
+			AssetKind:        item.AssetKind,
+			Strategy:         item.Strategy,
+			CollectorMethod:  item.CollectorMethod,
+			Status:           item.Status,
+			Reason:           item.Reason,
+			StartedAtMs:      item.StartedAtMs,
+			FinishedAtMs:     item.FinishedAtMs,
+			DurationMs:       item.DurationMs,
+			Metrics:          item.Metrics,
+			Checks:           checks,
+			EvidenceJSON:     evidenceJSON,
+			ArtifactFormat:   item.ArtifactFormat,
+			ArtifactMarkdown: sanitizeAndCapArtifact(item.ArtifactMarkdown),
+			ArtifactJSON:     artifactJSONStr,
+			RawOutput:        sanitizeAndCapArtifact(item.RawOutput),
+		}},
+	}
+}
+
+func buildMongoMonitorSnapshotDoc(runID string, seq int64, s monitorResourceSnapshot, now time.Time) bson.D {
+	tags := s.Tags
+	if tags == nil {
+		tags = []string{}
+	}
+	return bson.D{
+		{Key: "kind", Value: "monitor_resource_snapshot"},
+		{Key: "status", Value: s.Status},
+		{Key: "updated_at", Value: formatTime(now.UTC())},
+		{Key: "snap", Value: mongoMonitorSnapshotRecord{
+			Seq:               seq,
+			ID:                seq,
+			Cluster:           s.Cluster,
+			Instance:          s.Instance,
+			AssetID:           s.AssetID,
+			AssetName:         s.AssetName,
+			AssetKind:         s.AssetKind,
+			Strategy:          s.Strategy,
+			CollectorMethod:   s.CollectorMethod,
+			CollectedAtMs:     s.CollectedAtMs,
+			RunID:             runID,
+			Status:            s.Status,
+			CPUCores:          s.CPUCores,
+			CPUTotalCores:     s.CPUTotalCores,
+			CPUPercent:        s.CPUPercent,
+			MemoryUsedBytes:   s.MemoryUsedBytes,
+			MemoryTotalBytes:  s.MemoryTotalBytes,
+			MemoryPercent:     s.MemoryPercent,
+			DiskUsedBytes:     s.DiskUsedBytes,
+			DiskTotalBytes:    s.DiskTotalBytes,
+			DiskPercent:       s.DiskPercent,
+			NetBytesPerSec:    s.NetBytesPerSec,
+			DiskIOPS:          s.DiskIOPS,
+			DiskLatencyMs:     s.DiskLatencyMs,
+			GPUPercent:        s.GPUPercent,
+			ResponseTimeMs:    s.ResponseTimeMs,
+			ErrorRate:         s.ErrorRate,
+			ActiveConnections: s.ActiveConnections,
+			RequestsPerSec:    s.RequestsPerSec,
+			UptimeSeconds:     s.UptimeSeconds,
+			Load1m:            s.Load1m,
+			OSInfo:            s.OSInfo,
+			KernelInfo:        s.KernelInfo,
+			Tags:              tags,
+			Details:           s.Details,
+		}},
+	}
+}
+
+func buildMongoInspectionMetricDoc(pt mongoInspectionMetricPointRecord, now time.Time) bson.D {
+	observedText := formatTime(time.UnixMilli(pt.CollectedAtMs).UTC())
+	return bson.D{
+		{Key: "kind", Value: "inspection_metric_point"},
+		{Key: "status", Value: pt.Status},
+		{Key: "updated_at", Value: formatTime(now.UTC())},
+		{Key: "observed_at", Value: observedText},
+		{Key: "observed_at_ms", Value: pt.CollectedAtMs},
+		{Key: "target", Value: bson.D{
+			{Key: "cluster", Value: pt.Cluster},
+			{Key: "instance", Value: pt.Instance},
+		}},
+		{Key: "metric", Value: pt},
+	}
+}
+
+func monitorScheduleFromDoc(rec monitorScheduleRecord) monitorScheduleRecord {
+	if rec.Targets == nil {
+		rec.Targets = []monitorTargetRef{}
+	}
+	if rec.Tags == nil {
+		rec.Tags = []string{}
+	}
+	rec.Skills = normalizeSkillSlugs(rec.Skills)
+	rec.Prompt = strings.TrimSpace(rec.Prompt)
+	rec.Command = strings.TrimSpace(rec.Command)
+	rec.Thresholds = normalizeMonitorThresholds(rec.Thresholds)
+	return rec
+}
+
+func monitorSnapshotFromMongo(rec mongoMonitorSnapshotRecord) monitorResourceSnapshot {
+	tags := append([]string{}, rec.Tags...)
+	if tags == nil {
+		tags = []string{}
+	}
+	return monitorResourceSnapshot{
+		ID:                rec.ID,
+		Cluster:           rec.Cluster,
+		Instance:          rec.Instance,
+		AssetID:           rec.AssetID,
+		AssetName:         rec.AssetName,
+		AssetKind:         rec.AssetKind,
+		Strategy:          rec.Strategy,
+		CollectorMethod:   rec.CollectorMethod,
+		CollectedAtMs:     rec.CollectedAtMs,
+		RunID:             rec.RunID,
+		Status:            rec.Status,
+		CPUCores:          rec.CPUCores,
+		CPUTotalCores:     rec.CPUTotalCores,
+		CPUPercent:        rec.CPUPercent,
+		MemoryUsedBytes:   rec.MemoryUsedBytes,
+		MemoryTotalBytes:  rec.MemoryTotalBytes,
+		MemoryPercent:     rec.MemoryPercent,
+		DiskUsedBytes:     rec.DiskUsedBytes,
+		DiskTotalBytes:    rec.DiskTotalBytes,
+		DiskPercent:       rec.DiskPercent,
+		NetBytesPerSec:    rec.NetBytesPerSec,
+		DiskIOPS:          rec.DiskIOPS,
+		DiskLatencyMs:     rec.DiskLatencyMs,
+		GPUPercent:        rec.GPUPercent,
+		ResponseTimeMs:    rec.ResponseTimeMs,
+		ErrorRate:         rec.ErrorRate,
+		ActiveConnections: rec.ActiveConnections,
+		RequestsPerSec:    rec.RequestsPerSec,
+		UptimeSeconds:     rec.UptimeSeconds,
+		Load1m:            rec.Load1m,
+		OSInfo:            rec.OSInfo,
+		KernelInfo:        rec.KernelInfo,
+		Tags:              tags,
+		Details:           rec.Details,
+	}
+}
+
+// GetMonitorSchedule returns one monitor schedule by ID or sql.ErrNoRows.
+func (s *MongoGatewayStore) GetMonitorSchedule(ctx context.Context, id string) (monitorScheduleRecord, error) {
+	if s == nil || s.database == nil {
+		return monitorScheduleRecord{}, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	var doc mongoRunsAggregateDoc
+	err := s.Collection("runs").FindOne(ctx, bson.D{
+		{Key: "kind", Value: "monitor_schedule"},
+		{Key: "schedule.id", Value: id},
+	}).Decode(&doc)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return monitorScheduleRecord{}, sql.ErrNoRows
+	}
+	if err != nil {
+		return monitorScheduleRecord{}, err
+	}
+	return monitorScheduleFromDoc(doc.Schedule), nil
+}
+
+// SaveMonitorSchedule creates or updates one monitor schedule in runs.
+func (s *MongoGatewayStore) SaveMonitorSchedule(ctx context.Context, rec monitorScheduleRecord, isUpdate bool) (monitorScheduleRecord, error) {
+	if s == nil || s.database == nil {
+		return rec, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	now := time.Now().UTC()
+	nowStr := formatTime(now)
+	rec.Skills = normalizeSkillSlugs(rec.Skills)
+	rec.Prompt = strings.TrimSpace(rec.Prompt)
+	rec.Command = strings.TrimSpace(rec.Command)
+	rec.Thresholds = normalizeMonitorThresholds(rec.Thresholds)
+	if rec.Targets == nil {
+		rec.Targets = []monitorTargetRef{}
+	}
+	if rec.Tags == nil {
+		rec.Tags = []string{}
+	}
+
+	runsCol := s.Collection("runs")
+	if !isUpdate {
+		if rec.ID == "" {
+			rec.ID = "sched_" + randomHex(8)
+		}
+		rec.CreatedAt = nowStr
+		rec.UpdatedAt = nowStr
+		if rec.Enabled && rec.NextRunAtMs <= 0 {
+			rec.NextRunAtMs = now.Add(time.Duration(rec.IntervalSeconds) * time.Second).UnixMilli()
+		}
+		if _, err := runsCol.InsertOne(ctx, buildMongoMonitorScheduleDoc(rec)); err != nil {
+			return rec, err
+		}
+		return s.GetMonitorSchedule(ctx, rec.ID)
+	}
+
+	var existingDoc mongoRunsAggregateDoc
+	err := runsCol.FindOne(ctx, bson.D{
+		{Key: "kind", Value: "monitor_schedule"},
+		{Key: "schedule.id", Value: rec.ID},
+	}).Decode(&existingDoc)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return rec, sql.ErrNoRows
+	}
+	if err != nil {
+		return rec, err
+	}
+	existing := existingDoc.Schedule
+	rec.CreatedBy = existing.CreatedBy
+	rec.CreatedAt = existing.CreatedAt
+	rec.LastRunAtMs = existing.LastRunAtMs
+	rec.LastRunID = existing.LastRunID
+	rec.LastStatus = existing.LastStatus
+	rec.UpdatedAt = nowStr
+	if rec.Enabled && rec.NextRunAtMs <= 0 {
+		rec.NextRunAtMs = now.Add(time.Duration(rec.IntervalSeconds) * time.Second).UnixMilli()
+	}
+	if _, err := runsCol.ReplaceOne(
+		ctx,
+		bson.D{
+			{Key: "kind", Value: "monitor_schedule"},
+			{Key: "schedule.id", Value: rec.ID},
+		},
+		buildMongoMonitorScheduleDoc(rec),
+	); err != nil {
+		return rec, err
+	}
+	return s.GetMonitorSchedule(ctx, rec.ID)
+}
+
+// ToggleMonitorSchedule updates a schedule's enabled flag and advances due timestamps.
+func (s *MongoGatewayStore) ToggleMonitorSchedule(ctx context.Context, id string, enabled bool) (monitorScheduleRecord, error) {
+	if s == nil || s.database == nil {
+		return monitorScheduleRecord{}, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	cur, err := s.GetMonitorSchedule(ctx, id)
+	if err != nil {
+		return cur, err
+	}
+	now := time.Now().UTC()
+	nextRun := cur.NextRunAtMs
+	if enabled && nextRun <= now.UnixMilli() {
+		nextRun = now.Add(time.Duration(cur.IntervalSeconds) * time.Second).UnixMilli()
+	}
+	status := "disabled"
+	if enabled {
+		status = "enabled"
+	}
+	nowStr := formatTime(now)
+	if _, err := s.Collection("runs").UpdateOne(
+		ctx,
+		bson.D{
+			{Key: "kind", Value: "monitor_schedule"},
+			{Key: "schedule.id", Value: id},
+		},
+		bson.D{{Key: "$set", Value: bson.D{
+			{Key: "status", Value: status},
+			{Key: "updated_at", Value: nowStr},
+			{Key: "schedule.enabled", Value: enabled},
+			{Key: "schedule.next_run_at_ms", Value: nextRun},
+			{Key: "schedule.updated_at", Value: nowStr},
+		}}},
+	); err != nil {
+		return cur, err
+	}
+	return s.GetMonitorSchedule(ctx, id)
+}
+
+// DeleteMonitorSchedule removes a monitor schedule by ID.
+func (s *MongoGatewayStore) DeleteMonitorSchedule(ctx context.Context, id string) error {
+	if s == nil || s.database == nil {
+		return errors.New("gateway_mongodb_store_uninitialized")
+	}
+	res, err := s.Collection("runs").DeleteOne(ctx, bson.D{
+		{Key: "kind", Value: "monitor_schedule"},
+		{Key: "schedule.id", Value: id},
+	})
+	if err != nil {
+		return err
+	}
+	if res.DeletedCount == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// ClaimDueMonitorSchedules atomically picks up to limit due schedules and advances next_run_at_ms.
+func (s *MongoGatewayStore) ClaimDueMonitorSchedules(ctx context.Context, now time.Time, limit int) ([]monitorScheduleRecord, error) {
+	if s == nil || s.database == nil {
+		return nil, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	if limit <= 0 {
+		limit = 4
+	}
+	nowUTC := now.UTC()
+	nowMs := nowUTC.UnixMilli()
+	nowStr := formatTime(nowUTC)
+
+	var claimed []monitorScheduleRecord
+	err := s.WithTransaction(ctx, func(txCtx context.Context) error {
+		runsCol := s.Collection("runs")
+		cursor, err := runsCol.Find(
+			txCtx,
+			bson.D{
+				{Key: "kind", Value: "monitor_schedule"},
+				{Key: "schedule.enabled", Value: true},
+				{Key: "schedule.next_run_at_ms", Value: bson.D{
+					{Key: "$gt", Value: int64(0)},
+					{Key: "$lte", Value: nowMs},
+				}},
+			},
+			options.Find().
+				SetSort(bson.D{
+					{Key: "schedule.next_run_at_ms", Value: 1},
+					{Key: "schedule.id", Value: 1},
+				}).
+				SetLimit(int64(limit)),
+		)
+		if err != nil {
+			return err
+		}
+		claimed = nil
+		for cursor.Next(txCtx) {
+			var doc mongoRunsAggregateDoc
+			if err := cursor.Decode(&doc); err != nil {
+				cursor.Close(txCtx)
+				return err
+			}
+			claimed = append(claimed, monitorScheduleFromDoc(doc.Schedule))
+		}
+		if err := cursor.Err(); err != nil {
+			cursor.Close(txCtx)
+			return err
+		}
+		_ = cursor.Close(txCtx)
+
+		for i := range claimed {
+			stepMs := int64(claimed[i].IntervalSeconds) * 1000
+			if stepMs < 60_000 {
+				stepMs = 60_000
+			}
+			nextMs := nowMs + stepMs
+			if _, err := runsCol.UpdateOne(
+				txCtx,
+				bson.D{
+					{Key: "kind", Value: "monitor_schedule"},
+					{Key: "schedule.id", Value: claimed[i].ID},
+				},
+				bson.D{{Key: "$set", Value: bson.D{
+					{Key: "updated_at", Value: nowStr},
+					{Key: "schedule.next_run_at_ms", Value: nextMs},
+					{Key: "schedule.updated_at", Value: nowStr},
+				}}},
+			); err != nil {
+				return err
+			}
+			claimed[i].NextRunAtMs = nextMs
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return claimed, nil
+}
+
+// CreateMonitorRun persists a new running monitor execution record.
+func (s *MongoGatewayStore) CreateMonitorRun(ctx context.Context, run monitorRunRecord) error {
+	if s == nil || s.database == nil {
+		return errors.New("gateway_mongodb_store_uninitialized")
+	}
+	_, err := s.Collection("runs").InsertOne(ctx, buildMongoMonitorRunDoc(run, time.Now().UTC()))
+	return err
+}
+
+// PersistMonitorRunResults atomically records run items, resource snapshots,
+// extracted inspection metrics, final run status, and schedule summary.
+func (s *MongoGatewayStore) PersistMonitorRunResults(
+	ctx context.Context,
+	run monitorRunRecord,
+	items []monitorRunItemRecord,
+	snapshots []monitorResourceSnapshot,
+	_ []monitorSeriesBridgeEntry,
+) (int, error) {
+	if s == nil || s.database == nil {
+		return 0, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	now := time.Now().UTC()
+	nowStr := formatTime(now)
+	var written int
+
+	err := s.WithTransaction(ctx, func(txCtx context.Context) error {
+		runsCol := s.Collection("runs")
+		obsCol := s.Collection("observations")
+
+		extractions := make([]monitorMetricExtraction, len(items))
+		for i := range items {
+			extractions[i] = extractInspectionMetricForItem(run, items[i])
+		}
+
+		if len(items) > 0 {
+			itemDocs := make([]any, 0, len(items))
+			for i, item := range items {
+				evidence := sanitizeMonitorEvidence(item.Evidence)
+				if extraction := extractions[i]; len(extraction.Points) > 0 || extraction.Skipped > 0 {
+					if evidence == nil {
+						evidence = map[string]any{}
+					}
+					evidence["inspection_metrics"] = map[string]any{
+						"extracted": len(extraction.Points),
+						"skipped":   extraction.Skipped,
+					}
+				}
+				evidenceJSON, _ := json.Marshal(evidence)
+				artifactJSONStr := ""
+				if len(item.ArtifactJSON) > 0 && json.Valid(item.ArtifactJSON) {
+					candidate := redactSecretText(string(item.ArtifactJSON))
+					if json.Valid([]byte(candidate)) {
+						artifactJSONStr = candidate
+					}
+				}
+				itemDocs = append(itemDocs, buildMongoMonitorRunItemDoc(run.ID, int64(i+1), item, string(evidenceJSON), artifactJSONStr, now))
+			}
+			if _, err := runsCol.InsertMany(txCtx, itemDocs); err != nil {
+				return err
+			}
+		}
+
+		if len(snapshots) > 0 {
+			snapDocs := make([]any, 0, len(snapshots))
+			for i, snap := range snapshots {
+				snapDocs = append(snapDocs, buildMongoMonitorSnapshotDoc(run.ID, int64(i+1), snap, now))
+			}
+			if _, err := runsCol.InsertMany(txCtx, snapDocs); err != nil {
+				return err
+			}
+		}
+
+		metricDocs := make([]any, 0)
+		var metricSeq int64
+		for i, ext := range extractions {
+			if len(ext.Points) == 0 || ext.SkillSlug == "" || i >= len(items) {
+				continue
+			}
+			it := items[i]
+			limit := len(ext.Points)
+			if limit > maxInspectionMetricPointsPerItem {
+				limit = maxInspectionMetricPointsPerItem
+			}
+			for _, pt := range ext.Points[:limit] {
+				metricSeq++
+				status := pt.Status
+				if status == "" {
+					status = it.Status
+				}
+				metricDocs = append(metricDocs, buildMongoInspectionMetricDoc(mongoInspectionMetricPointRecord{
+					Seq:           metricSeq,
+					Skill:         ext.SkillSlug,
+					Key:           pt.Key,
+					Label:         pt.Label,
+					Unit:          pt.Unit,
+					Cluster:       it.Cluster,
+					Instance:      it.Instance,
+					CollectedAtMs: ext.CollectedAtMs,
+					Value:         pt.Value,
+					Status:        status,
+					RunID:         run.ID,
+				}, now))
+			}
+		}
+		if len(metricDocs) > 0 {
+			if _, err := obsCol.InsertMany(txCtx, metricDocs); err != nil {
+				return err
+			}
+		}
+
+		written = len(metricDocs) + len(snapshots)
+		run.MetricsWritten = written
+		if _, err := runsCol.UpdateOne(
+			txCtx,
+			bson.D{
+				{Key: "kind", Value: "monitor_run"},
+				{Key: "run.id", Value: run.ID},
+			},
+			bson.D{{Key: "$set", Value: bson.D{
+				{Key: "status", Value: run.Status},
+				{Key: "updated_at", Value: nowStr},
+				{Key: "run.status", Value: run.Status},
+				{Key: "run.total_targets", Value: run.TotalTargets},
+				{Key: "run.total_assets", Value: run.TotalAssets},
+				{Key: "run.passed_checks", Value: run.PassedChecks},
+				{Key: "run.warning_checks", Value: run.WarningChecks},
+				{Key: "run.failed_checks", Value: run.FailedChecks},
+				{Key: "run.skipped_checks", Value: run.SkippedChecks},
+				{Key: "run.offline_targets", Value: run.OfflineTargets},
+				{Key: "run.metrics_written", Value: run.MetricsWritten},
+				{Key: "run.finished_at_ms", Value: run.FinishedAtMs},
+				{Key: "run.duration_ms", Value: run.DurationMs},
+				{Key: "run.summary", Value: run.Summary},
+			}}},
+		); err != nil {
+			return err
+		}
+
+		if run.ScheduleID != "" {
+			_, _ = runsCol.UpdateOne(
+				txCtx,
+				bson.D{
+					{Key: "kind", Value: "monitor_schedule"},
+					{Key: "schedule.id", Value: run.ScheduleID},
+				},
+				bson.D{{Key: "$set", Value: bson.D{
+					{Key: "updated_at", Value: nowStr},
+					{Key: "schedule.last_run_at_ms", Value: run.StartedAtMs},
+					{Key: "schedule.last_run_id", Value: run.ID},
+					{Key: "schedule.last_status", Value: run.Status},
+					{Key: "schedule.updated_at", Value: nowStr},
+				}}},
+			)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return written, nil
+}
+
+func monitorRunItemFromMongo(rec mongoMonitorRunItemRecord) monitorRunItemRecord {
+	item := monitorRunItemRecord{
+		ID:               rec.ID,
+		RunID:            rec.RunID,
+		Cluster:          rec.Cluster,
+		Instance:         rec.Instance,
+		AssetID:          rec.AssetID,
+		AssetName:        rec.AssetName,
+		AssetKind:        rec.AssetKind,
+		Strategy:         rec.Strategy,
+		CollectorMethod:  rec.CollectorMethod,
+		Status:           rec.Status,
+		Reason:           rec.Reason,
+		StartedAtMs:      rec.StartedAtMs,
+		FinishedAtMs:     rec.FinishedAtMs,
+		DurationMs:       rec.DurationMs,
+		Metrics:          rec.Metrics,
+		Checks:           append([]api.MonitorInspectCheck{}, rec.Checks...),
+		ArtifactFormat:   rec.ArtifactFormat,
+		ArtifactMarkdown: rec.ArtifactMarkdown,
+		RawOutput:        rec.RawOutput,
+		ArtifactState:    monitorArtifactStatePresent,
+	}
+	if item.Checks == nil {
+		item.Checks = []api.MonitorInspectCheck{}
+	}
+	if rec.EvidenceJSON != "" {
+		_ = json.Unmarshal([]byte(rec.EvidenceJSON), &item.Evidence)
+	}
+	item.DispatchMode = monitorItemDispatchMode(item.Evidence)
+	if compact, ok := compactValidJSON(rec.ArtifactJSON); ok {
+		item.ArtifactJSON = compact
+	}
+	return item
+}
+
+func (s *MongoGatewayStore) loadVisibleRunItemsByRunIDs(ctx context.Context, auth TokenAuth, isAdmin bool, runIDs []string) (map[string][]monitorRunItemRecord, error) {
+	byRun := make(map[string][]monitorRunItemRecord, len(runIDs))
+	if len(runIDs) == 0 {
+		return byRun, nil
+	}
+	idList := make(bson.A, 0, len(runIDs))
+	for _, id := range runIDs {
+		idList = append(idList, id)
+	}
+	cursor, err := s.Collection("runs").Find(
+		ctx,
+		bson.D{
+			{Key: "kind", Value: "monitor_run_item"},
+			{Key: "item.run_id", Value: bson.D{{Key: "$in", Value: idList}}},
+		},
+		options.Find().SetSort(bson.D{
+			{Key: "item.run_id", Value: 1},
+			{Key: "item.seq", Value: 1},
+		}),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+
+	targetCache := make(map[string]bool)
+	canSeeTarget := func(cluster, instance string) bool {
+		if isAdmin {
+			return true
+		}
+		k := cluster + "\x00" + instance
+		if ok, cached := targetCache[k]; cached {
+			return ok
+		}
+		ok := s.UserCanUseTarget(auth.UserID, cluster, instance)
+		targetCache[k] = ok
+		return ok
+	}
+
+	for cursor.Next(ctx) {
+		var doc mongoRunsAggregateDoc
+		if err := cursor.Decode(&doc); err != nil {
+			return nil, err
+		}
+		if !canSeeTarget(doc.Item.Cluster, doc.Item.Instance) {
+			continue
+		}
+		item := monitorRunItemFromMongo(doc.Item)
+		byRun[item.RunID] = append(byRun[item.RunID], item)
+	}
+	return byRun, cursor.Err()
+}
+
+// ListMonitorRunsFiltered lists monitor runs visible to auth with target-grant
+// projection for non-admin callers.
+func (s *MongoGatewayStore) ListMonitorRunsFiltered(ctx context.Context, auth TokenAuth, filter monitorRunListFilter) ([]monitorRunRecord, error) {
+	if s == nil || s.database == nil {
+		return nil, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	limit := filter.Limit
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	isAdmin := s.UserIsPlatformAdmin(auth.UserID)
+	runsCol := s.Collection("runs")
+
+	runFilter := bson.D{{Key: "kind", Value: "monitor_run"}}
+	if filter.ScheduleID != "" {
+		runFilter = append(runFilter, bson.E{Key: "run.schedule_id", Value: filter.ScheduleID})
+	}
+	if filter.Status != "" && isAdmin {
+		runFilter = append(runFilter, bson.E{Key: "run.status", Value: filter.Status})
+	}
+	if filter.Cluster != "" && filter.Instance != "" {
+		itemCursor, err := runsCol.Find(ctx, bson.D{
+			{Key: "kind", Value: "monitor_run_item"},
+			{Key: "item.cluster", Value: filter.Cluster},
+			{Key: "item.instance", Value: filter.Instance},
+		}, options.Find().SetProjection(bson.D{{Key: "item.run_id", Value: 1}}))
+		if err != nil {
+			return nil, err
+		}
+		idSet := make(map[string]struct{})
+		runIDs := make(bson.A, 0)
+		for itemCursor.Next(ctx) {
+			var doc mongoRunsAggregateDoc
+			if itemCursor.Decode(&doc) == nil && doc.Item.RunID != "" {
+				if _, seen := idSet[doc.Item.RunID]; !seen {
+					idSet[doc.Item.RunID] = struct{}{}
+					runIDs = append(runIDs, doc.Item.RunID)
+				}
+			}
+		}
+		_ = itemCursor.Close(ctx)
+		if len(runIDs) == 0 {
+			return []monitorRunRecord{}, nil
+		}
+		runFilter = append(runFilter, bson.E{Key: "run.id", Value: bson.D{{Key: "$in", Value: runIDs}}})
+	}
+
+	findOpts := options.Find().SetSort(bson.D{
+		{Key: "run.started_at_ms", Value: -1},
+		{Key: "run.id", Value: -1},
+	})
+	if isAdmin {
+		findOpts.SetLimit(int64(limit))
+	}
+
+	cursor, err := runsCol.Find(ctx, runFilter, findOpts)
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+
+	candidates := make([]monitorRunRecord, 0)
+	candidateIDs := make([]string, 0)
+	for cursor.Next(ctx) {
+		var doc mongoRunsAggregateDoc
+		if err := cursor.Decode(&doc); err != nil {
+			return nil, err
+		}
+		run := doc.Run
+		run.Skills = normalizeSkillSlugs(run.Skills)
+		candidates = append(candidates, run)
+		candidateIDs = append(candidateIDs, run.ID)
+	}
+	if err := cursor.Err(); err != nil {
+		return nil, err
+	}
+	if isAdmin || len(candidates) == 0 {
+		return candidates, nil
+	}
+
+	byRun, err := s.loadVisibleRunItemsByRunIDs(ctx, auth, false, candidateIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]monitorRunRecord, 0, len(candidates))
+	for _, run := range candidates {
+		vis := byRun[run.ID]
+		if len(vis) == 0 && run.TriggeredBy != auth.UserID {
+			continue
+		}
+		if len(vis) > 0 {
+			run = projectMonitorRunForVisibleItems(run, vis)
+		}
+		if filter.Status != "" && run.Status != filter.Status {
+			continue
+		}
+		out = append(out, run)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// GetMonitorRunDetail returns a run and its visible items or sql.ErrNoRows.
+func (s *MongoGatewayStore) GetMonitorRunDetail(ctx context.Context, auth TokenAuth, runID string) (monitorRunRecord, []monitorRunItemRecord, error) {
+	if s == nil || s.database == nil {
+		return monitorRunRecord{}, nil, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	var doc mongoRunsAggregateDoc
+	err := s.Collection("runs").FindOne(ctx, bson.D{
+		{Key: "kind", Value: "monitor_run"},
+		{Key: "run.id", Value: runID},
+	}).Decode(&doc)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return monitorRunRecord{}, nil, sql.ErrNoRows
+	}
+	if err != nil {
+		return monitorRunRecord{}, nil, err
+	}
+	run := doc.Run
+	run.Skills = normalizeSkillSlugs(run.Skills)
+	run.ArtifactState = monitorArtifactStatePresent
+
+	isAdmin := s.UserIsPlatformAdmin(auth.UserID)
+	byRun, err := s.loadVisibleRunItemsByRunIDs(ctx, auth, isAdmin, []string{run.ID})
+	if err != nil {
+		return run, nil, err
+	}
+	items := byRun[run.ID]
+	if items == nil {
+		items = []monitorRunItemRecord{}
+	}
+	if !isAdmin && len(items) == 0 && run.TriggeredBy != auth.UserID {
+		return run, nil, sql.ErrNoRows
+	}
+	if !isAdmin && len(items) > 0 {
+		run = projectMonitorRunForVisibleItems(run, items)
+	}
+	return run, items, nil
+}
+
+// ListInspectionMetricSeries returns time-series points grouped by metric_key
+// ordered oldest-to-newest.
+func (s *MongoGatewayStore) ListInspectionMetricSeries(ctx context.Context, cluster, instance, skill string, fromMs, toMs int64) ([]monitorMetricSeries, error) {
+	if s == nil || s.database == nil {
+		return nil, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	cursor, err := s.Collection("observations").Find(
+		ctx,
+		bson.D{
+			{Key: "kind", Value: "inspection_metric_point"},
+			{Key: "metric.skill", Value: skill},
+			{Key: "metric.cluster", Value: cluster},
+			{Key: "metric.instance", Value: instance},
+			{Key: "observed_at_ms", Value: bson.D{
+				{Key: "$gte", Value: fromMs},
+				{Key: "$lte", Value: toMs},
+			}},
+		},
+		options.Find().
+			SetSort(bson.D{
+				{Key: "observed_at_ms", Value: -1},
+				{Key: "metric.seq", Value: -1},
+			}).
+			SetLimit(monitorMetricSeriesMaxRows),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+
+	byKey := make(map[string]*monitorMetricSeries)
+	for cursor.Next(ctx) {
+		var doc mongoInspectionMetricDoc
+		if err := cursor.Decode(&doc); err != nil {
+			return nil, err
+		}
+		m := doc.Metric
+		series, ok := byKey[m.Key]
+		if !ok {
+			series = &monitorMetricSeries{Key: m.Key}
+			byKey[m.Key] = series
+		}
+		if series.Label == "" && m.Label != "" {
+			series.Label = m.Label
+		}
+		if series.Unit == "" && m.Unit != "" {
+			series.Unit = m.Unit
+		}
+		series.Points = append(series.Points, monitorMetricSeriesPoint{
+			AtMs:   m.CollectedAtMs,
+			Value:  m.Value,
+			Status: m.Status,
+			RunID:  m.RunID,
+		})
+	}
+	if err := cursor.Err(); err != nil {
+		return nil, err
+	}
+
+	out := make([]monitorMetricSeries, 0, len(byKey))
+	for _, series := range byKey {
+		sort.Slice(series.Points, func(i, j int) bool {
+			if series.Points[i].AtMs != series.Points[j].AtMs {
+				return series.Points[i].AtMs < series.Points[j].AtMs
+			}
+			return series.Points[i].RunID < series.Points[j].RunID
+		})
+		if len(series.Points) > monitorMetricSeriesMaxPointsPerKey {
+			series.Points = series.Points[len(series.Points)-monitorMetricSeriesMaxPointsPerKey:]
+		}
+		out = append(out, *series)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out, nil
+}
+
+// ListLatestInspectionMetrics aggregates the latest metric value per (skill, key).
+func (s *MongoGatewayStore) ListLatestInspectionMetrics(
+	ctx context.Context,
+	skills []string,
+	keys []string,
+	allowTarget func(cluster, instance string) bool,
+) ([]monitorLatestMetricItem, error) {
+	if s == nil || s.database == nil {
+		return nil, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	if len(skills) == 0 || len(keys) == 0 {
+		return []monitorLatestMetricItem{}, nil
+	}
+	pairs := make([]monitorLatestMetricPair, 0, len(skills)*len(keys))
+	for _, sk := range skills {
+		for _, k := range keys {
+			pairs = append(pairs, monitorLatestMetricPair{Skill: sk, Key: k})
+		}
+	}
+	return s.ListLatestInspectionMetricPairs(ctx, pairs, allowTarget)
+}
+
+// ListLatestInspectionMetricPairs aggregates latest values across authorized targets per pair.
+func (s *MongoGatewayStore) ListLatestInspectionMetricPairs(
+	ctx context.Context,
+	pairs []monitorLatestMetricPair,
+	allowTarget func(cluster, instance string) bool,
+) ([]monitorLatestMetricItem, error) {
+	if s == nil || s.database == nil {
+		return nil, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	if len(pairs) == 0 {
+		return []monitorLatestMetricItem{}, nil
+	}
+	type aggBucket struct {
+		item monitorLatestMetricItem
+		sum  float64
+	}
+	obsCol := s.Collection("observations")
+	out := make([]monitorLatestMetricItem, 0, len(pairs))
+	seenPairs := make(map[string]bool, len(pairs))
+
+	for _, pair := range pairs {
+		pairKey := pair.Skill + "\x00" + pair.Key
+		if seenPairs[pairKey] {
+			continue
+		}
+		seenPairs[pairKey] = true
+
+		cursor, err := obsCol.Find(
+			ctx,
+			bson.D{
+				{Key: "kind", Value: "inspection_metric_point"},
+				{Key: "metric.skill", Value: pair.Skill},
+				{Key: "metric.key", Value: pair.Key},
+			},
+			options.Find().
+				SetSort(bson.D{
+					{Key: "observed_at_ms", Value: -1},
+					{Key: "metric.seq", Value: -1},
+				}).
+				SetLimit(latestMonitorMetricsRowsPerPair),
+		)
+		if err != nil {
+			return nil, err
+		}
+
+		seenTarget := make(map[string]bool)
+		var b *aggBucket
+		for cursor.Next(ctx) {
+			var doc mongoInspectionMetricDoc
+			if err := cursor.Decode(&doc); err != nil {
+				_ = cursor.Close(ctx)
+				return nil, err
+			}
+			m := doc.Metric
+			if allowTarget != nil && !allowTarget(m.Cluster, m.Instance) {
+				continue
+			}
+			targetKey := m.Cluster + "\x00" + m.Instance
+			if seenTarget[targetKey] {
+				continue
+			}
+			seenTarget[targetKey] = true
+
+			if b == nil {
+				b = &aggBucket{
+					item: monitorLatestMetricItem{
+						Skill:            pair.Skill,
+						Key:              pair.Key,
+						Label:            m.Label,
+						Unit:             m.Unit,
+						Max:              m.Value,
+						Latest:           m.Value,
+						LatestAtMs:       m.CollectedAtMs,
+						Status:           m.Status,
+						ReportingTargets: 1,
+					},
+					sum: m.Value,
+				}
+				continue
+			}
+			b.item.ReportingTargets++
+			b.sum += m.Value
+			if m.Value > b.item.Max {
+				b.item.Max = m.Value
+			}
+			if m.CollectedAtMs > b.item.LatestAtMs {
+				b.item.LatestAtMs = m.CollectedAtMs
+				b.item.Latest = m.Value
+				if m.Status != "" {
+					b.item.Status = m.Status
+				}
+			}
+			if b.item.Label == "" && m.Label != "" {
+				b.item.Label = m.Label
+			}
+			if b.item.Unit == "" && m.Unit != "" {
+				b.item.Unit = m.Unit
+			}
+		}
+		cErr := cursor.Err()
+		_ = cursor.Close(ctx)
+		if cErr != nil {
+			return nil, cErr
+		}
+		if b != nil {
+			if b.item.ReportingTargets > 0 {
+				b.item.Avg = math.Round((b.sum/float64(b.item.ReportingTargets))*10000) / 10000
+			}
+			out = append(out, b.item)
+		}
+	}
+	return out, nil
+}
+
+// ListMonitorTargetsByTags resolves unique active machine targets matching any supplied tag.
+func (s *MongoGatewayStore) ListMonitorTargetsByTags(ctx context.Context, tags []string) ([]monitorTargetRef, error) {
+	if s == nil || s.database == nil {
+		return nil, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	if len(tags) == 0 {
+		return nil, nil
+	}
+	tagVals := make(bson.A, 0, len(tags))
+	for _, t := range tags {
+		tagVals = append(tagVals, t)
+	}
+	cursor, err := s.Collection("assets").Find(ctx, bson.D{
+		{Key: "kind", Value: "inventory_machine"},
+		{Key: "machine.active", Value: true},
+		{Key: "machine.tags", Value: bson.D{{Key: "$in", Value: tagVals}}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+
+	seen := make(map[string]bool)
+	targets := make([]monitorTargetRef, 0)
+	for cursor.Next(ctx) {
+		var doc struct {
+			Machine struct {
+				Cluster  string `bson:"cluster"`
+				Instance string `bson:"instance"`
+			} `bson:"machine"`
+		}
+		if err := cursor.Decode(&doc); err != nil {
+			return nil, err
+		}
+		k := doc.Machine.Cluster + "\x00" + doc.Machine.Instance
+		if doc.Machine.Cluster != "" && doc.Machine.Instance != "" && !seen[k] {
+			seen[k] = true
+			targets = append(targets, monitorTargetRef{
+				Cluster:  doc.Machine.Cluster,
+				Instance: doc.Machine.Instance,
+			})
+		}
+	}
+	sort.Slice(targets, func(i, j int) bool {
+		if targets[i].Cluster != targets[j].Cluster {
+			return targets[i].Cluster < targets[j].Cluster
+		}
+		return targets[i].Instance < targets[j].Instance
+	})
+	return targets, cursor.Err()
+}
+
+// ListLatestMonitorResourceSnapshots returns the newest snapshot per
+// (cluster, instance, asset_kind, asset_id) visible to auth.
+func (s *MongoGatewayStore) ListLatestMonitorResourceSnapshots(ctx context.Context, auth TokenAuth, isAdmin bool, clusterFilter, kindFilter string) ([]monitorResourceSnapshot, error) {
+	if s == nil || s.database == nil {
+		return nil, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	filter := bson.D{{Key: "kind", Value: "monitor_resource_snapshot"}}
+	if clusterFilter != "" {
+		filter = append(filter, bson.E{Key: "snap.cluster", Value: clusterFilter})
+	}
+	if kindFilter != "" {
+		filter = append(filter, bson.E{Key: "snap.asset_kind", Value: kindFilter})
+	}
+
+	cursor, err := s.Collection("runs").Find(
+		ctx,
+		filter,
+		options.Find().SetSort(bson.D{
+			{Key: "snap.collected_at_ms", Value: -1},
+			{Key: "snap.seq", Value: -1},
+		}),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+
+	type resourceKey struct{ cluster, instance, kind, id string }
+	seen := make(map[resourceKey]bool)
+	targetCache := make(map[string]bool)
+	canSeeTarget := func(cluster, instance string) bool {
+		if isAdmin {
+			return true
+		}
+		k := cluster + "\x00" + instance
+		if ok, cached := targetCache[k]; cached {
+			return ok
+		}
+		ok := s.UserCanUseTarget(auth.UserID, cluster, instance)
+		targetCache[k] = ok
+		return ok
+	}
+
+	out := make([]monitorResourceSnapshot, 0)
+	for cursor.Next(ctx) {
+		var doc mongoRunsAggregateDoc
+		if err := cursor.Decode(&doc); err != nil {
+			return nil, err
+		}
+		if !canSeeTarget(doc.Snap.Cluster, doc.Snap.Instance) {
+			continue
+		}
+		rk := resourceKey{doc.Snap.Cluster, doc.Snap.Instance, doc.Snap.AssetKind, doc.Snap.AssetID}
+		if seen[rk] {
+			continue
+		}
+		seen[rk] = true
+		out = append(out, monitorSnapshotFromMongo(doc.Snap))
+	}
+	return out, cursor.Err()
+}
+
+// CountMonitorRuns returns the count of runs visible to auth.
+func (s *MongoGatewayStore) CountMonitorRuns(ctx context.Context, auth TokenAuth, isAdmin bool) (int, error) {
+	if s == nil || s.database == nil {
+		return 0, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	runsCol := s.Collection("runs")
+	if isAdmin {
+		count, err := runsCol.CountDocuments(ctx, bson.D{{Key: "kind", Value: "monitor_run"}})
+		return int(count), err
+	}
+	itemCursor, err := runsCol.Find(
+		ctx,
+		bson.D{{Key: "kind", Value: "monitor_run_item"}},
+		options.Find().SetProjection(bson.D{
+			{Key: "item.run_id", Value: 1},
+			{Key: "item.cluster", Value: 1},
+			{Key: "item.instance", Value: 1},
+		}),
+	)
+	if err != nil {
+		return 0, err
+	}
+	visibleRunIDs := make(map[string]struct{})
+	targetCache := make(map[string]bool)
+	for itemCursor.Next(ctx) {
+		var doc mongoRunsAggregateDoc
+		if err := itemCursor.Decode(&doc); err != nil {
+			_ = itemCursor.Close(ctx)
+			return 0, err
+		}
+		if doc.Item.RunID == "" {
+			continue
+		}
+		k := doc.Item.Cluster + "\x00" + doc.Item.Instance
+		allowed, ok := targetCache[k]
+		if !ok {
+			allowed = s.UserCanUseTarget(auth.UserID, doc.Item.Cluster, doc.Item.Instance)
+			targetCache[k] = allowed
+		}
+		if allowed {
+			visibleRunIDs[doc.Item.RunID] = struct{}{}
+		}
+	}
+	if err := itemCursor.Err(); err != nil {
+		_ = itemCursor.Close(ctx)
+		return 0, err
+	}
+	_ = itemCursor.Close(ctx)
+
+	runIDs := make(bson.A, 0, len(visibleRunIDs))
+	for id := range visibleRunIDs {
+		runIDs = append(runIDs, id)
+	}
+	orConds := bson.A{bson.D{{Key: "run.triggered_by", Value: auth.UserID}}}
+	if len(runIDs) > 0 {
+		orConds = append(orConds, bson.D{{Key: "run.id", Value: bson.D{{Key: "$in", Value: runIDs}}}})
+	}
+	count, err := runsCol.CountDocuments(ctx, bson.D{
+		{Key: "kind", Value: "monitor_run"},
+		{Key: "$or", Value: orConds},
+	})
+	return int(count), err
+}
+
+// ListMonitorResourceHistory returns chronological resource snapshots in [fromMs, toMs].
+func (s *MongoGatewayStore) ListMonitorResourceHistory(ctx context.Context, cluster, instance, assetKind, assetID string, fromMs, toMs int64) ([]monitorResourceSnapshot, error) {
+	if s == nil || s.database == nil {
+		return nil, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	filter := bson.D{
+		{Key: "kind", Value: "monitor_resource_snapshot"},
+		{Key: "snap.cluster", Value: cluster},
+		{Key: "snap.instance", Value: instance},
+		{Key: "snap.asset_id", Value: assetID},
+		{Key: "snap.collected_at_ms", Value: bson.D{
+			{Key: "$gte", Value: fromMs},
+			{Key: "$lte", Value: toMs},
+		}},
+	}
+	if assetKind != "" {
+		filter = append(filter, bson.E{Key: "snap.asset_kind", Value: assetKind})
+	}
+	cursor, err := s.Collection("runs").Find(
+		ctx,
+		filter,
+		options.Find().
+			SetSort(bson.D{
+				{Key: "snap.collected_at_ms", Value: 1},
+				{Key: "snap.seq", Value: 1},
+			}).
+			SetLimit(1000),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+
+	points := make([]monitorResourceSnapshot, 0)
+	for cursor.Next(ctx) {
+		var doc mongoRunsAggregateDoc
+		if err := cursor.Decode(&doc); err != nil {
+			return nil, err
+		}
+		points = append(points, monitorSnapshotFromMongo(doc.Snap))
+	}
+	return points, cursor.Err()
+}
+
+// RecordPlatformSkillRun increments run counters and timestamps for each Skill slug.
+func (s *MongoGatewayStore) RecordPlatformSkillRun(ctx context.Context, slugs []string, atMs int64) {
+	if s == nil || s.database == nil || len(slugs) == 0 {
+		return
+	}
+	if atMs <= 0 {
+		atMs = time.Now().UnixMilli()
+	}
+	nowText := formatTime(time.Now().UTC())
+	skillsCol := s.Collection("skills")
+	for _, slug := range slugs {
+		_, _ = skillsCol.UpdateOne(
+			ctx,
+			bson.D{
+				{Key: "kind", Value: "platform_skill"},
+				{Key: "skill.slug", Value: slug},
+			},
+			bson.D{
+				{Key: "$inc", Value: bson.D{{Key: "skill.run_count", Value: 1}}},
+				{Key: "$set", Value: bson.D{
+					{Key: "updated_at", Value: nowText},
+					{Key: "skill.last_run_at_ms", Value: atMs},
+				}},
+			},
+		)
+	}
+}
+
+var _ monitorPersistence = (*MongoGatewayStore)(nil)

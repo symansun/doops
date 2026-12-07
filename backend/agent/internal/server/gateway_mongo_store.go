@@ -365,10 +365,34 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 			},
 		)
 	case "runs":
-		models = append(models, mongo.IndexModel{
-			Keys:    bson.D{{Key: "schedule.id", Value: 1}, {Key: "run.id", Value: 1}},
-			Options: options.Index().SetName("schedule_run_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "run"}}),
-		})
+		models = append(models,
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "schedule.id", Value: 1}, {Key: "run.id", Value: 1}},
+				Options: options.Index().SetName("schedule_run_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "run"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "schedule.id", Value: 1}},
+				Options: options.Index().SetName("monitor_schedule_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "monitor_schedule"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "run.id", Value: 1}},
+				Options: options.Index().SetName("monitor_run_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "monitor_run"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "item.run_id", Value: 1}, {Key: "item.seq", Value: 1}},
+				Options: options.Index().SetName("monitor_run_item_run_seq").SetPartialFilterExpression(bson.D{{Key: "kind", Value: "monitor_run_item"}}),
+			},
+			mongo.IndexModel{
+				Keys: bson.D{
+					{Key: "snap.cluster", Value: 1},
+					{Key: "snap.instance", Value: 1},
+					{Key: "snap.asset_kind", Value: 1},
+					{Key: "snap.asset_id", Value: 1},
+					{Key: "snap.collected_at_ms", Value: -1},
+				},
+				Options: options.Index().SetName("monitor_snapshot_target_time").SetPartialFilterExpression(bson.D{{Key: "kind", Value: "monitor_resource_snapshot"}}),
+			},
+		)
 	case "skills":
 		models = append(models,
 			mongo.IndexModel{
@@ -420,6 +444,10 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 			mongo.IndexModel{
 				Keys:    bson.D{{Key: "sample.at_ms", Value: 1}},
 				Options: options.Index().SetName("platform_load_sample_at_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "platform_load_sample"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "metric.skill", Value: 1}, {Key: "metric.key", Value: 1}, {Key: "observed_at_ms", Value: -1}},
+				Options: options.Index().SetName("inspection_metric_skill_key_time").SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inspection_metric_point"}}),
 			},
 		)
 	case "audit_events":
