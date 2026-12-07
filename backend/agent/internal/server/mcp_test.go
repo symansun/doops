@@ -318,36 +318,37 @@ func TestPlatformMCPSecurityAdminBoundaryAndSecretProtection(t *testing.T) {
 		t.Fatalf("env_json must be v2 encrypted without plaintext canary, got: %q", rawEnvDB)
 	}
 
-	// 4. HTTP GET responses never leak secret values and only expose key names.
+	// 4. HTTP GET responses never leak secret values, only expose key names, and hide admin-created custom MCP servers from non-admins.
 	for _, tc := range []struct {
-		name string
-		user CreatedToken
-		path string
+		name       string
+		user       CreatedToken
+		path       string
+		wantStatus int
 	}{
-		{"admin-list", f.admin, "/v1/mcp-servers"},
-		{"admin-http-detail", f.admin, "/v1/mcp-servers/sec-http"},
-		{"admin-stdio-detail", f.admin, "/v1/mcp-servers/sec-stdio"},
-		{"operator-list", operator, "/v1/mcp-servers"},
-		{"operator-http-detail", operator, "/v1/mcp-servers/sec-http"},
-		{"operator-stdio-detail", operator, "/v1/mcp-servers/sec-stdio"},
+		{"admin-list", f.admin, "/v1/mcp-servers", 200},
+		{"admin-http-detail", f.admin, "/v1/mcp-servers/sec-http", 200},
+		{"admin-stdio-detail", f.admin, "/v1/mcp-servers/sec-stdio", 200},
+		{"operator-list", operator, "/v1/mcp-servers", 200},
+		{"operator-http-detail", operator, "/v1/mcp-servers/sec-http", 404},
+		{"operator-stdio-detail", operator, "/v1/mcp-servers/sec-stdio", 404},
 	} {
-		raw := string(f.http(t, tc.user, "GET", tc.path, "", 200))
+		raw := string(f.http(t, tc.user, "GET", tc.path, "", tc.wantStatus))
 		if strings.Contains(raw, hdrCanary) || strings.Contains(raw, envCanary) {
 			t.Fatalf("%s leaked plaintext MCP secret: %s", tc.name, raw)
 		}
+		if tc.name == "operator-list" && (strings.Contains(raw, "sec-http") || strings.Contains(raw, "sec-stdio")) {
+			t.Fatalf("operator-list must not expose admin-created custom MCP servers: %s", raw)
+		}
 	}
-	opDetailRaw := f.http(t, operator, "GET", "/v1/mcp-servers/sec-http", "", 200)
-	var opDetail struct {
+	adminDetailRaw := f.http(t, f.admin, "GET", "/v1/mcp-servers/sec-http", "", 200)
+	var adminDetail struct {
 		Server platformMCPServerRecord `json:"server"`
 	}
-	if err := json.Unmarshal(opDetailRaw, &opDetail); err != nil {
-		t.Fatalf("decode operator detail: %v", err)
+	if err := json.Unmarshal(adminDetailRaw, &adminDetail); err != nil {
+		t.Fatalf("decode admin detail: %v", err)
 	}
-	if opDetail.Server.CanEdit || opDetail.Server.CanDelete {
-		t.Fatalf("non-admin must have can_edit=false can_delete=false on custom MCP, got %+v", opDetail.Server)
-	}
-	if len(opDetail.Server.HeaderKeys) != 1 || opDetail.Server.HeaderKeys[0] != "Authorization" {
-		t.Fatalf("expected header_keys=[Authorization], got %v", opDetail.Server.HeaderKeys)
+	if len(adminDetail.Server.HeaderKeys) != 1 || adminDetail.Server.HeaderKeys[0] != "Authorization" {
+		t.Fatalf("expected header_keys=[Authorization], got %v", adminDetail.Server.HeaderKeys)
 	}
 
 	// 5. Updating metadata with headers omitted preserves encrypted headers for live probe.

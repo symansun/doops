@@ -746,4 +746,25 @@ func TestResolveDoagentTargetContextNamespaceScopedK8s(t *testing.T) {
 	if modeLinux != "linux" {
 		t.Fatalf("expected mode=linux, got %q", modeLinux)
 	}
+
+	// Target with an explicit cluster resource in conflict state must disable K8s tools even if KubernetesAvailable=true.
+	ctxClusterConflict := context.WithValue(context.Background(), executionTargetManifestKey{}, executionTargetManifest{
+		Manifest: targetManifest{
+			Revision: 2,
+			Target: targetManifestTarget{
+				Cluster:             "ops",
+				Instance:            "one",
+				Mode:                "kubernetes",
+				KubernetesAvailable: &k8sTrue,
+			},
+			Resources: []targetManifestResource{
+				{Ref: "cluster/cluster-id", Kind: "cluster", State: "conflict"},
+			},
+		},
+		LastObservedAt: time.Now().UTC().Format(time.RFC3339),
+	})
+	_, k8sConflict, _ := resolveDoagentTargetContext(ctxClusterConflict)
+	if k8sConflict {
+		t.Fatalf("expected kubernetes=false when manifest contains a conflicting cluster resource")
+	}
 }

@@ -136,11 +136,19 @@ func resolveDoagentTargetContext(ctx context.Context) (targetFacts string, kuber
 		targetFacts = manifestExecution.promptFacts(time.Now())
 		targetMode = manifestExecution.Manifest.Target.Mode
 		if manifestExecution.Manifest.Revision > 0 {
-			usable := manifestExecution.Manifest.hasUsableCluster()
-			if k8s := manifestExecution.Manifest.Target.KubernetesAvailable; k8s != nil {
-				kubernetes = *k8s || usable
+			hasClusterResource := false
+			for _, res := range manifestExecution.Manifest.Resources {
+				if res.Kind == "cluster" {
+					hasClusterResource = true
+					break
+				}
+			}
+			if hasClusterResource {
+				kubernetes = manifestExecution.Manifest.hasUsableCluster()
+			} else if k8s := manifestExecution.Manifest.Target.KubernetesAvailable; k8s != nil {
+				kubernetes = *k8s
 			} else {
-				kubernetes = usable || currentTargetRuntime(ctx).Kubernetes
+				kubernetes = currentTargetRuntime(ctx).Kubernetes
 			}
 			return targetFacts, kubernetes, targetMode
 		}

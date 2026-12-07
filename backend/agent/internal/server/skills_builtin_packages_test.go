@@ -278,7 +278,7 @@ func TestBuiltinSkillLegacyPackageReceivesManifestMigration(t *testing.T) {
 
 func TestHistoricalSystemSkillWithoutManifestRemainsReadable(t *testing.T) {
 	f := monitorEngineFixture(t)
-	const slug = "inspect-crypto-mining"
+	const slug = "legacy-historical-system-skill"
 	const skillMD = "---\nname: 历史挖矿安全巡检\ndescription: 兼容旧版持久化系统 Skill\nexec_mode: agent\n---\n\n# Legacy Skill\n"
 	if _, err := f.store.UpsertPlatformSkill(context.Background(), platformSkillRecord{
 		Slug:        slug,
