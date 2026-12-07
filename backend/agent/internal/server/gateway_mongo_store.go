@@ -287,6 +287,14 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 				Keys:    bson.D{{Key: "grant.user_id", Value: 1}, {Key: "grant.cluster", Value: 1}, {Key: "grant.instance", Value: 1}},
 				Options: options.Index().SetName("grant_user_target_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "grant"}}),
 			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "route.id", Value: 1}},
+				Options: options.Index().SetName("proxy_route_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "proxy_route"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "route.host", Value: 1}},
+				Options: options.Index().SetName("proxy_route_host_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "proxy_route"}}),
+			},
 		)
 	case "assets":
 		models = append(models,
