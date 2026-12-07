@@ -505,29 +505,29 @@ type MonitorInspectAsset struct {
 
 // MonitorInspectThresholds defines numeric thresholds applied during an inspection run.
 type MonitorInspectThresholds struct {
-	CPUWarnPercent    float64  `json:"cpu_warn_percent,omitempty"`
-	CPUCritPercent    float64  `json:"cpu_crit_percent,omitempty"`
-	MemWarnPercent    float64  `json:"mem_warn_percent,omitempty"`
-	MemCritPercent    float64  `json:"mem_crit_percent,omitempty"`
-	DiskWarnPercent   float64  `json:"disk_warn_percent,omitempty"`
-	DiskCritPercent   float64  `json:"disk_crit_percent,omitempty"`
-	DiskLatencyWarnMs float64  `json:"disk_latency_warn_ms,omitempty"`
-	LatencyWarnMs     float64  `json:"latency_warn_ms,omitempty"`
-	ErrorRateWarnPct  float64  `json:"error_rate_warn_pct,omitempty"`
-	CertWarnDays      int      `json:"cert_warn_days,omitempty"`
-	MinUptimeSeconds  int64    `json:"min_uptime_seconds,omitempty"`
-	DeniedProcesses   []string `json:"denied_processes,omitempty"`
+	CPUWarnPercent    float64  `json:"cpu_warn_percent,omitempty" bson:"cpu_warn_percent,omitempty"`
+	CPUCritPercent    float64  `json:"cpu_crit_percent,omitempty" bson:"cpu_crit_percent,omitempty"`
+	MemWarnPercent    float64  `json:"mem_warn_percent,omitempty" bson:"mem_warn_percent,omitempty"`
+	MemCritPercent    float64  `json:"mem_crit_percent,omitempty" bson:"mem_crit_percent,omitempty"`
+	DiskWarnPercent   float64  `json:"disk_warn_percent,omitempty" bson:"disk_warn_percent,omitempty"`
+	DiskCritPercent   float64  `json:"disk_crit_percent,omitempty" bson:"disk_crit_percent,omitempty"`
+	DiskLatencyWarnMs float64  `json:"disk_latency_warn_ms,omitempty" bson:"disk_latency_warn_ms,omitempty"`
+	LatencyWarnMs     float64  `json:"latency_warn_ms,omitempty" bson:"latency_warn_ms,omitempty"`
+	ErrorRateWarnPct  float64  `json:"error_rate_warn_pct,omitempty" bson:"error_rate_warn_pct,omitempty"`
+	CertWarnDays      int      `json:"cert_warn_days,omitempty" bson:"cert_warn_days,omitempty"`
+	MinUptimeSeconds  int64    `json:"min_uptime_seconds,omitempty" bson:"min_uptime_seconds,omitempty"`
+	DeniedProcesses   []string `json:"denied_processes,omitempty" bson:"denied_processes,omitempty"`
 }
 
 // MonitorInspectCheck records one structured inspection verdict.
 type MonitorInspectCheck struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Category  string `json:"category"` // availability | resource | security | compliance | runtime | database | k8s
-	Status    string `json:"status"`   // pass | warning | critical | skipped
-	Value     string `json:"value,omitempty"`
-	Threshold string `json:"threshold,omitempty"`
-	Detail    string `json:"detail,omitempty"`
+	ID        string `json:"id" bson:"id"`
+	Name      string `json:"name" bson:"name"`
+	Category  string `json:"category" bson:"category"` // availability | resource | security | compliance | runtime | database | k8s
+	Status    string `json:"status" bson:"status"`     // pass | warning | critical | skipped
+	Value     string `json:"value,omitempty" bson:"value,omitempty"`
+	Threshold string `json:"threshold,omitempty" bson:"threshold,omitempty"`
+	Detail    string `json:"detail,omitempty" bson:"detail,omitempty"`
 }
 
 // EvidenceEnvelope is the versioned, skill-agnostic inspection payload. The
@@ -554,29 +554,29 @@ type MonitorInspectMetric struct {
 
 // MonitorInspectMetrics holds normalized scalar metrics extracted for one asset.
 type MonitorInspectMetrics struct {
-	CPUCores          *float64 `json:"cpu_cores,omitempty"`
-	CPUTotalCores     *float64 `json:"cpu_total_cores,omitempty"`
-	CPUPercent        *float64 `json:"cpu_percent,omitempty"`
-	KernelCPUCores    *float64 `json:"kernel_cpu_cores,omitempty"`
-	MemoryUsedBytes   *float64 `json:"memory_used_bytes,omitempty"`
-	MemoryTotalBytes  *float64 `json:"memory_total_bytes,omitempty"`
-	MemoryPercent     *float64 `json:"memory_percent,omitempty"`
-	KernelSlabBytes   *float64 `json:"kernel_slab_bytes,omitempty"`
-	DiskUsedBytes     *float64 `json:"disk_used_bytes,omitempty"`
-	DiskTotalBytes    *float64 `json:"disk_total_bytes,omitempty"`
-	DiskPercent       *float64 `json:"disk_percent,omitempty"`
-	NetBytesPerSec    *float64 `json:"net_bytes_per_sec,omitempty"`
-	DiskIOPS          *float64 `json:"disk_iops,omitempty"`
-	DiskLatencyMs     *float64 `json:"disk_latency_ms,omitempty"`
-	GPUPercent        *float64 `json:"gpu_percent,omitempty"`
-	ResponseTimeMs    *float64 `json:"response_time_ms,omitempty"`
-	ErrorRate         *float64 `json:"error_rate,omitempty"`
-	ActiveConnections *float64 `json:"active_connections,omitempty"`
-	RequestsPerSec    *float64 `json:"requests_per_sec,omitempty"`
-	UptimeSeconds     *float64 `json:"uptime_seconds,omitempty"`
-	Load1m            *float64 `json:"load_1m,omitempty"`
-	OSInfo            string   `json:"os_info,omitempty"`
-	KernelInfo        string   `json:"kernel_info,omitempty"`
+	CPUCores          *float64 `json:"cpu_cores,omitempty" bson:"cpu_cores,omitempty"`
+	CPUTotalCores     *float64 `json:"cpu_total_cores,omitempty" bson:"cpu_total_cores,omitempty"`
+	CPUPercent        *float64 `json:"cpu_percent,omitempty" bson:"cpu_percent,omitempty"`
+	KernelCPUCores    *float64 `json:"kernel_cpu_cores,omitempty" bson:"kernel_cpu_cores,omitempty"`
+	MemoryUsedBytes   *float64 `json:"memory_used_bytes,omitempty" bson:"memory_used_bytes,omitempty"`
+	MemoryTotalBytes  *float64 `json:"memory_total_bytes,omitempty" bson:"memory_total_bytes,omitempty"`
+	MemoryPercent     *float64 `json:"memory_percent,omitempty" bson:"memory_percent,omitempty"`
+	KernelSlabBytes   *float64 `json:"kernel_slab_bytes,omitempty" bson:"kernel_slab_bytes,omitempty"`
+	DiskUsedBytes     *float64 `json:"disk_used_bytes,omitempty" bson:"disk_used_bytes,omitempty"`
+	DiskTotalBytes    *float64 `json:"disk_total_bytes,omitempty" bson:"disk_total_bytes,omitempty"`
+	DiskPercent       *float64 `json:"disk_percent,omitempty" bson:"disk_percent,omitempty"`
+	NetBytesPerSec    *float64 `json:"net_bytes_per_sec,omitempty" bson:"net_bytes_per_sec,omitempty"`
+	DiskIOPS          *float64 `json:"disk_iops,omitempty" bson:"disk_iops,omitempty"`
+	DiskLatencyMs     *float64 `json:"disk_latency_ms,omitempty" bson:"disk_latency_ms,omitempty"`
+	GPUPercent        *float64 `json:"gpu_percent,omitempty" bson:"gpu_percent,omitempty"`
+	ResponseTimeMs    *float64 `json:"response_time_ms,omitempty" bson:"response_time_ms,omitempty"`
+	ErrorRate         *float64 `json:"error_rate,omitempty" bson:"error_rate,omitempty"`
+	ActiveConnections *float64 `json:"active_connections,omitempty" bson:"active_connections,omitempty"`
+	RequestsPerSec    *float64 `json:"requests_per_sec,omitempty" bson:"requests_per_sec,omitempty"`
+	UptimeSeconds     *float64 `json:"uptime_seconds,omitempty" bson:"uptime_seconds,omitempty"`
+	Load1m            *float64 `json:"load_1m,omitempty" bson:"load_1m,omitempty"`
+	OSInfo            string   `json:"os_info,omitempty" bson:"os_info,omitempty"`
+	KernelInfo        string   `json:"kernel_info,omitempty" bson:"kernel_info,omitempty"`
 }
 
 // MonitorInspectSeriesPoint represents a granular metric point to bridge into asset_monitor_series.

@@ -213,7 +213,7 @@ func TestGatewayMongoRuntimeLifecycleIntegration(t *testing.T) {
 	if err := store.SetSensitiveFilterEnabled(true); err != nil {
 		t.Fatalf("SetSensitiveFilterEnabled: %v", err)
 	}
-	created, _, err := store.AddSensitiveRules([]SensitiveRuleInput{{Text: "SYNTHETIC_BLOCK_TERM", Scope: "output"}})
+	created, _, err := store.AddSensitiveRules([]SensitiveRuleInput{{Text: "SYNTHETIC_BLOCK_TERM", Scope: "prompt"}})
 	if err != nil || len(created) != 1 {
 		t.Fatalf("AddSensitiveRules = (%+v, %v)", created, err)
 	}

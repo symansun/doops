@@ -171,7 +171,7 @@ func TestGatewayMongoTargetStoreRoundTripIntegration(t *testing.T) {
 	}
 
 	// Seed and verify enrollment lifecycle.
-	plaintext := "dga_aen_aen_001122334455_synthetic_secret_canary"
+	plaintext := "dga_aen_aen_001122334455_syntheticsecretcanary"
 	enrollDoc := buildMongoAgentEnrollmentDoc(mongoAgentEnrollmentRecord{
 		ID:        "aen_001122334455",
 		Cluster:   "prod",

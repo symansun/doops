@@ -387,7 +387,7 @@ func TestGatewayMongoAdminStoreIntegration(t *testing.T) {
 		Name:         "zjcm-alerts",
 		URL:          "https://93.184.216.34/doops",
 		ScopeCluster: "zjcm",
-		EventTypes:   []string{"webhook.test", "execution.finished"},
+		EventTypes:   []string{"agent.connected", "execution.finished"},
 		CreatedBy:    adminUser.ID,
 	})
 	if err != nil || secret == "" || ep.URLHost != "93.184.216.34" {

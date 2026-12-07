@@ -35,8 +35,8 @@ var (
 )
 
 type platformSkillFile struct {
-	Path    string `json:"path"`
-	Content string `json:"content"`
+	Path    string `json:"path" bson:"path"`
+	Content string `json:"content" bson:"content"`
 }
 
 type platformSkillRecord struct {

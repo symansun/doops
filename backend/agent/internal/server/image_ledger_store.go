@@ -54,25 +54,25 @@ type ImageRegistryRecord struct {
 }
 
 type ImageTagEntry struct {
-	Name         string `json:"name"`
-	Digest       string `json:"digest,omitempty"`
-	SizeBytes    int64  `json:"size_bytes,omitempty"`
-	PushedAt     string `json:"pushed_at,omitempty"`
-	PulledAt     string `json:"pulled_at,omitempty"`
-	Arch         string `json:"arch,omitempty"`
-	OS           string `json:"os,omitempty"`
-	VulnCritical int    `json:"vuln_critical,omitempty"`
-	VulnHigh     int    `json:"vuln_high,omitempty"`
-	VulnMedium   int    `json:"vuln_medium,omitempty"`
-	VulnLow      int    `json:"vuln_low,omitempty"`
-	ScanStatus   string `json:"scan_status,omitempty"`
+	Name         string `json:"name" bson:"name"`
+	Digest       string `json:"digest,omitempty" bson:"digest,omitempty"`
+	SizeBytes    int64  `json:"size_bytes,omitempty" bson:"size_bytes,omitempty"`
+	PushedAt     string `json:"pushed_at,omitempty" bson:"pushed_at,omitempty"`
+	PulledAt     string `json:"pulled_at,omitempty" bson:"pulled_at,omitempty"`
+	Arch         string `json:"arch,omitempty" bson:"arch,omitempty"`
+	OS           string `json:"os,omitempty" bson:"os,omitempty"`
+	VulnCritical int    `json:"vuln_critical,omitempty" bson:"vuln_critical,omitempty"`
+	VulnHigh     int    `json:"vuln_high,omitempty" bson:"vuln_high,omitempty"`
+	VulnMedium   int    `json:"vuln_medium,omitempty" bson:"vuln_medium,omitempty"`
+	VulnLow      int    `json:"vuln_low,omitempty" bson:"vuln_low,omitempty"`
+	ScanStatus   string `json:"scan_status,omitempty" bson:"scan_status,omitempty"`
 }
 
 type ImageWorkloadRef struct {
-	Namespace string `json:"namespace"`
-	Kind      string `json:"kind"`
-	Name      string `json:"name"`
-	Tag       string `json:"tag"`
+	Namespace string `json:"namespace" bson:"namespace"`
+	Kind      string `json:"kind" bson:"kind"`
+	Name      string `json:"name" bson:"name"`
+	Tag       string `json:"tag" bson:"tag"`
 }
 
 type ImageRepositoryRecord struct {

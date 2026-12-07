@@ -223,8 +223,12 @@ func TestGatewayMongoImageLedgerLifecycleIntegration(t *testing.T) {
 	}
 
 	activeOnly, err := store.QueryImageLedger(ctx, opAuth, imageLedgerFilter{Cluster: "zheyin", Instance: "zjcm"})
-	if err != nil || len(activeOnly.Repositories) != 1 || activeOnly.Summary.StaleReposTotal != 1 {
-		t.Fatalf("expected 1 active & 1 stale repo, got %+v (err=%v)", activeOnly, err)
+	if err != nil || len(activeOnly.Repositories) != 1 || activeOnly.Repositories[0].Repository != "doops/gateway" {
+		t.Fatalf("expected 1 active repo, got %+v (err=%v)", activeOnly, err)
+	}
+	withStale, err := store.QueryImageLedger(ctx, opAuth, imageLedgerFilter{Cluster: "zheyin", Instance: "zjcm", IncludeStale: true})
+	if err != nil || len(withStale.Repositories) != 2 || withStale.Summary.StaleReposTotal != 1 {
+		t.Fatalf("expected 1 active & 1 stale repo, got %+v (err=%v)", withStale, err)
 	}
 
 	if err := store.DeleteImageRegistry(ctx, adminAuth, regID, true); err != nil {

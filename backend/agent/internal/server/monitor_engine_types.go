@@ -99,8 +99,8 @@ func normalizeSkillSlugs(list []string) []string {
 }
 
 type monitorTargetRef struct {
-	Cluster  string `json:"cluster"`
-	Instance string `json:"instance"`
+	Cluster  string `json:"cluster" bson:"cluster"`
+	Instance string `json:"instance" bson:"instance"`
 }
 
 type monitorSeriesBridgeEntry struct {
@@ -110,27 +110,27 @@ type monitorSeriesBridgeEntry struct {
 }
 
 type monitorScheduleRecord struct {
-	ID              string                       `json:"id"`
-	Name            string                       `json:"name"`
-	Description     string                       `json:"description"`
-	Enabled         bool                         `json:"enabled"`
-	ScopeMode       string                       `json:"scope_mode"` // all_online | targets | tags | ssh_machines
-	Targets         []monitorTargetRef           `json:"targets"`
-	Tags            []string                     `json:"tags"`
-	MachineIDs      []string                     `json:"machine_ids,omitempty"`
-	Skills          []string                     `json:"skills,omitempty"`
-	Prompt          string                       `json:"prompt,omitempty"`
-	Command         string                       `json:"command,omitempty"`
-	Inputs          map[string]any               `json:"inputs,omitempty"`
-	Thresholds      api.MonitorInspectThresholds `json:"thresholds"`
-	IntervalSeconds int                          `json:"interval_seconds"`
-	NextRunAtMs     int64                        `json:"next_run_at_ms"`
-	LastRunAtMs     int64                        `json:"last_run_at_ms"`
-	LastRunID       string                       `json:"last_run_id,omitempty"`
-	LastStatus      string                       `json:"last_status,omitempty"`
-	CreatedBy       string                       `json:"created_by,omitempty"`
-	CreatedAt       string                       `json:"created_at"`
-	UpdatedAt       string                       `json:"updated_at"`
+	ID              string                       `json:"id" bson:"id"`
+	Name            string                       `json:"name" bson:"name"`
+	Description     string                       `json:"description" bson:"description"`
+	Enabled         bool                         `json:"enabled" bson:"enabled"`
+	ScopeMode       string                       `json:"scope_mode" bson:"scope_mode"` // all_online | targets | tags | ssh_machines
+	Targets         []monitorTargetRef           `json:"targets" bson:"targets"`
+	Tags            []string                     `json:"tags" bson:"tags"`
+	MachineIDs      []string                     `json:"machine_ids,omitempty" bson:"machine_ids,omitempty"`
+	Skills          []string                     `json:"skills,omitempty" bson:"skills,omitempty"`
+	Prompt          string                       `json:"prompt,omitempty" bson:"prompt,omitempty"`
+	Command         string                       `json:"command,omitempty" bson:"command,omitempty"`
+	Inputs          map[string]any               `json:"inputs,omitempty" bson:"inputs,omitempty"`
+	Thresholds      api.MonitorInspectThresholds `json:"thresholds" bson:"thresholds"`
+	IntervalSeconds int                          `json:"interval_seconds" bson:"interval_seconds"`
+	NextRunAtMs     int64                        `json:"next_run_at_ms" bson:"next_run_at_ms"`
+	LastRunAtMs     int64                        `json:"last_run_at_ms" bson:"last_run_at_ms"`
+	LastRunID       string                       `json:"last_run_id,omitempty" bson:"last_run_id,omitempty"`
+	LastStatus      string                       `json:"last_status,omitempty" bson:"last_status,omitempty"`
+	CreatedBy       string                       `json:"created_by,omitempty" bson:"created_by,omitempty"`
+	CreatedAt       string                       `json:"created_at" bson:"created_at"`
+	UpdatedAt       string                       `json:"updated_at" bson:"updated_at"`
 }
 
 // Inspection artifact availability states (spec §3.2). present means the
@@ -145,31 +145,31 @@ const (
 )
 
 type monitorRunRecord struct {
-	ID             string   `json:"id"`
-	ScheduleID     string   `json:"schedule_id,omitempty"`
-	ScheduleName   string   `json:"schedule_name,omitempty"`
-	TriggerKind    string   `json:"trigger_kind"` // scheduled | manual | retest
-	TriggeredBy    string   `json:"triggered_by,omitempty"`
-	Status         string   `json:"status"` // running | success | warning | critical | partial | failed
-	Skills         []string `json:"skills,omitempty"`
-	Prompt         string   `json:"prompt,omitempty"`
-	Command        string   `json:"command,omitempty"`
-	TotalTargets   int      `json:"total_targets"`
-	TotalAssets    int      `json:"total_assets"`
-	PassedChecks   int      `json:"passed_checks"`
-	WarningChecks  int      `json:"warning_checks"`
-	FailedChecks   int      `json:"failed_checks"`
-	SkippedChecks  int      `json:"skipped_checks"`
-	OfflineTargets int      `json:"offline_targets"`
-	MetricsWritten int      `json:"metrics_written"`
-	StartedAtMs    int64    `json:"started_at_ms"`
-	FinishedAtMs   int64    `json:"finished_at_ms"`
-	DurationMs     int64    `json:"duration_ms"`
-	Summary        string   `json:"summary,omitempty"`
+	ID             string   `json:"id" bson:"id"`
+	ScheduleID     string   `json:"schedule_id,omitempty" bson:"schedule_id,omitempty"`
+	ScheduleName   string   `json:"schedule_name,omitempty" bson:"schedule_name,omitempty"`
+	TriggerKind    string   `json:"trigger_kind" bson:"trigger_kind"` // scheduled | manual | retest
+	TriggeredBy    string   `json:"triggered_by,omitempty" bson:"triggered_by,omitempty"`
+	Status         string   `json:"status" bson:"status"` // running | success | warning | critical | partial | failed
+	Skills         []string `json:"skills,omitempty" bson:"skills,omitempty"`
+	Prompt         string   `json:"prompt,omitempty" bson:"prompt,omitempty"`
+	Command        string   `json:"command,omitempty" bson:"command,omitempty"`
+	TotalTargets   int      `json:"total_targets" bson:"total_targets"`
+	TotalAssets    int      `json:"total_assets" bson:"total_assets"`
+	PassedChecks   int      `json:"passed_checks" bson:"passed_checks"`
+	WarningChecks  int      `json:"warning_checks" bson:"warning_checks"`
+	FailedChecks   int      `json:"failed_checks" bson:"failed_checks"`
+	SkippedChecks  int      `json:"skipped_checks" bson:"skipped_checks"`
+	OfflineTargets int      `json:"offline_targets" bson:"offline_targets"`
+	MetricsWritten int      `json:"metrics_written" bson:"metrics_written"`
+	StartedAtMs    int64    `json:"started_at_ms" bson:"started_at_ms"`
+	FinishedAtMs   int64    `json:"finished_at_ms" bson:"finished_at_ms"`
+	DurationMs     int64    `json:"duration_ms" bson:"duration_ms"`
+	Summary        string   `json:"summary,omitempty" bson:"summary,omitempty"`
 	// ArtifactState is the run-level aggregate filled by GetMonitorRunDetail:
 	// missing when at least one item's file-backed payload is unreadable. It is
 	// omitted from list responses, which do not load items.
-	ArtifactState string `json:"artifact_state,omitempty"`
+	ArtifactState string `json:"artifact_state,omitempty" bson:"artifact_state,omitempty"`
 }
 
 // monitorRunItemRecord is one asset row of a monitor run. A Skill row carries the

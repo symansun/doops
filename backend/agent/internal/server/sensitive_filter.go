@@ -42,12 +42,12 @@ var (
 // SensitiveRule is one administrator-managed match rule. Scope decides which
 // user-provided text it applies to; the same engine serves prompts and commands.
 type SensitiveRule struct {
-	ID        string    `json:"id"`
-	Text      string    `json:"text"`
-	Scope     string    `json:"scope"`
-	Enabled   bool      `json:"enabled"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID        string    `json:"id" bson:"id"`
+	Text      string    `json:"text" bson:"text"`
+	Scope     string    `json:"scope" bson:"scope"`
+	Enabled   bool      `json:"enabled" bson:"enabled"`
+	CreatedAt time.Time `json:"created_at" bson:"created_at"`
+	UpdatedAt time.Time `json:"updated_at" bson:"updated_at"`
 
 	// match is the normalized form used for matching. It is never serialized.
 	match string
@@ -56,17 +56,17 @@ type SensitiveRule struct {
 // SensitiveWhitelistEntry exempts a user or a whole target from the filter.
 // An empty Instance on a target entry means every instance in that cluster.
 type SensitiveWhitelistEntry struct {
-	Kind      string    `json:"kind"`
-	UserID    string    `json:"user_id,omitempty"`
-	Cluster   string    `json:"cluster,omitempty"`
-	Instance  string    `json:"instance,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	Kind      string    `json:"kind" bson:"kind"`
+	UserID    string    `json:"user_id,omitempty" bson:"user_id,omitempty"`
+	Cluster   string    `json:"cluster,omitempty" bson:"cluster,omitempty"`
+	Instance  string    `json:"instance,omitempty" bson:"instance,omitempty"`
+	CreatedAt time.Time `json:"created_at" bson:"created_at"`
 }
 
 type SensitiveFilterView struct {
-	Enabled   bool                      `json:"enabled"`
-	Rules     []SensitiveRule           `json:"rules"`
-	Whitelist []SensitiveWhitelistEntry `json:"whitelist"`
+	Enabled   bool                      `json:"enabled" bson:"enabled"`
+	Rules     []SensitiveRule           `json:"rules" bson:"rules"`
+	Whitelist []SensitiveWhitelistEntry `json:"whitelist" bson:"whitelist"`
 }
 
 type SensitiveRuleInput struct {

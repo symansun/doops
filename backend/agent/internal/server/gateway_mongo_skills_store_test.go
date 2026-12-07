@@ -296,7 +296,7 @@ func TestGatewayMongoSkillsStoreLifecycleIntegration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateCredentialAudited modelProvider: %v", err)
 	}
-	modelPayload := json.RawMessage(`{"provider":"openai","model":"gpt-5","baseUrl":"https://llm.example.invalid/v1","apiKey":"SYNTHETIC_LLM_KEY"}`)
+	modelPayload := json.RawMessage(`{"model":"openai/gpt-5","provider":{"openai":{"options":{"apiKey":"SYNTHETIC_LLM_KEY","baseURL":"https://llm.example.invalid/v1"}}}}`)
 	if _, err := store.PutCredentialVersionAudited(CredentialVersionPutRequest{
 		CredentialID: modelCred.ID,
 		Payload:      modelPayload,
