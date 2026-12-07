@@ -68,7 +68,7 @@ func TestGatewayMongoRuntimeHTTPE2E(t *testing.T) {
 	t.Setenv("DOOPS_GATEWAY_DATA_DIR", dataDir)
 	t.Setenv(GatewayMongoURIEnv, uri)
 	t.Setenv(GatewayMongoDatabaseEnv, dbName)
-	t.Setenv(secretKeyEnv, "0123456789abcdef0123456789abcdef")
+	t.Setenv(secretKeyEnv, strings.Repeat("m", 32))
 
 	store, err := OpenGatewayRuntimeStore(ctx, "")
 	if err != nil {

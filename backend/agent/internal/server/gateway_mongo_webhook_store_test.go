@@ -56,7 +56,7 @@ func TestGatewayMongoOutboxDocBuilders(t *testing.T) {
 }
 
 func TestGatewayMongoWebhookStoreLifecycleIntegration(t *testing.T) {
-	t.Setenv(secretKeyEnv, "0123456789abcdef0123456789abcdef")
+	t.Setenv(secretKeyEnv, strings.Repeat("m", 32))
 	store := openGatewayMongoIntegrationStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC()

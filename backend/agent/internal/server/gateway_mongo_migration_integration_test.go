@@ -13,6 +13,8 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 func gatewayMongoMigrationTestSource(t *testing.T) *sql.DB {
@@ -118,12 +120,35 @@ func TestGatewayMongoMigrationAndVerification(t *testing.T) {
 }
 
 func TestGatewayMongoMigrationCommandRunsAndRejectsOccupiedDestination(t *testing.T) {
+	mongoURI := strings.TrimSpace(os.Getenv("DOOPS_GATEWAY_MONGODB_TEST_URI"))
+	if mongoURI == "" {
+		t.Skip("DOOPS_GATEWAY_MONGODB_TEST_URI is not set")
+	}
 	source := gatewayMongoMigrationTestSource(t)
 	_ = source
-	t.Setenv(gatewayMySQLCopyDSNEnv, "root:doops_test_only@tcp(127.0.0.1:37018)/doops_gateway_mongo_migration_test?parseTime=true")
-	t.Setenv(GatewayMongoURIEnv, "mongodb://localhost:37021/?replicaSet=rs0&directConnection=true&tls=true&tlsInsecure=true")
+
+	mysqlPort := strings.TrimSpace(os.Getenv("DOOPS_TEST_GATEWAY_MONGO_MIGRATION_MYSQL_PORT"))
+	mysqlCfg := mysql.NewConfig()
+	mysqlCfg.User = "root"
+	mysqlCfg.Passwd = os.Getenv("DOOPS_TEST_GATEWAY_MONGO_MIGRATION_MYSQL_PASSWORD")
+	mysqlCfg.Net = "tcp"
+	mysqlCfg.Addr = net.JoinHostPort("127.0.0.1", mysqlPort)
+	mysqlCfg.DBName = "doops_gateway_mongo_migration_test"
+	mysqlCfg.Collation = "utf8mb4_0900_ai_ci"
+	mysqlCfg.ParseTime = true
+
+	t.Setenv(gatewayMySQLCopyDSNEnv, mysqlCfg.FormatDSN())
+	t.Setenv(GatewayMongoURIEnv, mongoURI)
 	destinationDatabase := "doops_gateway_mongo_command_test_" + strconv.FormatInt(time.Now().UnixNano(), 10)
 	t.Setenv(GatewayMongoDatabaseEnv, destinationDatabase)
+	t.Cleanup(func() {
+		client, err := mongo.Connect(options.Client().ApplyURI(mongoURI))
+		if err != nil {
+			return
+		}
+		defer func() { _ = client.Disconnect(context.Background()) }()
+		_ = client.Database(destinationDatabase).Drop(context.Background())
+	})
 	var output strings.Builder
 	code, err := RunGatewayMongoMigration(context.Background(), GatewayMongoMigrationOptions{
 		ConfirmSourceDatabase:      "doops_gateway_mongo_migration_test",
