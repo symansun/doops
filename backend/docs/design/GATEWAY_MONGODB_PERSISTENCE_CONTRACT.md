@@ -63,11 +63,16 @@ Phase 2 has started with `MongoGatewayStore` implementing `auditPersistence`
 `PruneWebhookData` on the `outbox` collection), `targetPersistence`
 (`agent_status`, `agent_connection_events`, `agent_enrollment`, and `grant`
 documents in `targets`, `agent_resource_state` in `assets`, and
-`platform_load_sample` in `observations`), and `credentialPersistence`
+`platform_load_sample` in `observations`), `credentialPersistence`
 (`credential`, `credential_version`, `credential_grant`,
 `credential_verification`, `credential_materialization`, and `credential_bundle`
 documents in `credentials`, `platform_model_policy` updates in `skills`, plus
-`validateUserTokenAuth` and `secretGCM` — 5 of 10 contracts complete).
+`validateUserTokenAuth` and `secretGCM`), and `skillsPersistence`
+(`platform_mcp_server` with AAD-encrypted env/headers, `platform_skill`,
+`platform_skill_policy`, `platform_skill_target_binding`,
+`platform_plugin_config`, `platform_plugin_override`, `platform_model_policy`,
+and `target_model_policy` in `skills`, plus `LookupUserNameByID` and
+`ListMonitorSchedules` — 6 of 10 contracts complete).
 `DOOPS_GATEWAY_STORE=mongodb` remains fail-closed until every persistence
 contract has a MongoDB implementation.
 

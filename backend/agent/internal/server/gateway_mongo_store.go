@@ -351,6 +351,48 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 			Keys:    bson.D{{Key: "schedule.id", Value: 1}, {Key: "run.id", Value: 1}},
 			Options: options.Index().SetName("schedule_run_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "run"}}),
 		})
+	case "skills":
+		models = append(models,
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "skill.slug", Value: 1}},
+				Options: options.Index().SetName("skill_slug_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "platform_skill"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "mcp.slug", Value: 1}},
+				Options: options.Index().SetName("mcp_slug_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "platform_mcp_server"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "policy.skill_slug", Value: 1}},
+				Options: options.Index().SetName("skill_policy_slug_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "platform_skill_policy"}}),
+			},
+			mongo.IndexModel{
+				Keys: bson.D{
+					{Key: "binding.skill_slug", Value: 1},
+					{Key: "binding.cluster", Value: 1},
+					{Key: "binding.instance", Value: 1},
+				},
+				Options: options.Index().SetName("skill_binding_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "platform_skill_target_binding"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "config.id", Value: 1}},
+				Options: options.Index().SetName("plugin_config_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "platform_plugin_config"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "override.plugin_id", Value: 1}},
+				Options: options.Index().SetName("plugin_override_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "platform_plugin_override"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "policy.id", Value: 1}},
+				Options: options.Index().SetName("platform_model_policy_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "platform_model_policy"}}),
+			},
+			mongo.IndexModel{
+				Keys: bson.D{
+					{Key: "policy.cluster", Value: 1},
+					{Key: "policy.instance", Value: 1},
+				},
+				Options: options.Index().SetName("target_model_policy_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "target_model_policy"}}),
+			},
+		)
 	case "observations":
 		models = append(models,
 			mongo.IndexModel{

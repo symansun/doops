@@ -1,0 +1,331 @@
+package server
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+)
+
+func TestGatewayMongoSkillsStoreFailClosedWhenUninitialized(t *testing.T) {
+	var nilStore *MongoGatewayStore
+	ctx := context.Background()
+	auth := TokenAuth{Kind: TokenKindUser, UserID: "usr_admin"}
+
+	if _, ok := nilStore.LookupUserNameByID(ctx, "usr_admin"); ok {
+		t.Fatal("nil MongoGatewayStore LookupUserNameByID must return false")
+	}
+	if _, err := nilStore.ListMonitorSchedules(ctx); err == nil {
+		t.Fatal("nil MongoGatewayStore ListMonitorSchedules must fail closed")
+	}
+	if _, err := nilStore.ListPlatformMCPServers(ctx, auth); err == nil {
+		t.Fatal("nil MongoGatewayStore ListPlatformMCPServers must fail closed")
+	}
+	if _, err := nilStore.GetPlatformMCPServer(ctx, auth, "mcp-1"); err == nil {
+		t.Fatal("nil MongoGatewayStore GetPlatformMCPServer must fail closed")
+	}
+	if _, err := nilStore.UpsertPlatformMCPServer(ctx, platformMCPServerRecord{Slug: "mcp-1"}); err == nil {
+		t.Fatal("nil MongoGatewayStore UpsertPlatformMCPServer must fail closed")
+	}
+	if err := nilStore.TogglePlatformMCPServer(ctx, "mcp-1", true); err == nil {
+		t.Fatal("nil MongoGatewayStore TogglePlatformMCPServer must fail closed")
+	}
+	if err := nilStore.DeletePlatformMCPServer(ctx, "mcp-1"); err == nil {
+		t.Fatal("nil MongoGatewayStore DeletePlatformMCPServer must fail closed")
+	}
+	if _, err := nilStore.ListPlatformSkills(ctx, auth, "", "", false); err == nil {
+		t.Fatal("nil MongoGatewayStore ListPlatformSkills must fail closed")
+	}
+	if _, err := nilStore.GetPlatformSkill(ctx, auth, "sk-1"); err == nil {
+		t.Fatal("nil MongoGatewayStore GetPlatformSkill must fail closed")
+	}
+	if _, err := nilStore.UpsertPlatformSkill(ctx, platformSkillRecord{Slug: "sk-1"}); err == nil {
+		t.Fatal("nil MongoGatewayStore UpsertPlatformSkill must fail closed")
+	}
+	if err := nilStore.TogglePlatformSkill(ctx, "sk-1", true); err == nil {
+		t.Fatal("nil MongoGatewayStore TogglePlatformSkill must fail closed")
+	}
+	if err := nilStore.DeletePlatformSkill(ctx, "sk-1"); err == nil {
+		t.Fatal("nil MongoGatewayStore DeletePlatformSkill must fail closed")
+	}
+	if _, _, err := nilStore.GetSkillTargetPolicy(ctx, "sk-1", "custom"); err == nil {
+		t.Fatal("nil MongoGatewayStore GetSkillTargetPolicy must fail closed")
+	}
+	if _, err := nilStore.SkillAllowedOnTarget(ctx, platformSkillRecord{Slug: "sk-1", Scope: "custom"}, "zheyin", "zjcm"); err == nil {
+		t.Fatal("nil MongoGatewayStore SkillAllowedOnTarget must fail closed")
+	}
+	if err := nilStore.SetSkillTargetPolicy(ctx, "sk-1", skillTargetModeAll, nil, "usr_admin"); err == nil {
+		t.Fatal("nil MongoGatewayStore SetSkillTargetPolicy must fail closed")
+	}
+	if _, _, err := nilStore.ListAgentReconcileSkills(ctx, "zheyin", "zjcm"); err == nil {
+		t.Fatal("nil MongoGatewayStore ListAgentReconcileSkills must fail closed")
+	}
+	if _, _, err := nilStore.GetPluginConfig(ctx); err == nil {
+		t.Fatal("nil MongoGatewayStore GetPluginConfig must fail closed")
+	}
+	if _, err := nilStore.MutatePluginConfig(ctx, pluginMutationParams{Action: "reset"}); err == nil {
+		t.Fatal("nil MongoGatewayStore MutatePluginConfig must fail closed")
+	}
+	if _, _, err := nilStore.SetPlatformSharedModel("cred_1", "usr_admin"); err == nil {
+		t.Fatal("nil MongoGatewayStore SetPlatformSharedModel must fail closed")
+	}
+	if _, err := nilStore.TargetUsesPlatformModel("zheyin", "zjcm"); err == nil {
+		t.Fatal("nil MongoGatewayStore TargetUsesPlatformModel must fail closed")
+	}
+	if _, err := nilStore.ListTargetModelPolicies(); err == nil {
+		t.Fatal("nil MongoGatewayStore ListTargetModelPolicies must fail closed")
+	}
+	if err := nilStore.SetTargetUsePlatformModel("zheyin", "zjcm", false, "usr_admin"); err == nil {
+		t.Fatal("nil MongoGatewayStore SetTargetUsePlatformModel must fail closed")
+	}
+	if _, err := nilStore.ResolveEffectiveModelProvider("usr_admin", "zheyin", "zjcm"); err == nil {
+		t.Fatal("nil MongoGatewayStore ResolveEffectiveModelProvider must fail closed")
+	}
+
+	emptyStore := &MongoGatewayStore{}
+	if _, err := emptyStore.ListPlatformSkills(ctx, auth, "", "", false); err == nil {
+		t.Fatal("uninitialized MongoGatewayStore ListPlatformSkills must fail closed")
+	}
+	if _, err := emptyStore.ResolveEffectiveModelProvider("usr_admin", "zheyin", "zjcm"); err == nil {
+		t.Fatal("uninitialized MongoGatewayStore ResolveEffectiveModelProvider must fail closed")
+	}
+}
+
+func TestGatewayMongoSkillsDocBuilders(t *testing.T) {
+	now := time.Date(2026, 12, 8, 3, 0, 0, 0, time.UTC)
+	canarySecret := "SYNTHETIC_MCP_CANARY_VALUE"
+
+	mcpDoc := buildMongoMCPServerDoc(platformMCPServerRecord{
+		Slug:        "custom-mcp",
+		Name:        "Custom MCP",
+		Scope:       "custom",
+		Transport:   "http",
+		URL:         "https://mcp.example.invalid/sse",
+		Enabled:     true,
+		OwnerID:     "usr_admin",
+		CreatedAtMs: now.UnixMilli(),
+		UpdatedAtMs: now.UnixMilli(),
+	}, "v2:opaque-env-cipher", "v2:opaque-header-cipher", now)
+	rawMCP, err := bson.MarshalExtJSON(mcpDoc, false, false)
+	if err != nil {
+		t.Fatalf("marshal mcp doc: %v", err)
+	}
+	for _, want := range []string{`"kind":"platform_mcp_server"`, `"slug":"custom-mcp"`, `"env_stored":"v2:opaque-env-cipher"`} {
+		if !strings.Contains(string(rawMCP), want) {
+			t.Fatalf("mcp doc missing %s: %s", want, rawMCP)
+		}
+	}
+	if strings.Contains(string(rawMCP), canarySecret) {
+		t.Fatal("mcp doc must never carry plaintext secrets")
+	}
+
+	skillDoc := buildMongoPlatformSkillDoc(platformSkillRecord{
+		Slug:        "custom-check",
+		Name:        "Custom Check",
+		Description: "Checks target",
+		Scope:       "custom",
+		Category:    "ops",
+		Enabled:     true,
+		SkillMD:     "# Custom",
+		FileCount:   1,
+		SHA256:      "abc",
+		OwnerID:     "usr_admin",
+		CreatedAtMs: now.UnixMilli(),
+		UpdatedAtMs: now.UnixMilli(),
+	}, now)
+	rawSkill, err := bson.MarshalExtJSON(skillDoc, false, false)
+	if err != nil {
+		t.Fatalf("marshal skill doc: %v", err)
+	}
+	for _, want := range []string{`"kind":"platform_skill"`, `"slug":"custom-check"`, `"category":"ops"`} {
+		if !strings.Contains(string(rawSkill), want) {
+			t.Fatalf("skill doc missing %s: %s", want, rawSkill)
+		}
+	}
+
+	policyDoc := buildMongoSkillPolicyDoc("custom-check", skillTargetModeTargets, "usr_admin", now.UnixMilli(), now)
+	bindingDoc := buildMongoSkillTargetBindingDoc("custom-check", monitorTargetRef{Cluster: "zheyin", Instance: "zjcm"}, "usr_admin", now.UnixMilli(), now)
+	cfgDoc := buildMongoPluginConfigDoc(defaultPluginScenarioID, 1, "usr_admin", now.UnixMilli(), now)
+	ovrDoc := buildMongoPluginOverrideDoc("builtin.plugin", true, "usr_admin", now.UnixMilli(), now)
+	platModelDoc := buildMongoPlatformModelPolicyDoc("cred_model_1", "usr_admin", now)
+	targetModelDoc := buildMongoTargetModelPolicyDoc("zheyin", "zjcm", false, "usr_admin", now)
+
+	checks := []struct {
+		name string
+		doc  bson.D
+		want string
+	}{
+		{"policy", policyDoc, `"kind":"platform_skill_policy"`},
+		{"binding", bindingDoc, `"kind":"platform_skill_target_binding"`},
+		{"cfg", cfgDoc, `"kind":"platform_plugin_config"`},
+		{"ovr", ovrDoc, `"kind":"platform_plugin_override"`},
+		{"platModel", platModelDoc, `"kind":"platform_model_policy"`},
+		{"targetModel", targetModelDoc, `"kind":"target_model_policy"`},
+	}
+	for _, c := range checks {
+		raw, err := bson.MarshalExtJSON(c.doc, false, false)
+		if err != nil {
+			t.Fatalf("marshal %s doc: %v", c.name, err)
+		}
+		if !strings.Contains(string(raw), c.want) {
+			t.Fatalf("%s doc missing %s: %s", c.name, c.want, raw)
+		}
+	}
+}
+
+func TestGatewayMongoSkillsStoreLifecycleIntegration(t *testing.T) {
+	store := openGatewayMongoIntegrationStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	testKey := make([]byte, 32)
+	for i := range testKey {
+		testKey[i] = byte(i + 33)
+	}
+	t.Setenv("DOOPS_GATEWAY_SECRET_KEY", base64.StdEncoding.EncodeToString(testKey))
+
+	if _, err := store.Collection("users").InsertOne(ctx, buildMongoUserDoc(GatewayUser{
+		ID:           "usr_admin",
+		Name:         "skills-admin",
+		PasswordHash: "h",
+		CreatedAt:    now,
+	}, false, true)); err != nil {
+		t.Fatalf("seed admin user: %v", err)
+	}
+
+	if name, ok := store.LookupUserNameByID(ctx, "usr_admin"); !ok || name != "skills-admin" {
+		t.Fatalf("LookupUserNameByID = (%q, %v), want (skills-admin, true)", name, ok)
+	}
+
+	// MCP lifecycle with encrypted env and headers.
+	adminAuth := TokenAuth{Kind: TokenKindUser, UserID: "usr_admin"}
+	mcpRec, err := store.UpsertPlatformMCPServer(ctx, platformMCPServerRecord{
+		Slug:            "zheyin-mcp",
+		Name:            "Zheyin MCP",
+		Description:     "Test MCP",
+		Transport:       "http",
+		URL:             "https://mcp.zheyin.invalid/mcp",
+		Env:             map[string]string{"API_TOKEN": "SYNTHETIC_MCP_ENV_CANARY"},
+		Headers:         map[string]string{"Authorization": "Bearer SYNTHETIC_MCP_HEADER"},
+		Enabled:         true,
+		AutoStart:       true,
+		ToolTimeoutSecs: 30,
+		OwnerID:         "usr_admin",
+		OwnerName:       "skills-admin",
+	})
+	if err != nil || len(mcpRec.EnvKeys) != 1 || mcpRec.EnvKeys[0] != "API_TOKEN" {
+		t.Fatalf("UpsertPlatformMCPServer = (%+v, %v)", mcpRec, err)
+	}
+	loadedMCP, err := store.GetPlatformMCPServer(ctx, adminAuth, "zheyin-mcp")
+	if err != nil || loadedMCP.Env["API_TOKEN"] != "SYNTHETIC_MCP_ENV_CANARY" {
+		t.Fatalf("GetPlatformMCPServer = (%+v, %v)", loadedMCP, err)
+	}
+	store.SavePlatformMCPProbeResult(ctx, mcpInspectServerResult{
+		Name:      "zheyin-mcp",
+		Status:    "ok",
+		LatencyMs: 12,
+		Tools:     []mcpToolMeta{{Name: "ping"}},
+	})
+	if err := store.TogglePlatformMCPServer(ctx, "zheyin-mcp", false); err != nil {
+		t.Fatalf("TogglePlatformMCPServer: %v", err)
+	}
+
+	// Skill lifecycle + target policy + agent reconcile.
+	skillRec, err := store.UpsertPlatformSkill(ctx, platformSkillRecord{
+		Slug:        "zjcm-ops-check",
+		Name:        "ZJCM Ops Check",
+		Description: "Inspect zjcm health",
+		Scope:       "custom",
+		Category:    "ops",
+		Enabled:     true,
+		SkillMD:     "---\nname: ZJCM Ops Check\ndescription: Inspect zjcm health\n---\n# Body\n",
+		Files:       []platformSkillFile{{Path: "scripts/inspect.sh", Content: "#!/bin/sh\necho ok\n"}},
+		OwnerID:     "usr_admin",
+		OwnerName:   "skills-admin",
+	})
+	if err != nil || skillRec.Slug != "zjcm-ops-check" {
+		t.Fatalf("UpsertPlatformSkill = (%+v, %v)", skillRec, err)
+	}
+	if err := store.SetSkillTargetPolicy(ctx, "zjcm-ops-check", skillTargetModeTargets, []monitorTargetRef{{Cluster: "zheyin", Instance: "zjcm"}}, "usr_admin"); err != nil {
+		t.Fatalf("SetSkillTargetPolicy: %v", err)
+	}
+	allowed, err := store.SkillAllowedOnTarget(ctx, skillRec, "zheyin", "zjcm")
+	if err != nil || !allowed {
+		t.Fatalf("SkillAllowedOnTarget zheyin/zjcm = (%v, %v), want true", allowed, err)
+	}
+	denied, err := store.SkillAllowedOnTarget(ctx, skillRec, "other", "inst")
+	if err != nil || denied {
+		t.Fatalf("SkillAllowedOnTarget other/inst = (%v, %v), want false", denied, err)
+	}
+	toMount, restricted, err := store.ListAgentReconcileSkills(ctx, "zheyin", "zjcm")
+	if err != nil || len(toMount) != 1 || toMount[0].Slug != "zjcm-ops-check" || restricted["zjcm-ops-check"] {
+		t.Fatalf("ListAgentReconcileSkills = (%+v, %+v, %v)", toMount, restricted, err)
+	}
+
+	// Plugin config OCC check.
+	mutResp, err := store.MutatePluginConfig(ctx, pluginMutationParams{
+		Action:           "apply_scenario",
+		ScenarioID:       defaultPluginScenarioID,
+		ExpectedRevision: 0,
+		Actor:            "usr_admin",
+	})
+	if err != nil || mutResp.Revision != 1 {
+		t.Fatalf("MutatePluginConfig = (%+v, %v)", mutResp, err)
+	}
+	var conflictErr *pluginRevisionConflictError
+	if _, err := store.MutatePluginConfig(ctx, pluginMutationParams{
+		Action:           "reset",
+		ExpectedRevision: 0,
+		Actor:            "usr_admin",
+	}); !errors.As(err, &conflictErr) || conflictErr.CurrentRevision != 1 {
+		t.Fatalf("expected pluginRevisionConflictError rev=1, got %v", err)
+	}
+
+	// Model policy 3-tier resolution.
+	modelCred, err := store.CreateCredentialAudited(CredentialCreateRequest{
+		Name:      "shared-llm-canary",
+		Scope:     CredentialScopePlatform,
+		Type:      CredentialTypeModelProvider,
+		CreatedBy: "usr_admin",
+	}, 0)
+	if err != nil {
+		t.Fatalf("CreateCredentialAudited modelProvider: %v", err)
+	}
+	modelPayload := json.RawMessage(`{"provider":"openai","model":"gpt-5","baseUrl":"https://llm.example.invalid/v1","apiKey":"SYNTHETIC_LLM_KEY"}`)
+	if _, err := store.PutCredentialVersionAudited(CredentialVersionPutRequest{
+		CredentialID: modelCred.ID,
+		Payload:      modelPayload,
+		CreatedBy:    "usr_admin",
+		Activate:     true,
+	}, 0); err != nil {
+		t.Fatalf("PutCredentialVersionAudited modelProvider: %v", err)
+	}
+	policy, _, err := store.SetPlatformSharedModel(modelCred.ID, "usr_admin")
+	if err != nil || !policy.SharedModelConfigured {
+		t.Fatalf("SetPlatformSharedModel = (%+v, %v)", policy, err)
+	}
+	resolved, err := store.ResolveEffectiveModelProvider("usr_admin", "zheyin", "zjcm")
+	if err != nil || resolved == nil || resolved.Source != modelSourcePlatform || resolved.Resource.ID != modelCred.ID {
+		t.Fatalf("ResolveEffectiveModelProvider = (%+v, %v)", resolved, err)
+	}
+	if err := store.SetTargetUsePlatformModel("zheyin", "zjcm", false, "usr_admin"); err != nil {
+		t.Fatalf("SetTargetUsePlatformModel: %v", err)
+	}
+	resolvedDisabled, err := store.ResolveEffectiveModelProvider("usr_admin", "zheyin", "zjcm")
+	if err != nil || resolvedDisabled != nil {
+		t.Fatalf("expected nil model provider when target disables platform model, got (%+v, %v)", resolvedDisabled, err)
+	}
+
+	// Clean up skill & MCP.
+	if err := store.DeletePlatformSkill(ctx, "zjcm-ops-check"); err != nil {
+		t.Fatalf("DeletePlatformSkill: %v", err)
+	}
+	if err := store.DeletePlatformMCPServer(ctx, "zheyin-mcp"); err != nil {
+		t.Fatalf("DeletePlatformMCPServer: %v", err)
+	}
+}
