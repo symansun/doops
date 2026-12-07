@@ -2,9 +2,7 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"slices"
@@ -64,7 +62,7 @@ func (h *GatewayHub) HandleImageLedger(w http.ResponseWriter, r *http.Request) {
 				catalogHTTP(w, nil, assetIssue(400, "invalid_repo_id"))
 				return
 			}
-			repo, err := h.store.GetImageRepositoryDetail(ctx, auth, repoID)
+			repo, err := h.imageLedgerStore.GetImageRepositoryDetail(ctx, auth, repoID)
 			if err != nil {
 				catalogHTTP(w, nil, err)
 				return
@@ -85,7 +83,7 @@ func (h *GatewayHub) HandleImageLedger(w http.ResponseWriter, r *http.Request) {
 			IncludeStale:   q.Get("include_stale") == "1" || strings.EqualFold(q.Get("include_stale"), "true"),
 			IncludeTags:    q.Get("include_tags") == "1" || strings.EqualFold(q.Get("include_tags"), "true"),
 		}
-		resp, err := h.store.QueryImageLedger(ctx, auth, filter)
+		resp, err := h.imageLedgerStore.QueryImageLedger(ctx, auth, filter)
 		if err != nil {
 			catalogHTTP(w, nil, err)
 			return
@@ -132,11 +130,11 @@ func (h *GatewayHub) HandleImageLedger(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *GatewayHub) listImageDiscoverySchedules(ctx context.Context, auth TokenAuth) []monitorScheduleRecord {
-	all, err := h.store.ListMonitorSchedules(ctx)
+	all, err := h.imageLedgerStore.ListMonitorSchedules(ctx)
 	if err != nil {
 		return []monitorScheduleRecord{}
 	}
-	isAdmin := h.store.UserIsPlatformAdmin(auth.UserID)
+	isAdmin := h.imageLedgerStore.UserIsPlatformAdmin(auth.UserID)
 	out := make([]monitorScheduleRecord, 0)
 	for _, s := range all {
 		if !slices.Contains(s.Skills, imageDiscoverySkillSlug) {
@@ -145,7 +143,7 @@ func (h *GatewayHub) listImageDiscoverySchedules(ctx context.Context, auth Token
 		if !isAdmin && s.ScopeMode == "targets" {
 			matched := false
 			for _, t := range s.Targets {
-				if h.store.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
+				if h.imageLedgerStore.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
 					matched = true
 					break
 				}
@@ -159,34 +157,13 @@ func (h *GatewayHub) listImageDiscoverySchedules(ctx context.Context, auth Token
 	return out
 }
 
-func (h *GatewayHub) verifyImageTargetAuth(ctx context.Context, tx *sql.Tx, auth TokenAuth, cluster, instance string) error {
-	actor, err := resolveInventoryActor(ctx, tx, auth)
-	if err != nil {
-		return err
-	}
-	if !actor.active {
-		return assetIssue(403, "inventory_forbidden")
-	}
-	if actor.isAdmin {
-		return nil
-	}
-	ok, err := actor.canUseTarget(ctx, tx, cluster, instance)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return assetIssue(403, "inventory_forbidden")
-	}
-	return nil
-}
-
 func (h *GatewayHub) verifyBoundImageCredential(ctx context.Context, actorID, cluster, instance, credName string) error {
 	if credName == "" {
 		return nil
 	}
 	// Accept either a bound active registry credential (use=imagePull) or opaqueSecret credential on the target.
 	for _, use := range []CredentialUse{CredentialUseImagePull, CredentialUseOpaqueSecret} {
-		_, err := h.store.AuthorizeCredentialUse(CredentialUseRequest{
+		_, err := h.imageLedgerStore.AuthorizeCredentialUse(CredentialUseRequest{
 			ActorID:    actorID,
 			Credential: credName,
 			Scope: CredentialGrantScope{
@@ -207,7 +184,7 @@ func (h *GatewayHub) verifyBoundImageCredential(ctx context.Context, actorID, cl
 }
 
 func (h *GatewayHub) handleUpsertImageRegistry(ctx context.Context, auth TokenAuth, req imageLedgerMutationRequest) (map[string]any, error) {
-	if !h.store.imageLedgerTablesReady(ctx) {
+	if !h.imageLedgerStore.imageLedgerTablesReady(ctx) {
 		return nil, assetIssue(503, "image_ledger_unavailable")
 	}
 	cluster := strings.TrimSpace(req.Cluster)
@@ -261,63 +238,21 @@ func (h *GatewayHub) handleUpsertImageRegistry(ctx context.Context, auth TokenAu
 
 	now := time.Now().UTC().Format(time.RFC3339)
 	identKey := imageRegistryIdentityKey(cluster, instance, regHost)
-	var savedID string
-
-	err := h.store.catalogChange(ctx, auth, "asset:images:upsert_registry", func(tx *sql.Tx) error {
-		if err := h.verifyImageTargetAuth(ctx, tx, auth, cluster, instance); err != nil {
-			return err
-		}
-		if req.ID != "" {
-			if !monitorID(req.ID) {
-				return assetIssue(400, "invalid_registry_id")
-			}
-			var oldCluster, oldInstance string
-			var oldRev int64
-			err := tx.QueryRowContext(ctx, `SELECT cluster, instance, revision FROM inventory_image_registries WHERE id = ?`, req.ID).Scan(&oldCluster, &oldInstance, &oldRev)
-			if errors.Is(err, sql.ErrNoRows) {
-				return assetIssue(404, "image_registry_not_found")
-			}
-			if err != nil {
-				return err
-			}
-			if err := h.verifyImageTargetAuth(ctx, tx, auth, oldCluster, oldInstance); err != nil {
-				return err
-			}
-			if req.ExpectedRevision > 0 && oldRev != req.ExpectedRevision {
-				return assetIssue(409, "record_conflict")
-			}
-			res, err := tx.ExecContext(ctx, gatewayUpdateIgnoreSQL(gatewayDialect(),
-				`inventory_image_registries SET identity_key=?, cluster=?, instance=?, registry=?, name=?, endpoint_url=?, provider=?, credential_name=?, tls_insecure=?, enabled=?, updated_at=?, revision=revision+1 WHERE id=?`),
-				identKey, cluster, instance, regHost, name, epURL, provider, credName, boolToInt(tlsInsecure), boolToInt(enabled), now, req.ID,
-			)
-			if err != nil {
-				return err
-			}
-			if n, _ := res.RowsAffected(); n != 1 {
-				return assetIssue(409, "image_registry_exists")
-			}
-			savedID = req.ID
-			return nil
-		}
-
-		// Create new registry source
-		savedID = "imgr_" + randomHex(8)
-		res, err := tx.ExecContext(ctx, gatewayUpsertSQL(gatewayUpsert{
-			insert: `INSERT INTO inventory_image_registries (
-				id, identity_key, cluster, instance, registry, name, endpoint_url, provider,
-				harbor_version, credential_name, tls_insecure, auto_discovered, enabled,
-				scan_status, last_scanned_at, last_scan_run_id, last_scan_error,
-				project_count, repository_count, tag_count, created_by, created_at, updated_at, revision
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, 0, ?, 'pending', '', '', '', 0, 0, 0, ?, ?, ?, 1)`,
-			doNothing: true,
-		}), savedID, identKey, cluster, instance, regHost, name, epURL, provider, credName, boolToInt(tlsInsecure), boolToInt(enabled), auth.UserID, now, now)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n != 1 {
-			return assetIssue(409, "image_registry_exists")
-		}
-		return nil
+	savedID, err := h.imageLedgerStore.UpsertImageRegistry(ctx, auth, imageRegistryUpsertInput{
+		ID:               req.ID,
+		ExpectedRevision: req.ExpectedRevision,
+		IdentityKey:      identKey,
+		Cluster:          cluster,
+		Instance:         instance,
+		Registry:         regHost,
+		Name:             name,
+		EndpointURL:      epURL,
+		Provider:         provider,
+		CredentialName:   credName,
+		TLSInsecure:      tlsInsecure,
+		Enabled:          enabled,
+		ActorID:          auth.UserID,
+		Now:              now,
 	})
 	if err != nil {
 		return nil, err
@@ -329,29 +264,7 @@ func (h *GatewayHub) handleDeleteImageRegistry(ctx context.Context, auth TokenAu
 	if !monitorID(req.ID) {
 		return nil, assetIssue(400, "invalid_registry_id")
 	}
-	err := h.store.catalogChange(ctx, auth, "asset:images:delete_registry", func(tx *sql.Tx) error {
-		var cluster, instance, regHost string
-		err := tx.QueryRowContext(ctx, `SELECT cluster, instance, registry FROM inventory_image_registries WHERE id = ?`, req.ID).Scan(&cluster, &instance, &regHost)
-		if errors.Is(err, sql.ErrNoRows) {
-			return assetIssue(404, "image_registry_not_found")
-		}
-		if err != nil {
-			return err
-		}
-		if err := h.verifyImageTargetAuth(ctx, tx, auth, cluster, instance); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM inventory_image_registries WHERE id = ?`, req.ID); err != nil {
-			return err
-		}
-		if req.DeleteRepositories {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM inventory_image_repositories WHERE cluster = ? AND instance = ? AND (registry_id = ? OR LOWER(registry) = ?)`, cluster, instance, req.ID, strings.ToLower(regHost)); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
+	if err := h.imageLedgerStore.DeleteImageRegistry(ctx, auth, req.ID, req.DeleteRepositories); err != nil {
 		return nil, err
 	}
 	return map[string]any{"deleted": true, "id": req.ID}, nil
@@ -365,22 +278,7 @@ func (h *GatewayHub) handleDeleteImageRepository(ctx context.Context, auth Token
 	if !monitorID(id) {
 		return nil, assetIssue(400, "invalid_repo_id")
 	}
-	err := h.store.catalogChange(ctx, auth, "asset:images:delete_repository", func(tx *sql.Tx) error {
-		var cluster, instance string
-		err := tx.QueryRowContext(ctx, `SELECT cluster, instance FROM inventory_image_repositories WHERE id = ?`, id).Scan(&cluster, &instance)
-		if errors.Is(err, sql.ErrNoRows) {
-			return assetIssue(404, "image_repository_not_found")
-		}
-		if err != nil {
-			return err
-		}
-		if err := h.verifyImageTargetAuth(ctx, tx, auth, cluster, instance); err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM inventory_image_repositories WHERE id = ?`, id)
-		return err
-	})
-	if err != nil {
+	if err := h.imageLedgerStore.DeleteImageRepository(ctx, auth, id); err != nil {
 		return nil, err
 	}
 	return map[string]any{"deleted": true, "id": id}, nil
@@ -396,8 +294,8 @@ func (h *GatewayHub) handleScanImageLedger(ctx context.Context, auth TokenAuth, 
 		if !monitorID(cluster) || !monitorID(instance) {
 			return nil, machineBadRequest("invalid_target", "请选择有效的扫描目标 Agent")
 		}
-		isAdmin := h.store.UserIsPlatformAdmin(auth.UserID)
-		if !isAdmin && !h.store.UserCanUseTarget(auth.UserID, cluster, instance) {
+		isAdmin := h.imageLedgerStore.UserIsPlatformAdmin(auth.UserID)
+		if !isAdmin && !h.imageLedgerStore.UserCanUseTarget(auth.UserID, cluster, instance) {
 			return nil, assetIssue(403, "inventory_forbidden")
 		}
 		scopeMode = "targets"
@@ -470,8 +368,8 @@ func (h *GatewayHub) handleScanImageLedger(ctx context.Context, auth TokenAuth, 
 }
 
 func (h *GatewayHub) handleUpsertImageScanSchedule(r *http.Request, auth TokenAuth, req imageLedgerMutationRequest) (any, error) {
-	if !h.store.UserIsPlatformAdmin(auth.UserID) {
-		recordAuthForbidden(h.store, h.securityAudit, r, auth, "", "", "monitor_schedule_forbidden")
+	if !h.imageLedgerStore.UserIsPlatformAdmin(auth.UserID) {
+		recordAuthForbidden(h.imageLedgerStore, h.securityAudit, r, auth, "", "", "monitor_schedule_forbidden")
 		return nil, machineInventoryProblem{status: 403, code: "monitor_schedule_forbidden", message: "仅平台管理员可维护定时扫描计划"}
 	}
 	interval := req.IntervalSeconds
@@ -512,7 +410,7 @@ func (h *GatewayHub) handleUpsertImageScanSchedule(r *http.Request, auth TokenAu
 		Skills:          []string{imageDiscoverySkillSlug},
 		IntervalSeconds: interval,
 	}
-	auditID, err := h.store.StartAudit(AuditEvent{
+	auditID, err := h.imageLedgerStore.StartAudit(AuditEvent{
 		Action:         GatewayAction("monitor:schedule:" + action),
 		Session:        "image-ledger-schedule",
 		CommandSummary: name + " " + mut.ID,
@@ -522,18 +420,18 @@ func (h *GatewayHub) handleUpsertImageScanSchedule(r *http.Request, auth TokenAu
 	}
 	res, code, msg, status := h.applyMonitorScheduleMutation(r, auth, mut)
 	if status != http.StatusOK {
-		_ = h.store.FinishAudit(auditID, AuditFinish{Status: "error", Error: code})
+		_ = h.imageLedgerStore.FinishAudit(auditID, AuditFinish{Status: "error", Error: code})
 		return nil, machineInventoryProblem{status: status, code: code, message: msg}
 	}
-	if err := h.store.FinishAudit(auditID, AuditFinish{Status: "success"}); err != nil {
+	if err := h.imageLedgerStore.FinishAudit(auditID, AuditFinish{Status: "success"}); err != nil {
 		return nil, assetIssue(503, "audit_unavailable")
 	}
 	return res, nil
 }
 
 func (h *GatewayHub) handleDeleteImageScanSchedule(r *http.Request, auth TokenAuth, req imageLedgerMutationRequest) (any, error) {
-	if !h.store.UserIsPlatformAdmin(auth.UserID) {
-		recordAuthForbidden(h.store, h.securityAudit, r, auth, "", "", "monitor_schedule_forbidden")
+	if !h.imageLedgerStore.UserIsPlatformAdmin(auth.UserID) {
+		recordAuthForbidden(h.imageLedgerStore, h.securityAudit, r, auth, "", "", "monitor_schedule_forbidden")
 		return nil, machineInventoryProblem{status: 403, code: "monitor_schedule_forbidden", message: "仅平台管理员可删除定时扫描计划"}
 	}
 	schedID := strings.TrimSpace(req.ScheduleID)
@@ -543,7 +441,7 @@ func (h *GatewayHub) handleDeleteImageScanSchedule(r *http.Request, auth TokenAu
 	if !monitorID(schedID) {
 		return nil, assetIssue(400, "invalid_schedule_id")
 	}
-	auditID, err := h.store.StartAudit(AuditEvent{
+	auditID, err := h.imageLedgerStore.StartAudit(AuditEvent{
 		Action:         GatewayAction("monitor:schedule:delete"),
 		Session:        "image-ledger-schedule",
 		CommandSummary: schedID,
@@ -556,10 +454,10 @@ func (h *GatewayHub) handleDeleteImageScanSchedule(r *http.Request, auth TokenAu
 		ID:     schedID,
 	})
 	if status != http.StatusOK {
-		_ = h.store.FinishAudit(auditID, AuditFinish{Status: "error", Error: code})
+		_ = h.imageLedgerStore.FinishAudit(auditID, AuditFinish{Status: "error", Error: code})
 		return nil, machineInventoryProblem{status: status, code: code, message: msg}
 	}
-	if err := h.store.FinishAudit(auditID, AuditFinish{Status: "success"}); err != nil {
+	if err := h.imageLedgerStore.FinishAudit(auditID, AuditFinish{Status: "success"}); err != nil {
 		return nil, assetIssue(503, "audit_unavailable")
 	}
 	return res, nil

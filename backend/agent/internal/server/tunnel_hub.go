@@ -56,17 +56,18 @@ type GatewayHubOptions struct {
 }
 
 type GatewayHub struct {
-	store           *GatewayStore
-	credentialStore credentialPersistence
-	targetStore     targetPersistence
-	monitorStore    monitorPersistence
-	skillsStore     skillsPersistence
-	adminStore      adminPersistence
-	opts            GatewayHubOptions
-	registry        *AgentRegistry
-	registration    *AgentRegistrationHandler
-	client          *ClientService
-	edge            *EdgeRegistry
+	store            *GatewayStore
+	credentialStore  credentialPersistence
+	targetStore      targetPersistence
+	monitorStore     monitorPersistence
+	skillsStore      skillsPersistence
+	adminStore       adminPersistence
+	imageLedgerStore imageLedgerPersistence
+	opts             GatewayHubOptions
+	registry         *AgentRegistry
+	registration     *AgentRegistrationHandler
+	client           *ClientService
+	edge             *EdgeRegistry
 
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
@@ -165,18 +166,19 @@ func NewGatewayHub(store *GatewayStore, opts GatewayHubOptions) *GatewayHub {
 	}
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	hub := &GatewayHub{
-		store:           store,
-		credentialStore: store,
-		targetStore:     store,
-		monitorStore:    store,
-		skillsStore:     store,
-		adminStore:      store,
-		opts:            opts,
-		registry:        registry,
-		bgCtx:           bgCtx,
-		bgCancel:        bgCancel,
-		loginFailures:   newLoginFailureLimiter(),
-		securityAudit:   newSecurityAuditLimiter(securityAuditWindow, securityAuditBurst, securityAuditMaxKeys),
+		store:            store,
+		credentialStore:  store,
+		targetStore:      store,
+		monitorStore:     store,
+		skillsStore:      store,
+		adminStore:       store,
+		imageLedgerStore: store,
+		opts:             opts,
+		registry:         registry,
+		bgCtx:            bgCtx,
+		bgCancel:         bgCancel,
+		loginFailures:    newLoginFailureLimiter(),
+		securityAudit:    newSecurityAuditLimiter(securityAuditWindow, securityAuditBurst, securityAuditMaxKeys),
 	}
 	hub.registration = NewAgentRegistrationHandler(
 		registry,

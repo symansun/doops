@@ -989,3 +989,148 @@ func (s *GatewayStore) GetImageRepositoryDetail(ctx context.Context, auth TokenA
 	_ = json.Unmarshal([]byte(wkRaw), &r.Workloads)
 	return &r, nil
 }
+
+type imageRegistryUpsertInput struct {
+	ID               string
+	ExpectedRevision int64
+	IdentityKey      string
+	Cluster          string
+	Instance         string
+	Registry         string
+	Name             string
+	EndpointURL      string
+	Provider         string
+	CredentialName   string
+	TLSInsecure      bool
+	Enabled          bool
+	ActorID          string
+	Now              string
+}
+
+func verifyImageTargetAuth(ctx context.Context, tx *sql.Tx, auth TokenAuth, cluster, instance string) error {
+	actor, err := resolveInventoryActor(ctx, tx, auth)
+	if err != nil {
+		return err
+	}
+	if !actor.active {
+		return assetIssue(403, "inventory_forbidden")
+	}
+	if actor.isAdmin {
+		return nil
+	}
+	ok, err := actor.canUseTarget(ctx, tx, cluster, instance)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return assetIssue(403, "inventory_forbidden")
+	}
+	return nil
+}
+
+func (s *GatewayStore) UpsertImageRegistry(ctx context.Context, auth TokenAuth, in imageRegistryUpsertInput) (string, error) {
+	var savedID string
+	err := s.catalogChange(ctx, auth, "asset:images:upsert_registry", func(tx *sql.Tx) error {
+		if err := verifyImageTargetAuth(ctx, tx, auth, in.Cluster, in.Instance); err != nil {
+			return err
+		}
+		if in.ID != "" {
+			if !monitorID(in.ID) {
+				return assetIssue(400, "invalid_registry_id")
+			}
+			var oldCluster, oldInstance string
+			var oldRev int64
+			err := tx.QueryRowContext(ctx, `SELECT cluster, instance, revision FROM inventory_image_registries WHERE id = ?`, in.ID).Scan(&oldCluster, &oldInstance, &oldRev)
+			if errors.Is(err, sql.ErrNoRows) {
+				return assetIssue(404, "image_registry_not_found")
+			}
+			if err != nil {
+				return err
+			}
+			if err := verifyImageTargetAuth(ctx, tx, auth, oldCluster, oldInstance); err != nil {
+				return err
+			}
+			if in.ExpectedRevision > 0 && oldRev != in.ExpectedRevision {
+				return assetIssue(409, "record_conflict")
+			}
+			res, err := tx.ExecContext(ctx, gatewayUpdateIgnoreSQL(gatewayDialect(),
+				`inventory_image_registries SET identity_key=?, cluster=?, instance=?, registry=?, name=?, endpoint_url=?, provider=?, credential_name=?, tls_insecure=?, enabled=?, updated_at=?, revision=revision+1 WHERE id=?`),
+				in.IdentityKey, in.Cluster, in.Instance, in.Registry, in.Name, in.EndpointURL, in.Provider, in.CredentialName, boolToInt(in.TLSInsecure), boolToInt(in.Enabled), in.Now, in.ID,
+			)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n != 1 {
+				return assetIssue(409, "image_registry_exists")
+			}
+			savedID = in.ID
+			return nil
+		}
+
+		// Create new registry source
+		savedID = "imgr_" + randomHex(8)
+		res, err := tx.ExecContext(ctx, gatewayUpsertSQL(gatewayUpsert{
+			insert: `INSERT INTO inventory_image_registries (
+				id, identity_key, cluster, instance, registry, name, endpoint_url, provider,
+				harbor_version, credential_name, tls_insecure, auto_discovered, enabled,
+				scan_status, last_scanned_at, last_scan_run_id, last_scan_error,
+				project_count, repository_count, tag_count, created_by, created_at, updated_at, revision
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, 0, ?, 'pending', '', '', '', 0, 0, 0, ?, ?, ?, 1)`,
+			doNothing: true,
+		}), savedID, in.IdentityKey, in.Cluster, in.Instance, in.Registry, in.Name, in.EndpointURL, in.Provider, in.CredentialName, boolToInt(in.TLSInsecure), boolToInt(in.Enabled), in.ActorID, in.Now, in.Now)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return assetIssue(409, "image_registry_exists")
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return savedID, nil
+}
+
+func (s *GatewayStore) DeleteImageRegistry(ctx context.Context, auth TokenAuth, id string, deleteRepositories bool) error {
+	return s.catalogChange(ctx, auth, "asset:images:delete_registry", func(tx *sql.Tx) error {
+		var cluster, instance, regHost string
+		err := tx.QueryRowContext(ctx, `SELECT cluster, instance, registry FROM inventory_image_registries WHERE id = ?`, id).Scan(&cluster, &instance, &regHost)
+		if errors.Is(err, sql.ErrNoRows) {
+			return assetIssue(404, "image_registry_not_found")
+		}
+		if err != nil {
+			return err
+		}
+		if err := verifyImageTargetAuth(ctx, tx, auth, cluster, instance); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM inventory_image_registries WHERE id = ?`, id); err != nil {
+			return err
+		}
+		if deleteRepositories {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM inventory_image_repositories WHERE cluster = ? AND instance = ? AND (registry_id = ? OR LOWER(registry) = ?)`, cluster, instance, id, strings.ToLower(regHost)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *GatewayStore) DeleteImageRepository(ctx context.Context, auth TokenAuth, id string) error {
+	return s.catalogChange(ctx, auth, "asset:images:delete_repository", func(tx *sql.Tx) error {
+		var cluster, instance string
+		err := tx.QueryRowContext(ctx, `SELECT cluster, instance FROM inventory_image_repositories WHERE id = ?`, id).Scan(&cluster, &instance)
+		if errors.Is(err, sql.ErrNoRows) {
+			return assetIssue(404, "image_repository_not_found")
+		}
+		if err != nil {
+			return err
+		}
+		if err := verifyImageTargetAuth(ctx, tx, auth, cluster, instance); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM inventory_image_repositories WHERE id = ?`, id)
+		return err
+	})
+}

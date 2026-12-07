@@ -47,6 +47,10 @@ The admin, account, token, audit, webhook-management, and agent-orchestration
 handlers now use `adminPersistence` (`GatewayHub.adminStore`), replacing direct
 `*GatewayStore` and `h.store.db` access in `audit_access.go`.
 
+The image-ledger HTTP handlers now use `imageLedgerPersistence`
+(`GatewayHub.imageLedgerStore`) for registry/repository queries, access checks,
+schedule lookups, and audit calls.
+
 ## Target MongoDB collections
 
 The 81-table SQL schema is the source coverage boundary, not the target
