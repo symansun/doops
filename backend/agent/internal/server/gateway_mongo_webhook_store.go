@@ -13,16 +13,26 @@ import (
 )
 
 type mongoWebhookEndpointRecord struct {
-	ID                       string `bson:"id"`
-	Enabled                  int    `bson:"enabled"`
-	DeletedAt                string `bson:"deleted_at"`
-	URLCiphertext            string `bson:"url_ciphertext"`
-	SecretCiphertext         string `bson:"secret_ciphertext"`
-	PreviousSecretCiphertext string `bson:"previous_secret_ciphertext"`
-	PreviousSecretExpiresMs  int64  `bson:"previous_secret_expires_at_ms"`
-	LastSuccessAtMs          int64  `bson:"last_success_at_ms"`
-	LastFailureAtMs          int64  `bson:"last_failure_at_ms"`
-	LastErrorCategory        string `bson:"last_error_category"`
+	ID                       string   `bson:"id"`
+	Name                     string   `bson:"name"`
+	Description              string   `bson:"description"`
+	URLHost                  string   `bson:"url_host"`
+	URLSHA256                string   `bson:"url_sha256"`
+	ScopeCluster             string   `bson:"scope_cluster"`
+	ScopeInstance            string   `bson:"scope_instance"`
+	EventTypes               []string `bson:"event_types"`
+	CreatedBy                string   `bson:"created_by"`
+	CreatedAt                string   `bson:"created_at"`
+	UpdatedAt                string   `bson:"updated_at"`
+	Enabled                  int      `bson:"enabled"`
+	DeletedAt                string   `bson:"deleted_at"`
+	URLCiphertext            string   `bson:"url_ciphertext"`
+	SecretCiphertext         string   `bson:"secret_ciphertext"`
+	PreviousSecretCiphertext string   `bson:"previous_secret_ciphertext"`
+	PreviousSecretExpiresMs  int64    `bson:"previous_secret_expires_at_ms"`
+	LastSuccessAtMs          int64    `bson:"last_success_at_ms"`
+	LastFailureAtMs          int64    `bson:"last_failure_at_ms"`
+	LastErrorCategory        string   `bson:"last_error_category"`
 }
 
 type mongoPlatformEventRecord struct {
@@ -31,6 +41,12 @@ type mongoPlatformEventRecord struct {
 	Type           string `bson:"type"`
 	BodyJSON       string `bson:"body_json"`
 	OccurredAtMs   int64  `bson:"occurred_at_ms"`
+	OccurredAt     string `bson:"occurred_at"`
+	ActorUserID    string `bson:"actor_user_id"`
+	Cluster        string `bson:"cluster"`
+	Instance       string `bson:"instance"`
+	CorrelationID  string `bson:"correlation_id"`
+	CreatedAt      string `bson:"created_at"`
 }
 
 type mongoWebhookDeliveryRecord struct {
@@ -44,6 +60,7 @@ type mongoWebhookDeliveryRecord struct {
 	NextAttemptAtMs    int64  `bson:"next_attempt_at_ms"`
 	LastResponseStatus int    `bson:"last_response_status"`
 	ErrorCategory      string `bson:"error_category"`
+	CreatedAtMs        int64  `bson:"created_at_ms"`
 	UpdatedAtMs        int64  `bson:"updated_at_ms"`
 	DeliveredAtMs      int64  `bson:"delivered_at_ms"`
 }

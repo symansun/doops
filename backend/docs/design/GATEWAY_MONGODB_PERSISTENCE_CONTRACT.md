@@ -80,9 +80,13 @@ and `monitor_resource_snapshot` in `runs`, `inspection_metric_point` in
 and `runtimePersistence` (`ListAuditFiltered` on `audit_events`,
 `ActiveRegistryBindings`, `resolveMachineLogin`, and
 `resolveMachineManagedSSHCredential` on `assets`/`credentials`, `ProxyRoute`
-operations on `targets`, and `SensitiveFilter` configuration in `system_state` —
-9 of 10 contracts complete). `DOOPS_GATEWAY_STORE=mongodb` remains fail-closed
-until `adminPersistence` is also implemented.
+operations on `targets`, and `SensitiveFilter` configuration in `system_state`),
+and `adminPersistence` (`startMutationAudit`/`LoadManifestAudit` on `audit_events`,
+users/tokens/grants management in `users`/`targets`/`system_state`, offline agent
+status archive/decommission, agent orchestration & assignments, and webhook
+endpoint/outbox management — all 10 of 10 persistence contracts implemented on
+`MongoGatewayStore`). `DOOPS_GATEWAY_STORE=mongodb` remains fail-closed until
+runtime hub/service/CLI wiring (M2) and live parity verification (M3) complete.
 
 ## Target MongoDB collections
 

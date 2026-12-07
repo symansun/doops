@@ -47,6 +47,7 @@ type mongoAgentEnrollmentRecord struct {
 }
 
 type mongoScopeGrantRecord struct {
+	ID        int64  `bson:"id,omitempty"`
 	UserID    string `bson:"user_id"`
 	Cluster   string `bson:"cluster"`
 	Instance  string `bson:"instance"`
@@ -169,7 +170,21 @@ func buildMongoAgentEnrollmentDoc(rec mongoAgentEnrollmentRecord, updatedAt time
 }
 
 func buildMongoTargetGrantDoc(userID, cluster, instance string, createdAt time.Time) bson.D {
+	return buildMongoTargetGrantDocWithID(0, userID, cluster, instance, createdAt)
+}
+
+func buildMongoTargetGrantDocWithID(id int64, userID, cluster, instance string, createdAt time.Time) bson.D {
 	createdText := formatTime(createdAt.UTC())
+	grantDoc := bson.D{}
+	if id > 0 {
+		grantDoc = append(grantDoc, bson.E{Key: "id", Value: id})
+	}
+	grantDoc = append(grantDoc,
+		bson.E{Key: "user_id", Value: userID},
+		bson.E{Key: "cluster", Value: cluster},
+		bson.E{Key: "instance", Value: instance},
+		bson.E{Key: "created_at", Value: createdText},
+	)
 	return bson.D{
 		{Key: "kind", Value: "grant"},
 		{Key: "status", Value: "active"},
@@ -178,12 +193,7 @@ func buildMongoTargetGrantDoc(userID, cluster, instance string, createdAt time.T
 			{Key: "cluster", Value: cluster},
 			{Key: "instance", Value: instance},
 		}},
-		{Key: "grant", Value: bson.D{
-			{Key: "user_id", Value: userID},
-			{Key: "cluster", Value: cluster},
-			{Key: "instance", Value: instance},
-			{Key: "created_at", Value: createdText},
-		}},
+		{Key: "grant", Value: grantDoc},
 	}
 }
 

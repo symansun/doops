@@ -34,6 +34,7 @@ type MongoGatewayStore struct {
 	tokenUsageMu       sync.Mutex
 	tokenUsageLast     map[string]tokenUsageStamp
 	tokenUsageInterval time.Duration
+	webhookWake        func()
 }
 
 type GatewayMongoOpenOptions struct {
@@ -261,6 +262,10 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 	case "users":
 		models = append(models,
 			mongo.IndexModel{
+				Keys:    bson.D{{Key: "user.id", Value: 1}},
+				Options: options.Index().SetName("user_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "user"}, {Key: "user.id", Value: bson.D{{Key: "$gt", Value: ""}}}}),
+			},
+			mongo.IndexModel{
 				Keys:    bson.D{{Key: "user.name", Value: 1}},
 				Options: options.Index().SetName("user_name_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "user"}}),
 			},
@@ -272,8 +277,23 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 	case "targets":
 		models = append(models,
 			mongo.IndexModel{
-				Keys:    bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}},
-				Options: options.Index().SetName("target_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "agent_instance"}}),
+				Keys: bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}},
+				Options: options.Index().SetName("target_unique").SetUnique(true).SetPartialFilterExpression(bson.D{
+					{Key: "kind", Value: "agent_instance"},
+					{Key: "status", Value: bson.D{{Key: "$in", Value: bson.A{"pending", "provisioning", "waiting_for_agent", "verifying", "ready", "degraded", "deleting"}}}},
+				}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "instance.id", Value: 1}},
+				Options: options.Index().SetName("agent_instance_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "agent_instance"}, {Key: "instance.id", Value: bson.D{{Key: "$gt", Value: ""}}}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "instance.request_id", Value: 1}},
+				Options: options.Index().SetName("agent_instance_request_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "agent_instance"}, {Key: "instance.request_id", Value: bson.D{{Key: "$gt", Value: ""}}}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "assignment.instance_id", Value: 1}, {Key: "assignment.user_id", Value: 1}},
+				Options: options.Index().SetName("agent_assignment_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "agent_instance_assignment"}, {Key: "assignment.instance_id", Value: bson.D{{Key: "$gt", Value: ""}}}}),
 			},
 			mongo.IndexModel{
 				Keys:    bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}},
@@ -282,6 +302,10 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 			mongo.IndexModel{
 				Keys:    bson.D{{Key: "enrollment.id", Value: 1}},
 				Options: options.Index().SetName("agent_enrollment_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "agent_enrollment"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "grant.id", Value: 1}},
+				Options: options.Index().SetName("grant_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "grant"}, {Key: "grant.id", Value: bson.D{{Key: "$gt", Value: int64(0)}}}}),
 			},
 			mongo.IndexModel{
 				Keys:    bson.D{{Key: "grant.user_id", Value: 1}, {Key: "grant.cluster", Value: 1}, {Key: "grant.instance", Value: 1}},
@@ -459,15 +483,21 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 			},
 		)
 	case "audit_events":
-		models = append(models, mongo.IndexModel{
-			Keys:    bson.D{{Key: "audit.id", Value: 1}},
-			Options: options.Index().SetName("audit_id_unique").SetUnique(true),
-		})
+		models = append(models,
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "audit.id", Value: 1}},
+				Options: options.Index().SetName("audit_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "audit_event"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "manifest.audit_id", Value: 1}},
+				Options: options.Index().SetName("agent_resource_audit_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "agent_resource_audit"}, {Key: "manifest.audit_id", Value: bson.D{{Key: "$gt", Value: int64(0)}}}}),
+			},
+		)
 	case "outbox":
 		models = append(models,
 			mongo.IndexModel{
 				Keys:    bson.D{{Key: "event.idempotency_key", Value: 1}},
-				Options: options.Index().SetName("event_idempotency_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "event"}}),
+				Options: options.Index().SetName("event_idempotency_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "event"}, {Key: "event.idempotency_key", Value: bson.D{{Key: "$gt", Value: ""}}}}),
 			},
 			mongo.IndexModel{
 				Keys:    bson.D{{Key: "event.id", Value: 1}},
