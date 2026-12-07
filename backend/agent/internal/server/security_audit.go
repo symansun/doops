@@ -126,7 +126,7 @@ func recordBestEffortSecurityAudit(store auditPersistence, event AuditEvent, fin
 	}
 }
 
-func recordTokenAuthRejected(store *GatewayStore, opts GatewayHubOptions, limiter *securityAuditLimiter, r *http.Request, authErr error) {
+func recordTokenAuthRejected(store auditPersistence, opts GatewayHubOptions, limiter *securityAuditLimiter, r *http.Request, authErr error) {
 	if store == nil || r == nil || authErr == nil {
 		return
 	}
@@ -205,7 +205,7 @@ func recordTokenAuthRejected(store *GatewayStore, opts GatewayHubOptions, limite
 	})
 }
 
-func recordAuthForbidden(store *GatewayStore, limiter *securityAuditLimiter, r *http.Request, auth TokenAuth, cluster, instance, reason string) {
+func recordAuthForbidden(store auditPersistence, limiter *securityAuditLimiter, r *http.Request, auth TokenAuth, cluster, instance, reason string) {
 	if store == nil || r == nil {
 		return
 	}

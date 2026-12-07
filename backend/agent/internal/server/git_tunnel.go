@@ -42,7 +42,7 @@ func (h *ClientService) HandleGitHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	auth, err := h.authenticateGitUser(r)
 	if err != nil {
-		recordTokenAuthRejected(h.store, h.opts, h.securityAudit, r, err)
+		recordTokenAuthRejected(h.authPersistence(), h.opts, h.securityAudit, r, err)
 		writeGitAuthError(w, err)
 		return
 	}
@@ -65,7 +65,7 @@ func (h *ClientService) HandleGitHTTP(w http.ResponseWriter, r *http.Request) {
 	opCtx, cancelOp := context.WithCancel(r.Context())
 	defer cancelOp()
 	resourceKey := gitResourceKey(action, cluster, instance, session)
-	auditID, err := h.store.StartAudit(AuditEvent{
+	auditID, err := h.authPersistence().StartAudit(AuditEvent{
 		Cluster:        cluster,
 		Instance:       instance,
 		Action:         action,
@@ -172,7 +172,7 @@ func gitResourceKey(action GatewayAction, cluster, instance, session string) str
 
 func (h *ClientService) authenticateGitUser(r *http.Request) (TokenAuth, error) {
 	if _, password, ok := r.BasicAuth(); ok && strings.TrimSpace(password) != "" {
-		return verifyAndRenewUserTokenWithRequest(h.store, h.opts, password, r)
+		return verifyAndRenewUserTokenWithRequest(h.authPersistence(), h.opts, password, r)
 	}
 	return h.authenticateUser(r)
 }
