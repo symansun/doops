@@ -500,8 +500,8 @@
     "note": "maps 0->ErrNoRows and >1->error; each caller must pass an UPDATE that always changes the row."
   },
   {
-    "file": "image_ledger_http.go",
-    "func": "handleUpsertImageRegistry",
+    "file": "image_ledger_store.go",
+    "func": "UpsertImageRegistry",
     "occurrence": 1,
     "category": "count",
     "same_value_possible": false,
@@ -510,8 +510,8 @@
     "note": "UPDATE IGNORE increments revision=revision+1 so an existing row always changes; 0 indicates a unique identity_key conflict (409)."
   },
   {
-    "file": "image_ledger_http.go",
-    "func": "handleUpsertImageRegistry",
+    "file": "image_ledger_store.go",
+    "func": "UpsertImageRegistry",
     "occurrence": 2,
     "category": "count",
     "same_value_possible": false,
