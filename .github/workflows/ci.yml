@@ -219,6 +219,7 @@ jobs:
 
       - name: Build inspection test image
         run: |
+          docker pull --quiet alpine:3
           docker build --quiet -t sb01-inspect-test:ci - <<'DOCKERFILE'
           FROM python:3.12-slim
           RUN apt-get update \

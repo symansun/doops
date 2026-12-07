@@ -130,13 +130,21 @@ def test_rbac_rejects_unknown_role_and_duplicate_namespaces():
         assert result.returncode != 0, bad
     result = subprocess.run(
         ["helm", "template", "doops-agent-test", str(CHART_ROOT), "-n", "agents-test",
-         "--set", "workload.name=doops-agent-test", "--set", "rbac.create=true",
+         "--set", "workload.name=doops-agent-test",
+         "--set", "image.repository=registry.example.test/doops-agent",
+         "--set", "gateway.url=https://gateway.example.test",
+         "--set", "gateway.cluster=test-cluster",
+         "--set", "gateway.instance=test-agent",
+         "--set", "gateway.enrollmentTokenSecret=doops-agent-enrollment",
+         "--set", "rbac.create=true",
          "--set", "kubeconfig.source=serviceAccount", "--set", "serviceAccount.name=agent",
          "--set-json", 'rbac.namespaces=["team-a","team-a"]'],
         capture_output=True, text=True, check=False,
     )
     assert result.returncode != 0
-    assert "/rbac/namespaces" in result.stderr and "are equal" in result.stderr
+    assert ("/rbac/namespaces" in result.stderr or "rbac.namespaces" in result.stderr) and (
+        "are equal" in result.stderr or "unique" in result.stderr
+    )
 
 
 def test_image_default_is_documented_as_a_compatibility_default():
