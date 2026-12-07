@@ -57,6 +57,7 @@ type GatewayHubOptions struct {
 
 type GatewayHub struct {
 	store        *GatewayStore
+	targetStore  targetPersistence
 	monitorStore monitorPersistence
 	opts         GatewayHubOptions
 	registry     *AgentRegistry
@@ -162,6 +163,7 @@ func NewGatewayHub(store *GatewayStore, opts GatewayHubOptions) *GatewayHub {
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	hub := &GatewayHub{
 		store:         store,
+		targetStore:   store,
 		monitorStore:  store,
 		opts:          opts,
 		registry:      registry,
@@ -394,7 +396,7 @@ func (h *GatewayHub) HandleTargets(w http.ResponseWriter, r *http.Request) {
 	modelPolicies, _ := h.store.ListTargetModelPolicies()
 	filtered := targets[:0]
 	for _, target := range targets {
-		if h.store.UserCanUseTarget(auth.UserID, target.Cluster, target.Instance) {
+		if h.targetStore.UserCanUseTarget(auth.UserID, target.Cluster, target.Instance) {
 			usePlatform := true
 			if v, ok := modelPolicies[tunnelKey(target.Cluster, target.Instance)]; ok {
 				usePlatform = v
@@ -403,7 +405,7 @@ func (h *GatewayHub) HandleTargets(w http.ResponseWriter, r *http.Request) {
 			filtered = append(filtered, target)
 		}
 	}
-	if h.store.UserIsPlatformAdmin(auth.UserID) {
+	if h.targetStore.UserIsPlatformAdmin(auth.UserID) {
 		writeJSONHTTP(w, targetResponse{Targets: filtered})
 		return
 	}

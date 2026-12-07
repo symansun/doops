@@ -259,11 +259,6 @@ func logAuthForbidden(limiter *securityAuditLimiter, r *http.Request, auth Token
 		auth.UserID, sanitizeAuditUsername(auth.UserName), auth.TokenID, sanitizeAuditClientIP(auth.ClientIP), r.Method, route, cleanReason)
 }
 
-type auditPersistence interface {
-	StartAudit(AuditEvent) (int64, error)
-	FinishAudit(int64, AuditFinish) error
-}
-
 func recordAgentConnectRejected(store auditPersistence, consoleForwardSecret []byte, limiter *securityAuditLimiter, r *http.Request, kind, cluster, instance, code string) {
 	if r == nil {
 		return

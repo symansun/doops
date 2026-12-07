@@ -321,7 +321,7 @@ func (h *GatewayHub) buildPlatformMonitor(
 	cluster string,
 	now time.Time,
 ) (platformMonitorResponse, error) {
-	isAdmin := h.store.UserIsPlatformAdmin(auth.UserID)
+	isAdmin := h.targetStore.UserIsPlatformAdmin(auth.UserID)
 	scope := "self"
 	if isAdmin {
 		scope = "global"
@@ -330,7 +330,7 @@ func (h *GatewayHub) buildPlatformMonitor(
 	fromMs := since.UnixMilli()
 	toMs := now.UnixMilli()
 
-	statuses, err := h.store.ListAgentStatus()
+	statuses, err := h.targetStore.ListAgentStatus()
 	if err != nil {
 		return platformMonitorResponse{}, err
 	}
@@ -366,7 +366,7 @@ func (h *GatewayHub) buildPlatformMonitor(
 	for _, st := range mergedStatuses {
 		archived := meaningfulInstanceTime(st.ArchivedAt)
 		if !isAdmin {
-			if archived || !h.store.UserCanUseTarget(auth.UserID, st.Cluster, st.Instance) {
+			if archived || !h.targetStore.UserCanUseTarget(auth.UserID, st.Cluster, st.Instance) {
 				continue
 			}
 		}
