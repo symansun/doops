@@ -1,0 +1,237 @@
+package server
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+)
+
+func TestGatewayMongoImageLedgerStoreFailClosedWhenUninitialized(t *testing.T) {
+	var nilStore *MongoGatewayStore
+	ctx := context.Background()
+	auth := TokenAuth{Kind: TokenKindUser, UserID: "usr_admin"}
+
+	if nilStore.imageLedgerTablesReady(ctx) {
+		t.Fatal("nil MongoGatewayStore imageLedgerTablesReady must return false")
+	}
+	if _, _, err := nilStore.IngestImageDiscoveryResult(ctx, "zheyin", "zjcm", "run_1", &ImageDiscoveryPayload{}); err == nil {
+		t.Fatal("nil MongoGatewayStore IngestImageDiscoveryResult must fail closed")
+	}
+	if env := nilStore.ResolveImageDiscoveryEnvForTarget(ctx, "zheyin", "zjcm"); env != nil {
+		t.Fatal("nil MongoGatewayStore ResolveImageDiscoveryEnvForTarget must return nil")
+	}
+	if _, err := nilStore.QueryImageLedger(ctx, auth, imageLedgerFilter{}); err == nil {
+		t.Fatal("nil MongoGatewayStore QueryImageLedger must fail closed")
+	}
+	if _, err := nilStore.GetImageRepositoryDetail(ctx, auth, "imgp_1"); err == nil {
+		t.Fatal("nil MongoGatewayStore GetImageRepositoryDetail must fail closed")
+	}
+	if _, err := nilStore.UpsertImageRegistry(ctx, auth, imageRegistryUpsertInput{Cluster: "zheyin", Instance: "zjcm"}); err == nil {
+		t.Fatal("nil MongoGatewayStore UpsertImageRegistry must fail closed")
+	}
+	if err := nilStore.DeleteImageRegistry(ctx, auth, "imgr_1", true); err == nil {
+		t.Fatal("nil MongoGatewayStore DeleteImageRegistry must fail closed")
+	}
+	if err := nilStore.DeleteImageRepository(ctx, auth, "imgp_1"); err == nil {
+		t.Fatal("nil MongoGatewayStore DeleteImageRepository must fail closed")
+	}
+
+	emptyStore := &MongoGatewayStore{}
+	if emptyStore.imageLedgerTablesReady(ctx) {
+		t.Fatal("uninitialized MongoGatewayStore imageLedgerTablesReady must return false")
+	}
+	if _, err := emptyStore.QueryImageLedger(ctx, auth, imageLedgerFilter{}); err == nil {
+		t.Fatal("uninitialized MongoGatewayStore QueryImageLedger must fail closed")
+	}
+}
+
+func TestGatewayMongoImageLedgerDocBuilders(t *testing.T) {
+	nowText := "2026-12-08T04:00:00Z"
+	regDoc := buildMongoImageRegistryDoc(mongoImageRegistryRecord{
+		ID:          "imgr_1",
+		IdentityKey: imageRegistryIdentityKey("zheyin", "zjcm", "harbor.zheyin.invalid"),
+		Cluster:     "zheyin",
+		Instance:    "zjcm",
+		Registry:    "harbor.zheyin.invalid",
+		Name:        "Zheyin Harbor",
+		EndpointURL: "https://harbor.zheyin.invalid",
+		Provider:    "harbor",
+		Enabled:     true,
+		UpdatedAt:   nowText,
+		Revision:    1,
+	})
+	rawReg, err := bson.MarshalExtJSON(regDoc, false, false)
+	if err != nil {
+		t.Fatalf("marshal registry doc: %v", err)
+	}
+	for _, want := range []string{`"kind":"inventory_image_registry"`, `"status":"enabled"`, `"harbor.zheyin.invalid"`} {
+		if !strings.Contains(string(rawReg), want) {
+			t.Fatalf("registry doc missing %s: %s", want, rawReg)
+		}
+	}
+
+	repoDoc := buildMongoImageRepositoryDoc(mongoImageRepositoryRecord{
+		ID:          "imgp_1",
+		IdentityKey: imageRepoIdentityKey("zheyin", "zjcm", "harbor.zheyin.invalid", "doops/gateway"),
+		Cluster:     "zheyin",
+		Instance:    "zjcm",
+		Registry:    "harbor.zheyin.invalid",
+		Project:     "doops",
+		Repository:  "doops/gateway",
+		ImageName:   "gateway",
+		LatestTag:   "v0.3.118",
+		UpdatedAt:   nowText,
+	})
+	rawRepo, err := bson.MarshalExtJSON(repoDoc, false, false)
+	if err != nil {
+		t.Fatalf("marshal repository doc: %v", err)
+	}
+	for _, want := range []string{`"kind":"inventory_image_repository"`, `"status":"active"`, `"doops/gateway"`} {
+		if !strings.Contains(string(rawRepo), want) {
+			t.Fatalf("repository doc missing %s: %s", want, rawRepo)
+		}
+	}
+}
+
+func TestGatewayMongoImageLedgerLifecycleIntegration(t *testing.T) {
+	store := openGatewayMongoIntegrationStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	nowText := formatTime(now)
+
+	if _, err := store.Collection("users").InsertMany(ctx, []any{
+		buildMongoUserDoc(GatewayUser{ID: "usr_admin", Name: "img-admin", PasswordHash: "h", CreatedAt: now}, false, true),
+		buildMongoUserDoc(GatewayUser{ID: "usr_op", Name: "img-op", PasswordHash: "h", CreatedAt: now}, false, false),
+	}); err != nil {
+		t.Fatalf("seed users: %v", err)
+	}
+	if _, err := store.Collection("targets").InsertOne(ctx, buildMongoTargetGrantDoc("usr_op", "zheyin", "zjcm", now)); err != nil {
+		t.Fatalf("seed target grant: %v", err)
+	}
+
+	adminAuth := TokenAuth{Kind: TokenKindUser, UserID: "usr_admin"}
+	opAuth := TokenAuth{Kind: TokenKindUser, UserID: "usr_op"}
+
+	regID, err := store.UpsertImageRegistry(ctx, adminAuth, imageRegistryUpsertInput{
+		IdentityKey: imageRegistryIdentityKey("zheyin", "zjcm", "harbor.zheyin.invalid"),
+		Cluster:     "zheyin",
+		Instance:    "zjcm",
+		Registry:    "harbor.zheyin.invalid",
+		Name:        "Primary Harbor",
+		EndpointURL: "https://harbor.zheyin.invalid",
+		Provider:    "harbor",
+		Enabled:     true,
+		ActorID:     "usr_admin",
+		Now:         nowText,
+	})
+	if err != nil || regID == "" {
+		t.Fatalf("UpsertImageRegistry create = (%q, %v)", regID, err)
+	}
+
+	// OCC revision mismatch must fail closed with 409.
+	if _, err := store.UpsertImageRegistry(ctx, adminAuth, imageRegistryUpsertInput{
+		ID:               regID,
+		ExpectedRevision: 99,
+		IdentityKey:      imageRegistryIdentityKey("zheyin", "zjcm", "harbor.zheyin.invalid"),
+		Cluster:          "zheyin",
+		Instance:         "zjcm",
+		Registry:         "harbor.zheyin.invalid",
+		Name:             "Conflict",
+		EndpointURL:      "https://harbor.zheyin.invalid",
+		Provider:         "harbor",
+		Enabled:          true,
+		ActorID:          "usr_admin",
+		Now:              nowText,
+	}); err == nil {
+		t.Fatal("expected conflict error on mismatched ExpectedRevision")
+	}
+
+	// Ingest discovery keeps custom registry name and ingests repos.
+	regCount, repoCount, err := store.IngestImageDiscoveryResult(ctx, "zheyin", "zjcm", "run_1", &ImageDiscoveryPayload{
+		ScannedAt: nowText,
+		Registries: []imageDiscoveredRegistry{{
+			Registry:        "harbor.zheyin.invalid",
+			EndpointURL:     "https://harbor.zheyin.invalid",
+			Name:            "Auto Overwrite Attempt",
+			Provider:        "harbor",
+			ScanStatus:      "ok",
+			RepositoryCount: 2,
+		}},
+		Repositories: []imageDiscoveredRepoEntry{
+			{
+				Registry:     "harbor.zheyin.invalid",
+				Project:      "doops",
+				Repository:   "doops/gateway",
+				ImageName:    "gateway",
+				SourceKind:   "harbor",
+				LatestTag:    "v1",
+				TagCount:     1,
+				RunningCount: 1,
+				Tags:         []ImageTagEntry{{Name: "v1"}},
+			},
+			{
+				Registry:   "harbor.zheyin.invalid",
+				Project:    "doops",
+				Repository: "doops/agent",
+				ImageName:  "agent",
+				SourceKind: "harbor",
+				LatestTag:  "v1",
+				TagCount:   1,
+			},
+		},
+	})
+	if err != nil || regCount != 1 || repoCount != 2 {
+		t.Fatalf("IngestImageDiscoveryResult = (%d, %d, %v), want (1, 2, nil)", regCount, repoCount, err)
+	}
+
+	env := store.ResolveImageDiscoveryEnvForTarget(ctx, "zheyin", "zjcm")
+	if env == nil || !strings.Contains(env["DOOPS_IMAGE_REGISTRY_SOURCES"], "harbor.zheyin.invalid") {
+		t.Fatalf("unexpected ResolveImageDiscoveryEnvForTarget = %+v", env)
+	}
+
+	ledger, err := store.QueryImageLedger(ctx, opAuth, imageLedgerFilter{Cluster: "zheyin", Instance: "zjcm", IncludeTags: true})
+	if err != nil {
+		t.Fatalf("QueryImageLedger: %v", err)
+	}
+	if len(ledger.Registries) != 1 || ledger.Registries[0].Name != "Primary Harbor" || len(ledger.Repositories) != 2 {
+		t.Fatalf("unexpected ledger: %+v", ledger)
+	}
+
+	detail, err := store.GetImageRepositoryDetail(ctx, opAuth, ledger.Repositories[0].ID)
+	if err != nil || detail == nil || detail.ID != ledger.Repositories[0].ID {
+		t.Fatalf("GetImageRepositoryDetail = (%+v, %v)", detail, err)
+	}
+
+	// Second scan omitting doops/agent marks it stale.
+	if _, _, err := store.IngestImageDiscoveryResult(ctx, "zheyin", "zjcm", "run_2", &ImageDiscoveryPayload{
+		ScannedAt: now.Add(time.Minute).Format(time.RFC3339),
+		Repositories: []imageDiscoveredRepoEntry{{
+			Registry:     "harbor.zheyin.invalid",
+			Project:      "doops",
+			Repository:   "doops/gateway",
+			ImageName:    "gateway",
+			SourceKind:   "harbor",
+			LatestTag:    "v2",
+			TagCount:     2,
+			RunningCount: 1,
+		}},
+	}); err != nil {
+		t.Fatalf("IngestImageDiscoveryResult run_2: %v", err)
+	}
+
+	activeOnly, err := store.QueryImageLedger(ctx, opAuth, imageLedgerFilter{Cluster: "zheyin", Instance: "zjcm"})
+	if err != nil || len(activeOnly.Repositories) != 1 || activeOnly.Summary.StaleReposTotal != 1 {
+		t.Fatalf("expected 1 active & 1 stale repo, got %+v (err=%v)", activeOnly, err)
+	}
+
+	if err := store.DeleteImageRegistry(ctx, adminAuth, regID, true); err != nil {
+		t.Fatalf("DeleteImageRegistry: %v", err)
+	}
+	afterDel, err := store.QueryImageLedger(ctx, opAuth, imageLedgerFilter{Cluster: "zheyin", Instance: "zjcm", IncludeStale: true})
+	if err != nil || len(afterDel.Registries) != 0 || len(afterDel.Repositories) != 0 {
+		t.Fatalf("expected empty ledger after delete, got %+v (err=%v)", afterDel, err)
+	}
+}

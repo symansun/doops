@@ -72,9 +72,11 @@ documents in `credentials`, `platform_model_policy` updates in `skills`, plus
 `platform_skill_policy`, `platform_skill_target_binding`,
 `platform_plugin_config`, `platform_plugin_override`, `platform_model_policy`,
 and `target_model_policy` in `skills`, plus `LookupUserNameByID` and
-`ListMonitorSchedules` — 6 of 10 contracts complete).
-`DOOPS_GATEWAY_STORE=mongodb` remains fail-closed until every persistence
-contract has a MongoDB implementation.
+`ListMonitorSchedules`), and `imageLedgerPersistence` (`inventory_image_registry`
+and `inventory_image_repository` aggregates in `assets` plus
+`IngestImageDiscoveryResult` and `ResolveImageDiscoveryEnvForTarget` — 7 of 10
+contracts complete). `DOOPS_GATEWAY_STORE=mongodb` remains fail-closed until
+every persistence contract has a MongoDB implementation.
 
 ## Target MongoDB collections
 

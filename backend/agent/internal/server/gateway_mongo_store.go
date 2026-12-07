@@ -289,10 +289,28 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 			},
 		)
 	case "assets":
-		models = append(models, mongo.IndexModel{
-			Keys:    bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}},
-			Options: options.Index().SetName("agent_resource_state_target_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "agent_resource_state"}}),
-		})
+		models = append(models,
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}},
+				Options: options.Index().SetName("agent_resource_state_target_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "agent_resource_state"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "registry.id", Value: 1}},
+				Options: options.Index().SetName("image_registry_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inventory_image_registry"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "registry.identity_key", Value: 1}},
+				Options: options.Index().SetName("image_registry_identity_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inventory_image_registry"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "repo.id", Value: 1}},
+				Options: options.Index().SetName("image_repo_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inventory_image_repository"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "repo.identity_key", Value: 1}},
+				Options: options.Index().SetName("image_repo_identity_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inventory_image_repository"}}),
+			},
+		)
 	case "credentials":
 		models = append(models,
 			mongo.IndexModel{
