@@ -594,7 +594,7 @@ func executionStatusFor(finalStatus string) string {
 // replayExecutionRecord answers a repeated execution ID from the stored record,
 // waiting at most ExecutionResumeGrace for an execution that is still running.
 func (h *ClientService) replayExecutionRecord(ctx context.Context, reqID interface{}, auth TokenAuth, record executionSnapshot, writeRaw func([]byte) error, writeJSON func(interface{}) error) error {
-	if record.ownerID != auth.UserID || !h.store.UserCanUseTarget(auth.UserID, record.cluster, record.instance) {
+	if record.ownerID != auth.UserID || !h.runtimeStore.UserCanUseTarget(auth.UserID, record.cluster, record.instance) {
 		// Invisible, exactly like a missing background task: no existence leak.
 		return writeJSON(buildErrorResponse(reqID, -32003, errExecutionNotFound.Error()))
 	}
@@ -677,7 +677,7 @@ func (h *GatewayHub) handleExecutionCancel(w http.ResponseWriter, r *http.Reques
 		writeExecutionHTTPError(w, http.StatusNotFound, errExecutionNotFound.Error())
 		return
 	}
-	if record.ownerID != auth.UserID || !h.store.UserCanUseTarget(auth.UserID, record.cluster, record.instance) {
+	if record.ownerID != auth.UserID || !h.runtimeStore.UserCanUseTarget(auth.UserID, record.cluster, record.instance) {
 		// INT-100 S1: invisible, byte-for-byte identical to a missing execution.
 		// A 403 here would let any authenticated caller probe whether a
 		// client-chosen execution_id ever existed (GET already answers 404), so
@@ -749,7 +749,7 @@ func (h *GatewayHub) HandleExecution(w http.ResponseWriter, r *http.Request) {
 	}
 	// Ownership follows the same rule as background tasks: the executing user,
 	// and the target grant must still be in place. Anything else is invisible.
-	if record.ownerID != auth.UserID || !h.store.UserCanUseTarget(auth.UserID, record.cluster, record.instance) {
+	if record.ownerID != auth.UserID || !h.runtimeStore.UserCanUseTarget(auth.UserID, record.cluster, record.instance) {
 		writeExecutionHTTPError(w, http.StatusNotFound, errExecutionNotFound.Error())
 		return
 	}

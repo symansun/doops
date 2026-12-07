@@ -15,14 +15,14 @@ func (h *GatewayHub) HandleAdminSensitiveFilter(w http.ResponseWriter, r *http.R
 		h.writeUserAuthError(w, r, err)
 		return
 	}
-	if !h.store.UserIsPlatformAdmin(auth.UserID) {
+	if !h.runtimeStore.UserIsPlatformAdmin(auth.UserID) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	switch {
 	case path == "/v1/admin/sensitive-filter" && r.Method == http.MethodGet:
-		view, err := h.store.ListSensitiveFilter()
+		view, err := h.runtimeStore.ListSensitiveFilter()
 		if err != nil {
 			writeSensitiveFilterError(w, err)
 			return
@@ -40,7 +40,7 @@ func (h *GatewayHub) HandleAdminSensitiveFilter(w http.ResponseWriter, r *http.R
 			writeSensitiveFilterError(w, errSensitiveInvalid)
 			return
 		}
-		if err := h.store.SetSensitiveFilterEnabled(*body.Enabled); err != nil {
+		if err := h.runtimeStore.SetSensitiveFilterEnabled(*body.Enabled); err != nil {
 			writeSensitiveFilterError(w, err)
 			return
 		}
@@ -69,7 +69,7 @@ func (h *GatewayHub) handleAdminSensitiveRules(w http.ResponseWriter, r *http.Re
 		if len(body.Rules) == 0 && strings.TrimSpace(body.Text) != "" {
 			body.Rules = []SensitiveRuleInput{{Text: body.Text, Scope: body.Scope}}
 		}
-		created, skipped, err := h.store.AddSensitiveRules(body.Rules)
+		created, skipped, err := h.runtimeStore.AddSensitiveRules(body.Rules)
 		if err != nil {
 			writeSensitiveFilterError(w, err)
 			return
@@ -88,7 +88,7 @@ func (h *GatewayHub) handleAdminSensitiveRules(w http.ResponseWriter, r *http.Re
 			writeSensitiveFilterError(w, errSensitiveInvalid)
 			return
 		}
-		rule, err := h.store.SetSensitiveRuleEnabled(body.ID, *body.Enabled)
+		rule, err := h.runtimeStore.SetSensitiveRuleEnabled(body.ID, *body.Enabled)
 		if err != nil {
 			writeSensitiveFilterError(w, err)
 			return
@@ -100,7 +100,7 @@ func (h *GatewayHub) handleAdminSensitiveRules(w http.ResponseWriter, r *http.Re
 			writeSensitiveFilterError(w, errSensitiveInvalid)
 			return
 		}
-		if err := h.store.DeleteSensitiveRule(id); err != nil {
+		if err := h.runtimeStore.DeleteSensitiveRule(id); err != nil {
 			writeSensitiveFilterError(w, err)
 			return
 		}
@@ -118,7 +118,7 @@ func (h *GatewayHub) handleAdminSensitiveWhitelist(w http.ResponseWriter, r *htt
 			writeSensitiveFilterError(w, errSensitiveInvalid)
 			return
 		}
-		entry, err := h.store.AddSensitiveWhitelist(body)
+		entry, err := h.runtimeStore.AddSensitiveWhitelist(body)
 		if err != nil {
 			writeSensitiveFilterError(w, err)
 			return
@@ -131,7 +131,7 @@ func (h *GatewayHub) handleAdminSensitiveWhitelist(w http.ResponseWriter, r *htt
 			Cluster:  strings.TrimSpace(r.URL.Query().Get("cluster")),
 			Instance: strings.TrimSpace(r.URL.Query().Get("instance")),
 		}
-		if err := h.store.DeleteSensitiveWhitelist(input); err != nil {
+		if err := h.runtimeStore.DeleteSensitiveWhitelist(input); err != nil {
 			writeSensitiveFilterError(w, err)
 			return
 		}

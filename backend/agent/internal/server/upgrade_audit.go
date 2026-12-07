@@ -130,10 +130,10 @@ func (h *ClientService) auditUpgradeVerification(auth TokenAuth, cluster, instan
 		args.RequiredProtocol != "" && args.RequiredProtocol != structuredSSHProtocol {
 		return failure(-32602, "invalid upgrade verification metadata")
 	}
-	if err := h.store.validateUserTokenAuth(auth); err != nil {
+	if err := h.runtimeStore.validateUserTokenAuth(auth); err != nil {
 		return failure(-32001, "upgrade_verification_unauthorized")
 	}
-	id, err := h.store.StartAudit(AuditEvent{
+	id, err := h.runtimeStore.StartAudit(AuditEvent{
 		Cluster: cluster, Instance: instance,
 		Action: ActionAgentUpgrade, Session: args.SessionID, CorrelationID: args.OperationID,
 		CommandSummary: "doops_agent_upgrade phase=verify upgrade_operation_id=" + args.OperationID + " expected_release_commit=" + args.ExpectedCommit + " required_protocol=" + args.RequiredProtocol,
@@ -146,7 +146,7 @@ func (h *ClientService) auditUpgradeVerification(auth TokenAuth, cluster, instan
 		actual, protocolReady = agent.ReleaseCommit, agent.StructuredSSH
 	}
 	switch {
-	case !h.store.UserCanUseTarget(auth.UserID, cluster, instance):
+	case !h.runtimeStore.UserCanUseTarget(auth.UserID, cluster, instance):
 		status, category = "forbidden", "upgrade_verification_forbidden"
 	case agent == nil:
 		status, category = "offline", "upgrade_verification_target_offline"
@@ -173,7 +173,7 @@ func (h *ClientService) auditUpgradeVerification(auth TokenAuth, cluster, instan
 	// (or ""), so this audit line cannot carry a URL or any other free text from
 	// the Agent; the upgrade result text is audited at the tool-call boundary.
 	finish := AuditFinish{Status: status, Error: category, Tail: string(evidence), EndedAt: time.Now().UTC()}
-	if err := h.store.FinishAudit(id, finish); err != nil {
+	if err := h.runtimeStore.FinishAudit(id, finish); err != nil {
 		op := h.registerActiveOperation(GatewayActiveOperation{
 			AuditID: id, UserID: auth.UserID, TokenID: auth.TokenID, Cluster: cluster, Instance: instance,
 			Action: ActionAgentUpgrade, Session: args.SessionID, Kind: "rpc",

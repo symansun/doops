@@ -76,7 +76,7 @@ func (h *GatewayHub) prepareSSHRuntimeAuth(
 	cluster, instance, sessionID string,
 	req sshLoginResolveRequest,
 ) (*preparedSSHAuth, error) {
-	if h == nil || h.store == nil {
+	if h == nil || h.runtimeStore == nil {
 		return nil, errors.New("ssh_auth_unavailable")
 	}
 	credID := strings.TrimSpace(req.CredentialID)
@@ -119,7 +119,7 @@ func (h *GatewayHub) prepareManagedCredentialSSHAuth(
 	} else if !validCredentialMetadataToken(credRef, 128) {
 		return nil, errors.New("credential_reference_invalid")
 	}
-	resolved, err := h.store.AuthorizeCredentialUse(CredentialUseRequest{
+	resolved, err := h.runtimeStore.AuthorizeCredentialUse(CredentialUseRequest{
 		ActorID:      auth.UserID,
 		CredentialID: credID,
 		Credential:   credRef,
@@ -154,7 +154,7 @@ func (h *GatewayHub) prepareManagedCredentialSSHAuth(
 		cleanCtx, cancel := context.WithTimeout(withoutReconnectWait(context.WithoutCancel(ctx)), 10*time.Second)
 		defer cancel()
 		if h.cleanupRuntimeOpaqueVersion(cleanCtx, matReq) == nil {
-			_ = h.store.MarkCredentialMaterializationCleaned(matReq)
+			_ = h.runtimeStore.MarkCredentialMaterializationCleaned(matReq)
 		}
 	}
 	return &preparedSSHAuth{
@@ -175,7 +175,7 @@ func (h *GatewayHub) prepareMachineVaultSSHAuth(
 	// Prefer a managed opaque credential bound in inventory_machine_credentials
 	// so 1-to-N credential reuse, rotation, and revocation flow through the
 	// standard Credentials Center lifecycle.
-	if managed, mErr := h.store.resolveMachineManagedSSHCredential(auth, req.MachineID); mErr != nil {
+	if managed, mErr := h.runtimeStore.resolveMachineManagedSSHCredential(auth, req.MachineID); mErr != nil {
 		return nil, mErr
 	} else if managed != nil {
 		host := strings.TrimSpace(req.Host)
@@ -198,7 +198,7 @@ func (h *GatewayHub) prepareMachineVaultSSHAuth(
 		})
 	}
 
-	login, err := h.store.resolveMachineLogin(auth, req.MachineID, req.Username)
+	login, err := h.runtimeStore.resolveMachineLogin(auth, req.MachineID, req.Username)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +260,7 @@ func (h *GatewayHub) prepareMachineVaultSSHAuth(
 		cleanCtx, cancel := context.WithTimeout(withoutReconnectWait(context.WithoutCancel(ctx)), 10*time.Second)
 		defer cancel()
 		if h.cleanupRuntimeOpaqueVersion(cleanCtx, matReq) == nil {
-			_ = h.store.MarkCredentialMaterializationCleaned(matReq)
+			_ = h.runtimeStore.MarkCredentialMaterializationCleaned(matReq)
 		}
 	}
 

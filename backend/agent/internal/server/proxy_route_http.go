@@ -26,13 +26,13 @@ func (h *GatewayHub) HandleAdminProxyRoutes(w http.ResponseWriter, r *http.Reque
 		h.writeUserAuthError(w, r, err)
 		return
 	}
-	if !h.store.UserIsPlatformAdmin(auth.UserID) {
+	if !h.runtimeStore.UserIsPlatformAdmin(auth.UserID) {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
 	switch r.Method {
 	case http.MethodGet:
-		routes, err := h.store.ListProxyRoutes()
+		routes, err := h.runtimeStore.ListProxyRoutes()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -60,7 +60,7 @@ func (h *GatewayHub) HandleAdminProxyRoutes(w http.ResponseWriter, r *http.Reque
 			}
 			input.ExpectUpdatedAt = &expected
 		}
-		route, err := h.store.UpsertProxyRoute(input)
+		route, err := h.runtimeStore.UpsertProxyRoute(input)
 		switch {
 		case err == nil:
 		case errors.Is(err, ErrProxyRouteHostInUse), errors.Is(err, ErrProxyRouteStale):
@@ -80,7 +80,7 @@ func (h *GatewayHub) HandleAdminProxyRoutes(w http.ResponseWriter, r *http.Reque
 			http.Error(w, "missing id", http.StatusBadRequest)
 			return
 		}
-		if err := h.store.DeleteProxyRoute(id); err != nil {
+		if err := h.runtimeStore.DeleteProxyRoute(id); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				http.Error(w, "proxy route not found", http.StatusNotFound)
 				return

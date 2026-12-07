@@ -51,6 +51,10 @@ The image-ledger HTTP handlers now use `imageLedgerPersistence`
 (`GatewayHub.imageLedgerStore`) for registry/repository queries, access checks,
 schedule lookups, and audit calls.
 
+The runtime, proxy-routing, sensitive-filter, detached-task, execution-resume,
+terminal-AI, upgrade-audit, registry-delivery, COS, SQL-compare, and SSH-login
+handlers now use `runtimePersistence` (`GatewayHub.runtimeStore`).
+
 ## Target MongoDB collections
 
 The 81-table SQL schema is the source coverage boundary, not the target

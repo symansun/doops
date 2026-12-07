@@ -173,7 +173,7 @@ func (h *GatewayHub) HandleSQLCompare(w http.ResponseWriter, r *http.Request) {
 		if ep.cfg.isOffline() {
 			continue
 		}
-		if !h.store.UserCanUseTarget(auth.UserID, ep.cfg.Cluster, ep.cfg.Instance) {
+		if !h.runtimeStore.UserCanUseTarget(auth.UserID, ep.cfg.Cluster, ep.cfg.Instance) {
 			writeDoopsError(w, http.StatusForbidden, "", doopsErrorResponse{
 				Error:      "target_forbidden",
 				Code:       "target_forbidden",
@@ -520,7 +520,7 @@ func (h *GatewayHub) prepareTargetDoSQLInvoker(
 	// Re-verify authorization immediately before materialization.
 	for i := range authorized {
 		item := &authorized[i]
-		resolved, reErr := h.store.AuthorizeCredentialUse(CredentialUseRequest{
+		resolved, reErr := h.runtimeStore.AuthorizeCredentialUse(CredentialUseRequest{
 			ActorID:      auth.UserID,
 			CredentialID: item.Authorized.Resource.ID,
 			Scope:        item.Reference.Scope,
@@ -534,7 +534,7 @@ func (h *GatewayHub) prepareTargetDoSQLInvoker(
 	if err != nil {
 		return nil, classifySQLCompareCredentialError(side, ep, err)
 	}
-	if h.store.validateUserTokenAuth(auth) != nil || !h.store.UserCanUseTarget(auth.UserID, ep.Cluster, ep.Instance) {
+	if h.runtimeStore.validateUserTokenAuth(auth) != nil || !h.runtimeStore.UserCanUseTarget(auth.UserID, ep.Cluster, ep.Instance) {
 		_ = h.rollbackCredentialPrepare(context.WithoutCancel(ctx), prep.completed)
 		return nil, &sqlCompareHTTPError{
 			status:  http.StatusForbidden,

@@ -16,6 +16,7 @@ import (
 type ClientService struct {
 	hub           *GatewayHub
 	store         *GatewayStore
+	runtimeStore  runtimePersistence
 	registry      *AgentRegistry
 	opts          GatewayHubOptions
 	securityAudit *securityAuditLimiter
@@ -42,6 +43,7 @@ func NewClientService(
 ) *ClientService {
 	return &ClientService{
 		store:         store,
+		runtimeStore:  store,
 		registry:      registry,
 		opts:          opts,
 		securityAudit: newSecurityAuditLimiter(securityAuditWindow, securityAuditBurst, securityAuditMaxKeys),

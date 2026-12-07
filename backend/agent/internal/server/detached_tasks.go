@@ -374,7 +374,7 @@ func (h *GatewayHub) visibleDetachedTask(auditID int64, auth TokenAuth) *detache
 	if task == nil {
 		return nil
 	}
-	if !h.store.UserCanUseTarget(auth.UserID, task.Cluster, task.Instance) {
+	if !h.runtimeStore.UserCanUseTarget(auth.UserID, task.Cluster, task.Instance) {
 		return nil
 	}
 	return task
@@ -395,7 +395,7 @@ func (h *GatewayHub) HandleBackgroundTasks(w http.ResponseWriter, r *http.Reques
 	tasks := h.client.detached.list(auth.UserID, cluster, instance)
 	visible := tasks[:0]
 	for _, view := range tasks {
-		if h.store.UserCanUseTarget(auth.UserID, view.Cluster, view.Instance) {
+		if h.runtimeStore.UserCanUseTarget(auth.UserID, view.Cluster, view.Instance) {
 			visible = append(visible, view)
 		}
 	}
@@ -455,9 +455,9 @@ func (h *GatewayHub) HandleBackgroundTask(w http.ResponseWriter, r *http.Request
 			_, _ = w.Write([]byte(`{"error":"background_task_finished"}`))
 			return
 		}
-		if h.store != nil {
+		if h.runtimeStore != nil {
 			now := time.Now().UTC()
-			if cancelAuditID, cancelAuditErr := h.store.StartAudit(AuditEvent{
+			if cancelAuditID, cancelAuditErr := h.runtimeStore.StartAudit(AuditEvent{
 				Cluster:        task.Cluster,
 				Instance:       task.Instance,
 				Action:         ActionBackgroundCancel,
@@ -465,7 +465,7 @@ func (h *GatewayHub) HandleBackgroundTask(w http.ResponseWriter, r *http.Request
 				CommandSummary: fmt.Sprintf("cancel background task audit_id=%d session=%s", auditID, task.Session),
 				StartedAt:      now,
 			}.withAuth(auth)); cancelAuditErr == nil {
-				_ = h.store.FinishAudit(cancelAuditID, AuditFinish{Status: "success", EndedAt: time.Now().UTC()})
+				_ = h.runtimeStore.FinishAudit(cancelAuditID, AuditFinish{Status: "success", EndedAt: time.Now().UTC()})
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")

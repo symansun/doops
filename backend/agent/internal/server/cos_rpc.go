@@ -41,13 +41,13 @@ func loadGatewayCOSConfig() (cosSecret, error) {
 }
 
 func (h *ClientService) handleCOSToolCall(ctx context.Context, auth TokenAuth, cluster, instance string, req api.JSONRPCRequest, params api.ToolCallParams, writeJSON func(interface{}) error) error {
-	if err := h.store.validateUserTokenAuth(auth); err != nil {
+	if err := h.runtimeStore.validateUserTokenAuth(auth); err != nil {
 		if errors.Is(err, ErrUnauthorized) {
 			return writeJSON(buildErrorResponse(req.ID, -32001, authFailureCode(err)))
 		}
 		return writeJSON(buildErrorResponse(req.ID, -32603, "gateway_auth_unavailable"))
 	}
-	if !h.store.UserCanUseTarget(auth.UserID, cluster, instance) {
+	if !h.runtimeStore.UserCanUseTarget(auth.UserID, cluster, instance) {
 		return writeJSON(buildErrorResponse(req.ID, -32003, "forbidden"))
 	}
 	var args struct {
@@ -70,7 +70,7 @@ func (h *ClientService) handleCOSToolCall(ctx context.Context, auth TokenAuth, c
 	if path := strings.TrimSpace(args.Path); path != "" {
 		summary += " path=" + path
 	}
-	auditID, auditErr := h.store.StartAudit(AuditEvent{
+	auditID, auditErr := h.runtimeStore.StartAudit(AuditEvent{
 		Cluster:        cluster,
 		Instance:       instance,
 		Action:         cosAuditAction(args.Operation),
@@ -114,7 +114,7 @@ func (h *ClientService) handleCOSToolCall(ctx context.Context, auth TokenAuth, c
 		status = "error"
 		errMsg = formatCOSError(callErr)
 	}
-	if err := h.store.FinishAudit(auditID, AuditFinish{
+	if err := h.runtimeStore.FinishAudit(auditID, AuditFinish{
 		Status:  status,
 		Error:   errMsg,
 		EndedAt: time.Now().UTC(),

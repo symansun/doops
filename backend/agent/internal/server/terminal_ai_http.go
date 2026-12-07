@@ -169,7 +169,7 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !h.store.UserCanUseTarget(auth.UserID, req.Cluster, req.Instance) {
+	if !h.runtimeStore.UserCanUseTarget(auth.UserID, req.Cluster, req.Instance) {
 		writeDoopsError(w, http.StatusForbidden, "", doopsErrorResponse{
 			Error:   "forbidden",
 			Code:    "forbidden",
@@ -187,7 +187,7 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resolved, err := h.store.ResolveEffectiveModelProvider(auth.UserID, req.Cluster, req.Instance)
+	resolved, err := h.runtimeStore.ResolveEffectiveModelProvider(auth.UserID, req.Cluster, req.Instance)
 	if err != nil {
 		writeDoopsError(w, http.StatusInternalServerError, "", doopsErrorResponse{
 			Error:   "model_provider_lookup_failed",
@@ -210,7 +210,7 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 	version := resolved.Version
 
 	// Fail closed if audit persistence is unavailable before decrypting any credential.
-	auditID, err := h.store.StartAudit(AuditEvent{
+	auditID, err := h.runtimeStore.StartAudit(AuditEvent{
 		Cluster:        req.Cluster,
 		Instance:       req.Instance,
 		CredentialID:   binding.Resource.ID,
@@ -231,7 +231,7 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 	h.bindTerminalAISessionOwner(auth.UserID, req.Cluster, req.Instance, req.SessionID)
 
 	finishErr := func(status int, code, msg string) {
-		_ = h.store.FinishAudit(auditID, AuditFinish{
+		_ = h.runtimeStore.FinishAudit(auditID, AuditFinish{
 			Status: "error",
 			Error:  code,
 		})
@@ -242,7 +242,7 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	rawPayload, err := h.store.ResolveCredentialPayload(binding.Resource.ID, version.ID)
+	rawPayload, err := h.runtimeStore.ResolveCredentialPayload(binding.Resource.ID, version.ID)
 	if err != nil {
 		finishErr(http.StatusInternalServerError, "credential_decrypt_failed", "模型凭据解密失败")
 		return
@@ -261,7 +261,7 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 
 	rawText, usage, statusCode, errCode, errMsg := invokeTerminalAIUpstream(ctx, endpoint, req)
 	if errCode != "" {
-		_ = h.store.FinishAudit(auditID, AuditFinish{
+		_ = h.runtimeStore.FinishAudit(auditID, AuditFinish{
 			Status: "error",
 			Model:  endpoint.FullModel,
 			Error:  errCode,
@@ -276,7 +276,7 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 
 	explanation, commands := parseTerminalAIOutput(rawText)
 	if explanation == "" && len(commands) == 0 {
-		_ = h.store.FinishAudit(auditID, AuditFinish{
+		_ = h.runtimeStore.FinishAudit(auditID, AuditFinish{
 			Status: "error",
 			Model:  endpoint.FullModel,
 			Error:  "terminal_ai_empty_response",
@@ -290,7 +290,7 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 	}
 	commands = attachTerminalAICommandRisk(commands)
 
-	_ = h.store.FinishAudit(auditID, AuditFinish{
+	_ = h.runtimeStore.FinishAudit(auditID, AuditFinish{
 		Status:       "success",
 		Model:        endpoint.FullModel,
 		InputTokens:  usage.InputTokens,
@@ -388,8 +388,8 @@ func (h *GatewayHub) checkTerminalAISessionOwner(auth TokenAuth, cluster, instan
 	}
 	terminalAISessionOwners.mu.Unlock()
 
-	if h.store != nil {
-		events, err := h.store.ListAuditFiltered(AuditFilter{
+	if h.runtimeStore != nil {
+		events, err := h.runtimeStore.ListAuditFiltered(AuditFilter{
 			Cluster:  cluster,
 			Instance: instance,
 			Session:  sessionID,

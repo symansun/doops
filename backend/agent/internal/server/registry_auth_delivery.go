@@ -65,7 +65,7 @@ func (h *GatewayHub) recordCredentialRedeliveryFailure(cluster, instance, kind, 
 		return
 	}
 	summary := kind + " redelivery failed for " + cluster + "/" + instance + " category=" + category
-	id, err := h.store.StartAudit(AuditEvent{
+	id, err := h.runtimeStore.StartAudit(AuditEvent{
 		UserID:         "system",
 		Username:       "system",
 		Cluster:        cluster,
@@ -78,7 +78,7 @@ func (h *GatewayHub) recordCredentialRedeliveryFailure(cluster, instance, kind, 
 		log.Printf("[gateway] credential redelivery audit failed: %s category=%s", cluster+"/"+instance, category)
 		return
 	}
-	if err := h.store.FinishAudit(id, AuditFinish{
+	if err := h.runtimeStore.FinishAudit(id, AuditFinish{
 		Status:         "error",
 		Error:          category,
 		CommandSummary: summary,
@@ -142,7 +142,7 @@ func (h *GatewayHub) deliverRegistryAuthFiles(agent *GatewayAgent) {
 // deliverRegistryAuthFilesTo returns "" on success or when the target has no
 // registry credential, and a stable error category otherwise.
 func (h *GatewayHub) deliverRegistryAuthFilesTo(ctx context.Context, cluster, instance string) string {
-	bindings, err := h.store.ActiveRegistryBindings(cluster, instance)
+	bindings, err := h.runtimeStore.ActiveRegistryBindings(cluster, instance)
 	if err != nil {
 		return "registry_auth_lookup_failed"
 	}
@@ -168,10 +168,10 @@ func (h *GatewayHub) deliverRegistryAuthFileTo(
 ) string {
 	// The binding was read before the credential lock. A grant revoked while
 	// this delivery waited for the lock has nothing to deliver any more.
-	if err := h.store.CredentialGrantUsable(binding.Resource.ID, binding.Grant.ID); err != nil {
+	if err := h.runtimeStore.CredentialGrantUsable(binding.Resource.ID, binding.Grant.ID); err != nil {
 		return ""
 	}
-	version, err := h.store.ActiveCredentialVersion(binding.Resource.ID)
+	version, err := h.runtimeStore.ActiveCredentialVersion(binding.Resource.ID)
 	if err != nil {
 		// A credential that was never promoted has nothing to deliver.
 		return ""
