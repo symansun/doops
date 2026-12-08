@@ -15,6 +15,7 @@
 ### Fixed
 
 - **修复 MongoDB 运行时 `kind` 与 `_id` 解码一致性问题**：修正 `gateway_mongo_asset_monitor_store.go`（`inventory_resource_catalog` 及监控文档 `_id` 编解码）、`gateway_mongo_agent_resource_store.go`（`ObjectID` `_id` 兼容）、`gateway_mongo_runtime_store.go` 与 `gateway_mongo_credential_lifecycle_store.go`（`inventory_machine_credential`、`inventory_machine_login_account`），并补齐 `audit_events` 相关更新/查询的 `kind: "audit_event"` 过滤条件。
+- **修复非管理员监控计划可见性过滤与守卫清单漂移**：恢复 `filterVisibleMonitorSchedulesWithTargetStore` 对租户目标授权与 `LastStatus` 运行投影的完整语义，并同步 `affected_rows_manifest.json` 及 `TestPluginTablesOnlyReadByPluginFiles` 离线迁移白名单。
 
 ## [0.3.120] — 2026-12-08
 
