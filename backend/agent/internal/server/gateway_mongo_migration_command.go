@@ -59,6 +59,9 @@ func RunGatewayMongoMigration(ctx context.Context, opts GatewayMongoMigrationOpt
 	if err := VerifyGatewayMongoMigration(ctx, report, target); err != nil {
 		return GatewayMongoMigrationExitRuntime, err
 	}
+	if err := VerifyGatewayMongoRuntimeParity(ctx, report, target); err != nil {
+		return GatewayMongoMigrationExitRuntime, err
+	}
 	encoded, err := report.JSON()
 	if err != nil {
 		return GatewayMongoMigrationExitRuntime, errors.New("gateway_mongodb_report_failed")

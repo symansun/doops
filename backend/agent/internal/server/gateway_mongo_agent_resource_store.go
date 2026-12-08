@@ -31,7 +31,7 @@ type mongoAgentResourceStateRecord struct {
 }
 
 type mongoAgentResourceStateDoc struct {
-	ID        string                        `bson:"_id,omitempty"`
+	ID        any                           `bson:"_id,omitempty"`
 	Kind      string                        `bson:"kind"`
 	Status    string                        `bson:"status"`
 	UpdatedAt string                        `bson:"updated_at"`
@@ -50,7 +50,7 @@ type mongoAgentObservationRecord struct {
 }
 
 type mongoAgentObservationDoc struct {
-	ID        string                      `bson:"_id,omitempty"`
+	ID        any                         `bson:"_id,omitempty"`
 	Kind      string                      `bson:"kind"`
 	UpdatedAt string                      `bson:"updated_at"`
 	Target    mongoResourceCatalogTarget  `bson:"target"`
@@ -111,7 +111,7 @@ type mongoBusinessDeploymentRecord struct {
 }
 
 type mongoClusterSourceDoc struct {
-	ID        string                            `bson:"_id,omitempty"`
+	ID        any                               `bson:"_id,omitempty"`
 	Kind      string                            `bson:"kind"`
 	Status    string                            `bson:"status"`
 	UpdatedAt string                            `bson:"updated_at"`
@@ -120,7 +120,7 @@ type mongoClusterSourceDoc struct {
 }
 
 type mongoClusterNamespaceDoc struct {
-	ID        string                               `bson:"_id,omitempty"`
+	ID        any                                  `bson:"_id,omitempty"`
 	Kind      string                               `bson:"kind"`
 	Status    string                               `bson:"status"`
 	UpdatedAt string                               `bson:"updated_at"`

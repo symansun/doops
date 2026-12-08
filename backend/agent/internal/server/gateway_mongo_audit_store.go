@@ -227,6 +227,7 @@ func (s *MongoGatewayStore) finishAuditInContext(ctx context.Context, id int64, 
 	res, err := s.Collection("audit_events").UpdateOne(
 		ctx,
 		bson.D{
+			{Key: "kind", Value: "audit_event"},
 			{Key: "audit.id", Value: id},
 			{Key: "status", Value: bson.D{{Key: "$in", Value: bson.A{"running", "executing"}}}},
 		},
@@ -242,7 +243,7 @@ func (s *MongoGatewayStore) finishAuditInContext(ctx context.Context, id int64, 
 	var existing struct {
 		Status string `bson:"status"`
 	}
-	err = s.Collection("audit_events").FindOne(ctx, bson.D{{Key: "audit.id", Value: id}}).Decode(&existing)
+	err = s.Collection("audit_events").FindOne(ctx, bson.D{{Key: "kind", Value: "audit_event"}, {Key: "audit.id", Value: id}}).Decode(&existing)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return fmt.Errorf("gateway_mongodb_audit_not_found: audit-%d", id)
 	}

@@ -452,7 +452,7 @@ func (s *MongoGatewayStore) resolveMachineLogin(auth TokenAuth, assetID, request
 
 	credsCol := s.Collection("credentials")
 	acctFilter := bson.D{
-		{Key: "kind", Value: "machine_login_account"},
+		{Key: "kind", Value: "inventory_machine_login_account"},
 		{Key: "account.asset_id", Value: assetID},
 	}
 	if requestedUser != "" {
@@ -576,7 +576,7 @@ func (s *MongoGatewayStore) resolveMachineManagedSSHCredential(auth TokenAuth, a
 		} `bson:"binding"`
 	}
 	err = credsCol.FindOne(ctx, bson.D{
-		{Key: "kind", Value: "machine_credential_binding"},
+		{Key: "kind", Value: "inventory_machine_credential"},
 		{Key: "binding.asset_id", Value: assetID},
 	}).Decode(&bindDoc)
 	if errors.Is(err, mongo.ErrNoDocuments) {

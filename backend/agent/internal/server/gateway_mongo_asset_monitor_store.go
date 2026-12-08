@@ -38,7 +38,6 @@ type mongoAssetMonitorSeriesRecord struct {
 }
 
 type mongoAssetMonitorSeriesDoc struct {
-	ID        string                        `bson:"_id,omitempty"`
 	Kind      string                        `bson:"kind"`
 	UpdatedAt string                        `bson:"updated_at"`
 	Target    mongoResourceCatalogTarget    `bson:"target"`
@@ -53,7 +52,6 @@ type mongoAssetMonitorSampleRecord struct {
 }
 
 type mongoAssetMonitorSampleDoc struct {
-	ID        string                        `bson:"_id,omitempty"`
 	Kind      string                        `bson:"kind"`
 	UpdatedAt string                        `bson:"updated_at"`
 	Sample    mongoAssetMonitorSampleRecord `bson:"sample"`
@@ -68,7 +66,6 @@ type mongoAssetMonitorRuleRecord struct {
 }
 
 type mongoAssetMonitorRuleDoc struct {
-	ID        string                      `bson:"_id,omitempty"`
 	Kind      string                      `bson:"kind"`
 	UpdatedAt string                      `bson:"updated_at"`
 	Rule      mongoAssetMonitorRuleRecord `bson:"rule"`
@@ -84,7 +81,6 @@ type mongoAssetMonitorAlertRecord struct {
 }
 
 type mongoAssetMonitorAlertDoc struct {
-	ID        string                       `bson:"_id,omitempty"`
 	Kind      string                       `bson:"kind"`
 	Status    string                       `bson:"status"`
 	UpdatedAt string                       `bson:"updated_at"`
@@ -215,7 +211,7 @@ func (s *MongoGatewayStore) ListAppProbeTargets(ctx context.Context, cluster, in
 	cursor, err := s.Collection("assets").Find(
 		ctx,
 		bson.D{
-			{Key: "kind", Value: "resource_catalog"},
+			{Key: "kind", Value: "inventory_resource_catalog"},
 			{Key: "catalog.kind", Value: "website"},
 			{Key: "target.cluster", Value: cluster},
 			{Key: "target.instance", Value: instance},

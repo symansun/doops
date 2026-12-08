@@ -104,6 +104,21 @@ func TestGatewayMongoMigrationAndVerification(t *testing.T) {
 	if err := VerifyGatewayMongoMigration(ctx, report, target); err != nil {
 		t.Fatalf("verify Gateway Mongo migration: %v", err)
 	}
+	if err := VerifyGatewayMongoRuntimeParity(ctx, report, target); err != nil {
+		t.Fatalf("verify Gateway Mongo runtime parity: %v", err)
+	}
+	users, err := target.ListUsers()
+	if err != nil || len(users) != 1 || users[0].Name != "migration-user" {
+		t.Fatalf("migrated ListUsers = (%+v, %v)", users, err)
+	}
+	schedules, err := target.ListMonitorSchedules(ctx)
+	if err != nil || len(schedules) != 1 || schedules[0].ID != "schedule-1" {
+		t.Fatalf("migrated ListMonitorSchedules = (%+v, %v)", schedules, err)
+	}
+	audits, err := target.ListAuditFiltered(AuditFilter{Limit: 10})
+	if err != nil || len(audits) != 1 || audits[0].ID != 1 {
+		t.Fatalf("migrated ListAuditFiltered = (%+v, %v)", audits, err)
+	}
 
 	if _, err := MigrateGatewayMySQLToMongoDB(ctx, source, target); err == nil {
 		t.Fatal("second migration into a populated destination was accepted")
@@ -188,6 +203,33 @@ func TestGatewayMongoMigrationRejectsMissingPrimaryKey(t *testing.T) {
 	_, err := MigrateGatewayMySQLToMongoDB(ctx, source, target)
 	if err == nil || !strings.Contains(err.Error(), "source_table_count_mismatch") {
 		t.Fatalf("incomplete source error = %v, want source_table_count_mismatch", err)
+	}
+}
+
+func TestGatewayMongoMigrationAllowsEmptyRetiredTableAndRejectsNonEmpty(t *testing.T) {
+	source := gatewayMongoMigrationTestSource(t)
+	target := openGatewayMongoIntegrationStore(t)
+	ctx := context.Background()
+
+	if _, err := source.Exec("CREATE TABLE personal_asset_records (id VARCHAR(64) PRIMARY KEY)"); err != nil {
+		t.Fatalf("create empty retired table: %v", err)
+	}
+	report, err := MigrateGatewayMySQLToMongoDB(ctx, source, target)
+	if err != nil {
+		t.Fatalf("migration with empty retired table failed: %v", err)
+	}
+	if report.TableRows["users"] != 1 {
+		t.Fatalf("unexpected users count: %+v", report.TableRows)
+	}
+
+	_ = target.database.Drop(ctx)
+	target2 := openGatewayMongoIntegrationStore(t)
+	if _, err := source.Exec("INSERT INTO personal_asset_records (id) VALUES ('par-1')"); err != nil {
+		t.Fatalf("seed retired table: %v", err)
+	}
+	_, err = MigrateGatewayMySQLToMongoDB(ctx, source, target2)
+	if err == nil || !strings.Contains(err.Error(), "retired_table_non_empty") {
+		t.Fatalf("non-empty retired table error = %v, want retired_table_non_empty", err)
 	}
 }
 

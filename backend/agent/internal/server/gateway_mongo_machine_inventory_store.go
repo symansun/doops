@@ -608,7 +608,7 @@ func (s *MongoGatewayStore) PostMachineInventory(ctx context.Context, auth Token
 			}
 			if _, e := s.Collection("audit_events").UpdateOne(
 				txCtx,
-				bson.D{{Key: "audit.id", Value: auditID}},
+				bson.D{{Key: "kind", Value: "audit_event"}, {Key: "audit.id", Value: auditID}},
 				bson.D{{Key: "$set", Value: bson.D{{Key: "audit.correlation_id", Value: batch.BatchID}}}},
 			); e != nil {
 				return machineInventoryProblem{http.StatusServiceUnavailable, "audit_unavailable", "audit unavailable"}

@@ -204,6 +204,7 @@ func (s *MongoGatewayStore) CreateCredentialAudited(req CredentialCreateRequest,
 			res, err := s.Collection("audit_events").UpdateOne(
 				txCtx,
 				bson.D{
+					{Key: "kind", Value: "audit_event"},
 					{Key: "audit.id", Value: auditID},
 					{Key: "status", Value: bson.D{{Key: "$in", Value: bson.A{"running", "executing"}}}},
 				},

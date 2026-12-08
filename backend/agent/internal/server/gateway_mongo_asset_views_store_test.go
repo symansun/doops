@@ -218,7 +218,7 @@ func TestGatewayMongoAssetViewsAndCoverageIntegration(t *testing.T) {
 		Register: &coverageRegister{
 			Document: "doc-1",
 			Entries: []coverageEntry{
-				{Kind: "Machine", AssetID: "h-node-1", Name: "node-1", Source: coverageTarget{Cluster: "zheyin", Instance: "admin"}},
+				{Kind: "machines", AssetID: "h-node-1", Name: "node-1", Source: coverageTarget{Cluster: "zheyin", Instance: "admin"}},
 			},
 		},
 	}, 0, nil)

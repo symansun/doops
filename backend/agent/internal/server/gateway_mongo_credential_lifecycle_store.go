@@ -1351,7 +1351,7 @@ func (s *MongoGatewayStore) FinalizeCredentialRevocationAudited(credentialID str
 			return err
 		}
 		if _, err := creds.DeleteMany(txCtx, bson.D{
-			{Key: "kind", Value: "machine_credential_binding"},
+			{Key: "kind", Value: "inventory_machine_credential"},
 			{Key: "binding.credential_id", Value: resource.ID},
 		}); err != nil {
 			return err
@@ -1463,7 +1463,7 @@ func (s *MongoGatewayStore) ForceFinalizeOfflineCredentialRevocation(
 			return err
 		}
 		if _, err := creds.DeleteMany(txCtx, bson.D{
-			{Key: "kind", Value: "machine_credential_binding"},
+			{Key: "kind", Value: "inventory_machine_credential"},
 			{Key: "binding.credential_id", Value: resource.ID},
 		}); err != nil {
 			return err
