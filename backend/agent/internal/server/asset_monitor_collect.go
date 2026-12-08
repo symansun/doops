@@ -143,12 +143,8 @@ func (h *GatewayHub) resolveHostAssetID(ctx context.Context, req monitorRequest)
 	if req.AssetID != "" {
 		return req.AssetID
 	}
-	var assetID string
-	_ = h.store.db.QueryRowContext(ctx,
-		`SELECT asset_id FROM inventory_machines WHERE cluster=? AND instance=? ORDER BY kind='vm' DESC, asset_id LIMIT 1`,
-		req.Cluster, req.Instance).Scan(&assetID)
-	if monitorID(assetID) {
-		return assetID
+	if store := resolveAssetMonitorStore(h); store != nil {
+		return store.ResolveHostAssetID(ctx, req.Cluster, req.Instance)
 	}
 	return req.Instance
 }
@@ -766,35 +762,8 @@ var nginxStubStatusPattern = regexp.MustCompile(`^\s*Active connections:\s*(\d+)
 
 func (h *GatewayHub) collectMonitorApps(ctx context.Context, auth TokenAuth, req monitorRequest, session string) ([]monitorInput, error) {
 	targets := []api.AppProbeTarget{}
-	rows, err := h.store.db.QueryContext(ctx,
-		`SELECT name, details FROM inventory_resource_catalog WHERE kind='website' AND cluster=? AND instance=? ORDER BY id LIMIT 32`,
-		req.Cluster, req.Instance)
-	if err == nil {
-		for rows.Next() {
-			var name string
-			var rawDetails []byte
-			if rows.Scan(&name, &rawDetails) != nil {
-				continue
-			}
-			var d map[string]string
-			if json.Unmarshal(rawDetails, &d) != nil {
-				continue
-			}
-			scheme, domain, p := d["scheme"], d["domain"], d["path"]
-			if (scheme != "http" && scheme != "https") || !catalogHost(domain) || !strings.HasPrefix(p, "/") {
-				continue
-			}
-			assetID := domain
-			if !monitorID(assetID) {
-				if monitorID(name) {
-					assetID = name
-				} else {
-					continue
-				}
-			}
-			targets = append(targets, api.AppProbeTarget{AssetID: assetID, URL: scheme + "://" + domain + p})
-		}
-		rows.Close()
+	if store := resolveAssetMonitorStore(h); store != nil {
+		targets = store.ListAppProbeTargets(ctx, req.Cluster, req.Instance)
 	}
 
 	read, cancel := context.WithTimeout(contextWithInternalAuditAuth(ctx, auth), 30*time.Second)

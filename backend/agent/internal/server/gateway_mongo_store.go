@@ -576,6 +576,35 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 				Keys:    bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}, {Key: "obs.kind", Value: 1}, {Key: "obs.key", Value: 1}},
 				Options: options.Index().SetName("agent_observation_key_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "agent_observation"}}),
 			},
+			mongo.IndexModel{
+				Keys: bson.D{
+					{Key: "series.cluster", Value: 1},
+					{Key: "series.instance", Value: 1},
+					{Key: "series.type", Value: 1},
+					{Key: "series.asset_id", Value: 1},
+					{Key: "series.namespace", Value: 1},
+					{Key: "series.origin", Value: 1},
+					{Key: "series.metric", Value: 1},
+					{Key: "series.device_id", Value: 1},
+				},
+				Options: options.Index().SetName("asset_monitor_series_key_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "asset_monitor_series"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "series.id", Value: 1}},
+				Options: options.Index().SetName("asset_monitor_series_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "asset_monitor_series"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "sample.series_id", Value: 1}, {Key: "sample.at_ms", Value: 1}},
+				Options: options.Index().SetName("asset_monitor_sample_series_time_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "asset_monitor_sample"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "rule.series_id", Value: 1}},
+				Options: options.Index().SetName("asset_monitor_rule_series_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "asset_monitor_rule"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "alert.series_id", Value: 1}, {Key: "alert.opened_ms", Value: 1}},
+				Options: options.Index().SetName("asset_monitor_alert_series_opened_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "asset_monitor_alert"}}),
+			},
 		)
 	case "executions":
 		models = append(models,

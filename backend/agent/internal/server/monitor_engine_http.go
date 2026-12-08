@@ -121,11 +121,7 @@ func (h *GatewayHub) HandleMonitorSchedules(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		isAdmin := h.monitorStore.UserIsPlatformAdmin(auth.UserID)
-		if h.store != nil {
-			schedules = h.store.filterVisibleMonitorSchedules(auth, isAdmin, schedules)
-		} else {
-			schedules = filterVisibleMonitorSchedulesWithTargetStore(h.targetStore, auth, isAdmin, schedules)
-		}
+		schedules = filterVisibleMonitorSchedulesWithTargetStore(h.targetStore, auth, isAdmin, schedules)
 		writeJSONHTTP(w, map[string]any{
 			"schedules": schedules,
 			"defaults":  defaultMonitorThresholds(),
@@ -803,12 +799,12 @@ func (h *GatewayHub) skillAllowedForMonitorPlan(ctx context.Context, sk platform
 			return false
 		}
 		creatorID := strings.TrimSpace(plan.ScheduleCreatedBy)
-		if creatorID == "" && strings.TrimSpace(plan.ScheduleID) != "" && h.store != nil {
+		if creatorID == "" && strings.TrimSpace(plan.ScheduleID) != "" && h.monitorStore != nil {
 			if sched, err := h.monitorStore.GetMonitorSchedule(ctx, strings.TrimSpace(plan.ScheduleID)); err == nil {
 				creatorID = strings.TrimSpace(sched.CreatedBy)
 			}
 		}
-		if creatorID == "" || creatorID == "system" || h.store == nil {
+		if creatorID == "" || creatorID == "system" || h.monitorStore == nil {
 			return false
 		}
 		if !h.monitorStore.UserIsPlatformAdmin(creatorID) {
@@ -844,7 +840,7 @@ func (h *GatewayHub) validateScheduleCustomSkills(
 	if len(requested) == 0 {
 		return 0, "", ""
 	}
-	isAdmin := h.store != nil && auth.UserID != "" && h.monitorStore.UserIsPlatformAdmin(auth.UserID)
+	isAdmin := h.monitorStore != nil && auth.UserID != "" && h.monitorStore.UserIsPlatformAdmin(auth.UserID)
 	seen := make(map[string]bool, len(requested))
 	forbidden := make([]string, 0)
 	requiresTargets := make([]string, 0)

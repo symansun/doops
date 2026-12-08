@@ -269,7 +269,7 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/assets/systems", h.resourceCatalogHandler(h.HandleBusinessInventory))
 	mux.HandleFunc("/v1/assets/topology", h.HandleAssetTopology)
 	mux.HandleFunc("/v1/assets/coverage", h.HandleAssetCoverage)
-	mux.HandleFunc("/v1/assets/monitor", requireSQLStoreRoute(h, "asset_monitor_backend_unsupported", h.HandleAssetMonitor))
+	mux.HandleFunc("/v1/assets/monitor", h.HandleAssetMonitor)
 	mux.HandleFunc("/v1/assets/target-manifest", h.HandleTargetManifest)
 	mux.HandleFunc("/v1/audit", h.HandleAudit)
 	mux.HandleFunc("/v1/background-tasks", h.HandleBackgroundTasks)

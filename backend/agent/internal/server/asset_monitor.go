@@ -9,11 +9,14 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"net/url"
 	"path"
 	"regexp"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/user/doops/agent/api"
 )
 
 const monitorGap = 5 * time.Minute
@@ -152,6 +155,169 @@ func (req monitorRequest) authorize(ctx context.Context, tx *sql.Tx, auth TokenA
 	}
 	return nil
 }
+
+type assetMonitorStore interface {
+	ReadAssetMonitor(ctx context.Context, auth TokenAuth, q url.Values) (any, error)
+	AuthorizeAssetMonitor(ctx context.Context, auth TokenAuth, req monitorRequest, admin bool) error
+	ResolveHostAssetID(ctx context.Context, cluster, instance string) string
+	ListAppProbeTargets(ctx context.Context, cluster, instance string) []api.AppProbeTarget
+	CommitAssetMonitorAction(ctx context.Context, auth TokenAuth, req monitorRequest, native bool, samples []monitorInput, origin, runtimeName string, generation uint64, auditID int64) (map[string]any, bool, error)
+}
+
+type sqlAssetMonitorStore struct {
+	s *GatewayStore
+}
+
+func resolveAssetMonitorStore(h *GatewayHub) assetMonitorStore {
+	rt := hubRuntimeStore(h)
+	if ms, ok := rt.(assetMonitorStore); ok {
+		return ms
+	}
+	if h != nil && h.store != nil {
+		return sqlAssetMonitorStore{s: h.store}
+	}
+	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
+		return sqlAssetMonitorStore{s: sqlStore}
+	}
+	return nil
+}
+
+func (r sqlAssetMonitorStore) ReadAssetMonitor(ctx context.Context, auth TokenAuth, q url.Values) (any, error) {
+	return r.s.readAssetMonitor(ctx, auth, q)
+}
+
+func (r sqlAssetMonitorStore) AuthorizeAssetMonitor(ctx context.Context, auth TokenAuth, req monitorRequest, admin bool) error {
+	pre, err := r.s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	err = req.authorize(ctx, pre, auth, admin)
+	_ = pre.Rollback()
+	return err
+}
+
+func (r sqlAssetMonitorStore) ResolveHostAssetID(ctx context.Context, cluster, instance string) string {
+	var assetID string
+	_ = r.s.db.QueryRowContext(ctx,
+		`SELECT asset_id FROM inventory_machines WHERE cluster=? AND instance=? ORDER BY kind='vm' DESC, asset_id LIMIT 1`,
+		cluster, instance).Scan(&assetID)
+	if monitorID(assetID) {
+		return assetID
+	}
+	return instance
+}
+
+func (r sqlAssetMonitorStore) ListAppProbeTargets(ctx context.Context, cluster, instance string) []api.AppProbeTarget {
+	targets := []api.AppProbeTarget{}
+	rows, err := r.s.db.QueryContext(ctx,
+		`SELECT name, details FROM inventory_resource_catalog WHERE kind='website' AND cluster=? AND instance=? ORDER BY id LIMIT 32`,
+		cluster, instance)
+	if err != nil {
+		return targets
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		var rawDetails []byte
+		if rows.Scan(&name, &rawDetails) != nil {
+			continue
+		}
+		var d map[string]string
+		if json.Unmarshal(rawDetails, &d) != nil {
+			continue
+		}
+		scheme, domain, p := d["scheme"], d["domain"], d["path"]
+		if (scheme != "http" && scheme != "https") || !catalogHost(domain) || !strings.HasPrefix(p, "/") {
+			continue
+		}
+		assetID := domain
+		if !monitorID(assetID) {
+			if monitorID(name) {
+				assetID = name
+			} else {
+				continue
+			}
+		}
+		targets = append(targets, api.AppProbeTarget{AssetID: assetID, URL: scheme + "://" + domain + p})
+	}
+	return targets
+}
+
+func (r sqlAssetMonitorStore) CommitAssetMonitorAction(
+	ctx context.Context,
+	auth TokenAuth,
+	req monitorRequest,
+	native bool,
+	samples []monitorInput,
+	origin, runtimeName string,
+	generation uint64,
+	auditID int64,
+) (map[string]any, bool, error) {
+	tx, err := r.s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`UPDATE audit_events SET status='executing' WHERE id=?`, auditID); err != nil {
+		return nil, false, err
+	}
+	if err = req.authorize(ctx, tx, auth, !native); err != nil {
+		return nil, false, err
+	}
+	if native {
+		var online bool
+		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM agent_status WHERE cluster=? AND instance=? AND generation=? AND status='online')`, req.Cluster, req.Instance, generation).Scan(&online); err != nil {
+			return nil, false, err
+		}
+		if !online {
+			return nil, false, monitorErr(409, "monitor_target_changed")
+		}
+	}
+	now := time.Now()
+	var events []PlatformEvent
+	switch req.Action {
+	case "rule":
+		events, err = saveMonitorRule(tx, req, now.UnixMilli(), auth.UserID)
+	case "delete_rule":
+		events, err = deleteMonitorRule(tx, req, now.UnixMilli(), auth.UserID)
+	default:
+		for _, p := range samples {
+			var pointEvents []PlatformEvent
+			pointEvents, err = storeMonitorPoint(ctx, tx, req, p, origin, auth.UserID)
+			events = append(events, pointEvents...)
+			if err != nil {
+				break
+			}
+		}
+		if err == nil && native && len(samples) > 0 {
+			collectMode := req.Mode
+			if collectMode == "" {
+				collectMode = "k8s_pods"
+			}
+			err = bridgeNativeMonitorCollectToSnapshots(ctx, tx, req, collectMode, samples, runtimeName)
+		}
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	for _, ev := range events {
+		if _, _, err = enqueuePlatformEventTx(ctx, tx, ev); err != nil {
+			return nil, false, err
+		}
+	}
+	if err = finishAuditWith(tx, auditID, AuditFinish{Status: "success"}); err != nil {
+		return nil, false, err
+	}
+	out := map[string]any{"action": req.Action, "accepted": len(samples)}
+	if runtimeName != "" {
+		out["runtime"] = runtimeName
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, false, err
+	}
+	return out, len(events) > 0, nil
+}
+
 func (h *GatewayHub) HandleAssetMonitor(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	auth, err := h.authenticateUser(r)
@@ -159,10 +325,15 @@ func (h *GatewayHub) HandleAssetMonitor(w http.ResponseWriter, r *http.Request) 
 		h.writeUserAuthError(w, r, err)
 		return
 	}
+	store := resolveAssetMonitorStore(h)
+	if store == nil {
+		writeSQLStoreUnsupported(w, "asset_monitor_backend_unsupported")
+		return
+	}
 	var result any
 	switch r.Method {
 	case http.MethodGet:
-		result, err = h.store.readAssetMonitor(r.Context(), auth, r.URL.Query())
+		result, err = store.ReadAssetMonitor(r.Context(), auth, r.URL.Query())
 	case http.MethodPost:
 		var req monitorRequest
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
@@ -170,7 +341,7 @@ func (h *GatewayHub) HandleAssetMonitor(w http.ResponseWriter, r *http.Request) 
 		if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF {
 			err = monitorErr(400, "invalid_monitor_json")
 		} else {
-			result, err = h.changeAssetMonitor(r.Context(), auth, req)
+			result, err = h.changeAssetMonitor(r.Context(), store, auth, req)
 		}
 	default:
 		w.Header().Set("Allow", "GET, POST")
@@ -189,36 +360,30 @@ func (h *GatewayHub) HandleAssetMonitor(w http.ResponseWriter, r *http.Request) 
 	}
 	writeJSONHTTP(w, result)
 }
-func (h *GatewayHub) changeAssetMonitor(ctx context.Context, auth TokenAuth, req monitorRequest) (any, error) {
+func (h *GatewayHub) changeAssetMonitor(ctx context.Context, store assetMonitorStore, auth TokenAuth, req monitorRequest) (any, error) {
 	native := req.Action == "collect"
 	if !native && req.Action != "ingest" && req.Action != "rule" && req.Action != "delete_rule" {
 		return nil, monitorErr(400, "invalid_monitor_action")
 	}
 	// External assertions and rule edits require a platform administrator. A target reader
 	// may trigger only the fixed, server-selected Agent collection with no caller samples.
-	pre, err := h.store.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	err = req.authorize(ctx, pre, auth, !native)
-	pre.Rollback()
-	if err != nil {
+	if err := store.AuthorizeAssetMonitor(ctx, auth, req, !native); err != nil {
 		return nil, err
 	}
 	session := "monitor-" + randomHex(10)
-	id, err := h.store.StartAudit(AuditEvent{Cluster: req.Cluster, Instance: req.Instance, Action: GatewayAction("asset_monitor:" + req.Action), Session: session}.withAuth(auth))
+	id, err := h.targetStore.StartAudit(AuditEvent{Cluster: req.Cluster, Instance: req.Instance, Action: GatewayAction("asset_monitor:" + req.Action), Session: session}.withAuth(auth))
 	if err != nil {
 		return nil, err
 	}
-	result, err := h.applyAssetMonitor(ctx, auth, req, session, id)
+	result, err := h.applyAssetMonitor(ctx, store, auth, req, session, id)
 	if err != nil {
-		if auditErr := h.store.FinishAudit(id, AuditFinish{Status: "error", Error: "asset_monitor_request_failed"}); auditErr != nil {
+		if auditErr := h.targetStore.FinishAudit(id, AuditFinish{Status: "error", Error: "asset_monitor_request_failed"}); auditErr != nil {
 			return nil, auditErr
 		}
 	}
 	return result, err
 }
-func (h *GatewayHub) applyAssetMonitor(ctx context.Context, auth TokenAuth, req monitorRequest, session string, audit int64) (any, error) {
+func (h *GatewayHub) applyAssetMonitor(ctx context.Context, store assetMonitorStore, auth TokenAuth, req monitorRequest, session string, audit int64) (any, error) {
 	native := req.Action == "collect"
 	samples := req.Samples
 	origin := "exporter"
@@ -291,68 +456,11 @@ func (h *GatewayHub) applyAssetMonitor(ctx context.Context, auth TokenAuth, req 
 			return nil, monitorErr(400, "invalid_monitor_sample")
 		}
 	}
-	tx, err := h.store.db.BeginTx(ctx, nil)
+	out, hasEvents, err := store.CommitAssetMonitorAction(ctx, auth, req, native, samples, origin, runtimeName, generation, audit)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
-	if _, err = tx.Exec(`UPDATE audit_events SET status='executing' WHERE id=?`, audit); err != nil {
-		return nil, err
-	}
-	if err = req.authorize(ctx, tx, auth, !native); err != nil {
-		return nil, err
-	}
-	if native {
-		var online bool
-		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM agent_status WHERE cluster=? AND instance=? AND generation=? AND status='online')`, req.Cluster, req.Instance, generation).Scan(&online); err != nil {
-			return nil, err
-		}
-		if !online {
-			return nil, monitorErr(409, "monitor_target_changed")
-		}
-	}
-	var events []PlatformEvent
-	switch req.Action {
-	case "rule":
-		events, err = saveMonitorRule(tx, req, now.UnixMilli(), auth.UserID)
-	case "delete_rule":
-		events, err = deleteMonitorRule(tx, req, now.UnixMilli(), auth.UserID)
-	default:
-		for _, p := range samples {
-			var pointEvents []PlatformEvent
-			pointEvents, err = storeMonitorPoint(ctx, tx, req, p, origin, auth.UserID)
-			events = append(events, pointEvents...)
-			if err != nil {
-				break
-			}
-		}
-		if err == nil && native && len(samples) > 0 {
-			collectMode := req.Mode
-			if collectMode == "" {
-				collectMode = "k8s_pods"
-			}
-			err = bridgeNativeMonitorCollectToSnapshots(ctx, tx, req, collectMode, samples, runtimeName)
-		}
-	}
-	if err != nil {
-		return nil, err
-	}
-	for _, ev := range events {
-		if _, _, err = enqueuePlatformEventTx(ctx, tx, ev); err != nil {
-			return nil, err
-		}
-	}
-	if err = finishAuditWith(tx, audit, AuditFinish{Status: "success"}); err != nil {
-		return nil, err
-	}
-	out := map[string]any{"action": req.Action, "accepted": len(samples)}
-	if runtimeName != "" {
-		out["runtime"] = runtimeName
-	}
-	if err = tx.Commit(); err != nil {
-		return nil, err
-	}
-	if len(events) > 0 && h.webhook != nil {
+	if hasEvents && h.webhook != nil {
 		h.webhook.Wake()
 	}
 	return out, nil

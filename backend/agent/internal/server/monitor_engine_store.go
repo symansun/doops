@@ -1243,9 +1243,10 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 		filteredResources = append(filteredResources, snap)
 	}
 	resources = filteredResources
+	extras := resolveMonitorOverviewExtrasStore(h)
 	resources = dedupeMonitorOverviewHostSnapshots(resources)
-	if h.store != nil {
-		h.store.enrichMonitorResourceIssues(ctx, resources)
+	if extras != nil {
+		extras.EnrichMonitorResourceIssues(ctx, resources)
 	}
 
 	// Aggregate summary stats.
@@ -1338,11 +1339,7 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 	if schedules, schedErr := h.monitorStore.ListMonitorSchedules(ctx); schedErr == nil {
 		visible := schedules
 		if !isAdmin {
-			if h.store != nil {
-				visible = h.store.filterVisibleMonitorSchedules(auth, false, schedules)
-			} else {
-				visible = filterVisibleMonitorSchedulesWithTargetStore(h.targetStore, auth, false, schedules)
-			}
+			visible = filterVisibleMonitorSchedulesWithTargetStore(h.targetStore, auth, false, schedules)
 		}
 		for _, schedule := range visible {
 			if schedule.Enabled {
@@ -1355,8 +1352,8 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 	}
 
 	thresholdAlerts := []monitorOpenThresholdAlert{}
-	if h.store != nil {
-		thresholdAlerts = h.store.readOpenThresholdAlerts(ctx, auth, isAdmin, clusterFilter)
+	if extras != nil {
+		thresholdAlerts = extras.ReadOpenThresholdAlerts(ctx, auth, isAdmin, clusterFilter)
 	}
 	summary.OpenThresholdAlerts = len(thresholdAlerts)
 
@@ -1382,9 +1379,9 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 
 	// Fleet utilization trend buckets over [fromMs, toMs].
 	trends := []monitorTrendBucket{}
-	if h.store != nil {
+	if extras != nil {
 		var trendErr error
-		trends, trendErr = h.store.readMonitorTrendBuckets(ctx, auth, isAdmin, fromMs, toMs, bucketCount, clusterFilter, kindFilter)
+		trends, trendErr = extras.ReadMonitorTrendBuckets(ctx, auth, isAdmin, fromMs, toMs, bucketCount, clusterFilter, kindFilter)
 		if trendErr != nil {
 			return monitorOverviewResponse{}, trendErr
 		}
@@ -1866,4 +1863,40 @@ func (h *GatewayHub) ReadMonitorResourceHistory(ctx context.Context, auth TokenA
 // reclaims space (see monitor_retention.go).
 func (s *GatewayStore) PruneMonitorEngineHistory(now time.Time) {
 	s.PruneMonitorRetention(now, monitorRetentionPolicyFromEnv(), true)
+}
+
+type monitorOverviewExtrasStore interface {
+	EnrichMonitorResourceIssues(ctx context.Context, resources []monitorResourceSnapshot)
+	ReadOpenThresholdAlerts(ctx context.Context, auth TokenAuth, isAdmin bool, clusterFilter string) []monitorOpenThresholdAlert
+	ReadMonitorTrendBuckets(ctx context.Context, auth TokenAuth, isAdmin bool, fromMs, toMs int64, bucketCount int, clusterFilter, kindFilter string) ([]monitorTrendBucket, error)
+}
+
+type sqlMonitorOverviewExtrasStore struct {
+	s *GatewayStore
+}
+
+func resolveMonitorOverviewExtrasStore(h *GatewayHub) monitorOverviewExtrasStore {
+	rt := hubRuntimeStore(h)
+	if es, ok := rt.(monitorOverviewExtrasStore); ok {
+		return es
+	}
+	if h != nil && h.store != nil {
+		return sqlMonitorOverviewExtrasStore{s: h.store}
+	}
+	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
+		return sqlMonitorOverviewExtrasStore{s: sqlStore}
+	}
+	return nil
+}
+
+func (r sqlMonitorOverviewExtrasStore) EnrichMonitorResourceIssues(ctx context.Context, resources []monitorResourceSnapshot) {
+	r.s.enrichMonitorResourceIssues(ctx, resources)
+}
+
+func (r sqlMonitorOverviewExtrasStore) ReadOpenThresholdAlerts(ctx context.Context, auth TokenAuth, isAdmin bool, clusterFilter string) []monitorOpenThresholdAlert {
+	return r.s.readOpenThresholdAlerts(ctx, auth, isAdmin, clusterFilter)
+}
+
+func (r sqlMonitorOverviewExtrasStore) ReadMonitorTrendBuckets(ctx context.Context, auth TokenAuth, isAdmin bool, fromMs, toMs int64, bucketCount int, clusterFilter, kindFilter string) ([]monitorTrendBucket, error) {
+	return r.s.readMonitorTrendBuckets(ctx, auth, isAdmin, fromMs, toMs, bucketCount, clusterFilter, kindFilter)
 }

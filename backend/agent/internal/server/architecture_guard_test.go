@@ -289,12 +289,7 @@ func receiverBaseTypeName(expr ast.Expr) string {
 // (webhook_dispatcher.go, ssh_pool.go) are excluded and must never regress to
 // h.store; retiring SQL usage from a listed file shrinks this allowlist.
 func TestArchitectureGatewayHubSQLStoreBoundary(t *testing.T) {
-	allowed := map[string]bool{
-		"asset_monitor.go":         true,
-		"asset_monitor_collect.go": true,
-		"monitor_engine_http.go":   true,
-		"monitor_engine_store.go":  true,
-	}
+	allowed := map[string]bool{}
 
 	entries, err := os.ReadDir(".")
 	if err != nil {
