@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.123] — 2026-12-08
+
+### Fixed
+
+- **修复 MongoDB 模式下磁盘托管 Skill 包加载与同步**：在 `MongoGatewayStore` 读取（`ListPlatformSkills`、`GetPlatformSkill`、`ListAgentReconcileSkills`）与写入/删除（`UpsertPlatformSkill`、`DeletePlatformSkill`）链路接入与 `GatewayStore` 一致的 `<dataDir>/skills/<slug>/` 磁盘包水合与同步逻辑，修复 MongoDB 迁移或内置系统 Skill 启动向在线 Agent 自动挂载时出现 `invalid skill_md length` 的问题。
+
 ## [0.3.122] — 2026-12-08
 
 ### Fixed

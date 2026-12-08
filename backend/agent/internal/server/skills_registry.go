@@ -380,7 +380,10 @@ func skillFileMode(path string) os.FileMode {
 }
 
 func (s *GatewayStore) writeSkillFilesToDisk(slug, skillMD string, files []platformSkillFile) (string, error) {
-	root := s.skillStorageRoot()
+	return writeSkillFilesToRoot(s.skillStorageRoot(), slug, skillMD, files)
+}
+
+func writeSkillFilesToRoot(root, slug, skillMD string, files []platformSkillFile) (string, error) {
 	if root == "" {
 		return "", nil
 	}
@@ -423,7 +426,10 @@ func (s *GatewayStore) writeSkillFilesToDisk(slug, skillMD string, files []platf
 }
 
 func (s *GatewayStore) readSkillFilesFromDisk(slug string) (string, []platformSkillFile, bool) {
-	root := s.skillStorageRoot()
+	return readSkillFilesFromRoot(s.skillStorageRoot(), slug)
+}
+
+func readSkillFilesFromRoot(root, slug string) (string, []platformSkillFile, bool) {
 	if root == "" || !skillSlugPattern.MatchString(slug) {
 		return "", nil, false
 	}
@@ -598,7 +604,11 @@ func (s *GatewayStore) scanPlatformSkillRow(sc skillRowScanner, userID string, i
 // loadSkillDiskState loads the effective Skill package into the returned record.
 // Reads never repair or rewrite the platform_skills index.
 func (s *GatewayStore) loadSkillDiskState(rec *platformSkillRecord, includeBody bool) error {
-	diskMD, diskFiles, ok := s.readSkillFilesFromDisk(rec.Slug)
+	return applySkillDiskState(s.skillStorageRoot(), rec, includeBody)
+}
+
+func applySkillDiskState(root string, rec *platformSkillRecord, includeBody bool) error {
+	diskMD, diskFiles, ok := readSkillFilesFromRoot(root, rec.Slug)
 	if !ok {
 		return nil
 	}

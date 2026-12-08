@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -327,5 +329,63 @@ func TestGatewayMongoSkillsStoreLifecycleIntegration(t *testing.T) {
 	}
 	if err := store.DeletePlatformMCPServer(ctx, "zheyin-mcp"); err != nil {
 		t.Fatalf("DeletePlatformMCPServer: %v", err)
+	}
+}
+
+func TestGatewayMongoDiskBackedSkillHydration(t *testing.T) {
+	dataDir := t.TempDir()
+	skillRoot := mongoSkillStorageRoot(dataDir)
+	if skillRoot != filepath.Join(dataDir, "skills") {
+		t.Fatalf("mongoSkillStorageRoot = %q", skillRoot)
+	}
+	skillMD := "---\nname: 测试磁盘技能\ndescription: Disk-backed skill package\n---\n\n# Inspect\n"
+	files := []platformSkillFile{
+		{Path: "scripts/inspect.sh", Content: "#!/bin/sh\necho ok\n"},
+		{Path: "references/checklist.md", Content: "# Checklist\n"},
+	}
+	if _, err := writeSkillFilesToRoot(skillRoot, "disk-test", skillMD, files); err != nil {
+		t.Fatalf("writeSkillFilesToRoot: %v", err)
+	}
+	info, err := os.Stat(filepath.Join(skillRoot, "disk-test", "scripts", "inspect.sh"))
+	if err != nil {
+		t.Fatalf("stat script: %v", err)
+	}
+	if info.Mode().Perm()&0100 == 0 {
+		t.Fatalf("expected executable bit on inspect.sh, got %v", info.Mode())
+	}
+
+	rec := platformSkillFromMongo(mongoPlatformSkillRecord{
+		Slug:     "disk-test",
+		Name:     "Old Name",
+		Scope:    "system",
+		Category: "runtime",
+		Enabled:  true,
+	}, "usr_admin", true, true)
+	if rec.SkillMD != "" || len(rec.Files) != 0 {
+		t.Fatalf("expected empty SkillMD/Files before disk hydration, got len=%d files=%d", len(rec.SkillMD), len(rec.Files))
+	}
+	if err := applySkillDiskState(skillRoot, &rec, true); err != nil {
+		t.Fatalf("applySkillDiskState: %v", err)
+	}
+	if rec.SkillMD != skillMD {
+		t.Fatalf("SkillMD = %q, want %q", rec.SkillMD, skillMD)
+	}
+	if rec.FileCount != 2 || len(rec.Files) != 2 {
+		t.Fatalf("FileCount=%d len(Files)=%d, want 2", rec.FileCount, len(rec.Files))
+	}
+	if rec.Entrypoint != "scripts/inspect.sh" || rec.ExecMode == "" || rec.SHA256 == "" {
+		t.Fatalf("Entrypoint=%q ExecMode=%q SHA256=%q, want populated values", rec.Entrypoint, rec.ExecMode, rec.SHA256)
+	}
+
+	summaryRec := platformSkillFromMongo(mongoPlatformSkillRecord{
+		Slug:    "disk-test",
+		Scope:   "system",
+		Enabled: true,
+	}, "usr_admin", true, false)
+	if err := applySkillDiskState(skillRoot, &summaryRec, false); err != nil {
+		t.Fatalf("applySkillDiskState(includeBody=false): %v", err)
+	}
+	if summaryRec.SkillMD != "" || len(summaryRec.Files) != 0 || summaryRec.FileCount != 2 {
+		t.Fatalf("expected metadata-only summary with FileCount=2, got md=%d files=%d count=%d", len(summaryRec.SkillMD), len(summaryRec.Files), summaryRec.FileCount)
 	}
 }

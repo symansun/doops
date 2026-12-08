@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -14,6 +16,14 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
+
+func mongoSkillStorageRoot(dataDir string) string {
+	dir := strings.TrimSpace(dataDir)
+	if dir == "" || dir == "." {
+		return ""
+	}
+	return filepath.Join(dir, "skills")
+}
 
 type mongoPlatformMCPServerRecord struct {
 	Slug            string   `bson:"slug"`
@@ -860,12 +870,16 @@ func (s *MongoGatewayStore) ListPlatformSkills(ctx context.Context, auth TokenAu
 	defer cursor.Close(ctx)
 
 	filtered := []platformSkillRecord{}
+	skillRoot := mongoSkillStorageRoot(s.dataDir)
 	for cursor.Next(ctx) {
 		var doc mongoSkillsAggregateDoc
 		if err := cursor.Decode(&doc); err != nil {
 			return nil, err
 		}
 		rec := platformSkillFromMongo(doc.Skill, auth.UserID, isAdmin, includeBody)
+		if err := applySkillDiskState(skillRoot, &rec, includeBody); err != nil {
+			return nil, err
+		}
 		if categoryFilter != "" && rec.Category != categoryFilter {
 			continue
 		}
@@ -917,6 +931,9 @@ func (s *MongoGatewayStore) GetPlatformSkill(ctx context.Context, auth TokenAuth
 		return platformSkillRecord{}, err
 	}
 	rec := platformSkillFromMongo(doc.Skill, auth.UserID, isAdmin, true)
+	if err := applySkillDiskState(mongoSkillStorageRoot(s.dataDir), &rec, true); err != nil {
+		return platformSkillRecord{}, err
+	}
 	if !isAdmin && rec.Scope != "system" && rec.OwnerID != auth.UserID {
 		return platformSkillRecord{}, sql.ErrNoRows
 	}
@@ -955,6 +972,11 @@ func (s *MongoGatewayStore) UpsertPlatformSkill(ctx context.Context, rec platfor
 	files := rec.Files
 	if files == nil {
 		files = []platformSkillFile{}
+	}
+	if root := mongoSkillStorageRoot(s.dataDir); root != "" {
+		if _, err := writeSkillFilesToRoot(root, rec.Slug, rec.SkillMD, files); err != nil {
+			return rec, err
+		}
 	}
 	status := "disabled"
 	if rec.Enabled {
@@ -1074,6 +1096,9 @@ func (s *MongoGatewayStore) DeletePlatformSkill(ctx context.Context, slug string
 		{Key: "kind", Value: "platform_skill_target_binding"},
 		{Key: "binding.skill_slug", Value: slug},
 	})
+	if root := mongoSkillStorageRoot(s.dataDir); root != "" && skillSlugPattern.MatchString(slug) {
+		_ = os.RemoveAll(filepath.Join(root, slug))
+	}
 	return nil
 }
 
@@ -1293,6 +1318,9 @@ func (s *MongoGatewayStore) ListAgentReconcileSkills(ctx context.Context, cluste
 		isBound := bound[sk.Slug]
 		if sk.Enabled && (isBound || (sk.Scope == "custom" && mode == skillTargetModeAll)) {
 			rec := platformSkillFromMongo(sk, sysAuth.UserID, true, true)
+			if err := applySkillDiskState(mongoSkillStorageRoot(s.dataDir), &rec, true); err != nil {
+				return nil, nil, err
+			}
 			single := []platformSkillRecord{rec}
 			s.hydrateSkillTargetPolicies(ctx, sysAuth, true, single)
 			toMount = append(toMount, single[0])
