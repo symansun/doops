@@ -401,12 +401,14 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 							Detail: fmt.Sprintf("目标 %s/%s 当前离线，无法下发巡检任务", t.Cluster, t.Instance),
 						}},
 					})
-					allSnapshots = append(allSnapshots, monitorResourceSnapshot{
-						Cluster: t.Cluster, Instance: t.Instance,
-						AssetID: assetID, AssetName: assetName, AssetKind: assetKind,
-						Strategy: strategy, CollectorMethod: collectorMethod,
-						CollectedAtMs: nowMs, RunID: runID, Status: "offline",
-					})
+					if assetKind != "skill" || assetID == "inspect-host" {
+						allSnapshots = append(allSnapshots, monitorResourceSnapshot{
+							Cluster: t.Cluster, Instance: t.Instance,
+							AssetID: assetID, AssetName: assetName, AssetKind: assetKind,
+							Strategy: strategy, CollectorMethod: collectorMethod,
+							CollectedAtMs: nowMs, RunID: runID, Status: "offline",
+						})
+					}
 				}
 				if hasCommand {
 					appendOffline("shell-command", "自定义命令巡检", "command", "command", "shell_command")

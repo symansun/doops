@@ -187,6 +187,58 @@ if not os_id:
     os_ver = major_minor(platform.release())
 os_tag_val = f"{os_id}-{major_minor(os_ver)}" if (os_id and major_minor(os_ver)) else os_id
 
+def _read_proc_pid_ports():
+    inode_ports = {}
+    readable = False
+    for path in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                readable = True
+                lines = f.read().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            cols = line.split()
+            if len(cols) < 10 or cols[3].upper() != "0A" or ":" not in cols[1]:
+                continue
+            try:
+                port = str(int(cols[1].split(":", 1)[1], 16))
+            except ValueError:
+                continue
+            inode = cols[9]
+            if inode and inode != "0":
+                inode_ports.setdefault(inode, set()).add(port)
+    if not readable:
+        return False, {}
+    out_ports = {}
+    if not inode_ports or not os.path.isdir("/proc"):
+        return True, out_ports
+    try:
+        entries = list(os.scandir("/proc"))
+    except OSError:
+        return True, out_ports
+    for entry in entries:
+        if not entry.name.isdigit():
+            continue
+        fd_dir = os.path.join("/proc", entry.name, "fd")
+        try:
+            fds = os.scandir(fd_dir)
+        except OSError:
+            continue
+        try:
+            for fd in fds:
+                try:
+                    target = os.readlink(fd.path)
+                except OSError:
+                    continue
+                if target.startswith("socket:[") and target.endswith("]"):
+                    inode = target[8:-1]
+                    if inode in inode_ports:
+                        out_ports.setdefault(entry.name, set()).update(inode_ports[inode])
+        finally:
+            fds.close()
+    return True, out_ports
+
 # --- 2. Listening ports mapped to PID ---
 pid_ports = {}
 port_tool = None
@@ -211,7 +263,12 @@ elif shutil.which("netstat"):
             if pm and pidm:
                 pid_ports.setdefault(pidm.group(1), set()).add(pm.group(1))
 else:
-    coverage_gaps.append("未检测到 ss/netstat，无法关联进程监听端口（不影响进程与元数据识别）")
+    proc_ok, proc_pid_ports = _read_proc_pid_ports()
+    if proc_ok:
+        port_tool = "procfs"
+        pid_ports = proc_pid_ports
+    else:
+        coverage_gaps.append("未检测到 ss/netstat 且无法读取 /proc/net/tcp，无法关联进程监听端口（不影响进程与元数据识别）")
 
 # --- 3. Local version helper cache ---
 ver_cache = {}

@@ -1290,3 +1290,153 @@ func TestPersistMonitorRunBridgesGenericSeriesEnvelopeToAssetMonitor(t *testing.
 		t.Fatalf("expected sample value 4.5, got %v", sampleVal)
 	}
 }
+
+func TestBuildMonitorOverviewFiltersZombieMetriclessSkillSnapshots(t *testing.T) {
+	f := monitorEngineFixture(t)
+	inventoryTestAgent(t, f, "local")
+	ctx := context.Background()
+	now := time.Now().UTC().UnixMilli()
+
+	var adminUserID string
+	if err := f.store.db.QueryRow(`SELECT user_id FROM tokens WHERE id=?`, f.admin.ID).Scan(&adminUserID); err != nil {
+		t.Fatalf("resolve admin user_id: %v", err)
+	}
+	auth := TokenAuth{UserID: adminUserID, TokenID: f.admin.ID}
+
+	// Register an actually offline target too, to confirm genuine offline inspect-host
+	// snapshots remain visible while zombie non-telemetry skill snapshots are filtered.
+	if _, err := f.store.db.Exec(`INSERT INTO agent_status(cluster,instance,status,updated_at) VALUES('dev','offline-node','offline','now')`); err != nil {
+		t.Fatalf("seed offline agent: %v", err)
+	}
+
+	cpu := 15.0
+	tx, err := f.store.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	for _, snap := range []monitorResourceSnapshot{
+		{
+			Cluster: "dev", Instance: "local", AssetID: "inspect-host", AssetName: "local",
+			AssetKind: "skill", Strategy: "skill:inspect-host", CollectorMethod: "agent_skill",
+			CollectedAtMs: now, Status: "pass", CPUPercent: &cpu,
+		},
+		{
+			Cluster: "dev", Instance: "local", AssetID: "inspect-k8s-cluster", AssetName: "k8s",
+			AssetKind: "skill", Strategy: "skill:inspect-k8s-cluster", CollectorMethod: "agent_skill",
+			CollectedAtMs: now - 3600_000, Status: "offline",
+		},
+		{
+			Cluster: "dev", Instance: "local", AssetID: "qianxin-nbm-audit", AssetName: "nbm",
+			AssetKind: "skill", Strategy: "skill:qianxin-nbm-audit", CollectorMethod: "agent_skill",
+			CollectedAtMs: now - 3600_000, Status: "offline",
+		},
+		{
+			Cluster: "dev", Instance: "local", AssetID: "gpu-governance", AssetName: "gpu",
+			AssetKind: "skill", Strategy: "skill:gpu-governance", CollectorMethod: "agent_skill",
+			CollectedAtMs: now - 3600_000, Status: "pass",
+		},
+		{
+			Cluster: "dev", Instance: "offline-node", AssetID: "inspect-host", AssetName: "offline-node",
+			AssetKind: "skill", Strategy: "skill:inspect-host", CollectorMethod: "agent_skill",
+			CollectedAtMs: now - 10_000, Status: "offline",
+		},
+	} {
+		if err := insertMonitorResourceSnapshot(ctx, tx, "run_zombie_filter", snap); err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("insert snapshot %s: %v", snap.AssetID, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit snapshots: %v", err)
+	}
+
+	ov, err := f.hub.BuildMonitorOverview(ctx, auth, "1h", "", "", "")
+	if err != nil {
+		t.Fatalf("BuildMonitorOverview: %v", err)
+	}
+	if len(ov.Resources) != 2 {
+		t.Fatalf("expected 2 resources (1 online inspect-host + 1 genuine offline inspect-host), got %d: %+v", len(ov.Resources), ov.Resources)
+	}
+	if ov.Summary.CoveredAssets != 1 || ov.Summary.OfflineAssets != 1 || ov.Summary.TotalAssets != 2 {
+		t.Fatalf("unexpected overview summary: %+v", ov.Summary)
+	}
+}
+
+func TestInspectK8sClusterNamespaceScopedFallback(t *testing.T) {
+	shimDir := t.TempDir()
+	kubectlShim := filepath.Join(shimDir, "kubectl")
+	shimBody := `#!/usr/bin/env sh
+cmd="$*"
+case "$cmd" in
+  *"get nodes"*)
+    echo 'Error from server (Forbidden): nodes is forbidden: User "system:serviceaccount:demo-ns:doops-agent" cannot list resource "nodes" in API group "" at the cluster scope' >&2
+    exit 1
+    ;;
+  *"get pods -n demo-ns"*)
+    echo '{"items":[{"metadata":{"namespace":"demo-ns","name":"web-0"},"status":{"phase":"Running","containerStatuses":[{"restartCount":0}]}}]}'
+    ;;
+  *"get deployments,statefulsets,daemonsets -n demo-ns"*)
+    echo '{"items":[{"kind":"Deployment","metadata":{"namespace":"demo-ns","name":"web"},"spec":{"replicas":1},"status":{"readyReplicas":1,"availableReplicas":1,"updatedReplicas":1}}]}'
+    ;;
+  *"top pods -n demo-ns"*)
+    echo 'web-0 25m 64Mi'
+    ;;
+  *"get pvc -n demo-ns"*|*"get events -n demo-ns"*|*"get jobs,cronjobs -n demo-ns"*|*"get services -n demo-ns"*|*"get ingresses -n demo-ns"*)
+    echo '{"items":[]}'
+    ;;
+  *)
+    echo "unexpected kubectl args: $cmd" >&2
+    exit 1
+    ;;
+esac
+`
+	if err := os.WriteFile(kubectlShim, []byte(shimBody), 0o755); err != nil {
+		t.Fatalf("write kubectl shim: %v", err)
+	}
+	scriptPath := filepath.Join("skills_builtin", "inspect-k8s-cluster", "scripts", "inspect.sh")
+	cmd := exec.Command("sh", scriptPath)
+	cmd.Env = append(os.Environ(),
+		"PATH="+shimDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"POD_NAMESPACE=demo-ns",
+		"DOOPS_TARGET_CLUSTER=zheyin",
+		"DOOPS_TARGET_INSTANCE=yingong",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("inspect-k8s-cluster failed: %v\n%s", err, string(out))
+	}
+	parsed := extractInspectionArtifact(string(out), "inspect-k8s-cluster", "inspection")
+	if parsed.Format != "markdown+json" || len(parsed.JSON) == 0 {
+		t.Fatalf("expected markdown+json artifact, got format=%q raw=%s", parsed.Format, string(out))
+	}
+	var payload struct {
+		Status   string                    `json:"status"`
+		Summary  string                    `json:"summary"`
+		Checks   []api.MonitorInspectCheck `json:"checks"`
+		PodUsage []struct {
+			Namespace string `json:"namespace"`
+			Pod       string `json:"pod"`
+		} `json:"pod_usage"`
+	}
+	if err := json.Unmarshal(parsed.JSON, &payload); err != nil {
+		t.Fatalf("unmarshal artifact json: %v", err)
+	}
+	if payload.Status != "pass" {
+		t.Fatalf("expected pass status on healthy scoped namespace, got %q summary=%q checks=%+v", payload.Status, payload.Summary, payload.Checks)
+	}
+	if !strings.Contains(payload.Summary, "命名空间 demo-ns") {
+		t.Fatalf("expected summary to mention demo-ns, got %q", payload.Summary)
+	}
+	var hasScopeCheck bool
+	for _, c := range payload.Checks {
+		if c.ID == "k8s.scope" && c.Status == "pass" && strings.Contains(c.Value, "demo-ns") {
+			hasScopeCheck = true
+		}
+	}
+	if !hasScopeCheck {
+		t.Fatalf("expected k8s.scope check in %+v", payload.Checks)
+	}
+	if len(payload.PodUsage) != 1 || payload.PodUsage[0].Namespace != "demo-ns" || payload.PodUsage[0].Pod != "web-0" {
+		t.Fatalf("unexpected scoped pod_usage: %+v", payload.PodUsage)
+	}
+}

@@ -1268,6 +1268,9 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 		}
 		snap.Online = liveTargets[tunnelKey(snap.Cluster, snap.Instance)]
 		snap.Stale = toMs-snap.CollectedAtMs > 15*60*1000
+		if snap.AssetKind == "skill" && !monitorSnapshotHasTelemetry(snap) && (!isMonitorHostSkillSnapshot(snap) || snap.Online) {
+			continue
+		}
 		filteredResources = append(filteredResources, snap)
 	}
 	resources = filteredResources
@@ -1435,6 +1438,28 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 		ThresholdAlerts: thresholdAlerts,
 		RecentRuns:      recentRuns,
 	}, nil
+}
+
+func monitorSnapshotHasTelemetry(s monitorResourceSnapshot) bool {
+	return s.CPUCores != nil ||
+		s.CPUTotalCores != nil ||
+		s.CPUPercent != nil ||
+		s.MemoryUsedBytes != nil ||
+		s.MemoryTotalBytes != nil ||
+		s.MemoryPercent != nil ||
+		s.DiskUsedBytes != nil ||
+		s.DiskTotalBytes != nil ||
+		s.DiskPercent != nil ||
+		s.NetBytesPerSec != nil ||
+		s.DiskIOPS != nil ||
+		s.DiskLatencyMs != nil ||
+		s.GPUPercent != nil ||
+		s.ResponseTimeMs != nil ||
+		s.ErrorRate != nil ||
+		s.ActiveConnections != nil ||
+		s.RequestsPerSec != nil ||
+		s.UptimeSeconds != nil ||
+		s.Load1m != nil
 }
 
 func isMonitorHostSkillSnapshot(r monitorResourceSnapshot) bool {

@@ -116,6 +116,48 @@ def run(cmd, timeout=8):
     except Exception as e:
         return 1, str(e)
 
+def _decode_proc_addr(hex_addr_port, ipv6=False):
+    if ":" not in hex_addr_port:
+        return None
+    addr_hex, port_hex = hex_addr_port.split(":", 1)
+    try:
+        port = int(port_hex, 16)
+    except ValueError:
+        return None
+    try:
+        raw = bytes.fromhex(addr_hex)
+        if not ipv6 and len(raw) == 4:
+            ip = socket.inet_ntop(socket.AF_INET, raw[::-1])
+            return f"{ip}:{port}"
+        if ipv6 and len(raw) == 16:
+            reordered = b"".join(raw[i:i+4][::-1] for i in range(0, 16, 4))
+            ip = socket.inet_ntop(socket.AF_INET6, reordered)
+            return f"[{ip}]:{port}"
+    except Exception:
+        return f":{port}"
+    return f":{port}"
+
+def _read_proc_listen_addrs():
+    addrs = []
+    seen = set()
+    readable = False
+    for path, ipv6 in (("/proc/net/tcp", False), ("/proc/net/tcp6", True)):
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                readable = True
+                lines = f.read().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            cols = line.split()
+            if len(cols) < 4 or cols[3].upper() != "0A":
+                continue
+            addr = _decode_proc_addr(cols[1], ipv6=ipv6)
+            if addr and addr not in seen:
+                seen.add(addr)
+                addrs.append({"state": "LISTEN", "local_address": addr})
+    return readable, addrs
+
 listeners = []
 listener_tool = "ss" if shutil.which("ss") else ("netstat" if shutil.which("netstat") else None)
 listener_note = ""
@@ -139,7 +181,12 @@ elif listener_tool == "netstat":
     else:
         listener_note = "netstat 执行失败：%s" % out[:160]
 else:
-    listener_note = "未找到 ss 或 netstat，无法枚举本机 TCP 监听端口"
+    proc_ok, proc_listeners = _read_proc_listen_addrs()
+    if proc_ok:
+        listener_tool = "procfs"
+        listeners = proc_listeners
+    else:
+        listener_note = "未找到 ss 或 netstat，且无法读取 /proc/net/tcp，无法枚举本机 TCP 监听端口"
 
 listener_st = "pass" if (listener_tool and not listener_note) else "warning"
 checks = [

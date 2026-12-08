@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.125] — 2026-12-08
+
+### Fixed
+
+- **修正全网概览（`BuildMonitorOverview`）历史无指标 Skill 僵尸快照导致的覆盖度失真**：过滤无任何资源/时序指标字段的历史 `skill` 类离线/空快照，并停止为非主机采集型 Skill 生成离线僵尸快照，恢复「全网资源水位」在线覆盖数与离线资产数的真实统计（例如 `4/4` 全在线时不再虚报 `4/11` 与 `offline_assets: 6`）。
+- **补齐无 `ss`/`netstat` 环境下的 `/proc/net/tcp` 端口与进程回退采集**：在 `inspect-app-web`、`inspect-proxy-evasion` 与 `machine-workload-discovery` 脚本中加入纯 Python `/proc/net/tcp` + `/proc/net/tcp6`（含 `/proc/<pid>/fd` socket inode 关联）回退逻辑，消除精简容器镜像缺少 `ss`/`netstat` 时的监听端口采集缺口；同步在 `backend/Dockerfile.base.light` 补齐 `iproute2`。
+- **支持 `inspect-k8s-cluster` 在命名空间级受限 RBAC 下的平滑降级巡检**：当 `kubectl get nodes` 返回 `Forbidden` 时自动探测自身 Pod 所在命名空间并降级执行 `-n <namespace>` 范围内的 Pod、Deployment/StatefulSet/DaemonSet、PVC、Service、Ingress、Warning 事件与 `kubectl top pods` 巡检，显式报告 `k8s.scope` 权限范围而非整体报错中止。
+
 ## [0.3.124] — 2026-12-08
 
 ### Fixed

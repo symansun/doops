@@ -182,51 +182,73 @@ def parse_quantity(tok):
     except ValueError:
         return None
 
-def collect_usage():
+def _detect_own_namespace():
+    ns_path = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
+    try:
+        with open(ns_path, "r", encoding="utf-8", errors="replace") as f:
+            val = f.read().strip()
+            if val:
+                return val
+    except OSError:
+        pass
+    return os.environ.get("POD_NAMESPACE", "").strip()
+
+def collect_usage(scope_ns=None):
     """metrics-server 实时用量（kubectl top）。返回 (nodes, pods_agg, reason)；reason 说明缺哪一步。"""
-    out, err = krun(["top", "nodes", "--no-headers"])
-    if out is None:
-        return [], None, "kubectl top nodes 失败：%s（metrics-server 未安装或当前身份无权限）" % err[:160]
     nodes_use = []
-    for line in out.splitlines():
-        parts = line.split()
-        if len(parts) < 4:
-            continue
-        try:
-            nodes_use.append({
-                "node": parts[0],
-                "cpu_millicores": parse_cpu_millicores(parts[1]),
-                "cpu_percent": float(parts[2].rstrip("%")) if len(parts) > 2 else None,
-                "memory_bytes": parse_mem_bytes(parts[3]),
-                "memory_percent": float(parts[4].rstrip("%")) if len(parts) > 4 else None,
-            })
-        except ValueError:
-            continue
-    if not nodes_use:
-        return [], None, "kubectl top nodes 输出无法解析（metrics-server 返回格式异常）"
-    pout, perr = krun(["top", "pods", "-A", "--no-headers"])
-    if pout is None:
-        return nodes_use, None, "kubectl top pods 失败：%s（节点用量已采集，Pod 用量缺失）" % perr[:160]
+    if scope_ns:
+        pout, perr = krun(["top", "pods", "-n", scope_ns, "--no-headers"])
+        if pout is None:
+            return [], None, "kubectl top pods -n %s 失败：%s（metrics-server 未安装或当前身份无权限）" % (scope_ns, perr[:160])
+    else:
+        out, err = krun(["top", "nodes", "--no-headers"])
+        if out is None:
+            return [], None, "kubectl top nodes 失败：%s（metrics-server 未安装或当前身份无权限）" % err[:160]
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) < 4:
+                continue
+            try:
+                nodes_use.append({
+                    "node": parts[0],
+                    "cpu_millicores": parse_cpu_millicores(parts[1]),
+                    "cpu_percent": float(parts[2].rstrip("%")) if len(parts) > 2 else None,
+                    "memory_bytes": parse_mem_bytes(parts[3]),
+                    "memory_percent": float(parts[4].rstrip("%")) if len(parts) > 4 else None,
+                })
+            except ValueError:
+                continue
+        if not nodes_use:
+            return [], None, "kubectl top nodes 输出无法解析（metrics-server 返回格式异常）"
+        pout, perr = krun(["top", "pods", "-A", "--no-headers"])
+        if pout is None:
+            return nodes_use, None, "kubectl top pods 失败：%s（节点用量已采集，Pod 用量缺失）" % perr[:160]
     agg = {"with_usage": 0, "cpu_millicores": 0, "memory_bytes": 0, "pods": [], "namespace_usage": []}
     pod_rows = []
     namespace_rows = {}
     for line in pout.splitlines():
         parts = line.split()
-        if len(parts) < 4:
-            continue
+        if scope_ns:
+            if len(parts) < 3:
+                continue
+            ns, pod_name, cpu_tok, mem_tok = scope_ns, parts[0], parts[1], parts[2]
+        else:
+            if len(parts) < 4:
+                continue
+            ns, pod_name, cpu_tok, mem_tok = parts[0], parts[1], parts[2], parts[3]
         try:
-            cpu_m = parse_cpu_millicores(parts[2])
-            mem_b = parse_mem_bytes(parts[3])
+            cpu_m = parse_cpu_millicores(cpu_tok)
+            mem_b = parse_mem_bytes(mem_tok)
             agg["cpu_millicores"] += cpu_m
             agg["memory_bytes"] += mem_b
             agg["with_usage"] += 1
             pod_rows.append({
-                "namespace": parts[0],
-                "pod": parts[1],
+                "namespace": ns,
+                "pod": pod_name,
                 "cpu_millicores": cpu_m,
                 "memory_bytes": mem_b,
             })
-            row = namespace_rows.setdefault(parts[0], {"namespace": parts[0], "cpu_millicores": 0, "memory_bytes": 0, "pod_count": 0})
+            row = namespace_rows.setdefault(ns, {"namespace": ns, "cpu_millicores": 0, "memory_bytes": 0, "pod_count": 0})
             row["cpu_millicores"] += cpu_m
             row["memory_bytes"] += mem_b
             row["pod_count"] += 1
@@ -241,8 +263,21 @@ def collect_usage():
     )
     return nodes_use, agg, ""
 
+namespace_scoped = False
+sa_ns = ""
+scope_args = ["-A"]
 nodes_doc, err = kget(["get", "nodes", "-o", "json"])
-if nodes_doc is None:
+if nodes_doc is None and "forbidden" in err.lower():
+    cand_ns = _detect_own_namespace()
+    if cand_ns:
+        scoped_pods_doc, scoped_pods_err = kget(["get", "pods", "-n", cand_ns, "-o", "json"])
+        if scoped_pods_doc is not None:
+            namespace_scoped = True
+            sa_ns = cand_ns
+            scope_args = ["-n", sa_ns]
+            pods_doc, pods_err = scoped_pods_doc, scoped_pods_err
+
+if nodes_doc is None and not namespace_scoped:
     payload = {
         "target": _target_identity(),
         "status": "warning",
@@ -255,13 +290,13 @@ if nodes_doc is None:
     emit(["## Kubernetes 集群巡检", "", "- 无法连接集群 API：`%s`" % err[:160]], payload)
     raise SystemExit(0)
 
-nodes = nodes_doc.get("items") or []
+nodes = (nodes_doc or {}).get("items") or []
 not_ready_nodes = []
 pressured_nodes = []
 node_capacity_cpu = 0
 node_capacity_memory = 0
 node_capacity_pods = 0
-node_capacity_complete = True
+node_capacity_complete = False if namespace_scoped else True
 for n in nodes:
     meta = n.get("metadata") or {}
     name = meta.get("name", "")
@@ -281,10 +316,13 @@ for n in nodes:
         node_capacity_memory += memory
         node_capacity_pods += pod_capacity
 
-namespaces_doc, namespaces_err = kget(["get", "namespaces", "-o", "json"])
-namespace_count = len((namespaces_doc or {}).get("items") or [])
-
-pods_doc, pods_err = kget(["get", "pods", "-A", "-o", "json"])
+if namespace_scoped:
+    namespaces_doc, namespaces_err = None, ""
+    namespace_count = 1
+else:
+    namespaces_doc, namespaces_err = kget(["get", "namespaces", "-o", "json"])
+    namespace_count = len((namespaces_doc or {}).get("items") or [])
+    pods_doc, pods_err = kget(["get", "pods", "-A", "-o", "json"])
 pods = (pods_doc or {}).get("items") or []
 bad_pods = []
 pending_pods = 0
@@ -309,7 +347,7 @@ for p in pods:
     if phase not in ("Running", "Succeeded") or restarts >= 5 or reason in ("CrashLoopBackOff", "OOMKilled", "ImagePullBackOff", "ErrImagePull"):
         bad_pods.append({"namespace": meta.get("namespace", ""), "pod": meta.get("name", ""), "phase": phase, "restarts": restarts, "reason": reason or phase, "status": "critical" if reason in ("CrashLoopBackOff", "OOMKilled") else "warning"})
 
-wl_doc, wl_err = kget(["get", "deployments,statefulsets,daemonsets", "-A", "-o", "json"])
+wl_doc, wl_err = kget(["get", "deployments,statefulsets,daemonsets"] + scope_args + ["-o", "json"])
 workloads = ((wl_doc or {}).get("items") or [])
 
 def controller_inventory_row(w):
@@ -372,18 +410,18 @@ unready_wl = [
     if row["status"] == "warning"
 ]
 
-pvc_doc, pvc_err = kget(["get", "pvc", "-A", "-o", "json"])
+pvc_doc, pvc_err = kget(["get", "pvc"] + scope_args + ["-o", "json"])
 pvcs = ((pvc_doc or {}).get("items") or [])
 unbound_pvcs = [f"{(x.get('metadata') or {}).get('namespace','')}/{(x.get('metadata') or {}).get('name','')}" for x in pvcs if (x.get("status") or {}).get("phase") != "Bound"]
 
-ev_doc, ev_err = kget(["get", "events", "-A", "--field-selector", "type=Warning", "-o", "json"])
+ev_doc, ev_err = kget(["get", "events"] + scope_args + ["--field-selector", "type=Warning", "-o", "json"])
 warn_events = len((ev_doc or {}).get("items") or [])
 
-workload_extra_doc, workload_extra_err = kget(["get", "jobs,cronjobs", "-A", "-o", "json"])
+workload_extra_doc, workload_extra_err = kget(["get", "jobs,cronjobs"] + scope_args + ["-o", "json"])
 workload_extra = (workload_extra_doc or {}).get("items") or []
-services_doc, services_err = kget(["get", "services", "-A", "-o", "json"])
+services_doc, services_err = kget(["get", "services"] + scope_args + ["-o", "json"])
 services = (services_doc or {}).get("items") or []
-ingresses_doc, ingresses_err = kget(["get", "ingresses", "-A", "-o", "json"])
+ingresses_doc, ingresses_err = kget(["get", "ingresses"] + scope_args + ["-o", "json"])
 ingresses = (ingresses_doc or {}).get("items") or []
 collection_errors = []
 for resource, error in (
@@ -449,7 +487,7 @@ pvc_st = "warning" if unbound_pvcs else "pass"
 overall = "critical" if "critical" in (node_st, pod_st) else ("warning" if "warning" in (node_st, pod_st, wl_st, pvc_st) else "pass")
 
 # metrics-server 实时用量（k8s.metrics）：不可用时只记 check 原因，不改集群健康结论（overall 只由四类资源状态决定）
-usage_nodes, usage_pods, usage_err = collect_usage()
+usage_nodes, usage_pods, usage_err = collect_usage(sa_ns if namespace_scoped else None)
 namespace_status = {}
 for pod in pods:
     meta = pod.get("metadata") or {}
@@ -498,28 +536,41 @@ if usage_pods:
         usage_metrics.append({"key": "pod_mem_pct", "label": "Pod 内存占可分配量", "value": round(usage_pods["memory_bytes"] / node_capacity_memory * 100, 1), "unit": "%", "status": "pass"})
 if usage_err:
     usage_chk = {"id": "k8s.metrics", "name": "metrics-server 实时用量", "category": "resource", "status": "warning", "value": "unavailable", "detail": usage_err[:240]}
+elif namespace_scoped:
+    usage_top = "；".join("%s CPU %dm、内存 %s" % (p["pod"], p["cpu_millicores"], p["memory_bytes"]) for p in (usage_pods or {}).get("pods", [])[:3])
+    usage_chk = {"id": "k8s.metrics", "name": "metrics-server 实时用量", "category": "resource", "status": "pass", "value": "%d Pod（命名空间 %s）" % ((usage_pods or {}).get("with_usage", 0), sa_ns), "detail": usage_top or ("命名空间 %s 无有用量 Pod" % sa_ns)}
 else:
     usage_top = "；".join("%s CPU %dm/%s%%、内存 %s/%s%%" % (n["node"], n["cpu_millicores"], n["cpu_percent"] if n["cpu_percent"] is not None else "-", n["memory_bytes"], n["memory_percent"] if n["memory_percent"] is not None else "-") for n in usage_nodes[:3])
     usage_chk = {"id": "k8s.metrics", "name": "metrics-server 实时用量", "category": "resource", "status": "pass", "value": "%d 节点 / %d Pod" % (len(usage_nodes), (usage_pods or {}).get("with_usage", 0)), "detail": usage_top}
 
-checks = [
-    {"id": "k8s.nodes", "name": "节点 Ready 状态", "category": "availability", "status": node_st, "value": f"{len(nodes)-len(not_ready_nodes)}/{len(nodes)} Ready", "detail": "全部节点就绪" if not not_ready_nodes else "异常节点：" + ", ".join(not_ready_nodes[:10])},
-    {"id": "k8s.pressure", "name": "节点资源压力", "category": "resource", "status": "warning" if pressured_nodes else "pass", "value": f"{len(pressured_nodes)} 个有压力", "detail": "未发现 Memory/Disk/PID 压力" if not pressured_nodes else "压力节点：" + ", ".join(pressured_nodes[:10])},
+if namespace_scoped:
+    checks = [
+        {"id": "k8s.scope", "name": "集群访问权限范围", "category": "availability", "status": "pass", "value": f"命名空间级 ({sa_ns})", "detail": f"当前 ServiceAccount 仅授权命名空间 {sa_ns}，已自动降级为命名空间级巡检（跳过集群级 Node 列表）"},
+    ]
+else:
+    checks = [
+        {"id": "k8s.nodes", "name": "节点 Ready 状态", "category": "availability", "status": node_st, "value": f"{len(nodes)-len(not_ready_nodes)}/{len(nodes)} Ready", "detail": "全部节点就绪" if not not_ready_nodes else "异常节点：" + ", ".join(not_ready_nodes[:10])},
+        {"id": "k8s.pressure", "name": "节点资源压力", "category": "resource", "status": "warning" if pressured_nodes else "pass", "value": f"{len(pressured_nodes)} 个有压力", "detail": "未发现 Memory/Disk/PID 压力" if not pressured_nodes else "压力节点：" + ", ".join(pressured_nodes[:10])},
+    ]
+checks.extend([
     {"id": "k8s.pods", "name": "异常与高重启 Pod", "category": "workload", "status": pod_st, "value": f"{len(bad_pods)}/{len(pods)} 异常", "detail": "未发现异常 Pod" if not bad_pods else f"发现 {len(bad_pods)} 个异常或高重启 Pod"},
     {"id": "k8s.workloads", "name": "控制器副本就绪", "category": "workload", "status": wl_st, "value": f"{len(unready_wl)} 个未就绪", "detail": "全部 Deployment/StatefulSet/DaemonSet 副本一致" if not unready_wl else f"{len(unready_wl)} 个控制器副本不足"},
     {"id": "k8s.pvc", "name": "PVC 绑定状态", "category": "storage", "status": pvc_st, "value": f"{len(unbound_pvcs)} 未绑定", "detail": "全部 PVC 已 Bound" if not unbound_pvcs else ", ".join(unbound_pvcs[:8])},
-    {"id": "k8s.events", "name": "Warning 事件数", "category": "events", "status": "warning" if warn_events > 20 else "pass", "value": str(warn_events), "detail": f"集群当前 Warning 事件 {warn_events} 条"},
+    {"id": "k8s.events", "name": "Warning 事件数", "category": "events", "status": "warning" if warn_events > 20 else "pass", "value": str(warn_events), "detail": f"当前 Warning 事件 {warn_events} 条"},
     usage_chk,
-]
+])
 checks.append({
     "id": "k8s.asset_collection",
     "name": "集群资产采集完整性",
     "category": "availability",
     "status": "warning" if collection_errors else "pass",
     "value": "%d 类资源采集失败" % len(collection_errors) if collection_errors else "全部资源类型已采集",
-    "detail": "；".join("%s：%s" % (x["resource"], x["detail"]) for x in collection_errors[:8]) if collection_errors else "节点、命名空间、工作负载、Pod、PVC、Service、Ingress 与 Warning 事件均已读取",
+    "detail": "；".join("%s：%s" % (x["resource"], x["detail"]) for x in collection_errors[:8]) if collection_errors else ("已采集命名空间 %s 内工作负载、Pod、PVC、Service、Ingress 与 Warning 事件" % sa_ns if namespace_scoped else "节点、命名空间、工作负载、Pod、PVC、Service、Ingress 与 Warning 事件均已读取"),
 })
-summary = f"K8s 集群：{len(nodes)} 节点（{len(not_ready_nodes)} 异常），{len(pods)} Pod（{len(bad_pods)} 异常），{len(unready_wl)} 控制器未就绪，{warn_events} 条 Warning 事件"
+if namespace_scoped:
+    summary = f"K8s 命名空间 {sa_ns}（受限视图）：{len(pods)} Pod（{len(bad_pods)} 异常），{len(unready_wl)} 控制器未就绪，{warn_events} 条 Warning 事件"
+else:
+    summary = f"K8s 集群：{len(nodes)} 节点（{len(not_ready_nodes)} 异常），{len(pods)} Pod（{len(bad_pods)} 异常），{len(unready_wl)} 控制器未就绪，{warn_events} 条 Warning 事件"
 
 payload = {
     "target": _target_identity(),
@@ -604,6 +655,11 @@ if node_capacity_complete:
         {"key": "k8s_allocatable_pods", "label": "可分配 Pod 容量", "value": node_capacity_pods, "unit": "", "status": "pass"},
     ])
 finish(payload)
-usage_line = "- 实时用量：%s" % ("未采集（%s）" % usage_err[:160] if usage_err else "%d 节点 / %d Pod 有用量数据，节点 CPU 合计 %dm、内存合计 %s" % (len(usage_nodes), (usage_pods or {}).get("with_usage", 0), sum(n["cpu_millicores"] for n in usage_nodes), sum(n["memory_bytes"] for n in usage_nodes)))
+if usage_err:
+    usage_line = "- 实时用量：未采集（%s）" % usage_err[:160]
+elif namespace_scoped:
+    usage_line = "- 实时用量：%d Pod 有用量数据，Pod CPU 合计 %dm、内存合计 %s" % ((usage_pods or {}).get("with_usage", 0), (usage_pods or {}).get("cpu_millicores", 0), (usage_pods or {}).get("memory_bytes", 0))
+else:
+    usage_line = "- 实时用量：%d 节点 / %d Pod 有用量数据，节点 CPU 合计 %dm、内存合计 %s" % (len(usage_nodes), (usage_pods or {}).get("with_usage", 0), sum(n["cpu_millicores"] for n in usage_nodes), sum(n["memory_bytes"] for n in usage_nodes))
 emit(["## Kubernetes 集群巡检", "", "- %s" % summary, usage_line], payload)
 PY

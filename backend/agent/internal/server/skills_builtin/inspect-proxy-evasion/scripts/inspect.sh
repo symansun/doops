@@ -141,6 +141,26 @@ for line in ps_out.splitlines():
             suspect_procs.append({"pid": pid, "comm": comm, "matched": kw, "status": "critical"})
             break
 
+def _read_proc_listen_ports():
+    ports = []
+    readable = False
+    for path in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                readable = True
+                lines = f.read().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            cols = line.split()
+            if len(cols) < 4 or cols[3].upper() != "0A" or ":" not in cols[1]:
+                continue
+            try:
+                ports.append(str(int(cols[1].split(":", 1)[1], 16)))
+            except ValueError:
+                continue
+    return readable, ports
+
 open_proxy_ports = []
 if shutil.which("ss"):
     port_tool = "ss"
@@ -151,16 +171,24 @@ elif shutil.which("netstat"):
 else:
     port_tool = None
     port_rc, port_out = 1, ""
-if not port_tool:
-    port_note = "未找到 ss 或 netstat，监听端口线索未采集"
-elif port_rc != 0:
-    port_note = "%s 执行失败（rc=%d），监听端口线索未采集" % (port_tool, port_rc)
+if port_tool:
+    if port_rc != 0:
+        port_note = "%s 执行失败（rc=%d），监听端口线索未采集" % (port_tool, port_rc)
+    else:
+        port_note = ""
+        for line in port_out.splitlines():
+            for m in re.findall(r":(\d+)\b", line):
+                if m in PROXY_PORTS and m not in [x["port"] for x in open_proxy_ports]:
+                    open_proxy_ports.append({"port": m, "status": "warning"})
 else:
-    port_note = ""
-for line in port_out.splitlines():
-    for m in re.findall(r":(\d+)\b", line):
-        if m in PROXY_PORTS and m not in [x["port"] for x in open_proxy_ports]:
-            open_proxy_ports.append({"port": m, "status": "warning"})
+    proc_ok, proc_ports = _read_proc_listen_ports()
+    if proc_ok:
+        port_note = ""
+        for m in proc_ports:
+            if m in PROXY_PORTS and m not in [x["port"] for x in open_proxy_ports]:
+                open_proxy_ports.append({"port": m, "status": "warning"})
+    else:
+        port_note = "未找到 ss 或 netstat 且无法读取 /proc/net/tcp，监听端口线索未采集"
 
 proxy_envs = []
 for k in ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
