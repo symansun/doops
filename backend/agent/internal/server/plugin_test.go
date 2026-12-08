@@ -148,16 +148,17 @@ func TestBuiltinL2ManifestsJSONInSync(t *testing.T) {
 // consulted by authorization, RPC, monitor execution, or skill dispatch code.
 func TestPluginTablesOnlyReadByPluginFiles(t *testing.T) {
 	allowed := map[string]bool{
-		"plugin_store.go":                 true,
-		"plugin_catalog.go":               true,
-		"plugin_http.go":                  true,
-		"gateway_store_schema.go":         true,
-		"gateway_mysql_schema.go":         true,
-		"gateway_store_mysql_runtime.go":  true,
-		"gateway_mysql_copy.go":           true,
-		"gateway_mongo_source_mapping.go": true,
-		"gateway_mongo_store.go":          true,
-		"gateway_mongo_skills_store.go":   true,
+		"plugin_store.go":                    true,
+		"plugin_catalog.go":                  true,
+		"plugin_http.go":                     true,
+		"gateway_store_schema.go":            true,
+		"gateway_mysql_schema.go":            true,
+		"gateway_store_mysql_runtime.go":     true,
+		"gateway_mysql_copy.go":              true,
+		"gateway_mongo_source_mapping.go":    true,
+		"gateway_mongo_migration_runtime.go": true,
+		"gateway_mongo_store.go":             true,
+		"gateway_mongo_skills_store.go":      true,
 	}
 	entries, err := os.ReadDir(".")
 	if err != nil {
