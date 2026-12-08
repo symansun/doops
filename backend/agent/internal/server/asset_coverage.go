@@ -123,6 +123,33 @@ func coverageQuery(r *http.Request) (url.Values, error) {
 	}
 	return q, nil
 }
+
+type assetCoverageStore interface {
+	RunCoverageTransaction(r *http.Request, auth TokenAuth, q url.Values, req coverageRequest, audit int64, parseErr error) (coverageReport, error)
+}
+
+type sqlAssetCoverageStore struct {
+	s *GatewayStore
+}
+
+func resolveAssetCoverageStore(h *GatewayHub) assetCoverageStore {
+	rt := hubRuntimeStore(h)
+	if cs, ok := rt.(assetCoverageStore); ok {
+		return cs
+	}
+	if h != nil && h.store != nil {
+		return sqlAssetCoverageStore{s: h.store}
+	}
+	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
+		return sqlAssetCoverageStore{s: sqlStore}
+	}
+	return nil
+}
+
+func (r sqlAssetCoverageStore) RunCoverageTransaction(reqHTTP *http.Request, auth TokenAuth, q url.Values, req coverageRequest, audit int64, parseErr error) (coverageReport, error) {
+	return r.s.coverageTransaction(reqHTTP, auth, q, req, audit, parseErr)
+}
+
 func (h *GatewayHub) HandleAssetCoverage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	auth, err := h.authenticateUser(r)
@@ -164,10 +191,18 @@ func (h *GatewayHub) HandleAssetCoverage(w http.ResponseWriter, r *http.Request)
 	if req.ClusterID != nil && (!inventoryKeyPattern.MatchString(*req.ClusterID) || !inventoryMetadata(*req.ClusterID)) {
 		parseErr = machineBadRequest("invalid_cluster_id", "集群编号无效")
 	}
-	s := h.store
+	store := resolveAssetCoverageStore(h)
+	if store == nil {
+		writeSQLStoreUnsupported(w, "asset_coverage_backend_unsupported")
+		return
+	}
 	var audit int64
 	var report coverageReport
 	if r.Method == http.MethodPost || q.Get("format") == "csv" {
+		if h.targetStore == nil {
+			writeSQLStoreUnsupported(w, "asset_coverage_backend_unsupported")
+			return
+		}
 		action := "export"
 		if r.Method == http.MethodPost {
 			action = "request"
@@ -175,10 +210,10 @@ func (h *GatewayHub) HandleAssetCoverage(w http.ResponseWriter, r *http.Request)
 				action = req.Action
 			}
 		}
-		audit, err = s.StartAudit(AuditEvent{Session: "asset-coverage", Action: GatewayAction("inventory:coverage:" + action)}.withAuth(auth))
+		audit, err = h.targetStore.StartAudit(AuditEvent{Session: "asset-coverage", Action: GatewayAction("inventory:coverage:" + action)}.withAuth(auth))
 	}
 	if err == nil {
-		report, err = s.coverageTransaction(r, auth, q, req, audit, parseErr)
+		report, err = store.RunCoverageTransaction(r, auth, q, req, audit, parseErr)
 	}
 	if err != nil {
 		problem := machineInventoryProblem{503, "coverage_unavailable", "覆盖率服务不可用，请检查数据库迁移和审计"}
@@ -186,12 +221,12 @@ func (h *GatewayHub) HandleAssetCoverage(w http.ResponseWriter, r *http.Request)
 		if errors.As(err, &known) {
 			problem = known
 		}
-		if audit != 0 {
+		if audit != 0 && h.targetStore != nil {
 			status := "error"
 			if problem.status == 403 {
 				status = "forbidden"
 			}
-			if s.FinishAudit(audit, AuditFinish{Status: status, Error: problem.code}) != nil {
+			if h.targetStore.FinishAudit(audit, AuditFinish{Status: status, Error: problem.code}) != nil {
 				problem = machineInventoryProblem{503, "audit_unavailable", "审计不可用"}
 			}
 		}

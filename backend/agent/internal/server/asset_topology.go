@@ -42,6 +42,42 @@ type assetTopology struct {
 	CanBind bool           `json:"can_bind"`
 }
 
+type assetTopologyStore interface {
+	ReadAssetTopology(ctx context.Context, auth TokenAuth, scope string) (assetTopology, error)
+	CurrentRuntimeStamp(ctx context.Context, auth TokenAuth, k runtimeKey) (runtimeStamp, error)
+	CommitRuntimeAction(ctx context.Context, auth TokenAuth, req runtimeRequest, start runtimeStamp, objects map[string]runtimeObject, session string, auditID int64) error
+}
+
+type sqlAssetTopologyStore struct {
+	s *GatewayStore
+}
+
+func resolveAssetTopologyStore(h *GatewayHub) assetTopologyStore {
+	rt := hubRuntimeStore(h)
+	if ts, ok := rt.(assetTopologyStore); ok {
+		return ts
+	}
+	if h != nil && h.store != nil {
+		return sqlAssetTopologyStore{s: h.store}
+	}
+	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
+		return sqlAssetTopologyStore{s: sqlStore}
+	}
+	return nil
+}
+
+func (r sqlAssetTopologyStore) ReadAssetTopology(ctx context.Context, auth TokenAuth, scope string) (assetTopology, error) {
+	return r.s.readAssetTopology(ctx, auth, scope)
+}
+
+func (r sqlAssetTopologyStore) CurrentRuntimeStamp(ctx context.Context, auth TokenAuth, k runtimeKey) (runtimeStamp, error) {
+	return currentRuntime(ctx, r.s.db, auth, k)
+}
+
+func (r sqlAssetTopologyStore) CommitRuntimeAction(ctx context.Context, auth TokenAuth, req runtimeRequest, start runtimeStamp, objects map[string]runtimeObject, session string, auditID int64) error {
+	return commitSQLRuntimeAction(ctx, r.s, auth, req, start, objects, session, auditID)
+}
+
 func (h *GatewayHub) HandleAssetTopology(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	auth, err := h.authenticateUser(r)
@@ -52,8 +88,13 @@ func (h *GatewayHub) HandleAssetTopology(w http.ResponseWriter, r *http.Request)
 	fail := func(status int, code string) {
 		writeDoopsError(w, status, "", doopsErrorResponse{Error: code, Code: code})
 	}
+	store := resolveAssetTopologyStore(h)
+	if store == nil {
+		writeSQLStoreUnsupported(w, "asset_topology_backend_unsupported")
+		return
+	}
 	if r.Method == http.MethodPost {
-		h.handleRuntimeTopology(w, r, auth)
+		h.handleRuntimeTopology(w, r, store, auth)
 		return
 	}
 	if r.Method != http.MethodGet {
@@ -67,7 +108,7 @@ func (h *GatewayHub) HandleAssetTopology(w http.ResponseWriter, r *http.Request)
 		fail(400, "invalid_topology_scope")
 		return
 	}
-	result, err := h.store.readAssetTopology(r.Context(), auth, id)
+	result, err := store.ReadAssetTopology(r.Context(), auth, id)
 	if errors.Is(err, errTopologyScope) {
 		fail(404, "topology_scope_not_found")
 		return

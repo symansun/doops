@@ -113,7 +113,7 @@ func parseRuntime(output, kind, namespace string, seen map[string]runtimeObject)
 	}
 	return nil
 }
-func (h *GatewayHub) collectRuntime(ctx context.Context, auth TokenAuth, k runtimeKey, start runtimeStamp, session string) (map[string]runtimeObject, error) {
+func (h *GatewayHub) collectRuntime(ctx context.Context, store assetTopologyStore, auth TokenAuth, k runtimeKey, start runtimeStamp, session string) (map[string]runtimeObject, error) {
 	agent := h.getAgent(k.Cluster, k.Instance)
 	if agent == nil || start.Status != "online" || agent.Generation != start.Generation {
 		return nil, inventoryFailure{503, "runtime_source_offline"}
@@ -122,7 +122,7 @@ func (h *GatewayHub) collectRuntime(ctx context.Context, auth TokenAuth, k runti
 	defer cancel()
 	objects := map[string]runtimeObject{}
 	for _, kind := range runtimeKinds {
-		stamp, err := currentRuntime(ctx, h.store.db, auth, k)
+		stamp, err := store.CurrentRuntimeStamp(ctx, auth, k)
 		if err != nil {
 			return nil, err
 		}
@@ -150,7 +150,7 @@ func (h *GatewayHub) collectRuntime(ctx context.Context, auth TokenAuth, k runti
 	}
 	return objects, nil
 }
-func (h *GatewayHub) handleRuntimeTopology(w http.ResponseWriter, r *http.Request, auth TokenAuth) {
+func (h *GatewayHub) handleRuntimeTopology(w http.ResponseWriter, r *http.Request, store assetTopologyStore, auth TokenAuth) {
 	var req runtimeRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
 	dec.DisallowUnknownFields()
@@ -158,17 +158,21 @@ func (h *GatewayHub) handleRuntimeTopology(w http.ResponseWriter, r *http.Reques
 		inventoryHTTPError(w, inventoryFailure{400, "invalid_runtime_request"})
 		return
 	}
+	if h.targetStore == nil {
+		inventoryHTTPError(w, inventoryFailure{501, "asset_topology_backend_unsupported"})
+		return
+	}
 	session := "runtime-" + randomHex(12)
-	auditID, err := h.store.StartAudit(AuditEvent{Cluster: req.Cluster, Instance: req.Instance, Action: GatewayAction("asset_topology:" + req.Action), Session: session, CommandSummary: req.AssetID + "/" + req.Namespace + " " + req.Application + " " + req.Workload}.withAuth(auth))
+	auditID, err := h.targetStore.StartAudit(AuditEvent{Cluster: req.Cluster, Instance: req.Instance, Action: GatewayAction("asset_topology:" + req.Action), Session: session, CommandSummary: req.AssetID + "/" + req.Namespace + " " + req.Application + " " + req.Workload}.withAuth(auth))
 	if err == nil {
-		err = h.applyRuntime(r.Context(), auth, req, session, auditID)
+		err = h.applyRuntime(r.Context(), store, auth, req, session, auditID)
 		if err != nil {
 			code := "runtime_store_unavailable"
 			var failure inventoryFailure
 			if errors.As(err, &failure) {
 				code = failure.code
 			}
-			if finishErr := h.store.FinishAudit(auditID, AuditFinish{Status: "error", Error: code}); finishErr != nil {
+			if finishErr := h.targetStore.FinishAudit(auditID, AuditFinish{Status: "error", Error: code}); finishErr != nil {
 				err = finishErr
 			}
 		}
@@ -192,19 +196,23 @@ func (r runtimeRequest) validAction() bool {
 	}
 	return false
 }
-func (h *GatewayHub) applyRuntime(ctx context.Context, auth TokenAuth, r runtimeRequest, session string, auditID int64) error {
-	start, err := currentRuntime(ctx, h.store.db, auth, r.runtimeKey)
+func (h *GatewayHub) applyRuntime(ctx context.Context, store assetTopologyStore, auth TokenAuth, r runtimeRequest, session string, auditID int64) error {
+	start, err := store.CurrentRuntimeStamp(ctx, auth, r.runtimeKey)
 	if err != nil {
 		return err
 	}
 	var objects map[string]runtimeObject
 	if r.Action == "collect" {
-		objects, err = h.collectRuntime(ctx, auth, r.runtimeKey, start, session)
+		objects, err = h.collectRuntime(ctx, store, auth, r.runtimeKey, start, session)
 		if err != nil {
 			return err
 		}
 	}
-	tx, err := h.store.db.BeginTx(ctx, nil)
+	return store.CommitRuntimeAction(ctx, auth, r, start, objects, session, auditID)
+}
+
+func commitSQLRuntimeAction(ctx context.Context, s *GatewayStore, auth TokenAuth, r runtimeRequest, start runtimeStamp, objects map[string]runtimeObject, session string, auditID int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}

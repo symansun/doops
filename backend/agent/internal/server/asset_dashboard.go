@@ -30,6 +30,32 @@ type assetDashboard struct {
 	Unassigned []dashboardMachine `json:"unassigned"`
 }
 
+type assetDashboardStore interface {
+	AssetDashboard(ctx context.Context, auth TokenAuth) (assetDashboard, error)
+}
+
+type sqlAssetDashboardStore struct {
+	s *GatewayStore
+}
+
+func resolveAssetDashboardStore(h *GatewayHub) assetDashboardStore {
+	rt := hubRuntimeStore(h)
+	if ds, ok := rt.(assetDashboardStore); ok {
+		return ds
+	}
+	if h != nil && h.store != nil {
+		return sqlAssetDashboardStore{s: h.store}
+	}
+	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
+		return sqlAssetDashboardStore{s: sqlStore}
+	}
+	return nil
+}
+
+func (r sqlAssetDashboardStore) AssetDashboard(ctx context.Context, auth TokenAuth) (assetDashboard, error) {
+	return r.s.assetDashboard(ctx, auth)
+}
+
 func (h *GatewayHub) HandleAssetDashboard(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	auth, err := h.authenticateUser(r)
@@ -42,7 +68,12 @@ func (h *GatewayHub) HandleAssetDashboard(w http.ResponseWriter, r *http.Request
 		http.Error(w, "Method Not Allowed", 405)
 		return
 	}
-	result, err := h.store.assetDashboard(r.Context(), auth)
+	store := resolveAssetDashboardStore(h)
+	if store == nil {
+		writeSQLStoreUnsupported(w, "asset_dashboard_backend_unsupported")
+		return
+	}
+	result, err := store.AssetDashboard(r.Context(), auth)
 	if err != nil {
 		writeDoopsError(w, 503, "", doopsErrorResponse{Error: "asset_dashboard_unavailable", Code: "asset_dashboard_unavailable", Message: "无法读取资产看板，请检查资产表迁移和 Gateway 状态。"})
 		return
@@ -73,6 +104,12 @@ func (s *GatewayStore) assetDashboard(ctx context.Context, auth TokenAuth) (asse
 	if err != nil {
 		return result, err
 	}
+	result = buildAssetDashboard(sources, machines, links, systems)
+	return result, tx.Commit()
+}
+
+func buildAssetDashboard(sources []inventoryCluster, machines []inventoryMachine, links []inventoryNodeLink, systems []inventoryBusinessSystem) assetDashboard {
+	var result assetDashboard
 	type members struct{ namespaces, machines, systems map[string]bool }
 	groups := map[string]*dashboardCluster{}
 	counts := map[string]members{}
@@ -98,7 +135,9 @@ func (s *GatewayStore) assetDashboard(ctx context.Context, auth TokenAuth) (asse
 	}
 	linked := map[string]bool{}
 	for _, link := range links {
-		counts[link.AssetID].machines[link.MachineID] = true
+		if mMap, ok := counts[link.AssetID]; ok {
+			mMap.machines[link.MachineID] = true
+		}
 		linked[link.MachineID] = true
 	}
 	result.Unassigned = []dashboardMachine{}
@@ -129,5 +168,5 @@ func (s *GatewayStore) assetDashboard(ctx context.Context, auth TokenAuth) (asse
 		result.Clusters = append(result.Clusters, *group)
 	}
 	sort.Slice(result.Clusters, func(i, j int) bool { return result.Clusters[i].AssetID < result.Clusters[j].AssetID })
-	return result, tx.Commit()
+	return result
 }

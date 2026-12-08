@@ -405,6 +405,26 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 				Keys:    bson.D{{Key: "binding.asset_id", Value: 1}, {Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}},
 				Options: options.Index().SetName("machine_diagnostic_binding_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "machine_diagnostic_binding"}}),
 			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}, {Key: "snapshot.namespace", Value: 1}},
+				Options: options.Index().SetName("asset_runtime_snapshot_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "asset_runtime_snapshot"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}, {Key: "binding.namespace", Value: 1}, {Key: "binding.workload", Value: 1}},
+				Options: options.Index().SetName("asset_workload_binding_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "asset_workload_binding"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "baseline.id", Value: 1}},
+				Options: options.Index().SetName("asset_coverage_baseline_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "asset_coverage_baseline"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "register.kind", Value: 1}, {Key: "register.scope_id", Value: 1}, {Key: "register.entry_key", Value: 1}},
+				Options: options.Index().SetName("asset_coverage_register_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "asset_coverage_register"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "version.cluster_id", Value: 1}, {Key: "version.id", Value: 1}},
+				Options: options.Index().SetName("asset_coverage_cluster_version_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "asset_coverage_cluster_version"}}),
+			},
 		)
 	case "credentials":
 		models = append(models,
