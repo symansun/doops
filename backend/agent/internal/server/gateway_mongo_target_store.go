@@ -572,16 +572,16 @@ func (s *MongoGatewayStore) ConfirmAgentEnrollment(id string) error {
 
 // VerifyAgentEnrollment validates a plaintext enrollment secret against the
 // target's active enrollment record and lazily upgrades legacy bcrypt hashes.
-func (s *MongoGatewayStore) VerifyAgentEnrollment(cluster, instance, plaintext string) (AgentEnrollment, error) {
+func (s *MongoGatewayStore) VerifyAgentEnrollment(token, cluster, instance string) (AgentEnrollment, error) {
 	if s == nil || s.database == nil {
 		return AgentEnrollment{}, errors.New("gateway_mongodb_store_uninitialized")
 	}
+	token = strings.TrimSpace(token)
 	cluster = strings.TrimSpace(cluster)
 	instance = strings.TrimSpace(instance)
-	plaintext = strings.TrimSpace(plaintext)
-	id := agentEnrollmentIDFromPlaintext(plaintext)
-	if cluster == "" || instance == "" || id == "" {
-		return AgentEnrollment{}, errors.New("agent enrollment token is invalid")
+	id := agentEnrollmentIDFromPlaintext(token)
+	if token == "" || cluster == "" || instance == "" || id == "" {
+		return AgentEnrollment{}, ErrUnauthorized
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -594,29 +594,26 @@ func (s *MongoGatewayStore) VerifyAgentEnrollment(cluster, instance, plaintext s
 	}).Decode(&doc)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return AgentEnrollment{}, errors.New("agent enrollment token is invalid")
+			return AgentEnrollment{}, ErrUnauthorized
 		}
 		return AgentEnrollment{}, err
 	}
 
 	rec := doc.Enrollment
-	if rec.RevokedAt != "" {
-		return AgentEnrollment{}, errors.New("agent enrollment token is revoked")
-	}
-	if rec.Cluster != cluster || rec.Instance != instance {
-		return AgentEnrollment{}, errors.New("agent enrollment token target mismatch")
+	if rec.RevokedAt != "" || rec.Cluster != cluster || rec.Instance != instance {
+		return AgentEnrollment{}, ErrUnauthorized
 	}
 
 	switch {
 	case isTokenFastHash(rec.Hash):
-		if !hmac.Equal([]byte(tokenFastHash(plaintext)), []byte(rec.Hash)) {
-			return AgentEnrollment{}, errors.New("agent enrollment token is invalid")
+		if !hmac.Equal([]byte(tokenFastHash(token)), []byte(rec.Hash)) {
+			return AgentEnrollment{}, ErrUnauthorized
 		}
 	case isLegacyTokenHash(rec.Hash):
-		if err := bcrypt.CompareHashAndPassword([]byte(rec.Hash), tokenPassword(plaintext)); err != nil {
-			return AgentEnrollment{}, errors.New("agent enrollment token is invalid")
+		if err := bcrypt.CompareHashAndPassword([]byte(rec.Hash), tokenPassword(token)); err != nil {
+			return AgentEnrollment{}, ErrUnauthorized
 		}
-		upgraded := tokenFastHash(plaintext)
+		upgraded := tokenFastHash(token)
 		_, _ = s.Collection("targets").UpdateOne(
 			ctx,
 			bson.D{
@@ -630,7 +627,7 @@ func (s *MongoGatewayStore) VerifyAgentEnrollment(cluster, instance, plaintext s
 			}}},
 		)
 	default:
-		return AgentEnrollment{}, errors.New("agent enrollment token is invalid")
+		return AgentEnrollment{}, ErrUnauthorized
 	}
 
 	createdAt, _ := parseTime(rec.CreatedAt)

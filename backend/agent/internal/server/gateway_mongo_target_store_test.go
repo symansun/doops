@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -25,7 +26,7 @@ func TestGatewayMongoTargetStoreFailClosedWhenUninitialized(t *testing.T) {
 	if err := nilStore.ConfirmAgentEnrollment("aen_1"); err == nil {
 		t.Fatal("nil MongoGatewayStore ConfirmAgentEnrollment must fail closed")
 	}
-	if _, err := nilStore.VerifyAgentEnrollment("prod", "main", "dga_aen_aen_1_secret"); err == nil {
+	if _, err := nilStore.VerifyAgentEnrollment("dga_aen_aen_1_secret", "prod", "main"); err == nil {
 		t.Fatal("nil MongoGatewayStore VerifyAgentEnrollment must fail closed")
 	}
 	if err := nilStore.MarkAgentOnline(AgentStatus{Cluster: "prod", Instance: "main"}); err == nil {
@@ -187,10 +188,13 @@ func TestGatewayMongoTargetStoreRoundTripIntegration(t *testing.T) {
 	if err != nil || !hasEnroll {
 		t.Fatalf("TargetHasActiveAgentEnrollment = (%v, %v), want (true, nil)", hasEnroll, err)
 	}
-	if _, err := store.VerifyAgentEnrollment("staging", "main", plaintext); err == nil {
-		t.Fatal("VerifyAgentEnrollment must reject wrong target")
+	if _, err := store.VerifyAgentEnrollment(plaintext, "staging", "main"); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("VerifyAgentEnrollment wrong target err = %v, want ErrUnauthorized", err)
 	}
-	verified, err := store.VerifyAgentEnrollment("prod", "main", plaintext)
+	if _, err := store.VerifyAgentEnrollment("dga_aen_aen_001122334455_wrongsecret", "prod", "main"); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("VerifyAgentEnrollment wrong secret err = %v, want ErrUnauthorized", err)
+	}
+	verified, err := store.VerifyAgentEnrollment(plaintext, "prod", "main")
 	if err != nil {
 		t.Fatalf("VerifyAgentEnrollment: %v", err)
 	}
@@ -200,7 +204,7 @@ func TestGatewayMongoTargetStoreRoundTripIntegration(t *testing.T) {
 	if err := store.ConfirmAgentEnrollment(verified.ID); err != nil {
 		t.Fatalf("ConfirmAgentEnrollment: %v", err)
 	}
-	verifiedAfter, err := store.VerifyAgentEnrollment("prod", "main", plaintext)
+	verifiedAfter, err := store.VerifyAgentEnrollment(plaintext, "prod", "main")
 	if err != nil {
 		t.Fatalf("VerifyAgentEnrollment after confirm: %v", err)
 	}

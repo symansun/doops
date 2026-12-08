@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.122] — 2026-12-08
+
+### Fixed
+
+- **修复 MongoDB 模式下 Agent 注册令牌校验参数顺序与未授权状态码**：将 `MongoGatewayStore.VerifyAgentEnrollment` 参数顺序与接口及 SQL 实现对齐为 `(token, cluster, instance)`，并在令牌缺失、无效、吊销或目标不匹配时统一返回 `ErrUnauthorized`，解决开启 `-require-agent-enrollment` 时已注册 Agent 重连触发 HTTP `503` 的问题。
+
 ## [0.3.121] — 2026-12-08
 
 ### Added

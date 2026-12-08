@@ -92,7 +92,7 @@ type targetPersistence interface {
 	ListAgentStatus() ([]AgentStatus, error)
 	TargetHasActiveAgentEnrollment(string, string) (bool, error)
 	ConfirmAgentEnrollment(string) error
-	VerifyAgentEnrollment(string, string, string) (AgentEnrollment, error)
+	VerifyAgentEnrollment(token, cluster, instance string) (AgentEnrollment, error)
 	MarkAgentOnline(AgentStatus) error
 	MarkAgentOffline(string, string, uint64, time.Time) error
 	TouchAgentsContext(context.Context, []AgentHeartbeatUpdate) error
