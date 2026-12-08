@@ -6,6 +6,16 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.121] — 2026-12-08
+
+### Added
+
+- **完成 Gateway 控制面全量 MongoDB 持久化对等与原生 MySQL → MongoDB 文档迁移**：将资源目录与 Agent 资源同步（`asset_catalog.go`、`plugin_catalog_inputs.go`、`agent_resource_sync.go`）、主机台账与工作区（`machine_inventory.go`、`machine_credential_bridge.go`、`monitor_ssh_machines.go`、`agent_asset_scope.go`、`plugin_skill_ui.go`）、集群画像/业务系统/节点关联与诊断（`cluster_inventory.go`、`cluster_profiles.go`、`business_inventory.go`、`inventory_node_links.go`、`machine_diagnostic.go`）、资产看板/拓扑/覆盖度（`asset_dashboard.go`、`asset_topology.go`、`asset_topology_runtime.go`、`asset_coverage.go`）以及资产实时监控与概览扩展（`asset_monitor.go`、`asset_monitor_collect.go`、`monitor_engine_http.go`、`monitor_engine_store.go`）全部接入 `MongoGatewayStore`，移除 `tunnel_hub.go` 中全部 `requireSQLStoreRoute` 门控并使 `TestArchitectureGatewayHubSQLStoreBoundary` 零豁免通过；同步升级 `doops-gateway store mongo-migrate` 在同一 MySQL `REPEATABLE READ` 快照内同步生成全部 11 个集合的原生运行时文档及 `system_state` 序列计数器与运行时数量对账校验。
+
+### Fixed
+
+- **修复 MongoDB 运行时 `kind` 与 `_id` 解码一致性问题**：修正 `gateway_mongo_asset_monitor_store.go`（`inventory_resource_catalog` 及监控文档 `_id` 编解码）、`gateway_mongo_agent_resource_store.go`（`ObjectID` `_id` 兼容）、`gateway_mongo_runtime_store.go` 与 `gateway_mongo_credential_lifecycle_store.go`（`inventory_machine_credential`、`inventory_machine_login_account`），并补齐 `audit_events` 相关更新/查询的 `kind: "audit_event"` 过滤条件。
+
 ## [0.3.120] — 2026-12-08
 
 ### Added
