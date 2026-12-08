@@ -391,7 +391,38 @@ func (s *MongoGatewayStore) IngestImageDiscoveryResult(
 			_ = regCursor.Close(txCtx)
 		}
 
+		existingByIdent := make(map[string]mongoImageRepositoryRecord)
+		initialExisting := make([]mongoImageRepositoryRecord, 0)
+		existingRepoCursor, existingErr := assets.Find(txCtx, bson.D{
+			{Key: "kind", Value: "inventory_image_repository"},
+			{Key: "repo.cluster", Value: cluster},
+			{Key: "repo.instance", Value: instance},
+		})
+		if existingErr != nil {
+			return existingErr
+		}
+		for existingRepoCursor.Next(txCtx) {
+			var doc mongoImageLedgerAggregateDoc
+			if err := existingRepoCursor.Decode(&doc); err != nil {
+				_ = existingRepoCursor.Close(txCtx)
+				return err
+			}
+			if doc.Repo.IdentityKey != "" {
+				existingByIdent[doc.Repo.IdentityKey] = doc.Repo
+			}
+			initialExisting = append(initialExisting, doc.Repo)
+		}
+		if err := existingRepoCursor.Err(); err != nil {
+			_ = existingRepoCursor.Close(txCtx)
+			return err
+		}
+		_ = existingRepoCursor.Close(txCtx)
+
 		seenKeys := make(map[string]bool, len(payload.Repositories))
+		insertsByIdent := make(map[string]mongoImageRepositoryRecord)
+		replacesByIdent := make(map[string]mongoImageRepositoryRecord)
+		insertOrder := make([]string, 0)
+		replaceOrder := make([]string, 0)
 		repoCount = 0
 		for _, repo := range payload.Repositories {
 			host, ok := normalizeImageRegistryHost(repo.Registry)
@@ -450,12 +481,7 @@ func (s *MongoGatewayStore) IngestImageDiscoveryResult(
 			latestDigest := truncateUTF8Head(sanitizeSecretText(repo.LatestDigest), 120)
 			latestPushed := truncateUTF8Head(strings.TrimSpace(repo.LatestPushedAt), 64)
 
-			var existingDoc mongoImageLedgerAggregateDoc
-			rowErr := assets.FindOne(txCtx, bson.D{
-				{Key: "kind", Value: "inventory_image_repository"},
-				{Key: "repo.identity_key", Value: identKey},
-			}).Decode(&existingDoc)
-			if errors.Is(rowErr, mongo.ErrNoDocuments) {
+			if existingRec, exists := existingByIdent[identKey]; !exists {
 				rec := mongoImageRepositoryRecord{
 					ID:             "imgp_" + randomHex(8),
 					IdentityKey:    identKey,
@@ -489,14 +515,12 @@ func (s *MongoGatewayStore) IngestImageDiscoveryResult(
 					Stale:          false,
 					UpdatedAt:      now,
 				}
-				if _, err := assets.InsertOne(txCtx, buildMongoImageRepositoryDoc(rec)); err != nil {
-					return err
-				}
+				existingByIdent[identKey] = rec
+				insertsByIdent[identKey] = rec
+				insertOrder = append(insertOrder, identKey)
 				repoCount++
-			} else if rowErr != nil {
-				return rowErr
 			} else {
-				rec := existingDoc.Repo
+				rec := existingRec
 				rec.RegistryID = regID
 				rec.Project = project
 				rec.ImageName = imageName
@@ -521,61 +545,63 @@ func (s *MongoGatewayStore) IngestImageDiscoveryResult(
 				rec.LastScanRunID = runID
 				rec.Stale = false
 				rec.UpdatedAt = now
-				if _, err := assets.ReplaceOne(
-					txCtx,
-					bson.D{
-						{Key: "kind", Value: "inventory_image_repository"},
-						{Key: "repo.id", Value: rec.ID},
-					},
-					buildMongoImageRepositoryDoc(rec),
-				); err != nil {
-					return err
+				existingByIdent[identKey] = rec
+				if _, isNew := insertsByIdent[identKey]; isNew {
+					insertsByIdent[identKey] = rec
+				} else {
+					if _, seenReplace := replacesByIdent[identKey]; !seenReplace {
+						replaceOrder = append(replaceOrder, identKey)
+					}
+					replacesByIdent[identKey] = rec
 				}
 				repoCount++
 			}
 		}
 
-		if repoCount > 0 {
-			staleFilter := bson.D{
-				{Key: "kind", Value: "inventory_image_repository"},
-				{Key: "repo.cluster", Value: cluster},
-				{Key: "repo.instance", Value: instance},
-				{Key: "repo.stale", Value: false},
+		writeModels := make([]mongo.WriteModel, 0, len(insertOrder)+len(replaceOrder))
+		for _, k := range insertOrder {
+			writeModels = append(writeModels, mongo.NewInsertOneModel().SetDocument(buildMongoImageRepositoryDoc(insertsByIdent[k])))
+		}
+		for _, k := range replaceOrder {
+			rec := replacesByIdent[k]
+			writeModels = append(writeModels, mongo.NewReplaceOneModel().
+				SetFilter(bson.D{
+					{Key: "kind", Value: "inventory_image_repository"},
+					{Key: "repo.id", Value: rec.ID},
+				}).
+				SetReplacement(buildMongoImageRepositoryDoc(rec)))
+		}
+		const bulkChunkSize = 200
+		for start := 0; start < len(writeModels); start += bulkChunkSize {
+			end := start + bulkChunkSize
+			if end > len(writeModels) {
+				end = len(writeModels)
 			}
-			if onlyReg != "" {
-				staleFilter = append(staleFilter, bson.E{Key: "repo.registry", Value: onlyReg})
-			}
-			cursor, err := assets.Find(txCtx, staleFilter, options.Find().SetProjection(bson.D{
-				{Key: "repo.id", Value: 1},
-				{Key: "repo.identity_key", Value: 1},
-				{Key: "repo.registry", Value: 1},
-			}))
-			if err != nil {
+			if _, err := assets.BulkWrite(txCtx, writeModels[start:end], options.BulkWrite().SetOrdered(false)); err != nil {
 				return err
 			}
-			var staleIDs bson.A
-			for cursor.Next(txCtx) {
-				var doc mongoImageLedgerAggregateDoc
-				if cursor.Decode(&doc) == nil {
-					if !seenKeys[doc.Repo.IdentityKey] {
-						regErrored := false
-						for _, reg := range payload.Registries {
-							if strings.EqualFold(reg.Registry, doc.Repo.Registry) && strings.EqualFold(reg.ScanStatus, "error") {
-								regErrored = true
-								break
-							}
-						}
-						if !regErrored && doc.Repo.ID != "" {
-							staleIDs = append(staleIDs, doc.Repo.ID)
-						}
-					}
+		}
+
+		if repoCount > 0 {
+			regErroredByHost := make(map[string]bool, len(payload.Registries))
+			for _, reg := range payload.Registries {
+				if strings.EqualFold(reg.ScanStatus, "error") {
+					regErroredByHost[strings.ToLower(strings.TrimSpace(reg.Registry))] = true
 				}
 			}
-			if err := cursor.Err(); err != nil {
-				cursor.Close(txCtx)
-				return err
+			var staleIDs bson.A
+			for _, rec := range initialExisting {
+				if rec.Stale || seenKeys[rec.IdentityKey] || rec.ID == "" {
+					continue
+				}
+				if onlyReg != "" && !strings.EqualFold(rec.Registry, onlyReg) {
+					continue
+				}
+				if regErroredByHost[strings.ToLower(rec.Registry)] {
+					continue
+				}
+				staleIDs = append(staleIDs, rec.ID)
 			}
-			_ = cursor.Close(txCtx)
 			if len(staleIDs) > 0 {
 				if _, err := assets.UpdateMany(
 					txCtx,

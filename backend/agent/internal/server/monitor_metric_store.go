@@ -819,6 +819,14 @@ func persistInspectionMetricExtractions(ctx context.Context, tx *sql.Tx, run mon
 }
 
 func bridgeInspectionMetricSnapshot(ctx context.Context, tx *sql.Tx, run monitorRunRecord, item monitorRunItemRecord, extraction monitorMetricExtraction, snapshotStore monitorSnapshotStore) error {
+	snap, ok := buildInspectionMetricSnapshot(run, item, extraction)
+	if !ok {
+		return nil
+	}
+	return snapshotStore.InsertResourceSnapshot(ctx, tx, run.ID, snap)
+}
+
+func buildInspectionMetricSnapshot(run monitorRunRecord, item monitorRunItemRecord, extraction monitorMetricExtraction) (monitorResourceSnapshot, bool) {
 	snap := monitorResourceSnapshot{
 		Cluster:         item.Cluster,
 		Instance:        item.Instance,
@@ -870,7 +878,7 @@ func bridgeInspectionMetricSnapshot(ctx context.Context, tx *sql.Tx, run monitor
 		matched = true
 	}
 	if !matched {
-		return nil
+		return monitorResourceSnapshot{}, false
 	}
 	if snap.CPUCores == nil && snap.CPUTotalCores != nil && snap.CPUPercent != nil {
 		used := math.Round((*snap.CPUTotalCores)*(*snap.CPUPercent)) / 100.0
@@ -892,7 +900,7 @@ func bridgeInspectionMetricSnapshot(ctx context.Context, tx *sql.Tx, run monitor
 			}
 		}
 	}
-	return snapshotStore.InsertResourceSnapshot(ctx, tx, run.ID, snap)
+	return snap, true
 }
 
 // ListInspectionMetricSeries returns the trend points for one skill on one

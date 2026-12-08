@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.124] — 2026-12-08
+
+### Fixed
+
+- **补齐 MongoDB 模式下巡检结果向资源快照、时序曲线与事件出箱的完整桥接**：`MongoGatewayStore.PersistMonitorRunResults` 现与 SQL 链路一致，当策略未显式上报 `monitor_resource_snapshot` 时自动从 Skill 提取指标派生资源快照（刷新首页「最近采样」水位线与 `/v1/monitor/resources/history` 曲线），并将 `seriesPoints` 及产物派生指标通过 `storeMongoMonitorPoint` 写入 `asset_monitor_series` / `asset_monitor_sample`，同时在事务内写入 `inspection.run.finished` 等 `outbox` 平台事件并触发 `webhookWake`。
+- **优化 MongoDB 镜像台账大批量入库与持久化超时隔离**：`MongoGatewayStore.IngestImageDiscoveryResult` 改为单次预加载已有仓库并按 `200` 条分块执行无序 `BulkWrite`，消除数百次串行 `FindOne`/`ReplaceOne` 导致的事务超时；`monitor_engine_runner` 同步使用独立有界 `context.WithoutCancel`（60 秒）执行镜像台账落库，避免上游请求取消中断已采回仓库数据的写入。
+- **修正目标过滤后巡检摘要的覆盖计数表述**：当 Skill 绑定范围或 `target_modes` 过滤导致实际执行目标数少于计划目标数时，巡检通过摘要改为明确展示 `覆盖 M/N 个目标（其余目标受 Skill 适用范围或模式过滤）`。
+
 ## [0.3.123] — 2026-12-08
 
 ### Fixed

@@ -320,4 +320,123 @@ func TestGatewayMongoMonitorLifecycleIntegration(t *testing.T) {
 	if err := store.DeleteMonitorSchedule(ctx, sched.ID); err != nil {
 		t.Fatalf("DeleteMonitorSchedule: %v", err)
 	}
+
+	// Verify skill-derived snapshots, seriesPoints bridging, and outbox event emission.
+	woken := false
+	store.webhookWake = func() { woken = true }
+	run2 := monitorRunRecord{
+		ID:          "run_zjcm_2",
+		TriggerKind: "manual",
+		TriggeredBy: "usr_admin",
+		Status:      "running",
+		Skills:      []string{"zjcm-mon-skill"},
+		StartedAtMs: now.Add(2 * time.Minute).UnixMilli(),
+	}
+	if err := store.CreateMonitorRun(ctx, run2); err != nil {
+		t.Fatalf("CreateMonitorRun run2: %v", err)
+	}
+	run2.Status = "success"
+	run2.TotalTargets = 1
+	run2.TotalAssets = 1
+	run2.PassedChecks = 1
+	run2.FinishedAtMs = now.Add(2*time.Minute + time.Second).UnixMilli()
+	run2.DurationMs = 1000
+	run2.Summary = "ok"
+	cpu2 := 33.2
+	written2, err := store.PersistMonitorRunResults(
+		ctx,
+		run2,
+		[]monitorRunItemRecord{{
+			RunID:        run2.ID,
+			Cluster:      "zheyin",
+			Instance:     "zjcm",
+			AssetID:      "zjcm",
+			AssetName:    "zjcm",
+			AssetKind:    "skill",
+			Strategy:     "skill:zjcm-mon-skill",
+			Status:       "ok",
+			StartedAtMs:  run2.StartedAtMs,
+			FinishedAtMs: run2.FinishedAtMs,
+			Checks:       []api.MonitorInspectCheck{{Name: "cpu", Status: "ok"}},
+			ArtifactJSON: json.RawMessage(`{"status":"ok","cpu_usage":33.2,"mem_usage":41.0,"host":{"os":"Linux","kernel":"6.1"}}`),
+		}},
+		nil,
+		[]monitorSeriesBridgeEntry{{
+			Cluster:  "zheyin",
+			Instance: "zjcm",
+			Point: api.MonitorInspectSeriesPoint{
+				Origin:  "host",
+				Type:    "vm",
+				AssetID: "zjcm",
+				Metric:  "cpu_usage",
+				Unit:    "%",
+				AtMs:    run2.FinishedAtMs,
+				Status:  "ok",
+				Value:   &cpu2,
+			},
+		}},
+	)
+	if err != nil || written2 < 4 {
+		t.Fatalf("PersistMonitorRunResults run2 = (%d, %v), want >=4 (2 metrics + 1 derived snapshot + >=1 series)", written2, err)
+	}
+	if !woken {
+		t.Fatal("expected webhookWake to fire after PersistMonitorRunResults")
+	}
+	hist2, err := store.ListMonitorResourceHistory(ctx, "zheyin", "zjcm", "skill", "zjcm", 0, now.Add(5*time.Minute).UnixMilli())
+	if err != nil || len(hist2) != 1 || hist2[0].CPUPercent == nil || *hist2[0].CPUPercent != 33.2 {
+		t.Fatalf("expected derived snapshot in ListMonitorResourceHistory, got (%+v, %v)", hist2, err)
+	}
+	sampleCount, err := store.Collection("observations").CountDocuments(ctx, bson.D{{Key: "kind", Value: "asset_monitor_sample"}})
+	if err != nil || sampleCount == 0 {
+		t.Fatalf("expected bridged asset_monitor_sample docs > 0, got (%d, %v)", sampleCount, err)
+	}
+	outboxCount, err := store.Collection("outbox").CountDocuments(ctx, bson.D{
+		{Key: "kind", Value: "event"},
+		{Key: "event.type", Value: "inspection.run.finished"},
+		{Key: "event.idempotency_key", Value: "inspection:" + run2.ID + ":finished"},
+	})
+	if err != nil || outboxCount != 1 {
+		t.Fatalf("expected 1 inspection.run.finished outbox event, got (%d, %v)", outboxCount, err)
+	}
+}
+
+func TestBuildInspectionMetricSnapshot(t *testing.T) {
+	nowMs := time.Now().UTC().UnixMilli()
+	run := monitorRunRecord{ID: "run_snap_1"}
+	item := monitorRunItemRecord{
+		Cluster:      "zheyin",
+		Instance:     "admin",
+		AssetID:      "admin",
+		AssetName:    "admin",
+		AssetKind:    "skill",
+		Strategy:     "skill:inspect-host",
+		Status:       "ok",
+		ArtifactJSON: json.RawMessage(`{"host":{"os":"Ubuntu 24.04","kernel":"6.8.0"}}`),
+	}
+	snap, ok := buildInspectionMetricSnapshot(run, item, monitorMetricExtraction{
+		SkillSlug:     "inspect-host",
+		CollectedAtMs: nowMs,
+		Points: []monitorMetricPoint{
+			{Key: "cpu_total_cores", Value: 8},
+			{Key: "cpu_percent", Value: 25},
+			{Key: "memory_percent", Value: 50},
+			{Key: "disk_percent", Value: 42},
+		},
+	})
+	if !ok {
+		t.Fatal("expected buildInspectionMetricSnapshot to match")
+	}
+	if snap.CPUCores == nil || *snap.CPUCores != 2 {
+		t.Fatalf("expected derived cpu_cores=2, got %+v", snap.CPUCores)
+	}
+	if snap.OSInfo != "Ubuntu 24.04" || snap.KernelInfo != "6.8.0" {
+		t.Fatalf("expected OS/kernel metadata, got os=%q kernel=%q", snap.OSInfo, snap.KernelInfo)
+	}
+
+	if _, ok := buildInspectionMetricSnapshot(run, item, monitorMetricExtraction{
+		SkillSlug: "custom",
+		Points:    []monitorMetricPoint{{Key: "unrelated_metric", Value: 1}},
+	}); ok {
+		t.Fatal("expected unmatched metrics not to produce a snapshot")
+	}
 }

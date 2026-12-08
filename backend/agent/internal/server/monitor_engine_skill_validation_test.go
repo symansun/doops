@@ -281,3 +281,15 @@ func TestMonitorRunMixedTargetModesSkipsOnlyIncompatiblePair(t *testing.T) {
 		t.Fatalf("mixed run with executed evidence must not fail as vacuous: status=%q summary=%q", resp.Run.Status, resp.Run.Summary)
 	}
 }
+
+func TestMonitorRunSuccessSummaryFilteredTargets(t *testing.T) {
+	if got := monitorRunSuccessSummary(10, 1, 4); !strings.Contains(got, "覆盖 1/4 个目标") {
+		t.Fatalf("filtered summary = %q, want 覆盖 1/4 个目标", got)
+	}
+	if got := monitorRunSuccessSummary(10, 4, 4); got != "全部 10 项巡检通过，覆盖 4 个目标" {
+		t.Fatalf("full-coverage summary = %q, want 全部 10 项巡检通过，覆盖 4 个目标", got)
+	}
+	if got := monitorRunSuccessSummary(5, 0, 2); got != "全部 5 项巡检通过，覆盖 2 个目标" {
+		t.Fatalf("zero-tracked fallback summary = %q, want 全部 5 项巡检通过，覆盖 2 个目标", got)
+	}
+}

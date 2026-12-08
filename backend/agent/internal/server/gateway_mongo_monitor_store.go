@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"sort"
 	"strings"
@@ -535,13 +536,14 @@ func (s *MongoGatewayStore) CreateMonitorRun(ctx context.Context, run monitorRun
 }
 
 // PersistMonitorRunResults atomically records run items, resource snapshots,
-// extracted inspection metrics, final run status, and schedule summary.
+// extracted inspection metrics, bridged asset monitor series, final run status,
+// schedule summary, and outbox platform events.
 func (s *MongoGatewayStore) PersistMonitorRunResults(
 	ctx context.Context,
 	run monitorRunRecord,
 	items []monitorRunItemRecord,
 	snapshots []monitorResourceSnapshot,
-	_ []monitorSeriesBridgeEntry,
+	seriesPoints []monitorSeriesBridgeEntry,
 ) (int, error) {
 	if s == nil || s.database == nil {
 		return 0, errors.New("gateway_mongodb_store_uninitialized")
@@ -551,6 +553,7 @@ func (s *MongoGatewayStore) PersistMonitorRunResults(
 	var written int
 
 	err := s.WithTransaction(ctx, func(txCtx context.Context) error {
+		written = 0
 		runsCol := s.Collection("runs")
 		obsCol := s.Collection("observations")
 
@@ -587,14 +590,11 @@ func (s *MongoGatewayStore) PersistMonitorRunResults(
 			}
 		}
 
-		if len(snapshots) > 0 {
-			snapDocs := make([]any, 0, len(snapshots))
-			for i, snap := range snapshots {
-				snapDocs = append(snapDocs, buildMongoMonitorSnapshotDoc(run.ID, int64(i+1), snap, now))
-			}
-			if _, err := runsCol.InsertMany(txCtx, snapDocs); err != nil {
-				return err
-			}
+		providedSnapshotTargets := make(map[string]bool, len(snapshots))
+		pendingSnaps := make([]monitorResourceSnapshot, 0, len(snapshots)+len(items))
+		for _, snap := range snapshots {
+			providedSnapshotTargets[tunnelKey(snap.Cluster, snap.Instance)] = true
+			pendingSnaps = append(pendingSnaps, snap)
 		}
 
 		metricDocs := make([]any, 0)
@@ -628,14 +628,39 @@ func (s *MongoGatewayStore) PersistMonitorRunResults(
 					RunID:         run.ID,
 				}, now))
 			}
+			if !providedSnapshotTargets[tunnelKey(it.Cluster, it.Instance)] {
+				if snap, ok := buildInspectionMetricSnapshot(run, it, ext); ok {
+					pendingSnaps = append(pendingSnaps, snap)
+				}
+			}
 		}
+
+		if len(pendingSnaps) > 0 {
+			startSeq, err := reserveMongoSequenceBlock(txCtx, s, gatewayMongoMonitorSnapshotSeqDocID, "monitor_snapshot_seq", int64(len(pendingSnaps)))
+			if err != nil {
+				return err
+			}
+			snapDocs := make([]any, 0, len(pendingSnaps))
+			for idx, snap := range pendingSnaps {
+				snapDocs = append(snapDocs, buildMongoMonitorSnapshotDoc(run.ID, startSeq+int64(idx), snap, now))
+			}
+			if _, err := runsCol.InsertMany(txCtx, snapDocs); err != nil {
+				return err
+			}
+		}
+
 		if len(metricDocs) > 0 {
 			if _, err := obsCol.InsertMany(txCtx, metricDocs); err != nil {
 				return err
 			}
 		}
 
-		written = len(metricDocs) + len(snapshots)
+		bridged, monitorEvents, err := bridgeMongoMonitorSeriesPoints(txCtx, s, run, items, extractions, seriesPoints, now, nowStr)
+		if err != nil {
+			return err
+		}
+
+		written = len(metricDocs) + bridged + len(pendingSnaps)
 		run.MetricsWritten = written
 		if _, err := runsCol.UpdateOne(
 			txCtx,
@@ -679,12 +704,211 @@ func (s *MongoGatewayStore) PersistMonitorRunResults(
 				}}},
 			)
 		}
+
+		finishedAt := run.FinishedAtMs
+		if finishedAt == 0 {
+			finishedAt = time.Now().UnixMilli()
+		}
+		inspectionEvent, err := newPlatformEvent("inspection.run.finished", time.UnixMilli(finishedAt), run.TriggeredBy, "", "", run.ID, map[string]any{
+			"run_id":       run.ID,
+			"schedule_id":  run.ScheduleID,
+			"status":       run.Status,
+			"trigger_kind": run.TriggerKind,
+			"counts": map[string]int{
+				"targets": run.TotalTargets,
+				"assets":  run.TotalAssets,
+				"passed":  run.PassedChecks,
+				"warning": run.WarningChecks,
+				"failed":  run.FailedChecks,
+				"skipped": run.SkippedChecks,
+				"offline": run.OfflineTargets,
+			},
+			"started_at":  time.UnixMilli(run.StartedAtMs).UTC().Format(time.RFC3339Nano),
+			"finished_at": time.UnixMilli(finishedAt).UTC().Format(time.RFC3339Nano),
+			"duration_ms": run.DurationMs,
+		}, fmt.Sprintf("inspection:%s:finished", run.ID))
+		if err != nil {
+			return err
+		}
+		for _, ev := range append(monitorEvents, inspectionEvent) {
+			if _, _, err := s.enqueuePlatformEventInContext(txCtx, ev); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {
 		return 0, err
 	}
+	if s.webhookWake != nil {
+		s.webhookWake()
+	}
 	return written, nil
+}
+
+func reserveMongoSequenceBlock(ctx context.Context, s *MongoGatewayStore, seqDocID, kind string, count int64) (int64, error) {
+	if count <= 0 {
+		return 0, nil
+	}
+	var seq struct {
+		Seq int64 `bson:"seq"`
+	}
+	opts := options.FindOneAndUpdate().
+		SetUpsert(true).
+		SetReturnDocument(options.After)
+	err := s.Collection(gatewayMongoSchemaCollection).FindOneAndUpdate(
+		ctx,
+		bson.D{{Key: "_id", Value: seqDocID}},
+		bson.D{
+			{Key: "$inc", Value: bson.D{{Key: "seq", Value: count}}},
+			{Key: "$set", Value: bson.D{
+				{Key: "kind", Value: kind},
+				{Key: "updated_at", Value: formatTime(time.Now().UTC())},
+			}},
+		},
+		opts,
+	).Decode(&seq)
+	if err != nil {
+		return 0, err
+	}
+	start := seq.Seq - count + 1
+	if start <= 0 {
+		return 0, errors.New("gateway_mongodb_seq_invalid")
+	}
+	return start, nil
+}
+
+func bridgeMongoMonitorSeriesPoints(
+	ctx context.Context,
+	s *MongoGatewayStore,
+	run monitorRunRecord,
+	items []monitorRunItemRecord,
+	extractions []monitorMetricExtraction,
+	seriesPoints []monitorSeriesBridgeEntry,
+	now time.Time,
+	nowStr string,
+) (int, []PlatformEvent, error) {
+	merged := append([]monitorSeriesBridgeEntry(nil), seriesPoints...)
+	hostAssetCache := make(map[string]string, len(items))
+	resolveTargetHostAsset := func(cluster, instance string) string {
+		k := tunnelKey(cluster, instance)
+		if cached, ok := hostAssetCache[k]; ok {
+			return cached
+		}
+		assetID := instance
+		cursor, err := s.Collection("assets").Find(
+			ctx,
+			bson.D{
+				{Key: "kind", Value: "inventory_machine"},
+				{Key: "machine.cluster", Value: cluster},
+				{Key: "machine.instance", Value: instance},
+			},
+			options.Find().SetProjection(bson.D{
+				{Key: "machine.asset_id", Value: 1},
+				{Key: "machine.kind", Value: 1},
+			}),
+		)
+		if err == nil {
+			var bestID string
+			bestVM := false
+			for cursor.Next(ctx) {
+				var doc mongoInventoryMachineDoc
+				if cursor.Decode(&doc) != nil {
+					continue
+				}
+				cand := doc.Machine.AssetID
+				if !monitorID(cand) {
+					continue
+				}
+				isVM := doc.Machine.Kind == "vm"
+				if bestID == "" || (isVM && !bestVM) || (isVM == bestVM && cand < bestID) {
+					bestID = cand
+					bestVM = isVM
+				}
+			}
+			_ = cursor.Close(ctx)
+			if bestID != "" {
+				assetID = bestID
+			}
+		}
+		hostAssetCache[k] = assetID
+		return assetID
+	}
+
+	type seriesDedupKey struct {
+		cluster, instance, assetType, assetID, ns, origin, metric, device string
+	}
+	seenSeries := make(map[seriesDedupKey]bool, len(merged))
+	for _, entry := range merged {
+		p := entry.Point
+		seenSeries[seriesDedupKey{entry.Cluster, entry.Instance, p.Type, p.AssetID, p.Namespace, p.Origin, p.Metric, p.DeviceID}] = true
+	}
+
+	nowMs := now.UnixMilli()
+	for i, item := range items {
+		for _, pt := range extractArtifactSeriesPoints(item.ArtifactJSON) {
+			k := seriesDedupKey{item.Cluster, item.Instance, pt.Type, pt.AssetID, pt.Namespace, pt.Origin, pt.Metric, pt.DeviceID}
+			if seenSeries[k] {
+				continue
+			}
+			seenSeries[k] = true
+			merged = append(merged, monitorSeriesBridgeEntry{
+				Cluster:  item.Cluster,
+				Instance: item.Instance,
+				Point:    pt,
+			})
+		}
+		collectedAt := monitorMetricCollectedAtMs(run, item)
+		if i < len(extractions) && extractions[i].CollectedAtMs > 0 {
+			collectedAt = extractions[i].CollectedAtMs
+		}
+		if collectedAt > nowMs {
+			collectedAt = nowMs
+		}
+		hostID := resolveTargetHostAsset(item.Cluster, item.Instance)
+		for _, pt := range deriveArtifactSeriesPoints(item, collectedAt, hostID) {
+			k := seriesDedupKey{item.Cluster, item.Instance, pt.Type, pt.AssetID, pt.Namespace, pt.Origin, pt.Metric, pt.DeviceID}
+			if seenSeries[k] {
+				continue
+			}
+			seenSeries[k] = true
+			merged = append(merged, monitorSeriesBridgeEntry{
+				Cluster:  item.Cluster,
+				Instance: item.Instance,
+				Point:    pt,
+			})
+		}
+	}
+
+	if len(merged) == 0 {
+		return 0, nil, nil
+	}
+	bridged := 0
+	var monitorEvents []PlatformEvent
+	for _, entry := range merged {
+		pt := entry.Point
+		origin := pt.Origin
+		if !monitorOrigins[origin] {
+			continue
+		}
+		in := monitorInput{
+			DeviceID:     pt.DeviceID,
+			monitorAsset: monitorAsset{Type: pt.Type, AssetID: pt.AssetID, Namespace: pt.Namespace},
+			Metric:       pt.Metric,
+			Unit:         pt.Unit,
+			monitorPoint: monitorPoint{At: pt.AtMs, Status: pt.Status, Value: pt.Value},
+		}
+		if !in.valid(now) {
+			continue
+		}
+		req := monitorRequest{Cluster: entry.Cluster, Instance: entry.Instance}
+		events, err := s.storeMongoMonitorPoint(ctx, req, in, origin, "", nowStr)
+		if err == nil {
+			monitorEvents = append(monitorEvents, events...)
+			bridged++
+		}
+	}
+	return bridged, monitorEvents, nil
 }
 
 func monitorRunItemFromMongo(rec mongoMonitorRunItemRecord) monitorRunItemRecord {

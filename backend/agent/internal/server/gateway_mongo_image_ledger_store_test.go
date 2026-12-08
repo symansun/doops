@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -237,5 +238,79 @@ func TestGatewayMongoImageLedgerLifecycleIntegration(t *testing.T) {
 	afterDel, err := store.QueryImageLedger(ctx, opAuth, imageLedgerFilter{Cluster: "zheyin", Instance: "zjcm", IncludeStale: true})
 	if err != nil || len(afterDel.Registries) != 0 || len(afterDel.Repositories) != 0 {
 		t.Fatalf("expected empty ledger after delete, got %+v (err=%v)", afterDel, err)
+	}
+}
+
+func TestGatewayMongoImageLedgerBulkIngestIntegration(t *testing.T) {
+	store := openGatewayMongoIntegrationStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	nowText := formatTime(now)
+	adminAuth := TokenAuth{Kind: TokenKindUser, UserID: "usr_admin"}
+
+	if _, err := store.Collection("users").InsertOne(ctx,
+		buildMongoUserDoc(GatewayUser{ID: "usr_admin", Name: "bulk-admin", PasswordHash: "h", CreatedAt: now}, false, true),
+	); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+
+	const totalRepos = 260
+	repos := make([]imageDiscoveredRepoEntry, 0, totalRepos+1)
+	for i := 0; i < totalRepos; i++ {
+		name := fmt.Sprintf("svc/app-%03d", i)
+		repos = append(repos, imageDiscoveredRepoEntry{
+			Registry:   "harbor.zheyin.invalid",
+			Project:    "svc",
+			Repository: name,
+			ImageName:  fmt.Sprintf("app-%03d", i),
+			SourceKind: "harbor",
+			LatestTag:  "v1",
+			TagCount:   1,
+		})
+	}
+	// Include a duplicate identity key in the same payload to ensure BulkWrite deduplicates cleanly.
+	repos = append(repos, imageDiscoveredRepoEntry{
+		Registry:   "harbor.zheyin.invalid",
+		Project:    "svc",
+		Repository: "svc/app-000",
+		ImageName:  "app-000",
+		SourceKind: "harbor",
+		LatestTag:  "v1-dup",
+		TagCount:   2,
+	})
+
+	regN, repoN, err := store.IngestImageDiscoveryResult(ctx, "zheyin", "bulk", "run_bulk_1", &ImageDiscoveryPayload{
+		ScannedAt: nowText,
+		Registries: []imageDiscoveredRegistry{{
+			Registry:        "harbor.zheyin.invalid",
+			EndpointURL:     "https://harbor.zheyin.invalid",
+			Provider:        "harbor",
+			ScanStatus:      "ok",
+			RepositoryCount: totalRepos,
+		}},
+		Repositories: repos,
+	})
+	if err != nil || regN != 1 || repoN != totalRepos+1 {
+		t.Fatalf("IngestImageDiscoveryResult bulk1 = (%d, %d, %v), want (1, %d, nil)", regN, repoN, err, totalRepos+1)
+	}
+
+	ledger, err := store.QueryImageLedger(ctx, adminAuth, imageLedgerFilter{Cluster: "zheyin", Instance: "bulk"})
+	if err != nil || len(ledger.Repositories) != totalRepos {
+		t.Fatalf("expected %d unique repos, got %d (err=%v)", totalRepos, len(ledger.Repositories), err)
+	}
+
+	// Second bulk pass removes svc/app-001 and updates the rest across chunk boundary.
+	repos2 := repos[:totalRepos]
+	repos2 = append(repos2[:1], repos2[2:]...)
+	if _, _, err := store.IngestImageDiscoveryResult(ctx, "zheyin", "bulk", "run_bulk_2", &ImageDiscoveryPayload{
+		ScannedAt:    now.Add(time.Minute).Format(time.RFC3339),
+		Repositories: repos2,
+	}); err != nil {
+		t.Fatalf("IngestImageDiscoveryResult bulk2: %v", err)
+	}
+
+	active, err := store.QueryImageLedger(ctx, adminAuth, imageLedgerFilter{Cluster: "zheyin", Instance: "bulk"})
+	if err != nil || len(active.Repositories) != totalRepos-1 || active.Summary.StaleReposTotal != 1 {
+		t.Fatalf("expected %d active & 1 stale, got active=%d summary=%+v err=%v", totalRepos-1, len(active.Repositories), active.Summary, err)
 	}
 }

@@ -524,6 +524,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 	hasError := false
 	executedItems := 0
 	modeMismatchItems := 0
+	executedTargets := make(map[string]struct{}, len(targets))
 	for _, item := range allItems {
 		switch {
 		case item.Status == "offline":
@@ -534,6 +535,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 			}
 		default:
 			executedItems++
+			executedTargets[tunnelKey(item.Cluster, item.Instance)] = struct{}{}
 		}
 		if item.Status == "error" {
 			hasError = true
@@ -595,7 +597,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 		run.Summary = fmt.Sprintf("发现 %d 项告警，通过 %d 项", run.WarningChecks, run.PassedChecks)
 	default:
 		run.Status = "success"
-		run.Summary = fmt.Sprintf("全部 %d 项巡检通过，覆盖 %d 个目标", run.PassedChecks, run.TotalTargets)
+		run.Summary = monitorRunSuccessSummary(run.PassedChecks, len(executedTargets), run.TotalTargets)
 	}
 
 	written, err := persistMonitorRunResultsAfterExecution(ctx, h.monitorStore, run, allItems, allSnapshots, allSeries)
@@ -634,6 +636,16 @@ func monitorRunAuditFinish(run monitorRunRecord, summary string) AuditFinish {
 		finish.Error = "monitor_run_failed"
 	}
 	return finish
+}
+
+func monitorRunSuccessSummary(passedChecks, coveredTargets, totalTargets int) string {
+	if coveredTargets == 0 {
+		coveredTargets = totalTargets
+	}
+	if coveredTargets < totalTargets {
+		return fmt.Sprintf("全部 %d 项巡检通过，覆盖 %d/%d 个目标（其余目标受 Skill 适用范围或模式过滤）", passedChecks, coveredTargets, totalTargets)
+	}
+	return fmt.Sprintf("全部 %d 项巡检通过，覆盖 %d 个目标", passedChecks, totalTargets)
 }
 
 // monitorEmptyRunReason names why a run with online targets produced no item, so the
@@ -962,7 +974,10 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 			imageLedgerPayload = parseImageDiscoveryPayloadFromArtifact(item.ArtifactJSON)
 		}
 		if imageLedgerPayload != nil {
-			if regN, repoN, ingestErr := h.monitorStore.IngestImageDiscoveryResult(ctx, target.Cluster, target.Instance, runID, imageLedgerPayload); ingestErr == nil {
+			ingestCtx, ingestCancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
+			regN, repoN, ingestErr := h.monitorStore.IngestImageDiscoveryResult(ingestCtx, target.Cluster, target.Instance, runID, imageLedgerPayload)
+			ingestCancel()
+			if ingestErr == nil {
 				item.Evidence["image_ledger_registries_synced"] = regN
 				item.Evidence["image_ledger_repositories_synced"] = repoN
 			} else {
