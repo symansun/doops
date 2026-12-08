@@ -674,6 +674,204 @@ func makeEmptyLoadBuckets(fromMs, toMs int64, count int) []platformLoadBucket {
 	return out
 }
 
+type sqlPlatformMonitorStore struct{ s *GatewayStore }
+
+func resolvePlatformMonitorReader(h *GatewayHub) platformMonitorReader {
+	rt := hubRuntimeStore(h)
+	if reader, ok := rt.(platformMonitorReader); ok {
+		return reader
+	}
+	if h != nil && h.store != nil {
+		return sqlPlatformMonitorStore{s: h.store}
+	}
+	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
+		return sqlPlatformMonitorStore{s: sqlStore}
+	}
+	return nil
+}
+
+func (r sqlPlatformMonitorStore) LoadPlatformMonitorData(ctx context.Context, query platformMonitorQuery) (platformMonitorData, error) {
+	data := platformMonitorData{
+		UserNames:  make(map[string]string),
+		AdminUsers: make(map[string]bool),
+	}
+	if r.s == nil || r.s.db == nil {
+		return data, nil
+	}
+	tx, err := r.s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return data, err
+	}
+	defer tx.Rollback()
+
+	userRows, err := tx.QueryContext(ctx, `SELECT u.id, u.name,
+		EXISTS(SELECT 1 FROM grants g WHERE g.user_id = u.id AND g.cluster = '*' AND g.instance = '*')
+		FROM users u`)
+	if err != nil {
+		return data, err
+	}
+	for userRows.Next() {
+		var id, name string
+		var adminFlag bool
+		if err := userRows.Scan(&id, &name, &adminFlag); err != nil {
+			userRows.Close()
+			return data, err
+		}
+		data.UserNames[id] = name
+		data.AdminUsers[id] = adminFlag
+	}
+	if err := userRows.Err(); err != nil {
+		userRows.Close()
+		return data, err
+	}
+	userRows.Close()
+
+	// 1. Agent connection events within [fromMs, toMs] (uses idx_agent_conn_events_time).
+	connQuery := `SELECT id, cluster, instance, generation, event, release_commit, remote, enrolled, occurred_at
+		FROM agent_connection_events WHERE occurred_at_ms >= ? AND occurred_at_ms <= ?`
+	connArgs := []any{query.FromMs, query.ToMs}
+	if query.Cluster != "" {
+		connQuery += " AND cluster = ?"
+		connArgs = append(connArgs, query.Cluster)
+	}
+	connQuery += " ORDER BY occurred_at_ms DESC, id DESC"
+	connRows, err := tx.QueryContext(ctx, connQuery, connArgs...)
+	if err != nil {
+		return data, err
+	}
+	for connRows.Next() {
+		var item platformConnectionEventItem
+		var enrolledInt int
+		var rawTime string
+		if err := connRows.Scan(&item.ID, &item.Cluster, &item.Instance, &item.Generation,
+			&item.Event, &item.ReleaseCommit, &item.Remote, &enrolledInt, &rawTime); err != nil {
+			connRows.Close()
+			return data, err
+		}
+		item.Key = tunnelKey(item.Cluster, item.Instance)
+		if !query.IsAdmin && !query.VisibleTargetKeys[item.Key] {
+			continue
+		}
+		item.Enrolled = enrolledInt != 0
+		if parsed, pErr := parseTime(rawTime); pErr == nil {
+			item.OccurredAt = formatOptionalTime(parsed)
+		} else {
+			item.OccurredAt = rawTime
+		}
+		data.ConnectionEvents = append(data.ConnectionEvents, item)
+	}
+	if err := connRows.Err(); err != nil {
+		connRows.Close()
+		return data, err
+	}
+	connRows.Close()
+
+	// 2. Global load samples (admin global view only).
+	if query.IncludeLoadSamples {
+		loadRows, err := tx.QueryContext(ctx, `SELECT at_ms, online_agents, busy_agents, active_ops, queued_ops, active_sessions
+			FROM platform_load_samples WHERE at_ms >= ? AND at_ms <= ? ORDER BY at_ms ASC`, query.FromMs, query.ToMs)
+		if err != nil {
+			return data, err
+		}
+		for loadRows.Next() {
+			var s PlatformLoadSample
+			if err := loadRows.Scan(&s.AtMs, &s.OnlineAgents, &s.BusyAgents, &s.ActiveOps, &s.QueuedOps, &s.ActiveSessions); err != nil {
+				loadRows.Close()
+				return data, err
+			}
+			data.LoadSamples = append(data.LoadSamples, s)
+		}
+		if err := loadRows.Err(); err != nil {
+			loadRows.Close()
+			return data, err
+		}
+		loadRows.Close()
+	}
+
+	// 3. Audit events within [fromMs, toMs] + running operations.
+	whereParts := []string{
+		"started_at_ms >= ?",
+		"started_at_ms <= ?",
+		"NOT (action = 'agent:upgrade' AND status = 'observing')",
+	}
+	args := []any{query.FromMs, query.ToMs}
+	if query.Cluster != "" {
+		whereParts = append(whereParts, "cluster = ?")
+		args = append(args, query.Cluster)
+	}
+	if !query.IsAdmin {
+		whereParts = append(whereParts, "(user_id = ? OR credential_id IN (SELECT id FROM credentials WHERE owner_id = ?))")
+		args = append(args, query.UserID, query.UserID)
+	}
+	whereParts, args = appendVisibleTargetFilter(whereParts, args, query.VisibleTargetKeys, query.IsAdmin)
+	var errWindow error
+	data.WindowEvents, errWindow = queryPlatformSQLAuditEvents(ctx, tx, strings.Join(whereParts, " AND "), args, 0)
+	if errWindow != nil {
+		return data, errWindow
+	}
+
+	runWhere := []string{
+		"status IN ('running', 'executing', 'accepted', 'observing')",
+		"NOT (action = 'agent:upgrade' AND status = 'observing')",
+	}
+	runArgs := []any{}
+	if query.Cluster != "" {
+		runWhere = append(runWhere, "cluster = ?")
+		runArgs = append(runArgs, query.Cluster)
+	}
+	if !query.IsAdmin {
+		runWhere = append(runWhere, "(user_id = ? OR credential_id IN (SELECT id FROM credentials WHERE owner_id = ?))")
+		runArgs = append(runArgs, query.UserID, query.UserID)
+	}
+	runWhere, runArgs = appendVisibleTargetFilter(runWhere, runArgs, query.VisibleTargetKeys, query.IsAdmin)
+	var errRunning error
+	data.RunningOps, errRunning = queryPlatformSQLAuditEvents(ctx, tx, strings.Join(runWhere, " AND "), runArgs, 30)
+	if errRunning != nil {
+		return data, errRunning
+	}
+
+	if err := tx.Commit(); err != nil {
+		return data, err
+	}
+	return data, nil
+}
+
+func queryPlatformSQLAuditEvents(ctx context.Context, tx *sql.Tx, whereClause string, args []any, limit int) ([]AuditEvent, error) {
+	q := `SELECT id, user_id, username, token_id, cluster, instance, action, session,
+		command_summary, status, error, correlation_id, bytes_in, bytes_out, model,
+		input_tokens, output_tokens, total_tokens, started_at, ended_at
+		FROM audit_events WHERE ` + whereClause + ` ORDER BY id DESC`
+	queryArgs := append([]any(nil), args...)
+	if limit > 0 {
+		q += ` LIMIT ?`
+		queryArgs = append(queryArgs, limit)
+	}
+	rows, err := tx.QueryContext(ctx, q, queryArgs...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AuditEvent
+	for rows.Next() {
+		var ev AuditEvent
+		var action, startedRaw, endedRaw string
+		if err := rows.Scan(&ev.ID, &ev.UserID, &ev.Username, &ev.TokenID, &ev.Cluster, &ev.Instance, &action, &ev.Session,
+			&ev.CommandSummary, &ev.Status, &ev.Error, &ev.CorrelationID, &ev.BytesIn, &ev.BytesOut, &ev.Model,
+			&ev.InputTokens, &ev.OutputTokens, &ev.TotalTokens, &startedRaw, &endedRaw); err != nil {
+			return nil, err
+		}
+		ev.Action = GatewayAction(action)
+		ev.StartedAt, _ = parseTime(startedRaw)
+		if endedRaw != "" {
+			if endedAt, err := parseTime(endedRaw); err == nil {
+				ev.EndedAt = endedAt
+			}
+		}
+		out = append(out, ev)
+	}
+	return out, rows.Err()
+}
+
 func (h *GatewayHub) populatePlatformUsage(
 	ctx context.Context,
 	resp *platformMonitorResponse,
@@ -684,46 +882,10 @@ func (h *GatewayHub) populatePlatformUsage(
 	liveByKey map[string]GatewayTarget,
 	visibleTargetKeys map[string]bool,
 ) error {
-	tx, err := h.store.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return err
+	reader := resolvePlatformMonitorReader(h)
+	if reader == nil {
+		return nil
 	}
-	defer tx.Rollback()
-
-	userNames := make(map[string]string)
-	adminUsers := make(map[string]bool)
-	userRows, err := tx.QueryContext(ctx, `SELECT u.id, u.name,
-		EXISTS(SELECT 1 FROM grants g WHERE g.user_id = u.id AND g.cluster = '*' AND g.instance = '*')
-		FROM users u`)
-	if err != nil {
-		return err
-	}
-	for userRows.Next() {
-		var id, name string
-		var adminFlag bool
-		if err := userRows.Scan(&id, &name, &adminFlag); err != nil {
-			userRows.Close()
-			return err
-		}
-		userNames[id] = name
-		adminUsers[id] = adminFlag
-	}
-	if err := userRows.Err(); err != nil {
-		userRows.Close()
-		return err
-	}
-	userRows.Close()
-
-	resolveUserName := func(userID string) string {
-		if userID == "" {
-			return ""
-		}
-		if name := userNames[userID]; name != "" {
-			return name
-		}
-		return userID
-	}
-
 	fromMs := resp.FromMs
 	toMs := resp.ToMs
 	spanMs := toMs - fromMs
@@ -731,54 +893,41 @@ func (h *GatewayHub) populatePlatformUsage(
 		spanMs = 1
 	}
 
-	// 1. Agent connection events within [fromMs, toMs] (uses idx_agent_conn_events_time).
-	connectCounts := make(map[string]int)
-	disconnectCounts := make(map[string]int)
-	connQuery := `SELECT id, cluster, instance, generation, event, release_commit, remote, enrolled, occurred_at
-		FROM agent_connection_events WHERE occurred_at_ms >= ? AND occurred_at_ms <= ?`
-	connArgs := []any{fromMs, toMs}
-	if resp.Cluster != "" {
-		connQuery += " AND cluster = ?"
-		connArgs = append(connArgs, resp.Cluster)
-	}
-	connQuery += " ORDER BY occurred_at_ms DESC, id DESC"
-	connRows, err := tx.QueryContext(ctx, connQuery, connArgs...)
+	data, err := reader.LoadPlatformMonitorData(ctx, platformMonitorQuery{
+		FromMs:             fromMs,
+		ToMs:               toMs,
+		Cluster:            resp.Cluster,
+		UserID:             auth.UserID,
+		IsAdmin:            isAdmin,
+		IncludeLoadSamples: isAdmin && resp.Cluster == "" && bucketCount > 0,
+		VisibleTargetKeys:  visibleTargetKeys,
+	})
 	if err != nil {
 		return err
 	}
-	for connRows.Next() {
-		var item platformConnectionEventItem
-		var enrolledInt int
-		var rawTime string
-		if err := connRows.Scan(&item.ID, &item.Cluster, &item.Instance, &item.Generation,
-			&item.Event, &item.ReleaseCommit, &item.Remote, &enrolledInt, &rawTime); err != nil {
-			connRows.Close()
-			return err
+
+	resolveUserName := func(userID string) string {
+		if userID == "" {
+			return ""
 		}
-		item.Key = tunnelKey(item.Cluster, item.Instance)
-		if !isAdmin && !visibleTargetKeys[item.Key] {
-			continue
+		if name := data.UserNames[userID]; name != "" {
+			return name
 		}
+		return userID
+	}
+
+	connectCounts := make(map[string]int)
+	disconnectCounts := make(map[string]int)
+	for _, item := range data.ConnectionEvents {
 		if item.Event == "online" {
 			connectCounts[item.Key]++
 		} else if item.Event == "offline" {
 			disconnectCounts[item.Key]++
 		}
 		if len(resp.ConnectionEvents) < 30 {
-			item.Enrolled = enrolledInt != 0
-			if parsed, pErr := parseTime(rawTime); pErr == nil {
-				item.OccurredAt = formatOptionalTime(parsed)
-			} else {
-				item.OccurredAt = rawTime
-			}
 			resp.ConnectionEvents = append(resp.ConnectionEvents, item)
 		}
 	}
-	if err := connRows.Err(); err != nil {
-		connRows.Close()
-		return err
-	}
-	connRows.Close()
 
 	for i := range resp.Agents {
 		key := resp.Agents[i].Key
@@ -789,22 +938,10 @@ func (h *GatewayHub) populatePlatformUsage(
 		}
 	}
 
-	// 2. Global load samples (admin global view only so non-admin never infers global fleet load).
 	if isAdmin && resp.Cluster == "" && bucketCount > 0 {
 		loadBuckets := makeEmptyLoadBuckets(fromMs, toMs, bucketCount)
-		loadRows, err := tx.QueryContext(ctx, `SELECT at_ms, online_agents, busy_agents, active_ops, queued_ops, active_sessions
-			FROM platform_load_samples WHERE at_ms >= ? AND at_ms <= ? ORDER BY at_ms ASC`, fromMs, toMs)
-		if err != nil {
-			return err
-		}
-		for loadRows.Next() {
-			var atMs int64
-			var on, busy, act, q, sess int
-			if err := loadRows.Scan(&atMs, &on, &busy, &act, &q, &sess); err != nil {
-				loadRows.Close()
-				return err
-			}
-			idx := int(((atMs - fromMs) * int64(bucketCount)) / spanMs)
+		for _, s := range data.LoadSamples {
+			idx := int(((s.AtMs - fromMs) * int64(bucketCount)) / spanMs)
 			if idx < 0 {
 				idx = 0
 			} else if idx >= bucketCount {
@@ -812,47 +949,24 @@ func (h *GatewayHub) populatePlatformUsage(
 			}
 			b := &loadBuckets[idx]
 			b.Samples++
-			if on > b.MaxOnlineAgents {
-				b.MaxOnlineAgents = on
+			if s.OnlineAgents > b.MaxOnlineAgents {
+				b.MaxOnlineAgents = s.OnlineAgents
 			}
-			if busy > b.MaxBusyAgents {
-				b.MaxBusyAgents = busy
+			if s.BusyAgents > b.MaxBusyAgents {
+				b.MaxBusyAgents = s.BusyAgents
 			}
-			if act > b.MaxActiveOps {
-				b.MaxActiveOps = act
+			if s.ActiveOps > b.MaxActiveOps {
+				b.MaxActiveOps = s.ActiveOps
 			}
-			if q > b.MaxQueuedOps {
-				b.MaxQueuedOps = q
+			if s.QueuedOps > b.MaxQueuedOps {
+				b.MaxQueuedOps = s.QueuedOps
 			}
-			if sess > b.MaxActiveSessions {
-				b.MaxActiveSessions = sess
+			if s.ActiveSessions > b.MaxActiveSessions {
+				b.MaxActiveSessions = s.ActiveSessions
 			}
 		}
-		if err := loadRows.Err(); err != nil {
-			loadRows.Close()
-			return err
-		}
-		loadRows.Close()
 		resp.LoadTrend = loadBuckets
 	}
-
-	// 3. Audit events within [fromMs, toMs] via sargable started_at_ms index (idx_audit_started_ms).
-	whereParts := []string{
-		"started_at_ms >= ?",
-		"started_at_ms <= ?",
-		"NOT (action = 'agent:upgrade' AND status = 'observing')",
-	}
-	args := []any{fromMs, toMs}
-	if resp.Cluster != "" {
-		whereParts = append(whereParts, "cluster = ?")
-		args = append(args, resp.Cluster)
-	}
-	if !isAdmin {
-		whereParts = append(whereParts, "(user_id = ? OR credential_id IN (SELECT id FROM credentials WHERE owner_id = ?))")
-		args = append(args, auth.UserID, auth.UserID)
-	}
-	whereParts, args = appendVisibleTargetFilter(whereParts, args, visibleTargetKeys, isAdmin)
-	whereClause := strings.Join(whereParts, " AND ")
 
 	type actionAccum struct {
 		platformActionUsage
@@ -879,46 +993,38 @@ func (h *GatewayHub) populatePlatformUsage(
 	activeUsersSet := make(map[string]bool)
 	activeTargetsSet := make(map[string]bool)
 	var totalDurSum, totalDurCount int64
+	recentIssues := make([]platformAuditItem, 0, 30)
 
-	eventRows, err := tx.QueryContext(ctx, `SELECT user_id, token_id, cluster, instance, action, status,
-		bytes_in, bytes_out, model, input_tokens, output_tokens, total_tokens, started_at_ms, started_at, ended_at
-		FROM audit_events WHERE `+whereClause, args...)
-	if err != nil {
-		return err
-	}
-	for eventRows.Next() {
-		var userID, tokenID, evCluster, evInstance, action, status, model, startedRaw, endedRaw string
-		var bytesIn, bytesOut, inTok, outTok, totTok, startedMs int64
-		if err := eventRows.Scan(&userID, &tokenID, &evCluster, &evInstance, &action, &status,
-			&bytesIn, &bytesOut, &model, &inTok, &outTok, &totTok, &startedMs, &startedRaw, &endedRaw); err != nil {
-			eventRows.Close()
-			return err
-		}
+	for _, ev := range data.WindowEvents {
+		action := string(ev.Action)
 		if action == "" {
 			action = "unknown"
 		}
-		if totTok == 0 && (inTok > 0 || outTok > 0) {
-			totTok = inTok + outTok
+		totTok := ev.TotalTokens
+		if totTok == 0 && (ev.InputTokens > 0 || ev.OutputTokens > 0) {
+			totTok = ev.InputTokens + ev.OutputTokens
 		}
-		startedAt, _ := parseTime(startedRaw)
+		startedAt := ev.StartedAt
+		var startedMs int64
+		if !startedAt.IsZero() {
+			startedMs = startedAt.UTC().UnixMilli()
+		}
 		var durationMs int64
 		hasDuration := false
-		if endedRaw != "" && !startedAt.IsZero() {
-			if endedAt, err := parseTime(endedRaw); err == nil && !endedAt.Before(startedAt) {
-				durationMs = endedAt.Sub(startedAt).Milliseconds()
-				hasDuration = true
-			}
+		if !ev.EndedAt.IsZero() && !startedAt.IsZero() && !ev.EndedAt.Before(startedAt) {
+			durationMs = ev.EndedAt.Sub(startedAt).Milliseconds()
+			hasDuration = true
 		}
 
-		running := isRunningAuditStatus(status)
-		success := status == "success"
+		running := isRunningAuditStatus(ev.Status)
+		success := ev.Status == "success"
 		failed := !running && !success
 
 		resp.UsageSummary.Total++
-		resp.UsageSummary.BytesIn += bytesIn
-		resp.UsageSummary.BytesOut += bytesOut
-		resp.UsageSummary.InputTokens += inTok
-		resp.UsageSummary.OutputTokens += outTok
+		resp.UsageSummary.BytesIn += ev.BytesIn
+		resp.UsageSummary.BytesOut += ev.BytesOut
+		resp.UsageSummary.InputTokens += ev.InputTokens
+		resp.UsageSummary.OutputTokens += ev.OutputTokens
 		resp.UsageSummary.TotalTokens += totTok
 		switch {
 		case running:
@@ -927,7 +1033,7 @@ func (h *GatewayHub) populatePlatformUsage(
 			resp.UsageSummary.Success++
 		default:
 			resp.UsageSummary.Failed++
-			if status == "outcome_unknown" {
+			if ev.Status == "outcome_unknown" {
 				resp.UsageSummary.OutcomeUnknown++
 			}
 		}
@@ -935,15 +1041,15 @@ func (h *GatewayHub) populatePlatformUsage(
 			totalDurSum += durationMs
 			totalDurCount++
 		}
-		if userID != "" {
-			activeUsersSet[userID] = true
+		if ev.UserID != "" {
+			activeUsersSet[ev.UserID] = true
 		}
-		if evCluster != "" && evInstance != "" {
-			activeTargetsSet[tunnelKey(evCluster, evInstance)] = true
+		if ev.Cluster != "" && ev.Instance != "" {
+			activeTargetsSet[tunnelKey(ev.Cluster, ev.Instance)] = true
 		}
 
-		if model != "" || totTok > 0 {
-			modelKey := strings.TrimSpace(model)
+		if ev.Model != "" || totTok > 0 {
+			modelKey := strings.TrimSpace(ev.Model)
 			if modelKey == "" {
 				modelKey = "未标注模型"
 			}
@@ -953,8 +1059,8 @@ func (h *GatewayHub) populatePlatformUsage(
 				modelsMap[modelKey] = mItem
 			}
 			mItem.Total++
-			mItem.InputTokens += inTok
-			mItem.OutputTokens += outTok
+			mItem.InputTokens += ev.InputTokens
+			mItem.OutputTokens += ev.OutputTokens
 			mItem.TotalTokens += totTok
 		}
 
@@ -967,8 +1073,8 @@ func (h *GatewayHub) populatePlatformUsage(
 			}
 			b := &resp.Trend[idx]
 			b.Total++
-			b.BytesIn += bytesIn
-			b.BytesOut += bytesOut
+			b.BytesIn += ev.BytesIn
+			b.BytesOut += ev.BytesOut
 			b.TotalTokens += totTok
 			if success {
 				b.Success++
@@ -983,8 +1089,8 @@ func (h *GatewayHub) populatePlatformUsage(
 			actionsMap[action] = act
 		}
 		act.Total++
-		act.BytesIn += bytesIn
-		act.BytesOut += bytesOut
+		act.BytesIn += ev.BytesIn
+		act.BytesOut += ev.BytesOut
 		act.TotalTokens += totTok
 		if running {
 			act.Running++
@@ -998,8 +1104,8 @@ func (h *GatewayHub) populatePlatformUsage(
 			act.durCount++
 		}
 
-		if evCluster != "" && evInstance != "" {
-			tKey := tunnelKey(evCluster, evInstance)
+		if ev.Cluster != "" && ev.Instance != "" {
+			tKey := tunnelKey(ev.Cluster, ev.Instance)
 			tgt := targetsMap[tKey]
 			if tgt == nil {
 				live, online := liveByKey[tKey]
@@ -1012,8 +1118,8 @@ func (h *GatewayHub) populatePlatformUsage(
 				}
 				tgt = &targetAccum{
 					platformTargetUsage: platformTargetUsage{
-						Cluster:  evCluster,
-						Instance: evInstance,
+						Cluster:  ev.Cluster,
+						Instance: ev.Instance,
 						Key:      tKey,
 						Online:   online,
 						Status:   st,
@@ -1022,8 +1128,8 @@ func (h *GatewayHub) populatePlatformUsage(
 				targetsMap[tKey] = tgt
 			}
 			tgt.Total++
-			tgt.BytesIn += bytesIn
-			tgt.BytesOut += bytesOut
+			tgt.BytesIn += ev.BytesIn
+			tgt.BytesOut += ev.BytesOut
 			tgt.TotalTokens += totTok
 			if running {
 				tgt.Running++
@@ -1031,7 +1137,7 @@ func (h *GatewayHub) populatePlatformUsage(
 				tgt.Success++
 			} else {
 				tgt.Failed++
-				if status == "outcome_unknown" {
+				if ev.Status == "outcome_unknown" {
 					tgt.OutcomeUnknown++
 				}
 			}
@@ -1044,47 +1150,46 @@ func (h *GatewayHub) populatePlatformUsage(
 			}
 		}
 
-		if userID != "" {
-			usr := usersMap[userID]
+		if ev.UserID != "" {
+			usr := usersMap[ev.UserID]
 			if usr == nil {
 				usr = &userAccum{
 					platformUserUsage: platformUserUsage{
-						UserID:   userID,
-						UserName: resolveUserName(userID),
-						IsAdmin:  adminUsers[userID],
+						UserID:   ev.UserID,
+						UserName: resolveUserName(ev.UserID),
+						IsAdmin:  data.AdminUsers[ev.UserID],
 					},
 					targets: make(map[string]bool),
 					tokens:  make(map[string]bool),
 				}
-				usersMap[userID] = usr
+				usersMap[ev.UserID] = usr
 			}
 			usr.Total++
-			usr.BytesIn += bytesIn
-			usr.BytesOut += bytesOut
-			usr.InputTokens += inTok
-			usr.OutputTokens += outTok
+			usr.BytesIn += ev.BytesIn
+			usr.BytesOut += ev.BytesOut
+			usr.InputTokens += ev.InputTokens
+			usr.OutputTokens += ev.OutputTokens
 			usr.TotalTokens += totTok
 			if success {
 				usr.Success++
 			} else if failed {
 				usr.Failed++
 			}
-			if evCluster != "" && evInstance != "" {
-				usr.targets[tunnelKey(evCluster, evInstance)] = true
+			if ev.Cluster != "" && ev.Instance != "" {
+				usr.targets[tunnelKey(ev.Cluster, ev.Instance)] = true
 			}
-			if tokenID != "" {
-				usr.tokens[tokenID] = true
+			if ev.TokenID != "" {
+				usr.tokens[ev.TokenID] = true
 			}
 			if startedAt.After(usr.lastTime) {
 				usr.lastTime = startedAt
 			}
 		}
+
+		if failed && len(recentIssues) < 30 {
+			recentIssues = append(recentIssues, platformAuditItemFromEvent(ev, now, resolveUserName))
+		}
 	}
-	if err := eventRows.Err(); err != nil {
-		eventRows.Close()
-		return err
-	}
-	eventRows.Close()
 
 	resp.UsageSummary.ActiveUsers = len(activeUsersSet)
 	resp.UsageSummary.ActiveTargets = len(activeTargetsSet)
@@ -1172,42 +1277,56 @@ func (h *GatewayHub) populatePlatformUsage(
 		resp.ByUser = resp.ByUser[:20]
 	}
 
-	runWhere := []string{
-		"status IN ('running', 'executing', 'accepted', 'observing')",
-		"NOT (action = 'agent:upgrade' AND status = 'observing')",
-	}
-	runArgs := []any{}
-	if resp.Cluster != "" {
-		runWhere = append(runWhere, "cluster = ?")
-		runArgs = append(runArgs, resp.Cluster)
-	}
-	if !isAdmin {
-		runWhere = append(runWhere, "(user_id = ? OR credential_id IN (SELECT id FROM credentials WHERE owner_id = ?))")
-		runArgs = append(runArgs, auth.UserID, auth.UserID)
-	}
-	runWhere, runArgs = appendVisibleTargetFilter(runWhere, runArgs, visibleTargetKeys, isAdmin)
-	runningOps, err := queryPlatformAuditItems(ctx, tx, strings.Join(runWhere, " AND "), runArgs, 30, now, resolveUserName)
-	if err != nil {
-		return err
+	runningOps := make([]platformAuditItem, 0, len(data.RunningOps))
+	for _, ev := range data.RunningOps {
+		runningOps = append(runningOps, platformAuditItemFromEvent(ev, now, resolveUserName))
 	}
 	resp.RunningOps = runningOps
-
-	issueWhere := append([]string(nil), whereParts...)
-	issueWhere = append(issueWhere, "status NOT IN ('success', 'running', 'executing', 'accepted', 'observing')")
-	issueArgs := append([]any(nil), args...)
-	recentIssues, err := queryPlatformAuditItems(ctx, tx, strings.Join(issueWhere, " AND "), issueArgs, 30, now, resolveUserName)
-	if err != nil {
-		return err
-	}
 	resp.RecentIssues = recentIssues
-	if err := tx.Commit(); err != nil {
-		return err
-	}
 
 	if h.client != nil && h.client.detached != nil {
 		resp.DetachedTasks = h.listVisibleDetachedTasks(auth.UserID, isAdmin, resp.Cluster, resolveUserName)
 	}
 	return nil
+}
+
+func platformAuditItemFromEvent(ev AuditEvent, now time.Time, resolveUserName func(string) string) platformAuditItem {
+	userName := ev.Username
+	if userName == "" {
+		userName = resolveUserName(ev.UserID)
+	}
+	item := platformAuditItem{
+		ID:             ev.ID,
+		UserID:         ev.UserID,
+		UserName:       userName,
+		Cluster:        ev.Cluster,
+		Instance:       ev.Instance,
+		Action:         string(ev.Action),
+		Session:        ev.Session,
+		CommandSummary: ev.CommandSummary,
+		Status:         ev.Status,
+		Error:          ev.Error,
+		CorrelationID:  ev.CorrelationID,
+		Model:          ev.Model,
+		TotalTokens:    ev.TotalTokens,
+		BytesIn:        ev.BytesIn,
+		BytesOut:       ev.BytesOut,
+		StartedAt:      formatOptionalTime(ev.StartedAt),
+	}
+	if !ev.EndedAt.IsZero() {
+		item.EndedAt = formatOptionalTime(ev.EndedAt)
+		if !ev.StartedAt.IsZero() && !ev.EndedAt.Before(ev.StartedAt) {
+			d := ev.EndedAt.Sub(ev.StartedAt).Milliseconds()
+			item.DurationMs = &d
+		}
+	} else if !ev.StartedAt.IsZero() && isRunningAuditStatus(item.Status) {
+		d := now.Sub(ev.StartedAt).Milliseconds()
+		if d < 0 {
+			d = 0
+		}
+		item.DurationMs = &d
+	}
+	return item
 }
 
 func appendVisibleTargetFilter(where []string, args []any, visibleTargetKeys map[string]bool, isAdmin bool) ([]string, []any) {
@@ -1236,59 +1355,6 @@ func appendVisibleTargetFilter(where []string, args []any, visibleTargetKeys map
 	return where, args
 }
 
-func queryPlatformAuditItems(
-	ctx context.Context,
-	tx *sql.Tx,
-	whereClause string,
-	args []any,
-	limit int,
-	now time.Time,
-	resolveUserName func(string) string,
-) ([]platformAuditItem, error) {
-	queryArgs := append(append([]any(nil), args...), limit)
-	rows, err := tx.QueryContext(ctx, `SELECT id, user_id, username, cluster, instance, action, session,
-		command_summary, status, error, correlation_id, model, total_tokens, bytes_in, bytes_out, started_at, ended_at
-		FROM audit_events WHERE `+whereClause+` ORDER BY id DESC LIMIT ?`, queryArgs...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []platformAuditItem{}
-	for rows.Next() {
-		var item platformAuditItem
-		var storedUsername, startedRaw, endedRaw string
-		if err := rows.Scan(&item.ID, &item.UserID, &storedUsername, &item.Cluster, &item.Instance, &item.Action, &item.Session,
-			&item.CommandSummary, &item.Status, &item.Error, &item.CorrelationID, &item.Model, &item.TotalTokens,
-			&item.BytesIn, &item.BytesOut, &startedRaw, &endedRaw); err != nil {
-			return nil, err
-		}
-		if storedUsername != "" {
-			item.UserName = storedUsername
-		} else {
-			item.UserName = resolveUserName(item.UserID)
-		}
-		startedAt, _ := parseTime(startedRaw)
-		item.StartedAt = formatOptionalTime(startedAt)
-		if endedRaw != "" {
-			if endedAt, err := parseTime(endedRaw); err == nil {
-				item.EndedAt = formatOptionalTime(endedAt)
-				if !startedAt.IsZero() && !endedAt.Before(startedAt) {
-					d := endedAt.Sub(startedAt).Milliseconds()
-					item.DurationMs = &d
-				}
-			}
-		} else if !startedAt.IsZero() && isRunningAuditStatus(item.Status) {
-			d := now.Sub(startedAt).Milliseconds()
-			if d < 0 {
-				d = 0
-			}
-			item.DurationMs = &d
-		}
-		out = append(out, item)
-	}
-	return out, rows.Err()
-}
-
 func (h *GatewayHub) listVisibleDetachedTasks(
 	userID string,
 	isAdmin bool,
@@ -1314,7 +1380,7 @@ func (h *GatewayHub) listVisibleDetachedTasks(
 
 	out := make([]platformDetachedTaskItem, 0, len(raw))
 	for _, task := range raw {
-		if !isAdmin && !h.store.UserCanUseTarget(userID, task.Cluster, task.Instance) {
+		if !isAdmin && !h.targetStore.UserCanUseTarget(userID, task.Cluster, task.Instance) {
 			continue
 		}
 		item := platformDetachedTaskItem{

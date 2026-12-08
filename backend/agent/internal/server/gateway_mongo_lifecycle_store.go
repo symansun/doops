@@ -1239,6 +1239,60 @@ func (s *MongoGatewayStore) monitorArtifactRoot() string {
 	return filepath.Join(s.dataDir, "artifacts")
 }
 
+// RecordAgentResourceAudit records manifest provenance for an active audit
+// event only while the exact agent connection generation remains online.
+func (s *MongoGatewayStore) RecordAgentResourceAudit(ctx context.Context, auditID int64, cluster, instance string, generation uint64, connectedAt time.Time, manifestRevision uint64, refs []string) (bool, error) {
+	if s == nil || s.database == nil {
+		return false, errors.New("target_manifest_audit_unavailable")
+	}
+	if auditID <= 0 || strings.TrimSpace(cluster) == "" || strings.TrimSpace(instance) == "" {
+		return false, nil
+	}
+	count, err := s.Collection("audit_events").CountDocuments(ctx, bson.D{
+		{Key: "kind", Value: "audit_event"},
+		{Key: "audit.id", Value: auditID},
+		{Key: "audit.cluster", Value: cluster},
+		{Key: "audit.instance", Value: instance},
+	})
+	if err != nil {
+		return false, errors.New("target_manifest_audit_unavailable")
+	}
+	if count == 0 {
+		return false, nil
+	}
+	onlineCount, err := s.Collection("targets").CountDocuments(ctx, bson.D{
+		{Key: "kind", Value: "agent_status"},
+		{Key: "target.cluster", Value: cluster},
+		{Key: "target.instance", Value: instance},
+		{Key: "status", Value: "online"},
+		{Key: "agent.generation", Value: generation},
+		{Key: "agent.connected_at", Value: formatTime(connectedAt)},
+	})
+	if err != nil {
+		return false, errors.New("target_manifest_audit_unavailable")
+	}
+	if onlineCount == 0 {
+		return false, nil
+	}
+	if refs == nil {
+		refs = []string{}
+	}
+	doc := bson.D{
+		{Key: "kind", Value: "agent_resource_audit"},
+		{Key: "status", Value: "recorded"},
+		{Key: "updated_at", Value: formatTime(time.Now().UTC())},
+		{Key: "manifest", Value: bson.D{
+			{Key: "audit_id", Value: auditID},
+			{Key: "manifest_revision", Value: manifestRevision},
+			{Key: "resource_refs", Value: refs},
+		}},
+	}
+	if _, err := s.Collection("audit_events").InsertOne(ctx, doc); err != nil {
+		return false, errors.New("target_manifest_audit_unavailable")
+	}
+	return true, nil
+}
+
 // VerifyEdgeEnrollment validates a plaintext Edge enrollment secret against the
 // targets collection and lazily upgrades legacy bcrypt hashes.
 func (s *MongoGatewayStore) VerifyEdgeEnrollment(token, cluster, instance string) (EdgeEnrollment, error) {
