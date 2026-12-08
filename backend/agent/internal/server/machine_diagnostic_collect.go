@@ -50,7 +50,7 @@ type diagnosticRequest struct {
 	Fingerprint *string `json:"host_sha256,omitempty"`
 }
 
-func (h *GatewayHub) collectMachineDiagnostic(r *http.Request, auth TokenAuth) (any, error) {
+func (h *GatewayHub) collectMachineDiagnostic(r *http.Request, store machineDiagnosticStore, auth TokenAuth) (any, error) {
 	var req diagnosticRequest
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 4097))
 	if err != nil || len(raw) > 4096 || r.URL.RawQuery != "" || decodeStrictCredentialPayload(raw, &req) != nil || !req.valid() {
@@ -68,15 +68,18 @@ func (h *GatewayHub) collectMachineDiagnostic(r *http.Request, auth TokenAuth) (
 	default:
 		return nil, monitorErr(400, "invalid_diagnostic_request")
 	}
-	audit, err := h.store.StartAudit(AuditEvent{Cluster: req.Cluster, Instance: req.Instance, Session: "machine-diagnostic", Action: GatewayAction("machine:diagnostic:" + req.Action), CommandSummary: req.AssetID}.withAuth(auth))
+	if h.targetStore == nil {
+		return nil, monitorErr(501, "machine_diagnostic_backend_unsupported")
+	}
+	audit, err := h.targetStore.StartAudit(AuditEvent{Cluster: req.Cluster, Instance: req.Instance, Session: "machine-diagnostic", Action: GatewayAction("machine:diagnostic:" + req.Action), CommandSummary: req.AssetID}.withAuth(auth))
 	if err != nil {
 		return nil, err
 	}
-	result, err := h.pullMachineDiagnostic(r.Context(), auth, req, audit)
+	result, err := h.pullMachineDiagnostic(r.Context(), store, auth, req, audit)
 	if err != nil {
 		failure := inventoryFailure{503, "machine_diagnostics_unavailable"}
 		errors.As(err, &failure)
-		if finishErr := h.store.FinishAudit(audit, AuditFinish{Status: "error", Error: failure.code}); finishErr != nil {
+		if finishErr := h.targetStore.FinishAudit(audit, AuditFinish{Status: "error", Error: failure.code}); finishErr != nil {
 			return nil, finishErr
 		}
 	}
@@ -132,53 +135,18 @@ func checkDiagnosticTarget(ctx context.Context, tx *sql.Tx, auth TokenAuth, req 
 	return state, nil
 }
 
-func (h *GatewayHub) pullMachineDiagnostic(ctx context.Context, auth TokenAuth, req diagnosticRequest, audit int64) (any, error) {
-	agent := h.getAgent(req.Cluster, req.Instance)
-	tx, err := h.store.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+func (r sqlMachineDiagnosticStore) CheckDiagnosticTarget(ctx context.Context, auth TokenAuth, req diagnosticRequest, agent *GatewayAgent) (diagnosticBinding, error) {
+	tx, err := r.s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return nil, err
+		return diagnosticBinding{}, err
 	}
 	state, err := checkDiagnosticTarget(ctx, tx, auth, req, agent)
 	tx.Rollback()
-	if err != nil {
-		return nil, err
-	}
-	lease, err := agent.acquireActionLease(ctx, ActionWrite, "machine-diagnostic:"+req.AssetID, h.opts.MaxQueuedPerTarget, h.opts.TargetQueueTimeout)
-	if err != nil {
-		return nil, monitorErr(409, "diagnostic_busy")
-	}
-	defer lease.Release()
-	args, err := json.Marshal(req.diagnosticTarget)
-	if err != nil {
-		return nil, err
-	}
-	var sample diagnosticSample
-	err = agent.relayToolCall(ctx, api.ToolCallParams{Name: diagnosticReadTool, Arguments: args}, min(h.opts.OperationTimeout, 15*time.Second), func(msg gatewayWSMessage) error {
-		if _, ok := msg.Parsed["id"]; !ok {
-			return nil
-		}
-		var reply struct {
-			Result json.RawMessage `json:"result"`
-		}
-		if json.Unmarshal(msg.Raw, &reply) != nil || decodeStrictCredentialPayload(reply.Result, &sample) != nil {
-			return monitorErr(503, "fresh_host_sample_unavailable")
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, monitorErr(503, "fresh_host_sample_unavailable")
-	}
-	fp := state.fp
-	if req.Action == "bind" {
-		fp = *req.Fingerprint
-	}
-	if !sample.valid(req.AssetID, req.Cluster, req.Instance, fp) {
-		return nil, monitorErr(409, "host_verification_failed")
-	}
-	if h.getAgent(req.Cluster, req.Instance) != agent {
-		return nil, monitorErr(409, "diagnostic_target_changed")
-	}
-	tx, err = h.store.db.BeginTx(ctx, nil)
+	return state, err
+}
+
+func (r sqlMachineDiagnosticStore) PersistDiagnosticSample(ctx context.Context, auth TokenAuth, req diagnosticRequest, agent *GatewayAgent, priorState diagnosticBinding, fp string, sample diagnosticSample, auditID int64) (any, error) {
+	tx, err := r.s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -187,7 +155,7 @@ func (h *GatewayHub) pullMachineDiagnostic(ctx context.Context, auth TokenAuth, 
 	if err != nil {
 		return nil, err
 	}
-	if current != state {
+	if current != priorState {
 		return nil, monitorErr(409, "diagnostic_target_changed")
 	}
 	now := time.Now()
@@ -226,13 +194,57 @@ func (h *GatewayHub) pullMachineDiagnostic(ctx context.Context, auth TokenAuth, 
 		return nil, err
 	}
 	summary := fmt.Sprintf("%s generation=%d at_ms=%d", req.AssetID, agent.Generation, sample.At)
-	if err = finishAuditWith(tx, audit, AuditFinish{Status: "success", CommandSummary: summary}); err != nil {
+	if err = finishAuditWith(tx, auditID, AuditFinish{Status: "success", CommandSummary: summary}); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
 	return map[string]any{"at_ms": sample.At, "generation": agent.Generation, "new_sample": sample.At > latest}, nil
+}
+
+func (h *GatewayHub) pullMachineDiagnostic(ctx context.Context, store machineDiagnosticStore, auth TokenAuth, req diagnosticRequest, audit int64) (any, error) {
+	agent := h.getAgent(req.Cluster, req.Instance)
+	state, err := store.CheckDiagnosticTarget(ctx, auth, req, agent)
+	if err != nil {
+		return nil, err
+	}
+	lease, err := agent.acquireActionLease(ctx, ActionWrite, "machine-diagnostic:"+req.AssetID, h.opts.MaxQueuedPerTarget, h.opts.TargetQueueTimeout)
+	if err != nil {
+		return nil, monitorErr(409, "diagnostic_busy")
+	}
+	defer lease.Release()
+	args, err := json.Marshal(req.diagnosticTarget)
+	if err != nil {
+		return nil, err
+	}
+	var sample diagnosticSample
+	err = agent.relayToolCall(ctx, api.ToolCallParams{Name: diagnosticReadTool, Arguments: args}, min(h.opts.OperationTimeout, 15*time.Second), func(msg gatewayWSMessage) error {
+		if _, ok := msg.Parsed["id"]; !ok {
+			return nil
+		}
+		var reply struct {
+			Result json.RawMessage `json:"result"`
+		}
+		if json.Unmarshal(msg.Raw, &reply) != nil || decodeStrictCredentialPayload(reply.Result, &sample) != nil {
+			return monitorErr(503, "fresh_host_sample_unavailable")
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, monitorErr(503, "fresh_host_sample_unavailable")
+	}
+	fp := state.fp
+	if req.Action == "bind" {
+		fp = *req.Fingerprint
+	}
+	if !sample.valid(req.AssetID, req.Cluster, req.Instance, fp) {
+		return nil, monitorErr(409, "host_verification_failed")
+	}
+	if h.getAgent(req.Cluster, req.Instance) != agent {
+		return nil, monitorErr(409, "diagnostic_target_changed")
+	}
+	return store.PersistDiagnosticSample(ctx, auth, req, agent, state, fp, sample, audit)
 }
 
 func cachedDiagnostic(tx *sql.Tx, id, cluster, instance, fp string, from, to, exact int64) (*diagnosticSample, uint64, error) {

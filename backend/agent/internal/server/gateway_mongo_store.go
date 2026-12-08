@@ -381,6 +381,30 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 				Keys:    bson.D{{Key: "attempt.batch_id", Value: 1}, {Key: "attempt.attempt_id", Value: 1}},
 				Options: options.Index().SetName("inventory_import_attempt_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inventory_import_attempt"}}),
 			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}},
+				Options: options.Index().SetName("cluster_inventory_source_target_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "cluster_inventory_source"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}, {Key: "namespace.name", Value: 1}},
+				Options: options.Index().SetName("cluster_inventory_namespace_target_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "cluster_inventory_namespace"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "profile.asset_id", Value: 1}},
+				Options: options.Index().SetName("cluster_profile_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inventory_cluster_profile"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "system.asset_id", Value: 1}},
+				Options: options.Index().SetName("business_system_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inventory_business_system"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}, {Key: "link.node_name", Value: 1}},
+				Options: options.Index().SetName("node_link_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inventory_node_link"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "binding.asset_id", Value: 1}, {Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}},
+				Options: options.Index().SetName("machine_diagnostic_binding_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "machine_diagnostic_binding"}}),
+			},
 		)
 	case "credentials":
 		models = append(models,

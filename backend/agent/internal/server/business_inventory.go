@@ -47,6 +47,42 @@ func businessProblem(err error) machineInventoryProblem {
 	return machineInventoryProblem{503, "business_inventory_unavailable", "业务系统台账暂不可用，请检查 Gateway 及数据库迁移"}
 }
 
+type businessInventoryStore interface {
+	ListBusinessInventory(ctx context.Context, auth TokenAuth) ([]inventoryBusinessSystem, error)
+	PostBusinessInventory(ctx context.Context, auth TokenAuth, req businessInventoryRequest, parseErr error) (any, error)
+}
+
+type sqlBusinessInventoryStore struct {
+	s *GatewayStore
+}
+
+func resolveBusinessInventoryStore(h *GatewayHub) businessInventoryStore {
+	rt := hubRuntimeStore(h)
+	if bs, ok := rt.(businessInventoryStore); ok {
+		return bs
+	}
+	if h != nil && h.store != nil {
+		return sqlBusinessInventoryStore{s: h.store}
+	}
+	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
+		return sqlBusinessInventoryStore{s: sqlStore}
+	}
+	return nil
+}
+
+func (r sqlBusinessInventoryStore) ListBusinessInventory(ctx context.Context, auth TokenAuth) ([]inventoryBusinessSystem, error) {
+	tx, err := r.s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	return listBusinessInventory(tx, auth)
+}
+
+func (r sqlBusinessInventoryStore) PostBusinessInventory(ctx context.Context, auth TokenAuth, req businessInventoryRequest, parseErr error) (any, error) {
+	return r.s.postBusinessInventory(ctx, auth, req, parseErr)
+}
+
 func (h *GatewayHub) HandleBusinessInventory(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	auth, err := h.authenticateUser(r)
@@ -54,20 +90,23 @@ func (h *GatewayHub) HandleBusinessInventory(w http.ResponseWriter, r *http.Requ
 		h.writeUserAuthError(w, r, err)
 		return
 	}
+	store := resolveBusinessInventoryStore(h)
+	if store == nil {
+		p := machineInventoryProblem{http.StatusNotImplemented, "business_inventory_backend_unsupported", "business inventory backend unsupported"}
+		writeDoopsError(w, p.status, "", doopsErrorResponse{Error: p.code, Code: p.code, Message: p.message})
+		return
+	}
 	var result any
 	switch r.Method {
 	case http.MethodGet:
-		var tx *sql.Tx
-		tx, err = h.store.db.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
+		var systems []inventoryBusinessSystem
+		systems, err = store.ListBusinessInventory(r.Context(), auth)
 		if err == nil {
-			defer tx.Rollback()
-			var systems []inventoryBusinessSystem
-			systems, err = listBusinessInventory(tx, auth)
 			result = map[string]any{"systems": systems}
 		}
 	case http.MethodPost:
 		req, parseErr := readBusinessRequest(w, r)
-		result, err = h.store.postBusinessInventory(r.Context(), auth, req, parseErr)
+		result, err = store.PostBusinessInventory(r.Context(), auth, req, parseErr)
 	default:
 		w.Header().Set("Allow", "GET, POST")
 		err = machineInventoryProblem{405, "method_not_allowed", "此接口支持 GET 和 POST"}

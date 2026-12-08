@@ -551,7 +551,7 @@
   },
   {
     "file": "machine_diagnostic_collect.go",
-    "func": "pullMachineDiagnostic",
+    "func": "PersistDiagnosticSample",
     "occurrence": 1,
     "category": "count",
     "same_value_possible": false,

@@ -31,6 +31,37 @@ type nodeLinkRequest struct {
 
 var inventoryNodeName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
 
+type nodeLinkStore interface {
+	ListNodeLinks(ctx context.Context, auth TokenAuth) ([]inventoryNodeLink, error)
+	ChangeNodeLink(ctx context.Context, auth TokenAuth, req nodeLinkRequest, valid bool) error
+}
+
+type sqlNodeLinkStore struct {
+	s *GatewayStore
+}
+
+func resolveNodeLinkStore(h *GatewayHub) nodeLinkStore {
+	rt := hubRuntimeStore(h)
+	if nl, ok := rt.(nodeLinkStore); ok {
+		return nl
+	}
+	if h != nil && h.store != nil {
+		return sqlNodeLinkStore{s: h.store}
+	}
+	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
+		return sqlNodeLinkStore{s: sqlStore}
+	}
+	return nil
+}
+
+func (r sqlNodeLinkStore) ListNodeLinks(ctx context.Context, auth TokenAuth) ([]inventoryNodeLink, error) {
+	return r.s.listNodeLinks(ctx, auth)
+}
+
+func (r sqlNodeLinkStore) ChangeNodeLink(ctx context.Context, auth TokenAuth, req nodeLinkRequest, valid bool) error {
+	return r.s.changeNodeLink(ctx, auth, req, valid)
+}
+
 // HandleAssetNodeLinks serves manual inventory mappings on /v1/assets/node-links.
 func (h *GatewayHub) HandleAssetNodeLinks(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -39,11 +70,17 @@ func (h *GatewayHub) HandleAssetNodeLinks(w http.ResponseWriter, r *http.Request
 		h.writeUserAuthError(w, r, err)
 		return
 	}
+	store := resolveNodeLinkStore(h)
+	if store == nil {
+		problem := machineInventoryProblem{http.StatusNotImplemented, "node_links_backend_unsupported", "node link backend unsupported"}
+		writeDoopsError(w, problem.status, "", doopsErrorResponse{Error: problem.code, Code: problem.code, Message: problem.message})
+		return
+	}
 	var result any
 	switch r.Method {
 	case http.MethodGet:
 		var links []inventoryNodeLink
-		links, err = h.store.listNodeLinks(r.Context(), auth)
+		links, err = store.ListNodeLinks(r.Context(), auth)
 		result = map[string]any{"links": links}
 	case http.MethodPost:
 		var req nodeLinkRequest
@@ -53,7 +90,7 @@ func (h *GatewayHub) HandleAssetNodeLinks(w http.ResponseWriter, r *http.Request
 			safeMachineID(req.MachineID) && inventoryKeyPattern.MatchString(req.AssetID) && inventoryKeyPattern.MatchString(req.Cluster) &&
 			inventoryKeyPattern.MatchString(req.Instance) && len(req.NodeName) <= 253 && inventoryNodeName.MatchString(req.NodeName) &&
 			inventoryMetadata(req.AssetID) && inventoryMetadata(req.Cluster) && inventoryMetadata(req.Instance) && inventoryMetadata(req.NodeName)
-		err = h.store.changeNodeLink(r.Context(), auth, req, valid)
+		err = store.ChangeNodeLink(r.Context(), auth, req, valid)
 		result = map[string]any{"action": req.Action, "link": inventoryNodeLink{req.nodeLinkKey, "manual"}}
 	default:
 		w.Header().Set("Allow", "GET, POST")

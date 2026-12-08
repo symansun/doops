@@ -78,6 +78,86 @@ func inventoryHTTPError(w http.ResponseWriter, err error) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"error": failure.code, "code": failure.code, "namespaces": []inventoryNamespace{}})
 }
 
+type clusterInventoryStore interface {
+	ListInventoryClusters(ctx context.Context, auth TokenAuth) ([]inventoryCluster, error)
+	AuthorizeClusterImport(ctx context.Context, auth TokenAuth, req inventoryRequest) error
+	CommitClusterImport(ctx context.Context, auth TokenAuth, req inventoryRequest, agentGeneration uint64, namespaces []inventoryNamespace, auditID int64) (inventoryCluster, error)
+}
+
+type sqlClusterInventoryStore struct {
+	s *GatewayStore
+}
+
+func resolveClusterInventoryStore(h *GatewayHub) clusterInventoryStore {
+	rt := hubRuntimeStore(h)
+	if cs, ok := rt.(clusterInventoryStore); ok {
+		return cs
+	}
+	if h != nil && h.store != nil {
+		return sqlClusterInventoryStore{s: h.store}
+	}
+	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
+		return sqlClusterInventoryStore{s: sqlStore}
+	}
+	return nil
+}
+
+func (r sqlClusterInventoryStore) ListInventoryClusters(ctx context.Context, auth TokenAuth) ([]inventoryCluster, error) {
+	return r.s.listInventoryClusters(ctx, auth)
+}
+
+func (r sqlClusterInventoryStore) AuthorizeClusterImport(ctx context.Context, auth TokenAuth, req inventoryRequest) error {
+	return authorizeInventory(ctx, r.s.db, auth, req)
+}
+
+func (r sqlClusterInventoryStore) CommitClusterImport(ctx context.Context, auth TokenAuth, req inventoryRequest, agentGeneration uint64, namespaces []inventoryNamespace, auditID int64) (inventoryCluster, error) {
+	scope := "list_namespaces"
+	if req.Namespace != "" {
+		scope = "list_pods"
+	}
+	row := inventoryCluster{
+		AssetID: req.AssetID, Name: req.Name, Cluster: req.Cluster, Instance: req.Instance,
+		Scope: scope, VerifiedBy: auth.UserID, Status: "online",
+	}
+	tx, err := r.s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return row, err
+	}
+	defer tx.Rollback()
+	if err := authorizeInventory(ctx, tx, auth, req); err != nil {
+		return row, err
+	}
+	var online bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM agent_status WHERE cluster=? AND instance=? AND status='online' AND generation=?)`, req.Cluster, req.Instance, agentGeneration).Scan(&online); err != nil {
+		return row, err
+	}
+	if !online {
+		return row, inventoryFailure{503, "target_connection_changed"}
+	}
+	row.VerifiedAt = formatTime(time.Now())
+	for i := range namespaces {
+		namespaces[i].Scope, namespaces[i].VerifiedAt, namespaces[i].VerifiedBy = row.Scope, row.VerifiedAt, row.VerifiedBy
+		if row.Scope == "list_namespaces" {
+			namespaces[i].NamespaceObservedAt = row.VerifiedAt
+		} else {
+			namespaces[i].PodsListedAt = row.VerifiedAt
+		}
+	}
+	row.Namespaces = namespaces
+	if req.Action == "import" || req.Action == "attach" {
+		if err := saveInventoryObservation(tx, row); err != nil {
+			return row, err
+		}
+	}
+	if err := finishAuditWith(tx, auditID, AuditFinish{Status: "success"}); err != nil {
+		return row, err
+	}
+	if err := tx.Commit(); err != nil {
+		return row, err
+	}
+	return row, nil
+}
+
 func (h *GatewayHub) HandleClusterInventory(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	auth, err := h.authenticateUser(r)
@@ -85,9 +165,14 @@ func (h *GatewayHub) HandleClusterInventory(w http.ResponseWriter, r *http.Reque
 		h.writeUserAuthError(w, r, err)
 		return
 	}
+	store := resolveClusterInventoryStore(h)
+	if store == nil {
+		inventoryHTTPError(w, inventoryFailure{http.StatusNotImplemented, "cluster_inventory_backend_unsupported"})
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
-		clusters, err := h.store.listInventoryClusters(r.Context(), auth)
+		clusters, err := store.ListInventoryClusters(r.Context(), auth)
 		if err != nil {
 			inventoryHTTPError(w, err)
 			return
@@ -101,7 +186,7 @@ func (h *GatewayHub) HandleClusterInventory(w http.ResponseWriter, r *http.Reque
 			inventoryHTTPError(w, inventoryFailure{400, "invalid_inventory_request"})
 			return
 		}
-		row, err := h.observeClusterInventory(r.Context(), auth, req)
+		row, err := h.observeClusterInventory(r.Context(), store, auth, req)
 		if err != nil {
 			inventoryHTTPError(w, err)
 			return
@@ -121,84 +206,53 @@ func (req inventoryRequest) valid() bool {
 		(req.Action == "discover" || (req.AssetID != "" && req.Name != ""))
 }
 
-func (h *GatewayHub) observeClusterInventory(ctx context.Context, auth TokenAuth, req inventoryRequest) (inventoryCluster, error) {
+func (h *GatewayHub) observeClusterInventory(ctx context.Context, store clusterInventoryStore, auth TokenAuth, req inventoryRequest) (inventoryCluster, error) {
 	scope := "list_namespaces"
 	if req.Namespace != "" {
 		scope = "list_pods"
 	}
 	row := inventoryCluster{AssetID: req.AssetID, Name: req.Name, Cluster: req.Cluster, Instance: req.Instance,
 		Scope: scope, VerifiedBy: auth.UserID, Status: "online"}
+	if h.targetStore == nil {
+		return row, inventoryFailure{http.StatusNotImplemented, "cluster_inventory_backend_unsupported"}
+	}
 	session := "inventory-" + randomHex(10)
-	auditID, err := h.store.StartAudit(AuditEvent{Cluster: req.Cluster, Instance: req.Instance,
+	auditID, err := h.targetStore.StartAudit(AuditEvent{Cluster: req.Cluster, Instance: req.Instance,
 		Action: GatewayAction("cluster_inventory:" + req.Action), Session: session,
 		CommandSummary: fmt.Sprintf("asset_id=%s scope=%s namespace=%s", req.AssetID, scope, req.Namespace)}.withAuth(auth))
 	if err != nil {
 		return row, err
 	}
-	err = h.verifyInventoryObservation(ctx, auth, req, &row, session, auditID)
+	committed, err := h.verifyInventoryObservation(ctx, store, auth, req, session, auditID)
 	if err != nil {
 		failure := inventoryFailure{503, "cluster_inventory_unavailable"}
 		var classified inventoryFailure
 		if errors.As(err, &classified) {
 			failure = classified
 		}
-		if finishErr := h.store.FinishAudit(auditID, AuditFinish{Status: "error", Error: failure.code}); finishErr != nil {
+		if finishErr := h.targetStore.FinishAudit(auditID, AuditFinish{Status: "error", Error: failure.code}); finishErr != nil {
 			return row, finishErr
 		}
+		return row, err
 	}
-	return row, err
+	return committed, nil
 }
 
-func (h *GatewayHub) verifyInventoryObservation(ctx context.Context, auth TokenAuth, req inventoryRequest, row *inventoryCluster, session string, auditID int64) error {
-	if err := authorizeInventory(ctx, h.store.db, auth, req); err != nil {
-		return err
+func (h *GatewayHub) verifyInventoryObservation(ctx context.Context, store clusterInventoryStore, auth TokenAuth, req inventoryRequest, session string, auditID int64) (inventoryCluster, error) {
+	if err := store.AuthorizeClusterImport(ctx, auth, req); err != nil {
+		return inventoryCluster{}, err
 	}
 	agent := h.getAgent(req.Cluster, req.Instance)
 	if agent == nil || agent.Cluster != req.Cluster || agent.Instance != req.Instance {
-		return inventoryFailure{503, "target_offline"}
+		return inventoryCluster{}, inventoryFailure{503, "target_offline"}
 	}
 	readCtx, cancel := context.WithTimeout(contextWithInternalAuditAuth(ctx, auth), 30*time.Second)
 	defer cancel()
 	namespaces, err := h.readInventoryNamespaces(readCtx, req, session)
 	if err != nil {
-		return err
+		return inventoryCluster{}, err
 	}
-	// Check the same token, grant, role and Agent generation in the transaction
-	// that publishes the result. Never hold the DB connection during the RPC.
-	tx, err := h.store.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := authorizeInventory(ctx, tx, auth, req); err != nil {
-		return err
-	}
-	var online bool
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM agent_status WHERE cluster=? AND instance=? AND status='online' AND generation=?)`, req.Cluster, req.Instance, agent.Generation).Scan(&online); err != nil {
-		return err
-	}
-	if !online {
-		return inventoryFailure{503, "target_connection_changed"}
-	}
-	row.VerifiedAt = formatTime(time.Now())
-	for i := range namespaces {
-		namespaces[i].Scope, namespaces[i].VerifiedAt, namespaces[i].VerifiedBy = row.Scope, row.VerifiedAt, row.VerifiedBy
-		if row.Scope == "list_namespaces" {
-			namespaces[i].NamespaceObservedAt = row.VerifiedAt
-		} else {
-			namespaces[i].PodsListedAt = row.VerifiedAt
-		}
-	}
-	row.Namespaces = namespaces
-	if req.Action == "import" || req.Action == "attach" {
-		if err := saveInventoryObservation(tx, *row); err != nil {
-			return err
-		}
-	}
-	if err := finishAuditWith(tx, auditID, AuditFinish{Status: "success"}); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return store.CommitClusterImport(ctx, auth, req, agent.Generation, namespaces, auditID)
 }
 
 // inventoryTokenFreshSQL renders the token-expiry guard of inventoryGrants for

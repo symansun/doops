@@ -226,6 +226,34 @@ func diagnosticDeployments(tx *sql.Tx, v *diagnosticSample) (map[diagnosticApp]*
 	return apps, rows.Err()
 }
 
+type machineDiagnosticStore interface {
+	ReadMachineDiagnostic(ctx context.Context, auth TokenAuth, query url.Values) (any, error)
+	CheckDiagnosticTarget(ctx context.Context, auth TokenAuth, req diagnosticRequest, agent *GatewayAgent) (diagnosticBinding, error)
+	PersistDiagnosticSample(ctx context.Context, auth TokenAuth, req diagnosticRequest, agent *GatewayAgent, priorState diagnosticBinding, fp string, sample diagnosticSample, auditID int64) (any, error)
+}
+
+type sqlMachineDiagnosticStore struct {
+	s *GatewayStore
+}
+
+func resolveMachineDiagnosticStore(h *GatewayHub) machineDiagnosticStore {
+	rt := hubRuntimeStore(h)
+	if ds, ok := rt.(machineDiagnosticStore); ok {
+		return ds
+	}
+	if h != nil && h.store != nil {
+		return sqlMachineDiagnosticStore{s: h.store}
+	}
+	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
+		return sqlMachineDiagnosticStore{s: sqlStore}
+	}
+	return nil
+}
+
+func (r sqlMachineDiagnosticStore) ReadMachineDiagnostic(ctx context.Context, auth TokenAuth, query url.Values) (any, error) {
+	return r.s.machineDiagnostic(ctx, auth, query)
+}
+
 func (h *GatewayHub) HandleMachineDiagnostics(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	auth, err := h.authenticateUser(r)
@@ -233,12 +261,18 @@ func (h *GatewayHub) HandleMachineDiagnostics(w http.ResponseWriter, r *http.Req
 		h.writeUserAuthError(w, r, err)
 		return
 	}
+	store := resolveMachineDiagnosticStore(h)
+	if store == nil {
+		p := inventoryFailure{http.StatusNotImplemented, "machine_diagnostic_backend_unsupported"}
+		writeDoopsError(w, p.status, "", doopsErrorResponse{Error: p.code, Code: p.code, Message: p.code})
+		return
+	}
 	var result any
 	switch r.Method {
 	case http.MethodPost:
-		result, err = h.collectMachineDiagnostic(r, auth)
+		result, err = h.collectMachineDiagnostic(r, store, auth)
 	case http.MethodGet:
-		result, err = h.store.machineDiagnostic(r.Context(), auth, r.URL.Query())
+		result, err = store.ReadMachineDiagnostic(r.Context(), auth, r.URL.Query())
 	default:
 		w.Header().Set("Allow", "GET, POST")
 		err = monitorErr(405, "method_not_allowed")
