@@ -104,6 +104,10 @@ export function createDoopsAgentSessionTransport({ session, target, sessionId }:
           while (end !== -1) {
             const line = buffer.slice(0, end)
             buffer = buffer.slice(end + 1)
+            if (!line.trim()) {
+              end = buffer.indexOf("\n")
+              continue
+            }
             yield parseMessage(SessionDeltaBatchSchema, line)
             controller.signal.throwIfAborted()
             end = buffer.indexOf("\n")

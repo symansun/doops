@@ -30,21 +30,42 @@ export async function GET(req: Request) {
     catch { throw new AgentGatewayError("事件 cursor 不是有效协议数据", 400) }
     session.source.replay(cursor)
     const abort = new AbortController()
-    const cancel = () => abort.abort()
+    let keepalive: ReturnType<typeof setInterval> | undefined
+    const cancel = () => {
+      if (keepalive) {
+        clearInterval(keepalive)
+        keepalive = undefined
+      }
+      abort.abort()
+    }
     req.signal.addEventListener("abort", cancel, { once: true })
     if (req.signal.aborted) cancel()
     const encoder = new TextEncoder()
+    const heartbeat = encoder.encode("\n")
     return new Response(new ReadableStream({
       async start(controller) {
         session.subscribers++
         try {
+          if (!abort.signal.aborted) controller.enqueue(heartbeat)
+          keepalive = setInterval(() => {
+            if (abort.signal.aborted) return
+            try { controller.enqueue(heartbeat) } catch { cancel() }
+          }, 25_000)
           for await (const batch of session.source.subscribe(cursor, abort.signal)) {
             if (abort.signal.aborted) break
             controller.enqueue(encoder.encode(JSON.stringify(toJson(SessionDeltaBatchSchema, batch)) + "\n"))
           }
           if (!abort.signal.aborted) controller.close()
         } catch (error) { if (!abort.signal.aborted) controller.error(error) }
-        finally { session.subscribers--; session.touchedAt = Date.now(); req.signal.removeEventListener("abort", cancel) }
+        finally {
+          if (keepalive) {
+            clearInterval(keepalive)
+            keepalive = undefined
+          }
+          session.subscribers--
+          session.touchedAt = Date.now()
+          req.signal.removeEventListener("abort", cancel)
+        }
       },
       cancel,
     }), { headers: {
