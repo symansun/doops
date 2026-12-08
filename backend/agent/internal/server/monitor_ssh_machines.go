@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -106,7 +105,8 @@ type resolvedMonitorSSHMachine struct {
 }
 
 func (h *GatewayHub) resolveMonitorSSHMachines(ctx context.Context, plan monitorRunPlan) ([]resolvedMonitorSSHMachine, TokenAuth) {
-	if h.store == nil {
+	store := resolveMachineInventoryStore(h)
+	if store == nil || h.targetStore == nil {
 		return nil, TokenAuth{}
 	}
 	execAuth := plan.Auth
@@ -114,7 +114,7 @@ func (h *GatewayHub) resolveMonitorSSHMachines(ctx context.Context, plan monitor
 		execAuth.UserID = strings.TrimSpace(plan.ScheduleCreatedBy)
 	}
 	actorID := strings.TrimSpace(execAuth.UserID)
-	isAdmin := actorID != "" && h.store.UserIsPlatformAdmin(actorID)
+	isAdmin := actorID != "" && h.targetStore.UserIsPlatformAdmin(actorID)
 	if actorID == "" && plan.TriggeredBy == "system" {
 		isAdmin = true
 	}
@@ -135,109 +135,12 @@ func (h *GatewayHub) resolveMonitorSSHMachines(ctx context.Context, plan monitor
 		if actorID == "" || strings.TrimSpace(m.Cluster) == "" || strings.TrimSpace(m.Instance) == "" {
 			return false
 		}
-		return h.store.UserCanUseTarget(actorID, m.Cluster, m.Instance)
+		return h.targetStore.UserCanUseTarget(actorID, m.Cluster, m.Instance)
 	}
 
-	if !h.store.tableExists(ctx, "inventory_machines") {
-		return nil, execAuth
-	}
-	hasManagedTable := h.store.tableExists(ctx, "inventory_machine_credentials")
-	hasLegacyTable := h.store.tableExists(ctx, "inventory_machine_login_accounts")
-	hasTagsTable := len(plan.Tags) > 0 && h.store.tableExists(ctx, "inventory_machine_tags")
-
-	tx, err := h.store.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	out, err := store.ResolveMonitorSSHMachines(ctx, plan, actorID, isAdmin, allowedMachine)
 	if err != nil {
 		return nil, execAuth
-	}
-	defer tx.Rollback()
-
-	// Explicit machine IDs mode: preserve exact requested set (subject to tenant visibility).
-	if len(plan.MachineIDs) > 0 {
-		loaded := make([]inventoryMachine, 0, len(plan.MachineIDs))
-		idxByID := make(map[string]int, len(plan.MachineIDs))
-		for _, id := range plan.MachineIDs {
-			m, mErr := getInventoryMachine(tx, id)
-			if mErr == nil {
-				idxByID[id] = len(loaded)
-				loaded = append(loaded, m)
-			}
-		}
-		populateMachineSSHCredentials(tx, loaded)
-		out := make([]resolvedMonitorSSHMachine, 0, len(plan.MachineIDs))
-		for _, id := range plan.MachineIDs {
-			idx, ok := idxByID[id]
-			if !ok {
-				if isAdmin {
-					out = append(out, resolvedMonitorSSHMachine{AssetID: id, Found: false})
-				}
-				continue
-			}
-			m := loaded[idx]
-			if !allowedMachine(m) {
-				continue
-			}
-			out = append(out, resolvedMonitorSSHMachine{AssetID: id, Found: true, Machine: m})
-		}
-		return out, execAuth
-	}
-
-	// Dynamic discovery mode: all machines with active managed SSH credential (or legacy login),
-	// optionally narrowed by plan.Tags and/or plan.Targets.
-	if !hasManagedTable && !hasLegacyTable {
-		return nil, execAuth
-	}
-
-	conds := []string{}
-	args := []any{}
-	if hasManagedTable && hasLegacyTable {
-		conds = append(conds, `(EXISTS (SELECT 1 FROM inventory_machine_credentials mc JOIN credentials c ON c.id=mc.credential_id WHERE mc.asset_id=m.asset_id AND c.state='active' AND c.scope<>?) OR EXISTS (SELECT 1 FROM inventory_machine_login_accounts la WHERE la.asset_id=m.asset_id))`)
-		args = append(args, machineVaultScope)
-	} else if hasManagedTable {
-		conds = append(conds, `EXISTS (SELECT 1 FROM inventory_machine_credentials mc JOIN credentials c ON c.id=mc.credential_id WHERE mc.asset_id=m.asset_id AND c.state='active' AND c.scope<>?)`)
-		args = append(args, machineVaultScope)
-	} else {
-		conds = append(conds, `EXISTS (SELECT 1 FROM inventory_machine_login_accounts la WHERE la.asset_id=m.asset_id)`)
-	}
-
-	if hasTagsTable {
-		tagPlaceholders := make([]string, 0, len(plan.Tags))
-		for _, tag := range plan.Tags {
-			tagPlaceholders = append(tagPlaceholders, "?")
-			args = append(args, strings.ToLower(strings.TrimSpace(tag)))
-		}
-		conds = append(conds, `EXISTS (SELECT 1 FROM inventory_machine_tags mt WHERE mt.asset_id=m.asset_id AND mt.tag IN (`+strings.Join(tagPlaceholders, ",")+`))`)
-	}
-
-	query := `SELECT m.asset_id FROM inventory_machines m WHERE ` + strings.Join(conds, " AND ") + ` ORDER BY m.asset_id ASC LIMIT ?`
-	args = append(args, maxMonitorSSHMachines)
-	rows, err := tx.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, execAuth
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
-		}
-	}
-	rows.Close()
-	if len(ids) == 0 {
-		return nil, execAuth
-	}
-	loaded := make([]inventoryMachine, 0, len(ids))
-	for _, id := range ids {
-		if m, mErr := getInventoryMachine(tx, id); mErr == nil {
-			loaded = append(loaded, m)
-		}
-	}
-	populateMachineSSHCredentials(tx, loaded)
-	out := make([]resolvedMonitorSSHMachine, 0, len(loaded))
-	for _, m := range loaded {
-		if !allowedMachine(m) {
-			continue
-		}
-		out = append(out, resolvedMonitorSSHMachine{AssetID: m.AssetID, Found: true, Machine: m})
 	}
 	return out, execAuth
 }
@@ -348,7 +251,7 @@ func (h *GatewayHub) executeSSHMachineMonitorRun(
 	drivenSkillSlugs []string,
 	started time.Time,
 ) (monitorRunRecord, []monitorRunItemRecord, error) {
-	if h.store == nil {
+	if h.monitorStore == nil || h.targetStore == nil || h.skillsStore == nil || resolveMachineInventoryStore(h) == nil {
 		return monitorRunRecord{}, nil, errSQLStoreRequired
 	}
 	runID := "run_" + randomHex(8)
@@ -368,11 +271,11 @@ func (h *GatewayHub) executeSSHMachineMonitorRun(
 		TotalTargets: len(machines),
 		StartedAtMs:  started.UnixMilli(),
 	}
-	if err := h.store.CreateMonitorRun(ctx, run); err != nil {
+	if err := h.monitorStore.CreateMonitorRun(ctx, run); err != nil {
 		return run, nil, err
 	}
 
-	auditID, auditStartErr := h.store.StartAudit(AuditEvent{
+	auditID, auditStartErr := h.targetStore.StartAudit(AuditEvent{
 		UserID:         plan.TriggeredBy,
 		Action:         GatewayAction("monitor:run"),
 		Session:        "monitor-" + runID,
@@ -473,7 +376,7 @@ func (h *GatewayHub) executeSSHMachineMonitorRun(
 			}
 
 			for _, sk := range selectedSkills {
-				allowed, err := h.store.SkillAllowedOnTarget(ctx, sk, m.Cluster, m.Instance)
+				allowed, err := h.skillsStore.SkillAllowedOnTarget(ctx, sk, m.Cluster, m.Instance)
 				if err != nil || !allowed {
 					appendErrorItem(
 						sshMachineAssetID(m.AssetID, sk.Slug, multiItemPerHost),
@@ -487,7 +390,7 @@ func (h *GatewayHub) executeSSHMachineMonitorRun(
 				runInputs := plan.Inputs
 				if len(runInputs) == 0 && len(plan.RawInputs) > 0 && len(selectedSkills) == 1 {
 					validatedEnv, _, errCode, errMsg, status := validatePluginRunInputs(
-						ctx, h.store, execAuth, sk, plan.RawInputs,
+						ctx, resolvePluginInputCredentialValidator(h), execAuth, sk, plan.RawInputs,
 						[]monitorTargetRef{{Cluster: m.Cluster, Instance: m.Instance}}, false,
 					)
 					if status != 0 {
@@ -511,7 +414,7 @@ func (h *GatewayHub) executeSSHMachineMonitorRun(
 	wg.Wait()
 
 	if len(drivenSkillSlugs) > 0 {
-		h.store.RecordPlatformSkillRun(ctx, drivenSkillSlugs, time.Now().UnixMilli())
+		h.monitorStore.RecordPlatformSkillRun(ctx, drivenSkillSlugs, time.Now().UnixMilli())
 	}
 
 	sort.Slice(allItems, func(i, j int) bool {
@@ -576,17 +479,17 @@ func (h *GatewayHub) executeSSHMachineMonitorRun(
 		run.Summary = fmt.Sprintf("全部 %d 项巡检通过，覆盖 %d 台 SSH 托管主机", run.PassedChecks, run.TotalTargets)
 	}
 
-	written, err := persistMonitorRunResultsAfterExecution(ctx, h.store, run, allItems, allSnapshots, allSeries)
+	written, err := persistMonitorRunResultsAfterExecution(ctx, h.monitorStore, run, allItems, allSnapshots, allSeries)
 	if err != nil {
 		if auditID > 0 {
-			_ = h.store.FinishAudit(auditID, AuditFinish{Status: "error", Error: "monitor_persist_failed"})
+			_ = h.targetStore.FinishAudit(auditID, AuditFinish{Status: "error", Error: "monitor_persist_failed"})
 		}
 		return run, allItems, err
 	}
 	run.MetricsWritten = written
 	h.maybePruneMonitorRetention()
 	if auditID > 0 {
-		_ = h.store.FinishAudit(auditID, monitorRunAuditFinish(run, fmt.Sprintf("run=%s mode=ssh_machines status=%s assets=%d written=%d", run.ID, run.Status, run.TotalAssets, written)))
+		_ = h.targetStore.FinishAudit(auditID, monitorRunAuditFinish(run, fmt.Sprintf("run=%s mode=ssh_machines status=%s assets=%d written=%d", run.ID, run.Status, run.TotalAssets, written)))
 	}
 	return run, allItems, nil
 }

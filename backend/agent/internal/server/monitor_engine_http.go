@@ -281,7 +281,7 @@ func (h *GatewayHub) applyMonitorScheduleMutation(r *http.Request, auth TokenAut
 				return nil, "unknown_skill", unknownSkillMessage(skills), 400
 			}
 			_, validatedInputs, errCode, errMsg, status := validatePluginRunInputs(
-				r.Context(), h.store, auth, sk, req.Inputs, cleanTargets, scopeMode != "targets",
+				r.Context(), resolvePluginInputCredentialValidator(h), auth, sk, req.Inputs, cleanTargets, scopeMode != "targets",
 			)
 			if status != 0 {
 				return nil, errCode, errMsg, status
@@ -562,7 +562,7 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 				resolvedTargets = h.resolveSSHMachineRelayTargets(r.Context(), plan)
 			}
 			envInputs, _, errCode, errMsg, status := validatePluginRunInputs(
-				r.Context(), h.store, auth, sk, req.Inputs, resolvedTargets, false,
+				r.Context(), resolvePluginInputCredentialValidator(h), auth, sk, req.Inputs, resolvedTargets, false,
 			)
 			if status != 0 {
 				writeMonitorHTTPError(w, status, errCode, errMsg)

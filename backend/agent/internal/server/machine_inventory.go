@@ -95,6 +95,157 @@ func readInventoryRequest(w http.ResponseWriter, r *http.Request) (machineInvent
 	return req, nil
 }
 
+type machineInventoryStore interface {
+	ReadMachineInventory(r *http.Request, auth TokenAuth) (any, error)
+	PostMachineInventory(ctx context.Context, auth TokenAuth, req machineInventoryRequest, parseErr error) (any, error)
+	LoadMachinesForSSHVerify(ctx context.Context, assetIDs []string) ([]inventoryMachine, map[string]int, error)
+	ResolveMonitorSSHMachines(ctx context.Context, plan monitorRunPlan, actorID string, isAdmin bool, allowed func(inventoryMachine) bool) ([]resolvedMonitorSSHMachine, error)
+}
+
+type sqlMachineInventoryStore struct {
+	s *GatewayStore
+}
+
+func resolveMachineInventoryStore(h *GatewayHub) machineInventoryStore {
+	rt := hubRuntimeStore(h)
+	if ms, ok := rt.(machineInventoryStore); ok {
+		return ms
+	}
+	if h != nil && h.store != nil {
+		return sqlMachineInventoryStore{s: h.store}
+	}
+	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
+		return sqlMachineInventoryStore{s: sqlStore}
+	}
+	return nil
+}
+
+func (r sqlMachineInventoryStore) ReadMachineInventory(req *http.Request, auth TokenAuth) (any, error) {
+	return r.s.readMachineInventory(req, auth)
+}
+
+func (r sqlMachineInventoryStore) PostMachineInventory(ctx context.Context, auth TokenAuth, req machineInventoryRequest, parseErr error) (any, error) {
+	return r.s.postMachineInventory(ctx, auth, req, parseErr)
+}
+
+func (r sqlMachineInventoryStore) LoadMachinesForSSHVerify(ctx context.Context, assetIDs []string) ([]inventoryMachine, map[string]int, error) {
+	tx, err := r.s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, nil, err
+	}
+	loaded := make([]inventoryMachine, 0, len(assetIDs))
+	byID := make(map[string]int, len(assetIDs))
+	for _, id := range assetIDs {
+		m, mErr := getInventoryMachine(tx, id)
+		if mErr == nil {
+			byID[id] = len(loaded)
+			loaded = append(loaded, m)
+		}
+	}
+	populateMachineSSHCredentials(tx, loaded)
+	_ = tx.Rollback()
+	return loaded, byID, nil
+}
+
+func (r sqlMachineInventoryStore) ResolveMonitorSSHMachines(ctx context.Context, plan monitorRunPlan, actorID string, isAdmin bool, allowed func(inventoryMachine) bool) ([]resolvedMonitorSSHMachine, error) {
+	if r.s == nil || !r.s.tableExists(ctx, "inventory_machines") {
+		return nil, nil
+	}
+	hasManagedTable := r.s.tableExists(ctx, "inventory_machine_credentials")
+	hasLegacyTable := r.s.tableExists(ctx, "inventory_machine_login_accounts")
+	hasTagsTable := len(plan.Tags) > 0 && r.s.tableExists(ctx, "inventory_machine_tags")
+
+	tx, err := r.s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	if len(plan.MachineIDs) > 0 {
+		loaded := make([]inventoryMachine, 0, len(plan.MachineIDs))
+		idxByID := make(map[string]int, len(plan.MachineIDs))
+		for _, id := range plan.MachineIDs {
+			m, mErr := getInventoryMachine(tx, id)
+			if mErr == nil {
+				idxByID[id] = len(loaded)
+				loaded = append(loaded, m)
+			}
+		}
+		populateMachineSSHCredentials(tx, loaded)
+		out := make([]resolvedMonitorSSHMachine, 0, len(plan.MachineIDs))
+		for _, id := range plan.MachineIDs {
+			idx, ok := idxByID[id]
+			if !ok {
+				if isAdmin {
+					out = append(out, resolvedMonitorSSHMachine{AssetID: id, Found: false})
+				}
+				continue
+			}
+			m := loaded[idx]
+			if !allowed(m) {
+				continue
+			}
+			out = append(out, resolvedMonitorSSHMachine{AssetID: id, Found: true, Machine: m})
+		}
+		return out, nil
+	}
+
+	if !hasManagedTable && !hasLegacyTable {
+		return nil, nil
+	}
+	conds := []string{}
+	args := []any{}
+	if hasManagedTable && hasLegacyTable {
+		conds = append(conds, `(EXISTS (SELECT 1 FROM inventory_machine_credentials mc JOIN credentials c ON c.id=mc.credential_id WHERE mc.asset_id=m.asset_id AND c.state='active' AND c.scope<>?) OR EXISTS (SELECT 1 FROM inventory_machine_login_accounts la WHERE la.asset_id=m.asset_id))`)
+		args = append(args, machineVaultScope)
+	} else if hasManagedTable {
+		conds = append(conds, `EXISTS (SELECT 1 FROM inventory_machine_credentials mc JOIN credentials c ON c.id=mc.credential_id WHERE mc.asset_id=m.asset_id AND c.state='active' AND c.scope<>?)`)
+		args = append(args, machineVaultScope)
+	} else {
+		conds = append(conds, `EXISTS (SELECT 1 FROM inventory_machine_login_accounts la WHERE la.asset_id=m.asset_id)`)
+	}
+	if hasTagsTable {
+		tagPlaceholders := make([]string, 0, len(plan.Tags))
+		for _, tag := range plan.Tags {
+			tagPlaceholders = append(tagPlaceholders, "?")
+			args = append(args, strings.ToLower(strings.TrimSpace(tag)))
+		}
+		conds = append(conds, `EXISTS (SELECT 1 FROM inventory_machine_tags mt WHERE mt.asset_id=m.asset_id AND mt.tag IN (`+strings.Join(tagPlaceholders, ",")+`))`)
+	}
+	query := `SELECT m.asset_id FROM inventory_machines m WHERE ` + strings.Join(conds, " AND ") + ` ORDER BY m.asset_id ASC LIMIT ?`
+	args = append(args, maxMonitorSSHMachines)
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	loaded := make([]inventoryMachine, 0, len(ids))
+	for _, id := range ids {
+		if m, mErr := getInventoryMachine(tx, id); mErr == nil {
+			loaded = append(loaded, m)
+		}
+	}
+	populateMachineSSHCredentials(tx, loaded)
+	out := make([]resolvedMonitorSSHMachine, 0, len(loaded))
+	for _, m := range loaded {
+		if !allowed(m) {
+			continue
+		}
+		out = append(out, resolvedMonitorSSHMachine{AssetID: m.AssetID, Found: true, Machine: m})
+	}
+	return out, nil
+}
+
 // HandleMachineInventory serves /v1/assets/machines. Gateway startup ensures
 // the inventory schema exists; a missing or corrupt table still fails closed
 // as a 503 service error.
@@ -105,16 +256,22 @@ func (h *GatewayHub) HandleMachineInventory(w http.ResponseWriter, r *http.Reque
 		h.writeUserAuthError(w, r, err)
 		return
 	}
+	store := resolveMachineInventoryStore(h)
+	if store == nil {
+		p := machineInventoryProblem{http.StatusNotImplemented, "machine_inventory_backend_unsupported", "machine inventory backend unsupported"}
+		writeDoopsError(w, p.status, "", doopsErrorResponse{Error: p.code, Code: p.code, Message: p.message})
+		return
+	}
 	var result any
 	switch r.Method {
 	case http.MethodGet:
-		result, err = h.store.readMachineInventory(r, auth)
+		result, err = store.ReadMachineInventory(r, auth)
 	case http.MethodPost:
 		req, parseErr := readInventoryRequest(w, r)
 		if parseErr == nil && req.Action == "verify_ssh" {
 			result, err = h.verifyMachineInventorySSH(r.Context(), auth, req)
 		} else {
-			result, err = h.store.postMachineInventory(r.Context(), auth, req, parseErr)
+			result, err = store.PostMachineInventory(r.Context(), auth, req, parseErr)
 		}
 	default:
 		w.Header().Set("Allow", "GET, POST")

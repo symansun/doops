@@ -448,7 +448,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 					runInputs := plan.Inputs
 					if len(runInputs) == 0 && len(plan.RawInputs) > 0 && len(selectedSkills) == 1 {
 						validatedEnv, _, errCode, errMsg, status := validatePluginRunInputs(
-							ctx, h.store, plan.Auth, sk, plan.RawInputs, []monitorTargetRef{t}, false,
+							ctx, resolvePluginInputCredentialValidator(h), plan.Auth, sk, plan.RawInputs, []monitorTargetRef{t}, false,
 						)
 						if status != 0 {
 							nowMs := time.Now().UnixMilli()

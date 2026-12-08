@@ -1354,6 +1354,51 @@ func skillPluginScenarioDefault(manifest *SkillPluginManifest, scenarioID string
 	return false
 }
 
+type pluginInputCredentialValidator interface {
+	VerifyCredentialRefActiveGlobally(ctx context.Context, name string, use CredentialUse) error
+	VerifyCredentialRefBoundForTarget(ctx context.Context, name string, use CredentialUse, cluster, instance string) error
+	AuthorizeCredentialUse(req CredentialUseRequest) (AuthorizedCredentialUse, error)
+}
+
+type sqlPluginInputCredentialValidator struct {
+	s *GatewayStore
+}
+
+func resolvePluginInputCredentialValidator(h *GatewayHub) pluginInputCredentialValidator {
+	rt := hubRuntimeStore(h)
+	if v, ok := rt.(pluginInputCredentialValidator); ok {
+		return v
+	}
+	if h != nil && h.store != nil {
+		return sqlPluginInputCredentialValidator{s: h.store}
+	}
+	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
+		return sqlPluginInputCredentialValidator{s: sqlStore}
+	}
+	return nil
+}
+
+func (v sqlPluginInputCredentialValidator) VerifyCredentialRefActiveGlobally(ctx context.Context, name string, use CredentialUse) error {
+	if v.s == nil {
+		return ErrCredentialGrantDenied
+	}
+	return v.s.verifyCredentialRefActiveGlobally(ctx, name, string(use))
+}
+
+func (v sqlPluginInputCredentialValidator) VerifyCredentialRefBoundForTarget(ctx context.Context, name string, use CredentialUse, cluster, instance string) error {
+	if v.s == nil {
+		return ErrCredentialGrantDenied
+	}
+	return v.s.verifyCredentialRefBoundForTarget(ctx, name, string(use), cluster, instance)
+}
+
+func (v sqlPluginInputCredentialValidator) AuthorizeCredentialUse(req CredentialUseRequest) (AuthorizedCredentialUse, error) {
+	if v.s == nil {
+		return AuthorizedCredentialUse{}, ErrCredentialGrantDenied
+	}
+	return v.s.AuthorizeCredentialUse(req)
+}
+
 // validatePluginRunInputs strictly validates L2 inputs against the single
 // Skill's declared ui.inputs schema. For credential_ref parameters, it verifies
 // fail-closed that the named credential exists, is active (with an active
@@ -1361,7 +1406,7 @@ func skillPluginScenarioDefault(manifest *SkillPluginManifest, scenarioID string
 // the credential resource name — never any decrypted payload.
 func validatePluginRunInputs(
 	ctx context.Context,
-	store *GatewayStore,
+	store pluginInputCredentialValidator,
 	auth TokenAuth,
 	sk platformSkillRecord,
 	rawInputs map[string]any,
@@ -1427,7 +1472,7 @@ func validatePluginRunInputs(
 
 func verifyPluginCredentialRef(
 	ctx context.Context,
-	store *GatewayStore,
+	store pluginInputCredentialValidator,
 	auth TokenAuth,
 	credName string,
 	requiredUse string,
@@ -1441,14 +1486,14 @@ func verifyPluginCredentialRef(
 		if !allowEmptyTargets {
 			return "plugin_credential_ref_unbound", fmt.Sprintf("凭据引用 %q 无法在无目标上下文中校验绑定", credName), 400
 		}
-		if err := store.verifyCredentialRefActiveGlobally(ctx, credName, requiredUse); err != nil {
+		if err := store.VerifyCredentialRefActiveGlobally(ctx, credName, CredentialUse(requiredUse)); err != nil {
 			return "plugin_credential_ref_unbound", fmt.Sprintf("凭据 %q 不存在、未激活或缺少有效目标授权", credName), 400
 		}
 		return "", "", 0
 	}
 	for _, t := range targets {
 		if auth.UserID == "" || auth.UserID == "system" {
-			if err := store.verifyCredentialRefBoundForTarget(ctx, credName, requiredUse, t.Cluster, t.Instance); err != nil {
+			if err := store.VerifyCredentialRefBoundForTarget(ctx, credName, CredentialUse(requiredUse), t.Cluster, t.Instance); err != nil {
 				return "plugin_credential_ref_unbound", fmt.Sprintf("凭据 %q 未激活或未授权给目标 %s/%s", credName, t.Cluster, t.Instance), 400
 			}
 			continue

@@ -58,6 +58,37 @@ type scopeChange struct {
 	Assigned *bool  `json:"assigned"`
 }
 
+type workspaceAssetStore interface {
+	ReadWorkspaceAssets(r *http.Request, auth TokenAuth) (any, error)
+	ChangeWorkspaceAsset(w http.ResponseWriter, r *http.Request, auth TokenAuth) (any, error)
+}
+
+type sqlWorkspaceAssetStore struct {
+	s *GatewayStore
+}
+
+func resolveWorkspaceAssetStore(h *GatewayHub) workspaceAssetStore {
+	rt := hubRuntimeStore(h)
+	if ws, ok := rt.(workspaceAssetStore); ok {
+		return ws
+	}
+	if h != nil && h.store != nil {
+		return sqlWorkspaceAssetStore{s: h.store}
+	}
+	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
+		return sqlWorkspaceAssetStore{s: sqlStore}
+	}
+	return nil
+}
+
+func (w sqlWorkspaceAssetStore) ReadWorkspaceAssets(r *http.Request, auth TokenAuth) (any, error) {
+	return w.s.readWorkspaceAssets(r, auth)
+}
+
+func (w sqlWorkspaceAssetStore) ChangeWorkspaceAsset(rw http.ResponseWriter, r *http.Request, auth TokenAuth) (any, error) {
+	return w.s.changeWorkspaceAsset(rw, r, auth)
+}
+
 func (h *GatewayHub) HandleAgentAssetScope(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	auth, err := h.authenticateUser(r)
@@ -65,12 +96,18 @@ func (h *GatewayHub) HandleAgentAssetScope(w http.ResponseWriter, r *http.Reques
 		h.writeUserAuthError(w, r, err)
 		return
 	}
+	store := resolveWorkspaceAssetStore(h)
+	if store == nil {
+		p := machineInventoryProblem{http.StatusNotImplemented, "agent_asset_scope_backend_unsupported", "workspace asset backend unsupported"}
+		writeDoopsError(w, p.status, "", doopsErrorResponse{Error: p.code, Code: p.code, Message: p.message})
+		return
+	}
 	var result any
 	switch r.Method {
 	case http.MethodGet:
-		result, err = h.store.readWorkspaceAssets(r, auth)
+		result, err = store.ReadWorkspaceAssets(r, auth)
 	case http.MethodPost:
-		result, err = h.store.changeWorkspaceAsset(w, r, auth)
+		result, err = store.ChangeWorkspaceAsset(w, r, auth)
 	default:
 		err = machineInventoryProblem{405, "method_not_allowed", "method not allowed"}
 	}

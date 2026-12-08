@@ -395,14 +395,18 @@ func (s *GatewayStore) resolveMachineManagedSSHCredential(auth TokenAuth, assetI
 }
 
 func (h *GatewayHub) verifyMachineInventorySSH(ctx context.Context, auth TokenAuth, req machineInventoryRequest) (any, error) {
-	if !h.store.UserIsPlatformAdmin(auth.UserID) {
+	store := resolveMachineInventoryStore(h)
+	if store == nil || h.targetStore == nil {
+		return nil, machineInventoryProblem{http.StatusNotImplemented, "machine_inventory_backend_unsupported", "machine inventory backend unsupported"}
+	}
+	if !h.targetStore.UserIsPlatformAdmin(auth.UserID) {
 		return nil, machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "platform administrator required"}
 	}
 	assetIDs, err := normalizeMachineAssetIDs(req.AssetIDs, maxMachineSSHVerifyBatch)
 	if err != nil {
 		return nil, err
 	}
-	auditID, auditErr := h.store.StartAudit(AuditEvent{
+	auditID, auditErr := h.targetStore.StartAudit(AuditEvent{
 		Action:         "inventory:machine:verify_ssh",
 		Session:        "machine-inventory",
 		CommandSummary: fmt.Sprintf("count=%d", len(assetIDs)),
@@ -411,34 +415,22 @@ func (h *GatewayHub) verifyMachineInventorySSH(ctx context.Context, auth TokenAu
 		return nil, machineInventoryProblem{http.StatusServiceUnavailable, "audit_unavailable", "audit unavailable"}
 	}
 
-	// Snapshot machine metadata in a short read-only transaction before issuing any network RPCs.
+	// Snapshot machine metadata before issuing any network RPCs.
 	type verifyTarget struct {
 		machine inventoryMachine
 		found   bool
 	}
 	targets := make([]verifyTarget, len(assetIDs))
-	tx, err := h.store.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	loaded, byID, err := store.LoadMachinesForSSHVerify(ctx, assetIDs)
 	if err != nil {
-		_ = h.store.FinishAudit(auditID, AuditFinish{Status: "error", Error: "machine_inventory_unavailable"})
+		_ = h.targetStore.FinishAudit(auditID, AuditFinish{Status: "error", Error: "machine_inventory_unavailable"})
 		return nil, err
 	}
-	loaded := make([]inventoryMachine, 0, len(assetIDs))
-	byID := make(map[string]int, len(assetIDs))
-	for i, id := range assetIDs {
-		m, mErr := getInventoryMachine(tx, id)
-		if mErr == nil {
-			byID[id] = len(loaded)
-			loaded = append(loaded, m)
-			targets[i] = verifyTarget{machine: m, found: true}
-		}
-	}
-	populateMachineSSHCredentials(tx, loaded)
 	for i, id := range assetIDs {
 		if idx, ok := byID[id]; ok {
-			targets[i].machine = loaded[idx]
+			targets[i] = verifyTarget{machine: loaded[idx], found: true}
 		}
 	}
-	_ = tx.Rollback()
 
 	results := make([]machineSSHVerifyResult, len(assetIDs))
 	sem := make(chan struct{}, machineSSHVerifyWorkers)
@@ -460,7 +452,7 @@ func (h *GatewayHub) verifyMachineInventorySSH(ctx context.Context, auth TokenAu
 			okCount++
 		}
 	}
-	if finishErr := h.store.FinishAudit(auditID, AuditFinish{
+	if finishErr := h.targetStore.FinishAudit(auditID, AuditFinish{
 		Status:         "success",
 		CommandSummary: fmt.Sprintf("total=%d ok=%d failed=%d", len(results), okCount, len(results)-okCount),
 	}); finishErr != nil {

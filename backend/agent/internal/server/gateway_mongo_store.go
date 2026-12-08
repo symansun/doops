@@ -369,6 +369,18 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 				Keys:    bson.D{{Key: "catalog.kind", Value: 1}, {Key: "catalog.created_by", Value: 1}, {Key: "catalog.identity_key", Value: 1}},
 				Options: options.Index().SetName("catalog_pending_identity_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inventory_resource_catalog"}, {Key: "catalog.cluster", Value: ""}}),
 			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "machine.asset_id", Value: 1}},
+				Options: options.Index().SetName("inventory_machine_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inventory_machine"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "asset.cluster", Value: 1}, {Key: "asset.instance", Value: 1}, {Key: "asset.kind", Value: 1}, {Key: "asset.asset_id", Value: 1}},
+				Options: options.Index().SetName("inventory_agent_asset_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inventory_agent_asset"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "attempt.batch_id", Value: 1}, {Key: "attempt.attempt_id", Value: 1}},
+				Options: options.Index().SetName("inventory_import_attempt_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inventory_import_attempt"}}),
+			},
 		)
 	case "credentials":
 		models = append(models,
@@ -421,6 +433,14 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 					{Key: "materialization.context_key", Value: 1},
 				},
 				Options: options.Index().SetName("credential_materialization_key_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "credential_materialization"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "binding.asset_id", Value: 1}},
+				Options: options.Index().SetName("inventory_machine_credential_asset_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inventory_machine_credential"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "account.asset_id", Value: 1}, {Key: "account.username", Value: 1}},
+				Options: options.Index().SetName("inventory_machine_login_account_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inventory_machine_login_account"}}),
 			},
 		)
 	case "runs":

@@ -290,7 +290,6 @@ func receiverBaseTypeName(expr ast.Expr) string {
 // h.store; retiring SQL usage from a listed file shrinks this allowlist.
 func TestArchitectureGatewayHubSQLStoreBoundary(t *testing.T) {
 	allowed := map[string]bool{
-		"agent_asset_scope.go":          true,
 		"asset_coverage.go":             true,
 		"asset_dashboard.go":            true,
 		"asset_monitor.go":              true,
@@ -302,14 +301,10 @@ func TestArchitectureGatewayHubSQLStoreBoundary(t *testing.T) {
 		"cluster_inventory.go":          true,
 		"cluster_profiles.go":           true,
 		"inventory_node_links.go":       true,
-		"machine_credential_bridge.go":  true,
 		"machine_diagnostic.go":         true,
 		"machine_diagnostic_collect.go": true,
-		"machine_inventory.go":          true,
 		"monitor_engine_http.go":        true,
-		"monitor_engine_runner.go":      true,
 		"monitor_engine_store.go":       true,
-		"monitor_ssh_machines.go":       true,
 	}
 
 	entries, err := os.ReadDir(".")
