@@ -102,6 +102,47 @@ func TestPluginCatalogJSONInSync(t *testing.T) {
 	}
 }
 
+// TestBuiltinL2ManifestsJSONInSync guards the single source of truth between
+// skills_builtin/*/plugin.yaml and lib/plugins/builtin-l2-manifests.json.
+func TestBuiltinL2ManifestsJSONInSync(t *testing.T) {
+	manifests := make([]*SkillPluginManifest, 0, len(builtinSystemSkills))
+	for _, spec := range builtinSystemSkills {
+		_, files, err := loadBuiltinSkillPackage(spec)
+		if err != nil {
+			t.Fatalf("loadBuiltinSkillPackage(%s): %v", spec.Slug, err)
+		}
+		manifest, _, err := parseSkillUIManifestFromFiles(spec.Slug, files)
+		if err != nil {
+			t.Fatalf("parseSkillUIManifestFromFiles(%s): %v", spec.Slug, err)
+		}
+		if manifest == nil {
+			t.Fatalf("builtin skill %s missing plugin.yaml", spec.Slug)
+		}
+		manifests = append(manifests, manifest)
+	}
+	raw, err := json.MarshalIndent(manifests, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal builtin L2 manifests: %v", err)
+	}
+	want := append(raw, '\n')
+	jsonPath := filepath.Join("..", "..", "..", "..", "lib", "plugins", "builtin-l2-manifests.json")
+	if *updatePluginCatalogJSON {
+		if err := os.MkdirAll(filepath.Dir(jsonPath), 0o755); err != nil {
+			t.Fatalf("mkdir lib/plugins: %v", err)
+		}
+		if err := os.WriteFile(jsonPath, want, 0o644); err != nil {
+			t.Fatalf("write %s: %v", jsonPath, err)
+		}
+	}
+	got, err := os.ReadFile(jsonPath)
+	if err != nil {
+		t.Fatalf("read %s: %v (run go test -run TestBuiltinL2ManifestsJSONInSync -update-plugin-catalog)", jsonPath, err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("%s is out of sync with skills_builtin/*/plugin.yaml; run `go test -run TestBuiltinL2ManifestsJSONInSync -update-plugin-catalog`", jsonPath)
+	}
+}
+
 // TestPluginTablesOnlyReadByPluginFiles enforces AGENTS.md openness:
 // platform_plugin_config and platform_plugin_overrides must never be read or
 // consulted by authorization, RPC, monitor execution, or skill dispatch code.

@@ -2,25 +2,12 @@ package server
 
 import (
 	"database/sql"
-	"slices"
 	"testing"
 )
 
-// TestGatewayCopyLegacyListIsExact pins the frozen legacy list: exact names
-// only, no prefix, no inference, and no entry that the repository cannot
-// explain. A prefix match is the failure mode this guards against, because it
-// would quietly accept any future table whose name starts the same way.
+// TestGatewayCopyLegacyColumnsIsExact pins the frozen legacy column list:
+// exact table.column pairs only, no prefix or cross-table inference.
 func TestGatewayCopyLegacyListIsExact(t *testing.T) {
-	for _, name := range gatewayCopyLegacyTables {
-		if !gatewayCopyLegacyTable(name) {
-			t.Errorf("legacy table %q is listed but not matched", name)
-		}
-	}
-	for _, name := range []string{"release_events_x", "release", "scheduler_job", "", "Git_Repos"} {
-		if gatewayCopyLegacyTable(name) {
-			t.Errorf("legacy table lookup accepted %q; the list matches exact names only", name)
-		}
-	}
 	for table, columns := range gatewayCopyLegacyColumns {
 		for _, column := range columns {
 			if !gatewayCopyLegacyColumn(table, column) {
@@ -32,11 +19,6 @@ func TestGatewayCopyLegacyListIsExact(t *testing.T) {
 		if gatewayCopyLegacyColumn(probe[0], probe[1]) {
 			t.Errorf("legacy column lookup accepted %s.%s; the list matches exact names per table only", probe[0], probe[1])
 		}
-	}
-	// The list is frozen and explained in gateway_mysql_copy_legacy.go; a size
-	// change must come with a deleted-feature commit, not with a failing copy.
-	if len(gatewayCopyLegacyTables) != 7 {
-		t.Errorf("legacy table list has %d entries, want the 7 deleted-feature tables", len(gatewayCopyLegacyTables))
 	}
 	if len(gatewayCopyLegacyColumns["audit_events"]) != 4 || len(gatewayCopyLegacyColumns["users"]) != 1 {
 		t.Errorf("legacy column list = %v, want 4 audit_events columns and 1 users column", gatewayCopyLegacyColumns)
@@ -62,16 +44,11 @@ func gatewayCopyLegacyDestination(t *testing.T) *sql.DB {
 	return dst
 }
 
-// TestGatewayMySQLCopyAcceptsAbsentLegacySchema copies the schema a current
-// release creates: the frozen export minus the features that were deleted.
-// The copier must complete, leave the legacy destination tables empty, and
-// report them by name instead of failing with a bare schema mismatch.
-func TestGatewayMySQLCopyAcceptsAbsentLegacySchema(t *testing.T) {
+// TestGatewayMySQLCopyAcceptsAbsentLegacyColumns copies a fresh database that
+// lacks the 5 historical columns while keeping all reviewed 74 tables.
+func TestGatewayMySQLCopyAcceptsAbsentLegacyColumns(t *testing.T) {
 	src := gatewayMySQLTestSQLiteExport(t)
 	gatewayCopyTestSQL(t, src, "PRAGMA foreign_keys=OFF")
-	for i := len(gatewayCopyLegacyTables) - 1; i >= 0; i-- {
-		gatewayCopyTestSQL(t, src, "DROP TABLE "+gatewayCopyLegacyTables[i])
-	}
 	for _, column := range gatewayCopyLegacyColumns["audit_events"] {
 		gatewayCopyTestSQL(t, src, "ALTER TABLE audit_events DROP COLUMN "+column)
 	}
@@ -82,24 +59,10 @@ func TestGatewayMySQLCopyAcceptsAbsentLegacySchema(t *testing.T) {
 	dst := gatewayCopyLegacyDestination(t)
 	report, err := copyGatewaySQLiteToMySQL(t.Context(), src, dst, false)
 	if err != nil {
-		t.Fatalf("copier rejected a schema without the deleted features: %v", err)
-	}
-	want := append([]string(nil), gatewayCopyLegacyTables...)
-	slices.Sort(want)
-	if !slices.Equal(report.LegacyTablesMissing, want) {
-		t.Fatalf("legacy tables missing = %v, want the frozen list %v", report.LegacyTablesMissing, want)
+		t.Fatalf("copier rejected a schema without the legacy columns: %v", err)
 	}
 	if len(report.TableRows) != len(gatewayMySQLTestTables) {
-		t.Fatalf("copied %d tables, want %d (every reviewed table, including the empty legacy ones)", len(report.TableRows), len(gatewayMySQLTestTables))
-	}
-	for _, name := range want {
-		if rows, ok := report.TableRows[name]; !ok || rows != 0 {
-			t.Fatalf("legacy table %s reports rows=%d present=%v, want an explicit empty entry", name, rows, ok)
-		}
-		var count int
-		if err := dst.QueryRow("SELECT COUNT(*) FROM " + name).Scan(&count); err != nil || count != 0 {
-			t.Fatalf("destination legacy table %s count = %d, want 0 (read error: %v)", name, count, err)
-		}
+		t.Fatalf("copied %d tables, want %d", len(report.TableRows), len(gatewayMySQLTestTables))
 	}
 	if len(report.LegacyColumnsSkipped) != 5 {
 		t.Fatalf("skipped legacy columns = %v, want five entries", report.LegacyColumnsSkipped)
@@ -125,9 +88,6 @@ func TestGatewayMySQLCopySkipsLegacyColumns(t *testing.T) {
 	report, err := copyGatewaySQLiteToMySQL(t.Context(), src, dst, false)
 	if err != nil {
 		t.Fatalf("copier rejected an old production schema: %v", err)
-	}
-	if len(report.LegacyTablesMissing) != 0 {
-		t.Fatalf("legacy tables missing = %v, want none for an old production database", report.LegacyTablesMissing)
 	}
 	want := map[string][2]bool{
 		"audit_events.environment": {true, true},

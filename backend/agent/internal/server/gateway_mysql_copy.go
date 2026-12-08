@@ -23,10 +23,6 @@ import (
 type gatewayMySQLCopyReport struct {
 	TableRows map[string]int64
 	SHA256    string
-	// LegacyTablesMissing names frozen legacy tables the source no longer has.
-	// They are left empty at the destination and reported, never silently
-	// treated as copied data.
-	LegacyTablesMissing []string
 	// LegacyColumnsSkipped names frozen legacy columns that were deliberately
 	// not carried. The destination keeps its DDL default.
 	LegacyColumnsSkipped []gatewayMySQLCopySkippedColumn
@@ -53,29 +49,18 @@ type gatewayCopyDestinationOnlyTable struct {
 	Rows int64
 }
 
-// The two destination-only buckets. A table the snapshot lacks is never copied;
-// the bucket only explains why the destination keeps it and where the empty
-// proof came from.
-const (
-	gatewayCopyBucketNativeSchemaOnly      = "native_schema_only"
-	gatewayCopyBucketLegacyDestinationOnly = "legacy_destination_only"
-)
+// The destination-only bucket. A table the snapshot lacks is never copied;
+// the bucket explains why the destination keeps it and where the empty proof came from.
+const gatewayCopyBucketNativeSchemaOnly = "native_schema_only"
 
 // gatewayCopyClassifyDestinationOnly is the one bucketing rule shared by the
 // dry-run preview and the real copy. The snapshot lacks this table; rows is the
-// destination row count. A frozen legacy table and a table the embedded native
-// schema creates are both accepted only while empty, and both are rejected as
-// stale otherwise. Anything the native schema does not create is schema drift.
-// gatewayCopyLegacyTables stays the only legacy list.
+// destination row count. A table the embedded native schema creates is accepted
+// only while empty, and is rejected as stale otherwise. Anything the native
+// schema does not create is schema drift.
 func gatewayCopyClassifyDestinationOnly(name string, inSource bool, rows int64) (string, error) {
 	if inSource {
 		return "", nil
-	}
-	if gatewayCopyLegacyTable(name) {
-		if rows != 0 {
-			return "", errGatewayCopyStale
-		}
-		return gatewayCopyBucketLegacyDestinationOnly, nil
 	}
 	nativeTables, _, err := gatewayMySQLExpectedObjects()
 	if err != nil {
@@ -439,18 +424,6 @@ func gatewayCopyPlan(ctx context.Context, src, dst *sql.Tx, report *gatewayMySQL
 			return nil, err
 		}
 		switch bucket {
-		case gatewayCopyBucketLegacyDestinationOnly:
-			// Keep the row lock the legacy acceptance has always taken: a concurrent
-			// insert between the count and the copy must still fail closed.
-			var dummy int
-			switch err := dst.QueryRowContext(ctx, "SELECT 1 FROM "+doSQLQuoteIdentifier("mysql", name)+" LIMIT 1 FOR UPDATE").Scan(&dummy); err {
-			case nil:
-				return nil, errGatewayCopyStale
-			case sql.ErrNoRows:
-			default:
-				return nil, gatewayCopyTableFailure(name, errGatewayCopyRead)
-			}
-			report.LegacyTablesMissing = append(report.LegacyTablesMissing, name)
 		case gatewayCopyBucketNativeSchemaOnly:
 			report.DestinationOnlyTables = append(report.DestinationOnlyTables, gatewayCopyDestinationOnlyTable{Name: name, Rows: rows})
 		default:
@@ -458,7 +431,6 @@ func gatewayCopyPlan(ctx context.Context, src, dst *sql.Tx, report *gatewayMySQL
 		}
 		report.TableRows[name] = 0
 	}
-	slices.Sort(report.LegacyTablesMissing)
 	err = gatewayCopyRows(ctx, dst, `SELECT TABLE_NAME, REFERENCED_TABLE_NAME, REFERENCED_TABLE_SCHEMA=DATABASE(), COLUMN_NAME
 		FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=DATABASE() AND REFERENCED_TABLE_NAME IS NOT NULL`, func(r *sql.Rows) error {
 		var child, parent, column string
@@ -467,19 +439,12 @@ func gatewayCopyPlan(ctx context.Context, src, dst *sql.Tx, report *gatewayMySQL
 			return errGatewayCopySchema
 		}
 		if byName[child] == nil {
-			// The child table is not copied: it is either a frozen legacy object or
-			// a table the embedded native schema creates and this deployment never
-			// migrated. It stays empty (the empty check above proves it), so its
-			// references cannot make the copy incomplete.
+			// The child table is not copied: it is a table the embedded native
+			// schema creates and this deployment never migrated. It stays empty,
+			// so its references cannot make the copy incomplete.
 			return nil
 		}
 		if byName[parent] == nil {
-			// A copied child that references a table outside the snapshot would be
-			// incomplete. The only accepted exception is a reference that stays
-			// entirely outside the copy (both ends on the frozen legacy list).
-			if gatewayCopyLegacyTable(parent) && gatewayCopyLegacyTable(child) {
-				return nil
-			}
 			return errGatewayCopySchema
 		}
 		if child == parent {

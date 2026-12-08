@@ -19,12 +19,11 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// gatewayMySQLTestTables is the expected set of 77 application tables: the 67
-// tables of the production export plus the eight tables that only the operator
-// migrations under backend/docs/migrations create. Keeping the list literal
-// makes an accidental drop of a CREATE TABLE a hard test failure, not a silent
-// omission. The schema must contain exactly these tables — the copier refuses
-// any extra table.
+// gatewayMySQLTestTables is the expected set of 74 application tables in the
+// reviewed MySQL DDL after retiring the 7 zero-reference dead tables. Keeping
+// the list literal makes an accidental drop of a CREATE TABLE a hard test
+// failure, not a silent omission. The schema must contain exactly these tables
+// — the copier refuses any extra table.
 var gatewayMySQLTestTables = []string{
 	"agent_connection_events", "agent_enrollments", "agent_instance_assignments",
 	"agent_instances", "agent_observations",
@@ -37,7 +36,7 @@ var gatewayMySQLTestTables = []string{
 	"credential_grants", "credential_materializations", "credential_verifications",
 	"credential_versions", "credentials", "detached_tasks", "edge_agent_status",
 	"edge_enrollments", "edge_route_revision", "edge_routes", "execution_records",
-	"gateway_schema_migrations", "gateway_secret_key_check", "git_repos", "grants",
+	"gateway_schema_migrations", "gateway_secret_key_check", "grants",
 	"inspection_metric_points", "inventory_agent_assets", "inventory_business_deployments",
 	"inventory_business_systems", "inventory_cluster_profiles",
 	"inventory_image_registries", "inventory_image_repositories",
@@ -47,9 +46,8 @@ var gatewayMySQLTestTables = []string{
 	"machine_diagnostic_bindings", "machine_diagnostic_samples",
 	"monitor_resource_snapshots", "monitor_run_items", "monitor_runs",
 	"monitor_schedule_machines", "monitor_schedules", "platform_events", "platform_load_samples",
-	"platform_mcp_servers", "platform_model_policy", "platform_plugin_config", "platform_plugin_overrides", "platform_skill_policies", "platform_skill_target_bindings", "platform_skills", "proxy_routes", "release_events",
-	"release_tickets", "scheduler_issues", "scheduler_job_leases", "scheduler_jobs",
-	"target_model_policies", "tokens", "upgrade_operations", "users", "webhook_deliveries", "webhook_endpoints",
+	"platform_mcp_servers", "platform_model_policy", "platform_plugin_config", "platform_plugin_overrides", "platform_skill_policies", "platform_skill_target_bindings", "platform_skills", "proxy_routes",
+	"target_model_policies", "tokens", "users", "webhook_deliveries", "webhook_endpoints",
 	"webhook_subscriptions",
 }
 

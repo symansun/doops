@@ -59,7 +59,7 @@ func (h *GatewayHub) runAgentResourceSync(agent *GatewayAgent) {
 	if !agent.AgentResourceSync {
 		return
 	}
-	if !h.store.agentResourceSyncReady(context.Background()) {
+	if h.store == nil || !h.store.agentResourceSyncReady(context.Background()) {
 		log.Printf("[gateway] target resource sync disabled: apply agent_resource_sync migration and inventory prerequisites")
 		return
 	}

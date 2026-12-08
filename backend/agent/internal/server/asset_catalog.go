@@ -501,10 +501,10 @@ func pluginCatalogIdentity(schema *SkillPluginCatalogSchema, r catalogRow) (stri
 
 func (h *GatewayHub) resolvePluginCatalogSchema(ctx context.Context, auth TokenAuth, kind string) (*SkillPluginCatalogSchema, bool) {
 	slug, schemaKey, ok := parsePluginCatalogKind(kind)
-	if !ok || h == nil || h.store == nil {
+	if !ok || h == nil || h.skillsStore == nil {
 		return nil, false
 	}
-	sk, err := h.store.GetPlatformSkill(ctx, auth, slug)
+	sk, err := h.skillsStore.GetPlatformSkill(ctx, auth, slug)
 	if err != nil {
 		return nil, false
 	}

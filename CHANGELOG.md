@@ -6,6 +6,26 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Added
+
+- **发布架构收敛 RFC（[ARCHITECTURE_CONVERGENCE_RFC.md](backend/docs/design/ARCHITECTURE_CONVERGENCE_RFC.md)）与 CI 架构防腐门禁**：明确 74 张表按 Governance / Observation / To-Retire 三层分类预算、Go 物理拆包目标拓扑、统一 Skill v2 与一等公民 `Operation` 闭环，并在 Go（`TestArchitectureSchemaTableBudget`、`TestArchitectureMetricEngineNoNewDomainExtractors`、`TestArchitectureBuiltinSkillPackagesIntegrity`、`TestArchitectureGodObjectMethodCeiling`、`TestArchitectureGatewayHubSQLStoreBoundary`、`TestBuiltinL2ManifestsJSONInSync`）与 Web（`lib/console-guards.test.mjs`）落地自动门禁测试。
+- **巡检指标引擎接入通用声明式 `EvidenceEnvelope.series[]` 通道**：`deriveArtifactSeriesPoints` 支持 Skill 产物直接上报标准化时序测量点并经既有资产、命名空间、指标单位、设备与数值范围白名单校验后入库，省略 `origin` 时默认以既有 `exporter` origin 桥接至 `asset_monitor_series`（零 DDL 变更兼容存量 SQLite/MySQL），冻结领域专属硬编码结构扩展。
+
+### Fixed
+
+- **补齐 MongoDB 运行时平台监控与资源执行审计接口迁移**：完成 `MongoGatewayStore` 平台监控指标/审计查询与资源执行清单审计写入接口，将 Edge 注册核验、离线实例清理与监控保留期裁剪统一接入 `GatewayRuntimeStore`。
+- **修复控制台 `agent-sessions` 事件流 504 与 `PageHeader` 标题挤压问题**。
+- **在路由注册单点收口 MongoDB 非 SQL 边界并重接核心控制面接口**：将 `webhook_dispatcher.go`、`ssh_pool.go`、`platform_monitor_http.go`、`asset_catalog.go`、`edge_registry.go`、`instance_retention.go` 与监控概览/计划过滤重接至 `GatewayRuntimeStore` 接口或启动入口收敛；在 [tunnel_hub.go](backend/agent/internal/server/tunnel_hub.go) 通过 `requireSQLStoreRoute` 单点门控 13 条尚未迁移的历史 SQL 资产/观测路由（非 SQL 后端统一返回 `501`，不在业务函数内堆砌重复 `nil` 防御）并补充 `TestGatewayHubNonSQLRuntimeStoreNoPanic` 回归测试。
+- **对齐 `inspect-k8s-cluster` Namespace 资源聚合表列键**：在 `plugin.yaml` 补齐 `pod_count` 列并将错键 `pod_bad` 修正为 `abnormal_pod_count`，同步新增 `TestBuiltinPluginResourceTableKeysMatchScripts` 防止视图列键与采集脚本漂移。
+- **修复 `agent_resource_store` 声明属性合并与非字符串目录属性兼容**：`mergeAgentResources` 合并观测属性时保留已声明属性（不篡改原 map）；`enrichDeclaredResourceAttributes` 读取 `inventory_resource_catalog.details` 时容忍共存的非字符串动态属性并继续仅提取白名单字符串坐标（保持 `RES-01` 隐私边界）。
+
+### Removed
+
+- **彻底清理前端 633 行手抄 `DEMO_L2_MANIFESTS` 副本**：改为由 `skills_builtin/*/plugin.yaml` 自动生成并通过 `TestBuiltinL2ManifestsJSONInSync` 守卫的单一事实源 [builtin-l2-manifests.json](lib/plugins/builtin-l2-manifests.json)。
+- **物理清理 7 张零引用历史死表及专属迁移脚手架**：从 SQL Schema、SQLite 冻结导出、Mongo 源映射与 MySQL copier 移除 `git_repos`、`release_events`、`release_tickets`、`scheduler_issues`、`scheduler_job_leases`、`scheduler_jobs`、`upgrade_operations`（Schema 总表数由 81 张收敛为 74 张）以及 `gatewayCopyLegacyTables`/`LegacyTablesMissing`/`legacy_destination_only` 死代码分支。
+
 ## [0.3.119] — 2026-12-08
 
 ### Added

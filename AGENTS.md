@@ -55,6 +55,7 @@ Each topic has one authoritative document. Expand a rule only there; elsewhere, 
 | Gateway MySQL migration (offline schema, copier, runtime SQL audit) | `backend/docs/GATEWAY_MYSQL_MIGRATION_PLAN.md` |
 | Skill-First inspection & capability framework | `backend/docs/design/SKILL_FIRST_INSPECTION_SPEC.md` |
 | Console plugins & scenario packs | `backend/docs/design/PLUGIN_ARCHITECTURE_SPEC.md` |
+| Architecture convergence & guardrails | `backend/docs/design/ARCHITECTURE_CONVERGENCE_RFC.md` |
 | Skill product design matrix (24 skills) | `backend/docs/design/SKILL_PRODUCT_DESIGN_MATRIX.md` |
 | Release notes (console 更新内容) | `CHANGELOG.md` |
 
@@ -119,6 +120,12 @@ local directory (`.gitignore` excludes `docs/operations/`, `docs/reviews/`, `bac
   Bringing an unmanaged Agent Deployment under Helm is allowed under the same four rules. The
   procedure and per-runtime details (Helm, unmanaged Deployment, standalone Docker) live in
   [BUILD_DEPLOY_SOP.md](backend/docs/BUILD_DEPLOY_SOP.md).
+- Architecture convergence freezes new schema sprawl, God Object growth (`*GatewayHub` /
+  `*GatewayStore`), domain-specific extractors in `monitor_metric_store.go`, and domain-specific
+  workbenches inside `SkillPluginHost`: new metrics emit generic `EvidenceEnvelope.series[]`, new
+  capabilities stay isolated behind Skill/Plugin boundaries, and structural evolution follows
+  [ARCHITECTURE_CONVERGENCE_RFC.md](backend/docs/design/ARCHITECTURE_CONVERGENCE_RFC.md) as enforced
+  by the Go (`TestArchitecture*`) and Web (`lib/console-guards.test.mjs`) guardrails.
 
 ## Credential Security
 

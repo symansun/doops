@@ -106,6 +106,9 @@ type resolvedMonitorSSHMachine struct {
 }
 
 func (h *GatewayHub) resolveMonitorSSHMachines(ctx context.Context, plan monitorRunPlan) ([]resolvedMonitorSSHMachine, TokenAuth) {
+	if h.store == nil {
+		return nil, TokenAuth{}
+	}
 	execAuth := plan.Auth
 	if strings.TrimSpace(execAuth.UserID) == "" && strings.TrimSpace(plan.ScheduleCreatedBy) != "" {
 		execAuth.UserID = strings.TrimSpace(plan.ScheduleCreatedBy)
@@ -345,6 +348,9 @@ func (h *GatewayHub) executeSSHMachineMonitorRun(
 	drivenSkillSlugs []string,
 	started time.Time,
 ) (monitorRunRecord, []monitorRunItemRecord, error) {
+	if h.store == nil {
+		return monitorRunRecord{}, nil, errSQLStoreRequired
+	}
 	runID := "run_" + randomHex(8)
 	machines, execAuth := h.resolveMonitorSSHMachines(ctx, plan)
 	hasCommand := plan.Command != ""

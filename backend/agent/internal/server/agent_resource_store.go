@@ -367,7 +367,14 @@ func mergeAgentResources(cluster string, declared []declaredAgentResource, obser
 			r.Source = append(r.Source, "observed")
 			r.ObservedAt, r.Count = o.seen, o.Count
 			if len(o.Attributes) > 0 {
-				r.Attributes = o.Attributes
+				merged := make(map[string]any, len(r.Attributes)+len(o.Attributes))
+				for k, v := range r.Attributes {
+					merged[k] = v
+				}
+				for k, v := range o.Attributes {
+					merged[k] = v
+				}
+				r.Attributes = merged
 			}
 			r.Availability, r.AvailabilityReason = o.Availability, o.AvailabilityReason
 			switch {
@@ -641,9 +648,15 @@ func enrichDeclaredResourceAttributes(ctx context.Context, tx *sql.Tx, cluster, 
 		if err := cRows.Scan(&id, &kind, &name, &env, &rawDetails); err != nil {
 			return err
 		}
-		var details map[string]string
-		if json.Unmarshal(rawDetails, &details) != nil {
+		var rawObj map[string]any
+		if json.Unmarshal(rawDetails, &rawObj) != nil {
 			continue
+		}
+		details := make(map[string]string, len(rawObj))
+		for k, v := range rawObj {
+			if s, ok := v.(string); ok {
+				details[k] = s
+			}
 		}
 		manifestKind := kind
 		if kind == "website" {

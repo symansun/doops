@@ -1,7 +1,7 @@
 package server
 
 // gatewayMongoSourceMapping is the Phase 1 source coverage manifest. The
-// source schema has 81 SQL tables, while MongoDB intentionally stores a small
+// source schema has 74 SQL tables, while MongoDB intentionally stores a small
 // number of aggregate documents. The importer and parity verifier will use
 // this mapping once the Mongo runtime is implemented.
 var gatewayMongoSourceMapping = map[string]string{
@@ -35,9 +35,7 @@ var gatewayMongoSourceMapping = map[string]string{
 	"platform_plugin_overrides": "skills", "platform_model_policy": "skills",
 	"target_model_policies": "skills", "platform_skill_policies": "skills",
 	"platform_skill_target_bindings": "skills",
-	"detached_tasks":                 "executions", "execution_records": "executions", "upgrade_operations": "executions",
-	"scheduler_jobs": "executions", "scheduler_job_leases": "executions", "scheduler_issues": "executions",
-	"git_repos": "executions", "release_tickets": "executions", "release_events": "executions",
+	"detached_tasks":                 "executions", "execution_records": "executions",
 	"audit_events": "audit_events", "agent_resource_audit": "audit_events",
 	"platform_events": "outbox", "webhook_endpoints": "outbox", "webhook_subscriptions": "outbox",
 	"webhook_deliveries":        "outbox",

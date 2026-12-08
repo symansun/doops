@@ -1171,3 +1171,122 @@ esac
 		t.Fatalf("non-app-web Skill received catalog inputs, got (%v, %v)", otherEnv, otherCounts)
 	}
 }
+
+func TestDeriveArtifactSeriesPointsGenericSeriesEnvelope(t *testing.T) {
+	gpuUUID := "GPU-12345678-1234-1234-1234-1234567890ab"
+	raw := json.RawMessage(`{
+		"version": 1,
+		"source": "skill-v2",
+		"subject": "node-1",
+		"collected_at": "2026-12-08T00:00:00Z",
+		"series": [
+			{"asset_type": "machine", "asset_id": "", "origin": "", "metric": "cpu", "device_id": "", "value": 4.5},
+			{"asset_type": "machine", "asset_id": "", "origin": "", "metric": "cpu", "device_id": "", "value": 9.0},
+			{"asset_type": "app", "asset_id": "web-api", "namespace": "prod", "origin": "k8s_top", "metric": "memory", "device_id": "", "value": 1073741824},
+			{"asset_type": "machine", "asset_id": "gpu-node-1", "origin": "agent_host", "metric": "gpu", "device_id": "` + gpuUUID + `", "value": 82.5},
+			{"asset_type": "machine", "asset_id": "node-1", "origin": "agent_host", "metric": "network", "device_id": "eth0", "value": 20480},
+			{"asset_type": "app", "asset_id": "web-api", "namespace": "INVALID_NS", "origin": "app_probe", "metric": "cpu", "value": 1.0},
+			{"asset_type": "machine", "asset_id": "node-1", "origin": "agent_host", "metric": "unknown_metric", "value": 10},
+			{"asset_type": "machine", "asset_id": "node-1", "origin": "agent_host", "metric": "cpu", "value": -5},
+			{"asset_type": "machine", "asset_id": "node-1", "origin": "Bad Origin!", "metric": "cpu", "value": 2}
+		]
+	}`)
+	pts := deriveArtifactSeriesPoints(monitorRunItemRecord{
+		ArtifactJSON: raw,
+		Instance:     "node-1",
+	}, time.Now().UnixMilli(), "host-node-1")
+
+	if len(pts) != 4 {
+		t.Fatalf("expected 4 valid deduplicated points from series[], got %d: %+v", len(pts), pts)
+	}
+	if pts[0].Type != "machine" || pts[0].AssetID != "host-node-1" || pts[0].Origin != "exporter" || pts[0].Metric != "cpu" || pts[0].Value == nil || *pts[0].Value != 4.5 {
+		t.Fatalf("unexpected point[0]: %+v", pts[0])
+	}
+	if pts[1].Type != "app" || pts[1].AssetID != "web-api" || pts[1].Namespace != "prod" || pts[1].Origin != "k8s_top" || pts[1].Metric != "memory" || pts[1].Value == nil || *pts[1].Value != 1073741824 {
+		t.Fatalf("unexpected point[1]: %+v", pts[1])
+	}
+	if pts[2].Type != "machine" || pts[2].AssetID != "gpu-node-1" || pts[2].Metric != "gpu" || pts[2].DeviceID != gpuUUID || pts[2].Value == nil || *pts[2].Value != 82.5 {
+		t.Fatalf("unexpected point[2]: %+v", pts[2])
+	}
+	if pts[3].Type != "machine" || pts[3].AssetID != "node-1" || pts[3].Metric != "network" || pts[3].DeviceID != "eth0" || pts[3].Value == nil || *pts[3].Value != 20480 {
+		t.Fatalf("unexpected point[3]: %+v", pts[3])
+	}
+}
+
+func TestPersistMonitorRunBridgesGenericSeriesEnvelopeToAssetMonitor(t *testing.T) {
+	store, _ := openMetricTestStore(t)
+	ddl, err := os.ReadFile("../../../docs/migrations/asset_monitor.sql")
+	if err != nil {
+		t.Fatalf("read asset_monitor.sql: %v", err)
+	}
+	if _, err := store.db.Exec(string(ddl)); err != nil {
+		t.Fatalf("apply asset_monitor.sql: %v", err)
+	}
+
+	raw := `{
+		"version": 1,
+		"source": "skill-v2",
+		"subject": "host-a",
+		"collected_at": "2026-12-08T00:00:00Z",
+		"status": "pass",
+		"summary": "generic series probe",
+		"series": [
+			{"asset_type": "machine", "asset_id": "host-node-1", "metric": "cpu", "value": 4.5}
+		]
+	}`
+	nowMs := time.Now().UnixMilli()
+	ctx := context.Background()
+	run := monitorRunRecord{
+		ID:           "run-generic-series-bridge",
+		TriggerKind:  "manual",
+		TriggeredBy:  "metric-admin",
+		Status:       "running",
+		StartedAtMs:  nowMs,
+		FinishedAtMs: nowMs + 1000,
+	}
+	if err := store.CreateMonitorRun(ctx, run); err != nil {
+		t.Fatalf("create monitor run: %v", err)
+	}
+	item := monitorRunItemRecord{
+		RunID:           run.ID,
+		Cluster:         "local",
+		Instance:        "host-a",
+		AssetID:         metricTestSkillSlug,
+		AssetName:       "web host-a",
+		AssetKind:       "skill",
+		Strategy:        "skill:" + metricTestSkillSlug,
+		CollectorMethod: "skill",
+		StartedAtMs:     nowMs,
+		FinishedAtMs:    nowMs + 900,
+		Status:          "pass",
+		ArtifactJSON:    json.RawMessage(raw),
+		Evidence:        map[string]any{"skill_slug": metricTestSkillSlug},
+	}
+	run.Status = "success"
+	seriesEntries := make([]monitorSeriesBridgeEntry, 0, 1)
+	for _, pt := range deriveArtifactSeriesPoints(item, nowMs, "host-node-1") {
+		seriesEntries = append(seriesEntries, monitorSeriesBridgeEntry{
+			Cluster:  item.Cluster,
+			Instance: item.Instance,
+			Point:    pt,
+		})
+	}
+	if _, err := store.PersistMonitorRunResults(ctx, run, []monitorRunItemRecord{item}, nil, seriesEntries); err != nil {
+		t.Fatalf("persist monitor run results: %v", err)
+	}
+
+	var seriesID string
+	if err := store.db.QueryRow(
+		`SELECT id FROM asset_monitor_series WHERE cluster=? AND instance=? AND type=? AND asset_id=? AND origin=? AND metric=?`,
+		"local", "host-a", "machine", "host-node-1", "exporter", "cpu",
+	).Scan(&seriesID); err != nil {
+		t.Fatalf("expected exporter row in asset_monitor_series: %v", err)
+	}
+	var sampleVal float64
+	if err := store.db.QueryRow(`SELECT value FROM asset_monitor_samples WHERE series_id=? ORDER BY at_ms DESC LIMIT 1`, seriesID).Scan(&sampleVal); err != nil {
+		t.Fatalf("expected bridged sample in asset_monitor_samples: %v", err)
+	}
+	if sampleVal != 4.5 {
+		t.Fatalf("expected sample value 4.5, got %v", sampleVal)
+	}
+}

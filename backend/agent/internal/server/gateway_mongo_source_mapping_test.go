@@ -12,8 +12,8 @@ func TestGatewayMongoSourceMappingCoversNativeSchema(t *testing.T) {
 	for _, match := range re.FindAllStringSubmatch(gatewayMySQLSchemaSQL, -1) {
 		want[match[1]] = struct{}{}
 	}
-	if len(want) != 81 {
-		t.Fatalf("native MySQL schema tables = %d, want 81", len(want))
+	if len(want) != 74 {
+		t.Fatalf("native MySQL schema tables = %d, want 74", len(want))
 	}
 	if len(gatewayMongoSourceMapping) != len(want) {
 		t.Fatalf("Mongo source mapping entries = %d, want %d", len(gatewayMongoSourceMapping), len(want))

@@ -799,6 +799,49 @@ func (s *GatewayStore) filterVisibleMonitorSchedules(auth TokenAuth, isAdmin boo
 	return visible
 }
 
+func filterVisibleMonitorSchedulesWithTargetStore(ts targetPersistence, auth TokenAuth, isAdmin bool, schedules []monitorScheduleRecord) []monitorScheduleRecord {
+	if isAdmin || ts == nil {
+		if isAdmin {
+			return schedules
+		}
+		return []monitorScheduleRecord{}
+	}
+	hasAnyGrant := ts.UserCanUseTarget(auth.UserID, "*", "*")
+	if !hasAnyGrant {
+		if statuses, err := ts.ListAgentStatus(); err == nil {
+			for _, st := range statuses {
+				if ts.UserCanUseTarget(auth.UserID, st.Cluster, st.Instance) {
+					hasAnyGrant = true
+					break
+				}
+			}
+		}
+	}
+	visible := make([]monitorScheduleRecord, 0, len(schedules))
+	for _, sc := range schedules {
+		if sc.ScopeMode == "targets" {
+			allowedTargets := make([]monitorTargetRef, 0, len(sc.Targets))
+			for _, t := range sc.Targets {
+				if ts.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
+					allowedTargets = append(allowedTargets, t)
+				}
+			}
+			if len(allowedTargets) == 0 {
+				continue
+			}
+			sc.Targets = allowedTargets
+		} else if sc.ScopeMode == monitorScopeSSHMachines {
+			// SQL-only SSH machine inventory is not available on non-SQL stores; fail closed.
+			continue
+		} else if !hasAnyGrant {
+			continue
+		}
+		sc.CreatedBy = ""
+		visible = append(visible, sc)
+	}
+	return visible
+}
+
 // projectMonitorRunForVisibleItems recomputes a run's aggregate counters,
 // status, and summary strictly from the items visible to a non-admin tenant
 // whenever the underlying run spans targets outside that user's grants.
@@ -1201,7 +1244,9 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 	}
 	resources = filteredResources
 	resources = dedupeMonitorOverviewHostSnapshots(resources)
-	h.store.enrichMonitorResourceIssues(ctx, resources)
+	if h.store != nil {
+		h.store.enrichMonitorResourceIssues(ctx, resources)
+	}
 
 	// Aggregate summary stats.
 	var summary monitorOverviewSummary
@@ -1293,7 +1338,11 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 	if schedules, schedErr := h.monitorStore.ListMonitorSchedules(ctx); schedErr == nil {
 		visible := schedules
 		if !isAdmin {
-			visible = h.store.filterVisibleMonitorSchedules(auth, false, schedules)
+			if h.store != nil {
+				visible = h.store.filterVisibleMonitorSchedules(auth, false, schedules)
+			} else {
+				visible = filterVisibleMonitorSchedulesWithTargetStore(h.targetStore, auth, false, schedules)
+			}
 		}
 		for _, schedule := range visible {
 			if schedule.Enabled {
@@ -1305,7 +1354,10 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 		summary.TotalRuns = totalRuns
 	}
 
-	thresholdAlerts := h.store.readOpenThresholdAlerts(ctx, auth, isAdmin, clusterFilter)
+	thresholdAlerts := []monitorOpenThresholdAlert{}
+	if h.store != nil {
+		thresholdAlerts = h.store.readOpenThresholdAlerts(ctx, auth, isAdmin, clusterFilter)
+	}
 	summary.OpenThresholdAlerts = len(thresholdAlerts)
 
 	// Top consumers (up to 5 each).
@@ -1329,12 +1381,16 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 	}, 5)
 
 	// Fleet utilization trend buckets over [fromMs, toMs].
-	trends, err := h.store.readMonitorTrendBuckets(ctx, auth, isAdmin, fromMs, toMs, bucketCount, clusterFilter, kindFilter)
-	if err != nil {
-		return monitorOverviewResponse{}, err
+	trends := []monitorTrendBucket{}
+	if h.store != nil {
+		var trendErr error
+		trends, trendErr = h.store.readMonitorTrendBuckets(ctx, auth, isAdmin, fromMs, toMs, bucketCount, clusterFilter, kindFilter)
+		if trendErr != nil {
+			return monitorOverviewResponse{}, trendErr
+		}
 	}
 
-	recentRuns, err := h.store.ListMonitorRuns(ctx, auth, "", "", 10)
+	recentRuns, err := h.monitorStore.ListMonitorRunsFiltered(ctx, auth, monitorRunListFilter{Limit: 10})
 	if err != nil {
 		return monitorOverviewResponse{}, err
 	}

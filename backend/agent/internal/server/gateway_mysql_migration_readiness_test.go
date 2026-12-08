@@ -151,7 +151,6 @@ func TestGatewayMySQLMigrationColumnWidthsUpgradeOnMySQL(t *testing.T) {
 		"ALTER TABLE audit_events MODIFY COLUMN digest VARCHAR(64) NOT NULL DEFAULT ''",
 		"ALTER TABLE audit_events MODIFY COLUMN correlation_id VARCHAR(64) NOT NULL DEFAULT ''",
 		"ALTER TABLE detached_tasks MODIFY COLUMN session VARCHAR(64) NOT NULL",
-		"ALTER TABLE release_tickets MODIFY COLUMN plan_digest VARCHAR(64) NOT NULL DEFAULT ''",
 		"ALTER TABLE inventory_import_attempts MODIFY COLUMN receipt TEXT NOT NULL",
 	} {
 		if _, err := store.db.Exec(stmt); err != nil {

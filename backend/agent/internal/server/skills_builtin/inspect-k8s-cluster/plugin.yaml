@@ -212,7 +212,10 @@ ui:
         - key: memory_bytes
           label: 内存
           kind: number
-        - key: pod_bad
+        - key: pod_count
+          label: Pod 数
+          kind: number
+        - key: abnormal_pod_count
           label: 异常 Pod
           kind: number
         - key: restart_count

@@ -1,0 +1,3220 @@
+[
+  {
+    "api_version": "doops.sh/v1alpha1",
+    "kind": "SkillPlugin",
+    "plugin": {
+      "id": "skill.asset-inventory",
+      "name": "资产编目与变更计划",
+      "description": "将一句话资产需求解析为结构化查询或变更计划，复用现有资产接口并在预览确认后受审计写入",
+      "category": "ops",
+      "icon": "layers",
+      "scenarios": [
+        "all-in-one",
+        "app-delivery-web",
+        "host-security-ops",
+        "ai-compute-cluster"
+      ]
+    },
+    "capabilities": {
+      "target_modes": [
+        "kubernetes",
+        "docker",
+        "linux"
+      ]
+    },
+    "ui": {
+      "slots": {
+        "sidebar": {
+          "enabled": true,
+          "label": "资产编目",
+          "group": "extensions",
+          "order": 20
+        },
+        "target_tab": {
+          "enabled": true,
+          "label": "资产编目",
+          "order": 20
+        },
+        "home_widget": {
+          "enabled": true,
+          "title": "资产编目",
+          "span": 1,
+          "metrics": [
+            {
+              "key": "asset_total",
+              "label": "资产总数",
+              "unit": "项",
+              "aggregate": "latest"
+            },
+            {
+              "key": "asset_coverage_pct",
+              "label": "覆盖率",
+              "unit": "%",
+              "aggregate": "latest"
+            },
+            {
+              "key": "asset_plan_pending",
+              "label": "待确认计划",
+              "unit": "项",
+              "aggregate": "latest"
+            }
+          ]
+        },
+        "ask_presets": [
+          {
+            "title": "盘点目标资产",
+            "description": "读取当前目标的资产目录、关联和覆盖状态",
+            "prompt": "请使用 asset-inventory Skill 解析这句话，先通过现有 /v1/assets/* 接口只读盘点当前目标资产，按资产类型、状态、版本和覆盖缺口输出结构化 JSON；不要执行 SQL、不要读取凭据、不要写入台账。"
+          },
+          {
+            "title": "生成变更计划",
+            "description": "基于当前事实生成可审阅的资产差异计划",
+            "prompt": "请使用 asset-inventory Skill 把用户需求解析为结构化变更计划，先读取当前资产与 revision，再输出 before、changes、impact、expected_revision、verification 和 rollback；只预览，不执行写入，严禁 SQL 和凭据载荷。"
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "key": "ASSET_SCOPE",
+          "label": "资产范围",
+          "description": "控制只读盘点和计划的范围",
+          "type": "select",
+          "default": "target",
+          "options": [
+            {
+              "value": "target",
+              "label": "当前目标"
+            },
+            {
+              "value": "directory",
+              "label": "全局目录"
+            },
+            {
+              "value": "all",
+              "label": "目标与目录"
+            }
+          ]
+        },
+        {
+          "key": "INCLUDE_TOPOLOGY",
+          "label": "包含拓扑",
+          "description": "是否读取拓扑、关联和覆盖证据",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "key": "REQUIRE_PREVIEW",
+          "label": "强制预览",
+          "description": "变更动作是否必须先生成预览计划",
+          "type": "boolean",
+          "default": true
+        }
+      ],
+      "presets": [
+        {
+          "id": "target-asset-read",
+          "title": "当前目标只读盘点",
+          "description": "读取当前目标的机器、集群、系统和目录资产",
+          "mode": "agent",
+          "inputs": {
+            "ASSET_SCOPE": "target",
+            "INCLUDE_TOPOLOGY": true,
+            "REQUIRE_PREVIEW": true
+          },
+          "prompt": "请按 asset-inventory Skill 的一句话解析契约，只读查询当前目标资产，使用已授权的 /v1/assets/* 接口，输出资产列表、状态、revision、覆盖缺口和 checks。空结果、接口错误或授权不足必须显式返回，禁止猜测和静默失败。"
+        },
+        {
+          "id": "directory-asset-read",
+          "title": "全局目录检索",
+          "description": "只读检索可见资产目录并按条件归并",
+          "mode": "agent",
+          "inputs": {
+            "ASSET_SCOPE": "directory",
+            "INCLUDE_TOPOLOGY": false,
+            "REQUIRE_PREVIEW": true
+          },
+          "prompt": "请按 asset-inventory Skill 只读检索可见全局资产目录，按用户的一句话条件归并 machine、cluster、system、database、website、image、repository 记录，保留来源 endpoint、revision、状态和错误，不执行写入。"
+        },
+        {
+          "id": "change-plan-preview",
+          "title": "变更计划预览",
+          "description": "读取当前版本并生成待确认的结构化变更计划",
+          "mode": "agent",
+          "inputs": {
+            "ASSET_SCOPE": "target",
+            "INCLUDE_TOPOLOGY": true,
+            "REQUIRE_PREVIEW": true
+          },
+          "prompt": "请按 asset-inventory Skill 先读取当前资产和 revision，再把用户的一句话需求转换为结构化变更计划。必须展示 before、changes、impact、expected_revision、verification、rollback 和 plan_id，只停在 previewed，等待用户明确确认后再执行。"
+        }
+      ],
+      "actions": [
+        {
+          "id": "asset-read",
+          "label": "只读盘点资产",
+          "description": "通过现有资产接口读取目录、关联、拓扑和覆盖证据",
+          "mode": "check",
+          "skill": "asset-inventory",
+          "prompt_template": "请使用 asset-inventory Skill 只读盘点选定范围的资产，复用现有 /v1/assets/* 接口，输出资产事实、来源 endpoint、revision、checks 和 errors。严禁 SQL、凭据、旁路接口和静默失败。"
+        },
+        {
+          "id": "asset-plan",
+          "label": "生成变更计划",
+          "description": "根据当前资产事实输出结构化差异、影响、验证和回滚计划",
+          "mode": "plan",
+          "skill": "asset-inventory",
+          "prompt_template": "请使用 asset-inventory Skill 先读取当前值和 revision，再生成结构化变更计划。必须包含 plan_id、endpoint、method、scope、before、changes、impact、expected_revision、verification 和 rollback，只预览不写入，严禁 SQL 与凭据载荷。"
+        },
+        {
+          "id": "asset-apply",
+          "label": "应用已确认计划",
+          "description": "仅提交与当前预览摘要一致且已明确确认的受审计资产变更",
+          "mode": "apply",
+          "skill": "asset-inventory",
+          "prompt_template": "请使用 asset-inventory Skill 仅在用户明确确认同一个 plan_id 或预览摘要后应用计划。提交前重新校验目标、权限和 expected_revision，复用现有 /v1/assets/* 写接口，完成后回读验证并返回 audit。确认缺失、预览过期、版本冲突或接口失败时停止，严禁 SQL、凭据和静默成功。"
+        }
+      ],
+      "views": [
+        {
+          "type": "kpi_grid",
+          "title": "资产概览",
+          "items": [
+            {
+              "key": "asset_total",
+              "label": "资产总数",
+              "unit": "项"
+            },
+            {
+              "key": "asset_coverage_pct",
+              "label": "覆盖率",
+              "unit": "%"
+            },
+            {
+              "key": "asset_plan_pending",
+              "label": "待确认计划",
+              "unit": "项"
+            }
+          ]
+        },
+        {
+          "type": "resource_table",
+          "title": "资产目录明细",
+          "source_key": "assets",
+          "columns": [
+            {
+              "key": "asset_id",
+              "label": "资产 ID",
+              "kind": "code"
+            },
+            {
+              "key": "kind",
+              "label": "类型",
+              "kind": "badge"
+            },
+            {
+              "key": "name",
+              "label": "名称",
+              "kind": "text"
+            },
+            {
+              "key": "environment",
+              "label": "环境",
+              "kind": "text"
+            },
+            {
+              "key": "cluster",
+              "label": "集群",
+              "kind": "text"
+            },
+            {
+              "key": "instance",
+              "label": "实例",
+              "kind": "text"
+            },
+            {
+              "key": "status",
+              "label": "状态",
+              "kind": "badge"
+            },
+            {
+              "key": "revision",
+              "label": "版本",
+              "kind": "number"
+            }
+          ],
+          "row_action_id": "asset-read"
+        },
+        {
+          "type": "checks_table",
+          "title": "目录核查明细"
+        },
+        {
+          "type": "findings_list",
+          "title": "覆盖缺口与冲突"
+        },
+        {
+          "type": "artifact_viewer",
+          "title": "结构化计划与审计结果"
+        },
+        {
+          "type": "asset_inventory",
+          "title": "一句话资产编目"
+        }
+      ]
+    }
+  },
+  {
+    "api_version": "doops.sh/v1alpha1",
+    "kind": "SkillPlugin",
+    "plugin": {
+      "id": "skill.attack-surface-scan",
+      "name": "外部暴露面扫描",
+      "description": "低速只读检查已登记站点 OWASP 安全头、敏感路径暴露、公开登录面与覆盖缺口",
+      "category": "security",
+      "icon": "radar",
+      "scenarios": [
+        "host-security-ops",
+        "app-delivery-web",
+        "all-in-one"
+      ]
+    },
+    "capabilities": {
+      "target_modes": [
+        "kubernetes",
+        "docker",
+        "linux"
+      ],
+      "requires_skills": [
+        "attack-surface-scan"
+      ],
+      "catalog_inputs": [
+        "website_urls"
+      ],
+      "companion_agent_skill": "dosecurity"
+    },
+    "ui": {
+      "slots": {
+        "sidebar": {
+          "enabled": true,
+          "label": "外部暴露面扫描",
+          "group": "extensions",
+          "order": 40
+        },
+        "target_tab": {
+          "enabled": true,
+          "label": "暴露面扫描",
+          "order": 40
+        },
+        "home_widget": {
+          "enabled": true,
+          "title": "外部暴露面扫描",
+          "span": 1,
+          "metrics": [
+            {
+              "key": "surface_risk_total",
+              "label": "暴露面风险",
+              "unit": "项",
+              "aggregate": "max"
+            },
+            {
+              "key": "surface_exposed_paths",
+              "label": "敏感路径命中",
+              "unit": "处",
+              "aggregate": "max"
+            },
+            {
+              "key": "surface_missing_csp",
+              "label": "缺少 CSP 站点",
+              "unit": "个",
+              "aggregate": "max"
+            }
+          ]
+        },
+        "ask_presets": [
+          {
+            "title": "生成暴露面加固与 Nginx 安全头方案",
+            "description": "针对缺失 CSP/HSTS 或敏感路径暴露生成只读整改建议",
+            "prompt": "请使用 dosecurity 与 attack-surface-scan Skill 复核当前目标的外部暴露面扫描结果，按优先级整理安全响应头加固配置与敏感路径封禁建议（严禁自动修改生产配置）。"
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "key": "CHECK_SECURITY_HEADERS",
+          "label": "核查 OWASP 安全响应头",
+          "description": "检查 CSP、HSTS、X-Frame-Options、X-Content-Type-Options 等 6 项基线",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "key": "CHECK_SENSITIVE_PATHS",
+          "label": "探测常见敏感路径暴露",
+          "description": "低速只读核查 .git/.env/Swagger/OpenAPI/Actuator（命中绝不回显正文）",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "key": "DETECT_LOGIN_SURFACES",
+          "label": "识别公开登录与后台入口",
+          "description": "信息级标记公开登录页，提醒核查 MFA、验证码与限速策略",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "key": "REQUEST_DELAY_MS",
+          "label": "低速请求间隔",
+          "description": "相邻 HTTP 探针间的延时（毫秒），保护业务站点零压力",
+          "type": "number",
+          "default": 400,
+          "min": 100,
+          "max": 3000,
+          "step": 100,
+          "unit": "ms"
+        },
+        {
+          "key": "MAX_URLS",
+          "label": "单次最多扫描站点数",
+          "description": "从当前目标网站目录注入的站点中最多扫描的数量",
+          "type": "number",
+          "default": 12,
+          "min": 1,
+          "max": 12,
+          "step": 1,
+          "unit": "个"
+        },
+        {
+          "key": "RUN_OPTIONAL_NUCLEI",
+          "label": "检测可选 Nuclei 模板就绪态",
+          "description": "仅核验只读 allowlist 工具是否可用，未安装时记入覆盖缺口",
+          "type": "boolean",
+          "default": false
+        }
+      ],
+      "presets": [
+        {
+          "id": "surface-standard",
+          "title": "低速标准暴露面体检",
+          "description": "全面核查安全响应头、敏感路径暴露与公开登录面（只读低速）",
+          "mode": "script",
+          "inputs": {
+            "CHECK_SECURITY_HEADERS": true,
+            "CHECK_SENSITIVE_PATHS": true,
+            "DETECT_LOGIN_SURFACES": true,
+            "MAX_URLS": 12,
+            "REQUEST_DELAY_MS": 400,
+            "RUN_OPTIONAL_NUCLEI": false
+          }
+        },
+        {
+          "id": "surface-headers-fast",
+          "title": "快速安全头基线核查",
+          "description": "仅扫描安全响应头与版本指纹，不发敏感路径探测请求",
+          "mode": "script",
+          "inputs": {
+            "CHECK_SECURITY_HEADERS": true,
+            "CHECK_SENSITIVE_PATHS": false,
+            "DETECT_LOGIN_SURFACES": true,
+            "MAX_URLS": 12,
+            "REQUEST_DELAY_MS": 200,
+            "RUN_OPTIONAL_NUCLEI": false
+          }
+        },
+        {
+          "id": "surface-ai-remediation",
+          "title": "AI 安全加固与复核",
+          "description": "在 AI 助手中对全部暴露面发现生成 Nginx 安全头与访问控制加固方案",
+          "mode": "agent",
+          "prompt": "请使用 dosecurity Skill 汇总本次外部暴露面扫描的高/中危发现，按 P1-P3 输出可直接审阅的 Nginx 安全头配置与敏感路径阻断方案（严禁执行爆破或直接改动生产服务）。"
+        }
+      ],
+      "actions": [
+        {
+          "id": "surface-plan",
+          "label": "生成授权扫描计划",
+          "description": "基于当前目标站点生成低速、只读、受预算约束的扫描边界计划",
+          "mode": "plan",
+          "skill": "dosecurity",
+          "prompt_template": "请使用 dosecurity Skill 为所选站点生成低速只读安全评估计划（明确请求预算、RPS 上限、禁止能力清单与验证步骤），严禁执行破坏性操作。"
+        },
+        {
+          "id": "surface-harden-plan",
+          "label": "生成安全加固方案",
+          "description": "结合缺失安全头与敏感路径暴露输出 Nginx / Ingress 加固配置建议",
+          "mode": "check",
+          "skill": "dosecurity",
+          "prompt_template": "请结合所选站点的暴露面扫描证据，输出不破坏现有业务的 CSP、HSTS、X-Frame-Options、Referrer-Policy 及敏感路径拦截配置方案（仅输出方案，不修改线上文件）。"
+        }
+      ],
+      "views": [
+        {
+          "type": "kpi_grid",
+          "title": "暴露面安全概览",
+          "items": [
+            {
+              "key": "surface_risk_total",
+              "label": "风险发现合计",
+              "unit": "项",
+              "warn_threshold": 1,
+              "crit_threshold": 5
+            },
+            {
+              "key": "surface_urls_scanned",
+              "label": "扫描站点数",
+              "unit": "个"
+            },
+            {
+              "key": "surface_exposed_paths",
+              "label": "敏感路径命中",
+              "unit": "处",
+              "warn_threshold": 1,
+              "crit_threshold": 1
+            },
+            {
+              "key": "surface_missing_csp",
+              "label": "缺少 CSP 站点",
+              "unit": "个",
+              "warn_threshold": 1,
+              "crit_threshold": 3
+            },
+            {
+              "key": "surface_missing_headers",
+              "label": "安全头缺失总数",
+              "unit": "项",
+              "warn_threshold": 2,
+              "crit_threshold": 8
+            },
+            {
+              "key": "surface_login_surfaces",
+              "label": "公开登录入口",
+              "unit": "个"
+            }
+          ]
+        },
+        {
+          "type": "findings_list",
+          "title": "风险发现、根因评分与覆盖缺口"
+        },
+        {
+          "type": "resource_table",
+          "title": "扫描站点暴露面矩阵",
+          "source_key": "resources",
+          "columns": [
+            {
+              "key": "url",
+              "label": "站点 URL",
+              "kind": "code"
+            },
+            {
+              "key": "status_code",
+              "label": "状态码",
+              "kind": "number"
+            },
+            {
+              "key": "missing_headers",
+              "label": "缺失安全头",
+              "kind": "number"
+            },
+            {
+              "key": "exposed_paths",
+              "label": "敏感路径",
+              "kind": "number"
+            },
+            {
+              "key": "server_banner",
+              "label": "指纹头",
+              "kind": "code"
+            },
+            {
+              "key": "status",
+              "label": "评级",
+              "kind": "badge"
+            }
+          ],
+          "row_action_id": "surface-harden-plan"
+        },
+        {
+          "type": "charts",
+          "title": "暴露面风险分类分布"
+        },
+        {
+          "type": "checks_table",
+          "title": "逐站点基线检查明细"
+        },
+        {
+          "type": "trend_series",
+          "title": "暴露面风险历史趋势",
+          "metric_keys": [
+            "surface_risk_total",
+            "surface_exposed_paths",
+            "surface_missing_csp"
+          ],
+          "range": "7d"
+        },
+        {
+          "type": "artifact_viewer",
+          "title": "完整暴露面扫描产物"
+        }
+      ]
+    },
+    "schedule_template": {
+      "name": "外部暴露面安全基线定时巡检",
+      "description": "每小时低速只读核查目标已登记站点的 OWASP 安全响应头与常见敏感路径暴露",
+      "interval_seconds": 3600,
+      "scope_mode": "all_online",
+      "inputs": {
+        "CHECK_SECURITY_HEADERS": true,
+        "CHECK_SENSITIVE_PATHS": true,
+        "DETECT_LOGIN_SURFACES": true,
+        "MAX_URLS": 12,
+        "REQUEST_DELAY_MS": 400,
+        "RUN_OPTIONAL_NUCLEI": false
+      }
+    }
+  },
+  {
+    "api_version": "doops.sh/v1alpha1",
+    "kind": "SkillPlugin",
+    "plugin": {
+      "id": "skill.gpu-governance",
+      "name": "GPU 算力治理",
+      "description": "监控 NVIDIA GPU 利用率、显存占用、温度与 ECC 健康，定位异常占卡进程",
+      "category": "infrastructure",
+      "icon": "cpu",
+      "scenarios": [
+        "ai-compute-cluster",
+        "all-in-one"
+      ]
+    },
+    "capabilities": {
+      "target_modes": [
+        "kubernetes",
+        "docker",
+        "linux"
+      ],
+      "requires_skills": [
+        "gpu-governance"
+      ],
+      "companion_agent_skill": "shell"
+    },
+    "ui": {
+      "slots": {
+        "sidebar": {
+          "enabled": true,
+          "label": "GPU 算力治理",
+          "group": "extensions",
+          "order": 10
+        },
+        "target_tab": {
+          "enabled": true,
+          "label": "GPU 治理",
+          "order": 10
+        },
+        "home_widget": {
+          "enabled": true,
+          "title": "GPU 算力治理",
+          "span": 1,
+          "metrics": [
+            {
+              "key": "gpu_util_max_pct",
+              "label": "最高算力利用",
+              "unit": "%",
+              "aggregate": "max"
+            },
+            {
+              "key": "gpu_mem_max_pct",
+              "label": "最高显存占用",
+              "unit": "%",
+              "aggregate": "max"
+            },
+            {
+              "key": "gpu_temp_max_c",
+              "label": "最高卡温",
+              "unit": "°C",
+              "aggregate": "max"
+            },
+            {
+              "key": "gpu_count",
+              "label": "检出卡数",
+              "unit": "张",
+              "aggregate": "max"
+            }
+          ]
+        },
+        "ask_presets": [
+          {
+            "title": "排查异常占卡与显存泄漏",
+            "description": "结合 nvidia-smi 与进程状态分析高显存低算力占卡",
+            "prompt": "请使用 gpu-governance Skill 检查当前目标 GPU 利用率、显存占用和占卡进程，重点排查显存占用高但算力利用率低的僵尸任务，并给出安全的只读诊断结论。"
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "key": "WARN_TEMP_C",
+          "label": "温度告警阈值",
+          "description": "单卡温度达到该值时触发 warning，+7°C 触发 critical",
+          "type": "number",
+          "default": 85,
+          "min": 50,
+          "max": 105,
+          "step": 1,
+          "unit": "°C"
+        },
+        {
+          "key": "WARN_MEM_PCT",
+          "label": "显存告警阈值",
+          "description": "单卡显存占用达到该比例时触发 warning",
+          "type": "number",
+          "default": 90,
+          "min": 50,
+          "max": 99,
+          "step": 1,
+          "unit": "%"
+        },
+        {
+          "key": "INCLUDE_PROCESSES",
+          "label": "采集占卡进程",
+          "description": "只读列出占卡进程的 PID、进程短名与显存用量",
+          "type": "boolean",
+          "default": true
+        }
+      ],
+      "presets": [
+        {
+          "id": "gpu-quick-health",
+          "title": "快速算力体检",
+          "description": "按默认阈值秒级巡检 GPU 利用率、显存、温度与 ECC",
+          "mode": "script",
+          "inputs": {
+            "INCLUDE_PROCESSES": true,
+            "WARN_MEM_PCT": 90,
+            "WARN_TEMP_C": 85
+          }
+        },
+        {
+          "id": "gpu-strict-thermal",
+          "title": "严格温控与显存核查",
+          "description": "收紧至 78°C / 80% 显存阈值，适合高负载训练前核验",
+          "mode": "script",
+          "inputs": {
+            "INCLUDE_PROCESSES": true,
+            "WARN_MEM_PCT": 80,
+            "WARN_TEMP_C": 78
+          }
+        },
+        {
+          "id": "gpu-zombie-diagnosis",
+          "title": "AI 排查僵尸占卡",
+          "description": "在 AI 助手中结合实时卡态分析长时间空占显存的训练任务",
+          "mode": "agent",
+          "prompt": "请运行 gpu-governance Skill 采集全部 GPU 显存与进程占用情况，识别显存占用 \u003e 50% 但 GPU 利用率 \u003c 5% 的疑似空闲占卡进程，并按风险高低汇总建议。"
+        }
+      ],
+      "actions": [
+        {
+          "id": "gpu-zombie-check",
+          "label": "只读核查占卡进程与算力",
+          "description": "查看所选 GPU 上的活跃计算进程、显存占用与容器/Pod 归属，识别空闲占卡",
+          "mode": "check",
+          "skill": "shell",
+          "prompt_template": "请只读核查所选 GPU 设备的 nvidia-smi 计算进程列表、显存分配、对应宿主机 PID 或 K8s Pod 归属，识别高显存低利用率的疑似僵尸任务，严禁直接终止进程。"
+        },
+        {
+          "id": "gpu-thermal-plan",
+          "label": "生成降载与散热治理方案",
+          "description": "针对高温、高显存或 ECC 报错单卡输出降载、隔离与维护排障方案（不执行变更）",
+          "mode": "plan",
+          "skill": "shell",
+          "prompt_template": "请结合所选 GPU 的温度、显存水位与 ECC 未纠正错误计数，制定安全的任务迁移、节点隔离（cordon）或硬件排查方案，严禁直接驱逐或修改集群状态。"
+        }
+      ],
+      "views": [
+        {
+          "type": "gpu_workbench",
+          "title": "GPU 算力与占卡进程"
+        },
+        {
+          "type": "kpi_grid",
+          "title": "算力关键指标",
+          "items": [
+            {
+              "key": "gpu_count",
+              "label": "GPU 卡数",
+              "unit": "张"
+            },
+            {
+              "key": "gpu_util_avg_pct",
+              "label": "平均利用率",
+              "unit": "%"
+            },
+            {
+              "key": "gpu_mem_max_pct",
+              "label": "最高显存占比",
+              "unit": "%",
+              "warn_threshold": 90,
+              "crit_threshold": 98
+            },
+            {
+              "key": "gpu_temp_max_c",
+              "label": "最高温度",
+              "unit": "°C",
+              "warn_threshold": 85,
+              "crit_threshold": 92
+            },
+            {
+              "key": "gpu_ecc_uncorrected",
+              "label": "ECC 未纠正错误",
+              "unit": "次",
+              "warn_threshold": 1,
+              "crit_threshold": 1
+            },
+            {
+              "key": "gpu_process_count",
+              "label": "活跃占卡进程",
+              "unit": "个"
+            }
+          ]
+        },
+        {
+          "type": "resource_table",
+          "title": "GPU 单卡明细与健康状态",
+          "source_key": "gpus",
+          "columns": [
+            {
+              "key": "index",
+              "label": "卡号",
+              "kind": "code"
+            },
+            {
+              "key": "name",
+              "label": "型号",
+              "kind": "text"
+            },
+            {
+              "key": "util_percent",
+              "label": "算力(%)",
+              "kind": "number"
+            },
+            {
+              "key": "mem_percent",
+              "label": "显存(%)",
+              "kind": "number"
+            },
+            {
+              "key": "temp_c",
+              "label": "温度(°C)",
+              "kind": "number"
+            },
+            {
+              "key": "ecc_uncorrected",
+              "label": "ECC错",
+              "kind": "number"
+            }
+          ],
+          "row_action_id": "gpu-zombie-check"
+        },
+        {
+          "type": "charts",
+          "title": "单卡利用率与显存分布"
+        },
+        {
+          "type": "checks_table",
+          "title": "健康与阈值核查项"
+        },
+        {
+          "type": "trend_series",
+          "title": "GPU 指标趋势",
+          "metric_keys": [
+            "gpu_util_max_pct",
+            "gpu_mem_max_pct",
+            "gpu_temp_max_c"
+          ],
+          "range": "24h"
+        },
+        {
+          "type": "artifact_viewer",
+          "title": "原始巡检报告与明细"
+        }
+      ]
+    },
+    "schedule_template": {
+      "name": "GPU 算力治理定时巡检",
+      "description": "每 15 分钟自动采集全集群 NVIDIA GPU 利用率、显存、温度与 ECC 健康指标",
+      "interval_seconds": 900,
+      "scope_mode": "all_online",
+      "inputs": {
+        "INCLUDE_PROCESSES": true,
+        "WARN_MEM_PCT": 90,
+        "WARN_TEMP_C": 85
+      }
+    }
+  },
+  {
+    "api_version": "doops.sh/v1alpha1",
+    "kind": "SkillPlugin",
+    "plugin": {
+      "id": "skill.host-security",
+      "name": "主机安全治理",
+      "description": "一站式核查挖矿木马、违规代理穿透、SSH 加固基线与待更新安全补丁",
+      "category": "security",
+      "icon": "shield",
+      "scenarios": [
+        "ai-compute-cluster",
+        "host-security-ops",
+        "all-in-one"
+      ]
+    },
+    "capabilities": {
+      "target_modes": [
+        "kubernetes",
+        "docker",
+        "linux"
+      ],
+      "requires_skills": [
+        "host-security"
+      ],
+      "companion_agent_skill": "shell"
+    },
+    "ui": {
+      "slots": {
+        "sidebar": {
+          "enabled": true,
+          "label": "主机安全治理",
+          "group": "extensions",
+          "order": 20
+        },
+        "target_tab": {
+          "enabled": true,
+          "label": "安全治理",
+          "order": 20
+        },
+        "home_widget": {
+          "enabled": true,
+          "title": "主机安全治理",
+          "span": 1,
+          "metrics": [
+            {
+              "key": "sec_risk_total",
+              "label": "风险项合计",
+              "unit": "项",
+              "aggregate": "max"
+            },
+            {
+              "key": "sec_mining_suspects",
+              "label": "疑似挖矿进程",
+              "unit": "个",
+              "aggregate": "max"
+            },
+            {
+              "key": "sec_proxy_suspects",
+              "label": "违规代理线索",
+              "unit": "条",
+              "aggregate": "max"
+            },
+            {
+              "key": "sec_pending_updates",
+              "label": "待更新补丁",
+              "unit": "个",
+              "aggregate": "max"
+            }
+          ]
+        },
+        "ask_presets": [
+          {
+            "title": "排查挖矿与可疑外联",
+            "description": "结合进程、计划任务与网络连接做安全溯源分析",
+            "prompt": "请使用 host-security Skill 全面核查当前主机的挖矿木马特征、违规代理穿透、SSH 加固配置与高危补丁缺口，并给出只读溯源证据与加固建议。"
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "key": "CHECK_PROXY",
+          "label": "检测违规代理与穿透",
+          "description": "扫描 clash/v2ray/frpc 等进程及常见代理监听端口",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "key": "CHECK_UPDATES",
+          "label": "核查待更新补丁",
+          "description": "只读查询 apt/dnf/yum 待更新安全包概况",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "key": "SENSITIVITY",
+          "label": "扫描灵敏度",
+          "description": "严格模式额外告警 /tmp 与 /dev/shm 进程及 SSH 密码登录",
+          "type": "select",
+          "default": "standard",
+          "options": [
+            {
+              "value": "standard",
+              "label": "标准基线"
+            },
+            {
+              "value": "strict",
+              "label": "严格审计"
+            }
+          ]
+        }
+      ],
+      "presets": [
+        {
+          "id": "sec-standard-scan",
+          "title": "标准安全体检",
+          "description": "平衡误报率，全面扫描挖矿、代理、SSH 与补丁风险",
+          "mode": "script",
+          "inputs": {
+            "CHECK_PROXY": true,
+            "CHECK_UPDATES": true,
+            "SENSITIVITY": "standard"
+          }
+        },
+        {
+          "id": "sec-strict-audit",
+          "title": "严格合规审计",
+          "description": "开启严格模式，同时核查临时目录执行与 SSH 密码登录",
+          "mode": "script",
+          "inputs": {
+            "CHECK_PROXY": true,
+            "CHECK_UPDATES": true,
+            "SENSITIVITY": "strict"
+          }
+        },
+        {
+          "id": "sec-incident-triage",
+          "title": "AI 安全事件研判",
+          "description": "在 AI 助手中对告警项做只读溯源并生成处置清单",
+          "mode": "agent",
+          "prompt": "请使用 host-security Skill 执行严格安全核查，针对所有 warning 和 critical 风险项检查对应进程属主与计划任务，输出按优先级排序的安全加固清单（严禁自动修改系统）。"
+        }
+      ],
+      "actions": [
+        {
+          "id": "sec-triage-check",
+          "label": "只读溯源告警进程与连接",
+          "description": "对命中的挖矿、代理、SSH 风险项做只读属主、启动项与外联连接取证",
+          "mode": "check",
+          "skill": "shell",
+          "prompt_template": "请只读核查当前主机安全巡检命中的高风险进程、监听端口、计划任务（cron/systemd timer）与 SSH 弱配置来源，输出完整溯源证据链，严禁执行变更。"
+        },
+        {
+          "id": "sec-harden-plan",
+          "label": "生成安全加固与补丁计划",
+          "description": "输出 SSH 基线加固、补丁升级与可疑服务下线的分步骤实施方案与回滚清单",
+          "mode": "plan",
+          "skill": "shell",
+          "prompt_template": "请针对主机安全巡检发现的 SSH 弱配置、待更新补丁与违规代理/异常进程风险，制定分优先级的安全加固方案、验证命令与回滚步骤，严禁直接修改系统。"
+        },
+        {
+          "id": "sec-contain-apply",
+          "label": "受控执行应急处置与封堵",
+          "description": "经人工确认后在审计通道内执行恶意进程终止、端口封堵或 SSH 加固",
+          "mode": "apply",
+          "skill": "shell",
+          "prompt_template": "请先列明拟处置的风险对象、影响范围与回滚命令，在人工确认后通过审计通道执行应急处置（如终止确认恶意的进程、应用已备份的 sshd 加固配置），完成后立即复跑 host-security 验证。"
+        }
+      ],
+      "views": [
+        {
+          "type": "kpi_grid",
+          "title": "安全态势概览",
+          "items": [
+            {
+              "key": "sec_risk_total",
+              "label": "风险项合计",
+              "unit": "项",
+              "warn_threshold": 1,
+              "crit_threshold": 3
+            },
+            {
+              "key": "sec_mining_suspects",
+              "label": "疑似挖矿进程",
+              "unit": "个",
+              "warn_threshold": 1,
+              "crit_threshold": 1
+            },
+            {
+              "key": "sec_proxy_suspects",
+              "label": "违规代理线索",
+              "unit": "条",
+              "warn_threshold": 1,
+              "crit_threshold": 2
+            },
+            {
+              "key": "sec_ssh_issues",
+              "label": "SSH 基线缺口",
+              "unit": "项",
+              "warn_threshold": 1,
+              "crit_threshold": 2
+            },
+            {
+              "key": "sec_pending_updates",
+              "label": "待更新软件包",
+              "unit": "个",
+              "warn_threshold": 10,
+              "crit_threshold": 50
+            }
+          ]
+        },
+        {
+          "type": "findings_list",
+          "title": "安全风险发现清单（根因归并）"
+        },
+        {
+          "type": "checks_table",
+          "title": "安全检查明细"
+        },
+        {
+          "type": "charts",
+          "title": "安全风险分类统计"
+        },
+        {
+          "type": "trend_series",
+          "title": "安全风险历史趋势",
+          "metric_keys": [
+            "sec_risk_total",
+            "sec_mining_suspects",
+            "sec_proxy_suspects"
+          ],
+          "range": "7d"
+        },
+        {
+          "type": "artifact_viewer",
+          "title": "完整安全巡检报告"
+        }
+      ]
+    },
+    "schedule_template": {
+      "name": "主机安全治理定时巡检",
+      "description": "每小时自动执行全集群挖矿、违规代理、SSH 基线与补丁安全核查",
+      "interval_seconds": 3600,
+      "scope_mode": "all_online",
+      "inputs": {
+        "CHECK_PROXY": true,
+        "CHECK_UPDATES": true,
+        "SENSITIVITY": "standard"
+      }
+    }
+  },
+  {
+    "api_version": "doops.sh/v1alpha1",
+    "kind": "SkillPlugin",
+    "plugin": {
+      "id": "skill.image-registry-discovery",
+      "name": "镜像与 Harbor 资产发现",
+      "description": "零 Token 自动发现并扫描 Harbor 仓库与运行态容器镜像，按项目/镜像采集版本、Digest 与漏洞摘要并同步至镜像台账",
+      "category": "delivery",
+      "icon": "layers",
+      "scenarios": [
+        "all-in-one",
+        "app-delivery-web",
+        "ai-compute-cluster"
+      ]
+    },
+    "capabilities": {
+      "target_modes": [
+        "kubernetes",
+        "docker",
+        "linux"
+      ],
+      "requires_skills": [
+        "image-registry-discovery"
+      ],
+      "companion_agent_skill": "image-build"
+    },
+    "ui": {
+      "slots": {
+        "sidebar": {
+          "enabled": false,
+          "label": "镜像资产发现",
+          "group": "extensions",
+          "order": 12
+        },
+        "target_tab": {
+          "enabled": true,
+          "label": "镜像发现",
+          "order": 12
+        },
+        "home_widget": {
+          "enabled": false,
+          "title": "镜像与 Harbor 资产发现",
+          "span": 1
+        },
+        "ask_presets": [
+          {
+            "title": "盘点 Harbor 镜像与高危漏洞风险",
+            "description": "自动扫描目标 Harbor 项目、仓库版本与集群运行镜像，分析版本漂移与高危漏洞",
+            "prompt": "请使用 image-registry-discovery Skill 只读扫描当前目标可达的 Harbor 实例与集群运行中镜像，按项目汇总镜像数量、版本分布、运行中镜像版本漂移与高危漏洞风险，严禁输出任何凭据内容。"
+          }
+        ]
+      },
+      "inputs": [
+        {
+          "key": "SCAN_HARBOR",
+          "label": "扫描 Harbor 仓库",
+          "description": "自动发现并采集集群内、已登记及机群线索中的 Harbor 项目、镜像与版本",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "key": "SCAN_RUNTIME",
+          "label": "扫描运行态容器镜像",
+          "description": "采集 K8s Pod 与容器运行时正在使用的镜像，并与 Harbor 台账关联工作负载",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "key": "MAX_TAGS_PER_REPO",
+          "label": "单镜像版本上限",
+          "description": "每个镜像仓库最多采集的最新版本（Tag）数量",
+          "type": "number",
+          "default": 10,
+          "min": 1,
+          "max": 50,
+          "step": 1
+        },
+        {
+          "key": "HARBOR_CREDENTIAL",
+          "label": "Harbor 托管凭据",
+          "description": "可选：指定绑定到本目标的 DoOps 托管凭据（opaqueSecret）以访问私有项目；已绑定 registry 凭据会自动生效",
+          "type": "credential_ref",
+          "credential_use": "opaqueSecret"
+        }
+      ],
+      "presets": [
+        {
+          "id": "harbor-full-discovery",
+          "title": "全量 Harbor 与运行镜像发现",
+          "description": "零 Token 自动发现 Harbor 项目、镜像、版本与漏洞摘要，并同步更新镜像台账",
+          "mode": "script",
+          "inputs": {
+            "MAX_TAGS_PER_REPO": 10,
+            "SCAN_HARBOR": true,
+            "SCAN_RUNTIME": true
+          }
+        },
+        {
+          "id": "harbor-deep-tags",
+          "title": "深度版本与历史 Tag 扫描",
+          "description": "每个镜像最多采集 30 个版本及 Trivy 漏洞详情",
+          "mode": "script",
+          "inputs": {
+            "MAX_TAGS_PER_REPO": 30,
+            "SCAN_HARBOR": true,
+            "SCAN_RUNTIME": true
+          }
+        },
+        {
+          "id": "runtime-images-only",
+          "title": "仅盘点集群运行中镜像",
+          "description": "快速扫描 K8s Pod 与容器运行时正在使用的镜像及版本",
+          "mode": "script",
+          "inputs": {
+            "MAX_TAGS_PER_REPO": 5,
+            "SCAN_HARBOR": false,
+            "SCAN_RUNTIME": true
+          }
+        }
+      ],
+      "actions": [
+        {
+          "id": "image-vuln-plan",
+          "label": "生成镜像版本与漏洞治理方案",
+          "description": "基于扫描结果梳理高危漏洞镜像、未使用僵尸镜像与版本漂移治理建议",
+          "mode": "plan",
+          "skill": "image-build",
+          "prompt_template": "请结合最新 image-registry-discovery 扫描结果，按项目整理存在高危漏洞（Critical/High）或与 Harbor 最新版本发生漂移的运行中镜像，给出可落地的版本升级、保留策略与镜像同步治理建议，严禁直接执行变更或输出任何凭据。"
+        }
+      ],
+      "views": [
+        {
+          "type": "kpi_grid",
+          "title": "镜像与 Harbor 资产概览",
+          "items": [
+            {
+              "key": "image_registries_total",
+              "label": "Harbor / 仓库源",
+              "unit": "个"
+            },
+            {
+              "key": "image_projects_total",
+              "label": "项目总数",
+              "unit": "个"
+            },
+            {
+              "key": "image_repositories_total",
+              "label": "镜像仓库数",
+              "unit": "个"
+            },
+            {
+              "key": "image_tags_total",
+              "label": "已收录版本",
+              "unit": "个"
+            },
+            {
+              "key": "image_running_repos_total",
+              "label": "运行中镜像",
+              "unit": "个"
+            },
+            {
+              "key": "image_vuln_high_total",
+              "label": "严重/高危漏洞",
+              "unit": "项",
+              "warn_threshold": 1,
+              "crit_threshold": 20
+            }
+          ]
+        },
+        {
+          "type": "resource_table",
+          "title": "Harbor 项目概览",
+          "source_key": "projects",
+          "columns": [
+            {
+              "key": "registry",
+              "label": "仓库地址",
+              "kind": "code"
+            },
+            {
+              "key": "project",
+              "label": "项目名称",
+              "kind": "code"
+            },
+            {
+              "key": "visibility",
+              "label": "可见性",
+              "kind": "badge"
+            },
+            {
+              "key": "repository_count",
+              "label": "镜像数",
+              "kind": "number"
+            },
+            {
+              "key": "running_count",
+              "label": "运行中",
+              "kind": "number"
+            },
+            {
+              "key": "vuln_high_plus",
+              "label": "高危漏洞",
+              "kind": "number"
+            }
+          ]
+        },
+        {
+          "type": "resource_table",
+          "title": "镜像仓库清单",
+          "source_key": "repositories",
+          "columns": [
+            {
+              "key": "project",
+              "label": "项目",
+              "kind": "code"
+            },
+            {
+              "key": "image_name",
+              "label": "镜像",
+              "kind": "code"
+            },
+            {
+              "key": "registry",
+              "label": "仓库源",
+              "kind": "code"
+            },
+            {
+              "key": "latest_tag",
+              "label": "最新版本",
+              "kind": "code"
+            },
+            {
+              "key": "tag_count",
+              "label": "版本数",
+              "kind": "number"
+            },
+            {
+              "key": "running_count",
+              "label": "运行负载",
+              "kind": "number"
+            }
+          ],
+          "row_action_id": "image-vuln-plan"
+        },
+        {
+          "type": "checks_table",
+          "title": "发现与扫描核查明细"
+        },
+        {
+          "type": "artifact_viewer",
+          "title": "原始发现报告"
+        }
+      ]
+    },
+    "schedule_template": {
+      "name": "Harbor 镜像台账自动扫描",
+      "description": "定期自动发现 Harbor 仓库与运行态容器镜像，按项目更新镜像台账与漏洞摘要",
+      "interval_seconds": 21600,
+      "scope_mode": "all_online"
+    }
+  },
+  {
+    "api_version": "doops.sh/v1alpha1",
+    "kind": "SkillPlugin",
+    "plugin": {
+      "id": "skill.inspect-app-web",
+      "name": "Web 可用性与证书巡检",
+      "description": "自动联动目标网站目录探测 HTTP/HTTPS 可用性、响应延迟、TLS 证书剩余天数与本机 Nginx 语法",
+      "category": "delivery",
+      "icon": "activity",
+      "scenarios": [
+        "app-delivery-web",
+        "all-in-one"
+      ]
+    },
+    "capabilities": {
+      "target_modes": [
+        "kubernetes",
+        "docker",
+        "linux"
+      ],
+      "requires_skills": [
+        "inspect-app-web"
+      ],
+      "catalog_inputs": [
+        "website_urls"
+      ],
+      "companion_agent_skill": "doweb"
+    },
+    "ui": {
+      "slots": {
+        "sidebar": {
+          "enabled": false,
+          "label": "Web 可用性巡检",
+          "group": "extensions",
+          "order": 35
+        },
+        "target_tab": {
+          "enabled": true,
+          "label": "Web 巡检",
+          "order": 35
+        },
+        "home_widget": {
+          "enabled": true,
+          "title": "Web 可用性与证书巡检",
+          "span": 1,
+          "metrics": [
+            {
+              "key": "tcp_listen_ports",
+              "label": "TCP 监听端口",
+              "unit": "个",
+              "aggregate": "max"
+            }
+          ]
+        },
+        "ask_presets": [
+          {
+            "title": "排查站点 5xx 与证书临期告警",
+            "description": "结合 Nginx 配置、监听端口与 TLS 证书链定位站点不可用根因",
+            "prompt": "请使用 inspect-app-web 与 doweb Skill 只读核查当前目标已登记站点的 HTTP 可用性、响应延迟、TLS 证书剩余天数与 Nginx 语法，给出排查证据与恢复建议。"
+          }
+        ]
+      },
+      "inputs": [],
+      "presets": [
+        {
+          "id": "web-avail-probe",
+          "title": "站点可用性与证书体检",
+          "description": "零 Token 探活全部已登记网站目录 URL，核验 TLS 剩余天数与 nginx -t",
+          "mode": "script"
+        },
+        {
+          "id": "web-ai-diagnose",
+          "title": "AI 站点延迟与反代排障",
+          "description": "结合网站巡检与 DoWeb 站点配置定位慢响应、502/504 与证书问题",
+          "mode": "agent",
+          "prompt": "请结合 inspect-app-web 巡检结果与 mcp_doops_web_read 只读分析目标站点的可用性、证书有效期及 Nginx 反代配置，输出按优先级排序的修复建议。"
+        }
+      ],
+      "actions": [
+        {
+          "id": "web-avail-check",
+          "label": "核查站点与 Nginx 配置",
+          "description": "只读调用 doweb 检查所选站点的 SiteSpec、Nginx 语法与证书状态",
+          "mode": "check",
+          "skill": "doweb",
+          "prompt_template": "请使用 mcp_doops_web_read 与只读诊断核查所选站点的 Nginx 配置、TLS 证书有效期与上游健康状态，严禁执行变更。"
+        },
+        {
+          "id": "web-cert-plan",
+          "label": "规划证书续期与站点修复",
+          "description": "针对临期证书或探活异常站点生成受控修复计划（可衔接网站面板执行）",
+          "mode": "plan",
+          "skill": "doweb",
+          "prompt_template": "请针对所选站点的证书临期、HTTP 异常或反代超时问题，制定通过 DoWeb 执行的结构化修复与回滚计划，严禁直接修改线上配置。"
+        }
+      ],
+      "views": [
+        {
+          "type": "kpi_grid",
+          "title": "Web 运行态势",
+          "items": [
+            {
+              "key": "tcp_listen_ports",
+              "label": "本机 TCP 监听端口",
+              "unit": "个"
+            }
+          ]
+        },
+        {
+          "type": "resource_table",
+          "title": "网站目录 HTTP/TLS 探活明细",
+          "source_key": "endpoints",
+          "columns": [
+            {
+              "key": "url",
+              "label": "站点 URL",
+              "kind": "code"
+            },
+            {
+              "key": "status_code",
+              "label": "状态码",
+              "kind": "number"
+            },
+            {
+              "key": "latency_ms",
+              "label": "延迟(ms)",
+              "kind": "number"
+            },
+            {
+              "key": "cert_days_left",
+              "label": "证书剩余(天)",
+              "kind": "number"
+            },
+            {
+              "key": "status",
+              "label": "状态",
+              "kind": "badge"
+            }
+          ],
+          "row_action_id": "web-avail-check"
+        },
+        {
+          "type": "checks_table",
+          "title": "监听、Nginx 与站点检查明细"
+        },
+        {
+          "type": "trend_series",
+          "title": "站点与端口趋势",
+          "metric_keys": [
+            "tcp_listen_ports"
+          ],
+          "range": "24h"
+        },
+        {
+          "type": "artifact_viewer",
+          "title": "完整 Web 巡检报告"
+        }
+      ]
+    },
+    "schedule_template": {
+      "name": "Web 站点可用性与证书定时巡检",
+      "description": "每 15 分钟自动探活目标资产目录登记的 HTTP/HTTPS 站点并监控证书临期",
+      "interval_seconds": 900,
+      "scope_mode": "all_online"
+    }
+  },
+  {
+    "api_version": "doops.sh/v1alpha1",
+    "kind": "SkillPlugin",
+    "plugin": {
+      "id": "skill.inspect-container-runtime",
+      "name": "容器运行时治理",
+      "description": "自动探测 Docker / nerdctl / Podman 运行时，监控容器 CPU、内存上限占比与 OOM 风险",
+      "category": "infrastructure",
+      "icon": "box",
+      "scenarios": [
+        "app-delivery-web",
+        "host-security-ops",
+        "all-in-one"
+      ]
+    },
+    "capabilities": {
+      "target_modes": [
+        "docker",
+        "linux"
+      ],
+      "requires_skills": [
+        "inspect-container-runtime"
+      ],
+      "companion_agent_skill": "shell"
+    },
+    "ui": {
+      "slots": {
+        "sidebar": {
+          "enabled": false,
+          "label": "容器运行时治理",
+          "group": "extensions",
+          "order": 25
+        },
+        "target_tab": {
+          "enabled": true,
+          "label": "容器治理",
+          "order": 25
+        },
+        "home_widget": {
+          "enabled": true,
+          "title": "容器运行时治理",
+          "span": 1,
+          "metrics": [
+            {
+              "key": "containers_running",
+              "label": "运行中容器",
+              "unit": "个",
+              "aggregate": "max"
+            },
+            {
+              "key": "container_max_mem_percent",
+              "label": "最高内存占比",
+              "unit": "%",
+              "aggregate": "max"
+            }
+          ]
+        },
+        "ask_presets": [
+          {
+            "title": "排查高内存与异常退出容器",
+            "description": "核查高内存占比容器的日志、OOMKilled 记录与重启次数",
+            "prompt": "请使用 inspect-container-runtime Skill 检查当前节点的容器运行时与容器内存占比，重点排查高内存水位或非健康容器的日志与重启原因。"
+          }
+        ]
+      },
+      "inputs": [],
+      "presets": [
+        {
+          "id": "container-quick-stats",
+          "title": "容器运行时实时体检",
+          "description": "零 Token 采集运行中容器 CPU、内存上限占比与 Top8 柱图",
+          "mode": "script"
+        },
+        {
+          "id": "container-ai-oom",
+          "title": "AI 排查 OOM 与容器泄漏",
+          "description": "结合容器 stats 与最近日志定位内存泄漏与限额不足风险",
+          "mode": "agent",
+          "prompt": "请运行 inspect-container-runtime Skill 识别高内存占比容器，只读拉取对应容器尾部日志与 inspect 限额配置，输出安全调优方案。"
+        }
+      ],
+      "actions": [
+        {
+          "id": "container-inspect",
+          "label": "排查容器日志与状态",
+          "description": "只读检查所选容器的 inspect 元数据、健康检查与最近错误日志",
+          "mode": "check",
+          "skill": "shell",
+          "prompt_template": "请只读检查所选容器的运行时状态、内存限额、重启次数与最近 100 行日志（自动脱敏任何敏感变量），定位异常原因。"
+        },
+        {
+          "id": "container-ops-plan",
+          "label": "规划限额与维护方案",
+          "description": "为高水位容器制定内存限额调整、日志轮转或滚动重启方案",
+          "mode": "plan",
+          "skill": "shell",
+          "prompt_template": "请针对所选容器的资源水位或异常状态生成可回滚的维护方案（含前置检查、执行命令与验证步骤），严禁直接变更。"
+        },
+        {
+          "id": "container-ops-apply",
+          "label": "受控执行容器维护",
+          "description": "经审计 Bash 执行用户明确指定的容器重启或悬空资源清理并验证健康状态",
+          "mode": "apply",
+          "skill": "shell",
+          "prompt_template": "请按用户明确要求通过受审计 Bash 执行单机容器维护操作（仅限用户指定容器，严禁误删数据卷），执行后必须回读容器运行状态与健康检查作为证据。"
+        }
+      ],
+      "views": [
+        {
+          "type": "kpi_grid",
+          "title": "容器运行时态势",
+          "items": [
+            {
+              "key": "containers_running",
+              "label": "运行中容器数",
+              "unit": "个"
+            },
+            {
+              "key": "container_max_mem_percent",
+              "label": "最高容器内存占比",
+              "unit": "%",
+              "warn_threshold": 85,
+              "crit_threshold": 95
+            }
+          ]
+        },
+        {
+          "type": "charts",
+          "title": "容器内存占比 Top 8"
+        },
+        {
+          "type": "resource_table",
+          "title": "运行中容器资源明细",
+          "source_key": "containers",
+          "columns": [
+            {
+              "key": "name",
+              "label": "容器名称",
+              "kind": "code"
+            },
+            {
+              "key": "cpu_percent",
+              "label": "CPU(%)",
+              "kind": "number"
+            },
+            {
+              "key": "mem_percent",
+              "label": "内存占比(%)",
+              "kind": "number"
+            },
+            {
+              "key": "mem_usage",
+              "label": "内存用量",
+              "kind": "code"
+            },
+            {
+              "key": "pids",
+              "label": "PIDs",
+              "kind": "number"
+            },
+            {
+              "key": "status",
+              "label": "状态",
+              "kind": "badge"
+            }
+          ],
+          "row_action_id": "container-inspect"
+        },
+        {
+          "type": "checks_table",
+          "title": "运行时与水位核查明细"
+        },
+        {
+          "type": "trend_series",
+          "title": "容器资源历史趋势",
+          "metric_keys": [
+            "containers_running",
+            "container_max_mem_percent"
+          ],
+          "range": "24h"
+        },
+        {
+          "type": "artifact_viewer",
+          "title": "完整容器运行时报告"
+        }
+      ]
+    },
+    "schedule_template": {
+      "name": "单机容器运行时定时巡检",
+      "description": "每 15 分钟巡检 Docker / nerdctl / Podman 运行中容器水位与内存上限风险",
+      "interval_seconds": 900,
+      "scope_mode": "all_online"
+    }
+  },
+  {
+    "api_version": "doops.sh/v1alpha1",
+    "kind": "SkillPlugin",
+    "plugin": {
+      "id": "skill.inspect-crypto-mining",
+      "name": "挖矿行为安全巡检",
+      "description": "通过 Agent 确定性只读脚本扫描挖矿进程、异常临时进程和主机安全线索",
+      "category": "security",
+      "icon": "shield",
+      "scenarios": [
+        "host-security-ops",
+        "all-in-one"
+      ]
+    },
+    "capabilities": {
+      "target_modes": [
+        "kubernetes",
+        "docker",
+        "linux"
+      ],
+      "requires_skills": [
+        "inspect-crypto-mining"
+      ],
+      "companion_agent_skill": "shell"
+    },
+    "ui": {
+      "slots": {
+        "target_tab": {
+          "enabled": true,
+          "label": "挖矿安全巡检",
+          "order": 75
+        },
+        "home_widget": {
+          "enabled": false,
+          "title": "挖矿行为安全巡检",
+          "span": 1
+        }
+      },
+      "inputs": [],
+      "presets": [
+        {
+          "id": "crypto-mining-readonly",
+          "title": "只读挖矿与主机安全扫描",
+          "description": "确定性脚本扫描挖矿、代理、SSH 和补丁线索",
+          "mode": "script"
+        }
+      ],
+      "views": [
+        {
+          "type": "kpi_grid",
+          "title": "挖矿与主机安全指标",
+          "items": [
+            {
+              "key": "crypto_risk_total",
+              "label": "风险项合计",
+              "unit": "项"
+            },
+            {
+              "key": "crypto_mining_suspects",
+              "label": "挖矿线索",
+              "unit": "个"
+            },
+            {
+              "key": "crypto_pending_updates",
+              "label": "待更新软件包",
+              "unit": "个"
+            }
+          ]
+        },
+        {
+          "type": "findings_list",
+          "title": "风险明细"
+        },
+        {
+          "type": "checks_table",
+          "title": "只读扫描明细"
+        }
+      ]
+    }
+  },
+  {
+    "api_version": "doops.sh/v1alpha1",
+    "kind": "SkillPlugin",
+    "plugin": {
+      "id": "skill.inspect-database",
+      "name": "数据库健康巡检",
+      "description": "通过受管 DoSql MCP 与目标数据库资产目录只读核查数据库连通性、活跃连接、TPS 与锁等待，凭据不落地",
+      "category": "data",
+      "icon": "database",
+      "scenarios": [
+        "app-delivery-web",
+        "all-in-one"
+      ]
+    },
+    "capabilities": {
+      "target_modes": [
+        "kubernetes",
+        "docker",
+        "linux"
+      ],
+      "requires_skills": [
+        "inspect-database"
+      ],
+      "requires_mcp": [
+        "dosql"
+      ],
+      "catalog_inputs": [
+        "database_refs"
+      ],
+      "companion_agent_skill": "dosql"
+    },
+    "ui": {
+      "slots": {
+        "sidebar": {
+          "enabled": false,
+          "label": "数据库健康巡检",
+          "group": "extensions",
+          "order": 45
+        },
+        "target_tab": {
+          "enabled": true,
+          "label": "数据库巡检",
+          "order": 45
+        },
+        "home_widget": {
+          "enabled": true,
+          "title": "数据库健康巡检",
+          "span": 1,
+          "metrics": [
+            {
+              "key": "active_connections",
+              "label": "活跃连接",
+              "unit": "个",
+              "aggregate": "max"
+            },
+            {
+              "key": "db_lock_waits",
+              "label": "锁等待",
+              "unit": "个",
+              "aggregate": "max"
+            }
+          ]
+        },
+        "ask_presets": [
+          {
+            "title": "排查数据库连接与锁等待",
+            "description": "通过只读 DoSql MCP 核查数据库版本、活跃会话、慢查询与锁等待",
+            "prompt": "请使用 inspect-database 与 dosql Skill 通过 mcp_dosql_read 只读检查当前目标已绑定数据库的连通性、活跃连接数、TPS、锁等待与慢查询，严禁执行写操作或输出连接串密码。"
+          }
+        ]
+      },
+      "inputs": [],
+      "presets": [
+        {
+          "id": "db-readonly-health",
+          "title": "只读连通与指标体检",
+          "description": "通过受管 mcp_dosql_read 采集版本、活跃连接、TPS 与锁等待并写入时序指标",
+          "mode": "agent",
+          "prompt": "请严格按照 inspect-database Skill 契约，通过 mcp_dosql_read 只读核查当前目标已绑定的受管数据库连通性、版本、活跃连接数、TPS 与锁等待概况；无已绑定库时如实报告缺口，并输出包含 checks/metrics/series_points 的标准 JSON 报告。"
+        },
+        {
+          "id": "db-slow-lock-triage",
+          "title": "AI 慢查询与锁阻塞研判",
+          "description": "深度分析活跃会话、锁等待链与高频慢 SQL，输出索引与连接池优化建议",
+          "mode": "agent",
+          "prompt": "请使用 inspect-database 与 dosql Skill 只读分析当前目标已绑定数据库的活跃会话、锁等待阻塞链与慢查询概况，按严重度输出根因归并结论与安全优化建议（严禁修改表结构或数据）。"
+        }
+      ],
+      "actions": [
+        {
+          "id": "db-health-check",
+          "label": "只读核查库连接与锁状态",
+          "description": "调用 DoSql 只读通道检查数据库实例版本、活跃连接、复制状态与长事务",
+          "mode": "check",
+          "skill": "dosql",
+          "requires_mcp": "dosql",
+          "credential_use": "database",
+          "prompt_template": "请使用 dosql Skill 与 mcp_dosql_read 对所选数据库执行只读健康核查（实例版本、活跃连接、锁等待、长事务与错误日志概况），严禁执行任何写语句或暴露明文凭据。"
+        },
+        {
+          "id": "db-schema-plan",
+          "label": "生成结构治理与索引方案",
+          "description": "基于只读库表与慢查询证据生成带备份与回滚步骤的结构治理方案（不执行变更）",
+          "mode": "plan",
+          "skill": "dosql",
+          "requires_mcp": "dosql",
+          "credential_use": "database",
+          "prompt_template": "请使用 dosql Skill 对所选数据库的慢查询、锁等待或表结构问题做只读诊断，输出完整的索引优化或结构变更方案、风险评估与回滚预案，严禁直接执行 DDL/DML 变更。"
+        }
+      ],
+      "views": [
+        {
+          "type": "kpi_grid",
+          "title": "数据库运行指标",
+          "items": [
+            {
+              "key": "active_connections",
+              "label": "活跃连接数",
+              "unit": "个",
+              "warn_threshold": 100,
+              "crit_threshold": 300
+            },
+            {
+              "key": "db_tps",
+              "label": "事务吞吐 (TPS)",
+              "unit": "tx/s"
+            },
+            {
+              "key": "db_lock_waits",
+              "label": "锁等待",
+              "unit": "个",
+              "warn_threshold": 1,
+              "crit_threshold": 5
+            },
+            {
+              "key": "response_time_ms",
+              "label": "查询响应延迟",
+              "unit": "ms",
+              "warn_threshold": 200,
+              "crit_threshold": 1000
+            }
+          ]
+        },
+        {
+          "type": "findings_list",
+          "title": "风险与慢查询归因"
+        },
+        {
+          "type": "checks_table",
+          "title": "连通性与只读核查明细"
+        },
+        {
+          "type": "trend_series",
+          "title": "数据库指标趋势",
+          "metric_keys": [
+            "active_connections",
+            "db_tps",
+            "db_lock_waits"
+          ],
+          "range": "24h"
+        },
+        {
+          "type": "artifact_viewer",
+          "title": "完整数据库巡检报告"
+        }
+      ]
+    },
+    "schedule_template": {
+      "name": "数据库健康与锁等待定时巡检",
+      "description": "每 30 分钟通过受管 DoSql MCP 只读核查数据库连通性、连接数与锁等待",
+      "interval_seconds": 1800,
+      "scope_mode": "all_online"
+    }
+  },
+  {
+    "api_version": "doops.sh/v1alpha1",
+    "kind": "SkillPlugin",
+    "plugin": {
+      "id": "skill.inspect-host",
+      "name": "主机资源与安全基线巡检",
+      "description": "统一检查 Agent 本机或受管 SSH 主机的 CPU、内存、磁盘、I/O、网络、GPU、进程与内核安全基线",
+      "category": "observability",
+      "icon": "server",
+      "scenarios": [
+        "host-security-ops",
+        "ai-compute-cluster",
+        "all-in-one"
+      ]
+    },
+    "capabilities": {
+      "target_modes": [
+        "kubernetes",
+        "docker",
+        "linux"
+      ],
+      "requires_skills": [
+        "inspect-host"
+      ],
+      "companion_agent_skill": "shell"
+    },
+    "ui": {
+      "slots": {
+        "sidebar": {
+          "enabled": false,
+          "label": "主机性能体检",
+          "group": "extensions",
+          "order": 5
+        },
+        "target_tab": {
+          "enabled": true,
+          "label": "主机体检",
+          "order": 5
+        },
+        "home_widget": {
+          "enabled": true,
+          "title": "主机资源与安全基线巡检",
+          "span": 1,
+          "metrics": [
+            {
+              "key": "cpu_percent",
+              "label": "CPU 使用率",
+              "unit": "%",
+              "aggregate": "max"
+            },
+            {
+              "key": "memory_percent",
+              "label": "内存使用率",
+              "unit": "%",
+              "aggregate": "max"
+            },
+            {
+              "key": "disk_percent",
+              "label": "磁盘最高占比",
+              "unit": "%",
+              "aggregate": "max"
+            },
+            {
+              "key": "load_1m",
+              "label": "1 分钟负载",
+              "aggregate": "max"
+            }
+          ]
+        },
+        "ask_presets": [
+          {
+            "title": "排查主机高负载与 I/O 瓶颈",
+            "description": "结合 CPU、内存、块设备延迟与 Top 进程做只读根因定位",
+            "prompt": "请使用 inspect-host Skill 检查当前主机的 CPU、内存、去重磁盘、物理块设备延迟、网卡吞吐与 Top 进程，定位主要资源瓶颈并输出只读优化建议。"
+          }
+        ]
+      },
+      "inputs": [],
+      "presets": [
+        {
+          "id": "vm-quick-health",
+          "title": "零 Token 全面主机体检",
+          "description": "毫秒级采集 CPU、内存、去重磁盘、I/O、网卡与内核安全基线",
+          "mode": "script"
+        },
+        {
+          "id": "vm-ai-bottleneck",
+          "title": "AI 深度瓶颈与内核基线分析",
+          "description": "结合最新主机指标与 sysctl 参数输出优先级治理方案",
+          "mode": "agent",
+          "prompt": "请运行 inspect-host Skill 采集主机资源水位与内核安全基线，重点排查异常高负载、磁盘高延迟及 sysctl 缺口，给出可落地的排查结论与加固命令。"
+        }
+      ],
+      "actions": [
+        {
+          "id": "vm-diag",
+          "label": "只读瓶颈溯源",
+          "description": "深度核查 Top CPU/内存进程、磁盘 I/O 与网卡丢包线索",
+          "mode": "check",
+          "skill": "shell",
+          "prompt_template": "请只读排查当前目标主机的 CPU、内存、磁盘挂载空间、块设备延迟与异常进程状态，输出清晰证据与排查建议，严禁修改任何系统配置。"
+        },
+        {
+          "id": "vm-sysctl-plan",
+          "label": "内核安全加固规划",
+          "description": "针对 M4 sysctl 缺口生成可回滚的内核参数加固脚本（可填入终端执行）",
+          "mode": "plan",
+          "skill": "shell",
+          "prompt_template": "请根据主机内核安全基线（kptr_restrict/dmesg_restrict/randomize_va_space/protected_hardlinks/protected_symlinks/tcp_syncookies）生成受控加固方案与回滚命令，严禁直接修改系统。"
+        },
+        {
+          "id": "host-process-diagnose",
+          "label": "分析进程",
+          "description": "只读分析选中主机进程的资源占用与异常原因",
+          "mode": "check",
+          "skill": "shell",
+          "prompt_template": "请只读分析当前主机巡检选中的进程资源占用，结合巡检结果判断是否存在异常，不要修改进程或主机配置。"
+        }
+      ],
+      "views": [
+        {
+          "type": "kpi_grid",
+          "title": "主机核心资源态势",
+          "items": [
+            {
+              "key": "cpu_percent",
+              "label": "CPU 使用率",
+              "unit": "%",
+              "warn_threshold": 80,
+              "crit_threshold": 95
+            },
+            {
+              "key": "memory_percent",
+              "label": "内存使用率",
+              "unit": "%",
+              "warn_threshold": 85,
+              "crit_threshold": 95
+            },
+            {
+              "key": "disk_percent",
+              "label": "磁盘最高占比",
+              "unit": "%",
+              "warn_threshold": 80,
+              "crit_threshold": 92
+            },
+            {
+              "key": "load_1m",
+              "label": "1 分钟负载"
+            },
+            {
+              "key": "process_count",
+              "label": "进程总数",
+              "unit": "个"
+            },
+            {
+              "key": "disk_io_latency_ms",
+              "label": "磁盘最高延迟",
+              "unit": "ms",
+              "warn_threshold": 50,
+              "crit_threshold": 200
+            }
+          ]
+        },
+        {
+          "type": "charts",
+          "title": "主机资源水位分布"
+        },
+        {
+          "type": "resource_table",
+          "title": "磁盘挂载点与去重容量明细",
+          "source_key": "mounts",
+          "columns": [
+            {
+              "key": "mount",
+              "label": "挂载点",
+              "kind": "code"
+            },
+            {
+              "key": "source",
+              "label": "设备源",
+              "kind": "code"
+            },
+            {
+              "key": "total_gib",
+              "label": "总容量(GiB)",
+              "kind": "number"
+            },
+            {
+              "key": "used_gib",
+              "label": "已用(GiB)",
+              "kind": "number"
+            },
+            {
+              "key": "used_pct",
+              "label": "使用率(%)",
+              "kind": "number"
+            }
+          ],
+          "row_action_id": "vm-diag"
+        },
+        {
+          "type": "checks_table",
+          "title": "资源与 M1–M8 安全基线核查"
+        },
+        {
+          "type": "trend_series",
+          "title": "主机性能历史趋势",
+          "metric_keys": [
+            "cpu_percent",
+            "memory_percent",
+            "disk_percent",
+            "load_1m"
+          ],
+          "range": "24h"
+        },
+        {
+          "type": "resource_table",
+          "title": "CPU Top 进程",
+          "source_key": "top_cpu_processes",
+          "columns": [
+            {
+              "key": "pid",
+              "label": "PID",
+              "kind": "code"
+            },
+            {
+              "key": "comm",
+              "label": "进程",
+              "kind": "text"
+            },
+            {
+              "key": "cpu_percent",
+              "label": "CPU(%)",
+              "kind": "number"
+            },
+            {
+              "key": "memory_percent",
+              "label": "内存(%)",
+              "kind": "number"
+            }
+          ],
+          "row_action_id": "host-process-diagnose"
+        },
+        {
+          "type": "resource_table",
+          "title": "内存 Top 进程",
+          "source_key": "top_mem_processes",
+          "columns": [
+            {
+              "key": "pid",
+              "label": "PID",
+              "kind": "code"
+            },
+            {
+              "key": "comm",
+              "label": "进程",
+              "kind": "text"
+            },
+            {
+              "key": "cpu_percent",
+              "label": "CPU(%)",
+              "kind": "number"
+            },
+            {
+              "key": "memory_percent",
+              "label": "内存(%)",
+              "kind": "number"
+            }
+          ],
+          "row_action_id": "host-process-diagnose"
+        },
+        {
+          "type": "artifact_viewer",
+          "title": "完整主机巡检产物"
+        }
+      ]
+    },
+    "schedule_template": {
+      "name": "主机资源与安全基线定时巡检",
+      "description": "每 15 分钟零 Token 采集目标主机 CPU、内存、去重磁盘、I/O、进程与内核安全基线",
+      "interval_seconds": 900,
+      "scope_mode": "all_online"
+    }
+  },
+  {
+    "api_version": "doops.sh/v1alpha1",
+    "kind": "SkillPlugin",
+    "plugin": {
+      "id": "skill.inspect-k8s-cluster",
+      "name": "K8s 集群深度体检",
+      "description": "只读巡检容器云集群资产、Node 健康压力、异常与高重启 Pod、Namespace 聚合用量、控制器副本、PVC、Service、Ingress、Job/CronJob、Warning 事件及资源用量",
+      "category": "infrastructure",
+      "icon": "layers",
+      "scenarios": [
+        "ai-compute-cluster",
+        "app-delivery-web",
+        "all-in-one"
+      ]
+    },
+    "capabilities": {
+      "target_modes": [
+        "kubernetes"
+      ],
+      "requires_skills": [
+        "inspect-k8s-cluster"
+      ],
+      "requires_mcp": [
+        "doops"
+      ],
+      "companion_agent_skill": "k8s"
+    },
+    "ui": {
+      "slots": {
+        "sidebar": {
+          "enabled": false,
+          "label": "K8s 集群体检",
+          "group": "extensions",
+          "order": 15
+        },
+        "target_tab": {
+          "enabled": true,
+          "label": "集群体检",
+          "order": 15
+        },
+        "home_widget": {
+          "enabled": true,
+          "title": "K8s 集群深度体检",
+          "span": 1,
+          "metrics": [
+            {
+              "key": "k8s_nodes_total",
+              "label": "集群节点数",
+              "unit": "个",
+              "aggregate": "max"
+            },
+            {
+              "key": "node_bad",
+              "label": "异常节点",
+              "unit": "个",
+              "aggregate": "max"
+            },
+            {
+              "key": "pod_bad",
+              "label": "异常 Pod",
+              "unit": "个",
+              "aggregate": "max"
+            },
+            {
+              "key": "pod_pending",
+              "label": "Pending Pod",
+              "unit": "个",
+              "aggregate": "max"
+            }
+          ]
+        },
+        "ask_presets": [
+          {
+            "title": "排查异常 Pod 与近期 Warning 事件",
+            "description": "结合 kubectl 状态与事件定位 CrashLoopBackOff / Pending 根因",
+            "prompt": "请使用 inspect-k8s-cluster Skill 与 mcp_doops_k8s_read 只读核查当前集群的异常节点、CrashLoopBackOff/OOMKilled/Pending Pod 及近期 Warning 事件，给出根因与修复建议。"
+          }
+        ]
+      },
+      "inputs": [],
+      "presets": [
+        {
+          "id": "k8s-baseline-health",
+          "title": "集群全量基线体检",
+          "description": "采集 Node、Pod、控制器副本、PVC、事件与 Top40 Pod 实时用量",
+          "mode": "script"
+        },
+        {
+          "id": "k8s-ai-triage",
+          "title": "AI 异常工作负载根因研判",
+          "description": "结合集群体检结果深挖异常 Pod 日志与调度阻塞事件",
+          "mode": "agent",
+          "prompt": "请结合 inspect-k8s-cluster 巡检结果与 mcp_doops_k8s_read，逐项排查异常 Pod 的容器日志、前一次崩溃原因与命名空间事件，输出按优先级排序的恢复建议。"
+        }
+      ],
+      "actions": [
+        {
+          "id": "k8s-triage",
+          "label": "异常 Pod 根因排查",
+          "description": "只读调用 mcp_doops_k8s_read 拉取所选 Pod 日志、状态与事件",
+          "mode": "check",
+          "skill": "k8s",
+          "prompt_template": "请使用 mcp_doops_k8s_read 只读检查所选命名空间与 Pod 的状态、近期事件与容器日志（必要时查 previous 日志），定位异常根因，严禁执行写操作。"
+        },
+        {
+          "id": "k8s-remediate-plan",
+          "label": "规划扩缩容与资源调优",
+          "description": "针对高资源占用或副本异常工作负载生成 Helm/K8s 调优方案",
+          "mode": "plan",
+          "skill": "k8s",
+          "prompt_template": "请根据集群 Pod 用量与异常状态，为所选工作负载制定资源 requests/limits 调优、副本恢复或滚动重启方案与回滚步骤，严禁直接变更集群。"
+        }
+      ],
+      "views": [
+        {
+          "type": "kpi_grid",
+          "title": "集群健康与资源态势",
+          "items": [
+            {
+              "key": "k8s_nodes_total",
+              "label": "节点总数",
+              "unit": "个"
+            },
+            {
+              "key": "node_bad",
+              "label": "异常节点",
+              "unit": "个",
+              "warn_threshold": 1,
+              "crit_threshold": 1
+            },
+            {
+              "key": "k8s_pods_total",
+              "label": "Pod 总数",
+              "unit": "个"
+            },
+            {
+              "key": "pod_bad",
+              "label": "异常 Pod",
+              "unit": "个",
+              "warn_threshold": 1,
+              "crit_threshold": 3
+            },
+            {
+              "key": "pod_pending",
+              "label": "Pending Pod",
+              "unit": "个",
+              "warn_threshold": 1,
+              "crit_threshold": 10
+            },
+            {
+              "key": "pod_restart",
+              "label": "Pod 累计重启",
+              "unit": "次",
+              "warn_threshold": 1,
+              "crit_threshold": 20
+            },
+            {
+              "key": "ctl_bad",
+              "label": "未就绪控制器",
+              "unit": "个",
+              "warn_threshold": 1,
+              "crit_threshold": 3
+            },
+            {
+              "key": "event_warn",
+              "label": "Warning 事件",
+              "unit": "条",
+              "warn_threshold": 20,
+              "crit_threshold": 100
+            },
+            {
+              "key": "node_cpu_cap",
+              "label": "节点可分配 CPU 总量",
+              "unit": "m"
+            },
+            {
+              "key": "node_cpu_pct",
+              "label": "节点 CPU 使用率",
+              "unit": "%"
+            },
+            {
+              "key": "node_mem_cap",
+              "label": "节点可分配内存总量",
+              "unit": "B"
+            },
+            {
+              "key": "node_mem_pct",
+              "label": "节点内存使用率",
+              "unit": "%"
+            }
+          ]
+        },
+        {
+          "type": "resource_table",
+          "title": "工作负载清单",
+          "source_key": "workload_inventory",
+          "columns": [
+            {
+              "key": "kind",
+              "label": "类型",
+              "kind": "badge"
+            },
+            {
+              "key": "namespace",
+              "label": "命名空间",
+              "kind": "badge"
+            },
+            {
+              "key": "name",
+              "label": "资源名称",
+              "kind": "code"
+            },
+            {
+              "key": "desired",
+              "label": "期望副本",
+              "kind": "number"
+            },
+            {
+              "key": "ready",
+              "label": "就绪副本",
+              "kind": "number"
+            },
+            {
+              "key": "available",
+              "label": "可用副本",
+              "kind": "number"
+            },
+            {
+              "key": "updated",
+              "label": "已更新",
+              "kind": "number"
+            },
+            {
+              "key": "status",
+              "label": "状态",
+              "kind": "badge"
+            }
+          ]
+        },
+        {
+          "type": "resource_table",
+          "title": "Job、CronJob 清单",
+          "source_key": "batch_inventory",
+          "columns": [
+            {
+              "key": "kind",
+              "label": "类型",
+              "kind": "badge"
+            },
+            {
+              "key": "namespace",
+              "label": "命名空间",
+              "kind": "badge"
+            },
+            {
+              "key": "name",
+              "label": "资源名称",
+              "kind": "code"
+            },
+            {
+              "key": "desired",
+              "label": "目标完成数",
+              "kind": "number"
+            },
+            {
+              "key": "ready",
+              "label": "已完成数",
+              "kind": "number"
+            },
+            {
+              "key": "available",
+              "label": "活跃数",
+              "kind": "number"
+            },
+            {
+              "key": "status",
+              "label": "状态",
+              "kind": "badge"
+            }
+          ]
+        },
+        {
+          "type": "resource_table",
+          "title": "Top 40 高负载 Pod 实时用量",
+          "source_key": "pod_usage",
+          "columns": [
+            {
+              "key": "namespace",
+              "label": "命名空间",
+              "kind": "badge"
+            },
+            {
+              "key": "pod",
+              "label": "Pod 名称",
+              "kind": "code"
+            },
+            {
+              "key": "cpu_millicores",
+              "label": "CPU",
+              "kind": "number"
+            },
+            {
+              "key": "memory_bytes",
+              "label": "内存",
+              "kind": "number"
+            }
+          ],
+          "row_action_id": "k8s-triage"
+        },
+        {
+          "type": "resource_table",
+          "title": "Namespace 资源聚合",
+          "source_key": "namespace_usage",
+          "columns": [
+            {
+              "key": "namespace",
+              "label": "命名空间",
+              "kind": "badge"
+            },
+            {
+              "key": "cpu_millicores",
+              "label": "CPU",
+              "kind": "number"
+            },
+            {
+              "key": "memory_bytes",
+              "label": "内存",
+              "kind": "number"
+            },
+            {
+              "key": "pod_count",
+              "label": "Pod 数",
+              "kind": "number"
+            },
+            {
+              "key": "abnormal_pod_count",
+              "label": "异常 Pod",
+              "kind": "number"
+            },
+            {
+              "key": "restart_count",
+              "label": "重启数",
+              "kind": "number"
+            }
+          ]
+        },
+        {
+          "type": "checks_table",
+          "title": "集群基线检查明细"
+        },
+        {
+          "type": "trend_series",
+          "title": "集群异常与事件趋势",
+          "metric_keys": [
+            "pod_bad",
+            "node_bad",
+            "pod_pending",
+            "ctl_bad",
+            "event_warn",
+            "ns_usage",
+            "ns_cpu",
+            "ns_mem"
+          ],
+          "range": "24h"
+        },
+        {
+          "type": "artifact_viewer",
+          "title": "完整 K8s 巡检产物"
+        }
+      ]
+    },
+    "schedule_template": {
+      "name": "Kubernetes 集群定时体检",
+      "description": "每 15 分钟巡检全量在线 K8s 集群节点、Pod、PVC 与资源用量",
+      "interval_seconds": 900,
+      "scope_mode": "all_online"
+    }
+  },
+  {
+    "api_version": "doops.sh/v1alpha1",
+    "kind": "SkillPlugin",
+    "plugin": {
+      "id": "skill.inspect-package-vuln",
+      "name": "软件包与补丁基线",
+      "description": "零 Token 盘点核心系统组件版本（openssl/openssh/curl/sudo/nginx 等）、本地待升级包与重启需求",
+      "category": "security",
+      "icon": "wrench",
+      "scenarios": [
+        "host-security-ops",
+        "all-in-one"
+      ]
+    },
+    "capabilities": {
+      "target_modes": [
+        "kubernetes",
+        "docker",
+        "linux"
+      ],
+      "requires_skills": [
+        "inspect-package-vuln"
+      ],
+      "companion_agent_skill": "shell"
+    },
+    "ui": {
+      "slots": {
+        "sidebar": {
+          "enabled": false,
+          "label": "软件包与补丁",
+          "group": "extensions",
+          "order": 65
+        },
+        "target_tab": {
+          "enabled": true,
+          "label": "补丁基线",
+          "order": 65
+        },
+        "home_widget": {
+          "enabled": false,
+          "title": "软件包与补丁基线",
+          "span": 1
+        },
+        "ask_presets": [
+          {
+            "title": "核查关键软件包与待升级补丁",
+            "description": "盘点 openssl/openssh/sudo/nginx 等核心组件版本并评估补丁升级风险",
+            "prompt": "请使用 inspect-package-vuln Skill 盘点当前主机的核心系统组件版本、本地待升级包数及是否需要重启，结合安全风险优先级给出只读补丁评估建议。"
+          }
+        ]
+      },
+      "inputs": [],
+      "presets": [
+        {
+          "id": "pkg-baseline-scan",
+          "title": "关键组件与待升级包盘点",
+          "description": "零 Token 采集 dpkg/rpm/apk 核心包版本、本地待升级包数量与重启标记",
+          "mode": "script"
+        },
+        {
+          "id": "pkg-risk-triage",
+          "title": "AI 补丁优先级评估",
+          "description": "结合组件版本与对外暴露服务评估升级顺序、兼容性影响与维护窗口",
+          "mode": "agent",
+          "prompt": "请结合 inspect-package-vuln 巡检结果，只读分析当前主机已盘点核心组件与待升级软件包的风险优先级、服务重启影响与分批升级建议，严禁自动执行升级。"
+        }
+      ],
+      "actions": [
+        {
+          "id": "pkg-audit-plan",
+          "label": "生成分批补丁升级计划",
+          "description": "针对选定核心组件制定带版本回退与服务验证的维护窗口升级方案（不执行变更）",
+          "mode": "plan",
+          "skill": "shell",
+          "prompt_template": "请针对所选软件包与主机待升级补丁清单，生成包含预检、维护窗口执行命令、服务重启顺序与回滚方案的补丁升级计划，严禁直接执行安装或重启。"
+        },
+        {
+          "id": "pkg-upgrade-apply",
+          "label": "受控执行补丁升级",
+          "description": "经人工确认后在审计通道内执行指定安全补丁升级并复核组件版本",
+          "mode": "apply",
+          "skill": "shell",
+          "prompt_template": "请在明确确认升级范围后，针对所选核心组件执行受控只含目标包的安全补丁升级，完成后立即重新核验包版本与关键服务运行状态，并保留完整回执。"
+        }
+      ],
+      "views": [
+        {
+          "type": "kpi_grid",
+          "title": "软件包与补丁指标",
+          "items": [
+            {
+              "key": "key_packages_tracked",
+              "label": "已盘点核心组件",
+              "unit": "个"
+            },
+            {
+              "key": "upgradable_packages",
+              "label": "本地待升级包",
+              "unit": "个",
+              "warn_threshold": 1,
+              "crit_threshold": 30
+            }
+          ]
+        },
+        {
+          "type": "resource_table",
+          "title": "核心组件版本清单",
+          "source_key": "packages",
+          "columns": [
+            {
+              "key": "package",
+              "label": "软件包",
+              "kind": "code"
+            },
+            {
+              "key": "version",
+              "label": "当前版本",
+              "kind": "code"
+            },
+            {
+              "key": "manager",
+              "label": "包管理器",
+              "kind": "badge"
+            }
+          ],
+          "row_action_id": "pkg-audit-plan"
+        },
+        {
+          "type": "checks_table",
+          "title": "包清单与重启检查"
+        },
+        {
+          "type": "trend_series",
+          "title": "待升级包趋势",
+          "metric_keys": [
+            "upgradable_packages",
+            "key_packages_tracked"
+          ],
+          "range": "7d"
+        },
+        {
+          "type": "artifact_viewer",
+          "title": "完整补丁基线报告"
+        }
+      ]
+    },
+    "schedule_template": {
+      "name": "主机软件包与补丁基线定时巡检",
+      "description": "每日自动盘点核心组件版本、本地待升级包数及补丁重启标记",
+      "interval_seconds": 86400,
+      "scope_mode": "all_online"
+    }
+  },
+  {
+    "api_version": "doops.sh/v1alpha1",
+    "kind": "SkillPlugin",
+    "plugin": {
+      "id": "skill.inspect-proxy-evasion",
+      "name": "违规代理与穿透检测",
+      "description": "零 Token 专项扫描 clash/v2ray/xray/frpc/ngrok 等违规代理进程、常见代理端口与代理环境变量",
+      "category": "security",
+      "icon": "eye",
+      "scenarios": [
+        "host-security-ops",
+        "all-in-one"
+      ]
+    },
+    "capabilities": {
+      "target_modes": [
+        "kubernetes",
+        "docker",
+        "linux"
+      ],
+      "requires_skills": [
+        "inspect-proxy-evasion"
+      ],
+      "companion_agent_skill": "shell"
+    },
+    "ui": {
+      "slots": {
+        "sidebar": {
+          "enabled": false,
+          "label": "代理与穿透检测",
+          "group": "extensions",
+          "order": 70
+        },
+        "target_tab": {
+          "enabled": true,
+          "label": "代理检测",
+          "order": 70
+        },
+        "home_widget": {
+          "enabled": false,
+          "title": "违规代理与穿透检测",
+          "span": 1
+        },
+        "ask_presets": [
+          {
+            "title": "溯源可疑代理与内网穿透",
+            "description": "只读核查疑似代理进程属主、启动路径、systemd/crontab 持久化与外联目标",
+            "prompt": "请使用 inspect-proxy-evasion Skill 扫描当前主机的违规代理与内网穿透线索，并对命中的进程或监听端口做只读属主与持久化来源溯源。"
+          }
+        ]
+      },
+      "inputs": [],
+      "presets": [
+        {
+          "id": "proxy-quick-scan",
+          "title": "代理进程与端口快速扫描",
+          "description": "零 Token 检查代理/穿透进程、1080/7890/3128 等常见端口及脱敏代理环境变量",
+          "mode": "script"
+        },
+        {
+          "id": "proxy-forensic-ai",
+          "title": "AI 穿透进程溯源分析",
+          "description": "结合进程树、二进制路径、启动项与监听连接定位未授权代理来源",
+          "mode": "agent",
+          "prompt": "请运行 inspect-proxy-evasion Skill 并对所有命中的疑似代理进程、监听端口和环境变量进行只读取证溯源（含父进程、二进制路径、计划任务与外联概况），输出处置建议且严禁自动终止进程。"
+        }
+      ],
+      "actions": [
+        {
+          "id": "proxy-trace-check",
+          "label": "只读溯源可疑进程与连接",
+          "description": "核查所选 PID 的进程树、可执行文件路径、属主账号与外联端口（严格只读）",
+          "mode": "check",
+          "skill": "shell",
+          "prompt_template": "请只读核查所选疑似代理进程的完整命令行、父进程树、/proc/\u003cpid\u003e/exe 路径、运行用户、关联 systemd 单元或 crontab 以及当前建立的网络连接，严禁中止进程或修改系统。"
+        },
+        {
+          "id": "proxy-contain-apply",
+          "label": "受控隔离与清理违规代理",
+          "description": "经人工确认后在审计通道内停止未授权代理进程并清理其持久化入口",
+          "mode": "apply",
+          "skill": "shell",
+          "prompt_template": "请先核对并列出所选违规代理进程的取证证据与影响面，在人工确认后停止目标进程及对应违规持久化服务/启动项，完成后重新执行 inspect-proxy-evasion 复核清零。"
+        }
+      ],
+      "views": [
+        {
+          "type": "kpi_grid",
+          "title": "代理穿透态势",
+          "items": [
+            {
+              "key": "proxy_suspect_procs",
+              "label": "疑似代理进程",
+              "unit": "个",
+              "warn_threshold": 1,
+              "crit_threshold": 1
+            },
+            {
+              "key": "proxy_open_ports",
+              "label": "代理监听端口",
+              "unit": "个",
+              "warn_threshold": 1,
+              "crit_threshold": 2
+            },
+            {
+              "key": "proxy_env_count",
+              "label": "代理环境变量",
+              "unit": "个",
+              "warn_threshold": 1
+            }
+          ]
+        },
+        {
+          "type": "resource_table",
+          "title": "疑似代理与穿透进程",
+          "source_key": "suspect_processes",
+          "columns": [
+            {
+              "key": "pid",
+              "label": "PID",
+              "kind": "code"
+            },
+            {
+              "key": "comm",
+              "label": "进程名",
+              "kind": "code"
+            },
+            {
+              "key": "matched",
+              "label": "命中特征",
+              "kind": "text"
+            },
+            {
+              "key": "status",
+              "label": "级别",
+              "kind": "badge"
+            }
+          ],
+          "row_action_id": "proxy-trace-check"
+        },
+        {
+          "type": "checks_table",
+          "title": "进程、端口与环境检查"
+        },
+        {
+          "type": "trend_series",
+          "title": "代理风险趋势",
+          "metric_keys": [
+            "proxy_suspect_procs",
+            "proxy_open_ports"
+          ],
+          "range": "7d"
+        },
+        {
+          "type": "artifact_viewer",
+          "title": "完整代理检测报告"
+        }
+      ]
+    },
+    "schedule_template": {
+      "name": "违规代理与内网穿透定时巡检",
+      "description": "每小时自动扫描违规代理进程、代理端口监听与代理环境变量",
+      "interval_seconds": 3600,
+      "scope_mode": "all_online"
+    }
+  },
+  {
+    "api_version": "doops.sh/v1alpha1",
+    "kind": "SkillPlugin",
+    "plugin": {
+      "id": "skill.machine-workload-discovery",
+      "name": "应用挖掘与自动打标",
+      "description": "零 Token 只读挖掘机器已部署的数据库、语言运行时（Java/Python/PHP/Node/Go）、中间件与业务系统及版本，生成可一键同步至机器台账的规范标签",
+      "category": "ops",
+      "icon": "sparkles",
+      "scenarios": [
+        "all-in-one",
+        "app-delivery-web",
+        "host-security-ops",
+        "ai-compute-cluster"
+      ]
+    },
+    "capabilities": {
+      "target_modes": [
+        "kubernetes",
+        "docker",
+        "linux"
+      ],
+      "requires_skills": [
+        "machine-workload-discovery"
+      ],
+      "companion_agent_skill": "shell"
+    },
+    "ui": {
+      "slots": {
+        "sidebar": {
+          "enabled": true,
+          "label": "应用挖掘与打标",
+          "group": "extensions",
+          "order": 8
+        },
+        "target_tab": {
+          "enabled": true,
+          "label": "应用与标签",
+          "order": 8
+        },
+        "home_widget": {
+          "enabled": false,
+          "title": "应用挖掘与自动打标",
+          "span": 1
+        },
+        "ask_presets": [
+          {
+            "title": "深度识别业务系统与版本并生成标签",
+            "description": "结合进程、Nginx 站点、容器与构建元数据挖掘自研业务系统及规范 CMDB 标签",
+            "prompt": "请使用 machine-workload-discovery Skill 只读分析当前机器部署了哪些数据库及版本、Java/Python/PHP/Node/Go 运行时及版本、Web/中间件和具体业务系统及版本，输出规范的 key=value 机器台账标签建议（严禁读取 .env 或密码文件）。"
+          }
+        ],
+        "machine_tag_sync": {
+          "enabled": true
+        }
+      },
+      "inputs": [
+        {
+          "key": "SCAN_CONTAINERS",
+          "label": "扫描运行中容器",
+          "description": "只读识别 Docker / nerdctl / Podman 运行中容器的数据库、中间件与业务镜像版本",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "key": "SCAN_WEBROOTS",
+          "label": "扫描站点与应用构建清单",
+          "description": "只读解析 Nginx 站点与 /var/www、/opt、/srv 下的 package.json/composer.json/MANIFEST.MF（不读 .env）",
+          "type": "boolean",
+          "default": true
+        },
+        {
+          "key": "INCLUDE_INSTALLED_RUNTIMES",
+          "label": "包含未常驻的已安装运行时",
+          "description": "除活跃进程外，同时探测机器已安装的 Java/Python/PHP/Node/Go 版本（可能增加少量非业务运行时）",
+          "type": "boolean",
+          "default": false
+        }
+      ],
+      "presets": [
+        {
+          "id": "workload-fast-mine",
+          "title": "零 Token 部署挖掘与打标",
+          "description": "秒级识别正在运行的数据库、语言运行时、中间件、业务系统及版本并生成台账标签",
+          "mode": "script",
+          "inputs": {
+            "INCLUDE_INSTALLED_RUNTIMES": false,
+            "SCAN_CONTAINERS": true,
+            "SCAN_WEBROOTS": true
+          }
+        },
+        {
+          "id": "workload-full-stack",
+          "title": "全量栈与已安装运行时盘点",
+          "description": "除活跃服务外同时盘点已安装的 Java/Python/PHP/Node/Go 环境版本",
+          "mode": "script",
+          "inputs": {
+            "INCLUDE_INSTALLED_RUNTIMES": true,
+            "SCAN_CONTAINERS": true,
+            "SCAN_WEBROOTS": true
+          }
+        },
+        {
+          "id": "workload-ai-business",
+          "title": "AI 深度业务系统语义识别",
+          "description": "结合部署挖掘结果与只读服务上下文，精准识别自研/内部业务系统名、版本与标签体系",
+          "mode": "agent",
+          "prompt": "请先运行 machine-workload-discovery Skill 获取确定性部署清单，再结合只读 systemd 单元名、Nginx 虚拟主机域名、监听端口与目录结构深度识别这台机器部署的业务系统名称与版本，按 DoOps 机器台账标签规范（\u003c=20 个、\u003c=32 字符、key=value、零凭据）给出最终标签清单与分类说明。"
+        }
+      ],
+      "actions": [
+        {
+          "id": "workload-deep-inspect",
+          "label": "深入分析所选部署组件",
+          "description": "只读核查所选数据库、运行时或业务系统的运行用户、配置文件路径、监听端口与关联依赖",
+          "mode": "check",
+          "skill": "shell",
+          "prompt_template": "请只读深入分析所选部署组件或服务的启动方式、精确版本号、监听端口、上游/下游依赖（例如连接的数据库或反代站点），严禁输出任何密码、密钥或 .env 内容。"
+        },
+        {
+          "id": "workload-tag-plan",
+          "label": "完善业务标签与分类建议",
+          "description": "结合机器上全部运行服务与业务上下文，梳理规范化的 CMDB 标签方案（role/db/runtime/app/env 等）",
+          "mode": "plan",
+          "skill": "shell",
+          "prompt_template": "请结合当前机器已挖掘的工作负载与标签建议，为平台管理员整理一份清晰、无冗余且符合 DoOps 机器台账规范（小写、\u003c=32 字符、最多 20 个、零凭据）的标签治理与业务归类建议，严禁直接修改系统。"
+        }
+      ],
+      "views": [
+        {
+          "type": "kpi_grid",
+          "title": "部署与标签挖掘概览",
+          "items": [
+            {
+              "key": "workloads_total",
+              "label": "已识别部署项",
+              "unit": "项"
+            },
+            {
+              "key": "databases_detected",
+              "label": "数据库与存储",
+              "unit": "个"
+            },
+            {
+              "key": "runtimes_detected",
+              "label": "语言运行时",
+              "unit": "种"
+            },
+            {
+              "key": "apps_detected",
+              "label": "业务系统/应用",
+              "unit": "个"
+            },
+            {
+              "key": "suggested_tags_count",
+              "label": "挖掘推荐标签",
+              "unit": "个"
+            }
+          ]
+        },
+        {
+          "type": "resource_table",
+          "title": "已部署数据库、运行时与业务系统清单",
+          "source_key": "workloads",
+          "columns": [
+            {
+              "key": "category",
+              "label": "分类",
+              "kind": "badge"
+            },
+            {
+              "key": "name",
+              "label": "组件 / 业务系统",
+              "kind": "code"
+            },
+            {
+              "key": "version",
+              "label": "版本",
+              "kind": "code"
+            },
+            {
+              "key": "runtime_stack",
+              "label": "技术栈",
+              "kind": "badge"
+            },
+            {
+              "key": "run_mode",
+              "label": "部署形态",
+              "kind": "badge"
+            },
+            {
+              "key": "ports",
+              "label": "端口",
+              "kind": "code"
+            },
+            {
+              "key": "evidence",
+              "label": "识别依据",
+              "kind": "text"
+            }
+          ],
+          "row_action_id": "workload-deep-inspect"
+        },
+        {
+          "type": "resource_table",
+          "title": "挖掘标签建议（可直接同步台账）",
+          "source_key": "suggested_tags",
+          "columns": [
+            {
+              "key": "tag",
+              "label": "推荐标签",
+              "kind": "code"
+            },
+            {
+              "key": "category",
+              "label": "标签维度",
+              "kind": "badge"
+            },
+            {
+              "key": "confidence",
+              "label": "置信度",
+              "kind": "badge"
+            },
+            {
+              "key": "source",
+              "label": "挖掘来源",
+              "kind": "text"
+            },
+            {
+              "key": "evidence",
+              "label": "证据摘要",
+              "kind": "text"
+            }
+          ],
+          "row_action_id": "workload-tag-plan"
+        },
+        {
+          "type": "charts",
+          "title": "部署组件分类分布"
+        },
+        {
+          "type": "checks_table",
+          "title": "挖掘覆盖度与合规检查"
+        },
+        {
+          "type": "artifact_viewer",
+          "title": "完整部署挖掘产物"
+        }
+      ]
+    },
+    "schedule_template": {
+      "name": "机器部署变更与标签挖掘每日巡检",
+      "description": "每日自动盘点全集群机器已部署数据库、语言运行时与业务系统变更并刷新标签建议",
+      "interval_seconds": 86400,
+      "scope_mode": "all_online",
+      "inputs": {
+        "INCLUDE_INSTALLED_RUNTIMES": false,
+        "SCAN_CONTAINERS": true,
+        "SCAN_WEBROOTS": true
+      }
+    }
+  }
+]

@@ -682,8 +682,8 @@ func (h *GatewayHub) evictSSHPoolForCredentialBestEffort(auth TokenAuth, credent
 	for _, t := range extraTargets {
 		addTarget(t.Cluster, t.Instance)
 	}
-	if h.store != nil {
-		if grants, err := h.store.CredentialGrants(credentialID); err == nil {
+	if h.credentialStore != nil {
+		if grants, err := h.credentialStore.CredentialGrants(credentialID); err == nil {
 			for _, g := range grants {
 				addTarget(g.Scope.Cluster, g.Scope.Instance)
 			}

@@ -1069,7 +1069,6 @@ var gatewayMySQLMigrationWideColumns = []gatewayMySQLMigrationWideColumn{
 	{table: "audit_events", column: "digest", minChars: gatewayMySQLWideVarcharWidth, definition: "VARCHAR(191) NOT NULL DEFAULT ''"},
 	{table: "audit_events", column: "correlation_id", minChars: gatewayMySQLWideVarcharWidth, definition: "VARCHAR(191) NOT NULL DEFAULT ''"},
 	{table: "detached_tasks", column: "session", minChars: gatewayMySQLWideVarcharWidth, definition: "VARCHAR(191) NOT NULL"},
-	{table: "release_tickets", column: "plan_digest", minChars: gatewayMySQLWideVarcharWidth, definition: "VARCHAR(191) NOT NULL DEFAULT ''"},
 	{table: "inventory_import_attempts", column: "receipt", minChars: gatewayMySQLMediumTextChars, definition: "MEDIUMTEXT NOT NULL"},
 }
 

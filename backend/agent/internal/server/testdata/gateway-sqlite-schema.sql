@@ -33,7 +33,6 @@ CREATE INDEX idx_credentials_owner ON credentials(owner_id, state, created_at DE
 CREATE INDEX idx_detached_tasks_user ON detached_tasks(user_id, audit_id DESC);
 CREATE UNIQUE INDEX idx_edge_routes_hostname ON edge_routes(hostname);
 CREATE INDEX idx_execution_records_expiry ON execution_records(expires_at_ms);
-CREATE INDEX idx_git_repos_created ON git_repos(created_at);
 CREATE INDEX idx_grants_user ON grants(user_id);
 CREATE INDEX idx_monitor_run_items_run ON monitor_run_items(run_id, id);
 CREATE INDEX idx_monitor_run_items_target ON monitor_run_items(cluster, instance, started_at_ms DESC);
@@ -44,10 +43,6 @@ CREATE INDEX idx_monitor_snapshots_time ON monitor_resource_snapshots(collected_
 CREATE INDEX idx_platform_mcp_scope ON platform_mcp_servers(scope, enabled);
 CREATE INDEX idx_platform_skills_scope ON platform_skills(scope, category, enabled);
 CREATE INDEX idx_proxy_routes_target ON proxy_routes(cluster, instance, enabled);
-CREATE INDEX idx_release_events_ticket ON release_events(release_number, id);
-CREATE INDEX idx_release_tickets_scope_status ON release_tickets(scope, status, number);
-CREATE INDEX idx_release_tickets_status ON release_tickets(status, number);
-CREATE INDEX idx_sched_issues_dedup ON scheduler_issues(repo_slug, fingerprint, created_at);
 CREATE INDEX idx_tokens_kind ON tokens(kind);
 CREATE INDEX idx_inspection_metric_points_run ON inspection_metric_points(run_id);
 CREATE INDEX idx_inspection_metric_points_series ON inspection_metric_points(skill_slug, metric_key, collected_at_ms);
@@ -414,19 +409,6 @@ CREATE TABLE gateway_secret_key_check (
 			key_mac TEXT NOT NULL,
 			created_at TEXT NOT NULL
 		);
-CREATE TABLE git_repos (
-			id TEXT PRIMARY KEY,
-			name TEXT NOT NULL,
-			url TEXT NOT NULL,
-				branch TEXT NOT NULL DEFAULT 'main',
-				username TEXT NOT NULL DEFAULT '',
-				password_hash TEXT NOT NULL DEFAULT '',
-				password_ciphertext TEXT NOT NULL DEFAULT '',
-				description TEXT NOT NULL DEFAULT '',
-				last_used_at TEXT NOT NULL DEFAULT '',
-				created_at TEXT NOT NULL,
-			updated_at TEXT NOT NULL
-		);
 CREATE TABLE "grants" (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			user_id TEXT NOT NULL,
@@ -701,82 +683,6 @@ CREATE TABLE proxy_routes (
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL
 		);
-CREATE TABLE release_events (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			release_number INTEGER NOT NULL,
-			type TEXT NOT NULL,
-			status TEXT NOT NULL DEFAULT '',
-			stage TEXT NOT NULL DEFAULT '',
-			message TEXT NOT NULL DEFAULT '',
-			data_json TEXT NOT NULL DEFAULT '',
-			created_at TEXT NOT NULL,
-			FOREIGN KEY(release_number) REFERENCES release_tickets(number)
-		);
-CREATE TABLE release_tickets (
-			number INTEGER PRIMARY KEY AUTOINCREMENT,
-			user_id TEXT NOT NULL DEFAULT '',
-			token_id TEXT NOT NULL DEFAULT '',
-			session_id TEXT NOT NULL DEFAULT '',
-			requirement TEXT NOT NULL,
-			cluster TEXT NOT NULL DEFAULT '',
-			instance TEXT NOT NULL DEFAULT '',
-			scope TEXT NOT NULL DEFAULT '',
-			application TEXT NOT NULL DEFAULT '',
-			environment TEXT NOT NULL DEFAULT '',
-			namespace TEXT NOT NULL DEFAULT '',
-			release_name TEXT NOT NULL DEFAULT '',
-			plan_digest TEXT NOT NULL DEFAULT '',
-			source_revision TEXT NOT NULL DEFAULT '',
-			workspace_commit TEXT NOT NULL DEFAULT '',
-			execution_mode TEXT NOT NULL DEFAULT '',
-			instruction TEXT NOT NULL DEFAULT '',
-			required_evidence_json TEXT NOT NULL DEFAULT '',
-			status TEXT NOT NULL DEFAULT 'queued',
-			stage TEXT NOT NULL DEFAULT '',
-			superseded_by INTEGER,
-			result_json TEXT NOT NULL DEFAULT '',
-			error TEXT NOT NULL DEFAULT '',
-			created_at TEXT NOT NULL,
-			updated_at TEXT NOT NULL,
-			started_at TEXT NOT NULL DEFAULT '',
-			finished_at TEXT NOT NULL DEFAULT ''
-		);
-CREATE TABLE scheduler_issues (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			job_id TEXT NOT NULL,
-			fingerprint TEXT NOT NULL,
-			repo_slug TEXT NOT NULL,
-			cluster TEXT NOT NULL DEFAULT '',
-			instance TEXT NOT NULL DEFAULT '',
-			issue_url TEXT NOT NULL DEFAULT '',
-			title TEXT NOT NULL DEFAULT '',
-			status TEXT NOT NULL DEFAULT 'created',
-			created_at TEXT NOT NULL
-		);
-CREATE TABLE scheduler_job_leases (
-			job_id TEXT PRIMARY KEY,
-			owner_id TEXT NOT NULL,
-			lease_until TEXT NOT NULL,
-			started_at TEXT NOT NULL
-		);
-CREATE TABLE scheduler_jobs (
-			id TEXT PRIMARY KEY,
-			name TEXT NOT NULL,
-			cluster_glob TEXT NOT NULL DEFAULT '*',
-			instance_glob TEXT NOT NULL DEFAULT '*',
-			interval_sec INTEGER NOT NULL DEFAULT 3600,
-			scan_mode TEXT NOT NULL DEFAULT 'ask',
-			scan_config TEXT NOT NULL DEFAULT '{}',
-			platform TEXT NOT NULL DEFAULT 'cnb',
-			repo_slug TEXT NOT NULL DEFAULT '',
-			labels TEXT NOT NULL DEFAULT '',
-			token_env TEXT NOT NULL DEFAULT '',
-			api_base TEXT NOT NULL DEFAULT '',
-			dedup_window_sec INTEGER NOT NULL DEFAULT 86400,
-			enabled INTEGER NOT NULL DEFAULT 1,
-			last_run_at TEXT NOT NULL DEFAULT '',
-			created_at TEXT NOT NULL
-		);
 CREATE TABLE tokens (
 			id TEXT PRIMARY KEY,
 			kind TEXT NOT NULL,
@@ -790,19 +696,6 @@ CREATE TABLE tokens (
 			revoked_at TEXT NOT NULL DEFAULT '',
 			created_at TEXT NOT NULL, issued_via TEXT NOT NULL DEFAULT '', last_used_at TEXT NOT NULL DEFAULT '', last_used_ip TEXT NOT NULL DEFAULT '',
 			FOREIGN KEY(user_id) REFERENCES users(id)
-		);
-CREATE TABLE upgrade_operations (
-			id TEXT PRIMARY KEY,
-			cluster TEXT NOT NULL,
-			instance TEXT NOT NULL,
-			image TEXT NOT NULL,
-			old_generation INTEGER NOT NULL,
-			old_runtime_id TEXT NOT NULL DEFAULT '',
-			status TEXT NOT NULL,
-			phase TEXT NOT NULL,
-			error TEXT NOT NULL DEFAULT '',
-			started_at TEXT NOT NULL,
-			updated_at TEXT NOT NULL
 		);
 CREATE TABLE users (
 			id TEXT PRIMARY KEY,

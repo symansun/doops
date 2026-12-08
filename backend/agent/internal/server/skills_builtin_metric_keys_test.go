@@ -125,3 +125,65 @@ func TestBuiltinPluginMetricKeysAreEmittedByTheirScripts(t *testing.T) {
 		t.Fatal("no builtin plugin metric keys were checked; the contract test is not exercising anything")
 	}
 }
+
+func TestBuiltinPluginResourceTableKeysMatchScripts(t *testing.T) {
+	entries, err := fs.ReadDir(builtinSkillPackagesFS, "skills_builtin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkedTables := 0
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), "_") {
+			continue
+		}
+		slug := entry.Name()
+		raw, err := fs.ReadFile(builtinSkillPackagesFS, path.Join("skills_builtin", slug, "plugin.yaml"))
+		if err != nil {
+			continue
+		}
+		scripts := builtinSkillScriptText(t, slug)
+		if scripts == "" {
+			continue
+		}
+		var doc struct {
+			UI struct {
+				Views []struct {
+					Type      string `yaml:"type"`
+					SourceKey string `yaml:"source_key"`
+					Columns   []struct {
+						Key string `yaml:"key"`
+					} `yaml:"columns"`
+				} `yaml:"views"`
+			} `yaml:"ui"`
+		}
+		if err := yaml.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("%s: decode plugin.yaml: %v", slug, err)
+		}
+		for _, view := range doc.UI.Views {
+			if view.Type != "resource_table" {
+				continue
+			}
+			checkedTables++
+			if view.SourceKey != "" && !strings.Contains(scripts, view.SourceKey) {
+				t.Errorf("%s: resource_table source_key %q missing in scripts/", slug, view.SourceKey)
+			}
+			for _, col := range view.Columns {
+				if col.Key != "" && !strings.Contains(scripts, col.Key) {
+					t.Errorf("%s: resource_table(%s) column key %q missing in scripts/", slug, view.SourceKey, col.Key)
+				}
+			}
+			if slug == "inspect-k8s-cluster" && view.SourceKey == "namespace_usage" {
+				colSet := make(map[string]bool, len(view.Columns))
+				for _, col := range view.Columns {
+					colSet[col.Key] = true
+				}
+				if !colSet["pod_count"] || !colSet["abnormal_pod_count"] || colSet["pod_bad"] {
+					t.Errorf("inspect-k8s-cluster namespace_usage columns invalid: %+v", view.Columns)
+				}
+			}
+		}
+	}
+	if checkedTables == 0 {
+		t.Fatal("no builtin resource_table views were checked")
+	}
+}

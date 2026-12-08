@@ -218,9 +218,6 @@ func RunGatewayMySQLCopy(ctx context.Context, opts GatewayMySQLCopyOptions, out 
 		print.printf("data-dir: source=%s target=%s artifacts_files=%d skills_files=%d bytes=%d artifact_rows=%d skill_rows=%d paths_rewritten=%d verified=yes\n", dirs.Source, dirs.Target, files.ArtifactsCopied, files.SkillsCopied, files.Bytes, files.ArtifactRows, files.SkillRows, files.PathsRewritten)
 	}
 	print.printf("mysql-copy complete: tables=%d rows=%d sha256=%s ledger=%s verified=yes\n", copied, total, report.SHA256, gatewaySchemaBaselineVersion)
-	for _, name := range report.LegacyTablesMissing {
-		print.printf("skipped_table=%s reason=legacy_destination_only (left empty: the snapshot has no such table)\n", name)
-	}
 	for _, column := range report.LegacyColumnsSkipped {
 		print.printf("skipped_column=%s.%s in_source=%t in_target=%t\n", column.Table, column.Column, column.InSource, column.InTarget)
 	}
@@ -476,14 +473,9 @@ func gatewayMySQLCopyVerify(ctx context.Context, src, dst *sql.DB, report *gatew
 			mismatches = append(mismatches, name+" was not copied at all")
 		}
 	}
-	destinationOnly := make(map[string]bool, len(report.DestinationOnlyTables)+len(report.LegacyTablesMissing))
+	destinationOnly := make(map[string]bool, len(report.DestinationOnlyTables))
 	for _, table := range report.DestinationOnlyTables {
 		destinationOnly[table.Name] = true
-	}
-	// Frozen legacy tables are destination-only too: the snapshot does not have
-	// them, they were accepted empty, and they must still be empty after the copy.
-	for _, name := range report.LegacyTablesMissing {
-		destinationOnly[name] = true
 	}
 	names := make([]string, 0, len(report.TableRows))
 	for name := range report.TableRows {
@@ -673,9 +665,6 @@ func gatewayMySQLCopyPrintPlan(ctx context.Context, src, dst *sql.DB, print *gat
 		print.printf("table=%s source_rows=%d target=%s copy=yes%s\n", t.name, rows, target, skipped)
 		total += rows
 	}
-	for _, name := range report.LegacyTablesMissing {
-		print.printf("table=%s source_rows=0 target=empty copy=no reason=legacy_destination_only\n", name)
-	}
 	gatewayMySQLCopyPrintDestinationOnly(print, report)
 	for _, column := range report.LegacyColumnsSkipped {
 		print.printf("skipped_column=%s.%s in_source=%t in_target=%t\n", column.Table, column.Column, column.InSource, column.InTarget)
@@ -698,16 +687,15 @@ func gatewayMySQLCopyPrintDestinationOnly(print *gatewayMySQLCopyPrinter, report
 	for _, table := range report.DestinationOnlyTables {
 		nativeOnly = append(nativeOnly, table.Name)
 	}
-	destinationOnly := len(nativeOnly) + len(report.LegacyTablesMissing)
+	destinationOnly := len(nativeOnly)
 	if destinationOnly == 0 {
 		return
 	}
-	sample := append(append([]string{}, nativeOnly...), report.LegacyTablesMissing...)
-	print.printf("warning: %d table(s) exist in this release's native schema but not in the snapshot (%s): %d are this version's feature modules this SQLite deployment never created (native_schema_only) and %d are retired historical tables kept for compatibility (legacy_destination_only); their destination tables are empty, so they are left empty and not copied\n", destinationOnly, strings.Join(sample[:min(5, len(sample))], ", "), len(nativeOnly), len(report.LegacyTablesMissing))
+	print.printf("warning: %d table(s) exist in this release's native schema but not in the snapshot (%s): all are this version's feature modules this SQLite deployment never created (native_schema_only); their destination tables are empty, so they are left empty and not copied\n", destinationOnly, strings.Join(nativeOnly[:min(5, len(nativeOnly))], ", "))
 	for _, table := range report.DestinationOnlyTables {
 		print.printf("table=%s source=absent destination=empty reason=native_schema_only\n", table.Name)
 	}
-	print.printf("destination_only: total=%d (native_schema_only=%d legacy_destination_only=%d) left empty\n", destinationOnly, len(nativeOnly), len(report.LegacyTablesMissing))
+	print.printf("destination_only: total=%d (native_schema_only=%d) left empty\n", destinationOnly, len(nativeOnly))
 }
 
 // gatewayMySQLCopyPredictEmptyDestination reports what the real run does to an
@@ -742,21 +730,17 @@ func gatewayMySQLCopyPreviewPlan(ctx context.Context, src *sql.DB, print *gatewa
 	}
 	sort.Strings(unknown)
 	var total int64
-	var nativeOnly, legacyOnly []string
+	var nativeOnly []string
 	for _, name := range names {
 		if !present[name] {
 			bucket, err := gatewayCopyClassifyDestinationOnly(name, false, 0)
 			if err != nil {
 				return GatewayMySQLCopyExitRuntime, fmt.Errorf("mysql_copy_preview_failed: table %s: %w", name, err)
 			}
-			switch bucket {
-			case gatewayCopyBucketNativeSchemaOnly:
-				nativeOnly = append(nativeOnly, name)
-			case gatewayCopyBucketLegacyDestinationOnly:
-				legacyOnly = append(legacyOnly, name)
-			default:
-				return GatewayMySQLCopyExitRuntime, fmt.Errorf("mysql_copy_preview_failed: table %s has no destination-only bucket", name)
+			if bucket != gatewayCopyBucketNativeSchemaOnly {
+				return GatewayMySQLCopyExitRuntime, fmt.Errorf("mysql_copy_preview_failed: table %s has unexpected destination-only bucket %q", name, bucket)
 			}
+			nativeOnly = append(nativeOnly, name)
 			print.printf("table=%s source=absent destination=empty copy=no reason=%s\n", name, bucket)
 			continue
 		}
@@ -767,11 +751,10 @@ func gatewayMySQLCopyPreviewPlan(ctx context.Context, src *sql.DB, print *gatewa
 		print.printf("table=%s source_rows=%d target=empty copy=yes\n", name, count)
 		total += count
 	}
-	destinationOnly := len(nativeOnly) + len(legacyOnly)
-	print.printf("plan(preview): tables=%d destination_only=%d (native_schema_only=%d legacy_destination_only=%d) source_rows=%d\n", len(names)-destinationOnly, destinationOnly, len(nativeOnly), len(legacyOnly), total)
+	destinationOnly := len(nativeOnly)
+	print.printf("plan(preview): tables=%d destination_only=%d (native_schema_only=%d) source_rows=%d\n", len(names)-destinationOnly, destinationOnly, len(nativeOnly), total)
 	if destinationOnly != 0 {
-		sample := append(append([]string{}, nativeOnly...), legacyOnly...)
-		print.printf("warning: %d table(s) exist in this release's native schema but not in the snapshot (%s): %d are this version's feature modules this SQLite deployment never created (native_schema_only) and %d are retired historical tables kept for compatibility (legacy_destination_only); their destination tables are empty, so they are left empty instead of copied\n", destinationOnly, strings.Join(sample[:min(5, len(sample))], ", "), len(nativeOnly), len(legacyOnly))
+		print.printf("warning: %d table(s) exist in this release's native schema but not in the snapshot (%s): all are this version's feature modules this SQLite deployment never created (native_schema_only); their destination tables are empty, so they are left empty instead of copied\n", destinationOnly, strings.Join(nativeOnly[:min(5, len(nativeOnly))], ", "))
 	}
 	if len(unknown) != 0 {
 		return GatewayMySQLCopyExitUsage, fmt.Errorf("mysql_copy_schema_mismatch: the snapshot holds table(s) the embedded native schema does not create (%s); the real run installs that schema and would reject them, so this dry run refuses too (nothing was written)", strings.Join(unknown[:min(5, len(unknown))], ", "))

@@ -402,6 +402,15 @@ func deriveArtifactSeriesPoints(item monitorRunItemRecord, collectedAtMs int64, 
 			Key   string `json:"key"`
 			Value any    `json:"value"`
 		} `json:"metrics"`
+		Series []struct {
+			AssetType string   `json:"asset_type"`
+			AssetID   string   `json:"asset_id"`
+			Namespace string   `json:"namespace"`
+			Origin    string   `json:"origin"`
+			Metric    string   `json:"metric"`
+			DeviceID  string   `json:"device_id"`
+			Value     *float64 `json:"value"`
+		} `json:"series"`
 		Mounts []struct {
 			Mount        string   `json:"mount"`
 			TotalGiB     *float64 `json:"total_gib"`
@@ -493,6 +502,42 @@ func deriveArtifactSeriesPoints(item monitorRunItemRecord, collectedAtMs int64, 
 		})
 	}
 
+	// 0) Generic declarative series envelope (preferred for all new Skills).
+	type genericSeriesDedupKey struct {
+		assetType, assetID, ns, origin, metric, deviceID string
+	}
+	seenGenericSeries := make(map[genericSeriesDedupKey]bool, len(parsed.Series))
+	for _, p := range parsed.Series {
+		if p.Value == nil {
+			continue
+		}
+		assetType := strings.TrimSpace(p.AssetType)
+		assetID := sanitizeDerivedAssetID(p.AssetID)
+		if assetType == "machine" && assetID == "" {
+			assetID = hostID
+		}
+		ns := strings.TrimSpace(p.Namespace)
+		if ns != "" && !inventoryNamespacePattern.MatchString(ns) {
+			continue
+		}
+		origin := strings.TrimSpace(p.Origin)
+		if origin == "" {
+			origin = "exporter"
+		}
+		if !monitorOrigins[origin] {
+			continue
+		}
+		metric := strings.TrimSpace(p.Metric)
+		deviceID := strings.TrimSpace(p.DeviceID)
+		dedupKey := genericSeriesDedupKey{assetType, assetID, ns, origin, metric, deviceID}
+		if seenGenericSeries[dedupKey] {
+			continue
+		}
+		seenGenericSeries[dedupKey] = true
+		appendOK(assetType, assetID, ns, origin, metric, deviceID, *p.Value)
+	}
+
+	// FROZEN LEGACY EXTRACTORS (RFC Phase 1): do not add new domain-specific structs/loops here; emit generic series[] instead.
 	// 1) Host metrics (inspect-host or any artifact with host physical units).
 	if hostID != "" && (hasHostMetrics || len(parsed.Mounts) > 0 || len(parsed.NetworkInterfaces) > 0 || len(parsed.GPUs) > 0) {
 		if cores, ok := metricVals["cpu_cores"]; ok && cores >= 0 {

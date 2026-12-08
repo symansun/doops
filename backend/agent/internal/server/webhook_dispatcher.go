@@ -375,7 +375,7 @@ func (h *GatewayHub) StopWebhookDispatcher(timeout time.Duration) {
 }
 
 func (h *GatewayHub) EnqueueWebhookEvent(ctx context.Context, ev PlatformEvent) (string, bool, error) {
-	id, inserted, err := h.store.EnqueuePlatformEvent(ctx, ev)
+	id, inserted, err := h.lifecycleStore.EnqueuePlatformEvent(ctx, ev)
 	if err == nil && inserted && h.webhook != nil {
 		h.webhook.Wake()
 	}

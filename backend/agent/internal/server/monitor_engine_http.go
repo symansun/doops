@@ -121,14 +121,18 @@ func (h *GatewayHub) HandleMonitorSchedules(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		isAdmin := h.monitorStore.UserIsPlatformAdmin(auth.UserID)
-		schedules = h.store.filterVisibleMonitorSchedules(auth, isAdmin, schedules)
+		if h.store != nil {
+			schedules = h.store.filterVisibleMonitorSchedules(auth, isAdmin, schedules)
+		} else {
+			schedules = filterVisibleMonitorSchedulesWithTargetStore(h.targetStore, auth, isAdmin, schedules)
+		}
 		writeJSONHTTP(w, map[string]any{
 			"schedules": schedules,
 			"defaults":  defaultMonitorThresholds(),
 		})
 	case http.MethodPost:
 		if !h.monitorStore.UserIsPlatformAdmin(auth.UserID) {
-			recordAuthForbidden(h.store, h.securityAudit, r, auth, "", "", "monitor_schedule_forbidden")
+			recordAuthForbidden(h.lifecycleStore, h.securityAudit, r, auth, "", "", "monitor_schedule_forbidden")
 			writeMonitorHTTPError(w, 403, "monitor_schedule_forbidden", "仅平台管理员可维护定时巡检计划")
 			return
 		}

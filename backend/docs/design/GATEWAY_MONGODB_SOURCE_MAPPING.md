@@ -13,7 +13,7 @@ the importer and parity verifier.
 | `observations` | `inspection_metric_points`, `platform_load_samples`, `asset_monitor_series`, `asset_monitor_samples`, `asset_monitor_rules`, `asset_monitor_alerts`, `agent_observations` |
 | `assets` | `inventory_image_registries`, `inventory_image_repositories`, `inventory_machines`, `inventory_import_attempts`, `inventory_machine_tags`, `cluster_inventory_sources`, `cluster_inventory_namespaces`, `inventory_node_links`, `inventory_business_systems`, `inventory_business_deployments`, `asset_coverage_registers`, `asset_coverage_baselines`, `asset_coverage_cluster_versions`, `asset_runtime_snapshots`, `asset_runtime_bindings`, `machine_diagnostic_bindings`, `machine_diagnostic_samples`, `agent_resource_state`, `inventory_cluster_profiles`, `inventory_resource_catalog`, `inventory_agent_assets` |
 | `skills` | `platform_skills`, `platform_mcp_servers`, `platform_plugin_config`, `platform_plugin_overrides`, `platform_model_policy`, `target_model_policies`, `platform_skill_policies`, `platform_skill_target_bindings` |
-| `executions` | `detached_tasks`, `execution_records`, `upgrade_operations`, `scheduler_jobs`, `scheduler_job_leases`, `scheduler_issues`, `git_repos`, `release_tickets`, `release_events` |
+| `executions` | `detached_tasks`, `execution_records` |
 | `audit_events` | `audit_events`, `agent_resource_audit` |
 | `outbox` | `platform_events`, `webhook_endpoints`, `webhook_subscriptions`, `webhook_deliveries` |
 | `system_state` | `gateway_schema_migrations`, `gateway_secret_key_check` |

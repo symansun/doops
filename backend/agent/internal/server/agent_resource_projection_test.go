@@ -487,3 +487,111 @@ func TestResourceProjectionRepositoryAndAttributes(t *testing.T) {
 		t.Fatalf("executionResourceRefs missed repository URL match: refs=%v err=%v", refs, err)
 	}
 }
+
+func TestMergeAgentResourcesPreservesDeclaredAttributesWhenObservedPresent(t *testing.T) {
+	declaredAttrs := map[string]any{
+		"environment": "prod",
+		"domain":      "portal.example.org",
+	}
+	observedAttrs := map[string]any{
+		"domain":      "portal.example.org",
+		"status_code": "200",
+	}
+	declared := []declaredAgentResource{
+		{
+			key:      "site-1",
+			identity: "portal.example.org",
+			resource: targetManifestResource{
+				Ref:        "site/site-1",
+				Kind:       "site",
+				Name:       "Portal",
+				Attributes: declaredAttrs,
+			},
+		},
+	}
+	observed := []agentObservationRow{
+		{
+			seen: "2026-12-08T00:00:00Z",
+			agentResourceObservation: agentResourceObservation{
+				Kind:       "site",
+				Key:        "site-1",
+				Name:       "Portal",
+				Identity:   "portal.example.org",
+				Attributes: observedAttrs,
+			},
+		},
+	}
+
+	merged := mergeAgentResources("prod", declared, observed, 3)
+	if len(merged) != 1 {
+		t.Fatalf("expected 1 merged resource, got %d", len(merged))
+	}
+	attrs := merged[0].Attributes
+	if attrs["environment"] != "prod" || attrs["domain"] != "portal.example.org" || attrs["status_code"] != "200" {
+		t.Fatalf("merged attributes lost declared or observed keys: %+v", attrs)
+	}
+	if _, exists := declaredAttrs["status_code"]; exists {
+		t.Fatalf("mergeAgentResources mutated caller declaredAttrs map")
+	}
+	if _, exists := observedAttrs["environment"]; exists {
+		t.Fatalf("mergeAgentResources mutated caller observedAttrs map")
+	}
+}
+
+func TestEnrichDeclaredResourceAttributesHandlesNonStringCatalogAttributes(t *testing.T) {
+	t.Setenv("DOOPS_GATEWAY_STORE", "sqlite")
+	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, migration := range []string{"machine_inventory", "agent_resource_sync", "cluster_inventory", "machine_diagnostics", "business_inventory", "asset_catalog", "agent_asset_scope"} {
+		ddl, err := os.ReadFile("../../../docs/migrations/" + migration + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.db.Exec(string(ddl)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	user, _ := createCredentialHTTPUser(t, store, "nonstring-attr-operator", true)
+	available := true
+	if err := store.MarkAgentOnline(AgentStatus{Cluster: "prod", Instance: "web-01", Generation: 1, ConnectedAt: time.Now().UTC(), Mode: "linux", KubernetesAvailable: &available}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(
+		`INSERT INTO inventory_resource_catalog(id,kind,cluster,instance,created_by,name,environment,details,identity_key,revision) VALUES
+		('site-dyn','website','prod','web-01',?,'Portal','prod','{"scheme":"https","domain":"portal.example.edu","path":"/","tier":2,"managed":true,"tags":["prod"]}','site-dyn',1),
+		('db-dyn','database','prod','web-01',?,'OrdersDB','prod','{"engine":"PostgreSQL","host":"pg-secret.internal","port":"5432","database":"orders","replicas":3,"ha":true}','db-dyn',1)`,
+		user.ID, user.ID,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	status, err := store.readTargetManifest(context.Background(), "prod", "web-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byRef := map[string]targetManifestResource{}
+	for _, r := range status.Manifest.Resources {
+		byRef[r.Ref] = r
+	}
+	site := byRef["site/site-dyn"]
+	if site.Attributes["scheme"] != "https" || site.Attributes["domain"] != "portal.example.edu" || site.Attributes["path"] != "/" || site.Attributes["environment"] != "prod" {
+		t.Fatalf("site whitelisted string attributes lost when non-string attrs present: %+v", site)
+	}
+	for _, forbidden := range []string{"tier", "managed", "tags"} {
+		if _, exists := site.Attributes[forbidden]; exists {
+			t.Fatalf("unexpected non-whitelisted catalog attribute %q in manifest: %+v", forbidden, site.Attributes)
+		}
+	}
+	db := byRef["database/db-dyn"]
+	if db.Attributes["engine"] != "PostgreSQL" || db.Attributes["database"] != "orders" {
+		t.Fatalf("database whitelisted string attributes lost when non-string attrs present: %+v", db)
+	}
+	for _, forbidden := range []string{"host", "port", "replicas", "ha"} {
+		if _, exists := db.Attributes[forbidden]; exists {
+			t.Fatalf("database RES-01 privacy boundary breached for %q: %+v", forbidden, db.Attributes)
+		}
+	}
+}

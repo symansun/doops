@@ -1171,21 +1171,19 @@ func TestGatewayMySQLCopyCommandPreviewBucketsMatchTheRun(t *testing.T) {
 		t.Fatalf("preview dry run exit code = %d, err = %v, want 0; output:\n%s", code, err, out)
 	}
 	preview := gatewayMySQLCopyCommandDestinationOnly(t, out)
-	native, legacy := 0, 0
+	native := 0
 	for _, bucket := range preview {
 		switch bucket {
 		case gatewayCopyBucketNativeSchemaOnly:
 			native++
-		case gatewayCopyBucketLegacyDestinationOnly:
-			legacy++
 		default:
 			t.Fatalf("preview used unknown bucket %q", bucket)
 		}
 	}
-	if native == 0 || legacy != len(gatewayCopyLegacyTables) {
-		t.Fatalf("preview buckets native_schema_only=%d legacy_destination_only=%d, want >0 and %d; output:\n%s", native, legacy, len(gatewayCopyLegacyTables), out)
+	if native == 0 {
+		t.Fatalf("preview buckets native_schema_only=%d, want >0; output:\n%s", native, out)
 	}
-	wantSummary := fmt.Sprintf("destination_only=%d (native_schema_only=%d legacy_destination_only=%d)", len(preview), native, legacy)
+	wantSummary := fmt.Sprintf("destination_only=%d (native_schema_only=%d)", len(preview), native)
 	if !strings.Contains(out, wantSummary) {
 		t.Fatalf("preview summary is missing %q; output:\n%s", wantSummary, out)
 	}
@@ -1201,7 +1199,7 @@ func TestGatewayMySQLCopyCommandPreviewBucketsMatchTheRun(t *testing.T) {
 	if !reflect.DeepEqual(preview, run) {
 		t.Fatalf("dry-run and real-run destination-only buckets differ:\npreview=%v\nrun=%v\noutput:\n%s", preview, run, out)
 	}
-	if !strings.Contains(out, fmt.Sprintf("destination_only: total=%d (native_schema_only=%d legacy_destination_only=%d)", len(run), native, legacy)) {
+	if !strings.Contains(out, fmt.Sprintf("destination_only: total=%d (native_schema_only=%d)", len(run), native)) {
 		t.Fatalf("real run summary is missing the shared bucket counts; output:\n%s", out)
 	}
 	wantTables := gatewayMySQLCopyCommandNativeTables(t)
