@@ -13,6 +13,52 @@ import (
 	"time"
 )
 
+type agentResourceSyncStore interface {
+	AgentResourceSyncReady(ctx context.Context) bool
+	ReconcileAgentResources(ctx context.Context, agent *GatewayAgent, snapshot *agentResourceSnapshot, digest string) (targetManifestStatus, error)
+	SaveAgentResourceApplied(ctx context.Context, agent *GatewayAgent, revision uint64) error
+	RegisterObservedResource(ctx context.Context, auth TokenAuth, cluster, instance, ref string) error
+	ReadTargetManifest(ctx context.Context, cluster, instance string) (targetManifestStatus, error)
+}
+
+type sqlAgentResourceSyncStore struct {
+	s *GatewayStore
+}
+
+func resolveAgentResourceSyncStore(h *GatewayHub) agentResourceSyncStore {
+	rt := hubRuntimeStore(h)
+	if rs, ok := rt.(agentResourceSyncStore); ok {
+		return rs
+	}
+	if h != nil && h.store != nil {
+		return sqlAgentResourceSyncStore{s: h.store}
+	}
+	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
+		return sqlAgentResourceSyncStore{s: sqlStore}
+	}
+	return nil
+}
+
+func (r sqlAgentResourceSyncStore) AgentResourceSyncReady(ctx context.Context) bool {
+	return r.s != nil && r.s.agentResourceSyncReady(ctx)
+}
+
+func (r sqlAgentResourceSyncStore) ReconcileAgentResources(ctx context.Context, agent *GatewayAgent, snapshot *agentResourceSnapshot, digest string) (targetManifestStatus, error) {
+	return r.s.reconcileAgentResources(ctx, agent, snapshot, digest)
+}
+
+func (r sqlAgentResourceSyncStore) SaveAgentResourceApplied(ctx context.Context, agent *GatewayAgent, revision uint64) error {
+	return r.s.saveAgentResourceApplied(ctx, agent, revision)
+}
+
+func (r sqlAgentResourceSyncStore) RegisterObservedResource(ctx context.Context, auth TokenAuth, cluster, instance, ref string) error {
+	return r.s.registerObservedResource(ctx, auth, cluster, instance, ref)
+}
+
+func (r sqlAgentResourceSyncStore) ReadTargetManifest(ctx context.Context, cluster, instance string) (targetManifestStatus, error) {
+	return r.s.readTargetManifest(ctx, cluster, instance)
+}
+
 type gatewayAgentResourceSync struct {
 	mu             sync.Mutex
 	observed       *agentResourceSnapshot
@@ -59,7 +105,8 @@ func (h *GatewayHub) runAgentResourceSync(agent *GatewayAgent) {
 	if !agent.AgentResourceSync {
 		return
 	}
-	if h.store == nil || !h.store.agentResourceSyncReady(context.Background()) {
+	store := resolveAgentResourceSyncStore(h)
+	if store == nil || !store.AgentResourceSyncReady(context.Background()) {
 		log.Printf("[gateway] target resource sync disabled: apply agent_resource_sync migration and inventory prerequisites")
 		return
 	}
@@ -96,6 +143,10 @@ func (h *GatewayHub) syncAgentResources(ctx context.Context, agent *GatewayAgent
 	if !agent.AgentResourceSync {
 		return errResourceSyncUnsupported
 	}
+	store := resolveAgentResourceSyncStore(h)
+	if store == nil {
+		return errResourceSyncMigration
+	}
 	var heartbeat resourceHeartbeat
 	var observation *agentResourceSnapshot
 	if observe || sync.observed == nil {
@@ -115,7 +166,7 @@ func (h *GatewayHub) syncAgentResources(ctx context.Context, agent *GatewayAgent
 		}
 		observation = sync.observed
 	}
-	status, err := h.store.reconcileAgentResources(ctx, agent, observation, sync.digest)
+	status, err := store.ReconcileAgentResources(ctx, agent, observation, sync.digest)
 	if err != nil {
 		return err
 	}
@@ -142,7 +193,7 @@ func (h *GatewayHub) syncAgentResources(ctx context.Context, agent *GatewayAgent
 			return errTargetManifestUnavailable
 		}
 	}
-	if err := h.store.saveAgentResourceApplied(ctx, agent, manifest.Revision); err != nil {
+	if err := store.SaveAgentResourceApplied(ctx, agent, manifest.Revision); err != nil {
 		return err
 	}
 	agent.stateMu.Lock()
@@ -229,6 +280,10 @@ func (h *GatewayHub) targetManifestRequest(w http.ResponseWriter, r *http.Reques
 	if !h.targetStore.UserCanUseTarget(auth.UserID, req.Cluster, req.Instance) {
 		return targetManifestStatus{}, machineInventoryProblem{403, "inventory_forbidden", "当前账号无权使用该目标。"}
 	}
+	store := resolveAgentResourceSyncStore(h)
+	if store == nil {
+		return targetManifestStatus{}, machineInventoryProblem{http.StatusNotImplemented, "target_manifest_backend_unsupported", "target manifest backend unsupported"}
+	}
 	ctx := r.Context()
 	if req.Action == "refresh" {
 		agent := h.registry.Get(req.Cluster, req.Instance)
@@ -254,12 +309,12 @@ func (h *GatewayHub) targetManifestRequest(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	if req.Action == "register" {
-		if err := h.store.registerObservedResource(ctx, auth, req.Cluster, req.Instance, req.Ref); err != nil {
+		if err := store.RegisterObservedResource(ctx, auth, req.Cluster, req.Instance, req.Ref); err != nil {
 			return targetManifestStatus{}, err
 		}
 		h.notifyResourceCatalogChange()
 	}
-	return h.store.readTargetManifest(ctx, req.Cluster, req.Instance)
+	return store.ReadTargetManifest(ctx, req.Cluster, req.Instance)
 }
 
 func validManifestRef(ref string) bool {

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -577,11 +578,177 @@ func catalogVisiblePredicate(actor inventoryActor, userID string) (string, []any
 	return "((r.cluster='' AND r.created_by=?) OR (r.cluster<>'' AND EXISTS(SELECT 1 FROM grants g WHERE g.user_id=? AND g.cluster IN ('*',r.cluster) AND g.instance IN ('*',r.instance))))", []any{userID, userID}
 }
 
+type resourceCatalogStore interface {
+	ListCatalogRows(ctx context.Context, auth TokenAuth, kind string, pluginSchema *SkillPluginCatalogSchema) ([]catalogRow, error)
+	MutateCatalogRow(ctx context.Context, auth TokenAuth, op string, row catalogRow, stored catalogStoredValues, identity string) error
+	QueryCatalogDetailsForTarget(ctx context.Context, cluster, instance string, kinds []string) (map[string][]map[string]string, error)
+}
+
+type sqlResourceCatalogStore struct {
+	s *GatewayStore
+}
+
+func resolveResourceCatalogStore(h *GatewayHub) resourceCatalogStore {
+	rt := hubRuntimeStore(h)
+	if cs, ok := rt.(resourceCatalogStore); ok {
+		return cs
+	}
+	if h != nil && h.store != nil {
+		return sqlResourceCatalogStore{s: h.store}
+	}
+	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
+		return sqlResourceCatalogStore{s: sqlStore}
+	}
+	return nil
+}
+
+func (r sqlResourceCatalogStore) ListCatalogRows(ctx context.Context, a TokenAuth, kind string, pluginSchema *SkillPluginCatalogSchema) ([]catalogRow, error) {
+	tx, err := r.s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	actor, err := resolveInventoryActor(ctx, tx, a)
+	if err != nil {
+		return nil, err
+	}
+	visSQL, visArgs := catalogVisiblePredicate(actor, a.UserID)
+	qArgs := append([]any{kind}, visArgs...)
+	rows, err := tx.QueryContext(ctx, "SELECT r.id,r.kind,r.name,r.environment,r.cluster,r.instance,r.details,r.revision FROM inventory_resource_catalog r WHERE r.kind=? AND "+visSQL+" ORDER BY r.name,r.id", qArgs...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []catalogRow{}
+	for rows.Next() {
+		var item catalogRow
+		var details []byte
+		if err = rows.Scan(&item.ID, &item.Kind, &item.Name, &item.Environment, &item.Cluster, &item.Instance, &details, &item.Revision); err != nil {
+			break
+		}
+		stored, parseErr := catalogStoredValuesFromJSON(details, item.Kind, pluginSchema)
+		if parseErr != nil {
+			err = parseErr
+			break
+		}
+		item.Details = stored.Details
+		item.Attributes = stored.Attributes
+		out = append(out, item)
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r sqlResourceCatalogStore) MutateCatalogRow(ctx context.Context, a TokenAuth, op string, row catalogRow, stored catalogStoredValues, identity string) error {
+	return r.s.catalogChange(ctx, a, "asset:catalog:"+op, func(tx *sql.Tx) error {
+		actor, e := resolveInventoryActor(ctx, tx, a)
+		if e != nil {
+			return e
+		}
+		if op != "create" {
+			var c, i string
+			visSQL, visArgs := catalogVisiblePredicate(actor, a.UserID)
+			qArgs := append([]any{row.ID, row.Kind, row.Revision}, visArgs...)
+			e := tx.QueryRowContext(ctx, "SELECT r.cluster,r.instance FROM inventory_resource_catalog r WHERE r.id=? AND r.kind=? AND r.revision=? AND "+visSQL, qArgs...).Scan(&c, &i)
+			if e == sql.ErrNoRows {
+				return assetIssue(409, "record_conflict")
+			}
+			if e != nil {
+				return e
+			}
+			if op == "delete" {
+				_, e = tx.Exec("DELETE FROM inventory_resource_catalog WHERE id=?", row.ID)
+				return e
+			}
+			if c != "" && (c != row.Cluster || i != row.Instance) {
+				return assetIssue(409, "asset_target_immutable")
+			}
+		}
+		if row.Cluster != "" {
+			var exists bool
+			if e := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM agent_status s WHERE s.cluster=? AND s.instance=?)", row.Cluster, row.Instance).Scan(&exists); e != nil {
+				return e
+			}
+			ok := false
+			if exists {
+				ok, e = actor.canUseTarget(ctx, tx, row.Cluster, row.Instance)
+				if e != nil {
+					return e
+				}
+			}
+			if !ok {
+				return assetIssue(403, "inventory_forbidden")
+			}
+		}
+		b, _ := json.Marshal(catalogStoredValuesMap(stored))
+		var res sql.Result
+		if op == "create" {
+			res, e = tx.Exec(gatewayUpsertSQL(gatewayUpsert{insert: "INSERT INTO inventory_resource_catalog(id,kind,cluster,instance,created_by,name,environment,details,identity_key,revision) VALUES(?,?,?,?,?,?,?,?,?,1)", doNothing: true}), row.ID, row.Kind, row.Cluster, row.Instance, a.UserID, row.Name, row.Environment, string(b), identity)
+		} else {
+			res, e = tx.Exec(gatewayUpdateIgnoreSQL(gatewayDialect(), "inventory_resource_catalog SET cluster=?,instance=?,name=?,environment=?,details=?,identity_key=?,revision=revision+1 WHERE id=?"), row.Cluster, row.Instance, row.Name, row.Environment, string(b), identity, row.ID)
+		}
+		if e != nil {
+			return e
+		}
+		n, e := res.RowsAffected()
+		if e == nil && n != 1 {
+			return assetIssue(409, "asset_identity_exists")
+		}
+		return e
+	})
+}
+
+func (r sqlResourceCatalogStore) QueryCatalogDetailsForTarget(ctx context.Context, cluster, instance string, kinds []string) (map[string][]map[string]string, error) {
+	if r.s == nil || len(kinds) == 0 || !r.s.tableExists(ctx, "inventory_resource_catalog") {
+		return nil, nil
+	}
+	sortedKinds := append([]string(nil), kinds...)
+	sort.Strings(sortedKinds)
+	placeholders := strings.TrimRight(strings.Repeat("?,", len(sortedKinds)), ",")
+	args := make([]any, 0, len(sortedKinds)+2)
+	args = append(args, cluster, instance)
+	for _, k := range sortedKinds {
+		args = append(args, k)
+	}
+	rows, err := r.s.db.QueryContext(ctx,
+		`SELECT kind, details FROM inventory_resource_catalog WHERE cluster=? AND instance=? AND kind IN (`+placeholders+`) ORDER BY kind, id LIMIT 160`,
+		args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	detailsByKind := make(map[string][]map[string]string, len(sortedKinds))
+	for rows.Next() {
+		var kind string
+		var rawDetails []byte
+		if rows.Scan(&kind, &rawDetails) != nil {
+			continue
+		}
+		var d map[string]string
+		if json.Unmarshal(rawDetails, &d) != nil {
+			continue
+		}
+		detailsByKind[kind] = append(detailsByKind[kind], d)
+	}
+	return detailsByKind, nil
+}
+
 func (h *GatewayHub) HandleResourceCatalog(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	a, err := h.authenticateUser(r)
 	if err != nil {
 		h.writeUserAuthError(w, r, err)
+		return
+	}
+	store := resolveResourceCatalogStore(h)
+	if store == nil {
+		catalogHTTP(w, nil, assetIssue(http.StatusNotImplemented, "asset_catalog_backend_unsupported"))
 		return
 	}
 	ctx := r.Context()
@@ -597,44 +764,7 @@ func (h *GatewayHub) HandleResourceCatalog(w http.ResponseWriter, r *http.Reques
 				return
 			}
 		}
-		tx, err := h.store.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-		if err != nil {
-			catalogHTTP(w, nil, err)
-			return
-		}
-		defer tx.Rollback()
-		actor, err := resolveInventoryActor(ctx, tx, a)
-		if err != nil {
-			catalogHTTP(w, nil, err)
-			return
-		}
-		visSQL, visArgs := catalogVisiblePredicate(actor, a.UserID)
-		qArgs := append([]any{kind}, visArgs...)
-		rows, err := tx.QueryContext(ctx, "SELECT r.id,r.kind,r.name,r.environment,r.cluster,r.instance,r.details,r.revision FROM inventory_resource_catalog r WHERE r.kind=? AND "+visSQL+" ORDER BY r.name,r.id", qArgs...)
-		if err != nil {
-			catalogHTTP(w, nil, err)
-			return
-		}
-		defer rows.Close()
-		out := []catalogRow{}
-		for rows.Next() {
-			var item catalogRow
-			var details []byte
-			if err = rows.Scan(&item.ID, &item.Kind, &item.Name, &item.Environment, &item.Cluster, &item.Instance, &details, &item.Revision); err != nil {
-				break
-			}
-			stored, parseErr := catalogStoredValuesFromJSON(details, item.Kind, pluginSchema)
-			if parseErr != nil {
-				err = parseErr
-				break
-			}
-			item.Details = stored.Details
-			item.Attributes = stored.Attributes
-			out = append(out, item)
-		}
-		if err == nil {
-			err = rows.Err()
-		}
+		out, err := store.ListCatalogRows(ctx, a, kind, pluginSchema)
 		catalogHTTP(w, map[string]any{"records": out}, err)
 	case "POST":
 		var req struct {
@@ -682,62 +812,7 @@ func (h *GatewayHub) HandleResourceCatalog(w http.ResponseWriter, r *http.Reques
 		if req.Op == "create" {
 			req.ID = randomHex(16)
 		}
-		err = h.store.catalogChange(ctx, a, "asset:catalog:"+req.Op, func(tx *sql.Tx) error {
-			actor, e := resolveInventoryActor(ctx, tx, a)
-			if e != nil {
-				return e
-			}
-			if req.Op != "create" {
-				var c, i string
-				visSQL, visArgs := catalogVisiblePredicate(actor, a.UserID)
-				qArgs := append([]any{req.ID, req.Kind, req.Revision}, visArgs...)
-				e := tx.QueryRowContext(ctx, "SELECT r.cluster,r.instance FROM inventory_resource_catalog r WHERE r.id=? AND r.kind=? AND r.revision=? AND "+visSQL, qArgs...).Scan(&c, &i)
-				if e == sql.ErrNoRows {
-					return assetIssue(409, "record_conflict")
-				}
-				if e != nil {
-					return e
-				}
-				if req.Op == "delete" {
-					_, e = tx.Exec("DELETE FROM inventory_resource_catalog WHERE id=?", req.ID)
-					return e
-				}
-				if c != "" && (c != req.Cluster || i != req.Instance) {
-					return assetIssue(409, "asset_target_immutable")
-				}
-			}
-			if req.Cluster != "" {
-				var exists bool
-				if e := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM agent_status s WHERE s.cluster=? AND s.instance=?)", req.Cluster, req.Instance).Scan(&exists); e != nil {
-					return e
-				}
-				ok := false
-				if exists {
-					ok, e = actor.canUseTarget(ctx, tx, req.Cluster, req.Instance)
-					if e != nil {
-						return e
-					}
-				}
-				if !ok {
-					return assetIssue(403, "inventory_forbidden")
-				}
-			}
-			b, _ := json.Marshal(catalogStoredValuesMap(stored))
-			var res sql.Result
-			if req.Op == "create" {
-				res, e = tx.Exec(gatewayUpsertSQL(gatewayUpsert{insert: "INSERT INTO inventory_resource_catalog(id,kind,cluster,instance,created_by,name,environment,details,identity_key,revision) VALUES(?,?,?,?,?,?,?,?,?,1)", doNothing: true}), req.ID, req.Kind, req.Cluster, req.Instance, a.UserID, req.Name, req.Environment, string(b), identity)
-			} else {
-				res, e = tx.Exec(gatewayUpdateIgnoreSQL(gatewayDialect(), "inventory_resource_catalog SET cluster=?,instance=?,name=?,environment=?,details=?,identity_key=?,revision=revision+1 WHERE id=?"), req.Cluster, req.Instance, req.Name, req.Environment, string(b), identity, req.ID)
-			}
-			if e != nil {
-				return e
-			}
-			n, e := res.RowsAffected()
-			if e == nil && n != 1 {
-				return assetIssue(409, "asset_identity_exists")
-			}
-			return e
-		})
+		err = store.MutateCatalogRow(ctx, a, req.Op, req.catalogRow, stored, identity)
 		catalogHTTP(w, map[string]string{"id": req.ID}, err)
 	default:
 		catalogHTTP(w, nil, assetIssue(405, "method_not_allowed"))

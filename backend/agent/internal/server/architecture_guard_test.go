@@ -291,8 +291,6 @@ func receiverBaseTypeName(expr ast.Expr) string {
 func TestArchitectureGatewayHubSQLStoreBoundary(t *testing.T) {
 	allowed := map[string]bool{
 		"agent_asset_scope.go":          true,
-		"agent_resource_sync.go":        true,
-		"asset_catalog.go":              true,
 		"asset_coverage.go":             true,
 		"asset_dashboard.go":            true,
 		"asset_monitor.go":              true,
@@ -312,7 +310,6 @@ func TestArchitectureGatewayHubSQLStoreBoundary(t *testing.T) {
 		"monitor_engine_runner.go":      true,
 		"monitor_engine_store.go":       true,
 		"monitor_ssh_machines.go":       true,
-		"plugin_catalog_inputs.go":      true,
 	}
 
 	entries, err := os.ReadDir(".")

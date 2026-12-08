@@ -1,7 +1,7 @@
 [
   {
     "file": "agent_resource_execution.go",
-    "func": "pinExecutionManifest",
+    "func": "RecordAgentResourceAudit",
     "occurrence": 1,
     "category": "count",
     "same_value_possible": false,
@@ -21,7 +21,7 @@
   },
   {
     "file": "asset_catalog.go",
-    "func": "HandleResourceCatalog",
+    "func": "MutateCatalogRow",
     "occurrence": 1,
     "category": "count",
     "same_value_possible": false,

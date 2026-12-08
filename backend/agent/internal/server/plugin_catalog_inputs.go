@@ -13,7 +13,6 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"net/url"
 	"sort"
 	"strings"
@@ -173,14 +172,14 @@ func declaredCatalogInputsForSkill(sk platformSkillRecord) []string {
 	return out
 }
 
-// resolveCatalogInputsForTarget performs a single batched SQL query across the
-// target's inventory_resource_catalog rows for all requested Core catalog keys.
+// resolveCatalogInputsForTarget performs a single batched query across the
+// target's catalog entries for all requested Core catalog keys.
 func (h *GatewayHub) resolveCatalogInputsForTarget(
 	ctx context.Context,
 	cluster, instance string,
 	inputKeys []string,
 ) (map[string]string, map[string]int) {
-	if h == nil || h.store == nil || len(inputKeys) == 0 || !h.store.tableExists(ctx, "inventory_resource_catalog") {
+	if resolveResourceCatalogStore(h) == nil || len(inputKeys) == 0 {
 		return nil, nil
 	}
 	specs := make([]catalogInputSpec, 0, len(inputKeys))
@@ -208,7 +207,7 @@ func (h *GatewayHub) resolvePluginCatalogSchemaInputs(
 	sk platformSkillRecord,
 	target monitorTargetRef,
 ) (map[string]string, map[string]int) {
-	if h == nil || h.store == nil || sk.Scope != "system" || !h.store.tableExists(ctx, "inventory_resource_catalog") {
+	if resolveResourceCatalogStore(h) == nil || sk.Scope != "system" {
 		return nil, nil
 	}
 	manifest := decodeStoredSkillUIManifest(sk.UIManifestJSON)
@@ -268,33 +267,13 @@ func (h *GatewayHub) queryCatalogSpecsForTarget(
 	kinds []string,
 	specs []catalogInputSpec,
 ) (map[string]string, map[string]int) {
-	sort.Strings(kinds)
-	placeholders := strings.TrimRight(strings.Repeat("?,", len(kinds)), ",")
-	args := make([]any, 0, len(kinds)+2)
-	args = append(args, cluster, instance)
-	for _, k := range kinds {
-		args = append(args, k)
-	}
-	rows, err := h.store.db.QueryContext(ctx,
-		`SELECT kind, details FROM inventory_resource_catalog WHERE cluster=? AND instance=? AND kind IN (`+placeholders+`) ORDER BY kind, id LIMIT 160`,
-		args...)
-	if err != nil {
+	store := resolveResourceCatalogStore(h)
+	if store == nil {
 		return nil, nil
 	}
-	defer rows.Close()
-
-	detailsByKind := make(map[string][]map[string]string, len(kinds))
-	for rows.Next() {
-		var kind string
-		var rawDetails []byte
-		if rows.Scan(&kind, &rawDetails) != nil {
-			continue
-		}
-		var d map[string]string
-		if json.Unmarshal(rawDetails, &d) != nil {
-			continue
-		}
-		detailsByKind[kind] = append(detailsByKind[kind], d)
+	detailsByKind, err := store.QueryCatalogDetailsForTarget(ctx, cluster, instance, kinds)
+	if err != nil {
+		return nil, nil
 	}
 
 	env := make(map[string]string, len(specs))

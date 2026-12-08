@@ -357,6 +357,18 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 				Keys:    bson.D{{Key: "repo.identity_key", Value: 1}},
 				Options: options.Index().SetName("image_repo_identity_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inventory_image_repository"}}),
 			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "catalog.id", Value: 1}},
+				Options: options.Index().SetName("catalog_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inventory_resource_catalog"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "catalog.kind", Value: 1}, {Key: "catalog.cluster", Value: 1}, {Key: "catalog.instance", Value: 1}, {Key: "catalog.identity_key", Value: 1}},
+				Options: options.Index().SetName("catalog_identity_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inventory_resource_catalog"}, {Key: "catalog.cluster", Value: bson.D{{Key: "$gt", Value: ""}}}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "catalog.kind", Value: 1}, {Key: "catalog.created_by", Value: 1}, {Key: "catalog.identity_key", Value: 1}},
+				Options: options.Index().SetName("catalog_pending_identity_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inventory_resource_catalog"}, {Key: "catalog.cluster", Value: ""}}),
+			},
 		)
 	case "credentials":
 		models = append(models,
@@ -495,6 +507,10 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 			mongo.IndexModel{
 				Keys:    bson.D{{Key: "metric.skill", Value: 1}, {Key: "metric.key", Value: 1}, {Key: "observed_at_ms", Value: -1}},
 				Options: options.Index().SetName("inspection_metric_skill_key_time").SetPartialFilterExpression(bson.D{{Key: "kind", Value: "inspection_metric_point"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "target.cluster", Value: 1}, {Key: "target.instance", Value: 1}, {Key: "obs.kind", Value: 1}, {Key: "obs.key", Value: 1}},
+				Options: options.Index().SetName("agent_observation_key_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "agent_observation"}}),
 			},
 		)
 	case "executions":
