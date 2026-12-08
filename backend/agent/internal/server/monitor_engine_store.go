@@ -800,13 +800,27 @@ func (s *GatewayStore) filterVisibleMonitorSchedules(auth TokenAuth, isAdmin boo
 }
 
 func filterVisibleMonitorSchedulesWithTargetStore(ts targetPersistence, auth TokenAuth, isAdmin bool, schedules []monitorScheduleRecord) []monitorScheduleRecord {
-	if isAdmin || ts == nil {
-		if isAdmin {
-			return schedules
-		}
+	if isAdmin {
+		return schedules
+	}
+	if ts == nil {
 		return []monitorScheduleRecord{}
 	}
+	if filter, ok := ts.(interface {
+		filterVisibleMonitorSchedules(TokenAuth, bool, []monitorScheduleRecord) []monitorScheduleRecord
+	}); ok {
+		return filter.filterVisibleMonitorSchedules(auth, isAdmin, schedules)
+	}
 	hasAnyGrant := ts.UserCanUseTarget(auth.UserID, "*", "*")
+	if !hasAnyGrant {
+		if gl, ok := ts.(interface {
+			ListGrants(string) ([]StoredGrant, error)
+		}); ok {
+			if grants, err := gl.ListGrants(auth.UserID); err == nil && len(grants) > 0 {
+				hasAnyGrant = true
+			}
+		}
+	}
 	if !hasAnyGrant {
 		if statuses, err := ts.ListAgentStatus(); err == nil {
 			for _, st := range statuses {
@@ -817,6 +831,7 @@ func filterVisibleMonitorSchedulesWithTargetStore(ts targetPersistence, auth Tok
 			}
 		}
 	}
+	ms, hasMonitorStore := ts.(monitorPersistence)
 	visible := make([]monitorScheduleRecord, 0, len(schedules))
 	for _, sc := range schedules {
 		if sc.ScopeMode == "targets" {
@@ -837,6 +852,19 @@ func filterVisibleMonitorSchedulesWithTargetStore(ts targetPersistence, auth Tok
 			continue
 		}
 		sc.CreatedBy = ""
+		if sc.LastRunID != "" && hasMonitorStore {
+			if _, items, err := ms.GetMonitorRunDetail(context.Background(), auth, sc.LastRunID); err != nil || len(items) == 0 {
+				sc.LastRunID = ""
+				sc.LastStatus = ""
+			} else {
+				projected := projectMonitorRunForVisibleItems(monitorRunRecord{
+					ID:           sc.LastRunID,
+					TotalTargets: -1,
+					TotalAssets:  -1,
+				}, items)
+				sc.LastStatus = projected.Status
+			}
+		}
 		visible = append(visible, sc)
 	}
 	return visible
