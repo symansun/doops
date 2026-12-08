@@ -314,10 +314,16 @@ func (s *GatewayStore) monitorRetentionExpiredRunIDs(cutoffMs int64, limit int) 
 // throttle window has elapsed. force=true is the hourly fallback and always
 // scans. Both share one mutex so concurrent callers never prune in parallel.
 func (s *GatewayStore) PruneMonitorRetention(now time.Time, policy monitorRetentionPolicy, force bool) monitorRetentionResult {
-	var result monitorRetentionResult
 	if s == nil || s.db == nil {
-		return result
+		return monitorRetentionResult{}
 	}
+	return runMonitorRetentionWithGate(now, policy, force, func() monitorRetentionResult {
+		return s.pruneMonitorRetentionLocked(now, policy)
+	})
+}
+
+func runMonitorRetentionWithGate(now time.Time, policy monitorRetentionPolicy, force bool, fn func() monitorRetentionResult) monitorRetentionResult {
+	var result monitorRetentionResult
 	if !monitorRetentionGate.mu.TryLock() {
 		result.SkippedBusy = true
 		return result
@@ -346,7 +352,7 @@ func (s *GatewayStore) PruneMonitorRetention(now time.Time, policy monitorRetent
 		monitorRetentionGate.lastMs.Store(nowMs)
 		monitorRetentionGate.skipAnnounced.Store(false)
 	}
-	return s.pruneMonitorRetentionLocked(now, policy)
+	return fn()
 }
 
 func (s *GatewayStore) pruneMonitorRetentionLocked(now time.Time, policy monitorRetentionPolicy) monitorRetentionResult {
@@ -461,8 +467,9 @@ func (s *GatewayStore) pruneMonitorRetentionMetrics(cutoffMs int64) int64 {
 // maybePruneMonitorRetention is the post-run trigger. It is throttled and
 // returns silently inside the window.
 func (h *GatewayHub) maybePruneMonitorRetention() {
-	if h == nil || h.store == nil {
+	rt := hubRuntimeStore(h)
+	if rt == nil {
 		return
 	}
-	h.store.PruneMonitorRetention(time.Now().UTC(), monitorRetentionPolicyFromEnv(), false)
+	rt.PruneMonitorRetention(time.Now().UTC(), monitorRetentionPolicyFromEnv(), false)
 }

@@ -233,7 +233,10 @@ func (s *GatewayStore) removeMonitorArtifactDir(relDir string) {
 // removeMonitorArtifactDirErr is the retention path: it reports why a payload
 // directory survived so the scan can log it instead of failing silently.
 func (s *GatewayStore) removeMonitorArtifactDirErr(relDir string) error {
-	root := s.monitorArtifactRoot()
+	return removeMonitorArtifactDirAtRootErr(s.monitorArtifactRoot(), relDir)
+}
+
+func removeMonitorArtifactDirAtRootErr(root, relDir string) error {
 	if root == "" {
 		return errMonitorArtifactStorageDisabled
 	}

@@ -105,9 +105,18 @@ func (h *GatewayHub) HandleEdgeConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cluster and instance are required", http.StatusBadRequest)
 		return
 	}
-	enrollment, err := h.store.VerifyEdgeEnrollment(bearerToken(r), cluster, instance)
+	rt := hubRuntimeStore(h)
+	if rt == nil {
+		writeDoopsError(w, http.StatusServiceUnavailable, "", doopsErrorResponse{
+			Error:   "edge_enrollment_unavailable",
+			Code:    "edge_enrollment_unavailable",
+			Message: "Edge enrollment requires initialized store",
+		})
+		return
+	}
+	enrollment, err := rt.VerifyEdgeEnrollment(bearerToken(r), cluster, instance)
 	if err != nil {
-		recordAgentConnectRejected(h.store, h.opts.ConsoleForwardSecret, h.securityAudit, r, "edge", cluster, instance, "edge_enrollment_auth_failed")
+		recordAgentConnectRejected(rt, h.opts.ConsoleForwardSecret, h.securityAudit, r, "edge", cluster, instance, "edge_enrollment_auth_failed")
 		writeDoopsError(w, http.StatusUnauthorized, `Bearer realm="doops-edge"`, doopsErrorResponse{
 			Error:      "unauthorized",
 			Code:       "edge_enrollment_auth_failed",

@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -12,6 +14,7 @@ type edgeRoutePersistence interface {
 	LoadEdgeRouteSnapshot() (*edgeRouteSnapshot, error)
 	MarkEdgeAgentOnline(cluster, instance, remote string, sessions int, generation uint64) error
 	MarkEdgeAgentOffline(cluster, instance string, sessions int) error
+	VerifyEdgeEnrollment(token, cluster, instance string) (EdgeEnrollment, error)
 }
 
 type executionPersistence interface {
@@ -73,6 +76,46 @@ type GatewayRuntimeStore interface {
 	ListAgentEnrollments() ([]AgentEnrollment, error)
 	CreateAgentEnrollment(cluster, instance string) (CreatedAgentEnrollment, error)
 	RevokeAgentEnrollment(id string) error
+	PruneOfflineAgentStatus(now time.Time) (int64, error)
+	PruneMonitorRetention(now time.Time, policy monitorRetentionPolicy, force bool) monitorRetentionResult
+}
+
+func hubRuntimeStore(h *GatewayHub) GatewayRuntimeStore {
+	if h == nil {
+		return nil
+	}
+	if h.lifecycleStore != nil {
+		return h.lifecycleStore
+	}
+	if h.store != nil {
+		return h.store
+	}
+	return nil
+}
+
+var errSQLStoreRequired = errors.New("sql_store_required")
+
+func writeSQLStoreUnsupported(w http.ResponseWriter, code string) {
+	writeDoopsError(w, http.StatusNotImplemented, "", doopsErrorResponse{
+		Error:   code,
+		Code:    code,
+		Message: "该历史 SQL 观测/资产接口尚未迁移至当前非 SQL 存储后端",
+	})
+}
+
+func requireSQLStoreRoute(h *GatewayHub, code string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if h.store != nil {
+			next(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		if _, err := h.authenticateUser(r); err != nil {
+			h.writeUserAuthError(w, r, err)
+			return
+		}
+		writeSQLStoreUnsupported(w, code)
+	}
 }
 
 func (s *GatewayStore) CloseStore() error {

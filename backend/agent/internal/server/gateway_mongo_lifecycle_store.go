@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -1228,6 +1230,326 @@ func (s *MongoGatewayStore) UnresolvedExecutions(cluster, instance string) ([]Au
 		events = append(events, ev)
 	}
 	return events, cursor.Err()
+}
+
+func (s *MongoGatewayStore) monitorArtifactRoot() string {
+	if s == nil || s.dataDir == "" || s.dataDir == "." {
+		return ""
+	}
+	return filepath.Join(s.dataDir, "artifacts")
+}
+
+// VerifyEdgeEnrollment validates a plaintext Edge enrollment secret against the
+// targets collection and lazily upgrades legacy bcrypt hashes.
+func (s *MongoGatewayStore) VerifyEdgeEnrollment(token, cluster, instance string) (EdgeEnrollment, error) {
+	if s == nil || s.database == nil {
+		return EdgeEnrollment{}, ErrUnauthorized
+	}
+	token = strings.TrimSpace(token)
+	cluster = strings.TrimSpace(cluster)
+	instance = strings.TrimSpace(instance)
+	if token == "" || cluster == "" || instance == "" {
+		return EdgeEnrollment{}, ErrUnauthorized
+	}
+	id := edgeEnrollmentIDFromPlaintext(token)
+	if id == "" {
+		return EdgeEnrollment{}, ErrUnauthorized
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	var doc mongoTargetAggregateDoc
+	err := s.Collection("targets").FindOne(ctx, bson.D{
+		{Key: "kind", Value: "edge_enrollment"},
+		{Key: "enrollment.id", Value: id},
+	}).Decode(&doc)
+	if err != nil {
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return EdgeEnrollment{}, ErrUnauthorized
+		}
+		return EdgeEnrollment{}, err
+	}
+	rec := doc.Enrollment
+	if rec.RevokedAt != "" || rec.Cluster != cluster || rec.Instance != instance {
+		return EdgeEnrollment{}, ErrUnauthorized
+	}
+	switch {
+	case isTokenFastHash(rec.Hash):
+		if !hmac.Equal([]byte(rec.Hash), []byte(tokenFastHash(token))) {
+			return EdgeEnrollment{}, ErrUnauthorized
+		}
+	case isLegacyTokenHash(rec.Hash):
+		if bcrypt.CompareHashAndPassword([]byte(rec.Hash), tokenPassword(token)) != nil {
+			return EdgeEnrollment{}, ErrUnauthorized
+		}
+		_, _ = s.Collection("targets").UpdateOne(
+			ctx,
+			bson.D{
+				{Key: "kind", Value: "edge_enrollment"},
+				{Key: "enrollment.id", Value: rec.ID},
+				{Key: "enrollment.hash", Value: rec.Hash},
+			},
+			bson.D{{Key: "$set", Value: bson.D{
+				{Key: "enrollment.hash", Value: tokenFastHash(token)},
+				{Key: "updated_at", Value: formatTime(time.Now().UTC())},
+			}}},
+		)
+	default:
+		return EdgeEnrollment{}, ErrUnauthorized
+	}
+	createdAt, _ := parseTime(rec.CreatedAt)
+	return EdgeEnrollment{
+		ID:        rec.ID,
+		Cluster:   rec.Cluster,
+		Instance:  rec.Instance,
+		Prefix:    rec.Prefix,
+		CreatedAt: createdAt,
+	}, nil
+}
+
+// PruneOfflineAgentStatus removes expired offline agent_status records,
+// connection events, load samples, and triggers monitor history retention.
+func (s *MongoGatewayStore) PruneOfflineAgentStatus(now time.Time) (int64, error) {
+	if s == nil || s.database == nil {
+		return 0, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	agents, err := s.ListAgentStatus()
+	if err != nil {
+		return 0, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var deleted int64
+	for _, agent := range agents {
+		if !offlineInstanceExpired(agent, now) {
+			continue
+		}
+		res, delErr := s.Collection("targets").DeleteOne(ctx, bson.D{
+			{Key: "kind", Value: "agent_status"},
+			{Key: "target.cluster", Value: agent.Cluster},
+			{Key: "target.instance", Value: agent.Instance},
+			{Key: "status", Value: "offline"},
+		})
+		if delErr != nil {
+			return deleted, delErr
+		}
+		deleted += res.DeletedCount
+	}
+	connCutoff := now.UTC().Add(-offlineInstanceRetention()).UnixMilli()
+	if _, err := s.Collection("targets").DeleteMany(ctx, bson.D{
+		{Key: "kind", Value: "agent_connection_event"},
+		{Key: "event.occurred_at_ms", Value: bson.D{{Key: "$lt", Value: connCutoff}}},
+	}); err != nil {
+		slog.Warn("could not prune mongodb agent connection events", "error", err)
+	}
+	loadCutoff := now.UTC().Add(-timeouts.PlatformLoadSampleRetention).UnixMilli()
+	if _, err := s.Collection("observations").DeleteMany(ctx, bson.D{
+		{Key: "kind", Value: "platform_load_sample"},
+		{Key: "sample.at_ms", Value: bson.D{{Key: "$lt", Value: loadCutoff}}},
+	}); err != nil {
+		slog.Warn("could not prune mongodb platform load samples", "error", err)
+	}
+	s.PruneMonitorRetention(now, monitorRetentionPolicyFromEnv(), true)
+	return deleted, nil
+}
+
+// PruneMonitorRetention applies the artifact and metric retention policy on
+// MongoDB using the shared process throttle gate.
+func (s *MongoGatewayStore) PruneMonitorRetention(now time.Time, policy monitorRetentionPolicy, force bool) monitorRetentionResult {
+	if s == nil || s.database == nil {
+		return monitorRetentionResult{}
+	}
+	return runMonitorRetentionWithGate(now, policy, force, func() monitorRetentionResult {
+		return s.pruneMongoMonitorRetentionLocked(now, policy)
+	})
+}
+
+func (s *MongoGatewayStore) pruneMongoMonitorRetentionLocked(now time.Time, policy monitorRetentionPolicy) monitorRetentionResult {
+	var result monitorRetentionResult
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	protected, err := s.mongoProtectedMonitorRuns(ctx, policy.KeepRuns)
+	if err != nil {
+		log.Printf("[gateway] mongodb monitor retention skipped: protected-run lookup failed: %v", err)
+		return result
+	}
+	expired, err := s.mongoExpiredMonitorRunIDs(ctx, policy.artifactCutoffMs(now), monitorRetentionRunsPerScan)
+	if err != nil {
+		log.Printf("[gateway] mongodb monitor retention skipped: expired-run lookup failed: %v", err)
+		return result
+	}
+	runsCol := s.Collection("runs")
+	artifactRoot := s.monitorArtifactRoot()
+	for _, runID := range expired {
+		if protected[runID] {
+			continue
+		}
+		if dirs, dirErr := s.mongoMonitorRunArtifactDirs(ctx, runID); dirErr == nil {
+			for _, dir := range dirs {
+				if artifactRoot == "" {
+					continue
+				}
+				if rmErr := removeMonitorArtifactDirAtRootErr(artifactRoot, dir); rmErr != nil {
+					result.DirFailures++
+					log.Printf("[gateway] mongodb monitor retention run %s: remove artifact dir %s failed: %v", runID, dir, rmErr)
+					continue
+				}
+				result.DirsRemoved++
+			}
+		}
+		var itemsDeleted, runsDeleted int64
+		txErr := s.WithTransaction(ctx, func(txCtx context.Context) error {
+			itemsRes, err := runsCol.DeleteMany(txCtx, bson.D{
+				{Key: "kind", Value: "monitor_run_item"},
+				{Key: "item.run_id", Value: runID},
+			})
+			if err != nil {
+				return err
+			}
+			runRes, err := runsCol.DeleteOne(txCtx, bson.D{
+				{Key: "kind", Value: "monitor_run"},
+				{Key: "run.id", Value: runID},
+				{Key: "run.status", Value: bson.D{{Key: "$ne", Value: "running"}}},
+			})
+			if err != nil {
+				return err
+			}
+			itemsDeleted = itemsRes.DeletedCount
+			runsDeleted = runRes.DeletedCount
+			return nil
+		})
+		if txErr != nil {
+			log.Printf("[gateway] mongodb monitor retention run %s: delete failed: %v", runID, txErr)
+			continue
+		}
+		result.ItemsDeleted += itemsDeleted
+		result.RunsDeleted += int(runsDeleted)
+	}
+	if cutoffMs := policy.artifactCutoffMs(now); cutoffMs > 0 {
+		if _, err := runsCol.DeleteMany(ctx, bson.D{
+			{Key: "kind", Value: "monitor_resource_snapshot"},
+			{Key: "snap.collected_at_ms", Value: bson.D{{Key: "$lt", Value: cutoffMs}}},
+		}); err != nil {
+			log.Printf("[gateway] mongodb monitor retention: snapshot prune failed: %v", err)
+		}
+	}
+	if cutoffMs := policy.metricCutoffMs(now); cutoffMs > 0 {
+		res, err := s.Collection("observations").DeleteMany(ctx, bson.D{
+			{Key: "kind", Value: "inspection_metric_point"},
+			{Key: "observed_at_ms", Value: bson.D{{Key: "$lt", Value: cutoffMs}}},
+		})
+		if err != nil {
+			log.Printf("[gateway] mongodb monitor retention: metric prune failed: %v", err)
+		} else {
+			result.MetricsDeleted = res.DeletedCount
+		}
+	}
+	return result
+}
+
+func (s *MongoGatewayStore) mongoProtectedMonitorRuns(ctx context.Context, keepRuns int) (map[string]bool, error) {
+	if keepRuns <= 0 {
+		keepRuns = defaultMonitorArtifactKeepRuns
+	}
+	protected := map[string]bool{}
+	cursor, err := s.Collection("runs").Find(
+		ctx,
+		bson.D{{Key: "kind", Value: "monitor_run"}},
+		options.Find().
+			SetSort(bson.D{{Key: "run.started_at_ms", Value: -1}, {Key: "run.id", Value: -1}}).
+			SetProjection(bson.D{
+				{Key: "run.id", Value: 1},
+				{Key: "run.schedule_id", Value: 1},
+				{Key: "run.status", Value: 1},
+			}),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+	perSchedule := map[string]int{}
+	for cursor.Next(ctx) {
+		var doc mongoRunsAggregateDoc
+		if err := cursor.Decode(&doc); err != nil {
+			return nil, err
+		}
+		if doc.Run.Status == "running" {
+			protected[doc.Run.ID] = true
+			continue
+		}
+		if perSchedule[doc.Run.ScheduleID] < keepRuns {
+			protected[doc.Run.ID] = true
+			perSchedule[doc.Run.ScheduleID]++
+		}
+	}
+	return protected, cursor.Err()
+}
+
+func (s *MongoGatewayStore) mongoExpiredMonitorRunIDs(ctx context.Context, cutoffMs int64, limit int) ([]string, error) {
+	if cutoffMs <= 0 {
+		return nil, nil
+	}
+	cursor, err := s.Collection("runs").Find(
+		ctx,
+		bson.D{
+			{Key: "kind", Value: "monitor_run"},
+			{Key: "run.started_at_ms", Value: bson.D{{Key: "$lt", Value: cutoffMs}}},
+			{Key: "run.status", Value: bson.D{{Key: "$ne", Value: "running"}}},
+		},
+		options.Find().
+			SetSort(bson.D{{Key: "run.started_at_ms", Value: -1}, {Key: "run.id", Value: -1}}).
+			SetLimit(int64(limit)).
+			SetProjection(bson.D{{Key: "run.id", Value: 1}}),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+	var ids []string
+	for cursor.Next(ctx) {
+		var doc mongoRunsAggregateDoc
+		if err := cursor.Decode(&doc); err != nil {
+			return nil, err
+		}
+		if doc.Run.ID != "" {
+			ids = append(ids, doc.Run.ID)
+		}
+	}
+	return ids, cursor.Err()
+}
+
+func (s *MongoGatewayStore) mongoMonitorRunArtifactDirs(ctx context.Context, runID string) ([]string, error) {
+	cursor, err := s.Collection("runs").Find(
+		ctx,
+		bson.D{
+			{Key: "kind", Value: "monitor_run_item"},
+			{Key: "item.run_id", Value: runID},
+		},
+		options.Find().SetProjection(bson.D{{Key: "item.artifact_dir", Value: 1}}),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+	seen := map[string]bool{}
+	var dirs []string
+	for cursor.Next(ctx) {
+		var doc struct {
+			Item struct {
+				ArtifactDir string `bson:"artifact_dir"`
+			} `bson:"item"`
+		}
+		if err := cursor.Decode(&doc); err != nil {
+			return nil, err
+		}
+		dir := strings.TrimSpace(doc.Item.ArtifactDir)
+		if dir != "" && !seen[dir] {
+			seen[dir] = true
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs, cursor.Err()
 }
 
 // Keep unused imports check clean if sort/log/hmac/bcrypt are all used.

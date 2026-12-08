@@ -307,6 +307,10 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 				Options: options.Index().SetName("agent_enrollment_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "agent_enrollment"}}),
 			},
 			mongo.IndexModel{
+				Keys:    bson.D{{Key: "enrollment.id", Value: 1}},
+				Options: options.Index().SetName("edge_enrollment_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "edge_enrollment"}}),
+			},
+			mongo.IndexModel{
 				Keys:    bson.D{{Key: "grant.id", Value: 1}},
 				Options: options.Index().SetName("grant_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "grant"}, {Key: "grant.id", Value: bson.D{{Key: "$gt", Value: int64(0)}}}}),
 			},

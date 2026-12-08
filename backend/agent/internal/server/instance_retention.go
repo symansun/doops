@@ -117,6 +117,9 @@ func (s *GatewayStore) PruneOfflineAgentStatus(now time.Time) (int64, error) {
 // retention window once immediately and then on interval. It is started by
 // the gateway process, not by tests that only construct a hub.
 func (h *GatewayHub) StartOfflineInstanceReaper(interval time.Duration) {
+	if hubRuntimeStore(h) == nil {
+		return
+	}
 	if interval <= 0 {
 		interval = timeouts.OfflineReaperInterval
 	}
@@ -133,7 +136,11 @@ func (h *GatewayHub) StartOfflineInstanceReaper(interval time.Duration) {
 }
 
 func (h *GatewayHub) pruneOfflineInstances() {
-	deleted, err := h.store.PruneOfflineAgentStatus(time.Now().UTC())
+	rt := hubRuntimeStore(h)
+	if rt == nil {
+		return
+	}
+	deleted, err := rt.PruneOfflineAgentStatus(time.Now().UTC())
 	if err != nil {
 		log.Printf("[gateway] offline instance cleanup failed: %v", err)
 		return
