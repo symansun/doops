@@ -549,9 +549,12 @@ func TestPublicDoagentUINotificationHandlesKubernetesOutputsAndDegradesUnredacta
 	// 6. Multi-thousand-line NDJSON tool logs redact iteratively without stack overflow or secret leaks.
 	var ndjson strings.Builder
 	for i := 0; i < 3000; i++ {
-		if i == 1500 {
+		switch i {
+		case 1500:
 			ndjson.WriteString(`{"level":"info","line":1500,"token":"NDJSON_STREAM_CANARY"}` + "\n")
-		} else {
+		case 2500:
+			ndjson.WriteString(`{"level":"info","line":2500,"msg":"Authorization: Bearer NDJSON_BEARER_CANARY"}` + "\n")
+		default:
 			ndjson.WriteString(`{"level":"info","msg":"healthy pod heartbeat"}` + "\n")
 		}
 	}
@@ -559,7 +562,10 @@ func TestPublicDoagentUINotificationHandlesKubernetesOutputsAndDegradesUnredacta
 	if err != nil {
 		t.Fatalf("expected iterative NDJSON redaction to succeed, got: %v", err)
 	}
-	if strings.Contains(ndjsonOut, "NDJSON_STREAM_CANARY") || !strings.Contains(ndjsonOut, "...REDACTED") {
-		t.Fatalf("NDJSON stream redaction missed secret canary")
+	if strings.Contains(ndjsonOut, "NDJSON_STREAM_CANARY") || strings.Contains(ndjsonOut, "NDJSON_BEARER_CANARY") {
+		t.Fatalf("NDJSON stream redaction leaked secret canary")
+	}
+	if !strings.Contains(ndjsonOut, `"line":1500`) || !strings.Contains(ndjsonOut, "...REDACTED") {
+		t.Fatalf("NDJSON stream redaction lost public fields or expected inline redaction marker")
 	}
 }
