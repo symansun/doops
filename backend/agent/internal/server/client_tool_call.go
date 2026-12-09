@@ -121,6 +121,15 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			return nil
 		}
 	}
+	var shellArgs api.ShellParams
+	if params.Name == "doops_shell" {
+		var shellParseErr error
+		shellArgs, shellParseErr = parseShellParamsFromToolArgs(params.Arguments)
+		if shellParseErr != nil {
+			writeJSON(buildErrorResponse(req.ID, -32602, shellParseErr.Error()))
+			return nil
+		}
+	}
 	var sshArgs api.SSHParams
 	if params.Name == "doops_ssh" || params.Name == "doops_ssh_inspect" {
 		var sshParseErr error
@@ -342,6 +351,16 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		errMsg := fmt.Sprintf(
 			"native_ssh_unsupported: target Agent does not advertise protocol %q; upgrade the Agent before using managed SSH auth, SFTP, or remote SSH terminal",
 			nativeSSHProtocol,
+		)
+		finishAudit("blocked", errMsg, "", 0)
+		writeJSON(buildErrorResponse(req.ID, -32003, errMsg))
+		return nil
+	}
+	needsManagedSudo := (params.Name == "doops_ssh" && sshArgs.Sudo) || (params.Name == "doops_shell" && shellArgs.Sudo)
+	if needsManagedSudo && !agent.ManagedSudo {
+		errMsg := fmt.Sprintf(
+			"managed_sudo_unsupported: target Agent does not advertise protocol %q; upgrade the Agent before using --sudo",
+			managedSudoProtocol,
 		)
 		finishAudit("blocked", errMsg, "", 0)
 		writeJSON(buildErrorResponse(req.ID, -32003, errMsg))
@@ -612,6 +631,44 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			finishAudit("error", "ssh_auth_encode_failed", "", 0)
 			writeJSON(buildErrorResponse(req.ID, -32603, "ssh_auth_encode_failed"))
 			return nil
+		}
+	}
+	if needsManagedSudo && h.hub != nil {
+		sudoCredRef := ""
+		switch params.Name {
+		case "doops_ssh":
+			sudoCredRef = strings.TrimSpace(sshArgs.SudoCredentialRef)
+		case "doops_shell":
+			sudoCredRef = strings.TrimSpace(shellArgs.SudoCredentialRef)
+		}
+		if sudoCredRef != "" {
+			sudoSessionID := extractSession(params.Arguments) + "-sudo"
+			preparedSudo, sudoAuthErr := prepareManagedCredentialSudoAuth(
+				h.hub, opCtx, auth, cluster, instance, sudoSessionID, sudoCredRef,
+			)
+			if sudoAuthErr != nil {
+				category := sshLoginErrorCategory(sudoAuthErr)
+				finishAudit("blocked", category, "", 0)
+				writeJSON(buildErrorResponse(req.ID, -32003, category))
+				return nil
+			}
+			defer preparedSudo.Cleanup()
+			switch params.Name {
+			case "doops_ssh":
+				sshArgs.SudoAuthHandle = preparedSudo.AuthHandle
+				sshArgs.SudoCredentialRef = ""
+				params.Arguments, err = json.Marshal(sshArgs)
+			case "doops_shell":
+				shellArgs.SudoAuthHandle = preparedSudo.AuthHandle
+				shellArgs.SudoCredentialRef = ""
+				params.Arguments, err = json.Marshal(shellArgs)
+			}
+			if err != nil {
+				preparedSudo.Cleanup()
+				finishAudit("error", "sudo_auth_encode_failed", "", 0)
+				writeJSON(buildErrorResponse(req.ID, -32603, "sudo_auth_encode_failed"))
+				return nil
+			}
 		}
 	}
 	// Include the resolved bindings actually sent to the Agent in this execution's audit.

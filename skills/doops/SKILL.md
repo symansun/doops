@@ -64,16 +64,16 @@ DoOps 提供执行通道、target 授权和审计；是否发布及业务准入�
 | 需求 | 命令 |
 | :--- | :--- |
 | 路由 / 在线 / 准入 | `doops -session <s> list [--status]`（本地或实时状态）；`doops -session <s> sync --target <t> [--prune] [--dry-run]`（补路由或清理离线路由）；`doops -session <s> targets --target <t> [--admission]` |
-| 协议能力 | `doops -session <s> capabilities --target <t> --require structuredSSH\|executionLifecycle`（调用前暴露能力缺失） |
+| 协议能力 | `doops -session <s> capabilities --target <t> --require structuredSSH\|executionLifecycle\|managedSudo`（调用前检查能力） |
 | 发布身份 | `doops -session <s> version`（release tag 与提交；无 `--version`）；`doops -contract` 输出机器可读契约版本 |
-| 确定性命令 | `doops -session <s> exec [--raw] --target <t> --cmd '<cmd>'`（包括目标授权范围内已确定的原生 `kubectl` 和 `helm` 命令；`--raw`/`--quiet` 纯输出） |
+| 确定性命令 | `doops -session <s> exec [--raw] [--sudo] --target <t> --cmd '<cmd>'`（含授权内原生 `kubectl`/`helm`；`--raw` 纯输出） |
 | 节点资源 | `doops -session <s> info --target <t>`（CPU/内存/磁盘） |
 | 本地历史 | `doops history`（本机操作历史，不含 ask 或 exec 正文） |
 | 进入 K8s Agent 所在节点 | `doops -session <s> exec --target <t> --cmd 'nsenter -t 1 -m -u -i -n -- hostname'`（须 `hostAccess.enabled=true`） |
 | 长任务 | `doops -session <s> exec --bg --target <t> --cmd '<cmd>'` |
 | 后台任务 | `doops task list --target <t>`；`doops task status --target <t> --id <audit-id> [--follow]`；`doops task stop --target <t> --id <audit-id>` |
-| 按标签找机器 | `doops machines --target <t> [--tag <tag>]`（可重复 `--tag`，取交集；仅返回当前 Gateway 登录可见的资产元数据与录入时间 `created_at`，不取登录密码） |
-| 嵌套 SSH | `doops -session <s> ssh --target <t> (--host <user@host> [--credential <name>]\|--machine <asset-id>) -- <cmd>`（免公钥直连） |
+| 按标签找机器 | `doops machines --target <t> [--tag <tag>]`（可重复 `--tag`，取交集；仅返回当前登录可见的资产元数据与录入时间 `created_at`，不取登录密码） |
+| 嵌套 SSH | `doops -session <s> ssh --target <t> (--host <user@host> [--credential <name>]\|--machine <asset-id>) [--sudo] [--sudo-credential <name>] -- <cmd>`（免公钥直连） |
 | 诊断分析 | `doops -session <s> ask --target <t> --msg '只读检查 <对象与问题>，禁止变更；返回证据与结论'` |
 | 业务发布 | `doops -session <s> ask --target <t> --apply [--credential <name>...] --msg '<facts>'` |
 | DoSql 自然语言 | `doops -session <s> sql --target <t> --mode query\|plan\|discover [--database <name>] --request '<req>'` |

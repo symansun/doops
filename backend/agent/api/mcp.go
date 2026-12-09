@@ -31,14 +31,19 @@ type RPCError struct {
 }
 
 // ShellParams 用于 doops_shell 命令执行。
+// SudoAuthHandle 仅由 Gateway 在内部私有通道物化后注入，禁止客户端直传。
 type ShellParams struct {
-	SessionID string `json:"session_id"`
-	Command   string `json:"command"`
+	SessionID         string `json:"session_id"`
+	Command           string `json:"command"`
+	Sudo              bool   `json:"sudo,omitempty"`
+	SudoUser          string `json:"sudo_user,omitempty"`
+	SudoCredentialRef string `json:"sudo_credential_ref,omitempty"`
+	SudoAuthHandle    string `json:"sudo_auth_handle,omitempty"`
 }
 
 // SSHParams 用于通过纯 Go SSH 内核安全执行远端命令。
 // 支持自由透传（host/options）、受管凭据（credential_ref）与机器台账密码（machine_id）。
-// SSHAuthHandle 仅由 Gateway 在内部私有通道物化后注入，禁止客户端直传。
+// SSHAuthHandle / SudoAuthHandle 仅由 Gateway 在内部私有通道物化后注入，禁止客户端直传。
 type SSHParams struct {
 	SessionID         string       `json:"session_id"`
 	Options           []string     `json:"options,omitempty"`
@@ -50,6 +55,10 @@ type SSHParams struct {
 	ConnectTimeoutSec int          `json:"connect_timeout_sec,omitempty"`
 	Command           []string     `json:"command,omitempty"`
 	SSHAuthHandle     string       `json:"ssh_auth_handle,omitempty"`
+	Sudo              bool         `json:"sudo,omitempty"`
+	SudoUser          string       `json:"sudo_user,omitempty"`
+	SudoCredentialRef string       `json:"sudo_credential_ref,omitempty"`
+	SudoAuthHandle    string       `json:"sudo_auth_handle,omitempty"`
 	SSHStrictHostKey  string       `json:"ssh_strict_host_key,omitempty"`
 	SSHKnownHostsFile string       `json:"ssh_known_hosts_file,omitempty"`
 	SSHProxyJump      string       `json:"ssh_proxy_jump,omitempty"`

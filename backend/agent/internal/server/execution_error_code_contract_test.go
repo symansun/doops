@@ -60,6 +60,7 @@ var gatewayErrorCodePrefixes = map[int][]string{
 		"operation_timeout",
 		"sftp_result_encode_failed",
 		"ssh_auth_encode_failed",
+		"sudo_auth_encode_failed",
 	},
 }
 

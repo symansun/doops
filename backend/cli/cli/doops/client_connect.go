@@ -390,8 +390,8 @@ func (c *MCPClient) RequireAgentRelease(expected string) error {
 }
 
 func validateRequiredProtocol(protocol string) error {
-	if protocol != "structuredSSH" && protocol != "nativeSSH" && protocol != "executionLifecycle" {
-		return fmt.Errorf("unsupported protocol %q; supported protocols: structuredSSH, nativeSSH, executionLifecycle", protocol)
+	if protocol != "structuredSSH" && protocol != "nativeSSH" && protocol != "executionLifecycle" && protocol != "managedSudo" {
+		return fmt.Errorf("unsupported protocol %q; supported protocols: structuredSSH, nativeSSH, executionLifecycle, managedSudo", protocol)
 	}
 	return nil
 }
@@ -412,6 +412,13 @@ func protocolCapabilityCompatible(protocol string, value interface{}) bool {
 			capability["schemaVersion"] == "doops.sh/native-ssh/v1" &&
 			capability["passwordAuth"] == true &&
 			capability["terminalSSH"] == true
+	case "managedSudo":
+		capability, ok := value.(map[string]interface{})
+		return ok &&
+			len(capability) == 3 &&
+			capability["schemaVersion"] == "doops.sh/managed-sudo/v1" &&
+			capability["sshSudo"] == true &&
+			capability["shellSudo"] == true
 	case "executionLifecycle":
 		capability, ok := value.(map[string]interface{})
 		return ok &&

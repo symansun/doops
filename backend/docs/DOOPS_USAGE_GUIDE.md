@@ -17,13 +17,13 @@ prints it to stderr, and proceeds; pass that name again to continue in the same 
 | List live gateway agents | `doops -session <s> targets --target <gateway-target>` | Checks only that configured route. It does not list or save the Gateway's other agents. |
 | Inspect prompt admission | `doops -session <s> targets --target <gateway-target> --admission` | Reads live do-agent permits, owning turns and queued sessions without a model. |
 | Retire an offline target | `doops -session <s> remove --target <gateway-target>` | Removes only the local route after a successful Gateway query confirms the exact route is not currently visible; online, unreachable, or unauthorized targets are refused. |
-| Check Agent protocol capability | `doops -session <s> capabilities --target <t> --require structuredSSH` | Fails closed when the online Agent is too old for structured SSH. |
+| Check Agent protocol capability | `doops -session <s> capabilities --target <t> --require structuredSSH` | Fails closed when the online Agent is too old for `structuredSSH`, `nativeSSH`, `executionLifecycle`, or `managedSudo`. |
 | Add a Gateway target | `doops add --name <n> --gateway <url> --cluster <c> --instance <i>` | Stores routing only; never stores a target token. |
-| Run deterministic shell | `doops -session <s> exec [--raw\|--quiet] --target <t> --cmd '<cmd>'` | Runs explicitly requested commands, including native Helm releases; `--raw` (`--quiet`) suppresses the `[TARGETING]` banner and agent progress heartbeats so stdout stays pure for `jq`/`json.loads`. See [delivery contract](NATURAL_LANGUAGE_DEPLOYMENT.md). |
+| Run deterministic shell | `doops -session <s> exec [--raw\|--quiet] [--sudo] [--sudo-user <u\>] [--sudo-credential <name>] --target <t> --cmd '<cmd>'` | Runs explicitly requested commands, including native Helm releases; `--raw` (`--quiet`) suppresses the `[TARGETING]` banner and agent progress heartbeats so stdout stays pure for `jq`/`json.loads`. `--sudo` elevates via managed `--sudo-credential` (or `sudo -n`). See [delivery contract](NATURAL_LANGUAGE_DEPLOYMENT.md). |
 | Sync OCI images | `doops -session <s> registry sync --target <t> --source-registry <src> --target-registry <dst> --tag <release> --image <name>` | Generic target-side `skopeo copy --all`, bounded timeout/retry, and manifest digest verification; auth payloads never enter CLI arguments. `--source-authfile` / `--target-authfile` are optional overrides for the authfile the Gateway delivered to the target. |
 | Build an OCI image | `doops -session <s> image build --target <t> --context <remote-dir> --output oci --output-path <remote-file>` | Generic BuildKit build; supports `--platform` and `--output image --image <ref> --push` for a registry push. |
 | Copy an OCI image | `doops -session <s> image copy --target <t> --source <ref> --destination <ref>` | Generic Skopeo transport-to-transport copy with optional authfiles and raw manifest digest verification. |
-| Run nested SSH safely | `doops -session <s> ssh [--raw\|--quiet] --target <t> (--host <user@host> [--credential <name>]\|--machine <asset-id>) -- <command> [args...]` | Uses Agent's pure-Go `crypto/ssh` engine; supports password/keyboard-interactive/key auth via managed `--credential` or inventory `--machine` with zero plaintext in CLI args/audit and no publickey prerequisite. |
+| Run nested SSH safely | `doops -session <s> ssh [--raw\|--quiet] [--sudo] [--sudo-user <u\>] [--sudo-credential <name>] --target <t> (--host <user@host> [--credential <name>]\|--machine <asset-id>) -- <command> [args...]` | Uses Agent's pure-Go `crypto/ssh` engine; supports password/keyboard-interactive/key auth via managed `--credential` or inventory `--machine`, plus prompt-driven `sudo` elevation (reusing `--credential`/`--machine` password or separate `--sudo-credential` for SSH-key hosts) with zero plaintext in CLI args/audit. |
 | Run a long build | `doops -session <s> exec --bg --target <t> --cmd '<cmd>'` | Submits a Gateway-hosted detached task (requires `detachedBackground`); Ctrl-C releases the stream without stopping the task; the Gateway enforces the maximum task lifetime. |
 | List own background tasks | `doops task list --target <t>` | Owner-scoped detached tasks on the target; no admin override. |
 | Inspect a background task | `doops task status --target <t> --id <audit-id> [--follow]` | Shows status and captured output; `--follow` polls until terminal. |
@@ -528,11 +528,18 @@ doops -session ops ssh --target demo --machine asset-001 -- hostname
 # 方式 2：使用目标已绑定的受管 opaqueSecret 凭据（含 password / SSH_PASS / private_key）
 doops -session ops ssh --target demo --host ops@app.internal --credential my-ssh-pass -- hostname
 
-# 方式 3：自由透传（支持 -p/--port、-l/--user、-i、-J、-o ConnectTimeout/StrictHostKeyChecking）
+# 方式 3：SSH 公钥免密登录 + 独立受管 sudo 口令提权（密码仅在检测到 sudo prompt 时写入 stdin 一次并立即关闭）
+doops -session ops ssh --target demo --host ops@app.internal --sudo --sudo-credential host-sudo-pass -- systemctl status nginx
+
+# 方式 4：本地或 SSH 命令直接复用 --credential / --machine 口令（含 sudo_password / password）或无口令 NOPASSWD sudo -n
+doops -session ops ssh --target demo --machine asset-001 --sudo --sudo-user postgres -- psql -c '\l'
+doops -session ops exec --target demo --sudo --sudo-credential local-sudo-pass --cmd 'systemctl status nginx'
+
+# 方式 5：自由透传（支持 -p/--port、-l/--user、-i、-J、-o ConnectTimeout/StrictHostKeyChecking）
 doops -session ops ssh --raw --target demo --host ops@app.internal --option=ConnectTimeout=5 -- cat /etc/app/status.json | jq '.status'
 ```
 
-使用 `--credential` 或 `--machine` 时，目标 Agent 需声明 `nativeSSH` 能力且不可与 `BatchMode=yes` 同时传入。纯 Go 内核天然区分拨号/鉴权失败（`sshPreExecFailure: true`，退出码 `255`）与远端命令退出码（`1..255`），仅在会话中途断连且未收到远端退出状态时返回 `execution_outcome_unknown`。
+使用 `--credential` 或 `--machine` 时，目标 Agent 需声明 `nativeSSH` 能力且不可与 `BatchMode=yes` 同时传入。使用 `--sudo`、`--sudo-user` 或 `--sudo-credential` 时，目标 Agent 需声明 `managedSudo` 能力（且 `exec --sudo` 不可与 `--bg` 同时使用）：Agent 仅在检测到 `sudo` 交互式 prompt 标记时通过内存写入一次口令并立即关闭 `stdin`（若远端为 `NOPASSWD` 则绝不向命令 `stdin` 泄露密码），同时自动对远端 `Defaults requiretty` 场景回退一次非回显 PTY，并在输出流与审计中脱敏。纯 Go 内核天然区分拨号/鉴权失败（`sshPreExecFailure: true`，退出码 `255`）与远端命令退出码（`1..255`），仅在会话中途断连且未收到远端退出状态时返回 `execution_outcome_unknown`。
 
 `exec` 也可执行明确给出的原生 Helm `upgrade/install/rollback/uninstall`。该路径遵循
 target 授权、session 隔离和完整退出审计，使用命令自身的退出状态与回读结果；它不替代

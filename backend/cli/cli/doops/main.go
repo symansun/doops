@@ -118,7 +118,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		var target, required string
 		capabilitiesFlag := flag.NewFlagSet("capabilities", flag.ExitOnError)
 		capabilitiesFlag.StringVar(&target, "target", "", "Configured Gateway target")
-		capabilitiesFlag.StringVar(&required, "require", "", "Required protocol: structuredSSH, nativeSSH, executionLifecycle")
+		capabilitiesFlag.StringVar(&required, "require", "", "Required protocol: structuredSSH, nativeSSH, executionLifecycle, managedSudo")
 		capabilitiesFlag.Parse(cmdArgs)
 		if target == "" || required == "" {
 			fmt.Println("Error: --target and --require are required")
@@ -431,14 +431,14 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		}
 
 	case "exec", "ssh", "ask", "write", "read", "info":
-		var target, cmdStr, msgStr, path, modelStr, contentStr, fileStr, sshHost, sshMachine, sshUser, storageMode, credentialName string
+		var target, cmdStr, msgStr, path, modelStr, contentStr, fileStr, sshHost, sshMachine, sshUser, storageMode, credentialName, sudoUser, sudoCredential string
 		var sshPort int
 		var credentialRefs stringListFlag
 		var databaseRefs stringListFlag
 		var repositoryRefs stringListFlag
 		var sshOptions stringListFlag
 		var subSession string
-		var apply, background, rawOutput, quietOutput bool
+		var apply, background, rawOutput, quietOutput, sudoMode bool
 		subFlag := flag.NewFlagSet(command, flag.ExitOnError)
 		subFlag.StringVar(&target, "target", "", "Target server name")
 		subFlag.StringVar(&subSession, "session", "", "Session ID (can also be set before subcommand)")
@@ -449,6 +449,9 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			subFlag.BoolVar(&background, "bg", false, "Run as a detached background task hosted by the Gateway (requires executionLifecycle + detachedBackground); Ctrl-C releases the stream without stopping the task; the Gateway enforces the maximum task lifetime")
 			subFlag.BoolVar(&rawOutput, "raw", false, "Raw stdout mode: suppress [TARGETING] banner, agent progress heartbeats, and terminal wrapper text so stdout contains only raw command output (alias: --quiet)")
 			subFlag.BoolVar(&quietOutput, "quiet", false, "Alias for --raw: suppress [TARGETING] banner, agent progress heartbeats, and terminal wrapper text")
+			subFlag.BoolVar(&sudoMode, "sudo", false, "Run command with sudo elevation (uses --sudo-credential if set, otherwise sudo -n)")
+			subFlag.StringVar(&sudoUser, "sudo-user", "", "Target user for sudo -u <user> (implies --sudo)")
+			subFlag.StringVar(&sudoCredential, "sudo-credential", "", "Managed opaque credential name/ID bound to target for sudo password (implies --sudo)")
 		case "ssh":
 			subFlag.StringVar(&sshHost, "host", "", "SSH destination, for example ops@app.internal (optional when --machine is set)")
 			subFlag.IntVar(&sshPort, "port", 0, "SSH port (optional, defaults to 22)")
@@ -458,6 +461,9 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			subFlag.Var(&sshOptions, "option", "SSH option flag or key=value (repeatable, e.g. --option=ConnectTimeout=5 --option=-p2222)")
 			subFlag.BoolVar(&rawOutput, "raw", false, "Raw stdout mode: suppress [TARGETING] banner, agent progress heartbeats, and terminal wrapper text so stdout contains only raw command output (alias: --quiet)")
 			subFlag.BoolVar(&quietOutput, "quiet", false, "Alias for --raw: suppress [TARGETING] banner, agent progress heartbeats, and terminal wrapper text")
+			subFlag.BoolVar(&sudoMode, "sudo", false, "Run remote command with sudo elevation (uses --sudo-credential, falls back to --credential/--machine password, or sudo -n)")
+			subFlag.StringVar(&sudoUser, "sudo-user", "", "Target user for sudo -u <user> (implies --sudo)")
+			subFlag.StringVar(&sudoCredential, "sudo-credential", "", "Managed opaque credential name/ID bound to target for sudo password only (preserves SSH key auth; implies --sudo)")
 		case "ask":
 			subFlag.StringVar(&msgStr, "msg", "", "Instruction")
 			subFlag.StringVar(&modelStr, "model", "", "Model to use for this instruction (optional)")
@@ -499,6 +505,24 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		errOut := commandErrorWriter(rawMode)
 
 		*sessionName = resolveSession(*sessionName)
+
+		if (command == "exec" || command == "ssh") && (strings.TrimSpace(sudoUser) != "" || strings.TrimSpace(sudoCredential) != "") {
+			sudoMode = true
+		}
+		if (command == "exec" || command == "ssh") && sudoMode {
+			if err := validateCLISudoUser(sudoUser); err != nil {
+				fmt.Fprintf(errOut, "Error: %v\n", err)
+				os.Exit(1)
+			}
+			if command == "exec" && background {
+				fmt.Fprintln(errOut, "Error: --sudo cannot be combined with --bg")
+				os.Exit(1)
+			}
+			if command == "ssh" && len(positionalArgs) == 0 {
+				fmt.Fprintln(errOut, "Error: --sudo requires a remote command")
+				os.Exit(1)
+			}
+		}
 
 		if target == "" {
 			fmt.Fprintln(errOut, "Error: --target 必传，请指定目标服务器名称。")
@@ -606,6 +630,15 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		case "exec":
 			toolName = "doops_shell"
 			arguments["command"] = cmdStr
+			if sudoMode {
+				arguments["sudo"] = true
+				if strings.TrimSpace(sudoUser) != "" {
+					arguments["sudo_user"] = strings.TrimSpace(sudoUser)
+				}
+				if strings.TrimSpace(sudoCredential) != "" {
+					arguments["sudo_credential_ref"] = strings.TrimSpace(sudoCredential)
+				}
+			}
 		case "ssh":
 			toolName = "doops_ssh"
 			if strings.TrimSpace(sshHost) != "" {
@@ -622,6 +655,15 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			}
 			if strings.TrimSpace(sshMachine) != "" {
 				arguments["machine_id"] = strings.TrimSpace(sshMachine)
+			}
+			if sudoMode {
+				arguments["sudo"] = true
+				if strings.TrimSpace(sudoUser) != "" {
+					arguments["sudo_user"] = strings.TrimSpace(sudoUser)
+				}
+				if strings.TrimSpace(sudoCredential) != "" {
+					arguments["sudo_credential_ref"] = strings.TrimSpace(sudoCredential)
+				}
 			}
 			arguments["options"] = []string(sshOptions)
 			arguments["command"] = positionalArgs
@@ -692,6 +734,12 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 					fmt.Fprintf(errOut, "Error: %v\n", err)
 					os.Exit(1)
 				}
+			}
+		}
+		if (toolName == "doops_ssh" || toolName == "doops_shell") && sudoMode {
+			if err := client.RequireProtocol("managedSudo"); err != nil {
+				fmt.Fprintf(errOut, "Error: %v\n", err)
+				os.Exit(1)
 			}
 		}
 		if err := client.Call(toolName, arguments); err != nil {

@@ -233,3 +233,26 @@ func sshOptionsContainBatchMode(options []string) bool {
 	}
 	return false
 }
+
+func validateCLISudoUser(username string) error {
+	trimmed := strings.TrimSpace(username)
+	if trimmed == "" {
+		return nil
+	}
+	if len(trimmed) > 64 {
+		return fmt.Errorf("invalid --sudo-user: exceeds 64 characters")
+	}
+	for i := 0; i < len(trimmed); i++ {
+		c := trimmed[i]
+		if i == 0 {
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_') {
+				return fmt.Errorf("invalid --sudo-user %q", trimmed)
+			}
+			continue
+		}
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
+			return fmt.Errorf("invalid --sudo-user %q", trimmed)
+		}
+	}
+	return nil
+}

@@ -91,6 +91,29 @@ func TestExecutionLifecycleCapabilityRequiresExactSchema(t *testing.T) {
 			t.Fatalf("invalid lifecycle capability was accepted: %#v", capability)
 		}
 	}
+
+	if err := validateRequiredProtocol("managedSudo"); err != nil {
+		t.Fatalf("managedSudo protocol rejected: %v", err)
+	}
+	validSudo := map[string]interface{}{
+		"schemaVersion": "doops.sh/managed-sudo/v1",
+		"sshSudo":       true,
+		"shellSudo":     true,
+	}
+	if !protocolCapabilityCompatible("managedSudo", validSudo) {
+		t.Fatal("valid managedSudo capability must be accepted")
+	}
+	for _, bad := range []interface{}{
+		nil,
+		"doops.sh/managed-sudo/v1",
+		map[string]interface{}{"schemaVersion": "doops.sh/managed-sudo/v1", "sshSudo": true},
+		map[string]interface{}{"schemaVersion": "doops.sh/managed-sudo/v1", "sshSudo": true, "shellSudo": false},
+		map[string]interface{}{"schemaVersion": "doops.sh/managed-sudo/v1", "sshSudo": true, "shellSudo": true, "extra": true},
+	} {
+		if protocolCapabilityCompatible("managedSudo", bad) {
+			t.Fatalf("invalid managedSudo capability accepted: %#v", bad)
+		}
+	}
 }
 
 func TestUnknownProtocolRejectsBeforeNetwork(t *testing.T) {
@@ -131,7 +154,7 @@ func TestExecutionLifecycleCLIHelp(t *testing.T) {
 		command string
 		want    string
 	}{
-		{"capabilities", "structuredSSH, nativeSSH, executionLifecycle"},
+		{"capabilities", "structuredSSH, nativeSSH, executionLifecycle, managedSudo"},
 		{"exec", "requires executionLifecycle"},
 	} {
 		command := exec.Command(binary, tc.command, "--help")

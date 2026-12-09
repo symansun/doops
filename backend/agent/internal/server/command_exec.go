@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"syscall"
 )
 
@@ -97,6 +98,66 @@ func executeRawCommand(ctx context.Context, command string) (*exec.Cmd, io.ReadC
 		defer script.Close()
 	}
 	return startRawCommand(ctx, cmd)
+}
+
+func executeRawSudoCommand(ctx context.Context, command, sudoUser, sudoPassword string) (*exec.Cmd, io.ReadCloser, io.ReadCloser, func(), error) {
+	if ctx.Err() != nil {
+		return nil, nil, nil, func() {}, ctx.Err()
+	}
+	if len(command) > inlineCommandLimit {
+		return nil, nil, nil, func() {}, errors.New("sudo command exceeds inline limit")
+	}
+	bashCmd, err := dispatcher.ShellCommand(command, false)
+	if err != nil {
+		return nil, nil, nil, func() {}, err
+	}
+	if err := dispatcher.Check("sudo " + command); err != nil {
+		return nil, nil, nil, func() {}, err
+	}
+	hasPassword := sudoPassword != ""
+	var promptMarker string
+	if hasPassword {
+		promptMarker, err = generateSudoPromptMarker()
+		if err != nil {
+			return nil, nil, nil, func() {}, err
+		}
+	}
+	sudoArgs := buildLocalSudoArgs(bashCmd.Args[0], bashCmd.Args[1:], sudoUser, promptMarker, hasPassword)
+	cmd := exec.Command(localSudoBinary, sudoArgs...)
+	var (
+		stdinPipe io.WriteCloser
+		sendOnce  sync.Once
+	)
+	if hasPassword {
+		stdinPipe, err = cmd.StdinPipe()
+		if err != nil {
+			return nil, nil, nil, func() {}, err
+		}
+	}
+	startedCmd, stdoutPipe, stderrPipe, startErr := startRawCommand(ctx, cmd)
+	if startErr != nil {
+		if stdinPipe != nil {
+			_ = stdinPipe.Close()
+		}
+		return nil, nil, nil, func() {}, startErr
+	}
+	cleanup := func() {
+		if stdinPipe != nil {
+			_ = stdinPipe.Close()
+		}
+	}
+	if !hasPassword {
+		return startedCmd, stdoutPipe, stderrPipe, cleanup, nil
+	}
+	secrets := []string{sudoPassword}
+	wrappedStdout := newRedactingReadCloser(stdoutPipe, secrets)
+	wrappedStderr := newSudoPromptPipeReader(stderrPipe, promptMarker, secrets, func() {
+		sendOnce.Do(func() {
+			_, _ = io.WriteString(stdinPipe, sudoPassword+"\n")
+			_ = stdinPipe.Close()
+		})
+	})
+	return startedCmd, wrappedStdout, wrappedStderr, cleanup, nil
 }
 
 // inlineCommandLimit keeps `bash -c` for ordinary commands. Linux caps one

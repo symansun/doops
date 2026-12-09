@@ -14,6 +14,7 @@
   - `inspect-host`（M9）：脚本自包含探测 `chronyc`、`timedatectl` / `timesync-status`、`ntpq` / `ntpstat` 与服务存活状态（支持可选 `REF_EPOCH_MS` 参考输入），输出 `host.clock_sync` 与 `clock_offset_ms`（NTP ≥500ms/5000ms 或参考偏差 ≥10s/30s 告警/严重）。
   - `inspect-k8s-cluster`：脚本自包含读取 `kube-node-lease` Ready 节点 `renewTime` 并检测集群节点间时钟漂移与分裂（偏差/最大差值 ≥30s/60s 告警/严重，同时点名偏离侧与另一侧节点），输出 `k8s.clock_sync`、`k8s_clock_skew_max_sec` 与 `node_clock_skew[]`。
   - `inspect-app-web` 与 `inspect-database`：Web 探测复用 HTTP `Date` 响应头检测服务端时钟偏差（`app.clock_sync` / `app_clock_skew_max_sec`）；数据库 Skill 规范只读核对数据库服务端 UTC 时间偏差。
+- **支持 `doops ssh` 与 `doops exec` 受管 `sudo` 安全提权（`--sudo` / `--sudo-user` / `--sudo-credential`）**：在不将明文密码写入 CLI 参数、远端进程命令行、提示词或 Gateway 审计的前提下，由 Gateway 按目标权限将受管 `opaque` 凭据（`sudo_password` / `SUDO_PASS` / `password`）经私有 `RuntimeEnvOnly` 通道单次物化并随调用销毁，Agent 仅在流式输出检测到每调用随机 nonce 的 `sudo -S -p` 提示后写入一次 `stdin` 并立即关闭输入流（避免误喂给 `NOPASSWD` 后续命令或触发 PAM 锁号），自动对输出脱敏并兼容远端 `Defaults requiretty` 非回显 PTY 回退；新增 `managedSudo` 协议能力门禁与老 Agent 清晰降级报错。
 
 ## [0.3.125] — 2026-12-08
 

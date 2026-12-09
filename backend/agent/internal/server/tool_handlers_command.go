@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -21,14 +22,49 @@ import (
 func (gw *Gateway) handleToolShell(call toolInvocation) {
 	ctx, reqID, argBytes, writeJSON, sessionID, pushProgress, writePolicyDenial := call.ctx, call.reqID, call.args, call.writeJSON, call.sessionID, call.pushProgress, call.writePolicyDenial
 	var args api.ShellParams
-	json.Unmarshal(argBytes, &args)
+	if err := json.Unmarshal(argBytes, &args); err != nil {
+		writeJSON(buildErrorResponse(reqID, -32602, "invalid shell arguments"))
+		return
+	}
+	sudoUser := strings.TrimSpace(args.SudoUser)
+	if sudoUser != "" && !validSudoUsername(sudoUser) {
+		writeJSON(buildErrorResponse(reqID, -32602, "invalid sudo_user"))
+		return
+	}
+	if (sudoUser != "" || strings.TrimSpace(args.SudoAuthHandle) != "" || strings.TrimSpace(args.SudoCredentialRef) != "") && !args.Sudo {
+		writeJSON(buildErrorResponse(reqID, -32602, "sudo_user and sudo_credential_ref require sudo=true"))
+		return
+	}
 
-	log.Printf("🖥️  WS Exec: [%s]", sessionID)
+	var sudoPassword string
+	if strings.TrimSpace(args.SudoAuthHandle) != "" {
+		var authErr error
+		sudoPassword, authErr = consumeSudoAuthHandle(args.SudoAuthHandle)
+		if authErr != nil {
+			writeJSON(buildErrorResponse(reqID, -32603, authErr.Error()))
+			return
+		}
+		defer func() { sudoPassword = "" }()
+	}
+
+	log.Printf("🖥️  WS Exec: [%s] sudo=%v", sessionID, args.Sudo)
 
 	// 放弃过度设计的 PTY Sentinel 模式，换用标准 os/exec Streaming
 	execCtx, cancelExec, timeout := toolDeadline(ctx, call.gatewayTimeoutMS)
 	defer releaseToolDeadline(execCtx, cancelExec)
-	cmd, stdoutPipe, stderrPipe, err := executeRawCommand(execCtx, args.Command)
+	var (
+		cmd        *exec.Cmd
+		stdoutPipe io.ReadCloser
+		stderrPipe io.ReadCloser
+		cleanupFn  func()
+		err        error
+	)
+	if args.Sudo {
+		cmd, stdoutPipe, stderrPipe, cleanupFn, err = executeRawSudoCommand(execCtx, args.Command, sudoUser, sudoPassword)
+		defer cleanupFn()
+	} else {
+		cmd, stdoutPipe, stderrPipe, err = executeRawCommand(execCtx, args.Command)
+	}
 	if err != nil {
 		if writePolicyDenial(err) {
 			return
@@ -68,8 +104,8 @@ func (gw *Gateway) handleToolSSH(call toolInvocation) {
 		writeJSON(buildErrorResponse(reqID, -32602, "invalid SSH arguments"))
 		return
 	}
-	log.Printf("🔐 WS SSH: [%s] host=%s port=%d options=%d remote_args=%d managed_auth=%v",
-		sessionID, args.Host, args.Port, len(args.Options), len(args.Command), strings.TrimSpace(args.SSHAuthHandle) != "")
+	log.Printf("🔐 WS SSH: [%s] host=%s port=%d options=%d remote_args=%d managed_auth=%v sudo=%v",
+		sessionID, args.Host, args.Port, len(args.Options), len(args.Command), strings.TrimSpace(args.SSHAuthHandle) != "", args.Sudo)
 
 	spec, remoteCmd, err := buildSSHDialSpec(args)
 	if err != nil {
@@ -99,6 +135,26 @@ func (gw *Gateway) handleToolSSH(call toolInvocation) {
 		if consumed.Password != "" {
 			spec.RedactionValues = append(spec.RedactionValues, consumed.Password)
 		}
+		if spec.Sudo {
+			if consumed.SudoPassword != "" {
+				spec.SudoPassword = consumed.SudoPassword
+			} else if consumed.Password != "" {
+				spec.SudoPassword = consumed.Password
+			}
+			if spec.SudoPassword != "" {
+				spec.RedactionValues = append(spec.RedactionValues, spec.SudoPassword)
+			}
+		}
+	}
+	if strings.TrimSpace(args.SudoAuthHandle) != "" {
+		sudoPW, sudoErr := consumeSudoAuthHandle(args.SudoAuthHandle)
+		if sudoErr != nil {
+			writeJSON(buildErrorResponse(reqID, -32603, sudoErr.Error()))
+			return
+		}
+		spec.SudoPassword = sudoPW
+		defer func() { spec.SudoPassword = "" }()
+		spec.RedactionValues = append(spec.RedactionValues, sudoPW)
 	}
 	wipeJumpHops, jumpAuthErr := consumeSSHJumpHopHandles(&spec)
 	if jumpAuthErr != nil {

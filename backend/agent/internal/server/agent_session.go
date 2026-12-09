@@ -42,6 +42,7 @@ type GatewayAgent struct {
 	CredentialPlanProtocol string    `json:"credential_plan_protocol,omitempty"`
 	StructuredSSH          bool      `json:"structured_ssh,omitempty"`
 	NativeSSH              bool      `json:"native_ssh,omitempty"`
+	ManagedSudo            bool      `json:"managed_sudo,omitempty"`
 	ExecutionLifecycle     bool      `json:"execution_lifecycle,omitempty"`
 	UpgradeAudit           bool      `json:"upgrade_audit,omitempty"`
 	RegistryAuthfile       bool      `json:"registry_authfile,omitempty"`
@@ -239,6 +240,7 @@ func (a *GatewayAgent) applyInitializeResult(result map[string]interface{}) {
 	}
 	a.StructuredSSH = structuredSSHCapabilityCompatible(protocols[structuredSSHProtocol])
 	a.NativeSSH = nativeSSHCapabilityCompatible(protocols[nativeSSHProtocol])
+	a.ManagedSudo = managedSudoCapabilityCompatible(protocols[managedSudoProtocol])
 }
 
 func (a *GatewayAgent) readLoop(lease, initialReadTimeout time.Duration) {

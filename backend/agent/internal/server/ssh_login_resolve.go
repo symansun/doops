@@ -375,11 +375,45 @@ func parseSSHParamsFromToolArgs(raw json.RawMessage) (api.SSHParams, error) {
 	if strings.TrimSpace(p.SSHAuthHandle) != "" {
 		return api.SSHParams{}, fmt.Errorf("ssh_auth_handle is gateway-managed")
 	}
+	if strings.TrimSpace(p.SudoAuthHandle) != "" {
+		return api.SSHParams{}, fmt.Errorf("sudo_auth_handle is gateway-managed")
+	}
+	sudoUser := strings.TrimSpace(p.SudoUser)
+	if sudoUser != "" && !validSudoUsername(sudoUser) {
+		return api.SSHParams{}, fmt.Errorf("invalid sudo_user")
+	}
+	if (sudoUser != "" || strings.TrimSpace(p.SudoCredentialRef) != "") && !p.Sudo {
+		return api.SSHParams{}, fmt.Errorf("sudo_user and sudo_credential_ref require sudo=true")
+	}
+	if p.Sudo && len(p.Command) == 0 {
+		return api.SSHParams{}, fmt.Errorf("sudo requires a remote command")
+	}
 	if strings.TrimSpace(p.CredentialRef) != "" && strings.TrimSpace(p.MachineID) != "" {
 		return api.SSHParams{}, fmt.Errorf("choose either machine_id or credential_ref, not both")
 	}
 	if err := validateClientSSHJumpHops(p.SSHJumpHops); err != nil {
 		return api.SSHParams{}, err
+	}
+	return p, nil
+}
+
+func parseShellParamsFromToolArgs(raw json.RawMessage) (api.ShellParams, error) {
+	var p api.ShellParams
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return api.ShellParams{}, fmt.Errorf("invalid shell arguments")
+	}
+	if strings.TrimSpace(p.SudoAuthHandle) != "" {
+		return api.ShellParams{}, fmt.Errorf("sudo_auth_handle is gateway-managed")
+	}
+	sudoUser := strings.TrimSpace(p.SudoUser)
+	if sudoUser != "" && !validSudoUsername(sudoUser) {
+		return api.ShellParams{}, fmt.Errorf("invalid sudo_user")
+	}
+	if (sudoUser != "" || strings.TrimSpace(p.SudoCredentialRef) != "") && !p.Sudo {
+		return api.ShellParams{}, fmt.Errorf("sudo_user and sudo_credential_ref require sudo=true")
+	}
+	if p.Sudo && strings.TrimSpace(p.Command) == "" {
+		return api.ShellParams{}, fmt.Errorf("sudo requires a command")
 	}
 	return p, nil
 }

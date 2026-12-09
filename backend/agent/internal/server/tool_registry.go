@@ -183,10 +183,22 @@ func terminalToolSummary(m map[string]interface{}, _ json.RawMessage) string {
 }
 
 func shellCommandSummary(m map[string]interface{}, _ json.RawMessage) string {
-	if cmd, _ := m["command"].(string); cmd != "" {
+	cmd, _ := m["command"].(string)
+	if cmd == "" {
+		return ""
+	}
+	sudoFlag, _ := m["sudo"].(bool)
+	if !sudoFlag {
 		return trimTail(cmd, 512)
 	}
-	return ""
+	parts := []string{cmd, "sudo=true"}
+	if u, _ := m["sudo_user"].(string); strings.TrimSpace(u) != "" {
+		parts = append(parts, "sudo_user="+strings.TrimSpace(u))
+	}
+	if ref, _ := m["sudo_credential_ref"].(string); strings.TrimSpace(ref) != "" {
+		parts = append(parts, "sudo_credential_ref="+strings.TrimSpace(ref))
+	}
+	return trimTail(strings.Join(parts, " "), 512)
 }
 
 func sshCommandSummary(m map[string]interface{}, _ json.RawMessage) string {
@@ -205,6 +217,15 @@ func sshCommandSummary(m map[string]interface{}, _ json.RawMessage) string {
 		parts = append(parts, "credential_ref="+strings.TrimSpace(credRef))
 	}
 	parts = append(parts, fmt.Sprintf("remote_args=%d", len(command)))
+	if sudoFlag, _ := m["sudo"].(bool); sudoFlag {
+		parts = append(parts, "sudo=true")
+		if u, _ := m["sudo_user"].(string); strings.TrimSpace(u) != "" {
+			parts = append(parts, "sudo_user="+strings.TrimSpace(u))
+		}
+		if ref, _ := m["sudo_credential_ref"].(string); strings.TrimSpace(ref) != "" {
+			parts = append(parts, "sudo_credential_ref="+strings.TrimSpace(ref))
+		}
+	}
 	return "doops_ssh " + strings.Join(parts, " ")
 }
 

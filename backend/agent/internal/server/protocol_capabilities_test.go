@@ -113,10 +113,16 @@ func TestClientCapabilitiesExposeOnlyAgentAdvertisedProtocols(t *testing.T) {
 		t.Fatalf("legacy Agent exposed unsupported protocols: %#v", legacy)
 	}
 
-	current := clientCapabilitiesFor(&GatewayAgent{StructuredSSH: true, ExecutionLifecycle: true}, defaultTimeouts().DetachedTaskTimeout)
+	current := clientCapabilitiesFor(&GatewayAgent{StructuredSSH: true, NativeSSH: true, ManagedSudo: true, ExecutionLifecycle: true}, defaultTimeouts().DetachedTaskTimeout)
 	protocols, ok := current["protocols"].(map[string]interface{})
 	if !ok || !structuredSSHCapabilityCompatible(protocols[structuredSSHProtocol]) {
 		t.Fatalf("current Agent did not expose structured SSH: %#v", current)
+	}
+	if !nativeSSHCapabilityCompatible(protocols[nativeSSHProtocol]) {
+		t.Fatalf("current Agent did not expose native SSH: %#v", current)
+	}
+	if !managedSudoCapabilityCompatible(protocols[managedSudoProtocol]) {
+		t.Fatalf("current Agent did not expose managedSudo: %#v", current)
 	}
 	if !executionLifecycleCapabilityCompatible(protocols[executionLifecycleProtocol]) {
 		t.Fatalf("current Agent did not expose background lifecycle: %#v", current)
@@ -178,5 +184,24 @@ func TestCredentialPlanCapabilityRequiresExactContract(t *testing.T) {
 				t.Fatalf("incompatible credential plan capability accepted: %#v", capability)
 			}
 		})
+	}
+}
+
+func TestManagedSudoCapabilityRequiresExactContract(t *testing.T) {
+	if !managedSudoCapabilityCompatible(managedSudoCapability()) {
+		t.Fatal("current managedSudo capability must be accepted")
+	}
+	for _, invalid := range []interface{}{
+		nil,
+		true,
+		managedSudoSchema,
+		map[string]interface{}{"schemaVersion": managedSudoSchema, "sshSudo": true},
+		map[string]interface{}{"schemaVersion": managedSudoSchema, "sshSudo": true, "shellSudo": false},
+		map[string]interface{}{"schemaVersion": "wrong", "sshSudo": true, "shellSudo": true},
+		map[string]interface{}{"schemaVersion": managedSudoSchema, "sshSudo": true, "shellSudo": true, "extra": true},
+	} {
+		if managedSudoCapabilityCompatible(invalid) {
+			t.Fatalf("invalid managedSudo capability accepted: %#v", invalid)
+		}
 	}
 }

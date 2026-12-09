@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -45,6 +44,9 @@ type sshDialSpec struct {
 	Instance        string
 	CredentialID    string
 	VersionID       string
+	Sudo            bool
+	SudoUser        string
+	SudoPassword    string
 	Pool            *sshConnPool
 }
 
@@ -90,6 +92,7 @@ func (c *sshConnection) Close() error {
 type consumedSSHAuth struct {
 	Username     string
 	Password     string
+	SudoPassword string
 	PrivateKey   []byte
 	Passphrase   []byte
 	CredentialID string
@@ -103,6 +106,7 @@ func (a *consumedSSHAuth) Wipe() {
 	clear(a.PrivateKey)
 	clear(a.Passphrase)
 	a.Password = ""
+	a.SudoPassword = ""
 	a.PrivateKey = nil
 	a.Passphrase = nil
 }
@@ -110,56 +114,21 @@ func (a *consumedSSHAuth) Wipe() {
 // consumeSSHAuthHandle reads the Gateway-materialized runtime-opaque credential
 // file once and immediately shreds and removes it from disk before dialing.
 func consumeSSHAuthHandle(handle string) (*consumedSSHAuth, error) {
-	handle = strings.TrimSpace(handle)
-	if !validRuntimeOpaqueEnvPath(handle) {
-		return nil, errors.New("ssh_auth_handle_invalid")
-	}
-	runtimeOpaqueContexts.Lock()
-	rec, ok := runtimeOpaqueContexts.byPath[handle]
-	if ok {
-		delete(runtimeOpaqueContexts.byPath, handle)
-	}
-	runtimeOpaqueContexts.Unlock()
-	if !ok || rec == nil {
-		return nil, errors.New("ssh_auth_handle_not_found")
-	}
-	defer shredRuntimeOpaqueDir(rec.FilePath, rec.Dir)
-
-	raw, err := os.ReadFile(rec.FilePath)
+	kv, credID, versionID, err := readRuntimeOpaqueKV(handle)
 	if err != nil {
-		return nil, errors.New("ssh_auth_handle_unavailable")
-	}
-	defer clear(raw)
-
-	var kv map[string]string
-	if err := json.Unmarshal(raw, &kv); err != nil {
-		return nil, errors.New("ssh_auth_payload_invalid")
-	}
-	lookup := func(keys ...string) string {
-		for _, want := range keys {
-			if v := kv[want]; v != "" {
-				return v
-			}
-		}
-		for _, want := range keys {
-			for k, v := range kv {
-				if strings.EqualFold(k, want) && v != "" {
-					return v
-				}
-			}
-		}
-		return ""
+		return nil, err
 	}
 	out := &consumedSSHAuth{
-		Username:     strings.TrimSpace(lookup("username", "SSH_USER", "USER")),
-		Password:     lookup("password", "SSH_PASS", "PASS"),
-		CredentialID: strings.TrimSpace(rec.CredentialID),
-		VersionID:    strings.TrimSpace(rec.VersionID),
+		Username:     strings.TrimSpace(lookupOpaqueKV(kv, "username", "SSH_USER", "USER")),
+		Password:     lookupOpaqueKV(kv, "password", "SSH_PASS", "PASS"),
+		SudoPassword: lookupOpaqueKV(kv, "sudo_password", "SUDO_PASS", "SUDO_PASSWORD"),
+		CredentialID: credID,
+		VersionID:    versionID,
 	}
-	if pk := lookup("private_key", "SSH_PRIVATE_KEY", "PRIVATE_KEY"); pk != "" {
+	if pk := lookupOpaqueKV(kv, "private_key", "SSH_PRIVATE_KEY", "PRIVATE_KEY"); pk != "" {
 		out.PrivateKey = []byte(pk)
 	}
-	if pp := lookup("passphrase", "SSH_PASSPHRASE"); pp != "" {
+	if pp := lookupOpaqueKV(kv, "passphrase", "SSH_PASSPHRASE"); pp != "" {
 		out.Passphrase = []byte(pp)
 	}
 	if out.Password == "" && len(out.PrivateKey) == 0 {
@@ -589,34 +558,23 @@ type sshRedactingWriter struct {
 }
 
 func newSSHRedactingWriter(secrets []string, emit func(string)) *sshRedactingWriter {
-	var raw [][]byte
-	for _, s := range secrets {
-		if len(s) >= 4 {
-			raw = append(raw, []byte(s))
-		}
-	}
-	return &sshRedactingWriter{secrets: raw, emit: emit}
+	return &sshRedactingWriter{secrets: compileRedactionSecrets(secrets), emit: emit}
 }
 
 func (w *sshRedactingWriter) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	out := append([]byte(nil), p...)
-	for _, sec := range w.secrets {
-		out = bytes.ReplaceAll(out, sec, []byte("[REDACTED]"))
-	}
+	out := redactSecretBytes(p, w.secrets)
 	w.mu.Lock()
 	w.emit(string(out))
 	w.mu.Unlock()
 	return len(p), nil
 }
 
-// runNativeSSHExec runs a single non-interactive remote command through the
-// converged pure-Go SSH engine. Returns:
-//   - exitCode: remote exit status (or 255 on pre-exec/transport failure)
-//   - preExec: true iff failure happened during dial/auth before remote command started
-//   - err: nil on exit 0; errExecutionOutcomeUnknown if transport dropped mid-command
+// runNativeSSHExec runs a single remote command through the converged pure-Go
+// SSH engine, optionally wrapping it in managed sudo elevation with prompt-driven
+// stdin injection and one automatic PTY fallback for legacy Defaults requiretty.
 func runNativeSSHExec(
 	ctx context.Context,
 	spec sshDialSpec,
@@ -624,16 +582,62 @@ func runNativeSSHExec(
 	onStdout func(notificationEvent),
 	onStderr func(notificationEvent),
 ) (int, bool, error) {
-	pool := resolveSSHPool(spec)
-	_, session, _, release, err := pool.OpenSession(ctx, spec)
-	if err != nil {
-		if ctx.Err() != nil {
-			return 255, true, ctx.Err()
-		}
+	if !spec.Sudo {
+		exitCode, preExec, _, _, err := runNativeSSHExecAttempt(ctx, spec, remoteCmd, "", false, false, onStdout, onStderr)
+		return exitCode, preExec, err
+	}
+	if strings.TrimSpace(remoteCmd) == "" {
+		err := errors.New("SSH sudo requires a remote command")
 		if onStderr != nil {
 			onStderr(notificationEvent{Kind: "raw", Data: err.Error() + "\n"})
 		}
 		return 255, true, err
+	}
+	hasPassword := spec.SudoPassword != ""
+	var promptMarker string
+	if hasPassword {
+		var markerErr error
+		promptMarker, markerErr = generateSudoPromptMarker()
+		if markerErr != nil {
+			if onStderr != nil {
+				onStderr(notificationEvent{Kind: "raw", Data: markerErr.Error() + "\n"})
+			}
+			return 255, true, markerErr
+		}
+	}
+	effectiveCmd := buildSSHSudoCommand(remoteCmd, spec.SudoUser, promptMarker, hasPassword)
+	exitCode, preExec, promptSeen, stderrTail, err := runNativeSSHExecAttempt(
+		ctx, spec, effectiveCmd, promptMarker, hasPassword, false, onStdout, onStderr,
+	)
+	if hasPassword && !preExec && exitCode != 0 && !promptSeen && ctx.Err() == nil && sudoRequiresTTY(stderrTail) {
+		retryCode, retryPre, _, _, retryErr := runNativeSSHExecAttempt(
+			ctx, spec, effectiveCmd, promptMarker, hasPassword, true, onStdout, onStderr,
+		)
+		return retryCode, retryPre, retryErr
+	}
+	return exitCode, preExec, err
+}
+
+func runNativeSSHExecAttempt(
+	ctx context.Context,
+	spec sshDialSpec,
+	remoteCmd string,
+	promptMarker string,
+	hasPassword bool,
+	usePTY bool,
+	onStdout func(notificationEvent),
+	onStderr func(notificationEvent),
+) (int, bool, bool, string, error) {
+	pool := resolveSSHPool(spec)
+	_, session, _, release, err := pool.OpenSession(ctx, spec)
+	if err != nil {
+		if ctx.Err() != nil {
+			return 255, true, false, "", ctx.Err()
+		}
+		if onStderr != nil {
+			onStderr(notificationEvent{Kind: "raw", Data: err.Error() + "\n"})
+		}
+		return 255, true, false, "", err
 	}
 	healthy := false
 	defer func() {
@@ -641,18 +645,76 @@ func runNativeSSHExec(
 		release(healthy)
 	}()
 
+	if usePTY {
+		modes := ssh.TerminalModes{
+			ssh.ECHO:  0,
+			ssh.OPOST: 0,
+		}
+		if ptyErr := session.RequestPty("dumb", 24, 200, modes); ptyErr != nil {
+			if onStderr != nil {
+				onStderr(notificationEvent{Kind: "raw", Data: ptyErr.Error() + "\n"})
+			}
+			return 255, true, false, "", ptyErr
+		}
+	}
+
+	var (
+		stdinPipe   io.WriteCloser
+		sendOnce    sync.Once
+		interceptor *sudoPromptInterceptor
+		stderrTail  bytes.Buffer
+	)
+	if hasPassword {
+		var pipeErr error
+		stdinPipe, pipeErr = session.StdinPipe()
+		if pipeErr != nil {
+			if onStderr != nil {
+				onStderr(notificationEvent{Kind: "raw", Data: pipeErr.Error() + "\n"})
+			}
+			return 255, true, false, "", pipeErr
+		}
+		defer stdinPipe.Close()
+	}
+
 	stdoutWriter := newSSHRedactingWriter(spec.RedactionValues, func(chunk string) {
 		if onStdout != nil {
 			onStdout(notificationEvent{Kind: "raw", Data: chunk})
 		}
 	})
 	stderrWriter := newSSHRedactingWriter(spec.RedactionValues, func(chunk string) {
+		if stderrTail.Len() < 2048 {
+			remain := 2048 - stderrTail.Len()
+			if len(chunk) > remain {
+				stderrTail.WriteString(chunk[:remain])
+			} else {
+				stderrTail.WriteString(chunk)
+			}
+		}
 		if onStderr != nil {
 			onStderr(notificationEvent{Kind: "raw", Data: chunk})
 		}
 	})
-	session.Stdout = stdoutWriter
-	session.Stderr = stderrWriter
+
+	if hasPassword {
+		onPrompt := func() {
+			sendOnce.Do(func() {
+				_, _ = io.WriteString(stdinPipe, spec.SudoPassword+"\n")
+				_ = stdinPipe.Close()
+			})
+		}
+		if usePTY {
+			interceptor = newSudoPromptInterceptor(promptMarker, stdoutWriter, onPrompt)
+			session.Stdout = interceptor
+			session.Stderr = stderrWriter
+		} else {
+			interceptor = newSudoPromptInterceptor(promptMarker, stderrWriter, onPrompt)
+			session.Stdout = stdoutWriter
+			session.Stderr = interceptor
+		}
+	} else {
+		session.Stdout = stdoutWriter
+		session.Stderr = stderrWriter
+	}
 
 	runDone := make(chan error, 1)
 	go func() {
@@ -670,24 +732,32 @@ func runNativeSSHExec(
 		case <-runDone:
 		case <-time.After(2 * time.Second):
 		}
-		return 255, false, ctx.Err()
+		if interceptor != nil {
+			_ = interceptor.Flush()
+		}
+		return 255, false, interceptor != nil && interceptor.PromptSeen(), stderrTail.String(), ctx.Err()
 	}
+
+	if interceptor != nil {
+		_ = interceptor.Flush()
+	}
+	promptSeen := interceptor != nil && interceptor.PromptSeen()
 
 	if runErr == nil {
 		healthy = true
-		return 0, false, nil
+		return 0, false, promptSeen, stderrTail.String(), nil
 	}
 	var exitErr *ssh.ExitError
 	if errors.As(runErr, &exitErr) {
 		healthy = true
-		return exitErr.ExitStatus(), false, exitErr
+		return exitErr.ExitStatus(), false, promptSeen, stderrTail.String(), exitErr
 	}
 	var missingErr *ssh.ExitMissingError
 	if errors.As(runErr, &missingErr) {
-		return 255, false, fmt.Errorf("%w: %v", errExecutionOutcomeUnknown, missingErr)
+		return 255, false, promptSeen, stderrTail.String(), fmt.Errorf("%w: %v", errExecutionOutcomeUnknown, missingErr)
 	}
 	if ctx.Err() != nil {
-		return 255, false, ctx.Err()
+		return 255, false, promptSeen, stderrTail.String(), ctx.Err()
 	}
-	return 255, false, fmt.Errorf("%w: %v", errExecutionOutcomeUnknown, runErr)
+	return 255, false, promptSeen, stderrTail.String(), fmt.Errorf("%w: %v", errExecutionOutcomeUnknown, runErr)
 }

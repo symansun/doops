@@ -169,7 +169,7 @@ workload kind 仅支持 `Deployment`、`StatefulSet`、`DaemonSet`。不支持 w
 | :--- | :--- | :--- |
 | `imagePull` | `registry` | 可选 image repository 和 64 位 `sha256:` digest，用于运行时镜像校验 |
 | `tls` | `tls` | 无 |
-| `opaqueSecret` | `opaque` | 可选 `required_keys`；填写时验证要求 payload key 集合与之完全相等，省略时按版本 payload 的 key 推断；支持经内部私有通道 `RuntimeEnvOnly` 物化至 Agent 工作区外一次性 `0600` JSON 文件（`DOOPS_CRED_FILE_<KEY>`）并在 Skill 执行结束后覆写清零粉碎（适用于 Linux/Docker/K8s 上的 AliDNS 等受管 API 凭据，绝不进入命令行、提示词、工作区或审计） |
+| `opaqueSecret` | `opaque` | 可选 `required_keys`；填写时验证要求 payload key 集合与之完全相等，省略时按版本 payload 的 key 推断；支持经内部私有通道 `RuntimeEnvOnly` 物化至 Agent 工作区外一次性 `0600` JSON 文件（`DOOPS_CRED_FILE_<KEY>`）并在 Skill/命令执行结束后覆写清零粉碎（适用于 SSH、`sudo` 提权凭据 `sudo_password`/`SUDO_PASS`/`password` 以及 Linux/Docker/K8s 上的 AliDNS 等受管凭据，绝不进入命令行、提示词、工作区或审计） |
 | `database` | `opaque` | 目标 `cluster/instance`、物化 `namespace` 和 `use=database`；数据库资产、环境、引擎、数据库名由 DoSql/Agent 校验 |
 | `helmPull` | `helmRepository` | target 上可用的 Helm 仓库凭据；实际 Chart 由任务和仓库来源决定 |
 | `gitCheckout` | `gitToken` | 无；当前 scope 不包含 branch/ref |

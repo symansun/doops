@@ -10,6 +10,8 @@ const (
 	structuredSSHSchema           = "doops.sh/structured-ssh/v1"
 	nativeSSHProtocol             = "nativeSSH"
 	nativeSSHSchema               = "doops.sh/native-ssh/v1"
+	managedSudoProtocol           = "managedSudo"
+	managedSudoSchema             = "doops.sh/managed-sudo/v1"
 	executionLifecycleProtocol    = "executionLifecycle"
 	executionLifecycleSchema      = "doops.sh/execution-lifecycle/v1"
 	registryAuthfileProtocol      = "registryAuthfile"
@@ -104,6 +106,21 @@ func nativeSSHCapabilityCompatible(value interface{}) bool {
 	return capabilityMatches(value, nativeSSHCapability())
 }
 
+// managedSudoCapability advertises prompt-driven managed sudo elevation for
+// both doops_ssh and doops_shell without placing plaintext passwords in argv,
+// remote ps output, or audit logs.
+func managedSudoCapability() map[string]interface{} {
+	return map[string]interface{}{
+		"schemaVersion": managedSudoSchema,
+		"sshSudo":       true,
+		"shellSudo":     true,
+	}
+}
+
+func managedSudoCapabilityCompatible(value interface{}) bool {
+	return capabilityMatches(value, managedSudoCapability())
+}
+
 func executionLifecycleCapability() map[string]interface{} {
 	return map[string]interface{}{
 		"schemaVersion":      executionLifecycleSchema,
@@ -157,6 +174,9 @@ func clientCapabilitiesFor(agent *GatewayAgent, detachedTimeout time.Duration) m
 	}
 	if agent != nil && agent.NativeSSH {
 		protocols[nativeSSHProtocol] = nativeSSHCapability()
+	}
+	if agent != nil && agent.ManagedSudo {
+		protocols[managedSudoProtocol] = managedSudoCapability()
 	}
 	if agent != nil && agent.ExecutionLifecycle {
 		protocols[executionLifecycleProtocol] = executionLifecycleCapability()

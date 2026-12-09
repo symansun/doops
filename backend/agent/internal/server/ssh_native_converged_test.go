@@ -3,12 +3,15 @@ package server
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -638,4 +641,399 @@ func decodeTerminalToolResult(t *testing.T, rpcResp map[string]interface{}) map[
 		t.Fatalf("decode terminal json %q: %v", text, err)
 	}
 	return out
+}
+
+func startKeyOnlyTestSSHServer(
+	t *testing.T,
+	wantUser string,
+	execHandler func(channel ssh.Channel, command string, hasPTY bool),
+) (int, string) {
+	t.Helper()
+	_, hostKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostSigner, err := ssh.NewSignerFromKey(hostKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowedPub, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(t.TempDir(), "id_ed25519")
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8}), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &ssh.ServerConfig{
+		PublicKeyCallback: func(conn ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if conn.User() == wantUser && string(key.Marshal()) == string(allowedPub.Marshal()) {
+				return &ssh.Permissions{}, nil
+			}
+			return nil, fmt.Errorf("unauthorized key")
+		},
+		// PasswordCallback is intentionally omitted: SSH login MUST use public key only.
+	}
+	cfg.AddHostKey(hostSigner)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	go func() {
+		for {
+			raw, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				_ = c.SetDeadline(time.Now().Add(15 * time.Second))
+				sConn, chans, reqs, err := ssh.NewServerConn(c, cfg)
+				if err != nil {
+					return
+				}
+				defer sConn.Close()
+				go ssh.DiscardRequests(reqs)
+				for incoming := range chans {
+					if incoming.ChannelType() != "session" {
+						_ = incoming.Reject(ssh.UnknownChannelType, "session only")
+						continue
+					}
+					ch, requests, err := incoming.Accept()
+					if err != nil {
+						return
+					}
+					go func(channel ssh.Channel, reqCh <-chan *ssh.Request) {
+						defer channel.Close()
+						hasPTY := false
+						for req := range reqCh {
+							switch req.Type {
+							case "pty-req":
+								hasPTY = true
+								_ = req.Reply(true, nil)
+							case "exec":
+								var payload struct{ Command string }
+								if err := ssh.Unmarshal(req.Payload, &payload); err != nil {
+									_ = req.Reply(false, nil)
+									return
+								}
+								_ = req.Reply(true, nil)
+								execHandler(channel, payload.Command, hasPTY)
+								return
+							default:
+								_ = req.Reply(false, nil)
+							}
+						}
+					}(ch, requests)
+				}
+			}(raw)
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr).Port, keyPath
+}
+
+func extractSudoPromptMarkerFromCmd(command string) string {
+	idx := strings.Index(command, "__DOOPS_SUDO_PROMPT_")
+	if idx < 0 {
+		return ""
+	}
+	end := strings.Index(command[idx+len("__DOOPS_SUDO_PROMPT_"):], "__")
+	if end < 0 {
+		return ""
+	}
+	return command[idx : idx+len("__DOOPS_SUDO_PROMPT_")+end+2]
+}
+
+func TestNativeSSHSudoKeyAuthWithSeparateSudoCredential(t *testing.T) {
+	f, adminID, opToken := setupSSHConvergedFixture(t)
+	sudoSecret := `HduSudo!@#$"'\ 122`
+
+	res, err := f.store.CreateCredential(CredentialCreateRequest{
+		Name:      "hdu-sudo-pass",
+		Scope:     CredentialScopePersonal,
+		Type:      CredentialTypeOpaque,
+		OwnerID:   adminID,
+		CreatedBy: adminID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(map[string]map[string]string{"data": {"SUDO_PASS": sudoSecret}})
+	if _, err := f.store.PutCredentialVersion(CredentialVersionPutRequest{
+		CredentialID: res.ID,
+		Payload:      payload,
+		CreatedBy:    adminID,
+		Activate:     true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.CreateCredentialGrant(CredentialGrantCreateRequest{
+		CredentialID: res.ID,
+		Scope: CredentialGrantScope{
+			Cluster:   "dev",
+			Instance:  "local",
+			Namespace: "doops",
+			Use:       CredentialUseOpaqueSecret,
+		},
+		CreatedBy: adminID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	port, keyPath := startKeyOnlyTestSSHServer(t, "ops", func(ch ssh.Channel, command string, _ bool) {
+		marker := extractSudoPromptMarkerFromCmd(command)
+		if marker == "" || !strings.HasPrefix(command, "sudo -S -p ") {
+			_, _ = io.WriteString(ch.Stderr(), "expected sudo -S -p wrapper, got: "+command+"\n")
+			_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{2}))
+			return
+		}
+		// Write marker split across two stderr chunks with NO trailing newline.
+		mid := len(marker) / 2
+		_, _ = io.WriteString(ch.Stderr(), marker[:mid])
+		time.Sleep(15 * time.Millisecond)
+		_, _ = io.WriteString(ch.Stderr(), marker[mid:])
+
+		buf, readErr := io.ReadAll(ch)
+		if readErr != nil || strings.TrimSpace(string(buf)) != sudoSecret {
+			_, _ = io.WriteString(ch.Stderr(), "Sorry, try again.\n")
+			_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{1}))
+			return
+		}
+		_, _ = io.WriteString(ch, "SUDO_OK=1 LEAK="+sudoSecret+"\n")
+		_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+	})
+
+	resp, out := callGatewayToolCollectOutput(t, f, opToken, "doops_ssh", map[string]interface{}{
+		"session_id":          "ssh-key-plus-sudo-cred",
+		"host":                "ops@127.0.0.1",
+		"port":                port,
+		"options":             []string{"-i", keyPath, "-oStrictHostKeyChecking=no", "-oUserKnownHostsFile=/dev/null"},
+		"sudo":                true,
+		"sudo_user":           "root",
+		"sudo_credential_ref": "hdu-sudo-pass",
+		"command":             []string{"systemctl", "status", "nginx"},
+	})
+	if resp["error"] != nil {
+		t.Fatalf("expected key-auth SSH + managed sudo to succeed, got rpc error: %#v", resp["error"])
+	}
+	if resMap, _ := resp["result"].(map[string]interface{}); resMap["isError"] == true {
+		t.Fatalf("expected non-error tool result, got %#v (out=%q)", resMap, out)
+	}
+	if !strings.Contains(out, "SUDO_OK=1 LEAK=[REDACTED]") {
+		t.Fatalf("expected SUDO_OK=1 and redacted leak, got %q", out)
+	}
+	if strings.Contains(out, sudoSecret) || strings.Contains(out, "__DOOPS_SUDO_PROMPT_") {
+		t.Fatalf("secret or prompt marker leaked to output: %q", out)
+	}
+	runtimeOpaqueContexts.Lock()
+	left := len(runtimeOpaqueContexts.byPath)
+	runtimeOpaqueContexts.Unlock()
+	if left != 0 {
+		t.Fatalf("expected runtime opaque handle shredded, got %d left", left)
+	}
+
+	events, err := f.store.ListAudit(20)
+	if err != nil || len(events) == 0 {
+		t.Fatalf("list audit events failed: %v", err)
+	}
+	foundSummary := false
+	for _, ev := range events {
+		if strings.Contains(ev.CommandSummary, sudoSecret) || strings.Contains(ev.Tail, sudoSecret) {
+			t.Fatalf("audit leaked sudo secret: %+v", ev)
+		}
+		if strings.Contains(ev.CommandSummary, "sudo=true") && strings.Contains(ev.CommandSummary, "sudo_credential_ref=hdu-sudo-pass") {
+			foundSummary = true
+		}
+	}
+	if !foundSummary {
+		t.Fatalf("expected sudo metadata in audit summary, got %+v", events)
+	}
+}
+
+func TestNativeSSHSudoReuseRequireTTYNoPasswdAndLegacyGate(t *testing.T) {
+	f, adminID, opToken := setupSSHConvergedFixture(t)
+	sshAndSudoPass := "CombinedPass!001"
+
+	res, err := f.store.CreateCredential(CredentialCreateRequest{
+		Name:      "combined-ssh-sudo",
+		Scope:     CredentialScopePersonal,
+		Type:      CredentialTypeOpaque,
+		OwnerID:   adminID,
+		CreatedBy: adminID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(map[string]map[string]string{"data": {"username": "ops", "password": sshAndSudoPass}})
+	if _, err := f.store.PutCredentialVersion(CredentialVersionPutRequest{
+		CredentialID: res.ID,
+		Payload:      payload,
+		CreatedBy:    adminID,
+		Activate:     true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.CreateCredentialGrant(CredentialGrantCreateRequest{
+		CredentialID: res.ID,
+		Scope: CredentialGrantScope{
+			Cluster:   "dev",
+			Instance:  "local",
+			Namespace: "doops",
+			Use:       CredentialUseOpaqueSecret,
+		},
+		CreatedBy: adminID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("reuse credential password with requiretty PTY retry", func(t *testing.T) {
+		var attempts atomic.Int32
+		_, hostKey, _ := ed25519.GenerateKey(rand.Reader)
+		hostSigner, _ := ssh.NewSignerFromKey(hostKey)
+		cfg := &ssh.ServerConfig{
+			PasswordCallback: func(conn ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
+				if conn.User() == "ops" && string(pass) == sshAndSudoPass {
+					return &ssh.Permissions{}, nil
+				}
+				return nil, fmt.Errorf("bad password")
+			},
+		}
+		cfg.AddHostKey(hostSigner)
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			for {
+				raw, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go func(c net.Conn) {
+					defer c.Close()
+					sConn, chans, reqs, err := ssh.NewServerConn(c, cfg)
+					if err != nil {
+						return
+					}
+					defer sConn.Close()
+					go ssh.DiscardRequests(reqs)
+					for incoming := range chans {
+						ch, reqCh, err := incoming.Accept()
+						if err != nil {
+							return
+						}
+						go func(channel ssh.Channel, requests <-chan *ssh.Request) {
+							defer channel.Close()
+							hasPTY := false
+							for req := range requests {
+								switch req.Type {
+								case "pty-req":
+									hasPTY = true
+									_ = req.Reply(true, nil)
+								case "exec":
+									var p struct{ Command string }
+									_ = ssh.Unmarshal(req.Payload, &p)
+									_ = req.Reply(true, nil)
+									n := attempts.Add(1)
+									if !hasPTY {
+										_, _ = io.WriteString(channel.Stderr(), "sudo: sorry, you must have a tty to run sudo\n")
+										_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{1}))
+										return
+									}
+									marker := extractSudoPromptMarkerFromCmd(p.Command)
+									// In PTY mode prompt arrives on stdout; verify stdin receives password once and closes.
+									_, _ = io.WriteString(channel, marker)
+									got, _ := io.ReadAll(channel)
+									if strings.TrimSpace(string(got)) != sshAndSudoPass {
+										_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{1}))
+										return
+									}
+									_, _ = io.WriteString(channel, fmt.Sprintf("PTY_RETRY_OK attempt=%d\n", n))
+									_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+									return
+								default:
+									_ = req.Reply(false, nil)
+								}
+							}
+						}(ch, reqCh)
+					}
+				}(raw)
+			}
+		}()
+
+		resp, out := callGatewayToolCollectOutput(t, f, opToken, "doops_ssh", map[string]interface{}{
+			"session_id":     "ssh-sudo-requiretty",
+			"host":           "127.0.0.1",
+			"port":           ln.Addr().(*net.TCPAddr).Port,
+			"credential_ref": "combined-ssh-sudo",
+			"sudo":           true,
+			"command":        []string{"whoami"},
+		})
+		if resp["error"] != nil {
+			t.Fatalf("expected PTY retry to succeed, got rpc error: %#v", resp["error"])
+		}
+		if !strings.Contains(out, "PTY_RETRY_OK attempt=2") || strings.Contains(out, "__DOOPS_SUDO_PROMPT_") {
+			t.Fatalf("expected attempt=2 PTY success without marker leak, got %q", out)
+		}
+	})
+
+	t.Run("NOPASSWD never receives password on stdin", func(t *testing.T) {
+		var stdinLen atomic.Int32
+		port, keyPath := startKeyOnlyTestSSHServer(t, "ops", func(ch ssh.Channel, command string, _ bool) {
+			// Command reads stdin and exits; password MUST NOT be sent because marker was never emitted.
+			go func() {
+				b, _ := io.ReadAll(ch)
+				stdinLen.Store(int32(len(b)))
+			}()
+			time.Sleep(30 * time.Millisecond)
+			_, _ = io.WriteString(ch, "NOPASSWD_RAN="+command+"\n")
+			_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+		})
+		resp, out := callGatewayToolCollectOutput(t, f, opToken, "doops_ssh", map[string]interface{}{
+			"session_id":          "ssh-sudo-nopasswd-no-leak",
+			"host":                "ops@127.0.0.1",
+			"port":                port,
+			"options":             []string{"-i", keyPath, "-oStrictHostKeyChecking=no", "-oUserKnownHostsFile=/dev/null"},
+			"sudo":                true,
+			"sudo_credential_ref": "combined-ssh-sudo",
+			"command":             []string{"hostname"},
+		})
+		if resp["error"] != nil || !strings.Contains(out, "NOPASSWD_RAN=") {
+			t.Fatalf("expected NOPASSWD command to succeed, got resp=%#v out=%q", resp, out)
+		}
+		if stdinLen.Load() != 0 {
+			t.Fatalf("password must NOT be written to stdin when sudo does not emit prompt, wrote %d bytes", stdinLen.Load())
+		}
+	})
+
+	t.Run("legacy agent without managedSudo rejects sudo", func(t *testing.T) {
+		ag := f.hub.getAgent("dev", "local")
+		ag.ManagedSudo = false
+		defer func() { ag.ManagedSudo = true }()
+
+		resp, _ := callGatewayToolCollectOutput(t, f, opToken, "doops_ssh", map[string]interface{}{
+			"session_id": "ssh-sudo-legacy-agent",
+			"host":       "ops@127.0.0.1",
+			"port":       22,
+			"sudo":       true,
+			"command":    []string{"id"},
+		})
+		errObj, _ := resp["error"].(map[string]interface{})
+		if errObj == nil || !strings.Contains(errObj["message"].(string), "managed_sudo_unsupported") {
+			t.Fatalf("expected managed_sudo_unsupported, got %#v", resp)
+		}
+	})
 }

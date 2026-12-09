@@ -72,6 +72,17 @@ func buildSSHDialSpec(params api.SSHParams) (sshDialSpec, string, error) {
 	if len(params.SSHJumpHops) > 0 {
 		spec.JumpHops = convertSSHJumpHops(params.SSHJumpHops)
 	}
+	spec.Sudo = params.Sudo
+	spec.SudoUser = strings.TrimSpace(params.SudoUser)
+	if spec.SudoUser != "" && !validSudoUsername(spec.SudoUser) {
+		return sshDialSpec{}, "", fmt.Errorf("SSH sudo_user is invalid")
+	}
+	if (spec.SudoUser != "" || strings.TrimSpace(params.SudoCredentialRef) != "") && !spec.Sudo {
+		return sshDialSpec{}, "", fmt.Errorf("SSH sudo_user and sudo_credential_ref require sudo=true")
+	}
+	if spec.Sudo && len(params.Command) == 0 {
+		return sshDialSpec{}, "", fmt.Errorf("SSH sudo requires a remote command")
+	}
 
 	if len(params.Command) == 0 {
 		return spec, "", nil
@@ -321,6 +332,16 @@ func convertSSHJumpHops(hops []api.SSHJumpHop) []sshJumpHopSpec {
 }
 
 func sshAuditSummary(params api.SSHParams) string {
-	return fmt.Sprintf("ssh host=%s port=%d options=%d remote_args=%d",
+	summary := fmt.Sprintf("ssh host=%s port=%d options=%d remote_args=%d",
 		strings.TrimSpace(params.Host), params.Port, len(params.Options), len(params.Command))
+	if params.Sudo {
+		summary += " sudo=true"
+		if u := strings.TrimSpace(params.SudoUser); u != "" {
+			summary += " sudo_user=" + u
+		}
+		if ref := strings.TrimSpace(params.SudoCredentialRef); ref != "" {
+			summary += " sudo_credential_ref=" + ref
+		}
+	}
+	return summary
 }
