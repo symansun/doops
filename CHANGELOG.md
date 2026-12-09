@@ -8,6 +8,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **精简 operator Skill**：`skills/doops/SKILL.md` 只保留红线、命令选择与文档导航（11993 → 7864 字节）；被移除的 CLI 可校验命令模板、MongoDB 无用户管理说明与 Agent 首升约束迁入 `docs/DOOPS_USAGE_GUIDE.md`，SQL Skill 契约测试同时校验这两个文件里的 `doops` 命令。
+
 ### Added
 
 - **补齐内置巡检 Skill 的磁盘 IO 速率、内核与 Nginx 曲线**：`inspect-host` 以通用 `series[]` 输出每块物理盘的 IOPS、吞吐与读写延迟速率，以及 `kernel` 的 CPU 核数与 Slab 内存；`inspect-app-web` 在本机回环 nginx `stub_status` 可得时输出 `active_connections` 与 `requests`。`deriveArtifactSeriesPoints` 将 `kernel` 类型的空 `asset_id` 与 `machine` 一样回落到目标绑定的主机资产。
