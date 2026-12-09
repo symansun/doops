@@ -1156,7 +1156,21 @@ esac
 	seedSite("other-target", "prod", "web-02", `{"scheme":"https","domain":"other.example.edu","path":"/"}`)
 
 	tgt := monitorTargetRef{Cluster: "prod", Instance: "web-01"}
-	websiteSkill := platformSkillRecord{Slug: "inspect-app-web", Scope: "system"}
+	// Stored system Skills carry the hydrated plugin.yaml manifest; catalog
+	// inputs come only from its capabilities.catalog_inputs declaration.
+	_, appWebFiles, err := loadBuiltinSkillPackage(defaultSystemSkillSpec{Slug: "inspect-app-web"})
+	if err != nil {
+		t.Fatalf("load inspect-app-web package: %v", err)
+	}
+	appWebManifest, _, err := parseSkillUIManifestFromFiles("inspect-app-web", appWebFiles)
+	if err != nil || appWebManifest == nil {
+		t.Fatalf("parse inspect-app-web plugin.yaml: %v", err)
+	}
+	appWebManifestJSON, err := json.Marshal(appWebManifest)
+	if err != nil {
+		t.Fatalf("encode inspect-app-web manifest: %v", err)
+	}
+	websiteSkill := platformSkillRecord{Slug: "inspect-app-web", Scope: "system", UIManifestJSON: string(appWebManifestJSON)}
 	env, counts := hub.resolveSkillCatalogInputs(ctx, websiteSkill, tgt)
 	wantURLs := "http://api.example.edu/ready,https://portal.example.edu/health"
 	if counts["inspect_urls_count"] != 2 || env["DOOPS_INSPECT_URLS"] != wantURLs {

@@ -62,13 +62,6 @@ var catalogInputRegistry = map[string]catalogInputSpec{
 	},
 }
 
-// legacySkillCatalogInputs bridges pre-L2 builtin script skills that do not
-// ship a plugin.yaml manifest. All L2+ plugins declare capabilities.catalog_inputs
-// or catalog_schemas directly in plugin.yaml.
-var legacySkillCatalogInputs = map[string][]string{
-	"inspect-app-web": {"website_urls"},
-}
-
 func isAllowedCatalogInput(key string) bool {
 	_, ok := catalogInputRegistry[strings.ToLower(strings.TrimSpace(key))]
 	return ok
@@ -153,8 +146,6 @@ func declaredCatalogInputsForSkill(sk platformSkillRecord) []string {
 	var requested []string
 	if manifest := decodeStoredSkillUIManifest(sk.UIManifestJSON); manifest != nil && len(manifest.Capabilities.CatalogInputs) > 0 {
 		requested = manifest.Capabilities.CatalogInputs
-	} else if legacy, ok := legacySkillCatalogInputs[sk.Slug]; ok {
-		requested = legacy
 	}
 	if len(requested) == 0 {
 		return nil
