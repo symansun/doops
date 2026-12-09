@@ -1,6 +1,6 @@
 ---
 name: 主机资源与安全基线巡检 Skill
-description: 统一只读采集 Agent 本机或受管 SSH 主机的 CPU、内存、去重磁盘容量、物理块设备 I/O、网卡吞吐、NVIDIA GPU、进程与内核安全基线
+description: 统一只读采集 Agent 本机或受管 SSH 主机的 CPU、内存、去重磁盘容量、物理块设备 I/O、网卡吞吐、NVIDIA GPU、时钟与 NTP 同步、进程与内核安全基线
 entrypoint: scripts/inspect.sh
 exec_mode: auto
 ---
@@ -8,7 +8,6 @@ exec_mode: auto
 # 主机资源与安全基线巡检 Skill
 
 ## 执行方式
-本 Skill 统一承载两种明确采集方式：Agent 本机通过 `scripts/inspect.sh` 采集，受管 SSH 主机通过 `doops_ssh` 只读检查。SSH 通道未授权或目标不可达时，结果必须写入 `checks[]` 的 `managed_ssh_channel`，状态使用 `warning` 或 `critical`，`metrics[]` 保持为空，不得伪造资源数值。两种采集方式必须使用相同的 `metrics[]`、`checks[]`、`charts[]` 和主机资源明细字段。受管 SSH 采集还必须在结果中写入 `transport: managed_ssh` 和 `ssh.channel_status`，本机采集写入 `transport: local_agent`。
 本 Skill 统一承载两种明确采集方式：Agent 本机通过 `scripts/inspect.sh` 采集，受管 SSH 主机通过 `doops_ssh` 或确定性只读通道 `doops_ssh_inspect` 检查。SSH 通道未授权或目标不可达时，结果必须写入 `checks[]` 的 `managed_ssh_channel`，状态使用 `warning` 或 `critical`，`metrics[]` 保持为空，不得伪造资源数值。两种采集方式必须使用相同的 `metrics[]`、`checks[]`、`charts[]` 和主机资源明细字段。受管 SSH 采集还必须在结果中写入 `transport: managed_ssh` 和 `ssh.channel_status`，本机采集写入 `transport: local_agent`。
 
 ### 采集通道
@@ -29,6 +28,7 @@ exec_mode: auto
 7. **进程健康 (M3)**：统计总进程数与僵尸进程数（>5 告警）。
 8. **内核参数基线 (M4)**：只读核验 `kernel.kptr_restrict`、`kernel.dmesg_restrict`、`kernel.randomize_va_space`、`fs.protected_hardlinks`、`fs.protected_symlinks`、`net.ipv4.tcp_syncookies`。
 9. **账户基线指纹 (M5)**：只读计算 `/etc/passwd` 与 `/etc/group` 的 SHA-256 指纹（不输出敏感内容）。
+10. **时钟与 NTP 同步 (M9)**：脚本自包含只读采集本机 `chronyc`、`timedatectl`/`timesync-status`、`ntpq`/`ntpstat` 与服务存活状态（支持可选 `REF_EPOCH_MS` 参考 UTC 输入；NTP 偏移 ≥500ms/5000ms 或相对参考 UTC ≥10s/30s 时触发告警/严重）。
 
 ## 约束
 严格只读，不修改宿主机配置，不读取任何凭据载荷，不输出进程完整参数。

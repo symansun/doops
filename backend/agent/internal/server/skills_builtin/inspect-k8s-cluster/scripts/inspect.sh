@@ -30,11 +30,17 @@ fi
 python3 - <<'PY'
 import json
 import os
+import re
 import subprocess
+import time
 from datetime import datetime, timezone
 
 MAX_PAYLOAD_BYTES = 200 * 1024  # spec L28 单条产物硬上限 256 KiB，预留保护余量
 HARD_CAP_BYTES = 256 * 1024  # spec L28 单条产物硬上限（整条 stdout，含 Markdown 正文）
+K8S_CLOCK_WARN_SEC = 30.0
+K8S_CLOCK_CRIT_SEC = 60.0
+K8S_POD_REF_WARN_SEC = 10.0
+K8S_POD_REF_CRIT_SEC = 30.0
 TRIM_LIST_KEYS = (
     "abnormal_pods",
     "unready_workloads",
@@ -44,6 +50,7 @@ TRIM_LIST_KEYS = (
     "namespace_usage",
     "workload_inventory",
     "batch_inventory",
+    "node_clock_skew",
 )
 
 def _target_identity():
@@ -263,6 +270,102 @@ def collect_usage(scope_ns=None):
     )
     return nodes_use, agg, ""
 
+def _parse_rfc3339_epoch(raw):
+    if not raw:
+        return None
+    s = str(raw).strip()
+    m = re.match(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$", s)
+    if not m:
+        return None
+    base, frac, tz = m.group(1), m.group(2) or "0", m.group(3)
+    frac = (frac + "000000")[:6]
+    dt = datetime.strptime("%s.%s" % (base, frac), "%Y-%m-%dT%H:%M:%S.%f")
+    offset_sec = 0
+    if tz != "Z":
+        sign = 1 if tz[0] == "+" else -1
+        hh, mm = int(tz[1:3]), int(tz[4:6])
+        offset_sec = sign * (hh * 3600 + mm * 60)
+    return dt.replace(tzinfo=timezone.utc).timestamp() - offset_sec
+
+def collect_node_clock_skew(ready_node_names, scoped_only):
+    ref_epoch = None
+    ref_raw = (os.environ.get("DOOPS_INPUT_REF_EPOCH_MS") or "").strip()
+    if ref_raw.isdigit():
+        ref_epoch = int(ref_raw) / 1000.0
+
+    if scoped_only:
+        if ref_epoch is None:
+            return [], None, "pass", False, "", "命名空间受限视图未提供参考 UTC 输入，跳过节点时钟漂移检测"
+        delta = round(time.time() - ref_epoch, 1)
+        abs_d = abs(delta)
+        st = "critical" if abs_d >= K8S_POD_REF_CRIT_SEC else ("warning" if abs_d >= K8S_POD_REF_WARN_SEC else "pass")
+        return [], abs_d, st, st != "pass", "", "Pod 本地时钟相对传入参考 UTC 偏差 %+.1fs" % delta
+
+    leases_doc, leases_err = kget(["get", "leases", "-n", "kube-node-lease", "-o", "json"])
+    if leases_doc is None:
+        return [], None, "warning", False, leases_err, "kube-node-lease 读取受限，未检测节点时钟漂移（%s）" % (leases_err[:140] or "unavailable")
+
+    entries = []
+    for item in (leases_doc.get("items") or []):
+        meta = item.get("metadata") or {}
+        node_name = meta.get("name", "")
+        if not node_name or (ready_node_names and node_name not in ready_node_names):
+            continue
+        spec = item.get("spec") or {}
+        renew_raw = spec.get("renewTime") or spec.get("acquireTime") or ""
+        epoch = _parse_rfc3339_epoch(renew_raw)
+        if epoch is not None:
+            entries.append({"node": node_name, "renew_time": renew_raw, "epoch": epoch})
+
+    if not entries:
+        return [], None, "pass", False, "", "未发现可比对的 Ready 节点 Lease renewTime"
+
+    sorted_epochs = sorted(e["epoch"] for e in entries)
+    mid = len(sorted_epochs) // 2
+    if len(sorted_epochs) % 2 == 1:
+        median_epoch = sorted_epochs[mid]
+    else:
+        median_epoch = (sorted_epochs[mid - 1] + sorted_epochs[mid]) / 2.0
+    peer_spread = round(sorted_epochs[-1] - sorted_epochs[0], 1) if len(sorted_epochs) >= 2 else 0.0
+
+    rows = []
+    for e in entries:
+        peer_skew = round(e["epoch"] - median_epoch, 1)
+        ref_skew = round(e["epoch"] - ref_epoch, 1) if ref_epoch is not None else None
+        skew = ref_skew if ref_skew is not None else peer_skew
+        if ref_skew is not None and abs(ref_skew) < K8S_CLOCK_WARN_SEC and abs(peer_skew) >= K8S_CLOCK_WARN_SEC:
+            skew = peer_skew
+        abs_s = abs(skew)
+        st = "critical" if abs_s >= K8S_CLOCK_CRIT_SEC else ("warning" if abs_s >= K8S_CLOCK_WARN_SEC else "pass")
+        rows.append({
+            "node": e["node"],
+            "renew_time": e["renew_time"],
+            "skew_seconds": skew,
+            "peer_skew_seconds": peer_skew,
+            "status": st,
+        })
+    rows.sort(key=lambda r: (-abs(r["skew_seconds"]), r["node"]))
+    max_row_abs = round(max(abs(r["skew_seconds"]) for r in rows), 1)
+    max_abs_skew = round(max(max_row_abs, peer_spread), 1) if ref_epoch is None else max_row_abs
+    drifted = [r for r in rows if r["status"] != "pass"]
+    if drifted:
+        clock_st = "critical" if any(r["status"] == "critical" for r in drifted) or (ref_epoch is None and peer_spread >= K8S_CLOCK_CRIT_SEC) else "warning"
+    elif ref_epoch is None and peer_spread >= K8S_CLOCK_WARN_SEC:
+        clock_st = "critical" if peer_spread >= K8S_CLOCK_CRIT_SEC else "warning"
+    else:
+        clock_st = "pass"
+    if clock_st != "pass":
+        briefs = ", ".join("%s(%+.1fs)" % (r["node"], r["skew_seconds"]) for r in (drifted or rows)[:8])
+        if ref_epoch is not None:
+            detail = "检测到 %d 个节点时钟漂移（最大 %.1fs，相对传入参考 UTC）：%s" % (len(drifted), max_abs_skew, briefs)
+        else:
+            other_side = [r["node"] for r in rows if r["status"] == "pass"][:8]
+            other_note = ("；另一侧节点：%s" % ", ".join(other_side)) if other_side else ""
+            detail = "检测到集群节点间时钟漂移（最大差值 %.1fs，相对集群中位时钟）：%s%s" % (max_abs_skew, briefs, other_note)
+    else:
+        detail = "%d 个 Ready 节点时钟同步正常（节点间最大差值 %.1fs）" % (len(rows), max_abs_skew)
+    return rows, max_abs_skew, clock_st, clock_st != "pass", "", detail
+
 namespace_scoped = False
 sa_ns = ""
 scope_args = ["-A"]
@@ -292,6 +395,7 @@ if nodes_doc is None and not namespace_scoped:
 
 nodes = (nodes_doc or {}).get("items") or []
 not_ready_nodes = []
+ready_nodes = set()
 pressured_nodes = []
 node_capacity_cpu = 0
 node_capacity_memory = 0
@@ -303,6 +407,8 @@ for n in nodes:
     conds = {c.get("type"): c.get("status") for c in ((n.get("status") or {}).get("conditions") or [])}
     if conds.get("Ready") != "True":
         not_ready_nodes.append(name)
+    elif name:
+        ready_nodes.add(name)
     if any(conds.get(key) == "True" for key in ("MemoryPressure", "DiskPressure", "PIDPressure")):
         pressured_nodes.append(name)
     alloc = (n.get("status") or {}).get("allocatable") or {}
@@ -484,7 +590,13 @@ node_st = "critical" if not_ready_nodes else ("warning" if pressured_nodes else 
 pod_st = "critical" if any(x["status"] == "critical" for x in bad_pods) else ("warning" if bad_pods else "pass")
 wl_st = "warning" if unready_wl else "pass"
 pvc_st = "warning" if unbound_pvcs else "pass"
+node_clock_rows, max_clock_skew_sec, clock_st, clock_drift_detected, _, clock_detail = collect_node_clock_skew(ready_nodes, namespace_scoped)
 overall = "critical" if "critical" in (node_st, pod_st) else ("warning" if "warning" in (node_st, pod_st, wl_st, pvc_st) else "pass")
+if clock_drift_detected:
+    if clock_st == "critical":
+        overall = "critical"
+    elif overall == "pass" and clock_st == "warning":
+        overall = "warning"
 
 # metrics-server 实时用量（k8s.metrics）：不可用时只记 check 原因，不改集群健康结论（overall 只由四类资源状态决定）
 usage_nodes, usage_pods, usage_err = collect_usage(sa_ns if namespace_scoped else None)
@@ -559,6 +671,19 @@ checks.extend([
     {"id": "k8s.events", "name": "Warning 事件数", "category": "events", "status": "warning" if warn_events > 20 else "pass", "value": str(warn_events), "detail": f"当前 Warning 事件 {warn_events} 条"},
     usage_chk,
 ])
+clock_val = (
+    "未采集" if (not node_clock_rows and clock_st == "warning" and max_clock_skew_sec is None) else (
+        ("%.1fs" % max_clock_skew_sec) if max_clock_skew_sec is not None else "正常"
+    )
+)
+checks.append({
+    "id": "k8s.clock_sync",
+    "name": "节点时钟与 NTP 漂移",
+    "category": "availability",
+    "status": clock_st,
+    "value": clock_val,
+    "detail": clock_detail,
+})
 checks.append({
     "id": "k8s.asset_collection",
     "name": "集群资产采集完整性",
@@ -571,6 +696,12 @@ if namespace_scoped:
     summary = f"K8s 命名空间 {sa_ns}（受限视图）：{len(pods)} Pod（{len(bad_pods)} 异常），{len(unready_wl)} 控制器未就绪，{warn_events} 条 Warning 事件"
 else:
     summary = f"K8s 集群：{len(nodes)} 节点（{len(not_ready_nodes)} 异常），{len(pods)} Pod（{len(bad_pods)} 异常），{len(unready_wl)} 控制器未就绪，{warn_events} 条 Warning 事件"
+if clock_drift_detected and max_clock_skew_sec is not None:
+    drifted_cnt = sum(1 for r in node_clock_rows if r.get("status") != "pass")
+    if drifted_cnt > 0:
+        summary += f"，{drifted_cnt} 节点时钟漂移（最大 {max_clock_skew_sec:.1f}s）"
+    else:
+        summary += f"，时钟漂移 {max_clock_skew_sec:.1f}s"
 
 payload = {
     "target": _target_identity(),
@@ -599,6 +730,7 @@ payload = {
     "pod_usage": (usage_pods or {}).get("pods", [])[:40],
     "namespace_usage": namespace_usage[:100],
     "namespace_usage_status": "warning" if usage_err else "pass",
+    "node_clock_skew": node_clock_rows[:50],
     "asset_inventory": {
         "namespaces": namespace_count if namespaces_doc is not None else None,
         "services": len(services) if services_doc is not None else None,
@@ -616,6 +748,8 @@ payload = {
     },
 }
 payload["metrics"].extend(usage_metrics)
+if max_clock_skew_sec is not None:
+    payload["metrics"].append({"key": "k8s_clock_skew_max_sec", "label": "节点最大时钟漂移", "value": max_clock_skew_sec, "unit": "s", "status": clock_st})
 if usage_pods is not None:
     payload["metrics"].extend([
         {"key": "ns_usage", "label": "有用量命名空间", "value": len([x for x in namespace_usage if x.get("cpu_millicores") is not None or x.get("memory_bytes") is not None]), "unit": "个", "status": "pass"},
@@ -661,5 +795,5 @@ elif namespace_scoped:
     usage_line = "- 实时用量：%d Pod 有用量数据，Pod CPU 合计 %dm、内存合计 %s" % ((usage_pods or {}).get("with_usage", 0), (usage_pods or {}).get("cpu_millicores", 0), (usage_pods or {}).get("memory_bytes", 0))
 else:
     usage_line = "- 实时用量：%d 节点 / %d Pod 有用量数据，节点 CPU 合计 %dm、内存合计 %s" % (len(usage_nodes), (usage_pods or {}).get("with_usage", 0), sum(n["cpu_millicores"] for n in usage_nodes), sum(n["memory_bytes"] for n in usage_nodes))
-emit(["## Kubernetes 集群巡检", "", "- %s" % summary, usage_line], payload)
+emit(["## Kubernetes 集群巡检", "", "- %s" % summary, usage_line, "- 时钟同步：%s" % clock_detail], payload)
 PY

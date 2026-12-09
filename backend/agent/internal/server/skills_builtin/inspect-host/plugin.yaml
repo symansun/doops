@@ -3,7 +3,7 @@ kind: SkillPlugin
 plugin:
   id: skill.inspect-host
   name: 主机资源与安全基线巡检
-  description: 统一检查 Agent 本机或受管 SSH 主机的 CPU、内存、磁盘、I/O、网络、GPU、进程与内核安全基线
+  description: 统一检查 Agent 本机或受管 SSH 主机的 CPU、内存、磁盘、I/O、网络、GPU、时钟与 NTP 同步、进程与内核安全基线
   category: observability
   icon: server
   scenarios:
@@ -113,6 +113,11 @@ ui:
           unit: "ms"
           warn_threshold: 50
           crit_threshold: 200
+        - key: clock_offset_ms
+          label: 时钟偏差绝对值
+          unit: "ms"
+          warn_threshold: 500
+          crit_threshold: 5000
     - type: charts
       title: 主机资源水位分布
     - type: resource_table
@@ -136,7 +141,7 @@ ui:
           label: 使用率(%)
           kind: number
     - type: checks_table
-      title: 资源与 M1–M8 安全基线核查
+      title: 资源与 M1–M9 安全基线核查
     - type: trend_series
       title: 主机性能历史趋势
       metric_keys:

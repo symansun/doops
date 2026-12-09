@@ -41,6 +41,8 @@ MEM_WARN, MEM_CRIT = 80.0, 90.0
 DISK_WARN, DISK_CRIT = 85.0, 95.0
 ZOMBIE_WARN = 5
 DISK_IO_WARN_MS, DISK_IO_CRIT_MS = 50.0, 200.0  # 对齐 monitor_engine_types.go:20 DiskLatencyWarnMs 默认 50ms
+NTP_OFFSET_WARN_MS, NTP_OFFSET_CRIT_MS = 500.0, 5000.0
+CLOCK_REF_SKEW_WARN_MS, CLOCK_REF_SKEW_CRIT_MS = 10000.0, 30000.0
 GPU_MEM_WARN, GPU_MEM_CRIT = 92.0, 98.0
 GPU_TEMP_WARN, GPU_TEMP_CRIT = 85.0, 92.0
 GPU_MINER_UTIL_MIN = 85.0
@@ -684,6 +686,178 @@ def collect_disk_io():
     kept.sort(key=lambda r: -(r["read_bytes"] + r["write_bytes"]))
     return kept[:50], ""
 
+def run_cmd_rc(cmd, timeout=3):
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        return r.returncode, r.stdout, r.stderr
+    except FileNotFoundError:
+        return 127, "", "not_found"
+    except Exception as e:
+        return 1, "", str(e)
+
+def _run_host_tool(cmd, allow_host_nsenter=False, timeout=3):
+    rc, out, err = run_cmd_rc(cmd, timeout=timeout)
+    if (rc == 127 or (rc != 0 and not out.strip())) and allow_host_nsenter:
+        nsenter = shutil.which("nsenter")
+        if nsenter:
+            rc2, out2, err2 = run_cmd_rc([nsenter, "-t", "1", "-m", "-u", "-i", "-n", "--"] + cmd, timeout=timeout)
+            if rc2 != 127:
+                return rc2, out2, err2
+    return rc, out, err
+
+def _parse_timesync_offset_ms(raw):
+    m = re.search(r"([+-]?\d+(?:\.\d+)?)\s*(us|ms|s)\b", raw or "", re.IGNORECASE)
+    if not m:
+        return None
+    val = float(m.group(1))
+    unit = m.group(2).lower()
+    if unit == "us":
+        return round(val / 1000.0, 3)
+    if unit == "s":
+        return round(val * 1000.0, 2)
+    return round(val, 2)
+
+def collect_clock_sync(allow_host_nsenter=False, in_container=False):
+    host_epoch_ms = int(time.time() * 1000)
+    host_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ref_skew_ms = None
+    ref_raw = (os.environ.get("DOOPS_INPUT_REF_EPOCH_MS") or "").strip()
+    if ref_raw.isdigit():
+        ref_skew_ms = round(float(host_epoch_ms - int(ref_raw)), 1)
+
+    source = ""
+    synced = None
+    offset_ms = None
+    stratum = None
+    ref_server = ""
+
+    if platform.system() == "Linux":
+        rc, out, _ = _run_host_tool(["chronyc", "-n", "tracking"], allow_host_nsenter)
+        if rc == 0 and out.strip():
+            source = "chrony"
+            leap = ""
+            for line in out.splitlines():
+                if ":" not in line:
+                    continue
+                k, v = [x.strip() for x in line.split(":", 1)]
+                kl = k.lower()
+                if kl == "reference id":
+                    ref_server = v
+                elif kl == "stratum":
+                    try:
+                        stratum = int(v.split()[0])
+                    except Exception:
+                        pass
+                elif kl == "system time":
+                    m = re.search(r"([+-]?\d+(?:\.\d+)?)\s+seconds?\s+(fast|slow)", v, re.IGNORECASE)
+                    if m:
+                        sec = float(m.group(1))
+                        offset_ms = round((-sec if m.group(2).lower() == "slow" else sec) * 1000.0, 2)
+                elif kl == "last offset" and offset_ms is None:
+                    m = re.search(r"([+-]?\d+(?:\.\d+)?)\s+seconds?", v, re.IGNORECASE)
+                    if m:
+                        offset_ms = round(float(m.group(1)) * 1000.0, 2)
+                elif kl == "leap status":
+                    leap = v
+            synced = (leap.lower() != "not synchronised") and (stratum is None or stratum < 16)
+
+        if not source:
+            rc, out, _ = _run_host_tool(["timedatectl", "show", "-p", "NTPSynchronized", "-p", "NTP"], allow_host_nsenter)
+            if rc == 0 and out.strip():
+                kv = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+                if "NTPSynchronized" in kv:
+                    source = "systemd-timesyncd"
+                    synced = kv["NTPSynchronized"].strip().lower() == "yes"
+            if not source:
+                rc, out, _ = _run_host_tool(["timedatectl", "status"], allow_host_nsenter)
+                if rc == 0 and out.strip():
+                    for line in out.splitlines():
+                        low = line.lower()
+                        if "synchronized:" in low:
+                            source = "systemd-timesyncd"
+                            synced = line.split(":", 1)[1].strip().lower() == "yes"
+                            break
+            if source == "systemd-timesyncd":
+                trc, tout, _ = _run_host_tool(["timedatectl", "timesync-status"], allow_host_nsenter)
+                if trc == 0 and tout.strip():
+                    for line in tout.splitlines():
+                        if ":" not in line:
+                            continue
+                        k, v = [x.strip() for x in line.split(":", 1)]
+                        if k.lower() == "offset" and offset_ms is None:
+                            offset_ms = _parse_timesync_offset_ms(v)
+                        elif k.lower() == "server" and not ref_server:
+                            ref_server = v
+
+        if not source:
+            rc, out, _ = _run_host_tool(["ntpq", "-pn"], allow_host_nsenter)
+            if rc == 0 and out.strip():
+                peer_seen = False
+                for line in out.splitlines():
+                    s = line.rstrip()
+                    if not s or s.startswith("remote") or s.startswith("="):
+                        continue
+                    parts = s.split()
+                    if len(parts) >= 9 and parts[2].isdigit():
+                        peer_seen = True
+                        if s.startswith("*"):
+                            source = "ntpd"
+                            synced = True
+                            stratum = int(parts[2])
+                            ref_server = parts[0][1:]
+                            try:
+                                offset_ms = round(float(parts[-2]), 2)
+                            except Exception:
+                                pass
+                            break
+                if peer_seen and not source:
+                    source = "ntpd"
+                    synced = False
+
+        if not source:
+            rc, out, _ = _run_host_tool(["ntpstat"], allow_host_nsenter)
+            if rc in (0, 1) and out.strip():
+                source = "ntpd"
+                synced = rc == 0
+                m = re.search(r"within\s+(\d+(?:\.\d+)?)\s*ms", out, re.IGNORECASE)
+                if m:
+                    offset_ms = float(m.group(1))
+
+        if not source and not in_container:
+            rc, out, _ = _run_host_tool(["systemctl", "is-active", "chronyd", "chrony", "systemd-timesyncd", "ntpd", "ntp"], False)
+            if rc != 127 and out.strip():
+                lines = [x.strip().lower() for x in out.splitlines() if x.strip()]
+                if lines and "active" not in lines:
+                    source = "none"
+                    synced = False
+
+    if (offset_ms is not None and abs(offset_ms) >= NTP_OFFSET_CRIT_MS) or (ref_skew_ms is not None and abs(ref_skew_ms) >= CLOCK_REF_SKEW_CRIT_MS):
+        status = "critical"
+    elif (offset_ms is not None and abs(offset_ms) >= NTP_OFFSET_WARN_MS) or (ref_skew_ms is not None and abs(ref_skew_ms) >= CLOCK_REF_SKEW_WARN_MS) or synced is False:
+        status = "warning"
+    else:
+        status = "pass"
+
+    effective_offset_ms = None
+    if ref_skew_ms is not None and abs(ref_skew_ms) >= CLOCK_REF_SKEW_WARN_MS:
+        effective_offset_ms = round(max(abs(offset_ms or 0.0), abs(ref_skew_ms)), 2)
+    elif offset_ms is not None:
+        effective_offset_ms = round(abs(offset_ms), 2)
+    elif ref_skew_ms is not None:
+        effective_offset_ms = round(abs(ref_skew_ms), 2)
+
+    return {
+        "host_utc": host_utc,
+        "source": source or ("ref_clock" if ref_skew_ms is not None else "unavailable"),
+        "synced": synced,
+        "offset_ms": offset_ms,
+        "ref_skew_ms": ref_skew_ms,
+        "effective_offset_ms": effective_offset_ms,
+        "stratum": stratum,
+        "server": ref_server,
+        "status": status,
+    }
+
 def collect_sysctl():
     if platform.system() != "Linux":
         return []
@@ -725,6 +899,7 @@ uptime_sec = collect_uptime()
 proc_total, zombies = collect_processes()
 top_cpu_procs, top_mem_procs = collect_top_processes()
 gpus, gpu_procs = collect_gpus(allow_host_nsenter=(in_container and host_pid))
+clock_info = collect_clock_sync(allow_host_nsenter=(in_container and host_pid), in_container=in_container)
 sysctl_rows = collect_sysctl()
 
 checks = []
@@ -907,6 +1082,26 @@ acct_hashes = {p: sha256_file(p) for p in ("/etc/passwd", "/etc/group") if os.pa
 if acct_hashes:
     add_check("host.auth_baseline", "账户文件基线 (M5)", "security", "pass", "%d 个指纹" % len(acct_hashes), ", ".join("%s:%s" % (k, v) for k, v in acct_hashes.items()))
 
+clk_parts = []
+if clock_info["synced"] is True:
+    clk_parts.append("NTP 已同步（%s）" % clock_info["source"])
+elif clock_info["synced"] is False:
+    clk_parts.append("NTP 未同步（%s）" % clock_info["source"])
+else:
+    clk_parts.append("本地 NTP 状态未暴露（%s）" % clock_info["source"])
+if clock_info["offset_ms"] is not None:
+    clk_parts.append("NTP 偏移 %+0.2fms" % clock_info["offset_ms"])
+if clock_info["ref_skew_ms"] is not None:
+    clk_parts.append("相对传入参考 UTC 偏差 %+0.2fs" % (clock_info["ref_skew_ms"] / 1000.0))
+if clock_info["server"]:
+    clk_parts.append("参考源 %s" % clock_info["server"])
+clk_val = (
+    "%+0.2fs" % (clock_info["ref_skew_ms"] / 1000.0)
+    if (clock_info["ref_skew_ms"] is not None and abs(clock_info["ref_skew_ms"]) >= CLOCK_REF_SKEW_WARN_MS)
+    else ("%0.2fms" % clock_info["effective_offset_ms"] if clock_info["effective_offset_ms"] is not None else ("未同步" if clock_info["synced"] is False else "正常"))
+)
+add_check("host.clock_sync", "时钟与 NTP 同步 (M9)", "availability", clock_info["status"], clk_val, "；".join(clk_parts))
+
 overall = "pass"
 for c in checks:
     if c["status"] == "critical":
@@ -932,6 +1127,8 @@ if load1 is not None:
     metrics.append({"key": "load_1m", "label": "1 分钟负载", "value": load1, "unit": "", "status": "pass"})
 if uptime_sec is not None:
     metrics.append({"key": "uptime_seconds", "label": "运行时长", "value": uptime_sec, "unit": "s", "status": "pass"})
+if clock_info["effective_offset_ms"] is not None:
+    metrics.append({"key": "clock_offset_ms", "label": "时钟偏差绝对值", "value": clock_info["effective_offset_ms"], "unit": "ms", "status": clock_info["status"]})
 if mem_total > 0:
     metrics.append({"key": "memory_total_bytes", "label": "内存总量", "value": mem_total, "unit": "B", "status": "pass"})
     metrics.append({"key": "memory_used_bytes", "label": "内存已用", "value": mem_used, "unit": "B", "status": mem_st})
@@ -1003,6 +1200,7 @@ payload = {
         }
     ],
     "checks": checks,
+    "clock_sync": clock_info,
     "mounts": mounts,
     "sysctl": sysctl_rows,
     "disk_io": disk_io_rows,
@@ -1042,5 +1240,6 @@ if gpus:
         gpu_mem_pct if gpu_mem_pct is not None else "-",
         gpu_temp_max if gpu_temp_max is not None else "-",
     ))
+md_lines.append("- **时钟与 NTP**：`%s`（%s）" % (clk_val, "；".join(clk_parts)))
 emit(md_lines, payload)
 PY

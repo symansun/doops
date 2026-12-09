@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Added
+
+- **在内置巡检 Skill 中补齐分层 NTP / 时钟漂移检查（Skill-First，无 Go 硬编码采集逻辑）**：
+  - `inspect-host`（M9）：脚本自包含探测 `chronyc`、`timedatectl` / `timesync-status`、`ntpq` / `ntpstat` 与服务存活状态（支持可选 `REF_EPOCH_MS` 参考输入），输出 `host.clock_sync` 与 `clock_offset_ms`（NTP ≥500ms/5000ms 或参考偏差 ≥10s/30s 告警/严重）。
+  - `inspect-k8s-cluster`：脚本自包含读取 `kube-node-lease` Ready 节点 `renewTime` 并检测集群节点间时钟漂移与分裂（偏差/最大差值 ≥30s/60s 告警/严重，同时点名偏离侧与另一侧节点），输出 `k8s.clock_sync`、`k8s_clock_skew_max_sec` 与 `node_clock_skew[]`。
+  - `inspect-app-web` 与 `inspect-database`：Web 探测复用 HTTP `Date` 响应头检测服务端时钟偏差（`app.clock_sync` / `app_clock_skew_max_sec`）；数据库 Skill 规范只读核对数据库服务端 UTC 时间偏差。
+
 ## [0.3.125] — 2026-12-08
 
 ### Fixed

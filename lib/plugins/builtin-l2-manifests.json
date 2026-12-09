@@ -1980,7 +1980,7 @@
     "plugin": {
       "id": "skill.inspect-host",
       "name": "主机资源与安全基线巡检",
-      "description": "统一检查 Agent 本机或受管 SSH 主机的 CPU、内存、磁盘、I/O、网络、GPU、进程与内核安全基线",
+      "description": "统一检查 Agent 本机或受管 SSH 主机的 CPU、内存、磁盘、I/O、网络、GPU、时钟与 NTP 同步、进程与内核安全基线",
       "category": "observability",
       "icon": "server",
       "scenarios": [
@@ -2134,6 +2134,13 @@
               "unit": "ms",
               "warn_threshold": 50,
               "crit_threshold": 200
+            },
+            {
+              "key": "clock_offset_ms",
+              "label": "时钟偏差绝对值",
+              "unit": "ms",
+              "warn_threshold": 500,
+              "crit_threshold": 5000
             }
           ]
         },
@@ -2176,7 +2183,7 @@
         },
         {
           "type": "checks_table",
-          "title": "资源与 M1–M8 安全基线核查"
+          "title": "资源与 M1–M9 安全基线核查"
         },
         {
           "type": "trend_series",
@@ -2264,7 +2271,7 @@
     "plugin": {
       "id": "skill.inspect-k8s-cluster",
       "name": "K8s 集群深度体检",
-      "description": "只读巡检容器云集群资产、Node 健康压力、异常与高重启 Pod、Namespace 聚合用量、控制器副本、PVC、Service、Ingress、Job/CronJob、Warning 事件及资源用量",
+      "description": "只读巡检容器云集群资产、Node 健康压力与时钟漂移、异常与高重启 Pod、Namespace 聚合用量、控制器副本、PVC、Service、Ingress、Job/CronJob、Warning 事件及资源用量",
       "category": "infrastructure",
       "icon": "layers",
       "scenarios": [
@@ -2617,6 +2624,7 @@
             "pod_pending",
             "ctl_bad",
             "event_warn",
+            "k8s_clock_skew_max_sec",
             "ns_usage",
             "ns_cpu",
             "ns_mem"

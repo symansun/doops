@@ -171,7 +171,7 @@ func TestBuiltinSkillDiskMetadataDrivesIndex(t *testing.T) {
 	})
 
 	updatedMD := strings.Replace(string(originalMD), "name: 主机资源与安全基线巡检 Skill", "name: 磁盘重载后的主机巡检", 1)
-	updatedMD = strings.Replace(updatedMD, "description: 统一只读采集 Agent 本机或受管 SSH 主机的 CPU、内存、去重磁盘容量、物理块设备 I/O、网卡吞吐、NVIDIA GPU、进程与内核安全基线", "description: 磁盘重载后的主机巡检元数据", 1)
+	updatedMD = strings.Replace(updatedMD, "description: 统一只读采集 Agent 本机或受管 SSH 主机的 CPU、内存、去重磁盘容量、物理块设备 I/O、网卡吞吐、NVIDIA GPU、时钟与 NTP 同步、进程与内核安全基线", "description: 磁盘重载后的主机巡检元数据", 1)
 	updatedManifest := strings.Replace(string(originalManifest), "  category: observability", "  category: ops", 1)
 	if updatedMD == string(originalMD) || updatedManifest == string(originalManifest) {
 		t.Fatal("builtin metadata fixture did not contain expected source fields")

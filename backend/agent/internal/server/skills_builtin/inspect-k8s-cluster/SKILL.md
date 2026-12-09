@@ -1,6 +1,6 @@
 ---
 name: Kubernetes 容器集群巡检 Skill
-description: 只读检查 K8s 集群资产、Node、异常/高重启 Pod、控制器副本、PVC 绑定、Service/Ingress、Job/CronJob 与 Warning 事件
+description: 只读检查 K8s 集群资产、Node（含节点时钟漂移）、异常/高重启 Pod、控制器副本、PVC 绑定、Service/Ingress、Job/CronJob 与 Warning 事件
 entrypoint: scripts/inspect.sh
 required_mcp: doops
 ---
@@ -18,6 +18,7 @@ required_mcp: doops
 8. **采集完整性**：每类资源单独记录 API 读取失败原因。缺少权限或 API 不可用时输出 warning，不把缺失数据伪装成 0。
 9. **Namespace 资源聚合**：按命名空间聚合 `kubectl top pods -A` 的 CPU、内存、Pod 数、异常 Pod 数和累计重启数，写入 `namespace_usage`。Pod 用量接口缺失时保留命名空间状态与 warning，不写入伪造的 CPU/内存 0。
 10. **批处理工作负载清单**：输出全部 Job 与 CronJob 的 `batch_inventory`，展示目标完成数、已完成数、活跃数和状态。
+11. **节点时钟与 NTP 漂移**：脚本自包含采集 `kube-node-lease` 中 Ready 节点的 `renewTime` 并计算节点间时钟差与集群中位偏移（支持可选 `REF_EPOCH_MS` 参考 UTC 输入；偏差 ≥30s 告警 / ≥60s 严重，直接定位两侧漂移节点）。
 
 ## 协作方式
 - 默认执行 `scripts/inspect.sh` 快速采集结构化结果。

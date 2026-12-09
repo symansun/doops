@@ -31,10 +31,13 @@ import subprocess
 import time
 import urllib.request
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
 
 MAX_PAYLOAD_BYTES = 200 * 1024  # spec L28 单条产物硬上限 256 KiB，预留保护余量
 HARD_CAP_BYTES = 256 * 1024  # spec L28 单条产物硬上限（整条 stdout，含 Markdown 正文）
+APP_CLOCK_WARN_SEC = 30.0
+APP_CLOCK_CRIT_SEC = 60.0
 TRIM_LIST_KEYS = ("listeners", "endpoints", "checks")
 
 def _target_identity():
@@ -214,6 +217,7 @@ for u in urls[:12]:
     safe_u = redact_url(u)
     t0 = time.time()
     code, lat, err, cert_days = 0, 0.0, "", None
+    clock_skew_sec = None
     sec_headers = []
     try:
         req = urllib.request.Request(u, headers={"User-Agent": "DoOps-Inspect/1.0"})
@@ -223,6 +227,15 @@ for u in urls[:12]:
             for h in ("Strict-Transport-Security", "X-Content-Type-Options"):
                 if resp.headers.get(h):
                     sec_headers.append(h)
+            date_hdr = resp.headers.get("Date")
+            if date_hdr:
+                try:
+                    srv_dt = parsedate_to_datetime(date_hdr)
+                    if srv_dt.tzinfo is None:
+                        srv_dt = srv_dt.replace(tzinfo=timezone.utc)
+                    clock_skew_sec = round((srv_dt.astimezone(timezone.utc) - datetime.now(timezone.utc)).total_seconds(), 1)
+                except Exception:
+                    clock_skew_sec = None
         parsed = urlparse(u)
         if parsed.scheme == "https" and parsed.hostname:
             ctx = ssl.create_default_context()
@@ -237,8 +250,20 @@ for u in urls[:12]:
         lat = round((time.time() - t0) * 1000.0, 1)
         err = redact_url(str(e))[:160]
     st = "critical" if (err or code >= 500) else ("warning" if (code >= 400 or (cert_days is not None and cert_days < 14)) else "pass")
-    endpoints.append({"url": safe_u, "status_code": code, "latency_ms": lat, "cert_days_left": cert_days, "security_headers": sec_headers, "status": st, "error": err})
+    endpoints.append({"url": safe_u, "status_code": code, "latency_ms": lat, "cert_days_left": cert_days, "clock_skew_sec": clock_skew_sec, "security_headers": sec_headers, "status": st, "error": err})
     checks.append({"id": f"app.http.{len(endpoints)}", "name": f"HTTP 探活 {safe_u}", "category": "availability", "status": st, "value": f"HTTP {code} · {lat}ms" if code else "失败", "detail": err or f"安全头：{', '.join(sec_headers) or '未配置'}"})
+
+clock_eps = [e for e in endpoints if e.get("clock_skew_sec") is not None]
+if clock_eps:
+    max_clock_skew = round(max(abs(e["clock_skew_sec"]) for e in clock_eps), 1)
+    clk_st = "critical" if max_clock_skew >= APP_CLOCK_CRIT_SEC else ("warning" if max_clock_skew >= APP_CLOCK_WARN_SEC else "pass")
+    drifted_eps = [e for e in clock_eps if abs(e["clock_skew_sec"]) >= APP_CLOCK_WARN_SEC]
+    clk_detail = (
+        "检测到 %d 个服务端 HTTP Date 时钟偏差：%s" % (len(drifted_eps), ", ".join("%s(%+.1fs)" % (e["url"], e["clock_skew_sec"]) for e in drifted_eps[:6]))
+        if drifted_eps else "已探测 %d 个端点的 HTTP Date 响应头，与本机 UTC 最大偏差 %.1fs" % (len(clock_eps), max_clock_skew)
+    )
+    checks.append({"id": "app.clock_sync", "name": "应用/HTTP 服务端时钟偏差", "category": "availability", "status": clk_st, "value": "%.1fs" % max_clock_skew, "detail": clk_detail})
+    metrics.append({"key": "app_clock_skew_max_sec", "label": "HTTP 服务端最大时钟偏差", "value": max_clock_skew, "unit": "s", "status": clk_st})
 
 overall = "critical" if any(c["status"] == "critical" for c in checks) else ("warning" if any(c["status"] == "warning" for c in checks) else "pass")
 summary = f"监听 {len(listeners)} 个 TCP 端口" + (f"，探测 {len(endpoints)} 个 HTTP 端点" if endpoints else "")
