@@ -11,8 +11,9 @@ prints it to stderr, and proceeds; pass that name again to continue in the same 
 
 | Need | Command | Notes |
 | :--- | :--- | :--- |
-| Find inventory machines | `doops machines --target <gateway-target> [--tag <tag>]` | Repeat `--tag` for exact AND matching. The route selects the Gateway login, not a destination host. JSON output is machine metadata only. |
+| Find inventory machines | `doops machines --target <gateway-target> [--tag <tag>]` | Repeat `--tag` for exact AND matching. The route selects the Gateway login, not a destination host. JSON output is machine metadata only: asset metadata visible to the current login plus its `created_at`; login passwords are never fetched. |
 | List configured targets | `doops list` | Local config only; not live gateway state. |
+| Review local operation history | `doops history` | Reads only the local `history.jsonl`; it holds no ask or exec body text. |
 | Copy newly online targets into local routes | `doops sync [--target <gateway-target>]` | Adds live targets this login can use and that are missing locally. Does not rename existing routes or remove offline ones. |
 | List live gateway agents | `doops -session <s> targets --target <gateway-target>` | Checks only that configured route. It does not list or save the Gateway's other agents. |
 | Inspect prompt admission | `doops -session <s> targets --target <gateway-target> --admission` | Reads live do-agent permits, owning turns and queued sessions without a model. |
@@ -857,6 +858,9 @@ doops -session agent-upgrade upgrade --target <t> --rollback
 ```
 
 - 镜像可以是 `repository:tag` 或 `repository@sha256:<64 hex>`；回滚只回到有验收证据的历史 revision。
+- 未声明 `upgradeAudit` v1 的旧 Agent 直接失败（`upgrade_audit_protocol_required: target Agent must advertise
+  upgradeAudit v1 before an upgrade can be submitted`）；首升须按 SOP 单独审查，经 Gateway `exec`
+  提交独立 Job，不能由旧 Agent 自己替换自身 workload。
 - `--dry-run` 只预览参数，不检查 release、挂载或权限。`PREVIEW` 不是已部署，`ACCEPTED` 不是已完成。
 - `OK` 表示 Job、`structuredSSH` 探针和 `release_commit` 已核验；之后仍要用同一 target 的
   `exec hostname` 确认实际服务的 Pod，并验证功能路径。
