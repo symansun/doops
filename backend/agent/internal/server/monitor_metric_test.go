@@ -1236,6 +1236,45 @@ func TestDeriveArtifactSeriesPointsGenericSeriesEnvelope(t *testing.T) {
 	}
 }
 
+func TestDeriveArtifactSeriesPointsKernelAndDiskRatesDefaultToHostAsset(t *testing.T) {
+	raw := json.RawMessage(`{
+		"version": 1,
+		"source": "skill-v2",
+		"subject": "node-1",
+		"collected_at": "2026-12-10T00:00:00Z",
+		"series": [
+			{"asset_type": "kernel", "asset_id": "", "origin": "agent_host", "metric": "cpu", "device_id": "", "value": 1.25},
+			{"asset_type": "kernel", "asset_id": "", "origin": "agent_host", "metric": "memory", "device_id": "", "value": 104857600},
+			{"asset_type": "machine", "asset_id": "", "origin": "agent_host", "metric": "disk_read_iops", "device_id": "nvme0n1", "value": 120.5},
+			{"asset_type": "machine", "asset_id": "", "origin": "agent_host", "metric": "disk_write_latency_ms", "device_id": "nvme0n1", "value": 3.5},
+			{"asset_type": "kernel", "asset_id": "explicit-kernel-id", "origin": "agent_host", "metric": "cpu", "device_id": "", "value": 2.5}
+		]
+	}`)
+	pts := deriveArtifactSeriesPoints(monitorRunItemRecord{
+		ArtifactJSON: raw,
+		Instance:     "node-1",
+	}, time.Now().UnixMilli(), "host-node-1")
+
+	if len(pts) != 5 {
+		t.Fatalf("expected 5 valid points from series[], got %d: %+v", len(pts), pts)
+	}
+	if pts[0].Type != "kernel" || pts[0].AssetID != "host-node-1" || pts[0].Origin != "agent_host" || pts[0].Metric != "cpu" || pts[0].Value == nil || *pts[0].Value != 1.25 {
+		t.Fatalf("unexpected point[0]: %+v", pts[0])
+	}
+	if pts[1].Type != "kernel" || pts[1].AssetID != "host-node-1" || pts[1].Metric != "memory" || pts[1].Value == nil || *pts[1].Value != 104857600 {
+		t.Fatalf("unexpected point[1]: %+v", pts[1])
+	}
+	if pts[2].Type != "machine" || pts[2].AssetID != "host-node-1" || pts[2].Metric != "disk_read_iops" || pts[2].DeviceID != "nvme0n1" || pts[2].Value == nil || *pts[2].Value != 120.5 {
+		t.Fatalf("unexpected point[2]: %+v", pts[2])
+	}
+	if pts[3].Type != "machine" || pts[3].AssetID != "host-node-1" || pts[3].Metric != "disk_write_latency_ms" || pts[3].DeviceID != "nvme0n1" || pts[3].Value == nil || *pts[3].Value != 3.5 {
+		t.Fatalf("unexpected point[3]: %+v", pts[3])
+	}
+	if pts[4].Type != "kernel" || pts[4].AssetID != "explicit-kernel-id" {
+		t.Fatalf("explicit kernel asset_id must be preserved: %+v", pts[4])
+	}
+}
+
 func TestPersistMonitorRunBridgesGenericSeriesEnvelopeToAssetMonitor(t *testing.T) {
 	store, _ := openMetricTestStore(t)
 	ddl, err := os.ReadFile("../../../docs/migrations/asset_monitor.sql")
@@ -1396,8 +1435,16 @@ esac
 	}
 
 	appPts := runScript("inspect-app-web", "DOOPS_INSPECT_URLS="+srv.URL+"/ok")
-	if len(appPts) != 2 {
-		t.Fatalf("inspect-app-web series = %+v, want 2 points (error_rate, response_time_ms)", appPts)
+	// 本机回环存在 nginx stub_status 时会额外桥接 asset_id=nginx 的曲线，端点曲线本身仍必须恰好两条。
+	endpointPts := make([]api.MonitorInspectSeriesPoint, 0, len(appPts))
+	for _, pt := range appPts {
+		if pt.AssetID == "nginx" {
+			continue
+		}
+		endpointPts = append(endpointPts, pt)
+	}
+	if len(endpointPts) != 2 {
+		t.Fatalf("inspect-app-web series = %+v, want 2 endpoint points (error_rate, response_time_ms)", appPts)
 	}
 
 	gpuPts := runScript("gpu-governance")

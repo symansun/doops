@@ -419,7 +419,9 @@ func deriveArtifactSeriesPoints(item monitorRunItemRecord, collectedAtMs int64, 
 		}
 		assetType := strings.TrimSpace(p.AssetType)
 		assetID := sanitizeDerivedAssetID(p.AssetID)
-		if assetType == "machine" && assetID == "" {
+		// Host-scoped series (the machine itself and its kernel) default to the
+		// target's bound host asset when the Skill cannot know the inventory ID.
+		if (assetType == "machine" || assetType == "kernel") && assetID == "" {
 			assetID = hostID
 		}
 		ns := strings.TrimSpace(p.Namespace)

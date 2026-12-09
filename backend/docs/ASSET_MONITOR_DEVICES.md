@@ -61,7 +61,7 @@ Gateway 启动时会自动幂等创建并升级监控表（含设备维度、磁
 
 历史 `POST /v1/assets/monitor`（`action=collect`）原生双轨采集已退役并返回 `400 native_collect_removed`。在线 Agent 由获授权用户统一经 `POST /v1/monitor/runs` 触发对应内置巡检 Skill，Gateway 持久化层自动将真实物理量产物桥接写入 `asset_monitor_series` / `asset_monitor_samples` 与 `monitor_resource_snapshots`：
 
-- **虚拟机 / 主机（`inspect-host` → `origin=agent_host`）**：自动关联目标机器编号，桥接写入 `machine` 的 `cpu`、`memory`、物理/虚机网卡 `network`、去重挂载点 `storage_total`/`storage`/`storage_available` 及带 UUID 的 `gpu` 利用率。
+- **虚拟机 / 主机（`inspect-host` → `origin=agent_host`）**：自动关联目标机器编号，桥接写入 `machine` 的 `cpu`、`memory`、物理/虚机网卡 `network`、去重挂载点 `storage_total`/`storage`/`storage_available` 及带 UUID 的 `gpu` 利用率；同一次运行还以通用 `series[]` 输出每块物理盘（最多 16 块）的 `disk_read_iops`/`disk_write_iops`/`disk_read_bytes_per_second`/`disk_write_bytes_per_second`/`disk_read_latency_ms`/`disk_write_latency_ms`（`device_id` 为内核设备名）与 `type=kernel` 的 `cpu`（核数）和 `memory`（Slab 字节）。
 - **容器运行时（`inspect-container-runtime` → `origin=container_stats`）**：按 `docker`、`nerdctl`、`podman` 顺序自动探测本机容器，按容器名写入 `type=container` 的 `cpu`（`cores`）、`memory`（`bytes`）与 `memory_limit`（`bytes`）；宿主定时脚本亦支持 `--containers`。
-- **应用指标探测（`inspect-app-web` → `origin=app_probe`）**：读取该目标在网站台账登记的 HTTP(S) 端点探测 `response_time_ms`（`ms`）与 `error_rate`（`%`）；宿主定时脚本同步支持 `--http-probe` 与 `--nginx-status` 并发连接数采集。
+- **应用指标探测（`inspect-app-web` → `origin=app_probe`）**：读取该目标在网站台账登记的 HTTP(S) 端点探测 `response_time_ms`（`ms`）与 `error_rate`（`%`）；宿主定时脚本同步支持 `--http-probe` 与 `--nginx-status` 并发连接数采集；本机回环 nginx `stub_status` 可得时，另以 `asset_id=nginx` 输出 `active_connections` 与 `requests`。
 - **Kubernetes 节点、命名空间与 Pod（`inspect-k8s-cluster` → `origin=k8s_top`）**：自动采集节点、命名空间与 Top 40 Pod 的 `cpu` 和 `memory` 实时用量。

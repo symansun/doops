@@ -22,7 +22,7 @@ exec_mode: auto
 1. **运行时长与视角边界 (M1)**：读取系统 uptime，通过 `/.dockerenv`、`/proc/1/cgroup` 与 `/proc/1/cmdline` 区分「宿主机原生视角」「容器（`hostPID=true`）」与「纯容器视角（未开 `hostPID`）」。
 2. **CPU 与内存水位 (M2)**：Linux 采样 250ms `/proc/stat` 差值、1 分钟负载与 `/proc/meminfo`（`MemTotal - MemAvailable`），输出 `cpu_total_cores`、`cpu_percent`、`memory_percent` 与 Top 5 CPU/内存进程名（仅 `comm`，不含命令行参数）。
 3. **去重磁盘存储容量**：排除伪文件系统（`tmpfs`/`devtmpfs`/`shm`/`proc`/`sysfs`），对同盘多挂载点（如 `overlay` 与底层 `/dev/vda1`）按设备与容量特征去重，防止总容量重复累加。
-4. **物理块设备磁盘 I/O 与延迟 (M6)**：读取 `/proc/diskstats`，排除虚拟设备（`loop`/`dm-`/`md`/`zram` 等）与分区计数器，统计读写次数、字节数与最高平均延迟（告警 50ms / 严重 200ms）。
+4. **物理块设备磁盘 I/O 与延迟 (M6)**：读取 `/proc/diskstats`，排除虚拟设备（`loop`/`dm-`/`md`/`zram` 等）与分区计数器，统计读写次数、字节数与最高平均延迟（告警 50ms / 严重 200ms）；并以通用 `series[]` 输出每块物理盘（最多 16 块）的 IOPS、吞吐与读写延迟速率，以及 `asset_type=kernel` 的内核 CPU 核数与 Slab 内存（250ms 窗口两次采样，不可得的值不输出，不补 0）。
 5. **物理网卡吞吐 (M7)**：与 CPU 同窗 250ms 采样 `/proc/net/dev`，排除 `lo` 与虚拟桥接/容器网卡（无物理网卡时回落非 `lo` 接口），统计收发速率（`net_bytes_per_sec`）与错包/丢包增量。
 6. **NVIDIA GPU 算力与显存 (M8)**：当主机存在 `nvidia-smi` 且检出 GPU 时，采集每卡利用率、显存占比、温度、功耗与占卡计算进程短名（显存 ≥92%/98% 或温度 ≥85°C/92°C 告警/严重；单卡算力 ≥85% 且显存 ≤5% 或 ≤512 MiB 触发高算力低显存告警；命中已知挖矿进程名或非信任路径占卡升级严重），并自动追加 GPU 水位柱状图；无 GPU 节点不产生误报或伪造 0 值。
 7. **进程健康 (M3)**：统计总进程数与僵尸进程数（>5 告警）。

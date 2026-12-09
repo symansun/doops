@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Added
+
+- **补齐内置巡检 Skill 的磁盘 IO 速率、内核与 Nginx 曲线**：`inspect-host` 以通用 `series[]` 输出每块物理盘的 IOPS、吞吐与读写延迟速率，以及 `kernel` 的 CPU 核数与 Slab 内存；`inspect-app-web` 在本机回环 nginx `stub_status` 可得时输出 `active_connections` 与 `requests`。`deriveArtifactSeriesPoints` 将 `kernel` 类型的空 `asset_id` 与 `machine` 一样回落到目标绑定的主机资产。
+
 ## [0.3.126] — 2026-12-09
 
 ### Added

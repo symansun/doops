@@ -284,6 +284,39 @@ for ep in endpoints:
     if lat is not None and lat >= 0 and not err_txt and code > 0:
         series.append({"asset_type": "app", "asset_id": aid, "origin": "app_probe", "metric": "response_time_ms", "device_id": "", "value": lat})
 
+STUB_RE = re.compile(rb"Active connections:\s*(\d+).*?\n\s*(\d+)\s+(\d+)\s+(\d+)", re.S)
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+def read_nginx_stub_status():
+    """本机回环 nginx stub_status：返回 (active_connections, total_requests)，不可得时 None。"""
+    opener = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}))
+    for stub in ("http://127.0.0.1/nginx_status", "http://127.0.0.1:8080/nginx_status", "http://127.0.0.1/stub_status"):
+        try:
+            with opener.open(stub, timeout=1.5) as resp:
+                if resp.status != 200:
+                    continue
+                m = STUB_RE.search(resp.read(4096))
+                if m:
+                    return int(m.group(1)), int(m.group(4))
+        except Exception:
+            continue
+    return None
+
+# 通用 series[]：本机 nginx 活跃连接数与请求速率（asset_id=nginx，origin=app_probe）。
+stub0 = read_nginx_stub_status()
+if stub0 is not None:
+    t_stub = time.monotonic()
+    time.sleep(0.25)
+    stub1 = read_nginx_stub_status()
+    dt_stub = max(0.05, time.monotonic() - t_stub)
+    active = (stub1 or stub0)[0]
+    series.append({"asset_type": "app", "asset_id": "nginx", "origin": "app_probe", "metric": "active_connections", "device_id": "", "value": active})
+    if stub1 is not None and stub1[1] >= stub0[1]:
+        series.append({"asset_type": "app", "asset_id": "nginx", "origin": "app_probe", "metric": "requests", "device_id": "", "value": round((stub1[1] - stub0[1]) / dt_stub, 3)})
+
 payload = {
     "target": _target_identity(),
     "status": overall,

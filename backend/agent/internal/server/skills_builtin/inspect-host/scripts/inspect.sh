@@ -686,6 +686,70 @@ def collect_disk_io():
     kept.sort(key=lambda r: -(r["read_bytes"] + r["write_bytes"]))
     return kept[:50], ""
 
+DISK_DEVICE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")
+
+def _read_kernel_ticks():
+    """/proc/stat 汇总行：返回 (total, kernel)，kernel = system + irq + softirq。"""
+    for line in read_text("/proc/stat").splitlines():
+        if line.startswith("cpu "):
+            vals = [int(x) for x in line.split()[1:] if x.isdigit()]
+            if len(vals) >= 7:
+                return sum(vals), vals[2] + vals[5] + vals[6]
+    return None
+
+def _read_disk_counters():
+    """物理整盘的累计计数（读/写完成数、扇区数、耗时 ms），最多 16 块，排除虚拟设备与分区。"""
+    rows = {}
+    raw = read_text("/proc/diskstats")
+    lines = [l.split() for l in raw.splitlines()]
+    names = set(p[2] for p in lines if len(p) >= 14)
+    for parts in lines:
+        if len(parts) < 14 or len(rows) >= 16:
+            continue
+        name = parts[2]
+        if _is_virtual_dev(name) or _is_partition_name(name, names) or not DISK_DEVICE_RE.match(name):
+            continue
+        try:
+            rows[name] = (parts[0] + ":" + parts[1], int(parts[3]), int(parts[7]), int(parts[5]), int(parts[9]), int(parts[6]), int(parts[10]))
+        except ValueError:
+            continue
+    return rows
+
+def collect_rate_series(slab_bytes):
+    """在 250ms 窗口内两次采样，输出通用 series[]：每块物理盘的 IOPS / 吞吐 / 读写延迟，
+    以及内核 CPU 核数与 Slab 内存（asset_type=kernel）。不可得的值不输出，不补 0。"""
+    series = []
+    if platform.system() != "Linux":
+        return series
+    k0, d0 = _read_kernel_ticks(), _read_disk_counters()
+    t0 = time.monotonic()
+    time.sleep(0.25)
+    k1, d1 = _read_kernel_ticks(), _read_disk_counters()
+    dt = max(0.05, time.monotonic() - t0)
+
+    def add(asset_type, metric, value, device=""):
+        series.append({"asset_type": asset_type, "asset_id": "", "origin": "agent_host",
+                       "metric": metric, "device_id": device, "value": round(value, 3)})
+
+    if k0 and k1 and k1[0] > k0[0] and k1[1] >= k0[1]:
+        add("kernel", "cpu", (k1[1] - k0[1]) / float(k1[0] - k0[0]) * (os.cpu_count() or 1))
+    if slab_bytes:
+        add("kernel", "memory", float(slab_bytes))
+    for name in sorted(d1):
+        b, a = d0.get(name), d1[name]
+        if not b or b[0] != a[0] or any(a[i] < b[i] for i in range(1, 7)):
+            continue
+        d_reads, d_writes = a[1] - b[1], a[2] - b[2]
+        add("machine", "disk_read_iops", d_reads / dt, name)
+        add("machine", "disk_write_iops", d_writes / dt, name)
+        add("machine", "disk_read_bytes_per_second", (a[3] - b[3]) * 512 / dt, name)
+        add("machine", "disk_write_bytes_per_second", (a[4] - b[4]) * 512 / dt, name)
+        if d_reads > 0:
+            add("machine", "disk_read_latency_ms", (a[5] - b[5]) / float(d_reads), name)
+        if d_writes > 0:
+            add("machine", "disk_write_latency_ms", (a[6] - b[6]) / float(d_writes), name)
+    return series
+
 def run_cmd_rc(cmd, timeout=3):
     try:
         r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", timeout=timeout)
@@ -901,6 +965,7 @@ top_cpu_procs, top_mem_procs = collect_top_processes()
 gpus, gpu_procs = collect_gpus(allow_host_nsenter=(in_container and host_pid))
 clock_info = collect_clock_sync(allow_host_nsenter=(in_container and host_pid), in_container=in_container)
 sysctl_rows = collect_sysctl()
+rate_series = collect_rate_series(slab_bytes)
 
 checks = []
 def add_check(cid, name, cat, st, val, detail):
@@ -1208,7 +1273,8 @@ for g in gpus:
     guuid = (g.get("uuid") or "").strip()
     if g.get("util_pct") is not None and re.match(r"^GPU-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", guuid):
         series.append({"asset_type": "machine", "asset_id": "", "origin": "agent_host", "metric": "gpu", "device_id": guuid, "value": g["util_pct"]})
-series = series[:200]
+# 主机 series 优先保留，磁盘 IO 速率与内核 series 追加在同一 200 点上限内。
+series = (series + rate_series)[:200]
 
 payload = {
     "transport": "local_agent",
