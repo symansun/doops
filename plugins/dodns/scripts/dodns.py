@@ -221,6 +221,344 @@ def delete_record(zone_text: str, name: str, rtype: str, today: _dt.date | None 
     return updated, serial, count
 
 
+_BIND_INCLUDE_MAX_DEPTH = 8
+_VIEW_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,63}$")
+_BIND_FILE_RE = re.compile(r"^[A-Za-z0-9_./+-]+$")
+
+
+def _strip_bind_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    text = re.sub(r"//.*?$", " ", text, flags=re.M)
+    text = re.sub(r"(?m)^\s*#.*?$", " ", text)
+    text = re.sub(r"(?m)(?<=\s)#.*?$", " ", text)
+    return text
+
+
+def _balanced_brace(text: str, brace_at: int) -> tuple[str, int]:
+    if brace_at >= len(text) or text[brace_at] != "{":
+        raise ValueError("expected '{'")
+    depth = 0
+    for i in range(brace_at, len(text)):
+        ch = text[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[brace_at + 1 : i], i + 1
+    return text[brace_at + 1 :], len(text)
+
+
+def _split_acl_elements(body: str) -> list[str]:
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    for ch in body:
+        if ch == "{":
+            depth += 1
+            buf.append(ch)
+        elif ch == "}":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch == ";" and depth == 0:
+            item = "".join(buf).strip()
+            if item:
+                parts.append(item)
+            buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def expand_bind_includes(text: str, base_dir: str = "", max_depth: int = _BIND_INCLUDE_MAX_DEPTH) -> str:
+    """Inline include files under base_dir (or an allowed BIND root), with a depth cap and cycle guard."""
+    seen: set[str] = set()
+
+    def walk(body: str, directory: str, depth: int) -> str:
+        if depth > max_depth:
+            return body
+        pieces = [body]
+        for match in re.finditer(r'^\s*include\s+"([^"]+)"\s*;', body, flags=re.MULTILINE):
+            inc = match.group(1).strip()
+            if not inc or any(ch in inc for ch in "\n\r"):
+                continue
+            path = inc if os.path.isabs(inc) else os.path.join(directory or base_dir or ".", inc)
+            real = os.path.realpath(path)
+            anchor = os.path.realpath(base_dir) if base_dir else os.path.dirname(real)
+            if not _is_allowed_bind_read_path(real, anchor):
+                continue
+            if real in seen or not os.path.isfile(real):
+                continue
+            seen.add(real)
+            with open(real, "r", encoding="utf-8", errors="replace") as fh:
+                sub = fh.read()
+            pieces.append(walk(sub, os.path.dirname(real), depth + 1))
+        return "\n".join(pieces)
+
+    return walk(text or "", base_dir, 0)
+
+
+def _parse_bind_structure(text: str) -> tuple[dict[str, str], str, list[tuple[str, str]]]:
+    acls: dict[str, str] = {}
+    options_parts: list[str] = []
+    views: list[tuple[str, str]] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        match = re.search(r"(?i)\b(acl|options|view)\b", text[i:])
+        if not match:
+            break
+        kind = match.group(1).lower()
+        j = i + match.end()
+        if kind == "acl":
+            name_match = re.match(r'\s*"?([A-Za-z_][A-Za-z0-9_-]*)"?\s*\{', text[j:])
+            if not name_match:
+                i = j
+                continue
+            brace = j + name_match.end() - 1
+            body, end = _balanced_brace(text, brace)
+            acls[name_match.group(1)] = body
+            i = end
+            continue
+        if kind == "options":
+            rel = text[j:].find("{")
+            if rel < 0:
+                i = j
+                continue
+            body, end = _balanced_brace(text, j + rel)
+            options_parts.append(body)
+            i = end
+            continue
+        quoted = re.match(r'\s*"([^"]+)"\s*\{', text[j:])
+        bare = re.match(r"\s*([A-Za-z_][A-Za-z0-9_-]*)\s*\{", text[j:])
+        name_match = quoted or bare
+        if not name_match:
+            i = j
+            continue
+        brace = j + name_match.end() - 1
+        body, end = _balanced_brace(text, brace)
+        views.append((name_match.group(1), body))
+        i = end
+    return acls, "\n".join(options_parts), views
+
+
+def _clauses(body: str) -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
+    i = 0
+    n = len(body)
+    depth = 0
+    keywords = ("allow-recursion", "allow-query-cache", "allow-query", "match-clients", "recursion")
+    while i < n:
+        ch = body[i]
+        if ch == "{":
+            depth += 1
+            i += 1
+            continue
+        if ch == "}":
+            depth = max(0, depth - 1)
+            i += 1
+            continue
+        if depth == 0:
+            match = re.match(r"(?i)(" + "|".join(keywords) + r")\b", body[i:])
+            if match:
+                kw = match.group(1).lower()
+                k = i + match.end()
+                rest = body[k:].lstrip()
+                pad = len(body[k:]) - len(rest)
+                if rest.startswith("{"):
+                    inner, end = _balanced_brace(body, k + pad)
+                    out.append((kw, inner))
+                    i = end
+                    continue
+                value = re.match(r"\s*([A-Za-z0-9_-]+)\s*;", body[k:])
+                if value:
+                    out.append((kw, value.group(1)))
+                    i = k + value.end()
+                    continue
+        i += 1
+    return out
+
+
+def _last_clause(clauses: list[tuple[str, str]], name: str) -> str | None:
+    found = None
+    for key, value in clauses:
+        if key == name:
+            found = value
+    return found
+
+
+def _element_kind(token: str, acls: dict[str, str], stack: tuple[str, ...]) -> str:
+    raw = token.strip()
+    low = raw.lower()
+    if low.startswith("key ") or low == "key" or low.startswith("geoip ") or low == "geoip":
+        return "specific"
+    candidate = low.strip('"')
+    if "/" in candidate or ":" in candidate or re.match(r"^\d+\.\d+\.\d+\.\d+$", candidate):
+        try:
+            if "/" in candidate:
+                net = ipaddress.ip_network(candidate, strict=False)
+                return "any" if net.prefixlen == 0 else "specific"
+            ipaddress.ip_address(candidate)
+            return "specific"
+        except ValueError:
+            pass
+    if candidate == "any":
+        return "any"
+    if candidate in ("none", "localhost", "localnets"):
+        return "specific"
+    key = next((name for name in acls if name.lower() == candidate), None)
+    if key is None:
+        return "unknown"
+    if key.lower() in stack:
+        return "unknown"
+    nested = _list_class(acls[key], acls, stack + (key.lower(),))
+    if nested == "open":
+        return "any"
+    if nested == "unknown":
+        return "unknown"
+    return "specific"
+
+
+def _list_class(inner: str, acls: dict[str, str], stack: tuple[str, ...] = ()) -> str:
+    """open when a positive any-class element appears before any negated any-class element."""
+    unknown = False
+    negated_any = False
+    for element in _split_acl_elements(inner):
+        token = element.strip()
+        negated = False
+        if token.startswith("!"):
+            negated = True
+            token = token[1:].strip()
+        if not token:
+            continue
+        kind = _element_kind(token, acls, stack)
+        if kind == "unknown":
+            unknown = True
+            continue
+        if kind == "any":
+            if negated:
+                negated_any = True
+            elif not negated_any:
+                return "open"
+    if unknown:
+        return "unknown"
+    return "restricted"
+
+
+def _pick_clause(view_clauses: list[tuple[str, str]], opt_clauses: list[tuple[str, str]], name: str) -> tuple[str | None, str]:
+    view_value = _last_clause(view_clauses, name)
+    if view_value is not None:
+        return view_value, "view"
+    opt_value = _last_clause(opt_clauses, name)
+    if opt_value is not None:
+        return opt_value, "options"
+    return None, ""
+
+
+def _view_recursion(name: str, body: str, options_body: str, acls: dict[str, str]) -> dict:
+    view_clauses = _clauses(body)
+    opt_clauses = _clauses(options_body)
+    recursion, recursion_where = _pick_clause(view_clauses, opt_clauses, "recursion")
+    recursion_on = True if recursion is None else recursion.lower() != "no"
+    label = name or "(implicit)"
+    if not recursion_on:
+        where = recursion_where or "default"
+        return {
+            "view": label,
+            "policy": "disabled",
+            "statement": f"recursion no ({where})",
+            "match_clients": "",
+        }
+    statement = "default localnets; localhost"
+    klass = "restricted"
+    for keyword in ("allow-recursion", "allow-query-cache", "allow-query"):
+        value, where = _pick_clause(view_clauses, opt_clauses, keyword)
+        if value is None:
+            continue
+        klass = _list_class(value, acls)
+        statement = f"{keyword} ({where})"
+        break
+    match_list, match_where = _pick_clause(view_clauses, opt_clauses, "match-clients")
+    if match_list is None:
+        match_class = "open"
+        match_note = "match-clients default any"
+    else:
+        match_class = _list_class(match_list, acls)
+        match_note = f"match-clients ({match_where})"
+    if match_class == "unknown" or klass == "unknown":
+        policy = "unknown"
+    elif match_class == "restricted":
+        policy = "restricted"
+    elif klass == "open":
+        policy = "open"
+    else:
+        policy = "restricted"
+    return {"view": label, "policy": policy, "statement": statement, "match_clients": match_note}
+
+
+def classify_bind_recursion_detail(conf_text: str | None, base_dir: str | None = None) -> dict:
+    """Classify BIND 9 recursion. None means the config was not supplied (unknown).
+
+    A supplied config with no recursion statement uses the manual default recursion yes.
+    With no allow-recursion, BIND uses allow-query-cache, then allow-query, then
+    localnets; localhost. A positive any-class element before a negated any-class
+    element is open recursion. An undefined ACL name is unknown.
+    """
+    if conf_text is None:
+        return {"policy": "unknown", "evidence": "no named.conf", "views": []}
+    text = _strip_bind_comments(str(conf_text))
+    if base_dir or re.search(r'(?m)^\s*include\s+"', text):
+        text = expand_bind_includes(text, base_dir or "")
+    acls, options_body, views = _parse_bind_structure(text)
+    units = views if views else [("(implicit)", "")]
+    judged = [_view_recursion(name, body, options_body, acls) for name, body in units]
+    policies = [item["policy"] for item in judged]
+    if any(item == "open" for item in policies):
+        policy = "open"
+    elif any(item == "unknown" for item in policies):
+        policy = "unknown"
+    elif any(item == "restricted" for item in policies):
+        policy = "restricted"
+    elif policies and all(item == "disabled" for item in policies):
+        policy = "disabled"
+    else:
+        policy = "unknown"
+    evidence = "; ".join(
+        f'view {item["view"]}: {item["policy"]} via {item["statement"]}'
+        + (f'; {item["match_clients"]}' if item.get("match_clients") else "")
+        for item in judged
+    )
+    return {"policy": policy, "evidence": evidence, "views": judged}
+
+
+def classify_bind_recursion(conf_text: str | None, base_dir: str | None = None) -> str:
+    return str(classify_bind_recursion_detail(conf_text, base_dir=base_dir)["policy"])
+
+
+def effective_allow_query_denies(conf_text: str) -> list[str]:
+    """Negated allow-query elements that can match, because nothing positive precedes them."""
+    text = _strip_bind_comments(conf_text or "")
+    denies: list[str] = []
+    for match in re.finditer(r"(?i)\ballow-query\s*\{([^{}]*)\}", text):
+        seen_positive = False
+        for element in _split_acl_elements(match.group(1)):
+            item = element.strip()
+            if not item:
+                continue
+            if item.startswith("!"):
+                if seen_positive:
+                    continue
+                name = item[1:].strip().strip('"')
+                if name and name not in denies:
+                    denies.append(name)
+            else:
+                seen_positive = True
+    return denies
+
+
 def render_minimal_zone(zone: str, ns_host: str, ns_ip: str, records: list[Record] | None = None) -> str:
     serial = next_serial()
     ns_label = ns_host.rstrip(".")
@@ -445,26 +783,70 @@ def render_rpz_zone(rpz_zone: str = "rpz.local", ttl: int = 300, today: _dt.date
     return "\n".join(lines) + "\n"
 
 
+def _validate_view_name(view: str) -> str:
+    name = (view or "").strip()
+    if not _VIEW_NAME_RE.match(name):
+        raise ValueError(f"invalid view name: {view!r}")
+    return name
+
+
+def _validate_bind_file_path(path: str, what: str) -> str:
+    raw = (path or "").strip()
+    if not raw or not _BIND_FILE_RE.match(raw) or any(part == ".." for part in raw.split("/")):
+        raise ValueError(f"invalid {what}: {path!r}")
+    return raw
+
+
 def render_rpz_named_conf_snippet(
     rpz_zone: str = "rpz.local",
     rpz_file: str = "/etc/bind/zones/db.rpz.local",
     acl_file: str | None = None,
     acl_name: str = "dodns_blocked_clients",
+    view: str | None = None,
+    allow_query_clients: str = "internal_clients",
 ) -> dict:
+    """Return BIND statements and where each one is pasted.
+
+    view set: response-policy and the zone statement are inserted inside that
+    existing view. No view wrapper and no options block are emitted.
+    view omitted: response-policy goes inside options and the zone is top-level.
+    ACL include text is always top-level. allow-query lists the negation first.
+    """
     zone = normalize_block_domain(rpz_zone)
-    options_snippet = f'response-policy {{ zone "{zone}"; }} qname-wait-recurse no;'
-    zone_snippet = f'zone "{zone}" {{\n    type master;\n    file "{rpz_file}";\n    allow-query {{ none; }};\n}};'
-    snippet: dict[str, str] = {
-        "options_snippet": options_snippet,
+    safe_file = _validate_bind_file_path(rpz_file, "rpz file")
+    view_name = _validate_view_name(view) if view else ""
+    policy = f'response-policy {{ zone "{zone}"; }} qname-wait-recurse no;'
+    zone_snippet = (
+        f'zone "{zone}" {{\n    type master;\n    file "{safe_file}";\n    allow-query {{ none; }};\n}};'
+    )
+    if view_name:
+        policy_place = f'inside view "{view_name}"'
+        zone_place = f'inside view "{view_name}"'
+    else:
+        policy_place = "inside options"
+        zone_place = "top-level"
+    snippet: dict = {
+        "response_policy_snippet": policy,
         "zone_snippet": zone_snippet,
+        "placement": {"response_policy": policy_place, "zone": zone_place, "acl": "top-level"},
         "k8s_note": (
             "If BIND runs from a Kubernetes ConfigMap + DaemonSet, mount both the RPZ zone file "
-            "(and ACL file if used) in the ConfigMap/volumeMounts, then roll Pods or run rndc reload one replica at a time."
+            "(and ACL file if used) in the ConfigMap/volumeMounts, then roll Pods or run rndc reload one replica at a time. "
+            "file paths are the paths inside the container, matching the zone statements already in that named.conf."
         ),
     }
+    if view_name:
+        snippet["view_statements"] = policy + "\n" + zone_snippet
+    else:
+        snippet["options_snippet"] = policy
     if acl_file:
-        snippet["acl_include_snippet"] = f'include "{acl_file}";'
-        snippet["allow_query_snippet"] = f'allow-query {{ internal_clients; !{acl_name}; }};'
+        safe_acl = _validate_bind_file_path(acl_file, "acl file")
+        safe_name = _validate_acl_name(acl_name)
+        safe_clients = _validate_acl_name(allow_query_clients)
+        snippet["acl_include_snippet"] = f'include "{safe_acl}";'
+        snippet["acl_placement"] = "top-level"
+        snippet["allow_query_snippet"] = f"allow-query {{ !{safe_name}; {safe_clients}; }};"
+        snippet["allow_query_placement"] = policy_place
     return snippet
 
 
@@ -874,12 +1256,7 @@ def inspect_bind_blocking_policy(
         if aname not in acl_names:
             acl_names.append(aname)
 
-    allow_query_denies: list[str] = []
-    for m in re.finditer(r"allow-query\s*\{([^}]*)\}", conf_text, flags=re.DOTALL):
-        for tok in m.group(1).split(";"):
-            t = tok.strip()
-            if t.startswith("!"):
-                allow_query_denies.append(t[1:].strip())
+    allow_query_denies = effective_allow_query_denies(conf_text)
 
     rpz_candidates: list[str] = []
     if rpz_file and os.path.isfile(rpz_file):
@@ -968,6 +1345,7 @@ def main(argv: list[str] | None = None) -> int:
     p_rec.add_argument("--port", type=int, default=53)
     p_rec.add_argument("--probe-name", default="example.com")
     p_rec.add_argument("--timeout", type=float, default=2.5)
+    p_rec.add_argument("--named-conf", default="")
 
     p_ren = sub.add_parser("zone-render", help="Render a minimal BIND zone file")
     p_ren.add_argument("--zone", required=True)
@@ -995,6 +1373,10 @@ def main(argv: list[str] | None = None) -> int:
     p_rpz_init.add_argument("--ttl", type=int, default=300)
     p_rpz_init.add_argument("--overwrite", action="store_true")
     p_rpz_init.add_argument("--write", action="store_true")
+    p_rpz_init.add_argument("--view", default="")
+    p_rpz_init.add_argument("--acl-file", default="")
+    p_rpz_init.add_argument("--acl-name", default="dodns_blocked_clients")
+    p_rpz_init.add_argument("--allow-query-clients", default="internal_clients")
 
     p_bdom = sub.add_parser("block-domain", help="Block or passthru a domain in a BIND 9 RPZ zone file (dry-run by default)")
     p_bdom.add_argument("--rpz-file", required=True)
@@ -1053,7 +1435,20 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if res["rcode"] == 0 else 1
     if args.command == "check-recursion":
         res = raw_udp_query(args.server, args.probe_name, "A", args.port, rd=True, timeout=args.timeout)
-        out = {"server": res["server"], "open_recursion": bool(res["ra"] and res["rcode"] == 0), "ra": res["ra"], "rcode": res["rcode"], "answers": res["answer_count"]}
+        out = {
+            "server": res["server"],
+            "recursion_granted": bool(res["ra"] and res["rcode"] == 0),
+            "ra": res["ra"],
+            "rcode": res["rcode"],
+            "answers": res["answer_count"],
+        }
+        named_conf = (args.named_conf or "").strip()
+        if named_conf:
+            with open(named_conf, "r", encoding="utf-8", errors="replace") as fh:
+                detail = classify_bind_recursion_detail(fh.read(), base_dir=os.path.dirname(os.path.abspath(named_conf)))
+            out["recursion_policy"] = detail["policy"]
+            out["policy_evidence"] = detail["evidence"]
+            out["open_recursion"] = detail["policy"] == "open"
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
     if args.command == "zone-render":
@@ -1089,7 +1484,14 @@ def main(argv: list[str] | None = None) -> int:
             "rpz_zone": normalize_block_domain(args.rpz_zone),
             "written": bool(args.write),
             "backup": backup,
-            "named_conf_snippet": render_rpz_named_conf_snippet(args.rpz_zone, os.path.abspath(args.rpz_file)),
+            "named_conf_snippet": render_rpz_named_conf_snippet(
+                args.rpz_zone,
+                os.path.abspath(args.rpz_file),
+                acl_file=args.acl_file or None,
+                acl_name=args.acl_name,
+                view=args.view or None,
+                allow_query_clients=args.allow_query_clients,
+            ),
         }, ensure_ascii=False, indent=2))
         return 0
     if args.command in ("block-domain", "unblock-domain"):

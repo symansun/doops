@@ -17,6 +17,8 @@ MD
   exit 0
 fi
 
+DODNS_SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+export DOOPS_DODNS_LIB="$DODNS_SCRIPT_DIR"
 python3 - <<'PY'
 import glob
 import json
@@ -27,8 +29,82 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import time
 from datetime import datetime, timezone
+
+_lib = os.environ.get("DOOPS_DODNS_LIB", "")
+if _lib and _lib not in sys.path:
+    sys.path.insert(0, _lib)
+classify_bind_recursion_detail = None
+effective_allow_query_denies = None
+_dodns_import_error = ""
+try:
+    from dodns import classify_bind_recursion_detail as classify_bind_recursion_detail
+    from dodns import effective_allow_query_denies as effective_allow_query_denies
+except Exception as exc:
+    classify_bind_recursion_detail = None
+    effective_allow_query_denies = None
+    _dodns_import_error = str(exc)
+
+BIND_INCLUDE_MAX_DEPTH = 8
+bind_dir_default = os.environ.get("DOOPS_DNS_BIND_DIR", "/etc/bind")
+_conf_blob = ""
+_conf_seen = set()
+_conf_loaded = False
+
+def load_bind_conf_once():
+    global _conf_blob, _conf_seen, _conf_loaded
+    if _conf_loaded:
+        return _conf_blob
+    _conf_loaded = True
+    bind_dir = os.environ.get("DOOPS_DNS_BIND_DIR", "/etc/bind")
+
+    def read_one(path, depth):
+        if depth > BIND_INCLUDE_MAX_DEPTH:
+            return ""
+        if not path or not os.path.isfile(path):
+            return ""
+        real = os.path.realpath(path)
+        if real in _conf_seen:
+            return ""
+        _conf_seen.add(real)
+        try:
+            text = open(real, "r", encoding="utf-8", errors="replace").read()
+        except OSError:
+            return ""
+        parts = [text]
+        conf_dir = os.path.dirname(real)
+        for inc_m in re.finditer(r'^\s*include\s+"([^"]+)"\s*;', text, flags=re.MULTILINE):
+            inc_raw = inc_m.group(1).strip()
+            if not inc_raw:
+                continue
+            inc_p = inc_raw if os.path.isabs(inc_raw) else os.path.join(conf_dir, inc_raw)
+            parts.append(read_one(inc_p, depth + 1))
+        return "\n".join(parts)
+
+    chunks = []
+    for base_name in ("named.conf", "named.conf.options", "named.conf.local"):
+        chunks.append(read_one(os.path.join(bind_dir, base_name), 0))
+    _conf_blob = "\n".join(part for part in chunks if part)
+    return _conf_blob
+
+def local_effective_allow_query_denies(conf_text):
+    denies = []
+    for match in re.finditer(r"(?i)\ballow-query\s*\{([^{}]*)\}", conf_text or ""):
+        seen_positive = False
+        for raw in match.group(1).split(";"):
+            item = raw.strip()
+            if not item:
+                continue
+            if item.startswith("!"):
+                if not seen_positive:
+                    name = item[1:].strip().strip('"')
+                    if name and name not in denies:
+                        denies.append(name)
+            else:
+                seen_positive = True
+    return denies
 
 MAX_PAYLOAD_BYTES = 200 * 1024
 HARD_CAP_BYTES = 256 * 1024
@@ -404,26 +480,87 @@ if local_test_override:
 elif any(":53 " in p or p.endswith(":53") for p in dns_ports):
     local_dns_target = ("127.0.0.1", 53)
 
-if CHECK_OPEN_RECURSION and local_dns_target and QUERY_SCOPE != "catalog_only":
-    resp, err = udp_dns_query(local_dns_target[0], "example.com", qtype="A", port=local_dns_target[1], rd=True, timeout=2.0)
-    if resp is not None:
-        if resp["ra"] and resp["rcode"] == 0:
-            open_recursion_hits += 1
-            findings.append({
-                "id": "DNS-SEC-001",
-                "severity": "high",
-                "root_cause": "dns-open-recursion",
-                "title": "DNS 服务开启了开放递归响应（RA=1）",
-                "asset": f"{local_dns_target[0]}:{local_dns_target[1]}",
-                "evidence": f"RD=1 query example.com returned rcode=0 RA=1 answers={resp['ancount']}",
-                "recommendation": "权威 BIND 节点应显式配置 recursion no，并将递归服务隔离在私有地址（如 127.0.0.1:5353）。",
-                "priority": "P1",
-            })
-            checks.append({"id": "dns.security.open_recursion", "name": "开放递归安全检查", "category": "security", "status": "critical", "value": "RA=1 开放", "detail": f"{local_dns_target[0]}:{local_dns_target[1]} 返回递归应答"})
+bind_conf_path = os.path.join(os.environ.get("DOOPS_DNS_BIND_DIR", "/etc/bind"), "named.conf")
+recursion_policy = "unknown"
+recursion_conf_evidence = "未找到 named.conf，无法判断递归策略"
+shared_conf = ""
+try:
+    shared_conf = load_bind_conf_once()
+except Exception as exc:
+    shared_conf = ""
+    recursion_conf_evidence = f"读取 BIND 配置失败：{exc}"
+if classify_bind_recursion_detail is None:
+    recursion_policy = "unknown"
+    recursion_conf_evidence = f"dodns 模块不可用，递归策略记为 unknown：{_dodns_import_error}"
+    coverage_gaps.append({
+        "module": "open-recursion-policy",
+        "reason": recursion_conf_evidence,
+        "impact": "未能导入 dodns.classify_bind_recursion，递归策略记为 unknown，其余巡检继续",
+    })
+elif os.path.isfile(bind_conf_path) or shared_conf.strip():
+    try:
+        detail = classify_bind_recursion_detail(shared_conf, base_dir=os.environ.get("DOOPS_DNS_BIND_DIR", "/etc/bind"))
+        recursion_policy = detail["policy"]
+        recursion_conf_evidence = detail["evidence"] or f"policy={recursion_policy}"
+    except Exception as exc:
+        recursion_policy = "unknown"
+        recursion_conf_evidence = f"递归策略判定失败：{exc}"
+        coverage_gaps.append({
+            "module": "open-recursion-policy",
+            "reason": recursion_conf_evidence,
+            "impact": "递归策略记为 unknown，其余巡检继续",
+        })
+
+if CHECK_OPEN_RECURSION and QUERY_SCOPE != "catalog_only" and (local_dns_target or os.path.isfile(bind_conf_path)):
+    probe_detail = "未探测"
+    ra_open = False
+    if local_dns_target:
+        resp, err = udp_dns_query(local_dns_target[0], "example.com", qtype="A", port=local_dns_target[1], rd=True, timeout=2.0)
+        if resp is not None:
+            ra_open = bool(resp["ra"] and resp["rcode"] == 0)
+            probe_detail = f"RA={resp['ra']} rcode={resp['rcode']} answers={resp['ancount']}"
         else:
-            checks.append({"id": "dns.security.open_recursion", "name": "开放递归安全检查", "category": "security", "status": "pass", "value": "已关闭递归", "detail": f"RA={resp['ra']} rcode={resp['rcode']}"})
+            probe_detail = f"探测失败：{err}"
+            coverage_gaps.append({"module": "open-recursion-probe", "reason": f"本机 DNS 探测超时或不可达：{err}", "impact": "递归探测未完成，结论仅依据 named.conf（若存在）"})
+    if recursion_policy == "open":
+        open_recursion_hits += 1
+        findings.append({
+            "id": "DNS-SEC-001",
+            "severity": "high",
+            "root_cause": "dns-open-recursion",
+            "title": "DNS 服务对任意客户端开放递归",
+            "asset": bind_conf_path if os.path.isfile(bind_conf_path) else (f"{local_dns_target[0]}:{local_dns_target[1]}" if local_dns_target else "named.conf"),
+            "evidence": f"{recursion_conf_evidence}; probe {probe_detail}",
+            "recommendation": "将 allow-recursion 收紧到明确的内网 ACL（例如 internal_clients），或在纯权威节点设置 recursion no。",
+            "priority": "P1",
+        })
+        checks.append({"id": "dns.security.open_recursion", "name": "开放递归安全检查", "category": "security", "status": "critical", "value": "allow-recursion any", "detail": recursion_conf_evidence})
+    elif recursion_policy == "restricted":
+        checks.append({
+            "id": "dns.security.open_recursion",
+            "name": "开放递归安全检查",
+            "category": "security",
+            "status": "pass",
+            "value": "受限内网递归",
+            "detail": f"{recursion_conf_evidence}; probe {probe_detail}。allow-recursion 指向明确非 any 的 ACL 且 recursion yes，RA=1 不记为开放递归。",
+        })
+    elif recursion_policy == "disabled":
+        checks.append({"id": "dns.security.open_recursion", "name": "开放递归安全检查", "category": "security", "status": "pass", "value": "已关闭递归", "detail": f"{recursion_conf_evidence}; probe {probe_detail}"})
     else:
-        coverage_gaps.append({"module": "open-recursion-probe", "reason": f"本机 DNS 探测超时或不可达：{err}", "impact": "无法确认 53 端口是否关闭递归"})
+        checks.append({
+            "id": "dns.security.open_recursion",
+            "name": "开放递归安全检查",
+            "category": "security",
+            "status": "warning" if ra_open else "pass",
+            "value": "证据不足",
+            "detail": f"{recursion_conf_evidence}; probe {probe_detail}。仅有 RA=1 不能升级为 DNS-SEC-001 高危开放递归。",
+        })
+        if ra_open or not os.path.isfile(bind_conf_path):
+            coverage_gaps.append({
+                "module": "open-recursion-policy",
+                "reason": recursion_conf_evidence,
+                "impact": "没有可判定的 allow-recursion 策略，未将 RA=1 单独升级为高危开放递归",
+            })
 
 auth_zones = [z for z in local_bind_zones if not z.get("is_rpz")]
 if CHECK_AXFR and local_dns_target and auth_zones:
@@ -452,21 +589,8 @@ if CHECK_AXFR and local_dns_target and auth_zones:
 
 if QUERY_SCOPE != "catalog_only":
     bind_dir = os.environ.get("DOOPS_DNS_BIND_DIR", "/etc/bind")
-    conf_parts = []
-    conf_seen = set()
-    for base_name in ("named.conf", "named.conf.options", "named.conf.local"):
-        cpath = os.path.join(bind_dir, base_name)
-        if os.path.isfile(cpath) and os.path.abspath(cpath) not in conf_seen:
-            conf_seen.add(os.path.abspath(cpath))
-            txt = open(cpath, "r", encoding="utf-8", errors="replace").read()
-            conf_parts.append(txt)
-            for inc_m in re.finditer(r'^\s*include\s+"([^"]+)"\s*;', txt, flags=re.MULTILINE):
-                inc_raw = inc_m.group(1).strip()
-                inc_p = inc_raw if os.path.isabs(inc_raw) else os.path.join(bind_dir, inc_raw)
-                if os.path.isfile(inc_p) and os.path.abspath(inc_p) not in conf_seen:
-                    conf_seen.add(os.path.abspath(inc_p))
-                    conf_parts.append(open(inc_p, "r", encoding="utf-8", errors="replace").read())
-    conf_blob = "\n".join(conf_parts)
+    conf_blob = shared_conf if shared_conf else load_bind_conf_once()
+    conf_seen = set(_conf_seen)
 
     rpz_zones_found = []
     for rpz_m in re.finditer(r"response-policy\s*\{([^}]*)\}", conf_blob, flags=re.S):
@@ -477,7 +601,10 @@ if QUERY_SCOPE != "catalog_only":
     rpz_enabled = bool(rpz_zones_found)
     blackhole_enabled = bool(re.search(r"\bblackhole\s*\{", conf_blob))
     rrl_enabled = bool(re.search(r"\brate-limit\s*\{", conf_blob))
-    allow_query_denies = re.findall(r"allow-query\s*\{[^}]*!([^;}\s]+)", conf_blob)
+    if effective_allow_query_denies is not None:
+        allow_query_denies = effective_allow_query_denies(conf_blob)
+    else:
+        allow_query_denies = local_effective_allow_query_denies(conf_blob)
 
     rpz_files_seen = set()
     rpz_files_list = []

@@ -211,5 +211,47 @@ class DoDNSPluginMCPTest(unittest.TestCase):
             self.assertIn('"dryRun": true', r2[2]["result"]["content"][0]["text"])
 
 
+class CheckRecursionToolTest(unittest.TestCase):
+    def test_ra_does_not_assert_open_and_named_conf_classifies(self):
+        sys.path.insert(0, str(SERVER_PY.parent))
+        import server
+
+        original = server.dodns.raw_udp_query
+        server.dodns.raw_udp_query = lambda *args, **kwargs: {"server": "127.0.0.1:53", "ra": True, "rcode": 0}
+        previous_root = os.environ.get("DODNS_ALLOWED_ZONE_ROOT")
+        try:
+            granted = json.loads(server.dispatch_tool("check_recursion", {"server": "127.0.0.1"}))
+            self.assertTrue(granted["recursion_granted"])
+            self.assertNotIn("open_recursion", granted)
+            with tempfile.TemporaryDirectory() as tmp:
+                os.environ["DODNS_ALLOWED_ZONE_ROOT"] = tmp
+                conf = Path(tmp) / "named.conf"
+                conf.write_text("options { allow-query { any; }; };\n", encoding="utf-8")
+                classified = json.loads(server.dispatch_tool(
+                    "check_recursion",
+                    {"server": "127.0.0.1", "named_conf": str(conf)},
+                ))
+                self.assertEqual(classified["recursion_policy"], "open")
+                self.assertTrue(classified["open_recursion"])
+                self.assertTrue(classified["recursion_granted"])
+                dry = call_mcp([
+                    {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                        "name": "rpz_init",
+                        "arguments": {"rpz_file": "db.rpz.local", "dry_run": True, "view": "default"},
+                    }},
+                ], cwd=tmp)
+                self.assertFalse(dry[0]["result"]["isError"], dry[0])
+                snippet = json.loads(dry[0]["result"]["content"][0]["text"])["named_conf_snippet"]
+                self.assertIn("view_statements", snippet)
+                self.assertNotIn('view "', snippet["view_statements"])
+                self.assertNotIn("options {", snippet["view_statements"])
+        finally:
+            server.dodns.raw_udp_query = original
+            if previous_root is None:
+                os.environ.pop("DODNS_ALLOWED_ZONE_ROOT", None)
+            else:
+                os.environ["DODNS_ALLOWED_ZONE_ROOT"] = previous_root
+
+
 if __name__ == "__main__":
     unittest.main()

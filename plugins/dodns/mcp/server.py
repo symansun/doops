@@ -44,7 +44,7 @@ TOOLS = [
     },
     {
         "name": "check_recursion",
-        "description": "Probe whether a DNS server answers open recursive queries (RD=1 -> RA=1).",
+        "description": "Probe whether this query was granted recursion (recursion_granted from RA and rcode). RA=1 alone does not assert open recursion. Optional named_conf is classified with the same BIND rules as open, restricted, disabled, or unknown.",
         "inputSchema": {
             "type": "object",
             "additionalProperties": False,
@@ -53,6 +53,7 @@ TOOLS = [
                 "server": {"type": "string"},
                 "port": {"type": "integer", "minimum": 1, "maximum": 65535},
                 "probe_name": {"type": "string"},
+                "named_conf": {"type": "string"},
             },
         },
     },
@@ -197,6 +198,10 @@ TOOLS = [
                 "ttl": {"type": "integer", "minimum": 1, "maximum": 604800},
                 "overwrite": {"type": "boolean"},
                 "dry_run": {"type": "boolean"},
+                "view": {"type": "string"},
+                "acl_file": {"type": "string"},
+                "acl_name": {"type": "string"},
+                "allow_query_clients": {"type": "string"},
             },
         },
     },
@@ -430,7 +435,14 @@ def run_rpz_init(args: dict) -> dict:
     existed = rpz_path.exists()
     if existed and not overwrite:
         raise FileExistsError(f"RPZ file already exists (pass overwrite=true to replace): {rpz_path}")
-    snippet = dodns.render_rpz_named_conf_snippet(rpz_zone, str(rpz_path))
+    snippet = dodns.render_rpz_named_conf_snippet(
+        rpz_zone,
+        str(rpz_path),
+        acl_file=str(args["acl_file"]) if str(args.get("acl_file") or "").strip() else None,
+        acl_name=str(args.get("acl_name") or "dodns_blocked_clients"),
+        view=str(args.get("view") or "") or None,
+        allow_query_clients=str(args.get("allow_query_clients") or "internal_clients"),
+    )
     if dry_run:
         return {"operation": "rpz_init", "dry_run": True, "rpz_file": str(rpz_path), "rpz_zone": rpz_zone, "named_conf_snippet": snippet}
     was_existing, backup = _write_or_backup(rpz_path, content)
@@ -607,7 +619,22 @@ def dispatch_tool(name: str, args: dict) -> str:
             int(args.get("port") or 53),
             rd=True,
         )
-        out = {"server": res["server"], "open_recursion": bool(res["ra"] and res["rcode"] == 0), "ra": res["ra"], "rcode": res["rcode"]}
+        out = {
+            "server": res["server"],
+            "recursion_granted": bool(res["ra"] and res["rcode"] == 0),
+            "ra": res["ra"],
+            "rcode": res["rcode"],
+        }
+        named_raw = str(args.get("named_conf") or "").strip()
+        if named_raw:
+            conf_path = resolve_zone_file(named_raw)
+            detail = dodns.classify_bind_recursion_detail(
+                conf_path.read_text(encoding="utf-8", errors="replace"),
+                base_dir=str(conf_path.parent),
+            )
+            out["recursion_policy"] = detail["policy"]
+            out["policy_evidence"] = detail["evidence"]
+            out["open_recursion"] = detail["policy"] == "open"
         return json.dumps(out, ensure_ascii=False)
     if name == "zone_render":
         return dodns.render_minimal_zone(str(args["zone"]), str(args["ns_host"]), str(args["ns_ip"]))

@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 import datetime as dt
+import json
 import os
+import shutil
+import socket
 import struct
+import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 import sys
@@ -222,6 +227,259 @@ class DoDNSTest(unittest.TestCase):
             self.assertEqual(status["counts"]["acl_deny"], 1)
             self.assertEqual(status["counts"]["total"], 4)
             self.assertNotIn(str(outside.resolve()), status["config_files"])
+            self.assertEqual(status["allow_query_denies"], [])
+
+            ordered = t / "ordered.conf"
+            ordered.write_text(
+                'options { allow-query { !dodns_blocked_clients; internal_clients; }; };\n',
+                encoding="utf-8",
+            )
+            ordered_status = dodns.inspect_bind_blocking_policy(str(ordered))
+            self.assertEqual(ordered_status["allow_query_denies"], ["dodns_blocked_clients"])
+
+
+class RpzSnippetTest(unittest.TestCase):
+    def test_without_view_is_toplevel_options_and_zone(self):
+        snippet = dodns.render_rpz_named_conf_snippet()
+        self.assertIn('response-policy {', snippet["options_snippet"])
+        self.assertIn('zone "rpz.local";', snippet["options_snippet"])
+        self.assertIn("qname-wait-recurse no;", snippet["options_snippet"])
+        self.assertIn('file "/etc/bind/zones/db.rpz.local"', snippet["zone_snippet"])
+        self.assertNotIn("view ", snippet["zone_snippet"])
+        self.assertNotIn("options", snippet["zone_snippet"])
+        self.assertEqual(snippet["placement"]["response_policy"], "inside options")
+        self.assertEqual(snippet["placement"]["zone"], "top-level")
+        self.assertNotIn("view_statements", snippet)
+
+    def test_with_view_has_no_view_wrapper_or_options(self):
+        snippet = dodns.render_rpz_named_conf_snippet(view="default", rpz_file="/etc/bind/zones/db.rpz.local")
+        text = snippet["view_statements"]
+        self.assertNotIn('view "', text)
+        self.assertNotIn("options {", text)
+        self.assertIn('response-policy {', text)
+        self.assertIn('zone "rpz.local" {', text)
+        self.assertIn("qname-wait-recurse no;", text)
+        self.assertEqual(snippet["placement"]["response_policy"], 'inside view "default"')
+        self.assertEqual(snippet["placement"]["zone"], 'inside view "default"')
+        self.assertEqual(snippet["placement"]["acl"], "top-level")
+        self.assertNotIn("options_snippet", snippet)
+
+    def test_allow_query_negation_is_first_and_clients_are_a_parameter(self):
+        snippet = dodns.render_rpz_named_conf_snippet(
+            acl_file="/etc/bind/blocked.acl",
+            allow_query_clients="corp_nets",
+        )
+        self.assertEqual(snippet["acl_placement"], "top-level")
+        self.assertEqual(
+            snippet["allow_query_snippet"],
+            "allow-query { !dodns_blocked_clients; corp_nets; };",
+        )
+
+    def test_injected_names_are_rejected(self):
+        with self.assertRaises(ValueError):
+            dodns.render_rpz_named_conf_snippet(view='bad"; recursion yes;')
+        with self.assertRaises(ValueError):
+            dodns.render_rpz_named_conf_snippet(rpz_file='/tmp/x"; };\n')
+        with self.assertRaises(ValueError):
+            dodns.render_rpz_named_conf_snippet(acl_file="/etc/bind/a.acl", acl_name="bad;name")
+
+    def test_view_snippet_passes_named_checkconf_when_docker_available(self):
+        if shutil.which("docker") is None:
+            self.skipTest("docker is not available; named-checkconf was not run")
+        snippet = dodns.render_rpz_named_conf_snippet(view="default", rpz_file="/etc/bind/zones/db.rpz.local")
+        conf = (
+            'options {\n    directory "/var/cache/bind";\n    recursion no;\n};\n'
+            'view "default" {\n    match-clients { any; };\n    '
+            + snippet["response_policy_snippet"]
+            + "\n    "
+            + snippet["zone_snippet"]
+            + "\n};\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "named.conf"
+            path.write_text(conf, encoding="utf-8")
+            proc = subprocess.run(
+                [
+                    "docker", "run", "--rm", "--entrypoint", "named-checkconf",
+                    "-v", f"{path}:/etc/bind/named.conf:ro",
+                    "internetsystemsconsortium/bind9:9.18",
+                    "/etc/bind/named.conf",
+                ],
+                capture_output=True, text=True, timeout=180,
+            )
+        if proc.returncode != 0 and "named-checkconf" not in (proc.stderr + proc.stdout) and "pull" in (proc.stderr + proc.stdout).lower():
+            self.skipTest(proc.stderr[-400:] or proc.stdout[-400:])
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+
+
+class RecursionPolicyTest(unittest.TestCase):
+    def test_allow_recursion_any_is_open(self):
+        conf = "options {\n    recursion yes;\n    allow-recursion { any; };\n};\n"
+        self.assertEqual(dodns.classify_bind_recursion(conf), "open")
+        wide = "options {\n    recursion yes;\n    allow-recursion { 0.0.0.0/0; ::/0; };\n};\n"
+        self.assertEqual(dodns.classify_bind_recursion(wide), "open")
+
+    def test_no_recursion_statement_with_allow_recursion_any_is_open(self):
+        conf = "options { allow-recursion { any; }; };\n"
+        self.assertEqual(dodns.classify_bind_recursion(conf), "open")
+
+    def test_allow_query_any_without_allow_recursion_is_open(self):
+        conf = "options { allow-query { any; }; };\n"
+        self.assertEqual(dodns.classify_bind_recursion(conf), "open")
+
+    def test_query_cache_restricts_before_allow_query(self):
+        conf = (
+            "options {\n"
+            "    allow-query-cache { localhost; };\n"
+            "    allow-query { any; };\n"
+            "};\n"
+        )
+        self.assertEqual(dodns.classify_bind_recursion(conf), "restricted")
+
+    def test_nothing_written_is_restricted(self):
+        self.assertEqual(dodns.classify_bind_recursion(""), "restricted")
+        self.assertEqual(dodns.classify_bind_recursion("options { };\n"), "restricted")
+
+    def test_acl_expanding_to_any_is_open(self):
+        conf = (
+            'acl "wide" { any; };\n'
+            "options { allow-recursion { wide; }; };\n"
+        )
+        self.assertEqual(dodns.classify_bind_recursion(conf), "open")
+
+    def test_acl_defined_in_include_is_expanded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            acl = Path(tmp) / "nets.acl"
+            acl.write_text('acl "wide" { 0.0.0.0/0; };\n', encoding="utf-8")
+            conf = f'include "{acl}";\noptions {{ allow-recursion {{ wide; }}; }};\n'
+            self.assertEqual(dodns.classify_bind_recursion(conf, base_dir=tmp), "open")
+
+    def test_undefined_acl_is_unknown(self):
+        conf = "options { allow-recursion { missing_acl; }; };\n"
+        self.assertEqual(dodns.classify_bind_recursion(conf), "unknown")
+
+    def test_negated_host_before_any_is_open(self):
+        conf = "options { allow-recursion { !10.1.1.1; any; }; };\n"
+        self.assertEqual(dodns.classify_bind_recursion(conf), "open")
+
+    def test_match_clients_specific_is_restricted_even_with_allow_recursion_any(self):
+        conf = (
+            'view "inside" {\n'
+            "    match-clients { 10.0.0.0/8; };\n"
+            "    allow-recursion { any; };\n"
+            "};\n"
+        )
+        self.assertEqual(dodns.classify_bind_recursion(conf), "restricted")
+
+    def test_one_open_view_makes_the_server_open(self):
+        conf = (
+            'view "closed" { recursion no; };\n'
+            'view "open" { allow-recursion { any; }; };\n'
+        )
+        detail = dodns.classify_bind_recursion_detail(conf)
+        self.assertEqual(detail["policy"], "open")
+        self.assertIn("open", detail["evidence"])
+
+    def test_recursion_no_is_disabled(self):
+        self.assertEqual(dodns.classify_bind_recursion("options { recursion no; };\n"), "disabled")
+
+    def test_defined_internal_clients_is_restricted(self):
+        conf = (
+            'acl "internal_clients" { 10.0.0.0/8; };\n'
+            'view "default" {\n'
+            "    recursion yes;\n"
+            "    allow-recursion { internal_clients; };\n"
+            "};\n"
+        )
+        self.assertEqual(dodns.classify_bind_recursion(conf), "restricted")
+
+    def test_missing_named_conf_is_unknown(self):
+        self.assertEqual(dodns.classify_bind_recursion(None), "unknown")
+
+
+def _run_inspect(bind_dir: str | None, port: int) -> dict:
+    env = os.environ.copy()
+    env["DOOPS_DNS_TEST_SERVER"] = f"127.0.0.1:{port}"
+    env["DOOPS_INPUT_CHECK_AXFR"] = "false"
+    env["DOOPS_INPUT_QUERY_SCOPE"] = "local_only"
+    if bind_dir:
+        env["DOOPS_DNS_BIND_DIR"] = bind_dir
+    else:
+        env.pop("DOOPS_DNS_BIND_DIR", None)
+    script = Path(__file__).resolve().parent / "inspect.sh"
+    proc = subprocess.run(["sh", str(script)], capture_output=True, text=True, env=env, timeout=20)
+    text = proc.stdout
+    start = text.find("```json")
+    end = text.find("```", start + 7)
+    payload = text[start + len("```json") : end].strip()
+    return json.loads(payload)
+
+
+class InspectRecursionScriptTest(unittest.TestCase):
+    def test_three_inputs_via_inspect_sh(self):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        stop = threading.Event()
+
+        def serve():
+            while not stop.is_set():
+                sock.settimeout(0.2)
+                try:
+                    data, addr = sock.recvfrom(4096)
+                except socket.timeout:
+                    continue
+                if len(data) < 12:
+                    continue
+                txid = data[:2]
+                flags = struct.pack("!H", 0x8180)
+                header = txid + flags + data[4:6] + b"\x00\x00\x00\x00\x00\x00"
+                sock.sendto(header + data[12:], addr)
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                open_dir = Path(tmp) / "open"
+                restricted_dir = Path(tmp) / "restricted"
+                open_dir.mkdir()
+                restricted_dir.mkdir()
+                (open_dir / "named.conf").write_text(
+                    "options { recursion yes; allow-recursion { any; }; };\n", encoding="utf-8"
+                )
+                (restricted_dir / "named.conf").write_text(
+                    'acl "internal_clients" { 10.0.0.0/8; };\n'
+                    'view "default" { recursion yes; allow-recursion { internal_clients; }; };\n',
+                    encoding="utf-8",
+                )
+                query_dir = Path(tmp) / "queryany"
+                query_dir.mkdir()
+                (query_dir / "named.conf").write_text(
+                    "options { allow-query { any; }; };\n",
+                    encoding="utf-8",
+                )
+                empty_dir = Path(tmp) / "empty"
+                empty_dir.mkdir()
+                opened = _run_inspect(str(open_dir), port)
+                restricted = _run_inspect(str(restricted_dir), port)
+                query_any = _run_inspect(str(query_dir), port)
+                unknown = _run_inspect(str(empty_dir), port)
+            open_ids = [item["id"] for item in opened["findings"]]
+            restricted_ids = [item["id"] for item in restricted["findings"]]
+            query_ids = [item["id"] for item in query_any["findings"]]
+            unknown_ids = [item["id"] for item in unknown["findings"]]
+            self.assertIn("DNS-SEC-001", open_ids)
+            self.assertIn("DNS-SEC-001", query_ids)
+            self.assertNotIn("DNS-SEC-001", restricted_ids)
+            self.assertNotIn("DNS-SEC-001", unknown_ids)
+            restricted_check = next(c for c in restricted["checks"] if c["id"] == "dns.security.open_recursion")
+            unknown_check = next(c for c in unknown["checks"] if c["id"] == "dns.security.open_recursion")
+            self.assertEqual(restricted_check["value"], "受限内网递归")
+            self.assertIn("view default", restricted_check["detail"])
+            self.assertEqual(unknown_check["value"], "证据不足")
+        finally:
+            stop.set()
+            sock.close()
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ exec_mode: auto
 
 ## 核心安全红线
 
-1. **权威与递归分离**：BIND 权威节点须配置 `recursion no`；Unbound 递归器仅监听私有回环地址，禁止公网开放递归与未授权 AXFR。
+1. **权威与递归分离**：纯权威 BIND 节点配置 `recursion no`。`recursion` 默认是 `yes`。没有 `allow-recursion` 时，BIND 依次沿用 `allow-query-cache`、`allow-query`，都没写才是 `localnets; localhost;`。因此 `allow-query { any; }` 且没有 `allow-recursion` 是开放递归。`{ !10.1.1.1; any; }` 也是开放递归，因为 BIND 取地址列表里第一个匹配。未定义的 ACL 名称不能当成受限。Unbound 递归器仅监听私有回环地址。禁止未授权 AXFR。
 2. **变更四步闭环与自动回滚**：所有 Zone 与 RPZ/ACL 写变更通过独立 MCP 自动完成「时间戳备份 → SOA 序列号递增 → `named-checkzone` / `named-checkconf` 校验 → 可选 `rndc reload` / `reconfig`」，校验或重载失败自动从备份逐字节还原（新建文件校验失败自动删除）。
 3. **零明文凭据**：严禁在参数、提示词、资产目录或输出中携带 TSIG 密钥、`rndc.key` 或 AliDNS AccessKey Secret；云 DNS 仅通过 DoOps 托管 `opaqueSecret` 运行时 `0600` 文件注入。
 4. **域名与 IP 封控边界及基础设施保护**：
@@ -23,3 +23,25 @@ exec_mode: auto
 
 - **只读工具（6 个）**：`query`、`check_recursion`、`zone_render`、`zone_check`、`policy_status`、`blocklist_list`
 - **受控变更工具（9 个）**：`record_add`、`record_replace`、`record_delete`、`alidns_ensure`、`rpz_init`、`block_domain`、`unblock_domain`、`block_ip`、`unblock_ip`
+
+`check_recursion` 返回这次探测是否获得递归（`recursion_granted`）。只看到 RA=1 不得当成开放递归。传入 `named_conf` 时，用与巡检相同的规则给出 `open`、`restricted`、`disabled` 或 `unknown`。
+
+## GitOps 仓库闭环
+
+真理源是 GitOps DNS 仓库，不是集群里已经跑着的 ConfigMap。禁止把线上 ConfigMap 当真理源手改。
+
+在仓库工作区里改区文件与 BIND 配置。BIND 9 一旦启用 view，所有 zone 必须写在 view 里面。生成 RPZ 时调用 `render_rpz_named_conf_snippet(rpz_zone, rpz_file, acl_file=None, acl_name="dodns_blocked_clients", view="default")`。`view` 模式只返回要放进该 view 内部的 `response-policy` 和 `zone "rpz.local"` 语句，不带 `view "..." { };` 外壳，也不带 `options` 块。返回值里的 `placement` 说明每段放在 view 内还是顶层。ACL 的 `include` 只能放在顶层。不传 `view` 时，`response-policy` 放进已有 `options`，zone 语句放在顶层。
+
+`rpz_file` 沿用调用方给出的路径，默认 `/etc/bind/zones/db.<zone>`。这个 `file` 路径必须和同一份 `named.conf` 里已有 zone 的写法一致，它是容器内的挂载路径，不是 Git 仓库里的相对路径。
+
+客户端封禁的 `allow-query` 必须把否定项放在前面，例如 `allow-query { !dodns_blocked_clients; internal_clients; };`。基础放行列表用 `allow_query_clients` 传入，不要假定名字一定是 `internal_clients`。BIND 取第一个匹配，否定项写在放行列表后面时不会生效。
+
+顺序：
+
+1. 在 GitOps DNS 仓库工作区修改区文件与 BIND 配置。
+2. 先跑该仓库自己的校验与 render。校验失败就停，不要继续发布。
+3. 提交并推送到该仓库的发布分支。
+4. 推送成功之后，才在目标集群执行清单应用，然后滚动重启 `ds/<bind-daemonset>`（DaemonSet 名称以该仓库清单为准）。本说明不提供集群上下文、kubeconfig 或凭据。
+5. 最后对权威节点做解析验证，确认新记录与 RPZ 行为。
+
+巡检里的 DNS-SEC-001 只在配置按上述规则判定为开放递归时记为高危。从被允许递归的内网地址探测到 RA=1，不能单独升级为高危。没有配置文件，或 ACL 名称无法展开时，记为证据不足。配置存在但什么都没写，按默认 `localnets; localhost;` 视为受限，不是开放递归。
