@@ -108,16 +108,22 @@ Skill 包根目录可选附带 `plugin.yaml`（前端 L2 声明式工作台清�
 
 | Skill Slug | 默认形态 | 真实采集/能力来源 |
 |---|---|---|
-| `inspect-host` | `scripts/inspect.sh`（由目标 Agent 的 doagent 加载执行） | 只读读取 OS、内核、uptime、真实 `hostPID`/容器视角、load、CPU/核数、内存、**按底层文件系统/设备去重的磁盘挂载点（禁止多挂载点重复累加）**、物理块设备磁盘 I/O 与延迟、物理网卡实时吞吐（`/proc/net/dev`）、NVIDIA GPU 利用率/显存/温度（检出 GPU 时）、进程/僵尸进程及 Top CPU/内存短名进程、sysctl 基线、账户文件指纹 |
+| `inspect-host` | `scripts/inspect.sh`（由目标 Agent 的 doagent 加载执行） | 只读读取 OS、内核、uptime、真实 `hostPID`/容器视角、load、CPU/核数、内存、**按底层文件系统/设备去重的磁盘挂载点（禁止多挂载点重复累加）**、物理块设备磁盘 I/O 与延迟、物理网卡实时吞吐（`/proc/net/dev`）、NVIDIA GPU 利用率/显存/温度（检出 GPU 时）、进程/僵尸进程及 Top CPU/内存短名进程、sysctl 基线、账户文件指纹、时钟与 NTP 同步偏差（M9） |
 | `inspect-container-runtime` | `scripts/inspect.sh`（由目标 Agent 的 doagent 加载执行） | 自动探测 `docker` / `nerdctl` / `podman`，采集运行中容器状态、CPU、内存与 `memory_limit` 占比 |
 | `inspect-k8s-cluster` | `scripts/inspect.sh` + `required_mcp: doops` | 只读调用 `kubectl` 检查 Node Ready/压力、异常与高重启 Pod、Deployment/StatefulSet 副本、PVC、近期 Warning 事件，以及 `kubectl top` 节点（`node_usage`）与 Top 40 Pod（`pod_usage`）实时 CPU/内存 |
 | `inspect-app-web` | `scripts/inspect.sh` | 检查本机监听端口、Nginx 配置/状态及 HTTP/HTTPS 端点探测（Gateway 自动将该目标在资源目录已登记的 `website` 站点注入 `DOOPS_INSPECT_URLS`，最多 12 个且禁凭据/查询串） |
 | `inspect-database` | `SKILL.md` + `required_mcp: dosql`（AI 驱动） | 通过受管 `dosql` MCP 只读巡检数据库连通性、慢查询/锁/表空间，凭据不落脚本 |
 | `gpu-governance` | `scripts/inspect.sh` + `plugin.yaml`（L2 声明式插件） | 只读探测 NVIDIA GPU 卡数、利用率、显存占比、温度、功耗、ECC 错误与占卡进程短名（支持 `DOOPS_INPUT_WARN_TEMP_C` / `WARN_MEM_PCT` / `INCLUDE_PROCESSES`） |
 | `host-security` | `scripts/inspect.sh` + `plugin.yaml`（L2 声明式插件） | 一站式只读扫描挖矿/临时目录异常进程、违规代理/穿透、SSH 加固基线与待更新补丁（支持 `DOOPS_INPUT_CHECK_PROXY` / `CHECK_UPDATES` / `SENSITIVITY`） |
-| `dns-governance` | `scripts/inspect.sh` + `plugin.yaml`（L2+ 能力插件） | 零 `dig` 依赖纯 Python DNS Wire 巡检本机 BIND/Unbound 监听与语法、公网开放递归（RA）、TCP AXFR 暴露及目录域名解析延迟（联动 `DOOPS_INSPECT_DOMAINS`） |
 | `attack-surface-scan` | `scripts/inspect.sh` + `plugin.yaml`（L2+ 能力插件） | 消费 `DOOPS_INSPECT_URLS` 低速只读检查 OWASP 6 项安全响应头、8 类敏感路径暴露（抗 SPA 200 误报且零正文回显）、公开登录面与可选 `nuclei` 缺口 |
-| `mail-governance` | `scripts/inspect.sh` + `plugin.yaml`（L2+ 能力插件） | 纯 Python DNS Wire 校验邮件域 MX/SPF/DKIM/DMARC、TCP 25/587/993 探活与 IMAPS 证书剩余天数，以及 K8s 邮件 Pod/PVC 健康 |
+| `inspect-package-vuln` | `scripts/inspect.sh` + `plugin.yaml`（L2 声明式插件） | 零 Token 只读盘点 dpkg/rpm/apk 核心安全软件包版本、本地缓存待升级补丁数与重启需求 |
+| `inspect-proxy-evasion` | `scripts/inspect.sh` + `plugin.yaml`（L2 声明式插件） | 只读检查违规代理、内网穿透进程、常见代理端口与脱敏环境变量 |
+| `inspect-crypto-mining` | `scripts/inspect.sh` + `plugin.yaml`（L2 声明式插件） | 只读扫描 Agent 主机挖矿进程、异常临时进程、代理线索、SSH 基线和待更新补丁，不依赖大模型 |
+| `machine-workload-discovery` | `scripts/inspect.sh` + `plugin.yaml`（L2 声明式插件） | 零 Token 挖掘机器上实际部署的数据库、语言运行时、Web/中间件与业务系统及版本，生成 `key=value` 标签建议 |
+| `image-registry-discovery` | `scripts/inspect.sh` + `plugin.yaml`（L2 声明式插件） | 零 Token 发现 Harbor 镜像仓库与容器运行镜像，采集 Tag、Digest、容量与 Trivy 漏洞摘要并同步镜像台账 |
+| `asset-inventory` | `SKILL.md` + `plugin.yaml`（AI 驱动） | 将一句话资产需求解析为结构化查询或变更计划，复用 Gateway `/v1/assets/*` 接口并在预览确认后受审计写入 |
+
+上表与 `backend/agent/internal/server/skills_builtin/` 包目录一一对应（共 14 个）。DNS（`dodns`）与邮件（`doemail`）治理已外置为可安装插件包（见 [PLUGIN_ARCHITECTURE_SPEC.md](PLUGIN_ARCHITECTURE_SPEC.md) §2.4），不属于系统预置 Skill。
 
 平台管理员可在控制台编辑上述系统 Skill 的 `SKILL.md` 与 `scripts/`，也可一键 `reset_system` 恢复内置默认。
 

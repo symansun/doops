@@ -39,9 +39,9 @@ DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugi
 | `doops.cmdb` | 资产登记（CMDB） | 机器资产、业务系统（并向 Agent 概览提供「Agent 可管理范围」页签） | — | Skill `inspect-host`、`asset-inventory` | — |
 | `doops.automation` | 自动化与巡检 | 自动化（含兼容旧 `?area=inspection` 书签） | `tasks` | — | — |
 
-### 2.3 核心内置 L2+ 声明式能力插件（11 个 Core Builtin System Skills + `plugin.yaml`）
+### 2.3 核心内置 L2+ 声明式能力插件（14 个 Core Builtin System Skills + `plugin.yaml`）
 
-全部 11 个平台核心内置系统 Skill 均具备完整 L2+ `plugin.yaml` 产品清单（逐 Skill 详细页面与交互设计见 [SKILL_PRODUCT_DESIGN_MATRIX.md](SKILL_PRODUCT_DESIGN_MATRIX.md)）。全部已启用的声明式 L2 插件统一从 Core Shell 入口 **「应用看板」**（`app-center`，`?view=assets&area=apps`）浏览与进入，不再逐一追加到左侧导航栏；`plugin.yaml` 的 `ui.slots.sidebar` 字段继续保持解析兼容（用于排序权重等元数据，不再改写左侧栏菜单）。其中 **4 个独立领域工作台**（`machine-workload-discovery`、`gpu-governance`、`host-security`、`attack-surface-scan`）开启侧栏挂载（`sidebar.enabled: true`），其余 7 个与 L1 内置模块职责重叠或专项巡检类 Skill（`inspect-*`）收口为 `sidebar.enabled: false`（继续通过「自动化」、目标页签与首页「专项能力监测」提供服务，避免侧栏被纯巡检脚本刷屏）；全部核心内置 Skill 受 `isBuiltinSystemSkill` 保护（`builtin: true`、`can_delete: false`，不可删除仅可覆盖或重置）：
+全部 14 个平台核心内置系统 Skill（以 `backend/agent/internal/server/skills_builtin/` 包目录为唯一事实源） 均具备完整 L2+ `plugin.yaml` 产品清单（逐 Skill 详细页面与交互设计见 [SKILL_PRODUCT_DESIGN_MATRIX.md](SKILL_PRODUCT_DESIGN_MATRIX.md)）。全部已启用的声明式 L2 插件统一从 Core Shell 入口 **「应用看板」**（`app-center`，`?view=assets&area=apps`）浏览与进入，不再逐一追加到左侧导航栏；`plugin.yaml` 的 `ui.slots.sidebar` 字段继续保持解析兼容（用于排序权重等元数据，不再改写左侧栏菜单）。其中 **5 个独立领域工作台**（`asset-inventory`、`machine-workload-discovery`、`gpu-governance`、`host-security`、`attack-surface-scan`）开启侧栏挂载（`sidebar.enabled: true`），其余 9 个与 L1 内置模块职责重叠或专项巡检类 Skill（`inspect-*`）收口为 `sidebar.enabled: false`（继续通过「自动化」、目标页签与首页「专项能力监测」提供服务，避免侧栏被纯巡检脚本刷屏）；全部核心内置 Skill 受 `isBuiltinSystemSkill` 保护（`builtin: true`、`can_delete: false`，不可删除仅可覆盖或重置）：
 
 | 插件 ID | 关联 Skill（伴生 Agent Skill） | 默认所属场景 | 首页卡 | 核心视图与交互能力 |
 |---|---|---|---|---|
@@ -56,6 +56,9 @@ DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugi
 | `skill.inspect-database` | `inspect-database`（`dosql`） | `app-delivery-web`、`all-in-one` | ✓ | AI 驱动 + `required_mcp: dosql` + `database_refs`、零明文凭据只读体检、`db-health-check`/`db-schema-plan` |
 | `skill.inspect-package-vuln` | `inspect-package-vuln`（`shell`） | `host-security-ops`、`all-in-one` | — | 零 Token 盘点 dpkg/rpm/apk 核心组件与待升级补丁、`packages` 资源表、`pkg-audit-plan`/`pkg-upgrade-apply` |
 | `skill.inspect-proxy-evasion` | `inspect-proxy-evasion`（`shell`） | `host-security-ops`、`all-in-one` | — | 零 Token 扫描代理进程/端口/脱敏环境变量、`suspect_processes` 资源表、`proxy-trace-check`/`proxy-contain-apply` |
+| `skill.asset-inventory` | `asset-inventory`（—） | `all-in-one`、`app-delivery-web`、`host-security-ops`、`ai-compute-cluster` | ✓ | 一句话资产需求解析为结构化查询或变更计划，复用 Gateway `/v1/assets/*` 接口，预览确认后受审计写入 |
+| `skill.image-registry-discovery` | `image-registry-discovery`（`image-build`） | `all-in-one`、`app-delivery-web`、`ai-compute-cluster` | — | 零 Token 发现 Harbor 仓库与运行镜像，采集 Tag/Digest/容量与 Trivy 漏洞摘要并同步镜像台账 |
+| `skill.inspect-crypto-mining` | `inspect-crypto-mining`（`shell`） | `host-security-ops`、`all-in-one` | — | 零 Token 只读扫描挖矿进程、异常临时进程、代理线索、SSH 基线与待更新补丁 |
 
 ### 2.4 外部可安装全栈插件（零内核代码耦合，`PLG-03`）
 
@@ -81,7 +84,7 @@ Core MCP 与外部插件 MCP 使用同一工具协议，但拥有不同的注册
 
 | 场景 ID | 名称 | 默认启用的 L1 插件 | 默认启用的核心内置 L2+ 插件 |
 |---|---|---|---|
-| `all-in-one` | 全功能模式（存量升级默认） | 全部 8 个 L1 插件 | 全部 11 个核心内置 L2+ 插件（含 8 个首页卡片）；已安装的外部 `opt_in: true` 插件默认关闭、按需启用 |
+| `all-in-one` | 全功能模式（存量升级默认） | 全部 8 个 L1 插件 | 全部 14 个核心内置 L2+ 插件（含 9 个首页卡片）；已安装的外部 `opt_in: true` 插件默认关闭、按需启用 |
 | `ai-compute-cluster` | AI 算力 / 高校集群 | `doops.inspection`、`doops.k8s`、`doops.cmdb`、`doops.automation` | `skill.inspect-host`、`skill.machine-workload-discovery`、`skill.gpu-governance`、`skill.inspect-k8s-cluster`、`skill.host-security`（5 个） |
 | `app-delivery-web` | 应用交付与 Web 运维 | `doops.inspection`、`doops.k8s`、`doops.delivery`、`doops.database`、`doops.website`、`doops.image`、`doops.automation` | `skill.machine-workload-discovery`、`skill.inspect-k8s-cluster`、`skill.inspect-container-runtime`、`skill.inspect-app-web`、`skill.attack-surface-scan`、`skill.inspect-database`（6 个） |
 | `host-security-ops` | 主机与安全合规运维 | `doops.inspection`、`doops.cmdb`、`doops.automation` | `skill.inspect-host`、`skill.machine-workload-discovery`、`skill.host-security`、`skill.inspect-container-runtime`、`skill.attack-surface-scan`、`skill.inspect-package-vuln`、`skill.inspect-proxy-evasion`（7 个） |

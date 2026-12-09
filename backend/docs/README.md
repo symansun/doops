@@ -40,8 +40,8 @@ Web 控制台内置的文档中心（`/docs`）直接渲染本目录的现行文
 | [DoSql 统一 Go 数据治理引擎规范](design/DOSQL_ENGINE_SPEC.md) | 五引擎数据库 `inspect`/`diff`/`datadiff`/`migrate`/`backfill` 与策略门禁 | 生效中规范 |
 | [DoWeb 工作台集成](DOWEB_INTEGRATION.md) | SiteSpec 驱动的 Nginx 配置渲染、校验、重载、健康检查与回滚 | 现行权威 |
 | [业务能力包编写与接入](SKILL_INTEGRATION_GUIDE.md) | 编写团队专属 `SKILL.md`，固化发布规范与排障 SOP | 现行权威 |
-| [全栈场景化插件架构规范](design/PLUGIN_ARCHITECTURE_SPEC.md) | 5 套内置场景包、8 个内置功能插件、L2 声明式 `plugin.yaml` 与外部 `.zip` 插件热插拔规范 | 权威架构规范 |
-| [全量能力包与官方外部插件产品矩阵](design/SKILL_PRODUCT_DESIGN_MATRIX.md) | 12 个核心内置能力包 与官方外部插件（`dodns` / `doemail`）的工作台视图、操作与报告设计 | 权威架构规范 |
+| [全栈场景化插件架构规范](design/PLUGIN_ARCHITECTURE_SPEC.md) | 5 套内置场景包、8 个内置功能插件、14 个内置 L2 声明式 `plugin.yaml` Skill 与外部 `.zip` 插件热插拔规范 | 权威架构规范 |
+| [全量能力包与官方外部插件产品矩阵](design/SKILL_PRODUCT_DESIGN_MATRIX.md) | 14 个核心内置能力包与官方外部插件（`dodns` / `doemail`）的工作台视图、操作与报告设计 | 权威架构规范 |
 | [模型规范](MODEL_STANDARDS.md) | 通过 `modelProvider` 受管凭据安全下发模型配置及使用规范 | 现行权威 |
 | [物理机与宿主机访问](PHYSICAL_HOST_ACCESS.md) | 通过 `nsenter` 与结构化入口检查容器宿主机与物理机硬件 | 现行（环境相关） |
 
@@ -60,7 +60,7 @@ Web 控制台内置的文档中心（`/docs`）直接渲染本目录的现行文
 
 | 文档 | 用途 | 状态 |
 | --- | --- | --- |
-| [能力包巡检规范](design/SKILL_FIRST_INSPECTION_SPEC.md) | 8 大内置巡检能力包、File-First 产物、图表可视化、趋势对比与保留清理 | 权威架构规范 |
+| [能力包巡检规范](design/SKILL_FIRST_INSPECTION_SPEC.md) | 14 个内置系统 Skill 包、File-First 产物、图表可视化、趋势对比与保留清理 | 权威架构规范 |
 | [出站 Webhook 通知](design/DOOPS_WEBHOOKS.md) | Outbox 事件投递、HMAC-SHA256 签名、SSRF 防护与管理员配置接口 | P0 已实现 / 设计 |
 | [宿主采样与设备监控曲线](ASSET_MONITOR_DEVICES.md) | 宿主 CPU、磁盘 I/O、网卡、挂载点与 GPU 时序指标采集 | 运维手册 |
 | [宿主机采样与机器详情](MACHINE_SAMPLING.md) | 只读宿主采样服务部署、`machine-id` 指纹核验与机器详情绑定 | 运维手册 |
