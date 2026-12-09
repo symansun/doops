@@ -355,7 +355,7 @@ func (s *GatewayStore) proveSecretKey(tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	if err := s.checkMachineLoginKey(tx, false); err != nil {
+	if err := s.checkMachineLoginKey(tx); err != nil {
 		if errors.Is(err, ErrSecretKeyUnavailable) {
 			return ErrSecretKeyMismatch
 		}

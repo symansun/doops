@@ -51,6 +51,7 @@ TRIM_LIST_KEYS = (
     "workload_inventory",
     "batch_inventory",
     "node_clock_skew",
+    "series",
 )
 
 def _target_identity():
@@ -301,6 +302,9 @@ def collect_node_clock_skew(ready_node_names, scoped_only):
         st = "critical" if abs_d >= K8S_POD_REF_CRIT_SEC else ("warning" if abs_d >= K8S_POD_REF_WARN_SEC else "pass")
         return [], abs_d, st, st != "pass", "", "Pod 本地时钟相对传入参考 UTC 偏差 %+.1fs" % delta
 
+    if ready_node_names is not None and not ready_node_names:
+        return [], None, "pass", False, "", "当前无 Ready 节点，跳过节点时钟漂移比对"
+
     leases_doc, leases_err = kget(["get", "leases", "-n", "kube-node-lease", "-o", "json"])
     if leases_doc is None:
         return [], None, "warning", False, leases_err, "kube-node-lease 读取受限，未检测节点时钟漂移（%s）" % (leases_err[:140] or "unavailable")
@@ -309,7 +313,7 @@ def collect_node_clock_skew(ready_node_names, scoped_only):
     for item in (leases_doc.get("items") or []):
         meta = item.get("metadata") or {}
         node_name = meta.get("name", "")
-        if not node_name or (ready_node_names and node_name not in ready_node_names):
+        if not node_name or (ready_node_names is not None and node_name not in ready_node_names):
             continue
         spec = item.get("spec") or {}
         renew_raw = spec.get("renewTime") or spec.get("acquireTime") or ""
@@ -590,7 +594,7 @@ node_st = "critical" if not_ready_nodes else ("warning" if pressured_nodes else 
 pod_st = "critical" if any(x["status"] == "critical" for x in bad_pods) else ("warning" if bad_pods else "pass")
 wl_st = "warning" if unready_wl else "pass"
 pvc_st = "warning" if unbound_pvcs else "pass"
-node_clock_rows, max_clock_skew_sec, clock_st, clock_drift_detected, _, clock_detail = collect_node_clock_skew(ready_nodes, namespace_scoped)
+node_clock_rows, max_clock_skew_sec, clock_st, clock_drift_detected, _, clock_detail = collect_node_clock_skew(ready_nodes if nodes_doc is not None else None, namespace_scoped)
 overall = "critical" if "critical" in (node_st, pod_st) else ("warning" if "warning" in (node_st, pod_st, wl_st, pvc_st) else "pass")
 if clock_drift_detected:
     if clock_st == "critical":
@@ -703,11 +707,46 @@ if clock_drift_detected and max_clock_skew_sec is not None:
     else:
         summary += f"，时钟漂移 {max_clock_skew_sec:.1f}s"
 
+series = []
+seen_k8s_nodes = set()
+for n in usage_nodes[:50]:
+    nid = re.sub(r"[^A-Za-z0-9._-]", "-", str(n.get("node") or "").strip())[:64].strip("-._")
+    if not nid or nid in seen_k8s_nodes:
+        continue
+    seen_k8s_nodes.add(nid)
+    if n.get("cpu_millicores") is not None and n["cpu_millicores"] >= 0:
+        series.append({"asset_type": "machine", "asset_id": nid, "origin": "k8s_top", "metric": "cpu", "device_id": "", "value": round(n["cpu_millicores"] / 1000.0, 4)})
+    if n.get("memory_bytes") is not None and n["memory_bytes"] >= 0:
+        series.append({"asset_type": "machine", "asset_id": nid, "origin": "k8s_top", "metric": "memory", "device_id": "", "value": n["memory_bytes"]})
+seen_k8s_pods = set()
+for p in (usage_pods or {}).get("pods", [])[:40]:
+    ns = str(p.get("namespace") or "").strip()
+    pid = re.sub(r"[^A-Za-z0-9._-]", "-", str(p.get("pod") or "").strip())[:64].strip("-._")
+    if not ns or not pid or (ns, pid) in seen_k8s_pods:
+        continue
+    seen_k8s_pods.add((ns, pid))
+    if p.get("cpu_millicores") is not None and p["cpu_millicores"] >= 0:
+        series.append({"asset_type": "app", "asset_id": pid, "namespace": ns, "origin": "k8s_top", "metric": "cpu", "device_id": "", "value": round(p["cpu_millicores"] / 1000.0, 4)})
+    if p.get("memory_bytes") is not None and p["memory_bytes"] >= 0:
+        series.append({"asset_type": "app", "asset_id": pid, "namespace": ns, "origin": "k8s_top", "metric": "memory", "device_id": "", "value": p["memory_bytes"]})
+seen_k8s_ns = set()
+for n in namespace_usage[:100]:
+    ns = str(n.get("namespace") or "").strip()
+    if not ns or ns in seen_k8s_ns:
+        continue
+    seen_k8s_ns.add(ns)
+    if n.get("cpu_millicores") is not None and n["cpu_millicores"] >= 0:
+        series.append({"asset_type": "namespace", "asset_id": ns, "namespace": ns, "origin": "k8s_top", "metric": "cpu", "device_id": "", "value": round(n["cpu_millicores"] / 1000.0, 4)})
+    if n.get("memory_bytes") is not None and n["memory_bytes"] >= 0:
+        series.append({"asset_type": "namespace", "asset_id": ns, "namespace": ns, "origin": "k8s_top", "metric": "memory", "device_id": "", "value": n["memory_bytes"]})
+series = series[:200]
+
 payload = {
     "target": _target_identity(),
     "status": overall,
     "summary": summary,
     "collected_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    "series": series,
     "metrics": [
         {"key": "k8s_nodes_total", "label": "节点总数", "value": len(nodes), "unit": "", "status": node_st},
         {"key": "node_bad", "label": "异常节点数", "value": len(not_ready_nodes), "unit": "", "status": node_st},

@@ -1,6 +1,6 @@
 # DoOps 全栈能力插件整合架构规范（Capability Plugin Integration Spec）
 
-> **状态**：已实施并完成「真插件化架构解耦（`PLG-03`）」——DoOps 核心保留 12 个通用核心内置 L2+ 插件与通用扩展底座（`catalog_schemas[]`、`mcp_server`、`${SKILL_DIR}` 安全展开、插件中心 `.zip` 安装/卸载）；**DoDNS（`plugins/dodns/`）与 DoEmail（`plugins/doemail/`）已彻底剥离出内核代码与基础镜像，作为零核心耦合的外部可安装全栈插件包交付**；平台级根因评分/管理报告导出（`CAP-08`）与机器部署挖掘打标（`CAP-10`/`CAP-11`）均已闭环；重型 Playwright 扩展 `CAP-09` 按需排队。
+> **状态**：已实施并完成「真插件化架构解耦（`PLG-03`）」——DoOps 核心保留 14 个通用核心内置 L2+ 插件与通用扩展底座（`catalog_schemas[]`、`mcp_server`、`${SKILL_DIR}` 安全展开、插件中心 `.zip` 安装/卸载）；**DoDNS（`plugins/dodns/`）与 DoEmail（`plugins/doemail/`）已彻底剥离出内核代码与基础镜像，作为零核心耦合的外部可安装全栈插件包交付**；平台级根因评分/管理报告导出（`CAP-08`）与机器部署挖掘打标（`CAP-10`/`CAP-11`）均已闭环；重型 Playwright 扩展 `CAP-09` 按需排队。
 > **适用范围**：DoOps 全栈能力插件底座（Core Shell + L1 + L2+ 通用扩展原语）、外部可安装插件包（`plugins/dodns/`、`plugins/doemail/`）、Gateway 声明式资产目录与 MCP 生命周期编排、平台级根因评分与管理报告交付。
 > **关联权威文档**：[PLUGIN_ARCHITECTURE_SPEC.md](PLUGIN_ARCHITECTURE_SPEC.md)、[SKILL_FIRST_INSPECTION_SPEC.md](SKILL_FIRST_INSPECTION_SPEC.md)、[DOSQL_ENGINE_SPEC.md](DOSQL_ENGINE_SPEC.md)、[AGENT_RESOURCE_SYNC.md](AGENT_RESOURCE_SYNC.md)、[CREDENTIAL_RESOURCES.md](../CREDENTIAL_RESOURCES.md)、[DOOPS_WEBUI.md](../DOOPS_WEBUI.md)、[DOOPS_API_GUIDE.md](../DOOPS_API_GUIDE.md)。
 

@@ -122,6 +122,7 @@ def emit(intro, payload):
         text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     if len(text.encode("utf-8")) > HARD_CAP_BYTES:
         payload["gpus"] = (payload.get("gpus") or [])[:16]
+        payload["series"] = (payload.get("series") or [])[:16]
         payload["gpu_processes"] = []
         text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     print("\n".join(intro) + "\n\n```json\n" + text + "\n```")
@@ -286,6 +287,14 @@ else:
         }
     ]
 
+series = []
+for g in gpus:
+    guuid = (g.get("uuid") or "").strip()
+    util = g.get("util_percent")
+    if util is not None and util >= 0 and re.match(r"^GPU-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", guuid):
+        series.append({"asset_type": "machine", "asset_id": "", "origin": "agent_host", "metric": "gpu", "device_id": guuid, "value": util})
+series = series[:200]
+
 payload = {
     "target": target_identity(),
     "status": overall,
@@ -297,6 +306,7 @@ payload = {
         "INCLUDE_PROCESSES": INCLUDE_PROCS,
     },
     "metrics": metrics,
+    "series": series,
     "checks": checks,
     "charts": charts,
     "gpus": gpus,

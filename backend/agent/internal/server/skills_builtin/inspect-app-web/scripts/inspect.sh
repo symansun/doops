@@ -38,7 +38,7 @@ MAX_PAYLOAD_BYTES = 200 * 1024  # spec L28 单条产物硬上限 256 KiB，预�
 HARD_CAP_BYTES = 256 * 1024  # spec L28 单条产物硬上限（整条 stdout，含 Markdown 正文）
 APP_CLOCK_WARN_SEC = 30.0
 APP_CLOCK_CRIT_SEC = 60.0
-TRIM_LIST_KEYS = ("listeners", "endpoints", "checks")
+TRIM_LIST_KEYS = ("listeners", "endpoints", "checks", "series")
 
 def _target_identity():
     """消费平台注入的目标身份（monitor_engine_runner.go:938-953）；缺失时保持 null，不编造。"""
@@ -268,12 +268,29 @@ if clock_eps:
 overall = "critical" if any(c["status"] == "critical" for c in checks) else ("warning" if any(c["status"] == "warning" for c in checks) else "pass")
 summary = f"监听 {len(listeners)} 个 TCP 端口" + (f"，探测 {len(endpoints)} 个 HTTP 端点" if endpoints else "")
 
+series = []
+seen_apps = set()
+for ep in endpoints:
+    host = urlparse(ep.get("url") or "").netloc
+    aid = re.sub(r"[^A-Za-z0-9._-]", "-", host.strip())[:64].strip("-._")
+    if not aid or aid in seen_apps:
+        continue
+    seen_apps.add(aid)
+    err_txt = (ep.get("error") or "").strip()
+    code = int(ep.get("status_code") or 0)
+    err_rate = 100.0 if (err_txt or code >= 400 or code == 0) else 0.0
+    series.append({"asset_type": "app", "asset_id": aid, "origin": "app_probe", "metric": "error_rate", "device_id": "", "value": err_rate})
+    lat = ep.get("latency_ms")
+    if lat is not None and lat >= 0 and not err_txt and code > 0:
+        series.append({"asset_type": "app", "asset_id": aid, "origin": "app_probe", "metric": "response_time_ms", "device_id": "", "value": lat})
+
 payload = {
     "target": _target_identity(),
     "status": overall,
     "summary": summary,
     "collected_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     "metrics": metrics,
+    "series": series[:200],
     "checks": checks,
     "listeners": listeners[:40],
     "endpoints": endpoints,

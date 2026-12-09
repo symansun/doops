@@ -272,7 +272,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 				Category:       "delivery",
 				NavIDs:         []string{"image"},
 				TargetTabs:     []string{"image"},
-				RequiredSkills: []string{"inspect-container-runtime"},
+				RequiredSkills: []string{"inspect-container-runtime", "image-registry-discovery"},
 				RequiredMCP:    []string{},
 			},
 			{
@@ -283,7 +283,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 				Category:       "infrastructure",
 				NavIDs:         []string{"ledger-machines", "ledger-systems"},
 				TargetTabs:     []string{},
-				RequiredSkills: []string{"inspect-host"},
+				RequiredSkills: []string{"inspect-host", "asset-inventory"},
 				RequiredMCP:    []string{},
 			},
 			{

@@ -57,11 +57,11 @@ Gateway 启动时会自动幂等创建并升级监控表（含设备维度、磁
 平均延迟缺测，不记为零。通过「资产 → 监控」选择已上报的机器查看按设备分离的曲线；
 管理员可沿用现有阈值规则。也可用 `metric=disk_read_iops&device_id=nvme0n1` 精确读取序列。
 
-## 虚拟机与容器原生隧道采集
+## 在线目标 Skill-First 隧道桥接采集
 
-在线 Agent 支持由获授权用户经 `POST /v1/assets/monitor`（`action=collect`）直接发起只读采样，无需在目标上部署持 token 的外部脚本：
+历史 `POST /v1/assets/monitor`（`action=collect`）原生双轨采集已退役并返回 `400 native_collect_removed`。在线 Agent 由获授权用户统一经 `POST /v1/monitor/runs` 触发对应内置巡检 Skill，Gateway 持久化层自动将真实物理量产物桥接写入 `asset_monitor_series` / `asset_monitor_samples` 与 `monitor_resource_snapshots`：
 
-- **虚拟机 / 主机（`mode=host`，`origin=agent_host`）**：自动关联已绑定机器编号（未登记时使用实例名），一次区间采样写入 `machine` 的 `cpu`、`memory`、物理/虚机网卡 `network`、本地挂载点 `storage_total`/`storage`/`storage_available`、整盘 `disk_*` 六项，以及 Linux `kernel` 的 `cpu` 与 `Slab` 内存。
-- **容器运行时（`mode=containers`，`origin=container_stats`）**：按 `docker`、`nerdctl`、`podman` 顺序自动探测本机容器，按容器名写入 `type=container` 的 `cpu`（`cores`）、`memory`（`bytes`）与 `memory_limit`（`bytes`）；宿主定时脚本亦支持 `--containers`。
-- **应用指标探测（`mode=apps`，`origin=app_probe`）**：读取该目标在网站台账登记的 HTTP(S) 端点探测 `response_time_ms`（`ms`）与 `error_rate`（`%`），并自动检测回环 nginx `stub_status` 采集 `active_connections`（`connections`）与 `requests`（`req/s`）；宿主定时脚本同步支持 `--http-probe` 与 `--nginx-status` 并发连接数采集。
-- **Kubernetes Pod（`mode=k8s_pods` 或省略 `mode`，`origin=k8s_top`）**：在指定命名空间读取 `kubectl top pods`。
+- **虚拟机 / 主机（`inspect-host` → `origin=agent_host`）**：自动关联目标机器编号，桥接写入 `machine` 的 `cpu`、`memory`、物理/虚机网卡 `network`、去重挂载点 `storage_total`/`storage`/`storage_available` 及带 UUID 的 `gpu` 利用率。
+- **容器运行时（`inspect-container-runtime` → `origin=container_stats`）**：按 `docker`、`nerdctl`、`podman` 顺序自动探测本机容器，按容器名写入 `type=container` 的 `cpu`（`cores`）、`memory`（`bytes`）与 `memory_limit`（`bytes`）；宿主定时脚本亦支持 `--containers`。
+- **应用指标探测（`inspect-app-web` → `origin=app_probe`）**：读取该目标在网站台账登记的 HTTP(S) 端点探测 `response_time_ms`（`ms`）与 `error_rate`（`%`）；宿主定时脚本同步支持 `--http-probe` 与 `--nginx-status` 并发连接数采集。
+- **Kubernetes 节点、命名空间与 Pod（`inspect-k8s-cluster` → `origin=k8s_top`）**：自动采集节点、命名空间与 Top 40 Pod 的 `cpu` 和 `memory` 实时用量。

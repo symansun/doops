@@ -401,7 +401,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 							Detail: fmt.Sprintf("目标 %s/%s 当前离线，无法下发巡检任务", t.Cluster, t.Instance),
 						}},
 					})
-					if assetKind != "skill" || assetID == "inspect-host" {
+					if assetKind != "skill" || isMonitorHostSkillSnapshot(monitorResourceSnapshot{AssetKind: assetKind, AssetID: assetID, Strategy: strategy}) {
 						allSnapshots = append(allSnapshots, monitorResourceSnapshot{
 							Cluster: t.Cluster, Instance: t.Instance,
 							AssetID: assetID, AssetName: assetName, AssetKind: assetKind,
@@ -880,13 +880,6 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 			item.Evidence[key] = count
 		}
 	}
-	if sk.Slug == imageDiscoverySkillSlug {
-		if imgEnv := h.monitorStore.ResolveImageDiscoveryEnvForTarget(ctx, target.Cluster, target.Instance); len(imgEnv) > 0 {
-			for k, v := range imgEnv {
-				promptInputs[k] = v
-			}
-		}
-	}
 	for key, value := range inputs {
 		promptInputs[key] = value
 	}
@@ -895,20 +888,7 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 		rawOut string
 		err    error
 	)
-	if sk.Slug == imageDiscoverySkillSlug && strings.TrimSpace(userPrompt) == "" {
-		// Deterministic zero-token direct script execution for Harbor + runtime
-		// image discovery so the lossless gzipped ledger trailer is preserved
-		// verbatim and large clusters complete well within Ingress timeouts.
-		cmd := buildImageDiscoveryDirectCommand(target, promptInputs)
-		callCtx, cancel := context.WithTimeout(contextWithInternalAuditAuth(ctx, auth), 75*time.Second)
-		defer cancel()
-		item.DispatchMode = skillExecModeScript
-		item.Evidence["dispatch_mode"] = skillExecModeScript
-		rawOut, err = h.runMonitorTool(callCtx, &item, "doops_shell", map[string]any{
-			"session_id": "skill-inspect-" + runID + "-" + sk.Slug,
-			"command":    cmd,
-		}, monitorScriptSource(sk, "scripts/inspect.sh"))
-	} else if strings.TrimSpace(userPrompt) == "" && strings.TrimSpace(sk.Entrypoint) != "" && sk.ExecMode != skillExecModeAgent {
+	if strings.TrimSpace(userPrompt) == "" && strings.TrimSpace(sk.Entrypoint) != "" && sk.ExecMode != skillExecModeAgent {
 		// Deterministic Skill entrypoints are the collection stage of a monitor
 		// run. They execute through the audited Agent shell after synchronization,
 		// so an unavailable or slow model cannot prevent the basic inspection
@@ -919,7 +899,7 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 		} else {
 			item.DispatchMode = skillExecModeScript
 			item.Evidence["dispatch_mode"] = skillExecModeScript
-			command := buildSkillEntrypointCommand(sk, entrypoint, target, runID, promptInputs)
+			command := buildSkillEntrypointCommand(sk, entrypoint, target, runID, inputs, catalogInputs)
 			callCtx, cancel := context.WithTimeout(contextWithInternalAuditAuth(ctx, auth), 90*time.Second)
 			defer cancel()
 			rawOut, err = h.runMonitorTool(callCtx, &item, "doops_shell", map[string]any{
@@ -959,11 +939,7 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 
 	item.FinishedAtMs = time.Now().UnixMilli()
 	item.DurationMs = time.Since(started).Milliseconds()
-	cleanedOut := rawOut
-	var imageLedgerPayload *ImageDiscoveryPayload
-	if sk.Slug == imageDiscoverySkillSlug {
-		cleanedOut, imageLedgerPayload = extractImageLedgerTrailer(cleanedOut)
-	}
+	cleanedOut, sidecarPayload := cleanSkillArtifactSidecars(sk, rawOut)
 	parsed := extractInspectionArtifact(cleanedOut, sk.Name, sk.Category)
 	item.ArtifactFormat = parsed.Format
 	item.ArtifactMarkdown = parsed.Markdown
@@ -971,23 +947,16 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 	item.RawOutput = parsed.Raw
 	item.Checks = parsed.Checks
 	item.Status = parsed.Status
-	if sk.Slug == imageDiscoverySkillSlug {
-		if imageLedgerPayload == nil {
-			imageLedgerPayload = parseImageDiscoveryPayloadFromArtifact(item.ArtifactJSON)
-		}
-		if imageLedgerPayload != nil {
-			ingestCtx, ingestCancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
-			regN, repoN, ingestErr := h.monitorStore.IngestImageDiscoveryResult(ingestCtx, target.Cluster, target.Instance, runID, imageLedgerPayload)
-			ingestCancel()
-			if ingestErr == nil {
-				item.Evidence["image_ledger_registries_synced"] = regN
-				item.Evidence["image_ledger_repositories_synced"] = repoN
-			} else {
-				log.Printf("[gateway] image ledger ingest failed (%s/%s): %v", target.Cluster, target.Instance, ingestErr)
-			}
-		}
-	}
+	ingestSkillArtifactSidecars(ctx, h.monitorStore, sk, target, runID, sidecarPayload, &item)
 	return item
+}
+
+var reservedSkillSystemEnvKeys = map[string]bool{
+	"DOOPS_SKILL_DIR":       true,
+	"DOOPS_SKILL_SLUG":      true,
+	"DOOPS_TARGET_CLUSTER":  true,
+	"DOOPS_TARGET_INSTANCE": true,
+	"DOOPS_RUN_ID":          true,
 }
 
 func buildSkillEntrypointCommand(
@@ -996,6 +965,7 @@ func buildSkillEntrypointCommand(
 	target monitorTargetRef,
 	runID string,
 	inputs map[string]string,
+	catalogEnv ...map[string]string,
 ) string {
 	parts := []string{
 		`root="${DOOPS_AGENT_SKILLS_ROOT:-/root/.agent/skills}"`,
@@ -1006,6 +976,25 @@ func buildSkillEntrypointCommand(
 		"export DOOPS_TARGET_INSTANCE=" + shellQuote(strings.TrimSpace(target.Instance)),
 		"export DOOPS_RUN_ID=" + shellQuote(runID),
 	}
+	mergedCatalog := map[string]string{}
+	for _, env := range catalogEnv {
+		for rawKey, val := range env {
+			key := strings.ToUpper(strings.TrimSpace(rawKey))
+			if strings.HasPrefix(key, "DOOPS_") && isSafeShellEnvKey(key) && !reservedSkillSystemEnvKeys[key] {
+				mergedCatalog[key] = val
+			}
+		}
+	}
+	if len(mergedCatalog) > 0 {
+		catKeys := make([]string, 0, len(mergedCatalog))
+		for key := range mergedCatalog {
+			catKeys = append(catKeys, key)
+		}
+		sort.Strings(catKeys)
+		for _, key := range catKeys {
+			parts = append(parts, "export "+key+"="+shellQuote(redactSecretText(mergedCatalog[key])))
+		}
+	}
 	keys := make([]string, 0, len(inputs))
 	for key := range inputs {
 		if pluginInputKeyPattern.MatchString(key) {
@@ -1014,7 +1003,7 @@ func buildSkillEntrypointCommand(
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		parts = append(parts, "export DOOPS_INPUT_"+key+"="+shellQuote(sanitizeSecretText(inputs[key])))
+		parts = append(parts, "export DOOPS_INPUT_"+key+"="+shellQuote(redactSecretText(inputs[key])))
 	}
 	parts = append(parts,
 		`cd "$dir"`,
@@ -1038,41 +1027,6 @@ func isSafeShellEnvKey(key string) bool {
 		return false
 	}
 	return true
-}
-
-// buildImageDiscoveryDirectCommand constructs a strictly quoted doops_shell
-// command that invokes the synced image-registry-discovery/scripts/inspect.sh
-// directly (zero LLM tokens, deterministic lossless gzip trailer).
-func buildImageDiscoveryDirectCommand(target monitorTargetRef, promptInputs map[string]string) string {
-	envMap := map[string]string{
-		"DOOPS_TARGET_CLUSTER":            strings.TrimSpace(target.Cluster),
-		"DOOPS_TARGET_INSTANCE":           strings.TrimSpace(target.Instance),
-		"DOOPS_IMAGE_SCAN_BUDGET_SECONDS": "42",
-	}
-	for rawKey, val := range promptInputs {
-		key := strings.ToUpper(strings.TrimSpace(rawKey))
-		if !isSafeShellEnvKey(key) {
-			continue
-		}
-		if !strings.HasPrefix(key, "DOOPS_") {
-			key = "DOOPS_INPUT_" + key
-		}
-		if !isSafeShellEnvKey(key) {
-			continue
-		}
-		envMap[key] = val
-	}
-	keys := make([]string, 0, len(envMap))
-	for k := range envMap {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	var parts []string
-	for _, k := range keys {
-		parts = append(parts, k+"="+shellQuote(envMap[k]))
-	}
-	parts = append(parts, `sh "${DOOPS_AGENT_SKILLS_ROOT:-/root/.agent/skills}/image-registry-discovery/scripts/inspect.sh"`)
-	return strings.Join(parts, " ")
 }
 
 // runCustomPromptInspection runs a free-form natural-language inspection prompt

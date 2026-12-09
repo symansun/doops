@@ -25,6 +25,148 @@ func mongoSkillStorageRoot(dataDir string) string {
 	return filepath.Join(dir, "skills")
 }
 
+func seedMongoBuiltinSystemSkills(ctx context.Context, s *MongoGatewayStore) error {
+	if s == nil || s.database == nil {
+		return errors.New("gateway_mongodb_store_uninitialized")
+	}
+	root := mongoSkillStorageRoot(s.dataDir)
+	now := time.Now().UTC()
+	nowMs := now.UnixMilli()
+	skillsCol := s.Collection("skills")
+
+	for _, spec := range builtinSystemSkills {
+		skillMD, files, err := loadBuiltinSkillPackage(spec)
+		if err != nil {
+			return err
+		}
+		embeddedSHA := computeSkillSHA256(skillMD, files)
+
+		var existingDoc mongoSkillsAggregateDoc
+		err = skillsCol.FindOne(ctx, bson.D{
+			{Key: "kind", Value: "platform_skill"},
+			{Key: "skill.slug", Value: spec.Slug},
+		}).Decode(&existingDoc)
+		hasExisting := err == nil
+		if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
+			return err
+		}
+		stored := storedBuiltinSkillMeta{}
+		if hasExisting {
+			stored = storedBuiltinSkillMeta{
+				exists:      true,
+				sha256:      strings.TrimSpace(existingDoc.Skill.SHA256),
+				ownerID:     strings.TrimSpace(existingDoc.Skill.OwnerID),
+				createdAtMs: existingDoc.Skill.CreatedAtMs,
+				updatedAtMs: existingDoc.Skill.UpdatedAtMs,
+				hasInlineMD: strings.TrimSpace(existingDoc.Skill.SkillMD) != "",
+			}
+		}
+
+		effectiveMD := skillMD
+		effectiveFiles := files
+		if root != "" {
+			if diskMD, diskFiles, ok := readSkillFilesFromRoot(root, spec.Slug); ok {
+				diskSHA := computeSkillSHA256(diskMD, diskFiles)
+				if shouldAutoRefreshOnDiskBuiltinSkill(root, spec.Slug, diskSHA, embeddedSHA, stored) {
+					if _, err := writeSkillFilesToRoot(root, spec.Slug, skillMD, files); err != nil {
+						return err
+					}
+					writeBuiltinSkillMarker(root, spec.Slug, embeddedSHA)
+				} else {
+					migratedFiles := mergeEmbeddedBuiltinManifest(diskFiles, files)
+					if len(migratedFiles) != len(diskFiles) {
+						if _, err := writeSkillFilesToRoot(root, spec.Slug, diskMD, migratedFiles); err != nil {
+							return err
+						}
+					}
+					effectiveMD = diskMD
+					effectiveFiles = migratedFiles
+				}
+			} else {
+				customizedFromDB := false
+				if hasExisting {
+					if strings.TrimSpace(existingDoc.Skill.SkillMD) != "" {
+						effectiveMD = existingDoc.Skill.SkillMD
+						customizedFromDB = true
+					}
+					if len(existingDoc.Skill.Files) > 0 {
+						effectiveFiles = existingDoc.Skill.Files
+						customizedFromDB = true
+					}
+				}
+				effectiveFiles = mergeEmbeddedBuiltinManifest(effectiveFiles, files)
+				if _, err := writeSkillFilesToRoot(root, spec.Slug, effectiveMD, effectiveFiles); err != nil {
+					return err
+				}
+				if !customizedFromDB && computeSkillSHA256(effectiveMD, effectiveFiles) == embeddedSHA {
+					writeBuiltinSkillMarker(root, spec.Slug, embeddedSHA)
+				}
+			}
+		}
+
+		metadata, err := parseBuiltinSkillPackageMetadata(spec.Slug, effectiveMD, effectiveFiles)
+		if err != nil {
+			return err
+		}
+		sha := computeSkillSHA256(effectiveMD, effectiveFiles)
+		fileCount := len(effectiveFiles)
+		_, uiManifestJSON, uiManifestErr := parseSkillUIManifestFromFiles(spec.Slug, effectiveFiles)
+		uiManifestErrStr := ""
+		if uiManifestErr != nil {
+			uiManifestJSON = ""
+			uiManifestErrStr = uiManifestErr.Error()
+		}
+
+		if !hasExisting {
+			doc := buildMongoPlatformSkillDoc(platformSkillRecord{
+				Slug:            spec.Slug,
+				Name:            metadata.Name,
+				Description:     metadata.Description,
+				Scope:           "system",
+				Category:        metadata.Category,
+				Enabled:         true,
+				SkillMD:         "",
+				Files:           []platformSkillFile{},
+				FileCount:       fileCount,
+				SHA256:          sha,
+				OwnerID:         "system",
+				OwnerName:       "DoOps 系统内置",
+				CreatedAtMs:     nowMs,
+				UpdatedAtMs:     nowMs,
+				UIManifestJSON:  uiManifestJSON,
+				UIManifestError: uiManifestErrStr,
+			}, now)
+			if _, err := skillsCol.InsertOne(ctx, doc); err != nil && !mongo.IsDuplicateKeyError(err) {
+				return err
+			}
+			continue
+		}
+
+		setDoc := bson.D{
+			{Key: "skill.name", Value: metadata.Name},
+			{Key: "skill.description", Value: metadata.Description},
+			{Key: "skill.category", Value: metadata.Category},
+			{Key: "skill.file_count", Value: fileCount},
+			{Key: "skill.sha256", Value: sha},
+			{Key: "skill.ui_manifest_json", Value: uiManifestJSON},
+			{Key: "skill.ui_manifest_error", Value: uiManifestErrStr},
+		}
+		if root != "" {
+			setDoc = append(setDoc,
+				bson.E{Key: "skill.skill_md", Value: ""},
+				bson.E{Key: "skill.files", Value: []platformSkillFile{}},
+			)
+		}
+		if _, err := skillsCol.UpdateOne(ctx, bson.D{
+			{Key: "kind", Value: "platform_skill"},
+			{Key: "skill.slug", Value: spec.Slug},
+		}, bson.D{{Key: "$set", Value: setDoc}}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 type mongoPlatformMCPServerRecord struct {
 	Slug            string   `bson:"slug"`
 	Name            string   `bson:"name"`
@@ -977,6 +1119,7 @@ func (s *MongoGatewayStore) UpsertPlatformSkill(ctx context.Context, rec platfor
 		if _, err := writeSkillFilesToRoot(root, rec.Slug, rec.SkillMD, files); err != nil {
 			return rec, err
 		}
+		syncBuiltinSkillMarkerOnUpsert(root, rec.Slug, rec.SHA256)
 	}
 	status := "disabled"
 	if rec.Enabled {

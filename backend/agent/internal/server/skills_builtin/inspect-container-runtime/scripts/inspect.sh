@@ -32,7 +32,7 @@ from datetime import datetime, timezone
 MEM_WARN, MEM_CRIT = 80.0, 92.0
 MAX_PAYLOAD_BYTES = 200 * 1024  # spec L28 单条产物硬上限 256 KiB，预留保护余量
 HARD_CAP_BYTES = 256 * 1024  # spec L28 单条产物硬上限（整条 stdout，含 Markdown 正文）
-TRIM_LIST_KEYS = ("containers", "charts")
+TRIM_LIST_KEYS = ("containers", "charts", "series")
 RUNTIMES = ("docker", "nerdctl", "podman")
 BYTE_MULT = {
     "b": 1, "kb": 1000, "kib": 1024, "mb": 1000 ** 2, "mib": 1024 ** 2,
@@ -153,6 +153,7 @@ if not runtime:
         "runtime": None,
         "runtime_candidates": present,
         "metrics": [],
+        "series": [],
         "charts": [],
         "checks": [
             {"id": "container.runtime", "name": "运行时守护进程", "category": "runtime",
@@ -169,6 +170,8 @@ if err:
     stats_detail += "；stderr: %s" % err.replace("\n", " ")[:200]
 
 containers = []
+series = []
+seen_cids = set()
 unparsed = 0
 if stats_ok:
     for line in out.splitlines():
@@ -199,8 +202,9 @@ if stats_ok:
             st = "warning"
         else:
             st = "pass"
+        cname = str(row.get("Name") or row.get("ID") or "").lstrip("/")
         containers.append({
-            "name": str(row.get("Name") or row.get("ID") or "").lstrip("/"),
+            "name": cname,
             "cpu_percent": cpu,
             "mem_percent": mem_pct,
             "mem_usage": mu,
@@ -208,6 +212,16 @@ if stats_ok:
             "pids": str(row.get("PIDs") or ""),
             "status": st,
         })
+        cid = re.sub(r"[^A-Za-z0-9._-]", "-", cname.strip())[:64].strip("-._")
+        if cid and cid not in seen_cids:
+            seen_cids.add(cid)
+            if cpu is not None and cpu >= 0:
+                series.append({"asset_type": "container", "asset_id": cid, "origin": "container_stats", "metric": "cpu", "device_id": "", "value": round(cpu / 100.0, 4)})
+            eff_used = used_bytes if (used_bytes is not None and used_bytes >= 0) else (round((mem_pct / 100.0) * limit_bytes) if (mem_pct is not None and mem_pct >= 0 and limit_bytes is not None and limit_bytes > 0) else None)
+            if eff_used is not None:
+                series.append({"asset_type": "container", "asset_id": cid, "origin": "container_stats", "metric": "memory", "device_id": "", "value": eff_used})
+            if limit_bytes is not None and limit_bytes >= 0:
+                series.append({"asset_type": "container", "asset_id": cid, "origin": "container_stats", "metric": "memory_limit", "device_id": "", "value": limit_bytes})
 
 parsed = [c for c in containers if c["mem_percent"] is not None]
 max_mem = max((c["mem_percent"] for c in parsed), default=None)
@@ -259,6 +273,7 @@ emit({
     "collected_at": collected_at,
     "runtime": runtime,
     "metrics": metrics,
+    "series": series[:200],
     "charts": [{
         "title": "容器内存占比 Top 8",
         "type": "bar",

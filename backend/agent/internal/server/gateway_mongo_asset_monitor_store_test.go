@@ -23,7 +23,7 @@ func TestGatewayMongoAssetMonitorFailClosed(t *testing.T) {
 	if err := nilStore.AuthorizeAssetMonitor(ctx, auth, monitorRequest{}, false); err == nil {
 		t.Fatal("nil AuthorizeAssetMonitor must fail closed")
 	}
-	if _, _, err := nilStore.CommitAssetMonitorAction(ctx, auth, monitorRequest{}, false, nil, "", "", 0, 0); err == nil {
+	if _, _, err := nilStore.CommitAssetMonitorAction(ctx, auth, monitorRequest{}, nil, "", 0); err == nil {
 		t.Fatal("nil CommitAssetMonitorAction must fail closed")
 	}
 	if _, err := nilStore.ReadMonitorTrendBuckets(ctx, auth, true, 0, 1000, 4, "", ""); err == nil {
@@ -37,7 +37,7 @@ func TestGatewayMongoAssetMonitorFailClosed(t *testing.T) {
 	if err := empty.AuthorizeAssetMonitor(ctx, auth, monitorRequest{}, false); err == nil {
 		t.Fatal("empty AuthorizeAssetMonitor must fail closed")
 	}
-	if _, _, err := empty.CommitAssetMonitorAction(ctx, auth, monitorRequest{}, false, nil, "", "", 0, 0); err == nil {
+	if _, _, err := empty.CommitAssetMonitorAction(ctx, auth, monitorRequest{}, nil, "", 0); err == nil {
 		t.Fatal("empty CommitAssetMonitorAction must fail closed")
 	}
 	if _, err := empty.ReadMonitorTrendBuckets(ctx, auth, true, 0, 1000, 4, "", ""); err == nil {
@@ -68,10 +68,6 @@ func TestGatewayMongoAssetMonitorAndOverviewExtrasIntegration(t *testing.T) {
 	}
 	adminAuth := TokenAuth{Kind: TokenKindUser, UserID: admin.ID}
 
-	if got := store.ResolveHostAssetID(ctx, "zheyin", "admin"); got != "admin" {
-		t.Fatalf("ResolveHostAssetID fallback = %q, want admin", got)
-	}
-
 	t0 := now.Add(-20 * time.Second).UnixMilli()
 	vLow := 1.0
 	ingestReq := monitorRequest{
@@ -79,14 +75,14 @@ func TestGatewayMongoAssetMonitorAndOverviewExtrasIntegration(t *testing.T) {
 		Cluster:  "zheyin",
 		Instance: "admin",
 	}
-	out, hasEvents, err := store.CommitAssetMonitorAction(ctx, adminAuth, ingestReq, false, []monitorInput{
+	out, hasEvents, err := store.CommitAssetMonitorAction(ctx, adminAuth, ingestReq, []monitorInput{
 		{
 			monitorAsset: monitorAsset{Type: "machine", AssetID: "h-1"},
 			Metric:       "cpu",
 			Unit:         "cores",
 			monitorPoint: monitorPoint{At: t0, Status: "ok", Value: &vLow},
 		},
-	}, "exporter", "", 0, 0)
+	}, "exporter", 0)
 	if err != nil || hasEvents || out["accepted"] != 1 {
 		t.Fatalf("initial ingest = (%+v, %v, %v)", out, hasEvents, err)
 	}
@@ -100,21 +96,21 @@ func TestGatewayMongoAssetMonitorAndOverviewExtrasIntegration(t *testing.T) {
 		Metric:       "cpu",
 		monitorRule:  monitorRule{Threshold: &thresh, Duration: 5},
 	}
-	if _, _, err := store.CommitAssetMonitorAction(ctx, adminAuth, ruleReq, false, nil, "", "", 0, 0); err != nil {
+	if _, _, err := store.CommitAssetMonitorAction(ctx, adminAuth, ruleReq, nil, "", 0); err != nil {
 		t.Fatalf("save rule: %v", err)
 	}
 
 	vHigh := 4.5
 	t1 := now.Add(1 * time.Second).UnixMilli()
 	t2 := now.Add(7 * time.Second).UnixMilli()
-	if _, _, err := store.CommitAssetMonitorAction(ctx, adminAuth, ingestReq, false, []monitorInput{
+	if _, _, err := store.CommitAssetMonitorAction(ctx, adminAuth, ingestReq, []monitorInput{
 		{monitorAsset: monitorAsset{Type: "machine", AssetID: "h-1"}, Metric: "cpu", Unit: "cores", monitorPoint: monitorPoint{At: t1, Status: "ok", Value: &vHigh}},
-	}, "exporter", "", 0, 0); err != nil {
+	}, "exporter", 0); err != nil {
 		t.Fatalf("ingest breach start: %v", err)
 	}
-	_, openedEvents, err := store.CommitAssetMonitorAction(ctx, adminAuth, ingestReq, false, []monitorInput{
+	_, openedEvents, err := store.CommitAssetMonitorAction(ctx, adminAuth, ingestReq, []monitorInput{
 		{monitorAsset: monitorAsset{Type: "machine", AssetID: "h-1"}, Metric: "cpu", Unit: "cores", monitorPoint: monitorPoint{At: t2, Status: "ok", Value: &vHigh}},
-	}, "exporter", "", 0, 0)
+	}, "exporter", 0)
 	if err != nil || !openedEvents {
 		t.Fatalf("ingest breach open = (%v, %v), want openedEvents=true", openedEvents, err)
 	}
@@ -133,9 +129,9 @@ func TestGatewayMongoAssetMonitorAndOverviewExtrasIntegration(t *testing.T) {
 	}
 
 	t3 := now.Add(12 * time.Second).UnixMilli()
-	_, resolvedEvents, err := store.CommitAssetMonitorAction(ctx, adminAuth, ingestReq, false, []monitorInput{
+	_, resolvedEvents, err := store.CommitAssetMonitorAction(ctx, adminAuth, ingestReq, []monitorInput{
 		{monitorAsset: monitorAsset{Type: "machine", AssetID: "h-1"}, Metric: "cpu", Unit: "cores", monitorPoint: monitorPoint{At: t3, Status: "ok", Value: &vLow}},
-	}, "exporter", "", 0, 0)
+	}, "exporter", 0)
 	if err != nil || !resolvedEvents {
 		t.Fatalf("ingest recovery = (%v, %v), want resolvedEvents=true", resolvedEvents, err)
 	}
@@ -143,12 +139,22 @@ func TestGatewayMongoAssetMonitorAndOverviewExtrasIntegration(t *testing.T) {
 		t.Fatalf("expected 0 open alerts after recovery, got %+v", after)
 	}
 
-	collectReq := monitorRequest{Action: "collect", Mode: "host", Cluster: "zheyin", Instance: "admin"}
 	t4 := now.Add(15 * time.Second).UnixMilli()
-	if _, _, err := store.CommitAssetMonitorAction(ctx, adminAuth, collectReq, true, []monitorInput{
-		{monitorAsset: monitorAsset{Type: "machine", AssetID: "h-1"}, Metric: "cpu", Unit: "cores", monitorPoint: monitorPoint{At: t4, Status: "ok", Value: &vHigh}},
-	}, "agent_host", "", 9, 0); err != nil {
-		t.Fatalf("native host collect bridge: %v", err)
+	if err := store.insertMongoResourceSnapshot(ctx, monitorResourceSnapshot{
+		Cluster:         "zheyin",
+		Instance:        "admin",
+		AssetID:         "inspect-host",
+		AssetName:       "admin (inspect-host)",
+		AssetKind:       "skill",
+		Strategy:        "skill:inspect-host",
+		CollectorMethod: "agent_skill",
+		CollectedAtMs:   t4,
+		Status:          "ok",
+		CPUCores:        &vHigh,
+		Tags:            []string{},
+		Details:         map[string]any{"source": "inspection_metrics"},
+	}, now); err != nil {
+		t.Fatalf("insertMongoResourceSnapshot: %v", err)
 	}
 	snaps, err := store.ListLatestMonitorResourceSnapshots(ctx, adminAuth, true, "zheyin", "")
 	if err != nil || len(snaps) == 0 {

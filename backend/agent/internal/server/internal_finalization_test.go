@@ -165,7 +165,7 @@ func TestInternalToolCallDeadlineAuditUsesStableTimeoutCategory(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		_, err := f.hub.RunInternalToolCall(ctx, "dev", "local", "doops_node_info",
-			map[string]interface{}{"session_id": "internal-audit-timeout", "section": "vm_metrics"})
+			map[string]interface{}{"session_id": "internal-audit-timeout", "section": "admission"})
 		done <- err
 	}()
 	call := remote.call(t, "doops_node_info", "internal-audit-timeout")

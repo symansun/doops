@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -165,6 +166,10 @@ func OpenGatewayRuntimeStore(ctx context.Context, path string) (GatewayRuntimeSt
 		store.dataDir = dataDir
 		if parsed, parseErr := url.Parse(uri); parseErr == nil && parsed.Host != "" {
 			store.sanitizedHost = parsed.Host
+		}
+		if err := seedMongoBuiltinSystemSkills(ctx, store); err != nil {
+			_ = store.Close(ctx)
+			return nil, fmt.Errorf("gateway_mongo_seed_builtin_skills_failed: %w", err)
 		}
 		return store, nil
 	}

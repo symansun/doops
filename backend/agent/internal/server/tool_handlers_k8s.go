@@ -25,12 +25,6 @@ func (gw *Gateway) handleToolNodeInfo(call toolInvocation) {
 		switch args.Section {
 		case "admission":
 			result, err = readDoagentAdmission(ctx, configuredDoagentURL())
-		case "vm_metrics":
-			result, err = collectAgentVMMetricsJSON(ctx)
-		case "container_metrics":
-			result, err = collectAgentContainerMetricsJSON(ctx)
-		case "app_metrics":
-			result, err = collectAgentAppMetricsJSON(ctx, args.Targets)
 		default:
 			writeJSON(buildErrorResponse(reqID, -32602, "unsupported node info section"))
 			return

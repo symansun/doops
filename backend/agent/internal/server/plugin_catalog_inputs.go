@@ -19,12 +19,13 @@ import (
 )
 
 type catalogInputSpec struct {
-	Key         string
-	EnvVar      string
-	EvidenceKey string
-	MaxItems    int
-	SourceKind  string
-	Extract     func(details map[string]string) (string, bool)
+	Key           string
+	EnvVar        string
+	EvidenceKey   string
+	MaxItems      int
+	SourceKind    string
+	Extract       func(details map[string]string) (string, bool)
+	CustomResolve func(ctx context.Context, h *GatewayHub, cluster, instance string) map[string]string
 }
 
 var catalogInputRegistry = map[string]catalogInputSpec{
@@ -59,6 +60,22 @@ var catalogInputRegistry = map[string]catalogInputSpec{
 		MaxItems:    16,
 		SourceKind:  "image",
 		Extract:     extractCatalogImageRef,
+	},
+	"image_registry_sources": {
+		Key:         "image_registry_sources",
+		EnvVar:      "DOOPS_IMAGE_REGISTRY_SOURCES",
+		EvidenceKey: "catalog_image_registries_count",
+		CustomResolve: func(ctx context.Context, h *GatewayHub, cluster, instance string) map[string]string {
+			out := map[string]string{
+				"DOOPS_IMAGE_SCAN_BUDGET_SECONDS": "42",
+			}
+			if h != nil && h.monitorStore != nil {
+				for k, v := range h.monitorStore.ResolveImageDiscoveryEnvForTarget(ctx, cluster, instance) {
+					out[k] = v
+				}
+			}
+			return out
+		},
 	},
 }
 
@@ -163,6 +180,19 @@ func declaredCatalogInputsForSkill(sk platformSkillRecord) []string {
 	return out
 }
 
+func skillDeclaresCatalogInput(sk platformSkillRecord, targetKey string) bool {
+	want := strings.ToLower(strings.TrimSpace(targetKey))
+	if want == "" {
+		return false
+	}
+	for _, k := range declaredCatalogInputsForSkill(sk) {
+		if k == want {
+			return true
+		}
+	}
+	return false
+}
+
 // resolveCatalogInputsForTarget performs a single batched query across the
 // target's catalog entries for all requested Core catalog keys.
 func (h *GatewayHub) resolveCatalogInputsForTarget(
@@ -170,9 +200,10 @@ func (h *GatewayHub) resolveCatalogInputsForTarget(
 	cluster, instance string,
 	inputKeys []string,
 ) (map[string]string, map[string]int) {
-	if resolveResourceCatalogStore(h) == nil || len(inputKeys) == 0 {
+	if len(inputKeys) == 0 {
 		return nil, nil
 	}
+	mergedEnv := make(map[string]string)
 	specs := make([]catalogInputSpec, 0, len(inputKeys))
 	kindSet := make(map[string]bool, len(inputKeys))
 	kinds := make([]string, 0, len(inputKeys))
@@ -181,16 +212,34 @@ func (h *GatewayHub) resolveCatalogInputsForTarget(
 		if !ok {
 			continue
 		}
+		if spec.CustomResolve != nil {
+			for k, v := range spec.CustomResolve(ctx, h, cluster, instance) {
+				mergedEnv[k] = v
+			}
+		}
+		if spec.SourceKind == "" {
+			continue
+		}
 		specs = append(specs, spec)
 		if !kindSet[spec.SourceKind] {
 			kindSet[spec.SourceKind] = true
 			kinds = append(kinds, spec.SourceKind)
 		}
 	}
-	if len(specs) == 0 || len(kinds) == 0 {
+	if len(specs) > 0 && len(kinds) > 0 && resolveResourceCatalogStore(h) != nil {
+		env, counts := h.queryCatalogSpecsForTarget(ctx, cluster, instance, kinds, specs)
+		for k, v := range env {
+			mergedEnv[k] = v
+		}
+		if len(mergedEnv) == 0 {
+			return nil, nil
+		}
+		return mergedEnv, counts
+	}
+	if len(mergedEnv) == 0 {
 		return nil, nil
 	}
-	return h.queryCatalogSpecsForTarget(ctx, cluster, instance, kinds, specs)
+	return mergedEnv, nil
 }
 
 func (h *GatewayHub) resolvePluginCatalogSchemaInputs(

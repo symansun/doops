@@ -256,8 +256,8 @@ func agentPromptSummary(m map[string]interface{}, _ json.RawMessage) string {
 	if mode, _ := m["mode"].(string); strings.TrimSpace(mode) != "" {
 		summary += " mode=" + strings.ToLower(strings.TrimSpace(mode))
 	}
-	if skill, _ := m["skill"].(string); skill == "doweb" || skill == "dosql" || skill == "dodns" || skill == "doemail" || skill == "dosecurity" {
-		summary += " skill=" + skill
+	if rawSkill, _ := m["skill"].(string); skillSlugPattern.MatchString(strings.TrimSpace(rawSkill)) {
+		summary += " skill=" + strings.TrimSpace(rawSkill)
 	}
 	return summary
 }

@@ -38,9 +38,9 @@
 
 | 分层 | 定位 | 包含表（当前共 74 张） | 演进策略 |
 |---|---|---|---|
-| **Tier A：治理内核库**（`GovernanceStore`） | 强一致、低频、不可丢失的治理与策略事实 | `users`, `tokens`, `grants`, `agent_enrollments`, `agent_instances`, `agent_instance_assignments`, `credentials`, `credential_versions`, `credential_grants`, `credential_bundles`, `credential_bundle_items`, `credential_materializations`, `credential_verifications`, `gateway_secret_key_check`, `proxy_routes`, `edge_routes`, `edge_route_revision`, `edge_enrollments`, `audit_events`, `execution_records`, `detached_tasks`, `platform_skills`, `platform_skill_policies`, `platform_skill_target_bindings`, `platform_mcp_servers`, `platform_model_policy`, `target_model_policies`, `platform_plugin_config`, `platform_plugin_overrides`, `webhook_endpoints`, `webhook_subscriptions`, `webhook_deliveries`, `gateway_schema_migrations` | 保留强一致持久化，后续可收敛冗余策略副表至 <= 25 张；严禁向此层塞入现场资产或监控采样 |
+| **Tier A：治理内核库**（`GovernanceStore`） | 强一致、低频、不可丢失的治理与策略事实 | `users`, `tokens`, `grants`, `agent_enrollments`, `agent_instances`, `agent_instance_assignments`, `credentials`, `credential_versions`, `credential_grants`, `credential_bundles`, `credential_bundle_items`, `credential_materializations`, `credential_verifications`, `inventory_machine_credentials`, `gateway_secret_key_check`, `proxy_routes`, `edge_routes`, `edge_route_revision`, `edge_enrollments`, `audit_events`, `execution_records`, `detached_tasks`, `platform_skills`, `platform_skill_policies`, `platform_skill_target_bindings`, `platform_mcp_servers`, `platform_model_policy`, `target_model_policies`, `platform_plugin_config`, `platform_plugin_overrides`, `webhook_endpoints`, `webhook_subscriptions`, `webhook_deliveries`, `gateway_schema_migrations` | 保留强一致持久化（`inventory_machine_credentials` 仅保存零密文 1:N 主机到托管 `credentials` 绑定映射，见 [CREDENTIAL_RESOURCES.md](../CREDENTIAL_RESOURCES.md)），后续可收敛冗余策略副表至 <= 25 张；严禁向此层塞入现场资产或监控采样 |
 | **Tier B：现场观测与证据库**（`ObservationStore`） | 外部集群/节点的瞬态投影、监控时序、健康采样与事件流 | `monitor_runs`, `monitor_schedules`, `monitor_schedule_machines`, `monitor_run_items`, `monitor_resource_snapshots`, `platform_load_samples`, `agent_status`, `edge_agent_status`, `agent_connection_events`, `platform_events`, `inspection_metric_points`, `machine_diagnostic_bindings`, `machine_diagnostic_samples`, `asset_monitor_series`, `asset_monitor_rules`, `asset_monitor_samples`, `asset_monitor_alerts`, `asset_coverage_registers`, `asset_coverage_baselines`, `asset_coverage_cluster_versions`, `asset_runtime_snapshots`, `asset_runtime_bindings`, `cluster_inventory_sources`, `cluster_inventory_namespaces`, `inventory_business_systems`, `inventory_business_deployments`, `inventory_machines`, `inventory_node_links`, `inventory_import_attempts`, `inventory_image_registries`, `inventory_image_repositories`, `inventory_cluster_profiles`, `inventory_resource_catalog`, `inventory_agent_assets`, `inventory_machine_tags`, `agent_resource_state`, `agent_observations`, `agent_resource_audit` | 收敛为 `ObservationStore` 四原语（`PutSnapshot/QuerySnapshots`、`PutEvidence`、`AppendMetrics/QueryMetrics`、`AppendEvent`），可原生映射 SQLite JSON/TTL 或 MongoDB 文档集合，逐步淘汰重复影子表 |
-| **Tier C：待迁退役表**（To Retire） | 违背唯一凭据库红线的并行 SSH 凭据残余（其余 6 张调度/仓库/发布死表已物理清除） | `inventory_machine_login_accounts`, `inventory_machine_credentials`, `inventory_machine_login_key` | 列入明确退役清单：禁止任何新代码引用；并行 SSH 凭据表逐步迁入托管 `credentials` 后物理删除 |
+| **Tier C：待迁退役表**（To Retire） | 违背唯一凭据库红线的并行 SSH 凭据残余（运行时写入已冻结，其余 7 张调度/仓库/发布死表已物理清除） | `inventory_machine_login_accounts`, `inventory_machine_login_key` | 列入明确退役清单：CSV `scope=machine_and_credentials` 运行时写入已退役（`400 machine_login_import_retired`），仅保留存量只读回退与主密钥轮换，存量迁入托管 `credentials` 后物理删除 |
 
 ### 3.2 物理拆包目标拓扑（Phase 2）
 
@@ -61,9 +61,9 @@ backend/
 
 ### 3.3 统一 Skill Package v2 与通用 `EvidenceEnvelope.series[]`（Phase 1）
 
-1. **指标通用通道**：`deriveArtifactSeriesPoints` 在既有兼容提取器之外，正式提供通用声明式 `series[]` 入口：
-   - 所有新 Skill 与迁移后 Skill 直接产出标准 `series[]`（`asset_type`, `asset_id`, `namespace`, `origin`, `metric`, `device_id`, `value`），经统一白名单与数值校验入库；
-   - 冻结既有 4 段领域专属结构提取代码（Host/Container/K8s/Web），严禁在 `monitor_metric_store.go` 新增任何针对特定 Skill 或领域结构体的 `if`/循环分支。
+1. **指标通用通道**：`deriveArtifactSeriesPoints` 已收敛为**仅接受通用声明式 `series[]` 入口**（4 段历史领域专属结构提取代码已物理退役）：
+   - 所有内置与自定义 Skill 直接产出标准 `series[]`（`asset_type`, `asset_id`, `namespace`, `origin`, `metric`, `device_id`, `value`），经统一白名单与数值校验入库；
+   - `TestArchitectureMetricEngineNoNewDomainExtractors` 将解析结构体字段锁定为仅 `Series`，严禁在 `monitor_metric_store.go` 新增任何针对特定 Skill 或领域结构体的字段与分支。
 2. **目录与清单单一事实源**：
    - 分期将 `skills/agent/` 与 `skills_builtin/` 合并为单一自包含包格式，淘汰 `companion_agent_skill` 桥接字段；
    - 运行时注册由目录自动发现 + 启动期强校验驱动，严禁空壳目录、未注册包或跨端手写重复 manifest。
@@ -88,9 +88,9 @@ backend/
 | 门禁名称 | 位置 | 强制约束 |
 |---|---|---|
 | `TestArchitectureSchemaTableBudget` | `backend/agent/internal/server/architecture_guard_test.go` | 锁定 `gateway_mysql_schema.sql` 74 张表预算，禁止未经 RFC 更新新增任何表 |
-| `TestArchitectureMetricEngineNoNewDomainExtractors` | `backend/agent/internal/server/architecture_guard_test.go` | AST 检查 `deriveArtifactSeriesPoints` 解析结构体，禁止新增领域专属抽取字段 |
+| `TestArchitectureMetricEngineNoNewDomainExtractors` | `backend/agent/internal/server/architecture_guard_test.go` | AST 锁定 `deriveArtifactSeriesPoints` 解析结构体仅允许 `Series` 字段，禁止任何领域专属抽取结构体回潮 |
 | `TestArchitectureBuiltinSkillPackagesIntegrity` | `backend/agent/internal/server/architecture_guard_test.go` | 强制 `skills_builtin/` 零空壳、零孤儿目录，与内置发现清单 1:1 严格校验 |
-| `TestArchitectureGodObjectMethodCeiling` | `backend/agent/internal/server/architecture_guard_test.go` | AST 锁定 `*GatewayHub`（<= 245）与 `*GatewayStore`（<= 393）方法数量上限，倒逼新能力拆包 |
+| `TestArchitectureGodObjectMethodCeiling` | `backend/agent/internal/server/architecture_guard_test.go` | AST 锁定 `*GatewayHub`（<= 240）与 `*GatewayStore`（<= 388）方法数量上限，倒逼新能力拆包 |
 | `TestArchitectureGatewayHubSQLStoreBoundary` | `backend/agent/internal/server/architecture_guard_test.go` | AST 锁定 `*GatewayHub` 方法内允许触达 `h.store` 的遗留 SQL 文件只减不增，强制已迁移链路走接口字段防 MongoDB `nil` 指针崩溃 |
 | `TestPluginTablesOnlyReadByPluginFiles` | `backend/agent/internal/server/plugin_test.go` | 禁止插件表渗透到授权、RPC、执行和调度路径 |
 | 前端宿主冻结与单一事实源守卫 | `lib/console-guards.test.mjs` | 冻结 `SkillPluginHost` 新增领域专用组件/分支；强制 `lib/plugins/client.ts` 从自动生成的 `builtin-l2-manifests.json` 读取，禁止手抄 manifest |

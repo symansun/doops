@@ -31,7 +31,6 @@ var gatewayErrorCodePrefixes = map[int][]string{
 	-32010: {"gateway_draining"},
 	-32009: {"execution_result_unavailable"},
 	-32003: {
-		"app_metrics_internal_only",
 		"credential_authorization_changed",
 		"doagent_prompt_rejected",
 		"forbidden",

@@ -483,16 +483,10 @@ type TaskInfo struct {
 	LogTail  string `json:"log_tail"` // 最后 N 行日志
 }
 
-type AppProbeTarget struct {
-	AssetID string `json:"asset_id"`
-	URL     string `json:"url"`
-}
-
 // NodeInfoParams 用于 doops_node_info 查看节点信息
 type NodeInfoParams struct {
-	SessionID string           `json:"session_id,omitempty"`
-	Section   string           `json:"section,omitempty"`
-	Targets   []AppProbeTarget `json:"targets,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	Section   string `json:"section,omitempty"`
 }
 
 // MonitorInspectAsset describes one asset dispatched by Gateway to an Agent for
@@ -539,6 +533,18 @@ type MonitorInspectCheck struct {
 	Detail    string `json:"detail,omitempty" bson:"detail,omitempty"`
 }
 
+// EvidenceSeriesPoint is one skill-agnostic physical time-series measurement
+// emitted inside EvidenceEnvelope.Series for projection into asset_monitor_series.
+type EvidenceSeriesPoint struct {
+	AssetType string   `json:"asset_type"`
+	AssetID   string   `json:"asset_id"`
+	Namespace string   `json:"namespace,omitempty"`
+	Origin    string   `json:"origin,omitempty"`
+	Metric    string   `json:"metric"`
+	DeviceID  string   `json:"device_id,omitempty"`
+	Value     *float64 `json:"value"`
+}
+
 // EvidenceEnvelope is the versioned, skill-agnostic inspection payload. The
 // inventory object may contain collector-specific measurements while the
 // stable fields make provenance and presentation metadata explicit.
@@ -548,6 +554,7 @@ type EvidenceEnvelope struct {
 	Subject     string                 `json:"subject"`
 	CollectedAt string                 `json:"collected_at"`
 	Metrics     []MonitorInspectMetric `json:"metrics,omitempty"`
+	Series      []EvidenceSeriesPoint  `json:"series,omitempty"`
 	Findings    []MonitorInspectCheck  `json:"findings,omitempty"`
 	Inventory   map[string]any         `json:"inventory,omitempty"`
 	UIHints     map[string]any         `json:"ui_hints,omitempty"`

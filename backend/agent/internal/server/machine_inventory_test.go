@@ -477,20 +477,24 @@ func TestMachineInventoryRejectsLoginCredentials(t *testing.T) {
 	}
 	for _, action := range []string{"preview", "import"} {
 		t.Run(action, func(t *testing.T) {
-			req := map[string]string{"action": action, "scope": "machine_and_credentials", "csv": metadata}
-			check(t, req, "machine_login_required") // Report absent credentials even before confirming.
+			retiredReq := map[string]string{"action": action, "scope": "machine_and_credentials", "csv": metadata}
 			if action == "import" {
-				req["preview_token"] = token
-				check(t, req, "machine_login_required")
+				retiredReq["preview_token"] = token
 			}
-			delete(req, "scope")
+			retiredBody := f.request(t, f.admin, "POST", "", retiredReq, 400)
+			var retiredErr doopsErrorResponse
+			if json.Unmarshal(retiredBody, &retiredErr) != nil || retiredErr.Code != "machine_login_import_retired" || bytes.Contains(retiredBody, []byte(canary)) {
+				t.Fatalf("expected machine_login_import_retired, got %s", retiredBody)
+			}
+			rejected++
+
+			req := map[string]string{"action": action, "csv": metadata}
 			for _, column := range []string{"username", "account", " SSH_User ", "Password", "登录账号", "服务器初始帐户", "服务器初始账户", "服务器初始密码", "服务器初始帐户/密码"} {
 				req["csv"] = "asset_id,name,kind,unrecognized," + column + "\nfresh,Fresh,vm,," + canary + "\n"
 				check(t, req, code)
 			}
 			req["scope"] = "machine_metadata"
 			req["csv"] = "asset_id,name,kind,password\nfresh,Fresh,vm," + canary + "\n"
-			delete(req, "preview_token")
 			check(t, req, code)
 		})
 	}
@@ -515,7 +519,7 @@ func TestMachineInventoryRejectsLoginCredentials(t *testing.T) {
 	}
 	failures := 0
 	for _, event := range events {
-		if event.Status == "error" && (event.Error == code || event.Error == "machine_login_required") {
+		if event.Status == "error" && (event.Error == code || event.Error == "machine_login_import_retired") {
 			if event.CorrelationID != "" {
 				t.Fatal("unvalidated CSV fingerprint in audit")
 			}

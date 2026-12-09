@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/hmac"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -602,7 +600,7 @@ func (s *MongoGatewayStore) PostMachineInventory(ctx context.Context, auth Token
 			finish.CommandSummary = "asset_id=" + m.AssetID
 			result = map[string]any{"machine": m}
 		default:
-			batch, e := s.runMongoInventoryBatch(txCtx, req, auditID, auth)
+			batch, e := s.runMongoInventoryBatch(txCtx, req, auditID)
 			if e != nil {
 				return e
 			}
@@ -1058,9 +1056,8 @@ func (s *MongoGatewayStore) applyMongoMachineUnbindCredential(ctx context.Contex
 	}, finish, nil
 }
 
-func (s *MongoGatewayStore) runMongoInventoryBatch(ctx context.Context, req machineInventoryRequest, auditID int64, auth TokenAuth) (inventoryBatch, error) {
-	withLogins := req.Scope != nil && *req.Scope == machineLoginScope
-	rows, err := parseInventoryCSV(*req.CSV, withLogins)
+func (s *MongoGatewayStore) runMongoInventoryBatch(ctx context.Context, req machineInventoryRequest, auditID int64) (inventoryBatch, error) {
+	rows, err := parseInventoryCSV(*req.CSV)
 	if err != nil {
 		return inventoryBatch{}, err
 	}
@@ -1075,17 +1072,8 @@ func (s *MongoGatewayStore) runMongoInventoryBatch(ctx context.Context, req mach
 		return inventoryBatch{}, err
 	}
 
-	var batch inventoryBatch
-	var token string
-	if withLogins {
-		batch, token, err = s.planMongoMachineLoginBatch(ctx, *req.CSV, rows)
-		if err != nil {
-			return inventoryBatch{}, err
-		}
-	} else {
-		batch = metadataBatch(inventoryBatchContent{BatchID: inventoryBatchID(*req.CSV)})
-		token = inventoryPreviewToken(batch.BatchID, rows)
-	}
+	batch := metadataBatch(inventoryBatchContent{BatchID: inventoryBatchID(*req.CSV)})
+	token := inventoryPreviewToken(batch.BatchID, rows)
 
 	if confirmation == nil {
 		batch.PreviewToken = token
@@ -1093,11 +1081,7 @@ func (s *MongoGatewayStore) runMongoInventoryBatch(ctx context.Context, req mach
 		if *confirmation != token {
 			return inventoryBatch{}, machineInventoryProblem{http.StatusConflict, "preview_stale", "preview changed; preview the CSV again before confirming"}
 		}
-		if withLogins {
-			if err := s.importMongoMachineLoginBatch(ctx, rows, &batch.CredentialResult, auth); err != nil {
-				return inventoryBatch{}, err
-			}
-		} else if err := s.importMongoInventoryRows(ctx, rows); err != nil {
+		if err := s.importMongoInventoryRows(ctx, rows); err != nil {
 			return inventoryBatch{}, err
 		}
 	}
@@ -1134,7 +1118,7 @@ func (s *MongoGatewayStore) classifyMongoInventoryRows(ctx context.Context, rows
 	conflicts := map[string]string{}
 	for i, row := range rows {
 		id := row.result.AssetID
-		if id == "" || row.referenceOnly {
+		if id == "" {
 			continue
 		}
 		j, ok := first[id]
@@ -1172,7 +1156,7 @@ func (s *MongoGatewayStore) classifyMongoInventoryRows(ctx context.Context, rows
 			row := &rows[i]
 			m := row.machine
 			result := &row.result
-			if field := conflicts[result.AssetID]; !row.referenceOnly && field != "" {
+			if field := conflicts[result.AssetID]; field != "" {
 				result.Status, result.Code, result.Field, result.Message = "error", "batch_asset_conflict", field, "conflicting "+field+" for this asset_id; resolve all rows for this identifier"
 			}
 			if m.Kind != kind || result.Status == "error" {
@@ -1298,286 +1282,6 @@ func (s *MongoGatewayStore) importMongoInventoryRows(ctx context.Context, rows [
 		}
 	}
 	return nil
-}
-
-func (s *MongoGatewayStore) checkMongoMachineLoginKey(ctx context.Context, initialize bool) error {
-	mac, err := (*GatewayStore)(nil).machineLoginMAC("vault-key", "v1")
-	if err != nil {
-		return err
-	}
-	credsColl := s.Collection("credentials")
-	var keyDoc mongoMachineLoginKeyDoc
-	err = credsColl.FindOne(ctx, bson.D{
-		{Key: "kind", Value: "inventory_machine_login_key"},
-	}).Decode(&keyDoc)
-	if errors.Is(err, mongo.ErrNoDocuments) {
-		count, cErr := credsColl.CountDocuments(ctx, bson.D{{Key: "kind", Value: "inventory_machine_login_account"}}, options.Count().SetLimit(1))
-		if cErr != nil {
-			return cErr
-		}
-		if count > 0 {
-			return errors.New("machine login vault key marker missing")
-		}
-		if initialize {
-			_, err := credsColl.InsertOne(ctx, mongoMachineLoginKeyDoc{
-				ID:     "inventory_machine_login_key:singleton",
-				Kind:   "inventory_machine_login_key",
-				KeyMAC: mac,
-			})
-			return err
-		}
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !hmac.Equal([]byte(keyDoc.KeyMAC), []byte(mac)) {
-		return ErrSecretKeyUnavailable
-	}
-	return nil
-}
-
-func (s *MongoGatewayStore) matchMongoMachineLogin(ctx context.Context, assetID, username, password string) (bool, error) {
-	credsColl := s.Collection("credentials")
-	var acctDoc mongoMachineLoginAccountDoc
-	err := credsColl.FindOne(ctx, bson.D{
-		{Key: "kind", Value: "inventory_machine_login_account"},
-		{Key: "account.asset_id", Value: assetID},
-		{Key: "account.username", Value: username},
-	}).Decode(&acctDoc)
-	if errors.Is(err, mongo.ErrNoDocuments) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	var credDoc mongoCredentialAggregateDoc
-	if err := credsColl.FindOne(ctx, bson.D{
-		{Key: "kind", Value: "credential"},
-		{Key: "credential.id", Value: acctDoc.Account.CredentialID},
-		{Key: "credential.scope", Value: string(machineVaultScope)},
-		{Key: "credential.type", Value: string(CredentialTypeOpaque)},
-		{Key: "credential.state", Value: string(CredentialStateActive)},
-	}).Decode(&credDoc); err != nil {
-		return false, err
-	}
-	var verDoc mongoCredentialAggregateDoc
-	if err := credsColl.FindOne(ctx, bson.D{
-		{Key: "kind", Value: "credential_version"},
-		{Key: "version.id", Value: acctDoc.Account.VersionID},
-		{Key: "version.credential_id", Value: credDoc.Credential.ID},
-		{Key: "version.state", Value: string(CredentialVersionActive)},
-	}).Decode(&verDoc); err != nil {
-		return false, err
-	}
-	plain, err := s.decryptSecretWithAAD(
-		verDoc.Version.PayloadCiphertext,
-		machineLoginAAD(credDoc.Credential.ID, verDoc.Version.ID, verDoc.Version.PayloadDigest, assetID, username),
-	)
-	if err != nil {
-		return false, err
-	}
-	var payload struct {
-		Data map[string]string `json:"data"`
-	}
-	if json.Unmarshal([]byte(plain), &payload) != nil || payload.Data["username"] != username || payload.Data["password"] == "" {
-		return false, ErrCredentialPayloadInvalid
-	}
-	if !hmac.Equal([]byte(payload.Data["password"]), []byte(password)) {
-		return false, ErrMachineLoginConflict
-	}
-	return true, nil
-}
-
-func (s *MongoGatewayStore) planMongoMachineLoginBatch(ctx context.Context, text string, rows []inventoryCSVRow) (inventoryBatch, string, error) {
-	batchID, err := (*GatewayStore)(nil).machineLoginMAC("machine-inventory-batch-v1", text)
-	if err != nil {
-		return inventoryBatch{}, "", machineLoginImportError(err)
-	}
-	first := make(map[[2]string]int)
-	conflicts := make(map[[2]string]bool)
-	for i, row := range rows {
-		key := [2]string{row.machine.AssetID, row.username}
-		if j, ok := first[key]; !ok {
-			first[key] = i
-		} else if rows[j].password != row.password {
-			conflicts[key] = true
-		}
-	}
-	var expected, existing int
-	var plan strings.Builder
-	fmt.Fprintln(&plan, batchID)
-	assets := s.Collection("assets")
-	for i := range rows {
-		row := &rows[i]
-		key := [2]string{row.machine.AssetID, row.username}
-		if row.referenceOnly && row.result.Status != "error" {
-			cnt, cErr := assets.CountDocuments(ctx, bson.D{
-				{Key: "kind", Value: "inventory_machine"},
-				{Key: "machine.asset_id", Value: row.machine.AssetID},
-			}, options.Count().SetLimit(1))
-			if cErr != nil {
-				return inventoryBatch{}, "", cErr
-			}
-			if cnt == 0 {
-				row.rejectLogin("machine_not_registered", "asset_id", "credentials without machine metadata require a registered asset_id")
-			} else {
-				row.result.Status, row.result.Code, row.result.Message = "duplicate", "already_registered", "asset already registered"
-			}
-		}
-		switch {
-		case row.result.Status == "error":
-			row.result.CredentialStatus = "error"
-		case row.username == "" || row.username != strings.TrimSpace(row.username) || strings.IndexFunc(row.username, unicode.IsControl) >= 0:
-			row.rejectLogin("invalid_machine_username", "username", "username is required and must have no control characters or surrounding whitespace")
-		case row.password == "":
-			row.rejectLogin("machine_login_required", "password", "password is required")
-		case conflicts[key]:
-			row.rejectLogin("machine_login_conflict", "password", "different passwords for the same account in this batch")
-		case first[key] != i:
-			prior := rows[first[key]].result
-			if prior.Status == "error" {
-				row.rejectLogin(prior.Code, prior.Field, prior.Message)
-			} else {
-				row.result.CredentialStatus = "duplicate"
-			}
-		default:
-			if err := s.checkMongoMachineLoginKey(ctx, false); err != nil {
-				return inventoryBatch{}, "", machineLoginImportError(err)
-			}
-			stored, err := s.matchMongoMachineLogin(ctx, key[0], key[1], row.password)
-			switch {
-			case errors.Is(err, ErrMachineLoginConflict):
-				row.rejectLogin("machine_login_conflict", "password", "a different password is already stored for this account")
-			case err != nil:
-				return inventoryBatch{}, "", machineLoginImportError(err)
-			case stored:
-				row.result.CredentialStatus = "existing"
-				existing++
-			default:
-				row.result.CredentialStatus = "pending"
-				expected++
-			}
-		}
-		r := row.result
-		fmt.Fprintf(&plan, "%d\t%s\t%s\t%s\t%s\n", r.Line, r.Status, r.Code, r.Field, r.CredentialStatus)
-	}
-	token, err := (*GatewayStore)(nil).machineLoginMAC("machine-inventory-preview-v1", plan.String())
-	if err != nil {
-		return inventoryBatch{}, "", machineLoginImportError(err)
-	}
-	return inventoryBatch{
-		inventoryBatchContent: inventoryBatchContent{BatchID: batchID}, Scope: machineLoginScope,
-		CredentialResult: inventoryCredentialResult{Status: "preview", Expected: &expected, Existing: &existing},
-	}, token, nil
-}
-
-func (s *MongoGatewayStore) importMongoMachineLoginBatch(ctx context.Context, rows []inventoryCSVRow, result *inventoryCredentialResult, auth TokenAuth) error {
-	invalid := machineInventoryProblem{http.StatusUnprocessableEntity, "machine_login_batch_rejected", "the batch contains row errors; correct them and preview again"}
-	for _, row := range rows {
-		if row.result.Status == "error" {
-			return invalid
-		}
-	}
-	if err := s.importMongoInventoryRows(ctx, rows); err != nil {
-		return err
-	}
-	for i := range rows {
-		row := &rows[i]
-		if row.result.Status == "error" {
-			return invalid
-		}
-		if row.result.CredentialStatus == "pending" {
-			if err := s.storeMongoMachineLogin(ctx, row.machine.AssetID, row.username, row.password, auth); err != nil {
-				return machineLoginImportError(err)
-			}
-			stored, err := s.matchMongoMachineLogin(ctx, row.machine.AssetID, row.username, row.password)
-			if err != nil || !stored {
-				return machineLoginImportError(err)
-			}
-			row.result.CredentialStatus = "saved"
-			result.Saved++
-		}
-	}
-	result.Status = "saved"
-	return nil
-}
-
-func (s *MongoGatewayStore) storeMongoMachineLogin(ctx context.Context, assetID, username, password string, auth TokenAuth) error {
-	if !safeMachineID(assetID) || username == "" || username != strings.TrimSpace(username) || password == "" || auth.UserID == "" {
-		return ErrCredentialPayloadInvalid
-	}
-	if err := s.checkMongoMachineLoginKey(ctx, true); err != nil {
-		return err
-	}
-	if stored, err := s.matchMongoMachineLogin(ctx, assetID, username, password); err != nil || stored {
-		return err
-	}
-	cnt, err := s.Collection("assets").CountDocuments(ctx, bson.D{
-		{Key: "kind", Value: "inventory_machine"},
-		{Key: "machine.asset_id", Value: assetID},
-	}, options.Count().SetLimit(1))
-	if err != nil {
-		return err
-	}
-	if cnt == 0 {
-		return errors.New("machine login asset missing")
-	}
-	credID, versionID := "cred_"+randomHex(12), "credver_"+randomHex(12)
-	payload, err := json.Marshal(map[string]map[string]string{"data": {"username": username, "password": password}})
-	if err != nil {
-		return err
-	}
-	digest, err := (*GatewayStore)(nil).machineLoginMAC("payload/"+credID, string(payload))
-	if err != nil {
-		return err
-	}
-	ciphertext, err := s.encryptSecretWithAAD(string(payload), machineLoginAAD(credID, versionID, digest, assetID, username))
-	if err != nil {
-		return err
-	}
-	now := time.Now().UTC()
-	nowText := formatTime(now)
-	credsColl := s.Collection("credentials")
-	credDoc := buildMongoCredentialDoc(CredentialResource{
-		ID:        credID,
-		Name:      credID,
-		Scope:     machineVaultScope,
-		OwnerID:   auth.UserID,
-		Type:      CredentialTypeOpaque,
-		State:     CredentialStateActive,
-		CreatedBy: auth.UserID,
-		CreatedAt: now,
-		UpdatedAt: now,
-	})
-	if _, err := credsColl.InsertOne(ctx, credDoc); err != nil {
-		return err
-	}
-	verDoc := buildMongoCredentialVersionDoc(CredentialVersion{
-		ID:            versionID,
-		CredentialID:  credID,
-		PayloadDigest: digest,
-		State:         CredentialVersionActive,
-		CreatedBy:     auth.UserID,
-		CreatedAt:     now,
-		PromotedAt:    &now,
-	}, ciphertext, now)
-	if _, err := credsColl.InsertOne(ctx, verDoc); err != nil {
-		return err
-	}
-	acctDoc := mongoMachineLoginAccountDoc{
-		ID:        "inventory_machine_login_account:" + assetID + ":" + username,
-		Kind:      "inventory_machine_login_account",
-		UpdatedAt: nowText,
-		Account: mongoMachineLoginAccountRecord{
-			AssetID:      assetID,
-			Username:     username,
-			CredentialID: credID,
-			VersionID:    versionID,
-		},
-	}
-	_, err = credsColl.InsertOne(ctx, acctDoc)
-	return err
 }
 
 func (s *MongoGatewayStore) LoadMachinesForSSHVerify(ctx context.Context, assetIDs []string) ([]inventoryMachine, map[string]int, error) {

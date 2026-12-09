@@ -110,9 +110,6 @@ func (h *GatewayHub) runAgentResourceSync(agent *GatewayAgent) {
 		log.Printf("[gateway] target resource sync disabled: apply agent_resource_sync migration and inventory prerequisites")
 		return
 	}
-	interval := max(h.opts.AgentLease/3, time.Second)
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
 	sync := func(observe bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), agentResourceProbeTimeout+8*time.Second)
 		defer cancel()
@@ -125,8 +122,6 @@ func (h *GatewayHub) runAgentResourceSync(agent *GatewayAgent) {
 		select {
 		case <-agent.closed:
 			return
-		case <-ticker.C:
-			sync(true)
 		case <-agent.resourceSync.changed:
 			sync(false)
 		}

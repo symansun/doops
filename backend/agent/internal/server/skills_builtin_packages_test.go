@@ -276,6 +276,75 @@ func TestBuiltinSkillLegacyPackageReceivesManifestMigration(t *testing.T) {
 	}
 }
 
+func TestBuiltinSkillUnmodifiedPreUpgradePackageAutoRefreshesOnBoot(t *testing.T) {
+	f := monitorEngineFixture(t)
+	ctx := context.Background()
+	const slug = "inspect-host"
+	skillRoot := f.store.skillStorageRoot()
+	skillDir := filepath.Join(skillRoot, slug)
+	entryPath := filepath.Join(skillDir, "scripts", "inspect.sh")
+
+	embeddedScript, err := os.ReadFile(entryPath)
+	if err != nil {
+		t.Fatalf("read embedded inspect.sh: %v", err)
+	}
+	if !strings.Contains(string(embeddedScript), `"series":`) {
+		t.Fatal("expected current inspect-host script to emit series[]")
+	}
+
+	// Simulate an unmodified pre-v0.3.126 Gateway volume: no .builtin-sha256 marker,
+	// older inspect.sh on disk, and matching platform_skills.sha256 with created_at_ms == updated_at_ms.
+	clearBuiltinSkillMarker(skillRoot, slug)
+	staleScript := "#!/usr/bin/env sh\necho 'pre-v0.3.126 legacy script without series'\n"
+	if err := os.WriteFile(entryPath, []byte(staleScript), 0700); err != nil {
+		t.Fatalf("write stale inspect.sh: %v", err)
+	}
+	diskMD, diskFiles, ok := readSkillFilesFromRoot(skillRoot, slug)
+	if !ok {
+		t.Fatal("readSkillFilesFromRoot failed")
+	}
+	staleSHA := computeSkillSHA256(diskMD, diskFiles)
+	if _, err := f.store.db.ExecContext(ctx,
+		`UPDATE platform_skills SET sha256=?, updated_at_ms=created_at_ms, owner_id='system', skill_md='' WHERE slug=?`,
+		staleSHA, slug,
+	); err != nil {
+		t.Fatalf("pin pre-upgrade platform_skills row: %v", err)
+	}
+
+	if err := f.store.SeedBuiltinSystemSkills(ctx); err != nil {
+		t.Fatalf("SeedBuiltinSystemSkills failed: %v", err)
+	}
+	refreshedScript, err := os.ReadFile(entryPath)
+	if err != nil {
+		t.Fatalf("read refreshed inspect.sh: %v", err)
+	}
+	if string(refreshedScript) != string(embeddedScript) {
+		t.Fatal("unmodified pre-upgrade inspect.sh was not refreshed to embedded builtin")
+	}
+
+	// Now verify an admin customization via UpsertPlatformSkill clears the builtin marker
+	// and survives subsequent SeedBuiltinSystemSkills restarts untouched.
+	customMD := diskMD + "\n<!-- ADMIN_CUSTOMIZED_POLICY -->\n"
+	rec, err := f.store.GetPlatformSkill(ctx, TokenAuth{UserID: "system"}, slug)
+	if err != nil {
+		t.Fatalf("GetPlatformSkill: %v", err)
+	}
+	rec.SkillMD = customMD
+	if _, err := f.store.UpsertPlatformSkill(ctx, rec); err != nil {
+		t.Fatalf("UpsertPlatformSkill admin customization: %v", err)
+	}
+	if err := f.store.SeedBuiltinSystemSkills(ctx); err != nil {
+		t.Fatalf("SeedBuiltinSystemSkills after admin edit: %v", err)
+	}
+	afterRestart, err := f.store.GetPlatformSkill(ctx, TokenAuth{UserID: "system"}, slug)
+	if err != nil {
+		t.Fatalf("GetPlatformSkill after restart: %v", err)
+	}
+	if !strings.Contains(afterRestart.SkillMD, "ADMIN_CUSTOMIZED_POLICY") {
+		t.Fatal("SeedBuiltinSystemSkills overwrote admin-customized builtin skill")
+	}
+}
+
 func TestHistoricalSystemSkillWithoutManifestRemainsReadable(t *testing.T) {
 	f := monitorEngineFixture(t)
 	const slug = "legacy-historical-system-skill"

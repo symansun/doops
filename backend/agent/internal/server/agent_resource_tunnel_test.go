@@ -137,10 +137,13 @@ func TestManifestHeartbeatUpdatesOnlineAndPersistedReachability(t *testing.T) {
 	targetRuntimeMu.Lock()
 	targetRuntimeExpires = time.Time{}
 	targetRuntimeMu.Unlock()
-	requireEventually(t, 4*time.Second, func() bool {
-		s := read()
-		return s.AppliedRevision == first+1 && s.Manifest.Target.KubernetesAvailable != nil && *s.Manifest.Target.KubernetesAvailable
-	})
+	var refreshed targetManifestStatus
+	if err := json.Unmarshal(f.http(t, user, "POST", "/v1/assets/target-manifest", `{"action":"refresh","cluster":"ops","instance":"one"}`, 200), &refreshed); err != nil {
+		t.Fatal(err)
+	}
+	if refreshed.AppliedRevision != first+1 || refreshed.Manifest.Target.KubernetesAvailable == nil || !*refreshed.Manifest.Target.KubernetesAvailable {
+		t.Fatalf("refresh did not update reachability: %+v", refreshed)
+	}
 	var online struct{ Targets []GatewayTarget }
 	if err := json.Unmarshal(f.http(t, user, "GET", "/v1/targets", "", 200), &online); err != nil || len(online.Targets) != 1 || online.Targets[0].KubernetesAvailable == nil || !*online.Targets[0].KubernetesAvailable {
 		t.Fatal("online target list did not reflect the heartbeat")

@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -116,16 +117,7 @@ func TestArchitectureMetricEngineNoNewDomainExtractors(t *testing.T) {
 	}
 
 	allowedFields := map[string]bool{
-		"Metrics":           true,
-		"Series":            true,
-		"Mounts":            true,
-		"NetworkInterfaces": true,
-		"GPUs":              true,
-		"Containers":        true,
-		"NodeUsage":         true,
-		"PodUsage":          true,
-		"NamespaceUsage":    true,
-		"Endpoints":         true,
+		"Series": true,
 	}
 
 	var fnDecl *ast.FuncDecl
@@ -229,12 +221,12 @@ func TestArchitectureBuiltinSkillPackagesIntegrity(t *testing.T) {
 }
 
 func TestArchitectureGodObjectMethodCeiling(t *testing.T) {
-	// Ceilings only shrink. *MongoGatewayStore and *Gateway (the Agent runtime)
-	// were frozen at their batch-1 counts; decomposition is batch 2/3 work.
+	// Ceilings only shrink. Tightened in batch 2 after retiring native collectors
+	// and Tier C runtime CSV login writers (-19 God Object methods total).
 	const (
-		maxGatewayHubMethods        = 245
-		maxGatewayStoreMethods      = 393
-		maxMongoGatewayStoreMethods = 362
+		maxGatewayHubMethods        = 240
+		maxGatewayStoreMethods      = 388
+		maxMongoGatewayStoreMethods = 353
 		maxGatewayMethods           = 55
 	)
 
@@ -684,8 +676,7 @@ func TestArchitectureGatewayInternalToolsReachable(t *testing.T) {
 var tickerSiteBaseline = map[string]bool{
 	// Sanctioned scheduler (StartMonitorRunner, -monitor-tick).
 	"monitor_engine_runner.go:GatewayHub.StartMonitorRunner": true,
-	// 待第 2/3 批收敛: Gateway-side periodic loops outside the monitor engine.
-	"agent_resource_sync.go:GatewayHub.runAgentResourceSync":      true,
+	// 待第 2/3 批收敛: Gateway-side housekeeping / flush loops outside the monitor engine.
 	"audit_purge.go:GatewayHub.StartAuditRetention":               true,
 	"audit_purge.go:GatewayHub.StartExpiredTokenCleanup":          true,
 	"instance_retention.go:GatewayHub.StartOfflineInstanceReaper": true,
@@ -746,34 +737,8 @@ var inspectionSnapshotMetricKeyBaseline = map[string]bool{
 }
 
 var nativeMonitorExtractorFuncBaseline = map[string]bool{
-	// 待第 2/3 批收敛: Go-native collect path (action=collect) and its bridge.
-	"asset_monitor_bridge.go:bridgeNativeMonitorCollectToSnapshots": true,
-	"asset_monitor_bridge.go:bridgeNativeHostSnapshot":              true,
-	"asset_monitor_bridge.go:nativeHostSnapshotStatus":              true,
-	"asset_monitor_bridge.go:bridgeNativeAppSnapshots":              true,
-	"asset_monitor_bridge.go:bridgeNativeContainerSnapshot":         true,
-	"asset_monitor_bridge.go:bridgeNativeK8sPodsSnapshot":           true,
-	"asset_monitor_collect.go:GatewayHub.collectMonitorPods":        true,
-	"asset_monitor_collect.go:parseMonitorTop":                      true,
-	"asset_monitor_collect.go:GatewayHub.resolveHostAssetID":        true,
-	"asset_monitor_collect.go:GatewayHub.collectMonitorHost":        true,
-	"asset_monitor_collect.go:GatewayHub.collectMonitorContainers":  true,
-	"asset_monitor_collect.go:readLinuxCPUTicks":                    true,
-	"asset_monitor_collect.go:readLinuxMeminfo":                     true,
-	"asset_monitor_collect.go:isIgnoredNIC":                         true,
-	"asset_monitor_collect.go:readLinuxNetBytes":                    true,
-	"asset_monitor_collect.go:isWholePhysicalDisk":                  true,
-	"asset_monitor_collect.go:readLinuxDiskCounters":                true,
-	"asset_monitor_collect.go:readHostMounts":                       true,
-	"asset_monitor_collect.go:collectAgentVMMetricsJSON":            true,
-	"asset_monitor_collect.go:parseContainerByteQuantity":           true,
-	"asset_monitor_collect.go:parseContainerStatsOutput":            true,
-	"asset_monitor_collect.go:firstMapString":                       true,
-	"asset_monitor_collect.go:collectAgentContainerMetricsJSON":     true,
-	"asset_monitor_collect.go:GatewayHub.collectMonitorApps":        true,
-	"asset_monitor_collect.go:isDisallowedProbeIP":                  true,
-	"asset_monitor_collect.go:readLocalNginxStubStatus":             true,
-	"asset_monitor_collect.go:collectAgentAppMetricsJSON":           true,
+	// Cleared in batch 2: Go-native collect path (POST /v1/assets/monitor action=collect)
+	// and its bridge were retired in favor of Skill-First POST /v1/monitor/runs.
 }
 
 func TestArchitectureMetricSnapshotNoNewDomainExtractors(t *testing.T) {
@@ -813,13 +778,11 @@ func TestArchitectureMetricSnapshotNoNewDomainExtractors(t *testing.T) {
 // are frozen. Write entry points (SQL INSERT/UPDATE/DELETE/REPLACE, or Mongo
 // write calls in a function naming a Tier C kind) are pinned; new writers fail.
 var tierCWriteEntryBaseline = map[string]bool{
-	// 待第 2/3 批收敛: Tier C write path retirement.
-	"machine_login_vault.go:GatewayStore.checkMachineLoginKey":                             true,
-	"machine_login_vault.go:GatewayStore.storeMachineLogin":                                true,
-	"secret_rotation.go:GatewayStore.commitSecretKeyMarker":                                true,
-	"gateway_mongo_machine_inventory_store.go:MongoGatewayStore.checkMongoMachineLoginKey": true,
-	"gateway_mongo_machine_inventory_store.go:MongoGatewayStore.storeMongoMachineLogin":    true,
-	"gateway_mongo_migration_runtime.go:hydrateMongoCredentialsCollection":                 true,
+	// Shrunk in batch 2: runtime CSV login writers (storeMachineLogin, checkMachineLoginKey,
+	// storeMongoMachineLogin, checkMongoMachineLoginKey) were retired; only master-key
+	// rotation and offline SQL->Mongo hydration remain.
+	"secret_rotation.go:GatewayStore.commitSecretKeyMarker":                true,
+	"gateway_mongo_migration_runtime.go:hydrateMongoCredentialsCollection": true,
 }
 
 var (
@@ -860,4 +823,36 @@ func TestArchitectureTierCLoginTablesWriteFrozen(t *testing.T) {
 		}
 	})
 	checkShrinkOnlyBaseline(t, "G4 Tier C login table write entries", actual, tierCWriteEntryBaseline)
+}
+
+// G6: monitor_engine_runner.go is the generic Skill-First execution kernel and
+// must never branch on specific builtin Skill slug literals or per-skill slug
+// constants (such as imageDiscoverySkillSlug).
+func TestArchitectureMonitorRunnerNoHardcodedSkillSlugs(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "monitor_engine_runner.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse monitor_engine_runner.go: %v", err)
+	}
+	builtinSlugs := make(map[string]bool, len(builtinSystemSkills))
+	for _, spec := range builtinSystemSkills {
+		builtinSlugs[spec.Slug] = true
+	}
+	var violations []string
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.BasicLit:
+			if v, ok := stringLiteralValue(node); ok && builtinSlugs[v] {
+				violations = append(violations, fmt.Sprintf("line %d: hardcoded skill slug literal %q", fset.Position(node.Pos()).Line, v))
+			}
+		case *ast.Ident:
+			if node.Name == "imageDiscoverySkillSlug" {
+				violations = append(violations, fmt.Sprintf("line %d: hardcoded slug constant %s", fset.Position(node.Pos()).Line, node.Name))
+			}
+		}
+		return true
+	})
+	if len(violations) > 0 {
+		t.Errorf("monitor_engine_runner.go must stay generic (zero per-skill slug branches):\n  %s", strings.Join(violations, "\n  "))
+	}
 }

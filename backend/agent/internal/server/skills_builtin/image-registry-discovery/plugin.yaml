@@ -17,6 +17,8 @@ capabilities:
     - linux
   requires_skills:
     - image-registry-discovery
+  catalog_inputs:
+    - image_registry_sources
   companion_agent_skill: image-build
 ui:
   slots:

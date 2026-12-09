@@ -170,7 +170,7 @@ func TestExternalPluginFullLifecycleDoDNSAndDoEmail(t *testing.T) {
 	}
 
 	dodnsMCP, err := store.GetPlatformMCPServer(ctx, TokenAuth{UserID: "system"}, "dodns")
-	if err != nil || !dodnsMCP.Enabled || dodnsMCP.Command != "python3" || len(dodnsMCP.Args) != 1 || dodnsMCP.Args[0] != "${SKILL_DIR}/mcp/server.py" || !slices.Equal(dodnsMCP.TargetModes, []string{"kubernetes", "docker", "linux"}) || !slices.Equal(dodnsMCP.ReadTools, []string{"query", "check_recursion", "zone_render", "zone_check"}) || !slices.Contains(dodnsMCP.ApplyTools, "record_add") {
+	if err != nil || !dodnsMCP.Enabled || dodnsMCP.Command != "python3" || len(dodnsMCP.Args) != 1 || dodnsMCP.Args[0] != "${SKILL_DIR}/mcp/server.py" || !slices.Equal(dodnsMCP.TargetModes, []string{"kubernetes", "docker", "linux"}) || !slices.Equal(dodnsMCP.ReadTools, []string{"query", "check_recursion", "zone_render", "zone_check", "policy_status", "blocklist_list"}) || !slices.Contains(dodnsMCP.ApplyTools, "record_add") || !slices.Contains(dodnsMCP.ApplyTools, "block_domain") || !slices.Contains(dodnsMCP.ApplyTools, "block_ip") {
 		t.Fatalf("auto-registered dodns MCP mismatch: rec=%+v err=%v", dodnsMCP, err)
 	}
 	doemailMCP, err := store.GetPlatformMCPServer(ctx, TokenAuth{UserID: "system"}, "doemail")
@@ -295,7 +295,7 @@ func TestExternalPluginFullLifecycleDoDNSAndDoEmail(t *testing.T) {
 		Args:            dodnsMCP.Args,
 		ToolTimeoutSecs: dodnsMCP.ToolTimeoutSecs,
 	})
-	if dnsProbe.Status != "ok" || len(dnsProbe.Tools) < 8 {
+	if dnsProbe.Status != "ok" || len(dnsProbe.Tools) < 15 {
 		t.Fatalf("dodns standalone stdio MCP probe failed: status=%s err=%q tools=%d", dnsProbe.Status, dnsProbe.Error, len(dnsProbe.Tools))
 	}
 

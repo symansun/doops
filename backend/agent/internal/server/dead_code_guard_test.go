@@ -96,9 +96,21 @@ var (
 		"AcquireConn",
 		"RedialConn",
 		"legacySkillCatalogInputs",
+		// Batch 2 retired dual-track collectors, runner bypasses, and Tier C writers:
+		"collectAgentVMMetricsJSON",
+		"collectAgentContainerMetricsJSON",
+		"collectAgentAppMetricsJSON",
+		"bridgeNativeMonitorCollectToSnapshots",
+		"bridgeMongoNativeMonitorCollectToSnapshots",
+		"buildImageDiscoveryDirectCommand",
+		"storeMachineLogin",
+		"storeMongoMachineLogin",
+		"planMachineLoginBatch",
+		"importMachineLoginBatch",
 	}
 	deadToolLiteralsRemovedByArchBatch1 = []string{
 		"doops_ssh_inspect",
+		"app_metrics_internal_only",
 	}
 )
 

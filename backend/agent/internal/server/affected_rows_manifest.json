@@ -590,16 +590,6 @@
     "note": "revision+1 always changes the row."
   },
   {
-    "file": "machine_login_vault.go",
-    "func": "storeMachineLogin",
-    "occurrence": 1,
-    "category": "count",
-    "same_value_possible": false,
-    "mysql_reachable": true,
-    "mitigation": "not-needed",
-    "note": "INSERT..SELECT 0 rows means the asset is absent."
-  },
-  {
     "file": "mcp_registry.go",
     "func": "DeletePlatformMCPServer",
     "occurrence": 1,

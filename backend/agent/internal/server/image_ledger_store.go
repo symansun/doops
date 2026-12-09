@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/url"
 	"regexp"
 	"sort"
@@ -298,6 +299,46 @@ func parseImageDiscoveryPayloadFromArtifact(artifactJSON json.RawMessage) *Image
 		return nil
 	}
 	return &payload
+}
+
+func cleanSkillArtifactSidecars(sk platformSkillRecord, rawOut string) (string, *ImageDiscoveryPayload) {
+	if !strings.Contains(rawOut, imageLedgerGZPrefix) && !skillDeclaresCatalogInput(sk, "image_registry_sources") {
+		return rawOut, nil
+	}
+	return extractImageLedgerTrailer(rawOut)
+}
+
+func ingestSkillArtifactSidecars(
+	ctx context.Context,
+	store monitorPersistence,
+	sk platformSkillRecord,
+	target monitorTargetRef,
+	runID string,
+	trailer *ImageDiscoveryPayload,
+	item *monitorRunItemRecord,
+) {
+	if store == nil || item == nil {
+		return
+	}
+	payload := trailer
+	if payload == nil && skillDeclaresCatalogInput(sk, "image_registry_sources") {
+		payload = parseImageDiscoveryPayloadFromArtifact(item.ArtifactJSON)
+	}
+	if payload == nil {
+		return
+	}
+	ingestCtx, ingestCancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
+	regN, repoN, ingestErr := store.IngestImageDiscoveryResult(ingestCtx, target.Cluster, target.Instance, runID, payload)
+	ingestCancel()
+	if ingestErr == nil {
+		if item.Evidence == nil {
+			item.Evidence = map[string]any{}
+		}
+		item.Evidence["image_ledger_registries_synced"] = regN
+		item.Evidence["image_ledger_repositories_synced"] = repoN
+	} else {
+		log.Printf("[gateway] image ledger ingest failed (%s/%s): %v", target.Cluster, target.Instance, ingestErr)
+	}
 }
 
 func (s *GatewayStore) imageLedgerTablesReady(ctx context.Context) bool {

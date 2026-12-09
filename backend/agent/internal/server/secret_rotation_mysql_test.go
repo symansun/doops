@@ -92,9 +92,7 @@ func seedMySQLRotationPayloads(t *testing.T, store *GatewayStore) rotationSeed {
 			assetID: asset, username: "deploy-" + strconv.Itoa(i),
 			password: rotationCanary + "-mysql-vault-" + strconv.Itoa(i),
 		}
-		if err := store.storeMachineLogin(tx, row.assetID, row.username, row.password, TokenAuth{UserID: owner.ID}); err != nil {
-			t.Fatalf("store machine login: %v", err)
-		}
+		seedLegacyMachineLoginForTest(t, store, tx, row.assetID, row.username, row.password, owner.ID)
 		if err := tx.QueryRow("SELECT credential_id, version_id FROM inventory_machine_login_accounts WHERE asset_id = ? AND username = ?",
 			row.assetID, row.username).Scan(&row.credentialID, &row.versionID); err != nil {
 			t.Fatalf("read vault binding: %v", err)

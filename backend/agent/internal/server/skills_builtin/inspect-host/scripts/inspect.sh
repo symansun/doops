@@ -78,7 +78,7 @@ def _is_untrusted_gpu_path(path):
 COMPACT_JSON_THRESHOLD_BYTES = 12 * 1024  # 超过 12 KiB 切换紧凑单行 JSON，兼顾 AI 工具 16 KiB 缓冲
 MAX_PAYLOAD_BYTES = 200 * 1024  # spec L28 单条产物硬上限 256 KiB，预留保护余量
 HARD_CAP_BYTES = 256 * 1024  # spec L28 单条产物硬上限（整条 stdout，含 Markdown 正文）
-TRIM_LIST_KEYS = ("mounts", "sysctl", "charts", "disk_io", "top_cpu_processes", "top_mem_processes", "gpus", "network_interfaces")
+TRIM_LIST_KEYS = ("mounts", "sysctl", "charts", "disk_io", "top_cpu_processes", "top_mem_processes", "gpus", "network_interfaces", "series")
 
 def _target_identity():
     """消费平台注入的目标身份（monitor_engine_runner.go:938-953）；缺失时保持 null，不编造。"""
@@ -1171,6 +1171,45 @@ if gpus:
         gpu_mem_st = "critical" if gpu_mem_pct >= GPU_MEM_CRIT else ("warning" if gpu_mem_pct >= GPU_MEM_WARN else "pass")
         chart_series.append({"label": "GPU 显存", "value": gpu_mem_pct, "status": gpu_mem_st})
 
+series = []
+if cpu_pct is not None and cores > 0:
+    series.append({"asset_type": "machine", "asset_id": "", "origin": "agent_host", "metric": "cpu", "device_id": "", "value": round(cores * cpu_pct) / 100.0})
+if mem_total > 0 and mem_used >= 0:
+    series.append({"asset_type": "machine", "asset_id": "", "origin": "agent_host", "metric": "memory", "device_id": "", "value": mem_used})
+wrote_nic = False
+for nic in net_rows:
+    iface = (nic.get("interface") or "").strip()
+    if nic.get("virtual") or not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$", iface):
+        continue
+    rx = nic.get("rx_bytes_per_sec")
+    tx = nic.get("tx_bytes_per_sec")
+    if rx is not None or tx is not None:
+        bps = (rx if (rx is not None and rx >= 0) else 0.0) + (tx if (tx is not None and tx >= 0) else 0.0)
+        series.append({"asset_type": "machine", "asset_id": "", "origin": "agent_host", "metric": "network", "device_id": iface, "value": round(bps, 1)})
+        wrote_nic = True
+if not wrote_nic and net_total_bps is not None and net_total_bps >= 0:
+    series.append({"asset_type": "machine", "asset_id": "", "origin": "agent_host", "metric": "network", "device_id": "", "value": net_total_bps})
+seen_series_mounts = set()
+for m in mounts:
+    if m.get("shared_volume") or not m.get("total_gib") or m["total_gib"] <= 0:
+        continue
+    clean_mnt = os.path.normpath((m.get("mount") or "").strip())
+    if not clean_mnt.startswith("/") or clean_mnt in seen_series_mounts or any(ord(ch) < 32 or ord(ch) == 127 for ch in clean_mnt):
+        continue
+    seen_series_mounts.add(clean_mnt)
+    tb = round(m["total_gib"] * (1024 ** 3))
+    series.append({"asset_type": "machine", "asset_id": "", "origin": "agent_host", "metric": "storage_total", "device_id": clean_mnt, "value": tb})
+    if m.get("used_gib") is not None and m["used_gib"] >= 0:
+        ub = round(m["used_gib"] * (1024 ** 3))
+        ab = max(0, tb - ub)
+        series.append({"asset_type": "machine", "asset_id": "", "origin": "agent_host", "metric": "storage", "device_id": clean_mnt, "value": ub})
+        series.append({"asset_type": "machine", "asset_id": "", "origin": "agent_host", "metric": "storage_available", "device_id": clean_mnt, "value": ab})
+for g in gpus:
+    guuid = (g.get("uuid") or "").strip()
+    if g.get("util_pct") is not None and re.match(r"^GPU-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", guuid):
+        series.append({"asset_type": "machine", "asset_id": "", "origin": "agent_host", "metric": "gpu", "device_id": guuid, "value": g["util_pct"]})
+series = series[:200]
+
 payload = {
     "transport": "local_agent",
     "ssh": {"channel_status": "not_applicable"},
@@ -1190,6 +1229,7 @@ payload = {
         "gpu_count": len(gpus),
     },
     "metrics": metrics,
+    "series": series,
     "charts": [
         {
             "title": "主机核心资源水位",

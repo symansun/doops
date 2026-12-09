@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,9 +26,13 @@ import (
 const metricTestSkillSlug = "web-inspector"
 
 func TestEvidenceEnvelopeCompatibilityAndGenericHostPath(t *testing.T) {
+	cores := 8.0
 	envelope := api.EvidenceEnvelope{
 		Version: 1, Source: "agent", Subject: "node-1", CollectedAt: "2026-12-06T00:00:00Z",
 		Metrics: []api.MonitorInspectMetric{{Key: "cpu_cores", Value: 8}},
+		Series: []api.EvidenceSeriesPoint{{
+			AssetType: "machine", Origin: "agent_host", Metric: "cpu", Value: &cores,
+		}},
 	}
 	raw, err := json.Marshal(envelope)
 	if err != nil {
@@ -43,7 +49,7 @@ func TestEvidenceEnvelopeCompatibilityAndGenericHostPath(t *testing.T) {
 		t.Fatalf("legacy artifact rejected: %v", err)
 	}
 	points := deriveArtifactSeriesPoints(monitorRunItemRecord{ArtifactJSON: raw, Instance: "node-1"}, time.Now().UnixMilli(), "host-node-1")
-	if len(points) != 1 || points[0].Metric != "cpu" || points[0].Value == nil || *points[0].Value != 8 {
+	if len(points) != 1 || points[0].AssetID != "host-node-1" || points[0].Metric != "cpu" || points[0].Value == nil || *points[0].Value != 8 {
 		t.Fatalf("generic envelope did not produce host metric: %+v", points)
 	}
 }
@@ -896,40 +902,43 @@ func TestDerivedSkillSeriesBridgeToAssetMonitorAndAlerts(t *testing.T) {
 			{"key":"memory_used_bytes","value":17179869184,"unit":"B"},
 			{"key":"net_bytes_per_sec","value":500000,"unit":"B/s"}
 		],
-		"mounts":[
-			{"mount":"/","total_gib":100,"used_gib":40,"shared_volume":false},
-			{"mount":"/dup","total_gib":100,"used_gib":40,"shared_volume":true}
-		],
-		"network_interfaces":[
-			{"interface":"eth0","rx_bytes_per_sec":120000,"tx_bytes_per_sec":80000,"virtual":false},
-			{"interface":"docker0","rx_bytes_per_sec":999,"tx_bytes_per_sec":999,"virtual":true}
-		],
-		"gpus":[
-			{"index":0,"name":"NVIDIA RTX 4090 D","uuid":%q,"util_pct":88.5},
-			{"index":1,"name":"No UUID GPU","util_pct":50.0}
+		"series":[
+			{"asset_type":"machine","asset_id":"","origin":"agent_host","metric":"cpu","device_id":"","value":8.0},
+			{"asset_type":"machine","asset_id":"","origin":"agent_host","metric":"memory","device_id":"","value":17179869184},
+			{"asset_type":"machine","asset_id":"","origin":"agent_host","metric":"network","device_id":"eth0","value":200000},
+			{"asset_type":"machine","asset_id":"","origin":"agent_host","metric":"network","device_id":"invalid nic!","value":999},
+			{"asset_type":"machine","asset_id":"","origin":"agent_host","metric":"storage_total","device_id":"/","value":107374182400},
+			{"asset_type":"machine","asset_id":"","origin":"agent_host","metric":"storage","device_id":"/","value":42949672960},
+			{"asset_type":"machine","asset_id":"","origin":"agent_host","metric":"storage_available","device_id":"/","value":64424509440},
+			{"asset_type":"machine","asset_id":"","origin":"agent_host","metric":"storage","device_id":"relative/dup","value":1024},
+			{"asset_type":"machine","asset_id":"","origin":"agent_host","metric":"gpu","device_id":%q,"value":88.5},
+			{"asset_type":"machine","asset_id":"","origin":"agent_host","metric":"gpu","device_id":"NO-UUID","value":50.0}
 		]
 	}`, gpuUUID)
 	containerArtifact := `{
 		"status":"pass",
-		"containers":[
-			{"name":"nginx-web","cpu_percent":150.0,"mem_percent":50.0,"mem_usage":"512MiB / 1GiB","mem_limit_bytes":1073741824}
+		"series":[
+			{"asset_type":"container","asset_id":"nginx-web","origin":"container_stats","metric":"cpu","device_id":"","value":1.5},
+			{"asset_type":"container","asset_id":"nginx-web","origin":"container_stats","metric":"memory","device_id":"","value":536870912},
+			{"asset_type":"container","asset_id":"nginx-web","origin":"container_stats","metric":"memory_limit","device_id":"","value":1073741824}
 		]
 	}`
 	k8sArtifact := `{
 		"status":"pass",
-		"node_usage":[
-			{"node":"k8s-worker-1","cpu_millicores":2500,"memory_bytes":4294967296}
-		],
-		"pod_usage":[
-			{"namespace":"apps","pod":"web-7f8b9","cpu_millicores":350,"memory_bytes":268435456},
-			{"namespace":"INVALID_NS","pod":"bad-pod","cpu_millicores":100,"memory_bytes":1024}
+		"series":[
+			{"asset_type":"machine","asset_id":"k8s-worker-1","origin":"k8s_top","metric":"cpu","device_id":"","value":2.5},
+			{"asset_type":"machine","asset_id":"k8s-worker-1","origin":"k8s_top","metric":"memory","device_id":"","value":4294967296},
+			{"asset_type":"app","asset_id":"web-7f8b9","namespace":"apps","origin":"k8s_top","metric":"cpu","device_id":"","value":0.35},
+			{"asset_type":"app","asset_id":"web-7f8b9","namespace":"apps","origin":"k8s_top","metric":"memory","device_id":"","value":268435456},
+			{"asset_type":"app","asset_id":"bad-pod","namespace":"INVALID_NS","origin":"k8s_top","metric":"cpu","device_id":"","value":0.1}
 		]
 	}`
 	appArtifact := `{
 		"status":"warning",
-		"endpoints":[
-			{"url":"https://portal.example.edu/health","status_code":200,"latency_ms":42.5,"error":""},
-			{"url":"https://broken.example.edu/api","status_code":502,"latency_ms":120.0,"error":""}
+		"series":[
+			{"asset_type":"app","asset_id":"portal.example.edu","origin":"app_probe","metric":"error_rate","device_id":"","value":0},
+			{"asset_type":"app","asset_id":"portal.example.edu","origin":"app_probe","metric":"response_time_ms","device_id":"","value":42.5},
+			{"asset_type":"app","asset_id":"broken.example.edu","origin":"app_probe","metric":"error_rate","device_id":"","value":100}
 		]
 	}`
 
@@ -1002,13 +1011,13 @@ func TestDerivedSkillSeriesBridgeToAssetMonitorAndAlerts(t *testing.T) {
 	assertSample("app", "portal.example.edu", "app_probe", "error_rate", "", 0)
 	assertSample("app", "broken.example.edu", "app_probe", "error_rate", "", 100)
 
-	// Confirm virtual NIC, shared mount, and invalid K8s namespace pod were NOT bridged.
+	// Confirm malformed NIC, relative mount, non-UUID GPU, and invalid K8s namespace pod were NOT bridged.
 	var badCount int
-	if err := store.db.QueryRow(`SELECT COUNT(*) FROM asset_monitor_series WHERE device_id IN ('docker0','/dup') OR asset_id='bad-pod'`).Scan(&badCount); err != nil {
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM asset_monitor_series WHERE device_id IN ('invalid nic!','relative/dup','NO-UUID') OR asset_id='bad-pod'`).Scan(&badCount); err != nil {
 		t.Fatal(err)
 	}
 	if badCount != 0 {
-		t.Fatalf("virtual NIC, shared mount, or invalid-ns pod leaked into asset_monitor_series: %d", badCount)
+		t.Fatalf("invalid device or invalid-ns pod leaked into asset_monitor_series: %d", badCount)
 	}
 
 	// Configure a threshold rule on the bridged GPU series and verify a subsequent Skill run triggers an open alert!
@@ -1302,6 +1311,98 @@ func TestPersistMonitorRunBridgesGenericSeriesEnvelopeToAssetMonitor(t *testing.
 	}
 	if sampleVal != 4.5 {
 		t.Fatalf("expected sample value 4.5, got %v", sampleVal)
+	}
+}
+
+func TestBuiltinPhysicalSkillScriptsEmitCanonicalSeries(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 required")
+	}
+	nowMs := time.Now().UnixMilli()
+	const gpuUUID = "GPU-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+	shimDir := t.TempDir()
+	dockerShim := filepath.Join(shimDir, "docker")
+	dockerBody := `#!/bin/sh
+case "$1" in
+  info) exit 0 ;;
+  stats) printf '{"Name":"/nginx-edge","CPUPerc":"125.0%%","MemPerc":"50.0%%","MemUsage":"256MiB / 512MiB","PIDs":"12"}\n' ;;
+  *) exit 0 ;;
+esac
+`
+	if err := os.WriteFile(dockerShim, []byte(dockerBody), 0o755); err != nil {
+		t.Fatalf("write docker shim: %v", err)
+	}
+	nvidiaShim := filepath.Join(shimDir, "nvidia-smi")
+	nvidiaBody := `#!/bin/sh
+case "$*" in
+  *"--query-compute-apps"*) exit 0 ;;
+  *) printf '0, NVIDIA L40S, ` + gpuUUID + `, 76.5, 12288, 49152, 62, 185, 0\n' ;;
+esac
+`
+	if err := os.WriteFile(nvidiaShim, []byte(nvidiaBody), 0o755); err != nil {
+		t.Fatalf("write nvidia-smi shim: %v", err)
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/fail" {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	runScript := func(slug string, extraEnv ...string) []api.MonitorInspectSeriesPoint {
+		t.Helper()
+		scriptPath := filepath.Join("skills_builtin", slug, "scripts", "inspect.sh")
+		cmd := exec.Command("sh", scriptPath)
+		cmd.Env = append(os.Environ(),
+			"PATH="+shimDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"DOOPS_TARGET_CLUSTER=prod",
+			"DOOPS_TARGET_INSTANCE=node-01",
+		)
+		cmd.Env = append(cmd.Env, extraEnv...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s failed: %v\n%s", slug, err, string(out))
+		}
+		parsed := extractInspectionArtifact(string(out), slug, "inspection")
+		if len(parsed.JSON) == 0 {
+			t.Fatalf("%s returned empty JSON artifact:\n%s", slug, string(out))
+		}
+		return deriveArtifactSeriesPoints(monitorRunItemRecord{
+			Cluster: "prod", Instance: "node-01", Strategy: "skill:" + slug, ArtifactJSON: parsed.JSON,
+		}, nowMs, "phy-host-01")
+	}
+
+	hostPts := runScript("inspect-host")
+	hasHostCPU, hasHostMem := false, false
+	for _, pt := range hostPts {
+		if pt.Type == "machine" && pt.AssetID == "phy-host-01" && pt.Origin == "agent_host" && pt.Metric == "cpu" {
+			hasHostCPU = true
+		}
+		if pt.Type == "machine" && pt.AssetID == "phy-host-01" && pt.Origin == "agent_host" && pt.Metric == "memory" {
+			hasHostMem = true
+		}
+	}
+	if !hasHostCPU || !hasHostMem {
+		t.Fatalf("inspect-host did not emit machine cpu/memory series for phy-host-01: %+v", hostPts)
+	}
+
+	ctrPts := runScript("inspect-container-runtime")
+	if len(ctrPts) != 3 {
+		t.Fatalf("inspect-container-runtime series = %+v, want 3 points (cpu, memory, memory_limit)", ctrPts)
+	}
+
+	appPts := runScript("inspect-app-web", "DOOPS_INSPECT_URLS="+srv.URL+"/ok")
+	if len(appPts) != 2 {
+		t.Fatalf("inspect-app-web series = %+v, want 2 points (error_rate, response_time_ms)", appPts)
+	}
+
+	gpuPts := runScript("gpu-governance")
+	if len(gpuPts) != 1 || gpuPts[0].AssetID != "phy-host-01" || gpuPts[0].Metric != "gpu" || gpuPts[0].DeviceID != gpuUUID || gpuPts[0].Value == nil || math.Abs(*gpuPts[0].Value-76.5) > 0.01 {
+		t.Fatalf("gpu-governance series = %+v, want machine/phy-host-01/gpu/%s=76.5", gpuPts, gpuUUID)
 	}
 }
 

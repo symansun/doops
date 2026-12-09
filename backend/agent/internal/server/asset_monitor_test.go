@@ -111,8 +111,11 @@ func TestAssetMonitorGatewayAndExporter(t *testing.T) {
 	}
 	f.http(t, f.admin, "POST", monitorPath, strings.Replace(rule, `"duration_seconds":1`, `"duration_seconds":0`, 1), 400)
 	write(at+60000, "ok", "1", 400)
-	f.http(t, f.admin, "POST", monitorPath, `{"action":"collect","cluster":"dev","instance":"local","namespace":"orders","samples":[]}`, 400)
-	f.http(t, operator, "POST", monitorPath, `{"action":"collect","cluster":"dev","instance":"local","namespace":"orders"}`, 503)
+	retiredBody := f.http(t, f.admin, "POST", monitorPath, `{"action":"collect","cluster":"dev","instance":"local","namespace":"orders"}`, 400)
+	if !strings.Contains(string(retiredBody), `"native_collect_removed"`) {
+		t.Fatalf("expected native_collect_removed error, got %s", retiredBody)
+	}
+	f.http(t, operator, "POST", monitorPath, `{"action":"collect","cluster":"dev","instance":"local","namespace":"orders"}`, 400)
 	f.http(t, f.admin, "POST", monitorPath, strings.Replace(rule, "local", "never-registered", 1), 404)
 	f.http(t, operator, "GET", monitorPath+"?cluster=dev&instance=local&range=invalid", "", 400)
 	if _, err = f.store.db.Exec(`DELETE FROM grants WHERE user_id=(SELECT user_id FROM tokens WHERE id=?)`, operator.ID); err != nil {
@@ -120,7 +123,7 @@ func TestAssetMonitorGatewayAndExporter(t *testing.T) {
 	}
 	f.http(t, operator, "GET", query, "", 403)
 }
-func TestAssetMonitorNativeTarget(t *testing.T) {
+func TestAssetMonitorNativeCollectRejectedWith400(t *testing.T) {
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
 	ddl, err := os.ReadFile("../../../docs/migrations/asset_monitor.sql")
 	if err != nil {
@@ -129,57 +132,40 @@ func TestAssetMonitorNativeTarget(t *testing.T) {
 	if _, err = f.store.db.Exec(string(ddl)); err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	if err = os.WriteFile(filepath.Join(dir, "kubectl"), []byte(`#!/bin/sh
-[ "$*" = 'top pods --namespace orders' ] || exit 11
-printf 'NAME CPU(cores) MEMORY(bytes)\norder-api 125m 37Mi\n'
-`), 0755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	inventoryTestAgent(t, f, "local")
 	srv := httptest.NewServer(http.HandlerFunc(f.hub.HandleAssetMonitor))
 	defer srv.Close()
 	client := *f
 	client.server = srv
 	op := f.user(t, "sample-pods", ScopeGrant{Cluster: "dev", Instance: "local"})
-	body := `{"action":"collect","cluster":"dev","instance":"local","namespace":"orders"}`
-	client.http(t, op, "POST", monitorPath, body, 200)
-	data := client.http(t, op, "GET", monitorPath+"?cluster=dev&instance=local&type=app&asset_id=order-api&namespace=orders&origin=k8s_top", "", 200)
-	var d struct{ Series []monitorSeries }
-	if err = json.Unmarshal(data, &d); err != nil || len(d.Series) != 2 || *d.Series[0].Latest.Value != 0.125 || *d.Series[1].Latest.Value != 37*1048576 {
-		t.Fatalf("unexpected native series: %s", data)
+	for _, mode := range []string{"", "host", "containers", "apps", "k8s_pods"} {
+		body := `{"action":"collect","cluster":"dev","instance":"local","namespace":"orders"}`
+		if mode != "" {
+			body = fmt.Sprintf(`{"action":"collect","mode":%q,"cluster":"dev","instance":"local"}`, mode)
+		}
+		res := client.http(t, op, "POST", monitorPath, body, 400)
+		if !strings.Contains(string(res), `"native_collect_removed"`) {
+			t.Fatalf("mode %q: expected native_collect_removed, got %s", mode, res)
+		}
 	}
-	client.http(t, op, "POST", monitorPath, strings.Replace(body, "local", "private", 1), 403)
 
-	// Native container runtime collection (docker stats) + memory_limit threshold rule.
-	if err = os.WriteFile(filepath.Join(dir, "docker"), []byte(`#!/bin/sh
-[ "$1" = 'stats' ] || exit 12
-printf '{"Name":"/web-nginx","CPUPerc":"45.00%%","MemUsage":"128MiB / 512MiB"}\n{"Name":"redis-cache","CPUPerc":"5.00%%","MemUsage":"64MiB / 256MiB"}\n'
-`), 0755); err != nil {
-		t.Fatal(err)
-	}
-	cRes := client.http(t, op, "POST", monitorPath, `{"action":"collect","mode":"containers","cluster":"dev","instance":"local"}`, 200)
-	if !strings.Contains(string(cRes), `"runtime":"docker"`) || !strings.Contains(string(cRes), `"accepted":6`) {
-		t.Fatalf("unexpected container collect response: %s", cRes)
-	}
-	cData := client.http(t, op, "GET", monitorPath+"?cluster=dev&instance=local&type=container&asset_id=web-nginx&origin=container_stats", "", 200)
-	var cDetail struct{ Series []monitorSeries }
-	if err = json.Unmarshal(cData, &cDetail); err != nil || len(cDetail.Series) != 3 {
-		t.Fatalf("unexpected container series: %s", cData)
-	}
-	client.http(t, f.admin, "POST", monitorPath, `{"action":"rule","cluster":"dev","instance":"local","type":"container","asset_id":"web-nginx","origin":"container_stats","metric":"memory_limit","threshold":1048576,"duration_seconds":60}`, 200)
-
-	// Native VM / host tunnel collection.
-	hRes := client.http(t, op, "POST", monitorPath, `{"action":"collect","mode":"host","cluster":"dev","instance":"local"}`, 200)
-	var hAccepted struct{ Accepted int }
-	if json.Unmarshal(hRes, &hAccepted) != nil || hAccepted.Accepted < 3 {
-		t.Fatalf("unexpected host collect response: %s", hRes)
-	}
-	hData := client.http(t, op, "GET", monitorPath+"?cluster=dev&instance=local&type=machine&asset_id=local&origin=agent_host", "", 200)
-	var hDetail struct{ Series []monitorSeries }
-	if json.Unmarshal(hData, &hDetail) != nil || len(hDetail.Series) < 3 {
-		t.Fatalf("unexpected host series: %s", hData)
+	// Node info sections vm_metrics / container_metrics / app_metrics must also be rejected on Agent.
+	gw := &Gateway{}
+	for _, section := range []string{"vm_metrics", "container_metrics", "app_metrics"} {
+		var got []byte
+		gw.handleToolNodeInfo(toolInvocation{
+			ctx:   t.Context(),
+			reqID: 1,
+			args:  []byte(fmt.Sprintf(`{"section":%q}`, section)),
+			writeJSON: func(v interface{}) {
+				raw, _ := json.Marshal(v)
+				got = raw
+			},
+			pushProgress: func(notificationEvent) {},
+		})
+		if !strings.Contains(string(got), "unsupported node info section") {
+			t.Fatalf("section %q: expected unsupported node info section, got %s", section, got)
+		}
 	}
 }
 
@@ -472,7 +458,7 @@ func TestAssetMonitorDeleteRuleHTTP(t *testing.T) {
 	}
 }
 
-func TestAssetMonitorNativeCollectBridgesToMonitorSnapshots(t *testing.T) {
+func TestBuildMonitorOverviewDeduplicatesHistoricalNativeAndSkillSnapshots(t *testing.T) {
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
 	ddl, err := os.ReadFile("../../../docs/migrations/asset_monitor.sql")
 	if err != nil {
@@ -481,38 +467,13 @@ func TestAssetMonitorNativeCollectBridgesToMonitorSnapshots(t *testing.T) {
 	if _, err = f.store.db.Exec(string(ddl)); err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	if err = os.WriteFile(filepath.Join(dir, "kubectl"), []byte(`#!/bin/sh
-[ "$*" = 'top pods --namespace orders' ] || exit 11
-printf 'NAME CPU(cores) MEMORY(bytes)\norder-api 250m 64Mi\n'
-`), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(filepath.Join(dir, "docker"), []byte(`#!/bin/sh
-[ "$1" = 'stats' ] || exit 12
-printf '{"Name":"/web-nginx","CPUPerc":"50.00%%","MemUsage":"128MiB / 512MiB"}\n'
-`), 0755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	inventoryTestAgent(t, f, "local")
-	srv := httptest.NewServer(http.HandlerFunc(f.hub.HandleAssetMonitor))
-	defer srv.Close()
-	client := *f
-	client.server = srv
-	op := f.user(t, "bridge-op", ScopeGrant{Cluster: "dev", Instance: "local"})
 
-	// Collect containers and K8s pods via legacy native endpoint; both must bridge into monitor_resource_snapshots.
-	client.http(t, op, "POST", monitorPath, `{"action":"collect","mode":"containers","cluster":"dev","instance":"local"}`, 200)
-	client.http(t, op, "POST", monitorPath, `{"action":"collect","mode":"k8s_pods","cluster":"dev","instance":"local","namespace":"orders"}`, 200)
-
-	// Register a CMDB machine + tag and write an older Skill-First inspect-host
-	// snapshot to verify: (1) host bridge inherits CMDB capacity/tags and derives
-	// warning status on high utilization, (2) BuildMonitorOverview deduplicates
-	// Skill-First vs native host rows for the same target without double-counting,
-	// and (3) native k8s_pods namespace rollup lands in asset_kind="app" (not "k8s").
+	// Verify BuildMonitorOverview still renders historical snapshots and deduplicates
+	// Skill-First vs historical native host rows for the same target without double-counting.
 	nowMs := time.Now().UnixMilli()
-	vCPU, vMem, vDiskTot, vDiskUsed, vNet, vLat, vErr := 7.2, float64(8<<30), float64(100<<30), float64(90<<30), 2048.0, 12.5, 0.0
+	vCPU, vCPU8, vCPUPct, vMem, vMemTot16, vMemPct50, vDiskTot, vDiskUsed, vDiskPct90, vNet, vLat, vErr := 7.2, 8.0, 90.0, float64(8<<30), float64(16<<30), 50.0, float64(100<<30), float64(90<<30), 90.0, 2048.0, 12.5, 0.0
+	contMem, contMemTot, contMemPct, podCPU, podMem := float64(128<<20), float64(512<<20), 25.0, 0.25, float64(64<<20)
 	tx, err := f.store.db.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -527,41 +488,111 @@ printf '{"Name":"/web-nginx","CPUPerc":"50.00%%","MemUsage":"128MiB / 512MiB"}\n
 		t.Fatal(err)
 	}
 	olderCores, olderUsed, olderMemTot := 8.0, 2.0, float64(16<<30)
-	if err := insertMonitorResourceSnapshot(t.Context(), tx, "run-older", monitorResourceSnapshot{
-		Cluster:          "dev",
-		Instance:         "local",
-		AssetID:          "inspect-host",
-		AssetName:        "local (inspect-host)",
-		AssetKind:        "skill",
-		Strategy:         "skill:inspect-host",
-		CollectorMethod:  "agent_skill",
-		CollectedAtMs:    nowMs - 30_000,
-		Status:           "ok",
-		CPUCores:         &olderUsed,
-		CPUTotalCores:    &olderCores,
-		MemoryTotalBytes: &olderMemTot,
-		Tags:             []string{},
-		Details:          map[string]any{"source": "inspection_metrics"},
-	}); err != nil {
-		tx.Rollback()
-		t.Fatal(err)
-	}
-	if err := bridgeNativeMonitorCollectToSnapshots(t.Context(), tx, monitorRequest{Cluster: "dev", Instance: "local"}, "host", []monitorInput{
-		{monitorAsset: monitorAsset{Type: "machine", AssetID: "vm-01"}, Metric: "cpu", Unit: "cores", monitorPoint: monitorPoint{At: nowMs, Status: "ok", Value: &vCPU}},
-		{monitorAsset: monitorAsset{Type: "machine", AssetID: "vm-01"}, Metric: "memory", Unit: "bytes", monitorPoint: monitorPoint{At: nowMs, Status: "ok", Value: &vMem}},
-		{DeviceID: "/", monitorAsset: monitorAsset{Type: "machine", AssetID: "vm-01"}, Metric: "storage_total", Unit: "bytes", monitorPoint: monitorPoint{At: nowMs, Status: "ok", Value: &vDiskTot}},
-		{DeviceID: "/", monitorAsset: monitorAsset{Type: "machine", AssetID: "vm-01"}, Metric: "storage", Unit: "bytes", monitorPoint: monitorPoint{At: nowMs, Status: "ok", Value: &vDiskUsed}},
-		{DeviceID: "eth0", monitorAsset: monitorAsset{Type: "machine", AssetID: "vm-01"}, Metric: "network", Unit: "bytes/s", monitorPoint: monitorPoint{At: nowMs, Status: "ok", Value: &vNet}},
-	}, ""); err != nil {
-		tx.Rollback()
-		t.Fatalf("bridge host snapshot: %v", err)
-	}
-	if err := bridgeNativeMonitorCollectToSnapshots(t.Context(), tx, monitorRequest{Cluster: "dev", Instance: "local"}, "apps", []monitorInput{
-		{monitorAsset: monitorAsset{Type: "app", AssetID: "portal.local"}, Metric: "response_time_ms", Unit: "ms", monitorPoint: monitorPoint{At: nowMs, Status: "ok", Value: &vLat}},
-		{monitorAsset: monitorAsset{Type: "app", AssetID: "portal.local"}, Metric: "error_rate", Unit: "%", monitorPoint: monitorPoint{At: nowMs, Status: "ok", Value: &vErr}},
-	}, ""); err != nil {
-		tx.Rollback()
-		t.Fatalf("bridge app snapshot: %v", err)
+	for _, snap := range []struct {
+		runID string
+		rec   monitorResourceSnapshot
+	}{
+		{
+			runID: "run-older",
+			rec: monitorResourceSnapshot{
+				Cluster:          "dev",
+				Instance:         "local",
+				AssetID:          "inspect-host",
+				AssetName:        "local (inspect-host)",
+				AssetKind:        "skill",
+				Strategy:         "skill:inspect-host",
+				CollectorMethod:  "agent_skill",
+				CollectedAtMs:    nowMs - 30_000,
+				Status:           "ok",
+				CPUCores:         &olderUsed,
+				CPUTotalCores:    &olderCores,
+				MemoryTotalBytes: &olderMemTot,
+				Tags:             []string{},
+				Details:          map[string]any{"source": "inspection_metrics"},
+			},
+		},
+		{
+			rec: monitorResourceSnapshot{
+				Cluster:          "dev",
+				Instance:         "local",
+				AssetID:          "local:containers",
+				AssetName:        "local 容器 (docker)",
+				AssetKind:        "container",
+				Strategy:         "container_stats",
+				CollectorMethod:  "container_stats",
+				CollectedAtMs:    nowMs,
+				Status:           "ok",
+				MemoryUsedBytes:  &contMem,
+				MemoryTotalBytes: &contMemTot,
+				MemoryPercent:    &contMemPct,
+				Tags:             []string{},
+				Details:          map[string]any{"source": "asset_monitor_collect"},
+			},
+		},
+		{
+			rec: monitorResourceSnapshot{
+				Cluster:         "dev",
+				Instance:        "local",
+				AssetID:         "k8s-ns:orders",
+				AssetName:       "dev/orders Pods",
+				AssetKind:       "app",
+				Strategy:        "k8s_top",
+				CollectorMethod: "k8s_api",
+				CollectedAtMs:   nowMs,
+				Status:          "ok",
+				CPUCores:        &podCPU,
+				MemoryUsedBytes: &podMem,
+				Tags:            []string{},
+				Details:         map[string]any{"source": "asset_monitor_collect", "namespace": "orders", "pod_count": 1},
+			},
+		},
+		{
+			rec: monitorResourceSnapshot{
+				Cluster:          "dev",
+				Instance:         "local",
+				AssetID:          "vm-01",
+				AssetName:        "业务节点 01",
+				AssetKind:        "vm",
+				Strategy:         "agent_host",
+				CollectorMethod:  "agent_host",
+				CollectedAtMs:    nowMs,
+				Status:           "warning",
+				CPUCores:         &vCPU,
+				CPUTotalCores:    &vCPU8,
+				CPUPercent:       &vCPUPct,
+				MemoryUsedBytes:  &vMem,
+				MemoryTotalBytes: &vMemTot16,
+				MemoryPercent:    &vMemPct50,
+				DiskTotalBytes:   &vDiskTot,
+				DiskUsedBytes:    &vDiskUsed,
+				DiskPercent:      &vDiskPct90,
+				NetBytesPerSec:   &vNet,
+				Tags:             []string{"env=prod"},
+				Details:          map[string]any{"source": "asset_monitor_collect"},
+			},
+		},
+		{
+			rec: monitorResourceSnapshot{
+				Cluster:         "dev",
+				Instance:        "local",
+				AssetID:         "portal.local",
+				AssetName:       "portal.local",
+				AssetKind:       "app",
+				Strategy:        "app_probe",
+				CollectorMethod: "app_probe",
+				CollectedAtMs:   nowMs,
+				Status:          "ok",
+				ResponseTimeMs:  &vLat,
+				ErrorRate:       &vErr,
+				Tags:            []string{},
+				Details:         map[string]any{"source": "asset_monitor_collect"},
+			},
+		},
+	} {
+		if err := insertMonitorResourceSnapshot(t.Context(), tx, snap.runID, snap.rec); err != nil {
+			tx.Rollback()
+			t.Fatal(err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)

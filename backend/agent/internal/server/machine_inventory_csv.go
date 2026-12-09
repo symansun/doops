@@ -28,7 +28,7 @@ const (
 
 var errInventoryInsertSkipped = errors.New("inventory insert did not create a row")
 
-var errMachineLoginCredentials = machineInventoryProblem{http.StatusUnprocessableEntity, "machine_login_credentials_not_supported", "machine_metadata accepts metadata only; use machine_and_credentials with username and password columns"}
+var errMachineLoginCredentials = machineInventoryProblem{http.StatusUnprocessableEntity, "machine_login_credentials_not_supported", "machine_metadata accepts metadata only; manage SSH credentials via /v1/credentials and action=bind_credential"}
 
 // Match entire header names only. Other unknown columns keep the CSV header error.
 var inventoryLoginHeader = regexp.MustCompile(`(?i)^(?:(?:(?:ssh|server|host|machine)[ _-]?)?(?:(?:login|initial)[ _-]?)?(?:(?:user|account)(?:[ _-]?name)?|password|passwd|pwd)|login(?:[ _-]?name)?|` +
@@ -48,10 +48,8 @@ type inventoryRowResult struct {
 	CredentialStatus string `json:"credential_status,omitempty"`
 }
 type inventoryCSVRow struct {
-	machine            machineInventoryInput
-	result             inventoryRowResult
-	username, password string
-	referenceOnly      bool
+	machine machineInventoryInput
+	result  inventoryRowResult
 }
 type inventoryBatchContent struct {
 	PreviewToken string               `json:"preview_token,omitempty"`
@@ -115,7 +113,38 @@ func decodeInventoryReceipt(receipt, batchID string, attemptID int64) (inventory
 	return inventoryBatch{}, errors.New("invalid stored machine import scope or credential result")
 }
 
-func parseInventoryCSV(text string, withLogins bool) ([]inventoryCSVRow, error) {
+func hasInventoryCredentialRows(rows []inventoryRowResult) bool {
+	for _, row := range rows {
+		if row.CredentialStatus != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func validMachineLoginReceipt(result inventoryCredentialResult, rows []inventoryRowResult) bool {
+	if result.Status != "saved" || result.Expected == nil || result.Existing == nil {
+		return false
+	}
+	var saved, existing int
+	for _, row := range rows {
+		if row.Status != "imported" && row.Status != "duplicate" {
+			return false
+		}
+		switch row.CredentialStatus {
+		case "saved":
+			saved++
+		case "existing":
+			existing++
+		case "duplicate":
+		default:
+			return false
+		}
+	}
+	return saved+existing > 0 && saved == result.Saved && saved == *result.Expected && existing == *result.Existing
+}
+
+func parseInventoryCSV(text string) ([]inventoryCSVRow, error) {
 	if len(text) > inventoryCSVBytes {
 		return nil, machineInventoryProblem{http.StatusRequestEntityTooLarge, "csv_too_large", "csv exceeds 1 MiB"}
 	}
@@ -125,32 +154,22 @@ func parseInventoryCSV(text string, withLogins bool) ([]inventoryCSVRow, error) 
 		return nil, machineBadRequest("invalid_csv_header", "csv requires a valid header")
 	}
 	for _, col := range header {
-		if !withLogins && inventoryLoginHeader.MatchString(strings.TrimSpace(col)) {
+		if inventoryLoginHeader.MatchString(strings.TrimSpace(col)) {
 			return nil, errMachineLoginCredentials
 		}
 	}
 	seen := map[string]bool{}
 	for _, col := range header {
-		loginColumn := withLogins && (col == "username" || col == "password")
-		if (!slices.Contains(inventoryCSVColumns, col) && !loginColumn) || seen[col] {
+		if !slices.Contains(inventoryCSVColumns, col) || seen[col] {
 			return nil, machineBadRequest("invalid_csv_header", "csv header contains an unknown or repeated column")
 		}
 		seen[col] = true
 	}
-	required := inventoryCSVColumns[:3]
-	if withLogins {
-		required = []string{"asset_id"}
-		if !seen["username"] || !seen["password"] {
-			return nil, machineInventoryProblem{http.StatusUnprocessableEntity, "machine_login_required", "machine_and_credentials requires username and password columns"}
-		}
-	}
-	for _, col := range required {
+	for _, col := range inventoryCSVColumns[:3] {
 		if !seen[col] {
 			return nil, machineBadRequest("invalid_csv_header", "csv header requires column "+col)
 		}
 	}
-	passwordColumn := slices.Index(header, "password")
-	var sourceLines []string
 	var rows []inventoryCSVRow
 	for {
 		record, err := reader.Read()
@@ -168,23 +187,8 @@ func parseInventoryCSV(text string, withLogins bool) ([]inventoryCSVRow, error) 
 			return nil, machineInventoryProblem{http.StatusRequestEntityTooLarge, "too_many_csv_rows", "csv exceeds 2000 data rows"}
 		}
 		line, _ := reader.FieldPos(0)
-		row := inventoryCSVFields(header, record, withLogins)
+		row := inventoryCSVFields(header, record)
 		row.result.Line = line
-		// encoding/csv normalizes CRLF inside quoted fields. A password must
-		// retain the original bytes even when the CSV uses mixed line endings.
-		if strings.Contains(row.password, "\n") {
-			if sourceLines == nil {
-				sourceLines = strings.Split(text, "\n")
-			}
-			start, _ := reader.FieldPos(passwordColumn)
-			parts := strings.Split(row.password, "\n")
-			for i := 0; i < len(parts)-1; i++ {
-				if strings.HasSuffix(sourceLines[start-1+i], "\r") {
-					parts[i] += "\r"
-				}
-			}
-			row.password = strings.Join(parts, "\n")
-		}
 		rows = append(rows, row)
 	}
 	if len(rows) == 0 {
@@ -193,20 +197,13 @@ func parseInventoryCSV(text string, withLogins bool) ([]inventoryCSVRow, error) 
 	return rows, nil
 }
 
-func inventoryCSVFields(header, record []string, withLogins bool) inventoryCSVRow {
-	row := inventoryCSVRow{referenceOnly: withLogins}
+func inventoryCSVFields(header, record []string) inventoryCSVRow {
+	var row inventoryCSVRow
 	m := &row.machine
 	var issue *machineInventoryProblem
 	for i, col := range header {
 		v := record[i]
-		if col != "asset_id" && col != "username" && col != "password" && v != "" {
-			row.referenceOnly = false
-		}
 		switch col {
-		case "username":
-			row.username = v
-		case "password":
-			row.password = v
 		case "asset_id":
 			m.AssetID = v
 		case "name":
@@ -251,7 +248,7 @@ func inventoryCSVFields(header, record []string, withLogins bool) inventoryCSVRo
 	if safeMachineID(m.AssetID) {
 		row.result.AssetID = m.AssetID
 	}
-	if issue == nil && (!row.referenceOnly || row.result.AssetID == "") {
+	if issue == nil {
 		issue = m.validate()
 	}
 	if issue != nil {
@@ -294,7 +291,7 @@ func classifyInventoryRows(tx *sql.Tx, rows []inventoryCSVRow) error {
 	conflicts := map[string]string{}
 	for i, row := range rows {
 		id := row.result.AssetID
-		if id == "" || row.referenceOnly {
+		if id == "" {
 			continue
 		}
 		j, ok := first[id]
@@ -316,7 +313,7 @@ func classifyInventoryRows(tx *sql.Tx, rows []inventoryCSVRow) error {
 			row := &rows[i]
 			m := row.machine
 			result := &row.result
-			if field := conflicts[result.AssetID]; !row.referenceOnly && field != "" {
+			if field := conflicts[result.AssetID]; field != "" {
 				result.Status, result.Code, result.Field, result.Message = "error", "batch_asset_conflict", field, "conflicting "+field+" for this asset_id; resolve all rows for this identifier"
 			}
 			if m.Kind != kind || result.Status == "error" {
@@ -420,9 +417,8 @@ func importInventoryRows(tx *sql.Tx, rows []inventoryCSVRow) error {
 	return nil
 }
 
-func (s *GatewayStore) runInventoryBatch(tx *sql.Tx, req machineInventoryRequest, auditID int64, auth TokenAuth) (inventoryBatch, error) {
-	withLogins := req.Scope != nil && *req.Scope == machineLoginScope
-	rows, err := parseInventoryCSV(*req.CSV, withLogins)
+func (s *GatewayStore) runInventoryBatch(tx *sql.Tx, req machineInventoryRequest, auditID int64) (inventoryBatch, error) {
+	rows, err := parseInventoryCSV(*req.CSV)
 	if err != nil {
 		return inventoryBatch{}, err
 	}
@@ -436,28 +432,15 @@ func (s *GatewayStore) runInventoryBatch(tx *sql.Tx, req machineInventoryRequest
 	if err := classifyInventoryRows(tx, rows); err != nil {
 		return inventoryBatch{}, err
 	}
-	var batch inventoryBatch
-	var token string
-	if withLogins {
-		batch, token, err = s.planMachineLoginBatch(tx, *req.CSV, rows)
-		if err != nil {
-			return inventoryBatch{}, err
-		}
-	} else {
-		batch = metadataBatch(inventoryBatchContent{BatchID: inventoryBatchID(*req.CSV)})
-		token = inventoryPreviewToken(batch.BatchID, rows)
-	}
+	batch := metadataBatch(inventoryBatchContent{BatchID: inventoryBatchID(*req.CSV)})
+	token := inventoryPreviewToken(batch.BatchID, rows)
 	if confirmation == nil {
 		batch.PreviewToken = token
 	} else {
 		if *confirmation != token {
 			return inventoryBatch{}, machineInventoryProblem{http.StatusConflict, "preview_stale", "preview changed; preview the CSV again before confirming"}
 		}
-		if withLogins {
-			if err := s.importMachineLoginBatch(tx, rows, &batch.CredentialResult, auth); err != nil {
-				return inventoryBatch{}, err
-			}
-		} else if err := importInventoryRows(tx, rows); err != nil {
+		if err := importInventoryRows(tx, rows); err != nil {
 			return inventoryBatch{}, err
 		}
 	}

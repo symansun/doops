@@ -75,7 +75,10 @@ func readInventoryRequest(w http.ResponseWriter, r *http.Request) (machineInvent
 			return req, machineBadRequest("invalid_revision", "expected_revision is only valid for update")
 		}
 	case "preview", "import":
-		if req.Scope != nil && *req.Scope != machineMetadataScope && *req.Scope != machineLoginScope {
+		if req.Scope != nil && *req.Scope == machineLoginScope {
+			return req, machineBadRequest("machine_login_import_retired", "machine_and_credentials import is retired; create a managed opaque credential and bind it via action=bind_credential")
+		}
+		if req.Scope != nil && *req.Scope != machineMetadataScope {
 			return req, machineBadRequest("invalid_inventory_request", "unknown machine import scope")
 		}
 		if req.CSV == nil || req.Machine != nil || req.ExpectedRevision != nil {
@@ -454,7 +457,7 @@ func (s *GatewayStore) applyMachineInventory(ctx context.Context, auth TokenAuth
 		finish.CommandSummary = "asset_id=" + m.AssetID
 		result = map[string]any{"machine": m}
 	} else {
-		batch, err := s.runInventoryBatch(tx, req, auditID, auth)
+		batch, err := s.runInventoryBatch(tx, req, auditID)
 		if err != nil {
 			return nil, err
 		}

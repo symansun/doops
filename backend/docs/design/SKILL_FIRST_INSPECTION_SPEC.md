@@ -258,7 +258,7 @@ Skill 是巡检能力的唯一入口，所以「这次到底跑了什么」必�
 }
 ```
 
-- `series_points[]`（可选）与**内置 Skill 物理量自动桥接**：产物可通过顶层 `series_points[]` 按 `MonitorInspectSeriesPoint` 契约显式声明资产指标点；同时 Gateway 持久化层还会对 `inspect-host`（CPU 核数、内存字节、物理网卡吞吐、非共享挂载点容量、带 `GPU-<uuid>` 的 GPU 利用率）、`inspect-container-runtime`（容器 CPU/内存/内存上限）、`inspect-k8s-cluster`（节点 CPU/内存与按命名空间隔离的 Top 40 Pod CPU/内存）与 `inspect-app-web`（由资源目录自动注入 `DOOPS_INSPECT_URLS` 探测的站点响应时间与错误率）的真实物理量字段自动投影桥接（显式 `series_points[]` 同键优先，不覆盖）。所有点位统一经 `/v1/assets/monitor` 同一套校验（指标白名单 + 固定单位 + `device_id` 形态 + `at_ms` 不晚于当前）写入 `asset_monitor_series` / `asset_monitor_samples` 并参与 `asset_monitor_rules` 阈值告警判定；不合法点位静默丢弃，单项产物最多取前 200 条。
+- `series[]`（推荐，通用声明式物理量通道）与 `series_points[]`（可选）：内置与自定义 Skill 统一通过顶层 `series[]`（`EvidenceEnvelope.series[]`：`asset_type`、`asset_id`、`namespace`、`origin`、`metric`、`device_id`、`value`；当 `asset_type == "machine"` 且 `asset_id == ""` 时自动关联 CMDB 绑定的主机 `asset_id`）输出真实物理量指标（`inspect-host` 的 CPU 核数/内存字节/物理网卡吞吐/去重挂载点容量/GPU 利用率、`gpu-governance` 的 GPU 利用率、`inspect-container-runtime` 的容器 CPU/内存/内存上限、`inspect-k8s-cluster` 的节点/命名空间/Top 40 Pod CPU 与内存、`inspect-app-web` 的站点响应时间与错误率）；Gateway `deriveArtifactSeriesPoints` 仅消费通用 `series[]`（零领域专属结构体分支），显式 `series_points[]` 同键优先不覆盖。所有点位统一经 `/v1/assets/monitor` 同一套校验（指标白名单 + 固定单位 + `device_id` 形态 + `at_ms` 不晚于当前）写入 `asset_monitor_series` / `asset_monitor_samples` 并参与 `asset_monitor_rules` 阈值告警判定；不合法点位静默丢弃，单项产物最多取前 200 条。
 
 ### 4.2 通用异构指标时序表（`inspection_metric_points`）
 

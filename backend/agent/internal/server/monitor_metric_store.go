@@ -11,11 +11,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"net/url"
-	"path"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -39,9 +36,17 @@ var monitorMetricKeyPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,63}$
 // fallbackTopLevelMetricKeys are protocol/control fields of the optional
 // artifact JSON envelope (see spec §4.1). They are never treated as metrics.
 var fallbackTopLevelMetricKeys = map[string]bool{
+	"version":       true,
+	"source":        true,
+	"subject":       true,
+	"collected_at":  true,
 	"status":        true,
 	"summary":       true,
 	"metrics":       true,
+	"series":        true,
+	"findings":      true,
+	"inventory":     true,
+	"ui_hints":      true,
 	"checks":        true,
 	"charts":        true,
 	"details":       true,
@@ -306,33 +311,6 @@ func extractArtifactSeriesPoints(raw json.RawMessage) []api.MonitorInspectSeries
 	return top.SeriesPoints
 }
 
-var artifactByteSizePattern = regexp.MustCompile(`(?i)^\s*([0-9]+(?:\.[0-9]+)?)\s*(b|kib|mib|gib|tib|kb|mb|gb|tb|k|m|g|t)?\s*$`)
-
-func parseArtifactByteSize(raw string) (float64, bool) {
-	m := artifactByteSizePattern.FindStringSubmatch(strings.TrimSpace(raw))
-	if m == nil {
-		return 0, false
-	}
-	val, err := strconv.ParseFloat(m[1], 64)
-	if err != nil || math.IsNaN(val) || math.IsInf(val, 0) || val < 0 {
-		return 0, false
-	}
-	switch strings.ToLower(m[2]) {
-	case "", "b":
-		return val, true
-	case "k", "kb", "kib":
-		return val * 1024, true
-	case "m", "mb", "mib":
-		return val * 1024 * 1024, true
-	case "g", "gb", "gib":
-		return val * 1024 * 1024 * 1024, true
-	case "t", "tb", "tib":
-		return val * 1024 * 1024 * 1024 * 1024, true
-	default:
-		return 0, false
-	}
-}
-
 func sanitizeDerivedAssetID(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -398,84 +376,13 @@ func deriveArtifactSeriesPoints(item monitorRunItemRecord, collectedAtMs int64, 
 	}
 
 	var parsed struct {
-		Metrics []struct {
-			Key   string `json:"key"`
-			Value any    `json:"value"`
-		} `json:"metrics"`
-		Series []struct {
-			AssetType string   `json:"asset_type"`
-			AssetID   string   `json:"asset_id"`
-			Namespace string   `json:"namespace"`
-			Origin    string   `json:"origin"`
-			Metric    string   `json:"metric"`
-			DeviceID  string   `json:"device_id"`
-			Value     *float64 `json:"value"`
-		} `json:"series"`
-		Mounts []struct {
-			Mount        string   `json:"mount"`
-			TotalGiB     *float64 `json:"total_gib"`
-			UsedGiB      *float64 `json:"used_gib"`
-			SharedVolume bool     `json:"shared_volume"`
-		} `json:"mounts"`
-		NetworkInterfaces []struct {
-			Interface   string   `json:"interface"`
-			RxBytesPerS *float64 `json:"rx_bytes_per_sec"`
-			TxBytesPerS *float64 `json:"tx_bytes_per_sec"`
-			Virtual     bool     `json:"virtual"`
-		} `json:"network_interfaces"`
-		GPUs []struct {
-			UUID    string   `json:"uuid"`
-			UtilPct *float64 `json:"util_pct"`
-		} `json:"gpus"`
-		Containers []struct {
-			Name          string   `json:"name"`
-			CPUPercent    *float64 `json:"cpu_percent"`
-			MemPercent    *float64 `json:"mem_percent"`
-			MemUsage      string   `json:"mem_usage"`
-			MemLimitBytes *float64 `json:"mem_limit_bytes"`
-		} `json:"containers"`
-		NodeUsage []struct {
-			Node          string   `json:"node"`
-			CPUMillicores *float64 `json:"cpu_millicores"`
-			MemoryBytes   *float64 `json:"memory_bytes"`
-		} `json:"node_usage"`
-		PodUsage []struct {
-			Namespace     string   `json:"namespace"`
-			Pod           string   `json:"pod"`
-			CPUMillicores *float64 `json:"cpu_millicores"`
-			MemoryBytes   *float64 `json:"memory_bytes"`
-		} `json:"pod_usage"`
-		NamespaceUsage []struct {
-			Namespace     string   `json:"namespace"`
-			CPUMillicores *float64 `json:"cpu_millicores"`
-			MemoryBytes   *float64 `json:"memory_bytes"`
-		} `json:"namespace_usage"`
-		Endpoints []struct {
-			URL        string   `json:"url"`
-			StatusCode int      `json:"status_code"`
-			LatencyMs  *float64 `json:"latency_ms"`
-			Error      string   `json:"error"`
-		} `json:"endpoints"`
+		Series []api.EvidenceSeriesPoint `json:"series"`
 	}
-	if err := json.Unmarshal(item.ArtifactJSON, &parsed); err != nil {
+	if err := json.Unmarshal(item.ArtifactJSON, &parsed); err != nil || len(parsed.Series) == 0 {
 		return nil
 	}
 
-	metricVals := make(map[string]float64, len(parsed.Metrics))
-	for _, m := range parsed.Metrics {
-		if v, ok := monitorNumericValue(m.Value); ok {
-			metricVals[strings.TrimSpace(m.Key)] = v
-		}
-	}
-	hasHostMetrics := false
-	for _, key := range []string{"cpu_cores", "cpu_total_cores", "cpu_percent", "memory_used_bytes", "net_bytes_per_sec"} {
-		if _, ok := metricVals[key]; ok {
-			hasHostMetrics = true
-			break
-		}
-	}
-
-	out := make([]api.MonitorInspectSeriesPoint, 0, 16)
+	out := make([]api.MonitorInspectSeriesPoint, 0, min(len(parsed.Series), maxArtifactSeriesPointsPerItem))
 	appendOK := func(assetType, assetID, ns, origin, metric, deviceID string, val float64) {
 		if len(out) >= maxArtifactSeriesPointsPerItem {
 			return
@@ -502,7 +409,6 @@ func deriveArtifactSeriesPoints(item monitorRunItemRecord, collectedAtMs int64, 
 		})
 	}
 
-	// 0) Generic declarative series envelope (preferred for all new Skills).
 	type genericSeriesDedupKey struct {
 		assetType, assetID, ns, origin, metric, deviceID string
 	}
@@ -535,174 +441,6 @@ func deriveArtifactSeriesPoints(item monitorRunItemRecord, collectedAtMs int64, 
 		}
 		seenGenericSeries[dedupKey] = true
 		appendOK(assetType, assetID, ns, origin, metric, deviceID, *p.Value)
-	}
-
-	// FROZEN LEGACY EXTRACTORS (RFC Phase 1): do not add new domain-specific structs/loops here; emit generic series[] instead.
-	// 1) Host metrics (inspect-host or any artifact with host physical units).
-	if hostID != "" && (hasHostMetrics || len(parsed.Mounts) > 0 || len(parsed.NetworkInterfaces) > 0 || len(parsed.GPUs) > 0) {
-		if cores, ok := metricVals["cpu_cores"]; ok && cores >= 0 {
-			appendOK("machine", hostID, "", "agent_host", "cpu", "", cores)
-		} else if totalCores, okT := metricVals["cpu_total_cores"]; okT && totalCores > 0 {
-			if cpuPct, okP := metricVals["cpu_percent"]; okP && cpuPct >= 0 {
-				appendOK("machine", hostID, "", "agent_host", "cpu", "", math.Round(totalCores*cpuPct)/100.0)
-			}
-		}
-		if memUsed, ok := metricVals["memory_used_bytes"]; ok && memUsed >= 0 {
-			appendOK("machine", hostID, "", "agent_host", "memory", "", memUsed)
-		}
-		wroteNIC := false
-		for _, nic := range parsed.NetworkInterfaces {
-			if nic.Virtual || !monitorInterface.MatchString(nic.Interface) {
-				continue
-			}
-			var bps float64
-			if nic.RxBytesPerS != nil && *nic.RxBytesPerS >= 0 {
-				bps += *nic.RxBytesPerS
-			}
-			if nic.TxBytesPerS != nil && *nic.TxBytesPerS >= 0 {
-				bps += *nic.TxBytesPerS
-			}
-			if nic.RxBytesPerS != nil || nic.TxBytesPerS != nil {
-				appendOK("machine", hostID, "", "agent_host", "network", nic.Interface, bps)
-				wroteNIC = true
-			}
-		}
-		if !wroteNIC {
-			if netBps, ok := metricVals["net_bytes_per_sec"]; ok && netBps >= 0 {
-				appendOK("machine", hostID, "", "agent_host", "network", "", netBps)
-			}
-		}
-		const gib = 1024.0 * 1024.0 * 1024.0
-		seenMounts := map[string]bool{}
-		for _, m := range parsed.Mounts {
-			if m.SharedVolume || m.TotalGiB == nil || *m.TotalGiB <= 0 {
-				continue
-			}
-			cleanMount := path.Clean(strings.TrimSpace(m.Mount))
-			if !strings.HasPrefix(cleanMount, "/") || seenMounts[cleanMount] {
-				continue
-			}
-			seenMounts[cleanMount] = true
-			totalBytes := math.Round(*m.TotalGiB * gib)
-			appendOK("machine", hostID, "", "agent_host", "storage_total", cleanMount, totalBytes)
-			if m.UsedGiB != nil && *m.UsedGiB >= 0 {
-				usedBytes := math.Round(*m.UsedGiB * gib)
-				availBytes := totalBytes - usedBytes
-				if availBytes < 0 {
-					availBytes = 0
-				}
-				appendOK("machine", hostID, "", "agent_host", "storage", cleanMount, usedBytes)
-				appendOK("machine", hostID, "", "agent_host", "storage_available", cleanMount, availBytes)
-			}
-		}
-		for _, g := range parsed.GPUs {
-			if g.UtilPct != nil && monitorGPUUUID.MatchString(strings.TrimSpace(g.UUID)) {
-				appendOK("machine", hostID, "", "agent_host", "gpu", strings.TrimSpace(g.UUID), *g.UtilPct)
-			}
-		}
-	}
-
-	// 2) Container runtime metrics (inspect-container-runtime).
-	seenContainers := map[string]bool{}
-	for _, c := range parsed.Containers {
-		cid := sanitizeDerivedAssetID(c.Name)
-		if cid == "" || seenContainers[cid] {
-			continue
-		}
-		seenContainers[cid] = true
-		if c.CPUPercent != nil && *c.CPUPercent >= 0 {
-			appendOK("container", cid, "", "container_stats", "cpu", "", *c.CPUPercent/100.0)
-		}
-		var usedBytes *float64
-		if left, _, ok := strings.Cut(c.MemUsage, "/"); ok {
-			if b, okB := parseArtifactByteSize(left); okB {
-				usedBytes = &b
-			}
-		}
-		if usedBytes == nil && c.MemPercent != nil && c.MemLimitBytes != nil && *c.MemLimitBytes > 0 && *c.MemPercent >= 0 {
-			b := (*c.MemPercent / 100.0) * (*c.MemLimitBytes)
-			usedBytes = &b
-		}
-		if usedBytes != nil {
-			appendOK("container", cid, "", "container_stats", "memory", "", *usedBytes)
-		}
-		if c.MemLimitBytes != nil && *c.MemLimitBytes >= 0 {
-			appendOK("container", cid, "", "container_stats", "memory_limit", "", *c.MemLimitBytes)
-		}
-	}
-
-	// 3) K8s node usage (inspect-k8s-cluster).
-	seenNodes := map[string]bool{}
-	for _, n := range parsed.NodeUsage {
-		nid := sanitizeDerivedAssetID(n.Node)
-		if nid == "" || seenNodes[nid] {
-			continue
-		}
-		seenNodes[nid] = true
-		if n.CPUMillicores != nil && *n.CPUMillicores >= 0 {
-			appendOK("machine", nid, "", "k8s_top", "cpu", "", *n.CPUMillicores/1000.0)
-		}
-		if n.MemoryBytes != nil && *n.MemoryBytes >= 0 {
-			appendOK("machine", nid, "", "k8s_top", "memory", "", *n.MemoryBytes)
-		}
-	}
-
-	// 3b) K8s Pod usage (inspect-k8s-cluster).
-	seenPods := map[string]bool{}
-	for _, p := range parsed.PodUsage {
-		ns := strings.TrimSpace(p.Namespace)
-		pid := sanitizeDerivedAssetID(p.Pod)
-		if ns == "" || !inventoryNamespacePattern.MatchString(ns) || pid == "" {
-			continue
-		}
-		key := ns + "/" + pid
-		if seenPods[key] {
-			continue
-		}
-		seenPods[key] = true
-		if p.CPUMillicores != nil && *p.CPUMillicores >= 0 {
-			appendOK("app", pid, ns, "k8s_top", "cpu", "", *p.CPUMillicores/1000.0)
-		}
-		if p.MemoryBytes != nil && *p.MemoryBytes >= 0 {
-			appendOK("app", pid, ns, "k8s_top", "memory", "", *p.MemoryBytes)
-		}
-	}
-	// 3c) K8s Namespace usage (inspect-k8s-cluster).
-	seenNamespaces := map[string]bool{}
-	for _, n := range parsed.NamespaceUsage {
-		ns := strings.TrimSpace(n.Namespace)
-		if ns == "" || !inventoryNamespacePattern.MatchString(ns) || seenNamespaces[ns] {
-			continue
-		}
-		seenNamespaces[ns] = true
-		if n.CPUMillicores != nil && *n.CPUMillicores >= 0 {
-			appendOK("namespace", ns, ns, "k8s_top", "cpu", "", *n.CPUMillicores/1000.0)
-		}
-		if n.MemoryBytes != nil && *n.MemoryBytes >= 0 {
-			appendOK("namespace", ns, ns, "k8s_top", "memory", "", *n.MemoryBytes)
-		}
-	}
-
-	// 4) Web/app HTTP probes (inspect-app-web).
-	seenApps := map[string]bool{}
-	for _, ep := range parsed.Endpoints {
-		u, err := url.Parse(strings.TrimSpace(ep.URL))
-		if err != nil || u.Host == "" {
-			continue
-		}
-		aid := sanitizeDerivedAssetID(u.Host)
-		if aid == "" || seenApps[aid] {
-			continue
-		}
-		seenApps[aid] = true
-		errRate := 0.0
-		if strings.TrimSpace(ep.Error) != "" || ep.StatusCode >= 400 || ep.StatusCode == 0 {
-			errRate = 100.0
-		}
-		appendOK("app", aid, "", "app_probe", "error_rate", "", errRate)
-		if ep.LatencyMs != nil && *ep.LatencyMs >= 0 && strings.TrimSpace(ep.Error) == "" && ep.StatusCode > 0 {
-			appendOK("app", aid, "", "app_probe", "response_time_ms", "", *ep.LatencyMs)
-		}
 	}
 
 	return out

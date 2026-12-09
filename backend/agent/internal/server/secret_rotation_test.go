@@ -123,9 +123,7 @@ func seedRotationPayloads(t *testing.T, store *GatewayStore) rotationSeed {
 			assetID: asset, username: "deploy-" + strconv.Itoa(i),
 			password: rotationCanary + "-vault-" + strconv.Itoa(i),
 		}
-		if err := store.storeMachineLogin(tx, row.assetID, row.username, row.password, TokenAuth{UserID: owner.ID}); err != nil {
-			t.Fatalf("store machine login: %v", err)
-		}
+		seedLegacyMachineLoginForTest(t, store, tx, row.assetID, row.username, row.password, owner.ID)
 		if err := tx.QueryRow(`SELECT credential_id, version_id FROM inventory_machine_login_accounts
 			WHERE asset_id = ? AND username = ?`, row.assetID, row.username).Scan(&row.credentialID, &row.versionID); err != nil {
 			t.Fatalf("read vault binding: %v", err)
@@ -179,7 +177,7 @@ func requireVaultMarker(t *testing.T, store *GatewayStore) {
 		t.Fatalf("begin vault marker check: %v", err)
 	}
 	defer tx.Rollback()
-	if err := store.checkMachineLoginKey(tx, false); err != nil {
+	if err := store.checkMachineLoginKey(tx); err != nil {
 		t.Fatalf("machine login vault marker: %v", err)
 	}
 }
@@ -212,7 +210,7 @@ func requireSeedReadable(t *testing.T, store *GatewayStore, seed rotationSeed) {
 	}
 	defer tx.Rollback()
 	for _, row := range seed.vaults {
-		ok, err := store.matchMachineLogin(tx, row.assetID, row.username, row.password)
+		ok, err := verifyLegacyMachineLoginPasswordForTest(store, tx, row.assetID, row.username, row.password)
 		if err != nil {
 			t.Fatalf("match machine login %s/%s: %v", row.assetID, row.username, err)
 		}

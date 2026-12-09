@@ -183,7 +183,8 @@
         "image"
       ],
       "required_skills": [
-        "inspect-container-runtime"
+        "inspect-container-runtime",
+        "image-registry-discovery"
       ],
       "required_mcp": []
     },
@@ -199,7 +200,8 @@
       ],
       "target_tabs": [],
       "required_skills": [
-        "inspect-host"
+        "inspect-host",
+        "asset-inventory"
       ],
       "required_mcp": []
     },

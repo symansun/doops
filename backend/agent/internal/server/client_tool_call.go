@@ -63,10 +63,6 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 	if cosToolName(params.Name) {
 		return h.handleCOSToolCall(ctx, auth, cluster, instance, req, params, writeJSON)
 	}
-	if params.Name == "doops_node_info" && extractStringArg(params.Arguments, "section") == "app_metrics" {
-		writeJSON(buildErrorResponse(req.ID, -32003, "app_metrics_internal_only"))
-		return nil
-	}
 	var promptArgs api.AgentPromptParams
 	if params.Name == "doops_agent_prompt" {
 		if err := json.Unmarshal(params.Arguments, &promptArgs); err != nil {

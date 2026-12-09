@@ -87,14 +87,25 @@ type AgentInstanceAssignment struct {
 var agentOrchestrationNamePattern = regexp.MustCompile(`^[a-z][a-z0-9.-]{0,62}$`)
 var agentOrchestrationDigestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 
-var agentOrchestrationKnownSkills = map[string]struct{}{
-	"k8s": {}, "image-build": {}, "security-baseline": {}, "crowdsec-admin": {},
-	"dosecurity": {}, "dosql": {}, "doweb": {}, "shell": {}, "distill": {},
-	"inspect-host": {}, "inspect-k8s-cluster": {},
-	"inspect-container-runtime": {}, "inspect-app-web": {}, "inspect-database": {},
-	"inspect-proxy-evasion": {}, "inspect-package-vuln": {}, "inspect-crypto-mining": {},
-	"gpu-governance": {}, "host-security": {}, "attack-surface-scan": {},
-	"machine-workload-discovery": {}, "image-registry-discovery": {}, "asset-inventory": {},
+// agentRuntimeImageSkills lists the Agent-image runtime skills under skills/agent/.
+// Builtin system inspection/plugin skills are merged dynamically from builtinSystemSkills
+// so adding or retiring a builtin skill package never requires hand-editing a second Go map.
+var agentRuntimeImageSkills = []string{
+	"k8s", "image-build", "security-baseline", "crowdsec-admin",
+	"dosecurity", "dosql", "doweb", "shell", "distill",
+}
+
+var agentOrchestrationKnownSkills = buildAgentOrchestrationKnownSkills()
+
+func buildAgentOrchestrationKnownSkills() map[string]struct{} {
+	out := make(map[string]struct{}, len(agentRuntimeImageSkills)+len(builtinSystemSkills))
+	for _, slug := range agentRuntimeImageSkills {
+		out[slug] = struct{}{}
+	}
+	for _, spec := range builtinSystemSkills {
+		out[spec.Slug] = struct{}{}
+	}
+	return out
 }
 
 var agentOrchestrationKnownProfiles = map[string]struct{}{

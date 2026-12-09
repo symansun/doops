@@ -272,10 +272,10 @@ func (s *GatewayStore) SeedBuiltinSystemSkills(ctx context.Context) error {
 		}
 		if storageDir != "" {
 			// Rows seeded by an older build kept the full body in SQLite; fold them onto
-			// the disk-backed index without touching the on-disk body chosen above.
+			// the disk-backed index without touching any admin-edited on-disk body.
 			if _, err := s.db.ExecContext(ctx, `UPDATE platform_skills
-				SET skill_md='', files_json='[]', file_count=?, storage_dir=?, sha256=?, ui_manifest_json=?, ui_manifest_error=?
-				WHERE slug=?`, fileCount, storageDir, sha, uiManifestJSON, uiManifestErrStr, spec.Slug); err != nil {
+				SET name=?, description=?, category=?, skill_md='', files_json='[]', file_count=?, storage_dir=?, sha256=?, ui_manifest_json=?, ui_manifest_error=?
+				WHERE slug=?`, metadata.Name, metadata.Description, metadata.Category, fileCount, storageDir, sha, uiManifestJSON, uiManifestErrStr, spec.Slug); err != nil {
 				return err
 			}
 		} else {
@@ -289,16 +289,140 @@ func (s *GatewayStore) SeedBuiltinSystemSkills(ctx context.Context) error {
 	return nil
 }
 
+const builtinSkillMarkerDirName = ".builtin-sha256"
+
+func readBuiltinSkillMarker(root, slug string) string {
+	if root == "" || !skillSlugPattern.MatchString(slug) {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(root, builtinSkillMarkerDirName, slug))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+func writeBuiltinSkillMarker(root, slug, sha string) {
+	if root == "" || sha == "" || !skillSlugPattern.MatchString(slug) {
+		return
+	}
+	dir := filepath.Join(root, builtinSkillMarkerDirName)
+	if os.MkdirAll(dir, 0700) != nil {
+		return
+	}
+	_ = os.WriteFile(filepath.Join(dir, slug), []byte(sha+"\n"), 0600)
+}
+
+func clearBuiltinSkillMarker(root, slug string) {
+	if root == "" || !skillSlugPattern.MatchString(slug) {
+		return
+	}
+	_ = os.Remove(filepath.Join(root, builtinSkillMarkerDirName, slug))
+}
+
+func embeddedBuiltinSkillSHA(slug string) string {
+	for _, spec := range builtinSystemSkills {
+		if spec.Slug == slug {
+			md, files, err := loadBuiltinSkillPackage(spec)
+			if err != nil {
+				return ""
+			}
+			return computeSkillSHA256(md, files)
+		}
+	}
+	return ""
+}
+
+func syncBuiltinSkillMarkerOnUpsert(root, slug, sha string) {
+	if root == "" || !isBuiltinSystemSkill(slug) {
+		return
+	}
+	if emb := embeddedBuiltinSkillSHA(slug); emb != "" && emb == sha {
+		writeBuiltinSkillMarker(root, slug, sha)
+	} else {
+		clearBuiltinSkillMarker(root, slug)
+	}
+}
+
+type storedBuiltinSkillMeta struct {
+	exists      bool
+	sha256      string
+	ownerID     string
+	createdAtMs int64
+	updatedAtMs int64
+	hasInlineMD bool
+}
+
+func shouldAutoRefreshOnDiskBuiltinSkill(root, slug, diskSHA, embeddedSHA string, stored storedBuiltinSkillMeta) bool {
+	if diskSHA == "" || embeddedSHA == "" {
+		return false
+	}
+	if diskSHA == embeddedSHA {
+		writeBuiltinSkillMarker(root, slug, embeddedSHA)
+		return false
+	}
+	if marker := readBuiltinSkillMarker(root, slug); marker != "" {
+		if marker == diskSHA {
+			return true
+		}
+		clearBuiltinSkillMarker(root, slug)
+		return false
+	}
+	// Pre-marker upgrade path (<= v0.3.125): refresh only if the on-disk SHA still
+	// matches the persisted index SHA and the skill was never customized via upsert.
+	if !stored.exists || stored.sha256 == "" || diskSHA != stored.sha256 {
+		return false
+	}
+	if stored.ownerID != "" && stored.ownerID != "system" {
+		return false
+	}
+	if stored.hasInlineMD {
+		return false
+	}
+	return stored.updatedAtMs == 0 || stored.updatedAtMs == stored.createdAtMs
+}
+
+func loadStoredBuiltinSkillMeta(ctx context.Context, s *GatewayStore, slug string) storedBuiltinSkillMeta {
+	var sha, ownerID, skillMD string
+	var createdAtMs, updatedAtMs int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT sha256, owner_id, created_at_ms, updated_at_ms, skill_md FROM platform_skills WHERE slug=?`,
+		slug,
+	).Scan(&sha, &ownerID, &createdAtMs, &updatedAtMs, &skillMD)
+	if err != nil {
+		return storedBuiltinSkillMeta{}
+	}
+	return storedBuiltinSkillMeta{
+		exists:      true,
+		sha256:      strings.TrimSpace(sha),
+		ownerID:     strings.TrimSpace(ownerID),
+		createdAtMs: createdAtMs,
+		updatedAtMs: updatedAtMs,
+		hasInlineMD: strings.TrimSpace(skillMD) != "",
+	}
+}
+
 // materializeBuiltinSkillPackage resolves the effective content for one builtin
 // package (admin-edited disk > legacy admin-edited DB body > embedded default)
-// and writes it to <dbDir>/skills/<slug>/ on first use. It returns the relative
-// storage dir ("" when filesystem storage is disabled) plus the content that is
-// actually in effect, so the SQLite index matches what reads will return.
+// and writes it to <dbDir>/skills/<slug>/ on first use (or refreshes unmodified
+// builtin packages across Gateway upgrades). It returns the relative storage dir
+// ("" when filesystem storage is disabled) plus the content actually in effect.
 func (s *GatewayStore) materializeBuiltinSkillPackage(ctx context.Context, spec defaultSystemSkillSpec, skillMD string, files []platformSkillFile) (string, string, []platformSkillFile, error) {
-	if s.skillStorageRoot() == "" {
+	root := s.skillStorageRoot()
+	if root == "" {
 		return "", skillMD, files, nil
 	}
+	embeddedSHA := computeSkillSHA256(skillMD, files)
 	if diskMD, diskFiles, ok := s.readSkillFilesFromDisk(spec.Slug); ok {
+		diskSHA := computeSkillSHA256(diskMD, diskFiles)
+		stored := loadStoredBuiltinSkillMeta(ctx, s, spec.Slug)
+		if shouldAutoRefreshOnDiskBuiltinSkill(root, spec.Slug, diskSHA, embeddedSHA, stored) {
+			if _, err := s.writeSkillFilesToDisk(spec.Slug, skillMD, files); err != nil {
+				return "", "", nil, err
+			}
+			writeBuiltinSkillMarker(root, spec.Slug, embeddedSHA)
+			return "skills/" + spec.Slug, skillMD, files, nil
+		}
 		migratedFiles := mergeEmbeddedBuiltinManifest(diskFiles, files)
 		if len(migratedFiles) != len(diskFiles) {
 			if _, err := s.writeSkillFilesToDisk(spec.Slug, diskMD, migratedFiles); err != nil {
@@ -310,17 +434,23 @@ func (s *GatewayStore) materializeBuiltinSkillPackage(ctx context.Context, spec 
 	}
 	effectiveMD := skillMD
 	effectiveFiles := files
+	customizedFromDB := false
 	if dbMD, dbFiles, ok := s.storedBuiltinSkillContent(ctx, spec.Slug); ok {
 		if strings.TrimSpace(dbMD) != "" {
 			effectiveMD = dbMD
+			customizedFromDB = true
 		}
 		if len(dbFiles) > 0 {
 			effectiveFiles = dbFiles
+			customizedFromDB = true
 		}
 	}
 	effectiveFiles = mergeEmbeddedBuiltinManifest(effectiveFiles, files)
 	if _, err := s.writeSkillFilesToDisk(spec.Slug, effectiveMD, effectiveFiles); err != nil {
 		return "", "", nil, err
+	}
+	if !customizedFromDB && computeSkillSHA256(effectiveMD, effectiveFiles) == embeddedSHA {
+		writeBuiltinSkillMarker(root, spec.Slug, embeddedSHA)
 	}
 	return "skills/" + spec.Slug, effectiveMD, effectiveFiles, nil
 }
@@ -692,6 +822,9 @@ func (s *GatewayStore) UpsertPlatformSkill(ctx context.Context, rec platformSkil
 	rec.ExecMode = resolveSkillExecMode(rec.SkillMD, rec.Entrypoint)
 
 	storageDir, diskErr := s.writeSkillFilesToDisk(rec.Slug, rec.SkillMD, rec.Files)
+	if diskErr == nil && storageDir != "" {
+		syncBuiltinSkillMarkerOnUpsert(s.skillStorageRoot(), rec.Slug, rec.SHA256)
+	}
 	dbSkillMD := rec.SkillMD
 	dbFilesJSON := "[]"
 	if diskErr == nil && storageDir != "" {
