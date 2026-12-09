@@ -1,130 +1,101 @@
 ---
 name: doops-server
 description: |
-  用 doops 通过 doops-gateway 连接和操作主动注册的 doops-agent 节点。
+  用 doops CLI 通过 doops-gateway 操作已注册的 doops-agent 目标：exec / k8s / ssh 执行、ask 诊断与
+  --apply 发布、doops sql、doops web、文件、凭据、admin 与 Agent 升级。当用户要在已注册的集群、实例
+  或主机上查看状态、排查故障、发布或变更时使用。
 ---
 
-## 定位
+## 适用场景
 
-本 skill 只放红线、命令选择和文档导航；规则细节只在对应主题文档展开，按需读取。
-DoOps 提供执行通道、target 授权和审计；是否发布及业务准入要求由用户和项目决定。
+doops 是 AI Agent 的运维执行通道：Gateway 负责身份、target 授权和审计，目标 Agent 执行实际的
+Kubernetes / Helm / Shell / 数据库操作并返回实时证据。本文件只放红线、命令选择和文档导航。
 
 | 主题 | 文档 |
 | :--- | :--- |
-| 安装、接入、Agent 入口选择 | `docs/CLUSTER_INSTALL_GUIDE.md` |
-| 日常命令、用户与 token、凭据命令 | `docs/DOOPS_USAGE_GUIDE.md` |
+| 安装与接入 | `docs/CLUSTER_INSTALL_GUIDE.md` |
+| 日常命令、用户与凭据 | `docs/DOOPS_USAGE_GUIDE.md` |
 | 业务发布（`ask --apply`、Helm 资产） | `docs/NATURAL_LANGUAGE_DEPLOYMENT.md` |
 | 凭据生命周期与错误类别 | `docs/CREDENTIAL_RESOURCES.md` |
-| Harbor 镜像复制与上游同步 | `docs/HARBOR_REPLICATION_SPEC.md` |
+| Harbor 镜像复制 | `docs/HARBOR_REPLICATION_SPEC.md` |
 | Agent / Gateway 发布与回滚 | `docs/BUILD_DEPLOY_SOP.md` |
-| 执行生命周期、并发、取消、代理 | `docs/DOOPS_GATEWAY_TUNNEL.md` |
+| 执行生命周期、并发、取消 | `docs/DOOPS_GATEWAY_TUNNEL.md` |
 | HTTP / WebSocket API | `docs/DOOPS_API_GUIDE.md` |
 | 模型与 ask 配置 | `docs/MODEL_STANDARDS.md` |
-| 物理机 / 宿主机硬件检查 | `docs/PHYSICAL_HOST_ACCESS.md` |
+| 物理机 / 宿主机检查 | `docs/PHYSICAL_HOST_ACCESS.md` |
 | Web 控制台 | `docs/DOOPS_WEBUI.md` |
-| DoSql / DoWeb 等统一工作台 skill | `docs/UNIFIED_OPERATIONS_WORKBENCH.md` |
+| DoSql / DoWeb 工作台 | `docs/UNIFIED_OPERATIONS_WORKBENCH.md` |
 
-权威源是 `skills/doops/SKILL.md`；`.agent/skills/doops/` 为安装副本，只由 `scripts/install.sh`
-从 Release CLI 内嵌 commit 同步，勿直改。`docs/` 源码在 `backend/docs/`。安装或升级 CLI/Skill 用
-`scripts/install.sh --version <tag> --project <abs-path>`（不部署 Agent），见 `docs/CLUSTER_INSTALL_GUIDE.md`。
+安装脚本把本文件与 `backend/docs/*.md` 装进项目与全局 `.agent/skills/doops/`，勿直改副本，范围见
+[集群安装指南](docs/CLUSTER_INSTALL_GUIDE.md)。
 
 ## 红线
 
-- 只用 `~/.local/bin/doops`；访问 Gateway 或 Agent 显式带 `-session <name>`，自行取合法名字，
-  不需预创建或先 `push`。省略时自动生成；控制面 HTTP 不消费该参数，带上不代表审计或隔离。
-  同一工作区复用原名，`pull` 必须用已有 session。
-- CLI 只接受 Gateway target：没有直连、SSH target 或按 target 保存的 token。登录态按 Gateway URL
-  共享，target 配置只存路由；Agent 注册默认不用 token。
-- 凭据 payload 只走 stdin，不进入参数、prompt、日志、文档、提交或工作区。运行时只传
-  `--credential <resource-name>`（DoSql 自动绑定），只要求该 target 的 grant；不用 `exec` 输出
-  密码再让用户粘贴，已有 Secret 用 `credential configure --from-secret` 导入。签发 token、建用户
-  会输出秘密，存入 `0600` 私密文件，不读回对话；无私密交付位置就不签发，不 SSH 改 Gateway DB。
-- 每次调用都等 RPC 实际终态；取消 ACK、超时或断连缺少终态时报告 `outcome_unknown`，
-  不自动重放 mutation，不宣称成功。
-- `ask` 的文字回答是模型摘要，不是状态证据，可能写错 revision 或答非所问。发布前后的
-  release、Deployment、Pod 状态用 `doops exec` 或 `doops k8s` 回读，以回读结果为准。
-- 诊断/方案的 `ask` 写明只读；用户明确要求的操作直接执行，`--apply` 传递本次变更意图。
-  已明确的目标和任务不再索要确认，不按资源种类或工具调用次数重复授权。
-- 进入 K8s Agent 所在节点只走 `doops exec` 里的 `nsenter`，该 Deployment 的
-  `hostAccess.enabled` 必须为 `true`。不要用 `kubectl exec`、`docker exec` 或直连 `42222`
-  绕过；`hostNetwork` 保持关闭，`/host` 只读。细节见 `docs/PHYSICAL_HOST_ACCESS.md`。
-- 嵌套 SSH 可选 `doops ssh` 或原生 `exec`，禁止内联凭据。
-- 小文本用 `read`/`write`，目录和大文件用 `push`/`pull`，不用 base64、tar 或分片替代。
-  `pull` 会 `reset --hard` 已有 Git 目标，必须用新目录，不能指向业务仓库。
+- 只用 `~/.local/bin/doops`，访问 Gateway 或 Agent 都带 `-session <name>`（自取合法名字，无需预创建，同
+  工作区复用原名，`pull` 必须用已有 session，省略时自动生成）；控制面 HTTP 不消费它。
+- 只接受 Gateway target：无直连、SSH target 或按 target 保存的 token；登录态按 Gateway URL 共享，
+  target 配置只存路由；不可见可能是离线或缺精确 grant，不能断言集群宕机。
+- 凭据 payload 只走 stdin，不进入参数、prompt、日志、文档、提交或工作区；运行时只传
+  `--credential <resource-name>`，只要求该 target 的 grant；已有 Secret 用
+  `credential configure --from-secret` 导入，不让 `exec` 输出密码；签发 token、建用户输出的秘密存
+  `0600` 文件且不读回对话，无私密交付位置就不签发，不 SSH 改 Gateway DB。
+- 等 RPC 实际终态；取消 ACK、超时或断连缺终态时报 `outcome_unknown`，不自动重放 mutation，不宣称成功。
+- `ask` 的文字回答是模型摘要，不是状态证据：release、Deployment、Pod 状态以 `exec` / `k8s` 回读为准。
+- 诊断 `ask` 写明只读；用户明确要求的操作直接执行，`--apply` 传递变更意图，不重复索要确认；出错后
+  回读回执与目标状态，在既有授权内修正（见 `docs/NATURAL_LANGUAGE_DEPLOYMENT.md`）。
+- 进 K8s Agent 节点只走 `exec` 里的 `nsenter`（`hostAccess.enabled=true`），不用 `kubectl exec`、
+  `docker exec` 或直连 `42222`，`hostNetwork` 关闭、`/host` 只读（见 `docs/PHYSICAL_HOST_ACCESS.md`）；
+  嵌套 SSH 用 `doops ssh` 或原生 `exec`，禁止内联凭据。
+- 文件只走 `read` / `write` / `push` / `pull`，不用 base64、tar 或分片；`pull` 会 `reset --hard` Git
+  目标，必须用新目录。
 - 长任务用 `exec --bg`，不在 `exec` 里用 `&`、`nohup`、`setsid`。
-- DoOps 镜像构建、Agent 独立控制器升级、Gateway 宿主机发布见 `docs/BUILD_DEPLOY_SOP.md`；
-  不作为普通业务 Helm 发布准入条件。Agent 不能从自身进程替换承载它的 workload。
-- 发布用 `ask --apply` 或 `doops exec` 执行明确授权的原生命令；出错后回读回执与目标状态，
-  在既有授权内修正可修复问题。参数与恢复边界见 `docs/NATURAL_LANGUAGE_DEPLOYMENT.md`。
+- Agent 不能从自身进程替换承载它的 workload，升级由独立控制器完成；镜像构建与 Agent / Gateway 发布
+  见 `docs/BUILD_DEPLOY_SOP.md`，不是业务 Helm 发布的准入条件。
+
+## 核心流程
+
+1. 接入登录：`doops login --gateway <gateway-url>`（密码终端隐藏输入，或 `--token-stdin` 导入 token），
+   再 `doops list` 选实际路由名。
+2. 只读诊断：先 `exec` / `k8s` 取确定性证据，再用写明只读的 `ask` 归纳。
+3. 发布并回读：`ask --apply` 的 `--msg` 写明 target、release、namespace、chart 与验收条件；收到回执后
+   回读实际状态。
+4. 凭据配置与预检：`credential configure` 版本输入走 stdin；依赖受管凭据的开发任务先跑
+   `credential preflight --manifest .agent/doops-credentials.yaml`。
+5. 数据库：必须从 `doops sql` 进入，普通 `ask` 不保证注入 DoSql 工具；默认绑定该 target 全部 active
+   `use=database` 凭据，多库 `--database`、多账号 `--credential`。
+
+`doops guide <onboard|diagnose|release|credential|database|upgrade|user|files>` 打印顺序命令；失败时核对
+`next:` 的前提与授权，它不扩大授权，也不允许重放结果未知的变更。
 
 ## 命令选择
 
-`doops k8s` 是可选的结构化入口，已有脚本可沿用原调用。
-
 | 需求 | 命令 |
 | :--- | :--- |
-| 路由 / 在线 / 准入 | `doops -session <s> list [--status]`（本地或实时状态）；`doops -session <s> sync --target <t> [--prune] [--dry-run]`（补路由或清理离线路由）；`doops -session <s> targets --target <t> [--admission]` |
-| 协议能力 | `doops -session <s> capabilities --target <t> --require structuredSSH\|executionLifecycle\|managedSudo`（调用前检查能力） |
-| 发布身份 | `doops -session <s> version`（release tag 与提交；无 `--version`）；`doops -contract` 输出机器可读契约版本 |
-| 确定性命令 | `doops -session <s> exec [--raw] [--sudo] --target <t> --cmd '<cmd>'`（含授权内原生 `kubectl`/`helm`；`--raw` 纯输出） |
-| 节点资源 | `doops -session <s> info --target <t>`（CPU/内存/磁盘） |
-| 本地历史 | `doops history`（本机操作历史，不含 ask 或 exec 正文） |
-| 进入 K8s Agent 所在节点 | `doops -session <s> exec --target <t> --cmd 'nsenter -t 1 -m -u -i -n -- hostname'`（须 `hostAccess.enabled=true`） |
-| 长任务 | `doops -session <s> exec --bg --target <t> --cmd '<cmd>'` |
-| 后台任务 | `doops task list --target <t>`；`doops task status --target <t> --id <audit-id> [--follow]`；`doops task stop --target <t> --id <audit-id>` |
-| 按标签找机器 | `doops machines --target <t> [--tag <tag>]`（可重复 `--tag`，取交集；仅返回当前登录可见的资产元数据与录入时间 `created_at`，不取登录密码） |
-| 嵌套 SSH | `doops -session <s> ssh --target <t> (--host <user@host> [--credential <name>]\|--machine <asset-id>) [--sudo] [--sudo-credential <name>] -- <cmd>`（免公钥直连） |
-| 诊断分析 | `doops -session <s> ask --target <t> --msg '只读检查 <对象与问题>，禁止变更；返回证据与结论'` |
+| 路由 / 准入 | `doops list [--status]`；`doops sync --target <t> [--prune]`；`doops targets --target <t>` |
+| 能力与身份 | `doops capabilities --target <t> --require structuredSSH\|executionLifecycle\|managedSudo`；`doops version` |
+| 确定性命令 | `doops -session <s> exec [--raw] [--sudo] --target <t> --cmd '<cmd>'`（含授权内原生 `kubectl` / `helm`） |
+| 结构化 K8s | `doops -session <s> k8s --target <t> get pods -n <ns> -l <selector>`；`doops -session <s> k8s --target <t> helm status <release> -n <ns>` |
+| 节点与机器 | `doops -session <s> info --target <t>`；`doops machines --target <t> [--tag <tag>]` |
+| 嵌套 SSH | `doops -session <s> ssh --target <t> (--host <user@host> [--credential <name>]\|--machine <asset-id>) [--sudo] -- <cmd>` |
+| 诊断分析 | `doops -session <s> ask --target <t> --msg '只读检查 <对象与问题>，禁止变更'` |
 | 业务发布 | `doops -session <s> ask --target <t> --apply [--credential <name>...] --msg '<facts>'` |
-| DoSql 自然语言 | `doops -session <s> sql --target <t> --mode query\|plan\|discover [--database <name>] --request '<req>'` |
-| DoSql 原样查询 | `doops -session <s> sql --target <t> --mode query (--sql '<sql>'\|--file <f>) [--credential <name>]` |
-| DoSql 原样变更 | `doops -session <s> sql --target <t> --mode apply (--sql '<sql>'\|--file <f>) [--credential <name>] [--verify '<select>'] [--dry-run]` |
-| DoSql 治理与迁移 | `doops -session <s> sql --target <t> --mode inspect\|diff\|status\|versions\|history [--database <name>]`（`lint`/`datadiff`/跨环境对比见 `docs/DOOPS_USAGE_GUIDE.md`） |
-| DoSql 跨库复制表 | `doops -session <s> sql --target <t> --mode apply --copy-from <源库> --database <目标库> --tables a,b [--dry-run]` |
-| K8s 只读 | `doops k8s --target <t> get pods -n <ns> -l <selector>` 或 `doops k8s --target <t> logs <resource> -n <ns> --tail 100`。其他操作的参数见 `doops k8s -h`。 |
-| Helm 只读 | `doops k8s --target <t> helm list -n <ns>` 列出 release。`doops k8s --target <t> helm status <release> -n <ns>` 查看指定 release。`helm values` 返回键路径。 |
-| K8s 运维变更 | `doops k8s --target <t> rollout restart deployment/<name> -n <ns>` 或 `doops k8s --target <t> scale deployment/<name> --replicas <n> -n <ns>`。节点命令为 `node cordon <node>` 和 `node uncordon <node>`。 |
+| DoSql | `doops -session <s> sql --target <t> --mode query\|plan\|discover [--database <name>] --request '<req>'` |
 | DoWeb | `doops -session <s> web --target <t> --mode check\|plan\|apply --request '<req>'` |
-| 小文本读写 | `doops -session <s> read --target <t> --path <file>`；`doops -session <s> write --target <t> --path <file> --file <local>` |
-| 上传 / 下载 COS 快照 | `doops -session <s> push --target <t> --src <dir>`；`doops -session <existing-session> pull --target <t> --dest <new-download-dir>` |
-| 拉取远端工作区当前文件 | `doops -session <existing-session> pull --storage gateway --target <t> --dest <new-download-dir>` |
-| OCI 镜像 | `doops image -h` 和 `doops registry sync -h` 提供构建、复制和同步参数。 |
-| 一次配置凭据 | `doops -session <s> credential configure --target <t> --id <id>`（默认从 stdin 读取版本输入） |
-| 开发凭据预检 | `doops -session <s> credential preflight --manifest .agent/doops-credentials.yaml` |
-| 用户与授权 | `doops -session <s> admin user list --target <t>`。创建、改密、停用、删除及目标授权见 [CLI 使用指南](docs/DOOPS_USAGE_GUIDE.md)。 |
-| 实例台账 | `doops -session <s> admin instance list --target <t> [--include-history]`（离线归档、恢复及退役删除见 [Gateway 隧道文档](docs/DOOPS_GATEWAY_TUNNEL.md)）。 |
-| 网站代理路由 | `doops -session <s> admin proxy list --target <t>`（更新使用 `set --id`，只改传入字段）。 |
-| token | `doops -session <s> admin token list --target <t>`（普通 ask 不提供）。 |
-| Helm Agent 升级 / 回滚 | `doops -session <s> upgrade --target <t> --image <ref>`（`--dry-run` 只预览参数，不校验活体 release、挂载或权限）；`--rollback` 恢复上一已验证 revision。旧 Agent 无 `upgradeAudit v1` 时失败（`upgrade_audit_unsupported`），首升须经 Gateway exec 提交独立 Job，见 `docs/BUILD_DEPLOY_SOP.md` |
-| Gateway 交互登录 | `doops login --gateway <gateway-url>`（密码由终端隐藏输入） |
-| CI 导入已有 Gateway user token | `printf '%s' "$DOOPS_GATEWAY_TOKEN" \| doops login --gateway <gateway-url> --token-stdin` |
-
-登录方式二选一。同一 Gateway 的路由共享登录态。按 URL 登录会补齐可见的在线路由。
-用 `doops list` 选择实际路由名。故障处理见 [CLI 使用指南](docs/DOOPS_USAGE_GUIDE.md#login-and-logout)。
-
-DoSql 必须从 `doops sql` 进入，普通 `ask` 不保证注入工具；默认绑定当前 target 全部 active
-`use=database` 凭据，多库用 `--database` 选、多账号用 `--credential` 选；MongoDB 用 JSON 操作
-文档且不含用户管理。参数、`dosql_*` 错误与元信息改法（无通用 `update` 命令）见
-`docs/DOOPS_USAGE_GUIDE.md`，凭据分步见 `docs/CREDENTIAL_RESOURCES.md`。
-
-## 场景链路
-
-`doops guide` 列出场景，`doops guide <onboard|diagnose|release|credential|database|upgrade|user|files>`
-打印顺序命令，与已安装二进制一致。命令失败时核对 `next:` 的前提与授权，它不扩大授权，
-也不允许重放结果未知的变更。
+| 文件 | `doops -session <s> read --target <t> --path <file>`；`doops -session <s> write --target <t> --path <file> --file <local>`；`doops -session <s> push --target <t> --src <dir>`；`doops -session <existing-session> pull --storage gateway --target <t> --dest <new-dir>` |
+| 长任务 | `doops -session <s> exec --bg --target <t> --cmd '<cmd>'`；`doops task list --target <t>`；`doops task status --target <t> --id <audit-id>`；`doops task stop --target <t> --id <audit-id>` |
+| OCI 镜像 | `doops image -h`；`doops registry sync -h` |
+| 凭据 | `doops credential list --target <t>`；`doops -session <s> credential configure --target <t> --id <id>`；`doops -session <s> credential preflight --manifest .agent/doops-credentials.yaml` |
+| 管理 | `doops admin user list --target <t>`；`doops admin token list --target <t>` |
+| Agent 升级 | `doops -session <s> upgrade --target <t> --image <ref> [--dry-run]`；`doops -session <s> upgrade --target <t> --rollback` |
 
 ## 故障入口
 
-- `401` 且 `code=gateway_auth_*`：按 missing/invalid/expired/revoked/disabled/expiry 分类；
-  `*_enrollment_auth_failed` 是 Agent/Edge enrollment token 问题。裸 `401` 不归因于受管凭据。
-  `403` 表示已认证但权限不足。
-- 报错都是 `错误码: 原因`，原因是该修的：`helm_mutation_failed|helm_mutation_invalid_result|
-  helm_verification_failed|helm_interrupted` 见 `docs/NATURAL_LANGUAGE_DEPLOYMENT.md`；`credential_*` 与
-  `credential preflight failed` 见 `docs/CREDENTIAL_RESOURCES.md`；`doagent_apply_tool_failed: <工具>: <错误>`
-  是工具自身失败，模型说"成功"不算数；`execution_outcome_unknown` 不重放 mutation，按原因去 target
-  核对。Agent 在执行前统一过滤命令，遇到 `blocked_command(rule)` 停止执行并按 `next:` 处理。
-- `ask --apply` 没有可信 mutation 证据：检查 Agent 是否注册 `mcp_doops_helm` 及 attestation。
-- target 不可见：空结果可能是离线，也可能是缺少精确 grant，不能断言集群宕机。
-- `busy=true` 只表示 Agent 自升级占用整个 target；普通操作按 session/资源互斥。
-- `push`/`pull` 失败：核对 target 在线和 session 工作区，`push` 返回已同步才算就绪，
-  不换用 base64、tar 或分片重试。
+- 认证：`401` 且 `code=gateway_auth_*` 按 `docs/DOOPS_API_GUIDE.md` 分类，`*_enrollment_auth_failed`
+  是 enrollment token 问题，裸 `401` 不归因于受管凭据；`403` 是权限不足。
+- 报错都是 `错误码: 原因`：Helm 发布类见 `docs/NATURAL_LANGUAGE_DEPLOYMENT.md`，`credential_*` 与
+  preflight 失败见 `docs/CREDENTIAL_RESOURCES.md`，`doagent_apply_tool_failed` 是工具自身失败；遇
+  `blocked_command(rule)` 停止并按 `next:` 处理。
+- `ask --apply` 无可信 mutation 证据：查 Agent 是否注册 `mcp_doops_helm` 及 attestation；
+  `execution_outcome_unknown` 不重放 mutation，先去 target 核对。
+- target 不可见、`busy=true` 或 `push` / `pull` 失败：先核对 target 在线、session 工作区与 grant；
+  `busy=true` 是 Agent 自升级占用该 target。
