@@ -6,22 +6,31 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
-## [Unreleased]
+## [0.3.126] — 2026-12-09
 
 ### Added
 
-- **在内置巡检 Skill 中补齐分层 NTP / 时钟漂移检查（Skill-First，无 Go 硬编码采集逻辑）**：
-  - `inspect-host`（M9）：脚本自包含探测 `chronyc`、`timedatectl` / `timesync-status`、`ntpq` / `ntpstat` 与服务存活状态（支持可选 `REF_EPOCH_MS` 参考输入），输出 `host.clock_sync` 与 `clock_offset_ms`（NTP ≥500ms/5000ms 或参考偏差 ≥10s/30s 告警/严重）。
-  - `inspect-k8s-cluster`：脚本自包含读取 `kube-node-lease` Ready 节点 `renewTime` 并检测集群节点间时钟漂移与分裂（偏差/最大差值 ≥30s/60s 告警/严重，同时点名偏离侧与另一侧节点），输出 `k8s.clock_sync`、`k8s_clock_skew_max_sec` 与 `node_clock_skew[]`。
-  - `inspect-app-web` 与 `inspect-database`：Web 探测复用 HTTP `Date` 响应头检测服务端时钟偏差（`app.clock_sync` / `app_clock_skew_max_sec`）；数据库 Skill 规范只读核对数据库服务端 UTC 时间偏差。
+- **在内置巡检 Skill 中补齐分层 NTP / 时钟漂移检查（Skill-First，无 Go 硬编码采集逻辑）**：`inspect-host`（M9）脚本自包含探测 `chronyc`、`timedatectl` / `timesync-status`、`ntpq` / `ntpstat` 与服务存活状态（支持可选 `REF_EPOCH_MS` 参考输入），输出 `host.clock_sync` 与 `clock_offset_ms`（NTP ≥500ms/5000ms 或参考偏差 ≥10s/30s 告警/严重）；`inspect-k8s-cluster` 脚本自包含读取 `kube-node-lease` Ready 节点 `renewTime` 并检测集群节点间时钟漂移与分裂（偏差/最大差值 ≥30s/60s 告警/严重，同时点名偏离侧与另一侧节点），输出 `k8s.clock_sync`、`k8s_clock_skew_max_sec` 与 `node_clock_skew[]`；`inspect-app-web` 复用 HTTP `Date` 响应头检测服务端时钟偏差（`app.clock_sync` / `app_clock_skew_max_sec`），`inspect-database` 同步规范数据库服务端 UTC 时间偏差核对。
 - **支持 `doops ssh` 与 `doops exec` 受管 `sudo` 安全提权（`--sudo` / `--sudo-user` / `--sudo-credential`）**：在不将明文密码写入 CLI 参数、远端进程命令行、提示词或 Gateway 审计的前提下，由 Gateway 按目标权限将受管 `opaque` 凭据（`sudo_password` / `SUDO_PASS` / `password`）经私有 `RuntimeEnvOnly` 通道单次物化并随调用销毁，Agent 仅在流式输出检测到每调用随机 nonce 的 `sudo -S -p` 提示后写入一次 `stdin` 并立即关闭输入流（避免误喂给 `NOPASSWD` 后续命令或触发 PAM 锁号），自动对输出脱敏并兼容远端 `Defaults requiretty` 非回显 PTY 回退；新增 `managedSudo` 协议能力门禁与老 Agent 清晰降级报错。
+- **完善 `dodns` 插件的域名与 IP 封控控制能力（BIND 9 RPZ / ACL）**：在 `plugins/dodns/scripts/dodns.py` 与独立 stdio MCP（`plugins/dodns/mcp/server.py`）中新增只读工具 `policy_status`、`blocklist_list` 与受控变更工具 `rpz_init`、`block_domain`、`unblock_domain`、`block_ip`、`unblock_ip`，支持 RPZ `qname` 域名封控（`nxdomain` / `nodata` / `drop` / `sinkhole` / `passthru`）、`rpz-ip` 应答 IP 封控、`rpz-client-ip` 客户端 IP 封控以及多语句文件无损拼接的 BIND ACL `acl_deny` 封禁清单；全部写操作均执行目录限域、时间戳备份、SOA 递增、`named-checkzone`/`named-checkconf` 校验、可选 `rndc reload/reconfig` 及失败自动回滚，内置回环/基础设施 IP（`protected_ips` / `DODNS_PROTECTED_IPS`）与过宽内网网段防误封保护，并在 `plugins/dodns/scripts/inspect.sh` 与 `plugins/dodns/plugin.yaml` 补齐 `dns.security.blocking_policy` 巡检项、`dns_blocklist_rules` 指标、`dns-block-plan`/`dns-block-apply` 动作及产物级 `scoring_rules`。
+
+### Changed
+
+- **架构治理第三批（`EvidenceEnvelope.series[]` 全面收敛与前端/报告去硬编码）**：5 个物理指标型内置巡检 Skill（`inspect-host`、`inspect-container-runtime`、`inspect-k8s-cluster`、`inspect-app-web`、`gpu-governance`）统一产出标准声明式 `EvidenceEnvelope.series[]`，`deriveArtifactSeriesPoints` 清退全部领域专属结构体分支并将 `TestArchitectureMetricEngineNoNewDomainExtractors` 收敛至仅允许 `Series` 字段；前端演示最新指标目录（`lib/monitor-metrics.ts`）、受管 SSH 巡检弹窗可选 Skill（`components/machine-ssh-inspect-modal.tsx`）、巡检趋势显示标签与 K8s 模式判定（`lib/agent-monitor.ts`）及演示内置 Skill 种子（`lib/demo.ts`）统一从自动生成的 `lib/plugins/builtin-l2-manifests.json` 动态派生（`G5` 前端硬编码内置 Skill slug 基线削减 21 项）；评分引擎（`lib/inspection-scoring.ts`）支持产物级 `scoring_rules` 与 `root_cause_label` 声明并移除外迁插件硬编码规则，正式评估报告渲染器（`lib/formal-inspection-report.ts`）泛化为按 L2 `plugin.yaml` 的 `resource_table` 自动渲染多张领域资源明细表，同步补齐 `doops.cmdb` / `doops.image` 的 `RequiredSkills` 依赖声明与启动时未修改内置 Skill 磁盘包自动升级刷新（保留管理员自定义修改）。
+- **架构治理第二批（后端核心去双轨与护栏基线收敛）**：单目标监控面板按项采集（主机 / 容器 / 应用 / K8s Pod）统一走 Skill-First `POST /v1/monitor/runs` 触发对应内置能力包并自动桥接至时序、阈值告警与全网资源总览；目标资源清单同步（`runAgentResourceSync`）改为纯事件驱动（Agent 上线/重连、资源目录变更、显式 `POST /v1/assets/target-manifest action=refresh` 触发）；巡检调度内核（`monitor_engine_runner.go`）移除全部 `image-registry-discovery` 与 `inspect-host` 具体 Skill slug 特判，改由声明式 `catalog_inputs: [image_registry_sources]`、统一脚本入口与产物边车钩子驱动，新增 `TestArchitectureMonitorRunnerNoHardcodedSkillSlugs` 守卫并将 `*GatewayHub` / `*GatewayStore` 方法上限收紧至 `240` / `388`。
+- **全站前端页面元素套娃专项整改与 AST 守卫固化**：为 `ResourceCatalogPanel`、`CicdGuide`、`AuditPanel` 与 `InspectionArtifactViewer` 增加 `embedded` 模式并拍平 `ResourceMonitorHub` 与 `AgentMonitor` 的双层工具栏；将 `MachineAssetsPanel`、`BusinessAssetsPanel`、`DatabaseInventory`、`WebsiteInventory`、`K8sResourceOverview`、`DatabaseExplorer` 及首页 `HomePluginWidgetGrid` 改为画布直出布局，精简首页磁贴、表单、趋势图、后台任务、3D 拓扑画布、弹窗/抽屉内嵌套卡片及公开门户 `.portal-frame`/`.code-surface` 至单层容器（深度 ≤ 1）并移除 8 处冗余的 `<div className="overflow-x-auto"><Table>` 包裹；在 `lib/console-guards.test.mjs` 与 `DESIGN.md` 固化零例外的 TypeScript AST 防套娃守卫。
+- **控制台功能交互逻辑收敛与路由统一**：`assets/inspection` 统一收口至 `console&tab=tasks`、`console&tab=monitor` 统一收口至 `assets&area=monitor&sub=target`、`catalog&kind=credentials` 与 `console&tab=credentials` 合并为单一 `CredentialPanel` 挂载并将「数据库差异检查」收敛至 `?view=catalog&kind=database&sub=compare` URL 持久化路由；合并目录/资产/差异返程为单一顶部上下文返程条，将 `session` 输入框并入顶部主 `<header>`，`TargetSwitcher` 在平台级视图显示「工作区」作用域提示且切目标不再强制打断全网资源总览，「文件工作区」归回「运维工作台」，`/console/admin` 支持通过校验后的 `from` 参数返回进入前页面。
+- **升级 `@agent-cloud/agent-ui` 至 `0.4.0`（原 `0.3.66`）**：同步将 `@bufbuild/protobuf` 对齐至 `2.12.0`，更新 `package.json`、`pnpm-lock.yaml`、SDK 版本契约测试、Node 测试 CSS stub loader 与 Web 控制台文档。
 
 ### Fixed
 
+- **修复 Agent UI 事件脱敏误伤正常 K8s / YAML / Python 输出并导致整轮会话以 `doops_outcome_unconfirmed` 中止的缺陷**：在 `backend/agent/internal/server/doagent_ui_events.go` 中为敏感字段正则补充词边界（避免将 `metadata:` 等后缀词误判为 `data:`），采用 `O(N)` 迭代式分段脱敏支持「JSON 对象/数组前缀 + 尾部状态文本」与多行 NDJSON 流，工具调用无法完成安全脱敏时保留 `toolCallId`/`status`/`exitCode` 并将片段降级为静态占位提示（fail-closed 且不强杀会话），同时在 `mcp_doops_k8s_read` 等工具摘要白名单补充 `resource`、`output`、`selector`、`container` 字段。
 - **恢复 GPU 算力治理插件的可视化工作台**：`gpu_workbench` 视图此前被误归入「策略与报告」页签，而该页签的通用渲染器没有 GPU 分支，导致 `GpuGovernanceWorkbench` 永远不可达；现归入实时工作台并由证据渲染器分发。
 
 ### Removed
 
+- **退役 Go 原生指标采集双轨与 Tier C 旧机器凭据库运行时写入**：物理删除 `asset_monitor_collect.go`、`asset_monitor_bridge.go` 与 `doops_node_info` 的 `vm_metrics`/`container_metrics`/`app_metrics` 采集分支，`POST /v1/assets/monitor` 的 `action=collect` 明确返回 `400 native_collect_removed`（`G3` 原生采集/桥接基线清零）；退役 `POST /v1/assets/machines` 的 `scope=machine_and_credentials` 旧私有口令 CSV 写入路径（返回 `400 machine_login_import_retired`）并收起前端旧导入入口，保留存量 `machine_login` 历史回执只读查询、SSH 回退与主密钥轮换，新 SSH 登录凭据统一走凭据中心 `opaque` 凭据与 `action=bind_credential`（`G4` 运行时写入入口清零）。
+- **清理「AI 助手」顶部提示条与底部手动命令输入框**：移除 `AgentUiPanel` 顶部的 `提出完整运维目标并追踪执行过程。` 横幅与 `AgentExecBar` 内的「执行命令」折叠按钮、手动命令输入框及「收起」控件；AI 回复中的建议命令仍通过「填入终端」/「终端运行」交接至交互终端执行。
 - **移除零调用的 Gateway 内部工具 `doops_ssh_inspect`**：该确定性 SSH 巡检通道从未被任何生产路径调用；受管 SSH 主机巡检统一走 `inspect-host` Skill 与 `doops_ssh`，`DOOPS_API_GUIDE.md` 与 `inspect-host` Skill 说明同步删除该工具。
 
 ## [0.3.125] — 2026-12-08
