@@ -215,7 +215,10 @@ export function shouldAutoLiveProbe(input: {
   return !hasRequiredCred
 }
 
-const REPORT_VIEW_TYPES = new Set<SkillPluginView["type"]>(["trend_series", "checks_table", "artifact_viewer", "gpu_workbench", "asset_inventory"])
+// gpu_workbench is a live overview: it must stay in liveViews, whose host
+// renderer (SkillPluginEvidenceRenderer) is the only path that dispatches the
+// dedicated GPU workbench. Report views render through the generic block.
+const REPORT_VIEW_TYPES = new Set<SkillPluginView["type"]>(["trend_series", "checks_table", "artifact_viewer", "asset_inventory"])
 
 /**
  * Separates live domain overview views (Tab 1: 实时工作台) from historical/audit
