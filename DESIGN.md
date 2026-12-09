@@ -83,7 +83,11 @@ DoOps 采用**深色优先（Dark-first, `color-scheme: dark`）**的工业级�
 - **基础圆角 `--radius`**：`0.625rem` (`10px`)。
   - **交互控件**（按钮、输入框、下拉框、分段容器）：`--radius-md` (`8px`)，分段子项与徽章使用 `--radius-sm` (`6px`)。
   - **数据卡片与常规面板**（`Card`）：`rounded-lg` (`10px`) + `1px solid var(--border)`。
-  - **模态弹窗与重点高光面板**（`DialogContent` / `.card-surface`）：`rounded-xl` (`14px`) 或 `1rem` (`16px`)，配合微弱顶部内高光与柔和投影区分浮层，不在卡片内部套叠多层阴影卡片。
+  - **模态弹窗与重点高光面板**（`DialogContent` / `.card-surface`）：`rounded-xl` (`14px`) 或 `1rem` (`16px`)，配合微弱顶部内高光与柔和投影区分浮层，不在卡片内部套叠多层阴影或边框卡片。
+  - **防页面元素套娃（Flat Surface Hierarchy）**：
+    - 挂载于 `ConsoleShell`、`AssetInventory` 或子视图中的页面直接以 `<section className="min-w-0 space-y-4">` 铺在 `--background` 画布上，禁止用整页 `card-surface` 或 `<Card>` 包裹 `<PageHeader>`、`<FilterBar>`、`<DataTable>` 或 `<EmptyState>`。
+    - 严格遵守**单层卡片（容器边框深度 ≤ 1）**：`<Card>` 内部次级分组改用分割线（`border-t` / `divide-y`）或无边框微弱底色（`rounded-md bg-muted/25`），禁止再嵌套四边描边容器、带外框的 `<Table wrapperClassName="...border...">` 或重复 `<div className="overflow-x-auto"><Table>`。
+    - 复用于 Tab/子视图的页面组件必须通过 `embedded` 模式去掉第二层 `<main overflow-auto>` 与第二个 `<PageHeader>`。
   - **胶囊圆角**（`rounded-full`）：仅用于门户页大号行动按钮（`.btn-md` / `.btn-lg`）、进度条轨道与在线状态指示圆点。
 - **滚动条预留**：`html { overflow-y: scroll; }` 常驻保留纵向滚动槽，防止路由切换时内容水平跳动。
 
@@ -171,6 +175,7 @@ DoOps 采用**深色优先（Dark-first, `color-scheme: dark`）**的工业级�
 | 6 | **禁止公开门户容器宽度漂移**：严禁在首页、案例、文档、博客页面散落手写 `max-w-3xl` / `max-w-5xl` / `max-w-[90rem]` 作为页面外层容器 | 所有公开页外层对齐轨一律使用 `<PortalContainer>`，保证页头、正文、侧栏、目录与页脚严格齐平 |
 | 7 | **禁止错误版本包管理器改写锁文件**：严禁使用 `pnpm v9` 或 `npm` / `yarn` 执行安装或修改 `pnpm-lock.yaml`（会静默破坏 `pnpm-workspace.yaml` 中的 `patchedDependencies`） | 一律使用 `corepack pnpm`（锁定 `pnpm@10.18.0`，与 `package.json#packageManager` 和 CI 一致） |
 | 8 | **禁止弱化守卫或绕过验收**：严禁删除/放宽 `lib/console-guards.test.mjs` 断言、严禁用 `@ts-ignore` / `any` 掩盖类型错误、严禁未经真实浏览器验证即宣称 UI 改动完成 | 从根因修复违规项并重跑完整验收链；任何发现的问题当轮解决或显式登记到 `docs/operations/backlog.md` |
+| 9 | **禁止页面元素套娃**：严禁整页套 `card-surface`、卡片内嵌 `<Card>`/`<FilterBar>`/`<EmptyState>`/带边框 `<Table>`、双 `<PageHeader>`/双滚动或重复 `overflow-x-auto` 包裹 `<Table>` | 画布直出 Level-1 元素；`<Card>` 内改用分割线或无边框 `bg-muted/*` 区分层次；嵌入视图使用 `embedded` 去壳；由 `lib/console-guards.test.mjs` AST 守卫强制校验 |
 
 ### 8.2 代码分层与目录职责边界
 

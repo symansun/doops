@@ -70,7 +70,8 @@ type Step = {
   body: React.ReactNode
 }
 
-const STEPS: Step[] = [
+function deploySteps(onEnterConsole?: () => void): Step[] {
+  return [
   {
     n: 1,
     icon: ShieldIcon,
@@ -180,15 +181,28 @@ const STEPS: Step[] = [
       <div className="space-y-2 text-sm text-muted-foreground">
         <p>
           Agent 连接成功后，目标会自动出现在控制台。回到{" "}
-          <Link href="/console" className="text-accent underline-offset-4 hover:underline">
-            控制台
-          </Link>{" "}
+          {onEnterConsole ? (
+            <Button
+              type="button"
+              variant="link"
+              size="sm"
+              className="inline h-auto p-0 align-baseline text-accent"
+              onClick={onEnterConsole}
+            >
+              控制台
+            </Button>
+          ) : (
+            <Link href="/console" className="text-accent underline-offset-4 hover:underline">
+              控制台
+            </Link>
+          )}{" "}
           点击「刷新」，即可看到在线目标，随后可使用 AI 交互终端、DoSql、自动化巡检与 K8s 交付能力。
         </p>
       </div>
     ),
   },
 ]
+}
 
 const TROUBLE = [
   {
@@ -212,6 +226,7 @@ const TROUBLE = [
 // 正文：公开文档页（/docs/deploy）与控制台内「首次接入」视图（DeployView）共用
 // onEnterConsole 提供时（控制台内嵌），底部 CTA 变为「刷新机器列表」回调；否则链接到 /console
 export function DeployGuideBody({ onEnterConsole }: { onEnterConsole?: () => void }) {
+  const steps = deploySteps(onEnterConsole)
   return (
     <div className={onEnterConsole ? "px-4 py-8" : "pb-12"}>
       {/* 标题 */}
@@ -220,9 +235,15 @@ export function DeployGuideBody({ onEnterConsole }: { onEnterConsole?: () => voi
           <PlugIcon width={13} height={13} />
           运维手册 · 部署与升级
         </span>
-        <h1 className="text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
-          部署 DoOps Agent
-        </h1>
+        {onEnterConsole ? (
+          <h2 className="text-balance text-xl font-semibold tracking-tight sm:text-2xl">
+            部署 DoOps Agent
+          </h2>
+        ) : (
+          <h1 className="text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
+            部署 DoOps Agent
+          </h1>
+        )}
         <p className="mt-2.5 text-pretty text-sm leading-relaxed text-muted-foreground">
           DoOps 通过在服务器或 Kubernetes 集群内运行轻量 <code className="font-mono text-foreground">doops-agent</code> 工作。
           Agent 主动建立反向隧道连接 Gateway，受管节点无需暴露任何入站端口。接入后即可统一使用 AI 终端、命令、DoSql、巡检与受控交付。
@@ -279,7 +300,7 @@ export function DeployGuideBody({ onEnterConsole }: { onEnterConsole?: () => voi
               <div className="font-mono text-2xs text-muted-foreground">唯一标准接入架构</div>
             </div>
           </div>
-          <div className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-border/70 bg-background/85 px-4 py-4 text-center text-2xs text-muted-foreground">
+          <div className="mb-4 flex items-center justify-between gap-2 rounded-lg bg-background/70 px-4 py-4 text-center text-2xs text-muted-foreground">
             <span className="flex flex-col items-center gap-1.5">
               <FileIcon width={16} height={16} className="text-foreground" />
               <span className="font-medium text-foreground">Web / CLI / Skill</span>
@@ -296,15 +317,15 @@ export function DeployGuideBody({ onEnterConsole }: { onEnterConsole?: () => voi
             </span>
           </div>
           <ul className="grid gap-2 text-xs text-muted-foreground sm:grid-cols-3">
-            <li className="flex gap-2 rounded-lg border border-border/50 bg-background/60 p-3">
+            <li className="flex gap-2 rounded-lg bg-background/55 p-3">
               <CheckIcon width={14} height={14} className="mt-0.5 shrink-0 text-success" />
               <span>实例可位于内网 / NAT 之后，零入站端口</span>
             </li>
-            <li className="flex gap-2 rounded-lg border border-border/50 bg-background/60 p-3">
+            <li className="flex gap-2 rounded-lg bg-background/55 p-3">
               <CheckIcon width={14} height={14} className="mt-0.5 shrink-0 text-success" />
               <span>统一身份、精确授权与 Fail-Closed 审计</span>
             </li>
-            <li className="flex gap-2 rounded-lg border border-border/50 bg-background/60 p-3">
+            <li className="flex gap-2 rounded-lg bg-background/55 p-3">
               <CheckIcon width={14} height={14} className="mt-0.5 shrink-0 text-success" />
               <span>支持内网闭环、公网边缘或分域多网关</span>
             </li>
@@ -314,13 +335,13 @@ export function DeployGuideBody({ onEnterConsole }: { onEnterConsole?: () => voi
 
       {/* 步骤 */}
       <section className="space-y-6">
-        {STEPS.map((s) => (
+        {steps.map((s) => (
           <div key={s.n} className="flex gap-4">
             <div className="flex flex-col items-center">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary ring-1 ring-inset ring-primary/25">
                 <s.icon width={18} height={18} />
               </span>
-              {s.n < STEPS.length && <span className="mt-1.5 w-px flex-1 bg-border/70" />}
+              {s.n < steps.length && <span className="mt-1.5 w-px flex-1 bg-border/70" />}
             </div>
             <div className="min-w-0 flex-1 pb-2">
               <h2 className="mb-2 flex items-center gap-2 text-base font-semibold text-foreground">

@@ -339,7 +339,11 @@ export function AssetInventoryWorkbench({
         </Badge>
       </CardHeader>
       <CardContent className="space-y-4">
-        {!target && <EmptyState title="暂无可用目标" description="选择在线 Agent 后才能生成资产计划。" />}
+        {!target && (
+          <p className="py-3 text-xs text-muted-foreground">
+            暂无可用目标：选择在线 Agent 后才能生成资产计划。
+          </p>
+        )}
         <label className="block space-y-1.5 text-xs">
           <span className="font-medium text-foreground">一句话需求</span>
           <Textarea value={request} onChange={(event) => setRequest(event.target.value)} disabled={busy || !target} placeholder="例如：登记生产订单数据库，或把 node-01 标记为 GPU 节点…" className="min-h-24" />
@@ -353,7 +357,7 @@ export function AssetInventoryWorkbench({
         </div>
         {error && <StatusBanner tone="error"><div className="flex items-start gap-2"><CircleAlert className="mt-0.5 size-4 shrink-0" />{error}</div></StatusBanner>}
         {plan && (
-          <div className="space-y-3 rounded-lg border bg-muted/20 p-3">
+          <div className="space-y-3 border-t pt-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs"><span className="font-medium">计划 {plan.plan_id || "未命名"}</span>{plan.intent && <span className="ml-2 text-muted-foreground">{plan.intent}</span>}</div>
               <Button type="button" size="sm" variant="primary" disabled={!hasChanges || planHasErrors || phase !== "previewed"} onClick={() => void applyPlan()}>
@@ -379,7 +383,7 @@ export function AssetInventoryWorkbench({
             {results.length > 0 && (
               <div className="space-y-2">
                 <p className="text-xs font-medium">写入结果</p>
-                {results.map((result) => <div key={result.index} className="flex flex-wrap items-center justify-between gap-2 rounded border px-2.5 py-2 text-xs"><span>{changeLabel(result.change)}</span><span className={result.status === "success" ? "text-success" : "text-destructive"}>{result.message}</span></div>)}
+                {results.map((result) => <div key={result.index} className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/25 px-2.5 py-2 text-xs"><span>{changeLabel(result.change)}</span><span className={result.status === "success" ? "text-success" : "text-destructive"}>{result.message}</span></div>)}
               </div>
             )}
           </div>

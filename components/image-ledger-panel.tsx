@@ -15,6 +15,7 @@ import {
 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
+import type { ImageCatalogSubTab } from "@/lib/console-views"
 import { listCredentials, type CredentialResource } from "@/lib/credentials"
 import {
   fetchImageLedger,
@@ -75,7 +76,7 @@ import {
   type ColumnDef,
 } from "./ui"
 
-type SubTab = "projects" | "registries" | "schedules" | "manual"
+type SubTab = ImageCatalogSubTab
 
 const SCAN_INTERVAL_OPTIONS = [
   { value: 3600, label: "每 1 小时" },
@@ -111,12 +112,16 @@ export function ImageLedgerPanel({
   session,
   targets,
   selectedTarget,
+  activeTab,
+  onTabChange,
   onOperate,
   onOpenTargetTool,
 }: {
   session: Session
   targets: Target[]
   selectedTarget?: Target | null
+  activeTab?: SubTab
+  onTabChange?: (next: SubTab) => void
   onOperate: (row: CatalogRow, target: Target) => void
   onOpenTargetTool?: (target: Target) => void
 }) {
@@ -124,7 +129,12 @@ export function ImageLedgerPanel({
   const onlineTargets = useMemo(() => targets.filter((t) => t.status !== "offline"), [targets])
   const onlineSelected = selectedTarget && selectedTarget.status !== "offline" ? selectedTarget : null
 
-  const [subTab, setSubTab] = useState<SubTab>("projects")
+  const [internalSubTab, setInternalSubTab] = useState<SubTab>(activeTab ?? "projects")
+  const subTab: SubTab = activeTab ?? internalSubTab
+  const setSubTab = (next: SubTab) => {
+    if (activeTab === undefined) setInternalSubTab(next)
+    onTabChange?.(next)
+  }
   const [ledger, setLedger] = useState<ImageLedgerResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
@@ -671,33 +681,37 @@ export function ImageLedgerPanel({
         description="自动发现并收录 Harbor 仓库与集群运行态镜像，按项目与镜像归集，版本号与 Digest 集中在详情查看；仓库凭据统一由 DoOps 托管。"
         actions={
           <>
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={scanning || busy || onlineTargets.length === 0}
-              onClick={() => void triggerScan()}
-              title={
-                onlineTargets.length === 0
-                  ? "当前没有在线 Agent 目标"
-                  : filter.targetKey
-                    ? `立即扫描目标 ${filter.targetKey} 的 Harbor 与运行态镜像`
-                    : onlineSelected
-                      ? `立即扫描当前目标 ${onlineSelected.cluster}/${onlineSelected.instance} 的 Harbor 与运行态镜像`
-                      : "立即扫描全部在线目标的 Harbor 与运行态镜像"
-              }
-            >
-              <ScanSearch aria-hidden="true" className={`size-3.5 ${scanning ? "motion-safe:animate-spin" : ""}`} />
-              {scanning ? "正在扫描发现…" : "立即发现并扫描"}
-            </Button>
+            {subTab !== "manual" && (
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={scanning || busy || onlineTargets.length === 0}
+                onClick={() => void triggerScan()}
+                title={
+                  onlineTargets.length === 0
+                    ? "当前没有在线 Agent 目标"
+                    : filter.targetKey
+                      ? `立即扫描目标 ${filter.targetKey} 的 Harbor 与运行态镜像`
+                      : onlineSelected
+                        ? `立即扫描当前目标 ${onlineSelected.cluster}/${onlineSelected.instance} 的 Harbor 与运行态镜像`
+                        : "立即扫描全部在线目标的 Harbor 与运行态镜像"
+                }
+              >
+                <ScanSearch aria-hidden="true" className={`size-3.5 ${scanning ? "motion-safe:animate-spin" : ""}`} />
+                {scanning ? "正在扫描发现…" : "立即发现并扫描"}
+              </Button>
+            )}
             {onlineSelected && onOpenTargetTool && (
               <Button size="sm" disabled={busy} onClick={() => onOpenTargetTool(onlineSelected)}>
                 镜像工作台（{onlineSelected.instance}）
               </Button>
             )}
-            <Button size="sm" disabled={loading || scanning} onClick={() => setRefreshTick((n) => n + 1)}>
-              <RefreshCw aria-hidden="true" className={`size-3.5 ${loading ? "motion-safe:animate-spin" : ""}`} />
-              刷新
-            </Button>
+            {subTab !== "manual" && (
+              <Button size="sm" disabled={loading || scanning} onClick={() => setRefreshTick((n) => n + 1)}>
+                <RefreshCw aria-hidden="true" className={`size-3.5 ${loading ? "motion-safe:animate-spin" : ""}`} />
+                刷新
+              </Button>
+            )}
           </>
         }
       />
@@ -1197,11 +1211,11 @@ export function ImageLedgerPanel({
 
       {subTab === "manual" && (
         <ResourceCatalogPanel
+          embedded
           kind="image"
           targets={targets}
           selectedTarget={onlineSelected}
           onOperate={onOperate}
-          onOpenTargetTool={onOpenTargetTool}
         />
       )}
 
@@ -1230,32 +1244,24 @@ export function ImageLedgerPanel({
             ) : detailRepo ? (
               <>
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                  <Card>
-                    <CardContent className="p-3">
-                      <div className="text-xs text-muted-foreground">已收录版本</div>
-                      <div className="mt-0.5 font-mono text-base font-semibold">{detailRepo.tag_count}</div>
-                    </CardContent>
-                  </Card>
-                  <Card>
-                    <CardContent className="p-3">
-                      <div className="text-xs text-muted-foreground">占用体积</div>
-                      <div className="mt-0.5 font-mono text-base font-semibold">
-                        {formatImageBytes(detailRepo.total_size_bytes)}
-                      </div>
-                    </CardContent>
-                  </Card>
-                  <Card>
-                    <CardContent className="p-3">
-                      <div className="text-xs text-muted-foreground">拉取次数</div>
-                      <div className="mt-0.5 font-mono text-base font-semibold">{detailRepo.pull_count}</div>
-                    </CardContent>
-                  </Card>
-                  <Card>
-                    <CardContent className="p-3">
-                      <div className="text-xs text-muted-foreground">运行工作负载</div>
-                      <div className="mt-0.5 font-mono text-base font-semibold">{detailRepo.running_count}</div>
-                    </CardContent>
-                  </Card>
+                  <div className="rounded-lg bg-muted/30 p-3">
+                    <div className="text-xs text-muted-foreground">已收录版本</div>
+                    <div className="mt-0.5 font-mono text-base font-semibold">{detailRepo.tag_count}</div>
+                  </div>
+                  <div className="rounded-lg bg-muted/30 p-3">
+                    <div className="text-xs text-muted-foreground">占用体积</div>
+                    <div className="mt-0.5 font-mono text-base font-semibold">
+                      {formatImageBytes(detailRepo.total_size_bytes)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-muted/30 p-3">
+                    <div className="text-xs text-muted-foreground">拉取次数</div>
+                    <div className="mt-0.5 font-mono text-base font-semibold">{detailRepo.pull_count}</div>
+                  </div>
+                  <div className="rounded-lg bg-muted/30 p-3">
+                    <div className="text-xs text-muted-foreground">运行工作负载</div>
+                    <div className="mt-0.5 font-mono text-base font-semibold">{detailRepo.running_count}</div>
+                  </div>
                 </div>
 
                 <section className="space-y-2">

@@ -131,10 +131,10 @@ export function LandingTopology() {
           <button
             type="button"
             onClick={() => setSelected("entries")}
-            className={`h-full cursor-pointer rounded-xl border p-4 text-left transition-all ${
+            className={`h-full cursor-pointer rounded-xl p-4 text-left transition-all ${
               selected === "entries"
-                ? "border-primary/70 bg-primary/10 shadow-lg ring-1 ring-primary/35"
-                : "border-border/70 bg-card/55 hover:border-border hover:bg-card/85"
+                ? "bg-primary/12 shadow-lg ring-1 ring-primary/45"
+                : "bg-card/55 hover:bg-card/85"
             }`}
           >
             <div className="mb-3 flex items-center justify-between">
@@ -156,7 +156,7 @@ export function LandingTopology() {
                 return (
                   <div
                     key={e.label}
-                    className="flex items-center gap-1.5 rounded-lg border border-border/60 bg-background/80 px-2.5 py-2 text-xs text-foreground"
+                    className="flex items-center gap-1.5 rounded-md bg-background/55 px-2 py-1.5 text-xs text-foreground"
                   >
                     <Icon className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
                     <span className="truncate">{e.label}</span>
@@ -180,10 +180,10 @@ export function LandingTopology() {
           <button
             type="button"
             onClick={() => setSelected("gateway")}
-            className={`h-full cursor-pointer rounded-xl border p-4 text-left transition-all ${
+            className={`h-full cursor-pointer rounded-xl p-4 text-left transition-all ${
               selected === "gateway"
-                ? "border-accent/70 bg-primary/12 shadow-lg ring-1 ring-accent/35"
-                : "border-border/70 bg-card/55 hover:border-border hover:bg-card/85"
+                ? "bg-primary/12 shadow-lg ring-1 ring-accent/45"
+                : "bg-card/55 hover:bg-card/85"
             }`}
           >
             <div className="mb-3 flex items-center justify-between">
@@ -204,7 +204,7 @@ export function LandingTopology() {
               ].map((line) => (
                 <div
                   key={line}
-                  className="flex items-center gap-2 rounded-md border border-border/50 bg-background/75 px-2.5 py-1.5 text-foreground/90"
+                  className="flex items-center gap-2 py-0.5 text-foreground/90"
                 >
                   <KeyRound className="size-3 shrink-0 text-accent" aria-hidden="true" />
                   <span className="truncate">{line}</span>
@@ -238,10 +238,10 @@ export function LandingTopology() {
           <button
             type="button"
             onClick={() => setSelected("agents")}
-            className={`h-full cursor-pointer rounded-xl border p-4 text-left transition-all ${
+            className={`h-full cursor-pointer rounded-xl p-4 text-left transition-all ${
               selected === "agents"
-                ? "border-primary/70 bg-primary/10 shadow-lg ring-1 ring-primary/35"
-                : "border-border/70 bg-card/55 hover:border-border hover:bg-card/85"
+                ? "bg-primary/12 shadow-lg ring-1 ring-primary/45"
+                : "bg-card/55 hover:bg-card/85"
             }`}
           >
             <div className="mb-3 flex items-center justify-between">
@@ -263,7 +263,7 @@ export function LandingTopology() {
                 return (
                   <div
                     key={t.label}
-                    className="flex items-center gap-1.5 rounded-lg border border-border/60 bg-background/80 px-2.5 py-2 text-xs text-foreground"
+                    className="flex items-center gap-1.5 rounded-md bg-background/55 px-2 py-1.5 text-xs text-foreground"
                   >
                     <Icon className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
                     <span className="truncate">{t.label}</span>
@@ -275,7 +275,7 @@ export function LandingTopology() {
         </div>
 
         {/* Selected Node Technical Spec Readout */}
-        <div className="mt-5 grid gap-5 rounded-xl border border-border/70 bg-background/85 p-5 lg:grid-cols-12">
+        <div className="mt-5 grid gap-5 border-t border-border/55 pt-5 lg:grid-cols-12">
           <div className="lg:col-span-5">
             <span className="inline-flex rounded-md bg-primary/12 px-2 py-0.5 font-mono text-2xs text-primary">
               {detail.badge}
@@ -294,7 +294,7 @@ export function LandingTopology() {
             {detail.specs.map((spec) => (
               <div
                 key={spec}
-                className="flex items-start gap-2.5 rounded-lg border border-border/50 bg-card/45 px-3.5 py-2 text-xs text-foreground/90"
+                className="flex items-start gap-2.5 rounded-lg bg-card/60 px-3.5 py-2 text-xs text-foreground/90"
               >
                 <Check className="mt-0.5 size-3.5 shrink-0 text-success" aria-hidden="true" />
                 <span className="leading-relaxed">{spec}</span>

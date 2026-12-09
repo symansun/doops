@@ -208,9 +208,9 @@ function CreateBundle({
           </Select>
         </label>
       </div>
-      <fieldset className="rounded-md border">
-        <legend className="px-2 text-xs text-muted-foreground">选择凭据（只列出你可管理的有效凭据）</legend>
-        <div className="max-h-56 overflow-auto px-3 pb-2">
+      <fieldset className="space-y-1.5 border-t pt-2.5">
+        <legend className="text-xs font-medium text-muted-foreground">选择凭据（只列出你可管理的有效凭据）</legend>
+        <div className="max-h-56 overflow-auto rounded-md bg-muted/20 px-3 py-1.5">
           {loading ? (
             <p className="py-3 text-xs text-muted-foreground">加载中</p>
           ) : !credentials.length ? (
@@ -247,7 +247,7 @@ function CreateBundle({
 
 function BundleSummary({ bundle }: { bundle: CredentialBundle }) {
   return (
-    <div className="space-y-2 rounded-md border bg-muted/30 p-3 text-xs">
+    <div className="space-y-2 rounded-md bg-muted/30 p-3 text-xs">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium text-foreground">{bundle.name}</span>
         <span className="text-muted-foreground">{bundle.scope === "platform" ? "平台" : "个人"}</span>

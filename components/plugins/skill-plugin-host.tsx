@@ -83,6 +83,7 @@ import {
   EmptyState,
   Input,
   Modal,
+  PageSection,
   PageTabs,
   Select,
   Skeleton,
@@ -184,6 +185,7 @@ export function SkillPluginHost({
   onOpenTerminalSplit,
   onOpenInspectionRun,
   onBackToAppCenter,
+  backLabel = "返回应用看板",
   onOpenPluginCenter,
 }: {
   session: Session
@@ -197,6 +199,7 @@ export function SkillPluginHost({
   onOpenTerminalSplit?: (prompt?: string) => void
   onOpenInspectionRun?: (runId: string) => void
   onBackToAppCenter?: () => void
+  backLabel?: string
   onOpenPluginCenter?: () => void
 }) {
   const manifest = plugin.manifest
@@ -509,6 +512,7 @@ export function SkillPluginHost({
       title: manifest.plugin.name,
       subtitle: manifest.plugin.description,
       skillSlug,
+      manifest,
       targetLabel: `${activeItem.cluster}/${activeItem.instance}`,
       runId: latestRun?.id,
       collectedAt: formatRunStamp(latestRun?.finished_at_ms || latestRun?.started_at_ms),
@@ -598,7 +602,7 @@ export function SkillPluginHost({
               {onBackToAppCenter && (
                 <Button type="button" size="sm" variant="ghost" onClick={onBackToAppCenter}>
                   <ArrowLeft className="size-3.5" aria-hidden="true" />
-                  返回应用看板
+                  {backLabel}
                 </Button>
               )}
               {onOpenPluginCenter && (
@@ -804,7 +808,7 @@ export function SkillPluginHost({
                     </CardHeader>
                     <CardContent className="space-y-2.5">
                       {Array.from({ length: 4 }).map((_, idx) => (
-                        <div key={idx} className="grid grid-cols-4 gap-3 rounded-md border border-border/60 bg-background/40 p-3">
+                        <div key={idx} className="grid grid-cols-4 gap-3 py-2">
                           <Skeleton className="h-4 w-20" />
                           <Skeleton className="h-4 w-3/4" />
                           <Skeleton className="h-4 w-1/2" />
@@ -882,14 +886,15 @@ export function SkillPluginHost({
           {effectiveTab === "actions" && hasOperationsTab && (
             <div className="space-y-4">
               {(askPresets.length > 0 || agentPresets.length > 0) && onOpenAskWithPrompt && (
-                <Card>
-                  <CardHeader className="pb-2">
-                    <CardTitle className="flex items-center gap-1.5 text-sm">
+                <PageSection
+                  title={
+                    <span className="flex items-center gap-1.5 text-sm">
                       <Sparkles className="size-4 text-primary" aria-hidden="true" />
                       AI 协同排查快捷入口
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+                    </span>
+                  }
+                >
+                  <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
                     {[
                       ...askPresets.map((p, i) => ({
                         id: `ask-${i}`,
@@ -904,9 +909,9 @@ export function SkillPluginHost({
                         prompt: p.prompt || `请分析当前节点的${manifest.plugin.name}状态`,
                       })),
                     ].map((item) => (
-                      <div
+                      <Card
                         key={item.id}
-                        className="flex items-center justify-between gap-3 rounded-lg border bg-background/60 p-3"
+                        className="flex items-center justify-between gap-3 p-3"
                       >
                         <div className="min-w-0">
                           <div className="truncate text-xs font-semibold text-foreground">{item.title}</div>
@@ -922,10 +927,10 @@ export function SkillPluginHost({
                         >
                           发给 AI
                         </Button>
-                      </div>
+                      </Card>
                     ))}
-                  </CardContent>
-                </Card>
+                  </div>
+                </PageSection>
               )}
 
               {actions.length > 0 && (
@@ -1126,7 +1131,7 @@ function SkillPluginInputField({
   if (input.type === "boolean") {
     const checked = Boolean(value)
     return (
-      <div className="flex flex-col justify-between rounded-md border bg-muted/20 px-3 py-2 text-xs">
+      <div className="flex flex-col justify-between rounded-md bg-muted/25 px-3 py-2 text-xs">
         <div className="flex items-center justify-between gap-2">
           <span className="font-medium text-foreground">{input.label}</span>
           <Switch
@@ -1294,13 +1299,8 @@ function SkillPluginViewBlock({
               ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"
               : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-6"
     return (
-      <Card>
-        {view.title && (
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">{view.title}</CardTitle>
-          </CardHeader>
-        )}
-        <CardContent className={`grid gap-3 ${kpiGridCols}`}>
+      <PageSection title={view.title ? <span className="text-sm">{view.title}</span> : undefined}>
+        <div className={`grid gap-3 ${kpiGridCols}`}>
           {kpiItems.map((kpi) => {
             const metric = metricsMap.get(kpi.key)
             if (!metric) {
@@ -1327,8 +1327,8 @@ function SkillPluginViewBlock({
               </div>
             )
           })}
-        </CardContent>
-      </Card>
+        </div>
+      </PageSection>
     )
   }
 
@@ -1343,7 +1343,7 @@ function SkillPluginViewBlock({
           {checks.length === 0 ? (
             <p className="text-xs text-muted-foreground">本次运行未输出结构化检查项。</p>
           ) : (
-            <Table wrapperClassName="rounded-md border">
+            <Table>
               <TableHeader className="bg-muted/30">
                 <TableRow>
                   <TableHead className="w-24">状态</TableHead>
@@ -1387,13 +1387,10 @@ function SkillPluginViewBlock({
             ? "bg-success"
             : "bg-primary"
     return (
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm">{view.title || "可视化图表"}</CardTitle>
-        </CardHeader>
-        <CardContent className="grid gap-4 md:grid-cols-2">
+      <PageSection title={<span className="text-sm">{view.title || "可视化图表"}</span>}>
+        <div className="grid gap-4 md:grid-cols-2">
           {charts.map((chart, idx) => (
-            <div key={`${chart.title}-${idx}`} className="space-y-2 rounded-lg border bg-muted/15 p-3">
+            <Card key={`${chart.title}-${idx}`} className="space-y-2 p-3.5">
               <div className="text-xs font-semibold text-foreground">{chart.title}</div>
               {chart.kind === "bar" && (
                 <div className="space-y-2">
@@ -1437,10 +1434,10 @@ function SkillPluginViewBlock({
                   />
                 </svg>
               )}
-            </div>
+            </Card>
           ))}
-        </CardContent>
-      </Card>
+        </div>
+      </PageSection>
     )
   }
 
@@ -1459,24 +1456,19 @@ function SkillPluginViewBlock({
   }
 
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm">{view.title || "完整巡检产物"}</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <InspectionArtifactViewer
-          format={item.artifact_format}
-          markdown={item.artifact_markdown}
-          jsonData={item.artifact_json}
-          rawOutput={item.raw_output}
-          filePrefix={`${skillSlug}-${item.cluster}-${item.instance}`}
-          session={session}
-          trendSkill={skillSlug}
-          trendCluster={item.cluster}
-          trendInstance={item.instance}
-        />
-      </CardContent>
-    </Card>
+    <PageSection title={<span className="text-sm">{view.title || "完整巡检产物"}</span>}>
+      <InspectionArtifactViewer
+        format={item.artifact_format}
+        markdown={item.artifact_markdown}
+        jsonData={item.artifact_json}
+        rawOutput={item.raw_output}
+        filePrefix={`${skillSlug}-${item.cluster}-${item.instance}`}
+        session={session}
+        trendSkill={skillSlug}
+        trendCluster={item.cluster}
+        trendInstance={item.instance}
+      />
+    </PageSection>
   )
 }
 
@@ -1526,13 +1518,15 @@ function SkillPluginTrendSection({
   }, [session, skillSlug, cluster, instance, range, metricKeys?.join(",")])
 
   return (
-    <Card>
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
-        <CardTitle className="flex items-center gap-1.5 text-sm">
+    <PageSection
+      title={
+        <span className="flex items-center gap-1.5 text-sm">
           <TrendingUp className="size-4 text-primary" aria-hidden="true" />
           {title}
           <span className="font-mono text-xs font-normal text-muted-foreground">({cluster}/{instance})</span>
-        </CardTitle>
+        </span>
+      }
+      actions={
         <div className="flex flex-wrap gap-1" role="group" aria-label="趋势时间范围">
           {MONITOR_METRIC_RANGES.map((r) => (
             <Button
@@ -1545,43 +1539,42 @@ function SkillPluginTrendSection({
             </Button>
           ))}
         </div>
-      </CardHeader>
-      <CardContent>
-        {loading ? (
-          <p role="status" className="text-xs text-muted-foreground">正在加载历史趋势…</p>
-        ) : error ? (
-          <p className="text-xs text-destructive">{error}</p>
-        ) : series.length === 0 ? (
-          <p className="text-xs text-muted-foreground">当前时间范围内暂无历史时序采样点，运行多次巡检后自动绘制曲线。</p>
-        ) : (
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {series.map((s) => {
-              const geom = buildTrendGeometry(s.points, 220, 56, 4)
-              const latest = s.points[s.points.length - 1]
-              return (
-                <div key={s.key} className="space-y-1.5 rounded-lg border bg-muted/15 p-3">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="truncate text-xs font-medium text-foreground">{s.label || s.key}</span>
-                    <span className="font-mono text-xs font-semibold tabular-nums text-primary">
-                      {formatMetricValue(latest?.value, s.unit)}
-                    </span>
-                  </div>
-                  <svg viewBox="0 0 220 56" className="h-14 w-full text-primary" role="img" aria-label={`${s.label || s.key} 趋势图`}>
-                    {geom.areaPath && <path d={geom.areaPath} fill="currentColor" fillOpacity={0.12} />}
-                    {geom.path && <path d={geom.path} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" />}
-                  </svg>
-                  <div className="flex justify-between font-mono text-2xs text-muted-foreground">
-                    <span>最低 {formatMetricValue(geom.min, s.unit)}</span>
-                    <span>{s.points.length} 点</span>
-                    <span>最高 {formatMetricValue(geom.max, s.unit)}</span>
-                  </div>
+      }
+    >
+      {loading ? (
+        <p role="status" className="text-xs text-muted-foreground">正在加载历史趋势…</p>
+      ) : error ? (
+        <p className="text-xs text-destructive">{error}</p>
+      ) : series.length === 0 ? (
+        <p className="text-xs text-muted-foreground">当前时间范围内暂无历史时序采样点，运行多次巡检后自动绘制曲线。</p>
+      ) : (
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {series.map((s) => {
+            const geom = buildTrendGeometry(s.points, 220, 56, 4)
+            const latest = s.points[s.points.length - 1]
+            return (
+              <Card key={s.key} className="space-y-1.5 p-3">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="truncate text-xs font-medium text-foreground">{s.label || s.key}</span>
+                  <span className="font-mono text-xs font-semibold tabular-nums text-primary">
+                    {formatMetricValue(latest?.value, s.unit)}
+                  </span>
                 </div>
-              )
-            })}
-          </div>
-        )}
-      </CardContent>
-    </Card>
+                <svg viewBox="0 0 220 56" className="h-14 w-full text-primary" role="img" aria-label={`${s.label || s.key} 趋势图`}>
+                  {geom.areaPath && <path d={geom.areaPath} fill="currentColor" fillOpacity={0.12} />}
+                  {geom.path && <path d={geom.path} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" />}
+                </svg>
+                <div className="flex justify-between font-mono text-2xs text-muted-foreground">
+                  <span>最低 {formatMetricValue(geom.min, s.unit)}</span>
+                  <span>{s.points.length} 点</span>
+                  <span>最高 {formatMetricValue(geom.max, s.unit)}</span>
+                </div>
+              </Card>
+            )
+          })}
+        </div>
+      )}
+    </PageSection>
   )
 }
 
@@ -1646,7 +1639,7 @@ function SkillPluginFindingsSection({
       </CardHeader>
       <CardContent className="space-y-3">
         {scoreSummary.deductions.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 rounded-md border bg-muted/20 px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5 rounded-md bg-muted/25 px-3 py-2 text-xs">
             <span className="font-medium text-muted-foreground">根因归并扣分：</span>
             {scoreSummary.deductions.slice(0, 6).map((d) => (
               <Badge key={d.root_cause} variant={d.severity === "critical" || d.severity === "high" ? "danger" : "warning"}>
@@ -1661,11 +1654,11 @@ function SkillPluginFindingsSection({
             {findings.length === 0 ? "本次巡检在已覆盖模块中未检出结构化风险发现。" : "当前筛选条件下无匹配风险项。"}
           </p>
         ) : (
-          <div className="space-y-2">
+          <div className="divide-y divide-border/60">
             {filtered.slice(0, 40).map((f) => {
               const meta = FINDING_SEV_META[f.severity]
               return (
-                <div key={`${f.id}-${f.asset}`} className="rounded-lg border bg-card p-3 text-xs">
+                <div key={`${f.id}-${f.asset}`} className="py-2.5 text-xs first:pt-0 last:pb-0">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge variant={meta.variant}>{meta.label}</Badge>
@@ -1686,7 +1679,7 @@ function SkillPluginFindingsSection({
         )}
 
         {gaps.length > 0 && (
-          <div className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs">
+          <div className="rounded-md bg-warning/10 p-3 text-xs">
             <div className="mb-1.5 flex items-center gap-1.5 font-semibold text-foreground">
               <AlertTriangle className="size-3.5 text-warning" aria-hidden="true" />
               覆盖缺口与证据边界（{gaps.length} 项 · 未覆盖绝不视作健康）
@@ -1821,7 +1814,7 @@ function SkillPluginResourceTableSection({
           <p className="text-xs text-muted-foreground">本次运行未产出 <code>{sourceKey}</code> 资产明细。</p>
         ) : (
           <>
-            <Table wrapperClassName="rounded-md border">
+            <Table>
               <TableHeader className="bg-muted/30">
                 <TableRow>
                   {columns.map((col) => (
@@ -2085,7 +2078,7 @@ function SkillPluginActionWorkbench({
         )}
 
         {contextText && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/25 px-3 py-1.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/25 px-3 py-1.5 text-xs">
             <span>已带入上下文：<code className="text-foreground">{contextText}</code></span>
             <Button type="button" size="sm" variant="ghost" onClick={onClearContext}>清除</Button>
           </div>
@@ -2155,7 +2148,7 @@ function SkillPluginActionWorkbench({
           </div>
         </div>
 
-        <section className="min-h-32 rounded-md border bg-background/60 p-3" aria-live="polite">
+        <section className="min-h-32 rounded-md bg-muted/20 p-3" aria-live="polite">
           <AgentRunOutput
             run={agentRun}
             running={running}

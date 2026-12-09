@@ -94,6 +94,7 @@ export function ConsoleNav({
   function isActive(entry: ConsoleNavEntry) {
     const { destination } = entry
     if (entry.id === "app-center" && view === "plugin") return true
+    if (entry.id === "overview" && view === "console" && tab.startsWith("plugin:")) return true
     if (entry.id === "plugin-center" && view === "assets" && isPluginCenterArea(assetArea)) return true
     if (entry.id === "overview" && view === "console" && tab === "assets") return true
     if (entry.id === "resource-monitor" && view === "console" && tab === "monitor") return true
@@ -114,7 +115,6 @@ export function ConsoleNav({
 
   function groupOf(entry: ConsoleNavEntry): string {
     if (entry.id === "app-center" || entry.id === "plugin-center" || entry.destination.view === "plugin") return "extensions"
-    if (entry.id === "files") return "deploy"
     if (entry.destination.view === "catalog") {
       return entry.destination.kind === "credentials" ? "security" : "catalog"
     }

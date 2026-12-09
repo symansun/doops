@@ -208,7 +208,7 @@ export function TargetManifestCard({ target, mode = "full", onAskResource }: Tar
           {isSummary ? (
             summary.total === 0 && <p className="text-sm text-muted-foreground">此目标暂无资源记录。</p>
           ) : filtered.length > 0 ? (
-            <ul aria-label="资源与核验状态" className="divide-y rounded-lg border">
+            <ul aria-label="资源与核验状态" className="divide-y border-t">
               {filtered.map(resource => <ManifestRow key={resource.ref} resource={resource} disabled={busy} online={!offline}
                 registering={pending?.action === "register" && pending.ref === resource.ref}
                 onRegister={() => void submit({ action: "register", ref: resource.ref })}

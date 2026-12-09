@@ -109,7 +109,7 @@ export const HOME_WIDGET_RENDERERS: Record<string, HomeWidgetRenderer> = {
                     ? "text-warning"
                     : "text-foreground"
               return (
-                <div key={spec.key} className="rounded-md border border-border/70 bg-muted/25 px-2.5 py-1.5">
+                <div key={spec.key} className="rounded-md bg-muted/30 px-2.5 py-1.5">
                   <div className="truncate text-2xs text-muted-foreground">{spec.label}</div>
                   {point ? (
                     <div className={`mt-0.5 font-mono text-sm font-semibold tabular-nums ${toneClass}`}>
@@ -324,8 +324,8 @@ export function HomePluginWidgetGrid({
   }
 
   return (
-    <section aria-label="专项巡检监测" className="card-surface p-4">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+    <section aria-label="专项巡检监测" className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
             <LayersIcon width={15} height={15} className="text-primary" aria-hidden="true" />
@@ -369,7 +369,7 @@ export function HomePluginWidgetGrid({
       </div>
 
       {customizing && (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed bg-muted/20 p-3 text-xs">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/25 p-3 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-muted-foreground">首页监测项：</span>
             {allWidgetPlugins.map((p) => {
@@ -405,7 +405,7 @@ export function HomePluginWidgetGrid({
       )}
 
       {visibleWidgets.length === 0 ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background/50 p-3 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/25 p-3 text-xs text-muted-foreground">
           <span>已隐藏全部专项监测项。</span>
           <Button
             type="button"

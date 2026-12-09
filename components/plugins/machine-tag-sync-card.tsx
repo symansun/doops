@@ -164,7 +164,7 @@ export function MachineTagSyncCard({
         {saveSuccess && <StatusBanner tone="success">{saveSuccess}</StatusBanner>}
 
         {activeMachine ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 px-3 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/25 px-3 py-2">
             <div className="space-y-0.5">
               <div className="font-medium text-foreground">
                 关联机器：{activeMachine.name}（<code className="font-mono">{activeMachine.asset_id}</code> · r{activeMachine.revision}）
@@ -190,9 +190,9 @@ export function MachineTagSyncCard({
             )}
           </div>
         ) : !loadingMachines ? (
-          <div className="rounded-md border border-dashed bg-muted/15 px-3 py-2 text-muted-foreground">
+          <p className="rounded-md bg-muted/20 px-3 py-2 text-muted-foreground">
             当前目标 <code className="font-mono">{cluster}/{instance}</code> 尚未在「机器资产」绑定对应机器记录。请先到「机器资产」关联此目标，或点击下方「复制推荐标签」手工粘贴。
-          </div>
+          </p>
         ) : null}
 
         <div className="space-y-1.5">

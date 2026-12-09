@@ -779,7 +779,7 @@ export function MachineSSHTerminalModal({
           ) : null}
 
           <div
-            className="min-h-80 h-96 w-full flex-1 overflow-hidden rounded-lg border bg-background p-2"
+            className="min-h-80 h-96 w-full flex-1 overflow-hidden rounded-lg bg-background p-2"
             aria-label="交互式 SSH 终端画布"
           >
             <div ref={setHostEl} className="h-full w-full" />
@@ -841,7 +841,7 @@ export function MachineSSHTerminalModal({
             ) : null}
 
             {aiState.status === "ready" ? (
-              <div className="space-y-2 rounded-lg border bg-muted/20 p-3 text-xs">
+              <div className="space-y-2 border-t pt-2.5 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-medium text-foreground">
                     AI 建议{aiState.model ? ` · ${aiState.model}` : ""}
@@ -866,7 +866,7 @@ export function MachineSSHTerminalModal({
                         return (
                           <div
                             key={`${idx}-${item.command}`}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background px-2.5 py-1.5"
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/30 px-2.5 py-1.5"
                           >
                             <div className="min-w-0 flex-1 space-y-0.5">
                               <code className="block break-all font-mono text-xs text-foreground">

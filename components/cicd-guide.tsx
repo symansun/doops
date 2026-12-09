@@ -62,7 +62,7 @@ const PROVIDERS: { id: Provider; label: string }[] = [
   { id: "gitlab", label: "GitLab CI" },
 ]
 
-export function CicdGuide(_props: { session: Session }) {
+export function CicdGuide({ embedded = false }: { session: Session; embedded?: boolean }) {
   // 示例只使用占位符；当前 Web 会话 token 不能进入可复制的 CI/CD 代码。
   const [gateway, setGateway] = useState("")
   const [provider, setProvider] = useState<Provider>("curl")
@@ -177,19 +177,34 @@ jobs:
   }, [provider, gw])
 
   return (
-    <div className="px-4 py-6 sm:px-6">
+    <div className={embedded ? "p-4 sm:p-6" : "px-4 py-6 sm:px-6"}>
       {/* 标题 */}
-      <PageHeader
-        className="mb-6"
-        title="将 DoOps 接入 CI/CD"
-        badge={
-          <Badge variant="outline" className="gap-1">
-            <GitIcon width={12} height={12} />
-            CI/CD 接入
-          </Badge>
-        }
-        description="流水线通过明确的自然语言任务调用 DoOps。任务至少说明 target、release、namespace 和 Chart；镜像、原因和验收按任务需要补充。"
-      />
+      {embedded ? (
+        <section className="mb-6 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-semibold text-foreground">将 DoOps 接入 CI/CD</h2>
+            <Badge variant="outline" className="gap-1">
+              <GitIcon width={12} height={12} />
+              CI/CD 接入
+            </Badge>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            流水线通过明确的自然语言任务调用 DoOps。任务至少说明 target、release、namespace 和 Chart；镜像、原因和验收按任务需要补充。
+          </p>
+        </section>
+      ) : (
+        <PageHeader
+          className="mb-6"
+          title="将 DoOps 接入 CI/CD"
+          badge={
+            <Badge variant="outline" className="gap-1">
+              <GitIcon width={12} height={12} />
+              CI/CD 接入
+            </Badge>
+          }
+          description="流水线通过明确的自然语言任务调用 DoOps。任务至少说明 target、release、namespace 和 Chart；镜像、原因和验收按任务需要补充。"
+        />
+      )}
 
       {/* 1. 配置 API Key */}
       <section className="mb-8">
@@ -222,7 +237,7 @@ jobs:
             </p>
           )}
 
-          <div className="flex items-start gap-2 rounded-lg border border-primary/30 bg-primary/5 p-3 text-xs text-muted-foreground">
+          <div className="flex items-start gap-2 rounded-md bg-primary/5 p-3 text-xs text-muted-foreground">
             <ShieldIcon width={15} height={15} className="mt-0.5 shrink-0 text-primary" />
             <span className="text-pretty leading-relaxed">
               请勿把 API Key 写入代码仓库。务必保存到 CI/CD 平台的{" "}

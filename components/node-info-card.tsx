@@ -107,7 +107,7 @@ export function NodeInfoCard({
         </div>
       )}
       {output && (
-        <pre className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-relaxed text-foreground">
+        <pre className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-muted/35 p-3 font-mono text-xs leading-relaxed text-foreground">
           {output}
         </pre>
       )}

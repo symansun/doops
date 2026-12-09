@@ -176,7 +176,7 @@ export function WebsitePanel({
           <div className="flex items-center justify-end gap-2">
             {running || stopPending ? <Button type="button" onClick={stop} disabled={stopPending} variant="danger-outline"><Square aria-hidden="true" className="size-3.5" /> {stopPending ? "停止中…" : "停止"}</Button> : <Button type="button" onClick={() => void run()} disabled={!request.trim()} variant="primary"><Send aria-hidden="true" className="size-3.5" /> {mode === "apply" ? "提交受控变更" : "运行 DoWeb"}</Button>}
           </div>
-          <section className="min-h-40 rounded-md border bg-background/60 p-3" aria-live="polite">
+          <section className="min-h-40 rounded-md bg-muted/20 p-3" aria-live="polite">
             <AgentRunOutput run={agentRun} running={running} empty="SiteSpec、nginx -t、reload、健康检查和回滚证据会由目标 Agent 返回，并进入统一 Gateway 审计。" />
           </section>
         </div>

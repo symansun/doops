@@ -5,10 +5,10 @@ import { MachineTextFields } from "./machine-text-fields"
 import { machineTextPlan, type MachineKind, type TextInventoryMachine } from "@/lib/machine-text-import"
 import { assetRequest } from "@/lib/assets"
 import { consoleFetch } from "@/lib/network-error"
-import { Button, Input, Select, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
+import { Button, Input, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
 
 const metadata = "machine_metadata"
-const withLogins = "machine_and_credentials"
+const legacyWithLogins = "machine_and_credentials"
 const header = "asset_id,name,kind,address,cpu_count,memory_gib,disk_gib,host_asset_id,created_at"
 const statusLabel = { new: "可新增", imported: "已新增", duplicate: "已有", error: "行错误" }
 const loginStatusLabel: Record<string, string> = { pending: "待保存", saved: "已保存", existing: "已保存过", duplicate: "批内重复", error: "需修正" }
@@ -32,7 +32,7 @@ function checkReceipt(result: CsvResult, action: Receipt["action"], scope?: stri
   const cred = result.credential_result
   if (!Array.isArray(result.rows) || !result.batch_id || !cred || (scope && result.scope !== scope)) throw new Error("批次回执不完整，请重新查询。")
   if (result.scope === metadata && cred.status === "not_imported" && cred.saved === 0) return
-  if (result.scope === withLogins && cred.status === (action === "preview" ? "preview" : "saved") &&
+  if (result.scope === legacyWithLogins && cred.status === (action === "preview" ? "preview" : "saved") &&
       [cred.saved, cred.expected, cred.existing].every(n => typeof n === "number" && Number.isSafeInteger(n) && n >= 0) &&
       (action === "preview" ? cred.saved === 0 : cred.saved === cred.expected)) return
   throw new Error("凭据保存结果与本批次不一致，请核对批次回执。")
@@ -41,67 +41,48 @@ function checkReceipt(result: CsvResult, action: Receipt["action"], scope?: stri
 export function MachineCsvImport({ machines, machine, textMode = false, onClose, onReadback }: {
   machines: Machine[]; machine?: Machine; textMode?: boolean; onClose: () => void; onReadback: () => void
 }) {
-  const [scope, setScope] = useState(machine ? withLogins : textMode ? metadata : "")
   const [source, setSource] = useState("")
   const [kind, setKind] = useState<MachineKind>("vm")
-  const plan = useMemo(() => textMode ? machineTextPlan(source, machines, kind, scope === withLogins) : null, [textMode, source, machines, kind, scope])
+  const plan = useMemo(() => textMode ? machineTextPlan(source, machines, kind, false) : null, [textMode, source, machines, kind])
   const [file, setFile] = useState<File | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
-  const username = useRef<HTMLInputElement>(null)
-  const password = useRef<HTMLInputElement>(null)
   const [receipt, setReceipt] = useState<Receipt | null>(null)
   const [error, setError] = useState("")
   const [busy, setBusy] = useState<Receipt["action"] | "lookup" | null>(null)
   const [batchId, setBatchId] = useState("")
-  const [skipped, setSkipped] = useState<number[]>([])
   const rows = receipt?.result.rows ?? []
   const counts = { new: 0, imported: 0, duplicate: 0, error: 0 }
   for (const row of rows) counts[row.status]++
-  const loginMode = scope === withLogins
   const credentials = receipt?.result.credential_result
   const changed = new Set(rows.filter(row => row.status === "new" || row.status === "imported").map(row => row.asset_id))
   const existingMachines = new Set(rows.filter(row => row.status === "duplicate" && !changed.has(row.asset_id)).map(row => row.asset_id))
-  const pending = receipt?.action === "preview" && (receipt.result.scope === withLogins
-    ? !counts.error && (credentials?.expected ?? 0) > 0 : counts.new > 0)
+  const pending = receipt?.action === "preview" && counts.new > 0
 
-  function resetResult() { setReceipt(null); setError(""); setSkipped([]) }
+  function resetResult() { setReceipt(null); setError("") }
   async function readCsv() {
     if (textMode) {
       if (!plan?.csv) throw new Error("请先修正文本中的行错误。")
       return plan.csv
     }
-    if (machine) {
-      const user = username.current?.value ?? "", secret = password.current?.value ?? ""
-      if (!user || !secret) throw new Error("请填写登录账号和密码。")
-      const fields = [machine.asset_id, user, secret].map(value => `"${value.replaceAll('"', '""')}"`)
-      return `asset_id,username,password\r\n${fields.join(",")}\r\n`
-    }
     if (!file) throw new Error("请选择要导入的文件。")
-    if (loginMode && /\.xlsx$/i.test(file.name)) {
-      const { machineLoginWorkbookCsv } = await import("@/lib/machine-login-workbook")
-      const parsed = await machineLoginWorkbookCsv(file, machines)
-      setSkipped(parsed.skippedRows)
-      return parsed.csv
-    }
     if (file.size > 1024 * 1024 + 3) throw new Error("单个 CSV 文件最大为 1 MiB。")
     return new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer())
   }
 
   async function run(action: Receipt["action"]) {
-    if (busy || !scope || (action === "import" && !pending)) return
+    if (busy || machine || (action === "import" && !pending)) return
     const token = receipt?.result.preview_token
     setBusy(action); setError(""); setReceipt(null)
     try {
       const csv = await readCsv()
       const response = await consoleFetch("/api/assets/machines", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, scope, csv, preview_token: action === "import" ? token : undefined }) })
+        body: JSON.stringify({ action, scope: metadata, csv, preview_token: action === "import" ? token : undefined }) })
       const result = await response.json()
       if (!response.ok) throw new Error(result.message || result.error || `请求失败（HTTP ${response.status}）`)
-      checkReceipt(result, action, scope)
+      checkReceipt(result, action, metadata)
       if (action === "preview" && !/^[a-f0-9]{64}$/.test(result.preview_token ?? "")) throw new Error("预览凭证无效，请重新预览。")
       setReceipt({ action, result, sourceLines: plan?.rows.map(row => row.line) }); setBatchId(result.batch_id)
       if (action === "import") {
-        if (password.current) password.current.value = ""
         if (fileInput.current) fileInput.current.value = ""
         setFile(null)
         setSource("")
@@ -120,12 +101,12 @@ export function MachineCsvImport({ machines, machine, textMode = false, onClose,
   }
 
   return <div className="space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{machine ? `添加登录凭据 · ${machine.name}` : textMode ? "文本导入" : "机器导入"}</h3>
-      {!machine && !textMode && scope && (
+    <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{machine ? `SSH 凭据管理 · ${machine.name}` : textMode ? "文本导入" : "机器资产 CSV 导入"}</h3>
+      {!machine && !textMode && (
         <Button asChild size="sm">
           <a
-            download={loginMode ? "machine-logins.csv" : "machine-assets.csv"}
-            href={`data:text/csv;charset=utf-8,${encodeURIComponent((loginMode ? "asset_id,username,password" : header) + "\r\n")}`}
+            download="machine-assets.csv"
+            href={`data:text/csv;charset=utf-8,${encodeURIComponent(header + "\r\n")}`}
           >
             下载 CSV 模板
           </a>
@@ -133,34 +114,31 @@ export function MachineCsvImport({ machines, machine, textMode = false, onClose,
       )}
     </div>
     {plan ? <MachineTextFields source={source} onSource={value=>{setSource(value); resetResult()}} plan={plan} busy={!!busy}
-      kind={kind} onKind={value=>{setKind(value); resetResult()}} saveLogins={loginMode} onSaveLogins={value=>{setScope(value ? withLogins : metadata); resetResult()}} /> : machine ? <div className="grid max-w-xl gap-3 sm:grid-cols-2">
-      <label className="grid gap-1.5 text-sm">登录账号<Input ref={username} disabled={!!busy} autoComplete="off" onChange={resetResult} /></label>
-      <label className="grid gap-1.5 text-sm">登录密码<Input ref={password} disabled={!!busy} type="password" autoComplete="new-password" onChange={resetResult} /></label>
-    </div> : <>
-      <label className="grid max-w-xl gap-1.5 text-sm">导入内容<Select value={scope} disabled={!!busy} onChange={(e) => { setScope(e.target.value); setFile(null); resetResult() }}>
-        <option value="">请选择要导入的内容</option><option value={metadata}>机器资产</option><option value={withLogins}>机器和登录凭据</option>
-      </Select></label>
-      {scope && <label className="grid max-w-xl gap-1.5 text-sm">{loginMode ? "选择 XLSX 或 UTF-8 CSV 文件" : "选择 UTF-8 CSV 文件"}
-        <input key={scope} ref={fileInput} type="file" accept={loginMode ? ".xlsx,.csv" : ".csv"} disabled={!!busy} onChange={e => { setFile(e.target.files?.[0] ?? null); resetResult() }} />
-      </label>}
-      {loginMode && <p className="text-xs text-muted-foreground">已有机器可用资产编号、账号、密码三列补录。Excel 也可用管理 IP 匹配已有机器。新增机器的 CSV 还需填写 name、kind。</p>}
-    </>}
-    {skipped.length > 0 && <details className="text-sm"><summary>Excel 中有 {skipped.length} 个未匹配的源行，将跳过</summary><p className="break-words">行号 {skipped.join("、")}</p></details>}
+      kind={kind} onKind={value=>{setKind(value); resetResult()}} /> : machine ? (
+      <StatusBanner tone="info">
+        旧版单机私有口令导入已退役（既有历史凭据仍兼容只读回退）。请在「凭据中心」创建并激活受管 <code>opaque</code> 凭据后，在机器台账中通过「绑定受管凭据」完成 1 对 N 安全绑定。
+      </StatusBanner>
+    ) : (
+      <label className="grid max-w-xl gap-1.5 text-sm">选择 UTF-8 CSV 文件（仅机器资产元数据；SSH 登录凭据请导入后通过「绑定受管凭据」统一关联）
+        <input ref={fileInput} type="file" accept=".csv" disabled={!!busy} onChange={e => { setFile(e.target.files?.[0] ?? null); resetResult() }} />
+      </label>
+    )}
     {error && <StatusBanner tone="error">{error}</StatusBanner>}
     {receipt && credentials && <div className="space-y-2"><div role="status" className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
       <h4 className="font-semibold">{receipt.action === "preview" ? "导入预览" : "导入结果"}</h4>
-      {receipt.result.scope === withLogins ? <span>机器{receipt.action === "preview" ? "可新增" : "已新增"} {changed.size} 台 · 已登记 {existingMachines.size} 台 · 行错误 {counts.error}</span>
+      {receipt.result.scope === legacyWithLogins ? <span>机器{receipt.action === "preview" ? "可新增" : "已新增"} {changed.size} 台 · 已登记 {existingMachines.size} 台 · 行错误 {counts.error}</span>
         : <span>{receipt.action === "preview" ? `可新增 ${counts.new}` : `已新增 ${counts.imported}`} · 重复跳过 {counts.duplicate} · 行错误 {counts.error}</span>}
-      {receipt.result.scope === withLogins ? <span>{receipt.action === "preview" ? `待保存登录凭据 ${credentials.expected}` : `已保存登录凭据 ${credentials.saved}`} 条 · 已有 {credentials.existing} 条</span> : <span>本批保存登录凭据 0 条</span>}
+      {receipt.result.scope === legacyWithLogins ? <span>{receipt.action === "preview" ? `待保存登录凭据 ${credentials.expected}` : `已保存登录凭据 ${credentials.saved}`} 条 · 已有 {credentials.existing} 条</span> : <span>本批保存登录凭据 0 条</span>}
       <span className="break-all font-mono text-xs text-muted-foreground">批次号 {receipt.result.batch_id}</span>
     </div>
     <Table wrapperClassName="max-h-72 overflow-auto rounded-md border">
-      <TableHeader className="bg-muted"><TableRow className="hover:bg-transparent">{[receipt.sourceLines ? "文本行号" : "导入行号","资产编号","机器状态",...(receipt.result.scope === withLogins ? ["凭据状态"] : []),"说明"].map(label=><TableHead key={label}>{label}</TableHead>)}</TableRow></TableHeader>
-      <TableBody>{rows.map(row=><TableRow key={row.line}><TableCell>{receipt.sourceLines?.[row.line - 2] ?? row.line}</TableCell><TableCell className="font-mono">{row.asset_id || "—"}</TableCell><TableCell>{statusLabel[row.status]}</TableCell>{receipt.result.scope === withLogins && <TableCell>{loginStatusLabel[row.credential_status ?? ""] ?? "—"}</TableCell>}<TableCell>{loginErrorLabel[row.code] ?? row.message}</TableCell></TableRow>)}</TableBody>
+      <TableHeader className="bg-muted"><TableRow className="hover:bg-transparent">{[receipt.sourceLines ? "文本行号" : "导入行号","资产编号","机器状态",...(receipt.result.scope === legacyWithLogins ? ["凭据状态"] : []),"说明"].map(label=><TableHead key={label}>{label}</TableHead>)}</TableRow></TableHeader>
+      <TableBody>{rows.map(row=><TableRow key={row.line}><TableCell>{receipt.sourceLines?.[row.line - 2] ?? row.line}</TableCell><TableCell className="font-mono">{row.asset_id || "—"}</TableCell><TableCell>{statusLabel[row.status]}</TableCell>{receipt.result.scope === legacyWithLogins && <TableCell>{loginStatusLabel[row.credential_status ?? ""] ?? "—"}</TableCell>}<TableCell>{loginErrorLabel[row.code] ?? row.message}</TableCell></TableRow>)}</TableBody>
     </Table></div>}
-    <div className="flex flex-wrap gap-2"><Button size="sm" disabled={!!busy || !scope || (textMode ? !plan?.csv : !machine && !file)} onClick={() => void run("preview")}>{busy === "preview" ? "正在预览…" : textMode ? "预览导入" : loginMode ? "预览导入" : receipt || error ? "重新预览" : "预览 CSV"}</Button>
-      {receipt?.action === "preview" && <Button size="sm" variant="primary" disabled={!!busy || !pending} onClick={() => void run("import")}>{loginMode ? "确认保存凭据" : `仅导入可新增的 ${counts.new} 行`}</Button>}
-      <Button size="sm" variant="ghost" disabled={!!busy} onClick={onClose}>{machine ? "返回机器详情" : "返回台账"}</Button></div>
+    {!machine && <div className="flex flex-wrap gap-2"><Button size="sm" disabled={!!busy || (textMode ? !plan?.csv : !file)} onClick={() => void run("preview")}>{busy === "preview" ? "正在预览…" : textMode ? "预览导入" : receipt || error ? "重新预览" : "预览 CSV"}</Button>
+      {receipt?.action === "preview" && <Button size="sm" variant="primary" disabled={!!busy || !pending} onClick={() => void run("import")}>{`仅导入可新增的 ${counts.new} 行`}</Button>}
+      <Button size="sm" variant="ghost" disabled={!!busy} onClick={onClose}>返回台账</Button></div>}
+    {machine && <div className="flex flex-wrap gap-2"><Button size="sm" variant="ghost" onClick={onClose}>返回机器详情</Button></div>}
     {!machine && <details className="border-t pt-2 text-sm"><summary className="cursor-pointer">按批次号查导入回执</summary>
       <form className="mt-2 flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();void lookup()}}><Input aria-label="导入批次号" className="max-w-lg" value={batchId} required pattern="[a-f0-9]{64}" disabled={!!busy} onChange={e=>setBatchId(e.target.value)} /><Button type="submit" size="sm" disabled={!!busy || !batchId.trim()}>查询回执</Button></form>
     </details>}

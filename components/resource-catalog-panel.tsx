@@ -53,6 +53,7 @@ export function ResourceCatalogPanel({
   kind,
   targets,
   selectedTarget,
+  embedded = false,
   onOperate,
   onAsk,
   onBuildImage,
@@ -62,6 +63,7 @@ export function ResourceCatalogPanel({
   kind: ResourceKind
   targets: Target[]
   selectedTarget?: Target | null
+  embedded?: boolean
   onOperate: (row: CatalogRow, target: Target) => void
   onAsk?: (row: CatalogRow, target: Target) => void
   onBuildImage?: (row: CatalogRow, target: Target) => void
@@ -239,41 +241,53 @@ export function ResourceCatalogPanel({
     [actionLabel, busy, kind, onAsk, onBuildImage, onOpenCredentials, onOperate, targets],
   )
 
-  return (
-    <main className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
-      <PageHeader
-        title={`${label}目录`}
-        badge={rows ? <Badge variant="outline" className="font-mono">{rows.length}</Badge> : undefined}
-        description="保存可复用的连接信息并绑定管理 Agent；选中在线 Agent 后，可从资源进入该目标的实时操作。"
-        actions={
-          <>
-            {onlineSelected && onOpenTargetTool && (
-              <Button
-                size="sm"
-                disabled={busy}
-                onClick={() => onOpenTargetTool(onlineSelected)}
-                title={`无需先添加目录项，直接进入 ${onlineSelected.cluster}/${onlineSelected.instance} 的${label}操作面板`}
-              >
-                直接操作当前目标（{onlineSelected.instance}）
-              </Button>
-            )}
-            <Button size="sm" onClick={() => refresh((n) => n + 1)} disabled={busy}>
-              刷新
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={!rows || busy}
-              onClick={() => {
-                edit(fresh())
-                setRemove(null)
-              }}
-            >
-              登记{label}
-            </Button>
-          </>
-        }
-      />
+  const actionsNode = (
+    <>
+      {onlineSelected && onOpenTargetTool && (
+        <Button
+          size="sm"
+          disabled={busy}
+          onClick={() => onOpenTargetTool(onlineSelected)}
+          title={`无需先添加目录项，直接进入 ${onlineSelected.cluster}/${onlineSelected.instance} 的${label}操作面板`}
+        >
+          直接操作当前目标（{onlineSelected.instance}）
+        </Button>
+      )}
+      <Button size="sm" onClick={() => refresh((n) => n + 1)} disabled={busy}>
+        刷新
+      </Button>
+      <Button
+        size="sm"
+        variant="primary"
+        disabled={!rows || busy}
+        onClick={() => {
+          edit(fresh())
+          setRemove(null)
+        }}
+      >
+        登记{label}
+      </Button>
+    </>
+  )
+
+  const content = (
+    <>
+      {embedded ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            {rows && <Badge variant="outline" className="font-mono">{rows.length} 条</Badge>}
+            <span>手工登记可复用的{label}连接信息并绑定管理 Agent。</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">{actionsNode}</div>
+        </div>
+      ) : (
+        <PageHeader
+          title={`${label}目录`}
+          badge={rows ? <Badge variant="outline" className="font-mono">{rows.length}</Badge> : undefined}
+          description="保存可复用的连接信息并绑定管理 Agent；选中在线 Agent 后，可从资源进入该目标的实时操作。"
+          actions={actionsNode}
+        />
+      )}
 
       {error && <StatusBanner tone="error">{error}</StatusBanner>}
 
@@ -437,6 +451,12 @@ export function ResourceCatalogPanel({
           initialPageSize={20}
         />
       ) : null}
-    </main>
+    </>
   )
+
+  if (embedded) {
+    return <div className="min-w-0 space-y-4">{content}</div>
+  }
+
+  return <main className="min-h-0 flex-1 space-y-4 overflow-auto p-4">{content}</main>
 }

@@ -119,8 +119,8 @@ export function DatabaseInventory({ session, target, sessionId, running, onOpen 
   )
 
   return (
-    <section aria-label="数据库资源" className="card-surface min-w-0 p-4">
-      <header className="mb-4 flex items-center justify-between gap-3">
+    <section aria-label="数据库资源" className="min-w-0 space-y-4">
+      <header className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
           <Database aria-hidden="true" className="size-5 shrink-0 text-primary" />
           <div className="min-w-0"><h2 className="text-base font-semibold">数据库实例</h2><p className="break-all font-mono text-xs text-muted-foreground">{cluster}/{instance}</p></div>

@@ -5,11 +5,16 @@ import { useEffect, useState } from "react"
 import { AdminConsole } from "@/components/admin-console"
 import { Button, PageHeader } from "@/components/ui"
 import { restoreServerSession, type Session } from "@/lib/client"
+import { parseAdminReturnHref } from "@/lib/console-url"
 
 export default function PlatformAdminPage() {
   const [admin, setAdmin] = useState<Session | null>(null)
   const [notice, setNotice] = useState("正在核对管理员身份…")
+  const [returnHref, setReturnHref] = useState("/console")
   useEffect(() => {
+    if (typeof window !== "undefined") {
+      setReturnHref(parseAdminReturnHref(window.location.search))
+    }
     let active = true
     restoreServerSession().then(session => {
       if (!active) return
@@ -25,7 +30,7 @@ export default function PlatformAdminPage() {
         className="items-center border-b bg-card px-4 py-3"
         actions={
           <Button asChild size="sm">
-            <Link href="/console">返回控制台</Link>
+            <Link href={returnHref}>返回控制台</Link>
           </Button>
         }
       />

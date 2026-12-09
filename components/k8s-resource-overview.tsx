@@ -117,8 +117,8 @@ export function K8sResourceOverview({ session, target, sessionId, initialNamespa
   }, [changeScope, kind, namespaced, onOpenDetails, running])
 
   return (
-    <section aria-label="Kubernetes 资源" className="card-surface min-w-0 p-4">
-      <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
+    <section aria-label="Kubernetes 资源" className="min-w-0 space-y-3">
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
           <Boxes aria-hidden="true" className="size-5 shrink-0 text-primary" />
           <div className="min-w-0">

@@ -16,7 +16,7 @@
 
 「监控中心」「资产登记」「资源目录」「凭据管理」与「能力中心」采用职责正交的独立入口（原单目标「Agent 资产」已整合进「目标运维 → Agent 概览」，原全网「系统资源」与单目标「Agent 监控」已统一整合进「机器资源」，原独立「自动化」入口已彻底合并进「目标运维 → 自动化」，原「能力包管理」与「工具服务管理」已统一整合进「能力配置」）：
 - **「业务态势」**（`?view=assets&area=situation`）：聚焦「全局态势总览」与「业务→集群→机器拓扑」两张纯态势页签，采用「先定性总览与异常聚焦 → 再业务/应用/集群/机器四层联动影响追踪」呈现逻辑，默认高清标准分层并支持按需切换 3D 立体/俯瞰与「仅看异常链路」，点击或悬停任一节点自动高亮上下游影响面；同时提供防标签重叠的可交互 3D 态势核心与 3D 立体拓扑，并支持从顶部或任一节点一键跳转至「机器资源」查看对应目标的资源水位与告警曲线；非演示模式下仅呈现真实台账与实采快照，空层自动折叠为单行引导条。
-- **「机器资源」**（`?view=assets&area=monitor`，兼容旧单目标书签 `?view=console&tab=monitor`）：统一承载**「全网资源总览」**（跨 Agent 机器/集群/容器/应用/数据库资源快照聚合、趋势对比、Top 排行与全量一键巡检）与**「单目标时序与告警」**（面向选定在线或离线目标的设备/挂载点/网卡/GPU/容器/Pod/应用曲线、管理员阈值告警规则保存与删除、全类别 Skill 巡检趋势及折叠区「按需原生采样」）；Gateway 在写入单目标原生采样时同事务桥接同步至全网快照表，消除两套监控口径漂移。
+- **「机器资源」**（`?view=assets&area=monitor`，兼容旧单目标书签 `?view=console&tab=monitor`）：统一承载**「全网资源总览」**（跨 Agent 机器/集群/容器/应用/数据库资源快照聚合、趋势对比、Top 排行与全量一键巡检）与**「单目标时序与告警」**（面向选定在线或离线目标的设备/挂载点/网卡/GPU/容器/Pod/应用曲线、管理员阈值告警规则保存与删除、全类别 Skill 巡检趋势及折叠区「按项专项能力包采集」）；Gateway 在持久化巡检指标（`EvidenceEnvelope.series[]`）时同事务桥接同步至全网快照表与单目标时序，消除两套监控口径漂移。
 - **「应用看板」**（位于侧栏「能力中心」首位，`?view=assets&area=apps`，属于 Core Shell 固定入口，无在线 Agent 目标时也可直接访问）：统一承接全部已启用且对当前账号可见的声明式 L2 场景/领域看板应用（系统内置、外部安装插件与本人专属自定义应用，严格保持跨用户隔离）。左侧导航栏固定结构，不再将声明式 L2 插件逐一追加到侧栏；进入任一应用看板（`?view=plugin&plugin=skill.<slug>`）时侧栏自动高亮「应用看板」，看板页头固定提供「← 返回应用看板」与「能力配置」快捷返回。应用看板支持按分类（`全部`、`安全运维`、`基础设施`、`可观测`、`运维自动化`、`我的专属`）与关键词检索，每张卡片展示来源与分类徽标、适用目标形态、实时 KPI 指标摘要（复用 `GET /v1/monitor/metrics/latest` 按 32 对/批拉取，无采样时如实展示「暂无采样」绝不伪造 `0`）与「打开看板」入口。
 - **「能力配置」**（位于侧栏「能力中心」，`?view=assets&area=plugins`，完全兼容旧书签 `?area=skills` 与 `?area=mcp`，且在无在线 Agent 目标时也可直接访问）：分为三张页签——**「场景与功能插件」**（平台管理员可点击顶栏 **「安装插件包 (.zip)」** 上传并安装含 `plugin.yaml` 的外部自包含全栈插件包（如 `dodns` / `doemail`）、自动注册其声明的独立 MCP 服务与动态资产目录 Schema、卸载非核心内置外部插件并自动清理覆盖项与伴生 MCP，同时可先预览差异再一键切换 5 套内置场景包、对 8 个 L1 内置功能插件及核心/外部 L2 声明式插件做单项启停，并查看 Skill/MCP 依赖就绪度与清理陈旧覆盖；普通用户只读展示当前场景与启用列表；完整规则见 [插件架构规范](design/PLUGIN_ARCHITECTURE_SPEC.md)）、**「Skill 能力包」**（原 能力包管理：文件目录化存储 `<dbDir>/skills/<slug>/` + 轻量索引，支持系统 Skill 与自定义 `.md`/`.zip` 编辑、启停、按 Agent 持久化挂载控制、热同步、在线试跑、L2 `plugin.yaml` 状态/错误提示及 Agent 运行态扫描；内置系统 Skill 默认 `全部 Agent (all)`，自定义 Skill 默认 `仅指定 Agent (targets)` 未挂载，点击卡片上的「挂载 Agent」可切换范围并勾选已授权 Agent，保存即触发在线节点的即时挂载或 `remove=true` 卸载，Agent 重连后自动按持久化清单恢复已挂载 Skill 并清理不再允许的 Skill，同步、在线试跑与定时巡检均统一校验挂载范围，未挂载目标直接拒绝并返回 `skill_target_not_bound`）与 **「MCP 工具服务」**（原 工具服务管理：统一管理内置 `doops`/`dosql` 与外部/插件自带 `stdio`/`http`/`sse` MCP，写/同步/探测限管理员，敏感 `env`/`headers` 走 `DOOPS_GATEWAY_SECRET_KEY` AEAD+AAD 加密落库永不回显明文，支持真实 JSON-RPC 2.0 探测与热同步）。
 - **领域插件工作台（`<SkillPluginHost>`）**：全部已启用的核心内置 L2+ 声明式插件、管理员通过 `.zip` 安装并启用的外部全栈插件（如 `plugins/dodns/`、`plugins/doemail/`）与本人上传的自定义插件统一从「应用看板」进入（直连书签 `?view=plugin&plugin=skill.<slug>` 继续完整兼容），不再逐项平铺占满左侧栏，同时也保留在「自动化」、目标页签与首页「专项能力监测」中按需使用。所有插件工作台统一采用**内容优先的 3 页签领域工作台形态**（不再展示内部 `L2`/`skill.*` 术语或前置脚本跑批表单）：顶栏提供「← 返回应用看板」与「能力配置」导航、节点切换、实时状态刷新、AI 分析与报告导出；**「实时工作台」**页签直接呈现插件专属实时视图——例如「GPU 算力治理」内置 `<GpuGovernanceWorkbench>` 展示单卡算力/显存/温度/功耗/ECC 进度卡及活跃占卡进程（自动标出疑似空闲占卡），带 `catalog_schemas` 的外部插件（如 DNS Zone / 邮件域）将受管资产目录 `<InlineCatalogManager>` 置顶展示，且对零 Token 无必填凭据的只读插件在首次进入时自动执行一次实时采集；**「运维操作」**页签常驻开放 AI 协同排查快捷入口与受控操作台（支持 `check`/`plan`/`apply`、终端分栏协同与命令填入终端，点击任一 GPU/进程/域名行直接带入）；**「策略与报告」**页签收口采集阈值参数、快捷预设、推荐定时计划、历史趋势曲线、检查明细、原始产物与单文件中文 HTML/打印 PDF 正式报告导出。完整设计见 [Skill 产品设计矩阵](design/SKILL_PRODUCT_DESIGN_MATRIX.md)。
@@ -133,9 +133,9 @@
 机器的唯一入口是侧栏「资产登记 → 机器资产」，默认显示全部机器。「物理机」和「虚拟机」仅为类型筛选；筛选为虚拟机时，手工新增也默认选择虚拟机。即使机器尚未配置采集目标，管理员也可以先登记配置。普通用户看到自己获授权目标关联的资产。
 
 - **机器**支持手工新增、搜索和编辑。物理机登记物理核心数，虚拟机登记 vCPU 数，内存与磁盘容量单位为 GiB。虚拟机可引用已登记的宿主。详情页可反查虚拟机、宿主和手工关联的 K8s Node。修改规格会更新资产记录。
-- **文本导入**支持在机器资产或手工新增页粘贴多行清单。机器行格式为 `管理IPv4 账号 密码 [内网IPv4] [SSH端口]`，也支持 `-p 端口`；仅登记资产时可只填写管理 IP。分组名单独占一行（有空格的名称可用方括号包围），作用到下一分组。新机器以管理 IP 生成编号，可选物理机或虚拟机，分组、内网地址和显式端口保存在显示名称中。已有机器按唯一管理 IP 匹配。默认只导入资产，勾选「同时保存登录账号和密码」才会将登录资料送交 Gateway。核对右侧字段后点「预览导入」，再确认写入。
-- **CSV 导入**先选择导入内容。选「机器资产」后，使用 UTF-8 模板填写 `asset_id,name,kind,address,cpu_count,memory_gib,disk_gib,host_asset_id`，上传后点「预览 CSV」。必填列为编号、名称和类型。`physical` 表示物理机，`vm` 表示虚拟机。宿主可以出现在同一批次的任意位置。确认前核对可新增、重复和错误行数，只导入可新增记录。每批最多 2,000 行、1 MiB。按批次号回查能看到台账写入结果和本批保存的机器密码数。
-- **机器登录凭据**可从已有机器详情点击「添加登录凭据」，填写账号、密码，预览后确认。批量处理时选择「机器和登录凭据」：已有机器可用 `asset_id,username,password` 补录，新增机器在 CSV 中一并填写 `name,kind`。XLSX 可以按资产编号或台账中唯一匹配的管理 IP 关联，预览时请核对跳过的源行。每个账号单独计数。相同凭据再次上传会显示「已有」，密码冲突会阻止确认。管理员可以查看已保存的账号与本批回执。密码由 Gateway 加密保存。
+- **文本导入**支持在机器资产或手工新增页粘贴多行清单（仅导入机器资产元数据）。机器行格式为 `管理IPv4 [内网IPv4] [SSH端口]`（也支持 `-p 端口`）。分组名单独占一行（有空格的名称可用方括号包围），作用到下一分组。新机器以管理 IP 生成编号，可选物理机或虚拟机，分组、内网地址和显式端口保存在显示名称中。已有机器按唯一管理 IP 匹配。核对右侧字段后点「预览导入」，再确认写入。
+- **CSV 导入**使用 UTF-8 模板填写 `asset_id,name,kind,address,cpu_count,memory_gib,disk_gib,host_asset_id`（仅导入机器资产元数据），上传后点「预览 CSV」。必填列为编号、名称和类型。`physical` 表示物理机，`vm` 表示虚拟机。宿主可以出现在同一批次的任意位置。确认前核对可新增、重复和错误行数，只导入可新增记录。每批最多 2,000 行、1 MiB。按批次号回查可查看台账写入结果（存量历史批次仍兼容只读回执查询）。
+- **机器 SSH 登录凭据**统一走受管凭据中心（旧版 `scope=machine_and_credentials` 单机私有口令导入已退役，存量历史记录仅保留只读回退）：在「凭据」页创建并激活受管 `opaque` 凭据（支持密码或私钥预设），再在「机器资产」单机详情或批量工具栏点击「绑定受管凭据」完成 1 对 N 安全绑定、连通性验证与无 Agent 巡检。
 - **集群资产**中点「从 Agent 导入」，填写资产编号、名称和来源 Agent。指定命名空间时仅验证该空间的 Pod 列举权限；留空时读取 Namespace 对象。先预览再确认，Gateway 在确认时重新读取。集群列表保存来源、验证时间和命名空间，断线后仍可查询。展开命名空间可进入对应范围的实时工作负载。
 - **凭据**沿用 Gateway 受管凭据。在已关联在线目标的资产详情点凭据按钮，进入「当前目标可用」；具备管理权限的用户可在「我管理的」中按类型筛选（全部 / 模型服务 / 镜像仓库 / 通用密钥 / Helm 仓库 / Git 令牌 / TLS 证书），并按每行展示的四步阶段指引（`1/4 待写内容 → 2/4 待绑目标 → 3/4 待验证 → 4/4 待激活 → 已生效`）顺畅完成创建、结构化表单写入（支持按需切换高级 JSON，提交或关闭即清空敏感字段）、绑定目标（`modelProvider` 直接下发至 Agent `settings.json`，免填 K8s Secret namespace）、验证暂存、激活与吊销。列表只显示名称、状态、阶段、版本和目标等日常信息；排查时可点「详情」查看凭据编号、所选版本的编号与校验值、目标绑定编号。适用类型、从已有 Secret 导入的操作见 [凭据说明](CREDENTIAL_RESOURCES.md)。资产文件只填写元数据。
 
@@ -155,7 +155,7 @@
 
 在机器详情中可通过已领取的 Agent 核验主机指纹、获取宿主采样。主机侧按分钟生成带身份的 JSON；页面按采样时间展示系统、内核、进程和资源使用情况。[宿主采样与首次接入](MACHINE_SAMPLING.md)
 
-从侧栏「监控中心 → 机器资源」（`?view=assets&area=monitor`）或旧书签 `?view=console&tab=monitor` 进入统一监控中心，可在「全网资源总览」（跨 Agent 机器/K8s/容器/应用/数据库快照总览、Top 排行、趋势、「仅看异常 / 离线」筛选及按已启用系统巡检 Skill 显式触发的「立即全量采集」）与「单目标时序与告警」两张页签间自由切换；点击全网超阈值告警或资源详情抽屉会直接定位至对应资产与指标卡片，在「机器资源」内切换右上角目标（含离线目标）会就地切换单目标曲线而不离开监控页。单目标页签支持选定任意在线或离线 Agent，收敛展示「资产时序与告警」（`/api/assets/monitor`，自动接收 Skill-First 定时/手动巡检桥接样本、按需原生采样与外部采集器样本，支持管理员保存或删除阈值告警规则）与「Skill 巡检趋势」（`/api/monitor/metrics`，覆盖全部已启用的基础巡检、安全巡检与自定义 Skill，按 `1h–30d` 窗口展示全量巡检数值曲线，并支持直接点击「执行当前 Skill」立即采样）。在线目标默认以顶栏「一键巡检采集」（按目标能力显式下发已启用的系统巡检 Skill）为主路径，旧版「采集虚拟机 / 主机」「采集运行中容器」「采集应用指标」「采集 K8s Pod」（命名空间输入框自动提供资源清单已发现的命名空间补全建议）收纳在折叠区「按需原生采样」中保留兼容，且原生采样写入 `asset_monitor_samples` 时会同事务桥接同步写入 `monitor_resource_snapshots`（同目标与 Skill-First 主机快照在全网总览按时间去重、绝不双算容量；外部推送 `action=ingest` 仍仅写时序样本）。[设备与容器指标说明](ASSET_MONITOR_DEVICES.md)
+从侧栏「监控中心 → 机器资源」（`?view=assets&area=monitor`）或旧书签 `?view=console&tab=monitor` 进入统一监控中心，可在「全网资源总览」（跨 Agent 机器/K8s/容器/应用/数据库快照总览、Top 排行、趋势、「仅看异常 / 离线」筛选及按已启用系统巡检 Skill 显式触发的「立即全量采集」）与「单目标时序与告警」两张页签间自由切换；点击全网超阈值告警或资源详情抽屉会直接定位至对应资产与指标卡片，在「机器资源」内切换右上角目标（含离线目标）会就地切换单目标曲线而不离开监控页。单目标页签支持选定任意在线或离线 Agent，收敛展示「资产时序与告警」（`/api/assets/monitor`，自动接收 Skill-First 定时/手动巡检 `EvidenceEnvelope.series[]` 桥接样本与外部采集器 `action=ingest` 样本，支持管理员保存或删除阈值告警规则）与「能力包巡检趋势」（`/api/monitor/metrics`，覆盖全部已启用的基础巡检、安全巡检与自定义 Skill，按 `1h–30d` 窗口展示全量巡检数值曲线，并支持直接点击「执行当前能力包」立即采样）。在线目标默认以顶栏「一键巡检采集」（按目标能力显式下发已启用的系统巡检 Skill）为主路径，折叠区「按项专项能力包采集」提供「采集虚拟机 / 主机」「采集运行中容器」「采集应用指标」「采集 K8s Pod」（经 `POST /v1/monitor/runs` 触发对应内置能力包，可选填写 K8s 命名空间在采集后聚焦命名空间视图），所有巡检指标在同事务内统一写入时序样本与全网资源快照。[设备与容器指标说明](ASSET_MONITOR_DEVICES.md)
 
 在「目标运维 → Agent 概览」（支持 `?view=console&sub=manifest|workspace` 持久化子页签并兼容旧书签 `?view=console&tab=assets`）内置「运行概览」「资源清单」「Agent 可管理范围」三张页签：「运行概览」展示目标机器状态、紧凑摘要版资源清单与节点运行时能力；「资源清单」属于 Core Shell 能力，展示全量实时发现资源（复用 `/v1/assets/target-manifest`，支持按类型/核验状态筛选、关键词搜索、重新同步，平台管理员可一键登记待登记资源，普通用户只读核对差异）；「Agent 可管理范围」（由 `doops.cmdb` 插件提供）展示该 Agent 获分配的机器/集群/业务系统台账（`/v1/assets/workspace`，支持搜索筛选，平台管理员可就地切换「管理分配范围」完成分配与撤销）；概览顶栏亦提供「查看机器资源」直达入口。
 
@@ -274,7 +274,7 @@ by the Gateway on authenticated use, and the console cookie is refreshed when
 - From a database or table switch between **数据表**, **SQL / 预检**, and **结构治理** using the selected database and credential:
   - **SQL / 预检** prefills a quoted preview query from a table. Click **执行只读 SQL** for result columns, rows, and the DoSql operation ID (**停止 SQL** requests cancellation and shows the remote outcome), or click **门禁预检** (`sql_action=lint`) to inspect execution segmentation and Policy-as-Code findings without touching the database.
   - **结构治理** exposes four strictly read-only DoSql governance views over the same `doops_agent_prompt` RPC (`operation=ask`): **Schema 结构** (`inspect`, canonical `schema_hash` plus tables, columns, indexes, and foreign keys), **版本与漂移** (`versions` + interactive `diff` between snapshots/live with suggested DDL), **变更流水** (`history` across all sessions or the current session with mode/keyword filtering), and **迁移状态** (`status`, read-only `_dosql_schema_history` inspection with dirty-revision alerting and zero DDL side effects).
-  - **数据库差异检查**（可从左侧资源目录 **数据库 → 数据库差异检查** 或单目标 **数据库 → 数据库差异检查** 进入，走 Next.js BFF `POST /api/sql/compare` 代理至 Gateway `POST /v1/sql/compare`）：支持在两个任意在线目标（即使数据库之间网络完全隔离）或上传离线 `.bundle.json` 快照之间执行迁移版本差异、规范化表结构对比与可选的配置/字典表行级数据对比；支持「互换基准与待核对」、忽略注释/排序规则、高危破坏性变更标记与默认注释保护、敏感列自动脱敏以及一键复制/下载 `sync.sql`（纯只读生成，绝不自动写入）。
+  - **数据库差异检查**（统一收口于左侧资源目录 **数据库 → 数据库差异检查** `?view=catalog&kind=database&sub=compare`，单目标 **数据库** 面板提供一键直达入口并支持带上下文返回，走 Next.js BFF `POST /api/sql/compare` 代理至 Gateway `POST /v1/sql/compare`）：支持在两个任意在线目标（即使数据库之间网络完全隔离）或上传离线 `.bundle.json` 快照之间执行迁移版本差异、规范化表结构对比与可选的配置/字典表行级数据对比；支持「互换基准与待核对」、忽略注释/排序规则、高危破坏性变更标记与默认注释保护、敏感列自动脱敏以及一键复制/下载 `sync.sql`（纯只读生成，绝不自动写入）。
 - The database operations form routes through the same `doops_agent_prompt` Gateway RPC and
   invokes the bundled DoSql skill. It reuses the selected target, session and
   Gateway audit; database connections and credentials are never stored in the
@@ -362,7 +362,7 @@ by the Gateway on authenticated use, and the console cookie is refreshed when
 - Knowledge-base and Files panels keep unsaved drafts across tab, target and
   session switches, and lock target/session/navigation while an operation runs.
 - While a panel operation (Files, Knowledge base, Database, Website, Kubernetes,
-  Image, node info) or an AI assistant exec-bar command runs, menu navigation,
+  Image, node info) runs, menu navigation,
   tab and session switches and browser Back/Forward are locked, the same as for
   a running terminal command. A running AI task additionally blocks a session
   switch; its panel stays mounted, so other tabs remain reachable.
@@ -561,7 +561,7 @@ and document previews use bounded reading widths. Desktop and mobile share the s
 components. Use `components/ui.tsx` for buttons, inputs, selects, textareas, segmented
 controls and page tabs; keep business behavior and permission checks in the host panel.
 
-The console uses the published `@agent-cloud/agent-ui@0.3.66` package without a
+The console uses the published `@agent-cloud/agent-ui@0.4.0` package without a
 local pnpm patch. Tool activity remains in the conversation list, and 0.3 keeps
 execution evidence in the "Execution trace" drawer whose trigger counts interactions
 and runs, so tool rows are not rendered a second time inline. Titles that repeat the

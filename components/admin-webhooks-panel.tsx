@@ -489,9 +489,9 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
           </CardHeader>
           <CardContent>
             {endpoints.length === 0 ? (
-              <div className="rounded-md border border-dashed p-8 text-center text-sm text-muted-foreground">
+              <p className="py-8 text-center text-sm text-muted-foreground">
                 {readonly ? "Demo 会话没有可用的 Webhook 端点。" : "还没有 Webhook 端点，创建第一个端点开始接收事件。"}
-              </div>
+              </p>
             ) : (
               <Table>
                 <TableHeader>
@@ -625,7 +625,7 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
               <legend className="text-sm font-medium">订阅事件（P0）</legend>
               <div className="grid gap-2 sm:grid-cols-2">
                 {P0_EVENTS.map((eventOption) => (
-                  <label key={eventOption.value} className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-muted/30">
+                  <label key={eventOption.value} className="flex items-center gap-2 rounded-md bg-muted/25 px-3 py-2 text-sm hover:bg-muted/45">
                     <Checkbox checked={form.eventTypes.includes(eventOption.value)} onChange={() => toggleEvent(eventOption.value)} disabled={busyAction === "save"} />
                     <span>{eventOption.label}</span>
                     <code className="ml-auto text-2xs text-muted-foreground">{eventOption.value}</code>

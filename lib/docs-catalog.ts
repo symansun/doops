@@ -216,10 +216,10 @@ export const DOCS_CATALOG: DocEntry[] = [
     sourcePath: "design/SKILL_PRODUCT_DESIGN_MATRIX.md",
     title: "全量 Skill 与官方外部插件产品矩阵",
     shortTitle: "Skill 产品设计矩阵",
-    description: "12 个核心内置巡检/发现/治理 Skill 与官方外部插件（dodns / doemail）的工作台视图、操作与报告设计。",
+    description: "14 个核心内置巡检/发现/治理 Skill 与官方外部插件（dodns / doemail）的工作台视图、操作与报告设计。",
     category: "capabilities",
     status: "spec",
-    keywords: ["skill", "gpu", "host-security", "attack-surface", "workload-discovery", "工作台", "矩阵"],
+    keywords: ["skill", "gpu", "security-baseline", "attack-surface", "workload-discovery", "工作台", "矩阵"],
   },
   {
     slug: "models",

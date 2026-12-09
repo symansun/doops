@@ -253,7 +253,7 @@ export function DatabaseGovernance({
             <p role="status" className="py-5 text-center text-sm text-muted-foreground">没有匹配的表或视图</p>
           ) : (
             <div className="flex flex-col gap-3 lg:flex-row">
-              <div className="max-h-96 overflow-auto rounded-lg border border-border/60 lg:w-64 lg:shrink-0">
+              <div className="max-h-96 overflow-auto rounded-lg border border-border/60 bg-card lg:w-64 lg:shrink-0">
                 <ul className="divide-y divide-border/50 text-xs" aria-label="Schema 表列表">
                   {filteredTables.map((t) => {
                     const active = selectedTable?.name === t.name
@@ -275,7 +275,7 @@ export function DatabaseGovernance({
               </div>
 
               {selectedTable && (
-                <div className="min-w-0 flex-1 space-y-3 rounded-lg border border-border/60 p-3">
+                <div className="min-w-0 flex-1 space-y-3 rounded-lg border border-border/60 bg-card p-3">
                   <div className="flex flex-wrap items-center gap-2">
                     <h4 className="break-all font-mono text-sm font-semibold">{selectedTable.name}</h4>
                     <Badge variant="outline">{selectedTable.kind}</Badge>
@@ -286,7 +286,7 @@ export function DatabaseGovernance({
 
                   <div>
                     <h5 className="mb-1.5 text-xs font-medium text-muted-foreground">列定义（{selectedTable.columns.length}）</h5>
-                    <Table wrapperClassName="max-h-60 overflow-auto rounded border border-border/50" className="font-mono text-xs">
+                    <Table wrapperClassName="max-h-60 overflow-auto" className="font-mono text-xs">
                       <TableHeader className="bg-muted/40 text-2xs">
                         <TableRow className="hover:bg-transparent">
                           <TableHead className="px-2.5 py-1.5">列名</TableHead>
@@ -345,7 +345,7 @@ export function DatabaseGovernance({
       ) : tab === "versions" && versionsReport ? (
         <div className="space-y-4" aria-label="版本与漂移视图">
           {canInspect && (
-            <div className="space-y-3 rounded-lg border border-border/60 bg-muted/20 p-3">
+            <div className="space-y-3 rounded-lg border border-border/60 bg-card p-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-semibold">结构漂移对比</span>
                 <Select scale="sm" aria-label="基线版本" value={diffFrom} disabled={diffRunning || diffOptions.length < 2} onChange={(e) => setDiffFrom(e.target.value)}>
@@ -380,11 +380,11 @@ export function DatabaseGovernance({
                       {diffReport.diff.possible_renames.length > 0 && (
                         <p className="text-xs text-warning">疑似重命名提示：{diffReport.diff.possible_renames.join("；")}</p>
                       )}
-                      <ul className="space-y-1 text-xs">
+                      <ul className="divide-y divide-border/50 text-xs">
                         {diffReport.diff.changes.map((ch, idx) => {
                           const meta = describeDiffChangeKind(ch.kind)
                           return (
-                            <li key={`${ch.kind}-${ch.table}-${ch.object ?? idx}`} className="flex flex-wrap items-center gap-2 rounded border border-border/50 bg-background px-2.5 py-1.5">
+                            <li key={`${ch.kind}-${ch.table}-${ch.object ?? idx}`} className="flex flex-wrap items-center gap-2 py-1.5 first:pt-0 last:pb-0">
                               <Badge variant={meta.tone}>{meta.label}</Badge>
                               <span className="font-mono font-medium">{ch.table}{ch.object ? `.${ch.object}` : ""}</span>
                               {ch.destructive && <Badge variant="danger">破坏性</Badge>}
@@ -398,7 +398,7 @@ export function DatabaseGovernance({
                         })}
                       </ul>
                       {diffReport.diff.suggested_ddl.length > 0 && (
-                        <details className="rounded border border-border/50 bg-background p-2 text-xs">
+                        <details className="border-t border-border/50 pt-2 text-xs">
                           <summary className="cursor-pointer font-medium">查看建议同步 DDL（{diffReport.diff.suggested_ddl.length} 条，只读参考）</summary>
                           <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap font-mono text-2xs">{diffReport.diff.suggested_ddl.join("\n")}</pre>
                         </details>
@@ -413,7 +413,7 @@ export function DatabaseGovernance({
           {versionsReport.versions.length === 0 ? (
             <p role="status" className="py-5 text-center text-sm text-muted-foreground">当前库尚无 DoSql 变更版本记录</p>
           ) : (
-            <Table wrapperClassName="overflow-auto rounded-lg border border-border/60" className="text-xs">
+            <Table wrapperClassName="overflow-auto rounded-lg border border-border/60 bg-card" className="text-xs">
               <TableHeader className="bg-muted/40">
                 <TableRow className="hover:bg-transparent">
                   <TableHead>版本</TableHead>
@@ -478,7 +478,7 @@ export function DatabaseGovernance({
           {visibleHistory.length === 0 ? (
             <p role="status" className="py-5 text-center text-sm text-muted-foreground">暂无匹配的 SQL 变更流水记录</p>
           ) : (
-            <Table wrapperClassName="max-h-96 overflow-auto rounded-lg border border-border/60" className="text-xs">
+            <Table wrapperClassName="max-h-96 overflow-auto rounded-lg border border-border/60 bg-card" className="text-xs">
               <TableHeader className="sticky top-0 bg-card">
                 <TableRow className="hover:bg-transparent">
                   <TableHead>#</TableHead>
@@ -536,7 +536,7 @@ export function DatabaseGovernance({
           {statusReport.status.applied.length === 0 ? (
             <p role="status" className="py-5 text-center text-sm text-muted-foreground">当前库尚未启用 <code>_dosql_schema_history</code> 迁移记录</p>
           ) : (
-            <Table wrapperClassName="overflow-auto rounded-lg border border-border/60" className="text-xs">
+            <Table wrapperClassName="overflow-auto rounded-lg border border-border/60 bg-card" className="text-xs">
               <TableHeader className="bg-muted/40">
                 <TableRow className="hover:bg-transparent">
                   <TableHead>版本</TableHead>

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import type { Session, Target } from "@/lib/client"
 import { assetRequest } from "@/lib/assets"
-import type { TargetTab } from "@/lib/console-views"
+import type { SituationSubTab, TargetTab } from "@/lib/console-views"
 import {
   buildRunReportCSV,
   fetchMonitorOverview,
@@ -215,6 +215,8 @@ function SituationalTrendChart({ overview }: { overview: MonitorOverviewData }) 
 export function SituationalDashboardPanel({
   session,
   targets,
+  subTab: controlledSubTab,
+  onSubTabChange,
   clusterFilter,
   onOpenTarget,
   onOpenInspection,
@@ -224,6 +226,8 @@ export function SituationalDashboardPanel({
 }: {
   session: Session
   targets: Target[]
+  subTab?: SituationSubTab
+  onSubTabChange?: (next: SituationSubTab) => void
   clusterFilter?: string
   onOpenTarget?: (cluster: string, instance: string, tab: TargetTab) => void
   onOpenInspection?: (runId?: string) => void
@@ -231,7 +235,13 @@ export function SituationalDashboardPanel({
   onOpenPlatformMonitor?: () => void
   onOpenArea?: (area: "systems" | "clusters" | "machines") => void
 }) {
-  const [subTab, setSubTab] = useState<SituationTab>("dashboard")
+  const [internalSubTab, setInternalSubTab] = useState<SituationSubTab>(controlledSubTab ?? "dashboard")
+  const subTab: SituationSubTab = controlledSubTab ?? internalSubTab
+  const setSubTab = (next: SituationSubTab) => {
+    if (next !== "dashboard") setReportOpen(false)
+    if (controlledSubTab === undefined) setInternalSubTab(next)
+    onSubTabChange?.(next)
+  }
   const [overview, setOverview] = useState<MonitorOverviewData | null>(null)
   const [latestDetail, setLatestDetail] = useState<MonitorRunDetailData | null>(null)
   const [systems, setSystems] = useState<BusinessSystemRow[]>([])
@@ -796,13 +806,17 @@ export function SituationalDashboardPanel({
         description="自上而下打通业务系统、应用与数据库、Kubernetes 集群到主机/GPU/受管 SSH 资源的全局立体架构与实时运行态势。"
         actions={
           <>
-            <Button size="sm" variant="primary" disabled={inspecting} onClick={() => void triggerGlobalInspection()}>
-              <RocketIcon width={14} height={14} />
-              {inspecting ? "正在采集主机基线…" : "采集主机基线"}
-            </Button>
-            <Button size="sm" onClick={() => setReportOpen((v) => !v)}>
-              {reportOpen ? "收起安全报表" : "多维度安全报表"}
-            </Button>
+            {subTab === "dashboard" && (
+              <>
+                <Button size="sm" variant="primary" disabled={inspecting} onClick={() => void triggerGlobalInspection()}>
+                  <RocketIcon width={14} height={14} />
+                  {inspecting ? "正在采集主机基线…" : "采集主机基线"}
+                </Button>
+                <Button size="sm" onClick={() => setReportOpen((v) => !v)}>
+                  {reportOpen ? "收起安全报表" : "多维度安全报表"}
+                </Button>
+              </>
+            )}
             {onOpenResourceMonitor && (
               <Button size="sm" variant="ghost" onClick={() => onOpenResourceMonitor()}>
                 机器资源 ({resources.length})
@@ -818,10 +832,12 @@ export function SituationalDashboardPanel({
                 Agent 连接与用量
               </Button>
             )}
-            <Button size="sm" disabled={loading} onClick={reload}>
-              <RefreshIcon width={14} height={14} className={loading ? "animate-spin" : ""} />
-              刷新
-            </Button>
+            {subTab === "dashboard" && (
+              <Button size="sm" disabled={loading} onClick={reload}>
+                <RefreshIcon width={14} height={14} className={loading ? "animate-spin" : ""} />
+                刷新
+              </Button>
+            )}
           </>
         }
       />
@@ -829,7 +845,7 @@ export function SituationalDashboardPanel({
       <PageTabs
         ariaLabel="业务态势视图"
         value={subTab}
-        onChange={(next) => setSubTab(next as SituationTab)}
+        onChange={(next) => setSubTab(next as SituationSubTab)}
         items={[
           { id: "dashboard", label: "全局态势大屏" },
           { id: "topology", label: "业务→集群→机器拓扑" },
@@ -902,7 +918,7 @@ export function SituationalDashboardPanel({
 
                 <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                   {REPORT_SECTIONS.map((sec) => (
-                    <label key={sec.key} className="flex cursor-pointer items-center gap-2 rounded-md border bg-background/60 px-2.5 py-2 text-xs">
+                    <label key={sec.key} className="flex cursor-pointer items-center gap-2 rounded-md bg-muted/25 px-2.5 py-2 text-xs hover:bg-muted/40">
                       <Checkbox checked={reportSections.includes(sec.key)} onChange={() => toggleReportSection(sec.key)} />
                       <span>{sec.label}</span>
                     </label>
@@ -910,7 +926,7 @@ export function SituationalDashboardPanel({
                 </div>
 
                 {generatedMarkdown && (
-                  <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-md border bg-muted/30 p-3 font-mono text-xs leading-relaxed text-foreground">
+                  <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-md bg-muted/35 p-3 font-mono text-xs leading-relaxed text-foreground">
                     {generatedMarkdown}
                   </pre>
                 )}
@@ -919,12 +935,10 @@ export function SituationalDashboardPanel({
           )}
 
           {/* Zone 1: Executive Status Verdict + 4-Tier Architecture Pipeline + Interactive 3D Core */}
-          <Card>
-            <CardContent className="p-4">
-              <div className="grid items-stretch gap-4 lg:grid-cols-12">
-                <div className="flex flex-col justify-between gap-3 lg:col-span-8">
-                  {/* Top Verdict & Real-Time Health Bar */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-background/70 px-3.5 py-2.5">
+          <div className="grid items-stretch gap-4 lg:grid-cols-12">
+            <div className="flex flex-col justify-between gap-3 lg:col-span-8">
+              {/* Top Verdict & Real-Time Health Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-3.5 py-2.5">
                     <div className="flex flex-wrap items-center gap-2.5">
                       <Badge variant={globalTone}>{globalVerdict}</Badge>
                       <div className="font-mono text-sm font-semibold text-foreground tabular-nums">
@@ -954,7 +968,7 @@ export function SituationalDashboardPanel({
 
                   {/* 4-Tier Business -> App/DB -> Cluster -> Machine Truthful Pipeline Counters */}
                   <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                    <TiltCard3D glowTone="primary" className="rounded-lg border border-accent/25 bg-background/70 p-3">
+                    <TiltCard3D glowTone="primary" className="rounded-lg border border-accent/25 bg-card p-3">
                       <button
                         type="button"
                         onClick={() => onOpenArea?.("systems")}
@@ -970,7 +984,7 @@ export function SituationalDashboardPanel({
                       </button>
                     </TiltCard3D>
 
-                    <TiltCard3D glowTone="primary" className="rounded-lg border border-primary/25 bg-background/70 p-3">
+                    <TiltCard3D glowTone="primary" className="rounded-lg border border-primary/25 bg-card p-3">
                       <button
                         type="button"
                         onClick={() => onOpenResourceMonitor?.()}
@@ -990,7 +1004,7 @@ export function SituationalDashboardPanel({
                       </button>
                     </TiltCard3D>
 
-                    <TiltCard3D glowTone="primary" className="rounded-lg border border-primary/30 bg-background/70 p-3">
+                    <TiltCard3D glowTone="primary" className="rounded-lg border border-primary/30 bg-card p-3">
                       <button
                         type="button"
                         onClick={() => onOpenArea?.("clusters")}
@@ -1008,7 +1022,7 @@ export function SituationalDashboardPanel({
 
                     <TiltCard3D
                       glowTone={sampledMachineCount > 0 ? "success" : "warning"}
-                      className="rounded-lg border border-success/25 bg-background/70 p-3"
+                      className="rounded-lg border border-success/25 bg-card p-3"
                     >
                       <button
                         type="button"
@@ -1050,7 +1064,7 @@ export function SituationalDashboardPanel({
                       </div>
                       <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
                         {ai.findings.slice(0, 2).map((f, idx) => (
-                          <div key={`${f.priority}-${idx}`} className="flex items-start gap-2 rounded-md border border-border/60 bg-background/70 px-2.5 py-1.5">
+                          <div key={`${f.priority}-${idx}`} className="flex items-start gap-2 rounded-md bg-background/60 px-2.5 py-1.5">
                             <Badge variant={priorityVariant(f.priority)} className="mt-0.5 shrink-0">
                               {f.priority}
                             </Badge>
@@ -1094,31 +1108,28 @@ export function SituationalDashboardPanel({
                   />
                 </div>
               </div>
-            </CardContent>
-          </Card>
 
           {/* Zone 2: Business -> App/DB -> Cluster -> Machine Cross-Layer Impact Architecture */}
-          <Card>
-            <CardContent className="space-y-3 p-4">
-              <LayeredArchitecture3D
-                nodes={archNodes}
-                links={archLinks}
-                selectedNodeId={selectedNode?.id || ""}
-                onSelectNode={setSelectedNodeId}
-                onlyAnomalies={onlyAnomalies}
-                onToggleAnomalies={() => setOnlyAnomalies((v) => !v)}
-                scanning={inspecting}
-                onOpenResources={() => onOpenResourceMonitor?.()}
-                onOpenLayerAction={(layer) => {
-                  if (layer === "business") onOpenArea?.("systems")
-                  else if (layer === "platform") onOpenArea?.("clusters")
-                  else if (layer === "infra") onOpenArea?.("machines")
-                  else onOpenResourceMonitor?.()
-                }}
-              />
+          <div className="space-y-3">
+            <LayeredArchitecture3D
+              nodes={archNodes}
+              links={archLinks}
+              selectedNodeId={selectedNode?.id || ""}
+              onSelectNode={setSelectedNodeId}
+              onlyAnomalies={onlyAnomalies}
+              onToggleAnomalies={() => setOnlyAnomalies((v) => !v)}
+              scanning={inspecting}
+              onOpenResources={() => onOpenResourceMonitor?.()}
+              onOpenLayerAction={(layer) => {
+                if (layer === "business") onOpenArea?.("systems")
+                else if (layer === "platform") onOpenArea?.("clusters")
+                else if (layer === "infra") onOpenArea?.("machines")
+                else onOpenResourceMonitor?.()
+              }}
+            />
 
-              {selectedNode && (
-                <div className="space-y-2.5 rounded-lg border bg-background/75 px-3.5 py-3 text-xs">
+            {selectedNode && (
+              <Card className="space-y-2.5 p-3.5 text-xs">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
                       <Badge variant={selectedNode.status === "critical" ? "danger" : selectedNode.status === "warning" ? "warning" : "success"}>
@@ -1204,10 +1215,9 @@ export function SituationalDashboardPanel({
                       )}
                     </div>
                   )}
-                </div>
+                </Card>
               )}
-            </CardContent>
-          </Card>
+          </div>
 
           {/* Zone 3: 3D Resource Visualization + 4-Domain Coverage (Left) | Risk Root-Cause & Action List (Right) */}
           <div className="grid gap-4 lg:grid-cols-12">
@@ -1227,6 +1237,7 @@ export function SituationalDashboardPanel({
 
                 {chartMode === "3d" ? (
                   <ResourceBars3D
+                    embedded
                     items={bar3DItems}
                     title="核心资产 3D 立体资源柱阵"
                   />
@@ -1269,7 +1280,7 @@ export function SituationalDashboardPanel({
 
                 {/* Compact 4-Domain Telemetry Readiness Strip */}
                 <div className="grid gap-2 border-t pt-3 text-xs sm:grid-cols-2">
-                  <div className="flex items-center justify-between gap-2 rounded-md border bg-background/50 px-2.5 py-2">
+                  <div className="flex items-center justify-between gap-2 rounded-md bg-muted/25 px-2.5 py-2">
                     <div className="min-w-0">
                       <div className="font-medium text-foreground">系统级监控</div>
                       <div className="truncate font-mono text-2xs text-muted-foreground">
@@ -1280,7 +1291,7 @@ export function SituationalDashboardPanel({
                     </div>
                     <Badge variant={resources.length > 0 ? "success" : "outline"}>{resources.length > 0 ? "已采集" : "待采集"}</Badge>
                   </div>
-                  <div className="flex items-center justify-between gap-2 rounded-md border bg-background/50 px-2.5 py-2">
+                  <div className="flex items-center justify-between gap-2 rounded-md bg-muted/25 px-2.5 py-2">
                     <div className="min-w-0">
                       <div className="font-medium text-foreground">应用级拨测</div>
                       <div className="truncate font-mono text-2xs text-muted-foreground">
@@ -1291,7 +1302,7 @@ export function SituationalDashboardPanel({
                     </div>
                     <Badge variant={appRes ? "success" : "outline"}>{appRes ? "已采集" : "待登记"}</Badge>
                   </div>
-                  <div className="flex items-center justify-between gap-2 rounded-md border bg-background/50 px-2.5 py-2">
+                  <div className="flex items-center justify-between gap-2 rounded-md bg-muted/25 px-2.5 py-2">
                     <div className="min-w-0">
                       <div className="font-medium text-foreground">数据库级观测</div>
                       <div className="truncate font-mono text-2xs text-muted-foreground">
@@ -1306,7 +1317,7 @@ export function SituationalDashboardPanel({
                       {dbStats ? "全维" : dbRes ? "探活" : "待登记"}
                     </Badge>
                   </div>
-                  <div className="flex items-center justify-between gap-2 rounded-md border bg-background/50 px-2.5 py-2">
+                  <div className="flex items-center justify-between gap-2 rounded-md bg-muted/25 px-2.5 py-2">
                     <div className="min-w-0">
                       <div className="font-medium text-foreground">安全基线监测</div>
                       <div className="truncate font-mono text-2xs text-muted-foreground">
@@ -1339,9 +1350,9 @@ export function SituationalDashboardPanel({
                   </div>
 
                   {ai.findings.length > 0 ? (
-                    <div className="max-h-96 space-y-2 overflow-y-auto pr-1">
+                    <div className="max-h-96 divide-y divide-border/60 overflow-y-auto pr-1">
                       {ai.findings.slice(0, 6).map((f, idx) => (
-                        <div key={`${f.priority}-${idx}`} className="space-y-1.5 rounded-lg border bg-background/60 p-3 text-xs">
+                        <div key={`${f.priority}-${idx}`} className="space-y-1.5 py-2.5 text-xs first:pt-0 last:pb-0">
                           <div className="flex flex-wrap items-center justify-between gap-1.5">
                             <Badge variant={priorityVariant(f.priority)}>
                               {f.priority} · {f.riskLevel}
@@ -1357,7 +1368,7 @@ export function SituationalDashboardPanel({
                       ))}
                     </div>
                   ) : (
-                    <p className="rounded-lg border border-dashed bg-background/40 p-4 text-xs text-muted-foreground">
+                    <p className="py-6 text-center text-xs text-muted-foreground">
                       {latestRun
                         ? "最近一轮巡检未检出异常风险项，当前架构各层运行平稳。"
                         : "尚无巡检执行记录，点击顶部「采集主机基线」或前往「自动化」启动周期任务。"}

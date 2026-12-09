@@ -673,7 +673,7 @@ export function LayeredArchitecture3D({
       label: "L4 · 业务系统层（Business）",
       emptyText: "暂未登记在役业务系统",
       actionLabel: "登记业务系统",
-      accent: "border-accent/30 bg-accent/10",
+      accent: "bg-accent/10",
       tagColor: "text-accent",
       cols: "grid-cols-1 sm:grid-cols-2 lg:grid-cols-5",
       zOffset: 30,
@@ -683,7 +683,7 @@ export function LayeredArchitecture3D({
       label: "L3 · 应用服务、容器与数据库层（App / Container / DB）",
       emptyText: "暂无已探测的应用、容器或数据库实例",
       actionLabel: "查看资源明细",
-      accent: "border-primary/30 bg-primary/10",
+      accent: "bg-primary/10",
       tagColor: "text-primary",
       cols: "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4",
       zOffset: 20,
@@ -693,7 +693,7 @@ export function LayeredArchitecture3D({
       label: "L2 · Kubernetes 集群与编排层（Cluster）",
       emptyText: "暂未关联 Kubernetes 集群",
       actionLabel: "管理集群资产",
-      accent: "border-primary/35 bg-primary/12",
+      accent: "bg-primary/12",
       tagColor: "text-primary",
       cols: "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3",
       zOffset: 10,
@@ -703,7 +703,7 @@ export function LayeredArchitecture3D({
       label: "L1 · 机器资源层（物理机 / GPU / 虚拟机 / SSH 托管主机）",
       emptyText: "暂未登记或采集到机器资源",
       actionLabel: "管理机器资产",
-      accent: "border-success/30 bg-success/10",
+      accent: "bg-success/10",
       tagColor: "text-success",
       cols: "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4",
       zOffset: 0,
@@ -771,7 +771,7 @@ export function LayeredArchitecture3D({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        className={`rounded-xl border border-primary/20 p-3.5 md:p-4 ${
+        className={`rounded-xl p-3.5 md:p-4 ${
           is3D ? "doops-3d-stage cursor-grab select-none active:cursor-grabbing md:p-6" : "bg-background/40"
         }`}
         style={{ perspective: is3D ? "1500px" : "none" }}
@@ -824,7 +824,7 @@ export function LayeredArchitecture3D({
               >
                 {rawLayerNodes.length === 0 ? (
                   /* Compact single-line onboarding strip so empty layers never crowd out populated layers */
-                  <div className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed px-3 py-2 text-xs ${layer.accent}`}>
+                  <div className={`flex flex-wrap items-center justify-between gap-2 rounded-lg px-3 py-2 text-xs ${layer.accent}`}>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className={`font-mono font-medium ${layer.tagColor}`}>{layer.label}</span>
                       <span className="text-muted-foreground">· {layer.emptyText}</span>
@@ -836,7 +836,7 @@ export function LayeredArchitecture3D({
                     )}
                   </div>
                 ) : (
-                  <div className={`rounded-xl border p-3 ${is3D ? "doops-3d-slab" : ""} ${layer.accent}`}>
+                  <div className={`rounded-xl p-3 ${is3D ? "doops-3d-slab" : ""} ${layer.accent}`}>
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-2xs font-medium">
                       <span className={`font-mono tracking-wide ${layer.tagColor}`}>{layer.label}</span>
                       <span className="flex items-center gap-2 font-mono text-muted-foreground">
@@ -847,9 +847,9 @@ export function LayeredArchitecture3D({
                     </div>
 
                     {layerNodes.length === 0 ? (
-                      <div className="rounded-md border border-dashed border-white/10 px-3 py-2 text-xs text-muted-foreground">
+                      <p className="py-1 text-xs text-muted-foreground">
                         本层当前无异常或关联受影响节点。
-                      </div>
+                      </p>
                     ) : (
                       <div className={`grid gap-2 ${layer.cols}`} style={{ transformStyle: is3D ? "preserve-3d" : "flat" }}>
                         {layerNodes.map((node) => {
@@ -956,9 +956,11 @@ export function LayeredArchitecture3D({
 export function ResourceBars3D({
   items,
   title = "核心资产 3D 立体资源柱阵",
+  embedded = false,
 }: {
   items: ResourceBar3DItem[]
   title?: string
+  embedded?: boolean
 }) {
   const [metric, setMetric] = useState<"cpu" | "memory" | "disk" | "gpu">("memory")
   const [hoveredId, setHoveredId] = useState<string>("")
@@ -972,7 +974,7 @@ export function ResourceBars3D({
 
   if (items.length === 0) {
     return (
-      <div className="doops-3d-stage rounded-lg border border-primary/20 p-6 text-center text-xs text-muted-foreground">
+      <div className={embedded ? "doops-3d-stage rounded-lg p-6 text-center text-xs text-muted-foreground" : "doops-3d-stage rounded-lg border border-primary/20 p-6 text-center text-xs text-muted-foreground"}>
         暂无实时机器或集群资源采样快照，可前往「自动化」发起采集或点击「采集主机基线」拉取真实指标。
       </div>
     )
@@ -1013,7 +1015,7 @@ export function ResourceBars3D({
         </Inline>
       </div>
 
-      <div className="doops-3d-stage rounded-lg border border-primary/20 p-2">
+      <div className={embedded ? "doops-3d-stage rounded-lg p-2" : "doops-3d-stage rounded-lg border border-primary/20 p-2"}>
         <svg viewBox={`0 0 ${W} ${H}`} className="h-52 w-full select-none" role="img" aria-label="3D 立体资源水位柱状图">
           <defs>
             <linearGradient id="doops3dFloor" x1="0" y1="0" x2="0" y2="1">

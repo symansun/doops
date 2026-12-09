@@ -12,7 +12,6 @@ import {
 } from "@/lib/client"
 import { listInstances } from "@/lib/admin"
 import { commandPreview, summarizeInstanceScope, type InstanceScope } from "@/lib/admin-views"
-import { resolveFleetInspectionSkills } from "@/lib/agent-monitor"
 import { assetRequest } from "@/lib/assets"
 import type { ConsoleNavEntry, TargetTab } from "@/lib/console-views"
 import {
@@ -42,6 +41,7 @@ import {
   type TargetTelemetry,
 } from "@/lib/dashboard-summary"
 import { emptyTargetsCopy } from "@/lib/empty-targets"
+import { runFleetHealthInspection } from "@/lib/fleet-inspection"
 import { targetModeLabel } from "@/lib/gateway"
 import {
   humanizeAuditAction,
@@ -53,13 +53,11 @@ import {
   describeMonitorStatus,
   fetchMonitorOverview,
   TRIGGER_LABELS,
-  triggerMonitorRun,
   type MonitorOverviewData,
   type MonitorRunRecord,
 } from "@/lib/monitor-engine"
 import { isPluginEnabled } from "@/lib/plugins/resolver"
 import type { PluginStateResponse } from "@/lib/plugins/types"
-import { fetchPlatformSkills } from "@/lib/skills-registry"
 import { HomePluginWidgetGrid } from "./plugins/home-widget-grid"
 import {
   ServerIcon,
@@ -271,29 +269,11 @@ export function DashboardPanel({
     setCollectingFleet(true)
     setFleetNotice(null)
     try {
-      let activeSkills: { slug: string; enabled?: boolean }[] = []
-      try {
-        const fetched = await fetchPlatformSkills(session, {})
-        activeSkills = fetched.skills || []
-      } catch {
-        // Fallback to default core skill slugs inside resolveFleetInspectionSkills.
-      }
-      const fleetSkills = resolveFleetInspectionSkills(targets, activeSkills)
-      if (fleetSkills.length === 0) {
-        setFleetNotice({
-          tone: "error",
-          text: "当前没有已启用的系统巡检能力，请先在「能力配置 → 能力包」启用。",
-        })
-        return
-      }
-      const res = await triggerMonitorRun(session, {
-        scope_mode: "all_online",
-        skills: fleetSkills,
-      })
+      const { run } = await runFleetHealthInspection(session, targets)
       setFleetNotice({
         tone: "success",
-        text: `全网体检已完成（${res.run.summary || `写入 ${res.run.metrics_written} 项指标`}）`,
-        runId: res.run.id,
+        text: `全网体检已完成（${run.summary || `写入 ${run.metrics_written} 项指标`}）`,
+        runId: run.id,
       })
       onRefresh()
       setRefreshVersion((v) => v + 1)
@@ -723,7 +703,7 @@ function ResourceWaterlineKpiCard({
               </div>
             </div>
             {onRunCheck && (
-              <Button size="sm" variant="primary" disabled={collecting} onClick={onRunCheck}>
+              <Button size="sm" variant="default" disabled={collecting} onClick={onRunCheck}>
                 {collecting ? "采集中…" : "立即体检"}
               </Button>
             )}
@@ -979,7 +959,7 @@ function NodeWorkbenchSection({
       {totalTargets === 0 ? (
         <p className="py-4 text-center text-sm text-muted-foreground">当前没有已连接的在线节点。</p>
       ) : rows.length === 0 ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background/50 px-3 py-4 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/25 px-3 py-4 text-xs text-muted-foreground">
           <span>当前筛选条件下没有匹配的在线节点。</span>
           <Button
             size="sm"
@@ -994,7 +974,6 @@ function NodeWorkbenchSection({
         </div>
       ) : viewMode === "table" ? (
         <div className="space-y-2.5">
-          <div className="overflow-x-auto">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -1146,7 +1125,6 @@ function NodeWorkbenchSection({
                 })}
               </TableBody>
             </Table>
-          </div>
 
           {rows.length > DEFAULT_VISIBLE_NODE_ROWS && (
             <div className="flex items-center justify-between pt-1 text-xs text-muted-foreground">
@@ -1171,7 +1149,7 @@ function NodeWorkbenchSection({
               return (
                 <div
                   key={cluster.name}
-                  className="flex flex-col rounded-lg border bg-background/60 p-3 transition-colors hover:border-primary/35"
+                  className="flex flex-col rounded-lg bg-muted/25 p-3 transition-colors hover:bg-muted/40"
                 >
                   <div className="mb-2 flex items-center justify-between gap-2">
                     <div className="flex min-w-0 items-center gap-2">
@@ -1458,7 +1436,7 @@ function CoreAssetsCard({
               key={tile.id}
               type="button"
               onClick={() => onOpenDestination(tile.dest)}
-              className="group rounded-lg border bg-background/60 p-3 text-left transition-colors hover:border-primary/40 hover:bg-muted/30"
+              className="group rounded-lg bg-muted/30 p-3 text-left transition-colors hover:bg-muted/55"
             >
               <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
                 <span>{tile.label}</span>
@@ -1615,7 +1593,7 @@ function ActivityFeedCard({
       ) : auditLoading ? (
         <p role="status" className="py-6 text-center text-xs text-muted-foreground">正在读取近期活动…</p>
       ) : auditError ? (
-        <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-6 text-center text-xs text-destructive">
+        <p className="rounded-md bg-destructive/10 px-3 py-6 text-center text-xs text-destructive">
           审计数据暂时不可用：{auditError}
         </p>
       ) : auditDenied ? (
@@ -1893,7 +1871,7 @@ function EmptyState({ isAdmin, onDeployAgent }: { isAdmin: boolean; onDeployAgen
         {copy.showDeployAgent && (
           <button
             onClick={onDeployAgent}
-            className="group flex flex-col rounded-lg border bg-background p-4 text-left transition-colors hover:border-primary/50 hover:bg-muted"
+            className="group flex flex-col rounded-lg bg-muted/30 p-4 text-left transition-colors hover:bg-muted"
           >
             <span className="mb-1.5 flex items-center gap-2 text-sm font-medium text-foreground">
               <RocketIcon width={16} height={16} className="text-primary" />
@@ -1912,7 +1890,7 @@ function EmptyState({ isAdmin, onDeployAgent }: { isAdmin: boolean; onDeployAgen
             </span>
           </button>
         )}
-        <div className="flex flex-col rounded-lg border bg-background p-4">
+        <div className="flex flex-col rounded-lg bg-muted/30 p-4">
           <span className="mb-1.5 flex items-center gap-2 text-sm font-medium text-foreground">
             <HelpIcon width={16} height={16} className="text-primary" />
             {copy.contactTitle}

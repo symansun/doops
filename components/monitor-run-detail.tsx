@@ -248,7 +248,7 @@ export function MonitorRunDetailView({
               </div>
 
               {(run.skills?.length || run.prompt || run.command) && (
-                <div className="space-y-2 rounded-md border bg-muted/20 p-3 text-xs">
+                <div className="space-y-2 border-t pt-2.5 text-xs">
                   {run.skills && run.skills.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-muted-foreground">关联能力包：</span>
@@ -268,7 +268,7 @@ export function MonitorRunDetailView({
                   {run.command && (
                     <div className="space-y-0.5">
                       <span className="text-muted-foreground">执行命令：</span>
-                      <pre className="max-h-28 overflow-auto rounded border bg-background px-2 py-1.5 font-mono text-2xs text-foreground">
+                      <pre className="max-h-28 overflow-auto rounded-md bg-muted/35 px-2 py-1.5 font-mono text-2xs text-foreground">
                         {run.command}
                       </pre>
                     </div>
@@ -278,23 +278,23 @@ export function MonitorRunDetailView({
 
               {run.summary && <p className="text-sm font-medium text-foreground">{run.summary}</p>}
               <Inline gap={2} wrap>
-                <div className="min-w-28 flex-1 rounded-md border bg-background/60 p-2.5">
+                <div className="min-w-28 flex-1 rounded-md bg-muted/25 p-2.5">
                   <div className="text-2xs text-muted-foreground">目标 / 产物数</div>
                   <div className="font-mono text-base font-semibold">{run.total_targets} / {run.total_assets}</div>
                 </div>
-                <div className="min-w-28 flex-1 rounded-md border bg-background/60 p-2.5">
+                <div className="min-w-28 flex-1 rounded-md bg-muted/25 p-2.5">
                   <div className="text-2xs text-muted-foreground">通过</div>
                   <div className="font-mono text-base font-semibold text-success">{run.passed_checks}</div>
                 </div>
-                <div className="min-w-28 flex-1 rounded-md border bg-background/60 p-2.5">
+                <div className="min-w-28 flex-1 rounded-md bg-muted/25 p-2.5">
                   <div className="text-2xs text-muted-foreground">告警</div>
                   <div className="font-mono text-base font-semibold text-warning">{run.warning_checks}</div>
                 </div>
-                <div className="min-w-28 flex-1 rounded-md border bg-background/60 p-2.5">
+                <div className="min-w-28 flex-1 rounded-md bg-muted/25 p-2.5">
                   <div className="text-2xs text-muted-foreground">严重 / 失败</div>
                   <div className="font-mono text-base font-semibold text-destructive">{run.failed_checks}</div>
                 </div>
-                <div className="min-w-28 flex-1 rounded-md border bg-background/60 p-2.5">
+                <div className="min-w-28 flex-1 rounded-md bg-muted/25 p-2.5">
                   <div className="text-2xs text-muted-foreground">离线 / 跳过</div>
                   <div className="font-mono text-base font-semibold">{run.offline_targets} / {run.skipped_checks}</div>
                 </div>
@@ -397,6 +397,7 @@ export function MonitorRunDetailView({
                     </div>
 
                     <InspectionArtifactViewer
+                      embedded
                       format={effectiveFormat}
                       markdown={it.artifact_markdown}
                       jsonData={effectiveJson}

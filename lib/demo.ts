@@ -15,6 +15,7 @@ import type {
   SensitiveWhitelistEntry,
   SensitiveWhitelistInput,
 } from "./admin"
+import { BUILTIN_L2_MANIFESTS, builtinSkillSlugFromManifest } from "./plugins/types.ts"
 
 // 演示模式：内置 mock 数据 + 模拟流式输出，无需连接真实 gateway
 
@@ -1873,20 +1874,10 @@ export async function demoAssetMonitorWrite(body: Record<string, unknown>): Prom
     demoMonitorRules.delete(key)
     return { action: "delete_rule", accepted: 0 }
   }
-  const mode = String(body.mode || "k8s_pods")
-  if (mode === "containers") {
-    return { action: "collect", runtime: "docker", accepted: 9 }
+  if (body.action === "collect") {
+    throw new Error("native_collect_removed")
   }
-  if (mode === "apps") {
-    return { action: "collect", accepted: 4 }
-  }
-  if (mode === "host") {
-    return { action: "collect", accepted: 14 }
-  }
-  if (typeof body.namespace === "string" && body.namespace.trim()) {
-    demoCollectedNamespaces.add(body.namespace.trim())
-  }
-  return { action: "collect", accepted: 2 }
+  throw new Error("invalid_monitor_action")
 }
 
 const demoMonitorSchedulesStore: Array<Record<string, unknown>> = []
@@ -2051,12 +2042,38 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
     error_rate_warn_pct: 5, cert_warn_days: 14, min_uptime_seconds: 300,
   }
 
+  const demoInfraSkills = BUILTIN_L2_MANIFESTS
+    .filter(
+      (m) =>
+        !m.plugin.opt_in &&
+        (m.plugin.category === "observability" ||
+          m.plugin.category === "infrastructure" ||
+          m.plugin.category === "data" ||
+          (m.capabilities?.catalog_inputs ?? []).includes("website_urls")),
+    )
+    .map(builtinSkillSlugFromManifest)
+  const demoCatalogProbeSkills = BUILTIN_L2_MANIFESTS
+    .filter(
+      (m) =>
+        (m.capabilities?.catalog_inputs?.length ?? 0) > 0 &&
+        !(m.capabilities?.catalog_inputs ?? []).includes("image_registry_sources"),
+    )
+    .map(builtinSkillSlugFromManifest)
+  const demoLinuxNodeSkills = BUILTIN_L2_MANIFESTS
+    .filter(
+      (m) =>
+        !m.plugin.opt_in &&
+        (m.capabilities?.target_modes ?? []).includes("linux") &&
+        (m.plugin.category === "observability" || m.plugin.category === "infrastructure"),
+    )
+    .map(builtinSkillSlugFromManifest)
+
   const seedSchedules = [
     {
       id: "sched_demo01", name: "全校核心基础设施 5 分钟自动巡检",
       description: "由系统内置巡检 Skill 驱动，覆盖主机资源与安全基线、K8s、容器、漏洞补丁、Web/API 与数据库全维度巡检",
       enabled: true, scope_mode: "all_online", targets: [], tags: [],
-      skills: ["inspect-host", "inspect-k8s-cluster", "inspect-container-runtime", "inspect-app-web", "inspect-database", "inspect-proxy-evasion"],
+      skills: [...demoInfraSkills, "inspect-proxy-evasion"],
       thresholds: defaultThresholds,
       interval_seconds: 300, next_run_at_ms: now + 240_000, last_run_at_ms: now - 60_000, last_run_id: "run_demo04", last_status: "warning",
       created_by: "admin", created_at: new Date(now - 7 * 86400_000).toISOString(), updated_at: new Date(now - 60_000).toISOString(),
@@ -2065,7 +2082,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
       id: "sched_demo04", name: "全校每周安全漏洞与合规自动化巡检",
       description: "满足每周至少一次全维度自动化巡检要求：驱动系统安全 Skill 完成应用漏洞、补丁基线及 M4/M5 合规检查并输出报告",
       enabled: true, scope_mode: "all_online", targets: [], tags: [],
-      skills: ["inspect-host", "inspect-app-web", "inspect-database", "inspect-package-vuln"],
+      skills: ["inspect-host", ...demoCatalogProbeSkills, "inspect-package-vuln"],
       thresholds: defaultThresholds,
       interval_seconds: 604800, next_run_at_ms: now + 4 * 86400_000, last_run_at_ms: now - 3 * 86400_000, last_run_id: "run_demo03", last_status: "warning",
       created_by: "admin", created_at: new Date(now - 14 * 86400_000).toISOString(), updated_at: new Date(now - 3 * 86400_000).toISOString(),
@@ -2074,7 +2091,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
       id: "sched_demo02", name: "重点门户站点、API 与数据库 15 分钟拨测",
       description: "专注 HTTPS 可用性、流量异常、安全头、API 契约与 PostgreSQL 连接/TPS/锁等待监测",
       enabled: true, scope_mode: "targets", targets: [{ cluster: "prod-cn", instance: "web-01" }, { cluster: "staging", instance: "db-01" }], tags: [],
-      skills: ["inspect-app-web", "inspect-database"],
+      skills: demoCatalogProbeSkills,
       thresholds: { ...defaultThresholds, latency_warn_ms: 300, cert_warn_days: 30 },
       interval_seconds: 900, next_run_at_ms: now + 540_000, last_run_at_ms: now - 360_000, last_run_id: "run_demo02", last_status: "pass",
       created_by: "admin", created_at: new Date(now - 5 * 86400_000).toISOString(), updated_at: new Date(now - 360_000).toISOString(),
@@ -2083,7 +2100,7 @@ export async function demoMonitorEngineRequest(path: string, body?: Record<strin
       id: "sched_demo03", name: "GPU 算力节点每小时深度巡检",
       description: "针对带 gpu=a100 标签的高密度算力物理机核查双卡 GPU 显存温度、NVMe I/O 与进程合规",
       enabled: false, scope_mode: "tags", targets: [], tags: ["gpu=a100"],
-      skills: ["inspect-host", "inspect-container-runtime"],
+      skills: demoLinuxNodeSkills,
       thresholds: defaultThresholds,
       interval_seconds: 3600, next_run_at_ms: 0, last_run_at_ms: now - 4 * 3600_000, last_run_id: "run_demo01", last_status: "critical",
       created_by: "admin", created_at: new Date(now - 3 * 86400_000).toISOString(), updated_at: new Date(now - 2 * 3600_000).toISOString(),
@@ -2958,153 +2975,23 @@ function makeSystemSeed(
   }
 }
 
-const DEMO_SYSTEM_SKILL_SEEDS: DemoPlatformSkill[] = [
-  makeSystemSeed(
-    "inspect-host",
-    "主机资源与安全基线巡检 Skill",
-    "统一检查 Agent 本机或受管 SSH 主机的 CPU、内存、内核、磁盘容量与 I/O、网卡流量、NVIDIA GPU、进程与 M1–M5 主机安全基线。",
-    "inspection",
-    `---
-name: inspect-host
-description: Agent 本机或受管 SSH 主机的资源与 M1–M5 安全基线巡检 Skill
----
-
-# 主机资源与安全基线巡检 Skill
-
-## 目标范围
-覆盖已接入在线 Agent 的主机，也支持受管 SSH 主机按需只读检查。
-
-## 核心检查项
-1. **M1 运行与重启**：检查主机运行时长与异常重启。
-2. **M2 CPU 与内存水位**：对比告警/严重阈值（默认 80% / 90%），记录内核态 CPU 与 Slab。
-3. **存储与磁盘 I/O**：检查全部真实目录挂载点容量与物理块设备读写 IOPS、平均延迟。
-4. **GPU 与网络**：检测 NVIDIA GPU 利用率/显存/温度及物理网卡实时吞吐。
-5. **M3 进程安全**：统计总进程、僵尸进程并匹配可疑黑名单进程名。
-6. **M4/M5 合规与登录基线**：核验 Linux sysctl 安全参数、账户文件指纹与认证失败日志。
-
-## 执行约束
-只读采集，不修改宿主机配置、不读取凭据载荷。
-`,
-    42,
-  ),
-  makeSystemSeed(
-    "inspect-k8s-cluster",
-    "Kubernetes 容器集群巡检 Skill",
-    "通过 Agent 内置只读 kubectl 巡检 K8s 节点健康压力、异常/高重启 Pod、控制器副本、PVC 绑定、Warning 事件及资源水位。",
-    "inspection",
-    `---
-name: inspect-k8s-cluster
-description: Kubernetes 集群健康、工作负载与资源水位巡检 Skill
----
-
-# Kubernetes 容器集群巡检 Skill
-
-## 核心检查项
-1. **节点健康与压力**：核查所有 Node Ready 状态及 MemoryPressure / DiskPressure / PIDPressure。
-2. **Pod 运行态与重启**：定位 CrashLoopBackOff、OOMKilled、Pending 与高重启（≥5 次）Pod。
-3. **控制器副本**：校验 Deployment 与 StatefulSet 就绪副本数是否等于期望副本数。
-4. **PVC 与事件**：检查未 Bound 的 PVC 与近 15 分钟集群 Warning 事件。
-5. **节点与 Pod 资源指标**：若部署 metrics-server，采集实时 CPU/内存并桥接时序库。
-`,
-    36,
-  ),
-  makeSystemSeed(
-    "inspect-container-runtime",
-    "容器运行时巡检 Skill",
-    "自动识别 Docker / nerdctl / Podman，采集运行中容器 CPU、内存与内存上限（memory_limit）占比。",
-    "inspection",
-    `---
-name: inspect-container-runtime
-description: Docker / nerdctl / Podman 运行态容器资源与限额巡检 Skill
----
-
-# 容器运行时巡检 Skill
-
-## 核心检查项
-1. **运行时可用性**：探测宿主机 Docker / nerdctl / Podman 守护进程状态与运行容器数量。
-2. **容器内存上限水位**：对比容器内存用量与 memory_limit，识别接近 OOM 风险的容器。
-3. **时序同步**：写入 \`type=container\` 的 cpu / memory / memory_limit 指标供控制台监控展示。
-`,
-    31,
-  ),
-  makeSystemSeed(
-    "inspect-app-web",
-    "应用服务与 Web 安全巡检 Skill",
-    "探测已登记站点 HTTP/HTTPS 可用性、响应延迟、错误率、TLS 证书剩余天数、安全响应头及本机 Nginx 并发请求速率。",
-    "inspection",
-    `---
-name: inspect-app-web
-description: Web 应用可用性、响应延迟、TLS 证书与安全响应头巡检 Skill
----
-
-# 应用服务与 Web 安全巡检 Skill
-
-## 核心检查项
-1. **服务可用性 (A1)**：检查已登记站点的 HTTP 状态码与可达性。
-2. **响应延迟与错误率**：测量 HTTP GET 响应耗时（ms）并写入监控时序。
-3. **Web 安全与证书 (A4)**：校验 HTTPS 证书剩余有效期（默认 <14 天告警）、HSTS 与 X-Content-Type-Options。
-4. **Nginx 并发与请求速率**：当本机开放回环 \`stub_status\` 时采集活跃连接数与 req/s。
-`,
-    45,
-  ),
-  makeSystemSeed(
-    "inspect-database",
-    "数据库运行与连通性巡检 Skill",
-    "探测已登记数据库实例（PostgreSQL / MySQL / Redis 等）的 TCP 连通性与建连延迟，识别实例不可达或高延迟风险。",
-    "inspection",
-    `---
-name: inspect-database
-description: 数据库实例连通性、建连延迟与只读状态巡检 Skill
----
-
-# 数据库运行与连通性巡检 Skill
-
-## 核心检查项
-1. **实例连通性 (A2)**：验证已登记数据库地址解析与 TCP 握手连通性。
-2. **建连延迟**：监控 TCP 握手耗时并与延迟阈值对比。
-3. **安全边界**：巡检探活阶段不暴露凭据载荷；需要深度 SQL 诊断时经由 DoSql 受管只读凭据执行。
-`,
-    39,
-  ),
-  makeSystemSeed(
-    "inspect-proxy-evasion",
-    "主机违规代理与内网穿透巡检 Skill",
-    "由系统驱动 Agent Skill 检查主机是否存在未备案代理/翻墙/穿透进程（clash、v2ray、xray、frpc、trojan 等）及异常监听端口。",
-    "security",
-    `---
-name: inspect-proxy-evasion
-description: 主机违规代理、翻墙软件与内网穿透进程只读安全巡检 Skill
----
-
-# 主机违规代理与内网穿透巡检 Skill
-
-## 执行步骤（严格只读）
-1. 检查当前主机进程列表中是否包含未备案的代理或穿透客户端：\`clash\`、\`mihomo\`、\`v2ray\`、\`xray\`、\`sing-box\`、\`frpc\`、\`frps\`、\`nps\`、\`trojan\`、\`ss-local\`。
-2. 检查常见代理本地监听端口（7890、7891、1080、10808、20171 等）是否存在未备案监听。
-3. 禁止终止进程或修改网络配置，仅汇总真实观测证据并输出结构化 JSON 结论。
-`,
-    18,
-  ),
-  makeSystemSeed(
-    "inspect-package-vuln",
-    "主机软件包与补丁基线巡检 Skill",
-    "由系统驱动 Agent Skill 只读盘点本机已安装关键软件包版本（OpenSSL、OpenSSH、Nginx、内核等）与待更新安全补丁概况。",
-    "security",
-    `---
-name: inspect-package-vuln
-description: 主机关键软件组件版本与安全补丁状态只读盘点 Skill
----
-
-# 主机软件包与补丁基线巡检 Skill
-
-## 执行步骤（严格只读）
-1. 检测操作系统包管理器（\`dpkg-query\` / \`rpm\` / \`apk\`），只读查询核心基础组件版本（\`openssl\`、\`openssh-server\`、\`nginx\`、\`curl\`、\`sudo\`、内核版本）。
-2. 若本地存在缓存升级索引，只读统计待升级安全补丁数量，不执行安装或变更。
-3. 按要求输出结构化 JSON 巡检结果，未观测到的项标记为 \`skipped\`，不得编造 CVE 编号。
-`,
-    14,
-  ),
-]
+const DEMO_SYSTEM_SKILL_SEEDS: DemoPlatformSkill[] = BUILTIN_L2_MANIFESTS.map((manifest, idx) => {
+  const slug = builtinSkillSlugFromManifest(manifest)
+  const rawName = manifest.plugin.name
+  const name = rawName.endsWith("Skill") ? rawName : `${rawName} Skill`
+  const description = manifest.plugin.description ?? name
+  const isRegistryDelivery =
+    manifest.plugin.category === "delivery" &&
+    (manifest.capabilities?.catalog_inputs ?? []).includes("image_registry_sources")
+  const category: "inspection" | "security" | "ops" =
+    manifest.plugin.category === "security"
+      ? "security"
+      : manifest.plugin.category === "ops" || isRegistryDelivery
+        ? "ops"
+        : "inspection"
+  const skillMd = `---\nname: ${slug}\ndescription: ${description}\n---\n\n# ${name}\n\n${description}\n`
+  return makeSystemSeed(slug, name, description, category, skillMd, 14 + ((idx * 5) % 32))
+})
 
 const demoSkillsStore: DemoPlatformSkill[] = []
 

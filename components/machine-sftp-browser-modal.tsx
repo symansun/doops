@@ -530,7 +530,7 @@ export function MachineSFTPBrowserModal({
           ) : null}
 
           {preview.status !== "idle" ? (
-            <section aria-label="文件预览" className="space-y-2 rounded-lg border bg-muted/20 p-3">
+            <section aria-label="文件预览" className="space-y-2 border-t pt-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0 space-y-0.5">
                   <div className="flex flex-wrap items-center gap-2">
@@ -595,7 +595,7 @@ export function MachineSFTPBrowserModal({
                   该文件包含二进制数据，无法按 UTF-8 文本预览；可点击右上角「下载文件」取回本地查看。
                 </StatusBanner>
               ) : (
-                <ScrollArea className="max-h-64 rounded-md border bg-background p-3">
+                <ScrollArea className="max-h-64 rounded-md bg-muted/30 p-3">
                   <pre className="whitespace-pre-wrap break-all font-mono text-xs text-foreground">
                     {preview.file.text || "（空文件）"}
                   </pre>

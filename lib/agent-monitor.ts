@@ -1,5 +1,11 @@
 // Shared pure models and helpers for Agent Monitor & Skill-First metric trends.
 
+import {
+  BUILTIN_L2_MANIFESTS,
+  builtinSkillSlugFromManifest,
+  findBuiltinL2ManifestBySlug,
+} from "./plugins/types.ts"
+
 const LOWER_SNAKE_CODE = /^[a-z][a-z0-9_]{0,63}$/
 
 function extractMonitorErrorCode(body?: { code?: unknown; error?: unknown } | null): string {
@@ -147,15 +153,17 @@ export const CORE_TARGET_INSPECTION_SKILLS = [
   "inspect-k8s-cluster",
 ] as const
 
-export const SKILL_TREND_LABELS: Record<string, string> = {
-  "inspect-host": "主机资源与安全基线巡检",
-  "inspect-container-runtime": "容器运行时巡检",
-  "inspect-k8s-cluster": "K8s 集群巡检",
-  "inspect-app-web": "应用 / Web 巡检",
-  "inspect-database": "数据库巡检",
-  "inspect-crypto-mining": "挖矿行为安全巡检",
-  "inspect-package-vuln": "软件包与漏洞基线巡检",
-  "inspect-proxy-evasion": "代理与穿透检测巡检",
+export const SKILL_TREND_LABELS: Record<string, string> = Object.fromEntries(
+  BUILTIN_L2_MANIFESTS.map((manifest) => [
+    builtinSkillSlugFromManifest(manifest),
+    manifest.plugin.name,
+  ]),
+)
+
+function skillRequiresKubernetesOnly(slug: string): boolean {
+  const manifest = findBuiltinL2ManifestBySlug(slug)
+  const modes = manifest?.capabilities?.target_modes
+  return Boolean(modes && modes.length > 0 && modes.every((mode) => mode === "kubernetes"))
 }
 
 export const SKILL_CATEGORY_LABELS: Record<string, string> = {
@@ -266,6 +274,19 @@ export function monitorDeviceLabel(metric: string, id?: string): string {
   return id ? `设备 ${id}` : ""
 }
 
+export type TargetMonitorCollectMode = "host" | "containers" | "apps" | "k8s_pods"
+
+const MODE_INSPECTION_SKILLS: Record<TargetMonitorCollectMode, (typeof CORE_TARGET_INSPECTION_SKILLS)[number]> = {
+  host: CORE_TARGET_INSPECTION_SKILLS[0],
+  containers: CORE_TARGET_INSPECTION_SKILLS[1],
+  apps: CORE_TARGET_INSPECTION_SKILLS[2],
+  k8s_pods: CORE_TARGET_INSPECTION_SKILLS[3],
+}
+
+export function resolveModeInspectionSkill(mode: TargetMonitorCollectMode): string {
+  return MODE_INSPECTION_SKILLS[mode]
+}
+
 /**
  * Resolves the explicit Skill-First skill slugs for one-click inspection on a
  * target. Prevents sending an empty `skills` array to `POST /v1/monitor/runs`
@@ -276,7 +297,7 @@ export function resolveTargetInspectionSkills(
   availableSkills?: ReadonlyArray<{ slug: string; enabled?: boolean }>,
 ): string[] {
   const candidates = CORE_TARGET_INSPECTION_SKILLS.filter(
-    (slug) => slug !== "inspect-k8s-cluster" || target.kubernetes_available !== false,
+    (slug) => !skillRequiresKubernetesOnly(slug) || target.kubernetes_available !== false,
   )
   if (!availableSkills || availableSkills.length === 0) {
     return [...candidates]
@@ -341,7 +362,7 @@ export function matchMonitorAssetFocus(
  * Resolves all enabled Skills selectable in Agent Monitor → Skill 巡检趋势.
  * Places core target monitoring Skills first (respecting target capabilities),
  * followed by remaining enabled Skills across all categories (including
- * `security` such as `inspect-crypto-mining` and custom Skills).
+ * `security` and custom Skills).
  */
 export function resolveTrendSkillOptions(
   target: { kubernetes_available?: boolean },
@@ -357,7 +378,7 @@ export function resolveTrendSkillOptions(
   for (const s of availableSkills ?? []) {
     const slug = s.slug.trim().toLowerCase()
     if (!slug || s.enabled === false) continue
-    if (slug === "inspect-k8s-cluster" && target.kubernetes_available === false) continue
+    if (skillRequiresKubernetesOnly(slug) && target.kubernetes_available === false) continue
     if (!core.includes(slug) && !extras.includes(slug)) {
       extras.push(slug)
     }

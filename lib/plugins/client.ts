@@ -230,8 +230,12 @@ function computeDemoDiff(
   const dropped_overrides = Object.keys(beforeOverrides)
     .filter((id) => !Object.prototype.hasOwnProperty.call(afterOverrides, id))
     .sort()
+  const defaultScheduleSkills = DEMO_L2_MANIFESTS
+    .filter((m) => m.plugin.category === "observability")
+    .slice(0, 1)
+    .map((m) => m.plugin.id.slice("skill.".length))
   const affected_schedules = hide.includes("doops.inspection") || hide.includes("doops.automation")
-    ? [{ id: "sched_demo01", name: "全策略定时巡检", skills: ["inspect-host"], note: "定时计划将继续按原周期运行，不会被自动停用或删除" }]
+    ? [{ id: "sched_demo01", name: "全策略定时巡检", skills: defaultScheduleSkills, note: "定时计划将继续按原周期运行，不会被自动停用或删除" }]
     : []
   return { show, hide, dropped_overrides, affected_schedules }
 }

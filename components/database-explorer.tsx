@@ -87,8 +87,8 @@ export function DatabaseExplorer({ session, target, sessionId, asset, busy, onRu
   const title = editor ? "SQL 与门禁预检" : governance ? "结构治理" : table ? table.name : database || asset.service
   const subject = table ? "表数据" : database ? "表列表" : "数据库列表"
   return (
-    <section className="card-surface min-w-0 p-4" aria-label="数据库浏览器">
-      <nav aria-label="数据库路径" className="mb-4 flex flex-wrap items-center gap-1 text-sm">
+    <section className="min-w-0 space-y-4" aria-label="数据库浏览器">
+      <nav aria-label="数据库路径" className="flex flex-wrap items-center gap-1 text-sm">
         <Button type="button" variant="link" size="sm" disabled={busy} onClick={onBack} className="h-auto p-0">实例列表</Button>
         <ChevronRight size={14} /><Button type="button" variant="link" size="sm" disabled={busy || !database} onClick={() => navigate({ database: "" })} className="h-auto p-0 break-all disabled:text-muted-foreground">{asset.service}</Button>
         {database && <><ChevronRight size={14} /><Button type="button" variant="link" size="sm" disabled={busy || (!table && !editor && !governance)} onClick={() => navigate({ database })} className="h-auto p-0 break-all disabled:text-muted-foreground">{database}</Button></>}
@@ -131,7 +131,7 @@ export function DatabaseExplorer({ session, target, sessionId, asset, busy, onRu
           disabled={busy} onRunningChange={onRunningChange} /> : <>
           <div className="mb-2 flex items-center justify-between gap-2"><h3 className="text-sm font-medium">{subject}</h3><Button size="sm" onClick={() => navigate(page, offset)} disabled={busy || (!statement && !error)}>刷新</Button></div>
           {error ? <p role="alert" className="break-words rounded-md bg-warning/10 p-3 text-sm text-warning">{error.startsWith("dosql_database_not_bound") ? `当前凭据未绑定数据库 ${database}。请选择该库的凭据。` : error}</p> : !statement ? <p role="status" className="py-6 text-sm text-muted-foreground">正在读取{subject}…</p> : <>
-            {table ? <DatabaseRows statement={{ ...statement, rows: visible, truncated: false }} /> : visible.length === 0 ? <p role="status" className="py-5 text-sm text-muted-foreground">{database ? "当前库中没有可见的表" : "当前实例没有可见的数据库"}</p> : <Table wrapperClassName="overflow-auto rounded-lg border border-border/60"><TableHeader className="bg-muted/40"><TableRow className="hover:bg-transparent"><TableHead>{database ? "表名" : "数据库名"}</TableHead>{database && <TableHead>Schema</TableHead>}</TableRow></TableHeader><TableBody>{visible.map((row) => {
+            {table ? <DatabaseRows statement={{ ...statement, rows: visible, truncated: false }} /> : visible.length === 0 ? <p role="status" className="py-5 text-sm text-muted-foreground">{database ? "当前库中没有可见的表" : "当前实例没有可见的数据库"}</p> : <Table wrapperClassName="overflow-auto rounded-lg border border-border/60 bg-card"><TableHeader className="bg-muted/40"><TableRow className="hover:bg-transparent"><TableHead>{database ? "表名" : "数据库名"}</TableHead>{database && <TableHead>Schema</TableHead>}</TableRow></TableHeader><TableBody>{visible.map((row) => {
               const Icon = database ? Table2 : Database
               const label = database ? row[1] : row[0]
               return <TableRow key={JSON.stringify(row)}><TableCell><Button type="button" variant="link" size="sm" disabled={busy} onClick={() => navigate(database ? { database, table: { schema: row[0], name: row[1] } } : { database: row[0] })} className="h-auto gap-2 p-0 break-all text-left font-mono"><Icon size={14} aria-hidden="true" />{label}</Button></TableCell>{database && <TableCell className="text-muted-foreground">{row[0]}</TableCell>}</TableRow>

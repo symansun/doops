@@ -302,7 +302,7 @@ export function K8sPanel({
           </div>
           {error && <StatusBanner tone="error" role="alert" compact className="min-w-0 shrink-0 [overflow-wrap:anywhere]">{error}</StatusBanner>}
 
-          <pre ref={logRef} aria-label="执行输出" className="min-h-48 flex-1 overflow-auto whitespace-pre-wrap break-all rounded-lg border bg-background/60 p-3.5 font-mono text-xs">
+          <pre ref={logRef} aria-label="执行输出" className="min-h-48 flex-1 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted/35 p-3.5 font-mono text-xs">
             {log.entries.length === 0 ? <span className="text-muted-foreground">选择操作并执行，输出显示在这里。</span> : (
               <>
                 {log.dropped > 0 && (

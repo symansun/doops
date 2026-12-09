@@ -60,7 +60,7 @@ export function DeployView({ section, onSection, session, target, kubernetesAvai
           <AgentUpgradePanel key={target.key} session={session} target={target} sessionId={sessionId} />
         </div>
       ) : active === "cicd" ? (
-        <div className="min-h-0 flex-1 overflow-y-auto"><CicdGuide session={session} /></div>
+        <div className="min-h-0 flex-1 overflow-y-auto"><CicdGuide session={session} embedded /></div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <DeployGuideBody onEnterConsole={onEnterConsole} />

@@ -179,14 +179,18 @@ function UpgradePanel({ session, target, sessionId }: Props) {
               {operation.status === "outcome_unknown" && <p role="alert" className="text-sm text-warning">Job 可能已经创建；请恢复观察或查看本次审计核对结果，不要重复提交升级。</p>}
               {operation.auditError && <StatusBanner tone="error" compact>{operation.auditError}</StatusBanner>}
               {(error || operation.error) && <StatusBanner tone="error" compact>{error || operation.error}</StatusBanner>}
-              {operation.output && <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-md border bg-background p-3 font-mono text-xs">{operation.output}</pre>}
+              {operation.output && <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/35 p-3 font-mono text-xs">{operation.output}</pre>}
               <Button size="sm" aria-expanded={showAudit} onClick={() => setShowAudit(!showAudit)} className="self-start"><History aria-hidden="true" className="size-3.5" />{showAudit ? "收起本次审计" : "查看本次审计"}</Button>
             </div>
           )}
           {!operation && error && <StatusBanner tone="error" compact>{error}</StatusBanner>}
         </CardContent>
       </Card>
-      {showAudit && operation && <div className="min-h-80 overflow-hidden rounded-lg border bg-card"><AuditPanel key={operation.id} session={session} target={target} sessionId={operation.sessionId} operationId={operation.id} /></div>}
+      {showAudit && operation && (
+        <section aria-label="本次升级审计" className="min-h-80 border-t pt-4">
+          <AuditPanel key={operation.id} session={session} target={target} sessionId={operation.sessionId} operationId={operation.id} embedded />
+        </section>
+      )}
     </section>
   )
 }

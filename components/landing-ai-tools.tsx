@@ -228,7 +228,7 @@ export function LandingAiTools() {
                   </p>
                 </div>
 
-                <div className="code-surface p-4 font-mono text-2xs leading-relaxed text-muted-foreground">
+                <div className="rounded-xl bg-background/80 p-4 font-mono text-2xs leading-relaxed text-muted-foreground">
                   <div className="mb-2 flex items-center justify-between border-b border-border/55 pb-2 text-foreground">
                     <span>your-project/</span>
                     <span className="text-accent">AI 自动发现上下文</span>
@@ -242,7 +242,7 @@ export function LandingAiTools() {
               </div>
 
               {/* Right: Live AI Agent Tool Call Flow */}
-              <div className="flex flex-col justify-between gap-3 rounded-xl border border-border/65 bg-background/85 p-4 lg:col-span-7">
+              <div className="flex flex-col justify-between gap-3 lg:col-span-7 lg:border-l lg:border-border/55 lg:pl-6">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/55 pb-3">
                   <span className="inline-flex items-center gap-2 text-xs font-semibold text-foreground">
                     <Bot className="size-4 text-accent" aria-hidden="true" />
@@ -254,7 +254,7 @@ export function LandingAiTools() {
                 </div>
 
                 <div className="space-y-2.5 font-mono text-2xs">
-                  <div className="rounded-lg border border-border/60 bg-card/55 p-3">
+                  <div className="rounded-lg bg-card/65 p-3">
                     <div className="flex items-center justify-between text-muted-foreground">
                       <span>Step 1 · 凭据元数据预检（Fail-Closed）</span>
                       <span className="text-success">PREFLIGHT OK</span>
@@ -264,7 +264,7 @@ export function LandingAiTools() {
                     </div>
                   </div>
 
-                  <div className="rounded-lg border border-border/60 bg-card/55 p-3">
+                  <div className="rounded-lg bg-card/65 p-3">
                     <div className="flex items-center justify-between text-muted-foreground">
                       <span>Step 2 · 执行结构化数据治理或 K8s 交付</span>
                       <span className="text-accent">STRUCTURED JSON</span>
@@ -277,7 +277,7 @@ export function LandingAiTools() {
                     </div>
                   </div>
 
-                  <div className="rounded-lg border border-primary/35 bg-primary/[0.06] p-3">
+                  <div className="rounded-lg bg-primary/10 p-3">
                     <div className="flex items-center justify-between text-primary">
                       <span>Step 3 · 机器可读回执 + 失败自修复引导</span>
                       <span className="text-success">EXIT 0 · AUDITED</span>
@@ -295,7 +295,7 @@ export function LandingAiTools() {
             <div className="space-y-5">
               <div className="grid gap-4 lg:grid-cols-2">
                 {/* Read-Only MCP Tools */}
-                <div className="rounded-xl border border-border/65 bg-background/80 p-4">
+                <div className="min-w-0">
                   <div className="mb-3 flex items-center justify-between gap-2 border-b border-border/55 pb-2.5">
                     <span className="inline-flex items-center gap-2 text-sm font-semibold text-foreground">
                       <Sparkles className="size-4 text-accent" aria-hidden="true" />
@@ -307,7 +307,7 @@ export function LandingAiTools() {
                   </div>
                   <div className="space-y-2.5">
                     {READ_MCP_TOOLS.map((t) => (
-                      <div key={t.name} className="rounded-lg border border-border/55 bg-card/50 p-3">
+                      <div key={t.name} className="rounded-lg bg-background/75 p-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <code className="font-mono text-xs font-semibold text-accent">{t.name}</code>
                           <span className="text-2xs text-muted-foreground">{t.scope}</span>
@@ -323,7 +323,7 @@ export function LandingAiTools() {
                 </div>
 
                 {/* Controlled Mutation MCP Tools */}
-                <div className="flex flex-col justify-between gap-4 rounded-xl border border-primary/35 bg-primary/[0.04] p-4">
+                <div className="flex flex-col justify-between gap-4 lg:border-l lg:border-border/55 lg:pl-5">
                   <div>
                     <div className="mb-3 flex items-center justify-between gap-2 border-b border-border/55 pb-2.5">
                       <span className="inline-flex items-center gap-2 text-sm font-semibold text-foreground">
@@ -336,7 +336,7 @@ export function LandingAiTools() {
                     </div>
                     <div className="space-y-2.5">
                       {WRITE_MCP_TOOLS.map((t) => (
-                        <div key={t.name} className="rounded-lg border border-border/60 bg-background/80 p-3">
+                        <div key={t.name} className="rounded-lg bg-primary/5 p-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <code className="font-mono text-xs font-semibold text-primary">{t.name}</code>
                             <span className="text-2xs text-muted-foreground">{t.scope}</span>
@@ -351,7 +351,7 @@ export function LandingAiTools() {
                     </div>
                   </div>
 
-                  <div className="rounded-lg border border-border/65 bg-background/85 p-3 text-xs text-muted-foreground">
+                  <div className="rounded-lg bg-background/85 p-3 text-xs text-muted-foreground">
                     <span className="font-medium text-foreground">平台工具服务目录：</span>
                     平台管理员可集中登记团队内部工具服务并一键同步至目标 Agent；敏感{" "}
                     <code className="font-mono text-foreground">env</code> 与{" "}
@@ -378,7 +378,7 @@ export function LandingAiTools() {
                   {PUBLIC_RPC_TOOLS.map((tool) => (
                     <div
                       key={tool.name}
-                      className="rounded-lg border border-border/60 bg-background/80 px-3 py-2.5"
+                      className="rounded-lg bg-background/75 px-3 py-2.5"
                     >
                       <code className="font-mono text-xs font-medium text-accent">{tool.name}</code>
                       <p className="mt-0.5 text-2xs text-muted-foreground">{tool.desc}</p>
@@ -387,7 +387,7 @@ export function LandingAiTools() {
                 </div>
               </div>
 
-              <div className="flex flex-col justify-between gap-4 rounded-xl border border-destructive/30 bg-destructive/[0.04] p-4 lg:col-span-4">
+              <div className="flex flex-col justify-between gap-4 lg:col-span-4 lg:border-l lg:border-border/55 lg:pl-5">
                 <div>
                   <div className="mb-3 flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
@@ -403,7 +403,7 @@ export function LandingAiTools() {
                   </p>
                   <div className="space-y-2">
                     {INTERNAL_ONLY_TOOLS.map((tool) => (
-                      <div key={tool.name} className="rounded-lg border border-border/60 bg-background/85 p-2.5">
+                      <div key={tool.name} className="rounded-lg bg-destructive/5 p-2.5">
                         <code className="font-mono text-2xs font-medium text-foreground">{tool.name}</code>
                         <p className="mt-0.5 text-2xs text-muted-foreground">{tool.why}</p>
                       </div>

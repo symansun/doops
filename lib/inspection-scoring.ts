@@ -8,6 +8,7 @@ export interface InspectionFinding {
   severity: FindingSeverity
   confidence?: string
   root_cause: string
+  root_cause_label?: string
   title: string
   asset: string
   evidence: string
@@ -62,20 +63,6 @@ const ROOT_CAUSE_RULES: Record<string, RootCauseRule> = {
   "swagger-ui-exposure": { label: "API 文档界面公开暴露", base: 14, increment: 4, cap: 24 },
   "openapi-docs-exposure": { label: "OpenAPI 定义文件公开暴露", base: 14, increment: 4, cap: 24 },
   "apache-status-exposure": { label: "服务状态页公开暴露", base: 14, increment: 4, cap: 24 },
-  "dns-open-recursion": { label: "DNS 公网开放递归风险", base: 24, increment: 6, cap: 36 },
-  "dns-axfr-exposed": { label: "DNS AXFR 区域传送暴露", base: 24, increment: 6, cap: 36 },
-  "dns-resolution-failed": { label: "DNS 解析失败或超时", base: 20, increment: 5, cap: 35 },
-  "dns-high-latency": { label: "DNS 解析延迟偏高", base: 6, increment: 2, cap: 12 },
-  "bind-config-invalid": { label: "BIND 主配置语法异常", base: 25, increment: 5, cap: 35 },
-  "bind-zone-invalid": { label: "BIND Zone 语法异常", base: 20, increment: 5, cap: 32 },
-  "unbound-config-invalid": { label: "Unbound 递归配置异常", base: 18, increment: 4, cap: 26 },
-  "mail-pod-unready": { label: "邮件服务 Pod 未就绪", base: 28, increment: 8, cap: 45 },
-  "mail-pvc-unbound": { label: "邮件存储 PVC 未绑定", base: 24, increment: 6, cap: 36 },
-  "mail-port-unreachable": { label: "SMTP/IMAPS 端口不可达", base: 12, increment: 4, cap: 24 },
-  "missing-mail-mx": { label: "邮件域缺少 MX 记录", base: 18, increment: 4, cap: 28 },
-  "missing-mail-spf": { label: "邮件域缺少 SPF 记录", base: 8, increment: 2, cap: 14 },
-  "missing-mail-dmarc": { label: "邮件域缺少 DMARC 记录", base: 8, increment: 2, cap: 14 },
-  "missing-mail-dkim": { label: "邮件域未检出 DKIM 记录", base: 5, increment: 2, cap: 10 },
   "missing-csp-header": { label: "缺少 Content-Security-Policy 头", base: 8, increment: 2, cap: 14 },
   "missing-hsts-header": { label: "HTTPS 缺少 HSTS 响应头", base: 8, increment: 2, cap: 14 },
   "missing-security-header": { label: "缺少浏览器辅助安全响应头", base: 4, increment: 1, cap: 8 },
@@ -145,6 +132,7 @@ export function normalizeInspectionFindings(artifactJson: unknown): InspectionFi
       severity,
       confidence: typeof obj.confidence === "string" ? obj.confidence : undefined,
       root_cause: rootCause,
+      root_cause_label: typeof obj.root_cause_label === "string" && obj.root_cause_label.trim() ? obj.root_cause_label.trim() : undefined,
       title: String(obj.title ?? obj.reason ?? obj.name ?? rootCause),
       asset: String(obj.asset ?? obj.comm ?? obj.target ?? "—"),
       evidence: String(obj.evidence ?? obj.detail ?? obj.reason ?? "—"),
@@ -173,12 +161,36 @@ export function normalizeCoverageGaps(artifactJson: unknown): InspectionCoverage
   return out
 }
 
+function extractArtifactScoringRules(artifactJson: unknown): Map<string, RootCauseRule> {
+  const out = new Map<string, RootCauseRule>()
+  if (!artifactJson || typeof artifactJson !== "object" || Array.isArray(artifactJson)) return out
+  const raw = (artifactJson as Record<string, unknown>).scoring_rules
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out
+  for (const [rawKey, rawRule] of Object.entries(raw as Record<string, unknown>)) {
+    if (!rawRule || typeof rawRule !== "object" || Array.isArray(rawRule)) continue
+    const key = rawKey.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-")
+    if (!key) continue
+    const obj = rawRule as Record<string, unknown>
+    const baseNum = Number(obj.base)
+    const incNum = Number(obj.increment ?? 0)
+    const capNum = Number(obj.cap ?? obj.base)
+    if (!Number.isFinite(baseNum) || !Number.isFinite(incNum) || !Number.isFinite(capNum)) continue
+    const base = Math.max(0, Math.min(60, baseNum))
+    const increment = Math.max(0, Math.min(20, incNum))
+    const cap = Math.max(base, Math.min(60, capNum))
+    const label = typeof obj.label === "string" && obj.label.trim() ? obj.label.trim() : key
+    out.set(key, { label, base, increment, cap })
+  }
+  return out
+}
+
 export function computeInspectionScore(
   artifactJson: unknown,
   options: { environment?: string } = {},
 ): InspectionScoreSummary {
   const findings = normalizeInspectionFindings(artifactJson)
   const gaps = normalizeCoverageGaps(artifactJson)
+  const artifactRules = extractArtifactScoringRules(artifactJson)
   const env = String(options.environment ?? "").trim().toLowerCase()
   const isNonProdGlobal = NON_PROD_ENVS.has(env)
 
@@ -209,7 +221,17 @@ export function computeInspectionScore(
     }
     if (rcKey === "confirmed-outage") hasConfirmedOutage = true
 
-    const rule = ROOT_CAUSE_RULES[rcKey] ?? SEVERITY_FALLBACK[topSev]
+    const customOrCoreRule = artifactRules.get(rcKey) ?? ROOT_CAUSE_RULES[rcKey]
+    const fallbackRule = SEVERITY_FALLBACK[topSev]
+    const explicitLabel = list.find((item) => item.root_cause_label)?.root_cause_label
+    const rule: RootCauseRule = customOrCoreRule ?? {
+      ...fallbackRule,
+      label:
+        explicitLabel ||
+        (list.length === 1 && list[0].title && list[0].title !== rcKey
+          ? list[0].title
+          : `${fallbackRule.label} (${rcKey})`),
+    }
     let penalty = 0
     let capped = false
 

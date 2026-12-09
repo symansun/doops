@@ -835,8 +835,8 @@ export function MonitorTaskWorkspace({
                     {platformSkills.map((sk) => (
                       <label
                         key={sk.slug}
-                        className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs ${
-                          sk.enabled ? "bg-background" : "opacity-45"
+                        className={`inline-flex items-center gap-1.5 rounded-md bg-muted/30 px-2.5 py-1 text-xs ${
+                          sk.enabled ? "" : "opacity-45"
                         }`}
                       >
                         <Checkbox

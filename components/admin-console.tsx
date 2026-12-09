@@ -1129,7 +1129,7 @@ function TokensView({ session }: { session: Session }) {
             </Button>
           </div>
           {created && (
-            <div className="flex items-center gap-2 rounded-lg border border-success/40 bg-success/10 p-2.5">
+            <div className="flex items-center gap-2 rounded-md bg-success/10 p-2.5">
               <span className="text-xs text-muted-foreground">请立即复制（仅显示一次）：</span>
               <code className="flex-1 truncate font-mono text-xs text-foreground">{created}</code>
               <Button

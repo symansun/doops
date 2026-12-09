@@ -321,7 +321,7 @@ export function GpuGovernanceWorkbench({
           {data.processes.length === 0 ? (
             <p className="py-4 text-center text-xs text-muted-foreground">当前没有活跃的 GPU 计算进程。</p>
           ) : (
-            <Table wrapperClassName="rounded-md border">
+            <Table>
               <TableHeader className="bg-muted/30">
                 <TableRow>
                   <TableHead className="w-24">GPU</TableHead>

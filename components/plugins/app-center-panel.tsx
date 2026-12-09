@@ -356,7 +356,7 @@ export function AppCenterPanel({
                           return (
                             <div
                               key={spec.key}
-                              className="min-w-0 rounded-md border border-border/70 bg-muted/25 px-2 py-1.5"
+                              className="min-w-0 rounded-md bg-muted/35 px-2 py-1.5"
                             >
                               <div className="truncate text-2xs text-muted-foreground" title={spec.label}>
                                 {spec.label}
@@ -376,7 +376,7 @@ export function AppCenterPanel({
                         })}
                       </div>
                     ) : (
-                      <div className="flex items-center justify-between rounded-md border border-dashed border-border/70 bg-muted/15 px-2.5 py-2 text-xs text-muted-foreground">
+                      <div className="flex items-center justify-between rounded-md bg-muted/20 px-2.5 py-2 text-xs text-muted-foreground">
                         <span>暂无采样</span>
                         <span className="truncate font-mono text-2xs">进入看板发起采集</span>
                       </div>

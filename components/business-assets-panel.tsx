@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import { assetRequest } from "@/lib/assets"
 import { formatDateTime } from "@/lib/format"
-import { Badge, Button, EmptyState, FilterBar, Input, PageHeader, Select, Skeleton, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
+import { Badge, Button, Card, EmptyState, FilterBar, Input, PageHeader, Select, Skeleton, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
 
 type Deployment = { cluster: string; instance: string; namespace: string; application: string; database: string; verified_at: string }
 type BusinessSystem = { asset_id: string; name: string; owner: string; active: boolean; revision: number; deployments: Deployment[] }
@@ -44,7 +44,7 @@ function Ledger({ session, targets, onOpenSituation, onOpenDeployment }: Props) 
   }, [version])
   const term = query.trim().toLowerCase()
   const filtered = systems?.filter(s => [s.asset_id, s.name, s.owner, ...s.deployments.flatMap(d => [d.cluster, d.instance, d.namespace, d.application, d.database])].some(field => field.toLowerCase().includes(term)))
-  return <section aria-label="业务系统资产" className="card-surface min-w-0 space-y-4 p-4">
+  return <section aria-label="业务系统资产" className="min-w-0 space-y-4">
     <PageHeader
       title="业务系统资产"
       badge={systems ? <Badge variant="outline" className="font-mono">{systems.length}</Badge> : undefined}
@@ -58,10 +58,10 @@ function Ledger({ session, targets, onOpenSituation, onOpenDeployment }: Props) 
     {notice && <p role="status" className="break-all text-sm text-success">{notice}</p>}
     {error ? <StatusBanner tone="error" className="flex flex-wrap items-center gap-2">{error}<Button size="sm" onClick={refresh}>重新读取</Button></StatusBanner>
       : !systems ? <div role="status" className="space-y-2.5"><span className="sr-only">正在读取业务系统…</span><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /><Skeleton className="h-12 w-full" /></div> : null}
-    {editor && admin ? <SystemForm system={editor.system} targets={targets} onCancel={() => setEditor(null)} onReload={() => { setEditor(null); refresh() }} onSaved={id => {
+    {editor && admin ? <Card className="p-4"><SystemForm system={editor.system} targets={targets} onCancel={() => setEditor(null)} onReload={() => { setEditor(null); refresh() }} onSaved={id => {
       setEditor(null); setQuery(""); setNotice(`已保存业务系统 ${id}`); refresh()
-    }} /> : systems && <><FilterBar><Input type="search" scale="sm" className="w-full sm:w-80" aria-label="搜索业务系统" placeholder="搜索编号、负责人、应用或数据库" value={query} onChange={ev => setQuery(ev.target.value)} /></FilterBar>
-      {filtered?.length ? <div className="divide-y rounded-lg border">{filtered.map(s => <details className="min-w-0 p-3" key={s.asset_id}>
+    }} /></Card> : systems && <><FilterBar><Input type="search" scale="sm" className="w-full sm:w-80" aria-label="搜索业务系统" placeholder="搜索编号、负责人、应用或数据库" value={query} onChange={ev => setQuery(ev.target.value)} /></FilterBar>
+      {filtered?.length ? <div className="divide-y rounded-lg border bg-card">{filtered.map(s => <details className="min-w-0 p-3" key={s.asset_id}>
         <summary className="cursor-pointer break-words text-sm"><strong>{s.name}</strong> <span className="break-all font-mono text-xs text-muted-foreground">{s.asset_id}</span> · {s.active ? "在役" : "退役"} · {s.owner}</summary>
         <div className="mt-3 space-y-2"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">部署与数据库依赖</h3>{admin && <Button size="sm" onClick={() => { setNotice(""); setEditor({ system: s }) }}>编辑系统</Button>}</div>
           {s.deployments.length ? <Table><TableHeader><TableRow className="hover:bg-transparent">{["目标 / 命名空间", "应用", "依赖数据库", "人工核验时间", ...(onOpenDeployment ? ["Agent 联动"] : [])].map(title => <TableHead key={title} className="px-2 py-1.5">{title}</TableHead>)}</TableRow></TableHeader>
@@ -119,7 +119,7 @@ function SystemForm({ system, targets, onCancel, onSaved, onReload }: {
     </fieldset>
     <div className="space-y-2"><h4 className="text-sm font-semibold">部署与数据库依赖</h4><p className="text-xs text-muted-foreground">请核对所选 Agent 下的命名空间、应用及数据库。保存新关系时会记录人工核验人和时间。</p>
       {rows.map(({ id, initial: d }, index) => { const binding = d.cluster ? sourceKey(d.cluster,d.instance) : ""
-        return <fieldset key={id} disabled={busy} className="grid min-w-0 gap-2 rounded-lg border p-3 text-sm sm:grid-cols-2 [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1"><legend className="px-1 text-xs">关系 {index + 1}</legend>
+        return <fieldset key={id} disabled={busy} className="grid min-w-0 gap-2 rounded-lg bg-muted/25 p-3 text-sm sm:grid-cols-2 [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1"><legend className="px-1 text-xs">关系 {index + 1}</legend>
           <label>来源目标<Select name={`source-${id}`} required defaultValue={binding}><option value="">选择 Agent 目标</option>{binding && !sources.has(binding) && <option value={binding}>{d.cluster}/{d.instance}（原登记来源）</option>}
             {Array.from(sources, ([key, t]) => <option key={key} value={key}>{t.cluster}/{t.instance}{t.status === "offline" ? "（离线）" : ""}</option>)}</Select></label>
           <label>命名空间<Input name={`namespace-${id}`} required maxLength={63} defaultValue={d.namespace} /></label><label>应用标识<Input name={`application-${id}`} required maxLength={128} defaultValue={d.application} /></label>

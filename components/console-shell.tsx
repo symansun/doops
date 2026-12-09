@@ -15,8 +15,8 @@ import { errorAfterRefresh, reconcileSelected, reconcileTargets, workspaceTarget
 import { assetRequest, setDemoAssetsActive } from "@/lib/assets"
 import { buildCatalogAssetPrompt, buildManifestResourcePrompt } from "@/lib/asset-agent-link"
 import { NETWORK_FAILURE_MESSAGE, subscribeNetworkStatus } from "@/lib/network-error"
-import { CONSOLE_HOME, assetKinds, credentialsDestination, targetTabLabel, type AdminTab, type AgentOverviewSubTab, type AutomationSubTab, type CatalogKind, type AssetArea, type ConsoleNavEntry, type ConsoleView, type DeploySection, type PluginCenterSubTab, type ResourceMonitorSubTab, type TargetTab as Tab } from "@/lib/console-views"
-import { buildAdminRedirectUrl, buildConsoleSearch, parseConsoleSearch } from "@/lib/console-url"
+import { CONSOLE_HOME, assetKinds, credentialsDestination, targetTabLabel, type AdminTab, type AutomationSubTab, type CatalogKind, type AssetArea, type ConsoleNavEntry, type ConsoleView, type DatabaseCatalogSubTab, type DeploySection, type ImageCatalogSubTab, type PluginCenterSubTab, type ResourceMonitorSubTab, type SituationSubTab, type TargetMonitorPanel, type TargetTab as Tab } from "@/lib/console-views"
+import { buildAdminRedirectUrl, buildConsoleSearch, parseConsoleSearch, type ConsoleRouteState } from "@/lib/console-url"
 import {
   clearCachedPluginState,
   fetchPluginState,
@@ -109,7 +109,6 @@ const WebsitePanel = dynamic(() => import("./website-panel").then((m) => m.Websi
 const K8sPanel = dynamic(() => import("./k8s-panel").then((m) => m.K8sPanel), { loading: pluginPanelLoading("Kubernetes 面板") })
 const ImagePanel = dynamic(() => import("./image-panel").then((m) => m.ImagePanel), { loading: pluginPanelLoading("镜像工作台") })
 const ImageLedgerPanel = dynamic(() => import("./image-ledger-panel").then((m) => m.ImageLedgerPanel), { loading: pluginPanelLoading("镜像台账") })
-const AgentMonitor = dynamic(() => import("./asset-monitor-panel").then((m) => m.AgentMonitor), { loading: pluginPanelLoading("机器资源") })
 const SkillPluginHost = dynamic(() => import("./plugins/skill-plugin-host").then((m) => m.SkillPluginHost), { loading: pluginPanelLoading("声明式插件工作台") })
 
 
@@ -165,7 +164,6 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   const clusterAvailable = targetClusterAvailable(selected)
   const [sessionId, setSessionId] = useState(randomSession())
   const [tab, setTab] = useState<Tab>("overview")
-  const [overviewSub, setOverviewSub] = useState<AgentOverviewSubTab>("summary")
   const [tasksSub, setTasksSub] = useState<AutomationSubTab>("schedules")
   const [tasksRunId, setTasksRunId] = useState("")
   const [adminTab, setAdminTab] = useState<AdminTab | undefined>(undefined)
@@ -217,7 +215,9 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   // 没有可用的在线目标时点了资产入口，就在目标选择器上就地说明原因。
   const [needsTarget, setNeedsTarget] = useState(false)
   const [catalogKind, setCatalogKind] = useState<CatalogKind>("database")
-  const [databaseCatalogView, setDatabaseCatalogView] = useState<"catalog" | "compare">("catalog")
+  const [databaseCatalogView, setDatabaseCatalogView] = useState<DatabaseCatalogSubTab>("catalog")
+  const [imageCatalogSub, setImageCatalogSub] = useState<ImageCatalogSubTab>("projects")
+  const [compareReturnTarget, setCompareReturnTarget] = useState(false)
   const [activePluginId, setActivePluginId] = useState<string>("")
   const [catalogContext, setCatalogContext] = useState<{row: CatalogRow; targetKey: string; sessionId: string; scope:string} | null>(null)
   const [assetNamespace, setAssetNamespace] = useState("")
@@ -226,7 +226,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     nonce: number
     initialView: "target" | "managed"
     focusType?: CredentialType
-    returnTo?: { view: ConsoleView; tab: Tab; label: string; description: string }
+    returnTo?: { view: ConsoleView; tab: Tab; deploySection?: DeploySection; catalogKind?: CatalogKind; label: string; description: string }
   } | null>(null)
   const [agentReconnectNonce, setAgentReconnectNonce] = useState(0)
   const [automationFocusScheduleId, setAutomationFocusScheduleId] = useState("")
@@ -243,8 +243,32 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   const lastLedger = useRef<AssetPage>({ section: "machines" })
   const urlInitializedRef = useRef(false)
   const poppingHistoryRef = useRef(false)
-  const routeRef = useRef({ view, tab, overviewSub, tasksSub, tasksRunId: tasksRunId || undefined, adminTab, assetPage, deploySection, catalogKind, pluginId: activePluginId || undefined })
-  routeRef.current = { view, tab, overviewSub, tasksSub, tasksRunId: tasksRunId || undefined, adminTab, assetPage, deploySection, catalogKind, pluginId: activePluginId || undefined }
+  const routeRef = useRef({
+    view,
+    tab,
+    tasksSub,
+    tasksRunId: tasksRunId || undefined,
+    adminTab,
+    assetPage,
+    deploySection,
+    catalogKind,
+    catalogSub: catalogKind === "database" && databaseCatalogView === "compare" ? ("compare" as DatabaseCatalogSubTab) : undefined,
+    imageCatalogSub: catalogKind === "image" && imageCatalogSub !== "projects" ? imageCatalogSub : undefined,
+    pluginId: activePluginId || undefined,
+  })
+  routeRef.current = {
+    view,
+    tab,
+    tasksSub,
+    tasksRunId: tasksRunId || undefined,
+    adminTab,
+    assetPage,
+    deploySection,
+    catalogKind,
+    catalogSub: catalogKind === "database" && databaseCatalogView === "compare" ? ("compare" as DatabaseCatalogSubTab) : undefined,
+    imageCatalogSub: catalogKind === "image" && imageCatalogSub !== "projects" ? imageCatalogSub : undefined,
+    pluginId: activePluginId || undefined,
+  }
   const [authLoading, setAuthLoading] = useState(true)
   const [disconnecting, setDisconnecting] = useState(false)
   const [skillRunning, setSkillRunning] = useState(false)
@@ -253,14 +277,13 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     setSkillRunning(running)
     if (!running) setError((current) => current === TERMINAL_RUNNING_MESSAGE ? "" : current)
   }, [])
-  const [execRunning, setExecRunning] = useState(false)
   // Read by the popstate listener, which outlives the render that registered it.
-  const navLock = useRef({ skillRunning, execRunning })
-  navLock.current = { skillRunning, execRunning }
+  const navLock = useRef({ skillRunning, execRunning: false })
+  navLock.current = { skillRunning, execRunning: false }
   const navLockMessage = useRef("")
   useEffect(() => {
-    if (!skillRunning && !execRunning) setError((current) => current && current === navLockMessage.current ? "" : current)
-  }, [skillRunning, execRunning])
+    if (!skillRunning) setError((current) => current && current === navLockMessage.current ? "" : current)
+  }, [skillRunning])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   // A failed target poll is shown apart from operation errors and clears itself
@@ -678,6 +701,44 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     saveSelection(browserSessionStorage(), session, { targetKey: selected.key, sessionId })
   }, [session, selected?.key, sessionId])
 
+  const applyParsedRoute = useCallback((parsed: ConsoleRouteState) => {
+    const legacyInspection = parsed.view === "assets" && parsed.assetPage.section === "inspection"
+    const legacyTargetMonitor = parsed.view === "console" && parsed.tab === "monitor"
+    const legacyAssetsRoute = parsed.tab === "assets"
+    if (legacyInspection) {
+      const inspRunId = parsed.assetPage.section === "inspection" ? parsed.assetPage.runId : undefined
+      setView("console")
+      setTab("tasks")
+      setTasksSub(inspRunId ? "runs" : "schedules")
+      setTasksRunId(inspRunId ?? "")
+      setAdminTab(undefined)
+      setAssetPage({ section: "board" })
+    } else if (legacyTargetMonitor) {
+      setView("assets")
+      setTab("overview")
+      setTasksSub("schedules")
+      setTasksRunId("")
+      setAdminTab(undefined)
+      setAssetPage({
+        section: "monitor",
+        sub: "target",
+        ...(selected ? { targetKey: selected.key } : {}),
+      })
+    } else {
+      setView(legacyAssetsRoute ? "console" : parsed.view)
+      setTab(legacyAssetsRoute ? "overview" : parsed.tab)
+      setTasksSub(parsed.tasksSub ?? (parsed.tasksRunId ? "runs" : "schedules"))
+      setTasksRunId(parsed.tasksRunId ?? "")
+      setAdminTab(parsed.adminTab)
+      setAssetPage(legacyAssetsRoute ? { section: "board" } : parsed.assetPage)
+    }
+    setDeploySection(parsed.deploySection)
+    setCatalogKind(parsed.catalogKind)
+    setDatabaseCatalogView(parsed.catalogKind === "database" ? (parsed.catalogSub ?? "catalog") : "catalog")
+    setImageCatalogSub(parsed.catalogKind === "image" ? (parsed.imageCatalogSub ?? "projects") : "projects")
+    setActivePluginId(parsed.pluginId ?? "")
+  }, [selected])
+
   // Sync in-console route state with URL query params and browser Back/Forward history.
   useEffect(() => {
     if (!session || typeof window === "undefined") return
@@ -685,18 +746,10 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       urlInitializedRef.current = true
       const initial = parseConsoleSearch(window.location.search)
       poppingHistoryRef.current = true
-      const legacyAssetsRoute = initial.tab === "assets"
-      setView(legacyAssetsRoute ? "console" : initial.view)
-      setTab(legacyAssetsRoute ? "overview" : initial.tab)
-      setOverviewSub("summary")
-      setTasksSub(initial.tasksSub ?? (initial.tasksRunId ? "runs" : "schedules"))
-      setTasksRunId(initial.tasksRunId ?? "")
-      setAdminTab(initial.adminTab)
-      setAssetPage(legacyAssetsRoute ? { section: "board" } : initial.assetPage)
-      setDeploySection(initial.deploySection)
-      setCatalogKind(initial.catalogKind)
-      setActivePluginId(initial.pluginId ?? "")
-      if (!selected && initial.view === "console") pendingHomeTab.current = initial.tab
+      applyParsedRoute(initial)
+      if (!selected && initial.view === "console" && initial.tab !== "credentials" && initial.tab !== "monitor") {
+        pendingHomeTab.current = initial.tab
+      }
       return
     }
     if (poppingHistoryRef.current) {
@@ -706,19 +759,20 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     const nextSearch = buildConsoleSearch(window.location.search, {
       view,
       tab,
-      overviewSub,
       tasksSub,
       tasksRunId: tasksRunId || undefined,
       adminTab,
       assetPage,
       deploySection,
       catalogKind,
+      catalogSub: catalogKind === "database" && databaseCatalogView === "compare" ? "compare" : undefined,
+      imageCatalogSub: catalogKind === "image" && imageCatalogSub !== "projects" ? imageCatalogSub : undefined,
       pluginId: activePluginId || undefined,
     })
     if (nextSearch !== window.location.search) {
       window.history.pushState(null, "", `${window.location.pathname}${nextSearch}`)
     }
-  }, [session, view, tab, overviewSub, tasksSub, tasksRunId, adminTab, assetPage, deploySection, catalogKind, activePluginId])
+  }, [session, view, tab, tasksSub, tasksRunId, adminTab, assetPage, deploySection, catalogKind, databaseCatalogView, imageCatalogSub, activePluginId, applyParsedRoute, selected])
 
   useEffect(() => {
     if (!session || typeof window === "undefined") return
@@ -734,21 +788,11 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       const parsed = parseConsoleSearch(window.location.search)
       poppingHistoryRef.current = true
       setError("")
-      const legacyAssetsRoute = parsed.tab === "assets"
-      setView(legacyAssetsRoute ? "console" : parsed.view)
-      setTab(legacyAssetsRoute ? "overview" : parsed.tab)
-      setOverviewSub("summary")
-      setTasksSub(parsed.tasksSub ?? (parsed.tasksRunId ? "runs" : "schedules"))
-      setTasksRunId(parsed.tasksRunId ?? "")
-      setAdminTab(parsed.adminTab)
-      setAssetPage(legacyAssetsRoute ? { section: "board" } : parsed.assetPage)
-      setDeploySection(parsed.deploySection)
-      setCatalogKind(parsed.catalogKind)
-      setActivePluginId(parsed.pluginId ?? "")
+      applyParsedRoute(parsed)
     }
     window.addEventListener("popstate", onPopState)
     return () => window.removeEventListener("popstate", onPopState)
-  }, [session])
+  }, [session, applyParsedRoute])
 
   // Deep links like /console?view=admin(&tab=users) route platform admins directly
   // to /console/admin (using replace to avoid trapping browser Back in a redirect loop)
@@ -770,6 +814,9 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     setView(CONSOLE_HOME)
     setTab("overview")
     pendingHomeTab.current = null
+    setDatabaseCatalogView("catalog")
+    setImageCatalogSub("projects")
+    setCompareReturnTarget(false)
     setAssetPage({ section: "board" })
     setAssetOrigin(null)
     if (!s.demo) {
@@ -855,7 +902,14 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   // 业务态势、机器资源、自动化、能力配置、Agent 连接与用量和资产登记各自独立；资产登记记忆上次打开的分节。
   function openAssetArea(
     area: AssetArea,
-    opts?: { sub?: PluginCenterSubTab; monitorSub?: ResourceMonitorSubTab; targetKey?: string; preserveOrigin?: boolean },
+    opts?: {
+      sub?: PluginCenterSubTab
+      monitorSub?: ResourceMonitorSubTab
+      monitorPanel?: TargetMonitorPanel
+      situationSub?: SituationSubTab
+      targetKey?: string
+      preserveOrigin?: boolean
+    },
   ): void {
     if (view !== "assets" && blockTerminalSwitch()) return
     setError("")
@@ -868,15 +922,29 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       if (area === "skills") return openAssetPage({ section: "skills" })
       return openAssetPage({ section: "mcp" })
     }
-    if (area === "situation") return openAssetPage({ section: "situation" })
+    if (area === "situation") {
+      return openAssetPage({
+        section: "situation",
+        ...(opts?.situationSub && opts.situationSub !== "dashboard" ? { sub: opts.situationSub } : {}),
+      })
+    }
     if (area === "monitor") {
+      const resolvedSub = opts?.monitorSub ?? (opts?.targetKey ? "target" : "fleet")
       return openAssetPage({
         section: "monitor",
-        sub: opts?.monitorSub ?? (opts?.targetKey ? "target" : "fleet"),
+        sub: resolvedSub,
+        ...(resolvedSub === "target" && opts?.monitorPanel && opts.monitorPanel !== "series"
+          ? { panel: opts.monitorPanel }
+          : {}),
         ...(opts?.targetKey ? { targetKey: opts.targetKey } : {}),
       })
     }
-    if (area === "inspection") return openAssetPage({ section: "inspection" })
+    if (area === "inspection") {
+      openView("console")
+      setTasksSub("schedules")
+      selectTab("tasks")
+      return
+    }
     if (area === "machines") return openAssetPage({ section: "machines" })
     if (area === "board") return openAssetPage({ section: "board" })
     if (lastLedger.current.section === area) return openAssetPage(lastLedger.current)
@@ -900,6 +968,8 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       openAssetArea(destination.area, {
         sub: destination.sub,
         monitorSub: destination.monitorSub,
+        monitorPanel: destination.monitorPanel,
+        situationSub: destination.situationSub,
         targetKey: destination.targetKey,
       })
       return
@@ -910,21 +980,37 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     }
     if (destination.view === "admin") {
       if (session && sessionIsAdmin(session) && !blockTerminalSwitch()) {
-        window.location.assign(buildAdminRedirectUrl(window.location.search))
+        window.location.assign(buildAdminRedirectUrl(window.location.search, undefined, window.location.search))
       }
       return
     }
     if (destination.view === "catalog") {
       if (blockTerminalSwitch()) return
+      setCredentialLaunch(null)
+      setCompareReturnTarget(false)
       setCatalogKind(destination.kind)
+      setDatabaseCatalogView(destination.kind === "database" && destination.sub === "compare" ? "compare" : "catalog")
+      setImageCatalogSub(
+        destination.kind === "image" &&
+        destination.sub &&
+        destination.sub !== "catalog" &&
+        destination.sub !== "compare"
+          ? destination.sub
+          : "projects",
+      )
       return openView("catalog")
     }
     if (destination.view === "plugin") {
       if (view !== "plugin" && blockTerminalSwitch()) return
       setError("")
       setNeedsTarget(false)
+      setCompareReturnTarget(false)
       setActivePluginId(destination.pluginId)
       setView("plugin")
+      return
+    }
+    if (destination.tab === "monitor") {
+      openAssetArea("monitor", { monitorSub: "target", targetKey: selected?.key })
       return
     }
     openView("console")
@@ -950,6 +1036,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       pendingHomeTab.current = null
       if (next !== "admin") setAdminTab(undefined)
       if (next !== "console") setCredentialLaunch(null)
+      if (next !== "catalog") setCompareReturnTarget(false)
       if (next === "assets") {
         const defaultSection = isAdmin ? "board" : "apps"
         openAssetPage(session && assetOrigin?.scope === consoleScopeKey(session) && assetOrigin.targetKey === selected?.key ? assetOrigin.page : { section: defaultSection })
@@ -976,7 +1063,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
 
   // 终端有命令在跑时，切换视图、目标或工具会中断那次执行，所以先拦下来告诉用户。
   function blockTerminalSwitch() {
-    const blocker = navigationBlocker({ terminalRunning: terminalRunning.current, skillRunning, execRunning })
+    const blocker = navigationBlocker({ terminalRunning: terminalRunning.current, skillRunning, execRunning: false })
     if (!blocker) return false
     navLockMessage.current = blocker
     setError(blocker)
@@ -984,11 +1071,14 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   }
 
   function selectTab(next: Tab) {
+    if (next === "monitor") {
+      openAssetArea("monitor", { monitorSub: "target", targetKey: selected?.key })
+      return
+    }
     if (next !== tab && blockTerminalSwitch()) return
     if (next !== "k8s") setAssetNamespace("")
     if (next !== "audit") setAuditOperationId("")
     if (next !== "credentials") setCredentialLaunch(null)
-    if (next === "overview" && tab !== "overview") setOverviewSub("summary")
     setTab(next)
   }
 
@@ -1003,7 +1093,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     const blocker = targetSwitchBlocker({
       skillRunning,
       agentBusy: Boolean(agentRuntime && isDoopsAgentSessionBusy(agentRuntime.getSnapshot(sessionId))),
-      execRunning,
+      execRunning: false,
     })
     if (blocker) { setError(blocker); return false }
     if (selected?.key !== t.key) {
@@ -1051,6 +1141,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   }
 
   function openTargetAskWithPrompt(target: Target, prompt: string, origin?: AssetPage | null) {
+    if (blockTerminalSwitch()) return
     if (target.status === "offline") {
       setError(`目标 ${target.cluster}/${target.instance} 当前离线，无法发送到 AI 助手`)
       return
@@ -1071,11 +1162,42 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       })
     }
     setError("")
+    openView("console")
     if (origin && session) {
       setAssetOrigin({ page: origin, targetKey: target.key, scope: consoleScopeKey(session) })
     }
-    openView("console")
     selectTab("ask")
+  }
+
+  function openTargetConsoleTool(
+    target: Target,
+    nextTab: Tab,
+    opts?: {
+      namespace?: string
+      operationId?: string
+      origin?: AssetPage | null
+      clearCatalog?: boolean
+    },
+  ) {
+    if (blockTerminalSwitch()) return
+    const check = canNavigateDestination({ view: "console", tab: nextTab }, pluginState, {
+      kubernetesAvailable: target.kubernetes_available,
+      isAdmin: session ? sessionIsAdmin(session) : false,
+      targetMode: target.mode,
+    })
+    if (!check.ok) {
+      setError(check.reason)
+      return
+    }
+    if (target.key !== selected?.key && !selectTarget(target)) return
+    if (opts?.clearCatalog) setCatalogContext(null)
+    setAssetNamespace(opts?.namespace ?? "")
+    setAuditOperationId(opts?.operationId ?? "")
+    openView("console")
+    if (opts?.origin && session) {
+      setAssetOrigin({ page: opts.origin, targetKey: target.key, scope: consoleScopeKey(session) })
+    }
+    selectTab(nextTab)
   }
 
   function openTerminalWithCommand(command?: string, options?: { openAiSplit?: boolean; aiPrompt?: string }) {
@@ -1104,16 +1226,6 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   }
 
   function chooseWorkspaceTarget(target: Target) {
-    if (view === "assets" && assetPage.section === "monitor") {
-      if (!selectTarget(target)) return
-      setAssetPage({
-        section: "monitor",
-        sub: "target",
-        targetKey: target.key,
-        ...(assetPage.clusterId ? { clusterId: assetPage.clusterId } : {}),
-      })
-      return
-    }
     if (!selectTarget(target)) return
     if (target.status === "offline") {
       openView("console")
@@ -1155,6 +1267,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           returnTo: {
             view: "deploy",
             tab,
+            deploySection: "workload",
             label: "返回发布工作负载",
             description: "完成模型或仓库凭据绑定并激活后，可返回发布页面继续操作。",
           },
@@ -1205,11 +1318,29 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   const showAgentPanel = view === "console" && (tab === "ask" || (tab === "terminal" && terminalAiOpen)) && Boolean(onlineSelected)
   const agentBusy = agentBusyView(agentSnapshot, tab, showAgentPanel)
 
-  const resource = catalogContext && catalogContext.targetKey === selected?.key && catalogContext.sessionId === sessionId && (catalogContext.row.kind as string) === tab && catalogContext.scope === consoleScopeKey(session) ? catalogContext.row : null
+  const isCredentialsView =
+    (view === "catalog" && catalogKind === "credentials") || (view === "console" && tab === "credentials")
+  const isTargetScopedView =
+    view === "console" ||
+    (view === "deploy" && (deploySection === "workload" || deploySection === "upgrade"))
+  const showHeaderSession =
+    view === "console" &&
+    Boolean(onlineSelected) &&
+    ["database", "website", "k8s", "image", "audit"].includes(tab)
+
+  const resource = catalogContext && catalogContext.targetKey === selected?.key && (catalogContext.row.kind as string) === tab && catalogContext.scope === consoleScopeKey(session) ? catalogContext.row : null
   const fromAsset =
     assetOrigin?.scope === consoleScopeKey(session) &&
     ((view === "console" && assetOrigin.targetKey === selected?.key && targets.some(t => t.key === selected.key && t.status !== "offline")) ||
       (view === "assets" && assetPage.section === "monitor" && assetOrigin.page.section !== "monitor"))
+  const showCompareReturn =
+    view === "catalog" &&
+    catalogKind === "database" &&
+    databaseCatalogView === "compare" &&
+    compareReturnTarget &&
+    Boolean(selected)
+  const showUnifiedReturnBar =
+    (view === "console" && Boolean(resource)) || (fromAsset && Boolean(assetOrigin)) || showCompareReturn
 
   const currentOwningPlugin = pluginOwningRoute(
     { view, tab, assetPage, deploySection, catalogKind, pluginId: activePluginId || undefined },
@@ -1245,13 +1376,27 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           <Menu className="size-4" aria-hidden="true" />
           <span className="hidden sm:inline">菜单</span>
         </Button>
-        <Link href="/" aria-label="DoOps 首页" className="shrink-0 transition-opacity hover:opacity-90">
+        <Link
+          href="/"
+          aria-label="DoOps 首页"
+          onClick={(event) => {
+            if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && blockTerminalSwitch()) event.preventDefault()
+          }}
+          className="shrink-0 transition-opacity hover:opacity-90"
+        >
           <BrandLockup height={30} />
         </Link>
         <div className="ml-auto flex min-w-0 items-center gap-1.5 sm:gap-2">
+          {showHeaderSession && (
+            <label className="hidden items-center gap-1.5 text-2xs text-muted-foreground sm:flex">
+              <span>session</span>
+              <SessionInput value={sessionId} disabled={skillRunning} onCommit={changeSession} className="w-32 font-mono lg:w-36" />
+            </label>
+          )}
           <TargetSwitcher
             targets={directory}
             selected={selected}
+            scopeHint={isTargetScopedView ? "active" : "workspace"}
             onSelect={chooseWorkspaceTarget}
             onViewAll={() => {
               if (blockTerminalSwitch()) return
@@ -1360,7 +1505,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           className="flex shrink-0 flex-wrap items-center gap-2 rounded-none border-x-0 border-t-0 px-4"
         >
           <span className="min-w-0 flex-1">{agentBusy.text}</span>
-          <Button size="sm" variant="ghost" onClick={() => setTab("ask")} className="shrink-0">
+          <Button size="sm" variant="ghost" onClick={() => selectTab("ask")} className="shrink-0">
             {agentBusy.openLabel}
           </Button>
           <Button
@@ -1409,22 +1554,62 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           </Button>
         </StatusBanner>
       )}
-      {view === "console" && resource && <div className="flex flex-wrap items-center gap-2 border-b p-2 text-sm"><Button size="sm" onClick={()=>{if(!blockTerminalSwitch()){setCatalogKind(resource.kind);openView("catalog")}}}>返回资源目录</Button>{resource.name} · {resourceAddress(resource)}</div>}
-      {fromAsset && assetOrigin && (
-        <section aria-label="目标上下文" className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-card px-4 py-2">
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={skillRunning}
-            onClick={() => {
-              const originPage = assetOrigin.page
-              setAssetOrigin(null)
-              setView("assets")
-              openAssetPage(originPage)
-            }}
-          >
-            {assetReturnLabel(assetOrigin.page)}
-          </Button>
+      {showUnifiedReturnBar && (
+        <section aria-label="返回来源上下文" className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-card/70 px-4 py-1.5 text-xs">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {view === "console" && resource && (
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    if (!blockTerminalSwitch()) {
+                      setCatalogKind(resource.kind)
+                      openView("catalog")
+                    }
+                  }}
+                >
+                  返回资源目录
+                </Button>
+                <span className="truncate text-muted-foreground">
+                  {resource.name} · <span className="font-mono">{resourceAddress(resource)}</span>
+                </span>
+              </>
+            )}
+            {fromAsset && assetOrigin && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={skillRunning}
+                onClick={() => {
+                  if (blockTerminalSwitch()) return
+                  const originPage = assetOrigin.page
+                  setAssetOrigin(null)
+                  setView("assets")
+                  openAssetPage(originPage)
+                }}
+              >
+                {assetReturnLabel(assetOrigin.page)}
+              </Button>
+            )}
+            {showCompareReturn && selected && (
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    if (blockTerminalSwitch()) return
+                    setCompareReturnTarget(false)
+                    openView("console")
+                    selectTab("database")
+                  }}
+                >
+                  返回 {selected.cluster}/{selected.instance} 数据库工作台
+                </Button>
+                <span className="text-muted-foreground">已切至跨环境数据库差异检查</span>
+              </>
+            )}
+          </div>
         </section>
       )}
       {view === CONSOLE_HOME ? (
@@ -1432,17 +1617,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           onRefresh={() => refresh("user")} onDeployAgent={openAgentSetup}
           pluginState={pluginState}
           onOpenDestination={navigateDestination}
-          onOpenTargetTool={(target, targetTab) => {
-            const check = canNavigateDestination({ view: "console", tab: targetTab }, pluginState, {
-              kubernetesAvailable: target.kubernetes_available,
-              isAdmin,
-              targetMode: target.mode,
-            })
-            if (!check.ok) { setError(check.reason); return }
-            if (target.key !== selected?.key && !selectTarget(target)) return
-            openView("console")
-            selectTab(targetTab)
-          }}
+          onOpenTargetTool={(target, targetTab) => openTargetConsoleTool(target, targetTab)}
           onOpenInspectionRun={(runId) => {
             const check = canNavigateDestination({ view: "console", tab: "tasks" }, pluginState)
             if (!check.ok) { setError(check.reason); return }
@@ -1465,15 +1640,49 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           onOpenPluginCenter={() => openAssetArea("plugins", { sub: "scenarios" })}
           onGoHome={() => openView(CONSOLE_HOME)}
         />
+      ) : isCredentialsView ? (
+        <CredentialPanel
+          key={`credentials-${consoleScopeKey(session)}-${selected?.key ?? "none"}`}
+          session={session}
+          target={selected ?? undefined}
+          isAdmin={isAdmin}
+          initialView={credentialLaunch?.initialView ?? (view === "catalog" ? "managed" : "target")}
+          initialTypeFilter={credentialLaunch?.focusType ?? "all"}
+          launchNonce={credentialLaunch?.nonce}
+          returnContext={credentialLaunch?.returnTo ? {
+            label: credentialLaunch.returnTo.label,
+            description: credentialLaunch.returnTo.description,
+            focusType: credentialLaunch.focusType,
+          } : null}
+          onReturn={credentialLaunch?.returnTo ? () => {
+            const targetRoute = credentialLaunch.returnTo!
+            setCredentialLaunch(null)
+            if (targetRoute.view === "deploy") {
+              openView("deploy")
+              setDeploySection(targetRoute.deploySection ?? "workload")
+            } else if (targetRoute.view === "catalog") {
+              openView("catalog")
+              setCatalogKind(targetRoute.catalogKind ?? "repository")
+            } else {
+              openView("console")
+              selectTab(targetRoute.tab)
+            }
+          } : undefined}
+          onModelCredentialActivated={() => {
+            setAgentReconnectNonce((current) => current + 1)
+          }}
+        />
       ) : view === "catalog" ? (
-        catalogKind === "credentials" ? <CredentialPanel key={`credentials-${consoleScopeKey(session)}-${selected?.key ?? "none"}`} session={session} target={selected ?? undefined} isAdmin={isAdmin} initialView="managed" />
-          : catalogKind === "k8s" ? null : <PluginErrorBoundary pluginId={currentOwningPlugin?.id ?? catalogKind} pluginName={currentOwningPlugin?.name} onGoHome={() => openView(CONSOLE_HOME)}>
+        catalogKind === "k8s" || catalogKind === "credentials" ? null : <PluginErrorBoundary pluginId={currentOwningPlugin?.id ?? catalogKind} pluginName={currentOwningPlugin?.name} onGoHome={() => openView(CONSOLE_HOME)}>
               {catalogKind === "database" && (
                 <div className="border-b bg-card px-4 py-2">
                   <SegmentedControl
                     value={databaseCatalogView}
                     ariaLabel="数据库平台视图"
-                    onChange={setDatabaseCatalogView}
+                    onChange={(next) => {
+                      setDatabaseCatalogView(next)
+                      if (next === "catalog") setCompareReturnTarget(false)
+                    }}
                     options={[
                       { value: "catalog", label: "数据库目录" },
                       { value: "compare", label: "数据库差异检查" },
@@ -1496,14 +1705,9 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                   session={session}
                   targets={directory}
                   selectedTarget={onlineSelected}
-                  onOpenTargetTool={(target) => {
-                    const check = canNavigateDestination({ view: "console", tab: "image" }, pluginState, { kubernetesAvailable: target.kubernetes_available })
-                    if (!check.ok) { setError(check.reason); return }
-                    if (target.key !== selected?.key && !selectTarget(target)) return
-                    setCatalogContext(null)
-                    openView("console")
-                    selectTab("image")
-                  }}
+                  activeTab={imageCatalogSub}
+                  onTabChange={setImageCatalogSub}
+                  onOpenTargetTool={(target) => openTargetConsoleTool(target, "image", { clearCatalog: true })}
                   onOperate={(row, target) => {
                     const check = canNavigateDestination({ view: "console", tab: "image" }, pluginState, { kubernetesAvailable: target.kubernetes_available })
                     if (!check.ok) { setError(check.reason); return }
@@ -1519,14 +1723,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                     kind={catalogKind}
                     targets={directory}
                     selectedTarget={onlineSelected}
-                    onOpenTargetTool={catalogKind === "repository" ? undefined : (target) => {
-                      const check = canNavigateDestination({ view: "console", tab: catalogKind }, pluginState, { kubernetesAvailable: target.kubernetes_available })
-                      if (!check.ok) { setError(check.reason); return }
-                      if (target.key !== selected?.key && !selectTarget(target)) return
-                      setCatalogContext(null)
-                      openView("console")
-                      selectTab(catalogKind)
-                    }}
+                    onOpenTargetTool={catalogKind === "repository" ? undefined : (target) => openTargetConsoleTool(target, catalogKind, { clearCatalog: true })}
                     onOperate={(row, target) => {
                       if (row.kind === "repository") {
                         openTargetAskWithPrompt(target, buildCatalogAssetPrompt(row))
@@ -1541,14 +1738,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                     onAsk={(row, target) => {
                       openTargetAskWithPrompt(target, buildCatalogAssetPrompt(row))
                     }}
-                    onBuildImage={catalogKind === "repository" && (!pluginState || isPluginEnabled(pluginState, "doops.image")) ? (_row, target) => {
-                      const check = canNavigateDestination({ view: "console", tab: "image" }, pluginState, { kubernetesAvailable: target.kubernetes_available })
-                      if (!check.ok) { setError(check.reason); return }
-                      if (target.key !== selected?.key && !selectTarget(target)) return
-                      setCatalogContext(null)
-                      openView("console")
-                      selectTab("image")
-                    } : undefined}
+                    onBuildImage={catalogKind === "repository" && (!pluginState || isPluginEnabled(pluginState, "doops.image")) ? (_row, target) => openTargetConsoleTool(target, "image", { clearCatalog: true }) : undefined}
                     onOpenCredentials={catalogKind === "repository" ? (row, target) => {
                       if (blockTerminalSwitch()) return
                       if (target.key !== selected?.key && !selectTarget(target)) return
@@ -1562,6 +1752,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                         returnTo: {
                           view: "catalog",
                           tab: "ask",
+                          catalogKind,
                           label: "返回代码仓库目录",
                           description: credRef
                             ? `当前仓库「${row.name}」引用受管 Git 凭据「${credRef}」；可在此核对绑定、验证并激活后返回。`
@@ -1604,15 +1795,11 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             openView("console")
             selectTab("tasks")
           }}
-          onOpenDirectK8s={(target) => {
-            const check = canNavigateDestination({ view: "console", tab: "k8s" }, pluginState, { kubernetesAvailable: target.kubernetes_available })
-            if (!check.ok) { setError(check.reason); return }
-            if (target.key !== selected?.key && !selectTarget(target)) return
-            setAssetNamespace("")
-            openView("console")
-            setAssetOrigin({ page: assetPage, targetKey: target.key, scope: consoleScopeKey(session) })
-            selectTab("k8s")
-          }}
+          onOpenAdmin={isAdmin ? (nextTab) => {
+            if (blockTerminalSwitch()) return
+            window.location.assign(buildAdminRedirectUrl(window.location.search, nextTab, window.location.search))
+          } : undefined}
+          onOpenDirectK8s={(target) => openTargetConsoleTool(target, "k8s", { origin: assetPage })}
           onOpenResourceMonitor={(origin, targetKey) => {
             const check = canNavigateDestination({ view: "assets", area: "monitor" }, pluginState)
             if (!check.ok) { setError(check.reason); return }
@@ -1631,14 +1818,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               openAssetArea("monitor", { monitorSub: "target", targetKey: target.key, preserveOrigin: true })
               return
             }
-            const check = canNavigateDestination({ view: "console", tab }, pluginState, { kubernetesAvailable: target.kubernetes_available })
-            if (!check.ok) { setError(check.reason); return }
-            if (target.key !== selected?.key && !selectTarget(target)) return
-            setAssetNamespace(namespace ?? "")
-            setAuditOperationId("")
-            openView("console")
-            setAssetOrigin({ page: origin, targetKey: target.key, scope: consoleScopeKey(session) })
-            selectTab(tab)
+            openTargetConsoleTool(target, tab, { namespace, origin })
           }}
           onAskAsset={(target, prompt, origin) => {
             openTargetAskWithPrompt(target, prompt, origin)
@@ -1651,21 +1831,14 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               openAssetArea("monitor", { monitorSub: "target", targetKey: target.key, preserveOrigin: true })
               return
             }
-            const check = canNavigateDestination({ view: "console", tab: nextTab }, pluginState, { kubernetesAvailable: target.kubernetes_available })
-            if (!check.ok) { setError(check.reason); return }
-            if (target.key !== selected?.key && !selectTarget(target)) return
-            setAssetNamespace("")
-            openView("console")
-            setAssetOrigin({ page: origin, targetKey: target.key, scope: consoleScopeKey(session) })
-            selectTab(nextTab)
-            if (nextTab === "audit") setAuditOperationId(operationId ?? "")
+            openTargetConsoleTool(target, nextTab, { operationId, origin })
           }}
           onDeployAgent={openAgentSetup}
           onRunningChange={setSkillRunning}
         /></PluginErrorBoundary>
       ) : view === "deploy" ? (
         <PluginErrorBoundary pluginId={currentOwningPlugin?.id ?? deploySection} pluginName={currentOwningPlugin?.name} onGoHome={() => openView(CONSOLE_HOME)}>
-          <DeployView section={deploySection} onSection={setDeploySection} session={session} target={onlineSelected} kubernetesAvailable={clusterAvailable} sessionId={sessionId} onEnterConsole={() => { openView("console"); refresh("user") }}
+          <DeployView section={deploySection} onSection={(nextSection) => navigateDestination({ view: "deploy", section: nextSection })} session={session} target={onlineSelected} kubernetesAvailable={clusterAvailable} sessionId={sessionId} onEnterConsole={() => { openView("console"); refresh("user") }}
             onOpenCredentials={openCredentials} />
         </PluginErrorBoundary>
       ) : view === "plugin" ? (
@@ -1711,7 +1884,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                   selectTab("tasks")
                 }}
                 onBackToAppCenter={() => openAssetArea("apps")}
-                onOpenPluginCenter={() => openAssetArea("plugins", { sub: "scenarios" })}
+                onOpenPluginCenter={isAdmin ? () => openAssetArea("plugins", { sub: "scenarios" }) : undefined}
               />
             </PluginErrorBoundary>
           )
@@ -1725,7 +1898,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                 size="sm"
                 onClick={() => {
                   if (blockTerminalSwitch()) return
-                  window.location.assign(buildAdminRedirectUrl(typeof window !== "undefined" ? window.location.search : "", adminTab))
+                  window.location.assign(buildAdminRedirectUrl(typeof window !== "undefined" ? window.location.search : "", adminTab, typeof window !== "undefined" ? window.location.search : undefined))
                 }}
               >
                 立即进入平台管理
@@ -1743,11 +1916,11 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       ) : null}
       <div
         ref={splitContainerRef}
-        hidden={view !== "console" || pluginBootLoading || pluginDisabledBlocked}
+        hidden={view !== "console" || isCredentialsView || pluginBootLoading || pluginDisabledBlocked}
         style={{ "--split-right-w": `${splitRightPct}%` } as React.CSSProperties}
-        className={view === "console" && !pluginBootLoading && !pluginDisabledBlocked ? "flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row" : "hidden"}
+        className={view === "console" && !isCredentialsView && !pluginBootLoading && !pluginDisabledBlocked ? "flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row" : "hidden"}
       >
-      {view === "console" && !pluginBootLoading && !pluginDisabledBlocked && (
+      {view === "console" && !isCredentialsView && !pluginBootLoading && !pluginDisabledBlocked && (
       <div className={tab === "ask" && onlineSelected ? "hidden" : "flex min-h-0 min-w-0 flex-1 flex-col"}>
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
 
@@ -1767,7 +1940,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                 }}
                 onRunIdChange={(runId) => setTasksRunId(runId)}
                 onSelectTarget={(t) => { selectTarget(t) }}
-                onOpenSkills={() => openAssetArea("plugins", { sub: "skills" })}
+                onOpenSkills={isAdmin ? () => openAssetArea("plugins", { sub: "skills" }) : undefined}
                 onExplainTask={(prompt) => {
                   if (!onlineSelected || !agentRuntime) {
                     setError("当前目标离线，无法发送到 AI 助手")
@@ -1836,8 +2009,9 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                       openView("console")
                       selectTab("tasks")
                     }}
-                    onBackToAppCenter={() => openAssetArea("apps")}
-                    onOpenPluginCenter={() => openAssetArea("plugins", { sub: "scenarios" })}
+                    onBackToAppCenter={() => selectTab("overview")}
+                    backLabel="返回 Agent 概览"
+                    onOpenPluginCenter={isAdmin ? () => openAssetArea("plugins", { sub: "scenarios" }) : undefined}
                   />
                 </PluginErrorBoundary>
               )
@@ -1847,31 +2021,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               <StatusBanner tone="warning">当前目标没有可用的 Kubernetes 集群。</StatusBanner>
               <Button size="sm" onClick={() => selectTab("overview")}>返回 Agent 概览</Button>
             </section>
-          ) : tab === "monitor" ? (
-            <section className="min-h-0 flex-1 space-y-3 overflow-auto p-4" key={selected.key + tab}>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
-                <div className="text-sm font-medium text-foreground">
-                  {selected.cluster}/{selected.instance} · 单目标时序与告警
-                </div>
-                <Button size="sm" variant="ghost" onClick={() => openAssetArea("monitor", { monitorSub: "target", targetKey: selected.key })}>
-                  在机器资源中打开
-                </Button>
-              </div>
-              <AgentMonitor
-                session={session}
-                target={selected}
-                onOpenInspection={() => {
-                  const check = canNavigateDestination({ view: "console", tab: "tasks" }, pluginState)
-                  if (!check.ok) { setError(check.reason); return }
-                  setTasksSub("schedules")
-                  setTasksRunId("")
-                  openView("console")
-                  selectTab("tasks")
-                }}
-                onOpenSkillCenter={() => openAssetArea("plugins", { sub: "skills" })}
-              />
-            </section>
-          ) : !onlineSelected && tab !== "audit" && tab !== "credentials" && tab !== "terminal" ? (
+          ) : !onlineSelected && tab !== "audit" && tab !== "terminal" ? (
             <section className="min-h-0 flex-1 overflow-auto p-4">
               <div className="card-surface space-y-3 p-5">
                 <h2 className="font-semibold">{targetTabLabel(tab)}</h2>
@@ -1880,28 +2030,24 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               </div>
             </section>
           ) : tab === "ask" ? null : (
-            <>
-              {/* files / ask / kb / terminal / credentials 面板自带头部或不使用会话输入，避免重复占一行 */}
-              {tab !== "files" && tab !== "kb" && tab !== "terminal" && tab !== "credentials" && (
-                <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-b bg-card px-4 py-1.5">
-                  <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    session
-                    <SessionInput value={sessionId} disabled={skillRunning} onCommit={changeSession} className="w-44 font-mono" />
-                  </label>
-                </div>
+            <div className="min-h-0 flex-1">
+              {tab === "database" && (
+                <DatabasePanel
+                  key={`database-${selected.key}-${sessionId}`}
+                  initialHint={resource ? resourceAddress(resource) : undefined}
+                  session={session}
+                  target={selected}
+                  sessionId={sessionId}
+                  onRunningChange={setSkillRunning}
+                  onOpenCompare={() => {
+                    if (blockTerminalSwitch()) return
+                    setCompareReturnTarget(true)
+                    setCatalogKind("database")
+                    setDatabaseCatalogView("compare")
+                    openView("catalog")
+                  }}
+                />
               )}
-
-              <div className="min-h-0 flex-1">
-                {tab === "database" && (
-                  <DatabasePanel
-                    key={`database-${selected.key}-${sessionId}`} initialHint={resource ? resourceAddress(resource) : undefined}
-                    session={session}
-                    target={selected}
-                    targets={directory}
-                    sessionId={sessionId}
-                    onRunningChange={setSkillRunning}
-                  />
-                )}
                 {tab === "website" && (
                   <WebsitePanel
                     key={`website-${selected.key}-${sessionId}`} initialDomain={resource?.details.domain ? String(resource.details.domain) : undefined}
@@ -1978,40 +2124,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                     operationId={auditOperationId}
                   />
                 )}
-                {tab === "credentials" && (
-                  <CredentialPanel
-                    key={`credentials-${consoleScopeKey(session)}-${selected.key}-${credentialLaunch?.nonce ?? 0}`}
-                    session={session}
-                    target={selected}
-                    isAdmin={isAdmin}
-                    initialView={credentialLaunch?.initialView ?? "target"}
-                    initialTypeFilter={credentialLaunch?.focusType ?? "all"}
-                    returnContext={credentialLaunch?.returnTo ? {
-                      label: credentialLaunch.returnTo.label,
-                      description: credentialLaunch.returnTo.description,
-                      focusType: credentialLaunch.focusType,
-                    } : null}
-                    onReturn={credentialLaunch?.returnTo ? () => {
-                      const targetRoute = credentialLaunch.returnTo!
-                      setCredentialLaunch(null)
-                      if (targetRoute.view === "deploy") {
-                        openView("deploy")
-                        setDeploySection("workload")
-                      } else if (targetRoute.view === "catalog") {
-                        openView("catalog")
-                        setCatalogKind("repository")
-                      } else {
-                        openView("console")
-                        selectTab(targetRoute.tab)
-                      }
-                    } : undefined}
-                    onModelCredentialActivated={() => {
-                      setAgentReconnectNonce((current) => current + 1)
-                    }}
-                  />
-                )}
-              </div>
-            </>
+            </div>
           )}
         </main>
       </div>
@@ -2045,9 +2158,9 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                   aria-label="独立打开 AI 助手"
                   variant="ghost"
                   size="sm"
-                  disabled={Boolean(navigationBlocker({ terminalRunning: terminalRunning.current, skillRunning, execRunning }))}
+                  disabled={Boolean(navigationBlocker({ terminalRunning: terminalRunning.current, skillRunning, execRunning: false }))}
                   onClick={() => selectTab("ask")}
-                  title={navigationBlocker({ terminalRunning: terminalRunning.current, skillRunning, execRunning }) ?? "切换到 AI 助手页签"}
+                  title={navigationBlocker({ terminalRunning: terminalRunning.current, skillRunning, execRunning: false }) ?? "切换到 AI 助手页签"}
                   type="button"
                 >
                   <Maximize2 aria-hidden="true" className="size-3.5" />
@@ -2101,7 +2214,6 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             } : undefined}
             reconnectNonce={agentReconnectNonce}
             onSessionChange={changeSession}
-            onExecRunningChange={setExecRunning}
           />
         </div>
       )}

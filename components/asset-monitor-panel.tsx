@@ -3,6 +3,7 @@
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react"
 import { assetRequest, type TargetManifestResponse } from "@/lib/assets"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
+import type { TargetMonitorPanel } from "@/lib/console-views"
 import {
   buildSparklineGeometry,
   formatAssetMonitorError,
@@ -16,6 +17,7 @@ import {
   monitorAssetKey,
   monitorDeviceLabel,
   monitorSourceName,
+  resolveModeInspectionSkill,
   resolveTargetInspectionSkills,
   resolveTrendSkillOptions,
   SKILL_CATEGORY_LABELS,
@@ -26,6 +28,7 @@ import {
   type MonitorAssetRef,
   type SkillTrendRange,
   type SparklinePointInput,
+  type TargetMonitorCollectMode,
 } from "@/lib/agent-monitor"
 import { fetchMonitorMetrics, triggerMonitorRun, type MonitorMetricSeriesResponse } from "@/lib/monitor-engine"
 import { consoleFetch } from "@/lib/network-error"
@@ -49,7 +52,7 @@ type Series = {
 }
 type Detail = { from_ms: number; to_ms: number; max_gap_ms: number; series: Series[] }
 type MonitorRange = AgentMonitorRange
-type MonitorSubTab = "series" | "skill"
+type MonitorSubTab = TargetMonitorPanel
 
 const stamp = (at: number) => new Date(at).toLocaleString("zh-CN", { hour12: false })
 
@@ -408,6 +411,8 @@ export function AgentMonitor({
   session,
   target,
   clusterId,
+  panel,
+  onPanelChange,
   initialFocus,
   onOpenInspection,
   onOpenSkillCenter,
@@ -415,11 +420,18 @@ export function AgentMonitor({
   session: Session
   target: Target
   clusterId?: string
+  panel?: MonitorSubTab
+  onPanelChange?: (next: MonitorSubTab) => void
   initialFocus?: MonitorAssetFocus | null
   onOpenInspection?: () => void
   onOpenSkillCenter?: () => void
 }) {
-  const [subTab, setSubTab] = useState<MonitorSubTab>("series")
+  const [internalSubTab, setInternalSubTab] = useState<MonitorSubTab>(panel ?? "series")
+  const subTab: MonitorSubTab = panel ?? internalSubTab
+  const selectSubTab = (next: MonitorSubTab) => {
+    setInternalSubTab(next)
+    onPanelChange?.(next)
+  }
   const [kind, setKind] = useState(initialFocus?.type ?? "")
   const [selected, setSelected] = useState("")
   const [focusMetric, setFocusMetric] = useState(initialFocus?.metric ?? "")
@@ -470,7 +482,8 @@ export function AgentMonitor({
 
   useEffect(() => {
     if (!initialFocus) return
-    setSubTab("series")
+    setInternalSubTab("series")
+    onPanelChange?.("series")
     setKind(initialFocus.type ?? "")
     setSelected("")
     setFocusMetric(initialFocus.metric ?? "")
@@ -486,28 +499,37 @@ export function AgentMonitor({
   const detailUrl = asset ? `${endpoint}?${new URLSearchParams({ ...route, ...asset, range })}` : ""
   const detail = useMonitorRead<Detail>(detailUrl, revision, demo)
 
-  async function collectByMode(mode: "host" | "containers" | "apps" | "k8s_pods") {
+  async function collectByMode(mode: TargetMonitorCollectMode) {
     setBusyMode(mode)
     setNotice("")
+    setMissingSkillsHint(false)
     try {
-      const res = await request<{ accepted: number; runtime?: string }>(
-        endpoint,
-        undefined,
-        { ...route, action: "collect", mode, ...(mode === "k8s_pods" ? { namespace: ns } : {}) },
-        demo,
-      )
+      const slug = resolveModeInspectionSkill(mode)
+      const res = await triggerMonitorRun(session, {
+        scope_mode: "targets",
+        targets: [{ cluster: target.cluster, instance: target.instance }],
+        skills: [slug],
+      })
+      const trimmedNs = ns.trim()
       const label =
         mode === "host"
           ? "虚拟机/主机指标"
           : mode === "containers"
-            ? `${res.runtime || "容器运行时"} 容器指标`
+            ? "容器运行时指标"
             : mode === "apps"
               ? "应用响应/连接/错误率指标"
-              : `命名空间 ${ns} Pod 指标`
-      setNotice(`已完成 ${label} 观测，写入 ${res.accepted} 个样本`)
+              : "K8s 集群与 Pod 指标"
+      setNotice(
+        `已通过能力包 ${slug} 完成 ${label} 采集（#${res.run.id}${trimmedNs ? `，视图聚焦命名空间 ${trimmedNs}` : ""}）：${res.run.summary || `写入 ${res.run.metrics_written} 条指标`}`,
+      )
       if (mode === "containers" && kind && kind !== "container") setKind("container")
       if (mode === "apps" && kind && kind !== "app") setKind("app")
       if (mode === "host" && kind && kind !== "machine" && kind !== "kernel") setKind("machine")
+      if (mode === "k8s_pods") {
+        if (trimmedNs) setKind("namespace")
+        else if (kind && kind !== "app" && kind !== "namespace") setKind("app")
+        setSelected("")
+      }
       refresh((x) => x + 1)
     } catch (e) {
       setNotice((e as Error).message)
@@ -590,7 +612,7 @@ export function AgentMonitor({
             { value: "series", label: "资产时序与告警" },
             { value: "skill", label: "能力包巡检趋势" },
           ]}
-          onChange={setSubTab}
+          onChange={selectSubTab}
         />
         <div className="flex flex-wrap items-center gap-2">
           {onOpenInspection && (
@@ -624,7 +646,7 @@ export function AgentMonitor({
 
         <details className="border-t border-border/60 pt-2 text-sm">
           <summary className="cursor-pointer select-none text-xs text-muted-foreground hover:text-foreground">
-            按需原生采样（指定命名空间 K8s Pod / 即时主机与容器采样，自动同步至全网资源总览）
+            按项专项能力包采集（单项主机 / 容器 / 应用 / K8s Pod 采样，自动同步至全网资源总览）
           </summary>
           <div className="mt-2.5 flex flex-wrap items-end justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
@@ -657,14 +679,13 @@ export function AgentMonitor({
             {target.kubernetes_available !== false && (
               <form onSubmit={collect} className="flex flex-wrap items-end gap-2">
                 <label className="text-xs text-muted-foreground">
-                  K8s 命名空间
+                  K8s 命名空间（可选筛选）
                   <Input
                     scale="sm"
-                    required
                     list={namespaces.length ? nsDatalistId : undefined}
                     value={ns}
                     maxLength={63}
-                    placeholder={namespaces[0] ? `例如 ${namespaces[0]}` : "例如 apps"}
+                    placeholder={namespaces[0] ? `例如 ${namespaces[0]}（留空全集群）` : "留空采集全集群"}
                     pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?"
                     onChange={(e) => setNs(e.target.value)}
                     className="mt-1 w-44 font-mono"

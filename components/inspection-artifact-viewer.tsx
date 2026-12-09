@@ -177,7 +177,7 @@ function DynamicObjectTable({ label, rows }: { label?: string; rows: Record<stri
           <Badge variant="outline">{normalizedRows.length} 项</Badge>
         </div>
       )}
-      <Table wrapperClassName="rounded-md border">
+      <Table wrapperClassName="border-y border-border/60">
         <TableHeader className="bg-muted/30">
           <TableRow>
             {columns.map((col) => (
@@ -211,7 +211,7 @@ function DynamicJsonNode({ data, depth = 0 }: { data: unknown; depth?: number })
 
   if (isPrimitive(data)) {
     return (
-      <div className="rounded-md border bg-background/70 px-3 py-2 font-mono text-xs text-foreground">
+      <div className="rounded-md bg-muted/30 px-3 py-2 font-mono text-xs text-foreground">
         {formatScalarValue(data)}
       </div>
     )
@@ -234,7 +234,7 @@ function DynamicJsonNode({ data, depth = 0 }: { data: unknown; depth?: number })
       )
     }
     return (
-      <pre className="max-h-64 overflow-auto rounded-md border bg-background p-2.5 font-mono text-2xs text-foreground">
+      <pre className="max-h-64 overflow-auto rounded-md bg-muted/35 p-2.5 font-mono text-2xs text-foreground">
         {JSON.stringify(data, null, 2)}
       </pre>
     )
@@ -244,7 +244,7 @@ function DynamicJsonNode({ data, depth = 0 }: { data: unknown; depth?: number })
 
   if (depth >= 3) {
     return (
-      <pre className="max-h-60 overflow-auto rounded-md border bg-background p-2.5 font-mono text-2xs text-foreground">
+      <pre className="max-h-60 overflow-auto rounded-md bg-muted/35 p-2.5 font-mono text-2xs text-foreground">
         {JSON.stringify(data, null, 2)}
       </pre>
     )
@@ -294,7 +294,7 @@ function DynamicJsonNode({ data, depth = 0 }: { data: unknown; depth?: number })
   return (
     <div className="space-y-3">
       {summaryText && (
-        <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-3 py-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 rounded-md bg-muted/30 px-3 py-2 text-xs">
           {statusText && (
             <Badge variant={statusTone || "outline"} title={statusText}>
               {humanizeInspectionStatusLabel(statusText)}
@@ -330,7 +330,7 @@ function DynamicJsonNode({ data, depth = 0 }: { data: unknown; depth?: number })
                       : "bg-primary"
                   : ""
             return (
-              <div key={k} className="rounded-md border bg-background/70 px-2.5 py-2">
+              <div key={k} className="rounded-md bg-muted/30 px-2.5 py-2">
                 <div className="truncate text-2xs text-muted-foreground" title={k}>
                   {humanizeInspectionFieldLabel(k)}
                 </div>
@@ -383,14 +383,14 @@ function DynamicJsonNode({ data, depth = 0 }: { data: unknown; depth?: number })
           <span className="text-xs font-semibold text-foreground" title={k}>
             {humanizeInspectionFieldLabel(k)}
           </span>
-          <pre className="max-h-56 overflow-auto rounded-md border bg-background p-2.5 font-mono text-2xs text-foreground">
+          <pre className="max-h-56 overflow-auto rounded-md bg-muted/35 p-2.5 font-mono text-2xs text-foreground">
             {JSON.stringify(list, null, 2)}
           </pre>
         </div>
       ))}
 
       {nestedObjects.map(([k, obj]) => (
-        <div key={k} className="space-y-2 rounded-md border bg-muted/15 p-3">
+        <div key={k} className="space-y-2 border-l-2 border-border/70 pl-3">
           <div className="text-xs font-semibold text-foreground" title={k}>
             {humanizeInspectionFieldLabel(k)}
           </div>
@@ -414,7 +414,7 @@ function DiffCheckBadge({ status, label }: { status?: string; label: string }) {
 function RunDiffSection({ diff }: { diff: MonitorRunDiff | null }) {
   if (diff === null) {
     return (
-      <div className="rounded-md border border-dashed bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+      <div className="rounded-md bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
         首次运行，无对比基线
       </div>
     )
@@ -425,7 +425,7 @@ function RunDiffSection({ diff }: { diff: MonitorRunDiff | null }) {
   const resolved = diff.resolved_checks || []
   const changed = diff.changed_checks || []
   return (
-    <div className="space-y-2 rounded-md border bg-muted/20 px-3 py-2">
+    <div className="space-y-2 rounded-md bg-muted/25 px-3 py-2.5">
       <div className="flex flex-wrap items-center gap-1.5 text-xs">
         <span className="font-semibold text-foreground">与上次对比</span>
         <span className="font-mono text-2xs text-muted-foreground">
@@ -451,7 +451,7 @@ function RunDiffSection({ diff }: { diff: MonitorRunDiff | null }) {
             return (
               <span
                 key={m.key}
-                className="inline-flex items-center gap-1 rounded-md border bg-background px-2 py-1 font-mono text-2xs"
+                className="inline-flex items-center gap-1 rounded-md bg-background/80 px-2 py-1 font-mono text-2xs"
                 title={`${m.key}: ${formatMetricValue(m.previous, m.unit)} → ${formatMetricValue(m.current, m.unit)}`}
               >
                 <Badge variant={tone}>{arrow}</Badge>
@@ -554,7 +554,7 @@ function TrendSection({
   const geometry = series ? buildTrendGeometry(series.points, 100, 36, 4) : null
 
   return (
-    <div className="space-y-2 rounded-md border bg-muted/20 px-3 py-2">
+    <div className="space-y-2 rounded-md bg-muted/25 px-3 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           <span className="font-semibold text-foreground">历史趋势</span>
@@ -742,7 +742,7 @@ function LineChartBody({ chart }: { chart: InspectionLineChart }) {
 function InspectionChartCard({ chart }: { chart: InspectionChart }) {
   return (
     <div
-      className="rounded-md border bg-background px-3.5 py-2.5"
+      className="rounded-md bg-muted/25 px-3.5 py-2.5"
       data-chart-kind={chart.kind}
       data-chart-title={chart.title}
     >
@@ -785,6 +785,7 @@ export function InspectionArtifactViewer({
   trendInstance,
   artifactState,
   artifactTruncated,
+  embedded = false,
 }: {
   format?: string
   markdown?: string
@@ -802,6 +803,7 @@ export function InspectionArtifactViewer({
   artifactState?: "present" | "missing"
   /** 仅 present 下的 256 KiB 截断标记；截断提示由正文自带的 "... [truncated]" 承担。 */
   artifactTruncated?: boolean
+  embedded?: boolean
 }) {
   const hasJson = jsonData !== undefined && jsonData !== null
   const hasMarkdown = Boolean(markdown && markdown.trim())
@@ -848,7 +850,7 @@ export function InspectionArtifactViewer({
   }
 
   return (
-    <div className="space-y-2.5 rounded-lg border bg-background/50 p-3">
+    <div className={embedded ? "space-y-3 border-t pt-3" : "space-y-3 rounded-lg border bg-card p-3.5"}>
       <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs font-semibold text-foreground">巡检产物</span>
@@ -955,7 +957,7 @@ export function InspectionArtifactViewer({
               <div
                 role="status"
                 data-artifact-state="missing"
-                className="rounded-md border border-warning/40 bg-warning/5 px-3.5 py-2.5 text-xs leading-relaxed text-foreground"
+                className="rounded-md bg-warning/10 px-3.5 py-2.5 text-xs leading-relaxed text-foreground"
               >
                 {artifactDisplay.notice}
               </div>
@@ -972,13 +974,13 @@ export function InspectionArtifactViewer({
             <>
               <InspectionChartsSection charts={charts} />
               {visualProse && (
-                <div className="rounded-md border bg-background px-3.5 py-2.5 text-xs">
+                <div className="rounded-md bg-muted/20 px-3.5 py-2.5 text-xs">
                   <Markdown content={visualProse} variant="compact" />
                 </div>
               )}
               {hasJson && <DynamicJsonNode data={jsonData} />}
               {!visualProse && !hasJson && rawOutput && (
-                <pre className="max-h-72 overflow-auto rounded-md border bg-background p-2.5 font-mono text-2xs text-foreground">
+                <pre className="max-h-72 overflow-auto rounded-md bg-muted/35 p-2.5 font-mono text-2xs text-foreground">
                   {rawOutput}
                 </pre>
               )}
@@ -988,13 +990,13 @@ export function InspectionArtifactViewer({
       )}
 
       {view === "markdown" && hasMarkdown && (
-        <div className="rounded-md border bg-background px-3.5 py-2.5 text-xs">
+        <div className="rounded-md bg-muted/20 px-3.5 py-2.5 text-xs">
           <Markdown content={markdown || ""} variant="compact" />
         </div>
       )}
 
       {view === "json" && hasJson && (
-        <pre className="max-h-96 overflow-auto rounded-md border bg-background p-3 font-mono text-2xs leading-relaxed text-foreground">
+        <pre className="max-h-96 overflow-auto rounded-md bg-muted/35 p-3 font-mono text-2xs leading-relaxed text-foreground">
           {prettyJson}
         </pre>
       )}
@@ -1004,7 +1006,7 @@ export function InspectionArtifactViewer({
           <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
             查看原始命令 / 模型输出
           </summary>
-          <pre className="mt-2 max-h-60 overflow-auto rounded-md border bg-background p-2.5 font-mono text-2xs text-foreground">
+          <pre className="mt-2 max-h-60 overflow-auto rounded-md bg-muted/35 p-2.5 font-mono text-2xs text-foreground">
             {rawOutput}
           </pre>
         </details>

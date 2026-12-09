@@ -1,9 +1,10 @@
 "use client"
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react"
-import { resolveFleetInspectionSkills, type MonitorAssetFocus } from "@/lib/agent-monitor"
+import type { MonitorAssetFocus } from "@/lib/agent-monitor"
 import type { Session, Target } from "@/lib/client"
 import type { TargetTab } from "@/lib/console-views"
+import { runFleetHealthInspection } from "@/lib/fleet-inspection"
 import {
   formatResourceSnapshotAttentionDetail,
   formatResourceSnapshotAttentionTooltip,
@@ -23,7 +24,6 @@ import {
   formatBytesCompact,
   formatPercent,
   formatRateBytes,
-  triggerMonitorRun,
   type MonitorHistoryData,
   type MonitorOverviewData,
   type MonitorRange,
@@ -138,11 +138,11 @@ function FleetTrendChart({ data }: { data: MonitorOverviewData }) {
         </span>
       </div>
       {!hasAny ? (
-        <div className="flex h-40 items-center justify-center rounded-md border border-dashed text-xs text-muted-foreground">
+        <div className="flex h-40 items-center justify-center rounded-md bg-muted/25 text-xs text-muted-foreground">
           所选时间窗内暂无时序样本。点击上方「采集全部资源」或配置定时任务后即可生成趋势曲线。
         </div>
       ) : (
-        <svg viewBox={`0 0 ${width} ${height}`} className="h-44 w-full overflow-visible rounded-md border bg-background/60 p-2">
+        <svg viewBox={`0 0 ${width} ${height}`} className="h-44 w-full overflow-visible rounded-md bg-muted/25 p-2">
           {[0, 50, 100].map((mark) => {
             const y = padTop + plotH - (mark / 100) * plotH
             return (
@@ -205,7 +205,7 @@ function MiniSparkline({
     .join(" ")
 
   return (
-    <div className="rounded-md border bg-card p-3">
+    <div className="rounded-md bg-muted/30 p-3">
       <div className="flex items-center justify-between gap-2 text-xs">
         <span className="font-medium text-foreground">{label}</span>
         <span className="font-mono text-muted-foreground">
@@ -302,7 +302,7 @@ function AssetDetailDrawer({
   const containers = Array.isArray(details.containers) ? (details.containers as Record<string, unknown>[]) : []
 
   return (
-    <div className="space-y-4 rounded-lg border bg-muted/20 p-4">
+    <div className="space-y-4 rounded-lg bg-muted/20 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -334,7 +334,7 @@ function AssetDetailDrawer({
 
       {error && <StatusBanner tone="error">{error}</StatusBanner>}
       {resource.issues && resource.issues.length > 0 && (
-        <div className="space-y-1.5 rounded-md border border-warning/40 bg-warning/5 px-3 py-2.5 text-xs">
+        <div className="space-y-1.5 rounded-md bg-warning/10 px-3 py-2.5 text-xs">
           <div className="font-semibold text-foreground">当前巡检提醒（{resource.issues.length} 项）</div>
           <ul className="space-y-1.5">
             {resource.issues.map((issue, idx) => {
@@ -373,7 +373,7 @@ function AssetDetailDrawer({
           {mounts.length > 0 && (
             <div className="space-y-1.5">
               <h5 className="text-xs font-semibold text-foreground">文件系统挂载点 ({mounts.length})</h5>
-              <Table wrapperClassName="rounded-md border bg-card">
+              <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>挂载点</TableHead>
@@ -401,7 +401,7 @@ function AssetDetailDrawer({
           {disks.length > 0 && (
             <div className="space-y-1.5">
               <h5 className="text-xs font-semibold text-foreground">物理磁盘 I/O ({disks.length})</h5>
-              <Table wrapperClassName="rounded-md border bg-card">
+              <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>块设备</TableHead>
@@ -435,7 +435,7 @@ function AssetDetailDrawer({
               {networks.length > 0 && (
                 <div className="space-y-1.5">
                   <h5 className="text-xs font-semibold text-foreground">网卡实时吞吐 ({networks.length})</h5>
-                  <div className="rounded-md border bg-card p-3 text-xs space-y-1">
+                  <div className="space-y-1 rounded-md bg-muted/30 p-3 text-xs">
                     {networks.map((n, idx) => (
                       <div key={String(n.device_id ?? idx)} className="flex items-center justify-between font-mono">
                         <span>{String(n.device_id ?? "")}</span>
@@ -448,7 +448,7 @@ function AssetDetailDrawer({
               {gpus.length > 0 && (
                 <div className="space-y-1.5">
                   <h5 className="text-xs font-semibold text-foreground">NVIDIA GPU ({gpus.length})</h5>
-                  <div className="rounded-md border bg-card p-3 text-xs space-y-1.5">
+                  <div className="space-y-1.5 rounded-md bg-muted/30 p-3 text-xs">
                     {gpus.map((g, idx) => (
                       <div key={String(g.uuid ?? idx)} className="flex items-center justify-between gap-2 font-mono">
                         <span className="truncate">{String(g.name || g.uuid)}</span>
@@ -556,6 +556,7 @@ export function SystemResourceMonitor({
   const [loading, setLoading] = useState(true)
   const [collecting, setCollecting] = useState(false)
   const [notice, setNotice] = useState("")
+  const [lastRunId, setLastRunId] = useState("")
   const [error, setError] = useState("")
   const [revision, setRevision] = useState(0)
   const [expandedKey, setExpandedKey] = useState<string | null>(null)
@@ -604,31 +605,19 @@ export function SystemResourceMonitor({
     if (collecting || onlineTargets.length === 0) return
     setCollecting(true)
     setNotice("")
+    setLastRunId("")
     setError("")
     try {
-      let activeSkills = skills
-      if (activeSkills.length === 0) {
-        try {
-          const fetched = await fetchPlatformSkills(session, {})
-          activeSkills = fetched.skills || []
-          setSkills(activeSkills)
-        } catch {
-          // Fall back to default core skill slugs below if skill listing is temporarily unavailable.
-        }
-      }
-      const fleetSkills = resolveFleetInspectionSkills(onlineTargets, activeSkills)
-      if (!fleetSkills.length) {
-        setError("当前没有已启用的系统巡检能力，请先在「能力中心 → 能力配置 → 能力包」启用。")
-        return
-      }
-      const targetRefs = onlineTargets.map((t) => ({ cluster: t.cluster, instance: t.instance }))
-      const res = await triggerMonitorRun(session, {
-        scope_mode: clusterFilter ? "targets" : "all_online",
-        targets: clusterFilter ? targetRefs : undefined,
-        skills: fleetSkills,
+      const { run, skills: fleetSkills, fetchedSkills } = await runFleetHealthInspection(session, onlineTargets, {
+        cachedSkills: skills,
+        clusterFilter,
       })
+      if (skills.length === 0 && fetchedSkills.length > 0) {
+        setSkills(fetchedSkills)
+      }
+      setLastRunId(run.id)
       setNotice(
-        `全量巡检采集完成（#${res.run.id}，能力包：${fleetSkills.join("、")}）：${res.run.summary || `写入 ${res.run.metrics_written} 条指标`}`,
+        `全量巡检采集完成（#${run.id}，能力包：${fleetSkills.join("、")}）：${run.summary || `写入 ${run.metrics_written} 条指标`}`,
       )
       reload()
     } catch (err) {
@@ -685,7 +674,16 @@ export function SystemResourceMonitor({
       </div>
 
       {error && <StatusBanner tone="error">{error}</StatusBanner>}
-      {notice && <StatusBanner tone="info">{notice}</StatusBanner>}
+      {notice && (
+        <StatusBanner tone="info" className="flex flex-wrap items-center justify-between gap-2">
+          <span>{notice}</span>
+          {lastRunId && onOpenRunDetail && (
+            <Button size="sm" variant="ghost" onClick={() => onOpenRunDetail(lastRunId)}>
+              查看报告
+            </Button>
+          )}
+        </StatusBanner>
+      )}
 
       {data?.threshold_alerts && data.threshold_alerts.length > 0 && (
         <Card>
@@ -886,11 +884,11 @@ export function SystemResourceMonitor({
               </div>
 
               {filteredResources.length === 0 ? (
-                <div className="rounded-md border border-dashed py-10 text-center text-sm text-muted-foreground">
+                <p className="py-10 text-center text-sm text-muted-foreground">
                   暂无已收集的资产资源快照。请点击右上角「采集全部资源」向在线 Agent 下发首次采集任务。
-                </div>
+                </p>
               ) : (
-                <Table wrapperClassName="rounded-lg border">
+                <Table>
                   <TableHeader className="bg-muted/40">
                     <TableRow>
                       <TableHead>资产 / 所属 Agent</TableHead>

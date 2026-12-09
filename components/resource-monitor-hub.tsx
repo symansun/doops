@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react"
 import type { MonitorAssetFocus } from "@/lib/agent-monitor"
 import type { Session, Target } from "@/lib/client"
-import type { ResourceMonitorSubTab } from "@/lib/console-views"
+import type { ResourceMonitorSubTab, TargetMonitorPanel } from "@/lib/console-views"
 import { targetModeLabel } from "@/lib/gateway"
 import { AgentMonitor } from "./asset-monitor-panel"
 import { SystemResourceMonitor } from "./system-resource-monitor"
@@ -39,9 +39,11 @@ export function ResourceMonitorHub({
   targets,
   selectedTarget,
   subTab,
+  panel = "series",
   targetKey,
   clusterFilter,
   onSubTabChange,
+  onPanelChange,
   onTargetKeyChange,
   onOpenInspection,
   onOpenSituation,
@@ -53,9 +55,11 @@ export function ResourceMonitorHub({
   targets: Target[]
   selectedTarget?: Target | null
   subTab: ResourceMonitorSubTab
+  panel?: TargetMonitorPanel
   targetKey?: string
   clusterFilter?: string
   onSubTabChange: (next: ResourceMonitorSubTab, nextTargetKey?: string) => void
+  onPanelChange?: (next: TargetMonitorPanel) => void
   onTargetKeyChange: (nextTargetKey: string) => void
   onOpenInspection?: (runId?: string) => void
   onOpenSituation?: () => void
@@ -146,7 +150,7 @@ export function ResourceMonitorHub({
         />
       ) : (
         <Stack gap={4}>
-          <div className="card-surface flex flex-wrap items-center justify-between gap-3 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
             <div className="flex flex-wrap items-center gap-2">
               <label className="flex items-center gap-2 text-xs text-muted-foreground">
                 <span>监控目标 Agent</span>
@@ -193,8 +197,9 @@ export function ResourceMonitorHub({
               session={session}
               target={activeTarget}
               clusterId={clusterFilter}
+              panel={panel}
+              onPanelChange={onPanelChange}
               initialFocus={activeFocus}
-              onOpenInspection={onOpenInspection ? () => onOpenInspection() : undefined}
               onOpenSkillCenter={onOpenSkillCenter}
             />
           ) : (

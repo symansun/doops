@@ -44,6 +44,7 @@ import {
   Inline,
   Input,
   PageHeader,
+  PageSection,
   PageTabs,
   SegmentedControl,
   Select,
@@ -190,7 +191,7 @@ function UsageTrendChart({
       </div>
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        className="h-44 w-full overflow-visible rounded-md border bg-background/60 p-2"
+        className="h-44 w-full overflow-visible rounded-md bg-muted/25 p-2"
         role="img"
         aria-label={`调用趋势图，共 ${buckets.length} 个时间分桶，单桶最高 ${peak} 次`}
       >
@@ -287,7 +288,7 @@ function LoadTrendChart({
       </div>
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        className="h-44 w-full overflow-visible rounded-md border bg-background/60 p-2"
+        className="h-44 w-full overflow-visible rounded-md bg-muted/25 p-2"
         role="img"
         aria-label={`并发与排队水位趋势图，最高并发 ${peakActive}，最高排队 ${peakQueue}`}
       >
@@ -383,6 +384,7 @@ export interface PlatformMonitorPanelProps {
   onOpenTarget?: (target: Target, tab: TargetTab, operationId?: string) => void
   onOpenSituation?: () => void
   onOpenResourceMonitor?: (targetKey?: string) => void
+  onOpenAdminInstances?: () => void
   onDeployAgent?: () => void
   onRunningChange?: (running: boolean) => void
 }
@@ -395,6 +397,7 @@ export function AssetPlatformPanel({
   onOpenTarget,
   onOpenSituation,
   onOpenResourceMonitor,
+  onOpenAdminInstances,
   onDeployAgent,
   onRunningChange,
 }: PlatformMonitorPanelProps) {
@@ -1032,7 +1035,7 @@ export function AssetPlatformPanel({
                     )}
 
                     {!data.agents.length ? (
-                      <div className="rounded-lg border bg-background/50 p-4 text-sm text-muted-foreground">
+                      <div className="rounded-md bg-muted/25 p-4 text-sm text-muted-foreground">
                         <p>{isAdmin ? "当前尚无已登记的 Agent 节点。" : "当前账号暂无获授权的 Agent 节点，请联系平台管理员开通目标授权。"}</p>
                         {isAdmin && onDeployAgent && (
                           <Button size="sm" variant="primary" className="mt-3" onClick={onDeployAgent}>
@@ -1155,55 +1158,60 @@ export function AssetPlatformPanel({
 
           {tab === "agents" && (
             <Stack gap={4}>
-              <Card>
-                <CardContent className="space-y-3 p-4">
-                  <FilterBar className="justify-between">
-                    <Inline gap={2} className="flex-wrap">
-                      <SegmentedControl
-                        ariaLabel="实例显示范围"
-                        value={visibility}
-                        options={visibilityOptions}
-                        onChange={(next) => {
-                          setVisibility(next)
-                          if (quickFilter !== "all") setQuickFilter("all")
-                        }}
-                      />
-                      <SegmentedControl
-                        ariaLabel="快捷状态筛选"
-                        value={quickFilter}
-                        options={[
-                          { value: "all", label: "全部" },
-                          { value: "drifted", label: `版本漂移 (${driftedOnlineCount})` },
-                          { value: "offline", label: `离线 (${offlineTotalCount})` },
-                        ]}
-                        onChange={setQuickFilter}
-                      />
-                      <Input
-                        type="search"
-                        scale="sm"
-                        aria-label="搜索 Agent"
-                        placeholder="搜索 cluster/instance、地址、会话或 commit"
-                        value={agentQuery}
-                        onChange={(e) => setAgentQuery(e.target.value)}
-                        className="w-full sm:w-72"
-                      />
-                    </Inline>
-                    <Inline gap={2} className="flex-wrap text-xs text-muted-foreground">
-                      {versionInfo.baselineCommit && (
-                        <span className="font-mono" title={versionInfo.baselineCommit}>
-                          Gateway 基线 {versionInfo.baselineCommit.slice(0, 8)}
-                        </span>
-                      )}
-                      {isAdmin && (
-                        <a href="/console/admin?tab=instances" className="text-xs text-primary underline underline-offset-2">
-                          打开实例归档管理
-                        </a>
-                      )}
-                    </Inline>
-                  </FilterBar>
+              <FilterBar className="justify-between">
+                <Inline gap={2} className="flex-wrap">
+                  <SegmentedControl
+                    ariaLabel="实例显示范围"
+                    value={visibility}
+                    options={visibilityOptions}
+                    onChange={(next) => {
+                      setVisibility(next)
+                      if (quickFilter !== "all") setQuickFilter("all")
+                    }}
+                  />
+                  <SegmentedControl
+                    ariaLabel="快捷状态筛选"
+                    value={quickFilter}
+                    options={[
+                      { value: "all", label: "全部" },
+                      { value: "drifted", label: `版本漂移 (${driftedOnlineCount})` },
+                      { value: "offline", label: `离线 (${offlineTotalCount})` },
+                    ]}
+                    onChange={setQuickFilter}
+                  />
+                  <Input
+                    type="search"
+                    scale="sm"
+                    aria-label="搜索 Agent"
+                    placeholder="搜索 cluster/instance、地址、会话或 commit"
+                    value={agentQuery}
+                    onChange={(e) => setAgentQuery(e.target.value)}
+                    className="w-full sm:w-72"
+                  />
+                </Inline>
+                <Inline gap={2} className="flex-wrap text-xs text-muted-foreground">
+                  {versionInfo.baselineCommit && (
+                    <span className="font-mono" title={versionInfo.baselineCommit}>
+                      Gateway 基线 {versionInfo.baselineCommit.slice(0, 8)}
+                    </span>
+                  )}
+                  {isAdmin && onOpenAdminInstances && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="link"
+                      className="h-auto p-0 text-xs"
+                      onClick={onOpenAdminInstances}
+                    >
+                      打开实例归档管理
+                    </Button>
+                  )}
+                </Inline>
+              </FilterBar>
 
-                  <div className="overflow-x-auto">
-                    <Table className="min-w-full">
+              <Card>
+                <CardContent className="p-4">
+                  <Table className="min-w-full">
                       <TableHeader>
                         <TableRow>
                           <TableHead>状态与注册</TableHead>
@@ -1376,7 +1384,7 @@ export function AssetPlatformPanel({
                                         </div>
                                         <details className="text-2xs text-muted-foreground">
                                           <summary className="cursor-pointer">查看原始准入快照 JSON</summary>
-                                          <pre className="mt-1.5 max-h-40 overflow-auto rounded-md border bg-background p-2 font-mono text-foreground">
+                                          <pre className="mt-1.5 max-h-40 overflow-auto rounded-md bg-muted/35 p-2 font-mono text-foreground">
                                             {probe.snapshot.raw}
                                           </pre>
                                         </details>
@@ -1399,73 +1407,60 @@ export function AssetPlatformPanel({
                         )}
                       </TableBody>
                     </Table>
-                  </div>
                 </CardContent>
               </Card>
 
-              <Card>
-                <CardContent className="space-y-3 p-4">
-                  <div>
-                    <h2 className="text-base font-semibold text-foreground">Agent 上下线事件（{data.connection_events.length}）</h2>
-                    <p className="text-xs text-muted-foreground">所选时间窗口内持久化的隧道连接与断开记录，用于排查频繁重连或版本切换</p>
-                  </div>
-                  {!data.connection_events.length ? (
-                    <EmptyState title="所选时间范围内无上下线状态变化记录" />
-                  ) : (
-                    <DataTable
-                      columns={connectionEventColumns}
-                      data={data.connection_events}
-                      getRowId={(ev) => String(ev.id)}
-                      paginate={data.connection_events.length > 20}
-                      initialPageSize={20}
-                    />
-                  )}
-                </CardContent>
-              </Card>
+              <PageSection
+                title={`Agent 上下线事件（${data.connection_events.length}）`}
+                description="所选时间窗口内持久化的隧道连接与断开记录，用于排查频繁重连或版本切换"
+              >
+                {!data.connection_events.length ? (
+                  <EmptyState title="所选时间范围内无上下线状态变化记录" />
+                ) : (
+                  <DataTable
+                    columns={connectionEventColumns}
+                    data={data.connection_events}
+                    getRowId={(ev) => String(ev.id)}
+                    paginate={data.connection_events.length > 20}
+                    initialPageSize={20}
+                  />
+                )}
+              </PageSection>
             </Stack>
           )}
 
           {tab === "usage" && (
             <Stack gap={4}>
               <div className="grid gap-4 lg:grid-cols-2">
-                <Card>
-                  <CardContent className="space-y-3 p-4">
-                    <div>
-                      <h2 className="text-base font-semibold text-foreground">目标 Agent 使用与异常排行</h2>
-                      <p className="text-xs text-muted-foreground">按所选时间窗内调用次数与异常数排序（前 20）</p>
-                    </div>
-                    <DataTable
-                      columns={targetUsageColumns}
-                      data={data.by_target}
-                      getRowId={(row) => row.key}
-                      empty="所选范围内暂无目标调用记录"
-                    />
-                  </CardContent>
-                </Card>
+                <PageSection
+                  title="目标 Agent 使用与异常排行"
+                  description="按所选时间窗内调用次数与异常数排序（前 20）"
+                >
+                  <DataTable
+                    columns={targetUsageColumns}
+                    data={data.by_target}
+                    getRowId={(row) => row.key}
+                    empty="所选范围内暂无目标调用记录"
+                  />
+                </PageSection>
 
-                <Card>
-                  <CardContent className="space-y-3 p-4">
-                    <div>
-                      <h2 className="text-base font-semibold text-foreground">账号与令牌使用排行</h2>
-                      <p className="text-xs text-muted-foreground">
-                        {isAdmin ? "统计各账号调用次数、覆盖目标数、令牌数与大模型 Token" : "普通账号仅展示本人及自有凭据范围内的调用统计"}
-                      </p>
-                    </div>
-                    <DataTable
-                      columns={userUsageColumns}
-                      data={data.by_user}
-                      getRowId={(user) => String(user.user_id)}
-                      empty="所选范围内暂无账号活动记录"
-                    />
-                  </CardContent>
-                </Card>
+                <PageSection
+                  title="账号与令牌使用排行"
+                  description={isAdmin ? "统计各账号调用次数、覆盖目标数、令牌数与大模型 Token" : "普通账号仅展示本人及自有凭据范围内的调用统计"}
+                >
+                  <DataTable
+                    columns={userUsageColumns}
+                    data={data.by_user}
+                    getRowId={(user) => String(user.user_id)}
+                    empty="所选范围内暂无账号活动记录"
+                  />
+                </PageSection>
               </div>
 
               <div className="grid gap-4 lg:grid-cols-2">
                 <Card>
                   <CardContent className="space-y-3 p-4">
                     <h2 className="text-base font-semibold text-foreground">大模型 Token 消耗明细</h2>
-                    <div className="overflow-x-auto">
                       <Table className="min-w-full">
                         <TableHeader>
                           <TableRow>
@@ -1495,14 +1490,12 @@ export function AssetPlatformPanel({
                           )}
                         </TableBody>
                       </Table>
-                    </div>
                   </CardContent>
                 </Card>
 
                 <Card>
                   <CardContent className="space-y-3 p-4">
                     <h2 className="text-base font-semibold text-foreground">动作调用明细</h2>
-                    <div className="overflow-x-auto">
                       <Table className="min-w-full">
                         <TableHeader>
                           <TableRow>
@@ -1542,7 +1535,6 @@ export function AssetPlatformPanel({
                           )}
                         </TableBody>
                       </Table>
-                    </div>
                   </CardContent>
                 </Card>
               </div>
@@ -1619,7 +1611,6 @@ function AuditItemsTable({
     return <p className="py-6 text-center text-sm text-muted-foreground">{emptyText}</p>
   }
   return (
-    <div className="overflow-x-auto">
       <Table className="min-w-full">
         <TableHeader>
           <TableRow>
@@ -1689,7 +1680,6 @@ function AuditItemsTable({
           })}
         </TableBody>
       </Table>
-    </div>
   )
 }
 
@@ -1704,7 +1694,6 @@ function DetachedTasksTable({
     return <p className="py-6 text-center text-sm text-muted-foreground">当前没有脱离后台任务</p>
   }
   return (
-    <div className="overflow-x-auto">
       <Table className="min-w-full">
         <TableHeader>
           <TableRow>
@@ -1758,6 +1747,5 @@ function DetachedTasksTable({
           })}
         </TableBody>
       </Table>
-    </div>
   )
 }

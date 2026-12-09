@@ -43,9 +43,15 @@ export function machineTextPlan(source: string, machines: readonly TextInventory
     }
     pendingGroupLine = 0
     if (rows.length + issues.length >= 2000) { issue(line, "每批最多 2,000 条机器记录。"); break }
-    const [address, username = "", password = "", ...tail] = text.split(/\s+/u)
+    const [address, ...rest] = text.split(/\s+/u)
     if (!ipv4(address)) { issue(line, "机器行须以完整 IPv4 地址开头，分组名称单独一行。"); continue }
-    if ((username || saveLogins) && (!password || !/^[a-zA-Z_][\w.@-]{0,127}$/.test(username))) {
+    let username = "", password = "", tail = rest
+    if (rest.length > 0 && !ipv4(rest[0]) && rest[0] !== "-p" && !/^\d{1,5}$/.test(rest[0])) {
+      ;[username = "", password = "", ...tail] = rest
+      if (!password || !/^[a-zA-Z_][\w.@-]{0,127}$/.test(username)) {
+        issue(line, "可选字段依次为内网 IPv4、SSH 端口（1–65535），端口前可加 -p。"); continue
+      }
+    } else if (saveLogins) {
       issue(line, "请核对登录账号和密码，含空白的密码请使用 CSV。"); continue
     }
     let internal = "", port = 22

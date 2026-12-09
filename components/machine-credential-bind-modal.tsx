@@ -152,7 +152,7 @@ export function MachineCredentialBindModal({
       size="lg"
     >
       <form onSubmit={submit} className="space-y-4">
-        <div className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-muted/30 p-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-muted/30 p-2.5 text-xs">
           <span className="font-medium text-muted-foreground">待绑定机器：</span>
           {machines.slice(0, 8).map((m) => (
             <Badge key={m.asset_id} variant="outline" className="font-mono">

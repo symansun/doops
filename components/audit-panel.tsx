@@ -42,11 +42,13 @@ export function AuditPanel({
   target,
   sessionId,
   operationId = "",
+  embedded = false,
 }: {
   session: Session
   target: Target
   sessionId: string
   operationId?: string
+  embedded?: boolean
 }) {
   const [events, setEvents] = useState<AuditEvent[]>([])
   const [loading, setLoading] = useState(false)
@@ -172,8 +174,8 @@ export function AuditPanel({
   }, [load])
 
   return (
-    <div className="flex h-full flex-col">
-      {!operationId && (
+    <div className={embedded ? "flex flex-col gap-3" : "flex h-full flex-col"}>
+      {!operationId && !embedded && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-card/60 px-4 py-3 sm:px-6">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
@@ -190,7 +192,7 @@ export function AuditPanel({
           </Button>
         </div>
       )}
-      <FilterBar className="justify-between gap-3 rounded-none border-x-0 border-t-0 bg-card/30 px-4 py-2.5 sm:px-6">
+      <FilterBar className={embedded ? "justify-between gap-3 rounded-none border-x-0 border-t-0 bg-transparent px-0 py-2" : "justify-between gap-3 rounded-none border-x-0 border-t-0 bg-card/30 px-4 py-2.5 sm:px-6"}>
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <Select
             value={scope}
@@ -328,7 +330,7 @@ export function AuditPanel({
         </div>
       </FilterBar>
 
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+      <div className={embedded ? "min-w-0" : "flex-1 overflow-y-auto p-4 sm:p-6"}>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <p className="max-w-4xl text-sm leading-6 text-muted-foreground">
             普通用户仅查看本人记录；管理员可查看全局，凭据审计另按授权范围可见。
@@ -439,7 +441,7 @@ export function AuditPanel({
                   )}
                 </div>
                 {e.command_summary && (
-                  <div className="mt-3 rounded-md border border-border/80 bg-background/70 px-3 py-2.5 text-xs leading-6 text-foreground">
+                  <div className="mt-3 rounded-md bg-muted/25 px-3 py-2.5 text-xs leading-6 text-foreground">
                     {humanizedCmd.isInternal ? (
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-medium">{humanizedCmd.label}</span>
@@ -454,7 +456,7 @@ export function AuditPanel({
                   <StatusBanner tone="error" className="mt-3 break-words">错误：{e.error}</StatusBanner>
                 )}
                 {e.tail && (
-                  <pre className="mt-3 max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-md border border-border/70 bg-background/80 p-3 font-mono text-xs leading-6 text-foreground/85">
+                  <pre className="mt-3 max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-muted/35 p-3 font-mono text-xs leading-6 text-foreground/85">
                     {e.tail}
                   </pre>
                 )}

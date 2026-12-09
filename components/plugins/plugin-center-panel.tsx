@@ -310,44 +310,46 @@ export function PluginCenterPanel({
         }
         description="配置控制台场景、可复用能力包和外部工具服务，决定当前平台可用的运维能力。"
         actions={
-          <>
-            {canMutate && !session.demo && (
-              <>
-                <input
-                  ref={zipInputRef}
-                  type="file"
-                  accept=".zip,application/zip"
-                  aria-label="选择外部插件压缩包 (.zip)"
-                  className="sr-only"
-                  onChange={(e) => void handlePluginZipSelected(e)}
-                />
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={Boolean(busyKey)}
-                  onClick={() => zipInputRef.current?.click()}
-                >
-                  <Upload className="size-3.5" aria-hidden="true" />
-                  {busyKey === "install-zip" ? "正在安装…" : "安装插件包 (.zip)"}
-                </Button>
-              </>
-            )}
-            <Button
-              size="sm"
-              variant="default"
-              disabled={pluginStatus === "loading" || Boolean(busyKey)}
-              onClick={() => void onRefreshPlugins()}
-            >
-              <RefreshCw className={`size-3.5 ${pluginStatus === "loading" ? "animate-spin" : ""}`} aria-hidden="true" />
-              刷新
-            </Button>
-            {canMutate && (state.scenario_id !== DEFAULT_PLUGIN_SCENARIO_ID || state.customized) && (
-              <Button size="sm" variant="ghost" disabled={Boolean(busyKey)} onClick={handleResetDefaults}>
-                <RotateCcw className="size-3.5" aria-hidden="true" />
-                恢复全功能默认
+          subTab === "scenarios" ? (
+            <>
+              {canMutate && !session.demo && (
+                <>
+                  <input
+                    ref={zipInputRef}
+                    type="file"
+                    accept=".zip,application/zip"
+                    aria-label="选择外部插件压缩包 (.zip)"
+                    className="sr-only"
+                    onChange={(e) => void handlePluginZipSelected(e)}
+                  />
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={Boolean(busyKey)}
+                    onClick={() => zipInputRef.current?.click()}
+                  >
+                    <Upload className="size-3.5" aria-hidden="true" />
+                    {busyKey === "install-zip" ? "正在安装…" : "安装插件包 (.zip)"}
+                  </Button>
+                </>
+              )}
+              <Button
+                size="sm"
+                variant="default"
+                disabled={pluginStatus === "loading" || Boolean(busyKey)}
+                onClick={() => void onRefreshPlugins()}
+              >
+                <RefreshCw className={`size-3.5 ${pluginStatus === "loading" ? "animate-spin" : ""}`} aria-hidden="true" />
+                刷新
               </Button>
-            )}
-          </>
+              {canMutate && (state.scenario_id !== DEFAULT_PLUGIN_SCENARIO_ID || state.customized) && (
+                <Button size="sm" variant="ghost" disabled={Boolean(busyKey)} onClick={handleResetDefaults}>
+                  <RotateCcw className="size-3.5" aria-hidden="true" />
+                  恢复全功能默认
+                </Button>
+              )}
+            </>
+          ) : undefined
         }
       />
 
@@ -388,12 +390,6 @@ export function PluginCenterPanel({
                   重新拉取
                 </Button>
               </div>
-            </StatusBanner>
-          )}
-
-          {!isAdmin && state.supported && (
-            <StatusBanner tone="info">
-              当前账号为普通用户（只读视图）。场景配置与平台级能力由平台管理员统一配置。个人自定义能力包仍可在「能力包」页签上传和管理。
             </StatusBanner>
           )}
 
@@ -460,7 +456,7 @@ export function PluginCenterPanel({
               <CardContent className="space-y-3 text-sm">
                 <p className="text-muted-foreground">{preview.description}</p>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="rounded-md border bg-muted/30 p-3">
+                  <div className="rounded-md bg-muted/30 p-3">
                     <div className="text-xs font-medium text-muted-foreground">将新增显示（{preview.diff.show.length}）</div>
                     {preview.diff.show.length === 0 ? (
                       <p className="mt-1 text-xs text-muted-foreground">无新增能力</p>
@@ -472,7 +468,7 @@ export function PluginCenterPanel({
                       </div>
                     )}
                   </div>
-                  <div className="rounded-md border bg-muted/30 p-3">
+                  <div className="rounded-md bg-muted/30 p-3">
                     <div className="text-xs font-medium text-muted-foreground">将隐藏入口（{preview.diff.hide.length}）</div>
                     {preview.diff.hide.length === 0 ? (
                       <p className="mt-1 text-xs text-muted-foreground">无隐藏能力</p>
@@ -493,7 +489,7 @@ export function PluginCenterPanel({
                 )}
 
                 {preview.diff.affected_schedules.length > 0 && (
-                  <div className="rounded-md border border-warning/40 bg-warning/10 p-3 text-xs">
+                  <div className="rounded-md bg-warning/10 p-3 text-xs">
                     <div className="flex items-center gap-1.5 font-medium text-foreground">
                       <ShieldAlert className="size-3.5 text-warning" aria-hidden="true" />
                       关联的 {preview.diff.affected_schedules.length} 条定时巡检计划将继续运行（不会被自动停用）：
@@ -785,7 +781,7 @@ export function PluginCenterPanel({
                         </div>
 
                         {plugin.manifest_error && (
-                          <div className="rounded border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
+                          <div className="rounded-md border-l-2 border-destructive bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
                             plugin.yaml 解析失败：{plugin.manifest_error}
                           </div>
                         )}

@@ -1,4 +1,5 @@
 import rawCatalog from "./builtin-catalog.json" with { type: "json" }
+import rawBuiltinL2Manifests from "./builtin-l2-manifests.json" with { type: "json" }
 
 export type PluginTier = "builtin" | "declarative"
 export type PluginCategory = "observability" | "infrastructure" | "delivery" | "data" | "ops" | "security"
@@ -59,12 +60,14 @@ export type SkillPluginCatalogInput =
   | "website_domains"
   | "database_refs"
   | "image_refs"
+  | "image_registry_sources"
 
 export const CATALOG_INPUT_LABELS: Record<SkillPluginCatalogInput, string> = {
   website_urls: "网站 URL 清单 (DOOPS_INSPECT_URLS)",
   website_domains: "网站域名清单 (DOOPS_INSPECT_DOMAINS)",
   database_refs: "数据库元数据目录 (DOOPS_CATALOG_DATABASES)",
   image_refs: "镜像仓库目录 (DOOPS_CATALOG_IMAGES)",
+  image_registry_sources: "镜像仓库同步源 (DOOPS_IMAGE_SOURCES)",
 }
 
 export type SkillPluginCatalogFieldType = "domain" | "host" | "ip" | "port" | "label" | "enum"
@@ -334,7 +337,22 @@ export type PluginMutationRequest =
 
 export const DEFAULT_PLUGIN_SCENARIO_ID = "all-in-one"
 export const BUILTIN_PLUGIN_CATALOG = rawCatalog as BuiltinPluginCatalog
+export const BUILTIN_L2_MANIFESTS = rawBuiltinL2Manifests as unknown as readonly SkillPluginManifest[]
 export const MAX_HOME_PLUGIN_WIDGETS = 12
+
+export function builtinSkillSlugFromManifest(manifest: SkillPluginManifest): string {
+  return manifest.plugin.id.startsWith("skill.")
+    ? manifest.plugin.id.slice("skill.".length)
+    : manifest.plugin.id
+}
+
+const BUILTIN_L2_BY_SLUG = new Map<string, SkillPluginManifest>(
+  BUILTIN_L2_MANIFESTS.map((manifest) => [builtinSkillSlugFromManifest(manifest), manifest]),
+)
+
+export function findBuiltinL2ManifestBySlug(slug: string): SkillPluginManifest | null {
+  return BUILTIN_L2_BY_SLUG.get(slug.trim().toLowerCase()) ?? null
+}
 
 export const PLUGIN_CATEGORY_LABELS: Record<PluginCategory, string> = {
   observability: "巡检与监控",

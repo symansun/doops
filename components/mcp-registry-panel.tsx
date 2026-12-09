@@ -716,7 +716,7 @@ export function MCPRegistryPanel({
                               ? Object.keys(tool.input_schema.properties as Record<string, unknown>)
                               : []
                           return (
-                            <div key={tool.name} className="space-y-1 rounded-md border bg-background/70 p-2.5 text-xs">
+                            <div key={tool.name} className="space-y-1 rounded-md bg-muted/25 p-2.5 text-xs">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <code className="font-mono font-semibold text-primary">
                                   mcp_{srv.slug}_{tool.name}

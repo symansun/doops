@@ -171,7 +171,7 @@ export function ClusterAssetsPanel({ session, targets, selectedTarget, initialPa
       </div>
       <p className="text-xs text-muted-foreground">{form.namespace.trim() ? "将验证该命名空间的 Pod 列举权限。" : "将读取来源 Agent 有权列举的命名空间。"}</p>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      {preview && <div aria-label="发现结果" className="rounded-md border p-3 text-sm">
+      {preview && <div aria-label="发现结果" className="border-t pt-3 text-sm">
         <p className="font-medium">发现结果 · {preview.namespaces.length} 个命名空间</p>
         <ul className="mt-1 max-h-44 overflow-auto">{preview.namespaces.map((ns) => <li key={ns.name} className="font-mono">{ns.name}</li>)}</ul>
       </div>}

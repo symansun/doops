@@ -188,7 +188,7 @@ export function InlineCatalogManager({
           <form
             data-assist-scope="asset-entry"
             onSubmit={handleSubmit}
-            className="space-y-3 rounded-lg border bg-muted/20 p-3"
+            className="space-y-3 border-t pt-3"
           >
             <div className="font-medium text-foreground">
               {draft.id ? `编辑「${activeSchema.label}」条目` : `登记新「${activeSchema.label}」条目`}
@@ -295,7 +295,7 @@ export function InlineCatalogManager({
         )}
 
         {pendingDelete && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-danger/30 bg-danger/5 px-3 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-destructive/10 px-3 py-2">
             <span>
               确认从资产目录移除「{pendingDelete.name}」（{formatPluginCatalogAddress(activeSchema, pendingDelete)}）？不会影响线上实际服务。
             </span>
@@ -315,9 +315,9 @@ export function InlineCatalogManager({
             正在读取{activeSchema.label}…
           </p>
         ) : visibleRows.length === 0 ? (
-          <div className="rounded-md border border-dashed bg-muted/15 px-3 py-2.5 text-muted-foreground">
+          <p className="py-2 text-muted-foreground">
             尚未登记任何「{activeSchema.label}」条目。点击右上角「登记条目」并绑定到目标 Agent 后，插件执行时将自动拉取并注入 <code>{activeSchema.env_var}</code>。
-          </div>
+          </p>
         ) : (
           <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
             {visibleRows.map((row) => {
@@ -327,7 +327,7 @@ export function InlineCatalogManager({
               return (
                 <div
                   key={row.id}
-                  className="flex items-start justify-between gap-2 rounded-lg border bg-background/60 px-3 py-2"
+                  className="flex items-start justify-between gap-2 rounded-md bg-muted/25 px-3 py-2"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">

@@ -47,7 +47,7 @@ export class PluginErrorBoundary extends Component<Props, State> {
                 该异常已隔离在当前插件区域内，控制台导航、AI 助手与终端会话未受影响。
               </p>
               {this.state.message && (
-                <p className="rounded-md border bg-muted/40 px-3 py-2 font-mono text-xs text-muted-foreground">
+                <p className="rounded-md bg-muted/40 px-3 py-2 font-mono text-xs text-muted-foreground">
                   {this.state.message}
                 </p>
               )}

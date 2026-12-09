@@ -11,9 +11,13 @@ import {
   type AutomationSubTab,
   type CatalogKind,
   type ConsoleView,
+  type DatabaseCatalogSubTab,
   type DeploySection,
+  type ImageCatalogSubTab,
   type PluginCenterSubTab,
   type ResourceMonitorSubTab,
+  type SituationSubTab,
+  type TargetMonitorPanel,
   type TargetTab,
 } from "./console-views.ts"
 import type { AssetPage } from "@/components/asset-inventory"
@@ -28,6 +32,8 @@ export interface ConsoleRouteState {
   assetPage: AssetPage
   deploySection: DeploySection
   catalogKind: CatalogKind
+  catalogSub?: DatabaseCatalogSubTab
+  imageCatalogSub?: ImageCatalogSubTab
   pluginId?: string
 }
 
@@ -38,10 +44,14 @@ export const DEFAULT_ADMIN_TAB: AdminTab = "instances"
 const VALID_AREAS = new Set<AssetArea>(["apps", "plugins", "situation", "monitor", "inspection", "skills", "mcp", "board", "machines", "clusters", "systems"])
 const VALID_PLUGIN_SUBS = new Set<PluginCenterSubTab>(["scenarios", "skills", "mcp"])
 const VALID_MONITOR_SUBS = new Set<ResourceMonitorSubTab>(["fleet", "target"])
+const VALID_MONITOR_PANELS = new Set<TargetMonitorPanel>(["series", "skill"])
+const VALID_SITUATION_SUBS = new Set<SituationSubTab>(["dashboard", "topology"])
 const VALID_OVERVIEW_SUBS = new Set<AgentOverviewSubTab>(["summary"])
 const VALID_AUTOMATION_SUBS = new Set<AutomationSubTab>(["schedules", "runs", "bg"])
 const VALID_DEPLOY = new Set<DeploySection>(DEPLOY_SECTIONS.map((item) => item.id))
 const VALID_CATALOG = new Set<string>(Object.keys(assetKinds))
+const VALID_DB_CATALOG_SUBS = new Set<DatabaseCatalogSubTab>(["catalog", "compare"])
+const VALID_IMAGE_CATALOG_SUBS = new Set<ImageCatalogSubTab>(["projects", "registries", "schedules", "manual"])
 const SAFE_ID = /^[A-Za-z0-9._:-]{1,128}$/
 const SAFE_TARGET_SEG = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 const SAFE_PLUGIN_ID = /^(doops\.[a-z][a-z0-9-]{1,30}|skill\.[a-z0-9][a-z0-9-]{0,62})$/
@@ -100,6 +110,23 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
   const rawKind = params.get("kind")
   const catalogKind: CatalogKind =
     rawKind && VALID_CATALOG.has(rawKind) && rawKind !== "k8s" ? (rawKind as CatalogKind) : "database"
+  const rawCatalogSub = params.get("sub")
+  const catalogSub: DatabaseCatalogSubTab | undefined =
+    view === "catalog" &&
+    catalogKind === "database" &&
+    rawCatalogSub &&
+    VALID_DB_CATALOG_SUBS.has(rawCatalogSub as DatabaseCatalogSubTab) &&
+    rawCatalogSub !== "catalog"
+      ? (rawCatalogSub as DatabaseCatalogSubTab)
+      : undefined
+  const imageCatalogSub: ImageCatalogSubTab | undefined =
+    view === "catalog" &&
+    catalogKind === "image" &&
+    rawCatalogSub &&
+    VALID_IMAGE_CATALOG_SUBS.has(rawCatalogSub as ImageCatalogSubTab) &&
+    rawCatalogSub !== "projects"
+      ? (rawCatalogSub as ImageCatalogSubTab)
+      : undefined
 
   const rawPluginId = params.get("plugin") ?? ""
   const pluginId = SAFE_PLUGIN_ID.test(rawPluginId) ? rawPluginId : undefined
@@ -117,16 +144,28 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
       ? { section: "plugins", sub, slug }
       : { section: "plugins", sub }
   } else if (area === "situation") {
+    const rawSub = params.get("sub") as SituationSubTab | null
+    const sub: SituationSubTab | undefined = rawSub && VALID_SITUATION_SUBS.has(rawSub) && rawSub !== "dashboard" ? rawSub : undefined
     const clusterId = params.get("cluster") ?? ""
-    assetPage = SAFE_ID.test(clusterId) ? { section: "situation", clusterId } : { section: "situation" }
+    assetPage = {
+      section: "situation",
+      ...(sub ? { sub } : {}),
+      ...(SAFE_ID.test(clusterId) ? { clusterId } : {}),
+    }
   } else if (area === "monitor") {
     const rawSub = params.get("sub") as ResourceMonitorSubTab | null
     const sub: ResourceMonitorSubTab = rawSub && VALID_MONITOR_SUBS.has(rawSub) ? rawSub : "fleet"
+    const rawPanel = params.get("panel") as TargetMonitorPanel | null
+    const panel: TargetMonitorPanel | undefined =
+      sub === "target" && rawPanel && VALID_MONITOR_PANELS.has(rawPanel) && rawPanel !== "series"
+        ? rawPanel
+        : undefined
     const targetKey = params.get("target") ?? ""
     const clusterId = params.get("cluster") ?? ""
     assetPage = {
       section: "monitor",
       sub,
+      ...(panel ? { panel } : {}),
       ...(isSafeTargetKey(targetKey) ? { targetKey } : {}),
       ...(SAFE_ID.test(clusterId) ? { clusterId } : {}),
     }
@@ -164,6 +203,8 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
     assetPage,
     deploySection,
     catalogKind,
+    ...(catalogSub ? { catalogSub } : {}),
+    ...(imageCatalogSub ? { imageCatalogSub } : {}),
     ...(pluginId ? { pluginId } : {}),
   }
 }
@@ -195,6 +236,11 @@ export function buildConsoleSearch(currentSearch: string, state: ConsoleRouteSta
   } else if (state.view === "catalog") {
     next.set("view", "catalog")
     next.set("kind", state.catalogKind)
+    if (state.catalogKind === "database" && state.catalogSub === "compare") {
+      next.set("sub", "compare")
+    } else if (state.catalogKind === "image" && state.imageCatalogSub && state.imageCatalogSub !== "projects") {
+      next.set("sub", state.imageCatalogSub)
+    }
   } else if (state.view === "deploy") {
     next.set("view", "deploy")
     next.set("section", state.deploySection)
@@ -220,13 +266,23 @@ export function buildConsoleSearch(currentSearch: string, state: ConsoleRouteSta
       if (state.assetPage.sub && state.assetPage.sub !== "fleet") {
         next.set("sub", state.assetPage.sub)
       }
+      if (state.assetPage.sub === "target" && state.assetPage.panel && state.assetPage.panel !== "series") {
+        next.set("panel", state.assetPage.panel)
+      }
       if (state.assetPage.targetKey) {
         next.set("target", state.assetPage.targetKey)
       }
       if (state.assetPage.clusterId) {
         next.set("cluster", state.assetPage.clusterId)
       }
-    } else if ((state.assetPage.section === "board" || state.assetPage.section === "situation") && state.assetPage.clusterId) {
+    } else if (state.assetPage.section === "situation") {
+      if (state.assetPage.sub && state.assetPage.sub !== "dashboard") {
+        next.set("sub", state.assetPage.sub)
+      }
+      if (state.assetPage.clusterId) {
+        next.set("cluster", state.assetPage.clusterId)
+      }
+    } else if (state.assetPage.section === "board" && state.assetPage.clusterId) {
       next.set("cluster", state.assetPage.clusterId)
     } else if (state.assetPage.section === "inspection" && state.assetPage.runId) {
       next.set("run", state.assetPage.runId)
@@ -246,15 +302,28 @@ export function parseAdminTab(search: string): AdminTab {
   return raw && VALID_ADMIN_TABS.has(raw) ? (raw as AdminTab) : DEFAULT_ADMIN_TAB
 }
 
-// 只保留运行时标记（demo、role），序列化管理页签状态。
+function isSafeAdminReturnHref(raw: string): boolean {
+  return (
+    Boolean(raw) &&
+    raw.length <= 512 &&
+    raw.startsWith("/console") &&
+    !raw.startsWith("/console/admin") &&
+    !raw.includes("\\") &&
+    (raw.length === "/console".length || raw["/console".length] === "?")
+  )
+}
+
+// 只保留运行时标记（demo、role）以及安全的返回来源路径（from），序列化管理页签状态。
 export function buildAdminSearch(currentSearch: string, tab: AdminTab): string {
   const current = new URLSearchParams(currentSearch)
   const next = new URLSearchParams()
 
   const demo = current.get("demo")
   const role = current.get("role")
+  const rawFrom = (current.get("from") ?? "").trim()
   if (demo !== null) next.set("demo", demo)
   if (role !== null) next.set("role", role)
+  if (isSafeAdminReturnHref(rawFrom)) next.set("from", rawFrom)
 
   if (tab !== DEFAULT_ADMIN_TAB) next.set("tab", tab)
 
@@ -262,7 +331,37 @@ export function buildAdminSearch(currentSearch: string, tab: AdminTab): string {
   return query ? `?${query}` : ""
 }
 
-export function buildAdminRedirectUrl(currentSearch: string, adminTab?: AdminTab): string {
+export function buildAdminRedirectUrl(currentSearch: string, adminTab?: AdminTab, returnSearch?: string): string {
   const resolvedTab = adminTab ?? parseAdminTab(currentSearch)
-  return `/console/admin${buildAdminSearch(currentSearch, resolvedTab)}`
+  const adminQuery = buildAdminSearch(currentSearch, resolvedTab)
+  if (!returnSearch) {
+    return `/console/admin${adminQuery}`
+  }
+  const normalized = parseConsoleSearch(returnSearch)
+  if (normalized.view === "admin") {
+    return `/console/admin${adminQuery}`
+  }
+  const canonicalFromSearch = buildConsoleSearch(returnSearch, normalized)
+  const fromPath = `/console${canonicalFromSearch}`
+  if (fromPath === "/console") {
+    return `/console/admin${adminQuery}`
+  }
+  const params = new URLSearchParams(adminQuery)
+  params.set("from", fromPath)
+  return `/console/admin?${params.toString()}`
+}
+
+export function parseAdminReturnHref(search: string): string {
+  const params = new URLSearchParams(search)
+  const rawFrom = (params.get("from") ?? "").trim()
+  if (isSafeAdminReturnHref(rawFrom)) {
+    return rawFrom
+  }
+  const next = new URLSearchParams()
+  const demo = params.get("demo")
+  const role = params.get("role")
+  if (demo !== null) next.set("demo", demo)
+  if (role !== null) next.set("role", role)
+  const q = next.toString()
+  return q ? `/console?${q}` : "/console"
 }

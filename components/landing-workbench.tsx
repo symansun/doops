@@ -181,7 +181,7 @@ export function LandingWorkbench() {
         {active === "terminal" && (
           <div className="grid gap-3 font-mono text-xs lg:grid-cols-12">
             {/* OSC 133 Command Block */}
-            <div className="rounded-lg border border-border/70 bg-card/55 p-3 lg:col-span-6">
+            <div className="rounded-lg bg-card/55 p-3 lg:col-span-6">
               <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
                 <span className="flex items-center gap-1.5">
                   <span className="rounded bg-muted px-1.5 py-0.5 text-foreground">OSC 133 #14</span>
@@ -204,7 +204,7 @@ export function LandingWorkbench() {
             </div>
 
             {/* Inline AI Prompt (# prefix) */}
-            <div className="flex flex-col justify-between rounded-lg border border-primary/40 bg-primary/[0.06] p-3 lg:col-span-6">
+            <div className="flex flex-col justify-between rounded-lg bg-primary/[0.06] p-3 lg:col-span-6">
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2 text-2xs">
                   <span className="inline-flex items-center gap-1.5 font-sans font-medium text-foreground">
@@ -221,7 +221,7 @@ export function LandingWorkbench() {
                   为什么 payment-worker 反复重启？给出只读排查命令
                 </div>
               </div>
-              <div className="mt-2.5 flex items-center justify-between gap-2 rounded-md border border-border/75 bg-background/90 px-2.5 py-1.5">
+              <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-primary/20 pt-2.5">
                 <code className="truncate text-2xs text-foreground">
                   kubectl logs payment-worker-7c4a1-x9p2 -n payments --previous --tail=40
                 </code>
@@ -235,7 +235,7 @@ export function LandingWorkbench() {
                 </button>
               </div>
               {ranSuggestion && (
-                <div className="mt-2 rounded-md border border-success/35 bg-background/90 px-2.5 py-2 text-2xs leading-relaxed text-muted-foreground">
+                <div className="mt-2 border-t border-primary/15 pt-2 text-2xs leading-relaxed text-muted-foreground">
                   <div className="flex items-center justify-between text-success">
                     <span>✓ source=ai_suggestion · 已过敏感词与 argv 规则审计</span>
                     <span>exit 0 · 112ms</span>
@@ -269,7 +269,7 @@ export function LandingWorkbench() {
                   status: "ATTESTED",
                 },
               ].map((item) => (
-                <div key={item.step} className="rounded-lg border border-border/70 bg-card/50 p-3">
+                <div key={item.step} className="rounded-lg bg-card/50 p-3">
                   <div className="flex items-center justify-between gap-1 text-2xs">
                     <span className="font-sans font-medium text-foreground">{item.step}</span>
                     <span className="rounded bg-success/15 px-1.5 py-0.5 text-2xs text-success">
@@ -282,7 +282,7 @@ export function LandingWorkbench() {
                 </div>
               ))}
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-success/35 bg-success/[0.06] px-3.5 py-2.5 text-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-success/[0.06] px-3.5 py-2.5 text-2xs">
               <span className="inline-flex items-center gap-1.5 font-sans font-medium text-success">
                 <ShieldCheck className="size-3.5" aria-hidden="true" />
                 结构化终态回执（非模型口头声明）
@@ -297,7 +297,7 @@ export function LandingWorkbench() {
         {active === "dosql" && (
           <div className="space-y-2.5 font-mono text-xs">
             <div className="grid gap-2.5 sm:grid-cols-2">
-              <div className="rounded-lg border border-border/70 bg-card/50 p-3">
+              <div className="rounded-lg bg-card/50 p-3">
                 <div className="mb-1.5 flex items-center justify-between font-sans text-2xs font-medium text-foreground">
                   <span>Policy-as-Code 门禁 (.dosql/policy.yaml)</span>
                   <span className="font-mono text-accent">credential_mode=auto</span>
@@ -308,7 +308,7 @@ export function LandingWorkbench() {
                   <li className="text-success">✓ max_lock_timeout (5s): PASS</li>
                 </ul>
               </div>
-              <div className="rounded-lg border border-border/70 bg-card/50 p-3">
+              <div className="rounded-lg bg-card/50 p-3">
                 <div className="mb-1.5 font-sans text-2xs font-medium text-foreground">
                   哈希链版本日志 (Hash-Chained Journal)
                 </div>
@@ -330,7 +330,7 @@ export function LandingWorkbench() {
                 { name: "vm-host-resources", score: "CPU 48% · Disk 79%", util: 79, tone: "text-warning" },
                 { name: "database-health", score: "TPS 1.4k · Locks 0", util: 36, tone: "text-accent" },
               ].map((s) => (
-                <div key={s.name} className="rounded-lg border border-border/70 bg-card/50 p-3">
+                <div key={s.name} className="rounded-lg bg-card/50 p-3">
                   <div className="font-mono text-2xs text-muted-foreground">{s.name}</div>
                   <div className={`mt-1 font-mono text-xs font-medium ${s.tone}`}>{s.score}</div>
                   <div className="progress-track mt-2 h-1.5 w-full">
@@ -339,7 +339,7 @@ export function LandingWorkbench() {
                 </div>
               ))}
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-card/50 px-3.5 py-2 font-mono text-2xs text-muted-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-card/50 px-3.5 py-2 font-mono text-2xs text-muted-foreground">
               <span>
                 <span className="text-warning">△</span> vm-host /var/lib/containerd 较上次 +6.2%（79.1%），已触发 HMAC Webhook 告警
               </span>

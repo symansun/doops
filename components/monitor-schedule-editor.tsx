@@ -257,7 +257,7 @@ export function MonitorScheduleEditor({
           </Grid>
 
           {scopeChoice === "ssh_machines" && (
-            <div className="space-y-2 rounded-md border bg-muted/20 p-2.5 text-xs">
+            <div className="space-y-2 rounded-md bg-muted/25 p-2.5 text-xs">
               <p className="text-muted-foreground">
                 通过每台主机绑定的受管 SSH 凭据与中转 Agent 自动执行零 Token 脚本 Skill（如主机资源与安全基线、主机安全与合规、部署分析与自动打标）或只读 Shell 命令。
               </p>
@@ -290,7 +290,7 @@ export function MonitorScheduleEditor({
           )}
 
           {scopeChoice === "targets" && (
-            <div className="space-y-1.5 rounded-md border bg-muted/20 p-2.5 text-xs">
+            <div className="space-y-1.5 rounded-md bg-muted/25 p-2.5 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
                 <span>选择目标 Agent（已选 {selectedTargetKeys.length} 个）：</span>
                 <Inline gap={2}>
@@ -347,7 +347,7 @@ export function MonitorScheduleEditor({
                 {systemSkills.map((sk) => (
                   <label
                     key={sk.slug}
-                    className="inline-flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1 text-xs"
+                    className="inline-flex items-center gap-1.5 rounded-md bg-muted/30 px-2.5 py-1 text-xs"
                   >
                     <Checkbox
                       checked={selectedSkills.includes(sk.slug)}

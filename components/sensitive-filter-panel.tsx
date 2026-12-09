@@ -313,49 +313,47 @@ export function SensitiveFilterPanel({ session }: { session: Session }) {
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>敏感词</TableHead>
+                <TableHead>适用范围</TableHead>
+                <TableHead>状态</TableHead>
+                <TableHead>更新时间</TableHead>
+                <TableHead className="text-right">操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rules.length === 0 ? (
                 <TableRow>
-                  <TableHead>敏感词</TableHead>
-                  <TableHead>适用范围</TableHead>
-                  <TableHead>状态</TableHead>
-                  <TableHead>更新时间</TableHead>
-                  <TableHead className="text-right">操作</TableHead>
+                  <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
+                    {view.rules.length === 0 ? "还没有敏感词规则" : "没有匹配的规则"}
+                  </TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rules.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
-                      {view.rules.length === 0 ? "还没有敏感词规则" : "没有匹配的规则"}
-                    </TableCell>
-                  </TableRow>
-                ) : rules.map((rule) => (
-                  <TableRow key={rule.id}>
-                    <TableCell className="font-mono text-xs">{rule.text}</TableCell>
-                    <TableCell><Badge variant="outline">{sensitiveScopeLabel(rule.scope)}</Badge></TableCell>
-                    <TableCell>
-                      <Badge variant={rule.enabled ? "success" : "default"}>{rule.enabled ? "已启用" : "已停用"}</Badge>
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{fmtTime(rule.updated_at || rule.created_at)}</TableCell>
-                    <TableCell>
-                      <div className="flex justify-end gap-1">
-                        <Button onClick={() => toggle(rule)} disabled={busy} variant="ghost" size="sm">
-                          {rule.enabled ? <BanIcon className="size-4" /> : <CheckIcon className="size-4" />}
-                          {rule.enabled ? "停用" : "启用"}
-                        </Button>
-                        <Button onClick={() => removeRule(rule)} disabled={busy} variant="danger-outline" size="sm">
-                          <TrashIcon className="size-4" />
-                          删除
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+              ) : rules.map((rule) => (
+                <TableRow key={rule.id}>
+                  <TableCell className="font-mono text-xs">{rule.text}</TableCell>
+                  <TableCell><Badge variant="outline">{sensitiveScopeLabel(rule.scope)}</Badge></TableCell>
+                  <TableCell>
+                    <Badge variant={rule.enabled ? "success" : "default"}>{rule.enabled ? "已启用" : "已停用"}</Badge>
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{fmtTime(rule.updated_at || rule.created_at)}</TableCell>
+                  <TableCell>
+                    <div className="flex justify-end gap-1">
+                      <Button onClick={() => toggle(rule)} disabled={busy} variant="ghost" size="sm">
+                        {rule.enabled ? <BanIcon className="size-4" /> : <CheckIcon className="size-4" />}
+                        {rule.enabled ? "停用" : "启用"}
+                      </Button>
+                      <Button onClick={() => removeRule(rule)} disabled={busy} variant="danger-outline" size="sm">
+                        <TrashIcon className="size-4" />
+                        删除
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         </section>
 
         <section className="rounded-lg border bg-card">
@@ -438,41 +436,39 @@ export function SensitiveFilterPanel({ session }: { session: Session }) {
             </Button>
           </div>
 
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>类型</TableHead>
+                <TableHead>对象</TableHead>
+                <TableHead>创建时间</TableHead>
+                <TableHead className="text-right">操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {whitelist.length === 0 ? (
                 <TableRow>
-                  <TableHead>类型</TableHead>
-                  <TableHead>对象</TableHead>
-                  <TableHead>创建时间</TableHead>
-                  <TableHead className="text-right">操作</TableHead>
+                  <TableCell colSpan={4} className="py-8 text-center text-muted-foreground">
+                    {view.whitelist.length === 0 ? "还没有白名单" : "没有匹配的白名单"}
+                  </TableCell>
                 </TableRow>
-              </TableHeader>
-              <TableBody>
-                {whitelist.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={4} className="py-8 text-center text-muted-foreground">
-                      {view.whitelist.length === 0 ? "还没有白名单" : "没有匹配的白名单"}
-                    </TableCell>
-                  </TableRow>
-                ) : whitelist.map((entry, index) => (
-                  <TableRow key={entry.kind + "-" + (entry.user_id || entry.cluster + "/" + (entry.instance || "*")) + "-" + index}>
-                    <TableCell><Badge variant={entry.kind === "user" ? "primary" : "outline"}>{entry.kind === "user" ? "用户" : "目标"}</Badge></TableCell>
-                    <TableCell className="text-xs">{sensitiveWhitelistLabel(entry)}</TableCell>
-                    <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{fmtTime(entry.created_at)}</TableCell>
-                    <TableCell>
-                      <div className="flex justify-end">
-                        <Button onClick={() => removeWhitelist(entry)} disabled={busy} variant="danger-outline" size="sm">
-                          <TrashIcon className="size-4" />
-                          删除
-                        </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+              ) : whitelist.map((entry, index) => (
+                <TableRow key={entry.kind + "-" + (entry.user_id || entry.cluster + "/" + (entry.instance || "*")) + "-" + index}>
+                  <TableCell><Badge variant={entry.kind === "user" ? "primary" : "outline"}>{entry.kind === "user" ? "用户" : "目标"}</Badge></TableCell>
+                  <TableCell className="text-xs">{sensitiveWhitelistLabel(entry)}</TableCell>
+                  <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{fmtTime(entry.created_at)}</TableCell>
+                  <TableCell>
+                    <div className="flex justify-end">
+                      <Button onClick={() => removeWhitelist(entry)} disabled={busy} variant="danger-outline" size="sm">
+                        <TrashIcon className="size-4" />
+                        删除
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         </section>
 
         {empty && (

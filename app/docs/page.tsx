@@ -78,7 +78,7 @@ export default function DocsIndexPage() {
       <section className="portal-frame relative overflow-hidden p-6 sm:p-8">
         <div aria-hidden="true" className="hero-ambient pointer-events-none absolute inset-0 opacity-70" />
         <div className="relative">
-          <div className="inline-flex flex-wrap items-center gap-2 rounded-full border border-border/75 bg-background/85 px-3 py-1 font-mono text-2xs text-muted-foreground">
+          <div className="inline-flex flex-wrap items-center gap-2 rounded-full bg-background/85 px-3 py-1 font-mono text-2xs text-muted-foreground">
             <BookOpen className="size-3.5 text-accent" aria-hidden="true" />
             <span>DoOps 配套文档中心</span>
             <span aria-hidden="true" className="text-border">·</span>
@@ -180,7 +180,7 @@ export default function DocsIndexPage() {
           <code className="font-mono text-foreground">doagent</code>：工具读写隔离、凭据 0 密文进入 Prompt、所有调用强制审计并返回结构化回执。
         </p>
         <div className="grid gap-3 md:grid-cols-3">
-          <div className="min-w-0 rounded-xl border border-border/65 bg-background/80 p-4">
+          <div className="min-w-0 rounded-xl bg-background/75 p-4">
             <div className="flex items-center gap-1.5 font-mono text-2xs font-medium text-accent">
               <Code2 className="size-3.5" aria-hidden="true" />
               IDE Agent Skill + CLI
@@ -196,7 +196,7 @@ export default function DocsIndexPage() {
               安装与接入 →
             </Link>
           </div>
-          <div className="min-w-0 rounded-xl border border-border/65 bg-background/80 p-4">
+          <div className="min-w-0 rounded-xl bg-background/75 p-4">
             <div className="flex items-center gap-1.5 font-mono text-2xs font-medium text-primary">
               <Plug className="size-3.5" aria-hidden="true" />
               读写隔离 MCP 矩阵
@@ -214,7 +214,7 @@ export default function DocsIndexPage() {
               变更与回执契约 →
             </Link>
           </div>
-          <div className="min-w-0 rounded-xl border border-border/65 bg-background/80 p-4">
+          <div className="min-w-0 rounded-xl bg-background/75 p-4">
             <div className="flex items-center gap-1.5 font-mono text-2xs font-medium text-success">
               <Terminal className="size-3.5" aria-hidden="true" />
               Gateway JSON-RPC 原语
@@ -246,7 +246,7 @@ export default function DocsIndexPage() {
         </div>
         <div className="grid gap-2.5 md:grid-cols-2">
           {CHEAT_SHEET.map((item) => (
-            <div key={item.label} className="min-w-0 rounded-lg border border-border/65 bg-background/80 p-3">
+            <div key={item.label} className="min-w-0 rounded-lg bg-background/80 p-3">
               <div className="text-2xs font-medium text-muted-foreground">{item.label}</div>
               <pre className="docs-scroll mt-1.5 overflow-x-auto font-mono text-2xs text-foreground">
                 <code>{item.cmd}</code>

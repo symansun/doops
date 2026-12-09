@@ -41,6 +41,7 @@ export function TargetSwitcher({
   isAdmin,
   onViewAll,
   needsTarget,
+  scopeHint = "active",
 }: {
   targets: Target[]
   selected: Target | null
@@ -52,6 +53,7 @@ export function TargetSwitcher({
   onViewAll?: () => void
   // 用户点了需要在线目标的功能但没有目标时，在这里就地提示。
   needsTarget?: boolean
+  scopeHint?: "active" | "workspace"
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
@@ -190,6 +192,12 @@ export function TargetSwitcher({
               </div>
             </div>
 
+            {scopeHint === "workspace" && (
+              <div className="shrink-0 border-b border-border/50 bg-muted/25 px-2.5 py-1.5 text-2xs text-muted-foreground">
+                当前为平台级视图，切换目标仅更新运维工作区上下文
+              </div>
+            )}
+
             {targets.length >= 6 && (
               <div className="shrink-0 border-b border-border/60 bg-popover px-2.5 py-2">
                 <Input
@@ -254,8 +262,15 @@ export function TargetSwitcher({
         ref={triggerRef}
         onClick={() => setOpen((v) => !v)}
         size="sm"
-        className="max-w-full"
-        title={current ? `${current.key} · ${statusLabel(current)}` : "选择 Agent 目标"}
+        variant={scopeHint === "workspace" ? "ghost" : "default"}
+        className={scopeHint === "workspace" ? "max-w-full bg-muted/40 text-muted-foreground hover:text-foreground" : "max-w-full"}
+        title={
+          current
+            ? scopeHint === "workspace"
+              ? `${current.key} · ${statusLabel(current)}（工作区默认目标，不筛选当前平台级视图）`
+              : `${current.key} · ${statusLabel(current)}`
+            : "选择 Agent 目标"
+        }
         aria-haspopup="listbox"
         aria-expanded={open}
       >
@@ -263,6 +278,9 @@ export function TargetSwitcher({
           className={`h-2 w-2 shrink-0 rounded-full ${current ? statusDot(current) : "bg-muted-foreground"}`}
           aria-hidden
         />
+        {scopeHint === "workspace" && current && (
+          <span className="hidden shrink-0 text-2xs text-muted-foreground/80 lg:inline">工作区</span>
+        )}
         <span className="max-w-32 truncate text-xs font-medium text-foreground sm:max-w-48">
           {current?.instance || "选择 Agent 目标"}
         </span>

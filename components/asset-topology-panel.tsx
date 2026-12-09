@@ -98,7 +98,7 @@ function Topology3DView({
       {
         key: "top" as const,
         title: "L3 · 业务系统与访问入口层",
-        accent: "border-accent/35 bg-accent/10",
+        accent: "bg-accent/10",
         labelColor: "text-accent",
         z: 34,
         nodes: grouped.top,
@@ -106,7 +106,7 @@ function Topology3DView({
       {
         key: "mid" as const,
         title: "L2 · 应用服务、工作负载、Pod 与数据库运行层",
-        accent: "border-primary/35 bg-primary/10",
+        accent: "bg-primary/10",
         labelColor: "text-primary",
         z: 18,
         nodes: grouped.mid,
@@ -114,7 +114,7 @@ function Topology3DView({
       {
         key: "bottom" as const,
         title: "L1 · Kubernetes 集群、Node 与物理机/虚机承载层",
-        accent: "border-success/35 bg-success/10",
+        accent: "bg-success/10",
         labelColor: "text-success",
         z: 0,
         nodes: grouped.bottom,
@@ -174,7 +174,7 @@ function Topology3DView({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
-        className="doops-3d-stage cursor-grab select-none rounded-xl border border-primary/30 p-4 active:cursor-grabbing md:p-6"
+        className="doops-3d-stage cursor-grab select-none rounded-xl p-4 active:cursor-grabbing md:p-6"
         style={{ perspective: "1450px" }}
       >
         <div aria-hidden="true" className="doops-3d-grid-floor" />
@@ -191,7 +191,7 @@ function Topology3DView({
               className="relative"
               style={{ transformStyle: "preserve-3d", transform: `translateZ(${plane.z}px)` }}
             >
-              <div className={`doops-3d-slab rounded-xl border p-3 ${plane.accent}`}>
+              <div className={`doops-3d-slab rounded-xl p-3 ${plane.accent}`}>
                 <div className="mb-2 flex items-center justify-between gap-2 text-2xs font-medium">
                   <span className={`font-mono ${plane.labelColor}`}>{plane.title}</span>
                   <span className="font-mono text-muted-foreground">{plane.nodes.length} 节点</span>
@@ -251,7 +251,7 @@ function Topology3DView({
           </div>
           <div className="flex flex-wrap gap-1.5">
             {activeEdges.slice(0, 8).map((e) => (
-              <span key={edgeKey(e)} className="rounded border bg-card px-2 py-0.5 font-mono text-2xs text-muted-foreground">
+              <span key={edgeKey(e)} className="rounded bg-card px-2 py-0.5 font-mono text-2xs text-muted-foreground">
                 {byID.get(e.from)?.name} <span className="text-accent">{verbs[e.kind]} →</span> {byID.get(e.to)?.name}
               </span>
             ))}

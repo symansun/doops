@@ -33,7 +33,7 @@ export function AgentRunOutput({
         <p key={index} className="whitespace-pre-wrap break-words font-mono text-xs leading-5 text-muted-foreground">{note.text}</p>
       ))}
       {trace.length > 0 && (
-        <details className="group rounded-md border bg-muted/30">
+        <details className="group rounded-md bg-muted/30">
           <summary className="flex cursor-pointer list-none items-center gap-1.5 px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground">
             <ChevronRight aria-hidden="true" className="size-3.5 transition-transform group-open:rotate-90" />
             执行过程（{trace.length} 条）
@@ -45,14 +45,14 @@ export function AgentRunOutput({
         <p className="text-xs text-muted-foreground">Agent 未返回结果正文。</p>
       )}
       {shellBlocks.length > 0 && onFillTerminal && (
-        <div className="space-y-1.5 rounded-md border bg-muted/20 p-2.5">
+        <div className="space-y-1.5 border-t pt-2.5">
           <div className="flex items-center gap-1.5 text-2xs font-medium text-muted-foreground">
             <Terminal className="size-3.5 text-primary" aria-hidden="true" />
             <span>终端联动命令（点击仅预填至交互终端，按回车确认执行）</span>
           </div>
           <div className="space-y-1.5">
             {shellBlocks.map((block, idx) => (
-              <div key={`${idx}-${block.command.slice(0, 32)}`} className="flex items-start justify-between gap-2 rounded border bg-background/80 px-2.5 py-1.5">
+              <div key={`${idx}-${block.command.slice(0, 32)}`} className="flex items-start justify-between gap-2 rounded-md bg-muted/35 px-2.5 py-1.5">
                 <code className="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-2xs text-foreground">{block.command}</code>
                 <Button
                   type="button"

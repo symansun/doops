@@ -112,7 +112,6 @@ export function AgentUiPanel({
   onOpenAutomationRun,
   reconnectNonce = 0,
   onSessionChange,
-  onExecRunningChange,
 }: {
   session: Session
   target: Target
@@ -134,7 +133,6 @@ export function AgentUiPanel({
   onOpenAutomationRun?: (runId: string) => void
   reconnectNonce?: number
   onSessionChange?: (id: string) => void
-  onExecRunningChange?: (running: boolean) => void
 }) {
   const [taskDialogOpen, setTaskDialogOpen] = useState(false)
   const resourceReferences = useMemo(
@@ -155,9 +153,7 @@ export function AgentUiPanel({
     [runtime, sessionId],
   )
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
-  // 执行栏里的命令还在跑时也不能换会话：面板会重新挂载，正在执行的命令输出会丢失。
-  const [execRunning, setExecRunning] = useState(false)
-  const busy = isDoopsAgentSessionBusy(snapshot) || execRunning
+  const busy = isDoopsAgentSessionBusy(snapshot)
   const composerOptions = useMemo<ComposerHostOptions>(
     () => ({
       ...(composerPrefill ? { prefill: composerPrefill, onPrefillApplied: onComposerPrefillApplied } : {}),
@@ -175,11 +171,6 @@ export function AgentUiPanel({
     }),
     [composerPrefill, onComposerPrefillApplied, resourceReferences, busy],
   )
-  // 同时告诉外层：执行栏有命令在跑时不能切换目标。卸载时归零，避免外层一直被锁住。
-  useEffect(() => {
-    onExecRunningChange?.(execRunning)
-    return () => onExecRunningChange?.(false)
-  }, [execRunning, onExecRunningChange])
   const [workspaceArtifacts, setWorkspaceArtifacts] = useState<AgentArtifactItem[]>([])
   const [workspaceError, setWorkspaceError] = useState("")
   const [workspaceReloadTick, setWorkspaceReloadTick] = useState(0)
@@ -420,7 +411,6 @@ export function AgentUiPanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <p className="border-b border-border/60 bg-muted/20 px-3 py-1 text-2xs text-muted-foreground">提出完整运维目标并追踪执行过程。</p>
       {modelError.isModelConfigError && (
         <StatusBanner tone="warning" compact className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-none border-x-0 border-t-0 px-3 py-2">
         <span className="min-w-0 flex-1 text-xs">
@@ -694,13 +684,9 @@ export function AgentUiPanel({
       showFullscreen={false}
     />
     <AgentExecBar
-      session={session}
       target={target}
-      sessionId={sessionId}
       items={snapshot.items}
-      splitMode={splitMode || terminalOpen}
       onRunInTerminal={onRunInTerminal}
-      onRunningChange={setExecRunning}
     />
     <AgentTaskDispatchDialog
       open={taskDialogOpen}

@@ -90,8 +90,8 @@ export function WebsiteInventory({ session, target, sessionId, revision, running
   )
 
   return (
-    <section aria-label="已发布站点" className="card-surface min-w-0 p-4">
-      <header className="mb-4 flex items-center justify-between gap-3">
+    <section aria-label="已发布站点" className="min-w-0 space-y-4">
+      <header className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
           <Globe2 aria-hidden="true" className="size-5 shrink-0 text-primary" />
           <div className="min-w-0"><h2 className="text-base font-semibold">已发布站点</h2><p className="break-all text-xs text-muted-foreground">DoWeb · {cluster}/{instance}</p></div>

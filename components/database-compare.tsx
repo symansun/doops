@@ -36,6 +36,7 @@ import {
 import {
   Badge,
   Button,
+  Card,
   EmptyState,
   Input,
   Label,
@@ -312,7 +313,7 @@ export function DatabaseCompare({
 
   return (
     <section className="min-w-0 space-y-4" aria-label="数据库差异检查">
-      <div className="card-surface space-y-4 p-4">
+      <div className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -349,26 +350,26 @@ export function DatabaseCompare({
           />
         </div>
 
-        <div className="rounded-lg border border-border/60 bg-muted/25 p-3.5 space-y-3">
+        <Card className="space-y-3 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold text-foreground">对比选项与安全保护</span>
             <span className="text-xs text-muted-foreground">默认自动忽略 MySQL 5.7/8.0 整型显示宽度与自增计数噪音</span>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-border/50 bg-background px-3 py-2 text-xs">
+            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-md bg-muted/30 px-3 py-2 text-xs">
               <span>忽略表/列注释差异</span>
               <Switch checked={ignoreComments} disabled={running} onCheckedChange={setIgnoreComments} />
             </label>
-            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-border/50 bg-background px-3 py-2 text-xs">
+            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-md bg-muted/30 px-3 py-2 text-xs">
               <span>忽略字符集/排序规则</span>
               <Switch checked={ignoreCollation} disabled={running} onCheckedChange={setIgnoreCollation} />
             </label>
-            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-border/50 bg-background px-3 py-2 text-xs">
+            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-md bg-muted/30 px-3 py-2 text-xs">
               <span>高危 DDL 注释保护</span>
               <Switch checked={commentDestructive} disabled={running} onCheckedChange={setCommentDestructive} />
             </label>
-            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-md border border-border/50 bg-background px-3 py-2 text-xs">
+            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-md bg-muted/30 px-3 py-2 text-xs">
               <span>生成多余行 DELETE</span>
               <Switch checked={includeDeletes} disabled={running} onCheckedChange={setIncludeDeletes} />
             </label>
@@ -405,7 +406,7 @@ export function DatabaseCompare({
               </div>
               <div className="space-y-2">
                 {dataTables.map((row) => (
-                  <div key={row.id} className="grid gap-2 rounded-md border border-border/50 bg-background p-2.5 sm:grid-cols-12">
+                  <div key={row.id} className="grid gap-2 rounded-md bg-muted/25 p-2.5 sm:grid-cols-12">
                     <div className="sm:col-span-3">
                       <Input
                         scale="sm"
@@ -463,7 +464,7 @@ export function DatabaseCompare({
               </div>
             </div>
           )}
-        </div>
+        </Card>
 
         {error && <StatusBanner tone="error">{error}</StatusBanner>}
 
@@ -479,7 +480,7 @@ export function DatabaseCompare({
       </div>
 
       {report && (
-        <div className="card-surface space-y-4 p-4">
+        <div className="space-y-4 border-t pt-4">
           {(() => {
             const pres = verdictPresentation(report.verdict)
             return (
@@ -514,14 +515,14 @@ export function DatabaseCompare({
           )}
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
+            <div className="rounded-lg border border-border/60 bg-card p-3">
               <div className="text-xs text-muted-foreground">对比方向</div>
               <div className="mt-1 space-y-0.5 text-xs font-medium">
                 <div className="truncate font-mono">基准：{endpointDisplayName(report.source)}</div>
                 <div className="truncate font-mono">待核对：{endpointDisplayName(report.target)}</div>
               </div>
             </div>
-            <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
+            <div className="rounded-lg border border-border/60 bg-card p-3">
             <div className="text-xs text-muted-foreground">迁移状态检查</div>
               <div className="mt-1 flex items-baseline gap-2">
                 <span className="text-lg font-semibold">
@@ -532,7 +533,7 @@ export function DatabaseCompare({
                 )}
               </div>
             </div>
-            <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
+            <div className="rounded-lg border border-border/60 bg-card p-3">
               <div className="text-xs text-muted-foreground">表结构差异</div>
               <div className="mt-1 flex items-baseline gap-2">
                 <span className="text-lg font-semibold">{schemaChanges.length} 项</span>
@@ -541,7 +542,7 @@ export function DatabaseCompare({
                 )}
               </div>
             </div>
-            <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
+            <div className="rounded-lg border border-border/60 bg-card p-3">
               <div className="text-xs text-muted-foreground">配置表行级差异</div>
               <div className="mt-1 flex items-baseline gap-2">
                 <span className="text-lg font-semibold">
@@ -612,7 +613,7 @@ export function DatabaseCompare({
                   title={schemaChanges.length === 0 ? "两端表结构完全一致" : "当前风险筛选条件下无差异项"}
                 />
               ) : (
-                <Table wrapperClassName="overflow-auto rounded-lg border border-border/60">
+                <Table wrapperClassName="overflow-auto rounded-lg border border-border/60 bg-card">
                   <TableHeader className="bg-muted/40">
                     <TableRow className="hover:bg-transparent">
                       <TableHead>变更类型</TableHead>
@@ -685,7 +686,7 @@ export function DatabaseCompare({
                   {(report.migration_diff.missing_in_target?.length ?? 0) > 0 && (
                     <div className="space-y-1.5">
                       <h3 className="text-xs font-semibold text-warning">待核对环境缺失的迁移版本</h3>
-                      <Table wrapperClassName="overflow-auto rounded-lg border border-border/60">
+                      <Table wrapperClassName="overflow-auto rounded-lg border border-border/60 bg-card">
                         <TableHeader className="bg-muted/40">
                           <TableRow className="hover:bg-transparent">
                             <TableHead>版本号</TableHead>
@@ -711,7 +712,7 @@ export function DatabaseCompare({
                   {(report.migration_diff.extra_in_target?.length ?? 0) > 0 && (
                     <div className="space-y-1.5">
                       <h3 className="text-xs font-semibold text-primary">待核对环境多出的迁移版本</h3>
-                      <Table wrapperClassName="overflow-auto rounded-lg border border-border/60">
+                      <Table wrapperClassName="overflow-auto rounded-lg border border-border/60 bg-card">
                         <TableHeader className="bg-muted/40">
                           <TableRow className="hover:bg-transparent">
                             <TableHead>版本号</TableHead>
@@ -761,7 +762,7 @@ export function DatabaseCompare({
                 />
               ) : (
                 report.data_diffs!.map((td) => (
-                  <div key={td.table} className="space-y-2 rounded-lg border border-border/60 p-3">
+                  <Card key={td.table} className="space-y-2 p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-sm font-semibold">{td.table}</span>
@@ -781,7 +782,7 @@ export function DatabaseCompare({
                     {td.identical ? (
                       <p className="text-xs text-success">该表所有已对比列的数据与基准环境一致。</p>
                     ) : (
-                      <Table wrapperClassName="overflow-auto rounded-lg border border-border/60">
+                      <Table>
                         <TableHeader className="bg-muted/40">
                           <TableRow className="hover:bg-transparent">
                             <TableHead>差异类型</TableHead>
@@ -815,7 +816,7 @@ export function DatabaseCompare({
                         </TableBody>
                       </Table>
                     )}
-                  </div>
+                  </Card>
                 ))
               )}
             </div>
@@ -876,7 +877,7 @@ function EndpointCard({
   }
 
   return (
-    <div className="space-y-3 rounded-lg border border-border/70 bg-background p-3.5">
+    <Card className="space-y-3 p-3.5">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold">{title}</h3>
@@ -974,6 +975,6 @@ function EndpointCard({
           )}
         </div>
       )}
-    </div>
+    </Card>
   )
 }

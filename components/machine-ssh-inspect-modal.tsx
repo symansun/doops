@@ -8,6 +8,7 @@ import {
   triggerMonitorRun,
   type MonitorRunRecord,
 } from "@/lib/monitor-engine"
+import { BUILTIN_L2_MANIFESTS, builtinSkillSlugFromManifest } from "@/lib/plugins/types"
 import { Badge, Button, Checkbox, Input, Modal, Select, StatusBanner } from "./ui"
 
 export type MachineSSHInspectTarget = {
@@ -18,23 +19,25 @@ export type MachineSSHInspectTarget = {
   instance?: string
 }
 
-const SSH_SKILL_OPTIONS = [
-  {
-    slug: "inspect-host",
-    label: "主机资源与安全基线巡检",
-    description: "零 Token 采集 CPU、内存、去重磁盘、I/O 延迟、网卡、Top 进程与 M1–M8 内核基线",
-  },
-  {
-    slug: "host-security",
-    label: "主机安全与合规治理巡检",
-    description: "零 Token 检测可疑进程、SSH 配置合规、异常代理端口与系统安全更新",
-  },
-  {
-    slug: "machine-workload-discovery",
-    label: "机器部署分析与自动打标",
-    description: "零 Token 识别运行服务、容器、Web 站点与技术栈指纹",
-  },
-] as const
+const SSH_SKILL_OPTIONS = BUILTIN_L2_MANIFESTS
+  .filter((manifest) => {
+    if (manifest.plugin.opt_in) return false
+    const modes = manifest.capabilities?.target_modes ?? []
+    if (!modes.includes("linux")) return false
+    if ((manifest.capabilities?.catalog_inputs?.length ?? 0) > 0) return false
+    if ((manifest.capabilities?.requires_mcp ?? []).includes("dosql")) return false
+    return (manifest.ui.presets ?? []).some((preset) => preset.mode === "script")
+  })
+  .map((manifest) => ({
+    slug: builtinSkillSlugFromManifest(manifest),
+    label: manifest.plugin.name,
+    description: manifest.plugin.description ?? "",
+  }))
+
+const DEFAULT_SSH_SKILL_SLUGS = (() => {
+  const primary = SSH_SKILL_OPTIONS.find((opt) => opt.slug.endsWith("-host")) ?? SSH_SKILL_OPTIONS[0]
+  return primary ? [primary.slug] : []
+})()
 
 export function MachineSSHInspectModal({
   open,
@@ -49,7 +52,7 @@ export function MachineSSHInspectModal({
   onClose: () => void
   onCompleted: (notice: string, run?: MonitorRunRecord) => void
 }) {
-  const [selectedSkills, setSelectedSkills] = useState<string[]>(["inspect-host"])
+  const [selectedSkills, setSelectedSkills] = useState<string[]>(DEFAULT_SSH_SKILL_SLUGS)
   const [createSchedule, setCreateSchedule] = useState(false)
   const [scheduleName, setScheduleName] = useState("")
   const [intervalSeconds, setIntervalSeconds] = useState(86400)
@@ -58,7 +61,7 @@ export function MachineSSHInspectModal({
 
   useEffect(() => {
     if (!open) return
-    setSelectedSkills(["inspect-host"])
+    setSelectedSkills(DEFAULT_SSH_SKILL_SLUGS)
     setCreateSchedule(false)
     setScheduleName(
       machines.length === 1
@@ -145,7 +148,7 @@ export function MachineSSHInspectModal({
             {SSH_SKILL_OPTIONS.map((opt) => (
               <label
                 key={opt.slug}
-                className="flex cursor-pointer items-start gap-2 rounded-md border bg-background p-2.5 text-xs"
+                className="flex cursor-pointer items-start gap-2 rounded-md bg-muted/25 p-2.5 text-xs hover:bg-muted/45"
               >
                 <Checkbox
                   checked={selectedSkills.includes(opt.slug)}
@@ -169,7 +172,7 @@ export function MachineSSHInspectModal({
         </label>
 
         {createSchedule && (
-          <div className="space-y-3 rounded-md border bg-muted/20 p-3">
+          <div className="space-y-3 border-l-2 border-border/70 pl-3">
             <label className="block space-y-1 text-xs">
               <span className="text-muted-foreground">定时计划名称</span>
               <Input

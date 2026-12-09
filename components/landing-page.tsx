@@ -195,7 +195,7 @@ const FAQS = [
   },
 ]
 
-function CopyBlock({ code }: { code: string }) {
+function CopyBlock({ code, embedded = false }: { code: string; embedded?: boolean }) {
   const [copied, setCopied] = useState(false)
   function copy() {
     navigator.clipboard?.writeText(code).then(() => {
@@ -204,7 +204,7 @@ function CopyBlock({ code }: { code: string }) {
     })
   }
   return (
-    <div className="code-surface group relative overflow-hidden">
+    <div className={embedded ? "group relative overflow-hidden rounded-lg bg-background/80" : "code-surface group relative overflow-hidden"}>
       <pre className="docs-scroll overflow-x-auto px-4 py-3.5 pr-20 font-mono text-xs leading-relaxed text-foreground/95">
         {code}
       </pre>
@@ -212,7 +212,7 @@ function CopyBlock({ code }: { code: string }) {
         type="button"
         onClick={copy}
         aria-label="复制命令"
-        className="absolute right-2.5 top-2.5 inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-card/90 px-2 py-1 text-2xs text-muted-foreground transition-colors hover:border-primary/45 hover:text-foreground"
+        className="absolute right-2.5 top-2.5 inline-flex cursor-pointer items-center gap-1 rounded-md bg-muted/80 px-2 py-1 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       >
         {copied ? (
           <>
@@ -311,7 +311,7 @@ export function LandingPage() {
           {/* Sleek Single-Line Quick-Copy Command Pill (steady width across tab switches) */}
           <div className="mx-auto mt-5 flex w-full max-w-4xl justify-center">
             <div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-border/75 bg-card/70 px-2.5 py-1.5 shadow-lg backdrop-blur sm:flex-nowrap">
-              <div className="flex shrink-0 items-center gap-0.5 rounded-lg bg-background/80 p-0.5">
+              <div className="flex shrink-0 items-center gap-0.5 border-r border-border/60 pr-2">
                 {HERO_SNIPPETS.map((s) => (
                   <button
                     key={s.id}
@@ -338,7 +338,7 @@ export function LandingPage() {
                 type="button"
                 onClick={copyHeroSnippet}
                 aria-label="复制命令"
-                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-border/70 bg-background/85 px-2 py-1 text-2xs text-muted-foreground transition-colors hover:border-primary/45 hover:text-foreground"
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-muted/70 px-2 py-1 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               >
                 {heroCopied ? (
                   <>
@@ -451,7 +451,7 @@ export function LandingPage() {
                   { k: "IDE 协同", v: "项目级 SKILL.md 固化团队 SOP" },
                   { k: "工作区同步", v: "COS 快照 / Git HTTP 双向 push & pull" },
                 ].map((chip) => (
-                  <div key={chip.k} className="rounded-lg border border-border/60 bg-background/70 p-3">
+                  <div key={chip.k} className="rounded-lg bg-background/70 p-3">
                     <div className="font-mono text-2xs font-medium text-foreground">{chip.k}</div>
                     <div className="mt-1 text-2xs text-muted-foreground">{chip.v}</div>
                   </div>
@@ -479,7 +479,7 @@ export function LandingPage() {
                   、策略门禁与哈希链版本日志。
                 </p>
               </div>
-              <div className="mt-5 rounded-lg border border-border/65 bg-background/80 p-3 font-mono text-2xs text-muted-foreground">
+              <div className="mt-5 rounded-lg bg-background/80 p-3 font-mono text-2xs text-muted-foreground">
                 <div className="text-accent">$ doops sql --mode migrate</div>
                 <div className="mt-1 text-success">✓ .dosql/policy.yaml passed</div>
                 <div className="text-foreground/85">✓ credential_mode=auto (0 secrets)</div>
@@ -508,7 +508,7 @@ export function LandingPage() {
                 </p>
               </div>
               <div className="mt-5 space-y-3">
-                <div className="space-y-2 rounded-lg border border-border/65 bg-background/80 p-3 font-mono text-2xs">
+                <div className="space-y-2 rounded-lg bg-background/80 p-3 font-mono text-2xs">
                   {[
                     { k: "k8s-cluster", val: "12/12", pct: 92, cls: "text-success" },
                     { k: "vm-disk-io", val: "79%", pct: 79, cls: "text-warning" },
@@ -557,7 +557,7 @@ export function LandingPage() {
                 </p>
               </div>
               <div className="mt-5 space-y-3">
-                <div className="rounded-lg border border-border/65 bg-background/80 px-3.5 py-2.5 font-mono text-2xs text-muted-foreground">
+                <div className="rounded-lg bg-background/80 px-3.5 py-2.5 font-mono text-2xs text-muted-foreground">
                   <span className="text-success">✓ ATTESTED</span> release=checkout rev=18 · Pods 3/3 Ready · image=@sha256:9d4a…e21c
                 </div>
                 <div className="grid gap-2.5 sm:grid-cols-3">
@@ -566,7 +566,7 @@ export function LandingPage() {
                     { k: "BuildKit & Harbor", v: "按不可变 sha256 digest 构建与同步" },
                     { k: "Agent 自升级", v: "独立 Job 备份 → 核验 commit → 失败回滚" },
                   ].map((chip) => (
-                    <div key={chip.k} className="rounded-lg border border-border/60 bg-background/70 p-3">
+                    <div key={chip.k} className="rounded-lg bg-background/70 p-3">
                       <div className="font-mono text-2xs font-medium text-foreground">{chip.k}</div>
                       <div className="mt-1 text-2xs text-muted-foreground">{chip.v}</div>
                     </div>
@@ -594,7 +594,7 @@ export function LandingPage() {
                   、平滑 reload、健康检查与失败回滚；支持动态反向代理路由治理。
                 </p>
               </div>
-              <div className="mt-5 space-y-2 rounded-lg border border-border/65 bg-background/80 p-3 font-mono text-2xs">
+              <div className="mt-5 space-y-2 rounded-lg bg-background/80 p-3 font-mono text-2xs">
                 <div className="flex items-center justify-between text-muted-foreground">
                   <span>site: app.example.com</span>
                   <span className="text-success">HTTP 200</span>
@@ -637,7 +637,7 @@ export function LandingPage() {
                 </p>
               </div>
               <div className="mt-5 space-y-3">
-                <div className="grid grid-cols-5 gap-1.5 rounded-lg border border-border/65 bg-background/80 p-2.5 font-mono text-2xs">
+                <div className="grid grid-cols-5 gap-1.5 font-mono text-2xs">
                   {[
                     { n: "01", s: "create" },
                     { n: "02", s: "stage" },
@@ -647,10 +647,10 @@ export function LandingPage() {
                   ].map((st, idx) => (
                     <div
                       key={st.s}
-                      className={`rounded-md border px-2 py-1.5 text-center ${
+                      className={`rounded-md px-2 py-1.5 text-center ${
                         idx === 4
-                          ? "border-success/40 bg-success/10 text-success"
-                          : "border-border/60 bg-card/65 text-foreground/90"
+                          ? "bg-success/15 text-success"
+                          : "bg-background/75 text-foreground/90"
                       }`}
                     >
                       <div className="text-2xs text-muted-foreground">{st.n}</div>
@@ -669,7 +669,7 @@ export function LandingPage() {
                     return (
                       <span
                         key={tag.text}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-background/75 px-3 py-1 text-foreground/90"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-background/75 px-3 py-1 text-foreground/90"
                       >
                         <Icon className="size-3 text-accent" aria-hidden="true" />
                         {tag.text}
@@ -823,7 +823,7 @@ export function LandingPage() {
                 {activeTrack.steps.map((st) => (
                   <div key={st.label} className="space-y-2">
                     <div className="text-xs font-medium text-foreground/90">{st.label}</div>
-                    <CopyBlock code={st.code} />
+                    <CopyBlock code={st.code} embedded />
                   </div>
                 ))}
               </div>

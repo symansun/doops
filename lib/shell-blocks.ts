@@ -67,20 +67,14 @@ function normalizeShellCommand(body: string, language: string): string {
   return commands.join("\n").trim()
 }
 
-export type AgentExecBarDisplayMode = "hidden" | "toggle" | "panel"
+export type AgentExecBarDisplayMode = "hidden" | "panel"
 
-// agentExecBarDisplayMode 决定 AI 助手底部执行栏的展示形态：
-// - 分栏模式（与左侧交互终端同屏）在没有建议命令且未展开手动区时完全隐藏，避免和左侧终端并存冗余“执行命令”按钮；
-// - 独立「AI 助手」页签保留折叠态的“执行命令”入口。
+// agentExecBarDisplayMode 决定 AI 助手底部建议命令栏的展示形态：
+// 已移除内联手动命令输入框与「执行命令」折叠入口，仅当助手回复包含建议命令块时展示。
 export function agentExecBarDisplayMode(state: {
-  splitMode: boolean
-  open: boolean
   blockCount: number
 }): AgentExecBarDisplayMode {
-  if (!state.open && state.blockCount === 0) {
-    return state.splitMode ? "hidden" : "toggle"
-  }
-  return "panel"
+  return state.blockCount > 0 ? "panel" : "hidden"
 }
 
 // latestAssistantShellBlocks 取最近一条已完成助手消息里的 shell 代码块，去重。

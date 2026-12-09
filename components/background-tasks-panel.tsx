@@ -555,7 +555,7 @@ export function BackgroundTasksPanel({
               </label>
 
               {composerPreview && (
-                <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-3 py-1.5 text-xs">
+                <div className="flex flex-wrap items-center gap-2 rounded-md bg-muted/30 px-3 py-1.5 text-xs">
                   <span className="text-muted-foreground">识别摘要：</span>
                   <span className="font-medium text-foreground">{composerPreview.title}</span>
                   <Badge variant="outline">{composerPreview.category}</Badge>
@@ -826,7 +826,7 @@ export function BackgroundTasksPanel({
               {detail && detailParsed && (
                 <>
                   {/* 结构化执行内容解析 */}
-                  <div className="space-y-2.5 rounded-md border bg-muted/25 p-3">
+                  <div className="space-y-2.5 border-t pt-3">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-2xs text-muted-foreground">
                       <span className="font-medium text-foreground">执行内容解析</span>
                       <span className="font-mono">
@@ -885,7 +885,7 @@ export function BackgroundTasksPanel({
                           {detailParsed.envVars.map((ev, i) => (
                             <div
                               key={`${ev.key}-${i}`}
-                              className="flex min-w-0 items-baseline justify-between gap-2 rounded border border-border/60 bg-background/60 px-2 py-1 text-2xs"
+                              className="flex min-w-0 items-baseline justify-between gap-2 rounded-md bg-muted/30 px-2 py-1 text-2xs"
                             >
                               <span className="shrink-0 font-mono text-muted-foreground">{ev.key}</span>
                               <span className="min-w-0 truncate text-right font-mono text-foreground" title={ev.displayValue}>
@@ -921,7 +921,7 @@ export function BackgroundTasksPanel({
                               注：Gateway 审计摘要最多保留 512 字节，该命令可能已截断，重新填入前请核对完整命令。
                             </p>
                           )}
-                          <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded border bg-background/80 p-2 font-mono text-2xs text-foreground">
+                          <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted/35 p-2 font-mono text-2xs text-foreground">
                             {detail.command_summary}
                           </pre>
                         </div>
@@ -1024,7 +1024,7 @@ export function BackgroundTasksPanel({
                   </div>
                   <pre
                     ref={outputRef}
-                    className={`max-h-96 overflow-auto rounded-md border bg-background/80 p-3 font-mono text-xs leading-relaxed text-foreground ${
+                    className={`max-h-96 overflow-auto rounded-md bg-muted/35 p-3 font-mono text-xs leading-relaxed text-foreground ${
                       wrapOutput ? "whitespace-pre-wrap break-all" : "whitespace-pre"
                     }`}
                   >

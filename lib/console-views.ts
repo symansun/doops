@@ -31,8 +31,12 @@ export const PLUGIN_TAB_PATTERN = /^plugin:skill\.[a-z0-9][a-z0-9-]{0,62}$/
 
 export type PluginCenterSubTab = "scenarios" | "skills" | "mcp"
 export type ResourceMonitorSubTab = "fleet" | "target"
+export type TargetMonitorPanel = "series" | "skill"
+export type SituationSubTab = "dashboard" | "topology"
 export type AgentOverviewSubTab = "summary"
 export type AutomationSubTab = "schedules" | "runs" | "bg"
+export type DatabaseCatalogSubTab = "catalog" | "compare"
+export type ImageCatalogSubTab = "projects" | "registries" | "schedules" | "manual"
 
 // Areas of the platform asset & observability views:
 // - "apps" is 应用看板 (gallery of enabled declarative L2 skill dashboards)
@@ -86,9 +90,9 @@ export interface ConsoleNavEntry {
   destination:
     | { view: typeof CONSOLE_HOME }
     | { view: "console"; tab: TargetTab }
-    | { view: "assets"; area: AssetArea; sub?: PluginCenterSubTab; monitorSub?: ResourceMonitorSubTab; targetKey?: string }
+    | { view: "assets"; area: AssetArea; sub?: PluginCenterSubTab; monitorSub?: ResourceMonitorSubTab; monitorPanel?: TargetMonitorPanel; situationSub?: SituationSubTab; targetKey?: string }
     | { view: "deploy"; section: DeploySection }
-    | { view: "catalog"; kind: CatalogKind }
+    | { view: "catalog"; kind: CatalogKind; sub?: DatabaseCatalogSubTab | ImageCatalogSubTab }
     | { view: "plugin"; pluginId: string }
     | { view: "admin" }
 }

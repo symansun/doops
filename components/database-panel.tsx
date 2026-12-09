@@ -9,10 +9,8 @@ import { AgentRunOutput } from "@/components/agent-run-output"
 import { Button, Input, SegmentedControl, StatusBanner, Textarea } from "./ui"
 import { DatabaseInventory, type DatabaseCandidate } from "./database-inventory"
 import { DatabaseExplorer } from "./database-explorer"
-import { DatabaseCompare } from "./database-compare"
 
 type DatabaseMode = "query" | "discover" | "plan"
-type DatabasePanelView = "manage" | "compare"
 
 const QUICK_REQUESTS: Array<{ label: string; mode: DatabaseMode; request: string }> = [
   { label: "扫描数据库实例", mode: "discover", request: "扫描当前目标集群中的数据库实例和可识别数据库，返回 database_asset_id、引擎、命名空间、服务、端口、数据库名和需要补充的凭据，不读取 Secret 值。" },
@@ -25,9 +23,10 @@ const QUICK_REQUESTS: Array<{ label: string; mode: DatabaseMode; request: string
 export function DatabasePanel({
   session,
   target,
-  targets,
   sessionId,
-  onRunningChange, initialHint,
+  onRunningChange,
+  onOpenCompare,
+  initialHint,
 }: {
   initialHint?: string
   session: Session
@@ -35,8 +34,8 @@ export function DatabasePanel({
   targets?: Target[]
   sessionId: string
   onRunningChange: (running: boolean) => void
+  onOpenCompare?: () => void
 }) {
-  const [panelView, setPanelView] = useState<DatabasePanelView>("manage")
   const [mode, setMode] = useState<DatabaseMode>("query")
   const [request, setRequest] = useState("")
   const [databaseHint, setDatabaseHint] = useState(initialHint ?? "")
@@ -130,33 +129,20 @@ export function DatabasePanel({
 
   return (
     <div className="h-full overflow-y-auto p-4">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <SegmentedControl
-          value={panelView}
-          disabled={running || sqlRunning}
-          ariaLabel="数据库工作台视角"
-          onChange={setPanelView}
-          options={[
-            { value: "manage", label: "当前目标数据库" },
-            { value: "compare", label: "数据库差异检查" },
-          ]}
-        />
+      {onOpenCompare && !selectedAsset && (
+        <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+          <Button size="sm" variant="outline" disabled={running || sqlRunning} onClick={onOpenCompare}>
+            跨环境数据库差异检查 →
+          </Button>
+        </div>
+      )}
+      <div hidden={!!selectedAsset}>
+        <DatabaseInventory session={session} target={target} sessionId={sessionId} running={running || sqlRunning} onOpen={setSelectedAsset} />
       </div>
-      {panelView === "compare" ? (
-        <DatabaseCompare
-          session={session}
-          targets={targets && targets.length > 0 ? targets : [target]}
-          defaultSourceTarget={target}
-        />
-      ) : (
-        <>
-          <div hidden={!!selectedAsset}>
-            <DatabaseInventory session={session} target={target} sessionId={sessionId} running={running || sqlRunning} onOpen={setSelectedAsset} />
-          </div>
-          {selectedAsset && <DatabaseExplorer key={selectedAsset.database_asset_id} session={session} target={target} sessionId={sessionId} asset={selectedAsset}
-            busy={running || sqlRunning} onRunningChange={(value) => { setSqlRunning(value); onRunningChange(value) }}
-            onBack={() => setSelectedAsset(null)} onQuery={openQuery} />}
-          <details className="card-surface mt-4 p-4" ref={operationsRef}>
+      {selectedAsset && <DatabaseExplorer key={selectedAsset.database_asset_id} session={session} target={target} sessionId={sessionId} asset={selectedAsset}
+        busy={running || sqlRunning} onRunningChange={(value) => { setSqlRunning(value); onRunningChange(value) }}
+        onBack={() => setSelectedAsset(null)} onQuery={openQuery} />}
+      <details className="card-surface mt-4 p-4" ref={operationsRef}>
         <summary className="cursor-pointer text-sm font-semibold">数据库操作</summary>
         <fieldset disabled={sqlRunning} className="mt-4 flex min-w-0 flex-col gap-3">
           <SegmentedControl
@@ -227,13 +213,11 @@ export function DatabasePanel({
             )}
           </div>
 
-          <section className="min-h-40 rounded-md border bg-background/60 p-3" aria-live="polite">
+          <section className="min-h-40 rounded-md bg-muted/20 p-3" aria-live="polite">
             <AgentRunOutput run={agentRun} running={running} empty="结果、journal 和 evidence 会由目标 Agent 返回，并进入统一 Gateway 审计。" />
           </section>
         </fieldset>
       </details>
-        </>
-      )}
     </div>
   )
 }

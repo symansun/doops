@@ -133,7 +133,7 @@ export function DatabaseSql({ session, target, sessionId, asset, database, crede
       )}
     </div>
     {error && <p role="alert" className="break-words text-sm text-destructive">{error}</p>}
-    {lintReport && <div aria-label="SQL 门禁预检结果" role="region" className="min-w-0 space-y-2 rounded-md border border-border/60 bg-muted/20 p-3">
+    {lintReport && <div aria-label="SQL 门禁预检结果" role="region" className="min-w-0 space-y-2 border-t border-border/60 pt-3">
       <StatusBanner tone={lintReport.policy.passed ? (lintReport.policy.warnings > 0 ? "warning" : "success") : "error"} compact>
         {lintReport.policy.passed ? "门禁预检通过" : "门禁预检拦截"} · {lintReport.statements} 条语句 · {lintReport.policy.errors} 项错误 · {lintReport.policy.warnings} 项告警
       </StatusBanner>

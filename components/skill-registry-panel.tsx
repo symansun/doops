@@ -752,7 +752,7 @@ export function SkillRegistryPanel({
                         ? "已跳过"
                         : "失败"
                 return (
-                  <div key={`${r.action || "sync"}-${r.cluster}/${r.instance}`} className="flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs">
+                  <div key={`${r.action || "sync"}-${r.cluster}/${r.instance}`} className="flex items-center gap-1.5 rounded-md bg-muted/30 px-2.5 py-1 text-xs">
                     <Badge variant={badgeVariant}>{badgeLabel}</Badge>
                     <span className="font-mono text-foreground">{r.cluster}/{r.instance}</span>
                     <span className="text-2xs text-muted-foreground">
@@ -861,6 +861,7 @@ export function SkillRegistryPanel({
                       {item.reason && <span className="text-muted-foreground">{item.reason}</span>}
                     </div>
                     <InspectionArtifactViewer
+                      embedded
                       format={item.artifact_format}
                       markdown={item.artifact_markdown}
                       jsonData={item.artifact_json}
@@ -913,8 +914,8 @@ export function SkillRegistryPanel({
                 }}
                 onDragLeave={() => setDragActive(false)}
                 onDrop={handleDrop}
-                className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border-2 border-dashed p-3.5 transition-colors ${
-                  dragActive ? "border-primary bg-primary/5" : "border-border bg-muted/20"
+                className={`flex flex-wrap items-center justify-between gap-3 rounded-lg p-3.5 transition-colors ${
+                  dragActive ? "bg-primary/10 ring-2 ring-primary/60" : "bg-muted/25"
                 }`}
               >
                 <div className="space-y-0.5 text-xs">
@@ -1044,7 +1045,7 @@ export function SkillRegistryPanel({
               </label>
 
               {/* Attached relative files */}
-              <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
+              <div className="space-y-2 border-t pt-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
                     <FileCode2 width={14} />
@@ -1055,7 +1056,7 @@ export function SkillRegistryPanel({
                 {formFiles.length > 0 && (
                   <div className="space-y-1.5">
                     {formFiles.map((f) => (
-                      <div key={f.path} className="rounded-md border bg-background p-2 text-xs">
+                      <div key={f.path} className="border-t pt-2 text-xs first:border-t-0 first:pt-0">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-mono font-medium text-foreground">{f.path}</span>
                           <div className="flex items-center gap-2">
@@ -1228,7 +1229,7 @@ export function SkillRegistryPanel({
                           {sk.description || "无简介说明，点击编辑查看完整 SKILL.md 规范。"}
                         </p>
                         {sk.ui_manifest_error && (
-                          <div className="rounded border border-warning/40 bg-warning/10 px-2 py-1 text-2xs text-warning">
+                          <div className="rounded-md border-l-2 border-warning bg-warning/10 px-2 py-1 text-2xs text-warning">
                             plugin.yaml 校验错误：{sk.ui_manifest_error}
                           </div>
                         )}
@@ -1541,13 +1542,13 @@ export function SkillRegistryPanel({
                     description="请先接入在线 Agent 或由平台管理员为当前账号授予目标 Agent 权限。"
                   />
                 ) : (
-                  <div className="max-h-64 space-y-1.5 overflow-y-auto rounded-lg border bg-muted/20 p-2">
+                  <div className="max-h-64 divide-y divide-border/50 overflow-y-auto rounded-lg bg-muted/20">
                     {bindingTargetOptions.map((item) => {
                       const checked = bindingSelected.includes(item.key)
                       return (
                         <label
                           key={item.key}
-                          className="flex cursor-pointer items-center justify-between gap-2 rounded-md border bg-background px-3 py-2 text-xs transition-colors hover:bg-muted/40"
+                          className="flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs transition-colors hover:bg-muted/40"
                         >
                           <span className="flex min-w-0 items-center gap-2.5">
                             <Checkbox
@@ -1576,7 +1577,7 @@ export function SkillRegistryPanel({
                   挂载策略已保存并触发即时同步/卸载。
                 </StatusBanner>
                 {bindingResults.length > 0 && (
-                  <div className="space-y-1.5 rounded-lg border bg-muted/20 p-2.5">
+                  <div className="divide-y divide-border/50 rounded-lg bg-muted/20">
                     {bindingResults.map((r) => {
                       const variant =
                         r.status === "ok"
@@ -1599,7 +1600,7 @@ export function SkillRegistryPanel({
                       return (
                         <div
                           key={`modal-${r.action || "sync"}-${r.cluster}/${r.instance}`}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background px-2.5 py-1.5 text-xs"
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
                         >
                           <span className="flex items-center gap-2">
                             <Badge variant={variant}>{label}</Badge>

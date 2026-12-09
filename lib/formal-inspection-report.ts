@@ -4,11 +4,16 @@ import {
   normalizeInspectionFindings,
   type FindingSeverity,
 } from "./inspection-scoring.ts"
+import {
+  findBuiltinL2ManifestBySlug,
+  type SkillPluginManifest,
+} from "./plugins/types.ts"
 
 export interface FormalReportInput {
   title: string
   subtitle?: string
   skillSlug?: string
+  manifest?: SkillPluginManifest | null
   targetLabel: string
   runId?: string
   collectedAt?: string
@@ -45,11 +50,69 @@ function statusPillClass(raw?: string): string {
   return "pill-muted"
 }
 
-function extractResources(artifactJson: unknown): Record<string, unknown>[] {
-  if (!artifactJson || typeof artifactJson !== "object" || Array.isArray(artifactJson)) return []
-  const raw = (artifactJson as Record<string, unknown>).resources
+interface FormalReportResourceTable {
+  title: string
+  columns: Array<{ key: string; label: string }>
+  rows: Record<string, unknown>[]
+}
+
+function asObjectRows(raw: unknown): Record<string, unknown>[] {
   if (!Array.isArray(raw)) return []
   return raw.filter((r): r is Record<string, unknown> => Boolean(r && typeof r === "object" && !Array.isArray(r)))
+}
+
+function extractResourceTables(input: FormalReportInput): FormalReportResourceTable[] {
+  const artifactJson = input.artifactJson
+  if (!artifactJson || typeof artifactJson !== "object" || Array.isArray(artifactJson)) return []
+  const obj = artifactJson as Record<string, unknown>
+  const inventory =
+    obj.inventory && typeof obj.inventory === "object" && !Array.isArray(obj.inventory)
+      ? (obj.inventory as Record<string, unknown>)
+      : null
+
+  const manifest =
+    input.manifest ?? (input.skillSlug ? findBuiltinL2ManifestBySlug(input.skillSlug) : null)
+  const tables: FormalReportResourceTable[] = []
+  const consumedKeys = new Set<string>()
+
+  for (const view of manifest?.ui?.views ?? []) {
+    if (view.type !== "resource_table" || !view.source_key) continue
+    const key = view.source_key.trim()
+    if (!key || consumedKeys.has(key)) continue
+    const rows = asObjectRows(obj[key] ?? inventory?.[key])
+    if (rows.length === 0) continue
+    consumedKeys.add(key)
+    const declaredCols = (view.columns ?? [])
+      .filter((c) => Boolean(c.key))
+      .slice(0, 8)
+      .map((c) => ({ key: c.key, label: c.label || c.key }))
+    const columns =
+      declaredCols.length > 0
+        ? declaredCols
+        : Object.keys(rows[0])
+            .slice(0, 7)
+            .map((k) => ({ key: k, label: k }))
+    tables.push({
+      title: view.title || "纳管资产与探测明细",
+      columns,
+      rows,
+    })
+  }
+
+  if (!consumedKeys.has("resources")) {
+    const fallbackRows = asObjectRows(obj.resources ?? inventory?.resources)
+    if (fallbackRows.length > 0) {
+      tables.push({
+        title: "纳管资产与探测明细",
+        columns: Object.keys(fallbackRows[0])
+          .slice(0, 7)
+          .map((k) => ({ key: k, label: k })),
+        rows: fallbackRows,
+      })
+    }
+  }
+
+  return tables
 }
 
 function extractMetrics(input: FormalReportInput): Array<{ key: string; label: string; value: string; unit: string; status: string }> {
@@ -71,7 +134,7 @@ export function renderFormalInspectionReportHtml(input: FormalReportInput): stri
   const scoreSummary = computeInspectionScore(input.artifactJson, { environment: input.environment })
   const findings = normalizeInspectionFindings(input.artifactJson)
   const gaps = normalizeCoverageGaps(input.artifactJson)
-  const resources = extractResources(input.artifactJson)
+  const resourceTables = extractResourceTables(input)
   const metrics = extractMetrics(input)
   const checks = input.checks ?? []
   const generatedAt = input.collectedAt || new Date().toISOString()
@@ -121,14 +184,14 @@ export function renderFormalInspectionReportHtml(input: FormalReportInput): stri
       <ul>${gaps.map((g) => `<li><strong>${escapeHtml(g.module)}</strong>：${escapeHtml(g.reason)} — <span class="muted">${escapeHtml(g.impact)}</span></li>`).join("")}</ul></section>`
     : ""
 
-  let resourcesHtml = ""
-  if (resources.length > 0) {
-    const cols = Object.keys(resources[0]).slice(0, 7)
-    resourcesHtml = `<section class="card"><h2>纳管资产与探测明细（共 ${resources.length} 项）</h2>
-      <table><thead><tr>${cols.map((c) => `<th>${escapeHtml(c)}</th>`).join("")}</tr></thead><tbody>
-      ${resources.slice(0, 60).map((row) => `<tr>${cols.map((c) => `<td class="mono small">${escapeHtml(row[c])}</td>`).join("")}</tr>`).join("")}
-      </tbody></table></section>`
-  }
+  const resourcesHtml = resourceTables
+    .map(
+      (tbl) => `<section class="card"><h2>${escapeHtml(tbl.title)}（共 ${tbl.rows.length} 项）</h2>
+      <table><thead><tr>${tbl.columns.map((c) => `<th>${escapeHtml(c.label)}</th>`).join("")}</tr></thead><tbody>
+      ${tbl.rows.slice(0, 60).map((row) => `<tr>${tbl.columns.map((c) => `<td class="mono small">${escapeHtml(row[c.key])}</td>`).join("")}</tr>`).join("")}
+      </tbody></table></section>`,
+    )
+    .join("")
 
   const checksHtml = checks.length > 0
     ? `<section class="card"><details open><summary><strong>技术检查明细附录（共 ${checks.length} 项）</strong></summary>

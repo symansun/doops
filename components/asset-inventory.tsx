@@ -6,8 +6,11 @@ import { buildBusinessDeploymentPrompt, buildMachineAssetPrompt } from "@/lib/as
 import { assetRequest } from "@/lib/assets"
 import {
   ASSET_LEDGER_SECTIONS,
+  type AdminTab,
   type PluginCenterSubTab,
   type ResourceMonitorSubTab,
+  type SituationSubTab,
+  type TargetMonitorPanel,
   type TargetTab as WorkspaceTab,
 } from "@/lib/console-views"
 import { fetchTargets, sessionIsAdmin, type Session, type Target } from "@/lib/client"
@@ -29,7 +32,6 @@ const AssetPlatformPanel = dynamic(() => import("./asset-platform-panel").then((
 const BusinessAssetsPanel = dynamic(() => import("./business-assets-panel").then((m) => m.BusinessAssetsPanel), { loading: assetPluginLoading("业务系统") })
 const SituationalDashboardPanel = dynamic(() => import("./situational-dashboard-panel").then((m) => m.SituationalDashboardPanel), { loading: assetPluginLoading("业务态势") })
 const ResourceMonitorHub = dynamic(() => import("./resource-monitor-hub").then((m) => m.ResourceMonitorHub), { loading: assetPluginLoading("机器资源") })
-const AutomationPanel = dynamic(() => import("./automation-panel").then((m) => m.AutomationPanel), { loading: assetPluginLoading("自动化工作台") })
 
 // Section labels come from lib/console-views.ts, which also renders them in the
 // header navigation, so the ledger never keeps a second copy of the list.
@@ -48,8 +50,8 @@ type LedgerPage = { section: LedgerSection } | ({ section: "clusters" } & Cluste
 export type AssetPage =
   | { section: "apps" }
   | { section: "plugins"; sub?: PluginCenterSubTab; slug?: string }
-  | { section: "situation"; clusterId?: string }
-  | { section: "monitor"; sub?: ResourceMonitorSubTab; targetKey?: string; clusterId?: string }
+  | { section: "situation"; sub?: SituationSubTab; clusterId?: string }
+  | { section: "monitor"; sub?: ResourceMonitorSubTab; panel?: TargetMonitorPanel; targetKey?: string; clusterId?: string }
   | { section: "inspection"; runId?: string }
   | { section: "skills"; slug?: string }
   | { section: "mcp" }
@@ -150,6 +152,7 @@ export function AssetInventory({
   onRefreshPlugins,
   onOpenPlugin,
   onOpenAutomation,
+  onOpenAdmin,
 }: {
   session: Session
   targets: Target[]
@@ -171,6 +174,7 @@ export function AssetInventory({
   onRefreshPlugins?: () => Promise<void>
   onOpenPlugin?: (pluginId: string) => void
   onOpenAutomation?: (opts?: { sub?: "schedules" | "runs" | "bg"; runId?: string; scheduleId?: string }) => void
+  onOpenAdmin?: (tab?: AdminTab) => void
 }) {
   const [initialAction] = useState(() => "returnTab" in page && page.returnTab
     ? actionKey(page, page.returnTab) : undefined)
@@ -205,13 +209,9 @@ export function AssetInventory({
   const boardAllowed = canNavigateDestination({ view: "assets", area: "board" }, pluginState, { isAdmin }).ok
   const pluginsAllowed = canNavigateDestination({ view: "assets", area: "plugins" }, pluginState, { isAdmin }).ok
   const resourceMonitorAllowed = canNavigateDestination({ view: "assets", area: "monitor" }, pluginState, { isAdmin }).ok
-  const openAutomationRun = automationAllowed
+  const openAutomationRun = automationAllowed && onOpenAutomation
     ? (runId?: string) => {
-        if (onOpenAutomation) {
-          onOpenAutomation(runId ? { sub: "runs", runId } : { sub: "schedules" })
-          return
-        }
-        onPage(runId ? { section: "inspection", runId } : { section: "inspection" })
+        onOpenAutomation(runId ? { sub: "runs", runId } : { sub: "schedules" })
       }
     : undefined
   const openResourceMonitor = resourceMonitorAllowed
@@ -270,6 +270,14 @@ export function AssetInventory({
           <SituationalDashboardPanel
             session={session}
             targets={targets}
+            subTab={page.sub ?? "dashboard"}
+            onSubTabChange={(nextSub) =>
+              onPage({
+                section: "situation",
+                ...(nextSub !== "dashboard" ? { sub: nextSub } : {}),
+                ...(page.clusterId ? { clusterId: page.clusterId } : {}),
+              })
+            }
             clusterFilter={page.clusterId}
             onOpenTarget={onOpenMonitorTarget
               ? (cluster, instance, tab) => onOpenMonitorTarget(toTargetModel(cluster, instance, directory), tab, page)
@@ -289,13 +297,24 @@ export function AssetInventory({
             targets={directory}
             selectedTarget={selectedTarget}
             subTab={page.sub ?? "fleet"}
+            panel={page.panel ?? "series"}
             targetKey={page.targetKey}
             clusterFilter={page.clusterId}
             onSubTabChange={(next, nextTargetKey) =>
               onPage({
                 section: "monitor",
                 sub: next,
+                ...(next === "target" && page.panel && page.panel !== "series" ? { panel: page.panel } : {}),
                 ...(next === "target" && nextTargetKey ? { targetKey: nextTargetKey } : {}),
+                ...(page.clusterId ? { clusterId: page.clusterId } : {}),
+              })
+            }
+            onPanelChange={(nextPanel) =>
+              onPage({
+                section: "monitor",
+                sub: "target",
+                ...(nextPanel !== "series" ? { panel: nextPanel } : {}),
+                ...(page.targetKey ? { targetKey: page.targetKey } : {}),
                 ...(page.clusterId ? { clusterId: page.clusterId } : {}),
               })
             }
@@ -303,6 +322,7 @@ export function AssetInventory({
               onPage({
                 section: "monitor",
                 sub: "target",
+                ...(page.panel && page.panel !== "series" ? { panel: page.panel } : {}),
                 targetKey: nextTargetKey,
                 ...(page.clusterId ? { clusterId: page.clusterId } : {}),
               })
@@ -312,15 +332,6 @@ export function AssetInventory({
             onOpenPlatformMonitor={boardAllowed ? () => onPage({ section: "board" }) : undefined}
             onOpenSkillCenter={pluginsAllowed ? () => onPage({ section: "plugins", sub: "skills" }) : undefined}
             onDeployAgent={onDeployAgent}
-          />
-        ) : page.section === "inspection" ? (
-          <AutomationPanel
-            session={session}
-            targets={directory}
-            selectedTarget={selectedTarget ?? null}
-            initialRunId={page.runId}
-            onRunIdChange={(runId) => onPage(runId ? { section: "inspection", runId } : { section: "inspection" })}
-            onOpenSkills={() => onPage({ section: "plugins", sub: "skills" })}
           />
         ) : page.section === "board" ? (
           <AssetPlatformPanel
@@ -333,6 +344,7 @@ export function AssetInventory({
               : undefined}
             onOpenSituation={() => onPage({ section: "situation" })}
             onOpenResourceMonitor={openResourceMonitor}
+            onOpenAdminInstances={onOpenAdmin ? () => onOpenAdmin("instances") : undefined}
             onDeployAgent={onDeployAgent}
             onRunningChange={onRunningChange}
           />
@@ -345,7 +357,7 @@ export function AssetInventory({
                 targets={targets}
                 directory={directory}
                 renderTargetAction={renderTargetAction}
-                onOpenInspection={openAutomationRun ? () => openAutomationRun() : undefined}
+                onOpenInspection={openAutomationRun}
                 onAskMachine={onAskAsset ? (machine, target) => onAskAsset(target, buildMachineAssetPrompt(machine), page) : undefined}
               />
             )}

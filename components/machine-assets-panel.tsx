@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import { assetRequest } from "@/lib/assets"
-import { Badge, Button, Checkbox, EmptyState, FilterBar, Input, PageHeader, SegmentedControl, Select, Skeleton, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
+import { Badge, Button, Card, Checkbox, EmptyState, FilterBar, Input, PageHeader, SegmentedControl, Select, Skeleton, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
 import { MachineDiagnosticPanel } from "./machine-diagnostic-panel"
 import { inspectionKey } from "@/lib/machine-inspection"
 import { formatMachineCreatedDate, formatMachineCreatedDetail, resolveMachineCreatedAtPayload, toMachineDateInput } from "@/lib/machine-created-at"
@@ -70,7 +70,7 @@ type PanelProps = {
   directory?: Target[]
   initialPage?: MachinePage
   renderTargetAction: RenderAssetTargetAction
-  onOpenInspection?: () => void
+  onOpenInspection?: (runId?: string) => void
   onAskMachine?: (machine: Machine, target: Target) => void
 }
 type Screen = { page: "list" | "create" | "csv" | "text" } | { page: "detail" | "edit" | "login"; id: string }
@@ -240,7 +240,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
   }, {})
 
   return (
-    <section aria-label="机器资产" className="card-surface min-w-0 space-y-4 p-4">
+    <section aria-label="机器资产" className="min-w-0 space-y-4">
       <PageHeader
         title="机器资产"
         badge={machines ? <Badge variant="outline" className="font-mono">{machines.length}</Badge> : undefined}
@@ -249,7 +249,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
           <>
             {admin && screen.page === "create" && <Button size="sm" onClick={() => setScreen({ page: "text" })}>文本导入</Button>}
             {screen.page === "list" && <>
-              {onOpenInspection && <Button size="sm" variant="ghost" onClick={onOpenInspection}>前往自动化</Button>}
+              {onOpenInspection && <Button size="sm" variant="ghost" onClick={() => onOpenInspection()}>前往自动化</Button>}
               <Button size="sm" variant="primary" disabled={!filtered.length || inspection.running} onClick={() => inspect(filtered)}>{inspection.running ? "检测中…" : "快捷主机采样"}</Button>
               <Button size="sm" onClick={refresh} disabled={inspection.running || (!machines && !readError)}>刷新</Button>
               {admin && <>
@@ -295,23 +295,26 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
         {credNotice && (
           <StatusBanner tone="info" className="flex flex-wrap items-center justify-between gap-2">
             <span>{credNotice}</span>
-            {lastSshRun && (
-              <a
-                href={`/console?view=console&tab=tasks&sub=runs&run=${encodeURIComponent(lastSshRun.id)}`}
-                className="font-medium text-primary underline underline-offset-4"
+            {lastSshRun && onOpenInspection && (
+              <Button
+                type="button"
+                size="sm"
+                variant="link"
+                className="h-auto p-0 text-xs"
+                onClick={() => onOpenInspection(lastSshRun.id)}
               >
                 查看巡检报告 →
-              </a>
+              </Button>
             )}
           </StatusBanner>
         )}
         {verifyResults && verifyResults.length > 0 && (
-          <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
+          <Card className="space-y-2 p-4">
             <div className="flex items-center justify-between gap-2 text-xs font-medium">
               <span>SSH 连通性验证明细（{verifyResults.length} 台）</span>
               <Button size="sm" variant="ghost" onClick={() => setVerifyResults(null)}>关闭明细</Button>
             </div>
-            <Table wrapperClassName="rounded-md border">
+            <Table>
               <TableHeader className="bg-muted/40">
                 <TableRow className="hover:bg-transparent">
                   <TableHead>机器</TableHead>
@@ -333,7 +336,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
                 ))}
               </TableBody>
             </Table>
-          </div>
+          </Card>
         )}
         {admin && selectedMachines.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/40 p-3 text-xs">
@@ -356,7 +359,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
           </div>
         )}
         {filtered.length ? <>
-          <Table wrapperClassName="rounded-lg border">
+          <Table wrapperClassName="rounded-lg border bg-card">
             <TableHeader className="bg-muted/40"><TableRow className="hover:bg-transparent">
               {admin && <TableHead className="w-10"><Checkbox aria-label="全选当前页机器" checked={allPageSelected} onChange={(e) => togglePageSelection(e.target.checked)} /></TableHead>}
               <TableHead>机器 / 资产编号</TableHead><TableHead>类型</TableHead>
@@ -521,20 +524,22 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
                   解绑凭据
                 </Button>
               )}
-              <Button size="sm" variant="ghost" onClick={() => setScreen({ page: "login", id: selected.asset_id })}>CSV 导入独立账号</Button>
             </div>
           </div>
           {credError && <StatusBanner tone="error">{credError}</StatusBanner>}
           {credNotice && (
           <StatusBanner tone="info" className="flex flex-wrap items-center justify-between gap-2">
             <span>{credNotice}</span>
-            {lastSshRun && (
-              <a
-                href={`/console?view=console&tab=tasks&sub=runs&run=${encodeURIComponent(lastSshRun.id)}`}
-                className="font-medium text-primary underline underline-offset-4"
+            {lastSshRun && onOpenInspection && (
+              <Button
+                type="button"
+                size="sm"
+                variant="link"
+                className="h-auto p-0 text-xs"
+                onClick={() => onOpenInspection(lastSshRun.id)}
               >
                 查看巡检报告 →
-              </a>
+              </Button>
             )}
           </StatusBanner>
         )}

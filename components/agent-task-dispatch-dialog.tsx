@@ -317,7 +317,7 @@ export function AgentTaskDispatchDialog({
           </div>
 
           {selectedResources.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 rounded-lg border border-border bg-muted/30 p-2">
+            <div className="flex flex-wrap gap-1.5 rounded-lg bg-muted/30 p-2">
               {selectedResources.map((item) => (
                 <Badge key={item.id} variant="primary" className="flex max-w-full items-center gap-1 pr-1">
                   <span className="truncate">@{item.label}</span>
@@ -363,7 +363,7 @@ export function AgentTaskDispatchDialog({
 
           {loadError && <StatusBanner tone="error" compact>{loadError}</StatusBanner>}
 
-          <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-border p-1.5">
+          <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg bg-muted/20 p-1.5">
             {loading && catalog.length === 0 ? (
               <div className="px-2 py-4 text-center text-xs text-muted-foreground">正在加载已授权资源目录…</div>
             ) : visibleResources.length === 0 ? (
@@ -430,7 +430,7 @@ export function AgentTaskDispatchDialog({
                 return (
                   <label
                     key={t.key}
-                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs ${checked ? "border-primary/50 bg-primary/10 text-foreground" : "border-border bg-card text-muted-foreground hover:text-foreground"}`}
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs transition-colors ${checked ? "bg-primary/15 text-foreground ring-1 ring-inset ring-primary/40" : "bg-muted/30 text-muted-foreground hover:text-foreground"}`}
                   >
                     <Checkbox checked={checked} onChange={() => toggleTarget(t.key)} />
                     <span className="font-mono">{t.cluster}/{t.instance}</span>
@@ -494,7 +494,7 @@ export function AgentTaskDispatchDialog({
         {submitError && <StatusBanner tone="error" compact>{submitError}</StatusBanner>}
 
         {result && (
-          <div className="space-y-2 rounded-lg border border-border bg-muted/20 p-3">
+          <div className="space-y-2 border-t pt-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
                 <CheckCircle2 aria-hidden="true" className="size-4 text-success" />
@@ -512,7 +512,7 @@ export function AgentTaskDispatchDialog({
               {result.items.map((item) => {
                 const badge = itemStatusBadge(item.status)
                 return (
-                  <div key={`${item.cluster}/${item.instance}/${item.asset_id}/${item.id}`} className="rounded-md border border-border bg-card p-2 text-xs">
+                  <div key={`${item.cluster}/${item.instance}/${item.asset_id}/${item.id}`} className="rounded-md bg-muted/30 p-2 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-mono text-foreground">{item.cluster}/{item.instance} · {item.asset_name || item.asset_id}</span>
                       <Badge variant={badge.variant}>{badge.label}</Badge>

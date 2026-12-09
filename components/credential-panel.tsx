@@ -142,6 +142,7 @@ export function CredentialPanel({
   target,
   initialView = "target",
   initialTypeFilter = "all",
+  launchNonce,
   isAdmin,
   returnContext,
   onReturn,
@@ -151,6 +152,7 @@ export function CredentialPanel({
   target?: Target
   initialView?: "target" | "managed"
   initialTypeFilter?: CredentialType | "all"
+  launchNonce?: number
   isAdmin?: boolean
   returnContext?: CredentialReturnContext | null
   onReturn?: () => void
@@ -159,6 +161,14 @@ export function CredentialPanel({
   const effectiveIsAdmin = isAdmin ?? (session.isAdmin === true || (session.demo === true && session.isAdmin !== false))
   const [view, setView] = useState<"target" | "managed">(target ? initialView : "managed")
   const [typeFilter, setTypeFilter] = useState<CredentialType | "all">(initialTypeFilter)
+
+  useEffect(() => {
+    setView(target ? initialView : "managed")
+  }, [launchNonce, target?.key, initialView])
+
+  useEffect(() => {
+    setTypeFilter(initialTypeFilter)
+  }, [launchNonce, initialTypeFilter])
   const [rows, setRows] = useState<CredentialResource[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
@@ -400,7 +410,7 @@ export function CredentialPanel({
       : returnContext?.focusType ?? "registry"
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-card/60 px-4 py-3 sm:px-6">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
@@ -454,7 +464,9 @@ export function CredentialPanel({
         >
           <span className="min-w-0 flex-1 text-xs">
             {modelActivated
-              ? "模型凭据已激活并下发，可立即返回 AI 助手自动重连使用。"
+              ? (returnContext.label.includes("AI")
+                  ? "模型凭据已激活并下发，可立即返回 AI 助手自动重连使用。"
+                  : `模型凭据已激活并下发，点击「${returnContext.label}」继续操作。`)
               : (returnContext.description || "完成凭据配置与激活后，可一键返回继续操作。")}
           </span>
           <Button
@@ -463,7 +475,7 @@ export function CredentialPanel({
             onClick={onReturn}
             type="button"
           >
-            {modelActivated ? "返回 AI 助手并重连" : returnContext.label}
+            {modelActivated && returnContext.label.includes("AI") ? "返回 AI 助手并重连" : returnContext.label}
           </Button>
         </StatusBanner>
       )}
@@ -958,7 +970,7 @@ function VersionDialog({
           {credential.bindings?.map(binding => <ReadOnlyField key={binding.id} label={`绑定编号 · ${binding.scope.cluster}/${binding.scope.instance}`} value={binding.id} />)}
         </div>
         {verification && (
-          <div className="rounded-md border border-success/30 bg-success/10 px-3 py-2 text-success">
+          <div className="rounded-md border-l-2 border-success bg-success/10 px-3 py-2 text-success">
             验证记录：{verification.evidence} 条
           </div>
         )}
@@ -1792,7 +1804,7 @@ function BindingDialog({
             </p>
           </>
         ) : (
-          <p className="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground sm:col-span-2">
+          <p className="rounded-md bg-muted/30 px-3 py-2 text-xs text-muted-foreground sm:col-span-2">
             模型服务凭据会直接加密下发到目标 Agent 的运行时模型配置（settings.json），不创建 Kubernetes Secret，无需填写 Secret namespace。
           </p>
         )}

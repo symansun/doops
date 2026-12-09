@@ -137,7 +137,7 @@ function CommandLine({ cmd }: { cmd: string }) {
     })
   }
   return (
-    <div className="code-surface flex items-start justify-between gap-3 px-4 py-3">
+    <div className="flex items-start justify-between gap-3 rounded-lg bg-background/80 px-4 py-3">
       <div className="flex min-w-0 flex-1 items-start gap-2 font-mono text-2xs leading-relaxed text-foreground">
         <span className="shrink-0 select-none text-accent">$</span>
         <code className="break-all sm:break-words">{cmd}</code>
@@ -146,7 +146,7 @@ function CommandLine({ cmd }: { cmd: string }) {
         type="button"
         onClick={copy}
         aria-label="复制命令"
-        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border/75 bg-card/85 px-2 py-1 text-2xs text-muted-foreground transition-colors hover:border-primary/45 hover:text-foreground"
+        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-muted/80 px-2 py-1 text-2xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
       >
         {copied ? (
           <>
