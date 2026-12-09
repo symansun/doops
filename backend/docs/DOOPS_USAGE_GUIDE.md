@@ -203,7 +203,8 @@ doops -session db-prod sql --target <t> --mode datadiff --source staging --datab
   默认 COS pull 只下载此前上传的快照，不包含远端执行后新生成的证据。
 - query 和 apply 都只要求该 target 的 grant；数据库选择规则同上一节。
 
-MongoDB 也走 `--sql/--file`，但语句是 JSON 操作，不是 SQL。一批可以是 JSON 数组，也可以是连续多个文档：
+MongoDB 也走 `--sql/--file`，但语句是 JSON 操作，不是 SQL，且不提供用户管理操作（无 `createUser` /
+`dropUser` / 授权变更）。一批可以是 JSON 数组，也可以是连续多个文档：
 
 ```bash
 doops -session db-change sql --target <t> --mode apply --database <name> \
