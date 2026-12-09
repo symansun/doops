@@ -433,6 +433,15 @@ payload = {
     "resources": resources,
     "findings": findings,
     "coverage_gaps": coverage_gaps,
+    "scoring_rules": {
+        "mail-pod-unready": {"label": "邮件服务容器未就绪", "base": 32, "increment": 8, "cap": 50},
+        "mail-pvc-unbound": {"label": "邮件持久卷未绑定", "base": 28, "increment": 6, "cap": 42},
+        "mail-port-unreachable": {"label": "邮件端口不可达", "base": 14, "increment": 4, "cap": 26},
+        "missing-mail-mx": {"label": "邮件域缺少 MX 记录", "base": 22, "increment": 5, "cap": 36},
+        "missing-mail-spf": {"label": "邮件域缺少 SPF 认证记录", "base": 10, "increment": 3, "cap": 18},
+        "missing-mail-dmarc": {"label": "邮件域缺少 DMARC 策略", "base": 8, "increment": 2, "cap": 16},
+        "missing-mail-dkim": {"label": "邮件域缺少默认 DKIM 记录", "base": 5, "increment": 2, "cap": 10},
+    },
 }
 emit(["## 邮件服务与域治理巡检", "", f"- **综合结论**：{overall} — {summary}"], payload)
 PY

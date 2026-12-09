@@ -43,10 +43,122 @@ class DoDNSPluginMCPTest(unittest.TestCase):
             ], cwd=tmp)
             self.assertEqual(resps[0]["result"]["serverInfo"]["name"], "dodns-plugin-mcp")
             tool_names = [t["name"] for t in resps[1]["result"]["tools"]]
-            for expected in ("query", "check_recursion", "zone_render", "zone_check", "record_add", "record_replace", "record_delete", "alidns_ensure"):
+            for expected in (
+                "query", "check_recursion", "zone_render", "zone_check",
+                "policy_status", "blocklist_list",
+                "record_add", "record_replace", "record_delete", "alidns_ensure",
+                "rpz_init", "block_domain", "unblock_domain", "block_ip", "unblock_ip",
+            ):
                 self.assertIn(expected, tool_names)
             self.assertFalse(resps[2]["result"]["isError"])
             self.assertIn("IN SOA ns1.example.org.", resps[2]["result"]["content"][0]["text"])
+
+    def test_blocking_tools_lifecycle_rollback_and_guards(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ok_bin = Path(tmp) / "ok.sh"
+            ok_bin.write_text("#!/bin/sh\necho ok\nexit 0\n", encoding="utf-8")
+            ok_bin.chmod(ok_bin.stat().st_mode | stat.S_IXUSR)
+
+            fail_bin = Path(tmp) / "fail.sh"
+            fail_bin.write_text("#!/bin/sh\necho check failed >&2\nexit 1\n", encoding="utf-8")
+            fail_bin.chmod(fail_bin.stat().st_mode | stat.S_IXUSR)
+
+            env_ok = {
+                "DODNS_CHECKZONE_BIN": str(ok_bin),
+                "DODNS_CHECKCONF_BIN": str(ok_bin),
+                "DODNS_RNDC_BIN": str(ok_bin),
+            }
+
+            # 1. rpz_init + block_domain + block_ip (answer_ip, client_ip, acl_deny) + blocklist_list + policy_status
+            conf = Path(tmp) / "named.conf"
+            conf.write_text(
+                'include "dodns-blocked-clients.acl";\n'
+                'options { response-policy { zone "rpz.local"; } qname-wait-recurse no; };\n'
+                'zone "rpz.local" { type master; file "' + str(Path(tmp) / "db.rpz.local") + '"; };\n',
+                encoding="utf-8",
+            )
+            resps = call_mcp([
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                    "name": "rpz_init", "arguments": {"rpz_file": "db.rpz.local", "rpz_zone": "rpz.local"},
+                }},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+                    "name": "block_domain", "arguments": {"rpz_file": "db.rpz.local", "domain": "c3pool.com", "action": "nxdomain", "reason": "mining", "reload": True},
+                }},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
+                    "name": "block_ip", "arguments": {"scope": "answer_ip", "rpz_file": "db.rpz.local", "ip": "198.51.100.7", "action": "drop"},
+                }},
+                {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {
+                    "name": "block_ip", "arguments": {"scope": "client_ip", "rpz_file": "db.rpz.local", "ip": "172.16.55.99", "protected_ips": ["172.16.55.4"]},
+                }},
+                {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {
+                    "name": "block_ip", "arguments": {"scope": "acl_deny", "acl_file": "dodns-blocked-clients.acl", "named_conf": "named.conf", "ip": "172.16.55.88", "reload": True},
+                }},
+                {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {
+                    "name": "blocklist_list", "arguments": {"rpz_file": "db.rpz.local", "acl_file": "dodns-blocked-clients.acl"},
+                }},
+                {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {
+                    "name": "policy_status", "arguments": {"named_conf": "named.conf"},
+                }},
+            ], cwd=tmp, env_extra=env_ok)
+            for r in resps:
+                self.assertFalse(r["result"]["isError"], r)
+            listed = json.loads(resps[5]["result"]["content"][0]["text"])
+            self.assertEqual(listed["counts"]["domain"], 2)
+            self.assertEqual(listed["counts"]["answer_ip"], 1)
+            self.assertEqual(listed["counts"]["client_ip"], 1)
+            self.assertEqual(listed["counts"]["acl_deny"], 1)
+            pol = json.loads(resps[6]["result"]["content"][0]["text"])
+            self.assertTrue(pol["rpz_enabled"])
+            self.assertTrue(pol["blocking_active"])
+
+            # 2. Protected infrastructure IP, path traversal, and secret args MUST fail closed
+            guards = call_mcp([
+                {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {
+                    "name": "block_ip", "arguments": {"scope": "client_ip", "rpz_file": "db.rpz.local", "ip": "172.16.55.4", "protected_ips": ["172.16.55.4"]},
+                }},
+                {"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {
+                    "name": "block_domain", "arguments": {"rpz_file": "../escape.rpz", "domain": "c3pool.com"},
+                }},
+                {"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {
+                    "name": "block_domain", "arguments": {"rpz_file": "db.rpz.local", "domain": "x.example.com", "secret": "canary"},
+                }},
+            ], cwd=tmp, env_extra=env_ok)
+            for r in guards:
+                self.assertTrue(r["result"]["isError"], r)
+
+            # 3. Failing named-checkzone restores db.rpz.local; failing named-checkconf restores ACL;
+            #    failing checkzone on brand-new rpz_init unlinks the new file.
+            before_rpz = (Path(tmp) / "db.rpz.local").read_text(encoding="utf-8")
+            before_acl = (Path(tmp) / "dodns-blocked-clients.acl").read_text(encoding="utf-8")
+            rb = call_mcp([
+                {"jsonrpc": "2.0", "id": 20, "method": "tools/call", "params": {
+                    "name": "block_domain", "arguments": {"rpz_file": "db.rpz.local", "domain": "badzone.example.com"},
+                }},
+                {"jsonrpc": "2.0", "id": 21, "method": "tools/call", "params": {
+                    "name": "block_ip", "arguments": {"scope": "acl_deny", "acl_file": "dodns-blocked-clients.acl", "named_conf": "named.conf", "ip": "198.51.100.99"},
+                }},
+                {"jsonrpc": "2.0", "id": 22, "method": "tools/call", "params": {
+                    "name": "rpz_init", "arguments": {"rpz_file": "db.rpz.broken"},
+                }},
+            ], cwd=tmp, env_extra={"DODNS_CHECKZONE_BIN": str(fail_bin), "DODNS_CHECKCONF_BIN": str(fail_bin)})
+            for r in rb:
+                self.assertTrue(r["result"]["isError"], r)
+            self.assertEqual((Path(tmp) / "db.rpz.local").read_text(encoding="utf-8"), before_rpz)
+            self.assertEqual((Path(tmp) / "dodns-blocked-clients.acl").read_text(encoding="utf-8"), before_acl)
+            self.assertFalse((Path(tmp) / "db.rpz.broken").exists())
+
+            # 4. Unblock domain & IP cleanly
+            unblock = call_mcp([
+                {"jsonrpc": "2.0", "id": 30, "method": "tools/call", "params": {
+                    "name": "unblock_domain", "arguments": {"rpz_file": "db.rpz.local", "domain": "c3pool.com"},
+                }},
+                {"jsonrpc": "2.0", "id": 31, "method": "tools/call", "params": {
+                    "name": "unblock_ip", "arguments": {"scope": "acl_deny", "acl_file": "dodns-blocked-clients.acl", "ip": "172.16.55.88"},
+                }},
+            ], cwd=tmp, env_extra=env_ok)
+            for r in unblock:
+                self.assertFalse(r["result"]["isError"], r)
+            self.assertIn("none;", (Path(tmp) / "dodns-blocked-clients.acl").read_text(encoding="utf-8"))
 
     def test_zone_mutation_auto_rollback_and_path_secret_guards(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -3,7 +3,7 @@ kind: SkillPlugin
 plugin:
   id: skill.dodns
   name: DNS 基础设施治理
-  description: 独立插件：零 dig 依赖核查 BIND/Unbound 状态、Zone 语法、开放递归、AXFR 与解析延迟，并自带独立 MCP 执行带自动回滚的受控变更
+  description: 独立插件：零 dig 依赖核查 BIND/Unbound 状态、Zone 语法、开放递归、AXFR、RPZ/ACL 封控策略与解析延迟，并自带独立 MCP 执行带自动回滚的记录变更及域名/IP 封禁控制
   category: infrastructure
   icon: globe
   opt_in: true
@@ -43,7 +43,7 @@ catalog_schemas:
 mcp_server:
   slug: dodns
   name: DoDNS 独立插件 MCP
-  description: 随 dodns 插件包同步至目标 Agent 的零依赖 Python stdio MCP Server（支持纯 Python DNS 查询与带自动回滚的 Zone/AliDNS 变更）
+  description: 随 dodns 插件包同步至目标 Agent 的零依赖 Python stdio MCP Server（支持纯 Python DNS 查询、RPZ/ACL 封控策略核查、域名与 IP 封禁/解封及带自动回滚的 Zone/AliDNS 变更）
   transport: stdio
   command: python3
   args:
@@ -53,11 +53,18 @@ mcp_server:
     - check_recursion
     - zone_render
     - zone_check
+    - policy_status
+    - blocklist_list
   apply_tools:
     - record_add
     - record_replace
     - record_delete
     - alidns_ensure
+    - rpz_init
+    - block_domain
+    - unblock_domain
+    - block_ip
+    - unblock_ip
   tool_timeout_secs: 120
 ui:
   slots:
@@ -90,7 +97,10 @@ ui:
     ask_presets:
       - title: 排查权威与递归解析异常
         description: 核查 BIND/Unbound 配置、区文件语法与解析链路
-        prompt: 请使用 dodns 插件自带的 MCP 工具（query / check_recursion / zone_check）只读核查当前目标的 BIND/Unbound 状态、区文件语法与域名解析一致性。
+        prompt: 请使用 dodns 插件自带的 MCP 工具（query / check_recursion / zone_check / policy_status）只读核查当前目标的 BIND/Unbound 状态、区文件语法、封控策略与域名解析一致性。
+      - title: 核查域名与 IP 封控能力（RPZ / ACL）
+        description: 检查 BIND 是否启用 response-policy / ACL 黑名单及当前生效封禁规则
+        prompt: 请使用 dodns 插件的只读 MCP 工具（policy_status / blocklist_list / query）核查当前节点 BIND 是否启用了 RPZ 与 ACL 封控，列出已生效的域名/IP 封禁条目，并区分 DNS 解析层封控与直连流量封禁边界。
   inputs:
     - key: CHECK_OPEN_RECURSION
       label: 探测开放递归风险
@@ -176,6 +186,20 @@ ui:
       requires_mcp: dodns
       credential_use: opaqueSecret
       prompt_template: 请使用 dodns 插件自带的变更 MCP 工具（mcp_dodns_record_add / mcp_dodns_record_replace / mcp_dodns_record_delete / mcp_dodns_alidns_ensure）执行受控 DNS 变更并回读解析验证；校验或重载失败须自动回滚，严禁输出任何密钥。
+    - id: dns-block-plan
+      label: 规划域名/IP 封控方案
+      description: 只读核查当前 RPZ/ACL 状态，生成含基础设施 IP 保护、dry_run 演练与 K8s ConfigMap 挂载说明的封控方案
+      mode: plan
+      skill: dodns
+      requires_mcp: dodns
+      prompt_template: 请先调用 mcp_dodns_policy_status 与 mcp_dodns_blocklist_list 只读核查当前 BIND RPZ/ACL 策略，再结合待封禁域名或 IP（区分 domain、answer_ip、client_ip 与 acl_deny 作用域）生成包含 dry_run 演练、基础设施节点保护检查、named.conf/ConfigMap 片段与回滚步骤的封控方案，严禁直接修改文件。
+    - id: dns-block-apply
+      label: 执行域名/IP 封控或解封
+      description: 通过 dodns MCP 执行 RPZ 初始化、域名/IP 封禁或解封（含基础设施 IP 保护、备份、校验与自动回滚）
+      mode: apply
+      skill: dodns
+      requires_mcp: dodns
+      prompt_template: 请使用 dodns 插件 MCP 工具（mcp_dodns_rpz_init / mcp_dodns_block_domain / mcp_dodns_unblock_domain / mcp_dodns_block_ip / mcp_dodns_unblock_ip）执行受控封控或解封操作：必须先核查 policy_status，客户端 IP 封禁须避开回环与 DNS 宿主/基础设施节点 IP，校验或重载失败须自动回滚，并在变更后使用 mcp_dodns_query 回读验证。
   views:
     - type: kpi_grid
       title: DNS 运行态势
@@ -208,6 +232,9 @@ ui:
           unit: "个"
           warn_threshold: 1
           crit_threshold: 2
+        - key: dns_blocklist_rules
+          label: 生效封禁规则
+          unit: "条"
     - type: findings_list
       title: DNS 风险发现与覆盖缺口
     - type: resource_table

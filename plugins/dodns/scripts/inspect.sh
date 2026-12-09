@@ -235,7 +235,18 @@ def discover_system_resolvers():
 def discover_local_bind_zones():
     zones = []
     seen = set()
+    rpz_names = set()
     conf_dir = os.environ.get("DOOPS_DNS_BIND_DIR", "/etc/bind")
+    for pattern in (os.path.join(conf_dir, "named.conf.local"), os.path.join(conf_dir, "named.conf"), os.path.join(conf_dir, "named.conf.options")):
+        if not os.path.isfile(pattern):
+            continue
+        try:
+            text = open(pattern, "r", encoding="utf-8", errors="replace").read()
+            for rm in re.finditer(r"response-policy\s*\{([^}]*)\}", text, re.S):
+                for zm in re.finditer(r'zone\s+"([^"]+)"', rm.group(1)):
+                    rpz_names.add(zm.group(1).strip().rstrip(".").lower())
+        except Exception:
+            pass
     for pattern in (os.path.join(conf_dir, "named.conf.local"), os.path.join(conf_dir, "named.conf")):
         if not os.path.isfile(pattern):
             continue
@@ -250,14 +261,17 @@ def discover_local_bind_zones():
                 fm = re.search(r'file\s+"([^"]+)"', m.group(2))
                 zfile = fm.group(1) if fm else ""
                 seen.add(zname)
-                zones.append({"zone": zname, "file": zfile})
+                zones.append({"zone": zname, "file": zfile, "is_rpz": zname in rpz_names or os.path.basename(zfile).startswith("db.rpz")})
         except Exception:
             pass
     for zpath in sorted(glob.glob(os.path.join(conf_dir, "zones", "db.*"))):
-        base = os.path.basename(zpath)[3:].strip().lower()
-        if base and base not in seen and not base.endswith(".bak"):
+        bname = os.path.basename(zpath)
+        if ".bak." in bname or bname.endswith(".bak"):
+            continue
+        base = bname[3:].strip().lower()
+        if base and base not in seen:
             seen.add(base)
-            zones.append({"zone": base, "file": zpath})
+            zones.append({"zone": base, "file": zpath, "is_rpz": base in rpz_names or bname.startswith("db.rpz")})
     return zones[:24]
 
 def emit(intro, payload):
@@ -282,6 +296,7 @@ open_recursion_hits = 0
 axfr_exposed_hits = 0
 query_failed_hits = 0
 config_error_hits = 0
+blocklist_rules_count = 0
 
 # 1. Local BIND / Unbound listeners & services
 dns_ports = []
@@ -410,8 +425,9 @@ if CHECK_OPEN_RECURSION and local_dns_target and QUERY_SCOPE != "catalog_only":
     else:
         coverage_gaps.append({"module": "open-recursion-probe", "reason": f"本机 DNS 探测超时或不可达：{err}", "impact": "无法确认 53 端口是否关闭递归"})
 
-if CHECK_AXFR and local_dns_target and local_bind_zones:
-    for z in local_bind_zones[:8]:
+auth_zones = [z for z in local_bind_zones if not z.get("is_rpz")]
+if CHECK_AXFR and local_dns_target and auth_zones:
+    for z in auth_zones[:8]:
         exposed, detail = tcp_axfr_probe(local_dns_target[0], z["zone"], port=local_dns_target[1])
         if exposed:
             axfr_exposed_hits += 1
@@ -431,8 +447,117 @@ if CHECK_AXFR and local_dns_target and local_bind_zones:
         "category": "security",
         "status": "critical" if axfr_exposed_hits else "pass",
         "value": f"{axfr_exposed_hits} 个暴露" if axfr_exposed_hits else "无暴露",
-        "detail": f"已探测 {min(len(local_bind_zones), 8)} 个本机 Zone",
+        "detail": f"已探测 {min(len(auth_zones), 8)} 个本机 Zone",
     })
+
+if QUERY_SCOPE != "catalog_only":
+    bind_dir = os.environ.get("DOOPS_DNS_BIND_DIR", "/etc/bind")
+    conf_parts = []
+    conf_seen = set()
+    for base_name in ("named.conf", "named.conf.options", "named.conf.local"):
+        cpath = os.path.join(bind_dir, base_name)
+        if os.path.isfile(cpath) and os.path.abspath(cpath) not in conf_seen:
+            conf_seen.add(os.path.abspath(cpath))
+            txt = open(cpath, "r", encoding="utf-8", errors="replace").read()
+            conf_parts.append(txt)
+            for inc_m in re.finditer(r'^\s*include\s+"([^"]+)"\s*;', txt, flags=re.MULTILINE):
+                inc_raw = inc_m.group(1).strip()
+                inc_p = inc_raw if os.path.isabs(inc_raw) else os.path.join(bind_dir, inc_raw)
+                if os.path.isfile(inc_p) and os.path.abspath(inc_p) not in conf_seen:
+                    conf_seen.add(os.path.abspath(inc_p))
+                    conf_parts.append(open(inc_p, "r", encoding="utf-8", errors="replace").read())
+    conf_blob = "\n".join(conf_parts)
+
+    rpz_zones_found = []
+    for rpz_m in re.finditer(r"response-policy\s*\{([^}]*)\}", conf_blob, flags=re.S):
+        for zm in re.finditer(r'zone\s+"([^"]+)"', rpz_m.group(1)):
+            zn = zm.group(1).strip().rstrip(".")
+            if zn and zn not in rpz_zones_found:
+                rpz_zones_found.append(zn)
+    rpz_enabled = bool(rpz_zones_found)
+    blackhole_enabled = bool(re.search(r"\bblackhole\s*\{", conf_blob))
+    rrl_enabled = bool(re.search(r"\brate-limit\s*\{", conf_blob))
+    allow_query_denies = re.findall(r"allow-query\s*\{[^}]*!([^;}\s]+)", conf_blob)
+
+    rpz_files_seen = set()
+    rpz_files_list = []
+    zone_file_lookup = {}
+    for zm in re.finditer(r'zone\s+"([A-Za-z0-9.-]+)"\s*(?:IN\s*)?\{([^}]*)\}', conf_blob, flags=re.S):
+        zn = zm.group(1).strip().rstrip(".")
+        fm = re.search(r'file\s+"([^"]+)"', zm.group(2))
+        if fm:
+            zone_file_lookup[zn] = fm.group(1).strip()
+    for zn in rpz_zones_found:
+        zf = zone_file_lookup.get(zn, "")
+        if zf and os.path.isfile(zf) and os.path.abspath(zf) not in rpz_files_seen:
+            rpz_files_seen.add(os.path.abspath(zf))
+            rpz_files_list.append(os.path.abspath(zf))
+    for pattern in (os.path.join(bind_dir, "zones", "db.rpz*"), os.path.join(bind_dir, "db.rpz*")):
+        for zp in sorted(glob.glob(pattern)):
+            if ".bak." in os.path.basename(zp) or zp.endswith(".bak"):
+                continue
+            ap = os.path.abspath(zp)
+            if os.path.isfile(ap) and ap not in rpz_files_seen:
+                rpz_files_seen.add(ap)
+                rpz_files_list.append(ap)
+
+    rpz_domain_count = 0
+    rpz_answer_ip_count = 0
+    rpz_client_ip_count = 0
+    rpz_rr_re = re.compile(r"^\s*([^\s;]+)\s+(?:\d+\s+)?IN\s+(CNAME|A|AAAA)\s+([^\s;]+)", flags=re.I)
+    for rf in rpz_files_list:
+        for line in open(rf, "r", encoding="utf-8", errors="replace"):
+            st_line = line.strip()
+            if not st_line or st_line.startswith(";") or st_line.startswith("$"):
+                continue
+            rm = rpz_rr_re.match(line)
+            if not rm:
+                continue
+            owner = rm.group(1).strip().lower().rstrip(".")
+            if owner in ("@", "localhost"):
+                continue
+            if owner.endswith(".rpz-client-ip"):
+                rpz_client_ip_count += 1
+            elif owner.endswith(".rpz-ip"):
+                rpz_answer_ip_count += 1
+            else:
+                rpz_domain_count += 1
+
+    acl_blocklist_count = 0
+    denied_acl_names = {"dodns_blocked_clients"} | {n.strip().strip('"') for n in allow_query_denies if n.strip()}
+    acl_search_blobs = [conf_blob]
+    default_acl_path = os.path.join(bind_dir, "dodns-blocked-clients.acl")
+    if os.path.isfile(default_acl_path) and os.path.abspath(default_acl_path) not in conf_seen:
+        acl_search_blobs.append(open(default_acl_path, "r", encoding="utf-8", errors="replace").read())
+    acl_files = [p for p in conf_seen if p.endswith(".acl")]
+    if os.path.isfile(default_acl_path) and os.path.abspath(default_acl_path) not in acl_files:
+        acl_files.append(os.path.abspath(default_acl_path))
+    for blob in acl_search_blobs:
+        for acl_m in re.finditer(r'acl\s+"?([A-Za-z0-9_-]+)"?\s*\{(.*?)\}\s*;', blob, flags=re.S):
+            if acl_m.group(1).strip() not in denied_acl_names:
+                continue
+            for raw_l in acl_m.group(2).splitlines():
+                cl = raw_l.split("//", 1)[0].strip().rstrip(";").strip()
+                if not cl or cl == "none" or cl.startswith("#"):
+                    continue
+                if re.match(r"^[0-9a-fA-F:.]+(?:/\d{1,3})?$", cl):
+                    acl_blocklist_count += 1
+
+    blocklist_rules_count = rpz_domain_count + rpz_answer_ip_count + rpz_client_ip_count + acl_blocklist_count
+    if has_bind_conf or rpz_files_list or acl_files:
+        blocking_active = bool(rpz_enabled or blackhole_enabled or allow_query_denies or blocklist_rules_count > 0)
+        checks.append({
+            "id": "dns.security.blocking_policy",
+            "name": "域名与 IP 封控策略",
+            "category": "security",
+            "status": "pass",
+            "value": f"已启用（{blocklist_rules_count} 条规则）" if blocking_active else "未配置 RPZ/ACL 封控",
+            "detail": (
+                f"RPZ={'启用' if rpz_enabled else '未启用'}（域名 {rpz_domain_count} 条 / 应答IP {rpz_answer_ip_count} 条 / 客户端IP {rpz_client_ip_count} 条），"
+                f"ACL封禁={acl_blocklist_count} 条，blackhole={'启用' if blackhole_enabled else '未启用'}，RRL={'启用' if rrl_enabled else '未启用'}；"
+                "注：DNS 仅管控域名解析与客户端查询，直连 IP 流量需在防火墙/NetworkPolicy 侧封禁。"
+            ),
+        })
 
 # 3. Domain resolution & latency probes (local zones + DOOPS_CATALOG_DNS_ZONES + DOOPS_INSPECT_DOMAINS)
 catalog_zones = [d.strip().lower().rstrip(".") for d in (os.environ.get("DOOPS_PLUGIN_DNS_ZONES", "") or os.environ.get("DOOPS_CATALOG_DNS_ZONES", "")).split(",") if d.strip()]
@@ -441,7 +566,7 @@ probe_targets = []
 seen_dom = set()
 if QUERY_SCOPE != "catalog_only":
     for z in local_bind_zones:
-        if z["zone"] not in seen_dom:
+        if not z.get("is_rpz") and z["zone"] not in seen_dom:
             seen_dom.add(z["zone"])
             probe_targets.append((z["zone"], "zone"))
 if QUERY_SCOPE != "local_only":
@@ -603,6 +728,7 @@ metrics = [
     {"key": "dns_open_recursion", "label": "开放递归告警", "value": open_recursion_hits, "unit": "项", "status": "critical" if open_recursion_hits else "pass"},
     {"key": "dns_axfr_exposed", "label": "AXFR 暴露数", "value": axfr_exposed_hits, "unit": "个", "status": "critical" if axfr_exposed_hits else "pass"},
     {"key": "dns_query_failed", "label": "解析失败数", "value": query_failed_hits, "unit": "个", "status": "critical" if query_failed_hits >= 2 else ("warning" if query_failed_hits == 1 else "pass")},
+    {"key": "dns_blocklist_rules", "label": "生效封禁规则", "value": blocklist_rules_count, "unit": "条", "status": "pass"},
 ]
 
 charts = [
@@ -633,6 +759,15 @@ payload = {
     "resources": resources,
     "findings": findings,
     "coverage_gaps": coverage_gaps,
+    "scoring_rules": {
+        "dns-open-recursion": {"label": "DNS 开放递归放大风险", "base": 28, "increment": 6, "cap": 45},
+        "dns-axfr-exposed": {"label": "DNS AXFR 区域传送暴露", "base": 26, "increment": 6, "cap": 42},
+        "dns-resolution-failed": {"label": "域名 DNS 解析失败", "base": 20, "increment": 5, "cap": 38},
+        "dns-high-latency": {"label": "DNS 解析高延迟", "base": 8, "increment": 3, "cap": 18},
+        "bind-config-invalid": {"label": "BIND 主配置语法错误", "base": 30, "increment": 0, "cap": 30},
+        "bind-zone-invalid": {"label": "BIND Zone 文件语法错误", "base": 22, "increment": 5, "cap": 36},
+        "unbound-config-invalid": {"label": "Unbound 配置语法错误", "base": 22, "increment": 0, "cap": 22},
+    },
 }
 emit(["## DNS 基础设施治理巡检", "", f"- **综合结论**：{overall} — {summary}"], payload)
 PY
