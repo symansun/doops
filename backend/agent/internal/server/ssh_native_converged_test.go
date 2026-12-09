@@ -483,13 +483,8 @@ func TestNativeSSHMachineVaultLoginEndToEndAndIsolation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	adminAuth := TokenAuth{UserID: adminID}
-	if err := f.store.storeMachineLogin(tx, "asset-ssh-01", "root", canaryPass, adminAuth); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.store.storeMachineLogin(tx, "asset-other", "root", "OtherSecret!@#", adminAuth); err != nil {
-		t.Fatal(err)
-	}
+	seedLegacyMachineLoginForTest(t, f.store, tx, "asset-ssh-01", "root", canaryPass, adminID)
+	seedLegacyMachineLoginForTest(t, f.store, tx, "asset-other", "root", "OtherSecret!@#", adminID)
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
@@ -758,10 +753,10 @@ func extractSudoPromptMarkerFromCmd(command string) string {
 
 func TestNativeSSHSudoKeyAuthWithSeparateSudoCredential(t *testing.T) {
 	f, adminID, opToken := setupSSHConvergedFixture(t)
-	sudoSecret := `HduSudo!@#$"'\ 122`
+	sudoSecret := `CanarySUDO!@#$"'\ 22`
 
 	res, err := f.store.CreateCredential(CredentialCreateRequest{
-		Name:      "hdu-sudo-pass",
+		Name:      "canary-sudo-pass",
 		Scope:     CredentialScopePersonal,
 		Type:      CredentialTypeOpaque,
 		OwnerID:   adminID,
@@ -822,7 +817,7 @@ func TestNativeSSHSudoKeyAuthWithSeparateSudoCredential(t *testing.T) {
 		"options":             []string{"-i", keyPath, "-oStrictHostKeyChecking=no", "-oUserKnownHostsFile=/dev/null"},
 		"sudo":                true,
 		"sudo_user":           "root",
-		"sudo_credential_ref": "hdu-sudo-pass",
+		"sudo_credential_ref": "canary-sudo-pass",
 		"command":             []string{"systemctl", "status", "nginx"},
 	})
 	if resp["error"] != nil {
@@ -853,7 +848,7 @@ func TestNativeSSHSudoKeyAuthWithSeparateSudoCredential(t *testing.T) {
 		if strings.Contains(ev.CommandSummary, sudoSecret) || strings.Contains(ev.Tail, sudoSecret) {
 			t.Fatalf("audit leaked sudo secret: %+v", ev)
 		}
-		if strings.Contains(ev.CommandSummary, "sudo=true") && strings.Contains(ev.CommandSummary, "sudo_credential_ref=hdu-sudo-pass") {
+		if strings.Contains(ev.CommandSummary, "sudo=true") && strings.Contains(ev.CommandSummary, "sudo_credential_ref=canary-sudo-pass") {
 			foundSummary = true
 		}
 	}

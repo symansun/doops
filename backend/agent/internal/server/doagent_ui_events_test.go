@@ -419,4 +419,147 @@ func TestPublicDoagentUINotificationProjectsRedactedCommandAndExitCode(t *testin
 	if raw, _ := json.Marshal(jsonStrBash); strings.Contains(string(raw), "CANARY") {
 		t.Fatalf("secret escaped from JSON-string rawInput: %s", raw)
 	}
+
+	k8sPublic := decodeDoagentUIEvent(t, map[string]interface{}{
+		"sessionUpdate": "tool_call",
+		"turnId":        "turn-cmd",
+		"toolCallId":    "call-k8s-1",
+		"toolName":      "mcp_doops_k8s_read",
+		"status":        "in_progress",
+		"input": map[string]interface{}{
+			"operation": "get",
+			"kind":      "configmaps",
+			"namespace": "kube-system",
+			"name":      "coredns",
+			"output":    "json",
+			"resource":  "deployment/coredns",
+			"selector":  "k8s-app=kube-dns",
+			"container": "coredns",
+		},
+	})
+	wantK8sSummary := "operation=get kind=configmaps namespace=kube-system name=coredns resource=deployment/coredns output=json selector=k8s-app=kube-dns container=coredns"
+	if k8sPublic["displaySummary"] != wantK8sSummary {
+		t.Fatalf("unexpected k8s displaySummary: got %#v, want %q", k8sPublic["displaySummary"], wantK8sSummary)
+	}
+}
+
+func TestPublicDoagentUINotificationHandlesKubernetesOutputsAndDegradesUnredactableToolText(t *testing.T) {
+	// 1. K8s ConfigMap -o json output followed by "\nKubernetes operation complete."
+	//    with escaped JSON in last-applied-configuration and metadata must project cleanly.
+	lastApplied := `{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"coredns","namespace":"kube-system"},"data":{"Corefile":"CONFIGMAP_LAST_APPLIED_CANARY"}}`
+	lastAppliedJSON, err := json.Marshal(lastApplied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k8sOutput := fmt.Sprintf(`{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"coredns","namespace":"kube-system","annotations":{"kubectl.kubernetes.io/last-applied-configuration":%s}},"data":{"Corefile":"CONFIGMAP_DATA_CANARY"}}`+"\nKubernetes operation complete.", lastAppliedJSON)
+	k8sEvent := decodeDoagentUIEvent(t, map[string]interface{}{
+		"sessionUpdate": "tool_call_update",
+		"turnId":        "turn-k8s",
+		"toolCallId":    "call-cm-json",
+		"toolName":      "mcp_doops_k8s_read",
+		"status":        "completed",
+		"exitCode":      json.Number("0"),
+		"content":       []interface{}{map[string]interface{}{"type": "text", "text": k8sOutput}},
+	})
+	contentSlice := k8sEvent["content"].([]interface{})
+	projectedText := contentSlice[0].(map[string]interface{})["text"].(string)
+	if !strings.Contains(projectedText, `"metadata"`) || !strings.Contains(projectedText, `"coredns"`) {
+		t.Fatalf("expected metadata and coredns preserved in K8s JSON output, got: %s", projectedText)
+	}
+	if !strings.HasSuffix(projectedText, "\nKubernetes operation complete.") {
+		t.Fatalf("expected trailing completion line preserved, got: %s", projectedText)
+	}
+	if encoded, _ := json.Marshal(k8sEvent); strings.Contains(string(encoded), "CANARY") {
+		t.Fatalf("ConfigMap data canary escaped K8s projection: %s", encoded)
+	}
+
+	// 2. Word-boundary behavior: "metadata: ..." must never false-match "data: ...".
+	for _, kind := range []string{"tool_call_update", "agent_message"} {
+		for _, sample := range []string{
+			"metadata: {name: coredns, namespace: kube-system}",
+			"metadata: coredns",
+		} {
+			ev := decodeDoagentUIEvent(t, map[string]interface{}{
+				"sessionUpdate": kind,
+				"turnId":        "turn-wb",
+				"toolCallId":    "call-wb",
+				"content":       sample,
+			})
+			if ev["content"] != sample {
+				t.Fatalf("word-boundary false redaction for %s (%q): got %#v", kind, sample, ev["content"])
+			}
+		}
+	}
+
+	// 3. Unredactable tool output degrades to placeholder without failing the live turn.
+	unredactableOutput := decodeDoagentUIEvent(t, map[string]interface{}{
+		"sessionUpdate": "tool_call_update",
+		"turnId":        "turn-degrade",
+		"toolCallId":    "call-unredactable-out",
+		"toolName":      "Bash",
+		"status":        "completed",
+		"exitCode":      json.Number("0"),
+		"content":       []interface{}{map[string]interface{}{"type": "text", "text": `raw dump: data={"opaque":"TOOL_OUTPUT_CANARY"`}},
+	})
+	if unredactableOutput["toolCallId"] != "call-unredactable-out" || unredactableOutput["status"] != "completed" || unredactableOutput["exitCode"] != json.Number("0") {
+		t.Fatalf("tool metadata lost on withheld output: %#v", unredactableOutput)
+	}
+	gotOut := unredactableOutput["content"].([]interface{})[0].(map[string]interface{})["text"]
+	if gotOut != doagentUIToolOutputWithheld {
+		t.Fatalf("expected %q, got %#v", doagentUIToolOutputWithheld, gotOut)
+	}
+	if encoded, _ := json.Marshal(unredactableOutput); strings.Contains(string(encoded), "CANARY") {
+		t.Fatalf("canary escaped withheld tool output: %s", encoded)
+	}
+
+	// 4. Unredactable tool command (e.g., python single-quoted dict) degrades displayCommand safely.
+	unredactableCmd := decodeDoagentUIEvent(t, map[string]interface{}{
+		"sessionUpdate": "tool_call",
+		"turnId":        "turn-degrade",
+		"toolCallId":    "call-unredactable-cmd",
+		"toolName":      "Bash",
+		"status":        "in_progress",
+		"input": map[string]interface{}{
+			"command": `python3 -c "data={'token':'PY_CMD_CANARY'}"`,
+		},
+	})
+	if unredactableCmd["toolCallId"] != "call-unredactable-cmd" || unredactableCmd["status"] != "in_progress" {
+		t.Fatalf("tool metadata lost on withheld command: %#v", unredactableCmd)
+	}
+	if unredactableCmd["displayCommand"] != doagentUIToolCommandWithheld {
+		t.Fatalf("expected %q, got %#v", doagentUIToolCommandWithheld, unredactableCmd["displayCommand"])
+	}
+	if encoded, _ := json.Marshal(unredactableCmd); strings.Contains(string(encoded), "CANARY") {
+		t.Fatalf("canary escaped withheld tool command: %s", encoded)
+	}
+
+	// 5. Structural error on tool_call_update still fails closed.
+	structuralErr := publicDoagentUINotification(map[string]interface{}{
+		"sessionUpdate": "tool_call_update",
+		"toolCallId":    "call-bad-content",
+		"content":       map[string]interface{}{"type": "image", "data": "IMG_CANARY"},
+	})
+	if structuralErr.Kind != "error" || !strings.HasPrefix(structuralErr.Data, "doagent_acp_update_invalid:") {
+		t.Fatalf("expected structural error to fail closed, got %#v", structuralErr)
+	}
+	if strings.Contains(structuralErr.Data, "CANARY") {
+		t.Fatalf("structural error leaked canary: %#v", structuralErr)
+	}
+
+	// 6. Multi-thousand-line NDJSON tool logs redact iteratively without stack overflow or secret leaks.
+	var ndjson strings.Builder
+	for i := 0; i < 3000; i++ {
+		if i == 1500 {
+			ndjson.WriteString(`{"level":"info","line":1500,"token":"NDJSON_STREAM_CANARY"}` + "\n")
+		} else {
+			ndjson.WriteString(`{"level":"info","msg":"healthy pod heartbeat"}` + "\n")
+		}
+	}
+	ndjsonOut, err := redactDoagentUIText(ndjson.String())
+	if err != nil {
+		t.Fatalf("expected iterative NDJSON redaction to succeed, got: %v", err)
+	}
+	if strings.Contains(ndjsonOut, "NDJSON_STREAM_CANARY") || !strings.Contains(ndjsonOut, "...REDACTED") {
+		t.Fatalf("NDJSON stream redaction missed secret canary")
+	}
 }

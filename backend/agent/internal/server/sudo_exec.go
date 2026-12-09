@@ -140,7 +140,7 @@ func prepareManagedCredentialSudoAuth(
 	auth TokenAuth,
 	cluster, instance, sessionID, credRef string,
 ) (*preparedSSHAuth, error) {
-	if h == nil {
+	if h == nil || h.runtimeStore == nil {
 		return nil, errors.New("ssh_auth_unavailable")
 	}
 	return h.prepareManagedCredentialSSHAuth(ctx, auth, cluster, instance, sessionID, sshLoginResolveRequest{
@@ -269,13 +269,27 @@ type sudoPromptPipeReader struct {
 	tmp         []byte
 }
 
+type sudoRedactingBufferWriter struct {
+	dst     *bytes.Buffer
+	secrets [][]byte
+}
+
+func (w *sudoRedactingBufferWriter) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	_, err := w.dst.Write(redactSecretBytes(p, w.secrets))
+	return len(p), err
+}
+
 func newSudoPromptPipeReader(src io.ReadCloser, marker string, secrets []string, onPrompt func()) io.ReadCloser {
+	compiled := compileRedactionSecrets(secrets)
 	r := &sudoPromptPipeReader{
 		src:     src,
-		secrets: compileRedactionSecrets(secrets),
+		secrets: compiled,
 		tmp:     make([]byte, 4096),
 	}
-	r.interceptor = newSudoPromptInterceptor(marker, &r.outBuf, onPrompt)
+	r.interceptor = newSudoPromptInterceptor(marker, &sudoRedactingBufferWriter{dst: &r.outBuf, secrets: compiled}, onPrompt)
 	return r
 }
 
@@ -289,7 +303,7 @@ func (r *sudoPromptPipeReader) Read(p []byte) (int, error) {
 		}
 		n, err := r.src.Read(r.tmp)
 		if n > 0 {
-			_, _ = r.interceptor.Write(redactSecretBytes(r.tmp[:n], r.secrets))
+			_, _ = r.interceptor.Write(r.tmp[:n])
 		}
 		if err != nil {
 			_ = r.interceptor.Flush()

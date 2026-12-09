@@ -387,7 +387,7 @@ func TestCLISudoFlagsValidationAndGatewayPayload(t *testing.T) {
 	}
 
 	// 1. ssh --sudo --sudo-user --sudo-credential sends structured sudo params.
-	if _, stderr, err := run("-session", "cli-ssh-sudo", "ssh", "--raw", "--target", "test", "--host", "ops@10.0.0.122", "--sudo-user", "postgres", "--sudo-credential", "hdu-sudo", "--", "id"); err != nil {
+	if _, stderr, err := run("-session", "cli-ssh-sudo", "ssh", "--raw", "--target", "test", "--host", "ops@198.51.100.22", "--sudo-user", "postgres", "--sudo-credential", "canary-sudo", "--", "id"); err != nil {
 		t.Fatalf("ssh sudo failed: %v stderr=%q", err, stderr)
 	}
 	// 2. exec --sudo --sudo-credential sends sudo params on doops_shell.
@@ -398,7 +398,7 @@ func TestCLISudoFlagsValidationAndGatewayPayload(t *testing.T) {
 		t.Fatalf("expected 2 tool calls, got %d", len(seenCalls))
 	}
 	sshArgs, _ := seenCalls[0]["arguments"].(map[string]interface{})
-	if sshArgs["sudo"] != true || sshArgs["sudo_user"] != "postgres" || sshArgs["sudo_credential_ref"] != "hdu-sudo" {
+	if sshArgs["sudo"] != true || sshArgs["sudo_user"] != "postgres" || sshArgs["sudo_credential_ref"] != "canary-sudo" {
 		t.Fatalf("unexpected doops_ssh sudo payload: %#v", sshArgs)
 	}
 	execArgs, _ := seenCalls[1]["arguments"].(map[string]interface{})

@@ -23,7 +23,7 @@ func TestInspectHostClockSyncSkill(t *testing.T) {
 	var machine inventoryMachine
 	machine.AssetID = "srv-1"
 	machine.Name = "node-1"
-	machine.Cluster = "zheyin"
+	machine.Cluster = "cluster-a"
 	machine.Instance = "admin"
 	if _, err := encodeSSHScriptCommand(string(scriptBytes), machine, "run_ref_host", nil); err != nil {
 		t.Fatalf("encodeSSHScriptCommand(inspect-host) exceeded limit or failed: %v", err)
@@ -165,7 +165,7 @@ func TestInspectK8sClusterNodeClockSkewSkill(t *testing.T) {
 		cmd := exec.Command("sh", scriptPath)
 		cmd.Env = []string{
 			"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"),
-			"DOOPS_TARGET_CLUSTER=zheyin",
+			"DOOPS_TARGET_CLUSTER=cluster-a",
 			"DOOPS_TARGET_INSTANCE=admin",
 		}
 		out, err := cmd.CombinedOutput()

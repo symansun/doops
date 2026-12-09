@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -22,13 +23,23 @@ var doagentUISecretTextPatterns = []*regexp.Regexp{
 const doagentUIPrivateFieldPattern = `(?:[A-Za-z0-9_.-]*(?:token|password|secret|api[_-]?key|private[_-]?key|credential|signature|proof)|auth|authorization|cookie|passwd|data|string[_-]?data|credentials|credentialBindings|credentialPayload|attestation[A-Za-z0-9_.-]*|rawOutput|outputRef|canonicalScope|(?:input|result|publicResult|scope|context|plan|planBinding)Digest|mutation(?:Authorized|AuthorizationId|AuthorizationIssuedAt|AuthorityDigest|ContextDigest))`
 
 var doagentUIPrivateField = regexp.MustCompile(`(?i)^` + doagentUIPrivateFieldPattern + `$`)
-var doagentUIPrivateComposite = regexp.MustCompile(`(?i)["']?` + doagentUIPrivateFieldPattern + `["']?\s*[:=]\s*[\[{]`)
+var doagentUIPrivateComposite = regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_.-])["']?` + doagentUIPrivateFieldPattern + `["']?\s*[:=]\s*[\[{]`)
 
 var doagentUIPrivateScalarPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)(["']?` + doagentUIPrivateFieldPattern + `["']?\s*[:=]\s*)"(?:\\.|[^"\\])*"`),
-	regexp.MustCompile(`(?i)(["']?` + doagentUIPrivateFieldPattern + `["']?\s*[:=]\s*)'(?:\\.|[^'\\])*'`),
-	regexp.MustCompile(`(?i)(["']?` + doagentUIPrivateFieldPattern + `["']?\s*[:=]\s*)[^\s"',}\]]+`),
+	regexp.MustCompile(`(?i)((?:^|[^A-Za-z0-9_.-])["']?` + doagentUIPrivateFieldPattern + `["']?\s*[:=]\s*)"(?:\\.|[^"\\])*"`),
+	regexp.MustCompile(`(?i)((?:^|[^A-Za-z0-9_.-])["']?` + doagentUIPrivateFieldPattern + `["']?\s*[:=]\s*)'(?:\\.|[^'\\])*'`),
+	regexp.MustCompile(`(?i)((?:^|[^A-Za-z0-9_.-])["']?` + doagentUIPrivateFieldPattern + `["']?\s*[:=]\s*)[^\s"',}\]]+`),
 }
+
+var errDoagentUIRedactFailed = errors.New("doagent_acp_update_invalid: cannot redact private text payload")
+
+const (
+	doagentUIToolOutputWithheld  = "[tool output withheld: private payload could not be redacted]"
+	doagentUIToolTextWithheld    = "[tool text withheld: private payload could not be redacted]"
+	doagentUIToolCommandWithheld = "[command withheld: private payload could not be redacted]"
+	doagentUIToolSummaryWithheld = "[summary withheld: private payload could not be redacted]"
+	doagentUIToolCwdWithheld     = "[cwd withheld]"
+)
 
 const (
 	doagentUIDisplayCommandMaxRunes = 4096
@@ -40,19 +51,58 @@ const (
 // The bridge must buffer text chunks before calling it to redact split secrets.
 // Invalid display data produces an explicit error notification.
 func publicDoagentUINotification(update map[string]interface{}) notificationEvent {
-	public, err := doagentUIStrings(update, []string{
-		"sessionUpdate", "turnId", "toolCallId", "toolName", "status", "title", "text",
-		"stopReason", "failureClass", "failureReason", "error", "message", "reason", "model",
-		"displayCommand", "displaySummary", "cwd",
-	})
-	if err != nil {
-		return errorNotification(err.Error())
-	}
-	if kind, _ := public["sessionUpdate"].(string); strings.TrimSpace(kind) == "" {
+	if update == nil {
 		return errorNotification("doagent_acp_update_invalid: sessionUpdate is required")
 	}
-	kind, _ := public["sessionUpdate"].(string)
-	if kind == "tool_call" || kind == "tool_call_update" || kind == "tool_call_progress" {
+	rawKind, ok := update["sessionUpdate"].(string)
+	if !ok {
+		if _, exists := update["sessionUpdate"]; exists && update["sessionUpdate"] != nil {
+			return errorNotification("doagent_acp_update_invalid: sessionUpdate must be text")
+		}
+		return errorNotification("doagent_acp_update_invalid: sessionUpdate is required")
+	}
+	if strings.TrimSpace(rawKind) == "" {
+		return errorNotification("doagent_acp_update_invalid: sessionUpdate is required")
+	}
+	isToolEvent := rawKind == "tool_call" || rawKind == "tool_call_update" || rawKind == "tool_call_progress"
+
+	var public map[string]interface{}
+	var err error
+	if isToolEvent {
+		public, err = doagentUIStrings(update, []string{
+			"sessionUpdate", "turnId", "toolCallId", "toolName", "status", "stopReason", "failureClass", "model",
+		})
+		if err != nil {
+			return errorNotification(err.Error())
+		}
+		for _, spec := range []struct {
+			fields   []string
+			fallback string
+		}{
+			{[]string{"title", "text", "failureReason", "error", "message", "reason"}, doagentUIToolTextWithheld},
+			{[]string{"displayCommand"}, doagentUIToolCommandWithheld},
+			{[]string{"displaySummary"}, doagentUIToolSummaryWithheld},
+			{[]string{"cwd"}, doagentUIToolCwdWithheld},
+		} {
+			projected, pErr := doagentUIStringsWithFallback(update, spec.fields, spec.fallback)
+			if pErr != nil {
+				return errorNotification(pErr.Error())
+			}
+			for k, v := range projected {
+				public[k] = v
+			}
+		}
+	} else {
+		public, err = doagentUIStrings(update, []string{
+			"sessionUpdate", "turnId", "toolCallId", "toolName", "status", "title", "text",
+			"stopReason", "failureClass", "failureReason", "error", "message", "reason", "model",
+			"displayCommand", "displaySummary", "cwd",
+		})
+		if err != nil {
+			return errorNotification(err.Error())
+		}
+	}
+	if isToolEvent {
 		if value, exists := update["exitCode"]; exists && value != nil {
 			code, err := doagentUISignedInt32(value)
 			if err != nil {
@@ -90,7 +140,7 @@ func publicDoagentUINotification(update map[string]interface{}) notificationEven
 		}
 	}
 	if content, exists := update["content"]; exists && content != nil {
-		public["content"], err = doagentUIContent(content)
+		public["content"], err = doagentUIContentWithFallback(content, isToolEvent)
 		if err != nil {
 			return errorNotification(err.Error())
 		}
@@ -145,6 +195,10 @@ func publicDoagentUINotification(update map[string]interface{}) notificationEven
 }
 
 func doagentUIStrings(source map[string]interface{}, fields []string) (map[string]interface{}, error) {
+	return doagentUIStringsWithFallback(source, fields, "")
+}
+
+func doagentUIStringsWithFallback(source map[string]interface{}, fields []string, redactFallback string) (map[string]interface{}, error) {
 	public := make(map[string]interface{})
 	for _, key := range fields {
 		if value, exists := source[key]; exists && value != nil {
@@ -154,6 +208,10 @@ func doagentUIStrings(source map[string]interface{}, fields []string) (map[strin
 			}
 			redacted, err := redactDoagentUIText(text)
 			if err != nil {
+				if redactFallback != "" && errors.Is(err, errDoagentUIRedactFailed) {
+					public[key] = redactFallback
+					continue
+				}
 				return nil, err
 			}
 			public[key] = redacted
@@ -163,13 +221,27 @@ func doagentUIStrings(source map[string]interface{}, fields []string) (map[strin
 }
 
 func doagentUIContent(value interface{}) (interface{}, error) {
+	return doagentUIContentWithFallback(value, false)
+}
+
+func doagentUIContentWithFallback(value interface{}, withholdOnRedactErr bool) (interface{}, error) {
+	redactContentText := func(text string) (string, error) {
+		redacted, err := redactDoagentUIText(text)
+		if err != nil {
+			if withholdOnRedactErr && errors.Is(err, errDoagentUIRedactFailed) {
+				return doagentUIToolOutputWithheld, nil
+			}
+			return "", err
+		}
+		return redacted, nil
+	}
 	switch content := value.(type) {
 	case string:
-		return redactDoagentUIText(content)
+		return redactContentText(content)
 	case []interface{}:
 		blocks := make([]interface{}, 0, len(content))
 		for _, block := range content {
-			projected, err := doagentUIContent(block)
+			projected, err := doagentUIContentWithFallback(block, withholdOnRedactErr)
 			if err != nil {
 				return nil, err
 			}
@@ -181,14 +253,14 @@ func doagentUIContent(value interface{}) (interface{}, error) {
 		case "text":
 			text, ok := content["text"].(string)
 			if ok {
-				redacted, err := redactDoagentUIText(text)
+				redacted, err := redactContentText(text)
 				if err != nil {
 					return nil, err
 				}
 				return map[string]interface{}{"type": "text", "text": redacted}, nil
 			}
 		case "content":
-			inner, err := doagentUIContent(content["content"])
+			inner, err := doagentUIContentWithFallback(content["content"], withholdOnRedactErr)
 			if err != nil {
 				return nil, err
 			}
@@ -259,13 +331,16 @@ func extractDoagentUIDisplayInput(update map[string]interface{}) (displayCommand
 	}
 
 	toolName := strings.ToLower(strings.TrimSpace(doagentToolName(update)))
-	redactAndCap := func(raw string, limit int) (string, error) {
+	redactAndCap := func(raw string, limit int, fallback string) (string, error) {
 		trimmed := strings.TrimSpace(raw)
 		if trimmed == "" {
 			return "", nil
 		}
 		redacted, rErr := redactDoagentUIText(trimmed)
 		if rErr != nil {
+			if errors.Is(rErr, errDoagentUIRedactFailed) {
+				return fallback, nil
+			}
 			return "", rErr
 		}
 		return truncateRunes(redacted, limit), nil
@@ -275,7 +350,7 @@ func extractDoagentUIDisplayInput(update map[string]interface{}) (displayCommand
 	case "bash", "shell", "doops_shell", "mcp_doops_shell", "doops_exec":
 		for _, k := range []string{"command", "cmd"} {
 			if v, ok := rawObj[k].(string); ok && strings.TrimSpace(v) != "" {
-				displayCommand, err = redactAndCap(v, doagentUIDisplayCommandMaxRunes)
+				displayCommand, err = redactAndCap(v, doagentUIDisplayCommandMaxRunes, doagentUIToolCommandWithheld)
 				if err != nil {
 					return "", "", "", err
 				}
@@ -283,14 +358,14 @@ func extractDoagentUIDisplayInput(update map[string]interface{}) (displayCommand
 			}
 		}
 		if v, ok := rawObj["description"].(string); ok && strings.TrimSpace(v) != "" {
-			displaySummary, err = redactAndCap(v, doagentUIDisplaySummaryMaxRunes)
+			displaySummary, err = redactAndCap(v, doagentUIDisplaySummaryMaxRunes, doagentUIToolSummaryWithheld)
 			if err != nil {
 				return "", "", "", err
 			}
 		}
 		for _, k := range []string{"cwd", "workdir"} {
 			if v, ok := rawObj[k].(string); ok && strings.TrimSpace(v) != "" {
-				cwd, err = redactAndCap(v, doagentUIDisplayCwdMaxRunes)
+				cwd, err = redactAndCap(v, doagentUIDisplayCwdMaxRunes, doagentUIToolCwdWithheld)
 				if err != nil {
 					return "", "", "", err
 				}
@@ -311,7 +386,7 @@ func extractDoagentUIDisplayInput(update map[string]interface{}) (displayCommand
 			}
 		}
 		if len(parts) > 0 {
-			displaySummary, err = redactAndCap(strings.Join(parts, " · "), doagentUIDisplaySummaryMaxRunes)
+			displaySummary, err = redactAndCap(strings.Join(parts, " · "), doagentUIDisplaySummaryMaxRunes, doagentUIToolSummaryWithheld)
 			if err != nil {
 				return "", "", "", err
 			}
@@ -319,7 +394,7 @@ func extractDoagentUIDisplayInput(update map[string]interface{}) (displayCommand
 		return "", displaySummary, "", nil
 
 	case "mcp_doops_k8s_read", "mcp_doops_helm", "mcp_doops_web", "mcp_doops_web_read", "mcp_doops_kb_read", "mcp_dosql_read", "mcp_dosql_exec":
-		safeKeys := []string{"operation", "action", "sql_action", "kind", "namespace", "name", "release", "site_id", "domain", "database", "table"}
+		safeKeys := []string{"operation", "action", "sql_action", "kind", "namespace", "name", "resource", "output", "selector", "container", "release", "site_id", "domain", "database", "table"}
 		var parts []string
 		for _, k := range safeKeys {
 			if v, ok := rawObj[k].(string); ok && strings.TrimSpace(v) != "" {
@@ -327,7 +402,7 @@ func extractDoagentUIDisplayInput(update map[string]interface{}) (displayCommand
 			}
 		}
 		if len(parts) > 0 {
-			displaySummary, err = redactAndCap(strings.Join(parts, " "), doagentUIDisplaySummaryMaxRunes)
+			displaySummary, err = redactAndCap(strings.Join(parts, " "), doagentUIDisplaySummaryMaxRunes, doagentUIToolSummaryWithheld)
 			if err != nil {
 				return "", "", "", err
 			}
@@ -344,26 +419,96 @@ func normalizeDoagentToolInputMap(obj map[string]interface{}) (map[string]interf
 }
 
 // Unlike sanitizeSecretText, UI text has no audit-tail truncation.
+// Iterates across multi-segment / NDJSON tool outputs in O(N) without recursion.
 func redactDoagentUIText(text string) (string, error) {
-	decoder := json.NewDecoder(strings.NewReader(text))
-	decoder.UseNumber()
-	var value interface{}
-	if decoder.Decode(&value) == nil {
-		var extra interface{}
-		if decoder.Decode(&extra) == io.EOF {
-			projected, changed, err := redactDoagentUIJSON(value)
+	var out strings.Builder
+	remaining := text
+	for {
+		trimmedLeft := strings.TrimLeft(remaining, " \t\r\n")
+		if !strings.HasPrefix(trimmedLeft, "{") && !strings.HasPrefix(trimmedLeft, "[") {
+			tail, err := redactDoagentUIPlainText(remaining)
 			if err != nil {
 				return "", err
 			}
+			if out.Len() == 0 {
+				return tail, nil
+			}
+			out.WriteString(tail)
+			return out.String(), nil
+		}
+
+		decoder := json.NewDecoder(strings.NewReader(remaining))
+		decoder.UseNumber()
+		var value interface{}
+		if decoder.Decode(&value) != nil {
+			tail, err := redactDoagentUIPlainText(remaining)
+			if err != nil {
+				return "", err
+			}
+			if out.Len() == 0 {
+				return tail, nil
+			}
+			out.WriteString(tail)
+			return out.String(), nil
+		}
+
+		offset := int(decoder.InputOffset())
+		var extra interface{}
+		isEOF := decoder.Decode(&extra) == io.EOF
+		if !isEOF && (offset <= 0 || offset >= len(remaining)) {
+			tail, err := redactDoagentUIPlainText(remaining)
+			if err != nil {
+				return "", err
+			}
+			if out.Len() == 0 {
+				return tail, nil
+			}
+			out.WriteString(tail)
+			return out.String(), nil
+		}
+
+		projected, changed, err := redactDoagentUIJSON(value)
+		if err != nil {
+			return "", err
+		}
+		var segment string
+		if isEOF {
+			segment = remaining
 			if changed {
 				encoded, err := json.Marshal(projected)
 				if err != nil {
-					return "", fmt.Errorf("doagent_acp_update_invalid: cannot redact structured text")
+					return "", fmt.Errorf("%w: cannot encode structured text", errDoagentUIRedactFailed)
 				}
-				text = string(encoded)
+				leadingWS := remaining[:len(remaining)-len(trimmedLeft)]
+				segment = leadingWS + string(encoded)
+			}
+		} else {
+			segment = remaining[:offset]
+			if changed {
+				encoded, err := json.Marshal(projected)
+				if err != nil {
+					return "", fmt.Errorf("%w: cannot encode structured text", errDoagentUIRedactFailed)
+				}
+				leadingWS := remaining[:len(remaining)-len(trimmedLeft)]
+				segment = leadingWS + string(encoded)
 			}
 		}
+		segment, err = redactDoagentUIPlainText(segment)
+		if err != nil {
+			return "", err
+		}
+		if isEOF && out.Len() == 0 {
+			return segment, nil
+		}
+		out.WriteString(segment)
+		if isEOF {
+			return out.String(), nil
+		}
+		remaining = remaining[offset:]
 	}
+}
+
+func redactDoagentUIPlainText(text string) (string, error) {
 	var err error
 	text, err = redactDoagentUICompositeText(text)
 	if err != nil {
@@ -398,7 +543,7 @@ func redactDoagentUICompositeText(text string) (string, error) {
 		decoder.UseNumber()
 		var value interface{}
 		if decoder.Decode(&value) != nil {
-			return "", fmt.Errorf("doagent_acp_update_invalid: cannot redact private text payload")
+			return "", errDoagentUIRedactFailed
 		}
 		public.WriteString(text[:start])
 		public.WriteString(`"...REDACTED"`)
