@@ -44,7 +44,6 @@ var gatewayToolSpecs = []gatewayToolSpec{
 	{name: "doops_bg", visibility: clientCallable, action: constantAction(ActionExec), summary: shellCommandSummary},
 	{name: "doops_ssh", visibility: clientCallable, action: constantAction(ActionExec), summary: sshCommandSummary},
 	{name: "doops_ssh_sftp", visibility: clientCallable, action: constantAction(ActionExec), summary: sshSFTPSummary},
-	{name: "doops_ssh_inspect", visibility: gatewayInternal, publicDenial: "ssh_inspect_internal", action: constantAction(ActionInfo), summary: constantSummary("doops_ssh_inspect")},
 	{name: "doops_ssh_pool_evict", visibility: gatewayInternal, publicDenial: "ssh_pool_evict_internal", action: constantAction(ActionInfo), summary: constantSummary("doops_ssh_pool_evict")},
 	{name: "doops_task_status", visibility: clientCallable, action: constantAction(ActionExec)},
 	{name: "doops_k8s", visibility: clientCallable, action: constantAction(ActionExec), summary: k8sCommandSummary},

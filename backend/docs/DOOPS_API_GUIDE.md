@@ -928,12 +928,8 @@ Agent 在 `initialize` 响应的 `capabilities.protocols` 中声明：
 当调用携带 `credential_ref` 或 `machine_id`（或 `doops_terminal op=open` 携带 `ssh_host`/`ssh_port`/`ssh_user`/`ssh_options`/`jump_hops`/`strict_host_key`/`host_key_mode`/`machine_id`/`credential_ref`）时，Gateway 统一校验当前用户的目标授权与机器/凭据可见性，经私有内部通道 `doops_credential_materialize(RuntimeEnvOnly=true)` 临时下发给目标 Agent，并将句柄 `ssh_auth_handle`（禁止客户端直传）注入转发参数；Agent 握手前即从磁盘覆写清零删除临时文件，并在流式输出中对明文密码做兜底脱敏。
 
 多跳跳板与主机指纹校验：
-- 支持结构化多跳跳板机（`doops_ssh` / `doops_ssh_inspect` / `doops_terminal op=open` 使用 `ssh_jump_hops[]`，`doops_ssh_sftp` 使用 `jump_hops[]`，上限 4 跳；每跳独立声明 `host`/`port`/`username`/`machine_id`/`credential_ref`/`strict_host_key`/`host_key_mode`）。Gateway 为每一跳独立校验授权并经 `RuntimeEnvOnly` 私有通道下发一次性 `auth_handle`（禁止客户端直传 `auth_handle` 或明文 `password`/`private_key_pem`/`passphrase`，违规返回 `-32602`），Agent 消费后即覆写删除并将跳板机密码同步纳入输出脱敏，逐跳通过纯 Go `ssh.Client.Dial("tcp", ...)` 建立多跳隧道，不要求各跳共享同一用户名或凭据。
+- 支持结构化多跳跳板机（`doops_ssh` / `doops_terminal op=open` 使用 `ssh_jump_hops[]`，`doops_ssh_sftp` 使用 `jump_hops[]`，上限 4 跳；每跳独立声明 `host`/`port`/`username`/`machine_id`/`credential_ref`/`strict_host_key`/`host_key_mode`）。Gateway 为每一跳独立校验授权并经 `RuntimeEnvOnly` 私有通道下发一次性 `auth_handle`（禁止客户端直传 `auth_handle` 或明文 `password`/`private_key_pem`/`passphrase`，违规返回 `-32602`），Agent 消费后即覆写删除并将跳板机密码同步纳入输出脱敏，逐跳通过纯 Go `ssh.Client.Dial("tcp", ...)` 建立多跳隧道，不要求各跳共享同一用户名或凭据。
 - `strict_host_key` 默认为空以兼容存量自动化流程；设为 `accept-new` 时通过原子化临时文件写回（`0600`）管理 `known_hosts`，默认遵循 **Warn-First**（`host_key_mode=warn`）：首次连接记录指纹，指纹变更时输出明确诊断告警而不阻断重建虚机运维；显式传入 `host_key_mode=strict` 或 `strict_host_key=yes` 时在指纹冲突时拒绝连接。
-
-### `doops_ssh_inspect`
-
-面向受管 SSH 主机的确定性只读巡检工具（与 `doops_ssh` 共用 Gateway `machine_id` / `credential_ref` 受管取密与纯 Go SSH 引擎，不经过大模型自由拼装命令）。拒绝传入任意 `command` 参数，仅执行固定只读 Linux/容器基线采集探针（CPU、内存、磁盘、进程、内核 sysctl 与 `/etc/passwd`/`/etc/group` 指纹，单探针独立超时），输出与 `inspect-host` 同口径的结构化 `status`、`metrics[]`、`checks[]`、`charts[]`，并将建连/鉴权失败稳定归类为 `auth_failed`、`unreachable`、`timeout`、`command_missing` 或 `host_key_blocked`。
 
 ### `doops_ssh_sftp` 与 `doops_ssh_pool_evict`
 

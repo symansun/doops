@@ -16,6 +16,10 @@
   - `inspect-app-web` 与 `inspect-database`：Web 探测复用 HTTP `Date` 响应头检测服务端时钟偏差（`app.clock_sync` / `app_clock_skew_max_sec`）；数据库 Skill 规范只读核对数据库服务端 UTC 时间偏差。
 - **支持 `doops ssh` 与 `doops exec` 受管 `sudo` 安全提权（`--sudo` / `--sudo-user` / `--sudo-credential`）**：在不将明文密码写入 CLI 参数、远端进程命令行、提示词或 Gateway 审计的前提下，由 Gateway 按目标权限将受管 `opaque` 凭据（`sudo_password` / `SUDO_PASS` / `password`）经私有 `RuntimeEnvOnly` 通道单次物化并随调用销毁，Agent 仅在流式输出检测到每调用随机 nonce 的 `sudo -S -p` 提示后写入一次 `stdin` 并立即关闭输入流（避免误喂给 `NOPASSWD` 后续命令或触发 PAM 锁号），自动对输出脱敏并兼容远端 `Defaults requiretty` 非回显 PTY 回退；新增 `managedSudo` 协议能力门禁与老 Agent 清晰降级报错。
 
+### Removed
+
+- **移除零调用的 Gateway 内部工具 `doops_ssh_inspect`**：该确定性 SSH 巡检通道从未被任何生产路径调用；受管 SSH 主机巡检统一走 `inspect-host` Skill 与 `doops_ssh`，`DOOPS_API_GUIDE.md` 与 `inspect-host` Skill 说明同步删除该工具。
+
 ## [0.3.125] — 2026-12-08
 
 ### Fixed

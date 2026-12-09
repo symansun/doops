@@ -131,7 +131,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		}
 	}
 	var sshArgs api.SSHParams
-	if params.Name == "doops_ssh" || params.Name == "doops_ssh_inspect" {
+	if params.Name == "doops_ssh" {
 		var sshParseErr error
 		sshArgs, sshParseErr = parseSSHParamsFromToolArgs(params.Arguments)
 		if sshParseErr != nil {
@@ -333,7 +333,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			}
 		}
 	}
-	if (params.Name == "doops_ssh" || params.Name == "doops_ssh_inspect") && !agent.StructuredSSH {
+	if params.Name == "doops_ssh" && !agent.StructuredSSH {
 		errMsg := fmt.Sprintf(
 			"target Agent does not advertise protocol %q; upgrade the Agent before using structured doops ssh",
 			structuredSSHProtocol,
@@ -342,7 +342,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		writeJSON(buildErrorResponse(req.ID, -32003, errMsg))
 		return nil
 	}
-	needsNativeSSH := ((params.Name == "doops_ssh" || params.Name == "doops_ssh_inspect") &&
+	needsNativeSSH := (params.Name == "doops_ssh" &&
 		(strings.TrimSpace(sshArgs.CredentialRef) != "" || strings.TrimSpace(sshArgs.MachineID) != "" || sshJumpHopsNeedManagedAuth(sshArgs.SSHJumpHops))) ||
 		(params.Name == "doops_ssh_sftp" &&
 			(strings.TrimSpace(sftpArgs.CredentialRef) != "" || strings.TrimSpace(sftpArgs.MachineID) != "" || sshJumpHopsNeedManagedAuth(sftpArgs.JumpHops))) ||
@@ -547,7 +547,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		var sshReq sshLoginResolveRequest
 		var jumpHops []api.SSHJumpHop
 		switch params.Name {
-		case "doops_ssh", "doops_ssh_inspect":
+		case "doops_ssh":
 			sshReq = sshLoginResolveRequest{
 				Host:          sshArgs.Host,
 				Port:          sshArgs.Port,
@@ -597,7 +597,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		}
 		defer cleanupHops()
 		switch params.Name {
-		case "doops_ssh", "doops_ssh_inspect":
+		case "doops_ssh":
 			sshArgs.Host = preparedSSH.Host
 			sshArgs.Port = preparedSSH.Port
 			sshArgs.Username = preparedSSH.Username

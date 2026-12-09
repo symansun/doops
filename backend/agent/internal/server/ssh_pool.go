@@ -394,51 +394,6 @@ func (p *sshConnPool) OpenSession(ctx context.Context, spec sshDialSpec) (*sshCo
 	return conn, sess, fromPool, release, nil
 }
 
-// AcquireConn checks out a pooled or freshly dialed connection for multi-session
-// non-interactive callers (such as doops_ssh_inspect). Callers must invoke
-// release(healthy) when finished.
-func (p *sshConnPool) AcquireConn(ctx context.Context, spec sshDialSpec) (*sshConnection, bool, func(healthy bool), error) {
-	conn, fromPool, acquiredGen, err := p.acquire(ctx, spec)
-	if err != nil {
-		return nil, false, nil, err
-	}
-	var releaseOnce sync.Once
-	release := func(healthy bool) {
-		releaseOnce.Do(func() {
-			if !healthy {
-				_ = conn.Close()
-				return
-			}
-			p.release(spec, conn, acquiredGen)
-		})
-	}
-	return conn, fromPool, release, nil
-}
-
-// RedialConn closes a broken pooled connection and dials a fresh one.
-func (p *sshConnPool) RedialConn(ctx context.Context, spec sshDialSpec, broken *sshConnection) (*sshConnection, func(healthy bool), error) {
-	if broken != nil {
-		_ = broken.Close()
-	}
-	p.brokenEvictions.Add(1)
-	acquiredGen := p.currentGen()
-	conn, err := p.dial(ctx, spec)
-	if err != nil {
-		return nil, nil, err
-	}
-	var releaseOnce sync.Once
-	release := func(healthy bool) {
-		releaseOnce.Do(func() {
-			if !healthy {
-				_ = conn.Close()
-				return
-			}
-			p.release(spec, conn, acquiredGen)
-		})
-	}
-	return conn, release, nil
-}
-
 func (p *sshConnPool) wasEvictedSinceLocked(keyInput sshPoolKeyInput, acquiredGen uint64) bool {
 	if acquiredGen == p.evictGen {
 		return false
