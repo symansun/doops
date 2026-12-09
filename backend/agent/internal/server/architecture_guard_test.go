@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -228,9 +229,13 @@ func TestArchitectureBuiltinSkillPackagesIntegrity(t *testing.T) {
 }
 
 func TestArchitectureGodObjectMethodCeiling(t *testing.T) {
+	// Ceilings only shrink. *MongoGatewayStore and *Gateway (the Agent runtime)
+	// were frozen at their batch-1 counts; decomposition is batch 2/3 work.
 	const (
-		maxGatewayHubMethods   = 245
-		maxGatewayStoreMethods = 393
+		maxGatewayHubMethods        = 245
+		maxGatewayStoreMethods      = 393
+		maxMongoGatewayStoreMethods = 362
+		maxGatewayMethods           = 55
 	)
 
 	entries, err := os.ReadDir(".")
@@ -240,6 +245,8 @@ func TestArchitectureGodObjectMethodCeiling(t *testing.T) {
 	fset := token.NewFileSet()
 	hubCount := 0
 	storeCount := 0
+	mongoStoreCount := 0
+	gatewayCount := 0
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
@@ -260,6 +267,10 @@ func TestArchitectureGodObjectMethodCeiling(t *testing.T) {
 				hubCount++
 			case "GatewayStore":
 				storeCount++
+			case "MongoGatewayStore":
+				mongoStoreCount++
+			case "Gateway":
+				gatewayCount++
 			}
 		}
 	}
@@ -269,6 +280,12 @@ func TestArchitectureGodObjectMethodCeiling(t *testing.T) {
 	}
 	if storeCount > maxGatewayStoreMethods {
 		t.Errorf("GatewayStore method count %d exceeds frozen ceiling %d; decompose new persistence into dedicated modules per ARCHITECTURE_CONVERGENCE_RFC.md", storeCount, maxGatewayStoreMethods)
+	}
+	if mongoStoreCount > maxMongoGatewayStoreMethods {
+		t.Errorf("MongoGatewayStore method count %d exceeds frozen ceiling %d; decompose new persistence into dedicated modules per ARCHITECTURE_CONVERGENCE_RFC.md", mongoStoreCount, maxMongoGatewayStoreMethods)
+	}
+	if gatewayCount > maxGatewayMethods {
+		t.Errorf("Gateway (Agent runtime) method count %d exceeds frozen ceiling %d; put new tool handlers behind Skill/Plugin boundaries per ARCHITECTURE_CONVERGENCE_RFC.md", gatewayCount, maxGatewayMethods)
 	}
 }
 
@@ -485,4 +502,362 @@ func TestGatewayHubNonSQLRuntimeStoreNoPanic(t *testing.T) {
 			t.Errorf("%s (%s %s) = %d, want one of %v", tc.name, tc.method, tc.path, code, tc.want)
 		}
 	}
+}
+
+// ---------------------------------------------------------------------------
+// Batch-1 guardrails (architecture deviation governance). Every baseline below
+// is a shrink-only allowlist of violations that existed when the guard was
+// added; they are 待第 2/3 批收敛. A new violation fails, and a baseline entry
+// that no longer matches the code also fails so the list can only shrink.
+// ---------------------------------------------------------------------------
+
+type guardSourceFile struct {
+	name string
+	fset *token.FileSet
+	file *ast.File
+}
+
+func parseProductionSources(t *testing.T) []guardSourceFile {
+	t.Helper()
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("read server dir: %v", err)
+	}
+	var out []guardSourceFile
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		out = append(out, guardSourceFile{name: name, fset: fset, file: file})
+	}
+	if len(out) <= 100 {
+		t.Fatalf("parsed only %d production files; the walk is broken and would pass vacuously", len(out))
+	}
+	return out
+}
+
+// forEachFuncDecl visits every top-level function and method, passing a
+// "Recv.Name" or "Name" label so baselines stay stable across line moves.
+func forEachFuncDecl(files []guardSourceFile, visit func(src guardSourceFile, label string, fn *ast.FuncDecl)) {
+	for _, src := range files {
+		for _, decl := range src.file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			label := fn.Name.Name
+			if fn.Recv != nil && len(fn.Recv.List) > 0 {
+				label = receiverBaseTypeName(fn.Recv.List[0].Type) + "." + label
+			}
+			visit(src, label, fn)
+		}
+	}
+}
+
+func stringLiteralValue(expr ast.Expr) (string, bool) {
+	lit, ok := expr.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	if strings.HasPrefix(lit.Value, "`") {
+		return strings.Trim(lit.Value, "`"), true
+	}
+	v, err := strconv.Unquote(lit.Value)
+	if err != nil {
+		return "", false
+	}
+	return v, true
+}
+
+func checkShrinkOnlyBaseline(t *testing.T, guard string, actual map[string]bool, baseline map[string]bool) {
+	t.Helper()
+	var added, stale []string
+	for k := range actual {
+		if !baseline[k] {
+			added = append(added, k)
+		}
+	}
+	for k := range baseline {
+		if !actual[k] {
+			stale = append(stale, k)
+		}
+	}
+	sort.Strings(added)
+	sort.Strings(stale)
+	if len(added) > 0 {
+		t.Errorf("%s: new violation(s) %v; see ARCHITECTURE_CONVERGENCE_RFC.md (baselines only shrink)", guard, added)
+	}
+	if len(stale) > 0 {
+		t.Errorf("%s: baseline entries %v no longer match the code; remove them from the baseline", guard, stale)
+	}
+}
+
+// G1: every gatewayInternal tool must have a production invocation site:
+// a call argument (RunInternalToolCall(..., "tool", ...)) or a Name: field in
+// a composite literal (ToolCallParams{Name: tool}) outside the registry and
+// dispatch tables. Unreachable internal tools are dead code.
+var unreachableInternalToolBaseline = map[string]bool{
+	// 待第 2/3 批收敛 — currently empty; doops_ssh_inspect was removed in batch 1.
+}
+
+func TestArchitectureGatewayInternalToolsReachable(t *testing.T) {
+	files := parseProductionSources(t)
+	consts := map[string]string{}
+	for _, src := range files {
+		for _, decl := range src.file.Decls {
+			gd, ok := decl.(*ast.GenDecl)
+			if !ok || gd.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range gd.Specs {
+				vs := spec.(*ast.ValueSpec)
+				for i, name := range vs.Names {
+					if i < len(vs.Values) {
+						if v, ok := stringLiteralValue(vs.Values[i]); ok {
+							consts[name.Name] = v
+						}
+					}
+				}
+			}
+		}
+	}
+	resolve := func(expr ast.Expr) (string, bool) {
+		if v, ok := stringLiteralValue(expr); ok {
+			return v, true
+		}
+		if id, ok := expr.(*ast.Ident); ok {
+			v, ok := consts[id.Name]
+			return v, ok
+		}
+		return "", false
+	}
+	invoked := map[string]bool{}
+	for _, src := range files {
+		if src.name == "tool_registry.go" || src.name == "tool_dispatch.go" {
+			continue
+		}
+		ast.Inspect(src.file, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.CallExpr:
+				for _, arg := range node.Args {
+					if v, ok := resolve(arg); ok {
+						invoked[v] = true
+					}
+				}
+			case *ast.KeyValueExpr:
+				if key, ok := node.Key.(*ast.Ident); ok && key.Name == "Name" {
+					if v, ok := resolve(node.Value); ok {
+						invoked[v] = true
+					}
+				}
+			}
+			return true
+		})
+	}
+	unreachable := map[string]bool{}
+	internal := 0
+	for _, spec := range gatewayToolSpecs {
+		if spec.visibility != gatewayInternal {
+			continue
+		}
+		internal++
+		if !invoked[spec.name] {
+			unreachable[spec.name] = true
+		}
+	}
+	if internal == 0 {
+		t.Fatal("no gatewayInternal tools found; the registry walk is broken")
+	}
+	checkShrinkOnlyBaseline(t, "G1 unreachable gatewayInternal tools", unreachable, unreachableInternalToolBaseline)
+}
+
+// G2: AGENTS.md names the monitor engine as the sole sanctioned Gateway
+// scheduler. Gateway and Agent share this package, so every time.NewTicker /
+// time.Tick site is pinned to its enclosing function; a new periodic loop must
+// be reviewed against the scheduler rule instead of arriving silently.
+var tickerSiteBaseline = map[string]bool{
+	// Sanctioned scheduler (StartMonitorRunner, -monitor-tick).
+	"monitor_engine_runner.go:GatewayHub.StartMonitorRunner": true,
+	// 待第 2/3 批收敛: Gateway-side periodic loops outside the monitor engine.
+	"agent_resource_sync.go:GatewayHub.runAgentResourceSync":      true,
+	"audit_purge.go:GatewayHub.StartAuditRetention":               true,
+	"audit_purge.go:GatewayHub.StartExpiredTokenCleanup":          true,
+	"instance_retention.go:GatewayHub.StartOfflineInstanceReaper": true,
+	"tunnel_hub.go:GatewayHub.StartHeartbeatFlusher":              true,
+	// Agent-runtime housekeeping reapers (待第 2/3 批收敛 review).
+	"cleanup.go:StartWorkspaceGC":           true,
+	"gateway.go:Gateway.startSessionReaper": true,
+	"gateway.go:Gateway.startTaskReaper":    true,
+	// Connection keepalive, bounded wait/poll and progress heartbeats; not job schedulers.
+	"agent_registration.go:waitForInitialAgentHeartbeat":    true,
+	"command_process_group.go:waitProcessGroupWithHolder":   true,
+	"doagent_sse.go:subscribeDoagentSSEWithCollectorReady":  true,
+	"dosql_runner.go:waitDoSQLJob":                          true,
+	"edge_agent.go:edgeAgentTunnel.expireOpening":           true,
+	"edge_registry.go:edgeGatewaySession.expireOpening":     true,
+	"edge_ws.go:edgeWSSession.pingLoop":                     true,
+	"agent_session.go:GatewayAgent.pingLoop":                true,
+	"handler_ws.go:Gateway.serveWebSocketConn":              true,
+	"ssh_keepalive.go:startSSHKeepAlive":                    true,
+	"ssh_pool.go:sshConnPool.ensureReaperLocked":            true,
+	"terminal_session.go:terminalManager.startReaper":       true,
+	"tool_handlers_command.go:Gateway.handleToolBackground": true,
+	"tool_notifications.go:slowProgressHeartbeat":           true,
+}
+
+func TestArchitectureTickerSchedulerAllowlist(t *testing.T) {
+	files := parseProductionSources(t)
+	actual := map[string]bool{}
+	forEachFuncDecl(files, func(src guardSourceFile, label string, fn *ast.FuncDecl) {
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			pkg, ok := sel.X.(*ast.Ident)
+			if ok && pkg.Name == "time" && (sel.Sel.Name == "NewTicker" || sel.Sel.Name == "Tick") {
+				actual[src.name+":"+label] = true
+			}
+			return true
+		})
+	})
+	checkShrinkOnlyBaseline(t, "G2 time.NewTicker sites", actual, tickerSiteBaseline)
+}
+
+// G3: the metric engine must not grow domain-specific extractors. New metrics
+// emit generic EvidenceEnvelope.series[]; these baselines freeze the existing
+// domain mapping in buildInspectionMetricSnapshot and the native collect bridge.
+var inspectionSnapshotMetricKeyBaseline = map[string]bool{
+	// 待第 2/3 批收敛: fixed snapshot columns fed from Skill metric keys.
+	"cpu_total_cores": true, "cpu_cores": true, "cpu_percent": true, "memory_percent": true,
+	"disk_percent": true, "load_1m": true, "uptime_seconds": true, "memory_used_bytes": true,
+	"memory_total_bytes": true, "disk_used_bytes": true, "disk_total_bytes": true,
+	"net_bytes_per_sec": true, "disk_io_latency_ms": true, "disk_latency_ms": true, "gpu_percent": true,
+}
+
+var nativeMonitorExtractorFuncBaseline = map[string]bool{
+	// 待第 2/3 批收敛: Go-native collect path (action=collect) and its bridge.
+	"asset_monitor_bridge.go:bridgeNativeMonitorCollectToSnapshots": true,
+	"asset_monitor_bridge.go:bridgeNativeHostSnapshot":              true,
+	"asset_monitor_bridge.go:nativeHostSnapshotStatus":              true,
+	"asset_monitor_bridge.go:bridgeNativeAppSnapshots":              true,
+	"asset_monitor_bridge.go:bridgeNativeContainerSnapshot":         true,
+	"asset_monitor_bridge.go:bridgeNativeK8sPodsSnapshot":           true,
+	"asset_monitor_collect.go:GatewayHub.collectMonitorPods":        true,
+	"asset_monitor_collect.go:parseMonitorTop":                      true,
+	"asset_monitor_collect.go:GatewayHub.resolveHostAssetID":        true,
+	"asset_monitor_collect.go:GatewayHub.collectMonitorHost":        true,
+	"asset_monitor_collect.go:GatewayHub.collectMonitorContainers":  true,
+	"asset_monitor_collect.go:readLinuxCPUTicks":                    true,
+	"asset_monitor_collect.go:readLinuxMeminfo":                     true,
+	"asset_monitor_collect.go:isIgnoredNIC":                         true,
+	"asset_monitor_collect.go:readLinuxNetBytes":                    true,
+	"asset_monitor_collect.go:isWholePhysicalDisk":                  true,
+	"asset_monitor_collect.go:readLinuxDiskCounters":                true,
+	"asset_monitor_collect.go:readHostMounts":                       true,
+	"asset_monitor_collect.go:collectAgentVMMetricsJSON":            true,
+	"asset_monitor_collect.go:parseContainerByteQuantity":           true,
+	"asset_monitor_collect.go:parseContainerStatsOutput":            true,
+	"asset_monitor_collect.go:firstMapString":                       true,
+	"asset_monitor_collect.go:collectAgentContainerMetricsJSON":     true,
+	"asset_monitor_collect.go:GatewayHub.collectMonitorApps":        true,
+	"asset_monitor_collect.go:isDisallowedProbeIP":                  true,
+	"asset_monitor_collect.go:readLocalNginxStubStatus":             true,
+	"asset_monitor_collect.go:collectAgentAppMetricsJSON":           true,
+}
+
+func TestArchitectureMetricSnapshotNoNewDomainExtractors(t *testing.T) {
+	files := parseProductionSources(t)
+	keys := map[string]bool{}
+	found := false
+	funcs := map[string]bool{}
+	forEachFuncDecl(files, func(src guardSourceFile, label string, fn *ast.FuncDecl) {
+		if src.name == "asset_monitor_bridge.go" || src.name == "asset_monitor_collect.go" {
+			funcs[src.name+":"+label] = true
+		}
+		if src.name != "monitor_metric_store.go" || label != "buildInspectionMetricSnapshot" {
+			return
+		}
+		found = true
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			cc, ok := n.(*ast.CaseClause)
+			if !ok {
+				return true
+			}
+			for _, expr := range cc.List {
+				if v, ok := stringLiteralValue(expr); ok {
+					keys[v] = true
+				}
+			}
+			return true
+		})
+	})
+	if !found {
+		t.Fatal("buildInspectionMetricSnapshot not found in monitor_metric_store.go")
+	}
+	checkShrinkOnlyBaseline(t, "G3 buildInspectionMetricSnapshot metric keys", keys, inspectionSnapshotMetricKeyBaseline)
+	checkShrinkOnlyBaseline(t, "G3 native monitor collect/bridge functions", funcs, nativeMonitorExtractorFuncBaseline)
+}
+
+// G4: Tier C tables inventory_machine_login_accounts / inventory_machine_login_key
+// are frozen. Write entry points (SQL INSERT/UPDATE/DELETE/REPLACE, or Mongo
+// write calls in a function naming a Tier C kind) are pinned; new writers fail.
+var tierCWriteEntryBaseline = map[string]bool{
+	// 待第 2/3 批收敛: Tier C write path retirement.
+	"machine_login_vault.go:GatewayStore.checkMachineLoginKey":                             true,
+	"machine_login_vault.go:GatewayStore.storeMachineLogin":                                true,
+	"secret_rotation.go:GatewayStore.commitSecretKeyMarker":                                true,
+	"gateway_mongo_machine_inventory_store.go:MongoGatewayStore.checkMongoMachineLoginKey": true,
+	"gateway_mongo_machine_inventory_store.go:MongoGatewayStore.storeMongoMachineLogin":    true,
+	"gateway_mongo_migration_runtime.go:hydrateMongoCredentialsCollection":                 true,
+}
+
+var (
+	tierCSQLWriteRe = regexp.MustCompile(`(?is)\b(insert(\s+or\s+\w+)?\s+into|replace\s+into|update|delete\s+from)\s+inventory_machine_login_(accounts|key)\b`)
+	tierCMongoKinds = map[string]bool{"inventory_machine_login_account": true, "inventory_machine_login_key": true}
+	mongoWriteCalls = map[string]bool{
+		"InsertOne": true, "InsertMany": true, "UpdateOne": true, "UpdateMany": true, "ReplaceOne": true,
+		"DeleteOne": true, "DeleteMany": true, "FindOneAndUpdate": true, "FindOneAndReplace": true,
+		"FindOneAndDelete": true, "BulkWrite": true, "insertDocs": true,
+	}
+)
+
+func TestArchitectureTierCLoginTablesWriteFrozen(t *testing.T) {
+	files := parseProductionSources(t)
+	actual := map[string]bool{}
+	forEachFuncDecl(files, func(src guardSourceFile, label string, fn *ast.FuncDecl) {
+		namesKind, writesMongo := false, false
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.BasicLit:
+				if v, ok := stringLiteralValue(node); ok {
+					if tierCSQLWriteRe.MatchString(v) {
+						actual[src.name+":"+label] = true
+					}
+					if tierCMongoKinds[v] || strings.HasPrefix(v, "inventory_machine_login_account:") || strings.HasPrefix(v, "inventory_machine_login_key:") {
+						namesKind = true
+					}
+				}
+			case *ast.CallExpr:
+				if sel, ok := node.Fun.(*ast.SelectorExpr); ok && mongoWriteCalls[sel.Sel.Name] {
+					writesMongo = true
+				}
+			}
+			return true
+		})
+		if namesKind && writesMongo {
+			actual[src.name+":"+label] = true
+		}
+	})
+	checkShrinkOnlyBaseline(t, "G4 Tier C login table write entries", actual, tierCWriteEntryBaseline)
 }

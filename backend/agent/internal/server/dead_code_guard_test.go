@@ -83,3 +83,76 @@ func TestRemovedDeadSymbolsStayOutOfProductionSources(t *testing.T) {
 		t.Fatalf("production sources name symbols removed by INT-78 (dead code came back):\n  %s", strings.Join(findings, "\n  "))
 	}
 }
+
+// deadSymbolsRemovedByArchBatch1 lists identifiers and tool-name literals removed
+// by architecture governance batch 1 (zero production callers re-verified with
+// grep before removal). Their return must be a deliberate, reviewed revival.
+var (
+	deadSymbolsRemovedByArchBatch1 = []string{
+		"runSSHHostInspect",
+		"handleToolSSHInspect",
+		"SSHInspectReport",
+		"sshInspectOptions",
+		"AcquireConn",
+		"RedialConn",
+		"legacySkillCatalogInputs",
+	}
+	deadToolLiteralsRemovedByArchBatch1 = []string{
+		"doops_ssh_inspect",
+	}
+)
+
+func TestArchBatch1RemovedDeadCodeStaysOut(t *testing.T) {
+	_, self, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("cannot locate the guard source file")
+	}
+	dir := filepath.Dir(self)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read package dir: %v", err)
+	}
+	deadIdents := map[string]bool{}
+	for _, name := range deadSymbolsRemovedByArchBatch1 {
+		deadIdents[name] = true
+	}
+	deadLiterals := map[string]bool{}
+	for _, name := range deadToolLiteralsRemovedByArchBatch1 {
+		deadLiterals[name] = true
+	}
+	scanned := 0
+	var findings []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		fset := token.NewFileSet()
+		parsed, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		scanned++
+		ast.Inspect(parsed, func(node ast.Node) bool {
+			switch n := node.(type) {
+			case *ast.Ident:
+				if deadIdents[n.Name] {
+					findings = append(findings, name+":"+strconv.Itoa(fset.Position(n.Pos()).Line)+" "+n.Name)
+				}
+			case *ast.BasicLit:
+				if n.Kind == token.STRING {
+					if v, err := strconv.Unquote(n.Value); err == nil && deadLiterals[v] {
+						findings = append(findings, name+":"+strconv.Itoa(fset.Position(n.Pos()).Line)+" "+n.Value)
+					}
+				}
+			}
+			return true
+		})
+	}
+	if scanned <= 100 {
+		t.Fatalf("scanned only %d production files; the walk is broken and would pass vacuously", scanned)
+	}
+	if len(findings) > 0 {
+		t.Fatalf("production sources name code removed by architecture batch 1:\n  %s", strings.Join(findings, "\n  "))
+	}
+}
