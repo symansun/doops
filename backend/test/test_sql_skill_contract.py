@@ -106,10 +106,14 @@ def test_documented_sql_combinations_pass_cli_validation(cli, path, words):
     assert_cli_accepts(cli, words)
 
 
+OPERATOR_DOCS = ("skills/doops/SKILL.md", "backend/docs/DOOPS_USAGE_GUIDE.md")
+
+
 def operator_examples():
-    text = (ROOT / "skills/doops/SKILL.md").read_text()
+    text = "\n".join((ROOT / path).read_text() for path in OPERATOR_DOCS)
     for example in re.findall(r"`(doops[^`\n]+)`", text):
-        if re.search(r"\b(?:ssh|k8s|credential configure) --target\b", example):
+        # A "<...-flags>" placeholder stands for a flag group, not one argument.
+        if re.search(r"\b(?:ssh|k8s|credential configure) --target\b", example) and "-flags>" not in example:
             yield from command_variants(example.replace("<user@host>", "review@example.test"))
 
 
