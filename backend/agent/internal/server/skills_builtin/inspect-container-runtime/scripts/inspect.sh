@@ -30,9 +30,6 @@ import subprocess
 from datetime import datetime, timezone
 
 MEM_WARN, MEM_CRIT = 80.0, 92.0
-MAX_PAYLOAD_BYTES = 200 * 1024  # spec L28 单条产物硬上限 256 KiB，预留保护余量
-HARD_CAP_BYTES = 256 * 1024  # spec L28 单条产物硬上限（整条 stdout，含 Markdown 正文）
-TRIM_LIST_KEYS = ("containers", "charts", "series")
 RUNTIMES = ("docker", "nerdctl", "podman")
 BYTE_MULT = {
     "b": 1, "kb": 1000, "kib": 1024, "mb": 1000 ** 2, "mib": 1024 ** 2,
@@ -51,65 +48,17 @@ def _nbytes(obj):
     return len(json.dumps(obj, ensure_ascii=False).encode("utf-8"))
 
 def finish(payload):
-    """保证单条产物 <= MAX_PAYLOAD_BYTES；发生裁剪时追加 output.size 检查项（真实反映）。"""
-    for c in payload.get("checks") or []:
-        if isinstance(c.get("detail"), str) and len(c["detail"]) > 600:
-            c["detail"] = c["detail"][:600] + "...(已截断)"
-    original = _nbytes(payload)
-    if original <= MAX_PAYLOAD_BYTES:
-        payload["output_bytes"] = _nbytes(payload)
-        return payload
-    for limit in (50, 10, 5):
-        for k in TRIM_LIST_KEYS:
-            v = payload.get(k)
-            if isinstance(v, list) and len(v) > limit:
-                payload[k] = v[:limit]
-        if _nbytes(payload) <= MAX_PAYLOAD_BYTES:
-            break
-    if _nbytes(payload) > MAX_PAYLOAD_BYTES:
-        for k in TRIM_LIST_KEYS:
-            if isinstance(payload.get(k), list) and k != "charts":
-                payload[k] = []
-        if _nbytes(payload) > MAX_PAYLOAD_BYTES:
-            payload["charts"] = []
-            payload["checks"] = (payload.get("checks") or [])[:20]
-            for c in payload["checks"]:
-                c["detail"] = (c.get("detail") or "")[:120]
-            payload["metrics"] = (payload.get("metrics") or [])[:20]
-    payload.setdefault("checks", []).append({
-        "id": "output.size",
-        "name": "输出体积保护",
-        "category": "runtime",
-        "status": "warning",
-        "value": "%dB" % original,
-        "detail": "载荷超过 %d 字节保护阈值，非必需列表已裁剪；原始 %d 字节" % (MAX_PAYLOAD_BYTES, original),
-    })
+    """完整返回采集结果：不做 top-N、不截断正文、不按体积裁剪列表。"""
     payload["output_bytes"] = _nbytes(payload)
     return payload
 
 
 def emit_capped(intro, payload):
-    """打印 Markdown 正文与 JSON 代码块；整条产物受 HARD_CAP_BYTES 约束（正文超长时截断，JSON 始终完整合法）。"""
+    """打印 Markdown 正文与完整 JSON 产物；超长载荷由存储层分片，不在此截断。"""
     json_text = json.dumps(payload, ensure_ascii=False, indent=2)
-    if len(json_text.encode("utf-8")) > HARD_CAP_BYTES:
-        json_text = json.dumps(payload, ensure_ascii=False)
-    marker = "...(正文超长已截断)"
-    budget = HARD_CAP_BYTES - len(json_text.encode("utf-8")) - 14
-    kept, used = [], 0
-    for line in intro:
-        cost = len(line.encode("utf-8")) + (1 if kept else 0)
-        if used + cost > budget:
-            break
-        kept.append(line)
-        used += cost
-    if len(kept) < len(intro):
-        if used + len(marker.encode("utf-8")) + 1 <= budget:
-            kept.append(marker)
-        elif len(marker.encode("utf-8")) <= budget:
-            kept = [marker]
-        else:
-            kept = []
-    body = "\n".join(kept)
+    if _nbytes(payload) > 12 * 1024:
+        json_text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    body = "\n".join(intro)
     print(body + ("\n\n" if body else "") + "```json\n" + json_text + "\n```")
 
 def run(cmd, timeout=15):
@@ -167,7 +116,7 @@ rc, out, err = run([runtime, "stats", "--no-stream", "--format", "{{json .}}"], 
 stats_ok = rc == 0
 stats_detail = "统计命令返回码 %d" % rc
 if err:
-    stats_detail += "；stderr: %s" % err.replace("\n", " ")[:200]
+    stats_detail += "；stderr: %s" % err.replace("\n", " ")
 
 containers = []
 series = []
@@ -212,7 +161,7 @@ if stats_ok:
             "pids": str(row.get("PIDs") or ""),
             "status": st,
         })
-        cid = re.sub(r"[^A-Za-z0-9._-]", "-", cname.strip())[:64].strip("-._")
+        cid = re.sub(r"[^A-Za-z0-9._-]", "-", cname.strip()).strip("-._")
         if cid and cid not in seen_cids:
             seen_cids.add(cid)
             if cpu is not None and cpu >= 0:
@@ -273,7 +222,7 @@ emit({
     "collected_at": collected_at,
     "runtime": runtime,
     "metrics": metrics,
-    "series": series[:200],
+    "series": series,
     "charts": [{
         "title": "容器内存占比 Top 8",
         "type": "bar",
