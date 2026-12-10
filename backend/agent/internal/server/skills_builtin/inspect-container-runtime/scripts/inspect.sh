@@ -53,7 +53,7 @@ def finish(payload):
     return payload
 
 
-def emit_capped(intro, payload):
+def emit_payload(intro, payload):
     """打印 Markdown 正文与完整 JSON 产物；超长载荷由存储层分片，不在此截断。"""
     json_text = json.dumps(payload, ensure_ascii=False, indent=2)
     if _nbytes(payload) > 12 * 1024:
@@ -81,7 +81,7 @@ def parse_bytes(s):
 
 def emit(payload):
     finish(payload)
-    emit_capped(["## 容器运行时巡检（%s）" % (payload.get("runtime") or "未探测到"), "", "- %s" % payload["summary"]], payload)
+    emit_payload(["## 容器运行时巡检（%s）" % (payload.get("runtime") or "未探测到"), "", "- %s" % payload["summary"]], payload)
 
 collected_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 present = [c for c in RUNTIMES if shutil.which(c)]
