@@ -9,13 +9,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // SF-03 contract: inspection artifacts are file-first. The payload lands under
 // <dbDir>/artifacts/<date>/<run_id>/item_<id>/, SQLite keeps only the light
 // index, the detail API reads the full content back, oversized payloads are
-// truncated and flagged, secrets never reach disk, and rows without files still
-// read their legacy text columns.
+// sharded instead of truncated, secrets never reach disk, and rows without files
+// still read their legacy text columns.
 func openMonitorArtifactStore(t *testing.T) *GatewayStore {
 	t.Helper()
 	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
@@ -185,10 +186,11 @@ func TestMonitorArtifactFilesFirstEndToEnd(t *testing.T) {
 	}
 }
 
-func TestMonitorArtifactTruncationAndRedaction(t *testing.T) {
+func TestMonitorArtifactShardingAndRedaction(t *testing.T) {
 	store := openMonitorArtifactStore(t)
+	auth := monitorArtifactAdminAuth(t, store)
 	startedAtMs := time.Date(2026, 11, 23, 11, 0, 0, 0, time.UTC).UnixMilli()
-	oversizedMarkdown := "### 超限报告\nAuthorization: Bearer abc123def456\n" + strings.Repeat("A", maxInspectionArtifactBytes+4096)
+	oversizedMarkdown := "### 超限报告\nAuthorization: Bearer abc123def456\n" + strings.Repeat("A", monitorArtifactStorageChunkBytes+4096)
 	run := persistMonitorArtifactRun(t, store, "run_artifact02", startedAtMs, monitorRunItemRecord{
 		Cluster:          "local",
 		Instance:         "host-b",
@@ -201,31 +203,37 @@ func TestMonitorArtifactTruncationAndRedaction(t *testing.T) {
 		ArtifactMarkdown: oversizedMarkdown,
 	})
 	row := readPersistedArtifactRow(t, store, run.ID)
-	if row.truncated != 1 {
-		t.Fatalf("artifact_truncated = %d, want 1", row.truncated)
+	if row.truncated != 0 {
+		t.Fatalf("artifact_truncated = %d, want 0 (payloads are sharded, never truncated)", row.truncated)
 	}
-	mdBody, err := os.ReadFile(filepath.Join(store.dbDir, "artifacts", filepath.FromSlash(row.dir), "artifact.md"))
+	itemDir := filepath.Join(store.dbDir, "artifacts", filepath.FromSlash(row.dir))
+	shards, err := filepath.Glob(filepath.Join(itemDir, "artifact.md.part*"))
+	if err != nil || len(shards) < 2 {
+		t.Fatalf("oversized markdown must be stored as multiple shard files, got %v err=%v", shards, err)
+	}
+	_, items, err := store.GetMonitorRunDetail(context.Background(), auth, run.ID)
 	if err != nil {
-		t.Fatalf("read artifact.md: %v", err)
+		t.Fatalf("detail: %v", err)
 	}
-	if !strings.HasSuffix(string(mdBody), "\n... [truncated]") {
-		t.Fatalf("truncated artifact.md must end with the truncation marker")
+	if len(items) != 1 {
+		t.Fatalf("detail items = %d, want 1", len(items))
 	}
-	if len(mdBody) > maxInspectionArtifactBytes+len("\n... [truncated]") {
-		t.Fatalf("truncated artifact.md = %d bytes, exceeds the cap", len(mdBody))
+	wantMarkdown := redactSecretText(oversizedMarkdown)
+	if items[0].ArtifactMarkdown != wantMarkdown {
+		t.Fatalf("reassembled markdown = %d bytes, want %d", len(items[0].ArtifactMarkdown), len(wantMarkdown))
 	}
-	if strings.Contains(string(mdBody), "abc123def456") {
+	if strings.Contains(items[0].ArtifactMarkdown, "abc123def456") {
 		t.Fatalf("secret reached disk")
 	}
-	if !strings.Contains(string(mdBody), "...REDACTED") {
-		t.Fatalf("expected redaction marker in artifact.md")
+	if !strings.Contains(items[0].ArtifactMarkdown, "...REDACTED") {
+		t.Fatalf("expected redaction marker in reassembled artifact")
 	}
 
-	// Oversized JSON must stay valid: it becomes a truthful truncation envelope
-	// and the leading redacted original is kept in raw.txt.
-	bigBlob, err := json.Marshal(map[string]any{
+	// Oversized JSON is stored as ordered shards and reassembled into a valid,
+	// complete payload — never a truncation envelope.
+	bigJSON, err := json.Marshal(map[string]any{
 		"status": "pass",
-		"blob":   strings.Repeat("B", maxInspectionArtifactBytes+4096),
+		"blob":   strings.Repeat("B", monitorArtifactStorageChunkBytes+4096),
 	})
 	if err != nil {
 		t.Fatalf("marshal oversized json: %v", err)
@@ -239,33 +247,52 @@ func TestMonitorArtifactTruncationAndRedaction(t *testing.T) {
 		CollectorMethod: "script",
 		Status:          "pass",
 		ArtifactFormat:  "json",
-		ArtifactJSON:    json.RawMessage(bigBlob),
+		ArtifactJSON:    json.RawMessage(bigJSON),
 	})
 	jsonRow := readPersistedArtifactRow(t, store, jsonRun.ID)
-	if jsonRow.truncated != 1 {
-		t.Fatalf("json artifact_truncated = %d, want 1", jsonRow.truncated)
+	if jsonRow.truncated != 0 {
+		t.Fatalf("json artifact_truncated = %d, want 0", jsonRow.truncated)
 	}
-	itemDir := filepath.Join(store.dbDir, "artifacts", filepath.FromSlash(jsonRow.dir))
-	jsonBody, err := os.ReadFile(filepath.Join(itemDir, "artifact.json"))
+	jsonItemDir := filepath.Join(store.dbDir, "artifacts", filepath.FromSlash(jsonRow.dir))
+	jsonShards, err := filepath.Glob(filepath.Join(jsonItemDir, "artifact.json.part*"))
+	if err != nil || len(jsonShards) < 2 {
+		t.Fatalf("oversized JSON must be stored as multiple shard files, got %v err=%v", jsonShards, err)
+	}
+	_, jsonItems, err := store.GetMonitorRunDetail(context.Background(), auth, jsonRun.ID)
 	if err != nil {
-		t.Fatalf("read artifact.json: %v", err)
+		t.Fatalf("json detail: %v", err)
 	}
-	var envelope map[string]any
-	if err := json.Unmarshal(jsonBody, &envelope); err != nil {
-		t.Fatalf("truncated JSON envelope must stay valid JSON: %v", err)
+	if len(jsonItems) != 1 {
+		t.Fatalf("json detail items = %d, want 1", len(jsonItems))
 	}
-	if envelope["truncated"] != true {
-		t.Fatalf("expected truncation envelope, got %s", jsonBody)
+	var decoded map[string]any
+	if err := json.Unmarshal(jsonItems[0].ArtifactJSON, &decoded); err != nil {
+		t.Fatalf("reassembled JSON must stay valid: %v", err)
 	}
-	if originalBytes, _ := envelope["original_bytes"].(float64); int(originalBytes) <= maxInspectionArtifactBytes {
-		t.Fatalf("envelope original_bytes = %v, want > %d", envelope["original_bytes"], maxInspectionArtifactBytes)
+	if blob, _ := decoded["blob"].(string); len(blob) != monitorArtifactStorageChunkBytes+4096 {
+		t.Fatalf("reassembled JSON blob = %d bytes, want full payload", len(blob))
 	}
-	rawBody, err := os.ReadFile(filepath.Join(itemDir, "raw.txt"))
-	if err != nil {
-		t.Fatalf("oversized JSON must keep a raw.txt evidence file: %v", err)
+}
+
+func TestSplitUTF8ChunksReassemblesExactly(t *testing.T) {
+	body := strings.Repeat("巡检-pod-数据-", 500)
+	const chunkBytes = 64
+	chunks := splitUTF8Chunks(body, chunkBytes)
+	if len(chunks) < 2 {
+		t.Fatalf("expected multiple shards, got %d", len(chunks))
 	}
-	if len(rawBody) == 0 || !strings.HasSuffix(string(rawBody), "\n... [truncated]") {
-		t.Fatalf("raw.txt must hold the truncated original")
+	var joined strings.Builder
+	for _, chunk := range chunks {
+		if !utf8.ValidString(chunk) {
+			t.Fatalf("shard split a UTF-8 rune")
+		}
+		if len(chunk) > chunkBytes {
+			t.Fatalf("shard exceeds chunk size: %d", len(chunk))
+		}
+		joined.WriteString(chunk)
+	}
+	if joined.String() != body {
+		t.Fatalf("reassembled %d bytes, want %d", joined.Len(), len(body))
 	}
 }
 

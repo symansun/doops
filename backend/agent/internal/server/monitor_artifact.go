@@ -11,9 +11,13 @@ import (
 )
 
 const (
-	maxInspectionArtifactBytes = 256 * 1024
-	maxInspectionPromptBytes   = 8192
-	maxInspectionCommandBytes  = 4096
+	// monitorArtifactStorageChunkBytes is the size of one stored artifact shard,
+	// not a payload cap. Larger payloads are split across consecutive shard files
+	// (file-backed store) or shard records (MongoDB store) and reassembled on
+	// read, so no collected evidence is ever dropped.
+	monitorArtifactStorageChunkBytes = 512 * 1024
+	maxInspectionPromptBytes         = 8192
+	maxInspectionCommandBytes        = 4096
 )
 
 var fencedJSONBlockPattern = regexp.MustCompile("(?s)```(?:json|JSON)?\\s*\\n(.*?)\\n```")
@@ -51,12 +55,11 @@ func truncateUTF8Head(s string, maxRunes int) string {
 	return string(runes[:maxRunes]) + "…"
 }
 
-func sanitizeAndCapArtifact(raw string) string {
-	clean := normalizeUTF8ForStore(redactSecretText(raw))
-	if len(clean) > maxInspectionArtifactBytes {
-		clean = truncateUTF8Bytes(clean, maxInspectionArtifactBytes) + "\n... [truncated]"
-	}
-	return clean
+// sanitizeArtifact normalizes and redacts an artifact payload. It never
+// truncates: inspection evidence is stored in full and split only at the
+// storage layer when a backend has a real record-size limit.
+func sanitizeArtifact(raw string) string {
+	return normalizeUTF8ForStore(redactSecretText(raw))
 }
 
 // shouldAppendInternalResultText reports whether RunInternalToolCall should
@@ -132,7 +135,7 @@ func looksLikeMarkdown(s string) bool {
 // extractInspectionArtifact parses arbitrary output from a Skill prompt or shell
 // command into structured Markdown + JSON artifacts without enforcing a rigid schema.
 func extractInspectionArtifact(raw, defaultName, defaultCategory string) parsedInspectionArtifact {
-	clean := sanitizeAndCapArtifact(strings.TrimSpace(raw))
+	clean := sanitizeArtifact(strings.TrimSpace(raw))
 	out := parsedInspectionArtifact{
 		Raw:    clean,
 		Status: "pass",

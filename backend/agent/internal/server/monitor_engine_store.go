@@ -590,7 +590,7 @@ func (s *GatewayStore) persistMonitorRunItemArtifact(ctx context.Context, tx *sq
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE monitor_run_items
 		SET artifact_markdown=?, artifact_json=?, raw_output=? WHERE id=?`,
-		sanitizeAndCapArtifact(item.ArtifactMarkdown), artifactJSONStr, sanitizeAndCapArtifact(item.RawOutput), itemID)
+		sanitizeArtifact(item.ArtifactMarkdown), artifactJSONStr, sanitizeArtifact(item.RawOutput), itemID)
 	return err
 }
 

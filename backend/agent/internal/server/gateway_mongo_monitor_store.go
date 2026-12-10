@@ -145,6 +145,35 @@ func buildMongoMonitorRunDoc(run monitorRunRecord, now time.Time) bson.D {
 	}
 }
 
+// mongoMonitorArtifactChunkDoc stores one shard of an oversized artifact
+// payload. MongoDB documents have a hard 16 MiB limit, so a single item's
+// artifact can exceed one document; shards live in their own collection and are
+// reassembled on read. Nothing is truncated.
+type mongoMonitorArtifactChunkDoc struct {
+	Kind   string `bson:"kind"`
+	RunID  string `bson:"run_id"`
+	ItemID int64  `bson:"item_id"`
+	Field  string `bson:"field"`
+	Part   int    `bson:"part"`
+	Data   string `bson:"data"`
+}
+
+const mongoMonitorArtifactChunkKind = "monitor_run_item_artifact"
+
+func appendMongoArtifactChunkDocs(docs []any, runID string, itemID int64, field, value string) []any {
+	for i, part := range splitUTF8Chunks(value, monitorArtifactStorageChunkBytes) {
+		docs = append(docs, mongoMonitorArtifactChunkDoc{
+			Kind:   mongoMonitorArtifactChunkKind,
+			RunID:  runID,
+			ItemID: itemID,
+			Field:  field,
+			Part:   i,
+			Data:   part,
+		})
+	}
+	return docs
+}
+
 func buildMongoMonitorRunItemDoc(runID string, seq int64, item monitorRunItemRecord, evidenceJSON, artifactJSONStr string, now time.Time) bson.D {
 	checks := item.Checks
 	if checks == nil {
@@ -174,9 +203,9 @@ func buildMongoMonitorRunItemDoc(runID string, seq int64, item monitorRunItemRec
 			Checks:           checks,
 			EvidenceJSON:     evidenceJSON,
 			ArtifactFormat:   item.ArtifactFormat,
-			ArtifactMarkdown: sanitizeAndCapArtifact(item.ArtifactMarkdown),
+			ArtifactMarkdown: sanitizeArtifact(item.ArtifactMarkdown),
 			ArtifactJSON:     artifactJSONStr,
-			RawOutput:        sanitizeAndCapArtifact(item.RawOutput),
+			RawOutput:        sanitizeArtifact(item.RawOutput),
 		}},
 	}
 }
@@ -564,6 +593,7 @@ func (s *MongoGatewayStore) PersistMonitorRunResults(
 
 		if len(items) > 0 {
 			itemDocs := make([]any, 0, len(items))
+			var chunkDocs []any
 			for i, item := range items {
 				evidence := sanitizeMonitorEvidence(item.Evidence)
 				if extraction := extractions[i]; len(extraction.Points) > 0 || extraction.Skipped > 0 {
@@ -583,10 +613,38 @@ func (s *MongoGatewayStore) PersistMonitorRunResults(
 						artifactJSONStr = candidate
 					}
 				}
-				itemDocs = append(itemDocs, buildMongoMonitorRunItemDoc(run.ID, int64(i+1), item, string(evidenceJSON), artifactJSONStr, now))
+				// MongoDB caps one document at 16 MiB. Oversized payloads are
+				// sharded into their own documents instead of being dropped.
+				itemID := int64(i + 1)
+				markdown := sanitizeArtifact(item.ArtifactMarkdown)
+				rawOutput := sanitizeArtifact(item.RawOutput)
+				inline := item
+				inline.ArtifactMarkdown = ""
+				inline.RawOutput = ""
+				if len(markdown) > monitorArtifactStorageChunkBytes {
+					chunkDocs = appendMongoArtifactChunkDocs(chunkDocs, run.ID, itemID, "artifact_markdown", markdown)
+				} else {
+					inline.ArtifactMarkdown = markdown
+				}
+				if len(rawOutput) > monitorArtifactStorageChunkBytes {
+					chunkDocs = appendMongoArtifactChunkDocs(chunkDocs, run.ID, itemID, "raw_output", rawOutput)
+				} else {
+					inline.RawOutput = rawOutput
+				}
+				inlineArtifactJSON := artifactJSONStr
+				if len(artifactJSONStr) > monitorArtifactStorageChunkBytes {
+					chunkDocs = appendMongoArtifactChunkDocs(chunkDocs, run.ID, itemID, "artifact_json", artifactJSONStr)
+					inlineArtifactJSON = ""
+				}
+				itemDocs = append(itemDocs, buildMongoMonitorRunItemDoc(run.ID, itemID, inline, string(evidenceJSON), inlineArtifactJSON, now))
 			}
 			if _, err := runsCol.InsertMany(txCtx, itemDocs); err != nil {
 				return err
+			}
+			if len(chunkDocs) > 0 {
+				if _, err := s.Collection("run_item_artifacts").InsertMany(txCtx, chunkDocs); err != nil {
+					return err
+				}
 			}
 		}
 
@@ -604,11 +662,7 @@ func (s *MongoGatewayStore) PersistMonitorRunResults(
 				continue
 			}
 			it := items[i]
-			limit := len(ext.Points)
-			if limit > maxInspectionMetricPointsPerItem {
-				limit = maxInspectionMetricPointsPerItem
-			}
-			for _, pt := range ext.Points[:limit] {
+			for _, pt := range ext.Points {
 				metricSeq++
 				status := pt.Status
 				if status == "" {
@@ -997,7 +1051,89 @@ func (s *MongoGatewayStore) loadVisibleRunItemsByRunIDs(ctx context.Context, aut
 		item := monitorRunItemFromMongo(doc.Item)
 		byRun[item.RunID] = append(byRun[item.RunID], item)
 	}
-	return byRun, cursor.Err()
+	if err := cursor.Err(); err != nil {
+		return nil, err
+	}
+	if err := attachMongoArtifactChunks(ctx, s, byRun); err != nil {
+		return nil, err
+	}
+	return byRun, nil
+}
+
+// attachMongoArtifactChunks reassembles oversized artifact payloads that were
+// stored as separate shard documents. Items without shards are untouched.
+func attachMongoArtifactChunks(ctx context.Context, s *MongoGatewayStore, byRun map[string][]monitorRunItemRecord) error {
+	runIDs := make([]string, 0, len(byRun))
+	hasItems := false
+	for runID, items := range byRun {
+		if len(items) == 0 {
+			continue
+		}
+		runIDs = append(runIDs, runID)
+		hasItems = true
+	}
+	if !hasItems {
+		return nil
+	}
+	idList := make(bson.A, 0, len(runIDs))
+	for _, id := range runIDs {
+		idList = append(idList, id)
+	}
+	cursor, err := s.Collection("run_item_artifacts").Find(ctx, bson.D{
+		{Key: "kind", Value: mongoMonitorArtifactChunkKind},
+		{Key: "run_id", Value: bson.D{{Key: "$in", Value: idList}}},
+	}, options.Find().SetSort(bson.D{
+		{Key: "run_id", Value: 1},
+		{Key: "item_id", Value: 1},
+		{Key: "field", Value: 1},
+		{Key: "part", Value: 1},
+	}))
+	if err != nil {
+		return err
+	}
+	defer cursor.Close(ctx)
+
+	type chunkKey struct {
+		runID  string
+		itemID int64
+		field  string
+	}
+	parts := make(map[chunkKey][]string)
+	for cursor.Next(ctx) {
+		var doc mongoMonitorArtifactChunkDoc
+		if err := cursor.Decode(&doc); err != nil {
+			return err
+		}
+		key := chunkKey{runID: doc.RunID, itemID: doc.ItemID, field: doc.Field}
+		parts[key] = append(parts[key], doc.Data)
+	}
+	if err := cursor.Err(); err != nil {
+		return err
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	joined := make(map[chunkKey]string, len(parts))
+	for key, chunks := range parts {
+		joined[key] = strings.Join(chunks, "")
+	}
+	for runID, items := range byRun {
+		for i := range items {
+			key := func(field string) chunkKey {
+				return chunkKey{runID: runID, itemID: items[i].ID, field: field}
+			}
+			if v, ok := joined[key("artifact_markdown")]; ok {
+				items[i].ArtifactMarkdown = v
+			}
+			if v, ok := joined[key("raw_output")]; ok {
+				items[i].RawOutput = v
+			}
+			if v, ok := joined[key("artifact_json")]; ok {
+				items[i].ArtifactJSON = json.RawMessage(v)
+			}
+		}
+	}
+	return nil
 }
 
 // ListMonitorRunsFiltered lists monitor runs visible to auth with target-grant

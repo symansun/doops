@@ -100,25 +100,29 @@ func TestMonitorArtifactStatePresentForFileBackedAndLegacyRows(t *testing.T) {
 	auth := monitorArtifactAdminAuth(t, store)
 	startedAtMs := time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC).UnixMilli()
 
-	// A truncated payload is still present: artifact_truncated is a sub-state of
-	// present, never a third value.
+	// Payloads larger than one storage shard are still present in full:
+	// artifact_truncated is never set because nothing is dropped.
+	largeMarkdown := "### 大规模巡检\n" + strings.Repeat("A", monitorArtifactStorageChunkBytes+4096)
 	run := persistMonitorArtifactRun(t, store, "run_state_present", startedAtMs, monitorRunItemRecord{
 		Cluster:          "local",
-		Instance:         "host-truncated",
-		AssetID:          "vm-host-truncated",
+		Instance:         "host-large",
+		AssetID:          "vm-host-large",
 		AssetKind:        "host",
 		Strategy:         "host",
 		CollectorMethod:  "script",
 		Status:           "pass",
 		ArtifactFormat:   "markdown",
-		ArtifactMarkdown: strings.Repeat("A", maxInspectionArtifactBytes+4096),
+		ArtifactMarkdown: largeMarkdown,
 	})
 	detailRun, items, err := store.GetMonitorRunDetail(context.Background(), auth, run.ID)
 	if err != nil {
 		t.Fatalf("detail: %v", err)
 	}
-	if len(items) != 1 || items[0].ArtifactState != monitorArtifactStatePresent || !items[0].ArtifactTruncated {
-		t.Fatalf("truncated artifact must be present, got state=%q truncated=%v", items[0].ArtifactState, items[0].ArtifactTruncated)
+	if len(items) != 1 || items[0].ArtifactState != monitorArtifactStatePresent || items[0].ArtifactTruncated {
+		t.Fatalf("large artifact must be present and untruncated, got state=%q truncated=%v", items[0].ArtifactState, items[0].ArtifactTruncated)
+	}
+	if items[0].ArtifactMarkdown != largeMarkdown {
+		t.Fatalf("large artifact markdown lost bytes: got %d want %d", len(items[0].ArtifactMarkdown), len(largeMarkdown))
 	}
 	if detailRun.ArtifactState != monitorArtifactStatePresent {
 		t.Fatalf("run artifact_state = %q, want present", detailRun.ArtifactState)

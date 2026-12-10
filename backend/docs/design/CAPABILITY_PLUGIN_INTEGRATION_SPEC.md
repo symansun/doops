@@ -16,7 +16,7 @@ DoOps 已在 `PLG-01` / `PLG-02` 落地了「极薄内核 Core Shell + L1 内置
 2. **L2 插件止步于“只读巡检”**：当前 `plugin.yaml`（`doops.sh/v1alpha1`）与 `<SkillPluginHost>` 仅支持定时/即时只读巡检（`POST /v1/monitor/runs`）和跳转 AI 助手，缺乏**资源台账表格、结构化风险发现与覆盖缺口视图、以及就地受控操作面板（只读 / 计划 / 受控变更）**。
 3. **目标资产注入硬编码且目录类型受限**：`monitor_engine_runner.go` 的 `skillScriptExtraEnv` 目前仅对 `inspect-app-web` 注入 `DOOPS_INSPECT_URLS`；`inventory_resource_catalog` 仅接受 `website` / `database` / `image` 三种 `kind`，导致 DNS Zone、邮件域等新能力缺少一等资产归宿（而外部仓库靠硬编码 `config/resources.json` 会直接触碰公仓脱敏红线）。
 4. **首页 L2 指标聚合预算即将见顶**：`GET /v1/monitor/metrics/latest` 当前硬上限为 **6 个 Skill / 12 个指标键**。已有 `gpu-governance`（4 键）与 `host-security`（4 键）已占 `8/12`，再引入 2–3 个内置能力插件就会在 `all-in-one` 模式下触发指标静默截断。
-5. **缺少“在线巡检 → 正式交付报告”的最后一公里**：DoOps 现有 `artifact.md` / `artifact.json`（256 KiB 上限）面向单次技术留痕，缺少 DoSecurity 体系里最稀缺的**根因归并封顶评分模型、质量审计门禁与中文管理级 HTML/PDF 报告交付能力**。
+5. **缺少“在线巡检 → 正式交付报告”的最后一公里**：DoOps 现有 `artifact.md` / `artifact.json`（完整保存、超大载荷分片）面向单次技术留痕，缺少 DoSecurity 体系里最稀缺的**根因归并封顶评分模型、质量审计门禁与中文管理级 HTML/PDF 报告交付能力**。
 
 本规范的目标，是在**零妥协守住 DoOps 全部安全与开放红线**的前提下，将插件架构从「巡检 UI 声明」演进为 **「全栈能力插件架构（Capability Plugin Architecture）」**：**每个运维能力以统一插件单元交付，前端工作台、资产目录、Skill 双态包与受控 MCP 执行通道一次对齐、按场景包装配、开箱即用。**
 

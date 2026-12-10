@@ -352,6 +352,82 @@ func TestInspectionSeriesPointsBridgeToAssetMonitor(t *testing.T) {
 	_ = run
 }
 
+// Large inspections must keep every series point end to end. This pins the
+// 5000-point case demanded by the no-cap contract: all points bridge into
+// asset_monitor_series and the full artifact (which exceeds one storage shard)
+// reads back unchanged.
+func TestInspectionSeriesPointsAreNeverCapped(t *testing.T) {
+	store, _ := openMetricTestStore(t)
+	ddl, err := os.ReadFile("../../../docs/migrations/asset_monitor.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(string(ddl)); err != nil {
+		t.Fatalf("apply asset monitor migration: %v", err)
+	}
+	const pointCount = 5000
+	startedAtMs := time.Now().Add(-time.Hour).UnixMilli()
+	atMs := startedAtMs + 500
+	points := make([]map[string]any, 0, pointCount)
+	for i := 0; i < pointCount; i++ {
+		points = append(points, map[string]any{
+			"type": "container", "asset_id": fmt.Sprintf("pod-%04d", i), "namespace": "default",
+			"origin": "container_stats", "metric": "cpu", "unit": "cores",
+			"at_ms": atMs, "status": "ok", "value": float64(i%100) / 10,
+		})
+	}
+	blob, err := json.Marshal(map[string]any{"status": "pass", "series_points": points})
+	if err != nil {
+		t.Fatalf("marshal artifact: %v", err)
+	}
+	if len(blob) <= monitorArtifactStorageChunkBytes {
+		t.Fatalf("test fixture must exceed one storage shard, got %d bytes", len(blob))
+	}
+	run := persistMetricTestRun(t, store, "run_series_5000", startedAtMs, nil, string(blob), nil)
+
+	var seriesCount, sampleCount int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM asset_monitor_series`).Scan(&seriesCount); err != nil {
+		t.Fatalf("count series: %v", err)
+	}
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM asset_monitor_samples`).Scan(&sampleCount); err != nil {
+		t.Fatalf("count samples: %v", err)
+	}
+	if seriesCount != pointCount || sampleCount != pointCount {
+		t.Fatalf("bridged series=%d samples=%d, want %d each", seriesCount, sampleCount, pointCount)
+	}
+
+	auth := metricTestAdminAuth(t, store)
+	_, items, err := store.GetMonitorRunDetail(context.Background(), auth, run.ID)
+	if err != nil {
+		t.Fatalf("detail: %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("items = %d, want 1", len(items))
+	}
+	var decoded struct {
+		SeriesPoints []map[string]any `json:"series_points"`
+	}
+	if err := json.Unmarshal(items[0].ArtifactJSON, &decoded); err != nil {
+		t.Fatalf("reassembled artifact JSON: %v", err)
+	}
+	if len(decoded.SeriesPoints) != pointCount {
+		t.Fatalf("artifact series_points = %d, want %d", len(decoded.SeriesPoints), pointCount)
+	}
+}
+
+func TestMonitorArtifactMetricsAreNeverCapped(t *testing.T) {
+	const count = 5000
+	entries := make([]string, 0, count)
+	for i := 0; i < count; i++ {
+		entries = append(entries, fmt.Sprintf(`{"key":"metric_%04d","value":%d}`, i, i))
+	}
+	raw := json.RawMessage(`{"metrics":[` + strings.Join(entries, ",") + `]}`)
+	points, skipped := extractMonitorArtifactMetrics(raw, "pass")
+	if skipped != 0 || len(points) != count {
+		t.Fatalf("metrics = %d skipped=%d, want %d/0", len(points), skipped, count)
+	}
+}
+
 func TestMonitorMetricsHTTP(t *testing.T) {
 	f := monitorEngineFixture(t)
 	now := time.Now().UTC()

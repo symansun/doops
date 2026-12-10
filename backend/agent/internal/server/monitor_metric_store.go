@@ -21,12 +21,10 @@ import (
 )
 
 const (
-	// maxInspectionMetricPointsPerItem bounds how many metric points one
-	// inspection artifact can contribute, so a hostile or buggy payload cannot
-	// flood the series table.
-	maxInspectionMetricPointsPerItem = 200
 	// monitorMetricSeriesMaxRows caps the rows scanned for one trend query and
 	// monitorMetricSeriesMaxPointsPerKey keeps the newest points per series.
+	// Both only shape the chart read model; every collected point remains stored
+	// in inspection_metric_points / asset_monitor_samples and in the run artifact.
 	monitorMetricSeriesMaxRows         = 4000
 	monitorMetricSeriesMaxPointsPerKey = 720
 )
@@ -235,7 +233,7 @@ func extractMonitorArtifactMetrics(raw json.RawMessage, fallbackStatus string) (
 					continue
 				}
 				key := strings.TrimSpace(rawEntry.Key)
-				if !monitorMetricKeyPattern.MatchString(key) || seen[key] || len(points) >= maxInspectionMetricPointsPerItem {
+				if !monitorMetricKeyPattern.MatchString(key) || seen[key] {
 					skipped++
 					continue
 				}
@@ -278,23 +276,18 @@ func extractMonitorArtifactMetrics(raw json.RawMessage, fallbackStatus string) (
 			Status: monitorMetricClampText(fallbackStatus, 32),
 			Value:  value,
 		})
-		if len(points) >= maxInspectionMetricPointsPerItem {
-			break
-		}
 	}
 	sort.Slice(points, func(i, j int) bool { return points[i].Key < points[j].Key })
 	return points, 0
 }
 
-// maxArtifactSeriesPointsPerItem bounds how many bridged series points one
-// artifact can contribute, mirroring the metrics extraction cap.
-const maxArtifactSeriesPointsPerItem = 200
-
 // extractArtifactSeriesPoints reads the optional top-level "series_points"
 // array from an artifact JSON payload. Each entry follows the
 // api.MonitorInspectSeriesPoint contract; malformed entries are skipped so a
 // partial payload still contributes its valid points. The caller validates
-// each point again through monitorInput.valid before persisting.
+// each point again through monitorInput.valid before persisting. There is no
+// per-item point cap: every collected point is persisted (the series table
+// stores one row per point, so no single-record limit applies).
 func extractArtifactSeriesPoints(raw json.RawMessage) []api.MonitorInspectSeriesPoint {
 	if len(raw) == 0 || !json.Valid(raw) {
 		return nil
@@ -304,9 +297,6 @@ func extractArtifactSeriesPoints(raw json.RawMessage) []api.MonitorInspectSeries
 	}
 	if err := json.Unmarshal(raw, &top); err != nil || len(top.SeriesPoints) == 0 {
 		return nil
-	}
-	if len(top.SeriesPoints) > maxArtifactSeriesPointsPerItem {
-		top.SeriesPoints = top.SeriesPoints[:maxArtifactSeriesPointsPerItem]
 	}
 	return top.SeriesPoints
 }
@@ -382,11 +372,8 @@ func deriveArtifactSeriesPoints(item monitorRunItemRecord, collectedAtMs int64, 
 		return nil
 	}
 
-	out := make([]api.MonitorInspectSeriesPoint, 0, min(len(parsed.Series), maxArtifactSeriesPointsPerItem))
+	out := make([]api.MonitorInspectSeriesPoint, 0, len(parsed.Series))
 	appendOK := func(assetType, assetID, ns, origin, metric, deviceID string, val float64) {
-		if len(out) >= maxArtifactSeriesPointsPerItem {
-			return
-		}
 		unit := monitorUnits[metric]
 		if unit == "" || !monitorValidValue(metric, val) || !validMonitorDevice(metric, deviceID) {
 			return

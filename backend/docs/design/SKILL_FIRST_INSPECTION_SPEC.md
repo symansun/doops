@@ -26,12 +26,13 @@ DoOps 平台层定位为 **极薄的通用运维与巡检框架**，不承载写
 3. **File-First 存储（文件落盘，数据库只做轻量索引）**
    - Skill 正文与附属脚本落盘在 Gateway `<dbDir>/skills/<slug>/`，SQLite 仅保存元数据索引。
    - 巡检产物（`artifact.md`、`artifact.json`、`raw.txt`）落盘在 Gateway `<dbDir>/artifacts/<YYYY-MM-DD>/<run_id>/<item_id>/`，SQLite 仅存轻量索引（状态、摘要、路径、大小、SHA-256），支持按日期滚动清理，避免长期运行拖垮 SQLite。
+   - 产物不做 top-N、不做文本截断、不设条数上限：采集到多少事实就完整保存多少。单个载荷超过存储分片大小（512 KiB）时，磁盘按序写成 `*.partNNNN` 分片、MongoDB 写入独立分片文档，读取时按序拼回；分片只是存储形状，不丢弃任何字节。
 4. **异构零锁死 + 轻量可选协议（面向源源不断的巡检流）**
    - 任意 Skill、提示词或临时 Shell 命令可输出任何结构的 `JSON`、`Markdown + JSON`、`Markdown` 或纯文本，前端动态可视化器不得写死业务字段。
    - 同时定义轻量可选输出约定（`status` / `summary` / `metrics[]` / `checks[]` / `charts[]`）：遵守该约定时自动解锁 **通用时序趋势曲线、跨次对比 Diff、通用图表原语** 与「业务态势」指标桥接。
 5. **真实可信与安全边界**
    - 沿用 `(user, cluster, instance)` 目标授权模型；离线节点必须显式报错/标缺口，不得伪造结果或静默降级为演示数据。
-   - 凭据载荷严禁进入 Skill 源码、命令参数、环境变量、日志或巡检产物；所有产物在落盘前执行凭据脱敏与字节上限保护（单条上限 `256 KiB`）。
+   - 凭据载荷严禁进入 Skill 源码、命令参数、环境变量、日志或巡检产物；所有产物在落盘前执行凭据脱敏。脱敏不截断正文，超大载荷按上一节的分片规则完整保存。
 
 ---
 
@@ -110,7 +111,7 @@ Skill 包根目录可选附带 `plugin.yaml`（前端 L2 声明式工作台清�
 |---|---|---|
 | `inspect-host` | `scripts/inspect.sh`（由目标 Agent 的 doagent 加载执行） | 只读读取 OS、内核、uptime、真实 `hostPID`/容器视角、load、CPU/核数、内存、**按底层文件系统/设备去重的磁盘挂载点（禁止多挂载点重复累加）**、物理块设备磁盘 I/O 与延迟、物理网卡实时吞吐（`/proc/net/dev`）、NVIDIA GPU 利用率/显存/温度（检出 GPU 时）、进程/僵尸进程及 Top CPU/内存短名进程、sysctl 基线、账户文件指纹、时钟与 NTP 同步偏差（M9） |
 | `inspect-container-runtime` | `scripts/inspect.sh`（由目标 Agent 的 doagent 加载执行） | 自动探测 `docker` / `nerdctl` / `podman`，采集运行中容器状态、CPU、内存与 `memory_limit` 占比 |
-| `inspect-k8s-cluster` | `scripts/inspect.sh` + `required_mcp: doops` | 只读调用 `kubectl` 检查 Node Ready/压力、异常与高重启 Pod、Deployment/StatefulSet 副本、PVC、近期 Warning 事件，以及 `kubectl top` 节点（`node_usage`）与 Pod（`pod_usage`）实时 CPU/内存；支持声明输入 `NAMESPACE`，提供时输出该命名空间 CPU 前 100 个 Pod（200 序列点，即引擎单项上限），未提供时保持全集群或受限 RBAC 的自身命名空间范围 |
+| `inspect-k8s-cluster` | `scripts/inspect.sh` + `required_mcp: doops` | 只读调用 `kubectl` 检查 Node Ready/压力、异常与高重启 Pod、Deployment/StatefulSet 副本、PVC、近期 Warning 事件，以及 `kubectl top` 节点（`node_usage`）与 Pod（`pod_usage`）实时 CPU/内存；支持声明输入 `NAMESPACE`，提供时完整输出该命名空间内全部 Pod，未提供时输出全集群（RBAC 受限时为自身命名空间）全部 Pod；节点用量曲线始终输出，无 top-N |
 | `inspect-app-web` | `scripts/inspect.sh` | 检查本机监听端口、Nginx 配置/状态及 HTTP/HTTPS 端点探测（Gateway 自动将该目标在资源目录已登记的 `website` 站点注入 `DOOPS_INSPECT_URLS`，最多 12 个且禁凭据/查询串） |
 | `inspect-database` | `SKILL.md` + `required_mcp: dosql`（AI 驱动） | 通过受管 `dosql` MCP 只读巡检数据库连通性、慢查询/锁/表空间，凭据不落脚本 |
 | `gpu-governance` | `scripts/inspect.sh` + `plugin.yaml`（L2 声明式插件） | 只读探测 NVIDIA GPU 卡数、利用率、显存占比、温度、功耗、ECC 错误与占卡进程短名（支持 `DOOPS_INPUT_WARN_TEMP_C` / `WARN_MEM_PCT` / `INCLUDE_PROCESSES`） |
@@ -178,18 +179,18 @@ Skill 是巡检能力的唯一入口，所以「这次到底跑了什么」必�
 - `artifact_dir TEXT NOT NULL DEFAULT ''`（相对 `<dbDir>/artifacts` 的路径，如 `2026-11-23/run_xxx/item_12`）
 - `artifact_bytes INTEGER NOT NULL DEFAULT 0`
 - `artifact_sha256 TEXT NOT NULL DEFAULT ''`
-- `artifact_truncated INTEGER NOT NULL DEFAULT 0`（1 表示该条产物超过 256 KiB 上限已被截断）
+- `artifact_truncated INTEGER NOT NULL DEFAULT 0`（历史列；当前产物永不截断，恒为 0，保留用于读取旧行）
 
 写入规则：
 - 新产生的巡检记录一律落盘至 `artifact_dir`，SQLite 对应文本列（`artifact_markdown` / `artifact_json` / `raw_output`）置空不再重复存储大文本。
    - 读取 `GET /v1/monitor/runs/<id>` 时，优先从 `artifact_dir` 透明加载。已迁移的旧运行正文和证据均已写入统一的 `monitor_run_items` JSON 字段。
 
 产物可用状态（`artifact_state`）：
-- run 详情返回的每个 item 都带 `artifact_state`：`present` = 正文可渲染（从磁盘文件读出，或 `artifact_dir` 为空时从 SQLite 文本列回退）；`missing` = `artifact_dir` 有值但该目录下读不到任何产物文件（`artifact.md` / `artifact.json` / `raw.txt` 全不可读）。`artifact_truncated=true` 只出现在 `present` 下，表示文件在但被 256 KiB 上限截断，是 `present` 的子状态而不是第三个取值。
+- run 详情返回的每个 item 都带 `artifact_state`：`present` = 正文可渲染（从磁盘文件或分片读出，或 `artifact_dir` 为空时从 SQLite 文本列回退）；`missing` = `artifact_dir` 有值但该目录下读不到任何产物文件（`artifact.md` / `artifact.json` / `raw.txt` 及其分片全不可读）。`artifact_truncated` 仅为兼容旧记录保留，新记录恒为 `false`。
 - `missing` 是**正常生命周期状态**，不是异常：§3.3 的保留策略按「先删文件、后删索引行」执行，两步之间天然存在「索引行指向已删目录」的窗口；目录删不掉但行已删、运维手工删目录、挂载丢失也会落到 `missing`。run 级别的 `artifact_state` 是聚合：任一 item 为 `missing` 即 `missing`，否则 `present`（无 item 的运行也是 `present`）。
 - 接口仍返回 200，`run` 与 `items` 结构完整，只是正文为空；不得用 4xx——run 本身存在，只是附件没了。前端对 `missing` 的话术：「本次巡检的原始产物已被保留策略清理（默认保留 30 天），正文不可用；指标趋势仍按 90 天保留」。手工删除与挂载异常无法和保留策略区分，话术只说明产物文件已不存在/不可读，不断言具体原因。`present` 但正文为空只会来自本就没有产物的 gap 行（如 target offline）或空产物，不是丢失。
 - 迁移后的历史运行按统一 `monitor_run_items` 字段读取，产物状态遵循当前 `artifact_state` 规则。
-- 落盘前统一执行凭据脱敏（`redactSecretText`）与 `maxInspectionArtifactBytes` 字节上限保护：Markdown 与原始输出按字节截断并追加 `... [truncated]`；JSON 不得截断成非法结构，超限时改写为 `{"truncated":true,"original_bytes":N,"limit_bytes":262144}` 信封，截断后的原文保留在 `raw.txt`。上限按单个文件（`artifact.md` / `artifact.json` / `raw.txt`）各自 ≤256 KiB 执行，不做单条记录合计。
+- 落盘前统一执行凭据脱敏（`redactSecretText`）。正文与 JSON 一律完整保存：不再有 `maxInspectionArtifactBytes` 字节上限，也不再有 `{"truncated":true,...}` 信封。单个载荷超过 512 KiB 分片大小时，磁盘写成 `artifact.md.partNNNN` / `artifact.json.partNNNN` / `raw.txt.partNNNN`，读取时按序拼接；MongoDB 写入 `run_item_artifacts` 分片集合（单文档 16 MiB 是真实硬约束），同样按序拼回。SHA-256 与字节数按完整原文计算。
 - 超期记录由 §3.3 的保留策略清理：删除对应磁盘产物目录并回收空日期目录。
 
 ### 3.3 产物与指标的生命周期（保留策略）
@@ -258,7 +259,7 @@ Skill 是巡检能力的唯一入口，所以「这次到底跑了什么」必�
 }
 ```
 
-- `series[]`（推荐，通用声明式物理量通道）与 `series_points[]`（可选）：内置与自定义 Skill 统一通过顶层 `series[]`（`EvidenceEnvelope.series[]`：`asset_type`、`asset_id`、`namespace`、`origin`、`metric`、`device_id`、`value`；当 `asset_type == "machine"` 且 `asset_id == ""` 时自动关联 CMDB 绑定的主机 `asset_id`）输出真实物理量指标（`inspect-host` 的 CPU 核数/内存字节/物理网卡吞吐/去重挂载点容量/GPU 利用率、`gpu-governance` 的 GPU 利用率、`inspect-container-runtime` 的容器 CPU/内存/内存上限、`inspect-k8s-cluster` 的节点/命名空间/Top 100 Pod CPU 与内存、`inspect-app-web` 的站点响应时间与错误率）；Gateway `deriveArtifactSeriesPoints` 仅消费通用 `series[]`（零领域专属结构体分支），显式 `series_points[]` 同键优先不覆盖。所有点位统一经 `/v1/assets/monitor` 同一套校验（指标白名单 + 固定单位 + `device_id` 形态 + `at_ms` 不晚于当前）写入 `asset_monitor_series` / `asset_monitor_samples` 并参与 `asset_monitor_rules` 阈值告警判定；不合法点位静默丢弃，单项产物最多取前 200 条。
+- `series[]`（推荐，通用声明式物理量通道）与 `series_points[]`（可选）：内置与自定义 Skill 统一通过顶层 `series[]`（`EvidenceEnvelope.series[]`：`asset_type`、`asset_id`、`namespace`、`origin`、`metric`、`device_id`、`value`；当 `asset_type == "machine"` 且 `asset_id == ""` 时自动关联 CMDB 绑定的主机 `asset_id`）输出真实物理量指标（`inspect-host` 的 CPU 核数/内存字节/物理网卡吞吐/去重挂载点容量/GPU 利用率、`gpu-governance` 的 GPU 利用率、`inspect-container-runtime` 的容器 CPU/内存/内存上限、`inspect-k8s-cluster` 的节点/命名空间/全部 Pod CPU 与内存、`inspect-app-web` 的站点响应时间与错误率）；Gateway `deriveArtifactSeriesPoints` 仅消费通用 `series[]`（零领域专属结构体分支），显式 `series_points[]` 同键优先不覆盖。所有点位统一经 `/v1/assets/monitor` 同一套校验（指标白名单 + 固定单位 + `device_id` 形态 + `at_ms` 不晚于当前）写入 `asset_monitor_series` / `asset_monitor_samples` 并参与 `asset_monitor_rules` 阈值告警判定；不合法点位静默丢弃并计数，合法点位不设单项条数上限（`inspect-k8s-cluster` 的每个 Pod 都会输出，不再限制前 100）。
 
 ### 4.2 通用异构指标时序表（`inspection_metric_points`）
 

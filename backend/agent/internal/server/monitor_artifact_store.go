@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -82,20 +83,19 @@ func monitorArtifactRelativeDir(runID string, itemID int64, atMs int64) (string,
 	return monitorArtifactDate(atMs) + "/" + runID + "/" + fmt.Sprintf("item_%d", itemID), nil
 }
 
-// prepareMonitorArtifactText redacts and caps one text payload, reporting
-// whether the cap truncated it.
+// prepareMonitorArtifactText redacts one text payload. Payloads are never
+// capped: storage shards oversized content instead of dropping evidence.
 func prepareMonitorArtifactText(raw string) (string, bool) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		return "", false
 	}
-	clean := sanitizeAndCapArtifact(trimmed)
-	return clean, strings.HasSuffix(clean, "\n... [truncated]")
+	return sanitizeArtifact(trimmed), false
 }
 
-// prepareMonitorArtifactJSON keeps the artifact JSON valid. Oversized JSON is
-// replaced by a truthful truncation envelope instead of a mid-object cut that
-// would no longer parse.
+// prepareMonitorArtifactJSON keeps the artifact JSON valid and complete.
+// Oversized JSON is sharded by the storage backend, never replaced by a
+// truncation envelope.
 func prepareMonitorArtifactJSON(raw json.RawMessage) (json.RawMessage, bool) {
 	if len(raw) == 0 {
 		return nil, false
@@ -107,32 +107,15 @@ func prepareMonitorArtifactJSON(raw json.RawMessage) (json.RawMessage, bool) {
 	if !ok {
 		return nil, false
 	}
-	if len(compact) <= maxInspectionArtifactBytes {
-		return compact, false
-	}
-	envelope, err := json.Marshal(map[string]any{
-		"truncated":      true,
-		"original_bytes": len(compact),
-		"limit_bytes":    maxInspectionArtifactBytes,
-	})
-	if err != nil {
-		return nil, true
-	}
-	return json.RawMessage(envelope), true
+	return compact, false
 }
 
-// prepareMonitorArtifactForItem sanitizes one item and reports truncation.
+// prepareMonitorArtifactForItem sanitizes one item. No payload is truncated.
 func prepareMonitorArtifactForItem(item monitorRunItemRecord) (monitorArtifactContent, bool) {
-	markdown, markdownTruncated := prepareMonitorArtifactText(item.ArtifactMarkdown)
-	raw, rawTruncated := prepareMonitorArtifactText(item.RawOutput)
-	artifactJSON, jsonTruncated := prepareMonitorArtifactJSON(item.ArtifactJSON)
-	if jsonTruncated && strings.TrimSpace(raw) == "" && len(item.ArtifactJSON) > 0 {
-		// Keep the leading, redacted original JSON as raw evidence so an
-		// oversized payload is truncated, never silently dropped.
-		raw, rawTruncated = prepareMonitorArtifactText(string(item.ArtifactJSON))
-	}
-	return monitorArtifactContent{Markdown: markdown, JSON: artifactJSON, Raw: raw},
-		markdownTruncated || rawTruncated || jsonTruncated
+	markdown, _ := prepareMonitorArtifactText(item.ArtifactMarkdown)
+	raw, _ := prepareMonitorArtifactText(item.RawOutput)
+	artifactJSON, _ := prepareMonitorArtifactJSON(item.ArtifactJSON)
+	return monitorArtifactContent{Markdown: markdown, JSON: artifactJSON, Raw: raw}, false
 }
 
 func monitorArtifactContentEmpty(content monitorArtifactContent) bool {
@@ -173,7 +156,16 @@ func (s *GatewayStore) writeMonitorArtifactFiles(runID string, itemID int64, atM
 		fmt.Fprintf(digest, "%s\x00%d\x00", name, len(body))
 		digest.Write([]byte(body))
 		size += int64(len(body))
-		return os.WriteFile(filepath.Join(tmpDir, name), []byte(body), 0600)
+		if len(body) <= monitorArtifactStorageChunkBytes {
+			return os.WriteFile(filepath.Join(tmpDir, name), []byte(body), 0600)
+		}
+		// Split oversized payloads into ordered shards instead of truncating.
+		for i, part := range splitUTF8Chunks(body, monitorArtifactStorageChunkBytes) {
+			if err := os.WriteFile(filepath.Join(tmpDir, monitorArtifactShardName(name, i)), []byte(part), 0600); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	if err := write(monitorArtifactMarkdownName, content.Markdown); err != nil {
 		return "", 0, "", err
@@ -207,21 +199,48 @@ func (s *GatewayStore) readMonitorArtifactFiles(relDir string) (monitorArtifactC
 	}
 	dir := filepath.Join(root, filepath.FromSlash(clean))
 	found := false
-	if body, err := os.ReadFile(filepath.Join(dir, monitorArtifactMarkdownName)); err == nil {
-		content.Markdown = string(body)
+	if body, ok := readMonitorArtifactPayload(dir, monitorArtifactMarkdownName); ok {
+		content.Markdown = body
 		found = true
 	}
-	if body, err := os.ReadFile(filepath.Join(dir, monitorArtifactJSONName)); err == nil {
-		if compact, valid := compactValidJSON(string(body)); valid {
+	if body, ok := readMonitorArtifactPayload(dir, monitorArtifactJSONName); ok {
+		if compact, valid := compactValidJSON(body); valid {
 			content.JSON = compact
 			found = true
 		}
 	}
-	if body, err := os.ReadFile(filepath.Join(dir, monitorArtifactRawName)); err == nil {
-		content.Raw = string(body)
+	if body, ok := readMonitorArtifactPayload(dir, monitorArtifactRawName); ok {
+		content.Raw = body
 		found = true
 	}
 	return content, found
+}
+
+// monitorArtifactShardName returns the ordered shard filename for one payload.
+func monitorArtifactShardName(name string, index int) string {
+	return fmt.Sprintf("%s.part%04d", name, index)
+}
+
+// readMonitorArtifactPayload reads a payload that was stored either as one file
+// or as consecutive shards, reassembling shards in index order.
+func readMonitorArtifactPayload(dir, name string) (string, bool) {
+	if body, err := os.ReadFile(filepath.Join(dir, name)); err == nil {
+		return string(body), true
+	}
+	parts, err := filepath.Glob(filepath.Join(dir, name+".part*"))
+	if err != nil || len(parts) == 0 {
+		return "", false
+	}
+	sort.Strings(parts)
+	var b strings.Builder
+	for _, part := range parts {
+		body, err := os.ReadFile(part)
+		if err != nil {
+			return "", false
+		}
+		b.Write(body)
+	}
+	return b.String(), true
 }
 
 // removeMonitorArtifactDir deletes one item directory plus its now-empty run

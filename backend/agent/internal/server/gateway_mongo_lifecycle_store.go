@@ -1461,6 +1461,12 @@ func (s *MongoGatewayStore) pruneMongoMonitorRetentionLocked(now time.Time, poli
 			if err != nil {
 				return err
 			}
+			if _, err := s.Collection("run_item_artifacts").DeleteMany(txCtx, bson.D{
+				{Key: "kind", Value: mongoMonitorArtifactChunkKind},
+				{Key: "run_id", Value: runID},
+			}); err != nil {
+				return err
+			}
 			runRes, err := runsCol.DeleteOne(txCtx, bson.D{
 				{Key: "kind", Value: "monitor_run"},
 				{Key: "run.id", Value: runID},

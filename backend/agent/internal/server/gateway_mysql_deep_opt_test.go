@@ -65,10 +65,12 @@ func TestTruncateUTF8BytesNeverSplitsRunes(t *testing.T) {
 		t.Fatalf("terminal exceeded limit: %d > %d", len(row.terminal), executionRecordTerminalLimit)
 	}
 
-	// Verify sanitizeAndCapArtifact and sanitizeMonitorEvidence keep valid UTF-8 on oversized Chinese text.
-	art := sanitizeAndCapArtifact(strings.Repeat("巡", maxInspectionArtifactBytes/3+10))
-	if !utf8.ValidString(art) || !strings.HasSuffix(art, "\n... [truncated]") {
-		t.Fatalf("sanitizeAndCapArtifact invalid UTF-8 or missing suffix: valid=%v", utf8.ValidString(art))
+	// Verify sanitizeArtifact and sanitizeMonitorEvidence keep valid UTF-8 on oversized Chinese text.
+	// Artifacts are stored in full; only storage backends shard them.
+	fullArt := strings.Repeat("巡", monitorArtifactStorageChunkBytes/3+10)
+	art := sanitizeArtifact(fullArt)
+	if !utf8.ValidString(art) || art != fullArt {
+		t.Fatalf("sanitizeArtifact must keep the full payload: valid=%v len=%d/%d", utf8.ValidString(art), len(art), len(fullArt))
 	}
 	ev := sanitizeMonitorEvidence(map[string]any{"msg": strings.Repeat("警", 12000)})
 	evText, _ := ev["preview"].(string)

@@ -14,7 +14,8 @@
 
 ### Added
 
-- **K8s 巡检恢复按命名空间采集并去掉 Top 40 限制**：`inspect-k8s-cluster` 新增声明输入 `NAMESPACE`（DNS-1123 校验；控制台单目标监控面板既有的命名空间作用域直接复用并传入该输入），提供时执行 `kubectl top pods -n <ns>` 并按 CPU 降序输出该命名空间前 100 个 Pod（每个 Pod 的 CPU/内存两条序列点，合计 200 点，正好等于引擎单项序列上限），超过 100 的 Pod 没有曲线；未提供时保持全集群或受限 RBAC 自身命名空间的原有范围。集群级汇总与节点用量保持不变，`plugin.yaml` 输入类型同时新增结构化 `namespace`（仍严禁自由文本 `text`）。
+- **K8s 巡检按命名空间采集且不再限制 Pod 数量**：`inspect-k8s-cluster` 新增声明输入 `NAMESPACE`（DNS-1123 校验；控制台单目标监控面板既有的命名空间作用域直接复用并传入该输入），提供时执行 `kubectl top pods -n <ns>` 并完整输出该命名空间内全部 Pod（每个 Pod 的 CPU/内存两条序列点），未提供时输出全集群（RBAC 受限时为自身命名空间）全部 Pod；节点用量曲线在命名空间模式下也始终输出。集群级汇总与节点用量保持不变，`plugin.yaml` 输入类型同时新增结构化 `namespace`（仍严禁自由文本 `text`）。
+- **巡检结果完整保存，不再有 top-N 与字节截断**：`inspect-k8s-cluster`、`inspect-host`、`inspect-container-runtime`、`inspect-app-web` 移除检查项/指标/明细/进程/网卡/磁盘/序列点的条数与字符截断（如 Pod 前 100、检查项前 20、detail 600 字符、并发探针前 12 个 URL）；引擎移除单项 200 条指标/序列点上限与 256 KiB 产物上限，超大产物在磁盘按序分片、在 MongoDB 写入分片文档并在读取时完整拼回，`artifact_truncated` 对新记录恒为 0。
 - **补齐内置巡检 Skill 的磁盘 IO 速率、内核与 Nginx 曲线**：`inspect-host` 以通用 `series[]` 输出每块物理盘的 IOPS、吞吐与读写延迟速率，以及 `kernel` 的 CPU 核数与 Slab 内存；`inspect-app-web` 在本机回环 nginx `stub_status` 可得时输出 `active_connections` 与 `requests`。`deriveArtifactSeriesPoints` 将 `kernel` 类型的空 `asset_id` 与 `machine` 一样回落到目标绑定的主机资产。
 
 ## [0.3.126] — 2026-12-09
