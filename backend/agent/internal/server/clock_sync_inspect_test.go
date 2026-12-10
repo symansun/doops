@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -368,8 +369,9 @@ func TestInspectAppWebClockSkewSkill(t *testing.T) {
 }
 
 // TestInspectK8sClusterNamespacePodUsage covers the declared NAMESPACE input:
-// namespace mode reads kubectl top pods -n <ns> and emits the top 100 Pods
-// (200 series points), while an invalid/absent input keeps the existing scope.
+// namespace mode reads kubectl top pods -n <ns> and emits every Pod (2 series
+// points each) plus node and namespace curves, while an invalid/absent input
+// keeps the existing scope. No top-N cap applies.
 func TestInspectK8sClusterNamespacePodUsage(t *testing.T) {
 	scriptPath := filepath.Join("skills_builtin", "inspect-k8s-cluster", "scripts", "inspect.sh")
 	if _, err := exec.LookPath("python3"); err != nil {
@@ -418,25 +420,36 @@ esac`, nodesJSON, topNodes, nsPods.String(), topAll)
 		return doc
 	}
 
-	t.Run("NAMESPACE scopes top pods and keeps exactly 200 pod series points", func(t *testing.T) {
+	t.Run("NAMESPACE scopes top pods and emits every pod plus node curves", func(t *testing.T) {
 		doc := run(t, "team-a")
 		pods, _ := doc["pod_usage"].([]any)
-		if len(pods) != 100 {
-			t.Fatalf("pod_usage len = %d, want 100", len(pods))
+		if len(pods) != 150 {
+			t.Fatalf("pod_usage len = %d, want all 150 pods", len(pods))
 		}
 		first, _ := pods[0].(map[string]any)
 		if first["namespace"] != "team-a" || first["pod"] != "pod-000" || first["cpu_millicores"] != float64(150) {
 			t.Fatalf("expected CPU-desc first pod team-a/pod-000/150m, got %#v", first)
 		}
 		series, _ := doc["series"].([]any)
-		if len(series) != 200 {
-			t.Fatalf("series len = %d, want exactly 200 pod points", len(series))
+		// 150 pods x 2 (CPU/memory) + 2 nodes x 2 + 1 namespace x 2.
+		if len(series) != 300+4+2 {
+			t.Fatalf("series len = %d, want 306 points (all pods + nodes + namespace)", len(series))
 		}
+		appPoints, nodePoints := 0, 0
 		for _, item := range series {
 			pt, _ := item.(map[string]any)
-			if pt["asset_type"] != "app" || pt["origin"] != "k8s_top" || pt["namespace"] != "team-a" {
-				t.Fatalf("namespace mode must only emit app/k8s_top/team-a points, got %#v", pt)
+			switch pt["asset_type"] {
+			case "app":
+				appPoints++
+				if pt["origin"] != "k8s_top" || pt["namespace"] != "team-a" {
+					t.Fatalf("namespace mode app points stay team-a/k8s_top, got %#v", pt)
+				}
+			case "machine":
+				nodePoints++
 			}
+		}
+		if appPoints != 300 || nodePoints != 4 {
+			t.Fatalf("app points = %d node points = %d, want 300/4", appPoints, nodePoints)
 		}
 		var usageChk map[string]any
 		for _, item := range doc["checks"].([]any) {
@@ -448,10 +461,9 @@ esac`, nodesJSON, topNodes, nsPods.String(), topAll)
 		if usageChk == nil {
 			t.Fatal("missing k8s.metrics check")
 		}
-		if v, _ := usageChk["value"].(string); !strings.Contains(v, "命名空间 team-a") || !strings.Contains(v, "100") {
-			t.Fatalf("k8s.metrics value = %q, want namespace + top 100", v)
+		if v, _ := usageChk["value"].(string); !strings.Contains(v, "命名空间 team-a") || !strings.Contains(v, "150") {
+			t.Fatalf("k8s.metrics value = %q, want namespace + all pods", v)
 		}
-		// Node usage stays collected (unchanged) even though its series is not emitted.
 		if nodes, _ := doc["node_usage"].([]any); len(nodes) != 2 {
 			t.Fatalf("node_usage len = %d, want 2", len(nodes))
 		}
@@ -476,4 +488,77 @@ esac`, nodesJSON, topNodes, nsPods.String(), topAll)
 			}
 		}
 	})
+}
+
+// TestInspectK8sClusterEmitsAllPodsUncapped runs the real script against a
+// 3000-Pod cluster and stores the artifact through the engine: every Pod and
+// every series point must survive to the run-detail read path.
+func TestInspectK8sClusterEmitsAllPodsUncapped(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	const podCount = 3000
+	var nsPods strings.Builder
+	for i := 0; i < podCount; i++ {
+		fmt.Fprintf(&nsPods, "pod-%04d %dm 64Mi\n", i, podCount-i)
+	}
+	nodesJSON := `{"items":[{"metadata":{"name":"node1"},"status":{"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"name":"node2"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`
+	dir := t.TempDir()
+	topNodes := "node1 1000m 10% 1Gi 10%\nnode2 2000m 20% 2Gi 20%\n"
+	shim := fmt.Sprintf(`case "$*" in
+  *"get nodes"*) printf '%%s\n' '%s' ;;
+  *"top nodes --no-headers"*) printf '%%s\n' '%s' ;;
+  *"top pods -n team-a --no-headers"*) printf '%%s' '%s' ;;
+  *) printf '{"items":[]}\n' ;;
+esac`, nodesJSON, topNodes, nsPods.String())
+	if err := os.WriteFile(filepath.Join(dir, "kubectl"), []byte("#!/bin/sh\n"+shim+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", filepath.Join("skills_builtin", "inspect-k8s-cluster", "scripts", "inspect.sh"))
+	cmd.Env = []string{
+		"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"DOOPS_TARGET_CLUSTER=cluster-a",
+		"DOOPS_TARGET_INSTANCE=admin",
+		"DOOPS_INPUT_NAMESPACE=team-a",
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("inspect-k8s-cluster failed: %v\n%s", err, string(out))
+	}
+	parsed := extractInspectionArtifact(string(out), "inspect-k8s-cluster", "inspection")
+	var doc map[string]any
+	if err := json.Unmarshal(parsed.JSON, &doc); err != nil {
+		t.Fatalf("unmarshal k8s artifact: %v", err)
+	}
+	pods, _ := doc["pod_usage"].([]any)
+	if len(pods) != podCount {
+		t.Fatalf("pod_usage len = %d, want %d", len(pods), podCount)
+	}
+	series, _ := doc["series"].([]any)
+	if len(series) != podCount*2+4+2 {
+		t.Fatalf("series len = %d, want %d", len(series), podCount*2+4+2)
+	}
+
+	store, _ := openMetricTestStore(t)
+	startedAtMs := time.Now().Add(-time.Hour).UnixMilli()
+	run := persistMetricTestRun(t, store, "run_k8s_3000", startedAtMs, nil, string(parsed.JSON), nil)
+	_, items, err := store.GetMonitorRunDetail(context.Background(), metricTestAdminAuth(t, store), run.ID)
+	if err != nil {
+		t.Fatalf("detail: %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("items = %d, want 1", len(items))
+	}
+	var stored map[string]any
+	if err := json.Unmarshal(items[0].ArtifactJSON, &stored); err != nil {
+		t.Fatalf("stored artifact JSON: %v", err)
+	}
+	storedPods, _ := stored["pod_usage"].([]any)
+	storedSeries, _ := stored["series"].([]any)
+	if len(storedPods) != podCount || len(storedSeries) != podCount*2+4+2 {
+		t.Fatalf("stored pods=%d series=%d, want %d/%d", len(storedPods), len(storedSeries), podCount, podCount*2+4+2)
+	}
+	if items[0].ArtifactTruncated {
+		t.Fatalf("stored artifact must not be marked truncated")
+	}
 }
