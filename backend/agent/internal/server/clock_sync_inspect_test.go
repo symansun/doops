@@ -366,3 +366,114 @@ func TestInspectAppWebClockSkewSkill(t *testing.T) {
 		}
 	})
 }
+
+// TestInspectK8sClusterNamespacePodUsage covers the declared NAMESPACE input:
+// namespace mode reads kubectl top pods -n <ns> and emits the top 100 Pods
+// (200 series points), while an invalid/absent input keeps the existing scope.
+func TestInspectK8sClusterNamespacePodUsage(t *testing.T) {
+	scriptPath := filepath.Join("skills_builtin", "inspect-k8s-cluster", "scripts", "inspect.sh")
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+
+	var nsPods strings.Builder
+	for i := 0; i < 150; i++ {
+		fmt.Fprintf(&nsPods, "pod-%03d %dm 64Mi\n", i, 150-i)
+	}
+	topNodes := "node1 1000m 10% 1Gi 10%\nnode2 2000m 20% 2Gi 20%\n"
+	topAll := "default web-1 10m 32Mi\nkube-system dns-1 5m 16Mi\nteam-a api-1 90m 48Mi\n"
+	nodesJSON := `{"items":[{"metadata":{"name":"node1"},"status":{"conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"name":"node2"},"status":{"conditions":[{"type":"Ready","status":"True"}]}}]}`
+
+	run := func(t *testing.T, namespaceEnv string) map[string]any {
+		t.Helper()
+		dir := t.TempDir()
+		shim := fmt.Sprintf(`case "$*" in
+  *"get nodes"*) printf '%%s\n' '%s' ;;
+  *"top nodes --no-headers"*) printf '%%s\n' '%s' ;;
+  *"top pods -n team-a --no-headers"*) printf '%%s' '%s' ;;
+  *"top pods -A --no-headers"*) printf '%%s\n' '%s' ;;
+  *) printf '{"items":[]}\n' ;;
+esac`, nodesJSON, topNodes, nsPods.String(), topAll)
+		if err := os.WriteFile(filepath.Join(dir, "kubectl"), []byte("#!/bin/sh\n"+shim+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sh", scriptPath)
+		env := []string{
+			"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"),
+			"DOOPS_TARGET_CLUSTER=cluster-a",
+			"DOOPS_TARGET_INSTANCE=admin",
+		}
+		if namespaceEnv != "" {
+			env = append(env, "DOOPS_INPUT_NAMESPACE="+namespaceEnv)
+		}
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("inspect-k8s-cluster failed: %v\n%s", err, string(out))
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(extractInspectionArtifact(string(out), "inspect-k8s-cluster", "inspection").JSON, &doc); err != nil {
+			t.Fatalf("unmarshal k8s artifact: %v", err)
+		}
+		return doc
+	}
+
+	t.Run("NAMESPACE scopes top pods and keeps exactly 200 pod series points", func(t *testing.T) {
+		doc := run(t, "team-a")
+		pods, _ := doc["pod_usage"].([]any)
+		if len(pods) != 100 {
+			t.Fatalf("pod_usage len = %d, want 100", len(pods))
+		}
+		first, _ := pods[0].(map[string]any)
+		if first["namespace"] != "team-a" || first["pod"] != "pod-000" || first["cpu_millicores"] != float64(150) {
+			t.Fatalf("expected CPU-desc first pod team-a/pod-000/150m, got %#v", first)
+		}
+		series, _ := doc["series"].([]any)
+		if len(series) != 200 {
+			t.Fatalf("series len = %d, want exactly 200 pod points", len(series))
+		}
+		for _, item := range series {
+			pt, _ := item.(map[string]any)
+			if pt["asset_type"] != "app" || pt["origin"] != "k8s_top" || pt["namespace"] != "team-a" {
+				t.Fatalf("namespace mode must only emit app/k8s_top/team-a points, got %#v", pt)
+			}
+		}
+		var usageChk map[string]any
+		for _, item := range doc["checks"].([]any) {
+			m, _ := item.(map[string]any)
+			if m["id"] == "k8s.metrics" {
+				usageChk = m
+			}
+		}
+		if usageChk == nil {
+			t.Fatal("missing k8s.metrics check")
+		}
+		if v, _ := usageChk["value"].(string); !strings.Contains(v, "命名空间 team-a") || !strings.Contains(v, "100") {
+			t.Fatalf("k8s.metrics value = %q, want namespace + top 100", v)
+		}
+		// Node usage stays collected (unchanged) even though its series is not emitted.
+		if nodes, _ := doc["node_usage"].([]any); len(nodes) != 2 {
+			t.Fatalf("node_usage len = %d, want 2", len(nodes))
+		}
+	})
+
+	t.Run("invalid NAMESPACE falls back to cluster-wide input", func(t *testing.T) {
+		doc := run(t, "Bad/Ns")
+		pods, _ := doc["pod_usage"].([]any)
+		if len(pods) != 3 {
+			t.Fatalf("pod_usage len = %d, want 3 cluster-wide pods", len(pods))
+		}
+		first, _ := pods[0].(map[string]any)
+		if first["namespace"] != "team-a" || first["pod"] != "api-1" {
+			t.Fatalf("expected cluster-wide CPU leader team-a/api-1, got %#v", first)
+		}
+		for _, item := range doc["checks"].([]any) {
+			m, _ := item.(map[string]any)
+			if m["id"] == "k8s.metrics" {
+				if v, _ := m["value"].(string); strings.Contains(v, "命名空间") {
+					t.Fatalf("invalid input must not scope usage, got %q", v)
+				}
+			}
+		}
+	})
+}

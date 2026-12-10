@@ -2347,12 +2347,19 @@
           }
         ]
       },
-      "inputs": [],
+      "inputs": [
+        {
+          "key": "NAMESPACE",
+          "label": "用量命名空间",
+          "description": "留空时按全集群或受限 RBAC 的自身命名空间采集；填写后只输出该命名空间 CPU 前 100 个 Pod",
+          "type": "namespace"
+        }
+      ],
       "presets": [
         {
           "id": "k8s-baseline-health",
           "title": "集群全量基线体检",
-          "description": "采集 Node、Pod、控制器副本、PVC、事件与 Top40 Pod 实时用量",
+          "description": "采集 Node、Pod、控制器副本、PVC、事件与可选定命名空间的 Top 100 Pod 实时用量",
           "mode": "script"
         },
         {
@@ -2551,7 +2558,7 @@
         },
         {
           "type": "resource_table",
-          "title": "Top 40 高负载 Pod 实时用量",
+          "title": "Top 100 高负载 Pod 实时用量",
           "source_key": "pod_usage",
           "columns": [
             {

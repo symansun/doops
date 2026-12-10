@@ -41,6 +41,9 @@ K8S_CLOCK_WARN_SEC = 30.0
 K8S_CLOCK_CRIT_SEC = 60.0
 K8S_POD_REF_WARN_SEC = 10.0
 K8S_POD_REF_CRIT_SEC = 30.0
+# 命名空间内按 CPU 降序最多输出 100 个 Pod：每个 Pod 的 CPU/内存两条序列点合计 200，
+# 正好等于引擎单项产物的序列点上限（maxArtifactSeriesPointsPerItem=200，脚本与引擎均不提高）。
+POD_USAGE_LIMIT = 100
 TRIM_LIST_KEYS = (
     "abnormal_pods",
     "unready_workloads",
@@ -201,14 +204,25 @@ def _detect_own_namespace():
         pass
     return os.environ.get("POD_NAMESPACE", "").strip()
 
-def collect_usage(scope_ns=None):
-    """metrics-server 实时用量（kubectl top）。返回 (nodes, pods_agg, reason)；reason 说明缺哪一步。"""
+def _input_namespace():
+    """声明的可选用量命名空间输入（DOOPS_INPUT_NAMESPACE）；非法值不参与采集，回退到默认范围。"""
+    raw = os.environ.get("DOOPS_INPUT_NAMESPACE", "").strip()
+    if not raw or len(raw) > 63:
+        return ""
+    # 与 Gateway 侧命名空间校验一致的 DNS-1123 label；该值只作为 kubectl -n 的单个 argv 传递。
+    if not re.match(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", raw):
+        return ""
+    return raw
+
+def collect_usage(scope_ns=None, pod_ns=None):
+    """metrics-server 实时用量（kubectl top）。返回 (nodes, pods_agg, reason)；reason 说明缺哪一步。
+
+    scope_ns 表示 RBAC 受限时唯一可读的自身命名空间（此时不采集节点用量）。
+    pod_ns 是声明的命名空间输入：只把 Pod 用量限定到该命名空间，节点用量照常采集。
+    """
+    pod_scope_ns = pod_ns or scope_ns
     nodes_use = []
-    if scope_ns:
-        pout, perr = krun(["top", "pods", "-n", scope_ns, "--no-headers"])
-        if pout is None:
-            return [], None, "kubectl top pods -n %s 失败：%s（metrics-server 未安装或当前身份无权限）" % (scope_ns, perr[:160])
-    else:
+    if not scope_ns:
         out, err = krun(["top", "nodes", "--no-headers"])
         if out is None:
             return [], None, "kubectl top nodes 失败：%s（metrics-server 未安装或当前身份无权限）" % err[:160]
@@ -228,6 +242,11 @@ def collect_usage(scope_ns=None):
                 continue
         if not nodes_use:
             return [], None, "kubectl top nodes 输出无法解析（metrics-server 返回格式异常）"
+    if pod_scope_ns:
+        pout, perr = krun(["top", "pods", "-n", pod_scope_ns, "--no-headers"])
+        if pout is None:
+            return nodes_use, None, "kubectl top pods -n %s 失败：%s（metrics-server 未安装或当前身份无权限）" % (pod_scope_ns, perr[:160])
+    else:
         pout, perr = krun(["top", "pods", "-A", "--no-headers"])
         if pout is None:
             return nodes_use, None, "kubectl top pods 失败：%s（节点用量已采集，Pod 用量缺失）" % perr[:160]
@@ -236,10 +255,10 @@ def collect_usage(scope_ns=None):
     namespace_rows = {}
     for line in pout.splitlines():
         parts = line.split()
-        if scope_ns:
+        if pod_scope_ns:
             if len(parts) < 3:
                 continue
-            ns, pod_name, cpu_tok, mem_tok = scope_ns, parts[0], parts[1], parts[2]
+            ns, pod_name, cpu_tok, mem_tok = pod_scope_ns, parts[0], parts[1], parts[2]
         else:
             if len(parts) < 4:
                 continue
@@ -263,7 +282,7 @@ def collect_usage(scope_ns=None):
         except ValueError:
             continue
     pod_rows.sort(key=lambda r: (r["cpu_millicores"], r["memory_bytes"]), reverse=True)
-    agg["pods"] = pod_rows[:40]
+    agg["pods"] = pod_rows[:POD_USAGE_LIMIT]
     agg["namespace_usage"] = sorted(
         namespace_rows.values(),
         key=lambda r: (r["cpu_millicores"], r["memory_bytes"]),
@@ -603,7 +622,10 @@ if clock_drift_detected:
         overall = "warning"
 
 # metrics-server 实时用量（k8s.metrics）：不可用时只记 check 原因，不改集群健康结论（overall 只由四类资源状态决定）
-usage_nodes, usage_pods, usage_err = collect_usage(sa_ns if namespace_scoped else None)
+# NAMESPACE 输入只收窄 Pod 用量；未提供时沿用既有范围（全集群或受限 RBAC 的自身命名空间）。
+input_namespace = _input_namespace()
+usage_pod_ns = input_namespace or (sa_ns if namespace_scoped else "")
+usage_nodes, usage_pods, usage_err = collect_usage(sa_ns if namespace_scoped else None, input_namespace or None)
 namespace_status = {}
 for pod in pods:
     meta = pod.get("metadata") or {}
@@ -620,10 +642,11 @@ if usage_pods and usage_pods.get("namespace_usage"):
         merged = dict(row)
         merged.update(namespace_status.get(row["namespace"], {}))
         namespace_usage.append(merged)
-    seen_namespaces = {row["namespace"] for row in namespace_usage}
-    for namespace, state in namespace_status.items():
-        if namespace not in seen_namespaces:
-            namespace_usage.append({**state, "cpu_millicores": None, "memory_bytes": None, "usage_status": "warning"})
+    if not usage_pod_ns:
+        seen_namespaces = {row["namespace"] for row in namespace_usage}
+        for namespace, state in namespace_status.items():
+            if namespace not in seen_namespaces:
+                namespace_usage.append({**state, "cpu_millicores": None, "memory_bytes": None, "usage_status": "warning"})
 else:
     for state in namespace_status.values():
         namespace_usage.append({**state, "cpu_millicores": None, "memory_bytes": None, "usage_status": "warning" if usage_err else "pass"})
@@ -652,9 +675,9 @@ if usage_pods:
         usage_metrics.append({"key": "pod_mem_pct", "label": "Pod 内存占可分配量", "value": round(usage_pods["memory_bytes"] / node_capacity_memory * 100, 1), "unit": "%", "status": "pass"})
 if usage_err:
     usage_chk = {"id": "k8s.metrics", "name": "metrics-server 实时用量", "category": "resource", "status": "warning", "value": "unavailable", "detail": usage_err[:240]}
-elif namespace_scoped:
+elif usage_pod_ns:
     usage_top = "；".join("%s CPU %dm、内存 %s" % (p["pod"], p["cpu_millicores"], p["memory_bytes"]) for p in (usage_pods or {}).get("pods", [])[:3])
-    usage_chk = {"id": "k8s.metrics", "name": "metrics-server 实时用量", "category": "resource", "status": "pass", "value": "%d Pod（命名空间 %s）" % ((usage_pods or {}).get("with_usage", 0), sa_ns), "detail": usage_top or ("命名空间 %s 无有用量 Pod" % sa_ns)}
+    usage_chk = {"id": "k8s.metrics", "name": "metrics-server 实时用量", "category": "resource", "status": "pass", "value": "%d Pod（命名空间 %s，取 CPU 前 %d）" % ((usage_pods or {}).get("with_usage", 0), usage_pod_ns, POD_USAGE_LIMIT), "detail": usage_top or ("命名空间 %s 无有用量 Pod" % usage_pod_ns)}
 else:
     usage_top = "；".join("%s CPU %dm/%s%%、内存 %s/%s%%" % (n["node"], n["cpu_millicores"], n["cpu_percent"] if n["cpu_percent"] is not None else "-", n["memory_bytes"], n["memory_percent"] if n["memory_percent"] is not None else "-") for n in usage_nodes[:3])
     usage_chk = {"id": "k8s.metrics", "name": "metrics-server 实时用量", "category": "resource", "status": "pass", "value": "%d 节点 / %d Pod" % (len(usage_nodes), (usage_pods or {}).get("with_usage", 0)), "detail": usage_top}
@@ -709,17 +732,20 @@ if clock_drift_detected and max_clock_skew_sec is not None:
 
 series = []
 seen_k8s_nodes = set()
-for n in usage_nodes[:50]:
-    nid = re.sub(r"[^A-Za-z0-9._-]", "-", str(n.get("node") or "").strip())[:64].strip("-._")
-    if not nid or nid in seen_k8s_nodes:
-        continue
-    seen_k8s_nodes.add(nid)
-    if n.get("cpu_millicores") is not None and n["cpu_millicores"] >= 0:
-        series.append({"asset_type": "machine", "asset_id": nid, "origin": "k8s_top", "metric": "cpu", "device_id": "", "value": round(n["cpu_millicores"] / 1000.0, 4)})
-    if n.get("memory_bytes") is not None and n["memory_bytes"] >= 0:
-        series.append({"asset_type": "machine", "asset_id": nid, "origin": "k8s_top", "metric": "memory", "device_id": "", "value": n["memory_bytes"]})
+# 命名空间模式把 200 点序列预算全部留给该命名空间的 Pod（100×2 正好 200）；节点用量仍保留在
+# node_usage 与指标中，但不再占用序列点。集群模式保持既有顺序：节点 → Pod → 命名空间。
+if not usage_pod_ns:
+    for n in usage_nodes[:50]:
+        nid = re.sub(r"[^A-Za-z0-9._-]", "-", str(n.get("node") or "").strip())[:64].strip("-._")
+        if not nid or nid in seen_k8s_nodes:
+            continue
+        seen_k8s_nodes.add(nid)
+        if n.get("cpu_millicores") is not None and n["cpu_millicores"] >= 0:
+            series.append({"asset_type": "machine", "asset_id": nid, "origin": "k8s_top", "metric": "cpu", "device_id": "", "value": round(n["cpu_millicores"] / 1000.0, 4)})
+        if n.get("memory_bytes") is not None and n["memory_bytes"] >= 0:
+            series.append({"asset_type": "machine", "asset_id": nid, "origin": "k8s_top", "metric": "memory", "device_id": "", "value": n["memory_bytes"]})
 seen_k8s_pods = set()
-for p in (usage_pods or {}).get("pods", [])[:40]:
+for p in (usage_pods or {}).get("pods", [])[:POD_USAGE_LIMIT]:
     ns = str(p.get("namespace") or "").strip()
     pid = re.sub(r"[^A-Za-z0-9._-]", "-", str(p.get("pod") or "").strip())[:64].strip("-._")
     if not ns or not pid or (ns, pid) in seen_k8s_pods:
@@ -766,7 +792,7 @@ payload = {
     "batch_inventory": batch_inventory,
     "unready_workloads": unready_wl[:20],
     "node_usage": usage_nodes[:50],
-    "pod_usage": (usage_pods or {}).get("pods", [])[:40],
+    "pod_usage": (usage_pods or {}).get("pods", [])[:POD_USAGE_LIMIT],
     "namespace_usage": namespace_usage[:100],
     "namespace_usage_status": "warning" if usage_err else "pass",
     "node_clock_skew": node_clock_rows[:50],

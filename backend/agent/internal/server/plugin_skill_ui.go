@@ -44,6 +44,7 @@ var (
 	pluginMetricKeyPattern     = regexp.MustCompile(`^[a-z0-9_.-]{1,96}$`)
 	pluginPresetIDPattern      = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,47}$`)
 	pluginCredentialRefPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,127}$`)
+	pluginNamespacePattern     = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 	pluginSourceKeyPattern     = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)
 	pluginColumnKeyPattern     = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,48}$`)
 	pluginCatalogKeyPattern    = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
@@ -104,12 +105,15 @@ var pluginAllowedTargetModes = map[string]bool{
 
 // Phase 2 decision Q3: strictly forbid free-text input type ("text") in L2
 // v1alpha1 manifests; only structured control parameters and credential_ref
-// names are accepted.
+// names are accepted. "namespace" is a structured, DNS-1123-validated
+// identifier, not free text, so operators can scope a run to one namespace
+// without reopening an arbitrary-string input channel.
 var pluginAllowedInputTypes = map[string]bool{
 	"number":         true,
 	"boolean":        true,
 	"select":         true,
 	"credential_ref": true,
+	"namespace":      true,
 }
 
 var pluginAllowedViewTypes = map[string]bool{
@@ -292,7 +296,7 @@ type SkillPluginInput struct {
 	Key           string                    `yaml:"key" json:"key"`
 	Label         string                    `yaml:"label" json:"label"`
 	Description   string                    `yaml:"description,omitempty" json:"description,omitempty"`
-	Type          string                    `yaml:"type" json:"type"` // number | boolean | select | credential_ref
+	Type          string                    `yaml:"type" json:"type"` // number | boolean | select | credential_ref | namespace
 	Required      bool                      `yaml:"required,omitempty" json:"required,omitempty"`
 	Default       any                       `yaml:"default,omitempty" json:"default,omitempty"`
 	Min           *float64                  `yaml:"min,omitempty" json:"min,omitempty"`
@@ -722,7 +726,7 @@ func normalizeAndValidateSkillPluginManifest(slug string, m SkillPluginManifest)
 		}
 		inp.Type = strings.ToLower(strings.TrimSpace(inp.Type))
 		if !pluginAllowedInputTypes[inp.Type] {
-			return m, &pluginManifestError{Field: prefix + ".type", Reason: fmt.Sprintf("不支持的输入类型 %q（仅支持 number / boolean / select / credential_ref，禁止自由文本 text）", inp.Type)}
+			return m, &pluginManifestError{Field: prefix + ".type", Reason: fmt.Sprintf("不支持的输入类型 %q（仅支持 number / boolean / select / credential_ref / namespace，禁止自由文本 text）", inp.Type)}
 		}
 		switch inp.Type {
 		case "number":
@@ -778,6 +782,10 @@ func normalizeAndValidateSkillPluginManifest(slug string, m SkillPluginManifest)
 				inp.CredentialUse = canonical
 			} else {
 				inp.CredentialUse = ""
+			}
+		case "namespace":
+			if len(inp.Options) > 0 || inp.Min != nil || inp.Max != nil || inp.Step != nil {
+				return m, &pluginManifestError{Field: prefix, Reason: "namespace 类型不允许声明 min/max/step/options"}
 			}
 		}
 		if inp.Default != nil {
@@ -1310,6 +1318,17 @@ func coerceAndValidatePluginInputValue(field string, spec SkillPluginInput, raw 
 			}
 		}
 		return nil, "", &pluginManifestError{Field: field, Reason: fmt.Sprintf("选项值 %q 不在允许的枚举范围内", s)}
+
+	case "namespace":
+		s, ok := raw.(string)
+		if !ok {
+			return nil, "", &pluginManifestError{Field: field, Reason: "命名空间必须为字符串"}
+		}
+		s = strings.TrimSpace(s)
+		if s == "" || hasControlChars(s, false) || !pluginNamespacePattern.MatchString(s) {
+			return nil, "", &pluginManifestError{Field: field, Reason: "命名空间必须为合法的 DNS-1123 label（小写字母、数字与 -，以字母或数字开头结尾，最长 63 字符）"}
+		}
+		return s, s, nil
 
 	case "credential_ref":
 		s, ok := raw.(string)

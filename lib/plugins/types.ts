@@ -42,7 +42,7 @@ export interface PluginDependenciesView {
   mcp: PluginDependencyState[]
 }
 
-export type SkillPluginInputType = "number" | "boolean" | "select" | "credential_ref"
+export type SkillPluginInputType = "number" | "boolean" | "select" | "credential_ref" | "namespace"
 export type SkillPluginViewType =
   | "kpi_grid"
   | "checks_table"

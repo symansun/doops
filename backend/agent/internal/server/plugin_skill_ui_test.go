@@ -189,6 +189,14 @@ func TestPluginManifestValidationMatrixAndDiskRead(t *testing.T) {
 			yaml: "apiVersion: doops.sh/v1alpha1\nkind: SkillPlugin\nplugin:\n  name: Bad Text Input\nui:\n  inputs:\n    - key: FREE_CMD\n      label: Command\n      type: text\n",
 		},
 		{
+			name: "reject_namespace_input_with_options",
+			yaml: "apiVersion: doops.sh/v1alpha1\nkind: SkillPlugin\nplugin:\n  name: Bad Namespace Input\nui:\n  inputs:\n    - key: NAMESPACE\n      label: Namespace\n      type: namespace\n      options:\n        - value: default\n          label: default\n",
+		},
+		{
+			name: "reject_namespace_input_bad_default",
+			yaml: "apiVersion: doops.sh/v1alpha1\nkind: SkillPlugin\nplugin:\n  name: Bad Namespace Default\nui:\n  inputs:\n    - key: NAMESPACE\n      label: Namespace\n      type: namespace\n      default: Not_A_Namespace\n",
+		},
+		{
 			name: "reject_unknown_field_KnownFields",
 			yaml: "apiVersion: doops.sh/v1alpha1\nkind: SkillPlugin\nplugin:\n  name: Unknown Field\n  evil_script: alert(1)\nui: {}\n",
 		},
@@ -799,5 +807,28 @@ func TestPluginL2PlusManifestValidationAndCatalogInjection(t *testing.T) {
 	customEnv, customCounts := hub.resolveSkillCatalogInputs(ctx, customSkill, tgt)
 	if len(customEnv) != 0 || len(customCounts) != 0 {
 		t.Fatalf("custom skill must not receive catalog injection, got env=%v counts=%v", customEnv, customCounts)
+	}
+}
+
+func TestPluginNamespaceInputCoercion(t *testing.T) {
+	spec := SkillPluginInput{Key: "NAMESPACE", Label: "命名空间", Type: "namespace"}
+	valid := []string{"default", "kube-system", "a", "ns1", "team-a-prod"}
+	for _, in := range valid {
+		got, canonical, err := coerceAndValidatePluginInputValue("NAMESPACE", spec, in)
+		if err != nil || canonical != in || got != in {
+			t.Fatalf("namespace %q: got=%v canonical=%q err=%v, want accepted as-is", in, got, canonical, err)
+		}
+	}
+	invalid := []string{
+		"", " ", "Upper", "ns/name", "ns name", "-bad", "bad-", "a..b",
+		"ns;rm-rf", "ns$(id)", "ns\nline", strings.Repeat("a", 64),
+	}
+	for _, in := range invalid {
+		if _, _, err := coerceAndValidatePluginInputValue("NAMESPACE", spec, in); err == nil {
+			t.Fatalf("namespace %q: expected rejection", in)
+		}
+	}
+	if _, _, err := coerceAndValidatePluginInputValue("NAMESPACE", spec, 7); err == nil {
+		t.Fatal("non-string namespace: expected rejection")
 	}
 }
