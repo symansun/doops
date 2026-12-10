@@ -36,6 +36,12 @@ export interface MonitorMetricSeries {
   label?: string
   unit?: string
   points: MonitorMetricPoint[]
+  /** Raw samples in the requested window (before chart bucketing). */
+  point_count: number
+  /** True when the chart kept per-bucket min/max instead of every raw point. */
+  downsampled?: boolean
+  /** Time-bucket width in milliseconds when the chart was reduced. */
+  bucket_ms?: number
 }
 
 export interface MonitorMetricSeriesResponse {

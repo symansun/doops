@@ -1298,10 +1298,9 @@ func (s *MongoGatewayStore) ListInspectionMetricSeries(ctx context.Context, clus
 		},
 		options.Find().
 			SetSort(bson.D{
-				{Key: "observed_at_ms", Value: -1},
-				{Key: "metric.seq", Value: -1},
-			}).
-			SetLimit(monitorMetricSeriesMaxRows),
+				{Key: "observed_at_ms", Value: 1},
+				{Key: "metric.seq", Value: 1},
+			}),
 	)
 	if err != nil {
 		return nil, err
@@ -1345,9 +1344,7 @@ func (s *MongoGatewayStore) ListInspectionMetricSeries(ctx context.Context, clus
 			}
 			return series.Points[i].RunID < series.Points[j].RunID
 		})
-		if len(series.Points) > monitorMetricSeriesMaxPointsPerKey {
-			series.Points = series.Points[len(series.Points)-monitorMetricSeriesMaxPointsPerKey:]
-		}
+		downsampleMonitorMetricSeries(series, fromMs, toMs)
 		out = append(out, *series)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })

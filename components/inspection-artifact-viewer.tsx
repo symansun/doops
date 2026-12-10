@@ -143,7 +143,7 @@ function DynamicValueCell({ colKey, value }: { colKey: string; value: unknown })
   )
 }
 
-function DynamicObjectTable({ label, rows }: { label?: string; rows: Record<string, unknown>[] }) {
+function DynamicObjectTable({ label, rows, onOpenFullData }: { label?: string; rows: Record<string, unknown>[]; onOpenFullData?: () => void }) {
   const normalizedRows = useMemo(() => {
     if ((label || "").trim().toLowerCase() === "checks") {
       return rows.map((row) => humanizeInspectionCheckRow(row))
@@ -200,13 +200,22 @@ function DynamicObjectTable({ label, rows }: { label?: string; rows: Record<stri
         </TableBody>
       </Table>
       {normalizedRows.length > 100 && (
-        <p className="text-2xs text-muted-foreground">已展示前 100 行（共 {normalizedRows.length} 行），完整数据请切换「JSON 产物」查看或下载。</p>
+        <p className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
+          <Badge variant="outline">预览</Badge>
+          仅展示前 100 行（共 {normalizedRows.length} 行）。
+          {onOpenFullData && (
+            <Button size="sm" variant="link" className="h-auto px-0 py-0 text-2xs" onClick={onOpenFullData}>
+              查看完整 JSON
+            </Button>
+          )}
+          {!onOpenFullData && "完整数据请切换「JSON」视图或下载。"}
+        </p>
       )}
     </div>
   )
 }
 
-function DynamicJsonNode({ data, depth = 0 }: { data: unknown; depth?: number }) {
+function DynamicJsonNode({ data, depth = 0, onOpenFullData }: { data: unknown; depth?: number; onOpenFullData?: () => void }) {
   if (data === null || data === undefined) return null
 
   if (isPrimitive(data)) {
@@ -222,7 +231,7 @@ function DynamicJsonNode({ data, depth = 0 }: { data: unknown; depth?: number })
       return <p className="font-mono text-xs text-muted-foreground">[]（空列表）</p>
     }
     if (data.every(isPlainObject)) {
-      return <DynamicObjectTable rows={data} />
+      return <DynamicObjectTable rows={data} onOpenFullData={onOpenFullData} />
     }
     if (data.every(isPrimitive)) {
       return (
@@ -358,7 +367,7 @@ function DynamicJsonNode({ data, depth = 0 }: { data: unknown; depth?: number })
       )}
 
       {objectArrays.map(([k, rows]) => (
-        <DynamicObjectTable key={k} label={k} rows={rows} />
+        <DynamicObjectTable key={k} label={k} rows={rows} onOpenFullData={onOpenFullData} />
       ))}
 
       {primitiveArrays.map(([k, list]) => (
@@ -375,6 +384,18 @@ function DynamicJsonNode({ data, depth = 0 }: { data: unknown; depth?: number })
             ))}
             {list.length > 40 && <Badge variant="outline">+{list.length - 40}</Badge>}
           </div>
+          {list.length > 40 && (
+            <p className="flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
+              <Badge variant="outline">预览</Badge>
+              仅展示前 40 项（共 {list.length} 项）。
+              {onOpenFullData && (
+                <Button size="sm" variant="link" className="h-auto px-0 py-0 text-2xs" onClick={onOpenFullData}>
+                  查看完整 JSON
+                </Button>
+              )}
+              {!onOpenFullData && "完整数据请切换「JSON」视图或下载。"}
+            </p>
+          )}
         </div>
       ))}
 
@@ -394,7 +415,7 @@ function DynamicJsonNode({ data, depth = 0 }: { data: unknown; depth?: number })
           <div className="text-xs font-semibold text-foreground" title={k}>
             {humanizeInspectionFieldLabel(k)}
           </div>
-          <DynamicJsonNode data={obj} depth={depth + 1} />
+          <DynamicJsonNode data={obj} depth={depth + 1} onOpenFullData={onOpenFullData} />
         </div>
       ))}
     </div>
@@ -528,11 +549,13 @@ function TrendSection({
   skill,
   cluster,
   instance,
+  onOpenFullData,
 }: {
   session: Session
   skill: string
   cluster: string
   instance: string
+  onOpenFullData?: () => void
 }) {
   const [range, setRange] = useState<MonitorMetricRange>("24h")
   const [state, setState] = useState<TrendState>({ status: "loading" })
@@ -601,7 +624,20 @@ function TrendSection({
               最新 <span className="font-mono text-foreground">{formatMetricValue(series.points[series.points.length - 1]?.value, series.unit)}</span>
               <span className="ml-2">区间 {formatMetricValue(geometry.min, series.unit)} ~ {formatMetricValue(geometry.max, series.unit)}</span>
             </div>
-            <div>{series.points.length} 个采样点</div>
+            <div>{series.points.length} 个绘图点</div>
+            {series.downsampled && (
+              <div className="max-w-72">
+                图表已按时间桶保留极值（每桶最小/最大值，短时尖峰可见），共 {series.point_count} 个原始采样点
+                {series.bucket_ms ? `、桶宽 ${Math.round(series.bucket_ms / 1000)}s` : ""}。完整原始数据在本次运行产物中：
+                {onOpenFullData ? (
+                  <Button size="sm" variant="link" className="h-auto px-0 py-0 text-2xs" onClick={onOpenFullData}>
+                    打开完整 JSON
+                  </Button>
+                ) : (
+                  " 见下方「JSON」视图或「下载 JSON」。"
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -950,6 +986,7 @@ export function InspectionArtifactViewer({
               skill={trendSkill}
               cluster={trendCluster}
               instance={trendInstance}
+              onOpenFullData={hasJson ? () => setView("json") : hasMarkdown ? () => setView("markdown") : undefined}
             />
           )}
           {artifactDisplay.missing ? (
@@ -966,7 +1003,7 @@ export function InspectionArtifactViewer({
                   <p className="text-2xs text-muted-foreground">
                     以下为巡检记录中的指标与检查项（原始产物正文已不可用）
                   </p>
-                  <DynamicJsonNode data={jsonData} />
+                  <DynamicJsonNode data={jsonData} onOpenFullData={hasJson ? () => setView("json") : undefined} />
                 </div>
               )}
             </>
@@ -978,7 +1015,7 @@ export function InspectionArtifactViewer({
                   <Markdown content={visualProse} variant="compact" />
                 </div>
               )}
-              {hasJson && <DynamicJsonNode data={jsonData} />}
+              {hasJson && <DynamicJsonNode data={jsonData} onOpenFullData={() => setView("json")} />}
               {!visualProse && !hasJson && rawOutput && (
                 <pre className="max-h-72 overflow-auto rounded-md bg-muted/35 p-2.5 font-mono text-2xs text-foreground">
                   {rawOutput}

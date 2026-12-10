@@ -21,12 +21,13 @@ import (
 )
 
 const (
-	// monitorMetricSeriesMaxRows caps the rows scanned for one trend query and
-	// monitorMetricSeriesMaxPointsPerKey keeps the newest points per series.
-	// Both only shape the chart read model; every collected point remains stored
-	// in inspection_metric_points / asset_monitor_samples and in the run artifact.
-	monitorMetricSeriesMaxRows         = 4000
-	monitorMetricSeriesMaxPointsPerKey = 720
+	// monitorMetricSeriesMaxBucketsPerKey is the chart read-model resolution:
+	// every key is reduced to at most this many time buckets, and each bucket
+	// keeps both its minimum and maximum sample so short spikes stay visible.
+	// It is not a data cap: the full points remain stored in
+	// inspection_metric_points and in the run artifact, and point_count reports
+	// how many raw samples a series had.
+	monitorMetricSeriesMaxBucketsPerKey = 720
 )
 
 var monitorMetricKeyPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,63}$`)
@@ -81,10 +82,13 @@ type monitorMetricSeriesPoint struct {
 }
 
 type monitorMetricSeries struct {
-	Key    string                     `json:"key"`
-	Label  string                     `json:"label,omitempty"`
-	Unit   string                     `json:"unit,omitempty"`
-	Points []monitorMetricSeriesPoint `json:"points"`
+	Key         string                     `json:"key"`
+	Label       string                     `json:"label,omitempty"`
+	Unit        string                     `json:"unit,omitempty"`
+	Points      []monitorMetricSeriesPoint `json:"points"`
+	PointCount  int                        `json:"point_count"`
+	Downsampled bool                       `json:"downsampled,omitempty"`
+	BucketMs    int64                      `json:"bucket_ms,omitempty"`
 }
 
 type monitorMetricSeriesResponse struct {
@@ -636,18 +640,17 @@ func buildInspectionMetricSnapshot(run monitorRunRecord, item monitorRunItemReco
 // The scan is served by idx_inspection_metric_points_target (cluster, instance,
 // collected_at_ms) and skill_slug stays a residual predicate: putting it into
 // the index prefix would need a fourth column on that index, which is a schema
-// change this task rules out (SF-04 观察项 D2). monitorMetricSeriesMaxRows
-// bounds the work and counts *matching* rows — SQLite applies LIMIT after the
-// WHERE filter — so a target with a long history cannot truncate another
-// target's series or silently drop rows of its own; the only price is extra
-// index probes when two targets share a skill on one host.
+// change this task rules out (SF-04 观察项 D2). The query streams every matching
+// point in the window; the chart read model then reduces each key to at most
+// monitorMetricSeriesMaxBucketsPerKey time buckets, keeping each bucket's
+// minimum and maximum so spikes cannot be hidden. Full raw points stay in
+// inspection_metric_points and the run artifact.
 func (s *GatewayStore) ListInspectionMetricSeries(ctx context.Context, cluster, instance, skill string, fromMs, toMs int64) ([]monitorMetricSeries, error) {
 	rows, err := s.readDB().QueryContext(ctx, `SELECT metric_key, metric_label, unit, collected_at_ms, value, status, run_id
 		FROM inspection_metric_points
 		WHERE skill_slug=? AND cluster=? AND instance=? AND collected_at_ms>=? AND collected_at_ms<=?
-		ORDER BY collected_at_ms DESC, id DESC
-		LIMIT ?`,
-		skill, cluster, instance, fromMs, toMs, monitorMetricSeriesMaxRows,
+		ORDER BY collected_at_ms ASC, id ASC`,
+		skill, cluster, instance, fromMs, toMs,
 	)
 	if err != nil {
 		return nil, err
@@ -679,19 +682,71 @@ func (s *GatewayStore) ListInspectionMetricSeries(ctx context.Context, cluster, 
 	}
 	out := make([]monitorMetricSeries, 0, len(byKey))
 	for _, series := range byKey {
-		sort.Slice(series.Points, func(i, j int) bool {
-			if series.Points[i].AtMs != series.Points[j].AtMs {
-				return series.Points[i].AtMs < series.Points[j].AtMs
-			}
-			return series.Points[i].RunID < series.Points[j].RunID
-		})
-		if len(series.Points) > monitorMetricSeriesMaxPointsPerKey {
-			series.Points = series.Points[len(series.Points)-monitorMetricSeriesMaxPointsPerKey:]
-		}
+		downsampleMonitorMetricSeries(series, fromMs, toMs)
 		out = append(out, *series)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
 	return out, nil
+}
+
+// downsampleMonitorMetricSeries reduces one key to per-bucket min/max points.
+// Points must arrive oldest-first. Every bucket contributes its minimum and,
+// when different, its maximum, so a one-sample spike survives at any window
+// length; PointCount keeps the raw sample count and Downsampled marks reduction.
+func downsampleMonitorMetricSeries(series *monitorMetricSeries, fromMs, toMs int64) {
+	raw := len(series.Points)
+	series.PointCount = raw
+	if raw == 0 {
+		return
+	}
+	span := toMs - fromMs
+	if span <= 0 {
+		span = 1
+	}
+	bucketMs := (span + monitorMetricSeriesMaxBucketsPerKey - 1) / monitorMetricSeriesMaxBucketsPerKey
+	if bucketMs < 1 {
+		bucketMs = 1
+	}
+	series.BucketMs = bucketMs
+	type bucketExtremes struct {
+		min, max monitorMetricSeriesPoint
+	}
+	buckets := make(map[int64]*bucketExtremes)
+	for _, p := range series.Points {
+		idx := (p.AtMs - fromMs) / bucketMs
+		if idx < 0 {
+			idx = 0
+		}
+		if idx >= monitorMetricSeriesMaxBucketsPerKey {
+			idx = monitorMetricSeriesMaxBucketsPerKey - 1
+		}
+		b := buckets[idx]
+		if b == nil {
+			b = &bucketExtremes{min: p, max: p}
+			buckets[idx] = b
+		}
+		if p.Value < b.min.Value {
+			b.min = p
+		}
+		if p.Value > b.max.Value {
+			b.max = p
+		}
+	}
+	reduced := make([]monitorMetricSeriesPoint, 0, len(buckets)*2)
+	for _, b := range buckets {
+		reduced = append(reduced, b.min)
+		if b.max.Value != b.min.Value || b.max.AtMs != b.min.AtMs {
+			reduced = append(reduced, b.max)
+		}
+	}
+	sort.Slice(reduced, func(i, j int) bool {
+		if reduced[i].AtMs != reduced[j].AtMs {
+			return reduced[i].AtMs < reduced[j].AtMs
+		}
+		return reduced[i].RunID < reduced[j].RunID
+	})
+	series.Downsampled = len(reduced) < raw
+	series.Points = reduced
 }
 
 // ListLatestInspectionMetrics aggregates the newest recorded point per

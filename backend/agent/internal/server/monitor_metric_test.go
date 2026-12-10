@@ -749,6 +749,64 @@ func TestMonitorRunItemDiffKeepsRunOrderWhenItemsOverlap(t *testing.T) {
 	}
 }
 
+// The chart read model must not hide short spikes: each time bucket keeps the
+// minimum and maximum raw sample, PointCount reports the full raw count, and
+// the response only shrinks the drawn curve, never the stored data.
+func TestInspectionMetricSeriesDownsamplesByBucketExtremes(t *testing.T) {
+	store, _ := openMetricTestStore(t)
+	ctx := context.Background()
+	toMs := time.Now().UTC().UnixMilli()
+	fromMs := toMs - int64(time.Hour/time.Millisecond)
+	const rawPoints = 5000
+	spikeAt := fromMs + 17*int64(time.Minute/time.Millisecond)
+	insertPoint := func(atMs int64, value float64) {
+		t.Helper()
+		if _, err := store.db.Exec("INSERT INTO inspection_metric_points(collected_at_ms, run_id, cluster, instance, skill_slug, metric_key, metric_label, value, unit, status) "+
+			"VALUES(?,?,?,?,?,?,?,?,?,?)",
+			atMs, "run-spike", "local", "host-a", metricTestSkillSlug, "cpu_percent", "CPU 使用率", value, "%", "pass"); err != nil {
+			t.Fatalf("seed metric point: %v", err)
+		}
+	}
+	for p := 0; p < rawPoints; p++ {
+		insertPoint(fromMs+int64(p)*(toMs-fromMs)/rawPoints, 10)
+	}
+	// One extra sample between two flat neighbours: only min/max bucketing keeps it.
+	insertPoint(spikeAt, 9999)
+	rawTotal := rawPoints + 1
+	series, err := store.ListInspectionMetricSeries(ctx, "local", "host-a", metricTestSkillSlug, fromMs, toMs)
+	if err != nil {
+		t.Fatalf("list series: %v", err)
+	}
+	if len(series) != 1 {
+		t.Fatalf("series = %+v, want one cpu_percent series", series)
+	}
+	s := series[0]
+	if s.PointCount != rawTotal {
+		t.Fatalf("point_count = %d, want raw %d", s.PointCount, rawTotal)
+	}
+	if !s.Downsampled {
+		t.Fatalf("downsampled = false, want true for %d raw points", rawTotal)
+	}
+	if s.BucketMs <= 0 {
+		t.Fatalf("bucket_ms = %d, want positive", s.BucketMs)
+	}
+	if len(s.Points) > 2*monitorMetricSeriesMaxBucketsPerKey {
+		t.Fatalf("points = %d, want <= %d (min+max per bucket)", len(s.Points), 2*monitorMetricSeriesMaxBucketsPerKey)
+	}
+	var sawSpike, sawBaseline bool
+	for _, p := range s.Points {
+		if p.Value == 9999 {
+			sawSpike = true
+		}
+		if p.Value == 10 {
+			sawBaseline = true
+		}
+	}
+	if !sawSpike || !sawBaseline {
+		t.Fatalf("downsampled series lost extremes: spike=%v baseline=%v points=%+v", sawSpike, sawBaseline, s.Points)
+	}
+}
+
 // SF-12 D2: skill_slug stays a residual predicate behind
 // idx_inspection_metric_points_target, and the bounded scan must still return
 // exactly the requested target's points (no cross-target leakage or truncation).
