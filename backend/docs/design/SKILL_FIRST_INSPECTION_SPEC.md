@@ -110,7 +110,7 @@ Skill 包根目录可选附带 `plugin.yaml`（前端 L2 声明式工作台清�
 |---|---|---|
 | `inspect-host` | `scripts/inspect.sh`（由目标 Agent 的 doagent 加载执行） | 只读读取 OS、内核、uptime、真实 `hostPID`/容器视角、load、CPU/核数、内存、**按底层文件系统/设备去重的磁盘挂载点（禁止多挂载点重复累加）**、物理块设备磁盘 I/O 与延迟、物理网卡实时吞吐（`/proc/net/dev`）、NVIDIA GPU 利用率/显存/温度（检出 GPU 时）、进程/僵尸进程及 Top CPU/内存短名进程、sysctl 基线、账户文件指纹、时钟与 NTP 同步偏差（M9） |
 | `inspect-container-runtime` | `scripts/inspect.sh`（由目标 Agent 的 doagent 加载执行） | 自动探测 `docker` / `nerdctl` / `podman`，采集运行中容器状态、CPU、内存与 `memory_limit` 占比 |
-| `inspect-k8s-cluster` | `scripts/inspect.sh` + `required_mcp: doops` | 只读调用 `kubectl` 检查 Node Ready/压力、异常与高重启 Pod、Deployment/StatefulSet 副本、PVC、近期 Warning 事件，以及 `kubectl top` 节点（`node_usage`）与 Top 40 Pod（`pod_usage`）实时 CPU/内存 |
+| `inspect-k8s-cluster` | `scripts/inspect.sh` + `required_mcp: doops` | 只读调用 `kubectl` 检查 Node Ready/压力、异常与高重启 Pod、Deployment/StatefulSet 副本、PVC、近期 Warning 事件，以及 `kubectl top` 节点（`node_usage`）与 Pod（`pod_usage`）实时 CPU/内存；支持声明输入 `NAMESPACE`，提供时输出该命名空间 CPU 前 100 个 Pod（200 序列点，即引擎单项上限），未提供时保持全集群或受限 RBAC 的自身命名空间范围 |
 | `inspect-app-web` | `scripts/inspect.sh` | 检查本机监听端口、Nginx 配置/状态及 HTTP/HTTPS 端点探测（Gateway 自动将该目标在资源目录已登记的 `website` 站点注入 `DOOPS_INSPECT_URLS`，最多 12 个且禁凭据/查询串） |
 | `inspect-database` | `SKILL.md` + `required_mcp: dosql`（AI 驱动） | 通过受管 `dosql` MCP 只读巡检数据库连通性、慢查询/锁/表空间，凭据不落脚本 |
 | `gpu-governance` | `scripts/inspect.sh` + `plugin.yaml`（L2 声明式插件） | 只读探测 NVIDIA GPU 卡数、利用率、显存占比、温度、功耗、ECC 错误与占卡进程短名（支持 `DOOPS_INPUT_WARN_TEMP_C` / `WARN_MEM_PCT` / `INCLUDE_PROCESSES`） |
@@ -258,7 +258,7 @@ Skill 是巡检能力的唯一入口，所以「这次到底跑了什么」必�
 }
 ```
 
-- `series[]`（推荐，通用声明式物理量通道）与 `series_points[]`（可选）：内置与自定义 Skill 统一通过顶层 `series[]`（`EvidenceEnvelope.series[]`：`asset_type`、`asset_id`、`namespace`、`origin`、`metric`、`device_id`、`value`；当 `asset_type == "machine"` 且 `asset_id == ""` 时自动关联 CMDB 绑定的主机 `asset_id`）输出真实物理量指标（`inspect-host` 的 CPU 核数/内存字节/物理网卡吞吐/去重挂载点容量/GPU 利用率、`gpu-governance` 的 GPU 利用率、`inspect-container-runtime` 的容器 CPU/内存/内存上限、`inspect-k8s-cluster` 的节点/命名空间/Top 40 Pod CPU 与内存、`inspect-app-web` 的站点响应时间与错误率）；Gateway `deriveArtifactSeriesPoints` 仅消费通用 `series[]`（零领域专属结构体分支），显式 `series_points[]` 同键优先不覆盖。所有点位统一经 `/v1/assets/monitor` 同一套校验（指标白名单 + 固定单位 + `device_id` 形态 + `at_ms` 不晚于当前）写入 `asset_monitor_series` / `asset_monitor_samples` 并参与 `asset_monitor_rules` 阈值告警判定；不合法点位静默丢弃，单项产物最多取前 200 条。
+- `series[]`（推荐，通用声明式物理量通道）与 `series_points[]`（可选）：内置与自定义 Skill 统一通过顶层 `series[]`（`EvidenceEnvelope.series[]`：`asset_type`、`asset_id`、`namespace`、`origin`、`metric`、`device_id`、`value`；当 `asset_type == "machine"` 且 `asset_id == ""` 时自动关联 CMDB 绑定的主机 `asset_id`）输出真实物理量指标（`inspect-host` 的 CPU 核数/内存字节/物理网卡吞吐/去重挂载点容量/GPU 利用率、`gpu-governance` 的 GPU 利用率、`inspect-container-runtime` 的容器 CPU/内存/内存上限、`inspect-k8s-cluster` 的节点/命名空间/Top 100 Pod CPU 与内存、`inspect-app-web` 的站点响应时间与错误率）；Gateway `deriveArtifactSeriesPoints` 仅消费通用 `series[]`（零领域专属结构体分支），显式 `series_points[]` 同键优先不覆盖。所有点位统一经 `/v1/assets/monitor` 同一套校验（指标白名单 + 固定单位 + `device_id` 形态 + `at_ms` 不晚于当前）写入 `asset_monitor_series` / `asset_monitor_samples` 并参与 `asset_monitor_rules` 阈值告警判定；不合法点位静默丢弃，单项产物最多取前 200 条。
 
 ### 4.2 通用异构指标时序表（`inspection_metric_points`）
 

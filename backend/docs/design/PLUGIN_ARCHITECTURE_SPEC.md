@@ -48,7 +48,7 @@ DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugi
 | `skill.inspect-host` | `inspect-host`（`shell`） | `host-security-ops`、`ai-compute-cluster`、`all-in-one` | ✓ | 主机 CPU/内存/去重磁盘/I/O/M1–M8 基线、`mounts` 资源表、`vm-diag`/`vm-sysctl-plan` 操作台 |
 | `skill.machine-workload-discovery` | `machine-workload-discovery`（`shell`） | `all-in-one`、`app-delivery-web`、`host-security-ops`、`ai-compute-cluster` | — | 零 Token 挖掘数据库/运行时（Java/Python/PHP/Node/Go）/业务系统及版本、`workloads` + `suggested_tags` 双表、一键合并同步至机器资产 |
 | `skill.gpu-governance` | `gpu-governance`（`shell`） | `ai-compute-cluster`、`all-in-one` | ✓ | NVIDIA GPU 利用率/显存/温度/ECC、阈值表单、`gpus` 单卡资源表、`gpu-zombie-check`/`gpu-thermal-plan` |
-| `skill.inspect-k8s-cluster` | `inspect-k8s-cluster`（`k8s`） | `ai-compute-cluster`、`app-delivery-web`、`all-in-one` | ✓ | 仅 K8s 目标可见；Node/Pod/PVC/事件、`pod_usage` Top40 资源表、`k8s-triage`/`k8s-remediate-plan` |
+| `skill.inspect-k8s-cluster` | `inspect-k8s-cluster`（`k8s`） | `ai-compute-cluster`、`app-delivery-web`、`all-in-one` | ✓ | 仅 K8s 目标可见；Node/Pod/PVC/事件、可选 `NAMESPACE` 的 `pod_usage` Top100 资源表、`k8s-triage`/`k8s-remediate-plan` |
 | `skill.host-security` | `host-security`（`shell`） | `ai-compute-cluster`、`host-security-ops`、`all-in-one` | ✓ | 挖矿/代理/SSH/补丁综合治理、灵敏度枚举、`findings_list` 根因归并、`sec-triage/harden/contain` |
 | `skill.inspect-container-runtime` | `inspect-container-runtime`（`shell`） | `app-delivery-web`、`host-security-ops`、`all-in-one` | ✓ | 仅 Docker/Linux 目标；`containers` 资源表、Top8 内存图、`container-inspect/ops-plan/ops-apply` |
 | `skill.inspect-app-web` | `inspect-app-web`（`doweb`） | `app-delivery-web`、`all-in-one` | ✓ | 联动 `website_urls` 探活 HTTP/TLS 证书与 `nginx -t`、`endpoints` 资源表、`web-avail-check`/`web-cert-plan` |
@@ -114,7 +114,7 @@ Core MCP 与外部插件 MCP 使用同一工具协议，但拥有不同的注册
 ### 4.2 `plugin.yaml` 校验红线
 
 - 文件大小 `<= 32 KiB`；`apiVersion: doops.sh/v1alpha1`、`kind: SkillPlugin`；`plugin.id` 省略或严格等于 `skill.<slug>`；文本字段纯文本无控制字符（`name/label/title <= 24` rune、`description <= 200` rune）；图标归一化至 20 项白名单 Lucide 图标（越界回退 `layers`）；`scenarios[]` 必须命中 5 套内置场景 ID。
-- **`ui.inputs[]`（上限 16 项）**：键匹配 `^[A-Z][A-Z0-9_]{0,31}$`；类型严格限定 `number | boolean | select | credential_ref`，**严禁自由文本 `text` 类型**（直接 `400 invalid_plugin_manifest`）。
+- **`ui.inputs[]`（上限 16 项）**：键匹配 `^[A-Z][A-Z0-9_]{0,31}$`；类型严格限定 `number | boolean | select | credential_ref | namespace`，**严禁自由文本 `text` 类型**（直接 `400 invalid_plugin_manifest`）；`namespace` 是结构化标识符（DNS-1123 label，最长 63 字符），只用于收窄 K8s 命名空间，不是自由文本通道。
 - **`ui.presets[]`（上限 8 项）**：`mode` 仅限 `script | agent`；`inputs` 键必须全部已在 `ui.inputs` 声明且值合法；`agent` 模式必须提供非空 `prompt`（`<= 2000` rune）。
 - **`ui.views[]`（上限 8 项）**：支持 `kpi_grid | checks_table | charts | trend_series | artifact_viewer | resource_table | findings_list`；指标键匹配 `^[a-z0-9_.-]{1,96}$`。`resource_table` 须声明合法 `source_key` 与 1..8 列（`text | badge | code | number`），可选绑定已声明的 `row_action_id`；`findings_list` 自动接入平台根因封顶评分引擎与覆盖缺口提示。
 - **`ui.actions[]`（上限 6 项）**：声明就地受控操作面板动作（`mode: check | plan | apply`，绑定 `skill`、可选 `credential_use` 与 `prompt_template`），通过既有受审计 `doops_agent_prompt` 流式返回真实执行证据，绝不绕过 `doagentAllowedTools` 变更白名单。
