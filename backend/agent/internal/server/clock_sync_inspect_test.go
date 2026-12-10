@@ -368,6 +368,57 @@ func TestInspectAppWebClockSkewSkill(t *testing.T) {
 	})
 }
 
+// Every declared URL is probed; there is no 12-endpoint cap and long lists run
+// concurrently rather than serializing into a timeout.
+func TestInspectAppWebProbesEveryURL(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	urls := make([]string, 0, 15)
+	for i := 0; i < 15; i++ {
+		urls = append(urls, fmt.Sprintf("%s?n=%d", srv.URL, i))
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ss"), []byte("#!/bin/sh\necho 'LISTEN 0 128 0.0.0.0:80 0.0.0.0:*'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", filepath.Join("skills_builtin", "inspect-app-web", "scripts", "inspect.sh"))
+	cmd.Env = []string{
+		"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"DOOPS_TARGET_CLUSTER=dev",
+		"DOOPS_TARGET_INSTANCE=app-1",
+		"DOOPS_INSPECT_URLS=" + strings.Join(urls, ","),
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("inspect-app-web failed: %v\n%s", err, string(out))
+	}
+	parsed := extractInspectionArtifact(string(out), "inspect-app-web", "inspection")
+	var doc map[string]any
+	if err := json.Unmarshal(parsed.JSON, &doc); err != nil {
+		t.Fatalf("unmarshal app-web artifact: %v", err)
+	}
+	endpoints, _ := doc["endpoints"].([]any)
+	if len(endpoints) != len(urls) {
+		t.Fatalf("endpoints = %d, want all %d", len(endpoints), len(urls))
+	}
+	httpChecks := 0
+	for _, item := range doc["checks"].([]any) {
+		chk, _ := item.(map[string]any)
+		if id, _ := chk["id"].(string); strings.HasPrefix(id, "app.http.") {
+			httpChecks++
+		}
+	}
+	if httpChecks != len(urls) {
+		t.Fatalf("app.http checks = %d, want %d", httpChecks, len(urls))
+	}
+}
+
 // TestInspectK8sClusterNamespacePodUsage covers the declared NAMESPACE input:
 // namespace mode reads kubectl top pods -n <ns> and emits every Pod (2 series
 // points each) plus node and namespace curves, while an invalid/absent input
