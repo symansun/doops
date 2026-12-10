@@ -39,6 +39,8 @@ printf '%s' "$body" | curl --fail-with-body --silent --show-error --proto '=http
 
 **3. 用获授该目标的普通账号验收。** 在「资产 → 监控」选择采集目标、机器和资产编号。两张网卡各有一条 bytes/s 曲线，两个挂载点各有三条 bytes 曲线。管理员可在具体曲线保存阈值和持续时间；现有规则按持续超过阈值触发。回读示例为 `GET /v1/assets/monitor?cluster=east&instance=node01&type=machine&asset_id=SRV-001&origin=exporter&metric=storage&device_id=%2Fdata`。省略 `device_id` 返回匹配的所有序列。`metric=storage&device_id=` 或 `metric=network&device_id=` 可精确回读旧的无设备维度序列。
 
+单序列在窗口内超过 25000 个采样点时不再整窗拒绝。响应中的该序列带 `has_more: true` 与 `next_after_ms`，每个序列每页最多返回 25000 点；客户端用同一组筛选条件追加 `metric`、`device_id`（无设备维度时传空值）和 `after_ms=<next_after_ms>` 继续读取，直到 `has_more` 消失即可取得完整序列。控制台会自动逐页合并，无需人工操作。
+
 Gateway 启动时会自动幂等创建并升级监控表（含设备维度、磁盘 I/O、容器/应用/宿主来源及数据库指标的 `CHECK` 约束），存量 SQLite 库升级也会在启动时自动保留序列 ID、样本、规则、告警及旧空设备标识完成平滑迁移。对应 DDL 参考见 [监控基础表](migrations/asset_monitor.sql)、[设备维度升级](migrations/asset_monitor_devices.sql)、[磁盘 I/O 迁移](migrations/asset_monitor_disk_io.sql) 与 [数据库指标迁移](migrations/asset_monitor_db_metrics.sql)。
 
 ## 磁盘 I/O
@@ -61,7 +63,7 @@ Gateway 启动时会自动幂等创建并升级监控表（含设备维度、磁
 
 历史 `POST /v1/assets/monitor`（`action=collect`）原生双轨采集已退役并返回 `400 native_collect_removed`。在线 Agent 由获授权用户统一经 `POST /v1/monitor/runs` 触发对应内置巡检 Skill，Gateway 持久化层自动将真实物理量产物桥接写入 `asset_monitor_series` / `asset_monitor_samples` 与 `monitor_resource_snapshots`：
 
-- **虚拟机 / 主机（`inspect-host` → `origin=agent_host`）**：自动关联目标机器编号，桥接写入 `machine` 的 `cpu`、`memory`、物理/虚机网卡 `network`、去重挂载点 `storage_total`/`storage`/`storage_available` 及带 UUID 的 `gpu` 利用率；同一次运行还以通用 `series[]` 输出每块物理盘（最多 16 块）的 `disk_read_iops`/`disk_write_iops`/`disk_read_bytes_per_second`/`disk_write_bytes_per_second`/`disk_read_latency_ms`/`disk_write_latency_ms`（`device_id` 为内核设备名）与 `type=kernel` 的 `cpu`（核数）和 `memory`（Slab 字节）。
+- **虚拟机 / 主机（`inspect-host` → `origin=agent_host`）**：自动关联目标机器编号，桥接写入 `machine` 的 `cpu`、`memory`、物理/虚机网卡 `network`、去重挂载点 `storage_total`/`storage`/`storage_available` 及带 UUID 的 `gpu` 利用率；同一次运行还以通用 `series[]` 输出每块物理盘的 `disk_read_iops`/`disk_write_iops`/`disk_read_bytes_per_second`/`disk_write_bytes_per_second`/`disk_read_latency_ms`/`disk_write_latency_ms`（`device_id` 为内核设备名，不设盘数上限）与 `type=kernel` 的 `cpu`（核数）和 `memory`（Slab 字节）。
 - **容器运行时（`inspect-container-runtime` → `origin=container_stats`）**：按 `docker`、`nerdctl`、`podman` 顺序自动探测本机容器，按容器名写入 `type=container` 的 `cpu`（`cores`）、`memory`（`bytes`）与 `memory_limit`（`bytes`）；宿主定时脚本亦支持 `--containers`。
 - **应用指标探测（`inspect-app-web` → `origin=app_probe`）**：读取该目标在网站台账登记的 HTTP(S) 端点探测 `response_time_ms`（`ms`）与 `error_rate`（`%`）；宿主定时脚本同步支持 `--http-probe` 与 `--nginx-status` 并发连接数采集；本机回环 nginx `stub_status` 可得时，另以 `asset_id=nginx` 输出 `active_connections` 与 `requests`。
 - **Kubernetes 节点、命名空间与 Pod（`inspect-k8s-cluster` → `origin=k8s_top`）**：自动采集节点、命名空间与 Pod 的 `cpu` 和 `memory` 实时用量；声明输入 `NAMESPACE` 时完整采集该命名空间内全部 Pod（每个 Pod 两条序列点，不设条数上限），未提供时采集全集群或受限 RBAC 的自身命名空间内全部 Pod；节点用量曲线在两种范围下都输出。

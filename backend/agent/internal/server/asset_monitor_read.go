@@ -24,7 +24,15 @@ type monitorSeries struct {
 	Points   []monitorPoint `json:"points"`
 	Rule     *monitorRule   `json:"rule"`
 	Alerts   []monitorAlert `json:"alerts"`
+	// HasMore/NextAfterMs page one oversize window: each page keeps at most
+	// monitorSeriesPageSize points so server memory stays bounded while the
+	// client can still walk the complete series with ?after_ms=.
+	HasMore     bool  `json:"has_more,omitempty"`
+	NextAfterMs int64 `json:"next_after_ms,omitempty"`
 }
+
+// monitorSeriesPageSize bounds one sample page, not the readable window.
+const monitorSeriesPageSize = 25000
 
 func (s *GatewayStore) readAssetMonitor(ctx context.Context, auth TokenAuth, q url.Values) (any, error) {
 	if q.Has("view") {
@@ -32,7 +40,7 @@ func (s *GatewayStore) readAssetMonitor(ctx context.Context, auth TokenAuth, q u
 	}
 	for k, v := range q {
 		switch k {
-		case "cluster", "instance", "cluster_id", "namespace", "type", "asset_id", "origin", "metric", "device_id", "range", "end_ms":
+		case "cluster", "instance", "cluster_id", "namespace", "type", "asset_id", "origin", "metric", "device_id", "range", "end_ms", "after_ms":
 		default:
 			return nil, monitorErr(400, "invalid_monitor_query")
 		}
@@ -64,6 +72,14 @@ func (s *GatewayStore) readAssetMonitor(ctx context.Context, auth TokenAuth, q u
 			return nil, monitorErr(400, "invalid_monitor_window_end")
 		}
 		to = end
+	}
+	var afterMs int64
+	if q.Has("after_ms") {
+		parsed, err := strconv.ParseInt(q.Get("after_ms"), 10, 64)
+		if err != nil || parsed <= 0 || req.AssetID == "" || req.Metric == "" || !q.Has("device_id") {
+			return nil, monitorErr(400, "invalid_monitor_query")
+		}
+		afterMs = parsed
 	}
 	if req.AssetID == "" {
 		rows, err := tx.QueryContext(ctx, `SELECT DISTINCT type,asset_id,namespace,origin FROM asset_monitor_series WHERE cluster=? AND instance=? AND (?='' OR type=?) AND (?=0 OR namespace=?) AND (?='' OR origin=?) AND (?='' OR metric=?) AND (?=0 OR device_id=?) ORDER BY type,namespace,asset_id,origin`, req.Cluster, req.Instance, req.Type, req.Type, q.Has("namespace"), req.Namespace, req.Origin, req.Origin, req.Metric, req.Metric, q.Has("device_id"), req.DeviceID)
@@ -115,7 +131,7 @@ func (s *GatewayStore) readAssetMonitor(ctx context.Context, auth TokenAuth, q u
 	}
 	list := make([]monitorSeries, 0, len(refs))
 	for _, ref := range refs {
-		series, err := readMonitorSeries(ctx, tx, ref.id, ref.metric, from, to)
+		series, err := readMonitorSeries(ctx, tx, ref.id, ref.metric, from, to, afterMs)
 		if err == sql.ErrNoRows {
 			continue
 		}
@@ -129,14 +145,14 @@ func (s *GatewayStore) readAssetMonitor(ctx context.Context, auth TokenAuth, q u
 }
 func monitorStaleCutoff(at int64) int64 { return at - monitorGap.Milliseconds() }
 
-func readMonitorSeries(ctx context.Context, tx *sql.Tx, id int64, metric string, from, to int64) (monitorSeries, error) {
+func readMonitorSeries(ctx context.Context, tx *sql.Tx, id int64, metric string, from, to, afterMs int64) (monitorSeries, error) {
 	s := monitorSeries{Metric: metric, Unit: monitorUnits[metric], Points: []monitorPoint{}, Alerts: []monitorAlert{}}
 	p := &s.Latest
 	if err := tx.QueryRowContext(ctx, `SELECT at_ms,status,value FROM asset_monitor_samples WHERE series_id=? AND at_ms<=? ORDER BY at_ms DESC LIMIT 1`, id, to).Scan(&p.At, &p.Status, &p.Value); err != nil {
 		return s, err
 	}
 	s.Stale = p.Status != "not_applicable" && p.At < monitorStaleCutoff(to)
-	rows, err := tx.QueryContext(ctx, `SELECT at_ms,status,value FROM asset_monitor_samples WHERE series_id=? AND at_ms BETWEEN ? AND ? ORDER BY at_ms LIMIT 25001`, id, from, to)
+	rows, err := tx.QueryContext(ctx, `SELECT at_ms,status,value FROM asset_monitor_samples WHERE series_id=? AND at_ms BETWEEN ? AND ? AND at_ms>? ORDER BY at_ms LIMIT ?`, id, from, to, afterMs, monitorSeriesPageSize+1)
 	if err != nil {
 		return s, err
 	}
@@ -155,8 +171,10 @@ func readMonitorSeries(ctx context.Context, tx *sql.Tx, id int64, metric string,
 	if err = rows.Close(); err != nil {
 		return s, err
 	}
-	if len(s.Points) > 25000 {
-		return s, monitorErr(422, "monitor_window_too_dense")
+	if len(s.Points) > monitorSeriesPageSize {
+		s.Points = s.Points[:monitorSeriesPageSize]
+		s.HasMore = true
+		s.NextAfterMs = s.Points[len(s.Points)-1].At
 	}
 	var rule monitorRule
 	err = tx.QueryRowContext(ctx, `SELECT threshold,duration_seconds FROM asset_monitor_rules WHERE series_id=?`, id).Scan(&rule.Threshold, &rule.Duration)

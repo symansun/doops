@@ -49,6 +49,9 @@ type Series = {
   points: Point[]
   rule: Rule | null
   alerts: Alert[]
+  /** Server caps one page at 25k samples; follow next_after_ms to read the rest. */
+  has_more?: boolean
+  next_after_ms?: number
 }
 type Detail = { from_ms: number; to_ms: number; max_gap_ms: number; series: Series[] }
 type MonitorRange = AgentMonitorRange
@@ -74,12 +77,45 @@ async function request<T>(url: string, signal?: AbortSignal, body?: object, demo
   return data as T
 }
 
+/**
+ * A dense window is returned one 25k-point page per series. Follow
+ * next_after_ms for every series that advertises more data and merge the pages
+ * so the chart still receives the complete series instead of dropping points.
+ */
+async function completeMonitorSeriesPages<T>(url: string, data: T, signal: AbortSignal, demo?: boolean): Promise<T> {
+  const detail = data as unknown as Detail
+  if (!detail || !Array.isArray(detail.series)) return data
+  for (const s of detail.series) {
+    if (!s.has_more || !s.next_after_ms) continue
+    const base = new URL(url, "http://local")
+    let points = [...s.points]
+    let after = s.next_after_ms
+    while (after > 0) {
+      const pageURL = new URL(base.pathname + base.search, "http://local")
+      pageURL.searchParams.set("metric", s.metric)
+      pageURL.searchParams.set("device_id", s.device_id ?? "")
+      pageURL.searchParams.set("after_ms", String(after))
+      const page = await request<Detail>(pageURL.pathname + pageURL.search, signal, undefined, demo)
+      const next = page.series?.find((x) => x.metric === s.metric && (x.device_id ?? "") === (s.device_id ?? ""))
+      if (!next || next.points.length === 0) break
+      points = points.concat(next.points)
+      if (!next.has_more || !next.next_after_ms || next.next_after_ms <= after) break
+      after = next.next_after_ms
+    }
+    s.points = points
+    s.has_more = false
+    s.next_after_ms = 0
+  }
+  return data
+}
+
 function useMonitorRead<T>(url: string, revision = 0, demo?: boolean) {
   const [state, setState] = useState<{ url: string; data?: T; error: string }>({ url: "", error: "" })
   useEffect(() => {
     if (!url) return
     const c = new AbortController()
     request<T>(url, c.signal, undefined, demo)
+      .then((data) => completeMonitorSeriesPages(url, data, c.signal, demo))
       .then((data) => { if (!c.signal.aborted) setState({ url, data, error: "" }) })
       .catch((e) => { if (!c.signal.aborted) setState({ url, error: (e as Error).message }) })
     return () => c.abort()

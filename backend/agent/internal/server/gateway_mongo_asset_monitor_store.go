@@ -170,7 +170,7 @@ func (s *MongoGatewayStore) ReadAssetMonitor(ctx context.Context, auth TokenAuth
 	}
 	for k, v := range q {
 		switch k {
-		case "cluster", "instance", "cluster_id", "namespace", "type", "asset_id", "origin", "metric", "device_id", "range", "end_ms":
+		case "cluster", "instance", "cluster_id", "namespace", "type", "asset_id", "origin", "metric", "device_id", "range", "end_ms", "after_ms":
 		default:
 			return nil, monitorErr(400, "invalid_monitor_query")
 		}
@@ -228,6 +228,14 @@ func (s *MongoGatewayStore) ReadAssetMonitor(ctx context.Context, auth TokenAuth
 		filter = append(filter, bson.E{Key: "series.device_id", Value: req.DeviceID})
 	}
 
+	var afterMs int64
+	if q.Has("after_ms") {
+		parsed, err := strconv.ParseInt(q.Get("after_ms"), 10, 64)
+		if err != nil || parsed <= 0 || req.AssetID == "" || req.Metric == "" || !q.Has("device_id") {
+			return nil, monitorErr(400, "invalid_monitor_query")
+		}
+		afterMs = parsed
+	}
 	if req.AssetID == "" {
 		cursor, err := obs.Find(ctx, filter)
 		if err != nil {
@@ -302,7 +310,7 @@ func (s *MongoGatewayStore) ReadAssetMonitor(ctx context.Context, auth TokenAuth
 	from := to - window.Milliseconds()
 	list := make([]monitorSeries, 0, len(refs))
 	for _, ref := range refs {
-		series, found, err := s.readMongoMonitorSeries(ctx, ref.ID, ref.Metric, from, to)
+		series, found, err := s.readMongoMonitorSeries(ctx, ref.ID, ref.Metric, from, to, afterMs)
 		if err != nil {
 			return nil, err
 		}
@@ -321,7 +329,7 @@ func (s *MongoGatewayStore) ReadAssetMonitor(ctx context.Context, auth TokenAuth
 	}, nil
 }
 
-func (s *MongoGatewayStore) readMongoMonitorSeries(ctx context.Context, seriesID int64, metric string, from, to int64) (monitorSeries, bool, error) {
+func (s *MongoGatewayStore) readMongoMonitorSeries(ctx context.Context, seriesID int64, metric string, from, to, afterMs int64) (monitorSeries, bool, error) {
 	obs := s.Collection("observations")
 	out := monitorSeries{
 		Metric: metric,
@@ -358,9 +366,9 @@ func (s *MongoGatewayStore) readMongoMonitorSeries(ctx context.Context, seriesID
 		bson.D{
 			{Key: "kind", Value: "asset_monitor_sample"},
 			{Key: "sample.series_id", Value: seriesID},
-			{Key: "sample.at_ms", Value: bson.D{{Key: "$gte", Value: from}, {Key: "$lte", Value: to}}},
+			{Key: "sample.at_ms", Value: bson.D{{Key: "$gte", Value: from}, {Key: "$lte", Value: to}, {Key: "$gt", Value: afterMs}}},
 		},
-		options.Find().SetSort(bson.D{{Key: "sample.at_ms", Value: 1}}).SetLimit(25001),
+		options.Find().SetSort(bson.D{{Key: "sample.at_ms", Value: 1}}).SetLimit(monitorSeriesPageSize+1),
 	)
 	if err != nil {
 		return out, false, err
@@ -380,8 +388,10 @@ func (s *MongoGatewayStore) readMongoMonitorSeries(ctx context.Context, seriesID
 	if err := pointCur.Err(); err != nil {
 		return out, false, err
 	}
-	if len(out.Points) > 25000 {
-		return out, false, monitorErr(422, "monitor_window_too_dense")
+	if len(out.Points) > monitorSeriesPageSize {
+		out.Points = out.Points[:monitorSeriesPageSize]
+		out.HasMore = true
+		out.NextAfterMs = out.Points[len(out.Points)-1].At
 	}
 
 	var ruleDoc mongoAssetMonitorRuleDoc
