@@ -368,6 +368,12 @@ export function SkillPluginHost({
             return { ok: false, message: `参数「${spec.label}」取值不在允许选项内` }
           }
           payload[spec.key] = str
+        } else if (spec.type === "namespace") {
+          const ns = String(raw).trim()
+          if (!/^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/.test(ns)) {
+            return { ok: false, message: `命名空间「${spec.label}」必须为合法的小写 K8s 命名空间` }
+          }
+          payload[spec.key] = ns
         } else if (spec.type === "credential_ref") {
           const ref = String(raw).trim()
           if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(ref)) {
@@ -1189,6 +1195,32 @@ function SkillPluginInputField({
             </option>
           ))}
         </Select>
+        {input.description && <span className="block text-2xs text-muted-foreground">{input.description}</span>}
+      </label>
+    )
+  }
+
+  if (input.type === "namespace") {
+    return (
+      <label className="block space-y-1 text-xs text-muted-foreground">
+        <span className="block font-medium text-foreground">
+          {input.label}
+          {input.required ? " *" : ""}
+        </span>
+        <Input
+          scale="sm"
+          className="w-full"
+          type="text"
+          inputMode="text"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="留空为全集群 / 自身命名空间"
+          pattern="[a-z0-9]([-a-z0-9]*[a-z0-9])?"
+          maxLength={63}
+          value={value === undefined ? "" : String(value)}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.value)}
+        />
         {input.description && <span className="block text-2xs text-muted-foreground">{input.description}</span>}
       </label>
     )

@@ -505,12 +505,15 @@ export function AgentMonitor({
     setMissingSkillsHint(false)
     try {
       const slug = resolveModeInspectionSkill(mode)
+      const trimmedNs = ns.trim()
       const res = await triggerMonitorRun(session, {
         scope_mode: "targets",
         targets: [{ cluster: target.cluster, instance: target.instance }],
         skills: [slug],
+        // 复用面板既有的命名空间作用域输入：交给 Skill 的声明输入 NAMESPACE，
+        // 只把 kubectl top pods 收窄到该命名空间（CPU 前 100 个 Pod）。
+        ...(mode === "k8s_pods" && trimmedNs ? { inputs: { NAMESPACE: trimmedNs } } : {}),
       })
-      const trimmedNs = ns.trim()
       const label =
         mode === "host"
           ? "虚拟机/主机指标"
@@ -520,7 +523,7 @@ export function AgentMonitor({
               ? "应用响应/连接/错误率指标"
               : "K8s 集群与 Pod 指标"
       setNotice(
-        `已通过能力包 ${slug} 完成 ${label} 采集（#${res.run.id}${trimmedNs ? `，视图聚焦命名空间 ${trimmedNs}` : ""}）：${res.run.summary || `写入 ${res.run.metrics_written} 条指标`}`,
+        `已通过能力包 ${slug} 完成 ${label} 采集（#${res.run.id}${trimmedNs ? `，命名空间 ${trimmedNs} 取 CPU 前 100 个 Pod` : ""}）：${res.run.summary || `写入 ${res.run.metrics_written} 条指标`}`,
       )
       if (mode === "containers" && kind && kind !== "container") setKind("container")
       if (mode === "apps" && kind && kind !== "app") setKind("app")
@@ -679,7 +682,7 @@ export function AgentMonitor({
             {target.kubernetes_available !== false && (
               <form onSubmit={collect} className="flex flex-wrap items-end gap-2">
                 <label className="text-xs text-muted-foreground">
-                  K8s 命名空间（可选筛选）
+                  K8s 命名空间（可选作用域）
                   <Input
                     scale="sm"
                     list={namespaces.length ? nsDatalistId : undefined}
