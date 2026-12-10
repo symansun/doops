@@ -27,6 +27,7 @@ import {
   buildDefaultPluginState,
   canNavigateDestination,
   findPluginView,
+  isAdminDestination,
   isPluginEnabled,
   pluginOwningRoute,
 } from "@/lib/plugins/resolver"
@@ -702,6 +703,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   }, [session, selected?.key, sessionId])
 
   const applyParsedRoute = useCallback((parsed: ConsoleRouteState) => {
+    const actorAdmin = session ? sessionIsAdmin(session) : false
     const legacyInspection = parsed.view === "assets" && parsed.assetPage.section === "inspection"
     const legacyTargetMonitor = parsed.view === "console" && parsed.tab === "monitor"
     const legacyAssetsRoute = parsed.tab === "assets"
@@ -709,14 +711,14 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       const inspRunId = parsed.assetPage.section === "inspection" ? parsed.assetPage.runId : undefined
       setView("console")
       setTab("tasks")
-      setTasksSub(inspRunId ? "runs" : "schedules")
+      setTasksSub(inspRunId ? "runs" : actorAdmin ? "schedules" : "bg")
       setTasksRunId(inspRunId ?? "")
       setAdminTab(undefined)
       setAssetPage({ section: "board" })
     } else if (legacyTargetMonitor) {
       setView("assets")
       setTab("overview")
-      setTasksSub("schedules")
+      setTasksSub(actorAdmin ? "schedules" : "bg")
       setTasksRunId("")
       setAdminTab(undefined)
       setAssetPage({
@@ -725,19 +727,36 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
         ...(selected ? { targetKey: selected.key } : {}),
       })
     } else {
+      const defaultTasksSub: AutomationSubTab = parsed.tasksRunId ? "runs" : actorAdmin ? "schedules" : "bg"
+      const nextTasksSub =
+        !actorAdmin && parsed.tasksSub === "schedules"
+          ? "bg"
+          : (parsed.tasksSub ?? defaultTasksSub)
+      const nextAssetPage =
+        legacyAssetsRoute
+          ? { section: "board" as const }
+          : !actorAdmin && parsed.assetPage.section === "monitor" && parsed.assetPage.sub !== "target"
+            ? { ...parsed.assetPage, sub: "target" as const, ...(parsed.assetPage.targetKey || !selected ? {} : { targetKey: selected.key }) }
+            : parsed.assetPage
       setView(legacyAssetsRoute ? "console" : parsed.view)
       setTab(legacyAssetsRoute ? "overview" : parsed.tab)
-      setTasksSub(parsed.tasksSub ?? (parsed.tasksRunId ? "runs" : "schedules"))
+      setTasksSub(nextTasksSub)
       setTasksRunId(parsed.tasksRunId ?? "")
       setAdminTab(parsed.adminTab)
-      setAssetPage(legacyAssetsRoute ? { section: "board" } : parsed.assetPage)
+      setAssetPage(nextAssetPage)
     }
     setDeploySection(parsed.deploySection)
     setCatalogKind(parsed.catalogKind)
     setDatabaseCatalogView(parsed.catalogKind === "database" ? (parsed.catalogSub ?? "catalog") : "catalog")
-    setImageCatalogSub(parsed.catalogKind === "image" ? (parsed.imageCatalogSub ?? "projects") : "projects")
+    setImageCatalogSub(
+      parsed.catalogKind === "image"
+        ? (!actorAdmin && (parsed.imageCatalogSub === "registries" || parsed.imageCatalogSub === "schedules")
+            ? "projects"
+            : (parsed.imageCatalogSub ?? "projects"))
+        : "projects",
+    )
     setActivePluginId(parsed.pluginId ?? "")
-  }, [selected])
+  }, [selected, session])
 
   // Sync in-console route state with URL query params and browser Back/Forward history.
   useEffect(() => {
@@ -813,6 +832,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     urlInitializedRef.current = true
     setView(CONSOLE_HOME)
     setTab("overview")
+    setTasksSub(sessionIsAdmin(s) ? "schedules" : "bg")
     pendingHomeTab.current = null
     setDatabaseCatalogView("catalog")
     setImageCatalogSub("projects")
@@ -929,19 +949,22 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       })
     }
     if (area === "monitor") {
-      const resolvedSub = opts?.monitorSub ?? (opts?.targetKey ? "target" : "fleet")
+      const actorAdmin = session ? sessionIsAdmin(session) : false
+      const resolvedSub: ResourceMonitorSubTab = !actorAdmin ? "target" : (opts?.monitorSub ?? (opts?.targetKey ? "target" : "fleet"))
+      const resolvedTargetKey = opts?.targetKey ?? (!actorAdmin ? selected?.key : undefined)
       return openAssetPage({
         section: "monitor",
         sub: resolvedSub,
         ...(resolvedSub === "target" && opts?.monitorPanel && opts.monitorPanel !== "series"
           ? { panel: opts.monitorPanel }
           : {}),
-        ...(opts?.targetKey ? { targetKey: opts.targetKey } : {}),
+        ...(resolvedTargetKey ? { targetKey: resolvedTargetKey } : {}),
       })
     }
     if (area === "inspection") {
+      const actorAdmin = session ? sessionIsAdmin(session) : false
       openView("console")
-      setTasksSub("schedules")
+      setTasksSub(actorAdmin ? "schedules" : "bg")
       selectTab("tasks")
       return
     }
@@ -1038,8 +1061,13 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       if (next !== "console") setCredentialLaunch(null)
       if (next !== "catalog") setCompareReturnTarget(false)
       if (next === "assets") {
-        const defaultSection = isAdmin ? "board" : "apps"
-        openAssetPage(session && assetOrigin?.scope === consoleScopeKey(session) && assetOrigin.targetKey === selected?.key ? assetOrigin.page : { section: defaultSection })
+        openAssetPage(
+          session && assetOrigin?.scope === consoleScopeKey(session) && assetOrigin.targetKey === selected?.key
+            ? assetOrigin.page
+            : isAdmin
+              ? { section: "board" }
+              : { section: "monitor", sub: "target", ...(selected ? { targetKey: selected.key } : {}) },
+        )
       }
       setAssetOrigin(null)
     }
@@ -1619,7 +1647,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           onOpenDestination={navigateDestination}
           onOpenTargetTool={(target, targetTab) => openTargetConsoleTool(target, targetTab)}
           onOpenInspectionRun={(runId) => {
-            const check = canNavigateDestination({ view: "console", tab: "tasks" }, pluginState)
+            const check = canNavigateDestination({ view: "console", tab: "tasks" }, pluginState, { isAdmin })
             if (!check.ok) { setError(check.reason); return }
             setTasksSub("runs")
             setTasksRunId(runId)
@@ -1763,7 +1791,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                   />
                 </>
               )}</PluginErrorBoundary>
-      ) : view === "assets" && !isAdmin && (assetPage.section === "board" || assetPage.section === "situation" || assetPage.section === "plugins" || assetPage.section === "skills" || assetPage.section === "mcp") ? (
+      ) : view === "assets" && !isAdmin && isAdminDestination({ view: "assets", area: assetPage.section }) ? (
         <section className="min-h-0 flex-1 overflow-auto p-6">
           <div className="max-w-xl space-y-3">
             <StatusBanner tone="warning">
@@ -1787,10 +1815,10 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           onRefreshPlugins={() => refreshPlugins({ force: true })}
           onOpenPlugin={(pluginId) => navigateDestination({ view: "plugin", pluginId })}
           onOpenAutomation={(opts) => {
-            const check = canNavigateDestination({ view: "console", tab: "tasks" }, pluginState)
+            const check = canNavigateDestination({ view: "console", tab: "tasks" }, pluginState, { isAdmin })
             if (!check.ok) { setError(check.reason); return }
             setAutomationFocusScheduleId(opts?.scheduleId ?? "")
-            setTasksSub(opts?.sub ?? (opts?.runId ? "runs" : "schedules"))
+            setTasksSub(opts?.sub ?? (opts?.runId ? "runs" : isAdmin ? "schedules" : "bg"))
             setTasksRunId(opts?.runId ?? "")
             openView("console")
             selectTab("tasks")
@@ -1801,18 +1829,18 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           } : undefined}
           onOpenDirectK8s={(target) => openTargetConsoleTool(target, "k8s", { origin: assetPage })}
           onOpenResourceMonitor={(origin, targetKey) => {
-            const check = canNavigateDestination({ view: "assets", area: "monitor" }, pluginState)
+            const check = canNavigateDestination({ view: "assets", area: "monitor" }, pluginState, { isAdmin })
             if (!check.ok) { setError(check.reason); return }
             setAssetOrigin({ page: origin, targetKey: targetKey ?? "", scope: consoleScopeKey(session) })
             openAssetArea("monitor", {
-              monitorSub: targetKey ? "target" : "fleet",
-              targetKey,
+              monitorSub: isAdmin && !targetKey ? "fleet" : "target",
+              targetKey: targetKey ?? (!isAdmin ? selected?.key : undefined),
               preserveOrigin: true,
             })
           }}
           onOpenTarget={(target, tab, namespace, origin) => {
             if (tab === "monitor") {
-              const check = canNavigateDestination({ view: "assets", area: "monitor" }, pluginState)
+              const check = canNavigateDestination({ view: "assets", area: "monitor" }, pluginState, { isAdmin })
               if (!check.ok) { setError(check.reason); return }
               setAssetOrigin({ page: origin, targetKey: target.key, scope: consoleScopeKey(session) })
               openAssetArea("monitor", { monitorSub: "target", targetKey: target.key, preserveOrigin: true })
@@ -1825,7 +1853,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           }}
           onOpenMonitorTarget={(target, nextTab, origin, operationId) => {
             if (nextTab === "monitor") {
-              const check = canNavigateDestination({ view: "assets", area: "monitor" }, pluginState)
+              const check = canNavigateDestination({ view: "assets", area: "monitor" }, pluginState, { isAdmin })
               if (!check.ok) { setError(check.reason); return }
               setAssetOrigin({ page: origin, targetKey: target.key, scope: consoleScopeKey(session) })
               openAssetArea("monitor", { monitorSub: "target", targetKey: target.key, preserveOrigin: true })
@@ -1842,7 +1870,16 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             onOpenCredentials={openCredentials} />
         </PluginErrorBoundary>
       ) : view === "plugin" ? (
-        (() => {
+        !isAdmin ? (
+          <section className="min-h-0 flex-1 overflow-auto p-6">
+            <div className="max-w-xl space-y-3">
+              <StatusBanner tone="warning">
+                当前账号不是平台管理员，无法访问该平台级应用看板。
+              </StatusBanner>
+              <Button size="sm" onClick={() => openView(CONSOLE_HOME)}>返回首页</Button>
+            </div>
+          </section>
+        ) : (() => {
           const activeL2 = findPluginView(pluginState, activePluginId)
           if (!activeL2) {
             return (
@@ -1876,7 +1913,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                 onFillTerminal={(cmd) => openTerminalWithCommand(cmd, { openAiSplit: true })}
                 onOpenTerminalSplit={(prompt) => openTerminalWithCommand(undefined, { openAiSplit: true, aiPrompt: prompt })}
                 onOpenInspectionRun={(runId) => {
-                  const check = canNavigateDestination({ view: "console", tab: "tasks" }, pluginState)
+                  const check = canNavigateDestination({ view: "console", tab: "tasks" }, pluginState, { isAdmin })
                   if (!check.ok) { setError(check.reason); return }
                   setTasksSub("runs")
                   setTasksRunId(runId)
@@ -2002,7 +2039,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                     onFillTerminal={(cmd) => openTerminalWithCommand(cmd, { openAiSplit: true })}
                     onOpenTerminalSplit={(prompt) => openTerminalWithCommand(undefined, { openAiSplit: true, aiPrompt: prompt })}
                     onOpenInspectionRun={(runId) => {
-                      const check = canNavigateDestination({ view: "console", tab: "tasks" }, pluginState)
+                      const check = canNavigateDestination({ view: "console", tab: "tasks" }, pluginState, { isAdmin })
                       if (!check.ok) { setError(check.reason); return }
                       setTasksSub("runs")
                       setTasksRunId(runId)

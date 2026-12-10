@@ -146,7 +146,7 @@ export function ClusterAssetsPanel({ session, targets, selectedTarget, initialPa
               直接查看当前目标（{selectedTarget.instance}）
             </Button>
           )}
-          <Button size="sm" disabled={reading||busy||!!readError} onClick={()=>{setOpen(false);setConfirm(null);setError("");setEditor({...emptyProfile})}}>登记待接入集群</Button>
+          {admin && <Button size="sm" disabled={reading||busy||!!readError} onClick={()=>{setOpen(false);setConfirm(null);setError("");setEditor({...emptyProfile})}}>登记待接入集群</Button>}
           <Button size="sm" disabled={reading || busy} onClick={() => void read()}>刷新列表</Button>
           <Button size="sm" variant="primary" disabled={busy || !online.length} onClick={() => start()}>{admin ? "从 Agent 导入" : "从 Agent 发现"}</Button>
         </>

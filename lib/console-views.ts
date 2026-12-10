@@ -108,9 +108,9 @@ const NAV: ConsoleNavEntry[] = [
   { id: "kb", label: "知识库", destination: { view: "console", tab: "kb" } },
 
   // Unified CMDB asset registration (资产登记).
-  { id: "ledger-machines", label: "机器资产", destination: { view: "assets", area: "machines" } },
-  { id: "k8s", label: "集群资产", destination: { view: "assets", area: "clusters" } },
-  { id: "ledger-systems", label: "业务系统", destination: { view: "assets", area: "systems" } },
+  { id: "ledger-machines", label: "机器资产", admin: true, destination: { view: "assets", area: "machines" } },
+  { id: "k8s", label: "集群资产", admin: true, destination: { view: "assets", area: "clusters" } },
+  { id: "ledger-systems", label: "业务系统", admin: true, destination: { view: "assets", area: "systems" } },
   ...Object.entries(assetKinds)
     .filter(([kind]) => kind !== "k8s")
     .map(([kind, label]): ConsoleNavEntry => ({
@@ -123,7 +123,7 @@ const NAV: ConsoleNavEntry[] = [
   { id: "platform-monitor", label: "Agent 连接与用量", admin: true, destination: { view: "assets", area: "board" } },
 
   // App dashboards & capability configuration (能力中心).
-  { id: "app-center", label: "应用看板", destination: { view: "assets", area: "apps" } },
+  { id: "app-center", label: "应用看板", admin: true, destination: { view: "assets", area: "apps" } },
   { id: "plugin-center", label: "能力配置", admin: true, destination: { view: "assets", area: "plugins" } },
 
   { id: "deploy-workload", label: "发布工作负载", needsTarget: true, destination: { view: "deploy", section: "workload" } },

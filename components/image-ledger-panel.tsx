@@ -130,8 +130,10 @@ export function ImageLedgerPanel({
   const onlineSelected = selectedTarget && selectedTarget.status !== "offline" ? selectedTarget : null
 
   const [internalSubTab, setInternalSubTab] = useState<SubTab>(activeTab ?? "projects")
-  const subTab: SubTab = activeTab ?? internalSubTab
+  const rawSubTab: SubTab = activeTab ?? internalSubTab
+  const subTab: SubTab = !isAdmin && (rawSubTab === "registries" || rawSubTab === "schedules") ? "projects" : rawSubTab
   const setSubTab = (next: SubTab) => {
+    if (!isAdmin && (next === "registries" || next === "schedules")) return
     if (activeTab === undefined) setInternalSubTab(next)
     onTabChange?.(next)
   }
@@ -681,7 +683,7 @@ export function ImageLedgerPanel({
         description="自动发现并收录 Harbor 仓库与集群运行态镜像，按项目与镜像归集，版本号与 Digest 集中在详情查看；仓库凭据统一由 DoOps 托管。"
         actions={
           <>
-            {subTab !== "manual" && (
+            {isAdmin && subTab !== "manual" && (
               <Button
                 size="sm"
                 variant="primary"
@@ -719,17 +721,19 @@ export function ImageLedgerPanel({
       {error && <StatusBanner tone="error">{error}</StatusBanner>}
       {notice && <StatusBanner tone="success">{notice}</StatusBanner>}
 
-      <section aria-label="镜像资产概览" className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        <Card>
-          <CardContent className="p-3.5">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>Harbor / 仓库源</span>
-              <Server aria-hidden="true" className="size-3.5 text-primary" />
-            </div>
-            <div className="mt-1 font-mono text-xl font-semibold text-foreground">{summary.registries_total}</div>
-            <p className="mt-0.5 text-xs text-muted-foreground">自动发现与登记源</p>
-          </CardContent>
-        </Card>
+      <section aria-label="镜像资产概览" className={isAdmin ? "grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5" : "grid grid-cols-2 gap-3 lg:grid-cols-4"}>
+        {isAdmin && (
+          <Card>
+            <CardContent className="p-3.5">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>Harbor / 仓库源</span>
+                <Server aria-hidden="true" className="size-3.5 text-primary" />
+              </div>
+              <div className="mt-1 font-mono text-xl font-semibold text-foreground">{summary.registries_total}</div>
+              <p className="mt-0.5 text-xs text-muted-foreground">自动发现与登记源</p>
+            </CardContent>
+          </Card>
+        )}
         <Card>
           <CardContent className="p-3.5">
             <div className="flex items-center justify-between text-xs text-muted-foreground">
@@ -782,8 +786,12 @@ export function ImageLedgerPanel({
         onChange={setSubTab}
         items={[
           { id: "projects", label: `项目与镜像 (${summary.repositories_total})` },
-          { id: "registries", label: `Harbor 仓库源 (${summary.registries_total})` },
-          { id: "schedules", label: `自动扫描策略 (${schedules.length})` },
+          ...(isAdmin
+            ? [
+                { id: "registries" as SubTab, label: `Harbor 仓库源 (${summary.registries_total})` },
+                { id: "schedules" as SubTab, label: `自动扫描策略 (${schedules.length})` },
+              ]
+            : []),
           { id: "manual", label: "手工登记目录" },
         ]}
       />
@@ -862,23 +870,29 @@ export function ImageLedgerPanel({
             <EmptyState
               icon={<Layers className="size-6" aria-hidden="true" />}
               title="镜像台账尚未收录 Harbor 或运行镜像"
-              description="点击「立即发现并扫描」自动探测目标上的 Harbor 实例（K8s Service / 机器资产 Harbor 主机）与运行中容器镜像，按项目归集入账。"
+              description={
+                isAdmin
+                  ? "点击「立即发现并扫描」自动探测目标上的 Harbor 实例（K8s Service / 机器资产 Harbor 主机）与运行中容器镜像，按项目归集入账。"
+                  : "当前授权目标范围内暂无已收录的运行镜像；请联系平台管理员扫描或登记仓库源。"
+              }
               action={
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={scanning || onlineTargets.length === 0}
-                    onClick={() => void triggerScan()}
-                  >
-                    <ScanSearch aria-hidden="true" className="size-3.5" />
-                    立即发现并扫描
-                  </Button>
-                  <Button size="sm" onClick={openNewRegistryModal}>
-                    <Plus aria-hidden="true" className="size-3.5" />
-                    手动登记 Harbor 源
-                  </Button>
-                </div>
+                isAdmin ? (
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={scanning || onlineTargets.length === 0}
+                      onClick={() => void triggerScan()}
+                    >
+                      <ScanSearch aria-hidden="true" className="size-3.5" />
+                      立即发现并扫描
+                    </Button>
+                    <Button size="sm" onClick={openNewRegistryModal}>
+                      <Plus aria-hidden="true" className="size-3.5" />
+                      手动登记 Harbor 源
+                    </Button>
+                  </div>
+                ) : undefined
               }
             />
           ) : (

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react"
 import type { MonitorAssetFocus } from "@/lib/agent-monitor"
-import type { Session, Target } from "@/lib/client"
+import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import type { ResourceMonitorSubTab, TargetMonitorPanel } from "@/lib/console-views"
 import { targetModeLabel } from "@/lib/gateway"
 import { AgentMonitor } from "./asset-monitor-panel"
@@ -67,6 +67,8 @@ export function ResourceMonitorHub({
   onOpenSkillCenter?: () => void
   onDeployAgent?: () => void
 }) {
+  const isAdmin = sessionIsAdmin(session)
+  const effectiveSubTab: ResourceMonitorSubTab = isAdmin ? subTab : "target"
   const [drillFocus, setDrillFocus] = useState<{ targetKey: string; focus: MonitorAssetFocus } | null>(null)
 
   const activeTarget = useMemo(
@@ -93,13 +95,17 @@ export function ResourceMonitorHub({
         title="机器资源"
         badge={
           <>
-            <Badge variant="outline">全网汇总与单目标时序</Badge>
+            <Badge variant="outline">{isAdmin ? "全网汇总与单目标时序" : "单目标资源监控"}</Badge>
             <Badge variant="outline">
               在线 {onlineCount} / 可见 {targets.length} 台 Agent
             </Badge>
           </>
         }
-        description="统一查看全网主机、集群、容器、应用与数据库的实时资源水位，以及单目标设备级曲线、阈值告警规则与能力包巡检趋势。"
+        description={
+          isAdmin
+            ? "统一查看全网主机、集群、容器、应用与数据库的实时资源水位，以及单目标设备级曲线、阈值告警规则与能力包巡检趋势。"
+            : "查看本人授权目标的主机、容器与应用设备级时序曲线、阈值告警规则与能力包巡检趋势。"
+        }
         actions={
           <>
             {onOpenSituation && (
@@ -121,22 +127,24 @@ export function ResourceMonitorHub({
         }
       />
 
-      <PageTabs
-        ariaLabel="机器资源视图"
-        value={subTab}
-        onChange={(next) => onSubTabChange(next as ResourceMonitorSubTab, activeTarget?.key)}
-        items={[
-          { id: "fleet", label: "全网资源总览" },
-          {
-            id: "target",
-            label: activeTarget
-              ? `单目标时序与告警 (${activeTarget.instance})`
-              : "单目标时序与告警",
-          },
-        ]}
-      />
+      {isAdmin && (
+        <PageTabs
+          ariaLabel="机器资源视图"
+          value={effectiveSubTab}
+          onChange={(next) => onSubTabChange(next as ResourceMonitorSubTab, activeTarget?.key)}
+          items={[
+            { id: "fleet", label: "全网资源总览" },
+            {
+              id: "target",
+              label: activeTarget
+                ? `单目标时序与告警 (${activeTarget.instance})`
+                : "单目标时序与告警",
+            },
+          ]}
+        />
+      )}
 
-      {subTab === "fleet" ? (
+      {effectiveSubTab === "fleet" ? (
         <SystemResourceMonitor
           session={session}
           targets={targets}
@@ -205,7 +213,7 @@ export function ResourceMonitorHub({
           ) : (
             <div className="card-surface space-y-3 py-10 text-center text-sm text-muted-foreground">
               <p>当前账号暂无可见的 Agent 目标。接入或获得目标授权后即可查看设备级时序曲线并配置阈值告警规则。</p>
-              {onDeployAgent && (
+              {isAdmin && onDeployAgent && (
                 <div>
                   <Button size="sm" variant="primary" onClick={onDeployAgent}>
                     首次接入 Agent

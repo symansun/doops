@@ -685,7 +685,9 @@ export function AgentMonitor({
 
         <details className="border-t border-border/60 pt-2 text-sm">
           <summary className="cursor-pointer select-none text-xs text-muted-foreground hover:text-foreground">
-            按项专项能力包采集（单项主机 / 容器 / 应用 / K8s Pod 采样，自动同步至全网资源总览）
+            {sessionIsAdmin(session)
+              ? "按项专项能力包采集（单项主机 / 容器 / 应用 / K8s Pod 采样，自动同步至全网资源总览）"
+              : "按项专项能力包采集（单项主机 / 容器 / 应用 / K8s Pod 采样，同步更新当前目标监控视图）"}
           </summary>
           <div className="mt-2.5 flex flex-wrap items-end justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">

@@ -171,7 +171,7 @@ export function DashboardPanel({
   const websiteEnabled = isPluginEnabled(pluginState, "doops.website")
   const databaseEnabled = isPluginEnabled(pluginState, "doops.database")
   const shouldLoadMonitor = inspectionEnabled || automationEnabled
-  const shouldLoadAssets = cmdbEnabled || k8sEnabled
+  const shouldLoadAssets = isAdmin && (cmdbEnabled || k8sEnabled)
 
   useEffect(() => {
     let alive = true
@@ -187,7 +187,7 @@ export function DashboardPanel({
       isAdmin ? listInstances(session) : Promise.resolve(null),
       shouldLoadMonitor ? fetchMonitorOverview(session, { range: "24h" }, ctrl.signal) : Promise.resolve(null),
       shouldLoadAssets ? assetRequest<AssetDashboardSummary>("dashboard", undefined, undefined, ctrl.signal) : Promise.resolve(null),
-      cmdbEnabled ? assetRequest<{ machines?: DashboardMachineTagSource[] }>("machines", undefined, undefined, ctrl.signal) : Promise.resolve(null),
+      isAdmin && cmdbEnabled ? assetRequest<{ machines?: DashboardMachineTagSource[] }>("machines", undefined, undefined, ctrl.signal) : Promise.resolve(null),
       websiteEnabled ? assetRequest<{ records?: { id: string }[] }>("catalog", undefined, new URLSearchParams({ kind: "website" }), ctrl.signal) : Promise.resolve(null),
       databaseEnabled ? assetRequest<{ records?: { id: string }[] }>("catalog", undefined, new URLSearchParams({ kind: "database" }), ctrl.signal) : Promise.resolve(null),
     ]).then(([auditResult, instancesResult, monitorResult, assetResult, machinesResult, websiteResult, databaseResult]) => {
@@ -351,7 +351,9 @@ export function DashboardPanel({
         : "muted"
 
   const canRunFleetCheck = inspectionEnabled && targets.length > 0
-  const showCoreAssetsCard = cmdbEnabled || k8sEnabled || websiteEnabled || databaseEnabled
+  const showCoreAssetsCard = isAdmin
+    ? cmdbEnabled || k8sEnabled || websiteEnabled || databaseEnabled
+    : websiteEnabled || databaseEnabled
   const primaryOnlineTarget = targets[0] ?? null
 
   return (
@@ -429,8 +431,13 @@ export function DashboardPanel({
             hint={managedError ? "实例状态暂不可用" : modeBreakdown.label}
             onClick={
               onOpenDestination && inspectionEnabled
-                ? () => onOpenDestination({ view: "assets", area: isAdmin ? "board" : "monitor" })
-                : onOpenDestination && cmdbEnabled
+                ? () =>
+                    onOpenDestination(
+                      isAdmin
+                        ? { view: "assets", area: "board" }
+                        : { view: "assets", area: "monitor", monitorSub: "target" },
+                    )
+                : isAdmin && onOpenDestination && cmdbEnabled
                   ? () => onOpenDestination({ view: "assets", area: "machines" })
                   : undefined
             }
@@ -463,7 +470,7 @@ export function DashboardPanel({
             }
             onClick={
               onOpenDestination && inspectionEnabled
-                ? () => onOpenDestination({ view: "assets", area: "monitor", monitorSub: "fleet" })
+                ? () => onOpenDestination({ view: "assets", area: "monitor", monitorSub: isAdmin ? "fleet" : "target" })
                 : undefined
             }
           />
@@ -480,7 +487,7 @@ export function DashboardPanel({
               onRunCheck={canRunFleetCheck ? () => void handleRunFleetHealthCheck() : undefined}
               onOpenMonitor={
                 onOpenDestination
-                  ? () => onOpenDestination({ view: "assets", area: "monitor", monitorSub: "fleet" })
+                  ? () => onOpenDestination({ view: "assets", area: "monitor", monitorSub: isAdmin ? "fleet" : "target" })
                   : undefined
               }
             />
@@ -524,6 +531,7 @@ export function DashboardPanel({
           <AttentionSection
             items={attention.items}
             total={attention.total}
+            isAdmin={isAdmin}
             inspectionEnabled={inspectionEnabled}
             automationEnabled={automationEnabled}
             onOpenDestination={onOpenDestination}
@@ -553,7 +561,7 @@ export function DashboardPanel({
               onOpenTargetTool={onOpenTargetTool}
             />
 
-            {pluginState && onOpenDestination && (
+            {isAdmin && pluginState && onOpenDestination && (
               <HomePluginWidgetGrid
                 session={session}
                 pluginState={pluginState}
@@ -566,6 +574,7 @@ export function DashboardPanel({
           <Stack gap={3} className="xl:col-span-4">
             {showCoreAssetsCard && onOpenDestination && (
               <CoreAssetsCard
+                isAdmin={isAdmin}
                 dashboard={assetDashboard}
                 dashboardError={assetDashboardError}
                 machineTags={machineTags}
@@ -754,6 +763,7 @@ export function CurrentMachineSection({ selected }: { selected: Target }) {
 function AttentionSection({
   items,
   total,
+  isAdmin,
   inspectionEnabled,
   automationEnabled,
   onOpenDestination,
@@ -762,6 +772,7 @@ function AttentionSection({
 }: {
   items: DashboardAttentionItem[]
   total: number
+  isAdmin: boolean
   inspectionEnabled: boolean
   automationEnabled: boolean
   onOpenDestination?: (dest: ConsoleNavEntry["destination"]) => void
@@ -800,9 +811,9 @@ function AttentionSection({
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => onOpenDestination({ view: "assets", area: "monitor", monitorSub: "fleet" })}
+              onClick={() => onOpenDestination({ view: "assets", area: "monitor", monitorSub: isAdmin ? "fleet" : "target" })}
             >
-              全部监控
+              {isAdmin ? "全部监控" : "资源监控"}
               <ChevronRightIcon width={13} height={13} />
             </Button>
           )}
@@ -1313,6 +1324,7 @@ function NodeWorkbenchSection({
 }
 
 function CoreAssetsCard({
+  isAdmin,
   dashboard,
   dashboardError,
   machineTags,
@@ -1324,6 +1336,7 @@ function CoreAssetsCard({
   databaseEnabled,
   onOpenDestination,
 }: {
+  isAdmin: boolean
   dashboard: AssetDashboardSummary | null
   dashboardError: string
   machineTags: MachineTagSummary
@@ -1339,7 +1352,7 @@ function CoreAssetsCard({
     () => (dashboard?.clusters ?? []).reduce((sum, c) => sum + (c.namespaces || 0), 0),
     [dashboard],
   )
-  const unassignedCount = dashboard?.unassigned?.length ?? 0
+  const unassignedCount = isAdmin ? (dashboard?.unassigned?.length ?? 0) : 0
 
   const tiles: {
     id: string
@@ -1349,7 +1362,7 @@ function CoreAssetsCard({
     dest: ConsoleNavEntry["destination"]
   }[] = []
 
-  if (cmdbEnabled) {
+  if (isAdmin && cmdbEnabled) {
     const machineHint =
       machineTags.totalMachines > 0
         ? `已打标签 ${machineTags.taggedMachines} · 未打标签 ${machineTags.untaggedMachines}`
@@ -1362,7 +1375,7 @@ function CoreAssetsCard({
       dest: { view: "assets", area: "machines" },
     })
   }
-  if (k8sEnabled) {
+  if (isAdmin && k8sEnabled) {
     tiles.push({
       id: "clusters",
       label: "K8s 集群",
@@ -1371,7 +1384,7 @@ function CoreAssetsCard({
       dest: { view: "assets", area: "clusters" },
     })
   }
-  if (cmdbEnabled) {
+  if (isAdmin && cmdbEnabled) {
     tiles.push({
       id: "systems",
       label: "业务系统",

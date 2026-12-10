@@ -44,25 +44,29 @@ export function AutomationPanel({
 }) {
   const isAdmin = sessionIsAdmin(session)
   const onlineTargets = targets.filter((t) => t.status !== "offline")
-  const [internalTab, setInternalTab] = useState<AutomationTab>(activeTab ?? (initialRunId ? "runs" : "schedules"))
+  const [internalTab, setInternalTab] = useState<AutomationTab>(
+    activeTab ?? (initialRunId ? "runs" : isAdmin ? "schedules" : "bg"),
+  )
   const [taskSummary, setTaskSummary] = useState<TaskStatusSummary | null>(null)
 
-  const currentTab: AutomationTab = activeTab ?? internalTab
+  const rawTab: AutomationTab = activeTab ?? internalTab
+  const currentTab: AutomationTab = !isAdmin && rawTab === "schedules" ? "bg" : rawTab
   const selectSubTab = useCallback(
     (next: AutomationTab) => {
+      if (!isAdmin && next === "schedules") return
       if (activeTab === undefined) setInternalTab(next)
       onTabChange?.(next)
       if (next === "bg") onRunIdChange?.("")
     },
-    [activeTab, onTabChange, onRunIdChange],
+    [activeTab, isAdmin, onTabChange, onRunIdChange],
   )
 
   useEffect(() => {
-    if (focusedScheduleId) {
+    if (isAdmin && focusedScheduleId) {
       if (activeTab === undefined) setInternalTab("schedules")
       onTabChange?.("schedules")
     }
-  }, [focusedScheduleId, activeTab, onTabChange])
+  }, [focusedScheduleId, activeTab, isAdmin, onTabChange])
 
   // Preload lightweight background task summary for the selected target so Tab 3
   // shows a highlighted 「运行中 N」 badge immediately when active commands exist,
@@ -109,9 +113,15 @@ export function AutomationPanel({
           </>
         }
         description={
-          <>
-            统一管理计划任务与巡检、查看执行记录与报告，并托管当前目标的一次性后台命令（<code className="font-mono text-xs">exec --bg</code>）。
-          </>
+          isAdmin ? (
+            <>
+              统一管理计划任务与巡检、查看执行记录与报告，并托管当前目标的一次性后台命令（<code className="font-mono text-xs">exec --bg</code>）。
+            </>
+          ) : (
+            <>
+              托管当前授权目标的一次性后台命令（<code className="font-mono text-xs">exec --bg</code>），并查看该目标的巡检执行记录与报告。
+            </>
+          )
         }
         actions={
           onOpenSkills ? (
@@ -127,7 +137,7 @@ export function AutomationPanel({
         value={currentTab}
         onChange={(next) => selectSubTab(next as AutomationTab)}
         items={[
-          { id: "schedules", label: "计划任务" },
+          ...(isAdmin ? [{ id: "schedules" as AutomationTab, label: "计划任务" }] : []),
           { id: "runs", label: "执行记录" },
           { id: "bg", label: bgTabLabel },
         ]}
@@ -153,7 +163,7 @@ export function AutomationPanel({
           embedded
           onSummaryChange={setTaskSummary}
           onExplainTask={onExplainTask}
-          onOpenSchedules={() => selectSubTab("schedules")}
+          onOpenSchedules={isAdmin ? () => selectSubTab("schedules") : undefined}
         />
       ) : (
         <Stack gap={3}>
