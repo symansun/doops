@@ -339,7 +339,7 @@ export function MonitorScheduleEditor({
                 <span>关联系统能力（可选，已选 {selectedSkills.length}；周期任务仅支持系统能力）</span>
                 {onOpenSkills && (
                   <Button type="button" size="sm" variant="link" className="h-auto p-0 text-xs" onClick={onOpenSkills}>
-                    管理能力包 →
+                    管理技能包 →
                   </Button>
                 )}
               </div>

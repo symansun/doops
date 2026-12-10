@@ -246,7 +246,7 @@ export function PluginCenterPanel({
       const extracted = await extractSkillZipFile(file)
       const hasManifest = extracted.files.some((f) => f.path.toLowerCase() === "plugin.yaml")
       if (!hasManifest) {
-        throw new Error("压缩包根目录缺少 plugin.yaml 声明文件；如需导入纯文本能力包请前往「能力包」页签")
+        throw new Error("压缩包根目录缺少 plugin.yaml 声明文件；如需导入纯文本技能包请前往「技能包 (Skills)」页签")
       }
       if (!extracted.suggestedSlug) {
         throw new Error("无法从 SKILL.md 或文件名解析合法的插件标识（slug）")
@@ -300,7 +300,7 @@ export function PluginCenterPanel({
   return (
     <div className="space-y-4">
       <PageHeader
-        title="能力配置"
+        title="插件配置"
         badge={
           <>
             <Badge variant="primary">{formatScenarioName(state.scenario_id)}</Badge>
@@ -308,7 +308,7 @@ export function PluginCenterPanel({
             <Badge variant="outline">已启用 {enabledCount}/{state.plugins.length} 个功能插件</Badge>
           </>
         }
-        description="配置控制台场景、可复用能力包和外部工具服务，决定当前平台可用的运维能力。"
+        description="配置控制台场景装配、技能包 (Skills) 与 MCP 工具服务，管理当前平台可用的运维扩展。"
         actions={
           subTab === "scenarios" ? (
             <>
@@ -354,18 +354,18 @@ export function PluginCenterPanel({
       />
 
       <Tabs value={subTab} onValueChange={(val) => onSubTabChange(val as PluginCenterSubTab)}>
-        <TabsList aria-label="能力配置分区" className="h-auto flex-wrap">
+        <TabsList aria-label="插件配置分区" className="h-auto flex-wrap">
           <TabsTrigger value="scenarios">
             <Puzzle className="mr-1.5 size-3.5" aria-hidden="true" />
-            场景配置
+            场景装配
           </TabsTrigger>
           <TabsTrigger value="skills">
             <Sparkles className="mr-1.5 size-3.5" aria-hidden="true" />
-            能力包
+            技能包 (Skills)
           </TabsTrigger>
           <TabsTrigger value="mcp">
             <Plug className="mr-1.5 size-3.5" aria-hidden="true" />
-            工具服务
+            MCP 工具服务
           </TabsTrigger>
         </TabsList>
 
@@ -521,7 +521,7 @@ export function PluginCenterPanel({
           {isAdmin && state.stale_overrides.length > 0 && (
             <StatusBanner tone="warning">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span>检测到 {state.stale_overrides.length} 条陈旧插件覆盖记录（原插件或能力包已不存在）：{state.stale_overrides.join("、")}</span>
+                <span>检测到 {state.stale_overrides.length} 条陈旧插件覆盖记录（原插件或技能包已不存在）：{state.stale_overrides.join("、")}</span>
                 <div className="flex flex-wrap gap-1.5">
                   {state.stale_overrides.map((id) => (
                     <Button key={id} size="sm" variant="default" disabled={!canMutate || Boolean(busyKey)} onClick={() => void handleClearStale(id)}>
@@ -658,9 +658,9 @@ export function PluginCenterPanel({
                               variant="outline"
                               onClick={() => onSubTabChange("skills")}
                               className="h-6 gap-1 px-1.5 text-2xs"
-                              title={`查看能力包 ${dep.slug}（${depStateLabel(dep.state)}）`}
+                              title={`查看技能包 ${dep.slug}（${depStateLabel(dep.state)}）`}
                             >
-                              <span className="font-mono">能力包:{dep.slug}</span>
+                              <span className="font-mono">技能包:{dep.slug}</span>
                               <Badge variant={depBadgeVariant(dep.state)} className="px-1 py-0 text-2xs">
                                 {depStateLabel(dep.state)}
                               </Badge>
@@ -674,9 +674,9 @@ export function PluginCenterPanel({
                               variant="outline"
                               onClick={() => onSubTabChange("mcp")}
                               className="h-6 gap-1 px-1.5 text-2xs"
-                              title={`查看工具服务 ${dep.slug}（${depStateLabel(dep.state)}）`}
+                              title={`查看 MCP 工具服务 ${dep.slug}（${depStateLabel(dep.state)}）`}
                             >
-                              <span className="font-mono">工具服务:{dep.slug}</span>
+                              <span className="font-mono">MCP:{dep.slug}</span>
                               <Badge variant={depBadgeVariant(dep.state)} className="px-1 py-0 text-2xs">
                                 {depStateLabel(dep.state)}
                               </Badge>
@@ -706,10 +706,10 @@ export function PluginCenterPanel({
               <EmptyState
                 icon={<Sparkles className="size-6" aria-hidden="true" />}
                 title="当前暂无可装配的扩展插件"
-                description="点击顶栏「安装插件包 (.zip)」或在「能力包」上传含 plugin.yaml 的能力包即可自动装配。"
+                description="点击顶栏「安装插件包 (.zip)」或在「技能包 (Skills)」上传含 plugin.yaml 的技能包即可自动装配。"
                 action={
                   <Button size="sm" onClick={() => onSubTabChange("skills")}>
-                    前往能力包
+                    前往技能包 (Skills)
                   </Button>
                 }
               />
@@ -801,7 +801,7 @@ export function PluginCenterPanel({
                             )}
                             {(plugin.manifest.ui.actions?.length ?? 0) > 0 && <Badge variant="outline">就地操作台</Badge>}
                             {plugin.manifest.capabilities?.companion_agent_skill && (
-                              <Badge variant="outline">伴生能力包: {plugin.manifest.capabilities.companion_agent_skill}</Badge>
+                              <Badge variant="outline">伴生技能包: {plugin.manifest.capabilities.companion_agent_skill}</Badge>
                             )}
                             {plugin.manifest.schedule_template && <Badge variant="outline">推荐定时计划</Badge>}
                             {!isSystem && (
@@ -812,7 +812,7 @@ export function PluginCenterPanel({
                                 onClick={() => onSubTabChange("skills")}
                                 className="ml-auto h-auto p-0 text-2xs"
                               >
-                                在能力包管理开关 →
+                                在技能包 (Skills) 管理开关 →
                               </Button>
                             )}
                           </div>

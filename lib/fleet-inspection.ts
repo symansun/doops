@@ -32,7 +32,7 @@ export async function runFleetHealthInspection(
   const fleetSkills = resolveFleetInspectionSkills(onlineTargets, activeSkills)
   if (fleetSkills.length === 0) {
     throw new Error(
-      options.emptySkillsMessage ?? "当前没有已启用的系统巡检能力，请先在「能力配置 → 能力包」启用。",
+      options.emptySkillsMessage ?? "当前没有已启用的系统巡检技能，请先在「插件配置 → 技能包 (Skills)」启用。",
     )
   }
   const res = await triggerMonitorRun(session, {

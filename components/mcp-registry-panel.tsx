@@ -301,7 +301,7 @@ export function MCPRegistryPanel({
     <>
       {!embedded && onOpenSkills && (
         <Button size="sm" variant="ghost" onClick={onOpenSkills}>
-          能力包管理
+          技能包 (Skills)
         </Button>
       )}
       {onOpenInspection && (
@@ -312,30 +312,30 @@ export function MCPRegistryPanel({
       {isAdmin && (
         <Button size="sm" variant="primary" onClick={() => (formOpen ? setFormOpen(false) : openNewForm())}>
           <Plus width={14} height={14} />
-          {formOpen ? "收起表单" : "接入工具服务"}
+          {formOpen ? "收起表单" : "接入 MCP 服务"}
         </Button>
       )}
     </>
   )
 
   return (
-    <section aria-label="工具服务管理" className="space-y-4">
+    <section aria-label="MCP 工具服务管理" className="space-y-4">
       {embedded ? (
         <PageSection
           title={
             <span className="inline-flex flex-wrap items-center gap-2">
-              <span>工具服务</span>
+              <span>MCP 工具服务</span>
               {headerBadges}
             </span>
           }
-          description="管理 Agent 真实挂载的 工具服务（stdio / HTTP / SSE），执行真实 JSON-RPC tools/list 探测并同步至目标 settings.json。"
+          description="管理 Agent 真实挂载的 MCP 工具服务（stdio / HTTP / SSE），执行真实 JSON-RPC tools/list 探测并同步至目标 settings.json。"
           actions={headerActions}
         />
       ) : (
         <PageHeader
-          title="工具服务管理"
+          title="MCP 工具服务管理"
           badge={headerBadges}
-          description="管理 Agent 真实挂载的工具服务（stdio / HTTP / SSE），执行真实 JSON-RPC tools/list 探测并同步至目标 settings.json，供 AI 助手与自动化统一调用。"
+          description="管理 Agent 真实挂载的 MCP 工具服务（stdio / HTTP / SSE），执行真实 JSON-RPC tools/list 探测并同步至目标 settings.json，供 AI 助手与自动化统一调用。"
           actions={headerActions}
         />
       )}

@@ -503,7 +503,7 @@ export function SkillPluginHost({
             {onOpenPluginCenter && (
               <Button type="button" size="sm" variant="ghost" onClick={onOpenPluginCenter}>
                 <Puzzle className="size-3.5" aria-hidden="true" />
-                能力配置
+                插件配置
               </Button>
             )}
           </div>
@@ -614,7 +614,7 @@ export function SkillPluginHost({
               {onOpenPluginCenter && (
                 <Button type="button" size="sm" variant="ghost" onClick={onOpenPluginCenter}>
                   <Puzzle className="size-3.5" aria-hidden="true" />
-                  能力配置
+                  插件配置
                 </Button>
               )}
             </div>

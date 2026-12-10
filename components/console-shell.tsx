@@ -906,7 +906,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   }
 
   // 仅真正依赖在线目标执行的发布动作（工作负载发布 / 升级 Agent）拦截无在线目标导航；
-  // 平台级资产登记、业务态势、机器资源、自动化、Agent 连接与用量和能力配置均读取 Gateway 持久化状态，无在线 Agent 也可进入。
+  // 平台级资产登记、业务态势、机器资源、自动化、Agent 连接与用量和插件配置均读取 Gateway 持久化状态，无在线 Agent 也可进入。
   function blockMissingOnlineTarget(destination: ConsoleNavEntry["destination"]): boolean {
     if (
       destination.view === "deploy" &&
@@ -919,7 +919,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     return false
   }
 
-  // 业务态势、机器资源、自动化、能力配置、Agent 连接与用量和资产登记各自独立；资产登记记忆上次打开的分节。
+  // 业务态势、机器资源、自动化、插件配置、Agent 连接与用量和资产登记各自独立；资产登记记忆上次打开的分节。
   function openAssetArea(
     area: AssetArea,
     opts?: {
@@ -1885,7 +1885,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             return (
               <section className="min-h-0 flex-1 space-y-3 overflow-auto p-6">
                 <StatusBanner tone="warning">
-                  未找到指定的场景插件（<code>{activePluginId || "未知"}</code>），请前往应用看板或能力配置确认该应用是否已启用。
+                  未找到指定的场景插件（<code>{activePluginId || "未知"}</code>），请前往应用看板或插件配置确认该应用是否已启用。
                 </StatusBanner>
                 <div className="flex flex-wrap items-center gap-2">
                   <Button size="sm" variant="default" onClick={() => openAssetArea("apps")}>
@@ -1893,7 +1893,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                   </Button>
                   {isAdmin && (
                     <Button size="sm" variant="ghost" onClick={() => openAssetArea("plugins", { sub: "scenarios" })}>
-                      前往能力配置
+                      前往插件配置
                     </Button>
                   )}
                 </div>

@@ -65,12 +65,12 @@ export function assetReturnLabel(page: AssetPage) {
     return `返回集群 ${assetId} · ${cluster}/${instance}${namespace ? ` · ${namespace}` : ""}`
   }
   if (page.section === "apps") return "返回应用看板"
-  if (page.section === "plugins") return "返回能力配置"
+  if (page.section === "plugins") return "返回插件配置"
   if (page.section === "situation") return "返回业务态势"
   if (page.section === "monitor") return "返回机器资源"
   if (page.section === "inspection") return "返回自动化"
-  if (page.section === "skills") return "返回能力配置"
-  if (page.section === "mcp") return "返回能力配置"
+  if (page.section === "skills") return "返回插件配置"
+  if (page.section === "mcp") return "返回插件配置"
   if (page.section === "board") return "返回 Agent 连接与用量"
   return `返回${ASSET_LEDGER_SECTIONS.find(item => item.id === page.section)!.label}`
 }

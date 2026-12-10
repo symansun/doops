@@ -35,7 +35,7 @@ const groups = [
   ["catalog", "资源目录"],
   ["security", "凭据管理"],
   ["observability", "监控中心"],
-  ["extensions", "能力中心"],
+  ["extensions", "扩展中心"],
   ["deploy", "交付中心"],
   ["admin", "平台管理"],
 ] as const

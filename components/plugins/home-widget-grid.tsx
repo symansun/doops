@@ -311,7 +311,7 @@ export function HomePluginWidgetGrid({
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold text-foreground">
             <LayersIcon width={14} height={14} className="text-primary" aria-hidden="true" />
-            专项能力
+            专项应用
           </span>
           <span className="text-2xs text-muted-foreground">首次体检入口：</span>
           <PendingPluginChips pending={partition.pending} onOpenDestination={onOpenDestination} />
@@ -329,7 +329,7 @@ export function HomePluginWidgetGrid({
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
             <LayersIcon width={15} height={15} className="text-primary" aria-hidden="true" />
-            专项能力监测
+            专项应用监测
           </h2>
           {partition.active.length > 0 && (
             <Badge variant="outline" className="font-mono">
@@ -458,7 +458,7 @@ export function HomePluginWidgetGrid({
               <div className="mb-2 text-xs text-muted-foreground">
                 {displayedActive.length > 0
                   ? "未采集巡检数据（点击进入工作台首次运行）："
-                  : "尚无专项巡检数据，点击任一能力进入工作台即可发起首次采集："}
+                  : "尚无专项巡检数据，点击任一应用进入工作台即可发起首次采集："}
               </div>
               <PendingPluginChips pending={partition.pending} onOpenDestination={onOpenDestination} />
             </div>

@@ -40,7 +40,7 @@ export type ImageCatalogSubTab = "projects" | "registries" | "schedules" | "manu
 
 // Areas of the platform asset & observability views:
 // - "apps" is 应用看板 (gallery of enabled declarative L2 skill dashboards)
-// - "plugins" is 能力配置 (场景与能力包 / 工具服务; "skills"/"mcp" kept as protocol aliases)
+// - "plugins" is 插件配置 (场景装配 / 技能包 (Skills) / MCP 工具服务; "skills"/"mcp" kept as protocol aliases)
 // - "situation" is 业务态势 (Business -> Cluster -> Machine)
 // - "monitor" is 机器资源 (unified fleet overview + per-target granular series, threshold rules & capability trends)
 // - "inspection" is the unified 自动化与巡检 workbench
@@ -122,9 +122,9 @@ const NAV: ConsoleNavEntry[] = [
   { id: "resource-monitor", label: "机器资源", destination: { view: "assets", area: "monitor" } },
   { id: "platform-monitor", label: "Agent 连接与用量", admin: true, destination: { view: "assets", area: "board" } },
 
-  // App dashboards & capability configuration (能力中心).
+  // App dashboards & plugin configuration (扩展中心).
   { id: "app-center", label: "应用看板", admin: true, destination: { view: "assets", area: "apps" } },
-  { id: "plugin-center", label: "能力配置", admin: true, destination: { view: "assets", area: "plugins" } },
+  { id: "plugin-center", label: "插件配置", admin: true, destination: { view: "assets", area: "plugins" } },
 
   { id: "deploy-workload", label: "发布工作负载", needsTarget: true, destination: { view: "deploy", section: "workload" } },
   { id: "deploy-upgrade", label: "升级 Agent", admin: true, needsTarget: true, destination: { view: "deploy", section: "upgrade" } },

@@ -826,7 +826,7 @@ export function MonitorTaskWorkspace({
                           className="h-auto p-0 text-xs"
                           onClick={onOpenSkills}
                         >
-                          管理能力包 →
+                          管理技能包 →
                         </Button>
                       )}
                     </Inline>

@@ -585,7 +585,7 @@ export function AgentMonitor({
       const targetSkills = resolveTargetInspectionSkills(target, skills)
       if (!targetSkills.length) {
         setMissingSkillsHint(true)
-        setNotice("当前目标没有已启用的系统巡检能力，请先在「能力中心 → 能力配置 → 能力包」启用。")
+        setNotice("当前目标没有已启用的系统巡检技能，请先在「扩展中心 → 插件配置 → 技能包 (Skills)」启用。")
         return
       }
       const res = await triggerMonitorRun(session, {
@@ -753,7 +753,7 @@ export function AgentMonitor({
           <span>{notice}</span>
           {missingSkillsHint && onOpenSkillCenter && (
             <Button type="button" size="sm" variant="ghost" onClick={onOpenSkillCenter}>
-              前往能力包
+              前往技能包 (Skills)
             </Button>
           )}
         </div>
