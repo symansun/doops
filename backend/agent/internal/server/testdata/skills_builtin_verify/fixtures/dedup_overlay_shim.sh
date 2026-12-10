@@ -48,6 +48,5 @@ assert metrics.get("disk_total_bytes") == 3000000 * 1024, metrics.get("disk_tota
 saved = 4000000 * 1024 - metrics["disk_total_bytes"]
 assert saved == 1000000 * 1024, "去重未生效: saved=%s" % saved
 assert payload.get("host", {}).get("disk_unique_volumes") == 2, payload.get("host")
-assert payload.get("output_bytes", 0) < 256 * 1024
 print("DEDUP_OVERLAY_OK disk_total_bytes=%d naive=%d saved=%d" % (metrics["disk_total_bytes"], 4000000 * 1024, saved))
 PY

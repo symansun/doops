@@ -2,11 +2,11 @@
 """SF-08 鲁棒性场景校验器。
 
 对鲁棒性夹具产出的单条巡检产物做通用协议断言 + 场景专项断言（spec §4.1 / §5）：
-  - 文件 <= max-bytes（默认 256 KiB）、最后一个 json 代码块可解析
+  - 最后一个 json 代码块可解析；产物字节数不设默认上限（显式 max= 时才断言）
   - 顶层 status/summary 齐备，status 仅 pass|warning|critical（禁 skipped）
   - 无 userinfo 形式凭据
-  - 可选 --spec 场景断言：status=、check=、detail=、mount=、forbid=、
-    minmounts=、minchecks=、degraded=1、max=、target=1
+  - 可选 --spec 场景断言：status=、check=、nocheck=、detail=、mount=、forbid=、
+    contains=、minbytes=、minmounts=、minchecks=、degraded=1、max=、target=1
   - 指标/检查项专项断言（SB-02 能力补齐）：metric=<k1|k2> 必须存在、
     nometric=<k1|k2> 必须不存在、metricval=<k:v|k2:v2> 数值相等（相对误差 1e-6）、
     checkstatus=<id:status|...> 指定检查项状态（用于「降级但不改集群结论」这类断言）
@@ -22,7 +22,9 @@ import sys
 
 STATUS = {"pass", "warning", "critical"}
 FENCE = re.compile(r"```json[ \t\r\n]*(.*?)[ \t\r\n]*```", re.DOTALL)
-USERINFO = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/@ \t\r\n]+:[^/@ \t\r\n]+@")
+# Bound the scheme/userinfo lengths so a multi-hundred-KB single-token line cannot
+# trigger quadratic regex backtracking (scheme names and credentials are short).
+USERINFO = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]{0,31}://[^/@ \t\r\n]{1,256}:[^/@ \t\r\n]{1,256}@")
 
 
 def fail(slug, reason):
@@ -52,10 +54,12 @@ def main():
     args = ap.parse_args()
     spec = parse_spec(args.spec)
 
-    limit = int(spec.get("max", 262144))
+    limit = int(spec.get("max", 0))
     size = os.path.getsize(args.path)
-    if size > limit:
+    if limit > 0 and size > limit:
         fail(args.slug, "单条产物 %d 字节超过上限 %d" % (size, limit))
+    if spec.get("minbytes") and size < int(spec["minbytes"]):
+        fail(args.slug, "单条产物 %d 字节低于下限 %s（疑似被截断）" % (size, spec["minbytes"]))
     raw = open(args.path, encoding="utf-8", errors="replace").read()
     blocks = FENCE.findall(raw)
     if not blocks:
@@ -76,8 +80,9 @@ def main():
     text = json.dumps(payload, ensure_ascii=False)
     if "skipped" in text:
         fail(args.slug, "载荷仍含 spec 4.1 已取消的 status=skipped")
-    if USERINFO.search(raw) or USERINFO.search(text):
-        fail(args.slug, "输出中出现 userinfo 形式的凭据")
+    if "://" in raw or "://" in text:
+        if USERINFO.search(raw) or USERINFO.search(text):
+            fail(args.slug, "输出中出现 userinfo 形式的凭据")
 
     checks = payload.get("checks", [])
     if not isinstance(checks, list):
@@ -99,6 +104,11 @@ def main():
         ids = [str(c.get("id", "")) for c in checks if isinstance(c, dict)]
         if spec["check"] not in ids:
             fail(args.slug, "缺少 check id=%s（现有 %s）" % (spec["check"], ids))
+    if spec.get("nocheck"):
+        ids = [str(c.get("id", "")) for c in checks if isinstance(c, dict)]
+        for cid in spec["nocheck"].split("|"):
+            if cid and cid in ids:
+                fail(args.slug, "不应存在 check id=%s（现有 %s）" % (cid, ids))
     if "detail" in spec:
         details = " ".join(str(c.get("detail", "")) for c in checks if isinstance(c, dict))
         if spec["detail"] not in details:
@@ -109,6 +119,10 @@ def main():
         fail(args.slug, "mounts 数量不足（%d < %s）" % (len(mounts), spec["minmounts"]))
     if "forbid" in spec and spec["forbid"] and spec["forbid"] in raw:
         fail(args.slug, "输出中出现禁止子串 %r" % spec["forbid"])
+    if spec.get("contains"):
+        for token in spec["contains"].split("|"):
+            if token and token not in raw:
+                fail(args.slug, "输出中缺少期望子串 %r" % token)
 
     metrics = payload.get("metrics", [])
     if not isinstance(metrics, list):

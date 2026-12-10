@@ -5,7 +5,7 @@
 backend/docs/design/SKILL_FIRST_INSPECTION_SPEC.md 第 4.1 节输出协议与红线：
   - status/summary/metrics/checks 齐备，status 仅允许 pass|warning|critical（禁 skipped）
   - metrics/checks 每项字段与枚举合法
-  - 单条产物 <= 256 KiB（spec L28）
+  - 产物字节数不设上限（完整保存；超分片大小由存储层分片）
   - 输出中不得出现 userinfo 形式的凭据（scheme://user:pass@host）
 用法：assert_payload.py <输出文件> <slug> [--expect-status S] [--require-metric K]... [--forbid-substring T]... [--require-target]
 退出码：0 通过；1 失败（打印 ASSERT_FAIL 原因）。
@@ -18,7 +18,9 @@ import sys
 
 STATUS = {"pass", "warning", "critical"}
 FENCE = re.compile(r"```json[ \t\r\n]*(.*?)[ \t\r\n]*```", re.DOTALL)
-USERINFO = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://[^/@ \t\r\n]+:[^/@ \t\r\n]+@")
+# Bound scheme/userinfo lengths so a multi-hundred-KB single-token line cannot
+# trigger quadratic regex backtracking.
+USERINFO = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]{0,31}://[^/@ \t\r\n]{1,256}:[^/@ \t\r\n]{1,256}@")
 
 
 def fail(slug, reason):
@@ -90,8 +92,9 @@ def main():
     text = json.dumps(payload, ensure_ascii=False)
     if "skipped" in text:
         fail(args.slug, "载荷仍含 spec 4.1 已取消的 status=skipped")
-    if USERINFO.search(raw) or USERINFO.search(text):
-        fail(args.slug, "输出中出现 userinfo 形式的凭据")
+    if "://" in raw or "://" in text:
+        if USERINFO.search(raw) or USERINFO.search(text):
+            fail(args.slug, "输出中出现 userinfo 形式的凭据")
     for s in args.forbid_substring:
         if s and s in raw:
             fail(args.slug, "输出中出现禁止子串 %r" % s)

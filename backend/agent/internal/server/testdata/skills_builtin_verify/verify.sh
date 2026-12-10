@@ -8,7 +8,7 @@
 #   A. 静态：所有包含 scripts/inspect.sh 的脚本包 sh -n + shellcheck -s sh
 #   B. docker 真跑：python3 正路径 + 无 python3 降级路径 + app-web 凭据脱敏场景
 #   C. 协议断言（spec 4.1）：status ∈ {pass,warning,critical}、status/summary/metrics/checks 齐备、
-#      metrics/checks 字段与命名、无 status=skipped、单条 ≤256 KiB、无 userinfo 凭据
+#      metrics/checks 字段与命名、无 status=skipped、产物完整不截断、无 userinfo 凭据
 #   D. 验收红线 2：同盘多挂载点 disk_total_bytes 不翻倍（4 个去重夹具）+
 #      container-runtime 正常/异常路径（2 个 shim 夹具）
 #   E. SF-08 鲁棒性矩阵：畸形环境下真跑 6 包与 vm-host 专项夹具（超长单行、非 UTF-8 字节、
@@ -500,7 +500,7 @@ else
 
   echo ""
   echo "-- SF-08 鲁棒性矩阵（畸形环境真跑；每行给出是否降级与理由） --"
-  check_robust longline case_longline.sh 'inspect-host:max=262144'
+  check_robust longline case_longline.sh 'inspect-host:minbytes=300000,contains=SB01_LONG_LINE,forbid=output.size'
   check_robust nonutf8 case_nonutf8.sh 'inspect-host:minmounts=1,forbid=未采集到可去重'
   check_robust locale_c case_locale_c.sh "$ROBUST_ALL_PKGS"
   check_robust locale_ja case_locale_ja.sh "$ROBUST_ALL_PKGS"
@@ -513,7 +513,7 @@ else
   check_robust_or_warn proc_loadavg case_proc_loadavg.sh 'inspect-host:degraded=1'
   check_robust mounts_symlink case_mounts_symlink.sh 'inspect-host:mount=/tmp/lp/a'
   check_robust mounts_space case_mounts_space.sh 'inspect-host:mount=/mnt/我的 数据'
-  check_robust mounts_many case_mounts_many.sh 'inspect-host:check=output.size'
+  check_robust mounts_many case_mounts_many.sh 'inspect-host:minmounts=5000,nocheck=output.size'
 fi
 
 echo ""

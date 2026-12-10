@@ -44,7 +44,6 @@ assert "disk_total_bytes" in metrics, "缺少 disk_total_bytes"
 calc_gib = sum(float(m.get("total_gib") or 0) for m in mounts if not m.get("shared_volume"))
 reported_gib = float(metrics["disk_total_bytes"]) / (1024 ** 3)
 assert abs(calc_gib - reported_gib) <= 0.02 * max(1, len(mounts)), (calc_gib, reported_gib)
-assert payload.get("output_bytes", 0) < 256 * 1024, "单条产物超过 256 KiB"
 print("DEDUP_MOUNT_OK fixture_rows=%d nonshared=%d disk_total_bytes=%d" % (len(pairs), len(nonshared), metrics["disk_total_bytes"]))
 PY
 
