@@ -785,7 +785,7 @@ if node_capacity_complete:
     ])
 finish(payload)
 if usage_err:
-    usage_line = "- 实时用量：未采集（%s）" % usage_err[:160]
+    usage_line = "- 实时用量：未采集（%s）" % usage_err
 elif namespace_scoped:
     usage_line = "- 实时用量：%d Pod 有用量数据，Pod CPU 合计 %dm、内存合计 %s" % ((usage_pods or {}).get("with_usage", 0), (usage_pods or {}).get("cpu_millicores", 0), (usage_pods or {}).get("memory_bytes", 0))
 else:
