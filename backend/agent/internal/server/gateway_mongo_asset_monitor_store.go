@@ -1334,7 +1334,7 @@ func (s *MongoGatewayStore) ReadMonitorTrendBuckets(
 	cursor, err := s.Collection("runs").Find(
 		ctx,
 		filter,
-		options.Find().SetSort(bson.D{{Key: "snap.collected_at_ms", Value: 1}}).SetLimit(10000),
+		options.Find().SetSort(bson.D{{Key: "snap.collected_at_ms", Value: 1}}),
 	)
 	if err != nil {
 		return out, err

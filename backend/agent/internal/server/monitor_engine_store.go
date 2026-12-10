@@ -1778,7 +1778,7 @@ func (s *GatewayStore) readMonitorTrendBuckets(
 	}
 
 	rows, err := s.db.QueryContext(ctx, `SELECT s.collected_at_ms, s.cpu_percent, s.memory_percent, s.disk_percent
-		FROM monitor_resource_snapshots s WHERE `+strings.Join(where, " AND ")+` ORDER BY s.collected_at_ms ASC LIMIT 10000`, args...)
+		FROM monitor_resource_snapshots s WHERE `+strings.Join(where, " AND ")+` ORDER BY s.collected_at_ms ASC`, args...)
 	if err != nil {
 		return out, err
 	}

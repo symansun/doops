@@ -1702,3 +1702,39 @@ func TestWebsiteCatalogInputsAreUncapped(t *testing.T) {
 		t.Fatalf("DOOPS_INSPECT_URLS entries = %d, want 20", got)
 	}
 }
+
+// Trend buckets are an aggregate read model, but they must be computed from
+// every stored snapshot; there is no 10000-row scan ceiling.
+func TestMonitorTrendBucketsReadEverySnapshot(t *testing.T) {
+	store, _ := openMetricTestStore(t)
+	const snapshots = 10001
+	fromMs := time.Now().Add(-time.Hour).UnixMilli()
+	tx, err := store.db.Begin()
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	stmt, err := tx.Prepare(`INSERT INTO monitor_resource_snapshots(cluster,instance,asset_id,asset_kind,strategy,collector_method,collected_at_ms,cpu_percent,memory_percent,disk_percent) VALUES('prod','web-01','vm-1','vm','native','agent',?,?,?,?)`)
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	for i := 0; i < snapshots; i++ {
+		if _, err := stmt.Exec(fromMs+int64(i)*100, 10, 20, 30); err != nil {
+			t.Fatalf("insert %d: %v", i, err)
+		}
+	}
+	_ = stmt.Close()
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	buckets, err := store.readMonitorTrendBuckets(context.Background(), TokenAuth{}, true, fromMs, fromMs+snapshots*100, 10, "prod", "")
+	if err != nil {
+		t.Fatalf("trend buckets: %v", err)
+	}
+	total := 0
+	for _, b := range buckets {
+		total += b.Samples
+	}
+	if total != snapshots {
+		t.Fatalf("bucket samples = %d, want %d", total, snapshots)
+	}
+}
