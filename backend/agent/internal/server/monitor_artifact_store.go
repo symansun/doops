@@ -218,7 +218,7 @@ func (s *GatewayStore) readMonitorArtifactFiles(relDir string) (monitorArtifactC
 
 // monitorArtifactShardName returns the ordered shard filename for one payload.
 func monitorArtifactShardName(name string, index int) string {
-	return fmt.Sprintf("%s.part%04d", name, index)
+	return fmt.Sprintf("%s.part%08d", name, index)
 }
 
 // readMonitorArtifactPayload reads a payload that was stored either as one file
