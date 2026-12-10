@@ -28,9 +28,7 @@ import shutil
 import subprocess
 from datetime import datetime, timezone
 
-MAX_PAYLOAD_BYTES = 200 * 1024  # spec L28 单条产物硬上限 256 KiB，预留保护余量
-HARD_CAP_BYTES = 256 * 1024  # spec L28 单条产物硬上限（整条 stdout，含 Markdown 正文）
-TRIM_LIST_KEYS = ("suspect_processes", "proxy_ports", "proxy_envs", "checks")
+COMPACT_JSON_THRESHOLD_BYTES = 12 * 1024  # 超过 12 KiB 切换紧凑单行 JSON，兼顾 AI 工具 16 KiB 缓冲；不丢字段
 
 def _target_identity():
     """消费平台注入的目标身份（monitor_engine_runner.go:938-953）；缺失时保持 null，不编造。"""
@@ -43,65 +41,20 @@ def _nbytes(obj):
     return len(json.dumps(obj, ensure_ascii=False).encode("utf-8"))
 
 def finish(payload):
-    """保证单条产物 <= MAX_PAYLOAD_BYTES；发生裁剪时追加 output.size 检查项（真实反映）。"""
-    for c in payload.get("checks") or []:
-        if isinstance(c.get("detail"), str) and len(c["detail"]) > 600:
-            c["detail"] = c["detail"][:600] + "...(已截断)"
-    original = _nbytes(payload)
-    if original <= MAX_PAYLOAD_BYTES:
-        payload["output_bytes"] = _nbytes(payload)
-        return payload
-    for limit in (50, 10, 5):
-        for k in TRIM_LIST_KEYS:
-            v = payload.get(k)
-            if isinstance(v, list) and len(v) > limit:
-                payload[k] = v[:limit]
-        if _nbytes(payload) <= MAX_PAYLOAD_BYTES:
-            break
-    if _nbytes(payload) > MAX_PAYLOAD_BYTES:
-        for k in TRIM_LIST_KEYS:
-            if isinstance(payload.get(k), list) and k != "charts":
-                payload[k] = []
-        if _nbytes(payload) > MAX_PAYLOAD_BYTES:
-            payload["charts"] = []
-            payload["checks"] = (payload.get("checks") or [])[:20]
-            for c in payload["checks"]:
-                c["detail"] = (c.get("detail") or "")[:120]
-            payload["metrics"] = (payload.get("metrics") or [])[:20]
-    payload.setdefault("checks", []).append({
-        "id": "output.size",
-        "name": "输出体积保护",
-        "category": "runtime",
-        "status": "warning",
-        "value": "%dB" % original,
-        "detail": "载荷超过 %d 字节保护阈值，非必需列表已裁剪；原始 %d 字节" % (MAX_PAYLOAD_BYTES, original),
-    })
+    """完整返回采集结果：不做 top-N、不截断正文、不按体积裁剪列表。"""
     payload["output_bytes"] = _nbytes(payload)
     return payload
 
 
 def emit(intro, payload):
-    """打印 Markdown 正文与 JSON 代码块；整条产物受 HARD_CAP_BYTES 约束（正文超长时截断，JSON 始终完整合法）。"""
-    json_text = json.dumps(payload, ensure_ascii=False, indent=2)
-    if len(json_text.encode("utf-8")) > HARD_CAP_BYTES:
-        json_text = json.dumps(payload, ensure_ascii=False)
-    marker = "...(正文超长已截断)"
-    budget = HARD_CAP_BYTES - len(json_text.encode("utf-8")) - 14
-    kept, used = [], 0
-    for line in intro:
-        cost = len(line.encode("utf-8")) + (1 if kept else 0)
-        if used + cost > budget:
-            break
-        kept.append(line)
-        used += cost
-    if len(kept) < len(intro):
-        if used + len(marker.encode("utf-8")) + 1 <= budget:
-            kept.append(marker)
-        elif len(marker.encode("utf-8")) <= budget:
-            kept = [marker]
-        else:
-            kept = []
-    body = "\n".join(kept)
+    """打印 Markdown 正文与完整 JSON 产物；超长载荷由存储层分片，不在此截断。"""
+    compact_text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    if len(compact_text.encode("utf-8")) > COMPACT_JSON_THRESHOLD_BYTES:
+        json_text = compact_text
+    else:
+        pretty_text = json.dumps(payload, ensure_ascii=False, indent=2)
+        json_text = compact_text if len(pretty_text.encode("utf-8")) > COMPACT_JSON_THRESHOLD_BYTES else pretty_text
+    body = "\n".join(intro)
     print(body + ("\n\n" if body else "") + "```json\n" + json_text + "\n```")
 
 SUSPECT_NAMES = ("clash", "mihomo", "v2ray", "xray", "sing-box", "frpc", "frps", "nps", "npc", "trojan", "ss-local", "shadowsocks", "ngrok")
@@ -221,7 +174,7 @@ payload = {
         {"key": "proxy_env_count", "label": "代理环境变量数", "value": len(proxy_envs), "unit": "", "status": env_st},
     ],
     "checks": [
-        {"id": "proxy.processes", "name": "疑似代理/穿透进程", "category": "security", "status": proc_st, "value": f"{len(suspect_procs)} 个" if not ps_note else "不可得", "detail": ps_note or ("无命中" if not suspect_procs else ", ".join(f"{x['comm']}(pid={x['pid']})" for x in suspect_procs[:8]))},
+        {"id": "proxy.processes", "name": "疑似代理/穿透进程", "category": "security", "status": proc_st, "value": f"{len(suspect_procs)} 个" if not ps_note else "不可得", "detail": ps_note or ("无命中" if not suspect_procs else ", ".join(f"{x['comm']}(pid={x['pid']})" for x in suspect_procs))},
         {"id": "proxy.ports", "name": "常见代理监听端口", "category": "security", "status": port_st, "value": f"{len(open_proxy_ports)} 个" if not port_note else "不可得", "detail": port_note or ("无监听" if not open_proxy_ports else "开放端口：" + ", ".join(x["port"] for x in open_proxy_ports))},
         {"id": "proxy.env", "name": "代理环境变量", "category": "security", "status": env_st, "value": f"{len(proxy_envs)} 个", "detail": "未设置" if not proxy_envs else ", ".join(x["env"] for x in proxy_envs)},
     ],

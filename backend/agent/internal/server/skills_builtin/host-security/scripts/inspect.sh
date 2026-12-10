@@ -25,8 +25,7 @@ import shutil
 import subprocess
 from datetime import datetime, timezone
 
-MAX_PAYLOAD_BYTES = 200 * 1024
-HARD_CAP_BYTES = 256 * 1024
+COMPACT_JSON_THRESHOLD_BYTES = 12 * 1024  # 超过 12 KiB 切换紧凑单行 JSON，兼顾 AI 工具 16 KiB 缓冲；不丢字段
 
 def _env_bool(name, default):
     raw = os.environ.get(name, "").strip().lower()
@@ -152,13 +151,13 @@ def run_rc(cmd, timeout=8):
         return 1, ""
 
 def emit(intro, payload):
-    text = json.dumps(payload, ensure_ascii=False, indent=2)
-    if len(text.encode("utf-8")) > MAX_PAYLOAD_BYTES:
-        payload["findings"] = (payload.get("findings") or [])[:40]
-        text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    if len(text.encode("utf-8")) > HARD_CAP_BYTES:
-        payload["findings"] = (payload.get("findings") or [])[:15]
-        text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    """打印 Markdown 正文与完整 JSON 产物；超长载荷由存储层分片，不在此截断。"""
+    compact_text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    if len(compact_text.encode("utf-8")) > COMPACT_JSON_THRESHOLD_BYTES:
+        text = compact_text
+    else:
+        pretty_text = json.dumps(payload, ensure_ascii=False, indent=2)
+        text = compact_text if len(pretty_text.encode("utf-8")) > COMPACT_JSON_THRESHOLD_BYTES else pretty_text
     print("\n".join(intro) + "\n\n```json\n" + text + "\n```")
 
 findings = []
@@ -209,7 +208,7 @@ for line in ps_out.splitlines():
     m_bin = MINER_BIN_RE.search(low)
     m_arg = MINER_ARG_RE.search(args)
     if m_bin or m_arg:
-        hit_label = m_bin.group(2) if m_bin else (m_arg.group(0)[:48])
+        hit_label = m_bin.group(2) if m_bin else m_arg.group(0)
         reason = f"命中挖矿特征 {hit_label}" if m_bin else f"命中挖矿/载荷参数特征 {hit_label}"
         item = {"category": "mining", "severity": "critical", "pid": pid, "comm": comm, "reason": reason}
         mining_suspects.append(item)
@@ -309,7 +308,7 @@ if nvsmi_prefix:
                     findings.append(item)
                     seen_miner_pids.add(gpid)
     if gpu_high_low_cards and not gpu_miner_found:
-        for idx, gname, gutil, gmem_u, gmem_t, gmem_pct in gpu_high_low_cards[:4]:
+        for idx, gname, gutil, gmem_u, gmem_t, gmem_pct in gpu_high_low_cards:
             item = {
                 "category": "mining",
                 "severity": "warning",
@@ -332,12 +331,10 @@ for root_dir in residual_roots:
         continue
     max_depth = 4 if root_dir.endswith("/opt") else 2
     stack = [(root_dir, 0)]
-    scanned_dirs = 0
-    while stack and len(seen_res_paths) < 8 and scanned_dirs < 120:
+    while stack:
         cur_dir, depth = stack.pop()
-        scanned_dirs += 1
         try:
-            entries = list(os.scandir(cur_dir))[:120]
+            entries = list(os.scandir(cur_dir))
         except Exception:
             continue
         for ent in entries:
@@ -346,11 +343,9 @@ for root_dir in residual_roots:
                     disp = ent.path.replace("/proc/1/root", "") or ent.path
                     if disp not in seen_res_paths:
                         seen_res_paths.add(disp)
-                        item = {"category": "mining", "severity": "warning", "pid": "-", "comm": ent.name[:48], "reason": f"磁盘残留疑似挖矿文件 {disp}"}
+                        item = {"category": "mining", "severity": "warning", "pid": "-", "comm": ent.name, "reason": f"磁盘残留疑似挖矿文件 {disp}"}
                         mining_suspects.append(item)
                         findings.append(item)
-                        if len(seen_res_paths) >= 8:
-                            break
             elif ent.is_dir(follow_symlinks=False) and depth + 1 < max_depth:
                 if root_dir.endswith("/opt") and depth == 0 and ent.name.lower() in PROTECTED_OPT_DIRNAMES:
                     continue
@@ -441,8 +436,8 @@ metrics = [
 ]
 
 checks = [
-    {"id": "sec.mining", "name": "挖矿与异常临时进程扫描", "category": "security", "status": mining_st, "value": f"{len(mining_suspects)} 个", "detail": ps_note or ("未发现挖矿或异常临时进程" if not mining_suspects else "; ".join(f"{x['comm']}(pid={x['pid']}): {x['reason']}" for x in mining_suspects[:6]))},
-    {"id": "sec.proxy", "name": "违规代理与穿透检测", "category": "security", "status": proxy_st, "value": "已跳过" if not CHECK_PROXY else f"{len(proxy_suspects)} 条", "detail": "已按输入参数关闭代理检测" if not CHECK_PROXY else ("未发现违规代理进程或监听端口" if not proxy_suspects else "; ".join(x["reason"] for x in proxy_suspects[:6]))},
+    {"id": "sec.mining", "name": "挖矿与异常临时进程扫描", "category": "security", "status": mining_st, "value": f"{len(mining_suspects)} 个", "detail": ps_note or ("未发现挖矿或异常临时进程" if not mining_suspects else "; ".join(f"{x['comm']}(pid={x['pid']}): {x['reason']}" for x in mining_suspects))},
+    {"id": "sec.proxy", "name": "违规代理与穿透检测", "category": "security", "status": proxy_st, "value": "已跳过" if not CHECK_PROXY else f"{len(proxy_suspects)} 条", "detail": "已按输入参数关闭代理检测" if not CHECK_PROXY else ("未发现违规代理进程或监听端口" if not proxy_suspects else "; ".join(x["reason"] for x in proxy_suspects))},
     {"id": "sec.ssh", "name": "SSH 加固配置基线", "category": "security", "status": ssh_st, "value": f"{len(ssh_issues)} 项缺口", "detail": "未发现 SSH 弱配置或未安装 sshd" if not ssh_issues else "; ".join(x["reason"] for x in ssh_issues)},
     {"id": "sec.updates", "name": "待更新系统补丁", "category": "security", "status": upd_st, "value": "已跳过" if not CHECK_UPDATES else f"{pending_updates} 个", "detail": "已按输入参数关闭补丁检查" if not CHECK_UPDATES else (updates_note or f"当前待更新软件包共 {pending_updates} 个")},
 ]
@@ -474,7 +469,7 @@ payload = {
     "metrics": metrics,
     "checks": checks,
     "charts": charts,
-    "findings": findings[:60],
+    "findings": findings,
 }
 
 intro = [

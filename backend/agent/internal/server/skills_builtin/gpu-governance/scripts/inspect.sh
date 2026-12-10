@@ -25,8 +25,7 @@ import shutil
 import subprocess
 from datetime import datetime, timezone
 
-MAX_PAYLOAD_BYTES = 200 * 1024
-HARD_CAP_BYTES = 256 * 1024
+COMPACT_JSON_THRESHOLD_BYTES = 12 * 1024  # 超过 12 KiB 切换紧凑单行 JSON，兼顾 AI 工具 16 KiB 缓冲；不丢字段
 GPU_MINER_UTIL_MIN = 85.0
 GPU_MINER_MEM_MAX_PCT = 5.0
 GPU_MINER_MEM_MAX_MIB = 512.0
@@ -116,15 +115,13 @@ def parse_int(val):
     return int(round(f)) if f is not None else None
 
 def emit(intro, payload):
-    text = json.dumps(payload, ensure_ascii=False, indent=2)
-    if len(text.encode("utf-8")) > MAX_PAYLOAD_BYTES:
-        payload["gpu_processes"] = (payload.get("gpu_processes") or [])[:20]
-        text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    if len(text.encode("utf-8")) > HARD_CAP_BYTES:
-        payload["gpus"] = (payload.get("gpus") or [])[:16]
-        payload["series"] = (payload.get("series") or [])[:16]
-        payload["gpu_processes"] = []
-        text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    """打印 Markdown 正文与完整 JSON 产物；超长载荷由存储层分片，不在此截断。"""
+    compact_text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    if len(compact_text.encode("utf-8")) > COMPACT_JSON_THRESHOLD_BYTES:
+        text = compact_text
+    else:
+        pretty_text = json.dumps(payload, ensure_ascii=False, indent=2)
+        text = compact_text if len(pretty_text.encode("utf-8")) > COMPACT_JSON_THRESHOLD_BYTES else pretty_text
     print("\n".join(intro) + "\n\n```json\n" + text + "\n```")
 
 prefix, probe_mode = find_nvidia_prefix()
@@ -235,14 +232,14 @@ else:
         anomaly_st = "critical"
         anomaly_val = f"命中矿工进程 {len(miner_gpu_procs)} 个"
         anomaly_detail = "检测到疑似 GPU 挖矿计算进程：" + "；".join(
-            f"{p['process']}(pid={p['pid']}, 显存 {p['used_mib']} MiB)" for p in miner_gpu_procs[:4]
+            f"{p['process']}(pid={p['pid']}, 显存 {p['used_mib']} MiB)" for p in miner_gpu_procs
         )
     elif high_util_low_mem:
         anomaly_st = "warning"
         anomaly_val = f"高算力低显存 {len(high_util_low_mem)} 卡"
         anomaly_detail = "检测到高算力低显存异常（疑似 GPU 挖矿或未登记算力占用，建议核查占卡进程）：" + "；".join(
             f"GPU{g['index']}({g['name']}) 算力 {g['util_percent']:.0f}% / 显存 {g['mem_used_mib']:.0f} MiB({g['mem_percent']:.1f}%)"
-            for g in high_util_low_mem[:4]
+            for g in high_util_low_mem
         )
     else:
         anomaly_st = "pass"
@@ -293,7 +290,6 @@ for g in gpus:
     util = g.get("util_percent")
     if util is not None and util >= 0 and re.match(r"^GPU-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", guuid):
         series.append({"asset_type": "machine", "asset_id": "", "origin": "agent_host", "metric": "gpu", "device_id": guuid, "value": util})
-series = series[:200]
 
 payload = {
     "target": target_identity(),
@@ -310,7 +306,7 @@ payload = {
     "checks": checks,
     "charts": charts,
     "gpus": gpus,
-    "gpu_processes": gpu_procs[:50],
+    "gpu_processes": gpu_procs,
 }
 
 intro = [

@@ -30,9 +30,7 @@ import subprocess
 import zipfile
 from datetime import datetime, timezone
 
-MAX_PAYLOAD_BYTES = 200 * 1024
-HARD_CAP_BYTES = 256 * 1024
-TRIM_LIST_KEYS = ("workloads", "sites", "suggested_tags", "checks")
+COMPACT_JSON_THRESHOLD_BYTES = 12 * 1024  # 超过 12 KiB 切换紧凑单行 JSON，兼顾 AI 工具 16 KiB 缓冲；不丢字段
 
 def _env_bool(name, default):
     raw = os.environ.get(name)
@@ -65,14 +63,14 @@ def run_cmd(cmd, timeout=5):
     except Exception:
         return 1, ""
 
-def sanitize_text(s, limit=180):
+def sanitize_text(s):
+    """仅做凭据脱敏与空白归一，不截断任何事实文本。"""
     if not s:
         return ""
     s = re.sub(r"://[^/\s@]+@", "://***@", s)
     s = re.sub(r"(?i)(--?(?:password|passwd|pass|pwd|secret|token|api[-_]?key|access[-_]?key)[=\s]+)\S+", r"\1***", s)
     s = re.sub(r"(?i)\b((?:password|passwd|secret|token|apikey|api_key)\s*[=:]\s*)\S+", r"\1***", s)
-    s = " ".join(s.split())
-    return s[:limit] + ("..." if len(s) > limit else "")
+    return " ".join(s.split())
 
 def major_minor(ver):
     if not ver or ver == "unknown":
@@ -138,7 +136,7 @@ def add_workload(category, name, version, runtime_stack, run_mode, ports, eviden
     ver = str(version or "unknown").strip() or "unknown"
     dedup = (category, norm_name.lower(), run_mode)
     port_str = ",".join(sorted({str(p) for p in (ports or []) if str(p).isdigit()})) if isinstance(ports, (list, set, tuple)) else str(ports or "")
-    ev = sanitize_text(evidence, 160)
+    ev = sanitize_text(evidence)
     if dedup in workload_seen:
         idx = workload_seen[dedup]
         cur = workloads[idx]
@@ -522,7 +520,7 @@ for pid, comm, args in procs:
         roles.add("app")
         for fw in ("odoo", "vllm", "airflow", "superset", "django", "fastapi", "flask", "celery"):
             if fw in low:
-                add_workload("business_app", fw, "unknown", "python", "process", ports, f"pid={pid} {sanitize_text(args, 90)}",
+                add_workload("business_app", fw, "unknown", "python", "process", ports, f"pid={pid} {sanitize_text(args)}",
                              tag_key="app", tag_val=fw, confidence="medium", source="process")
                 break
 
@@ -606,7 +604,7 @@ def parse_image_ref(image):
     if vm:
         ver = vm.group(1)
     elif tag and tag not in ("latest", "stable", "alpine", "slim", "main", "master"):
-        ver = tag[:20]
+        ver = tag
     return repo, short, ver, tag
 
 container_cli = None
@@ -651,12 +649,12 @@ if SCAN_WEBROOTS:
         if not os.path.isdir(ng_dir):
             continue
         try:
-            for fn in sorted(os.listdir(ng_dir))[:40]:
+            for fn in sorted(os.listdir(ng_dir)):
                 fp = os.path.join(ng_dir, fn)
                 if not os.path.isfile(fp):
                     continue
                 try:
-                    raw = open(fp, "r", encoding="utf-8", errors="replace").read(32768)
+                    raw = open(fp, "r", encoding="utf-8", errors="replace").read()
                 except Exception:
                     continue
                 snames = re.findall(r"^\s*server_name\s+([^;#]+);", raw, re.M)
@@ -674,9 +672,9 @@ if SCAN_WEBROOTS:
                 if domains or proxies:
                     sites.append({
                         "config": fn,
-                        "domains": sorted(set(domains))[:8],
-                        "roots": [r.strip().strip("'\"") for r in roots[:3]],
-                        "upstreams": sorted(set(sanitize_text(p, 60) for p in proxies))[:5],
+                        "domains": sorted(set(domains)),
+                        "roots": [r.strip().strip("'\"") for r in roots],
+                        "upstreams": sorted(set(sanitize_text(p) for p in proxies)),
                     })
         except Exception:
             pass
@@ -685,7 +683,7 @@ if SCAN_WEBROOTS:
         if not os.path.isdir(base_root):
             continue
         try:
-            entries = sorted(os.listdir(base_root))[:30]
+            entries = sorted(os.listdir(base_root))
             for name in entries:
                 p = os.path.join(base_root, name)
                 if os.path.isdir(p) and name not in ("html", "lost+found", "containerd", "cni", "rh"):
@@ -702,7 +700,7 @@ def inspect_app_dir(d):
     wp_ver_file = os.path.join(d, "wp-includes", "version.php")
     if os.path.isfile(wp_ver_file):
         try:
-            txt = open(wp_ver_file, "r", encoding="utf-8", errors="replace").read(4096)
+            txt = open(wp_ver_file, "r", encoding="utf-8", errors="replace").read()
             m = re.search(r"\$wp_version\s*=\s*['\"]([^'\"]+)['\"]", txt)
             ver = m.group(1) if m else "unknown"
             add_workload("business_app", "wordpress", ver, "php", "webroot", [], f"dir={d}",
@@ -718,7 +716,7 @@ def inspect_app_dir(d):
     pkg_json = os.path.join(d, "package.json")
     if os.path.isfile(pkg_json):
         try:
-            data = json.loads(open(pkg_json, "r", encoding="utf-8", errors="replace").read(65536))
+            data = json.loads(open(pkg_json, "r", encoding="utf-8", errors="replace").read())
             if isinstance(data, dict):
                 name = str(data.get("name") or os.path.basename(d)).strip()
                 ver = str(data.get("version") or "unknown").strip()
@@ -743,7 +741,7 @@ def inspect_app_dir(d):
     comp_json = os.path.join(d, "composer.json")
     if os.path.isfile(comp_json):
         try:
-            data = json.loads(open(comp_json, "r", encoding="utf-8", errors="replace").read(65536))
+            data = json.loads(open(comp_json, "r", encoding="utf-8", errors="replace").read())
             if isinstance(data, dict):
                 raw_name = str(data.get("name") or os.path.basename(d)).strip()
                 name = raw_name.split("/")[-1]
@@ -771,7 +769,7 @@ def inspect_app_dir(d):
     pyproj = os.path.join(d, "pyproject.toml")
     if os.path.isfile(pyproj):
         try:
-            txt = open(pyproj, "r", encoding="utf-8", errors="replace").read(32768)
+            txt = open(pyproj, "r", encoding="utf-8", errors="replace").read()
             nm = re.search(r'(?m)^\s*name\s*=\s*["\']([^"\']+)["\']', txt)
             vm = re.search(r'(?m)^\s*version\s*=\s*["\']([^"\']+)["\']', txt)
             if nm:
@@ -785,7 +783,7 @@ def inspect_app_dir(d):
         except Exception:
             pass
 
-for d in sorted(scan_dirs)[:50]:
+for d in sorted(scan_dirs):
     inspect_app_dir(d)
 
 # --- 7. Optional installed-but-idle runtimes ---
@@ -829,7 +827,7 @@ def push_tag(key, val, category, confidence, source, evidence):
         "category": category,
         "confidence": confidence,
         "source": source,
-        "evidence": sanitize_text(evidence, 120),
+        "evidence": sanitize_text(evidence),
     })
 
 # Priority 1: Host roles
@@ -899,7 +897,7 @@ checks = [
         "category": "ops",
         "status": "pass",
         "value": f"{db_count} 个",
-        "detail": "未发现运行中数据库服务" if db_count == 0 else ", ".join(f"{w['name']}({w['version']})" for w in clean_workloads if w["category"] == "database")[:240],
+        "detail": "未发现运行中数据库服务" if db_count == 0 else ", ".join(f"{w['name']}({w['version']})" for w in clean_workloads if w["category"] == "database"),
     },
     {
         "id": "discovery.runtimes",
@@ -907,7 +905,7 @@ checks = [
         "category": "ops",
         "status": "pass",
         "value": f"{rt_count} 种",
-        "detail": "未发现活跃语言运行时（可开启 INCLUDE_INSTALLED_RUNTIMES 盘点已安装环境）" if rt_count == 0 else ", ".join(f"{w['name']}({w['version']})" for w in clean_workloads if w["category"] == "runtime")[:240],
+        "detail": "未发现活跃语言运行时（可开启 INCLUDE_INSTALLED_RUNTIMES 盘点已安装环境）" if rt_count == 0 else ", ".join(f"{w['name']}({w['version']})" for w in clean_workloads if w["category"] == "runtime"),
     },
     {
         "id": "discovery.apps",
@@ -915,7 +913,7 @@ checks = [
         "category": "ops",
         "status": "pass",
         "value": f"{app_count} 个",
-        "detail": "未识别到标准应用清单（可用「AI 深度业务系统语义识别」进一步研判自定义目录）" if app_count == 0 else ", ".join(f"{w['name']}({w['version']})" for w in clean_workloads if w["category"] == "business_app")[:240],
+        "detail": "未识别到标准应用清单（可用「AI 深度业务系统语义识别」进一步研判自定义目录）" if app_count == 0 else ", ".join(f"{w['name']}({w['version']})" for w in clean_workloads if w["category"] == "business_app"),
     },
     {
         "id": "discovery.tags_compliance",
@@ -963,36 +961,23 @@ payload = {
     "metrics": metrics,
     "checks": checks,
     "charts": charts,
-    "workloads": clean_workloads[:120],
+    "workloads": clean_workloads,
     "suggested_tags": suggested_tags,
-    "sites": sites[:40],
+    "sites": sites,
     "coverage_gaps": coverage_gaps,
 }
 
 def _nbytes(obj):
     return len(json.dumps(obj, ensure_ascii=False).encode("utf-8"))
 
-original = _nbytes(payload)
-if original > MAX_PAYLOAD_BYTES:
-    for limit in (40, 15, 5):
-        for k in TRIM_LIST_KEYS:
-            if isinstance(payload.get(k), list) and len(payload[k]) > limit:
-                payload[k] = payload[k][:limit]
-        if _nbytes(payload) <= MAX_PAYLOAD_BYTES:
-            break
-    payload["checks"].append({
-        "id": "output.size",
-        "name": "输出体积保护",
-        "category": "runtime",
-        "status": "warning",
-        "value": f"{original}B",
-        "detail": f"原始产物超过 {MAX_PAYLOAD_BYTES}B，已裁剪超长列表",
-    })
 payload["output_bytes"] = _nbytes(payload)
 
-json_text = json.dumps(payload, ensure_ascii=False, indent=2)
-if len(json_text.encode("utf-8")) > HARD_CAP_BYTES:
-    json_text = json.dumps(payload, ensure_ascii=False)
+compact_text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+if len(compact_text.encode("utf-8")) > COMPACT_JSON_THRESHOLD_BYTES:
+    json_text = compact_text
+else:
+    pretty_text = json.dumps(payload, ensure_ascii=False, indent=2)
+    json_text = compact_text if len(pretty_text.encode("utf-8")) > COMPACT_JSON_THRESHOLD_BYTES else pretty_text
 
 tag_preview = ", ".join("`" + t["tag"] + "`" for t in suggested_tags) if suggested_tags else "暂无"
 intro = [

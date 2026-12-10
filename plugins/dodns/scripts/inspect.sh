@@ -106,8 +106,7 @@ def local_effective_allow_query_denies(conf_text):
                 seen_positive = True
     return denies
 
-MAX_PAYLOAD_BYTES = 200 * 1024
-HARD_CAP_BYTES = 256 * 1024
+COMPACT_JSON_THRESHOLD_BYTES = 12 * 1024  # 超过 12 KiB 切换紧凑单行 JSON，兼顾 AI 工具 16 KiB 缓冲；不丢字段
 
 QTYPE = {"A": 1, "NS": 2, "CNAME": 5, "SOA": 6, "PTR": 12, "MX": 15, "TXT": 16, "AAAA": 28, "AXFR": 252}
 TYPE_NAME = {v: k for k, v in QTYPE.items()}
@@ -212,7 +211,7 @@ def decode_rdata(data, rtype, rdata_offset, rdlen):
             serial = struct.unpack("!I", data[next_off : next_off + 4])[0]
             return f"{mname} {rname} serial={serial}"
         return f"{mname} {rname}"
-    return rdata.hex()[:64]
+    return rdata.hex()
 
 def build_dns_query(name, qtype="A", rd=True):
     txid = random.randrange(65536)
@@ -257,7 +256,7 @@ def udp_dns_query(server, name, qtype="A", port=53, rd=True, timeout=2.5):
         parsed["latency_ms"] = round((time.time() - t0) * 1000.0, 1)
         return parsed, ""
     except Exception as e:
-        return None, str(e)[:160]
+        return None, str(e)
     finally:
         sock.close()
 
@@ -283,7 +282,7 @@ def tcp_axfr_probe(server, zone, port=53, timeout=2.5):
         exposed = parsed["rcode"] == 0 and parsed["ancount"] > 0
         return exposed, f"rcode={parsed['rcode']} answers={parsed['ancount']}"
     except Exception as e:
-        return False, str(e)[:120]
+        return False, str(e)
     finally:
         sock.close()
 
@@ -306,7 +305,7 @@ def discover_system_resolvers():
                             resolvers.append((toks[1], 53))
         except Exception:
             pass
-    return resolvers[:2]
+    return resolvers
 
 def discover_local_bind_zones():
     zones = []
@@ -348,18 +347,16 @@ def discover_local_bind_zones():
         if base and base not in seen:
             seen.add(base)
             zones.append({"zone": base, "file": zpath, "is_rpz": base in rpz_names or bname.startswith("db.rpz")})
-    return zones[:24]
+    return zones
 
 def emit(intro, payload):
-    text = json.dumps(payload, ensure_ascii=False, indent=2)
-    if len(text.encode("utf-8")) > MAX_PAYLOAD_BYTES:
-        payload["resources"] = (payload.get("resources") or [])[:30]
-        payload["findings"] = (payload.get("findings") or [])[:30]
-        text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    if len(text.encode("utf-8")) > HARD_CAP_BYTES:
-        payload["resources"] = (payload.get("resources") or [])[:12]
-        payload["findings"] = (payload.get("findings") or [])[:12]
-        text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    """打印 Markdown 正文与完整 JSON 产物；超长载荷由存储层分片，不在此截断。"""
+    compact_text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    if len(compact_text.encode("utf-8")) > COMPACT_JSON_THRESHOLD_BYTES:
+        text = compact_text
+    else:
+        pretty_text = json.dumps(payload, ensure_ascii=False, indent=2)
+        text = compact_text if len(pretty_text.encode("utf-8")) > COMPACT_JSON_THRESHOLD_BYTES else pretty_text
     print("\n".join(intro) + "\n\n```json\n" + text + "\n```")
 
 checks = []
@@ -382,13 +379,13 @@ if listener_tool == "ss":
     if rc == 0:
         for line in out.splitlines():
             if re.search(r":(53|5353)\b", line):
-                dns_ports.append(line.strip()[:120])
+                dns_ports.append(line.strip())
 elif listener_tool == "netstat":
     rc, out = run_rc(["netstat", "-lnup"])
     if rc == 0:
         for line in out.splitlines():
             if re.search(r":(53|5353)\b", line):
-                dns_ports.append(line.strip()[:120])
+                dns_ports.append(line.strip())
 
 local_bind_zones = discover_local_bind_zones() if QUERY_SCOPE != "catalog_only" else []
 has_bind_conf = os.path.isfile(os.path.join(os.environ.get("DOOPS_DNS_BIND_DIR", "/etc/bind"), "named.conf"))
@@ -402,7 +399,7 @@ if QUERY_SCOPE != "catalog_only":
             "category": "availability",
             "status": "pass",
             "value": f"{len(dns_ports)} 监听 / {len(local_bind_zones)} Zone",
-            "detail": "; ".join(dns_ports[:4]) if dns_ports else f"发现 {len(local_bind_zones)} 个本机 BIND Zone 定义",
+            "detail": "; ".join(dns_ports) if dns_ports else f"发现 {len(local_bind_zones)} 个本机 BIND Zone 定义",
         })
     else:
         checks.append({
@@ -426,11 +423,11 @@ if QUERY_SCOPE != "catalog_only":
                     "root_cause": "bind-config-invalid",
                     "title": "BIND 主配置语法校验失败",
                     "asset": "named.conf",
-                    "evidence": out[:200] or f"named-checkconf rc={rc}",
+                    "evidence": out or f"named-checkconf rc={rc}",
                     "recommendation": "执行 named-checkconf 定位语法错误并先修复后再 reload。",
                     "priority": "P1",
                 })
-            checks.append({"id": "dns.bind.checkconf", "name": "BIND 主配置语法", "category": "config", "status": st, "value": "valid" if rc == 0 else "invalid", "detail": out[:200] or "named-checkconf 通过"})
+            checks.append({"id": "dns.bind.checkconf", "name": "BIND 主配置语法", "category": "config", "status": st, "value": "valid" if rc == 0 else "invalid", "detail": out or "named-checkconf 通过"})
         else:
             coverage_gaps.append({"module": "named-checkconf", "reason": "目标未安装 bind9utils (named-checkconf)", "impact": "未对本机 named.conf 执行静态语法校验"})
 
@@ -446,7 +443,7 @@ if QUERY_SCOPE != "catalog_only":
                     "root_cause": "bind-zone-invalid",
                     "title": f"Zone {zname} 语法校验失败",
                     "asset": zname,
-                    "evidence": out[:200] or f"named-checkzone rc={rc}",
+                    "evidence": out or f"named-checkzone rc={rc}",
                     "recommendation": "核对 SOA/记录格式并在重载前通过 named-checkzone 校验。",
                     "priority": "P1",
                 })
@@ -463,11 +460,11 @@ if QUERY_SCOPE != "catalog_only":
                     "root_cause": "unbound-config-invalid",
                     "title": "Unbound 递归器配置语法校验失败",
                     "asset": "/etc/unbound/unbound.conf",
-                    "evidence": out[:200],
+                    "evidence": out,
                     "recommendation": "运行 unbound-checkconf 修复配置并确保仅监听私有地址。",
                     "priority": "P1",
                 })
-            checks.append({"id": "dns.unbound.checkconf", "name": "Unbound 配置语法", "category": "config", "status": st, "value": "valid" if rc == 0 else "invalid", "detail": out[:200] or "unbound-checkconf 通过"})
+            checks.append({"id": "dns.unbound.checkconf", "name": "Unbound 配置语法", "category": "config", "status": st, "value": "valid" if rc == 0 else "invalid", "detail": out or "unbound-checkconf 通过"})
         else:
             coverage_gaps.append({"module": "unbound-checkconf", "reason": "目标未安装 unbound-checkconf", "impact": "未校验 /etc/unbound/unbound.conf"})
 
@@ -564,7 +561,7 @@ if CHECK_OPEN_RECURSION and QUERY_SCOPE != "catalog_only" and (local_dns_target 
 
 auth_zones = [z for z in local_bind_zones if not z.get("is_rpz")]
 if CHECK_AXFR and local_dns_target and auth_zones:
-    for z in auth_zones[:8]:
+    for z in auth_zones:
         exposed, detail = tcp_axfr_probe(local_dns_target[0], z["zone"], port=local_dns_target[1])
         if exposed:
             axfr_exposed_hits += 1
@@ -723,7 +720,7 @@ if not probe_targets:
     })
 else:
     srv_host, srv_port = local_dns_target if local_dns_target else (resolvers[0] if resolvers else ("", 0))
-    for dom, kind in probe_targets[:24]:
+    for dom, kind in probe_targets:
         lat_ms = 0.0
         ans_text = ""
         err = ""
@@ -734,7 +731,7 @@ else:
             if resp is not None:
                 lat_ms = resp["latency_ms"]
                 latencies.append(lat_ms)
-                vals = [a["value"] for a in resp["answers"][:3]]
+                vals = [a["value"] for a in resp["answers"]]
                 ans_text = ", ".join(vals) if vals else f"RCODE={resp['rcode']} (无 A 记录)"
                 if resp["rcode"] != 0:
                     st = "critical"
@@ -763,7 +760,7 @@ else:
                     })
             else:
                 st = "critical"
-                ans_text = f"超时/失败: {err[:60]}"
+                ans_text = f"超时/失败: {err}"
                 query_failed_hits += 1
                 findings.append({
                     "id": f"DNS-QRY-{query_failed_hits:03d}",
@@ -781,14 +778,14 @@ else:
                 infos = socket.getaddrinfo(dom, None, proto=socket.IPPROTO_TCP)
                 lat_ms = round((time.time() - t0) * 1000.0, 1)
                 latencies.append(lat_ms)
-                ips = sorted({i[4][0] for i in infos})[:3]
+                ips = sorted({i[4][0] for i in infos})
                 ans_text = ", ".join(ips)
                 if lat_ms >= LATENCY_WARN_MS:
                     st = "warning"
             except Exception as e:
                 lat_ms = round((time.time() - t0) * 1000.0, 1)
                 st = "critical"
-                ans_text = str(e)[:80]
+                ans_text = str(e)
                 query_failed_hits += 1
         resources.append({
             "name": dom,
@@ -824,7 +821,7 @@ if alidns_cred_file:
                 "category": "security",
                 "status": "pass" if (has_id and has_sec) else "warning",
                 "value": "已就绪" if (has_id and has_sec) else "缺少必要键",
-                "detail": f"运行时 0600 凭据文件已物化，键名：{', '.join(key_names[:6]) or '空'}（值不回显）",
+                "detail": f"运行时 0600 凭据文件已物化，键名：{', '.join(key_names) or '空'}（值不回显）",
             })
         else:
             checks.append({

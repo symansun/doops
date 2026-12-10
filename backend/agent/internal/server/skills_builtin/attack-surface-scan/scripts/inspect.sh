@@ -30,9 +30,8 @@ import urllib.request
 from datetime import datetime, timezone
 from urllib.parse import urljoin, urlparse
 
-MAX_PAYLOAD_BYTES = 200 * 1024
-HARD_CAP_BYTES = 256 * 1024
-MAX_REQUEST_BUDGET = 140
+COMPACT_JSON_THRESHOLD_BYTES = 12 * 1024  # 超过 12 KiB 切换紧凑单行 JSON，兼顾 AI 工具 16 KiB 缓冲；不丢字段
+MAX_REQUEST_BUDGET = 140  # 低速只读探针预算：防止对第三方站点形成压力，命中时显式记录 coverage_gaps
 
 def _env_bool(name, default):
     raw = os.environ.get(name, "").strip().lower()
@@ -51,7 +50,6 @@ CHECK_HEADERS = _env_bool("DOOPS_INPUT_CHECK_SECURITY_HEADERS", True)
 CHECK_PATHS = _env_bool("DOOPS_INPUT_CHECK_SENSITIVE_PATHS", True)
 DETECT_LOGIN = _env_bool("DOOPS_INPUT_DETECT_LOGIN_SURFACES", True)
 DELAY_MS = _env_int("DOOPS_INPUT_REQUEST_DELAY_MS", 400, 50, 3000)
-MAX_URLS = _env_int("DOOPS_INPUT_MAX_URLS", 12, 1, 12)
 RUN_OPTIONAL_NUCLEI = _env_bool("DOOPS_INPUT_RUN_OPTIONAL_NUCLEI", False)
 
 URL_CRED_RE = re.compile(r"://[^/@]*@")
@@ -138,19 +136,17 @@ def fetch_http(url, timeout=6.0):
             "body_hash": "",
             "content_type": "",
             "latency_ms": round((time.time() - t0) * 1000.0, 1),
-            "error": redact_url(str(e))[:160],
+            "error": redact_url(str(e)),
         }
 
 def emit(intro, payload):
-    text = json.dumps(payload, ensure_ascii=False, indent=2)
-    if len(text.encode("utf-8")) > MAX_PAYLOAD_BYTES:
-        payload["findings"] = (payload.get("findings") or [])[:40]
-        payload["resources"] = (payload.get("resources") or [])[:20]
-        text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    if len(text.encode("utf-8")) > HARD_CAP_BYTES:
-        payload["findings"] = (payload.get("findings") or [])[:15]
-        payload["resources"] = (payload.get("resources") or [])[:10]
-        text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    """打印 Markdown 正文与完整 JSON 产物；超长载荷由存储层分片，不在此截断。"""
+    compact_text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    if len(compact_text.encode("utf-8")) > COMPACT_JSON_THRESHOLD_BYTES:
+        text = compact_text
+    else:
+        pretty_text = json.dumps(payload, ensure_ascii=False, indent=2)
+        text = compact_text if len(pretty_text.encode("utf-8")) > COMPACT_JSON_THRESHOLD_BYTES else pretty_text
     print("\n".join(intro) + "\n\n```json\n" + text + "\n```")
 
 raw_urls = [u.strip() for u in os.environ.get("DOOPS_INSPECT_URLS", "").split(",") if u.strip()]
@@ -159,7 +155,6 @@ for u in raw_urls:
     p = urlparse(u)
     if p.scheme in ("http", "https") and p.hostname and p.username is None and p.password is None:
         urls.append(u)
-urls = urls[:MAX_URLS]
 
 checks = []
 findings = []
@@ -270,16 +265,16 @@ else:
                 "id": f"SURF-VER-{banner_leak_total:03d}",
                 "severity": "low",
                 "root_cause": "server-version-banner",
-                "title": f"响应头暴露服务端精确版本号（{banner[:48]}）",
+                "title": f"响应头暴露服务端精确版本号（{banner}）",
                 "asset": safe_u,
-                "evidence": f"server/x-powered-by={banner[:64]}",
+                "evidence": f"server/x-powered-by={banner}",
                 "recommendation": "在 Nginx 配置 server_tokens off 并移除 X-Powered-By 头。",
                 "priority": "P3",
             })
 
         if DETECT_LOGIN:
             tm = TITLE_RE.search(root_res["body"])
-            title_txt = re.sub(r"\s+", " ", tm.group(1)).strip()[:80] if tm else ""
+            title_txt = re.sub(r"\s+", " ", tm.group(1)).strip() if tm else ""
             if LOGIN_RE.search(title_txt) or LOGIN_RE.search(root_res["body"][:2048]):
                 login_surfaces_total += 1
                 findings.append({
@@ -322,7 +317,7 @@ else:
                         "root_cause": rule_name,
                         "title": f"疑似敏感路径公开暴露：{path}",
                         "asset": redact_url(probe_url),
-                        "evidence": f"HTTP {res['status']}; rule={rule_name}; content_type={res['content_type'][:40] or 'unknown'} (已抑制响应正文防凭据泄露)",
+                        "evidence": f"HTTP {res['status']}; rule={rule_name}; content_type={res['content_type'] or 'unknown'} (已抑制响应正文防凭据泄露)",
                         "recommendation": f"立即在网关/Nginx 层阻断 {path} 访问，并核查是否需要轮换可能泄露的凭据。",
                         "priority": "P1",
                     })
@@ -333,7 +328,7 @@ else:
             "status_code": root_res["status"],
             "missing_headers": site_missing,
             "exposed_paths": site_exposed,
-            "server_banner": banner[:36],
+            "server_banner": banner,
             "status": site_status,
         })
         checks.append({
@@ -342,7 +337,7 @@ else:
             "category": "security",
             "status": site_status,
             "value": f"HTTP {root_res['status']} · 缺头 {site_missing} · 暴露 {site_exposed}",
-            "detail": f"指纹={banner[:32]}，已发低速只读探针（总预算 {requests_sent}/{MAX_REQUEST_BUDGET}）",
+            "detail": f"指纹={banner}，已发低速只读探针（总预算 {requests_sent}/{MAX_REQUEST_BUDGET}）",
         })
 
 risk_total = exposed_paths_total + unreachable_sites + missing_csp_sites + banner_leak_total + (1 if missing_headers_total > missing_csp_sites else 0)

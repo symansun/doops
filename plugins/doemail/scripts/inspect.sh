@@ -29,8 +29,7 @@ import struct
 import subprocess
 from datetime import datetime, timezone
 
-MAX_PAYLOAD_BYTES = 200 * 1024
-HARD_CAP_BYTES = 256 * 1024
+COMPACT_JSON_THRESHOLD_BYTES = 12 * 1024  # 超过 12 KiB 切换紧凑单行 JSON，兼顾 AI 工具 16 KiB 缓冲；不丢字段
 QTYPE = {"A": 1, "NS": 2, "CNAME": 5, "PTR": 12, "MX": 15, "TXT": 16}
 
 def _env_bool(name, default):
@@ -187,18 +186,16 @@ def probe_tcp(host, port, use_tls=False, timeout=2.5):
                     days = round((exp - datetime.now(timezone.utc)).total_seconds() / 86400.0, 1)
                 return True, days, ""
     except Exception as e:
-        return False, None, str(e)[:120]
+        return False, None, str(e)
 
 def emit(intro, payload):
-    text = json.dumps(payload, ensure_ascii=False, indent=2)
-    if len(text.encode("utf-8")) > MAX_PAYLOAD_BYTES:
-        payload["resources"] = (payload.get("resources") or [])[:25]
-        payload["findings"] = (payload.get("findings") or [])[:25]
-        text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    if len(text.encode("utf-8")) > HARD_CAP_BYTES:
-        payload["resources"] = (payload.get("resources") or [])[:12]
-        payload["findings"] = (payload.get("findings") or [])[:12]
-        text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    """打印 Markdown 正文与完整 JSON 产物；超长载荷由存储层分片，不在此截断。"""
+    compact_text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    if len(compact_text.encode("utf-8")) > COMPACT_JSON_THRESHOLD_BYTES:
+        text = compact_text
+    else:
+        pretty_text = json.dumps(payload, ensure_ascii=False, indent=2)
+        text = compact_text if len(pretty_text.encode("utf-8")) > COMPACT_JSON_THRESHOLD_BYTES else pretty_text
     print("\n".join(intro) + "\n\n```json\n" + text + "\n```")
 
 checks = []
@@ -244,7 +241,7 @@ if CHECK_K8S:
                 if not mail_pods:
                     coverage_gaps.append({"module": "k8s-mail-runtime", "reason": "集群中未发现 mailserver 相关 Pod", "impact": "跳过 K8s 邮件工作负载检查"})
                 else:
-                    for p in mail_pods[:12]:
+                    for p in mail_pods:
                         meta = p.get("metadata", {})
                         ns, name = meta.get("namespace", ""), meta.get("name", "")
                         phase = p.get("status", {}).get("phase", "Unknown")
@@ -285,7 +282,7 @@ if CHECK_K8S:
                                     })
                                 resources.append({"name": f"{ns}/{pname}", "kind": "K8s PVC", "detail": f"phase={pphase}", "status": "pass" if pphase == "Bound" else "critical"})
             except Exception as e:
-                coverage_gaps.append({"module": "k8s-mail-runtime", "reason": f"解析 kubectl 输出失败：{str(e)[:80]}", "impact": "未完成 K8s 邮件运行时解析"})
+                coverage_gaps.append({"module": "k8s-mail-runtime", "reason": f"解析 kubectl 输出失败：{str(e)}", "impact": "未完成 K8s 邮件运行时解析"})
         else:
             coverage_gaps.append({"module": "k8s-mail-runtime", "reason": "目标未连通 Kubernetes API", "impact": "跳过 K8s Pod/PVC 邮件运行时检查"})
     else:
@@ -300,7 +297,7 @@ for raw in catalog_mail_domains + discovered_domains + [extract_base_domain(d) f
     if raw and raw not in seen:
         seen.add(raw)
         domains.append(raw)
-domains = domains[:12]
+domains = domains
 
 # 2. Mail domain DNS auth checks (MX / SPF / DMARC / DKIM)
 res_host, res_port = get_resolver()
@@ -352,7 +349,7 @@ if CHECK_DNS_AUTH:
 test_mail_host = os.environ.get("DOOPS_MAIL_TEST_HOST", "").strip()
 if test_mail_host:
     mx_hosts.insert(0, test_mail_host)
-mx_hosts = list(dict.fromkeys([h for h in mx_hosts if h]))[:4]
+mx_hosts = list(dict.fromkeys([h for h in mx_hosts if h]))
 
 if CHECK_SMTP_IMAPS:
     if not mx_hosts:
@@ -381,7 +378,7 @@ if CHECK_SMTP_IMAPS:
                 checks.append({"id": f"mail.port.{host}.{port}", "name": f"{label} 探活 {host}:{port}", "category": "availability", "status": st, "value": "可达" if ok else "不可达", "detail": detail})
 
 if not checks:
-    gap_summary = "；".join(f"{g['module']}: {g['reason']}" for g in coverage_gaps[:3]) or "当前目标未发现 K8s 邮件运行时或已登记邮件域"
+    gap_summary = "；".join(f"{g['module']}: {g['reason']}" for g in coverage_gaps) or "当前目标未发现 K8s 邮件运行时或已登记邮件域"
     checks.append({
         "id": "mail.scope",
         "name": "邮件服务巡检覆盖范围",
