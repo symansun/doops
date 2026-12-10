@@ -188,7 +188,7 @@ export function renderFormalInspectionReportHtml(input: FormalReportInput): stri
     .map(
       (tbl) => `<section class="card"><h2>${escapeHtml(tbl.title)}（共 ${tbl.rows.length} 项）</h2>
       <table><thead><tr>${tbl.columns.map((c) => `<th>${escapeHtml(c.label)}</th>`).join("")}</tr></thead><tbody>
-      ${tbl.rows.slice(0, 60).map((row) => `<tr>${tbl.columns.map((c) => `<td class="mono small">${escapeHtml(row[c.key])}</td>`).join("")}</tr>`).join("")}
+      ${tbl.rows.map((row) => `<tr>${tbl.columns.map((c) => `<td class="mono small">${escapeHtml(row[c.key])}</td>`).join("")}</tr>`).join("")}
       </tbody></table></section>`,
     )
     .join("")
