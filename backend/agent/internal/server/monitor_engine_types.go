@@ -360,12 +360,10 @@ func sanitizeMonitorEvidence(in map[string]any) map[string]any {
 	if err != nil {
 		return nil
 	}
-	// Redact any accidental secret material before persisting.
-	clean := normalizeUTF8ForStore(sanitizeSecretText(string(raw)))
-	if len(clean) > 32768 {
-		clean = truncateUTF8Bytes(clean, 32768)
-		return map[string]any{"truncated": true, "preview": clean}
-	}
+	// Redact any accidental secret material before persisting. Evidence is part
+	// of the run record and is stored in full; the SQL/MySQL evidence and
+	// snapshot detail columns are MEDIUMTEXT so no size cap is needed here.
+	clean := normalizeUTF8ForStore(redactSecretText(string(raw)))
 	var out map[string]any
 	if json.Unmarshal([]byte(clean), &out) != nil {
 		return map[string]any{"redacted_text": clean}

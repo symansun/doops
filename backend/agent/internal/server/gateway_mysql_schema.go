@@ -1070,6 +1070,10 @@ var gatewayMySQLMigrationWideColumns = []gatewayMySQLMigrationWideColumn{
 	{table: "audit_events", column: "correlation_id", minChars: gatewayMySQLWideVarcharWidth, definition: "VARCHAR(191) NOT NULL DEFAULT ''"},
 	{table: "detached_tasks", column: "session", minChars: gatewayMySQLWideVarcharWidth, definition: "VARCHAR(191) NOT NULL"},
 	{table: "inventory_import_attempts", column: "receipt", minChars: gatewayMySQLMediumTextChars, definition: "MEDIUMTEXT NOT NULL"},
+	// Monitor run evidence and snapshot details are complete run records; widen
+	// them so a future larger payload is never silently cut at MySQL's 64 KiB TEXT.
+	{table: "monitor_run_items", column: "evidence_json", minChars: gatewayMySQLMediumTextChars, definition: "MEDIUMTEXT NOT NULL"},
+	{table: "monitor_resource_snapshots", column: "details_json", minChars: gatewayMySQLMediumTextChars, definition: "MEDIUMTEXT NOT NULL"},
 }
 
 // gatewayMySQLWidenMigrationColumns upgrades already-installed MySQL schemas to

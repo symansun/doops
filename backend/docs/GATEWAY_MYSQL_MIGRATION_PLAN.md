@@ -1131,3 +1131,5 @@ D17 定的五条判据全部在同一个构建上取证通过，MySQL 存储后�
 4. **`store audit-scrub` MySQL 5.7 兼容**：将 SQL 预过滤 `REGEXP` 从 `(?i)[a-z]...`（MySQL 5.7 报 `ERROR 1139`）改为 POSIX ERE/ICU 双兼容的 `[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]"<>]+`，并消除运维手册 §7.1 矛盾表述。
 
 - Agent 侧 DOOPS_WORKSPACE_ROOT 默认是 /root/ws（容器内可写）；开发机上不设它会得到 target_manifest_snapshot_write_failed，这是环境路径问题，不是后端缺陷——本轮第一次真机巡检就撞上，设了工作区根后立刻通过。
+
+巡检运行记录去上限（续）：`monitor_run_items.evidence_json` 与 `monitor_resource_snapshots.details_json` 改为 `MEDIUMTEXT`，并加入 `gatewayMySQLWidenMigrationColumns` 的幂等补宽清单。`sanitizeMonitorEvidence` 不再把超过 32 KiB 的证据替换为 `{truncated, preview}`，而是完整脱敏后保存；证据本身属于运行记录，不允许因体积被裁剪。

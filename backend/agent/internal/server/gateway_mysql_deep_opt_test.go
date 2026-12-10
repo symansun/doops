@@ -65,20 +65,18 @@ func TestTruncateUTF8BytesNeverSplitsRunes(t *testing.T) {
 		t.Fatalf("terminal exceeded limit: %d > %d", len(row.terminal), executionRecordTerminalLimit)
 	}
 
-	// Verify sanitizeArtifact and sanitizeMonitorEvidence keep valid UTF-8 on oversized Chinese text.
-	// Artifacts are stored in full; only storage backends shard them.
+	// Artefacts and monitor evidence are stored in full; only storage backends
+	// shard or widen columns, never the sanitizers.
 	fullArt := strings.Repeat("巡", monitorArtifactStorageChunkBytes/3+10)
 	art := sanitizeArtifact(fullArt)
 	if !utf8.ValidString(art) || art != fullArt {
 		t.Fatalf("sanitizeArtifact must keep the full payload: valid=%v len=%d/%d", utf8.ValidString(art), len(art), len(fullArt))
 	}
-	ev := sanitizeMonitorEvidence(map[string]any{"msg": strings.Repeat("警", 12000)})
-	evText, _ := ev["preview"].(string)
-	if evText == "" {
-		evText, _ = ev["redacted_text"].(string)
-	}
-	if !utf8.ValidString(evText) || len(evText) > 32768 || evText == "" {
-		t.Fatalf("sanitizeMonitorEvidence output invalid: valid=%v len=%d ev=%+v", utf8.ValidString(evText), len(evText), ev)
+	fullEv := strings.Repeat("警", 12000)
+	ev := sanitizeMonitorEvidence(map[string]any{"msg": fullEv})
+	evText, _ := ev["msg"].(string)
+	if !utf8.ValidString(evText) || evText != fullEv {
+		t.Fatalf("sanitizeMonitorEvidence must keep the full payload: valid=%v len=%d/%d ev=%+v", utf8.ValidString(evText), len(evText), len(fullEv), ev)
 	}
 }
 

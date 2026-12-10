@@ -160,7 +160,7 @@ CREATE TABLE monitor_run_items (
     duration_ms BIGINT NOT NULL DEFAULT 0,
     metrics_json TEXT NOT NULL,
     checks_json TEXT NOT NULL,
-    evidence_json TEXT NOT NULL,
+    evidence_json MEDIUMTEXT NOT NULL,
     artifact_format VARCHAR(32) NOT NULL DEFAULT '',
     artifact_markdown TEXT NOT NULL,
     artifact_json TEXT NOT NULL,
@@ -207,7 +207,7 @@ CREATE TABLE monitor_resource_snapshots (
     os_info TEXT NOT NULL,
     kernel_info TEXT NOT NULL,
     tags_json TEXT NOT NULL,
-    details_json TEXT NOT NULL,
+    details_json MEDIUMTEXT NOT NULL,
     KEY idx_monitor_snapshots_latest (cluster, instance, asset_kind, asset_id, collected_at_ms DESC),
     KEY idx_monitor_snapshots_time (collected_at_ms DESC)
 ) ENGINE=InnoDB;
