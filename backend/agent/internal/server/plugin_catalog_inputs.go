@@ -33,7 +33,7 @@ var catalogInputRegistry = map[string]catalogInputSpec{
 		Key:         "website_urls",
 		EnvVar:      "DOOPS_INSPECT_URLS",
 		EvidenceKey: "inspect_urls_count",
-		MaxItems:    12,
+		MaxItems:    0, // 0 = 全部：巡检不得因输入条数上限漏掉已登记端点
 		SourceKind:  "website",
 		Extract:     extractCatalogWebsiteURL,
 	},
@@ -332,7 +332,7 @@ func (h *GatewayHub) queryCatalogSpecsForTarget(
 			}
 			seen[val] = true
 			vals = append(vals, val)
-			if len(vals) >= spec.MaxItems {
+			if spec.MaxItems > 0 && len(vals) >= spec.MaxItems {
 				break
 			}
 		}

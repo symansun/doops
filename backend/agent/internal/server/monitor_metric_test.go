@@ -1678,3 +1678,27 @@ esac
 		t.Fatalf("unexpected scoped pod_usage: %+v", payload.PodUsage)
 	}
 }
+
+// Inspection inputs come from the asset catalog and must not be capped: all
+// registered website endpoints reach inspect-app-web.
+func TestWebsiteCatalogInputsAreUncapped(t *testing.T) {
+	store, _ := openMetricTestStore(t)
+	hub := NewGatewayHub(store, GatewayHubOptions{})
+	for i := 0; i < 20; i++ {
+		name := fmt.Sprintf("site-%02d", i)
+		details := fmt.Sprintf(`{"scheme":"https","domain":"%s.example.edu","path":"/health"}`, name)
+		if _, err := store.db.Exec(
+			`INSERT INTO inventory_resource_catalog(id,kind,cluster,instance,created_by,name,environment,details,identity_key,revision) VALUES(?,'website','prod','web-01','admin',?,'prod',?,?,1)`,
+			"row-"+name, name, details, name,
+		); err != nil {
+			t.Fatalf("seed %s: %v", name, err)
+		}
+	}
+	env, counts := hub.resolveCatalogInputsForTarget(context.Background(), "prod", "web-01", []string{"website_urls"})
+	if counts["inspect_urls_count"] != 20 {
+		t.Fatalf("inspect_urls_count = %d, want 20", counts["inspect_urls_count"])
+	}
+	if got := len(strings.Split(env["DOOPS_INSPECT_URLS"], ",")); got != 20 {
+		t.Fatalf("DOOPS_INSPECT_URLS entries = %d, want 20", got)
+	}
+}

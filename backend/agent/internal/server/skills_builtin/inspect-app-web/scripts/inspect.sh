@@ -29,16 +29,14 @@ import socket
 import ssl
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 import urllib.request
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
 
-MAX_PAYLOAD_BYTES = 200 * 1024  # spec L28 单条产物硬上限 256 KiB，预留保护余量
-HARD_CAP_BYTES = 256 * 1024  # spec L28 单条产物硬上限（整条 stdout，含 Markdown 正文）
 APP_CLOCK_WARN_SEC = 30.0
 APP_CLOCK_CRIT_SEC = 60.0
-TRIM_LIST_KEYS = ("listeners", "endpoints", "checks", "series")
 
 def _target_identity():
     """消费平台注入的目标身份（monitor_engine_runner.go:938-953）；缺失时保持 null，不编造。"""
@@ -51,65 +49,17 @@ def _nbytes(obj):
     return len(json.dumps(obj, ensure_ascii=False).encode("utf-8"))
 
 def finish(payload):
-    """保证单条产物 <= MAX_PAYLOAD_BYTES；发生裁剪时追加 output.size 检查项（真实反映）。"""
-    for c in payload.get("checks") or []:
-        if isinstance(c.get("detail"), str) and len(c["detail"]) > 600:
-            c["detail"] = c["detail"][:600] + "...(已截断)"
-    original = _nbytes(payload)
-    if original <= MAX_PAYLOAD_BYTES:
-        payload["output_bytes"] = _nbytes(payload)
-        return payload
-    for limit in (50, 10, 5):
-        for k in TRIM_LIST_KEYS:
-            v = payload.get(k)
-            if isinstance(v, list) and len(v) > limit:
-                payload[k] = v[:limit]
-        if _nbytes(payload) <= MAX_PAYLOAD_BYTES:
-            break
-    if _nbytes(payload) > MAX_PAYLOAD_BYTES:
-        for k in TRIM_LIST_KEYS:
-            if isinstance(payload.get(k), list) and k != "charts":
-                payload[k] = []
-        if _nbytes(payload) > MAX_PAYLOAD_BYTES:
-            payload["charts"] = []
-            payload["checks"] = (payload.get("checks") or [])[:20]
-            for c in payload["checks"]:
-                c["detail"] = (c.get("detail") or "")[:120]
-            payload["metrics"] = (payload.get("metrics") or [])[:20]
-    payload.setdefault("checks", []).append({
-        "id": "output.size",
-        "name": "输出体积保护",
-        "category": "runtime",
-        "status": "warning",
-        "value": "%dB" % original,
-        "detail": "载荷超过 %d 字节保护阈值，非必需列表已裁剪；原始 %d 字节" % (MAX_PAYLOAD_BYTES, original),
-    })
+    """完整返回采集结果：不做 top-N、不截断正文、不按体积裁剪列表。"""
     payload["output_bytes"] = _nbytes(payload)
     return payload
 
 
 def emit(intro, payload):
-    """打印 Markdown 正文与 JSON 代码块；整条产物受 HARD_CAP_BYTES 约束（正文超长时截断，JSON 始终完整合法）。"""
+    """打印 Markdown 正文与完整 JSON 产物；超长载荷由存储层分片，不在此截断。"""
     json_text = json.dumps(payload, ensure_ascii=False, indent=2)
-    if len(json_text.encode("utf-8")) > HARD_CAP_BYTES:
-        json_text = json.dumps(payload, ensure_ascii=False)
-    marker = "...(正文超长已截断)"
-    budget = HARD_CAP_BYTES - len(json_text.encode("utf-8")) - 14
-    kept, used = [], 0
-    for line in intro:
-        cost = len(line.encode("utf-8")) + (1 if kept else 0)
-        if used + cost > budget:
-            break
-        kept.append(line)
-        used += cost
-    if len(kept) < len(intro):
-        if used + len(marker.encode("utf-8")) + 1 <= budget:
-            kept.append(marker)
-        elif len(marker.encode("utf-8")) <= budget:
-            kept = [marker]
-        else:
-            kept = []
-    body = "\n".join(kept)
+    if _nbytes(payload) > 12 * 1024:
+        json_text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    body = "\n".join(intro)
     print(body + ("\n\n" if body else "") + "```json\n" + json_text + "\n```")
 
 def run(cmd, timeout=8):
@@ -172,7 +122,7 @@ if listener_tool == "ss":
             if len(cols) >= 4:
                 listeners.append({"state": cols[0], "local_address": cols[3]})
     else:
-        listener_note = "ss 执行失败：%s" % out[:160]
+        listener_note = "ss 执行失败：%s" % out
 elif listener_tool == "netstat":
     rc, out = run(["netstat", "-tln"])
     if rc == 0:
@@ -182,7 +132,7 @@ elif listener_tool == "netstat":
                 if len(cols) >= 4:
                     listeners.append({"state": "LISTEN", "local_address": cols[3]})
     else:
-        listener_note = "netstat 执行失败：%s" % out[:160]
+        listener_note = "netstat 执行失败：%s" % out
 else:
     proc_ok, proc_listeners = _read_proc_listen_addrs()
     if proc_ok:
@@ -204,7 +154,7 @@ if listener_st == "pass":
 if shutil.which("nginx"):
     rc, out = run(["nginx", "-t"])
     nst = "pass" if rc == 0 else "critical"
-    checks.append({"id": "app.nginx_config", "name": "Nginx 配置语法", "category": "config", "status": nst, "value": "valid" if rc == 0 else "invalid", "detail": out[:200] or "nginx -t 完成"})
+    checks.append({"id": "app.nginx_config", "name": "Nginx 配置语法", "category": "config", "status": nst, "value": "valid" if rc == 0 else "invalid", "detail": out or "nginx -t 完成"})
 
 URL_CRED = re.compile(r"://[^/@]*@")
 
@@ -213,7 +163,8 @@ def redact_url(value):
 
 urls = [u.strip() for u in os.environ.get("DOOPS_INSPECT_URLS", "").split(",") if u.strip()]
 endpoints = []
-for u in urls[:12]:
+
+def probe_endpoint(u):
     safe_u = redact_url(u)
     t0 = time.time()
     code, lat, err, cert_days = 0, 0.0, "", None
@@ -248,10 +199,19 @@ for u in urls[:12]:
                         cert_days = round((exp - datetime.now(timezone.utc)).total_seconds() / 86400.0, 1)
     except Exception as e:
         lat = round((time.time() - t0) * 1000.0, 1)
-        err = redact_url(str(e))[:160]
+        err = redact_url(str(e))
     st = "critical" if (err or code >= 500) else ("warning" if (code >= 400 or (cert_days is not None and cert_days < 14)) else "pass")
-    endpoints.append({"url": safe_u, "status_code": code, "latency_ms": lat, "cert_days_left": cert_days, "clock_skew_sec": clock_skew_sec, "security_headers": sec_headers, "status": st, "error": err})
-    checks.append({"id": f"app.http.{len(endpoints)}", "name": f"HTTP 探活 {safe_u}", "category": "availability", "status": st, "value": f"HTTP {code} · {lat}ms" if code else "失败", "detail": err or f"安全头：{', '.join(sec_headers) or '未配置'}"})
+    return {"url": safe_u, "status_code": code, "latency_ms": lat, "cert_days_left": cert_days, "clock_skew_sec": clock_skew_sec, "security_headers": sec_headers, "status": st, "error": err}
+
+# 探测全部声明 URL（不设前 N 个上限）；并发执行避免长列表串行超时，结果顺序保持不变。
+if urls:
+    with ThreadPoolExecutor(max_workers=min(16, len(urls))) as pool:
+        probed = list(pool.map(probe_endpoint, urls))
+else:
+    probed = []
+for idx, ep in enumerate(probed, start=1):
+    endpoints.append(ep)
+    checks.append({"id": f"app.http.{idx}", "name": f"HTTP 探活 {ep['url']}", "category": "availability", "status": ep["status"], "value": f"HTTP {ep['status_code']} · {ep['latency_ms']}ms" if ep["status_code"] else "失败", "detail": ep["error"] or f"安全头：{', '.join(ep['security_headers']) or '未配置'}"})
 
 clock_eps = [e for e in endpoints if e.get("clock_skew_sec") is not None]
 if clock_eps:
@@ -259,7 +219,7 @@ if clock_eps:
     clk_st = "critical" if max_clock_skew >= APP_CLOCK_CRIT_SEC else ("warning" if max_clock_skew >= APP_CLOCK_WARN_SEC else "pass")
     drifted_eps = [e for e in clock_eps if abs(e["clock_skew_sec"]) >= APP_CLOCK_WARN_SEC]
     clk_detail = (
-        "检测到 %d 个服务端 HTTP Date 时钟偏差：%s" % (len(drifted_eps), ", ".join("%s(%+.1fs)" % (e["url"], e["clock_skew_sec"]) for e in drifted_eps[:6]))
+        "检测到 %d 个服务端 HTTP Date 时钟偏差：%s" % (len(drifted_eps), ", ".join("%s(%+.1fs)" % (e["url"], e["clock_skew_sec"]) for e in drifted_eps))
         if drifted_eps else "已探测 %d 个端点的 HTTP Date 响应头，与本机 UTC 最大偏差 %.1fs" % (len(clock_eps), max_clock_skew)
     )
     checks.append({"id": "app.clock_sync", "name": "应用/HTTP 服务端时钟偏差", "category": "availability", "status": clk_st, "value": "%.1fs" % max_clock_skew, "detail": clk_detail})
@@ -272,7 +232,7 @@ series = []
 seen_apps = set()
 for ep in endpoints:
     host = urlparse(ep.get("url") or "").netloc
-    aid = re.sub(r"[^A-Za-z0-9._-]", "-", host.strip())[:64].strip("-._")
+    aid = re.sub(r"[^A-Za-z0-9._-]", "-", host.strip()).strip("-._")
     if not aid or aid in seen_apps:
         continue
     seen_apps.add(aid)
@@ -323,9 +283,9 @@ payload = {
     "summary": summary,
     "collected_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     "metrics": metrics,
-    "series": series[:200],
+    "series": series,
     "checks": checks,
-    "listeners": listeners[:40],
+    "listeners": listeners,
     "endpoints": endpoints,
 }
 finish(payload)
