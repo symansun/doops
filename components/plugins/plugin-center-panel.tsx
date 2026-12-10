@@ -76,7 +76,6 @@ export function PluginCenterPanel({
   initialSkillSlug,
   pluginState,
   pluginStatus,
-  pluginError,
   onSubTabChange,
   onRefreshPlugins,
   onOpenInspection,
@@ -87,7 +86,6 @@ export function PluginCenterPanel({
   initialSkillSlug?: string
   pluginState: PluginStateResponse | null
   pluginStatus: "loading" | "ready" | "unsupported" | "error"
-  pluginError: string
   onSubTabChange: (next: PluginCenterSubTab) => void
   onRefreshPlugins: () => Promise<void>
   onOpenInspection?: (runId?: string) => void
@@ -279,17 +277,6 @@ export function PluginCenterPanel({
           {!state.supported && (
             <StatusBanner tone="warning">
               当前连接的 Gateway 版本尚未提供 <code>/v1/plugins</code> 接口，控制台已按「全功能模式」兼容展示。请升级 Gateway 后再调整场景与插件配置。
-            </StatusBanner>
-          )}
-
-          {pluginError && (
-            <StatusBanner tone="warning">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span>{pluginError}</span>
-                <Button size="sm" variant="default" onClick={() => void onRefreshPlugins()}>
-                  重新拉取
-                </Button>
-              </div>
             </StatusBanner>
           )}
 

@@ -1,6 +1,6 @@
 import { sessionIsAdmin, type Session } from "../client.ts"
 import { consoleScopeKey, type StorageLike } from "../console-persistence.ts"
-import { consoleFetch } from "../network-error.ts"
+import { consoleFetch, isNetworkError } from "../network-error.ts"
 import {
   BUILTIN_PLUGIN_CATALOG,
   DEFAULT_PLUGIN_SCENARIO_ID,
@@ -150,7 +150,7 @@ export type PluginFetchResult =
   | { kind: "not_modified"; etag: string }
   | { kind: "unsupported"; state: PluginStateResponse }
   | { kind: "unauthorized" }
-  | { kind: "error"; message: string }
+  | { kind: "error"; message: string; network?: boolean }
 
 export async function fetchPluginState(
   session: Session,
@@ -195,7 +195,11 @@ export async function fetchPluginState(
     if (err instanceof Error && err.name === "AbortError") {
       return { kind: "not_modified", etag: options.etag ?? "" }
     }
-    return { kind: "error", message: err instanceof Error ? err.message : "读取插件配置失败" }
+    return {
+      kind: "error",
+      message: err instanceof Error ? err.message : "读取插件配置失败",
+      network: isNetworkError(err),
+    }
   }
 }
 

@@ -14,7 +14,7 @@ import { DEMO_TOKEN } from "@/lib/demo"
 import { errorAfterRefresh, reconcileSelected, reconcileTargets, workspaceTargets, type TargetRef, type RefreshTrigger } from "@/lib/console-refresh"
 import { assetRequest, setDemoAssetsActive } from "@/lib/assets"
 import { buildCatalogAssetPrompt, buildManifestResourcePrompt } from "@/lib/asset-agent-link"
-import { NETWORK_FAILURE_MESSAGE, subscribeNetworkStatus } from "@/lib/network-error"
+import { isNetworkError, resolveConsoleErrorBanners, subscribeNetworkStatus } from "@/lib/network-error"
 import { CONSOLE_HOME, assetKinds, credentialsDestination, targetTabLabel, type AdminTab, type AutomationSubTab, type CatalogKind, type AssetArea, type ConsoleNavEntry, type ConsoleView, type DatabaseCatalogSubTab, type DeploySection, type ImageCatalogSubTab, type PluginCenterSubTab, type ResourceMonitorSubTab, type SituationSubTab, type TargetMonitorPanel, type TargetTab as Tab } from "@/lib/console-views"
 import { buildAdminRedirectUrl, buildConsoleSearch, parseConsoleSearch, type ConsoleRouteState } from "@/lib/console-url"
 import {
@@ -236,6 +236,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   const [pluginState, setPluginState] = useState<PluginStateResponse | null>(null)
   const [pluginStatus, setPluginStatus] = useState<"loading" | "ready" | "unsupported" | "error">("loading")
   const [pluginError, setPluginError] = useState("")
+  const [pluginNetworkError, setPluginNetworkError] = useState(false)
   const pluginEtagRef = useRef("")
   const activeMountedPluginRef = useRef<string | null>(null)
   const pluginStateRef = useRef<PluginStateResponse | null>(null)
@@ -290,6 +291,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   // A failed target poll is shown apart from operation errors and clears itself
   // on the next successful poll.
   const [targetsError, setTargetsError] = useState("")
+  const [targetsNetworkError, setTargetsNetworkError] = useState(false)
   // Shown once when a reload could not return to the target this tab had.
   const [restoreNotice, setRestoreNotice] = useState("")
   // The Gateway + user whose saved selection has been restored in this tab.
@@ -583,6 +585,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       setDirectoryError(catalog.error)
       setTargets((previous) => reconcileTargets(previous, t))
       setTargetsError("")
+      setTargetsNetworkError(false)
       const available = workspaceTargets(t, catalog.targets)
       const scopeKey = consoleScopeKey(session)
       if (restoredScope.current !== scopeKey) {
@@ -613,10 +616,12 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
         setRegistered([])
         setDirectoryError("")
         setTargetsError("")
+        setTargetsNetworkError(false)
         setError((err as Error).message || "登录已过期，请重新登录")
         return
       }
       setTargetsError((err as Error).message)
+      setTargetsNetworkError(isNetworkError(err))
     } finally {
       if (request === latestRefresh.current) {
         refreshing.current = false
@@ -642,22 +647,26 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       setPluginState(result.state)
       setPluginStatus("ready")
       setPluginError("")
+      setPluginNetworkError(false)
       writeCachedPluginState(browserSessionStorage(), session, result.state, result.etag)
     } else if (result.kind === "not_modified") {
       if (result.etag) pluginEtagRef.current = result.etag
       setPluginStatus((prev) => (prev === "loading" ? "ready" : prev))
       setPluginError("")
+      setPluginNetworkError(false)
     } else if (result.kind === "unsupported") {
       pluginEtagRef.current = ""
       setPluginState(result.state)
       setPluginStatus("unsupported")
       setPluginError("")
+      setPluginNetworkError(false)
     } else if (result.kind === "error") {
       if (!pluginStateRef.current) {
         setPluginState(buildDefaultPluginState({ supported: true }))
       }
       setPluginStatus("error")
       setPluginError(`插件配置未能刷新：${result.message}`)
+      setPluginNetworkError(Boolean(result.network))
     }
   }, [session])
 
@@ -674,6 +683,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       setPluginStatus(session.demo ? "ready" : "loading")
     }
     setPluginError("")
+    setPluginNetworkError(false)
     void refreshPlugins()
     const onFocus = () => { void refreshPlugins() }
     window.addEventListener("focus", onFocus)
@@ -1345,6 +1355,14 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   const askSplitTerminal = view === "console" && tab === "ask" && askTerminalOpen && Boolean(onlineSelected)
   const showAgentPanel = view === "console" && (tab === "ask" || (tab === "terminal" && terminalAiOpen)) && Boolean(onlineSelected)
   const agentBusy = agentBusyView(agentSnapshot, tab, showAgentPanel)
+  const errorBanners = resolveConsoleErrorBanners({
+    offline,
+    error,
+    targetsError,
+    pluginError,
+    targetsNetworkError,
+    pluginNetworkError,
+  })
 
   const isCredentialsView =
     (view === "catalog" && catalogKind === "credentials") || (view === "console" && tab === "credentials")
@@ -1508,9 +1526,24 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
         />
       )}
 
-      {offline && (
-        <StatusBanner tone="warning" role="alert" data-testid="offline-banner" className="shrink-0 rounded-none border-x-0 border-t-0 px-4">
-          {NETWORK_FAILURE_MESSAGE}。网络恢复后此提示会自动消失，不会自动重试操作。
+      {errorBanners.networkBanner && (
+        <StatusBanner
+          tone="warning"
+          role="alert"
+          data-testid="offline-banner"
+          className="flex shrink-0 items-center justify-between gap-2 rounded-none border-x-0 border-t-0 px-4"
+        >
+          <span>{errorBanners.networkBanner}</span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              void refresh("user")
+              void refreshPlugins({ force: true })
+            }}
+          >
+            重试连接
+          </Button>
         </StatusBanner>
       )}
       {interruptedBanner && (
@@ -1547,9 +1580,9 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           </Button>
         </StatusBanner>
       )}
-      {(error || targetsError) && (
+      {errorBanners.generalError && (
         <StatusBanner tone="error" className="shrink-0 rounded-none border-x-0 border-t-0 px-4">
-          {[error, targetsError].filter(Boolean).join("；")}
+          {errorBanners.generalError}
         </StatusBanner>
       )}
       {isAdmin && pluginState && !pluginState.supported && (
@@ -1557,9 +1590,9 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           当前 Gateway 版本不支持插件与场景配置（<code>/v1/plugins</code> 返回 404），控制台已按「全功能模式」兼容展示。
         </StatusBanner>
       )}
-      {pluginError && (
+      {errorBanners.pluginError && (
         <StatusBanner tone="warning" data-testid="plugin-error-banner" className="flex shrink-0 items-center justify-between gap-2 rounded-none border-x-0 border-t-0 px-4">
-          <span>{pluginError}</span>
+          <span>{errorBanners.pluginError}</span>
           <Button size="sm" variant="ghost" onClick={() => void refreshPlugins({ force: true })}>重试</Button>
         </StatusBanner>
       )}
@@ -1811,7 +1844,6 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           selectedTarget={selected}
           pluginState={pluginState}
           pluginStatus={pluginStatus}
-          pluginError={pluginError}
           onRefreshPlugins={() => refreshPlugins({ force: true })}
           onOpenPlugin={(pluginId) => navigateDestination({ view: "plugin", pluginId })}
           onOpenAutomation={(opts) => {

@@ -41,7 +41,6 @@ export function AppCenterPanel({
   session,
   pluginState,
   pluginStatus = "ready",
-  pluginError = "",
   onRefreshPlugins,
   onOpenPlugin,
   onOpenPluginCenter,
@@ -49,7 +48,6 @@ export function AppCenterPanel({
   session: Session
   pluginState: PluginStateResponse | null
   pluginStatus?: "loading" | "ready" | "unsupported" | "error"
-  pluginError?: string
   onRefreshPlugins?: () => Promise<void>
   onOpenPlugin?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
@@ -129,9 +127,6 @@ export function AppCenterPanel({
         }
       />
 
-      {pluginStatus === "error" && pluginError && (
-        <StatusBanner tone="error">{pluginError}</StatusBanner>
-      )}
       {metricsError && (
         <StatusBanner tone="warning" compact>
           {metricsError}

@@ -148,7 +148,6 @@ export function AssetInventory({
   onRunningChange,
   pluginState,
   pluginStatus = "ready",
-  pluginError = "",
   onRefreshPlugins,
   onOpenPlugin,
   onOpenAutomation,
@@ -170,7 +169,6 @@ export function AssetInventory({
   onRunningChange?: (running: boolean) => void
   pluginState?: PluginStateResponse | null
   pluginStatus?: "loading" | "ready" | "unsupported" | "error"
-  pluginError?: string
   onRefreshPlugins?: () => Promise<void>
   onOpenPlugin?: (pluginId: string) => void
   onOpenAutomation?: (opts?: { sub?: "schedules" | "runs" | "bg"; runId?: string; scheduleId?: string }) => void
@@ -247,7 +245,6 @@ export function AssetInventory({
             session={session}
             pluginState={pluginState ?? null}
             pluginStatus={pluginStatus}
-            pluginError={pluginError}
             onRefreshPlugins={onRefreshPlugins}
             onOpenPlugin={onOpenPlugin}
             onOpenPluginCenter={pluginsAllowed ? () => onPage({ section: "plugins", sub: "scenarios" }) : undefined}
@@ -260,7 +257,6 @@ export function AssetInventory({
             initialSkillSlug={initialSkillSlug}
             pluginState={pluginState ?? null}
             pluginStatus={pluginStatus}
-            pluginError={pluginError}
             onSubTabChange={(next) => onPage({ section: "plugins", sub: next })}
             onRefreshPlugins={onRefreshPlugins ?? (async () => {})}
             onOpenInspection={openAutomationRun}

@@ -36,6 +36,60 @@ export function isNetworkError(err: unknown): err is NetworkError {
   return err instanceof NetworkError
 }
 
+export function isNetworkFailureMessage(message?: string | null): boolean {
+  return Boolean(message && message.includes(NETWORK_FAILURE_MESSAGE))
+}
+
+export interface ConsoleErrorBannerInput {
+  offline: boolean
+  error?: string
+  targetsError?: string
+  pluginError?: string
+  targetsNetworkError?: boolean
+  pluginNetworkError?: boolean
+}
+
+export interface ConsoleErrorBannerState {
+  networkBanner: string | null
+  generalError: string | null
+  pluginError: string | null
+}
+
+/**
+ * Normalizes top-level console error banners so offline / unreachable service
+ * collapses into a single unified connection-interrupted banner with one retry
+ * action, while non-network 4xx/5xx business errors remain explicitly visible.
+ */
+export function resolveConsoleErrorBanners(input: ConsoleErrorBannerInput): ConsoleErrorBannerState {
+  const errorText = (input.error ?? "").trim()
+  const targetsText = (input.targetsError ?? "").trim()
+  const pluginText = (input.pluginError ?? "").trim()
+
+  const hasNetworkFailure =
+    input.offline ||
+    Boolean(input.targetsNetworkError) ||
+    Boolean(input.pluginNetworkError) ||
+    isNetworkFailureMessage(targetsText) ||
+    isNetworkFailureMessage(pluginText) ||
+    isNetworkFailureMessage(errorText)
+
+  if (hasNetworkFailure) {
+    return {
+      networkBanner: input.offline
+        ? `${NETWORK_FAILURE_MESSAGE}。网络恢复后此提示会自动消失，也可点击重试连接。`
+        : NETWORK_FAILURE_MESSAGE,
+      generalError: null,
+      pluginError: null,
+    }
+  }
+
+  return {
+    networkBanner: null,
+    generalError: [errorText, targetsText].filter(Boolean).join("；") || null,
+    pluginError: pluginText || null,
+  }
+}
+
 function aborted(err: unknown, init?: RequestInit): boolean {
   return Boolean(init?.signal?.aborted) || (err instanceof Error && err.name === "AbortError")
 }
