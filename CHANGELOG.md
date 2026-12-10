@@ -6,19 +6,21 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
-## [Unreleased]
-
-### Changed
-
-- **精简 operator Skill**：`skills/doops/SKILL.md` 只保留红线、命令选择与文档导航（11993 → 7864 字节）；被移除的 CLI 可校验命令模板、MongoDB 无用户管理说明与 Agent 首升约束迁入 `docs/DOOPS_USAGE_GUIDE.md`，SQL Skill 契约测试同时校验这两个文件里的 `doops` 命令。
+## [0.3.127] — 2026-12-10
 
 ### Added
 
+- **支持内网独立 Docker Agent 通过 `doops upgrade` 经独立兄弟容器控制器完成受审计自升级与自动回滚（`--mode auto|docker`）**：修复此前独立 Docker Agent 在校内/企业内网 NAT 后缺少外部入站 SSH 时无法升级的缺陷；Agent 自动识别 Docker 运行态（含 `/.dockerenv`、`/var/run/docker.sock`、只读 `/host/var/run/docker.sock` 与 `hostPID` `/proc/1/root`），经宿主 Docker Engine API 启动独立短生命周期兄弟容器（纯 Python 3 标准库通信，无特权模式、不泄露任何环境变量或令牌），完成候选镜像拉取与无网 `-version` commit 预检、原容器重命名备份、保留挂载/网络/环境变量（自动清理旧短 ID `Hostname`）替换、两轮连续存活与 `/health/ready` 隧道就绪校验、持久化 `0600` `schemaVersion=1` 回执与 `verified.json` 修订记录、失败自动回滚以及 `--rollback` 显式回退（优先重启备份容器、缺失时按钉住历史镜像重建）；对 Compose 容器、`AutoRemove` 容器、`/app` 挂载覆盖及缺少宿主 Docker 访问的隔离容器保持 fail-closed，并补齐 Gateway 升级审计 `mode`/`container` 字段与 CLI `--rollback --container` 参数透传。
 - **K8s 巡检按命名空间采集且不再限制 Pod 数量**：`inspect-k8s-cluster` 新增声明输入 `NAMESPACE`（DNS-1123 校验；控制台单目标监控面板既有的命名空间作用域直接复用并传入该输入），提供时执行 `kubectl top pods -n <ns>` 并完整输出该命名空间内全部 Pod（每个 Pod 的 CPU/内存两条序列点），未提供时输出全集群（RBAC 受限时为自身命名空间）全部 Pod；节点用量曲线在命名空间模式下也始终输出。集群级汇总与节点用量保持不变，`plugin.yaml` 输入类型同时新增结构化 `namespace`（仍严禁自由文本 `text`）。
 - **巡检结果完整保存，不再有 top-N 与字节截断**：`inspect-k8s-cluster`、`inspect-host`、`inspect-container-runtime`、`inspect-app-web` 移除检查项/指标/明细/进程/网卡/磁盘/序列点的条数与字符截断（如 Pod 前 100、检查项前 20、detail 600 字符、并发探针前 12 个 URL）；引擎移除单项 200 条指标/序列点上限与 256 KiB 产物上限，超大产物在磁盘按序分片、在 MongoDB 写入分片文档并在读取时完整拼回，`artifact_truncated` 对新记录恒为 0。
 - **其余内置巡检 Skill 与插件巡检同样不再裁剪**：`gpu-governance`、`attack-surface-scan`、`host-security`、`inspect-crypto-mining`、`inspect-package-vuln`、`inspect-proxy-evasion`、`machine-workload-discovery` 移除载荷体积上限、列表 top-N、证据文本截断与目录/结果数量上限；`attack-surface-scan` 不再丢弃第 12 个之后的已登记站点（低速只读请求预算保留并记入覆盖缺口），`dodns` / `doemail` 插件的巡检脚本同步去上限。巡检运行证据与资源快照详情完整保存，不再在 32 KiB 处替换为 `{truncated, preview}`；MySQL 对应列扩为 `MEDIUMTEXT` 并在启动时幂等补宽存量库。
 - **巡检读路径不再静默截断聚合数据**：资源概览趋势对时间窗口内的全部快照计算（移除 SQLite 与 MongoDB 的 `LIMIT 10000`），单资产资源历史返回窗口内全部快照（移除 `LIMIT 1000`，此前会丢掉最新点）；资产监控单序列窗口超过 25000 点时改为分页返回（`has_more` / `next_after_ms`），控制台自动逐页合并取全，不再以 `422` 拒绝。趋势折线图按时间桶保留每桶最小/最大值（最多 720 桶/序列，短时尖峰一定可见），并显示原始采样点数与完整 JSON 入口。导出的正式巡检报告资源明细不再只渲染前 60 行，完整包含全部资产行。
 - **补齐内置巡检 Skill 的磁盘 IO 速率、内核与 Nginx 曲线**：`inspect-host` 以通用 `series[]` 输出每块物理盘的 IOPS、吞吐与读写延迟速率，以及 `kernel` 的 CPU 核数与 Slab 内存；`inspect-app-web` 在本机回环 nginx `stub_status` 可得时输出 `active_connections` 与 `requests`。`deriveArtifactSeriesPoints` 将 `kernel` 类型的空 `asset_id` 与 `machine` 一样回落到目标绑定的主机资产。
+
+### Changed
+
+- **收口普通用户（非平台管理员）控制台权限边界**：将全平台「资产登记」（机器资产 / 集群资产 / 业务系统）与「能力中心」（应用看板及 `?view=plugin` 平台级应用页面）收归管理员（同步补齐路由守卫与直连 URL 拦截）；普通用户在「首页」仅保留自身授权目标运行态势与目录计数（隐藏全网扩展小部件与全局 CMDB 规模卡），「机器资源」仅展示单目标时序与告警（隐藏全网资源总览），「镜像」隐藏 Harbor 仓库源/自动扫描策略管理与全局扫描按钮，「自动化」仅展示并默认停留在「一次性后台执行」与目标「执行记录」（隐藏全局定时计划配置）。
+- **精简 operator Skill**：`skills/doops/SKILL.md` 只保留红线、命令选择与文档导航（11993 → 7864 字节）；被移除的 CLI 可校验命令模板、MongoDB 无用户管理说明与 Agent 首升约束迁入 `docs/DOOPS_USAGE_GUIDE.md`，SQL Skill 契约测试同时校验这两个文件里的 `doops` 命令。
 
 ## [0.3.126] — 2026-12-09
 
