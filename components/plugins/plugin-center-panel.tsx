@@ -87,7 +87,6 @@ export function PluginCenterPanel({
   onSubTabChange,
   onRefreshPlugins,
   onOpenInspection,
-  onOpenPlugin,
 }: {
   session: Session
   targets: Target[]
@@ -99,7 +98,6 @@ export function PluginCenterPanel({
   onSubTabChange: (next: PluginCenterSubTab) => void
   onRefreshPlugins: () => Promise<void>
   onOpenInspection?: (runId?: string) => void
-  onOpenPlugin?: (pluginId: string) => void
 }) {
   const isAdmin = sessionIsAdmin(session)
   const state = pluginState ?? buildDefaultPluginState({ supported: pluginStatus !== "unsupported" })
@@ -697,10 +695,10 @@ export function PluginCenterPanel({
             title={
               <span className="inline-flex items-center gap-1.5 text-sm">
                 <Sparkles className="size-4 shrink-0 text-primary" aria-hidden="true" />
-                扩展能力与插件工作台
+                扩展插件界面显隐（L2）
               </span>
             }
-            description="上传含 plugin.yaml 的插件包即可自动装配独立工作台、资产目录与 MCP 工具"
+            description="控制已安装的声明式插件界面显隐；启用后统一在「应用看板」进入对应工作台"
           >
             {declarativePlugins.length === 0 ? (
               <EmptyState
@@ -747,11 +745,6 @@ export function PluginCenterPanel({
                                     : "已隐藏"}
                             </Badge>
                             <div className="flex flex-wrap items-center justify-end gap-2">
-                              {plugin.effective && onOpenPlugin && (
-                                <Button size="sm" variant="ghost" onClick={() => onOpenPlugin(plugin.id)}>
-                                  打开工作台
-                                </Button>
-                              )}
                               {canToggleL2 && (
                                 <Switch
                                   checked={plugin.effective}

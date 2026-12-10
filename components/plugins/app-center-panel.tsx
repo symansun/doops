@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useMemo, useState } from "react"
 import { ChevronRight, Layers, LayoutGrid, Puzzle, RefreshCw, Search } from "lucide-react"
 import { CONSOLE_NAV_ICONS } from "@/components/plugins/registry"
 import {
@@ -17,11 +17,7 @@ import {
   StatusBanner,
 } from "@/components/ui"
 import type { Session } from "@/lib/client"
-import {
-  fetchMonitorLatestMetricsForWidgets,
-  formatMetricValue,
-  type MonitorLatestMetricItem,
-} from "@/lib/monitor-metrics"
+import { formatMetricValue } from "@/lib/monitor-metrics"
 import {
   APP_CENTER_FILTERS,
   collectAppCenterMetricPairs,
@@ -39,6 +35,7 @@ import {
   type PluginStateResponse,
   type PluginView,
 } from "@/lib/plugins/types"
+import { usePluginLatestMetrics } from "@/lib/plugins/use-plugin-latest-metrics"
 
 export function AppCenterPanel({
   session,
@@ -61,9 +58,6 @@ export function AppCenterPanel({
   const [query, setQuery] = useState("")
   const [refreshing, setRefreshing] = useState(false)
   const [metricsRefreshTick, setMetricsRefreshTick] = useState(0)
-  const [metricItems, setMetricItems] = useState<MonitorLatestMetricItem[]>([])
-  const [metricsLoading, setMetricsLoading] = useState(false)
-  const [metricsError, setMetricsError] = useState("")
 
   const allApps = useMemo(() => listAppCenterPlugins(pluginState), [pluginState])
   const filterCounts = useMemo(() => countAppCenterByFilter(allApps), [allApps])
@@ -73,51 +67,16 @@ export function AppCenterPanel({
   )
 
   const metricPairs = useMemo(() => collectAppCenterMetricPairs(allApps), [allApps])
-  const pairsSignature = useMemo(
-    () => metricPairs.map((pair) => `${pair.skill}:${pair.key}`).join(","),
-    [metricPairs],
-  )
-
-  useEffect(() => {
-    if (metricPairs.length === 0) {
-      setMetricItems([])
-      setMetricsError("")
-      setMetricsLoading(false)
-      return
-    }
-    const ctrl = new AbortController()
-    const timeout = setTimeout(() => ctrl.abort(), 10_000)
-    setMetricsLoading(true)
-    setMetricsError("")
-    fetchMonitorLatestMetricsForWidgets(session, metricPairs, ctrl.signal)
-      .then((res) => {
-        if (ctrl.signal.aborted) return
-        setMetricItems(res.items || [])
-        setMetricsError(res.partialErrors.length > 0 ? res.partialErrors[0] : "")
-        setMetricsLoading(false)
-      })
-      .catch((err) => {
-        if (ctrl.signal.aborted) {
-          setMetricsError("部分应用指标摘要加载超时（10 秒），可点击刷新重试")
-        } else {
-          setMetricsError(err instanceof Error ? err.message : "应用指标摘要加载失败")
-        }
-        setMetricsLoading(false)
-      })
-      .finally(() => clearTimeout(timeout))
-    return () => {
-      clearTimeout(timeout)
-      ctrl.abort()
-    }
-  }, [session, pairsSignature, metricsRefreshTick])
-
-  const bySkillKey = useMemo(() => {
-    const map = new Map<string, MonitorLatestMetricItem>()
-    for (const item of metricItems) {
-      map.set(`${item.skill}:${item.key}`, item)
-    }
-    return map
-  }, [metricItems])
+  const {
+    items: metricItems,
+    bySkillKey,
+    loading: metricsLoading,
+    error: metricsError,
+  } = usePluginLatestMetrics(session, metricPairs, {
+    refreshTick: metricsRefreshTick,
+    timeoutMessage: "部分应用指标摘要加载超时（10 秒），可点击刷新重试",
+    fallbackErrorMessage: "应用指标摘要加载失败",
+  })
 
   async function handleRefresh() {
     setRefreshing(true)

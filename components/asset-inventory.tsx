@@ -264,7 +264,6 @@ export function AssetInventory({
             onSubTabChange={(next) => onPage({ section: "plugins", sub: next })}
             onRefreshPlugins={onRefreshPlugins ?? (async () => {})}
             onOpenInspection={openAutomationRun}
-            onOpenPlugin={onOpenPlugin}
           />
         ) : page.section === "situation" ? (
           <SituationalDashboardPanel

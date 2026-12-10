@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { useMemo, useState, type ReactNode } from "react"
 import { LayersIcon, ChevronRightIcon } from "@/components/icons"
 import { CONSOLE_NAV_ICONS } from "@/components/plugins/registry"
 import { Badge, Button, Card, CardContent } from "@/components/ui"
@@ -8,12 +8,12 @@ import type { Session } from "@/lib/client"
 import type { ConsoleNavEntry } from "@/lib/console-views"
 import { partitionHomeWidgets, type EvaluatedHomeWidget } from "@/lib/dashboard-summary"
 import {
-  fetchMonitorLatestMetricsForWidgets,
   formatMetricValue,
   type MonitorLatestMetricItem,
   type MonitorLatestMetricPair,
 } from "@/lib/monitor-metrics"
 import { resolveHomeWidgetPlugins } from "@/lib/plugins/resolver"
+import { usePluginLatestMetrics } from "@/lib/plugins/use-plugin-latest-metrics"
 import {
   PLUGIN_CATEGORY_LABELS,
   type PluginCategory,
@@ -200,9 +200,6 @@ export function HomePluginWidgetGrid({
   const [categoryFilter, setCategoryFilter] = useState<string>("all")
   const [expandedAll, setExpandedAll] = useState(false)
   const [customizing, setCustomizing] = useState(false)
-  const [items, setItems] = useState<MonitorLatestMetricItem[]>([])
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState("")
 
   const hiddenSet = useMemo(() => new Set(hiddenIds), [hiddenIds])
 
@@ -223,48 +220,11 @@ export function HomePluginWidgetGrid({
     return pairs
   }, [visibleWidgets])
 
-  const pairsSignature = useMemo(() => metricPairs.map((p) => `${p.skill}:${p.key}`).join(","), [metricPairs])
-
-  useEffect(() => {
-    if (metricPairs.length === 0) {
-      setItems([])
-      setError("")
-      setLoading(false)
-      return
-    }
-    const ctrl = new AbortController()
-    const timeout = setTimeout(() => ctrl.abort(), 10_000)
-    setLoading(true)
-    setError("")
-    fetchMonitorLatestMetricsForWidgets(session, metricPairs, ctrl.signal)
-      .then((res) => {
-        if (ctrl.signal.aborted) return
-        setItems(res.items || [])
-        setError(res.partialErrors.length > 0 ? res.partialErrors[0] : "")
-        setLoading(false)
-      })
-      .catch((err) => {
-        if (ctrl.signal.aborted) {
-          setError("部分聚合指标查询超时（10 秒），可刷新重试")
-        } else {
-          setError(err instanceof Error ? err.message : "聚合指标加载失败")
-        }
-        setLoading(false)
-      })
-      .finally(() => clearTimeout(timeout))
-    return () => {
-      clearTimeout(timeout)
-      ctrl.abort()
-    }
-  }, [session, pairsSignature, refreshVersion])
-
-  const bySkillKey = useMemo(() => {
-    const map = new Map<string, MonitorLatestMetricItem>()
-    for (const it of items) {
-      map.set(`${it.skill}:${it.key}`, it)
-    }
-    return map
-  }, [items])
+  const { items, bySkillKey, loading, error } = usePluginLatestMetrics(session, metricPairs, {
+    refreshTick: refreshVersion,
+    timeoutMessage: "部分聚合指标查询超时（10 秒），可刷新重试",
+    fallbackErrorMessage: "聚合指标加载失败",
+  })
 
   const partition = useMemo(
     () => partitionHomeWidgets(visibleWidgets, bySkillKey),
