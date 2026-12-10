@@ -2049,8 +2049,8 @@
         "ask_presets": [
           {
             "title": "排查主机高负载与 I/O 瓶颈",
-            "description": "结合 CPU、内存、块设备延迟与 Top 进程做只读根因定位",
-            "prompt": "请使用 inspect-host Skill 检查当前主机的 CPU、内存、去重磁盘、物理块设备延迟、网卡吞吐与 Top 进程，定位主要资源瓶颈并输出只读优化建议。"
+            "description": "结合 CPU、内存、块设备延迟与完整进程列表做只读根因定位",
+            "prompt": "请使用 inspect-host Skill 检查当前主机的 CPU、内存、去重磁盘、物理块设备延迟、网卡吞吐与完整进程列表，定位主要资源瓶颈并输出只读优化建议。"
           }
         ]
       },
@@ -2074,7 +2074,7 @@
         {
           "id": "vm-diag",
           "label": "只读瓶颈溯源",
-          "description": "深度核查 Top CPU/内存进程、磁盘 I/O 与网卡丢包线索",
+          "description": "深度核查全部进程的 CPU/内存占用、磁盘 I/O 与网卡丢包线索",
           "mode": "check",
           "skill": "shell",
           "prompt_template": "请只读排查当前目标主机的 CPU、内存、磁盘挂载空间、块设备延迟与异常进程状态，输出清晰证据与排查建议，严禁修改任何系统配置。"
@@ -2201,7 +2201,7 @@
         },
         {
           "type": "resource_table",
-          "title": "CPU Top 进程",
+          "title": "全部进程（按 CPU 排序）",
           "source_key": "top_cpu_processes",
           "columns": [
             {
@@ -2229,7 +2229,7 @@
         },
         {
           "type": "resource_table",
-          "title": "内存 Top 进程",
+          "title": "全部进程（按内存排序）",
           "source_key": "top_mem_processes",
           "columns": [
             {
@@ -2351,7 +2351,7 @@
         {
           "key": "NAMESPACE",
           "label": "用量命名空间",
-          "description": "留空时按全集群或受限 RBAC 的自身命名空间采集；填写后只输出该命名空间 CPU 前 100 个 Pod",
+          "description": "留空时按全集群或受限 RBAC 的自身命名空间采集；填写后完整输出该命名空间全部 Pod",
           "type": "namespace"
         }
       ],
@@ -2359,7 +2359,7 @@
         {
           "id": "k8s-baseline-health",
           "title": "集群全量基线体检",
-          "description": "采集 Node、Pod、控制器副本、PVC、事件与可选定命名空间的 Top 100 Pod 实时用量",
+          "description": "采集 Node、Pod、控制器副本、PVC、事件与可选定命名空间全部 Pod 的实时用量",
           "mode": "script"
         },
         {
@@ -2558,7 +2558,7 @@
         },
         {
           "type": "resource_table",
-          "title": "Top 100 高负载 Pod 实时用量",
+          "title": "全部 Pod 实时用量",
           "source_key": "pod_usage",
           "columns": [
             {
