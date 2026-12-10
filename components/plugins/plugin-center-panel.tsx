@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useRef, useState, type ChangeEvent } from "react"
+import { useMemo, useState } from "react"
 import {
   Check,
   Layers,
@@ -11,18 +11,11 @@ import {
   ShieldAlert,
   Sparkles,
   Trash2,
-  Upload,
 } from "lucide-react"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import type { PluginCenterSubTab } from "@/lib/console-views"
 import { formatPluginOriginLabel } from "@/lib/plugin-workbench"
 import { mutatePluginState } from "@/lib/plugins/client"
-import {
-  deletePlatformSkill,
-  extractSkillZipFile,
-  syncSkillsToAgents,
-  upsertPlatformSkill,
-} from "@/lib/skills-registry"
 import {
   activeOverrideCount,
   buildDefaultPluginState,
@@ -108,8 +101,6 @@ export function PluginCenterPanel({
   const [conflictNotice, setConflictNotice] = useState(false)
   const [successNotice, setSuccessNotice] = useState("")
   const [preview, setPreview] = useState<PendingPreview | null>(null)
-  const [pendingUninstall, setPendingUninstall] = useState<PluginView | null>(null)
-  const zipInputRef = useRef<HTMLInputElement>(null)
 
   const overrideCount = useMemo(() => activeOverrideCount(state), [state])
   const enabledCount = useMemo(() => state.plugins.filter((p) => p.effective).length, [state.plugins])
@@ -227,74 +218,6 @@ export function PluginCenterPanel({
     )
   }
 
-  async function handlePluginZipSelected(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]
-    event.target.value = ""
-    if (!file || !canMutate || busyKey) return
-    if (session.demo) {
-      setActionError("演示模式下暂不支持安装外部插件包，请连接真实 Gateway 后上传 .zip 插件包。")
-      return
-    }
-    setBusyKey("install-zip")
-    setActionError("")
-    setConflictNotice(false)
-    setSuccessNotice("")
-    setPendingUninstall(null)
-    try {
-      const extracted = await extractSkillZipFile(file)
-      const hasManifest = extracted.files.some((f) => f.path.toLowerCase() === "plugin.yaml")
-      if (!hasManifest) {
-        throw new Error("压缩包根目录缺少 plugin.yaml 声明文件；如需导入纯文本技能包请前往「技能包 (Skills)」页签")
-      }
-      if (!extracted.suggestedSlug) {
-        throw new Error("无法从 SKILL.md 或文件名解析合法的插件标识（slug）")
-      }
-      await upsertPlatformSkill(session, {
-        slug: extracted.suggestedSlug,
-        name: extracted.name,
-        description: extracted.description,
-        scope: "system",
-        category: "ops",
-        enabled: true,
-        skill_md: extracted.skillMD,
-        files: extracted.files,
-      })
-      if (targets.some((t) => t.status !== "offline")) {
-        try {
-          await syncSkillsToAgents(session, { slug: extracted.suggestedSlug })
-        } catch {
-          // Best-effort sync; monitor runs also auto-sync on demand.
-        }
-      }
-      await onRefreshPlugins()
-      setSuccessNotice(
-        `已安装外部插件「${extracted.name}」（skill.${extracted.suggestedSlug}）。如插件声明为按需启用，请在下方点击「启用」挂载工作台；其声明的独立 MCP 服务已自动注册。`,
-      )
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "安装插件包失败")
-    } finally {
-      setBusyKey("")
-    }
-  }
-
-  async function handleConfirmUninstall(plugin: PluginView) {
-    if (!canMutate || session.demo || !plugin.skill_slug || busyKey) return
-    setBusyKey(`uninstall:${plugin.id}`)
-    setActionError("")
-    setConflictNotice(false)
-    setSuccessNotice("")
-    try {
-      await deletePlatformSkill(session, plugin.skill_slug)
-      setPendingUninstall(null)
-      await onRefreshPlugins()
-      setSuccessNotice(`已卸载外部插件「${plugin.name}」（${plugin.id}），并自动清理插件覆盖记录与伴生 MCP 服务。`)
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : "卸载插件失败")
-    } finally {
-      setBusyKey("")
-    }
-  }
-
   return (
     <div className="space-y-4">
       <PageHeader
@@ -310,27 +233,6 @@ export function PluginCenterPanel({
         actions={
           subTab === "scenarios" ? (
             <>
-              {canMutate && !session.demo && (
-                <>
-                  <input
-                    ref={zipInputRef}
-                    type="file"
-                    accept=".zip,application/zip"
-                    aria-label="选择外部插件压缩包 (.zip)"
-                    className="sr-only"
-                    onChange={(e) => void handlePluginZipSelected(e)}
-                  />
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={Boolean(busyKey)}
-                    onClick={() => zipInputRef.current?.click()}
-                  >
-                    <Upload className="size-3.5" aria-hidden="true" />
-                    {busyKey === "install-zip" ? "正在安装…" : "安装插件包 (.zip)"}
-                  </Button>
-                </>
-              )}
               <Button
                 size="sm"
                 variant="default"
@@ -414,34 +316,6 @@ export function PluginCenterPanel({
           )}
 
           {successNotice && <StatusBanner tone="success">{successNotice}</StatusBanner>}
-
-          {pendingUninstall && (
-            <Card className="border-danger/40 bg-danger/5 shadow-sm" role="region" aria-label="确认卸载外部插件">
-              <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
-                <div className="space-y-1">
-                  <div className="font-semibold text-foreground">
-                    确认卸载外部插件「{pendingUninstall.name}」（{pendingUninstall.id}）？
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    卸载后将移除插件包文件、侧栏覆盖记录及其自动注册的伴生 MCP 服务；历史巡检记录与线上实际服务不受影响。
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    disabled={Boolean(busyKey)}
-                    onClick={() => void handleConfirmUninstall(pendingUninstall)}
-                  >
-                    {busyKey.startsWith("uninstall:") ? "正在卸载…" : "确认卸载"}
-                  </Button>
-                  <Button size="sm" variant="default" disabled={Boolean(busyKey)} onClick={() => setPendingUninstall(null)}>
-                    取消
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          )}
 
           {preview && (
             <Card className="border-primary/40 bg-card shadow-sm" role="region" aria-label="变更预览确认">
@@ -698,13 +572,18 @@ export function PluginCenterPanel({
                 扩展插件界面显隐（L2）
               </span>
             }
-            description="控制已安装的声明式插件界面显隐；启用后统一在「应用看板」进入对应工作台"
+            description="控制已安装的声明式插件界面显隐；启用后统一在「应用看板」进入对应工作台，安装与卸载统一在「技能包 (Skills)」页签管理"
+            actions={
+              <Button type="button" size="sm" variant="ghost" onClick={() => onSubTabChange("skills")}>
+                前往技能包 (Skills) 管理安装/卸载 →
+              </Button>
+            }
           >
             {declarativePlugins.length === 0 ? (
               <EmptyState
                 icon={<Sparkles className="size-6" aria-hidden="true" />}
                 title="当前暂无可装配的扩展插件"
-                description="点击顶栏「安装插件包 (.zip)」或在「技能包 (Skills)」上传含 plugin.yaml 的技能包即可自动装配。"
+                description="在「技能包 (Skills)」页签上传含 plugin.yaml 的 .zip 插件包即可自动装配。"
                 action={
                   <Button size="sm" onClick={() => onSubTabChange("skills")}>
                     前往技能包 (Skills)
@@ -744,32 +623,14 @@ export function PluginCenterPanel({
                                     ? "按需未启用"
                                     : "已隐藏"}
                             </Badge>
-                            <div className="flex flex-wrap items-center justify-end gap-2">
-                              {canToggleL2 && (
-                                <Switch
-                                  checked={plugin.effective}
-                                  disabled={Boolean(busyKey)}
-                                  aria-label={`${plugin.effective ? "隐藏" : "启用"} ${plugin.name}`}
-                                  onCheckedChange={() => handleTogglePlugin(plugin)}
-                                />
-                              )}
-                              {canMutate && !session.demo && plugin.can_delete && plugin.skill_slug && (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  disabled={Boolean(busyKey)}
-                                  aria-label={`卸载 ${plugin.name}`}
-                                  onClick={() => {
-                                    setPendingUninstall(plugin)
-                                    setPreview(null)
-                                    setActionError("")
-                                  }}
-                                >
-                                  <Trash2 className="size-3.5 text-danger" aria-hidden="true" />
-                                  卸载
-                                </Button>
-                              )}
-                            </div>
+                            {canToggleL2 && (
+                              <Switch
+                                checked={plugin.effective}
+                                disabled={Boolean(busyKey)}
+                                aria-label={`${plugin.effective ? "隐藏" : "启用"} ${plugin.name}`}
+                                onCheckedChange={() => handleTogglePlugin(plugin)}
+                              />
+                            )}
                           </div>
                         </div>
 
@@ -827,6 +688,7 @@ export function PluginCenterPanel({
             embedded
             onOpenInspection={onOpenInspection}
             onOpenMcp={() => onSubTabChange("mcp")}
+            onSkillsChanged={onRefreshPlugins}
           />
         </TabsContent>
 

@@ -27,6 +27,7 @@ import {
 import {
   SKILL_CATEGORY_LABELS,
   deletePlatformSkill,
+  describeSkillPluginKind,
   describeSkillTargetBinding,
   effectiveSkillTargetMode,
   extractSkillZipFile,
@@ -80,6 +81,7 @@ export function SkillRegistryPanel({
   embedded = false,
   onOpenInspection,
   onOpenMcp,
+  onSkillsChanged,
 }: {
   session: Session
   targets: Target[]
@@ -87,6 +89,7 @@ export function SkillRegistryPanel({
   embedded?: boolean
   onOpenInspection?: (runId?: string) => void
   onOpenMcp?: () => void
+  onSkillsChanged?: () => Promise<void> | void
 }) {
   const isAdmin = sessionIsAdmin(session)
   const onlineTargets = useMemo(() => targets.filter((t) => t.status !== "offline"), [targets])
@@ -146,7 +149,9 @@ export function SkillRegistryPanel({
   const [newFileContent, setNewFileContent] = useState("")
   const [dragActive, setDragActive] = useState(false)
   const [uploadSummary, setUploadSummary] = useState("")
+  const [pendingUninstall, setPendingUninstall] = useState<PlatformSkillRecord | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const pluginZipInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (!selectedTarget && onlineTargets.length > 0) {
@@ -265,8 +270,9 @@ export function SkillRegistryPanel({
         setFormDesc(extracted.description || "")
         setFormSkillMD(extracted.skillMD)
         setFormFiles(extracted.files)
+        const hasPluginManifest = extracted.files.some((f) => f.path.toLowerCase() === "plugin.yaml")
         setUploadSummary(
-          `已解析技能包「${file.name}」：提取 SKILL.md 与 ${extracted.files.length} 个附属文件`,
+          `已解析技能包「${file.name}」：提取 SKILL.md 与 ${extracted.files.length} 个附属文件${hasPluginManifest ? "（检测到 plugin.yaml，保存后自动装配独立看板）" : ""}`,
         )
       } else if (lower.endsWith(".md") || lower.endsWith(".markdown") || lower.endsWith(".txt")) {
         const text = await file.text()
@@ -291,6 +297,58 @@ export function SkillRegistryPanel({
     const file = e.target.files?.[0]
     e.target.value = ""
     if (file) void ingestUploadedFile(file)
+  }
+
+  async function handlePluginZipInstall(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    e.target.value = ""
+    if (!file || !isAdmin || busy) return
+    if (session.demo) {
+      setError("演示模式下暂不支持安装外部插件包，请连接真实 Gateway 后上传 .zip 插件包。")
+      return
+    }
+    setBusy(true)
+    setError("")
+    setNotice("")
+    setSyncResults([])
+    setPendingUninstall(null)
+    try {
+      const extracted = await extractSkillZipFile(file)
+      const hasManifest = extracted.files.some((f) => f.path.toLowerCase() === "plugin.yaml")
+      if (!hasManifest) {
+        throw new Error("压缩包根目录缺少 plugin.yaml 声明文件；如需导入纯 AI 技能包，请使用「上传 / 新建技能包」")
+      }
+      if (!extracted.suggestedSlug) {
+        throw new Error("无法从 SKILL.md 或文件名解析合法的插件标识（slug）")
+      }
+      await upsertPlatformSkill(session, {
+        slug: extracted.suggestedSlug,
+        name: extracted.name,
+        description: extracted.description,
+        scope: "system",
+        category: "ops",
+        enabled: true,
+        skill_md: extracted.skillMD,
+        files: extracted.files,
+      })
+      if (onlineTargets.length > 0) {
+        try {
+          const synced = await syncSkillsToAgents(session, { slug: extracted.suggestedSlug })
+          setSyncResults(synced.results || [])
+        } catch {
+          // Best-effort sync; monitor runs also auto-sync on demand.
+        }
+      }
+      reload()
+      await onSkillsChanged?.()
+      setNotice(
+        `已安装插件包「${extracted.name}」（skill.${extracted.suggestedSlug}）。如插件声明为按需启用，请在「场景装配」中启用以挂载工作台；其声明的独立 MCP 服务已自动注册。`,
+      )
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "安装插件包失败")
+    } finally {
+      setBusy(false)
+    }
   }
 
   function handleDrop(e: DragEvent<HTMLDivElement>) {
@@ -360,6 +418,7 @@ export function SkillRegistryPanel({
         setNotice(`技能包「${skill.name}」（${skill.slug}）已保存`)
       }
       reload()
+      await onSkillsChanged?.()
     } catch (err) {
       setError((err as Error).message)
     } finally {
@@ -375,6 +434,7 @@ export function SkillRegistryPanel({
       await togglePlatformSkill(session, sk.slug, !sk.enabled)
       setNotice(`已${sk.enabled ? "停用" : "启用"}技能包「${sk.name}」`)
       reload()
+      await onSkillsChanged?.()
     } catch (err) {
       setError((err as Error).message)
     } finally {
@@ -388,9 +448,16 @@ export function SkillRegistryPanel({
     setError("")
     try {
       await deletePlatformSkill(session, sk.slug)
-      setNotice(`已删除技能包「${sk.name}」（${sk.slug}）`)
+      const isPluginPackage = Boolean(sk.has_ui_plugin || sk.ui_manifest_json?.trim())
+      setNotice(
+        isPluginPackage
+          ? `已卸载插件技能包「${sk.name}」（${sk.slug}），并自动清理插件覆盖记录与伴生 MCP 服务`
+          : `已删除技能包「${sk.name}」（${sk.slug}）`,
+      )
+      setPendingUninstall(null)
       if (editingExisting?.slug === sk.slug) setEditorOpen(false)
       reload()
+      await onSkillsChanged?.()
     } catch (err) {
       setError((err as Error).message)
     } finally {
@@ -413,6 +480,7 @@ export function SkillRegistryPanel({
         setFormFiles(skill.files || [])
       }
       reload()
+      await onSkillsChanged?.()
     } catch (err) {
       setError((err as Error).message)
     } finally {
@@ -655,6 +723,27 @@ export function SkillRegistryPanel({
         <Upload width={14} height={14} />
         上传 / 新建技能包
       </Button>
+      {isAdmin && !session.demo && (
+        <>
+          <input
+            ref={pluginZipInputRef}
+            type="file"
+            accept=".zip,application/zip"
+            aria-label="选择外部插件压缩包 (.zip)"
+            className="sr-only"
+            onChange={(e) => void handlePluginZipInstall(e)}
+          />
+          <Button
+            size="sm"
+            variant="default"
+            disabled={busy}
+            onClick={() => pluginZipInputRef.current?.click()}
+          >
+            <Upload width={14} height={14} />
+            安装插件包 (.zip)
+          </Button>
+        </>
+      )}
       <Button size="sm" disabled={busy || onlineTargetsCount === 0} onClick={() => void handleSync()}>
         <Send width={14} height={14} />
         同步至在线 Agent
@@ -723,6 +812,34 @@ export function SkillRegistryPanel({
             )}
           </div>
         </StatusBanner>
+      )}
+
+      {pendingUninstall && (
+        <Card className="border-danger/40 bg-danger/5 shadow-sm" role="region" aria-label="确认卸载插件技能包">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
+            <div className="space-y-1">
+              <div className="font-semibold text-foreground">
+                确认卸载插件技能包「{pendingUninstall.name}」（{pendingUninstall.slug}）？
+              </div>
+              <p className="text-xs text-muted-foreground">
+                卸载后将移除插件包文件、界面覆盖记录及其自动注册的伴生 MCP 服务；历史巡检记录与线上实际服务不受影响。
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={busy}
+                onClick={() => void handleDelete(pendingUninstall)}
+              >
+                {busy ? "正在卸载…" : "确认卸载"}
+              </Button>
+              <Button size="sm" variant="default" disabled={busy} onClick={() => setPendingUninstall(null)}>
+                取消
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
       )}
 
       {syncResults.length > 0 && (
@@ -1196,6 +1313,7 @@ export function SkillRegistryPanel({
               {filteredSkills.map((sk) => {
                 const isRunningThis = runningSlug === sk.slug
                 const bindingBadge = describeSkillTargetBinding(sk)
+                const pluginKind = describeSkillPluginKind(sk)
                 return (
                   <Card key={sk.slug} className={`flex h-full flex-col transition-opacity ${sk.enabled ? "" : "opacity-65"}`}>
                     <CardContent className="flex flex-1 flex-col justify-between gap-3 p-4">
@@ -1205,10 +1323,9 @@ export function SkillRegistryPanel({
                             <Badge variant={sk.scope === "system" ? "primary" : "success"}>
                               {sk.scope === "system" ? "系统技能包" : "自定义技能包"}
                             </Badge>
+                            <Badge variant={pluginKind.variant}>{pluginKind.label}</Badge>
                             <Badge variant="outline">{SKILL_CATEGORY_LABELS[sk.category] || sk.category}</Badge>
                             <Badge variant={bindingBadge.variant}>{bindingBadge.label}</Badge>
-                            {sk.has_ui_plugin && <Badge variant="primary">L2 UI 插件</Badge>}
-                            {sk.ui_manifest_error && <Badge variant="warning">plugin.yaml 异常</Badge>}
                           </div>
                           <Switch
                             checked={sk.enabled}
@@ -1294,10 +1411,17 @@ export function SkillRegistryPanel({
                               size="sm"
                               variant="danger-outline"
                               disabled={busy}
-                              onClick={() => void handleDelete(sk)}
+                              onClick={() => {
+                                if (pluginKind.hasWorkbench) {
+                                  setPendingUninstall(sk)
+                                  setError("")
+                                } else {
+                                  void handleDelete(sk)
+                                }
+                              }}
                             >
                               <Trash2 width={12} height={12} />
-                              删除
+                              {pluginKind.hasWorkbench ? "卸载" : "删除"}
                             </Button>
                           )}
                         </Inline>

@@ -65,6 +65,19 @@ export function describeSkillTargetBinding(
   return { label: "未挂载", variant: "warning" }
 }
 
+export function describeSkillPluginKind(
+  skill: Pick<PlatformSkillRecord, "has_ui_plugin" | "ui_manifest_json" | "ui_manifest_error">,
+): { kind: "workbench" | "ai_only" | "invalid_manifest"; hasWorkbench: boolean; label: string; variant: "primary" | "outline" | "warning" } {
+  if (skill.ui_manifest_error) {
+    return { kind: "invalid_manifest", hasWorkbench: false, label: "plugin.yaml 异常", variant: "warning" }
+  }
+  const hasWorkbench = Boolean(skill.has_ui_plugin || (skill.ui_manifest_json && skill.ui_manifest_json.trim()))
+  if (hasWorkbench) {
+    return { kind: "workbench", hasWorkbench: true, label: "含独立看板", variant: "primary" }
+  }
+  return { kind: "ai_only", hasWorkbench: false, label: "纯 AI 技能", variant: "outline" }
+}
+
 export interface AgentLoadedSkillInfo {
   slug: string
   name: string
