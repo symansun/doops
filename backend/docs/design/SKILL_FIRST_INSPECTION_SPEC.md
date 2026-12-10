@@ -280,7 +280,7 @@ Skill 是巡检能力的唯一入口，所以「这次到底跑了什么」必�
   - `added_checks[]` / `resolved_checks[]` / `changed_checks[]`（按 `check.id` 或 `check.name` 匹配，突出显示新出现的异常、已恢复项与状态退化项）
 - `status_changed` 与 `previous_status` 固定为 **run 级**（实现即 run 级）：一次巡检的整体状态变化由 run 表达，item 级的差异由 `changed_checks[]` 表达，不再引入 item 级 `status_changed`，避免同一份响应里出现两套互相矛盾的状态口径。
 - `metric_deltas[]` 的渲染契约：未变化的键直接省略（不输出 `delta=0`），上一次存在而本次消失的键按 `0` 计负 delta，保证前端只在有变化时渲染芯片且不会出现空涨跌。
-- 图表读模型与完整数据分离：时序图按最近 `4000` 行扫描、每序列最多渲染 `720` 个点（纯视觉降采样，不删除数据）；完整点位始终保存在 `inspection_metric_points` / `asset_monitor_samples` 与巡检产物中，run 详情返回全量产物。概览趋势聚合对窗口内全部 `monitor_resource_snapshots` 计算，不再以 `10000` 行截断。`range` 白名单为 `1h` / `6h` / `24h` / `7d` / `30d`，其中 `30d` 仅在新指标时序接口开放，run 详情与概览不接受 `30d`。资产监控单序列窗口超过 `25000` 点时返回 `422 monitor_window_too_dense`（fail-closed，拒绝部分结果），不静默截断。
+- 图表读模型与完整数据分离：时序图按最近 `4000` 行扫描、每序列最多渲染 `720` 个点（纯视觉降采样，不删除数据）；完整点位始终保存在 `inspection_metric_points` / `asset_monitor_samples` 与巡检产物中，run 详情返回全量产物。概览趋势聚合对窗口内全部 `monitor_resource_snapshots` 计算，单资产历史接口返回窗口内全部快照（均不再以 `10000` / `1000` 行截断）。`range` 白名单为 `1h` / `6h` / `24h` / `7d` / `30d`，其中 `30d` 仅在新指标时序接口开放，run 详情与概览不接受 `30d`。资产监控单序列窗口超过 `25000` 点时返回 `422 monitor_window_too_dense`（fail-closed，拒绝部分结果），不静默截断。
 
 ### 4.4 前端动态可视化器（`InspectionArtifactViewer`）
 

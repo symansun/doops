@@ -1850,7 +1850,7 @@ func (s *GatewayStore) ListMonitorResourceHistory(ctx context.Context, cluster, 
 		FROM monitor_resource_snapshots
 		WHERE cluster=? AND instance=? AND asset_id=? AND (?='' OR asset_kind=?)
 			AND collected_at_ms BETWEEN ? AND ?
-		ORDER BY collected_at_ms ASC LIMIT 1000`, cluster, instance, assetID, assetKind, assetKind, fromMs, toMs)
+		ORDER BY collected_at_ms ASC`, cluster, instance, assetID, assetKind, assetKind, fromMs, toMs)
 	if err != nil {
 		return nil, err
 	}

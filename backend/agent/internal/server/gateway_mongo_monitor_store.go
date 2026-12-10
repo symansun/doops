@@ -1693,8 +1693,7 @@ func (s *MongoGatewayStore) ListMonitorResourceHistory(ctx context.Context, clus
 			SetSort(bson.D{
 				{Key: "snap.collected_at_ms", Value: 1},
 				{Key: "snap.seq", Value: 1},
-			}).
-			SetLimit(1000),
+			}),
 	)
 	if err != nil {
 		return nil, err

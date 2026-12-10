@@ -1738,3 +1738,38 @@ func TestMonitorTrendBucketsReadEverySnapshot(t *testing.T) {
 		t.Fatalf("bucket samples = %d, want %d", total, snapshots)
 	}
 }
+
+// Per-asset resource history must return every stored snapshot; the old
+// LIMIT 1000 silently hid the newest points once a window filled up.
+func TestMonitorResourceHistoryReturnsEverySnapshot(t *testing.T) {
+	store, _ := openMetricTestStore(t)
+	const snapshots = 1200
+	fromMs := time.Now().Add(-2 * time.Hour).UnixMilli()
+	tx, err := store.db.Begin()
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	stmt, err := tx.Prepare(`INSERT INTO monitor_resource_snapshots(cluster,instance,asset_id,asset_kind,strategy,collector_method,collected_at_ms,cpu_percent,memory_percent,disk_percent) VALUES('prod','web-01','vm-1','vm','native','agent',?,?,?,?)`)
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	for i := 0; i < snapshots; i++ {
+		if _, err := stmt.Exec(fromMs+int64(i)*1000, 1, 2, 3); err != nil {
+			t.Fatalf("insert %d: %v", i, err)
+		}
+	}
+	_ = stmt.Close()
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	points, err := store.ListMonitorResourceHistory(context.Background(), "prod", "web-01", "vm", "vm-1", fromMs, fromMs+snapshots*1000)
+	if err != nil {
+		t.Fatalf("history: %v", err)
+	}
+	if len(points) != snapshots {
+		t.Fatalf("history points = %d, want %d", len(points), snapshots)
+	}
+	if got := points[len(points)-1].CollectedAtMs; got != fromMs+int64(snapshots-1)*1000 {
+		t.Fatalf("last point at %d, want newest timestamp", got)
+	}
+}
