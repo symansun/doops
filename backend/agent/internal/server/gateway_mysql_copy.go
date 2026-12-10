@@ -1232,18 +1232,15 @@ func gatewayCopyArtifactDigest(dir string) (int64, string, error) {
 	digest := sha256.New()
 	var size int64
 	for _, name := range []string{monitorArtifactMarkdownName, monitorArtifactJSONName, monitorArtifactRawName} {
-		body, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return 0, "", err
+		body, ok := readMonitorArtifactPayload(dir, name)
+		if !ok {
+			continue
 		}
 		if len(body) == 0 {
 			continue
 		}
 		fmt.Fprintf(digest, "%s\x00%d\x00", name, len(body))
-		digest.Write(body)
+		digest.Write([]byte(body))
 		size += int64(len(body))
 	}
 	return size, hex.EncodeToString(digest.Sum(nil)), nil

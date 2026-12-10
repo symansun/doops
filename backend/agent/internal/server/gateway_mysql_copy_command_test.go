@@ -1293,3 +1293,31 @@ func TestGatewayMySQLCopyCommandFreshSnapshotPreviewMatchesTheRun(t *testing.T) 
 		t.Fatalf("the refused runs changed the destination rows: before=%v after=%v", before, after)
 	}
 }
+
+// Sharded artifacts must produce the same index digest during a cutover as the
+// unsplit payload, otherwise a large inspection would fail verification.
+func TestGatewayCopyArtifactDigestReassemblesShards(t *testing.T) {
+	full := "## 巡检\n" + strings.Repeat("证据行\n", 5000)
+	splitDir := t.TempDir()
+	for i, part := range splitUTF8Chunks(full, 1024) {
+		name := monitorArtifactShardName(monitorArtifactMarkdownName, i)
+		if err := os.WriteFile(filepath.Join(splitDir, name), []byte(part), 0o644); err != nil {
+			t.Fatalf("write shard %d: %v", i, err)
+		}
+	}
+	singleDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(singleDir, monitorArtifactMarkdownName), []byte(full), 0o644); err != nil {
+		t.Fatalf("write single: %v", err)
+	}
+	splitSize, splitSHA, err := gatewayCopyArtifactDigest(splitDir)
+	if err != nil {
+		t.Fatalf("digest shards: %v", err)
+	}
+	singleSize, singleSHA, err := gatewayCopyArtifactDigest(singleDir)
+	if err != nil {
+		t.Fatalf("digest single: %v", err)
+	}
+	if splitSize != singleSize || splitSHA != singleSHA {
+		t.Fatalf("shard digest (%d,%s) != single digest (%d,%s)", splitSize, splitSHA, singleSize, singleSHA)
+	}
+}
