@@ -31,12 +31,12 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 
 发布对象:
   普通业务 workload: ask --apply，不要求本机 kubeconfig 或先执行 push
-  已具备自升级控制器的 Helm Agent 镜像: upgrade，由集群内 Job 执行
-  K8S 升级需 upgradeAudit v1；旧 Agent 首升须单独审查经 Gateway exec 提交的独立 Job，见 BUILD_DEPLOY_SOP
-  已有独立 Docker Agent: backend/scripts/release-host-agent.sh，正式外部宿主控制，不是 upgrade fallback，不要求迁 K8S
-    必须显式提供 SSH --port、不可变镜像 digest、CI source commit 和 release；脚本 --dry-run 是真实只读预检
+  已具备自升级控制器的 Helm/独立 Docker Agent 镜像: upgrade，由独立控制器（K8S Job 或 Docker 兄弟容器）执行
+  升级需 upgradeAudit v1；旧 Agent 首升须单独审查独立控制器或外部宿主脚本，见 BUILD_DEPLOY_SOP
+  独立 Docker Agent（无公网 SSH）: doops upgrade --mode auto|docker（需宿主 Docker socket 或 hostAccess）；有外部 SSH 或离线恢复时使用 backend/scripts/release-host-agent.sh，不要求迁 K8S
+    外部脚本必须显式提供 SSH --port、不可变镜像 digest、CI source commit 和 release；脚本 --dry-run 是真实只读预检
     严格校验主机密钥；可引用已认证私有 SSH socket，不接收密码/token；保留配置和旧容器，失败外部回滚
-    完整参数与验收: backend/docs/BUILD_DEPLOY_SOP.md；禁止当前 Agent exec/Helm 替换自己
+    完整参数与验收: backend/docs/BUILD_DEPLOY_SOP.md；禁止当前 Agent 进程直接替换自己
   Gateway 控制面: scripts/deploy-gateway.sh，不通过 target 发布自身
 
 用法:
@@ -69,7 +69,7 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
   pull        下载已上传的 COS 快照；--storage gateway 获取远端当前工作区
   clean       清理远端节点上的工作区隔离沙盒（未传 --workspace 时默认复用显式 -session）
   admin       gateway 管理命令：用户、target 授权、实例归档/退役、代理路由、Webhook 和 API key
-  upgrade     由独立 Job 预检、升级或收编 K8S Agent；记录操作编号与验收证据，--dry-run 只预览
+  upgrade     由独立控制器（K8S Job 或 Docker 兄弟容器）预检、升级或回滚 Agent；记录操作编号与验收证据，--dry-run 只预览
   add         添加 gateway target
   remove      仅在 target 确认离线时删除本机 gateway target 配置
   login       登录 Gateway；--gateway <name|url> 指定 Gateway（登录属于 Gateway 而不是 target）；--target 仍可作为别名
@@ -1173,10 +1173,10 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		upgradeFlag := flag.NewFlagSet("upgrade", flag.ExitOnError)
 		upgradeFlag.StringVar(&target, "target", "", "Configured Gateway target")
 		upgradeFlag.StringVar(&image, "image", "", "doops-agent image, repository:tag or repository@sha256:<digest>")
-		upgradeFlag.StringVar(&mode, "mode", "auto", "Managed Helm Job mode: auto or k8s; standalone Docker uses backend/scripts/release-host-agent.sh")
-		upgradeFlag.StringVar(&namespace, "namespace", "", "Optional namespace; must match the agent namespace")
-		upgradeFlag.StringVar(&workload, "workload", "", "Optional deployment name; must match the Helm release")
-		upgradeFlag.StringVar(&container, "container", "", "Container name; managed upgrades use doops-agent")
+		upgradeFlag.StringVar(&mode, "mode", "auto", "Agent upgrade mode: auto, k8s, or docker (auto detects Helm K8s or standalone Docker; external SSH hosts may also use backend/scripts/release-host-agent.sh)")
+		upgradeFlag.StringVar(&namespace, "namespace", "", "Optional namespace (K8s namespace, or docker for standalone Docker)")
+		upgradeFlag.StringVar(&workload, "workload", "", "Optional K8s deployment name or Docker container name")
+		upgradeFlag.StringVar(&container, "container", "", "Container name (K8s: doops-agent; Docker: target container name, auto-discovered when omitted)")
 		upgradeFlag.StringVar(&release, "release", "", "Optional Helm release; discovered when omitted")
 		upgradeFlag.StringVar(&upgradeSession, "session", "", "Session ID")
 		upgradeFlag.StringVar(&sourceCommit, "source-commit", "", "Optional full CI source commit recorded with the upgrade audit")

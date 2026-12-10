@@ -189,7 +189,7 @@ Doops 有两件事容易混淆，文档里必须先分开看：
 | 形态 | 怎么识别 | 适用场景 | 是否容器化 |
 | :--- | :--- | :--- | :--- |
 | Helm-managed Deployment | 目标集群中存在身份匹配的 Helm release 与 Deployment | 标准升级路径，见 `docs/BUILD_DEPLOY_SOP.md` | 是 |
-| 独立 Docker 容器 | 宿主 Docker 中存在 Agent 容器 | 使用 `scripts/release-host-agent.sh`，无需迁移 Helm | 是 |
+| 独立 Docker 容器 | 宿主 Docker 中存在 Agent 容器 | 支持 `doops upgrade --mode auto\|docker`（内网兄弟容器控制器）或外部 `scripts/release-host-agent.sh`，无需迁移 Helm | 是 |
 | DaemonSet、nerdctl 容器 | 目标运行时中可见旧 Agent Pod 或容器 | 升级前明确迁移方案，不自动套用 Docker/Helm 脚本 | 是 |
 | 裸二进制/systemd | 有 Agent 进程而没有对应 Pod/容器 | 遗留部署识别，不支持直接替换二进制发版 | 否 |
 

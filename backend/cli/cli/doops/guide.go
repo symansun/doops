@@ -106,7 +106,7 @@ var guideScenarios = map[string]guideScenario{
 			"doops upgrade --target <t> --image <repo>@sha256:<digest>",
 			"doops targets --target <t>                         # RELEASE_COMMIT is the new commit",
 		},
-		notes: []string{"the in-cluster Job rolls back automatically when the new Agent does not come up; later: doops upgrade --target <t> --rollback"},
+		notes: []string{"the separate controller (in-cluster Job for K8s or sibling container for standalone Docker) rolls back automatically when the new Agent does not come up; later: doops upgrade --target <t> --rollback"},
 	},
 	"user": {
 		summary: "give someone access to one target",

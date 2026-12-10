@@ -93,7 +93,7 @@ func prepareUpgradeAuditArguments(arguments json.RawMessage, auth TokenAuth, aud
 			return nil, fmt.Errorf("ci_url must be an HTTPS URL without credentials, query or fragment")
 		}
 	}
-	for _, name := range []string{"image", "namespace", "workload", "release", "observe_job"} {
+	for _, name := range []string{"image", "mode", "namespace", "workload", "container", "release", "observe_job"} {
 		value, exists := args[name]
 		if !exists {
 			continue
@@ -192,7 +192,7 @@ func summarizeUpgradeAudit(arguments json.RawMessage) string {
 	var args map[string]interface{}
 	_ = json.Unmarshal(arguments, &args)
 	summary := "doops_agent_upgrade phase=" + upgradeAuditPhase(arguments)
-	for _, key := range []string{"upgrade_operation_id", "image", "namespace", "release", "workload", "observe_job", "expected_release_commit"} {
+	for _, key := range []string{"upgrade_operation_id", "mode", "image", "namespace", "release", "workload", "container", "observe_job", "expected_release_commit"} {
 		if value, ok := args[key].(string); ok && value != "" {
 			summary += " " + key + "=" + sanitizeSecretText(value)
 		}
@@ -209,8 +209,8 @@ func summarizeUpgradeAudit(arguments json.RawMessage) string {
 func upgradeAuditMetadata(source map[string]interface{}) map[string]interface{} {
 	result := make(map[string]interface{})
 	for _, key := range []string{
-		"upgrade_operation_id", "phase", "outcome", "category", "job", "observe_job",
-		"namespace", "release", "workload", "image", "digest", "expected_release_commit",
+		"upgrade_operation_id", "phase", "mode", "outcome", "category", "job", "observe_job",
+		"namespace", "release", "workload", "container", "image", "digest", "expected_release_commit",
 		"release_commit", "source_commit", "ci_url", "requester_id", "session_id",
 		"verified_at", "pod_uid", "node", "runtime_digest", "rollback_outcome",
 		"receipt_name", "job_phase", "verified_image", "verification_stage", "receipt_error",

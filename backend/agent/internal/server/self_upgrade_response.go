@@ -211,8 +211,14 @@ func (p upgradeProcess) readUpgradeReceipt(ctx context.Context, namespace, jobNa
 	}
 	var receipt selfUpgradeReceipt
 	if len(out) > 256*1024 || json.Unmarshal(out, &stored) != nil ||
-		json.Unmarshal([]byte(stored.Data["evidence.json"]), &receipt) != nil ||
-		receipt.SchemaVersion != 1 || receipt.OperationID != operationID || receipt.Job != jobName ||
+		json.Unmarshal([]byte(stored.Data["evidence.json"]), &receipt) != nil {
+		return nil, fmt.Errorf("category=upgrade_receipt_invalid operation receipt scope or outcome is invalid")
+	}
+	return validateUpgradeReceipt(receipt, jobName, namespace, operationID, name)
+}
+
+func validateUpgradeReceipt(receipt selfUpgradeReceipt, jobName, namespace, operationID, receiptName string) (map[string]interface{}, error) {
+	if receipt.SchemaVersion != 1 || receipt.OperationID != operationID || receipt.Job != jobName ||
 		(receipt.Phase != "apply" && receipt.Phase != "preflight" && receipt.Phase != "rollback") ||
 		selfUpgradeJobName(operationID, receipt.Phase) != jobName || receipt.Namespace != namespace ||
 		(receipt.Outcome != "succeeded" && receipt.Outcome != "failed") ||
@@ -222,7 +228,12 @@ func (p upgradeProcess) readUpgradeReceipt(ctx context.Context, namespace, jobNa
 		(receipt.RollbackOutcome != "" && receipt.RollbackOutcome != "succeeded" && receipt.RollbackOutcome != "failed") {
 		return nil, fmt.Errorf("category=upgrade_receipt_invalid operation receipt scope or outcome is invalid")
 	}
-	if validateK8sName("release", receipt.Release, 63) != nil || validateK8sName("workload", receipt.Workload, 63) != nil {
+	isDocker := namespace == dockerUpgradeNamespace
+	if isDocker {
+		if validateDockerContainerName(receipt.Release) != nil || validateDockerContainerName(receipt.Workload) != nil {
+			return nil, fmt.Errorf("category=upgrade_receipt_invalid operation receipt workload is invalid")
+		}
+	} else if validateK8sName("release", receipt.Release, 63) != nil || validateK8sName("workload", receipt.Workload, 63) != nil {
 		return nil, fmt.Errorf("category=upgrade_receipt_invalid operation receipt workload is invalid")
 	}
 	_, _, digest, err := parseUpgradeImage(receipt.Image)
@@ -232,7 +243,7 @@ func (p upgradeProcess) readUpgradeReceipt(ctx context.Context, namespace, jobNa
 	fields := map[string]interface{}{
 		"outcome": receipt.Outcome, "job_phase": receipt.Phase, "release": receipt.Release,
 		"workload": receipt.Workload, "image": receipt.Image, "digest": digest,
-		"expected_release_commit": receipt.ExpectedCommit, "receipt_name": name,
+		"expected_release_commit": receipt.ExpectedCommit, "receipt_name": receiptName,
 	}
 	auditID, auditErr := strconv.ParseInt(receipt.AuditID, 10, 64)
 	if auditErr != nil || validateUpgradeEvidenceParams(agentUpgradeParams{
@@ -256,10 +267,14 @@ func (p upgradeProcess) readUpgradeReceipt(ctx context.Context, namespace, jobNa
 		return nil, fmt.Errorf("category=upgrade_receipt_invalid runtime verification is missing")
 	}
 	if v != nil {
+		validNode := validateK8sName("node", v.Node, 253) == nil
+		if isDocker {
+			validNode = dockerHostNamePattern.MatchString(v.Node)
+		}
 		if v.OperationID != operationID || v.Job != jobName || v.Namespace != namespace ||
 			v.Release != receipt.Release || v.Workload != receipt.Workload || v.Outcome != "succeeded" ||
 			!release.ValidCommit(v.ReleaseCommit) || !imageDigestPattern.MatchString(v.RuntimeDigest) ||
-			validateK8sName("pod UID", v.PodUID, 128) != nil || validateK8sName("node", v.Node, 253) != nil {
+			validateK8sName("pod UID", v.PodUID, 128) != nil || !validNode {
 			return nil, fmt.Errorf("category=upgrade_receipt_invalid runtime verification identity is invalid")
 		}
 		if _, err := time.Parse(time.RFC3339Nano, v.VerifiedAt); err != nil {
@@ -299,6 +314,15 @@ const (
 	selfUpgradeCategoryRollbackBaselineProbeFailed   = "rollback_baseline_probe_failed"
 	selfUpgradeCategoryStaleVolumeMountsUnresolved   = "stale_volume_mounts_unresolved"
 	selfUpgradeCategoryRBACControllerIdentityChanged = "rbac_controller_identity_changed"
+	selfUpgradeCategoryDockerHostAccessUnavailable   = "docker_host_access_unavailable"
+	selfUpgradeCategoryDockerContainerUnresolved     = "docker_container_unresolved"
+	selfUpgradeCategoryDockerIdentityMismatch        = "docker_identity_mismatch"
+	selfUpgradeCategoryDockerComposeUnsupported      = "docker_compose_unsupported"
+	selfUpgradeCategoryDockerContainerUnrecoverable  = "docker_container_unrecoverable"
+	selfUpgradeCategoryDockerMountMasksArtifact      = "docker_mount_masks_release_artifact"
+	selfUpgradeCategoryUpgradeImagePullFailed        = "upgrade_image_pull_failed"
+	selfUpgradeCategoryUpgradeCommitMismatch         = "upgrade_commit_mismatch"
+	selfUpgradeCategoryUpgradeJobDeadlineExceeded    = "upgrade_job_deadline_exceeded"
 )
 
 var selfUpgradeFailureCategories = []string{
@@ -307,6 +331,15 @@ var selfUpgradeFailureCategories = []string{
 	selfUpgradeCategoryRollbackBaselineProbeFailed,
 	selfUpgradeCategoryStaleVolumeMountsUnresolved,
 	selfUpgradeCategoryRBACControllerIdentityChanged,
+	selfUpgradeCategoryDockerHostAccessUnavailable,
+	selfUpgradeCategoryDockerContainerUnresolved,
+	selfUpgradeCategoryDockerIdentityMismatch,
+	selfUpgradeCategoryDockerComposeUnsupported,
+	selfUpgradeCategoryDockerContainerUnrecoverable,
+	selfUpgradeCategoryDockerMountMasksArtifact,
+	selfUpgradeCategoryUpgradeImagePullFailed,
+	selfUpgradeCategoryUpgradeCommitMismatch,
+	selfUpgradeCategoryUpgradeJobDeadlineExceeded,
 }
 
 // selfUpgradeFailureCategory reports the stable category a failed upgrade Job

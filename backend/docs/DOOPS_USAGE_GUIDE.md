@@ -58,8 +58,8 @@ prints it to stderr, and proceeds; pass that name again to continue in the same 
 | Use structured Kubernetes operations | `doops -session <s> k8s [--raw\|--quiet] --target <t> ...` | Structured reads and operational changes; `--raw` (`--quiet`) keeps stdout pure for pipelines (`jq`/`json.loads`) and routes errors/`-verbose` diagnostics to stderr. Helm delivery entries are in the [delivery contract](NATURAL_LANGUAGE_DEPLOYMENT.md). |
 | Clean workspace | `doops -session <s> clean --target <t> [--workspace <w>]` | Cleans `/root/ws/<workspace>`; defaults to explicit `-session` when `--workspace` is omitted, and fails closed when neither is given. |
 | Check an image deployment | `doops check --target <t> --deployment <d> --namespace <ns> --image <repo/image>` | Compares the Deployment's main container image with the exact image you pass; `--namespace` defaults to `default`. |
-| Upgrade a managed Helm Agent | `doops -session <s> upgrade --target <t> --image <repository:tag 或 repository@sha256:<digest>` | In-cluster Job only. `--dry-run` previews parameters. |
-| Release an existing standalone Docker Agent | External `scripts/release-host-agent.sh` | Explicit DockerHost controller, not CLI fallback; real read-only `--dry-run`. See [SOP](BUILD_DEPLOY_SOP.md#独立-dockerhost-发布). |
+| Upgrade a managed Helm or standalone Docker Agent | `doops -session <s> upgrade --target <t> [--mode auto\|k8s\|docker] --image <repository:tag 或 repository@sha256:<digest>` | Separate controller (in-cluster Job for K8s or sibling Docker container for standalone Docker). `--dry-run` previews parameters. |
+| Release a legacy/external-SSH standalone Docker Agent | External `scripts/release-host-agent.sh` | Explicit external SSH DockerHost controller for legacy Agents or offline recovery; real read-only `--dry-run`. See [SOP](BUILD_DEPLOY_SOP.md#独立-dockerhost-发布). |
 | Cache token | `doops login ...` | Gateway login can exchange username/password for user token. |
 | List target credentials | `doops credential list --target <t>` | Uses the cached gateway login and returns only metadata granted to that user on the selected cluster/instance. |
 | Preflight development credentials | `doops -session <s> credential preflight --manifest .agent/doops-credentials.yaml` | Fails closed unless every declared credentialRef is active and bound to the selected target. The manifest `use` describes the requested operation and does not create a second permission. |
@@ -849,9 +849,9 @@ doops credential list --target <t> --view managed  # 本人管理的凭据
 | 场景 | 入口 |
 | :--- | :--- |
 | 安装或更新 CLI / Skill（不动 Agent） | `bash scripts/install.sh --version <vX.Y.Z> --project "$PWD"` |
-| 已声明 `upgradeAudit` v1 的 K8s Agent | `doops upgrade`（下方示例）；`release-managed-agent.sh` 只委托此入口 |
+| 已声明 `upgradeAudit` v1 的 K8s 或内网独立 Docker Agent | `doops upgrade`（下方示例，支持 `--mode auto\|k8s\|docker`）；K8s 脚本 `release-managed-agent.sh` 只委托此入口 |
 | K8S 首装、旧 Agent 首升或 Helm 配置变更 | 按 SOP 单独审查；旧脚本的本地变更入口已停用，升级必须经 Gateway 提交独立 Job |
-| 已有独立 Docker Agent | `scripts/release-host-agent.sh`，见 SOP“独立 DockerHost 发布” |
+| 旧版/外网 SSH/离线恢复的独立 Docker Agent | `scripts/release-host-agent.sh`，见 SOP“独立 DockerHost 发布” |
 | 空 Ubuntu/Debian 服务器 | `scripts/bootstrap-host-agent.sh`，见 [`CLUSTER_INSTALL_GUIDE.md`](CLUSTER_INSTALL_GUIDE.md#空服务器-docker-首装) |
 
 安装器从 GitHub Release 下载带校验的 CLI 到 `~/.local/bin/doops`，回执写在

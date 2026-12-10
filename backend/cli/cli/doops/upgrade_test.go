@@ -430,3 +430,131 @@ func TestUpgradeArgumentsCarryTheRollbackBaselineOverride(t *testing.T) {
 		t.Fatalf("the override did not reach the Agent: %#v", args["allow_missing_rollback_baseline"])
 	}
 }
+
+func TestUpgradeAgentsDockerModeAndRollback(t *testing.T) {
+	rbArgs := upgradeArguments(UpgradeOptions{
+		Mode:      "docker",
+		Container: "doops-agent-custom",
+		Rollback:  true,
+	})
+	if rbArgs["mode"] != "docker" || rbArgs["container"] != "doops-agent-custom" || rbArgs["rollback"] != true {
+		t.Fatalf("rollback arguments missing docker mode/container: %#v", rbArgs)
+	}
+
+	previousCommit := cliBuildCommit
+	cliBuildCommit = strings.Repeat("a", 40)
+	defer func() { cliBuildCommit = previousCommit }()
+	prevPoll := upgradePollInterval
+	upgradePollInterval = 1 * 1e6 // 1ms for fast retry test
+	defer func() { upgradePollInterval = prevPoll }()
+
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("DOOPS_CONFIG", filepath.Join(t.TempDir(), "config.json"))
+
+	var preflights, applies, observes atomic.Int32
+	upgrader := websocket.Upgrader{}
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/targets" {
+			_, _ = w.Write([]byte(`{"targets":[{"cluster":"hdu-exam","instance":"node-121"}]}`))
+			return
+		}
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			t.Errorf("upgrade: %v", err)
+			return
+		}
+		defer conn.Close()
+		for {
+			var req map[string]interface{}
+			if err := conn.ReadJSON(&req); err != nil {
+				return
+			}
+			switch req["method"] {
+			case "initialize":
+				_ = conn.WriteJSON(map[string]interface{}{
+					"jsonrpc": "2.0",
+					"id":      req["id"],
+					"result": map[string]interface{}{
+						"protocolVersion": "2024-11-05",
+						"capabilities": map[string]interface{}{
+							"releaseCommit": strings.Repeat("a", 40),
+							"protocols": map[string]interface{}{
+								"structuredSSH": map[string]interface{}{
+									"schemaVersion": "doops.sh/structured-ssh/v1",
+									"tool":          "doops_ssh", "structuredArgv": true,
+								},
+							},
+						},
+					},
+				})
+			case "tools/call":
+				params := req["params"].(map[string]interface{})
+				args := params["arguments"].(map[string]interface{})
+				if args["observe_job"] != nil {
+					n := observes.Add(1)
+					if args["namespace"] != "docker" {
+						t.Errorf("expected observe namespace=docker, got %v", args["namespace"])
+					}
+					if n == 2 {
+						// Simulate transient offline while Docker sibling controller swaps the container.
+						_ = conn.WriteJSON(map[string]interface{}{
+							"jsonrpc": "2.0",
+							"id":      req["id"],
+							"error":   map[string]interface{}{"code": -32004, "message": "target offline: hdu-exam/node-121"},
+						})
+						continue
+					}
+					job := fmt.Sprint(args["observe_job"])
+					_ = conn.WriteJSON(map[string]interface{}{
+						"jsonrpc": "2.0",
+						"id":      req["id"],
+						"result": map[string]interface{}{
+							"content": []map[string]string{{"type": "text", "text": "self-upgrade-succeeded job=" + job + " namespace=docker"}},
+							"isError": false,
+						},
+					})
+					continue
+				}
+				if args["mode"] != "docker" || args["container"] != "doops-agent" {
+					t.Errorf("expected docker mode/container args, got %#v", args)
+				}
+				job := "doops-self-upgrade-aaaaaaaaaaaaaaaaaaaaaaaa-apply"
+				if args["preflight"] == true {
+					preflights.Add(1)
+					job = "doops-self-upgrade-aaaaaaaaaaaaaaaaaaaaaaaa-preflight"
+				} else {
+					applies.Add(1)
+				}
+				_ = conn.WriteJSON(map[string]interface{}{
+					"jsonrpc": "2.0",
+					"id":      req["id"],
+					"result": map[string]interface{}{
+						"content": []map[string]string{{"type": "text", "text": "self-upgrade-accepted job=" + job + " namespace=docker release=doops-agent workload=doops-agent"}},
+						"isError": false,
+					},
+				})
+			}
+		}
+	}))
+	defer gateway.Close()
+
+	auth := AuthStore{}
+	auth.SetGateway(gateway.URL, "synthetic-docker-upgrade-token")
+	if err := auth.Save(); err != nil {
+		t.Fatal(err)
+	}
+	err := UpgradeAgents(Server{
+		Name: "node-121", Gateway: gateway.URL, Cluster: "hdu-exam", Instance: "node-121",
+	}, UpgradeOptions{
+		Image:     "registry.example/doops@sha256:" + strings.Repeat("a", 64),
+		Mode:      "docker",
+		Container: "doops-agent",
+		Session:   "docker-cli-upgrade",
+	}, false)
+	if err != nil {
+		t.Fatalf("docker CLI upgrade failed: %v", err)
+	}
+	if preflights.Load() != 1 || applies.Load() != 1 || observes.Load() != 3 {
+		t.Fatalf("unexpected counts preflights=%d applies=%d observes=%d", preflights.Load(), applies.Load(), observes.Load())
+	}
+}

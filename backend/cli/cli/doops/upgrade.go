@@ -204,6 +204,7 @@ func upgradeArguments(opts UpgradeOptions) map[string]interface{} {
 			"mode":      opts.Mode,
 			"namespace": opts.Namespace,
 			"workload":  opts.Workload,
+			"container": opts.Container,
 			"release":   opts.Release,
 		}
 		return args

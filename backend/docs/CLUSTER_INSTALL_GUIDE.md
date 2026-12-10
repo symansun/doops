@@ -17,11 +17,11 @@ Agent 镜像升级当作同一件事。下列脚本都在 `backend/scripts/` 下
 | :--- | :--- | :--- |
 | 只安装客户端和 Skill | `bash scripts/install.sh --version <tag> --project <项目绝对路径>` | 不部署 Agent；不修改线上 Helm |
 | 空 Ubuntu/Debian 服务器首次 Docker 接入 | `bash scripts/bootstrap-host-agent.sh ...` | root、唯一 cluster/instance、指定发布版本；模型由 Gateway 下发 |
-| 已有标准 Helm Agent，支持新控制器和 `upgradeAudit v1` | `doops -session <s> upgrade --target <t> --image <已核验镜像>` | 已登录且获授权 Gateway；Agent 有共享 kubeconfig 或专用 ServiceAccount |
+| 已有标准 Helm / 独立 Docker Agent，支持新控制器和 `upgradeAudit v1` | `doops -session <s> upgrade --target <t> [--mode auto\|k8s\|docker] --image <已核验镜像>` | 已登录且获授权 Gateway；K8S 需共享 kubeconfig 或专用 ServiceAccount，独立 Docker 需宿主 Docker socket 或 `hostAccess` |
 | 旧协议 Agent 首升、命令通道损坏或已有对象恢复 | 经 Gateway `doops -session <s> exec --target <管理target>` 提交经审查的独立 Job | 需在线授权管理通道；没有通用自动首升/恢复入口，不能用本机脚本替换自身 |
 | 检查 K8S Agent 或历史恢复对象 | `python3 scripts/reinstall-k8s-agent.py plan --cluster <c> --instance <i>` | 仅只读检查；`run`/`restore` 已在代码中禁用，结果不构成恢复授权 |
 | 尚无同身份 Agent、release 或恢复对象的首次安装 | 手工 GitOps 初装，见下文“安装” | 审查仓库 Chart/values，使用集群已有管理流程；当前没有自动 installer |
-| 已有独立 Docker Agent | `release-host-agent.sh` | 见下文 DockerHost 流程 |
+| 旧版/外网 SSH/离线恢复的独立 Docker Agent | `release-host-agent.sh` | 见下文 DockerHost 流程 |
 
 标准 Helm Agent 的日常镜像升级是一条命令。镜像由操作方以显式 registry/repository/tag 构建并推送，
 本仓库不含镜像发布流水线；`latest` 只表示最近一次推送的构建，不能证明来源：
@@ -351,9 +351,8 @@ doops -session unicom-install exec --target gw-unicom --cmd hostname
 
 ## 已有独立 Docker 节点
 
-已有独立 Docker Agent 保持现网运行方式，通过正式外部
-`backend/scripts/release-host-agent.sh` 发布；不要求迁 K8S，不使用 `doops upgrade`
-或旧 Agent `exec` 替换自己。脚本不是无 Agent 主机的安装配方，不自动迁 Compose/Helm。
+已有独立 Docker Agent 保持现网运行方式，不要求迁 K8S，也不允许旧 Agent 在自身进程内用 `exec` 替换自己。具备宿主 Docker socket 或 `hostAccess` 且支持新控制器的内网/NAT 节点可直接走 `doops upgrade --mode auto|docker`（通过独立兄弟容器控制器完成备份、验收与自动回滚）；尚未升级到支持该控制器的旧独立 Docker Agent、无宿主 Docker 访问权限或离线恢复场景，通过正式外部
+`backend/scripts/release-host-agent.sh` 发布。脚本不是无 Agent 主机的安装配方，不自动迁 Compose/Helm。
 显式 target/session、SSH 地址/用户/端口、原容器、cluster/instance 和 CI 制品参数、
 真实只读预检、宿主锁、配置保留与外部回滚见
 [主 SOP](BUILD_DEPLOY_SOP.md#独立-dockerhost-发布)。新接入方案须另行确认授权，不能为检查硬件擅自安装。

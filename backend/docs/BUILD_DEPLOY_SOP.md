@@ -31,12 +31,12 @@ commit 校验候选 Agent，因此直接调用或经脚本调用时，CLI 都必
 | 发布对象 | 入口 | 控制上下文 |
 | :--- | :--- | :--- |
 | 普通业务 Helm release | `doops -session <s> ask --target <t> --apply`，或 `doops -session <s> exec --target <t> --cmd '<已授权的 helm 命令>'` | 目标 Agent 的运行环境，不读取本机 kubeconfig |
-| 已具备控制器的 Helm Agent 镜像 | `doops -session <s> upgrade --target <t> --image <repository:tag 或 repository@sha256:<digest>` | 集群内 Job 使用 Agent 的 Kubernetes 身份，不读取本机 kubeconfig |
+| 已具备控制器的 Helm / 独立 Docker Agent 镜像 | `doops -session <s> upgrade --target <t> [--mode auto\|k8s\|docker] --image <repository:tag 或 repository@sha256:<digest>` | K8S 用集群内 Job；内网独立 Docker Agent（具备 `/var/run/docker.sock`、`/host/var/run/docker.sock` 或 `hostPID` 访问）用宿主兄弟容器控制器，不要求公网入站 SSH 或本机 kubeconfig |
 | 已具备控制器的 K8S Agent 脚本入口 | `scripts/release-managed-agent.sh` | 仅转发 Gateway `doops upgrade`，只接受已核验 digest；不读取或转发本机 kubeconfig |
 | 不支持自升级的旧 Agent 首升、显式 Helm 配置变更 | 经 Gateway `doops -session <s> exec --target <t>` 提交独立 Job | 需另行审查完整控制器；当前脚本未实现通用首升或配置变更 |
 | 尚无 Agent、release 或恢复对象的新身份首次安装 | 手工 GitOps 初装 | 经审查的仓库 Chart/values，通过集群已有管理流程实施；当前没有自动 installer |
 | 无在线授权管理通道的已有 K8S Agent 恢复 | 停止 | 不能使用本机 kubeconfig 或凭据绕过 Gateway，也不能改称初装 |
-| 已有独立 Docker Agent | `scripts/release-host-agent.sh` | 外部宿主 SSH；不依赖旧 Agent、K8S 或 Helm |
+| 无自升级控制器/离线恢复/外网 SSH 独立 Docker Agent | `scripts/release-host-agent.sh` | 外部宿主 SSH；不依赖旧 Agent、K8S 或 Helm |
 | 空 Ubuntu/Debian 服务器 | `scripts/bootstrap-host-agent.sh` | 外部 root；安装 Docker/Compose，不要求预置模型 settings，Agent 连接后由 Gateway 下发模型；不覆盖已有 Agent |
 | Gateway 控制面 | `scripts/deploy-gateway.sh --no-build` | 已核验 CI 产物，通过宿主机 SSH 发布，不通过 Agent target |
 
@@ -449,7 +449,26 @@ Gateway 独立 Job 收敛；不能改用本机 Helm 或在旧 Agent 进程里直
 
 Compose 管理的容器不能交给下述独立 Docker 控制器。Compose 宿主的升级须使用已核验该实例身份的独立事务控制器，保留 Compose、固定镜像与既有 kubeconfig，完成配置备份、旧镜像保留、失败自动恢复及 Gateway/真实模型验收；此类单次控制器绑定具体容器基线，不能跨项目套用。
 
-已有独立 Docker Agent 使用 `backend/scripts/release-host-agent.sh` 和同目录
+#### 内网 / NAT 独立 Docker Agent 自升级（`doops upgrade --mode auto|docker`）
+
+已运行支持该控制器的独立 Docker Agent（具备 `/var/run/docker.sock`、只读宿主挂载 `/host/var/run/docker.sock` 或 `hostPID` 访问，且非 Compose / 非 `AutoRemove`）可直接经 Gateway 审计通道执行 `doops upgrade`，无需公网入站 SSH 或迁入 K8S：
+
+```bash
+doops -session agent-upgrade upgrade \
+  --target <configured-target> \
+  --mode docker \
+  --image <repository>@sha256:<verified-ci-digest>
+```
+
+1. **独立兄弟控制器容器**：Agent 不在自身进程内替换自己，而是经宿主 Docker Engine API 启动短生命周期兄弟容器 `doops-self-upgrade-<op-hash>-<preflight|apply|rollback>`（纯 Python 3 标准库直连 `/var/run/docker.sock`，无特权模式、不含凭据 env，受宿主机 `/var/lib/doops-docker-upgrades/<container>/lock` 互斥锁保护）。
+2. **预检（`preflight`）**：拉取候选镜像、校验镜像 digest 与无网容器 `/app/doops-agent -version` 完整 `commit`、核验回滚基线镜像本地可用（缺失默认 fail-closed）、校验容器身份 `(cluster, instance)` 与 `/app` 挂载边界，不动活体容器。
+3. **备份、替换与双轮验收（`apply`）**：将原容器停机并重命名为 `<container>-rollback-<op-hash>`，按原容器配置（保留 env、挂载、自定义网络与重启策略，绝不记录或输出 env 内容，自动清理沿用旧短 ID 的陈旧 `Hostname`）启动新容器；连续两轮校验 `Running`、镜像 ID、`/app/doops-agent -version` 与 `/health/ready`（Gateway 反向隧道就绪），落盘 `0600` 权限的 `schemaVersion=1` 回执与 `verified.json` 修订记录；随后由 CLI 复核 Gateway 侧 `structuredSSH` 协议与 `release_commit`。
+4. **失败自动回滚与显式 `--rollback`**：替换或验收任一步失败时，兄弟控制器自动删除失败新容器、改回原容器名并重启复核基线；升级后也可执行 `doops -session <s2> upgrade --target <t> --mode docker --rollback`（优先恢复留存的停止备份容器，备份已被清理时按 `verified.json` 钉住的历史不可变镜像重建）。
+5. **隔离容器 fail-closed**：缺少宿主 Docker socket / `hostAccess`、Compose 容器或 `AutoRemove` 容器均明确报错拒绝（`docker_host_access_unavailable` / `docker_compose_unsupported` / `docker_container_unrecoverable`），回退至下述外部宿主 SSH 控制器处理。
+
+#### 外部宿主 SSH 控制器（旧 Agent 首升 / 隔离宿主 / 离线恢复）
+
+对于尚未具备 Docker 兄弟控制器的旧独立 Docker Agent、无宿主 Docker socket 权限的隔离容器，或需要离线恢复的宿主机，使用 `backend/scripts/release-host-agent.sh` 和同目录
 `release-host-agent.py`，由外部宿主控制器执行；不由当前 Agent 替换自己，
 不自动从 `doops upgrade` 降级，也不要求先迁 K8S。旧 Agent 的 `doops_agent_upgrade`
 或 `managedHelm` 缺失不能成为恢复前置条件，否则会形成“先升级才能升级”的依赖环。

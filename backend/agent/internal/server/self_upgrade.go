@@ -33,11 +33,13 @@ var errNoManagedRelease = errors.New("no managed doops-agent Helm release")
 type upgradeExec func(ctx context.Context, stdin string, name string, args ...string) ([]byte, error)
 
 type upgradeProcess struct {
-	namespace string
-	hostname  string
-	cluster   string
-	instance  string
-	run       upgradeExec
+	namespace  string
+	hostname   string
+	cluster    string
+	instance   string
+	run        upgradeExec
+	docker     dockerUpgradeClient
+	detectMode func() string
 }
 
 func currentUpgradeProcess() upgradeProcess {
@@ -97,7 +99,7 @@ func upgradeAgent(ctx context.Context, args agentUpgradeParams, proc upgradeProc
 	}
 	switch {
 	case args.DryRun:
-		return dryRunAgentUpgrade(args)
+		return proc.dryRunAgentUpgrade(args)
 	case strings.TrimSpace(args.ObserveJob) != "":
 		return proc.observeSelfUpgrade(ctx, args)
 	case args.Rollback:
@@ -107,7 +109,7 @@ func upgradeAgent(ctx context.Context, args agentUpgradeParams, proc upgradeProc
 	}
 }
 
-func dryRunAgentUpgrade(args agentUpgradeParams) (string, error) {
+func (p upgradeProcess) dryRunAgentUpgrade(args agentUpgradeParams) (string, error) {
 	image := strings.TrimSpace(args.Image)
 	if image == "" {
 		return "", fmt.Errorf("image is required")
@@ -115,33 +117,32 @@ func dryRunAgentUpgrade(args agentUpgradeParams) (string, error) {
 	if _, _, _, err := parseUpgradeImage(image); err != nil {
 		return "", err
 	}
-	mode := strings.TrimSpace(args.Mode)
-	if mode == "" || mode == "auto" {
-		mode = detectAgentUpgradeMode()
-	}
+	mode := p.effectiveUpgradeMode(args.Mode, args.Namespace)
 	switch mode {
 	case "k8s":
-		namespace := firstNonEmptyString(args.Namespace, readNamespaceFile(), "oilan-system")
+		namespace := firstNonEmptyString(args.Namespace, p.namespace, readNamespaceFile(), "oilan-system")
 		workload := firstNonEmptyString(args.Workload, "deployment/doops-agent")
 		container := firstNonEmptyString(args.Container, selfUpgradeContainer)
 		return fmt.Sprintf(
 			"dry-run: image=%s runtime=k8s namespace=%s workload=%s container=%s; an in-cluster Job will helm-upgrade that workload and roll back if the new Pod does not stay ready",
 			image, namespace, workload, container,
 		), nil
-	case "daemonset", "docker", "container", "unsupported", "bare":
-		return "", fmt.Errorf("doops upgrade replaces a Helm-managed Deployment; bring this workload under Helm first (see BUILD_DEPLOY_SOP.md, unmanaged Agent adoption)")
+	case dockerUpgradeNamespace:
+		return dryRunDockerAgentUpgrade(args)
+	case "daemonset", "unsupported", "bare":
+		return "", fmt.Errorf("doops upgrade replaces a Helm-managed Deployment or standalone Docker container; bring this workload under Helm or standalone Docker first (see BUILD_DEPLOY_SOP.md, unmanaged Agent adoption)")
 	default:
 		return "", fmt.Errorf("unsupported agent upgrade mode %q", mode)
 	}
 }
 
 func (p upgradeProcess) startSelfUpgradeJob(ctx context.Context, args agentUpgradeParams) (string, error) {
-	mode := strings.TrimSpace(args.Mode)
-	if mode == "" || mode == "auto" {
-		mode = detectAgentUpgradeMode()
+	mode := p.effectiveUpgradeMode(args.Mode, args.Namespace)
+	if mode == dockerUpgradeNamespace {
+		return p.startDockerSelfUpgrade(ctx, args)
 	}
-	if mode == "docker" || mode == "container" || mode == "daemonset" || strings.HasPrefix(strings.TrimSpace(args.Workload), "daemonset/") {
-		return "", fmt.Errorf("self-upgrade supports the managed Helm Deployment only")
+	if mode == "daemonset" || strings.HasPrefix(strings.TrimSpace(args.Workload), "daemonset/") {
+		return "", fmt.Errorf("self-upgrade supports the managed Helm Deployment or standalone Docker container only")
 	}
 	if mode != "k8s" {
 		return "", fmt.Errorf("unsupported agent upgrade mode %q", mode)
@@ -215,6 +216,9 @@ func (p upgradeProcess) startSelfUpgradeJob(ctx context.Context, args agentUpgra
 func (p upgradeProcess) startRollbackJob(ctx context.Context, args agentUpgradeParams) (string, error) {
 	if strings.TrimSpace(args.Image) != "" {
 		return "", fmt.Errorf("rollback does not take an image")
+	}
+	if p.effectiveUpgradeMode(args.Mode, args.Namespace) == dockerUpgradeNamespace {
+		return p.startDockerRollback(ctx, args)
 	}
 	namespace, err := p.agentNamespace(args.Namespace)
 	if err != nil {
@@ -388,6 +392,9 @@ func (p upgradeProcess) rollbackImage(ctx context.Context, namespace, release, w
 }
 
 func (p upgradeProcess) observeSelfUpgrade(ctx context.Context, args agentUpgradeParams) (string, error) {
+	if p.effectiveUpgradeMode(args.Mode, args.Namespace) == dockerUpgradeNamespace {
+		return p.observeDockerSelfUpgrade(ctx, args)
+	}
 	jobName := strings.TrimSpace(args.ObserveJob)
 	if !selfUpgradeJobPattern.MatchString(jobName) {
 		return "", fmt.Errorf("category=invalid_upgrade_request observe_job must name a doops self-upgrade job")

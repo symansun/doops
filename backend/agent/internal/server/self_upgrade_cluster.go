@@ -252,11 +252,21 @@ func detectAgentUpgradeMode() string {
 	if _, err := os.Stat("/var/run/secrets/kubernetes.io/serviceaccount/namespace"); err == nil {
 		return "k8s"
 	}
+	for _, path := range []string{
+		"/.dockerenv",
+		"/var/run/docker.sock",
+		"/host/var/run/docker.sock",
+		"/host/run/docker.sock",
+	} {
+		if _, err := os.Stat(path); err == nil {
+			return dockerUpgradeNamespace
+		}
+	}
 	if _, err := exec.LookPath("docker"); err == nil {
-		return "docker"
+		return dockerUpgradeNamespace
 	}
 	if _, err := exec.LookPath("nerdctl"); err == nil {
-		return "docker"
+		return dockerUpgradeNamespace
 	}
 	return "unsupported"
 }
