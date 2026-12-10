@@ -75,10 +75,7 @@ def _is_untrusted_gpu_path(path):
             return False
         return True
     return os.path.basename(bp.split(" ", 1)[0]).startswith(".")
-COMPACT_JSON_THRESHOLD_BYTES = 12 * 1024  # 超过 12 KiB 切换紧凑单行 JSON，兼顾 AI 工具 16 KiB 缓冲
-MAX_PAYLOAD_BYTES = 200 * 1024  # spec L28 单条产物硬上限 256 KiB，预留保护余量
-HARD_CAP_BYTES = 256 * 1024  # spec L28 单条产物硬上限（整条 stdout，含 Markdown 正文）
-TRIM_LIST_KEYS = ("mounts", "sysctl", "charts", "disk_io", "top_cpu_processes", "top_mem_processes", "gpus", "network_interfaces", "series")
+COMPACT_JSON_THRESHOLD_BYTES = 12 * 1024  # 超过 12 KiB 切换紧凑单行 JSON，兼顾 AI 工具 16 KiB 缓冲；不丢字段
 
 def _target_identity():
     """消费平台注入的目标身份（monitor_engine_runner.go:938-953）；缺失时保持 null，不编造。"""
@@ -91,70 +88,20 @@ def _nbytes(obj):
     return len(json.dumps(obj, ensure_ascii=False).encode("utf-8"))
 
 def finish(payload):
-    """保证单条产物 <= MAX_PAYLOAD_BYTES；发生裁剪时追加 output.size 检查项（真实反映）。"""
-    for c in payload.get("checks") or []:
-        if isinstance(c.get("detail"), str) and len(c["detail"]) > 600:
-            c["detail"] = c["detail"][:600] + "...(已截断)"
-    original = _nbytes(payload)
-    if original <= MAX_PAYLOAD_BYTES:
-        payload["output_bytes"] = _nbytes(payload)
-        return payload
-    for limit in (50, 10, 5):
-        for k in TRIM_LIST_KEYS:
-            v = payload.get(k)
-            if isinstance(v, list) and len(v) > limit:
-                payload[k] = v[:limit]
-        if _nbytes(payload) <= MAX_PAYLOAD_BYTES:
-            break
-    if _nbytes(payload) > MAX_PAYLOAD_BYTES:
-        for k in TRIM_LIST_KEYS:
-            if isinstance(payload.get(k), list) and k != "charts":
-                payload[k] = []
-        if _nbytes(payload) > MAX_PAYLOAD_BYTES:
-            payload["charts"] = []
-            payload["checks"] = (payload.get("checks") or [])[:20]
-            for c in payload["checks"]:
-                c["detail"] = (c.get("detail") or "")[:120]
-            payload["metrics"] = (payload.get("metrics") or [])[:20]
-    payload.setdefault("checks", []).append({
-        "id": "output.size",
-        "name": "输出体积保护",
-        "category": "runtime",
-        "status": "warning",
-        "value": "%dB" % original,
-        "detail": "载荷超过 %d 字节保护阈值，非必需列表已裁剪；原始 %d 字节" % (MAX_PAYLOAD_BYTES, original),
-    })
+    """完整返回采集结果：不做 top-N、不截断正文、不按体积裁剪列表。"""
     payload["output_bytes"] = _nbytes(payload)
     return payload
 
 
 def emit(intro, payload):
-    """打印 Markdown 正文与 JSON 代码块；整条产物受 HARD_CAP_BYTES 约束（正文超长时截断，JSON 始终完整合法）。"""
+    """打印 Markdown 正文与完整 JSON 产物；超长载荷由存储层分片，不在此截断。"""
     compact_text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     if len(compact_text.encode("utf-8")) > COMPACT_JSON_THRESHOLD_BYTES:
         json_text = compact_text
     else:
         pretty_text = json.dumps(payload, ensure_ascii=False, indent=2)
         json_text = compact_text if len(pretty_text.encode("utf-8")) > COMPACT_JSON_THRESHOLD_BYTES else pretty_text
-    if len(json_text.encode("utf-8")) > HARD_CAP_BYTES:
-        json_text = compact_text
-    marker = "...(正文超长已截断)"
-    budget = HARD_CAP_BYTES - len(json_text.encode("utf-8")) - 14
-    kept, used = [], 0
-    for line in intro:
-        cost = len(line.encode("utf-8")) + (1 if kept else 0)
-        if used + cost > budget:
-            break
-        kept.append(line)
-        used += cost
-    if len(kept) < len(intro):
-        if used + len(marker.encode("utf-8")) + 1 <= budget:
-            kept.append(marker)
-        elif len(marker.encode("utf-8")) <= budget:
-            kept = [marker]
-        else:
-            kept = []
-    body = "\n".join(kept)
+    body = "\n".join(intro)
     print(body + ("\n\n" if body else "") + "```json\n" + json_text + "\n```")
 
 def read_text(path):
@@ -308,7 +255,6 @@ def collect_cpu_and_network(prefer_host_net=False):
                         "virtual": iface.startswith(VIRTUAL_NET_PREFIXES),
                     })
                 net_rows.sort(key=lambda r: -(r["rx_bytes_per_sec"] + r["tx_bytes_per_sec"]))
-                net_rows = net_rows[:16]
                 net_rx_bps = round(rx_sum, 1)
                 net_tx_bps = round(tx_sum, 1)
                 net_total_bps = round(rx_sum + tx_sum, 1)
@@ -530,12 +476,12 @@ def collect_top_processes():
             continue
         if pid in (my_pid, parent_pid):
             continue
-        comm = parts[3].strip()[:48]
+        comm = parts[3].strip()
         if not comm or comm == "ps":
             continue
         rows.append({"pid": pid, "cpu_percent": pcpu, "memory_percent": pmem, "comm": comm})
-    top_cpu = sorted(rows, key=lambda r: (-r["cpu_percent"], -r["memory_percent"]))[:5]
-    top_mem = sorted(rows, key=lambda r: (-r["memory_percent"], -r["cpu_percent"]))[:5]
+    top_cpu = sorted(rows, key=lambda r: (-r["cpu_percent"], -r["memory_percent"]))
+    top_mem = sorted(rows, key=lambda r: (-r["memory_percent"], -r["cpu_percent"]))
     return top_cpu, top_mem
 
 def _parse_float_opt(raw):
@@ -578,7 +524,7 @@ def collect_gpus(allow_host_nsenter=False):
         if len(parts) < 6:
             continue
         idx = _parse_float_opt(parts[0])
-        name = parts[1][:64] if parts[1] else "NVIDIA GPU"
+        name = parts[1] if parts[1] else "NVIDIA GPU"
         util = _parse_float_opt(parts[2])
         mem_used = _parse_float_opt(parts[3])
         mem_total = _parse_float_opt(parts[4])
@@ -613,7 +559,7 @@ def collect_gpus(allow_host_nsenter=False):
             pcols = [c.strip() for c in pline.split(",")]
             if len(pcols) < 3:
                 continue
-            comm = os.path.basename(pcols[1])[:48] if pcols[1] else "unknown"
+            comm = os.path.basename(pcols[1]) if pcols[1] else "unknown"
             exe_path = ""
             if pcols[0].isdigit():
                 try:
@@ -621,7 +567,7 @@ def collect_gpus(allow_host_nsenter=False):
                 except Exception:
                     exe_path = ""
             gpu_procs.append({"pid": pcols[0], "comm": comm, "raw_path": pcols[1], "exe_path": exe_path, "used_mib": _parse_float_opt(pcols[2])})
-    return gpus[:32], gpu_procs[:32]
+    return gpus, gpu_procs
 
 def fmt_bytes(n):
     """人类可读字节数（检查项 detail 用，不做单位换算精度承诺）。"""
@@ -684,7 +630,7 @@ def collect_disk_io():
         return [], ("/proc/diskstats 只含虚拟设备或分区计数器（已排除 loop/ram/dm-/md-/sr/zram/nbd 与分区），"
                     "容器内看不到物理块设备，磁盘 I/O 与延迟未知（不按 0 静默通过）")
     kept.sort(key=lambda r: -(r["read_bytes"] + r["write_bytes"]))
-    return kept[:50], ""
+    return kept, ""
 
 DISK_DEVICE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")
 
@@ -704,7 +650,7 @@ def _read_disk_counters():
     lines = [l.split() for l in raw.splitlines()]
     names = set(p[2] for p in lines if len(p) >= 14)
     for parts in lines:
-        if len(parts) < 14 or len(rows) >= 16:
+        if len(parts) < 14:
             continue
         name = parts[2]
         if _is_virtual_dev(name) or _is_partition_name(name, names) or not DISK_DEVICE_RE.match(name):
@@ -1000,7 +946,7 @@ if mounts:
     disk_st = "critical" if disk_pct >= DISK_CRIT else ("warning" if disk_pct >= DISK_WARN else "pass")
     dedup_note = ""
     if dedup_uncertain:
-        dedup_note = "；近似去重 %d 对：%s（容器内无法证明为同一底层设备，已按较大者计一次，不虚增容量）" % (len(dedup_uncertain), "，".join(dedup_uncertain[:3]))
+        dedup_note = "；近似去重 %d 对：%s（容器内无法证明为同一底层设备，已按较大者计一次，不虚增容量）" % (len(dedup_uncertain), "，".join(dedup_uncertain))
         if disk_st == "pass":
             disk_st = "warning"
     add_check(
@@ -1012,7 +958,7 @@ if mounts:
         "共 %d 个挂载点（去重后 %d 块独立卷），去重总容量 %s GiB，已用 %s GiB%s" % (len(mounts), unique_vols, round(disk_total / (1024 ** 3), 2), round(disk_used / (1024 ** 3), 2), dedup_note),
     )
     if dedup_uncertain:
-        add_check("host.disk_dedup", "磁盘去重不确定性", "resource", "warning", "%d 对" % len(dedup_uncertain), "以下挂载点容量/用量近似但无法证明为同一底层设备，已按较大者计一次：" + "，".join(dedup_uncertain[:5]))
+        add_check("host.disk_dedup", "磁盘去重不确定性", "resource", "warning", "%d 对" % len(dedup_uncertain), "以下挂载点容量/用量近似但无法证明为同一底层设备，已按较大者计一次：" + "，".join(dedup_uncertain))
 else:
     disk_st = "warning"
     add_check("host.disk", "磁盘容量（按卷去重）", "resource", "warning", "未采集", "df 不可用或未采集到可去重的挂载点，磁盘容量未知（不按 0 静默通过）")
@@ -1111,11 +1057,11 @@ if gpus:
             g["mem_total_mib"] if g["mem_total_mib"] is not None else "-",
             g["temp_c"] if g["temp_c"] is not None else "-",
         )
-        for g in gpus[:4]
+        for g in gpus
     ]
     anomaly_note = ""
     if gpu_miner_procs:
-        anomaly_note = "；疑似挖矿进程：" + ", ".join("%s(pid=%s)" % (p["comm"], p["pid"]) for p in gpu_miner_procs[:4])
+        anomaly_note = "；疑似挖矿进程：" + ", ".join("%s(pid=%s)" % (p["comm"], p["pid"]) for p in gpu_miner_procs)
     elif gpu_high_low:
         anomaly_note = "；告警：检测到高算力低显存特征（算力≥85% 且显存≤5%/≤512 MiB，疑似 GPU 挖矿，请核查占卡进程）"
     add_check(
@@ -1274,7 +1220,7 @@ for g in gpus:
     if g.get("util_pct") is not None and re.match(r"^GPU-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", guuid):
         series.append({"asset_type": "machine", "asset_id": "", "origin": "agent_host", "metric": "gpu", "device_id": guuid, "value": g["util_pct"]})
 # 主机 series 优先保留，磁盘 IO 速率与内核 series 追加在同一 200 点上限内。
-series = (series + rate_series)[:200]
+series = series + rate_series
 
 payload = {
     "transport": "local_agent",

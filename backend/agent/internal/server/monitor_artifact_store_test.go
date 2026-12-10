@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -10,6 +11,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/user/doops/agent/api"
 )
 
 // SF-03 contract: inspection artifacts are file-first. The payload lands under
@@ -419,5 +422,46 @@ func TestMonitorArtifactFallsBackWhenStorageDisabled(t *testing.T) {
 	}
 	if row.markdown != "### no db dir" {
 		t.Fatalf("storage disabled must keep the payload in SQLite, got %q", row.markdown)
+	}
+}
+
+// A large inspection can carry dozens of checks with long evidence text;
+// none of them may be truncated or dropped on the store/detail round trip.
+func TestMonitorRunDetailKeepsAllChecksAndLongDetails(t *testing.T) {
+	store := openMonitorArtifactStore(t)
+	auth := monitorArtifactAdminAuth(t, store)
+	startedAtMs := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC).UnixMilli()
+	checks := make([]api.MonitorInspectCheck, 0, 50)
+	for i := 0; i < 50; i++ {
+		checks = append(checks, api.MonitorInspectCheck{
+			ID:     fmt.Sprintf("check.%02d", i),
+			Name:   fmt.Sprintf("检查项 %02d", i),
+			Status: "warning",
+			Detail: strings.Repeat(fmt.Sprintf("证据-%02d；", i), 4000),
+		})
+	}
+	run := persistMonitorArtifactRun(t, store, "run_checks_50", startedAtMs, monitorRunItemRecord{
+		Cluster:         "local",
+		Instance:        "host-checks",
+		AssetID:         "vm-host-checks",
+		AssetKind:       "host",
+		Strategy:        "host",
+		CollectorMethod: "script",
+		Status:          "warning",
+		ArtifactFormat:  "json",
+		ArtifactJSON:    json.RawMessage(`{"status":"warning","checks":[]}`),
+		Checks:          checks,
+	})
+	_, items, err := store.GetMonitorRunDetail(context.Background(), auth, run.ID)
+	if err != nil {
+		t.Fatalf("detail: %v", err)
+	}
+	if len(items) != 1 || len(items[0].Checks) != len(checks) {
+		t.Fatalf("checks = %d, want %d", len(items[0].Checks), len(checks))
+	}
+	for i, got := range items[0].Checks {
+		if got.ID != checks[i].ID || got.Detail != checks[i].Detail {
+			t.Fatalf("check %d lost content: id=%q detail=%d/%d", i, got.ID, len(got.Detail), len(checks[i].Detail))
+		}
 	}
 }
