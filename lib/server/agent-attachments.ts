@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { AgentGatewayError } from "./agent-gateway-rpc"
@@ -33,6 +33,23 @@ interface StoredAgentAttachment extends AgentAttachmentReference {
 }
 
 const attachments = new Map<string, StoredAgentAttachment>()
+const attachmentMetrics = {
+  stored: 0,
+  consumed: 0,
+  expired: 0,
+  orphansRemoved: 0,
+  removeFailures: 0,
+  readFailures: 0,
+}
+let attachmentNow = () => Date.now()
+
+export function agentAttachmentMetricsSnapshot(): Readonly<typeof attachmentMetrics> {
+  return { ...attachmentMetrics }
+}
+
+export function setAgentAttachmentClockForTest(clock: (() => number) | null): void {
+  attachmentNow = clock ?? (() => Date.now())
+}
 
 export async function requireVisibleAgentAttachmentTarget(scope: AgentAttachmentScope, signal: AbortSignal): Promise<void> {
   if (!scope.gateway || !scope.token) throw new AgentGatewayError("未建立 Gateway 会话", 401)
@@ -90,8 +107,9 @@ export async function storeAgentAttachment(
     bytes: input.bytes.byteLength,
     scopeKey,
     path,
-    createdAt: Date.now(),
+    createdAt: attachmentNow(),
   })
+  attachmentMetrics.stored += 1
   return { id, name, mediaType, bytes: input.bytes.byteLength }
 }
 
@@ -104,19 +122,58 @@ export async function consumeAgentAttachment(
   if (!record || record.scopeKey !== agentAttachmentScopeKey(scope)) {
     throw new Error("附件不存在或已过期")
   }
-  const bytes = await readFile(record.path)
-  await removeStoredAttachment(record)
+  let bytes: Buffer
+  try {
+    bytes = await readFile(record.path)
+  } catch (error) {
+    attachmentMetrics.readFailures += 1
+    throw error
+  }
+  await removeStoredAttachment(record, "consumed")
+  attachmentMetrics.consumed += 1
   return { id: record.id, name: record.name, mediaType: record.mediaType, bytes: record.bytes, base64Data: bytes.toString("base64") }
 }
 
 async function pruneExpiredAgentAttachments(): Promise<void> {
-  const cutoff = Date.now() - ATTACHMENT_TTL_MS
-  await Promise.all([...attachments.values()].filter((record) => record.createdAt < cutoff).map(removeStoredAttachment))
+  const cutoff = attachmentNow() - ATTACHMENT_TTL_MS
+  for (const record of [...attachments.values()]) {
+    if (record.createdAt < cutoff) await removeStoredAttachment(record, "expired")
+  }
+  await removeOrphanAttachmentFiles(cutoff)
 }
 
-async function removeStoredAttachment(record: StoredAgentAttachment): Promise<void> {
+async function removeOrphanAttachmentFiles(cutoff: number): Promise<void> {
+  let names: string[]
+  try {
+    names = await readdir(ATTACHMENT_DIR)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return
+    throw error
+  }
+  const live = new Set([...attachments.values()].map((record) => basename(record.path)))
+  for (const name of names) {
+    if (!name.startsWith("att_") || live.has(name)) continue
+    const path = join(ATTACHMENT_DIR, name)
+    try {
+      const info = await stat(path)
+      if (info.mtimeMs >= cutoff) continue
+      await rm(path, { force: true })
+      attachmentMetrics.orphansRemoved += 1
+    } catch {
+      attachmentMetrics.removeFailures += 1
+    }
+  }
+}
+
+async function removeStoredAttachment(record: StoredAgentAttachment, reason: "consumed" | "expired"): Promise<void> {
+  try {
+    await rm(record.path, { force: true })
+  } catch {
+    attachmentMetrics.removeFailures += 1
+    throw new Error("附件清理失败，请重试")
+  }
   attachments.delete(record.id)
-  await rm(record.path, { force: true })
+  if (reason === "expired") attachmentMetrics.expired += 1
 }
 
 function safeFilename(value: string): string {
