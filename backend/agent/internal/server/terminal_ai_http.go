@@ -187,6 +187,37 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	for _, text := range []string{req.Question, req.ContextPrompt} {
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		ruleID, blocked := h.runtimeStore.MatchSensitiveText(auth.UserID, req.Cluster, req.Instance, text, sensitiveScopePrompt)
+		if !blocked {
+			continue
+		}
+		// Keep rule text and matched sensitive phrase private; never write them to logs or audit.
+		log.Printf("[gateway] sensitive_filter_blocked: category=sensitive_prompt_blocked rule=%s user=%s target=%s/%s",
+			ruleID, auth.UserID, req.Cluster, req.Instance)
+		if blockedAuditID, auditErr := h.runtimeStore.StartAudit(AuditEvent{
+			Cluster:        req.Cluster,
+			Instance:       req.Instance,
+			Action:         GatewayAction("terminal:ai"),
+			Session:        req.SessionID,
+			CommandSummary: fmt.Sprintf("terminal_ai[%s]: sensitive_prompt_blocked", req.Action),
+		}.withAuth(auth)); auditErr == nil {
+			_ = h.runtimeStore.FinishAudit(blockedAuditID, AuditFinish{
+				Status: "blocked",
+				Error:  "sensitive_prompt_blocked",
+			})
+		}
+		writeDoopsError(w, http.StatusForbidden, "", doopsErrorResponse{
+			Error:   "sensitive_prompt_blocked",
+			Code:    "sensitive_prompt_blocked",
+			Message: "请求内容命中敏感词策略，已拦截",
+		})
+		return
+	}
+
 	resolved, err := h.runtimeStore.ResolveEffectiveModelProvider(auth.UserID, req.Cluster, req.Instance)
 	if err != nil {
 		writeDoopsError(w, http.StatusInternalServerError, "", doopsErrorResponse{

@@ -586,3 +586,120 @@ func TestTerminalAI_SessionIDValidationAndOwnershipBinding(t *testing.T) {
 		t.Fatalf("alice on own audited terminal session: status=%d body=%s, want 200", rr.Code, rr.Body.String())
 	}
 }
+
+func TestHandleTerminalAISensitiveFilter(t *testing.T) {
+	hub, mux, aliceTok, _ := setupTerminalAIFixture(t)
+	upstreamHits := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamHits++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"{\"explanation\":\"正常放行\",\"commands\":[{\"command\":\"uptime\",\"description\":\"查看负载\"}]}"}}]}`))
+	}))
+	defer upstream.Close()
+
+	prevTransport := terminalAIHTTPTransport
+	terminalAIHTTPTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		clone := req.Clone(req.Context())
+		clone.URL.Scheme = "http"
+		clone.URL.Host = strings.TrimPrefix(upstream.URL, "http://")
+		return http.DefaultTransport.RoundTrip(clone)
+	})
+	t.Cleanup(func() { terminalAIHTTPTransport = prevTransport })
+
+	bindActiveModelProvider(t, hub.store, "sens-model", "prod", "node-1",
+		`{"model":"openai/gpt-test","provider":{"openai":{"options":{"apiKey":"sk-synth-sens","baseURL":"https://model.example.test/v1"}}}}`)
+
+	const (
+		promptCanary  = "CANARY_TERMINAL_PROMPT_TERM"
+		contextCanary = "CANARY_TERMINAL_CONTEXT_TERM"
+		commandCanary = "CANARY_TERMINAL_COMMAND_ONLY"
+	)
+	if _, _, err := hub.store.AddSensitiveRules([]SensitiveRuleInput{
+		{Text: promptCanary, Scope: sensitiveScopePrompt},
+		{Text: contextCanary, Scope: sensitiveScopeAll},
+		{Text: commandCanary, Scope: sensitiveScopeCommand},
+	}); err != nil {
+		t.Fatalf("add sensitive rules: %v", err)
+	}
+	if err := hub.store.SetSensitiveFilterEnabled(true); err != nil {
+		t.Fatalf("enable sensitive filter: %v", err)
+	}
+
+	// 1. Question matches prompt-scoped rule -> 403 sensitive_prompt_blocked, upstream untouched.
+	rr := postTerminalAI(mux, aliceTok, map[string]any{
+		"cluster": "prod", "instance": "node-1", "session_id": "sens-q",
+		"question": "please check " + promptCanary + " now",
+	})
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("question hit status=%d body=%s, want 403", rr.Code, rr.Body.String())
+	}
+	var errResp doopsErrorResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &errResp); err != nil {
+		t.Fatalf("decode error response: %v", err)
+	}
+	if errResp.Code != "sensitive_prompt_blocked" || errResp.Error != "sensitive_prompt_blocked" {
+		t.Fatalf("unexpected error code: %+v", errResp)
+	}
+	if strings.Contains(rr.Body.String(), promptCanary) {
+		t.Fatalf("response leaked sensitive term: %s", rr.Body.String())
+	}
+	if upstreamHits != 0 {
+		t.Fatalf("blocked question reached upstream (%d hits)", upstreamHits)
+	}
+
+	// 2. ContextPrompt matches all-scoped rule -> 403 sensitive_prompt_blocked, upstream untouched.
+	rr = postTerminalAI(mux, aliceTok, map[string]any{
+		"cluster": "prod", "instance": "node-1", "session_id": "sens-ctx",
+		"question":       "分析上面的日志",
+		"context_prompt": "terminal output line: " + contextCanary,
+	})
+	if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "sensitive_prompt_blocked") {
+		t.Fatalf("context_prompt hit status=%d body=%s, want 403 sensitive_prompt_blocked", rr.Code, rr.Body.String())
+	}
+	if strings.Contains(rr.Body.String(), contextCanary) {
+		t.Fatalf("response leaked context sensitive term: %s", rr.Body.String())
+	}
+	if upstreamHits != 0 {
+		t.Fatalf("blocked context_prompt reached upstream (%d hits)", upstreamHits)
+	}
+
+	// Verify both blocked requests were persisted as blocked audit records without plaintext sensitive terms.
+	events, err := hub.store.ListAuditFiltered(AuditFilter{Cluster: "prod", Instance: "node-1", Limit: 20})
+	if err != nil {
+		t.Fatalf("list audit: %v", err)
+	}
+	blockedSessions := map[string]bool{}
+	for _, ev := range events {
+		if ev.Action == GatewayAction("terminal:ai") && ev.Status == "blocked" && ev.Error == "sensitive_prompt_blocked" {
+			blockedSessions[ev.Session] = true
+		}
+		if strings.Contains(ev.CommandSummary, promptCanary) || strings.Contains(ev.CommandSummary, contextCanary) ||
+			strings.Contains(ev.Error, promptCanary) || strings.Contains(ev.Error, contextCanary) {
+			t.Fatalf("audit record leaked sensitive term: %+v", ev)
+		}
+	}
+	if !blockedSessions["sens-q"] || !blockedSessions["sens-ctx"] {
+		t.Fatalf("expected blocked audit events for sens-q and sens-ctx, got %+v (events=%+v)", blockedSessions, events)
+	}
+
+	// 3. Command-only scoped rule must NOT falsely block terminal AI prompt.
+	rr = postTerminalAI(mux, aliceTok, map[string]any{
+		"cluster": "prod", "instance": "node-1", "session_id": "sens-cmd-scope",
+		"question": "解释为什么会出现 " + commandCanary,
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("command-scoped rule falsely blocked prompt: status=%d body=%s", rr.Code, rr.Body.String())
+	}
+
+	// 4. Clean prompt passes normally.
+	rr = postTerminalAI(mux, aliceTok, map[string]any{
+		"cluster": "prod", "instance": "node-1", "session_id": "sens-clean",
+		"question": "查看当前系统负载",
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("clean prompt failed: status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if upstreamHits != 2 {
+		t.Fatalf("expected 2 upstream calls for allowed prompts, got %d", upstreamHits)
+	}
+}

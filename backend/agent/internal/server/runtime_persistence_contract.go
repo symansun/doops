@@ -31,6 +31,7 @@ type runtimePersistence interface {
 	DeleteProxyRoute(string) error
 
 	ListSensitiveFilter() (SensitiveFilterView, error)
+	MatchSensitiveText(string, string, string, string, string) (string, bool)
 	SetSensitiveFilterEnabled(bool) error
 	AddSensitiveRules([]SensitiveRuleInput) ([]SensitiveRule, []string, error)
 	SetSensitiveRuleEnabled(string, bool) (SensitiveRule, error)
