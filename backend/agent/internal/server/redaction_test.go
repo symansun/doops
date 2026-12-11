@@ -103,6 +103,36 @@ func TestPromptRedactionPolicyPrecedenceAndModes(t *testing.T) {
 	}
 }
 
+func TestRedactSecretTextKeepsKubectlSecretResourceNames(t *testing.T) {
+	kept := []string{
+		"kubectl get secret registry-pull",
+		"kubectl describe secret registry-pull",
+		"oc get secret registry-pull -n prod",
+		"kubectl -n prod get secret registry-pull",
+		"please run kubectl get secret registry-pull now",
+	}
+	for _, input := range kept {
+		got := redactSecretText(input)
+		if got != input || strings.Contains(got, "REDACTED") {
+			t.Fatalf("k8s resource phrase changed: in=%q out=%q", input, got)
+		}
+	}
+	redacted := []string{
+		"secret supersecretvalue",
+		"token canary-token-value",
+		"secret=supersecretvalue",
+		"secret: supersecretvalue",
+		"echo secret supersecretvalue",
+		"kubectl get pods && secret supersecretvalue",
+	}
+	for _, input := range redacted {
+		got := redactSecretText(input)
+		if strings.Contains(got, "supersecretvalue") || strings.Contains(got, "canary-token-value") {
+			t.Fatalf("credential survived: in=%q out=%q", input, got)
+		}
+	}
+}
+
 func BenchmarkRedactSecretTextClean(b *testing.B) {
 	input := "normal operational output with no credentials or special markers"
 	b.ReportAllocs()

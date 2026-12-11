@@ -42,20 +42,48 @@ func redactPromptInput(text string) (string, bool) {
 }
 
 var (
-	rePEMBegin      = regexp.MustCompile(`(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)
-	rePEMEnd        = regexp.MustCompile(`(?i)-----END [A-Z0-9 ]*PRIVATE KEY-----`)
-	reInlinePEM     = regexp.MustCompile(`(?is)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
-	reURLUserInfo   = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^/@\s]+@`)
-	reQuerySecret   = regexp.MustCompile(`(?i)([?&](?:[A-Za-z0-9._-]*(?:token|password|secret|signature|credential|api[_-]?key)|sig|auth|authorization|cookie)=)[^&#\s]+`)
-	reBearerAuth    = regexp.MustCompile(`(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]{8,}`)
-	reBasicAuth     = regexp.MustCompile(`(?i)(\bBasic\s+)[A-Za-z0-9+/=._-]{8,}`)
-	reKVSecret      = regexp.MustCompile(`(?i)((?:authorization|cookie|password|passwd|pwd|token|secret|api[_-]?key)[A-Za-z0-9_.-]*[=:])([^\s,;"'}\\\]]+)`)
-	reSpaceSecret   = regexp.MustCompile(`(?i)((?:authorization|cookie|password|token|secret) )([^\s]{8,})`)
-	reCLIFlagSecret = regexp.MustCompile(`(?i)(--(?:token|password|passwd|secret|api-?key|auth-?token)(?:=|\s+))([^\s"';]+)`)
-	reAWSAccessKey  = regexp.MustCompile(`\b(?:AKIA|ASIA|AIDA|AROA)[0-9A-Z]{16}\b`)
-	reJWT           = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)
-	reVendorToken   = regexp.MustCompile(`\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|sk-(?:live|test|proj)?-?[A-Za-z0-9_-]{20,}|pk_(?:live|test)_[A-Za-z0-9]{16,})\b`)
+	rePEMBegin    = regexp.MustCompile(`(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)
+	rePEMEnd      = regexp.MustCompile(`(?i)-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+	reInlinePEM   = regexp.MustCompile(`(?is)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+	reURLUserInfo = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^/@\s]+@`)
+	reQuerySecret = regexp.MustCompile(`(?i)([?&](?:[A-Za-z0-9._-]*(?:token|password|secret|signature|credential|api[_-]?key)|sig|auth|authorization|cookie)=)[^&#\s]+`)
+	reBearerAuth  = regexp.MustCompile(`(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]{8,}`)
+	reBasicAuth   = regexp.MustCompile(`(?i)(\bBasic\s+)[A-Za-z0-9+/=._-]{8,}`)
+	reKVSecret    = regexp.MustCompile(`(?i)((?:authorization|cookie|password|passwd|pwd|token|secret|api[_-]?key)[A-Za-z0-9_.-]*)([=:])[ \t]*([^\s,;"'}\\\]]+)`)
+	reSpaceSecret = regexp.MustCompile(`(?i)((?:authorization|cookie|password|token|secret) )([^\s]{8,})`)
+	// k8sSecretResourcePrefix matches a kubectl/oc get|describe immediately
+	// before the word "secret ", so a resource name is not treated as a value.
+	k8sSecretResourcePrefix = regexp.MustCompile(`(?i)(?:^|[\s;&|])(?:kubectl|oc)\b.*(?:get|describe)\s+$`)
+	reCLIFlagSecret         = regexp.MustCompile(`(?i)(--(?:token|password|passwd|secret|api-?key|auth-?token)(?:=|\s+))([^\s"';]+)`)
+	reAWSAccessKey          = regexp.MustCompile(`\b(?:AKIA|ASIA|AIDA|AROA)[0-9A-Z]{16}\b`)
+	reJWT                   = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)
+	reVendorToken           = regexp.MustCompile(`\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|sk-(?:live|test|proj)?-?[A-Za-z0-9_-]{20,}|pk_(?:live|test)_[A-Za-z0-9]{16,})\b`)
 )
+
+func redactSpaceSecretValues(s string) string {
+	locs := reSpaceSecret.FindAllStringSubmatchIndex(s, -1)
+	if len(locs) == 0 {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for _, loc := range locs {
+		if len(loc) < 4 {
+			continue
+		}
+		if k8sSecretResourcePrefix.MatchString(s[:loc[0]]) {
+			continue
+		}
+		b.WriteString(s[last:loc[3]])
+		b.WriteString("...REDACTED")
+		last = loc[1]
+	}
+	if last == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
 
 func sanitizeSecretText(s string) string { return utf8Tail(redactSecretText(s), 1200) }
 
@@ -165,8 +193,8 @@ func redactSecretLine(s string) string {
 	s = reQuerySecret.ReplaceAllString(s, "${1}...REDACTED")
 	s = reBearerAuth.ReplaceAllString(s, "${1}...REDACTED")
 	s = reBasicAuth.ReplaceAllString(s, "${1}...REDACTED")
-	s = reKVSecret.ReplaceAllString(s, "${1}...REDACTED")
-	s = reSpaceSecret.ReplaceAllString(s, "${1}...REDACTED")
+	s = reKVSecret.ReplaceAllString(s, "${1}${2}...REDACTED")
+	s = redactSpaceSecretValues(s)
 	s = reCLIFlagSecret.ReplaceAllString(s, "${1}...REDACTED")
 	s = reAWSAccessKey.ReplaceAllString(s, "...REDACTED")
 	s = reJWT.ReplaceAllString(s, "...REDACTED")
