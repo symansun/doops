@@ -13,7 +13,11 @@ import {
   type ConsoleView,
   type DatabaseCatalogSubTab,
   type DeploySection,
+  type ExtensionArea,
+  type ExtensionPage,
   type ImageCatalogSubTab,
+  type ObservabilityArea,
+  type ObservabilityPage,
   type PluginCenterSubTab,
   type ResourceMonitorSubTab,
   type SituationSubTab,
@@ -30,6 +34,8 @@ export interface ConsoleRouteState {
   tasksRunId?: string
   adminTab?: AdminTab
   assetPage: AssetPage
+  observabilityPage: ObservabilityPage
+  extensionPage: ExtensionPage
   deploySection: DeploySection
   catalogKind: CatalogKind
   catalogSub?: DatabaseCatalogSubTab
@@ -37,11 +43,23 @@ export interface ConsoleRouteState {
   pluginId?: string
 }
 
-const VALID_VIEWS = new Set<ConsoleView>([CONSOLE_HOME, "console", "assets", "deploy", "admin", "catalog", "plugin"])
+const VALID_VIEWS = new Set<ConsoleView>([
+  CONSOLE_HOME,
+  "console",
+  "assets",
+  "observability",
+  "extensions",
+  "deploy",
+  "admin",
+  "catalog",
+  "plugin",
+])
 const VALID_TABS = new Set<string>(TARGET_TABS)
 const VALID_ADMIN_TABS = new Set<string>(ADMIN_TABS.map((item) => item.id))
 export const DEFAULT_ADMIN_TAB: AdminTab = "instances"
-const VALID_AREAS = new Set<AssetArea>(["apps", "plugins", "situation", "monitor", "inspection", "skills", "mcp", "board", "machines", "clusters", "systems"])
+const VALID_ASSET_AREAS = new Set<AssetArea>(["machines", "clusters", "systems"])
+const VALID_OBSERVABILITY_AREAS = new Set<ObservabilityArea>(["situation", "monitor", "board"])
+const VALID_EXTENSION_AREAS = new Set<ExtensionArea>(["apps", "plugins"])
 const VALID_PLUGIN_SUBS = new Set<PluginCenterSubTab>(["scenarios", "skills", "mcp"])
 const VALID_MONITOR_SUBS = new Set<ResourceMonitorSubTab>(["fleet", "target"])
 const VALID_MONITOR_PANELS = new Set<TargetMonitorPanel>(["series", "skill"])
@@ -64,21 +82,175 @@ function isSafeTargetKey(value: string): boolean {
 export const DEFAULT_CONSOLE_ROUTE: ConsoleRouteState = {
   view: CONSOLE_HOME,
   tab: "overview",
-  assetPage: { section: "board" },
+  assetPage: { section: "machines" },
+  observabilityPage: { section: "board" },
+  extensionPage: { section: "apps" },
   deploySection: "onboard",
   catalogKind: "database",
 }
 
+function parseObservabilityPage(params: URLSearchParams, area: ObservabilityArea): ObservabilityPage {
+  if (area === "situation") {
+    const rawSub = params.get("sub") as SituationSubTab | null
+    const sub: SituationSubTab | undefined =
+      rawSub && VALID_SITUATION_SUBS.has(rawSub) && rawSub !== "dashboard" ? rawSub : undefined
+    const clusterId = params.get("cluster") ?? ""
+    return {
+      section: "situation",
+      ...(sub ? { sub } : {}),
+      ...(SAFE_ID.test(clusterId) ? { clusterId } : {}),
+    }
+  }
+  if (area === "monitor") {
+    const rawSub = params.get("sub") as ResourceMonitorSubTab | null
+    const sub: ResourceMonitorSubTab = rawSub && VALID_MONITOR_SUBS.has(rawSub) ? rawSub : "fleet"
+    const rawPanel = params.get("panel") as TargetMonitorPanel | null
+    const panel: TargetMonitorPanel | undefined =
+      sub === "target" && rawPanel && VALID_MONITOR_PANELS.has(rawPanel) && rawPanel !== "series"
+        ? rawPanel
+        : undefined
+    const targetKey = params.get("target") ?? ""
+    const clusterId = params.get("cluster") ?? ""
+    return {
+      section: "monitor",
+      sub,
+      ...(panel ? { panel } : {}),
+      ...(isSafeTargetKey(targetKey) ? { targetKey } : {}),
+      ...(SAFE_ID.test(clusterId) ? { clusterId } : {}),
+    }
+  }
+  const clusterId = params.get("cluster") ?? ""
+  return SAFE_ID.test(clusterId) ? { section: "board", clusterId } : { section: "board" }
+}
+
+function parseExtensionPage(params: URLSearchParams, area: ExtensionArea): ExtensionPage {
+  if (area === "apps") {
+    return { section: "apps" }
+  }
+  const rawSub = params.get("sub") as PluginCenterSubTab | null
+  const sub: PluginCenterSubTab | undefined =
+    rawSub && VALID_PLUGIN_SUBS.has(rawSub) ? rawSub : undefined
+  const slug = params.get("skill") ?? ""
+  return {
+    section: "plugins",
+    ...(sub ? { sub } : {}),
+    ...(sub === "skills" && SAFE_ID.test(slug) ? { slug } : {}),
+  }
+}
+
+function parseAssetPage(params: URLSearchParams, area: AssetArea): AssetPage {
+  if (area === "machines") {
+    const machineId = params.get("machine") ?? ""
+    return SAFE_ID.test(machineId) ? { section: "machines", machineId } : { section: "machines" }
+  }
+  if (area === "clusters") {
+    return { section: "clusters", query: "", expanded: [] }
+  }
+  return { section: "systems" }
+}
+
+// Single-entry URL parser and legacy route normalizer (S5).
+// All historical bookmarks (?view=assets&area=apps|plugins|skills|mcp|situation|monitor|inspection|board,
+// ?view=skills, ?view=mcp, ?view=console&tab=assets|monitor) normalize once here into canonical domain views.
 export function parseConsoleSearch(search: string): ConsoleRouteState {
   const params = new URLSearchParams(search)
-  const rawView = params.get("view") as ConsoleView | null
-  const view: ConsoleView = rawView && VALID_VIEWS.has(rawView) ? rawView : CONSOLE_HOME
-
+  const rawView = params.get("view") ?? ""
+  const rawArea = params.get("area") ?? ""
   const rawTab = params.get("tab")
-  const tab: TargetTab =
+
+  const deploySectionRaw = params.get("section") as DeploySection | null
+  const deploySection: DeploySection =
+    deploySectionRaw && VALID_DEPLOY.has(deploySectionRaw) ? deploySectionRaw : "onboard"
+
+  const rawKind = params.get("kind")
+  const catalogKind: CatalogKind =
+    rawKind && VALID_CATALOG.has(rawKind) && rawKind !== "k8s" ? (rawKind as CatalogKind) : "database"
+
+  const rawPluginId = params.get("plugin") ?? ""
+  const pluginId = SAFE_PLUGIN_ID.test(rawPluginId) ? rawPluginId : undefined
+
+  let view: ConsoleView = VALID_VIEWS.has(rawView as ConsoleView) ? (rawView as ConsoleView) : CONSOLE_HOME
+  let tab: TargetTab =
     rawTab && (VALID_TABS.has(rawTab) || PLUGIN_TAB_PATTERN.test(rawTab))
       ? (rawTab as TargetTab)
       : "overview"
+  let assetPage: AssetPage = { section: "machines" }
+  let observabilityPage: ObservabilityPage = { section: "board" }
+  let extensionPage: ExtensionPage = { section: "apps" }
+  let tasksSub: AutomationSubTab | undefined
+  let tasksRunId: string | undefined
+
+  // Legacy top-level ?view=skills / ?view=mcp shortcuts
+  if (rawView === "skills") {
+    view = "extensions"
+    const slug = params.get("skill") ?? ""
+    extensionPage = SAFE_ID.test(slug)
+      ? { section: "plugins", sub: "skills", slug }
+      : { section: "plugins", sub: "skills" }
+  } else if (rawView === "mcp") {
+    view = "extensions"
+    extensionPage = { section: "plugins", sub: "mcp" }
+  } else if (view === "console") {
+    // Normalize legacy target tabs consolidated into Agent 概览 and 机器资源.
+    if (tab === "assets") {
+      tab = "overview"
+    } else if (tab === "monitor") {
+      view = "observability"
+      tab = "overview"
+      const targetKey = params.get("target") ?? ""
+      const rawPanel = params.get("panel") as TargetMonitorPanel | null
+      const panel: TargetMonitorPanel | undefined =
+        rawPanel && VALID_MONITOR_PANELS.has(rawPanel) && rawPanel !== "series" ? rawPanel : undefined
+      observabilityPage = {
+        section: "monitor",
+        sub: "target",
+        ...(panel ? { panel } : {}),
+        ...(isSafeTargetKey(targetKey) ? { targetKey } : {}),
+      }
+    }
+  } else if (view === "assets") {
+    // Normalize legacy ?view=assets&area=... into canonical domain views.
+    if (VALID_OBSERVABILITY_AREAS.has(rawArea as ObservabilityArea)) {
+      view = "observability"
+      observabilityPage = parseObservabilityPage(params, rawArea as ObservabilityArea)
+    } else if (VALID_EXTENSION_AREAS.has(rawArea as ExtensionArea)) {
+      view = "extensions"
+      extensionPage = parseExtensionPage(params, rawArea as ExtensionArea)
+    } else if (rawArea === "skills") {
+      view = "extensions"
+      const slug = params.get("skill") ?? ""
+      extensionPage = SAFE_ID.test(slug)
+        ? { section: "plugins", sub: "skills", slug }
+        : { section: "plugins", sub: "skills" }
+    } else if (rawArea === "mcp") {
+      view = "extensions"
+      extensionPage = { section: "plugins", sub: "mcp" }
+    } else if (rawArea === "inspection") {
+      view = "console"
+      tab = "tasks"
+      const runId = params.get("run") ?? ""
+      if (SAFE_ID.test(runId)) {
+        tasksRunId = runId
+        tasksSub = "runs"
+      }
+    } else {
+      const area: AssetArea = VALID_ASSET_AREAS.has(rawArea as AssetArea)
+        ? (rawArea as AssetArea)
+        : "machines"
+      assetPage = parseAssetPage(params, area)
+    }
+  } else if (view === "observability") {
+    const area: ObservabilityArea = VALID_OBSERVABILITY_AREAS.has(rawArea as ObservabilityArea)
+      ? (rawArea as ObservabilityArea)
+      : "board"
+    observabilityPage = parseObservabilityPage(params, area)
+  } else if (view === "extensions") {
+    const area: ExtensionArea = VALID_EXTENSION_AREAS.has(rawArea as ExtensionArea)
+      ? (rawArea as ExtensionArea)
+      : "apps"
+    extensionPage = parseExtensionPage(params, area)
+  }
+
   const adminTab: AdminTab | undefined =
     view === "admin" && rawTab && VALID_ADMIN_TABS.has(rawTab)
       ? (rawTab as AdminTab)
@@ -91,25 +263,18 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
           : "summary")
       : undefined
 
-  const rawTasksSub = params.get("sub") as AutomationSubTab | null
-  const rawTasksRun = params.get("run") ?? ""
-  const tasksRunId =
-    view === "console" && tab === "tasks" && SAFE_ID.test(rawTasksRun) ? rawTasksRun : undefined
-  const tasksSub: AutomationSubTab | undefined =
-    view === "console" && tab === "tasks"
-      ? (rawTasksSub && VALID_AUTOMATION_SUBS.has(rawTasksSub)
-          ? rawTasksSub
-          : tasksRunId
-            ? "runs"
-            : undefined)
-      : undefined
+  if (view === "console" && tab === "tasks" && !tasksRunId) {
+    const rawTasksSub = params.get("sub") as AutomationSubTab | null
+    const rawTasksRun = params.get("run") ?? ""
+    if (SAFE_ID.test(rawTasksRun)) tasksRunId = rawTasksRun
+    tasksSub =
+      rawTasksSub && VALID_AUTOMATION_SUBS.has(rawTasksSub)
+        ? rawTasksSub
+        : tasksRunId
+          ? "runs"
+          : undefined
+  }
 
-  const rawDeploy = params.get("section") as DeploySection | null
-  const deploySection: DeploySection = rawDeploy && VALID_DEPLOY.has(rawDeploy) ? rawDeploy : "onboard"
-
-  const rawKind = params.get("kind")
-  const catalogKind: CatalogKind =
-    rawKind && VALID_CATALOG.has(rawKind) && rawKind !== "k8s" ? (rawKind as CatalogKind) : "database"
   const rawCatalogSub = params.get("sub")
   const catalogSub: DatabaseCatalogSubTab | undefined =
     view === "catalog" &&
@@ -128,69 +293,16 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
       ? (rawCatalogSub as ImageCatalogSubTab)
       : undefined
 
-  const rawPluginId = params.get("plugin") ?? ""
-  const pluginId = SAFE_PLUGIN_ID.test(rawPluginId) ? rawPluginId : undefined
-
-  const rawArea = params.get("area") as AssetArea | null
-  const area: AssetArea = rawArea && VALID_AREAS.has(rawArea) ? rawArea : "board"
-  let assetPage: AssetPage
-  if (area === "apps") {
-    assetPage = { section: "apps" }
-  } else if (area === "plugins") {
-    const rawSub = params.get("sub") as PluginCenterSubTab | null
-    const sub: PluginCenterSubTab = rawSub && VALID_PLUGIN_SUBS.has(rawSub) ? rawSub : "scenarios"
-    const slug = params.get("skill") ?? ""
-    assetPage = sub === "skills" && SAFE_ID.test(slug)
-      ? { section: "plugins", sub, slug }
-      : { section: "plugins", sub }
-  } else if (area === "situation") {
-    const rawSub = params.get("sub") as SituationSubTab | null
-    const sub: SituationSubTab | undefined = rawSub && VALID_SITUATION_SUBS.has(rawSub) && rawSub !== "dashboard" ? rawSub : undefined
-    const clusterId = params.get("cluster") ?? ""
-    assetPage = {
-      section: "situation",
-      ...(sub ? { sub } : {}),
-      ...(SAFE_ID.test(clusterId) ? { clusterId } : {}),
-    }
-  } else if (area === "monitor") {
-    const rawSub = params.get("sub") as ResourceMonitorSubTab | null
-    const sub: ResourceMonitorSubTab = rawSub && VALID_MONITOR_SUBS.has(rawSub) ? rawSub : "fleet"
-    const rawPanel = params.get("panel") as TargetMonitorPanel | null
-    const panel: TargetMonitorPanel | undefined =
-      sub === "target" && rawPanel && VALID_MONITOR_PANELS.has(rawPanel) && rawPanel !== "series"
-        ? rawPanel
-        : undefined
-    const targetKey = params.get("target") ?? ""
-    const clusterId = params.get("cluster") ?? ""
-    assetPage = {
-      section: "monitor",
-      sub,
-      ...(panel ? { panel } : {}),
-      ...(isSafeTargetKey(targetKey) ? { targetKey } : {}),
-      ...(SAFE_ID.test(clusterId) ? { clusterId } : {}),
-    }
-  } else if (area === "inspection") {
-    const runId = params.get("run") ?? ""
-    assetPage = SAFE_ID.test(runId) ? { section: "inspection", runId } : { section: "inspection" }
-  } else if (area === "skills") {
-    const slug = params.get("skill") ?? ""
-    assetPage = SAFE_ID.test(slug) ? { section: "skills", slug } : { section: "skills" }
-  } else if (area === "mcp") {
-    assetPage = { section: "mcp" }
-  } else if (area === "board") {
-    const clusterId = params.get("cluster") ?? ""
-    assetPage = SAFE_ID.test(clusterId) ? { section: "board", clusterId } : { section: "board" }
-  } else if (area === "machines") {
-    const machineId = params.get("machine") ?? ""
-    assetPage = SAFE_ID.test(machineId) ? { section: "machines", machineId } : { section: "machines" }
-  } else if (area === "clusters") {
-    assetPage = { section: "clusters", query: "", expanded: [] }
-  } else {
-    assetPage = { section: "systems" }
-  }
-
   if (view === "plugin" && !pluginId) {
-    return { view: CONSOLE_HOME, tab, assetPage, deploySection, catalogKind }
+    return {
+      view: CONSOLE_HOME,
+      tab,
+      assetPage,
+      observabilityPage,
+      extensionPage,
+      deploySection,
+      catalogKind,
+    }
   }
 
   return {
@@ -201,6 +313,8 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
     ...(tasksRunId ? { tasksRunId } : {}),
     ...(adminTab && adminTab !== DEFAULT_ADMIN_TAB ? { adminTab } : {}),
     assetPage,
+    observabilityPage,
+    extensionPage,
     deploySection,
     catalogKind,
     ...(catalogSub ? { catalogSub } : {}),
@@ -255,41 +369,49 @@ export function buildConsoleSearch(currentSearch: string, state: ConsoleRouteSta
   } else if (state.view === "assets") {
     next.set("view", "assets")
     next.set("area", state.assetPage.section)
-    if (state.assetPage.section === "plugins") {
-      if (state.assetPage.sub && state.assetPage.sub !== "scenarios") {
-        next.set("sub", state.assetPage.sub)
-      }
-      if (state.assetPage.sub === "skills" && state.assetPage.slug) {
-        next.set("skill", state.assetPage.slug)
-      }
-    } else if (state.assetPage.section === "monitor") {
-      if (state.assetPage.sub && state.assetPage.sub !== "fleet") {
-        next.set("sub", state.assetPage.sub)
-      }
-      if (state.assetPage.sub === "target" && state.assetPage.panel && state.assetPage.panel !== "series") {
-        next.set("panel", state.assetPage.panel)
-      }
-      if (state.assetPage.targetKey) {
-        next.set("target", state.assetPage.targetKey)
-      }
-      if (state.assetPage.clusterId) {
-        next.set("cluster", state.assetPage.clusterId)
-      }
-    } else if (state.assetPage.section === "situation") {
-      if (state.assetPage.sub && state.assetPage.sub !== "dashboard") {
-        next.set("sub", state.assetPage.sub)
-      }
-      if (state.assetPage.clusterId) {
-        next.set("cluster", state.assetPage.clusterId)
-      }
-    } else if (state.assetPage.section === "board" && state.assetPage.clusterId) {
-      next.set("cluster", state.assetPage.clusterId)
-    } else if (state.assetPage.section === "inspection" && state.assetPage.runId) {
-      next.set("run", state.assetPage.runId)
-    } else if (state.assetPage.section === "skills" && state.assetPage.slug) {
-      next.set("skill", state.assetPage.slug)
-    } else if (state.assetPage.section === "machines" && "machineId" in state.assetPage && state.assetPage.machineId) {
+    if (state.assetPage.section === "machines" && "machineId" in state.assetPage && state.assetPage.machineId) {
       next.set("machine", state.assetPage.machineId)
+    }
+  } else if (state.view === "observability") {
+    next.set("view", "observability")
+    next.set("area", state.observabilityPage.section)
+    if (state.observabilityPage.section === "monitor") {
+      if (state.observabilityPage.sub && state.observabilityPage.sub !== "fleet") {
+        next.set("sub", state.observabilityPage.sub)
+      }
+      if (
+        state.observabilityPage.sub === "target" &&
+        state.observabilityPage.panel &&
+        state.observabilityPage.panel !== "series"
+      ) {
+        next.set("panel", state.observabilityPage.panel)
+      }
+      if (state.observabilityPage.targetKey) {
+        next.set("target", state.observabilityPage.targetKey)
+      }
+      if (state.observabilityPage.clusterId) {
+        next.set("cluster", state.observabilityPage.clusterId)
+      }
+    } else if (state.observabilityPage.section === "situation") {
+      if (state.observabilityPage.sub && state.observabilityPage.sub !== "dashboard") {
+        next.set("sub", state.observabilityPage.sub)
+      }
+      if (state.observabilityPage.clusterId) {
+        next.set("cluster", state.observabilityPage.clusterId)
+      }
+    } else if (state.observabilityPage.section === "board" && state.observabilityPage.clusterId) {
+      next.set("cluster", state.observabilityPage.clusterId)
+    }
+  } else if (state.view === "extensions") {
+    next.set("view", "extensions")
+    next.set("area", state.extensionPage.section)
+    if (state.extensionPage.section === "plugins") {
+      if (state.extensionPage.sub && state.extensionPage.sub !== "scenarios") {
+        next.set("sub", state.extensionPage.sub)
+      }
+      if (state.extensionPage.sub === "skills" && state.extensionPage.slug) {
+        next.set("skill", state.extensionPage.slug)
+      }
     }
   }
 

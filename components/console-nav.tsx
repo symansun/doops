@@ -7,12 +7,14 @@ import {
   type ConsoleNavEntry,
   type ConsoleView,
   type DeploySection,
+  type ExtensionArea,
+  type ObservabilityArea,
   type TargetTab,
 } from "@/lib/console-views"
 import { resolveConsoleNavItems } from "@/lib/plugins/resolver"
 import type { PluginStateResponse } from "@/lib/plugins/types"
 import { ActivityIcon } from "./icons"
-import { CONSOLE_NAV_ICONS, isPluginCenterArea } from "./plugins/registry"
+import { CONSOLE_NAV_ICONS } from "./plugins/registry"
 import {
   Sheet,
   SheetContent,
@@ -44,6 +46,8 @@ export function ConsoleNav({
   view,
   tab,
   assetArea,
+  observabilityArea,
+  extensionArea,
   deploySection,
   catalogKind,
   pluginId,
@@ -59,6 +63,8 @@ export function ConsoleNav({
   view: ConsoleView
   tab: TargetTab
   assetArea: AssetArea
+  observabilityArea: ObservabilityArea
+  extensionArea: ExtensionArea
   deploySection: DeploySection
   catalogKind: CatalogKind
   pluginId?: string
@@ -95,10 +101,6 @@ export function ConsoleNav({
     const { destination } = entry
     if (entry.id === "app-center" && view === "plugin") return true
     if (entry.id === "overview" && view === "console" && tab.startsWith("plugin:")) return true
-    if (entry.id === "plugin-center" && view === "assets" && isPluginCenterArea(assetArea)) return true
-    if (entry.id === "overview" && view === "console" && tab === "assets") return true
-    if (entry.id === "resource-monitor" && view === "console" && tab === "monitor") return true
-    if (entry.id === "tasks" && view === "assets" && assetArea === "inspection") return true
     if (view === "console" && destination.view === "assets" && destination.area === "clusters" && tab === "k8s") return true
     if (view === "console" && destination.view === "catalog") return destination.kind === tab
     if (destination.view !== view) return false
@@ -106,6 +108,8 @@ export function ConsoleNav({
       case "home": return true
       case "console": return destination.tab === tab
       case "assets": return destination.area === assetArea
+      case "observability": return destination.area === observabilityArea
+      case "extensions": return destination.area === extensionArea
       case "deploy": return destination.section === deploySection
       case "catalog": return destination.kind === catalogKind
       case "plugin": return destination.pluginId === pluginId
@@ -114,27 +118,11 @@ export function ConsoleNav({
   }
 
   function groupOf(entry: ConsoleNavEntry): string {
-    if (entry.id === "app-center" || entry.id === "plugin-center" || entry.destination.view === "plugin") return "extensions"
+    if (entry.destination.view === "extensions" || entry.destination.view === "plugin") return "extensions"
+    if (entry.destination.view === "observability") return "observability"
+    if (entry.destination.view === "assets") return "ledger"
     if (entry.destination.view === "catalog") {
       return entry.destination.kind === "credentials" ? "security" : "catalog"
-    }
-    if (entry.destination.view === "assets") {
-      switch (entry.destination.area) {
-        case "machines":
-        case "clusters":
-        case "systems":
-          return "ledger"
-        case "situation":
-        case "monitor":
-        case "inspection":
-        case "board":
-          return "observability"
-        case "apps":
-        case "plugins":
-        case "skills":
-        case "mcp":
-          return "extensions"
-      }
     }
     return entry.destination.view
   }

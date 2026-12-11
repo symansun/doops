@@ -1,7 +1,7 @@
 // Single source of sidebar entries: tools open directly; the header selects the target.
 
 export const CONSOLE_HOME = "home"
-export type ConsoleView = typeof CONSOLE_HOME | "console" | "assets" | "deploy" | "admin" | "catalog" | "plugin"
+export type ConsoleView = typeof CONSOLE_HOME | "console" | "assets" | "observability" | "extensions" | "deploy" | "admin" | "catalog" | "plugin"
 
 export const CORE_TARGET_TABS = ["overview", "ask", "terminal", "kb", "credentials", "audit"] as const
 export const BUILTIN_PLUGIN_TARGET_TABS = ["tasks", "database", "website", "k8s", "image", "files", "assets", "monitor"] as const
@@ -42,15 +42,22 @@ export type AutomationSubTab = "schedules" | "runs" | "bg"
 export type DatabaseCatalogSubTab = "catalog" | "compare"
 export type ImageCatalogSubTab = "projects" | "registries" | "schedules" | "manual"
 
-// Areas of the platform asset & observability views:
-// - "apps" is 应用看板 (gallery of enabled declarative L2 skill dashboards)
-// - "plugins" is 插件配置 (场景装配 / 技能包 (Skills) / MCP 工具服务; "skills"/"mcp" kept as protocol aliases)
-// - "situation" is 业务态势 (Business -> Cluster -> Machine)
-// - "monitor" is 机器资源 (unified fleet overview + per-target granular series, threshold rules & capability trends)
-// - "inspection" is the unified 自动化与巡检 workbench
-// - "board" is Agent 连接与用量 (Gateway/Agent tunnel, concurrency, calls & LLM tokens)
-// - "machines" / "clusters" / "systems" are asset registration sections
-export type AssetArea = "apps" | "plugins" | "situation" | "monitor" | "inspection" | "skills" | "mcp" | "board" | "machines" | "clusters" | "systems"
+// Top-level domain areas (S2 split):
+// - AssetArea ("assets" view): CMDB asset registration ledger ONLY (machines | clusters | systems)
+// - ObservabilityArea ("observability" view): 业务态势 (situation), 机器资源 (monitor), Agent 连接与用量 (board)
+// - ExtensionArea ("extensions" view): 应用看板 (apps), 插件配置 (plugins -> scenarios | skills | mcp)
+export type AssetArea = "machines" | "clusters" | "systems"
+export type ObservabilityArea = "situation" | "monitor" | "board"
+export type ExtensionArea = "apps" | "plugins"
+
+export type ObservabilityPage =
+  | { section: "situation"; sub?: SituationSubTab; clusterId?: string }
+  | { section: "monitor"; sub?: ResourceMonitorSubTab; panel?: TargetMonitorPanel; targetKey?: string; clusterId?: string }
+  | { section: "board"; clusterId?: string }
+
+export type ExtensionPage =
+  | { section: "apps" }
+  | { section: "plugins"; sub?: PluginCenterSubTab; slug?: string }
 
 export const ASSET_LEDGER_SECTIONS: { id: AssetArea; label: string }[] = [
   { id: "machines", label: "机器资产" },
@@ -94,7 +101,9 @@ export interface ConsoleNavEntry {
   destination:
     | { view: typeof CONSOLE_HOME }
     | { view: "console"; tab: TargetTab }
-    | { view: "assets"; area: AssetArea; sub?: PluginCenterSubTab; monitorSub?: ResourceMonitorSubTab; monitorPanel?: TargetMonitorPanel; situationSub?: SituationSubTab; targetKey?: string }
+    | { view: "assets"; area: AssetArea }
+    | { view: "observability"; area: ObservabilityArea; monitorSub?: ResourceMonitorSubTab; monitorPanel?: TargetMonitorPanel; situationSub?: SituationSubTab; targetKey?: string }
+    | { view: "extensions"; area: ExtensionArea; sub?: PluginCenterSubTab; slug?: string }
     | { view: "deploy"; section: DeploySection }
     | { view: "catalog"; kind: CatalogKind; sub?: DatabaseCatalogSubTab | ImageCatalogSubTab }
     | { view: "plugin"; pluginId: string }
@@ -122,13 +131,13 @@ const NAV: ConsoleNavEntry[] = [
     })),
 
   // Unified observability (监控中心).
-  { id: "situational-awareness", label: "业务态势", admin: true, destination: { view: "assets", area: "situation" } },
-  { id: "resource-monitor", label: "机器资源", destination: { view: "assets", area: "monitor" } },
-  { id: "platform-monitor", label: "Agent 连接与用量", admin: true, destination: { view: "assets", area: "board" } },
+  { id: "situational-awareness", label: "业务态势", admin: true, destination: { view: "observability", area: "situation" } },
+  { id: "resource-monitor", label: "机器资源", destination: { view: "observability", area: "monitor" } },
+  { id: "platform-monitor", label: "Agent 连接与用量", admin: true, destination: { view: "observability", area: "board" } },
 
   // App dashboards & plugin configuration (扩展中心).
-  { id: "app-center", label: "应用看板", destination: { view: "assets", area: "apps" } },
-  { id: "plugin-center", label: "插件配置", destination: { view: "assets", area: "plugins" } },
+  { id: "app-center", label: "应用看板", destination: { view: "extensions", area: "apps" } },
+  { id: "plugin-center", label: "插件配置", destination: { view: "extensions", area: "plugins" } },
 
   { id: "deploy-workload", label: "发布工作负载", needsTarget: true, destination: { view: "deploy", section: "workload" } },
   { id: "deploy-upgrade", label: "升级 Agent", admin: true, needsTarget: true, destination: { view: "deploy", section: "upgrade" } },

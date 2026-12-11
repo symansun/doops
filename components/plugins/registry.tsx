@@ -30,7 +30,6 @@ import {
   Wrench,
   Zap,
 } from "lucide-react"
-import type { AssetArea } from "@/lib/console-views"
 import { ActivityIcon, FileIcon, FileTextIcon, HistoryIcon, KeyIcon, RocketIcon, SparkIcon, TerminalIcon } from "@/components/icons"
 
 export type NavIconComponent = ComponentType<{ width?: number; height?: number; className?: string; "aria-hidden"?: boolean | "true" | "false" }>
@@ -105,7 +104,3 @@ export const REGISTERED_BUILTIN_PLUGIN_IDS = [
   "doops.cmdb",
   "doops.automation",
 ] as const
-
-export function isPluginCenterArea(area: AssetArea): boolean {
-  return area === "plugins" || area === "skills" || area === "mcp"
-}

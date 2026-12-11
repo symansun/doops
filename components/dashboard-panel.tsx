@@ -434,8 +434,8 @@ export function DashboardPanel({
                 ? () =>
                     onOpenDestination(
                       isAdmin
-                        ? { view: "assets", area: "board" }
-                        : { view: "assets", area: "monitor", monitorSub: "target" },
+                        ? { view: "observability", area: "board" }
+                        : { view: "observability", area: "monitor", monitorSub: "target" },
                     )
                 : isAdmin && onOpenDestination && cmdbEnabled
                   ? () => onOpenDestination({ view: "assets", area: "machines" })
@@ -470,7 +470,7 @@ export function DashboardPanel({
             }
             onClick={
               onOpenDestination && inspectionEnabled
-                ? () => onOpenDestination({ view: "assets", area: "monitor", monitorSub: isAdmin ? "fleet" : "target" })
+                ? () => onOpenDestination({ view: "observability", area: "monitor", monitorSub: isAdmin ? "fleet" : "target" })
                 : undefined
             }
           />
@@ -487,7 +487,7 @@ export function DashboardPanel({
               onRunCheck={canRunFleetCheck ? () => void handleRunFleetHealthCheck() : undefined}
               onOpenMonitor={
                 onOpenDestination
-                  ? () => onOpenDestination({ view: "assets", area: "monitor", monitorSub: isAdmin ? "fleet" : "target" })
+                  ? () => onOpenDestination({ view: "observability", area: "monitor", monitorSub: isAdmin ? "fleet" : "target" })
                   : undefined
               }
             />
@@ -811,7 +811,7 @@ function AttentionSection({
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => onOpenDestination({ view: "assets", area: "monitor", monitorSub: isAdmin ? "fleet" : "target" })}
+              onClick={() => onOpenDestination({ view: "observability", area: "monitor", monitorSub: isAdmin ? "fleet" : "target" })}
             >
               {isAdmin ? "全部监控" : "资源监控"}
               <ChevronRightIcon width={13} height={13} />
@@ -844,7 +844,7 @@ function AttentionSection({
                   variant="ghost"
                   onClick={() =>
                     onOpenDestination({
-                      view: "assets",
+                      view: "observability",
                       area: "monitor",
                       monitorSub: "target",
                       targetKey: item.targetKey,
@@ -1119,7 +1119,7 @@ function NodeWorkbenchSection({
                               aria-label={`查看 ${target.instance} 机器资源`}
                               onClick={() =>
                                 onOpenDestination({
-                                  view: "assets",
+                                  view: "observability",
                                   area: "monitor",
                                   monitorSub: "target",
                                   targetKey: target.key,
@@ -1267,7 +1267,7 @@ function NodeWorkbenchSection({
                                 aria-label={`查看 ${machine.instance} 机器资源`}
                                 onClick={() =>
                                   onOpenDestination({
-                                    view: "assets",
+                                    view: "observability",
                                     area: "monitor",
                                     monitorSub: "target",
                                     targetKey: machine.key,

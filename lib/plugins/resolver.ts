@@ -5,6 +5,8 @@ import {
   type CatalogKind,
   type ConsoleNavEntry,
   type DeploySection,
+  type ExtensionArea,
+  type ObservabilityArea,
   type TargetTab,
 } from "../console-views.ts"
 import type { ConsoleRouteState } from "../console-url.ts"
@@ -286,16 +288,6 @@ export function pluginOwningTargetTab(
 
 export function pluginOwningAssetArea(area: AssetArea): PluginOwnerRef | null {
   switch (area) {
-    case "situation":
-    case "monitor":
-    case "board": {
-      const p = PLUGIN_BY_ID.get("doops.inspection")
-      return p ? toOwnerRef(p) : null
-    }
-    case "inspection": {
-      const p = PLUGIN_BY_ID.get("doops.automation")
-      return p ? toOwnerRef(p) : null
-    }
     case "clusters": {
       const p = PLUGIN_BY_ID.get("doops.k8s")
       return p ? toOwnerRef(p) : null
@@ -305,12 +297,22 @@ export function pluginOwningAssetArea(area: AssetArea): PluginOwnerRef | null {
       const p = PLUGIN_BY_ID.get("doops.cmdb")
       return p ? toOwnerRef(p) : null
     }
-    case "apps":
-    case "plugins":
-    case "skills":
-    case "mcp":
-      return null
   }
+}
+
+export function pluginOwningObservabilityArea(area: ObservabilityArea): PluginOwnerRef | null {
+  switch (area) {
+    case "situation":
+    case "monitor":
+    case "board": {
+      const p = PLUGIN_BY_ID.get("doops.inspection")
+      return p ? toOwnerRef(p) : null
+    }
+  }
+}
+
+export function pluginOwningExtensionArea(_area: ExtensionArea): PluginOwnerRef | null {
+  return null
 }
 
 export function pluginOwningCatalogKind(kind: CatalogKind): PluginOwnerRef | null {
@@ -352,6 +354,10 @@ export function pluginOwningDestination(
       return pluginOwningTargetTab(dest.tab, state)
     case "assets":
       return pluginOwningAssetArea(dest.area)
+    case "observability":
+      return pluginOwningObservabilityArea(dest.area)
+    case "extensions":
+      return pluginOwningExtensionArea(dest.area)
     case "catalog":
       return pluginOwningCatalogKind(dest.kind)
     case "deploy":
@@ -373,6 +379,10 @@ export function pluginOwningRoute(
       return pluginOwningTargetTab(route.tab, state)
     case "assets":
       return pluginOwningAssetArea(route.assetPage.section)
+    case "observability":
+      return pluginOwningObservabilityArea(route.observabilityPage.section)
+    case "extensions":
+      return pluginOwningExtensionArea(route.extensionPage.section)
     case "catalog":
       return pluginOwningCatalogKind(route.catalogKind)
     case "deploy":
@@ -456,6 +466,10 @@ export function isAdminDestination(dest: ConsoleNavEntry["destination"]): boolea
     switch (d.view) {
       case "assets":
         return dest.view === "assets" && d.area === dest.area
+      case "observability":
+        return dest.view === "observability" && d.area === dest.area
+      case "extensions":
+        return dest.view === "extensions" && d.area === dest.area
       case "deploy":
         return dest.view === "deploy" && d.section === dest.section
       case "console":
