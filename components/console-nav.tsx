@@ -2,6 +2,9 @@
 
 import { useEffect } from "react"
 import {
+  CONSOLE_HOME,
+  CONSOLE_NAV_GROUPS,
+  consoleNavGroupOf,
   type AssetArea,
   type CatalogKind,
   type ConsoleNavEntry,
@@ -29,18 +32,6 @@ import {
   SidebarMenuItem,
   Skeleton,
 } from "./ui"
-
-const groups = [
-  ["home", "导航"],
-  ["console", "运维工作台"],
-  ["ledger", "资产登记"],
-  ["catalog", "资源目录"],
-  ["security", "凭据管理"],
-  ["observability", "监控中心"],
-  ["extensions", "扩展中心"],
-  ["deploy", "交付中心"],
-  ["admin", "平台管理"],
-] as const
 
 export function ConsoleNav({
   view,
@@ -117,51 +108,56 @@ export function ConsoleNav({
     }
   }
 
-  function groupOf(entry: ConsoleNavEntry): string {
-    if (entry.destination.view === "extensions" || entry.destination.view === "plugin") return "extensions"
-    if (entry.destination.view === "observability") return "observability"
-    if (entry.destination.view === "assets") return "ledger"
-    if (entry.destination.view === "catalog") {
-      return entry.destination.kind === "credentials" ? "security" : "catalog"
-    }
-    return entry.destination.view
+  function renderNavItem(
+    { entry, icon, disabled, disabledReason }: (typeof resolvedItems)[number],
+    mobile: boolean,
+  ) {
+    const Icon = (icon && CONSOLE_NAV_ICONS[icon]) || CONSOLE_NAV_ICONS[entry.id] || ActivityIcon
+    const title = disabled
+      ? disabledReason
+      : entry.id === "terminal"
+        ? "高级：直接执行 shell 命令"
+        : entry.id === "credentials"
+          ? "平台级与个人凭据目录（目标工作台内可查看当前目标绑定凭据）"
+          : undefined
+    return (
+      <SidebarMenuItem key={entry.id}>
+        <SidebarMenuButton
+          size={mobile ? "touch" : "default"}
+          disabled={disabled}
+          isActive={isActive(entry)}
+          title={title}
+          onClick={() => {
+            if (mobile) onDismiss()
+            onNavigate(entry)
+          }}
+        >
+          <Icon width={16} height={16} aria-hidden="true" className="shrink-0" />
+          <span className="truncate">{entry.label}</span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    )
   }
 
   function menu(mobile: boolean) {
+    const pinnedHome = resolvedItems.filter((item) => item.entry.destination.view === CONSOLE_HOME)
     return (
       <SidebarContent aria-label="主导航">
-        {groups.map(([id, label]) => {
-          const items = resolvedItems.filter((item) => groupOf(item.entry) === id)
+        {pinnedHome.length > 0 && (
+          <SidebarGroup className="pb-1">
+            <SidebarMenu>
+              {pinnedHome.map((item) => renderNavItem(item, mobile))}
+            </SidebarMenu>
+          </SidebarGroup>
+        )}
+        {CONSOLE_NAV_GROUPS.map(([id, label]) => {
+          const items = resolvedItems.filter((item) => consoleNavGroupOf(item.entry) === id)
           if (!items.length) return null
           return (
             <SidebarGroup aria-label={label} key={id}>
               <SidebarGroupLabel>{label}</SidebarGroupLabel>
               <SidebarMenu>
-                {items.map(({ entry, icon, disabled, disabledReason }) => {
-                  const Icon = (icon && CONSOLE_NAV_ICONS[icon]) || CONSOLE_NAV_ICONS[entry.id] || ActivityIcon
-                  const title = disabled
-                    ? disabledReason
-                    : entry.id === "terminal"
-                      ? "高级：直接执行 shell 命令"
-                      : undefined
-                  return (
-                    <SidebarMenuItem key={entry.id}>
-                      <SidebarMenuButton
-                        size={mobile ? "touch" : "default"}
-                        disabled={disabled}
-                        isActive={isActive(entry)}
-                        title={title}
-                        onClick={() => {
-                          if (mobile) onDismiss()
-                          onNavigate(entry)
-                        }}
-                      >
-                        <Icon width={16} height={16} aria-hidden="true" className="shrink-0" />
-                        <span className="truncate">{entry.label}</span>
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  )
-                })}
+                {items.map((item) => renderNavItem(item, mobile))}
               </SidebarMenu>
             </SidebarGroup>
           )

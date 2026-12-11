@@ -152,6 +152,39 @@ const LEGACY_TARGET_TAB_LABELS: Partial<Record<StaticTargetTab, string>> = {
   monitor: "机器资源",
 }
 
+export type ConsoleNavGroupId = "console" | "observability" | "ledger" | "catalog" | "extensions" | "platform"
+
+// 6 balanced sidebar groups (S3); "home" is pinned above groups with no orphan heading.
+export const CONSOLE_NAV_GROUPS: readonly (readonly [ConsoleNavGroupId, string])[] = [
+  ["console", "运维工作台"],
+  ["observability", "监控中心"],
+  ["ledger", "资产台账"],
+  ["catalog", "资源与凭据"],
+  ["extensions", "扩展中心"],
+  ["platform", "交付与管理"],
+] as const
+
+export function consoleNavGroupOf(entry: ConsoleNavEntry): ConsoleNavGroupId | null {
+  switch (entry.destination.view) {
+    case CONSOLE_HOME:
+      return null
+    case "console":
+      return "console"
+    case "observability":
+      return "observability"
+    case "assets":
+      return "ledger"
+    case "catalog":
+      return "catalog"
+    case "extensions":
+    case "plugin":
+      return "extensions"
+    case "deploy":
+    case "admin":
+      return "platform"
+  }
+}
+
 // Complete unfiltered list exposed to lib/plugins/resolver.ts and label lookups.
 export const ALL_CONSOLE_NAV_ENTRIES: readonly ConsoleNavEntry[] = NAV
 
