@@ -23,19 +23,19 @@ import (
 const gatewayMongoMigrationBatchSize = 500
 
 type GatewayMongoMigrationReport struct {
-	SourceDatabase    string                           `json:"source_database"`
-	Destination       string                           `json:"destination_database"`
-	StartedAt         time.Time                        `json:"started_at"`
-	FinishedAt        time.Time                        `json:"finished_at"`
-	TableRows         map[string]int64                 `json:"table_rows"`
-	CollectionRows    map[string]int64                 `json:"collection_rows"`
-	TableDigests      map[string]string                `json:"table_digests"`
-	SourceSnapshotSHA string                           `json:"source_snapshot_sha256"`
+	SourceDatabase     string                           `json:"source_database"`
+	Destination        string                           `json:"destination_database"`
+	StartedAt          time.Time                        `json:"started_at"`
+	FinishedAt         time.Time                        `json:"finished_at"`
+	TableRows          map[string]int64                 `json:"table_rows"`
+	CollectionRows     map[string]int64                 `json:"collection_rows"`
+	TableDigests       map[string]string                `json:"table_digests"`
+	SourceSnapshotSHA  string                           `json:"source_snapshot_sha256"`
 	SourceColumns      map[string][]string              `json:"source_columns"`
 	PrimaryKeys        map[string][]string              `json:"primary_keys"`
 	RetiredEmptyTables []string                         `json:"retired_empty_tables,omitempty"`
 	RuntimeDocuments   map[string]int64                 `json:"runtime_documents,omitempty"`
-	Files             *GatewayMongoFileMigrationReport `json:"files,omitempty"`
+	Files              *GatewayMongoFileMigrationReport `json:"files,omitempty"`
 }
 
 type GatewayMongoDataDirs struct {

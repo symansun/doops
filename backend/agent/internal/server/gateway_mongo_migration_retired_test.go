@@ -34,8 +34,8 @@ type fakeMongoSourceConn struct {
 }
 
 func (c *fakeMongoSourceConn) Prepare(string) (driver.Stmt, error) { return nil, driver.ErrSkip }
-func (c *fakeMongoSourceConn) Close() error                       { return nil }
-func (c *fakeMongoSourceConn) Begin() (driver.Tx, error)          { return &fakeMongoSourceTx{}, nil }
+func (c *fakeMongoSourceConn) Close() error                        { return nil }
+func (c *fakeMongoSourceConn) Begin() (driver.Tx, error)           { return &fakeMongoSourceTx{}, nil }
 func (c *fakeMongoSourceConn) BeginTx(context.Context, driver.TxOptions) (driver.Tx, error) {
 	return &fakeMongoSourceTx{}, nil
 }

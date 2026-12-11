@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.129] — 2026-12-11
+
+### Fixed
+
+- **修复 MongoDB 迁移代码的 `gofmt` 格式问题并从 `v0.3.128` 重新切出发布版本**：对齐 `backend/agent/internal/server/gateway_mongo_migration.go` 与 `backend/agent/internal/server/gateway_mongo_migration_retired_test.go` 的 Go 代码格式，以通过 CI `Check gofmt` 与 Release 流水线门禁。
+
 ## [0.3.128] — 2026-12-11
 
 ### Fixed
