@@ -2,11 +2,15 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/user/doops/agent/internal/dispatcher"
 )
@@ -702,4 +706,258 @@ func TestHandleTerminalAISensitiveFilter(t *testing.T) {
 	if upstreamHits != 2 {
 		t.Fatalf("expected 2 upstream calls for allowed prompts, got %d", upstreamHits)
 	}
+}
+
+func TestTerminalAISessionOwnerFromStoreSurvivesRestartAndNoise(t *testing.T) {
+	hub, _, aliceTok, bobTok := setupTerminalAIFixture(t)
+	_ = aliceTok
+	_ = bobTok
+	users, err := hub.store.ListUsers()
+	if err != nil {
+		t.Fatalf("list users: %v", err)
+	}
+	var aliceID, bobID string
+	for _, u := range users {
+		if u.Name == "alice" {
+			aliceID = u.ID
+		}
+		if u.Name == "bob" {
+			bobID = u.ID
+		}
+	}
+	if aliceID == "" || bobID == "" {
+		t.Fatalf("missing users: %+v", users)
+	}
+	const session = "owned-across-restart"
+	if _, err := hub.store.StartAudit(AuditEvent{
+		UserID: aliceID, Username: "alice", Cluster: "prod", Instance: "node-1",
+		Action: GatewayAction("terminal"), Session: session, Status: "running",
+	}); err != nil {
+		t.Fatalf("seed owner: %v", err)
+	}
+	for i := 0; i < 12; i++ {
+		id, err := hub.store.StartAudit(AuditEvent{
+			UserID: bobID, Username: "bob", Cluster: "prod", Instance: "node-1",
+			Action: GatewayAction("terminal:ai"), Session: session, Status: "running",
+		})
+		if err != nil {
+			t.Fatalf("seed noise: %v", err)
+		}
+		if err := hub.store.FinishAudit(id, AuditFinish{Status: "error", Error: "noise"}); err != nil {
+			t.Fatalf("finish noise: %v", err)
+		}
+		if _, err := hub.store.StartAudit(AuditEvent{
+			UserID: bobID, Username: "bob", Cluster: "other", Instance: "node-9",
+			Action: GatewayAction("terminal:ai"), Session: "other-session", Status: "success",
+		}); err != nil {
+			t.Fatalf("seed other session: %v", err)
+		}
+	}
+
+	terminalAISessionOwners.mu.Lock()
+	terminalAISessionOwners.entries = map[terminalAISessionOwnerKey]terminalAISessionOwnerEntry{}
+	terminalAISessionOwners.mu.Unlock()
+
+	aliceAuth := TokenAuth{UserID: aliceID, UserName: "alice"}
+	bobAuth := TokenAuth{UserID: bobID, UserName: "bob"}
+	if err := hub.checkTerminalAISessionOwner(aliceAuth, "prod", "node-1", session); err != nil {
+		t.Fatalf("owner after map clear: %v", err)
+	}
+	if err := hub.checkTerminalAISessionOwner(bobAuth, "prod", "node-1", session); !errors.Is(err, errTerminalAISessionOwnedByOther) {
+		t.Fatalf("other user after map clear: %v", err)
+	}
+
+	errs := make(chan error, 40)
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			errs <- hub.checkTerminalAISessionOwner(aliceAuth, "prod", "node-1", session)
+		}()
+		go func() {
+			defer wg.Done()
+			err := hub.checkTerminalAISessionOwner(bobAuth, "prod", "node-1", session)
+			if errors.Is(err, errTerminalAISessionOwnedByOther) {
+				errs <- nil
+				return
+			}
+			if err == nil {
+				err = errors.New("bob was allowed")
+			}
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent ownership: %v", err)
+		}
+	}
+}
+
+func TestTerminalAIReasoningPayloadAndTruncation(t *testing.T) {
+	cases := []struct {
+		model     string
+		reasoning bool
+	}{
+		{"gpt-4o-mini", false},
+		{"o3-mini", true},
+		{"o1", true},
+		{"gpt-5", true},
+		{"gpt-5.2", true},
+		{"deepseek-reasoner", true},
+		{"claude-sonnet-4-5", false},
+		{"claude-3-thinking", true},
+	}
+	for _, tc := range cases {
+		if got := terminalAIIsReasoningModel(tc.model); got != tc.reasoning {
+			t.Fatalf("model %s reasoning=%v want %v", tc.model, got, tc.reasoning)
+		}
+	}
+
+	t.Setenv("DOOPS_TERMINAL_AI_MAX_TOKENS", "")
+	raw, err := buildTerminalAIUpstreamPayload("openai", "gpt-4o-mini", "sys", "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var normal map[string]any
+	if err := json.Unmarshal(raw, &normal); err != nil {
+		t.Fatal(err)
+	}
+	if normal["max_tokens"] != float64(terminalAIDefaultMaxTokens) || normal["temperature"] != 0.1 {
+		t.Fatalf("normal openai body: %#v", normal)
+	}
+	if _, ok := normal["max_completion_tokens"]; ok {
+		t.Fatalf("normal model must not send max_completion_tokens: %#v", normal)
+	}
+
+	raw, err = buildTerminalAIUpstreamPayload("openai", "o3-mini", "sys", "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reasoning map[string]any
+	if err := json.Unmarshal(raw, &reasoning); err != nil {
+		t.Fatal(err)
+	}
+	if reasoning["max_completion_tokens"] != float64(terminalAIReasoningMaxTokens) {
+		t.Fatalf("reasoning budget: %#v", reasoning)
+	}
+	if _, ok := reasoning["max_tokens"]; ok {
+		t.Fatalf("reasoning model must omit max_tokens: %#v", reasoning)
+	}
+	if _, ok := reasoning["temperature"]; ok {
+		t.Fatalf("reasoning model must omit temperature: %#v", reasoning)
+	}
+
+	raw, err = buildTerminalAIUpstreamPayload("anthropic", "claude-3-thinking", "sys", "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var anthropic map[string]any
+	if err := json.Unmarshal(raw, &anthropic); err != nil {
+		t.Fatal(err)
+	}
+	if anthropic["max_tokens"] != float64(terminalAIReasoningMaxTokens) {
+		t.Fatalf("anthropic thinking budget: %#v", anthropic)
+	}
+	if _, ok := anthropic["temperature"]; ok {
+		t.Fatalf("anthropic thinking must omit temperature: %#v", anthropic)
+	}
+
+	t.Setenv("DOOPS_TERMINAL_AI_MAX_TOKENS", "7000")
+	raw, err = buildTerminalAIUpstreamPayload("openai", "gpt-5", "sys", "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &reasoning); err != nil {
+		t.Fatal(err)
+	}
+	if reasoning["max_completion_tokens"] != float64(7000) {
+		t.Fatalf("env override: %#v", reasoning)
+	}
+	t.Setenv("DOOPS_TERMINAL_AI_MAX_TOKENS", "")
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"length","message":{"content":""}}]}`))
+	}))
+	defer upstream.Close()
+	prev := terminalAIHTTPTransport
+	terminalAIHTTPTransport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		clone := req.Clone(req.Context())
+		clone.URL.Scheme = "http"
+		clone.URL.Host = strings.TrimPrefix(upstream.URL, "http://")
+		return http.DefaultTransport.RoundTrip(clone)
+	})
+	defer func() { terminalAIHTTPTransport = prev }()
+
+	_, _, status, code, _ := invokeTerminalAIUpstream(context.Background(), terminalAIProviderEndpoint{
+		Kind: "openai", ModelID: "o3-mini", URL: "https://api.openai.com/v1/chat/completions", APIKey: "test-key",
+	}, terminalAIRequest{Cluster: "prod", Instance: "node-1", SessionID: "s", Question: "hi", Action: "ask"})
+	if status != http.StatusBadGateway || code != "terminal_ai_output_truncated" {
+		t.Fatalf("length finish: status=%d code=%s", status, code)
+	}
+}
+
+func TestTerminalAIBurstRateLimit(t *testing.T) {
+	t.Setenv("DOOPS_TERMINAL_AI_RATE_PER_MINUTE", "2")
+	resetTerminalAIBurstLimiter()
+	t.Cleanup(func() {
+		t.Setenv("DOOPS_TERMINAL_AI_RATE_PER_MINUTE", "")
+		resetTerminalAIBurstLimiter()
+	})
+	now := time.Now()
+	if _, limited := terminalAIBurstLimited("user-a", now); limited {
+		t.Fatal("first request limited")
+	}
+	if _, limited := terminalAIBurstLimited("user-a", now); limited {
+		t.Fatal("second request limited")
+	}
+	retry, limited := terminalAIBurstLimited("user-a", now)
+	if !limited || retry < 1 {
+		t.Fatalf("third request: limited=%v retry=%d", limited, retry)
+	}
+	if _, limited := terminalAIBurstLimited("user-b", now); limited {
+		t.Fatal("other user should not share the bucket")
+	}
+
+	t.Setenv("DOOPS_TERMINAL_AI_RATE_PER_MINUTE", "0")
+	resetTerminalAIBurstLimiter()
+	for i := 0; i < 5; i++ {
+		if _, limited := terminalAIBurstLimited("user-a", now); limited {
+			t.Fatal("zero limit must disable the guard")
+		}
+	}
+
+	hub, mux, aliceTok, _ := setupTerminalAIFixture(t)
+	users, err := hub.store.ListUsers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var aliceID string
+	for _, u := range users {
+		if u.Name == "alice" {
+			aliceID = u.ID
+		}
+	}
+	t.Setenv("DOOPS_TERMINAL_AI_RATE_PER_MINUTE", "1")
+	resetTerminalAIBurstLimiter()
+	rr := postTerminalAI(mux, aliceTok, map[string]any{
+		"cluster": "prod", "instance": "node-1", "session_id": "rate-1", "question": "查负载",
+	})
+	if rr.Code == http.StatusTooManyRequests {
+		t.Fatalf("first http call limited: %s", rr.Body.String())
+	}
+	rr = postTerminalAI(mux, aliceTok, map[string]any{
+		"cluster": "prod", "instance": "node-1", "session_id": "rate-2", "question": "再查",
+	})
+	if rr.Code != http.StatusTooManyRequests || !strings.Contains(rr.Body.String(), "terminal_ai_rate_limited") {
+		t.Fatalf("second http call: status=%d body=%s retry=%q", rr.Code, rr.Body.String(), rr.Header().Get("Retry-After"))
+	}
+	if rr.Header().Get("Retry-After") == "" {
+		t.Fatal("missing Retry-After")
+	}
+	_ = aliceID
 }

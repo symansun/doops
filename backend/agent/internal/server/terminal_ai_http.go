@@ -10,7 +10,9 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,9 +30,23 @@ const (
 	terminalAIMaxExplanationLen   = 1200
 	terminalAISessionOwnershipTTL = 30 * time.Minute
 	terminalAISessionOwnershipCap = 4096
+	// terminalAIAuditPageSize is the store's own per-call ceiling. Ownership
+	// walks every older page for the same session, so other events cannot
+	// push the establishing audit out of a short window.
+	terminalAIAuditPageSize        = 500
+	terminalAIDefaultMaxTokens     = 2048
+	terminalAIReasoningMaxTokens   = 4096
+	terminalAIDefaultRatePerMinute = 30
+	terminalAIRateWindow           = time.Minute
+	terminalAIRateLimiterMaxKeys   = 8192
 )
 
-var errTerminalAISessionOwnedByOther = errors.New("terminal session owned by another user")
+var terminalAIReasoningModelRe = regexp.MustCompile(`(?i)(?:^|/)(?:o[134](?:$|[.-])|gpt-5(?:$|[.-])|[^/\s]*(?:-thinking|-reasoner)(?:$|[.-]))`)
+
+var (
+	errTerminalAISessionOwnedByOther  = errors.New("terminal session owned by another user")
+	errTerminalAIOwnershipUnavailable = errors.New("terminal session ownership store unavailable")
+)
 
 type terminalAISessionOwnerKey struct {
 	hub      *GatewayHub
@@ -177,11 +193,29 @@ func (h *GatewayHub) HandleTerminalAI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if retryAfter, limited := terminalAIBurstLimited(auth.UserID, time.Now()); limited {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		writeDoopsError(w, http.StatusTooManyRequests, "", doopsErrorResponse{
+			Error:   "terminal_ai_rate_limited",
+			Code:    "terminal_ai_rate_limited",
+			Message: "终端 AI 请求过于频繁，请稍后重试",
+		})
+		return
+	}
+
 	if err := h.checkTerminalAISessionOwner(auth, req.Cluster, req.Instance, req.SessionID); err != nil {
-		writeDoopsError(w, http.StatusForbidden, "", doopsErrorResponse{
-			Error:   "session_forbidden",
-			Code:    "session_forbidden",
-			Message: "该终端会话归属其他用户，当前账号无权复用",
+		status := http.StatusForbidden
+		code := "session_forbidden"
+		msg := "该终端会话归属其他用户，当前账号无权复用"
+		if errors.Is(err, errTerminalAIOwnershipUnavailable) {
+			status = http.StatusInternalServerError
+			code = "credential_audit_unavailable"
+			msg = "审计记录不可用，已拒绝调用模型凭据"
+		}
+		writeDoopsError(w, status, "", doopsErrorResponse{
+			Error:   code,
+			Code:    code,
+			Message: msg,
 		})
 		return
 	}
@@ -407,44 +441,96 @@ func (h *GatewayHub) checkTerminalAISessionOwner(auth TokenAuth, cluster, instan
 		session:  sessionID,
 	}
 
+	// The audit store is authoritative across replicas and process restarts.
+	// The in-memory map only covers the gap before the first audit row is
+	// written, and never overrides a persisted owner.
+	var cachedUser string
 	terminalAISessionOwners.mu.Lock()
 	if entry, ok := terminalAISessionOwners.entries[key]; ok {
 		if now.Sub(entry.updatedAt) > terminalAISessionOwnershipTTL {
 			delete(terminalAISessionOwners.entries, key)
-		} else if entry.userID != auth.UserID {
-			terminalAISessionOwners.mu.Unlock()
-			return errTerminalAISessionOwnedByOther
+		} else {
+			cachedUser = entry.userID
 		}
 	}
 	terminalAISessionOwners.mu.Unlock()
 
-	if h.runtimeStore != nil {
-		events, err := h.runtimeStore.ListAuditFiltered(AuditFilter{
+	if h.runtimeStore == nil {
+		if cachedUser != "" && cachedUser != auth.UserID {
+			return errTerminalAISessionOwnedByOther
+		}
+		return errTerminalAIOwnershipUnavailable
+	}
+	owner, found, err := terminalAISessionOwnerFromStore(h.runtimeStore, cluster, instance, sessionID, now)
+	if err != nil {
+		return errTerminalAIOwnershipUnavailable
+	}
+	if found {
+		if owner != auth.UserID {
+			return errTerminalAISessionOwnedByOther
+		}
+		return nil
+	}
+	if cachedUser != "" && cachedUser != auth.UserID {
+		return errTerminalAISessionOwnedByOther
+	}
+	return nil
+}
+
+// terminalAISessionOwnerFromStore returns the earliest still-active user on
+// this session. Pages walk newest-to-oldest until the session is exhausted.
+func terminalAISessionOwnerFromStore(store runtimePersistence, cluster, instance, sessionID string, now time.Time) (string, bool, error) {
+	if store == nil {
+		return "", false, errTerminalAIOwnershipUnavailable
+	}
+	var beforeID int64
+	var owner string
+	var ownerAuditID int64
+	found := false
+	for {
+		events, err := store.ListAuditFiltered(AuditFilter{
 			Cluster:  cluster,
 			Instance: instance,
 			Session:  sessionID,
-			Limit:    5,
+			Limit:    terminalAIAuditPageSize,
+			BeforeID: beforeID,
 		})
-		if err == nil {
-			for _, ev := range events {
-				if ev.UserID == "" {
-					continue
-				}
-				if ev.Status != "running" && ev.Status != "success" {
-					continue
-				}
-				active := ev.Status == "running" || ev.EndedAt.IsZero() || now.Sub(ev.StartedAt) <= terminalAISessionOwnershipTTL
-				if !active {
-					continue
-				}
-				if ev.UserID != auth.UserID {
-					return errTerminalAISessionOwnedByOther
-				}
-				break
+		if err != nil {
+			return "", false, err
+		}
+		if len(events) == 0 {
+			break
+		}
+		for _, ev := range events {
+			if !terminalAIAuditEstablishesOwner(ev, now) {
+				continue
+			}
+			if !found || ev.ID < ownerAuditID {
+				owner = ev.UserID
+				ownerAuditID = ev.ID
+				found = true
 			}
 		}
+		nextBefore := events[len(events)-1].ID
+		if len(events) < terminalAIAuditPageSize || nextBefore <= 0 || nextBefore == beforeID {
+			break
+		}
+		beforeID = nextBefore
 	}
-	return nil
+	return owner, found, nil
+}
+
+func terminalAIAuditEstablishesOwner(ev AuditEvent, now time.Time) bool {
+	if ev.UserID == "" {
+		return false
+	}
+	if ev.Status != "running" && ev.Status != "success" {
+		return false
+	}
+	if ev.Status == "running" || ev.EndedAt.IsZero() {
+		return true
+	}
+	return now.Sub(ev.StartedAt) <= terminalAISessionOwnershipTTL
 }
 
 func (h *GatewayHub) bindTerminalAISessionOwner(userID, cluster, instance, sessionID string) {
@@ -664,6 +750,135 @@ func buildTerminalAIPrompts(req terminalAIRequest) (string, string) {
 	return systemPrompt, strings.Join(userParts, "\n\n")
 }
 
+func terminalAIIsReasoningModel(model string) bool {
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return false
+	}
+	return terminalAIReasoningModelRe.MatchString(model)
+}
+
+func terminalAIOutputTokenBudget(model string) int {
+	if raw := strings.TrimSpace(os.Getenv("DOOPS_TERMINAL_AI_MAX_TOKENS")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return n
+		}
+	}
+	if terminalAIIsReasoningModel(model) {
+		return terminalAIReasoningMaxTokens
+	}
+	return terminalAIDefaultMaxTokens
+}
+
+func buildTerminalAIUpstreamPayload(kind, model, systemPrompt, userPrompt string) ([]byte, error) {
+	budget := terminalAIOutputTokenBudget(model)
+	reasoning := terminalAIIsReasoningModel(model)
+	messages := []map[string]string{{"role": "user", "content": userPrompt}}
+	if kind == "anthropic" {
+		body := map[string]any{
+			"model":      model,
+			"max_tokens": budget,
+			"system":     systemPrompt,
+			"messages":   messages,
+		}
+		if !reasoning {
+			body["temperature"] = 0.1
+		}
+		return json.Marshal(body)
+	}
+	body := map[string]any{
+		"model": model,
+		"messages": []map[string]string{
+			{"role": "system", "content": systemPrompt},
+			{"role": "user", "content": userPrompt},
+		},
+	}
+	if reasoning {
+		body["max_completion_tokens"] = budget
+	} else {
+		body["max_tokens"] = budget
+		body["temperature"] = 0.1
+	}
+	return json.Marshal(body)
+}
+
+type terminalAIRateLimiter struct {
+	mu   sync.Mutex
+	hits map[string][]time.Time
+}
+
+var terminalAIBurstLimiter = &terminalAIRateLimiter{hits: map[string][]time.Time{}}
+
+func terminalAIRatePerMinute() int {
+	raw := strings.TrimSpace(os.Getenv("DOOPS_TERMINAL_AI_RATE_PER_MINUTE"))
+	if raw == "" {
+		return terminalAIDefaultRatePerMinute
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return terminalAIDefaultRatePerMinute
+	}
+	return n
+}
+
+func terminalAIBurstLimited(userID string, now time.Time) (int, bool) {
+	return terminalAIBurstLimiter.limited(userID, now)
+}
+
+func resetTerminalAIBurstLimiter() {
+	terminalAIBurstLimiter.mu.Lock()
+	terminalAIBurstLimiter.hits = map[string][]time.Time{}
+	terminalAIBurstLimiter.mu.Unlock()
+}
+
+func (l *terminalAIRateLimiter) limited(userID string, now time.Time) (int, bool) {
+	limit := terminalAIRatePerMinute()
+	if l == nil || limit <= 0 || strings.TrimSpace(userID) == "" {
+		return 0, false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	cutoff := now.Add(-terminalAIRateWindow)
+	prev := l.hits[userID]
+	kept := make([]time.Time, 0, len(prev)+1)
+	for _, ts := range prev {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) >= limit {
+		l.hits[userID] = kept
+		retry := 1
+		if len(kept) > 0 {
+			wait := kept[0].Add(terminalAIRateWindow).Sub(now)
+			if wait > 0 {
+				retry = int(wait.Seconds()) + 1
+			}
+		}
+		return retry, true
+	}
+	l.hits[userID] = append(kept, now)
+	if len(l.hits) > terminalAIRateLimiterMaxKeys {
+		for key, stamps := range l.hits {
+			if len(l.hits) <= terminalAIRateLimiterMaxKeys {
+				break
+			}
+			fresh := stamps[:0]
+			for _, ts := range stamps {
+				if ts.After(cutoff) {
+					fresh = append(fresh, ts)
+				}
+			}
+			if len(fresh) == 0 {
+				delete(l.hits, key)
+			} else {
+				l.hits[key] = fresh
+			}
+		}
+	}
+	return 0, false
+}
+
 func invokeTerminalAIUpstream(
 	ctx context.Context,
 	ep terminalAIProviderEndpoint,
@@ -671,29 +886,7 @@ func invokeTerminalAIUpstream(
 ) (content string, usage terminalAIUsage, httpStatus int, errCode string, errMsg string) {
 	systemPrompt, userPrompt := buildTerminalAIPrompts(req)
 
-	var bodyBytes []byte
-	var err error
-	if ep.Kind == "anthropic" {
-		bodyBytes, err = json.Marshal(map[string]any{
-			"model":       ep.ModelID,
-			"max_tokens":  900,
-			"temperature": 0.1,
-			"system":      systemPrompt,
-			"messages": []map[string]string{
-				{"role": "user", "content": userPrompt},
-			},
-		})
-	} else {
-		bodyBytes, err = json.Marshal(map[string]any{
-			"model":       ep.ModelID,
-			"max_tokens":  900,
-			"temperature": 0.1,
-			"messages": []map[string]string{
-				{"role": "system", "content": systemPrompt},
-				{"role": "user", "content": userPrompt},
-			},
-		})
-	}
+	bodyBytes, err := buildTerminalAIUpstreamPayload(ep.Kind, ep.ModelID, systemPrompt, userPrompt)
 	if err != nil {
 		return "", terminalAIUsage{}, http.StatusInternalServerError, "terminal_ai_encode_failed", "构造模型请求失败"
 	}
@@ -769,7 +962,8 @@ func invokeTerminalAIUpstream(
 				Type string `json:"type"`
 				Text string `json:"text"`
 			} `json:"content"`
-			Usage struct {
+			StopReason string `json:"stop_reason"`
+			Usage      struct {
 				InputTokens  int64 `json:"input_tokens"`
 				OutputTokens int64 `json:"output_tokens"`
 			} `json:"usage"`
@@ -788,12 +982,17 @@ func invokeTerminalAIUpstream(
 			OutputTokens: parsed.Usage.OutputTokens,
 			TotalTokens:  parsed.Usage.InputTokens + parsed.Usage.OutputTokens,
 		}
-		return strings.TrimSpace(strings.Join(parts, "\n")), u, http.StatusOK, "", ""
+		text := strings.TrimSpace(strings.Join(parts, "\n"))
+		if parsed.StopReason == "max_tokens" {
+			return "", u, http.StatusBadGateway, "terminal_ai_output_truncated", "模型输出因 token 上限被截断，思考链可能耗尽了输出预算"
+		}
+		return text, u, http.StatusOK, "", ""
 	}
 
 	var parsed struct {
 		Choices []struct {
-			Message struct {
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
@@ -814,6 +1013,9 @@ func invokeTerminalAIUpstream(
 	}
 	if u.TotalTokens == 0 && (u.InputTokens > 0 || u.OutputTokens > 0) {
 		u.TotalTokens = u.InputTokens + u.OutputTokens
+	}
+	if parsed.Choices[0].FinishReason == "length" {
+		return "", u, http.StatusBadGateway, "terminal_ai_output_truncated", "模型输出因 token 上限被截断，思考链可能耗尽了输出预算"
 	}
 	return text, u, http.StatusOK, "", ""
 }
