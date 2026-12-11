@@ -713,13 +713,21 @@ func invokeTerminalAIUpstream(
 	}
 
 	client := &http.Client{
-		Transport: terminalAIHTTPTransport,
+		Transport: terminalAITransport(),
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
+		if errors.Is(err, errTerminalAIBlockedDestination) {
+			epHost := ""
+			if parsedURL, parseErr := url.Parse(ep.URL); parseErr == nil {
+				epHost = parsedURL.Host
+			}
+			log.Printf("[gateway] terminal_ai blocked outbound destination (host=%s)", epHost)
+			return "", terminalAIUsage{}, http.StatusForbidden, "terminal_ai_blocked_destination", "模型服务目标地址不在允许访问范围内"
+		}
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return "", terminalAIUsage{}, http.StatusGatewayTimeout, "terminal_ai_timeout", "单次模型调用超时，请重试"
 		}
