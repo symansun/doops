@@ -1,6 +1,6 @@
 # DoOps 全栈场景化插件架构规范（Spec）
 
-> 状态：权威架构规范（Phase 1 与 Phase 2 均已实施生效；Phase 3 标记为后续按需规划边界）。
+> 状态：权威架构规范（Phase 1 与 Phase 2 均已实施生效。Phase 3 的 S1 已落地：首页、业务态势与机器资源共享 `useMonitorOverview`，按 session 与查询参数去重 `GET /v1/monitor/overview`。业务态势只保留拓扑、影响面与安全报表；主机水位、曲线、阈值和基线采集只在机器资源。Agent 连接与用量保留隧道、版本、并发、吞吐、Token 与运行异常，任务台账和审计明细通过上下文跳转。）
 > 适用范围：Gateway 插件目录与配置存储（SQLite / MySQL 双引擎）、`/v1/plugins` 与 `/v1/admin/plugins` 控制面、L2 声明式 `plugin.yaml` 热插拔全链路、`GET /v1/monitor/metrics/latest` 聚合接口、Web 控制台「扩展中心（应用看板 / 插件配置）」与 L1/L2 插件运行时。
 > 相关文档：[SKILL_FIRST_INSPECTION_SPEC.md](SKILL_FIRST_INSPECTION_SPEC.md)、[SKILL_PRODUCT_DESIGN_MATRIX.md](SKILL_PRODUCT_DESIGN_MATRIX.md)、[DOOPS_WEBUI.md](../DOOPS_WEBUI.md)、[DOOPS_API_GUIDE.md](../DOOPS_API_GUIDE.md)、[GATEWAY_MYSQL_OPERATIONS.md](../GATEWAY_MYSQL_OPERATIONS.md)。
 
