@@ -80,7 +80,6 @@ export function SkillRegistryPanel({
   initialSlug,
   embedded = false,
   onOpenInspection,
-  onOpenMcp,
   onSkillsChanged,
 }: {
   session: Session
@@ -88,7 +87,6 @@ export function SkillRegistryPanel({
   initialSlug?: string
   embedded?: boolean
   onOpenInspection?: (runId?: string) => void
-  onOpenMcp?: () => void
   onSkillsChanged?: () => Promise<void> | void
 }) {
   const isAdmin = sessionIsAdmin(session)
@@ -748,16 +746,6 @@ export function SkillRegistryPanel({
         <Send width={14} height={14} />
         同步至在线 Agent
       </Button>
-      {!embedded && onOpenMcp && (
-        <Button size="sm" variant="ghost" onClick={onOpenMcp}>
-          MCP 工具服务
-        </Button>
-      )}
-      {onOpenInspection && (
-        <Button size="sm" variant="ghost" onClick={() => onOpenInspection()}>
-          自动化
-        </Button>
-      )}
       <Button size="sm" variant="ghost" disabled={loading || agentLoading} onClick={reload}>
         <RefreshCw width={14} height={14} className={loading || agentLoading ? "animate-spin" : ""} />
         刷新

@@ -7,7 +7,7 @@ import type { ResourceMonitorSubTab, TargetMonitorPanel } from "@/lib/console-vi
 import { targetModeLabel } from "@/lib/gateway"
 import { AgentMonitor } from "./asset-monitor-panel"
 import { SystemResourceMonitor } from "./system-resource-monitor"
-import { Badge, Button, Inline, PageHeader, PageTabs, Select, Stack } from "./ui"
+import { Badge, Button, PageHeader, PageTabs, Select, Stack } from "./ui"
 
 function resolveTargetByKey(
   key: string | undefined,
@@ -46,8 +46,6 @@ export function ResourceMonitorHub({
   onPanelChange,
   onTargetKeyChange,
   onOpenInspection,
-  onOpenSituation,
-  onOpenPlatformMonitor,
   onOpenSkillCenter,
   onDeployAgent,
 }: {
@@ -62,8 +60,6 @@ export function ResourceMonitorHub({
   onPanelChange?: (next: TargetMonitorPanel) => void
   onTargetKeyChange: (nextTargetKey: string) => void
   onOpenInspection?: (runId?: string) => void
-  onOpenSituation?: () => void
-  onOpenPlatformMonitor?: () => void
   onOpenSkillCenter?: () => void
   onDeployAgent?: () => void
 }) {
@@ -103,27 +99,8 @@ export function ResourceMonitorHub({
         }
         description={
           isAdmin
-            ? "统一查看全网主机、集群、容器、应用与数据库的实时资源水位，以及单目标设备级曲线、阈值告警规则与能力包巡检趋势。"
-            : "查看本人授权目标的主机、容器与应用设备级时序曲线、阈值告警规则与能力包巡检趋势。"
-        }
-        actions={
-          <>
-            {onOpenSituation && (
-              <Button size="sm" variant="ghost" onClick={onOpenSituation}>
-                业务态势
-              </Button>
-            )}
-            {onOpenInspection && (
-              <Button size="sm" variant="ghost" onClick={() => onOpenInspection()}>
-                自动化
-              </Button>
-            )}
-            {onOpenPlatformMonitor && (
-              <Button size="sm" variant="ghost" onClick={onOpenPlatformMonitor}>
-                Agent 连接与用量
-              </Button>
-            )}
-          </>
+            ? "统一查看全网主机、集群、容器、应用与数据库的实时资源水位，以及单目标设备级曲线、阈值告警规则与技能包巡检趋势。"
+            : "查看本人授权目标的主机、容器与应用设备级时序曲线、阈值告警规则与技能包巡检趋势。"
         }
       />
 

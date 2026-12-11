@@ -382,7 +382,6 @@ export interface PlatformMonitorPanelProps {
   initialClusterId?: string
   onClusterChange?: (cluster?: string) => void
   onOpenTarget?: (target: Target, tab: TargetTab, operationId?: string) => void
-  onOpenSituation?: () => void
   onOpenResourceMonitor?: (targetKey?: string) => void
   onOpenAdminInstances?: () => void
   onDeployAgent?: () => void
@@ -395,7 +394,6 @@ export function AssetPlatformPanel({
   initialClusterId,
   onClusterChange,
   onOpenTarget,
-  onOpenSituation,
   onOpenResourceMonitor,
   onOpenAdminInstances,
   onDeployAgent,
@@ -733,16 +731,6 @@ export function AssetPlatformPanel({
         description="集中查看 Agent 隧道在线与版本一致性、并发与排队水位、调用量、大模型 Token 消耗及运行异常；主机、集群与应用资源指标请前往「机器资源」。"
         actions={
           <>
-            {onOpenSituation && (
-              <Button size="sm" variant="ghost" onClick={onOpenSituation}>
-                业务态势
-              </Button>
-            )}
-            {onOpenResourceMonitor && (
-              <Button size="sm" variant="ghost" onClick={() => onOpenResourceMonitor()}>
-                机器资源
-              </Button>
-            )}
             <Button size="sm" disabled={loading} onClick={() => setRevision((v) => v + 1)}>
               <RefreshIcon width={14} height={14} className={loading ? "animate-spin" : ""} />
               刷新

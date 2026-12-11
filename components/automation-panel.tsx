@@ -123,13 +123,6 @@ export function AutomationPanel({
             </>
           )
         }
-        actions={
-          onOpenSkills ? (
-            <Button size="sm" variant="ghost" onClick={onOpenSkills}>
-              巡检能力
-            </Button>
-          ) : undefined
-        }
       />
 
       <PageTabs

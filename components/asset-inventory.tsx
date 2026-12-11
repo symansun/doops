@@ -203,8 +203,6 @@ export function AssetInventory({
   }
   const isAdmin = sessionIsAdmin(session)
   const automationAllowed = canNavigateDestination({ view: "console", tab: "tasks" }, pluginState, { isAdmin }).ok
-  const situationAllowed = canNavigateDestination({ view: "assets", area: "situation" }, pluginState, { isAdmin }).ok
-  const boardAllowed = canNavigateDestination({ view: "assets", area: "board" }, pluginState, { isAdmin }).ok
   const pluginsAllowed = canNavigateDestination({ view: "assets", area: "plugins" }, pluginState, { isAdmin }).ok
   const resourceMonitorAllowed = canNavigateDestination({ view: "assets", area: "monitor" }, pluginState, { isAdmin }).ok
   const openAutomationRun = automationAllowed && onOpenAutomation
@@ -279,7 +277,6 @@ export function AssetInventory({
               : undefined}
             onOpenInspection={openAutomationRun}
             onOpenResourceMonitor={openResourceMonitor}
-            onOpenPlatformMonitor={boardAllowed ? () => onPage({ section: "board" }) : undefined}
             onOpenArea={(area) => {
               const check = canNavigateDestination({ view: "assets", area }, pluginState, { isAdmin })
               if (!check.ok) return
@@ -323,8 +320,6 @@ export function AssetInventory({
               })
             }
             onOpenInspection={openAutomationRun}
-            onOpenSituation={situationAllowed ? () => onPage({ section: "situation" }) : undefined}
-            onOpenPlatformMonitor={boardAllowed ? () => onPage({ section: "board" }) : undefined}
             onOpenSkillCenter={pluginsAllowed ? () => onPage({ section: "plugins", sub: "skills" }) : undefined}
             onDeployAgent={onDeployAgent}
           />
@@ -337,7 +332,6 @@ export function AssetInventory({
             onOpenTarget={onOpenMonitorTarget
               ? (target, tab, operationId) => onOpenMonitorTarget(target, tab, page, operationId)
               : undefined}
-            onOpenSituation={() => onPage({ section: "situation" })}
             onOpenResourceMonitor={openResourceMonitor}
             onOpenAdminInstances={onOpenAdmin ? () => onOpenAdmin("instances") : undefined}
             onDeployAgent={onDeployAgent}
@@ -370,7 +364,6 @@ export function AssetInventory({
               <BusinessAssetsPanel
                 session={session}
                 targets={targets}
-                onOpenSituation={situationAllowed ? () => onPage({ section: "situation" }) : undefined}
                 onOpenDeployment={(system, dep, target, tab) => {
                   if (tab === "ask" && onAskAsset) {
                     onAskAsset(target, buildBusinessDeploymentPrompt(system, dep), page)

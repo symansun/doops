@@ -103,27 +103,19 @@ export function AppCenterPanel({
         }
         description="集中查看并进入全部已启用的运维、安全与自定义看板应用"
         actions={
-          <>
-            <Button
-              type="button"
-              size="sm"
-              variant="default"
-              disabled={refreshing}
-              onClick={() => void handleRefresh()}
-            >
-              <RefreshCw
-                className={`size-3.5 ${refreshing || metricsLoading ? "animate-spin" : ""}`}
-                aria-hidden="true"
-              />
-              {refreshing ? "刷新中…" : "刷新"}
-            </Button>
-            {onOpenPluginCenter && (
-              <Button type="button" size="sm" variant="primary" onClick={onOpenPluginCenter}>
-                <Puzzle className="size-3.5" aria-hidden="true" />
-                管理插件配置
-              </Button>
-            )}
-          </>
+          <Button
+            type="button"
+            size="sm"
+            variant="default"
+            disabled={refreshing}
+            onClick={() => void handleRefresh()}
+          >
+            <RefreshCw
+              className={`size-3.5 ${refreshing || metricsLoading ? "animate-spin" : ""}`}
+              aria-hidden="true"
+            />
+            {refreshing ? "刷新中…" : "刷新"}
+          </Button>
         }
       />
 

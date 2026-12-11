@@ -249,7 +249,6 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
           <>
             {admin && screen.page === "create" && <Button size="sm" onClick={() => setScreen({ page: "text" })}>文本导入</Button>}
             {screen.page === "list" && <>
-              {onOpenInspection && <Button size="sm" variant="ghost" onClick={() => onOpenInspection()}>前往自动化</Button>}
               <Button size="sm" variant="primary" disabled={!filtered.length || inspection.running} onClick={() => inspect(filtered)}>{inspection.running ? "检测中…" : "快捷主机采样"}</Button>
               <Button size="sm" onClick={refresh} disabled={inspection.running || (!machines && !readError)}>刷新</Button>
               {admin && <>

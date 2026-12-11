@@ -221,7 +221,6 @@ export function SituationalDashboardPanel({
   onOpenTarget,
   onOpenInspection,
   onOpenResourceMonitor,
-  onOpenPlatformMonitor,
   onOpenArea,
 }: {
   session: Session
@@ -232,7 +231,6 @@ export function SituationalDashboardPanel({
   onOpenTarget?: (cluster: string, instance: string, tab: TargetTab) => void
   onOpenInspection?: (runId?: string) => void
   onOpenResourceMonitor?: (targetKey?: string) => void
-  onOpenPlatformMonitor?: () => void
   onOpenArea?: (area: "systems" | "clusters" | "machines") => void
 }) {
   const [internalSubTab, setInternalSubTab] = useState<SituationSubTab>(controlledSubTab ?? "dashboard")
@@ -815,28 +813,11 @@ export function SituationalDashboardPanel({
                 <Button size="sm" onClick={() => setReportOpen((v) => !v)}>
                   {reportOpen ? "收起安全报表" : "多维度安全报表"}
                 </Button>
+                <Button size="sm" disabled={loading} onClick={reload}>
+                  <RefreshIcon width={14} height={14} className={loading ? "animate-spin" : ""} />
+                  刷新
+                </Button>
               </>
-            )}
-            {onOpenResourceMonitor && (
-              <Button size="sm" variant="ghost" onClick={() => onOpenResourceMonitor()}>
-                机器资源 ({resources.length})
-              </Button>
-            )}
-            {onOpenInspection && (
-              <Button size="sm" variant="ghost" onClick={() => onOpenInspection()}>
-                前往自动化
-              </Button>
-            )}
-            {onOpenPlatformMonitor && (
-              <Button size="sm" variant="ghost" onClick={onOpenPlatformMonitor}>
-                Agent 连接与用量
-              </Button>
-            )}
-            {subTab === "dashboard" && (
-              <Button size="sm" disabled={loading} onClick={reload}>
-                <RefreshIcon width={14} height={14} className={loading ? "animate-spin" : ""} />
-                刷新
-              </Button>
             )}
           </>
         }

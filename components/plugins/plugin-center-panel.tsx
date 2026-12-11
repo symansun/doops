@@ -674,7 +674,6 @@ export function PluginCenterPanel({
             initialSlug={initialSkillSlug}
             embedded
             onOpenInspection={onOpenInspection}
-            onOpenMcp={() => onSubTabChange("mcp")}
             onSkillsChanged={onRefreshPlugins}
           />
         </TabsContent>
@@ -684,8 +683,6 @@ export function PluginCenterPanel({
             session={session}
             targets={targets}
             embedded
-            onOpenSkills={() => onSubTabChange("skills")}
-            onOpenInspection={() => onOpenInspection?.()}
           />
         </TabsContent>
       </Tabs>

@@ -11,20 +11,19 @@ type BusinessSystem = { asset_id: string; name: string; owner: string; active: b
 type Props = {
   session: Session
   targets: Target[]
-  onOpenSituation?: () => void
   onOpenDeployment?: (system: BusinessSystem, deployment: Deployment, target: Target, tab: "ask" | "terminal" | "k8s") => void
 }
 const sourceKey = (cluster: string, instance: string) => JSON.stringify([cluster, instance])
 const edgeKey = (d: Omit<Deployment, "verified_at">) => JSON.stringify([d.cluster, d.instance, d.namespace, d.application, d.database])
 
-export function BusinessAssetsPanel({ session, targets, onOpenSituation, onOpenDeployment }: Props) {
+export function BusinessAssetsPanel({ session, targets, onOpenDeployment }: Props) {
   const admin = sessionIsAdmin(session)
   const scope = admin ? [] : targets.map(t => sourceKey(t.cluster, t.instance)).sort()
   const identity = JSON.stringify([session.gateway, session.username, session.tokenId, session.issuedAt, admin, scope])
-  return <Ledger key={identity} session={session} targets={targets} onOpenSituation={onOpenSituation} onOpenDeployment={onOpenDeployment} />
+  return <Ledger key={identity} session={session} targets={targets} onOpenDeployment={onOpenDeployment} />
 }
 
-function Ledger({ session, targets, onOpenSituation, onOpenDeployment }: Props) {
+function Ledger({ session, targets, onOpenDeployment }: Props) {
   const admin = sessionIsAdmin(session)
   const [systems, setSystems] = useState<BusinessSystem[] | null>(null)
   const [error, setError] = useState("")
@@ -50,7 +49,6 @@ function Ledger({ session, targets, onOpenSituation, onOpenDeployment }: Props) 
       badge={systems ? <Badge variant="outline" className="font-mono">{systems.length}</Badge> : undefined}
       description="维护业务系统与集群部署、数据库依赖的核验关系；全局业务→集群→机器立体架构与拓扑请在「业务态势」查看。"
       actions={!editor ? <>
-        {onOpenSituation && <Button size="sm" variant="ghost" onClick={onOpenSituation}>前往业务态势</Button>}
         <Button size="sm" onClick={refresh} disabled={!systems && !error}>刷新</Button>
         {admin && <Button size="sm" variant="primary" disabled={!systems} onClick={() => { setNotice(""); setEditor({}) }}>登记系统</Button>}
       </> : undefined}

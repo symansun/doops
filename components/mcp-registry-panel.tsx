@@ -49,14 +49,10 @@ export function MCPRegistryPanel({
   session,
   targets,
   embedded = false,
-  onOpenSkills,
-  onOpenInspection,
 }: {
   session: Session
   targets: Target[]
   embedded?: boolean
-  onOpenSkills?: () => void
-  onOpenInspection?: () => void
 }) {
   const isAdmin = sessionIsAdmin(session)
   const onlineTargets = useMemo(() => targets.filter((t) => t.status !== "offline"), [targets])
@@ -297,26 +293,12 @@ export function MCPRegistryPanel({
       {totalTools > 0 && <Badge variant="primary">已探测工具 {totalTools}</Badge>}
     </>
   )
-  const headerActions = (
-    <>
-      {!embedded && onOpenSkills && (
-        <Button size="sm" variant="ghost" onClick={onOpenSkills}>
-          技能包 (Skills)
-        </Button>
-      )}
-      {onOpenInspection && (
-        <Button size="sm" variant="ghost" onClick={onOpenInspection}>
-          自动化
-        </Button>
-      )}
-      {isAdmin && (
-        <Button size="sm" variant="primary" onClick={() => (formOpen ? setFormOpen(false) : openNewForm())}>
-          <Plus width={14} height={14} />
-          {formOpen ? "收起表单" : "接入 MCP 服务"}
-        </Button>
-      )}
-    </>
-  )
+  const headerActions = isAdmin ? (
+    <Button size="sm" variant="primary" onClick={() => (formOpen ? setFormOpen(false) : openNewForm())}>
+      <Plus width={14} height={14} />
+      {formOpen ? "收起表单" : "接入 MCP 服务"}
+    </Button>
+  ) : undefined
 
   return (
     <section aria-label="MCP 工具服务管理" className="space-y-4">
