@@ -151,10 +151,13 @@ type ToolCallParams struct {
 }
 
 // FileWriteParams 用于 doops_file_write 远程文件写入。
+// Encoding is "base64" when Content is standard base64 of the raw file bytes.
+// Empty Encoding means Content is the file bytes as a UTF-8 JSON string.
 type FileWriteParams struct {
 	SessionID string `json:"session_id"`
 	Path      string `json:"path"`
-	Content   string `json:"content"` // Base64 or raw string
+	Content   string `json:"content"`
+	Encoding  string `json:"encoding,omitempty"`
 }
 
 // FileReadParams 用于 doops_file_read 查看远程小文本文件。

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/base64"
 	"fmt"
 	"io"
 	"os"
+	"unicode/utf8"
 )
 
 func resolveWriteContent(contentFlag, fileFlag string, positional []string, stdin *os.File) (string, error) {
@@ -50,4 +52,14 @@ func resolveWriteContent(contentFlag, fileFlag string, positional []string, stdi
 		}
 		return "", fmt.Errorf("content required for write; use --content, --file, stdin, or positional content")
 	}
+}
+
+// encodeWriteContent keeps every file byte across JSON-RPC. encoding/json
+// replaces invalid UTF-8 inside a string, which grows binary chunks and drops
+// the original bytes. Valid UTF-8, including NUL, stays a raw content string.
+func encodeWriteContent(data []byte) (content, encoding string) {
+	if utf8.Valid(data) {
+		return string(data), ""
+	}
+	return base64.StdEncoding.EncodeToString(data), "base64"
 }

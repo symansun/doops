@@ -702,7 +702,11 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 			}
 			toolName = "doops_file_write"
 			arguments["path"] = path
-			arguments["content"] = content
+			encoded, encoding := encodeWriteContent([]byte(content))
+			arguments["content"] = encoded
+			if encoding != "" {
+				arguments["encoding"] = encoding
+			}
 		case "read":
 			if storageMode == "cos" {
 				result, err := runCOSRead(*server, *sessionName, credentialName, token, path, nil)

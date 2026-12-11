@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.134] — 2026-12-11
+
+### Fixed
+
+- **`doops write --file` 按原始字节写入工作区**：二进制内容经 JSON 字符串时会被替换成 UTF-8，块大小因此变大。非法 UTF-8 改为 base64 传输，NUL 与原文本文本仍按原字节写回。
+
 ## [0.3.133] — 2026-12-11
 
 ### Fixed

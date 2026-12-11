@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,18 +12,37 @@ import (
 	"strings"
 )
 
+func decodeFileWriteContent(content, encoding string) ([]byte, error) {
+	switch strings.ToLower(strings.TrimSpace(encoding)) {
+	case "", "utf-8", "text":
+		return []byte(content), nil
+	case "base64":
+		decoded, err := base64.StdEncoding.DecodeString(content)
+		if err != nil {
+			return nil, fmt.Errorf("decode base64 file content: %w", err)
+		}
+		return decoded, nil
+	default:
+		return nil, fmt.Errorf("unsupported file write encoding: %s", encoding)
+	}
+}
+
 func handleFileWrite(argBytes json.RawMessage) (string, error) {
 	var args api.FileWriteParams
 	if err := json.Unmarshal(argBytes, &args); err != nil {
 		return "", fmt.Errorf("invalid file write params: %w", err)
 	}
-	if int64(len(args.Content)) > maxFileWriteBytes() {
-		return "", fmt.Errorf("file write exceeds max size: %d > %d", len(args.Content), maxFileWriteBytes())
+	payload, err := decodeFileWriteContent(args.Content, args.Encoding)
+	if err != nil {
+		return "", err
+	}
+	if int64(len(payload)) > maxFileWriteBytes() {
+		return "", fmt.Errorf("file write exceeds max size: %d > %d", len(payload), maxFileWriteBytes())
 	}
 	if rawPath := strings.TrimSpace(args.Path); filepath.IsAbs(rawPath) {
 		// Knowledge-base documents live outside the session workspace so they
 		// survive workspace cleanup. Absolute paths are not session files.
-		return writeKnowledgeBaseFile(args.SessionID, rawPath, args.Content)
+		return writeKnowledgeBaseFile(args.SessionID, rawPath, string(payload))
 	}
 	path, err := resolveWorkspaceFilePath(args.SessionID, args.Path)
 	if err != nil {
@@ -51,11 +71,11 @@ func handleFileWrite(argBytes json.RawMessage) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_, writeErr := io.WriteString(file, args.Content)
+	_, writeErr := file.Write(payload)
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Wrote %d bytes to %s", len(args.Content), path), nil
+	return fmt.Sprintf("Wrote %d bytes to %s", len(payload), path), nil
 }
 
 func handleFileRead(argBytes json.RawMessage) (string, error) {
