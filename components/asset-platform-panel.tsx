@@ -727,7 +727,7 @@ export function AssetPlatformPanel({
             )}
           </>
         }
-        description="集中查看 Agent 隧道在线与版本一致性、并发与排队水位、调用量、大模型 Token 消耗及运行异常；主机、集群与应用资源指标请前往「机器资源」。"
+        description="查看 Agent 是否在线、调用量和异常。主机用量在「机器资源」。"
         actions={
           <>
             <Button size="sm" disabled={loading} onClick={() => setRevision((v) => v + 1)}>
@@ -865,7 +865,7 @@ export function AssetPlatformPanel({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <h2 className="text-base font-semibold text-foreground">
-                          {trendMode === "load" && hasLoadSamples ? "并发与排队峰值水位" : "调用与异常趋势"}
+                          {trendMode === "load" && hasLoadSamples ? "正在执行与等待" : "调用与异常趋势"}
                         </h2>
                         <p className="text-xs text-muted-foreground">
                           {trendMode === "load" && hasLoadSamples
@@ -884,7 +884,7 @@ export function AssetPlatformPanel({
                             onChange={setTrendMode}
                             options={[
                               { value: "calls", label: "调用量" },
-                              { value: "load", label: "并发水位" },
+                              { value: "load", label: "繁忙程度" },
                             ]}
                           />
                         )}
@@ -1058,7 +1058,7 @@ export function AssetPlatformPanel({
                               <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
                                 <span>并发 {agent.active_ops} / 排队 {agent.queued_ops}</span>
                                 <span>会话 {agent.sessions.length}</span>
-                                <span>心跳 {fmtRelativeAge(agent.heartbeat_age_ms)}</span>
+                                <span>最近联系 {fmtRelativeAge(agent.heartbeat_age_ms)}</span>
                                 <span>调用 {agent.window_calls}</span>
                                 {agent.window_tokens > 0 && <span>Token {formatTokens(agent.window_tokens)}</span>}
                               </div>
@@ -1203,7 +1203,7 @@ export function AssetPlatformPanel({
                           <TableHead>目标 Agent</TableHead>
                           <TableHead>版本提交</TableHead>
                           <TableHead>并发 / 队列 / 锁</TableHead>
-                          <TableHead>连接、心跳与上下线</TableHead>
+                          <TableHead>在线状态</TableHead>
                           <TableHead>调用与 Token ({data.range})</TableHead>
                           <TableHead className="text-right">操作</TableHead>
                         </TableRow>

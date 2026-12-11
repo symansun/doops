@@ -97,11 +97,7 @@ export function ResourceMonitorHub({
             </Badge>
           </>
         }
-        description={
-          isAdmin
-            ? "本页是全网与单目标主机资源水位、指标曲线、阈值规则和基线采集的唯一入口，并覆盖集群、容器、应用与数据库采样。"
-            : "查看本人授权目标的主机、容器与应用设备级时序曲线、阈值告警规则与技能包巡检趋势。"
-        }
+        description="查看主机、容器和应用的用量与告警。"
       />
 
       {isAdmin && (

@@ -36,7 +36,6 @@ export function DeployView({ section, onSection, session, target, kubernetesAvai
     <div className="flex min-h-0 flex-1 flex-col">
       <PageHeader
         title="交付中心"
-        description={isAdmin ? "首次接入和升级 Agent，发布 Kubernetes 工作负载，或配置外部 CI/CD 连接。" : "发布 Kubernetes 工作负载或查看外部 CI/CD 接入方式。"}
         className="shrink-0 border-b bg-card/60 px-4 py-3 sm:px-6"
         badge={
           target ? (

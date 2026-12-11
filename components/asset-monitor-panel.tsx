@@ -428,7 +428,7 @@ function SkillTrendsView({
                   </>
                 )}
                 <Sparkline
-                  points={s.points.map((p) => ({ at_ms: p.at_ms, value: p.value, status: "ok" }))}
+                  points={s.points.map((p) => ({ at_ms: p.at_ms, value: p.value, status: p.status }))}
                   fromMs={data.from_ms}
                   toMs={data.to_ms}
                   ariaLabel={`${s.label || s.key} 巡检趋势`}

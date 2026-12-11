@@ -74,11 +74,11 @@ export function ConnectScreen({
 
         <Card className="card-surface p-6 sm:p-7">
           <Label htmlFor="login-gateway" className="mb-1.5 block">
-            Gateway 地址
+            服务地址
           </Label>
           <Input
             id="login-gateway"
-            aria-label="Gateway 地址"
+            aria-label="服务地址"
             value={gateway}
             onChange={(e) => setGateway(e.target.value)}
             placeholder="https://doops.l8ai.cn"
@@ -92,7 +92,7 @@ export function ConnectScreen({
             ariaLabel="登录方式"
             options={[
               { value: "password", label: "账号密码" },
-              { value: "token", label: "粘贴 Token" },
+              { value: "token", label: "使用访问令牌" },
             ]}
           />
 
@@ -122,7 +122,7 @@ export function ConnectScreen({
               aria-label="用户 Token"
               value={token}
               onChange={(e) => setToken(e.target.value)}
-              placeholder="dgw_user_xxx"
+              placeholder="粘贴访问令牌"
               rows={3}
               className="min-h-24 w-full resize-none font-mono"
             />
@@ -141,15 +141,11 @@ export function ConnectScreen({
             className="mt-4 w-full"
           >
             <PlugIcon width={16} height={16} />
-            {busy ? "连接中…" : "连接"}
+            {busy ? "登录中…" : "登录"}
           </Button>
         </Card>
 
-        <p className="mt-4 text-center text-xs text-muted-foreground">
-          登录会话由当前工作台的 HttpOnly Cookie 保存，业务请求统一经过 Gateway 授权。
-        </p>
-
-        <p className="mt-2 text-center text-xs">
+        <p className="mt-4 text-center text-xs">
           <Link href="/blog" className="text-primary underline underline-offset-4 transition-colors hover:text-foreground">
             查看博客 / Blog
           </Link>

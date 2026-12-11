@@ -72,11 +72,12 @@ type errString string
 func (e errString) Error() string { return string(e) }
 
 type recordingTransfer struct {
-	t        *testing.T
-	probeErr error
-	calls    int
-	puts     int
-	objects  map[string][]byte
+	t          *testing.T
+	probeErr   error
+	calls      int
+	puts       int
+	syncStatus string
+	objects    map[string][]byte
 }
 
 func (r *recordingTransfer) Probe() error {
@@ -116,7 +117,24 @@ func (r *recordingTransfer) PresignGet(kind, rel string) (cosObjectResult, error
 }
 
 func (r *recordingTransfer) Sync(string) (string, error) {
+	if r.syncStatus != "" {
+		return r.syncStatus, nil
+	}
 	return "synced", nil
+}
+
+func TestCOSPushFailsWhenWorkspaceNotUpdated(t *testing.T) {
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "README.md"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"cos_workspace_not_synced", "cos_workspace_not_updated"} {
+		transfer := &recordingTransfer{t: t, syncStatus: status}
+		commit, err := pushSnapshot(Server{Name: "demo", Gateway: "https://gateway.example", Cluster: "dev", Instance: "local"}, src, "", false, nil, "sess_1", nil, "cos", "cos-bucket", "token", transfer)
+		if err == nil || err.Error() != status || commit != "" {
+			t.Fatalf("status %s: commit=%q err=%v", status, commit, err)
+		}
+	}
 }
 
 func TestDownloadPresignedStopsWhenTheBodyStalls(t *testing.T) {

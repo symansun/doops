@@ -68,7 +68,7 @@ export type DeploySection = "workload" | "upgrade" | "onboard" | "cicd"
 
 // needsTarget entries stay disabled until a target is selected.
 export const DEPLOY_SECTIONS: { id: DeploySection; label: string; needsTarget: boolean }[] = [
-  { id: "workload", label: "发布工作负载", needsTarget: true },
+  { id: "workload", label: "发布应用", needsTarget: true },
   { id: "upgrade", label: "升级 Agent", needsTarget: true },
   { id: "onboard", label: "首次接入", needsTarget: false },
   { id: "cicd", label: "CI/CD 接入", needsTarget: false },
@@ -139,7 +139,7 @@ const NAV: ConsoleNavEntry[] = [
   { id: "app-center", label: "应用看板", destination: { view: "extensions", area: "apps" } },
   { id: "plugin-center", label: "插件配置", destination: { view: "extensions", area: "plugins" } },
 
-  { id: "deploy-workload", label: "发布工作负载", needsTarget: true, destination: { view: "deploy", section: "workload" } },
+  { id: "deploy-workload", label: "发布应用", needsTarget: true, destination: { view: "deploy", section: "workload" } },
   { id: "deploy-upgrade", label: "升级 Agent", admin: true, needsTarget: true, destination: { view: "deploy", section: "upgrade" } },
   { id: "deploy-onboard", label: "首次接入", admin: true, destination: { view: "deploy", section: "onboard" } },
   { id: "deploy-cicd", label: "CI/CD 接入", destination: { view: "deploy", section: "cicd" } },

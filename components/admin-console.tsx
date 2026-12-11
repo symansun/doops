@@ -136,7 +136,7 @@ function Toolbar({
   children,
 }: {
   title: string
-  desc: string
+  desc?: string
   onRefresh: () => void
   loading: boolean
   children?: React.ReactNode
@@ -145,7 +145,7 @@ function Toolbar({
     <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-card/60 px-4 py-3 sm:px-6">
       <div className="min-w-0 flex-1">
         <h2 className="text-base font-semibold tracking-tight text-foreground">{title}</h2>
-        <p className="text-xs text-muted-foreground">{desc}</p>
+        {desc ? <p className="text-xs text-muted-foreground">{desc}</p> : null}
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
         {children}
@@ -589,7 +589,6 @@ function UsersView({ session }: { session: Session }) {
     <div>
       <Toolbar
         title={`用户（共 ${userSummary.total} · admin ${userSummary.admins}${userSummary.disabled ? ` · 已停用 ${userSummary.disabled}` : ""}）`}
-        desc="管理可登录 gateway 的账号"
         onRefresh={load}
         loading={loading}
       >

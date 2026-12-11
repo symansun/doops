@@ -1,4 +1,5 @@
 import type { Session } from "./client"
+import { consoleFetch } from "./network-error.ts"
 
 export interface BundleSource {
   cluster?: string
@@ -490,7 +491,7 @@ export async function compareDatabases(session: Session, req: SqlCompareRequest)
   if (session.demo) {
     return buildDemoCompareReport(req)
   }
-  const response = await fetch("/api/sql/compare", {
+  const response = await consoleFetch("/api/sql/compare", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(req),

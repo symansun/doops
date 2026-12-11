@@ -73,7 +73,6 @@ import {
   SparkIcon,
   TerminalIcon,
   ShieldIcon,
-  PlusIcon,
 } from "./icons"
 import {
   Badge,
@@ -374,14 +373,8 @@ export function DashboardPanel({
               >
                 <Zap size={13} className={collectingFleet ? "animate-pulse" : ""} aria-hidden="true" />
                 {collectingFleet
-                  ? (isAdmin ? "全网体检中…" : "体检中…")
-                  : (isAdmin ? "一键全网体检" : "一键体检")}
-              </Button>
-            )}
-            {isAdmin && (
-              <Button size="sm" variant="ghost" onClick={onDeployAgent}>
-                <PlusIcon width={14} height={14} aria-hidden="true" />
-                接入 Agent
+                  ? "检查中…"
+                  : "检查全部 Agent"}
               </Button>
             )}
             <Button
@@ -418,7 +411,7 @@ export function DashboardPanel({
           </StatusBanner>
         )}
 
-        <Grid className="mb-4" cols={2} lgCols={4} gap={3}>
+        {targets.length > 0 && <Grid className="mb-4" cols={2} lgCols={4} gap={3}>
           <KpiCard
             label="在线节点"
             value={managed ? `${metrics.agentConnections}/${managed.active}` : metrics.agentConnections}
@@ -472,15 +465,12 @@ export function DashboardPanel({
           />
           {inspectionEnabled ? (
             <ResourceWaterlineKpiCard
-              isAdmin={isAdmin}
               loading={monitorLoading && !monitorSummary}
               summary={monitorSummary}
               hasSample={waterline.hasSample}
               isStale={waterline.isStale}
               sampledNodes={waterline.sampledNodes}
               onlineCount={metrics.agentConnections}
-              collecting={collectingFleet}
-              onRunCheck={canRunFleetCheck ? () => void handleRunFleetHealthCheck() : undefined}
               onOpenMonitor={
                 onOpenDestination
                   ? () => onOpenDestination({ view: "observability", area: "monitor", monitorSub: isAdmin ? "fleet" : "target" })
@@ -515,7 +505,7 @@ export function DashboardPanel({
                 : undefined
             }
           />
-        </Grid>
+        </Grid>}
 
         {!loading && targets.length === 0 && (
           <div className="mb-4">
@@ -536,7 +526,7 @@ export function DashboardPanel({
           />
         )}
 
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+        {targets.length > 0 && <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
           <Stack gap={3} className="xl:col-span-8">
             <NodeWorkbenchSection
               totalTargets={targets.length}
@@ -603,7 +593,7 @@ export function DashboardPanel({
               onOpenTargetTool={onOpenTargetTool}
             />
           </Stack>
-        </div>
+        </div>}
       </div>
     </main>
   )
@@ -621,26 +611,20 @@ function computeTargetMetrics(targets: Target[]) {
 }
 
 function ResourceWaterlineKpiCard({
-  isAdmin,
   loading,
   summary,
   hasSample,
   isStale,
   sampledNodes,
   onlineCount,
-  collecting,
-  onRunCheck,
   onOpenMonitor,
 }: {
-  isAdmin: boolean
   loading: boolean
   summary: MonitorOverviewData["summary"] | null
   hasSample: boolean
   isStale: boolean
   sampledNodes: number
   onlineCount: number
-  collecting: boolean
-  onRunCheck?: () => void
   onOpenMonitor?: () => void
 }) {
   const rows = hasSample && summary
@@ -657,7 +641,7 @@ function ResourceWaterlineKpiCard({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <Gauge size={14} className="text-primary" aria-hidden="true" />
-            <span>{isAdmin ? "全网资源水位" : "节点资源水位"}</span>
+            <span>主机用量</span>
           </div>
           {onOpenMonitor && (
             <button
@@ -665,7 +649,7 @@ function ResourceWaterlineKpiCard({
               onClick={onOpenMonitor}
               title={
                 hasSample && isStale
-                  ? `数据来自最近一次巡检，距今已超过 15 分钟；可点击右上角「${isAdmin ? "一键全网体检" : "一键体检"}」更新`
+                  ? "数据来自最近一次巡检，距今已超过 15 分钟；可点击右上角「检查全部 Agent」更新"
                   : undefined
               }
               className="inline-flex items-center gap-0.5 text-2xs text-muted-foreground hover:text-foreground"
@@ -707,11 +691,6 @@ function ResourceWaterlineKpiCard({
                 {onlineCount > 0 ? `覆盖 0/${onlineCount} 节点` : "接入节点后可采样"}
               </div>
             </div>
-            {onRunCheck && (
-              <Button size="sm" variant="default" disabled={collecting} onClick={onRunCheck}>
-                {collecting ? "采集中…" : "立即体检"}
-              </Button>
-            )}
           </div>
         )}
       </CardContent>
@@ -1884,7 +1863,7 @@ function EmptyState({ isAdmin, onDeployAgent }: { isAdmin: boolean; onDeployAgen
           >
             <span className="mb-1.5 flex items-center gap-2 text-sm font-medium text-foreground">
               <RocketIcon width={16} height={16} className="text-primary" />
-              部署 DoOps Agent
+              接入 Agent
             </span>
             <span className="text-xs leading-relaxed text-muted-foreground">
               查看首次接入步骤并连接 Agent。

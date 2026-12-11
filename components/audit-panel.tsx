@@ -183,9 +183,6 @@ export function AuditPanel({
               <h2 className="text-base font-semibold tracking-tight text-foreground">审计记录</h2>
               <Badge variant="outline" className="font-mono">{target.cluster}/{target.instance}</Badge>
             </div>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              追溯登录认证、命令执行、AI 操作、凭据变更与巡检运行的完整来源 IP、令牌与耗时回执。
-            </p>
           </div>
           <Button onClick={() => load()} disabled={loading} size="sm" className="shrink-0">
             <RefreshIcon width={14} height={14} className={loading ? "animate-spin" : ""} /> 刷新

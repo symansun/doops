@@ -137,12 +137,11 @@ func pushSnapshot(
 		if len(shortCommit) > 12 {
 			shortCommit = shortCommit[:12]
 		}
-		fmt.Printf("✅ COS 快照已写入 (%s) @ %s\n", elapsed.Round(time.Millisecond), shortCommit)
-		if status == "" || status == "synced" {
-			fmt.Printf("workspace: synced %s\n", workspacePath)
-		} else {
-			fmt.Printf("workspace: %s\n", status)
+		if status != "" && status != "synced" {
+			return "", fmt.Errorf("%s", status)
 		}
+		fmt.Printf("✅ COS 快照已写入 (%s) @ %s\n", elapsed.Round(time.Millisecond), shortCommit)
+		fmt.Printf("workspace: synced %s\n", workspacePath)
 		return localCommit, nil
 	}
 

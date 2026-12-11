@@ -1483,7 +1483,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
         <div className="ml-auto flex min-w-0 items-center gap-1.5 sm:gap-2">
           {showHeaderSession && (
             <label className="hidden items-center gap-1.5 text-2xs text-muted-foreground sm:flex">
-              <span>session</span>
+              <span>操作编号</span>
               <SessionInput value={sessionId} disabled={skillRunning} onCommit={changeSession} className="w-32 font-mono lg:w-36" />
             </label>
           )}
@@ -2194,8 +2194,8 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             <section className="min-h-0 flex-1 overflow-auto p-4">
               <div className="card-surface space-y-3 p-5">
                 <h2 className="font-semibold">{targetTabLabel(tab)}</h2>
-                <p role="status" className="text-sm text-muted-foreground">{selected.key} 当前离线。Agent 重新连接后即可使用此工具。</p>
-                <Button size="sm" disabled={loading} onClick={() => refresh("user")}>刷新连接状态</Button>
+                <p role="status" className="text-sm text-muted-foreground">{selected.instance} 当前离线。Agent 重新连接后即可使用此工具。</p>
+                <Button size="sm" disabled={loading} onClick={() => refresh("user")}>重新检查是否在线</Button>
               </div>
             </section>
           ) : tab === "ask" ? null : (

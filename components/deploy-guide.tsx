@@ -94,14 +94,20 @@ function deploySteps(onEnterConsole?: () => void): Step[] {
     title: "确认接入标识与 Enrollment Token",
     body: (
       <div className="space-y-2 text-sm text-muted-foreground">
-        <p>
-          Agent 反向注册须声明唯一的{" "}
-          <span className="font-mono text-foreground">cluster/instance</span>，同一标识不能同时分配给两台机器。
-          生产或需要下发受管凭据的目标应通过环境变量{" "}
-          <span className="font-mono text-foreground">DOOPS_AGENT_ENROLL_TOKEN</span>（Helm：
-          <span className="font-mono text-foreground">gateway.enrollmentTokenSecret</span>）注入目标专属
-          enrollment token；首次以此令牌连通过后，Gateway 会强制后续注册校验该令牌。
-        </p>
+        <p>每个 Agent 使用唯一名称，生产环境使用一次性接入令牌。</p>
+        <details className="group [&_summary::-webkit-details-marker]:hidden">
+          <summary className="flex cursor-pointer list-none items-center gap-1 text-sm font-medium text-foreground">
+            安装说明
+          </summary>
+          <p className="mt-2">
+            Agent 反向注册须声明唯一的{" "}
+            <span className="font-mono text-foreground">cluster/instance</span>，同一标识不能同时分配给两台机器。
+            生产或需要下发受管凭据的目标应通过环境变量{" "}
+            <span className="font-mono text-foreground">DOOPS_AGENT_ENROLL_TOKEN</span>（Helm：
+            <span className="font-mono text-foreground">gateway.enrollmentTokenSecret</span>）注入目标专属
+            enrollment token；首次以此令牌连通过后，Gateway 会强制后续注册校验该令牌。
+          </p>
+        </details>
       </div>
     ),
   },

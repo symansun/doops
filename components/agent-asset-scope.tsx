@@ -189,7 +189,11 @@ export function AgentDirectory({ targets, error, loading, isAdmin, onRefresh, on
       actions={
         <>
           <Button size="sm" disabled={loading} onClick={onRefresh}>刷新列表</Button>
-          {isAdmin && <Button size="sm" variant="primary" onClick={onDeploy}>接入 Agent</Button>}
+          {isAdmin && targets.length > 0 && (
+            <button type="button" className="text-sm text-primary underline-offset-4 hover:underline" onClick={onDeploy}>
+              接入新的 Agent
+            </button>
+          )}
         </>
       }
     />
@@ -197,7 +201,8 @@ export function AgentDirectory({ targets, error, loading, isAdmin, onRefresh, on
     {targets.length > 0 ? (
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{targets.map(target => (
         <button key={target.key} type="button" className="card-surface space-y-2 p-4 text-left hover:border-primary" onClick={() => onEnter(target)}>
-          <span className="block break-all font-semibold">{target.key}</span>
+          <span className="block break-all font-semibold">{target.instance}</span>
+          <span className="block break-all font-mono text-xs text-muted-foreground">{target.cluster}/{target.instance}</span>
           <span className="text-sm text-muted-foreground">{target.status === "offline" ? "离线 · 查看资产与历史指标" : "在线 · 进入工作区"}</span>
         </button>
       ))}</div>

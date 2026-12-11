@@ -1050,13 +1050,13 @@ func (s *MongoGatewayStore) storeMongoMonitorPoint(ctx context.Context, req moni
 			openCnt, err := obs.CountDocuments(ctx, bson.D{
 				{Key: "kind", Value: "asset_monitor_alert"},
 				{Key: "alert.series_id", Value: sDoc.Series.ID},
-				{Key: "alert.opened_ms", Value: p.At},
+				{Key: "alert.state", Value: "open"},
 			}, options.Count().SetLimit(1))
 			if err != nil {
 				return nil, err
 			}
 			if openCnt == 0 {
-				if _, err := obs.InsertOne(ctx, mongoAssetMonitorAlertDoc{
+				_, err := obs.InsertOne(ctx, mongoAssetMonitorAlertDoc{
 					Kind:      "asset_monitor_alert",
 					Status:    "open",
 					UpdatedAt: nowText,
@@ -1068,14 +1068,20 @@ func (s *MongoGatewayStore) storeMongoMonitorPoint(ctx context.Context, req moni
 						Threshold:       threshold,
 						DurationSeconds: duration,
 					},
-				}); err != nil {
-					return nil, err
-				}
-				ev, err := monitorAlertEvent(req, p, sDoc.Series.ID, "monitor.alert.opened", monitorAlertClose{OpenedMs: p.At, Threshold: threshold, Duration: duration}, p.At, actor)
+				})
 				if err != nil {
-					return nil, err
+					// MySQL asset_monitor_one_open rejects a second open row and the
+					// writer uses INSERT IGNORE. A duplicate here is the same rejection.
+					if !mongo.IsDuplicateKeyError(err) {
+						return nil, err
+					}
+				} else {
+					ev, err := monitorAlertEvent(req, p, sDoc.Series.ID, "monitor.alert.opened", monitorAlertClose{OpenedMs: p.At, Threshold: threshold, Duration: duration}, p.At, actor)
+					if err != nil {
+						return nil, err
+					}
+					events = append(events, ev)
 				}
-				events = append(events, ev)
 			}
 		}
 	} else {

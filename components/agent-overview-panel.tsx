@@ -40,7 +40,6 @@ export function AgentOverviewPanel({
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card/60 px-4 py-3 sm:px-6">
         <div>
           <h2 className="text-base font-semibold text-foreground">Agent 运行概览</h2>
-          <p className="text-xs text-muted-foreground">查看当前 Agent 的连接、运行状态和最近同步摘要。</p>
         </div>
         {monitorEnabled && onOpenResourceMonitor && (
           <Button type="button" size="sm" variant="ghost" className="shrink-0" onClick={onOpenResourceMonitor}>
