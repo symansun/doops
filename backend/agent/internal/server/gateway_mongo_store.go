@@ -210,11 +210,71 @@ func (s *MongoGatewayStore) bootstrap(ctx context.Context) error {
 		if len(indexes) == 0 {
 			continue
 		}
-		if _, err := s.Collection(name).Indexes().CreateMany(ctx, indexes); err != nil {
-			return fmt.Errorf("gateway_mongodb_index_bootstrap_failed: %s: %w", name, err)
+		if err := createMongoIndexes(ctx, s.Collection(name), name, indexes); err != nil {
+			return err
 		}
 	}
 	return s.verifySchemaVersion(ctx)
+}
+
+func createMongoIndexes(ctx context.Context, coll *mongo.Collection, collection string, indexes []mongo.IndexModel) error {
+	view := coll.Indexes()
+	_, err := view.CreateMany(ctx, indexes)
+	if err == nil {
+		return nil
+	}
+	if !mongoIndexSpecConflict(err) {
+		return fmt.Errorf("gateway_mongodb_index_bootstrap_failed: %s: %w", collection, err)
+	}
+	// A previous release may have created the same index name with a stricter key
+	// (credential name was global). Drop those names and recreate the current spec.
+	for _, model := range indexes {
+		indexName := mongoIndexOptionName(model)
+		if indexName == "" {
+			continue
+		}
+		if dropErr := view.DropOne(ctx, indexName); dropErr != nil && !mongoIndexMissing(dropErr) {
+			return fmt.Errorf("gateway_mongodb_index_bootstrap_failed: %s: drop %s: %w", collection, indexName, dropErr)
+		}
+	}
+	if _, err = view.CreateMany(ctx, indexes); err != nil {
+		return fmt.Errorf("gateway_mongodb_index_bootstrap_failed: %s: %w", collection, err)
+	}
+	return nil
+}
+
+func mongoIndexOptionName(model mongo.IndexModel) string {
+	if model.Options == nil {
+		return ""
+	}
+	applied := options.IndexOptions{}
+	for _, apply := range model.Options.List() {
+		if err := apply(&applied); err != nil {
+			return ""
+		}
+	}
+	if applied.Name == nil {
+		return ""
+	}
+	return *applied.Name
+}
+
+func mongoIndexSpecConflict(err error) bool {
+	var commandErr mongo.CommandError
+	if errors.As(err, &commandErr) && (commandErr.Code == 85 || commandErr.Code == 86) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "indexoptionsconflict") || strings.Contains(msg, "indexkeyspecsconflict")
+}
+
+func mongoIndexMissing(err error) bool {
+	var commandErr mongo.CommandError
+	if errors.As(err, &commandErr) && (commandErr.Code == 27 || commandErr.Code == 26) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "indexnotfound") || strings.Contains(msg, "ns not found")
 }
 
 func (s *MongoGatewayStore) verifySchemaVersion(ctx context.Context) error {
@@ -429,7 +489,13 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 	case "credentials":
 		models = append(models,
 			mongo.IndexModel{
-				Keys:    bson.D{{Key: "credential.name", Value: 1}},
+				// MySQL credentials.UNIQUE(scope, owner_id, name). Name is not global:
+				// two owners, or revoked and active rows, may share a credential name.
+				Keys: bson.D{
+					{Key: "credential.scope", Value: 1},
+					{Key: "credential.owner_id", Value: 1},
+					{Key: "credential.name", Value: 1},
+				},
 				Options: options.Index().SetName("credential_name_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "credential"}}),
 			},
 			mongo.IndexModel{
@@ -453,7 +519,11 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 				Options: options.Index().SetName("credential_bundle_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "credential_bundle"}}),
 			},
 			mongo.IndexModel{
-				Keys:    bson.D{{Key: "bundle.name", Value: 1}},
+				// MySQL credential_bundles.UNIQUE(owner_id, name).
+				Keys: bson.D{
+					{Key: "bundle.owner_id", Value: 1},
+					{Key: "bundle.name", Value: 1},
+				},
 				Options: options.Index().SetName("credential_bundle_name_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "credential_bundle"}}),
 			},
 			mongo.IndexModel{

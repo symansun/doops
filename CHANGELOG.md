@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.130] — 2026-12-11
+
+### Fixed
+
+- **修复 `store mongo-migrate` 在凭据运行时灌入阶段因 `credential_name_unique` 误报 E11000 的问题**：MongoDB `credentials` 集合的唯一索引改为与 MySQL `UNIQUE(scope, owner_id, name)` 一致，凭据 `name` 不再要求全局唯一，因此不同所有者（含已吊销与生效中的个人凭据）可以共用同一个凭据名；同名解析仍按 `credential_reference_ambiguous` 要求调用方改用凭据 ID。`credential_bundles` 的唯一索引同步改为 `(owner_id, name)`。网关启动时若发现同名索引的键与当前定义冲突，会删除后按新定义重建。其余集合的唯一索引对照 MySQL 约束核对后未再收紧。
+
 ## [0.3.129] — 2026-12-11
 
 ### Fixed

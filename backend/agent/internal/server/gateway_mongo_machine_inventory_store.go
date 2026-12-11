@@ -114,49 +114,65 @@ func (s *MongoGatewayStore) verifyMongoCredentialRef(
 	if s == nil || s.database == nil {
 		return ErrCredentialGrantDenied
 	}
-	var credDoc mongoCredentialAggregateDoc
-	err := s.Collection("credentials").FindOne(ctx, bson.D{
+	// Name is unique per (scope, owner), not globally. Scan every active row.
+	credCursor, err := s.Collection("credentials").Find(ctx, bson.D{
 		{Key: "kind", Value: "credential"},
 		{Key: "credential.name", Value: credName},
 		{Key: "credential.state", Value: string(CredentialStateActive)},
-	}).Decode(&credDoc)
-	if err != nil {
-		return ErrCredentialGrantDenied
-	}
-	if _, verErr := s.ActiveCredentialVersion(credDoc.Credential.ID); verErr != nil {
-		return ErrCredentialGrantDenied
-	}
-	cursor, err := s.Collection("credentials").Find(ctx, bson.D{
-		{Key: "kind", Value: "credential_grant"},
-		{Key: "grant.credential_id", Value: credDoc.Credential.ID},
-		{Key: "grant.state", Value: string(CredentialStateActive)},
 	})
 	if err != nil {
 		return err
 	}
-	defer cursor.Close(ctx)
-	for cursor.Next(ctx) {
-		var grantDoc mongoCredentialLifecycleDoc
-		if cursor.Decode(&grantDoc) != nil {
+	defer credCursor.Close(ctx)
+	for credCursor.Next(ctx) {
+		var credDoc mongoCredentialAggregateDoc
+		if err := credCursor.Decode(&credDoc); err != nil {
+			return err
+		}
+		if _, verErr := s.ActiveCredentialVersion(credDoc.Credential.ID); verErr != nil {
 			continue
 		}
-		var scope CredentialGrantScope
-		if json.Unmarshal([]byte(grantDoc.Grant.ScopeJSON), &scope) != nil {
-			continue
+		grantCursor, err := s.Collection("credentials").Find(ctx, bson.D{
+			{Key: "kind", Value: "credential_grant"},
+			{Key: "grant.credential_id", Value: credDoc.Credential.ID},
+			{Key: "grant.state", Value: string(CredentialStateActive)},
+		})
+		if err != nil {
+			return err
 		}
-		scope = normalizeCredentialGrantScope(scope)
-		if requireTarget && (scope.Cluster != cluster || scope.Instance != instance) {
-			continue
+		matched := false
+		for grantCursor.Next(ctx) {
+			var grantDoc mongoCredentialLifecycleDoc
+			if grantCursor.Decode(&grantDoc) != nil {
+				continue
+			}
+			var scope CredentialGrantScope
+			if json.Unmarshal([]byte(grantDoc.Grant.ScopeJSON), &scope) != nil {
+				continue
+			}
+			scope = normalizeCredentialGrantScope(scope)
+			if requireTarget && (scope.Cluster != cluster || scope.Instance != instance) {
+				continue
+			}
+			if scope.Use == "" {
+				scope.Use = credentialUseForType(CredentialType(credDoc.Credential.Type))
+			}
+			if requiredUse != "" && scope.Use != requiredUse {
+				continue
+			}
+			matched = true
+			break
 		}
-		if scope.Use == "" {
-			scope.Use = credentialUseForType(CredentialType(credDoc.Credential.Type))
+		grantErr := grantCursor.Err()
+		grantCursor.Close(ctx)
+		if grantErr != nil {
+			return grantErr
 		}
-		if requiredUse != "" && scope.Use != requiredUse {
-			continue
+		if matched {
+			return nil
 		}
-		return nil
 	}
-	if err := cursor.Err(); err != nil {
+	if err := credCursor.Err(); err != nil {
 		return err
 	}
 	return ErrCredentialGrantDenied
