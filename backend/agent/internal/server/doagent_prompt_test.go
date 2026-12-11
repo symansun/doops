@@ -768,3 +768,133 @@ func TestResolveDoagentTargetContextNamespaceScopedK8s(t *testing.T) {
 		t.Fatalf("expected kubernetes=false when manifest contains a conflicting cluster resource")
 	}
 }
+
+func TestAgentPromptInputSecretRedaction(t *testing.T) {
+	const (
+		bearerCanary = "synth-bearer-canary-987654321"
+		apiKeyCanary = "sk-live-synthcanary1234567890abcdef"
+		pemCanary    = "SYNTHETIC-PEM-BODY-CANARY-LINE"
+	)
+	secretInstruction := strings.Join([]string{
+		"请帮我排查 401 错误，刚才执行了：",
+		"curl -H 'Authorization: Bearer " + bearerCanary + "' https://api.example.test/v1/health",
+		"API_KEY=" + apiKeyCanary,
+		"-----BEGIN PRIVATE KEY-----",
+		pemCanary,
+		"-----END PRIVATE KEY-----",
+	}, "\n")
+	normalInstruction := "查看命名空间 prod 下的 Pod 状态并执行 kubectl get pods -n prod -o wide"
+
+	runPrompt := func(t *testing.T, sessionID, instruction string) string {
+		t.Helper()
+		prompted := make(chan struct{})
+		received := make(chan string, 1)
+		doagent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/rpc":
+				var req map[string]interface{}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Errorf("decode rpc: %v", err)
+					return
+				}
+				switch req["method"] {
+				case "initialize":
+					_ = json.NewEncoder(w).Encode(map[string]interface{}{
+						"jsonrpc": "2.0", "id": req["id"], "result": doagentAdmissionCapabilities(),
+					})
+				case "session/new":
+					_ = json.NewEncoder(w).Encode(map[string]interface{}{
+						"jsonrpc": "2.0", "id": req["id"], "result": map[string]interface{}{"sessionId": "da-" + sessionID},
+					})
+				case "session/setMode":
+					_ = json.NewEncoder(w).Encode(map[string]interface{}{
+						"jsonrpc": "2.0", "id": req["id"], "result": map[string]interface{}{},
+					})
+				case "session/prompt":
+					params, _ := req["params"].(map[string]interface{})
+					prompt, _ := params["prompt"].(string)
+					received <- prompt
+					close(prompted)
+					_ = json.NewEncoder(w).Encode(map[string]interface{}{
+						"jsonrpc": "2.0", "id": req["id"],
+						"result": map[string]interface{}{"status": "accepted", "delivery": "sse", "turnId": "turn-" + sessionID},
+					})
+				default:
+					t.Errorf("unexpected rpc method: %v", req["method"])
+				}
+			case "/events":
+				w.Header().Set("Content-Type", "text/event-stream")
+				if flusher, ok := w.(http.Flusher); ok {
+					flusher.Flush()
+				}
+				<-prompted
+				fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"agent_message\",\"turnId\":\"turn-%s\",\"content\":{\"type\":\"text\",\"text\":\"ok\"}}}}\n\n", sessionID)
+				fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"turn_finished\",\"turnId\":\"turn-%s\",\"status\":\"completed\",\"stopReason\":\"end_turn\"}}}\n\n", sessionID)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer doagent.Close()
+		t.Setenv("DO_AGENT_URL", doagent.URL)
+
+		gw := NewGateway()
+		ts := newGatewayAuthorizedAgentServer(t, gw)
+		defer ts.Close()
+		conn := dialAgentTestWS(t, ts.URL)
+		defer conn.Close()
+		initializeAgentTestWS(t, conn)
+
+		_ = callToolResult(t, conn, "doops_agent_prompt", map[string]interface{}{
+			"session_id":  sessionID,
+			"instruction": instruction,
+		})
+		return <-received
+	}
+
+	// 1. Default mode redacts Bearer token, API key, and PEM private key before sending to doagent.
+	t.Run("default-redacts-secrets", func(t *testing.T) {
+		t.Setenv(envPromptRedaction, "")
+		t.Setenv(envTerminalAIRedaction, "")
+		got := runPrompt(t, "redact-default", secretInstruction)
+		for _, canary := range []string{bearerCanary, apiKeyCanary, pemCanary} {
+			if strings.Contains(got, canary) {
+				t.Fatalf("canary %q reached doagent unredacted: %q", canary, got)
+			}
+		}
+		if !strings.Contains(got, "[REDACTED PRIVATE KEY]") || !strings.Contains(got, "请帮我排查 401 错误") {
+			t.Fatalf("unexpected redacted prompt: %q", got)
+		}
+	})
+
+	// 2. DOOPS_PROMPT_REDACTION=off passes original prompt through unchanged.
+	t.Run("env-off-passthrough", func(t *testing.T) {
+		t.Setenv(envPromptRedaction, "off")
+		t.Setenv(envTerminalAIRedaction, "")
+		got := runPrompt(t, "redact-off", secretInstruction)
+		if got != secretInstruction {
+			t.Fatalf("expected unchanged prompt when DOOPS_PROMPT_REDACTION=off, got %q", got)
+		}
+	})
+
+	// 3. DOOPS_PROMPT_REDACTION=redact overrides DOOPS_TERMINAL_AI_REDACTION=off.
+	t.Run("prompt-env-overrides-terminal-env", func(t *testing.T) {
+		t.Setenv(envPromptRedaction, "redact")
+		t.Setenv(envTerminalAIRedaction, "off")
+		got := runPrompt(t, "redact-override", secretInstruction)
+		for _, canary := range []string{bearerCanary, apiKeyCanary, pemCanary} {
+			if strings.Contains(got, canary) {
+				t.Fatalf("DOOPS_PROMPT_REDACTION=redact did not override terminal off for %q: %q", canary, got)
+			}
+		}
+	})
+
+	// 4. Normal operational text is never altered in default redact mode.
+	t.Run("normal-ops-text-untouched", func(t *testing.T) {
+		t.Setenv(envPromptRedaction, "")
+		t.Setenv(envTerminalAIRedaction, "")
+		got := runPrompt(t, "redact-normal", normalInstruction)
+		if got != normalInstruction {
+			t.Fatalf("normal ops prompt altered: got %q want %q", got, normalInstruction)
+		}
+	})
+}

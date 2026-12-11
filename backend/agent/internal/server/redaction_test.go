@@ -43,6 +43,66 @@ func TestRedactSecretTextCleanFastPath(t *testing.T) {
 	}
 }
 
+func TestPromptRedactionPolicyPrecedenceAndModes(t *testing.T) {
+	const sample = "curl -H 'Authorization: Bearer synth-bearer-canary-998877' https://api.example.test && sk-live-synthcanary123456789012"
+
+	// 1. Default (both unset) -> redact.
+	t.Setenv(envPromptRedaction, "")
+	t.Setenv(envTerminalAIRedaction, "")
+	if got := promptRedactionMode(); got != "redact" {
+		t.Fatalf("default mode = %q, want redact", got)
+	}
+	redacted, changed := redactPromptInput(sample)
+	if !changed || strings.Contains(redacted, "synth-bearer-canary-998877") || strings.Contains(redacted, "sk-live-synthcanary123456789012") {
+		t.Fatalf("default mode did not redact secrets: changed=%t got=%q", changed, redacted)
+	}
+
+	// 2. Fallback to DOOPS_TERMINAL_AI_REDACTION when DOOPS_PROMPT_REDACTION is unset.
+	t.Setenv(envPromptRedaction, "")
+	t.Setenv(envTerminalAIRedaction, "off")
+	if got := promptRedactionMode(); got != "off" {
+		t.Fatalf("fallback off mode = %q, want off", got)
+	}
+	if out, ch := redactPromptInput(sample); ch || out != sample {
+		t.Fatalf("fallback off mode must pass through unchanged: changed=%t out=%q", ch, out)
+	}
+
+	t.Setenv(envTerminalAIRedaction, "audit")
+	if got := promptRedactionMode(); got != "audit" {
+		t.Fatalf("fallback audit mode = %q, want audit", got)
+	}
+	if out, ch := redactPromptInput(sample); ch || out != sample {
+		t.Fatalf("fallback audit mode must pass through unchanged: changed=%t out=%q", ch, out)
+	}
+
+	// 3. DOOPS_PROMPT_REDACTION takes precedence over DOOPS_TERMINAL_AI_REDACTION.
+	t.Setenv(envPromptRedaction, "redact")
+	t.Setenv(envTerminalAIRedaction, "off")
+	if got := promptRedactionMode(); got != "redact" {
+		t.Fatalf("precedence redact mode = %q, want redact", got)
+	}
+	if out, ch := redactPromptInput(sample); !ch || strings.Contains(out, "synth-bearer-canary-998877") {
+		t.Fatalf("DOOPS_PROMPT_REDACTION=redact must override terminal off: changed=%t out=%q", ch, out)
+	}
+
+	t.Setenv(envPromptRedaction, "off")
+	t.Setenv(envTerminalAIRedaction, "redact")
+	if got := promptRedactionMode(); got != "off" {
+		t.Fatalf("precedence off mode = %q, want off", got)
+	}
+	if out, ch := redactPromptInput(sample); ch || out != sample {
+		t.Fatalf("DOOPS_PROMPT_REDACTION=off must override terminal redact: changed=%t out=%q", ch, out)
+	}
+
+	// 4. Normal operational text (including long multi-kilobyte text) is untouched and never truncated.
+	t.Setenv(envPromptRedaction, "redact")
+	t.Setenv(envTerminalAIRedaction, "")
+	normalOps := "检查命名空间 prod 的 Pod 状态：kubectl get pods -n prod -o wide && df -h\n" + strings.Repeat("status=Running pod=web-0\n", 120)
+	if out, ch := redactPromptInput(normalOps); ch || out != normalOps {
+		t.Fatalf("normal ops text was modified or truncated: changed=%t len=%d want=%d", ch, len(out), len(normalOps))
+	}
+}
+
 func BenchmarkRedactSecretTextClean(b *testing.B) {
 	input := "normal operational output with no credentials or special markers"
 	b.ReportAllocs()

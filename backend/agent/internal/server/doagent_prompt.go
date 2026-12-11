@@ -174,6 +174,11 @@ func (gw *Gateway) handleAgentPromptWS(ctx context.Context, reqID interface{}, d
 		return
 	}
 
+	if redacted, changed := redactPromptInput(instr); changed {
+		instr = redacted
+		log.Printf("[doagent] prompt_input_redacted: session=%s mode=%s", doopsSessionID, promptRedactionMode())
+	}
+
 	var mutationContext string
 	if execution.RequireToolEvidence {
 		var err error

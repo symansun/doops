@@ -1,9 +1,45 @@
 package server
 
 import (
+	"os"
 	"regexp"
 	"strings"
 )
+
+const (
+	envPromptRedaction     = "DOOPS_PROMPT_REDACTION"
+	envTerminalAIRedaction = "DOOPS_TERMINAL_AI_REDACTION"
+)
+
+// promptRedactionMode resolves the outbound prompt input redaction policy.
+// DOOPS_PROMPT_REDACTION takes precedence; when unset, DOOPS_TERMINAL_AI_REDACTION
+// is honored for backward compatibility. Default mode is "redact".
+func promptRedactionMode() string {
+	raw := strings.TrimSpace(os.Getenv(envPromptRedaction))
+	if raw == "" {
+		raw = strings.TrimSpace(os.Getenv(envTerminalAIRedaction))
+	}
+	switch strings.ToLower(raw) {
+	case "off", "audit":
+		return strings.ToLower(raw)
+	default:
+		return "redact"
+	}
+}
+
+func shouldRedactPromptInput() bool {
+	return promptRedactionMode() == "redact"
+}
+
+// redactPromptInput applies redactSecretText to user-supplied prompt text when
+// prompt input redaction is active. It never truncates text.
+func redactPromptInput(text string) (string, bool) {
+	if text == "" || !shouldRedactPromptInput() {
+		return text, false
+	}
+	redacted := redactSecretText(text)
+	return redacted, redacted != text
+}
 
 var (
 	rePEMBegin      = regexp.MustCompile(`(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----`)

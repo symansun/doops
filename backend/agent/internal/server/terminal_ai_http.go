@@ -10,7 +10,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -652,11 +651,11 @@ func buildTerminalAIPrompts(req terminalAIRequest) (string, string) {
 	if req.Action != "" && req.Action != "ask" {
 		userParts = append(userParts, "操作类型："+req.Action)
 	}
-	contextPrompt, question := req.ContextPrompt, req.Question
-	redactionMode := strings.ToLower(strings.TrimSpace(os.Getenv("DOOPS_TERMINAL_AI_REDACTION")))
-	if redactionMode != "audit" && redactionMode != "off" {
-		contextPrompt = redactSecretText(contextPrompt)
-		question = redactSecretText(question)
+	contextPrompt, ctxRedacted := redactPromptInput(req.ContextPrompt)
+	question, qRedacted := redactPromptInput(req.Question)
+	if ctxRedacted || qRedacted {
+		log.Printf("[gateway] terminal_ai prompt_input_redacted: target=%s/%s session=%s mode=%s",
+			req.Cluster, req.Instance, req.SessionID, promptRedactionMode())
 	}
 	if contextPrompt != "" {
 		userParts = append(userParts, "终端上下文：\n"+contextPrompt)
