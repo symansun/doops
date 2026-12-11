@@ -296,3 +296,11 @@ export function resolveDefaultGateway(savedGateway: string | null, currentOrigin
 export function randomSession(prefix = "console"): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 10)}`
 }
+
+// Plugin workbench chats stay on /api/agent-sessions, but never share the
+// console terminal session id. The id matches the BFF attachment identifier.
+export function pluginAgentSessionId(skillSlug: string, cluster: string, instance: string): string {
+  const raw = `plugin-${skillSlug}-${cluster}-${instance}`.replace(/[^A-Za-z0-9._-]/g, "-").replace(/\.\./g, ".")
+  const trimmed = raw.slice(0, 128)
+  return /^[A-Za-z0-9]/.test(trimmed) ? trimmed : `plugin-${trimmed.replace(/^[^A-Za-z0-9]+/, "")}`
+}

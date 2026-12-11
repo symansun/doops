@@ -18,7 +18,7 @@ import {
   TrendingUp,
 } from "lucide-react"
 import { callTool, extractText, sessionIsAdmin, type Session, type Target, type ToolCancel } from "@/lib/client"
-import { TOOLS, randomSession } from "@/lib/gateway"
+import { TOOLS, pluginAgentSessionId, randomSession } from "@/lib/gateway"
 import {
   addAgentRunNote,
   addAgentRunOutput,
@@ -194,7 +194,7 @@ export function SkillPluginHost({
   targets: Target[]
   selectedTarget?: Target | null
   scopedTarget?: Target | null
-  onOpenAskWithPrompt?: (prompt: string) => void
+  onOpenAskWithPrompt?: (prompt: string, sessionId?: string) => void
   onFillTerminal?: (command: string) => void
   onOpenTerminalSplit?: (prompt?: string) => void
   onOpenInspectionRun?: (runId: string) => void
@@ -444,13 +444,21 @@ export function SkillPluginHost({
     [running, inputValues, validateAndBuildInputs, onlineTargets, scopedTarget, targetScope, session, skillSlug, plugin.name],
   )
 
+  function openPluginAgentSession(prompt: string) {
+    if (!onOpenAskWithPrompt) {
+      setError("当前页面暂不支持跳转到 AI 助手，请先选择在线 Agent 后从 AI 助手发起")
+      return
+    }
+    const target = scopedTarget ?? (activeItem ? { cluster: activeItem.cluster, instance: activeItem.instance } : null)
+    onOpenAskWithPrompt(
+      prompt,
+      target ? pluginAgentSessionId(skillSlug, target.cluster, target.instance) : undefined,
+    )
+  }
+
   function handlePresetClick(preset: SkillPluginPreset) {
     if (preset.mode === "agent") {
-      if (!onOpenAskWithPrompt) {
-        setError("当前页面暂不支持跳转到 AI 助手，请先选择在线 Agent 后从 AI 助手发起")
-        return
-      }
-      onOpenAskWithPrompt(preset.prompt || `请运行 ${skillSlug} Skill 进行分析`)
+      openPluginAgentSession(preset.prompt || `请运行 ${skillSlug} Skill 进行分析`)
       return
     }
     void executePluginRun(preset.inputs, preset.title)
@@ -685,7 +693,7 @@ export function SkillPluginHost({
               <Button
                 size="sm"
                 variant="default"
-                onClick={() => onOpenAskWithPrompt(primaryAiPrompt)}
+                onClick={() => openPluginAgentSession(primaryAiPrompt)}
               >
                 <Sparkles className="size-3.5" aria-hidden="true" />
                 AI 分析
@@ -929,7 +937,7 @@ export function SkillPluginHost({
                           size="sm"
                           variant="default"
                           className="shrink-0"
-                          onClick={() => onOpenAskWithPrompt(item.prompt)}
+                          onClick={() => openPluginAgentSession(item.prompt)}
                         >
                           发给 AI
                         </Button>

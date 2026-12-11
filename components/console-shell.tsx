@@ -166,6 +166,8 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   const onlineSelected = selected?.status === "offline" ? null : selected
   const clusterAvailable = targetClusterAvailable(selected)
   const [sessionId, setSessionId] = useState(randomSession())
+  const [pluginAskSessionId, setPluginAskSessionId] = useState<string | null>(null)
+  const askSessionId = pluginAskSessionId ?? sessionId
   const [tab, setTab] = useState<Tab>("overview")
   const [tasksSub, setTasksSub] = useState<AutomationSubTab>("schedules")
   const [tasksRunId, setTasksRunId] = useState("")
@@ -1147,6 +1149,12 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   }
 
   function changeSession(next: string) {
+    if (pluginAskSessionId) {
+      if (next === pluginAskSessionId) return
+      if (agentRuntime && isDoopsAgentSessionBusy(agentRuntime.getSnapshot(pluginAskSessionId))) { setError("请先停止当前 AI 任务，再切换会话"); return }
+      setPluginAskSessionId(next)
+      return
+    }
     if (next === sessionId || blockTerminalSwitch()) return
     if (agentRuntime && isDoopsAgentSessionBusy(agentRuntime.getSnapshot(sessionId))) { setError("请先停止当前 AI 任务，再切换会话"); return }
     setSessionId(next)
@@ -1173,6 +1181,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     setSelected(t)
     setAssetNamespace("")
     setAuditOperationId("")
+    setPluginAskSessionId(null)
     setSessionId(randomSession())
     // A terminal is scoped to one target and session. Review the new target before opening its terminal.
     setTab((cur) => cur === "terminal" ? "overview" : cur)
@@ -1187,16 +1196,18 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     if (!selected) pendingHomeTab.current = next
   }
 
-  function openAskWithPrompt(prompt: string) {
+  function openAskWithPrompt(prompt: string, dedicatedSessionId?: string) {
     if (!onlineSelected || !agentRuntime) {
       setError("请先在顶部选择一台在线 Agent，再使用 AI 助手执行分析")
       return
     }
+    const nextSessionId = dedicatedSessionId || sessionId
+    setPluginAskSessionId(dedicatedSessionId || null)
     setError("")
     setOpenedAgentRuntime(agentRuntime)
     setAiComposerPrefill({
       id: crypto.randomUUID(),
-      sessionId,
+      sessionId: nextSessionId,
       text: prompt,
       mode: "append",
     })
@@ -2344,13 +2355,13 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             </StatusBanner>
           )}
           <AgentUiPanel
-            key={`ask-${selected.key}-${sessionId}`}
+            key={`ask-${selected.key}-${askSessionId}`}
             session={session}
             target={selected}
             targets={directory}
             onRunInTerminal={runInTerminal}
             runtime={agentRuntime}
-            sessionId={sessionId}
+            sessionId={askSessionId}
             codeWorkspace={codeWorkspace}
             active={showAgentPanel}
             composerPrefill={aiComposerPrefill}
