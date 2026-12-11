@@ -1,7 +1,7 @@
 # DoOps 全栈场景化插件架构规范（Spec）
 
 > 状态：权威架构规范（Phase 1 与 Phase 2 均已实施生效；Phase 3 标记为后续按需规划边界）。
-> 适用范围：Gateway 插件目录与配置存储（SQLite / MySQL 双引擎）、`/v1/plugins` 与 `/v1/admin/plugins` 控制面、L2 声明式 `plugin.yaml` 热插拔全链路、`GET /v1/monitor/metrics/latest` 聚合接口、Web 控制台「能力配置」与 L1/L2 插件运行时。
+> 适用范围：Gateway 插件目录与配置存储（SQLite / MySQL 双引擎）、`/v1/plugins` 与 `/v1/admin/plugins` 控制面、L2 声明式 `plugin.yaml` 热插拔全链路、`GET /v1/monitor/metrics/latest` 聚合接口、Web 控制台「扩展中心（应用看板 / 插件配置）」与 L1/L2 插件运行时。
 > 相关文档：[SKILL_FIRST_INSPECTION_SPEC.md](SKILL_FIRST_INSPECTION_SPEC.md)、[SKILL_PRODUCT_DESIGN_MATRIX.md](SKILL_PRODUCT_DESIGN_MATRIX.md)、[DOOPS_WEBUI.md](../DOOPS_WEBUI.md)、[DOOPS_API_GUIDE.md](../DOOPS_API_GUIDE.md)、[GATEWAY_MYSQL_OPERATIONS.md](../GATEWAY_MYSQL_OPERATIONS.md)。
 
 ---
@@ -24,7 +24,7 @@ DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugi
 
 ### 2.1 平台内核 Core Shell（12 项，不可关闭）
 
-`home`（首页）、`overview`（Agent 概览）、`ask`（AI 助手）、`terminal`（终端）、`kb`（知识库，AI 助手默认启用 `mcp_doops_kb_read`）、`credentials`（凭据）、`audit`（审计记录）、`app-center`（应用看板，`?view=assets&area=apps`，统一承载全部已启用的声明式 L2 看板应用，保持左侧栏固定结构）、`plugin-center`（能力配置，整合「场景与功能插件」「能力包」「MCP 工具服务」，兼容旧 `?area=skills` / `?area=mcp`）、`deploy-onboard`（首次接入）、`deploy-upgrade`（升级 Agent，[AGENTS.md](../../../AGENTS.md) 强制保留的安全升级通道）、`platform-admin`（平台管理，仅管理员）。
+`home`（首页）、`overview`（Agent 概览）、`ask`（AI 助手）、`terminal`（终端）、`kb`（知识库，AI 助手默认启用 `mcp_doops_kb_read`）、`credentials`（凭据）、`audit`（审计记录）、`app-center`（应用看板，`?view=assets&area=apps`，消费态聚合画廊，统一承载全部已启用的声明式 L2 看板应用，保持左侧栏固定结构）、`plugin-center`（插件配置，管理态入口，整合「场景装配」「技能包 (Skills)」「MCP 工具服务」3 个页签，兼容旧 `?area=skills` / `?area=mcp`）、`deploy-onboard`（首次接入）、`deploy-upgrade`（升级 Agent，[AGENTS.md](../../../AGENTS.md) 强制保留的安全升级通道）、`platform-admin`（平台管理，仅管理员）。
 
 ### 2.2 8 个 L1 第一方内置插件（`next/dynamic` 懒加载）
 
@@ -41,7 +41,7 @@ DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugi
 
 ### 2.3 核心内置 L2+ 声明式能力插件（14 个 Core Builtin System Skills + `plugin.yaml`）
 
-全部 14 个平台核心内置系统 Skill（以 `backend/agent/internal/server/skills_builtin/` 包目录为唯一事实源） 均具备完整 L2+ `plugin.yaml` 产品清单（逐 Skill 详细页面与交互设计见 [SKILL_PRODUCT_DESIGN_MATRIX.md](SKILL_PRODUCT_DESIGN_MATRIX.md)）。全部已启用的声明式 L2 插件统一从 Core Shell 入口 **「应用看板」**（`app-center`，`?view=assets&area=apps`）浏览与进入，不再逐一追加到左侧导航栏；`plugin.yaml` 的 `ui.slots.sidebar` 字段继续保持解析兼容（用于排序权重等元数据，不再改写左侧栏菜单）。其中 **5 个独立领域工作台**（`asset-inventory`、`machine-workload-discovery`、`gpu-governance`、`host-security`、`attack-surface-scan`）开启侧栏挂载（`sidebar.enabled: true`），其余 9 个与 L1 内置模块职责重叠或专项巡检类 Skill（`inspect-*`）收口为 `sidebar.enabled: false`（继续通过「自动化」、目标页签与首页「专项能力监测」提供服务，避免侧栏被纯巡检脚本刷屏）；全部核心内置 Skill 受 `isBuiltinSystemSkill` 保护（`builtin: true`、`can_delete: false`，不可删除仅可覆盖或重置）：
+全部 14 个平台核心内置系统 Skill（以 `backend/agent/internal/server/skills_builtin/` 包目录为唯一事实源） 均具备完整 L2+ `plugin.yaml` 产品清单（逐 Skill 详细页面与交互设计见 [SKILL_PRODUCT_DESIGN_MATRIX.md](SKILL_PRODUCT_DESIGN_MATRIX.md)）。全部已启用的声明式 L2 插件统一从 Core Shell 入口 **「应用看板」**（`app-center`，`?view=assets&area=apps`）浏览与进入，不再逐一追加到左侧导航栏；`plugin.yaml` 的 `ui.slots.sidebar` 字段继续保持解析兼容（用于排序权重等元数据，不再改写左侧栏菜单）。其中 **5 个独立领域工作台**（`asset-inventory`、`machine-workload-discovery`、`gpu-governance`、`host-security`、`attack-surface-scan`）开启侧栏挂载（`sidebar.enabled: true`），其余 9 个与 L1 内置模块职责重叠或专项巡检类 Skill（`inspect-*`）收口为 `sidebar.enabled: false`（继续通过「自动化」、目标页签与首页「专项应用监测」提供服务，避免侧栏被纯巡检脚本刷屏）；全部核心内置 Skill 受 `isBuiltinSystemSkill` 保护（`builtin: true`、`can_delete: false`，不可删除仅可覆盖或重置）：
 
 | 插件 ID | 关联 Skill（伴生 Agent Skill） | 默认所属场景 | 首页卡 | 核心视图与交互能力 |
 |---|---|---|---|---|
@@ -62,7 +62,7 @@ DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugi
 
 ### 2.4 外部可安装全栈插件（零内核代码耦合，`PLG-03`）
 
-DNS（`plugins/dodns/`）与 Email（`plugins/doemail/`）等可选运维领域能力已彻底解耦为**外部自包含可安装插件包**，不编译进 `doops-gateway`/`doops-agent` Go 二进制、不打入 Agent 基础镜像、不在核心前端硬编码字段或菜单；管理员可通过「能力配置 → 安装插件包 (.zip)」或 `POST /v1/skills`（`scope: "system"`）一键安装、按需启用与彻底卸载（`builtin: false`、`can_delete: true`）：
+DNS（`plugins/dodns/`）与 Email（`plugins/doemail/`）等可选运维领域能力已彻底解耦为**外部自包含可安装插件包**，不编译进 `doops-gateway`/`doops-agent` Go 二进制、不打入 Agent 基础镜像、不在核心前端硬编码字段或菜单；管理员可通过「插件配置 → 技能包 (Skills) → 安装插件包 (.zip)」或 `POST /v1/skills`（`scope: "system"`）统一完成安装与彻底卸载（`builtin: false`、`can_delete: true`），并在「插件配置 → 场景装配」按需控制 L2 界面显隐：
 
 - **自声明资产目录（`catalog_schemas[]`）**：复用 `inventory_resource_catalog`（零 DDL），以 `kind = "plugin:<slug>:<key>"` 动态存储并校验（字段类型仅限 `domain | host | ip | port | label | enum`，严格拒收含 `secret`/`token`/`password`/`key` 等敏感命名键）；巡检执行时自动批量注入 `DOOPS_PLUGIN_*` 环境变量，前端 `<InlineCatalogManager>` 完全按 `manifest.catalog_schemas` 动态渲染表单与列表。
 - **插件自带独立 MCP Server（`mcp_server`）**：插件包内可随附独立 stdio MCP 脚本（如 `${SKILL_DIR}/mcp/server.py` / `server.mjs`），管理员安装/启停/卸载系统插件时由 Gateway 自动向 `platform_mcp_servers` 完成注册、同步开关与清理（严禁覆盖内核 `doops`/`dosql`、严禁 `sh`/`bash` 命令与 `${SKILL_DIR}` 路径逃逸）；Agent 侧 `mcp_agent.go` 安全展开 `${SKILL_DIR}`，按 `target_modes`、`read_tools` 与 `apply_tools` 计算目标形态和会话级工具边界，将外部插件的 `ask --apply` 隔离在「自身声明 MCP + 受审计 `Bash`」，不泄漏任何核心写 MCP 或其他插件工具。
@@ -93,8 +93,8 @@ Core MCP 与外部插件 MCP 使用同一工具协议，但拥有不同的注册
 ### 3.2 生效公式与写入语义
 
 - **L1 内置插件 `P`**：`effective(P) = (P ∈ overrides) ? overrides[P].enabled : (P ∈ scenario(active).defaults)`。
-- **系统 L2 插件 `skill.S`（`scope == "system"`）**：`effective(skill.S) = skill(S).enabled ∧ ui_manifest_valid(S) ∧ ((skill.S ∈ overrides) ? overrides[skill.S].enabled : (!manifest.plugin.opt_in ∧ (manifest.scenarios 为空 ∨ active ∈ manifest.scenarios)))`。当 `plugin.opt_in: true` 时不允许同时声明 `scenarios[]`，默认在所有场景下 `scenario_default = false`，仅当管理员通过「能力配置」显式打开开关（写入覆盖）后挂载。
-- **自定义 L2 插件 `skill.S`（`scope == "custom"`）**：`effective(skill.S) = skill(S).enabled ∧ ui_manifest_valid(S)`，不进入 `platform_plugin_overrides`，且仅向所有者本人（`owner_is_me === true`）返回并在「应用看板」展示（绝不污染管理员或其他用户的导航；管理员仍可在「能力包」查看全站自定义 Skill）。对于定时巡检（`POST /v1/monitor/schedules` 与 `scheduled` 调度器），自定义 Skill 严格失败关闭：仅当创建者为平台管理员、本人拥有该自定义 Skill、`scope_mode == "targets"` 且所选目标均已通过 `SkillAllowedOnTarget` 持久化绑定时才允许创建与执行；非管理员、他人自定义 Skill、非 `targets` 范围（`all_online`/`tags`）或未绑定目标一律拒绝（`custom_skill_schedule_forbidden` / `custom_skill_schedule_requires_targets` / `skill_target_not_bound`）。
+- **系统 L2 插件 `skill.S`（`scope == "system"`）**：`effective(skill.S) = skill(S).enabled ∧ ui_manifest_valid(S) ∧ ((skill.S ∈ overrides) ? overrides[skill.S].enabled : (!manifest.plugin.opt_in ∧ (manifest.scenarios 为空 ∨ active ∈ manifest.scenarios)))`。当 `plugin.opt_in: true` 时不允许同时声明 `scenarios[]`，默认在所有场景下 `scenario_default = false`，仅当管理员通过「插件配置 → 场景装配」显式打开开关（写入覆盖）后挂载。
+- **自定义 L2 插件 `skill.S`（`scope == "custom"`）**：`effective(skill.S) = skill(S).enabled ∧ ui_manifest_valid(S)`，不进入 `platform_plugin_overrides`，且仅向所有者本人（`owner_is_me === true`）返回并在「应用看板」展示（绝不污染管理员或其他用户的导航；管理员与用户均在「插件配置 → 技能包 (Skills)」统一管理 `.md`/`.zip` 上传、启停与删除）。对于定时巡检（`POST /v1/monitor/schedules` 与 `scheduled` 调度器），自定义 Skill 严格失败关闭：仅当创建者为平台管理员、本人拥有该自定义 Skill、`scope_mode == "targets"` 且所选目标均已通过 `SkillAllowedOnTarget` 持久化绑定时才允许创建与执行；非管理员、他人自定义 Skill、非 `targets` 范围（`all_online`/`tags`）或未绑定目标一律拒绝（`custom_skill_schedule_forbidden` / `custom_skill_schedule_requires_targets` / `skill_target_not_bound`）。
 - **`apply_scenario`**：更新 `scenario_id`，清空全部 `platform_plugin_overrides`，`revision + 1`。
 - **`set_plugin`**：接受内置 L1 `doops.*` 或已存在且具备有效 `plugin.yaml` 的系统 L2 `skill.<slug>`（拒绝 Core ID 与自定义 L2 Skill）。若目标值等于当前场景默认值则删除覆盖行，否则写入覆盖行，`revision + 1`。
 - **`clear_override`**：管理员清理 `stale_overrides` 中的陈旧 ID，`revision + 1`。
@@ -151,7 +151,12 @@ Core MCP 与外部插件 MCP 使用同一工具协议，但拥有不同的注册
 ## 6. 前端运行时契约
 
 - **防闪烁启动与同步**：登录态就绪后优先读取 `sessionStorage` 缓存渲染侧栏，携带 `If-None-Match` 增量刷新（window focus + 60s 轮询），登出清缓存。
-- **路由与插槽**：左侧栏结构固定，不再把声明式 L2 插件逐项追加进侧栏；「能力中心」分组固定展示 Core Shell 入口 **「应用看板」**（`app-center`，`?view=assets&area=apps`）与 **「能力配置」**（`plugin-center`）。所有已启用且可见的系统/外部/本人自定义 L2 插件均在「应用看板」按卡片画廊呈现并支持一键进入（`?view=plugin&plugin=skill.<slug>` 直达书签继续兼容；查看任一 L2 看板时侧栏自动高亮「应用看板」，`<SkillPluginHost>` 顶栏提供「← 返回应用看板」）；目标概览与目标页签支持按 `capabilities.target_modes` 过滤的 `plugin:skill.<slug>`；首页可插拔 `<HomePluginWidgetGrid>` 无硬上限截断（默认展示前 6 张并可一键展开全部，支持分类筛选与自定义显示/隐藏），按 32 对/批并发拉取 `/api/monitor/metrics/latest?pairs=...`（8s 超时独立降级）。
+- **消费态与治理态分工**：左侧栏结构固定，不再把声明式 L2 插件逐项追加进侧栏；**「扩展中心」**分组固定展示 Core Shell 入口 **「应用看板」**（`app-center`，`?view=assets&area=apps`，消费态）与 **「插件配置」**（`plugin-center`，管理态，内置 **「场景装配」「技能包 (Skills)」「MCP 工具服务」** 3 个页签）：
+  - **「应用看板」**作为全部已启用且可见 L2 声明式看板应用的唯一聚合画廊，支持分类筛选、关键词搜索、实时指标预览与一键进入工作台（`?view=plugin&plugin=skill.<slug>` 直达书签继续兼容；查看任一 L2 看板时侧栏自动高亮「应用看板」，`<SkillPluginHost>` 顶栏提供「← 返回应用看板」与「插件配置」）。
+  - **「插件配置 → 场景装配」**专注 5 套场景预设切换与 L1/L2 界面显隐开关，不充当应用启动器（不提供「打开工作台」主按钮），也不重复承担 `.zip` 插件上传与卸载。
+  - **「插件配置 → 技能包 (Skills)」**统一收口 `.md`/`.zip` 技能包与含 `plugin.yaml` 外部插件包的上传/安装、启停、Agent 挂载与卸载生命周期，列表通过元数据徽标明确区分「含独立看板」「纯 AI 技能」与「plugin.yaml 异常」，变更后自动刷新 `pluginState`。
+  - **「首页专项应用监测」**（`<HomePluginWidgetGrid>`）与 **「应用看板」**（`<AppCenterPanel>`）共享 `usePluginLatestMetrics` Hook，按 32 对/批并发拉取 `/api/monitor/metrics/latest?pairs=...`（10s 超时独立降级，无硬上限截断）；首页卡片仅作轻量指标预览，目标概览仅作按 `capabilities.target_modes` 过滤的单目标级上下文页签（`plugin:skill.<slug>`）。
+- **全局网络错误横幅归一化**：`ConsoleShell` 顶层通过 `resolveConsoleErrorBanners` 统一检测浏览器断网（`offline`）与 `NetworkError`：当断网或服务不可达时，全局仅展示唯一一条连接中断横幅及统一的「重试连接」按钮（同时触发 `refresh` 与 `refreshPlugins`），不再叠加渲染 `targetsError` 与 `plugin-error-banner`；`AppCenterPanel` 与 `PluginCenterPanel` 内部不重复渲染 `pluginError` 横幅。网络正常但单个接口返回 4xx/5xx 业务报错时，保留明确的单条业务错误提示，绝不吞错。
 - **`<SkillPluginHost>` 渲染与诚实空态**：由 `next/dynamic` 懒加载并包裹 `<PluginErrorBoundary>`；当 `kpi_grid` 声明的指标键在本次运行中未产出时，明确显示「本次运行未输出 `<key>`」，绝不伪造 `0`。
 - **停用态与跨页守卫**：访问已停用 L1/L2 URL 时拦截渲染 `<PluginDisabledState>`；页内中途被停用保留当前页并顶部提醒；所有跨视图跳转经 `canNavigateDestination` 统一守卫。
 
