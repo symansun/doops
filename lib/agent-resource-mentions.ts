@@ -1,5 +1,6 @@
 import type { AgentComposerReference, AgentComposerReferenceKind, AgentComposerReferenceSource } from "@agent-cloud/agent-ui"
-import type { Session, Target } from "./client"
+import { callTool, extractText, type Session, type Target } from "./client.ts"
+import { TOOLS } from "./gateway.ts"
 import { assetRequest, type ManifestResource, type TargetManifestResponse } from "./assets.ts"
 import { listCredentials, type CredentialResource, type CredentialType, type CredentialUse } from "./credentials.ts"
 import { effectiveSkillTargetMode, fetchPlatformSkills, type PlatformSkillRecord } from "./skills-registry.ts"
@@ -18,6 +19,7 @@ export type AgentResourceKind =
   | "manifest"
   | "credential"
   | "skill"
+  | "knowledge"
 
 export interface AgentResourceOption {
   id: string
@@ -92,6 +94,7 @@ const RESOURCE_KIND_LABELS: Record<AgentResourceKind, string> = {
   manifest: "目标资源",
   credential: "凭据",
   skill: "Skill",
+  knowledge: "知识库",
 }
 
 const RESOURCE_KIND_ALIASES: Record<AgentResourceKind, string> = {
@@ -105,6 +108,7 @@ const RESOURCE_KIND_ALIASES: Record<AgentResourceKind, string> = {
   manifest: "资源 清单 工作负载 deployment service ingress manifest",
   credential: "凭据 密钥 令牌 证书 credential secret token",
   skill: "技能 巡检 skill plugin",
+  knowledge: "知识库 文档 kb knowledge doc",
 }
 
 const CREDENTIAL_TYPE_LABELS: Record<CredentialType, string> = {
@@ -177,6 +181,7 @@ export function buildResourceOptionsFromSnapshot(input: {
   manifest?: readonly ManifestResource[]
   credentials?: readonly CredentialResource[]
   skills?: readonly PlatformSkillRecord[]
+  knowledgeDocuments?: readonly string[]
 }): AgentResourceOption[] {
   const { currentTarget } = input
   const currentKey = targetRefKey(currentTarget)
@@ -426,6 +431,24 @@ export function buildResourceOptionsFromSnapshot(input: {
     })
   }
 
+  for (const rawName of input.knowledgeDocuments ?? []) {
+    const name = cleanField(rawName)
+    if (!name || name.includes("/") || name.includes("..")) continue
+    push({
+      id: `kb:${name}`,
+      resourceKind: "knowledge",
+      mentionKind: "knowledge",
+      name,
+      label: `${RESOURCE_KIND_LABELS.knowledge} · ${name}`,
+      description: name,
+      sourceLabel: "当前目标",
+      modelText: `[引用知识库] 文档=${name} | 归属=${currentKey} | 读取请使用 doops_kb，不要臆造正文`,
+      searchText: `${RESOURCE_KIND_ALIASES.knowledge} ${name} ${currentKey}`.toLowerCase(),
+      targets: [currentTarget],
+      onCurrentTarget: true,
+    })
+  }
+
   for (const res of input.manifest ?? []) {
     if (manifestCoveredNames.has(`${res.kind}:${res.name}`)) continue
     const attrSummary = formatManifestAttributes(res.attributes)
@@ -476,6 +499,7 @@ export function rankAgentResourceOptions(
     manifest: 7,
     credential: 8,
     skill: 9,
+    knowledge: 3,
   }
   const scored: Array<{ item: AgentResourceOption; score: number; index: number }> = []
   options.forEach((item, index) => {
@@ -592,6 +616,26 @@ interface CacheEntry {
 const resourceCache = new Map<string, CacheEntry>()
 const CACHE_TTL_MS = 30_000
 
+async function listKnowledgeDocumentNames(session: Session, target: Target, signal?: AbortSignal): Promise<string[]> {
+  let buf = ""
+  await callTool(
+    session,
+    {
+      cluster: target.cluster,
+      instance: target.instance,
+      tool: TOOLS.kb,
+      signal,
+      arguments: { session_id: "mention-kb", operation: "list" },
+    },
+    (event) => {
+      if (event.type === "output") buf += event.data
+      else if (event.type === "result") buf += extractText(event.result)
+    },
+  )
+  const listed = JSON.parse(buf) as { documents?: { name?: string }[] }
+  return (listed.documents ?? []).map((doc) => (doc.name ?? "").trim()).filter(Boolean)
+}
+
 export function clearAgentResourceCache() {
   resourceCache.clear()
 }
@@ -620,6 +664,7 @@ export async function loadAgentResourceCatalog(
     manifestRes,
     credsRes,
     skillsRes,
+    knowledgeRes,
   ] = await Promise.allSettled([
     assetRequest<{ records?: ResourceCatalogRecordLike[] }>("catalog", undefined, new URLSearchParams({ kind: "repository" }), signal),
     assetRequest<{ records?: ResourceCatalogRecordLike[] }>("catalog", undefined, new URLSearchParams({ kind: "database" }), signal),
@@ -631,6 +676,7 @@ export async function loadAgentResourceCatalog(
     assetRequest<TargetManifestResponse>("target-manifest", undefined, manifestQuery, signal),
     listCredentials(session, target, "target"),
     fetchPlatformSkills(session, {}, signal),
+    listKnowledgeDocumentNames(session, target, signal),
   ])
 
   const catalog: ResourceCatalogRecordLike[] = []
@@ -649,6 +695,7 @@ export async function loadAgentResourceCatalog(
     manifest: manifestRes.status === "fulfilled" ? (manifestRes.value.manifest?.resources ?? []) : [],
     credentials: credsRes.status === "fulfilled" ? credsRes.value : [],
     skills: skillsRes.status === "fulfilled" ? (skillsRes.value.skills ?? []) : [],
+    knowledgeDocuments: knowledgeRes.status === "fulfilled" ? knowledgeRes.value : [],
   })
 
   if (!signal?.aborted) {
