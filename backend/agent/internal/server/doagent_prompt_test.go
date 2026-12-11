@@ -898,3 +898,188 @@ func TestAgentPromptInputSecretRedaction(t *testing.T) {
 		}
 	})
 }
+
+func TestAgentPromptDeduplicatesTargetFactsAcrossReusedSessions(t *testing.T) {
+	t.Setenv("DOOPS_WORKSPACE_ROOT", t.TempDir())
+
+	type capturedTurn struct {
+		systemPrompt string
+		prompt       string
+	}
+	var (
+		mu         sync.Mutex
+		lastSystem string
+		turns      []capturedTurn
+		turnSeq    int
+		prompted   chan string
+	)
+
+	doagent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/rpc":
+			var req map[string]interface{}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Errorf("decode rpc: %v", err)
+				return
+			}
+			switch req["method"] {
+			case "initialize":
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"jsonrpc": "2.0", "id": req["id"], "result": doagentAdmissionCapabilities(),
+				})
+			case "session/new":
+				params, _ := req["params"].(map[string]interface{})
+				mu.Lock()
+				lastSystem, _ = params["systemPrompt"].(string)
+				mu.Unlock()
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"jsonrpc": "2.0", "id": req["id"], "result": map[string]interface{}{"sessionId": "da-facts-dedup"},
+				})
+			case "session/setMode":
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"jsonrpc": "2.0", "id": req["id"], "result": map[string]interface{}{},
+				})
+			case "session/prompt":
+				params, _ := req["params"].(map[string]interface{})
+				prompt, _ := params["prompt"].(string)
+				mu.Lock()
+				turnSeq++
+				tid := fmt.Sprintf("turn-%d", turnSeq)
+				turns = append(turns, capturedTurn{systemPrompt: lastSystem, prompt: prompt})
+				ch := prompted
+				mu.Unlock()
+				ch <- tid
+				_ = json.NewEncoder(w).Encode(map[string]interface{}{
+					"jsonrpc": "2.0", "id": req["id"],
+					"result": map[string]interface{}{"status": "accepted", "delivery": "sse", "turnId": tid},
+				})
+			default:
+				t.Errorf("unexpected rpc method: %v", req["method"])
+			}
+		case "/events":
+			w.Header().Set("Content-Type", "text/event-stream")
+			if flusher, ok := w.(http.Flusher); ok {
+				flusher.Flush()
+			}
+			mu.Lock()
+			ch := prompted
+			mu.Unlock()
+			tid := <-ch
+			fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"agent_message\",\"turnId\":%q,\"content\":{\"type\":\"text\",\"text\":\"ok\"}}}}\n\n", tid)
+			fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"turn_finished\",\"turnId\":%q,\"status\":\"completed\",\"stopReason\":\"end_turn\"}}}\n\n", tid)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer doagent.Close()
+	t.Setenv("DO_AGENT_URL", doagent.URL)
+
+	gw := NewGateway()
+	k8sTrue := true
+	nowStr := time.Now().UTC().Format(time.RFC3339)
+	manifestV1 := executionTargetManifest{
+		Manifest: targetManifest{
+			Revision: 1,
+			Target: targetManifestTarget{
+				Cluster: "ops", Instance: "node-a", Mode: "kubernetes", KubernetesAvailable: &k8sTrue,
+			},
+			Counts:    map[string]int{"site": 1},
+			Resources: []targetManifestResource{{Ref: "site/portal", Kind: "site", State: "verified"}},
+		},
+		LastObservedAt: nowStr,
+	}
+	manifestV2 := executionTargetManifest{
+		Manifest: targetManifest{
+			Revision: 2,
+			Target: targetManifestTarget{
+				Cluster: "ops", Instance: "node-a", Mode: "kubernetes", KubernetesAvailable: &k8sTrue,
+			},
+			Counts: map[string]int{"site": 2},
+			Resources: []targetManifestResource{
+				{Ref: "site/portal", Kind: "site", State: "verified"},
+				{Ref: "site/orders", Kind: "site", State: "verified"},
+			},
+		},
+		LastObservedAt: nowStr,
+	}
+
+	runTurn := func(m executionTargetManifest, instr string) {
+		mu.Lock()
+		prompted = make(chan string, 1)
+		mu.Unlock()
+		ctx := context.WithValue(context.Background(), executionTargetManifestKey{}, m)
+		var resp interface{}
+		gw.handleAgentPromptWS(
+			ctx,
+			"req-1",
+			"facts-dedup-session",
+			instr,
+			nil,
+			"",
+			"",
+			agentPromptExecutionContext{NativeMode: "auto"},
+			func(notificationEvent) {},
+			func(v interface{}) { resp = v },
+		)
+		if resp == nil {
+			t.Fatalf("expected response for %q", instr)
+		}
+	}
+
+	// Turn 1: initial session injects facts in systemPrompt only; user turn stays clean.
+	runTurn(manifestV1, "第一轮检查")
+	// Turn 2: reused session with identical targetFacts must NOT prepend targetFacts again.
+	runTurn(manifestV1, "第二轮追问")
+	// Turn 3: reused session with updated targetFacts (Revision 2) MUST inject updated facts.
+	runTurn(manifestV2, "第三轮核对新增站点")
+	// Turn 4: reused session with unchanged Revision 2 must NOT repeat targetFacts again.
+	runTurn(manifestV2, "第四轮最终确认")
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(turns) != 4 {
+		t.Fatalf("captured %d turns, want 4", len(turns))
+	}
+	if !strings.Contains(turns[0].systemPrompt, "当前目标清单版本 1") || turns[0].prompt != "第一轮检查" {
+		t.Fatalf("turn 1 unexpected: system=%q prompt=%q", turns[0].systemPrompt, turns[0].prompt)
+	}
+	if turns[1].prompt != "第二轮追问" {
+		t.Fatalf("turn 2 repeated unchanged targetFacts into user history: %q", turns[1].prompt)
+	}
+	if !strings.Contains(turns[2].prompt, "当前目标清单版本 2") || !strings.Contains(turns[2].prompt, "site/orders") || !strings.HasSuffix(turns[2].prompt, "第三轮核对新增站点") {
+		t.Fatalf("turn 3 did not inject changed targetFacts: %q", turns[2].prompt)
+	}
+	if turns[3].prompt != "第四轮最终确认" {
+		t.Fatalf("turn 4 repeated Revision 2 targetFacts into user history: %q", turns[3].prompt)
+	}
+}
+
+func TestLoadDoagentSystemPromptEnvAndSkillsRootFallback(t *testing.T) {
+	skillsDir := t.TempDir()
+	skillsPrompt := filepath.Join(skillsDir, "system_prompt.md")
+	if err := os.WriteFile(skillsPrompt, []byte("# skills root prompt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	overrideDir := t.TempDir()
+	overridePrompt := filepath.Join(overrideDir, "custom_prompt.md")
+	if err := os.WriteFile(overridePrompt, []byte("# override prompt"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. DOOPS_SYSTEM_PROMPT_PATH takes highest precedence.
+	t.Setenv(envSystemPromptPath, overridePrompt)
+	content, loaded, _ := loadDoagentSystemPrompt(skillsDir)
+	if loaded != overridePrompt || content != "# override prompt" {
+		t.Fatalf("env override: loaded=%q content=%q", loaded, content)
+	}
+
+	// 2. Without env override (and outside container without /app/skills/system_prompt.md),
+	//    skillsRoot/system_prompt.md is loaded cleanly.
+	t.Setenv(envSystemPromptPath, "")
+	if _, err := os.Stat("/app/skills/system_prompt.md"); os.IsNotExist(err) {
+		content, loaded, _ = loadDoagentSystemPrompt(skillsDir)
+		if loaded != skillsPrompt || content != "# skills root prompt" {
+			t.Fatalf("skillsRoot fallback: loaded=%q content=%q", loaded, content)
+		}
+	}
+}

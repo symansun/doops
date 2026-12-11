@@ -33,10 +33,11 @@ type bgTask struct {
 	err        error
 }
 
-// sessionEntry 存储 Doops->doagent 会话映射及最近使用时间（用于 TTL 驱逐）
+// sessionEntry 存储 Doops->doagent 会话映射、最近使用时间（用于 TTL 驱逐）及已注入目标事实摘要。
 type sessionEntry struct {
 	doagentSessionID string
 	lastUsed         time.Time
+	targetFactsHash  string
 }
 
 type Gateway struct {

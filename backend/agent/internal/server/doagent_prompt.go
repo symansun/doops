@@ -2,12 +2,15 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/user/doops/agent/api"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -116,6 +119,48 @@ func isAutomatedInspectSession(sessionID string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(sessionID)), "skill-inspect-")
 }
 
+const envSystemPromptPath = "DOOPS_SYSTEM_PROMPT_PATH"
+
+func hashTargetFacts(facts string) string {
+	trimmed := strings.TrimSpace(facts)
+	if trimmed == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(trimmed))
+	return hex.EncodeToString(sum[:])
+}
+
+func loadDoagentSystemPrompt(skillsRoot string) (content string, loadedPath string, searched []string) {
+	seen := make(map[string]struct{}, 4)
+	addCandidate := func(path string) {
+		path = strings.TrimSpace(path)
+		if path == "" {
+			return
+		}
+		cleaned := filepath.Clean(path)
+		if _, dup := seen[cleaned]; dup {
+			return
+		}
+		seen[cleaned] = struct{}{}
+		searched = append(searched, cleaned)
+	}
+	if custom := strings.TrimSpace(os.Getenv(envSystemPromptPath)); custom != "" {
+		addCandidate(custom)
+	}
+	addCandidate("/app/skills/system_prompt.md")
+	if root := strings.TrimSpace(skillsRoot); root != "" {
+		addCandidate(filepath.Join(root, "system_prompt.md"))
+	}
+	addCandidate("/app/self-docs/agent/skills/system_prompt.md")
+
+	for _, sp := range searched {
+		if data, err := os.ReadFile(sp); err == nil {
+			return string(data), sp, searched
+		}
+	}
+	return "", "", searched
+}
+
 func buildDoagentSystemPrompt(basePrompt, targetFacts, doopsSessionID, responseFormat string) string {
 	var parts []string
 	if base := strings.TrimSpace(basePrompt); base != "" {
@@ -208,22 +253,15 @@ func (gw *Gateway) handleAgentPromptWS(ctx context.Context, reqID interface{}, d
 	}
 
 	var targetSessionID string
+	var prevTargetFactsHash string
 	if entry != nil {
-		targetSessionID = entry.doagentSessionID
 		gw.sessionMapMu.Lock()
+		targetSessionID = entry.doagentSessionID
+		prevTargetFactsHash = entry.targetFactsHash
 		entry.lastUsed = time.Now()
 		gw.sessionMapMu.Unlock()
 	}
-	var basePrompt string
-	var promptLoadedPath string
-	sysPromptPaths := []string{"/app/skills/system_prompt.md", "/app/self-docs/agent/skills/system_prompt.md"}
-	for _, sp := range sysPromptPaths {
-		if data, err := os.ReadFile(sp); err == nil {
-			basePrompt = string(data)
-			promptLoadedPath = sp
-			break
-		}
-	}
+	basePrompt, promptLoadedPath, sysPromptPaths := loadDoagentSystemPrompt(gw.skillsRootDir())
 	if promptLoadedPath == "" {
 		log.Printf("⚠️ [doagent] system prompt file not found in %v; continuing with runtime prompt policy only", sysPromptPaths)
 	} else if targetSessionID == "" {
@@ -231,6 +269,7 @@ func (gw *Gateway) handleAgentPromptWS(ctx context.Context, reqID interface{}, d
 	}
 	_, managed := ctx.Value(executionTargetManifestKey{}).(executionTargetManifest)
 	targetFacts, kubernetes, targetMode := resolveDoagentTargetContext(ctx)
+	targetFactsHash := hashTargetFacts(targetFacts)
 	systemPrompt := buildDoagentSystemPrompt(basePrompt, targetFacts, doopsSessionID, responseFormat)
 
 	// 首次会话：创建 doagent session 并注入系统提示词
@@ -282,6 +321,7 @@ func (gw *Gateway) handleAgentPromptWS(ctx context.Context, reqID interface{}, d
 			gw.sessionMap[doopsSessionID] = &sessionEntry{
 				doagentSessionID: targetSessionID,
 				lastUsed:         time.Now(),
+				targetFactsHash:  targetFactsHash,
 			}
 			gw.sessionMapMu.Unlock()
 		}
@@ -418,10 +458,13 @@ func (gw *Gateway) handleAgentPromptWS(ctx context.Context, reqID interface{}, d
 	}
 
 	// session/prompt 只返回本轮 turnId；终态仍以同 turn 的 SSE turn_finished 为准。
-	// A reused ACP session may retain its initial system prompt. Deliver the
-	// current facts with the actual turn as well as refreshing session metadata.
-	if managed && entry != nil {
+	// A reused ACP session may retain its initial system prompt. Only prepend
+	// targetFacts to the user turn when the facts actually changed since the
+	// last delivered turn, avoiding unbounded repetition in long conversations.
+	targetFactsInjectedOnReuse := false
+	if managed && entry != nil && targetFactsHash != "" && targetFactsHash != prevTargetFactsHash {
 		instr = targetFacts + "\n" + instr
+		targetFactsInjectedOnReuse = true
 	}
 	promptValue := interface{}(instr)
 	if len(promptAttachments) > 0 {
@@ -483,6 +526,11 @@ func (gw *Gateway) handleAgentPromptWS(ctx context.Context, reqID interface{}, d
 
 	switch admission.kind {
 	case promptAdmissionAccepted:
+		if targetFactsInjectedOnReuse && entry != nil {
+			gw.sessionMapMu.Lock()
+			entry.targetFactsHash = targetFactsHash
+			gw.sessionMapMu.Unlock()
+		}
 		turnIDReady <- admission.turnID
 		close(turnIDReady)
 	case promptAdmissionNoPrompt:
