@@ -30,6 +30,10 @@ export type TargetTab = StaticTargetTab | DeclarativePluginTab
 export const PLUGIN_TAB_PATTERN = /^plugin:skill\.[a-z0-9][a-z0-9-]{0,62}$/
 
 export type PluginCenterSubTab = "scenarios" | "skills" | "mcp"
+
+export function defaultPluginCenterSubTab(isAdmin: boolean): PluginCenterSubTab {
+  return isAdmin ? "scenarios" : "skills"
+}
 export type ResourceMonitorSubTab = "fleet" | "target"
 export type TargetMonitorPanel = "series" | "skill"
 export type SituationSubTab = "dashboard" | "topology"
@@ -123,8 +127,8 @@ const NAV: ConsoleNavEntry[] = [
   { id: "platform-monitor", label: "Agent 连接与用量", admin: true, destination: { view: "assets", area: "board" } },
 
   // App dashboards & plugin configuration (扩展中心).
-  { id: "app-center", label: "应用看板", admin: true, destination: { view: "assets", area: "apps" } },
-  { id: "plugin-center", label: "插件配置", admin: true, destination: { view: "assets", area: "plugins" } },
+  { id: "app-center", label: "应用看板", destination: { view: "assets", area: "apps" } },
+  { id: "plugin-center", label: "插件配置", destination: { view: "assets", area: "plugins" } },
 
   { id: "deploy-workload", label: "发布工作负载", needsTarget: true, destination: { view: "deploy", section: "workload" } },
   { id: "deploy-upgrade", label: "升级 Agent", admin: true, needsTarget: true, destination: { view: "deploy", section: "upgrade" } },

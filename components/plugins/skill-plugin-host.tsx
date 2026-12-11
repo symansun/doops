@@ -1041,6 +1041,9 @@ export function SkillPluginHost({
                               : `开启定时巡检（${formatIntervalLabel(manifest.schedule_template.interval_seconds)}）`}
                           </Button>
                         )}
+                        {!isAdmin && plugin.scope === "system" && manifest.schedule_template && (
+                          <Badge variant="outline">定时巡检计划由平台管理员创建</Badge>
+                        )}
                         <Button
                           type="submit"
                           size="sm"

@@ -448,8 +448,7 @@ export type NavigationCheckResult =
 // AutomationPanel, and Dashboard widgets so jumps into disabled plugins fail
 // gracefully with a clear disabled reason instead of landing on dead views.
 export function isAdminDestination(dest: ConsoleNavEntry["destination"]): boolean {
-  if (dest.view === "admin" || dest.view === "plugin") return true
-  if (dest.view === "assets" && (dest.area === "skills" || dest.area === "mcp")) return true
+  if (dest.view === "admin") return true
   return ALL_CONSOLE_NAV_ENTRIES.some((entry) => {
     if (!entry.admin) return false
     const d = entry.destination

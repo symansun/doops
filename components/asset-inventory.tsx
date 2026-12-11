@@ -6,6 +6,7 @@ import { buildBusinessDeploymentPrompt, buildMachineAssetPrompt } from "@/lib/as
 import { assetRequest } from "@/lib/assets"
 import {
   ASSET_LEDGER_SECTIONS,
+  defaultPluginCenterSubTab,
   type AdminTab,
   type PluginCenterSubTab,
   type ResourceMonitorSubTab,
@@ -231,7 +232,13 @@ export function AssetInventory({
 
   const isPluginCenter = page.section === "plugins" || page.section === "skills" || page.section === "mcp"
   const pluginCenterSub: PluginCenterSubTab =
-    page.section === "skills" ? "skills" : page.section === "mcp" ? "mcp" : (page.section === "plugins" ? (page.sub ?? "scenarios") : "scenarios")
+    page.section === "skills"
+      ? "skills"
+      : page.section === "mcp"
+        ? "mcp"
+        : page.section === "plugins"
+          ? (page.sub ?? defaultPluginCenterSubTab(isAdmin))
+          : defaultPluginCenterSubTab(isAdmin)
   const initialSkillSlug =
     page.section === "skills" ? page.slug : (page.section === "plugins" ? page.slug : undefined)
 
@@ -245,7 +252,7 @@ export function AssetInventory({
             pluginStatus={pluginStatus}
             onRefreshPlugins={onRefreshPlugins}
             onOpenPlugin={onOpenPlugin}
-            onOpenPluginCenter={pluginsAllowed ? () => onPage({ section: "plugins", sub: "scenarios" }) : undefined}
+            onOpenPluginCenter={pluginsAllowed ? () => onPage({ section: "plugins", sub: defaultPluginCenterSubTab(isAdmin) }) : undefined}
           />
         ) : isPluginCenter ? (
           <PluginCenterPanel

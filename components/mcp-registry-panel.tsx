@@ -322,6 +322,12 @@ export function MCPRegistryPanel({
         />
       )}
 
+      {!isAdmin && (
+        <StatusBanner tone="info">
+          当前账号为普通成员，可只读查看已注册的 MCP 工具服务并探测系统内置服务；接入、编辑或同步外部 MCP 服务仅限平台管理员。
+        </StatusBanner>
+      )}
+
       {/* Action Toolbar */}
       <FilterBar className="justify-between">
         <div className="flex flex-wrap items-center gap-2">

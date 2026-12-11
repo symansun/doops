@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState } from "react"
 import { Check, CircleAlert, Loader2, ShieldCheck } from "lucide-react"
-import { callTool, extractText, type Session, type Target } from "@/lib/client"
+import { callTool, extractText, sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import { TOOLS, randomSession } from "@/lib/gateway"
 import { assetMutationEndpoint, assetRequest, type AssetMutationEndpoint } from "@/lib/assets"
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle, EmptyState, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Textarea } from "@/components/ui"
@@ -199,6 +199,13 @@ function verificationQuery(endpoint: AssetMutationEndpoint, body: Record<string,
   return query
 }
 
+export function planContainsAdminOnlyMutations(changes: readonly Pick<InventoryChange, "endpoint">[]): boolean {
+  return changes.some((change) => {
+    const endpoint = assetMutationEndpoint(change.endpoint || "")
+    return endpoint === "machines" || endpoint === "systems" || endpoint === "workspace"
+  })
+}
+
 export function AssetInventoryWorkbench({
   session,
   sessionId,
@@ -210,6 +217,7 @@ export function AssetInventoryWorkbench({
   target?: Target | null
   view: SkillPluginView
 }) {
+  const isAdmin = sessionIsAdmin(session)
   const [request, setRequest] = useState("")
   const [plan, setPlan] = useState<InventoryPlan | null>(null)
   const [results, setResults] = useState<ApplyResult[]>([])
@@ -218,6 +226,7 @@ export function AssetInventoryWorkbench({
   const fallbackSession = useRef(randomSession("asset-inventory"))
   const activePlanRef = useRef<string | undefined>(undefined)
   const hasChanges = Boolean(plan?.changes?.length)
+  const hasAdminOnlyMutations = !isAdmin && planContainsAdminOnlyMutations(plan?.changes ?? [])
   const planHasErrors = Boolean(plan?.errors?.length || plan?.unresolved?.length)
   const busy = phase === "planning" || phase === "applying"
   const title = view.title || "一句话资产编目"
@@ -270,6 +279,10 @@ export function AssetInventoryWorkbench({
 
   async function applyPlan() {
     if (!plan || !hasChanges || !target || phase === "applying") return
+    if (hasAdminOnlyMutations) {
+      setError("当前计划包含平台级 CMDB（machines/systems/workspace）写入，仅平台管理员可执行。")
+      return
+    }
     if (!activePlanRef.current || activePlanRef.current !== plan.plan_id) {
       setError("当前预览缺少有效 plan_id，已停止写入")
       return
@@ -360,10 +373,15 @@ export function AssetInventoryWorkbench({
           <div className="space-y-3 border-t pt-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs"><span className="font-medium">计划 {plan.plan_id || "未命名"}</span>{plan.intent && <span className="ml-2 text-muted-foreground">{plan.intent}</span>}</div>
-              <Button type="button" size="sm" variant="primary" disabled={!hasChanges || planHasErrors || phase !== "previewed"} onClick={() => void applyPlan()}>
+              <Button type="button" size="sm" variant="primary" disabled={!hasChanges || planHasErrors || hasAdminOnlyMutations || phase !== "previewed"} onClick={() => void applyPlan()}>
                 <Check className="size-3.5" />确认并写入
               </Button>
             </div>
+            {hasAdminOnlyMutations && (
+              <StatusBanner tone="warning">
+                当前计划包含平台级 CMDB（machines / systems / workspace）写入，仅平台管理员可执行；普通成员可只读盘点或写入授权目标的资源目录（catalog）。
+              </StatusBanner>
+            )}
             <Table>
               <TableHeader><TableRow><TableHead>资产</TableHead><TableHead>接口</TableHead><TableHead>操作</TableHead><TableHead>版本</TableHead><TableHead>请求</TableHead></TableRow></TableHeader>
               <TableBody>

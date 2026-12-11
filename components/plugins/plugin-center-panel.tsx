@@ -268,6 +268,12 @@ export function PluginCenterPanel({
         </TabsList>
 
         <TabsContent value="scenarios" className="mt-4 space-y-5">
+          {!isAdmin && (
+            <StatusBanner tone="info">
+              当前账号为普通成员，仅可只读查看平台场景装配与已启用插件；如需上传或管理本人自定义技能包，请切换至「技能包 (Skills)」页签。
+            </StatusBanner>
+          )}
+
           {session.demo && (
             <StatusBanner tone="info">
               演示模式：你可以在当前会话中切换场景和开关功能插件，刷新页面后将恢复默认。

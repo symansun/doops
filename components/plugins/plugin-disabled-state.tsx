@@ -75,7 +75,7 @@ export function PluginDisabledState({
 
           <p className="text-xs leading-relaxed text-muted-foreground">
             {isCustomL2
-              ? (isAdmin ? "这是由你个人上传的自定义插件，请在「插件配置 → 技能包 (Skills)」中重新启用对应技能包。" : "这是自定义插件，当前处于停用状态。")
+              ? "这是由你个人上传的自定义插件，请在「插件配置 → 技能包 (Skills)」中重新启用对应技能包。"
               : skillUnderlyingDisabled
                 ? (isAdmin ? "该插件关联的系统技能包当前处于停用状态，请在「插件配置 → 技能包 (Skills)」中启用对应技能包后恢复页面。" : "该插件关联的系统技能包当前处于停用状态，请联系平台管理员启用后恢复访问。")
                 : "当前平台场景已隐藏该前端功能模块。历史资产记录、巡检记录、凭据及 CLI 命令均完整保留，不会因隐藏界面而被删除。"}
@@ -89,12 +89,12 @@ export function PluginDisabledState({
                 {busy ? "正在启用…" : `一键启用「${plugin.name}」`}
               </Button>
             )}
-            {isAdmin && (
+            {(isAdmin || isCustomL2) && (
               <Button size="sm" variant={canOneClickEnable ? "default" : "primary"} onClick={onOpenPluginCenter}>
                 前往插件配置
               </Button>
             )}
-            <Button size="sm" variant={isAdmin ? "ghost" : "primary"} onClick={onGoHome}>
+            <Button size="sm" variant={isAdmin || isCustomL2 ? "ghost" : "primary"} onClick={onGoHome}>
               返回首页
             </Button>
           </div>

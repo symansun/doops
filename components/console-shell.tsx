@@ -15,7 +15,7 @@ import { errorAfterRefresh, reconcileSelected, reconcileTargets, workspaceTarget
 import { assetRequest, setDemoAssetsActive } from "@/lib/assets"
 import { buildCatalogAssetPrompt, buildManifestResourcePrompt } from "@/lib/asset-agent-link"
 import { isNetworkError, resolveConsoleErrorBanners, subscribeNetworkStatus } from "@/lib/network-error"
-import { CONSOLE_HOME, assetKinds, credentialsDestination, targetTabLabel, type AdminTab, type AutomationSubTab, type CatalogKind, type AssetArea, type ConsoleNavEntry, type ConsoleView, type DatabaseCatalogSubTab, type DeploySection, type ImageCatalogSubTab, type PluginCenterSubTab, type ResourceMonitorSubTab, type SituationSubTab, type TargetMonitorPanel, type TargetTab as Tab } from "@/lib/console-views"
+import { CONSOLE_HOME, assetKinds, credentialsDestination, defaultPluginCenterSubTab, targetTabLabel, type AdminTab, type AutomationSubTab, type CatalogKind, type AssetArea, type ConsoleNavEntry, type ConsoleView, type DatabaseCatalogSubTab, type DeploySection, type ImageCatalogSubTab, type PluginCenterSubTab, type ResourceMonitorSubTab, type SituationSubTab, type TargetMonitorPanel, type TargetTab as Tab } from "@/lib/console-views"
 import { buildAdminRedirectUrl, buildConsoleSearch, parseConsoleSearch, type ConsoleRouteState } from "@/lib/console-url"
 import {
   clearCachedPluginState,
@@ -774,6 +774,10 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     if (!urlInitializedRef.current) {
       urlInitializedRef.current = true
       const initial = parseConsoleSearch(window.location.search)
+      const rawParams = new URLSearchParams(window.location.search)
+      if (!isAdmin && initial.view === "assets" && initial.assetPage.section === "plugins" && !rawParams.has("sub")) {
+        initial.assetPage = { ...initial.assetPage, sub: defaultPluginCenterSubTab(false) }
+      }
       poppingHistoryRef.current = true
       applyParsedRoute(initial)
       if (!selected && initial.view === "console" && initial.tab !== "credentials" && initial.tab !== "monitor") {
@@ -815,6 +819,10 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
         return
       }
       const parsed = parseConsoleSearch(window.location.search)
+      const rawParams = new URLSearchParams(window.location.search)
+      if (!isAdmin && parsed.view === "assets" && parsed.assetPage.section === "plugins" && !rawParams.has("sub")) {
+        parsed.assetPage = { ...parsed.assetPage, sub: defaultPluginCenterSubTab(false) }
+      }
       poppingHistoryRef.current = true
       setError("")
       applyParsedRoute(parsed)
@@ -948,7 +956,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     setView("assets")
     if (area === "apps") return openAssetPage({ section: "apps" })
     if (isPluginCenterArea(area)) {
-      if (area === "plugins") return openAssetPage({ section: "plugins", sub: opts?.sub ?? "scenarios" })
+      if (area === "plugins") return openAssetPage({ section: "plugins", sub: opts?.sub ?? defaultPluginCenterSubTab(isAdmin) })
       if (area === "skills") return openAssetPage({ section: "skills" })
       return openAssetPage({ section: "mcp" })
     }
@@ -1698,7 +1706,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           pluginState={pluginState}
           isAdmin={isAdmin}
           onEnabled={() => { void refreshPlugins({ force: true }) }}
-          onOpenPluginCenter={() => openAssetArea("plugins", { sub: "scenarios" })}
+          onOpenPluginCenter={() => openAssetArea("plugins", { sub: defaultPluginCenterSubTab(isAdmin) })}
           onGoHome={() => openView(CONSOLE_HOME)}
         />
       ) : isCredentialsView ? (
@@ -1902,16 +1910,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             onOpenCredentials={openCredentials} />
         </PluginErrorBoundary>
       ) : view === "plugin" ? (
-        !isAdmin ? (
-          <section className="min-h-0 flex-1 overflow-auto p-6">
-            <div className="max-w-xl space-y-3">
-              <StatusBanner tone="warning">
-                当前账号不是平台管理员，无法访问该平台级应用看板。
-              </StatusBanner>
-              <Button size="sm" onClick={() => openView(CONSOLE_HOME)}>返回首页</Button>
-            </div>
-          </section>
-        ) : (() => {
+        (() => {
           const activeL2 = findPluginView(pluginState, activePluginId)
           if (!activeL2) {
             return (
@@ -1923,11 +1922,9 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                   <Button size="sm" variant="default" onClick={() => openAssetArea("apps")}>
                     返回应用看板
                   </Button>
-                  {isAdmin && (
-                    <Button size="sm" variant="ghost" onClick={() => openAssetArea("plugins", { sub: "scenarios" })}>
-                      前往插件配置
-                    </Button>
-                  )}
+                  <Button size="sm" variant="ghost" onClick={() => openAssetArea("plugins", { sub: defaultPluginCenterSubTab(isAdmin) })}>
+                    前往插件配置
+                  </Button>
                 </div>
               </section>
             )
@@ -1953,7 +1950,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                   selectTab("tasks")
                 }}
                 onBackToAppCenter={() => openAssetArea("apps")}
-                onOpenPluginCenter={isAdmin ? () => openAssetArea("plugins", { sub: "scenarios" }) : undefined}
+                onOpenPluginCenter={() => openAssetArea("plugins", { sub: defaultPluginCenterSubTab(isAdmin) })}
               />
             </PluginErrorBoundary>
           )
@@ -2009,7 +2006,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                 }}
                 onRunIdChange={(runId) => setTasksRunId(runId)}
                 onSelectTarget={(t) => { selectTarget(t) }}
-                onOpenSkills={isAdmin ? () => openAssetArea("plugins", { sub: "skills" }) : undefined}
+                onOpenSkills={() => openAssetArea("plugins", { sub: "skills" })}
                 onExplainTask={(prompt) => {
                   if (!onlineSelected || !agentRuntime) {
                     setError("当前目标离线，无法发送到 AI 助手")
@@ -2080,7 +2077,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                     }}
                     onBackToAppCenter={() => selectTab("overview")}
                     backLabel="返回 Agent 概览"
-                    onOpenPluginCenter={isAdmin ? () => openAssetArea("plugins", { sub: "scenarios" }) : undefined}
+                    onOpenPluginCenter={() => openAssetArea("plugins", { sub: defaultPluginCenterSubTab(isAdmin) })}
                   />
                 </PluginErrorBoundary>
               )
