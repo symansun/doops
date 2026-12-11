@@ -38,6 +38,25 @@ the importer and parity verifier.
   directory. Mongo documents store relative paths, digests, sizes, and
   retention fields.
 
+## Retired SQL tables in upgraded databases
+
+Upgraded production MySQL databases may retain legacy tables removed from the
+current 74-table schema (`gateway_mysql_schema.sql`). Those tables are optional
+on fresh installs and are classified explicitly by exact table name:
+
+- **Retired empty tables** (`git_repos`, `inspection_items`, `inspection_plans`,
+  `inspection_receipts`, `inspection_runs`, `inspection_scope`,
+  `personal_asset_records`, `release_events`, `release_tickets`,
+  `scheduler_issues`, `scheduler_job_leases`, `scheduler_jobs`): permitted only
+  when empty (`0` rows), skipped from row import, and recorded in
+  `retired_empty_tables` in the migration report. Any non-empty row fails closed
+  (`gateway_mongodb_retired_table_non_empty`).
+- **Retired append-only history table** (`upgrade_operations`): optional in
+  the source schema; when present, its rows are archived into `audit_events` as
+  `kind: "source_row"` documents and verified by row count and SHA-256 digest
+  through `VerifyGatewayMongoMigration`.
+- Any other unmapped table fails closed (`gateway_mongodb_source_table_unmapped`).
+
 ## Parity requirements
 
 The importer must emit a manifest containing source table, source row count,

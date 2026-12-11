@@ -31,9 +31,10 @@ type GatewayMongoMigrationReport struct {
 	CollectionRows    map[string]int64                 `json:"collection_rows"`
 	TableDigests      map[string]string                `json:"table_digests"`
 	SourceSnapshotSHA string                           `json:"source_snapshot_sha256"`
-	SourceColumns     map[string][]string              `json:"source_columns"`
-	PrimaryKeys       map[string][]string              `json:"primary_keys"`
-	RuntimeDocuments  map[string]int64                 `json:"runtime_documents,omitempty"`
+	SourceColumns      map[string][]string              `json:"source_columns"`
+	PrimaryKeys        map[string][]string              `json:"primary_keys"`
+	RetiredEmptyTables []string                         `json:"retired_empty_tables,omitempty"`
+	RuntimeDocuments   map[string]int64                 `json:"runtime_documents,omitempty"`
 	Files             *GatewayMongoFileMigrationReport `json:"files,omitempty"`
 }
 
@@ -113,10 +114,11 @@ func MigrateGatewayMySQLToMongoDBWithDataDirs(ctx context.Context, source *sql.D
 		return nil, fmt.Errorf("gateway_mongodb_source_database_failed: %w", err)
 	}
 
-	tables, err := gatewayMongoSourceTables(ctx, tx)
+	tables, retiredEmpty, err := gatewayMongoSourceTables(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
+	report.RetiredEmptyTables = retiredEmpty
 	snapshot := sha256.New()
 	for _, table := range tables {
 		digest, rows, err := migrateGatewayMongoTable(ctx, tx, target, table, snapshot)
@@ -304,24 +306,49 @@ func copyGatewayMongoFile(source, target string) error {
 	return output.Close()
 }
 
+// gatewayMongoRetiredEmptyTables lists retired legacy SQL tables that may
+// still exist in upgraded MySQL databases after their features were removed.
+// They are optional in the source schema, but must be empty if present; any
+// non-empty row fails closed so unmigrated legacy state cannot be silently
+// dropped.
 var gatewayMongoRetiredEmptyTables = map[string]struct{}{
 	"git_repos":              {},
+	"inspection_items":       {},
+	"inspection_plans":       {},
+	"inspection_receipts":    {},
+	"inspection_runs":        {},
+	"inspection_scope":       {},
 	"personal_asset_records": {},
 	"release_events":         {},
 	"release_tickets":        {},
 	"scheduler_issues":       {},
 	"scheduler_job_leases":   {},
 	"scheduler_jobs":         {},
-	"upgrade_operations":     {},
 }
 
-func gatewayMongoSourceTables(ctx context.Context, tx *sql.Tx) ([]gatewayMongoSourceTable, error) {
+// gatewayMongoRetiredArchivedTables maps retired append-only historical tables
+// that may still carry legacy rows in upgraded MySQL databases to a MongoDB
+// aggregate collection so every historical row is archived as a source_row
+// document and verified by VerifyGatewayMongoMigration.
+var gatewayMongoRetiredArchivedTables = map[string]string{
+	"upgrade_operations": "audit_events",
+}
+
+func gatewayMongoCollectionForTable(table string) (string, bool) {
+	if collection, ok := gatewayMongoSourceMapping[table]; ok {
+		return collection, true
+	}
+	collection, ok := gatewayMongoRetiredArchivedTables[table]
+	return collection, ok
+}
+
+func gatewayMongoSourceTables(ctx context.Context, tx *sql.Tx) ([]gatewayMongoSourceTable, []string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT table_name
 		FROM information_schema.tables
 		WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'
 		ORDER BY table_name`)
 	if err != nil {
-		return nil, fmt.Errorf("gateway_mongodb_source_tables_failed: %w", err)
+		return nil, nil, fmt.Errorf("gateway_mongodb_source_tables_failed: %w", err)
 	}
 	defer rows.Close()
 	var names []string
@@ -329,42 +356,49 @@ func gatewayMongoSourceTables(ctx context.Context, tx *sql.Tx) ([]gatewayMongoSo
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
-			return nil, fmt.Errorf("gateway_mongodb_source_table_scan_failed: %w", err)
+			return nil, nil, fmt.Errorf("gateway_mongodb_source_table_scan_failed: %w", err)
 		}
 		names = append(names, name)
 		present[name] = struct{}{}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("gateway_mongodb_source_table_rows_failed: %w", err)
+		return nil, nil, fmt.Errorf("gateway_mongodb_source_table_rows_failed: %w", err)
 	}
+	mappedNames := make([]string, 0, len(gatewayMongoSourceMapping))
 	for mapped := range gatewayMongoSourceMapping {
+		mappedNames = append(mappedNames, mapped)
+	}
+	sort.Strings(mappedNames)
+	for _, mapped := range mappedNames {
 		if _, ok := present[mapped]; !ok {
-			return nil, fmt.Errorf("gateway_mongodb_source_table_count_mismatch: have %d want %d (missing %s)", len(present), len(gatewayMongoSourceMapping), mapped)
+			return nil, nil, fmt.Errorf("gateway_mongodb_source_table_count_mismatch: have %d want %d (missing %s)", len(present), len(gatewayMongoSourceMapping), mapped)
 		}
 	}
 	tables := make([]gatewayMongoSourceTable, 0, len(gatewayMongoSourceMapping))
+	var retiredEmpty []string
 	for _, name := range names {
-		collection, ok := gatewayMongoSourceMapping[name]
+		collection, ok := gatewayMongoCollectionForTable(name)
 		if !ok {
 			if _, retired := gatewayMongoRetiredEmptyTables[name]; retired {
 				var count int64
 				if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+quoteGatewayMongoIdentifier(name)).Scan(&count); err != nil {
-					return nil, fmt.Errorf("gateway_mongodb_retired_table_check_failed: %s: %w", name, err)
+					return nil, nil, fmt.Errorf("gateway_mongodb_retired_table_check_failed: %s: %w", name, err)
 				}
 				if count > 0 {
-					return nil, fmt.Errorf("gateway_mongodb_retired_table_non_empty: %s rows=%d", name, count)
+					return nil, nil, fmt.Errorf("gateway_mongodb_retired_table_non_empty: %s rows=%d", name, count)
 				}
+				retiredEmpty = append(retiredEmpty, name)
 				continue
 			}
-			return nil, fmt.Errorf("gateway_mongodb_source_table_unmapped: %s", name)
+			return nil, nil, fmt.Errorf("gateway_mongodb_source_table_unmapped: %s", name)
 		}
 		columns, primaryKey, err := gatewayMongoSourceColumns(ctx, tx, name)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		tables = append(tables, gatewayMongoSourceTable{name: name, collection: collection, columns: columns, primaryKey: primaryKey})
 	}
-	return tables, nil
+	return tables, retiredEmpty, nil
 }
 
 func gatewayMongoSourceColumns(ctx context.Context, tx *sql.Tx, table string) ([]string, []string, error) {
@@ -548,7 +582,10 @@ func VerifyGatewayMongoMigration(ctx context.Context, report *GatewayMongoMigrat
 		return errors.New("gateway_mongodb_verify_input_missing")
 	}
 	for table, sourceRows := range report.TableRows {
-		collection := gatewayMongoSourceMapping[table]
+		collection, ok := gatewayMongoCollectionForTable(table)
+		if !ok {
+			return fmt.Errorf("gateway_mongodb_verify_unmapped_table: %s", table)
+		}
 		filter := bson.D{{Key: "kind", Value: "source_row"}, {Key: "source.table", Value: table}}
 		count, err := target.Collection(collection).CountDocuments(ctx, filter)
 		if err != nil {

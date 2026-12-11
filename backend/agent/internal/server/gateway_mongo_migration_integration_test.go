@@ -233,6 +233,64 @@ func TestGatewayMongoMigrationAllowsEmptyRetiredTableAndRejectsNonEmpty(t *testi
 	}
 }
 
+func TestGatewayMongoMigrationUpgradedMySQLRetiredAndArchivedTables(t *testing.T) {
+	source := gatewayMongoMigrationTestSource(t)
+	target := openGatewayMongoIntegrationStore(t)
+	ctx := context.Background()
+
+	legacyDDLs := []string{
+		"CREATE TABLE git_repos (id VARCHAR(64) PRIMARY KEY)",
+		"CREATE TABLE inspection_plans (id BIGINT PRIMARY KEY AUTO_INCREMENT)",
+		"CREATE TABLE inspection_runs (id BIGINT PRIMARY KEY AUTO_INCREMENT)",
+		"CREATE TABLE inspection_items (id BIGINT PRIMARY KEY AUTO_INCREMENT)",
+		"CREATE TABLE inspection_receipts (item_id BIGINT NOT NULL, generation BIGINT NOT NULL, PRIMARY KEY (item_id, generation))",
+		"CREATE TABLE inspection_scope (plan_id BIGINT NOT NULL, asset_id VARCHAR(128) NOT NULL, PRIMARY KEY (plan_id, asset_id))",
+		"CREATE TABLE personal_asset_records (id VARCHAR(64) PRIMARY KEY)",
+		"CREATE TABLE release_tickets (number BIGINT PRIMARY KEY AUTO_INCREMENT)",
+		"CREATE TABLE release_events (id BIGINT PRIMARY KEY AUTO_INCREMENT)",
+		"CREATE TABLE scheduler_jobs (id VARCHAR(64) PRIMARY KEY)",
+		"CREATE TABLE scheduler_job_leases (job_id VARCHAR(64) PRIMARY KEY)",
+		"CREATE TABLE scheduler_issues (id BIGINT PRIMARY KEY AUTO_INCREMENT)",
+		"CREATE TABLE upgrade_operations (id VARCHAR(64) PRIMARY KEY, cluster VARCHAR(64) NOT NULL, instance VARCHAR(64) NOT NULL, status VARCHAR(32) NOT NULL)",
+		"INSERT INTO upgrade_operations (id, cluster, instance, status) VALUES ('upg-1', 'zheyin', 'admin', 'succeeded'), ('upg-2', 'zheyin', 'admin', 'failed')",
+	}
+	for _, ddl := range legacyDDLs {
+		if _, err := source.Exec(ddl); err != nil {
+			t.Fatalf("prepare upgraded legacy schema (%s): %v", ddl, err)
+		}
+	}
+
+	report, err := MigrateGatewayMySQLToMongoDB(ctx, source, target)
+	if err != nil {
+		t.Fatalf("migration with upgraded retired/archived tables failed: %v", err)
+	}
+	if got := report.TableRows["upgrade_operations"]; got != 2 {
+		t.Fatalf("upgrade_operations migrated = %d, want 2", got)
+	}
+	if len(report.RetiredEmptyTables) != len(gatewayMongoRetiredEmptyTables) {
+		t.Fatalf("retired empty tables = %v, want %d entries", report.RetiredEmptyTables, len(gatewayMongoRetiredEmptyTables))
+	}
+	if err := VerifyGatewayMongoMigration(ctx, report, target); err != nil {
+		t.Fatalf("verify migrated upgraded database: %v", err)
+	}
+	if err := VerifyGatewayMongoRuntimeParity(ctx, report, target); err != nil {
+		t.Fatalf("verify runtime parity on upgraded database: %v", err)
+	}
+	count, err := target.Collection("audit_events").CountDocuments(ctx, bson.D{{Key: "kind", Value: "source_row"}, {Key: "source.table", Value: "upgrade_operations"}})
+	if err != nil || count != 2 {
+		t.Fatalf("archived upgrade_operations source_row count = (%d, %v), want 2", count, err)
+	}
+
+	_ = target.database.Drop(ctx)
+	target2 := openGatewayMongoIntegrationStore(t)
+	if _, err := source.Exec("INSERT INTO inspection_items (id) VALUES (1)"); err != nil {
+		t.Fatalf("seed inspection_items: %v", err)
+	}
+	if _, err := MigrateGatewayMySQLToMongoDB(ctx, source, target2); err == nil || !strings.Contains(err.Error(), "retired_table_non_empty: inspection_items") {
+		t.Fatalf("non-empty inspection_items error = %v, want retired_table_non_empty: inspection_items", err)
+	}
+}
+
 func TestGatewayMongoDataDirsCopyAndCleanup(t *testing.T) {
 	source := t.TempDir()
 	target := t.TempDir()

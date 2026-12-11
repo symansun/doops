@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Fixed
+
+- **修复升级后的 MySQL 库执行 `doops-gateway store mongo-migrate` 时在历史退役表上 fail-closed 报错的问题**：将 `v0.3.x` 巡检存储统一后退役的 5 张空表（`inspection_items`、`inspection_plans`、`inspection_receipts`、`inspection_runs`、`inspection_scope`）纳入空退役表白名单（非空仍 fail-closed 拒绝），并将仍可能存留历史升级流水行（非零行）的退役台账表 `upgrade_operations` 显式归档为 `audit_events` 集合中的 `source_row` 文档并纳入行数与 SHA-256 一致性校验，同时保持未知未映射表及非空退役特征表的 fail-closed 拦截。
+
 ## [0.3.127] — 2026-12-10
 
 ### Added
