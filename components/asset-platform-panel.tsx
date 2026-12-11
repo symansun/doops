@@ -2,7 +2,6 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { callTool, extractText, sessionIsAdmin, type Session, type Target } from "@/lib/client"
-import { commandPreview } from "@/lib/admin-views"
 import { TOOLS } from "@/lib/gateway"
 import type { TargetTab } from "@/lib/console-views"
 import {
@@ -1105,9 +1104,9 @@ export function AssetPlatformPanel({
                       </p>
                     ) : (
                       <div className="divide-y">
-                        {[...data.running_ops.slice(0, 2), ...data.recent_issues.slice(0, 4)].map((item) => {
+                        {[...data.running_ops, ...data.recent_issues].map((item) => {
                           const meta = describeAuditStatus(item.status)
-                          const preview = commandPreview(item.command_summary || item.error || item.action, 84)
+                          const detail = item.error || item.command_summary || item.action
                           return (
                             <div key={item.id} className="space-y-1 py-2.5 text-sm">
                               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1130,9 +1129,7 @@ export function AssetPlatformPanel({
                                   </Button>
                                 )}
                               </div>
-                              <p className="truncate font-mono text-xs text-muted-foreground" title={preview.full}>
-                                {preview.text}
-                              </p>
+                              <p className="break-words font-mono text-xs text-muted-foreground">{detail}</p>
                             </div>
                           )
                         })}
@@ -1548,9 +1545,9 @@ export function AssetPlatformPanel({
               <Card>
                 <CardContent className="space-y-3 p-4">
                   <div>
-                    <h2 className="text-base font-semibold text-foreground">脱离后台任务（{data.detached_tasks.length}）</h2>
+                    <h2 className="text-base font-semibold text-foreground">后台任务异常摘要（{data.detached_tasks.length}）</h2>
                     <p className="text-xs text-muted-foreground">
-                      已持久化至 Gateway SQLite（保留最近 24 小时终态；若 Gateway 重启中断运行中任务，恢复为结果未知）
+                      这里保留每一条脱离后台任务的状态、目标与命令上下文。任务台账与继续排障在「自动化」，审计明细在目标「审计记录」。
                     </p>
                   </div>
                   <DetachedTasksTable
@@ -1613,7 +1610,7 @@ function AuditItemsTable({
         <TableBody>
           {items.map((item) => {
             const meta = describeAuditStatus(item.status)
-            const summary = commandPreview(item.command_summary || item.action, 96)
+            const summary = item.command_summary || item.action
             return (
               <TableRow key={item.id}>
                 <TableCell>
@@ -1634,9 +1631,7 @@ function AuditItemsTable({
                 </TableCell>
                 <TableCell className="text-xs text-foreground">{item.user_name || item.user_id || "—"}</TableCell>
                 <TableCell className="max-w-md">
-                  <div className="truncate font-mono text-xs text-foreground" title={summary.full}>
-                    {summary.text}
-                  </div>
+                  <div className="break-words font-mono text-xs text-foreground">{summary}</div>
                   {item.model && (
                     <div className="mt-0.5 font-mono text-2xs text-muted-foreground">模型 {item.model}</div>
                   )}
@@ -1696,7 +1691,6 @@ function DetachedTasksTable({
         <TableBody>
           {items.map((task) => {
             const meta = describeAuditStatus(task.status)
-            const preview = commandPreview(task.command_summary, 90)
             const canOpenTaskTab = task.is_own !== false
             return (
               <TableRow key={task.audit_id}>
@@ -1712,9 +1706,7 @@ function DetachedTasksTable({
                 </TableCell>
                 <TableCell className="text-xs text-foreground">{task.user_name || task.user_id || "—"}</TableCell>
                 <TableCell className="max-w-md">
-                  <div className="truncate font-mono text-xs text-foreground" title={preview.full}>
-                    {preview.text}
-                  </div>
+                  <div className="break-words font-mono text-xs text-foreground">{task.command_summary}</div>
                   <div className="mt-0.5 font-mono text-2xs text-muted-foreground">
                     audit #{task.audit_id}{task.task_id ? ` · ${task.task_id}` : ""}
                   </div>

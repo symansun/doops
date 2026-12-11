@@ -975,7 +975,7 @@ export function ResourceBars3D({
   if (items.length === 0) {
     return (
       <div className={embedded ? "doops-3d-stage rounded-lg p-6 text-center text-xs text-muted-foreground" : "doops-3d-stage rounded-lg border border-primary/20 p-6 text-center text-xs text-muted-foreground"}>
-        暂无实时机器或集群资源采样快照，可前往「自动化」发起采集或点击「采集主机基线」拉取真实指标。
+        暂无实时机器或集群资源采样快照，请前往「机器资源」发起采集。
       </div>
     )
   }

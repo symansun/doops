@@ -7,31 +7,27 @@ import type { SituationSubTab, TargetTab } from "@/lib/console-views"
 import {
   buildRunReportCSV,
   fetchMonitorRunDetail,
-  formatBytesCompact,
   formatRateBytes,
-  triggerMonitorRun,
   type MonitorOverviewData,
   type MonitorResourceSnapshot,
   type MonitorRunDetailData,
 } from "@/lib/monitor-engine"
-import { invalidateMonitorOverviewCache, useMonitorOverview } from "@/lib/use-monitor-overview"
+import { useMonitorOverview } from "@/lib/use-monitor-overview"
 import {
   analyzeInspectionWithAi,
   buildCustomReportHtml,
   buildCustomReportMarkdown,
   type ReportSectionKey,
 } from "@/lib/inspection-report"
-import { ActivityIcon, RefreshIcon, RocketIcon, SparkIcon } from "./icons"
+import { ActivityIcon, RefreshIcon, SparkIcon } from "./icons"
 import { AssetTopologyPanel } from "./asset-topology-panel"
 import {
   HolographicCore3D,
   LayeredArchitecture3D,
-  ResourceBars3D,
   TiltCard3D,
   type ArchLink3D,
   type ArchNode3D,
   type CoreNode3D,
-  type ResourceBar3DItem,
 } from "./viz-3d"
 import {
   Badge,
@@ -136,82 +132,6 @@ function worstStatus(list: ("ok" | "warning" | "critical")[]): "ok" | "warning" 
   return "ok"
 }
 
-function SituationalTrendChart({ overview }: { overview: MonitorOverviewData }) {
-  const buckets = overview.trends
-  if (!buckets.length) {
-    return (
-      <p className="py-12 text-center text-xs text-muted-foreground">
-        所选时间窗内暂无时序采样点，可点击「采集主机基线」触发实时采集。
-      </p>
-    )
-  }
-  const W = 680
-  const H = 190
-  const padL = 36
-  const padR = 14
-  const padT = 16
-  const padB = 26
-  const innerW = W - padL - padR
-  const innerH = H - padT - padB
-
-  const buildPath = (pick: (b: MonitorOverviewData["trends"][number]) => number | null | undefined) => {
-    const pts: string[] = []
-    buckets.forEach((b, idx) => {
-      const v = pick(b)
-      if (v == null || !Number.isFinite(v)) return
-      const x = padL + (buckets.length <= 1 ? innerW / 2 : (innerW * idx) / (buckets.length - 1))
-      const y = padT + innerH - (Math.max(0, Math.min(100, v)) / 100) * innerH
-      pts.push(`${pts.length === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`)
-    })
-    return pts.join(" ")
-  }
-
-  const cpuPath = buildPath((b) => b.avg_cpu_percent)
-  const memPath = buildPath((b) => b.avg_memory_percent)
-  const diskPath = buildPath((b) => b.avg_disk_percent)
-
-  return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span className="font-semibold text-foreground">全网机器与集群资源水位演进</span>
-        <Inline gap={3} className="text-muted-foreground">
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-primary" /> CPU %
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-warning" /> 内存 %
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-success" /> 磁盘 %
-          </span>
-        </Inline>
-      </div>
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-44 w-full select-none" role="img" aria-label="全网资源水位趋势图">
-        {[0, 25, 50, 75, 100].map((pct) => {
-          const y = padT + innerH - (pct / 100) * innerH
-          return (
-            <g key={pct}>
-              <line x1={padL} y1={y} x2={W - padR} y2={y} stroke="currentColor" strokeOpacity={0.1} strokeDasharray="3 3" />
-              <text x={padL - 6} y={y + 3} textAnchor="end" fontSize="10" fill="currentColor" opacity={0.5}>
-                {pct}%
-              </text>
-            </g>
-          )
-        })}
-        {diskPath && <path d={diskPath} fill="none" stroke="var(--success)" strokeWidth="1.8" strokeDasharray="4 3" />}
-        {memPath && <path d={memPath} fill="none" stroke="var(--warning)" strokeWidth="2.2" />}
-        {cpuPath && <path d={cpuPath} fill="none" stroke="var(--primary)" strokeWidth="2.4" />}
-        <text x={padL} y={H - 6} fontSize="10" fill="currentColor" opacity={0.55}>
-          {fmtClock(buckets[0].start_ms)}
-        </text>
-        <text x={W - padR} y={H - 6} textAnchor="end" fontSize="10" fill="currentColor" opacity={0.55}>
-          {fmtClock(buckets[buckets.length - 1].end_ms)}
-        </text>
-      </svg>
-    </div>
-  )
-}
-
 export function SituationalDashboardPanel({
   session,
   targets,
@@ -245,14 +165,9 @@ export function SituationalDashboardPanel({
   const [clusters, setClusters] = useState<ClusterRow[]>([])
   const [machines, setMachines] = useState<MachineRow[]>([])
   const [assetsLoading, setAssetsLoading] = useState(true)
-  const [inspecting, setInspecting] = useState(false)
-  const [inspectRounds, setInspectRounds] = useState(0)
-  const [notice, setNotice] = useState("")
-  const [actionError, setActionError] = useState("")
   const [revision, setRevision] = useState(0)
   const [selectedNodeId, setSelectedNodeId] = useState<string>("")
   const [onlyAnomalies, setOnlyAnomalies] = useState(false)
-  const [chartMode, setChartMode] = useState<"3d" | "trend">("3d")
 
   // Custom report drawer
   const [reportOpen, setReportOpen] = useState(false)
@@ -319,29 +234,7 @@ export function SituationalDashboardPanel({
   }, [session, latestRunId])
 
   const loading = overviewLoading || assetsLoading
-  const error = actionError || overviewError
-
-  async function triggerGlobalInspection() {
-    if (inspecting) return
-    setInspecting(true)
-    setActionError("")
-    setNotice("")
-    try {
-      const res = await triggerMonitorRun(session, {
-        scope_mode: "all_online",
-        skills: ["inspect-host"],
-      })
-      invalidateMonitorOverviewCache(session)
-      const nextRound = inspectRounds + 1
-      setInspectRounds(nextRound)
-      setNotice(`第 ${nextRound} 轮主机采集巡检完成（#${res.run.id} · 耗时 ${(res.run.duration_ms / 1000).toFixed(1)}s）：${res.run.summary}`)
-      reload()
-    } catch (err) {
-      setActionError((err as Error).message)
-    } finally {
-      setInspecting(false)
-    }
-  }
+  const error = overviewError
 
   const resources = overview?.resources ?? []
   const onlineTargetSet = useMemo(
@@ -721,27 +614,6 @@ export function SituationalDashboardPanel({
     }))
   }, [archNodes, targets])
 
-  // Build 3D Isometric Resource Prism Bars strictly from real overview.resources
-  const bar3DItems: ResourceBar3DItem[] = useMemo(() => {
-    const hostAndCluster = resources.filter(
-      (r) =>
-        r.cpu_percent != null ||
-        r.memory_percent != null ||
-        r.disk_percent != null ||
-        r.gpu_percent != null,
-    )
-    return hostAndCluster.slice(0, 7).map((r) => ({
-      id: `${r.cluster}/${r.instance}/${r.asset_id}`,
-      label: (r.asset_name || r.asset_id).slice(0, 8),
-      sublabel: r.asset_id.slice(0, 12),
-      cpu: r.cpu_percent ?? 0,
-      memory: r.memory_percent ?? 0,
-      disk: r.disk_percent ?? 0,
-      gpu: r.gpu_percent ?? null,
-      status: toNodeStatus(r.status),
-    }))
-  }, [resources])
-
   const ai = useMemo(() => analyzeInspectionWithAi(latestDetail, overview), [latestDetail, overview])
 
   const s = overview?.summary
@@ -808,21 +680,17 @@ export function SituationalDashboardPanel({
     <section aria-label="业务态势" className="space-y-4">
       <PageHeader
         title="业务态势"
-        badge={
-          <>
-            <Badge variant="primary">业务 → 集群 → 机器整体视角</Badge>
-            {inspectRounds > 0 && <Badge variant="primary">本会话已采集 {inspectRounds} 轮</Badge>}
-          </>
-        }
-        description="自上而下打通业务系统、应用与数据库、Kubernetes 集群到主机/GPU/受管 SSH 资源的全局立体架构与实时运行态势。"
+        badge={<Badge variant="primary">业务 → 集群 → 机器整体视角</Badge>}
+        description="聚焦业务系统、集群与机器的拓扑映射、告警影响面和多维度安全报表。主机水位、指标曲线与基线采集在「机器资源」。"
         actions={
           <>
             {subTab === "dashboard" && (
               <>
-                <Button size="sm" variant="primary" disabled={inspecting} onClick={() => void triggerGlobalInspection()}>
-                  <RocketIcon width={14} height={14} />
-                  {inspecting ? "正在采集主机基线…" : "采集主机基线"}
-                </Button>
+                {onOpenResourceMonitor && (
+                  <Button size="sm" variant="primary" onClick={() => onOpenResourceMonitor()}>
+                    前往机器资源
+                  </Button>
+                )}
                 <Button size="sm" onClick={() => setReportOpen((v) => !v)}>
                   {reportOpen ? "收起安全报表" : "多维度安全报表"}
                 </Button>
@@ -847,7 +715,6 @@ export function SituationalDashboardPanel({
       />
 
       {error && <StatusBanner tone="error">{error}</StatusBanner>}
-      {notice && <StatusBanner tone="info">{notice}</StatusBanner>}
 
       {subTab === "topology" ? (
         <AssetTopologyPanel clusterId={clusterFilter} />
@@ -1057,14 +924,14 @@ export function SituationalDashboardPanel({
                         </Inline>
                       </div>
                       <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
-                        {ai.findings.slice(0, 2).map((f, idx) => (
+                        {ai.findings.map((f, idx) => (
                           <div key={`${f.priority}-${idx}`} className="flex items-start gap-2 rounded-md bg-background/60 px-2.5 py-1.5">
                             <Badge variant={priorityVariant(f.priority)} className="mt-0.5 shrink-0">
                               {f.priority}
                             </Badge>
                             <div className="min-w-0">
-                              <div className="truncate font-medium text-foreground">{f.title}</div>
-                              <div className="truncate text-2xs text-muted-foreground">{f.rootCause}</div>
+                              <div className="font-medium text-foreground">{f.title}</div>
+                              <div className="text-2xs text-muted-foreground">{f.rootCause}</div>
                             </div>
                           </div>
                         ))}
@@ -1076,7 +943,7 @@ export function SituationalDashboardPanel({
                         <strong className="text-success">运行平稳</strong> ·{" "}
                         {latestRun
                           ? `最近巡检 #${latestRun.id} 未检出未闭环告警，实时采集链路正常。`
-                          : "当前暂无活跃阈值告警，可点击右上角「立即发起全网巡检」生成实时基线。"}
+                          : "当前暂无活跃阈值告警。主机基线采集请前往「机器资源」。"}
                       </span>
                       {s && resources.length > 0 && (
                         <span className="font-mono text-2xs text-muted-foreground">
@@ -1092,7 +959,6 @@ export function SituationalDashboardPanel({
                     nodes={coreNodes}
                     selectedNodeId={selectedNode?.id}
                     onSelectNode={setSelectedNodeId}
-                    scanning={inspecting}
                     title="3D 态势核心（点击节点追踪链路）"
                     metrics={[
                       { label: "业务 / 应用", value: `${activeSystemsCount} / ${appLayerCount}`, tone: "accent" },
@@ -1112,7 +978,6 @@ export function SituationalDashboardPanel({
               onSelectNode={setSelectedNodeId}
               onlyAnomalies={onlyAnomalies}
               onToggleAnomalies={() => setOnlyAnomalies((v) => !v)}
-              scanning={inspecting}
               onOpenResources={() => onOpenResourceMonitor?.()}
               onOpenLayerAction={(layer) => {
                 if (layer === "business") onOpenArea?.("systems")
@@ -1218,58 +1083,15 @@ export function SituationalDashboardPanel({
             <Card className="lg:col-span-7">
               <CardContent className="space-y-3 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
-                  <span className="text-xs font-semibold text-foreground">机器与集群资源水位</span>
-                  <Inline gap={1}>
-                    <Button size="sm" variant={chartMode === "3d" ? "primary" : "ghost"} onClick={() => setChartMode("3d")}>
-                      3D 立体柱阵
+                  <div>
+                    <span className="text-xs font-semibold text-foreground">告警影响面与观测覆盖</span>
+                    <p className="text-2xs text-muted-foreground">主机水位曲线、阈值与基线采集只在「机器资源」维护。</p>
+                  </div>
+                  {onOpenResourceMonitor && (
+                    <Button size="sm" onClick={() => onOpenResourceMonitor(selectedNode?.cluster && selectedNode.instance ? `${selectedNode.cluster}/${selectedNode.instance}` : undefined)}>
+                      查看机器资源
                     </Button>
-                    <Button size="sm" variant={chartMode === "trend" ? "primary" : "ghost"} onClick={() => setChartMode("trend")}>
-                      实时演进曲线
-                    </Button>
-                  </Inline>
-                </div>
-
-                {chartMode === "3d" ? (
-                  <ResourceBars3D
-                    embedded
-                    items={bar3DItems}
-                    title="核心资产 3D 立体资源柱阵"
-                  />
-                ) : overview ? (
-                  <SituationalTrendChart overview={overview} />
-                ) : (
-                  <p className="py-12 text-center text-sm text-muted-foreground">正在加载资源趋势…</p>
-                )}
-
-                <div className="grid grid-cols-2 gap-2 border-t pt-3 text-xs sm:grid-cols-4">
-                  <div>
-                    <div className="text-2xs text-muted-foreground">总 CPU 核数 / 已用</div>
-                    <div className="font-mono font-medium text-foreground">
-                      {s && s.total_cpu_cores > 0 ? `${s.used_cpu_cores} / ${s.total_cpu_cores} 核` : "—"}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-2xs text-muted-foreground">总内存 / 已用</div>
-                    <div className="font-mono font-medium text-foreground">
-                      {s && s.total_memory_bytes > 0
-                        ? `${formatBytesCompact(s.used_memory_bytes)} / ${formatBytesCompact(s.total_memory_bytes)}`
-                        : "—"}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-2xs text-muted-foreground">存储容量 / 已用</div>
-                    <div className="font-mono font-medium text-foreground">
-                      {s && s.total_disk_bytes > 0
-                        ? `${formatBytesCompact(s.used_disk_bytes)} / ${formatBytesCompact(s.total_disk_bytes)}`
-                        : "—"}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-2xs text-muted-foreground">GPU 算力观测</div>
-                    <div className="font-mono font-medium text-primary">
-                      {gpuRes?.gpu_percent != null ? `${gpuRes.gpu_percent.toFixed(1)}%` : "未检测到 GPU"}
-                    </div>
-                  </div>
+                  )}
                 </div>
 
                 {/* Compact 4-Domain Telemetry Readiness Strip */}
@@ -1345,13 +1167,13 @@ export function SituationalDashboardPanel({
 
                   {ai.findings.length > 0 ? (
                     <div className="max-h-96 divide-y divide-border/60 overflow-y-auto pr-1">
-                      {ai.findings.slice(0, 6).map((f, idx) => (
+                      {ai.findings.map((f, idx) => (
                         <div key={`${f.priority}-${idx}`} className="space-y-1.5 py-2.5 text-xs first:pt-0 last:pb-0">
                           <div className="flex flex-wrap items-center justify-between gap-1.5">
                             <Badge variant={priorityVariant(f.priority)}>
                               {f.priority} · {f.riskLevel}
                             </Badge>
-                            <span className="truncate text-2xs text-muted-foreground">影响：{f.businessImpact}</span>
+                            <span className="text-2xs text-muted-foreground">影响：{f.businessImpact}</span>
                           </div>
                           <div className="font-semibold text-foreground">{f.title}</div>
                           <div className="text-2xs leading-relaxed text-muted-foreground">根因：{f.rootCause}</div>
@@ -1365,7 +1187,7 @@ export function SituationalDashboardPanel({
                     <p className="py-6 text-center text-xs text-muted-foreground">
                       {latestRun
                         ? "最近一轮巡检未检出异常风险项，当前架构各层运行平稳。"
-                        : "尚无巡检执行记录，点击顶部「采集主机基线」或前往「自动化」启动周期任务。"}
+                        : "尚无巡检执行记录。主机采集请前往「机器资源」，周期任务请前往「自动化」。"}
                     </p>
                   )}
                 </div>
