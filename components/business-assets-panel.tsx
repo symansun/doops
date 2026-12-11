@@ -8,6 +8,7 @@ import { Badge, Button, Card, EmptyState, FilterBar, Input, PageHeader, Select, 
 
 type Deployment = { cluster: string; instance: string; namespace: string; application: string; database: string; verified_at: string }
 type BusinessSystem = { asset_id: string; name: string; owner: string; active: boolean; revision: number; deployments: Deployment[] }
+type LinkedWebsite = { id: string; name: string; environment?: string; cluster?: string; instance?: string; details?: Record<string, string> }
 type Props = {
   session: Session
   targets: Target[]
@@ -26,6 +27,7 @@ export function BusinessAssetsPanel({ session, targets, onOpenDeployment }: Prop
 function Ledger({ session, targets, onOpenDeployment }: Props) {
   const admin = sessionIsAdmin(session)
   const [systems, setSystems] = useState<BusinessSystem[] | null>(null)
+  const [websites, setWebsites] = useState<LinkedWebsite[]>([])
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   const [query, setQuery] = useState("")
@@ -39,6 +41,13 @@ function Ledger({ session, targets, onOpenDeployment }: Props) {
       if (!Array.isArray(result.systems)) throw new Error("Gateway 返回的系统列表无效")
       if (current) setSystems(result.systems)
     }).catch(cause => { if (current) setError(cause instanceof Error ? cause.message : String(cause)) })
+    assetRequest<{ records?: LinkedWebsite[] }>("catalog", undefined, new URLSearchParams({ kind: "website" }))
+      .then((res) => {
+        if (current && Array.isArray(res.records)) setWebsites(res.records)
+      })
+      .catch(() => {
+        // Website catalog is optional enrichment; ignore if unavailable.
+      })
     return () => { current = false }
   }, [version])
   const term = query.trim().toLowerCase()
@@ -47,7 +56,7 @@ function Ledger({ session, targets, onOpenDeployment }: Props) {
     <PageHeader
       title="业务系统资产"
       badge={systems ? <Badge variant="outline" className="font-mono">{systems.length}</Badge> : undefined}
-      description="维护业务系统与集群部署、数据库依赖的核验关系；全局业务→集群→机器立体架构与拓扑请在「业务态势」查看。"
+      description="顶层业务单元（L4）：聚合业务负责人、关联网站入口、集群部署与数据库依赖；具体 HTTP/HTTPS 站点拨测与证书巡检请在「网站」中登记并填写所属业务系统编号。"
       actions={!editor ? <>
         <Button size="sm" onClick={refresh} disabled={!systems && !error}>刷新</Button>
         {admin && <Button size="sm" variant="primary" disabled={!systems} onClick={() => { setNotice(""); setEditor({}) }}>登记系统</Button>}
@@ -61,7 +70,34 @@ function Ledger({ session, targets, onOpenDeployment }: Props) {
     }} /></Card> : systems && <><FilterBar><Input type="search" scale="sm" className="w-full sm:w-80" aria-label="搜索业务系统" placeholder="搜索编号、负责人、应用或数据库" value={query} onChange={ev => setQuery(ev.target.value)} /></FilterBar>
       {filtered?.length ? <div className="divide-y rounded-lg border bg-card">{filtered.map(s => <details className="min-w-0 p-3" key={s.asset_id}>
         <summary className="cursor-pointer break-words text-sm"><strong>{s.name}</strong> <span className="break-all font-mono text-xs text-muted-foreground">{s.asset_id}</span> · {s.active ? "在役" : "退役"} · {s.owner}</summary>
-        <div className="mt-3 space-y-2"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">部署与数据库依赖</h3>{admin && <Button size="sm" onClick={() => { setNotice(""); setEditor({ system: s }) }}>编辑系统</Button>}</div>
+        <div className="mt-3 space-y-3">
+          {(() => {
+            const linkedSites = websites.filter((w) => (w.details?.system_id || "").trim() === s.asset_id)
+            return (
+              <div className="space-y-1.5">
+                <h3 className="text-sm font-semibold">关联网站入口（{linkedSites.length}）</h3>
+                {linkedSites.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {linkedSites.map((site) => {
+                      const url = `${site.details?.scheme || "https"}://${site.details?.domain || ""}${site.details?.path || "/"}`
+                      return (
+                        <Badge key={site.id} variant="outline" className="gap-1.5 py-1 font-normal">
+                          <span className="font-medium text-foreground">{site.name}</span>
+                          <span className="font-mono text-2xs text-muted-foreground">{url}</span>
+                          {site.environment && <span className="text-2xs text-primary">{site.environment}</span>}
+                        </Badge>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    尚未关联网站入口；可在「网站」台账中编辑站点并将「所属业务系统」设为 <span className="font-mono">{s.asset_id}</span>。
+                  </p>
+                )}
+              </div>
+            )
+          })()}
+          <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">部署与数据库依赖</h3>{admin && <Button size="sm" onClick={() => { setNotice(""); setEditor({ system: s }) }}>编辑系统</Button>}</div>
           {s.deployments.length ? <Table><TableHeader><TableRow className="hover:bg-transparent">{["目标 / 命名空间", "应用", "依赖数据库", "人工核验时间", ...(onOpenDeployment ? ["Agent 联动"] : [])].map(title => <TableHead key={title} className="px-2 py-1.5">{title}</TableHead>)}</TableRow></TableHeader>
             <TableBody>{s.deployments.map(d => {
               const onlineTarget = onlineBySource.get(sourceKey(d.cluster, d.instance))

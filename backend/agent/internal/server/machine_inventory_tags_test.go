@@ -49,18 +49,31 @@ func TestMachineInventoryTagLifecycleAndVisibility(t *testing.T) {
 	mSecret.Tags = []string{"password=canary"}
 	f.save(t, "update", mSecret, 1, 400)
 	check(f.user, "?tag=q")
-	f.request(t, f.user, "POST", "", map[string]any{"action": "update", "machine": m, "expected_revision": 1}, 403)
+	// Non-admin cannot update an ungranted/unbound machine or delete machines,
+	// and cannot reassign a granted machine outside granted targets.
+	f.request(t, f.user, "POST", "", map[string]any{"action": "update", "machine": map[string]any{"asset_id": "unbound", "name": "x", "kind": "vm"}, "expected_revision": 1}, 403)
+	reassigned := m
+	reassigned.Cluster, reassigned.Instance = "other", "ungranted"
+	f.request(t, f.user, "POST", "", map[string]any{"action": "update", "machine": reassigned, "expected_revision": 1}, 403)
+	f.request(t, f.user, "POST", "", map[string]any{"action": "delete", "asset_ids": []string{"visible"}}, 403)
 	m.Tags = nil
 	if !slices.Equal(f.save(t, "update", m, 1, 200).Tags, saved.Tags) {
 		t.Fatal("an older client erased labels")
 	}
+	// Granted non-admin can update their own target-bound machine.
+	mUserEdit := m
+	mUserEdit.Name = "user-edited"
+	f.request(t, f.user, "POST", "", map[string]any{"action": "update", "machine": mUserEdit, "expected_revision": 2}, 200)
 	m.Tags = []string{"bad/format"}
-	f.save(t, "update", m, 2, 400)
+	f.save(t, "update", m, 3, 400)
 	f.request(t, f.user, "GET", "?tag=", nil, 400)
 	m.Tags = []string{}
-	f.save(t, "update", m, 1, 409)
+	f.save(t, "update", m, 2, 409)
 	check(f.user, "?tag=qa", "visible")
-	f.save(t, "update", m, 2, 200)
+	f.save(t, "update", m, 3, 200)
 	check(f.user, "?tag=qa")
 	check(f.user, "", "visible")
+	// Admin can delete a machine cleanly.
+	f.request(t, f.admin, "POST", "", map[string]any{"action": "delete", "asset_ids": []string{"unbound"}}, 200)
+	check(f.admin, "?tag=qa")
 }

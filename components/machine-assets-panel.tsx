@@ -215,6 +215,31 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
     }
   }
 
+  const [deleting, setDeleting] = useState(false)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+
+  async function runDeleteMachines(ids: string[]) {
+    if (!ids.length || deleting) return
+    setDeleting(true)
+    setCredError("")
+    setCredNotice("")
+    try {
+      const res = await assetRequest<{ deleted: number; asset_ids?: string[] }>("machines", {
+        action: "delete",
+        asset_ids: ids,
+      })
+      setConfirmDeleteId(null)
+      setSelectedIds((cur) => cur.filter((id) => !ids.includes(id)))
+      setCredNotice(`已删除 ${res.deleted} 台机器资产。`)
+      back()
+      refresh()
+    } catch (cause) {
+      setCredError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   async function runUnbindCredential(ids: string[]) {
     if (!ids.length || verifyingSSH) return
     setCredError("")
@@ -478,30 +503,44 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
               ? { key: `${selected.cluster}/${selected.instance}`, cluster: selected.cluster, instance: selected.instance, status: "offline", sessions: [] }
               : undefined)
           }
-          onBack={back} onSelect={detail} onEdit={admin ? () => setScreen({ page: "edit", id: selected.asset_id }) : undefined}
+          onBack={back}
+          onSelect={detail}
+          onEdit={(admin || Boolean(selected.cluster && selected.instance)) ? () => setScreen({ page: "edit", id: selected.asset_id }) : undefined}
+          onDelete={admin ? () => setConfirmDeleteId(selected.asset_id) : undefined}
+          confirmDelete={admin && confirmDeleteId === selected.asset_id}
+          deleting={deleting}
+          onConfirmDelete={() => void runDeleteMachines([selected.asset_id])}
+          onCancelDelete={() => setConfirmDeleteId(null)}
           origin={{ section: "machines", machineId: selected.asset_id, kind, query, tags: selectedTags, nodesOpen, page: paged.page, pageSize: paged.pageSize }} renderTargetAction={renderTargetAction} />
         <MachineDiagnosticPanel isAdmin={admin} key={JSON.stringify([selected.asset_id, selected.cluster, selected.instance])} assetId={selected.asset_id} cluster={selected.cluster} instance={selected.instance} />
-        {admin && <section aria-label="机器登录凭据" className="space-y-2 border-t pt-3">
+        <section aria-label="机器登录凭据" className="space-y-2 border-t pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h4 className="font-medium">机器受管 SSH 凭据</h4>
+            <div>
+              <h4 className="font-medium">机器受管 SSH 凭据</h4>
+              <p className="text-xs text-muted-foreground">仅展示受管凭据元数据（名称、端口与状态），密码/私钥由 Gateway 加密托管，永不回显明文。</p>
+            </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" variant="primary" onClick={() => setBindModalMachines([selected])}>
-                {selected.ssh_credential ? "更换受管凭据" : "绑定受管凭据"}
-              </Button>
-              <Button
-                size="sm"
-                disabled={verifyingSSH || (!selected.ssh_credential && !selected.login_accounts?.length)}
-                onClick={() => void runVerifySSH([selected.asset_id])}
-              >
-                {verifyingSSH ? "验证中…" : "测试 SSH 连通"}
-              </Button>
-              <Button
-                size="sm"
-                disabled={verifyingSSH || (!selected.ssh_credential && !selected.login_accounts?.length)}
-                onClick={() => setSshInspectModalMachines([selected])}
-              >
-                受管 SSH 巡检
-              </Button>
+              {admin && (
+                <>
+                  <Button size="sm" variant="primary" onClick={() => setBindModalMachines([selected])}>
+                    {selected.ssh_credential ? "更换受管凭据" : "绑定受管凭据"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={verifyingSSH || (!selected.ssh_credential && !selected.login_accounts?.length)}
+                    onClick={() => void runVerifySSH([selected.asset_id])}
+                  >
+                    {verifyingSSH ? "验证中…" : "测试 SSH 连通"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={verifyingSSH || (!selected.ssh_credential && !selected.login_accounts?.length)}
+                    onClick={() => setSshInspectModalMachines([selected])}
+                  >
+                    受管 SSH 巡检
+                  </Button>
+                </>
+              )}
               <Button
                 size="sm"
                 disabled={!canOpenMachineSSH(selected).ok}
@@ -518,7 +557,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
               >
                 文件浏览
               </Button>
-              {selected.ssh_credential && (
+              {admin && selected.ssh_credential && (
                 <Button size="sm" variant="ghost" disabled={verifyingSSH} onClick={() => void runUnbindCredential([selected.asset_id])}>
                   解绑凭据
                 </Button>
@@ -564,15 +603,19 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
           ) : selected.login_accounts?.length ? (
             <ul>{selected.login_accounts.map(login => <li className="text-sm" key={login.credential_id}>{login.username} · 已保存（历史独立保险库）</li>)}</ul>
           ) : (
-            <p className="text-sm text-muted-foreground">尚无受管 SSH 凭据绑定。点击右上角「绑定受管凭据」即可复用凭据中心的通用密钥（opaque）并支持一对多统一轮换。</p>
+            <p className="text-sm text-muted-foreground">
+              {admin
+                ? "尚无受管 SSH 凭据绑定。点击右上角「绑定受管凭据」即可复用凭据中心的通用密钥（opaque）并支持一对多统一轮换。"
+                : "当前机器尚未绑定受管 SSH 凭据，请联系管理员在机器详情页绑定。"}
+            </p>
           )}
-        </section>}
+        </section>
         <AssetNodeLinks key={selected.asset_id} machineId={selected.asset_id} session={session} open={nodesOpen} onOpenChange={(open) => {
           setNodesOpen(open)
           if (open && !admin) refresh()
         }} />
       </>}
-      {admin && machines && (screen.page === "create" || (screen.page === "edit" && selected)) && <MachineForm initialKind={kind === "vm" ? "vm" : "physical"} key={selected?.asset_id ?? ""}
+      {machines && ((admin && screen.page === "create") || (screen.page === "edit" && selected && (admin || Boolean(selected.cluster && selected.instance)))) && <MachineForm initialKind={kind === "vm" ? "vm" : "physical"} key={selected?.asset_id ?? ""}
         machine={selected} machines={machines} online={online} onCancel={() => selected ? detail(selected.asset_id) : back()}
         onReload={refresh} onSaved={(id) => { detail(id); refresh() }} />}
       {admin && (
@@ -620,9 +663,10 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
   )
 }
 
-function MachineDetail({ machine, machines, target, monitorTarget, onBack, onSelect, onEdit, origin, renderTargetAction }: {
+function MachineDetail({ machine, machines, target, monitorTarget, onBack, onSelect, onEdit, onDelete, confirmDelete, deleting, onConfirmDelete, onCancelDelete, origin, renderTargetAction }: {
   machine: Machine; machines: Machine[]; target?: Target; monitorTarget?: Target; onBack: () => void; onSelect: (id: string) => void
-  onEdit?: () => void; origin: MachinePage; renderTargetAction: RenderAssetTargetAction
+  onEdit?: () => void; onDelete?: () => void; confirmDelete?: boolean; deleting?: boolean; onConfirmDelete?: () => void; onCancelDelete?: () => void
+  origin: MachinePage; renderTargetAction: RenderAssetTargetAction
 }) {
   const host = machines.find((m) => m.kind === "physical" && m.asset_id === machine.host_asset_id)
   const children = machines.filter((m) => m.kind === "vm" && m.host_asset_id === machine.asset_id)
@@ -637,7 +681,19 @@ function MachineDetail({ machine, machines, target, monitorTarget, onBack, onSel
   const relation = (m: Machine) => <Button key={m.asset_id} size="sm" className="max-w-full whitespace-normal break-all text-left" onClick={() => onSelect(m.asset_id)}>{m.name} · {m.asset_id}</Button>
   return <div className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="break-all font-semibold">{machine.name}</h3>
-      <div className="flex flex-wrap gap-2"><Button size="sm" onClick={onBack}>返回资产列表</Button>{onEdit && <Button variant="primary" size="sm" onClick={onEdit}>编辑机器</Button>}</div></div>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" onClick={onBack}>返回资产列表</Button>
+        {onEdit && <Button variant="primary" size="sm" onClick={onEdit}>编辑机器</Button>}
+        {onDelete && !confirmDelete && <Button variant="danger-outline" size="sm" onClick={onDelete}>删除机器</Button>}
+        {confirmDelete && (
+          <>
+            <Button variant="danger" size="sm" disabled={deleting} onClick={onConfirmDelete}>
+              {deleting ? "删除中…" : "确认删除"}
+            </Button>
+            <Button variant="ghost" size="sm" disabled={deleting} onClick={onCancelDelete}>取消</Button>
+          </>
+        )}
+      </div></div>
     <dl className="grid grid-cols-2 gap-4 rounded-lg border p-4 sm:grid-cols-3 lg:grid-cols-4">{facts.map(([label, value]) => <div key={label} className="min-w-0">
       <dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 break-all text-sm">{value}</dd></div>)}</dl>
     <div className="space-y-2"><h4 className="text-sm font-medium">{machine.kind === "vm" ? "宿主物理机" : "名下虚拟机"}</h4>

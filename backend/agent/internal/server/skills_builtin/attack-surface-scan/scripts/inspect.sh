@@ -92,6 +92,16 @@ VERSION_BANNER_RE = re.compile(r"/\d+\.\d+")
 class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
     pass
 
+def site_check_id(url, taken):
+    """check.id 由站点地址派生而非序号：站点增删不会让跨次 Diff 把无关站点判成「新增 / 已恢复」。"""
+    p = urlparse(url or "")
+    base = re.sub(r"[^A-Za-z0-9._-]", "-", (p.netloc + (p.path if p.path not in ("", "/") else "")).strip()).strip("-._") or "site"
+    cid, n = "surface.site." + base, 2
+    while cid in taken:
+        cid, n = "surface.site.%s-%d" % (base, n), n + 1
+    taken.add(cid)
+    return cid
+
 def fetch_http(url, timeout=6.0):
     t0 = time.time()
     req = urllib.request.Request(url, headers={"User-Agent": "DoOps-SurfaceScan/1.0 (read-only low-speed)"})
@@ -198,7 +208,9 @@ if not urls:
         "detail": "请先在目标资产目录登记 website 站点（支持 http/https）",
     })
 else:
+    taken_site_ids = set()
     for idx, u in enumerate(urls, 1):
+        site_id = site_check_id(u, taken_site_ids)
         if requests_sent >= MAX_REQUEST_BUDGET:
             coverage_gaps.append({
                 "module": "request-budget",
@@ -231,7 +243,7 @@ else:
                 "recommendation": "检查站点进程、反向代理、TLS 证书与防火墙可达性。",
                 "priority": "P1",
             })
-            checks.append({"id": f"surface.site.{idx}", "name": f"暴露面基线 {safe_u}", "category": "security", "status": "critical", "value": "不可达", "detail": root_res["error"]})
+            checks.append({"id": site_id, "name": f"暴露面基线 {safe_u}", "category": "security", "status": "critical", "value": "不可达", "detail": root_res["error"]})
             continue
 
         site_missing = 0
@@ -332,7 +344,7 @@ else:
             "status": site_status,
         })
         checks.append({
-            "id": f"surface.site.{idx}",
+            "id": site_id,
             "name": f"暴露面基线 {safe_u}",
             "category": "security",
             "status": site_status,

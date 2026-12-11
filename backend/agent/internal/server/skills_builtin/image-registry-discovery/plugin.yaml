@@ -118,7 +118,6 @@ ui:
           label: 严重/高危漏洞
           unit: "项"
           warn_threshold: 1
-          crit_threshold: 20
     - type: resource_table
       title: Harbor 项目概览
       source_key: projects
@@ -166,6 +165,13 @@ ui:
           kind: number
     - type: checks_table
       title: 发现与扫描核查明细
+    - type: trend_series
+      title: 镜像资产与高危漏洞趋势
+      metric_keys:
+        - image_repositories_total
+        - image_tags_total
+        - image_vuln_high_total
+      range: 30d
     - type: artifact_viewer
       title: 原始发现报告
 schedule_template:

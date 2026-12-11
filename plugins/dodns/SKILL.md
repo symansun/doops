@@ -45,3 +45,45 @@ exec_mode: auto
 5. 最后对权威节点做解析验证，确认新记录与 RPZ 行为。
 
 巡检里的 DNS-SEC-001 只在配置按上述规则判定为开放递归时记为高危。从被允许递归的内网地址探测到 RA=1，不能单独升级为高危。没有配置文件，或 ACL 名称无法展开时，记为证据不足。配置存在但什么都没写，按默认 `localnets; localhost;` 视为受限，不是开放递归。
+
+## 目的与边界
+- 查什么：BIND / Unbound 配置语法、本机 53 端口监听、权威解析延迟、开放递归（DNS-SEC-001）、AXFR 区域传输暴露、RPZ / ACL 封控策略状态与 AliDNS 托管凭据就绪态。
+- 不做什么：巡检脚本严格只读；不修改区文件或 BIND 配置，不输出 TSIG / `rndc.key` / AliDNS AccessKey Secret 明文。
+
+## 执行方式与输入
+- 通道 `script`：`scripts/inspect.sh`（纯 Python 3 零 `dig` 依赖）；受控变更经自带 MCP `mcp/server.py` 执行。
+
+## 检查项
+
+| id | 名称 | 通过 | 告警 | 严重 | 无法采集时 |
+|---|---|---|---|---|---|
+| `dns.python3` | 采集依赖 | 不出现 | 缺少 `python3` | — | `metrics[]` 为空 |
+| `dns.local.listeners` | 本机 DNS 监听 | 正常监听 | 未检测到监听或不可读 | — | — |
+| `dns.bind.checkconf` | BIND 配置校验 | `named-checkconf` 退出 0 | — | 校验失败 | 未安装 BIND 时跳过 |
+| `dns.unbound.checkconf` | Unbound 配置校验 | `unbound-checkconf` 退出 0 | — | 校验失败 | 未安装 Unbound 时跳过 |
+| `dns.resolution.scope` | 解析范围与延迟 | 全部域名解析正常 | 未配置待测域名或延迟偏高 | 解析失败 | 未配置时说明缺口 |
+| `dns.security.open_recursion` | 开放递归检测 | 受限或禁用 | 证据不足 | 配置允许开放递归 | — |
+| `dns.security.axfr` | AXFR 暴露检测 | 拒绝未授权传输 | — | 允许未授权 AXFR | — |
+| `dns.security.blocking_policy` | RPZ / ACL 封控策略 | 策略有效且语法合法 | 未启用或待核查 | 策略语法错误 | — |
+| `dns.alidns.credential` | AliDNS 凭据就绪态 | 已注入或无需使用 | 缺少托管凭据 | — | 不回显密钥 |
+
+## 指标
+
+| key | 单位 | 含义 | 页面位置 |
+|---|---|---|---|
+| `dns_risk_total` | 项 | 风险发现合计 | KPI、趋势 |
+| `dns_zones_total` | 个 | 巡检域名 / Zone 数量 | KPI |
+| `dns_query_failed` | 个 | 解析失败数 | KPI、趋势 |
+| `dns_latency_max_ms` | ms | 最大解析延迟 | KPI、分布图、趋势 |
+| `dns_open_recursion` | 处 | 开放递归风险数 | KPI |
+| `dns_axfr_exposed` | 处 | AXFR 暴露数 | KPI |
+| `dns_blocklist_rules` | 条 | RPZ / ACL 封控规则数 | KPI、趋势 |
+
+## 输出契约
+先 Markdown 摘要，再**一个** ```json 代码块，顶层包含 `target`、`status`、`summary`、`collected_at`、`metrics[]`、`checks[]`、`findings[]`、`resources[]`、`charts[]`、`coverage_gaps[]`。
+
+## 失败与降级
+缺 `python3` 只输出 `dns.python3`（`warning`）；缺少 `named.conf` 或无法展开 ACL 时记入 `coverage_gaps[]`，不误报为开放递归，也不补 0。
+
+## 页面呈现
+「DNS 运行态势」KPI；「DNS 风险发现与覆盖缺口」；「域名与 Zone 资产明细」；「DNS 巡检检查项」；「DNS 风险与延迟分布」；「DNS 指标历史趋势」；「完整 DNS 巡检产物」。

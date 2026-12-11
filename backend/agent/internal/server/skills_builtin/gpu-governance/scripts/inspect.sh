@@ -266,7 +266,7 @@ else:
         {"id": "gpu.memory", "name": "GPU 显存水位", "category": "infrastructure", "status": mem_st, "value": f"{mem_max:.1f}%", "threshold": f"告警 {WARN_MEM:.0f}% / 严重 {CRIT_MEM:.0f}%", "detail": f"共 {len(gpus)} 张卡，最高显存占比 {mem_max:.1f}%"},
         {"id": "gpu.temperature", "name": "GPU 温度监控", "category": "infrastructure", "status": temp_st, "value": f"{temp_max:.1f}°C", "threshold": f"告警 {WARN_TEMP:.0f}°C / 严重 {CRIT_TEMP:.0f}°C", "detail": f"最高核心温度 {temp_max:.1f}°C（探测模式：{probe_mode}）"},
         {"id": "gpu.ecc", "name": "GPU ECC 硬件健康", "category": "infrastructure", "status": ecc_st, "value": f"{ecc_total} 次", "threshold": "0 次", "detail": "未检出未纠正 ECC 错误" if ecc_total == 0 else f"发现 {ecc_total} 次未纠正 ECC 硬件错误，建议隔离排障"},
-        {"id": "gpu.anomaly", "name": "GPU 算力异常与挖矿特征", "category": "security", "status": anomaly_st, "value": anomaly_val, "threshold": "算力≥90% 且显存≤5% 或命中矿工名", "detail": anomaly_detail},
+        {"id": "gpu.anomaly", "name": "GPU 算力异常与挖矿特征", "category": "security", "status": anomaly_st, "value": anomaly_val, "threshold": "算力≥85% 且显存≤5% 或命中矿工名", "detail": anomaly_detail},
     ]
     charts = [
         {

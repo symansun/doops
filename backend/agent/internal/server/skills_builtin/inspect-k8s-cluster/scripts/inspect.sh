@@ -339,11 +339,12 @@ if nodes_doc is None and "forbidden" in err.lower():
 if nodes_doc is None and not namespace_scoped:
     payload = {
         "target": _target_identity(),
-        "status": "warning",
+        "status": "critical",
         "summary": f"无法连接 Kubernetes API：{err}",
         "collected_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "metrics": [{"key": "k8s_nodes_total", "label": "节点总数", "value": 0, "unit": "", "status": "warning"}],
-        "checks": [{"id": "k8s.apiserver", "name": "Kubernetes API 连通性", "category": "availability", "status": "warning", "value": "unreachable", "detail": err}],
+        # API 不可达时拿不到任何真实数值：不输出指标，避免趋势曲线把「采不到」画成「节点数降为 0」。
+        "metrics": [],
+        "checks": [{"id": "k8s.apiserver", "name": "Kubernetes API 连通性", "category": "availability", "status": "critical", "value": "unreachable", "detail": err}],
     }
     finish(payload)
     emit(["## Kubernetes 集群巡检", "", "- 无法连接集群 API：`%s`" % err], payload)

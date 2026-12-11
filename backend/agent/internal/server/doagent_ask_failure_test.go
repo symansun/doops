@@ -42,6 +42,14 @@ func TestAskToolFailuresReachGatewayAudit(t *testing.T) {
 			{"bad", "Bash", "failed", "command_failed"},
 			{"good", "Bash", "completed", ""},
 		}, nil},
+		{"read-path-denied-then-bash-recovers", "completed", "end_turn", "success", "", []call{
+			{"probe1", "Read", "failed", "path_denied"},
+			{"probe2", "Read", "failed", "path_denied"},
+			{"bash", "Bash", "completed", ""},
+		}, nil},
+		{"read-path-denied-without-recovery", "completed", "end_turn", "error", askToolFailed, []call{
+			{"probe1", "Read", "failed", "path_denied"},
+		}, []string{"probe1"}},
 		{"timeout", "completed", "end_turn", "timeout", askToolTimeout, []call{
 			{"bash", "Bash", "failed", "tool_timeout"}, {"retry", "Bash", "completed", ""},
 		}, []string{"bash"}},

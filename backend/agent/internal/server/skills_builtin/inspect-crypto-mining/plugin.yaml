@@ -47,3 +47,20 @@ ui:
       title: 风险明细
     - type: checks_table
       title: 只读扫描明细
+    - type: charts
+      title: 风险分类分布
+    - type: trend_series
+      title: 挖矿与主机安全风险趋势
+      metric_keys:
+        - crypto_risk_total
+        - crypto_mining_suspects
+        - crypto_proxy_suspects
+        - crypto_pending_updates
+      range: 7d
+    - type: artifact_viewer
+      title: 完整挖矿安全巡检报告
+schedule_template:
+  name: 挖矿行为安全定时巡检
+  description: 每小时只读扫描挖矿进程、异常临时进程、代理线索、SSH 基线与待更新补丁
+  interval_seconds: 3600
+  scope_mode: all_online

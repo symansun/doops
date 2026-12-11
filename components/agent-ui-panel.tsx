@@ -159,17 +159,8 @@ export function AgentUiPanel({
       ...(composerPrefill ? { prefill: composerPrefill, onPrefillApplied: onComposerPrefillApplied } : {}),
       references: resourceReferences,
       referenceButton: true,
-      toolbarActions: () => [
-        {
-          key: "dispatch-task",
-          label: "向 Agent 派发任务（@资源）",
-          icon: <ListTodo aria-hidden="true" className="size-4" />,
-          disabled: busy,
-          onSelect: () => setTaskDialogOpen(true),
-        },
-      ],
     }),
-    [composerPrefill, onComposerPrefillApplied, resourceReferences, busy],
+    [composerPrefill, onComposerPrefillApplied, resourceReferences],
   )
   const [workspaceArtifacts, setWorkspaceArtifacts] = useState<AgentArtifactItem[]>([])
   const [workspaceError, setWorkspaceError] = useState("")
@@ -635,7 +626,7 @@ export function AgentUiPanel({
             icon={splitMode}
             disabled={busy}
             onClick={() => setTaskDialogOpen(true)}
-            title="选择 @资源 向单台或多台 Agent 派发任务"
+            title="输入运维意图，由 Agent 自动圈选资源并派发任务"
             type="button"
           >
             <ListTodo aria-hidden="true" className="size-3.5" />

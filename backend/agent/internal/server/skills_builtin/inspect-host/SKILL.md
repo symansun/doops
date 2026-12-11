@@ -7,28 +7,76 @@ exec_mode: auto
 
 # 主机资源与安全基线巡检 Skill
 
-## 执行方式
-本 Skill 统一承载两种明确采集方式：Agent 本机通过 `scripts/inspect.sh` 采集，受管 SSH 主机通过 `doops_ssh` 只读检查。SSH 通道未授权或目标不可达时，结果必须写入 `checks[]` 的 `managed_ssh_channel`，状态使用 `warning` 或 `critical`，`metrics[]` 保持为空，不得伪造资源数值。两种采集方式必须使用相同的 `metrics[]`、`checks[]`、`charts[]` 和主机资源明细字段。受管 SSH 采集还必须在结果中写入 `transport: managed_ssh` 和 `ssh.channel_status`，本机采集写入 `transport: local_agent`。
+## 目的与边界
+- 查什么：一台主机的资源水位（CPU / 内存 / 磁盘 / 磁盘 I/O / 网卡 / GPU）、运行状态（uptime / 进程 / 僵尸进程）、时钟同步，以及内核与账户安全基线。
+- 不做什么：严格只读；不修改任何配置，不终止进程，不读取凭据，不输出进程完整命令行参数（只输出 `comm`）。
 
-### 采集通道
+## 执行方式与输入
+- 通道 `script`：目标 Agent 经受审计的 `doops_shell` 执行 `scripts/inspect.sh`，采集阶段不依赖模型。
+- 受管 SSH 主机：用 `doops_ssh` 执行同口径只读命令，输出 `transport: managed_ssh` 与 `ssh.channel_status`；本机输出 `transport: local_agent`。一次运行只选一个通道，不得把本机结果当作 SSH 目标结果。SSH 不可用时只写 `managed_ssh_channel` 检查项（`warning` 或 `critical`），`metrics[]` 保持为空。
+- AI 深度诊断：附加提示词时先运行脚本取真实数据，再分析。
 
-- **Agent 本机**：执行 `scripts/inspect.sh`，用于已连接 Agent 的主机定时巡检。
-- **受管 SSH**：在已授权的 SSH 目标上使用 `doops_ssh` 执行同口径只读命令。该通道只有采集到真实结果时才填写资源指标。
-- 两种通道属于同一产品和结果契约。一次运行只选择一个通道，不同时执行两次，也不把本机结果当作 SSH 目标结果。
-- Skill 由目标 Agent 的 doagent 加载本目录后执行，输出标准 Markdown + JSON（含 `metrics[]`、`checks[]`、`charts[]`）。
-- **AI 深度诊断**：附加自然语言提示词或选择「AI 驱动」时，`do-agent` 先运行 `scripts/inspect.sh` 获取真实数据，再结合上下文做根因分析。
+| 输入 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `DOOPS_INPUT_REF_EPOCH_MS` | 整数（毫秒 UTC） | 空 | 可选参考时间；提供后用于计算时钟偏差 |
 
-## 检查项与口径
-1. **运行时长与视角边界 (M1)**：读取系统 uptime，通过 `/.dockerenv`、`/proc/1/cgroup` 与 `/proc/1/cmdline` 区分「宿主机原生视角」「容器（`hostPID=true`）」与「纯容器视角（未开 `hostPID`）」。
-2. **CPU 与内存水位 (M2)**：Linux 采样 250ms `/proc/stat` 差值、1 分钟负载与 `/proc/meminfo`（`MemTotal - MemAvailable`），输出 `cpu_total_cores`、`cpu_percent`、`memory_percent` 与全部进程的 CPU/内存占用（`top_cpu_processes`/`top_mem_processes` 为按 CPU/内存排序的完整列表，仅 `comm`，不含命令行参数）。
-3. **去重磁盘存储容量**：排除伪文件系统（`tmpfs`/`devtmpfs`/`shm`/`proc`/`sysfs`），对同盘多挂载点（如 `overlay` 与底层 `/dev/vda1`）按设备与容量特征去重，防止总容量重复累加。
-4. **物理块设备磁盘 I/O 与延迟 (M6)**：读取 `/proc/diskstats`，排除虚拟设备（`loop`/`dm-`/`md`/`zram` 等）与分区计数器，统计读写次数、字节数与最高平均延迟（告警 50ms / 严重 200ms）；并以通用 `series[]` 输出每块物理盘的 IOPS、吞吐与读写延迟速率，以及 `asset_type=kernel` 的内核 CPU 核数与 Slab 内存（250ms 窗口两次采样，不可得的值不输出，不补 0）。
-5. **物理网卡吞吐 (M7)**：与 CPU 同窗 250ms 采样 `/proc/net/dev`，排除 `lo` 与虚拟桥接/容器网卡（无物理网卡时回落非 `lo` 接口），统计收发速率（`net_bytes_per_sec`）与错包/丢包增量。
-6. **NVIDIA GPU 算力与显存 (M8)**：当主机存在 `nvidia-smi` 且检出 GPU 时，采集每卡利用率、显存占比、温度、功耗与占卡计算进程短名（显存 ≥92%/98% 或温度 ≥85°C/92°C 告警/严重；单卡算力 ≥85% 且显存 ≤5% 或 ≤512 MiB 触发高算力低显存告警；命中已知挖矿进程名或非信任路径占卡升级严重），并自动追加 GPU 水位柱状图；无 GPU 节点不产生误报或伪造 0 值。
-7. **进程健康 (M3)**：统计总进程数与僵尸进程数（>5 告警）。
-8. **内核参数基线 (M4)**：只读核验 `kernel.kptr_restrict`、`kernel.dmesg_restrict`、`kernel.randomize_va_space`、`fs.protected_hardlinks`、`fs.protected_symlinks`、`net.ipv4.tcp_syncookies`。
-9. **账户基线指纹 (M5)**：只读计算 `/etc/passwd` 与 `/etc/group` 的 SHA-256 指纹（不输出敏感内容）。
-10. **时钟与 NTP 同步 (M9)**：脚本自包含只读采集本机 `chronyc`、`timedatectl`/`timesync-status`、`ntpq`/`ntpstat` 与服务存活状态（支持可选 `REF_EPOCH_MS` 参考 UTC 输入；NTP 偏移 ≥500ms/5000ms 或相对参考 UTC ≥10s/30s 时触发告警/严重）。
+## 检查项
 
-## 约束
-严格只读，不修改宿主机配置，不读取任何凭据载荷，不输出进程完整参数。
+| id | 名称 | 通过 | 告警 | 严重 | 无法采集时 |
+|---|---|---|---|---|---|
+| `runtime.python3` | 采集依赖 | 不出现 | 缺少 `python3` | — | 仅输出基础系统信息，`metrics[]` 为空 |
+| `host.uptime` | 运行与重启 (M1) | uptime ≥ 300 秒 | uptime < 300 秒 | — | 同时标注视角：宿主机原生 / 容器（`hostPID=true`）/ 纯容器视角 |
+| `host.cpu_memory` | CPU 与内存水位 (M2) | CPU < 80% 且内存 < 80% | CPU ≥ 80% 或内存 ≥ 80% | CPU ≥ 90% 或内存 ≥ 90% | 不输出对应指标 |
+| `host.disk` | 磁盘容量（按卷去重） | 最高占比 < 85% | ≥ 85% | ≥ 95% | `warning`，值「未采集」，不按 0 通过 |
+| `host.disk_dedup` | 磁盘去重不确定性 | 不出现 | 存在容量近似但无法证明同盘的挂载点对 | — | — |
+| `host.disk_io` | 磁盘 I/O 与延迟 (M6) | 最高平均延迟 < 50 ms | ≥ 50 ms | ≥ 200 ms | `warning`，写明 `/proc/diskstats` 不可读 |
+| `host.network` | 物理网卡吞吐 (M7) | 采样成功且无错包增量 | 错包 / 丢包增量 > 0 或未采集 | — | 无物理网卡时回落非 `lo` 接口并说明 |
+| `host.gpu` | NVIDIA GPU (M8) | 显存 < 92% 且温度 < 85°C | 显存 ≥ 92% 或温度 ≥ 85°C | 显存 ≥ 98% 或温度 ≥ 92°C；或命中挖矿进程名 / 非信任路径占卡 | 无 GPU：不出现该项，不输出 0 |
+| `host.processes` | 进程健康 (M3) | 僵尸进程 ≤ 5 | 僵尸进程 > 5，或 `ps` 不可用 | — | `warning`，值 `unknown`，不按 0 通过 |
+| `host.sysctl` | 内核参数合规 (M4) | 全部合规 | 任一不合规 | — | — |
+| `host.auth_baseline` | 账户文件基线 (M5) | 恒为通过 | — | — | 只输出 `/etc/passwd`、`/etc/group` 的 SHA-256 指纹，不输出内容 |
+| `host.clock_sync` | 时钟与 NTP 同步 (M9) | 偏移 < 500 ms（相对参考 UTC < 10 s） | 偏移 ≥ 500 ms（参考 ≥ 10 s） | 偏移 ≥ 5000 ms（参考 ≥ 30 s） | 读不到 `chronyc` / `timedatectl` / `ntpq` 时说明缺口 |
+
+`host.sysctl` 核验：`kernel.kptr_restrict`、`kernel.dmesg_restrict`、`kernel.randomize_va_space`、`fs.protected_hardlinks`、`fs.protected_symlinks`、`net.ipv4.tcp_syncookies`。
+
+## 指标
+
+| key | 单位 | 含义 | 页面位置 |
+|---|---|---|---|
+| `cpu_total_cores` | 核 | CPU 逻辑核数 | 完整报告 |
+| `cpu_percent` | % | CPU 使用率（250 ms `/proc/stat` 差值） | KPI、水位图、趋势 |
+| `memory_percent` | % | `(MemTotal - MemAvailable) / MemTotal` | KPI、水位图、趋势 |
+| `disk_percent` | % | 去重后最高挂载点占比 | KPI、水位图、趋势 |
+| `load_1m` | — | 1 分钟负载 | KPI、趋势 |
+| `uptime_seconds` | s | 运行时长 | 完整报告 |
+| `clock_offset_ms` | ms | 时钟偏差绝对值 | KPI |
+| `memory_total_bytes` / `memory_used_bytes` | B | 内存总量 / 已用 | 完整报告 |
+| `disk_total_bytes` / `disk_used_bytes` | B | 去重后磁盘总量 / 已用 | 完整报告 |
+| `process_count` | 个 | 进程总数 | KPI |
+| `disk_io_reads` / `disk_io_writes` | 次 | 物理盘读 / 写次数 | 完整报告 |
+| `disk_io_read_bytes` / `disk_io_write_bytes` | B | 物理盘读 / 写字节 | 完整报告 |
+| `disk_io_latency_ms` | ms | 物理盘最高平均延迟 | KPI |
+| `net_bytes_per_sec` / `net_rx_bytes_per_sec` / `net_tx_bytes_per_sec` | B/s | 物理网卡总 / 入 / 出吞吐 | 完整报告 |
+| `gpu_count` / `gpu_percent` / `gpu_memory_percent` / `gpu_temp_max_c` | 张 / % / % / °C | 仅检出 GPU 时输出 | 完整报告 |
+
+另以通用 `series[]` 输出每块物理盘的 IOPS / 吞吐 / 读写延迟速率，以及 `asset_type=kernel` 的内核 CPU 核数与 Slab 内存（250 ms 窗口两次采样；不可得不输出，不补 0）。这些曲线在「机器资源」页查看，不在本 Skill 的 KPI 里。
+
+## 输出契约
+先 Markdown 摘要，再**一个** ```json 代码块。顶层字段：`target{cluster,instance}`、`status`（`pass|warning|critical`）、`summary`、`collected_at`、`transport`、`metrics[]`（`key/label/value/unit/status`）、`checks[]`（`id/name/category/status/value/detail`）、`series[]`、`charts[]`、`mounts[]`、`top_cpu_processes[]`、`top_mem_processes[]`（后三者为完整列表，不做 top-N，不截断）。
+
+## 失败与降级
+- 缺 `python3`：输出 `runtime.python3`（`warning`），`metrics[]` 为空，不伪造数值。
+- 任一数据源读不到：该指标不输出，同时输出对应检查项 `warning` 并写明原因；不得用 0 代替。
+- 无 GPU：不输出 GPU 检查项与指标。
+
+## 页面呈现
+- 「主机核心资源态势」KPI：`cpu_percent`、`memory_percent`、`disk_percent`、`load_1m`、`process_count`、`disk_io_latency_ms`、`clock_offset_ms`。
+- 「主机资源水位分布」：CPU / 内存 / 磁盘柱状图。
+- 「磁盘挂载点与去重容量明细」：`mounts[]`。
+- 「资源与 M1–M9 安全基线核查」：全部 `checks[]`。
+- 「主机性能历史趋势」：`cpu_percent`、`memory_percent`、`disk_percent`、`load_1m`（24 小时）。
+- 「全部进程（按 CPU / 内存排序）」：`top_cpu_processes[]`、`top_mem_processes[]`。
+- 「完整主机巡检产物」：Markdown / JSON / 原文。
+
+## AI 分析规则
+只引用本次产物中的数值与检查项，不引入产物之外的事实；结论按「现象 → 证据（引用 `check.id` 与数值）→ 建议（只读排查命令）」输出；禁止执行变更。

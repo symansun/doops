@@ -29,6 +29,12 @@ export function agentErrorMessage(raw: string | null | undefined): string | null
   if (/\bsensitive_prompt_blocked\b/.test(message)) {
     return "提示词包含敏感内容，已被 Gateway 拦截。请修改提示词，或联系管理员调整敏感词规则或白名单"
   }
+  if (/^doagent_tool_failed\b/.test(message) && /\bpath_denied\b/.test(message)) {
+    return "工具读取路径受工作区沙箱限制（path_denied）：Read 仅可读取当前会话工作区文件；查看宿主机系统配置或日志请改用只读命令排查"
+  }
+  if (/^doagent_tool_failed:\s*/.test(message)) {
+    return `Agent 工具执行失败：${message.replace(/^doagent_tool_failed:\s*/, "")}`
+  }
   return message
 }
 

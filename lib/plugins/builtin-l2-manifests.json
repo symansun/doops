@@ -1033,8 +1033,7 @@
               "key": "sec_ssh_issues",
               "label": "SSH 基线缺口",
               "unit": "项",
-              "warn_threshold": 1,
-              "crit_threshold": 2
+              "warn_threshold": 1
             },
             {
               "key": "sec_pending_updates",
@@ -1252,8 +1251,7 @@
               "key": "image_vuln_high_total",
               "label": "严重/高危漏洞",
               "unit": "项",
-              "warn_threshold": 1,
-              "crit_threshold": 20
+              "warn_threshold": 1
             }
           ]
         },
@@ -1335,6 +1333,16 @@
         {
           "type": "checks_table",
           "title": "发现与扫描核查明细"
+        },
+        {
+          "type": "trend_series",
+          "title": "镜像资产与高危漏洞趋势",
+          "metric_keys": [
+            "image_repositories_total",
+            "image_tags_total",
+            "image_vuln_high_total"
+          ],
+          "range": "30d"
         },
         {
           "type": "artifact_viewer",
@@ -1454,6 +1462,37 @@
               "key": "tcp_listen_ports",
               "label": "本机 TCP 监听端口",
               "unit": "个"
+            },
+            {
+              "key": "endpoints_total",
+              "label": "探测站点数",
+              "unit": "个"
+            },
+            {
+              "key": "endpoints_unhealthy",
+              "label": "异常站点数",
+              "unit": "个",
+              "warn_threshold": 1,
+              "crit_threshold": 3
+            },
+            {
+              "key": "http_latency_max_ms",
+              "label": "站点最高响应延迟",
+              "unit": "ms",
+              "warn_threshold": 1000,
+              "crit_threshold": 5000
+            },
+            {
+              "key": "cert_min_days_left",
+              "label": "证书最短剩余天数",
+              "unit": "天"
+            },
+            {
+              "key": "app_clock_skew_max_sec",
+              "label": "HTTP 服务端最大时钟偏差",
+              "unit": "s",
+              "warn_threshold": 30,
+              "crit_threshold": 60
             }
           ]
         },
@@ -1498,6 +1537,9 @@
           "type": "trend_series",
           "title": "站点与端口趋势",
           "metric_keys": [
+            "endpoints_unhealthy",
+            "http_latency_max_ms",
+            "cert_min_days_left",
             "tcp_listen_ports"
           ],
           "range": "24h"
@@ -1636,8 +1678,8 @@
               "key": "container_max_mem_percent",
               "label": "最高容器内存占比",
               "unit": "%",
-              "warn_threshold": 85,
-              "crit_threshold": 95
+              "warn_threshold": 80,
+              "crit_threshold": 92
             }
           ]
         },
@@ -1785,8 +1827,33 @@
         {
           "type": "checks_table",
           "title": "只读扫描明细"
+        },
+        {
+          "type": "charts",
+          "title": "风险分类分布"
+        },
+        {
+          "type": "trend_series",
+          "title": "挖矿与主机安全风险趋势",
+          "metric_keys": [
+            "crypto_risk_total",
+            "crypto_mining_suspects",
+            "crypto_proxy_suspects",
+            "crypto_pending_updates"
+          ],
+          "range": "7d"
+        },
+        {
+          "type": "artifact_viewer",
+          "title": "完整挖矿安全巡检报告"
         }
       ]
+    },
+    "schedule_template": {
+      "name": "挖矿行为安全定时巡检",
+      "description": "每小时只读扫描挖矿进程、异常临时进程、代理线索、SSH 基线与待更新补丁",
+      "interval_seconds": 3600,
+      "scope_mode": "all_online"
     }
   },
   {
@@ -2092,21 +2159,21 @@
               "label": "CPU 使用率",
               "unit": "%",
               "warn_threshold": 80,
-              "crit_threshold": 95
+              "crit_threshold": 90
             },
             {
               "key": "memory_percent",
               "label": "内存使用率",
               "unit": "%",
-              "warn_threshold": 85,
-              "crit_threshold": 95
+              "warn_threshold": 80,
+              "crit_threshold": 90
             },
             {
               "key": "disk_percent",
               "label": "磁盘最高占比",
               "unit": "%",
-              "warn_threshold": 80,
-              "crit_threshold": 92
+              "warn_threshold": 85,
+              "crit_threshold": 95
             },
             {
               "key": "load_1m",
@@ -2739,8 +2806,7 @@
               "key": "upgradable_packages",
               "label": "本地待升级包",
               "unit": "个",
-              "warn_threshold": 1,
-              "crit_threshold": 30
+              "warn_threshold": 1
             }
           ]
         },
@@ -2894,8 +2960,7 @@
               "key": "proxy_open_ports",
               "label": "代理监听端口",
               "unit": "个",
-              "warn_threshold": 1,
-              "crit_threshold": 2
+              "warn_threshold": 1
             },
             {
               "key": "proxy_env_count",
@@ -3202,6 +3267,17 @@
         {
           "type": "checks_table",
           "title": "挖掘覆盖度与合规检查"
+        },
+        {
+          "type": "trend_series",
+          "title": "部署组件数量变化趋势",
+          "metric_keys": [
+            "workloads_total",
+            "databases_detected",
+            "runtimes_detected",
+            "apps_detected"
+          ],
+          "range": "30d"
         },
         {
           "type": "artifact_viewer",

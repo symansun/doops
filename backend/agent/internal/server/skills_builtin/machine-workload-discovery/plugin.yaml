@@ -160,6 +160,14 @@ ui:
       title: 部署组件分类分布
     - type: checks_table
       title: 挖掘覆盖度与合规检查
+    - type: trend_series
+      title: 部署组件数量变化趋势
+      metric_keys:
+        - workloads_total
+        - databases_detected
+        - runtimes_detected
+        - apps_detected
+      range: 30d
     - type: artifact_viewer
       title: 完整部署挖掘产物
 schedule_template:

@@ -70,7 +70,6 @@ ui:
           label: 本地待升级包
           unit: "个"
           warn_threshold: 1
-          crit_threshold: 30
     - type: resource_table
       title: 核心组件版本清单
       source_key: packages

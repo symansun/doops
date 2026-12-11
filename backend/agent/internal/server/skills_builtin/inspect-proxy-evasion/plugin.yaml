@@ -72,7 +72,6 @@ ui:
           label: 代理监听端口
           unit: "个"
           warn_threshold: 1
-          crit_threshold: 2
         - key: proxy_env_count
           label: 代理环境变量
           unit: "个"

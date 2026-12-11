@@ -1,6 +1,7 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { Check, Copy, Download, SlidersHorizontal } from "lucide-react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { fetchAudit, sessionIsAdmin, type AuditEvent, type Session, type Target } from "@/lib/client"
 import { formatDateTime } from "@/lib/format"
 import {
@@ -18,7 +19,30 @@ import {
   humanizeAuditStatus,
 } from "@/lib/humanize-messages"
 import { HistoryIcon, RefreshIcon } from "./icons"
-import { Badge, Button, Card, Checkbox, EmptyState, FilterBar, Input, Select, Skeleton, StatusBanner } from "./ui"
+import {
+  Badge,
+  Button,
+  Checkbox,
+  EmptyState,
+  FilterBar,
+  Input,
+  Select,
+  Sheet,
+  SheetBody,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+  Skeleton,
+  StatusBanner,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "./ui"
 
 const PAGE_SIZE = 50
 
@@ -35,6 +59,47 @@ function duration(event: AuditEvent) {
   if (!event.started_at || !event.ended_at) return "—"
   const milliseconds = Date.parse(event.ended_at) - Date.parse(event.started_at)
   return Number.isFinite(milliseconds) && milliseconds >= 0 ? `${(milliseconds / 1000).toFixed(2)} s` : "—"
+}
+
+function statusBadgeVariant(rawStatus?: string): "success" | "warning" | "danger" {
+  if (rawStatus === "success") return "success"
+  if (["running", "executing", "accepted", "observing"].includes(rawStatus || "")) return "warning"
+  return "danger"
+}
+
+function isErrorAuditStatus(rawStatus?: string): boolean {
+  return statusBadgeVariant(rawStatus) === "danger"
+}
+
+function exportAuditCsv(events: readonly AuditEvent[]) {
+  const esc = (v: unknown) => {
+    const s = String(v ?? "")
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  }
+  const header = ["id", "started_at", "action", "status", "actor", "client_ip", "target", "duration", "command_summary", "error"]
+  const lines = [
+    header.join(","),
+    ...events.map((e) =>
+      [
+        esc(e.id),
+        esc(e.started_at || ""),
+        esc(humanizeAuditAction(e.action, { commandSummary: e.command_summary })),
+        esc(humanizeAuditStatus(e.status)),
+        esc(humanizeAuditActor(e.user_id, e.username)),
+        esc(e.client_ip || ""),
+        esc(e.cluster || e.instance ? `${e.cluster || "—"}/${e.instance || "—"}` : ""),
+        esc(duration(e)),
+        esc(e.command_summary || ""),
+        esc(e.error || ""),
+      ].join(","),
+    ),
+  ]
+  const url = URL.createObjectURL(new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8" }))
+  const a = document.createElement("a")
+  a.href = url
+  a.download = `doops-audit-${new Date().toISOString().slice(0, 10)}.csv`
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 export function AuditPanel({
@@ -57,6 +122,11 @@ export function AuditPanel({
   const [scope, setScope] = useState<AuditScope>(operationId ? "operation" : "target")
   const [action, setAction] = useState("")
   const [status, setStatus] = useState("")
+  const [quickQuery, setQuickQuery] = useState("")
+  const [onlyErrors, setOnlyErrors] = useState(false)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [selectedEvent, setSelectedEvent] = useState<AuditEvent | null>(null)
+  const [copiedId, setCopiedId] = useState<number | null>(null)
   // 输入框的草稿；按回车或点「查询」后才写入 credentialId 并发起查询。
   const [credentialInput, setCredentialInput] = useState("")
   const [credentialId, setCredentialId] = useState("")
@@ -166,12 +236,73 @@ export function AuditPanel({
     setUsernameFilter("")
     setTokenIdFilter("")
     setClientIpFilter("")
+    setSince("")
+    setUntil("")
   }
 
   useEffect(() => {
     load()
     return () => { requestId.current += 1 }
   }, [load])
+
+  const advancedFilterCount = useMemo(() => {
+    let count = 0
+    if (usernameFilter) count += 1
+    if (clientIpFilter) count += 1
+    if (tokenIdFilter) count += 1
+    if (since) count += 1
+    if (until) count += 1
+    if (!hideObserve) count += 1
+    return count
+  }, [usernameFilter, clientIpFilter, tokenIdFilter, since, until, hideObserve])
+
+  const stats = useMemo(() => {
+    let ok = 0
+    let running = 0
+    let failed = 0
+    for (const e of events) {
+      const variant = statusBadgeVariant(e.status)
+      if (variant === "success") ok += 1
+      else if (variant === "warning") running += 1
+      else failed += 1
+    }
+    return { ok, running, failed }
+  }, [events])
+
+  const visibleEvents = useMemo(() => {
+    const q = quickQuery.trim().toLowerCase()
+    return events.filter((e) => {
+      if (onlyErrors && !isErrorAuditStatus(e.status)) return false
+      if (!q) return true
+      const humanizedCmd = humanizeAuditCommand(e)
+      const haystack = [
+        String(e.id),
+        humanizeAuditAction(e.action, { commandSummary: e.command_summary }),
+        e.action || "",
+        humanizeAuditStatus(e.status),
+        humanizeAuditActor(e.user_id, e.username),
+        e.username || "",
+        e.client_ip || "",
+        e.cluster || "",
+        e.instance || "",
+        e.session || "",
+        e.correlation_id || "",
+        humanizedCmd.label,
+        e.command_summary || "",
+        e.error || "",
+      ]
+        .join(" ")
+        .toLowerCase()
+      return haystack.includes(q)
+    })
+  }, [events, onlyErrors, quickQuery])
+
+  const copySelectedJson = useCallback((event: AuditEvent) => {
+    void navigator.clipboard?.writeText(JSON.stringify(event, null, 2)).then(() => {
+      setCopiedId(event.id)
+      setTimeout(() => setCopiedId((curr) => (curr === event.id ? null : curr)), 1800)
+    })
+  }, [])
 
   return (
     <div className={embedded ? "flex flex-col gap-3" : "flex h-full flex-col"}>
@@ -184,164 +315,230 @@ export function AuditPanel({
               <Badge variant="outline" className="font-mono">{target.cluster}/{target.instance}</Badge>
             </div>
           </div>
-          <Button onClick={() => load()} disabled={loading} size="sm" className="shrink-0">
-            <RefreshIcon width={14} height={14} className={loading ? "animate-spin" : ""} /> 刷新
-          </Button>
+          <div className="flex items-center gap-2">
+            {visibleEvents.length > 0 && (
+              <Button size="sm" variant="outline" onClick={() => exportAuditCsv(visibleEvents)}>
+                <Download aria-hidden="true" className="size-3.5" />
+                导出 CSV
+              </Button>
+            )}
+            <Button onClick={() => load()} disabled={loading} size="sm" className="shrink-0">
+              <RefreshIcon width={14} height={14} className={loading ? "animate-spin" : ""} /> 刷新
+            </Button>
+          </div>
         </div>
       )}
-      <FilterBar className={embedded ? "justify-between gap-3 rounded-none border-x-0 border-t-0 bg-transparent px-0 py-2" : "justify-between gap-3 rounded-none border-x-0 border-t-0 bg-card/30 px-4 py-2.5 sm:px-6"}>
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <Select
-            value={scope}
-            onChange={(e) => setScope(e.target.value as AuditScope)}
-            scale="sm"
-            aria-label="审计范围"
-          >
-            <option value="target">该目标</option>
-            <option value="session">本会话</option>
-            <option value="self">本人跨目标</option>
-            {sessionIsAdmin(session) && <option value="global">全局（管理员）</option>}
-            <option value="credential">按凭据</option>
-            <option value="operation">按操作</option>
-          </Select>
-          {scope === "credential" && (
+      <FilterBar className={embedded ? "flex-col items-stretch gap-2.5 rounded-none border-x-0 border-t-0 bg-transparent px-0 py-2" : "flex-col items-stretch gap-2.5 rounded-none border-x-0 border-t-0 bg-card/30 px-4 py-2.5 sm:px-6"}>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              value={scope}
+              onChange={(e) => setScope(e.target.value as AuditScope)}
+              scale="sm"
+              aria-label="审计范围"
+            >
+              <option value="target">该目标</option>
+              <option value="session">本会话</option>
+              <option value="self">本人跨目标</option>
+              {sessionIsAdmin(session) && <option value="global">全局（管理员）</option>}
+              <option value="credential">按凭据</option>
+              <option value="operation">按操作</option>
+            </Select>
+            {scope === "credential" && (
+              <form
+                className="flex w-full flex-wrap items-center gap-2 sm:w-auto"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  submitCredential()
+                }}
+              >
+                <Input
+                  value={credentialInput}
+                  onChange={(e) => setCredentialInput(e.target.value)}
+                  placeholder="cred_…"
+                  spellCheck={false}
+                  scale="sm"
+                  className="w-full font-mono sm:w-64"
+                  aria-label="凭据 ID"
+                />
+                <Button type="submit" size="sm" disabled={loading}>查询</Button>
+              </form>
+            )}
+            {scope === "operation" && (
+              <form className="flex w-full flex-wrap items-center gap-2 sm:w-auto" onSubmit={(e) => {
+                e.preventDefault()
+                const next = operationInput.trim()
+                setOperationInput(next)
+                if (next === correlationId) void load()
+                else setCorrelationId(next)
+              }}>
+                <Input
+                  aria-label="操作 ID"
+                  value={operationInput}
+                  onChange={(e) => setOperationInput(e.target.value)}
+                  spellCheck={false}
+                  scale="sm"
+                  className="w-full font-mono sm:w-72"
+                  placeholder="upgrade_operation_id"
+                />
+                <Button type="submit" size="sm" disabled={loading}>查询</Button>
+              </form>
+            )}
+            <Select
+              value={action}
+              onChange={(e) => setAction(e.target.value)}
+              scale="sm"
+              aria-label="审计动作"
+            >
+              <option value="">全部动作</option>
+              {AUDIT_ACTIONS.map((item) => (
+                <option key={item} value={item}>
+                  {humanizeAuditAction(item)} ({item})
+                </option>
+              ))}
+            </Select>
+            <Select
+              value={status}
+              onChange={(e) => setStatus(e.target.value)}
+              scale="sm"
+              aria-label="审计状态"
+            >
+              <option value="">全部状态</option>
+              {AUDIT_STATUSES.map((item) => (
+                <option key={item} value={item}>
+                  {humanizeAuditStatus(item)} ({item})
+                </option>
+              ))}
+            </Select>
+            <Input
+              type="search"
+              scale="sm"
+              value={quickQuery}
+              onChange={(e) => setQuickQuery(e.target.value)}
+              placeholder="快速过滤摘要、主体、IP、错误…"
+              aria-label="快速过滤当前页审计记录"
+              className="w-52 sm:w-60"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {scope === "session" && (
+              <span className="max-w-44 truncate font-mono text-xs text-muted-foreground" title={sessionId}>
+                {sessionId}
+              </span>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant={advancedOpen || advancedFilterCount > 0 ? "primary" : "ghost"}
+              onClick={() => setAdvancedOpen((prev) => !prev)}
+            >
+              <SlidersHorizontal aria-hidden="true" className="size-3.5" />
+              高级筛选{advancedFilterCount > 0 ? ` (${advancedFilterCount})` : ""}
+            </Button>
+            {operationId && (
+              <Button onClick={() => load()} disabled={loading} size="sm">
+                <RefreshIcon width={14} height={14} className={loading ? "animate-spin" : ""} /> 刷新
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {advancedOpen && (
+          <div className="flex w-full flex-wrap items-center gap-2.5 border-t pt-2.5 text-xs text-muted-foreground">
             <form
-              className="flex w-full flex-wrap items-center gap-2 sm:w-auto"
+              className="flex flex-wrap items-center gap-2"
               onSubmit={(e) => {
                 e.preventDefault()
-                submitCredential()
+                submitSubjectFilters()
               }}
             >
               <Input
-                value={credentialInput}
-                onChange={(e) => setCredentialInput(e.target.value)}
-                placeholder="cred_…"
+                aria-label="操作用户名"
+                scale="sm"
+                value={usernameInput}
+                onChange={(e) => setUsernameInput(e.target.value)}
+                placeholder="用户名"
                 spellCheck={false}
-                className="w-full font-mono sm:w-72"
-                aria-label="凭据 ID"
+                className="w-32"
               />
-              <Button
-                type="submit"
-                disabled={loading}
-              >
-                查询
-              </Button>
+              <Input
+                aria-label="来源 IP"
+                scale="sm"
+                value={clientIpInput}
+                onChange={(e) => setClientIpInput(e.target.value)}
+                placeholder="来源 IP"
+                spellCheck={false}
+                className="w-36 font-mono"
+              />
+              <Input
+                aria-label="令牌 ID"
+                scale="sm"
+                value={tokenIdInput}
+                onChange={(e) => setTokenIdInput(e.target.value)}
+                placeholder="tok_…"
+                spellCheck={false}
+                className="w-40 font-mono"
+              />
+              <Button type="submit" size="sm" disabled={loading}>应用</Button>
+              {(usernameFilter || tokenIdFilter || clientIpFilter || usernameInput || tokenIdInput || clientIpInput || since || until) && (
+                <Button type="button" size="sm" variant="ghost" disabled={loading} onClick={clearSubjectFilters}>
+                  清空
+                </Button>
+              )}
             </form>
-          )}
-          {scope === "operation" && (
-            <form className="flex w-full flex-wrap items-center gap-2 sm:w-auto" onSubmit={(e) => {
-              e.preventDefault()
-              const next = operationInput.trim()
-              setOperationInput(next)
-              if (next === correlationId) void load()
-              else setCorrelationId(next)
-            }}>
-              <Input aria-label="操作 ID" value={operationInput} onChange={(e) => setOperationInput(e.target.value)} spellCheck={false}
-                className="w-full font-mono sm:w-80" placeholder="upgrade_operation_id" />
-              <Button type="submit" disabled={loading}>查询</Button>
-            </form>
-          )}
-          <Select
-            value={action}
-            onChange={(e) => setAction(e.target.value)}
-            scale="sm"
-            aria-label="审计动作"
-          >
-            <option value="">全部动作</option>
-            {AUDIT_ACTIONS.map((item) => (
-              <option key={item} value={item}>
-                {humanizeAuditAction(item)} ({item})
-              </option>
-            ))}
-          </Select>
-          <Select
-            value={status}
-            onChange={(e) => setStatus(e.target.value)}
-            scale="sm"
-            aria-label="审计状态"
-          >
-            <option value="">全部状态</option>
-            {AUDIT_STATUSES.map((item) => (
-              <option key={item} value={item}>
-                {humanizeAuditStatus(item)} ({item})
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div className="flex items-center gap-2">
-          {scope === "session" && (
-            <span className="break-all font-mono text-sm text-foreground">{sessionId}</span>
-          )}
-          {operationId && (
-            <Button
-              onClick={() => load()}
-              disabled={loading}
-              size="sm"
-            >
-              <RefreshIcon width={14} height={14} className={loading ? "animate-spin" : ""} /> 刷新
-            </Button>
-          )}
-        </div>
-        <div className="flex w-full flex-wrap items-center gap-3 text-sm text-muted-foreground">
-          <form
-            className="flex flex-wrap items-center gap-2"
-            onSubmit={(e) => {
-              e.preventDefault()
-              submitSubjectFilters()
-            }}
-          >
-            <Input
-              aria-label="操作用户名"
-              value={usernameInput}
-              onChange={(e) => setUsernameInput(e.target.value)}
-              placeholder="用户名"
-              spellCheck={false}
-              className="w-36"
-            />
-            <Input
-              aria-label="来源 IP"
-              value={clientIpInput}
-              onChange={(e) => setClientIpInput(e.target.value)}
-              placeholder="来源 IP"
-              spellCheck={false}
-              className="w-40 font-mono"
-            />
-            <Input
-              aria-label="令牌 ID"
-              value={tokenIdInput}
-              onChange={(e) => setTokenIdInput(e.target.value)}
-              placeholder="tok_…"
-              spellCheck={false}
-              className="w-44 font-mono"
-            />
-            <Button type="submit" size="sm" disabled={loading}>筛选</Button>
-            {(usernameFilter || tokenIdFilter || clientIpFilter || usernameInput || tokenIdInput || clientIpInput) && (
-              <Button type="button" size="sm" variant="ghost" disabled={loading} onClick={clearSubjectFilters}>
-                清空
-              </Button>
-            )}
-          </form>
-          <label className="flex min-w-0 flex-wrap items-center gap-2">开始时间<Input type="datetime-local" aria-label="开始时间" value={since} onChange={(e) => setSince(e.target.value)} /></label>
-          <label className="flex min-w-0 flex-wrap items-center gap-2">结束时间<Input type="datetime-local" aria-label="结束时间" value={until} onChange={(e) => setUntil(e.target.value)} /></label>
-          <label className="flex items-center gap-2"><Checkbox checked={!hideObserve} onChange={(e) => setHideObserve(!e.target.checked)} />显示升级进行中的轮询</label>
-        </div>
+            <label className="flex min-w-0 items-center gap-1.5">
+              <span>起</span>
+              <Input type="datetime-local" scale="sm" aria-label="开始时间" value={since} onChange={(e) => setSince(e.target.value)} />
+            </label>
+            <label className="flex min-w-0 items-center gap-1.5">
+              <span>止</span>
+              <Input type="datetime-local" scale="sm" aria-label="结束时间" value={until} onChange={(e) => setUntil(e.target.value)} />
+            </label>
+            <label className="flex cursor-pointer items-center gap-1.5">
+              <Checkbox checked={!hideObserve} onChange={(e) => setHideObserve(!e.target.checked)} />
+              <span>显示升级轮询</span>
+            </label>
+          </div>
+        )}
       </FilterBar>
 
       <div className={embedded ? "min-w-0" : "flex-1 overflow-y-auto p-4 sm:p-6"}>
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <p className="max-w-4xl text-sm leading-6 text-muted-foreground">
-            普通用户仅查看本人记录；管理员可查看全局，凭据审计另按授权范围可见。
-            {!hint && !error && (
-              <> {formatAuditPaginationSummary({ loaded: events.length, pageSize: PAGE_SIZE, hasMore, loading, loadingMore })}</>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <span>
+              {!hint && !error
+                ? formatAuditPaginationSummary({ loaded: events.length, pageSize: PAGE_SIZE, hasMore, loading, loadingMore })
+                : "普通用户仅查看本人记录；管理员可查看全局。"}
+            </span>
+            {events.length > 0 && (
+              <>
+                <Badge variant="success">成功 {stats.ok}</Badge>
+                {stats.running > 0 && <Badge variant="warning">进行中 {stats.running}</Badge>}
+                {stats.failed > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={onlyErrors ? "danger" : "danger-outline"}
+                    onClick={() => setOnlyErrors((prev) => !prev)}
+                  >
+                    {onlyErrors ? `仅看异常中 (${stats.failed}) · 点击取消` : `异常 / 失败 ${stats.failed}`}
+                  </Button>
+                )}
+              </>
             )}
-            {scope === "credential" && " 按凭据查询覆盖创建、写入版本、激活、授权、验证和吊销；部署时使用凭据、从 Secret 导入记在部署会话下，请按「该目标」或「本会话」查询。"}
-          </p>
+          </div>
           {!error && !hint && events.length > 0 && hasMore && (
-            <Button size="sm" disabled={loading} onClick={() => load(events[events.length - 1].id)}>
+            <Button size="sm" variant="outline" disabled={loading} onClick={() => load(events[events.length - 1].id)}>
               {loadingMore ? "正在加载…" : "加载更早记录"}
             </Button>
           )}
         </div>
+
+        {scope === "credential" && (
+          <StatusBanner tone="info" compact className="mb-3">
+            按凭据查询覆盖创建、写入版本、激活、授权、验证和吊销；部署时使用凭据、从 Secret 导入记在部署会话下，请按「该目标」或「本会话」查询。
+          </StatusBanner>
+        )}
         {hint && <p className="mb-3 text-sm text-muted-foreground">{hint}</p>}
         {error && (
           <StatusBanner tone="error" className="mb-3">
@@ -351,128 +548,283 @@ export function AuditPanel({
         {loading && !loadingMore && (
           <div role="status" className="mb-3 space-y-2">
             <span className="sr-only">正在查询审计记录…</span>
-            <Skeleton className="h-16 w-full" />
-            <Skeleton className="h-16 w-full" />
-            <Skeleton className="h-16 w-full" />
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
           </div>
         )}
-        {!error && !hint && events.length === 0 && !loading && (
+        {!error && !hint && visibleEvents.length === 0 && !loading && (
           <EmptyState
             icon={<HistoryIcon width={28} height={28} />}
-            title="暂无审计记录"
-            description="可切换审计范围或调整动作、状态与时间筛选条件。"
+            title={events.length > 0 ? "没有符合过滤条件的记录" : "暂无审计记录"}
+            description={events.length > 0 ? "可清空快速搜索关键词或取消「仅看异常」。" : "可切换审计范围或调整动作、状态与时间筛选条件。"}
+            action={
+              events.length > 0 ? (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setQuickQuery("")
+                    setOnlyErrors(false)
+                  }}
+                >
+                  重置本地过滤
+                </Button>
+              ) : undefined
+            }
           />
         )}
-        <ul className="flex flex-col gap-2">
-          {events.map((e) => {
+
+        {visibleEvents.length > 0 && (
+          <Table>
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className="w-36 whitespace-nowrap">时间</TableHead>
+                <TableHead className="w-20 whitespace-nowrap">状态</TableHead>
+                <TableHead className="w-32 whitespace-nowrap">动作</TableHead>
+                <TableHead>操作摘要 / 错误</TableHead>
+                <TableHead className="hidden w-36 md:table-cell">执行主体 / IP</TableHead>
+                <TableHead className="hidden w-40 lg:table-cell">目标</TableHead>
+                <TableHead className="w-20 whitespace-nowrap text-right">耗时</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {visibleEvents.map((e) => {
+                const humanizedCmd = humanizeAuditCommand(e)
+                const actionLabel = humanizeAuditAction(e.action, { commandSummary: e.command_summary })
+                const statusLabel = humanizeAuditStatus(e.status)
+                const actorLabel = humanizeAuditActor(e.user_id, e.username)
+                const hasTarget = Boolean(e.cluster || e.instance)
+                const selected = selectedEvent?.id === e.id
+
+                return (
+                  <TableRow
+                    key={e.id}
+                    onClick={() => setSelectedEvent(e)}
+                    className={`cursor-pointer ${selected ? "bg-primary/10" : ""}`}
+                  >
+                    <TableCell className="whitespace-nowrap align-top font-mono text-xs text-muted-foreground">
+                      <div>{fmtTime(e.started_at)}</div>
+                      <div className="text-2xs text-muted-foreground/75">#{e.id}</div>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap align-top">
+                      <Badge
+                        variant={statusBadgeVariant(e.status)}
+                        title={e.status ? `原始状态：${e.status}` : undefined}
+                      >
+                        {statusLabel}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="align-top">
+                      <Badge variant="outline" className="max-w-36 truncate text-foreground" title={e.action || undefined}>
+                        {actionLabel}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="max-w-md align-top">
+                      {e.command_summary ? (
+                        <div className="line-clamp-2 break-words text-xs text-foreground">
+                          {humanizedCmd.isInternal ? (
+                            <span className="font-medium">{humanizedCmd.label}</span>
+                          ) : (
+                            <span className="font-mono">{e.command_summary}</span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">—</span>
+                      )}
+                      {e.error && (
+                        <div className="mt-1 line-clamp-1 break-words text-2xs font-medium text-destructive">
+                          错误：{e.error}
+                        </div>
+                      )}
+                    </TableCell>
+                    <TableCell className="hidden align-top text-xs md:table-cell">
+                      <div className="truncate font-medium text-foreground" title={e.user_id || undefined}>
+                        {actorLabel}
+                      </div>
+                      <div className="truncate font-mono text-2xs text-muted-foreground">
+                        {e.client_ip || "—"}
+                      </div>
+                    </TableCell>
+                    <TableCell className="hidden align-top font-mono text-xs text-muted-foreground lg:table-cell">
+                      <div className="truncate" title={hasTarget ? `${e.cluster || "—"}/${e.instance || "—"}` : undefined}>
+                        {hasTarget ? `${e.cluster || "—"}/${e.instance || "—"}` : "—"}
+                      </div>
+                      {e.session && (
+                        <div className="truncate text-2xs text-muted-foreground/75" title={e.session}>
+                          {e.session}
+                        </div>
+                      )}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-right align-top font-mono text-xs text-muted-foreground">
+                      {duration(e)}
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
+            </TableBody>
+          </Table>
+        )}
+
+        {events.length > 0 && (
+          <div className="mt-4 flex justify-center">
+            {hasMore ? (
+              <Button size="sm" disabled={loading} onClick={() => load(events[events.length - 1].id)}>
+                {loadingMore ? "正在加载更早记录…" : "加载更早记录"}
+              </Button>
+            ) : (
+              <p className="text-xs text-muted-foreground">已加载全部 {events.length} 条匹配记录，没有更多数据</p>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 完整取证详情抽屉 */}
+      <Sheet open={Boolean(selectedEvent)} onOpenChange={(open) => { if (!open) setSelectedEvent(null) }}>
+        <SheetContent side="right" className="w-full max-w-xl">
+          {selectedEvent && (() => {
+            const e = selectedEvent
             const humanizedCmd = humanizeAuditCommand(e)
             const actionLabel = humanizeAuditAction(e.action, { commandSummary: e.command_summary })
             const statusLabel = humanizeAuditStatus(e.status)
             const actorLabel = humanizeAuditActor(e.user_id, e.username)
             const hasTarget = Boolean(e.cluster || e.instance)
             return (
-              <Card as="li" key={e.id} className="min-w-0 p-4">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <Badge className="px-2 py-1 text-xs text-foreground" title={e.action || undefined}>
-                    {actionLabel}
-                  </Badge>
-                  <Badge
-                    variant={
-                      e.status === "success"
-                        ? "success"
-                        : ["running", "executing", "accepted", "observing"].includes(e.status || "")
-                          ? "warning"
-                          : "danger"
-                    }
-                    className="px-2 py-1 text-xs"
-                    title={e.status ? `原始状态：${e.status}` : undefined}
-                  >
-                    {statusLabel}
-                  </Badge>
-                  <span className="ml-auto text-sm text-muted-foreground">
-                    {fmtTime(e.started_at)}
-                  </span>
-                </div>
-                <div className="mt-3 grid min-w-0 gap-x-5 gap-y-1.5 text-sm leading-6 text-muted-foreground sm:grid-cols-2">
-                  <span className="break-all"><strong className="font-medium text-foreground/80">审计 ID</strong> <span className="font-mono">{e.id}</span></span>
-                  <span><strong className="font-medium text-foreground/80">耗时</strong> {duration(e)}</span>
-                  <span className="break-all"><strong className="font-medium text-foreground/80">输入 / 输出</strong> {e.bytes_in ?? 0} / {e.bytes_out ?? 0} B</span>
-                  {e.correlation_id && (
-                    <button className="min-w-0 break-all text-left font-mono text-primary underline underline-offset-2" onClick={() => {
-                      setOperationInput(e.correlation_id!)
-                      setCorrelationId(e.correlation_id!)
-                      setScope("operation")
-                    }} title="查询本操作的审计记录">操作 {e.correlation_id}</button>
-                  )}
-                  <span className="min-w-0 break-all" title={e.user_id || undefined}>
-                    <strong className="font-medium text-foreground/80">执行主体</strong> {actorLabel}
-                    {e.username && e.user_id && e.username !== e.user_id && (
-                      <span className="ml-1.5 font-mono text-xs text-muted-foreground">({e.user_id})</span>
-                    )}
-                  </span>
-                  <span className="min-w-0 break-all">
-                    <strong className="font-medium text-foreground/80">令牌</strong>{" "}
-                    {e.token_name ? (
-                      <>
-                        <span>{e.token_name}</span>
-                        {e.token_id && <span className="ml-1.5 font-mono text-xs text-muted-foreground">({e.token_id})</span>}
-                      </>
-                    ) : (
-                      <span className="font-mono">{e.token_id || "—"}</span>
-                    )}
-                  </span>
-                  <span className="min-w-0 break-all">
-                    <strong className="font-medium text-foreground/80">来源 IP</strong>{" "}
-                    <span className="font-mono">{e.client_ip || "—"}</span>
-                  </span>
-                  <span className="min-w-0 break-all">
-                    <strong className="font-medium text-foreground/80">目标</strong>{" "}
-                    <span className="font-mono">{hasTarget ? `${e.cluster || "—"}/${e.instance || "—"}` : "—"}</span>
-                  </span>
-                  {e.session && <span className="min-w-0 break-all font-mono"><strong className="font-sans font-medium text-foreground/80">会话</strong> {e.session}</span>}
-                  {e.user_agent && (
-                    <span className="min-w-0 break-all sm:col-span-2">
-                      <strong className="font-medium text-foreground/80">客户端 UA</strong>{" "}
-                      <span className="font-mono text-xs">{e.user_agent}</span>
-                    </span>
-                  )}
-                </div>
-                {e.command_summary && (
-                  <div className="mt-3 rounded-md bg-muted/25 px-3 py-2.5 text-xs leading-6 text-foreground">
-                    {humanizedCmd.isInternal ? (
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-medium">{humanizedCmd.label}</span>
-                        <span className="font-mono text-2xs text-muted-foreground">{humanizedCmd.raw}</span>
+              <>
+                <SheetHeader>
+                  <div className="flex flex-wrap items-center gap-2 pr-8">
+                    <Badge variant="outline">{actionLabel}</Badge>
+                    <Badge variant={statusBadgeVariant(e.status)}>{statusLabel}</Badge>
+                    <span className="font-mono text-xs text-muted-foreground">#{e.id}</span>
+                  </div>
+                  <SheetTitle className="mt-1 text-base">审计取证详情</SheetTitle>
+                  <SheetDescription className="font-mono text-xs">
+                    {fmtTime(e.started_at)} · 耗时 {duration(e)}
+                  </SheetDescription>
+                </SheetHeader>
+                <SheetBody className="space-y-4">
+                  <div className="grid grid-cols-1 gap-x-4 gap-y-2 rounded-lg bg-muted/25 p-3 text-xs sm:grid-cols-2">
+                    <div className="min-w-0">
+                      <div className="text-2xs text-muted-foreground">执行主体</div>
+                      <div className="break-all font-medium text-foreground">
+                        {actorLabel}
+                        {e.username && e.user_id && e.username !== e.user_id && (
+                          <span className="ml-1 font-mono text-2xs text-muted-foreground">({e.user_id})</span>
+                        )}
                       </div>
-                    ) : (
-                      <p className="break-words font-mono">{e.command_summary}</p>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-2xs text-muted-foreground">来源 IP</div>
+                      <div className="break-all font-mono text-foreground">{e.client_ip || "—"}</div>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-2xs text-muted-foreground">目标</div>
+                      <div className="break-all font-mono text-foreground">
+                        {hasTarget ? `${e.cluster || "—"}/${e.instance || "—"}` : "—"}
+                      </div>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-2xs text-muted-foreground">令牌</div>
+                      <div className="break-all text-foreground">
+                        {e.token_name ? (
+                          <>
+                            <span>{e.token_name}</span>
+                            {e.token_id && <span className="ml-1 font-mono text-2xs text-muted-foreground">({e.token_id})</span>}
+                          </>
+                        ) : (
+                          <span className="font-mono">{e.token_id || "—"}</span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-2xs text-muted-foreground">输入 / 输出流量</div>
+                      <div className="font-mono text-foreground">{e.bytes_in ?? 0} / {e.bytes_out ?? 0} B</div>
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-2xs text-muted-foreground">会话</div>
+                      <div className="break-all font-mono text-foreground">{e.session || "—"}</div>
+                    </div>
+                    {e.correlation_id && (
+                      <div className="min-w-0 sm:col-span-2">
+                        <div className="text-2xs text-muted-foreground">关联操作 ID</div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="link"
+                          className="h-auto p-0 font-mono text-xs"
+                          onClick={() => {
+                            setOperationInput(e.correlation_id!)
+                            setCorrelationId(e.correlation_id!)
+                            setScope("operation")
+                            setSelectedEvent(null)
+                          }}
+                        >
+                          {e.correlation_id}（追踪整条操作链）
+                        </Button>
+                      </div>
+                    )}
+                    {e.user_agent && (
+                      <div className="min-w-0 sm:col-span-2">
+                        <div className="text-2xs text-muted-foreground">客户端 UA</div>
+                        <div className="break-all font-mono text-2xs text-muted-foreground">{e.user_agent}</div>
+                      </div>
                     )}
                   </div>
-                )}
-                {e.error && (
-                  <StatusBanner tone="error" className="mt-3 break-words">错误：{e.error}</StatusBanner>
-                )}
-                {e.tail && (
-                  <pre className="mt-3 max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-muted/35 p-3 font-mono text-xs leading-6 text-foreground/85">
-                    {e.tail}
-                  </pre>
-                )}
-              </Card>
+
+                  {e.command_summary && (
+                    <div className="space-y-1">
+                      <div className="text-xs font-medium text-foreground">操作内容 / 命令摘要</div>
+                      <div className="rounded-md bg-muted/30 p-3 text-xs leading-6 text-foreground">
+                        {humanizedCmd.isInternal ? (
+                          <div className="space-y-1">
+                            <div className="font-medium">{humanizedCmd.label}</div>
+                            <div className="break-all font-mono text-2xs text-muted-foreground">{humanizedCmd.raw}</div>
+                          </div>
+                        ) : (
+                          <p className="whitespace-pre-wrap break-words font-mono">{e.command_summary}</p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {e.error && (
+                    <StatusBanner tone="error" className="break-words">
+                      错误：{e.error}
+                    </StatusBanner>
+                  )}
+
+                  {e.tail && (
+                    <div className="space-y-1">
+                      <div className="text-xs font-medium text-foreground">输出尾日志</div>
+                      <pre className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-muted/35 p-3 font-mono text-xs leading-5 text-foreground/85">
+                        {e.tail}
+                      </pre>
+                    </div>
+                  )}
+                </SheetBody>
+                <SheetFooter>
+                  <Button type="button" size="sm" variant="outline" onClick={() => copySelectedJson(e)}>
+                    {copiedId === e.id ? (
+                      <>
+                        <Check aria-hidden="true" className="size-3.5 text-success" />
+                        已复制 JSON
+                      </>
+                    ) : (
+                      <>
+                        <Copy aria-hidden="true" className="size-3.5" />
+                        复制取证 JSON
+                      </>
+                    )}
+                  </Button>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setSelectedEvent(null)}>
+                    关闭
+                  </Button>
+                </SheetFooter>
+              </>
             )
-          })}
-        </ul>
-        {events.length > 0 && (
-          <div className="mt-4 flex justify-center">
-            {hasMore ? (
-              <Button disabled={loading} onClick={() => load(events[events.length - 1].id)}>
-                {loadingMore ? "正在加载更早记录…" : "加载更早记录"}
-              </Button>
-            ) : (
-              <p className="text-sm text-muted-foreground">已加载全部 {events.length} 条匹配记录，没有更多数据</p>
-            )}
-          </div>
-        )}
-      </div>
+          })()}
+        </SheetContent>
+      </Sheet>
     </div>
   )
 }

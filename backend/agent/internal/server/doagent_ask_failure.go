@@ -28,27 +28,44 @@ const (
 )
 
 var askReadOnlyTools = []string{"mcp_doops_k8s_read", "mcp_doops_web_read", "mcp_doops_kb_read", "mcp_dosql_read"}
+var askWorkspaceProbeTools = []string{"Read", "glob", "grep"}
 
 // A call that did not run or whose nonzero exit is diagnostic information is
 // corrected by a later successful call of the same tool, as correctedHelmCall
 // does for an unexecuted Helm validation failure. Covered failures: a read-only
 // MCP tool rejected at the protocol layer (mcp_error, e.g. a malformed
-// operation) and a Bash command_failed (nonzero exit). A policy-denied Bash
-// call stays a failure so the attempted blocked command remains visible.
-// Timeouts, cancellations, execution failures and other tools stay failures.
+// operation), a Bash command_failed (nonzero exit), and a workspace-sandboxed
+// Read/glob/grep path_denied or not-found probe that the model recovers from
+// in the same turn via Read/glob/grep, Bash, or a read-only MCP tool.
+// A policy-denied Bash call stays a failure so the attempted blocked command
+// remains visible. Timeouts, cancellations, execution failures and unrecovered
+// probes stay failures.
 func correctedAskFailure(traces []doagentToolTrace, index int) bool {
 	failed := traces[index]
 	if failed.terminalSequence == 0 {
 		return false
 	}
+	allowCrossToolRecovery := false
 	switch {
 	case stringSliceContains(askReadOnlyTools, failed.ToolName) && failed.ErrorCode == "mcp_error":
 	case failed.ToolName == "Bash" && failed.ErrorCode == "command_failed" && failed.policyDenial == "":
+	case stringSliceContains(askWorkspaceProbeTools, failed.ToolName) &&
+		(failed.ErrorCode == "path_denied" || failed.ErrorCode == "file_not_found" || failed.ErrorCode == "not_found"):
+		allowCrossToolRecovery = true
 	default:
 		return false
 	}
 	for _, next := range traces[index+1:] {
-		if next.sequence <= failed.terminalSequence || next.ToolName != failed.ToolName || next.Status != "completed" {
+		if next.sequence <= failed.terminalSequence || next.Status != "completed" {
+			continue
+		}
+		if allowCrossToolRecovery {
+			if next.ToolName != "Bash" &&
+				!stringSliceContains(askWorkspaceProbeTools, next.ToolName) &&
+				!stringSliceContains(askReadOnlyTools, next.ToolName) {
+				continue
+			}
+		} else if next.ToolName != failed.ToolName {
 			continue
 		}
 		var result struct {

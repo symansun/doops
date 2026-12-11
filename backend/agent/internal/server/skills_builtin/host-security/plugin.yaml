@@ -139,7 +139,6 @@ ui:
           label: SSH 基线缺口
           unit: "项"
           warn_threshold: 1
-          crit_threshold: 2
         - key: sec_pending_updates
           label: 待更新软件包
           unit: "个"

@@ -568,12 +568,14 @@ func (s *MongoGatewayStore) PostMachineInventory(ctx context.Context, auth Token
 	}
 	action := "request"
 	switch req.Action {
-	case "create", "update", "preview", "import", "bind_credential", "unbind_credential":
+	case "create", "update", "delete", "preview", "import", "bind_credential", "unbind_credential":
 		action = req.Action
 	}
 	event := AuditEvent{Action: GatewayAction("inventory:machine:" + action), Session: "machine-inventory"}.withAuth(auth)
 	if req.Machine != nil && safeMachineID(req.Machine.AssetID) {
 		event.CommandSummary = "asset_id=" + req.Machine.AssetID
+	} else if req.Action == "delete" && len(req.AssetIDs) > 0 && safeMachineID(req.AssetIDs[0]) {
+		event.CommandSummary = fmt.Sprintf("delete_count=%d first=%s", len(req.AssetIDs), req.AssetIDs[0])
 	}
 	auditID, err := s.StartAudit(event)
 	if err != nil {
@@ -586,15 +588,59 @@ func (s *MongoGatewayStore) PostMachineInventory(ctx context.Context, auth Token
 		if e != nil {
 			return e
 		}
-		if !active || !isAdmin {
-			return machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "platform administrator required"}
+		if !active {
+			return machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "active account required"}
 		}
 		if parseErr != nil {
+			if !isAdmin {
+				return machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "platform administrator required"}
+			}
 			return parseErr
+		}
+		if !isAdmin {
+			if req.Action != "update" || req.Machine == nil {
+				return machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "platform administrator required"}
+			}
+			var existingDoc struct {
+				Cluster  string `bson:"cluster"`
+				Instance string `bson:"instance"`
+			}
+			if getErr := s.Collection("inventory_machines").FindOne(txCtx, bson.D{{Key: "asset_id", Value: strings.TrimSpace(req.Machine.AssetID)}}).Decode(&existingDoc); getErr != nil {
+				return machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "target grant required to edit machine"}
+			}
+			allowedExisting, grantErr := s.userHasGrantInContext(txCtx, auth.UserID, existingDoc.Cluster, existingDoc.Instance)
+			if grantErr != nil || !allowedExisting || existingDoc.Cluster == "" || existingDoc.Instance == "" {
+				return machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "target grant required to edit machine"}
+			}
+			nextCluster := strings.TrimSpace(req.Machine.Cluster)
+			nextInstance := strings.TrimSpace(req.Machine.Instance)
+			allowedNext, grantErr := s.userHasGrantInContext(txCtx, auth.UserID, nextCluster, nextInstance)
+			if grantErr != nil || !allowedNext || nextCluster == "" || nextInstance == "" {
+				return machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "cannot reassign machine outside granted targets"}
+			}
 		}
 
 		finish := AuditFinish{Status: "success"}
 		switch {
+		case req.Action == "delete":
+			ids, normErr := normalizeDeleteMachineIDs(req.AssetIDs)
+			if normErr != nil {
+				return normErr
+			}
+			deleted := make([]string, 0, len(ids))
+			for _, id := range ids {
+				_, _ = s.Collection("inventory_machine_credentials").DeleteMany(txCtx, bson.D{{Key: "asset_id", Value: id}})
+				_, _ = s.Collection("inventory_node_links").DeleteMany(txCtx, bson.D{{Key: "machine_id", Value: id}})
+				delRes, delErr := s.Collection("inventory_machines").DeleteOne(txCtx, bson.D{{Key: "asset_id", Value: id}})
+				if delErr != nil {
+					return delErr
+				}
+				if delRes.DeletedCount > 0 {
+					deleted = append(deleted, id)
+				}
+			}
+			finish.CommandSummary = fmt.Sprintf("deleted=%d asset_ids=%s", len(deleted), strings.Join(deleted, ","))
+			result = map[string]any{"deleted": len(deleted), "asset_ids": deleted}
 		case req.Action == "bind_credential":
 			res, fin, e := s.applyMongoMachineBindCredential(txCtx, auth, req)
 			if e != nil {

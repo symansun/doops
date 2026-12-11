@@ -61,9 +61,12 @@ func runMachines(args []string, servers []Server, configErr error, out io.Writer
 	if result.Machines == nil {
 		return fmt.Errorf("invalid machine inventory response")
 	}
-	for _, m := range result.Machines {
-		if m.Tags == nil {
-			return fmt.Errorf("Gateway does not provide machine tags; upgrade it before searching")
+	for i := range result.Machines {
+		if result.Machines[i].Tags == nil {
+			if len(tags) > 0 {
+				return fmt.Errorf("Gateway does not provide machine tags; upgrade it before searching")
+			}
+			result.Machines[i].Tags = []string{}
 		}
 	}
 	return json.NewEncoder(out).Encode(result)

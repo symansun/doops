@@ -6,6 +6,27 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.135] — 2026-12-11
+
+### Added
+
+- **内置巡检 Skill 的 `SKILL.md` 统一为「可稳定执行、可稳定产出」的编写契约**：新增 [SKILL_FIRST_INSPECTION_SPEC.md](backend/docs/design/SKILL_FIRST_INSPECTION_SPEC.md) §6，规定固定章节（目的与边界 / 执行方式与输入 / 检查项 / 指标 / 输出契约 / 失败与降级 / 页面呈现 / AI 分析规则）、阈值必须带运算符与单位、`check.id` 与 `metric.key` 稳定不可含序号；14 个内置 Skill 及 `dodns` / `doemail` 插件的 `SKILL.md` 全部按脚本与 `plugin.yaml` 的真实 id、key、阈值对齐，并新增守卫测试 `TestBuiltinSkillMarkdownDocumentsContract`（脚本输出的每个静态 `check.id`、`plugin.yaml` 声明的每个指标 key 必须出现在 `SKILL.md`，改坏即失败）。
+- **补齐巡检页面维度**：`inspect-app-web` 新增 `endpoints_total` / `endpoints_unhealthy` / `http_latency_max_ms` / `cert_min_days_left` 指标与 KPI、趋势（此前整页只有 1 个 KPI）；`inspect-crypto-mining` 补齐图表、趋势、完整报告与定时模板；`image-registry-discovery` 与 `machine-workload-discovery` 补齐历史趋势。
+- **机器资产删除能力（`POST /v1/assets/machines` `action=delete`）**：后端 SQLite/MySQL 与 MongoDB 存储同步支持平台管理员受审计删除机器资产（级联清理标签、受管 SSH 凭据绑定与节点关联），前端机器详情页新增带二次确认的「删除机器」入口；同步修复 `doops machines` CLI 在未按 `--tag` 筛选时因存量机器 `tags` 为空触发的误报。
+- **业务系统与网站入口双向联动**：`website` 资源目录新增可选 `system_id`（所属业务系统）字段（零新增表/列），网站台账支持直接关联所属业务系统，业务系统详情页聚合展示名下「关联网站入口」，Agent 意图派发在命中业务系统时同步自动展开其关联网站与推荐巡检能力包。
+
+### Fixed
+
+- **修复巡检页面 KPI 色阶与检查项判定不一致，以及 check id 随站点序号漂移**：`inspect-host` 的 CPU / 内存 / 磁盘 KPI 阈值与脚本判定不同（页面 80/95、85/95、80/92，脚本 80/90、80/90、85/95）、`inspect-container-runtime` 内存阈值（页面 85/95，脚本 80/92）已对齐脚本，并去掉脚本从不判 `critical` 的 `inspect-package-vuln` / `host-security` / `inspect-proxy-evasion` / `image-registry-discovery` 的严重阈值；`gpu-governance` 的「高算力低显存」文案与实际常量 `85%` 及 `inspect-host` 统一；`inspect-app-web` 与 `attack-surface-scan` 的站点检查项 id 由 `app.http.<序号>` / `surface.site.<序号>` 改为按站点地址派生（站点增删不再让跨次 Diff 误报「新增 / 已恢复」），`inspect-app-web` 未登记站点时新增 `app.scope` 说明「0 个站点（未探活）」而不再静默；`inspect-crypto-mining` 的依赖缺失检查 id 由误用的 `sec.python3` 改为 `crypto.python3`；`inspect-k8s-cluster` 在 Kubernetes API 不可达时按规范改判 `critical`，并不再把 `k8s_nodes_total=0` 写入趋势。
+- **修复运维分析中 `Read: path_denied` 一票否决整轮对话的过度限制**：在 `doagent_ask_failure.go` 中，普通只读 `ask` 会话里 `Read`/`glob`/`grep` 触发 `path_denied` 或 `not_found` 后若同轮后续通过 `Bash`、`Read` 或只读 MCP 成功取证，视为模型已自愈而不再把整轮判死（未恢复时仍按失败上报并保留完整审计）；同步在 `skills/agent/system_prompt.md` 明确 `Read` 仅限工作区相对路径、宿主机系统路径使用只读 `Bash`，并在前端将 `doagent_tool_failed` 语义化展示而非误报为「消息发送失败」。
+- **放宽目标授权用户编辑机器与查看受管 SSH 凭据元数据权限**：后端允许对机器绑定目标 `(cluster, instance)` 持有授权的普通用户编辑该机器属性（禁止越权改绑至未授权目标），前端机器详情页同步向目标授权用户开放「编辑机器」与「机器受管 SSH 凭据」元数据区（名称、状态、端口、覆盖用户与 SSH 终端/文件浏览，严守密码/私钥永不回显明文红线）。
+- **修复多目标巡检报告页「能看到严重/告警计数却看不到具体问题」的交互缺陷**：在执行报告详情（`components/monitor-run-detail.tsx`）顶部新增「异常问题速览」卡片，直接汇总全批次全部严重/失败、告警与离线检查项（展示目标节点、具体检查项、实测值/阈值、原因与「定位产物」一键跳转）；当整批执行存在异常而当前选中目标本身正常时，自动展开「全部目标」并按严重度置顶排序（严重/失败 → 告警 → 离线 → 正常），同时将顶部 KPI 统计卡升级为可点击筛选器并新增「仅看异常目标」一键过滤。
+
+### Changed
+
+- **重构「审计记录」展示与呈现方式（`components/audit-panel.tsx`）**：由原先每条占满半屏的平铺大卡片改为高密度紧凑审计表格（单屏可扫 15+ 条核心事件：时间/ID、状态、动作、操作摘要与行内错误、执行主体/IP、目标/会话、耗时），点击任意行滑出右侧「审计取证详情」抽屉查看完整元数据（令牌、流量、客户端 UA、关联操作链一键追踪、完整命令摘要、错误与尾日志，并支持一键复制取证 JSON）；筛选区收敛为单行常用筛选项 + 关键词即时过滤 + 默认收起的「高级筛选」（用户名、来源 IP、令牌 ID、起止时间、升级轮询），并补充本页成功/异常计数条（「仅看异常」一键过滤）与 CSV 导出。
+- **重构「向 Agent 派发任务」为 Agent 模式意图驱动体验**：移除「AI 助手」输入框工具栏里与顶栏重复的「派任务」按钮；弹窗从“先填 3 步表单再派发”改为“首屏输入自然语言意图 + 快捷场景与环境筛选 → 自动生成 Agent 执行计划确认卡（自动圈选命中资产与业务系统关联资源、按元数据动态推荐 Skill、展示 Agent 运行模式与兼容提示）”，默认收起资源/目标手工微调区，移除原生 Shell 命令框与易误导的多目标截断切换；单目标默认直达 AI 助手流式执行，多目标与无本地 Agent 机器自动分别路由至并发任务与受管 SSH 巡检（`ssh_machines`），并支持平台管理员一键沉淀为定时巡检计划；同步修复全局 Skill 误将当前目标拉入跨目标派发的归属缺陷。
+
 ## [0.3.134] — 2026-12-11
 
 ### Fixed

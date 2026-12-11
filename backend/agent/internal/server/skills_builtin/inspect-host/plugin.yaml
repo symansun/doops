@@ -91,17 +91,17 @@ ui:
           label: CPU 使用率
           unit: "%"
           warn_threshold: 80
-          crit_threshold: 95
+          crit_threshold: 90
         - key: memory_percent
           label: 内存使用率
           unit: "%"
-          warn_threshold: 85
-          crit_threshold: 95
+          warn_threshold: 80
+          crit_threshold: 90
         - key: disk_percent
           label: 磁盘最高占比
           unit: "%"
-          warn_threshold: 80
-          crit_threshold: 92
+          warn_threshold: 85
+          crit_threshold: 95
         - key: load_1m
           label: 1 分钟负载
           unit: ""

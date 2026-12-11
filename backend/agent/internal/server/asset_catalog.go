@@ -259,11 +259,12 @@ func catalogStoredValuesFromJSON(raw []byte, kind string, schema *SkillPluginCat
 
 var catalogFields = map[string][]string{
 	"database":   {"engine", "host", "port", "database"},
-	"website":    {"scheme", "domain", "path"},
+	"website":    {"scheme", "domain", "path", "system_id"},
 	"image":      {"registry", "repository", "version"},
 	"repository": {"provider", "url", "default_branch", "credential_ref"},
 }
 var catalogOptionalFields = map[string]map[string]bool{
+	"website":    {"system_id": true},
 	"repository": {"credential_ref": true},
 }
 var assetLabel = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._()（）/-]{0,79}$`)
@@ -390,7 +391,11 @@ func catalogIdentity(r catalogRow) (string, bool) {
 		if (d["scheme"] != "https" && d["scheme"] != "http") || !catalogHost(d["domain"]) || err != nil || !strings.HasPrefix(d["path"], "/") || strings.HasPrefix(d["path"], "//") || u.RawQuery != "" || strings.ContainsAny(d["path"], "?#@\\%") {
 			return "", false
 		}
-		parts[1] = strings.ToLower(parts[1])
+		if sysID := d["system_id"]; sysID != "" && !safeMachineID(sysID) {
+			return "", false
+		}
+		// Deduplicate websites by canonical scheme + domain + path (independent of optional system_id).
+		parts = []string{d["scheme"], strings.ToLower(d["domain"]), d["path"]}
 	case "image":
 		host := d["registry"]
 		if strings.Contains(host, ":") {

@@ -74,6 +74,99 @@ function buildLegacyFallbackArtifact(item: MonitorRunItemRecord): Record<string,
   return out
 }
 
+const SEVERITY_RANK: Record<string, number> = {
+  critical: 0,
+  error: 0,
+  failed: 0,
+  warning: 1,
+  offline: 2,
+  skipped: 3,
+  pass: 4,
+  ok: 4,
+  success: 4,
+}
+
+function itemSeverityRank(item: MonitorRunItemRecord): number {
+  const base = SEVERITY_RANK[item.status] ?? 4
+  if (base <= 1) return base
+  let best = base
+  for (const c of item.checks ?? []) {
+    const r = SEVERITY_RANK[c.status] ?? 4
+    if (r < best) best = r
+  }
+  return best
+}
+
+function isItemAnomalous(item: MonitorRunItemRecord): boolean {
+  return itemSeverityRank(item) <= 2
+}
+
+interface AnomalyEntry {
+  key: string
+  item: MonitorRunItemRecord
+  severity: "critical" | "warning" | "offline"
+  title: string
+  detail: string
+  value?: string
+  threshold?: string
+}
+
+function collectRunAnomalies(items: readonly MonitorRunItemRecord[]): AnomalyEntry[] {
+  const entries: AnomalyEntry[] = []
+  for (const item of items) {
+    const badChecks = (item.checks ?? []).filter((c) =>
+      ["critical", "error", "failed", "warning"].includes(c.status),
+    )
+    if (badChecks.length > 0) {
+      for (const c of badChecks) {
+        const isCrit = c.status === "critical" || c.status === "error" || c.status === "failed"
+        entries.push({
+          key: `${item.id}:${c.id || c.name}`,
+          item,
+          severity: isCrit ? "critical" : "warning",
+          title: c.name || c.id || "检查项异常",
+          detail: c.detail || item.reason || "",
+          value: c.value,
+          threshold: c.threshold,
+        })
+      }
+      continue
+    }
+    if (["critical", "error", "failed", "warning", "offline"].includes(item.status)) {
+      const severity: AnomalyEntry["severity"] =
+        item.status === "offline"
+          ? "offline"
+          : item.status === "warning"
+            ? "warning"
+            : "critical"
+      entries.push({
+        key: `${item.id}:item`,
+        item,
+        severity,
+        title: item.status === "offline" ? "目标 Agent 离线" : item.asset_name || item.asset_id || "执行异常",
+        detail: item.reason || (item.status === "offline" ? "Agent 未连接 Gateway，本次跳过采集" : "请展开下方目标产物查看完整证据"),
+      })
+    }
+  }
+  entries.sort((a, b) => (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9))
+  return entries
+}
+
+function matchesStatusFilter(item: MonitorRunItemRecord, filter: string): boolean {
+  if (!filter) return true
+  if (filter === "anomalies") return isItemAnomalous(item)
+  if (filter === "critical") {
+    return (
+      ["critical", "error", "failed"].includes(item.status) ||
+      (item.checks ?? []).some((c) => ["critical", "error", "failed"].includes(c.status))
+    )
+  }
+  if (filter === "warning") {
+    return item.status === "warning" || (item.checks ?? []).some((c) => c.status === "warning")
+  }
+  return item.status === filter
+}
+
 export function MonitorRunDetailView({
   session,
   runId,
@@ -105,12 +198,14 @@ export function MonitorRunDetailView({
   const [itemStatusFilter, setItemStatusFilter] = useState("")
   const [itemStrategyFilter, setItemStrategyFilter] = useState("")
   const [showAllTargets, setShowAllTargets] = useState(false)
+  const [userPinnedScope, setUserPinnedScope] = useState(false)
   const [revision, setRevision] = useState(0)
 
   const reload = useCallback(() => setRevision((v) => v + 1), [])
 
   useEffect(() => {
     setShowAllTargets(false)
+    setUserPinnedScope(false)
     setItemStatusFilter("")
     setItemStrategyFilter("")
   }, [runId, focusTarget?.key])
@@ -141,6 +236,12 @@ export function MonitorRunDetailView({
     return map
   }, [skillBySlug])
 
+  const allAnomalies = useMemo(() => collectRunAnomalies(runDetail?.items ?? []), [runDetail])
+  const anomalousItemCount = useMemo(
+    () => (runDetail?.items ?? []).filter(isItemAnomalous).length,
+    [runDetail],
+  )
+
   const focusTargetItems = useMemo(() => {
     const items = runDetail?.items ?? []
     if (!focusTarget) return items
@@ -150,18 +251,46 @@ export function MonitorRunDetailView({
   const hasOtherTargets = Boolean(
     focusTarget && runDetail && runDetail.items.length > focusTargetItems.length,
   )
+
+  // 当整批执行存在严重/告警/离线项、而当前选中目标本身全部正常时，自动展开「全部目标」避免隐藏真实问题。
+  useEffect(() => {
+    if (userPinnedScope || !runDetail || !hasOtherTargets) return
+    const focusHasAnomaly = focusTargetItems.some(isItemAnomalous)
+    if (!focusHasAnomaly && anomalousItemCount > 0) {
+      setShowAllTargets(true)
+    }
+  }, [userPinnedScope, runDetail, hasOtherTargets, focusTargetItems, anomalousItemCount])
+
   const scopeItems =
     focusTarget && hasOtherTargets && focusTargetItems.length > 0 && !showAllTargets
       ? focusTargetItems
       : (runDetail?.items ?? [])
 
   const filteredItems = useMemo(() => {
-    return scopeItems.filter((it) => {
-      if (itemStatusFilter && it.status !== itemStatusFilter) return false
-      if (itemStrategyFilter && it.strategy !== itemStrategyFilter) return false
-      return true
-    })
+    return scopeItems
+      .filter((it) => {
+        if (!matchesStatusFilter(it, itemStatusFilter)) return false
+        if (itemStrategyFilter && it.strategy !== itemStrategyFilter) return false
+        return true
+      })
+      .sort((a, b) => itemSeverityRank(a) - itemSeverityRank(b))
   }, [scopeItems, itemStatusFilter, itemStrategyFilter])
+
+  const jumpToItem = useCallback((itemId: number) => {
+    setUserPinnedScope(true)
+    setShowAllTargets(true)
+    setItemStatusFilter("")
+    setItemStrategyFilter("")
+    setTimeout(() => {
+      document.getElementById(`run-item-${itemId}`)?.scrollIntoView({ behavior: "smooth", block: "start" })
+    }, 50)
+  }, [])
+
+  const applyKpiFilter = useCallback((nextFilter: string) => {
+    setUserPinnedScope(true)
+    setShowAllTargets(true)
+    setItemStatusFilter((prev) => (prev === nextFilter ? "" : nextFilter))
+  }, [])
 
   async function retestRun() {
     if (busy) return
@@ -278,38 +407,137 @@ export function MonitorRunDetailView({
 
               {run.summary && <p className="text-sm font-medium text-foreground">{run.summary}</p>}
               <Inline gap={2} wrap>
-                <div className="min-w-28 flex-1 rounded-md bg-muted/25 p-2.5">
+                <button
+                  type="button"
+                  onClick={() => applyKpiFilter("")}
+                  className={`min-w-28 flex-1 cursor-pointer rounded-md p-2.5 text-left transition-colors ${
+                    itemStatusFilter === "" ? "bg-muted/40 ring-1 ring-inset ring-primary/40" : "bg-muted/25 hover:bg-muted/40"
+                  }`}
+                >
                   <div className="text-2xs text-muted-foreground">目标 / 产物数</div>
                   <div className="font-mono text-base font-semibold">{run.total_targets} / {run.total_assets}</div>
-                </div>
-                <div className="min-w-28 flex-1 rounded-md bg-muted/25 p-2.5">
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyKpiFilter("pass")}
+                  className={`min-w-28 flex-1 cursor-pointer rounded-md p-2.5 text-left transition-colors ${
+                    itemStatusFilter === "pass" ? "bg-muted/40 ring-1 ring-inset ring-primary/40" : "bg-muted/25 hover:bg-muted/40"
+                  }`}
+                >
                   <div className="text-2xs text-muted-foreground">通过</div>
                   <div className="font-mono text-base font-semibold text-success">{run.passed_checks}</div>
-                </div>
-                <div className="min-w-28 flex-1 rounded-md bg-muted/25 p-2.5">
-                  <div className="text-2xs text-muted-foreground">告警</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyKpiFilter("warning")}
+                  className={`min-w-28 flex-1 cursor-pointer rounded-md p-2.5 text-left transition-colors ${
+                    itemStatusFilter === "warning" ? "bg-muted/40 ring-1 ring-inset ring-warning/60" : "bg-muted/25 hover:bg-muted/40"
+                  }`}
+                >
+                  <div className="text-2xs text-muted-foreground">告警（点击筛选）</div>
                   <div className="font-mono text-base font-semibold text-warning">{run.warning_checks}</div>
-                </div>
-                <div className="min-w-28 flex-1 rounded-md bg-muted/25 p-2.5">
-                  <div className="text-2xs text-muted-foreground">严重 / 失败</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyKpiFilter("critical")}
+                  className={`min-w-28 flex-1 cursor-pointer rounded-md p-2.5 text-left transition-colors ${
+                    itemStatusFilter === "critical" ? "bg-muted/40 ring-1 ring-inset ring-destructive/60" : "bg-muted/25 hover:bg-muted/40"
+                  }`}
+                >
+                  <div className="text-2xs text-muted-foreground">严重 / 失败（点击筛选）</div>
                   <div className="font-mono text-base font-semibold text-destructive">{run.failed_checks}</div>
-                </div>
-                <div className="min-w-28 flex-1 rounded-md bg-muted/25 p-2.5">
-                  <div className="text-2xs text-muted-foreground">离线 / 跳过</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyKpiFilter("offline")}
+                  className={`min-w-28 flex-1 cursor-pointer rounded-md p-2.5 text-left transition-colors ${
+                    itemStatusFilter === "offline" ? "bg-muted/40 ring-1 ring-inset ring-primary/40" : "bg-muted/25 hover:bg-muted/40"
+                  }`}
+                >
+                  <div className="text-2xs text-muted-foreground">离线 / 跳过（点击筛选）</div>
                   <div className="font-mono text-base font-semibold">{run.offline_targets} / {run.skipped_checks}</div>
-                </div>
+                </button>
               </Inline>
             </CardContent>
           </Card>
 
-          {(hasOtherTargets || scopeItems.length > 1) && (
+          {allAnomalies.length > 0 && (
+            <Card>
+              <CardContent className="space-y-2.5 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-semibold text-foreground">异常问题速览</h3>
+                    <Badge variant="danger">{allAnomalies.filter((a) => a.severity === "critical").length} 严重</Badge>
+                    {allAnomalies.some((a) => a.severity === "warning") && (
+                      <Badge variant="warning">{allAnomalies.filter((a) => a.severity === "warning").length} 告警</Badge>
+                    )}
+                    {allAnomalies.some((a) => a.severity === "offline") && (
+                      <Badge variant="default">{allAnomalies.filter((a) => a.severity === "offline").length} 离线</Badge>
+                    )}
+                  </div>
+                  <Button
+                    size="sm"
+                    variant={itemStatusFilter === "anomalies" ? "primary" : "outline"}
+                    onClick={() => applyKpiFilter("anomalies")}
+                  >
+                    {itemStatusFilter === "anomalies" ? "显示全部产物" : `仅看异常目标 (${anomalousItemCount})`}
+                  </Button>
+                </div>
+                <div className="divide-y">
+                  {allAnomalies.map((entry) => (
+                    <div key={entry.key} className="flex flex-wrap items-start justify-between gap-2 py-2 text-xs">
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge
+                            variant={
+                              entry.severity === "critical"
+                                ? "danger"
+                                : entry.severity === "warning"
+                                  ? "warning"
+                                  : "default"
+                            }
+                          >
+                            {entry.severity === "critical" ? "严重" : entry.severity === "warning" ? "告警" : "离线"}
+                          </Badge>
+                          <span className="font-mono font-medium text-foreground">
+                            {entry.item.cluster}/{entry.item.instance}
+                          </span>
+                          <span className="font-medium text-foreground">{entry.title}</span>
+                          {entry.value && (
+                            <span className="font-mono text-2xs text-muted-foreground">
+                              实测 {entry.value}{entry.threshold ? `（阈值 ${entry.threshold}）` : ""}
+                            </span>
+                          )}
+                        </div>
+                        {entry.detail && (
+                          <p className="whitespace-pre-wrap text-muted-foreground">{entry.detail}</p>
+                        )}
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => jumpToItem(entry.item.id)}
+                      >
+                        定位产物
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {(hasOtherTargets || scopeItems.length > 1 || anomalousItemCount > 0) && (
             <div className="flex flex-wrap items-center gap-2">
               {hasOtherTargets && focusTarget && focusTargetItems.length > 0 && (
                 <div className="flex items-center gap-1.5" role="group" aria-label="产物目标筛选">
                   <button
                     type="button"
                     aria-pressed={!showAllTargets}
-                    onClick={() => setShowAllTargets(false)}
+                    onClick={() => {
+                      setUserPinnedScope(true)
+                      setShowAllTargets(false)
+                    }}
                     className={`rounded-md border px-2.5 py-1 text-xs transition-colors ${
                       !showAllTargets
                         ? "border-primary/60 bg-primary/15 font-medium text-primary"
@@ -321,7 +549,10 @@ export function MonitorRunDetailView({
                   <button
                     type="button"
                     aria-pressed={showAllTargets}
-                    onClick={() => setShowAllTargets(true)}
+                    onClick={() => {
+                      setUserPinnedScope(true)
+                      setShowAllTargets(true)
+                    }}
                     className={`rounded-md border px-2.5 py-1 text-xs transition-colors ${
                       showAllTargets
                         ? "border-primary/60 bg-primary/15 font-medium text-primary"
@@ -332,11 +563,12 @@ export function MonitorRunDetailView({
                   </button>
                 </div>
               )}
-              {scopeItems.length > 1 && (
+              {(scopeItems.length > 1 || itemStatusFilter !== "") && (
                 <>
                   <Select scale="sm" className="w-36" value={itemStatusFilter} onChange={(e) => setItemStatusFilter(e.target.value)}>
                     <option value="">全部状态</option>
-                    <option value="critical">严重</option>
+                    <option value="anomalies">全部异常（严重/告警/离线）</option>
+                    <option value="critical">严重 / 失败</option>
                     <option value="warning">告警</option>
                     <option value="offline">离线</option>
                     <option value="error">错误</option>
@@ -376,7 +608,7 @@ export function MonitorRunDetailView({
               const effectiveFormat = hasNativeArtifact ? it.artifact_format : "json"
 
               return (
-                <Card key={it.id}>
+                <Card key={it.id} id={`run-item-${it.id}`}>
                   <CardContent className="space-y-3 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">

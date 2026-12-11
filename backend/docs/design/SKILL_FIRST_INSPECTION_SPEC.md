@@ -323,3 +323,54 @@ Skill 是巡检能力的唯一入口，所以「这次到底跑了什么」必�
 3. 新巡检产物必须真实落盘在 `<dbDir>/artifacts/<date>/<run_id>/item_<id>/`，SQLite `monitor_run_items` 文本列为空而详情接口完整返回。
 4. 连续两次执行同一 Skill（系统或自定义）后，`GET /v1/monitor/runs/<id>` 返回准确 `diff`，`GET /v1/monitor/metrics` 返回对应时序点并在前端展示趋势图。
 5. Skill 通过真实 Gateway + Agent 的 `doops_skill_sync` 与 `doops_agent_prompt` 路径验证，全站 0 假数据、0 控制台报错、0 HTTP >= 400。
+
+---
+
+## 6. `SKILL.md` 编写契约（让 AI 读得懂、写得稳、产出稳定）
+
+`SKILL.md` 是 AI 与维护者读到的唯一说明书。脚本型 Skill 的采集由 `scripts/inspect.sh` 确定性执行，`SKILL.md` 不参与采集，但它是 AI 分析阶段（附加提示词或 `exec_mode: agent`）、AI 修改脚本、以及人工核对「这个技能到底查什么」的依据。因此 `SKILL.md` 必须与脚本、`plugin.yaml` **逐项对得上**，不得凭印象描述。
+
+### 6.1 写作规则（给 AI 与维护者）
+
+1. **一句话一个事实**，用祈使句与「必须 / 禁止」，不写形容词和愿景。
+2. **数字必须带运算符与单位**：写「内存使用率 ≥ 85% 告警、≥ 95% 严重」，不写「内存过高时告警」。
+3. **枚举写全**：`status` 只能是 `pass | warning | critical`；输入参数写明类型、默认值与取值范围。
+4. **只写脚本真实做的事**。脚本没采的不写；脚本采了但页面没展示的，在「页面呈现」写明去哪里看。
+5. **禁止编造**：采不到的值不输出该指标（不补 0、不猜测），同时必须输出一条 `warning` 检查项说明原因。
+6. **稳定标识**：`check.id` 与 `metric.key` 一旦发布不得随意改名；`id` 不能含序号、时间或随机片段（否则跨次 Diff 会把无关项判为「新增 / 已恢复」）。需要按对象展开时用对象自身标识，如 `app.http.<站点 host[/path]>`。
+7. **只读红线单列**：写明不改配置、不杀进程、不读取或输出凭据；输出前已脱敏。
+
+### 6.2 固定章节（顺序固定，标题原样）
+
+| 章节 | 必须包含 |
+|---|---|
+| `## 目的与边界` | 一句话说明查什么；列出**不做**什么（只读、不改配置、不处置） |
+| `## 执行方式与输入` | `script` / `agent` 通道；`DOOPS_INPUT_*` 输入表（名称、类型、默认值、范围）；依赖的环境变量（如 `DOOPS_INSPECT_URLS`） |
+| `## 检查项` | 表：`id \| 名称 \| 通过 \| 告警 \| 严重 \| 无法采集时`。脚本输出的**每个** `check.id` 必须原样出现；动态 id 写成 `前缀.<占位>` |
+| `## 指标` | 表：`key \| 单位 \| 含义 \| 页面位置`。`plugin.yaml` 中 KPI / 趋势引用的**每个** key 必须原样出现 |
+| `## 输出契约` | 先 Markdown 摘要，再**一个** ```json 代码块；列出顶层字段（`target`、`status`、`summary`、`collected_at`、`metrics[]`、`checks[]`、以及 `plugin.yaml` 中 `source_key` 指向的数组） |
+| `## 失败与降级` | 依赖缺失（如无 `python3`）、权限不足、对象不存在时的固定行为：输出哪条 `check`、`status` 取何值 |
+| `## 页面呈现` | 逐个列出 `plugin.yaml` 的 `views`：用户在哪个视图看到哪个维度 |
+| `## AI 分析规则` | 仅 AI 分析阶段适用：只引用本次产物中的证据；结论格式；禁止执行变更 |
+
+### 6.3 AI 驱动型 Skill（无脚本）的额外要求
+
+`inspect-database`、`asset-inventory` 没有确定性脚本，稳定性完全取决于 `SKILL.md`：必须写出**固定的 `check.id` 与 `metric.key` 清单**、每个指标的固定单位，以及「无数据时 `metrics` 留空而非补 0」。模型自行发明的 id / key 会让趋势断线、Diff 失真。
+
+### 6.4 自动化守卫
+
+`TestBuiltinSkillMarkdownDocumentsContract`（`backend/agent/internal/server/skills_builtin_markdown_contract_test.go`）对全部带脚本的内置 Skill 强制：固定章节齐全；脚本输出的每个静态 `check.id` 与 `plugin.yaml` 声明的每个指标 key 都出现在 `SKILL.md` 中。新增或改名 id / key 而不更新 `SKILL.md` 会直接失败。
+
+### 6.5 内置 Skill 核对结论（2026-12）
+
+| Skill | 核对发现 | 处理 |
+|---|---|---|
+| `inspect-app-web` | 页面只有 1 个 KPI；`app.http.<序号>` 随站点增删漂移；未登记站点时 0 端点静默「通过」 | 已改：站点派生稳定 id、新增 `app.scope`（`pass` 但显式写「0 个站点（未探活）」，避免无站点主机整体变黄）、新增 `endpoints_total` / `endpoints_unhealthy` / `http_latency_max_ms` / `cert_min_days_left` 指标与 KPI / 趋势 |
+| `inspect-crypto-mining` | 与 `host-security` 是同一脚本的**旧分叉**：特征库更少、无参数 / 矿池 / GPU 矿工检测；依赖缺失检查 id 误用 `sec.python3`；缺趋势 / 完整报告 / 定时模板 | 已改：id 改为 `crypto.python3`，补齐趋势、图表、报告、定时模板；`SKILL.md` 如实声明为精简版。**建议**：合并入 `host-security` 后下线（需单独评审，因会影响已有计划与权限绑定） |
+| `host-security` | 与 `inspect-proxy-evasion`（代理）、`inspect-package-vuln`（补丁）检测范围重叠 | 保留；`SKILL.md` 写明分工：全面体检用本包，单项深查用专项包 |
+| `gpu-governance` / `inspect-host` | `gpu-governance` 脚本文案写 `算力≥90%` 与实际常量 `85.0` 及 `inspect-host` 不一致 | 已改：统一文案与 `SKILL.md` 为 `算力 ≥ 85% 且显存 ≤ 5%（或 ≤ 512 MiB）` |
+| `inspect-package-vuln` / `inspect-proxy-evasion` | 趋势图走 `metrics[]` 即可出曲线，无需 `series[]` | 无需改代码，补全 `SKILL.md` |
+| `image-registry-discovery` / `machine-workload-discovery` | 无趋势视图，看不到数量 / 高危漏洞随时间变化 | 已补 `trend_series` |
+| `inspect-database` / `asset-inventory` | AI 驱动，无固定 id / key | `SKILL.md` 补固定清单（见 §6.3） |
+| `inspect-k8s-cluster` | 与 §2.5 不一致：API 不可达时脚本判 `warning`，且把 `k8s_nodes_total=0` 写入趋势（曲线上「采不到」被画成「节点数降为 0」） | 已改：判 `critical`，`metrics[]` 为空 |
+| `inspect-host` | 内核 Slab 只作为 `series[]` 输出，页面无 KPI | 保持；在「机器资源」页查看，`SKILL.md` 写明 |

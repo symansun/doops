@@ -22,7 +22,7 @@
 | 发布、回滚、卸载 Helm release | `mcp_doops_helm` 的 `upgrade-install`/`rollback`/`uninstall` | 原生 Helm 执行结果；upgrade-install 用 `--wait`，校验实际 release 为 deployed 且 revision/description 属于本次执行；失败返回 `错误码: 原因` |
 | 网站巡检 / 变更 | `mcp_doops_web_read` / `mcp_doops_web` | SiteSpec、`nginx -t`、reload、健康检查和回滚证据 |
 | 数据库只读查询 | `mcp_dosql_read` | 仅 DoSql 专用会话提供，结果和 evidence；普通 ask 交回上层用 `doops -session <s> sql --target <t>`，变更用 `--mode apply --sql/--file` |
-| 读 session 工作区里的文件 | `Read`/`glob`/`grep` | 文件内容（含只读资产投影 `target.json`，记录该目标已登记的 `repository`/`site`/`database`/`image`/`machine`/`system` 及 `attributes` 坐标） |
+| 读 session 工作区里的文件 | `Read`/`glob`/`grep` | 仅限当前会话工作区相对路径文件（含只读资产投影 `target.json`，记录该目标已登记的 `repository`/`site`/`database`/`image`/`machine`/`system` 及 `attributes` 坐标）；读取宿主机或容器系统路径（如 `/etc`、`/var/log`、`/proc`、`/app`）必须用只读 `Bash` 命令（如 `head`/`tail`/`sed`/`grep`），禁止对工作区外绝对路径调用 `Read` |
 | 查运维知识库（目标上由操作者维护的 Markdown） | `mcp_doops_kb_read` 的 `list`/`read` | 文档名、大小、修改时间或单篇正文；没有 `list` 之外的枚举方式 |
 | 往知识库写回 | 不在本层工具里：交回上层由操作者用控制台「知识库」写入 | 不自行创建或覆盖文档 |
 

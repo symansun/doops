@@ -73,6 +73,27 @@ ui:
         - key: tcp_listen_ports
           label: 本机 TCP 监听端口
           unit: "个"
+        - key: endpoints_total
+          label: 探测站点数
+          unit: "个"
+        - key: endpoints_unhealthy
+          label: 异常站点数
+          unit: "个"
+          warn_threshold: 1
+          crit_threshold: 3
+        - key: http_latency_max_ms
+          label: 站点最高响应延迟
+          unit: "ms"
+          warn_threshold: 1000
+          crit_threshold: 5000
+        - key: cert_min_days_left
+          label: 证书最短剩余天数
+          unit: "天"
+        - key: app_clock_skew_max_sec
+          label: HTTP 服务端最大时钟偏差
+          unit: "s"
+          warn_threshold: 30
+          crit_threshold: 60
     - type: resource_table
       title: 网站目录 HTTP/TLS 探活明细
       source_key: endpoints
@@ -98,6 +119,9 @@ ui:
     - type: trend_series
       title: 站点与端口趋势
       metric_keys:
+        - endpoints_unhealthy
+        - http_latency_max_ms
+        - cert_min_days_left
         - tcp_listen_ports
       range: 24h
     - type: artifact_viewer

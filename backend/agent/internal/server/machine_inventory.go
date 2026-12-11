@@ -88,9 +88,12 @@ func readInventoryRequest(w http.ResponseWriter, r *http.Request) (machineInvent
 		if req.Machine != nil || req.CSV != nil || req.PreviewToken != nil || req.Scope != nil || req.ExpectedRevision != nil {
 			return req, machineBadRequest("invalid_inventory_request", "unexpected field for bind_credential")
 		}
-	case "unbind_credential", "verify_ssh":
+	case "unbind_credential", "verify_ssh", "delete":
 		if req.Machine != nil || req.CSV != nil || req.PreviewToken != nil || req.Scope != nil || req.ExpectedRevision != nil || req.CredentialID != "" || req.SSHPort != nil || req.Username != nil || req.Cluster != nil || req.Instance != nil {
 			return req, machineBadRequest("invalid_inventory_request", "unexpected field for "+req.Action)
+		}
+		if req.Action == "delete" && len(req.AssetIDs) == 0 {
+			return req, machineBadRequest("invalid_inventory_request", "delete requires asset_ids")
 		}
 	default:
 		return machineInventoryRequest{}, machineBadRequest("invalid_inventory_request", "unsupported inventory action")
@@ -392,12 +395,14 @@ func (s *GatewayStore) postMachineInventory(ctx context.Context, auth TokenAuth,
 	// Action is from the decoder's allowlist. Invalid payloads get a fixed label.
 	action := "request"
 	switch req.Action {
-	case "create", "update", "preview", "import", "bind_credential", "unbind_credential":
+	case "create", "update", "delete", "preview", "import", "bind_credential", "unbind_credential":
 		action = req.Action
 	}
 	event := AuditEvent{Action: GatewayAction("inventory:machine:" + action), Session: "machine-inventory"}.withAuth(auth)
 	if req.Machine != nil && safeMachineID(req.Machine.AssetID) {
 		event.CommandSummary = "asset_id=" + req.Machine.AssetID
+	} else if req.Action == "delete" && len(req.AssetIDs) > 0 && safeMachineID(req.AssetIDs[0]) {
+		event.CommandSummary = fmt.Sprintf("delete_count=%d first=%s", len(req.AssetIDs), req.AssetIDs[0])
 	}
 	auditID, err := s.StartAudit(event)
 	if err != nil {
@@ -428,15 +433,45 @@ func (s *GatewayStore) applyMachineInventory(ctx context.Context, auth TokenAuth
 	if _, err = tx.Exec(`UPDATE audit_events SET status='executing' WHERE id=? AND status='running'`, auditID); err != nil {
 		return nil, err
 	}
-	if err := requireInventoryAdmin(tx, auth); err != nil {
+	actor, err := resolveInventoryActor(ctx, tx, auth)
+	if err != nil {
 		return nil, err
 	}
+	if !actor.active {
+		return nil, machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "active account required"}
+	}
 	if parseErr != nil {
+		if !actor.isAdmin {
+			return nil, machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "platform administrator required"}
+		}
 		return nil, parseErr
+	}
+	if !actor.isAdmin {
+		if req.Action != "update" || req.Machine == nil {
+			return nil, machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "platform administrator required"}
+		}
+		existing, getErr := getInventoryMachine(tx, strings.TrimSpace(req.Machine.AssetID))
+		if getErr != nil {
+			return nil, machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "target grant required to edit machine"}
+		}
+		if !hasSQLTargetGrant(tx, actor.userID, existing.Cluster, existing.Instance) {
+			return nil, machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "target grant required to edit machine"}
+		}
+		nextCluster := strings.TrimSpace(req.Machine.Cluster)
+		nextInstance := strings.TrimSpace(req.Machine.Instance)
+		if !hasSQLTargetGrant(tx, actor.userID, nextCluster, nextInstance) {
+			return nil, machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "cannot reassign machine outside granted targets"}
+		}
 	}
 	var result any
 	finish := AuditFinish{Status: "success"}
-	if req.Action == "bind_credential" {
+	if req.Action == "delete" {
+		res, fin, err := applySQLMachineDelete(tx, req.AssetIDs)
+		if err != nil {
+			return nil, err
+		}
+		result, finish = res, fin
+	} else if req.Action == "bind_credential" {
 		res, fin, err := s.applyMachineBindCredential(tx, auth, req)
 		if err != nil {
 			return nil, err
@@ -479,4 +514,75 @@ func (s *GatewayStore) applyMachineInventory(ctx context.Context, auth TokenAuth
 		return nil, err
 	}
 	return result, nil
+}
+
+func hasSQLTargetGrant(tx *sql.Tx, userID, cluster, instance string) bool {
+	if strings.TrimSpace(userID) == "" || strings.TrimSpace(cluster) == "" || strings.TrimSpace(instance) == "" {
+		return false
+	}
+	var hit int
+	err := tx.QueryRow(
+		`SELECT 1 FROM grants WHERE user_id=? AND cluster IN ('*',?) AND instance IN ('*',?) LIMIT 1`,
+		userID, cluster, instance,
+	).Scan(&hit)
+	return err == nil && hit == 1
+}
+
+func normalizeDeleteMachineIDs(raw []string) ([]string, error) {
+	if len(raw) == 0 || len(raw) > 100 {
+		return nil, machineBadRequest("invalid_asset_ids", "delete requires between 1 and 100 asset_ids")
+	}
+	seen := make(map[string]struct{}, len(raw))
+	ids := make([]string, 0, len(raw))
+	for _, item := range raw {
+		id := strings.TrimSpace(item)
+		if !safeMachineID(id) {
+			return nil, machineBadRequest("invalid_asset_id", "invalid machine asset_id")
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+func applySQLMachineDelete(tx *sql.Tx, rawIDs []string) (any, AuditFinish, error) {
+	ids, err := normalizeDeleteMachineIDs(rawIDs)
+	if err != nil {
+		return nil, AuditFinish{}, err
+	}
+	deleted := make([]string, 0, len(ids))
+	for _, id := range ids {
+		for _, table := range []string{
+			"inventory_machine_tags",
+			"inventory_machine_credentials",
+			"inventory_machine_login_accounts",
+			"inventory_node_links",
+		} {
+			var exists bool
+			if tx.QueryRow(gatewayTableExistsSQL(gatewayDialect()), table).Scan(&exists) == nil && exists {
+				col := "asset_id"
+				if table == "inventory_node_links" {
+					col = "machine_id"
+				}
+				if _, execErr := tx.Exec("DELETE FROM "+table+" WHERE "+col+"=?", id); execErr != nil {
+					return nil, AuditFinish{}, execErr
+				}
+			}
+		}
+		res, execErr := tx.Exec(`DELETE FROM inventory_machines WHERE asset_id=?`, id)
+		if execErr != nil {
+			return nil, AuditFinish{}, execErr
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			deleted = append(deleted, id)
+		}
+	}
+	finish := AuditFinish{
+		Status:         "success",
+		CommandSummary: fmt.Sprintf("deleted=%d asset_ids=%s", len(deleted), strings.Join(deleted, ",")),
+	}
+	return map[string]any{"deleted": len(deleted), "asset_ids": deleted}, finish, nil
 }

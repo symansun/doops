@@ -34,6 +34,11 @@ export interface AgentResourceOption {
   targets: MonitorTargetRef[]
   onCurrentTarget: boolean
   skillSlug?: string
+  environment?: string
+  machineAssetId?: string
+  scopeAllTargets?: boolean
+  relatedDatabases?: string[]
+  systemId?: string
 }
 
 export interface ResourceCatalogRecordLike {
@@ -243,11 +248,13 @@ export function buildResourceOptionsFromSnapshot(input: {
       modelText = `[引用资产:数据库] ${parts.join(" | ")}`
       manifestCoveredNames.add(`database:${name}`)
     } else if (kind === "website") {
-      description = [addr, env ? `环境:${env}` : ""].filter(Boolean).join(" · ")
+      const sysId = cleanField(details.system_id)
+      description = [addr, env ? `环境:${env}` : "", sysId ? `系统:${sysId}` : ""].filter(Boolean).join(" · ")
       const parts = [
         `名称=${name}`,
         addr ? `地址=${addr}` : "",
         env ? `环境=${env}` : "",
+        sysId ? `所属业务系统=${sysId}` : "",
         targets.length ? `归属=${targetRefKey(targets[0])}` : "",
       ].filter(Boolean)
       modelText = `[引用资产:网站] ${parts.join(" | ")}`
@@ -276,6 +283,8 @@ export function buildResourceOptionsFromSnapshot(input: {
       searchText: `${RESOURCE_KIND_ALIASES[kind]} ${name} ${row.id} ${env} ${description} ${targets.map(targetRefKey).join(" ")}`.toLowerCase(),
       targets,
       onCurrentTarget,
+      ...(env ? { environment: env } : {}),
+      ...(kind === "website" && cleanField(details.system_id) ? { systemId: cleanField(details.system_id) } : {}),
     })
   }
 
@@ -307,6 +316,7 @@ export function buildResourceOptionsFromSnapshot(input: {
       searchText: `${RESOURCE_KIND_ALIASES.machine} ${name} ${m.asset_id} ${addr} ${tags.join(" ")} ${targets.map(targetRefKey).join(" ")}`.toLowerCase(),
       targets,
       onCurrentTarget,
+      machineAssetId: m.asset_id,
     })
   }
 
@@ -332,6 +342,9 @@ export function buildResourceOptionsFromSnapshot(input: {
       depSummary ? `部署=${depSummary}` : "",
     ].filter(Boolean)
     manifestCoveredNames.add(`system:${name}`)
+    const relatedDatabases = Array.from(
+      new Set(deps.map((d) => cleanField(d.database)).filter(Boolean)),
+    )
     push({
       id: `asset:system:${sys.asset_id}`,
       resourceKind: "system",
@@ -344,6 +357,7 @@ export function buildResourceOptionsFromSnapshot(input: {
       searchText: `${RESOURCE_KIND_ALIASES.system} ${name} ${sys.asset_id} ${owner} ${depSummary} ${targets.map(targetRefKey).join(" ")}`.toLowerCase(),
       targets,
       onCurrentTarget,
+      ...(relatedDatabases.length > 0 ? { relatedDatabases } : {}),
     })
   }
 
@@ -363,6 +377,7 @@ export function buildResourceOptionsFromSnapshot(input: {
       targets.length ? `归属=${targets.map(targetRefKey).join(",")}` : "",
     ].filter(Boolean)
     manifestCoveredNames.add(`cluster:${name}`)
+    const clEnv = cleanField(cl.environment)
     push({
       id: `asset:cluster:${cl.asset_id}`,
       resourceKind: "cluster",
@@ -372,9 +387,10 @@ export function buildResourceOptionsFromSnapshot(input: {
       description: description || cl.asset_id,
       sourceLabel: sourceLabelForTargets(targets, currentTarget),
       modelText: `[引用资产:K8s集群] ${parts.join(" | ")}`,
-      searchText: `${RESOURCE_KIND_ALIASES.cluster} ${name} ${cl.asset_id} ${nsNames.join(" ")} ${targets.map(targetRefKey).join(" ")}`.toLowerCase(),
+      searchText: `${RESOURCE_KIND_ALIASES.cluster} ${name} ${cl.asset_id} ${clEnv} ${nsNames.join(" ")} ${targets.map(targetRefKey).join(" ")}`.toLowerCase(),
       targets,
       onCurrentTarget,
+      ...(clEnv ? { environment: clEnv } : {}),
     })
   }
 
@@ -415,6 +431,9 @@ export function buildResourceOptionsFromSnapshot(input: {
     if (!allowed) continue
     const name = cleanField(skill.name) || skill.slug
     const desc = cleanField(skill.description)
+    const skillTargets = mode === "all"
+      ? []
+      : dedupeTargets((skill.target_bindings ?? []).map((b) => ({ cluster: b.cluster, instance: b.instance })))
     push({
       id: `skill:${skill.slug}`,
       resourceKind: "skill",
@@ -425,9 +444,10 @@ export function buildResourceOptionsFromSnapshot(input: {
       sourceLabel: mode === "all" ? "全部 Agent" : "已挂载",
       modelText: `[调用 Skill] slug=${skill.slug} | 名称=${name}`,
       searchText: `${RESOURCE_KIND_ALIASES.skill} ${name} ${skill.slug} ${desc} ${skill.category}`.toLowerCase(),
-      targets: [currentTarget],
+      targets: skillTargets,
       onCurrentTarget: true,
       skillSlug: skill.slug,
+      ...(mode === "all" ? { scopeAllTargets: true } : {}),
     })
   }
 
@@ -539,15 +559,22 @@ export function resolveDispatchTargets(
   matchedOnline: Target[]
   matchedOffline: Target[]
   unboundResources: AgentResourceOption[]
+  sshMachineIds: string[]
 } {
   const byKey = new Map(allTargets.map((t) => [`${t.cluster}/${t.instance}`, t]))
   const onlineMap = new Map<string, Target>()
   const offlineMap = new Map<string, Target>()
   const unboundResources: AgentResourceOption[] = []
+  const sshMachineIdSet = new Set<string>()
 
   for (const res of selectedResources) {
+    if (res.scopeAllTargets) continue
     if (res.targets.length === 0) {
-      unboundResources.push(res)
+      if (res.resourceKind === "machine" && res.machineAssetId) {
+        sshMachineIdSet.add(res.machineAssetId)
+      } else {
+        unboundResources.push(res)
+      }
       continue
     }
     for (const ref of res.targets) {
@@ -568,7 +595,7 @@ export function resolveDispatchTargets(
     }
   }
 
-  if (onlineMap.size === 0 && fallbackTarget && fallbackTarget.status !== "offline") {
+  if (onlineMap.size === 0 && sshMachineIdSet.size === 0 && fallbackTarget && fallbackTarget.status !== "offline") {
     onlineMap.set(targetRefKey(fallbackTarget), fallbackTarget)
   }
 
@@ -576,6 +603,307 @@ export function resolveDispatchTargets(
     matchedOnline: Array.from(onlineMap.values()),
     matchedOffline: Array.from(offlineMap.values()),
     unboundResources,
+    sshMachineIds: Array.from(sshMachineIdSet),
+  }
+}
+
+export interface PlannedResourceMatch {
+  option: AgentResourceOption
+  reason: string
+}
+
+export interface RecommendedSkillPlan {
+  slug: string
+  name: string
+  reason: string
+}
+
+export type DispatchExecutionRoute = "single_target_chat" | "multi_target_run" | "ssh_batch" | "blocked"
+
+export interface AgentDispatchPlan {
+  route: DispatchExecutionRoute
+  matchedResources: PlannedResourceMatch[]
+  recommendedSkills: RecommendedSkillPlan[]
+  activeSkillSlugs: string[]
+  activeTargets: Target[]
+  matchedOffline: Target[]
+  unboundResources: AgentResourceOption[]
+  sshMachineIds: string[]
+  warnings: string[]
+}
+
+const INTENT_KIND_SIGNALS: Array<{ kind: AgentResourceKind; pattern: RegExp; label: string }> = [
+  { kind: "website", pattern: /网站|站点|域名|证书|tls|ssl|https|安全头|门户|攻击面|web/i, label: "网站" },
+  { kind: "cluster", pattern: /集群|k8s|kubernetes|pod|命名空间|namespace|工作负载|deployment|节点/i, label: "集群" },
+  { kind: "database", pattern: /数据库|mysql|postgres|postgresql|mongo|redis|sql|慢查询|连通性|库表/i, label: "数据库" },
+  { kind: "machine", pattern: /主机|机器|服务器|宿主机|cpu|内存|磁盘|负载|ssh|基线|漏洞|cve/i, label: "机器" },
+  { kind: "repository", pattern: /仓库|代码|git|分支|源码|repo/i, label: "代码仓库" },
+  { kind: "image", pattern: /镜像|容器|registry|harbor|docker|oci/i, label: "镜像" },
+  { kind: "system", pattern: /业务系统|系统|应用/i, label: "业务系统" },
+]
+
+function targetSupportsCluster(t: Target): boolean {
+  const mode = (t.mode || "").trim().toLowerCase()
+  return mode === "" || mode === "cluster" || mode === "k8s" || mode === "kubernetes" || mode === "in-cluster"
+}
+
+export function extractCatalogEnvironments(catalog: readonly AgentResourceOption[]): string[] {
+  const seen = new Set<string>()
+  for (const item of catalog) {
+    if (item.environment) seen.add(item.environment)
+  }
+  return Array.from(seen)
+}
+
+export interface IntentSuggestion {
+  label: string
+  intent: string
+}
+
+export function buildIntentSuggestions(catalog: readonly AgentResourceOption[]): IntentSuggestion[] {
+  const kinds = new Set(catalog.map((item) => item.resourceKind))
+  const out: IntentSuggestion[] = []
+  if (kinds.has("website")) {
+    out.push({
+      label: "排查站点证书与可用性",
+      intent: "核查网站的可用性、TLS 证书有效期与安全头风险，列出异常项与处理建议（只读）。",
+    })
+  }
+  if (kinds.has("cluster")) {
+    out.push({
+      label: "巡检 K8s 集群异常",
+      intent: "巡检集群内异常 Pod、节点健康与资源水位，输出需要关注的故障与建议（只读）。",
+    })
+  }
+  if (kinds.has("database")) {
+    out.push({
+      label: "核查数据库状态",
+      intent: "检查数据库连通性与运行状态，列出慢查询或连接异常风险（只读）。",
+    })
+  }
+  if (kinds.has("machine")) {
+    out.push({
+      label: "巡检主机负载与磁盘",
+      intent: "巡检主机 CPU、内存、磁盘水位与基础安全基线，汇总异常节点（只读）。",
+    })
+  }
+  if (kinds.has("system")) {
+    out.push({
+      label: "排查业务系统全链路",
+      intent: "核查业务系统及关联集群、数据库的当前运行状态，定位潜在瓶颈（只读）。",
+    })
+  }
+  if (out.length === 0) {
+    out.push({
+      label: "当前目标只读体检",
+      intent: "对当前目标执行一次只读健康体检，汇总核心服务状态与风险项。",
+    })
+  }
+  return out.slice(0, 4)
+}
+
+export function planAgentIntentDispatch(input: {
+  intent: string
+  catalog: readonly AgentResourceOption[]
+  targets: readonly Target[]
+  currentTarget: Target
+  environmentFilter?: string
+  addedResourceIds?: readonly string[]
+  removedResourceIds?: readonly string[]
+  manualTargetKeys?: readonly string[] | null
+  manualSkillSlugs?: readonly string[] | null
+}): AgentDispatchPlan {
+  const intent = input.intent.trim()
+  const lowerIntent = intent.toLowerCase()
+  const envFilter = (input.environmentFilter || "").trim()
+  const removedSet = new Set(input.removedResourceIds ?? [])
+  const addedSet = new Set(input.addedResourceIds ?? [])
+
+  const assets = input.catalog.filter((item) => item.resourceKind !== "skill" && item.resourceKind !== "credential")
+  const skillsBySlug = new Map<string, AgentResourceOption>()
+  for (const item of input.catalog) {
+    if (item.resourceKind === "skill" && item.skillSlug) {
+      skillsBySlug.set(item.skillSlug, item)
+    }
+  }
+  const byId = new Map(input.catalog.map((item) => [item.id, item]))
+
+  const matchedMap = new Map<string, PlannedResourceMatch>()
+  const matchedKinds = new Set<AgentResourceKind>()
+  for (const sig of INTENT_KIND_SIGNALS) {
+    if (intent && sig.pattern.test(intent)) matchedKinds.add(sig.kind)
+  }
+
+  // 1. Direct name / environment / keyword matching from user intent or environment filter.
+  if (intent || envFilter) {
+    const scored: Array<{ item: AgentResourceOption; score: number; reason: string }> = []
+    for (const item of assets) {
+      if (removedSet.has(item.id)) continue
+      if (envFilter && item.environment !== envFilter) continue
+
+      let score = 0
+      let reason = ""
+      const lowerName = item.name.toLowerCase()
+      if (lowerIntent && lowerName.length >= 2 && lowerIntent.includes(lowerName)) {
+        score += 100
+        reason = "名称命中"
+      } else if (lowerIntent && item.environment && lowerIntent.includes(item.environment.toLowerCase())) {
+        score += 70
+        reason = `环境命中：${item.environment}`
+      } else if (envFilter && item.environment === envFilter) {
+        score += 60
+        reason = `环境筛选：${envFilter}`
+      }
+
+      if (matchedKinds.has(item.resourceKind)) {
+        score += 40
+        if (!reason) reason = `类型命中：${resourceKindLabel(item.resourceKind)}`
+      }
+
+      if (score > 0) {
+        if (item.onCurrentTarget) score += 10
+        scored.push({ item, score, reason })
+      }
+    }
+    scored.sort((a, b) => b.score - a.score)
+    for (const hit of scored.slice(0, 12)) {
+      matchedMap.set(hit.item.id, { option: hit.item, reason: hit.reason })
+    }
+  }
+
+  // 2. Apply explicit manual additions (including credentials or specific assets).
+  for (const id of addedSet) {
+    if (removedSet.has(id)) continue
+    const item = byId.get(id)
+    if (!item || item.resourceKind === "skill") continue
+    if (!matchedMap.has(id)) {
+      matchedMap.set(id, { option: item, reason: "已手动补充" })
+    }
+  }
+
+  // 3. Expand matched business systems to surface their related clusters / databases.
+  const matchedSystems = Array.from(matchedMap.values())
+    .map((m) => m.option)
+    .filter((o) => o.resourceKind === "system")
+  if (matchedSystems.length > 0) {
+    const systemIds = new Set(matchedSystems.map((s) => s.id.replace(/^asset:system:/, "")))
+    const systemTargetKeys = new Set(matchedSystems.flatMap((s) => s.targets.map(targetRefKey)))
+    const systemDbNames = new Set(matchedSystems.flatMap((s) => (s.relatedDatabases ?? []).map((d) => d.toLowerCase())))
+    for (const item of assets) {
+      if (removedSet.has(item.id) || matchedMap.has(item.id)) continue
+      if (item.resourceKind === "website" && item.systemId && systemIds.has(item.systemId)) {
+        matchedMap.set(item.id, { option: item, reason: "业务系统关联网站" })
+      } else if (item.resourceKind === "cluster" && item.targets.some((t) => systemTargetKeys.has(targetRefKey(t)))) {
+        matchedMap.set(item.id, { option: item, reason: "业务系统关联集群" })
+      } else if (
+        item.resourceKind === "database" &&
+        (systemDbNames.has(item.name.toLowerCase()) ||
+          Array.from(systemDbNames).some((db) => item.searchText.includes(db)))
+      ) {
+        matchedMap.set(item.id, { option: item, reason: "业务系统关联数据库" })
+      }
+    }
+  }
+
+  const matchedResources = Array.from(matchedMap.values())
+  const selectedKinds = new Set(matchedResources.map((m) => m.option.resourceKind))
+
+  // 4. Recommend enabled skills dynamically by skill metadata (zero hardcoded builtin slugs).
+  const allEnabledSkills = Array.from(skillsBySlug.values())
+  const recommendedSkills: RecommendedSkillPlan[] = []
+  const addMatchingSkills = (matcher: RegExp, reason: string, exclude?: RegExp) => {
+    for (const skill of allEnabledSkills) {
+      const slug = skill.skillSlug
+      if (!slug || recommendedSkills.some((s) => s.slug === slug)) continue
+      if (exclude && exclude.test(skill.searchText)) continue
+      if (matcher.test(skill.searchText)) {
+        recommendedSkills.push({ slug, name: skill.name, reason })
+      }
+    }
+  }
+
+  if (selectedKinds.has("website") || matchedKinds.has("website")) {
+    addMatchingSkills(/app-web|网站|站点|证书|tls|http/i, "匹配网站可用性与 TLS 证书核查", /attack|攻击面/i)
+    if (/安全|攻击面|敏感|风险|漏洞|安全头|暴露/i.test(intent)) {
+      addMatchingSkills(/attack|surface|攻击面|安全头|暴露/i, "匹配对外暴露面与安全头扫描")
+    }
+  }
+  if (selectedKinds.has("cluster") || matchedKinds.has("cluster")) {
+    addMatchingSkills(/k8s|kubernetes|集群|pod/i, "匹配 Kubernetes 集群与工作负载巡检")
+  }
+  if (selectedKinds.has("database") || matchedKinds.has("database")) {
+    addMatchingSkills(/database|数据库|mysql|postgres|sql/i, "匹配数据库连通性与运行状态巡检")
+  }
+  if (selectedKinds.has("machine") || matchedKinds.has("machine")) {
+    addMatchingSkills(/主机|宿主机|host/i, "匹配宿主机资源水位与基础体检", /security|vuln|安全|漏洞/i)
+    if (/安全|基线|入侵|权限/i.test(intent)) {
+      addMatchingSkills(/security|安全基线|基线/i, "匹配主机安全基线检查")
+    }
+    if (/漏洞|cve|软件包|补丁/i.test(intent)) {
+      addMatchingSkills(/vuln|漏洞|cve|软件包/i, "匹配系统软件包漏洞核查")
+    }
+  }
+
+  const activeSkillSlugs = input.manualSkillSlugs !== undefined && input.manualSkillSlugs !== null
+    ? input.manualSkillSlugs.filter((slug) => skillsBySlug.has(slug))
+    : recommendedSkills.map((s) => s.slug)
+
+  // 5. Resolve online targets, offline warnings, and unbound SSH machines.
+  const resolved = resolveDispatchTargets(
+    [
+      ...matchedResources.map((m) => m.option),
+      ...activeSkillSlugs.flatMap((slug) => {
+        const s = skillsBySlug.get(slug)
+        return s ? [s] : []
+      }),
+    ],
+    input.targets,
+    input.currentTarget,
+  )
+
+  const onlineTargets = input.targets.filter((t) => t.status !== "offline")
+  const activeTargets = input.manualTargetKeys !== undefined && input.manualTargetKeys !== null
+    ? onlineTargets.filter((t) => input.manualTargetKeys!.includes(t.key))
+    : resolved.matchedOnline
+
+  // 6. Compute Agent-mode warnings (cross-target credentials, host-only vs k8s skill).
+  const warnings: string[] = []
+  const currentKey = targetRefKey(input.currentTarget)
+  const hasCredential = matchedResources.some((m) => m.option.resourceKind === "credential")
+  if (hasCredential && activeTargets.some((t) => t.key !== currentKey)) {
+    warnings.push(`所选凭据仅绑定当前目标 ${currentKey}，不会跨目标传递至其他 Agent。`)
+  }
+  const requiresClusterControlPlane =
+    selectedKinds.has("cluster") || activeSkillSlugs.some((slug) => /k8s|kubernetes|cluster/i.test(slug))
+  if (requiresClusterControlPlane) {
+    const nonClusterTargets = activeTargets.filter((t) => !targetSupportsCluster(t))
+    if (nonClusterTargets.length > 0) {
+      warnings.push(
+        `目标 ${nonClusterTargets.map((t) => `${t.cluster}/${t.instance}`).join("、")} 为主机模式 Agent，不含 K8s 集群控制面。`,
+      )
+    }
+  }
+
+  // 7. Decide canonical execution route.
+  let route: DispatchExecutionRoute = "blocked"
+  if (resolved.sshMachineIds.length > 0 && activeTargets.length === 0) {
+    route = "ssh_batch"
+  } else if (activeTargets.length > 1 || (activeTargets.length >= 1 && resolved.sshMachineIds.length > 0)) {
+    route = "multi_target_run"
+  } else if (activeTargets.length === 1) {
+    route = "single_target_chat"
+  }
+
+  return {
+    route,
+    matchedResources,
+    recommendedSkills,
+    activeSkillSlugs,
+    activeTargets,
+    matchedOffline: resolved.matchedOffline,
+    unboundResources: resolved.unboundResources,
+    sshMachineIds: resolved.sshMachineIds,
+    warnings,
   }
 }
 

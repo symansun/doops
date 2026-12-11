@@ -6,33 +6,52 @@ entrypoint: scripts/inspect.sh
 
 # 机器部署分析与自动打标 Skill
 
-## 执行形态与能力定位
-- **双轨执行**：
-  - **包内脚本**：目标 Agent 的 doagent 按本 Skill 契约加载 `scripts/inspect.sh`，基于纯 Python 3 标准库只读交叉核验操作系统、运行进程、监听端口、容器镜像、Nginx 站点配置及安全构建元数据清单，输出结构化部署清单（`workloads[]`）与符合机器台账校验规范的标签建议（`suggested_tags[]`）。
-  - **AI 深度业务语义识别（按需触发）**：针对非标准自研业务系统、内部服务代号、多进程耦合架构，可结合脚本结果做只读深入语义研判，补充业务系统名、版本与归属角色标签。
+## 目的与边界
+- 查什么：这台机器上实际部署了什么——操作系统、数据库与数据存储、语言运行时、Web 服务器与中间件、业务系统与应用——并给出符合台账规范的标签建议（`suggested_tags[]`）。
+- 不做什么：绝对只读、零凭据泄露。禁止读取 `.env`、`application.yml`、`wp-config.php`、`settings.py`、`config.php`、私钥或凭据文件；进程命令行与镜像地址中的敏感参数必须先脱敏。**不静默修改台账**：标签建议需管理员在控制台预览差异并确认后，经受审计的 `POST /v1/assets/machines`（`expected_revision` 乐观锁）写入。
+- 版本无法确认时写 `unknown`，不得编造。
 
-## 挖掘范围与版本识别口径
-1. **操作系统**：读取 `/etc/os-release` 生成 `os=<distro>-<version>`。
-2. **数据库与数据存储（含版本）**：MySQL、MariaDB、PostgreSQL、Redis/Valkey、MongoDB、Elasticsearch/OpenSearch、ClickHouse、达梦（DM）、人大金仓（Kingbase）、TiDB、OceanBase、Oracle、SQL Server、InfluxDB、Milvus、MinIO 等。版本号优先取容器镜像 Tag、本地二进制 `--version`/`-V` 或包管理器版本；无法确认时如实标为 `unknown`，绝不编造。
-3. **语言运行时（含版本）**：Java（JDK 8/11/17/21 与 JAR/Tomcat/Spring Boot）、Python（Gunicorn/Uvicorn/Celery/Django/FastAPI/Odoo/vLLM）、PHP（php-fpm/Apache/WordPress/Laravel/ThinkPHP）、Node.js（Next.js/Nuxt/NestJS/Express/PM2）、Go、.NET、Ruby、Rust。默认优先识别**正在运行或实际托管业务**的运行时，开启 `INCLUDE_INSTALLED_RUNTIMES=true` 后额外盘点已安装但未常驻的运行时。
-4. **Web 服务器与中间件（含版本）**：Nginx / OpenResty / Tengine、Apache httpd、Tomcat、Caddy、HAProxy、Traefik、Kafka、RabbitMQ、RocketMQ、NATS、EMQX、Nacos、Etcd、Zookeeper、Prometheus、Grafana、Zabbix 等。
-5. **业务系统与应用（含版本）**：
-   - 运行中 Java `-jar` 包名及 `META-INF/MANIFEST.MF`（`Implementation-Title` / `Implementation-Version` / `Spring-Boot-Version`）；
-   - Node.js `package.json`（仅取 `name`/`version` 及顶层框架依赖名）；
-   - PHP `composer.json` 与 `wp-includes/version.php`（识别 WordPress/Laravel/ThinkPHP/Drupal 等）；
-   - Python `pyproject.toml`（仅取 `name`/`version` 与主流框架名）；
-   - Nginx 虚拟主机 `server_name` / `root` / `proxy_pass` 映射、自定义 `systemd` 单元及运行中容器业务镜像（GitLab/Harbor/Jenkins/Gitea/Dify/JumpServer/Ollama/Halo 等）。
+## 执行方式与输入
+- 通道 `script`：`scripts/inspect.sh`（纯 Python 3 标准库）。附加提示词时可做「AI 深度业务系统语义识别」，只补充业务名、版本与角色标签。
 
-## 安全与打标红线（严格遵守）
-1. **绝对只读、零凭据泄露**：严禁读取 `.env`、`application.yml`、`wp-config.php`、`settings.py`、`config.php`、私钥或凭据文件；进程命令行与镜像地址中的敏感参数/口令必须先脱敏再入证据字段。
-2. **严守机器台账标签规范**：生成的 `suggested_tags[]` 必须 100% 符合 Gateway `inventory_machine_tags` 校验规则（小写、单条 ≤ 32 字符、最多 20 条、仅允许文字/数字/`.`/`-`/`_` 与单次 `key=value`，绝不含凭据类敏感词）：
-   - `role=<database|web|app|cache|mq|ai-gpu|k8s-node|monitor>`
-   - `os=<distro>-<ver>`
-   - `db=<engine>-<major.minor>`
-   - `runtime=<lang>-<major.minor>`
-   - `web=<server>-<major.minor>` / `mq=<broker>-<major.minor>`
-   - `app=<name>-<major.minor>`
-3. **确认后再写台账**：本 Skill 只产出只读挖掘证据与标签建议，**绝不静默修改** CMDB 机器台账；管理员在控制台预览差异并确认后，经既有受审计的 `POST /v1/assets/machines`（乐观锁 `expected_revision`）合并写入。
+| 输入 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `DOOPS_INPUT_SCAN_CONTAINERS` | 布尔 | `true` | 扫描运行中容器 |
+| `DOOPS_INPUT_SCAN_WEBROOTS` | 布尔 | `true` | 扫描站点与应用构建清单（`package.json` 只取 `name` / `version` 与顶层框架名，`composer.json`、`pyproject.toml`、Java `MANIFEST.MF` 同理） |
+| `DOOPS_INPUT_INCLUDE_INSTALLED_RUNTIMES` | 布尔 | `false` | 额外盘点已安装但未常驻的运行时 |
 
-## 输出格式
-输出简明 Markdown 总结并附一个完整 JSON 代码块，包含 `target`、`status`、`summary`、`metrics`、`checks`、`charts`、`workloads`、`suggested_tags`、`sites`、`coverage_gaps`。
+标签规范（必须 100% 符合 Gateway `inventory_machine_tags` 校验）：小写、单条 ≤ 32 字符、最多 20 条、仅文字 / 数字 / `.` / `-` / `_` 与单个 `key=value`，不含凭据类敏感词。可用键：`role=<database|web|app|cache|mq|ai-gpu|k8s-node|monitor>`、`os=<发行版>-<版本>`、`db=<引擎>-<major.minor>`、`runtime=<语言>-<major.minor>`、`web=<服务器>-<major.minor>`、`mq=<broker>-<major.minor>`、`app=<名称>-<major.minor>`。
+
+## 检查项
+
+| id | 名称 | 通过 | 告警 | 严重 | 无法采集时 |
+|---|---|---|---|---|---|
+| `discovery.python3` | 采集依赖 | 不出现 | 缺少 `python3` | — | `metrics[]` 为空 |
+| `discovery.os` | 操作系统识别 | 恒为通过（读取 `/etc/os-release`） | — | — | 识别不到时 `detail` 回落 `platform.platform()` |
+| `discovery.databases` | 数据库与数据存储识别 | 恒为通过，`detail` 列出名称与版本；0 个时写「未发现运行中数据库服务」 | — | — | — |
+| `discovery.runtimes` | 语言运行时识别 | 恒为通过；0 个时提示可开启 `INCLUDE_INSTALLED_RUNTIMES` | — | — | — |
+| `discovery.apps` | 业务系统与应用指纹 | 恒为通过；0 个时提示可用 AI 语义识别 | — | — | — |
+| `discovery.tags_compliance` | 机器台账标签合规校验 | 全部推荐标签通过校验，可预览并同步 | — | — | — |
+| `discovery.coverage_gaps` | 采集覆盖缺口 | 不出现 | 存在采集缺口（逐条写入 `detail` 与 `coverage_gaps[]`） | — | — |
+
+## 指标
+
+| key | 单位 | 含义 | 页面位置 |
+|---|---|---|---|
+| `workloads_total` | 项 | 已识别部署项总数 | KPI、趋势 |
+| `databases_detected` | 个 | 数据库与存储 | KPI、趋势 |
+| `runtimes_detected` | 种 | 语言运行时 | KPI、趋势 |
+| `apps_detected` | 个 | 业务系统 / 应用 | KPI、趋势 |
+| `suggested_tags_count` | 个 | 推荐标签数 | KPI |
+
+## 输出契约
+先 Markdown 摘要，再**一个** ```json 代码块。顶层字段：`target`、`status`、`summary`、`collected_at`、`metrics[]`、`checks[]`、`charts[]`（部署组件分类分布）、`workloads[]`（`name`、`version`、`category`）、`suggested_tags[]`、`sites[]`、`coverage_gaps[]`。
+
+## 失败与降级
+缺 `python3` 只输出 `discovery.python3`；任一来源读不到时写入 `coverage_gaps[]` 并让 `discovery.coverage_gaps` 为 `warning`，不把缺失当作「没有部署」。
+
+## 页面呈现
+「部署与标签挖掘概览」KPI；「已部署数据库、运行时与业务系统清单」`workloads[]`；「挖掘标签建议（可直接同步台账）」`suggested_tags[]`；「部署组件分类分布」`charts[]`；「挖掘覆盖度与合规检查」`checks[]`；「部署组件数量变化趋势」（30 天）；「完整部署挖掘产物」。
+
+## AI 分析规则
+只在脚本已识别的 `workloads[]` 基础上补充语义；新增标签必须符合上述规范；不读取配置文件，不写台账。

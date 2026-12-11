@@ -31,6 +31,7 @@ const fields: Record<ResourceKind, Field[]> = {
     ["scheme", "协议", "", ["https", "http"]],
     ["domain", "域名", "app.example.com"],
     ["path", "访问路径", "/"],
+    ["system_id", "所属业务系统（可选）", "例如 sys-edu（留空表示独立站点）", undefined, true],
   ],
   image: [
     ["registry", "镜像仓库地址", "registry.example.com"],

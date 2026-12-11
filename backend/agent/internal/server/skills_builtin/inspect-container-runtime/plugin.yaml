@@ -84,8 +84,8 @@ ui:
         - key: container_max_mem_percent
           label: 最高容器内存占比
           unit: "%"
-          warn_threshold: 85
-          crit_threshold: 95
+          warn_threshold: 80
+          crit_threshold: 92
     - type: charts
       title: 容器内存占比 Top 8
     - type: resource_table

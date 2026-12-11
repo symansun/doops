@@ -209,9 +209,35 @@ if urls:
         probed = list(pool.map(probe_endpoint, urls))
 else:
     probed = []
-for idx, ep in enumerate(probed, start=1):
+def stable_endpoint_id(url, taken):
+    """check.id 由站点地址派生而非序号：站点增删不会让跨次 Diff 把无关站点判成「新增/恢复」。"""
+    p = urlparse(url or "")
+    base = re.sub(r"[^A-Za-z0-9._-]", "-", (p.netloc + (p.path if p.path not in ("", "/") else "")).strip()).strip("-._") or "endpoint"
+    cid, n = "app.http." + base, 2
+    while cid in taken:
+        cid, n = "app.http.%s-%d" % (base, n), n + 1
+    taken.add(cid)
+    return cid
+
+taken_ids = set()
+for ep in probed:
     endpoints.append(ep)
-    checks.append({"id": f"app.http.{idx}", "name": f"HTTP 探活 {ep['url']}", "category": "availability", "status": ep["status"], "value": f"HTTP {ep['status_code']} · {ep['latency_ms']}ms" if ep["status_code"] else "失败", "detail": ep["error"] or f"安全头：{', '.join(ep['security_headers']) or '未配置'}"})
+    checks.append({"id": stable_endpoint_id(ep["url"], taken_ids), "name": f"HTTP 探活 {ep['url']}", "category": "availability", "status": ep["status"], "value": f"HTTP {ep['status_code']} · {ep['latency_ms']}ms" if ep["status_code"] else "失败", "detail": ep["error"] or f"安全头：{', '.join(ep['security_headers']) or '未配置'}"})
+
+if not urls:
+    # 未登记站点不是故障（定时巡检覆盖全部在线目标，不能让无站点的主机整体变黄），但必须显式写出「0 个站点（未探活）」，不能让 0 个端点静默等同于通过。
+    checks.append({"id": "app.scope", "name": "HTTP 探活范围", "category": "availability", "status": "pass", "value": "0 个站点（未探活）", "detail": "当前目标尚未在资产目录登记 website 站点（DOOPS_INSPECT_URLS 为空），未执行任何 HTTP/TLS 探活；请在「网站」台账登记后重试"})
+else:
+    healthy = [e for e in endpoints if e["status"] == "pass"]
+    metrics.append({"key": "endpoints_total", "label": "探测站点数", "value": len(endpoints), "unit": "个", "status": "pass"})
+    metrics.append({"key": "endpoints_unhealthy", "label": "异常站点数", "value": len(endpoints) - len(healthy), "unit": "个", "status": "pass" if len(healthy) == len(endpoints) else "warning"})
+    ok_lat = [e["latency_ms"] for e in endpoints if e["status_code"] and not e["error"]]
+    if ok_lat:
+        metrics.append({"key": "http_latency_max_ms", "label": "站点最高响应延迟", "value": max(ok_lat), "unit": "ms", "status": "pass"})
+    cert_days = [e["cert_days_left"] for e in endpoints if e.get("cert_days_left") is not None]
+    if cert_days:
+        min_cert = min(cert_days)
+        metrics.append({"key": "cert_min_days_left", "label": "证书最短剩余天数", "value": min_cert, "unit": "天", "status": "critical" if min_cert < 0 else ("warning" if min_cert < 14 else "pass")})
 
 clock_eps = [e for e in endpoints if e.get("clock_skew_sec") is not None]
 if clock_eps:
