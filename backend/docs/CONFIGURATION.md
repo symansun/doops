@@ -76,6 +76,12 @@
 | `DOOPS_ALLOWED_WS_ORIGINS` | 反向代理跨端口/多域名时配置 | 空（仅允许与请求 `Host` 同主机同端口） | 逗号分隔的来源列表，如 `https://console.example.com,https://doops.example.com:8443` | 浏览器访问 Gateway WebSocket 时的 `Origin` 白名单（非浏览器客户端不带 `Origin` 默认放行；直连 TLS 拒绝明文 `http://` 降级来源）。 |
 | `DOOPS_ALLOW_ALL_WS_ORIGINS` | 仅本地开发 | `0` | `1`（放开所有 `Origin`） | **仅限本地调试**，生产环境禁止开启。 |
 | `DOOPS_TERMINAL_AI_REDACTION` | 否 | `redact` | `redact` \| `audit` \| `off` | 控制 `POST /v1/terminal/ai` 发往上游模型的终端上下文与提问正文自动脱敏策略。默认 `redact`（对 PEM 私钥、Authorization/Bearer、JWT、云厂商密钥、凭据 URL 等替换为 `[REDACTED]`，绝不阻断正常 AI 使用）；设为 `audit` 或 `off` 时跳过出站正文替换（受管 `modelProvider` 凭据本身始终严格隔离不回传）。 |
+| `DOOPS_PROMPT_REDACTION` | 否 | 空（回退 `DOOPS_TERMINAL_AI_REDACTION`，再默认 `redact`） | `redact` \| `audit` \| `off` | 读自 `backend/agent/internal/server/redaction.go`。优先于 `DOOPS_TERMINAL_AI_REDACTION`，决定发往 doagent 的用户提示词是否做同样的秘密替换。未设置时沿用终端 AI 脱敏变量；两者都空则为 `redact`。`audit` 与 `off` 都不改写正文。 |
+| `DOOPS_TERMINAL_AI_MAX_TOKENS` | 否 | 空（普通模型 `2048`，reasoning/thinking 模型 `4096`） | 正整数 | 读自 `backend/agent/internal/server/terminal_ai_http.go`。覆盖终端 AI 出站请求的输出 token 预算。非法或非正数时忽略并使用按模型区分的默认值。reasoning 模型写入 `max_completion_tokens` 且不传 `temperature`。 |
+| `DOOPS_TERMINAL_AI_RATE_PER_MINUTE` | 否 | `30` | 非负整数；`0` 关闭 | 读自 `backend/agent/internal/server/terminal_ai_http.go`。按用户做进程内 HTTP 突发限流，超限返回 `429` 与 `Retry-After`。非法值回退默认 `30`。这不是已退役的执行配额控制面。 |
+| `DOOPS_MODEL_ALLOWED_CIDRS` | 否 | 空 | 逗号分隔的 CIDR 或单个 IP | 读自 `backend/agent/internal/server/terminal_ai_ssrf.go`。允许终端 AI 出站访问解析到私网、ULA 或回环的模型地址。公网地址默认可达。云元数据地址只有写明单主机（`/32` 或 `/128` 或精确 IP）才放行，宽网段不能放开它们。 |
+| `DOOPS_MODEL_ALLOWED_HOSTS` | 否 | 空 | 逗号分隔的主机名或 `*.后缀` | 读自 `backend/agent/internal/server/terminal_ai_ssrf.go`。允许列出的自建模型域名解析到私网、ULA 或回环。不放行 link-local、未指定地址和组播，也不替代云元数据的单主机限制。`*` 与 `*.` 被忽略。 |
+| `DOOPS_SYSTEM_PROMPT_PATH` | 否 | 空（依次尝试 `/app/skills/system_prompt.md`、技能根目录下的 `system_prompt.md`、`/app/self-docs/agent/skills/system_prompt.md`） | 可读的 Markdown 文件路径 | 读自 `backend/agent/internal/server/doagent_prompt.go`。指定 doagent 系统提示词文件。设置后优先读取该路径；读不到再按内置候选路径查找，都不存在时使用空提示词。 |
 
 ### 2.6 巡检留存、目标资源同步与宿主机诊断
 

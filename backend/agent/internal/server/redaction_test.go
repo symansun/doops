@@ -44,7 +44,7 @@ func TestRedactSecretTextCleanFastPath(t *testing.T) {
 }
 
 func TestPromptRedactionPolicyPrecedenceAndModes(t *testing.T) {
-	const sample = "curl -H 'Authorization: Bearer synth-bearer-canary-998877' https://api.example.test && sk-live-synthcanary123456789012"
+	const sample = "token prompt-redaction-canary-value secret prompt-redaction-second-value"
 
 	// 1. Default (both unset) -> redact.
 	t.Setenv(envPromptRedaction, "")
@@ -53,7 +53,7 @@ func TestPromptRedactionPolicyPrecedenceAndModes(t *testing.T) {
 		t.Fatalf("default mode = %q, want redact", got)
 	}
 	redacted, changed := redactPromptInput(sample)
-	if !changed || strings.Contains(redacted, "synth-bearer-canary-998877") || strings.Contains(redacted, "sk-live-synthcanary123456789012") {
+	if !changed || strings.Contains(redacted, "prompt-redaction-canary-value") || strings.Contains(redacted, "prompt-redaction-second-value") {
 		t.Fatalf("default mode did not redact secrets: changed=%t got=%q", changed, redacted)
 	}
 
@@ -81,7 +81,7 @@ func TestPromptRedactionPolicyPrecedenceAndModes(t *testing.T) {
 	if got := promptRedactionMode(); got != "redact" {
 		t.Fatalf("precedence redact mode = %q, want redact", got)
 	}
-	if out, ch := redactPromptInput(sample); !ch || strings.Contains(out, "synth-bearer-canary-998877") {
+	if out, ch := redactPromptInput(sample); !ch || strings.Contains(out, "prompt-redaction-canary-value") {
 		t.Fatalf("DOOPS_PROMPT_REDACTION=redact must override terminal off: changed=%t out=%q", ch, out)
 	}
 

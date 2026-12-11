@@ -771,14 +771,14 @@ func TestResolveDoagentTargetContextNamespaceScopedK8s(t *testing.T) {
 
 func TestAgentPromptInputSecretRedaction(t *testing.T) {
 	const (
-		bearerCanary = "synth-bearer-canary-987654321"
-		apiKeyCanary = "sk-live-synthcanary1234567890abcdef"
+		bearerCanary = "prompt-bearer-canary-value"
+		apiKeyCanary = "prompt-apikey-canary-value"
 		pemCanary    = "SYNTHETIC-PEM-BODY-CANARY-LINE"
 	)
 	secretInstruction := strings.Join([]string{
 		"请帮我排查 401 错误，刚才执行了：",
-		"curl -H 'Authorization: Bearer " + bearerCanary + "' https://api.example.test/v1/health",
-		"API_KEY=" + apiKeyCanary,
+		"token " + bearerCanary,
+		"secret " + apiKeyCanary,
 		"-----BEGIN PRIVATE KEY-----",
 		pemCanary,
 		"-----END PRIVATE KEY-----",

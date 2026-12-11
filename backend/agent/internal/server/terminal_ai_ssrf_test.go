@@ -225,14 +225,14 @@ func TestTerminalAISSRFAllowlistCIDRsAndHosts(t *testing.T) {
 			host string
 			ip   string
 		}{
-			{"other.internal", "10.0.0.5"},       // bare "*" must be ignored
-			{"corp.local", "10.0.0.5"},           // "*.corp.local" requires subdomain
-			{"evilcorp.local", "10.0.0.5"},       // suffix boundary check
-			{"llm.internal", "169.254.169.254"},  // metadata never bypassed by host allowlist
+			{"other.internal", "10.0.0.5"},         // bare "*" must be ignored
+			{"corp.local", "10.0.0.5"},             // "*.corp.local" requires subdomain
+			{"evilcorp.local", "10.0.0.5"},         // suffix boundary check
+			{"llm.internal", "169.254.169.254"},    // metadata never bypassed by host allowlist
 			{"vllm.corp.local", "100.100.100.200"}, // Alibaba metadata never bypassed
-			{"vllm.corp.local", "169.254.10.1"},  // link-local never bypassed by host allowlist
-			{"vllm.corp.local", "fe80::1"},       // IPv6 link-local blocked
-			{"vllm.corp.local", "0.0.0.0"},       // unspecified blocked
+			{"vllm.corp.local", "169.254.10.1"},    // link-local never bypassed by host allowlist
+			{"vllm.corp.local", "fe80::1"},         // IPv6 link-local blocked
+			{"vllm.corp.local", "0.0.0.0"},         // unspecified blocked
 		}
 		for _, tc := range blockCases {
 			dialed = nil
