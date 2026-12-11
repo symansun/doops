@@ -24,7 +24,7 @@ DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugi
 
 ### 2.1 平台内核 Core Shell（12 项，不可关闭）
 
-`home`（首页）、`overview`（Agent 概览）、`ask`（AI 助手）、`terminal`（终端）、`kb`（知识库，AI 助手默认启用 `mcp_doops_kb_read`）、`credentials`（凭据）、`audit`（审计记录）、`app-center`（应用看板，`?view=assets&area=apps`，消费态聚合画廊，统一承载全部已启用的声明式 L2 看板应用，保持左侧栏固定结构）、`plugin-center`（插件配置，管理态入口，整合「场景装配」「技能包 (Skills)」「MCP 工具服务」3 个页签，兼容旧 `?area=skills` / `?area=mcp`）、`deploy-onboard`（首次接入）、`deploy-upgrade`（升级 Agent，[AGENTS.md](../../../AGENTS.md) 强制保留的安全升级通道）、`platform-admin`（平台管理，仅管理员）。
+`home`（首页，顶置独立入口，不挂孤岛分组标题）、`overview`（Agent 概览）、`ask`（AI 助手）、`terminal`（终端）、`kb`（知识库，AI 助手默认启用 `mcp_doops_kb_read`）、`credentials`（凭据，归入「资源与凭据」分组）、`audit`（审计记录）、`app-center`（应用看板，`?view=extensions&area=apps`，面向全体已登录用户的消费态聚合画廊，统一承载全部已启用的声明式 L2 看板应用，保持左侧栏固定结构）、`plugin-center`（插件配置，`?view=extensions&area=plugins`，整合「场景装配」「技能包 (Skills)」「MCP 工具服务」3 个页签；管理员默认落「场景装配」，普通成员默认落「技能包 (Skills)」）、`deploy-onboard`（首次接入）、`deploy-upgrade`（升级 Agent，[AGENTS.md](../../../AGENTS.md) 强制保留的安全升级通道）、`platform-admin`（平台管理，仅管理员，归入「交付与管理」分组）。
 
 ### 2.2 8 个 L1 第一方内置插件（`next/dynamic` 懒加载）
 
@@ -41,7 +41,7 @@ DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugi
 
 ### 2.3 核心内置 L2+ 声明式能力插件（14 个 Core Builtin System Skills + `plugin.yaml`）
 
-全部 14 个平台核心内置系统 Skill（以 `backend/agent/internal/server/skills_builtin/` 包目录为唯一事实源） 均具备完整 L2+ `plugin.yaml` 产品清单（逐 Skill 详细页面与交互设计见 [SKILL_PRODUCT_DESIGN_MATRIX.md](SKILL_PRODUCT_DESIGN_MATRIX.md)）。全部已启用的声明式 L2 插件统一从 Core Shell 入口 **「应用看板」**（`app-center`，`?view=assets&area=apps`）浏览与进入，不再逐一追加到左侧导航栏；`plugin.yaml` 的 `ui.slots.sidebar` 字段继续保持解析兼容（用于排序权重等元数据，不再改写左侧栏菜单）。其中 **5 个独立领域工作台**（`asset-inventory`、`machine-workload-discovery`、`gpu-governance`、`host-security`、`attack-surface-scan`）开启侧栏挂载（`sidebar.enabled: true`），其余 9 个与 L1 内置模块职责重叠或专项巡检类 Skill（`inspect-*`）收口为 `sidebar.enabled: false`（继续通过「自动化」、目标页签与首页「专项应用监测」提供服务，避免侧栏被纯巡检脚本刷屏）；全部核心内置 Skill 受 `isBuiltinSystemSkill` 保护（`builtin: true`、`can_delete: false`，不可删除仅可覆盖或重置）：
+全部 14 个平台核心内置系统 Skill（以 `backend/agent/internal/server/skills_builtin/` 包目录为唯一事实源） 均具备完整 L2+ `plugin.yaml` 产品清单（逐 Skill 详细页面与交互设计见 [SKILL_PRODUCT_DESIGN_MATRIX.md](SKILL_PRODUCT_DESIGN_MATRIX.md)）。全部已启用的声明式 L2 插件统一从 Core Shell 入口 **「应用看板」**（`app-center`，`?view=extensions&area=apps`）浏览与进入，不再逐一追加到左侧导航栏；`plugin.yaml` 的 `ui.slots.sidebar` 字段继续保持解析兼容（用于排序权重等元数据，不再改写左侧栏菜单）。其中 **5 个独立领域工作台**（`asset-inventory`、`machine-workload-discovery`、`gpu-governance`、`host-security`、`attack-surface-scan`）开启侧栏挂载（`sidebar.enabled: true`），其余 9 个与 L1 内置模块职责重叠或专项巡检类 Skill（`inspect-*`）收口为 `sidebar.enabled: false`（继续通过「自动化」、目标页签与首页「专项应用监测」提供服务，避免侧栏被纯巡检脚本刷屏）；全部核心内置 Skill 受 `isBuiltinSystemSkill` 保护（`builtin: true`、`can_delete: false`，不可删除仅可覆盖或重置）：
 
 | 插件 ID | 关联 Skill（伴生 Agent Skill） | 默认所属场景 | 首页卡 | 核心视图与交互能力 |
 |---|---|---|---|---|
@@ -151,10 +151,21 @@ Core MCP 与外部插件 MCP 使用同一工具协议，但拥有不同的注册
 ## 6. 前端运行时契约
 
 - **防闪烁启动与同步**：登录态就绪后优先读取 `sessionStorage` 缓存渲染侧栏，携带 `If-None-Match` 增量刷新（window focus + 60s 轮询），登出清缓存。
-- **消费态与治理态分工**：左侧栏结构固定，不再把声明式 L2 插件逐项追加进侧栏；**「扩展中心」**分组固定展示 Core Shell 入口 **「应用看板」**（`app-center`，`?view=assets&area=apps`，消费态）与 **「插件配置」**（`plugin-center`，管理态，内置 **「场景装配」「技能包 (Skills)」「MCP 工具服务」** 3 个页签）：
-  - **「应用看板」**作为全部已启用且可见 L2 声明式看板应用的唯一聚合画廊，支持分类筛选、关键词搜索、实时指标预览与一键进入工作台（`?view=plugin&plugin=skill.<slug>` 直达书签继续兼容；查看任一 L2 看板时侧栏自动高亮「应用看板」，`<SkillPluginHost>` 顶栏提供「← 返回应用看板」与「插件配置」）。
-  - **「插件配置 → 场景装配」**专注 5 套场景预设切换与 L1/L2 界面显隐开关，不充当应用启动器（不提供「打开工作台」主按钮），也不重复承担 `.zip` 插件上传与卸载。
+- **顶层视图域拆分与侧栏 6 分组**：
+  - 顶层 `ConsoleView` 严格按领域拆分，彻底消除原 `AssetInventory` 多域杂烩：`assets`（CMDB 资产台账：`machines | clusters | systems`，由 `<AssetInventory>` 独立承接）、`observability`（监控中心：`situation | monitor | board`，由 `<ObservabilityHub>` 独立承接）、`extensions`（扩展中心：`apps | plugins`，由 `<ExtensionsHub>` 独立承接）。
+  - 左侧栏由 `lib/console-views.ts` 统一声明 `CONSOLE_NAV_GROUPS`：顶置无标题 `首页`，下方收敛为 **6 个均衡分组**（`运维工作台`、`监控中心`、`资产台账`、`资源与凭据`、`扩展中心`、`交付与管理`），消除全部单条目孤岛分组，且任一角色下均不渲染空分组标题。
+- **统一旧 URL 归一化（单入口契约）**：所有历史书签与别名统一在 `lib/console-url.ts` 的 `parseConsoleSearch` 入口一次性归一化为规范顶层视图，组件层不散落重复兼容分支：
+  - `?view=assets&area=situation|monitor|board` → `?view=observability&area=situation|monitor|board`
+  - `?view=assets&area=apps|plugins` → `?view=extensions&area=apps|plugins`
+  - `?view=assets&area=skills` / `?view=skills` → `?view=extensions&area=plugins&sub=skills`
+  - `?view=assets&area=mcp` / `?view=mcp` → `?view=extensions&area=plugins&sub=mcp`
+  - `?view=assets&area=inspection[&run=...]` → `?view=console&tab=tasks[&sub=runs&run=...]`
+  - `?view=console&tab=assets` → `?view=console`（`overview`）；`?view=console&tab=monitor` → `?view=observability&area=monitor&sub=target`
+- **消费态与治理态分工及非管理员权限矩阵**：左侧栏结构固定，不再把声明式 L2 插件逐项追加进侧栏；**「扩展中心」**分组固定展示 Core Shell 入口 **「应用看板」**（`app-center`，`?view=extensions&area=apps`，消费态）与 **「插件配置」**（`plugin-center`，`?view=extensions&area=plugins`，管理态，内置 **「场景装配」「技能包 (Skills)」「MCP 工具服务」** 3 个页签）：
+  - **「应用看板」与 `view === "plugin"`（全员按授权开放）**：作为全部已启用且可见 L2 声明式看板应用的唯一聚合画廊，对平台管理员与普通成员共同开放；后端 `GET /v1/plugins`（过滤 `owner_is_me` 与已绑定授权目标的系统 Skill）与 `GET /v1/monitor/metrics/latest`（按 `UserCanUseTarget` 过滤聚合指标）确保零越权。进入任一 L2 看板（`?view=plugin&plugin=skill.<slug>`）时侧栏自动高亮「应用看板」，`<SkillPluginHost>` 顶栏提供「← 返回应用看板」与「插件配置」。
+  - **「插件配置」角色默认落点与只读边界**：平台管理员默认进入 **「场景装配」**（专注 5 套场景预设切换与 L1/L2 界面显隐开关，不充当应用启动器、不重复承担 `.zip` 上传卸载）；普通成员默认落入 **「技能包 (Skills)」**管理本人自定义 `.md`/`.zip` 技能包与只读查看系统技能包；普通成员切换到「场景装配」或「MCP 工具服务」时呈现明确只读提示且隐藏全部管理员写操作（不产生 403 死按钮）。
   - **「插件配置 → 技能包 (Skills)」**统一收口 `.md`/`.zip` 技能包与含 `plugin.yaml` 外部插件包的上传/安装、启停、Agent 挂载与卸载生命周期，列表通过元数据徽标明确区分「含独立看板」「纯 AI 技能」与「plugin.yaml 异常」，变更后自动刷新 `pluginState`。
+  - **L2 工作台非管理员门控**：`<SkillPluginHost>` 中调用 `POST /v1/monitor/schedules` 的「开启定时巡检」按钮严格按 `isAdmin` 门控（非管理员展示「定时巡检计划由平台管理员创建」只读徽标）；`<AssetInventoryWorkbench>`（`skill.asset-inventory`）对平台级 CMDB（`machines` / `systems` / `workspace`）写入严格按 `isAdmin` 门控并提示，普通成员仍可只读盘点或写入授权目标的 `catalog` 目录；`<InlineCatalogManager>` 走 `/v1/assets/catalog` 后端自身 per-user / per-target 授权过滤。
   - **「首页专项应用监测」**（`<HomePluginWidgetGrid>`）与 **「应用看板」**（`<AppCenterPanel>`）共享 `usePluginLatestMetrics` Hook，按 32 对/批并发拉取 `/api/monitor/metrics/latest?pairs=...`（10s 超时独立降级，无硬上限截断）；首页卡片仅作轻量指标预览，目标概览仅作按 `capabilities.target_modes` 过滤的单目标级上下文页签（`plugin:skill.<slug>`）。
 - **全局网络错误横幅归一化**：`ConsoleShell` 顶层通过 `resolveConsoleErrorBanners` 统一检测浏览器断网（`offline`）与 `NetworkError`：当断网或服务不可达时，全局仅展示唯一一条连接中断横幅及统一的「重试连接」按钮（同时触发 `refresh` 与 `refreshPlugins`），不再叠加渲染 `targetsError` 与 `plugin-error-banner`；`AppCenterPanel` 与 `PluginCenterPanel` 内部不重复渲染 `pluginError` 横幅。网络正常但单个接口返回 4xx/5xx 业务报错时，保留明确的单条业务错误提示，绝不吞错。
 - **`<SkillPluginHost>` 渲染与诚实空态**：由 `next/dynamic` 懒加载并包裹 `<PluginErrorBoundary>`；当 `kpi_grid` 声明的指标键在本次运行中未产出时，明确显示「本次运行未输出 `<key>`」，绝不伪造 `0`。
