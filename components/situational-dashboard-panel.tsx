@@ -906,8 +906,8 @@ export function SituationalDashboardPanel({
                     <div className="rounded-lg border border-warning/30 bg-warning/5 px-3.5 py-2.5 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2 font-medium text-foreground">
-                          <SparkIcon width={14} height={14} className="text-warning" />
-                          <span>当前聚焦风险（{ai.findings.length} 项）</span>
+                          <ActivityIcon width={14} height={14} className="text-warning" />
+                          <span>巡检记录归并（{ai.findings.length} 项）</span>
                           <span className="font-normal text-muted-foreground">{ai.headline}</span>
                         </div>
                         <Inline gap={2}>

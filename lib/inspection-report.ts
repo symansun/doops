@@ -110,7 +110,7 @@ export function analyzeInspectionWithAi(
   const correlationSummary = `基于 Gateway 返回的 ${items.length || overview?.summary.total_assets || 0} 条真实巡检记录与 ${alerts.length} 条实时阈值告警自动归并。`
 
   return {
-    model: "真实巡检规则汇总",
+    model: "巡检记录归并",
     generatedAtMs: Date.now(),
     score,
     headline,
