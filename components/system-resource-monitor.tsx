@@ -1,6 +1,6 @@
 "use client"
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react"
+import { Fragment, useEffect, useMemo, useState } from "react"
 import type { MonitorAssetFocus } from "@/lib/agent-monitor"
 import type { Session, Target } from "@/lib/client"
 import type { TargetTab } from "@/lib/console-views"
@@ -19,7 +19,6 @@ import {
   COLLECTOR_METHOD_LABELS,
   MONITOR_RANGES,
   describeMonitorStatus,
-  fetchMonitorOverview,
   fetchMonitorResourceHistory,
   formatBytesCompact,
   formatPercent,
@@ -29,6 +28,7 @@ import {
   type MonitorRange,
   type MonitorResourceSnapshot,
 } from "@/lib/monitor-engine"
+import { invalidateMonitorOverviewCache, useMonitorOverview } from "@/lib/use-monitor-overview"
 import { fetchPlatformSkills, type PlatformSkillRecord } from "@/lib/skills-registry"
 import { ActivityIcon, RefreshIcon, RocketIcon, ServerIcon } from "./icons"
 import {
@@ -551,17 +551,24 @@ export function SystemResourceMonitor({
   const [kindFilter, setKindFilter] = useState("")
   const [onlyAttention, setOnlyAttention] = useState(false)
   const [query, setQuery] = useState("")
-  const [data, setData] = useState<MonitorOverviewData | null>(null)
   const [skills, setSkills] = useState<PlatformSkillRecord[]>([])
-  const [loading, setLoading] = useState(true)
   const [collecting, setCollecting] = useState(false)
   const [notice, setNotice] = useState("")
   const [lastRunId, setLastRunId] = useState("")
-  const [error, setError] = useState("")
-  const [revision, setRevision] = useState(0)
+  const [actionError, setActionError] = useState("")
   const [expandedKey, setExpandedKey] = useState<string | null>(null)
 
-  const reload = useCallback(() => setRevision((v) => v + 1), [])
+  const {
+    data,
+    loading,
+    error: overviewError,
+    refresh: reload,
+  } = useMonitorOverview(session, {
+    range,
+    cluster: clusterFilter || undefined,
+    kind: kindFilter || undefined,
+  })
+  const error = actionError || overviewError
 
   const onlineTargets = useMemo(
     () =>
@@ -581,37 +588,18 @@ export function SystemResourceMonitor({
     return () => ctrl.abort()
   }, [session])
 
-  useEffect(() => {
-    const ctrl = new AbortController()
-    setLoading(true)
-    setError("")
-    fetchMonitorOverview(session, { range, cluster: clusterFilter || undefined, kind: kindFilter || undefined }, ctrl.signal)
-      .then((res) => {
-        if (!ctrl.signal.aborted) {
-          setData(res)
-          setLoading(false)
-        }
-      })
-      .catch((err) => {
-        if (!ctrl.signal.aborted) {
-          setError((err as Error).message)
-          setLoading(false)
-        }
-      })
-    return () => ctrl.abort()
-  }, [session, range, clusterFilter, kindFilter, revision])
-
   async function collectAllNow() {
     if (collecting || onlineTargets.length === 0) return
     setCollecting(true)
     setNotice("")
     setLastRunId("")
-    setError("")
+    setActionError("")
     try {
       const { run, skills: fleetSkills, fetchedSkills } = await runFleetHealthInspection(session, onlineTargets, {
         cachedSkills: skills,
         clusterFilter,
       })
+      invalidateMonitorOverviewCache(session)
       if (skills.length === 0 && fetchedSkills.length > 0) {
         setSkills(fetchedSkills)
       }
@@ -621,7 +609,7 @@ export function SystemResourceMonitor({
       )
       reload()
     } catch (err) {
-      setError((err as Error).message)
+      setActionError((err as Error).message)
     } finally {
       setCollecting(false)
     }

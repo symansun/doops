@@ -15,6 +15,7 @@ import { errorAfterRefresh, reconcileSelected, reconcileTargets, workspaceTarget
 import { assetRequest, setDemoAssetsActive } from "@/lib/assets"
 import { buildCatalogAssetPrompt, buildManifestResourcePrompt } from "@/lib/asset-agent-link"
 import { isNetworkError, resolveConsoleErrorBanners, subscribeNetworkStatus } from "@/lib/network-error"
+import { invalidateMonitorOverviewCache } from "@/lib/use-monitor-overview"
 import { CONSOLE_HOME, assetKinds, credentialsDestination, defaultPluginCenterSubTab, targetTabLabel, type AdminTab, type AutomationSubTab, type CatalogKind, type AssetArea, type ConsoleNavEntry, type ConsoleView, type DatabaseCatalogSubTab, type DeploySection, type ExtensionArea, type ExtensionPage, type ImageCatalogSubTab, type ObservabilityArea, type ObservabilityPage, type PluginCenterSubTab, type ResourceMonitorSubTab, type SituationSubTab, type TargetMonitorPanel, type TargetTab as Tab } from "@/lib/console-views"
 import { buildAdminRedirectUrl, buildConsoleSearch, parseConsoleSearch, type ConsoleRouteState } from "@/lib/console-url"
 import {
@@ -852,6 +853,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     setObservabilityPage({ section: "board" })
     setExtensionPage({ section: "apps" })
     setAssetOrigin(null)
+    invalidateMonitorOverviewCache()
     if (!s.demo) {
       writeLocal(GW_KEY, s.gateway)
       removeLocal(LEGACY_DEMO_KEY)
@@ -882,6 +884,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           clearConsoleState(browserSessionStorage(), current)
           clearCachedPluginState(browserSessionStorage(), current)
         }
+        invalidateMonitorOverviewCache()
         pluginEtagRef.current = ""
         activeMountedPluginRef.current = null
         setPluginState(null)

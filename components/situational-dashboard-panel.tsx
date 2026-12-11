@@ -6,7 +6,6 @@ import { assetRequest } from "@/lib/assets"
 import type { SituationSubTab, TargetTab } from "@/lib/console-views"
 import {
   buildRunReportCSV,
-  fetchMonitorOverview,
   fetchMonitorRunDetail,
   formatBytesCompact,
   formatRateBytes,
@@ -15,6 +14,7 @@ import {
   type MonitorResourceSnapshot,
   type MonitorRunDetailData,
 } from "@/lib/monitor-engine"
+import { invalidateMonitorOverviewCache, useMonitorOverview } from "@/lib/use-monitor-overview"
 import {
   analyzeInspectionWithAi,
   buildCustomReportHtml,
@@ -240,16 +240,15 @@ export function SituationalDashboardPanel({
     if (controlledSubTab === undefined) setInternalSubTab(next)
     onSubTabChange?.(next)
   }
-  const [overview, setOverview] = useState<MonitorOverviewData | null>(null)
   const [latestDetail, setLatestDetail] = useState<MonitorRunDetailData | null>(null)
   const [systems, setSystems] = useState<BusinessSystemRow[]>([])
   const [clusters, setClusters] = useState<ClusterRow[]>([])
   const [machines, setMachines] = useState<MachineRow[]>([])
-  const [loading, setLoading] = useState(true)
+  const [assetsLoading, setAssetsLoading] = useState(true)
   const [inspecting, setInspecting] = useState(false)
   const [inspectRounds, setInspectRounds] = useState(0)
   const [notice, setNotice] = useState("")
-  const [error, setError] = useState("")
+  const [actionError, setActionError] = useState("")
   const [revision, setRevision] = useState(0)
   const [selectedNodeId, setSelectedNodeId] = useState<string>("")
   const [onlyAnomalies, setOnlyAnomalies] = useState(false)
@@ -269,62 +268,76 @@ export function SituationalDashboardPanel({
   ])
   const [generatedMarkdown, setGeneratedMarkdown] = useState("")
 
-  const reload = useCallback(() => setRevision((v) => v + 1), [])
+  const {
+    data: overview,
+    loading: overviewLoading,
+    error: overviewError,
+    refresh: refreshOverview,
+  } = useMonitorOverview(session, { range: "1h", cluster: clusterFilter })
+
+  const reload = useCallback(() => {
+    refreshOverview()
+    setRevision((v) => v + 1)
+  }, [refreshOverview])
 
   useEffect(() => {
     const ctrl = new AbortController()
-    setLoading(true)
-    setError("")
+    setAssetsLoading(true)
     Promise.all([
-      fetchMonitorOverview(session, { range: "1h", cluster: clusterFilter }, ctrl.signal),
       assetRequest<{ systems?: BusinessSystemRow[] }>("systems").catch(() => ({ systems: [] })),
       assetRequest<{ clusters?: ClusterRow[] }>("clusters").catch(() => ({ clusters: [] })),
       assetRequest<{ machines?: MachineRow[] }>("machines").catch(() => ({ machines: [] })),
     ])
-      .then(async ([ov, sysRes, cluRes, machRes]) => {
+      .then(([sysRes, cluRes, machRes]) => {
         if (ctrl.signal.aborted) return
-        setOverview(ov)
         setSystems(Array.isArray(sysRes?.systems) ? sysRes.systems : [])
         setClusters(Array.isArray(cluRes?.clusters) ? cluRes.clusters : [])
         setMachines(Array.isArray(machRes?.machines) ? machRes.machines : [])
-        const latestRunId = ov.recent_runs?.[0]?.id
-        if (latestRunId) {
-          try {
-            const det = await fetchMonitorRunDetail(session, latestRunId, ctrl.signal)
-            if (!ctrl.signal.aborted) setLatestDetail(det)
-          } catch {
-            if (!ctrl.signal.aborted) setLatestDetail(null)
-          }
-        } else {
-          setLatestDetail(null)
-        }
-        if (!ctrl.signal.aborted) setLoading(false)
+        setAssetsLoading(false)
       })
-      .catch((err) => {
-        if (!ctrl.signal.aborted) {
-          setError((err as Error).message)
-          setLoading(false)
-        }
+      .catch(() => {
+        if (!ctrl.signal.aborted) setAssetsLoading(false)
       })
     return () => ctrl.abort()
   }, [session, clusterFilter, revision])
 
+  const latestRunId = overview?.recent_runs?.[0]?.id ?? ""
+  useEffect(() => {
+    if (!latestRunId) {
+      setLatestDetail(null)
+      return
+    }
+    const ctrl = new AbortController()
+    fetchMonitorRunDetail(session, latestRunId, ctrl.signal)
+      .then((det) => {
+        if (!ctrl.signal.aborted) setLatestDetail(det)
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setLatestDetail(null)
+      })
+    return () => ctrl.abort()
+  }, [session, latestRunId])
+
+  const loading = overviewLoading || assetsLoading
+  const error = actionError || overviewError
+
   async function triggerGlobalInspection() {
     if (inspecting) return
     setInspecting(true)
-    setError("")
+    setActionError("")
     setNotice("")
     try {
       const res = await triggerMonitorRun(session, {
         scope_mode: "all_online",
         skills: ["inspect-host"],
       })
+      invalidateMonitorOverviewCache(session)
       const nextRound = inspectRounds + 1
       setInspectRounds(nextRound)
       setNotice(`第 ${nextRound} 轮主机采集巡检完成（#${res.run.id} · 耗时 ${(res.run.duration_ms / 1000).toFixed(1)}s）：${res.run.summary}`)
       reload()
     } catch (err) {
-      setError((err as Error).message)
+      setActionError((err as Error).message)
     } finally {
       setInspecting(false)
     }

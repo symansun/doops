@@ -51,11 +51,11 @@ import {
 } from "@/lib/humanize-messages"
 import {
   describeMonitorStatus,
-  fetchMonitorOverview,
   TRIGGER_LABELS,
   type MonitorOverviewData,
   type MonitorRunRecord,
 } from "@/lib/monitor-engine"
+import { invalidateMonitorOverviewCache, useMonitorOverview } from "@/lib/use-monitor-overview"
 import { isPluginEnabled } from "@/lib/plugins/resolver"
 import type { PluginStateResponse } from "@/lib/plugins/types"
 import { HomePluginWidgetGrid } from "./plugins/home-widget-grid"
@@ -141,8 +141,6 @@ export function DashboardPanel({
   const [auditDenied, setAuditDenied] = useState(false)
   const [auditError, setAuditError] = useState("")
   const [managedError, setManagedError] = useState("")
-  const [monitorOverview, setMonitorOverview] = useState<MonitorOverviewData | null>(null)
-  const [monitorLoading, setMonitorLoading] = useState(false)
   const [assetDashboard, setAssetDashboard] = useState<AssetDashboardSummary | null>(null)
   const [assetDashboardError, setAssetDashboardError] = useState("")
   const [machineTags, setMachineTags] = useState<MachineTagSummary>({
@@ -173,6 +171,12 @@ export function DashboardPanel({
   const shouldLoadMonitor = inspectionEnabled || automationEnabled
   const shouldLoadAssets = isAdmin && (cmdbEnabled || k8sEnabled)
 
+  const { data: monitorOverview, loading: monitorLoading } = useMonitorOverview(
+    session,
+    { range: "24h" },
+    { enabled: shouldLoadMonitor, refreshKey: refreshVersion },
+  )
+
   useEffect(() => {
     let alive = true
     const ctrl = new AbortController()
@@ -180,20 +184,17 @@ export function DashboardPanel({
     setAuditError("")
     setManagedError("")
     setAssetDashboardError("")
-    setMonitorLoading(shouldLoadMonitor)
 
     Promise.allSettled([
       fetchAudit(session, { limit: "10" }),
       isAdmin ? listInstances(session) : Promise.resolve(null),
-      shouldLoadMonitor ? fetchMonitorOverview(session, { range: "24h" }, ctrl.signal) : Promise.resolve(null),
       shouldLoadAssets ? assetRequest<AssetDashboardSummary>("dashboard", undefined, undefined, ctrl.signal) : Promise.resolve(null),
       isAdmin && cmdbEnabled ? assetRequest<{ machines?: DashboardMachineTagSource[] }>("machines", undefined, undefined, ctrl.signal) : Promise.resolve(null),
       websiteEnabled ? assetRequest<{ records?: { id: string }[] }>("catalog", undefined, new URLSearchParams({ kind: "website" }), ctrl.signal) : Promise.resolve(null),
       databaseEnabled ? assetRequest<{ records?: { id: string }[] }>("catalog", undefined, new URLSearchParams({ kind: "database" }), ctrl.signal) : Promise.resolve(null),
-    ]).then(([auditResult, instancesResult, monitorResult, assetResult, machinesResult, websiteResult, databaseResult]) => {
+    ]).then(([auditResult, instancesResult, assetResult, machinesResult, websiteResult, databaseResult]) => {
       if (!alive || ctrl.signal.aborted) return
       setAuditLoading(false)
-      setMonitorLoading(false)
 
       if (auditResult.status === "rejected") {
         setAuditError(auditResult.reason instanceof Error ? auditResult.reason.message : "查询审计失败")
@@ -222,12 +223,6 @@ export function DashboardPanel({
         setManaged(null)
       } else {
         setManaged(summarizeInstanceScope(instancesResult.value, Date.now()))
-      }
-
-      if (monitorResult.status === "fulfilled" && monitorResult.value) {
-        setMonitorOverview(monitorResult.value)
-      } else {
-        setMonitorOverview(null)
       }
 
       if (assetResult.status === "fulfilled" && assetResult.value) {
@@ -262,7 +257,7 @@ export function DashboardPanel({
       alive = false
       ctrl.abort()
     }
-  }, [session, isAdmin, shouldLoadMonitor, shouldLoadAssets, cmdbEnabled, websiteEnabled, databaseEnabled, refreshVersion])
+  }, [session, isAdmin, shouldLoadAssets, cmdbEnabled, websiteEnabled, databaseEnabled, refreshVersion])
 
   async function handleRunFleetHealthCheck() {
     if (collectingFleet || targets.length === 0) return
@@ -270,6 +265,7 @@ export function DashboardPanel({
     setFleetNotice(null)
     try {
       const { run } = await runFleetHealthInspection(session, targets)
+      invalidateMonitorOverviewCache(session)
       setFleetNotice({
         tone: "success",
         text: `全网体检已完成（${run.summary || `写入 ${run.metrics_written} 项指标`}）`,
