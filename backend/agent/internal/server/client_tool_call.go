@@ -295,16 +295,19 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		h.executions.bindAgent(executionID, agent.BootID)
 	}
 	// A model that was missing or rotated after connect is fetched from the
-	// Gateway before doagent runs. The same active version is not probed again.
+	// Gateway before doagent runs. Deliver only the caller's effective model
+	// slot so another user's broken personal BYOK cannot block this caller.
 	// If the caller has an active personal modelProvider bound to this target,
 	// route this prompt (and metadata probe) to the caller's isolated provider slot.
 	if params.Name == "doops_agent_prompt" && h.hub != nil {
-		if category := h.hub.deliverModelProvider(ctx, cluster, instance); category != "" {
+		resolved, mErr := h.hub.ensureEffectiveModelDelivered(ctx, auth.UserID, cluster, instance)
+		if mErr != nil {
+			category := credentialOperationErrorCategory(mErr)
 			finishAudit("error", category, "", 0)
 			writeJSON(buildErrorResponse(req.ID, -32603, category))
 			return nil
 		}
-		if resolved, rErr := h.store.ResolveEffectiveModelProvider(auth.UserID, cluster, instance); rErr == nil && resolved != nil && resolved.Source == modelSourcePersonal {
+		if resolved != nil && resolved.Source == modelSourcePersonal {
 			rawPayload, decErr := h.store.ResolveCredentialPayload(resolved.Resource.ID, resolved.Version.ID)
 			if decErr == nil {
 				mp, parseErr := decodeModelProviderPayload(rawPayload)

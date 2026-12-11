@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"strings"
@@ -207,5 +209,168 @@ func TestModelPolicySharedToggleAndBYOKIsolation(t *testing.T) {
 	nonAdminPolicy := f.http(t, tokB, http.MethodGet, "/v1/model-policy", "", http.StatusOK)
 	if strings.Contains(string(nonAdminPolicy), "shared_credential_id") || strings.Contains(string(nonAdminPolicy), "shared_credential_name") || strings.Contains(string(nonAdminPolicy), userBCanary) {
 		t.Fatalf("non-admin /v1/model-policy leaked admin id/name or secret: %s", string(nonAdminPolicy))
+	}
+}
+
+// Given a target with a healthy platform model, User C's healthy personal BYOK,
+// and User B's personal BYOK whose upstream delivery now fails,
+// When Agent pre-warm runs and Users A, C, and B invoke doops_agent_prompt,
+// Then pre-warm delivers healthy slots without failing on User B, User A and
+// User C succeed, and only User B receives the clear model delivery error.
+func TestAgentPromptIsolatesPerUserModelDelivery(t *testing.T) {
+	f, settingsPath := modelLifecycleSetup(t, nil)
+
+	userA, err := f.store.CreateUser("iso-user-a")
+	if err != nil {
+		t.Fatalf("create user-a: %v", err)
+	}
+	userB, err := f.store.CreateUser("iso-user-b")
+	if err != nil {
+		t.Fatalf("create user-b: %v", err)
+	}
+	userC, err := f.store.CreateUser("iso-user-c")
+	if err != nil {
+		t.Fatalf("create user-c: %v", err)
+	}
+	for _, uid := range []string{userA.ID, userB.ID, userC.ID} {
+		f.http(t, f.admin, http.MethodPost, "/v1/admin/grants",
+			`{"user_id":"`+uid+`","cluster":"dev","instance":"local"}`, http.StatusOK)
+	}
+	tokA, err := f.store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: userA.ID, Name: "iso-tok-a"})
+	if err != nil {
+		t.Fatalf("token-a: %v", err)
+	}
+	tokB, err := f.store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: userB.ID, Name: "iso-tok-b"})
+	if err != nil {
+		t.Fatalf("token-b: %v", err)
+	}
+	tokC, err := f.store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: userC.ID, Name: "iso-tok-c"})
+	if err != nil {
+		t.Fatalf("token-c: %v", err)
+	}
+
+	const sharedCanary = "sk-synth-iso-shared-1111"
+	const userBCanary = "sk-synth-iso-user-b-2222"
+	const userCCanary = "sk-synth-iso-user-c-3333"
+
+	decodeJSON := func(raw []byte, dst any) {
+		t.Helper()
+		if err := json.Unmarshal(raw, dst); err != nil {
+			t.Fatalf("unmarshal %s: %v", string(raw), err)
+		}
+	}
+
+	// Platform model bound to dev/local.
+	var platRes CredentialResource
+	decodeJSON(f.http(t, f.admin, http.MethodPost, "/v1/credentials",
+		`{"name":"iso-platform-model","scope":"platform","type":"modelProvider"}`, http.StatusOK), &platRes)
+	var platVer CredentialVersion
+	decodeJSON(f.http(t, f.admin, http.MethodPut, "/v1/credentials/"+platRes.ID+"/payload",
+		`{"model":"openai/platform-gpt","provider":{"openai":{"options":{"apiKey":"`+sharedCanary+`","baseURL":"https://models.example.test/v1"}}}}`,
+		http.StatusOK), &platVer)
+	f.http(t, f.admin, http.MethodPost, "/v1/credentials/"+platRes.ID+"/grants",
+		`{"scope":{"cluster":"dev","instance":"local","namespace":"default"}}`, http.StatusOK)
+	f.http(t, f.admin, http.MethodPost, "/v1/credentials/"+platRes.ID+"/verify",
+		modelVerifyBody(platVer.ID, "dev", "local"), http.StatusOK)
+	f.http(t, f.admin, http.MethodPost, "/v1/credentials/"+platRes.ID+"/promote",
+		`{"version_id":"`+platVer.ID+`"}`, http.StatusOK)
+
+	bindPersonal := func(tok CreatedToken, name, model, canary string) {
+		t.Helper()
+		var res CredentialResource
+		decodeJSON(f.http(t, tok, http.MethodPost, "/v1/credentials",
+			`{"name":"`+name+`","scope":"personal","type":"modelProvider"}`, http.StatusOK), &res)
+		var ver CredentialVersion
+		decodeJSON(f.http(t, tok, http.MethodPut, "/v1/credentials/"+res.ID+"/payload",
+			`{"model":"`+model+`","provider":{"openai":{"options":{"apiKey":"`+canary+`","baseURL":"https://byok.example.test/v1"}}}}`,
+			http.StatusOK), &ver)
+		f.http(t, tok, http.MethodPost, "/v1/credentials/"+res.ID+"/grants",
+			`{"scope":{"cluster":"dev","instance":"local","namespace":"default"}}`, http.StatusOK)
+		f.http(t, tok, http.MethodPost, "/v1/credentials/"+res.ID+"/verify",
+			modelVerifyBody(ver.ID, "dev", "local"), http.StatusOK)
+		f.http(t, tok, http.MethodPost, "/v1/credentials/"+res.ID+"/promote",
+			`{"version_id":"`+ver.ID+`"}`, http.StatusOK)
+	}
+	bindPersonal(tokB, "iso-user-b-byok", "openai/user-b-broken", userBCanary)
+	bindPersonal(tokC, "iso-user-c-byok", "openai/user-c-healthy", userCCanary)
+
+	// Simulate User B's personal BYOK failing on delivery (e.g. rotated/invalid upstream key).
+	probeModelProvider = func(_ context.Context, mp modelProviderPayload) error {
+		if mp.Model == "openai/user-b-broken" {
+			return errors.New("model_auth_failed")
+		}
+		return nil
+	}
+
+	// Clear cached slots on Agent as if the Agent just reconnected fresh.
+	agent := f.hub.registry.Get("dev", "local")
+	if agent == nil {
+		t.Fatal("dev/local agent missing")
+	}
+	clearAllSlots := func() {
+		agent.stateMu.Lock()
+		agent.deliveredModels = nil
+		agent.modelVersionID = ""
+		agent.stateMu.Unlock()
+	}
+	clearAllSlots()
+
+	// 1. Agent connect pre-warm must deliver platform + User C healthy BYOK and
+	//    must NOT return an error or block healthy slots because User B failed.
+	if cat := f.hub.deliverModelProvider(context.Background(), "dev", "local"); cat != "" {
+		t.Fatalf("pre-warm deliverModelProvider failed due to single user BYOK: category=%q", cat)
+	}
+	if agent.deliveredModelSlotVersion("target") == "" {
+		t.Fatal("expected platform target slot to be delivered during pre-warm")
+	}
+	if agent.deliveredModelSlotVersion("user:"+userC.ID) == "" {
+		t.Fatal("expected User C healthy personal BYOK slot to be delivered during pre-warm")
+	}
+	if agent.deliveredModelSlotVersion("user:"+userB.ID) != "" {
+		t.Fatal("expected User B failing personal BYOK slot not to be cached as delivered")
+	}
+
+	// Clear slots again so each user's doops_agent_prompt call exercises
+	// ensureEffectiveModelDelivered on demand.
+	clearAllSlots()
+
+	// 2. User A (uses platform model) calls doops_agent_prompt -> succeeds even though User B is broken.
+	clientA := f.client(t, tokA)
+	lifecycleSend(t, clientA, 10, "doops_agent_prompt", "iso-sess-a", map[string]any{"mode": "metadata"})
+	respA := readK8SFunctionalResponse(t, clientA, 10)
+	if respA["error"] != nil {
+		t.Fatalf("User A (platform model) blocked by User B's broken BYOK: %#v", respA)
+	}
+	if agent.deliveredModelSlotVersion("target") == "" {
+		t.Fatal("User A prompt did not deliver target slot")
+	}
+	if agent.deliveredModelSlotVersion("user:"+userC.ID) != "" {
+		t.Fatal("User A prompt must not eagerly deliver unrelated User C BYOK slot")
+	}
+
+	// 3. User C (uses own healthy personal BYOK) calls doops_agent_prompt -> succeeds.
+	clientC := f.client(t, tokC)
+	lifecycleSend(t, clientC, 11, "doops_agent_prompt", "iso-sess-c", map[string]any{"mode": "metadata"})
+	respC := readK8SFunctionalResponse(t, clientC, 11)
+	if respC["error"] != nil {
+		t.Fatalf("User C (healthy BYOK) blocked by User B's broken BYOK: %#v", respC)
+	}
+	if agent.deliveredModelSlotVersion("user:"+userC.ID) == "" {
+		t.Fatal("User C prompt did not deliver User C personal slot")
+	}
+
+	// 4. User B (uses broken personal BYOK) calls doops_agent_prompt -> receives clear error category, no secret leak.
+	clientB := f.client(t, tokB)
+	lifecycleSend(t, clientB, 12, "doops_agent_prompt", "iso-sess-b", map[string]any{"mode": "metadata"})
+	respB := readK8SFunctionalResponse(t, clientB, 12)
+	rpcErr, _ := respB["error"].(map[string]any)
+	if rpcErr == nil || rpcErr["code"] != float64(-32603) || rpcErr["message"] != "model_auth_failed" {
+		t.Fatalf("expected User B to receive clear model_auth_failed error, got %#v", respB)
+	}
+	if encoded, _ := json.Marshal(respB); strings.Contains(string(encoded), userBCanary) {
+		t.Fatal("User B error response leaked personal BYOK canary")
+	}
+	if _, err := os.Stat(settingsPath); err != nil {
+		t.Fatalf("settings.json missing: %v", err)
 	}
 }

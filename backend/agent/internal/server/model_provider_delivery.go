@@ -123,17 +123,21 @@ func (h *GatewayHub) deliverModelProvider(ctx context.Context, cluster, instance
 		}
 	}
 
-	// 2. Personal BYOK slots bound to this target.
-	var personalErr string
+	// 2. Personal BYOK slots bound to this target (best-effort pre-warm).
+	// A single user's broken personal BYOK must never block the platform slot
+	// or other users' personal slots during Agent connect / policy sync.
 	for _, b := range personalBindings {
-		if strings.TrimSpace(b.Resource.OwnerID) == "" {
+		ownerID := strings.TrimSpace(b.Resource.OwnerID)
+		if ownerID == "" {
 			continue
 		}
-		if cat := h.deliverSingleModelBinding(ctx, cluster, instance, b, "user:"+strings.TrimSpace(b.Resource.OwnerID)); cat != "" && personalErr == "" {
-			personalErr = cat
+		if cat := h.deliverSingleModelBinding(ctx, cluster, instance, b, "user:"+ownerID); cat != "" {
+			h.recordCredentialRedeliveryFailure(cluster, instance, "personal model provider ("+ownerID+")", cat)
+			log.Printf("[gateway] personal model provider pre-warm failed: target=%s/%s user=%s credential=%s category=%s",
+				cluster, instance, ownerID, b.Resource.ID, cat)
 		}
 	}
-	return personalErr
+	return ""
 }
 
 func (h *GatewayHub) deliverSingleModelBinding(

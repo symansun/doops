@@ -412,8 +412,11 @@ func (h *GatewayHub) ensureEffectiveModelDelivered(
 	userID, cluster, instance string,
 ) (*ResolvedModelProvider, error) {
 	resolved, err := h.skillsStore.ResolveEffectiveModelProvider(userID, cluster, instance)
-	if err != nil || resolved == nil {
-		return resolved, err
+	if err != nil {
+		return nil, errors.New("model_provider_lookup_failed")
+	}
+	if resolved == nil {
+		return nil, nil
 	}
 	agent := h.registry.Get(cluster, instance)
 	if agent == nil {
@@ -421,7 +424,7 @@ func (h *GatewayHub) ensureEffectiveModelDelivered(
 	}
 	slotKey := "target"
 	if resolved.Source == modelSourcePersonal {
-		slotKey = "user:" + resolved.OwnerID
+		slotKey = "user:" + strings.TrimSpace(resolved.OwnerID)
 	}
 	if agent.deliveredModelSlotVersion(slotKey) == resolved.Version.ID {
 		return resolved, nil
@@ -432,18 +435,17 @@ func (h *GatewayHub) ensureEffectiveModelDelivered(
 			return resolved, err
 		}
 	case modelSourceTarget, modelSourcePersonal:
-		scope := normalizeCredentialGrantScope(resolved.Grant.Scope)
-		if scope.Use == "" {
-			scope.Use = CredentialUseModelProvider
+		cat := h.deliverSingleModelBinding(ctx, cluster, instance, modelProviderBinding{
+			Resource: resolved.Resource,
+			Grant:    resolved.Grant,
+		}, slotKey)
+		if cat != "" {
+			return resolved, errors.New(cat)
 		}
-		ref := CredentialPlanReference{Name: resolved.Resource.Name, Scope: scope}
-		sessionID := "model-delivery-" + randomHex(8)
-		if _, _, err := h.materializeCredentialVersion(
-			ctx, cluster, instance, sessionID, resolved.Resource, resolved.Version, "", resolved.Grant.ID, ref,
-		); err != nil {
-			return resolved, err
+		if agent := h.registry.Get(cluster, instance); agent != nil && agent.deliveredModelSlotVersion(slotKey) == "" {
+			// The grant was revoked while waiting for the credential mutation lock.
+			return nil, nil
 		}
-		agent.setDeliveredModelSlot(slotKey, resolved.Resource.ID, resolved.Grant.ID, resolved.Version.ID, false)
 	}
 	return resolved, nil
 }
