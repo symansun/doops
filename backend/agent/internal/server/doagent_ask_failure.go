@@ -30,15 +30,17 @@ const (
 var askReadOnlyTools = []string{"mcp_doops_k8s_read", "mcp_doops_web_read", "mcp_doops_kb_read", "mcp_dosql_read"}
 var askWorkspaceProbeTools = []string{"Read", "glob", "grep"}
 
-// A call that did not run or whose nonzero exit is diagnostic information is
-// corrected by a later successful call of the same tool, as correctedHelmCall
-// does for an unexecuted Helm validation failure. Covered failures: a read-only
-// MCP tool rejected at the protocol layer (mcp_error, e.g. a malformed
-// operation), a Bash command_failed (nonzero exit), and a workspace-sandboxed
-// Read/glob/grep path_denied or not-found probe that the model recovers from
-// in the same turn via Read/glob/grep, Bash, or a read-only MCP tool.
+// A call that did not run or whose nonzero exit / diagnostic error is normal
+// exploration is corrected by a later successful call in the same turn, as
+// correctedHelmCall does for an unexecuted Helm validation failure. Covered
+// failures: a read-only MCP tool error (mcp_error or mcp_tool_error, e.g.
+// probing a non-existent K8s resource or namespace) when recovered by a later
+// successful read-only MCP or Bash call, a Bash command_failed (nonzero exit),
+// and a workspace-sandboxed Read/glob/grep path_denied or not-found probe that
+// the model recovers from in the same turn via Read/glob/grep, Bash, or a
+// read-only MCP tool.
 // A policy-denied Bash call stays a failure so the attempted blocked command
-// remains visible. Timeouts, cancellations, execution failures and unrecovered
+// remains visible. Timeouts, cancellations, mutation failures and unrecovered
 // probes stay failures.
 func correctedAskFailure(traces []doagentToolTrace, index int) bool {
 	failed := traces[index]
@@ -47,7 +49,9 @@ func correctedAskFailure(traces []doagentToolTrace, index int) bool {
 	}
 	allowCrossToolRecovery := false
 	switch {
-	case stringSliceContains(askReadOnlyTools, failed.ToolName) && failed.ErrorCode == "mcp_error":
+	case stringSliceContains(askReadOnlyTools, failed.ToolName) &&
+		(failed.ErrorCode == "mcp_error" || failed.ErrorCode == "mcp_tool_error"):
+		allowCrossToolRecovery = true
 	case failed.ToolName == "Bash" && failed.ErrorCode == "command_failed" && failed.policyDenial == "":
 	case stringSliceContains(askWorkspaceProbeTools, failed.ToolName) &&
 		(failed.ErrorCode == "path_denied" || failed.ErrorCode == "file_not_found" || failed.ErrorCode == "not_found"):

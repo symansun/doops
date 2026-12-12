@@ -14,10 +14,9 @@ func TestAskToolFailuresReachGatewayAudit(t *testing.T) {
 		wantIDs                                       []string
 	}{
 		{"normal", "completed", "end_turn", "success", "", []call{{"read", "mcp_doops_web_read", "completed", ""}}, nil},
-		{"read-errors", "completed", "end_turn", "error", askToolFailed, []call{
+		{"read-errors-unrecovered", "completed", "end_turn", "error", askToolFailed, []call{
 			{"k8s", "mcp_doops_k8s_read", "failed", "mcp_tool_error"},
 			{"web", "mcp_doops_web_read", "failed", ""},
-			{"retry", "mcp_doops_web_read", "completed", ""},
 		}, []string{"k8s", "web"}},
 		{"rejected-then-corrected", "completed", "end_turn", "success", "", []call{
 			{"bad", "mcp_doops_k8s_read", "failed", "mcp_error"},
@@ -26,17 +25,24 @@ func TestAskToolFailuresReachGatewayAudit(t *testing.T) {
 		{"rejected-without-retry", "completed", "end_turn", "error", askToolFailed, []call{
 			{"bad", "mcp_doops_k8s_read", "failed", "mcp_error"},
 		}, []string{"bad"}},
-		{"rejected-other-tool-succeeds", "completed", "end_turn", "error", askToolFailed, []call{
+		{"rejected-other-readonly-tool-recovers", "completed", "end_turn", "success", "", []call{
 			{"bad", "mcp_doops_k8s_read", "failed", "mcp_error"},
 			{"other", "mcp_doops_web_read", "completed", ""},
-		}, []string{"bad"}},
+		}, nil},
 		{"rejected-correction-precedes-failure", "completed", "end_turn", "error", askToolFailed, []call{
 			{"good", "mcp_doops_k8s_read", "completed", ""},
 			{"bad", "mcp_doops_k8s_read", "failed", "mcp_error"},
 		}, []string{"bad"}},
-		{"execution-failure-not-corrected", "completed", "end_turn", "error", askToolFailed, []call{
+		{"readonly-mcp-tool-error-recovered-by-retry", "completed", "end_turn", "success", "", []call{
 			{"bad", "mcp_doops_k8s_read", "failed", "mcp_tool_error"},
 			{"good", "mcp_doops_k8s_read", "completed", ""},
+		}, nil},
+		{"readonly-mcp-tool-error-recovered-by-bash", "completed", "end_turn", "success", "", []call{
+			{"bad", "mcp_doops_k8s_read", "failed", "mcp_tool_error"},
+			{"bash", "Bash", "completed", ""},
+		}, nil},
+		{"readonly-mcp-tool-error-without-recovery", "completed", "end_turn", "error", askToolFailed, []call{
+			{"bad", "mcp_doops_k8s_read", "failed", "mcp_tool_error"},
 		}, []string{"bad"}},
 		{"nonzero-then-corrected", "completed", "end_turn", "success", "", []call{
 			{"bad", "Bash", "failed", "command_failed"},
