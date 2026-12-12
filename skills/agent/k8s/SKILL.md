@@ -49,6 +49,16 @@ namespaced 资源显式带 `namespace`，授权的跨 namespace 查询用 `all_n
 **`output` 规范**：筛选异常 Pod/状态列表时优先用 `output=wide` 或 `output=json`（避免在 `output=jsonpath=...` 中手写 `[?(!=...)]`、`range` 嵌套引号等易报错表达式，`jsonpath` 仅用于提取简单确定字段路径）。
 Secret、ServiceAccount 不开放读取。
 
+## 常见故障只读排查顺序
+
+| 现象 | 标准排查顺序（只读） | 常见根因 |
+|---|---|---|
+| `CrashLoopBackOff` / 频繁重启 | 1. `logs` 加 `previous=true tail=200` 看崩溃前日志 → 2. `describe` 核对 `Last State`、`Exit Code` 与探针配置 | 进程异常退出、启动依赖不通、Liveness 探针过短或失败 |
+| `OOMKilled` (`Exit 137`) | 1. `describe` 核对 `limits.memory` → 2. `top kind=pods` 查当前内存 → 3. Java 应用转 `java-ops` 核对 JVM 堆占比 | 容器内存 limit 偏小、应用内存泄漏或堆上限未留出堆外余量 |
+| `Pending` | 1. `describe` 看 `Events`（`FailedScheduling`）→ 2. 查 `nodes`、`pvc` 状态 | CPU/内存/GPU 不足、污点/亲和性不匹配、PVC 未绑定 |
+| `ImagePullBackOff` | 1. `describe` 看 `Events` 具体拉取报错 → 2. 核对镜像名/tag 与 `imagePullSecrets` 引用名（不读 Secret 值） | 镜像 tag 不存在、私有仓库凭据未绑定或过期、节点网络不通 |
+| Service / Ingress 502/503/超时 | 1. `get kind=endpoints` / `endpointslices` 核对后端是否为空 → 2. 核对 Service `selector`/`targetPort` 与 Pod 标签/监听端口 → 3. 查 Ingress Controller 日志 | Pod 未 Ready 被摘流、selector/端口不匹配、上游超时 |
+
 ## 发布：`mcp_doops_helm`
 
 - `ask --apply` 已传递变更授权，沿用目标和范围，不增加 Helm 字段或逐对象重复确认。

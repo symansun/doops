@@ -88,3 +88,15 @@ nsenter -t 1 -m -u -i -n -- sh -c '
   exec 不解析受管凭据引用，不能读取或内联凭据 payload 来补齐认证。
 - 数据库变更交上层
   `doops -session <s> sql --target <t> --mode apply --sql/--file`，不改用 shell。
+
+## 宿主机只读系统排查速查
+
+进入宿主机或排查 Linux 节点时优先使用以下确定性、有界只读命令（避免全盘扫描与无界阻塞）：
+
+| 排查维度 | 推荐只读命令 | 避坑说明 |
+|---|---|---|
+| 服务与系统日志 | `systemctl status <svc> --no-pager`、`journalctl -u <svc> -n 100 --no-pager` | 必须带 `--no-pager` 与 `-n` / `--since`，防分页器阻塞 |
+| 磁盘空间与 inode | `df -hT`、`df -ih`、`du -xh --max-depth=2 /var \| sort -hr \| head -n 20` | 空间满但 `du` 对不上时，查 `lsof +L1`（已删除但进程仍占用的句柄） |
+| 内存与负载 | `free -h`、`uptime`、`ps -eo pid,ppid,comm,%cpu,%mem --sort=-%mem \| head -n 15` | 避免不加 `-b -n 1` 直接运行交互式 `top` |
+| 网络监听与连通 | `ss -lntup`、`ip -br addr`、`ip route`、`curl -fsS -m 5 -I <url>` | 外部探测必须加超时（`-m 5` / `--connect-timeout 3`） |
+| 时钟同步 | `timedatectl status`、`chronyc tracking` / `chronyc sources -v` | 仅做只读确认，未获变更授权不执行 `chronyc makestep` |

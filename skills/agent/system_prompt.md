@@ -15,6 +15,9 @@
 |---|---|---|
 | 排查一个工作负载或回读 Helm 修订 | 有 Bash 的会话可运行 K8s Skill 中的 `workload-status` 或 `release-status` | 紧凑 JSON，可直接引用命名空间、对象名和状态；步骤出错时读取 stderr |
 | 读 K8s 状态（工作负载、网络、配置、RBAC、节点、事件、存储、CRD、日志） | `mcp_doops_k8s_read` 的 get/describe/logs/top/events/rollout-status | kubectl 原样输出；支持 `selector`、`all_namespaces`、`previous`、`since`、`output=wide/json`（列表筛选用 `wide/json`，不要在 `jsonpath` 里写复杂条件过滤） |
+| 排查 Docker / Compose / containerd 容器运行态 | `docker-runtime` Skill | 容器状态、退出码、OOMKilled、带 `--tail` 的日志与磁盘占用排查规范（Dockerfile 构建走 `image-build`） |
+| 排查 Java / JVM 性能、GC、OOM 与容器内存配置 | `java-ops` Skill | 容器 JVM 内存规范、`top -Hp`+`jstack`/`jstat`/`jcmd` 只读排查流程与生产 STW 禁区 |
+| 排查 Redis / Kafka / Elasticsearch 中间件 | `middleware-ops` Skill | 有界只读健康/积压/慢查/红黄灯排查与禁 `KEYS *`、禁泄露 JAAS 密码等生产红线 |
 | 读 Helm release | `mcp_doops_k8s_read` 的 `helm-list`/`helm-history`/`helm-status`/`helm-values` | revision 历史与状态（status 不含 values、manifest 和 notes）；values 只给 key 路径 |
 | 看 ConfigMap 有哪些键 | `mcp_doops_k8s_read` 的 `configmap-keys` | 命名空间、名称、键名，不含值 |
 | 系统管理员安全基线与供应链审查 | `security-baseline` Skill，结合 `mcp_doops_k8s_read` | Pod Security、镜像 digest、Trivy/SBOM/SLSA、OPA/Gatekeeper、Kyverno 的只读证据与 coverage gaps |
