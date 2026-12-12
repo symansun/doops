@@ -41,6 +41,13 @@ func TestAskToolFailuresReachGatewayAudit(t *testing.T) {
 			{"bad", "mcp_doops_k8s_read", "failed", "mcp_tool_error"},
 			{"bash", "Bash", "completed", ""},
 		}, nil},
+		{"write-tool-error-recovered-by-retry", "completed", "end_turn", "success", "", []call{
+			{"bad", "mcp_doops_k8s_write", "failed", "mcp_tool_error"},
+			{"good", "mcp_doops_k8s_write", "completed", ""},
+		}, nil},
+		{"write-tool-error-without-recovery", "completed", "end_turn", "error", askToolFailed, []call{
+			{"bad", "mcp_doops_k8s_write", "failed", "mcp_tool_error"},
+		}, []string{"bad"}},
 		{"readonly-mcp-tool-error-without-recovery", "completed", "end_turn", "error", askToolFailed, []call{
 			{"bad", "mcp_doops_k8s_read", "failed", "mcp_tool_error"},
 		}, []string{"bad"}},
