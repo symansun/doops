@@ -6,6 +6,13 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.139] — 2026-12-12
+
+### Fixed
+
+- **后端守卫契约与站点巡检排序收口**：登记 `machine_inventory.go` 两处 `RowsAffected()` 至 `affected_rows_manifest.json`、在 `gateway_runtime_seed_test.go` 登记 `inventory_business_systems` 迁移表，并在 `plugin_catalog_inputs.go` 对目标关联网站 URL 排序确保巡检输入注入顺序确定。
+- **控制台交互与样式收口**：同步收口数据库差异对比、代理路由与技能注册面板的展示与交互细节。
+
 ## [0.3.138] — 2026-12-12
 
 ### Added
