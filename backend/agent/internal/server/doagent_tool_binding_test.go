@@ -849,6 +849,26 @@ func TestSQLReadToolFailureCannotBecomeSuccessfulPrompt(t *testing.T) {
 	}
 }
 
+func TestReadOnlyMCPToolErrorAndWorkspaceGrepPathDeniedRecoverInSameTurn(t *testing.T) {
+	collector := newDoagentToolTraceCollector(false)
+	collector.calls["grep1"] = doagentToolTrace{
+		ToolName: "grep", Status: "failed", ErrorCode: "path_denied",
+		sequence: 1, terminalSequence: 2,
+	}
+	collector.calls["k8s1"] = doagentToolTrace{
+		ToolName: "mcp_doops_k8s_read", Status: "failed", ErrorCode: "mcp_tool_error",
+		sequence: 3, terminalSequence: 4,
+	}
+	collector.calls["bash1"] = doagentToolTrace{
+		ToolName: "Bash", Status: "completed",
+		sequence: 5, terminalSequence: 6,
+		resultJSON: json.RawMessage(`{"isError":false}`),
+	}
+	if resp := collector.askFailureResponse(1); resp != nil {
+		t.Fatalf("expected recovered grep path_denied and k8s_read mcp_tool_error not to fail turn, got %+v", resp)
+	}
+}
+
 // An unknown apply outcome must name which mutation could not be proven, so the
 // caller knows what to check on the target instead of seeing a bare
 // execution_outcome_unknown.

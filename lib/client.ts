@@ -185,6 +185,8 @@ export interface AgentHistorySessionListResult {
   sessions: AgentHistorySession[]
 }
 
+const LEGACY_SESSIONS_MODE_UNSUPPORTED = /(?:doagent_prompt_no_prompt|unsupported agent prompt mode|instruction is required)/i
+
 export async function fetchAgentSessions(
   s: Session,
   target: Pick<Target, "cluster" | "instance">,
@@ -198,27 +200,45 @@ export async function fetchAgentSessions(
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
     return { supported: true, sessions }
   }
-  const qs = new URLSearchParams({
-    view: "list",
-    cluster: target.cluster,
-    instance: target.instance,
-  })
-  const res = await consoleFetch(`/api/agent-sessions?${qs.toString()}`, {
-    headers: authHeaders(s),
-    cache: "no-store",
-    signal,
-  })
-  const data = await readJsonObject(res)
-  if (!res.ok) {
-    throw new Error(jsonString(data, "error") || httpGatewayErrorMessage(res.status, "查询历史会话失败"))
+  let raw = ""
+  let rpcError = ""
+  await callTool(
+    s,
+    {
+      cluster: target.cluster,
+      instance: target.instance,
+      tool: TOOLS.prompt,
+      arguments: { session_id: "console-sessions-list", mode: "sessions" },
+      signal,
+    },
+    (ev) => {
+      if (ev.type === "result") raw = extractText(ev.result) || raw
+      else if (ev.type === "error") rpcError = ev.error
+    },
+  )
+  if (rpcError) {
+    if (LEGACY_SESSIONS_MODE_UNSUPPORTED.test(rpcError)) {
+      return { supported: false, sessions: [] }
+    }
+    throw new Error(rpcError)
   }
-  if (!data || typeof data.supported !== "boolean" || !Array.isArray(data.sessions)) {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
     throw new Error("历史会话列表返回了无效协议")
   }
-  return {
-    supported: data.supported,
-    sessions: data.sessions as AgentHistorySession[],
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("历史会话列表返回了无效协议")
   }
+  const rec = parsed as { schema?: unknown; sessions?: unknown }
+  if (rec.schema !== "doops.sh/agent-sessions/v1" || !Array.isArray(rec.sessions)) {
+    throw new Error("历史会话列表返回了无效协议")
+  }
+  const sessions = (rec.sessions as AgentHistorySession[])
+    .filter((item) => item && typeof item.session_id === "string" && item.session_id.trim())
+    .sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")))
+  return { supported: true, sessions }
 }
 
 export async function fetchAudit(

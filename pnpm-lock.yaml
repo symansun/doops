@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@agent-cloud/agent-ui':
-        specifier: 0.4.0
-        version: 0.4.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(@xterm/addon-fit@0.11.0)(@xterm/xterm@6.0.0)(lucide-react@0.577.0(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react-markdown@10.1.0(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)(remark-gfm@4.0.1)
+        specifier: 0.5.0
+        version: 0.5.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(@xterm/addon-fit@0.11.0)(@xterm/xterm@6.0.0)(lucide-react@0.577.0(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react-markdown@10.1.0(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)(remark-gfm@4.0.1)
       '@bufbuild/protobuf':
         specifier: 2.12.0
         version: 2.12.0
@@ -171,8 +171,8 @@ importers:
 
 packages:
 
-  '@agent-cloud/agent-ui@0.4.0':
-    resolution: {integrity: sha512-Cpst3571SwkBzG8IladnFokzQMUhJMEgZ6BF/P+XigzWP2ekKmSKOqXSVQ3okjdxKx8YA/y0xx7dkLUauGI3UQ==, tarball: https://npm.cnb.cool/l8ai/npm-common/-/packages/@agent-cloud/agent-ui/-/@agent-cloud/agent-ui-0.4.0.tgz}
+  '@agent-cloud/agent-ui@0.5.0':
+    resolution: {integrity: sha512-oIBvgfTGFEsV8dToLh2GK9xlU41gGZQ7tidmNn+yXW3YNJTNEqDSQrvKYmFqrb4X+3pUeXBo0HLPd6j/Ua6oBQ==, tarball: https://npm.cnb.cool/l8ai/npm-common/-/packages/@agent-cloud/agent-ui/-/@agent-cloud/agent-ui-0.5.0.tgz}
     peerDependencies:
       '@json-render/core': 0.20.0
       '@json-render/react': 0.20.0
@@ -3549,7 +3549,7 @@ packages:
 
 snapshots:
 
-  '@agent-cloud/agent-ui@0.4.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(@xterm/addon-fit@0.11.0)(@xterm/xterm@6.0.0)(lucide-react@0.577.0(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react-markdown@10.1.0(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)(remark-gfm@4.0.1)':
+  '@agent-cloud/agent-ui@0.5.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(@xterm/addon-fit@0.11.0)(@xterm/xterm@6.0.0)(lucide-react@0.577.0(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react-markdown@10.1.0(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)(remark-gfm@4.0.1)':
     dependencies:
       '@bufbuild/protobuf': 2.12.0
       '@codemirror/commands': 6.11.1
