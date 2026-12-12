@@ -151,6 +151,7 @@ var gatewayMigrationCopyTables = map[string]string{
 	"credential_bundle_items_v2":  "copies existing credential bundle items into the v2 table",
 	"credential_verifications_v2": "copies existing credential verifications into the v2 table",
 	"grants_v2":                   "copies existing grants into the v2 table",
+	"inventory_business_systems":  "migrates legacy inventory_resource_catalog(kind='website') rows into business systems",
 }
 
 // TestMigrateDoesNotSeedRowsOutsideTheSharedList turns red when a later change

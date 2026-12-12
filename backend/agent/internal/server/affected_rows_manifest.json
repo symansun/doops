@@ -778,5 +778,25 @@
     "mysql_reachable": true,
     "mitigation": "not-needed",
     "note": "INSERT with doNothing on dedupe_key: 1 inserts and fans out, 0 means the event already exists and is not fanned out again."
+  },
+  {
+    "file": "machine_inventory.go",
+    "func": "BackfillMachineHardwareSpecs",
+    "occurrence": 1,
+    "category": "count",
+    "same_value_possible": false,
+    "mysql_reachable": true,
+    "mitigation": "not-needed",
+    "note": "UPDATE filters on cpu_count/memory_gib/disk_gib IS NULL with non-nil values, so matched rows always transition from NULL."
+  },
+  {
+    "file": "machine_inventory.go",
+    "func": "applySQLMachineDelete",
+    "occurrence": 1,
+    "category": "count",
+    "same_value_possible": false,
+    "mysql_reachable": true,
+    "mitigation": "not-needed",
+    "note": "DELETE by asset_id after existence/revision check; records deleted asset_id when >0."
   }
 ]

@@ -401,6 +401,7 @@ func (h *GatewayHub) queryCatalogSpecsForTarget(
 			}
 		}
 		if len(vals) > 0 {
+			sort.Strings(vals)
 			env[spec.EnvVar] = strings.Join(vals, ",")
 			counts[spec.EvidenceKey] = len(vals)
 		}

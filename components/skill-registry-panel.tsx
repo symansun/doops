@@ -871,21 +871,18 @@ export function SkillRegistryPanel({
         </Card>
       )}
 
-      {/* Inline Skill Test-Run Drawer */}
+      {/* Skill Test-Run Modal */}
       {testSkill && (
-        <Card className="border-primary/40">
-          <CardContent className="space-y-3 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <FlaskConical width={15} className="text-primary" />
-                <h2 className="text-sm font-semibold text-foreground">
-                  在线试跑验证：{testSkill.name}
-                </h2>
-                <Badge variant="outline" className="font-mono">{testSkill.slug}</Badge>
-              </div>
-              <Button size="sm" variant="ghost" onClick={() => { setTestSkill(null); setTestResult(null); setTestError("") }}>
-                关闭
-              </Button>
+        <Modal
+          open={Boolean(testSkill)}
+          onClose={() => { setTestSkill(null); setTestResult(null); setTestError("") }}
+          title={`在线试跑验证：${testSkill.name}`}
+          size="xl"
+        >
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <FlaskConical width={14} className="text-primary" />
+              <Badge variant="outline" className="font-mono">{testSkill.slug}</Badge>
             </div>
 
             <form onSubmit={(e) => void executeSkillTestRun(e)} className="space-y-3">
@@ -983,33 +980,32 @@ export function SkillRegistryPanel({
                 })}
               </div>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </Modal>
       )}
 
-      {/* Upload / Create / Edit Skill Editor */}
+      {/* Upload / Create / Edit Skill Modal */}
       {editorOpen && (
-        <Card className="border-primary/40">
-          <CardContent className="space-y-4 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+        <Modal
+          open={editorOpen}
+          onClose={() => setEditorOpen(false)}
+          title={
+            editorReadOnly
+              ? `查看技能包：${editingExisting?.name}`
+              : editingExisting
+                ? `编辑${editingExisting.scope === "system" ? "系统" : "自定义"}技能包：${editingExisting.slug}`
+                : "上传 / 新建技能包"
+          }
+          size="xl"
+        >
+          <div className="space-y-4">
+            {editingExisting && (
               <div className="flex items-center gap-2">
-                <h2 className="text-base font-semibold text-foreground">
-                  {editorReadOnly
-                    ? `查看技能包：${editingExisting?.name}`
-                    : editingExisting
-                      ? `编辑${editingExisting.scope === "system" ? "系统" : "自定义"}技能包：${editingExisting.slug}`
-                      : "上传 / 新建技能包"}
-                </h2>
-                {editingExisting && (
-                  <Badge variant={editingExisting.scope === "system" ? "primary" : "success"}>
-                    {editingExisting.scope === "system" ? "系统技能包" : "自定义技能包"}
-                  </Badge>
-                )}
+                <Badge variant={editingExisting.scope === "system" ? "primary" : "success"}>
+                  {editingExisting.scope === "system" ? "系统技能包" : "自定义技能包"}
+                </Badge>
               </div>
-              <Button size="sm" variant="ghost" onClick={() => setEditorOpen(false)}>
-                关闭
-              </Button>
-            </div>
+            )}
 
             {!editorReadOnly && (
               <div
@@ -1238,8 +1234,8 @@ export function SkillRegistryPanel({
                 </Inline>
               )}
             </form>
-          </CardContent>
-        </Card>
+          </div>
+        </Modal>
       )}
 
       {activeTab === "registry" ? (

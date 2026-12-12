@@ -1,6 +1,6 @@
 "use client"
 
-import { Badge, Button, Checkbox, Input, Select, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
+import { Badge, Button, Checkbox, Input, Modal, Select, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { Session } from "@/lib/client"
 import { formatDateTime } from "@/lib/format"
@@ -249,98 +249,97 @@ export function ProxyRoutesPanel({ session }: { session: Session }) {
       ) : (
         <>
           {form && (
-            <div data-assist-scope="" className="mx-4 mt-3 flex flex-col gap-3 rounded-lg border bg-muted/40 p-3">
-              <div className="text-xs font-medium text-foreground">
-                {form.id ? `编辑路由 ${form.id}` : "新建路由"}
-              </div>
-              <div className="flex flex-wrap items-end gap-3">
-                <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-                  域名
-                  <Input
-                    value={form.host}
-                    onChange={(e) => patch({ host: e.target.value })}
-                    className="w-52"
-                    placeholder="app.example.com"
-                  />
-                </label>
-                {instances && instances.length > 0 && (
+            <Modal
+              open={Boolean(form)}
+              onClose={closeForm}
+              title={form.id ? `编辑代理路由` : "新建代理路由"}
+              size="lg"
+            >
+              <div data-assist-scope="" className="flex flex-col gap-3">
+                <div className="grid gap-3 sm:grid-cols-2">
                   <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-                    已注册实例
-                    <Select
-                      value={knownTarget ? targetKey : ""}
-                      onChange={(e) => {
-                        const [cluster, ...rest] = e.target.value.split("/")
-                        if (e.target.value) patch({ cluster, instance: rest.join("/") })
-                      }}
-                      className="w-48"
-                    >
-                      <option value="">手动填写…</option>
-                      {instances.map((i) => (
-                        <option key={`${i.cluster}/${i.instance}`} value={`${i.cluster}/${i.instance}`}>
-                          {i.cluster}/{i.instance}
-                          {i.status === "online" ? "" : "（离线）"}
-                        </option>
-                      ))}
-                    </Select>
+                    域名
+                    <Input
+                      value={form.host}
+                      onChange={(e) => patch({ host: e.target.value })}
+                      placeholder="app.example.com"
+                    />
                   </label>
-                )}
-                <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-                  集群
-                  <Input
-                    value={form.cluster}
-                    onChange={(e) => patch({ cluster: e.target.value })}
-                    className="w-32"
-                    placeholder="prod-cn"
-                  />
-                </label>
-                <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-                  实例
-                  <Input
-                    value={form.instance}
-                    onChange={(e) => patch({ instance: e.target.value })}
-                    className="w-32"
-                    placeholder="web-01"
-                  />
-                </label>
-                <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-                  上游地址
-                  <Input
-                    value={form.upstream}
-                    onChange={(e) => patch({ upstream: e.target.value })}
-                    className="w-56"
-                    placeholder="http://127.0.0.1:8080"
-                  />
-                </label>
-                <label className="flex items-center gap-1.5 pb-2 text-xs text-foreground">
+                  <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                    上游地址
+                    <Input
+                      value={form.upstream}
+                      onChange={(e) => patch({ upstream: e.target.value })}
+                      placeholder="http://127.0.0.1:8080"
+                    />
+                  </label>
+                  {instances && instances.length > 0 && (
+                    <label className="flex flex-col gap-1 text-xs text-muted-foreground sm:col-span-2">
+                      快速选择已注册节点
+                      <Select
+                        value={knownTarget ? targetKey : ""}
+                        onChange={(e) => {
+                          const [cluster, ...rest] = e.target.value.split("/")
+                          if (e.target.value) patch({ cluster, instance: rest.join("/") })
+                        }}
+                      >
+                        <option value="">手动填写集群与实例…</option>
+                        {instances.map((i) => (
+                          <option key={`${i.cluster}/${i.instance}`} value={`${i.cluster}/${i.instance}`}>
+                            {i.cluster}/{i.instance}
+                            {i.status === "online" ? "" : "（离线）"}
+                          </option>
+                        ))}
+                      </Select>
+                    </label>
+                  )}
+                  <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                    集群
+                    <Input
+                      value={form.cluster}
+                      onChange={(e) => patch({ cluster: e.target.value })}
+                      placeholder="prod-cn"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                    实例
+                    <Input
+                      value={form.instance}
+                      onChange={(e) => patch({ instance: e.target.value })}
+                      placeholder="web-01"
+                    />
+                  </label>
+                </div>
+                <label className="flex items-center gap-1.5 text-xs text-foreground">
                   <Checkbox
                     checked={form.enabled}
                     onChange={(e) => patch({ enabled: e.target.checked })}
                   />
-                  启用
+                  保存后启用此路由
                 </label>
+                {targetWarning && <p className="text-xs text-warning">{targetWarning}</p>}
+                <p className="text-xs text-muted-foreground">
+                  域名只填主机名，不带协议、端口和路径；上游是该 Agent 所在网络可访问的 http(s) 地址，不能带账号密码、查询参数或锚点。
+                </p>
+                <div className="flex justify-end gap-2 border-t pt-3">
+                  <Button
+                    onClick={closeForm}
+                    disabled={busy}
+                    size="sm"
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    onClick={submit}
+                    disabled={busy}
+                    variant="primary"
+                    size="sm"
+                  >
+                    {busy ? "保存中…" : "保存"}
+                  </Button>
+                </div>
               </div>
-              {targetWarning && <p className="text-xs text-warning">{targetWarning}</p>}
-              <p className="text-xs text-muted-foreground">
-                域名只填主机名，不带协议、端口和路径；上游是该 Agent 所在网络可访问的 http(s) 地址，不能带账号密码、查询参数或锚点。
-              </p>
-              <div className="flex gap-2">
-                <Button
-                  onClick={submit}
-                  disabled={busy}
-                  variant="primary"
-                  size="sm"
-                >
-                  {busy ? "保存中…" : "保存"}
-                </Button>
-                <Button
-                  onClick={closeForm}
-                  disabled={busy}
-                  size="sm"
-                >
-                  取消
-                </Button>
-              </div>
-            </div>
+            </Modal>
           )}
 
           <div className="p-4">

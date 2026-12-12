@@ -16,8 +16,10 @@ import {
   Trash2,
   Upload,
 } from "lucide-react"
-import { useMemo, useRef, useState } from "react"
+import { useEffect, useId, useMemo, useRef, useState } from "react"
+import { assetRequest } from "@/lib/assets"
 import type { Session, Target } from "@/lib/client"
+import { listCredentials } from "@/lib/credentials"
 import {
   buildSyncFilename,
   changeKindLabel,
@@ -128,6 +130,32 @@ export function DatabaseCompare({
     () => targets.filter((t) => t.status !== "offline"),
     [targets],
   )
+  const [catalogDbs, setCatalogDbs] = useState<Array<{ targetKey: string; database: string }>>([])
+
+  useEffect(() => {
+    let active = true
+    assetRequest<{ resources?: Array<{ cluster?: string; instance?: string; attributes?: { database?: string } }> }>(
+      "catalog",
+      undefined,
+      new URLSearchParams({ kind: "database" }),
+    )
+      .then((res) => {
+        if (!active) return
+        const items: Array<{ targetKey: string; database: string }> = []
+        for (const r of res.resources ?? []) {
+          const db = r.attributes?.database?.trim()
+          if (!db) continue
+          items.push({
+            targetKey: r.cluster && r.instance ? `${r.cluster}/${r.instance}` : "",
+            database: db,
+          })
+        }
+        setCatalogDbs(items)
+      })
+      .catch(() => {})
+    return () => { active = false }
+  }, [session])
+
   const orderedTargets = useMemo(
     () => [...onlineTargets, ...targets.filter((t) => t.status === "offline")],
     [onlineTargets, targets],
@@ -333,18 +361,22 @@ export function DatabaseCompare({
 
         <div className="grid gap-4 lg:grid-cols-2">
           <EndpointCard
-            title="基准环境（Source · 期望标准）"
+            title="基准环境（期望标准）"
             subtitle="以该环境为参照标准，例如已发布最新版本的预发或主环境"
+            session={session}
             draft={source}
             targets={orderedTargets}
+            catalogDbs={catalogDbs}
             disabled={running}
             onChange={setSource}
           />
           <EndpointCard
-            title="待核对环境（Target · 待排查/待补齐）"
+            title="待核对环境（待排查 / 待补齐）"
             subtitle="检查该环境是否漏跑迁移、表结构漂移或配置数据落后"
+            session={session}
             draft={target}
             targets={orderedTargets}
+            catalogDbs={catalogDbs}
             disabled={running}
             onChange={setTarget}
           />
@@ -398,7 +430,7 @@ export function DatabaseCompare({
             <div className="space-y-2 border-t border-border/50 pt-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-medium text-foreground">
-                  配置表行级数据对比（自适应 2-RTT 摘要 / Merkle 分片二分，密码与密钥列自动脱敏）
+                  配置表行级数据对比（密码与密钥列自动脱敏）
                 </span>
                 {(source.mode === "file" || target.mode === "file") && (
                   <Badge variant="warning">行级数据对比需要两端均在线</Badge>
@@ -847,19 +879,59 @@ export function DatabaseCompare({
 function EndpointCard({
   title,
   subtitle,
+  session,
   draft,
   targets,
+  catalogDbs,
   disabled,
   onChange,
 }: {
   title: string
   subtitle: string
+  session: Session
   draft: EndpointDraft
   targets: Target[]
+  catalogDbs: Array<{ targetKey: string; database: string }>
   disabled: boolean
   onChange: (next: EndpointDraft) => void
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const dbListId = useId()
+  const credListId = useId()
+  const [credSuggestions, setCredSuggestions] = useState<string[]>([])
+
+  const selectedTarget = useMemo(
+    () => targets.find((t) => t.key === draft.targetKey) ?? null,
+    [targets, draft.targetKey],
+  )
+
+  const dbSuggestions = useMemo(() => {
+    const matched = catalogDbs
+      .filter((item) => !draft.targetKey || !item.targetKey || item.targetKey === draft.targetKey)
+      .map((item) => item.database)
+    return Array.from(new Set(matched))
+  }, [catalogDbs, draft.targetKey])
+
+  useEffect(() => {
+    if (draft.mode !== "online" || !selectedTarget) {
+      setCredSuggestions([])
+      return
+    }
+    let active = true
+    listCredentials(session, selectedTarget, "target")
+      .then((rows) => {
+        if (!active) return
+        const names = rows
+          .filter((r) => r.type === "opaque")
+          .map((r) => r.name)
+          .filter(Boolean)
+        setCredSuggestions(Array.from(new Set(names)))
+      })
+      .catch(() => {
+        if (active) setCredSuggestions([])
+      })
+    return () => { active = false }
+  }, [session, draft.mode, selectedTarget])
 
   async function handleFileSelected(file: File | undefined) {
     if (!file) return
@@ -898,7 +970,7 @@ function EndpointCard({
       {draft.mode === "online" ? (
         <div className="space-y-2.5">
           <div className="space-y-1">
-            <Label className="text-xs text-muted-foreground">目标节点（Agent Target）</Label>
+            <Label className="text-xs text-muted-foreground">目标节点</Label>
             <Select
               scale="sm"
               disabled={disabled}
@@ -920,20 +992,36 @@ function EndpointCard({
               <Input
                 scale="sm"
                 disabled={disabled}
-                placeholder="例如：orders"
+                list={dbSuggestions.length > 0 ? dbListId : undefined}
+                placeholder={dbSuggestions.length > 0 ? "选择已登记库名或手动输入" : "例如：orders"}
                 value={draft.database}
                 onChange={(e) => onChange({ ...draft, database: e.target.value })}
               />
+              {dbSuggestions.length > 0 && (
+                <datalist id={dbListId}>
+                  {dbSuggestions.map((db) => (
+                    <option key={db} value={db} />
+                  ))}
+                </datalist>
+              )}
             </div>
             <div className="space-y-1">
               <Label className="text-xs text-muted-foreground">数据库凭据名（可选）</Label>
               <Input
                 scale="sm"
                 disabled={disabled}
-                placeholder="留空自动匹配已发布凭据"
+                list={credSuggestions.length > 0 ? credListId : undefined}
+                placeholder={credSuggestions.length > 0 ? "选择目标已绑定凭据或留空" : "留空自动匹配已发布凭据"}
                 value={draft.credential}
                 onChange={(e) => onChange({ ...draft, credential: e.target.value })}
               />
+              {credSuggestions.length > 0 && (
+                <datalist id={credListId}>
+                  {credSuggestions.map((cred) => (
+                    <option key={cred} value={cred} />
+                  ))}
+                </datalist>
+              )}
             </div>
           </div>
         </div>
