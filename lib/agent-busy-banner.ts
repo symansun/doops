@@ -18,7 +18,7 @@ export type AgentBusyBanner = {
 // 与 isDoopsAgentSessionBusy 判定一致：运行中、有待处理的用户消息、或有待处理的交互。
 export function agentTurnRunning(snapshot: AgentBusySnapshot | null | undefined): boolean {
   if (!snapshot) return false
-  if (snapshot.status === "running") return true
+  if (snapshot.status === "running" || snapshot.status === "waiting") return true
   if ((snapshot.items ?? []).some((item) => item.kind === "message" && item.role === "user" && item.status === "pending")) return true
   return (snapshot.interactions ?? []).some((interaction) => interaction.status === "pending" || interaction.status === "running")
 }

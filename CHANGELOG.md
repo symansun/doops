@@ -6,6 +6,21 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.137] — 2026-12-12
+
+### Changed
+
+- **「业务系统」与「网站」前后端彻底收敛**：
+  - **单一数据源模型**：`inventory_business_systems` 一等字段 `websites[]`（`websites_json`）吸收网站入口，`GET/POST /v1/assets/systems` 支持 `websites` 校验/返回与管理员 `action=delete`（带 `expected_revision`），`GET /v1/assets/dashboard` 返回 `websites` 计数，巡检输入（`website_urls` / `website_domains`）、`target.json` 清单投影（`site/<id>`）与 `@网站` AI 提及统一从在役业务系统的 `websites[]` 派生。
+  - **幂等启动迁移与旧目录退役**：网关启动阶段新增 `migrate-catalog-websites` 幂等迁移（SQL + MongoDB），将存量 `inventory_resource_catalog(kind='website')` 自动合并至匹配或新建的业务系统并清理旧目录行；`/v1/assets/catalog?kind=website` 直接退役并返回 `400 catalog_website_retired`。
+  - **权限与前端工作台收敛**：移除侧栏独立「网站」入口与页面，`?view=catalog&kind=website` 书签自动归并至「业务系统与网站」（`?view=assets&area=systems`）；平台管理员可统一在弹窗表单维护系统、网站入口（含绑定 Agent 与数据库目录候选补全）与部署依赖或删除系统，普通用户按授权目标只读查看名下系统与网站并可直接发起「站点运维」（自动带入域名进入 DoWeb）、「AI 排查」「K8s」与「终端」。
+- **整合「应用看板 / 能力配置 / 插件与能力」为统一「插件中心」**：
+  - 移除侧栏「扩展中心 / 应用看板 / 插件配置」分栏与「平台管理 → 插件与能力」重复页签，侧栏在「扩展与交付」组下统一保留唯一 Core Shell 入口 **「插件中心」**（`?view=extensions`，删除 `app-center` 与冗余 `ExtensionsHub` 包装组件），页内以 **「应用看板 / 场景装配 / 技能包 (Skills) / MCP 工具服务」** 4 页签收口消费与治理；历史 `?view=extensions&area=apps`、`?view=assets&area=apps|plugins|skills|mcp`、`?view=skills`、`?view=mcp` 书签全部平滑归一化。
+
+### Fixed
+
+- **修复 AI 助手「排队中」追加任务无法自动执行且点击箭头按钮无效的问题，并收敛会话终态状态机**：新增 `resolveSettledSessionStatus` 统一管理回合终态——多轮对话（`sendPrompt`）在正常结束、主动停止或可恢复失败（非 `uncertain`）后统一回到 `SessionStatus.IDLE`（仅远端结果未确认时 fail-closed 保留 `FAILED`），一次性发布扩展（`doops.operations:apply`）保留 `COMPLETED`/`FAILED`；同时 `agentTurnRunning` 对齐 `waiting` 状态，使 `@agent-cloud/agent-ui` 的任务队列自动派发与「立即发送」箭头按钮全部正常工作。
+
 ## [0.3.136] — 2026-12-12
 
 ### Changed
@@ -19,9 +34,16 @@
   - **Agent 维度监控归入「Agent 连接与用量 · 隧道与控制面」**：在 `AssetPlatformPanel` 新增「单 Agent 监控与告警」标签页承载 `<AgentMonitor>`（含目标 Agent 切换、时序曲线、阈值告警规则及告警跳转聚焦），并在 Agent 节点列表行操作中直接切到该 Agent 的时序与告警视图。
 - **受管 SSH 采样自动补全机器台账硬件规格**（SQL + MongoDB 双后端）：通过受管 SSH 巡检采集到 `cpu_total_cores` / `memory_total_bytes` / `disk_total_bytes` 后，自动向 `inventory_machines`（MongoDB `assets` 集合）回填尚未填写的 `cpu_count`、`memory_gib`、`disk_gib`，永不覆盖人工已维护的规格、名称或标签。
 - **「AI 助手」建议命令栏支持收起与关闭**：`AgentExecBar`（`助手建议的命令 · <cluster>/<instance>`）新增顶栏「收起 / 展开」与「关闭」操作，并显示命令条数与固定顶栏滚动；收起后折叠为单行摘要栏，关闭仅隐藏当前这轮回复的建议命令，在切换目标或助手产生新一轮含命令的回复时自动重新展示。
+- **DoOps 控制面资产与监控维护全链路（CLI + 操作员 Skill + Gateway 控制面 AI Plan/Execute + 巡检页「AI 处置」）**：
+  - CLI 新增 `doops asset`（`system list/get/create/delete/website-add/website-remove` 与 `catalog list/create/update/delete`）、`doops monitor`（`overview`、`runs list/get/trigger --wait`、`schedule list/toggle/delete`、`rule list/set/delete`）及 `doops machines` 写子命令（`get/update/delete/bind-credential/unbind-credential`），全部支持 `--dry-run`、乐观锁 `expected_revision`（更新网站时自动省略 `deployments` 保留服务端 `verified_at`）与写后回读验证，并同步沉淀 [ASSET_MAINTENANCE_GUIDE.md](backend/docs/ASSET_MAINTENANCE_GUIDE.md) 与操作员 [SKILL.md](skills/doops/SKILL.md) 契约。
+  - Gateway 新增独立控制面 AI 控制器 `POST /v1/control-plane/ai/plan`（只读反查 + 复用模型代理 + 确定性校验/兜底）与 `POST /v1/control-plane/ai/execute`（白名单确定性执行 + fail-closed 审计 + 回读验证，零新增表、零膨胀 `*GatewayHub`、零向目标机下发控制面 Token）；控制台巡检报告异常行新增「AI 处置」入口与 `<ControlPlanePlanCard>` 确认卡，支持删完异常网站后一键复检。
 
 ### Fixed
 
+- **全站二级 / 三级子页面深度治理与质量修复**：
+  - 修复 `SkillPluginHost` 在 `manifest` 缺失分支后的 React Hooks 顺序违例、移除「出站 Webhook」查看只读投递记录时的多余确认弹窗并修正编辑态开关文案、修复「拓扑图」点击节点/切换方向清空画布重拉接口的问题、联动「业务态势」报告周期与数据查询、补齐「集群资产」编辑/移除/关联来源的管理员守卫、修复「交付中心」K8s 回退判断与嵌入式审计缺失刷新按钮、补齐巡检详情无匹配项空态与知识库删除工具报错回显。
+  - 清理镜像仓库与数据库对比表单中的历史示例占位符及「文件下发」残留模型分支与未捕获异常。
+  - 统一清理「插件配置 / MCP / 技能包 / AI 助手 / 文件工作区 / 审计 / 监控 / 敏感词 / 终端」中的工程黑话（`L1/L2`、`slug`、`modelProvider`、`file_write`、`stdout`、`M5 基线`、`零 Token` 等）、冗余重复提示与终端分栏硬编码暗色透明类以适配浅色模式。
 - **修复管理端授权查询客户端参数不匹配**：`lib/admin.ts` 的 `listGrants(session, userId)` 由旧参数 `?user=` 修正为 Gateway 要求的 `?user_id=`。
 - **首页「待处理异常」直接展示具体异常内容**：对失败/严重定时巡检批次按需加载运行明细，通过 `summarizeRunAnomalies` 按严重度提取前 3 条具体异常（目标节点、具体出问题的网站/Pod/检查项及实测原因）直接内联展示在「待处理异常」对应行下方，不再只显示“巡检发现 N 项严重异常”的抽象计数。
 

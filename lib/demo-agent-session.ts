@@ -283,7 +283,7 @@ class DemoAgentSession implements AgentWorkbenchSessionTransport {
       await this.emit([
         messageEvent(command.commandId, "assistant", MessageRole.ASSISTANT, answer),
         receiptEvent(done),
-        statusEvent(command.commandId, SessionStatus.COMPLETED),
+        statusEvent(command.commandId, isApply(command) ? SessionStatus.COMPLETED : SessionStatus.IDLE),
       ])
     } catch (error) {
       if (!controller.signal.aborted) throw error

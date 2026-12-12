@@ -27,7 +27,27 @@ type HostedSession = {
 }
 const sessions = new Map<string, HostedSession>()
 
-// Gateway admission answers (tunnel_hub.go handleGatewayToolCall) given only after the token and target grant pass.
+// Authoritative session status after a hosted command settles:
+// - Interactive multi-turn chat (sendPrompt) must return to IDLE once a turn settles
+//   (on success, clean user cancel, or recoverable/known failure) so @agent-cloud/agent-ui's
+//   task queue can auto-drain follow-up prompts and keep the send-now arrow enabled. Only an
+//   uncertain remote failure stays FAILED (fail-closed: never auto-drain into unconfirmed state).
+// - One-shot release extensions (doops.operations:apply) settle to COMPLETED or FAILED so
+//   deploymentOutcome distinguishes a finished release from an unsubmitted idle form.
+export function resolveSettledSessionStatus(input: {
+  commandCase: CommandEnvelope["command"]["case"]
+  failed: boolean
+  canceledCleanly: boolean
+  uncertain: boolean
+}): SessionStatus {
+  if (input.commandCase === "extension") {
+    return input.failed && !input.canceledCleanly ? SessionStatus.FAILED : SessionStatus.COMPLETED
+  }
+  if (input.failed && input.uncertain) {
+    return SessionStatus.FAILED
+  }
+  return SessionStatus.IDLE
+}
 const gatewayBusy = /^(?:target busy|target queue (?:full|timeout)|session has an active operation)/
 
 // Only a real busy answer proves the hosted operation is still running. A refused admission
@@ -300,7 +320,12 @@ async function runOperation(hosted: HostedSession, context: AgentGatewayContext,
   // protocol has no CANCELLED session status, so it must not leave a red FAILED banner and a
   // duplicate error timeline item behind. An unconfirmed stop stays FAILED + uncertain.
   const canceledCleanly = canceled && !uncertain
-  const status = failure && !canceledCleanly ? SessionStatus.FAILED : SessionStatus.COMPLETED
+  const status = resolveSettledSessionStatus({
+    commandCase: command.command.case,
+    failed: Boolean(failure),
+    canceledCleanly,
+    uncertain,
+  })
   const receipt = commandReceipt(command, canceled ? CommandReceiptState.CANCELLED : failure ? CommandReceiptState.FAILED : CommandReceiptState.SUCCEEDED,
     canceledCleanly ? undefined : failure, uncertain)
   if (uncertain) hosted.uncertainCommandIds.add(command.commandId)
