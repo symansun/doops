@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic"
 const SAFE_RUN_ID = /^[a-zA-Z0-9_-]{1,64}$/
 
 function resolveMonitorPath(segments: string[]): string | null {
-  if (segments.length === 1 && (segments[0] === "overview" || segments[0] === "schedules" || segments[0] === "runs" || segments[0] === "metrics")) {
+  if (segments.length === 1 && (segments[0] === "overview" || segments[0] === "schedules" || segments[0] === "runs" || segments[0] === "metrics" || segments[0] === "alert-governance")) {
     return `/v1/monitor/${segments[0]}`
   }
   if (segments.length === 2 && segments[0] === "resources" && segments[1] === "history") {

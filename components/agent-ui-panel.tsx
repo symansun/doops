@@ -10,7 +10,9 @@ import {
   type ComposerHostOptions,
   type ComposerPrefill,
 } from "@agent-cloud/agent-ui"
-import { History, KeyRound, ListTodo, Plus, RefreshCw, Terminal as TerminalLucide } from "lucide-react"
+import { BookOpen, History, KeyRound, ListTodo, Plus, RefreshCw, Terminal as TerminalLucide } from "lucide-react"
+import { IncidentPostmortemDialog } from "./incident-postmortem-dialog"
+import type { PostmortemTimelineItem } from "@/lib/incident-postmortem"
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { createAgentResourceReferenceSource } from "@/lib/agent-resource-mentions"
 import { auditQueryParams, randomSession, targetClusterAvailable } from "@/lib/gateway"
@@ -165,6 +167,7 @@ export function AgentUiPanel({
   const [workspaceArtifacts, setWorkspaceArtifacts] = useState<AgentArtifactItem[]>([])
   const [workspaceError, setWorkspaceError] = useState("")
   const [workspaceReloadTick, setWorkspaceReloadTick] = useState(0)
+  const [postmortemOpen, setPostmortemOpen] = useState(false)
   const workspaceSourceId = useMemo(() => `workspace:${codeWorkspace.workspaceKey}/${sessionId}`, [codeWorkspace.workspaceKey, sessionId])
   const hasConversation = snapshot.items.length > 0
   const executionEntries = useMemo(
@@ -619,6 +622,21 @@ export function AgentUiPanel({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
+          {hasConversation && (
+            <Button
+              aria-label="沉淀复盘"
+              variant="ghost"
+              size="sm"
+              icon={splitMode}
+              disabled={busy}
+              onClick={() => setPostmortemOpen(true)}
+              title="将当前排障对话脱敏整理为复盘文档并写入知识库"
+              type="button"
+            >
+              <BookOpen aria-hidden="true" className="size-3.5" />
+              <span className={splitMode ? "sr-only" : "hidden sm:inline"}>沉淀复盘</span>
+            </Button>
+          )}
           <Button
             aria-label="派任务"
             variant="ghost"
@@ -687,6 +705,14 @@ export function AgentUiPanel({
       targets={targets.length > 0 ? targets : [target]}
       onDispatchToChat={onDispatchToTargetChat}
       onOpenRunDetail={onOpenAutomationRun}
+    />
+    <IncidentPostmortemDialog
+      open={postmortemOpen}
+      onClose={() => setPostmortemOpen(false)}
+      session={session}
+      target={target}
+      sessionId={sessionId}
+      items={snapshot.items as readonly PostmortemTimelineItem[]}
     />
     </div>
   )

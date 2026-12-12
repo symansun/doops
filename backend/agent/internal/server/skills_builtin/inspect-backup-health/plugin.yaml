@@ -1,0 +1,68 @@
+apiVersion: doops.sh/v1alpha1
+kind: SkillPlugin
+plugin:
+  id: skill.inspect-backup-health
+  name: 备份健康与 RPO 巡检
+  description: 只读核查主机备份目录、最新备份 RPO 新鲜度、文件非空与归档完整性（及可选 Velero 集群备份状态）
+  category: data
+  icon: archive
+  scenarios:
+    - app-delivery-web
+    - all-in-one
+capabilities:
+  target_modes:
+    - kubernetes
+    - docker
+    - linux
+  requires_skills:
+    - inspect-backup-health
+ui:
+  slots:
+    sidebar:
+      enabled: false
+      label: 备份健康巡检
+      group: extensions
+      order: 48
+    target_tab:
+      enabled: true
+      label: 备份巡检
+      order: 48
+    home_widget:
+      enabled: false
+      title: 备份健康巡检
+      span: 1
+      metrics:
+        - key: backup_age_hours
+          label: 最新备份距今
+          unit: "h"
+          aggregate: max
+    ask_presets:
+      - title: 核查备份新鲜度与完整性
+        description: 检查主机备份目录 RPO 时效、0 字节异常与压缩归档完整性
+        prompt: 请使用 inspect-backup-health Skill 只读检查当前目标的备份目录新鲜度（RPO）、最新备份大小及归档完整性，严禁读取备份中的敏感数据。
+  presets:
+    - id: backup-rpo-check
+      title: 备份 RPO 与完整性体检
+      description: 扫描主机备份目录并校验最新备份 RPO 时效、大小与压缩归档完整性
+      mode: script
+  views:
+    - type: kpi_grid
+      title: 备份健康指标
+      items:
+        - key: backup_age_hours
+          label: 最新备份距今
+          unit: "h"
+          warn_threshold: 26
+          crit_threshold: 72
+        - key: backup_file_count
+          label: 有效备份文件数
+          unit: "个"
+        - key: backup_latest_size_mb
+          label: 最新备份体积
+          unit: "MB"
+    - type: findings_list
+      title: 异常与风险归因
+    - type: checks_table
+      title: 备份巡检明细
+    - type: artifact_viewer
+      title: 完整备份巡检报告

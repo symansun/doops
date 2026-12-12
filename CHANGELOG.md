@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Added
+
+- **告警治理（维护静默窗口 / 告警认领 / 恢复通知）**：Gateway 新增独立控制器 `GET/POST /v1/monitor/alert-governance`（原子 JSON 持久化，零新增表）与外发 Webhook 静默抑制器（仅抑制异常事件，永不抑制 `monitor.alert.resolved` 恢复通知），并在定时巡检恢复为 `success` 时自动派发恢复事件；控制台首页「待处理异常」支持一键认领/取消认领、维护静默窗口配置与生效静默横幅。
+- **排障一键复盘沉淀知识库 & 资产影响面分析**：AI 助手新增「沉淀复盘」弹窗，自动将当前对话脱敏提炼为 `postmortems/YYYY-MM-DD-<slug>.md` 并经 `TOOLS.kb` 写入目标知识库；机器资源详情抽屉新增「业务影响面」摘要，直接反查受影响的业务系统、网站与数据库。
+- **虚机应用发布 Skill（`vm-deploy`）与备份健康巡检 Skill（`inspect-backup-health`）**：新增与 K8s Helm 完全解耦的虚机/物理机应用发布与自动回滚 Skill（覆盖 Jar+systemd、Docker Compose、静态站点目录）；新增内置备份健康与 RPO 新鲜度巡检 Skill，只读核查备份目录时效、文件非空、压缩归档头完整性及可选 Velero 集群备份状态。
+
 ## [0.3.139] — 2026-12-12
 
 ### Fixed

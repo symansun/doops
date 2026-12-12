@@ -3,6 +3,12 @@
 import { Fragment, useEffect, useMemo, useState } from "react"
 import type { MonitorAssetFocus } from "@/lib/agent-monitor"
 import { assetRequest } from "@/lib/assets"
+import {
+  resolveAssetImpactRadius,
+  type ImpactCatalogSource,
+  type ImpactRadiusResult,
+  type ImpactSystemSource,
+} from "@/lib/impact-analysis"
 import type { Session, Target } from "@/lib/client"
 import type { TargetTab } from "@/lib/console-views"
 import { runFleetHealthInspection } from "@/lib/fleet-inspection"
@@ -272,6 +278,30 @@ function AssetDetailDrawer({
   const [history, setHistory] = useState<MonitorHistoryData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
+  const [impact, setImpact] = useState<ImpactRadiusResult | null>(null)
+
+  useEffect(() => {
+    const ctrl = new AbortController()
+    void Promise.allSettled([
+      assetRequest<{ systems?: ImpactSystemSource[] }>("systems", undefined, undefined, ctrl.signal),
+      assetRequest<{ records?: ImpactCatalogSource[] }>("catalog", undefined, undefined, ctrl.signal),
+    ]).then(([sysRes, catRes]) => {
+      if (ctrl.signal.aborted) return
+      const systems = sysRes.status === "fulfilled" && Array.isArray(sysRes.value?.systems) ? sysRes.value.systems : []
+      const catalog = catRes.status === "fulfilled" && Array.isArray(catRes.value?.records) ? catRes.value.records : []
+      setImpact(
+        resolveAssetImpactRadius({
+          cluster: resource.cluster,
+          instance: resource.instance,
+          assetId: resource.asset_id,
+          hostname: resource.asset_name,
+          systems,
+          catalog,
+        }),
+      )
+    })
+    return () => ctrl.abort()
+  }, [resource.cluster, resource.instance, resource.asset_id, resource.asset_name])
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -344,6 +374,27 @@ function AssetDetailDrawer({
       </div>
 
       {error && <StatusBanner tone="error">{error}</StatusBanner>}
+      {impact && impact.totalCount > 0 && (
+        <div className="space-y-1.5 rounded-md bg-muted/40 px-3 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 font-medium text-foreground">
+            <span>业务影响面</span>
+            <Badge variant="outline">业务系统 {impact.systems.length}</Badge>
+            <Badge variant="outline">网站 {impact.websites.length}</Badge>
+            <Badge variant="outline">数据库 {impact.databases.length}</Badge>
+          </div>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-2xs text-muted-foreground">
+            {impact.systems.length > 0 && (
+              <span>系统：{impact.systems.slice(0, 6).map((s) => s.name).join("、")}{impact.systems.length > 6 ? " 等" : ""}</span>
+            )}
+            {impact.databases.length > 0 && (
+              <span>数据库：{impact.databases.slice(0, 4).map((d) => d.name).join("、")}{impact.databases.length > 4 ? " 等" : ""}</span>
+            )}
+            {impact.websites.length > 0 && (
+              <span>关联站点：{impact.websites.slice(0, 4).map((w) => w.name).join("、")}{impact.websites.length > 4 ? " 等" : ""}</span>
+            )}
+          </div>
+        </div>
+      )}
       {resource.issues && resource.issues.length > 0 && (
         <div className="space-y-1.5 rounded-md bg-warning/10 px-3 py-2.5 text-xs">
           <div className="font-semibold text-foreground">当前巡检提醒（{resource.issues.length} 项）</div>

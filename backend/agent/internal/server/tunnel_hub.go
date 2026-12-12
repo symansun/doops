@@ -206,6 +206,7 @@ func NewGatewayHubRuntime(store GatewayRuntimeStore, opts GatewayHubOptions) *Ga
 	hub.client.hub = hub
 	hub.client.securityAudit = hub.securityAudit
 	hub.webhook = newWebhookDispatcher(store, opts.WebhookRetention)
+	hub.webhook.shouldSuppress = makeAlertSilenceSuppressor(resolveOpsAlertGovernanceStore(hub))
 	store.setWebhookWake(hub.webhook.Wake)
 	hub.registration.onRegistered = func(agent *GatewayAgent) {
 		go hub.deliverAgentCredentials(agent)
@@ -252,6 +253,8 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/monitor/runs/", h.HandleMonitorRuns)
 	mux.HandleFunc("/v1/monitor/metrics", h.HandleMonitorMetrics)
 	mux.HandleFunc("/v1/monitor/metrics/latest", h.HandleMonitorMetricsLatest)
+	alertGov := newOpsAlertGovernanceHandler(h)
+	mux.HandleFunc("/v1/monitor/alert-governance", alertGov.Handle)
 	mux.HandleFunc("/v1/skills", h.HandlePlatformSkills)
 	mux.HandleFunc("/v1/skills/", h.HandlePlatformSkills)
 	mux.HandleFunc("/v1/mcp-servers", h.HandlePlatformMCPServers)

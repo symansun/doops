@@ -39,10 +39,11 @@ var webhookRetryBackoff = []time.Duration{
 }
 
 type webhookDispatcher struct {
-	store     webhookPersistence
-	client    *http.Client
-	retention time.Duration
-	wake      chan struct{}
+	store          webhookPersistence
+	client         *http.Client
+	retention      time.Duration
+	wake           chan struct{}
+	shouldSuppress func(*webhookDeliveryJob) (bool, string)
 
 	mu     sync.Mutex
 	cancel context.CancelFunc
@@ -228,6 +229,15 @@ func waitWebhook(ctx context.Context, d time.Duration) bool {
 func (d *webhookDispatcher) deliver(parent context.Context, job *webhookDeliveryJob) {
 	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
 	defer cancel()
+	if d.shouldSuppress != nil {
+		if suppressed, silenceID := d.shouldSuppress(job); suppressed {
+			log.Printf("[gateway] webhook delivery %s (%s) suppressed by alert silence %s", job.DeliveryID, job.EventType, silenceID)
+			if err := d.store.CompleteWebhookDelivery(ctx, job, http.StatusNoContent); err != nil {
+				log.Printf("[gateway] webhook suppressed delivery %s completion failed: %v", job.DeliveryID, err)
+			}
+			return
+		}
+	}
 	status, category, retryable, retryAfter := d.post(ctx, job)
 	if retryable {
 		terminal := job.Attempt > len(webhookRetryBackoff)

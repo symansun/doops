@@ -602,6 +602,13 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 		run.Summary = monitorRunSuccessSummary(run.PassedChecks, len(executedTargets), run.TotalTargets)
 	}
 
+	var prevScheduleStatus string
+	if strings.TrimSpace(run.ScheduleID) != "" {
+		if sched, err := h.monitorStore.GetMonitorSchedule(ctx, run.ScheduleID); err == nil {
+			prevScheduleStatus = sched.LastStatus
+		}
+	}
+
 	written, err := persistMonitorRunResultsAfterExecution(ctx, h.monitorStore, run, allItems, allSnapshots, allSeries)
 	if err != nil {
 		if auditID > 0 {
@@ -610,6 +617,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 		return run, allItems, err
 	}
 	run.MetricsWritten = written
+	emitScheduleRecoveryIfNeeded(ctx, h, prevScheduleStatus, run)
 	// Retention runs after the payload is durable: a scan never races the run it
 	// just stored. It is throttled, so the common path costs one atomic read.
 	h.maybePruneMonitorRetention()
