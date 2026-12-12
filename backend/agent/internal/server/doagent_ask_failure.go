@@ -47,9 +47,7 @@ func correctedAskFailure(traces []doagentToolTrace, index int) bool {
 	}
 	allowCrossToolRecovery := false
 	switch {
-	case stringSliceContains(askReadOnlyTools, failed.ToolName) &&
-		(failed.ErrorCode == "mcp_error" || failed.ErrorCode == "mcp_tool_error"):
-		allowCrossToolRecovery = true
+	case stringSliceContains(askReadOnlyTools, failed.ToolName) && failed.ErrorCode == "mcp_error":
 	case failed.ToolName == "Bash" && failed.ErrorCode == "command_failed" && failed.policyDenial == "":
 	case stringSliceContains(askWorkspaceProbeTools, failed.ToolName) &&
 		(failed.ErrorCode == "path_denied" || failed.ErrorCode == "file_not_found" || failed.ErrorCode == "not_found"):
