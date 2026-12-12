@@ -513,7 +513,6 @@ func declaredAgentResourcesSQL() string {
 func declaredAgentResourcesSQLFor(dialect gatewaySQLDialect) string {
 	useColumn := gatewayIdentifierFor(dialect, "use")
 	keyColumn := gatewayIdentifierFor(dialect, "key")
-	domain := gatewayJSONTextScalarFor(dialect, "json_extract(c.details,'$.domain')")
 	database := gatewayJSONTextScalarFor(dialect, "json_array(json_extract(c.details,'$.engine'),json_extract(c.details,'$.host'),json_extract(c.details,'$.port'),json_extract(c.details,'$.database'))")
 	grantUse := gatewayJSONTextScalarFor(dialect, "json_extract(g.scope_json,'$.use')")
 	grantCluster := gatewayJSONTextScalarFor(dialect, "json_extract(g.scope_json,'$.cluster')")
@@ -530,9 +529,9 @@ func declaredAgentResourcesSQLFor(dialect gatewaySQLDialect) string {
 		 EXISTS (SELECT 1 FROM inventory_business_deployments d WHERE d.asset_id=b.asset_id AND d.cluster=? AND d.instance=?) OR
 		 EXISTS (SELECT 1 FROM inventory_agent_assets a WHERE a.kind='system' AND a.asset_id=b.asset_id AND a.cluster=? AND a.instance=?)
 		UNION ALL SELECT 'namespace', n.name, n.name, n.name, n.uid, '', '' FROM cluster_inventory_namespaces n WHERE n.cluster=? AND n.instance=?
-		UNION ALL SELECT CASE c.kind WHEN 'website' THEN 'site' ELSE c.kind END, c.id, c.name, '',
-		 CASE c.kind WHEN 'website' THEN COALESCE(` + domain + `,'') WHEN 'database' THEN ` + database + ` ELSE '' END, '', ''
-		 FROM inventory_resource_catalog c WHERE c.cluster=? AND c.instance=? AND c.kind IN ('website','database','image','repository')
+		UNION ALL SELECT c.kind, c.id, c.name, '',
+		 CASE c.kind WHEN 'database' THEN ` + database + ` ELSE '' END, '', ''
+		 FROM inventory_resource_catalog c WHERE c.cluster=? AND c.instance=? AND c.kind IN ('database','image','repository')
 		UNION ALL SELECT 'credential', c.name, c.name, c.id, '', c.type, ` + grantUse + ` FROM credentials c JOIN credential_grants g ON g.credential_id=c.id
 		 WHERE c.state='active' AND g.state='active' AND ` + grantCluster + `=? AND ` + grantInstance + `=?
 	) AS declared ORDER BY 1,2,4,7`
@@ -598,10 +597,103 @@ func declaredAgentResources(ctx context.Context, tx *sql.Tx, cluster, instance s
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if err := appendDeclaredBusinessWebsites(ctx, tx, cluster, instance, &out); err != nil {
+		return nil, err
+	}
 	if err := enrichDeclaredResourceAttributes(ctx, tx, cluster, instance, &out); err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+func appendDeclaredBusinessWebsites(ctx context.Context, tx *sql.Tx, cluster, instance string, out *[]declaredAgentResource) error {
+	sRows, err := tx.QueryContext(ctx, `SELECT asset_id, name, COALESCE(NULLIF(websites_json,''),'[]') FROM inventory_business_systems WHERE COALESCE(NULLIF(websites_json,''),'[]')<>'[]' ORDER BY asset_id`)
+	if err != nil {
+		return err
+	}
+	defer sRows.Close()
+
+	seenRefs := make(map[string]bool, len(*out))
+	for i := range *out {
+		seenRefs[(*out)[i].resource.Ref] = true
+	}
+
+	var added []declaredAgentResource
+	for sRows.Next() {
+		var sysID, sysName, rawSites string
+		if err := sRows.Scan(&sysID, &sysName, &rawSites); err != nil {
+			return err
+		}
+		linked := false
+		for _, w := range decodeBusinessWebsitesJSON(rawSites) {
+			if w.Cluster != cluster || w.Instance != instance {
+				continue
+			}
+			linked = true
+			siteID := businessSiteManifestID(sysID, w)
+			siteRef := observedManifestRef("site", siteID, cluster)
+			if seenRefs[siteRef] {
+				continue
+			}
+			siteName := strings.TrimSpace(w.Name)
+			if !validDeclaredResourceName("site", siteName) {
+				siteName = strings.TrimSpace(w.Domain)
+			}
+			if !validDeclaredResourceName("site", siteName) || !validObservationToken(siteID) || !validManifestRef(siteRef) {
+				continue
+			}
+			attrs := map[string]string{"system_id": sysID}
+			if safeManifestAttrValue(w.Environment) {
+				attrs["environment"] = w.Environment
+			}
+			if safeManifestAttrValue(w.Scheme) {
+				attrs["scheme"] = w.Scheme
+			}
+			if safeManifestAttrValue(w.Domain) {
+				attrs["domain"] = w.Domain
+			}
+			if safeManifestAttrValue(w.Path) {
+				attrs["path"] = w.Path
+			}
+			seenRefs[siteRef] = true
+			added = append(added, declaredAgentResource{
+				identity: siteObservationIdentity(w.Domain),
+				resource: targetManifestResource{
+					Ref:        siteRef,
+					Kind:       "site",
+					Name:       siteName,
+					Attributes: stringAttributes(attrs),
+				},
+			})
+		}
+		if linked {
+			sysRef := observedManifestRef("system", sysID, cluster)
+			if !seenRefs[sysRef] && validDeclaredResourceName("system", sysName) && validObservationToken(sysID) && validManifestRef(sysRef) {
+				seenRefs[sysRef] = true
+				added = append(added, declaredAgentResource{
+					resource: targetManifestResource{
+						Ref:  sysRef,
+						Kind: "system",
+						Name: sysName,
+					},
+				})
+			}
+		}
+	}
+	if err := sRows.Err(); err != nil {
+		return err
+	}
+	if len(added) > 0 {
+		*out = append(*out, added...)
+		sort.SliceStable(*out, func(i, j int) bool {
+			ai, aj := (*out)[i].resource, (*out)[j].resource
+			if ai.Kind != aj.Kind {
+				return ai.Kind < aj.Kind
+			}
+			return ai.Ref < aj.Ref
+		})
+	}
+	return nil
 }
 
 func safeManifestAttrValue(v string) bool {
@@ -636,7 +728,7 @@ func enrichDeclaredResourceAttributes(ctx context.Context, tx *sql.Tx, cluster, 
 		}
 	}
 
-	// 1. Catalog entries (built-in website/database/image/repository + plugin:<slug>:<key>).
+	// 1. Catalog entries (database/image/repository + plugin:<slug>:<key>).
 	cRows, err := tx.QueryContext(ctx, `SELECT id,kind,name,environment,details FROM inventory_resource_catalog WHERE cluster=? AND instance=? ORDER BY kind,id`, cluster, instance)
 	if err != nil {
 		return err
@@ -658,22 +750,12 @@ func enrichDeclaredResourceAttributes(ctx context.Context, tx *sql.Tx, cluster, 
 				details[k] = s
 			}
 		}
-		manifestKind := kind
-		if kind == "website" {
-			manifestKind = "site"
-		}
-		ref := observedManifestRef(manifestKind, id, cluster)
+		ref := observedManifestRef(kind, id, cluster)
 		attrs := map[string]string{}
 		if safeManifestAttrValue(env) {
 			attrs["environment"] = env
 		}
 		switch kind {
-		case "website":
-			for _, k := range []string{"scheme", "domain", "path"} {
-				if v := details[k]; safeManifestAttrValue(v) {
-					attrs[k] = v
-				}
-			}
 		case "database":
 			// Deliberately omit host/port and unknown keys to keep RES-01 privacy boundaries intact.
 			for _, k := range []string{"engine", "database"} {
@@ -769,7 +851,7 @@ func enrichDeclaredResourceAttributes(ctx context.Context, tx *sql.Tx, cluster, 
 
 	// 3. Business system owners and per-target deployment summaries.
 	if hasSystem {
-		sRows, err := tx.QueryContext(ctx, `SELECT b.asset_id,b.owner,b.active FROM inventory_business_systems b WHERE EXISTS (SELECT 1 FROM inventory_business_deployments d WHERE d.asset_id=b.asset_id AND d.cluster=? AND d.instance=?) OR EXISTS (SELECT 1 FROM inventory_agent_assets a WHERE a.kind='system' AND a.asset_id=b.asset_id AND a.cluster=? AND a.instance=?)`, cluster, instance, cluster, instance)
+		sRows, err := tx.QueryContext(ctx, `SELECT b.asset_id,b.owner,b.active FROM inventory_business_systems b WHERE EXISTS (SELECT 1 FROM inventory_business_deployments d WHERE d.asset_id=b.asset_id AND d.cluster=? AND d.instance=?) OR EXISTS (SELECT 1 FROM inventory_agent_assets a WHERE a.kind='system' AND a.asset_id=b.asset_id AND a.cluster=? AND a.instance=?) OR COALESCE(NULLIF(b.websites_json,''),'[]')<>'[]'`, cluster, instance, cluster, instance)
 		if err != nil {
 			return err
 		}

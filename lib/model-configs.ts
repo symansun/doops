@@ -34,20 +34,6 @@ export interface ModelConfig {
 const STORE_KEY = "doops.modelConfigs.v1"
 
 const SEED: ModelConfig[] = [
-  // 不预置任何厂商或模型：模型由 Gateway 系统设置按 target 下发
-  // （modelProvider 凭据），技能与前端都不绑定具体模型。
-  {
-    id: "cfg_model",
-    name: "模型配置（由 Gateway 下发）",
-    kind: "model",
-    provider: "openai-compatible",
-    model: "",
-    base_url: "",
-    temperature: 0.2,
-    max_tokens: 8192,
-    models: [],
-    updated_at: new Date().toISOString(),
-  },
   {
     id: "cfg_nginx",
     name: "Nginx 反代配置",
@@ -78,7 +64,9 @@ export function loadConfigs(): ModelConfig[] {
     }
     const parsed = JSON.parse(raw) as ModelConfig[]
     if (!Array.isArray(parsed)) return []
-    const clean = parsed.filter((item) => item && typeof item === "object").map(withoutLegacyKey)
+    const clean = parsed
+      .filter((item) => item && typeof item === "object" && configKind(item) === "file")
+      .map(withoutLegacyKey)
     if (JSON.stringify(clean) !== raw) persist(clean)
     return clean
   } catch {

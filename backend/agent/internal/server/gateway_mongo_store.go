@@ -214,7 +214,10 @@ func (s *MongoGatewayStore) bootstrap(ctx context.Context) error {
 			return err
 		}
 	}
-	return s.verifySchemaVersion(ctx)
+	if err := s.verifySchemaVersion(ctx); err != nil {
+		return err
+	}
+	return migrateMongoCatalogWebsitesToBusinessSystems(ctx, s)
 }
 
 func createMongoIndexes(ctx context.Context, coll *mongo.Collection, collection string, indexes []mongo.IndexModel) error {

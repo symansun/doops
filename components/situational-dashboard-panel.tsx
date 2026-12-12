@@ -188,7 +188,7 @@ export function SituationalDashboardPanel({
     loading: overviewLoading,
     error: overviewError,
     refresh: refreshOverview,
-  } = useMonitorOverview(session, { range: "1h", cluster: clusterFilter })
+  } = useMonitorOverview(session, { range: reportPeriod === "30d" ? "7d" : reportPeriod, cluster: clusterFilter })
 
   const reload = useCallback(() => {
     refreshOverview()
@@ -835,7 +835,7 @@ export function SituationalDashboardPanel({
                         onClick={() => onOpenArea?.("systems")}
                         className="w-full text-left"
                       >
-                        <div className="text-2xs text-accent/90">L4 · 业务系统</div>
+                        <div className="text-2xs text-accent/90">业务系统</div>
                         <div className="mt-1 font-mono text-xl font-semibold text-foreground tabular-nums">
                           {activeSystemsCount} <span className="text-xs font-normal text-muted-foreground">套</span>
                         </div>
@@ -851,7 +851,7 @@ export function SituationalDashboardPanel({
                         onClick={() => onOpenResourceMonitor?.()}
                         className="w-full text-left"
                       >
-                        <div className="text-2xs text-primary/90">L3 · 应用 / 库 / 容器</div>
+                        <div className="text-2xs text-primary/90">应用 / 库 / 容器</div>
                         <div className="mt-1 font-mono text-xl font-semibold text-foreground tabular-nums">
                           {appLayerCount} <span className="text-xs font-normal text-muted-foreground">个</span>
                         </div>
@@ -871,7 +871,7 @@ export function SituationalDashboardPanel({
                         onClick={() => onOpenArea?.("clusters")}
                         className="w-full text-left"
                       >
-                        <div className="text-2xs text-primary/90">L2 · Kubernetes 集群</div>
+                        <div className="text-2xs text-primary/90">Kubernetes 集群</div>
                         <div className="mt-1 font-mono text-xl font-semibold text-foreground tabular-nums">
                           {clusterLayerCount} <span className="text-xs font-normal text-muted-foreground">个</span>
                         </div>
@@ -890,7 +890,7 @@ export function SituationalDashboardPanel({
                         onClick={() => onOpenArea?.("machines")}
                         className="w-full text-left"
                       >
-                        <div className="text-2xs text-success/90">L1 · 机器资源</div>
+                        <div className="text-2xs text-success/90">机器资源</div>
                         <div className="mt-1 font-mono text-xl font-semibold text-foreground tabular-nums">
                           {machineLayerCount} <span className="text-xs font-normal text-muted-foreground">台</span>
                         </div>
@@ -901,13 +901,13 @@ export function SituationalDashboardPanel({
                     </TiltCard3D>
                   </div>
 
-                  {/* Actionable Risk Focus Strip (Highlights top issues immediately above the fold) */}
+                  {/* Actionable Risk Focus Strip (Compact summary; detailed remediation lives in Zone 3) */}
                   {ai.findings.length > 0 ? (
-                    <div className="rounded-lg border border-warning/30 bg-warning/5 px-3.5 py-2.5 text-xs">
+                    <div className="rounded-lg border border-warning/30 bg-warning/5 px-3.5 py-2 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2 font-medium text-foreground">
                           <ActivityIcon width={14} height={14} className="text-warning" />
-                          <span>巡检记录归并（{ai.findings.length} 项）</span>
+                          <span>发现 {ai.findings.length} 项异常</span>
                           <span className="font-normal text-muted-foreground">{ai.headline}</span>
                         </div>
                         <Inline gap={2}>
@@ -922,19 +922,6 @@ export function SituationalDashboardPanel({
                             </Button>
                           )}
                         </Inline>
-                      </div>
-                      <div className="mt-2 grid gap-1.5 sm:grid-cols-2">
-                        {ai.findings.map((f, idx) => (
-                          <div key={`${f.priority}-${idx}`} className="flex items-start gap-2 rounded-md bg-background/60 px-2.5 py-1.5">
-                            <Badge variant={priorityVariant(f.priority)} className="mt-0.5 shrink-0">
-                              {f.priority}
-                            </Badge>
-                            <div className="min-w-0">
-                              <div className="font-medium text-foreground">{f.title}</div>
-                              <div className="text-2xs text-muted-foreground">{f.rootCause}</div>
-                            </div>
-                          </div>
-                        ))}
                       </div>
                     </div>
                   ) : (
@@ -1139,10 +1126,10 @@ export function SituationalDashboardPanel({
                       <div className="truncate font-mono text-2xs text-muted-foreground">
                         {secStats
                           ? `拦截登录 ${secStats.failed_logins_blocked} · 权限变更 ${secStats.privilege_changes}`
-                          : "Agent M5 登录与账户基线巡检"}
+                          : "主机登录与账户安全基线巡检"}
                       </div>
                     </div>
-                    <Badge variant={secStats ? "warning" : "outline"}>{secStats ? "监测中" : "M5 基线"}</Badge>
+                    <Badge variant={secStats ? "warning" : "outline"}>{secStats ? "监测中" : "待采集"}</Badge>
                   </div>
                 </div>
               </CardContent>
@@ -1187,7 +1174,7 @@ export function SituationalDashboardPanel({
                     <p className="py-6 text-center text-xs text-muted-foreground">
                       {latestRun
                         ? "最近一轮巡检未检出异常风险项，当前架构各层运行平稳。"
-                        : "尚无巡检执行记录。主机采集请前往「机器资源」，周期任务请前往「自动化」。"}
+                        : "尚无巡检执行记录。"}
                     </p>
                   )}
                 </div>

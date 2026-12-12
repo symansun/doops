@@ -391,12 +391,6 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
 
   const openDeliveries = useCallback(async (endpoint: AdminWebhookEndpoint) => {
     if (busyAction) return
-    const confirmed = await confirm({
-      title: "查看投递记录？",
-      message: "将读取此端点最近的投递元数据；不会显示回调 URL 或 Secret。",
-      confirmLabel: "查看记录",
-    })
-    if (!confirmed) return
     setBusyAction("deliveries:" + endpoint.id)
     setDeliveriesEndpoint(endpoint)
     setDeliveries([])
@@ -411,7 +405,7 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
       setDeliveriesLoading(false)
       setBusyAction(null)
     }
-  }, [busyAction, confirm, session])
+  }, [busyAction, session])
 
   const closeDeliveries = useCallback(() => {
     if (busyAction?.startsWith("deliveries:")) return
@@ -441,12 +435,12 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
   }, [endpoints])
 
   return (
-    <section className="space-y-4" aria-labelledby="admin-webhooks-title">
+    <section className="space-y-4 p-4" aria-labelledby="admin-webhooks-title">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 id="admin-webhooks-title" className="text-lg font-semibold">Webhook 端点</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            管理平台事件通知。列表仅显示端点主机和 URL hash，不回显完整 URL。
+            管理平台事件通知。列表仅显示端点主机与指纹，不回显完整 URL。
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -622,7 +616,7 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
               <Textarea value={form.description} onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))} rows={3} placeholder="说明用途或接收方" disabled={busyAction === "save"} />
             </label>
             <fieldset className="space-y-2">
-              <legend className="text-sm font-medium">订阅事件（P0）</legend>
+              <legend className="text-sm font-medium">订阅事件</legend>
               <div className="grid gap-2 sm:grid-cols-2">
                 {P0_EVENTS.map((eventOption) => (
                   <label key={eventOption.value} className="flex items-center gap-2 rounded-md bg-muted/25 px-3 py-2 text-sm hover:bg-muted/45">
@@ -645,7 +639,7 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
             </div>
             <label className="flex items-center gap-2 text-sm">
               <Checkbox checked={form.enabled} onChange={(event) => setForm((current) => ({ ...current, enabled: event.target.checked }))} disabled={busyAction === "save"} />
-              创建后立即启用
+              {editingEndpoint ? "启用此端点" : "创建后立即启用"}
             </label>
             <div className="flex justify-end gap-2 border-t pt-4">
               <Button type="button" onClick={closeForm} disabled={busyAction === "save"}>取消</Button>

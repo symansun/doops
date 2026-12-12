@@ -585,7 +585,7 @@ export function AgentMonitor({
       const targetSkills = resolveTargetInspectionSkills(target, skills)
       if (!targetSkills.length) {
         setMissingSkillsHint(true)
-        setNotice("当前目标没有已启用的系统巡检技能，请先在「扩展中心 → 插件配置 → 技能包 (Skills)」启用。")
+        setNotice("当前目标没有已启用的系统巡检技能，请先在「插件中心 → 技能包 (Skills)」启用。")
         return
       }
       const res = await triggerMonitorRun(session, {
@@ -816,7 +816,7 @@ export function AgentMonitor({
             <p role="status">正在读取授权来源…</p>
           ) : !asset ? (
             <p className="text-sm text-muted-foreground">
-              当前来源和类型尚无监控样本。若目标 Agent 在线，可点击上方「一键巡检采集」或展开「按需原生采样」即时采集，也可切换至「能力包巡检趋势」查看历史巡检指标。
+              当前来源和类型尚无监控样本。若目标 Agent 在线，可点击上方「一键巡检采集」或展开「按项专项能力包采集」即时采集，也可切换至「能力包巡检趋势」查看历史巡检指标。
             </p>
           ) : !detail.data ? (
             <p role="status">正在读取时间序列…</p>

@@ -65,14 +65,21 @@ func checkResourceProjection(t *testing.T, store *GatewayStore) {
 	exec(`INSERT INTO inventory_business_deployments(asset_id,cluster,instance,namespace,application,database_name,verified_at,verified_by) VALUES ('other','ops','right','a','web','','now','operator')`)
 	exec(`INSERT INTO cluster_inventory_sources(cluster,instance,asset_id,name,kube_system_uid,verified_at,verified_by,scope) VALUES ('ops','left','k8s','Kubernetes','uid-a','now','operator','list_namespaces')`)
 	const canary = "RES01-CANARY-PRIVATE"
+	webSite := inventoryBusinessWebsite{Name: "Label web-id", Environment: "test", Scheme: "https", Domain: "Portal.Example.Org", Path: "/", Cluster: "ops", Instance: "left"}
+	diffSite := inventoryBusinessWebsite{Name: "Label new-site", Environment: "test", Scheme: "https", Domain: "different.example.org", Path: "/", Cluster: "ops", Instance: "left"}
+	otherSite := inventoryBusinessWebsite{Name: "Other Portal", Environment: "test", Scheme: "http", Domain: "portal.example.org", Path: "/", Cluster: "ops", Instance: "right"}
+	ordersWebsitesJSON := encodeBusinessWebsitesJSON([]inventoryBusinessWebsite{webSite, diffSite})
+	otherWebsitesJSON := encodeBusinessWebsitesJSON([]inventoryBusinessWebsite{otherSite})
+	exec(`UPDATE inventory_business_systems SET websites_json=? WHERE asset_id='orders'`, ordersWebsitesJSON)
+	exec(`UPDATE inventory_business_systems SET websites_json=? WHERE asset_id='other'`, otherWebsitesJSON)
+	webSiteRef := "site/" + businessSiteManifestID("orders", webSite)
+	diffSiteRef := "site/" + businessSiteManifestID("orders", diffSite)
+	otherSiteRef := "site/" + businessSiteManifestID("other", otherSite)
 	catalog := func(instance, id, kind, details string) {
 		exec(`INSERT INTO inventory_resource_catalog(id,kind,cluster,instance,created_by,name,environment,details,identity_key,revision) VALUES (?,?,'ops',?,?,?,'test',?,?,1)`, id, kind, instance, user.ID, "Label "+id, details, id)
 	}
-	catalog("left", "web-id", "website", `{"scheme":"https","domain":"Portal.Example.Org","path":"/","identity":"RES01-CANARY-PRIVATE"}`)
 	catalog("left", "db-id", "database", `{"engine":"PostgreSQL","host":"pg.team.svc.cluster.local","port":"5432","database":"orders","extra":"RES01-CANARY-PRIVATE"}`)
 	catalog("left", "db-wrong-port", "database", `{"engine":"PostgreSQL","host":"pg.team.svc","port":"5433","database":"orders"}`)
-	catalog("left", "new-site", "website", `{"scheme":"https","domain":"different.example.org","path":"/"}`)
-	catalog("right", "other-site", "website", `{"scheme":"http","domain":"portal.example.org","path":"/"}`)
 	exec(`INSERT INTO credentials(id,name,scope,owner_id,type,state,created_by,created_at,updated_at,revoked_at) VALUES ('opaque-private-id','ops-db','personal',?,'opaque','active',?,'now','now','')`, user.ID, user.ID)
 	grant := func(id, instance, use, namespace, state string) {
 		scope, _ := json.Marshal(map[string]string{"cluster": "ops", "instance": instance, "use": use, "namespace": namespace, "note": canary})
@@ -149,10 +156,10 @@ func checkResourceProjection(t *testing.T, store *GatewayStore) {
 	snapshot.Resources = append(snapshot.Resources, sites...)
 	first := publish(snapshot)
 	rows := byRef(first)
-	for ref, want := range map[string]string{"machine/native": "verified", "machine/assigned": "unverified", "system/orders": "unverified", "system/other": "", "credential/ops-db": "unverified", "site/web-id": "verified", "database/db-id": "verified", "database/db-wrong-port": "unverified", "cluster/k8s": "verified"} {
+	for ref, want := range map[string]string{"machine/native": "verified", "machine/assigned": "unverified", "system/orders": "unverified", "system/other": "", "credential/ops-db": "unverified", webSiteRef: "verified", "database/db-id": "verified", "database/db-wrong-port": "unverified", "cluster/k8s": "verified"} {
 		checkState(rows, ref, want)
 	}
-	checkState(rows, "site/new-site", "unverified")
+	checkState(rows, diffSiteRef, "unverified")
 	if got := rows["credential/ops-db"].Uses; !slices.Equal(got, []string{"database", "opaqueSecret"}) {
 		t.Errorf("uses = %q", got)
 	}
@@ -184,34 +191,47 @@ func checkResourceProjection(t *testing.T, store *GatewayStore) {
 	other := byRef(right.Manifest)
 	checkState(other, "system/orders", "")
 	checkState(other, "system/other", "unverified")
-	checkState(other, "site/other-site", "unverified")
+	checkState(other, otherSiteRef, "unverified")
 	if uses := other["credential/ops-db"].Uses; !slices.Equal(uses, []string{"opaqueSecret"}) {
 		t.Errorf("right target uses = %v", uses)
 	}
-	// Prove the advertised manual workflow through the same published catalog API operators use.
-	for _, entry := range []struct {
-		kind, refKind string
-		details       map[string]string
-		state         string
-	}{
-		{"website", "site", map[string]string{"scheme": "https", "domain": "new.example.org", "path": "/"}, "verified"},
-		{"database", "database", map[string]string{"engine": "MySQL", "host": "candidate.team.svc", "port": "3306", "database": "orders"}, "unverified"},
-	} {
-		request := map[string]any{"op": "create", "kind": entry.kind, "cluster": "ops", "instance": "left", "name": "Manual entry", "details": map[string]string{}}
-		reply := credentialHTTPRequest(t, mux, token, "POST", "/v1/assets/catalog", request)
-		if reply.Code != 400 {
-			t.Fatalf("incomplete %s catalog request: %d %s", entry.kind, reply.Code, reply.Body.String())
-		}
-		request["details"] = entry.details
-		reply = credentialHTTPRequest(t, mux, token, "POST", "/v1/assets/catalog", request)
-		var record struct {
-			ID string `json:"id"`
-		}
-		if reply.Code != 200 || json.Unmarshal(reply.Body.Bytes(), &record) != nil || record.ID == "" {
-			t.Fatalf("manual %s registration: %d %s", entry.kind, reply.Code, reply.Body.String())
-		}
-		checkState(byRef(publish(snapshot)), entry.refKind+"/"+record.ID, entry.state)
+	// Verify retired catalog website endpoint fails closed, while system websites + database catalog succeed.
+	if retiredReply := credentialHTTPRequest(t, mux, token, "POST", "/v1/assets/catalog", map[string]any{"op": "create", "kind": "website", "cluster": "ops", "instance": "left", "name": "Retired", "details": map[string]string{"scheme": "https", "domain": "new.example.org", "path": "/"}}); retiredReply.Code != 400 || !strings.Contains(retiredReply.Body.String(), "catalog_website_retired") {
+		t.Fatalf("expected 400 catalog_website_retired, got %d %s", retiredReply.Code, retiredReply.Body.String())
 	}
+	newSite := inventoryBusinessWebsite{Name: "Manual entry", Environment: "test", Scheme: "https", Domain: "new.example.org", Path: "/", Cluster: "ops", Instance: "left"}
+	sysReply := credentialHTTPRequest(t, mux, token, "POST", "/v1/assets/systems", map[string]any{
+		"action":            "update",
+		"expected_revision": 1,
+		"system": map[string]any{
+			"asset_id": "orders",
+			"name":     "Orders",
+			"owner":    "ops",
+			"active":   true,
+			"deployments": []map[string]string{
+				{"cluster": "ops", "instance": "left", "namespace": "a", "application": "web"},
+				{"cluster": "ops", "instance": "left", "namespace": "b", "application": "web"},
+			},
+			"websites": []inventoryBusinessWebsite{webSite, diffSite, newSite},
+		},
+	})
+	if sysReply.Code != 200 {
+		t.Fatalf("manual business system website registration: %d %s", sysReply.Code, sysReply.Body.String())
+	}
+	checkState(byRef(publish(snapshot)), "site/"+businessSiteManifestID("orders", newSite), "verified")
+	dbReq := map[string]any{"op": "create", "kind": "database", "cluster": "ops", "instance": "left", "name": "Manual entry", "details": map[string]string{}}
+	if reply := credentialHTTPRequest(t, mux, token, "POST", "/v1/assets/catalog", dbReq); reply.Code != 400 {
+		t.Fatalf("incomplete database catalog request: %d %s", reply.Code, reply.Body.String())
+	}
+	dbReq["details"] = map[string]string{"engine": "MySQL", "host": "candidate.team.svc", "port": "3306", "database": "orders"}
+	reply := credentialHTTPRequest(t, mux, token, "POST", "/v1/assets/catalog", dbReq)
+	var record struct {
+		ID string `json:"id"`
+	}
+	if reply.Code != 200 || json.Unmarshal(reply.Body.Bytes(), &record) != nil || record.ID == "" {
+		t.Fatalf("manual database registration: %d %s", reply.Code, reply.Body.String())
+	}
+	checkState(byRef(publish(snapshot)), "database/"+record.ID, "unverified")
 	// Distinct credentials may share a legal name across owners. Never combine their permissions.
 	otherOwner, err := store.CreateUser("projection-owner")
 	if err != nil {
@@ -227,11 +247,13 @@ func checkResourceProjection(t *testing.T, store *GatewayStore) {
 	if uses := byRef(publish(snapshot))["credential/ops-db"].Uses; !slices.Equal(uses, []string{"database", "opaqueSecret"}) {
 		t.Errorf("after revoke: uses = %q", uses)
 	}
-	// Same DoWeb domain with two catalog routes cannot distinguish their registrations.
-	catalog("left", "web-path", "website", `{"scheme":"https","domain":"portal.example.org","path":"/app"}`)
+	// Same DoWeb domain with two website routes cannot distinguish their registrations.
+	pathSite := inventoryBusinessWebsite{Name: "Label web-path", Environment: "test", Scheme: "https", Domain: "portal.example.org", Path: "/app", Cluster: "ops", Instance: "left"}
+	ambiguousJSON := encodeBusinessWebsitesJSON([]inventoryBusinessWebsite{webSite, diffSite, newSite, pathSite})
+	exec(`UPDATE inventory_business_systems SET websites_json=? WHERE asset_id='orders'`, ambiguousJSON)
 	ambiguous := byRef(publish(snapshot))
-	checkState(ambiguous, "site/web-id", "unverified")
-	checkState(ambiguous, "site/web-path", "unverified")
+	checkState(ambiguous, webSiteRef, "unverified")
+	checkState(ambiguous, "site/"+businessSiteManifestID("orders", pathSite), "unverified")
 	// An unreachable or unauthenticated API cannot advance a previously verified UID's misses.
 	stubKubernetesProbe(t, false)
 	unavailable := collectAgentResourceSnapshot(ctx)
@@ -559,11 +581,18 @@ func TestEnrichDeclaredResourceAttributesHandlesNonStringCatalogAttributes(t *te
 	if err := store.MarkAgentOnline(AgentStatus{Cluster: "prod", Instance: "web-01", Generation: 1, ConnectedAt: time.Now().UTC(), Mode: "linux", KubernetesAvailable: &available}); err != nil {
 		t.Fatal(err)
 	}
+	dynSite := inventoryBusinessWebsite{Name: "Portal", Environment: "prod", Scheme: "https", Domain: "portal.example.edu", Path: "/", Cluster: "prod", Instance: "web-01"}
+	dynWebsitesJSON := encodeBusinessWebsitesJSON([]inventoryBusinessWebsite{dynSite})
+	if _, err := store.db.Exec(
+		`INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision,websites_json) VALUES ('sys-dyn','Sys Dyn','ops',1,1,?)`,
+		dynWebsitesJSON,
+	); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := store.db.Exec(
 		`INSERT INTO inventory_resource_catalog(id,kind,cluster,instance,created_by,name,environment,details,identity_key,revision) VALUES
-		('site-dyn','website','prod','web-01',?,'Portal','prod','{"scheme":"https","domain":"portal.example.edu","path":"/","tier":2,"managed":true,"tags":["prod"]}','site-dyn',1),
 		('db-dyn','database','prod','web-01',?,'OrdersDB','prod','{"engine":"PostgreSQL","host":"pg-secret.internal","port":"5432","database":"orders","replicas":3,"ha":true}','db-dyn',1)`,
-		user.ID, user.ID,
+		user.ID,
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -576,14 +605,9 @@ func TestEnrichDeclaredResourceAttributesHandlesNonStringCatalogAttributes(t *te
 	for _, r := range status.Manifest.Resources {
 		byRef[r.Ref] = r
 	}
-	site := byRef["site/site-dyn"]
+	site := byRef["site/"+businessSiteManifestID("sys-dyn", dynSite)]
 	if site.Attributes["scheme"] != "https" || site.Attributes["domain"] != "portal.example.edu" || site.Attributes["path"] != "/" || site.Attributes["environment"] != "prod" {
-		t.Fatalf("site whitelisted string attributes lost when non-string attrs present: %+v", site)
-	}
-	for _, forbidden := range []string{"tier", "managed", "tags"} {
-		if _, exists := site.Attributes[forbidden]; exists {
-			t.Fatalf("unexpected non-whitelisted catalog attribute %q in manifest: %+v", forbidden, site.Attributes)
-		}
+		t.Fatalf("site whitelisted string attributes missing: %+v", site)
 	}
 	db := byRef["database/db-dyn"]
 	if db.Attributes["engine"] != "PostgreSQL" || db.Attributes["database"] != "orders" {

@@ -864,6 +864,9 @@ func (s *GatewayStore) migrate() error {
 	if err := s.ensureColumn("inventory_machines", "created_at", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		return err
 	}
+	if err := s.ensureColumn("inventory_business_systems", "websites_json", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+		return err
+	}
 	if err := s.ensureAssetMonitorSeriesSchema(); err != nil {
 		return err
 	}

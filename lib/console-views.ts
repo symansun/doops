@@ -29,7 +29,7 @@ export type TargetTab = StaticTargetTab | DeclarativePluginTab
 
 export const PLUGIN_TAB_PATTERN = /^plugin:skill\.[a-z0-9][a-z0-9-]{0,62}$/
 
-export type PluginCenterSubTab = "scenarios" | "skills" | "mcp"
+export type PluginCenterSubTab = "apps" | "scenarios" | "skills" | "mcp"
 
 export function defaultPluginCenterSubTab(isAdmin: boolean): PluginCenterSubTab {
   return isAdmin ? "scenarios" : "skills"
@@ -46,10 +46,10 @@ export type ImageCatalogSubTab = "projects" | "registries" | "schedules" | "manu
 // Top-level domain areas (S2 split):
 // - AssetArea ("assets" view): CMDB asset registration ledger ONLY (machines | clusters | systems)
 // - ObservabilityArea ("observability" view): 业务态势 (situation), 机器资源 (monitor), Agent 连接与用量 (board)
-// - ExtensionArea ("extensions" view): 应用看板 (apps), 插件配置 (plugins -> scenarios | skills | mcp)
+// - ExtensionArea ("extensions" view): 统一插件中心 (plugins -> apps | scenarios | skills | mcp)
 export type AssetArea = "machines" | "clusters" | "systems"
 export type ObservabilityArea = "situation" | "monitor" | "board"
-export type ExtensionArea = "apps" | "plugins"
+export type ExtensionArea = "plugins"
 
 export type ObservabilityPage =
   | { section: "situation"; sub?: SituationSubTab; clusterId?: string }
@@ -57,7 +57,6 @@ export type ObservabilityPage =
   | { section: "board"; tab?: PlatformMonitorTab; targetKey?: string; panel?: TargetMonitorPanel; clusterId?: string }
 
 export type ExtensionPage =
-  | { section: "apps" }
   | { section: "plugins"; sub?: PluginCenterSubTab; slug?: string }
 
 export const ASSET_LEDGER_SECTIONS: { id: AssetArea; label: string }[] = [
@@ -77,7 +76,7 @@ export const DEPLOY_SECTIONS: { id: DeploySection; label: string; needsTarget: b
 
 // Machines are not here on purpose: the machine ledger is their only entry, so a
 // machine is registered once instead of in a personal list and a platform table.
-export const assetKinds = { database: "数据库", website: "网站", k8s: "Kubernetes", image: "镜像", repository: "代码仓库", credentials: "凭据" } as const
+export const assetKinds = { database: "数据库", k8s: "Kubernetes", image: "镜像", repository: "代码仓库", credentials: "凭据" } as const
 export type CatalogKind = keyof typeof assetKinds
 
 export type AdminTab =
@@ -89,7 +88,6 @@ export type AdminTab =
   | "grants"
   | "tokens"
   | "model-policy"
-  | "plugins"
   | "sensitive"
   | "config"
   | "proxy"
@@ -120,7 +118,6 @@ export const ADMIN_TABS: AdminTabDefinition[] = [
   { id: "grants", label: "权限", group: "access" },
   { id: "tokens", label: "令牌", group: "access" },
   { id: "model-policy", label: "模型策略", group: "policy" },
-  { id: "plugins", label: "插件与能力", group: "policy" },
   { id: "sensitive", label: "敏感词", group: "policy" },
   { id: "config", label: "文件下发", group: "policy" },
   { id: "proxy", label: "代理路由", group: "integrations" },
@@ -158,7 +155,7 @@ const NAV: ConsoleNavEntry[] = [
   // Unified CMDB asset registration (资产登记).
   { id: "ledger-machines", label: "机器资产", admin: true, destination: { view: "assets", area: "machines" } },
   { id: "k8s", label: "集群资产", admin: true, destination: { view: "assets", area: "clusters" } },
-  { id: "ledger-systems", label: "业务系统", admin: true, destination: { view: "assets", area: "systems" } },
+  { id: "ledger-systems", label: "业务系统", destination: { view: "assets", area: "systems" } },
   ...Object.entries(assetKinds)
     .filter(([kind]) => kind !== "k8s")
     .map(([kind, label]): ConsoleNavEntry => ({
@@ -170,10 +167,8 @@ const NAV: ConsoleNavEntry[] = [
   { id: "resource-monitor", label: "机器资源", destination: { view: "observability", area: "monitor" } },
   { id: "platform-monitor", label: "Agent 连接与用量", admin: true, destination: { view: "observability", area: "board" } },
 
-  // App dashboards & plugin configuration (扩展中心).
-  { id: "app-center", label: "应用看板", destination: { view: "extensions", area: "apps" } },
-  { id: "plugin-center", label: "插件配置", destination: { view: "extensions", area: "plugins" } },
-
+  // Unified plugin center + workload delivery & platform governance (扩展与交付).
+  { id: "plugin-center", label: "插件中心", destination: { view: "extensions", area: "plugins" } },
   { id: "deploy-workload", label: "发布应用", needsTarget: true, destination: { view: "deploy", section: "workload" } },
   { id: "deploy-cicd", label: "CI/CD 接入", destination: { view: "deploy", section: "cicd" } },
   { id: "platform-admin", label: "平台管理", admin: true, destination: { view: "admin" } },
@@ -183,18 +178,18 @@ const NAV: ConsoleNavEntry[] = [
 const LEGACY_TARGET_TAB_LABELS: Partial<Record<StaticTargetTab, string>> = {
   assets: "资源清单",
   monitor: "机器资源",
+  website: "站点运维",
 }
 
-export type ConsoleNavGroupId = "console" | "observability" | "ledger" | "catalog" | "extensions" | "platform"
+export type ConsoleNavGroupId = "console" | "observability" | "ledger" | "catalog" | "platform"
 
-// 6 balanced sidebar groups (S3); "home" is pinned above groups with no orphan heading.
+// 5 balanced sidebar groups; "home" is pinned above groups with no orphan heading.
 export const CONSOLE_NAV_GROUPS: readonly (readonly [ConsoleNavGroupId, string])[] = [
   ["console", "运维工作台"],
   ["observability", "监控中心"],
   ["ledger", "资产台账"],
   ["catalog", "资源与凭据"],
-  ["extensions", "扩展中心"],
-  ["platform", "交付与管理"],
+  ["platform", "扩展与交付"],
 ] as const
 
 export function consoleNavGroupOf(entry: ConsoleNavEntry): ConsoleNavGroupId | null {
@@ -211,7 +206,6 @@ export function consoleNavGroupOf(entry: ConsoleNavEntry): ConsoleNavGroupId | n
       return "catalog"
     case "extensions":
     case "plugin":
-      return "extensions"
     case "deploy":
     case "admin":
       return "platform"

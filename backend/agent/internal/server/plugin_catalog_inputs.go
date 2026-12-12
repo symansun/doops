@@ -301,18 +301,82 @@ func (h *GatewayHub) resolvePluginCatalogSchemaInputs(
 	return h.queryCatalogSpecsForTarget(ctx, target.Cluster, target.Instance, kinds, specs)
 }
 
+func resolveBusinessWebsiteDetailsForTarget(ctx context.Context, h *GatewayHub, cluster, instance string) []map[string]string {
+	if h == nil {
+		return nil
+	}
+	if mongoStore, ok := hubRuntimeStore(h).(*MongoGatewayStore); ok && mongoStore != nil {
+		rows, err := queryMongoBusinessWebsiteDetailsForTarget(ctx, mongoStore, cluster, instance)
+		if err == nil {
+			return rows
+		}
+		return nil
+	}
+	var sqlStore *GatewayStore
+	if h.store != nil {
+		sqlStore = h.store
+	} else if s, ok := hubRuntimeStore(h).(*GatewayStore); ok {
+		sqlStore = s
+	}
+	if sqlStore == nil || sqlStore.db == nil {
+		return nil
+	}
+	rows, err := sqlStore.db.QueryContext(ctx, `SELECT COALESCE(NULLIF(websites_json,''),'[]') FROM inventory_business_systems WHERE active=1 AND COALESCE(NULLIF(websites_json,''),'[]')<>'[]'`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []map[string]string
+	for rows.Next() {
+		var raw string
+		if rows.Scan(&raw) != nil {
+			continue
+		}
+		for _, w := range decodeBusinessWebsitesJSON(raw) {
+			if w.Cluster != cluster || w.Instance != instance {
+				continue
+			}
+			out = append(out, map[string]string{
+				"scheme": w.Scheme,
+				"domain": w.Domain,
+				"path":   w.Path,
+			})
+		}
+	}
+	return out
+}
+
 func (h *GatewayHub) queryCatalogSpecsForTarget(
 	ctx context.Context,
 	cluster, instance string,
 	kinds []string,
 	specs []catalogInputSpec,
 ) (map[string]string, map[string]int) {
-	store := resolveResourceCatalogStore(h)
-	if store == nil {
-		return nil, nil
+	catalogKinds := make([]string, 0, len(kinds))
+	wantsWebsites := false
+	for _, k := range kinds {
+		if k == "website" {
+			wantsWebsites = true
+			continue
+		}
+		catalogKinds = append(catalogKinds, k)
 	}
-	detailsByKind, err := store.QueryCatalogDetailsForTarget(ctx, cluster, instance, kinds)
-	if err != nil {
+	detailsByKind := make(map[string][]map[string]string, len(kinds))
+	if len(catalogKinds) > 0 {
+		if store := resolveResourceCatalogStore(h); store != nil {
+			if res, err := store.QueryCatalogDetailsForTarget(ctx, cluster, instance, catalogKinds); err == nil {
+				for k, v := range res {
+					detailsByKind[k] = v
+				}
+			}
+		}
+	}
+	if wantsWebsites {
+		if siteRows := resolveBusinessWebsiteDetailsForTarget(ctx, h, cluster, instance); len(siteRows) > 0 {
+			detailsByKind["website"] = siteRows
+		}
+	}
+	if len(detailsByKind) == 0 {
 		return nil, nil
 	}
 

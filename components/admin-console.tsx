@@ -1,9 +1,10 @@
 "use client"
 
-import { Badge, Button, Checkbox, Input, PageTabs, Select, StatusBanner, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
+import { Badge, Button, Checkbox, Input, Select, StatusBanner, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import type { Session } from "@/lib/client"
+import type { Session, Target } from "@/lib/client"
 import { formatDateTime } from "@/lib/format"
+import { randomSession, targetModeLabel } from "@/lib/gateway"
 import {
   GRANT_ALL,
   grantInstanceChoices,
@@ -30,6 +31,7 @@ import {
   createUser,
   setUserPassword,
   setUserDisabled,
+  setUserAdmin,
   deleteUser,
   listGrants,
   createGrant,
@@ -49,12 +51,16 @@ import {
   type AdminInstance,
   type PlatformModelPolicy,
 } from "@/lib/admin"
-import { ADMIN_TABS, type AdminTab } from "@/lib/console-views"
+import { ADMIN_TABS, ADMIN_TAB_GROUPS, type AdminTab } from "@/lib/console-views"
 import { buildAdminSearch, parseAdminTab } from "@/lib/console-url"
 import { PlatformAssetScope } from "./agent-asset-scope"
 import { assetRequest } from "@/lib/assets"
 import type { TargetRef } from "@/lib/console-refresh"
 import { AdminConfigDispatch } from "./admin-config-dispatch"
+import { AdminModelPolicyPanel } from "./admin-model-policy-panel"
+import { AgentUpgradePanel } from "./agent-upgrade-panel"
+import { AuditPanel } from "./audit-panel"
+import { DeployGuideBody } from "./deploy-guide"
 import { ProxyRoutesPanel } from "./proxy-routes-panel"
 import { SensitiveFilterPanel } from "./sensitive-filter-panel"
 import AdminWebhooksPanel from "./admin-webhooks-panel"
@@ -64,56 +70,191 @@ import { RefreshIcon, PlusIcon, TrashIcon, BanIcon, CheckIcon, CopyIcon } from "
 
 const fmtTime = (v?: string) => formatDateTime(v)
 
+const TOKEN_EXPIRES_OPTIONS = [
+  { value: "", label: "永不过期" },
+  { value: "24h", label: "24 小时" },
+  { value: "168h", label: "7 天" },
+  { value: "720h", label: "30 天" },
+  { value: "2160h", label: "90 天" },
+] as const
+
 export function AdminConsole({
   session,
   defaultTab = "instances",
+  activeTab,
+  onTabChange,
+  targets = [],
+  onEnterConsole,
+  onOpenCredentials,
 }: {
   session: Session
   defaultTab?: AdminTab
+  activeTab?: AdminTab
+  onTabChange?: (next: AdminTab) => void
+  targets?: Target[]
+  onEnterConsole?: () => void
+  onOpenCredentials?: () => void
 }) {
-  const [tab, setTab] = useState<AdminTab>(() => {
+  const controlled = activeTab !== undefined && onTabChange !== undefined
+  const [internalTab, setInternalTab] = useState<AdminTab>(() => {
+    if (activeTab) return activeTab
     const search = typeof window !== "undefined" ? window.location?.search ?? "" : ""
     return search ? parseAdminTab(search) : defaultTab
   })
+  const tab = controlled ? activeTab : internalTab
 
-  // 用户切页签时把状态写入 ?tab=；前进/后退只恢复，不再入栈。
+  // Cross-tab navigation context (e.g. from Instances -> Scope/Upgrade/Grants, Users -> Grants)
+  const [scopeTargetKey, setScopeTargetKey] = useState("")
+  const [upgradeTargetKey, setUpgradeTargetKey] = useState("")
+  const [grantFilterUserId, setGrantFilterUserId] = useState("")
+  const [grantFilterCluster, setGrantFilterCluster] = useState("")
+
+  // Standalone mode writes ?tab= to URL; embedded mode delegates to ConsoleShell.
   const changeTab = useCallback((next: AdminTab) => {
-    setTab(next)
+    if (controlled) {
+      onTabChange(next)
+      return
+    }
+    setInternalTab(next)
     if (typeof window === "undefined" || !window.location || !window.history) return
     const search = buildAdminSearch(window.location.search, next)
     if (search !== window.location.search) {
       window.history.pushState(null, "", `${window.location.pathname}${search}`)
     }
-  }, [])
+  }, [controlled, onTabChange])
 
   useEffect(() => {
-    if (typeof window === "undefined" || !window.addEventListener) return
+    if (controlled || typeof window === "undefined" || !window.addEventListener) return
     function onPopState() {
-      setTab(parseAdminTab(window.location?.search ?? ""))
+      setInternalTab(parseAdminTab(window.location?.search ?? ""))
     }
     window.addEventListener("popstate", onPopState)
     return () => window.removeEventListener("popstate", onPopState)
-  }, [])
+  }, [controlled])
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <PageTabs ariaLabel="平台管理功能" items={ADMIN_TABS} value={tab} onChange={changeTab} />
-      <div className="min-h-0 flex-1 overflow-auto">
-        {tab === "scope" && <AdminAssetScope />}
-        {tab === "instances" && <InstancesView session={session} />}
-        {tab === "config" && <AdminConfigDispatch session={session} />}
-        {tab === "users" && <UsersView session={session} />}
-        {tab === "grants" && <GrantsView session={session} />}
+    <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+      {/* Narrow viewport switcher */}
+      <div className="border-b bg-card/60 px-4 py-2.5 md:hidden">
+        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+          <span className="shrink-0 font-medium">管理模块</span>
+          <Select
+            aria-label="平台管理功能"
+            scale="sm"
+            value={tab}
+            onChange={(e) => changeTab(e.target.value as AdminTab)}
+            className="flex-1"
+          >
+            {ADMIN_TAB_GROUPS.map(([groupId, groupLabel]) => (
+              <optgroup key={groupId} label={groupLabel}>
+                {ADMIN_TABS.filter((item) => item.group === groupId).map((item) => (
+                  <option key={item.id} value={item.id}>{item.label}</option>
+                ))}
+              </optgroup>
+            ))}
+          </Select>
+        </label>
+      </div>
+
+      {/* Desktop grouped sub-navigation */}
+      <nav
+        aria-label="平台管理功能"
+        className="hidden w-52 shrink-0 overflow-y-auto border-r bg-card/40 p-3 md:flex md:flex-col md:gap-4"
+      >
+        {ADMIN_TAB_GROUPS.map(([groupId, groupLabel]) => {
+          const items = ADMIN_TABS.filter((item) => item.group === groupId)
+          if (!items.length) return null
+          return (
+            <div key={groupId} className="space-y-1">
+              <p className="px-2.5 text-2xs font-semibold tracking-wider text-muted-foreground uppercase">
+                {groupLabel}
+              </p>
+              <div className="flex flex-col gap-0.5">
+                {items.map((item) => {
+                  const active = item.id === tab
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-current={active ? "page" : undefined}
+                      onClick={() => changeTab(item.id)}
+                      className={`flex w-full items-center rounded-md px-2.5 py-1.5 text-left text-sm transition-colors ${
+                        active
+                          ? "bg-primary/10 font-medium text-primary"
+                          : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                      }`}
+                    >
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )
+        })}
+      </nav>
+
+      <div className="min-h-0 min-w-0 flex-1 overflow-auto">
+        {tab === "instances" && (
+          <InstancesView
+            session={session}
+            onOpenScope={(key) => {
+              setScopeTargetKey(key)
+              changeTab("scope")
+            }}
+            onOpenGrants={(clusterName) => {
+              setGrantFilterUserId("")
+              setGrantFilterCluster(clusterName)
+              changeTab("grants")
+            }}
+            onOpenUpgrade={(key) => {
+              setUpgradeTargetKey(key)
+              changeTab("upgrade")
+            }}
+            onOpenModelPolicy={() => changeTab("model-policy")}
+          />
+        )}
+        {tab === "scope" && <AdminAssetScope initialTargetKey={scopeTargetKey} />}
+        {tab === "onboard" && (
+          <div className="min-h-0 flex-1">
+            <DeployGuideBody onEnterConsole={onEnterConsole ?? (() => { window.location.assign("/console") })} />
+          </div>
+        )}
+        {tab === "upgrade" && (
+          <AdminAgentUpgrade session={session} initialTargetKey={upgradeTargetKey} />
+        )}
+        {tab === "users" && (
+          <UsersView
+            session={session}
+            onInspectGrants={(uid) => {
+              setGrantFilterCluster("")
+              setGrantFilterUserId(uid)
+              changeTab("grants")
+            }}
+          />
+        )}
+        {tab === "grants" && (
+          <GrantsView
+            session={session}
+            initialUserId={grantFilterUserId}
+            initialCluster={grantFilterCluster}
+          />
+        )}
         {tab === "tokens" && <TokensView session={session} />}
+        {tab === "model-policy" && (
+          <AdminModelPolicyPanel session={session} onOpenCredentials={onOpenCredentials} />
+        )}
         {tab === "sensitive" && <SensitiveFilterPanel session={session} />}
+        {tab === "config" && <AdminConfigDispatch session={session} />}
         {tab === "proxy" && <ProxyRoutesPanel session={session} />}
         {tab === "webhooks" && <AdminWebhooksPanel session={session} />}
+        {tab === "audit" && <AuditPanel session={session} target={null} defaultScope="global" />}
       </div>
     </div>
   )
 }
 
-function AdminAssetScope() {
+function AdminAssetScope({ initialTargetKey = "" }: { initialTargetKey?: string }) {
   const [targets, setTargets] = useState<TargetRef[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
@@ -125,7 +266,119 @@ function AdminAssetScope() {
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [])
-  return <section className="p-4"><PlatformAssetScope targets={targets} loading={loading} error={error} /></section>
+  return (
+    <section className="p-4">
+      <PlatformAssetScope targets={targets} loading={loading} error={error} initialTargetKey={initialTargetKey} />
+    </section>
+  )
+}
+
+function AdminAgentUpgrade({
+  session,
+  initialTargetKey = "",
+}: {
+  session: Session
+  initialTargetKey?: string
+}) {
+  const [instances, setInstances] = useState<AdminInstance[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState("")
+  const [selectedKey, setSelectedKey] = useState(initialTargetKey)
+  const sessionIdRef = useRef(randomSession("admin-upgrade"))
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError("")
+    try {
+      const list = await listInstances(session)
+      setInstances(list)
+      setSelectedKey((prev) => {
+        if (prev && list.some((i) => `${i.cluster}/${i.instance}` === prev && i.status === "online")) {
+          return prev
+        }
+        if (initialTargetKey && list.some((i) => `${i.cluster}/${i.instance}` === initialTargetKey && i.status === "online")) {
+          return initialTargetKey
+        }
+        const firstOnline = list.find((i) => i.status === "online")
+        return firstOnline ? `${firstOnline.cluster}/${firstOnline.instance}` : ""
+      })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "读取在线实例失败")
+    } finally {
+      setLoading(false)
+    }
+  }, [session, initialTargetKey])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const onlineInstances = useMemo(
+    () => instances.filter((i) => i.status === "online"),
+    [instances],
+  )
+  const activeInstance = onlineInstances.find((i) => `${i.cluster}/${i.instance}` === selectedKey) ?? null
+  const activeTarget: Target | null = activeInstance
+    ? {
+        key: `${activeInstance.cluster}/${activeInstance.instance}`,
+        cluster: activeInstance.cluster,
+        instance: activeInstance.instance,
+        status: "online",
+        mode:
+          activeInstance.mode === "kubernetes" ||
+          activeInstance.mode === "docker" ||
+          activeInstance.mode === "linux"
+            ? activeInstance.mode
+            : undefined,
+        kubernetes_available: activeInstance.kubernetes_available,
+        sessions: [],
+      }
+    : null
+
+  return (
+    <div>
+      <Toolbar
+        title="Agent 版本升级"
+        desc="选择一台在线 Agent，执行参数预览、预检、受控升级或回滚"
+        onRefresh={load}
+        loading={loading}
+      >
+        <Select
+          aria-label="选择要升级的在线 Agent"
+          value={selectedKey}
+          onChange={(e) => setSelectedKey(e.target.value)}
+          className="w-64 text-xs"
+          disabled={loading || onlineInstances.length === 0}
+        >
+          {onlineInstances.length === 0 ? (
+            <option value="">暂无在线 Agent</option>
+          ) : (
+            onlineInstances.map((i) => {
+              const key = `${i.cluster}/${i.instance}`
+              return (
+                <option key={key} value={key}>
+                  {key}{i.mode ? ` (${targetModeLabel(i.mode)})` : ""}
+                </option>
+              )
+            })
+          )}
+        </Select>
+      </Toolbar>
+      <ErrorBar msg={error} />
+      {activeTarget ? (
+        <AgentUpgradePanel
+          key={activeTarget.key}
+          session={session}
+          target={activeTarget}
+          sessionId={sessionIdRef.current}
+        />
+      ) : !loading ? (
+        <p className="p-6 text-sm text-muted-foreground">
+          当前没有在线的 Agent 实例；请先接入 Agent 或等待节点上线后再执行升级。
+        </p>
+      ) : null}
+    </div>
+  )
 }
 
 function Toolbar({
@@ -181,12 +434,25 @@ function StatusDot({ status }: { status: string }) {
 }
 
 /* ============================ 实例 ============================ */
-function InstancesView({ session }: { session: Session }) {
+function InstancesView({
+  session,
+  onOpenScope,
+  onOpenGrants,
+  onOpenUpgrade,
+  onOpenModelPolicy,
+}: {
+  session: Session
+  onOpenScope?: (targetKey: string) => void
+  onOpenGrants?: (cluster: string) => void
+  onOpenUpgrade?: (targetKey: string) => void
+  onOpenModelPolicy?: () => void
+}) {
   const [all, setAll] = useState<AdminInstance[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   const [now, setNow] = useState(() => Date.now())
   const [cluster, setCluster] = useState("")
+  const [query, setQuery] = useState("")
   const [showHistory, setShowHistory] = useState(false)
   const [showArchived, setShowArchived] = useState(false)
   const [busyKey, setBusyKey] = useState("")
@@ -224,11 +490,17 @@ function InstancesView({ session }: { session: Session }) {
   const archivedKeys = new Set(groups.archived.map((r) => `${r.cluster}/${r.instance}`))
   // Default to active rows. Historical and archived records remain discoverable
   // through separate explicit expanders so neither is mistaken for a live target.
-  const rows = [
+  const rawRows = [
     ...groups.active,
     ...(showHistory ? groups.history : []),
     ...(showArchived ? groups.archived : []),
   ]
+  const q = query.trim().toLowerCase()
+  const rows = q
+    ? rawRows.filter((r) =>
+        `${r.cluster}/${r.instance} ${r.remote ?? ""} ${r.mode ?? ""}`.toLowerCase().includes(q),
+      )
+    : rawRows
 
   async function changeArchive(row: AdminInstance) {
     if (archiveRef.current) return
@@ -317,16 +589,25 @@ function InstancesView({ session }: { session: Session }) {
   return (
     <div>
       <Toolbar
-        title="实例"
-        desc={`在线 ${scope.online} · ${ACTIVE_INSTANCE_WINDOW_DAYS} 天内离线 ${scope.active - scope.online} · 历史 ${scope.history} · 已归档 ${scope.archived}${modelPolicy?.shared_model_configured && modelPolicy.shared_credential_name ? ` · 公共模型：${modelPolicy.shared_credential_name}` : " · 尚未指定平台公共模型（可在「凭据」中设置）"}`}
+        title="Agent 实例"
+        desc={`在线 ${scope.online} · ${ACTIVE_INSTANCE_WINDOW_DAYS} 天内离线 ${scope.active - scope.online} · 历史 ${scope.history} · 已归档 ${scope.archived}${modelPolicy?.shared_model_configured && modelPolicy.shared_credential_name ? ` · 公共模型：${modelPolicy.shared_credential_name}` : " · 尚未指定平台公共模型"}`}
         onRefresh={load}
         loading={loading}
       >
+        <Input
+          type="search"
+          scale="sm"
+          aria-label="搜索实例"
+          placeholder="搜索集群、实例或地址"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          className="w-48"
+        />
         <Select
           aria-label="按集群筛选"
           value={cluster}
           onChange={(e) => setCluster(e.target.value)}
-          className="w-56 text-xs"
+          className="w-52 text-xs"
         >
           <option value="">全部集群（{clusterOptions.length}）</option>
           {clusterOptions.map((option) => (
@@ -335,6 +616,11 @@ function InstancesView({ session }: { session: Session }) {
             </option>
           ))}
         </Select>
+        {onOpenModelPolicy && (
+          <Button type="button" size="sm" variant="outline" onClick={onOpenModelPolicy}>
+            模型策略
+          </Button>
+        )}
       </Toolbar>
       <ErrorBar msg={error} />
       {notice && (
@@ -349,7 +635,7 @@ function InstancesView({ session }: { session: Session }) {
               <TableHead>状态</TableHead>
               <TableHead>集群</TableHead>
               <TableHead>实例</TableHead>
-              <TableHead>远端地址</TableHead>
+              <TableHead>形态 / 地址</TableHead>
               <TableHead>公共模型</TableHead>
               <TableHead>活动/排队</TableHead>
               <TableHead>最后心跳</TableHead>
@@ -375,8 +661,11 @@ function InstancesView({ session }: { session: Session }) {
                 </TableCell>
                 <TableCell className="font-mono text-xs text-muted-foreground">{r.cluster}</TableCell>
                 <TableCell className="font-medium text-foreground">{r.instance}</TableCell>
-                <TableCell className="font-mono text-xs text-muted-foreground">
-                  {r.remote || "—"}
+                <TableCell className="text-xs text-muted-foreground">
+                  <div className="flex flex-col gap-0.5">
+                    {r.mode ? <Badge variant="outline" className="w-fit">{targetModeLabel(r.mode)}</Badge> : null}
+                    <span className="font-mono">{r.remote || "—"}</span>
+                  </div>
                 </TableCell>
                 <TableCell>
                   <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
@@ -395,27 +684,44 @@ function InstancesView({ session }: { session: Session }) {
                 </TableCell>
                 <TableCell className="text-xs text-muted-foreground">{fmtTime(r.last_seen)}</TableCell>
                 <TableCell className="text-right">
-                  {r.status !== "online" && (
-                    <div className="flex items-center justify-end gap-1.5">
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => changeArchive(r)}
-                        disabled={!!busyKey}
-                      >
-                        {busyKey === rowKey && busyAction === "archive" ? "处理中…" : r.archived ? "取消归档" : "归档"}
+                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    {!r.archived && onOpenScope && (
+                      <Button type="button" size="sm" variant="ghost" onClick={() => onOpenScope(rowKey)}>
+                        资产范围
                       </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="danger-outline"
-                        onClick={() => removeInstance(r)}
-                        disabled={!!busyKey}
-                      >
-                        {busyKey === rowKey && busyAction === "delete" ? "处理中…" : "退役删除"}
+                    )}
+                    {!r.archived && onOpenGrants && (
+                      <Button type="button" size="sm" variant="ghost" onClick={() => onOpenGrants(r.cluster)}>
+                        授权
                       </Button>
-                    </div>
-                  )}
+                    )}
+                    {r.status === "online" && onOpenUpgrade && (
+                      <Button type="button" size="sm" variant="outline" onClick={() => onOpenUpgrade(rowKey)}>
+                        升级
+                      </Button>
+                    )}
+                    {r.status !== "online" && (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => changeArchive(r)}
+                          disabled={!!busyKey}
+                        >
+                          {busyKey === rowKey && busyAction === "archive" ? "处理中…" : r.archived ? "取消归档" : "归档"}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="danger-outline"
+                          onClick={() => removeInstance(r)}
+                          disabled={!!busyKey}
+                        >
+                          {busyKey === rowKey && busyAction === "delete" ? "处理中…" : "退役删除"}
+                        </Button>
+                      </>
+                    )}
+                  </div>
                 </TableCell>
               </TableRow>
               )
@@ -468,7 +774,13 @@ function InstancesView({ session }: { session: Session }) {
 }
 
 /* ============================ 用户 ============================ */
-function UsersView({ session }: { session: Session }) {
+function UsersView({
+  session,
+  onInspectGrants,
+}: {
+  session: Session
+  onInspectGrants?: (userId: string) => void
+}) {
   const [rows, setRows] = useState<AdminUser[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
@@ -478,7 +790,7 @@ function UsersView({ session }: { session: Session }) {
   const [admin, setAdmin] = useState(false)
   const [busy, setBusy] = useState(false)
   const [busyUserId, setBusyUserId] = useState("")
-  const [busyAction, setBusyAction] = useState<"" | "toggle" | "delete">("")
+  const [busyAction, setBusyAction] = useState<"" | "toggle" | "role" | "delete">("")
   const actionRef = useRef(false)
   const { prompt, confirm, dialog } = useAppDialog()
 
@@ -524,6 +836,34 @@ function UsersView({ session }: { session: Session }) {
     setError("")
     try {
       await setUserDisabled(session, { user_id: u.id, disabled: !u.disabled })
+      await load()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      actionRef.current = false
+      setBusyUserId("")
+      setBusyAction("")
+    }
+  }
+
+  async function toggleAdminRole(u: AdminUser) {
+    if (actionRef.current) return
+    actionRef.current = true
+    try {
+      const nextAdmin = !u.is_admin
+      const ok = await confirm({
+        title: nextAdmin ? "授予平台管理员角色" : "取消平台管理员角色",
+        message: nextAdmin
+          ? `确定将用户「${u.name}」设为平台管理员吗？该用户将获得全部平台管理、用户授权与全局审计权限。`
+          : `确定取消用户「${u.name}」的平台管理员角色吗？取消后仅保留其显式授权的 Agent 目标访问权。`,
+        confirmLabel: nextAdmin ? "确认授予" : "确认取消",
+        danger: !nextAdmin,
+      })
+      if (!ok) return
+      setBusyUserId(u.id)
+      setBusyAction("role")
+      setError("")
+      await setUserAdmin(session, { user_id: u.id, is_admin: nextAdmin })
       await load()
     } catch (e) {
       setError((e as Error).message)
@@ -656,8 +996,10 @@ function UsersView({ session }: { session: Session }) {
               )
               const isLastActiveAdmin = u.is_admin && !u.disabled && userSummary.admins <= 1
               const disableBlocked = !u.disabled && (isSelf || isLastActiveAdmin)
+              const demoteBlocked = u.is_admin && (isSelf || isLastActiveAdmin)
               const deleteBlocked = isSelf || isLastActiveAdmin
               const rowToggling = busyUserId === u.id && busyAction === "toggle"
+              const rowRoleBusy = busyUserId === u.id && busyAction === "role"
               const rowDeleting = busyUserId === u.id && busyAction === "delete"
               return (
                 <TableRow key={u.id} className={u.disabled ? "opacity-50" : ""}>
@@ -674,7 +1016,20 @@ function UsersView({ session }: { session: Session }) {
                       <span className="text-xs text-muted-foreground">user</span>
                     )}
                   </TableCell>
-                  <TableCell className="text-xs text-muted-foreground">{u.grant_count}</TableCell>
+                  <TableCell className="text-xs text-muted-foreground">
+                    {onInspectGrants ? (
+                      <button
+                        type="button"
+                        onClick={() => onInspectGrants(u.id)}
+                        className="font-mono text-primary underline-offset-4 hover:underline"
+                        title={`查看「${u.name}」的授权明细`}
+                      >
+                        {u.grant_count}
+                      </button>
+                    ) : (
+                      u.grant_count
+                    )}
+                  </TableCell>
                   <TableCell>
                     <Badge variant={u.disabled ? "danger" : "success"}>
                       {u.disabled ? "已停用" : "正常"}
@@ -683,6 +1038,21 @@ function UsersView({ session }: { session: Session }) {
                   <TableCell className="text-xs text-muted-foreground">{fmtTime(u.created_at)}</TableCell>
                   <TableCell>
                     <div className="flex items-center justify-end gap-1.5">
+                      <Button
+                        type="button"
+                        onClick={() => toggleAdminRole(u)}
+                        disabled={!!busyUserId || demoteBlocked}
+                        title={
+                          u.is_admin && isSelf
+                            ? "不能取消当前登录账号的管理员角色"
+                            : u.is_admin && isLastActiveAdmin
+                              ? "不能取消最后一位活跃管理员的角色"
+                              : undefined
+                        }
+                        size="sm"
+                      >
+                        {rowRoleBusy ? "处理中…" : u.is_admin ? "撤管理员" : "设管理员"}
+                      </Button>
                       <Button
                         type="button"
                         onClick={() => resetPassword(u)}
@@ -761,20 +1131,50 @@ function UsersView({ session }: { session: Session }) {
 }
 
 /* ============================ 权限 ============================ */
-function GrantsView({ session }: { session: Session }) {
+function GrantsView({
+  session,
+  initialUserId = "",
+  initialCluster = "",
+}: {
+  session: Session
+  initialUserId?: string
+  initialCluster?: string
+}) {
   const [grants, setGrants] = useState<AdminGrant[]>([])
   const [users, setUsers] = useState<AdminUser[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   const [showCreate, setShowCreate] = useState(false)
-  const [userId, setUserId] = useState("")
+  const [userId, setUserId] = useState(initialUserId)
   // 集群和实例默认不选；Gateway 会把空值存成 "*"，所以未选择时不允许提交。
-  const [cluster, setCluster] = useState("")
+  const [cluster, setCluster] = useState(initialCluster)
   const [instance, setInstance] = useState("")
+  const [filterUserId, setFilterUserId] = useState(initialUserId)
+  const [filterCluster, setFilterCluster] = useState(initialCluster)
   const [instances, setInstances] = useState<AdminInstance[]>([])
   const [instancesError, setInstancesError] = useState("")
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
+
+  useEffect(() => {
+    setFilterUserId(initialUserId)
+    if (initialUserId) setUserId(initialUserId)
+  }, [initialUserId])
+
+  useEffect(() => {
+    setFilterCluster(initialCluster)
+    if (initialCluster) setCluster(initialCluster)
+  }, [initialCluster])
+
+  const filteredGrants = useMemo(
+    () =>
+      grants.filter((g) => {
+        if (filterUserId && g.user_id !== filterUserId) return false
+        if (filterCluster && g.cluster !== filterCluster && g.cluster !== GRANT_ALL) return false
+        return true
+      }),
+    [grants, filterUserId, filterCluster],
+  )
 
   const scope = useMemo(() => grantScopeOptions(instances), [instances])
   const instanceChoices = grantInstanceChoices(scope, cluster)
@@ -857,10 +1257,32 @@ function GrantsView({ session }: { session: Session }) {
     <div>
       <Toolbar
         title="权限"
-        desc="授权：用户 × 集群/实例"
+        desc={`授权：用户 × 集群/实例（显示 ${filteredGrants.length} / 共 ${grants.length} 条）`}
         onRefresh={load}
         loading={loading}
       >
+        <Select
+          aria-label="按用户筛选授权"
+          value={filterUserId}
+          onChange={(e) => setFilterUserId(e.target.value)}
+          className="w-40 text-xs"
+        >
+          <option value="">全部用户</option>
+          {users.map((u) => (
+            <option key={u.id} value={u.id}>{u.name}</option>
+          ))}
+        </Select>
+        <Select
+          aria-label="按集群筛选授权"
+          value={filterCluster}
+          onChange={(e) => setFilterCluster(e.target.value)}
+          className="w-40 text-xs"
+        >
+          <option value="">全部集群</option>
+          {scope.map((item) => (
+            <option key={item.name} value={item.name}>{item.name}</option>
+          ))}
+        </Select>
         <Button
           onClick={() => setShowCreate((v) => !v)}
           variant="primary" size="sm"
@@ -956,7 +1378,7 @@ function GrantsView({ session }: { session: Session }) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {grants.map((g) => (
+            {filteredGrants.map((g) => (
               <TableRow key={g.id}>
                 <TableCell className="font-medium text-foreground">{g.user_name || g.user_id}</TableCell>
                 <TableCell className="font-mono text-xs text-muted-foreground">{g.cluster}</TableCell>
@@ -975,10 +1397,10 @@ function GrantsView({ session }: { session: Session }) {
                 </TableCell>
               </TableRow>
             ))}
-            {!grants.length && !loading && (
+            {!filteredGrants.length && !loading && (
               <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={4} className="py-8 text-center text-sm text-muted-foreground">
-                  暂无授权
+                  {grants.length ? "没有符合当前筛选条件的授权" : "暂无授权"}
                 </TableCell>
               </TableRow>
             )}
@@ -998,6 +1420,8 @@ function TokensView({ session }: { session: Session }) {
   const [showCreate, setShowCreate] = useState(false)
   const [userName, setUserName] = useState("")
   const [name, setName] = useState("")
+  const [expires, setExpires] = useState("720h")
+  const [query, setQuery] = useState("")
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
   const [created, setCreated] = useState("")
@@ -1005,9 +1429,17 @@ function TokensView({ session }: { session: Session }) {
   const [now, setNow] = useState(() => Date.now())
   const [toggled, setToggled] = useState<ReadonlySet<string>>(() => new Set())
 
+  const filteredRows = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return rows
+    return rows.filter((t) =>
+      `${t.user_name ?? ""} ${t.name ?? ""} ${t.prefix ?? ""} ${t.last_used_ip ?? ""}`.toLowerCase().includes(q),
+    )
+  }, [rows, query])
+
   const groups = useMemo(
-    () => groupTokensByUser(rows, users, { now, showRevoked }),
-    [rows, users, now, showRevoked],
+    () => groupTokensByUser(filteredRows, users, { now, showRevoked }),
+    [filteredRows, users, now, showRevoked],
   )
   const revokedTotal = rows.filter((t) => t.revoked).length
 
@@ -1049,6 +1481,7 @@ function TokensView({ session }: { session: Session }) {
       const res = await createToken(session, {
         user: userName,
         name: name.trim() || undefined,
+        expires: expires || undefined,
       })
       setCreated(res.token)
       setName("")
@@ -1085,6 +1518,15 @@ function TokensView({ session }: { session: Session }) {
         onRefresh={load}
         loading={loading}
       >
+        <Input
+          type="search"
+          scale="sm"
+          aria-label="搜索令牌"
+          placeholder="搜索用户、备注或前缀"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          className="w-44"
+        />
         <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <Checkbox checked={showRevoked} onChange={(e) => setShowRevoked(e.target.checked)} />
           显示已撤销（{revokedTotal}）
@@ -1118,6 +1560,14 @@ function TokensView({ session }: { session: Session }) {
             <label className="flex flex-col gap-1 text-xs text-muted-foreground">
               备注名
               <Input value={name} onChange={(e) => setName(e.target.value)} className="w-36" placeholder="可选" />
+            </label>
+            <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+              有效期
+              <Select aria-label="令牌有效期" value={expires} onChange={(e) => setExpires(e.target.value)} className="w-32">
+                {TOKEN_EXPIRES_OPTIONS.map((opt) => (
+                  <option key={opt.value || "never"} value={opt.value}>{opt.label}</option>
+                ))}
+              </Select>
             </label>
             <Button
               onClick={submit}

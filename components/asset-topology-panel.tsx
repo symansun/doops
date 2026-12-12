@@ -97,7 +97,7 @@ function Topology3DView({
     return [
       {
         key: "top" as const,
-        title: "L3 · 业务系统与访问入口层",
+        title: "业务系统与访问入口层",
         accent: "bg-accent/10",
         labelColor: "text-accent",
         z: 34,
@@ -105,7 +105,7 @@ function Topology3DView({
       },
       {
         key: "mid" as const,
-        title: "L2 · 应用服务、工作负载、Pod 与数据库运行层",
+        title: "应用服务、工作负载、Pod 与数据库运行层",
         accent: "bg-primary/10",
         labelColor: "text-primary",
         z: 18,
@@ -113,7 +113,7 @@ function Topology3DView({
       },
       {
         key: "bottom" as const,
-        title: "L1 · Kubernetes 集群、Node 与物理机/虚机承载层",
+        title: "Kubernetes 集群、Node 与物理机/虚机承载层",
         accent: "bg-success/10",
         labelColor: "text-success",
         z: 0,
@@ -415,7 +415,7 @@ function TopologyScope({ clusterId }: { clusterId?: string }) {
   const linked = new Set(edges.flatMap(e => [e.from, e.to]))
   const isolated = selected || layer ? [] : graph?.nodes.filter(n => !linked.has(n.id) && (!ns || n.namespace === ns) && matches(n)) ?? []
   function choose(next: string) {
-    setID(next); setDirection("out"); void read()
+    setID(next); setDirection("out")
   }
   return <section className="min-w-0 space-y-4" aria-label="资产拓扑">
     <header className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">{clusterId ? "集群拓扑" : "平台拓扑"}</h2>{clusterId && <code className="text-xs text-muted-foreground">{clusterId}</code>}</div><Button size="sm" onClick={() => void read()}>刷新拓扑</Button></header>
@@ -428,7 +428,7 @@ function TopologyScope({ clusterId }: { clusterId?: string }) {
         <SegmentedControl ariaLabel="拓扑展示" value={mode} onChange={setMode} options={[{ value: "3d", label: "3D 立体拓扑" }, { value: "graph", label: "拓扑图" }, { value: "list", label: "关系列表" }]} />
       </div>
       {selected && <aside className="card-surface space-y-3 p-4"><div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-xs text-muted-foreground">{kinds[selected.kind]} · {impact ? "多跳影响" : "一跳关系"}</p><h3 className="break-all font-semibold">{selected.name}</h3><code className="break-all text-xs">{selected.id}</code></div><Button size="sm" onClick={() => setID("")}>返回筛选结果</Button></div>
-        <SegmentedControl ariaLabel="展开方向" value={direction} onChange={d => { setDirection(d); void read() }} options={[{ value: "out", label: "依赖谁" }, { value: "in", label: "影响谁（反查）" }, ...(["machine", "node", "pod", "workload"].includes(selected.kind) ? [{ value: "impact" as const, label: "受影响业务（多跳）" }] : [])]} />
+        <SegmentedControl ariaLabel="展开方向" value={direction} onChange={setDirection} options={[{ value: "out", label: "依赖谁" }, { value: "in", label: "影响谁（反查）" }, ...(["machine", "node", "pod", "workload"].includes(selected.kind) ? [{ value: "impact" as const, label: "受影响业务（多跳）" }] : [])]} />
         {impact && <p role="status" className="text-sm">{impact.systems} 个受影响业务系统 · 按最近成功快照及当前资产记录跨关系层追溯</p>}
         {ns && <p className="text-xs text-muted-foreground">从 {ns} 展开，包含当前授权范围内的跨命名空间关系。</p>}
       </aside>}

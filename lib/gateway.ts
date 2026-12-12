@@ -33,8 +33,8 @@ export function manifestWarning(value: unknown): string | undefined {
 
 const targetModeLabels = { kubernetes: "K8s", docker: "Docker", linux: "Linux" }
 
-export function targetModeLabel(mode?: Target["mode"]): string {
-  return (mode && targetModeLabels[mode]) || "常规主机"
+export function targetModeLabel(mode?: string): string {
+  return (mode && targetModeLabels[mode as NonNullable<Target["mode"]>]) || "常规主机"
 }
 
 export interface AuditEvent {
@@ -126,7 +126,7 @@ export const AUDIT_STATUSES = [
 
 export interface AuditQueryInput {
   scope: AuditScope
-  target: { cluster: string; instance: string }
+  target?: { cluster: string; instance: string } | null
   sessionId: string
   credentialId: string
   action: string
@@ -158,6 +158,9 @@ export function auditQueryParams(input: AuditQueryInput): AuditQueryPlan {
   switch (input.scope) {
     case "target":
     case "session":
+      if (!input.target) {
+        return { ok: false, reason: "missing", message: "请先选择 Agent 目标后再按该目标或本会话查询" }
+      }
       params.cluster = input.target.cluster
       params.instance = input.target.instance
       if (input.scope === "session") params.session = input.sessionId

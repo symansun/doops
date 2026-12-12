@@ -580,7 +580,7 @@ export function AgentTaskDispatchDialog({
 
           {/* 命中资源 */}
           <div className="space-y-1.5">
-            <div className="text-2xs font-medium text-muted-foreground">命中资产（仅传递非秘密坐标）</div>
+            <div className="text-2xs font-medium text-muted-foreground">命中资产（不含密钥）</div>
             {loading && catalog.length === 0 ? (
               <div className="text-xs text-muted-foreground">正在加载已授权资产目录…</div>
             ) : plan.matchedResources.length === 0 ? (

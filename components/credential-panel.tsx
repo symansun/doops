@@ -443,7 +443,7 @@ export function CredentialPanel({
           >
             <RefreshIcon width={15} height={15} className={loading ? "animate-spin" : ""} />
           </Button>
-          {target && <CredentialBundleButton session={session} target={target} />}
+          {/* CredentialBundleDialog hidden until list/edit/revoke lifecycle is complete */}
           <Button
             onClick={() => openCreateForm()}
             disabled={session.demo}
@@ -705,15 +705,10 @@ export function CredentialPanel({
                         {effectiveIsAdmin &&
                           resource.type === "modelProvider" &&
                           resource.scope === "platform" &&
-                          versions.some((v) => v.state === "active") && (
-                            <Button
-                              onClick={() => void toggleSharedPlatformModel(resource)}
-                              disabled={mutating}
-                              variant={modelPolicy?.shared_credential_id === resource.id ? "outline" : "default"}
-                              size="sm"
-                            >
-                              {modelPolicy?.shared_credential_id === resource.id ? "取消公共模型" : "设为公共模型"}
-                            </Button>
+                          modelPolicy?.shared_credential_id === resource.id && (
+                            <Badge variant="primary" title="可在「平台管理 → 模型策略」调整">
+                              平台公共模型
+                            </Badge>
                           )}
                         <Button
                           onClick={() => setAction({ kind: "binding", credential: resource })}

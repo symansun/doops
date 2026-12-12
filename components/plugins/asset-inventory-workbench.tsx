@@ -256,7 +256,7 @@ export function AssetInventoryWorkbench({
               "请使用 asset-inventory Skill 处理下面的一句话。",
               "只返回 JSON 对象，不要 Markdown。查询或变更都必须先读取当前事实和 revision。",
               "变更计划必须停在 previewed，changes 中为每项提供 endpoint、operation、body 或 request、expected_revision。",
-              "允许 endpoint 仅为 catalog、workspace、machines、systems。不要包含密码、Token、私钥或凭据载荷。",
+              "允许 endpoint 仅为 catalog（kind 仅 database/image/repository；网站已并入 systems.websites[]，禁止 catalog kind=website）、workspace、machines、systems。不要包含密码、Token、私钥或凭据载荷。",
               `目标节点：${target.cluster}/${target.instance}`,
               `用户需求：${sentence}`,
             ].join("\n"),
@@ -303,6 +303,10 @@ export function AssetInventoryWorkbench({
       const body = changeBody(change)
       if (Object.keys(body).length === 0) {
         nextResults.push({ index, change, status: "failed", message: "当前资产接口不支持该操作，未提交写入" })
+        continue
+      }
+      if (endpoint === "catalog" && String(body.kind ?? "").trim().toLowerCase() === "website") {
+        nextResults.push({ index, change, status: "failed", message: "网站资源已统一并入业务系统（systems.websites[]），请勿再写入 catalog(kind=website)" })
         continue
       }
       if (hasCredentialMaterial(body)) {

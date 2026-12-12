@@ -64,6 +64,12 @@ func gatewayRuntimeSeedSteps() []gatewayRuntimeSeedStep {
 				return err
 			},
 		},
+		{
+			name: "migrate-catalog-websites",
+			run: func(ctx context.Context, s *GatewayStore) error {
+				return migrateLegacyCatalogWebsitesToBusinessSystemsSQL(ctx, s.db)
+			},
+		},
 	}
 }
 

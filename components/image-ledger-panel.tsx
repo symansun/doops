@@ -721,7 +721,8 @@ export function ImageLedgerPanel({
       {error && <StatusBanner tone="error">{error}</StatusBanner>}
       {notice && <StatusBanner tone="success">{notice}</StatusBanner>}
 
-      <section aria-label="镜像资产概览" className={isAdmin ? "grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5" : "grid grid-cols-2 gap-3 lg:grid-cols-4"}>
+      {subTab === "projects" && (
+        <section aria-label="镜像资产概览" className={isAdmin ? "grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5" : "grid grid-cols-2 gap-3 lg:grid-cols-4"}>
         {isAdmin && (
           <Card>
             <CardContent className="p-3.5">
@@ -778,7 +779,8 @@ export function ImageLedgerPanel({
             </p>
           </CardContent>
         </Card>
-      </section>
+        </section>
+      )}
 
       <PageTabs
         ariaLabel="镜像台账视图"
@@ -1479,7 +1481,7 @@ export function ImageLedgerPanel({
                   显示名称
                   <Input
                     disabled={busy}
-                    placeholder="例如：浙音集群 Harbor"
+                    placeholder="例如：生产集群 Harbor"
                     value={regDraft.name}
                     onChange={(e) => setRegDraft((d) => (d ? { ...d, name: e.target.value } : d))}
                   />
@@ -1499,7 +1501,7 @@ export function ImageLedgerPanel({
                   <Input
                     disabled={busy}
                     className="font-mono"
-                    placeholder="http://harbor-core.harbor-system.svc 或 http://172.16.50.212"
+                    placeholder="http://harbor-core.harbor-system.svc 或 http://198.51.100.10"
                     value={regDraft.endpoint_url}
                     onChange={(e) => setRegDraft((d) => (d ? { ...d, endpoint_url: e.target.value } : d))}
                   />

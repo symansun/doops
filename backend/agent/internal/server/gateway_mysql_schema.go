@@ -48,6 +48,9 @@ var (
 	// AST-01: the runtime column upgrade for inventory_machines.
 	errGatewayMySQLInventoryMachineInspect = errors.New("mysql_inventory_machines_inspect_failed")
 	errGatewayMySQLInventoryMachineUpgrade = errors.New("mysql_inventory_machines_upgrade_failed")
+	// BIZ-01: runtime column upgrade for inventory_business_systems (websites_json).
+	errGatewayMySQLBusinessSystemInspect = errors.New("mysql_business_systems_inspect_failed")
+	errGatewayMySQLBusinessSystemUpgrade = errors.New("mysql_business_systems_upgrade_failed")
 	// PLG-01: runtime table upgrade for platform_plugin_config and platform_plugin_overrides.
 	errGatewayMySQLPluginTableInspect = errors.New("mysql_plugin_tables_inspect_failed")
 	errGatewayMySQLPluginTableUpgrade = errors.New("mysql_plugin_tables_upgrade_failed")
@@ -429,6 +432,46 @@ func gatewayMySQLEnsureInventoryMachineColumns(ctx context.Context, db *sql.DB) 
 			return added, fmt.Errorf("%w: inventory_machines.%s: %v", errGatewayMySQLInventoryMachineUpgrade, column.name, err)
 		}
 		added = append(added, column.name)
+	}
+	return added, nil
+}
+
+var gatewayMySQLBusinessSystemColumns = []struct {
+	name       string
+	definition string
+}{
+	{name: "websites_json", definition: "MEDIUMTEXT"},
+}
+
+func gatewayMySQLEnsureBusinessSystemColumns(ctx context.Context, db *sql.DB) ([]string, error) {
+	var tables int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.TABLES
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'inventory_business_systems' AND TABLE_TYPE = 'BASE TABLE'`).Scan(&tables); err != nil {
+		return nil, fmt.Errorf("%w: %v", errGatewayMySQLBusinessSystemInspect, err)
+	}
+	if tables == 0 {
+		return nil, nil
+	}
+	added := make([]string, 0, len(gatewayMySQLBusinessSystemColumns))
+	for _, column := range gatewayMySQLBusinessSystemColumns {
+		var present int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.COLUMNS
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'inventory_business_systems' AND COLUMN_NAME = ?`,
+			column.name).Scan(&present); err != nil {
+			return added, fmt.Errorf("%w: inventory_business_systems.%s: %v", errGatewayMySQLBusinessSystemInspect, column.name, err)
+		}
+		if present > 0 {
+			continue
+		}
+		statement := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s",
+			gatewayMySQLIdentifier("inventory_business_systems"), gatewayMySQLIdentifier(column.name), column.definition)
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			return added, fmt.Errorf("%w: inventory_business_systems.%s: %v", errGatewayMySQLBusinessSystemUpgrade, column.name, err)
+		}
+		added = append(added, column.name)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE inventory_business_systems SET websites_json = '[]' WHERE websites_json IS NULL OR websites_json = ''`); err != nil {
+		return added, fmt.Errorf("%w: inventory_business_systems.websites_json: %v", errGatewayMySQLBusinessSystemUpgrade, err)
 	}
 	return added, nil
 }

@@ -1,7 +1,7 @@
 "use client"
 
 import { Send, Square } from "lucide-react"
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { callTool, extractText, type Session, type Target, type ToolCancel } from "@/lib/client"
 import { TOOLS } from "@/lib/gateway"
 import { addAgentRunNote, addAgentRunOutput, addAgentRunResult, startAgentRun, type AgentRun, type AgentRunNote } from "@/lib/agent-output"
@@ -31,7 +31,9 @@ export function WebsitePanel({
 }) {
   const [mode, setMode] = useState<WebsiteMode>("check")
   const [runtimeMode, setRuntimeMode] = useState<"host" | "docker">("host")
-  const [request, setRequest] = useState("")
+  const [request, setRequest] = useState(() =>
+    initialDomain ? `巡检域名 ${initialDomain} 的 Nginx 配置、可用性、TLS 证书与近期异常（只读）。` : "",
+  )
   const [siteID, setSiteID] = useState("")
   const [domain, setDomain] = useState(initialDomain ?? "")
   const [dist, setDist] = useState("")
@@ -44,6 +46,12 @@ export function WebsitePanel({
 
   const [revision, setRevision] = useState(0)
   const operationsRef = useRef<HTMLDetailsElement>(null)
+
+  useEffect(() => {
+    if (initialDomain && operationsRef.current) {
+      operationsRef.current.open = true
+    }
+  }, [initialDomain])
 
   function inspectSite(id: string, hostname: string) {
     setMode("check")

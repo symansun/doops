@@ -17,13 +17,13 @@ func TestGatewayMongoAssetCatalogAndResourceSyncFailClosed(t *testing.T) {
 	ctx := context.Background()
 	var nilStore *MongoGatewayStore
 
-	if _, err := nilStore.ListCatalogRows(ctx, TokenAuth{UserID: "usr_1"}, "website", nil); err == nil {
+	if _, err := nilStore.ListCatalogRows(ctx, TokenAuth{UserID: "usr_1"}, "database", nil); err == nil {
 		t.Fatal("nil MongoGatewayStore ListCatalogRows must fail closed")
 	}
-	if err := nilStore.MutateCatalogRow(ctx, TokenAuth{UserID: "usr_1"}, "create", catalogRow{ID: "cat_1", Kind: "website"}, catalogStoredValues{}, "k1"); err == nil {
+	if err := nilStore.MutateCatalogRow(ctx, TokenAuth{UserID: "usr_1"}, "create", catalogRow{ID: "cat_1", Kind: "database"}, catalogStoredValues{}, "k1"); err == nil {
 		t.Fatal("nil MongoGatewayStore MutateCatalogRow must fail closed")
 	}
-	if got, err := nilStore.QueryCatalogDetailsForTarget(ctx, "zheyin", "admin", []string{"website"}); err != nil || got != nil {
+	if got, err := nilStore.QueryCatalogDetailsForTarget(ctx, "zheyin", "admin", []string{"database"}); err != nil || got != nil {
 		t.Fatalf("nil MongoGatewayStore QueryCatalogDetailsForTarget = (%v, %v), want (nil, nil)", got, err)
 	}
 	if nilStore.AgentResourceSyncReady(ctx) {
@@ -43,7 +43,7 @@ func TestGatewayMongoAssetCatalogAndResourceSyncFailClosed(t *testing.T) {
 	}
 
 	emptyStore := &MongoGatewayStore{}
-	if _, err := emptyStore.ListCatalogRows(ctx, TokenAuth{UserID: "usr_1"}, "website", nil); err == nil {
+	if _, err := emptyStore.ListCatalogRows(ctx, TokenAuth{UserID: "usr_1"}, "database", nil); err == nil {
 		t.Fatal("empty MongoGatewayStore ListCatalogRows must fail closed")
 	}
 	if emptyStore.AgentResourceSyncReady(ctx) {
@@ -106,62 +106,78 @@ func TestGatewayMongoAssetCatalogAndResourceSyncIntegration(t *testing.T) {
 	adminAuth := TokenAuth{Kind: TokenKindUser, UserID: admin.ID}
 	opAuth := TokenAuth{Kind: TokenKindUser, UserID: op.ID}
 
-	// Create personal pending website entries for two different users with identical identity (allowed).
-	siteRow := catalogRow{
-		ID:          "site_op_1",
-		Kind:        "website",
-		Name:        "Portal",
+	// Create personal pending database entries and a business-system website for target manifest projection.
+	dbRow := catalogRow{
+		ID:          "db_op_1",
+		Kind:        "database",
+		Name:        "OrdersDB",
 		Environment: "prod",
 		Details: map[string]string{
-			"scheme": "https",
-			"domain": "portal.example.edu",
-			"path":   "/",
+			"engine":   "PostgreSQL",
+			"host":     "pg.internal",
+			"port":     "5432",
+			"database": "orders",
 		},
 	}
-	storedSite, ok := catalogStoredValuesForWrite(siteRow, nil)
+	storedDB, ok := catalogStoredValuesForWrite(dbRow, nil)
 	if !ok {
-		t.Fatal("catalogStoredValuesForWrite site failed")
+		t.Fatal("catalogStoredValuesForWrite database failed")
 	}
-	siteIDKey, ok := catalogIdentity(siteRow)
+	dbIDKey, ok := catalogIdentity(dbRow)
 	if !ok {
-		t.Fatal("catalogIdentity site failed")
+		t.Fatal("catalogIdentity database failed")
 	}
-	if err := store.MutateCatalogRow(ctx, opAuth, "create", siteRow, storedSite, siteIDKey); err != nil {
+	if err := store.MutateCatalogRow(ctx, opAuth, "create", dbRow, storedDB, dbIDKey); err != nil {
 		t.Fatalf("MutateCatalogRow create pending op: %v", err)
 	}
-	adminPending := siteRow
-	adminPending.ID = "site_admin_1"
-	if err := store.MutateCatalogRow(ctx, adminAuth, "create", adminPending, storedSite, siteIDKey); err != nil {
+	adminPending := dbRow
+	adminPending.ID = "db_admin_1"
+	if err := store.MutateCatalogRow(ctx, adminAuth, "create", adminPending, storedDB, dbIDKey); err != nil {
 		t.Fatalf("MutateCatalogRow create pending admin: %v", err)
 	}
 	// Duplicate pending identity for the same user fails with 409 asset_identity_exists.
-	dupPending := siteRow
-	dupPending.ID = "site_op_dup"
-	assertCatalogProblemCode(t, store.MutateCatalogRow(ctx, opAuth, "create", dupPending, storedSite, siteIDKey), http.StatusConflict, "asset_identity_exists")
+	dupPending := dbRow
+	dupPending.ID = "db_op_dup"
+	assertCatalogProblemCode(t, store.MutateCatalogRow(ctx, opAuth, "create", dupPending, storedDB, dbIDKey), http.StatusConflict, "asset_identity_exists")
 
-	// Bind site_op_1 to zheyin/admin and verify QueryCatalogDetailsForTarget.
-	boundSite := siteRow
-	boundSite.Cluster = "zheyin"
-	boundSite.Instance = "admin"
-	boundSite.Revision = 1
-	if err := store.MutateCatalogRow(ctx, opAuth, "update", boundSite, storedSite, siteIDKey); err != nil {
+	// Bind db_op_1 to zheyin/admin and verify QueryCatalogDetailsForTarget.
+	boundDB := dbRow
+	boundDB.Cluster = "zheyin"
+	boundDB.Instance = "admin"
+	boundDB.Revision = 1
+	if err := store.MutateCatalogRow(ctx, opAuth, "update", boundDB, storedDB, dbIDKey); err != nil {
 		t.Fatalf("MutateCatalogRow bind target: %v", err)
 	}
 	// Cannot move bound asset to another target.
-	movedSite := boundSite
-	movedSite.Cluster = "other"
-	movedSite.Revision = 2
-	assertCatalogProblemCode(t, store.MutateCatalogRow(ctx, opAuth, "update", movedSite, storedSite, siteIDKey), http.StatusConflict, "asset_target_immutable")
+	movedDB := boundDB
+	movedDB.Cluster = "other"
+	movedDB.Revision = 2
+	assertCatalogProblemCode(t, store.MutateCatalogRow(ctx, opAuth, "update", movedDB, storedDB, dbIDKey), http.StatusConflict, "asset_target_immutable")
 	// Stale revision fails with 409 record_conflict.
-	assertCatalogProblemCode(t, store.MutateCatalogRow(ctx, opAuth, "delete", boundSite, catalogStoredValues{}, ""), http.StatusConflict, "record_conflict")
+	assertCatalogProblemCode(t, store.MutateCatalogRow(ctx, opAuth, "delete", boundDB, catalogStoredValues{}, ""), http.StatusConflict, "record_conflict")
 
-	detailsByKind, err := store.QueryCatalogDetailsForTarget(ctx, "zheyin", "admin", []string{"website"})
-	if err != nil || len(detailsByKind["website"]) != 1 || detailsByKind["website"][0]["domain"] != "portal.example.edu" {
+	detailsByKind, err := store.QueryCatalogDetailsForTarget(ctx, "zheyin", "admin", []string{"database"})
+	if err != nil || len(detailsByKind["database"]) != 1 || detailsByKind["database"][0]["database"] != "orders" {
 		t.Fatalf("QueryCatalogDetailsForTarget = (%+v, %v)", detailsByKind, err)
 	}
-	opRows, err := store.ListCatalogRows(ctx, opAuth, "website", nil)
-	if err != nil || len(opRows) != 1 || opRows[0].ID != "site_op_1" || opRows[0].Revision != 2 {
+	opRows, err := store.ListCatalogRows(ctx, opAuth, "database", nil)
+	if err != nil || len(opRows) != 1 || opRows[0].ID != "db_op_1" || opRows[0].Revision != 2 {
 		t.Fatalf("ListCatalogRows op = (%+v, %v)", opRows, err)
+	}
+	activeTrue := true
+	if _, err := store.PostBusinessInventory(ctx, adminAuth, businessInventoryRequest{
+		Action: "create",
+		System: &businessSystemInput{
+			AssetID: "sys-portal",
+			Name:    "Portal",
+			Owner:   "ops",
+			Active:  &activeTrue,
+			Websites: []inventoryBusinessWebsite{
+				{Name: "Portal", Environment: "prod", Scheme: "https", Domain: "portal.example.edu", Path: "/", Cluster: "zheyin", Instance: "admin"},
+			},
+		},
+	}, nil); err != nil {
+		t.Fatalf("PostBusinessInventory create website system: %v", err)
 	}
 
 	// Reconcile agent observations, apply revision, and register observed cluster/namespace.
@@ -212,9 +228,9 @@ func TestGatewayMongoAssetCatalogAndResourceSyncIntegration(t *testing.T) {
 	}
 
 	// Clean up test catalog doc.
-	delSite := boundSite
-	delSite.Revision = 2
-	if err := store.MutateCatalogRow(ctx, opAuth, "delete", delSite, catalogStoredValues{}, ""); err != nil {
+	delDB := boundDB
+	delDB.Revision = 2
+	if err := store.MutateCatalogRow(ctx, opAuth, "delete", delDB, catalogStoredValues{}, ""); err != nil {
 		t.Fatalf("MutateCatalogRow delete: %v", err)
 	}
 }

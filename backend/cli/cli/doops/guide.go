@@ -123,6 +123,20 @@ var guideScenarios = map[string]guideScenario{
 			"doops pull --target <t> --dest <dir> -session <session>",
 		},
 	},
+	"assets": {
+		summary: "inspect and maintain DoOps control-plane assets, website probes, and monitoring",
+		steps: []string{
+			"doops asset system list --target <t> --url <url>                              # locate owning business system, bound target, and revision",
+			"doops asset system website-remove --target <t> --id <asset-id> --url <url> --dry-run   # preview impact without mutating",
+			"doops asset system website-remove --target <t> --id <asset-id> --url <url> --revision <n>   # remove site with optimistic lock + read-after-write verify",
+			"doops monitor runs trigger --target <t> --skill inspect-app-web --bound-target <cluster>/<instance> --wait   # re-verify probe clears the alert",
+		},
+		notes: []string{
+			"website probe targets live under business systems (/v1/assets/systems), not catalog kind=website",
+			"if a system holds multiple sites or deployments, use website-remove so only the unwanted site is removed",
+			"for DB/image/repository/plugin catalog entries use doops asset catalog list|create|update|delete; for machines use doops machines get|update|delete",
+		},
+	},
 }
 
 func runGuide(args []string, w io.Writer) error {

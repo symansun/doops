@@ -2025,14 +2025,14 @@ func hydrateMongoAssetsCollection(m *mongoRuntimeMigrator) error {
 	}
 
 	docs = nil
-	bsRows, err := m.tx.QueryContext(m.ctx, `SELECT asset_id, name, owner, active, revision FROM inventory_business_systems ORDER BY asset_id`)
+	bsRows, err := m.tx.QueryContext(m.ctx, `SELECT asset_id, name, owner, active, revision, COALESCE(NULLIF(websites_json,''),'[]') FROM inventory_business_systems ORDER BY asset_id`)
 	if err != nil {
 		return err
 	}
 	for bsRows.Next() {
-		var aid, name, owner sql.NullString
+		var aid, name, owner, websitesJSON sql.NullString
 		var active, rev sql.NullInt64
-		if err := bsRows.Scan(&aid, &name, &owner, &active, &rev); err != nil {
+		if err := bsRows.Scan(&aid, &name, &owner, &active, &rev, &websitesJSON); err != nil {
 			bsRows.Close()
 			return err
 		}
@@ -2047,6 +2047,7 @@ func hydrateMongoAssetsCollection(m *mongoRuntimeMigrator) error {
 				Owner:    owner.String,
 				Active:   active.Int64 != 0,
 				Revision: rev.Int64,
+				Websites: decodeBusinessWebsitesJSON(websitesJSON.String),
 			},
 		})
 	}

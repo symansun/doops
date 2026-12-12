@@ -14,6 +14,7 @@ export interface ShellBlock {
 }
 
 export interface AssistantMessageLike {
+  id?: string
   kind: string
   role?: string
   text?: string
@@ -67,30 +68,52 @@ function normalizeShellCommand(body: string, language: string): string {
   return commands.join("\n").trim()
 }
 
-export type AgentExecBarDisplayMode = "hidden" | "panel"
+export type AgentExecBarDisplayMode = "hidden" | "collapsed" | "panel"
 
 // agentExecBarDisplayMode 决定 AI 助手底部建议命令栏的展示形态：
-// 已移除内联手动命令输入框与「执行命令」折叠入口，仅当助手回复包含建议命令块时展示。
+// 无建议命令或当前批次已关闭时隐藏；已收起时仅展示单行标题栏；否则展开完整建议命令列表。
+// 已移除内联手动命令输入框与「执行命令」折叠入口。
 export function agentExecBarDisplayMode(state: {
   blockCount: number
+  collapsed?: boolean
+  dismissed?: boolean
 }): AgentExecBarDisplayMode {
-  return state.blockCount > 0 ? "panel" : "hidden"
+  if (state.blockCount <= 0 || state.dismissed) return "hidden"
+  return state.collapsed ? "collapsed" : "panel"
 }
 
-// latestAssistantShellBlocks 取最近一条已完成助手消息里的 shell 代码块，去重。
-export function latestAssistantShellBlocks(items: readonly AssistantMessageLike[]): ShellBlock[] {
+export interface AssistantShellSuggestionBatch {
+  key: string
+  blocks: ShellBlock[]
+}
+
+// latestAssistantShellBatch 返回最近一条已完成助手消息的建议命令批次及稳定批次键；
+// 当切换目标或助手产生新一轮回复时批次键会变化，用于自动复位关闭状态。
+export function latestAssistantShellBatch(
+  items: readonly AssistantMessageLike[],
+  targetKey = "",
+): AssistantShellSuggestionBatch {
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]
     if (item.kind !== "message" || item.role !== "assistant") continue
-    if (item.status !== "completed") return []
+    if (item.status !== "completed") return { key: "", blocks: [] }
     const seen = new Set<string>()
-    return extractShellBlocks(item.text ?? "").filter((block) => {
+    const blocks = extractShellBlocks(item.text ?? "").filter((block) => {
       if (seen.has(block.command)) return false
       seen.add(block.command)
       return true
     })
+    if (blocks.length === 0) return { key: "", blocks: [] }
+    const messageKey = item.id ? `id:${item.id}` : `idx:${i}`
+    const commandsKey = blocks.map((block) => block.command).join("\0")
+    return { key: `${targetKey}\0${messageKey}\0${commandsKey}`, blocks }
   }
-  return []
+  return { key: "", blocks: [] }
+}
+
+// latestAssistantShellBlocks 取最近一条已完成助手消息里的 shell 代码块，去重。
+export function latestAssistantShellBlocks(items: readonly AssistantMessageLike[]): ShellBlock[] {
+  return latestAssistantShellBatch(items).blocks
 }
 
 // shellToolArguments 构造 doops_shell 参数：只有会话和用户提交的原始命令。

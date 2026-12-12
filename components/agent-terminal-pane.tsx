@@ -95,7 +95,7 @@ export function AgentTerminalPane({
       className="flex h-full min-h-0 flex-col bg-background text-foreground/95"
     >
       {/* 极简单行顶栏：执行过程 | 交互终端 + 按需操作 */}
-      <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-white/10 bg-card px-2.5 text-xs">
+      <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border bg-card px-2.5 text-xs">
         <Button
           type="button"
           size="sm"
@@ -260,8 +260,8 @@ export function AgentTerminalPane({
                     (focused
                       ? "border-primary bg-primary/10"
                       : failed
-                        ? "border-destructive/60 hover:bg-white/[0.03]"
-                        : "border-transparent hover:bg-white/[0.03]")
+                        ? "border-destructive/60 hover:bg-muted/30"
+                        : "border-transparent hover:bg-muted/30")
                   }
                 >
                   <div className="flex items-center gap-2">

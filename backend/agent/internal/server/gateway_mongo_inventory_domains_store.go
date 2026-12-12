@@ -2,10 +2,12 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -46,11 +48,12 @@ type mongoBusinessSystemDoc struct {
 }
 
 type mongoBusinessSystemDetail struct {
-	AssetID  string `bson:"asset_id"`
-	Name     string `bson:"name"`
-	Owner    string `bson:"owner"`
-	Active   bool   `bson:"active"`
-	Revision int64  `bson:"revision"`
+	AssetID  string                     `bson:"asset_id"`
+	Name     string                     `bson:"name"`
+	Owner    string                     `bson:"owner"`
+	Active   bool                       `bson:"active"`
+	Revision int64                      `bson:"revision"`
+	Websites []inventoryBusinessWebsite `bson:"websites,omitempty"`
 }
 
 type mongoBusinessDeploymentDetail struct {
@@ -867,6 +870,7 @@ func (s *MongoGatewayStore) ListBusinessInventory(ctx context.Context, auth Toke
 	}
 	defer sCursor.Close(ctx)
 
+	targetGrantCache := map[[2]string]bool{}
 	systems := []inventoryBusinessSystem{}
 	for sCursor.Next(ctx) {
 		var doc mongoBusinessSystemDoc
@@ -874,11 +878,36 @@ func (s *MongoGatewayStore) ListBusinessInventory(ctx context.Context, auth Toke
 			return nil, err
 		}
 		deps := depsBySystem[doc.System.AssetID]
-		if len(deps) == 0 && !isAdmin {
-			continue
-		}
 		if deps == nil {
 			deps = []inventoryBusinessDeployment{}
+		}
+		websites := doc.System.Websites
+		if websites == nil {
+			websites = []inventoryBusinessWebsite{}
+		}
+		if !isAdmin {
+			visibleSites := make([]inventoryBusinessWebsite, 0, len(websites))
+			for _, w := range websites {
+				if w.Cluster == "" || w.Instance == "" {
+					continue
+				}
+				key := [2]string{w.Cluster, w.Instance}
+				allowed, ok := targetGrantCache[key]
+				if !ok {
+					allowed, err = s.userHasGrantInContext(ctx, auth.UserID, w.Cluster, w.Instance)
+					if err != nil {
+						return nil, err
+					}
+					targetGrantCache[key] = allowed
+				}
+				if allowed {
+					visibleSites = append(visibleSites, w)
+				}
+			}
+			websites = visibleSites
+			if len(deps) == 0 && len(websites) == 0 {
+				continue
+			}
 		}
 		sort.Slice(deps, func(i, j int) bool {
 			a, b := deps[i], deps[j]
@@ -903,6 +932,7 @@ func (s *MongoGatewayStore) ListBusinessInventory(ctx context.Context, auth Toke
 			Active:      doc.System.Active,
 			Revision:    doc.System.Revision,
 			Deployments: deps,
+			Websites:    websites,
 		})
 	}
 	if err := sCursor.Err(); err != nil {
@@ -917,12 +947,16 @@ func (s *MongoGatewayStore) PostBusinessInventory(ctx context.Context, auth Toke
 		return nil, errors.New("gateway_mongodb_store_uninitialized")
 	}
 	action := "request"
-	if req.Action == "create" || req.Action == "update" {
+	if req.Action == "create" || req.Action == "update" || req.Action == "delete" {
 		action = req.Action
 	}
 	event := AuditEvent{Action: GatewayAction("inventory:system:" + action), Session: "business-inventory-" + randomHex(10)}.withAuth(auth)
+	targetAssetID := req.AssetID
 	if req.System != nil && safeMachineID(req.System.AssetID) {
-		event.CommandSummary = "asset_id=" + req.System.AssetID
+		targetAssetID = req.System.AssetID
+	}
+	if safeMachineID(targetAssetID) {
+		event.CommandSummary = "asset_id=" + targetAssetID
 	}
 	auditFailure := machineInventoryProblem{503, "audit_unavailable", "审计暂不可用"}
 	auditID, err := s.StartAudit(event)
@@ -942,11 +976,54 @@ func (s *MongoGatewayStore) PostBusinessInventory(ctx context.Context, auth Toke
 		if parseErr != nil {
 			return parseErr
 		}
+		assets := s.Collection("assets")
+		if req.Action == "delete" {
+			var existingDoc mongoBusinessSystemDoc
+			findErr := assets.FindOne(txCtx, bson.D{
+				{Key: "kind", Value: "inventory_business_system"},
+				{Key: "system.asset_id", Value: req.AssetID},
+			}).Decode(&existingDoc)
+			if errors.Is(findErr, mongo.ErrNoDocuments) {
+				return machineInventoryProblem{404, "system_not_found", "业务系统不存在"}
+			}
+			if findErr != nil {
+				return findErr
+			}
+			if existingDoc.System.Revision != *req.ExpectedRevision {
+				return machineInventoryProblem{409, "revision_conflict", "系统已被修改，请重新读取后再删除"}
+			}
+			if _, e := assets.DeleteMany(txCtx, bson.D{
+				{Key: "kind", Value: "inventory_business_deployment"},
+				{Key: "deployment.asset_id", Value: req.AssetID},
+			}); e != nil {
+				return e
+			}
+			if _, e := assets.DeleteMany(txCtx, bson.D{
+				{Key: "kind", Value: "inventory_agent_asset"},
+				{Key: "asset.kind", Value: "system"},
+				{Key: "asset.asset_id", Value: req.AssetID},
+			}); e != nil {
+				return e
+			}
+			if _, e := assets.DeleteOne(txCtx, bson.D{
+				{Key: "kind", Value: "inventory_business_system"},
+				{Key: "system.asset_id", Value: req.AssetID},
+			}); e != nil {
+				return e
+			}
+			if e := s.finishAuditInContext(txCtx, auditID, AuditFinish{
+				Status:         "success",
+				CommandSummary: fmt.Sprintf("asset_id=%s deleted=true", req.AssetID),
+			}); e != nil {
+				return auditFailure
+			}
+			return nil
+		}
+
 		in := *req.System
-		if e := in.validate(); e != nil {
+		if e := in.validateAndNormalize(); e != nil {
 			return e
 		}
-		assets := s.Collection("assets")
 		var existingDoc mongoBusinessSystemDoc
 		findErr := assets.FindOne(txCtx, bson.D{
 			{Key: "kind", Value: "inventory_business_system"},
@@ -962,6 +1039,23 @@ func (s *MongoGatewayStore) PostBusinessInventory(ctx context.Context, auth Toke
 			return machineInventoryProblem{404, "system_not_found", "业务系统不存在"}
 		case req.ExpectedRevision != nil && existingDoc.System.Revision != *req.ExpectedRevision:
 			return machineInventoryProblem{409, "revision_conflict", "系统已被修改，请重新读取后再编辑"}
+		}
+		for _, w := range in.Websites {
+			if w.Cluster == "" {
+				continue
+			}
+			cnt, cErr := s.Collection("targets").CountDocuments(txCtx, bson.D{
+				{Key: "kind", Value: "agent_status"},
+				{Key: "target.cluster", Value: w.Cluster},
+				{Key: "target.instance", Value: w.Instance},
+				{Key: "agent.archived_at", Value: ""},
+			}, options.Count().SetLimit(1))
+			if cErr != nil {
+				return cErr
+			}
+			if cnt == 0 {
+				return machineBadRequest("target_not_registered", "网站归属目标必须是已登记且未归档的 Agent 目标")
+			}
 		}
 
 		nextRev := int64(1)
@@ -980,6 +1074,7 @@ func (s *MongoGatewayStore) PostBusinessInventory(ctx context.Context, auth Toke
 				Owner:    in.Owner,
 				Active:   *in.Active,
 				Revision: nextRev,
+				Websites: in.Websites,
 			},
 		}
 		if _, e := assets.ReplaceOne(
@@ -1019,7 +1114,10 @@ func (s *MongoGatewayStore) PostBusinessInventory(ctx context.Context, auth Toke
 		}
 		return nil, p
 	}
-	return map[string]any{"asset_id": req.System.AssetID, "revision": revision}, nil
+	if req.Action == "delete" {
+		return map[string]any{"asset_id": targetAssetID, "deleted": true}, nil
+	}
+	return map[string]any{"asset_id": targetAssetID, "revision": revision}, nil
 }
 
 func mongoBusinessDeploymentID(assetID string, d inventoryBusinessDeployment) string {
@@ -1336,4 +1434,163 @@ func (s *MongoGatewayStore) ChangeNodeLink(ctx context.Context, auth TokenAuth, 
 		return p
 	}
 	return nil
+}
+
+func queryMongoBusinessWebsiteDetailsForTarget(ctx context.Context, s *MongoGatewayStore, cluster, instance string) ([]map[string]string, error) {
+	if s == nil || s.database == nil {
+		return nil, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	cursor, err := s.Collection("assets").Find(ctx, bson.D{
+		{Key: "kind", Value: "inventory_business_system"},
+		{Key: "system.active", Value: true},
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+	var out []map[string]string
+	for cursor.Next(ctx) {
+		var doc mongoBusinessSystemDoc
+		if err := cursor.Decode(&doc); err != nil {
+			return nil, err
+		}
+		for _, w := range doc.System.Websites {
+			if strings.TrimSpace(w.Cluster) != cluster || strings.TrimSpace(w.Instance) != instance {
+				continue
+			}
+			out = append(out, map[string]string{
+				"scheme": w.Scheme,
+				"domain": w.Domain,
+				"path":   w.Path,
+			})
+		}
+	}
+	return out, cursor.Err()
+}
+
+func migrateMongoCatalogWebsitesToBusinessSystems(ctx context.Context, s *MongoGatewayStore) error {
+	if s == nil || s.database == nil {
+		return nil
+	}
+	assets := s.Collection("assets")
+	cursor, err := assets.Find(ctx, bson.D{
+		{Key: "kind", Value: "inventory_resource_catalog"},
+		{Key: "catalog.kind", Value: "website"},
+	}, options.Find().SetSort(bson.D{{Key: "catalog.id", Value: 1}}))
+	if err != nil {
+		return err
+	}
+	var legacy []mongoResourceCatalogDoc
+	for cursor.Next(ctx) {
+		var doc mongoResourceCatalogDoc
+		if err := cursor.Decode(&doc); err != nil {
+			_ = cursor.Close(ctx)
+			return err
+		}
+		legacy = append(legacy, doc)
+	}
+	if err := cursor.Err(); err != nil {
+		_ = cursor.Close(ctx)
+		return err
+	}
+	_ = cursor.Close(ctx)
+	if len(legacy) == 0 {
+		return nil
+	}
+
+	return s.WithTransaction(ctx, func(txCtx context.Context) error {
+		usedIDs := map[string]bool{}
+		sysByID := map[string]mongoBusinessSystemDoc{}
+		sCursor, err := assets.Find(txCtx, bson.D{{Key: "kind", Value: "inventory_business_system"}})
+		if err != nil {
+			return err
+		}
+		for sCursor.Next(txCtx) {
+			var doc mongoBusinessSystemDoc
+			if err := sCursor.Decode(&doc); err != nil {
+				_ = sCursor.Close(txCtx)
+				return err
+			}
+			usedIDs[doc.System.AssetID] = true
+			sysByID[doc.System.AssetID] = doc
+		}
+		if err := sCursor.Err(); err != nil {
+			_ = sCursor.Close(txCtx)
+			return err
+		}
+		_ = sCursor.Close(txCtx)
+
+		nowText := formatTime(time.Now().UTC())
+		for _, r := range legacy {
+			var rawObj map[string]any
+			details := map[string]string{}
+			if json.Unmarshal([]byte(r.Catalog.DetailsJSON), &rawObj) == nil {
+				for k, v := range rawObj {
+					if sv, ok := v.(string); ok {
+						details[k] = sv
+					}
+				}
+			}
+			site := buildBusinessWebsiteFromLegacyCatalog(r.Catalog.Name, r.Catalog.Environment, r.Catalog.Cluster, r.Catalog.Instance, details)
+			if catalogHost(site.Domain) {
+				sysID := strings.TrimSpace(details["system_id"])
+				owner := strings.TrimSpace(r.Catalog.CreatedBy)
+				if owner == "" || !inventoryMetadata(owner) {
+					owner = "admin"
+				}
+				sysName := strings.TrimSpace(r.Catalog.Name)
+				if sysName == "" || !inventoryMetadata(sysName) {
+					sysName = site.Domain
+				}
+				if sysID != "" && safeMachineID(sysID) && usedIDs[sysID] {
+					existing := sysByID[sysID]
+					merged, changed := appendUniqueBusinessWebsite(existing.System.Websites, site)
+					if changed {
+						existing.UpdatedAt = nowText
+						existing.System.Revision++
+						existing.System.Websites = merged
+						if _, err := assets.ReplaceOne(txCtx, bson.D{
+							{Key: "kind", Value: "inventory_business_system"},
+							{Key: "system.asset_id", Value: sysID},
+						}, existing); err != nil {
+							return err
+						}
+						sysByID[sysID] = existing
+					}
+				} else {
+					newID := sysID
+					if newID == "" || !safeMachineID(newID) || usedIDs[newID] {
+						newID = legacyMigratedSiteAssetID(site.Domain, r.Catalog.ID, usedIDs)
+					}
+					usedIDs[newID] = true
+					sysDoc := mongoBusinessSystemDoc{
+						ID:        "inventory_business_system:" + newID,
+						Kind:      "inventory_business_system",
+						Status:    "active",
+						UpdatedAt: nowText,
+						System: mongoBusinessSystemDetail{
+							AssetID:  newID,
+							Name:     sysName,
+							Owner:    owner,
+							Active:   true,
+							Revision: 1,
+							Websites: []inventoryBusinessWebsite{site},
+						},
+					}
+					if _, err := assets.InsertOne(txCtx, sysDoc); err != nil {
+						return err
+					}
+					sysByID[newID] = sysDoc
+				}
+			}
+			if _, err := assets.DeleteOne(txCtx, bson.D{
+				{Key: "kind", Value: "inventory_resource_catalog"},
+				{Key: "catalog.kind", Value: "website"},
+				{Key: "catalog.id", Value: r.Catalog.ID},
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }

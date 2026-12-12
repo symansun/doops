@@ -17,7 +17,7 @@ import { buildCatalogAssetPrompt, buildManifestResourcePrompt } from "@/lib/asse
 import { isNetworkError, resolveConsoleErrorBanners, subscribeNetworkStatus } from "@/lib/network-error"
 import { invalidateMonitorOverviewCache } from "@/lib/use-monitor-overview"
 import { CONSOLE_HOME, assetKinds, credentialsDestination, defaultPluginCenterSubTab, targetTabLabel, type AdminTab, type AutomationSubTab, type CatalogKind, type AssetArea, type ConsoleNavEntry, type ConsoleView, type DatabaseCatalogSubTab, type DeploySection, type ExtensionArea, type ExtensionPage, type ImageCatalogSubTab, type ObservabilityArea, type ObservabilityPage, type PluginCenterSubTab, type ResourceMonitorSubTab, type SituationSubTab, type TargetMonitorPanel, type TargetTab as Tab } from "@/lib/console-views"
-import { buildAdminRedirectUrl, buildConsoleSearch, parseConsoleSearch, type ConsoleRouteState } from "@/lib/console-url"
+import { buildConsoleSearch, parseConsoleSearch, type ConsoleRouteState } from "@/lib/console-url"
 import {
   clearCachedPluginState,
   fetchPluginState,
@@ -73,7 +73,7 @@ import { AuditPanel } from "./audit-panel"
 import { CredentialPanel } from "./credential-panel"
 import { ResourceCatalogPanel, resourceAddress, type CatalogRow } from "./resource-catalog-panel"
 import { AssetInventory, assetReturnLabel, type AssetPage } from "./asset-inventory"
-import { ExtensionsHub } from "./extensions-hub"
+import { PluginCenterPanel } from "./plugins/plugin-center-panel"
 import { ObservabilityHub, observabilityReturnLabel } from "./observability-hub"
 import { AgentDirectory } from "./agent-asset-scope"
 import { AgentOverviewPanel } from "./agent-overview-panel"
@@ -94,6 +94,10 @@ import { BrandLockup } from "./brand"
 
 const AgentUiPanel = dynamic(() => import("./agent-ui-panel").then((module) => module.AgentUiPanel), {
   loading: () => <div role="status" className="flex h-full items-center justify-center text-sm text-muted-foreground">正在加载 AI 助手...</div>,
+})
+
+const AdminConsole = dynamic(() => import("./admin-console").then((module) => module.AdminConsole), {
+  loading: () => <div role="status" className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">正在加载平台管理…</div>,
 })
 
 const pluginPanelLoading = (label: string) => () => (
@@ -225,6 +229,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   const [compareReturnTarget, setCompareReturnTarget] = useState(false)
   const [activePluginId, setActivePluginId] = useState<string>("")
   const [catalogContext, setCatalogContext] = useState<{row: CatalogRow; targetKey: string; sessionId: string; scope:string} | null>(null)
+  const [websiteLaunchDomain, setWebsiteLaunchDomain] = useState("")
   const [assetNamespace, setAssetNamespace] = useState("")
   const [auditOperationId, setAuditOperationId] = useState("")
   const [credentialLaunch, setCredentialLaunch] = useState<{
@@ -241,7 +246,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   const [assetOrigin, setAssetOrigin] = useState<{ origin: OriginContext; targetKey: string; scope: string } | null>(null)
   const [assetPage, setAssetPage] = useState<AssetPage>({ section: "machines" })
   const [observabilityPage, setObservabilityPage] = useState<ObservabilityPage>({ section: "board" })
-  const [extensionPage, setExtensionPage] = useState<ExtensionPage>({ section: "apps" })
+  const [extensionPage, setExtensionPage] = useState<ExtensionPage>({ section: "plugins" })
   const [pluginState, setPluginState] = useState<PluginStateResponse | null>(null)
   const [pluginStatus, setPluginStatus] = useState<"loading" | "ready" | "unsupported" | "error">("loading")
   const [pluginError, setPluginError] = useState("")
@@ -744,10 +749,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           ? { ...parsed.observabilityPage, targetKey: selected.key }
           : parsed.observabilityPage
 
-    const nextExtensionPage: ExtensionPage =
-      parsed.extensionPage.section === "plugins" && !parsed.extensionPage.sub
-        ? { ...parsed.extensionPage, sub: defaultPluginCenterSubTab(actorAdmin) }
-        : parsed.extensionPage
+    const nextExtensionPage: ExtensionPage = parsed.extensionPage
 
     setView(parsed.view)
     setTab(parsed.tab)
@@ -827,20 +829,9 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     return () => window.removeEventListener("popstate", onPopState)
   }, [session, applyParsedRoute])
 
-  // Deep links like /console?view=admin(&tab=users) route platform admins directly
-  // to /console/admin (using replace to avoid trapping browser Back in a redirect loop)
-  // while non-admins see an explicit permission banner instead of silently landing on Home.
-  useEffect(() => {
-    if (!session || view !== "admin" || typeof window === "undefined") return
-    if (!sessionIsAdmin(session)) return
-    const blocker = navigationBlocker({ terminalRunning: terminalRunning.current, ...navLock.current })
-    if (blocker) {
-      navLockMessage.current = blocker
-      setError(blocker)
-      return
-    }
-    window.location.replace(buildAdminRedirectUrl(window.location.search, adminTab))
-  }, [session, view, adminTab])
+  // Deep links like /console?view=admin(&tab=users) render AdminConsole inline
+  // inside the unified console shell for platform admins, while non-admins see
+  // an explicit permission banner instead of silently landing on Home.
 
   function handleConnected(s: Session) {
     urlInitializedRef.current = true
@@ -853,7 +844,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     setCompareReturnTarget(false)
     setAssetPage({ section: "machines" })
     setObservabilityPage({ section: "board" })
-    setExtensionPage({ section: "apps" })
+    setExtensionPage({ section: "plugins" })
     setAssetOrigin(null)
     invalidateMonitorOverviewCache()
     if (!s.demo) {
@@ -981,23 +972,16 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     setObservabilityPage({ section: "board" })
   }
 
-  function openExtensionArea(
-    area: ExtensionArea,
-    opts?: { sub?: PluginCenterSubTab; slug?: string },
-  ): void {
+  function openPluginCenter(opts?: { sub?: PluginCenterSubTab; slug?: string }): void {
     if (view !== "extensions" && blockTerminalSwitch()) return
     setError("")
     setNeedsTarget(false)
     setAssetOrigin(null)
     setView("extensions")
-    if (area === "apps") {
-      setExtensionPage({ section: "apps" })
-      return
-    }
-    const sub = opts?.sub ?? defaultPluginCenterSubTab(isAdmin)
+    const sub = opts?.sub
     setExtensionPage({
       section: "plugins",
-      sub,
+      ...(sub && sub !== "apps" ? { sub } : {}),
       ...(sub === "skills" && opts?.slug ? { slug: opts.slug } : {}),
     })
   }
@@ -1028,7 +1012,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       return
     }
     if (destination.view === "extensions") {
-      openExtensionArea(destination.area, {
+      openPluginCenter({
         sub: destination.sub,
         slug: destination.slug,
       })
@@ -1039,8 +1023,8 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       return setDeploySection(destination.section)
     }
     if (destination.view === "admin") {
-      if (session && sessionIsAdmin(session) && !blockTerminalSwitch()) {
-        window.location.assign(buildAdminRedirectUrl(window.location.search, undefined, window.location.search))
+      if (session && sessionIsAdmin(session)) {
+        openView("admin")
       }
       return
     }
@@ -1123,6 +1107,11 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   }
 
   function openAgentSetup() {
+    if (session && sessionIsAdmin(session)) {
+      setAdminTab("onboard")
+      openView("admin")
+      return
+    }
     openView("deploy")
     setDeploySection("onboard")
   }
@@ -1252,6 +1241,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       operationId?: string
       origin?: OriginContext | null
       clearCatalog?: boolean
+      websiteDomain?: string
     },
   ) {
     if (blockTerminalSwitch()) return
@@ -1266,6 +1256,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     }
     if (target.key !== selected?.key && !selectTarget(target)) return
     if (opts?.clearCatalog) setCatalogContext(null)
+    setWebsiteLaunchDomain(nextTab === "website" ? (opts?.websiteDomain ?? "") : "")
     setAssetNamespace(opts?.namespace ?? "")
     setAuditOperationId(opts?.operationId ?? "")
     openView("console")
@@ -1746,7 +1737,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           }} />
       ) : pluginBootLoading ? (
         <section role="status" className="flex min-h-0 flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
-          正在加载插件配置…
+          正在加载插件中心…
         </section>
       ) : pluginDisabledBlocked && currentOwningPlugin && pluginState ? (
         <PluginDisabledState
@@ -1755,7 +1746,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           pluginState={pluginState}
           isAdmin={isAdmin}
           onEnabled={() => { void refreshPlugins({ force: true }) }}
-          onOpenPluginCenter={() => openExtensionArea("plugins", { sub: defaultPluginCenterSubTab(isAdmin) })}
+          onOpenPluginCenter={() => openPluginCenter({ sub: defaultPluginCenterSubTab(isAdmin) })}
           onGoHome={() => openView(CONSOLE_HOME)}
         />
       ) : isCredentialsView ? (
@@ -1841,7 +1832,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                     kind={catalogKind}
                     targets={directory}
                     selectedTarget={onlineSelected}
-                    onOpenTargetTool={catalogKind === "repository" ? undefined : (target) => openTargetConsoleTool(target, catalogKind, { clearCatalog: true })}
+                    onOpenTargetTool={catalogKind === "database" ? (target) => openTargetConsoleTool(target, "database", { clearCatalog: true }) : undefined}
                     onOperate={(row, target) => {
                       if (row.kind === "repository") {
                         openTargetAskWithPrompt(target, buildCatalogAssetPrompt(row))
@@ -1923,6 +1914,13 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             onAskAsset={(target, prompt, origin) => {
               openTargetAskWithPrompt(target, prompt, { view: "assets", page: origin })
             }}
+            onOpenWebsite={(target, domain, origin) => {
+              openTargetConsoleTool(target, "website", {
+                clearCatalog: true,
+                websiteDomain: domain,
+                origin: { view: "assets", page: origin },
+              })
+            }}
           />
         </PluginErrorBoundary>
       ) : view === "observability" && !isAdmin && isAdminDestination({ view: "observability", area: observabilityPage.section }) ? (
@@ -1956,10 +1954,11 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             }}
             onOpenAdmin={isAdmin ? (nextTab) => {
               if (blockTerminalSwitch()) return
-              window.location.assign(buildAdminRedirectUrl(window.location.search, nextTab, window.location.search))
+              setAdminTab(nextTab)
+              openView("admin")
             } : undefined}
             onOpenAssetArea={(area) => openAssetArea(area)}
-            onOpenSkillCenter={() => openExtensionArea("plugins", { sub: "skills" })}
+            onOpenSkillCenter={() => openPluginCenter({ sub: "skills" })}
             onOpenResourceMonitor={(origin, targetKey) => {
               const check = canNavigateDestination({ view: "observability", area: "monitor" }, pluginState, { isAdmin })
               if (!check.ok) { setError(check.reason); return }
@@ -1986,26 +1985,35 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
         </PluginErrorBoundary>
       ) : view === "extensions" ? (
         <PluginErrorBoundary pluginId={currentOwningPlugin?.id ?? extensionPage.section} pluginName={currentOwningPlugin?.name} onGoHome={() => openView(CONSOLE_HOME)}>
-          <ExtensionsHub
-            key={consoleScopeKey(session)}
-            page={extensionPage}
-            onPage={setExtensionPage}
-            session={session}
-            targets={targets}
-            pluginState={pluginState}
-            pluginStatus={pluginStatus}
-            onRefreshPlugins={() => refreshPlugins({ force: true })}
-            onOpenPlugin={(pluginId) => navigateDestination({ view: "plugin", pluginId })}
-            onOpenAutomation={(opts) => {
-              const check = canNavigateDestination({ view: "console", tab: "tasks" }, pluginState, { isAdmin })
-              if (!check.ok) { setError(check.reason); return }
-              setAutomationFocusScheduleId(opts?.scheduleId ?? "")
-              setTasksSub(opts?.sub ?? (opts?.runId ? "runs" : isAdmin ? "schedules" : "bg"))
-              setTasksRunId(opts?.runId ?? "")
-              openView("console")
-              selectTab("tasks")
-            }}
-          />
+          <div className="min-h-0 flex-1 overflow-auto p-4">
+            <PluginCenterPanel
+              key={consoleScopeKey(session)}
+              session={session}
+              targets={targets}
+              subTab={extensionPage.sub ?? "apps"}
+              initialSkillSlug={extensionPage.slug}
+              pluginState={pluginState}
+              pluginStatus={pluginStatus}
+              onSubTabChange={(next) =>
+                setExtensionPage({
+                  section: "plugins",
+                  ...(next === "apps" ? {} : { sub: next }),
+                })
+              }
+              onRefreshPlugins={() => refreshPlugins({ force: true })}
+              onOpenPlugin={(pluginId) => navigateDestination({ view: "plugin", pluginId })}
+              onOpenInspection={
+                canNavigateDestination({ view: "console", tab: "tasks" }, pluginState, { isAdmin }).ok
+                  ? (runId?: string) => {
+                      setTasksSub(runId ? "runs" : isAdmin ? "schedules" : "bg")
+                      setTasksRunId(runId ?? "")
+                      openView("console")
+                      selectTab("tasks")
+                    }
+                  : undefined
+              }
+            />
+          </div>
         </PluginErrorBoundary>
       ) : view === "deploy" ? (
         <PluginErrorBoundary pluginId={currentOwningPlugin?.id ?? deploySection} pluginName={currentOwningPlugin?.name} onGoHome={() => openView(CONSOLE_HOME)}>
@@ -2019,14 +2027,14 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             return (
               <section className="min-h-0 flex-1 space-y-3 overflow-auto p-6">
                 <StatusBanner tone="warning">
-                  未找到指定的场景插件（<code>{activePluginId || "未知"}</code>），请前往应用看板或插件配置确认该应用是否已启用。
+                  未找到指定的场景插件（<code>{activePluginId || "未知"}</code>），请前往插件中心确认该应用是否已启用。
                 </StatusBanner>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button size="sm" variant="default" onClick={() => openExtensionArea("apps")}>
-                    返回应用看板
+                  <Button size="sm" variant="default" onClick={() => openPluginCenter()}>
+                    返回插件中心
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => openExtensionArea("plugins", { sub: defaultPluginCenterSubTab(isAdmin) })}>
-                    前往插件配置
+                  <Button size="sm" variant="ghost" onClick={() => openPluginCenter({ sub: defaultPluginCenterSubTab(isAdmin) })}>
+                    前往场景装配
                   </Button>
                 </div>
               </section>
@@ -2052,29 +2060,29 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                   openView("console")
                   selectTab("tasks")
                 }}
-                onBackToAppCenter={() => openExtensionArea("apps")}
-                onOpenPluginCenter={() => openExtensionArea("plugins", { sub: defaultPluginCenterSubTab(isAdmin) })}
+                onBackToAppCenter={() => openPluginCenter()}
+                onOpenPluginCenter={() => openPluginCenter({ sub: defaultPluginCenterSubTab(isAdmin) })}
               />
             </PluginErrorBoundary>
           )
         })()
       ) : view === "admin" ? (
-        <section aria-label="平台管理" className="min-h-0 flex-1 overflow-auto p-6">
+        <section aria-label="平台管理" className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {sessionIsAdmin(session) ? (
-            <div role="status" className="max-w-xl space-y-3 text-sm text-muted-foreground">
-              <p>正在前往平台管理…</p>
-              <Button
-                size="sm"
-                onClick={() => {
-                  if (blockTerminalSwitch()) return
-                  window.location.assign(buildAdminRedirectUrl(typeof window !== "undefined" ? window.location.search : "", adminTab, typeof window !== "undefined" ? window.location.search : undefined))
-                }}
-              >
-                立即进入平台管理
-              </Button>
-            </div>
+            <AdminConsole
+              session={session}
+              activeTab={adminTab ?? "instances"}
+              onTabChange={(next) => setAdminTab(next)}
+              targets={directory}
+              onEnterConsole={() => openView(CONSOLE_HOME)}
+              onOpenCredentials={() => {
+                setCredentialLaunch({ nonce: Date.now(), initialView: "managed", focusType: "modelProvider" })
+                openView("console")
+                selectTab("credentials")
+              }}
+            />
           ) : (
-            <div className="max-w-xl space-y-3">
+            <div className="max-w-xl space-y-3 p-6">
               <StatusBanner tone="warning">
                 当前账号不是平台管理员，无法访问「平台管理」页面。
               </StatusBanner>
@@ -2109,7 +2117,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                 }}
                 onRunIdChange={(runId) => setTasksRunId(runId)}
                 onSelectTarget={(t) => { selectTarget(t) }}
-                onOpenSkills={() => openExtensionArea("plugins", { sub: "skills" })}
+                onOpenSkills={() => openPluginCenter({ sub: "skills" })}
                 onExplainTask={(prompt) => {
                   if (!onlineSelected || !agentRuntime) {
                     setError("当前目标离线，无法发送到 AI 助手")
@@ -2127,6 +2135,16 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                 }}
               />
             </section>
+          ) : tab === "audit" ? (
+            <div className="flex min-h-0 flex-1 flex-col">
+              <AuditPanel
+                key={`audit-${selected?.key ?? "global"}-${sessionId}-${auditOperationId}`}
+                session={session}
+                target={selected}
+                sessionId={sessionId}
+                operationId={auditOperationId}
+              />
+            </div>
           ) : !selected ? (
             <AgentDirectory targets={directory} isAdmin={isAdmin} error={directoryError} loading={loading} onRefresh={() => refresh("user")} onDeploy={openAgentSetup} onEnter={chooseWorkspaceTarget} />
           ) : tab === "overview" ? (
@@ -2180,7 +2198,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                     }}
                     onBackToAppCenter={() => selectTab("overview")}
                     backLabel="返回 Agent 概览"
-                    onOpenPluginCenter={() => openExtensionArea("plugins", { sub: defaultPluginCenterSubTab(isAdmin) })}
+                    onOpenPluginCenter={() => openPluginCenter({ sub: defaultPluginCenterSubTab(isAdmin) })}
                   />
                 </PluginErrorBoundary>
               )
@@ -2190,7 +2208,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               <StatusBanner tone="warning">当前目标没有可用的 Kubernetes 集群。</StatusBanner>
               <Button size="sm" onClick={() => selectTab("overview")}>返回 Agent 概览</Button>
             </section>
-          ) : !onlineSelected && tab !== "audit" && tab !== "terminal" ? (
+          ) : !onlineSelected && tab !== "terminal" ? (
             <section className="min-h-0 flex-1 overflow-auto p-4">
               <div className="card-surface space-y-3 p-5">
                 <h2 className="font-semibold">{targetTabLabel(tab)}</h2>
@@ -2219,7 +2237,8 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               )}
                 {tab === "website" && (
                   <WebsitePanel
-                    key={`website-${selected.key}-${sessionId}`} initialDomain={resource?.details.domain ? String(resource.details.domain) : undefined}
+                    key={`website-${selected.key}-${sessionId}-${websiteLaunchDomain}`}
+                    initialDomain={websiteLaunchDomain || undefined}
                     session={session}
                     target={selected}
                     sessionId={sessionId}
@@ -2282,15 +2301,6 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                     target={selected}
                     sessionId={sessionId}
                     onRunningChange={setSkillRunning}
-                  />
-                )}
-                {tab === "audit" && (
-                  <AuditPanel
-                    key={`audit-${selected.key}-${sessionId}-${auditOperationId}`}
-                    session={session}
-                    target={selected}
-                    sessionId={sessionId}
-                    operationId={auditOperationId}
                   />
                 )}
             </div>

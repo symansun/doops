@@ -104,22 +104,26 @@ function exportAuditCsv(events: readonly AuditEvent[]) {
 
 export function AuditPanel({
   session,
-  target,
-  sessionId,
+  target = null,
+  sessionId = "",
   operationId = "",
+  defaultScope,
   embedded = false,
 }: {
   session: Session
-  target: Target
-  sessionId: string
+  target?: Target | null
+  sessionId?: string
   operationId?: string
+  defaultScope?: AuditScope
   embedded?: boolean
 }) {
   const [events, setEvents] = useState<AuditEvent[]>([])
   const [loading, setLoading] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState("")
-  const [scope, setScope] = useState<AuditScope>(operationId ? "operation" : "target")
+  const [scope, setScope] = useState<AuditScope>(
+    operationId ? "operation" : defaultScope ?? (target ? "target" : sessionIsAdmin(session) ? "global" : "self"),
+  )
   const [action, setAction] = useState("")
   const [status, setStatus] = useState("")
   const [quickQuery, setQuickQuery] = useState("")
@@ -203,7 +207,7 @@ export function AuditPanel({
     // The target poll replaces the object on every heartbeat; reload only when
     // the target itself changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, target.cluster, target.instance, sessionId, scope, action, status, credentialId, correlationId, usernameFilter, tokenIdFilter, clientIpFilter, since, until, hideObserve])
+  }, [session, target?.cluster, target?.instance, sessionId, scope, action, status, credentialId, correlationId, usernameFilter, tokenIdFilter, clientIpFilter, since, until, hideObserve])
 
   function submitCredential() {
     const next = credentialInput.trim()
@@ -312,7 +316,9 @@ export function AuditPanel({
             <div className="flex items-center gap-2">
               <HistoryIcon width={16} height={16} className="shrink-0 text-primary" />
               <h2 className="text-base font-semibold tracking-tight text-foreground">审计记录</h2>
-              <Badge variant="outline" className="font-mono">{target.cluster}/{target.instance}</Badge>
+              <Badge variant="outline" className={target ? "font-mono" : undefined}>
+                {target ? `${target.cluster}/${target.instance}` : scope === "global" ? "全站全局" : "本人跨目标"}
+              </Badge>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -337,8 +343,8 @@ export function AuditPanel({
               scale="sm"
               aria-label="审计范围"
             >
-              <option value="target">该目标</option>
-              <option value="session">本会话</option>
+              {target && <option value="target">该目标</option>}
+              {target && <option value="session">本会话</option>}
               <option value="self">本人跨目标</option>
               {sessionIsAdmin(session) && <option value="global">全局（管理员）</option>}
               <option value="credential">按凭据</option>
@@ -379,7 +385,7 @@ export function AuditPanel({
                   spellCheck={false}
                   scale="sm"
                   className="w-full font-mono sm:w-72"
-                  placeholder="upgrade_operation_id"
+                  placeholder="输入操作 ID"
                 />
                 <Button type="submit" size="sm" disabled={loading}>查询</Button>
               </form>
@@ -393,7 +399,7 @@ export function AuditPanel({
               <option value="">全部动作</option>
               {AUDIT_ACTIONS.map((item) => (
                 <option key={item} value={item}>
-                  {humanizeAuditAction(item)} ({item})
+                  {humanizeAuditAction(item)}
                 </option>
               ))}
             </Select>
@@ -406,7 +412,7 @@ export function AuditPanel({
               <option value="">全部状态</option>
               {AUDIT_STATUSES.map((item) => (
                 <option key={item} value={item}>
-                  {humanizeAuditStatus(item)} ({item})
+                  {humanizeAuditStatus(item)}
                 </option>
               ))}
             </Select>
@@ -435,7 +441,7 @@ export function AuditPanel({
               <SlidersHorizontal aria-hidden="true" className="size-3.5" />
               高级筛选{advancedFilterCount > 0 ? ` (${advancedFilterCount})` : ""}
             </Button>
-            {operationId && (
+            {(embedded || operationId) && (
               <Button onClick={() => load()} disabled={loading} size="sm">
                 <RefreshIcon width={14} height={14} className={loading ? "animate-spin" : ""} /> 刷新
               </Button>

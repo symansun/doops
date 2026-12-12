@@ -1,0 +1,18 @@
+import { gatewayPolicyResponse } from "@/lib/gateway-policy"
+import { proxyGatewayRequest } from "@/lib/server/gateway-proxy"
+import { rejectCrossOriginMutation } from "@/lib/server/same-origin"
+
+export const runtime = "nodejs"
+export const dynamic = "force-dynamic"
+
+export async function POST(req: Request) {
+  const rejected = rejectCrossOriginMutation(req)
+  if (rejected) return rejected
+  try {
+    return await proxyGatewayRequest(req, "/v1/control-plane/ai/plan", {
+      errorLabel: "控制面 AI 变更规划",
+    })
+  } catch (error) {
+    return gatewayPolicyResponse(error) || Response.json({ error: "Gateway 策略检查失败" }, { status: 500 })
+  }
+}

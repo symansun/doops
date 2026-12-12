@@ -73,7 +73,7 @@ type PanelProps = {
   onOpenInspection?: (runId?: string) => void
   onAskMachine?: (machine: Machine, target: Target) => void
 }
-type Screen = { page: "list" | "create" | "csv" | "text" } | { page: "detail" | "edit" | "login"; id: string }
+type Screen = { page: "list" | "create" | "csv" | "text" } | { page: "detail" | "edit"; id: string }
 const kindLabel = { physical: "物理机", vm: "虚拟机" }
 const kindOptions = [{ value: "all", label: "全部" }, { value: "physical", label: "物理机" }, { value: "vm", label: "虚拟机" }] as const
 const agentFilterOptions = [
@@ -274,7 +274,6 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
           <>
             {admin && screen.page === "create" && <Button size="sm" onClick={() => setScreen({ page: "text" })}>文本导入</Button>}
             {screen.page === "list" && <>
-              <Button size="sm" variant="primary" disabled={!filtered.length || inspection.running} onClick={() => inspect(filtered)}>{inspection.running ? "检测中…" : "快捷主机采样"}</Button>
               <Button size="sm" onClick={refresh} disabled={inspection.running || (!machines && !readError)}>刷新</Button>
               {admin && <>
                 <Button size="sm" disabled={!machines} onClick={() => setScreen({ page: "text" })}>文本导入</Button>
@@ -291,7 +290,6 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
         </StatusBanner> : <div role="status" className="space-y-2.5"><span className="sr-only">正在读取机器资产…</span><Skeleton className="h-10 w-full" /><Skeleton className="h-44 w-full" /></div>
       )}
       {admin && (screen.page === "csv" || screen.page === "text") && <MachineCsvImport key={screen.page} textMode={screen.page === "text"} machines={machines ?? []} onClose={back} onReadback={refresh} />}
-      {admin && screen.page === "login" && <MachineCsvImport machines={[]} machine={{asset_id: screen.id, name: selected?.name ?? screen.id}} onClose={() => detail(screen.id)} onReadback={refresh} />}
       {machines && screen.page === "list" && <>
         <FilterBar className="justify-between">
           <div className="flex flex-wrap items-center gap-2">
@@ -512,7 +510,14 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
           onConfirmDelete={() => void runDeleteMachines([selected.asset_id])}
           onCancelDelete={() => setConfirmDeleteId(null)}
           origin={{ section: "machines", machineId: selected.asset_id, kind, query, tags: selectedTags, nodesOpen, page: paged.page, pageSize: paged.pageSize }} renderTargetAction={renderTargetAction} />
-        <MachineDiagnosticPanel isAdmin={admin} key={JSON.stringify([selected.asset_id, selected.cluster, selected.instance])} assetId={selected.asset_id} cluster={selected.cluster} instance={selected.instance} />
+        <details className="rounded-lg border bg-card/40 p-3">
+          <summary className="cursor-pointer text-sm font-medium text-muted-foreground">
+            高级：宿主进程诊断（旧版宿主采样）
+          </summary>
+          <div className="mt-3">
+            <MachineDiagnosticPanel isAdmin={admin} key={JSON.stringify([selected.asset_id, selected.cluster, selected.instance])} assetId={selected.asset_id} cluster={selected.cluster} instance={selected.instance} />
+          </div>
+        </details>
         <section aria-label="机器登录凭据" className="space-y-2 border-t pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>

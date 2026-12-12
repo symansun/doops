@@ -17,7 +17,7 @@ import (
 // here too: that is what makes "a new seed silently skipped by one backend"
 // impossible, because both backends run exactly this slice.
 func TestGatewayRuntimeSeedStepsMatchContract(t *testing.T) {
-	want := []string{"bootstrap-rows", "builtin-skills", "builtin-mcp-servers", "audit-indexes"}
+	want := []string{"bootstrap-rows", "builtin-skills", "builtin-mcp-servers", "audit-indexes", "migrate-catalog-websites"}
 	var got []string
 	seen := map[string]bool{}
 	for _, step := range gatewayRuntimeSeedSteps() {

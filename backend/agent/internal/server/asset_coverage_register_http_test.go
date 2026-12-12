@@ -13,7 +13,7 @@ func installCoverageRegisterFixture(t *testing.T, f *machineFixture) {
 	t.Helper()
 	f.exec(t, `INSERT INTO cluster_inventory_sources(cluster,instance,asset_id,name,verified_at,verified_by,scope) VALUES('route','east','C-E','same','2025-01-01T00:00:00Z','tester','list_namespaces'),('route','west','C-W','same','2025-01-01T00:00:00Z','tester','list_namespaces');
  INSERT INTO inventory_machines(asset_id,name,kind,cluster,instance) VALUES('M1','host east','physical','route','east'),('VM','private west','vm','route','west'),('NO-SCOPE','platform host','physical','',''); UPDATE inventory_machines SET host_asset_id='M1' WHERE asset_id='VM';
- INSERT INTO inventory_node_links VALUES('route','west','private-node','M1'); INSERT INTO inventory_business_systems VALUES('B1','shared','team',1,1),('SYS-OTHER','platform-only','team',1,1);
+ INSERT INTO inventory_node_links VALUES('route','west','private-node','M1'); INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision) VALUES('B1','shared','team',1,1),('SYS-OTHER','platform-only','team',1,1);
  INSERT INTO inventory_business_deployments VALUES('B1','route','east','ns','east-app','','2025-01-01T00:00:00Z','admin'),('B1','route','west','ns','west-secret','','2025-01-01T00:00:00Z','admin');`)
 	if err := f.store.GrantUser(f.userID, ScopeGrant{Cluster: "route", Instance: "east"}); err != nil {
 		t.Fatal(err)

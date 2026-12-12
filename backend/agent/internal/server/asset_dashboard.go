@@ -26,6 +26,7 @@ type dashboardMachine struct {
 type assetDashboard struct {
 	Machines   int                `json:"machines"`
 	Systems    int                `json:"systems"`
+	Websites   int                `json:"websites"`
 	Clusters   []dashboardCluster `json:"clusters"`
 	Unassigned []dashboardMachine `json:"unassigned"`
 }
@@ -154,8 +155,14 @@ func buildAssetDashboard(sources []inventoryCluster, machines []inventoryMachine
 			continue
 		}
 		result.Systems++
+		result.Websites += len(system.Websites)
 		for _, dep := range system.Deployments {
 			if id := targets[[2]string{dep.Cluster, dep.Instance}]; id != "" {
+				counts[id].systems[system.AssetID] = true
+			}
+		}
+		for _, site := range system.Websites {
+			if id := targets[[2]string{site.Cluster, site.Instance}]; id != "" {
 				counts[id].systems[system.AssetID] = true
 			}
 		}

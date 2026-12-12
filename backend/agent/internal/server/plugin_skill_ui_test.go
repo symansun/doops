@@ -778,9 +778,13 @@ func TestPluginL2PlusManifestValidationAndCatalogInjection(t *testing.T) {
 		t.Fatal("Core catalogIdentity must reject decoupled legacy mail_domain kind")
 	}
 	_, err := store.db.ExecContext(ctx,
+		`INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision,websites_json) VALUES
+		('sys-web','Portal Systems','admin',1,1,'[{"name":"Portal","environment":"prod","scheme":"https","domain":"app.example.com","path":"/","cluster":"prod","instance":"node-1"},{"name":"Admin","environment":"prod","scheme":"https","domain":"admin.example.com","path":"/login","cluster":"prod","instance":"node-1"}]')`)
+	if err != nil {
+		t.Fatalf("seed business systems: %v", err)
+	}
+	_, err = store.db.ExecContext(ctx,
 		`INSERT INTO inventory_resource_catalog(id,kind,cluster,instance,created_by,name,environment,details,identity_key,revision) VALUES
-		('web-1','website','prod','node-1','admin','Portal','prod','{"scheme":"https","domain":"app.example.com","path":"/"}','["https","app.example.com","/"]',1),
-		('web-2','website','prod','node-1','admin','Admin','prod','{"scheme":"https","domain":"admin.example.com","path":"/login"}','["https","admin.example.com","/login"]',1),
 		('db-1','database','prod','node-1','admin','Orders DB','prod','{"engine":"PostgreSQL","host":"pg.internal","port":"5432","database":"orders"}','["PostgreSQL","pg.internal","5432","orders"]',1)`)
 	if err != nil {
 		t.Fatalf("seed catalog: %v", err)

@@ -18,7 +18,9 @@ import {
   type MonitorScheduleRecord,
 } from "@/lib/monitor-engine"
 import { toInspectionViewerProps } from "@/lib/monitor-metrics"
+import { buildFindingContextFromCheck, type ControlPlaneFindingContext } from "@/lib/control-plane-ai"
 import type { PlatformSkillRecord } from "@/lib/skills-registry"
+import { ControlPlaneAssistantSheet } from "./control-plane-assistant-sheet"
 import { RefreshIcon } from "./icons"
 import { InspectionArtifactViewer } from "./inspection-artifact-viewer"
 import { Badge, Button, Card, CardContent, Inline, Select, Stack, StatusBanner } from "./ui"
@@ -104,6 +106,7 @@ function isItemAnomalous(item: MonitorRunItemRecord): boolean {
 interface AnomalyEntry {
   key: string
   item: MonitorRunItemRecord
+  checkId?: string
   severity: "critical" | "warning" | "offline"
   title: string
   detail: string
@@ -123,6 +126,7 @@ function collectRunAnomalies(items: readonly MonitorRunItemRecord[]): AnomalyEnt
         entries.push({
           key: `${item.id}:${c.id || c.name}`,
           item,
+          checkId: c.id || undefined,
           severity: isCrit ? "critical" : "warning",
           title: c.name || c.id || "检查项异常",
           detail: c.detail || item.reason || "",
@@ -200,6 +204,7 @@ export function MonitorRunDetailView({
   const [showAllTargets, setShowAllTargets] = useState(false)
   const [userPinnedScope, setUserPinnedScope] = useState(false)
   const [revision, setRevision] = useState(0)
+  const [disposalFinding, setDisposalFinding] = useState<ControlPlaneFindingContext | null>(null)
 
   const reload = useCallback(() => setRevision((v) => v + 1), [])
 
@@ -513,13 +518,38 @@ export function MonitorRunDetailView({
                           <p className="whitespace-pre-wrap text-muted-foreground">{entry.detail}</p>
                         )}
                       </div>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => jumpToItem(entry.item.id)}
-                      >
-                        定位产物
-                      </Button>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            setDisposalFinding(
+                              buildFindingContextFromCheck({
+                                source: "inspection_check",
+                                runId,
+                                skillSlug: entry.item.strategy.startsWith("skill:")
+                                  ? entry.item.strategy.slice(6)
+                                  : undefined,
+                                cluster: entry.item.cluster,
+                                instance: entry.item.instance,
+                                checkId: entry.checkId,
+                                checkName: entry.title,
+                                status: entry.severity,
+                                detail: entry.detail,
+                              }),
+                            )
+                          }
+                        >
+                          AI 处置
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => jumpToItem(entry.item.id)}
+                        >
+                          定位产物
+                        </Button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -592,7 +622,24 @@ export function MonitorRunDetailView({
           )}
 
           <Stack gap={3}>
-            {filteredItems.map((it) => {
+            {filteredItems.length === 0 ? (
+              <Card>
+                <CardContent className="flex flex-col items-center gap-2 py-8 text-center">
+                  <p className="text-sm text-muted-foreground">没有符合当前筛选条件的巡检明细。</p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      setItemStatusFilter("")
+                      setItemStrategyFilter("")
+                      setShowAllTargets(true)
+                    }}
+                  >
+                    重置筛选
+                  </Button>
+                </CardContent>
+              </Card>
+            ) : filteredItems.map((it) => {
               const itSt = describeMonitorStatus(it.status)
               const drivenSkillSlug = it.strategy.startsWith("skill:")
                 ? it.strategy.slice(6)
@@ -644,6 +691,17 @@ export function MonitorRunDetailView({
           </Stack>
         </>
       ) : null}
+      <ControlPlaneAssistantSheet
+        open={Boolean(disposalFinding)}
+        onOpenChange={(open) => {
+          if (!open) setDisposalFinding(null)
+        }}
+        finding={disposalFinding}
+        onMutated={(receipt) => {
+          setNotice(receipt.summary + (receipt.verified ? "（已回读确认）" : ""))
+          onRunCreated?.()
+        }}
+      />
     </Stack>
   )
 }

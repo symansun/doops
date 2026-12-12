@@ -1,0 +1,207 @@
+"use client"
+
+import { useEffect, useState } from "react"
+import { Sparkles } from "lucide-react"
+import {
+  defaultDisposalPromptForFinding,
+  executeControlPlaneAIPlan,
+  requestControlPlaneAIPlan,
+  triggerControlPlaneRetest,
+  type ControlPlaneAIExecuteResponse,
+  type ControlPlaneAIPlan,
+  type ControlPlaneAIPlanResponse,
+  type ControlPlaneFindingContext,
+  type ControlPlaneRetestHint,
+} from "@/lib/control-plane-ai"
+import { ControlPlanePlanCard } from "./control-plane-plan-card"
+import {
+  Badge,
+  Button,
+  Sheet,
+  SheetBody,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+  StatusBanner,
+  Textarea,
+} from "./ui"
+
+export function ControlPlaneAssistantSheet({
+  open,
+  onOpenChange,
+  finding,
+  onMutated,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  finding: ControlPlaneFindingContext | null
+  onMutated?: (receipt: ControlPlaneAIExecuteResponse) => void
+}) {
+  const [message, setMessage] = useState("")
+  const [planning, setPlanning] = useState(false)
+  const [planResult, setPlanResult] = useState<ControlPlaneAIPlanResponse | null>(null)
+  const [error, setError] = useState("")
+  const [executingIdx, setExecutingIdx] = useState<number | null>(null)
+  const [receipts, setReceipts] = useState<Record<number, ControlPlaneAIExecuteResponse>>({})
+  const [retestingIdx, setRetestingIdx] = useState<number | null>(null)
+  const [retestRuns, setRetestRuns] = useState<Record<number, string>>({})
+
+  useEffect(() => {
+    if (!open) return
+    setMessage(defaultDisposalPromptForFinding(finding))
+    setPlanResult(null)
+    setError("")
+    setExecutingIdx(null)
+    setReceipts({})
+    setRetestingIdx(null)
+    setRetestRuns({})
+  }, [open, finding])
+
+  async function handlePlan(overrideMessage?: string) {
+    const text = (overrideMessage ?? message).trim()
+    if (!text) return
+    setPlanning(true)
+    setError("")
+    setPlanResult(null)
+    setReceipts({})
+    try {
+      const resp = await requestControlPlaneAIPlan(text, finding)
+      setPlanResult(resp)
+    } catch (err) {
+      setError((err as Error).message || "生成控制面变更计划失败")
+    } finally {
+      setPlanning(false)
+    }
+  }
+
+  async function handleConfirm(idx: number, plan: ControlPlaneAIPlan) {
+    setExecutingIdx(idx)
+    setError("")
+    try {
+      const receipt = await executeControlPlaneAIPlan(plan)
+      setReceipts((prev) => ({ ...prev, [idx]: receipt }))
+      onMutated?.(receipt)
+    } catch (err) {
+      setError((err as Error).message || "执行控制面变更失败")
+    } finally {
+      setExecutingIdx(null)
+    }
+  }
+
+  async function handleRetest(idx: number, hint: ControlPlaneRetestHint) {
+    setRetestingIdx(idx)
+    setError("")
+    try {
+      const { runId } = await triggerControlPlaneRetest(hint)
+      setRetestRuns((prev) => ({ ...prev, [idx]: runId || "triggered" }))
+    } catch (err) {
+      setError((err as Error).message || "触发复检失败")
+    } finally {
+      setRetestingIdx(null)
+    }
+  }
+
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent side="right" className="w-full max-w-lg">
+        <SheetHeader>
+          <SheetTitle className="flex items-center gap-2">
+            <Sparkles aria-hidden="true" className="size-4 text-primary" />
+            <span>AI 处置 DoOps 资产</span>
+          </SheetTitle>
+          <SheetDescription>
+            先按当前账号权限只读反查并生成变更计划，经人工核对确认后再执行受审计写入与回读验证。
+          </SheetDescription>
+        </SheetHeader>
+
+        <SheetBody className="flex flex-col gap-4">
+          {finding && (
+            <div className="space-y-1.5 rounded-md bg-muted/40 p-3 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {finding.check_id && <Badge variant="outline" className="font-mono">{finding.check_id}</Badge>}
+                {finding.cluster && finding.instance && (
+                  <Badge variant="outline" className="font-mono">{finding.cluster}/{finding.instance}</Badge>
+                )}
+                {finding.status && (
+                  <Badge variant={finding.status === "critical" || finding.status === "error" ? "danger" : "warning"}>
+                    {finding.status === "critical" || finding.status === "error"
+                      ? "严重"
+                      : finding.status === "warning"
+                        ? "告警"
+                        : finding.status}
+                  </Badge>
+                )}
+              </div>
+              {finding.check_name && <div className="font-medium text-foreground">{finding.check_name}</div>}
+              {finding.detail && <div className="break-all text-muted-foreground">{finding.detail}</div>}
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <div className="text-xs font-medium text-foreground">你想如何处理这项 DoOps 资产？</div>
+            <Textarea
+              rows={3}
+              className="w-full"
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              placeholder="例如：这个站点不要了，删除 https://legacy.example.edu/ 这个资产"
+              disabled={planning}
+            />
+            <div className="flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                disabled={planning || !message.trim()}
+                data-testid="control-plane-ai-plan-submit"
+                onClick={() => void handlePlan()}
+              >
+                {planning ? "正在反查台账并规划…" : "生成变更计划"}
+              </Button>
+            </div>
+          </div>
+
+          {error && <StatusBanner tone="error" compact>{error}</StatusBanner>}
+
+          {planResult && (
+            <div className="space-y-3 border-t border-border pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-foreground">{planResult.explanation}</span>
+                <Badge variant="outline">
+                  {planResult.planner === "llm" ? planResult.model || "模型规划" : "确定性定位"}
+                </Badge>
+              </div>
+              {planResult.plans.length === 0 ? (
+                <div className="text-xs text-muted-foreground">未匹配到可执行的控制面资产变更动作。</div>
+              ) : (
+                <div className="space-y-2.5">
+                  {planResult.plans.map((plan, idx) => (
+                    <ControlPlanePlanCard
+                      key={`${plan.action}-${idx}`}
+                      plan={plan}
+                      embedded
+                      executing={executingIdx === idx}
+                      receipt={receipts[idx]}
+                      retesting={retestingIdx === idx}
+                      retestRunId={retestRuns[idx]}
+                      onConfirm={(p) => void handleConfirm(idx, p)}
+                      onRetest={(hint) => void handleRetest(idx, hint)}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </SheetBody>
+
+        <SheetFooter>
+          <Button type="button" size="sm" variant="ghost" onClick={() => onOpenChange(false)}>
+            关闭
+          </Button>
+        </SheetFooter>
+      </SheetContent>
+    </Sheet>
+  )
+}

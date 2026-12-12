@@ -720,7 +720,8 @@ CREATE TABLE inventory_business_systems (
     name VARCHAR(128) NOT NULL,
     owner VARCHAR(64) NOT NULL,
     active BIGINT NOT NULL CHECK (active IN (0, 1)),
-    revision BIGINT NOT NULL CHECK (revision > 0)
+    revision BIGINT NOT NULL CHECK (revision > 0),
+    websites_json MEDIUMTEXT
 ) ENGINE=InnoDB;
 
 CREATE TABLE inventory_business_deployments (

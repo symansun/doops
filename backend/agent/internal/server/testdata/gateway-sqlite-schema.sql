@@ -448,7 +448,8 @@ CREATE TABLE inventory_business_systems (
     name TEXT NOT NULL,
     owner TEXT NOT NULL,
     active INTEGER NOT NULL CHECK (active IN (0,1)),
-    revision INTEGER NOT NULL CHECK (revision > 0)
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    websites_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE inventory_import_attempts (
     attempt_id INTEGER PRIMARY KEY,

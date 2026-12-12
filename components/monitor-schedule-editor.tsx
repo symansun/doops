@@ -259,7 +259,7 @@ export function MonitorScheduleEditor({
           {scopeChoice === "ssh_machines" && (
             <div className="space-y-2 rounded-md bg-muted/25 p-2.5 text-xs">
               <p className="text-muted-foreground">
-                通过每台主机绑定的受管 SSH 凭据与中转 Agent 自动执行零 Token 脚本 Skill（如主机资源与安全基线、主机安全与合规、部署分析与自动打标）或只读 Shell 命令。
+                通过每台主机绑定的受管 SSH 凭据与中转 Agent 自动执行内置巡检脚本（如主机资源与安全基线、主机安全与合规、部署分析与自动打标）或只读 Shell 命令。
               </p>
               {sshMachineIds.length > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -362,7 +362,7 @@ export function MonitorScheduleEditor({
           )}
 
           <label className="block space-y-1 text-xs">
-            <span className="text-muted-foreground">Shell 命令（可选，stdout 输出 JSON 或 Markdown+JSON 时自动可视化）</span>
+            <span className="text-muted-foreground">Shell 命令（可选，输出 JSON 或 Markdown 时自动可视化）</span>
             <Textarea
               rows={2}
               className="w-full font-mono text-xs"

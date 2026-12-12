@@ -351,3 +351,56 @@ func TestAdminUserDeleteFailsClosedOnCredentialsAndReferencedResources(t *testin
 		t.Fatalf("audit unavailable must not delete user: %v", err)
 	}
 }
+
+func TestAdminUserRoleMutationAndSafetyGuards(t *testing.T) {
+	f := newAdminAuditFixture(t)
+
+	// Unauthenticated -> 401; non-admin -> 403; missing user -> 400; nonexistent -> 404.
+	if resp := credentialHTTPRequest(t, f.mux, "", http.MethodPatch, "/v1/admin/users", map[string]any{"user_id": f.user.ID, "is_admin": true}); resp.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated role change = HTTP %d, want 401", resp.Code)
+	}
+	if resp := credentialHTTPRequest(t, f.mux, f.userToken, http.MethodPatch, "/v1/admin/users", map[string]any{"user_id": f.user.ID, "is_admin": true}); resp.Code != http.StatusForbidden {
+		t.Fatalf("non-admin role change = HTTP %d, want 403", resp.Code)
+	}
+	if resp := credentialHTTPRequest(t, f.mux, f.adminToken, http.MethodPatch, "/v1/admin/users", map[string]any{"is_admin": true}); resp.Code != http.StatusBadRequest {
+		t.Fatalf("missing user_id role change = HTTP %d, want 400", resp.Code)
+	}
+	if resp := credentialHTTPRequest(t, f.mux, f.adminToken, http.MethodPatch, "/v1/admin/users", map[string]any{"user_id": "usr_nonexistent000000000000", "is_admin": true}); resp.Code != http.StatusNotFound {
+		t.Fatalf("missing user role change = HTTP %d, want 404", resp.Code)
+	}
+
+	// Admin cannot demote self -> 409 Conflict.
+	selfResp := credentialHTTPRequest(t, f.mux, f.adminToken, http.MethodPatch, "/v1/admin/users", map[string]any{
+		"user_id":  f.adminAuth.UserID,
+		"is_admin": false,
+	})
+	if selfResp.Code != http.StatusConflict || !strings.Contains(selfResp.Body.String(), "cannot demote current user") {
+		t.Fatalf("self demote = HTTP %d %q, want 409 cannot demote current user", selfResp.Code, selfResp.Body.String())
+	}
+	assertAdminAudit(t, f.store, f.adminAuth, "/v1/admin/users", http.MethodPatch, "error", http.StatusConflict)
+
+	// Promote ordinary user -> 200 OK; user gains admin capability.
+	promoteResp := credentialHTTPRequest(t, f.mux, f.adminToken, http.MethodPatch, "/v1/admin/users", map[string]any{
+		"user_id":  f.user.ID,
+		"is_admin": true,
+	})
+	if promoteResp.Code != http.StatusOK {
+		t.Fatalf("promote user = HTTP %d: %s", promoteResp.Code, promoteResp.Body.String())
+	}
+	if !f.store.UserIsPlatformAdmin(f.user.ID) {
+		t.Fatalf("promoted user should be platform admin")
+	}
+	assertAdminAudit(t, f.store, f.adminAuth, "/v1/admin/users", http.MethodPatch, "success", http.StatusOK)
+
+	// Demote promoted user while another active admin exists -> 200 OK.
+	demoteResp := credentialHTTPRequest(t, f.mux, f.adminToken, http.MethodPatch, "/v1/admin/users", map[string]any{
+		"user_id":  f.user.ID,
+		"is_admin": false,
+	})
+	if demoteResp.Code != http.StatusOK {
+		t.Fatalf("demote user = HTTP %d: %s", demoteResp.Code, demoteResp.Body.String())
+	}
+	if f.store.UserIsPlatformAdmin(f.user.ID) {
+		t.Fatalf("demoted user should no longer be platform admin")
+	}
+}

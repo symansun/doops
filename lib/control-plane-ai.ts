@@ -1,0 +1,221 @@
+import { consoleFetch, httpGatewayErrorMessage, readJsonObject } from "./network-error.ts"
+
+export interface ControlPlaneFindingContext {
+  source?: string
+  run_id?: string
+  skill_slug?: string
+  cluster?: string
+  instance?: string
+  check_id?: string
+  check_name?: string
+  status?: string
+  detail?: string
+  extracted_urls?: string[]
+}
+
+export interface ControlPlaneRetestHint {
+  skill: string
+  cluster: string
+  instance: string
+  label: string
+}
+
+export interface ControlPlaneAIPlan {
+  action: string
+  title: string
+  summary: string
+  risk: "low" | "medium" | "high"
+  permitted: boolean
+  permission_reason?: string
+  expected_revision?: number
+  params: Record<string, unknown>
+  diff?: Record<string, unknown>
+  impact: string[]
+  warnings?: string[]
+  retest_hint?: ControlPlaneRetestHint
+}
+
+export interface ControlPlaneAIPlanResponse {
+  ok: boolean
+  planner: "llm" | "deterministic"
+  model?: string
+  explanation: string
+  plans: ControlPlaneAIPlan[]
+}
+
+export interface ControlPlaneAIExecuteResponse {
+  ok: boolean
+  action: string
+  summary: string
+  previous_revision?: number
+  revision?: number
+  verified: boolean
+  details?: Record<string, unknown>
+  retest_hint?: ControlPlaneRetestHint
+}
+
+const HTTP_URL_RE = /https?:\/\/[^\s<>"'()（）\],;，。；]+/gi
+
+export function extractFindingUrls(...texts: Array<string | undefined | null>): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const text of texts) {
+    if (!text) continue
+    for (const match of text.matchAll(HTTP_URL_RE)) {
+      const cleaned = match[0].replace(/[.,;:!?）)\]。，；]+$/, "")
+      try {
+        const parsed = new URL(cleaned)
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue
+        if (parsed.username || parsed.password || parsed.search || parsed.hash) continue
+        const path = parsed.pathname || "/"
+        const canonical = `${parsed.protocol}//${parsed.hostname.toLowerCase()}${path}`
+        if (!seen.has(canonical)) {
+          seen.add(canonical)
+          out.push(canonical)
+        }
+      } catch {
+        continue
+      }
+    }
+  }
+  return out
+}
+
+export function buildFindingContextFromCheck(input: {
+  source?: string
+  runId?: string
+  skillSlug?: string
+  cluster?: string
+  instance?: string
+  checkId?: string
+  checkName?: string
+  status?: string
+  detail?: string
+}): ControlPlaneFindingContext {
+  const urls = extractFindingUrls(input.checkName, input.detail)
+  return {
+    ...(input.source ? { source: input.source } : {}),
+    ...(input.runId ? { run_id: input.runId } : {}),
+    ...(input.skillSlug ? { skill_slug: input.skillSlug } : {}),
+    ...(input.cluster ? { cluster: input.cluster } : {}),
+    ...(input.instance ? { instance: input.instance } : {}),
+    ...(input.checkId ? { check_id: input.checkId } : {}),
+    ...(input.checkName ? { check_name: input.checkName } : {}),
+    ...(input.status ? { status: input.status } : {}),
+    ...(input.detail ? { detail: input.detail } : {}),
+    ...(urls.length > 0 ? { extracted_urls: urls } : {}),
+  }
+}
+
+export function defaultDisposalPromptForFinding(finding?: ControlPlaneFindingContext | null): string {
+  if (!finding) return ""
+  const url = finding.extracted_urls?.[0] ?? extractFindingUrls(finding.check_name, finding.detail)[0]
+  if (url) {
+    return `这个站点不要了，删除 ${url} 这个资产`
+  }
+  if (finding.check_name) {
+    return `处理告警「${finding.check_name}」，这个资产不要了请帮我清理`
+  }
+  return "这个资产不要了，请帮我生成清理方案"
+}
+
+export function controlPlaneRiskLabel(risk: ControlPlaneAIPlan["risk"]): {
+  label: string
+  variant: "default" | "warning" | "danger"
+} {
+  if (risk === "high") return { label: "高风险", variant: "danger" }
+  if (risk === "medium") return { label: "需确认", variant: "warning" }
+  return { label: "低风险", variant: "default" }
+}
+
+export async function requestControlPlaneAIPlan(
+  message: string,
+  finding?: ControlPlaneFindingContext | null,
+): Promise<ControlPlaneAIPlanResponse> {
+  const res = await consoleFetch("/api/control-plane/ai/plan", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      message: message.trim(),
+      ...(finding ? { finding } : {}),
+    }),
+  })
+  const data = await readJsonObject(res)
+  if (!res.ok) {
+    const msg =
+      typeof data?.message === "string"
+        ? data.message
+        : typeof data?.error === "string"
+          ? data.error
+          : ""
+    throw new Error(msg || httpGatewayErrorMessage(res.status, "生成控制面变更计划失败"))
+  }
+  return {
+    ok: Boolean(data?.ok),
+    planner: data?.planner === "llm" ? "llm" : "deterministic",
+    model: typeof data?.model === "string" ? data.model : undefined,
+    explanation: typeof data?.explanation === "string" ? data.explanation : "",
+    plans: Array.isArray(data?.plans) ? (data.plans as ControlPlaneAIPlan[]) : [],
+  }
+}
+
+export async function executeControlPlaneAIPlan(
+  plan: Pick<ControlPlaneAIPlan, "action" | "expected_revision" | "params">,
+): Promise<ControlPlaneAIExecuteResponse> {
+  const res = await consoleFetch("/api/control-plane/ai/execute", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      action: plan.action,
+      ...(typeof plan.expected_revision === "number" ? { expected_revision: plan.expected_revision } : {}),
+      params: plan.params,
+    }),
+  })
+  const data = await readJsonObject(res)
+  if (!res.ok) {
+    const msg =
+      typeof data?.message === "string"
+        ? data.message
+        : typeof data?.error === "string"
+          ? data.error
+          : ""
+    throw new Error(msg || httpGatewayErrorMessage(res.status, "执行控制面变更失败"))
+  }
+  return {
+    ok: Boolean(data?.ok),
+    action: typeof data?.action === "string" ? data.action : plan.action,
+    summary: typeof data?.summary === "string" ? data.summary : "变更已执行",
+    previous_revision: typeof data?.previous_revision === "number" ? data.previous_revision : undefined,
+    revision: typeof data?.revision === "number" ? data.revision : undefined,
+    verified: Boolean(data?.verified),
+    details: data?.details && typeof data.details === "object" ? (data.details as Record<string, unknown>) : undefined,
+    retest_hint:
+      data?.retest_hint && typeof data.retest_hint === "object"
+        ? (data.retest_hint as ControlPlaneRetestHint)
+        : undefined,
+  }
+}
+
+export async function triggerControlPlaneRetest(hint: ControlPlaneRetestHint): Promise<{ runId?: string }> {
+  const res = await consoleFetch("/api/monitor/runs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      scope_mode: "targets",
+      targets: [{ cluster: hint.cluster, instance: hint.instance }],
+      skills: [hint.skill],
+    }),
+  })
+  const data = await readJsonObject(res)
+  if (!res.ok) {
+    const msg =
+      typeof data?.message === "string"
+        ? data.message
+        : typeof data?.error === "string"
+          ? data.error
+          : ""
+    throw new Error(msg || httpGatewayErrorMessage(res.status, "触发复检失败"))
+  }
+  const run = data?.run as Record<string, unknown> | undefined
+  return { runId: typeof run?.id === "string" ? run.id : undefined }
+}

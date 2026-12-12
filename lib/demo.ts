@@ -1099,6 +1099,19 @@ export function demoSetUserDisabled(body: { user_id: string; disabled: boolean }
   }
   u.disabled = body.disabled
 }
+export function demoSetUserAdmin(body: { user_id: string; is_admin: boolean }): { user_id: string; is_admin: boolean } {
+  const u = demoUsers.find((x) => x.id === body.user_id)
+  if (!u) throw new Error("用户不存在，请刷新用户列表")
+  if (!body.is_admin) {
+    if (u.id === "usr_admin01") throw new Error("不能取消当前登录账号的管理员角色")
+    if (u.is_admin && !u.disabled) {
+      const otherActiveAdmins = demoUsers.filter((x) => x.id !== u.id && x.is_admin && !x.disabled).length
+      if (otherActiveAdmins === 0) throw new Error("不能取消最后一位活跃平台管理员的角色")
+    }
+  }
+  u.is_admin = body.is_admin
+  return { user_id: u.id, is_admin: u.is_admin }
+}
 export function demoDeleteUser(body: { user_id: string }): { user_id: string; deleted: boolean } {
   const idx = demoUsers.findIndex((x) => x.id === body.user_id)
   if (idx < 0) throw new Error("用户不存在，请刷新用户列表")
@@ -1144,12 +1157,20 @@ export function demoDeleteGrant(id: number): void {
 export function demoListTokens(): AdminToken[] {
   return demoTokens.map((t) => ({ ...t }))
 }
-export function demoCreateToken(body: { user: string; name?: string }): {
+export function demoCreateToken(body: { user: string; name?: string; expires?: string }): {
   token: string
   token_id: string
 } {
   const id = `tok_demo${randomToken(4)}`
   const user = demoUsers.find((item) => item.name === body.user)
+  let expiresAt: string | undefined
+  if (body.expires) {
+    const match = /^(\d+)([smhd])$/.exec(body.expires.trim())
+    if (match) {
+      const unitMs = match[2] === "s" ? 1000 : match[2] === "m" ? 60_000 : match[2] === "h" ? 3_600_000 : 86_400_000
+      expiresAt = new Date(Date.now() + Number(match[1]) * unitMs).toISOString()
+    }
+  }
   demoTokens.unshift({
     id,
     kind: "user",
@@ -1158,6 +1179,7 @@ export function demoCreateToken(body: { user: string; name?: string }): {
     name: body.name || "新令牌",
     prefix: `dgw_user_${randomToken(4)}`,
     revoked: false,
+    expires_at: expiresAt,
     created_at: nowISO(),
   })
   return { token: `dgw_user_demo_${id}_${randomToken(32)}`, token_id: id }

@@ -406,8 +406,8 @@ export function AgentUiPanel({
         <StatusBanner tone="warning" compact className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-none border-x-0 border-t-0 px-3 py-2">
         <span className="min-w-0 flex-1 text-xs">
           {modelError.missingModel
-            ? "当前目标尚未绑定 AI 模型服务（modelProvider 凭据），可配置个人模型或由管理员启用平台公共模型后开始对话。"
-            : "当前目标的 AI 模型连接不可用，请核对该目标绑定的 modelProvider 凭据。"}
+            ? "当前目标尚未绑定 AI 模型凭据，可配置个人模型或由管理员启用平台公共模型后开始对话。"
+            : "当前目标的 AI 模型连接不可用，请核对该目标绑定的模型凭据。"}
         </span>
         <div className="flex shrink-0 items-center gap-1.5">
           {onConfigureModel && (
@@ -482,7 +482,7 @@ export function AgentUiPanel({
             </DropdownMenuTrigger>
             <DropdownMenuContent className="max-h-96 w-80 overflow-y-auto sm:w-96">
               <DropdownMenuLabel className="px-2 py-1.5 text-xs text-muted-foreground">
-                {target.cluster}/{target.instance} 可用凭据（仅元数据）
+                {target.cluster}/{target.instance} 可用凭据
               </DropdownMenuLabel>
               <DropdownMenuSeparator />
               {credLoading && <div className="px-2 py-2 text-xs text-muted-foreground">正在读取目标凭据…</div>}
@@ -537,7 +537,7 @@ export function AgentUiPanel({
                       onSelect={() => onConfigureModel({ focusType: "modelProvider" })}
                     >
                       <KeyRound aria-hidden="true" className="size-3.5" />
-                      <span>{boundModelCredential ? "更换或管理模型凭据" : "配置模型凭据（modelProvider）"}</span>
+                      <span>{boundModelCredential ? "更换或管理模型凭据" : "配置 AI 模型凭据"}</span>
                     </DropdownMenuItem>
                   )}
                   <DropdownMenuItem

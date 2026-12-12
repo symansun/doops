@@ -453,6 +453,7 @@ export function KnowledgeBase({
     busyRef.current = true
     setBusy(true)
     try {
+      let toolErr = ""
       await callTool(
         session,
         {
@@ -461,8 +462,11 @@ export function KnowledgeBase({
           tool: TOOLS.kb,
           arguments: { session_id: sessionId, operation: "delete", name },
         },
-        () => {},
+        (ev) => {
+          if (ev.type === "error") toolErr = ev.error
+        },
       )
+      if (toolErr) throw new Error(toolErr)
       drafts.current.delete(name)
       if (openDoc === name) {
         baseline.current = null

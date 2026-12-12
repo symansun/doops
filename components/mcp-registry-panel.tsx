@@ -24,7 +24,7 @@ import {
   type MCPSyncTargetResult,
   type PlatformMCPServerRecord,
 } from "@/lib/mcp-registry"
-import { Badge, Button, Card, CardContent, EmptyState, FilterBar, Inline, Input, PageHeader, PageSection, Select, Skeleton, Stack, StatusBanner, Switch, Textarea } from "./ui"
+import { Badge, Button, Card, CardContent, EmptyState, FilterBar, Inline, Input, Modal, PageHeader, PageSection, Select, Skeleton, Stack, StatusBanner, Switch, Textarea } from "./ui"
 
 function fmtStamp(ms?: number): string {
   if (!ms || !Number.isFinite(ms)) return "尚未探测"
@@ -205,7 +205,7 @@ export function MCPRegistryPanel({
     if (busy || probingSlug) return
     const tgt = currentTargetRef()
     if (!tgt) {
-      setError("当前没有在线 Agent 可用于执行真实 MCP tools/list 探测")
+      setError("当前没有在线 Agent 可用于执行工具探测")
       return
     }
     setProbingSlug(targetSlug || "__all__")
@@ -243,7 +243,7 @@ export function MCPRegistryPanel({
       const res = await syncMCPServersToAgents(session)
       setSyncResults(res.results || [])
       const ok = (res.results || []).filter((r) => r.status === "ok").length
-      setNotice(`已将启用的自定义工具服务同步至 ${ok}/${res.results.length} 个在线 Agent 的 /root/.agent/settings.json（AI 助手与自动化统一生效）。`)
+      setNotice(`已将启用的自定义工具服务同步至 ${ok}/${res.results.length} 个在线 Agent（AI 助手与自动化统一生效）。`)
       reload()
     } catch (err) {
       setError((err as Error).message)
@@ -310,14 +310,14 @@ export function MCPRegistryPanel({
               {headerBadges}
             </span>
           }
-          description="管理 Agent 真实挂载的 MCP 工具服务（stdio / HTTP / SSE），执行真实 JSON-RPC tools/list 探测并同步至目标 settings.json。"
+          description="管理 Agent 挂载的 MCP 工具服务（stdio / HTTP / SSE），支持在线探测可用工具并同步至目标 Agent。"
           actions={headerActions}
         />
       ) : (
         <PageHeader
           title="MCP 工具服务管理"
           badge={headerBadges}
-          description="管理 Agent 真实挂载的 MCP 工具服务（stdio / HTTP / SSE），执行真实 JSON-RPC tools/list 探测并同步至目标 settings.json，供 AI 助手与自动化统一调用。"
+          description="管理 Agent 挂载的 MCP 工具服务（stdio / HTTP / SSE），支持在线探测可用工具并同步至目标 Agent，供 AI 助手与自动化统一调用。"
           actions={headerActions}
         />
       )}
@@ -355,7 +355,7 @@ export function MCPRegistryPanel({
             onClick={() => void handleProbe()}
           >
             <Wrench width={14} height={14} />
-            {probingSlug === "__all__" ? "探测中…" : "探测全部工具 (tools/list)"}
+            {probingSlug === "__all__" ? "探测中…" : "探测全部工具"}
           </Button>
         </div>
         <Inline gap={2}>
@@ -398,23 +398,22 @@ export function MCPRegistryPanel({
         </Card>
       )}
 
-      {/* Create / Edit Custom MCP Form */}
+      {/* Create / Edit Custom MCP Modal */}
       {isAdmin && formOpen && (
-        <Card>
-          <CardContent className="p-4">
-            <form onSubmit={(e) => void handleSave(e)} className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-foreground">
-                  {editingSlug ? `编辑自定义工具服务：${editingSlug}` : "接入外部 工具服务"}
-                </h2>
-                <span className="text-2xs text-muted-foreground">
-                  仅配置协议参数，切勿在普通环境变量或 Header 中粘贴高危明文私钥
-                </span>
-              </div>
+        <Modal
+          open={formOpen}
+          onClose={() => setFormOpen(false)}
+          title={editingSlug ? `编辑自定义工具服务：${editingSlug}` : "接入外部工具服务"}
+          size="lg"
+        >
+          <form onSubmit={(e) => void handleSave(e)} className="space-y-3">
+            <p className="text-xs text-muted-foreground">
+              仅配置协议参数，切勿在普通环境变量或 Header 中粘贴高危明文私钥
+            </p>
 
               <div className="grid gap-3 sm:grid-cols-4">
                 <label className="text-xs text-muted-foreground">
-                  唯一标识 (slug)
+                  服务标识
                   <Input
                     scale="sm"
                     required
@@ -477,7 +476,7 @@ export function MCPRegistryPanel({
                     />
                   </label>
                   <label className="text-xs text-muted-foreground">
-                    命令参数（每行一个 arg，可选）
+                    命令参数（每行一个，可选）
                     <Textarea
                       rows={2}
                       className="mt-1 w-full font-mono text-xs"
@@ -540,30 +539,29 @@ export function MCPRegistryPanel({
                 />
               </label>
 
-              <Inline gap={2}>
-                <Button type="submit" size="sm" variant="primary" disabled={busy}>
-                  {busy ? "保存中…" : editingSlug ? "保存修改" : "保存工具服务"}
-                </Button>
+              <Inline gap={2} className="justify-end border-t pt-3">
                 <Button type="button" size="sm" variant="ghost" onClick={() => setFormOpen(false)}>
                   取消
                 </Button>
+                <Button type="submit" size="sm" variant="primary" disabled={busy}>
+                  {busy ? "保存中…" : editingSlug ? "保存修改" : "保存工具服务"}
+                </Button>
               </Inline>
             </form>
-          </CardContent>
-        </Card>
+        </Modal>
       )}
 
       {/* Real 工具服务 List */}
       {loading && servers.length === 0 ? (
         <div role="status" className="space-y-3">
-          <span className="sr-only">正在加载 工具服务 注册表…</span>
+          <span className="sr-only">正在加载工具服务注册表…</span>
           <Skeleton className="h-28 w-full" />
           <Skeleton className="h-28 w-full" />
         </div>
       ) : servers.length === 0 ? (
         <EmptyState
           icon={<Plug className="size-6" aria-hidden="true" />}
-          title="尚未接入工具服务 Server"
+          title="尚未接入工具服务"
           description="点击右上角「接入工具服务」配置 stdio / HTTP / SSE 工具服务，并同步至在线 Agent。"
           action={
             isAdmin ? (

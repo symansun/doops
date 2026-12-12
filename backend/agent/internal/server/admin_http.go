@@ -33,6 +33,12 @@ type adminUserDeleteRequest struct {
 	User   string `json:"user"`
 }
 
+type adminUserRoleRequest struct {
+	UserID  string `json:"user_id"`
+	User    string `json:"user"`
+	IsAdmin bool   `json:"is_admin"`
+}
+
 type adminGrantRequest struct {
 	UserID   string   `json:"user_id"`
 	User     string   `json:"user"`
@@ -128,6 +134,57 @@ func (h *GatewayHub) HandleAdminUsers(w http.ResponseWriter, r *http.Request) {
 		})
 	case http.MethodDelete:
 		h.deleteAdminUser(w, auth.UserID, strings.TrimSpace(r.URL.Query().Get("id")), "")
+	case http.MethodPatch:
+		var req adminUserRoleRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		rawUserID := strings.TrimSpace(req.UserID)
+		rawUserName := strings.TrimSpace(req.User)
+		if rawUserID == "" && rawUserName == "" {
+			http.Error(w, "user id is required", http.StatusBadRequest)
+			return
+		}
+		targetUserID, err := h.resolveUserIDAny(rawUserID, rawUserName)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				http.Error(w, "user not found", http.StatusNotFound)
+				return
+			}
+			http.Error(w, "failed to update user role", http.StatusInternalServerError)
+			return
+		}
+		if !req.IsAdmin {
+			if targetUserID == auth.UserID {
+				http.Error(w, "cannot demote current user", http.StatusConflict)
+				return
+			}
+			users, err := h.adminStore.ListUsers()
+			if err != nil {
+				http.Error(w, "failed to update user role", http.StatusInternalServerError)
+				return
+			}
+			activeAdmins := 0
+			targetIsActiveAdmin := false
+			for _, u := range users {
+				if u.IsAdmin && !u.Disabled {
+					activeAdmins++
+					if u.ID == targetUserID {
+						targetIsActiveAdmin = true
+					}
+				}
+			}
+			if targetIsActiveAdmin && activeAdmins <= 1 {
+				http.Error(w, "cannot demote the last active admin", http.StatusConflict)
+				return
+			}
+		}
+		if err := h.adminStore.SetUserAdmin(targetUserID, req.IsAdmin); err != nil {
+			http.Error(w, "failed to update user role", http.StatusInternalServerError)
+			return
+		}
+		writeJSONHTTP(w, map[string]interface{}{"user_id": targetUserID, "is_admin": req.IsAdmin})
 	default:
 		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 	}

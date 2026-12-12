@@ -100,7 +100,7 @@ export function WorkspaceScopeSection({ target, manage, allowManageToggle = fals
         <p className="text-sm text-muted-foreground">
           {effectiveManage
             ? "请先在资产登记中登记机器、集群或业务系统。"
-            : "当前 Agent 尚未关联可管理资产；平台管理员可在「平台管理 → Agent 管理」设置范围。"}
+            : "当前 Agent 尚未关联可管理资产；平台管理员可在「平台管理 → Agent 资产范围」设置。"}
         </p>
       ) : !filtered.length ? (
         <div className="space-y-2 py-4 text-center text-sm text-muted-foreground" role="status">
@@ -221,12 +221,26 @@ export function AgentDirectory({ targets, error, loading, isAdmin, onRefresh, on
   </section>
 }
 
-export function PlatformAssetScope({ targets, loading, error }: { targets: TargetRef[]; loading: boolean; error: string }) {
+export function PlatformAssetScope({
+  targets,
+  loading,
+  error,
+  initialTargetKey = "",
+}: {
+  targets: TargetRef[]
+  loading: boolean
+  error: string
+  initialTargetKey?: string
+}) {
   return <div className="space-y-4">
-    <h2 className="text-lg font-semibold">Agent 管理</h2>
-    <p className="text-sm text-muted-foreground">设置每个 Agent 可以操作的机器、集群或业务系统。同一资产可以分配给多个 Agent，直接关联在资产详情中维护。</p>
+    <div>
+      <h2 className="text-base font-semibold tracking-tight text-foreground">Agent 资产范围</h2>
+      <p className="text-xs text-muted-foreground">设置每个 Agent 可见的机器、集群与业务系统。同一资产可分配给多个 Agent。</p>
+    </div>
     {error ? <StatusBanner tone="error">{error}</StatusBanner> : targets.length ? (
-      <AgentPicker targets={targets} label="目标 Agent">{target => <WorkspaceScopeSection target={target} manage />}</AgentPicker>
-    ) : <p role="status">{loading ? "正在读取 Agent…" : "平台尚未登记 Agent。"}</p>}
+      <AgentPicker key={initialTargetKey || "default"} targets={targets} label="目标 Agent" defaultValue={initialTargetKey}>
+        {target => <WorkspaceScopeSection target={target} manage />}
+      </AgentPicker>
+    ) : <p role="status" className="text-sm text-muted-foreground">{loading ? "正在读取 Agent…" : "平台尚未登记 Agent。"}</p>}
   </div>
 }

@@ -31,7 +31,7 @@ func TestAssetTopologyHTTPVisibleEvidenceAndRevocation(t *testing.T) {
  INSERT INTO inventory_machines(asset_id,name,kind,cluster,instance) VALUES ('hidden-host','restricted host','physical','dev','agent-b'),('standalone','independent machine','physical','',''),('other-machine','West','physical','dev','west-only');
  INSERT INTO inventory_machines(asset_id,name,kind,cluster,instance,host_asset_id) VALUES ('vm','authorized VM','vm','dev','agent-a','hidden-host');
  INSERT INTO inventory_node_links VALUES ('dev','agent-a','linked-node','vm'),('dev','agent-a','node-hidden-endpoint','hidden-host'),('dev','agent-b','node-hidden-source','vm');
- INSERT INTO inventory_business_systems VALUES ('sys','Orders','Ops',1,1),('sys-b','Billing','Ops',1,1),('sys-west','West App','Ops',1,1);
+ INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision) VALUES ('sys','Orders','Ops',1,1),('sys-b','Billing','Ops',1,1),('sys-west','West App','Ops',1,1);
  INSERT INTO inventory_business_deployments VALUES
  ('sys','dev','agent-a','orders','order-api','shared-db','2026-11-01T00:00:00Z','tester'),('sys','dev','agent-b','orders','order-api','shared-db','2026-11-02T00:00:00Z','tester'),
  ('sys-b','dev','agent-b','billing','billing-api','shared-db','2026-11-02T00:00:00Z','tester'),('sys-west','dev','west-only','orders','order-api','shared-db','2026-11-03T00:00:00Z','tester'),('sys','dev','agent-a','orders','unverified-app','unverified-db','','tester');`); err != nil {

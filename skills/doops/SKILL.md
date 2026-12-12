@@ -23,6 +23,7 @@ Kubernetes / Helm / Shell / 数据库操作并返回实时证据。本文件只�
 | HTTP / WebSocket API | `docs/DOOPS_API_GUIDE.md` |
 | 模型与 ask 配置 | `docs/MODEL_STANDARDS.md` |
 | 物理机 / 宿主机检查 | `docs/PHYSICAL_HOST_ACCESS.md` |
+| 控制面资产与监控维护 | `docs/ASSET_MAINTENANCE_GUIDE.md` |
 | Web 控制台 | `docs/DOOPS_WEBUI.md` |
 | DoSql / DoWeb 工作台 | `docs/UNIFIED_OPERATIONS_WORKBENCH.md` |
 
@@ -49,6 +50,7 @@ Kubernetes / Helm / Shell / 数据库操作并返回实时证据。本文件只�
 - 文件只走 `read` / `write` / `push` / `pull`，不用 base64、tar 或分片；`pull` 会 `reset --hard` Git
   目标，必须用新目录。
 - 长任务用 `exec --bg`，不在 `exec` 里用 `&`、`nohup`、`setsid`。
+- 维护 DoOps 控制面资产与监控走 `doops asset` / `doops machines` / `doops monitor`（复用 Gateway 登录态、不消费 `-session`，严禁将 Gateway Token 下发至目标机）；删改站点先定位归属业务系统并 `--dry-run` 预演，仅摘除目标网站而不误删整套系统，写后核对回读并按需触发复检（见 `docs/ASSET_MAINTENANCE_GUIDE.md`）。
 - Agent 不能从自身进程替换承载它的 workload，升级由独立控制器完成；镜像构建与 Agent / Gateway 发布
   见 `docs/BUILD_DEPLOY_SOP.md`，不是业务 Helm 发布的准入条件。
 
@@ -64,7 +66,7 @@ Kubernetes / Helm / Shell / 数据库操作并返回实时证据。本文件只�
 5. 数据库：必须从 `doops sql` 进入，普通 `ask` 不保证注入 DoSql 工具；默认绑定该 target 全部 active
    `use=database` 凭据，多库 `--database`、多账号 `--credential`。
 
-`doops guide <onboard|diagnose|release|credential|database|upgrade|user|files>` 打印顺序命令；失败时核对
+`doops guide <onboard|diagnose|release|credential|database|assets|upgrade|user|files>` 打印顺序命令；失败时核对
 `next:` 的前提与授权，它不扩大授权，也不允许重放结果未知的变更。
 
 ## 命令选择
@@ -75,7 +77,9 @@ Kubernetes / Helm / Shell / 数据库操作并返回实时证据。本文件只�
 | 能力与身份 | `doops capabilities --target <t> --require structuredSSH\|executionLifecycle\|managedSudo`；`doops version` |
 | 确定性命令 | `doops -session <s> exec [--raw] [--sudo] --target <t> --cmd '<cmd>'`（含授权内原生 `kubectl` / `helm`） |
 | 结构化 K8s | `doops -session <s> k8s --target <t> get pods -n <ns> -l <selector>`；`doops -session <s> k8s --target <t> helm status <release> -n <ns>` |
-| 节点与机器 | `doops -session <s> info --target <t>`；`doops machines --target <t> [--tag <tag>]` |
+| 节点与机器 | `doops -session <s> info --target <t>`；`doops machines --target <t> [--tag <tag>]`；`doops machines delete --target <t> --id <asset-id> [--dry-run]` |
+| 控制面资产 | `doops asset system list --target <t> [--url <url>]`；`doops asset system website-remove --target <t> --url <url> [--id <asset-id>] [--dry-run]`；`doops asset catalog list --target <t> --kind database\|image\|repository` |
+| 监控与复检 | `doops monitor overview --target <t>`；`doops monitor runs get --target <t> --id <run-id> [--failed-only]`；`doops monitor runs trigger --target <t> --skill <slug> --bound-target <cluster>/<instance> [--wait]`；`doops monitor schedule toggle --target <t> --id <id> --enabled true\|false [--dry-run]` |
 | 嵌套 SSH | `doops -session <s> ssh --target <t> (--host <user@host> [--credential <name>]\|--machine <asset-id>) [--sudo] -- <cmd>` |
 | 诊断分析 | `doops -session <s> ask --target <t> --msg '只读检查 <对象与问题>，禁止变更'` |
 | 业务发布 | `doops -session <s> ask --target <t> --apply [--credential <name>...] --msg '<facts>'` |

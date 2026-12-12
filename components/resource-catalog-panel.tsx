@@ -7,7 +7,7 @@ import { assetKinds } from "@/lib/console-views"
 import type { Target } from "@/lib/client"
 import { Badge, Button, DataTable, DataTableColumnHeader, EmptyState, FilterBar, Input, PageHeader, Select, Skeleton, StatusBanner, type ColumnDef } from "./ui"
 
-export type ResourceKind = "database" | "website" | "image" | "repository"
+export type ResourceKind = "database" | "image" | "repository"
 export type CatalogRow = {
   id: string
   kind: ResourceKind
@@ -26,12 +26,6 @@ const fields: Record<ResourceKind, Field[]> = {
     ["host", "实例主机", "db.example.com"],
     ["port", "端口", "5432"],
     ["database", "数据库名", "orders"],
-  ],
-  website: [
-    ["scheme", "协议", "", ["https", "http"]],
-    ["domain", "域名", "app.example.com"],
-    ["path", "访问路径", "/"],
-    ["system_id", "所属业务系统（可选）", "例如 sys-edu（留空表示独立站点）", undefined, true],
   ],
   image: [
     ["registry", "镜像仓库地址", "registry.example.com"],
@@ -144,11 +138,9 @@ export function ResourceCatalogPanel({
   const actionLabel =
     kind === "database"
       ? "打开数据库操作"
-      : kind === "website"
-        ? "打开站点操作"
-        : kind === "repository"
-          ? "AI 操作仓库"
-          : "打开镜像操作"
+      : kind === "repository"
+        ? "AI 操作仓库"
+        : "打开镜像操作"
 
   const columns = useMemo<ColumnDef<CatalogRow, unknown>[]>(
     () => [
@@ -420,11 +412,9 @@ export function ResourceCatalogPanel({
           placeholder={
             kind === "database"
               ? "搜索实例、引擎或库名"
-              : kind === "website"
-                ? "搜索名称或域名"
-                : kind === "repository"
-                  ? "搜索仓库名、地址、分支或关联凭据"
-                  : "搜索仓库、镜像名或版本"
+              : kind === "repository"
+                ? "搜索仓库名、地址、分支或关联凭据"
+                : "搜索仓库、镜像名或版本"
           }
           value={query}
           onChange={(e) => setQuery(e.target.value)}

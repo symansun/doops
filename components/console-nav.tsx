@@ -90,7 +90,7 @@ export function ConsoleNav({
 
   function isActive(entry: ConsoleNavEntry) {
     const { destination } = entry
-    if (entry.id === "app-center" && view === "plugin") return true
+    if (entry.id === "plugin-center" && view === "plugin") return true
     if (entry.id === "overview" && view === "console" && tab.startsWith("plugin:")) return true
     if (view === "console" && destination.view === "assets" && destination.area === "clusters" && tab === "k8s") return true
     if (view === "console" && destination.view === "catalog") return destination.kind === tab

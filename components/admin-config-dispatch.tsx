@@ -42,19 +42,6 @@ interface DispatchRow {
   message?: string
 }
 
-const EMPTY_MODEL: ModelConfig = {
-  id: "",
-  name: "",
-  kind: "model",
-  provider: "openai-compatible",
-  model: "",
-  base_url: "",
-  temperature: 0.2,
-  max_tokens: 8192,
-  models: [],
-  updated_at: "",
-}
-
 const EMPTY_FILE: ModelConfig = {
   id: "",
   name: "",
@@ -86,9 +73,12 @@ export function AdminConfigDispatch({ session }: { session: Session }) {
 
   const loadInst = useCallback(async () => {
     setLoadingInst(true)
+    setDispatchError("")
     try {
       const list = await listInstances(session)
       setInstances(list)
+    } catch (e) {
+      setDispatchError(e instanceof Error ? e.message : "读取实例列表失败")
     } finally {
       setLoadingInst(false)
     }
@@ -98,9 +88,8 @@ export function AdminConfigDispatch({ session }: { session: Session }) {
     loadInst()
   }, [loadInst])
 
-  function startNew(kind: ConfigKind) {
-    const base = kind === "file" ? EMPTY_FILE : EMPTY_MODEL
-    setEditing({ ...base, id: newConfigId() })
+  function startNew() {
+    setEditing({ ...EMPTY_FILE, id: newConfigId() })
     setFormError("")
   }
 
@@ -208,22 +197,17 @@ export function AdminConfigDispatch({ session }: { session: Session }) {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-card/50 px-4 py-3">
           <div className="min-w-0">
             <h2 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
-              <LayersIcon width={16} height={16} className="text-primary" /> 配置模板
+              <FileTextIcon width={16} height={16} className="text-primary" /> 节点配置文件模板
             </h2>
-            <p className="text-xs text-muted-foreground">浏览器本地保存模板，发布时通过 doops 写入所选节点</p>
+            <p className="text-xs text-muted-foreground">草稿仅保存在当前浏览器本地，发布时写入所选在线节点；大模型配置请前往「模型策略」</p>
           </div>
           <div className="flex items-center gap-1.5">
             <Button
-              onClick={() => startNew("model")}
-              variant="primary" size="sm"
-            >
-              <PlusIcon width={14} height={14} /> 大模型
-            </Button>
-            <Button
-              onClick={() => startNew("file")}
+              onClick={() => startNew()}
+              variant="primary"
               size="sm"
             >
-              <PlusIcon width={14} height={14} /> 配置文件
+              <PlusIcon width={14} height={14} /> 新建配置文件
             </Button>
           </div>
         </div>
@@ -245,7 +229,7 @@ export function AdminConfigDispatch({ session }: { session: Session }) {
             />
           ) : configs.length === 0 ? (
             <p className="px-1 py-8 text-center text-sm text-muted-foreground">
-              暂无配置，点击右上角「大模型」或「配置文件」新建。
+              暂无配置文件模板，点击右上角「新建配置文件」创建。
             </p>
           ) : (
             <ul className="flex flex-col gap-2">
@@ -368,18 +352,20 @@ export function AdminConfigDispatch({ session }: { session: Session }) {
 
         {dispatchCfg && (
           <p className="border-b bg-background px-4 py-2 font-mono text-xs text-muted-foreground">
-            目标路径：{configTargetPath(configs.find((c) => c.id === dispatchCfg)!) || "—"}
+            目标路径：{(() => {
+              const found = configs.find((c) => c.id === dispatchCfg)
+              return found ? configTargetPath(found) || "—" : "—"
+            })()}
           </p>
         )}
 
         <div className="flex items-center gap-2 px-4 py-2 text-xs">
-          <button onClick={selectAllOnline} className="text-primary hover:underline">
+          <Button type="button" variant="ghost" size="sm" onClick={selectAllOnline}>
             全选在线
-          </button>
-          <span className="text-border">|</span>
-          <button onClick={clearSelection} className="text-muted-foreground hover:text-foreground">
+          </Button>
+          <Button type="button" variant="ghost" size="sm" onClick={clearSelection}>
             清空
-          </button>
+          </Button>
           <span className="ml-auto text-muted-foreground">
             已选 {selectedCount} / 在线 {onlineKeys.length}
           </span>
@@ -425,26 +411,33 @@ export function AdminConfigDispatch({ session }: { session: Session }) {
                       <p className="truncate font-mono text-xs text-muted-foreground">{i.remote || "—"}</p>
                     </div>
                     {row && (
-                      <span
-                        className={`flex items-center gap-1 text-xs ${
-                          row.state === "ok"
-                            ? "text-success"
+                      <div className="flex flex-col items-end gap-0.5 text-xs">
+                        <span
+                          className={`flex items-center gap-1 ${
+                            row.state === "ok"
+                              ? "text-success"
+                              : row.state === "err"
+                                ? "text-destructive"
+                                : "text-muted-foreground"
+                          }`}
+                          title={row.message}
+                        >
+                          {row.state === "ok" && <CheckIcon width={13} height={13} />}
+                          {row.state === "running" && <RefreshIcon width={13} height={13} className="animate-spin" />}
+                          {row.state === "ok"
+                            ? "已发布"
                             : row.state === "err"
-                              ? "text-destructive"
-                              : "text-muted-foreground"
-                        }`}
-                        title={row.message}
-                      >
-                        {row.state === "ok" && <CheckIcon width={13} height={13} />}
-                        {row.state === "running" && <RefreshIcon width={13} height={13} className="animate-spin" />}
-                        {row.state === "ok"
-                          ? "已发布"
-                          : row.state === "err"
-                            ? "失败"
-                            : row.state === "running"
-                              ? "写入中"
-                              : ""}
-                      </span>
+                              ? "失败"
+                              : row.state === "running"
+                                ? "写入中"
+                                : ""}
+                        </span>
+                        {row.state === "err" && row.message && (
+                          <span className="max-w-52 truncate text-2xs text-destructive" title={row.message}>
+                            {row.message}
+                          </span>
+                        )}
+                      </div>
                     )}
                   </li>
                 )
@@ -471,17 +464,12 @@ function ConfigEditor({
   onCancel: () => void
 }) {
   const set = (patch: Partial<ModelConfig>) => onChange({ ...cfg, ...patch })
-  const isFile = configKind(cfg) === "file"
   return (
     <div data-assist-scope="" className="flex flex-col gap-3 rounded-lg border bg-card p-4">
       <div className="flex items-center gap-2">
-        <span
-          className={`flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium ${
-            isFile ? "bg-muted text-muted-foreground" : "bg-primary/15 text-primary"
-          }`}
-        >
-          {isFile ? <FileTextIcon width={13} height={13} /> : <LayersIcon width={13} height={13} />}
-          {isFile ? "配置文件" : "大模型配置"}
+        <span className="flex h-7 items-center gap-1.5 rounded-md bg-muted px-2 text-xs font-medium text-muted-foreground">
+          <FileTextIcon width={13} height={13} />
+          配置文件
         </span>
       </div>
 
@@ -490,105 +478,40 @@ function ConfigEditor({
           className="w-full"
           value={cfg.name}
           onChange={(e) => set({ name: e.target.value })}
-          placeholder={isFile ? "如：Nginx 反代配置" : "如：生产 GPT 配置"}
+          placeholder="如：Nginx 反代配置"
         />
       </Row>
 
-      {isFile ? (
-        <>
-          <Row label="目标路径 (节点上的绝对路径)">
-            <Input
-              className="w-full font-mono"
-              value={cfg.path ?? ""}
-              onChange={(e) => set({ path: e.target.value })}
-              placeholder="/etc/nginx/conf.d/doops.conf"
-            />
-          </Row>
-          <Row label="格式">
-            <Select
-              className="w-full"
-              value={cfg.format ?? "text"}
-              onChange={(e) => set({ format: e.target.value })}
-            >
-              <option value="text">纯文本</option>
-              <option value="json">JSON</option>
-              <option value="yaml">YAML</option>
-              <option value="env">ENV</option>
-              <option value="ini">INI / Conf</option>
-            </Select>
-          </Row>
-          <Row label="文件内容">
-            <Textarea
-              className="min-h-56 w-full resize-y font-mono text-xs leading-relaxed"
-              value={cfg.content ?? ""}
-              onChange={(e) => set({ content: e.target.value })}
-              spellCheck={false}
-              placeholder="# 在此粘贴配置文件内容，发布时原样写入目标路径"
-            />
-          </Row>
-        </>
-      ) : (
-        <>
-          <Row label="Provider">
-            <Input
-              className="w-full"
-              value={cfg.provider ?? ""}
-              onChange={(e) => set({ provider: e.target.value })}
-              placeholder="openai-compatible / anthropic"
-            />
-          </Row>
-          <Row label="模型 ID">
-            <Input
-              className="w-full font-mono"
-              value={cfg.model ?? ""}
-              onChange={(e) => set({ model: e.target.value })}
-              placeholder="<provider>/<model>"
-            />
-          </Row>
-          <Row label="Base URL">
-            <Input
-              className="w-full font-mono"
-              value={cfg.base_url ?? ""}
-              onChange={(e) => set({ base_url: e.target.value })}
-              placeholder="https://<endpoint>/v1"
-            />
-          </Row>
-          <Row label="模型凭证">
-            <Input
-              value={cfg.credentialRef ?? ""}
-              onChange={(e) => set({ credentialRef: e.target.value })}
-              placeholder="在凭证管理中绑定和启用"
-            />
-          </Row>
-          <div className="grid grid-cols-2 gap-3">
-            <Row label="Temperature">
-              <Input
-                className="w-full"
-                type="number"
-                step="0.1"
-                value={cfg.temperature ?? ""}
-                onChange={(e) => set({ temperature: e.target.value === "" ? undefined : Number(e.target.value) })}
-              />
-            </Row>
-            <Row label="Max Tokens">
-              <Input
-                className="w-full"
-                type="number"
-                value={cfg.max_tokens ?? ""}
-                onChange={(e) => set({ max_tokens: e.target.value === "" ? undefined : Number(e.target.value) })}
-              />
-            </Row>
-          </div>
-          <Row label="候选模型 (逗号分隔)">
-            <Input
-              className="w-full font-mono"
-              value={(cfg.models ?? []).join(", ")}
-              onChange={(e) => set({ models: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) })}
-              placeholder="<provider>/<model>, <provider>/<model>"
-            />
-          </Row>
-        </>
-      )}
+      <Row label="目标路径 (节点上的绝对路径)">
+        <Input
+          className="w-full font-mono"
+          value={cfg.path ?? ""}
+          onChange={(e) => set({ path: e.target.value })}
+          placeholder="/etc/nginx/conf.d/doops.conf"
+        />
+      </Row>
+      <Row label="格式">
+        <Select
+          className="w-full"
+          value={cfg.format ?? "text"}
+          onChange={(e) => set({ format: e.target.value })}
+        >
+          <option value="text">纯文本</option>
+          <option value="json">JSON</option>
+          <option value="yaml">YAML</option>
+          <option value="env">ENV</option>
+          <option value="ini">INI / Conf</option>
+        </Select>
+      </Row>
+      <Row label="文件内容">
+        <Textarea
+          className="min-h-56 w-full resize-y font-mono text-xs leading-relaxed"
+          value={cfg.content ?? ""}
+          onChange={(e) => set({ content: e.target.value })}
+          spellCheck={false}
+          placeholder="# 在此粘贴配置文件内容，发布时原样写入目标路径"
+        />
+      </Row>
 
       {formError && (
         <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">

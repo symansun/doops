@@ -28,7 +28,7 @@ func machineDiagnosticFixture(t *testing.T) (*executionLifecycleFixture, string,
 	fp := strings.Repeat("a", 64)
 	_, err := f.store.db.Exec(`INSERT INTO inventory_machines(asset_id,name,kind,cluster,instance) VALUES('host1','Host One','physical','east','a'),('host2','Host Two','physical','east','a'),('host3','Other','physical','east','b');
  INSERT INTO cluster_inventory_sources(cluster,instance,asset_id,name,verified_at,verified_by,scope) VALUES('east','a','source-a','East','2020-01-01','test','list_pods');
- INSERT INTO inventory_business_systems VALUES('sys','Orders','Team',1,1);
+ INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision) VALUES('sys','Orders','Team',1,1);
  INSERT INTO inventory_business_deployments VALUES('sys','east','a','orders','app','orders-db','2020-02-01T00:00:00Z','reviewer');
  INSERT INTO asset_monitor_series(id,cluster,instance,namespace,type,asset_id,origin,metric) VALUES(1,'east','a','orders','app','app','exporter','memory')`)
 	if err != nil {

@@ -259,7 +259,7 @@ export function SensitiveFilterPanel({ session }: { session: Session }) {
         )}
 
         <StatusBanner tone="info" compact>
-          白名单按用户或 Agent 目标整体放行本过滤器。Agent 自身的静态 commandDenyRules 继续负责 AI 自行发起的 Bash 与结构化 K8s 命令；
+          白名单按用户或 Agent 节点整体放行网关过滤；节点侧仍保留独立的安全命令拦截策略。
           Gateway 看不到 doagent 内部工具调用，两层规则互补而非替代。
         </StatusBanner>
 
@@ -473,7 +473,7 @@ export function SensitiveFilterPanel({ session }: { session: Session }) {
 
         {empty && (
           <p className="text-xs text-muted-foreground">
-            尚未配置任何规则或白名单，{view.enabled ? "当前没有可拦截的内容。" : "且过滤总开关已关闭，Gateway 不会拦截提示词或命令。"}
+            尚未配置任何规则或白名单。
           </p>
         )}
       </div>

@@ -122,6 +122,42 @@ def test_operator_examples_pass_cli_validation(cli, words):
     assert_cli_accepts(cli, words)
 
 
+ASSET_MONITOR_DOCS = (
+    "skills/doops/SKILL.md",
+    "backend/docs/ASSET_MAINTENANCE_GUIDE.md",
+)
+
+
+def asset_monitor_examples():
+    text = "\n".join((ROOT / path).read_text() for path in ASSET_MONITOR_DOCS)
+    for example in re.findall(r"`(doops[^`\n]+)`", text):
+        if re.search(r"\b(?:asset (?:system|catalog)|monitor (?:overview|runs|schedule|rule)|machines (?:get|update|delete|bind-credential|unbind-credential)) ", example):
+            cleaned = (
+                example
+                .replace("<url>", "https://example.test/")
+                .replace("<cluster>/<instance>", "cluster-a/inst-1")
+                .replace("<k=v>", "host=db.example.test")
+                .replace("<n>", "2")
+            )
+            yield from command_variants(cleaned)
+
+
+@pytest.mark.parametrize("words", list(asset_monitor_examples()))
+def test_asset_and_monitor_examples_pass_cli_validation(cli, words):
+    binary, _, config = cli
+    args = [re.sub(r"<[^>]+>", "contract", word) for word in words[1:]]
+    result = subprocess.run(
+        [str(binary), *args],
+        env={**os.environ, "DOOPS_CONFIG": str(config)},
+        capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode != 0
+    combined = result.stdout + "\n" + result.stderr
+    assert 'target "contract" is not configured' in combined, (
+        shlex.join(args), result.stdout, result.stderr
+    )
+
+
 def test_documentation_command_coverage():
     assert {path for path, _ in documented_commands()} == {
         "skills/doops/SKILL.md", "backend/docs/DOOPS_USAGE_GUIDE.md",

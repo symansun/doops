@@ -885,7 +885,14 @@ func invokeTerminalAIUpstream(
 	req terminalAIRequest,
 ) (content string, usage terminalAIUsage, httpStatus int, errCode string, errMsg string) {
 	systemPrompt, userPrompt := buildTerminalAIPrompts(req)
+	return invokeGatewayModelPrompt(ctx, ep, systemPrompt, userPrompt)
+}
 
+func invokeGatewayModelPrompt(
+	ctx context.Context,
+	ep terminalAIProviderEndpoint,
+	systemPrompt, userPrompt string,
+) (content string, usage terminalAIUsage, httpStatus int, errCode string, errMsg string) {
 	bodyBytes, err := buildTerminalAIUpstreamPayload(ep.Kind, ep.ModelID, systemPrompt, userPrompt)
 	if err != nil {
 		return "", terminalAIUsage{}, http.StatusInternalServerError, "terminal_ai_encode_failed", "构造模型请求失败"

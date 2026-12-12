@@ -185,7 +185,7 @@ export function SkillPluginHost({
   onOpenTerminalSplit,
   onOpenInspectionRun,
   onBackToAppCenter,
-  backLabel = "返回应用看板",
+  backLabel = "返回插件中心",
   onOpenPluginCenter,
 }: {
   session: Session
@@ -494,24 +494,40 @@ export function SkillPluginHost({
     void executePluginRun()
   }
 
+  // Automatically fetch live state ONCE when opening a fast, zero-token read-only
+  // domain workbench with no cached run yet (just like K8s / Database workbenches).
+  const autoProbeKey = `${plugin.id}:${scopedTarget?.key ?? targetScope}`
+  useEffect(() => {
+    if (!manifest || loadingLatest || running) return
+    const shouldProbe = shouldAutoLiveProbe({
+      plugin,
+      hasCachedRun: Boolean(latestRun && runItems.length > 0),
+      hasOnlineTarget: onlineTargets.length > 0 || Boolean(scopedTarget),
+      alreadyProbed: autoProbedKeyRef.current === autoProbeKey,
+    })
+    if (!shouldProbe) return
+    autoProbedKeyRef.current = autoProbeKey
+    void executePluginRun(undefined, undefined, true)
+  }, [manifest, loadingLatest, running, plugin, latestRun, runItems.length, onlineTargets.length, scopedTarget, autoProbeKey, executePluginRun])
+
   if (!manifest) {
     return (
       <section className="min-h-0 flex-1 space-y-3 overflow-auto p-6">
         <StatusBanner tone="warning">
-          插件「{plugin.name}」的声明式配置（plugin.yaml）不可用{plugin.manifest_error ? `：${plugin.manifest_error}` : ""}。
+          插件「{plugin.name}」的配置文件不可用{plugin.manifest_error ? `：${plugin.manifest_error}` : ""}。
         </StatusBanner>
         {(onBackToAppCenter || onOpenPluginCenter) && (
           <div className="flex flex-wrap items-center gap-2">
             {onBackToAppCenter && (
               <Button type="button" size="sm" variant="default" onClick={onBackToAppCenter}>
                 <ArrowLeft className="size-3.5" aria-hidden="true" />
-                返回应用看板
+                返回插件中心
               </Button>
             )}
             {onOpenPluginCenter && (
               <Button type="button" size="sm" variant="ghost" onClick={onOpenPluginCenter}>
                 <Puzzle className="size-3.5" aria-hidden="true" />
-                插件配置
+                插件管理
               </Button>
             )}
           </div>
@@ -560,22 +576,6 @@ export function SkillPluginHost({
     setActiveTab("actions")
   }
 
-  // Automatically fetch live state ONCE when opening a fast, zero-token read-only
-  // domain workbench with no cached run yet (just like K8s / Database workbenches).
-  const autoProbeKey = `${plugin.id}:${scopedTarget?.key ?? targetScope}`
-  useEffect(() => {
-    if (loadingLatest || running) return
-    const shouldProbe = shouldAutoLiveProbe({
-      plugin,
-      hasCachedRun: Boolean(latestRun && runItems.length > 0),
-      hasOnlineTarget: onlineTargets.length > 0 || Boolean(scopedTarget),
-      alreadyProbed: autoProbedKeyRef.current === autoProbeKey,
-    })
-    if (!shouldProbe) return
-    autoProbedKeyRef.current = autoProbeKey
-    void executePluginRun(undefined, undefined, true)
-  }, [loadingLatest, running, plugin, latestRun, runItems.length, onlineTargets.length, scopedTarget, autoProbeKey, executePluginRun])
-
   const Icon = CONSOLE_NAV_ICONS[manifest.plugin.icon] || Layers
   const inputs = manifest.ui.inputs ?? []
   const presets = manifest.ui.presets ?? []
@@ -622,7 +622,7 @@ export function SkillPluginHost({
               {onOpenPluginCenter && (
                 <Button type="button" size="sm" variant="ghost" onClick={onOpenPluginCenter}>
                   <Puzzle className="size-3.5" aria-hidden="true" />
-                  插件配置
+                  插件管理
                 </Button>
               )}
             </div>
@@ -1086,11 +1086,6 @@ export function SkillPluginHost({
                       <Printer className="size-3.5" aria-hidden="true" />
                       打印 / PDF
                     </Button>
-                    {onOpenPluginCenter && (
-                      <Button size="sm" variant="ghost" onClick={onOpenPluginCenter}>
-                        插件管理
-                      </Button>
-                    )}
                   </div>
                 </div>
               )}

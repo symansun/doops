@@ -56,7 +56,6 @@ export const CONSOLE_NAV_ICONS: Record<string, NavIconComponent> = {
   "situational-awareness": Radar,
   "resource-monitor": Gauge,
   "smart-inspection": ClipboardCheck,
-  "app-center": LayoutGrid,
   "plugin-center": Puzzle,
   "skill-registry": Sparkles,
   "mcp-registry": Plug,

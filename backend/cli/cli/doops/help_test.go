@@ -17,6 +17,16 @@ func TestSubcommandHelpWorksWithoutSessionOrConfig(t *testing.T) {
 	}{
 		{"image", func(out *bytes.Buffer) error { return runImageCommand([]string{"-h"}, "", nil, configErr, out) }, "image build|copy"},
 		{"registry", func(out *bytes.Buffer) error { return runRegistryCommand([]string{"-h"}, "", nil, configErr, out) }, "registry sync"},
+		{"asset", func(out *bytes.Buffer) error { return runAssetCommand([]string{"-h"}, nil, configErr, out) }, "asset system"},
+		{"asset system", func(out *bytes.Buffer) error { return runAssetCommand([]string{"system", "-h"}, nil, configErr, out) }, "website-remove"},
+		{"asset catalog", func(out *bytes.Buffer) error { return runAssetCommand([]string{"catalog", "-h"}, nil, configErr, out) }, "asset catalog"},
+		{"monitor", func(out *bytes.Buffer) error { return runMonitorCommand([]string{"-h"}, nil, configErr, out) }, "monitor runs"},
+		{"monitor runs", func(out *bytes.Buffer) error { return runMonitorCommand([]string{"runs", "-h"}, nil, configErr, out) }, "runs trigger"},
+		{"monitor schedule", func(out *bytes.Buffer) error {
+			return runMonitorCommand([]string{"schedule", "-h"}, nil, configErr, out)
+		}, "schedule toggle"},
+		{"monitor rule", func(out *bytes.Buffer) error { return runMonitorCommand([]string{"rule", "-h"}, nil, configErr, out) }, "rule delete"},
+		{"machines", func(out *bytes.Buffer) error { return runMachines([]string{"help"}, nil, configErr, out) }, "machines delete"},
 	}
 	for _, tc := range cases {
 		var out bytes.Buffer

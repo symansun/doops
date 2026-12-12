@@ -90,7 +90,7 @@ export function targetMatchesPluginModes(
   return modes.includes(normalized)
 }
 
-// Declarative L2 plugins visible inside 「应用看板」 (App dashboards), preserving
+// Declarative L2 plugins visible inside 「插件中心 → 应用看板」, preserving
 // strict per-user isolation (system plugins + signed-in user's own custom plugins).
 export function isDeclarativePluginVisibleInNav(plugin: PluginView): boolean {
   if (plugin.tier !== "declarative" || !plugin.effective || !plugin.manifest || Boolean(plugin.manifest_error)) {
@@ -114,7 +114,7 @@ export function resolveAppCenterPlugins(
 }
 
 // Retained for backward-compatible manifest metadata inspection; declarative L2
-// plugins are now launched from 「应用看板」 rather than injected into the left sidebar.
+// plugins are launched from 「插件中心」 rather than injected into the left sidebar.
 export function resolveDeclarativeSidebarPlugins(
   state: PluginStateResponse | null | undefined,
 ): PluginView[] {
@@ -292,9 +292,12 @@ export function pluginOwningAssetArea(area: AssetArea): PluginOwnerRef | null {
       const p = PLUGIN_BY_ID.get("doops.k8s")
       return p ? toOwnerRef(p) : null
     }
-    case "machines":
-    case "systems": {
+    case "machines": {
       const p = PLUGIN_BY_ID.get("doops.cmdb")
+      return p ? toOwnerRef(p) : null
+    }
+    case "systems": {
+      const p = PLUGIN_BY_ID.get("doops.website")
       return p ? toOwnerRef(p) : null
     }
   }
@@ -319,7 +322,6 @@ export function pluginOwningCatalogKind(kind: CatalogKind): PluginOwnerRef | nul
   let id: string | null = null
   switch (kind) {
     case "database": id = "doops.database"; break
-    case "website": id = "doops.website"; break
     case "k8s": id = "doops.k8s"; break
     case "image": id = "doops.image"; break
     case "repository": id = "doops.delivery"; break
@@ -446,7 +448,7 @@ export function resolveConsoleNavItems({
   }
 
   // Declarative L2 plugins are no longer injected into the fixed left sidebar;
-  // users browse and launch all enabled L2 apps from Core Shell 「应用看板」 (app-center).
+  // users browse and launch all enabled L2 apps from Core Shell 「插件中心」 (plugin-center).
   return items
 }
 
@@ -459,6 +461,9 @@ export type NavigationCheckResult =
 // gracefully with a clear disabled reason instead of landing on dead views.
 export function isAdminDestination(dest: ConsoleNavEntry["destination"]): boolean {
   if (dest.view === "admin") return true
+  if (dest.view === "deploy" && (dest.section === "upgrade" || dest.section === "onboard")) {
+    return true
+  }
   return ALL_CONSOLE_NAV_ENTRIES.some((entry) => {
     if (!entry.admin) return false
     const d = entry.destination

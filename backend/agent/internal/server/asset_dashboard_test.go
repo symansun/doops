@@ -18,7 +18,7 @@ func TestAssetDashboardUsesVisibleClusterIdentity(t *testing.T) {
 	// Different Agent routes lead to the same cluster, namespace and business system.
 	_, err = f.store.db.Exec(`INSERT INTO cluster_inventory_namespaces SELECT cluster,instance,'shared','','','','2026-11-19T02:00:00Z','tester','list_pods' FROM cluster_inventory_sources;
  INSERT INTO inventory_node_links VALUES ('agents','one','node-a','vm-a');
- INSERT INTO inventory_business_systems VALUES ('shared','Shared','ops',1,1),('retired','Retired','ops',0,1);
+ INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision) VALUES ('shared','Shared','ops',1,1),('retired','Retired','ops',0,1);
  INSERT INTO inventory_business_deployments SELECT 'shared',cluster,instance,'shared','workload','','2026-11-19T02:00:00Z','tester' FROM cluster_inventory_sources;`)
 	if err != nil {
 		t.Fatal(err)

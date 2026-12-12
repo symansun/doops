@@ -4,6 +4,7 @@ import { useMemo, useState } from "react"
 import {
   Check,
   Layers,
+  LayoutGrid,
   Plug,
   Puzzle,
   RefreshCw,
@@ -13,8 +14,9 @@ import {
   Trash2,
 } from "lucide-react"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
-import type { PluginCenterSubTab } from "@/lib/console-views"
+import { defaultPluginCenterSubTab, type PluginCenterSubTab } from "@/lib/console-views"
 import { formatPluginOriginLabel } from "@/lib/plugin-workbench"
+import { listAppCenterPlugins } from "@/lib/plugins/app-center"
 import { mutatePluginState } from "@/lib/plugins/client"
 import {
   activeOverrideCount,
@@ -32,6 +34,7 @@ import {
 } from "@/lib/plugins/types"
 import { SkillRegistryPanel } from "@/components/skill-registry-panel"
 import { MCPRegistryPanel } from "@/components/mcp-registry-panel"
+import { AppCenterPanel } from "./app-center-panel"
 import {
   Badge,
   Button,
@@ -78,6 +81,7 @@ export function PluginCenterPanel({
   pluginStatus,
   onSubTabChange,
   onRefreshPlugins,
+  onOpenPlugin,
   onOpenInspection,
 }: {
   session: Session
@@ -88,6 +92,7 @@ export function PluginCenterPanel({
   pluginStatus: "loading" | "ready" | "unsupported" | "error"
   onSubTabChange: (next: PluginCenterSubTab) => void
   onRefreshPlugins: () => Promise<void>
+  onOpenPlugin?: (pluginId: string) => void
   onOpenInspection?: (runId?: string) => void
 }) {
   const isAdmin = sessionIsAdmin(session)
@@ -99,8 +104,10 @@ export function PluginCenterPanel({
   const [conflictNotice, setConflictNotice] = useState(false)
   const [successNotice, setSuccessNotice] = useState("")
   const [preview, setPreview] = useState<PendingPreview | null>(null)
+  const [appsRefreshTick, setAppsRefreshTick] = useState(0)
 
   const overrideCount = useMemo(() => activeOverrideCount(state), [state])
+  const appCount = useMemo(() => listAppCenterPlugins(state).length, [state])
   const enabledCount = useMemo(() => state.plugins.filter((p) => p.effective).length, [state.plugins])
   const builtinPlugins = useMemo(() => state.plugins.filter((p) => p.tier === "builtin"), [state.plugins])
   const declarativePlugins = useMemo(() => state.plugins.filter((p) => p.tier === "declarative"), [state.plugins])
@@ -219,28 +226,32 @@ export function PluginCenterPanel({
   return (
     <div className="space-y-4">
       <PageHeader
-        title="插件配置"
+        title="插件中心"
         badge={
           <>
             <Badge variant="primary">{formatScenarioName(state.scenario_id)}</Badge>
             {state.customized && <Badge variant="warning">已自定义 +{overrideCount}</Badge>}
-            <Badge variant="outline">已启用 {enabledCount}/{state.plugins.length} 个功能插件</Badge>
+            <Badge variant="outline">已启用 {enabledCount}/{state.plugins.length} 个插件</Badge>
+            <Badge variant="outline" className="font-mono">可用看板 {appCount}</Badge>
           </>
         }
-        description="配置控制台场景装配、技能包 (Skills) 与 MCP 工具服务，管理当前平台可用的运维扩展。"
+        description="统一使用与管理控制台应用看板、场景装配、技能包 (Skills) 与 MCP 工具服务。"
         actions={
-          subTab === "scenarios" ? (
+          subTab === "apps" || subTab === "scenarios" ? (
             <>
               <Button
                 size="sm"
                 variant="default"
                 disabled={pluginStatus === "loading" || Boolean(busyKey)}
-                onClick={() => void onRefreshPlugins()}
+                onClick={() => {
+                  if (subTab === "apps") setAppsRefreshTick((tick) => tick + 1)
+                  void onRefreshPlugins()
+                }}
               >
                 <RefreshCw className={`size-3.5 ${pluginStatus === "loading" ? "animate-spin" : ""}`} aria-hidden="true" />
                 刷新
               </Button>
-              {canMutate && (state.scenario_id !== DEFAULT_PLUGIN_SCENARIO_ID || state.customized) && (
+              {subTab === "scenarios" && canMutate && (state.scenario_id !== DEFAULT_PLUGIN_SCENARIO_ID || state.customized) && (
                 <Button size="sm" variant="ghost" disabled={Boolean(busyKey)} onClick={handleResetDefaults}>
                   <RotateCcw className="size-3.5" aria-hidden="true" />
                   恢复全功能默认
@@ -252,7 +263,11 @@ export function PluginCenterPanel({
       />
 
       <Tabs value={subTab} onValueChange={(val) => onSubTabChange(val as PluginCenterSubTab)}>
-        <TabsList aria-label="插件配置分区" className="h-auto flex-wrap">
+        <TabsList aria-label="插件中心分区" className="h-auto flex-wrap">
+          <TabsTrigger value="apps">
+            <LayoutGrid className="mr-1.5 size-3.5" aria-hidden="true" />
+            应用看板
+          </TabsTrigger>
           <TabsTrigger value="scenarios">
             <Puzzle className="mr-1.5 size-3.5" aria-hidden="true" />
             场景装配
@@ -266,6 +281,19 @@ export function PluginCenterPanel({
             MCP 工具服务
           </TabsTrigger>
         </TabsList>
+
+        <TabsContent value="apps" className="mt-4">
+          <AppCenterPanel
+            embedded
+            session={session}
+            pluginState={pluginState}
+            pluginStatus={pluginStatus}
+            refreshTick={appsRefreshTick}
+            onRefreshPlugins={onRefreshPlugins}
+            onOpenPlugin={onOpenPlugin}
+            onOpenPluginCenter={() => onSubTabChange(defaultPluginCenterSubTab(isAdmin))}
+          />
+        </TabsContent>
 
         <TabsContent value="scenarios" className="mt-4 space-y-5">
           {!isAdmin && (
@@ -282,7 +310,7 @@ export function PluginCenterPanel({
 
           {!state.supported && (
             <StatusBanner tone="warning">
-              当前连接的 Gateway 版本尚未提供 <code>/v1/plugins</code> 接口，控制台已按「全功能模式」兼容展示。请升级 Gateway 后再调整场景与插件配置。
+              当前连接的 Gateway 版本尚不支持插件管理接口，控制台已按「全功能模式」兼容展示。请升级 Gateway 后再调整场景与插件配置。
             </StatusBanner>
           )}
 
@@ -477,7 +505,7 @@ export function PluginCenterPanel({
             title={
               <span className="inline-flex items-center gap-1.5 text-sm">
                 <Puzzle className="size-4 shrink-0 text-primary" aria-hidden="true" />
-                内置功能插件（L1 · 按需单项微调）
+                内置功能插件（按需单项微调）
               </span>
             }
             actions={<span className="text-xs text-muted-foreground">修订版本 r{state.revision}</span>}
@@ -562,10 +590,10 @@ export function PluginCenterPanel({
             title={
               <span className="inline-flex items-center gap-1.5 text-sm">
                 <Sparkles className="size-4 shrink-0 text-primary" aria-hidden="true" />
-                扩展插件界面显隐（L2）
+                扩展插件工作台显隐
               </span>
             }
-            description="控制已安装的声明式插件界面显隐；启用后统一在「应用看板」进入对应工作台，安装与卸载统一在「技能包 (Skills)」页签管理"
+            description="控制已安装的声明式插件界面显隐；启用后统一在「应用看板」页签进入对应工作台，安装与卸载在「技能包 (Skills)」页签管理"
             actions={
               <Button type="button" size="sm" variant="ghost" onClick={() => onSubTabChange("skills")}>
                 前往技能包 (Skills) 管理安装/卸载 →

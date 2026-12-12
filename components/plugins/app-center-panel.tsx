@@ -41,6 +41,8 @@ export function AppCenterPanel({
   session,
   pluginState,
   pluginStatus = "ready",
+  embedded = false,
+  refreshTick = 0,
   onRefreshPlugins,
   onOpenPlugin,
   onOpenPluginCenter,
@@ -48,6 +50,8 @@ export function AppCenterPanel({
   session: Session
   pluginState: PluginStateResponse | null
   pluginStatus?: "loading" | "ready" | "unsupported" | "error"
+  embedded?: boolean
+  refreshTick?: number
   onRefreshPlugins?: () => Promise<void>
   onOpenPlugin?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
@@ -71,7 +75,7 @@ export function AppCenterPanel({
     loading: metricsLoading,
     error: metricsError,
   } = usePluginLatestMetrics(session, metricPairs, {
-    refreshTick: metricsRefreshTick,
+    refreshTick: metricsRefreshTick + refreshTick,
     timeoutMessage: "部分应用指标摘要加载超时（10 秒），可点击刷新重试",
     fallbackErrorMessage: "应用指标摘要加载失败",
   })
@@ -94,30 +98,32 @@ export function AppCenterPanel({
 
   return (
     <section aria-label="应用看板" className="min-w-0 space-y-4">
-      <PageHeader
-        title="应用看板"
-        badge={
-          <Badge variant="outline" className="font-mono">
-            共 {allApps.length} 个可用应用
-          </Badge>
-        }
-        description="集中查看并进入全部已启用的运维、安全与自定义看板应用"
-        actions={
-          <Button
-            type="button"
-            size="sm"
-            variant="default"
-            disabled={refreshing}
-            onClick={() => void handleRefresh()}
-          >
-            <RefreshCw
-              className={`size-3.5 ${refreshing || metricsLoading ? "animate-spin" : ""}`}
-              aria-hidden="true"
-            />
-            {refreshing ? "刷新中…" : "刷新"}
-          </Button>
-        }
-      />
+      {!embedded && (
+        <PageHeader
+          title="应用看板"
+          badge={
+            <Badge variant="outline" className="font-mono">
+              共 {allApps.length} 个可用应用
+            </Badge>
+          }
+          description="集中查看并进入全部已启用的运维、安全与自定义看板应用"
+          actions={
+            <Button
+              type="button"
+              size="sm"
+              variant="default"
+              disabled={refreshing}
+              onClick={() => void handleRefresh()}
+            >
+              <RefreshCw
+                className={`size-3.5 ${refreshing || metricsLoading ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+              {refreshing ? "刷新中…" : "刷新"}
+            </Button>
+          }
+        />
+      )}
 
       {metricsError && (
         <StatusBanner tone="warning" compact>
@@ -187,12 +193,12 @@ export function AppCenterPanel({
         <EmptyState
           icon={<LayoutGrid className="size-8" aria-hidden="true" />}
           title="当前暂无已启用的看板应用"
-          description={onOpenPluginCenter ? "前往插件配置切换场景包、启用内置运维/安全插件，或在技能包 (Skills) 安装自定义与外部插件包。" : "当前暂无已启用的看板应用，可联系平台管理员启用场景与插件。"}
+          description={onOpenPluginCenter ? "切换到「场景装配」启用内置运维/安全插件，或在「技能包 (Skills)」安装自定义与外部插件包。" : "当前暂无已启用的看板应用，可联系平台管理员启用场景与插件。"}
           action={
             onOpenPluginCenter ? (
               <Button type="button" size="sm" variant="primary" onClick={onOpenPluginCenter}>
                 <Puzzle className="size-3.5" aria-hidden="true" />
-                前往插件配置
+                前往场景装配
               </Button>
             ) : undefined
           }

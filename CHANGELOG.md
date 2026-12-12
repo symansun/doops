@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.138] — 2026-12-12
+
+### Added
+
+- **DoOps 控制面资产与监控维护全链路（CLI + 操作员 Skill + Gateway 控制面 AI Plan/Execute + 巡检页「AI 处置」）**：
+  - CLI 新增 `doops asset`（`system list/get/create/delete/website-add/website-remove` 与 `catalog list/create/update/delete`）、`doops monitor`（`overview`、`runs list/get/trigger --wait`、`schedule list/toggle/delete`、`rule list/set/delete`）及 `doops machines` 写子命令（`get/update/delete/bind-credential/unbind-credential`），全部支持 `--dry-run`、乐观锁 `expected_revision`（更新网站时自动省略 `deployments` 保留服务端 `verified_at`）与写后回读验证，并同步沉淀 [ASSET_MAINTENANCE_GUIDE.md](backend/docs/ASSET_MAINTENANCE_GUIDE.md) 与操作员 [SKILL.md](skills/doops/SKILL.md) 契约。
+  - Gateway 新增独立控制面 AI 控制器 `POST /v1/control-plane/ai/plan`（只读反查 + 复用模型代理 + 确定性校验/兜底）与 `POST /v1/control-plane/ai/execute`（白名单确定性执行 + fail-closed 审计 + 回读验证，零新增表、零膨胀 `*GatewayHub`、零向目标机下发控制面 Token）；控制台巡检报告异常行新增「AI 处置」入口与 `<ControlPlanePlanCard>` 确认卡，支持删完异常网站后一键复检。
+- **「AI 助手」建议命令栏支持收起与关闭**：`AgentExecBar`（`助手建议的命令 · <cluster>/<instance>`）新增顶栏「收起 / 展开」与「关闭」操作，并显示命令条数与固定顶栏滚动；收起后折叠为单行摘要栏，关闭仅隐藏当前这轮回复的建议命令，在切换目标或助手产生新一轮含命令的回复时自动重新展示。
+
 ## [0.3.137] — 2026-12-12
 
 ### Changed
@@ -33,15 +42,12 @@
   - **「机器资源」聚焦纯机器维度并与机器资产台账整合**：主视图改为「机器资源监控 + 机器资产台账」双标签页；「机器资源监控」通过 `buildUnifiedMachineRows` 将台账中每一台机器与实时资源快照（Agent 本机直采 + 受管 SSH 采集）一对一合并到同一张明细表，提供「全部机器 / 已采集 / 异常告警 / 待采集」筛选、高负载机器 Top 4、行内「SSH 采样」与批量「SSH 采集待采机器」以及直达对应机器台账的入口，不再混入非机器对象或 Agent 宿主机 tab。
   - **Agent 维度监控归入「Agent 连接与用量 · 隧道与控制面」**：在 `AssetPlatformPanel` 新增「单 Agent 监控与告警」标签页承载 `<AgentMonitor>`（含目标 Agent 切换、时序曲线、阈值告警规则及告警跳转聚焦），并在 Agent 节点列表行操作中直接切到该 Agent 的时序与告警视图。
 - **受管 SSH 采样自动补全机器台账硬件规格**（SQL + MongoDB 双后端）：通过受管 SSH 巡检采集到 `cpu_total_cores` / `memory_total_bytes` / `disk_total_bytes` 后，自动向 `inventory_machines`（MongoDB `assets` 集合）回填尚未填写的 `cpu_count`、`memory_gib`、`disk_gib`，永不覆盖人工已维护的规格、名称或标签。
-- **「AI 助手」建议命令栏支持收起与关闭**：`AgentExecBar`（`助手建议的命令 · <cluster>/<instance>`）新增顶栏「收起 / 展开」与「关闭」操作，并显示命令条数与固定顶栏滚动；收起后折叠为单行摘要栏，关闭仅隐藏当前这轮回复的建议命令，在切换目标或助手产生新一轮含命令的回复时自动重新展示。
-- **DoOps 控制面资产与监控维护全链路（CLI + 操作员 Skill + Gateway 控制面 AI Plan/Execute + 巡检页「AI 处置」）**：
-  - CLI 新增 `doops asset`（`system list/get/create/delete/website-add/website-remove` 与 `catalog list/create/update/delete`）、`doops monitor`（`overview`、`runs list/get/trigger --wait`、`schedule list/toggle/delete`、`rule list/set/delete`）及 `doops machines` 写子命令（`get/update/delete/bind-credential/unbind-credential`），全部支持 `--dry-run`、乐观锁 `expected_revision`（更新网站时自动省略 `deployments` 保留服务端 `verified_at`）与写后回读验证，并同步沉淀 [ASSET_MAINTENANCE_GUIDE.md](backend/docs/ASSET_MAINTENANCE_GUIDE.md) 与操作员 [SKILL.md](skills/doops/SKILL.md) 契约。
-  - Gateway 新增独立控制面 AI 控制器 `POST /v1/control-plane/ai/plan`（只读反查 + 复用模型代理 + 确定性校验/兜底）与 `POST /v1/control-plane/ai/execute`（白名单确定性执行 + fail-closed 审计 + 回读验证，零新增表、零膨胀 `*GatewayHub`、零向目标机下发控制面 Token）；控制台巡检报告异常行新增「AI 处置」入口与 `<ControlPlanePlanCard>` 确认卡，支持删完异常网站后一键复检。
 
 ### Fixed
 
 - **全站二级 / 三级子页面深度治理与质量修复**：
   - 修复 `SkillPluginHost` 在 `manifest` 缺失分支后的 React Hooks 顺序违例、移除「出站 Webhook」查看只读投递记录时的多余确认弹窗并修正编辑态开关文案、修复「拓扑图」点击节点/切换方向清空画布重拉接口的问题、联动「业务态势」报告周期与数据查询、补齐「集群资产」编辑/移除/关联来源的管理员守卫、修复「交付中心」K8s 回退判断与嵌入式审计缺失刷新按钮、补齐巡检详情无匹配项空态与知识库删除工具报错回显。
+  - 退役「机器资产」顶栏旧版「快捷主机采样」按钮并将详情页旧宿主诊断折叠为高级项；隐藏半成品「凭据组」入口并将「凭据」页公共模型改为只读徽标（写操作统一归口「平台管理 → 模型策略」）；精简「业务态势」页内重复异常块与 `L1–L4` 层级前缀、移除「技能包」卡片「全量巡检」按钮、仅在「镜像 → 项目与镜像」展示顶部 KPI 卡片。
   - 清理镜像仓库与数据库对比表单中的历史示例占位符及「文件下发」残留模型分支与未捕获异常。
   - 统一清理「插件配置 / MCP / 技能包 / AI 助手 / 文件工作区 / 审计 / 监控 / 敏感词 / 终端」中的工程黑话（`L1/L2`、`slug`、`modelProvider`、`file_write`、`stdout`、`M5 基线`、`零 Token` 等）、冗余重复提示与终端分栏硬编码暗色透明类以适配浅色模式。
 - **修复管理端授权查询客户端参数不匹配**：`lib/admin.ts` 的 `listGrants(session, userId)` 由旧参数 `?user=` 修正为 Gateway 要求的 `?user_id=`。

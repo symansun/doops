@@ -49,7 +49,7 @@ export function DeployView({ section, onSection, session, target, kubernetesAvai
       />
       {!isAdmin && (active === "upgrade" || active === "onboard") ? (
         <div className="p-4"><StatusBanner tone="warning">仅平台管理员可访问该页面。</StatusBanner></div>
-      ) : section === "workload" && kubernetesAvailable === false ? (
+      ) : active === "workload" && kubernetesAvailable === false ? (
         <div className="p-4"><StatusBanner tone="warning">当前目标没有可用的 Kubernetes 集群，无法通过 Helm 发布工作负载。</StatusBanner></div>
       ) : active === "workload" && target ? (
         <WorkloadDeployPanel key={`workload-${target.key}`} session={session} target={target}

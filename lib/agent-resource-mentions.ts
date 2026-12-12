@@ -63,6 +63,16 @@ export interface MachineAssetLike {
   tags?: string[]
 }
 
+export interface BusinessWebsiteLike {
+  name: string
+  environment?: string
+  scheme: string
+  domain: string
+  path?: string
+  cluster?: string
+  instance?: string
+}
+
 export interface BusinessSystemLike {
   asset_id: string
   name: string
@@ -76,6 +86,7 @@ export interface BusinessSystemLike {
     app_name?: string
     database?: string
   }>
+  websites?: BusinessWebsiteLike[]
 }
 
 export interface ClusterAssetLike {
@@ -202,7 +213,7 @@ export function buildResourceOptionsFromSnapshot(input: {
 
   for (const row of input.catalog ?? []) {
     const kind = row.kind as AgentResourceKind
-    if (kind !== "repository" && kind !== "database" && kind !== "website" && kind !== "image") continue
+    if (kind !== "repository" && kind !== "database" && kind !== "image") continue
     const details = row.details ?? {}
     const targets = row.cluster && row.instance ? [{ cluster: row.cluster, instance: row.instance }] : []
     const onCurrentTarget = matchesTarget(targets, currentTarget)
@@ -247,18 +258,6 @@ export function buildResourceOptionsFromSnapshot(input: {
       ].filter(Boolean)
       modelText = `[引用资产:数据库] ${parts.join(" | ")}`
       manifestCoveredNames.add(`database:${name}`)
-    } else if (kind === "website") {
-      const sysId = cleanField(details.system_id)
-      description = [addr, env ? `环境:${env}` : "", sysId ? `系统:${sysId}` : ""].filter(Boolean).join(" · ")
-      const parts = [
-        `名称=${name}`,
-        addr ? `地址=${addr}` : "",
-        env ? `环境=${env}` : "",
-        sysId ? `所属业务系统=${sysId}` : "",
-        targets.length ? `归属=${targetRefKey(targets[0])}` : "",
-      ].filter(Boolean)
-      modelText = `[引用资产:网站] ${parts.join(" | ")}`
-      manifestCoveredNames.add(`site:${name}`)
     } else {
       description = [addr, env ? `环境:${env}` : ""].filter(Boolean).join(" · ")
       const parts = [
@@ -284,7 +283,6 @@ export function buildResourceOptionsFromSnapshot(input: {
       targets,
       onCurrentTarget,
       ...(env ? { environment: env } : {}),
-      ...(kind === "website" && cleanField(details.system_id) ? { systemId: cleanField(details.system_id) } : {}),
     })
   }
 
@@ -322,7 +320,11 @@ export function buildResourceOptionsFromSnapshot(input: {
 
   for (const sys of input.systems ?? []) {
     const deps = sys.deployments ?? []
-    const targets = dedupeTargets(deps.map((d) => ({ cluster: d.cluster, instance: d.instance })))
+    const websites = sys.websites ?? []
+    const targets = dedupeTargets([
+      ...deps.map((d) => ({ cluster: d.cluster, instance: d.instance })),
+      ...websites.filter((w) => w.cluster && w.instance).map((w) => ({ cluster: w.cluster!, instance: w.instance! })),
+    ])
     const onCurrentTarget = matchesTarget(targets, currentTarget)
     const name = cleanField(sys.name) || sys.asset_id
     const owner = cleanField(sys.owner)
@@ -334,11 +336,16 @@ export function buildResourceOptionsFromSnapshot(input: {
         return `${d.cluster}/${d.instance}:${coord || "-"}${d.database ? `(db:${d.database})` : ""}`
       })
       .join("; ")
-    const description = [sys.asset_id, owner ? `负责人:${owner}` : "", depSummary].filter(Boolean).join(" · ")
+    const siteSummary = websites
+      .slice(0, 3)
+      .map((w) => `${w.scheme === "http" ? "http" : "https"}://${cleanField(w.domain)}${cleanField(w.path) || "/"}`)
+      .join(", ")
+    const description = [sys.asset_id, owner ? `负责人:${owner}` : "", siteSummary, depSummary].filter(Boolean).join(" · ")
     const parts = [
       `名称=${name}`,
       `编号=${sys.asset_id}`,
       owner ? `负责人=${owner}` : "",
+      siteSummary ? `网站=${siteSummary}` : "",
       depSummary ? `部署=${depSummary}` : "",
     ].filter(Boolean)
     manifestCoveredNames.add(`system:${name}`)
@@ -354,11 +361,50 @@ export function buildResourceOptionsFromSnapshot(input: {
       description: description || sys.asset_id,
       sourceLabel: sourceLabelForTargets(targets, currentTarget),
       modelText: `[引用资产:业务系统] ${parts.join(" | ")}`,
-      searchText: `${RESOURCE_KIND_ALIASES.system} ${name} ${sys.asset_id} ${owner} ${depSummary} ${targets.map(targetRefKey).join(" ")}`.toLowerCase(),
+      searchText: `${RESOURCE_KIND_ALIASES.system} ${name} ${sys.asset_id} ${owner} ${siteSummary} ${depSummary} ${targets.map(targetRefKey).join(" ")}`.toLowerCase(),
       targets,
       onCurrentTarget,
       ...(relatedDatabases.length > 0 ? { relatedDatabases } : {}),
     })
+
+    if (sys.active === false) continue
+    for (const site of websites) {
+      const domain = cleanField(site.domain).toLowerCase()
+      if (!domain) continue
+      const siteName = cleanField(site.name) || domain
+      const scheme = site.scheme === "http" ? "http" : "https"
+      const rawPath = cleanField(site.path) || "/"
+      const path = rawPath.startsWith("/") ? rawPath : `/${rawPath}`
+      const addr = `${scheme}://${domain}${path}`
+      const env = cleanField(site.environment)
+      const siteTargets = site.cluster && site.instance ? [{ cluster: site.cluster, instance: site.instance }] : []
+      const siteOnCurrent = matchesTarget(siteTargets, currentTarget)
+      const siteDesc = [addr, env ? `环境:${env}` : "", `系统:${name}`].filter(Boolean).join(" · ")
+      const siteParts = [
+        `名称=${siteName}`,
+        `地址=${addr}`,
+        env ? `环境=${env}` : "",
+        `所属业务系统=${sys.asset_id}(${name})`,
+        siteTargets.length ? `归属=${targetRefKey(siteTargets[0])}` : "",
+      ].filter(Boolean)
+      manifestCoveredNames.add(`site:${siteName}`)
+      manifestCoveredNames.add(`site:${domain}`)
+      push({
+        id: `asset:website:${sys.asset_id}:${scheme}:${domain}:${path}:${site.cluster ?? ""}:${site.instance ?? ""}`,
+        resourceKind: "website",
+        mentionKind: "knowledge",
+        name: siteName,
+        label: `${RESOURCE_KIND_LABELS.website} · ${siteName}`,
+        description: siteDesc,
+        sourceLabel: sourceLabelForTargets(siteTargets, currentTarget),
+        modelText: `[引用资产:网站] ${siteParts.join(" | ")}`,
+        searchText: `${RESOURCE_KIND_ALIASES.website} ${siteName} ${domain} ${addr} ${env} ${sys.asset_id} ${name} ${siteTargets.map(targetRefKey).join(" ")}`.toLowerCase(),
+        targets: siteTargets,
+        onCurrentTarget: siteOnCurrent,
+        ...(env ? { environment: env } : {}),
+        systemId: sys.asset_id,
+      })
+    }
   }
 
   for (const cl of input.clusters ?? []) {
@@ -984,7 +1030,6 @@ export async function loadAgentResourceCatalog(
   const [
     repoRes,
     dbRes,
-    webRes,
     imgRes,
     machinesRes,
     systemsRes,
@@ -996,7 +1041,6 @@ export async function loadAgentResourceCatalog(
   ] = await Promise.allSettled([
     assetRequest<{ records?: ResourceCatalogRecordLike[] }>("catalog", undefined, new URLSearchParams({ kind: "repository" }), signal),
     assetRequest<{ records?: ResourceCatalogRecordLike[] }>("catalog", undefined, new URLSearchParams({ kind: "database" }), signal),
-    assetRequest<{ records?: ResourceCatalogRecordLike[] }>("catalog", undefined, new URLSearchParams({ kind: "website" }), signal),
     assetRequest<{ records?: ResourceCatalogRecordLike[] }>("catalog", undefined, new URLSearchParams({ kind: "image" }), signal),
     assetRequest<{ machines?: MachineAssetLike[] }>("machines", undefined, undefined, signal),
     assetRequest<{ systems?: BusinessSystemLike[] }>("systems", undefined, undefined, signal),
@@ -1008,7 +1052,7 @@ export async function loadAgentResourceCatalog(
   ])
 
   const catalog: ResourceCatalogRecordLike[] = []
-  for (const r of [repoRes, dbRes, webRes, imgRes]) {
+  for (const r of [repoRes, dbRes, imgRes]) {
     if (r.status === "fulfilled" && Array.isArray(r.value.records)) {
       catalog.push(...r.value.records)
     }

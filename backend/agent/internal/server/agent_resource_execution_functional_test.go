@@ -141,12 +141,15 @@ func refreshExecutionTestManifest(t *testing.T, f *executionLifecycleFixture, us
 	return status.Manifest
 }
 
-func executionTestSite(t *testing.T, f *executionLifecycleFixture, name string) {
+func executionTestSite(t *testing.T, f *executionLifecycleFixture, name string) string {
 	t.Helper()
-	_, err := f.store.db.Exec(`INSERT INTO inventory_resource_catalog(id,kind,cluster,instance,created_by,name,environment,details,identity_key,revision) VALUES(?,'website','ops','one','tester',?,'test','{}',?,1)`, name, name, name)
+	w := inventoryBusinessWebsite{Name: name, Environment: "test", Scheme: "https", Domain: name + ".example.com", Path: "/", Cluster: "ops", Instance: "one"}
+	raw := encodeBusinessWebsitesJSON([]inventoryBusinessWebsite{w})
+	_, err := f.store.db.Exec(`INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision,websites_json) VALUES(?,?, 'tester',1,1,?)`, name, name, raw)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return "site/" + businessSiteManifestID(name, w)
 }
 
 func readPinnedManifest(t *testing.T, session string) targetManifest {
@@ -200,7 +203,7 @@ func TestManifestExecutionTurnsAndAudit(t *testing.T) {
 	turns := manifestTestACP(t)
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{RequireAgentEnrollment: true, AgentLease: time.Hour})
 	user := f.user(t, "manifest-execution", ScopeGrant{Cluster: "ops", Instance: "one"})
-	executionTestSite(t, f, "orders")
+	siteRef := executionTestSite(t, f, "orders")
 	const session = "same-conversation"
 	dir := filepath.Join(t.TempDir(), "manifest")
 	if err := os.WriteFile(dir, []byte("force first apply to fail"), 0600); err != nil {
@@ -216,7 +219,7 @@ func TestManifestExecutionTurnsAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.http(t, user, "POST", "/v1/assets/target-manifest", `{"action":"refresh","cluster":"ops","instance":"one"}`, 503)
-	lifecycleSend(t, client, 11, "doops_agent_prompt", session, map[string]any{"instruction": "检查 site/orders"})
+	lifecycleSend(t, client, 11, "doops_agent_prompt", session, map[string]any{"instruction": "检查 " + siteRef})
 	warn, _ := finishManifestTestCall(t, client, 11)
 	first := <-turns
 	if !strings.Contains(warn, missingExecutionManifest) || !strings.Contains(first.System, missingExecutionManifest) || first.CWD != filepath.Join(workspaceRoot(), session) {
@@ -236,14 +239,14 @@ func TestManifestExecutionTurnsAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := refreshExecutionTestManifest(t, f, user)
-	lifecycleSend(t, client, 13, "doops_agent_prompt", session, map[string]any{"instruction": "检查 site/orders 与 site/orders-typo"})
+	lifecycleSend(t, client, 13, "doops_agent_prompt", session, map[string]any{"instruction": "检查 " + siteRef + " 与 " + siteRef + "-typo"})
 	finishManifestTestCall(t, client, 13)
 	second := <-turns
 	version := fmt.Sprintf("目标清单版本 %d", old.Revision)
 	if second.Session != first.Session || !strings.Contains(second.Prompt, version) || !strings.Contains(second.System, version) || !slices.Contains(second.Tools, "mcp_doops_k8s_read") || strings.Contains(second.System, "可能过期") {
 		t.Fatalf("confirmed turn: %+v", second)
 	}
-	checkManifestAudit(t, f, user, session, ActionAsk, "success", old.Revision, "site/orders")
+	checkManifestAudit(t, f, user, session, ActionAsk, "success", old.Revision, siteRef)
 	if got := readPinnedManifest(t, session); got.Digest != old.Digest {
 		t.Fatal("ask used a different snapshot")
 	}
@@ -252,7 +255,7 @@ func TestManifestExecutionTurnsAndAudit(t *testing.T) {
 	// running command and the old audit after the new revision is confirmed.
 	marker := filepath.Join(t.TempDir(), "running")
 	file := filepath.Join(workspaceRoot(), "pinned-shell", "target.json")
-	cmd := fmt.Sprintf("printf ready > %s; while [ ! -f %s ]; do sleep 0.05; done; cat %s # site/orders", shellTestQuote(marker), shellTestQuote(marker+".finish"), shellTestQuote(file))
+	cmd := fmt.Sprintf("printf ready > %s; while [ ! -f %s ]; do sleep 0.05; done; cat %s # %s", shellTestQuote(marker), shellTestQuote(marker+".finish"), shellTestQuote(file), siteRef)
 	lifecycleSend(t, client, 14, "doops_shell", "pinned-shell", map[string]any{"command": cmd})
 	requireEventually(t, 4*time.Second, func() bool { _, err := os.Stat(marker); return err == nil })
 	_, err := f.store.db.Exec(`INSERT INTO cluster_inventory_sources(cluster,instance,asset_id,name,kube_system_uid,verified_at,verified_by,scope) VALUES('ops','one','cluster-id','cluster','other-uid',?,'fixture','list_namespaces')`, formatTime(time.Now().UTC()))
@@ -270,7 +273,7 @@ func TestManifestExecutionTurnsAndAudit(t *testing.T) {
 	if !strings.Contains(out, old.Digest) || strings.Contains(out, newManifest.Digest) {
 		t.Fatalf("command did not read its pinned version: %s", out)
 	}
-	checkManifestAudit(t, f, user, "pinned-shell", ActionExec, "success", old.Revision, "site/orders")
+	checkManifestAudit(t, f, user, "pinned-shell", ActionExec, "success", old.Revision, siteRef)
 	a := f.hub.getAgent("ops", "one")
 	a.stateMu.Lock()
 	a.resourceSync.lastObservedAt = formatTime(time.Now().Add(-4 * time.Minute))
@@ -329,13 +332,13 @@ func TestManifestMonitorDispatchAndAudit(t *testing.T) {
 	manifestTestACP(t)
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{RequireAgentEnrollment: true, AgentLease: time.Hour})
 	user := f.user(t, "manifest-monitor", ScopeGrant{Cluster: "ops", Instance: "one"})
-	executionTestSite(t, f, "script-site")
-	executionTestSite(t, f, "ai-site")
+	scriptSiteRef := executionTestSite(t, f, "script-site")
+	aiSiteRef := executionTestSite(t, f, "ai-site")
 	const slug = "inspect-manifest"
 	skill, err := json.Marshal(skillMutationRequest{
 		Slug: slug, Name: slug, Scope: "custom", Description: "Inspect the target", Category: "inspection",
-		SkillMD: "---\nname: inspect-manifest\ndescription: inspect target\nexec_mode: auto\n---\nInspect `site/ai-site`.\n",
-		Files:   []platformSkillFile{{Path: "scripts/inspect.sh", Content: "#!/bin/sh\nprintf '%s\\n' '{\"status\":\"pass\",\"summary\":\"site/script-site\"}'\n"}},
+		SkillMD: fmt.Sprintf("---\nname: inspect-manifest\ndescription: inspect target\nexec_mode: auto\n---\nInspect `%s`.\n", aiSiteRef),
+		Files:   []platformSkillFile{{Path: "scripts/inspect.sh", Content: fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' '{\"status\":\"pass\",\"summary\":\"%s\"}'\n", scriptSiteRef)}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -347,7 +350,7 @@ func TestManifestMonitorDispatchAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	connectManifestTestAgent(t, f, dir)
-	const command = `printf '%s\n' '{"status":"pass","summary":"site/script-site"}'`
+	command := fmt.Sprintf(`printf '%%s\n' '{"status":"pass","summary":"%s"}'`, scriptSiteRef)
 	run := func(data map[string]any) (string, monitorRunItemRecord) {
 		t.Helper()
 		data["targets"] = []monitorTargetRef{{Cluster: "ops", Instance: "one"}}
@@ -391,24 +394,24 @@ func TestManifestMonitorDispatchAndAudit(t *testing.T) {
 	}
 	revision = refreshExecutionTestManifest(t, f, user).Revision
 	id, item = run(map[string]any{"command": command})
-	check(item, "inspect-cmd-"+id, ActionExec, "site/script-site")
-	id, item = run(map[string]any{"prompt": "inspect site/ai-site"})
-	check(item, "prompt-inspect-"+id, ActionAsk, "site/ai-site")
+	check(item, "inspect-cmd-"+id, ActionExec, scriptSiteRef)
+	id, item = run(map[string]any{"prompt": "inspect " + aiSiteRef})
+	check(item, "prompt-inspect-"+id, ActionAsk, aiSiteRef)
 	id, item = run(map[string]any{"skills": []string{slug}})
 	if item.CollectorMethod != "agent_skill" {
 		t.Fatalf("Skill route: %+v", item)
 	}
-	check(item, "skill-inspect-"+id+"-"+slug, ActionExec, "site/script-site")
+	check(item, "skill-inspect-"+id+"-"+slug, ActionExec, scriptSiteRef)
 	id, item = run(map[string]any{"skills": []string{slug}, "prompt": "Inspect the deployed service"})
 	if item.CollectorMethod != "agent_skill" {
 		t.Fatalf("AI route: %+v", item)
 	}
-	check(item, "skill-inspect-"+id+"-"+slug, ActionAsk, "site/ai-site")
+	check(item, "skill-inspect-"+id+"-"+slug, ActionAsk, aiSiteRef)
 	id, item = run(map[string]any{"skills": []string{slug}, "prompt": "omit terminal event"})
 	if item.Status != "critical" || item.Reason != "skill_execution_failed" || len(item.Checks) != 1 || !strings.Contains(item.Checks[0].Detail, "turn_finished_missing") {
 		t.Fatalf("missing terminal event: %+v", item)
 	}
-	failed := checkManifestAudit(t, f, user, "skill-inspect-"+id+"-"+slug, ActionAsk, "outcome_unknown", revision, "site/ai-site")
+	failed := checkManifestAudit(t, f, user, "skill-inspect-"+id+"-"+slug, ActionAsk, "outcome_unknown", revision, aiSiteRef)
 	if !strings.Contains(failed.Error, "turn_finished_missing") {
 		t.Fatalf("incomplete turn audit: %+v", failed)
 	}
@@ -433,7 +436,7 @@ func TestManifestMonitorDispatchAndAudit(t *testing.T) {
 	if item.DispatchMode != "agent" || item.CollectorMethod != "agent_skill" || item.Reason != "skill_execution_failed" {
 		t.Fatalf("unavailable doagent: %+v", item)
 	}
-	checkManifestAudit(t, f, user, "skill-inspect-"+id+"-"+slug, ActionAsk, "error", revision, "site/ai-site")
+	checkManifestAudit(t, f, user, "skill-inspect-"+id+"-"+slug, ActionAsk, "error", revision, aiSiteRef)
 }
 
 func TestManifestCLIAskAndExec(t *testing.T) {
@@ -442,7 +445,7 @@ func TestManifestCLIAskAndExec(t *testing.T) {
 	manifestTestACP(t)
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{RequireAgentEnrollment: true, AgentLease: time.Hour})
 	user := f.user(t, "manifest-cli", ScopeGrant{Cluster: "ops", Instance: "one"})
-	executionTestSite(t, f, "orders")
+	ordersSiteRef := executionTestSite(t, f, "orders")
 	storage := filepath.Join(t.TempDir(), "manifest")
 	if err := os.WriteFile(storage, nil, 0600); err != nil {
 		t.Fatal(err)
@@ -488,9 +491,9 @@ func TestManifestCLIAskAndExec(t *testing.T) {
 			action GatewayAction
 			output string
 		}{
-			{"ask", []string{"inspect site/orders"}, ActionAsk, `"pass"`},
-			{"exec", []string{"--cmd", "printf 'checked site/orders'"}, ActionExec, "checked site/orders"},
-			{"exec", []string{"--bg", "--cmd", "printf 'checked site/orders'"}, ActionExec, "checked site/orders"},
+			{"ask", []string{"inspect " + ordersSiteRef}, ActionAsk, `"pass"`},
+			{"exec", []string{"--cmd", "printf 'checked " + ordersSiteRef + "'"}, ActionExec, "checked " + ordersSiteRef},
+			{"exec", []string{"--bg", "--cmd", "printf 'checked " + ordersSiteRef + "'"}, ActionExec, "checked " + ordersSiteRef},
 		} {
 			out, stderr, err := run(c.verb, c.args...)
 			if err != nil || !strings.Contains(out, c.output) || strings.Contains(out, missingExecutionManifest) || strings.Contains(stderr, missingExecutionManifest) != missing {
@@ -498,7 +501,7 @@ func TestManifestCLIAskAndExec(t *testing.T) {
 			}
 			var refs []string
 			if rev > 0 {
-				refs = []string{"site/orders"}
+				refs = []string{ordersSiteRef}
 			}
 			checkManifestAudit(t, f, user, "cli-"+c.verb, c.action, "success", rev, refs...)
 		}
@@ -510,7 +513,7 @@ func TestManifestCLIAskAndExec(t *testing.T) {
 			checkManifestAudit(t, f, user, "cli-ask", ActionAsk, "outcome_unknown", 0)
 			t.Run("pre-admission rejection", func(t *testing.T) {
 				t.Setenv("DO_AGENT_URL", "http://127.0.0.1:1")
-				out, stderr, err := run("ask", "inspect site/orders")
+				out, stderr, err := run("ask", "inspect "+ordersSiteRef)
 				if err == nil || !strings.Contains(out, "doagent_unavailable") || strings.Contains(stderr, missingExecutionManifest) {
 					t.Fatalf("CLI failed ask: %v stdout %q stderr %q", err, out, stderr)
 				}

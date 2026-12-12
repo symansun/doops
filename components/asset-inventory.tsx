@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic"
 import { useRef, useState, type ReactNode } from "react"
-import { buildBusinessDeploymentPrompt, buildMachineAssetPrompt } from "@/lib/asset-agent-link"
+import { buildBusinessDeploymentPrompt, buildBusinessWebsitePrompt, buildMachineAssetPrompt } from "@/lib/asset-agent-link"
 import { assetRequest } from "@/lib/assets"
 import { ASSET_LEDGER_SECTIONS } from "@/lib/console-views"
 import { fetchTargets, sessionIsAdmin, type Session, type Target } from "@/lib/client"
@@ -99,6 +99,7 @@ export function AssetInventory({
   selectedTarget,
   page,
   onOpenTarget,
+  onOpenWebsite,
   onAskAsset,
   onOpenDirectK8s,
   pluginState,
@@ -110,6 +111,7 @@ export function AssetInventory({
   selectedTarget?: Target | null
   page: AssetPage
   onOpenTarget: OpenTarget
+  onOpenWebsite?: (target: Target, domain: string, origin: AssetPage) => void
   onAskAsset?: (target: Target, prompt: string, origin: AssetPage) => void
   onOpenDirectK8s?: (target: Target) => void
   pluginState?: PluginStateResponse | null
@@ -189,6 +191,13 @@ export function AssetInventory({
                 return
               }
               onOpenTarget(target, tab, tab === "k8s" ? dep.namespace : undefined, page)
+            }}
+            onOpenWebsite={(system, website, target, mode) => {
+              if (mode === "ask" && onAskAsset) {
+                onAskAsset(target, buildBusinessWebsitePrompt(system, website), page)
+                return
+              }
+              onOpenWebsite?.(target, website.domain, page)
             }}
           />
         )}

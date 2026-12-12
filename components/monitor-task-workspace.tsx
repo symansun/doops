@@ -855,7 +855,7 @@ export function MonitorTaskWorkspace({
               {commandOpen && (
                 <div className="space-y-1.5 border-t pt-2.5">
                   <span className="block text-xs text-muted-foreground">
-                    在目标 Agent 上直接执行任意命令（stdout 为 JSON 或 Markdown+JSON 时自动可视化）：
+                    在目标 Agent 上直接执行命令（输出 JSON 或 Markdown 时自动可视化）：
                   </span>
                   <Textarea
                     rows={2}

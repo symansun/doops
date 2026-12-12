@@ -1560,7 +1560,7 @@ export function TerminalPty({
   return (
     <div className={"flex min-h-0 flex-1 flex-col " + (className || "")}>
       {!hideHeader && (
-      <div className="flex items-center gap-2 border-b border-white/10 px-2.5 py-1 text-2xs text-muted-foreground">
+      <div className="flex items-center gap-2 border-b border-border px-2.5 py-1 text-2xs text-muted-foreground">
         <span
           className={
             "inline-block h-2 w-2 shrink-0 rounded-full " +

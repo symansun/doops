@@ -1277,26 +1277,31 @@ esac
 		t.Fatalf("expected derived app cpu point for apps/api-web-1, got %+v", derived)
 	}
 
-	// 2) Verify validated website catalog URLs become prompt inputs for
-	// inspect-app-web only.
+	// 2) Verify validated business system websites become prompt inputs for
+	// inspect-app-web only, and retired systems (active=0) are excluded.
 	store, _ := openMetricTestStore(t)
 	hub := NewGatewayHub(store, GatewayHubOptions{})
 	ctx := context.Background()
-	seedSite := func(name, cluster, instance, details string) {
+	seedSites := func(assetID string, active int, sites []inventoryBusinessWebsite) {
 		t.Helper()
 		if _, err := store.db.Exec(
-			`INSERT INTO inventory_resource_catalog(id,kind,cluster,instance,created_by,name,environment,details,identity_key,revision) VALUES(?,'website',?,?,'admin',?,'prod',?,?,1)`,
-			"site-"+name, cluster, instance, name, details, name,
+			`INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision,websites_json) VALUES(?,?,?,?,1,?)`,
+			assetID, assetID, "admin", active, encodeBusinessWebsitesJSON(sites),
 		); err != nil {
-			t.Fatalf("seed website %s: %v", name, err)
+			t.Fatalf("seed business system %s: %v", assetID, err)
 		}
 	}
-	seedSite("portal", "prod", "web-01", `{"scheme":"https","domain":"portal.example.edu","path":"/health"}`)
-	seedSite("portal-dup", "prod", "web-01", `{"scheme":"https","domain":"portal.example.edu","path":"/health"}`)
-	seedSite("api", "prod", "web-01", `{"scheme":"http","domain":"api.example.edu","path":"/ready"}`)
-	seedSite("bad-query", "prod", "web-01", `{"scheme":"https","domain":"bad.example.edu","path":"/health?token=secret"}`)
-	seedSite("bad-comma", "prod", "web-01", `{"scheme":"https","domain":"comma.example.edu","path":"/a,b"}`)
-	seedSite("other-target", "prod", "web-02", `{"scheme":"https","domain":"other.example.edu","path":"/"}`)
+	seedSites("sys-active", 1, []inventoryBusinessWebsite{
+		{Name: "portal", Environment: "prod", Scheme: "https", Domain: "portal.example.edu", Path: "/health", Cluster: "prod", Instance: "web-01"},
+		{Name: "portal-dup", Environment: "prod", Scheme: "https", Domain: "portal.example.edu", Path: "/health", Cluster: "prod", Instance: "web-01"},
+		{Name: "api", Environment: "prod", Scheme: "http", Domain: "api.example.edu", Path: "/ready", Cluster: "prod", Instance: "web-01"},
+		{Name: "bad-query", Environment: "prod", Scheme: "https", Domain: "bad.example.edu", Path: "/health?token=secret", Cluster: "prod", Instance: "web-01"},
+		{Name: "bad-comma", Environment: "prod", Scheme: "https", Domain: "comma.example.edu", Path: "/a,b", Cluster: "prod", Instance: "web-01"},
+		{Name: "other-target", Environment: "prod", Scheme: "https", Domain: "other.example.edu", Path: "/", Cluster: "prod", Instance: "web-02"},
+	})
+	seedSites("sys-retired", 0, []inventoryBusinessWebsite{
+		{Name: "retired", Environment: "prod", Scheme: "https", Domain: "retired.example.edu", Path: "/", Cluster: "prod", Instance: "web-01"},
+	})
 
 	tgt := monitorTargetRef{Cluster: "prod", Instance: "web-01"}
 	// Stored system Skills carry the hydrated plugin.yaml manifest; catalog
@@ -1742,15 +1747,18 @@ esac
 func TestWebsiteCatalogInputsAreUncapped(t *testing.T) {
 	store, _ := openMetricTestStore(t)
 	hub := NewGatewayHub(store, GatewayHubOptions{})
+	sites := make([]inventoryBusinessWebsite, 0, 20)
 	for i := 0; i < 20; i++ {
 		name := fmt.Sprintf("site-%02d", i)
-		details := fmt.Sprintf(`{"scheme":"https","domain":"%s.example.edu","path":"/health"}`, name)
-		if _, err := store.db.Exec(
-			`INSERT INTO inventory_resource_catalog(id,kind,cluster,instance,created_by,name,environment,details,identity_key,revision) VALUES(?,'website','prod','web-01','admin',?,'prod',?,?,1)`,
-			"row-"+name, name, details, name,
-		); err != nil {
-			t.Fatalf("seed %s: %v", name, err)
-		}
+		sites = append(sites, inventoryBusinessWebsite{
+			Name: name, Environment: "prod", Scheme: "https", Domain: name + ".example.edu", Path: "/health", Cluster: "prod", Instance: "web-01",
+		})
+	}
+	if _, err := store.db.Exec(
+		`INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision,websites_json) VALUES('sys-many','Many Sites','admin',1,1,?)`,
+		encodeBusinessWebsitesJSON(sites),
+	); err != nil {
+		t.Fatalf("seed websites system: %v", err)
 	}
 	env, counts := hub.resolveCatalogInputsForTarget(context.Background(), "prod", "web-01", []string{"website_urls"})
 	if counts["inspect_urls_count"] != 20 {

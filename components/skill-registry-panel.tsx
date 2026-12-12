@@ -505,8 +505,8 @@ export function SkillRegistryPanel({
         slug
           ? `已将技能包「${slug}」同步至 ${okCount}/${totalCount} 个目标 Agent`
           : targetKey
-            ? `已将全部已启用技能包同步至 ${targetKey}（/root/.agent/skills/）`
-            : `已将全部已启用技能包同步至 ${okCount}/${totalCount} 个目标 Agent（/root/.agent/skills/）`,
+            ? `已将全部已启用技能包同步至 ${targetKey}`
+            : `已将全部已启用技能包同步至 ${okCount}/${totalCount} 个目标 Agent`,
       )
       setAgentRevision((v) => v + 1)
     } catch (err) {
@@ -1346,7 +1346,7 @@ export function SkillRegistryPanel({
                             归属：{sk.owner_name || sk.owner_id} · 附属 {sk.file_count} 文件
                           </span>
                           <span>
-                            驱动 {sk.run_count} 次 · {sk.sha256 ? sk.sha256.slice(0, 8) : "—"}
+                            执行 {sk.run_count} 次
                           </span>
                         </div>
                         <div className="font-mono text-2xs text-muted-foreground">
@@ -1361,14 +1361,6 @@ export function SkillRegistryPanel({
                           >
                             <FlaskConical width={12} height={12} />
                             试跑验证
-                          </Button>
-                          <Button
-                            size="sm"
-                            disabled={busy || !sk.enabled || onlineTargetsCount === 0}
-                            onClick={() => void handleDriveInspection([sk.slug], `技能包「${sk.name}」巡检`)}
-                          >
-                            <Play width={12} height={12} />
-                            {isRunningThis ? "执行中…" : "全量巡检"}
                           </Button>
                           <Button size="sm" disabled={busy || onlineTargetsCount === 0} onClick={() => void handleSync(sk.slug)}>
                             同步

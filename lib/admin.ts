@@ -63,6 +63,8 @@ export interface AdminInstance {
   queued_ops: number
   connected_at?: string
   last_seen?: string
+  mode?: string
+  kubernetes_available?: boolean
   archived?: boolean
   archived_at?: string
   archived_by?: string
@@ -355,6 +357,8 @@ export async function setUserPassword(
 const USER_MUTATION_ERROR_MESSAGES: Record<string, string> = {
   "cannot disable current user": "不能停用当前登录的管理员账号",
   "cannot disable the last active admin": "不能停用最后一位活跃的平台管理员",
+  "cannot demote current user": "不能取消当前登录账号的管理员角色",
+  "cannot demote the last active admin": "不能取消最后一位活跃平台管理员的角色",
   "cannot delete current user": "不能删除当前登录的管理员账号",
   "cannot delete the last active admin": "不能删除最后一位活跃的平台管理员",
   "user owns active credentials": "该用户仍持有未吊销的托管凭据或凭据组，请先吊销或转移后再删除",
@@ -390,6 +394,21 @@ export async function setUserDisabled(
   }
 }
 
+export async function setUserAdmin(
+  s: Session,
+  body: { user_id: string; is_admin: boolean },
+): Promise<{ user_id: string; is_admin: boolean }> {
+  if (s.demo) return (await import("./demo")).demoSetUserAdmin(body)
+  try {
+    return await req<{ user_id: string; is_admin: boolean }>(s, "users", {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    })
+  } catch (err) {
+    mapUserMutationError(err)
+  }
+}
+
 export async function deleteUser(
   s: Session,
   body: { user_id: string },
@@ -406,9 +425,9 @@ export async function deleteUser(
 }
 
 // ---------- 授权 ----------
-export async function listGrants(s: Session, user?: string): Promise<AdminGrant[]> {
-  if (s.demo) return (await import("./demo")).demoListGrants(user)
-  const qs = user ? `?user=${encodeURIComponent(user)}` : ""
+export async function listGrants(s: Session, userId?: string): Promise<AdminGrant[]> {
+  if (s.demo) return (await import("./demo")).demoListGrants(userId)
+  const qs = userId ? `?user_id=${encodeURIComponent(userId)}` : ""
   return (await req<{ grants: AdminGrant[] }>(s, `grants${qs}`)).grants || []
 }
 

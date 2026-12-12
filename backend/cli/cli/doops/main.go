@@ -45,7 +45,9 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 可用命令:
   list        列出已配置的 Gateway target 路由（--status 查询实时在线状态）
   sync        把当前登录能看到的在线 target 补进本机路由；加 --prune [--dry-run] 可清理未在线路由
-  machines    搜索当前登录在 Gateway 可见的机器台账（可按多个标签过滤，JSON 输出）
+  asset       管理 DoOps 控制面资产：业务系统与网站探活入口（system）、资源目录（catalog），支持 --dry-run 与回读验证
+  machines    查看或维护 Gateway 机器台账（列表、详情、更新、受审计删除、受管 SSH 凭据绑定，JSON 输出）
+  monitor     查看监控概览与失败检查项（overview/runs）、触发复检、管理定时巡检计划（schedule）与告警规则（rule）
   targets     查看 Gateway 操作状态；--admission 回读 do-agent 内部名额与队列
   capabilities 检查 target Agent 的协议能力
   exec        在目标 Agent 进程目录执行 Shell 命令；工作目录请显式 cd（--raw/--quiet 纯输出模式）
@@ -184,6 +186,16 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 
 	case "task":
 		os.Exit(runTaskCommand(cmdArgs, servers, configErr, os.Stdout))
+	case "asset":
+		if err := runAssetCommand(cmdArgs, servers, configErr, os.Stdout); err != nil {
+			fmt.Printf("Error: %v\n", err)
+			os.Exit(1)
+		}
+	case "monitor":
+		if err := runMonitorCommand(cmdArgs, servers, configErr, os.Stdout); err != nil {
+			fmt.Printf("Error: %v\n", err)
+			os.Exit(1)
+		}
 	case "machines":
 		if err := runMachines(cmdArgs, servers, configErr, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)

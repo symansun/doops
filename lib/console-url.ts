@@ -59,8 +59,8 @@ const VALID_ADMIN_TABS = new Set<string>(ADMIN_TABS.map((item) => item.id))
 export const DEFAULT_ADMIN_TAB: AdminTab = "instances"
 const VALID_ASSET_AREAS = new Set<AssetArea>(["machines", "clusters", "systems"])
 const VALID_OBSERVABILITY_AREAS = new Set<ObservabilityArea>(["situation", "monitor", "board"])
-const VALID_EXTENSION_AREAS = new Set<ExtensionArea>(["apps", "plugins"])
-const VALID_PLUGIN_SUBS = new Set<PluginCenterSubTab>(["scenarios", "skills", "mcp"])
+const VALID_EXTENSION_AREAS = new Set<string>(["apps", "plugins"])
+const VALID_PLUGIN_SUBS = new Set<PluginCenterSubTab>(["apps", "scenarios", "skills", "mcp"])
 const VALID_MONITOR_SUBS = new Set<ResourceMonitorSubTab>(["fleet", "target"])
 const VALID_MONITOR_PANELS = new Set<TargetMonitorPanel>(["series", "skill"])
 const VALID_SITUATION_SUBS = new Set<SituationSubTab>(["dashboard", "topology"])
@@ -84,7 +84,7 @@ export const DEFAULT_CONSOLE_ROUTE: ConsoleRouteState = {
   tab: "overview",
   assetPage: { section: "machines" },
   observabilityPage: { section: "board" },
-  extensionPage: { section: "apps" },
+  extensionPage: { section: "plugins" },
   deploySection: "onboard",
   catalogKind: "database",
 }
@@ -123,13 +123,17 @@ function parseObservabilityPage(params: URLSearchParams, area: ObservabilityArea
   return SAFE_ID.test(clusterId) ? { section: "board", clusterId } : { section: "board" }
 }
 
-function parseExtensionPage(params: URLSearchParams, area: ExtensionArea): ExtensionPage {
+function parseExtensionPage(params: URLSearchParams, area: string, legacyAssetsRoute = false): ExtensionPage {
   if (area === "apps") {
-    return { section: "apps" }
+    return { section: "plugins" }
   }
   const rawSub = params.get("sub") as PluginCenterSubTab | null
   const sub: PluginCenterSubTab | undefined =
-    rawSub && VALID_PLUGIN_SUBS.has(rawSub) ? rawSub : undefined
+    rawSub && VALID_PLUGIN_SUBS.has(rawSub)
+      ? (rawSub === "apps" ? undefined : rawSub)
+      : legacyAssetsRoute
+        ? "scenarios"
+        : undefined
   const slug = params.get("skill") ?? ""
   return {
     section: "plugins",
@@ -176,7 +180,7 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
       : "overview"
   let assetPage: AssetPage = { section: "machines" }
   let observabilityPage: ObservabilityPage = { section: "board" }
-  let extensionPage: ExtensionPage = { section: "apps" }
+  let extensionPage: ExtensionPage = { section: "plugins" }
   let tasksSub: AutomationSubTab | undefined
   let tasksRunId: string | undefined
 
@@ -190,6 +194,9 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
   } else if (rawView === "mcp") {
     view = "extensions"
     extensionPage = { section: "plugins", sub: "mcp" }
+  } else if (rawView === "catalog" && rawKind === "website") {
+    view = "assets"
+    assetPage = { section: "systems" }
   } else if (view === "console") {
     // Normalize legacy target tabs consolidated into Agent 概览 and 机器资源.
     if (tab === "assets") {
@@ -213,9 +220,9 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
     if (VALID_OBSERVABILITY_AREAS.has(rawArea as ObservabilityArea)) {
       view = "observability"
       observabilityPage = parseObservabilityPage(params, rawArea as ObservabilityArea)
-    } else if (VALID_EXTENSION_AREAS.has(rawArea as ExtensionArea)) {
+    } else if (VALID_EXTENSION_AREAS.has(rawArea)) {
       view = "extensions"
-      extensionPage = parseExtensionPage(params, rawArea as ExtensionArea)
+      extensionPage = parseExtensionPage(params, rawArea, rawArea === "plugins" && !params.get("sub"))
     } else if (rawArea === "skills") {
       view = "extensions"
       const slug = params.get("skill") ?? ""
@@ -245,9 +252,7 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
       : "board"
     observabilityPage = parseObservabilityPage(params, area)
   } else if (view === "extensions") {
-    const area: ExtensionArea = VALID_EXTENSION_AREAS.has(rawArea as ExtensionArea)
-      ? (rawArea as ExtensionArea)
-      : "apps"
+    const area = VALID_EXTENSION_AREAS.has(rawArea) ? rawArea : "plugins"
     extensionPage = parseExtensionPage(params, area)
   }
 
@@ -404,14 +409,11 @@ export function buildConsoleSearch(currentSearch: string, state: ConsoleRouteSta
     }
   } else if (state.view === "extensions") {
     next.set("view", "extensions")
-    next.set("area", state.extensionPage.section)
-    if (state.extensionPage.section === "plugins") {
-      if (state.extensionPage.sub && state.extensionPage.sub !== "scenarios") {
-        next.set("sub", state.extensionPage.sub)
-      }
-      if (state.extensionPage.sub === "skills" && state.extensionPage.slug) {
-        next.set("skill", state.extensionPage.slug)
-      }
+    if (state.extensionPage.sub && state.extensionPage.sub !== "apps") {
+      next.set("sub", state.extensionPage.sub)
+    }
+    if (state.extensionPage.sub === "skills" && state.extensionPage.slug) {
+      next.set("skill", state.extensionPage.slug)
     }
   }
 

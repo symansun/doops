@@ -73,7 +73,7 @@ func TestAssetCoverageFreezeAndReauthorizeHTTP(t *testing.T) {
 	post(f.admin, empty, 409)
 	f.exec(t, `INSERT INTO inventory_machines(asset_id,name,kind,cluster,instance,active) VALUES ('M1','Host-Private','physical','ops','private',1),('M2','=SUM(1)','vm','ops','work',1),('M3','offline server','physical','ops','work',1),('M4','unbound','physical','','',1),('MR','retired','physical','','',0); UPDATE inventory_machines SET host_asset_id='M1' WHERE asset_id='M2'`)
 	f.exec(t, `INSERT INTO cluster_inventory_sources(cluster,instance,asset_id,name,verified_at,verified_by,scope) VALUES ('ops','work','C1','cluster','2025-01-01T00:00:00Z','admin','list_namespaces'),('ops','private','C1','cluster','2025-01-01T00:00:00Z','admin','list_namespaces'); INSERT INTO inventory_node_links VALUES ('ops','work','node-a','M2'),('ops','private','hidden-node','M2'),('ops','private','hidden-node-b','M3')`)
-	f.exec(t, `INSERT INTO inventory_business_systems VALUES ('B1','system','Team',1,1),('B2','missing','Team',1,1),('B3','retired business','Team',0,1); INSERT INTO inventory_business_deployments VALUES ('B1','ops','private','ns','private-app','','2025-01-01T00:00:00Z','admin'),('B1','ops','work','ns','public-app','','2025-01-01T00:00:00Z','admin')`)
+	f.exec(t, `INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision) VALUES ('B1','system','Team',1,1),('B2','missing','Team',1,1),('B3','retired business','Team',0,1); INSERT INTO inventory_business_deployments VALUES ('B1','ops','private','ns','private-app','','2025-01-01T00:00:00Z','admin'),('B1','ops','work','ns','public-app','','2025-01-01T00:00:00Z','admin')`)
 	const freeze = `{"action":"freeze","baseline_id":"nov","verified_hosts":[{"machine_id":"M2","host_id":"M1","revision":1}]}`
 	live := coverageDecoded(t, get(f.admin, "?baseline_id=live"))
 	if live.Metrics["machines"].Covered != 2 {
@@ -150,7 +150,7 @@ func TestAssetCoverageDoubleThresholdHTTP(t *testing.T) {
 	for i := 1; i <= 5; i++ {
 		id := fmt.Sprint(i)
 		f.exec(t, `INSERT INTO inventory_machines(asset_id,name,kind,cluster,instance) VALUES(?,?,'physical','ops','a')`, id, id)
-		f.exec(t, `INSERT INTO inventory_business_systems VALUES(?,?,'team',1,1)`, id, id)
+		f.exec(t, `INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision) VALUES(?,?,'team',1,1)`, id, id)
 		if i < 5 {
 			f.exec(t, `INSERT INTO inventory_node_links VALUES('ops','a',?,?)`, "node-"+id, id)
 			f.exec(t, `INSERT INTO inventory_business_deployments VALUES(?,'ops','a','ns',?,'','2025-01-01T00:00:00Z','admin')`, id, "app-"+id)

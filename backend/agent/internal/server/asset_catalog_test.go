@@ -166,6 +166,17 @@ func TestCatalogBusinessWorkflows(t *testing.T) {
 	}
 	call(f.user, "catalog", map[string]any{"kind": "repository", "op": "delete", "id": repoID, "revision": 1}, 200)
 	call(f.user, "catalog", map[string]any{"kind": "repository", "op": "delete", "id": pubID, "revision": 1}, 200)
+
+	// Retired website catalog kind must fail cleanly with 400 catalog_website_retired on both GET and POST.
+	if body := call(f.admin, "catalog?kind=website", nil, 400); !strings.Contains(body, "catalog_website_retired") {
+		t.Fatalf("GET ?kind=website = %s, want catalog_website_retired", body)
+	}
+	if body := call(f.admin, "catalog", map[string]any{
+		"kind": "website", "op": "create", "name": "legacy-portal",
+		"details": map[string]string{"scheme": "https", "domain": "portal.example.test", "path": "/"},
+	}, 400); !strings.Contains(body, "catalog_website_retired") {
+		t.Fatalf("POST kind=website = %s, want catalog_website_retired", body)
+	}
 }
 
 func TestCatalogDynamicAttributesStayBoundedAndRoundTrip(t *testing.T) {

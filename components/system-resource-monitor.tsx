@@ -653,7 +653,7 @@ export function SystemResourceMonitor({
   async function collectSSHMachinesNow(machineIds: string[]) {
     if (!machineIds.length || sshCollectingIds.length > 0) return
     if (!hostInspectionSkillSlug) {
-      setActionError("未找到可用的主机巡检能力包，请先在「插件配置 → 技能包」启用主机巡检 Skill。")
+      setActionError("未找到可用的主机巡检能力包，请先在「插件中心 → 技能包 (Skills)」启用主机巡检 Skill。")
       return
     }
     setSshCollectingIds(machineIds)

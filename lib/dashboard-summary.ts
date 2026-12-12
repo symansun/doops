@@ -29,6 +29,7 @@ export interface AssetDashboardCluster {
 export interface AssetDashboardSummary {
   machines: number
   systems: number
+  websites?: number
   clusters: AssetDashboardCluster[]
   unassigned: { asset_id: string; name: string }[]
 }

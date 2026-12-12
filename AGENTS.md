@@ -45,6 +45,7 @@ Each topic has one authoritative document. Expand a rule only there; elsewhere, 
 | External API | `backend/docs/DOOPS_API_GUIDE.md` |
 | Installation and onboarding | `backend/docs/CLUSTER_INSTALL_GUIDE.md` |
 | Day-to-day commands | `backend/docs/DOOPS_USAGE_GUIDE.md` |
+| Control-plane asset & monitoring maintenance (CLI, Skill, AI Plan) | `backend/docs/ASSET_MAINTENANCE_GUIDE.md` |
 | Web console behavior | `backend/docs/DOOPS_WEBUI.md` |
 | Web frontend UI framework & design standards | `DESIGN.md` |
 | Model settings | `backend/docs/MODEL_STANDARDS.md` |

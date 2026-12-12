@@ -28,7 +28,7 @@
 
 若数据库文件损坏或资产表在运行期被人为删除，台账接口仍会 fail-closed 返回 `503`（例如 `machine_inventory_unavailable`）；变更前建议做好数据库备份，回滚时需评估备份时点之后的资产写入。
 
-`GET /v1/assets/catalog?kind=database|website|image` 返回当前可见的 `records`。POST 的 `op=create/update/delete` 分别创建、修改、移除台账元数据，更新及移除需传 `id` 与 `revision`。`details` 按类型分别为 `engine,host,port,database`、`scheme,domain,path`、`registry,repository,version`，动态插件目录字段通过 `attributes` 返回。目录字段仅允许受声明 Schema 或属性键规则约束的非敏感 JSON 值，拒绝内联凭据、敏感字段名、过深嵌套和超大载荷，不接收认证材料。历史平面 `details` JSON 仍可读取，动态字符串属性为兼容旧客户端会同时出现在 `details` 和 `attributes`。未绑定目标只对创建者可见，绑定后按目标授权共享；同一范围内不可重复登记相同资源标识。
+`GET /v1/assets/catalog?kind=database|image|repository` 返回当前可见的 `records`。历史 `kind=website` 目录已彻底收敛至 `systems.websites[]`，请求 `kind=website` 返回 `400 catalog_website_retired`（启动迁移 `migrate-catalog-websites` 幂等迁移历史 `website` 目录记录至对应或新建业务系统并清理旧目录行）。POST 的 `op=create/update/delete` 分别创建、修改、移除台账元数据，更新及移除需传 `id` 与 `revision`。`details` 按类型分别为 `engine,host,port,database`、`registry,repository,version`、`provider,url,default_branch,credential_ref`，动态插件目录字段通过 `attributes` 返回。目录字段仅允许受声明 Schema 或属性键规则约束的非敏感 JSON 值，拒绝内联凭据、敏感字段名、过深嵌套和超大载荷，不接收认证材料。历史平面 `details` JSON 仍可读取，动态字符串属性为兼容旧客户端会同时出现在 `details` 和 `attributes`。未绑定目标只对创建者可见，绑定后按目标授权共享；同一范围内不可重复登记相同资源标识。
 
 `GET /v1/assets/cluster-profiles` 返回可见集群基本资料；POST 接受 `create/update/delete/unlink`。待接入资料确认关联使用集群接口 `action=attach`，要求是创建者、具有对应目标授权且来源尚未纳管，仍执行现场验证。删除已纳管的资料须先解除来源关联。
 
@@ -43,8 +43,8 @@
 | `GET /v1/assets/clusters` | `clusters` 按可见来源返回集群编号、来源目标及 `namespaces`。同一资产编号可以有多个已验证来源，每个来源维护自己的观测范围。 |
 | `POST /v1/assets/clusters` | `action=discover/import`，指定 `cluster`、`instance`。保存时须提供 `asset_id`、`name`。提供 `namespace` 将在该空间验证 `list pods`，省略时读取 Namespace 列表。保存由管理员执行。 |
 | `GET/POST /v1/assets/node-links` | 读取可见 Node 与机器的手工映射；管理员提交 `action=bind/unbind` 和 `asset_id`、`cluster`、`instance`、`node_name`、`machine_id`。解绑只解除台账关系。 |
-| `GET /v1/assets/dashboard` | 一个读取快照返回 `machines`、`systems`、`clusters` 和 `unassigned`。每个集群按 `asset_id` 合并可见来源，分别去重命名空间、关联机器与在役系统。 |
-| `GET/POST /v1/assets/systems` | 获取 `systems` 及其可见 `deployments`。管理员以 `create/update` 提交 `system`，更新另传 `expected_revision`。部署关系标明来源目标、命名空间、应用和可选数据库。 |
+| `GET /v1/assets/dashboard` | 一个读取快照返回 `machines`、`systems`、`websites`（在役系统名下网站入口总数）、`clusters` 和 `unassigned`。每个集群按 `asset_id` 合并可见来源，分别去重命名空间、关联机器与在役系统。 |
+| `GET/POST /v1/assets/systems` | 获取 `systems` 及其可见 `deployments` 与 `websites`（普通用户按目标授权过滤部署与关联网站）。管理员以 `action=create/update/delete` 管理业务系统，更新与删除另传 `expected_revision`；部署关系标明来源目标、命名空间、应用和可选数据库，网站入口标明名称、环境、协议、域名、路径和可选绑定目标。 |
 | `GET/POST /v1/assets/topology` | GET 返回可见节点、关系及来源证据，`cluster_id` 限定到台账中的稳定集群编号。POST `collect` 在已纳管命名空间读取工作负载及 Pod 的运行关系。管理员用 `bind/unbind` 维护已登记应用与工作负载 UID 的关联，写入时核对来源与快照版本。 |
 | `GET/POST /v1/assets/machine-diagnostics` | 按机器 `asset_id` 和绑定的 `cluster/instance` 读取主机采样，可用 `range` 和 `to_ms` 限定时窗。主机指纹、采样来源与时间共同标识证据；数据不足时界面显示具体缺口。POST `bind` 以管理员独立核对的指纹完成首次试采和绑定，`refresh` 沿被授权来源的 Agent 反向通道刷新。 |
 | `GET/POST /v1/assets/coverage` | `baseline_id=live` 预览当前台账，省略时读取最近冻结版本。`kind=machines/systems/all`、`status=covered/gap/all` 可筛选明细，`format=csv` 下载。`summary=1` 单独使用时仅返回看板摘要。管理员提交 `action=freeze` 与唯一 `baseline_id` 冻结，或以 `set_machine_active`、`machine_id`、`active`、`expected_revision` 调整机器服役状态。旧版本仍按读取者当前授权筛选。 |
@@ -770,11 +770,11 @@ Service 地址和端口的 TCP 连接成功，`endpoint_unavailable` 表示地�
 | :--- | :--- |
 | `system/<asset_id>` | 只要业务系统部署在该 `cluster/instance`（`inventory_business_deployments`），或管理员将其分配给该目标，就进入清单；同一系统跨多个 namespace 只列一次。部署关联只说明台账归属。 |
 | `machine/<asset_id>` | 目标直接关联或分配的普通机器只显示登记事实。原生 Linux 上，只有该目标已有诊断绑定且宿主指纹与现场指纹相符时，才能核验机器。 |
-| `site/<id>` | 同一目标内，一条 `website` 目录登记与一个可识别的 DoWeb 受管站点按域名匹配时，使用目录 ID，核验范围限于域名。协议、路径仍须单独核验。同域登记或观测有歧义时，登记项保持未核验，现场条目保留为发现事实。 |
+| `site/<id>` | 同一目标内，在役业务系统 `websites[]` 项与一个可识别的 DoWeb 受管站点按域名匹配时，使用业务系统网站派生稳定 ID，核验范围限于域名。协议、路径仍须单独核验。同域登记或观测有歧义时，登记项保持未核验，现场条目保留为发现事实。 |
 | `database/<id>` | 同一目标内，用引擎、主机、端口和库名匹配唯一的目录登记与数据库候选，匹配后使用目录 ID。`PostgreSQL` 与 `postgres` 统一处理，Kubernetes Service 的 `.svc` 与 `.svc.cluster.local` 地址可匹配。任一身份字段缺失、端口不同或匹配有歧义时，目录项保持未核验。 |
 | `credential/<name>` | 只展示本目标有效绑定的凭据。`name` 保留原名，`ref` 将名称编码为一个路径段，例如 `ops db` 对应 `credential/ops%20db`。结构化凭据参数传原名，命令、提示词和审计使用返回的 `ref`。同一凭据的 `uses` 去重并排序，同目标的不同凭据重名时合为一条冲突记录。 |
 
-显式 `register` 复核管理员的台账导入权限、当前连接和最新观测身份，只写 `cluster_inventory_sources` 或 `cluster_inventory_namespaces`。先登记 `cluster/current`，再登记同一已核验集群的 `namespace/<cluster>/<name>`，以响应给出的 `ref` 为准。站点、数据库仅有观测时分别使用 `site/observed/<site_id>` 和 `database/observed/<namespace>:<service>:<engine>`；这些条目没有一键登记动作。要建台账，到网站目录填写名称、协议、域名和路径，或到数据库目录填写名称、引擎、主机、端口和库名。机器、容器、业务系统、镜像和凭据仍由各自的管理入口维护。
+显式 `register` 复核管理员的台账导入权限、当前连接和最新观测身份，只写 `cluster_inventory_sources` 或 `cluster_inventory_namespaces`。先登记 `cluster/current`，再登记同一已核验集群的 `namespace/<cluster>/<name>`，以响应给出的 `ref` 为准。站点、数据库仅有观测时分别使用 `site/observed/<site_id>` 和 `database/observed/<namespace>:<service>:<engine>`；这些条目没有一键登记动作。要建台账，到「业务系统」为系统登记网站入口（填写名称、协议、域名和路径），或到数据库目录填写名称、引擎、主机、端口和库名。机器、容器、业务系统、镜像和凭据仍由各自的管理入口维护。
 
 例如，离线时请求刷新会得到 HTTP 409，正文为 `{"error":"target_manifest_agent_offline","code":"target_manifest_agent_offline","message":"当前 Agent 无法同步资源。"}`。认证失败沿用 Gateway 认证错误结构。
 

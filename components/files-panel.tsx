@@ -1280,7 +1280,7 @@ export function FilesPanel({
                 <FileIcon width={28} height={28} />
                 <p className="text-pretty px-6 text-center text-sm">从左侧选择文件打开编辑，或用上方「上传文件/上传文件夹」选取</p>
                 <p className="px-6 text-center text-xs">也可以把文件或文件夹直接拖进本页，落到当前目录</p>
-                <p className="px-6 text-center text-xs">小文本走 file_write 一键上传 · 64 MiB 内自动分块校验上传 · 更大文件/目录请复制 doops push 命令</p>
+                <p className="px-6 text-center text-xs">支持单文件/文件夹上传（单文件最大 64 MiB），更大目录请复制 doops push 命令同步</p>
               </div>
             )}
           </div>

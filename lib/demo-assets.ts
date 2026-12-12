@@ -199,7 +199,27 @@ const demoNodeLinks = [
   { asset_id: "k8s-staging", cluster: "staging", instance: "db-01", node_name: "stg-node-01", machine_id: "vm-db-01", source: "manual" as const },
 ]
 
-const demoSystems = [
+type DemoWebsite = {
+  name: string
+  environment?: string
+  scheme: "https" | "http"
+  domain: string
+  path: string
+  cluster?: string
+  instance?: string
+}
+
+type DemoSystem = {
+  asset_id: string
+  name: string
+  owner: string
+  active: boolean
+  revision: number
+  deployments: { cluster: string; instance: string; namespace: string; application: string; database: string; verified_at: string }[]
+  websites: DemoWebsite[]
+}
+
+const demoSystems: DemoSystem[] = [
   {
     asset_id: "sys-edu-portal",
     name: "全校教务管理系统",
@@ -209,6 +229,10 @@ const demoSystems = [
     deployments: [
       { cluster: "prod-cn", instance: "web-02", namespace: "apps", application: "edu-portal", database: "pg-main-01", verified_at: isoAgo(20) },
       { cluster: "prod-cn", instance: "web-01", namespace: "apps", application: "nginx-gateway", database: "", verified_at: isoAgo(20) },
+    ],
+    websites: [
+      { name: "教务门户官网", environment: "生产", scheme: "https", domain: "portal.edu.example", path: "/", cluster: "prod-cn", instance: "web-01" },
+      { name: "统一数据开放网关", environment: "生产", scheme: "https", domain: "api.edu.example", path: "/healthz", cluster: "prod-cn", instance: "web-01" },
     ],
   },
   {
@@ -220,6 +244,9 @@ const demoSystems = [
     deployments: [
       { cluster: "prod-cn", instance: "web-02", namespace: "auth", application: "sso-gateway", database: "pg-main-01", verified_at: isoAgo(45) },
     ],
+    websites: [
+      { name: "统一身份认证入口", environment: "生产", scheme: "https", domain: "auth.edu.example", path: "/login", cluster: "prod-cn", instance: "web-02" },
+    ],
   },
   {
     asset_id: "sys-music-room",
@@ -230,6 +257,7 @@ const demoSystems = [
     deployments: [
       { cluster: "prod-cn", instance: "web-01", namespace: "apps", application: "music-room-media", database: "mysql-edu-01", verified_at: isoAgo(18) },
     ],
+    websites: [],
   },
   {
     asset_id: "sys-ai-compute",
@@ -240,6 +268,7 @@ const demoSystems = [
     deployments: [
       { cluster: "prod-cn", instance: "web-02", namespace: "batch", application: "gpu-trainer", database: "pg-main-01", verified_at: isoAgo(15) },
     ],
+    websites: [],
   },
   {
     asset_id: "sys-fin-reimburse",
@@ -249,6 +278,9 @@ const demoSystems = [
     revision: 1,
     deployments: [
       { cluster: "staging", instance: "db-01", namespace: "staging-apps", application: "fin-api", database: "pg-fin-01", verified_at: isoAgo(60) },
+    ],
+    websites: [
+      { name: "财务报销内网入口", environment: "预发", scheme: "https", domain: "fin-stg.edu.example", path: "/" },
     ],
   },
 ]
@@ -282,36 +314,6 @@ const demoCatalogRows = [
     cluster: "staging",
     instance: "db-01",
     details: { engine: "PostgreSQL", host: "10.0.2.21", port: "5432", database: "finance_stg" },
-    revision: 1,
-  },
-  {
-    id: "web-edu-portal",
-    kind: "website" as const,
-    name: "教务门户官网",
-    environment: "生产",
-    cluster: "prod-cn",
-    instance: "web-01",
-    details: { scheme: "https", domain: "portal.edu.example", path: "/" },
-    revision: 3,
-  },
-  {
-    id: "web-sso-auth",
-    kind: "website" as const,
-    name: "统一身份认证入口",
-    environment: "生产",
-    cluster: "prod-cn",
-    instance: "web-02",
-    details: { scheme: "https", domain: "auth.edu.example", path: "/login" },
-    revision: 2,
-  },
-  {
-    id: "web-api-gw",
-    kind: "website" as const,
-    name: "统一数据开放网关",
-    environment: "生产",
-    cluster: "prod-cn",
-    instance: "web-01",
-    details: { scheme: "https", domain: "api.edu.example", path: "/healthz" },
     revision: 1,
   },
   {
@@ -624,12 +626,95 @@ export async function demoAssetRequest(kind: AssetEndpoint, body?: object, query
       return { profiles: demoClusterProfiles }
     case "node-links":
       return { links: demoNodeLinks }
-    case "systems":
+    case "systems": {
+      const b = body as Record<string, unknown> | undefined
+      const isUserRole =
+        typeof window !== "undefined" &&
+        new URLSearchParams(window.location.search).get("role") === "user"
+      if (b?.action) {
+        if (isUserRole) {
+          throw new Error("仅平台管理员可编辑或删除业务系统")
+        }
+        if (b.action === "delete") {
+          const assetId = String(b.asset_id || "")
+          const idx = demoSystems.findIndex((s) => s.asset_id === assetId)
+          if (idx < 0) throw new Error("未找到对应业务系统")
+          demoSystems.splice(idx, 1)
+          return { asset_id: assetId, deleted: true }
+        }
+        const sysInput = (b.system ?? {}) as Partial<DemoSystem>
+        const nextWebsites: DemoWebsite[] = Array.isArray(sysInput.websites)
+          ? sysInput.websites.map((w) => ({
+              name: String(w.name || ""),
+              environment: w.environment ? String(w.environment) : "",
+              scheme: w.scheme === "http" ? "http" : "https",
+              domain: String(w.domain || ""),
+              path: String(w.path || "/"),
+              cluster: w.cluster ? String(w.cluster) : "",
+              instance: w.instance ? String(w.instance) : "",
+            }))
+          : []
+        const nextDeployments = Array.isArray(sysInput.deployments)
+          ? sysInput.deployments.map((d) => ({
+              cluster: String(d.cluster || ""),
+              instance: String(d.instance || ""),
+              namespace: String(d.namespace || ""),
+              application: String(d.application || ""),
+              database: String(d.database || ""),
+              verified_at: isoAgo(0),
+            }))
+          : []
+        if (b.action === "create") {
+          const created: DemoSystem = {
+            asset_id: String(sysInput.asset_id || `sys-demo-${Date.now()}`),
+            name: String(sysInput.name || "新建业务系统"),
+            owner: String(sysInput.owner || "演示负责人"),
+            active: sysInput.active !== false,
+            revision: 1,
+            deployments: nextDeployments,
+            websites: nextWebsites,
+          }
+          demoSystems.push(created)
+          return { asset_id: created.asset_id, revision: created.revision }
+        }
+        if (b.action === "update") {
+          const idx = demoSystems.findIndex((s) => s.asset_id === sysInput.asset_id)
+          if (idx >= 0) {
+            demoSystems[idx] = {
+              ...demoSystems[idx],
+              name: String(sysInput.name ?? demoSystems[idx].name),
+              owner: String(sysInput.owner ?? demoSystems[idx].owner),
+              active: sysInput.active ?? demoSystems[idx].active,
+              deployments: nextDeployments,
+              websites: nextWebsites,
+              revision: demoSystems[idx].revision + 1,
+            }
+            return { asset_id: demoSystems[idx].asset_id, revision: demoSystems[idx].revision }
+          }
+        }
+      }
+      if (isUserRole) {
+        const permitted = (cluster?: string, instance?: string) =>
+          Boolean(cluster && instance && !(cluster === "staging" && instance === "db-01"))
+        return {
+          systems: demoSystems
+            .map((s) => ({
+              ...s,
+              deployments: s.deployments.filter((d) => permitted(d.cluster, d.instance)),
+              websites: s.websites.filter((w) => permitted(w.cluster, w.instance)),
+            }))
+            .filter((s) => s.deployments.length > 0 || s.websites.length > 0),
+        }
+      }
       return { systems: demoSystems }
+    }
     case "dashboard":
       return {
         machines: demoMachines.length,
         systems: demoSystems.filter((s) => s.active).length,
+        websites: demoSystems
+          .filter((s) => s.active)
+          .reduce((sum, s) => sum + s.websites.length, 0),
         clusters: demoClusters.map((c) => ({
           asset_id: c.asset_id,
           name: c.name,
@@ -653,10 +738,14 @@ export async function demoAssetRequest(kind: AssetEndpoint, body?: object, query
       return buildDemoDiagnostics(query)
     case "catalog": {
       const b = body as Record<string, unknown> | undefined
+      const reqKind = String((b?.kind ?? query?.get("kind")) || "")
+      if (reqKind === "website") {
+        throw new Error("catalog_website_retired: 网站资产已并入业务系统，请前往业务系统管理")
+      }
       if (b?.op === "create") {
         const created = {
           id: String(b.id || `cat-demo-${Date.now()}`),
-          kind: String(b.kind || "website"),
+          kind: String(b.kind || "database"),
           name: String(b.name || "新建资产"),
           environment: String(b.environment || ""),
           cluster: String(b.cluster || ""),

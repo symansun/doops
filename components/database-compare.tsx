@@ -470,7 +470,7 @@ export function DatabaseCompare({
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-muted-foreground">
-            离线/空隙环境可先在隔离机运行 <code className="rounded bg-muted px-1 py-0.5 font-mono text-foreground">doops sql --target &lt;节点&gt; --mode inspect --out snapshot.json</code> 导出快照后上传对比。
+            离线/隔离环境可先在隔离机运行 <code className="rounded bg-muted px-1 py-0.5 font-mono text-foreground">doops sql --target &lt;节点&gt; --mode inspect --out snapshot.json</code> 导出快照后上传对比。
           </p>
           <Button type="button" variant="primary" disabled={running} onClick={() => void runCompare()}>
             {running ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <GitCompareArrows className="size-4" aria-hidden="true" />}
@@ -920,7 +920,7 @@ function EndpointCard({
               <Input
                 scale="sm"
                 disabled={disabled}
-                placeholder="例如：zhiyong"
+                placeholder="例如：orders"
                 value={draft.database}
                 onChange={(e) => onChange({ ...draft, database: e.target.value })}
               />

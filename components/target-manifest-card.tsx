@@ -173,9 +173,6 @@ export function TargetManifestCard({ target, mode = "full", onAskResource }: Tar
               {summary.byState.lost + summary.byState.conflict > 0 && (
                 <Badge variant="danger">异常 {summary.byState.lost + summary.byState.conflict}</Badge>
               )}
-              <p className="basis-full text-xs text-muted-foreground">
-                资源清单用于查看 Agent 现场发现与平台登记的同步状态。现场发现的资源可在此登记为资产。
-              </p>
             </div>
           )}
           {(mode === "full" || expanded) && resources.length > 0 && (
@@ -253,7 +250,7 @@ function ManifestRow({ resource, disabled, online, registering, onRegister, onAs
       )}
       {resource.state === "discovered" && resource.can_register && (
         <Button size="sm" disabled={disabled} onClick={onRegister} aria-label={`${registering ? "正在登记" : "登记"} ${resource.name}`}>
-          {registering ? "正在登记…" : resource.kind === "site" || resource.kind === "database" ? "去资源目录登记" : "登记为资产"}
+          {registering ? "正在登记…" : "登记为资产"}
         </Button>
       )}
     </li>

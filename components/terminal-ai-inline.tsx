@@ -119,7 +119,7 @@ export function TerminalAiInline({
   }
 
   return (
-    <div className="shrink-0 space-y-1.5 border-t border-white/10 bg-card px-3 py-2 text-xs text-foreground/95">
+    <div className="shrink-0 space-y-1.5 border-t border-border bg-card px-3 py-2 text-xs text-foreground/95">
       {aiState.status === "loading" && (
         <div
           data-testid="terminal-ai-loading"
@@ -248,7 +248,7 @@ export function TerminalAiInline({
                 return (
                   <div
                     key={sug.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded bg-black/35 px-2.5 py-1.5"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded bg-muted/40 px-2.5 py-1.5"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -389,7 +389,7 @@ export function TerminalAiInline({
           </div>
 
           {showPreview && contextPreview && (
-            <pre className="max-h-32 overflow-auto rounded border border-white/10 bg-black/40 p-2 font-mono text-2xs text-foreground/85 whitespace-pre-wrap break-all">
+            <pre className="max-h-32 overflow-auto rounded border border-border bg-muted/40 p-2 font-mono text-2xs text-foreground/85 whitespace-pre-wrap break-all">
               {contextPreview.prompt}
             </pre>
           )}
@@ -423,7 +423,7 @@ export function TerminalAiInline({
                     ? "输入排查任务（Enter 派给 AI 执行 · ⌘↵ 仅提示命令）"
                     : "输入问题（Enter 提示命令 · ⌘↵ 派给 AI 执行）"
               }
-              className="min-h-8 flex-1 resize-none border-white/15 bg-black/40 text-xs text-foreground placeholder:text-muted-foreground/80"
+              className="min-h-8 flex-1 resize-none border-border bg-background text-xs text-foreground placeholder:text-muted-foreground/80"
             />
             <Button
               type="button"

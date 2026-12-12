@@ -278,6 +278,9 @@ func gatewayMySQLPrepareRuntimeSchema(ctx context.Context, store *GatewayStore) 
 	if _, err := gatewayMySQLEnsureInventoryMachineColumns(ctx, db); err != nil {
 		return err
 	}
+	if _, err := gatewayMySQLEnsureBusinessSystemColumns(ctx, db); err != nil {
+		return err
+	}
 	if _, err := gatewayMySQLEnsurePluginTables(ctx, db); err != nil {
 		return err
 	}

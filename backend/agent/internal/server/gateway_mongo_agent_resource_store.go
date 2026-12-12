@@ -95,10 +95,11 @@ type mongoMachineDiagnosticBindingRecord struct {
 }
 
 type mongoBusinessSystemRecord struct {
-	AssetID string `bson:"asset_id"`
-	Name    string `bson:"name"`
-	Owner   string `bson:"owner"`
-	Active  bool   `bson:"active"`
+	AssetID  string                     `bson:"asset_id"`
+	Name     string                     `bson:"name"`
+	Owner    string                     `bson:"owner"`
+	Active   bool                       `bson:"active"`
+	Websites []inventoryBusinessWebsite `bson:"websites,omitempty"`
 }
 
 type mongoBusinessDeploymentRecord struct {
@@ -662,6 +663,7 @@ func (s *MongoGatewayStore) declaredAgentResourcesMongo(ctx context.Context, clu
 	}
 
 	systemMeta := map[string]mongoBusinessSystemRecord{}
+	siteLinks := []mongoBusinessSiteLink{}
 	if sCursor, err := assets.Find(ctx, bson.D{{Key: "kind", Value: "inventory_business_system"}}); err != nil {
 		return nil, err
 	} else {
@@ -673,7 +675,13 @@ func (s *MongoGatewayStore) declaredAgentResourcesMongo(ctx context.Context, clu
 				_ = sCursor.Close(ctx)
 				return nil, err
 			}
-			if !deployedSystems[doc.System.AssetID] && !linkedSystems[doc.System.AssetID] {
+			var matchingSites []inventoryBusinessWebsite
+			for _, w := range doc.System.Websites {
+				if strings.TrimSpace(w.Cluster) == cluster && strings.TrimSpace(w.Instance) == instance {
+					matchingSites = append(matchingSites, w)
+				}
+			}
+			if !deployedSystems[doc.System.AssetID] && !linkedSystems[doc.System.AssetID] && len(matchingSites) == 0 {
 				continue
 			}
 			systemMeta[doc.System.AssetID] = doc.System
@@ -686,6 +694,28 @@ func (s *MongoGatewayStore) declaredAgentResourcesMongo(ctx context.Context, clu
 					},
 				},
 			})
+			for _, w := range matchingSites {
+				siteID := businessSiteManifestID(doc.System.AssetID, w)
+				siteName := strings.TrimSpace(w.Name)
+				if !validDeclaredResourceName("site", siteName) {
+					siteName = strings.TrimSpace(w.Domain)
+				}
+				siteLinks = append(siteLinks, mongoBusinessSiteLink{
+					siteID:   siteID,
+					systemID: doc.System.AssetID,
+					site:     w,
+				})
+				entries = append(entries, mongoDeclaredSortEntry{
+					rawID: siteID,
+					item: declaredAgentResource{
+						identity: strings.ToLower(strings.TrimSpace(w.Domain)),
+						resource: targetManifestResource{
+							Kind: "site",
+							Name: siteName,
+						},
+					},
+				})
+			}
 		}
 		if err := sCursor.Err(); err != nil {
 			_ = sCursor.Close(ctx)
@@ -752,18 +782,14 @@ func (s *MongoGatewayStore) declaredAgentResourcesMongo(ctx context.Context, clu
 			catalogDocs = append(catalogDocs, doc.Catalog)
 			kind := doc.Catalog.Kind
 			switch kind {
-			case "website", "database", "image", "repository":
+			case "database", "image", "repository":
 			default:
 				continue
 			}
 			details := decodeCatalogDetailsStrings(doc.Catalog.DetailsJSON)
 			manifestKind := kind
 			identity := ""
-			switch kind {
-			case "website":
-				manifestKind = "site"
-				identity = details["domain"]
-			case "database":
+			if kind == "database" {
 				b, _ := json.Marshal([]string{details["engine"], details["host"], details["port"], details["database"]})
 				identity = string(b)
 			}
@@ -914,8 +940,14 @@ func (s *MongoGatewayStore) declaredAgentResourcesMongo(ctx context.Context, clu
 	}
 
 	// Enrich whitelisted non-secret operational attributes identically to SQL.
-	enrichDeclaredResourceAttributesFromData(cluster, &out, catalogDocs, machineAddrs, systemMeta, deploysBySystem)
+	enrichDeclaredResourceAttributesFromData(cluster, &out, catalogDocs, machineAddrs, systemMeta, deploysBySystem, siteLinks)
 	return out, nil
+}
+
+type mongoBusinessSiteLink struct {
+	siteID   string
+	systemID string
+	site     inventoryBusinessWebsite
 }
 
 func decodeCatalogDetailsStrings(rawJSON string) map[string]string {
@@ -942,6 +974,7 @@ func enrichDeclaredResourceAttributesFromData(
 	machineAddrs map[string]string,
 	systemMeta map[string]mongoBusinessSystemRecord,
 	deploysBySystem map[string][]string,
+	siteLinks []mongoBusinessSiteLink,
 ) {
 	byRef := make(map[string]int, len(*out))
 	for i := range *out {
@@ -950,22 +983,12 @@ func enrichDeclaredResourceAttributesFromData(
 
 	for _, c := range catalogDocs {
 		details := decodeCatalogDetailsStrings(c.DetailsJSON)
-		manifestKind := c.Kind
-		if c.Kind == "website" {
-			manifestKind = "site"
-		}
-		ref := observedManifestRef(manifestKind, c.ID, cluster)
+		ref := observedManifestRef(c.Kind, c.ID, cluster)
 		attrs := map[string]string{}
 		if safeManifestAttrValue(c.Environment) {
 			attrs["environment"] = c.Environment
 		}
 		switch c.Kind {
-		case "website":
-			for _, k := range []string{"scheme", "domain", "path"} {
-				if v := details[k]; safeManifestAttrValue(v) {
-					attrs[k] = v
-				}
-			}
 		case "database":
 			for _, k := range []string{"engine", "database"} {
 				if v := details[k]; safeManifestAttrValue(v) {
@@ -1037,6 +1060,25 @@ func enrichDeclaredResourceAttributesFromData(
 				(*out)[idx].resource.Attributes = map[string]any{}
 			}
 			(*out)[idx].resource.Attributes["address"] = addr
+		}
+	}
+
+	for _, link := range siteLinks {
+		if idx, exists := byRef["site/"+link.siteID]; exists {
+			attrs := map[string]string{"system_id": link.systemID}
+			if safeManifestAttrValue(link.site.Environment) {
+				attrs["environment"] = link.site.Environment
+			}
+			if safeManifestAttrValue(link.site.Scheme) {
+				attrs["scheme"] = link.site.Scheme
+			}
+			if safeManifestAttrValue(link.site.Domain) {
+				attrs["domain"] = link.site.Domain
+			}
+			if safeManifestAttrValue(link.site.Path) {
+				attrs["path"] = link.site.Path
+			}
+			(*out)[idx].resource.Attributes = stringAttributes(attrs)
 		}
 	}
 

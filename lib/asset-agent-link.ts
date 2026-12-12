@@ -2,10 +2,20 @@ import type { ManifestResource } from "./assets.ts"
 import { resourceKindLabel } from "./target-manifest.ts"
 
 export interface CatalogAssetLike {
-  kind: "database" | "website" | "image" | "repository"
+  kind: "database" | "image" | "repository"
   name: string
   environment?: string
   details: Record<string, string>
+}
+
+export interface BusinessWebsiteLike {
+  name: string
+  environment?: string
+  scheme: string
+  domain: string
+  path?: string
+  cluster?: string
+  instance?: string
 }
 
 export interface BusinessDeploymentLike {
@@ -32,8 +42,6 @@ export interface MachineAssetLike {
 export function formatCatalogAssetAddress(row: CatalogAssetLike): string {
   const d = row.details
   switch (row.kind) {
-    case "website":
-      return `${d.scheme ?? "https"}://${d.domain ?? ""}${d.path ?? "/"}`
     case "image":
       return `${d.registry ?? ""}/${d.repository ?? ""}${d.version?.startsWith("sha256:") ? "@" : ":"}${d.version ?? ""}`
     case "repository": {
@@ -43,6 +51,13 @@ export function formatCatalogAssetAddress(row: CatalogAssetLike): string {
     case "database":
       return `${d.engine ?? ""} · ${d.host ?? ""}:${d.port ?? ""} / ${d.database ?? ""}`
   }
+}
+
+export function formatBusinessWebsiteUrl(site: Pick<BusinessWebsiteLike, "scheme" | "domain" | "path">): string {
+  const scheme = site.scheme === "http" ? "http" : "https"
+  const rawPath = (site.path ?? "/").trim() || "/"
+  const path = rawPath.startsWith("/") ? rawPath : `/${rawPath}`
+  return `${scheme}://${site.domain}${path}`
 }
 
 export function buildCatalogAssetPrompt(row: CatalogAssetLike): string {
@@ -57,11 +72,15 @@ export function buildCatalogAssetPrompt(row: CatalogAssetLike): string {
     }
     case "database":
       return `请基于资源目录中的数据库「${row.name}」${envNote}：${d.engine} 数据库 ${d.database}（${d.host}:${d.port}）。请先核对 target.json 与已绑定的受管数据库凭据，协助只读巡检或查询：`
-    case "website":
-      return `请基于资源目录中的网站「${row.name}」${envNote}：${d.scheme}://${d.domain}${d.path}。请先核对站点配置、TLS 与健康状态：`
     case "image":
       return `请基于资源目录中的镜像「${row.name}」${envNote}：${formatCatalogAssetAddress(row)}。请协助核对目标集群中的镜像使用情况、拉取或构建同步：`
   }
+}
+
+export function buildBusinessWebsitePrompt(system: BusinessSystemLike, site: BusinessWebsiteLike): string {
+  const envNote = site.environment ? `（环境 ${site.environment}）` : ""
+  const label = site.name || site.domain
+  return `请基于业务系统「${system.name}」（编号 ${system.asset_id}）的网站入口「${label}」${envNote}：${formatBusinessWebsiteUrl(site)}。请核查站点可用性、Nginx/Ingress 路由、TLS 证书与近期日志异常（只读）：`
 }
 
 export function buildBusinessDeploymentPrompt(system: BusinessSystemLike, dep: BusinessDeploymentLike): string {

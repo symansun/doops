@@ -4,12 +4,13 @@ import { Fragment, useState, type ReactNode } from "react"
 import { targetIdentity, type TargetRef } from "@/lib/console-refresh"
 import { Select } from "./ui"
 
-export function AgentPicker<T extends TargetRef>({ targets, label, children }: {
+export function AgentPicker<T extends TargetRef>({ targets, label, defaultValue = "", children }: {
   targets: readonly T[]
   label: string
+  defaultValue?: string
   children: (target: T) => ReactNode
 }) {
-  const [choice, setChoice] = useState("")
+  const [choice, setChoice] = useState(defaultValue)
   const selected = targets.find(target => targetIdentity(target) === choice)
   return <>
     <label className="block max-w-sm text-sm">{label}

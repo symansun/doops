@@ -14,6 +14,7 @@ import (
 
 type businessInventoryRequest struct {
 	Action           string               `json:"action"`
+	AssetID          string               `json:"asset_id,omitempty"`
 	System           *businessSystemInput `json:"system"`
 	ExpectedRevision *int64               `json:"expected_revision"`
 }
@@ -30,11 +31,24 @@ func readBusinessRequest(w http.ResponseWriter, r *http.Request) (businessInvent
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
-	if !utf8.Valid(body) || dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF || req.System == nil || (req.Action != "create" && req.Action != "update") {
-		return businessInventoryRequest{}, machineBadRequest("invalid_inventory_request", "请提交 create 或 update 以及完整的系统信息")
+	if !utf8.Valid(body) || dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF {
+		return businessInventoryRequest{}, machineBadRequest("invalid_inventory_request", "请提交 create、update 或 delete 以及完整的系统信息")
 	}
-	if (req.Action == "create" && req.ExpectedRevision != nil) || (req.Action == "update" && (req.ExpectedRevision == nil || *req.ExpectedRevision < 1)) {
-		return req, machineBadRequest("invalid_revision", "更新系统时须提供已读取的 expected_revision")
+	switch req.Action {
+	case "create":
+		if req.System == nil || req.ExpectedRevision != nil {
+			return req, machineBadRequest("invalid_revision", "新建系统须提供完整系统信息且不得传入 expected_revision")
+		}
+	case "update":
+		if req.System == nil || req.ExpectedRevision == nil || *req.ExpectedRevision < 1 {
+			return req, machineBadRequest("invalid_revision", "更新系统时须提供已读取的 expected_revision")
+		}
+	case "delete":
+		if req.System != nil || !safeMachineID(req.AssetID) || req.ExpectedRevision == nil || *req.ExpectedRevision < 1 {
+			return req, machineBadRequest("invalid_revision", "删除系统时须提供有效的 asset_id 与 expected_revision")
+		}
+	default:
+		return businessInventoryRequest{}, machineBadRequest("invalid_inventory_request", "请提交 create、update 或 delete 以及完整的系统信息")
 	}
 	return req, nil
 }
@@ -121,12 +135,16 @@ func (h *GatewayHub) HandleBusinessInventory(w http.ResponseWriter, r *http.Requ
 
 func (s *GatewayStore) postBusinessInventory(ctx context.Context, auth TokenAuth, req businessInventoryRequest, parseErr error) (any, error) {
 	action := "request"
-	if req.Action == "create" || req.Action == "update" {
+	if req.Action == "create" || req.Action == "update" || req.Action == "delete" {
 		action = req.Action
 	}
 	event := AuditEvent{Action: GatewayAction("inventory:system:" + action), Session: "business-inventory-" + randomHex(10)}.withAuth(auth)
+	targetAssetID := req.AssetID
 	if req.System != nil && safeMachineID(req.System.AssetID) {
-		event.CommandSummary = "asset_id=" + req.System.AssetID
+		targetAssetID = req.System.AssetID
+	}
+	if safeMachineID(targetAssetID) {
+		event.CommandSummary = "asset_id=" + targetAssetID
 	}
 	auditFailure := machineInventoryProblem{503, "audit_unavailable", "审计暂不可用"}
 	auditID, err := s.StartAudit(event)
@@ -145,7 +163,10 @@ func (s *GatewayStore) postBusinessInventory(ctx context.Context, auth TokenAuth
 		}
 		return nil, p
 	}
-	return map[string]any{"asset_id": req.System.AssetID, "revision": revision}, nil
+	if req.Action == "delete" {
+		return map[string]any{"asset_id": targetAssetID, "deleted": true}, nil
+	}
+	return map[string]any{"asset_id": targetAssetID, "revision": revision}, nil
 }
 
 func (s *GatewayStore) applyBusinessInventory(ctx context.Context, auth TokenAuth, req businessInventoryRequest, parseErr error, session string, auditID int64) (int64, error) {
@@ -164,11 +185,20 @@ func (s *GatewayStore) applyBusinessInventory(ctx context.Context, auth TokenAut
 	if parseErr != nil {
 		return 0, parseErr
 	}
-	rev, err := saveBusinessSystem(tx, auth, *req.System, req.ExpectedRevision)
-	if err != nil {
-		return 0, err
+	var rev int64
+	var finish AuditFinish
+	if req.Action == "delete" {
+		if err := deleteBusinessSystem(tx, req.AssetID, *req.ExpectedRevision); err != nil {
+			return 0, err
+		}
+		finish = AuditFinish{Status: "success", CommandSummary: fmt.Sprintf("asset_id=%s deleted=true", req.AssetID)}
+	} else {
+		rev, err = saveBusinessSystem(ctx, tx, auth, *req.System, req.ExpectedRevision)
+		if err != nil {
+			return 0, err
+		}
+		finish = AuditFinish{Status: "success", CommandSummary: fmt.Sprintf("asset_id=%s revision=%d relation_source=manual", req.System.AssetID, rev)}
 	}
-	finish := AuditFinish{Status: "success", CommandSummary: fmt.Sprintf("asset_id=%s revision=%d relation_source=manual", req.System.AssetID, rev)}
 	if err := finishAuditWith(tx, auditID, finish); err != nil {
 		return 0, machineInventoryProblem{503, "audit_unavailable", "审计写入失败"}
 	}

@@ -25,7 +25,7 @@ var (
 var docNoFlagCommands = map[string]bool{"session": true, "version": true, "list": true, "history": true}
 
 // Commands followed by a fixed number of subcommand words.
-var docSubcommandDepth = map[string]int{"admin": 2, "credential": 1, "image": 1, "registry": 1}
+var docSubcommandDepth = map[string]int{"admin": 2, "asset": 2, "credential": 1, "image": 1, "monitor": 2, "registry": 1}
 
 var docGlobalFlags = map[string]bool{"-session": true, "-verbose": true, "-contract": true, "-help": true, "-h": true}
 

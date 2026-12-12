@@ -39,3 +39,57 @@ func TestMachinesMetadataOnly(t *testing.T) {
 		t.Fatal("unexpected metadata projection")
 	}
 }
+
+func TestMachinesDeleteDryRunAndVerifyNoSecrets(t *testing.T) {
+	const canary = "synthetic-ssh-secret-canary"
+	machines := []map[string]any{
+		{
+			"asset_id":       "vm-old-1",
+			"name":           "退役节点",
+			"kind":           "vm",
+			"address":        "192.168.10.99",
+			"cluster":        "cluster-a",
+			"instance":       "admin",
+			"revision":       2,
+			"tags":           []string{"legacy"},
+			"login_accounts": []map[string]string{{"username": canary}},
+		},
+	}
+	postCount := 0
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/assets/machines" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method == http.MethodGet {
+			_ = json.NewEncoder(w).Encode(map[string]any{"machines": machines})
+			return
+		}
+		postCount++
+		var req map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req["action"] != "delete" {
+			t.Errorf("expected delete action, got %v", req["action"])
+		}
+		machines = []map[string]any{}
+		_ = json.NewEncoder(w).Encode(map[string]any{"deleted": 1})
+	}))
+	defer gateway.Close()
+	servers := setupSyntheticCLIAuth(t, gateway.URL, "synthetic-token")
+
+	var dryOut bytes.Buffer
+	if err := runMachines([]string{"delete", "--target", "cluster-a-node1", "--id", "vm-old-1", "--dry-run"}, servers, nil, &dryOut); err != nil {
+		t.Fatalf("dry-run delete failed: %v", err)
+	}
+	if postCount != 0 || strings.Contains(dryOut.String(), canary) || strings.Contains(dryOut.String(), "login_accounts") {
+		t.Fatalf("dry-run leaked secret or mutated: postCount=%d out=%s", postCount, dryOut.String())
+	}
+
+	var runOut bytes.Buffer
+	if err := runMachines([]string{"delete", "--target", "cluster-a-node1", "--id", "vm-old-1"}, servers, nil, &runOut); err != nil {
+		t.Fatalf("delete failed: %v", err)
+	}
+	if postCount != 1 || !strings.Contains(runOut.String(), `"verified": true`) || strings.Contains(runOut.String(), canary) {
+		t.Fatalf("unexpected delete result: postCount=%d out=%s", postCount, runOut.String())
+	}
+}

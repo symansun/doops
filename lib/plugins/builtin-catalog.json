@@ -8,7 +8,6 @@
     "kb",
     "credentials",
     "audit",
-    "app-center",
     "plugin-center",
     "deploy-onboard",
     "deploy-upgrade",
@@ -68,7 +67,7 @@
     {
       "id": "minimal-workbench",
       "name": "极简 AI + 终端工作台",
-      "description": "仅保留内核能力（首页、AI 助手、终端、知识库、凭据、审计、应用看板与插件配置），零冗余菜单。",
+      "description": "仅保留内核能力（首页、AI 助手、终端、知识库、凭据、审计与插件中心），零冗余菜单。",
       "defaults": []
     }
   ],
@@ -154,11 +153,11 @@
     {
       "id": "doops.website",
       "tier": "builtin",
-      "name": "网站与服务",
-      "description": "Web 站点与域名资产目录、DoWeb 服务诊断与站点健康检查。",
+      "name": "业务系统与网站",
+      "description": "业务系统台账、关联网站入口、HTTP/TLS 巡检与 DoWeb 站点运维。",
       "category": "ops",
       "nav_ids": [
-        "website"
+        "ledger-systems"
       ],
       "target_tabs": [
         "website"
@@ -192,11 +191,10 @@
       "id": "doops.cmdb",
       "tier": "builtin",
       "name": "资产登记（CMDB）",
-      "description": "机器、集群、业务系统登记及平台管理中的 Agent 可管理范围。",
+      "description": "机器资产登记及平台管理中的 Agent 可管理范围。",
       "category": "infrastructure",
       "nav_ids": [
-        "ledger-machines",
-        "ledger-systems"
+        "ledger-machines"
       ],
       "target_tabs": [],
       "required_skills": [

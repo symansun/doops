@@ -152,6 +152,7 @@ export function DashboardPanel({
     untaggedMachines: 0,
   })
   const [websiteCount, setWebsiteCount] = useState<number | null>(null)
+  const [scopedSystemCount, setScopedSystemCount] = useState<number | null>(null)
   const [databaseCount, setDatabaseCount] = useState<number | null>(null)
 
   const [collectingFleet, setCollectingFleet] = useState(false)
@@ -171,7 +172,8 @@ export function DashboardPanel({
   const websiteEnabled = isPluginEnabled(pluginState, "doops.website")
   const databaseEnabled = isPluginEnabled(pluginState, "doops.database")
   const shouldLoadMonitor = inspectionEnabled || automationEnabled
-  const shouldLoadAssets = isAdmin && (cmdbEnabled || k8sEnabled)
+  const shouldLoadAssets = isAdmin && (cmdbEnabled || k8sEnabled || websiteEnabled)
+  const shouldLoadScopedSystems = !isAdmin && (cmdbEnabled || websiteEnabled)
 
   const { data: monitorOverview, loading: monitorLoading } = useMonitorOverview(
     session,
@@ -192,9 +194,9 @@ export function DashboardPanel({
       isAdmin ? listInstances(session) : Promise.resolve(null),
       shouldLoadAssets ? assetRequest<AssetDashboardSummary>("dashboard", undefined, undefined, ctrl.signal) : Promise.resolve(null),
       isAdmin && cmdbEnabled ? assetRequest<{ machines?: DashboardMachineTagSource[] }>("machines", undefined, undefined, ctrl.signal) : Promise.resolve(null),
-      websiteEnabled ? assetRequest<{ records?: { id: string }[] }>("catalog", undefined, new URLSearchParams({ kind: "website" }), ctrl.signal) : Promise.resolve(null),
+      shouldLoadScopedSystems ? assetRequest<{ systems?: { active?: boolean; websites?: unknown[] }[] }>("systems", undefined, undefined, ctrl.signal) : Promise.resolve(null),
       databaseEnabled ? assetRequest<{ records?: { id: string }[] }>("catalog", undefined, new URLSearchParams({ kind: "database" }), ctrl.signal) : Promise.resolve(null),
-    ]).then(([auditResult, instancesResult, assetResult, machinesResult, websiteResult, databaseResult]) => {
+    ]).then(([auditResult, instancesResult, assetResult, machinesResult, scopedSystemsResult, databaseResult]) => {
       if (!alive || ctrl.signal.aborted) return
       setAuditLoading(false)
 
@@ -229,9 +231,13 @@ export function DashboardPanel({
 
       if (assetResult.status === "fulfilled" && assetResult.value) {
         setAssetDashboard(assetResult.value)
+        setWebsiteCount(typeof assetResult.value.websites === "number" ? assetResult.value.websites : null)
+        setScopedSystemCount(assetResult.value.systems)
       } else if (assetResult.status === "rejected") {
         setAssetDashboard(null)
         setAssetDashboardError(assetResult.reason instanceof Error ? assetResult.reason.message : "资产统计暂不可用")
+        setWebsiteCount(null)
+        setScopedSystemCount(null)
       } else {
         setAssetDashboard(null)
       }
@@ -242,10 +248,15 @@ export function DashboardPanel({
         setMachineTags({ byTarget: new Map(), totalMachines: 0, taggedMachines: 0, untaggedMachines: 0 })
       }
 
-      if (websiteResult.status === "fulfilled" && websiteResult.value && Array.isArray(websiteResult.value.records)) {
-        setWebsiteCount(websiteResult.value.records.length)
-      } else {
-        setWebsiteCount(null)
+      if (!shouldLoadAssets) {
+        if (scopedSystemsResult.status === "fulfilled" && scopedSystemsResult.value && Array.isArray(scopedSystemsResult.value.systems)) {
+          const list = scopedSystemsResult.value.systems
+          setScopedSystemCount(list.length)
+          setWebsiteCount(list.reduce((sum, s) => sum + (s.active === false ? 0 : (s.websites?.length ?? 0)), 0))
+        } else {
+          setScopedSystemCount(null)
+          setWebsiteCount(null)
+        }
       }
 
       if (databaseResult.status === "fulfilled" && databaseResult.value && Array.isArray(databaseResult.value.records)) {
@@ -259,7 +270,7 @@ export function DashboardPanel({
       alive = false
       ctrl.abort()
     }
-  }, [session, isAdmin, shouldLoadAssets, cmdbEnabled, websiteEnabled, databaseEnabled, refreshVersion])
+  }, [session, isAdmin, shouldLoadAssets, shouldLoadScopedSystems, cmdbEnabled, databaseEnabled, refreshVersion])
 
   async function handleRunFleetHealthCheck() {
     if (collectingFleet || targets.length === 0) return
@@ -351,7 +362,7 @@ export function DashboardPanel({
   const canRunFleetCheck = inspectionEnabled && targets.length > 0
   const showCoreAssetsCard = isAdmin
     ? cmdbEnabled || k8sEnabled || websiteEnabled || databaseEnabled
-    : websiteEnabled || databaseEnabled
+    : cmdbEnabled || websiteEnabled || databaseEnabled
   const primaryOnlineTarget = targets[0] ?? null
 
   return (
@@ -568,6 +579,7 @@ export function DashboardPanel({
                 dashboard={assetDashboard}
                 dashboardError={assetDashboardError}
                 machineTags={machineTags}
+                systemCount={scopedSystemCount}
                 websiteCount={websiteCount}
                 databaseCount={databaseCount}
                 cmdbEnabled={cmdbEnabled}
@@ -1378,6 +1390,7 @@ function CoreAssetsCard({
   dashboard,
   dashboardError,
   machineTags,
+  systemCount,
   websiteCount,
   databaseCount,
   cmdbEnabled,
@@ -1390,6 +1403,7 @@ function CoreAssetsCard({
   dashboard: AssetDashboardSummary | null
   dashboardError: string
   machineTags: MachineTagSummary
+  systemCount: number | null
   websiteCount: number | null
   databaseCount: number | null
   cmdbEnabled: boolean
@@ -1434,32 +1448,16 @@ function CoreAssetsCard({
       dest: { view: "assets", area: "clusters" },
     })
   }
-  if (isAdmin && cmdbEnabled) {
+  if (websiteEnabled || (isAdmin && cmdbEnabled)) {
     tiles.push({
       id: "systems",
       label: "业务系统",
-      value: dashboard ? String(dashboard.systems) : "—",
-      hint: "已登记业务系统与关联关系",
+      value: systemCount != null ? String(systemCount) : dashboard ? String(dashboard.systems) : "—",
+      hint: websiteCount != null ? `关联 ${websiteCount} 个网站入口` : "已登记业务系统与网站入口",
       dest: { view: "assets", area: "systems" },
     })
   }
-  if (websiteEnabled && databaseEnabled) {
-    tiles.push({
-      id: "catalog-web-db",
-      label: "网站 / 数据库",
-      value: `${websiteCount ?? "—"} / ${databaseCount ?? "—"}`,
-      hint: "已登记受管资源",
-      dest: { view: "catalog", kind: "website" },
-    })
-  } else if (websiteEnabled) {
-    tiles.push({
-      id: "catalog-web",
-      label: "网站目录",
-      value: websiteCount != null ? String(websiteCount) : "—",
-      hint: "受管站点与域名",
-      dest: { view: "catalog", kind: "website" },
-    })
-  } else if (databaseEnabled) {
+  if (databaseEnabled) {
     tiles.push({
       id: "catalog-db",
       label: "数据库目录",

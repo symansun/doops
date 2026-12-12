@@ -52,7 +52,7 @@ INSERT INTO cluster_inventory_sources(asset_id,name,cluster,instance,scope,verif
  VALUES ('east','East','dev','local','list_pods','2026-11-01','QA');
 INSERT INTO cluster_inventory_namespaces(cluster,instance,name,uid,scope,verified_at,verified_by,namespace_observed_at,pods_listed_at)
  VALUES ('dev','local','orders','ns-uid','list_pods','2026-11-01','QA','','2026-11-01');
-INSERT INTO inventory_business_systems VALUES ('svc','Orders','Ops',1,1);
+INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision) VALUES ('svc','Orders','Ops',1,1);
 INSERT INTO inventory_business_deployments
  VALUES ('svc','dev','local','orders','api','','2026-11-01','QA')`); err != nil {
 		t.Fatal(err)
