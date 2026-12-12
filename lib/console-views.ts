@@ -34,8 +34,9 @@ export type PluginCenterSubTab = "scenarios" | "skills" | "mcp"
 export function defaultPluginCenterSubTab(isAdmin: boolean): PluginCenterSubTab {
   return isAdmin ? "scenarios" : "skills"
 }
-export type ResourceMonitorSubTab = "fleet" | "target"
+export type ResourceMonitorSubTab = "fleet" | "ledger" | "target"
 export type TargetMonitorPanel = "series" | "skill"
+export type PlatformMonitorTab = "overview" | "agents" | "target-monitor" | "usage" | "operations"
 export type SituationSubTab = "dashboard" | "topology"
 export type AgentOverviewSubTab = "summary"
 export type AutomationSubTab = "schedules" | "runs" | "bg"
@@ -53,7 +54,7 @@ export type ExtensionArea = "apps" | "plugins"
 export type ObservabilityPage =
   | { section: "situation"; sub?: SituationSubTab; clusterId?: string }
   | { section: "monitor"; sub?: ResourceMonitorSubTab; panel?: TargetMonitorPanel; targetKey?: string; clusterId?: string }
-  | { section: "board"; clusterId?: string }
+  | { section: "board"; tab?: PlatformMonitorTab; targetKey?: string; panel?: TargetMonitorPanel; clusterId?: string }
 
 export type ExtensionPage =
   | { section: "apps" }
@@ -79,18 +80,52 @@ export const DEPLOY_SECTIONS: { id: DeploySection; label: string; needsTarget: b
 export const assetKinds = { database: "数据库", website: "网站", k8s: "Kubernetes", image: "镜像", repository: "代码仓库", credentials: "凭据" } as const
 export type CatalogKind = keyof typeof assetKinds
 
-export type AdminTab = "scope" | "instances" | "config" | "users" | "grants" | "tokens" | "sensitive" | "proxy" | "webhooks"
+export type AdminTab =
+  | "instances"
+  | "scope"
+  | "onboard"
+  | "upgrade"
+  | "users"
+  | "grants"
+  | "tokens"
+  | "model-policy"
+  | "plugins"
+  | "sensitive"
+  | "config"
+  | "proxy"
+  | "webhooks"
+  | "audit"
 
-export const ADMIN_TABS: { id: AdminTab; label: string }[] = [
-  { id: "instances", label: "实例" },
-  { id: "config", label: "配置中心" },
-  { id: "users", label: "用户" },
-  { id: "grants", label: "权限" },
-  { id: "tokens", label: "令牌" },
-  { id: "sensitive", label: "敏感词" },
-  { id: "proxy", label: "代理路由" },
-  { id: "webhooks", label: "出站 Webhook" },
-  { id: "scope", label: "Agent 管理" },
+export type AdminTabGroupId = "agents" | "access" | "policy" | "integrations"
+
+export interface AdminTabDefinition {
+  id: AdminTab
+  label: string
+  group: AdminTabGroupId
+}
+
+export const ADMIN_TAB_GROUPS: readonly (readonly [AdminTabGroupId, string])[] = [
+  ["agents", "Agent 与节点"],
+  ["access", "成员与访问"],
+  ["policy", "策略与能力"],
+  ["integrations", "集成与合规"],
+] as const
+
+export const ADMIN_TABS: AdminTabDefinition[] = [
+  { id: "instances", label: "Agent 实例", group: "agents" },
+  { id: "scope", label: "Agent 资产范围", group: "agents" },
+  { id: "onboard", label: "首次接入", group: "agents" },
+  { id: "upgrade", label: "版本升级", group: "agents" },
+  { id: "users", label: "用户", group: "access" },
+  { id: "grants", label: "权限", group: "access" },
+  { id: "tokens", label: "令牌", group: "access" },
+  { id: "model-policy", label: "模型策略", group: "policy" },
+  { id: "plugins", label: "插件与能力", group: "policy" },
+  { id: "sensitive", label: "敏感词", group: "policy" },
+  { id: "config", label: "文件下发", group: "policy" },
+  { id: "proxy", label: "代理路由", group: "integrations" },
+  { id: "webhooks", label: "出站 Webhook", group: "integrations" },
+  { id: "audit", label: "全局审计", group: "integrations" },
 ]
 
 export interface ConsoleNavEntry {
@@ -140,8 +175,6 @@ const NAV: ConsoleNavEntry[] = [
   { id: "plugin-center", label: "插件配置", destination: { view: "extensions", area: "plugins" } },
 
   { id: "deploy-workload", label: "发布应用", needsTarget: true, destination: { view: "deploy", section: "workload" } },
-  { id: "deploy-upgrade", label: "升级 Agent", admin: true, needsTarget: true, destination: { view: "deploy", section: "upgrade" } },
-  { id: "deploy-onboard", label: "首次接入", admin: true, destination: { view: "deploy", section: "onboard" } },
   { id: "deploy-cicd", label: "CI/CD 接入", destination: { view: "deploy", section: "cicd" } },
   { id: "platform-admin", label: "平台管理", admin: true, destination: { view: "admin" } },
 ]

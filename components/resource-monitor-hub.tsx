@@ -1,89 +1,49 @@
 "use client"
 
+import dynamic from "next/dynamic"
 import { useMemo, useState } from "react"
 import type { MonitorAssetFocus } from "@/lib/agent-monitor"
-import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
-import type { ResourceMonitorSubTab, TargetMonitorPanel } from "@/lib/console-views"
-import { targetModeLabel } from "@/lib/gateway"
-import { AgentMonitor } from "./asset-monitor-panel"
+import type { Session, Target } from "@/lib/client"
+import type { ResourceMonitorSubTab } from "@/lib/console-views"
 import { SystemResourceMonitor } from "./system-resource-monitor"
-import { Badge, Button, PageHeader, PageTabs, Select, Stack } from "./ui"
+import { Badge, Button, PageHeader, PageTabs, Skeleton } from "./ui"
 
-function resolveTargetByKey(
-  key: string | undefined,
-  targets: Target[],
-  selectedTarget?: Target | null,
-): Target | null {
-  if (key) {
-    const matched = targets.find((t) => t.key === key)
-    if (matched) return matched
-    const slash = key.indexOf("/")
-    if (slash > 0 && slash < key.length - 1) {
-      return {
-        key,
-        cluster: key.slice(0, slash),
-        instance: key.slice(slash + 1),
-        status: "offline",
-        sessions: [],
-      }
-    }
-  }
-  if (selectedTarget) {
-    return targets.find((t) => t.key === selectedTarget.key) ?? selectedTarget
-  }
-  return targets.find((t) => t.status !== "offline") ?? targets[0] ?? null
-}
+const MachineAssetsPanel = dynamic(
+  () => import("./machine-assets-panel").then((m) => m.MachineAssetsPanel),
+  { loading: () => <Skeleton className="h-44 w-full" /> },
+)
 
 export function ResourceMonitorHub({
   session,
   targets,
-  selectedTarget,
   subTab,
-  panel = "series",
-  targetKey,
   clusterFilter,
   onSubTabChange,
-  onPanelChange,
-  onTargetKeyChange,
+  onOpenAgentMonitor,
   onOpenInspection,
-  onOpenSkillCenter,
-  onDeployAgent,
 }: {
   session: Session
   targets: Target[]
   selectedTarget?: Target | null
   subTab: ResourceMonitorSubTab
-  panel?: TargetMonitorPanel
+  panel?: string
   targetKey?: string
   clusterFilter?: string
   onSubTabChange: (next: ResourceMonitorSubTab, nextTargetKey?: string) => void
-  onPanelChange?: (next: TargetMonitorPanel) => void
-  onTargetKeyChange: (nextTargetKey: string) => void
+  onPanelChange?: (next: "series" | "skill") => void
+  onTargetKeyChange?: (nextTargetKey: string) => void
+  onOpenAgentMonitor?: (cluster: string, instance: string, focus?: MonitorAssetFocus) => void
   onOpenInspection?: (runId?: string) => void
   onOpenSkillCenter?: () => void
   onDeployAgent?: () => void
 }) {
-  const isAdmin = sessionIsAdmin(session)
-  const effectiveSubTab: ResourceMonitorSubTab = isAdmin ? subTab : "target"
-  const [drillFocus, setDrillFocus] = useState<{ targetKey: string; focus: MonitorAssetFocus } | null>(null)
+  const effectiveSubTab: "fleet" | "ledger" = subTab === "ledger" ? "ledger" : "fleet"
+  const [ledgerMachineId, setLedgerMachineId] = useState<string | null>(null)
 
-  const activeTarget = useMemo(
-    () => resolveTargetByKey(targetKey, targets, selectedTarget),
-    [targetKey, targets, selectedTarget],
+  const onlineTargets = useMemo(
+    () => targets.filter((t) => t.status !== "offline"),
+    [targets],
   )
-
-  const activeFocus =
-    activeTarget && drillFocus && drillFocus.targetKey === activeTarget.key
-      ? drillFocus.focus
-      : null
-
-  const selectableTargets = useMemo(() => {
-    if (!activeTarget) return targets
-    if (targets.some((t) => t.key === activeTarget.key)) return targets
-    return [activeTarget, ...targets]
-  }, [activeTarget, targets])
-
-  const onlineCount = targets.filter((t) => t.status !== "offline").length
 
   return (
     <section aria-label="机器资源" className="space-y-4">
@@ -91,111 +51,67 @@ export function ResourceMonitorHub({
         title="机器资源"
         badge={
           <>
-            <Badge variant="outline">{isAdmin ? "全网汇总与单目标时序" : "单目标资源监控"}</Badge>
+            <Badge variant="outline">机器监控与资产台账</Badge>
             <Badge variant="outline">
-              在线 {onlineCount} / 可见 {targets.length} 台 Agent
+              管理 Agent：在线 {onlineTargets.length} / 共 {targets.length} 个
             </Badge>
           </>
         }
-        description="查看主机、容器和应用的用量与告警。"
+        description="统一查看所有机器的 CPU、内存、磁盘、网络监控状态并管理机器台账与受管 SSH 采样（Agent 维度监控位于「Agent 连接与用量」）。"
       />
 
-      {isAdmin && (
-        <PageTabs
-          ariaLabel="机器资源视图"
-          value={effectiveSubTab}
-          onChange={(next) => onSubTabChange(next as ResourceMonitorSubTab, activeTarget?.key)}
-          items={[
-            { id: "fleet", label: "全网资源总览" },
-            {
-              id: "target",
-              label: activeTarget
-                ? `单目标时序与告警 (${activeTarget.instance})`
-                : "单目标时序与告警",
-            },
-          ]}
-        />
-      )}
+      <PageTabs
+        ariaLabel="机器资源视图"
+        value={effectiveSubTab}
+        onChange={(next) => {
+          if (next === "fleet") setLedgerMachineId(null)
+          onSubTabChange(next as ResourceMonitorSubTab)
+        }}
+        items={[
+          { id: "fleet", label: "机器资源监控" },
+          { id: "ledger", label: "机器资产台账" },
+        ]}
+      />
 
       {effectiveSubTab === "fleet" ? (
         <SystemResourceMonitor
           session={session}
           targets={targets}
           clusterFilter={clusterFilter}
-          onOpenTarget={(cluster, instance, _tab, focus) => {
-            const nextKey = `${cluster}/${instance}`
-            setDrillFocus(focus ? { targetKey: nextKey, focus } : null)
-            onSubTabChange("target", nextKey)
-          }}
+          onOpenTarget={
+            onOpenAgentMonitor
+              ? (cluster, instance, _tab, focus) => onOpenAgentMonitor(cluster, instance, focus)
+              : undefined
+          }
           onOpenRunDetail={onOpenInspection ? (runId) => onOpenInspection(runId) : undefined}
+          onOpenMachineLedger={(machineId) => {
+            setLedgerMachineId(machineId)
+            onSubTabChange("ledger")
+          }}
         />
       ) : (
-        <Stack gap={4}>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                <span>监控目标 Agent</span>
-                <Select
-                  aria-label="选择监控目标 Agent"
-                  scale="sm"
-                  className="w-64 font-mono"
-                  value={activeTarget?.key ?? ""}
-                  disabled={selectableTargets.length === 0}
-                  onChange={(e) => {
-                    setDrillFocus(null)
-                    onTargetKeyChange(e.target.value)
-                  }}
-                >
-                  {selectableTargets.length === 0 ? (
-                    <option value="">暂无可见 Agent</option>
-                  ) : (
-                    selectableTargets.map((t) => (
-                      <option key={t.key} value={t.key}>
-                        {t.cluster}/{t.instance}
-                        {t.status === "offline" ? " · 离线（历史曲线）" : " · 在线"}
-                      </option>
-                    ))
-                  )}
-                </Select>
-              </label>
-              {activeTarget && (
-                <>
-                  <Badge variant={activeTarget.status === "offline" ? "warning" : "success"}>
-                    {activeTarget.status === "offline" ? "离线" : "在线"}
-                  </Badge>
-                  <Badge variant="outline">{targetModeLabel(activeTarget.mode)}</Badge>
-                </>
-              )}
-            </div>
-            <span className="text-xs text-muted-foreground">
-              离线目标仍可查阅历史时序曲线、告警记录与已配置的阈值规则；切换此处的目标不影响工作区会话。
-            </span>
-          </div>
-
-          {activeTarget ? (
-            <AgentMonitor
-              key={activeTarget.key}
-              session={session}
-              target={activeTarget}
-              clusterId={clusterFilter}
-              panel={panel}
-              onPanelChange={onPanelChange}
-              initialFocus={activeFocus}
-              onOpenSkillCenter={onOpenSkillCenter}
-            />
-          ) : (
-            <div className="card-surface space-y-3 py-10 text-center text-sm text-muted-foreground">
-              <p>当前账号暂无可见的 Agent 目标。接入或获得目标授权后即可查看设备级时序曲线并配置阈值告警规则。</p>
-              {isAdmin && onDeployAgent && (
-                <div>
-                  <Button size="sm" variant="primary" onClick={onDeployAgent}>
-                    首次接入 Agent
-                  </Button>
-                </div>
-              )}
-            </div>
-          )}
-        </Stack>
+        <MachineAssetsPanel
+          key={ledgerMachineId || "all"}
+          session={session}
+          targets={onlineTargets}
+          directory={targets}
+          initialPage={ledgerMachineId ? { section: "machines", machineId: ledgerMachineId } : undefined}
+          renderTargetAction={({ target, label }) =>
+            target && onOpenAgentMonitor ? (
+              <Button
+                size="sm"
+                onClick={() => onOpenAgentMonitor(target.cluster, target.instance)}
+              >
+                {label}
+              </Button>
+            ) : (
+              <span className="font-mono text-xs text-muted-foreground">
+                {target ? `${target.cluster}/${target.instance}` : label}
+              </span>
+            )
+          }
+          onOpenInspection={onOpenInspection}
+        />
       )}
     </section>
   )

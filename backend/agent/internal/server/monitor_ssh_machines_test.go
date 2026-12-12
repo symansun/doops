@@ -277,3 +277,88 @@ func TestMonitorSSHMachinesLiveOnDemandScheduledIsolationAndRedaction(t *testing
 		t.Fatalf("canary password leaked into persistence: audit=%d items=%d", leakAudit, leakItems)
 	}
 }
+
+func TestMonitorSSHMachineHardwareSpecBackfill(t *testing.T) {
+	f, _, _ := setupSSHConvergedFixture(t)
+	ctx := context.Background()
+
+	// Seed two machines: m-empty has NULL hardware specs; m-preset has operator-entered cpu_count=16.
+	if _, err := f.store.db.Exec(
+		`INSERT INTO inventory_machines(asset_id,name,kind,address,cpu_count,memory_gib,disk_gib,cluster,instance,active) VALUES
+		('m-empty','App Empty','vm','10.10.0.1',NULL,NULL,NULL,'dev','local',1),
+		('m-preset','App Preset','vm','10.10.0.2',16,NULL,500,'dev','local',1)`,
+	); err != nil {
+		t.Fatalf("seed machines: %v", err)
+	}
+
+	run := monitorRunRecord{ID: "run_bf_1", StartedAtMs: time.Now().UnixMilli()}
+	artifact := json.RawMessage(`{
+		"schema": "doops.evidence/v1",
+		"metrics": [
+			{"key": "cpu_total_cores", "label": "CPU 核数", "value": 8, "unit": "cores"},
+			{"key": "memory_total_bytes", "label": "总内存", "value": 34359738368, "unit": "bytes"},
+			{"key": "disk_total_bytes", "label": "总磁盘", "value": 214748364800, "unit": "bytes"}
+		]
+	}`)
+	items := []monitorRunItemRecord{
+		{
+			RunID:        run.ID,
+			Cluster:      "dev",
+			Instance:     "local",
+			AssetID:      "m-empty",
+			AssetKind:    "vm",
+			Strategy:     "skill:host-check",
+			Status:       "pass",
+			ArtifactJSON: artifact,
+			Evidence:     map[string]any{"machine_asset_id": "m-empty"},
+		},
+		{
+			RunID:        run.ID,
+			Cluster:      "dev",
+			Instance:     "local",
+			AssetID:      "m-preset",
+			AssetKind:    "vm",
+			Strategy:     "skill:host-check",
+			Status:       "pass",
+			ArtifactJSON: artifact,
+			Evidence:     map[string]any{"machine_asset_id": "m-preset"},
+		},
+	}
+
+	patches := extractMachineHardwareSpecPatches(run, items)
+	if len(patches) != 2 {
+		t.Fatalf("expected 2 hardware spec patches, got %+v", patches)
+	}
+	if patches[0].CPUCount == nil || *patches[0].CPUCount != 8 ||
+		patches[0].MemoryGiB == nil || *patches[0].MemoryGiB != 32 ||
+		patches[0].DiskGiB == nil || *patches[0].DiskGiB != 200 {
+		t.Fatalf("unexpected extracted spec patch: %+v", patches[0])
+	}
+
+	filled, err := (sqlMachineInventoryStore{s: f.store}).BackfillMachineHardwareSpecs(ctx, patches)
+	if err != nil {
+		t.Fatalf("backfill failed: %v", err)
+	}
+	if filled != 2 {
+		t.Fatalf("expected 2 updated machines, got %d", filled)
+	}
+
+	var cpu1 int64
+	var mem1, disk1 float64
+	if err := f.store.readDB().QueryRow(`SELECT cpu_count,memory_gib,disk_gib FROM inventory_machines WHERE asset_id='m-empty'`).Scan(&cpu1, &mem1, &disk1); err != nil {
+		t.Fatalf("read m-empty: %v", err)
+	}
+	if cpu1 != 8 || mem1 != 32 || disk1 != 200 {
+		t.Fatalf("m-empty expected 8/32/200, got %d/%.1f/%.1f", cpu1, mem1, disk1)
+	}
+
+	// Operator-entered cpu_count=16 and disk_gib=500 must be preserved; only missing memory_gib=32 is filled.
+	var cpu2 int64
+	var mem2, disk2 float64
+	if err := f.store.readDB().QueryRow(`SELECT cpu_count,memory_gib,disk_gib FROM inventory_machines WHERE asset_id='m-preset'`).Scan(&cpu2, &mem2, &disk2); err != nil {
+		t.Fatalf("read m-preset: %v", err)
+	}
+	if cpu2 != 16 || mem2 != 32 || disk2 != 500 {
+		t.Fatalf("m-preset must preserve existing specs (16/32/500), got %d/%.1f/%.1f", cpu2, mem2, disk2)
+	}
+}

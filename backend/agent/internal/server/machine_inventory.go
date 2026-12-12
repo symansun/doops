@@ -101,6 +101,27 @@ func readInventoryRequest(w http.ResponseWriter, r *http.Request) (machineInvent
 	return req, nil
 }
 
+type machineHardwareSpecPatch struct {
+	AssetID   string
+	CPUCount  *int64
+	MemoryGiB *float64
+	DiskGiB   *float64
+}
+
+func backfillMachineHardwareSpecs(ctx context.Context, store machineInventoryStore, patches []machineHardwareSpecPatch) (int, error) {
+	if store == nil || len(patches) == 0 {
+		return 0, nil
+	}
+	switch typed := store.(type) {
+	case sqlMachineInventoryStore:
+		return typed.BackfillMachineHardwareSpecs(ctx, patches)
+	case *MongoGatewayStore:
+		return backfillMongoMachineHardwareSpecs(ctx, typed, patches)
+	default:
+		return 0, nil
+	}
+}
+
 type machineInventoryStore interface {
 	ReadMachineInventory(r *http.Request, auth TokenAuth) (any, error)
 	PostMachineInventory(ctx context.Context, auth TokenAuth, req machineInventoryRequest, parseErr error) (any, error)
@@ -132,6 +153,45 @@ func (r sqlMachineInventoryStore) ReadMachineInventory(req *http.Request, auth T
 
 func (r sqlMachineInventoryStore) PostMachineInventory(ctx context.Context, auth TokenAuth, req machineInventoryRequest, parseErr error) (any, error) {
 	return r.s.postMachineInventory(ctx, auth, req, parseErr)
+}
+
+func (r sqlMachineInventoryStore) BackfillMachineHardwareSpecs(ctx context.Context, patches []machineHardwareSpecPatch) (int, error) {
+	if r.s == nil || r.s.db == nil || len(patches) == 0 {
+		return 0, nil
+	}
+	tx, err := r.s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	updated := 0
+	for _, p := range patches {
+		id := strings.TrimSpace(p.AssetID)
+		if id == "" || (p.CPUCount == nil && p.MemoryGiB == nil && p.DiskGiB == nil) {
+			continue
+		}
+		res, execErr := tx.ExecContext(ctx, `UPDATE inventory_machines
+			SET cpu_count = COALESCE(cpu_count, ?),
+				memory_gib = COALESCE(memory_gib, ?),
+				disk_gib = COALESCE(disk_gib, ?)
+			WHERE asset_id = ? AND active = 1
+			  AND ((cpu_count IS NULL AND ? IS NOT NULL)
+				OR (memory_gib IS NULL AND ? IS NOT NULL)
+				OR (disk_gib IS NULL AND ? IS NOT NULL))`,
+			p.CPUCount, p.MemoryGiB, p.DiskGiB, id,
+			p.CPUCount, p.MemoryGiB, p.DiskGiB,
+		)
+		if execErr != nil {
+			return updated, execErr
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			updated++
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return updated, nil
 }
 
 func (r sqlMachineInventoryStore) LoadMachinesForSSHVerify(ctx context.Context, assetIDs []string) ([]inventoryMachine, map[string]int, error) {

@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from "react"
 import type { MonitorAssetFocus } from "@/lib/agent-monitor"
+import { assetRequest } from "@/lib/assets"
 import type { Session, Target } from "@/lib/client"
 import type { TargetTab } from "@/lib/console-views"
 import { runFleetHealthInspection } from "@/lib/fleet-inspection"
@@ -23,11 +24,22 @@ import {
   formatBytesCompact,
   formatPercent,
   formatRateBytes,
+  triggerMonitorRun,
   type MonitorHistoryData,
   type MonitorOverviewData,
   type MonitorRange,
   type MonitorResourceSnapshot,
 } from "@/lib/monitor-engine"
+import {
+  buildUnifiedMachineRows,
+  summarizeMachineResources,
+  type RegisteredMachineSummary,
+} from "@/lib/machine-resource-summary"
+import {
+  DEFAULT_MACHINE_PAGE_SIZE,
+  paginateItems,
+  visiblePageNumbers,
+} from "@/lib/machine-pagination"
 import { invalidateMonitorOverviewCache, useMonitorOverview } from "@/lib/use-monitor-overview"
 import { fetchPlatformSkills, type PlatformSkillRecord } from "@/lib/skills-registry"
 import { ActivityIcon, RefreshIcon, RocketIcon, ServerIcon } from "./icons"
@@ -40,7 +52,6 @@ import {
   Inline,
   Input,
   SegmentedControl,
-  Select,
   Stack,
   StatusBanner,
   Table,
@@ -540,19 +551,23 @@ export function SystemResourceMonitor({
   clusterFilter,
   onOpenTarget,
   onOpenRunDetail,
+  onOpenMachineLedger,
 }: {
   session: Session
   targets: Target[]
   clusterFilter?: string
   onOpenTarget?: (cluster: string, instance: string, tab: TargetTab, focus?: MonitorAssetFocus) => void
   onOpenRunDetail?: (runId: string) => void
+  onOpenMachineLedger?: (machineId: string) => void
 }) {
   const [range, setRange] = useState<MonitorRange>("1h")
-  const [kindFilter, setKindFilter] = useState("")
-  const [onlyAttention, setOnlyAttention] = useState(false)
+  const [machineFilter, setMachineFilter] = useState<"all" | "sampled" | "attention" | "unsampled">("all")
   const [query, setQuery] = useState("")
+  const [page, setPage] = useState(1)
   const [skills, setSkills] = useState<PlatformSkillRecord[]>([])
+  const [registeredMachines, setRegisteredMachines] = useState<RegisteredMachineSummary[]>([])
   const [collecting, setCollecting] = useState(false)
+  const [sshCollectingIds, setSshCollectingIds] = useState<string[]>([])
   const [notice, setNotice] = useState("")
   const [lastRunId, setLastRunId] = useState("")
   const [actionError, setActionError] = useState("")
@@ -566,7 +581,6 @@ export function SystemResourceMonitor({
   } = useMonitorOverview(session, {
     range,
     cluster: clusterFilter || undefined,
-    kind: kindFilter || undefined,
   })
   const error = actionError || overviewError
 
@@ -578,6 +592,20 @@ export function SystemResourceMonitor({
     [targets, clusterFilter],
   )
 
+  const onlineTargetKeys = useMemo(
+    () => new Set(onlineTargets.map((t) => `${t.cluster}/${t.instance}`)),
+    [onlineTargets],
+  )
+
+  const hostInspectionSkillSlug = useMemo(() => {
+    const enabled = skills.filter((sk) => sk.enabled && sk.category === "inspection")
+    const hostSkill =
+      enabled.find((sk) => /主机/.test(sk.name) && !/安全|挖矿|应用/.test(sk.name)) ??
+      enabled.find((sk) => /主机|系统/.test(sk.name)) ??
+      enabled[0]
+    return hostSkill?.slug || ""
+  }, [skills])
+
   useEffect(() => {
     const ctrl = new AbortController()
     fetchPlatformSkills(session, {}, ctrl.signal)
@@ -585,6 +613,13 @@ export function SystemResourceMonitor({
         if (!ctrl.signal.aborted) setSkills(res.skills || [])
       })
       .catch(() => {})
+    assetRequest<{ machines?: RegisteredMachineSummary[] }>("machines", undefined, undefined, ctrl.signal)
+      .then((res) => {
+        if (!ctrl.signal.aborted) setRegisteredMachines(Array.isArray(res.machines) ? res.machines : [])
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setRegisteredMachines([])
+      })
     return () => ctrl.abort()
   }, [session])
 
@@ -615,35 +650,133 @@ export function SystemResourceMonitor({
     }
   }
 
-  const attentionCount = useMemo(
-    () => (data?.resources ?? []).filter((r) => !r.online || r.stale || r.status !== "ok").length,
-    [data],
+  async function collectSSHMachinesNow(machineIds: string[]) {
+    if (!machineIds.length || sshCollectingIds.length > 0) return
+    if (!hostInspectionSkillSlug) {
+      setActionError("未找到可用的主机巡检能力包，请先在「插件配置 → 技能包」启用主机巡检 Skill。")
+      return
+    }
+    setSshCollectingIds(machineIds)
+    setNotice("")
+    setLastRunId("")
+    setActionError("")
+    try {
+      const { run } = await triggerMonitorRun(session, {
+        scope_mode: "ssh_machines",
+        machine_ids: machineIds,
+        skills: [hostInspectionSkillSlug],
+      })
+      invalidateMonitorOverviewCache(session)
+      setLastRunId(run.id)
+      setNotice(
+        `受管 SSH 机器采样完成（#${run.id}，覆盖 ${machineIds.length} 台）：${run.summary || `写入 ${run.metrics_written} 条指标`}`,
+      )
+      reload()
+    } catch (err) {
+      setActionError((err as Error).message)
+    } finally {
+      setSshCollectingIds([])
+    }
+  }
+
+  const breakdown = useMemo(
+    () => summarizeMachineResources(data?.resources ?? [], registeredMachines, clusterFilter),
+    [data, registeredMachines, clusterFilter],
   )
 
-  const filteredResources = useMemo(() => {
-    const list = data?.resources ?? []
+  const unifiedRows = useMemo(
+    () => buildUnifiedMachineRows(breakdown.machineSnapshots, breakdown.registeredMachines),
+    [breakdown.machineSnapshots, breakdown.registeredMachines],
+  )
+
+  const sshReadyUnsampledIds = useMemo(
+    () =>
+      unifiedRows
+        .filter(
+          (row) =>
+            !row.sampled &&
+            row.machine &&
+            row.hasRelay &&
+            row.hasSshCredential &&
+            onlineTargetKeys.has(`${row.cluster}/${row.instance}`),
+        )
+        .map((row) => row.assetId),
+    [unifiedRows, onlineTargetKeys],
+  )
+
+  const sampledCount = useMemo(() => unifiedRows.filter((r) => r.sampled).length, [unifiedRows])
+  const attentionCount = useMemo(() => unifiedRows.filter((r) => r.attention).length, [unifiedRows])
+  const unsampledCount = useMemo(() => unifiedRows.filter((r) => !r.sampled).length, [unifiedRows])
+
+  const filteredRows = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return list.filter((r) => {
-      if (onlyAttention && r.online && !r.stale && r.status === "ok") return false
+    return unifiedRows.filter((row) => {
+      if (machineFilter === "sampled" && !row.sampled) return false
+      if (machineFilter === "attention" && !row.attention) return false
+      if (machineFilter === "unsampled" && row.sampled) return false
       if (!q) return true
-      return [r.asset_id, r.asset_name, r.cluster, r.instance, r.os_info, r.collector_method, ...(r.tags ?? [])]
-        .some((field) => field?.toLowerCase().includes(q))
+      return [
+        row.assetId,
+        row.name,
+        row.address,
+        row.cluster,
+        row.instance,
+        row.snapshot?.os_info,
+        ...row.tags,
+      ].some((field) => field?.toLowerCase().includes(q))
     })
-  }, [data, query, onlyAttention])
+  }, [unifiedRows, machineFilter, query])
+
+  const pagedRows = useMemo(
+    () => paginateItems(filteredRows, page, DEFAULT_MACHINE_PAGE_SIZE),
+    [filteredRows, page],
+  )
 
   const s = data?.summary
+  const hasMachineMetrics = breakdown.machineSnapshots.length > 0
+  const m = breakdown.metrics
+
+  const topMachineCpu = useMemo(
+    () =>
+      [...breakdown.machineSnapshots]
+        .filter((r) => r.cpu_percent != null || r.memory_percent != null)
+        .sort((a, b) => (b.cpu_percent ?? -1) - (a.cpu_percent ?? -1))
+        .slice(0, 4),
+    [breakdown.machineSnapshots],
+  )
+
+  const filterOptions = useMemo(
+    () => [
+      { value: "all" as const, label: `全部机器 (${unifiedRows.length})` },
+      { value: "sampled" as const, label: `已采集 (${sampledCount})` },
+      { value: "attention" as const, label: `异常 / 告警 (${attentionCount})` },
+      { value: "unsampled" as const, label: `待采集 (${unsampledCount})` },
+    ],
+    [unifiedRows.length, sampledCount, attentionCount, unsampledCount],
+  )
 
   return (
     <Stack gap={4}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="space-y-0.5">
-          <h2 className="text-base font-semibold text-foreground">全系统机器资源</h2>
+          <h2 className="text-base font-semibold text-foreground">全网机器资源监控</h2>
           <p className="text-xs text-muted-foreground">
-            汇总各 Agent 经系统巡检能力包、本机直采、K8s API、HTTP 与数据库探针收集的实时与历史资源状态。
+            台账中的每台机器统一展示实时 CPU、内存、磁盘与采集状态；未装 Agent 的机器由所属管理 Agent 通过受管 SSH 采样。
           </p>
         </div>
         <Inline gap={2} className="flex-wrap">
           <SegmentedControl ariaLabel="机器资源时间窗" value={range} options={MONITOR_RANGES} onChange={setRange} />
+          {sshReadyUnsampledIds.length > 0 && (
+            <Button
+              size="sm"
+              disabled={sshCollectingIds.length > 0}
+              onClick={() => void collectSSHMachinesNow(sshReadyUnsampledIds)}
+            >
+              {sshCollectingIds.length > 0
+                ? "SSH 采集中…"
+                : `SSH 采集待采机器 (${sshReadyUnsampledIds.length})`}
+            </Button>
+          )}
           <Button
             size="sm"
             variant="primary"
@@ -679,7 +812,7 @@ export function SystemResourceMonitor({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Badge variant="danger">超阈值告警 · {data.threshold_alerts.length}</Badge>
-                <span className="text-xs text-muted-foreground">来自已配置阈值规则并持续超限的时序指标（可在「单目标时序与告警」调整规则）</span>
+                <span className="text-xs text-muted-foreground">来自已配置阈值规则并持续超限的时序指标（可在「Agent 连接与用量 → 单 Agent 监控与告警」调整规则）</span>
               </div>
             </div>
             <div className="divide-y text-xs">
@@ -723,54 +856,63 @@ export function SystemResourceMonitor({
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             <Card>
               <CardContent className="p-3.5">
-                <div className="text-xs text-muted-foreground">已采集资产</div>
+                <div className="text-xs text-muted-foreground">托管机器总数</div>
                 <div className="mt-1 font-mono text-xl font-semibold tabular-nums">
-                  {s.total_assets}
+                  {unifiedRows.length}
                 </div>
                 <div className="mt-1 text-2xs text-muted-foreground">
-                  在线 Agent {s.online_agents} · 离线 {s.offline_agents} · 活跃计划 {s.active_schedules}
+                  已采集 {sampledCount}（Agent {breakdown.agentCollectedCount} · SSH {breakdown.sshCollectedCount}）
+                </div>
+                <div className="mt-0.5 text-2xs text-muted-foreground">
+                  待采集 {unsampledCount} · 在线管理 Agent {s.online_agents} 个
                 </div>
               </CardContent>
             </Card>
             <Card>
               <CardContent className="p-3.5">
-                <div className="text-xs text-muted-foreground">全网平均 CPU</div>
-                <div className="mt-1 font-mono text-xl font-semibold tabular-nums">{s.avg_cpu_percent.toFixed(1)}%</div>
+                <div className="text-xs text-muted-foreground">机器平均 CPU</div>
+                <div className="mt-1 font-mono text-xl font-semibold tabular-nums">
+                  {(hasMachineMetrics ? m.avgCpuPercent : s.avg_cpu_percent).toFixed(1)}%
+                </div>
                 <div className="mt-1 text-2xs text-muted-foreground">
-                  已用 {s.used_cpu_cores.toFixed(2)} / 总 {s.total_cpu_cores.toFixed(0)} 核
+                  已用 {(hasMachineMetrics ? m.usedCpuCores : s.used_cpu_cores).toFixed(2)} / 总 {(hasMachineMetrics ? m.totalCpuCores : s.total_cpu_cores).toFixed(0)} 核
                 </div>
               </CardContent>
             </Card>
             <Card>
               <CardContent className="p-3.5">
-                <div className="text-xs text-muted-foreground">全网平均内存</div>
-                <div className="mt-1 font-mono text-xl font-semibold tabular-nums">{s.avg_memory_percent.toFixed(1)}%</div>
+                <div className="text-xs text-muted-foreground">机器平均内存</div>
+                <div className="mt-1 font-mono text-xl font-semibold tabular-nums">
+                  {(hasMachineMetrics ? m.avgMemoryPercent : s.avg_memory_percent).toFixed(1)}%
+                </div>
                 <div className="mt-1 text-2xs text-muted-foreground">
-                  {formatBytesCompact(s.used_memory_bytes)} / {formatBytesCompact(s.total_memory_bytes)}
+                  {formatBytesCompact(hasMachineMetrics ? m.usedMemoryBytes : s.used_memory_bytes)} / {formatBytesCompact(hasMachineMetrics ? m.totalMemoryBytes : s.total_memory_bytes)}
                 </div>
               </CardContent>
             </Card>
             <Card>
               <CardContent className="p-3.5">
-                <div className="text-xs text-muted-foreground">全网磁盘峰值均值</div>
-                <div className="mt-1 font-mono text-xl font-semibold tabular-nums">{s.avg_disk_percent.toFixed(1)}%</div>
+                <div className="text-xs text-muted-foreground">机器磁盘均值</div>
+                <div className="mt-1 font-mono text-xl font-semibold tabular-nums">
+                  {(hasMachineMetrics ? m.avgDiskPercent : s.avg_disk_percent).toFixed(1)}%
+                </div>
                 <div className="mt-1 text-2xs text-muted-foreground">
-                  {formatBytesCompact(s.used_disk_bytes)} / {formatBytesCompact(s.total_disk_bytes)}
+                  {formatBytesCompact(hasMachineMetrics ? m.usedDiskBytes : s.used_disk_bytes)} / {formatBytesCompact(hasMachineMetrics ? m.totalDiskBytes : s.total_disk_bytes)}
                 </div>
               </CardContent>
             </Card>
             <Card>
               <CardContent className="p-3.5">
-                <div className="text-xs text-muted-foreground">资产健康状态</div>
+                <div className="text-xs text-muted-foreground">机器健康状态</div>
                 <div className="mt-1 flex items-center gap-1.5 font-mono text-lg font-semibold tabular-nums">
-                  <span className="text-success">{s.healthy_assets}</span>
+                  <span className="text-success">{hasMachineMetrics ? m.healthyCount : s.healthy_assets}</span>
                   <span className="text-muted-foreground">/</span>
-                  <span className="text-warning">{s.warning_assets}</span>
+                  <span className="text-warning">{hasMachineMetrics ? m.warningCount : s.warning_assets}</span>
                   <span className="text-muted-foreground">/</span>
-                  <span className="text-destructive">{s.critical_assets + s.offline_assets}</span>
+                  <span className="text-destructive">{hasMachineMetrics ? m.criticalOrOfflineCount : s.critical_assets + s.offline_assets}</span>
                 </div>
                 <div className="mt-1 text-2xs text-muted-foreground">
-                  正常 / 告警 / 严重·离线 · {fmtRelative(s.last_collected_at_ms)}
+                  正常 / 告警 / 严重·离线 · {fmtRelative(hasMachineMetrics && m.lastCollectedAtMs ? m.lastCollectedAtMs : s.last_collected_at_ms)}
                 </div>
               </CardContent>
             </Card>
@@ -785,18 +927,18 @@ export function SystemResourceMonitor({
             <Card className="lg:col-span-2">
               <CardContent className="space-y-3 p-4">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-foreground">资源消耗 Top 节点</h3>
+                  <h3 className="text-sm font-semibold text-foreground">高负载机器 Top 4</h3>
                   <ActivityIcon width={15} height={15} className="text-muted-foreground" />
                 </div>
-                {data.top_cpu.length === 0 && data.top_memory.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">暂无节点排行数据</p>
+                {topMachineCpu.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">暂无已采样的机器排行数据</p>
                 ) : (
                   <div className="space-y-2.5 text-xs">
-                    {data.top_cpu.slice(0, 4).map((r) => (
+                    {topMachineCpu.map((r) => (
                       <div key={`top-${r.cluster}/${r.instance}/${r.asset_kind}/${r.asset_id}`} className="flex items-center justify-between gap-2">
                         <div className="min-w-0">
                           <div className="truncate font-medium text-foreground">{r.asset_name}</div>
-                          <div className="truncate font-mono text-2xs text-muted-foreground">{r.cluster}/{r.instance}</div>
+                          <div className="truncate font-mono text-2xs text-muted-foreground">管理 Agent：{r.cluster}/{r.instance}</div>
                         </div>
                         <div className="flex shrink-0 items-center gap-2 font-mono text-2xs">
                           <Badge variant={(r.cpu_percent ?? 0) >= 90 ? "danger" : (r.cpu_percent ?? 0) >= 80 ? "warning" : "outline"}>
@@ -841,145 +983,195 @@ export function SystemResourceMonitor({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <ServerIcon width={16} height={16} className="text-muted-foreground" />
-                  <h3 className="text-sm font-semibold text-foreground">资产资源明细 ({filteredResources.length})</h3>
+                  <h3 className="text-sm font-semibold text-foreground">机器监控明细 ({filteredRows.length})</h3>
+                  <SegmentedControl
+                    ariaLabel="机器筛选范围"
+                    value={machineFilter}
+                    options={filterOptions}
+                    onChange={(next) => {
+                      setMachineFilter(next)
+                      setPage(1)
+                    }}
+                  />
                 </div>
                 <Inline gap={2} className="flex-wrap">
-                  <Button
-                    size="sm"
-                    variant={onlyAttention ? "primary" : "default"}
-                    aria-pressed={onlyAttention}
-                    onClick={() => setOnlyAttention((v) => !v)}
-                  >
-                    仅看异常 / 离线{attentionCount > 0 ? ` (${attentionCount})` : ""}
-                  </Button>
-                  <Select scale="sm" className="w-36" value={kindFilter} onChange={(e) => setKindFilter(e.target.value)}>
-                    <option value="">全部类型</option>
-                    {Object.entries(ASSET_KIND_LABELS).map(([k, label]) => (
-                      <option key={k} value={k}>
-                        {label}{data.by_kind[k] ? ` (${data.by_kind[k]})` : ""}
-                      </option>
-                    ))}
-                  </Select>
                   <Input
                     scale="sm"
                     type="search"
-                    className="w-56"
-                    placeholder="搜索资产名、目标、标签…"
+                    className="w-60"
+                    placeholder="搜索机器名、IP、管理 Agent、标签…"
                     value={query}
-                    onChange={(e) => setQuery(e.target.value)}
+                    onChange={(e) => {
+                      setQuery(e.target.value)
+                      setPage(1)
+                    }}
                   />
                 </Inline>
               </div>
 
-              {filteredResources.length === 0 ? (
+              {filteredRows.length === 0 ? (
                 <p className="py-10 text-center text-sm text-muted-foreground">
-                  暂无已收集的资产资源快照。请点击右上角「采集全部资源」向在线 Agent 下发首次采集任务。
+                  当前筛选条件下暂无机器记录。可在「机器资产台账」登记机器，或点击上方「采集全部资源」发起采集。
                 </p>
               ) : (
                 <Table>
                   <TableHeader className="bg-muted/40">
                     <TableRow>
-                      <TableHead>资产 / 所属 Agent</TableHead>
+                      <TableHead>机器 / IP / 管理 Agent</TableHead>
                       <TableHead>类型 / 采集方式</TableHead>
                       <TableHead>CPU</TableHead>
                       <TableHead>内存</TableHead>
                       <TableHead>磁盘</TableHead>
-                      <TableHead>网络 / I/O / 延迟</TableHead>
+                      <TableHead>网络 / I/O / 负载</TableHead>
                       <TableHead>状态 / 采集时间</TableHead>
                       <TableHead className="text-right">操作</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {filteredResources.map((r) => {
-                      const rowKey = `${r.cluster}/${r.instance}/${r.asset_kind}/${r.asset_id}`
-                      const isExpanded = expandedKey === rowKey
-                      const st = describeMonitorStatus(!r.online ? "offline" : r.status)
+                    {pagedRows.items.map((row) => {
+                      const r = row.snapshot
+                      const isExpanded = Boolean(r && expandedKey === row.rowKey)
+                      const st = r ? describeMonitorStatus(!r.online ? "offline" : r.status) : null
+                      const canInlineSsh =
+                        !r &&
+                        Boolean(row.machine) &&
+                        row.hasRelay &&
+                        row.hasSshCredential &&
+                        onlineTargetKeys.has(`${row.cluster}/${row.instance}`)
+                      const rowSampling = sshCollectingIds.includes(row.assetId)
                       return (
-                        <Fragment key={rowKey}>
+                        <Fragment key={row.rowKey}>
                           <TableRow>
                             <TableCell>
-                              <div className="font-medium text-foreground">{r.asset_name}</div>
+                              <div className="font-medium text-foreground">{row.name}</div>
                               <div className="font-mono text-2xs text-muted-foreground">
-                                {r.asset_id} · {r.cluster}/{r.instance}
+                                {row.address ? `${row.address} · ` : ""}
+                                {row.hasRelay ? `管理 Agent：${row.cluster}/${row.instance}` : "未绑定管理 Agent"}
                               </div>
-                              {r.tags?.length > 0 && (
+                              {row.tags.length > 0 && (
                                 <div className="mt-1 flex flex-wrap gap-1">
-                                  {r.tags.map((tg) => (
+                                  {row.tags.slice(0, 4).map((tg) => (
                                     <Badge key={tg} variant="outline">{tg}</Badge>
                                   ))}
                                 </div>
                               )}
                             </TableCell>
                             <TableCell className="text-xs">
-                              <div>{ASSET_KIND_LABELS[r.asset_kind] || r.asset_kind}</div>
+                              <div>{ASSET_KIND_LABELS[row.kind] || (row.kind === "physical" ? "物理机" : row.kind === "vm" ? "虚拟机" : "主机")}</div>
                               <div className="mt-0.5 text-2xs text-muted-foreground">
-                                {COLLECTOR_METHOD_LABELS[r.collector_method] || r.collector_method}
+                                {r
+                                  ? (row.viaSSH ? "经 Agent 受管 SSH 采集" : (COLLECTOR_METHOD_LABELS[r.collector_method] || "Agent 本机直采"))
+                                  : (row.hasSshCredential ? "受管 SSH（待采样）" : "未配置采集凭据")}
                               </div>
                             </TableCell>
                             <TableCell>
-                              <UsageBar
-                                pct={r.cpu_percent}
-                                sub={r.cpu_cores != null ? `${r.cpu_cores.toFixed(2)}c` : undefined}
-                              />
+                              {r ? (
+                                <UsageBar
+                                  pct={r.cpu_percent}
+                                  sub={r.cpu_cores != null ? `${r.cpu_cores.toFixed(2)}c` : (row.machine?.cpu_count ? `${row.machine.cpu_count} 核` : undefined)}
+                                />
+                              ) : (
+                                <span className="font-mono text-xs text-muted-foreground">
+                                  {row.machine?.cpu_count ? `${row.machine.cpu_count} 核` : "—"}
+                                </span>
+                              )}
                             </TableCell>
                             <TableCell>
-                              <UsageBar
-                                pct={r.memory_percent}
-                                sub={r.memory_used_bytes != null ? formatBytesCompact(r.memory_used_bytes) : undefined}
-                              />
+                              {r ? (
+                                <UsageBar
+                                  pct={r.memory_percent}
+                                  sub={r.memory_used_bytes != null ? formatBytesCompact(r.memory_used_bytes) : (row.machine?.memory_gib ? `${row.machine.memory_gib} GiB` : undefined)}
+                                />
+                              ) : (
+                                <span className="font-mono text-xs text-muted-foreground">
+                                  {row.machine?.memory_gib ? `${row.machine.memory_gib} GiB` : "—"}
+                                </span>
+                              )}
                             </TableCell>
                             <TableCell>
-                              <UsageBar
-                                pct={r.disk_percent}
-                                sub={r.disk_used_bytes != null ? formatBytesCompact(r.disk_used_bytes) : undefined}
-                              />
+                              {r ? (
+                                <UsageBar
+                                  pct={r.disk_percent}
+                                  sub={r.disk_used_bytes != null ? formatBytesCompact(r.disk_used_bytes) : (row.machine?.disk_gib ? `${row.machine.disk_gib} GiB` : undefined)}
+                                />
+                              ) : (
+                                <span className="font-mono text-xs text-muted-foreground">
+                                  {row.machine?.disk_gib ? `${row.machine.disk_gib} GiB` : "—"}
+                                </span>
+                              )}
                             </TableCell>
                             <TableCell className="font-mono text-2xs text-muted-foreground">
-                              {r.net_bytes_per_sec != null && <div>网 {formatRateBytes(r.net_bytes_per_sec)}</div>}
-                              {r.disk_iops != null && (
-                                <div>
-                                  I/O {r.disk_iops.toFixed(0)} ops/s
-                                  {r.disk_latency_ms != null ? ` · ${r.disk_latency_ms.toFixed(1)}ms` : ""}
-                                </div>
-                              )}
-                              {r.gpu_percent != null && <div>GPU {r.gpu_percent.toFixed(0)}%</div>}
-                              {r.response_time_ms != null && (
-                                <div>
-                                  耗时 {r.response_time_ms.toFixed(1)}ms
-                                  {r.error_rate != null ? ` · 错误 ${r.error_rate.toFixed(0)}%` : ""}
-                                </div>
-                              )}
-                              {r.active_connections != null && <div>并发 {r.active_connections.toFixed(0)}</div>}
-                              {r.net_bytes_per_sec == null && r.disk_iops == null && r.gpu_percent == null && r.response_time_ms == null && r.active_connections == null && "—"}
+                              {r ? (
+                                <>
+                                  {r.net_bytes_per_sec != null && <div>网 {formatRateBytes(r.net_bytes_per_sec)}</div>}
+                                  {r.disk_iops != null && (
+                                    <div>
+                                      I/O {r.disk_iops.toFixed(0)} ops/s
+                                      {r.disk_latency_ms != null ? ` · ${r.disk_latency_ms.toFixed(1)}ms` : ""}
+                                    </div>
+                                  )}
+                                  {r.gpu_percent != null && <div>GPU {r.gpu_percent.toFixed(0)}%</div>}
+                                  {r.load_1m != null && <div>负载 {r.load_1m.toFixed(2)}</div>}
+                                  {r.net_bytes_per_sec == null && r.disk_iops == null && r.gpu_percent == null && r.load_1m == null && "—"}
+                                </>
+                              ) : "—"}
                             </TableCell>
                             <TableCell>
-                              <div className="flex flex-wrap items-center gap-1">
-                                <Badge variant={st.variant}>{st.label}</Badge>
-                                {r.stale && (
-                                  <Badge variant="outline" title="最近一次采集距今超过 15 分钟">
-                                    数据较旧
-                                  </Badge>
-                                )}
-                              </div>
-                              {r.online && (r.status === "warning" || r.status === "critical" || r.status === "error") && (
-                                <div
-                                  className="mt-1 max-w-52 truncate text-2xs text-muted-foreground"
-                                  title={formatResourceSnapshotAttentionTooltip(r)}
-                                >
-                                  {formatResourceSnapshotAttentionDetail(r)}
-                                </div>
+                              {r && st ? (
+                                <>
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <Badge variant={st.variant}>{st.label}</Badge>
+                                    {r.stale && (
+                                      <Badge variant="outline" title="最近一次采集距今超过 15 分钟">
+                                        数据较旧
+                                      </Badge>
+                                    )}
+                                  </div>
+                                  {r.online && (r.status === "warning" || r.status === "critical" || r.status === "error") && (
+                                    <div
+                                      className="mt-1 max-w-52 truncate text-2xs text-muted-foreground"
+                                      title={formatResourceSnapshotAttentionTooltip(r)}
+                                    >
+                                      {formatResourceSnapshotAttentionDetail(r)}
+                                    </div>
+                                  )}
+                                  <div className="mt-1 font-mono text-2xs text-muted-foreground">
+                                    {fmtRelative(r.collected_at_ms)}
+                                  </div>
+                                </>
+                              ) : (
+                                <>
+                                  <Badge variant="outline">待采集</Badge>
+                                  <div className="mt-1 text-2xs text-muted-foreground">{row.unsampledReason}</div>
+                                </>
                               )}
-                              <div className="mt-1 font-mono text-2xs text-muted-foreground">
-                                {fmtRelative(r.collected_at_ms)}
-                              </div>
                             </TableCell>
                             <TableCell className="text-right">
-                              <Button size="sm" onClick={() => setExpandedKey(isExpanded ? null : rowKey)}>
-                                {isExpanded ? "收起" : "曲线与明细"}
-                              </Button>
+                              <Inline gap={1} className="justify-end">
+                                {r && (
+                                  <Button size="sm" onClick={() => setExpandedKey(isExpanded ? null : row.rowKey)}>
+                                    {isExpanded ? "收起" : "曲线与明细"}
+                                  </Button>
+                                )}
+                                {canInlineSsh && (
+                                  <Button
+                                    size="sm"
+                                    variant="primary"
+                                    disabled={sshCollectingIds.length > 0}
+                                    onClick={() => void collectSSHMachinesNow([row.assetId])}
+                                  >
+                                    {rowSampling ? "采集中…" : "SSH 采样"}
+                                  </Button>
+                                )}
+                                {row.machine && onOpenMachineLedger && (
+                                  <Button size="sm" variant="ghost" onClick={() => onOpenMachineLedger(row.assetId)}>
+                                    台账
+                                  </Button>
+                                )}
+                              </Inline>
                             </TableCell>
                           </TableRow>
-                          {isExpanded && (
+                          {isExpanded && r && (
                             <TableRow>
                               <TableCell colSpan={8} className="p-3">
                                 <AssetDetailDrawer
@@ -997,6 +1189,35 @@ export function SystemResourceMonitor({
                     })}
                   </TableBody>
                 </Table>
+              )}
+              {pagedRows.totalPages > 1 && (
+                <nav aria-label="机器监控分页" className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
+                  <span>
+                    第 {pagedRows.startIndex}–{pagedRows.endIndex} 台，共 {pagedRows.totalItems} 台（第 {pagedRows.page}/{pagedRows.totalPages} 页）
+                  </span>
+                  <Inline gap={1}>
+                    <Button size="sm" disabled={!pagedRows.hasPrev} onClick={() => setPage(pagedRows.page - 1)}>
+                      上一页
+                    </Button>
+                    {visiblePageNumbers(pagedRows.page, pagedRows.totalPages).map((entry, idx) =>
+                      entry === "ellipsis" ? (
+                        <span key={`e-${idx}`} className="px-1.5">…</span>
+                      ) : (
+                        <Button
+                          key={entry}
+                          size="sm"
+                          variant={entry === pagedRows.page ? "primary" : "default"}
+                          onClick={() => setPage(entry)}
+                        >
+                          {entry}
+                        </Button>
+                      ),
+                    )}
+                    <Button size="sm" disabled={!pagedRows.hasNext} onClick={() => setPage(pagedRows.page + 1)}>
+                      下一页
+                    </Button>
+                  </Inline>
+                </nav>
               )}
             </CardContent>
           </Card>

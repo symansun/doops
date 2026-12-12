@@ -1,6 +1,8 @@
 "use client"
 
 import dynamic from "next/dynamic"
+import { useState } from "react"
+import type { MonitorAssetFocus } from "@/lib/agent-monitor"
 import {
   type AdminTab,
   type AssetArea,
@@ -77,6 +79,8 @@ export function ObservabilityHub({
   onRunningChange?: (running: boolean) => void
 }) {
   const isAdmin = sessionIsAdmin(session)
+  const [agentMonitorFocus, setAgentMonitorFocus] = useState<{ targetKey: string; focus: MonitorAssetFocus } | null>(null)
+  const effectiveMonitorInBoard = page.section === "monitor" && page.sub === "target"
   const automationAllowed = canNavigateDestination({ view: "console", tab: "tasks" }, pluginState, { isAdmin }).ok
   const pluginsAllowed = canNavigateDestination({ view: "extensions", area: "plugins" }, pluginState, { isAdmin }).ok
   const resourceMonitorAllowed = canNavigateDestination({ view: "observability", area: "monitor" }, pluginState, { isAdmin }).ok
@@ -146,7 +150,7 @@ export function ObservabilityHub({
                 : undefined
             }
           />
-        ) : page.section === "monitor" ? (
+        ) : page.section === "monitor" && !effectiveMonitorInBoard ? (
           <ResourceMonitorHub
             session={session}
             targets={directory}
@@ -155,33 +159,23 @@ export function ObservabilityHub({
             panel={page.panel ?? "series"}
             targetKey={page.targetKey}
             clusterFilter={page.clusterId}
-            onSubTabChange={(next, nextTargetKey) =>
+            onSubTabChange={(next) =>
               onPage({
                 section: "monitor",
                 sub: next,
-                ...(next === "target" && page.panel && page.panel !== "series" ? { panel: page.panel } : {}),
-                ...(next === "target" && nextTargetKey ? { targetKey: nextTargetKey } : {}),
                 ...(page.clusterId ? { clusterId: page.clusterId } : {}),
               })
             }
-            onPanelChange={(nextPanel) =>
+            onOpenAgentMonitor={(cluster, instance, focus) => {
+              const nextKey = `${cluster}/${instance}`
+              setAgentMonitorFocus(focus ? { targetKey: nextKey, focus } : null)
               onPage({
-                section: "monitor",
-                sub: "target",
-                ...(nextPanel !== "series" ? { panel: nextPanel } : {}),
-                ...(page.targetKey ? { targetKey: page.targetKey } : {}),
+                section: "board",
+                tab: "target-monitor",
+                targetKey: nextKey,
                 ...(page.clusterId ? { clusterId: page.clusterId } : {}),
               })
-            }
-            onTargetKeyChange={(nextTargetKey) =>
-              onPage({
-                section: "monitor",
-                sub: "target",
-                ...(page.panel && page.panel !== "series" ? { panel: page.panel } : {}),
-                targetKey: nextTargetKey,
-                ...(page.clusterId ? { clusterId: page.clusterId } : {}),
-              })
-            }
+            }}
             onOpenInspection={openAutomationRun}
             onOpenSkillCenter={pluginsAllowed ? onOpenSkillCenter : undefined}
             onDeployAgent={onDeployAgent}
@@ -190,14 +184,58 @@ export function ObservabilityHub({
           <AssetPlatformPanel
             session={session}
             targets={targets}
+            directory={directory}
+            selectedTarget={selectedTarget}
             initialClusterId={page.clusterId}
-            onClusterChange={(clusterId) => onPage(clusterId ? { section: "board", clusterId } : { section: "board" })}
+            initialTab={effectiveMonitorInBoard ? "target-monitor" : (page.section === "board" ? page.tab : undefined)}
+            initialTargetKey={effectiveMonitorInBoard ? page.targetKey : (page.section === "board" ? page.targetKey : undefined)}
+            initialPanel={page.panel ?? "series"}
+            initialFocus={
+              agentMonitorFocus &&
+              agentMonitorFocus.targetKey === (effectiveMonitorInBoard ? page.targetKey : (page.section === "board" ? page.targetKey : undefined))
+                ? agentMonitorFocus.focus
+                : null
+            }
+            onClusterChange={(clusterId) =>
+              onPage(
+                clusterId
+                  ? {
+                      section: "board",
+                      ...(page.section === "board" && page.tab ? { tab: page.tab } : {}),
+                      ...(page.section === "board" && page.targetKey ? { targetKey: page.targetKey } : {}),
+                      clusterId,
+                    }
+                  : {
+                      section: "board",
+                      ...(page.section === "board" && page.tab ? { tab: page.tab } : {}),
+                      ...(page.section === "board" && page.targetKey ? { targetKey: page.targetKey } : {}),
+                    },
+              )
+            }
+            onTabChange={(nextTab, nextTargetKey) =>
+              onPage({
+                section: "board",
+                ...(nextTab !== "overview" ? { tab: nextTab } : {}),
+                ...(nextTab === "target-monitor" && nextTargetKey ? { targetKey: nextTargetKey } : {}),
+                ...(page.clusterId ? { clusterId: page.clusterId } : {}),
+              })
+            }
+            onMonitorPanelChange={(nextPanel) =>
+              onPage({
+                section: "board",
+                tab: "target-monitor",
+                ...(nextPanel !== "series" ? { panel: nextPanel } : {}),
+                ...(page.targetKey ? { targetKey: page.targetKey } : {}),
+                ...(page.clusterId ? { clusterId: page.clusterId } : {}),
+              })
+            }
             onOpenTarget={
               onOpenMonitorTarget
                 ? (target, tab, operationId) => onOpenMonitorTarget(target, tab, page, operationId)
                 : undefined
             }
             onOpenResourceMonitor={openResourceMonitor}
+            onOpenSkillCenter={pluginsAllowed ? onOpenSkillCenter : undefined}
             onOpenAdminInstances={onOpenAdmin ? () => onOpenAdmin("instances") : undefined}
             onDeployAgent={onDeployAgent}
             onRunningChange={onRunningChange}

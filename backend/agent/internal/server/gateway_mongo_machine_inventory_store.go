@@ -366,7 +366,7 @@ func (s *MongoGatewayStore) populateMongoMachineSSHCredentials(ctx context.Conte
 	return nil
 }
 
-func (s *MongoGatewayStore) populateMongoMachineSampleTimestamps(ctx context.Context, machines []inventoryMachine) {
+func populateMongoMachineSampleTimestamps(ctx context.Context, s *MongoGatewayStore, machines []inventoryMachine) {
 	if len(machines) == 0 {
 		return
 	}
@@ -546,7 +546,7 @@ func (s *MongoGatewayStore) ReadMachineInventory(r *http.Request, auth TokenAuth
 		machines = append(machines, s.machineFromMongoDoc(ctx, rec, statuses, logins, isAdmin))
 	}
 
-	s.populateMongoMachineSampleTimestamps(ctx, machines)
+	populateMongoMachineSampleTimestamps(ctx, s, machines)
 	if err := s.populateMongoMachineSSHCredentials(ctx, machines); err != nil {
 		return nil, err
 	}
@@ -1524,4 +1524,55 @@ func (s *MongoGatewayStore) ResolveMonitorSSHMachines(
 		out = append(out, resolvedMonitorSSHMachine{AssetID: m.AssetID, Found: true, Machine: m})
 	}
 	return out, nil
+}
+
+func backfillMongoMachineHardwareSpecs(ctx context.Context, s *MongoGatewayStore, patches []machineHardwareSpecPatch) (int, error) {
+	if s == nil || len(patches) == 0 {
+		return 0, nil
+	}
+	assets := s.Collection("assets")
+	updated := 0
+	for _, p := range patches {
+		id := strings.TrimSpace(p.AssetID)
+		if id == "" || (p.CPUCount == nil && p.MemoryGiB == nil && p.DiskGiB == nil) {
+			continue
+		}
+		var doc mongoInventoryMachineDoc
+		err := assets.FindOne(ctx, bson.D{
+			{Key: "kind", Value: "inventory_machine"},
+			{Key: "machine.asset_id", Value: id},
+			{Key: "machine.active", Value: true},
+		}).Decode(&doc)
+		if err != nil {
+			if errors.Is(err, mongo.ErrNoDocuments) {
+				continue
+			}
+			return updated, err
+		}
+		setFields := bson.D{}
+		if p.CPUCount != nil && (doc.Machine.CPUCount == nil || *doc.Machine.CPUCount <= 0) {
+			setFields = append(setFields, bson.E{Key: "machine.cpu_count", Value: *p.CPUCount})
+		}
+		if p.MemoryGiB != nil && (doc.Machine.MemoryGiB == nil || *doc.Machine.MemoryGiB <= 0) {
+			setFields = append(setFields, bson.E{Key: "machine.memory_gib", Value: *p.MemoryGiB})
+		}
+		if p.DiskGiB != nil && (doc.Machine.DiskGiB == nil || *doc.Machine.DiskGiB <= 0) {
+			setFields = append(setFields, bson.E{Key: "machine.disk_gib", Value: *p.DiskGiB})
+		}
+		if len(setFields) == 0 {
+			continue
+		}
+		setFields = append(setFields, bson.E{Key: "updated_at", Value: time.Now().UTC().Format(time.RFC3339)})
+		res, updateErr := assets.UpdateOne(ctx, bson.D{
+			{Key: "kind", Value: "inventory_machine"},
+			{Key: "machine.asset_id", Value: id},
+		}, bson.D{{Key: "$set", Value: setFields}})
+		if updateErr != nil {
+			return updated, updateErr
+		}
+		if res.ModifiedCount > 0 {
+			updated++
+		}
+	}
+	return updated, nil
 }

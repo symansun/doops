@@ -1,0 +1,410 @@
+import type { MonitorResourceSnapshot } from "./monitor-engine.ts"
+
+export interface RegisteredMachineSummary {
+  asset_id: string
+  name: string
+  kind?: "physical" | "vm" | string
+  address?: string
+  cpu_count?: number | null
+  memory_gib?: number | null
+  disk_gib?: number | null
+  cluster?: string
+  instance?: string
+  tags?: string[]
+  ssh_credential?: {
+    credential_id?: string
+    credential_name?: string
+    credential_state?: string
+    ssh_port?: number
+    username?: string
+  }
+}
+
+export interface UnifiedMachineRow {
+  rowKey: string
+  assetId: string
+  name: string
+  address: string
+  kind: string
+  cluster: string
+  instance: string
+  tags: string[]
+  machine: RegisteredMachineSummary | null
+  snapshot: MonitorResourceSnapshot | null
+  sampled: boolean
+  viaSSH: boolean
+  hasRelay: boolean
+  hasSshCredential: boolean
+  attention: boolean
+  unsampledReason: string
+}
+
+export interface MachineResourceMetricsSummary {
+  avgCpuPercent: number
+  avgMemoryPercent: number
+  avgDiskPercent: number
+  totalCpuCores: number
+  usedCpuCores: number
+  totalMemoryBytes: number
+  usedMemoryBytes: number
+  totalDiskBytes: number
+  usedDiskBytes: number
+  healthyCount: number
+  warningCount: number
+  criticalOrOfflineCount: number
+  lastCollectedAtMs: number
+}
+
+export interface MachineResourceBreakdown {
+  machineSnapshots: MonitorResourceSnapshot[]
+  otherSnapshots: MonitorResourceSnapshot[]
+  agentCollectedCount: number
+  sshCollectedCount: number
+  registeredMachines: RegisteredMachineSummary[]
+  unsampledMachines: RegisteredMachineSummary[]
+  metrics: MachineResourceMetricsSummary
+}
+
+const NON_MACHINE_KINDS = new Set(["k8s", "container", "app", "database", "command", "prompt"])
+const NON_MACHINE_SKILL_PATTERN = /(k8s|kubernetes|cluster|container|pod|app|web|site|database|mysql|postgres|redis|mongo|cert|dns|mail)/i
+
+export function isSSHCollectedSnapshot(snapshot: Pick<MonitorResourceSnapshot, "collector_method">): boolean {
+  const method = (snapshot.collector_method || "").trim().toLowerCase()
+  return method === "ssh" || method.startsWith("ssh_")
+}
+
+/**
+ * Classifies whether a monitor resource snapshot represents a machine (physical/VM host,
+ * either Agent-local or collected by an Agent via managed SSH) vs. a non-machine object
+ * (K8s cluster, container runtime, app/web, database).
+ */
+export function isMachineResourceSnapshot(snapshot: MonitorResourceSnapshot): boolean {
+  const kind = (snapshot.asset_kind || "").trim().toLowerCase()
+  if (kind === "vm" || kind === "physical" || kind === "host") {
+    return true
+  }
+  if (NON_MACHINE_KINDS.has(kind)) {
+    return false
+  }
+  if (isSSHCollectedSnapshot(snapshot)) {
+    return true
+  }
+  if (kind === "skill") {
+    const identity = `${snapshot.asset_id || ""} ${snapshot.strategy || ""}`
+    if (NON_MACHINE_SKILL_PATTERN.test(identity)) {
+      return false
+    }
+    return (
+      snapshot.cpu_percent != null ||
+      snapshot.memory_percent != null ||
+      snapshot.disk_percent != null ||
+      snapshot.load_1m != null ||
+      Boolean(snapshot.os_info) ||
+      !snapshot.online
+    )
+  }
+  return false
+}
+
+function normalizeToken(value?: string): string {
+  return (value || "").trim().toLowerCase()
+}
+
+interface SnapshotLookupIndex {
+  byExactId: Map<string, number[]>
+  byPrefixId: Map<string, number[]>
+  byExactName: Map<string, number[]>
+  snapshots: MonitorResourceSnapshot[]
+}
+
+function buildSnapshotIndex(snapshots: MonitorResourceSnapshot[]): SnapshotLookupIndex {
+  const byExactId = new Map<string, number[]>()
+  const byPrefixId = new Map<string, number[]>()
+  const byExactName = new Map<string, number[]>()
+
+  const push = (map: Map<string, number[]>, key: string, idx: number) => {
+    if (!key) return
+    const list = map.get(key)
+    if (list) list.push(idx)
+    else map.set(key, [idx])
+  }
+
+  for (let i = 0; i < snapshots.length; i++) {
+    const snap = snapshots[i]
+    const snapId = normalizeToken(snap.asset_id)
+    if (snapId) {
+      push(byExactId, snapId, i)
+      const colon = snapId.indexOf(":")
+      if (colon > 0) {
+        push(byPrefixId, snapId.slice(0, colon), i)
+      }
+    }
+    const snapName = normalizeToken(snap.asset_name)
+    if (snapName) {
+      push(byExactName, snapName, i)
+    }
+  }
+
+  return { byExactId, byPrefixId, byExactName, snapshots }
+}
+
+function findMatchingSnapshotIndex(
+  machine: RegisteredMachineSummary,
+  index: SnapshotLookupIndex,
+  used?: Set<number>,
+): number {
+  const pickFirstUnused = (candidates?: number[]): number => {
+    if (!candidates) return -1
+    for (const idx of candidates) {
+      if (!used || !used.has(idx)) return idx
+    }
+    return -1
+  }
+
+  const machineId = normalizeToken(machine.asset_id)
+  if (machineId) {
+    const exact = pickFirstUnused(index.byExactId.get(machineId))
+    if (exact >= 0) return exact
+    const prefixed = pickFirstUnused(index.byPrefixId.get(machineId))
+    if (prefixed >= 0) return prefixed
+  }
+
+  const machineAddress = normalizeToken(machine.address)
+  if (machineAddress) {
+    const byAddrId = pickFirstUnused(index.byExactId.get(machineAddress))
+    if (byAddrId >= 0) return byAddrId
+  }
+
+  const machineName = normalizeToken(machine.name)
+  if (machineName) {
+    const byName = pickFirstUnused(index.byExactName.get(machineName))
+    if (byName >= 0) return byName
+  }
+
+  if (machineAddress) {
+    for (let i = 0; i < index.snapshots.length; i++) {
+      if (used?.has(i)) continue
+      if (normalizeToken(index.snapshots[i].asset_name).includes(machineAddress)) {
+        return i
+      }
+    }
+  }
+
+  return -1
+}
+
+export function summarizeMachineResources(
+  resources: MonitorResourceSnapshot[],
+  registeredMachines: RegisteredMachineSummary[],
+  clusterFilter?: string,
+): MachineResourceBreakdown {
+  const machineSnapshots: MonitorResourceSnapshot[] = []
+  const otherSnapshots: MonitorResourceSnapshot[] = []
+  let agentCollectedCount = 0
+  let sshCollectedCount = 0
+
+  for (const snapshot of resources) {
+    if (isMachineResourceSnapshot(snapshot)) {
+      machineSnapshots.push(snapshot)
+      if (isSSHCollectedSnapshot(snapshot)) {
+        sshCollectedCount++
+      } else {
+        agentCollectedCount++
+      }
+    } else {
+      otherSnapshots.push(snapshot)
+    }
+  }
+
+  const scopedRegistered = clusterFilter
+    ? registeredMachines.filter((m) => (m.cluster || "").trim() === clusterFilter)
+    : registeredMachines
+
+  const snapshotIndex = buildSnapshotIndex(machineSnapshots)
+  const unsampledMachines = scopedRegistered.filter(
+    (machine) => findMatchingSnapshotIndex(machine, snapshotIndex) < 0,
+  )
+
+  let cpuSum = 0
+  let cpuCount = 0
+  let memSum = 0
+  let memCount = 0
+  let diskSum = 0
+  let diskCount = 0
+  let totalCpuCores = 0
+  let usedCpuCores = 0
+  let totalMemoryBytes = 0
+  let usedMemoryBytes = 0
+  let totalDiskBytes = 0
+  let usedDiskBytes = 0
+  let healthyCount = 0
+  let warningCount = 0
+  let criticalOrOfflineCount = 0
+  let lastCollectedAtMs = 0
+
+  for (const r of machineSnapshots) {
+    if (r.collected_at_ms > lastCollectedAtMs) {
+      lastCollectedAtMs = r.collected_at_ms
+    }
+    if (!r.online || r.status === "offline" || r.status === "critical" || r.status === "error") {
+      criticalOrOfflineCount++
+    } else if (r.status === "warning") {
+      warningCount++
+    } else {
+      healthyCount++
+    }
+    if (r.cpu_percent != null && Number.isFinite(r.cpu_percent)) {
+      cpuSum += r.cpu_percent
+      cpuCount++
+    }
+    if (r.memory_percent != null && Number.isFinite(r.memory_percent)) {
+      memSum += r.memory_percent
+      memCount++
+    }
+    if (r.disk_percent != null && Number.isFinite(r.disk_percent)) {
+      diskSum += r.disk_percent
+      diskCount++
+    }
+    if (r.cpu_total_cores != null && Number.isFinite(r.cpu_total_cores)) {
+      totalCpuCores += r.cpu_total_cores
+    }
+    if (r.cpu_cores != null && Number.isFinite(r.cpu_cores)) {
+      usedCpuCores += r.cpu_cores
+    }
+    if (r.memory_total_bytes != null && Number.isFinite(r.memory_total_bytes)) {
+      totalMemoryBytes += r.memory_total_bytes
+    }
+    if (r.memory_used_bytes != null && Number.isFinite(r.memory_used_bytes)) {
+      usedMemoryBytes += r.memory_used_bytes
+    }
+    if (r.disk_total_bytes != null && Number.isFinite(r.disk_total_bytes)) {
+      totalDiskBytes += r.disk_total_bytes
+    }
+    if (r.disk_used_bytes != null && Number.isFinite(r.disk_used_bytes)) {
+      usedDiskBytes += r.disk_used_bytes
+    }
+  }
+
+  return {
+    machineSnapshots,
+    otherSnapshots,
+    agentCollectedCount,
+    sshCollectedCount,
+    registeredMachines: scopedRegistered,
+    unsampledMachines,
+    metrics: {
+      avgCpuPercent: cpuCount > 0 ? cpuSum / cpuCount : 0,
+      avgMemoryPercent: memCount > 0 ? memSum / memCount : 0,
+      avgDiskPercent: diskCount > 0 ? diskSum / diskCount : 0,
+      totalCpuCores,
+      usedCpuCores,
+      totalMemoryBytes,
+      usedMemoryBytes,
+      totalDiskBytes,
+      usedDiskBytes,
+      healthyCount,
+      warningCount,
+      criticalOrOfflineCount,
+      lastCollectedAtMs,
+    },
+  }
+}
+
+function rowSeverityRank(row: UnifiedMachineRow): number {
+  if (row.snapshot) {
+    if (!row.snapshot.online || row.snapshot.status === "critical" || row.snapshot.status === "error") return 0
+    if (row.snapshot.status === "warning") return 1
+    if (row.snapshot.stale) return 2
+    return 3
+  }
+  return 4
+}
+
+/**
+ * Joins CMDB registered machines 1-to-1 with live machine resource snapshots so operators see
+ * every machine in one unified monitoring table (sampled with live telemetry, or pending with
+ * exact collection readiness and reason).
+ */
+export function buildUnifiedMachineRows(
+  machineSnapshots: MonitorResourceSnapshot[],
+  registeredMachines: RegisteredMachineSummary[],
+): UnifiedMachineRow[] {
+  const usedSnapshotIndexes = new Set<number>()
+  const snapshotIndex = buildSnapshotIndex(machineSnapshots)
+  const rows: UnifiedMachineRow[] = []
+
+  for (const machine of registeredMachines) {
+    const matchedIndex = findMatchingSnapshotIndex(machine, snapshotIndex, usedSnapshotIndexes)
+    const snapshot = matchedIndex >= 0 ? machineSnapshots[matchedIndex] : null
+    if (matchedIndex >= 0) usedSnapshotIndexes.add(matchedIndex)
+
+    const cluster = (machine.cluster || snapshot?.cluster || "").trim()
+    const instance = (machine.instance || snapshot?.instance || "").trim()
+    const hasRelay = Boolean(cluster && instance)
+    const hasSshCredential = Boolean(
+      machine.ssh_credential?.credential_id || machine.ssh_credential?.credential_name,
+    )
+    const viaSSH = snapshot ? isSSHCollectedSnapshot(snapshot) : hasSshCredential
+    const attention = snapshot
+      ? !snapshot.online || snapshot.stale || snapshot.status !== "ok"
+      : false
+    const unsampledReason = snapshot
+      ? ""
+      : !hasRelay
+        ? "未绑定管理 Agent"
+        : !hasSshCredential
+          ? "未绑定受管 SSH 凭据"
+          : "待发起 SSH 采样"
+
+    rows.push({
+      rowKey: `machine:${machine.asset_id}`,
+      assetId: machine.asset_id,
+      name: machine.name || snapshot?.asset_name || machine.asset_id,
+      address: (machine.address || "").trim(),
+      kind: machine.kind || snapshot?.asset_kind || "vm",
+      cluster,
+      instance,
+      tags: Array.from(new Set([...(machine.tags ?? []), ...(snapshot?.tags ?? [])])),
+      machine,
+      snapshot,
+      sampled: Boolean(snapshot),
+      viaSSH,
+      hasRelay,
+      hasSshCredential,
+      attention,
+      unsampledReason,
+    })
+  }
+
+  // Also include sampled machine snapshots (e.g. Agent host) that are not yet registered in CMDB.
+  for (let i = 0; i < machineSnapshots.length; i++) {
+    if (usedSnapshotIndexes.has(i)) continue
+    const snapshot = machineSnapshots[i]
+    rows.push({
+      rowKey: `snap:${snapshot.cluster}/${snapshot.instance}/${snapshot.asset_kind}/${snapshot.asset_id}`,
+      assetId: snapshot.asset_id,
+      name: snapshot.asset_name || snapshot.asset_id,
+      address: "",
+      kind: snapshot.asset_kind || "vm",
+      cluster: snapshot.cluster,
+      instance: snapshot.instance,
+      tags: snapshot.tags ?? [],
+      machine: null,
+      snapshot,
+      sampled: true,
+      viaSSH: isSSHCollectedSnapshot(snapshot),
+      hasRelay: Boolean(snapshot.cluster && snapshot.instance),
+      hasSshCredential: false,
+      attention: !snapshot.online || snapshot.stale || snapshot.status !== "ok",
+      unsampledReason: "",
+    })
+  }
+
+  return rows.sort((a, b) => {
+    const rankDiff = rowSeverityRank(a) - rowSeverityRank(b)
+    if (rankDiff !== 0) return rankDiff
+    const cpuDiff = (b.snapshot?.cpu_percent ?? -1) - (a.snapshot?.cpu_percent ?? -1)
+    if (cpuDiff !== 0) return cpuDiff
+    return a.name.localeCompare(b.name, "zh-CN")
+  })
+}

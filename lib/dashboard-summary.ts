@@ -9,6 +9,7 @@ import type {
   MonitorOverviewSummary,
   MonitorResourceIssue,
   MonitorResourceSnapshot,
+  MonitorRunItemRecord,
   MonitorRunRecord,
 } from "./monitor-engine.ts"
 import type { MonitorLatestMetricItem } from "./monitor-metrics.ts"
@@ -694,6 +695,115 @@ export function buildAttentionItems(input: {
   return {
     items: items.slice(0, maxItems),
     total: items.length,
+  }
+}
+
+export interface RunAnomalyHighlight {
+  key: string
+  severity: "critical" | "warning" | "offline"
+  target: string
+  targetKey: string
+  text: string
+  fullText: string
+}
+
+export interface RunAnomalySummary {
+  highlights: RunAnomalyHighlight[]
+  totalCount: number
+  remainingCount: number
+}
+
+function compactAnomalyText(name: string, value?: string, detail?: string): { text: string; fullText: string } {
+  const cleanName = (name || "").trim()
+  const cleanVal = (value || "").trim()
+  const cleanDetail = (detail || "").replace(/\s+/g, " ").trim()
+  const suffix =
+    cleanVal && cleanDetail && !cleanDetail.includes(cleanVal)
+      ? `${cleanVal}：${cleanDetail}`
+      : cleanDetail || cleanVal
+  const fullText = cleanName && suffix ? `${cleanName}（${suffix}）` : cleanName || suffix || "巡检发现异常"
+  const text = fullText.length > 96 ? `${fullText.slice(0, 95).trimEnd()}…` : fullText
+  return { text, fullText }
+}
+
+/**
+ * Extracts the highest-severity concrete findings from a monitor run's items
+ * so the Dashboard "待处理异常" panel tells operators *what* actually failed
+ * instead of only printing an opaque count like "巡检发现 34 项严重异常".
+ */
+export function summarizeRunAnomalies(
+  items: readonly MonitorRunItemRecord[],
+  maxHighlights = 3,
+): RunAnomalySummary {
+  const entries: Array<RunAnomalyHighlight & { rank: number }> = []
+  const seen = new Set<string>()
+
+  for (const item of items) {
+    const targetKey = item.cluster && item.instance ? `${item.cluster}/${item.instance}` : item.instance || item.cluster || item.asset_name || item.asset_id
+    const targetLabel = item.instance || item.cluster || item.asset_name || item.asset_id || "未知节点"
+    const checks = Array.isArray(item.checks) ? item.checks : []
+    const badChecks = checks.filter((c) =>
+      ["critical", "error", "failed", "warning"].includes(c.status),
+    )
+
+    if (badChecks.length > 0) {
+      for (const c of badChecks) {
+        const isCrit = c.status === "critical" || c.status === "error" || c.status === "failed"
+        const severity: RunAnomalyHighlight["severity"] = isCrit ? "critical" : "warning"
+        const { text, fullText } = compactAnomalyText(c.name || c.id, c.value, c.detail)
+        const key = `${item.id}:${c.id || c.name}:${text}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        entries.push({
+          key,
+          severity,
+          rank: isCrit ? 0 : 1,
+          target: targetLabel,
+          targetKey,
+          text,
+          fullText,
+        })
+      }
+      continue
+    }
+
+    if (["critical", "error", "failed", "warning", "offline"].includes(item.status)) {
+      const severity: RunAnomalyHighlight["severity"] =
+        item.status === "offline"
+          ? "offline"
+          : item.status === "warning"
+            ? "warning"
+            : "critical"
+      const fallbackDetail =
+        item.status === "offline"
+          ? "节点离线，暂未连接 Gateway"
+          : item.reason || "巡检执行异常，请点击查看报告"
+      const { text, fullText } = compactAnomalyText(
+        item.status === "offline" ? "" : (item.asset_name || item.asset_id || ""),
+        "",
+        fallbackDetail,
+      )
+      const key = `${item.id}:item:${text}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      entries.push({
+        key,
+        severity,
+        rank: severity === "critical" ? 0 : severity === "warning" ? 1 : 2,
+        target: targetLabel,
+        targetKey,
+        text,
+        fullText,
+      })
+    }
+  }
+
+  entries.sort((a, b) => a.rank - b.rank || a.targetKey.localeCompare(b.targetKey))
+  const highlights = entries.slice(0, maxHighlights).map(({ rank: _rank, ...rest }) => rest)
+  return {
+    highlights,
+    totalCount: entries.length,
+    remainingCount: Math.max(0, entries.length - highlights.length),
   }
 }
 

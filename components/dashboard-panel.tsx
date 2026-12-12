@@ -30,6 +30,7 @@ import {
   resolveFleetWaterlineState,
   resolveNodeLoadTone,
   summarizeNodeIssueBadge,
+  summarizeRunAnomalies,
   summarizeRunTitle,
   type AssetDashboardSummary,
   type ClusterFilterMode,
@@ -38,6 +39,7 @@ import {
   type DashboardMachineTagSource,
   type DashboardNodeRow,
   type MachineTagSummary,
+  type RunAnomalySummary,
   type TargetTelemetry,
 } from "@/lib/dashboard-summary"
 import { emptyTargetsCopy } from "@/lib/empty-targets"
@@ -51,6 +53,7 @@ import {
 } from "@/lib/humanize-messages"
 import {
   describeMonitorStatus,
+  fetchMonitorRunDetail,
   TRIGGER_LABELS,
   type MonitorOverviewData,
   type MonitorRunRecord,
@@ -515,6 +518,7 @@ export function DashboardPanel({
 
         {attention.total > 0 && (
           <AttentionSection
+            session={session}
             items={attention.items}
             total={attention.total}
             isAdmin={isAdmin}
@@ -736,6 +740,7 @@ export function CurrentMachineSection({ selected }: { selected: Target }) {
 }
 
 function AttentionSection({
+  session,
   items,
   total,
   isAdmin,
@@ -745,6 +750,7 @@ function AttentionSection({
   onOpenTargetTool,
   onOpenInspectionRun,
 }: {
+  session: Session
   items: DashboardAttentionItem[]
   total: number
   isAdmin: boolean
@@ -755,9 +761,47 @@ function AttentionSection({
   onOpenInspectionRun?: (runId: string) => void
 }) {
   const [expanded, setExpanded] = useState(false)
+  const [runAnomalies, setRunAnomalies] = useState<Record<string, RunAnomalySummary>>({})
   const hasCritical = items.some((i) => i.severity === "critical")
   const displayed = expanded ? items : items.slice(0, DEFAULT_VISIBLE_ALERTS)
   const hiddenCount = Math.max(0, items.length - displayed.length)
+
+  const visibleFailedRunIds = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          displayed
+            .filter((i) => i.kind === "failed_run" && i.runId)
+            .map((i) => i.runId!),
+        ),
+      ),
+    [displayed],
+  )
+
+  // 按需拉取当前展示的失败巡检批次详情，直接告诉用户具体是哪台节点、哪个检查项异常。
+  useEffect(() => {
+    const missing = visibleFailedRunIds.filter((id) => !runAnomalies[id])
+    if (missing.length === 0) return
+    const ctrl = new AbortController()
+    void Promise.allSettled(
+      missing.map(async (runId) => {
+        const detail = await fetchMonitorRunDetail(session, runId, ctrl.signal)
+        return { runId, summary: summarizeRunAnomalies(detail.items ?? [], 3) }
+      }),
+    ).then((results) => {
+      if (ctrl.signal.aborted) return
+      const next: Record<string, RunAnomalySummary> = {}
+      for (const r of results) {
+        if (r.status === "fulfilled") {
+          next[r.value.runId] = r.value.summary
+        }
+      }
+      if (Object.keys(next).length > 0) {
+        setRunAnomalies((prev) => ({ ...prev, ...next }))
+      }
+    })
+    return () => ctrl.abort()
+  }, [session, visibleFailedRunIds, runAnomalies])
 
   return (
     <section
@@ -795,53 +839,84 @@ function AttentionSection({
         </div>
       </div>
       <div className="divide-y divide-border/50">
-        {displayed.map((item) => (
-          <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5 first:pt-0 last:pb-0">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-xs">
-              <Badge
-                variant={
-                  item.severity === "critical"
-                    ? "danger"
-                    : item.severity === "warning"
-                      ? "warning"
-                      : "default"
-                }
-              >
-                {item.severity === "critical" ? "严重" : item.severity === "warning" ? "告警" : "离线"}
-              </Badge>
-              <span className="truncate font-mono font-medium text-foreground">{item.title}</span>
-              <span className="min-w-0 truncate text-muted-foreground" title={item.tooltip || item.detail}>{item.detail}</span>
+        {displayed.map((item) => {
+          const runSummary = item.kind === "failed_run" && item.runId ? runAnomalies[item.runId] : undefined
+          return (
+            <div key={item.id} className="space-y-1 py-2 first:pt-0 last:pb-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-xs">
+                  <Badge
+                    variant={
+                      item.severity === "critical"
+                        ? "danger"
+                        : item.severity === "warning"
+                          ? "warning"
+                          : "default"
+                    }
+                  >
+                    {item.severity === "critical" ? "严重" : item.severity === "warning" ? "告警" : "离线"}
+                  </Badge>
+                  <span className="truncate font-mono font-medium text-foreground">{item.title}</span>
+                  <span className="min-w-0 truncate text-muted-foreground" title={item.tooltip || item.detail}>{item.detail}</span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  {item.targetKey && inspectionEnabled && onOpenDestination && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        onOpenDestination({
+                          view: "observability",
+                          area: "monitor",
+                          monitorSub: "target",
+                          targetKey: item.targetKey,
+                        })
+                      }
+                    >
+                      监控
+                    </Button>
+                  )}
+                  {item.target && onOpenTargetTool && (
+                    <Button size="sm" variant="ghost" onClick={() => onOpenTargetTool(item.target!, "ask")}>
+                      AI 排查
+                    </Button>
+                  )}
+                  {item.runId && automationEnabled && onOpenInspectionRun && (
+                    <Button size="sm" variant="ghost" onClick={() => onOpenInspectionRun(item.runId!)}>
+                      查看报告
+                    </Button>
+                  )}
+                </div>
+              </div>
+              {runSummary && runSummary.highlights.length > 0 && (
+                <ul className="space-y-1 pl-6 text-2xs text-muted-foreground">
+                  {runSummary.highlights.map((h) => (
+                    <li key={h.key} className="flex min-w-0 items-start gap-1.5" title={h.fullText}>
+                      <span
+                        className={`mt-0.5 shrink-0 font-medium ${
+                          h.severity === "critical"
+                            ? "text-destructive"
+                            : h.severity === "warning"
+                              ? "text-warning"
+                              : "text-muted-foreground"
+                        }`}
+                      >
+                        [{h.severity === "critical" ? "严重" : h.severity === "warning" ? "告警" : "离线"}]
+                      </span>
+                      <span className="shrink-0 font-mono text-foreground/85">{h.target}</span>
+                      <span className="min-w-0 truncate text-foreground/80">{h.text}</span>
+                    </li>
+                  ))}
+                  {runSummary.remainingCount > 0 && (
+                    <li className="text-muted-foreground/80">
+                      另有 {runSummary.remainingCount} 项异常，点击右侧「查看报告」查看完整明细
+                    </li>
+                  )}
+                </ul>
+              )}
             </div>
-            <div className="flex shrink-0 items-center gap-1">
-              {item.targetKey && inspectionEnabled && onOpenDestination && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() =>
-                    onOpenDestination({
-                      view: "observability",
-                      area: "monitor",
-                      monitorSub: "target",
-                      targetKey: item.targetKey,
-                    })
-                  }
-                >
-                  监控
-                </Button>
-              )}
-              {item.target && onOpenTargetTool && (
-                <Button size="sm" variant="ghost" onClick={() => onOpenTargetTool(item.target!, "ask")}>
-                  AI 排查
-                </Button>
-              )}
-              {item.runId && automationEnabled && onOpenInspectionRun && (
-                <Button size="sm" variant="ghost" onClick={() => onOpenInspectionRun(item.runId!)}>
-                  查看报告
-                </Button>
-              )}
-            </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
     </section>
   )

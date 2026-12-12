@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -487,6 +488,15 @@ func (h *GatewayHub) executeSSHMachineMonitorRun(
 		return run, allItems, err
 	}
 	run.MetricsWritten = written
+	if patches := extractMachineHardwareSpecPatches(run, allItems); len(patches) > 0 {
+		bfCtx, bfCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		if filled, bfErr := backfillMachineHardwareSpecs(bfCtx, resolveMachineInventoryStore(h), patches); bfErr != nil {
+			log.Printf("[gateway] ssh machine hardware spec backfill failed: run=%s err=%v", run.ID, bfErr)
+		} else if filled > 0 {
+			log.Printf("[gateway] ssh machine hardware spec backfilled: run=%s machines=%d", run.ID, filled)
+		}
+		bfCancel()
+	}
 	h.maybePruneMonitorRetention()
 	if auditID > 0 {
 		_ = h.targetStore.FinishAudit(auditID, monitorRunAuditFinish(run, fmt.Sprintf("run=%s mode=ssh_machines status=%s assets=%d written=%d", run.ID, run.Status, run.TotalAssets, written)))
@@ -747,4 +757,70 @@ func (h *GatewayHub) runSSHMachineCommandInspection(
 		}}
 	}
 	return item
+}
+
+const bytesPerGiB = 1024.0 * 1024.0 * 1024.0
+
+// extractMachineHardwareSpecPatches derives missing machine hardware specs
+// (cpu_count, memory_gib, disk_gib) from generic inspection metrics reported
+// during a managed SSH machine run. Backfill only populates unset fields and
+// never overwrites operator-maintained CMDB attributes.
+func extractMachineHardwareSpecPatches(run monitorRunRecord, items []monitorRunItemRecord) []machineHardwareSpecPatch {
+	byAsset := make(map[string]*machineHardwareSpecPatch)
+	order := make([]string, 0, len(items))
+
+	for _, item := range items {
+		if item.Status == "error" || item.Status == "offline" || item.Status == "skipped" {
+			continue
+		}
+		machineID, _ := item.Evidence["machine_asset_id"].(string)
+		machineID = strings.TrimSpace(machineID)
+		if machineID == "" {
+			continue
+		}
+		extraction := extractInspectionMetricForItem(run, item)
+		if len(extraction.Points) == 0 {
+			continue
+		}
+		patch := byAsset[machineID]
+		if patch == nil {
+			patch = &machineHardwareSpecPatch{AssetID: machineID}
+		}
+		changed := false
+		for _, pt := range extraction.Points {
+			if math.IsNaN(pt.Value) || math.IsInf(pt.Value, 0) || pt.Value <= 0 {
+				continue
+			}
+			switch pt.Key {
+			case "cpu_total_cores":
+				cores := int64(math.Round(pt.Value))
+				if cores > 0 && patch.CPUCount == nil {
+					patch.CPUCount = &cores
+					changed = true
+				}
+			case "memory_total_bytes":
+				gib := math.Round((pt.Value/bytesPerGiB)*10) / 10
+				if gib > 0 && patch.MemoryGiB == nil {
+					patch.MemoryGiB = &gib
+					changed = true
+				}
+			case "disk_total_bytes":
+				gib := math.Round((pt.Value/bytesPerGiB)*10) / 10
+				if gib > 0 && patch.DiskGiB == nil {
+					patch.DiskGiB = &gib
+					changed = true
+				}
+			}
+		}
+		if changed && byAsset[machineID] == nil {
+			byAsset[machineID] = patch
+			order = append(order, machineID)
+		}
+	}
+
+	out := make([]machineHardwareSpecPatch, 0, len(order))
+	for _, id := range order {
+		out = append(out, *byAsset[id])
+	}
+	return out
 }

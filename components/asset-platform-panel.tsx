@@ -1,9 +1,11 @@
 "use client"
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import type { MonitorAssetFocus } from "@/lib/agent-monitor"
 import { callTool, extractText, sessionIsAdmin, type Session, type Target } from "@/lib/client"
-import { TOOLS } from "@/lib/gateway"
-import type { TargetTab } from "@/lib/console-views"
+import { TOOLS, targetModeLabel } from "@/lib/gateway"
+import type { PlatformMonitorTab, TargetMonitorPanel, TargetTab } from "@/lib/console-views"
+import { AgentMonitor } from "./asset-monitor-panel"
 import {
   PLATFORM_MONITOR_RANGES,
   describeAuditStatus,
@@ -59,8 +61,33 @@ import {
   type ColumnDef,
 } from "./ui"
 
-type MonitorTab = "overview" | "agents" | "usage" | "operations"
+type MonitorTab = PlatformMonitorTab
 type TrendMode = "calls" | "load"
+
+function resolveAgentMonitorTarget(
+  key: string | undefined,
+  targets: Target[],
+  selectedTarget?: Target | null,
+): Target | null {
+  if (key) {
+    const matched = targets.find((t) => t.key === key)
+    if (matched) return matched
+    const slash = key.indexOf("/")
+    if (slash > 0 && slash < key.length - 1) {
+      return {
+        key,
+        cluster: key.slice(0, slash),
+        instance: key.slice(slash + 1),
+        status: "offline",
+        sessions: [],
+      }
+    }
+  }
+  if (selectedTarget) {
+    return targets.find((t) => t.key === selectedTarget.key) ?? selectedTarget
+  }
+  return targets.find((t) => t.status !== "offline") ?? targets[0] ?? null
+}
 
 type ProbeState = {
   loading: boolean
@@ -378,10 +405,19 @@ function MetricCard({
 export interface PlatformMonitorPanelProps {
   session: Session
   targets: Target[]
+  directory?: Target[]
+  selectedTarget?: Target | null
   initialClusterId?: string
+  initialTab?: PlatformMonitorTab
+  initialTargetKey?: string
+  initialPanel?: TargetMonitorPanel
+  initialFocus?: MonitorAssetFocus | null
   onClusterChange?: (cluster?: string) => void
+  onTabChange?: (next: PlatformMonitorTab, targetKey?: string) => void
+  onMonitorPanelChange?: (next: TargetMonitorPanel) => void
   onOpenTarget?: (target: Target, tab: TargetTab, operationId?: string) => void
   onOpenResourceMonitor?: (targetKey?: string) => void
+  onOpenSkillCenter?: () => void
   onOpenAdminInstances?: () => void
   onDeployAgent?: () => void
   onRunningChange?: (running: boolean) => void
@@ -390,10 +426,19 @@ export interface PlatformMonitorPanelProps {
 export function AssetPlatformPanel({
   session,
   targets,
+  directory,
+  selectedTarget,
   initialClusterId,
+  initialTab,
+  initialTargetKey,
+  initialPanel = "series",
+  initialFocus,
   onClusterChange,
+  onTabChange,
+  onMonitorPanelChange,
   onOpenTarget,
   onOpenResourceMonitor,
+  onOpenSkillCenter,
   onOpenAdminInstances,
   onDeployAgent,
   onRunningChange,
@@ -401,7 +446,10 @@ export function AssetPlatformPanel({
   const isAdmin = sessionIsAdmin(session)
   const [range, setRange] = useState<PlatformMonitorRange>("24h")
   const [cluster, setCluster] = useState(initialClusterId ?? "")
-  const [tab, setTab] = useState<MonitorTab>("overview")
+  const [tab, setTab] = useState<MonitorTab>(initialTab ?? "overview")
+  const [monitorTargetKey, setMonitorTargetKey] = useState<string>(initialTargetKey ?? "")
+  const [monitorPanel, setMonitorPanel] = useState<TargetMonitorPanel>(initialPanel)
+  const [monitorFocus, setMonitorFocus] = useState<MonitorAssetFocus | null>(initialFocus ?? null)
   const [trendMode, setTrendMode] = useState<TrendMode>("calls")
   const [visibility, setVisibility] = useState<AgentVisibilityScope>("active")
   const [quickFilter, setQuickFilter] = useState<AgentQuickFilter>("all")
@@ -413,9 +461,44 @@ export function AssetPlatformPanel({
   const [probes, setProbes] = useState<Record<string, ProbeState>>({})
   const probingRef = useRef(0)
 
+  const monitorTargets = directory && directory.length > 0 ? directory : targets
+  const activeMonitorTarget = useMemo(
+    () => resolveAgentMonitorTarget(monitorTargetKey || undefined, monitorTargets, selectedTarget),
+    [monitorTargetKey, monitorTargets, selectedTarget],
+  )
+  const selectableMonitorTargets = useMemo(() => {
+    if (!activeMonitorTarget) return monitorTargets
+    if (monitorTargets.some((t) => t.key === activeMonitorTarget.key)) return monitorTargets
+    return [activeMonitorTarget, ...monitorTargets]
+  }, [activeMonitorTarget, monitorTargets])
+
   useEffect(() => {
     setCluster(initialClusterId ?? "")
   }, [initialClusterId])
+
+  useEffect(() => {
+    if (initialTab) setTab(initialTab)
+  }, [initialTab])
+
+  useEffect(() => {
+    if (initialTargetKey) setMonitorTargetKey(initialTargetKey)
+  }, [initialTargetKey])
+
+  useEffect(() => {
+    setMonitorPanel(initialPanel)
+  }, [initialPanel])
+
+  useEffect(() => {
+    if (initialFocus !== undefined) setMonitorFocus(initialFocus)
+  }, [initialFocus])
+
+  function switchTab(next: MonitorTab, nextTargetKey?: string) {
+    setTab(next)
+    if (nextTargetKey) {
+      setMonitorTargetKey(nextTargetKey)
+    }
+    onTabChange?.(next, nextTargetKey ?? (next === "target-monitor" ? activeMonitorTarget?.key : undefined))
+  }
 
   useEffect(() => {
     const ctrl = new AbortController()
@@ -727,7 +810,7 @@ export function AssetPlatformPanel({
             )}
           </>
         }
-        description="查看 Agent 是否在线、调用量和异常。主机用量在「机器资源」。"
+        description="查看 Agent 隧道连接、调用量、单 Agent 宿主机时序曲线与阈值告警。机器维度监控在「机器资源」。"
         actions={
           <>
             <Button size="sm" disabled={loading} onClick={() => setRevision((v) => v + 1)}>
@@ -846,12 +929,18 @@ export function AssetPlatformPanel({
           </Grid>
 
           <PageTabs
-          ariaLabel="Agent 连接与用量视图"
+            ariaLabel="Agent 连接与用量视图"
             value={tab}
-            onChange={setTab}
+            onChange={(next) => switchTab(next as MonitorTab)}
             items={[
               { id: "overview", label: "运行总览" },
               { id: "agents", label: `Agent 节点 (${activeAgentCount})` },
+              {
+                id: "target-monitor",
+                label: activeMonitorTarget
+                  ? `单 Agent 监控与告警 (${activeMonitorTarget.instance})`
+                  : "单 Agent 监控与告警",
+              },
               { id: "usage", label: `使用排行 (${data.usage_summary.total})` },
               { id: "operations", label: `运行与异常 (${attentionCount})` },
             ]}
@@ -1314,14 +1403,11 @@ export function AssetPlatformPanel({
                                         <Button
                                           size="sm"
                                           onClick={() => {
-                                            if (onOpenResourceMonitor) {
-                                              onOpenResourceMonitor(agent.key)
-                                            } else {
-                                              jumpToTarget(agent.cluster, agent.instance, "monitor")
-                                            }
+                                            setMonitorFocus(null)
+                                            switchTab("target-monitor", agent.key)
                                           }}
                                         >
-                                          机器资源
+                                          时序与告警
                                         </Button>
                                         {onOpenTarget && (
                                           <Button
@@ -1411,6 +1497,72 @@ export function AssetPlatformPanel({
                   />
                 )}
               </PageSection>
+            </Stack>
+          )}
+
+          {tab === "target-monitor" && (
+            <Stack gap={4}>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <span>监控目标 Agent</span>
+                    <Select
+                      aria-label="选择监控目标 Agent"
+                      scale="sm"
+                      className="w-64 font-mono"
+                      value={activeMonitorTarget?.key ?? ""}
+                      disabled={selectableMonitorTargets.length === 0}
+                      onChange={(e) => {
+                        setMonitorFocus(null)
+                        switchTab("target-monitor", e.target.value)
+                      }}
+                    >
+                      {selectableMonitorTargets.length === 0 ? (
+                        <option value="">暂无可见 Agent</option>
+                      ) : (
+                        selectableMonitorTargets.map((t) => (
+                          <option key={t.key} value={t.key}>
+                            {t.cluster}/{t.instance}
+                            {t.status === "offline" ? " · 离线（历史曲线）" : " · 在线"}
+                          </option>
+                        ))
+                      )}
+                    </Select>
+                  </label>
+                  {activeMonitorTarget && (
+                    <>
+                      <Badge variant={activeMonitorTarget.status === "offline" ? "warning" : "success"}>
+                        {activeMonitorTarget.status === "offline" ? "离线" : "在线"}
+                      </Badge>
+                      <Badge variant="outline">{targetModeLabel(activeMonitorTarget.mode)}</Badge>
+                    </>
+                  )}
+                </div>
+                <span className="text-xs text-muted-foreground">
+                  按 Agent 维度查看宿主机/容器/K8s 时序曲线、告警记录与阈值规则；离线 Agent 仍可查阅历史曲线。
+                </span>
+              </div>
+
+              {activeMonitorTarget ? (
+                <AgentMonitor
+                  key={activeMonitorTarget.key}
+                  session={session}
+                  target={activeMonitorTarget}
+                  clusterId={cluster || undefined}
+                  panel={monitorPanel}
+                  onPanelChange={(nextPanel) => {
+                    setMonitorPanel(nextPanel)
+                    onMonitorPanelChange?.(nextPanel)
+                  }}
+                  initialFocus={monitorFocus}
+                  onOpenSkillCenter={onOpenSkillCenter}
+                />
+              ) : (
+                <EmptyState
+                  title="当前账号暂无可见的 Agent 目标"
+                  description="接入或获得目标授权后即可查看单 Agent 时序曲线并配置阈值告警规则。"
+                />
+              )}
             </Stack>
           )}
 
