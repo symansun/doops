@@ -20,11 +20,11 @@ conflicts: []
 ## 前台 Bash 只读诊断
 
 ```bash
-/app/skills/k8s/scripts/workload-status --namespace <ns> deployment/<name>
-/app/skills/k8s/scripts/release-status --namespace <ns> <release>
+/app/skills/k8s/scripts/workload-status -n <ns> deployment/<name>
+/app/skills/k8s/scripts/release-status -n <ns> <release>
 ```
 
-- `workload-status` 支持 `deployment`、`statefulset`、`daemonset`。返回期望、就绪和已更新副本数、模板镜像、所属 Pod 已报告的镜像及 imageID（去重后最多 20 项）。Deployment 按控制器 UID 经 ReplicaSet 找 Pod，其余两类按直接控制器 UID 归属。`pods` 单列终止中和已完成的 Pod，列出异常总数及最多 20 个样本。
+- `workload-status` **必须**传入 `-n <ns>` 且位置参数只接受 `deployment/<name>`、`statefulset/<name>`、`daemonset/<name>`（不支持单个 `pod/<name>`，也不要省略 `-n`）。返回期望、就绪和已更新副本数、模板镜像、所属 Pod 已报告的镜像及 imageID（去重后最多 20 项）。Deployment 按控制器 UID 经 ReplicaSet 找 Pod，其余两类按直接控制器 UID 归属。`pods` 单列终止中和已完成的 Pod，列出异常总数及最多 20 个样本。
 - `warningEvents` 是同 namespace 当前工作负载、所属 ReplicaSet 和 Pod 的最近 10 条 Warning，按最近发生时间倒序，仅含对象名及类型、reason、次数和时间。需要读取工作负载并列出该 namespace 的 Pod、Event，Deployment 还需要列出 ReplicaSet。多次读取之间集群可能变化。
 - `release-status` 调用 `helm history --max 5`，返回最新修订 `current` 与最多四条 `previous`，字段为 revision、status、chart、updated。输出省略 values、manifest、notes 和可能回显模板内容的 description。
 - 每步通过固定的 `/app/doops-shell --argv` 执行。退出 0 表示读取完成，结合 JSON 判断运行状态。任一步读取失败即停止，stdout 无部分结果，stderr 保留脱敏原因并返回非零状态。遇到 `blocked_command` 时向上层报告规则和提示，结束本次诊断。
@@ -33,7 +33,7 @@ conflicts: []
 
 | 操作 | 必填 | 例子 |
 |---|---|---|
-| `get` | `kind` | `kind=pods namespace=apps output=wide`；单个对象加 `name`；`selector=app=api`；`all_namespaces=true`；`output=jsonpath={.items[*].spec.containers[0].image}` |
+| `get` | `kind` | `kind=pods namespace=apps output=wide`；单个对象加 `name`；`selector=app=api`；`all_namespaces=true`；`output=json`；简单字段提取才用 `output=jsonpath={.items[*].metadata.name}` |
 | `describe` | `kind`、`name` | `kind=deployment name=api namespace=apps` |
 | `logs` | `resource` | `resource=deployment/api namespace=apps tail=200`；崩溃前日志加 `previous=true`；`since=10m` |
 | `events` | — | 整个 namespace 省略 `resource`；只看一个对象用 `resource=pod/<name>` |
@@ -44,8 +44,9 @@ conflicts: []
 | `helm-values` | `name`、`namespace` | 只返回 key 路径，看 chart 支持哪些配置 |
 | `configmap-keys` | — | `namespace=apps` 或 `all_namespaces=true`；可加 `name`、`selector`。只返回 ConfigMap 的键名，不返回值；不要对 ConfigMap 用 `describe` 或 `output=json` |
 
-namespaced 资源显式带 `namespace`，授权的跨 namespace 查询用 `all_namespaces=true`；
+namespaced 资源显式带 `namespace`，授权的跨 namespace 查询用 `all_namespaces=true`（与 `namespace` 互斥，不要同时传）；
 `nodes` 这类集群级资源不带虚假 namespace。kind 用 kubectl 小写名。
+**`output` 规范**：筛选异常 Pod/状态列表时优先用 `output=wide` 或 `output=json`（避免在 `output=jsonpath=...` 中手写 `[?(!=...)]`、`range` 嵌套引号等易报错表达式，`jsonpath` 仅用于提取简单确定字段路径）。
 Secret、ServiceAccount 不开放读取。
 
 ## 发布：`mcp_doops_helm`
