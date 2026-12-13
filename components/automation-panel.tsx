@@ -9,6 +9,7 @@ import {
   type TaskStatusSummary,
 } from "@/lib/automation"
 import { listBackgroundTasks } from "@/lib/background-tasks"
+import { SkillTrendsPanel } from "./asset-monitor-panel"
 import { BackgroundTasksPanel } from "./background-tasks-panel"
 import { MonitorTaskWorkspace } from "./monitor-task-workspace"
 import { Badge, Button, Card, CardContent, Inline, PageHeader, PageTabs, Stack } from "./ui"
@@ -56,7 +57,7 @@ export function AutomationPanel({
       if (!isAdmin && next === "schedules") return
       if (activeTab === undefined) setInternalTab(next)
       onTabChange?.(next)
-      if (next === "bg") onRunIdChange?.("")
+      if (next === "bg" || next === "trends") onRunIdChange?.("")
     },
     [activeTab, isAdmin, onTabChange, onRunIdChange],
   )
@@ -132,6 +133,7 @@ export function AutomationPanel({
         items={[
           ...(isAdmin ? [{ id: "schedules" as AutomationTab, label: "计划任务" }] : []),
           { id: "runs", label: "执行记录" },
+          { id: "trends", label: "巡检趋势" },
           { id: "bg", label: bgTabLabel },
         ]}
       />
@@ -146,6 +148,13 @@ export function AutomationPanel({
           focusedScheduleId={focusedScheduleId}
           onSelectRun={onRunIdChange}
           onClearInitialRun={() => onRunIdChange?.("")}
+          onOpenSkills={onOpenSkills}
+        />
+      ) : currentTab === "trends" ? (
+        <SkillTrendsPanel
+          session={session}
+          targets={targets}
+          selectedTarget={selectedTarget}
           onOpenSkills={onOpenSkills}
         />
       ) : selectedTarget ? (

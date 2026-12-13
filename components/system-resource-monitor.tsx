@@ -873,7 +873,7 @@ export function SystemResourceMonitor({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Badge variant="danger">超阈值告警 · {data.threshold_alerts.length}</Badge>
-                <span className="text-xs text-muted-foreground">来自已配置阈值规则并持续超限的时序指标（可在「Agent 连接与用量 → 单 Agent 监控与告警」调整规则）</span>
+                <span className="text-xs text-muted-foreground">来自已配置阈值规则并持续超限的时序指标（可在「机器资源 → 单机监控」调整规则）</span>
               </div>
             </div>
             <div className="divide-y text-xs">
@@ -1072,7 +1072,7 @@ export function SystemResourceMonitor({
 
               {filteredRows.length === 0 ? (
                 <p className="py-10 text-center text-sm text-muted-foreground">
-                  当前筛选条件下暂无机器记录。可在「机器资产台账」登记机器，或点击上方「采集全部资源」发起采集。
+                  当前筛选条件下暂无机器记录。可在「资产台账 → 机器资产」登记机器，或点击上方「采集全部资源」发起采集。
                 </p>
               ) : (
                 <Table>

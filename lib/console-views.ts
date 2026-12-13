@@ -34,12 +34,11 @@ export type PluginCenterSubTab = "apps" | "scenarios" | "skills" | "mcp"
 export function defaultPluginCenterSubTab(isAdmin: boolean): PluginCenterSubTab {
   return isAdmin ? "scenarios" : "skills"
 }
-export type ResourceMonitorSubTab = "fleet" | "ledger" | "target"
-export type TargetMonitorPanel = "series" | "skill"
-export type PlatformMonitorTab = "overview" | "agents" | "target-monitor" | "usage" | "operations"
+export type ResourceMonitorSubTab = "fleet" | "target"
+export type PlatformMonitorTab = "overview" | "agents" | "usage" | "operations"
 export type SituationSubTab = "dashboard" | "topology"
 export type AgentOverviewSubTab = "summary"
-export type AutomationSubTab = "schedules" | "runs" | "bg"
+export type AutomationSubTab = "schedules" | "runs" | "trends" | "bg"
 export type DatabaseCatalogSubTab = "catalog" | "compare"
 export type ImageCatalogSubTab = "projects" | "registries" | "schedules" | "manual"
 
@@ -53,8 +52,8 @@ export type ExtensionArea = "plugins"
 
 export type ObservabilityPage =
   | { section: "situation"; sub?: SituationSubTab; clusterId?: string }
-  | { section: "monitor"; sub?: ResourceMonitorSubTab; panel?: TargetMonitorPanel; targetKey?: string; clusterId?: string }
-  | { section: "board"; tab?: PlatformMonitorTab; targetKey?: string; panel?: TargetMonitorPanel; clusterId?: string }
+  | { section: "monitor"; sub?: ResourceMonitorSubTab; targetKey?: string; clusterId?: string }
+  | { section: "board"; tab?: PlatformMonitorTab; clusterId?: string }
 
 export type ExtensionPage =
   | { section: "plugins"; sub?: PluginCenterSubTab; slug?: string }
@@ -134,7 +133,7 @@ export interface ConsoleNavEntry {
     | { view: typeof CONSOLE_HOME }
     | { view: "console"; tab: TargetTab }
     | { view: "assets"; area: AssetArea }
-    | { view: "observability"; area: ObservabilityArea; monitorSub?: ResourceMonitorSubTab; monitorPanel?: TargetMonitorPanel; situationSub?: SituationSubTab; targetKey?: string }
+    | { view: "observability"; area: ObservabilityArea; monitorSub?: ResourceMonitorSubTab; situationSub?: SituationSubTab; targetKey?: string }
     | { view: "extensions"; area: ExtensionArea; sub?: PluginCenterSubTab; slug?: string }
     | { view: "deploy"; section: DeploySection }
     | { view: "catalog"; kind: CatalogKind; sub?: DatabaseCatalogSubTab | ImageCatalogSubTab }

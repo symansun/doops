@@ -16,7 +16,7 @@ import { assetRequest, setDemoAssetsActive } from "@/lib/assets"
 import { buildCatalogAssetPrompt, buildManifestResourcePrompt } from "@/lib/asset-agent-link"
 import { isNetworkError, resolveConsoleErrorBanners, subscribeNetworkStatus } from "@/lib/network-error"
 import { invalidateMonitorOverviewCache } from "@/lib/use-monitor-overview"
-import { CONSOLE_HOME, assetKinds, credentialsDestination, defaultPluginCenterSubTab, targetTabLabel, type AdminTab, type AutomationSubTab, type CatalogKind, type AssetArea, type ConsoleNavEntry, type ConsoleView, type DatabaseCatalogSubTab, type DeploySection, type ExtensionArea, type ExtensionPage, type ImageCatalogSubTab, type ObservabilityArea, type ObservabilityPage, type PluginCenterSubTab, type ResourceMonitorSubTab, type SituationSubTab, type TargetMonitorPanel, type TargetTab as Tab } from "@/lib/console-views"
+import { CONSOLE_HOME, assetKinds, credentialsDestination, defaultPluginCenterSubTab, targetTabLabel, type AdminTab, type AutomationSubTab, type CatalogKind, type AssetArea, type ConsoleNavEntry, type ConsoleView, type DatabaseCatalogSubTab, type DeploySection, type ExtensionArea, type ExtensionPage, type ImageCatalogSubTab, type ObservabilityArea, type ObservabilityPage, type PluginCenterSubTab, type ResourceMonitorSubTab, type SituationSubTab, type TargetTab as Tab } from "@/lib/console-views"
 import { buildConsoleSearch, parseConsoleSearch, type ConsoleRouteState } from "@/lib/console-url"
 import {
   clearCachedPluginState,
@@ -984,7 +984,6 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     area: ObservabilityArea,
     opts?: {
       monitorSub?: ResourceMonitorSubTab
-      monitorPanel?: TargetMonitorPanel
       situationSub?: SituationSubTab
       targetKey?: string
       preserveOrigin?: boolean
@@ -1011,9 +1010,6 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       setObservabilityPage({
         section: "monitor",
         sub: resolvedSub,
-        ...(resolvedSub === "target" && opts?.monitorPanel && opts.monitorPanel !== "series"
-          ? { panel: opts.monitorPanel }
-          : {}),
         ...(resolvedTargetKey ? { targetKey: resolvedTargetKey } : {}),
       })
       return
@@ -1054,7 +1050,6 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     if (destination.view === "observability") {
       openObservabilityArea(destination.area, {
         monitorSub: destination.monitorSub,
-        monitorPanel: destination.monitorPanel,
         situationSub: destination.situationSub,
         targetKey: destination.targetKey,
       })
@@ -2033,6 +2028,15 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               openView("admin")
             } : undefined}
             onOpenAssetArea={(area) => openAssetArea(area)}
+            onOpenMachineLedger={isAdmin ? (machineId) => {
+              const check = canNavigateDestination({ view: "assets", area: "machines" }, pluginState, { isAdmin })
+              if (!check.ok) { setError(check.reason); return }
+              setError("")
+              setNeedsTarget(false)
+              setAssetOrigin(null)
+              setView("assets")
+              openAssetPage(machineId ? { section: "machines", machineId } : { section: "machines" })
+            } : undefined}
             onOpenSkillCenter={() => openPluginCenter({ sub: "skills" })}
             onOpenResourceMonitor={(origin, targetKey) => {
               const check = canNavigateDestination({ view: "observability", area: "monitor" }, pluginState, { isAdmin })

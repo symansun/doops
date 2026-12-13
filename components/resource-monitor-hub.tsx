@@ -1,116 +1,102 @@
 "use client"
 
-import dynamic from "next/dynamic"
 import { useMemo, useState } from "react"
 import type { MonitorAssetFocus } from "@/lib/agent-monitor"
-import type { Session, Target } from "@/lib/client"
+import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import type { ResourceMonitorSubTab } from "@/lib/console-views"
+import { MachineTargetMonitor } from "./machine-target-monitor"
 import { SystemResourceMonitor } from "./system-resource-monitor"
-import { Badge, Button, PageHeader, PageTabs, Skeleton } from "./ui"
+import { Badge, PageHeader, PageTabs } from "./ui"
 
-const MachineAssetsPanel = dynamic(
-  () => import("./machine-assets-panel").then((m) => m.MachineAssetsPanel),
-  { loading: () => <Skeleton className="h-44 w-full" /> },
-)
-
+// 机器资源 is the single home of the resource plane (hosts / containers / K8s /
+// sites collected by Skills): fleet overview plus one machine's time series,
+// alert rules and on-demand inspection. Agent connection health lives in
+// 「Agent 连接与用量」; the machine ledger lives in 「资产台账 → 机器资产」.
 export function ResourceMonitorHub({
   session,
   targets,
+  selectedTarget,
   subTab,
+  targetKey,
   clusterFilter,
   onSubTabChange,
-  onOpenAgentMonitor,
+  onTargetKeyChange,
   onOpenInspection,
+  onOpenSkillCenter,
+  onOpenMachineLedger,
 }: {
   session: Session
   targets: Target[]
   selectedTarget?: Target | null
   subTab: ResourceMonitorSubTab
-  panel?: string
   targetKey?: string
   clusterFilter?: string
   onSubTabChange: (next: ResourceMonitorSubTab, nextTargetKey?: string) => void
-  onPanelChange?: (next: "series" | "skill") => void
   onTargetKeyChange?: (nextTargetKey: string) => void
-  onOpenAgentMonitor?: (cluster: string, instance: string, focus?: MonitorAssetFocus) => void
   onOpenInspection?: (runId?: string) => void
   onOpenSkillCenter?: () => void
-  onDeployAgent?: () => void
+  onOpenMachineLedger?: (machineId?: string) => void
 }) {
-  const effectiveSubTab: "fleet" | "ledger" = subTab === "ledger" ? "ledger" : "fleet"
-  const [ledgerMachineId, setLedgerMachineId] = useState<string | null>(null)
+  const isAdmin = sessionIsAdmin(session)
+  // Non-admins have no fleet-wide view; they always see their own sources.
+  const effectiveSubTab: "fleet" | "target" = isAdmin && subTab !== "target" ? "fleet" : "target"
+  const [focus, setFocus] = useState<{ targetKey: string; focus: MonitorAssetFocus } | null>(null)
 
-  const onlineTargets = useMemo(
-    () => targets.filter((t) => t.status !== "offline"),
-    [targets],
-  )
+  const onlineCount = useMemo(() => targets.filter((t) => t.status !== "offline").length, [targets])
 
   return (
     <section aria-label="机器资源" className="space-y-4">
       <PageHeader
         title="机器资源"
         badge={
-          <>
-            <Badge variant="outline">机器监控与资产台账</Badge>
-            <Badge variant="outline">
-              管理 Agent：在线 {onlineTargets.length} / 共 {targets.length} 个
-            </Badge>
-          </>
+          <Badge variant="outline">
+            采集来源：在线 {onlineCount} / 共 {targets.length} 个
+          </Badge>
         }
-        description="统一查看所有机器的 CPU、内存、磁盘、网络监控状态并管理机器台账与受管 SSH 采样（Agent 维度监控位于「Agent 连接与用量」）。"
+        description="查看机器的 CPU、内存、磁盘、进程等资源状态，配置告警规则并按需巡检。Agent 自身的连接与用量见「Agent 连接与用量」，机器登记见「资产台账 → 机器资产」。"
       />
 
-      <PageTabs
-        ariaLabel="机器资源视图"
-        value={effectiveSubTab}
-        onChange={(next) => {
-          if (next === "fleet") setLedgerMachineId(null)
-          onSubTabChange(next as ResourceMonitorSubTab)
-        }}
-        items={[
-          { id: "fleet", label: "机器资源监控" },
-          { id: "ledger", label: "机器资产台账" },
-        ]}
-      />
+      {isAdmin && (
+        <PageTabs
+          ariaLabel="机器资源视图"
+          value={effectiveSubTab}
+          onChange={(next) => onSubTabChange(next as ResourceMonitorSubTab)}
+          items={[
+            { id: "fleet", label: "机器总览" },
+            { id: "target", label: "单机监控" },
+          ]}
+        />
+      )}
 
       {effectiveSubTab === "fleet" ? (
         <SystemResourceMonitor
           session={session}
           targets={targets}
           clusterFilter={clusterFilter}
-          onOpenTarget={
-            onOpenAgentMonitor
-              ? (cluster, instance, _tab, focus) => onOpenAgentMonitor(cluster, instance, focus)
-              : undefined
-          }
-          onOpenRunDetail={onOpenInspection ? (runId) => onOpenInspection(runId) : undefined}
-          onOpenMachineLedger={(machineId) => {
-            setLedgerMachineId(machineId)
-            onSubTabChange("ledger")
+          onOpenTarget={(cluster, instance, _tab, nextFocus) => {
+            const nextKey = `${cluster}/${instance}`
+            setFocus(nextFocus ? { targetKey: nextKey, focus: nextFocus } : null)
+            onSubTabChange("target", nextKey)
           }}
+          onOpenRunDetail={onOpenInspection ? (runId) => onOpenInspection(runId) : undefined}
+          onOpenMachineLedger={onOpenMachineLedger ? (machineId) => onOpenMachineLedger(machineId) : undefined}
         />
       ) : (
-        <MachineAssetsPanel
-          key={ledgerMachineId || "all"}
+        <MachineTargetMonitor
+          key={targetKey ?? "default"}
           session={session}
-          targets={onlineTargets}
-          directory={targets}
-          initialPage={ledgerMachineId ? { section: "machines", machineId: ledgerMachineId } : undefined}
-          renderTargetAction={({ target, label }) =>
-            target && onOpenAgentMonitor ? (
-              <Button
-                size="sm"
-                onClick={() => onOpenAgentMonitor(target.cluster, target.instance)}
-              >
-                {label}
-              </Button>
-            ) : (
-              <span className="font-mono text-xs text-muted-foreground">
-                {target ? `${target.cluster}/${target.instance}` : label}
-              </span>
-            )
-          }
-          onOpenInspection={onOpenInspection}
+          targets={targets}
+          selectedTarget={selectedTarget}
+          targetKey={targetKey}
+          focus={focus && focus.targetKey === targetKey ? focus.focus : null}
+          clusterId={clusterFilter}
+          onTargetKeyChange={(nextKey) => {
+            setFocus(null)
+            if (onTargetKeyChange) onTargetKeyChange(nextKey)
+            else onSubTabChange("target", nextKey)
+          }}
+          onOpenInspection={onOpenInspection ? () => onOpenInspection() : undefined}
+          onOpenSkillCenter={onOpenSkillCenter}
         />
       )}
     </section>

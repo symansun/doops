@@ -1,11 +1,9 @@
 "use client"
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
-import type { MonitorAssetFocus } from "@/lib/agent-monitor"
 import { callTool, extractText, sessionIsAdmin, type Session, type Target } from "@/lib/client"
-import { TOOLS, targetModeLabel } from "@/lib/gateway"
-import type { PlatformMonitorTab, TargetMonitorPanel, TargetTab } from "@/lib/console-views"
-import { AgentMonitor } from "./asset-monitor-panel"
+import { TOOLS } from "@/lib/gateway"
+import type { PlatformMonitorTab, TargetTab } from "@/lib/console-views"
 import {
   PLATFORM_MONITOR_RANGES,
   describeAuditStatus,
@@ -49,6 +47,11 @@ import {
   PageTabs,
   SegmentedControl,
   Select,
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
   Skeleton,
   Stack,
   StatusBanner,
@@ -63,31 +66,6 @@ import {
 
 type MonitorTab = PlatformMonitorTab
 type TrendMode = "calls" | "load"
-
-function resolveAgentMonitorTarget(
-  key: string | undefined,
-  targets: Target[],
-  selectedTarget?: Target | null,
-): Target | null {
-  if (key) {
-    const matched = targets.find((t) => t.key === key)
-    if (matched) return matched
-    const slash = key.indexOf("/")
-    if (slash > 0 && slash < key.length - 1) {
-      return {
-        key,
-        cluster: key.slice(0, slash),
-        instance: key.slice(slash + 1),
-        status: "offline",
-        sessions: [],
-      }
-    }
-  }
-  if (selectedTarget) {
-    return targets.find((t) => t.key === selectedTarget.key) ?? selectedTarget
-  }
-  return targets.find((t) => t.status !== "offline") ?? targets[0] ?? null
-}
 
 type ProbeState = {
   loading: boolean
@@ -405,19 +383,12 @@ function MetricCard({
 export interface PlatformMonitorPanelProps {
   session: Session
   targets: Target[]
-  directory?: Target[]
-  selectedTarget?: Target | null
   initialClusterId?: string
   initialTab?: PlatformMonitorTab
-  initialTargetKey?: string
-  initialPanel?: TargetMonitorPanel
-  initialFocus?: MonitorAssetFocus | null
   onClusterChange?: (cluster?: string) => void
-  onTabChange?: (next: PlatformMonitorTab, targetKey?: string) => void
-  onMonitorPanelChange?: (next: TargetMonitorPanel) => void
+  onTabChange?: (next: PlatformMonitorTab) => void
   onOpenTarget?: (target: Target, tab: TargetTab, operationId?: string) => void
   onOpenResourceMonitor?: (targetKey?: string) => void
-  onOpenSkillCenter?: () => void
   onOpenAdminInstances?: () => void
   onDeployAgent?: () => void
   onRunningChange?: (running: boolean) => void
@@ -426,19 +397,12 @@ export interface PlatformMonitorPanelProps {
 export function AssetPlatformPanel({
   session,
   targets,
-  directory,
-  selectedTarget,
   initialClusterId,
   initialTab,
-  initialTargetKey,
-  initialPanel = "series",
-  initialFocus,
   onClusterChange,
   onTabChange,
-  onMonitorPanelChange,
   onOpenTarget,
   onOpenResourceMonitor,
-  onOpenSkillCenter,
   onOpenAdminInstances,
   onDeployAgent,
   onRunningChange,
@@ -447,9 +411,6 @@ export function AssetPlatformPanel({
   const [range, setRange] = useState<PlatformMonitorRange>("24h")
   const [cluster, setCluster] = useState(initialClusterId ?? "")
   const [tab, setTab] = useState<MonitorTab>(initialTab ?? "overview")
-  const [monitorTargetKey, setMonitorTargetKey] = useState<string>(initialTargetKey ?? "")
-  const [monitorPanel, setMonitorPanel] = useState<TargetMonitorPanel>(initialPanel)
-  const [monitorFocus, setMonitorFocus] = useState<MonitorAssetFocus | null>(initialFocus ?? null)
   const [trendMode, setTrendMode] = useState<TrendMode>("calls")
   const [visibility, setVisibility] = useState<AgentVisibilityScope>("active")
   const [quickFilter, setQuickFilter] = useState<AgentQuickFilter>("all")
@@ -459,18 +420,31 @@ export function AssetPlatformPanel({
   const [error, setError] = useState("")
   const [revision, setRevision] = useState(0)
   const [probes, setProbes] = useState<Record<string, ProbeState>>({})
+  const [detailAgentKey, setDetailAgentKey] = useState("")
   const probingRef = useRef(0)
 
-  const monitorTargets = directory && directory.length > 0 ? directory : targets
-  const activeMonitorTarget = useMemo(
-    () => resolveAgentMonitorTarget(monitorTargetKey || undefined, monitorTargets, selectedTarget),
-    [monitorTargetKey, monitorTargets, selectedTarget],
+  const detailAgent = useMemo(
+    () => (detailAgentKey ? data?.agents.find((a) => a.key === detailAgentKey) ?? null : null),
+    [data?.agents, detailAgentKey],
   )
-  const selectableMonitorTargets = useMemo(() => {
-    if (!activeMonitorTarget) return monitorTargets
-    if (monitorTargets.some((t) => t.key === activeMonitorTarget.key)) return monitorTargets
-    return [activeMonitorTarget, ...monitorTargets]
-  }, [activeMonitorTarget, monitorTargets])
+  const detailEvents = useMemo(
+    () =>
+      detailAgent && data
+        ? data.connection_events.filter(
+            (ev) => ev.cluster === detailAgent.cluster && ev.instance === detailAgent.instance,
+          )
+        : [],
+    [data, detailAgent],
+  )
+  const detailIssues = useMemo(
+    () =>
+      detailAgent && data
+        ? data.recent_issues.filter(
+            (item) => item.cluster === detailAgent.cluster && item.instance === detailAgent.instance,
+          )
+        : [],
+    [data, detailAgent],
+  )
 
   useEffect(() => {
     setCluster(initialClusterId ?? "")
@@ -480,24 +454,9 @@ export function AssetPlatformPanel({
     if (initialTab) setTab(initialTab)
   }, [initialTab])
 
-  useEffect(() => {
-    if (initialTargetKey) setMonitorTargetKey(initialTargetKey)
-  }, [initialTargetKey])
-
-  useEffect(() => {
-    setMonitorPanel(initialPanel)
-  }, [initialPanel])
-
-  useEffect(() => {
-    if (initialFocus !== undefined) setMonitorFocus(initialFocus)
-  }, [initialFocus])
-
-  function switchTab(next: MonitorTab, nextTargetKey?: string) {
+  function switchTab(next: MonitorTab) {
     setTab(next)
-    if (nextTargetKey) {
-      setMonitorTargetKey(nextTargetKey)
-    }
-    onTabChange?.(next, nextTargetKey ?? (next === "target-monitor" ? activeMonitorTarget?.key : undefined))
+    onTabChange?.(next)
   }
 
   useEffect(() => {
@@ -810,7 +769,7 @@ export function AssetPlatformPanel({
             )}
           </>
         }
-        description="查看 Agent 隧道连接、调用量、单 Agent 宿主机时序曲线与阈值告警。机器维度监控在「机器资源」。"
+        description="查看 Agent 隧道连接、版本一致、调用量、Token 消耗与执行异常（机器/容器/K8s 时序与告警在「机器资源」）。"
         actions={
           <>
             <Button size="sm" disabled={loading} onClick={() => setRevision((v) => v + 1)}>
@@ -935,12 +894,6 @@ export function AssetPlatformPanel({
             items={[
               { id: "overview", label: "运行总览" },
               { id: "agents", label: `Agent 节点 (${activeAgentCount})` },
-              {
-                id: "target-monitor",
-                label: activeMonitorTarget
-                  ? `单 Agent 监控与告警 (${activeMonitorTarget.instance})`
-                  : "单 Agent 监控与告警",
-              },
               { id: "usage", label: `使用排行 (${data.usage_summary.total})` },
               { id: "operations", label: `运行与异常 (${attentionCount})` },
             ]}
@@ -1324,7 +1277,13 @@ export function AssetPlatformPanel({
                                   )}
                                 </TableCell>
                                 <TableCell>
-                                  <div className="font-mono font-medium text-foreground">{agent.key}</div>
+                                  <button
+                                    type="button"
+                                    className="cursor-pointer text-left font-mono font-medium text-foreground underline-offset-4 hover:underline"
+                                    onClick={() => setDetailAgentKey(agent.key)}
+                                  >
+                                    {agent.key}
+                                  </button>
                                   <div className="font-mono text-2xs text-muted-foreground">{agent.remote || "—"}</div>
                                 </TableCell>
                                 <TableCell>
@@ -1389,6 +1348,13 @@ export function AssetPlatformPanel({
                                 </TableCell>
                                 <TableCell className="text-right">
                                   <div className="inline-flex flex-wrap justify-end gap-1.5">
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => setDetailAgentKey(agent.key)}
+                                    >
+                                      详情
+                                    </Button>
                                     {agent.activity === "online" && (
                                       <Button
                                         size="sm"
@@ -1400,15 +1366,14 @@ export function AssetPlatformPanel({
                                     )}
                                     {(onOpenResourceMonitor || onOpenTarget) && (
                                       <>
-                                        <Button
-                                          size="sm"
-                                          onClick={() => {
-                                            setMonitorFocus(null)
-                                            switchTab("target-monitor", agent.key)
-                                          }}
-                                        >
-                                          时序与告警
-                                        </Button>
+                                        {onOpenResourceMonitor && (
+                                          <Button
+                                            size="sm"
+                                            onClick={() => onOpenResourceMonitor(agent.key)}
+                                          >
+                                            机器监控
+                                          </Button>
+                                        )}
                                         {onOpenTarget && (
                                           <Button
                                             size="sm"
@@ -1497,72 +1462,6 @@ export function AssetPlatformPanel({
                   />
                 )}
               </PageSection>
-            </Stack>
-          )}
-
-          {tab === "target-monitor" && (
-            <Stack gap={4}>
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <span>监控目标 Agent</span>
-                    <Select
-                      aria-label="选择监控目标 Agent"
-                      scale="sm"
-                      className="w-64 font-mono"
-                      value={activeMonitorTarget?.key ?? ""}
-                      disabled={selectableMonitorTargets.length === 0}
-                      onChange={(e) => {
-                        setMonitorFocus(null)
-                        switchTab("target-monitor", e.target.value)
-                      }}
-                    >
-                      {selectableMonitorTargets.length === 0 ? (
-                        <option value="">暂无可见 Agent</option>
-                      ) : (
-                        selectableMonitorTargets.map((t) => (
-                          <option key={t.key} value={t.key}>
-                            {t.cluster}/{t.instance}
-                            {t.status === "offline" ? " · 离线（历史曲线）" : " · 在线"}
-                          </option>
-                        ))
-                      )}
-                    </Select>
-                  </label>
-                  {activeMonitorTarget && (
-                    <>
-                      <Badge variant={activeMonitorTarget.status === "offline" ? "warning" : "success"}>
-                        {activeMonitorTarget.status === "offline" ? "离线" : "在线"}
-                      </Badge>
-                      <Badge variant="outline">{targetModeLabel(activeMonitorTarget.mode)}</Badge>
-                    </>
-                  )}
-                </div>
-                <span className="text-xs text-muted-foreground">
-                  按 Agent 维度查看宿主机/容器/K8s 时序曲线、告警记录与阈值规则；离线 Agent 仍可查阅历史曲线。
-                </span>
-              </div>
-
-              {activeMonitorTarget ? (
-                <AgentMonitor
-                  key={activeMonitorTarget.key}
-                  session={session}
-                  target={activeMonitorTarget}
-                  clusterId={cluster || undefined}
-                  panel={monitorPanel}
-                  onPanelChange={(nextPanel) => {
-                    setMonitorPanel(nextPanel)
-                    onMonitorPanelChange?.(nextPanel)
-                  }}
-                  initialFocus={monitorFocus}
-                  onOpenSkillCenter={onOpenSkillCenter}
-                />
-              ) : (
-                <EmptyState
-                  title="当前账号暂无可见的 Agent 目标"
-                  description="接入或获得目标授权后即可查看单 Agent 时序曲线并配置阈值告警规则。"
-                />
-              )}
             </Stack>
           )}
 
@@ -1729,6 +1628,160 @@ export function AssetPlatformPanel({
           )}
         </>
       ) : null}
+
+      <Sheet
+        open={Boolean(detailAgent)}
+        onOpenChange={(open) => {
+          if (!open) setDetailAgentKey("")
+        }}
+      >
+        <SheetContent side="right" className="max-w-lg overflow-y-auto p-5">
+          {detailAgent && (
+            <Stack gap={4}>
+              <SheetHeader>
+                <SheetTitle className="font-mono">{detailAgent.key}</SheetTitle>
+                <SheetDescription>
+                  Agent 隧道与控制面状态（主机/容器/K8s 资源指标在「机器资源」）
+                </SheetDescription>
+              </SheetHeader>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {agentStateBadge(detailAgent)}
+                {isFlapping(detailAgent) && <Badge variant="warning">闪断重连</Badge>}
+                {data && isAgentVersionDrifted(detailAgent, data.agent_summary) && (
+                  <Badge variant="warning">版本漂移</Badge>
+                )}
+                {detailAgent.release_commit && (
+                  <Badge variant="outline" className="font-mono">
+                    {detailAgent.release_commit.slice(0, 8)}
+                  </Badge>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 border-y py-3 text-xs">
+                <div>
+                  <div className="text-muted-foreground">隧道地址</div>
+                  <div className="mt-0.5 font-mono text-foreground">{detailAgent.remote || "—"}</div>
+                </div>
+                <div>
+                  <div className="text-muted-foreground">心跳 / 连接</div>
+                  <div className="mt-0.5 font-mono text-foreground">
+                    {fmtRelativeAge(detailAgent.heartbeat_age_ms)}
+                    {detailAgent.activity === "online"
+                      ? ` · 已连 ${fmtConnectedSpan(detailAgent.connected_at)}`
+                      : ` · 最后在线 ${fmtStamp(detailAgent.last_seen)}`}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-muted-foreground">执行与会话</div>
+                  <div className="mt-0.5 font-mono text-foreground">
+                    执行 {detailAgent.active_ops} · 排队 {detailAgent.queued_ops} · 会话 {detailAgent.sessions.length}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-muted-foreground">时窗调用与 Token</div>
+                  <div className="mt-0.5 font-mono text-foreground">
+                    {detailAgent.window_calls} 次（异常 {detailAgent.window_failed}）
+                    {detailAgent.window_tokens > 0 ? ` · ${formatTokens(detailAgent.window_tokens)} tok` : ""}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {onOpenResourceMonitor && (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => {
+                      const key = detailAgent.key
+                      setDetailAgentKey("")
+                      onOpenResourceMonitor(key)
+                    }}
+                  >
+                    查看机器监控
+                  </Button>
+                )}
+                {onOpenTarget && detailAgent.activity === "online" && (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      const { cluster: c, instance: i } = detailAgent
+                      setDetailAgentKey("")
+                      jumpToTarget(c, i, "overview")
+                    }}
+                  >
+                    进入工作区
+                  </Button>
+                )}
+                {onOpenTarget && (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      const { cluster: c, instance: i } = detailAgent
+                      setDetailAgentKey("")
+                      jumpToTarget(c, i, "audit")
+                    }}
+                  >
+                    审计记录
+                  </Button>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="text-sm font-semibold text-foreground">
+                  连接时间线（{detailEvents.length}）
+                </h3>
+                {!detailEvents.length ? (
+                  <p className="text-xs text-muted-foreground">当前时间窗内无上下线变化记录。</p>
+                ) : (
+                  <ul className="divide-y border-t text-xs">
+                    {detailEvents.slice(0, 10).map((ev) => (
+                      <li key={ev.id} className="flex items-center justify-between gap-2 py-2">
+                        <div className="flex items-center gap-2">
+                          <Badge variant={ev.event === "online" ? "success" : "warning"}>
+                            {ev.event === "online" ? "上线" : "断开"}
+                          </Badge>
+                          <span className="font-mono text-muted-foreground">{ev.remote || "—"}</span>
+                        </div>
+                        <span className="font-mono text-2xs text-muted-foreground">{fmtStamp(ev.occurred_at)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <h3 className="text-sm font-semibold text-foreground">
+                  近期执行异常（{detailIssues.length}）
+                </h3>
+                {!detailIssues.length ? (
+                  <p className="text-xs text-muted-foreground">当前时间窗内无异常调用记录。</p>
+                ) : (
+                  <ul className="divide-y border-t text-xs">
+                    {detailIssues.slice(0, 10).map((item) => {
+                      const meta = describeAuditStatus(item.status)
+                      return (
+                        <li key={item.id} className="space-y-1 py-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              <Badge variant={meta.variant}>{meta.label}</Badge>
+                              <span className="font-medium text-foreground">{formatActionLabel(item.action)}</span>
+                            </div>
+                            <span className="font-mono text-2xs text-muted-foreground">{fmtStamp(item.started_at)}</span>
+                          </div>
+                          {item.error && (
+                            <p className="break-words font-mono text-2xs text-destructive">{item.error}</p>
+                          )}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+              </div>
+            </Stack>
+          )}
+        </SheetContent>
+      </Sheet>
     </section>
   )
 }

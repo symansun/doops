@@ -3,7 +3,6 @@
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react"
 import { assetRequest, type TargetManifestResponse } from "@/lib/assets"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
-import type { TargetMonitorPanel } from "@/lib/console-views"
 import {
   buildSparklineGeometry,
   formatAssetMonitorError,
@@ -34,7 +33,7 @@ import { fetchMonitorMetrics, triggerMonitorRun, type MonitorMetricSeriesRespons
 import { consoleFetch } from "@/lib/network-error"
 import { fetchPlatformSkills, type PlatformSkillRecord } from "@/lib/skills-registry"
 import { extractManifestNamespaces } from "@/lib/target-manifest"
-import { Badge, Button, Input, SegmentedControl, Select } from "./ui"
+import { Badge, Button, EmptyState, Input, Select } from "./ui"
 
 type Asset = MonitorAssetRef
 type Point = { at_ms: number; status: string; value: number | null }
@@ -55,7 +54,6 @@ type Series = {
 }
 type Detail = { from_ms: number; to_ms: number; max_gap_ms: number; series: Series[] }
 type MonitorRange = AgentMonitorRange
-type MonitorSubTab = TargetMonitorPanel
 
 const stamp = (at: number) => new Date(at).toLocaleString("zh-CN", { hour12: false })
 
@@ -319,24 +317,48 @@ function MetricCard({
   )
 }
 
-function SkillTrendsView({
+export function SkillTrendsPanel({
   session,
-  target,
-  skills,
-  revision,
-  busy,
-  onRunSkill,
+  targets,
+  selectedTarget,
+  onOpenSkills,
 }: {
   session: Session
-  target: Target
-  skills: PlatformSkillRecord[]
-  revision: number
-  busy: boolean
-  onRunSkill: (slug: string) => Promise<void>
+  targets: Target[]
+  selectedTarget?: Target | null
+  onOpenSkills?: () => void
 }) {
-  const skillOptions = useMemo(() => resolveTrendSkillOptions(target, skills), [target, skills])
+  const [targetKey, setTargetKey] = useState(selectedTarget?.key ?? "")
+  const activeTarget = useMemo(() => {
+    if (targetKey) {
+      const matched = targets.find((t) => t.key === targetKey)
+      if (matched) return matched
+    }
+    if (selectedTarget) {
+      return targets.find((t) => t.key === selectedTarget.key) ?? selectedTarget
+    }
+    return targets.find((t) => t.status !== "offline") ?? targets[0] ?? null
+  }, [targetKey, targets, selectedTarget])
 
-  const [selectedSkill, setSelectedSkill] = useState(skillOptions[0]?.slug || "inspect-host")
+  const [skills, setSkills] = useState<PlatformSkillRecord[]>([])
+  const [revision, setRevision] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState("")
+
+  useEffect(() => {
+    const c = new AbortController()
+    fetchPlatformSkills(session, {}, c.signal)
+      .then((res) => { if (!c.signal.aborted) setSkills(res.skills || []) })
+      .catch(() => {})
+    return () => c.abort()
+  }, [session])
+
+  const skillOptions = useMemo(
+    () => (activeTarget ? resolveTrendSkillOptions(activeTarget, skills) : []),
+    [activeTarget, skills],
+  )
+
+  const [selectedSkill, setSelectedSkill] = useState("")
   const [range, setRange] = useState<SkillTrendRange>("24h")
   const [data, setData] = useState<MonitorMetricSeriesResponse | null>(null)
   const [loading, setLoading] = useState(true)
@@ -344,64 +366,139 @@ function SkillTrendsView({
 
   const activeSkill = skillOptions.some((o) => o.slug === selectedSkill)
     ? selectedSkill
-    : (skillOptions[0]?.slug || "inspect-host")
+    : (skillOptions[0]?.slug ?? "")
 
   useEffect(() => {
+    if (!activeTarget || !activeSkill) {
+      setData(null)
+      setLoading(false)
+      return
+    }
     const c = new AbortController()
     setLoading(true)
     setError("")
     fetchMonitorMetrics(
       session,
-      { skill: activeSkill, target: `${target.cluster}/${target.instance}`, range },
+      { skill: activeSkill, target: `${activeTarget.cluster}/${activeTarget.instance}`, range },
       c.signal,
     )
       .then((res) => { if (!c.signal.aborted) setData(res) })
       .catch((e) => { if (!c.signal.aborted) setError((e as Error).message) })
       .finally(() => { if (!c.signal.aborted) setLoading(false) })
     return () => c.abort()
-  }, [session, target.cluster, target.instance, activeSkill, range, revision])
+  }, [session, activeTarget?.cluster, activeTarget?.instance, activeSkill, range, revision])
+
+  async function runSingleSkill(slug: string) {
+    if (!activeTarget || !slug) return
+    setBusy(true)
+    setNotice("")
+    try {
+      const res = await triggerMonitorRun(session, {
+        scope_mode: "targets",
+        targets: [{ cluster: activeTarget.cluster, instance: activeTarget.instance }],
+        skills: [slug],
+      })
+      setNotice(
+        `能力包 ${slug} 执行完成（#${res.run.id}）：${res.run.summary || `写入 ${res.run.metrics_written} 条指标`}`,
+      )
+      setRevision((x) => x + 1)
+    } catch (e) {
+      setNotice((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!activeTarget) {
+    return (
+      <EmptyState
+        title="当前账号暂无可见的巡检目标"
+        description="接入 Agent 或获得目标授权后，即可按能力包查看历史巡检指标趋势并按需触发采样。"
+      />
+    )
+  }
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-end gap-3 text-sm">
-        <label>
-          巡检能力包
-          <Select value={activeSkill} onChange={(e) => setSelectedSkill(e.target.value)}>
-            {skillOptions.map((o) => {
-              const cat = SKILL_CATEGORY_LABELS[o.category]
-              const prefix = cat && o.category !== "inspection" ? `[${cat}] ` : ""
-              return (
-                <option key={o.slug} value={o.slug}>
-                  {prefix}{o.label} ({o.slug})
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b pb-3 text-sm">
+        <div className="flex flex-wrap items-end gap-3">
+          <label>
+            目标来源
+            <Select
+              aria-label="选择巡检趋势目标"
+              className="w-56 font-mono"
+              value={activeTarget.key}
+              onChange={(e) => setTargetKey(e.target.value)}
+            >
+              {targets.map((t) => (
+                <option key={t.key} value={t.key}>
+                  {t.cluster}/{t.instance}
+                  {t.status === "offline" ? " · 离线" : ""}
                 </option>
-              )
-            })}
-          </Select>
-        </label>
-        <label>
-          时间范围
-          <Select value={range} onChange={(e) => setRange(e.target.value as SkillTrendRange)}>
-            {SKILL_TREND_RANGES.map((r) => (
-              <option key={r} value={r}>{r}</option>
-            ))}
-          </Select>
-        </label>
-        <Button
-          type="button"
-          size="sm"
-          disabled={busy || target.status === "offline"}
-          onClick={() => void onRunSkill(activeSkill)}
-        >
-          {busy ? "执行中…" : "执行当前能力包"}
-        </Button>
+              ))}
+            </Select>
+          </label>
+          <label>
+            巡检能力包
+            <Select value={activeSkill} disabled={skillOptions.length === 0} onChange={(e) => setSelectedSkill(e.target.value)}>
+              {skillOptions.length === 0 ? (
+                <option value="">暂无已启用能力包</option>
+              ) : (
+                skillOptions.map((o) => {
+                  const cat = SKILL_CATEGORY_LABELS[o.category]
+                  const prefix = cat && o.category !== "inspection" ? `[${cat}] ` : ""
+                  return (
+                    <option key={o.slug} value={o.slug}>
+                      {prefix}{o.label} ({o.slug})
+                    </option>
+                  )
+                })
+              )}
+            </Select>
+          </label>
+          <label>
+            时间范围
+            <Select value={range} onChange={(e) => setRange(e.target.value as SkillTrendRange)}>
+              {SKILL_TREND_RANGES.map((r) => (
+                <option key={r} value={r}>{r}</option>
+              ))}
+            </Select>
+          </label>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="primary"
+            disabled={busy || !activeSkill || activeTarget.status === "offline"}
+            onClick={() => void runSingleSkill(activeSkill)}
+          >
+            {busy ? "执行中…" : "执行当前能力包"}
+          </Button>
+          <Button type="button" size="sm" onClick={() => setRevision((x) => x + 1)}>
+            刷新趋势
+          </Button>
+          {onOpenSkills && (
+            <Button type="button" size="sm" variant="ghost" onClick={onOpenSkills}>
+              管理能力包
+            </Button>
+          )}
+        </div>
       </div>
+
+      {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
+
       {error ? (
         <p role="alert" className="text-sm text-destructive">{error}</p>
       ) : loading && !data ? (
         <p role="status" className="text-sm text-muted-foreground">正在读取能力包巡检趋势…</p>
+      ) : !activeSkill ? (
+        <p className="text-sm text-muted-foreground">
+          当前目标尚未启用任何巡检能力包，可在「插件中心 → 技能包」启用后采样。
+        </p>
       ) : !data?.series?.length ? (
         <p className="text-sm text-muted-foreground">
-          所选时间范围内尚无 <code className="font-mono">{activeSkill}</code> 的巡检指标样本，可点击左侧「执行当前能力包」或上方「一键巡检采集」立即采样。
+          所选时间范围内尚无 <code className="font-mono">{activeSkill}</code> 的巡检指标样本，可点击「执行当前能力包」立即采样。
         </p>
       ) : (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -447,8 +544,6 @@ export function AgentMonitor({
   session,
   target,
   clusterId,
-  panel,
-  onPanelChange,
   initialFocus,
   onOpenInspection,
   onOpenSkillCenter,
@@ -456,25 +551,17 @@ export function AgentMonitor({
   session: Session
   target: Target
   clusterId?: string
-  panel?: MonitorSubTab
-  onPanelChange?: (next: MonitorSubTab) => void
   initialFocus?: MonitorAssetFocus | null
   onOpenInspection?: () => void
   onOpenSkillCenter?: () => void
 }) {
-  const [internalSubTab, setInternalSubTab] = useState<MonitorSubTab>(panel ?? "series")
-  const subTab: MonitorSubTab = panel ?? internalSubTab
-  const selectSubTab = (next: MonitorSubTab) => {
-    setInternalSubTab(next)
-    onPanelChange?.(next)
-  }
   const [kind, setKind] = useState(initialFocus?.type ?? "")
   const [selected, setSelected] = useState("")
   const [focusMetric, setFocusMetric] = useState(initialFocus?.metric ?? "")
   const [range, setRange] = useState<MonitorRange>("1h")
   const [revision, refresh] = useState(0)
   const [ns, setNs] = useState("")
-  const [busyMode, setBusyMode] = useState<"" | "host" | "containers" | "apps" | "k8s_pods" | "inspect" | "single_skill">("")
+  const [busyMode, setBusyMode] = useState<"" | "host" | "containers" | "apps" | "k8s_pods" | "inspect">("")
   const [notice, setNotice] = useState("")
   const [missingSkillsHint, setMissingSkillsHint] = useState(false)
   const [skills, setSkills] = useState<PlatformSkillRecord[]>([])
@@ -518,8 +605,6 @@ export function AgentMonitor({
 
   useEffect(() => {
     if (!initialFocus) return
-    setInternalSubTab("series")
-    onPanelChange?.("series")
     setKind(initialFocus.type ?? "")
     setSelected("")
     setFocusMetric(initialFocus.metric ?? "")
@@ -604,26 +689,6 @@ export function AgentMonitor({
     }
   }
 
-  async function runSingleSkill(slug: string) {
-    setBusyMode("single_skill")
-    setNotice("")
-    try {
-      const res = await triggerMonitorRun(session, {
-        scope_mode: "targets",
-        targets: [{ cluster: target.cluster, instance: target.instance }],
-        skills: [slug],
-      })
-      setNotice(
-        `能力包 ${slug} 执行完成（#${res.run.id}）：${res.run.summary || `写入 ${res.run.metrics_written} 条指标`}`,
-      )
-      refresh((x) => x + 1)
-    } catch (e) {
-      setNotice((e as Error).message)
-    } finally {
-      setBusyMode("")
-    }
-  }
-
   async function collect(e: FormEvent) {
     e.preventDefault()
     await collectByMode("k8s_pods")
@@ -643,28 +708,6 @@ export function AgentMonitor({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <SegmentedControl
-          ariaLabel="单目标监控视图"
-          value={subTab}
-          options={[
-            { value: "series", label: "资产时序与告警" },
-            { value: "skill", label: "能力包巡检趋势" },
-          ]}
-          onChange={selectSubTab}
-        />
-        <div className="flex flex-wrap items-center gap-2">
-          {onOpenInspection && (
-            <Button type="button" size="sm" variant="ghost" onClick={onOpenInspection}>
-              前往自动化
-            </Button>
-          )}
-          <Button type="button" size="sm" onClick={() => refresh((x) => x + 1)}>
-            刷新观测
-          </Button>
-        </div>
-      </div>
-
       <div className="card-surface space-y-2.5 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -675,11 +718,21 @@ export function AgentMonitor({
               disabled={busy || target.status === "offline"}
               onClick={() => void runTargetSkillInspect()}
             >
-              {busyMode === "inspect" ? "巡检采集中…" : "一键巡检采集"}
+              {busyMode === "inspect" ? "巡检采集中…" : "立即巡检"}
             </Button>
             <span className="text-xs text-muted-foreground">
-              按目标能力执行已启用的系统巡检能力包（主机 / 容器 / 站点{target.kubernetes_available !== false ? " / K8s 节点与 Pod" : ""}），结果自动桥接至时序与告警。
+              仅采集当前来源下的主机 / 容器 / 站点{target.kubernetes_available !== false ? " / K8s 节点与 Pod" : ""} 指标，结果直接更新下方时序与告警；批量与能力包巡检趋势见「自动化」。
             </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenInspection && (
+              <Button type="button" size="sm" variant="ghost" onClick={onOpenInspection}>
+                前往自动化
+              </Button>
+            )}
+            <Button type="button" size="sm" onClick={() => refresh((x) => x + 1)}>
+              刷新观测
+            </Button>
           </div>
         </div>
 
@@ -759,102 +812,89 @@ export function AgentMonitor({
         </div>
       )}
 
-      {subTab === "skill" ? (
-        <SkillTrendsView
-          session={session}
-          target={target}
-          skills={skills}
-          revision={revision}
-          busy={busy}
-          onRunSkill={runSingleSkill}
-        />
+      <div className="flex flex-wrap items-end gap-2 text-sm">
+        <label>
+          资产类型
+          <Select
+            value={kind}
+            onChange={(e) => {
+              setKind(e.target.value)
+              setSelected("")
+            }}
+          >
+            <option value="">全部类型</option>
+            {Object.entries(MONITOR_KINDS).map(([k, l]) => (
+              <option key={k} value={k}>
+                {l}
+              </option>
+            ))}
+          </Select>
+        </label>
+        {asset && (
+          <label>
+            资产与来源
+            <Select value={monitorAssetKey(asset)} onChange={(e) => setSelected(e.target.value)}>
+              {assets?.map((a) => (
+                <option value={monitorAssetKey(a)} key={monitorAssetKey(a)}>
+                  {MONITOR_KINDS[a.type] ?? a.type} · {a.namespace && a.namespace + "/"}
+                  {a.asset_id} · {monitorSourceName(a.origin)}
+                </option>
+              ))}
+            </Select>
+          </label>
+        )}
+        <label>
+          时间范围
+          <Select value={range} onChange={(e) => setRange(e.target.value as MonitorRange)}>
+            {(Object.keys(MONITOR_RANGE_MS) as MonitorRange[]).map((r) => (
+              <option key={r} value={r}>{r}</option>
+            ))}
+          </Select>
+        </label>
+      </div>
+      {catalog.error || detail.error ? (
+        <p role="alert">{catalog.error || detail.error}</p>
+      ) : !assets ? (
+        <p role="status">正在读取授权来源…</p>
+      ) : !asset ? (
+        <p className="text-sm text-muted-foreground">
+          当前来源和类型尚无监控样本。若来源在线，可点击上方「立即巡检」或展开「按项专项能力包采集」即时采样。
+        </p>
+      ) : !detail.data ? (
+        <p role="status">正在读取时间序列…</p>
       ) : (
         <>
-          <div className="flex flex-wrap items-end gap-2 text-sm">
-            <label>
-              资产类型
-              <Select
-                value={kind}
-                onChange={(e) => {
-                  setKind(e.target.value)
-                  setSelected("")
-                }}
-              >
-                <option value="">全部类型</option>
-                {Object.entries(MONITOR_KINDS).map(([k, l]) => (
-                  <option key={k} value={k}>
-                    {l}
-                  </option>
-                ))}
-              </Select>
-            </label>
-            {asset && (
-              <label>
-                资产与来源
-                <Select value={monitorAssetKey(asset)} onChange={(e) => setSelected(e.target.value)}>
-                  {assets?.map((a) => (
-                    <option value={monitorAssetKey(a)} key={monitorAssetKey(a)}>
-                      {MONITOR_KINDS[a.type] ?? a.type} · {a.namespace && a.namespace + "/"}
-                      {a.asset_id} · {monitorSourceName(a.origin)}
-                    </option>
-                  ))}
-                </Select>
-              </label>
-            )}
-            <label>
-              时间范围
-              <Select value={range} onChange={(e) => setRange(e.target.value as MonitorRange)}>
-                {(Object.keys(MONITOR_RANGE_MS) as MonitorRange[]).map((r) => (
-                  <option key={r} value={r}>{r}</option>
-                ))}
-              </Select>
-            </label>
+          <p className="text-xs text-muted-foreground">
+            {monitorSourceName(asset.origin)} · <span className="font-mono">{target.cluster}/{target.instance}</span> ·{" "}
+            {asset.origin === "exporter" ? "采集器观测时间" : "Agent 隧道 / 巡检采样时间"} · 缺样或间隔超过 5 分钟时曲线断开
+          </p>
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {(() => {
+              const memVal = detail.data!.series.find((s) => s.metric === "memory" && s.latest.status === "ok")?.latest.value
+              const limVal = detail.data!.series.find((s) => s.metric === "memory_limit" && s.latest.status === "ok")?.latest.value
+              const memRatio =
+                asset.type === "container" && memVal != null && limVal != null && limVal > 0
+                  ? `占上限 ${((memVal / limVal) * 100).toFixed(1)}%`
+                  : undefined
+              return visibleMetricsForAsset(asset, detail.data!.series.map((s) => s.metric)).flatMap((metric) => {
+                const matches = detail.data!.series.filter((series) => series.metric === metric)
+                const cards: Array<Series | undefined> = matches.length ? matches : [undefined]
+                return cards.map((series) => (
+                  <MetricCard
+                    key={JSON.stringify([monitorAssetKey(asset), metric, series?.device_id])}
+                    metric={metric}
+                    series={series}
+                    detail={detail.data!}
+                    extraBadge={metric === "memory" ? memRatio : undefined}
+                    highlighted={Boolean(focusMetric) && metric === focusMetric}
+                    admin={sessionIsAdmin(session)}
+                    save={save}
+                    removeRule={removeRule}
+                  />
+                ))
+              })
+            })()}
           </div>
-          {catalog.error || detail.error ? (
-            <p role="alert">{catalog.error || detail.error}</p>
-          ) : !assets ? (
-            <p role="status">正在读取授权来源…</p>
-          ) : !asset ? (
-            <p className="text-sm text-muted-foreground">
-              当前来源和类型尚无监控样本。若目标 Agent 在线，可点击上方「一键巡检采集」或展开「按项专项能力包采集」即时采集，也可切换至「能力包巡检趋势」查看历史巡检指标。
-            </p>
-          ) : !detail.data ? (
-            <p role="status">正在读取时间序列…</p>
-          ) : (
-            <>
-              <p className="text-xs text-muted-foreground">
-                {monitorSourceName(asset.origin)} · <span className="font-mono">{target.cluster}/{target.instance}</span> ·{" "}
-                {asset.origin === "exporter" ? "采集器观测时间" : "Agent 隧道 / 巡检采样时间"} · 缺样或间隔超过 5 分钟时曲线断开
-              </p>
-              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-                {(() => {
-                  const memVal = detail.data!.series.find((s) => s.metric === "memory" && s.latest.status === "ok")?.latest.value
-                  const limVal = detail.data!.series.find((s) => s.metric === "memory_limit" && s.latest.status === "ok")?.latest.value
-                  const memRatio =
-                    asset.type === "container" && memVal != null && limVal != null && limVal > 0
-                      ? `占上限 ${((memVal / limVal) * 100).toFixed(1)}%`
-                      : undefined
-                  return visibleMetricsForAsset(asset, detail.data!.series.map((s) => s.metric)).flatMap((metric) => {
-                    const matches = detail.data!.series.filter((series) => series.metric === metric)
-                    const cards: Array<Series | undefined> = matches.length ? matches : [undefined]
-                    return cards.map((series) => (
-                      <MetricCard
-                        key={JSON.stringify([monitorAssetKey(asset), metric, series?.device_id])}
-                        metric={metric}
-                        series={series}
-                        detail={detail.data!}
-                        extraBadge={metric === "memory" ? memRatio : undefined}
-                        highlighted={Boolean(focusMetric) && metric === focusMetric}
-                        admin={sessionIsAdmin(session)}
-                        save={save}
-                        removeRule={removeRule}
-                      />
-                    ))
-                  })
-                })()}
-              </div>
-            </>
-          )}
         </>
       )}
     </div>

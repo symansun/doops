@@ -21,7 +21,6 @@ import {
   type PluginCenterSubTab,
   type ResourceMonitorSubTab,
   type SituationSubTab,
-  type TargetMonitorPanel,
   type TargetTab,
 } from "./console-views.ts"
 import type { AssetPage } from "@/components/asset-inventory"
@@ -62,10 +61,9 @@ const VALID_OBSERVABILITY_AREAS = new Set<ObservabilityArea>(["situation", "moni
 const VALID_EXTENSION_AREAS = new Set<string>(["apps", "plugins"])
 const VALID_PLUGIN_SUBS = new Set<PluginCenterSubTab>(["apps", "scenarios", "skills", "mcp"])
 const VALID_MONITOR_SUBS = new Set<ResourceMonitorSubTab>(["fleet", "target"])
-const VALID_MONITOR_PANELS = new Set<TargetMonitorPanel>(["series", "skill"])
 const VALID_SITUATION_SUBS = new Set<SituationSubTab>(["dashboard", "topology"])
 const VALID_OVERVIEW_SUBS = new Set<AgentOverviewSubTab>(["summary"])
-const VALID_AUTOMATION_SUBS = new Set<AutomationSubTab>(["schedules", "runs", "bg"])
+const VALID_AUTOMATION_SUBS = new Set<AutomationSubTab>(["schedules", "runs", "trends", "bg"])
 const VALID_DEPLOY = new Set<DeploySection>(DEPLOY_SECTIONS.map((item) => item.id))
 const VALID_CATALOG = new Set<string>(Object.keys(assetKinds))
 const VALID_DB_CATALOG_SUBS = new Set<DatabaseCatalogSubTab>(["catalog", "compare"])
@@ -104,17 +102,11 @@ function parseObservabilityPage(params: URLSearchParams, area: ObservabilityArea
   if (area === "monitor") {
     const rawSub = params.get("sub") as ResourceMonitorSubTab | null
     const sub: ResourceMonitorSubTab = rawSub && VALID_MONITOR_SUBS.has(rawSub) ? rawSub : "fleet"
-    const rawPanel = params.get("panel") as TargetMonitorPanel | null
-    const panel: TargetMonitorPanel | undefined =
-      sub === "target" && rawPanel && VALID_MONITOR_PANELS.has(rawPanel) && rawPanel !== "series"
-        ? rawPanel
-        : undefined
     const targetKey = params.get("target") ?? ""
     const clusterId = params.get("cluster") ?? ""
     return {
       section: "monitor",
       sub,
-      ...(panel ? { panel } : {}),
       ...(isSafeTargetKey(targetKey) ? { targetKey } : {}),
       ...(SAFE_ID.test(clusterId) ? { clusterId } : {}),
     }
@@ -205,13 +197,9 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
       view = "observability"
       tab = "overview"
       const targetKey = params.get("target") ?? ""
-      const rawPanel = params.get("panel") as TargetMonitorPanel | null
-      const panel: TargetMonitorPanel | undefined =
-        rawPanel && VALID_MONITOR_PANELS.has(rawPanel) && rawPanel !== "series" ? rawPanel : undefined
       observabilityPage = {
         section: "monitor",
         sub: "target",
-        ...(panel ? { panel } : {}),
         ...(isSafeTargetKey(targetKey) ? { targetKey } : {}),
       }
     }
@@ -383,13 +371,6 @@ export function buildConsoleSearch(currentSearch: string, state: ConsoleRouteSta
     if (state.observabilityPage.section === "monitor") {
       if (state.observabilityPage.sub && state.observabilityPage.sub !== "fleet") {
         next.set("sub", state.observabilityPage.sub)
-      }
-      if (
-        state.observabilityPage.sub === "target" &&
-        state.observabilityPage.panel &&
-        state.observabilityPage.panel !== "series"
-      ) {
-        next.set("panel", state.observabilityPage.panel)
       }
       if (state.observabilityPage.targetKey) {
         next.set("target", state.observabilityPage.targetKey)

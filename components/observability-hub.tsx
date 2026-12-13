@@ -1,8 +1,6 @@
 "use client"
 
 import dynamic from "next/dynamic"
-import { useState } from "react"
-import type { MonitorAssetFocus } from "@/lib/agent-monitor"
 import {
   type AdminTab,
   type AssetArea,
@@ -56,6 +54,7 @@ export function ObservabilityHub({
   onOpenMonitorTarget,
   onOpenResourceMonitor,
   onOpenAssetArea,
+  onOpenMachineLedger,
   onOpenSkillCenter,
   onOpenAutomation,
   onOpenAdmin,
@@ -72,6 +71,7 @@ export function ObservabilityHub({
   onOpenMonitorTarget?: (target: Target, tab: WorkspaceTab, origin: ObservabilityPage, operationId?: string) => void
   onOpenResourceMonitor?: (origin: ObservabilityPage, targetKey?: string) => void
   onOpenAssetArea?: (area: AssetArea) => void
+  onOpenMachineLedger?: (machineId?: string) => void
   onOpenSkillCenter?: () => void
   onOpenAutomation?: (opts?: { sub?: "schedules" | "runs" | "bg"; runId?: string; scheduleId?: string }) => void
   onOpenAdmin?: (tab?: AdminTab) => void
@@ -79,8 +79,6 @@ export function ObservabilityHub({
   onRunningChange?: (running: boolean) => void
 }) {
   const isAdmin = sessionIsAdmin(session)
-  const [agentMonitorFocus, setAgentMonitorFocus] = useState<{ targetKey: string; focus: MonitorAssetFocus } | null>(null)
-  const effectiveMonitorInBoard = page.section === "monitor" && page.sub === "target"
   const automationAllowed = canNavigateDestination({ view: "console", tab: "tasks" }, pluginState, { isAdmin }).ok
   const pluginsAllowed = canNavigateDestination({ view: "extensions", area: "plugins" }, pluginState, { isAdmin }).ok
   const resourceMonitorAllowed = canNavigateDestination({ view: "observability", area: "monitor" }, pluginState, { isAdmin }).ok
@@ -117,7 +115,7 @@ export function ObservabilityHub({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div
-        key={JSON.stringify([scope, page.section, page.section === "monitor" ? "monitor" : page])}
+        key={JSON.stringify([scope, page.section, page.section === "monitor" ? "monitor" : page.section === "board" ? "board" : page])}
         className="min-h-0 flex-1 overflow-auto p-4"
       >
         {page.section === "situation" ? (
@@ -150,82 +148,60 @@ export function ObservabilityHub({
                 : undefined
             }
           />
-        ) : page.section === "monitor" && !effectiveMonitorInBoard ? (
+        ) : page.section === "monitor" ? (
           <ResourceMonitorHub
             session={session}
             targets={directory}
             selectedTarget={selectedTarget}
             subTab={page.sub ?? "fleet"}
-            panel={page.panel ?? "series"}
             targetKey={page.targetKey}
             clusterFilter={page.clusterId}
-            onSubTabChange={(next) =>
+            onSubTabChange={(next, nextTargetKey) =>
               onPage({
                 section: "monitor",
                 sub: next,
+                ...(next === "target" && (nextTargetKey ?? page.targetKey)
+                  ? { targetKey: nextTargetKey ?? page.targetKey }
+                  : {}),
                 ...(page.clusterId ? { clusterId: page.clusterId } : {}),
               })
             }
-            onOpenAgentMonitor={(cluster, instance, focus) => {
-              const nextKey = `${cluster}/${instance}`
-              setAgentMonitorFocus(focus ? { targetKey: nextKey, focus } : null)
+            onTargetKeyChange={(nextTargetKey) =>
               onPage({
-                section: "board",
-                tab: "target-monitor",
-                targetKey: nextKey,
+                section: "monitor",
+                sub: "target",
+                targetKey: nextTargetKey,
                 ...(page.clusterId ? { clusterId: page.clusterId } : {}),
               })
-            }}
+            }
             onOpenInspection={openAutomationRun}
             onOpenSkillCenter={pluginsAllowed ? onOpenSkillCenter : undefined}
-            onDeployAgent={onDeployAgent}
+            onOpenMachineLedger={onOpenMachineLedger}
           />
         ) : (
           <AssetPlatformPanel
             session={session}
             targets={targets}
-            directory={directory}
-            selectedTarget={selectedTarget}
             initialClusterId={page.clusterId}
-            initialTab={effectiveMonitorInBoard ? "target-monitor" : (page.section === "board" ? page.tab : undefined)}
-            initialTargetKey={effectiveMonitorInBoard ? page.targetKey : (page.section === "board" ? page.targetKey : undefined)}
-            initialPanel={page.panel ?? "series"}
-            initialFocus={
-              agentMonitorFocus &&
-              agentMonitorFocus.targetKey === (effectiveMonitorInBoard ? page.targetKey : (page.section === "board" ? page.targetKey : undefined))
-                ? agentMonitorFocus.focus
-                : null
-            }
+            initialTab={page.tab}
             onClusterChange={(clusterId) =>
               onPage(
                 clusterId
                   ? {
                       section: "board",
-                      ...(page.section === "board" && page.tab ? { tab: page.tab } : {}),
-                      ...(page.section === "board" && page.targetKey ? { targetKey: page.targetKey } : {}),
+                      ...(page.tab ? { tab: page.tab } : {}),
                       clusterId,
                     }
                   : {
                       section: "board",
-                      ...(page.section === "board" && page.tab ? { tab: page.tab } : {}),
-                      ...(page.section === "board" && page.targetKey ? { targetKey: page.targetKey } : {}),
+                      ...(page.tab ? { tab: page.tab } : {}),
                     },
               )
             }
-            onTabChange={(nextTab, nextTargetKey) =>
+            onTabChange={(nextTab) =>
               onPage({
                 section: "board",
                 ...(nextTab !== "overview" ? { tab: nextTab } : {}),
-                ...(nextTab === "target-monitor" && nextTargetKey ? { targetKey: nextTargetKey } : {}),
-                ...(page.clusterId ? { clusterId: page.clusterId } : {}),
-              })
-            }
-            onMonitorPanelChange={(nextPanel) =>
-              onPage({
-                section: "board",
-                tab: "target-monitor",
-                ...(nextPanel !== "series" ? { panel: nextPanel } : {}),
-                ...(page.targetKey ? { targetKey: page.targetKey } : {}),
                 ...(page.clusterId ? { clusterId: page.clusterId } : {}),
               })
             }
@@ -235,7 +211,6 @@ export function ObservabilityHub({
                 : undefined
             }
             onOpenResourceMonitor={openResourceMonitor}
-            onOpenSkillCenter={pluginsAllowed ? onOpenSkillCenter : undefined}
             onOpenAdminInstances={onOpenAdmin ? () => onOpenAdmin("instances") : undefined}
             onDeployAgent={onDeployAgent}
             onRunningChange={onRunningChange}
