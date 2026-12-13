@@ -48,7 +48,6 @@ var gatewayToolSpecs = []gatewayToolSpec{
 	{name: "doops_task_status", visibility: clientCallable, action: constantAction(ActionExec)},
 	{name: "doops_k8s", visibility: clientCallable, action: constantAction(ActionExec), summary: k8sCommandSummary},
 	{name: "doops_terminal", visibility: clientCallable, action: terminalToolAction, summary: terminalToolSummary},
-	{name: "doops_web", visibility: clientCallable, action: webToolAction, summary: webToolSummary},
 	{name: "doops_agent_prompt", visibility: clientCallable, action: agentPromptAction, summary: agentPromptSummary},
 	{name: "doops_file_read", visibility: clientCallable, action: constantAction(ActionRead), summary: filePathSummary("doops_file_read")},
 	{name: "doops_workspace_read", visibility: clientCallable, action: constantAction(ActionRead)},
@@ -116,17 +115,6 @@ func summarizeToolCall(tool string, args json.RawMessage) string {
 		}
 	}
 	return tool
-}
-
-func webToolAction(args json.RawMessage) GatewayAction {
-	operation := strings.ToLower(strings.TrimSpace(extractStringArg(args, "operation")))
-	if containsWebString(webReadOperations, operation) {
-		return ActionAsk
-	}
-	if containsWebString(webMutationOperations, operation) {
-		return ActionExec
-	}
-	return ""
 }
 
 func agentPromptAction(args json.RawMessage) GatewayAction {
@@ -260,10 +248,6 @@ func agentPromptSummary(m map[string]interface{}, _ json.RawMessage) string {
 		summary += " skill=" + strings.TrimSpace(rawSkill)
 	}
 	return summary
-}
-
-func webToolSummary(_ map[string]interface{}, raw json.RawMessage) string {
-	return trimTail("doops_web "+extractStringArg(raw, "operation")+" site="+extractStringArg(raw, "site_id"), 512)
 }
 
 func filePathSummary(tool string) func(map[string]interface{}, json.RawMessage) string {

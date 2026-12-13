@@ -24,7 +24,7 @@
 | 系统管理员安全基线与供应链审查 | `security-baseline` Skill，结合 `mcp_doops_k8s_read` | Pod Security、镜像 digest、Trivy/SBOM/SLSA、OPA/Gatekeeper、Kyverno 的只读证据与 coverage gaps |
 | CrowdSec 配置与健康检查 | `crowdsec-admin` Skill | 运行形态、版本、LAPI/CAPI、采集源、bouncer 和配置测试的只读结果，不读取凭据 |
 | 发布、回滚、卸载 Helm release | `mcp_doops_helm` 的 `upgrade-install`/`rollback`/`uninstall` | 原生 Helm 执行结果；upgrade-install 用 `--wait`，校验实际 release 为 deployed 且 revision/description 属于本次执行；失败返回 `错误码: 原因` |
-| 网站巡检 / 变更 | `mcp_doops_web_read` / `mcp_doops_web` | SiteSpec、`nginx -t`、reload、健康检查和回滚证据 |
+| 网站部署 / Nginx 运维 | `Bash`（遵循 `nginx-ops` Skill） | 配置备份、`nginx -t`、平滑 reload、`curl --resolve` 验收与回滚证据 |
 | 数据库只读查询 | `mcp_dosql_read` | 仅 DoSql 专用会话提供，结果和 evidence；普通 ask 交回上层用 `doops -session <s> sql --target <t>`，变更用 `--mode apply --sql/--file` |
 | 读 session 工作区里的文件 | `Read`/`glob`/`grep` | 仅限当前会话工作区相对路径文件（含只读资产投影 `target.json`，记录该目标已登记的 `repository`/`site`/`database`/`image`/`machine`/`system` 及 `attributes` 坐标）；读取或检索宿主机/容器系统路径（如 `/etc`、`/var/log`、`/proc`、`/host`、`/app`）必须用只读 `Bash` 命令（如 `head`/`tail`/`sed`/`grep`），严禁对工作区外绝对路径调用 `Read`/`glob`/`grep` |
 | 查运维知识库（目标上由操作者维护的 Markdown） | `mcp_doops_kb_read` 的 `list`/`read` | 文档名、大小、修改时间或单篇正文；没有 `list` 之外的枚举方式 |
@@ -69,8 +69,8 @@ CrowdSec 封禁/allowlist/bouncer/防火墙操作必须交回已有 DoOps 受审
 - `ask --apply` 会话同样开放受 `PermissionEngine`、命令策略与 Gateway 审计保护的 `Bash` 工具，
   并与控制台交互终端共享同一会话工作区，可直接执行宿主机/容器/伴生 Skill（如 `dodns`、`doemail`）命令
   以及发布前后核验，并在结果中输出可填入交互终端复核的标准 ```bash 代码块。
-- 领域结构化变更（Helm / 网站 / 数据库）仍以 `mcp_doops_helm`、`mcp_doops_web`、`mcp_dosql_exec`
-  作为权威变更证据；`Bash` 执行结果如实保留退出码与输出，不能冒充 `mcp_doops_helm`/`mcp_doops_web` 证明。
+- 领域结构化变更（Helm / 数据库）仍以 `mcp_doops_helm`、`mcp_dosql_exec`
+  作为权威变更证据；`Bash` 执行结果如实保留退出码与输出，不能冒充 `mcp_doops_helm`/`mcp_dosql_exec` 证明。
   修复成功保留原失败与后续成功回执，不能用其它对象、不同操作或模型文字掩盖失败，未知结果继续如实保留。
 - 任务要升级承载你自己的 Agent 时，你不能在这里做：Agent 进程替换不了自己。交回上层运行
   `doops -session <s> upgrade --target <t> --image <ref>`，它由集群内 Job 执行，不需要操作机 kubeconfig。

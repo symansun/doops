@@ -95,7 +95,6 @@ RUN chmod +x /app/agent-entrypoint.sh /app/sandbox-entrypoint.sh \
     && /usr/local/bin/do-agent --help >/dev/null \
     && buildctl --version \
     && python3 -c 'import yaml' \
-    && node --check /app/skills/doweb/scripts/doweb.mjs \
     && node --check /app/skills/dosecurity/scripts/dosecurity_plan.mjs \
     && node --check /app/skills/dosecurity/scripts/dosecurity_contract.mjs \
     && helm version --short \

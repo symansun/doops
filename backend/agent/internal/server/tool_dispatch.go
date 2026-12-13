@@ -32,7 +32,6 @@ var agentToolHandlers = map[string]func(*Gateway, toolInvocation){
 	"doops_node_info":              (*Gateway).handleToolNodeInfo,
 	"doops_k8s":                    (*Gateway).handleToolK8s,
 	"doops_terminal":               (*Gateway).handleToolTerminal,
-	"doops_web":                    (*Gateway).handleToolWeb,
 	"doops_check_deployment":       (*Gateway).handleToolCheckDeployment,
 	"doops_clean_workspace":        (*Gateway).handleToolCleanWorkspace,
 	"doops_agent_upgrade":          (*Gateway).handleToolAgentUpgrade,

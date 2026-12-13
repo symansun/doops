@@ -255,7 +255,6 @@ export const TOOLS = {
   cleanWorkspace: "doops_clean_workspace",
   databaseInventory: "doops_database_inventory",
   k8s: "doops_k8s",
-  web: "doops_web",
   ssh: "doops_ssh",
   agentUpgrade: "doops_agent_upgrade",
 } as const

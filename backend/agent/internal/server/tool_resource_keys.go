@@ -20,14 +20,9 @@ func resourceKeyForTool(action GatewayAction, tool string, args json.RawMessage,
 			return targetMutation
 		}
 	}
-	if tool == "doops_web" || (tool == "doops_agent_prompt" && extractStringArg(args, "skill") == "doweb") {
-		if action == ActionExec {
-			// Nginx activation and reload are shared across website sessions.
-			return "nginx:" + cluster + "/" + instance
-		}
-		if tool == "doops_web" {
-			return "query:web:" + cluster + "/" + instance
-		}
+	if tool == "doops_agent_prompt" && extractStringArg(args, "skill") == "nginx-ops" && action == ActionExec {
+		// Nginx activation and reload are shared across website sessions.
+		return "nginx:" + cluster + "/" + instance
 	}
 	switch action {
 	case ActionExec:

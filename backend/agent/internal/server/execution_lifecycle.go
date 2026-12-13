@@ -68,8 +68,6 @@ func interruptionNeedsReconciliation(tool string, args json.RawMessage) bool {
 		return extractStringArg(args, "operation") == "apply"
 	case "doops_k8s":
 		return !gatewayK8SReadOnly(extractStringArg(args, "operation"))
-	case "doops_web":
-		return !containsWebString(webReadOperations, strings.ToLower(strings.TrimSpace(extractStringArg(args, "operation"))))
 	default:
 		return false
 	}
@@ -140,7 +138,7 @@ func promptPreAdmissionReply(response map[string]interface{}) bool {
 }
 
 func remoteMutationFailed(tool string, args json.RawMessage, response map[string]interface{}) bool {
-	if tool != "doops_ssh" && tool != "doops_agent_prompt" && tool != "doops_k8s" && tool != "doops_web" &&
+	if tool != "doops_ssh" && tool != "doops_agent_prompt" && tool != "doops_k8s" &&
 		tool != "doops_credential_materialize" && tool != "doops_credential_cleanup" {
 		return false
 	}

@@ -335,30 +335,6 @@ func (p HelmParams) HelmSetFlag(key string) string {
 	}
 }
 
-// WebParams is the structured request accepted by doops_web.
-type WebParams struct {
-	SessionID   string   `json:"session_id"`
-	Operation   string   `json:"operation"`
-	RuntimeMode string   `json:"runtime_mode,omitempty"`
-	SiteID      string   `json:"site_id,omitempty"`
-	Domain      string   `json:"domain,omitempty"`
-	DomainBase  string   `json:"domain_base,omitempty"`
-	HostIP      string   `json:"host_ip,omitempty"`
-	Provider    string   `json:"provider,omitempty"`
-	Dist        string   `json:"dist,omitempty"`
-	ConfigFile  string   `json:"config_file,omitempty"`
-	Config      string   `json:"config,omitempty"`
-	SnippetFile string   `json:"snippet_file,omitempty"`
-	Snippet     string   `json:"snippet,omitempty"`
-	SnippetName string   `json:"snippet_name,omitempty"`
-	TLSCert     string   `json:"tls_cert,omitempty"`
-	TLSKey      string   `json:"tls_key,omitempty"`
-	HealthURLs  []string `json:"health_urls,omitempty"`
-	Proxies     []string `json:"proxies,omitempty"`
-	Upstreams   []string `json:"upstreams,omitempty"`
-	Wildcard    *bool    `json:"wildcard,omitempty"`
-}
-
 // AgentPromptParams 用于 doops_agent_prompt 代理执行。
 type AgentPromptParams struct {
 	SessionID          string                   `json:"session_id"`

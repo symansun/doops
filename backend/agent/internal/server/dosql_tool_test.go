@@ -221,15 +221,3 @@ func TestCallDoSQLToolReturnsStructuredMCPErrorWithActionableDetail(t *testing.T
 		}
 	}
 }
-
-func TestClassifyWebReadExpectedMiss(t *testing.T) {
-	if reason, _, ok := classifyWebReadExpectedMiss("doweb execution failed: spawn nginx ENOENT"); !ok || reason != "nginx_not_managed_by_doweb" {
-		t.Fatalf("unexpected classification for missing nginx: ok=%v reason=%q", ok, reason)
-	}
-	if reason, _, ok := classifyWebReadExpectedMiss("doweb execution failed: site not found: demo"); !ok || reason != "doweb_site_not_found" {
-		t.Fatalf("unexpected classification for missing site: ok=%v reason=%q", ok, reason)
-	}
-	if _, _, ok := classifyWebReadExpectedMiss("doweb execution failed: permission denied"); ok {
-		t.Fatal("unexpected classification for real failure")
-	}
-}

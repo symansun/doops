@@ -393,7 +393,7 @@ func extractDoagentUIDisplayInput(update map[string]interface{}) (displayCommand
 		}
 		return "", displaySummary, "", nil
 
-	case "mcp_doops_k8s_read", "mcp_doops_helm", "mcp_doops_web", "mcp_doops_web_read", "mcp_doops_kb_read", "mcp_dosql_read", "mcp_dosql_exec":
+	case "mcp_doops_k8s_read", "mcp_doops_helm", "mcp_doops_kb_read", "mcp_dosql_read", "mcp_dosql_exec":
 		safeKeys := []string{"operation", "action", "sql_action", "kind", "namespace", "name", "resource", "output", "selector", "container", "release", "site_id", "domain", "database", "table"}
 		var parts []string
 		for _, k := range safeKeys {

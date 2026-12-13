@@ -16,7 +16,6 @@ import (
 const (
 	k8sReadMCPToolName = "k8s_read"
 	helmMCPToolName    = "helm"
-	webReadMCPToolName = "web_read"
 	kbReadMCPToolName  = "kb_read"
 	mcpDomainDoops     = "doops"
 	mcpDomainDoSQL     = "dosql"
@@ -185,24 +184,6 @@ func pruneK8SObjectNoise(obj map[string]interface{}) {
 	}
 }
 
-func classifyWebReadExpectedMiss(errText string) (reason string, summary string, ok bool) {
-	combined := strings.ToLower(errText)
-	switch {
-	case strings.Contains(combined, "enoent") && strings.Contains(combined, "nginx"),
-		strings.Contains(combined, "nginx: not found"),
-		strings.Contains(combined, "no such container"),
-		strings.Contains(combined, "doweb-nginx"):
-		return "nginx_not_managed_by_doweb", "目标未安装 DoWeb 托管的 Nginx 运行时；若是存量宿主机/容器 Nginx，请直接使用 Bash 执行 nginx -T / ss -lntp / curl 排查", true
-	case strings.Contains(combined, "site not found"),
-		strings.Contains(combined, "config not found"),
-		strings.Contains(combined, "no releases found"),
-		strings.Contains(combined, "no such file or directory") && (strings.Contains(combined, "/var/lib/doweb") || strings.Contains(combined, "/etc/doweb")):
-		return "doweb_site_not_found", "DoWeb 托管台账中未找到该站点或配置；若是存量非托管站点，请直接使用 Bash 排查 /etc/nginx 或对应反代配置", true
-	default:
-		return "", "", false
-	}
-}
-
 func classifyK8SReadExpectedMiss(progressText, errText string) (reason string, summary string, ok bool) {
 	combined := strings.ToLower(progressText + "\n" + errText)
 	switch {
@@ -267,14 +248,6 @@ func callK8SMCPToolDomain(
 				cause: errors.New("helm tool requires a supported mutating operation" + mcpAllowedOperationsSuffix(helmMutationOperations)), phase: "validation",
 			})
 		}
-	case webMCPToolName:
-		if !k8sMCPOperationAllowed(call.Arguments, webMutationOperations) {
-			return webMCPErrorResponse(request.ID, -32602, "web tool requires a supported mutation"+mcpAllowedOperationsSuffix(webMutationOperations))
-		}
-	case webReadMCPToolName:
-		if !k8sMCPOperationAllowed(call.Arguments, webReadOperations) {
-			return webMCPErrorResponse(request.ID, -32602, "web_read tool requires a supported read operation"+mcpAllowedOperationsSuffix(webReadOperations))
-		}
 	case kbReadMCPToolName:
 		if !k8sMCPOperationAllowed(call.Arguments, kbReadOperations) {
 			return mcpErrorResponse(request.ID, -32602, "kb_read tool requires a supported read operation"+mcpAllowedOperationsSuffix(kbReadOperations))
@@ -318,8 +291,6 @@ func callK8SMCPToolDomain(
 		if err != nil {
 			return helmMCPFailureResponse(request.ID, err)
 		}
-	} else if call.Name == webMCPToolName || call.Name == webReadMCPToolName {
-		result, err = handleWebTool(ctx, boundArguments, push)
 	} else if call.Name == kbReadMCPToolName {
 		result, err = handleKnowledgeBaseCall(boundArguments)
 	} else if call.Name == doSQLReadMCPToolName || call.Name == doSQLExecMCPToolName {
@@ -351,28 +322,6 @@ func callK8SMCPToolDomain(
 							map[string]interface{}{
 								"type": "text",
 								"text": fmt.Sprintf("[k8s_read:%s] %s", reason, summary),
-							},
-						},
-						"structuredContent": map[string]interface{}{
-							"found":  false,
-							"reason": reason,
-							"detail": summary,
-						},
-						"isError": false,
-					},
-				}
-			}
-		}
-		if call.Name == webReadMCPToolName {
-			if reason, summary, ok := classifyWebReadExpectedMiss(err.Error()); ok {
-				return api.JSONRPCResponse{
-					JSONRPC: "2.0",
-					ID:      request.ID,
-					Result: map[string]interface{}{
-						"content": []interface{}{
-							map[string]interface{}{
-								"type": "text",
-								"text": fmt.Sprintf("[web_read:%s] %s", reason, summary),
 							},
 						},
 						"structuredContent": map[string]interface{}{
@@ -731,13 +680,5 @@ func mcpErrorResponse(id interface{}, code int, message string) api.JSONRPCRespo
 		JSONRPC: "2.0",
 		ID:      id,
 		Error:   &api.RPCError{Code: code, Message: fmt.Sprintf("doops_k8s: %s", message)},
-	}
-}
-
-func webMCPErrorResponse(id interface{}, code int, message string) api.JSONRPCResponse {
-	return api.JSONRPCResponse{
-		JSONRPC: "2.0",
-		ID:      id,
-		Error:   &api.RPCError{Code: code, Message: fmt.Sprintf("doops_web: %s", message)},
 	}
 }

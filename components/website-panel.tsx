@@ -1,27 +1,56 @@
 "use client"
 
-import { Send, Square } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { Globe2, Send, Square } from "lucide-react"
+import { useRef, useState } from "react"
 import { callTool, extractText, type Session, type Target, type ToolCancel } from "@/lib/client"
 import { TOOLS } from "@/lib/gateway"
 import { addAgentRunNote, addAgentRunOutput, addAgentRunResult, startAgentRun, type AgentRun, type AgentRunNote } from "@/lib/agent-output"
 import { AgentRunOutput } from "@/components/agent-run-output"
 import { Button, Input, Select, SegmentedControl, StatusBanner, Textarea } from "./ui"
-import { WebsiteInventory } from "./website-inventory"
 
 type WebsiteMode = "check" | "plan" | "apply"
+type SiteKind = "auto" | "static" | "proxy"
+type HttpsMode = "keep" | "auto" | "existing"
 
 const QUICK_REQUESTS = [
-  { label: "站点巡检", mode: "check" as const, request: "检查当前目标上的 DoWeb 站点、Nginx 配置、TLS、DNS 和 HTTP 健康状态，只读执行并返回证据。" },
-  { label: "生成发布计划", mode: "plan" as const, request: "根据我的需求生成 SiteSpec、Nginx 配置计划、验证步骤和回滚方案，不执行变更。" },
-  { label: "回滚站点", mode: "apply" as const, request: "检查当前站点最近一次发布，若存在明确的上一版本则生成并执行受控回滚，完成 nginx -t、reload 和健康验证。" },
+  {
+    label: "部署静态站 / SPA",
+    mode: "apply" as const,
+    kind: "static" as const,
+    request: "将静态构建产物（dist 目录或压缩包）以原子软链方式部署到目标 Nginx，配置 SPA 路由、gzip 与缓存头，完成 nginx -t、平滑 reload 与回源验证。",
+  },
+  {
+    label: "部署反向代理站点",
+    mode: "apply" as const,
+    kind: "proxy" as const,
+    request: "为指定域名配置 Nginx 反向代理到后端服务，透传 Host/X-Forwarded-* 头并兼容 WebSocket/SSE，完成备份、nginx -t、平滑 reload 与回源验证。",
+  },
+  {
+    label: "扫描全部现有站点",
+    mode: "check" as const,
+    kind: "auto" as const,
+    request: "只读探测目标环境的宿主机 Nginx / OpenResty / Docker Nginx / K8s Ingress，列出所有生效站点域名、监听端口、TLS 证书剩余天数与配置语法状态。",
+  },
+  {
+    label: "502 / 504 与证书排障",
+    mode: "check" as const,
+    kind: "auto" as const,
+    request: "用 curl --resolve 隔离 DNS、Nginx 与后端，检查 error.log、上游端口存活与 TLS 证书有效性，给出根因与修复建议（只读）。",
+  },
+  {
+    label: "站点安全回滚",
+    mode: "apply" as const,
+    kind: "auto" as const,
+    request: "检查目标站点最近一次发布目录与配置备份，执行可逆回滚并完成 nginx -t、平滑 reload 与健康验证。",
+  },
 ]
 
 export function WebsitePanel({
   session,
   target,
   sessionId,
-  onRunningChange, initialDomain,
+  onRunningChange,
+  initialDomain,
 }: {
   initialDomain?: string
   session: Session
@@ -29,44 +58,22 @@ export function WebsitePanel({
   sessionId: string
   onRunningChange: (running: boolean) => void
 }) {
-  const [mode, setMode] = useState<WebsiteMode>("check")
-  const [runtimeMode, setRuntimeMode] = useState<"host" | "docker">("host")
-  const [request, setRequest] = useState(() =>
-    initialDomain ? `巡检域名 ${initialDomain} 的 Nginx 配置、可用性、TLS 证书与近期异常（只读）。` : "",
-  )
-  const [siteID, setSiteID] = useState("")
+  const [mode, setMode] = useState<WebsiteMode>(initialDomain ? "check" : "apply")
+  const [siteKind, setSiteKind] = useState<SiteKind>("auto")
+  const [httpsMode, setHttpsMode] = useState<HttpsMode>("keep")
   const [domain, setDomain] = useState(initialDomain ?? "")
-  const [dist, setDist] = useState("")
+  const [sourceOrUpstream, setSourceOrUpstream] = useState("")
+  const [request, setRequest] = useState(() =>
+    initialDomain
+      ? `巡检域名 ${initialDomain} 的 Nginx 配置、可用性、TLS 证书与近期异常（只读）。`
+      : "",
+  )
   const [credentials, setCredentials] = useState("")
   const [agentRun, setAgentRun] = useState<AgentRun | null>(null)
   const [running, setRunning] = useState(false)
   const [stopPending, setStopPending] = useState(false)
   const [error, setError] = useState("")
   const cancelRef = useRef<ToolCancel | null>(null)
-
-  const [revision, setRevision] = useState(0)
-  const operationsRef = useRef<HTMLDetailsElement>(null)
-
-  useEffect(() => {
-    if (initialDomain && operationsRef.current) {
-      operationsRef.current.open = true
-    }
-  }, [initialDomain])
-
-  function inspectSite(id: string, hostname: string) {
-    setMode("check")
-    setSiteID(id)
-    setDomain(hostname)
-    setDist("")
-    setCredentials("")
-    setRequest(`巡检站点 ${id} 的 Nginx 配置和域名 ${hostname} 的可用性。`)
-    setError("")
-    setAgentRun(null)
-    if (operationsRef.current) {
-      operationsRef.current.open = true
-      operationsRef.current.querySelector("textarea")?.focus()
-    }
-  }
 
   function push(note: AgentRunNote) {
     setAgentRun((current) => current && addAgentRunNote(current, note))
@@ -85,17 +92,27 @@ export function WebsitePanel({
     setStopPending(false)
     onRunningChange(true)
     cancelRef.current = null
-    const instruction = [
-      `使用 DoWeb skill 处理目标 ${target.cluster}/${target.instance}。`,
-      `Nginx runtime_mode=${runtimeMode}`,
-      mode === "check" ? "保持只读，不修改 Nginx 或站点文件。" : "先输出结构化 SiteSpec、证据和结果。",
-      mode === "plan" ? "只生成计划，不执行 Nginx 变更。" : "",
-      mode === "apply" ? "只有在 Gateway 授权、站点范围和变更条件齐全时才执行；必须完成 nginx -t、reload、健康检查并保留回滚证据。" : "",
-      siteID.trim() ? `site_id=${siteID.trim()}` : "",
+
+    const params = [
       domain.trim() ? `domain=${domain.trim()}` : "",
-      dist.trim() ? `dist=${dist.trim()}` : "",
+      siteKind === "static" ? "site_type=static_spa" : siteKind === "proxy" ? "site_type=reverse_proxy" : "",
+      sourceOrUpstream.trim()
+        ? (siteKind === "proxy" ? `upstream=${sourceOrUpstream.trim()}` : `source=${sourceOrUpstream.trim()}`)
+        : "",
+      httpsMode === "auto" ? "https=auto_acme" : httpsMode === "existing" ? "https=existing_cert" : "",
+    ].filter(Boolean)
+
+    const instruction = [
+      `使用 nginx-ops Skill 处理目标 ${target.cluster}/${target.instance}。`,
+      mode === "check" ? "保持只读，不修改 Nginx 配置或站点文件。" : "",
+      mode === "plan" ? "只生成部署或变更计划（配置草案、验证步骤与回滚方案），不执行写入。" : "",
+      mode === "apply"
+        ? "通过目标原生 Nginx/OpenResty/Docker/K8s 工具执行部署或变更；必须完成时间戳备份、nginx -t 校验、nginx -s reload 平滑重载与 curl --resolve 回源验收，失败立即回滚并保留证据。"
+        : "",
+      params.length > 0 ? `已知参数：${params.join("; ")}` : "",
       `用户需求：${text}`,
     ].filter(Boolean).join("\n")
+
     setAgentRun(startAgentRun(`目标 ${target.cluster}/${target.instance} · ${modeLabel(mode)}`))
     try {
       await callTool(
@@ -107,7 +124,7 @@ export function WebsitePanel({
           arguments: {
             session_id: sessionId,
             operation: mode === "apply" ? "apply" : "ask",
-            skill: "doweb",
+            skill: "nginx-ops",
             instruction,
             ...(credentialRefs.length ? { credential_refs: credentialRefs } : {}),
           },
@@ -121,7 +138,6 @@ export function WebsitePanel({
           }
         },
       )
-      if (mode === "apply") setRevision((n) => n + 1)
     } catch (err) {
       if ((err as Error).name !== "AbortError") {
         const message = (err as Error).message
@@ -146,13 +162,25 @@ export function WebsitePanel({
     })
   }
 
+  const sourcePlaceholder = siteKind === "proxy"
+    ? "后端服务地址，例如 http://127.0.0.1:8080"
+    : siteKind === "static"
+      ? "静态产物路径，例如 dist 或 /var/www/app"
+      : "静态目录或后端地址（选填）"
+
   return (
     <div className="h-full overflow-y-auto p-4">
-      <WebsiteInventory session={session} target={target} sessionId={sessionId} revision={revision} running={running}
-        onRefresh={() => setRevision((n) => n + 1)} onInspect={inspectSite} />
-      <details ref={operationsRef} className="card-surface mt-4 p-4">
-        <summary className="cursor-pointer text-sm font-semibold">网站操作</summary>
-        <div data-assist-scope="" className="mt-4 flex flex-col items-stretch gap-3">
+      <div className="card-surface space-y-4 p-4">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Globe2 aria-hidden="true" className="size-5 shrink-0 text-primary" />
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold">动态建站与 Nginx 多站网关</h2>
+              <p className="break-all text-xs text-muted-foreground">
+                统一 80/443 入口动态共存（静态/SPA/反代/容器/子路径）· {target.cluster}/{target.instance}
+              </p>
+            </div>
+          </div>
           <SegmentedControl
             value={mode}
             disabled={running}
@@ -160,41 +188,119 @@ export function WebsitePanel({
             onChange={setMode}
             options={(["check", "plan", "apply"] as const).map((value) => ({ value, label: modeLabel(value) }))}
           />
+        </header>
+
+        <div data-assist-scope="" className="flex flex-col items-stretch gap-3">
           <div className="flex flex-wrap gap-2">
             {QUICK_REQUESTS.map((item) => (
-              <Button key={item.label} type="button" size="sm" disabled={running} onClick={() => { setMode(item.mode); setRequest(item.request); setError("") }} className="text-xs text-muted-foreground hover:border-primary/50 hover:text-foreground">
+              <Button
+                key={item.label}
+                type="button"
+                size="sm"
+                disabled={running}
+                onClick={() => {
+                  setMode(item.mode)
+                  setSiteKind(item.kind)
+                  setRequest(item.request)
+                  setError("")
+                }}
+                className="text-xs text-muted-foreground hover:border-primary/50 hover:text-foreground"
+              >
                 {item.label}
               </Button>
             ))}
           </div>
-          <div className="grid gap-2 sm:grid-cols-3">
-            <Input aria-label="站点 ID" value={siteID} onChange={(event) => setSiteID(event.target.value)} disabled={running} placeholder="站点 ID" />
-            <Input aria-label="域名" value={domain} onChange={(event) => setDomain(event.target.value)} disabled={running} placeholder="域名，例如 app.example.com" />
-            <Input aria-label="dist 路径" value={dist} onChange={(event) => setDist(event.target.value)} disabled={running} placeholder="当前 session 的 dist 路径" />
+
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <Input
+              aria-label="域名"
+              value={domain}
+              onChange={(event) => setDomain(event.target.value)}
+              disabled={running}
+              placeholder="域名，例如 app.example.com"
+            />
+            <Select
+              scale="sm"
+              aria-label="站点类型"
+              value={siteKind}
+              disabled={running}
+              onChange={(event) => setSiteKind(event.target.value as SiteKind)}
+            >
+              <option value="auto">自动识别 / 存量站点</option>
+              <option value="static">静态网站 / SPA</option>
+              <option value="proxy">反向代理站点</option>
+            </Select>
+            <Input
+              aria-label="静态路径或后端地址"
+              value={sourceOrUpstream}
+              onChange={(event) => setSourceOrUpstream(event.target.value)}
+              disabled={running}
+              placeholder={sourcePlaceholder}
+            />
+            <Select
+              scale="sm"
+              aria-label="HTTPS 策略"
+              value={httpsMode}
+              disabled={running}
+              onChange={(event) => setHttpsMode(event.target.value as HttpsMode)}
+            >
+              <option value="keep">HTTPS：保持现有 / 仅 HTTP</option>
+              <option value="auto">HTTPS：自动申请证书 (ACME)</option>
+              <option value="existing">HTTPS：使用已有证书路径</option>
+            </Select>
           </div>
-          <label className="flex items-center gap-2 text-xs text-muted-foreground">Nginx<Select scale="sm" aria-label="Nginx 运行方式" value={runtimeMode} disabled={running} onChange={(event) => setRuntimeMode(event.target.value as "host" | "docker")}><option value="host">Host</option><option value="docker">Docker</option></Select></label>
+
           <label className="flex min-h-28 grow shrink-0 flex-col gap-1.5">
-            <span className="text-xs font-medium text-foreground">操作需求</span>
-            <Textarea aria-label="操作需求" value={request} onChange={(event) => setRequest(event.target.value)} disabled={running} placeholder="描述站点、域名、dist、代理、TLS 或巡检目标。" className="min-h-28 flex-1 resize-y text-sm leading-6 focus:ring-2 focus:ring-ring/20" />
+            <span className="text-xs font-medium text-foreground">部署或维护需求</span>
+            <Textarea
+              aria-label="部署或维护需求"
+              value={request}
+              onChange={(event) => setRequest(event.target.value)}
+              disabled={running}
+              placeholder="例如：把工作区 dist 发布到 app.example.com，/api 反代到 127.0.0.1:8080，并开启 HTTPS。"
+              className="min-h-28 flex-1 resize-y text-sm leading-6 focus:ring-2 focus:ring-ring/20"
+            />
           </label>
+
           {mode === "apply" && (
-            <Input aria-label="受管凭据" value={credentials} onChange={(event) => setCredentials(event.target.value)} disabled={running} placeholder="受管凭据资源名，可填写多个，用空格分隔" />
+            <Input
+              aria-label="受管凭据"
+              value={credentials}
+              onChange={(event) => setCredentials(event.target.value)}
+              disabled={running}
+              placeholder="可选：受管凭据资源名，多个用空格分隔"
+            />
           )}
+
           {error && <StatusBanner tone="error">{error}</StatusBanner>}
+
           <div className="flex items-center justify-end gap-2">
-            {running || stopPending ? <Button type="button" onClick={stop} disabled={stopPending} variant="danger-outline"><Square aria-hidden="true" className="size-3.5" /> {stopPending ? "停止中…" : "停止"}</Button> : <Button type="button" onClick={() => void run()} disabled={!request.trim()} variant="primary"><Send aria-hidden="true" className="size-3.5" /> {mode === "apply" ? "提交受控变更" : "运行 DoWeb"}</Button>}
+            {running || stopPending ? (
+              <Button type="button" onClick={stop} disabled={stopPending} variant="danger-outline">
+                <Square aria-hidden="true" className="size-3.5" /> {stopPending ? "停止中…" : "停止"}
+              </Button>
+            ) : (
+              <Button type="button" onClick={() => void run()} disabled={!request.trim()} variant="primary">
+                <Send aria-hidden="true" className="size-3.5" /> {mode === "apply" ? "执行部署 / 变更" : "开始执行"}
+              </Button>
+            )}
           </div>
+
           <section className="min-h-40 rounded-md bg-muted/20 p-3" aria-live="polite">
-            <AgentRunOutput run={agentRun} running={running} empty="SiteSpec、nginx -t、reload、健康检查和回滚证据会由目标 Agent 返回，并进入统一 Gateway 审计。" />
+            <AgentRunOutput
+              run={agentRun}
+              running={running}
+              empty="选择上方快捷场景或输入需求；所有变更均自动执行配置备份、nginx -t、平滑 reload 与回源验证。"
+            />
           </section>
         </div>
-      </details>
+      </div>
     </div>
   )
 }
 
 function modeLabel(mode: WebsiteMode): string {
   if (mode === "check") return "只读巡检"
-  if (mode === "plan") return "发布计划"
-  return "受控发布"
+  if (mode === "plan") return "变更计划"
+  return "部署 / 变更"
 }

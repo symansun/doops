@@ -3,11 +3,9 @@ package server
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -45,7 +43,6 @@ func collectAgentResourceSnapshot(ctx context.Context) agentResourceSnapshot {
 	collect("machine", func(ctx context.Context) ([]agentResourceObservation, bool) {
 		return probeAgentMachine(ctx, runtime)
 	})
-	collect("site", probeAgentSites)
 	if !runtime.InCluster {
 		collect("container", probeAgentDocker)
 	}
@@ -130,47 +127,6 @@ func countAgentDockerContainers(data string) (int, bool) {
 		seen[line] = true
 	}
 	return len(seen), true
-}
-
-var agentSiteID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
-
-func probeAgentSites(ctx context.Context) ([]agentResourceObservation, bool) {
-	script := strings.TrimSpace(os.Getenv("DOWEB_SCRIPT"))
-	if script == "" {
-		script = "/app/skills/doweb/scripts/doweb.mjs"
-	}
-	if !filepath.IsAbs(script) || strings.Contains(script, "..") {
-		return nil, false
-	}
-	node := strings.TrimSpace(os.Getenv("DOWEB_NODE"))
-	if node == "" {
-		node = "node"
-	}
-	data, err := agentResourceProbeOutput(ctx, 1<<20, func(ctx context.Context) *exec.Cmd {
-		cmd := exec.CommandContext(ctx, node, script, "site-list")
-		cmd.Dir = filepath.Dir(script)
-		return cmd
-	})
-	var result struct {
-		Sites []struct {
-			ID     string `json:"site_id"`
-			Domain string `json:"domain"`
-		}
-	}
-	if err != nil || json.Unmarshal(data, &result) != nil || result.Sites == nil || len(result.Sites) > agentResourceProbeMaxRows {
-		return nil, false
-	}
-	rows := make([]agentResourceObservation, 0, len(result.Sites))
-	seen := make(map[string]bool, len(result.Sites))
-	for _, site := range result.Sites {
-		if !agentSiteID.MatchString(site.ID) || !validObservationToken(site.ID) || seen[site.ID] {
-			return nil, false
-		}
-		seen[site.ID] = true
-		rows = append(rows, agentResourceObservation{Kind: "site", Key: site.ID, Name: site.ID, Identity: siteObservationIdentity(site.Domain)})
-	}
-	// DoWeb's publication history only covers the sites it manages.
-	return rows, false
 }
 
 func runAgentResourceProbe(ctx context.Context, limit int, name string, args ...string) ([]byte, error) {

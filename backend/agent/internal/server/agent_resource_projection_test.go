@@ -141,17 +141,10 @@ func checkResourceProjection(t *testing.T, store *GatewayStore) {
 		{Kind: "database", Key: "team/pg/postgres", Name: "pg", Identity: databaseObservationIdentity("postgres", "pg.team.svc", "5432", "orders")},
 		{Kind: "database", Key: "team/candidate/mysql", Name: "candidate"},
 	}}
-	// DoWeb's site-list supplies a site ID and domain, independently of a catalog ID.
-	dir := t.TempDir()
-	script := filepath.Join(dir, "site-list")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\ncat <<'JSON'\n{\"sites\":[{\"site_id\":\"portal-release\",\"domain\":\"portal.example.org\",\"extra\":\"RES01-CANARY-PRIVATE\"},{\"site_id\":\"new-site\",\"domain\":\"new.example.org\"}]}\nJSON\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("DOWEB_NODE", "/bin/sh")
-	t.Setenv("DOWEB_SCRIPT", script)
-	sites, _ := probeAgentSites(ctx)
-	if len(sites) != 2 {
-		t.Fatalf("site-list observations = %v", sites)
+	// Observed site entries supply a site ID and domain independently of a catalog ID.
+	sites := []agentResourceObservation{
+		{Kind: "site", Key: "portal-release", Name: "portal-release", Identity: siteObservationIdentity("portal.example.org")},
+		{Kind: "site", Key: "new-site", Name: "new-site", Identity: siteObservationIdentity("new.example.org")},
 	}
 	snapshot.Resources = append(snapshot.Resources, sites...)
 	first := publish(snapshot)

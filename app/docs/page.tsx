@@ -204,11 +204,10 @@ export default function DocsIndexPage() {
             <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
               只读诊断开放 <code className="font-mono text-foreground">mcp_doops_k8s_read</code> /{" "}
               <code className="font-mono text-foreground">mcp_dosql_read</code> /{" "}
-              <code className="font-mono text-foreground">mcp_doops_web_read</code>；受控变更仅显式{" "}
+              <code className="font-mono text-foreground">mcp_doops_kb_read</code>；受控变更仅显式{" "}
               <code className="font-mono text-foreground">--apply</code> 开放{" "}
               <code className="font-mono text-foreground">mcp_doops_helm</code> /{" "}
-              <code className="font-mono text-foreground">mcp_dosql_exec</code> /{" "}
-              <code className="font-mono text-foreground">mcp_doops_web</code>。
+              <code className="font-mono text-foreground">mcp_dosql_exec</code>（Nginx 建站与运维统一通过原生 <code className="font-mono text-foreground">nginx-ops</code> Skill 驱动）。
             </p>
             <Link href="/docs/deployment" className="mt-3 inline-flex items-center gap-1 text-2xs font-medium text-primary hover:text-accent">
               变更与回执契约 →

@@ -17,16 +17,18 @@ func TestParseWebMode(t *testing.T) {
 }
 
 func TestBuildWebInstructionKeepsGatewayBoundary(t *testing.T) {
-	message := buildWebInstruction(webModeApply, "home", "/root/ws/release/dist", "example.test", "publish the approved site")
+	message := buildWebInstruction(webModeApply, "home", "/root/ws/release/dist", "http://127.0.0.1:8080", "example.test", "auto", "host", "publish the approved site")
 	for _, expected := range []string{
-		"使用 DoWeb skill",
-		"site_id=home",
+		"使用 nginx-ops Skill",
+		"site=home",
 		"dist=/root/ws/release/dist",
+		"upstream=http://127.0.0.1:8080",
 		"domain=example.test",
-		"无需再次请求用户确认",
-		"执行前核对 SiteSpec、dist、域名、代理、TLS 和验收条件",
+		"https=auto",
+		"runtime=host",
+		"无需再次请求确认",
 		"nginx -t",
-		"不要读取或索取密码",
+		"不要输出任何 TLS 私钥",
 		"用户需求：publish the approved site",
 	} {
 		if !strings.Contains(message, expected) {

@@ -22,7 +22,6 @@ ENV_PREFIXES = (
     "DOOPS_",
     "DO_AGENT_",
     "DOSQL_",
-    "DOWEB_",
     "NEXT_PUBLIC_DOOPS_",
 )
 

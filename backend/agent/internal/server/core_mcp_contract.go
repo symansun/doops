@@ -30,8 +30,6 @@ var coreMCPContracts = []coreMCPContract{
 		Tools: []coreMCPToolContract{
 			{Name: k8sReadMCPToolName, ReadOnly: true, KubernetesOnly: true},
 			{Name: helmMCPToolName, KubernetesOnly: true},
-			{Name: webReadMCPToolName, ReadOnly: true},
-			{Name: webMCPToolName},
 			{Name: kbReadMCPToolName, ReadOnly: true},
 		},
 	},
@@ -116,10 +114,6 @@ func coreMCPToolsForTarget(domain string, kubernetes bool) ([]interface{}, error
 			tools = append(tools, k8sMCPToolDefinition(k8sReadMCPToolName, k8sReadOperations, "Optional structured Kubernetes/Helm read tool (Secret/ServiceAccount redacted). For general cluster/GPU/workload discovery and multi-resource filtering, prefer read-only kubectl/helm or /app/skills/k8s/scripts/cluster-overview via Bash."))
 		case helmMCPToolName:
 			tools = append(tools, helmMCPToolDefinition())
-		case webReadMCPToolName:
-			tools = append(tools, webMCPToolDefinition(webReadMCPToolName, webReadOperations, "Read a target-local DoWeb site, Nginx or health state without mutation."))
-		case webMCPToolName:
-			tools = append(tools, webMCPToolDefinition(webMCPToolName, webMutationOperations, "Mutate a target-local DoWeb site through SiteSpec, validation, health and rollback evidence."))
 		case kbReadMCPToolName:
 			tools = append(tools, kbReadMCPToolDefinition())
 		case doSQLReadMCPToolName:

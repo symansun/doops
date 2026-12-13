@@ -335,7 +335,7 @@ func handleDoSQLTool(ctx context.Context, raw json.RawMessage) (string, error) {
 	if err := validateDoSQLSecretBinding(ctx, binding); err != nil {
 		return "", err
 	}
-	workspace, err := resolveWebSession(params.SessionID)
+	workspace, err := resolveSessionWorkspaceDir(params.SessionID)
 	if err != nil {
 		return "", err
 	}

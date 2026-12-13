@@ -345,7 +345,7 @@ def test_api_examples_and_mcp_claims_against_gateway_and_executor(tmp_path):
     for changes, error in (
         ({"credential_refs": ["orders-migrate"]}, "dosql_credential_refs_unsupported"),
         ({"credential_mode": ""}, "sql_credential requires skill dosql"),
-        ({"skill": "doweb"}, "automatic credential mode is only supported by dosql"),
+        ({"skill": "nginx-ops"}, "automatic credential mode is only supported by dosql"),
     ):
         requests.append({"Arguments": {**apply, **changes}, "WantError": error})
     tools = set()

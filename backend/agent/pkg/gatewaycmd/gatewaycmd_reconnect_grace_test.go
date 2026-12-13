@@ -66,7 +66,7 @@ func TestGatewayServeTargetReconnectGraceFlag(t *testing.T) {
 			started := time.Now()
 			_ = conn.WriteJSON(map[string]interface{}{
 				"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-				"params": map[string]interface{}{"name": "doops_web", "arguments": map[string]interface{}{"session_id": "flag", "operation": "site-list"}},
+				"params": map[string]interface{}{"name": "doops_k8s", "arguments": map[string]interface{}{"session_id": "flag", "operation": "get", "resource": "pods"}},
 			})
 			// The Agent registers only after the call is already waiting.
 			go func() {

@@ -202,9 +202,6 @@
 | --- | --- | --- |
 | `DO_AGENT_PORT` | `9000` | 容器内 `do-agent acp-http` 监听端口（仅监听回环，勿暴露公网）。 |
 | `DO_AGENT_URL` | `http://127.0.0.1:<DO_AGENT_PORT>` | Agent 访问内部 `doagent` ACP HTTP 服务的完整地址；自定义时须与 `DO_AGENT_PORT` 一致。 |
-| `DOWEB_SCRIPT` | 内置 `/app/skills/doweb/scripts/doweb.mjs` | 覆盖 DoWeb 脚本路径（调试/自定义安装使用）。 |
-| `DOWEB_NODE` | `node` | 覆盖执行 DoWeb 脚本的 Node.js 可执行文件路径。 |
-| `DOWEB_RUNTIME_CONFIG` | 空 | 指定 DoWeb 运行时配置文件路径（可选覆盖）。 |
 | `DOSQL_NODE` | 空 | 仅在回落外部 Node 脚本驱动模式时指定 Node 路径（现行默认走原生 Go 引擎）。 |
 | `DOSQL_SCRIPT` | 空 | 仅在回落外部 Node 脚本驱动模式时指定 DoSql 脚本路径。 |
 | `KUBECTL` | `kubectl` | 覆盖 DoSql / Agent 调用 `kubectl` 的二进制路径。 |

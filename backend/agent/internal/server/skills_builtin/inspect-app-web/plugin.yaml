@@ -18,7 +18,7 @@ capabilities:
     - inspect-app-web
   catalog_inputs:
     - website_urls
-  companion_agent_skill: doweb
+  companion_agent_skill: nginx-ops
 ui:
   slots:
     sidebar:
@@ -42,7 +42,7 @@ ui:
     ask_presets:
       - title: 排查站点 5xx 与证书临期告警
         description: 结合 Nginx 配置、监听端口与 TLS 证书链定位站点不可用根因
-        prompt: 请使用 inspect-app-web 与 doweb Skill 只读核查当前目标已登记站点的 HTTP 可用性、响应延迟、TLS 证书剩余天数与 Nginx 语法，给出排查证据与恢复建议。
+        prompt: 请使用 inspect-app-web 与 nginx-ops Skill 只读核查当前目标已登记站点的 HTTP 可用性、响应延迟、TLS 证书剩余天数与 Nginx 语法，给出排查证据与恢复建议。
   presets:
     - id: web-avail-probe
       title: 站点可用性与证书体检
@@ -50,22 +50,22 @@ ui:
       mode: script
     - id: web-ai-diagnose
       title: AI 站点延迟与反代排障
-      description: 结合网站巡检与 DoWeb 站点配置定位慢响应、502/504 与证书问题
+      description: 结合网站巡检与 Nginx 站点配置定位慢响应、502/504 与证书问题
       mode: agent
-      prompt: 请结合 inspect-app-web 巡检结果与 mcp_doops_web_read 只读分析目标站点的可用性、证书有效期及 Nginx 反代配置，输出按优先级排序的修复建议。
+      prompt: 请结合 inspect-app-web 巡检结果与 nginx-ops Skill 只读分析目标站点的可用性、证书有效期及 Nginx 反代配置，输出按优先级排序的修复建议。
   actions:
     - id: web-avail-check
       label: 核查站点与 Nginx 配置
-      description: 只读调用 doweb 检查所选站点的 SiteSpec、Nginx 语法与证书状态
+      description: 只读使用 nginx-ops 检查所选站点的 Nginx 配置、语法与证书状态
       mode: check
-      skill: doweb
-      prompt_template: 请使用 mcp_doops_web_read 与只读诊断核查所选站点的 Nginx 配置、TLS 证书有效期与上游健康状态，严禁执行变更。
+      skill: nginx-ops
+      prompt_template: 请使用 nginx-ops Skill 只读核查所选站点的 Nginx 配置、TLS 证书有效期与上游健康状态，严禁执行变更。
     - id: web-cert-plan
       label: 规划证书续期与站点修复
       description: 针对临期证书或探活异常站点生成受控修复计划（可衔接网站面板执行）
       mode: plan
-      skill: doweb
-      prompt_template: 请针对所选站点的证书临期、HTTP 异常或反代超时问题，制定通过 DoWeb 执行的结构化修复与回滚计划，严禁直接修改线上配置。
+      skill: nginx-ops
+      prompt_template: 请针对所选站点的证书临期、HTTP 异常或反代超时问题，使用 nginx-ops Skill 制定包含备份、nginx -t、平滑 reload 与回滚步骤的修复计划，严禁直接修改线上配置。
   views:
     - type: kpi_grid
       title: Web 运行态势

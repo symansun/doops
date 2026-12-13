@@ -23,8 +23,21 @@ type doSQLResolution struct {
 	DatabaseAssetID string `json:"database_asset_id,omitempty"`
 }
 
+func resolveSessionWorkspaceDir(session string) (string, error) {
+	root, err := filepath.EvalSymlinks(workspaceRoot())
+	if err != nil {
+		return "", fmt.Errorf("resolve workspace root: %w", err)
+	}
+	path := filepath.Join(root, session)
+	info, err := os.Lstat(path)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("session workspace does not exist: %s", session)
+	}
+	return path, nil
+}
+
 func doSQLResolutionPath(session string) (string, error) {
-	workspace, err := resolveWebSession(session)
+	workspace, err := resolveSessionWorkspaceDir(session)
 	if err != nil {
 		return "", err
 	}

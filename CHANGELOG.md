@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.168] — 2026-12-13
+
+### Changed
+
+- **下线重型 DoWeb MCP 封装层，升级为原生 `nginx-ops` 动态多站网关 Skill 与一键建站工作台**：
+  - 新增原生 `skills/agent/nginx-ops/SKILL.md`，围绕统一 80/443 入口动态热插拔多站点共存（静态/SPA 原子软链、反向代理/WebSocket/SSE、后端端口自动避让、同域名子路径挂载、HTTPS 证书核验与 ACME 申请）、配置备份/`nginx -t`/平滑 reload/回源验收闭环及 502/504/413 排障链路；
+  - 移除私有 `doweb.mjs` 脚本、`web_tool.go`、`doops_web` RPC 及 `mcp_doops_web` / `mcp_doops_web_read` 工具注册，彻底消除存量 Nginx 目标上的 `mcp_doops_web_read: mcp_tool_error`；
+  - 升级 `doops web` CLI（新增 `--upstream`、`--https` 与 `--runtime auto|host|docker|k8s`）和控制台「动态建站与 Nginx 多站网关」工作台及 `inspect-app-web` 内建插件，统一由 `nginx-ops` Skill 驱动。
+
 ## [0.3.167] — 2026-12-13
 
 ### Added

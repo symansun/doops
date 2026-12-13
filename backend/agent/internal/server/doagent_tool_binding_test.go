@@ -216,7 +216,7 @@ func TestApplyCorrectionRequiresLaterTrustedSuccessForSameHelmTarget(t *testing.
 		{name: "different session", mutate: func(_, _, _ map[string]interface{}, next *doagentToolTrace) {
 			next.CanonicalScope["runtimeSessionId"] = "other"
 		}},
-		{name: "different tool", mutate: func(_, _, _ map[string]interface{}, next *doagentToolTrace) { next.ToolName = "mcp_doops_web" }},
+		{name: "different tool", mutate: func(_, _, _ map[string]interface{}, next *doagentToolTrace) { next.ToolName = "mcp_dosql_exec" }},
 		{name: "success before failure", reverse: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -264,7 +264,11 @@ func TestApplyCorrectionRequiresLaterTrustedSuccessForSameHelmTarget(t *testing.
 				}
 			}
 			history := report["mutations"].([]interface{})
-			if history[0].(map[string]interface{})["tool_call_id"] != ordered[0].ToolCallID ||
+			if test.name == "different tool" {
+				if len(history) != 1 || history[0].(map[string]interface{})["tool_call_id"] != first.ToolCallID {
+					t.Fatalf("non-helm tool unexpectedly entered helm history: %#v", history)
+				}
+			} else if history[0].(map[string]interface{})["tool_call_id"] != ordered[0].ToolCallID ||
 				history[1].(map[string]interface{})["tool_call_id"] != ordered[1].ToolCallID {
 				t.Fatalf("call order lost: %#v", history)
 			}
@@ -897,11 +901,13 @@ func TestApplyUnresolvedMutationSummaryNamesEachTool(t *testing.T) {
 			return map[string]doagentToolTrace{"r": {ToolName: "mcp_doops_k8s_read", Status: "running"}}
 		}, ""},
 		{"several reasons are sorted", func(t *testing.T) map[string]doagentToolTrace {
+			missingOutput := attestedMutationTrace(t, "mcp_doops_helm", map[string]interface{}{"operation": "upgrade-install"})
+			missingOutput.resultJSON = nil
 			return map[string]doagentToolTrace{
-				"a": {ToolName: "mcp_doops_web", Status: "running"},
-				"b": {ToolName: "mcp_doops_helm", Status: "running"},
+				"a": {ToolName: "mcp_doops_helm", Status: "running"},
+				"b": missingOutput,
 			}
-		}, "doops_helm=status_not_completed,doops_web=status_not_completed"},
+		}, "doops_helm=raw_output_missing,doops_helm=status_not_completed"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

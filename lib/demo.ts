@@ -793,16 +793,6 @@ export async function demoCallTool(
     return
   }
 
-  if (tool === "doops_web" && args.operation === "site-list") {
-    const sites = [
-      { site_id: "portal", domain: "portal.example.test", current_release: "demo-2", previous_release: "demo-1", updated_at: "2026-11-18T09:45:00Z" },
-      { site_id: "docs", domain: "docs.example.test", current_release: "demo-1", previous_release: null, updated_at: "2026-11-17T08:10:00Z" },
-    ]
-    onEvent({ type: "result", result: { content: [{ type: "text", text: JSON.stringify({ sites }) }] } })
-    onEvent({ type: "done" })
-    return
-  }
-
   if (tool === "doops_database_inventory") {
     const { cluster, instance } = opts
     if (!cluster || !instance) throw new Error("数据库发现需要指定目标")

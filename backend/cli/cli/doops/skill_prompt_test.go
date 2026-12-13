@@ -46,7 +46,7 @@ func TestDomainCLIsShareGatewayLoginAndPropagateFailure(t *testing.T) {
 				t.Errorf("wrong domain RPC: %#v", params)
 			}
 			skill, _ := arguments["skill"].(string)
-			if skill != "doweb" && skill != "dosql" {
+			if skill != "nginx-ops" && skill != "dosql" {
 				t.Errorf("wrong domain skill: %q", skill)
 			}
 			if skill == "dosql" && arguments["credential_mode"] != "auto" {

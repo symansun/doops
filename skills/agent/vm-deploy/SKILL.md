@@ -5,7 +5,7 @@ description: 面向虚机与物理机的应用发布与回滚操作规范（Spri
 
 # 虚机应用发布与回滚（vm-deploy）
 
-本 Skill 仅覆盖 **Linux 虚机 / 物理机 / 独立容器宿主** 上的应用发布与回滚；Kubernetes Helm 发布走 `k8s` + `mcp_doops_helm`，Nginx 虚拟主机/TLS 配置变更走 `doweb` + `mcp_doops_web`。
+本 Skill 仅覆盖 **Linux 虚机 / 物理机 / 独立容器宿主** 上的应用发布与回滚；Kubernetes Helm 发布走 `k8s` + `mcp_doops_helm`，Nginx 建站、虚拟主机与 TLS 配置维护走 `nginx-ops` Skill（原生 `Bash`）。
 
 ## 1. 适用场景与发布前核对
 在执行任何变更前（需 `--apply` 或用户明确授权），先只读确认 4 项事实：

@@ -12,7 +12,7 @@ conflicts: []
 ---
 
 本 Skill 专注**常见中间件（Redis / Kafka / Elasticsearch）运行态只读诊断与安全红线**。
-关系型与文档型数据库查询与迁移走 `dosql` Skill，Nginx/站点走 `doweb` Skill，K8s 编排走 `k8s` Skill。
+关系型与文档型数据库查询与迁移走 `dosql` Skill，Nginx/站点部署与维护走 `nginx-ops` Skill，K8s 编排走 `k8s` Skill。
 
 ## Redis 只读诊断与禁区
 

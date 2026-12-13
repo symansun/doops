@@ -49,13 +49,13 @@ func TestDoagentModeForPromptUsesOnlyNativeAskMode(t *testing.T) {
 
 func TestDoagentAllowedToolsUsesPermissionEngineForDiagnostics(t *testing.T) {
 	ordinary := doagentAllowedTools(false, "", true, "")
-	wantOrdinary := []string{"Read", "glob", "grep", "Skill", "Bash", "mcp_doops_k8s_read", "mcp_doops_web_read", "mcp_doops_kb_read"}
+	wantOrdinary := []string{"Read", "glob", "grep", "Skill", "Bash", "mcp_doops_k8s_read", "mcp_doops_kb_read"}
 	if !reflect.DeepEqual(ordinary, wantOrdinary) {
 		t.Fatalf("ordinary prompt tool directory = %#v, want %#v", ordinary, wantOrdinary)
 	}
 
 	apply := doagentAllowedTools(true, "", true, "")
-	wantApply := []string{"Read", "glob", "grep", "Skill", "Bash", "mcp_doops_k8s_read", "mcp_doops_web_read", "mcp_doops_kb_read", "mcp_doops_helm"}
+	wantApply := []string{"Read", "glob", "grep", "Skill", "Bash", "mcp_doops_k8s_read", "mcp_doops_kb_read", "mcp_doops_helm"}
 	if !reflect.DeepEqual(apply, wantApply) {
 		t.Fatalf("apply prompt tool directory = %#v, want %#v", apply, wantApply)
 	}
@@ -69,9 +69,9 @@ func TestDoagentAllowedToolsUsesPermissionEngineForDiagnostics(t *testing.T) {
 			t.Fatalf("Helm skill %q cannot execute its authorized task: %#v", skill, tools)
 		}
 	}
-	website := doagentAllowedTools(true, "doweb", true, "")
-	if !sliceContainsString(website, "mcp_doops_web") || !sliceContainsString(website, "Bash") || sliceContainsString(website, "mcp_doops_helm") {
-		t.Fatalf("website prompt did not retain its domain boundary: %#v", website)
+	website := doagentAllowedTools(true, "nginx-ops", true, "")
+	if !sliceContainsString(website, "Bash") || sliceContainsString(website, "mcp_doops_helm") || sliceContainsString(website, "mcp_doops_web") {
+		t.Fatalf("nginx-ops prompt did not retain its native Bash domain boundary: %#v", website)
 	}
 	databaseRead := doagentAllowedTools(false, "dosql", true, "")
 	if !sliceContainsString(databaseRead, "mcp_dosql_read") || !sliceContainsString(databaseRead, "Bash") {
