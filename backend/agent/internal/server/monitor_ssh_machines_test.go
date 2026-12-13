@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/user/doops/agent/api"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -411,5 +412,117 @@ func TestNonSSHMachineTCPProbeRoutingAndValidation(t *testing.T) {
 	cmd := buildTCPReachabilityProbeCommand("172.16.60.39", "WinSrv", "windows", probePortsForNonSSHOS("windows"))
 	if !strings.Contains(cmd, "doops.inspect/v1") || !strings.Contains(cmd, "3389") || !strings.Contains(cmd, "host.reachability") {
 		t.Fatalf("unexpected TCP probe command: %s", cmd)
+	}
+}
+
+func TestDedupeMonitorOverviewPreservesRemoteSSHAndTCPMachines(t *testing.T) {
+	now := time.Now().UnixMilli()
+	cpu10 := 10.0
+	errZero := 0.0
+	errFull := 100.0
+	resources := []monitorResourceSnapshot{
+		{
+			Cluster: "prod", Instance: "relay-1", AssetID: "inspect-host", AssetKind: "skill",
+			Strategy: "skill:inspect-host", CollectorMethod: "agent_skill",
+			CollectedAtMs: now, Status: "pass", CPUPercent: &cpu10,
+		},
+		{
+			Cluster: "prod", Instance: "relay-1", AssetID: "vm-linux-01", AssetKind: "vm",
+			Strategy: "skill:inspect-host", CollectorMethod: "ssh_skill_script",
+			CollectedAtMs: now - 3_600_000, Status: "pass", CPUPercent: &cpu10,
+			Details: map[string]any{"reachability": "reachable"},
+		},
+		{
+			Cluster: "prod", Instance: "relay-1", AssetID: "win-01", AssetKind: "physical",
+			Strategy: "skill:inspect-host", CollectorMethod: "tcp_reachability_probe",
+			CollectedAtMs: now - 3_600_000, Status: "pass", ErrorRate: &errZero,
+			Details: map[string]any{"reachability": "reachable", "open_ports": []int{3389, 445}},
+		},
+		{
+			Cluster: "prod", Instance: "relay-1", AssetID: "vm-down-01", AssetKind: "vm",
+			Strategy: "skill:inspect-host", CollectorMethod: "ssh_skill_script",
+			CollectedAtMs: now - 3_600_000, Status: "critical", ErrorRate: &errFull,
+			Details: map[string]any{"reachability": "unreachable", "reason": "ssh_unreachable"},
+		},
+	}
+
+	got := dedupeMonitorOverviewHostSnapshots(resources)
+	if len(got) != 4 {
+		t.Fatalf("expected all 4 snapshots (1 relay skill + 3 remote CMDB machines) preserved, got %d", len(got))
+	}
+	if !monitorSnapshotOnline(got[1], true) {
+		t.Fatalf("reachable SSH machine must be online")
+	}
+	if !monitorSnapshotOnline(got[2], true) {
+		t.Fatalf("reachable TCP machine must be online")
+	}
+	if monitorSnapshotOnline(got[3], true) {
+		t.Fatalf("unreachable SSH machine must be offline even when relay Agent is online")
+	}
+}
+
+func TestBuildRemoteMachineResourceSnapshotsCoversReachableFailedTCPAndSecuritySkip(t *testing.T) {
+	now := time.Now().UnixMilli()
+	run := monitorRunRecord{ID: "run_snap_test", FinishedAtMs: now}
+	resourceSkills := []platformSkillRecord{{Slug: "inspect-host", Category: "resource"}}
+	securitySkills := []platformSkillRecord{{Slug: "host-security", Category: "security"}}
+
+	items := []monitorRunItemRecord{
+		{
+			RunID: run.ID, Cluster: "c", Instance: "relay", AssetID: "vm-ok", AssetName: "Linux OK",
+			AssetKind: "vm", Strategy: "skill:inspect-host", CollectorMethod: "ssh_skill_script",
+			Status: "pass", FinishedAtMs: now,
+			ArtifactJSON: json.RawMessage(`{"schema":"doops.inspect/v1","skill":"inspect-host","status":"pass","metrics":[{"key":"cpu_percent","value":12.5},{"key":"memory_percent","value":45.0},{"key":"disk_percent","value":30.0}],"top_cpu_processes":[{"name":"nginx","cpu_percent":4.2}]}`),
+			Evidence:     map[string]any{"machine_address": "10.0.0.10"},
+		},
+		{
+			RunID: run.ID, Cluster: "c", Instance: "relay", AssetID: "vm-auth-fail", AssetName: "Linux Bad Cred",
+			AssetKind: "vm", Strategy: "skill:inspect-host", CollectorMethod: "ssh_skill_script",
+			Status: "critical", Reason: "auth_failed", FinishedAtMs: now,
+			Checks: []api.MonitorInspectCheck{{ID: "skill.ssh_script", Status: "critical", Detail: "ssh: unable to authenticate"}},
+		},
+		{
+			RunID: run.ID, Cluster: "c", Instance: "relay", AssetID: "win-ok", AssetName: "Win RDP",
+			AssetKind: "physical", Strategy: "skill:inspect-host", CollectorMethod: "tcp_reachability_probe",
+			Status: "pass", FinishedAtMs: now,
+			ArtifactJSON: json.RawMessage(`{"schema":"doops.inspect/v1","skill":"inspect-host","status":"pass","os_info":"windows","open_ports":[3389,445],"series":[{"metric":"response_time_ms","value":1.8},{"metric":"error_rate","value":0}]}`),
+		},
+		{
+			RunID: run.ID, Cluster: "c", Instance: "relay", AssetID: "win-down", AssetName: "Win Down",
+			AssetKind: "physical", Strategy: "skill:inspect-host", CollectorMethod: "tcp_reachability_probe",
+			Status: "critical", FinishedAtMs: now,
+			ArtifactJSON: json.RawMessage(`{"schema":"doops.inspect/v1","skill":"inspect-host","status":"critical","os_info":"windows","open_ports":[],"series":[{"metric":"response_time_ms","value":0},{"metric":"error_rate","value":100}]}`),
+		},
+	}
+
+	snaps := buildRemoteMachineResourceSnapshots(run, items, resourceSkills)
+	if len(snaps) != 4 {
+		t.Fatalf("expected 4 remote machine snapshots, got %d", len(snaps))
+	}
+	if snaps[0].CPUPercent == nil || *snaps[0].CPUPercent != 12.5 || snaps[0].Details["reachability"] != "reachable" {
+		t.Fatalf("unexpected reachable Linux snapshot: %+v", snaps[0])
+	}
+	if procs, ok := snaps[0].Details["top_processes"].([]any); !ok || len(procs) != 1 {
+		t.Fatalf("expected top_processes forwarded into snapshot details, got %#v", snaps[0].Details["top_processes"])
+	}
+	if snaps[1].Details["reachability"] != "auth_failed" || snaps[1].ErrorRate == nil || *snaps[1].ErrorRate != 100 {
+		t.Fatalf("unexpected auth_failed Linux snapshot: %+v", snaps[1])
+	}
+	if snaps[2].Details["reachability"] != "reachable" || snaps[2].ResponseTimeMs == nil || *snaps[2].ResponseTimeMs != 1.8 {
+		t.Fatalf("unexpected reachable Windows TCP snapshot: %+v", snaps[2])
+	}
+	if snaps[3].Details["reachability"] != "unreachable" || snaps[3].ErrorRate == nil || *snaps[3].ErrorRate != 100 {
+		t.Fatalf("unexpected unreachable Windows TCP snapshot: %+v", snaps[3])
+	}
+
+	// Non-resource skill (host-security) must NOT overwrite host resource snapshots.
+	secItems := []monitorRunItemRecord{{
+		RunID: run.ID, Cluster: "c", Instance: "relay", AssetID: "vm-ok", AssetName: "Linux OK",
+		AssetKind: "vm", Strategy: "skill:host-security", CollectorMethod: "ssh_skill_script",
+		Status: "warning", FinishedAtMs: now,
+		ArtifactJSON: json.RawMessage(`{"schema":"doops.inspect/v1","skill":"host-security","status":"warning","checks":[{"id":"sec.auth","status":"warning"}]}`),
+	}}
+	if gotSec := buildRemoteMachineResourceSnapshots(run, secItems, securitySkills); len(gotSec) != 0 {
+		t.Fatalf("expected 0 snapshots for security-only skill, got %d", len(gotSec))
 	}
 }

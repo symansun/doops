@@ -1266,8 +1266,12 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 				continue
 			}
 		}
-		snap.Online = liveTargets[tunnelKey(snap.Cluster, snap.Instance)]
-		snap.Stale = toMs-snap.CollectedAtMs > 15*60*1000
+		snap.Online = monitorSnapshotOnline(snap, liveTargets[tunnelKey(snap.Cluster, snap.Instance)])
+		staleThresholdMs := int64(15 * 60 * 1000)
+		if isRemoteMachineSnapshot(snap) {
+			staleThresholdMs = 26 * 60 * 60 * 1000
+		}
+		snap.Stale = toMs-snap.CollectedAtMs > staleThresholdMs
 		if snap.AssetKind == "skill" && !monitorSnapshotHasTelemetry(snap) && (!isMonitorHostSkillSnapshot(snap) || snap.Online) {
 			continue
 		}
@@ -1462,6 +1466,42 @@ func monitorSnapshotHasTelemetry(s monitorResourceSnapshot) bool {
 		s.Load1m != nil
 }
 
+func isRemoteMachineCollector(method string) bool {
+	m := strings.ToLower(strings.TrimSpace(method))
+	return m == "ssh" || strings.HasPrefix(m, "ssh_") || m == "tcp_reachability_probe"
+}
+
+func isRemoteMachineSnapshot(r monitorResourceSnapshot) bool {
+	return isRemoteMachineCollector(r.CollectorMethod)
+}
+
+func monitorSnapshotOnline(snap monitorResourceSnapshot, relayOnline bool) bool {
+	if !isRemoteMachineSnapshot(snap) {
+		return relayOnline
+	}
+	if snap.Details != nil {
+		if reach, _ := snap.Details["reachability"].(string); reach != "" {
+			switch strings.ToLower(strings.TrimSpace(reach)) {
+			case "unreachable", "auth_failed", "offline":
+				return false
+			case "reachable":
+				return true
+			}
+		}
+	}
+	if snap.ErrorRate != nil && *snap.ErrorRate >= 100 {
+		return false
+	}
+	st := strings.ToLower(strings.TrimSpace(snap.Status))
+	if st == "offline" {
+		return false
+	}
+	if (st == "critical" || st == "error") && snap.CPUPercent == nil && snap.MemoryPercent == nil && snap.DiskPercent == nil {
+		return false
+	}
+	return true
+}
+
 func isMonitorHostSkillSnapshot(r monitorResourceSnapshot) bool {
 	return r.AssetKind == "skill" && (r.Strategy == "skill:inspect-host" || r.AssetID == "inspect-host")
 }
@@ -1471,10 +1511,16 @@ func isMonitorHostSkillSnapshot(r monitorResourceSnapshot) bool {
 // native host collection (vm/physical) have written snapshots into
 // monitor_resource_snapshots. It keeps the fresher host snapshot per target
 // (preferring the CMDB vm/physical row on equal timestamps).
+// Remote CMDB machines collected via SSH or TCP reachability probing share
+// their relay Agent's cluster/instance but represent distinct hosts, so they
+// are never deduped against the relay Agent's local skill:inspect-host snapshot.
 func dedupeMonitorOverviewHostSnapshots(resources []monitorResourceSnapshot) []monitorResourceSnapshot {
 	bestHostIdx := map[string]int{}
 	drop := map[int]bool{}
 	for i, r := range resources {
+		if isRemoteMachineSnapshot(r) {
+			continue
+		}
 		isMachine := r.AssetKind == "vm" || r.AssetKind == "physical"
 		isSkillHost := isMonitorHostSkillSnapshot(r)
 		if !isMachine && !isSkillHost {

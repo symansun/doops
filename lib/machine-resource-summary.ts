@@ -166,6 +166,232 @@ export function formatGiBUsage(usedBytes?: number | null, totalBytes?: number | 
   return ""
 }
 
+export type MachineLifecycleBucket = "active" | "inactive" | "unknown"
+
+export interface MachineLifecycleInfo {
+  bucket: MachineLifecycleBucket
+  label: string
+  variant: "success" | "outline" | "warning"
+}
+
+export function classifyMachineLifecycle(tags?: readonly string[] | null): MachineLifecycleInfo {
+  const norm = (tags ?? []).map((t) => t.trim().toLowerCase())
+  if (norm.includes("inactive") || norm.includes("retired") || norm.includes("decommissioned")) {
+    return { bucket: "inactive", label: "已停用", variant: "outline" }
+  }
+  if (norm.includes("active") || norm.includes("in-use")) {
+    return { bucket: "active", label: "在用", variant: "success" }
+  }
+  return { bucket: "unknown", label: "未标注", variant: "warning" }
+}
+
+export type MachineOSBucket = "linux" | "windows" | "network" | "other"
+
+export interface MachineAssetTypeInfo {
+  osBucket: MachineOSBucket
+  osLabel: string
+  kindLabel: string
+  isCore: boolean
+}
+
+export function classifyMachineAssetType(machine: {
+  kind?: string
+  tags?: readonly string[] | null
+}): MachineAssetTypeInfo {
+  const norm = (machine.tags ?? []).map((t) => t.trim().toLowerCase())
+  const kindLabel = machine.kind === "physical" ? "物理机" : "虚拟机"
+  const isCore = norm.includes("tier=core") || norm.includes("重点资产") || norm.includes("critical")
+  if (norm.includes("os=linux") || norm.includes("linux")) {
+    return { osBucket: "linux", osLabel: "Linux", kindLabel, isCore }
+  }
+  if (norm.includes("os=windows") || norm.includes("windows")) {
+    return { osBucket: "windows", osLabel: "Windows", kindLabel, isCore }
+  }
+  if (norm.includes("os=network-device") || norm.includes("network-device")) {
+    return { osBucket: "network", osLabel: "网络设备", kindLabel, isCore }
+  }
+  if (norm.includes("os=solaris") || norm.includes("solaris")) {
+    return { osBucket: "other", osLabel: "Solaris", kindLabel, isCore }
+  }
+  return { osBucket: "other", osLabel: "未知系统", kindLabel, isCore }
+}
+
+export function extractOpenPorts(snapshot: MonitorResourceSnapshot | null | undefined): number[] {
+  const raw = snapshot?.details?.open_ports
+  if (!Array.isArray(raw)) return []
+  const out: number[] = []
+  for (const entry of raw) {
+    const num = typeof entry === "number" ? entry : Number(entry)
+    if (Number.isInteger(num) && num >= 1 && num <= 65535 && !out.includes(num)) {
+      out.push(num)
+    }
+  }
+  return out
+}
+
+export type MachineConnectivityBucket = "reachable" | "unreachable" | "unprobed"
+
+export interface MachineConnectivityInfo {
+  bucket: MachineConnectivityBucket
+  mode: "ssh" | "tcp" | "none"
+  label: string
+  subLabel: string
+  variant: "success" | "warning" | "danger" | "outline"
+  openPorts: number[]
+}
+
+export function classifyMachineConnectivity(
+  machine: Pick<RegisteredMachineSummary, "tags" | "ssh_credential"> | null | undefined,
+  snapshot: MonitorResourceSnapshot | null | undefined,
+): MachineConnectivityInfo {
+  if (!snapshot) {
+    return {
+      bucket: "unprobed",
+      mode: "none",
+      label: "未探测",
+      subLabel: "",
+      variant: "outline",
+      openPorts: [],
+    }
+  }
+  const method = (snapshot.collector_method || "").trim().toLowerCase()
+  const details = (snapshot.details && typeof snapshot.details === "object" ? snapshot.details : {}) as Record<string, unknown>
+  const reach = typeof details.reachability === "string" ? details.reachability.trim().toLowerCase() : ""
+  const reason = typeof details.reason === "string" ? details.reason.trim().toLowerCase() : ""
+  const credMissing = details.ssh_credential_missing === true || reason === "machine_login_not_found"
+  const openPorts = extractOpenPorts(snapshot)
+
+  if (method === "tcp_reachability_probe") {
+    const ok =
+      reach === "reachable" ||
+      (reach !== "unreachable" &&
+        snapshot.online !== false &&
+        snapshot.status !== "critical" &&
+        snapshot.status !== "error" &&
+        snapshot.status !== "offline" &&
+        (snapshot.error_rate == null || snapshot.error_rate < 100))
+    if (ok) {
+      const portText = openPorts.length > 0 ? openPorts.slice(0, 4).join(",") : ""
+      const msText =
+        snapshot.response_time_ms != null && Number.isFinite(snapshot.response_time_ms) && snapshot.response_time_ms > 0
+          ? `${Math.round(snapshot.response_time_ms)}ms`
+          : ""
+      const parts = [portText, msText, credMissing ? "未绑SSH凭据" : ""].filter(Boolean)
+      return {
+        bucket: "reachable",
+        mode: "tcp",
+        label: "TCP 连通",
+        subLabel: parts.join(" · "),
+        variant: "success",
+        openPorts,
+      }
+    }
+    return {
+      bucket: "unreachable",
+      mode: "tcp",
+      label: "不通",
+      subLabel: credMissing ? "端口无响应 · 未绑凭据" : "端口无响应",
+      variant: "danger",
+      openPorts,
+    }
+  }
+
+  const isFailed =
+    reach === "unreachable" ||
+    reach === "auth_failed" ||
+    !snapshot.online ||
+    snapshot.status === "offline" ||
+    (snapshot.error_rate != null && snapshot.error_rate >= 100) ||
+    ((snapshot.status === "critical" || snapshot.status === "error") &&
+      snapshot.cpu_percent == null &&
+      snapshot.memory_percent == null &&
+      snapshot.disk_percent == null)
+
+  if (isFailed) {
+    if (reason === "machine_login_not_found") {
+      return {
+        bucket: "unreachable",
+        mode: "ssh",
+        label: "未绑凭据",
+        subLabel: "缺少受管 SSH 凭据",
+        variant: "warning",
+        openPorts,
+      }
+    }
+    if (reach === "auth_failed" || reason === "auth_failed") {
+      return {
+        bucket: "unreachable",
+        mode: "ssh",
+        label: "认证失败",
+        subLabel: "SSH 账号/密码不匹配",
+        variant: "danger",
+        openPorts,
+      }
+    }
+    return {
+      bucket: "unreachable",
+      mode: "ssh",
+      label: "不通",
+      subLabel: "SSH 连接超时或拒绝",
+      variant: "danger",
+      openPorts,
+    }
+  }
+
+  const health = classifyMachineHealth(snapshot)
+  if (health.bucket === "critical") {
+    return {
+      bucket: "reachable",
+      mode: "ssh",
+      label: "SSH 连通 · 异常",
+      subLabel: "资源过载",
+      variant: "danger",
+      openPorts,
+    }
+  }
+  if (health.bucket === "warning") {
+    return {
+      bucket: "reachable",
+      mode: "ssh",
+      label: snapshot.stale ? "SSH 连通 · 陈旧" : "SSH 连通 · 告警",
+      subLabel: snapshot.stale ? "超期未更新" : "水位偏高",
+      variant: "warning",
+      openPorts,
+    }
+  }
+  return {
+    bucket: "reachable",
+    mode: "ssh",
+    label: "SSH 连通",
+    subLabel: machine?.ssh_credential?.username ? `SSH:${machine.ssh_credential.username}` : "",
+    variant: "success",
+    openPorts,
+  }
+}
+
+const PROMOTED_MACHINE_TAGS = new Set([
+  "active",
+  "inactive",
+  "retired",
+  "decommissioned",
+  "tier=core",
+  "重点资产",
+  "os=linux",
+  "os=windows",
+  "os=network-device",
+  "os=solaris",
+  "os=unknown",
+  "linux",
+  "windows",
+  "network-device",
+  "solaris",
+])
+
+export function filterDisplayMachineTags(tags?: readonly string[] | null): string[] {
+  if (!tags?.length) return []
+  return tags.filter((t) => !PROMOTED_MACHINE_TAGS.has(t.trim().toLowerCase()))
+}
+
 /**
  * Classifies whether a monitor resource snapshot represents a real machine (physical/VM host
  * collected via managed SSH or TCP reachability probe, or registered vm/physical host) vs.

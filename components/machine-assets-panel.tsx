@@ -17,15 +17,21 @@ import { MachineCredentialBindModal } from "./machine-credential-bind-modal"
 import { MachineSSHInspectModal } from "./machine-ssh-inspect-modal"
 import { MachineSSHTerminalModal } from "./machine-ssh-terminal-modal"
 import { MachineSFTPBrowserModal } from "./machine-sftp-browser-modal"
-import { canOpenMachineSSH, canShowMachineSSHActions } from "@/lib/machine-ssh"
+import { canShowMachineSSHActions } from "@/lib/machine-ssh"
 import { triggerMonitorRun, type MonitorResourceSnapshot, type MonitorRunRecord } from "@/lib/monitor-engine"
 import {
   buildUnifiedMachineRows,
+  classifyMachineAssetType,
+  classifyMachineConnectivity,
   classifyMachineHealth,
+  classifyMachineLifecycle,
   extractTopProcesses,
+  filterDisplayMachineTags,
   formatGiBUsage,
   summarizeMachineResources,
-  type MachineHealthBucket,
+  type MachineConnectivityBucket,
+  type MachineLifecycleBucket,
+  type MachineOSBucket,
   type UnifiedMachineRow,
 } from "@/lib/machine-resource-summary"
 import { useMonitorOverview } from "@/lib/use-monitor-overview"
@@ -72,7 +78,9 @@ type MachineSSHVerifyResult = {
   os?: string
   duration_ms: number
 }
-type MachineStatusFilter = "all" | MachineHealthBucket
+type MachineLifecycleFilter = "all" | MachineLifecycleBucket
+type MachineOSFilter = "all" | MachineOSBucket
+type MachineReachFilter = "all" | MachineConnectivityBucket
 type PanelProps = {
   session: Session
   targets: Target[]
@@ -84,13 +92,28 @@ type PanelProps = {
 }
 type Screen = { page: "list" | "create" | "csv" | "text" } | { page: "detail" | "edit"; id: string }
 const kindLabel = { physical: "物理机", vm: "虚拟机" }
-const kindOptions = [{ value: "all", label: "全部" }, { value: "physical", label: "物理机" }, { value: "vm", label: "虚拟机" }] as const
-const statusFilterOptions: readonly { value: MachineStatusFilter; label: string }[] = [
-  { value: "all", label: "全部状态" },
-  { value: "healthy", label: "正常" },
-  { value: "warning", label: "告警" },
-  { value: "critical", label: "异常/离线" },
-  { value: "unsampled", label: "待采集" },
+const lifecycleFilterOptions: readonly { value: MachineLifecycleFilter; label: string }[] = [
+  { value: "all", label: "全部" },
+  { value: "active", label: "在用" },
+  { value: "inactive", label: "已停用" },
+]
+const reachFilterOptions: readonly { value: MachineReachFilter; label: string }[] = [
+  { value: "all", label: "全部连通性" },
+  { value: "reachable", label: "已连通" },
+  { value: "unreachable", label: "不通/异常" },
+  { value: "unprobed", label: "未探测" },
+]
+const osFilterOptions: readonly { value: MachineOSFilter; label: string }[] = [
+  { value: "all", label: "全部系统" },
+  { value: "linux", label: "Linux" },
+  { value: "windows", label: "Windows" },
+  { value: "network", label: "网络设备" },
+  { value: "other", label: "其他/未知" },
+]
+const kindSelectOptions: readonly { value: Machine["kind"] | "all"; label: string }[] = [
+  { value: "all", label: "全部形态" },
+  { value: "physical", label: "物理机" },
+  { value: "vm", label: "虚拟机" },
 ]
 const DEFAULT_HOST_INSPECT_SKILL = (() => {
   const hostManifest = BUILTIN_L2_MANIFESTS.find(
@@ -133,7 +156,10 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
   const [screen, setScreen] = useState<Screen>(initialPage ? { page: "detail", id: initialPage.machineId } : { page: "list" })
   const [nodesOpen, setNodesOpen] = useState(initialPage?.nodesOpen ?? false)
   const [kind, setKind] = useState<Machine["kind"] | "all">(initialPage?.kind ?? "all")
-  const [statusFilter, setStatusFilter] = useState<MachineStatusFilter>("all")
+  const [lifecycleFilter, setLifecycleFilter] = useState<MachineLifecycleFilter>("all")
+  const [osFilter, setOsFilter] = useState<MachineOSFilter>("all")
+  const [reachFilter, setReachFilter] = useState<MachineReachFilter>("all")
+  const [coreOnly, setCoreOnly] = useState(false)
   const [inspectingId, setInspectingId] = useState<string | null>(null)
   const [selectedTags, setSelectedTags] = useState<string[]>(initialPage?.tags ?? [])
   const [query, setQuery] = useState(initialPage?.query ?? "")
@@ -150,7 +176,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
   const [page, setPage] = useState<number>(initialPage?.page ?? 1)
   const [pageSize, setPageSize] = useState<number>(initialPage?.pageSize ?? DEFAULT_MACHINE_PAGE_SIZE)
 
-  const monitorOverview = useMonitorOverview(session, { range: "1h" })
+  const monitorOverview = useMonitorOverview(session, { range: "24h" })
   const snapshotByAssetId = useMemo(() => {
     const map = new Map<string, UnifiedMachineRow>()
     if (!machines?.length) return map
@@ -193,32 +219,69 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
   const back = () => setScreen({ page: "list" })
   const availableTags = [...new Set([...(machines ?? []).flatMap(m => m.tags ?? []), ...selectedTags])].sort()
   const term = query.trim().toLowerCase()
+  const fleetStats = useMemo(() => {
+    let activeCount = 0
+    let inactiveCount = 0
+    let reachableCount = 0
+    let unreachableCount = 0
+    let unprobedCount = 0
+    for (const m of machines ?? []) {
+      const life = classifyMachineLifecycle(m.tags)
+      if (life.bucket === "active") activeCount++
+      else if (life.bucket === "inactive") inactiveCount++
+      const conn = classifyMachineConnectivity(m, snapshotByAssetId.get(m.asset_id)?.snapshot)
+      if (conn.bucket === "reachable") reachableCount++
+      else if (conn.bucket === "unreachable") unreachableCount++
+      else unprobedCount++
+    }
+    return { activeCount, inactiveCount, reachableCount, unreachableCount, unprobedCount }
+  }, [machines, snapshotByAssetId])
+
   const filtered = screen.page === "list" ? (machines?.filter((m) => {
     if (kind !== "all" && m.kind !== kind) return false
-    if (statusFilter !== "all") {
-      const health = classifyMachineHealth(snapshotByAssetId.get(m.asset_id)?.snapshot)
-      if (health.bucket !== statusFilter) return false
+    const life = classifyMachineLifecycle(m.tags)
+    if (lifecycleFilter !== "all" && life.bucket !== lifecycleFilter) return false
+    const assetType = classifyMachineAssetType(m)
+    if (osFilter !== "all" && assetType.osBucket !== osFilter) return false
+    if (coreOnly && !assetType.isCore) return false
+    if (reachFilter !== "all") {
+      const conn = classifyMachineConnectivity(m, snapshotByAssetId.get(m.asset_id)?.snapshot)
+      if (conn.bucket !== reachFilter) return false
     }
     if (!selectedTags.every(tag => m.tags?.includes(tag))) return false
-    return [...(m.tags ?? []), m.asset_id, m.name, m.address, m.cluster && `${m.cluster}/${m.instance}`].some((field) => field?.toLowerCase().includes(term))
+    return [...(m.tags ?? []), m.asset_id, m.name, m.address, m.cluster && `${m.cluster}/${m.instance}`, assetType.osLabel, life.label].some((field) => field?.toLowerCase().includes(term))
   }) ?? []).sort((a, b) => {
-    const aInactive = (a.tags ?? []).some((t) => t.toLowerCase() === "inactive") ? 1 : 0
-    const bInactive = (b.tags ?? []).some((t) => t.toLowerCase() === "inactive") ? 1 : 0
-    if (aInactive !== bInactive) return aInactive - bInactive
-    const aSampled = snapshotByAssetId.get(a.asset_id)?.snapshot ? 0 : 1
-    const bSampled = snapshotByAssetId.get(b.asset_id)?.snapshot ? 0 : 1
-    if (aSampled !== bSampled) return aSampled - bSampled
+    const aLife = classifyMachineLifecycle(a.tags).bucket === "inactive" ? 1 : 0
+    const bLife = classifyMachineLifecycle(b.tags).bucket === "inactive" ? 1 : 0
+    if (aLife !== bLife) return aLife - bLife
+    const reachRank = (m: Machine) => {
+      const bucket = classifyMachineConnectivity(m, snapshotByAssetId.get(m.asset_id)?.snapshot).bucket
+      if (bucket === "reachable") return 0
+      if (bucket === "unreachable") return 1
+      return 2
+    }
+    const ra = reachRank(a)
+    const rb = reachRank(b)
+    if (ra !== rb) return ra - rb
+    const aCore = classifyMachineAssetType(a).isCore ? 0 : 1
+    const bCore = classifyMachineAssetType(b).isCore ? 0 : 1
+    if (aCore !== bCore) return aCore - bCore
     return a.name.localeCompare(b.name, "zh-CN")
   }) : []
   const paged = paginateItems(filtered, page, pageSize)
 
   async function inspectSingleMachine(m: Machine) {
     if (inspectingId) return
-    const sshGate = canShowMachineSSHActions(m)
-    if (!sshGate.ok) {
-      setCredError(`${m.name} 暂无法巡检：${sshGate.reason}`)
+    const relay = online.get(bindingKey(m))
+    if (!relay) {
+      setCredError(`${m.name} 暂无法探测：中转采集节点离线或未绑定`)
       return
     }
+    if (!m.address?.trim()) {
+      setCredError(`${m.name} 暂无法探测：未登记管理地址（IP/主机名）`)
+      return
+    }
+    const isSshMode = canShowMachineSSHActions(m).ok
     setInspectingId(m.asset_id)
     setCredError("")
     setCredNotice("")
@@ -229,10 +292,14 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
         ...(DEFAULT_HOST_INSPECT_SKILL ? { skills: [DEFAULT_HOST_INSPECT_SKILL] } : {}),
       })
       setLastSshRun(res.run)
-      setCredNotice(`已触发 ${m.name} 的实时 SSH 巡检，最新 CPU / 内存 / 存储 / 进程指标已刷新。`)
+      setCredNotice(
+        isSshMode
+          ? `已完成 ${m.name} 的受管 SSH 巡检，连通性与 CPU / 内存 / 存储 / 进程指标已刷新。`
+          : `已完成 ${m.name} 的 TCP 端口连通性探活，最新通断结果与开放端口已刷新。`,
+      )
       monitorOverview.refresh()
     } catch (cause) {
-      setCredError(`${m.name} 巡检失败：${cause instanceof Error ? cause.message : String(cause)}`)
+      setCredError(`${m.name} 探测失败：${cause instanceof Error ? cause.message : String(cause)}`)
     } finally {
       setInspectingId(null)
     }
@@ -357,25 +424,46 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
       {machines && screen.page === "list" && <>
         <FilterBar className="justify-between">
           <div className="flex flex-wrap items-center gap-2">
-            <SegmentedControl ariaLabel="机器类型" value={kind} options={kindOptions} onChange={(next) => { setKind(next); setPage(1) }} />
-            <SegmentedControl ariaLabel="机器状态" value={statusFilter} options={statusFilterOptions} onChange={(next) => { setStatusFilter(next); setPage(1) }} />
+            <SegmentedControl ariaLabel="在用状态" value={lifecycleFilter} options={lifecycleFilterOptions} onChange={(next) => { setLifecycleFilter(next); setPage(1) }} />
+            <SegmentedControl ariaLabel="连通性筛选" value={reachFilter} options={reachFilterOptions} onChange={(next) => { setReachFilter(next); setPage(1) }} />
+            <Select scale="sm" aria-label="系统类型" value={osFilter} onChange={(e) => { setOsFilter(e.target.value as MachineOSFilter); setPage(1) }}>
+              {osFilterOptions.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+            </Select>
+            <Select scale="sm" aria-label="机器形态" value={kind} onChange={(e) => { setKind(e.target.value as Machine["kind"] | "all"); setPage(1) }}>
+              {kindSelectOptions.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+            </Select>
+            <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Checkbox checked={coreOnly} onChange={(e) => { setCoreOnly(e.target.checked); setPage(1) }} />
+              <span>仅重点资产</span>
+            </label>
           </div>
-          <Input type="search" scale="sm" className="w-full sm:w-72" aria-label="搜索机器" placeholder="搜索编号、名称、地址、目标或标签" value={query} onChange={(e) => { setQuery(e.target.value); setPage(1) }} />
+          <Input type="search" scale="sm" className="w-full sm:w-64" aria-label="搜索机器" placeholder="搜索名称、IP、系统、编号或标签" value={query} onChange={(e) => { setQuery(e.target.value); setPage(1) }} />
         </FilterBar>
-        {availableTags.length > 0 && <fieldset className="space-y-2 rounded-lg border bg-background/40 p-3"><legend className="px-1 text-xs font-medium text-muted-foreground">按自定义标签筛选（支持 key=value 分组，多选求交集）</legend>
-          {Object.entries(groupedTags).map(([group, groupItems]) => (
-            <div key={group} className="flex flex-wrap items-center gap-2 text-sm">
-              <span className="font-mono text-xs text-muted-foreground">{group}：</span>
-              {groupItems.map(tag => {
-                const eq = tag.indexOf("=")
-                const display = eq > 0 ? tag.slice(eq + 1) : tag
-                return <label key={tag} className="inline-flex items-center gap-1.5 text-sm"><Checkbox checked={selectedTags.includes(tag)} onChange={e => { setSelectedTags(current => e.target.checked ? [...current, tag] : current.filter(t => t !== tag)); setPage(1) }} /><span className="font-mono text-xs">{display}</span></label>
-              })}
+        {availableTags.length > 0 && (
+          <details open={selectedTags.length > 0} className="rounded-lg border bg-background/40 px-3 py-2 text-xs">
+            <summary className="cursor-pointer select-none font-medium text-muted-foreground">
+              按业务/区域标签筛选{selectedTags.length > 0 ? `（已选 ${selectedTags.length} 项）` : ""}
+            </summary>
+            <div className="mt-2 space-y-2">
+              {Object.entries(groupedTags).map(([group, groupItems]) => (
+                <div key={group} className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="font-mono text-xs text-muted-foreground">{group}：</span>
+                  {groupItems.map(tag => {
+                    const eq = tag.indexOf("=")
+                    const display = eq > 0 ? tag.slice(eq + 1) : tag
+                    return <label key={tag} className="inline-flex items-center gap-1.5 text-sm"><Checkbox checked={selectedTags.includes(tag)} onChange={e => { setSelectedTags(current => e.target.checked ? [...current, tag] : current.filter(t => t !== tag)); setPage(1) }} /><span className="font-mono text-xs">{display}</span></label>
+                  })}
+                </div>
+              ))}
+              {selectedTags.length > 0 && <Button size="sm" onClick={() => { setSelectedTags([]); setPage(1) }}>清除标签</Button>}
             </div>
-          ))}
-          {selectedTags.length > 0 && <Button size="sm" onClick={() => { setSelectedTags([]); setPage(1) }}>清除标签</Button>}
-        </fieldset>}
-        <p className="text-xs text-muted-foreground">当前筛选 {filtered.length} 台机器{paged.totalPages > 1 ? `（第 ${paged.page}/${paged.totalPages} 页，每页 ${paged.pageSize} 台）` : ""}。展示机器实时状态、CPU、内存、存储与主要进程；中转 Agent、SSH 凭据与录入时间可在详情查看。</p>
+          </details>
+        )}
+        <p className="text-xs text-muted-foreground">
+          共 {machines.length} 台（在用 {fleetStats.activeCount} · 已停用 {fleetStats.inactiveCount}）· 已连通 {fleetStats.reachableCount} 台 · 不通/异常 {fleetStats.unreachableCount} 台 · 未探测 {fleetStats.unprobedCount} 台
+          {filtered.length !== machines.length ? ` · 当前筛选 ${filtered.length} 台` : ""}
+          {paged.totalPages > 1 ? `（第 ${paged.page}/${paged.totalPages} 页）` : ""}。
+        </p>
         {credError && <StatusBanner tone="error">{credError}</StatusBanner>}
         {credNotice && (
           <StatusBanner tone="info" className="flex flex-wrap items-center justify-between gap-2">
@@ -447,25 +535,30 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
           <Table wrapperClassName="rounded-lg border bg-card">
             <TableHeader className="bg-muted/40"><TableRow className="hover:bg-transparent">
               {admin && <TableHead className="w-10"><Checkbox aria-label="全选当前页机器" checked={allPageSelected} onChange={(e) => togglePageSelection(e.target.checked)} /></TableHead>}
-              <TableHead>机器 / 资产编号</TableHead>
-              <TableHead className="hidden sm:table-cell">管理地址</TableHead>
-              <TableHead className="whitespace-nowrap">状态</TableHead>
+              <TableHead>机器 / IP</TableHead>
+              <TableHead className="whitespace-nowrap">资产类型</TableHead>
+              <TableHead className="whitespace-nowrap">在用状态</TableHead>
+              <TableHead className="whitespace-nowrap">连通性</TableHead>
               <TableHead className="whitespace-nowrap">CPU</TableHead>
               <TableHead className="whitespace-nowrap">内存</TableHead>
               <TableHead className="whitespace-nowrap">存储</TableHead>
-              <TableHead>主要进程</TableHead>
+              <TableHead>进程 / 开放端口</TableHead>
               <TableHead>操作</TableHead>
             </TableRow></TableHeader>
             <TableBody>{paged.items.map((m) => {
               const relayTarget = online.get(bindingKey(m))
               const unified = snapshotByAssetId.get(m.asset_id)
               const snap = unified?.snapshot ?? null
-              const health = classifyMachineHealth(snap)
+              const assetType = classifyMachineAssetType(m)
+              const lifecycle = classifyMachineLifecycle(m.tags)
+              const connectivity = classifyMachineConnectivity(m, snap)
+              const displayTags = filterDisplayMachineTags(m.tags)
               const topProcs = extractTopProcesses(snap, 3)
               const sshGate = canShowMachineSSHActions(m)
+              const canProbe = Boolean(relayTarget && m.address?.trim())
               const collectedTitle = snap?.collected_at_ms
-                ? `最近采集：${new Date(snap.collected_at_ms).toLocaleString("zh-CN", { hour12: false })}`
-                : unified?.unsampledReason || "尚未采集到运行态样本"
+                ? `最近探测：${new Date(snap.collected_at_ms).toLocaleString("zh-CN", { hour12: false })}${typeof snap.details?.detail === "string" && snap.details.detail ? `\n${snap.details.detail}` : ""}`
+                : unified?.unsampledReason || "尚未执行连通性探测或 SSH 巡检"
               const cpuPct = snap?.cpu_percent ?? null
               const memPct = snap?.memory_percent ?? null
               const diskPct = snap?.disk_percent ?? null
@@ -477,14 +570,25 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
                 <TableCell>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button type="button" onClick={() => detail(m.asset_id)} className="break-all text-left font-medium text-primary hover:underline">{m.name}</button>
-                    <Badge variant="outline">{kindLabel[m.kind]}</Badge>
+                    {assetType.isCore && <Badge variant="warning">重点</Badge>}
                   </div>
-                  <span className="block font-mono text-xs text-muted-foreground">{m.asset_id}</span>
-                  {!!m.tags?.length && <div className="mt-1 flex flex-wrap gap-1">{m.tags.map(tag => <Badge key={tag}>{tag}</Badge>)}</div>}
+                  <span className="block break-all font-mono text-xs text-foreground">{m.address || "未登记 IP"}</span>
+                  {displayTags.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{displayTags.slice(0, 3).map(tag => <Badge key={tag} variant="outline">{tag}</Badge>)}</div>}
                 </TableCell>
-                <TableCell className="hidden break-all font-mono text-xs sm:table-cell">{m.address || "未登记"}</TableCell>
                 <TableCell className="whitespace-nowrap">
-                  <Badge variant={health.variant} title={collectedTitle}>{health.label}</Badge>
+                  <Badge variant={assetType.osBucket === "linux" ? "outline" : "warning"}>{assetType.osLabel}</Badge>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">{assetType.kindLabel}</span>
+                </TableCell>
+                <TableCell className="whitespace-nowrap">
+                  <Badge variant={lifecycle.variant}>{lifecycle.label}</Badge>
+                </TableCell>
+                <TableCell className="whitespace-nowrap">
+                  <Badge variant={connectivity.variant} title={collectedTitle}>{connectivity.label}</Badge>
+                  {connectivity.subLabel && (
+                    <span className="mt-0.5 block max-w-44 truncate font-mono text-xs text-muted-foreground" title={collectedTitle}>
+                      {connectivity.subLabel}
+                    </span>
+                  )}
                 </TableCell>
                 <TableCell className="whitespace-nowrap font-mono text-xs">
                   <span className={metricToneClass(cpuPct)}>{cpuPct != null ? `${cpuPct.toFixed(1)}%` : "—"}</span>
@@ -503,6 +607,10 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
                     <div className="flex flex-wrap gap-1">
                       {topProcs.map((proc) => <Badge key={proc} variant="outline" className="font-mono">{proc}</Badge>)}
                     </div>
+                  ) : connectivity.openPorts.length > 0 ? (
+                    <div className="flex flex-wrap gap-1">
+                      {connectivity.openPorts.slice(0, 5).map((port) => <Badge key={port} variant="outline" className="font-mono">:{port}</Badge>)}
+                    </div>
                   ) : (
                     <span className="text-muted-foreground">—</span>
                   )}
@@ -510,11 +618,11 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
                 <TableCell><div className="flex flex-wrap gap-1">
                   <Button
                     size="sm"
-                    disabled={Boolean(inspectingId) || !sshGate.ok || !relayTarget}
-                    title={!sshGate.ok ? sshGate.reason : !relayTarget ? "中转采集节点离线" : "立即发起受管 SSH 巡检"}
+                    disabled={Boolean(inspectingId) || !canProbe}
+                    title={!relayTarget ? "中转采集节点离线" : !m.address?.trim() ? "未登记管理地址" : sshGate.ok ? "立即发起受管 SSH 巡检" : "立即发起 TCP 端口连通性探活"}
                     onClick={() => void inspectSingleMachine(m)}
                   >
-                    {inspectingId === m.asset_id ? "巡检中…" : "巡检"}
+                    {inspectingId === m.asset_id ? (sshGate.ok ? "巡检中…" : "探活中…") : (sshGate.ok ? "巡检" : "探活")}
                   </Button>
                   {onAskMachine && (
                     <Button size="sm" variant="primary" disabled={!relayTarget} onClick={() => {
@@ -580,7 +688,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
           role="status"
           title={machines.length ? "没有匹配的机器" : admin ? "尚未登记机器" : "当前账号没有可查看的机器"}
           description={machines.length ? "请调整筛选条件或清空关键词后重试。" : admin ? "可手工新增、粘贴文本或从 CSV 导入。" : undefined}
-          action={machines.length > 0 ? <Button size="sm" onClick={() => { setQuery(""); setKind("all"); setStatusFilter("all"); setSelectedTags([]); setPage(1) }}>清除筛选</Button> : undefined}
+          action={machines.length > 0 ? <Button size="sm" onClick={() => { setQuery(""); setKind("all"); setLifecycleFilter("all"); setOsFilter("all"); setReachFilter("all"); setCoreOnly(false); setSelectedTags([]); setPage(1) }}>清除筛选</Button> : undefined}
         />}
       </>}
       {machines && "id" in screen && !selected && <div role="status" className="space-y-2 text-sm"><p>这台机器已不在当前可见资产中。</p><Button size="sm" onClick={back}>返回资产列表</Button></div>}

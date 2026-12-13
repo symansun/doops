@@ -481,6 +481,7 @@ func (h *GatewayHub) executeSSHMachineMonitorRun(
 		run.Summary = fmt.Sprintf("全部 %d 项巡检通过，覆盖 %d 台 SSH 托管主机", run.PassedChecks, run.TotalTargets)
 	}
 
+	allSnapshots = buildRemoteMachineResourceSnapshots(run, allItems, selectedSkills)
 	written, err := persistMonitorRunResultsAfterExecution(ctx, h.monitorStore, run, allItems, allSnapshots, allSeries)
 	if err != nil {
 		if auditID > 0 {
@@ -613,6 +614,10 @@ func (h *GatewayHub) runSSHMachineSkillInspection(
 	})
 	if err != nil {
 		cat := sshLoginErrorCategory(err)
+		if cat == "machine_login_not_found" && strings.TrimSpace(sk.Slug) == "inspect-host" && isSafeProbeAddress(m.Address) {
+			item.Evidence["ssh_credential_missing"] = true
+			return runNonSSHMachineTCPProbe(ctx, auth, h, m, runID, sk, multi, started, item, "linux-no-cred")
+		}
 		item.FinishedAtMs = time.Now().UnixMilli()
 		item.DurationMs = time.Since(started).Milliseconds()
 		item.Status = "error"
@@ -652,11 +657,12 @@ func (h *GatewayHub) runSSHMachineSkillInspection(
 	item.Status = parsed.Status
 	if callErr != nil {
 		item.Status = "critical"
-		item.Reason = "ssh_skill_script_failed"
+		errDetail := trimTail(sanitizeSecretText(callErr.Error()), 240)
+		item.Reason = classifySSHInspectionErrorReason(errDetail)
 		item.Checks = []api.MonitorInspectCheck{{
 			ID: "skill.ssh_script", Name: sk.Name, Category: sk.Category,
 			Status: "critical", Value: "受管 SSH 巡检失败",
-			Detail: trimTail(sanitizeSecretText(callErr.Error()), 240),
+			Detail: errDetail,
 		}}
 	}
 	return item
@@ -870,6 +876,8 @@ func probePortsForNonSSHOS(probeOS string) []int {
 		return []int{443, 80, 22, 8443, 9443, 161}
 	case "solaris":
 		return []int{22, 1521, 80, 443}
+	case "linux-no-cred":
+		return []int{22, 80, 443, 8080, 3306, 6379}
 	default:
 		return []int{3389, 445, 22, 80, 443, 8080, 3306, 1521, 1433}
 	}
@@ -1007,4 +1015,231 @@ func runNonSSHMachineTCPProbe(
 		}}
 	}
 	return item
+}
+
+func classifySSHInspectionErrorReason(errText string) string {
+	lower := strings.ToLower(strings.TrimSpace(errText))
+	switch {
+	case strings.Contains(lower, "unable to authenticate"),
+		strings.Contains(lower, "auth_failed"),
+		strings.Contains(lower, "permission denied"):
+		return "auth_failed"
+	case strings.Contains(lower, "i/o timeout"),
+		strings.Contains(lower, "timed out"),
+		strings.Contains(lower, "context deadline exceeded"),
+		strings.Contains(lower, "connection refused"),
+		strings.Contains(lower, "no route to host"),
+		strings.Contains(lower, "network is unreachable"),
+		strings.Contains(lower, "connection reset"),
+		strings.Contains(lower, "dial tcp"):
+		return "ssh_unreachable"
+	default:
+		return "ssh_skill_script_failed"
+	}
+}
+
+func extractArtifactTopProcesses(rawJSON []byte) []any {
+	if len(rawJSON) == 0 || !json.Valid(rawJSON) {
+		return nil
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(rawJSON, &doc); err != nil {
+		return nil
+	}
+	for _, key := range []string{"top_processes", "top_cpu_processes", "top_mem_processes"} {
+		if list, ok := doc[key].([]any); ok && len(list) > 0 {
+			if len(list) > 5 {
+				return list[:5]
+			}
+			return list
+		}
+	}
+	return nil
+}
+
+func firstMonitorCheckDetail(item monitorRunItemRecord) string {
+	for _, c := range item.Checks {
+		if d := strings.TrimSpace(c.Detail); d != "" {
+			return trimTail(d, 240)
+		}
+	}
+	return trimTail(strings.TrimSpace(item.Reason), 240)
+}
+
+func buildTCPProbeResourceSnapshot(run monitorRunRecord, item monitorRunItemRecord) monitorResourceSnapshot {
+	collectedMs := item.FinishedAtMs
+	if collectedMs <= 0 {
+		collectedMs = run.FinishedAtMs
+	}
+	if collectedMs <= 0 {
+		collectedMs = time.Now().UnixMilli()
+	}
+	var parsed struct {
+		OSInfo    string `json:"os_info"`
+		Summary   string `json:"summary"`
+		OpenPorts []int  `json:"open_ports"`
+		Series    []struct {
+			Metric string  `json:"metric"`
+			Value  float64 `json:"value"`
+		} `json:"series"`
+	}
+	if len(item.ArtifactJSON) > 0 && json.Valid(item.ArtifactJSON) {
+		_ = json.Unmarshal(item.ArtifactJSON, &parsed)
+	}
+	var respMs *float64
+	var errRate *float64
+	for _, s := range parsed.Series {
+		v := s.Value
+		switch strings.ToLower(strings.TrimSpace(s.Metric)) {
+		case "response_time_ms":
+			respMs = &v
+		case "error_rate":
+			errRate = &v
+		}
+	}
+	reachable := len(parsed.OpenPorts) > 0 && item.Status != "critical" && item.Status != "error" && item.Status != "offline"
+	if errRate == nil {
+		v := 100.0
+		if reachable {
+			v = 0.0
+		}
+		errRate = &v
+	}
+	osInfo := strings.TrimSpace(parsed.OSInfo)
+	if osInfo == "" && item.Evidence != nil {
+		osInfo, _ = item.Evidence["probe_os"].(string)
+	}
+	reachStr := "unreachable"
+	if reachable {
+		reachStr = "reachable"
+	}
+	details := map[string]any{
+		"source":       "tcp_probe",
+		"probe_mode":   "tcp_reachability",
+		"reachability": reachStr,
+		"open_ports":   parsed.OpenPorts,
+		"reason":       item.Reason,
+		"detail":       firstMonitorCheckDetail(item),
+	}
+	if item.Evidence != nil {
+		if missing, ok := item.Evidence["ssh_credential_missing"].(bool); ok && missing {
+			details["ssh_credential_missing"] = true
+		}
+		if addr, ok := item.Evidence["machine_address"].(string); ok && strings.TrimSpace(addr) != "" {
+			details["machine_address"] = strings.TrimSpace(addr)
+		}
+	}
+	return monitorResourceSnapshot{
+		Cluster:         item.Cluster,
+		Instance:        item.Instance,
+		AssetID:         item.AssetID,
+		AssetName:       item.AssetName,
+		AssetKind:       item.AssetKind,
+		Strategy:        item.Strategy,
+		CollectorMethod: item.CollectorMethod,
+		CollectedAtMs:   collectedMs,
+		RunID:           run.ID,
+		Status:          item.Status,
+		ResponseTimeMs:  respMs,
+		ErrorRate:       errRate,
+		OSInfo:          monitorMetricClampText(osInfo, 128),
+		Details:         details,
+	}
+}
+
+func buildRemoteMachineResourceSnapshots(
+	run monitorRunRecord,
+	items []monitorRunItemRecord,
+	selectedSkills []platformSkillRecord,
+) []monitorResourceSnapshot {
+	if len(items) == 0 {
+		return nil
+	}
+	skillCategoryByStrategy := make(map[string]string, len(selectedSkills))
+	hasResourceSkill := false
+	for _, sk := range selectedSkills {
+		cat := strings.ToLower(strings.TrimSpace(sk.Category))
+		skillCategoryByStrategy["skill:"+sk.Slug] = cat
+		if cat == "resource" {
+			hasResourceSkill = true
+		}
+	}
+	snaps := make([]monitorResourceSnapshot, 0, len(items))
+	for _, item := range items {
+		if strings.TrimSpace(item.Cluster) == "" || strings.TrimSpace(item.Instance) == "" || strings.TrimSpace(item.AssetID) == "" {
+			continue
+		}
+		if item.CollectorMethod == "tcp_reachability_probe" {
+			snaps = append(snaps, buildTCPProbeResourceSnapshot(run, item))
+			continue
+		}
+		if !isRemoteMachineCollector(item.CollectorMethod) {
+			continue
+		}
+		ext := extractInspectionMetricForItem(run, item)
+		if snap, ok := buildInspectionMetricSnapshot(run, item, ext); ok {
+			if snap.Details == nil {
+				snap.Details = map[string]any{}
+			}
+			snap.Details["probe_mode"] = "ssh"
+			snap.Details["reachability"] = "reachable"
+			if procs := extractArtifactTopProcesses(item.ArtifactJSON); len(procs) > 0 {
+				snap.Details["top_processes"] = procs
+			}
+			if item.Evidence != nil {
+				if addr, ok := item.Evidence["machine_address"].(string); ok && strings.TrimSpace(addr) != "" {
+					snap.Details["machine_address"] = strings.TrimSpace(addr)
+				}
+			}
+			snaps = append(snaps, snap)
+			continue
+		}
+		isResourceItem := skillCategoryByStrategy[item.Strategy] == "resource" || (item.Strategy == "ssh_machine" && hasResourceSkill)
+		if !isResourceItem {
+			continue
+		}
+		st := strings.ToLower(strings.TrimSpace(item.Status))
+		if st != "critical" && st != "error" && st != "offline" {
+			continue
+		}
+		collectedMs := item.FinishedAtMs
+		if collectedMs <= 0 {
+			collectedMs = run.FinishedAtMs
+		}
+		if collectedMs <= 0 {
+			collectedMs = time.Now().UnixMilli()
+		}
+		errRate := 100.0
+		reach := "unreachable"
+		if item.Reason == "auth_failed" {
+			reach = "auth_failed"
+		}
+		details := map[string]any{
+			"source":       "ssh_probe",
+			"probe_mode":   "ssh",
+			"reachability": reach,
+			"reason":       item.Reason,
+			"detail":       firstMonitorCheckDetail(item),
+		}
+		if item.Evidence != nil {
+			if addr, ok := item.Evidence["machine_address"].(string); ok && strings.TrimSpace(addr) != "" {
+				details["machine_address"] = strings.TrimSpace(addr)
+			}
+		}
+		snaps = append(snaps, monitorResourceSnapshot{
+			Cluster:         item.Cluster,
+			Instance:        item.Instance,
+			AssetID:         item.AssetID,
+			AssetName:       item.AssetName,
+			AssetKind:       item.AssetKind,
+			Strategy:        item.Strategy,
+			CollectorMethod: item.CollectorMethod,
+			CollectedAtMs:   collectedMs,
+			RunID:           run.ID,
+			Status:          item.Status,
+			ErrorRate:       &errRate,
+			Details:         details,
+		})
+	}
+	return snaps
 }

@@ -6,6 +6,20 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.171] — 2026-12-13
+
+### Fixed
+
+- **修复远程机器快照被中转 Agent 自检去重误删及未落盘问题**：
+  - `dedupeMonitorOverviewHostSnapshots` 不再将经中转 Agent 采集的远程主机（`ssh_*` / `tcp_reachability_probe`）与中转 Agent 本地 `skill:inspect-host` 合并去重，彻底消除 15 分钟周期把全量 SSH/TCP 主机快照清零的问题；
+  - `buildRemoteMachineResourceSnapshots` 统一落盘可达 Linux 的 CPU/内存/磁盘与主要进程、不可达/认证失败主机的通断原因、以及 Windows/网络设备/未绑凭据 Linux 主机的 TCP 探活端口与耗时快照，并将远程主机保鲜窗口设为 26 小时以适配按日巡检。
+
+### Changed
+
+- **「机器资产」列表直显资产类型、在用状态与连通性**：
+  - 列表新增「资产类型（Linux / Windows / 网络设备 / Solaris / 未知 + 物理机/虚拟机 + 重点徽章）」「在用状态（在用 / 已停用）」「连通性（SSH 连通 / TCP 连通 / 认证失败 / 不通 / 未探测）」与「进程 / 开放端口」列；
+  - 顶部筛选栏支持按在用状态、连通性、系统类型、形态、重点资产快速过滤，支持对非 SSH 主机一键「探活」，并将自定义标签折叠收口。
+
 ## [0.3.169] — 2026-12-13
 
 ### Fixed
