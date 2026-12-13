@@ -1,0 +1,122 @@
+#!/usr/bin/python3 -B
+"""Smart bounded Kubernetes Pod log reader inspired by CNCF HolmesGPT.
+
+Supports tail/since/previous/container/grep filtering, automatic collapsing of
+consecutive identical lines, and automatic fallback to --previous when current
+container logs are empty (e.g. CrashLoopBackOff).
+"""
+import argparse
+import os
+import re
+import subprocess
+import sys
+
+from _diagnostic import namespace, report
+
+
+def _run_kubectl_logs(ns, target, container, tail, since, previous):
+    args = ["kubectl", "logs", target, "--namespace", ns, "--tail", str(tail)]
+    if container:
+        args.extend(["--container", container])
+    if since:
+        args.extend(["--since", since])
+    if previous:
+        args.append("--previous")
+    shell = "/app/doops-shell" if os.path.exists("/app/doops-shell") else None
+    cmd = [shell, "--argv", *args] if shell else args
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+def _collapse_duplicates(lines):
+    out = []
+    prev = None
+    count = 0
+    for line in lines:
+        if line == prev:
+            count += 1
+            continue
+        if prev is not None:
+            if count > 1:
+                out.append(f"{prev}  [... repeated {count} times]")
+            else:
+                out.append(prev)
+        prev = line
+        count = 1
+    if prev is not None:
+        if count > 1:
+            out.append(f"{prev}  [... repeated {count} times]")
+        else:
+            out.append(prev)
+    return out
+
+
+def _filter_lines(lines, pattern, context):
+    if not pattern:
+        return lines
+    rx = re.compile(pattern, re.IGNORECASE)
+    keep = set()
+    for idx, line in enumerate(lines):
+        if rx.search(line):
+            for c in range(max(0, idx - context), min(len(lines), idx + context + 1)):
+                keep.add(c)
+    return [lines[i] for i in sorted(keep)]
+
+
+def collect():
+    parser = argparse.ArgumentParser(
+        description="Read bounded, deduplicated Kubernetes Pod/Deployment logs with optional grep and previous fallback."
+    )
+    parser.add_argument("-n", "--namespace", required=True, type=namespace)
+    parser.add_argument("target", help="Pod name or kind/name (e.g. pod/api-1 or deployment/api)")
+    parser.add_argument("-c", "--container", default="")
+    parser.add_argument("--tail", type=int, default=200)
+    parser.add_argument("--since", default="")
+    parser.add_argument("--previous", action="store_true")
+    parser.add_argument("--grep", default="", help="Optional case-insensitive regex filter")
+    parser.add_argument("--context", type=int, default=2, help="Context lines around grep matches")
+    args = parser.parse_args()
+
+    tail = max(1, min(args.tail, 2000))
+    used_previous = args.previous
+    rc, stdout, stderr = _run_kubectl_logs(args.namespace, args.target, args.container, tail, args.since, used_previous)
+
+    # HolmesGPT-style fallback: if current logs are empty or failed on a restarting pod, try --previous once.
+    if not used_previous and (rc != 0 or not stdout.strip()):
+        prev_rc, prev_out, _ = _run_kubectl_logs(args.namespace, args.target, args.container, tail, args.since, True)
+        if prev_rc == 0 and prev_out.strip():
+            rc, stdout, stderr = prev_rc, prev_out, ""
+            used_previous = True
+
+    if rc != 0:
+        return {
+            "namespace": args.namespace,
+            "target": args.target,
+            "previous": used_previous,
+            "available": False,
+            "reason": (stderr or f"kubectl logs exited {rc}").strip()[:400],
+            "lines": [],
+        }
+
+    raw_lines = stdout.splitlines()
+    filtered = _filter_lines(raw_lines, args.grep, max(0, min(args.context, 10)))
+    collapsed = _collapse_duplicates(filtered)
+    max_lines = 250
+    truncated = len(collapsed) > max_lines
+    if truncated:
+        collapsed = collapsed[-max_lines:]
+
+    return {
+        "namespace": args.namespace,
+        "target": args.target,
+        "container": args.container or None,
+        "previous": used_previous,
+        "available": True,
+        "raw_line_count": len(raw_lines),
+        "returned_line_count": len(collapsed),
+        "truncated": truncated,
+        "lines": collapsed,
+    }
+
+
+report(collect)

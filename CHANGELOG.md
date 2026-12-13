@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.156] — 2026-12-13
+
+### Changed
+
+- **吸收开源标杆实现优化 DoOps K8s 工具层**：
+  - **参考 Google `gke-labs/kubectl-ai`**：引入标准 POSIX Shell AST 解析器 `mvdan.cc/sh/v3/syntax`（`v3.11.0`，兼容 Go 1.24/1.25）升级 `dispatcher/k8s_guard.go`，精准识别 `$(...)` 命令替换、子 shell `(...)` 及 `command`/`env`/`sudo` 包装壳中的凭据导出命令。
+  - **参考 CNCF `HolmesGPT`**：新增 `/app/skills/k8s/scripts/pod-logs` 智能日志读取脚本，支持 `--grep` 上下文过滤、连续重复日志折叠（`[... repeated N times]`）以及当前容器日志为空时自动回溯 `--previous`。
+  - **参考 Red Hat `containers/kubernetes-mcp-server`**：为 `k8s_mcp_stdio.go` 的 K8s JSON 响应增加 `stripK8SJSONNoise`，自动剥离 `metadata.managedFields` 与 `kubectl.kubernetes.io/last-applied-configuration` 以大幅降低上下文噪声与截断风险。
+
 ## [0.3.155] — 2026-12-13
 
 ### Changed

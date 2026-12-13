@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"mvdan.cc/sh/v3/syntax"
 )
 
 const (
@@ -71,6 +73,97 @@ var helmGuardValueFlags = map[string]bool{
 
 func isK8SReadOnlyMode() bool {
 	return strings.TrimSpace(os.Getenv(K8SReadOnlyEnv)) == "1"
+}
+
+// checkK8SShellAST walks the POSIX shell AST using mvdan.cc/sh/v3/syntax
+// (the same parser pattern used by Google gke-labs/kubectl-ai) so nested
+// command substitutions $(...), subshells (...), and command/env wrappers are
+// inspected with real shell syntax fidelity.
+func checkK8SShellAST(command string) *BlockedError {
+	parser := syntax.NewParser()
+	file, err := parser.Parse(strings.NewReader(command), "")
+	if err != nil {
+		return nil // fallback to splitSimpleCommands + regex layers in Check
+	}
+	var denied *BlockedError
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if denied != nil {
+			return false
+		}
+		call, ok := node.(*syntax.CallExpr)
+		if !ok || len(call.Args) == 0 {
+			return true
+		}
+		argv := extractCallExprWords(call)
+		if len(argv) == 0 {
+			return true
+		}
+		if err := checkK8SCommandGuard(command, argv); err != nil {
+			denied = err
+			return false
+		}
+		return true
+	})
+	return denied
+}
+
+func extractCallExprWords(call *syntax.CallExpr) []word {
+	rawWords := make([]word, 0, len(call.Args))
+	for _, arg := range call.Args {
+		lit := astWordLiteral(arg)
+		if lit == "" {
+			continue
+		}
+		off := int(arg.Pos().Offset())
+		rawWords = append(rawWords, word{
+			value:  lit,
+			raw:    lit,
+			offset: off,
+			flag:   strings.HasPrefix(lit, "-") && lit != "-",
+		})
+	}
+	// Strip transparent shell wrappers (command, env, sudo, exec, timeout) + VAR=val prefixes.
+	for len(rawWords) > 0 {
+		first := strings.ToLower(filepath.Base(rawWords[0].value))
+		switch first {
+		case "command", "sudo", "exec":
+			rawWords = rawWords[1:]
+			for len(rawWords) > 0 && strings.HasPrefix(rawWords[0].value, "-") {
+				rawWords = rawWords[1:]
+			}
+		case "env":
+			rawWords = rawWords[1:]
+			for len(rawWords) > 0 && (strings.HasPrefix(rawWords[0].value, "-") || strings.Contains(rawWords[0].value, "=")) {
+				rawWords = rawWords[1:]
+			}
+		default:
+			if strings.Contains(rawWords[0].value, "=") && !strings.HasPrefix(rawWords[0].value, "-") {
+				rawWords = rawWords[1:]
+				continue
+			}
+			return rawWords
+		}
+	}
+	return rawWords
+}
+
+func astWordLiteral(w *syntax.Word) string {
+	var b strings.Builder
+	for _, part := range w.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			b.WriteString(p.Value)
+		case *syntax.SglQuoted:
+			b.WriteString(p.Value)
+		case *syntax.DblQuoted:
+			for _, inner := range p.Parts {
+				if lit, ok := inner.(*syntax.Lit); ok {
+					b.WriteString(lit.Value)
+				}
+			}
+		}
+	}
+	return b.String()
 }
 
 func checkK8SCommandGuard(command string, argv []word) *BlockedError {

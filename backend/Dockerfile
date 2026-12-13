@@ -85,6 +85,7 @@ RUN chmod +x /app/agent-entrypoint.sh /app/sandbox-entrypoint.sh \
     && /app/doops-shell --argv kubectl version --client=true \
     && /usr/local/bin/kubernetes-mcp-server --version \
     && /app/skills/k8s/scripts/cluster-overview --help >/dev/null \
+    && /app/skills/k8s/scripts/pod-logs --help >/dev/null \
     && /app/skills/k8s/scripts/workload-status --help >/dev/null \
     && /app/skills/k8s/scripts/release-status --help >/dev/null \
     && /app/doops-agent -help >/dev/null \

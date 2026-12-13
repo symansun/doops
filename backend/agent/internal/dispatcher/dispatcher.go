@@ -153,6 +153,9 @@ func Check(command string) error {
 	if err != nil {
 		return err
 	}
+	if denied := checkK8SShellAST(command); denied != nil {
+		return denied
+	}
 	for _, argv := range splitSimpleCommands(command) {
 		if denied := matchStructured(structured, command, argv); denied != nil {
 			return denied

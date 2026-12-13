@@ -138,6 +138,53 @@ func callK8SMCPTool(
 	return callK8SMCPToolDomain(ctx, request, boundSessionID, mcpDomainDoops)
 }
 
+// stripK8SJSONNoise removes high-noise Kubernetes metadata fields
+// (metadata.managedFields and kubectl.kubernetes.io/last-applied-configuration)
+// from JSON tool responses, following containers/kubernetes-mcp-server token
+// economy practices without dropping operational state.
+func stripK8SJSONNoise(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "{") {
+		return raw
+	}
+	// Separate trailing status line ("Kubernetes operation complete.") if appended after JSON.
+	jsonPart := trimmed
+	suffix := ""
+	if idx := strings.LastIndex(trimmed, "}"); idx > 0 && idx < len(trimmed)-1 {
+		jsonPart = trimmed[:idx+1]
+		suffix = trimmed[idx+1:]
+	}
+	var doc map[string]interface{}
+	if err := json.Unmarshal([]byte(jsonPart), &doc); err != nil {
+		return raw
+	}
+	pruneK8SObjectNoise(doc)
+	encoded, err := json.Marshal(doc)
+	if err != nil {
+		return raw
+	}
+	return string(encoded) + suffix
+}
+
+func pruneK8SObjectNoise(obj map[string]interface{}) {
+	if meta, ok := obj["metadata"].(map[string]interface{}); ok {
+		delete(meta, "managedFields")
+		if ann, ok := meta["annotations"].(map[string]interface{}); ok {
+			delete(ann, "kubectl.kubernetes.io/last-applied-configuration")
+			if len(ann) == 0 {
+				delete(meta, "annotations")
+			}
+		}
+	}
+	if items, ok := obj["items"].([]interface{}); ok {
+		for _, item := range items {
+			if m, ok := item.(map[string]interface{}); ok {
+				pruneK8SObjectNoise(m)
+			}
+		}
+	}
+}
+
 func classifyK8SReadExpectedMiss(progressText, errText string) (reason string, summary string, ok bool) {
 	combined := strings.ToLower(progressText + "\n" + errText)
 	switch {
@@ -304,12 +351,16 @@ func callK8SMCPToolDomain(
 		progress.WriteByte('\n')
 	}
 	progress.WriteString(result)
+	outputText := progress.String()
+	if call.Name == k8sReadMCPToolName {
+		outputText = stripK8SJSONNoise(outputText)
+	}
 	response := api.JSONRPCResponse{
 		JSONRPC: "2.0",
 		ID:      request.ID,
 		Result: map[string]interface{}{
 			"content": []interface{}{
-				map[string]interface{}{"type": "text", "text": capToolOutput(progress.String())},
+				map[string]interface{}{"type": "text", "text": capToolOutput(outputText)},
 			},
 			"isError": false,
 		},

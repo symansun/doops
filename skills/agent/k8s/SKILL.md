@@ -21,6 +21,7 @@ conflicts: []
 
 ```bash
 /app/skills/k8s/scripts/cluster-overview [-n <ns>]
+/app/skills/k8s/scripts/pod-logs -n <ns> <pod|deployment/name> [--grep <regex>] [--previous] [--tail 200]
 /app/skills/k8s/scripts/workload-status -n <ns> deployment/<name>
 /app/skills/k8s/scripts/release-status -n <ns> <release>
 ```

@@ -36,6 +36,11 @@ func TestK8SGuardBlocksRawSecretExportWhileAllowingNormalOps(t *testing.T) {
 		"kubectl config view --raw",
 		"kubectl create token default -n default",
 		"echo ok && kubectl get secrets -A -o yaml | cat",
+		// Nested AST shapes caught via mvdan.cc/sh/v3/syntax (inspired by gke-labs/kubectl-ai):
+		"echo $(kubectl get secret db-pass -o yaml)",
+		"(kubectl get secrets -n prod -o json)",
+		"command kubectl get secret db -o yaml",
+		"env FOO=1 kubectl get secrets -o=json",
 	}
 	for _, cmd := range blocked {
 		err := Check(cmd)

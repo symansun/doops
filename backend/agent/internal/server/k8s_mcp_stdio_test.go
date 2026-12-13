@@ -353,6 +353,18 @@ exit 1
 	}
 }
 
+func TestStripK8SJSONNoiseRemovesManagedFieldsAndLastApplied(t *testing.T) {
+	raw := `{"apiVersion":"v1","kind":"PodList","items":[{"metadata":{"name":"h3-image","managedFields":[{"manager":"kube-controller","fieldsV1":{"f:spec":{}}}],"annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{\"huge\":true}","keep":"yes"}},"status":{"phase":"Running"}}]}
+Kubernetes operation complete.`
+	cleaned := stripK8SJSONNoise(raw)
+	if strings.Contains(cleaned, "managedFields") || strings.Contains(cleaned, "last-applied-configuration") {
+		t.Fatalf("expected managedFields and last-applied-configuration removed, got %s", cleaned)
+	}
+	if !strings.Contains(cleaned, `"name":"h3-image"`) || !strings.Contains(cleaned, `"keep":"yes"`) || !strings.Contains(cleaned, `"phase":"Running"`) {
+		t.Fatalf("operational fields were unexpectedly lost: %s", cleaned)
+	}
+}
+
 func TestK8SMCPStdioHelmSessionPreparationFailureIsAttestable(t *testing.T) {
 	input := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"helm","arguments":{"operation":"rollback","release":"app","namespace":"apps","revision":2}}}` + "\n")
 	var output bytes.Buffer
