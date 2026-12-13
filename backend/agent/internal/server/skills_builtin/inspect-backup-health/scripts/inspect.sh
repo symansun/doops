@@ -3,6 +3,7 @@ set -eu
 tgtj() { case "${1:-}" in ''|*[!A-Za-z0-9_.:@/-]*) printf 'null';; *) printf '"%s"' "$1";; esac; }
 
 if ! command -v python3 >/dev/null 2>&1; then
+  # shellcheck disable=SC2016
   printf '## 备份健康与 RPO 新鲜度巡检\n\n- **综合结论**：`warning` — 缺少 python3，无法执行备份扫描\n\n```json\n'
   printf '{"target":{"cluster":%s,"instance":%s},"status":"warning","summary":"缺少 python3，无法执行备份健康巡检","metrics":[],"checks":[{"id":"runtime.python3","name":"采集依赖","category":"runtime","status":"warning","value":"missing","detail":"未检测到 python3，备份目录未扫描"}],"findings":[]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
   printf '```\n'

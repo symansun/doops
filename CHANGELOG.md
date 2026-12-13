@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.148] — 2026-12-13
+
+### Fixed
+
+- **修复 `inspect-backup-health` shellcheck SC2016 告警**：为单引号 Markdown 模板添加 `shellcheck disable=SC2016`，恢复 GitHub Release 流水线构建。
+
 ## [0.3.147] — 2026-12-13
 
 ### Changed
