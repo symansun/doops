@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.157] — 2026-12-13
+
+### Fixed
+
+- **补齐 Gateway 模块依赖与环境变量文档契约**：同步执行 `backend/gateway` `go mod tidy` 对齐 `mvdan.cc/sh/v3` 依赖，并在 `backend/docs/CONFIGURATION.md` 登记 `DOOPS_K8S_READONLY`、`DOOPS_K8S_MCP_BIN`、`DOOPS_K8S_MCP_CONFIG`，恢复 Release CI 全绿构建。
+
 ## [0.3.156] — 2026-12-13
 
 ### Changed
