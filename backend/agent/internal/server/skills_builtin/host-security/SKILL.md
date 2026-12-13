@@ -31,6 +31,34 @@ exec_mode: auto
 | `DOOPS_INPUT_ALLOWLIST_PROCESSES` | 字符串 | `""` | 逗号分隔的合法业务进程短名白名单，用于降噪 |
 | `DOOPS_INPUT_ALLOWLIST_PORTS` | 字符串 | `""` | 逗号分隔的允许端口白名单，排除已知合法业务端口 |
 
+## 检查项
+- `sec.mining`：挖矿木马进程、矿池参数、base64 ELF、高算力低内存异常进程、RandomX 大页、GPU 矿工与残留文件。
+- `sec.process`：反弹 Shell（`/dev/tcp`、`bash -i`、`nc -e`、`socat`）、`(deleted)` 内存驻留进程、伪装内核线程与 `/tmp`、`/dev/shm` 直接执行。
+- `sec.persistence`：非 `root` 的 `UID=0` 特权账号、`/etc/ld.so.preload` 劫持、恶意 `cron`/`rc.local` 持久化与异常 `authorized_keys`。
+- `sec.proxy`：违规代理/内网穿透进程与矿池/C2 端口异常 `ESTABLISHED` 外联。
+- `sec.ssh`：SSH 加固配置基线（`PermitEmptyPasswords`、`PermitRootLogin`、`PasswordAuthentication`）。
+- `sec.auth`：SSH 暴力破解日志尾部审计与 Top 攻击源 IP 统计。
+- `sec.updates`：包管理器待更新安全补丁盘点。
+- `sec.runtime`：运行环境降级提示（目标主机缺失 `python3` 时以 POSIX `sh` 模式降级执行）。
+
+## 指标
+- `sec_risk_total`：综合安全风险项合计（项）。
+- `sec_confirmed_risks`：已确认高危风险数（项）。
+- `sec_process_anomalies`：异常与隐匿进程命中数（个）。
+- `sec_persistence_hits`：持久化后门与特权账号命中数（项）。
+- `sec_mining_suspects`：疑似挖矿进程与矿池外联线索数（个）。
+- `sec_proxy_suspects`：违规代理/隧道与高危外联命中数（个）。
+- `sec_ssh_bruteforce`：高危 SSH 暴力破解攻击源 IP 数（个）。
+- `sec_pending_updates`：待更新安全补丁包数（个）。
+
+## 失败与降级
+- 当目标主机未安装 `python3` 时，脚本自动降级为 **POSIX `sh` 模式**，仍执行挖矿进程、反弹 Shell、`ld.so.preload`、`UID=0` 特权账号与 SSH 基础配置核查，并将运行状态标记为 `warning`（若发现高危威胁则升为 `critical`），通过 `sec.runtime` 检查项显式告知运维已降级运行。
+- 当 `ps`、`/var/log/auth.log`、`/var/log/secure` 或包管理器不可读时，仅对该维度输出只读降级提示，不静默按 0 误报通过，也不阻断其余维度检查。
+
+## 页面呈现
+- 概览卡片与 KPI 网格展示 `sec_risk_total`、`sec_confirmed_risks`、`sec_process_anomalies`、`sec_persistence_hits`、`sec_mining_suspects`、`sec_proxy_suspects`、`sec_ssh_bruteforce`、`sec_pending_updates`。
+- 趋势曲线追踪 `sec_risk_total`、`sec_confirmed_risks`、`sec_process_anomalies`、`sec_persistence_hits` 的变化；明细页按 `checks[]` 与 `findings[]` 展示证据与只读处置建议。
+
 ## 输出契约
 先 Markdown 摘要，再**一个** ```json 代码块。顶层字段：`target`、`status`、`summary`、`collected_at`、`applied_inputs`、`metrics[]`、`checks[]`、`charts[]`、`findings[]`（每项含 `confidence`: `confirmed` | `suspicious` | `baseline`）、`baseline`（`listening_ports`、`uid0_accounts`、`authorized_keys_sha256`、`cron_digest` 轻量基线指纹）。
 

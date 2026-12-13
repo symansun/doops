@@ -55,8 +55,7 @@ if ! command -v python3 >/dev/null 2>&1; then
   fi
 
   RISK_TOTAL=$((MINING_HITS + PROC_HITS + PERSIST_HITS + SSH_HITS))
-  OVERALL="pass"
-  [ "$SSH_HITS" -gt 0 ] && OVERALL="warning"
+  OVERALL="warning"
   if [ "$MINING_HITS" -gt 0 ] || [ "$PROC_HITS" -gt 0 ] || [ "$PERSIST_HITS" -gt 0 ]; then
     OVERALL="critical"
   fi
@@ -74,7 +73,7 @@ if ! command -v python3 >/dev/null 2>&1; then
 
 \`\`\`json
 MD
-  printf '{"target":{"cluster":%s,"instance":%s},"status":"%s","summary":"%s","runtime_mode":"posix_sh_fallback","metrics":[{"key":"sec_risk_total","label":"风险项合计","value":%d,"unit":"项","status":"%s"},{"key":"sec_mining_suspects","label":"疑似挖矿进程","value":%d,"unit":"个","status":"%s"},{"key":"sec_process_anomalies","label":"异常隐匿进程","value":%d,"unit":"个","status":"%s"},{"key":"sec_persistence_hits","label":"持久化后门线索","value":%d,"unit":"项","status":"%s"},{"key":"sec_ssh_issues","label":"SSH 基线缺口","value":%d,"unit":"项","status":"%s"}],"checks":[{"id":"sec.mining","name":"挖矿与异常临时进程扫描","category":"security","status":"%s","value":"%d 个","detail":"%s"},{"id":"sec.process","name":"异常与隐匿进程扫描","category":"security","status":"%s","value":"%d 个","detail":"%s"},{"id":"sec.persistence","name":"持久化后门与特权账号","category":"security","status":"%s","value":"%d 项","detail":"%s"},{"id":"sec.ssh","name":"SSH 加固配置基线","category":"security","status":"%s","value":"%d 项缺口","detail":"%s"}],"findings":[]}\n' \
+  printf '{"target":{"cluster":%s,"instance":%s},"status":"%s","summary":"%s","runtime_mode":"posix_sh_fallback","metrics":[{"key":"sec_risk_total","label":"风险项合计","value":%d,"unit":"项","status":"%s"},{"key":"sec_mining_suspects","label":"疑似挖矿进程","value":%d,"unit":"个","status":"%s"},{"key":"sec_process_anomalies","label":"异常隐匿进程","value":%d,"unit":"个","status":"%s"},{"key":"sec_persistence_hits","label":"持久化后门线索","value":%d,"unit":"项","status":"%s"},{"key":"sec_ssh_issues","label":"SSH 基线缺口","value":%d,"unit":"项","status":"%s"}],"checks":[{"id":"sec.runtime","name":"安全巡检运行环境","category":"security","status":"warning","value":"POSIX sh 降级","detail":"目标主机未安装 python3，已降级为 POSIX sh 模式执行核心安全检查（建议安装 python3 启用全量基线与日志审计）"},{"id":"sec.mining","name":"挖矿与异常临时进程扫描","category":"security","status":"%s","value":"%d 个","detail":"%s"},{"id":"sec.process","name":"异常与隐匿进程扫描","category":"security","status":"%s","value":"%d 个","detail":"%s"},{"id":"sec.persistence","name":"持久化后门与特权账号","category":"security","status":"%s","value":"%d 项","detail":"%s"},{"id":"sec.ssh","name":"SSH 加固配置基线","category":"security","status":"%s","value":"%d 项缺口","detail":"%s"}],"findings":[]}\n' \
     "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")" \
     "$OVERALL" "$(escj "$SUMMARY")" \
     "$RISK_TOTAL" "$OVERALL" "$MINING_HITS" "$M_ST" "$PROC_HITS" "$P_ST" "$PERSIST_HITS" "$PE_ST" "$SSH_HITS" "$S_ST" \

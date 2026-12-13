@@ -5,7 +5,7 @@ import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import { assetRequest } from "@/lib/assets"
 import { Badge, Button, Card, Checkbox, EmptyState, FilterBar, Input, PageHeader, SegmentedControl, Select, Skeleton, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
 import { MachineDiagnosticPanel } from "./machine-diagnostic-panel"
-import { formatMachineCreatedDetail, resolveMachineCreatedAtPayload, toMachineDateInput } from "@/lib/machine-created-at"
+import { formatMachineCreatedDate, formatMachineCreatedDetail, resolveMachineCreatedAtPayload, toMachineDateInput } from "@/lib/machine-created-at"
 import {
   DEFAULT_MACHINE_PAGE_SIZE,
   MACHINE_PAGE_SIZE_OPTIONS,
@@ -572,7 +572,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
                     <button type="button" onClick={() => detail(m.asset_id)} className="break-all text-left font-medium text-primary hover:underline">{m.name}</button>
                     {assetType.isCore && <Badge variant="warning">重点</Badge>}
                   </div>
-                  <span className="block break-all font-mono text-xs text-foreground">{m.address || "未登记 IP"}</span>
+                  <span className="block break-all font-mono text-xs text-foreground" title={`录入时间：${formatMachineCreatedDate(m.created_at)}`}>{m.address || "未登记 IP"}</span>
                   {displayTags.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{displayTags.slice(0, 3).map(tag => <Badge key={tag} variant="outline">{tag}</Badge>)}</div>}
                 </TableCell>
                 <TableCell className="whitespace-nowrap">

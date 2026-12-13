@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.172] — 2026-12-13
+
+### Fixed
+
+- **修复发布门禁中的 `host-security` 契约与回归测试**：
+  - 补全 `host-security/SKILL.md` 的必填章节与指标清单，并在 `inspect.sh` 无 `python3` POSIX `sh` 降级路径显式返回 `sec.runtime` 降级提示（`warning`）；
+  - 在 `backend/docs/CONFIGURATION.md` 补齐 `DOOPS_SEC_*_ROOT` / `DOOPS_SEC_ROOT_HOME` 测试路径覆盖变量文档；
+  - 补全 `CredentialPanel` 单测的 `@/lib/assets` stub、「机器资产」列表 `formatMachineCreatedDate` 悬浮提示，以及下线旧 `doweb` MCP 后的 3 处 Go 测试断言。
+
 ## [0.3.171] — 2026-12-13
 
 ### Fixed

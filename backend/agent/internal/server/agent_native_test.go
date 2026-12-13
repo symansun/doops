@@ -145,7 +145,7 @@ func TestSkillScopedBashApplyEvidenceRequiresCompletedBashAndPreservesFailure(t 
 			t.Fatalf("external or non-Core-MCP skill %q should allow audited Bash or plugin MCP apply evidence", skill)
 		}
 	}
-	for _, skill := range []string{"", "k8s", "image-build", "doweb", "dosql"} {
+	for _, skill := range []string{"", "k8s", "image-build", "dosql"} {
 		if !skillRequiresStructuredMutationMCP(skill) {
 			t.Fatalf("Core MCP capability skill %q must require structured MCP attestation", skill)
 		}

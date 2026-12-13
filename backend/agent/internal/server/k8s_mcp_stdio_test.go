@@ -27,8 +27,8 @@ func TestK8SMCPStdioExposesBoundedDomainTools(t *testing.T) {
 	}
 	result, _ := response["result"].(map[string]interface{})
 	tools, _ := result["tools"].([]interface{})
-	if len(tools) != 5 {
-		t.Fatalf("expected read, helm, web and kb tools, got %#v", tools)
+	if len(tools) != 3 {
+		t.Fatalf("expected read, helm and kb tools, got %#v", tools)
 	}
 	names := make([]string, 0, len(tools))
 	for _, value := range tools {
@@ -96,7 +96,7 @@ func TestK8SMCPStdioExposesBoundedDomainTools(t *testing.T) {
 			}
 		}
 	}
-	if strings.Join(names, ",") != "k8s_read,helm,web_read,web,kb_read" {
+	if strings.Join(names, ",") != "k8s_read,helm,kb_read" {
 		t.Fatalf("unexpected tools: %#v", names)
 	}
 }
@@ -118,7 +118,7 @@ func TestK8SMCPStdioHidesKubernetesToolsWhenAPIUnavailable(t *testing.T) {
 		tool, _ := value.(map[string]interface{})
 		names = append(names, tool["name"].(string))
 	}
-	if strings.Join(names, ",") != "web_read,web,kb_read" {
+	if strings.Join(names, ",") != "kb_read" {
 		t.Fatalf("unavailable Kubernetes target exposed Kubernetes tools: %#v", names)
 	}
 }
