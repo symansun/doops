@@ -29,10 +29,15 @@ func TestAskToolFailuresReachGatewayAudit(t *testing.T) {
 			{"bad", "mcp_doops_k8s_read", "failed", "mcp_error"},
 			{"other", "mcp_doops_web_read", "completed", ""},
 		}, nil},
-		{"rejected-correction-precedes-failure", "completed", "end_turn", "error", askToolFailed, []call{
+		{"trailing-exploratory-probe-after-success", "completed", "end_turn", "success", "", []call{
 			{"good", "mcp_doops_k8s_read", "completed", ""},
 			{"bad", "mcp_doops_k8s_read", "failed", "mcp_error"},
-		}, []string{"bad"}},
+		}, nil},
+		{"repeated-unrecovered-errors-deduped", "completed", "end_turn", "error", askToolFailed, []call{
+			{"k1", "mcp_doops_k8s_read", "failed", "mcp_tool_error"},
+			{"k2", "mcp_doops_k8s_read", "failed", "mcp_tool_error"},
+			{"k3", "mcp_doops_k8s_read", "failed", "mcp_tool_error"},
+		}, []string{"k1", "k2", "k3"}},
 		{"readonly-mcp-tool-error-recovered-by-retry", "completed", "end_turn", "success", "", []call{
 			{"bad", "mcp_doops_k8s_read", "failed", "mcp_tool_error"},
 			{"good", "mcp_doops_k8s_read", "completed", ""},

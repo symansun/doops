@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/user/doops/agent/api"
@@ -28,34 +29,60 @@ const (
 )
 
 // In interactive chat (non-apply; apply has its own strict mutation attestation
-// path), a tool call that fails during exploration or retry is recovered when a
-// later tool call in the same turn completes successfully — regardless of
-// whether the tool is read or write. The failed attempt remains visible in the
-// tool timeline and Gateway audit without falsely turning the whole completed
-// reply into a red "消息发送失败" error.
-// Policy-denied calls, timeouts, cancellations, and unrecovered failures (no
-// later successful tool call in the turn) stay failures.
-func correctedAskFailure(traces []doagentToolTrace, index int) bool {
-	failed := traces[index]
-	if failed.terminalSequence == 0 || failed.policyDenial != "" {
+// path), a tool call that fails during exploration or retry (e.g. a trailing
+// kubectl logs probe failing after 47 successful commands) must not falsely turn
+// a completed AI answer into a red "消息发送失败" error when at least one tool
+// call in the turn succeeded. The failed attempt remains visible in the tool
+// timeline and Gateway audit.
+// Policy-denied calls, timeouts, cancellations, and total-wipeout turns (zero
+// successful tool calls in the turn) stay failures.
+func hasSuccessfulAskTool(traces []doagentToolTrace) bool {
+	for _, trace := range traces {
+		if trace.Status != "completed" {
+			continue
+		}
+		var result struct {
+			IsError bool `json:"isError"`
+		}
+		if json.Unmarshal(trace.resultJSON, &result) != nil || !result.IsError {
+			return true // no parseable isError means success, as in the failure scan
+		}
+	}
+	return false
+}
+
+func exploratoryAskFailure(failed doagentToolTrace, hasAnySuccess bool) bool {
+	if !hasAnySuccess || failed.policyDenial != "" {
 		return false
 	}
 	switch failed.ErrorCode {
 	case "tool_timeout", "timeout", "tool_cancelled", "cancelled":
 		return false
 	}
-	for _, next := range traces[index+1:] {
-		if next.sequence <= failed.terminalSequence || next.Status != "completed" {
-			continue
+	return true
+}
+
+func formatDedupedFailureMessages(messages []string) string {
+	if len(messages) == 0 {
+		return ""
+	}
+	counts := make(map[string]int, len(messages))
+	order := make([]string, 0, len(messages))
+	for _, msg := range messages {
+		if counts[msg] == 0 {
+			order = append(order, msg)
 		}
-		var result struct {
-			IsError bool `json:"isError"`
-		}
-		if json.Unmarshal(next.resultJSON, &result) != nil || !result.IsError {
-			return true // no parseable isError means success, as in the failure scan
+		counts[msg]++
+	}
+	out := make([]string, 0, len(order))
+	for _, msg := range order {
+		if counts[msg] > 1 {
+			out = append(out, fmt.Sprintf("%s (×%d)", msg, counts[msg]))
+		} else {
+			out = append(out, msg)
 		}
 	}
-	return false
+	return strings.Join(out, "; ")
 }
 
 // The collector has received the matching turn_finished before this is called.
@@ -65,7 +92,8 @@ func (c *doagentToolTraceCollector) askFailureResponse(id interface{}) *api.JSON
 	var failures []map[string]interface{}
 	category := askToolFailed
 	traces := c.orderedTraces()
-	for i, trace := range traces {
+	hasAnySuccess := hasSuccessfulAskTool(traces)
+	for _, trace := range traces {
 		if trace.Status != "failed" {
 			var result struct {
 				IsError bool `json:"isError"`
@@ -74,7 +102,7 @@ func (c *doagentToolTraceCollector) askFailureResponse(id interface{}) *api.JSON
 				continue
 			}
 		}
-		if correctedAskFailure(traces, i) {
+		if exploratoryAskFailure(trace, hasAnySuccess) {
 			continue
 		}
 		code := trace.ErrorCode
@@ -121,7 +149,7 @@ func (c *doagentToolTraceCollector) askFailureResponse(id interface{}) *api.JSON
 	}
 	text := category
 	if len(messages) > 0 {
-		text += ": " + strings.Join(messages, "; ")
+		text += ": " + formatDedupedFailureMessages(messages)
 	}
 	fields := map[string]interface{}{"errorCode": category}
 	if len(failures) > 0 {

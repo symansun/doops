@@ -945,7 +945,7 @@ env = {
 print("## IP/端口连通性探测（" + name + "）")
 print("- 地址：" + addr + " · 类型：" + os_profile)
 print("- 结果：" + ("在线（开放端口 " + ports_str + "）" if ok else "不可达（" + ports_str + "）"))
-print("\n` + "```json" + `\n" + json.dumps(env, ensure_ascii=False) + "\n` + "```" + `")
+print("\n`+"```json"+`\n" + json.dumps(env, ensure_ascii=False) + "\n`+"```"+`")
 PYEOF`, string(addrJSON), string(nameJSON), string(osJSON), string(portsJSON))
 	return script
 }

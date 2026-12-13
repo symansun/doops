@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.150] — 2026-12-13
+
+### Fixed
+
+- **代码格式收口**：对 `backend/agent` 执行 `gofmt` 格式化，满足 Release CI 门禁。
+
 ## [0.3.149] — 2026-12-13
 
 ### Fixed
