@@ -154,7 +154,8 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
   const rawArea = params.get("area") ?? ""
   const rawTab = params.get("tab")
 
-  const deploySectionRaw = params.get("section") as DeploySection | null
+  const rawSection = params.get("section") ?? ""
+  const deploySectionRaw = rawSection as DeploySection
   const deploySection: DeploySection =
     deploySectionRaw && VALID_DEPLOY.has(deploySectionRaw) ? deploySectionRaw : "onboard"
 
@@ -170,6 +171,10 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
     rawTab && (VALID_TABS.has(rawTab) || PLUGIN_TAB_PATTERN.test(rawTab))
       ? (rawTab as TargetTab)
       : "overview"
+  if (view === "deploy" && rawSection === "workload") {
+    view = "console"
+    tab = "ask"
+  }
   let assetPage: AssetPage = { section: "machines" }
   let observabilityPage: ObservabilityPage = { section: "board" }
   let extensionPage: ExtensionPage = { section: "plugins" }

@@ -10,22 +10,18 @@ import { Badge, PageHeader, StatusBanner } from "./ui"
 const CicdGuide = dynamic(() => import("./cicd-guide").then((m) => m.CicdGuide), {
   loading: () => <div role="status" className="p-6 text-sm text-muted-foreground">正在加载 CI/CD 接入指引…</div>,
 })
-const WorkloadDeployPanel = dynamic(() => import("./workload-deploy-panel").then((m) => m.WorkloadDeployPanel), {
-  loading: () => <div role="status" className="p-6 text-sm text-muted-foreground">正在加载发布工作负载…</div>,
-})
 
 // The list lives in lib/console-views.ts because the header navigation renders
 // the same sections; the view only needs to know which ones require a target.
 
-export function DeployView({ section, onSection, session, target, kubernetesAvailable, sessionId, onEnterConsole, onOpenCredentials }: {
+export function DeployView({ section, session, target, sessionId, onEnterConsole }: {
   section: DeploySection
-  onSection: (section: DeploySection) => void
+  onSection?: (section: DeploySection) => void
   session: Session
   target: Target | null
   kubernetesAvailable?: boolean
   sessionId: string
   onEnterConsole: () => void
-  // Only passed for platform admins: where the target's modelProvider binding is configured.
   onOpenCredentials?: () => void
 }) {
   const isAdmin = sessionIsAdmin(session)
@@ -49,11 +45,6 @@ export function DeployView({ section, onSection, session, target, kubernetesAvai
       />
       {!isAdmin && (active === "upgrade" || active === "onboard") ? (
         <div className="p-4"><StatusBanner tone="warning">仅平台管理员可访问该页面。</StatusBanner></div>
-      ) : active === "workload" && kubernetesAvailable === false ? (
-        <div className="p-4"><StatusBanner tone="warning">当前目标没有可用的 Kubernetes 集群，无法通过 Helm 发布工作负载。</StatusBanner></div>
-      ) : active === "workload" && target ? (
-        <WorkloadDeployPanel key={`workload-${target.key}`} session={session} target={target}
-          onOpenCredentials={onOpenCredentials} onOpenUpgrade={isAdmin ? () => onSection("upgrade") : undefined} />
       ) : active === "upgrade" && target ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <AgentUpgradePanel key={target.key} session={session} target={target} sessionId={sessionId} />

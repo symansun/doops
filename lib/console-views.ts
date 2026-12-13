@@ -63,11 +63,10 @@ export const ASSET_LEDGER_SECTIONS: { id: AssetArea; label: string }[] = [
   { id: "clusters", label: "集群资产" },
   { id: "systems", label: "业务系统" },
 ]
-export type DeploySection = "workload" | "upgrade" | "onboard" | "cicd"
+export type DeploySection = "upgrade" | "onboard" | "cicd"
 
 // needsTarget entries stay disabled until a target is selected.
 export const DEPLOY_SECTIONS: { id: DeploySection; label: string; needsTarget: boolean }[] = [
-  { id: "workload", label: "发布应用", needsTarget: true },
   { id: "upgrade", label: "升级 Agent", needsTarget: true },
   { id: "onboard", label: "首次接入", needsTarget: false },
   { id: "cicd", label: "CI/CD 接入", needsTarget: false },
@@ -166,9 +165,8 @@ const NAV: ConsoleNavEntry[] = [
   { id: "resource-monitor", label: "机器资源", destination: { view: "observability", area: "monitor" } },
   { id: "platform-monitor", label: "Agent 连接与用量", admin: true, destination: { view: "observability", area: "board" } },
 
-  // Unified plugin center + workload delivery & platform governance (扩展与交付).
+  // Unified plugin center + CI/CD & platform governance (扩展与交付).
   { id: "plugin-center", label: "插件中心", destination: { view: "extensions", area: "plugins" } },
-  { id: "deploy-workload", label: "发布应用", needsTarget: true, destination: { view: "deploy", section: "workload" } },
   { id: "deploy-cicd", label: "CI/CD 接入", destination: { view: "deploy", section: "cicd" } },
   { id: "platform-admin", label: "平台管理", admin: true, destination: { view: "admin" } },
 ]
@@ -218,9 +216,8 @@ export const ALL_CONSOLE_NAV_ENTRIES: readonly ConsoleNavEntry[] = NAV
 // resolveConsoleNavItems from lib/plugins/resolver.ts.
 // The admin entries only decide what is shown; the Gateway still checks every
 // admin request.
-export function consoleNavEntries(isAdmin: boolean, kubernetesAvailable?: boolean): ConsoleNavEntry[] {
-  return NAV.filter(entry => (!entry.admin || isAdmin) &&
-    (kubernetesAvailable !== false || entry.id !== "deploy-workload"))
+export function consoleNavEntries(isAdmin: boolean, _kubernetesAvailable?: boolean): ConsoleNavEntry[] {
+  return NAV.filter(entry => !entry.admin || isAdmin)
 }
 
 // Always looks up labels against the complete catalog (never a plugin-filtered

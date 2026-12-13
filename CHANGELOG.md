@@ -6,6 +6,36 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.201] — 2026-12-14
+
+### Added
+
+- **信息中心视角重构「机器资产 → 机器详情」页（`<MachineDetailView>`）**：
+  - 顶栏收敛身份徽章（运行状态、虚拟机/物理机、核心资产、区域、OS 停服 EOL 风险提示）、一键复制管理 IP、统一中文化采集/在线时间，并将「SSH 终端 / 文件浏览 / AI 排查 / 立即巡检」置顶为高频主动作，低频配置收进「更多」菜单；
+  - 新增 4 列实时水位 KPI 卡（CPU + 负载 / 内存 / 存储进度条 + 活跃异常与 SSH 状态），并重组为 4 个主题页签：「概览与业务归属」（反向关联业务系统台账与网站入口、提升 K8s Node 与宿主机/虚拟机拓扑、结构化基础档案与标签芯片）、「监控与进程」（页内 6h/24h/7d 单机资源趋势图、Top 进程占比条、异常清单）、「连接与凭据」（受管 SSH 凭据与连通测试）、「巡检与审计」（近期巡检记录与单机操作审计）。
+- **AI 助手与终端统一「在线预览」能力（`<ServicePreviewDialog>`）**：
+  - 在「AI 助手」（`AgentUiPanel`）、「终端」（`TerminalPanel`）与 AI 分屏终端（`AgentTerminalPane`）顶栏新增统一的「在线预览」入口，复用 DoOps 授权隧道接口（`/api/tunnels/status`、`/api/tunnels/preview-grant`、`/api/tunnels/agent-token`），普通用户严格按 `UserCanUseTarget` 仅预览自身获授权 Agent 上的服务；
+  - 自动合并 `tunnel-agent` 实时发现的监听端口与 AI 对话、命令输出及交互终端（PTY 实时流，自动剥离 ANSI 颜色码并支持跨分片嗅探）中识别到的本地服务地址，支持一键「内嵌预览（iframe）」、内嵌地址栏路径跳转/刷新与「新窗口打开」，并在隧道未接入时提供单次展示的 Agent 接入令牌签发指引；
+  - `doops-agent` Helm Chart 新增可选 `tunnelPreview`（`gatewayUrl` / `agentTokenSecret` `secretKeyRef` / `backendAllow`）配置，零明文对接托管 `tunnel-agent`；AI 助手常用提示词新增「部署服务并在线预览」模板。
+- **代码安全只读工作台（`docodesec`）与仓库分支/版本报告交付**：
+  - 新增按需安装的 `docodesec` 只读工作台，支持查看目标绑定的脱敏报告、七项已知风险指标、整改组、问题明细与核销候选，支持下载 Markdown 与 JSON；
+  - 支持在应用看板选择授权仓库与分支发起固定版本报告核验，代码仓库列表新增「扫描报告」按分支/时间查看概览与漏洞清单；任务清单新增必填 `delivery_id` 与进行中版本任务查询能力。
+
+### Changed
+
+- **清理旧版静态「发布应用」表单入口（`WorkloadDeployPanel` / `DeploymentForm`）**：
+  - 从侧边栏与交付视图移除旧版表单式发布页面，统一收敛至「AI 助手」自然语言发布与「CI/CD 接入」。
+- **升级 Go 1.26.12 运行时与 Web 依赖安全基线**：
+  - 统一升级 Go 模块、CI/Release 流水线及基础构建镜像至 `Go 1.26.12`（`golang:1.26-alpine`），并将随机数生成切换为 `crypto/rand`；升级 Web 核心依赖（`next ^16.5.1`、`katex ^0.18.2`、`ws ^8.23.0`、`postcss ^8.5.23` 及传递依赖安全覆盖）。
+
+### Security
+
+- **收紧普通用户多处权限与隔离边界**：
+  - 后端 `/v1/monitor/alert-governance` 补齐按管理员/目标授权/创建人维度的读写隔离与防越权删除校验；
+  - 后端 `GET /v1/assets/images`（`listImageDiscoverySchedules`）按授权目标裁剪 `Targets`、校验零授权用户并脱敏 `CreatedBy`；
+  - 后端 `POST /v1/monitor/runs` 传 `schedule_id` 前校验计划可见性，防止普通用户探测隐藏定时任务的提示词与命令；
+  - 后端 `POST /v1/assets/machines`（非管理员 `update`）不再回显 `login_accounts` 且校验 `host_asset_id` 宿主机授权；`GET /v1/platform-monitor` 对非管理员脱敏连接事件 `Remote` 地址。
+
 ## [0.3.200] — 2026-12-14
 
 ### Changed

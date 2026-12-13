@@ -958,7 +958,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   function blockMissingOnlineTarget(destination: ConsoleNavEntry["destination"]): boolean {
     if (
       destination.view === "deploy" &&
-      (destination.section === "workload" || destination.section === "upgrade") &&
+      destination.section === "upgrade" &&
       !onlineSelected
     ) {
       setNeedsTarget(true)
@@ -1138,12 +1138,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       setAssetOrigin(null)
     }
     if (next === "deploy" && view !== "deploy") {
-      const canWorkload = Boolean(onlineSelected) && canNavigateDestination(
-        { view: "deploy", section: "workload" },
-        pluginState,
-        { kubernetesAvailable: selected?.kubernetes_available, isAdmin },
-      ).ok
-      setDeploySection(canWorkload ? "workload" : (isAdmin ? "onboard" : "cicd"))
+      setDeploySection(isAdmin ? "onboard" : "cicd")
     }
     setError("")
     setNeedsTarget(false)
@@ -1384,11 +1379,10 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           initialView: "managed",
           focusType: "modelProvider",
           returnTo: {
-            view: "deploy",
-            tab,
-            deploySection: "workload",
-            label: "返回发布工作负载",
-            description: "完成模型或仓库凭据绑定并激活后，可返回发布页面继续操作。",
+            view: "console",
+            tab: "ask",
+            label: "返回 AI 助手",
+            description: "完成模型或仓库凭据绑定并激活后，可返回 AI 助手继续操作。",
           },
         })
       }
@@ -1449,7 +1443,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     (view === "catalog" && catalogKind === "credentials") || (view === "console" && tab === "credentials")
   const isTargetScopedView =
     view === "console" ||
-    (view === "deploy" && (deploySection === "workload" || deploySection === "upgrade"))
+    (view === "deploy" && deploySection === "upgrade")
   const showHeaderSession =
     view === "console" &&
     Boolean(onlineSelected) &&
@@ -1838,7 +1832,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             setCredentialLaunch(null)
             if (targetRoute.view === "deploy") {
               openView("deploy")
-              setDeploySection(targetRoute.deploySection ?? "workload")
+              setDeploySection(targetRoute.deploySection ?? "cicd")
             } else if (targetRoute.view === "catalog") {
               openView("catalog")
               setCatalogKind(targetRoute.catalogKind ?? "repository")
@@ -1899,6 +1893,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                 <>
                   <ResourceCatalogPanel
                     key={JSON.stringify([consoleScopeKey(session), catalogKind])}
+                    session={session}
                     kind={catalogKind}
                     targets={directory}
                     selectedTarget={onlineSelected}
