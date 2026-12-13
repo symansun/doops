@@ -38,6 +38,7 @@ import {
 } from "@/lib/monitor-engine"
 import {
   buildUnifiedMachineRows,
+  classifyMachineHealth,
   filterDisplayMachineTags,
   summarizeMachineResources,
   type RegisteredMachineSummary,
@@ -1091,7 +1092,19 @@ export function SystemResourceMonitor({
                     {pagedRows.items.map((row) => {
                       const r = row.snapshot
                       const isExpanded = Boolean(r && expandedKey === row.rowKey)
-                      const st = r ? describeMonitorStatus(!r.online ? "offline" : r.status) : null
+                      const health = r ? classifyMachineHealth(r) : null
+                      const st =
+                        r && health
+                          ? describeMonitorStatus(
+                              !r.online
+                                ? "offline"
+                                : health.bucket === "critical"
+                                  ? "critical"
+                                  : health.bucket === "warning"
+                                    ? "warning"
+                                    : "pass",
+                            )
+                          : null
                       const isInactive = row.lifecycle.bucket === "inactive"
                       const displayTags = filterDisplayMachineTags(row.tags)
                       const canInlineSsh =
@@ -1226,8 +1239,18 @@ export function SystemResourceMonitor({
                                         {row.connectivity.bucket === "reachable" ? "TCP 连通" : "网络不通"}
                                       </Badge>
                                     ) : row.connectivity.bucket === "unreachable" ? (
-                                      <Badge variant={row.connectivity.label === "认证失败" ? "warning" : "danger"}>
-                                        {row.connectivity.label === "认证失败" ? "SSH 认证失败" : "SSH 不通"}
+                                      <Badge
+                                        variant={
+                                          row.connectivity.label === "认证失败" || row.connectivity.label === "采集异常"
+                                            ? "warning"
+                                            : "danger"
+                                        }
+                                      >
+                                        {row.connectivity.label === "认证失败"
+                                          ? "SSH 认证失败"
+                                          : row.connectivity.label === "采集异常"
+                                            ? "SSH 采集异常"
+                                            : "SSH 不通"}
                                       </Badge>
                                     ) : (
                                       <Badge variant={st.variant}>{st.label}</Badge>
@@ -1249,7 +1272,7 @@ export function SystemResourceMonitor({
                                     >
                                       {row.connectivity.subLabel}
                                     </div>
-                                  ) : r.online && (r.status === "warning" || r.status === "critical" || r.status === "error") ? (
+                                  ) : r.online && health && (health.bucket === "warning" || health.bucket === "critical") ? (
                                     <div
                                       className="mt-1 max-w-52 truncate text-2xs text-muted-foreground"
                                       title={formatResourceSnapshotAttentionTooltip(r)}

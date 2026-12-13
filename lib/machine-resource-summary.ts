@@ -87,6 +87,53 @@ export function isHealthySnapshotStatus(status?: string | null): boolean {
   return s === "pass" || s === "ok" || s === "healthy"
 }
 
+/**
+ * Returns true when an online warning snapshot contains only non-actionable advisory notes
+ * (for example CentOS 7 POSIX sh fallback that still collected valid CPU/memory/disk metrics,
+ * or container overlay mount-dedup notices when disk usage is below threshold).
+ * Never treats snapshots with high CPU/memory/disk (>=80%) as advisory-only.
+ */
+export function isAdvisoryOnlyWarningSnapshot(
+  snapshot: Pick<
+    MonitorResourceSnapshot,
+    "online" | "status" | "cpu_percent" | "memory_percent" | "disk_percent" | "issues"
+  > | null | undefined,
+): boolean {
+  if (!snapshot || !snapshot.online || snapshot.status !== "warning") {
+    return false
+  }
+  const cpu = snapshot.cpu_percent ?? null
+  const mem = snapshot.memory_percent ?? null
+  const disk = snapshot.disk_percent ?? null
+  if ((cpu != null && cpu >= 80) || (mem != null && mem >= 80) || (disk != null && disk >= 80)) {
+    return false
+  }
+  const issues = snapshot.issues ?? []
+  if (issues.length === 0) {
+    return false
+  }
+  const hasCoreMetrics = cpu != null || mem != null || disk != null
+  return issues.every((issue) => {
+    const id = (issue.id || "").trim().toLowerCase()
+    const value = (issue.value || "").trim().toLowerCase()
+    const detail = (issue.detail || "").trim()
+    if (id === "runtime.python3" && value === "posix_fallback" && hasCoreMetrics) {
+      return true
+    }
+    if (id === "host.disk_dedup") {
+      return true
+    }
+    if (
+      id === "host.disk" &&
+      (disk == null || disk < 80) &&
+      (detail.includes("近似去重") || detail.includes("无法证明为同一底层设备"))
+    ) {
+      return true
+    }
+    return false
+  })
+}
+
 export type MachineHealthBucket = "healthy" | "warning" | "critical" | "unsampled"
 
 export interface MachineHealthStatus {
@@ -115,11 +162,11 @@ export function classifyMachineHealth(snapshot: MonitorResourceSnapshot | null |
     return { bucket: "critical", label: "异常", variant: "danger" }
   }
   if (
-    snapshot.status === "warning" ||
     snapshot.stale ||
     (cpu != null && cpu >= 80) ||
     (mem != null && mem >= 80) ||
-    (disk != null && disk >= 80)
+    (disk != null && disk >= 80) ||
+    (snapshot.status === "warning" && !isAdvisoryOnlyWarningSnapshot(snapshot))
   ) {
     return { bucket: "warning", label: snapshot.stale ? "数据陈旧" : "告警", variant: "warning" }
   }
@@ -333,13 +380,39 @@ export function classifyMachineConnectivity(
         openPorts,
       }
     }
-    if (reach === "auth_failed" || reason === "auth_failed") {
+    const diagText = [
+      snapshot.issue_summary || "",
+      ...(snapshot.issues ?? []).map((iss) => iss.detail || ""),
+    ]
+      .join(" ")
+      .toLowerCase()
+    const isAuthFailure =
+      reach === "auth_failed" ||
+      reason === "auth_failed" ||
+      /unable to authenticate|unexpected message type 51|authentication failed|permission denied|no supported methods remain/.test(
+        diagText,
+      )
+    if (isAuthFailure) {
       return {
         bucket: "unreachable",
         mode: "ssh",
         label: "认证失败",
         subLabel: "SSH 账号/密码不匹配",
         variant: "danger",
+        openPorts,
+      }
+    }
+    const isNetworkError =
+      /dial tcp|i\/o timeout|connection refused|no route to host|network is unreachable|host is unreachable|ssh connect/.test(
+        diagText,
+      )
+    if (reason === "ssh_skill_script_failed" && !isNetworkError) {
+      return {
+        bucket: "unreachable",
+        mode: "ssh",
+        label: "采集异常",
+        subLabel: "SSH 终端不支持标准脚本采集",
+        variant: "warning",
         openPorts,
       }
     }
@@ -626,9 +699,10 @@ export function summarizeMachineResources(
     const baseId = canonicalMachineSnapshotId(r.asset_id)
     const isInactive = inactiveMachineIds.has(baseId) || classifyMachineLifecycle(r.tags).bucket === "inactive"
     if (!isInactive) {
-      if (!r.online || r.status === "offline" || r.status === "critical" || r.status === "error") {
+      const health = classifyMachineHealth(r)
+      if (health.bucket === "critical") {
         criticalOrOfflineCount++
-      } else if (r.status === "warning") {
+      } else if (health.bucket === "warning") {
         warningCount++
       } else {
         healthyCount++
@@ -700,9 +774,10 @@ function rowSeverityRank(row: UnifiedMachineRow): number {
     return 9
   }
   if (row.snapshot) {
-    if (!row.snapshot.online || row.snapshot.status === "critical" || row.snapshot.status === "error") return 0
-    if (row.snapshot.status === "warning") return 1
-    if (row.snapshot.stale) return 2
+    const health = classifyMachineHealth(row.snapshot)
+    if (row.snapshot.online && health.bucket === "critical") return 0
+    if (!row.snapshot.online || row.snapshot.status === "offline") return 1
+    if (health.bucket === "warning") return 2
     return 3
   }
   return 4
@@ -742,7 +817,7 @@ export function buildUnifiedMachineRows(
     const viaSSH = snapshot ? isSSHCollectedSnapshot(snapshot) && !viaTCP : hasSshCredential
     const attention =
       lifecycle.bucket !== "inactive" && Boolean(snapshot)
-        ? !snapshot!.online || Boolean(snapshot!.stale) || !isHealthySnapshotStatus(snapshot!.status)
+        ? classifyMachineHealth(snapshot).bucket !== "healthy"
         : false
     const unsampledReason = snapshot
       ? ""
@@ -807,7 +882,7 @@ export function buildUnifiedMachineRows(
       hasSshCredential: false,
       attention:
         lifecycle.bucket !== "inactive"
-          ? !snapshot.online || Boolean(snapshot.stale) || !isHealthySnapshotStatus(snapshot.status)
+          ? classifyMachineHealth(snapshot).bucket !== "healthy"
           : false,
       unsampledReason: "",
       lifecycle,

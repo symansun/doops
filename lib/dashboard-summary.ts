@@ -347,8 +347,27 @@ function hasElevatedResourceMetrics(snap: {
  * primary text.
  */
 export function formatResourceSnapshotAttentionDetail(snap: MonitorResourceSnapshot): string {
-  const formatted = snap.issues?.length
-    ? formatMonitorIssuesForDisplay(snap.issues, { diskPercent: snap.disk_percent })
+  const issues = snap.issues ?? []
+  const onlyPosixFallbackIssue =
+    issues.length > 0 &&
+    issues.every(
+      (iss) =>
+        (iss.id || "").trim().toLowerCase() === "runtime.python3" &&
+        (iss.value || "").trim().toLowerCase() === "posix_fallback",
+    )
+  if (onlyPosixFallbackIssue && hasElevatedResourceMetrics(snap)) {
+    const elevated: string[] = []
+    if (snap.cpu_percent != null && snap.cpu_percent >= 80) elevated.push(`CPU ${snap.cpu_percent.toFixed(1)}%`)
+    if (snap.memory_percent != null && snap.memory_percent >= 80) elevated.push(`内存 ${snap.memory_percent.toFixed(1)}%`)
+    if (snap.disk_percent != null && snap.disk_percent >= 80) elevated.push(`磁盘 ${snap.disk_percent.toFixed(1)}%`)
+    const isCritical =
+      (snap.cpu_percent != null && snap.cpu_percent >= 90) ||
+      (snap.memory_percent != null && snap.memory_percent >= 90) ||
+      (snap.disk_percent != null && snap.disk_percent >= 90)
+    return `${isCritical ? "资源告急" : "资源偏高"} · ${elevated.join(" · ")}`
+  }
+  const formatted = issues.length
+    ? formatMonitorIssuesForDisplay(issues, { diskPercent: snap.disk_percent })
     : null
   if (formatted) return formatted.summary
   if (snap.issue_summary && snap.issue_summary.trim()) {
