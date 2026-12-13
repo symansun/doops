@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.173] — 2026-12-13
+
+### Fixed
+
+- 将 `lib/tunnels.test.mjs` 登记到 `package.json` 的 `test:console` 入口，修复 `test_test_entrypoints_contract.py` 发布门禁校验。
+
 ## [0.3.172] — 2026-12-13
 
 ### Fixed
