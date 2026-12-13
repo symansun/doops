@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net"
 	"sort"
 	"strings"
 	"sync"
@@ -547,6 +548,10 @@ func (h *GatewayHub) runSSHMachineSkillInspection(
 		},
 	}
 
+	if probeOS := nonSSHMachineProbeOS(m, sk.Slug); probeOS != "" {
+		return runNonSSHMachineTCPProbe(ctx, auth, h, m, runID, sk, multi, started, item, probeOS)
+	}
+
 	entrypoint := sk.Entrypoint
 	if entrypoint == "" {
 		entrypoint = findSkillExecutableScript(sk)
@@ -823,4 +828,183 @@ func extractMachineHardwareSpecPatches(run monitorRunRecord, items []monitorRunI
 		out = append(out, *byAsset[id])
 	}
 	return out
+}
+
+// nonSSHMachineProbeOS returns a non-empty OS profile when the machine should be
+// inspected via zero-credential relay TCP/IP reachability probing instead of Linux SSH.
+// Applies to inspect-host for Windows, network devices, Solaris, or unknown-OS machines
+// without an SSH credential.
+func nonSSHMachineProbeOS(m inventoryMachine, skillSlug string) string {
+	if strings.TrimSpace(skillSlug) != "inspect-host" {
+		return ""
+	}
+	hasLinuxTag := false
+	for _, rawTag := range m.Tags {
+		t := strings.ToLower(strings.TrimSpace(rawTag))
+		switch t {
+		case "os=windows", "windows":
+			return "windows"
+		case "os=network-device", "network-device":
+			return "network-device"
+		case "os=solaris", "solaris":
+			return "solaris"
+		case "os=linux", "linux":
+			hasLinuxTag = true
+		case "os=unknown":
+			if m.SSHCredential == nil {
+				return "unknown"
+			}
+		}
+	}
+	if !hasLinuxTag && m.SSHCredential == nil {
+		return "unknown"
+	}
+	return ""
+}
+
+func probePortsForNonSSHOS(probeOS string) []int {
+	switch probeOS {
+	case "windows":
+		return []int{3389, 445, 5985, 80, 443, 3306, 1433, 8080}
+	case "network-device":
+		return []int{443, 80, 22, 8443, 9443, 161}
+	case "solaris":
+		return []int{22, 1521, 80, 443}
+	default:
+		return []int{3389, 445, 22, 80, 443, 8080, 3306, 1521, 1433}
+	}
+}
+
+func isSafeProbeAddress(addr string) bool {
+	addr = strings.TrimSpace(addr)
+	if addr == "" || len(addr) > 253 {
+		return false
+	}
+	if net.ParseIP(addr) != nil {
+		return true
+	}
+	for _, r := range addr {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func buildTCPReachabilityProbeCommand(address, machineName, probeOS string, ports []int) string {
+	portsJSON, _ := json.Marshal(ports)
+	addrJSON, _ := json.Marshal(strings.TrimSpace(address))
+	nameJSON, _ := json.Marshal(strings.TrimSpace(machineName))
+	osJSON, _ := json.Marshal(strings.TrimSpace(probeOS))
+	script := fmt.Sprintf(`python3 - << 'PYEOF'
+import json, socket, time
+addr = %s
+name = %s
+os_profile = %s
+ports = %s
+open_ports = []
+latencies = []
+for p in ports:
+    t0 = time.time()
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(1.5)
+    try:
+        if s.connect_ex((addr, p)) == 0:
+            open_ports.append(p)
+            latencies.append(round((time.time() - t0) * 1000.0, 2))
+    except Exception:
+        pass
+    finally:
+        s.close()
+ok = len(open_ports) > 0
+min_ms = min(latencies) if latencies else 0.0
+ports_str = ",".join(str(p) for p in open_ports) if ok else "无开放端口响应"
+status = "pass" if ok else "critical"
+detail = f"经中转 Agent TCP 探测 {addr}（{os_profile}），开放端口：{ports_str}" + (f"，最低建连耗时 {min_ms}ms" if ok else f"（已探测端口 {','.join(str(p) for p in ports)} 均无响应）")
+env = {
+    "schema": "doops.inspect/v1",
+    "skill": "inspect-host",
+    "summary": f"{name} ({addr}) TCP 探活{'在线' if ok else '不可达'}：{ports_str}",
+    "status": status,
+    "os_info": os_profile,
+    "checks": [{
+        "id": "host.reachability",
+        "name": f"IP/端口连通性探测 ({os_profile})",
+        "category": "availability",
+        "status": status,
+        "value": ports_str if ok else "不可达",
+        "detail": detail,
+    }],
+    "series": [
+        {"metric": "response_time_ms", "value": min_ms, "unit": "ms"},
+        {"metric": "error_rate", "value": 0.0 if ok else 100.0, "unit": "percent"},
+    ],
+    "open_ports": open_ports,
+}
+print("## IP/端口连通性探测（" + name + "）")
+print("- 地址：" + addr + " · 类型：" + os_profile)
+print("- 结果：" + ("在线（开放端口 " + ports_str + "）" if ok else "不可达（" + ports_str + "）"))
+print("\n` + "```json" + `\n" + json.dumps(env, ensure_ascii=False) + "\n` + "```" + `")
+PYEOF`, string(addrJSON), string(nameJSON), string(osJSON), string(portsJSON))
+	return script
+}
+
+func runNonSSHMachineTCPProbe(
+	ctx context.Context,
+	auth TokenAuth,
+	h *GatewayHub,
+	m inventoryMachine,
+	runID string,
+	sk platformSkillRecord,
+	multi bool,
+	started time.Time,
+	item monitorRunItemRecord,
+	probeOS string,
+) monitorRunItemRecord {
+	item.CollectorMethod = "tcp_reachability_probe"
+	item.Evidence["probe_mode"] = "tcp_reachability"
+	item.Evidence["probe_os"] = probeOS
+	addr := strings.TrimSpace(m.Address)
+	if !isSafeProbeAddress(addr) {
+		item.FinishedAtMs = time.Now().UnixMilli()
+		item.DurationMs = time.Since(started).Milliseconds()
+		item.Status = "error"
+		item.Reason = "invalid_machine_address"
+		item.Checks = []api.MonitorInspectCheck{{
+			ID: "host.reachability", Name: "IP/端口连通性探测", Category: "availability",
+			Status: "critical", Value: "地址无效",
+			Detail: fmt.Sprintf("机器 %s 的管理地址 %q 非合法 IP/主机名，已拒绝执行探测", m.Name, addr),
+		}}
+		return item
+	}
+	ports := probePortsForNonSSHOS(probeOS)
+	cmd := buildTCPReachabilityProbeCommand(addr, m.Name, probeOS, ports)
+
+	callCtx, cancel := context.WithTimeout(contextWithInternalAuditAuth(ctx, auth), 30*time.Second)
+	defer cancel()
+	rawOut, callErr := h.runMonitorTool(callCtx, &item, "doops_shell", map[string]any{
+		"session_id": "tcp-mon-" + runID + "-" + randomHex(4),
+		"command":    cmd,
+	}, "")
+	item.FinishedAtMs = time.Now().UnixMilli()
+	item.DurationMs = time.Since(started).Milliseconds()
+	cleaned := stripShellCompletionSuffix(rawOut)
+	parsed := extractInspectionArtifact(cleaned, item.AssetName, "availability")
+	item.ArtifactFormat = parsed.Format
+	item.ArtifactMarkdown = parsed.Markdown
+	item.ArtifactJSON = parsed.JSON
+	item.RawOutput = parsed.Raw
+	item.Checks = parsed.Checks
+	item.Status = parsed.Status
+	if callErr != nil {
+		item.Status = "critical"
+		item.Reason = "tcp_reachability_probe_failed"
+		item.Checks = []api.MonitorInspectCheck{{
+			ID: "host.reachability", Name: "IP/端口连通性探测", Category: "availability",
+			Status: "critical", Value: "探测执行失败",
+			Detail: trimTail(sanitizeSecretText(callErr.Error()), 240),
+		}}
+	}
+	return item
 }

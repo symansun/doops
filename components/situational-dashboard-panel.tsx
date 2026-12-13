@@ -8,7 +8,6 @@ import {
   buildRunReportCSV,
   fetchMonitorRunDetail,
   formatRateBytes,
-  type MonitorOverviewData,
   type MonitorResourceSnapshot,
   type MonitorRunDetailData,
 } from "@/lib/monitor-engine"
@@ -22,14 +21,6 @@ import {
 import { ActivityIcon, RefreshIcon, SparkIcon } from "./icons"
 import { AssetTopologyPanel } from "./asset-topology-panel"
 import {
-  HolographicCore3D,
-  LayeredArchitecture3D,
-  TiltCard3D,
-  type ArchLink3D,
-  type ArchNode3D,
-  type CoreNode3D,
-} from "./viz-3d"
-import {
   Badge,
   Button,
   Card,
@@ -42,9 +33,21 @@ import {
   Select,
   Stack,
   StatusBanner,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
 } from "./ui"
 
-type SituationTab = "dashboard" | "topology"
+interface BusinessWebsiteRow {
+  name: string
+  url?: string
+  entry_url?: string
+  environment?: string
+  bound_target?: string
+}
 
 interface BusinessDeploymentRow {
   cluster: string
@@ -60,7 +63,8 @@ interface BusinessSystemRow {
   name: string
   owner: string
   active: boolean
-  deployments: BusinessDeploymentRow[]
+  deployments?: BusinessDeploymentRow[]
+  websites?: BusinessWebsiteRow[]
 }
 
 interface ClusterRow {
@@ -82,7 +86,14 @@ interface MachineRow {
   disk_gib?: number | null
   cluster?: string
   instance?: string
+  target_status?: string
   tags?: string[]
+  ssh_credential?: {
+    credential_id?: string
+    credential_name?: string
+    username?: string
+    ssh_port?: number
+  } | null
 }
 
 const REPORT_SECTIONS: { key: ReportSectionKey; label: string }[] = [
@@ -120,16 +131,34 @@ function priorityVariant(p: "P0" | "P1" | "P2" | "P3"): "danger" | "warning" | "
   return "outline"
 }
 
-function toNodeStatus(st?: string): "ok" | "warning" | "critical" {
-  if (st === "critical" || st === "error" || st === "offline") return "critical"
-  if (st === "warning" || st === "partial") return "warning"
-  return "ok"
+function hasTag(m: MachineRow, tag: string): boolean {
+  return (m.tags ?? []).some((t) => t.toLowerCase() === tag.toLowerCase())
 }
 
-function worstStatus(list: ("ok" | "warning" | "critical")[]): "ok" | "warning" | "critical" {
-  if (list.includes("critical")) return "critical"
-  if (list.includes("warning")) return "warning"
-  return "ok"
+function isKeyAsset(m: MachineRow): boolean {
+  return hasTag(m, "重点资产") || hasTag(m, "tier=core")
+}
+
+function isInactiveMachine(m: MachineRow): boolean {
+  return hasTag(m, "inactive")
+}
+
+function getTagValue(m: MachineRow, prefix: string): string {
+  const hit = (m.tags ?? []).find((t) => t.toLowerCase().startsWith(prefix.toLowerCase()))
+  return hit ? hit.slice(prefix.length) : ""
+}
+
+function osLabel(m: MachineRow): string {
+  const v = getTagValue(m, "os=")
+  if (v === "linux") return "Linux"
+  if (v === "windows") return "Windows"
+  if (v === "network-device") return "网络设备"
+  if (v === "solaris") return "Solaris"
+  return "未标注"
+}
+
+function normalizeUrl(raw?: string): string {
+  return (raw || "").trim().toLowerCase().replace(/\/+$/, "")
 }
 
 export function SituationalDashboardPanel({
@@ -160,18 +189,20 @@ export function SituationalDashboardPanel({
     if (controlledSubTab === undefined) setInternalSubTab(next)
     onSubTabChange?.(next)
   }
+
   const [latestDetail, setLatestDetail] = useState<MonitorRunDetailData | null>(null)
+  const [webRunDetail, setWebRunDetail] = useState<MonitorRunDetailData | null>(null)
   const [systems, setSystems] = useState<BusinessSystemRow[]>([])
   const [clusters, setClusters] = useState<ClusterRow[]>([])
   const [machines, setMachines] = useState<MachineRow[]>([])
   const [assetsLoading, setAssetsLoading] = useState(true)
   const [revision, setRevision] = useState(0)
-  const [selectedNodeId, setSelectedNodeId] = useState<string>("")
-  const [onlyAnomalies, setOnlyAnomalies] = useState(false)
+  const [matrixMode, setMatrixMode] = useState<"groups" | "core">("groups")
+  const [coreOnlyAbnormal, setCoreOnlyAbnormal] = useState(false)
 
   // Custom report drawer
   const [reportOpen, setReportOpen] = useState(false)
-  const [reportTitle, setReportTitle] = useState("DoOps 业务→集群→机器综合态势与监控报告")
+  const [reportTitle, setReportTitle] = useState("DoOps 业务态势与重点资产巡检报告")
   const [reportPeriod, setReportPeriod] = useState<"24h" | "7d" | "30d">("7d")
   const [reportSections, setReportSections] = useState<ReportSectionKey[]>([
     "topology_coverage",
@@ -216,7 +247,18 @@ export function SituationalDashboardPanel({
     return () => ctrl.abort()
   }, [session, clusterFilter, revision])
 
-  const latestRunId = overview?.recent_runs?.[0]?.id ?? ""
+  const resources = useMemo(() => overview?.resources ?? [], [overview])
+  const recentRuns = overview?.recent_runs ?? []
+  const latestRun = recentRuns[0] ?? null
+  const latestRunId = latestRun?.id ?? ""
+  const latestWebRunId = useMemo(
+    () =>
+      resources.find((r) => r.asset_kind === "app" && r.run_id)?.run_id ??
+      recentRuns.find((r) => (r.skills ?? []).some((sk) => sk.includes("web")))?.id ??
+      "",
+    [resources, recentRuns],
+  )
+
   useEffect(() => {
     if (!latestRunId) {
       setLatestDetail(null)
@@ -233,466 +275,261 @@ export function SituationalDashboardPanel({
     return () => ctrl.abort()
   }, [session, latestRunId])
 
+  useEffect(() => {
+    if (!latestWebRunId) {
+      setWebRunDetail(null)
+      return
+    }
+    if (latestWebRunId === latestRunId && latestDetail) {
+      setWebRunDetail(latestDetail)
+      return
+    }
+    const ctrl = new AbortController()
+    fetchMonitorRunDetail(session, latestWebRunId, ctrl.signal)
+      .then((det) => {
+        if (!ctrl.signal.aborted) setWebRunDetail(det)
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setWebRunDetail(null)
+      })
+    return () => ctrl.abort()
+  }, [session, latestWebRunId, latestRunId, latestDetail])
+
   const loading = overviewLoading || assetsLoading
   const error = overviewError
-
-  const resources = overview?.resources ?? []
-  const onlineTargetSet = useMemo(
-    () => new Set(targets.filter((t) => t.status !== "offline").map((t) => `${t.cluster}/${t.instance}`)),
-    [targets],
-  )
-
-  // Dynamically assemble Business -> Workload/App/DB -> Cluster -> Machine 3D nodes strictly from live API responses.
-  const archNodes: ArchNode3D[] = useMemo(() => {
-    const out: ArchNode3D[] = []
-    const resByAsset = new Map<string, MonitorResourceSnapshot>()
-    const resByTarget = new Map<string, MonitorResourceSnapshot[]>()
-    for (const r of resources) {
-      resByAsset.set(r.asset_id, r)
-      const tk = `${r.cluster}/${r.instance}`
-      const arr = resByTarget.get(tk) ?? []
-      arr.push(r)
-      resByTarget.set(tk, arr)
-    }
-
-    // L4: Business Systems (strictly from /v1/assets/systems)
-    const activeSystems = systems.filter((sys) => sys.active !== false)
-    for (const sys of activeSystems.slice(0, 10)) {
-      const deps = sys.deployments ?? []
-      const linkedStatuses: ("ok" | "warning" | "critical")[] = []
-      for (const d of deps) {
-        const tk = `${d.cluster}/${d.instance}`
-        if (!onlineTargetSet.has(tk)) linkedStatuses.push("warning")
-        for (const r of resByTarget.get(tk) ?? []) {
-          linkedStatuses.push(toNodeStatus(r.status))
-        }
-      }
-      const firstDep = deps[0]
-      const appNames = [...new Set(deps.map((d) => d.application).filter(Boolean))]
-      const dbNames = [...new Set(deps.map((d) => d.database).filter(Boolean))]
-      out.push({
-        id: `sys:${sys.asset_id}`,
-        layer: "business",
-        title: sys.name,
-        subtitle: `${sys.asset_id} · ${sys.owner || "未指定负责人"}`,
-        metricLine: deps.length
-          ? `${deps.length} 处部署 · ${appNames.length} 应用${dbNames.length ? ` · ${dbNames.length} 库` : ""}`
-          : "已登记 · 尚未绑定部署",
-        status: linkedStatuses.length ? worstStatus(linkedStatuses) : "ok",
-        cluster: firstDep?.cluster,
-        instance: firstDep?.instance,
-        impactNote: deps.length
-          ? `部署在 ${deps.map((d) => `${d.cluster}/${d.instance}(${d.namespace})`).join("、")}${dbNames.length ? `，依赖数据库：${dbNames.join("、")}` : ""}`
-          : "尚未配置集群部署与数据库依赖，可在「业务系统」中补录。",
-      })
-    }
-
-    // L3: Applications, Containers & Databases (from real monitor snapshots + deployed apps)
-    const appAndDbSnapshots = resources.filter(
-      (r) => r.asset_kind === "app" || r.asset_kind === "database" || r.asset_kind === "container",
-    )
-    const seenAppIds = new Set<string>()
-    for (const r of appAndDbSnapshots.slice(0, 8)) {
-      seenAppIds.add(r.asset_id)
-      const dbStats = (r.details as Record<string, unknown> | undefined)?.db_stats as Record<string, number> | undefined
-      const metricLine =
-        r.asset_kind === "app"
-          ? `延迟 ${r.response_time_ms != null ? `${r.response_time_ms.toFixed(1)}ms` : "—"}${r.requests_per_sec != null ? ` · ${r.requests_per_sec.toFixed(0)} req/s` : ""}${r.error_rate != null ? ` · 错误 ${r.error_rate}%` : ""}`
-          : r.asset_kind === "database"
-            ? dbStats
-              ? `连接 ${dbStats.connections}/${dbStats.max_connections} · ${dbStats.tps} TPS · 锁等待 ${dbStats.lock_waits}`
-              : `TCP 建连 ${r.response_time_ms != null ? `${r.response_time_ms.toFixed(1)}ms` : "—"} · 错误 ${r.error_rate ?? 0}%`
-            : `CPU ${r.cpu_percent != null ? `${r.cpu_percent.toFixed(1)}%` : "—"} · 内存 ${r.memory_percent != null ? `${r.memory_percent.toFixed(1)}%` : "—"}`
-      out.push({
-        id: `app:${r.asset_id}`,
-        layer: "app",
-        title: r.asset_name || r.asset_id,
-        subtitle: `${r.cluster}/${r.instance} · ${r.asset_kind}`,
-        metricLine,
-        status: toNodeStatus(r.status),
-        cluster: r.cluster,
-        instance: r.instance,
-        assetId: r.asset_id,
-        impactNote: `由 ${r.cluster}/${r.instance} 经 ${r.collector_method} 实采（状态 ${r.status}），最近更新 ${fmtClock(r.collected_at_ms)}`,
-      })
-    }
-    if (out.filter((n) => n.layer === "app").length === 0) {
-      for (const sys of activeSystems) {
-        for (const d of sys.deployments ?? []) {
-          const key = `${d.namespace}/${d.application}`
-          if (!d.application || seenAppIds.has(key) || out.filter((n) => n.layer === "app").length >= 6) continue
-          seenAppIds.add(key)
-          out.push({
-            id: `app:${key}`,
-            layer: "app",
-            title: d.application,
-            subtitle: `${d.cluster}/${d.instance} · ns:${d.namespace}`,
-            metricLine: d.database ? `依赖库 ${d.database} · 待 HTTP 探活` : "业务系统已登记 · 待采集指标",
-            status: onlineTargetSet.has(`${d.cluster}/${d.instance}`) ? "ok" : "warning",
-            cluster: d.cluster,
-            instance: d.instance,
-            impactNote: `归属业务「${sys.name}」，来源目标 ${d.cluster}/${d.instance}，命名空间 ${d.namespace}。`,
-          })
-        }
-      }
-    }
-
-    // L2: Kubernetes Clusters (from /v1/assets/clusters + k8s monitor snapshots)
-    const seenClusters = new Set<string>()
-    for (const c of clusters.slice(0, 6)) {
-      seenClusters.add(c.asset_id)
-      const snap =
-        resByAsset.get(c.asset_id) ||
-        resources.find(
-          (r) =>
-            r.asset_kind === "k8s" &&
-            (r.asset_id === c.asset_id || (c.sources ?? []).some((src) => src.cluster === r.cluster && src.instance === r.instance)),
-        )
-      const src = c.sources?.[0]
-      const nsCount = c.namespaces?.length ?? 0
-      out.push({
-        id: `clu:${c.asset_id}`,
-        layer: "platform",
-        title: c.name || c.asset_id,
-        subtitle: `${c.asset_id}${c.environment ? ` · ${c.environment}` : ""}${nsCount ? ` · ${nsCount} NS` : ""}`,
-        metricLine: snap
-          ? `CPU ${snap.cpu_percent != null ? `${snap.cpu_percent.toFixed(1)}%` : "—"} · 内存 ${snap.memory_percent != null ? `${snap.memory_percent.toFixed(1)}%` : "—"}`
-          : src
-            ? `来源 ${src.cluster}/${src.instance} · 待采 K8s 指标`
-            : "已登记待关联在线 Agent",
-        status: snap ? toNodeStatus(snap.status) : src?.online === false ? "warning" : "ok",
-        cluster: snap?.cluster || src?.cluster,
-        instance: snap?.instance || src?.instance,
-        assetId: c.asset_id,
-        impactNote: snap
-          ? `已关联 K8s 巡检快照（${snap.cluster}/${snap.instance}），最近同步 ${fmtClock(snap.collected_at_ms)}。`
-          : `集群资产共登记 ${c.sources?.length ?? 0} 个 Agent 来源、${nsCount} 个命名空间。`,
-      })
-    }
-    for (const r of resources.filter((item) => item.asset_kind === "k8s")) {
-      if (seenClusters.has(r.asset_id) || out.filter((n) => n.layer === "platform").length >= 6) continue
-      seenClusters.add(r.asset_id)
-      out.push({
-        id: `clu:${r.asset_id}`,
-        layer: "platform",
-        title: r.asset_name || r.asset_id,
-        subtitle: `${r.cluster}/${r.instance} · k8s_api`,
-        metricLine: `CPU ${r.cpu_percent != null ? `${r.cpu_percent.toFixed(1)}%` : "—"} · 内存 ${r.memory_percent != null ? `${r.memory_percent.toFixed(1)}%` : "—"}`,
-        status: toNodeStatus(r.status),
-        cluster: r.cluster,
-        instance: r.instance,
-        assetId: r.asset_id,
-        impactNote: `由在线 Agent ${r.cluster}/${r.instance} 经 kubectl 实采，最近同步 ${fmtClock(r.collected_at_ms)}。`,
-      })
-    }
-
-    // L1: Machines / GPU / VM / SSH Resources — always prioritize live-sampled hosts first so observed Agents are never truncated
-    const seenMachines = new Set<string>()
-    const liveHostSnapshots = resources.filter((item) => item.asset_kind === "vm" || item.asset_kind === "physical")
-    const sortedMachines = [...machines].sort((a, b) => {
-      const aLive =
-        resByAsset.has(a.asset_id) ||
-        liveHostSnapshots.some((r) => a.cluster && a.instance && r.cluster === a.cluster && r.instance === a.instance)
-      const bLive =
-        resByAsset.has(b.asset_id) ||
-        liveHostSnapshots.some((r) => b.cluster && b.instance && r.cluster === b.cluster && r.instance === b.instance)
-      if (aLive !== bLive) return aLive ? -1 : 1
-      const aBound = Boolean(a.cluster && a.instance)
-      const bBound = Boolean(b.cluster && b.instance)
-      if (aBound !== bBound) return aBound ? -1 : 1
-      return 0
-    })
-
-    // First include live observed host snapshots that aren't yet bound to any ledger machine
-    for (const r of liveHostSnapshots) {
-      const matchedInLedger = sortedMachines.some(
-        (m) => m.asset_id === r.asset_id || (m.cluster === r.cluster && m.instance === r.instance),
-      )
-      if (matchedInLedger || seenMachines.has(r.asset_id)) continue
-      seenMachines.add(r.asset_id)
-      out.push({
-        id: `mach:${r.asset_id}`,
-        layer: "infra",
-        title: r.asset_name || r.asset_id,
-        subtitle: `${r.cluster}/${r.instance} · 实时主机探针`,
-        metricLine: `CPU ${r.cpu_percent != null ? `${r.cpu_percent.toFixed(1)}%` : "—"} · 内存 ${r.memory_percent != null ? `${r.memory_percent.toFixed(1)}%` : "—"} · 盘 ${r.disk_percent != null ? `${r.disk_percent.toFixed(1)}%` : "—"}${r.gpu_percent != null ? ` · GPU ${r.gpu_percent.toFixed(0)}%` : ""}`,
-        status: toNodeStatus(r.status),
-        cluster: r.cluster,
-        instance: r.instance,
-        assetId: r.asset_id,
-        impactNote: `由在线目标 ${r.cluster}/${r.instance} 实时采集（${r.os_info || r.asset_kind}），最近同步 ${fmtClock(r.collected_at_ms)}。`,
-      })
-    }
-
-    for (const m of sortedMachines) {
-      if (seenMachines.has(m.asset_id) || out.filter((n) => n.layer === "infra").length >= 12) continue
-      seenMachines.add(m.asset_id)
-      const snap =
-        resByAsset.get(m.asset_id) ||
-        liveHostSnapshots.find(
-          (r) =>
-            m.cluster &&
-            m.instance &&
-            r.cluster === m.cluster &&
-            r.instance === m.instance,
-        )
-      const boundOnline = Boolean(m.cluster && m.instance && onlineTargetSet.has(`${m.cluster}/${m.instance}`))
-      const specLine = [
-        m.cpu_count ? `${m.cpu_count}C` : "",
-        m.memory_gib ? `${m.memory_gib}GiB` : "",
-        m.disk_gib ? `${m.disk_gib}G盘` : "",
-      ]
-        .filter(Boolean)
-        .join(" / ")
-      out.push({
-        id: `mach:${m.asset_id}`,
-        layer: "infra",
-        title: m.name || m.asset_id,
-        subtitle: `${m.asset_id} · ${m.kind === "physical" ? "物理机" : "虚拟机"}${m.address ? ` · ${m.address}` : ""}`,
-        metricLine: snap
-          ? `CPU ${snap.cpu_percent != null ? `${snap.cpu_percent.toFixed(1)}%` : "—"} · 内存 ${snap.memory_percent != null ? `${snap.memory_percent.toFixed(1)}%` : "—"} · 盘 ${snap.disk_percent != null ? `${snap.disk_percent.toFixed(1)}%` : "—"}${snap.gpu_percent != null ? ` · GPU ${snap.gpu_percent.toFixed(0)}%` : ""}`
-          : specLine || (boundOnline ? "已绑定在线 Agent · 待采样" : "已登记 · 待采样"),
-        status: snap ? toNodeStatus(snap.status) : m.cluster && !boundOnline ? "warning" : "ok",
-        cluster: snap?.cluster || m.cluster,
-        instance: snap?.instance || m.instance,
-        assetId: m.asset_id,
-        impactNote: snap
-          ? `采集方式：${snap.collector_method}（${snap.cluster}/${snap.instance}），最近采样 ${fmtClock(snap.collected_at_ms)}${m.tags?.length ? `；标签：${m.tags.join("、")}` : ""}。`
-          : m.cluster
-            ? `已绑定目标 ${m.cluster}/${m.instance}（${boundOnline ? "在线" : "离线"}），可点击发起巡检或前往机器资源采集。`
-            : "尚未配置采集目标，可在「机器资产」中完成配置。",
-      })
-    }
-
-    return out
-  }, [systems, clusters, machines, resources, onlineTargetSet])
-
-  // Build real cross-layer dependency edges (Business -> App/DB -> Cluster -> Machine) for blast-radius tracing
-  const archLinks: ArchLink3D[] = useMemo(() => {
-    const edges: ArchLink3D[] = []
-    const seen = new Set<string>()
-    const addEdge = (from: string, to: string, label?: string) => {
-      if (!from || !to || from === to) return
-      const key = `${from}->${to}`
-      if (seen.has(key)) return
-      seen.add(key)
-      edges.push({ from, to, label })
-    }
-
-    const appNodes = archNodes.filter((n) => n.layer === "app")
-    const cluNodes = archNodes.filter((n) => n.layer === "platform")
-    const machNodes = archNodes.filter((n) => n.layer === "infra")
-
-    // L4 Business -> L3 App/DB & L2 Cluster
-    for (const sys of systems.filter((x) => x.active !== false)) {
-      const fromId = `sys:${sys.asset_id}`
-      if (!archNodes.some((n) => n.id === fromId)) continue
-      for (const dep of sys.deployments ?? []) {
-        let matchedApp = false
-        for (const app of appNodes) {
-          const sameTarget = app.cluster === dep.cluster && app.instance === dep.instance
-          const nameHit =
-            (dep.application &&
-              (app.title.toLowerCase().includes(dep.application.toLowerCase()) ||
-                (app.assetId || "").toLowerCase().includes(dep.application.toLowerCase()))) ||
-            (dep.database &&
-              (app.title.toLowerCase().includes(dep.database.toLowerCase()) ||
-                (app.assetId || "").toLowerCase().includes(dep.database.toLowerCase())))
-          if (sameTarget || nameHit) {
-            addEdge(fromId, app.id, "业务依赖")
-            matchedApp = true
-          }
-        }
-        if (!matchedApp) {
-          for (const clu of cluNodes) {
-            if (clu.cluster === dep.cluster && (!dep.instance || clu.instance === dep.instance)) {
-              addEdge(fromId, clu.id, "部署于")
-            }
-          }
-        }
-      }
-    }
-
-    // L3 App/DB -> L2 Cluster (or directly to L1 Machine when no cluster on that target)
-    for (const app of appNodes) {
-      let linkedCluster = false
-      for (const clu of cluNodes) {
-        if (app.cluster && clu.cluster === app.cluster && (!app.instance || !clu.instance || clu.instance === app.instance)) {
-          addEdge(app.id, clu.id, "运行于集群")
-          linkedCluster = true
-        }
-      }
-      if (!linkedCluster) {
-        for (const m of machNodes) {
-          if (app.cluster && m.cluster === app.cluster && (!app.instance || m.instance === app.instance)) {
-            addEdge(app.id, m.id, "运行于主机")
-          }
-        }
-      }
-    }
-
-    // L2 Cluster -> L1 Machine
-    for (const clu of cluNodes) {
-      let linkedExact = false
-      for (const m of machNodes) {
-        if (clu.cluster && m.cluster === clu.cluster && clu.instance && m.instance === clu.instance) {
-          addEdge(clu.id, m.id, "承载宿主机")
-          linkedExact = true
-        }
-      }
-      if (!linkedExact && clu.cluster) {
-        for (const m of machNodes) {
-          if (m.cluster === clu.cluster) {
-            addEdge(clu.id, m.id, "同集群宿主")
-          }
-        }
-      }
-    }
-
-    return edges
-  }, [archNodes, systems])
-
-  const selectedNode = archNodes.find((n) => n.id === selectedNodeId) || archNodes.find((n) => n.status !== "ok") || archNodes[0]
-
-  const selectedChain = useMemo(() => {
-    if (!selectedNode) return { upstream: [] as ArchNode3D[], downstream: [] as ArchNode3D[] }
-    const byId = new Map(archNodes.map((n) => [n.id, n]))
-    const upIds = new Set<string>()
-    const downIds = new Set<string>()
-    const uq = [selectedNode.id]
-    while (uq.length > 0) {
-      const cur = uq.shift()!
-      for (const lk of archLinks) {
-        if (lk.to === cur && !upIds.has(lk.from) && lk.from !== selectedNode.id) {
-          upIds.add(lk.from)
-          uq.push(lk.from)
-        }
-      }
-    }
-    const dq = [selectedNode.id]
-    while (dq.length > 0) {
-      const cur = dq.shift()!
-      for (const lk of archLinks) {
-        if (lk.from === cur && !downIds.has(lk.to) && lk.to !== selectedNode.id) {
-          downIds.add(lk.to)
-          dq.push(lk.to)
-        }
-      }
-    }
-    return {
-      upstream: [...upIds].map((id) => byId.get(id)).filter(Boolean) as ArchNode3D[],
-      downstream: [...downIds].map((id) => byId.get(id)).filter(Boolean) as ArchNode3D[],
-    }
-  }, [archNodes, archLinks, selectedNode])
-
-  // Build 3D Holographic Core nodes dynamically from real archNodes
-  const coreNodes: CoreNode3D[] = useMemo(() => {
-    const sample = archNodes.slice(0, 12)
-    if (sample.length === 0) {
-      return [
-        { id: "hub", label: "DoOps Gateway", status: targets.some((t) => t.status !== "offline") ? "ok" : "warning", lat: 8, lon: 0, shell: 1.04 },
-        ...targets.slice(0, 8).map((t, idx) => ({
-          id: t.key,
-          label: `${t.cluster}/${t.instance}`,
-          status: (t.status === "offline" ? "warning" : "ok") as "ok" | "warning",
-          lat: ((idx % 4) - 1.5) * 28,
-          lon: (idx * 72 - 140) % 360,
-        })),
-      ]
-    }
-    const coords: [number, number][] = [
-      [8, 0], [36, 42], [24, 118], [-12, 68], [46, -42], [-26, -24],
-      [16, -108], [-36, 148], [-14, -162], [-48, 22], [50, 158], [-42, -96],
-    ]
-    return sample.map((n, i) => ({
-      id: n.id,
-      label: n.title.length > 9 ? `${n.title.slice(0, 8)}…` : n.title,
-      status: n.status,
-      lat: coords[i % coords.length][0],
-      lon: coords[i % coords.length][1],
-      shell: i === 0 ? 1.04 : 1,
-    }))
-  }, [archNodes, targets])
-
-  const ai = useMemo(() => analyzeInspectionWithAi(latestDetail, overview), [latestDetail, overview])
-
   const s = overview?.summary
-  const latestRun = latestDetail?.run || overview?.recent_runs?.[0]
 
-  const totalNetBps = resources.reduce((sum, r) => sum + (r.net_bytes_per_sec || 0), 0)
-  const totalIops = resources.reduce((sum, r) => sum + (r.disk_iops || 0), 0)
-  const appRes = resources.find((r) => r.asset_kind === "app")
-  const dbRes = resources.find((r) => r.asset_kind === "database")
-  const gpuRes = resources.find((r) => r.gpu_percent != null)
-  const dbStats = (dbRes?.details as Record<string, unknown> | undefined)?.db_stats as Record<string, number> | undefined
-  const secHost = resources.find((r) => (r.details as Record<string, unknown> | undefined)?.security_events)
-  const secStats = (secHost?.details as Record<string, unknown> | undefined)?.security_events as Record<string, number> | undefined
+  // Real machine inventory statistics (full ledger, not just online Agents)
+  const machineStats = useMemo(() => {
+    const active = machines.filter((m) => !isInactiveMachine(m))
+    const inactive = machines.filter((m) => isInactiveMachine(m))
+    const core = active.filter((m) => isKeyAsset(m))
+    const linux = active.filter((m) => getTagValue(m, "os=") === "linux")
+    const windows = active.filter((m) => getTagValue(m, "os=") === "windows")
+    const otherOS = active.length - linux.length - windows.length
+    const unbound = active.filter((m) => !m.cluster || !m.instance)
+    const withCred = active.filter((m) => Boolean(m.ssh_credential?.credential_id))
+    const linuxNoCred = linux.filter((m) => !m.ssh_credential?.credential_id)
+    return { active, inactive, core, linux, windows, otherOS, unbound, withCred, linuxNoCred }
+  }, [machines])
 
-  const activeSystemsCount = systems.filter((x) => x.active !== false).length
-  const appLayerCount = archNodes.filter((n) => n.layer === "app").length
-  const clusterLayerCount = archNodes.filter((n) => n.layer === "platform").length
-  const machineLayerCount = archNodes.filter((n) => n.layer === "infra").length
-  const sampledMachineCount = useMemo(() => {
-    const sampledIds = new Set(
-      resources
-        .filter((r) => r.asset_kind === "vm" || r.asset_kind === "physical")
-        .map((r) => r.asset_id),
-    )
-    const sampledTargets = new Set(
-      resources
-        .filter((r) => r.asset_kind === "vm" || r.asset_kind === "physical")
-        .map((r) => `${r.cluster}/${r.instance}`),
-    )
-    return archNodes.filter(
-      (n) =>
-        n.layer === "infra" &&
-        ((n.assetId && sampledIds.has(n.assetId)) ||
-          (n.cluster && n.instance && sampledTargets.has(`${n.cluster}/${n.instance}`))),
-    ).length
-  }, [archNodes, resources])
-  const onlineAgentCount = s?.online_agents ?? targets.filter((t) => t.status !== "offline").length
-  const anomalyNodes = archNodes.filter((n) => n.status !== "ok")
-  const hasCritical = anomalyNodes.some((n) => n.status === "critical") || ai.findings.some((f) => f.priority === "P0")
-  const hasWarning = anomalyNodes.length > 0 || (s?.open_threshold_alerts ?? 0) > 0 || ai.findings.length > 0
-  const globalTone: "danger" | "warning" | "success" = hasCritical ? "danger" : hasWarning ? "warning" : "success"
-  const globalVerdict = hasCritical ? "存在严重异常" : hasWarning ? "存在运行告警" : "整体运行平稳"
+  // Snapshot index by machine asset_id
+  const snapshotByAsset = useMemo(() => {
+    const map = new Map<string, MonitorResourceSnapshot>()
+    for (const r of resources) {
+      map.set(r.asset_id, r)
+    }
+    return map
+  }, [resources])
+
+  // Real website inventory & probed status from latest inspect-app-web run
+  const websiteStats = useMemo(() => {
+    const activeSystems = systems.filter((sys) => sys.active !== false)
+    const sites: { systemId: string; systemName: string; owner: string; name: string; url: string; env: string }[] = []
+    for (const sys of activeSystems) {
+      for (const w of sys.websites ?? []) {
+        const u = w.url || w.entry_url || ""
+        if (!u) continue
+        sites.push({
+          systemId: sys.asset_id,
+          systemName: sys.name,
+          owner: sys.owner || "",
+          name: w.name || sys.name,
+          url: u,
+          env: w.environment || "internal",
+        })
+      }
+    }
+
+    const probedByUrl = new Map<
+      string,
+      { status: "pass" | "warning" | "critical"; code: number; latencyMs: number; error: string; certDays?: number | null }
+    >()
+    for (const it of webRunDetail?.items ?? []) {
+      const aj = it.artifact_json as Record<string, unknown> | undefined
+      const endpoints = Array.isArray(aj?.endpoints) ? (aj.endpoints as Record<string, unknown>[]) : []
+      for (const ep of endpoints) {
+        const rawUrl = String(ep.url || "")
+        if (!rawUrl) continue
+        const stRaw = String(ep.status || "pass")
+        const st: "pass" | "warning" | "critical" =
+          stRaw === "critical" || stRaw === "failed" ? "critical" : stRaw === "warning" ? "warning" : "pass"
+        probedByUrl.set(normalizeUrl(rawUrl), {
+          status: st,
+          code: Number(ep.status_code || 0),
+          latencyMs: Number(ep.latency_ms || 0),
+          error: String(ep.error || ""),
+          certDays: typeof ep.cert_days_left === "number" ? ep.cert_days_left : null,
+        })
+      }
+    }
+
+    let publicCount = 0
+    let internalCount = 0
+    let okCount = 0
+    let warnCount = 0
+    let critCount = 0
+    let unprobedCount = 0
+    const abnormalSites: {
+      name: string
+      url: string
+      env: string
+      status: "warning" | "critical"
+      code: number
+      latencyMs: number
+      error: string
+    }[] = []
+
+    for (const site of sites) {
+      if (site.env === "public") publicCount++
+      else internalCount++
+      const p = probedByUrl.get(normalizeUrl(site.url))
+      if (!p) {
+        unprobedCount++
+      } else if (p.status === "critical") {
+        critCount++
+        abnormalSites.push({ ...site, status: "critical", code: p.code, latencyMs: p.latencyMs, error: p.error })
+      } else if (p.status === "warning") {
+        warnCount++
+        abnormalSites.push({ ...site, status: "warning", code: p.code, latencyMs: p.latencyMs, error: p.error })
+      } else {
+        okCount++
+      }
+    }
+    abnormalSites.sort((a, b) => (a.status === b.status ? a.url.localeCompare(b.url) : a.status === "critical" ? -1 : 1))
+
+    return {
+      totalSystems: activeSystems.length,
+      totalSites: sites.length,
+      publicCount,
+      internalCount,
+      probedCount: okCount + warnCount + critCount,
+      okCount,
+      warnCount,
+      critCount,
+      unprobedCount,
+      abnormalSites,
+    }
+  }, [systems, webRunDetail])
+
+  // Business group matrix from real sys=* tags
+  const groupMatrix = useMemo(() => {
+    const map = new Map<
+      string,
+      { group: string; total: number; core: number; linux: number; windows: number; critical: number; warning: number }
+    >()
+    for (const m of machineStats.active) {
+      const grp = getTagValue(m, "sys=") || "未分组"
+      const cur = map.get(grp) ?? { group: grp, total: 0, core: 0, linux: 0, windows: 0, critical: 0, warning: 0 }
+      cur.total++
+      if (isKeyAsset(m)) cur.core++
+      const os = getTagValue(m, "os=")
+      if (os === "linux") cur.linux++
+      else if (os === "windows") cur.windows++
+      const snap = snapshotByAsset.get(m.asset_id)
+      if (snap) {
+        if (snap.status === "critical" || snap.status === "error" || snap.status === "offline") cur.critical++
+        else if (snap.status === "warning") cur.warning++
+      }
+      map.set(grp, cur)
+    }
+    return [...map.values()].sort((a, b) => b.critical - a.critical || b.core - a.core || b.total - a.total)
+  }, [machineStats.active, snapshotByAsset])
+
+  // Key assets list with live snapshot status
+  const coreAssetsRows = useMemo(() => {
+    const rows = machineStats.core.map((m) => {
+      const snap = snapshotByAsset.get(m.asset_id)
+      const st: "critical" | "warning" | "ok" | "pending" = snap
+        ? snap.status === "critical" || snap.status === "error" || snap.status === "offline"
+          ? "critical"
+          : snap.status === "warning"
+            ? "warning"
+            : "ok"
+        : "pending"
+      return { machine: m, snap, status: st }
+    })
+    const rank = { critical: 0, warning: 1, ok: 2, pending: 3 }
+    rows.sort((a, b) => rank[a.status] - rank[b.status] || (a.machine.address || "").localeCompare(b.machine.address || ""))
+    return rows
+  }, [machineStats.core, snapshotByAsset])
+
+  const coreAbnormalCount = useMemo(
+    () => coreAssetsRows.filter((r) => r.status === "critical" || r.status === "warning").length,
+    [coreAssetsRows],
+  )
+  const coreSampledCount = useMemo(() => coreAssetsRows.filter((r) => r.status !== "pending").length, [coreAssetsRows])
+
+  // AI findings & unified health verdict (eliminates "严重异常" + "异常节点 0" contradiction)
+  const ai = useMemo(() => analyzeInspectionWithAi(latestDetail, overview), [latestDetail, overview])
+  const openThresholdAlerts = s?.open_threshold_alerts ?? 0
+  const abnormalSnapshotCount = useMemo(
+    () => resources.filter((r) => r.status === "critical" || r.status === "warning" || r.status === "error" || r.status === "offline").length,
+    [resources],
+  )
+  const totalOpenIssues = Math.max(openThresholdAlerts, ai.findings.length) + websiteStats.critCount
+  const p0Count = ai.findings.filter((f) => f.priority === "P0").length + websiteStats.critCount
+  const p1Count = ai.findings.filter((f) => f.priority === "P1").length
+  const p2Count = ai.findings.filter((f) => f.priority === "P2").length + websiteStats.warnCount
+
+  const globalTone: "danger" | "warning" | "success" =
+    p0Count > 0 || (s?.critical_assets ?? 0) > 0
+      ? "danger"
+      : p1Count > 0 || openThresholdAlerts > 0 || abnormalSnapshotCount > 0
+        ? "warning"
+        : "success"
+  const globalVerdict = globalTone === "danger" ? "存在严重异常" : globalTone === "warning" ? "存在待关注告警" : "运行平稳"
+
+  const totalNetBps = useMemo(() => resources.reduce((sum, r) => sum + (r.net_bytes_per_sec ?? 0), 0), [resources])
+  const gpuRes = useMemo(() => resources.find((r) => r.gpu_percent != null), [resources])
+  const onlineAgentCount = useMemo(() => targets.filter((t) => t.status !== "offline").length, [targets])
+
+  const topLoadedHosts = useMemo(
+    () =>
+      [...resources]
+        .filter((r) => r.cpu_percent != null || r.memory_percent != null || r.disk_percent != null)
+        .sort(
+          (a, b) =>
+            Math.max(b.disk_percent ?? 0, b.memory_percent ?? 0, b.cpu_percent ?? 0) -
+            Math.max(a.disk_percent ?? 0, a.memory_percent ?? 0, a.cpu_percent ?? 0),
+        )
+        .slice(0, 5),
+    [resources],
+  )
 
   const toggleReportSection = (key: ReportSectionKey) => {
     setReportSections((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]))
   }
 
-  function handleGenerateReport() {
+  const handleGenerateReport = () => {
     const md = buildCustomReportMarkdown(
-      { title: reportTitle.trim() || "综合态势与监控报告", period: reportPeriod, sections: reportSections },
+      {
+        title: reportTitle.trim() || "DoOps 业务态势与重点资产巡检报告",
+        period: reportPeriod,
+        sections: reportSections,
+      },
       overview,
       latestDetail,
       ai,
-      {
-        systemsCount: systems.filter((x) => x.active !== false).length,
-        clustersCount: clusters.length,
-        machinesCount: machines.length,
-      },
     )
     setGeneratedMarkdown(md)
   }
 
+  const visibleCoreRows = coreOnlyAbnormal
+    ? coreAssetsRows.filter((r) => r.status === "critical" || r.status === "warning")
+    : coreAssetsRows.slice(0, 12)
+
   return (
-    <section aria-label="业务态势" className="space-y-4">
+    <section className="space-y-4">
       <PageHeader
         title="业务态势"
-        badge={<Badge variant="primary">业务 → 集群 → 机器整体视角</Badge>}
-        description="聚焦业务系统、集群与机器的拓扑映射、告警影响面和多维度安全报表。主机水位、指标曲线与基线采集在「机器资源」。"
+        description="基于真实机器台账、重点资产、网站探活与巡检结果呈现全局健康与待处置风险。"
         actions={
-          <>
+          <Inline gap={2} className="flex-wrap">
             {subTab === "dashboard" && (
               <>
-                {onOpenResourceMonitor && (
-                  <Button size="sm" variant="primary" onClick={() => onOpenResourceMonitor()}>
-                    前往机器资源
-                  </Button>
-                )}
                 <Button size="sm" onClick={() => setReportOpen((v) => !v)}>
-                  {reportOpen ? "收起安全报表" : "多维度安全报表"}
+                  {reportOpen ? "收起安全报表" : "导出安全报表"}
                 </Button>
                 <Button size="sm" disabled={loading} onClick={reload}>
                   <RefreshIcon width={14} height={14} className={loading ? "animate-spin" : ""} />
@@ -700,7 +537,7 @@ export function SituationalDashboardPanel({
                 </Button>
               </>
             )}
-          </>
+          </Inline>
         }
       />
 
@@ -709,7 +546,7 @@ export function SituationalDashboardPanel({
         value={subTab}
         onChange={(next) => setSubTab(next as SituationSubTab)}
         items={[
-          { id: "dashboard", label: "全局态势大屏" },
+          { id: "dashboard", label: "全局态势总览" },
           { id: "topology", label: "业务→集群→机器拓扑" },
         ]}
       />
@@ -727,9 +564,7 @@ export function SituationalDashboardPanel({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-sm font-semibold text-foreground">多维度态势与安全自定义报表</h2>
-                    <p className="text-xs text-muted-foreground">
-                      基于当前真实采集数据与最近巡检记录自由勾选维度，一键生成并导出可打印报告。
-                    </p>
+                    <p className="text-xs text-muted-foreground">按需勾选维度，基于当前真实采集与巡检记录一键导出。</p>
                   </div>
                   <Inline gap={2} className="flex-wrap">
                     <Button size="sm" variant="primary" onClick={handleGenerateReport} disabled={reportSections.length === 0}>
@@ -739,9 +574,15 @@ export function SituationalDashboardPanel({
                       <>
                         <Button
                           size="sm"
-                          onClick={() => downloadFile("doops-situational-report.html", buildCustomReportHtml(reportTitle, generatedMarkdown), "text/html;charset=utf-8")}
+                          onClick={() =>
+                            downloadFile(
+                              "doops-situational-report.html",
+                              buildCustomReportHtml(reportTitle, generatedMarkdown),
+                              "text/html;charset=utf-8",
+                            )
+                          }
                         >
-                          导出 HTML (可打印 PDF)
+                          导出 HTML
                         </Button>
                         <Button
                           size="sm"
@@ -754,7 +595,7 @@ export function SituationalDashboardPanel({
                             size="sm"
                             onClick={() => downloadFile(`inspection-${latestDetail.run.id}.csv`, buildRunReportCSV(latestDetail), "text/csv;charset=utf-8")}
                           >
-                            导出巡检 CSV
+                            导出 CSV
                           </Button>
                         )}
                       </>
@@ -795,361 +636,139 @@ export function SituationalDashboardPanel({
             </Card>
           )}
 
-          {/* Zone 1: Executive Status Verdict + 4-Tier Architecture Pipeline + Interactive 3D Core */}
-          <div className="grid items-stretch gap-4 lg:grid-cols-12">
-            <div className="flex flex-col justify-between gap-3 lg:col-span-8">
-              {/* Top Verdict & Real-Time Health Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-3.5 py-2.5">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <Badge variant={globalTone}>{globalVerdict}</Badge>
-                      <div className="font-mono text-sm font-semibold text-foreground tabular-nums">
-                        {latestRun ? (
-                          <>
-                            健康评分{" "}
-                            <span className={ai.score >= 85 ? "text-success" : ai.score >= 70 ? "text-warning" : "text-destructive"}>
-                              {ai.score}
-                            </span>
-                            <span className="text-xs font-normal text-muted-foreground"> / 100</span>
-                          </>
-                        ) : (
-                          <span className="text-muted-foreground">待首轮巡检评分</span>
-                        )}
-                      </div>
-                      <span className="font-mono text-2xs text-muted-foreground">
-                        · 活跃告警 {s?.open_threshold_alerts ?? 0} · 异常节点 {anomalyNodes.length}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 font-mono text-2xs text-muted-foreground">
-                      {totalNetBps > 0 && <span>流量 {formatRateBytes(totalNetBps)}</span>}
-                      {totalIops > 0 && <span>· {totalIops.toFixed(0)} IOPS</span>}
-                      {gpuRes?.gpu_percent != null && <span className="text-primary">· GPU {gpuRes.gpu_percent.toFixed(0)}%</span>}
-                      <span>· 同步 {fmtClock(s?.last_collected_at_ms)}</span>
-                    </div>
-                  </div>
-
-                  {/* 4-Tier Business -> App/DB -> Cluster -> Machine Truthful Pipeline Counters */}
-                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                    <TiltCard3D glowTone="primary" className="rounded-lg border border-accent/25 bg-card p-3">
-                      <button
-                        type="button"
-                        onClick={() => onOpenArea?.("systems")}
-                        className="w-full text-left"
-                      >
-                        <div className="text-2xs text-accent/90">业务系统</div>
-                        <div className="mt-1 font-mono text-xl font-semibold text-foreground tabular-nums">
-                          {activeSystemsCount} <span className="text-xs font-normal text-muted-foreground">套</span>
-                        </div>
-                        <div className="mt-0.5 truncate text-2xs text-muted-foreground">
-                          {activeSystemsCount > 0 ? "已登记业务系统" : "点击登记业务 →"}
-                        </div>
-                      </button>
-                    </TiltCard3D>
-
-                    <TiltCard3D glowTone="primary" className="rounded-lg border border-primary/25 bg-card p-3">
-                      <button
-                        type="button"
-                        onClick={() => onOpenResourceMonitor?.()}
-                        className="w-full text-left"
-                      >
-                        <div className="text-2xs text-primary/90">应用 / 库 / 容器</div>
-                        <div className="mt-1 font-mono text-xl font-semibold text-foreground tabular-nums">
-                          {appLayerCount} <span className="text-xs font-normal text-muted-foreground">个</span>
-                        </div>
-                        <div className="mt-0.5 truncate text-2xs text-muted-foreground">
-                          {appRes
-                            ? `均耗 ${appRes.response_time_ms?.toFixed(0) ?? "—"}ms`
-                            : dbRes
-                              ? `库探活 ${dbRes.response_time_ms?.toFixed(0) ?? "—"}ms`
-                              : "实采工作负载实例"}
-                        </div>
-                      </button>
-                    </TiltCard3D>
-
-                    <TiltCard3D glowTone="primary" className="rounded-lg border border-primary/30 bg-card p-3">
-                      <button
-                        type="button"
-                        onClick={() => onOpenArea?.("clusters")}
-                        className="w-full text-left"
-                      >
-                        <div className="text-2xs text-primary/90">Kubernetes 集群</div>
-                        <div className="mt-1 font-mono text-xl font-semibold text-foreground tabular-nums">
-                          {clusterLayerCount} <span className="text-xs font-normal text-muted-foreground">个</span>
-                        </div>
-                        <div className="mt-0.5 truncate text-2xs text-muted-foreground">
-                          资产 {clusters.length} · 实采 {resources.filter((r) => r.asset_kind === "k8s").length}
-                        </div>
-                      </button>
-                    </TiltCard3D>
-
-                    <TiltCard3D
-                      glowTone={sampledMachineCount > 0 ? "success" : "warning"}
-                      className="rounded-lg border border-success/25 bg-card p-3"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => onOpenArea?.("machines")}
-                        className="w-full text-left"
-                      >
-                        <div className="text-2xs text-success/90">机器资源</div>
-                        <div className="mt-1 font-mono text-xl font-semibold text-foreground tabular-nums">
-                          {machineLayerCount} <span className="text-xs font-normal text-muted-foreground">台</span>
-                        </div>
-                        <div className="mt-0.5 truncate text-2xs text-muted-foreground">
-                          实采 {sampledMachineCount}/{machineLayerCount} · Agent {onlineAgentCount}
-                        </div>
-                      </button>
-                    </TiltCard3D>
-                  </div>
-
-                  {/* Actionable Risk Focus Strip (Compact summary; detailed remediation lives in Zone 3) */}
-                  {ai.findings.length > 0 ? (
-                    <div className="rounded-lg border border-warning/30 bg-warning/5 px-3.5 py-2 text-xs">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2 font-medium text-foreground">
-                          <ActivityIcon width={14} height={14} className="text-warning" />
-                          <span>发现 {ai.findings.length} 项异常</span>
-                          <span className="font-normal text-muted-foreground">{ai.headline}</span>
-                        </div>
-                        <Inline gap={2}>
-                          {anomalyNodes.length > 0 && (
-                            <Button size="sm" variant={onlyAnomalies ? "primary" : "ghost"} onClick={() => setOnlyAnomalies((v) => !v)}>
-                              {onlyAnomalies ? "查看全部架构" : "聚焦异常链路"}
-                            </Button>
-                          )}
-                          {latestRun && onOpenInspection && (
-                            <Button size="sm" variant="ghost" onClick={() => onOpenInspection(latestRun.id)}>
-                              巡检详情 →
-                            </Button>
-                          )}
-                        </Inline>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-success/25 bg-success/5 px-3.5 py-2 text-xs">
-                      <span className="text-foreground">
-                        <strong className="text-success">运行平稳</strong> ·{" "}
-                        {latestRun
-                          ? `最近巡检 #${latestRun.id} 未检出未闭环告警，实时采集链路正常。`
-                          : "当前暂无活跃阈值告警。主机基线采集请前往「机器资源」。"}
-                      </span>
-                      {s && resources.length > 0 && (
-                        <span className="font-mono text-2xs text-muted-foreground">
-                          均值 CPU {s.avg_cpu_percent.toFixed(1)}% · 内存 {s.avg_memory_percent.toFixed(1)}% · 盘 {s.avg_disk_percent.toFixed(1)}%
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <div className="lg:col-span-4">
-                  <HolographicCore3D
-                    nodes={coreNodes}
-                    selectedNodeId={selectedNode?.id}
-                    onSelectNode={setSelectedNodeId}
-                    title="3D 态势核心（点击节点追踪链路）"
-                    metrics={[
-                      { label: "业务 / 应用", value: `${activeSystemsCount} / ${appLayerCount}`, tone: "accent" },
-                      { label: "集群 / 机器", value: `${clusterLayerCount} / ${machineLayerCount}`, tone: "success" },
-                      { label: "异常节点", value: String(anomalyNodes.length), tone: anomalyNodes.length > 0 ? "warning" : "success" },
-                    ]}
-                  />
-                </div>
+          {/* Zone 1: Unified Executive Verdict Bar + 4 Truthful KPI Cards */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card px-4 py-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Badge variant={globalTone}>{globalVerdict}</Badge>
+              <div className="font-mono text-sm font-semibold text-foreground tabular-nums">
+                {latestRun ? (
+                  <>
+                    健康评分{" "}
+                    <span className={ai.score >= 85 ? "text-success" : ai.score >= 70 ? "text-warning" : "text-destructive"}>
+                      {ai.score}
+                    </span>
+                    <span className="text-xs font-normal text-muted-foreground"> / 100</span>
+                  </>
+                ) : (
+                  <span className="text-muted-foreground">待首轮巡检</span>
+                )}
               </div>
-
-          {/* Zone 2: Business -> App/DB -> Cluster -> Machine Cross-Layer Impact Architecture */}
-          <div className="space-y-3">
-            <LayeredArchitecture3D
-              nodes={archNodes}
-              links={archLinks}
-              selectedNodeId={selectedNode?.id || ""}
-              onSelectNode={setSelectedNodeId}
-              onlyAnomalies={onlyAnomalies}
-              onToggleAnomalies={() => setOnlyAnomalies((v) => !v)}
-              onOpenResources={() => onOpenResourceMonitor?.()}
-              onOpenLayerAction={(layer) => {
-                if (layer === "business") onOpenArea?.("systems")
-                else if (layer === "platform") onOpenArea?.("clusters")
-                else if (layer === "infra") onOpenArea?.("machines")
-                else onOpenResourceMonitor?.()
-              }}
-            />
-
-            {selectedNode && (
-              <Card className="space-y-2.5 p-3.5 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <Badge variant={selectedNode.status === "critical" ? "danger" : selectedNode.status === "warning" ? "warning" : "success"}>
-                        {selectedNode.status === "critical" ? "严重" : selectedNode.status === "warning" ? "告警" : "健康"}
-                      </Badge>
-                      <strong className="text-sm text-foreground">{selectedNode.title}</strong>
-                      <span className="font-mono text-2xs text-muted-foreground">{selectedNode.subtitle}</span>
-                      <span className="font-mono text-foreground">· {selectedNode.metricLine}</span>
-                    </div>
-                    <Inline gap={2} className="flex-wrap">
-                      {selectedNode.cluster && selectedNode.instance && (
-                        <>
-                          {(onOpenResourceMonitor || onOpenTarget) && (
-                            <Button
-                              size="sm"
-                              variant="primary"
-                              onClick={() => {
-                                if (onOpenResourceMonitor) {
-                                  onOpenResourceMonitor(`${selectedNode.cluster}/${selectedNode.instance}`)
-                                } else {
-                                  onOpenTarget?.(selectedNode.cluster!, selectedNode.instance!, "monitor")
-                                }
-                              }}
-                            >
-                              资源与告警曲线
-                            </Button>
-                          )}
-                          {onOpenTarget && (
-                            <Button size="sm" onClick={() => onOpenTarget(selectedNode.cluster!, selectedNode.instance!, "ask")}>
-                              AI 助手诊断
-                            </Button>
-                          )}
-                        </>
-                      )}
-                      <Button size="sm" variant="ghost" onClick={() => setSubTab("topology")}>
-                        多跳拓扑详情
-                      </Button>
-                      {latestRun && onOpenInspection && (
-                        <Button size="sm" variant="ghost" onClick={() => onOpenInspection(latestRun.id)}>
-                          最新巡检报告
-                        </Button>
-                      )}
-                    </Inline>
-                  </div>
-
-                  <p className="text-muted-foreground">{selectedNode.impactNote}</p>
-
-                  {(selectedChain.upstream.length > 0 || selectedChain.downstream.length > 0) && (
-                    <div className="flex flex-wrap gap-4 border-t border-border/50 pt-2">
-                      {selectedChain.upstream.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-medium text-warning">上游受影响 ({selectedChain.upstream.length})：</span>
-                          {selectedChain.upstream.map((u) => (
-                            <Button
-                              key={u.id}
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setSelectedNodeId(u.id)}
-                              className="h-6 border-warning/40 bg-warning/10 px-2 text-2xs hover:border-warning hover:bg-warning/15"
-                            >
-                              {u.title}
-                            </Button>
-                          ))}
-                        </div>
-                      )}
-                      {selectedChain.downstream.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-medium text-accent">下游承载 ({selectedChain.downstream.length})：</span>
-                          {selectedChain.downstream.map((d) => (
-                            <Button
-                              key={d.id}
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setSelectedNodeId(d.id)}
-                              className="h-6 border-accent/40 bg-accent/10 px-2 text-2xs hover:border-accent hover:bg-accent/15"
-                            >
-                              {d.title}
-                            </Button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </Card>
-              )}
+              <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                · 未闭环问题 {totalOpenIssues}（P0:{p0Count} / P1:{p1Count} / P2:{p2Count}）· 在线 Agent {onlineAgentCount}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-muted-foreground">
+              {totalNetBps > 0 && <span>流量 {formatRateBytes(totalNetBps)}</span>}
+              {gpuRes?.gpu_percent != null && <span className="text-primary">· GPU {gpuRes.gpu_percent.toFixed(0)}%</span>}
+              <span>· 同步 {fmtClock(s?.last_collected_at_ms)}</span>
+            </div>
           </div>
 
-          {/* Zone 3: 3D Resource Visualization + 4-Domain Coverage (Left) | Risk Root-Cause & Action List (Right) */}
-          <div className="grid gap-4 lg:grid-cols-12">
-            <Card className="lg:col-span-7">
-              <CardContent className="space-y-3 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
-                  <div>
-                    <span className="text-xs font-semibold text-foreground">告警影响面与观测覆盖</span>
-                    <p className="text-2xs text-muted-foreground">主机水位曲线、阈值与基线采集只在「机器资源」维护。</p>
-                  </div>
-                  {onOpenResourceMonitor && (
-                    <Button size="sm" onClick={() => onOpenResourceMonitor(selectedNode?.cluster && selectedNode.instance ? `${selectedNode.cluster}/${selectedNode.instance}` : undefined)}>
-                      查看机器资源
-                    </Button>
-                  )}
-                </div>
-
-                {/* Compact 4-Domain Telemetry Readiness Strip */}
-                <div className="grid gap-2 border-t pt-3 text-xs sm:grid-cols-2">
-                  <div className="flex items-center justify-between gap-2 rounded-md bg-muted/25 px-2.5 py-2">
-                    <div className="min-w-0">
-                      <div className="font-medium text-foreground">系统级监控</div>
-                      <div className="truncate font-mono text-2xs text-muted-foreground">
-                        {s && resources.length > 0
-                          ? `CPU ${s.avg_cpu_percent.toFixed(1)}% · 内存 ${s.avg_memory_percent.toFixed(1)}% · 盘 ${s.avg_disk_percent.toFixed(1)}%`
-                          : "等待机器采样快照"}
-                      </div>
-                    </div>
-                    <Badge variant={resources.length > 0 ? "success" : "outline"}>{resources.length > 0 ? "已采集" : "待采集"}</Badge>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 rounded-md bg-muted/25 px-2.5 py-2">
-                    <div className="min-w-0">
-                      <div className="font-medium text-foreground">应用级拨测</div>
-                      <div className="truncate font-mono text-2xs text-muted-foreground">
-                        {appRes
-                          ? `${appRes.response_time_ms?.toFixed(1) ?? "—"}ms · ${appRes.requests_per_sec?.toFixed(0) ?? "—"} req/s · 错 ${appRes.error_rate ?? 0}%`
-                          : "在「资产 → 网站」登记后自动拨测"}
-                      </div>
-                    </div>
-                    <Badge variant={appRes ? "success" : "outline"}>{appRes ? "已采集" : "待登记"}</Badge>
-                  </div>
-                  <div className="flex items-center justify-between gap-2 rounded-md bg-muted/25 px-2.5 py-2">
-                    <div className="min-w-0">
-                      <div className="font-medium text-foreground">数据库级观测</div>
-                      <div className="truncate font-mono text-2xs text-muted-foreground">
-                        {dbStats
-                          ? `连接 ${dbStats.connections}/${dbStats.max_connections} · ${dbStats.tps} TPS · 锁 ${dbStats.lock_waits}`
-                          : dbRes
-                            ? `TCP ${dbRes.response_time_ms?.toFixed(1) ?? "—"}ms（探活）`
-                            : "在「资产 → 数据库」登记后探活"}
-                      </div>
-                    </div>
-                    <Badge variant={dbStats ? "success" : dbRes ? "primary" : "outline"}>
-                      {dbStats ? "全维" : dbRes ? "探活" : "待登记"}
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Card className="transition-colors hover:border-primary/40">
+              <CardContent className="p-3.5">
+                <button type="button" onClick={() => onOpenArea?.("machines")} className="w-full text-left">
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span>重点资产</span>
+                    <Badge variant={coreAbnormalCount > 0 ? "danger" : "success"}>
+                      {coreAbnormalCount > 0 ? `异常 ${coreAbnormalCount}` : "平稳"}
                     </Badge>
                   </div>
-                  <div className="flex items-center justify-between gap-2 rounded-md bg-muted/25 px-2.5 py-2">
-                    <div className="min-w-0">
-                      <div className="font-medium text-foreground">安全基线监测</div>
-                      <div className="truncate font-mono text-2xs text-muted-foreground">
-                        {secStats
-                          ? `拦截登录 ${secStats.failed_logins_blocked} · 权限变更 ${secStats.privilege_changes}`
-                          : "主机登录与账户安全基线巡检"}
-                      </div>
-                    </div>
-                    <Badge variant={secStats ? "warning" : "outline"}>{secStats ? "监测中" : "待采集"}</Badge>
+                  <div className="mt-1.5 font-mono text-2xl font-semibold text-foreground tabular-nums">
+                    {machineStats.core.length} <span className="text-xs font-normal text-muted-foreground">台</span>
                   </div>
-                </div>
+                  <div className="mt-1 truncate text-xs text-muted-foreground">
+                    已实采 {coreSampledCount} · 占在用机器{" "}
+                    {machineStats.active.length > 0 ? Math.round((machineStats.core.length / machineStats.active.length) * 100) : 0}%
+                  </div>
+                </button>
               </CardContent>
             </Card>
 
-            <Card className="lg:col-span-5">
+            <Card className="transition-colors hover:border-primary/40">
+              <CardContent className="p-3.5">
+                <button type="button" onClick={() => onOpenArea?.("systems")} className="w-full text-left">
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span>网站服务</span>
+                    <Badge variant={websiteStats.critCount > 0 ? "danger" : websiteStats.warnCount > 0 ? "warning" : "outline"}>
+                      {websiteStats.probedCount > 0
+                        ? websiteStats.critCount > 0
+                          ? `故障 ${websiteStats.critCount}`
+                          : `正常 ${websiteStats.okCount}`
+                        : "待探活"}
+                    </Badge>
+                  </div>
+                  <div className="mt-1.5 font-mono text-2xl font-semibold text-foreground tabular-nums">
+                    {websiteStats.totalSites} <span className="text-xs font-normal text-muted-foreground">站</span>
+                  </div>
+                  <div className="mt-1 truncate text-xs text-muted-foreground">
+                    公网 {websiteStats.publicCount} · 内网 {websiteStats.internalCount} · 业务系统 {websiteStats.totalSystems}
+                  </div>
+                </button>
+              </CardContent>
+            </Card>
+
+            <Card className="transition-colors hover:border-primary/40">
+              <CardContent className="p-3.5">
+                <button type="button" onClick={() => onOpenArea?.("machines")} className="w-full text-left">
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span>全量机器台账</span>
+                    <Badge variant="outline">集群 {clusters.length}</Badge>
+                  </div>
+                  <div className="mt-1.5 font-mono text-2xl font-semibold text-foreground tabular-nums">
+                    {machines.length} <span className="text-xs font-normal text-muted-foreground">台</span>
+                  </div>
+                  <div className="mt-1 truncate text-xs text-muted-foreground">
+                    在用 {machineStats.active.length}（Linux {machineStats.linux.length} / Win {machineStats.windows.length}）· 停用{" "}
+                    {machineStats.inactive.length}
+                  </div>
+                </button>
+              </CardContent>
+            </Card>
+
+            <Card className="transition-colors hover:border-primary/40">
+              <CardContent className="p-3.5">
+                <button type="button" onClick={() => onOpenInspection?.(latestRun?.id)} className="w-full text-left">
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span>未闭环风险</span>
+                    <Badge variant={p0Count > 0 ? "danger" : p1Count > 0 ? "warning" : "success"}>
+                      {p0Count > 0 ? `P0 ${p0Count}` : p1Count > 0 ? `P1 ${p1Count}` : "无高危"}
+                    </Badge>
+                  </div>
+                  <div className="mt-1.5 font-mono text-2xl font-semibold text-foreground tabular-nums">
+                    {totalOpenIssues} <span className="text-xs font-normal text-muted-foreground">项</span>
+                  </div>
+                  <div className="mt-1 truncate text-xs text-muted-foreground">
+                    {latestRun ? `最近巡检 ${fmtClock(latestRun.started_at_ms)} · 阈值告警 ${openThresholdAlerts}` : "尚未执行巡检"}
+                  </div>
+                </button>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Zone 2: Actionable Risk Queue (Left 7) | Key Assets & Business Group Matrix (Right 5) */}
+          <div className="grid gap-4 lg:grid-cols-12">
+            <Card className="lg:col-span-7">
               <CardContent className="flex h-full flex-col justify-between gap-3 p-4">
                 <div className="space-y-3">
-                  <div className="flex flex-wrap items-start justify-between gap-2 border-b pb-2">
-                    <div className="flex items-center gap-1.5">
-                      <SparkIcon width={15} height={15} className="text-primary" />
-                      <h2 className="text-sm font-semibold text-foreground">
-                        实时异常与处置建议
-                      </h2>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <ActivityIcon width={15} height={15} className="text-primary" />
+                      <h2 className="text-sm font-semibold text-foreground">当前最需处置的风险清单</h2>
+                      {ai.findings.length > 0 && <Badge variant={globalTone}>{ai.findings.length} 项</Badge>}
                     </div>
-                    {onOpenTarget && targets[0] && (
-                      <Button size="sm" variant="ghost" onClick={() => onOpenTarget(targets[0].cluster, targets[0].instance, "ask")}>
-                        AI 助手诊断
-                      </Button>
-                    )}
+                    <Inline gap={2}>
+                      {onOpenResourceMonitor && (
+                        <Button size="sm" variant="ghost" onClick={() => onOpenResourceMonitor()}>
+                          机器资源曲线
+                        </Button>
+                      )}
+                      {onOpenTarget && targets[0] && (
+                        <Button size="sm" variant="ghost" onClick={() => onOpenTarget(targets[0].cluster, targets[0].instance, "ask")}>
+                          AI 助手诊断
+                        </Button>
+                      )}
+                    </Inline>
                   </div>
 
                   {ai.findings.length > 0 ? (
@@ -1157,46 +776,289 @@ export function SituationalDashboardPanel({
                       {ai.findings.map((f, idx) => (
                         <div key={`${f.priority}-${idx}`} className="space-y-1.5 py-2.5 text-xs first:pt-0 last:pb-0">
                           <div className="flex flex-wrap items-center justify-between gap-1.5">
-                            <Badge variant={priorityVariant(f.priority)}>
-                              {f.priority} · {f.riskLevel}
-                            </Badge>
-                            <span className="text-2xs text-muted-foreground">影响：{f.businessImpact}</span>
+                            <Inline gap={2}>
+                              <Badge variant={priorityVariant(f.priority)}>
+                                {f.priority} · {f.riskLevel}
+                              </Badge>
+                              <span className="font-semibold text-foreground">{f.title}</span>
+                            </Inline>
+                            <span className="text-xs text-muted-foreground">{f.businessImpact}</span>
                           </div>
-                          <div className="font-semibold text-foreground">{f.title}</div>
-                          <div className="text-2xs leading-relaxed text-muted-foreground">根因：{f.rootCause}</div>
-                          <div className="rounded bg-muted/50 px-2 py-1 font-mono text-2xs text-foreground">
-                            建议：{f.remediation}
+                          <div className="text-xs leading-relaxed text-muted-foreground">根因：{f.rootCause}</div>
+                          <div className="rounded bg-muted/40 px-2.5 py-1.5 font-mono text-xs text-foreground">
+                            处置：{f.remediation}
                           </div>
                         </div>
                       ))}
                     </div>
+                  ) : topLoadedHosts.length > 0 ? (
+                    <div className="space-y-2">
+                      <div className="text-xs text-muted-foreground">
+                        当前无未闭环 P0/P1 异常，以下为实时资源水位 Top 5 主机：
+                      </div>
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>主机</TableHead>
+                            <TableHead className="text-right">CPU</TableHead>
+                            <TableHead className="text-right">内存</TableHead>
+                            <TableHead className="text-right">磁盘</TableHead>
+                            <TableHead className="text-right">状态</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {topLoadedHosts.map((r) => (
+                            <TableRow key={`${r.cluster}-${r.instance}-${r.asset_id}`}>
+                              <TableCell className="font-medium text-foreground">{r.asset_name || r.asset_id}</TableCell>
+                              <TableCell className="text-right font-mono tabular-nums">
+                                {r.cpu_percent != null ? `${r.cpu_percent.toFixed(1)}%` : "—"}
+                              </TableCell>
+                              <TableCell className="text-right font-mono tabular-nums">
+                                {r.memory_percent != null ? `${r.memory_percent.toFixed(1)}%` : "—"}
+                              </TableCell>
+                              <TableCell className="text-right font-mono tabular-nums">
+                                {r.disk_percent != null ? `${r.disk_percent.toFixed(1)}%` : "—"}
+                              </TableCell>
+                              <TableCell className="text-right">
+                                <Badge variant={r.status === "critical" ? "danger" : r.status === "warning" ? "warning" : "success"}>
+                                  {r.status}
+                                </Badge>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
                   ) : (
-                    <p className="py-6 text-center text-xs text-muted-foreground">
-                      {latestRun
-                        ? "最近一轮巡检未检出异常风险项，当前架构各层运行平稳。"
-                        : "尚无巡检执行记录。"}
+                    <p className="py-8 text-center text-xs text-muted-foreground">
+                      尚无巡检异常记录，请前往「自动化」发起主机或网站巡检。
                     </p>
                   )}
                 </div>
 
-                {/* Single-line link to Standalone Inspection workspace (no duplicated run history table) */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-xs">
-                  <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-                    <ActivityIcon width={14} height={14} className="shrink-0 text-primary" />
+                  <span className="truncate text-muted-foreground">
                     {latestRun ? (
-                      <span className="truncate">
-                        最新巡检 <span className="font-mono text-foreground">#{latestRun.id}</span> ·{" "}
-                        {fmtDateTime(latestRun.started_at_ms)}
-                      </span>
+                      <>
+                        最近巡检 <span className="font-mono text-foreground">#{latestRun.id}</span> · {fmtDateTime(latestRun.started_at_ms)}
+                      </>
                     ) : (
-                      <span>巡检记录由「自动化」统一归档</span>
+                      "巡检记录由「自动化」统一归档"
                     )}
-                  </div>
+                  </span>
                   {onOpenInspection && (
                     <Button size="sm" variant="primary" onClick={() => onOpenInspection(latestRun?.id)}>
-                      前往自动化 →
+                      查看巡检明细 →
                     </Button>
                   )}
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="lg:col-span-5">
+              <CardContent className="space-y-3 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
+                  <h2 className="text-sm font-semibold text-foreground">重点资产与业务分组</h2>
+                  <Inline gap={1}>
+                    <Button
+                      size="sm"
+                      variant={matrixMode === "groups" ? "primary" : "ghost"}
+                      onClick={() => setMatrixMode("groups")}
+                    >
+                      按业务分组 ({groupMatrix.length})
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={matrixMode === "core" ? "primary" : "ghost"}
+                      onClick={() => setMatrixMode("core")}
+                    >
+                      重点资产 ({machineStats.core.length})
+                    </Button>
+                  </Inline>
+                </div>
+
+                {matrixMode === "groups" ? (
+                  groupMatrix.length > 0 ? (
+                    <div className="max-h-96 divide-y divide-border/60 overflow-y-auto pr-1">
+                      {groupMatrix.map((g) => (
+                        <div key={g.group} className="flex items-center justify-between gap-2 py-2 text-xs">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate font-mono font-medium text-foreground">{g.group}</span>
+                              {g.core > 0 && <Badge variant="primary">重点 {g.core}</Badge>}
+                            </div>
+                            <div className="mt-0.5 text-xs text-muted-foreground">
+                              共 {g.total} 台（Linux {g.linux} · Win {g.windows}）
+                            </div>
+                          </div>
+                          <Inline gap={1}>
+                            {g.critical > 0 && <Badge variant="danger">严重 {g.critical}</Badge>}
+                            {g.warning > 0 && <Badge variant="warning">告警 {g.warning}</Badge>}
+                            {g.critical === 0 && g.warning === 0 && <Badge variant="success">正常</Badge>}
+                          </Inline>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="py-8 text-center text-xs text-muted-foreground">暂无已登记机器分组。</p>
+                  )
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                      <span>展示前 12 台（按严重度优先排序）</span>
+                      <label className="flex cursor-pointer items-center gap-1.5">
+                        <Checkbox checked={coreOnlyAbnormal} onChange={() => setCoreOnlyAbnormal((v) => !v)} />
+                        <span>仅看异常</span>
+                      </label>
+                    </div>
+                    {visibleCoreRows.length > 0 ? (
+                      <div className="max-h-80 divide-y divide-border/60 overflow-y-auto pr-1">
+                        {visibleCoreRows.map(({ machine, snap, status }) => (
+                          <div key={machine.asset_id} className="flex items-center justify-between gap-2 py-2 text-xs">
+                            <div className="min-w-0">
+                              <div className="truncate font-medium text-foreground">{machine.name}</div>
+                              <div className="truncate font-mono text-xs text-muted-foreground">
+                                {machine.address || "无地址"} · {osLabel(machine)}
+                                {snap?.disk_percent != null ? ` · 盘 ${snap.disk_percent.toFixed(0)}%` : ""}
+                              </div>
+                            </div>
+                            <Badge
+                              variant={
+                                status === "critical"
+                                  ? "danger"
+                                  : status === "warning"
+                                    ? "warning"
+                                    : status === "ok"
+                                      ? "success"
+                                      : "outline"
+                              }
+                            >
+                              {status === "critical" ? "严重" : status === "warning" ? "告警" : status === "ok" ? "健康" : "待采"}
+                            </Badge>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="py-6 text-center text-xs text-muted-foreground">
+                        {coreOnlyAbnormal ? "当前无异常重点资产。" : "尚未标记重点资产（标签 重点资产 或 tier=core）。"}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Zone 3: Website Health & Exposure (Left 6) | Asset & Inspection Coverage Gaps (Right 6) */}
+          <div className="grid gap-4 lg:grid-cols-12">
+            <Card className="lg:col-span-6">
+              <CardContent className="space-y-3 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-semibold text-foreground">网站可用性与暴露面</h2>
+                    <Badge variant="outline">
+                      已探活 {websiteStats.probedCount}/{websiteStats.totalSites}
+                    </Badge>
+                  </div>
+                  {onOpenArea && (
+                    <Button size="sm" variant="ghost" onClick={() => onOpenArea("systems")}>
+                      全部网站 →
+                    </Button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                  <div className="rounded-md bg-muted/25 p-2">
+                    <div className="text-muted-foreground">外网可见</div>
+                    <div className="mt-0.5 font-mono text-base font-semibold text-foreground tabular-nums">
+                      {websiteStats.publicCount}
+                    </div>
+                  </div>
+                  <div className="rounded-md bg-muted/25 p-2">
+                    <div className="text-muted-foreground">仅内网</div>
+                    <div className="mt-0.5 font-mono text-base font-semibold text-foreground tabular-nums">
+                      {websiteStats.internalCount}
+                    </div>
+                  </div>
+                  <div className="rounded-md bg-muted/25 p-2">
+                    <div className="text-muted-foreground">待探活</div>
+                    <div className="mt-0.5 font-mono text-base font-semibold text-foreground tabular-nums">
+                      {websiteStats.unprobedCount}
+                    </div>
+                  </div>
+                </div>
+
+                {websiteStats.abnormalSites.length > 0 ? (
+                  <div className="max-h-56 divide-y divide-border/60 overflow-y-auto pr-1">
+                    {websiteStats.abnormalSites.slice(0, 10).map((site) => (
+                      <div key={site.url} className="flex items-center justify-between gap-2 py-2 text-xs">
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-foreground">{site.name}</div>
+                          <div className="truncate font-mono text-xs text-muted-foreground">{site.url}</div>
+                        </div>
+                        <Badge variant={site.status === "critical" ? "danger" : "warning"}>
+                          {site.code > 0 ? `HTTP ${site.code}` : "连接失败"}
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="py-4 text-center text-xs text-muted-foreground">
+                    {websiteStats.probedCount > 0
+                      ? `已探活的 ${websiteStats.probedCount} 个网站均返回正常状态。`
+                      : "尚未执行网站拨测巡检，请前往「自动化」触发全量网站探活。"}
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card className="lg:col-span-6">
+              <CardContent className="space-y-3 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
+                  <h2 className="text-sm font-semibold text-foreground">资产纳管与巡检覆盖缺口</h2>
+                  {onOpenArea && (
+                    <Button size="sm" variant="ghost" onClick={() => onOpenArea("machines")}>
+                      机器台账 →
+                    </Button>
+                  )}
+                </div>
+
+                <div className="divide-y divide-border/60 text-xs">
+                  <div className="flex items-center justify-between gap-2 py-2.5 first:pt-0">
+                    <div>
+                      <div className="font-medium text-foreground">在用 Windows / 非 Linux</div>
+                      <div className="text-xs text-muted-foreground">走中转 Agent IP/TCP 端口探测</div>
+                    </div>
+                    <Badge variant="primary">{machineStats.windows.length + machineStats.otherOS} 台</Badge>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 py-2.5">
+                    <div>
+                      <div className="font-medium text-foreground">在用 Linux 缺受管凭据</div>
+                      <div className="text-xs text-muted-foreground">补录凭据后可自动 SSH 巡检</div>
+                    </div>
+                    <Badge variant={machineStats.linuxNoCred.length > 0 ? "warning" : "success"}>
+                      {machineStats.linuxNoCred.length} 台
+                    </Badge>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 py-2.5">
+                    <div>
+                      <div className="font-medium text-foreground">未绑定中转 Agent</div>
+                      <div className="text-xs text-muted-foreground">绑定执行节点后可纳入调度</div>
+                    </div>
+                    <Badge variant={machineStats.unbound.length > 0 ? "warning" : "success"}>
+                      {machineStats.unbound.length} 台
+                    </Badge>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 py-2.5 last:pb-0">
+                    <div>
+                      <div className="font-medium text-foreground">停用 / 归档资产</div>
+                      <div className="text-xs text-muted-foreground">标记 inactive，不干扰生产告警</div>
+                    </div>
+                    <Badge variant="outline">{machineStats.inactive.length} 台</Badge>
+                  </div>
                 </div>
               </CardContent>
             </Card>

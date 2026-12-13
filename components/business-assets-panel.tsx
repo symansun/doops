@@ -1,15 +1,20 @@
 "use client"
 
-import { useEffect, useId, useRef, useState, type FormEvent } from "react"
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import { assetRequest } from "@/lib/assets"
 import { buildBusinessWebsitePrompt, formatBusinessWebsiteUrl } from "@/lib/asset-agent-link"
 import { formatDateTime } from "@/lib/format"
+import { fetchMonitorRunDetail, type MonitorRunDetailData } from "@/lib/monitor-engine"
+import { useMonitorOverview } from "@/lib/use-monitor-overview"
 import {
   Badge,
   Button,
+  Card,
+  CardContent,
   EmptyState,
   FilterBar,
+  Inline,
   Input,
   Modal,
   PageHeader,
@@ -88,6 +93,20 @@ export function BusinessAssetsPanel({ session, targets, onOpenDeployment, onOpen
   return <Ledger key={identity} session={session} targets={targets} onOpenDeployment={onOpenDeployment} onOpenWebsite={onOpenWebsite} />
 }
 
+type WebProbeInfo = {
+  status: "pass" | "warning" | "critical"
+  code: number
+  latencyMs: number
+  certDays: number | null
+  error: string
+  todayPv?: number
+  monthPv?: number
+}
+
+function normalizeProbeUrl(raw?: string): string {
+  return (raw || "").trim().toLowerCase().replace(/\/+$/, "")
+}
+
 function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
   const admin = sessionIsAdmin(session)
   const [systems, setSystems] = useState<BusinessSystem[] | null>(null)
@@ -95,19 +114,78 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   const [query, setQuery] = useState("")
+  const [scopeFilter, setScopeFilter] = useState<"all" | "abnormal" | "public" | "internal" | "unprobed">("all")
+  const [ownerFilter, setOwnerFilter] = useState("all")
   const [version, setVersion] = useState(0)
   const [editor, setEditor] = useState<{ system?: BusinessSystem } | null>(null)
+  const [detailSystem, setDetailSystem] = useState<BusinessSystem | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<BusinessSystem | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const [webRunDetail, setWebRunDetail] = useState<MonitorRunDetailData | null>(null)
+
+  const { data: overview, refresh: refreshOverview } = useMonitorOverview(session, { range: "24h" })
 
   const onlineBySource = new Map(
     targets.filter((t) => t.status !== "offline").map((t) => [sourceKey(t.cluster, t.instance), t]),
   )
 
+  const latestWebRunId = useMemo(() => {
+    const res = overview?.resources ?? []
+    const runs = overview?.recent_runs ?? []
+    return (
+      res.find((r) => r.asset_kind === "app" && r.run_id)?.run_id ??
+      runs.find((r) => (r.skills ?? []).some((sk) => sk.includes("web")))?.id ??
+      ""
+    )
+  }, [overview])
+
+  useEffect(() => {
+    if (!latestWebRunId) {
+      setWebRunDetail(null)
+      return
+    }
+    const ctrl = new AbortController()
+    fetchMonitorRunDetail(session, latestWebRunId, ctrl.signal)
+      .then((det) => {
+        if (!ctrl.signal.aborted) setWebRunDetail(det)
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setWebRunDetail(null)
+      })
+    return () => ctrl.abort()
+  }, [session, latestWebRunId])
+
+  const probeByUrl = useMemo(() => {
+    const map = new Map<string, WebProbeInfo>()
+    for (const it of webRunDetail?.items ?? []) {
+      const aj = it.artifact_json as Record<string, unknown> | undefined
+      const endpoints = Array.isArray(aj?.endpoints) ? (aj.endpoints as Record<string, unknown>[]) : []
+      for (const ep of endpoints) {
+        const rawUrl = String(ep.url || "")
+        if (!rawUrl) continue
+        const stRaw = String(ep.status || "pass")
+        const status: "pass" | "warning" | "critical" =
+          stRaw === "critical" || stRaw === "failed" ? "critical" : stRaw === "warning" ? "warning" : "pass"
+        map.set(normalizeProbeUrl(rawUrl), {
+          status,
+          code: Number(ep.status_code || 0),
+          latencyMs: Number(ep.latency_ms || 0),
+          certDays: typeof ep.cert_days_left === "number" ? ep.cert_days_left : null,
+          error: String(ep.error || ""),
+          todayPv: typeof ep.today_pv === "number" ? ep.today_pv : undefined,
+          monthPv: typeof ep.month_pv === "number" ? ep.month_pv : undefined,
+        })
+      }
+    }
+    return map
+  }, [webRunDetail])
+
   function refresh() {
     setError("")
     setSystems(null)
     setConfirmDelete(null)
+    setDetailSystem(null)
+    refreshOverview()
     setVersion((v) => v + 1)
   }
 
@@ -165,24 +243,73 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
     }
   }
 
+  const owners = useMemo(() => {
+    const set = new Set<string>()
+    for (const s of systems ?? []) {
+      if (s.owner) set.add(s.owner)
+    }
+    return [...set].sort()
+  }, [systems])
+
+  const summary = useMemo(() => {
+    const all = systems ?? []
+    let totalSites = 0
+    let publicSites = 0
+    let internalSites = 0
+    let okSites = 0
+    let abnormalSites = 0
+    let unprobedSites = 0
+    let certWarnSites = 0
+    for (const s of all) {
+      const ws = s.websites ?? []
+      for (const w of ws) {
+        totalSites++
+        if ((w.environment || "").toLowerCase() === "public") publicSites++
+        else internalSites++
+        const p = probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(w)))
+        if (!p) unprobedSites++
+        else if (p.status === "pass") okSites++
+        else abnormalSites++
+        if (p?.certDays != null && p.certDays <= 14) certWarnSites++
+      }
+    }
+    return { totalSystems: all.length, totalSites, publicSites, internalSites, okSites, abnormalSites, unprobedSites, certWarnSites }
+  }, [systems, probeByUrl])
+
   const term = query.trim().toLowerCase()
-  const filtered = systems?.filter((s) => {
-    const websites = s.websites ?? []
-    return [
-      s.asset_id,
-      s.name,
-      s.owner,
-      ...websites.flatMap((w) => [w.name, w.environment ?? "", w.domain, w.path, w.cluster ?? "", w.instance ?? ""]),
-      ...s.deployments.flatMap((d) => [d.cluster, d.instance, d.namespace, d.application, d.database]),
-    ].some((field) => field.toLowerCase().includes(term))
-  })
+  const filtered = useMemo(() => {
+    const list = (systems ?? []).filter((s) => {
+      if (ownerFilter !== "all" && s.owner !== ownerFilter) return false
+      const websites = s.websites ?? []
+      const primarySite = websites[0]
+      const probe = primarySite ? probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(primarySite))) : undefined
+      if (scopeFilter === "abnormal" && (!probe || probe.status === "pass")) return false
+      if (scopeFilter === "public" && !websites.some((w) => (w.environment || "").toLowerCase() === "public")) return false
+      if (scopeFilter === "internal" && !websites.some((w) => (w.environment || "").toLowerCase() !== "public")) return false
+      if (scopeFilter === "unprobed" && Boolean(probe)) return false
+      if (!term) return true
+      return [
+        s.asset_id,
+        s.name,
+        s.owner,
+        ...websites.flatMap((w) => [w.name, w.environment ?? "", w.domain, w.path, w.cluster ?? "", w.instance ?? ""]),
+        ...s.deployments.flatMap((d) => [d.cluster, d.instance, d.namespace, d.application, d.database]),
+      ].some((field) => field.toLowerCase().includes(term))
+    })
+    return [...list].sort((a, b) => {
+      const pa = a.websites?.[0] ? probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(a.websites[0]))) : undefined
+      const pb = b.websites?.[0] ? probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(b.websites[0]))) : undefined
+      const rank = (p?: WebProbeInfo) => (!p ? 2 : p.status === "critical" ? 0 : p.status === "warning" ? 1 : 3)
+      return rank(pa) - rank(pb) || a.name.localeCompare(b.name, "zh-CN")
+    })
+  }, [systems, ownerFilter, scopeFilter, term, probeByUrl])
 
   return (
     <section aria-label="业务系统与网站资产" className="min-w-0 space-y-4">
       <PageHeader
         title="业务系统与网站"
         badge={systems ? <Badge variant="outline" className="font-mono">{systems.length}</Badge> : undefined}
-        description="统一管理业务系统、关联网站入口、集群部署与数据库依赖；可直接从关联网站进入站点运维或 AI 排查。"
+        description="统一查看网站可用性、响应耗时、证书有效期与暴露面；点击详情查看完整配置、部署依赖与运维操作。"
         actions={
           <>
             <Button size="sm" onClick={refresh} disabled={!systems && !error}>
@@ -230,228 +357,216 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
 
       {systems && (
         <>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Card>
+              <CardContent className="p-3.5">
+                <div className="text-xs text-muted-foreground">业务系统与网站</div>
+                <div className="mt-1 font-mono text-2xl font-semibold text-foreground tabular-nums">
+                  {summary.totalSites} <span className="text-xs font-normal text-muted-foreground">站</span>
+                </div>
+                <div className="mt-0.5 text-xs text-muted-foreground">共 {summary.totalSystems} 套业务系统</div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="p-3.5">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>探活状态</span>
+                  <Badge variant={summary.abnormalSites > 0 ? "danger" : summary.okSites > 0 ? "success" : "outline"}>
+                    {summary.abnormalSites > 0 ? `异常 ${summary.abnormalSites}` : summary.okSites > 0 ? "正常" : "待探活"}
+                  </Badge>
+                </div>
+                <div className="mt-1 font-mono text-2xl font-semibold text-foreground tabular-nums">
+                  {summary.okSites} <span className="text-xs font-normal text-muted-foreground">正常</span>
+                </div>
+                <div className="mt-0.5 text-xs text-muted-foreground">
+                  异常 {summary.abnormalSites} · 待探活 {summary.unprobedSites}
+                </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="p-3.5">
+                <div className="text-xs text-muted-foreground">访问暴露面</div>
+                <div className="mt-1 font-mono text-2xl font-semibold text-foreground tabular-nums">
+                  {summary.publicSites} <span className="text-xs font-normal text-muted-foreground">外网</span>
+                </div>
+                <div className="mt-0.5 text-xs text-muted-foreground">仅内网可见 {summary.internalSites} 站</div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="p-3.5">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>TLS 证书预警</span>
+                  <Badge variant={summary.certWarnSites > 0 ? "warning" : "success"}>
+                    {summary.certWarnSites > 0 ? `≤14天 ${summary.certWarnSites}` : "正常"}
+                  </Badge>
+                </div>
+                <div className="mt-1 font-mono text-2xl font-semibold text-foreground tabular-nums">
+                  {summary.certWarnSites} <span className="text-xs font-normal text-muted-foreground">个</span>
+                </div>
+                <div className="mt-0.5 text-xs text-muted-foreground">剩余 ≤14 天自动标黄</div>
+              </CardContent>
+            </Card>
+          </div>
+
           <FilterBar>
             <Input
               type="search"
               scale="sm"
-              className="w-full sm:w-80"
+              className="w-full sm:w-72"
               aria-label="搜索业务系统与网站"
-              placeholder="搜索系统编号、名称、域名、负责人或数据库"
+              placeholder="搜索站点名称、域名、部门或数据库"
               value={query}
               onChange={(ev) => setQuery(ev.target.value)}
             />
+            <Select
+              scale="sm"
+              aria-label="按状态与暴露面筛选"
+              value={scopeFilter}
+              onChange={(ev) => setScopeFilter(ev.target.value as typeof scopeFilter)}
+            >
+              <option value="all">全部站点 ({summary.totalSystems})</option>
+              <option value="abnormal">仅看异常 ({summary.abnormalSites})</option>
+              <option value="public">外网可见 ({summary.publicSites})</option>
+              <option value="internal">仅内网 ({summary.internalSites})</option>
+              <option value="unprobed">待探活 ({summary.unprobedSites})</option>
+            </Select>
+            <Select
+              scale="sm"
+              aria-label="按归属部门筛选"
+              value={ownerFilter}
+              onChange={(ev) => setOwnerFilter(ev.target.value)}
+            >
+              <option value="all">全部归属部门</option>
+              {owners.map((o) => (
+                <option key={o} value={o}>
+                  {o}
+                </option>
+              ))}
+            </Select>
           </FilterBar>
 
-          {filtered?.length ? (
-            <div className="divide-y rounded-lg border bg-card">
-              {filtered.map((s) => {
-                const websites = s.websites ?? []
-                const isConfirmingDelete = confirmDelete?.asset_id === s.asset_id
-                return (
-                  <details className="min-w-0 p-3" key={s.asset_id} open={filtered.length === 1}>
-                    <summary className="cursor-pointer break-words text-sm">
-                      <strong>{s.name}</strong>{" "}
-                      <span className="break-all font-mono text-xs text-muted-foreground">{s.asset_id}</span> ·{" "}
-                      {s.active ? "在役" : "退役"} · {s.owner} ·{" "}
-                      <span className="text-xs text-muted-foreground">
-                        {websites.length} 个网站 / {s.deployments.length} 项部署
-                      </span>
-                    </summary>
-
-                    <div className="mt-3 space-y-4">
-                      {admin && (
-                        <div className="flex flex-wrap items-center justify-end gap-2">
-                          {isConfirmingDelete ? (
-                            <div className="flex flex-wrap items-center gap-2 text-xs">
-                              <span className="text-destructive">确认删除系统「{s.name}」及其全部网站与部署关系？</span>
-                              <Button
-                                size="sm"
-                                variant="danger"
-                                disabled={deleting}
-                                onClick={() => void handleDelete(s)}
-                              >
-                                {deleting ? "正在删除…" : "确认删除"}
-                              </Button>
-                              <Button size="sm" disabled={deleting} onClick={() => setConfirmDelete(null)}>
-                                取消
-                              </Button>
-                            </div>
+          {filtered.length ? (
+            <Table>
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead>站点与域名</TableHead>
+                  <TableHead>健康状态</TableHead>
+                  <TableHead className="text-right">响应耗时</TableHead>
+                  <TableHead className="text-right">TLS 证书</TableHead>
+                  <TableHead>暴露面</TableHead>
+                  <TableHead>归属部门</TableHead>
+                  <TableHead className="text-right">操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filtered.map((s) => {
+                  const websites = s.websites ?? []
+                  const primary = websites[0]
+                  const url = primary ? formatBusinessWebsiteUrl(primary) : ""
+                  const probe = url ? probeByUrl.get(normalizeProbeUrl(url)) : undefined
+                  const onlineTarget =
+                    primary?.cluster && primary.instance
+                      ? onlineBySource.get(sourceKey(primary.cluster, primary.instance))
+                      : undefined
+                  const isPublic = (primary?.environment || "").toLowerCase() === "public"
+                  return (
+                    <TableRow key={s.asset_id}>
+                      <TableCell>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 font-medium text-foreground">
+                            <span className="truncate">{s.name}</span>
+                            {websites.length > 1 && <Badge variant="outline">+{websites.length - 1}</Badge>}
+                          </div>
+                          {url ? (
+                            <a
+                              href={url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="block truncate font-mono text-xs text-muted-foreground hover:text-primary hover:underline"
+                            >
+                              {url}
+                            </a>
                           ) : (
+                            <span className="text-xs text-muted-foreground">未登记网站入口</span>
+                          )}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        {probe ? (
+                          <Badge variant={probe.status === "critical" ? "danger" : probe.status === "warning" ? "warning" : "success"}>
+                            {probe.code > 0 ? `HTTP ${probe.code}` : "连接失败"}
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline">待探活</Badge>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums">
+                        {probe && probe.latencyMs > 0 ? (
+                          <span className={probe.latencyMs > 1000 ? "text-warning" : "text-foreground"}>
+                            {probe.latencyMs.toFixed(0)} ms
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums">
+                        {probe?.certDays != null ? (
+                          <span
+                            className={
+                              probe.certDays <= 7
+                                ? "text-destructive"
+                                : probe.certDays <= 14
+                                  ? "text-warning"
+                                  : "text-foreground"
+                            }
+                          >
+                            剩 {Math.floor(probe.certDays)} 天
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        {primary ? (
+                          <Badge variant={isPublic ? "primary" : "outline"}>{isPublic ? "外网可见" : "仅内网"}</Badge>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">{s.owner || "—"}</TableCell>
+                      <TableCell className="text-right">
+                        <Inline gap={1} className="justify-end">
+                          <Button size="sm" variant="ghost" onClick={() => setDetailSystem(s)}>
+                            详情
+                          </Button>
+                          {primary && onOpenWebsite && (
                             <>
                               <Button
                                 size="sm"
-                                onClick={() => {
-                                  setNotice("")
-                                  setConfirmDelete(null)
-                                  setEditor({ system: s })
-                                }}
+                                variant="primary"
+                                disabled={!onlineTarget}
+                                title={!onlineTarget ? "绑定的 Agent 未在线" : `前往 ${primary.cluster}/${primary.instance} 站点运维`}
+                                onClick={() => onlineTarget && onOpenWebsite(s, primary, onlineTarget, "website")}
                               >
-                                编辑系统
+                                运维
                               </Button>
                               <Button
                                 size="sm"
-                                variant="danger-outline"
-                                onClick={() => {
-                                  setNotice("")
-                                  setConfirmDelete(s)
-                                }}
+                                disabled={!onlineTarget}
+                                title={!onlineTarget ? "绑定的 Agent 未在线" : buildBusinessWebsitePrompt(s, primary)}
+                                onClick={() => onlineTarget && onOpenWebsite(s, primary, onlineTarget, "ask")}
                               >
-                                删除系统
+                                AI 排查
                               </Button>
                             </>
                           )}
-                        </div>
-                      )}
-
-                      <div className="space-y-2">
-                        <h3 className="text-sm font-semibold">关联网站入口（{websites.length}）</h3>
-                        {websites.length ? (
-                          <Table>
-                            <TableHeader>
-                              <TableRow className="hover:bg-transparent">
-                                <TableHead className="px-2 py-1.5">站点名称 / 环境</TableHead>
-                                <TableHead className="px-2 py-1.5">访问地址</TableHead>
-                                <TableHead className="px-2 py-1.5">绑定 Agent</TableHead>
-                                {onOpenWebsite && <TableHead className="px-2 py-1.5">操作</TableHead>}
-                              </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                              {websites.map((w) => {
-                                const onlineTarget =
-                                  w.cluster && w.instance
-                                    ? onlineBySource.get(sourceKey(w.cluster, w.instance))
-                                    : undefined
-                                const disabledHint =
-                                  !w.cluster || !w.instance
-                                    ? "该网站尚未绑定受管 Agent 目标"
-                                    : !onlineTarget
-                                      ? `目标 ${w.cluster}/${w.instance} 当前离线`
-                                      : undefined
-                                return (
-                                  <TableRow key={siteKey(w)} className="break-all">
-                                    <TableCell className="p-2">
-                                      <div className="flex flex-wrap items-center gap-1.5">
-                                        <span className="font-medium text-foreground">{w.name}</span>
-                                        {w.environment && <Badge variant="outline">{w.environment}</Badge>}
-                                      </div>
-                                    </TableCell>
-                                    <TableCell className="p-2 font-mono text-xs">
-                                      {formatBusinessWebsiteUrl(w)}
-                                    </TableCell>
-                                    <TableCell className="p-2 text-xs text-muted-foreground">
-                                      {w.cluster && w.instance ? `${w.cluster}/${w.instance}` : "未绑定（仅台账）"}
-                                    </TableCell>
-                                    {onOpenWebsite && (
-                                      <TableCell className="p-2">
-                                        <div className="flex flex-wrap gap-1">
-                                          <Button
-                                            size="sm"
-                                            variant="primary"
-                                            disabled={!onlineTarget}
-                                            title={disabledHint ?? `前往 ${w.cluster}/${w.instance} 站点运维`}
-                                            onClick={() => onlineTarget && onOpenWebsite(s, w, onlineTarget, "website")}
-                                          >
-                                            站点运维
-                                          </Button>
-                                          <Button
-                                            size="sm"
-                                            disabled={!onlineTarget}
-                                            title={disabledHint ?? buildBusinessWebsitePrompt(s, w)}
-                                            onClick={() => onlineTarget && onOpenWebsite(s, w, onlineTarget, "ask")}
-                                          >
-                                            AI 排查
-                                          </Button>
-                                        </div>
-                                      </TableCell>
-                                    )}
-                                  </TableRow>
-                                )
-                              })}
-                            </TableBody>
-                          </Table>
-                        ) : (
-                          <p className="text-xs text-muted-foreground">
-                            {admin ? "尚未登记关联网站，可点击「编辑系统」统一添加。" : "当前可见范围下没有关联网站入口。"}
-                          </p>
-                        )}
-                      </div>
-
-                      <div className="space-y-2">
-                        <h3 className="text-sm font-semibold">部署与数据库依赖（{s.deployments.length}）</h3>
-                        {s.deployments.length ? (
-                          <Table>
-                            <TableHeader>
-                              <TableRow className="hover:bg-transparent">
-                                {[
-                                  "目标 / 命名空间",
-                                  "应用",
-                                  "依赖数据库",
-                                  "人工核验时间",
-                                  ...(onOpenDeployment ? ["Agent 联动"] : []),
-                                ].map((title) => (
-                                  <TableHead key={title} className="px-2 py-1.5">
-                                    {title}
-                                  </TableHead>
-                                ))}
-                              </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                              {s.deployments.map((d) => {
-                                const onlineTarget = onlineBySource.get(sourceKey(d.cluster, d.instance))
-                                return (
-                                  <TableRow key={edgeKey(d)} className="break-all">
-                                    <TableCell className="p-2">
-                                      {d.cluster}/{d.instance}
-                                      <small className="block text-muted-foreground">{d.namespace}</small>
-                                    </TableCell>
-                                    <TableCell className="p-2">{d.application}</TableCell>
-                                    <TableCell className="p-2">{d.database || "未登记"}</TableCell>
-                                    <TableCell className="p-2">
-                                      <time dateTime={d.verified_at}>{formatDateTime(d.verified_at)}</time>
-                                    </TableCell>
-                                    {onOpenDeployment && (
-                                      <TableCell className="p-2">
-                                        <div className="flex flex-wrap gap-1">
-                                          <Button
-                                            size="sm"
-                                            variant="primary"
-                                            disabled={!onlineTarget}
-                                            onClick={() => onlineTarget && onOpenDeployment(s, d, onlineTarget, "ask")}
-                                          >
-                                            AI 排查
-                                          </Button>
-                                          <Button
-                                            size="sm"
-                                            disabled={!onlineTarget || onlineTarget.kubernetes_available === false}
-                                            onClick={() => onlineTarget && onOpenDeployment(s, d, onlineTarget, "k8s")}
-                                          >
-                                            K8s
-                                          </Button>
-                                          <Button
-                                            size="sm"
-                                            variant="ghost"
-                                            disabled={!onlineTarget}
-                                            onClick={() => onlineTarget && onOpenDeployment(s, d, onlineTarget, "terminal")}
-                                          >
-                                            终端
-                                          </Button>
-                                        </div>
-                                      </TableCell>
-                                    )}
-                                  </TableRow>
-                                )
-                              })}
-                            </TableBody>
-                          </Table>
-                        ) : (
-                          <p className="text-xs text-muted-foreground">尚未登记部署关系。</p>
-                        )}
-                      </div>
-                    </div>
-                  </details>
-                )
-              })}
-            </div>
+                        </Inline>
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
           ) : (
             <EmptyState
               role="status"
@@ -460,6 +575,187 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
             />
           )}
         </>
+      )}
+
+      {detailSystem && (
+        <Modal
+          open
+          onClose={() => {
+            setDetailSystem(null)
+            setConfirmDelete(null)
+          }}
+          size="lg"
+          title={detailSystem.name}
+          description={`${detailSystem.asset_id} · ${detailSystem.active ? "在役" : "退役"} · ${detailSystem.owner || "未指定部门"}`}
+        >
+          <div className="space-y-4">
+            {admin && (
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {confirmDelete?.asset_id === detailSystem.asset_id ? (
+                  <Inline gap={2} className="text-xs">
+                    <span className="text-destructive">确认删除「{detailSystem.name}」及其全部网站与部署？</span>
+                    <Button size="sm" variant="danger" disabled={deleting} onClick={() => void handleDelete(detailSystem)}>
+                      {deleting ? "正在删除…" : "确认删除"}
+                    </Button>
+                    <Button size="sm" disabled={deleting} onClick={() => setConfirmDelete(null)}>
+                      取消
+                    </Button>
+                  </Inline>
+                ) : (
+                  <>
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        const targetSys = detailSystem
+                        setDetailSystem(null)
+                        setConfirmDelete(null)
+                        setEditor({ system: targetSys })
+                      }}
+                    >
+                      编辑系统
+                    </Button>
+                    <Button size="sm" variant="danger-outline" onClick={() => setConfirmDelete(detailSystem)}>
+                      删除系统
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <h3 className="text-sm font-semibold">关联网站入口（{(detailSystem.websites ?? []).length}）</h3>
+              {(detailSystem.websites ?? []).length ? (
+                <Table>
+                  <TableHeader>
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead>地址与暴露面</TableHead>
+                      <TableHead>状态 / 耗时 / 证书</TableHead>
+                      <TableHead>绑定 Agent</TableHead>
+                      {onOpenWebsite && <TableHead className="text-right">操作</TableHead>}
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {(detailSystem.websites ?? []).map((w) => {
+                      const url = formatBusinessWebsiteUrl(w)
+                      const p = probeByUrl.get(normalizeProbeUrl(url))
+                      const onlineTarget =
+                        w.cluster && w.instance ? onlineBySource.get(sourceKey(w.cluster, w.instance)) : undefined
+                      return (
+                        <TableRow key={siteKey(w)}>
+                          <TableCell className="text-xs">
+                            <div className="font-medium text-foreground">{w.name}</div>
+                            <div className="font-mono text-muted-foreground">{url}</div>
+                            <Badge variant={(w.environment || "").toLowerCase() === "public" ? "primary" : "outline"}>
+                              {(w.environment || "").toLowerCase() === "public" ? "外网可见" : "仅内网"}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            {p ? (
+                              <div className="space-y-1">
+                                <Badge variant={p.status === "critical" ? "danger" : p.status === "warning" ? "warning" : "success"}>
+                                  {p.code > 0 ? `HTTP ${p.code}` : "连接失败"}
+                                </Badge>
+                                <div className="font-mono text-muted-foreground">
+                                  {p.latencyMs > 0 ? `${p.latencyMs.toFixed(0)}ms` : "—"}
+                                  {p.certDays != null ? ` · 证书剩 ${Math.floor(p.certDays)} 天` : ""}
+                                </div>
+                                {p.error && <div className="text-destructive">{p.error}</div>}
+                              </div>
+                            ) : (
+                              <Badge variant="outline">待探活</Badge>
+                            )}
+                          </TableCell>
+                          <TableCell className="font-mono text-xs text-muted-foreground">
+                            {w.cluster && w.instance ? `${w.cluster}/${w.instance}` : "未绑定"}
+                          </TableCell>
+                          {onOpenWebsite && (
+                            <TableCell className="text-right">
+                              <Inline gap={1} className="justify-end">
+                                <Button
+                                  size="sm"
+                                  variant="primary"
+                                  disabled={!onlineTarget}
+                                  onClick={() => onlineTarget && onOpenWebsite(detailSystem, w, onlineTarget, "website")}
+                                >
+                                  站点运维
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  disabled={!onlineTarget}
+                                  onClick={() => onlineTarget && onOpenWebsite(detailSystem, w, onlineTarget, "ask")}
+                                >
+                                  AI 排查
+                                </Button>
+                              </Inline>
+                            </TableCell>
+                          )}
+                        </TableRow>
+                      )
+                    })}
+                  </TableBody>
+                </Table>
+              ) : (
+                <p className="text-xs text-muted-foreground">尚未登记关联网站入口。</p>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-sm font-semibold">部署与数据库依赖（{detailSystem.deployments.length}）</h3>
+              {detailSystem.deployments.length ? (
+                <Table>
+                  <TableHeader>
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead>目标 / 命名空间</TableHead>
+                      <TableHead>应用</TableHead>
+                      <TableHead>依赖数据库</TableHead>
+                      <TableHead>核验时间</TableHead>
+                      {onOpenDeployment && <TableHead className="text-right">联动</TableHead>}
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {detailSystem.deployments.map((d) => {
+                      const onlineTarget = onlineBySource.get(sourceKey(d.cluster, d.instance))
+                      return (
+                        <TableRow key={edgeKey(d)}>
+                          <TableCell className="text-xs">
+                            {d.cluster}/{d.instance}
+                            <div className="text-muted-foreground">{d.namespace}</div>
+                          </TableCell>
+                          <TableCell className="text-xs">{d.application}</TableCell>
+                          <TableCell className="text-xs">{d.database || "未登记"}</TableCell>
+                          <TableCell className="text-xs">{formatDateTime(d.verified_at)}</TableCell>
+                          {onOpenDeployment && (
+                            <TableCell className="text-right">
+                              <Inline gap={1} className="justify-end">
+                                <Button
+                                  size="sm"
+                                  variant="primary"
+                                  disabled={!onlineTarget}
+                                  onClick={() => onlineTarget && onOpenDeployment(detailSystem, d, onlineTarget, "ask")}
+                                >
+                                  AI 排查
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  disabled={!onlineTarget || onlineTarget.kubernetes_available === false}
+                                  onClick={() => onlineTarget && onOpenDeployment(detailSystem, d, onlineTarget, "k8s")}
+                                >
+                                  K8s
+                                </Button>
+                              </Inline>
+                            </TableCell>
+                          )}
+                        </TableRow>
+                      )
+                    })}
+                  </TableBody>
+                </Table>
+              ) : (
+                <p className="text-xs text-muted-foreground">尚未登记集群部署或数据库依赖。</p>
+              )}
+            </div>
+          </div>
+        </Modal>
       )}
 
       {editor && admin && (

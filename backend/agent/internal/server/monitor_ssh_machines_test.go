@@ -362,3 +362,54 @@ func TestMonitorSSHMachineHardwareSpecBackfill(t *testing.T) {
 		t.Fatalf("m-preset must preserve existing specs (16/32/500), got %d/%.1f/%.1f", cpu2, mem2, disk2)
 	}
 }
+
+func TestNonSSHMachineTCPProbeRoutingAndValidation(t *testing.T) {
+	var win inventoryMachine
+	win.AssetID = "win-1"
+	win.Name = "WinSrv"
+	win.Address = "172.16.60.39"
+	win.Tags = []string{"active", "os=windows"}
+	win.SSHCredential = &machineSSHCredentialBinding{CredentialID: "cred_1"}
+	if got := nonSSHMachineProbeOS(win, "inspect-host"); got != "windows" {
+		t.Fatalf("expected windows probe profile even with RDP credential, got %q", got)
+	}
+	if got := nonSSHMachineProbeOS(win, "host-security"); got != "" {
+		t.Fatalf("non-inspect-host skill must not route to TCP probe, got %q", got)
+	}
+	var linux inventoryMachine
+	linux.AssetID = "lin-1"
+	linux.Name = "LinSrv"
+	linux.Address = "172.16.50.210"
+	linux.Tags = []string{"active", "os=linux"}
+	if got := nonSSHMachineProbeOS(linux, "inspect-host"); got != "" {
+		t.Fatalf("linux machine must stay on SSH path, got %q", got)
+	}
+	var netdev inventoryMachine
+	netdev.AssetID = "net-1"
+	netdev.Name = "WAF"
+	netdev.Address = "172.16.70.85"
+	netdev.Tags = []string{"active", "os=network-device"}
+	if got := nonSSHMachineProbeOS(netdev, "inspect-host"); got != "network-device" {
+		t.Fatalf("expected network-device probe profile, got %q", got)
+	}
+	var unknownNoCred inventoryMachine
+	unknownNoCred.AssetID = "unk-1"
+	unknownNoCred.Name = "Unk"
+	unknownNoCred.Address = "172.16.60.106"
+	unknownNoCred.Tags = []string{"active", "os=unknown"}
+	if got := nonSSHMachineProbeOS(unknownNoCred, "inspect-host"); got != "unknown" {
+		t.Fatalf("expected unknown probe profile when no SSH cred, got %q", got)
+	}
+
+	if !isSafeProbeAddress("172.16.60.39") || !isSafeProbeAddress("host-01.zjcm.edu.cn") {
+		t.Fatalf("valid IP/hostname rejected")
+	}
+	if isSafeProbeAddress("172.16.60.39; rm -rf /") || isSafeProbeAddress("") {
+		t.Fatalf("unsafe address accepted")
+	}
+
+	cmd := buildTCPReachabilityProbeCommand("172.16.60.39", "WinSrv", "windows", probePortsForNonSSHOS("windows"))
+	if !strings.Contains(cmd, "doops.inspect/v1") || !strings.Contains(cmd, "3389") || !strings.Contains(cmd, "host.reachability") {
+		t.Fatalf("unexpected TCP probe command: %s", cmd)
+	}
+}
