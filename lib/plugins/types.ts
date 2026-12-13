@@ -121,6 +121,7 @@ export interface SkillPluginCapabilities {
   requires_skills?: string[]
   requires_mcp?: string[]
   catalog_inputs?: SkillPluginCatalogInput[]
+  catalog_outputs?: string[]
   companion_agent_skill?: string
 }
 

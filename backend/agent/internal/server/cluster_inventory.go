@@ -291,8 +291,16 @@ func inventoryActorSQL(dialect gatewaySQLDialect) string {
 }
 
 func resolveInventoryActor(ctx context.Context, q inventoryRowQuerier, auth TokenAuth) (inventoryActor, error) {
+	if strings.TrimSpace(auth.UserID) == "" {
+		return inventoryActor{}, nil
+	}
 	var isAdmin bool
-	err := q.QueryRowContext(ctx, inventoryActorSQL(gatewayDialect()), auth.UserID, auth.TokenID).Scan(&isAdmin)
+	var err error
+	if strings.TrimSpace(auth.TokenID) == "" {
+		err = q.QueryRowContext(ctx, `SELECT u.is_admin FROM users u WHERE u.id=? AND u.disabled=0`, auth.UserID).Scan(&isAdmin)
+	} else {
+		err = q.QueryRowContext(ctx, inventoryActorSQL(gatewayDialect()), auth.UserID, auth.TokenID).Scan(&isAdmin)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return inventoryActor{}, nil
 	}

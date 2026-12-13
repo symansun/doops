@@ -1,0 +1,21 @@
+#!/usr/bin/env sh
+set -eu
+tgtj() { case "${1:-}" in ''|*[!A-Za-z0-9_.:@/-]*) printf 'null';; *) printf '"%s"' "$1";; esac; }
+
+if ! command -v python3 >/dev/null 2>&1; then
+  cat <<'MD'
+## CNB 组织仓库资产同步
+
+- **综合结论**：warning — 缺少 python3，未能执行 CNB 仓库发现
+
+```json
+MD
+  printf '{"target":{"cluster":%s,"instance":%s},"status":"warning","summary":"缺少 python3，未执行 CNB 仓库发现","metrics":[],"checks":[{"id":"cnb.python3","name":"采集依赖","category":"runtime","status":"warning","value":"missing","detail":"目标环境未检测到 python3"}],"coverage_gaps":[{"module":"cnb-sync","reason":"python3 不可用","impact":"未执行任何 CNB 仓库发现"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")"
+  cat <<'MD'
+```
+MD
+  exit 0
+fi
+
+CNB_SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+exec python3 "$CNB_SCRIPT_DIR/cnb_sync.py"

@@ -959,6 +959,7 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 	item.FinishedAtMs = time.Now().UnixMilli()
 	item.DurationMs = time.Since(started).Milliseconds()
 	cleanedOut, sidecarPayload := cleanSkillArtifactSidecars(sk, rawOut)
+	cleanedOut, catalogSyncPayload := cleanCatalogSyncSidecars(cleanedOut)
 	parsed := extractInspectionArtifact(cleanedOut, sk.Name, sk.Category)
 	item.ArtifactFormat = parsed.Format
 	item.ArtifactMarkdown = parsed.Markdown
@@ -967,6 +968,7 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 	item.Checks = parsed.Checks
 	item.Status = parsed.Status
 	ingestSkillArtifactSidecars(ctx, h.monitorStore, sk, target, runID, sidecarPayload, &item)
+	ingestSkillCatalogOutputs(ctx, h, auth, sk, target, runID, catalogSyncPayload, &item)
 	return item
 }
 

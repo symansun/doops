@@ -236,6 +236,7 @@ type SkillPluginCapabilities struct {
 	RequiresSkills      []string `yaml:"requires_skills,omitempty" json:"requires_skills,omitempty"`
 	RequiresMCP         []string `yaml:"requires_mcp,omitempty" json:"requires_mcp,omitempty"`
 	CatalogInputs       []string `yaml:"catalog_inputs,omitempty" json:"catalog_inputs,omitempty"`
+	CatalogOutputs      []string `yaml:"catalog_outputs,omitempty" json:"catalog_outputs,omitempty"`
 	CompanionAgentSkill string   `yaml:"companion_agent_skill,omitempty" json:"companion_agent_skill,omitempty"`
 }
 
@@ -601,6 +602,23 @@ func normalizeAndValidateSkillPluginManifest(slug string, m SkillPluginManifest)
 		}
 	}
 	m.Capabilities.CatalogInputs = cleanCatalogInputs
+
+	if len(m.Capabilities.CatalogOutputs) > maxPluginCatalogInputs {
+		return m, &pluginManifestError{Field: "capabilities.catalog_outputs", Reason: fmt.Sprintf("最多声明 %d 个资产目录同步输出项", maxPluginCatalogInputs)}
+	}
+	cleanCatalogOutputs := make([]string, 0, len(m.Capabilities.CatalogOutputs))
+	seenCatalogOutputs := make(map[string]bool, len(m.Capabilities.CatalogOutputs))
+	for i, co := range m.Capabilities.CatalogOutputs {
+		co = strings.ToLower(strings.TrimSpace(co))
+		if co != "repository" {
+			return m, &pluginManifestError{Field: fmt.Sprintf("capabilities.catalog_outputs[%d]", i), Reason: fmt.Sprintf("不支持的资产目录同步输出项 %q（可选：repository）", co)}
+		}
+		if !seenCatalogOutputs[co] {
+			seenCatalogOutputs[co] = true
+			cleanCatalogOutputs = append(cleanCatalogOutputs, co)
+		}
+	}
+	m.Capabilities.CatalogOutputs = cleanCatalogOutputs
 
 	if comp := strings.ToLower(strings.TrimSpace(m.Capabilities.CompanionAgentSkill)); comp != "" {
 		if !skillSlugPattern.MatchString(comp) {

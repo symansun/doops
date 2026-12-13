@@ -16,6 +16,7 @@ export type CatalogRow = {
   cluster: string
   instance: string
   details: Record<string, string>
+  attributes?: Record<string, unknown>
   revision: number
 }
 type Field = [key: string, label: string, example: string, options?: string[], optional?: boolean]
@@ -147,12 +148,19 @@ export function ResourceCatalogPanel({
       {
         accessorKey: "name",
         header: ({ column }) => <DataTableColumnHeader column={column} title="名称 / 环境" />,
-        cell: ({ row }) => (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="font-medium text-foreground">{row.original.name}</span>
-            {row.original.environment && <Badge variant="outline">{row.original.environment}</Badge>}
-          </div>
-        ),
+        cell: ({ row }) => {
+          const r = row.original
+          const repoStatus = typeof r.attributes?.repo_status === "string" ? r.attributes.repo_status : ""
+          const visibility = typeof r.attributes?.visibility === "string" ? r.attributes.visibility : ""
+          return (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-medium text-foreground">{r.name}</span>
+              {r.environment && <Badge variant="outline">{r.environment}</Badge>}
+              {kind === "repository" && repoStatus === "archived" && <Badge variant="warning">已归档</Badge>}
+              {kind === "repository" && visibility && <Badge variant="outline">{visibility}</Badge>}
+            </div>
+          )
+        },
       },
       {
         id: "address",

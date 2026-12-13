@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Added
+
+- **通用可安装 `cnb` 插件与 CNB 组织仓库资产自动同步**：
+  - 新增独立可安装插件包 `plugins/cnb/`（含 `plugin.yaml`、`SKILL.md`、纯 Python 3 只读发现脚本 `scripts/cnb_sync.py` 与只读 stdio MCP `mcp/server.py`），支持按组织路径（`org_slug`）、CNB Host（默认 `cnb.cool`）、是否含子组织、是否含归档仓库及启停状态配置（`plugin:cnb:org`），通过受管 `opaqueSecret` 凭据（`DOOPS_CRED_FILE_CNB_CREDENTIAL`）零明文分页发现活跃与归档仓库，并支持手动触发与 `monitor_schedules` 定时计划自动触发；
+  - 新增声明式 `capabilities.catalog_outputs: [repository]` 与 Gateway 侧通用 `repository` 资产目录幂等同步引擎（`repository_catalog_sync.go`），以稳定外部标识（`external_id = cnb:<host>:<repo_id>`）去重并跟踪重命名/迁移、区分不同子组织同名仓库、同步归档状态、保护人工配置字段（名称、环境、默认分支、关联凭据及自定义属性），并在访问受限或失败时保留原有目录项不做缺失推断删除；
+  - 代码仓库目录面板（`ResourceCatalogPanel`）支持展示同步仓库的归档（`已归档`）与可见性徽标。
+
 ## [0.3.186] — 2026-12-13
 
 ### Added

@@ -1,0 +1,237 @@
+apiVersion: doops.sh/v1alpha1
+kind: SkillPlugin
+plugin:
+  id: skill.cnb
+  name: CNB 仓库资产同步
+  description: 独立插件：按 CNB 组织（含子组织）只读分页发现活跃与归档仓库，基于稳定仓库 ID 幂等同步元数据至代码仓库资产目录
+  category: delivery
+  icon: layers
+  opt_in: true
+capabilities:
+  target_modes:
+    - kubernetes
+    - docker
+    - linux
+  requires_skills:
+    - cnb
+  requires_mcp:
+    - cnb
+  catalog_outputs:
+    - repository
+catalog_schemas:
+  - key: org
+    label: CNB 同步组织配置
+    description: 插件自声明组织配置目录（存储于 plugin:cnb:org），登记后自动注入 DOOPS_PLUGIN_CNB_ORGS_JSON。
+    env_var: DOOPS_PLUGIN_CNB_ORGS
+    primary_field: org_slug
+    max_items: 24
+    fields:
+      - key: org_slug
+        label: 组织路径 (Slug)
+        placeholder: zjcm
+        type: label
+      - key: base_url
+        label: CNB Host
+        placeholder: cnb.cool
+        type: host
+        default: cnb.cool
+      - key: include_sub_orgs
+        label: 含子组织
+        placeholder: "true"
+        type: enum
+        default: "true"
+        options:
+          - "true"
+          - "false"
+      - key: include_archived
+        label: 含归档仓库
+        placeholder: "true"
+        type: enum
+        default: "true"
+        options:
+          - "true"
+          - "false"
+      - key: enabled
+        label: 启用同步
+        placeholder: "true"
+        type: enum
+        default: "true"
+        options:
+          - "true"
+          - "false"
+mcp_server:
+  slug: cnb
+  name: CNB 只读发现 MCP
+  description: 随 cnb 插件包同步至目标 Agent 的零依赖 Python stdio MCP Server（只读查询 CNB 组织、子组织与仓库，零明文密钥）
+  transport: stdio
+  command: python3
+  args:
+    - "${SKILL_DIR}/mcp/server.py"
+  read_tools:
+    - org_info
+    - list_subgroups
+    - list_org_repos
+  tool_timeout_secs: 60
+ui:
+  slots:
+    sidebar:
+      enabled: true
+      label: CNB 仓库同步
+      group: extensions
+      order: 40
+    target_tab:
+      enabled: true
+      label: CNB 同步
+      order: 40
+    home_widget:
+      enabled: true
+      title: CNB 仓库资产同步
+      span: 1
+      metrics:
+        - key: cnb_repos_discovered
+          label: 发现仓库总数
+          unit: "个"
+          aggregate: max
+        - key: cnb_repos_active
+          label: 活跃仓库
+          unit: "个"
+          aggregate: max
+        - key: cnb_repos_archived
+          label: 已归档仓库
+          unit: "个"
+          aggregate: max
+        - key: cnb_sync_failed
+          label: 受限/失败项
+          unit: "项"
+          aggregate: max
+    ask_presets:
+      - title: 盘点 CNB 组织与子组织仓库
+        description: 只读查询已配置 CNB 组织的子组织结构、活跃/归档仓库与访问权限
+        prompt: 请使用 cnb 插件自带的只读 MCP 工具（org_info / list_subgroups / list_org_repos）盘点目标 CNB 组织与子组织下的仓库分布与归档状态，严禁输出任何密钥。
+  inputs:
+    - key: CNB_CREDENTIAL
+      label: CNB 托管凭据（API Token）
+      description: 仅传受管 opaqueSecret 凭据名，由 Gateway 经私有通道物化至一次性 0600 文件
+      type: credential_ref
+      credential_use: opaqueSecret
+      required: false
+    - key: GIT_CREDENTIAL_REF
+      label: 默认关联 Git 凭据名
+      description: 可选：新建仓库目录项时关联的受管 gitToken 凭据名（不覆盖已有人工配置）
+      type: credential_ref
+      credential_use: gitCheckout
+      required: false
+    - key: INCLUDE_ARCHIVED
+      label: 同步已归档仓库
+      description: 同时拉取并同步 CNB 组织下 status=archived 的仓库状态
+      type: boolean
+      default: true
+    - key: PAGE_SIZE
+      label: 分页大小
+      description: 单次调用 CNB OpenAPI 仓库列表接口的分页条数
+      type: number
+      default: 50
+      min: 10
+      max: 100
+      step: 10
+    - key: DRY_RUN
+      label: 仅预演发现（不写入目录）
+      description: 只读拉取 CNB 组织与仓库并输出差异预览，不写入代码仓库资产目录
+      type: boolean
+      default: false
+  presets:
+    - id: cnb-sync-all
+      title: 立即同步 CNB 组织仓库
+      description: 分页只读发现已配置组织与子组织全部仓库，幂等同步至代码仓库目录
+      mode: script
+      inputs:
+        INCLUDE_ARCHIVED: true
+        PAGE_SIZE: 50
+        DRY_RUN: false
+    - id: cnb-dry-run
+      title: 只读预演发现（不落库）
+      description: 仅拉取 CNB 组织与仓库并核查权限覆盖情况，不修改资产目录
+      mode: script
+      inputs:
+        INCLUDE_ARCHIVED: true
+        PAGE_SIZE: 50
+        DRY_RUN: true
+    - id: cnb-ai-audit
+      title: AI 盘点 CNB 仓库资产
+      description: 在 AI 助手中结合插件 MCP 只读盘点组织结构、活跃与归档仓库
+      mode: agent
+      prompt: 请使用 cnb 插件自带的只读 MCP 工具盘点 CNB 组织与子组织仓库资产，总结仓库分布、语言与归档情况，严禁输出任何密钥。
+  actions:
+    - id: cnb-org-inspect
+      label: 只读查询 CNB 组织与仓库
+      description: 调用 cnb 插件 MCP 只读查询组织信息、子组织列表与仓库清单
+      mode: check
+      skill: cnb
+      requires_mcp: cnb
+      prompt_template: 请使用 cnb 插件自带的只读 MCP 工具（mcp_cnb_org_info / mcp_cnb_list_subgroups / mcp_cnb_list_org_repos）只读核查 CNB 组织结构与仓库列表，严禁输出任何密钥。
+  views:
+    - type: kpi_grid
+      title: CNB 仓库同步态势
+      items:
+        - key: cnb_orgs_total
+          label: 已启用组织
+          unit: "个"
+        - key: cnb_subgroups_total
+          label: 子组织数
+          unit: "个"
+        - key: cnb_repos_discovered
+          label: 发现仓库总数
+          unit: "个"
+        - key: cnb_repos_active
+          label: 活跃仓库
+          unit: "个"
+        - key: cnb_repos_archived
+          label: 已归档仓库
+          unit: "个"
+        - key: cnb_sync_failed
+          label: 失败/受限项
+          unit: "项"
+          warn_threshold: 1
+          crit_threshold: 2
+    - type: findings_list
+      title: 同步异常、受限与覆盖缺口
+    - type: resource_table
+      title: CNB 仓库发现明细
+      source_key: resources
+      row_action_id: cnb-org-inspect
+      columns:
+        - key: path
+          label: 仓库路径
+          kind: code
+        - key: org
+          label: 所属组织
+          kind: badge
+        - key: visibility
+          label: 可见性
+          kind: badge
+        - key: status
+          label: 状态
+          kind: badge
+        - key: language
+          label: 主语言
+          kind: text
+        - key: web_url
+          label: 仓库地址
+          kind: code
+    - type: checks_table
+      title: CNB 组织同步检查项
+    - type: trend_series
+      title: CNB 仓库同步历史趋势
+      metric_keys:
+        - cnb_repos_discovered
+        - cnb_repos_active
+        - cnb_repos_archived
+        - cnb_sync_failed
+      range: 7d
+    - type: artifact_viewer
+      title: 完整 CNB 同步产物
+schedule_template:
+  name: CNB 组织仓库定时同步
+  description: 定期只读发现已配置 CNB 组织及子组织下的活跃与归档仓库，幂等更新代码仓库资产目录
+  interval_seconds: 3600
+  scope_mode: targets
