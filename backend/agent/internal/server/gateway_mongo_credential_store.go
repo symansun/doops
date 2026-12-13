@@ -14,16 +14,17 @@ import (
 )
 
 type mongoCredentialRecord struct {
-	ID        string `bson:"id"`
-	Name      string `bson:"name"`
-	Scope     string `bson:"scope"`
-	OwnerID   string `bson:"owner_id"`
-	Type      string `bson:"type"`
-	State     string `bson:"state"`
-	RevokedAt string `bson:"revoked_at"`
-	CreatedBy string `bson:"created_by"`
-	CreatedAt string `bson:"created_at"`
-	UpdatedAt string `bson:"updated_at"`
+	ID          string `bson:"id"`
+	Name        string `bson:"name"`
+	Description string `bson:"description,omitempty"`
+	Scope       string `bson:"scope"`
+	OwnerID     string `bson:"owner_id"`
+	Type        string `bson:"type"`
+	State       string `bson:"state"`
+	RevokedAt   string `bson:"revoked_at"`
+	CreatedBy   string `bson:"created_by"`
+	CreatedAt   string `bson:"created_at"`
+	UpdatedAt   string `bson:"updated_at"`
 }
 
 type mongoCredentialVersionRecord struct {
@@ -60,6 +61,7 @@ func buildMongoCredentialDoc(resource CredentialResource) bson.D {
 		{Key: "credential", Value: bson.D{
 			{Key: "id", Value: resource.ID},
 			{Key: "name", Value: resource.Name},
+			{Key: "description", Value: resource.Description},
 			{Key: "scope", Value: string(resource.Scope)},
 			{Key: "owner_id", Value: resource.OwnerID},
 			{Key: "type", Value: string(resource.Type)},
@@ -103,13 +105,14 @@ func buildMongoCredentialVersionDoc(version CredentialVersion, ciphertext string
 
 func credentialResourceFromMongo(rec mongoCredentialRecord) CredentialResource {
 	res := CredentialResource{
-		ID:        rec.ID,
-		Name:      rec.Name,
-		Scope:     CredentialScope(rec.Scope),
-		OwnerID:   rec.OwnerID,
-		Type:      CredentialType(rec.Type),
-		State:     CredentialState(rec.State),
-		CreatedBy: rec.CreatedBy,
+		ID:          rec.ID,
+		Name:        rec.Name,
+		Description: rec.Description,
+		Scope:       CredentialScope(rec.Scope),
+		OwnerID:     rec.OwnerID,
+		Type:        CredentialType(rec.Type),
+		State:       CredentialState(rec.State),
+		CreatedBy:   rec.CreatedBy,
 	}
 	if rec.CreatedAt != "" {
 		res.CreatedAt, _ = parseTime(rec.CreatedAt)
@@ -171,6 +174,10 @@ func (s *MongoGatewayStore) CreateCredentialAudited(req CredentialCreateRequest,
 	if req.Name == "" || req.CreatedBy == "" {
 		return CredentialResource{}, fmt.Errorf("credential name and creator are required")
 	}
+	description, err := normalizeCredentialDescription(req.Description)
+	if err != nil {
+		return CredentialResource{}, err
+	}
 	if !validCredentialScope(req.Scope) || !validCredentialType(req.Type) {
 		return CredentialResource{}, fmt.Errorf("invalid credential scope or type")
 	}
@@ -182,21 +189,22 @@ func (s *MongoGatewayStore) CreateCredentialAudited(req CredentialCreateRequest,
 	}
 	now := time.Now().UTC()
 	resource := CredentialResource{
-		ID:        "cred_" + randomHex(12),
-		Name:      req.Name,
-		Scope:     req.Scope,
-		OwnerID:   req.OwnerID,
-		Type:      req.Type,
-		State:     CredentialStateActive,
-		CreatedBy: req.CreatedBy,
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:          "cred_" + randomHex(12),
+		Name:        req.Name,
+		Description: description,
+		Scope:       req.Scope,
+		OwnerID:     req.OwnerID,
+		Type:        req.Type,
+		State:       CredentialStateActive,
+		CreatedBy:   req.CreatedBy,
+		CreatedAt:   now,
+		UpdatedAt:   now,
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	err := s.WithTransaction(ctx, func(txCtx context.Context) error {
+	err = s.WithTransaction(ctx, func(txCtx context.Context) error {
 		if _, err := s.Collection("credentials").InsertOne(txCtx, buildMongoCredentialDoc(resource)); err != nil {
 			return err
 		}

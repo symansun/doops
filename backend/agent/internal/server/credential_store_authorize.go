@@ -38,7 +38,7 @@ func (s *GatewayStore) AuthorizeCredentialGrant(req CredentialUseRequest) (Crede
 		credentialSelector = "c.id = ?"
 		credentialValue = req.CredentialID
 	}
-	rows, err := s.db.Query(`SELECT c.id, c.name, c.scope, c.owner_id, c.type, c.state, c.created_by, c.created_at, c.updated_at, c.revoked_at,
+	rows, err := s.db.Query(`SELECT c.id, c.name, c.scope, c.owner_id, c.type, c.state, c.created_by, c.created_at, c.updated_at, c.revoked_at, c.description,
 			g.id, g.credential_id, g.grantee_id, g.scope_json, g.state, g.created_by, g.created_at, g.revoked_at
 		FROM credential_grants g JOIN credentials c ON c.id = g.credential_id
 		WHERE `+credentialSelector+` AND c.state = ? AND g.state = ? ORDER BY c.id, g.id`,

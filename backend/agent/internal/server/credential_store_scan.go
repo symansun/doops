@@ -14,7 +14,7 @@ func scanCredentialResource(scanner credentialScanner) (CredentialResource, erro
 	var resource CredentialResource
 	var createdAt, updatedAt, revokedAt string
 	if err := scanner.Scan(&resource.ID, &resource.Name, &resource.Scope, &resource.OwnerID, &resource.Type, &resource.State,
-		&resource.CreatedBy, &createdAt, &updatedAt, &revokedAt); err != nil {
+		&resource.CreatedBy, &createdAt, &updatedAt, &revokedAt, &resource.Description); err != nil {
 		return CredentialResource{}, err
 	}
 	resource.CreatedAt, _ = parseTime(createdAt)
@@ -73,7 +73,7 @@ func scanCredentialAuthorization(scanner credentialScanner) (CredentialResource,
 	var resourceCreatedAt, resourceUpdatedAt, resourceRevokedAt, scopeJSON, grantCreatedAt, grantRevokedAt string
 	if err := scanner.Scan(
 		&resource.ID, &resource.Name, &resource.Scope, &resource.OwnerID, &resource.Type, &resource.State,
-		&resource.CreatedBy, &resourceCreatedAt, &resourceUpdatedAt, &resourceRevokedAt,
+		&resource.CreatedBy, &resourceCreatedAt, &resourceUpdatedAt, &resourceRevokedAt, &resource.Description,
 		&grant.ID, &grant.CredentialID, new(string), &scopeJSON, &grant.State, &grant.CreatedBy,
 		&grantCreatedAt, &grantRevokedAt,
 	); err != nil {

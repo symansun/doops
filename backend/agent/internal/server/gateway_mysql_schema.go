@@ -75,6 +75,9 @@ var (
 	// ORC-01: runtime table upgrade for agent_instances and agent_instance_assignments.
 	errGatewayMySQLOrchestrationInspect = errors.New("mysql_orchestration_tables_inspect_failed")
 	errGatewayMySQLOrchestrationUpgrade = errors.New("mysql_orchestration_tables_upgrade_failed")
+	// CRD-01: runtime column upgrade for credentials (description).
+	errGatewayMySQLCredentialInspect = errors.New("mysql_credentials_inspect_failed")
+	errGatewayMySQLCredentialUpgrade = errors.New("mysql_credentials_upgrade_failed")
 
 	gatewayMySQLIdentPattern = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 )
@@ -472,6 +475,43 @@ func gatewayMySQLEnsureBusinessSystemColumns(ctx context.Context, db *sql.DB) ([
 	}
 	if _, err := db.ExecContext(ctx, `UPDATE inventory_business_systems SET websites_json = '[]' WHERE websites_json IS NULL OR websites_json = ''`); err != nil {
 		return added, fmt.Errorf("%w: inventory_business_systems.websites_json: %v", errGatewayMySQLBusinessSystemUpgrade, err)
+	}
+	return added, nil
+}
+
+var gatewayMySQLCredentialColumns = []struct {
+	name       string
+	definition string
+}{
+	{name: "description", definition: "VARCHAR(512) NOT NULL DEFAULT ''"},
+}
+
+func gatewayMySQLEnsureCredentialColumns(ctx context.Context, db *sql.DB) ([]string, error) {
+	var tables int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.TABLES
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'credentials' AND TABLE_TYPE = 'BASE TABLE'`).Scan(&tables); err != nil {
+		return nil, fmt.Errorf("%w: %v", errGatewayMySQLCredentialInspect, err)
+	}
+	if tables == 0 {
+		return nil, nil
+	}
+	added := make([]string, 0, len(gatewayMySQLCredentialColumns))
+	for _, column := range gatewayMySQLCredentialColumns {
+		var present int
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.COLUMNS
+			WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'credentials' AND COLUMN_NAME = ?`,
+			column.name).Scan(&present); err != nil {
+			return added, fmt.Errorf("%w: credentials.%s: %v", errGatewayMySQLCredentialInspect, column.name, err)
+		}
+		if present > 0 {
+			continue
+		}
+		statement := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s %s",
+			gatewayMySQLIdentifier("credentials"), gatewayMySQLIdentifier(column.name), column.definition)
+		if _, err := db.ExecContext(ctx, statement); err != nil {
+			return added, fmt.Errorf("%w: credentials.%s: %v", errGatewayMySQLCredentialUpgrade, column.name, err)
+		}
+		added = append(added, column.name)
 	}
 	return added, nil
 }

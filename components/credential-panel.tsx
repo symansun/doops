@@ -17,6 +17,7 @@ import {
   putCredentialPayload,
   revokeCredentialBinding,
   revokeCredential,
+  updateCredentialDescription,
   verifyCredentialVersion,
   canImportFromSecret,
   type CredentialBinding,
@@ -29,12 +30,15 @@ import {
   type CredentialVersion,
 } from "@/lib/credentials"
 import {
+  MAX_CREDENTIAL_DESCRIPTION_LENGTH,
   MODEL_PROVIDER_PRESETS,
   bindingNeedsExplicitNamespace,
   buildStructuredCredentialPayload,
   credentialPayloadPlaceholder,
   defaultBindingNamespace,
+  matchesCredentialQuery,
   resolveCredentialStage,
+  validateCredentialDescriptionInput,
   type OpaquePayloadEntry,
   type StructuredCredentialPayloadInput,
 } from "@/lib/credential-workflow"
@@ -43,6 +47,7 @@ import {
   BanIcon,
   CheckIcon,
   KeyIcon,
+  PencilIcon,
   PlusIcon,
   RefreshIcon,
   SaveIcon,
@@ -128,6 +133,7 @@ type Action =
   | { kind: "payload"; credential: CredentialResource }
   | { kind: "binding"; credential: CredentialResource }
   | { kind: "import"; credential: CredentialResource }
+  | { kind: "description"; credential: CredentialResource }
   | { kind: "version"; credential: CredentialResource; version?: CredentialVersion }
   | { kind: "machines"; credential: CredentialResource; machines: BoundMachineRef[] }
   | {
@@ -200,6 +206,7 @@ export function CredentialPanel({
   const [modelPolicy, setModelPolicy] = useState<PlatformModelPolicy | null>(null)
   const [machinesByCredential, setMachinesByCredential] = useState<Record<string, BoundMachineRef[]>>({})
   const [machineQuery, setMachineQuery] = useState("")
+  const [searchQuery, setSearchQuery] = useState("")
 
   const loadController = useRef<AbortController | null>(null)
 
@@ -360,10 +367,17 @@ export function CredentialPanel({
     return counts
   }, [rows])
 
-  const visibleRows = useMemo(
-    () => (typeFilter === "all" ? rows : rows.filter((row) => row.type === typeFilter)),
-    [rows, typeFilter],
-  )
+  const visibleRows = useMemo(() => {
+    const byType = typeFilter === "all" ? rows : rows.filter((row) => row.type === typeFilter)
+    if (!searchQuery.trim()) return byType
+    return byType.filter((row) =>
+      matchesCredentialQuery(
+        row,
+        searchQuery,
+        machinesByCredential[row.id] ?? machinesByCredential[row.name] ?? [],
+      ),
+    )
+  }, [rows, typeFilter, searchQuery, machinesByCredential])
 
   function completed(message: string) {
     setNotice(message)
@@ -478,7 +492,7 @@ export function CredentialPanel({
           </div>
           <p className="mt-0.5 text-xs text-muted-foreground">
             {target
-              ? `${target.cluster}/${target.instance} · 流程：写入内容 → 绑定目标 → 验证暂存 → 激活`
+              ? `${target.cluster}/${target.instance} · 集中管理凭据备注、目标绑定与关联资产`
               : "我管理的凭据 · 绑定或导入需先选择目标"}
           </p>
         </div>
@@ -541,31 +555,57 @@ export function CredentialPanel({
 
       <div
         role="group"
-        aria-label="按凭据类型筛选"
-        className="flex flex-wrap items-center gap-1.5 border-b bg-card/30 px-4 py-2 sm:px-6"
+        aria-label="按凭据类型筛选与检索"
+        className="flex flex-wrap items-center justify-between gap-2 border-b bg-card/30 px-4 py-2 sm:px-6"
       >
-        <Button
-          type="button"
-          size="sm"
-          variant={typeFilter === "all" ? "primary" : "ghost"}
-          onClick={() => setTypeFilter("all")}
-        >
-          全部 ({rows.length})
-        </Button>
-        {TYPE_ORDER.map((type) => {
-          const count = countsByType[type] ?? 0
-          return (
-            <Button
-              key={type}
-              type="button"
-              size="sm"
-              variant={typeFilter === type ? "primary" : "ghost"}
-              onClick={() => setTypeFilter(type)}
-            >
-              {TYPE_LABELS[type]} ({count})
-            </Button>
-          )
-        })}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant={typeFilter === "all" ? "primary" : "ghost"}
+            onClick={() => setTypeFilter("all")}
+          >
+            全部 ({rows.length})
+          </Button>
+          {TYPE_ORDER.map((type) => {
+            const count = countsByType[type] ?? 0
+            return (
+              <Button
+                key={type}
+                type="button"
+                size="sm"
+                variant={typeFilter === type ? "primary" : "ghost"}
+                onClick={() => setTypeFilter(type)}
+              >
+                {TYPE_LABELS[type]} ({count})
+              </Button>
+            )
+          })}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="检索名称、备注、目标、机器名或 IP..."
+            aria-label="检索凭据"
+            className="w-64"
+          />
+          {searchQuery.trim() && (
+            <>
+              <span className="text-xs text-muted-foreground">
+                匹配 {visibleRows.length} / {rows.length}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setSearchQuery("")}
+              >
+                清空
+              </Button>
+            </>
+          )}
+        </div>
       </div>
 
       {error && (
@@ -601,13 +641,11 @@ export function CredentialPanel({
         <Table wrapperClassName="rounded-lg border bg-card" className="min-w-full border-collapse text-sm">
           <TableHeader className="bg-muted/30">
             <TableRow className="hover:bg-transparent">
-              <TableHead className="w-60 px-4 py-2.5">名称</TableHead>
-              <TableHead className="w-32">类型</TableHead>
+              <TableHead className="w-72 px-4 py-2.5">名称 / 备注</TableHead>
+              <TableHead className="w-28">类型</TableHead>
               <TableHead className="w-20">归属</TableHead>
               <TableHead className="w-24">状态</TableHead>
-              <TableHead>
-                {view === "target" ? "目标绑定" : "版本 / 目标绑定"}
-              </TableHead>
+              <TableHead>目标与关联资产</TableHead>
               <TableHead className="px-4 text-right">操作</TableHead>
             </TableRow>
           </TableHeader>
@@ -630,17 +668,42 @@ export function CredentialPanel({
                   })
                 : null
               const boundMachines = machinesByCredential[resource.id] ?? machinesByCredential[resource.name] ?? []
+              const hasStagedVersion = versions.some((candidate) => candidate.state === "staged")
+              const showStageCue = Boolean(
+                stage && (stage.key !== "active" || (target && !stage.targetBound)),
+              )
               return (
               <TableRow key={resource.id} className="align-top">
                 <TableCell className="px-4 py-3 align-top">
-                  <div className="break-words font-medium text-foreground">{resource.name}</div>
-                  {stage && (
-                    <div className="mt-1 space-y-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="break-words font-medium text-foreground">{resource.name}</span>
+                    {view === "managed" && resource.state === "active" && !session.demo && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        icon
+                        disabled={mutating}
+                        title={resource.description ? "编辑备注" : "添加备注"}
+                        aria-label={resource.description ? "编辑备注" : "添加备注"}
+                        onClick={() => setAction({ kind: "description", credential: resource })}
+                      >
+                        <PencilIcon width={12} height={12} />
+                      </Button>
+                    )}
+                  </div>
+                  {resource.description ? (
+                    <div className="mt-0.5 break-words text-xs leading-snug text-muted-foreground">
+                      {resource.description}
+                    </div>
+                  ) : view === "managed" && resource.state === "active" && !session.demo ? (
+                    <div className="mt-0.5 text-2xs text-muted-foreground/70">未填写备注</div>
+                  ) : null}
+                  {showStageCue && stage && (
+                    <div className="mt-1.5 space-y-0.5">
                       <Badge
                         variant={
-                          stage.key === "active"
-                            ? "success"
-                            : stage.key === "revoked"
+                          stage.key === "revoked"
                             ? "default"
                             : stage.key === "ready_to_promote"
                             ? "primary"
@@ -670,90 +733,46 @@ export function CredentialPanel({
                   </Badge>
                 </TableCell>
                 <TableCell className="min-w-0 break-words py-3 align-top text-xs text-muted-foreground">
-                  {view === "target" ? (
-                    <div className="flex flex-col gap-2">
-                      <BindingSummary
-                        resource={resource}
-                        version={version}
-                        disabled
-                        onVerify={(binding) =>
-                          version &&
-                          setAction({ kind: "verify", credential: resource, version, binding })
-                        }
-                        onRevoke={(binding) => setAction({ kind: "revokeBinding", credential: resource, binding })}
-                      />
-                      {versions.length > 0 && (
-                        <VersionSummary
-                          versions={versions}
-                          selectedVersion={version}
-                          verification={verification}
-                          onSelect={(versionID) => selectVersion(resource.id, versionID)}
-                        />
-                      )}
-                      {boundMachines.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => {
-                              setMachineQuery("")
-                              setAction({ kind: "machines", credential: resource, machines: boundMachines })
-                            }}
-                          >
-                            关联 {boundMachines.length} 台机器
-                          </Button>
-                          <span className="truncate text-2xs text-muted-foreground">
-                            {boundMachines
-                              .slice(0, 2)
-                              .map((m) => (m.address ? `${m.name} (${m.address})` : m.name))
-                              .join("、")}
-                            {boundMachines.length > 2 ? ` 等 ${boundMachines.length} 台` : ""}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="flex flex-col gap-2">
-                      <VersionSummary
-                        versions={versions}
-                        selectedVersion={version}
-                        verification={verification}
-                        onSelect={(versionID) => selectVersion(resource.id, versionID)}
-                      />
-                      <BindingSummary
-                        resource={resource}
-                        version={version}
-                        disabled={Boolean(session.demo)}
-                        busy={mutating}
-                        onVerify={(binding) =>
-                          version &&
-                          setAction({ kind: "verify", credential: resource, version, binding })
-                        }
-                        onRevoke={(binding) => setAction({ kind: "revokeBinding", credential: resource, binding })}
-                      />
-                      {boundMachines.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => {
-                              setMachineQuery("")
-                              setAction({ kind: "machines", credential: resource, machines: boundMachines })
-                            }}
-                          >
-                            关联 {boundMachines.length} 台机器
-                          </Button>
-                          <span className="truncate text-2xs text-muted-foreground">
-                            {boundMachines
-                              .slice(0, 2)
-                              .map((m) => (m.address ? `${m.name} (${m.address})` : m.name))
-                              .join("、")}
-                            {boundMachines.length > 2 ? ` 等 ${boundMachines.length} 台` : ""}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  )}
+                  <div className="flex flex-col gap-2">
+                    {view === "managed" && hasStagedVersion && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant="warning">待激活新密钥</Badge>
+                        {verification && <span>验证记录：{verification.evidence} 条</span>}
+                      </div>
+                    )}
+                    <BindingSummary
+                      resource={resource}
+                      version={version}
+                      disabled={view === "target" || Boolean(session.demo)}
+                      busy={mutating}
+                      onVerify={(binding) =>
+                        version &&
+                        setAction({ kind: "verify", credential: resource, version, binding })
+                      }
+                      onRevoke={(binding) => setAction({ kind: "revokeBinding", credential: resource, binding })}
+                    />
+                    {boundMachines.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            setMachineQuery("")
+                            setAction({ kind: "machines", credential: resource, machines: boundMachines })
+                          }}
+                        >
+                          关联 {boundMachines.length} 台机器
+                        </Button>
+                        <span className="truncate text-2xs text-muted-foreground">
+                          {boundMachines
+                            .slice(0, 2)
+                            .map((m) => (m.address ? `${m.name} (${m.address})` : m.name))
+                            .join("、")}
+                          {boundMachines.length > 2 ? ` 等 ${boundMachines.length} 台` : ""}
+                        </span>
+                      </div>
+                    )}
+                  </div>
                 </TableCell>
                 <TableCell className="px-4 py-3 align-top">
                   <div className="flex flex-wrap justify-end gap-1.5 [&>button]:whitespace-nowrap">
@@ -775,7 +794,7 @@ export function CredentialPanel({
                           variant={stage?.primaryAction === "payload" ? "primary" : "default"}
                           size="sm"
                         >
-                          写入版本
+                          {stage?.primaryAction === "payload" ? "录入内容" : "更新密钥"}
                         </Button>
                         {stage?.primaryAction === "verify" && stage.verifyBinding && version?.state === "staged" && (
                           <Button
@@ -843,6 +862,22 @@ export function CredentialPanel({
                 <TableCell colSpan={6} className="px-4 py-14 text-center text-sm text-muted-foreground">
                   {error ? (
                     "凭据加载失败，请查看错误并刷新"
+                  ) : searchQuery.trim() ? (
+                    <div className="flex flex-col items-center gap-2.5">
+                      <span>未找到匹配「{searchQuery.trim()}」的凭据</span>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            setSearchQuery("")
+                            setTypeFilter("all")
+                          }}
+                          type="button"
+                        >
+                          清空筛选 ({rows.length})
+                        </Button>
+                      </div>
+                    </div>
                   ) : typeFilter !== "all" ? (
                     <div className="flex flex-col items-center gap-2.5">
                       <span>
@@ -944,17 +979,51 @@ export function CredentialPanel({
           onError={setError}
         />
       )}
-      {action?.kind === "version" && (
-        <VersionDialog
+      {action?.kind === "description" && (
+        <DescriptionDialog
+          session={session}
           credential={action.credential}
-          version={action.version}
-          busy={mutating}
-          verification={action.version && verificationStatuses[`${action.credential.id}:${action.version.id}`]}
           onClose={() => setAction(null)}
-          onPromote={view === "managed" && !session.demo && action.credential.state === "active"
-            ? (version) => promote(action.credential, version) : undefined}
+          onDone={(updated) => {
+            setRows((current) =>
+              current.map((item) =>
+                item.id === updated.id
+                  ? { ...item, description: updated.description, updated_at: updated.updated_at }
+                  : item,
+              ),
+            )
+            setAction(null)
+            completed(
+              updated.description
+                ? `已更新「${updated.name}」的备注`
+                : `已清空「${updated.name}」的备注`,
+            )
+          }}
+          onError={setError}
         />
       )}
+      {action?.kind === "version" && (() => {
+        const versions = versionsByCredential[action.credential.id] ?? []
+        const activeVersion =
+          versions.find((candidate) => candidate.id === selectedVersionIDs[action.credential.id]) ??
+          action.version
+        return (
+          <VersionDialog
+            credential={action.credential}
+            versions={versions}
+            version={activeVersion}
+            busy={mutating}
+            verification={activeVersion && verificationStatuses[`${action.credential.id}:${activeVersion.id}`]}
+            onSelectVersion={(versionID) => selectVersion(action.credential.id, versionID)}
+            onEditDescription={view === "managed" && !session.demo && action.credential.state === "active"
+              ? () => setAction({ kind: "description", credential: action.credential })
+              : undefined}
+            onClose={() => setAction(null)}
+            onPromote={view === "managed" && !session.demo && action.credential.state === "active"
+              ? (version) => promote(action.credential, version) : undefined}
+          />
+        )
+      })()}
       {action?.kind === "verify" && (
         <VerifyDialog
           session={session}
@@ -1106,43 +1175,149 @@ export function CredentialPanel({
   )
 }
 
+function DescriptionDialog({
+  session,
+  credential,
+  onClose,
+  onDone,
+  onError,
+}: {
+  session: Session
+  credential: CredentialResource
+  onClose: () => void
+  onDone: (updated: CredentialResource) => void
+  onError: (message: string) => void
+}) {
+  const [description, setDescription] = useState(credential.description ?? "")
+  const [formError, setFormError] = useState("")
+  const [busy, setBusy] = useState(false)
+  const runeCount = Array.from(description.trim()).length
+
+  async function submit() {
+    const checked = validateCredentialDescriptionInput(description)
+    if (checked.error) {
+      setFormError(checked.error)
+      return
+    }
+    setBusy(true)
+    setFormError("")
+    onError("")
+    try {
+      const updated = await updateCredentialDescription(session, credential.id, checked.value)
+      onDone(updated)
+    } catch (err) {
+      const message = (err as Error).message
+      setFormError(message)
+      onError(message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <DialogFrame title={`编辑备注 · ${credential.name}`} onClose={onClose}>
+      <div className="space-y-3 p-4 text-xs">
+        <label className="flex flex-col gap-1.5 text-muted-foreground">
+          <div className="flex items-center justify-between gap-2">
+            <span>备注（用途、所属系统、机器或维护说明）</span>
+            <span className="font-mono text-2xs">{runeCount} / {MAX_CREDENTIAL_DESCRIPTION_LENGTH}</span>
+          </div>
+          <Input
+            value={description}
+            onChange={(event) => {
+              setDescription(event.target.value)
+              if (formError) setFormError("")
+            }}
+            maxLength={MAX_CREDENTIAL_DESCRIPTION_LENGTH}
+            placeholder="例如：浙音网瑞达反代访问凭据、教务主库只读账号（请勿填写密码明文）"
+          />
+        </label>
+        <p className="text-muted-foreground">
+          备注会展示在凭据列表名称下方并参与全文检索，支持清空。请勿在备注中填写密码、私钥或 Token 明文。
+        </p>
+        {formError && <StatusBanner tone="error" compact>{formError}</StatusBanner>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" onClick={onClose} size="sm">取消</Button>
+          <Button type="button" onClick={submit} disabled={busy} variant="primary" size="sm">
+            <SaveIcon width={12} height={12} /> {busy ? "保存中" : "保存备注"}
+          </Button>
+        </div>
+      </div>
+    </DialogFrame>
+  )
+}
+
 function VersionDialog({
   credential,
+  versions = [],
   version,
   busy,
   verification,
+  onSelectVersion,
+  onEditDescription,
   onClose,
   onPromote,
 }: {
   credential: CredentialResource
+  versions?: CredentialVersion[]
   version?: CredentialVersion
   busy: boolean
   verification?: VerificationStatus
+  onSelectVersion?: (versionID: string) => void
+  onEditDescription?: () => void
   onClose: () => void
   onPromote?: (version: CredentialVersion) => void
 }) {
   return (
     <DialogFrame title={`凭据详情 · ${credential.name}`} onClose={onClose}>
       <div className="space-y-3 p-4 text-xs">
+        <div className="flex flex-wrap items-start justify-between gap-2 border-b pb-3">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="text-2xs text-muted-foreground">备注</div>
+            <div className="break-words text-foreground">
+              {credential.description || "未填写备注"}
+            </div>
+          </div>
+          {onEditDescription && (
+            <Button type="button" size="sm" onClick={onEditDescription}>
+              <PencilIcon width={12} height={12} /> 编辑备注
+            </Button>
+          )}
+        </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <ReadOnlyField label="凭据编号" value={credential.id} />
           <ReadOnlyField label="更新时间" value={fmtTime(credential.updated_at)} />
-          {version && <>
+          {credential.bindings?.map(binding => <ReadOnlyField key={binding.id} label={`绑定编号 · ${binding.scope.cluster}/${binding.scope.instance}`} value={binding.id} />)}
+        </div>
+        {versions.length > 0 && onSelectVersion && (
+          <div className="space-y-2 border-t pt-3">
+            <VersionSummary
+              versions={versions}
+              selectedVersion={version}
+              verification={verification}
+              onSelect={onSelectVersion}
+            />
+            <p className="text-muted-foreground">
+              版本用于安全轮换密钥：更新密钥时会先生成待激活版本并验证连通性，确认无误后再无缝切换生效，不影响当前在线业务；日常使用无需关心版本号。
+            </p>
+          </div>
+        )}
+        {version && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <ReadOnlyField label="所选版本" value={VERSION_LABELS[version.state]} />
             <ReadOnlyField label="版本编号" value={version.id} />
             <ReadOnlyField label="内容摘要（校验值）" value={version.payload_digest} />
             <ReadOnlyField label="创建时间" value={fmtTime(version.created_at)} />
             {version.promoted_at && <ReadOnlyField label="激活时间" value={fmtTime(version.promoted_at)} />}
-          </>}
-          {credential.bindings?.map(binding => <ReadOnlyField key={binding.id} label={`绑定编号 · ${binding.scope.cluster}/${binding.scope.instance}`} value={binding.id} />)}
-        </div>
+          </div>
+        )}
         {verification && (
           <div className="rounded-md border-l-2 border-success bg-success/10 px-3 py-2 text-success">
             验证记录：{verification.evidence} 条
           </div>
         )}
         <p className="text-muted-foreground">
-          这里只显示凭据信息，不显示密钥内容。
+          这里只显示凭据元数据与摘要，不显示密钥内容。
         </p>
         <div className="flex justify-end gap-2">
           <Button
@@ -1335,6 +1510,7 @@ function CreateCredentialForm({
   onError: (message: string) => void
 }) {
   const [name, setName] = useState("")
+  const [description, setDescription] = useState("")
   const [type, setType] = useState<CredentialType>(defaultType)
   const [scope, setScope] = useState<CredentialScope>(
     defaultType === "modelProvider" && isAdmin ? "platform" : "personal",
@@ -1351,10 +1527,22 @@ function CreateCredentialForm({
 
   async function submit() {
     if (!name.trim()) return
+    const checkedDesc = validateCredentialDescriptionInput(description)
+    if (checkedDesc.error) {
+      onError(checkedDesc.error)
+      return
+    }
     setBusy(true)
     onError("")
     try {
-      onCreated(await createCredential(session, { name: name.trim(), scope, type }))
+      onCreated(
+        await createCredential(session, {
+          name: name.trim(),
+          ...(checkedDesc.value ? { description: checkedDesc.value } : {}),
+          scope,
+          type,
+        }),
+      )
     } catch (err) {
       onError((err as Error).message)
     } finally {
@@ -1365,12 +1553,21 @@ function CreateCredentialForm({
   return (
     <div className="space-y-2 border-b bg-muted/30 px-4 py-3">
       <div className="flex flex-wrap items-end gap-3">
-        <label className="flex min-w-48 flex-1 flex-col gap-1 text-xs text-muted-foreground">
+        <label className="flex min-w-44 flex-1 flex-col gap-1 text-xs text-muted-foreground">
           资源名称
           <Input
             value={name}
             onChange={(event) => setName(event.target.value)}
             placeholder={TYPE_NAME_PLACEHOLDERS[type]}
+          />
+        </label>
+        <label className="flex min-w-56 flex-1 flex-col gap-1 text-xs text-muted-foreground">
+          备注（可选）
+          <Input
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            maxLength={MAX_CREDENTIAL_DESCRIPTION_LENGTH}
+            placeholder="用途、所属系统或机器说明（便于检索）"
           />
         </label>
         <label className="flex flex-col gap-1 text-xs text-muted-foreground">

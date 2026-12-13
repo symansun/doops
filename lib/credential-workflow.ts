@@ -427,3 +427,81 @@ export function sortTargetCredentialsForAssistant(
     return a.name.localeCompare(b.name)
   })
 }
+
+export const MAX_CREDENTIAL_DESCRIPTION_LENGTH = 256
+
+export function validateCredentialDescriptionInput(raw: string): { value: string; error?: string } {
+  const value = raw.trim()
+  if (!value) return { value: "" }
+  if (Array.from(value).length > MAX_CREDENTIAL_DESCRIPTION_LENGTH) {
+    return { value, error: `备注不能超过 ${MAX_CREDENTIAL_DESCRIPTION_LENGTH} 个字符` }
+  }
+  if (/[\x00-\x1f\x7f]/.test(value)) {
+    return { value, error: "备注仅支持单行文本，不能包含换行或控制字符" }
+  }
+  return { value }
+}
+
+export interface CredentialSearchMachine {
+  asset_id: string
+  name: string
+  address?: string
+  cluster?: string
+  instance?: string
+  username?: string
+}
+
+const CREDENTIAL_TYPE_SEARCH_LABELS: Record<CredentialType, string> = {
+  registry: "镜像仓库",
+  tls: "TLS 证书",
+  opaque: "通用密钥",
+  helmRepository: "Helm 仓库",
+  gitToken: "Git 令牌",
+  modelProvider: "模型服务",
+}
+
+const CREDENTIAL_USE_SEARCH_LABELS: Record<CredentialUse, string> = {
+  imagePull: "拉取镜像",
+  gitCheckout: "读取代码",
+  helmPull: "拉取 Helm 包",
+  tls: "TLS 证书",
+  opaqueSecret: "通用密钥",
+  database: "数据库连接",
+  modelProvider: "调用模型",
+}
+
+export function matchesCredentialQuery(
+  resource: CredentialResource,
+  rawQuery: string,
+  boundMachines: readonly CredentialSearchMachine[] = [],
+): boolean {
+  const terms = rawQuery.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (!terms.length) return true
+  const haystack: string[] = [
+    resource.id,
+    resource.name,
+    resource.description ?? "",
+    resource.type,
+    CREDENTIAL_TYPE_SEARCH_LABELS[resource.type] ?? "",
+    resource.scope === "platform" ? "平台 platform" : "个人 personal",
+  ]
+  for (const binding of resource.bindings ?? []) {
+    haystack.push(
+      `${binding.scope.cluster}/${binding.scope.instance}`,
+      binding.scope.namespace ?? "",
+      binding.scope.use ?? "",
+      CREDENTIAL_USE_SEARCH_LABELS[binding.scope.use] ?? "",
+    )
+  }
+  for (const machine of boundMachines) {
+    haystack.push(
+      machine.name ?? "",
+      machine.address ?? "",
+      machine.asset_id ?? "",
+      machine.username ?? "",
+      machine.cluster && machine.instance ? `${machine.cluster}/${machine.instance}` : "",
+    )
+  }
+  const joined = haystack.join("\n").toLowerCase()
+  return terms.every((term) => joined.includes(term))
+}

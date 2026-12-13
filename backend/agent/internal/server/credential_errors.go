@@ -33,6 +33,8 @@ func credentialErrorCategory(err error) string {
 		return "credential_key_mismatch"
 	case errors.Is(err, ErrCredentialPayloadInvalid):
 		return "credential_payload_invalid"
+	case errors.Is(err, ErrCredentialDescriptionInvalid):
+		return "credential_description_invalid"
 	case errors.Is(err, ErrCredentialAuditUnavailable):
 		return "credential_audit_unavailable"
 	default:

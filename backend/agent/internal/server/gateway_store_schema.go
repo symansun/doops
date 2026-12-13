@@ -242,6 +242,7 @@ func (s *GatewayStore) migrate() error {
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL,
 			revoked_at TEXT NOT NULL DEFAULT '',
+			description TEXT NOT NULL DEFAULT '',
 			UNIQUE(scope, owner_id, name),
 			FOREIGN KEY(owner_id) REFERENCES users(id),
 			FOREIGN KEY(created_by) REFERENCES users(id)
@@ -819,6 +820,7 @@ func (s *GatewayStore) migrate() error {
 		name       string
 		definition string
 	}{
+		{"credentials", "description", "TEXT NOT NULL DEFAULT ''"},
 		{"credential_bundles", "scope", "TEXT NOT NULL DEFAULT 'personal'"},
 		{"monitor_schedules", "skills_json", "TEXT NOT NULL DEFAULT '[]'"},
 		{"monitor_schedules", "prompt", "TEXT NOT NULL DEFAULT ''"},

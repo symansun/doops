@@ -325,6 +325,7 @@ CREATE TABLE credentials (
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL,
 			revoked_at TEXT NOT NULL DEFAULT '',
+			description TEXT NOT NULL DEFAULT '',
 			UNIQUE(scope, owner_id, name),
 			FOREIGN KEY(owner_id) REFERENCES users(id),
 			FOREIGN KEY(created_by) REFERENCES users(id)

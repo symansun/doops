@@ -15,9 +15,10 @@ var (
 	ErrCredentialVersionNotFound  = errors.New("credential version not found")
 	ErrCredentialRevoked          = errors.New("credential is revoked")
 	ErrCredentialGrantDenied      = errors.New("credential grant denied")
-	ErrCredentialForbidden        = errors.New("credential operation forbidden")
-	ErrCredentialPayloadInvalid   = errors.New("credential payload is invalid")
-	ErrCredentialBundleNotFound   = errors.New("credential bundle not found")
+	ErrCredentialForbidden          = errors.New("credential operation forbidden")
+	ErrCredentialPayloadInvalid     = errors.New("credential payload is invalid")
+	ErrCredentialDescriptionInvalid = errors.New("credential description is invalid")
+	ErrCredentialBundleNotFound     = errors.New("credential bundle not found")
 	ErrCredentialAmbiguous        = errors.New("credential reference is ambiguous")
 	ErrCredentialAuditUnavailable = errors.New("credential audit unavailable")
 	// ErrCredentialCleanupPending refuses a revocation's terminal state while a
@@ -49,6 +50,10 @@ func (s *GatewayStore) createCredential(req CredentialCreateRequest, auditID int
 	if req.Name == "" || req.CreatedBy == "" {
 		return CredentialResource{}, fmt.Errorf("credential name and creator are required")
 	}
+	description, err := normalizeCredentialDescription(req.Description)
+	if err != nil {
+		return CredentialResource{}, err
+	}
 	if !validCredentialScope(req.Scope) || !validCredentialType(req.Type) {
 		return CredentialResource{}, fmt.Errorf("invalid credential scope or type")
 	}
@@ -60,15 +65,16 @@ func (s *GatewayStore) createCredential(req CredentialCreateRequest, auditID int
 	}
 	now := time.Now().UTC()
 	resource := CredentialResource{
-		ID:        "cred_" + randomHex(12),
-		Name:      req.Name,
-		Scope:     req.Scope,
-		OwnerID:   req.OwnerID,
-		Type:      req.Type,
-		State:     CredentialStateActive,
-		CreatedBy: req.CreatedBy,
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:          "cred_" + randomHex(12),
+		Name:        req.Name,
+		Description: description,
+		Scope:       req.Scope,
+		OwnerID:     req.OwnerID,
+		Type:        req.Type,
+		State:       CredentialStateActive,
+		CreatedBy:   req.CreatedBy,
+		CreatedAt:   now,
+		UpdatedAt:   now,
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -76,10 +82,10 @@ func (s *GatewayStore) createCredential(req CredentialCreateRequest, auditID int
 	}
 	defer tx.Rollback()
 	_, err = tx.Exec(`INSERT INTO credentials
-		(id, name, scope, owner_id, type, state, revoked_at, created_by, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?)`,
+		(id, name, scope, owner_id, type, state, revoked_at, created_by, created_at, updated_at, description)
+		VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?)`,
 		resource.ID, resource.Name, resource.Scope, resource.OwnerID, resource.Type, resource.State,
-		resource.CreatedBy, formatTime(now), formatTime(now))
+		resource.CreatedBy, formatTime(now), formatTime(now), resource.Description)
 	if err != nil {
 		return CredentialResource{}, err
 	}
@@ -115,7 +121,7 @@ func (s *GatewayStore) ListCredentials(filter CredentialListFilter) ([]Credentia
 		where = append(where, "scope = ?")
 		args = append(args, filter.Scope)
 	}
-	rows, err := s.db.Query(`SELECT id, name, scope, owner_id, type, state, created_by, created_at, updated_at, revoked_at
+	rows, err := s.db.Query(`SELECT id, name, scope, owner_id, type, state, created_by, created_at, updated_at, revoked_at, description
 		FROM credentials WHERE `+strings.Join(where, " AND ")+` ORDER BY created_at DESC`, args...)
 	if err != nil {
 		return nil, err
@@ -147,7 +153,7 @@ func (s *GatewayStore) ListCredentialAccess(
 	args := []any{CredentialStateActive, CredentialStateActive, CredentialVersionActive}
 	rows, err := s.db.Query(`SELECT
 			c.id, c.name, c.scope, c.owner_id, c.type, c.state, c.created_by,
-			c.created_at, c.updated_at, c.revoked_at,
+			c.created_at, c.updated_at, c.revoked_at, c.description,
 			g.id, g.credential_id, g.grantee_id, g.scope_json, g.state,
 			g.created_by, g.created_at, g.revoked_at
 		FROM credentials c
@@ -173,6 +179,7 @@ func (s *GatewayStore) ListCredentialAccess(
 		if err := rows.Scan(
 			&resource.ID, &resource.Name, &resource.Scope, &resource.OwnerID, &resource.Type,
 			&resource.State, &resource.CreatedBy, &resourceCreatedAt, &resourceUpdatedAt, &resourceRevokedAt,
+			&resource.Description,
 			&grant.ID, &grant.CredentialID, new(string), &grantScope, &grant.State,
 			&grant.CreatedBy, &grantCreatedAt, &grantRevokedAt,
 		); err != nil {
@@ -211,7 +218,7 @@ func (s *GatewayStore) ListCredentialAccess(
 }
 
 func (s *GatewayStore) credentialByID(id string) (CredentialResource, error) {
-	row := s.db.QueryRow(`SELECT id, name, scope, owner_id, type, state, created_by, created_at, updated_at, revoked_at
+	row := s.db.QueryRow(`SELECT id, name, scope, owner_id, type, state, created_by, created_at, updated_at, revoked_at, description
 		FROM credentials WHERE id = ? AND scope <> ?`, strings.TrimSpace(id), machineVaultScope)
 	resource, err := scanCredentialResource(row)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -123,7 +123,7 @@ func lookupManagedSSHCredentialTx(tx *sql.Tx, ref string) (CredentialResource, e
 	if ref == "" || !validCredentialMetadataToken(ref, 128) {
 		return CredentialResource{}, machineBadRequest("invalid_credential_id", "credential_id must be a valid credential identifier or name")
 	}
-	rows, err := tx.Query(`SELECT id, name, scope, owner_id, type, state, created_by, created_at, updated_at, revoked_at
+	rows, err := tx.Query(`SELECT id, name, scope, owner_id, type, state, created_by, created_at, updated_at, revoked_at, description
 		FROM credentials
 		WHERE scope <> ? AND (id = ? OR name = ?)`, machineVaultScope, ref, ref)
 	if err != nil {

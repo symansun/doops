@@ -917,6 +917,7 @@ CREATE TABLE credentials (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     revoked_at TEXT NOT NULL,
+    description VARCHAR(512) NOT NULL DEFAULT '',
     UNIQUE KEY credentials_scope_owner_name (scope, owner_id, name),
     -- No foreign key on owner_id: a platform-scope credential stores the empty
     -- owner the SQLite schema and createCredential both use, and SQLite never

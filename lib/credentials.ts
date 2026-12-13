@@ -67,6 +67,7 @@ export interface CredentialVerificationResponse {
 export interface CredentialResource {
   id: string
   name: string
+  description?: string
   scope: CredentialScope
   owner_id?: string
   type: CredentialType
@@ -97,6 +98,7 @@ const CREDENTIAL_ERRORS: Record<string, string> = {
   credential_binding_scope_invalid: "当前目标上的绑定参数已不再合法（例如 namespace 无效）。请解除该绑定后用合法 namespace 重新绑定",
   credential_key_unavailable: "Gateway 的凭据加密密钥不可用，操作未执行。请联系平台管理员",
   credential_payload_invalid: "凭据内容不符合该类型的格式，或物化结果与版本不一致。请检查内容字段后重新写入版本",
+  credential_description_invalid: "凭据备注不能超过 256 字，且不能包含换行或控制字符",
   credential_audit_unavailable: "凭据审计不可用，Gateway 已拒绝本次操作。请稍后重试或联系平台管理员",
   credential_operation_failed: "Gateway 拒绝了该请求，可能是参数无效或凭据状态已变化。请刷新后核对凭据状态再重试",
   credential_metadata_unavailable: "Gateway 暂时无法读取凭据元数据。请稍后刷新",
@@ -289,6 +291,7 @@ export async function listCredentials(
       {
         id: "cred_demo_registry",
         name: "registry-production",
+        description: "生产镜像仓库拉取与推送凭据",
         scope: "personal",
         type: "registry",
         state: "active",
@@ -297,6 +300,7 @@ export async function listCredentials(
       {
         id: "cred_demo_tls",
         name: "gateway-tls",
+        description: "网关入口 HTTPS 证书",
         scope: "platform",
         type: "tls",
         state: "active",
@@ -305,6 +309,7 @@ export async function listCredentials(
       {
         id: "cred_demo_database",
         name: "database-app",
+        description: "业务应用数据库连接密钥",
         scope: "personal",
         type: "opaque",
         state: "active",
@@ -384,12 +389,24 @@ export async function listCredentialBindings(
 
 export async function createCredential(
   s: Session,
-  body: { name: string; scope: CredentialScope; type: CredentialType },
+  body: { name: string; description?: string; scope: CredentialScope; type: CredentialType },
 ): Promise<CredentialResource> {
   if (s.demo) throw new Error("演示模式不执行凭据写操作")
   return request<CredentialResource>(s, "", {
     method: "POST",
     body: JSON.stringify(body),
+  })
+}
+
+export async function updateCredentialDescription(
+  s: Session,
+  credentialID: string,
+  description: string,
+): Promise<CredentialResource> {
+  if (s.demo) throw new Error("演示模式不执行凭据写操作")
+  return request<CredentialResource>(s, `/${encodeURIComponent(credentialID)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ description }),
   })
 }
 

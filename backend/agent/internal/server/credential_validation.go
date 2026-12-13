@@ -12,7 +12,26 @@ import (
 	"io"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 )
+
+const maxCredentialDescriptionRunes = 256
+
+func normalizeCredentialDescription(raw string) (string, error) {
+	desc := strings.TrimSpace(raw)
+	if desc == "" {
+		return "", nil
+	}
+	if utf8.RuneCountInString(desc) > maxCredentialDescriptionRunes {
+		return "", ErrCredentialDescriptionInvalid
+	}
+	for _, r := range desc {
+		if r < 0x20 || r == 0x7f {
+			return "", ErrCredentialDescriptionInvalid
+		}
+	}
+	return desc, nil
+}
 
 func credentialPayloadDigest(payload []byte) string {
 	sum := sha256.Sum256(payload)

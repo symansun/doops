@@ -305,6 +305,9 @@ func gatewayMySQLPrepareRuntimeSchema(ctx context.Context, store *GatewayStore) 
 	if _, err := gatewayMySQLEnsureAgentOrchestrationTables(ctx, db); err != nil {
 		return err
 	}
+	if _, err := gatewayMySQLEnsureCredentialColumns(ctx, db); err != nil {
+		return err
+	}
 	// INT-33: run the same startup seeds SQLite's migrate() runs. The MySQL path
 	// used to install DDL and write one ledger row, so edge_route_revision stayed
 	// empty (the edge registry panicked on the first read) and the built-in skill

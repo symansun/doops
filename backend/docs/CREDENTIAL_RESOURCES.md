@@ -10,7 +10,7 @@ session 的目标执行可以并行。取消或审计收尾不得把其中一个
 
 | 对象 | 含义 |
 | :--- | :--- |
-| Credential Resource | 稳定名称、personal/platform 归属、类型和资源状态 |
+| Credential Resource | 稳定名称、可选备注（`description`，最多 256 字单行说明）、personal/platform 归属、类型和资源状态 |
 | Credential Version | 加密 payload 的不可变版本，保存 payload digest，不返回 payload |
 | Credential Grant | 凭据的 target 绑定及运行位置元数据；不要求每个操作员重复授权 |
 | Credential Verification | staged 版本在某个 target grant 上的实际物化和验证证据 |
@@ -66,7 +66,7 @@ doops credential list --target <target> --view managed
 ## Web 控制台管理
 
 凭据页面的 `我管理的` 视图使用 `credential list --view managed` 的资源元数据，并行读取
-`GET /v1/credentials/<id>/versions` 和 `GET /v1/credentials/<id>/grants`。页面提供按凭据类型筛选（全部 / 模型服务 / 镜像仓库 / 通用密钥 / Helm 仓库 / Git 令牌 / TLS 证书），并在每行展示四步生命周期阶段徽章（`1/4 待写内容 → 2/4 待绑目标 → 3/4 待验证 → 4/4 待激活 → 已生效`）与推荐操作高亮；页面展示服务端返回的 staged、active 和历史版本，以及所有授权的完整 metadata scope，不会从本地状态、更新时间或 resource ID 推断版本。写入新版本默认提供按 6 类凭据定制的结构化表单（如 `modelProvider` 预设服务商、模型名、API Key 掩码与可选 Base URL，提交前按 Gateway 契约校验并拒绝 `{env:...}` 等间接引用），同时保留「切换到高级 JSON」入口；页面在提交完成或关闭对话框时立即清空所有敏感输入状态，不会缓存、回显或把 payload 放入任务上下文。
+`GET /v1/credentials/<id>/versions` 和 `GET /v1/credentials/<id>/grants`。页面提供按凭据类型筛选（全部 / 模型服务 / 镜像仓库 / 通用密钥 / Helm 仓库 / Git 令牌 / TLS 证书）与多关键词全文检索（支持按凭据名称、备注、目标、类型与关联机器名/IP 过滤），并支持在创建凭据（`POST /v1/credentials`）或列表/详情页（`PATCH /v1/credentials/<id>`，沿用 owner/平台管理员权限并强制落盘 `credential:metadata` 审计）维护单行非敏感备注。列表对已正常生效的凭据保持精简展示，仅在待录入、待绑定、待验证或待激活等未完成阶段提示下一步动作；完整版本历史、内容摘要（digest）与安全轮换版本切换收敛在「详情」对话框内，不会从本地状态、更新时间或 resource ID 推断版本。写入新版本默认提供按 6 类凭据定制的结构化表单（如 `modelProvider` 预设服务商、模型名、API Key 掩码与可选 Base URL，提交前按 Gateway 契约校验并拒绝 `{env:...}` 等间接引用），同时保留「切换到高级 JSON」入口；页面在提交完成或关闭对话框时立即清空所有敏感输入状态，不会缓存、回显或把 payload 放入任务上下文。
 
 切换到 `当前目标可用` 后，页面使用该 target 返回的实际 binding 元数据展示可用状态。对
 active target binding 的 staged version 执行验证时，页面提交 target/use 和物化 namespace；

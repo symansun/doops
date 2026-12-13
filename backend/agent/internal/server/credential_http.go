@@ -13,9 +13,10 @@ import (
 )
 
 type credentialCreateHTTPBody struct {
-	Name  string          `json:"name"`
-	Scope CredentialScope `json:"scope"`
-	Type  CredentialType  `json:"type"`
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	Scope       CredentialScope `json:"scope"`
+	Type        CredentialType  `json:"type"`
 }
 
 type credentialGrantHTTPBody struct {
@@ -34,13 +35,14 @@ type credentialRevokeHTTPBody struct {
 }
 
 type credentialTargetListEntry struct {
-	ID        string                      `json:"id"`
-	Name      string                      `json:"name"`
-	Scope     CredentialScope             `json:"scope"`
-	Type      CredentialType              `json:"type"`
-	State     CredentialState             `json:"state"`
-	UpdatedAt time.Time                   `json:"updated_at"`
-	Grants    []credentialTargetListGrant `json:"grants"`
+	ID          string                      `json:"id"`
+	Name        string                      `json:"name"`
+	Description string                      `json:"description,omitempty"`
+	Scope       CredentialScope             `json:"scope"`
+	Type        CredentialType              `json:"type"`
+	State       CredentialState             `json:"state"`
+	UpdatedAt   time.Time                   `json:"updated_at"`
+	Grants      []credentialTargetListGrant `json:"grants"`
 }
 
 type credentialTargetListGrant struct {
@@ -81,7 +83,7 @@ func (h *GatewayHub) HandleCredentials(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		resource, err := h.credentialStore.CreateCredentialAudited(CredentialCreateRequest{
-			Name: body.Name, Scope: body.Scope, Type: body.Type, OwnerID: ownerID, CreatedBy: auth.UserID,
+			Name: body.Name, Description: body.Description, Scope: body.Scope, Type: body.Type, OwnerID: ownerID, CreatedBy: auth.UserID,
 		}, auditID)
 		if err != nil {
 			_ = h.finishCredentialAudit(auditID, "error", credentialErrorCategory(err))
@@ -113,33 +115,37 @@ func (h *GatewayHub) HandleCredential(w http.ResponseWriter, r *http.Request) {
 	}
 	switch operation {
 	case "":
-		if r.Method != http.MethodGet {
+		switch r.Method {
+		case http.MethodGet:
+			if !h.canViewCredential(
+				auth.UserID,
+				resource,
+				r.URL.Query().Get("cluster"),
+				r.URL.Query().Get("instance"),
+			) {
+				http.NotFound(w, r)
+				return
+			}
+			if !h.credentialStore.UserIsPlatformAdmin(auth.UserID) &&
+				(resource.Scope != CredentialScopePersonal || resource.OwnerID != auth.UserID) {
+				writeJSONHTTP(w, credentialTargetListEntry{
+					ID:          resource.ID,
+					Name:        resource.Name,
+					Description: resource.Description,
+					Scope:       resource.Scope,
+					Type:        resource.Type,
+					State:       resource.State,
+					UpdatedAt:   resource.UpdatedAt,
+					Grants:      []credentialTargetListGrant{},
+				})
+				return
+			}
+			writeJSONHTTP(w, resource)
+		case http.MethodPatch:
+			handleCredentialPatch(h, w, r, auth, resource)
+		default:
 			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-			return
 		}
-		if !h.canViewCredential(
-			auth.UserID,
-			resource,
-			r.URL.Query().Get("cluster"),
-			r.URL.Query().Get("instance"),
-		) {
-			http.NotFound(w, r)
-			return
-		}
-		if !h.credentialStore.UserIsPlatformAdmin(auth.UserID) &&
-			(resource.Scope != CredentialScopePersonal || resource.OwnerID != auth.UserID) {
-			writeJSONHTTP(w, credentialTargetListEntry{
-				ID:        resource.ID,
-				Name:      resource.Name,
-				Scope:     resource.Scope,
-				Type:      resource.Type,
-				State:     resource.State,
-				UpdatedAt: resource.UpdatedAt,
-				Grants:    []credentialTargetListGrant{},
-			})
-			return
-		}
-		writeJSONHTTP(w, resource)
 	case "payload":
 		h.handleCredentialPayload(w, r, auth, resource)
 	case "import-secret":
@@ -705,13 +711,14 @@ func (h *GatewayHub) handleCredentialList(w http.ResponseWriter, r *http.Request
 				})
 			}
 			responseEntries = append(responseEntries, credentialTargetListEntry{
-				ID:        entry.ID,
-				Name:      entry.Name,
-				Scope:     entry.Scope,
-				Type:      entry.Type,
-				State:     entry.State,
-				UpdatedAt: entry.UpdatedAt,
-				Grants:    grants,
+				ID:          entry.ID,
+				Name:        entry.Name,
+				Description: entry.Description,
+				Scope:       entry.Scope,
+				Type:        entry.Type,
+				State:       entry.State,
+				UpdatedAt:   entry.UpdatedAt,
+				Grants:      grants,
 			})
 		}
 		writeJSONHTTP(w, map[string]any{

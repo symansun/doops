@@ -55,16 +55,17 @@ const (
 )
 
 type CredentialResource struct {
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	Scope     CredentialScope `json:"scope"`
-	OwnerID   string          `json:"owner_id,omitempty"`
-	Type      CredentialType  `json:"type"`
-	State     CredentialState `json:"state"`
-	CreatedBy string          `json:"created_by"`
-	CreatedAt time.Time       `json:"created_at"`
-	UpdatedAt time.Time       `json:"updated_at"`
-	RevokedAt *time.Time      `json:"revoked_at,omitempty"`
+	ID          string          `json:"id"`
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	Scope       CredentialScope `json:"scope"`
+	OwnerID     string          `json:"owner_id,omitempty"`
+	Type        CredentialType  `json:"type"`
+	State       CredentialState `json:"state"`
+	CreatedBy   string          `json:"created_by"`
+	CreatedAt   time.Time       `json:"created_at"`
+	UpdatedAt   time.Time       `json:"updated_at"`
+	RevokedAt   *time.Time      `json:"revoked_at,omitempty"`
 }
 
 type CredentialVersion struct {
@@ -113,11 +114,12 @@ type CredentialBundleCreateRequest struct {
 }
 
 type CredentialCreateRequest struct {
-	Name      string
-	Scope     CredentialScope
-	Type      CredentialType
-	OwnerID   string
-	CreatedBy string
+	Name        string
+	Description string
+	Scope       CredentialScope
+	Type        CredentialType
+	OwnerID     string
+	CreatedBy   string
 }
 
 type CredentialListFilter struct {

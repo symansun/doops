@@ -643,13 +643,13 @@ func hydrateMongoTargetsCollection(m *mongoRuntimeMigrator) error {
 
 func hydrateMongoCredentialsCollection(m *mongoRuntimeMigrator) error {
 	var docs []any
-	cRows, err := m.tx.QueryContext(m.ctx, `SELECT id, name, scope, owner_id, type, state, created_by, created_at, updated_at, revoked_at FROM credentials ORDER BY id`)
+	cRows, err := m.tx.QueryContext(m.ctx, `SELECT id, name, scope, owner_id, type, state, created_by, created_at, updated_at, revoked_at, COALESCE(description, '') FROM credentials ORDER BY id`)
 	if err != nil {
 		return err
 	}
 	for cRows.Next() {
-		var id, name, scope, ownerID, ctype, state, createdBy, createdAt, updatedAt, revokedAt sql.NullString
-		if err := cRows.Scan(&id, &name, &scope, &ownerID, &ctype, &state, &createdBy, &createdAt, &updatedAt, &revokedAt); err != nil {
+		var id, name, scope, ownerID, ctype, state, createdBy, createdAt, updatedAt, revokedAt, description sql.NullString
+		if err := cRows.Scan(&id, &name, &scope, &ownerID, &ctype, &state, &createdBy, &createdAt, &updatedAt, &revokedAt, &description); err != nil {
 			cRows.Close()
 			return err
 		}
@@ -658,16 +658,17 @@ func hydrateMongoCredentialsCollection(m *mongoRuntimeMigrator) error {
 			{Key: "status", Value: state.String},
 			{Key: "updated_at", Value: updatedAt.String},
 			{Key: "credential", Value: mongoCredentialRecord{
-				ID:        id.String,
-				Name:      name.String,
-				Scope:     scope.String,
-				OwnerID:   ownerID.String,
-				Type:      ctype.String,
-				State:     state.String,
-				RevokedAt: revokedAt.String,
-				CreatedBy: createdBy.String,
-				CreatedAt: createdAt.String,
-				UpdatedAt: updatedAt.String,
+				ID:          id.String,
+				Name:        name.String,
+				Description: description.String,
+				Scope:       scope.String,
+				OwnerID:     ownerID.String,
+				Type:        ctype.String,
+				State:       state.String,
+				RevokedAt:   revokedAt.String,
+				CreatedBy:   createdBy.String,
+				CreatedAt:   createdAt.String,
+				UpdatedAt:   updatedAt.String,
 			}},
 		})
 	}
