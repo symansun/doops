@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.152] — 2026-12-13
+
+### Fixed
+
+- **同步内置 L2 插件目录清单与计数测试**：重新生成 `lib/plugins/builtin-l2-manifests.json` 并更新 Go 与前端插件计数用例以对齐 `inspect-backup-health` 内置技能，修复 Release CI 门禁。
+
 ## [0.3.151] — 2026-12-13
 
 ### Fixed
