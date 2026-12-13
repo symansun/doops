@@ -86,44 +86,52 @@ func doSQLMCPToolDefinition(name string, operations []string, description string
 		required = []string{"operation"}
 	}
 	properties := map[string]interface{}{
-		"operation": map[string]interface{}{"type": "string", "enum": operations},
+		"operation": map[string]interface{}{
+			"type": "string", "enum": operations,
+			"description": "DoSql operation to run. Use discover first to list database candidates without credentials.",
+		},
 		"credential_ref": map[string]interface{}{
 			"type": "string", "description": "Use the bound credential resource name or credential_id. grant_id and version_id are audit metadata and must not be used here.",
 		},
-		"database_asset_id": map[string]interface{}{"type": "string"},
+		"database_asset_id": map[string]interface{}{"type": "string", "description": "Optional discovered database asset ID when disambiguating multiple targets."},
 		"environment_id":    map[string]interface{}{"type": "string"},
 		"project_id":        map[string]interface{}{"type": "string"},
-		"engine":            map[string]interface{}{"type": "string", "enum": []string{"mysql", "postgres", "mongodb", "oracle", "mssql"}},
-		"database_name":     map[string]interface{}{"type": "string"},
-		"statement":         map[string]interface{}{"type": "string"},
-		"verification":      map[string]interface{}{"type": "string"},
-		"dry_run":           map[string]interface{}{"type": "boolean"},
-		"lock_timeout":      map[string]interface{}{"type": "string"},
-		"statement_timeout": map[string]interface{}{"type": "string"},
-		"release_tag":       map[string]interface{}{"type": "string"},
-		"policy":            map[string]interface{}{"type": "string"},
-		"override_rules":    map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
-		"override_reason":   map[string]interface{}{"type": "string"},
-		"tables":            map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
-		"summary_only":      map[string]interface{}{"type": "boolean"},
-		"diff_from":         map[string]interface{}{"type": "string"},
-		"diff_to":           map[string]interface{}{"type": "string"},
-		"migrations":        map[string]interface{}{"type": "string"},
-		"baseline":          map[string]interface{}{"type": "integer"},
-		"resume":            map[string]interface{}{"type": "boolean"},
-		"table":             map[string]interface{}{"type": "string"},
-		"key_column":        map[string]interface{}{"type": "string"},
-		"set":               map[string]interface{}{"type": "string"},
-		"where":             map[string]interface{}{"type": "string"},
-		"batch_size":        map[string]interface{}{"type": "integer"},
-		"throttle":          map[string]interface{}{"type": "string"},
-		"start_after":       map[string]interface{}{"type": "integer"},
-		"source_database":   map[string]interface{}{"type": "string"},
-		"columns":           map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
-		"chunk_size":        map[string]interface{}{"type": "integer"},
-		"generate_fix":      map[string]interface{}{"type": "boolean"},
-		"all_sessions":      map[string]interface{}{"type": "boolean"},
-		"mongo_operation":   map[string]interface{}{"type": "object"},
+		"engine": map[string]interface{}{
+			"type": "string", "enum": []string{"mysql", "postgres", "mongodb", "oracle", "mssql"},
+			"description": "Database engine type.",
+		},
+		"database_name": map[string]interface{}{"type": "string", "description": "Target database/schema name."},
+		"statement":     map[string]interface{}{"type": "string", "description": "SQL text for query, apply, or lint operations."},
+		"verification":  map[string]interface{}{"type": "string", "description": "Optional read-only SQL query run after apply to verify the change."},
+		"dry_run":       map[string]interface{}{"type": "boolean", "description": "Preview apply/backfill without committing changes."},
+		"lock_timeout":  map[string]interface{}{"type": "string", "description": "Per-request lock wait timeout (e.g. '5s')."},
+		"statement_timeout": map[string]interface{}{
+			"type": "string", "description": "Per-request statement execution timeout (e.g. '60s').",
+		},
+		"release_tag":     map[string]interface{}{"type": "string", "description": "Optional release label recorded in migrate/apply history."},
+		"policy":          map[string]interface{}{"type": "string", "description": "Optional inline .dosql/policy.yaml override for lint/apply/migrate."},
+		"override_rules":  map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Policy rule names explicitly overridden with override_reason."},
+		"override_reason": map[string]interface{}{"type": "string", "description": "Audit reason required when override_rules is set."},
+		"tables":          map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Optional table allowlist to narrow inspect/diff output on large databases."},
+		"summary_only":    map[string]interface{}{"type": "boolean", "description": "Return compact summary without full column/index details."},
+		"diff_from":       map[string]interface{}{"type": "string", "description": "Baseline schema ref for diff: 'latest', 'live', or 'v<N>'."},
+		"diff_to":         map[string]interface{}{"type": "string", "description": "Target schema ref for diff: 'live', 'latest', or 'v<N>'."},
+		"migrations":      map[string]interface{}{"type": "string", "description": "Workspace-relative migrations directory for migrate/status."},
+		"baseline":        map[string]interface{}{"type": "integer", "description": "Baseline migration version for legacy databases."},
+		"resume":          map[string]interface{}{"type": "boolean", "description": "Resume migrate after a partial failure."},
+		"table":           map[string]interface{}{"type": "string", "description": "Single target table name for backfill or datadiff."},
+		"key_column":      map[string]interface{}{"type": "string", "description": "Integer primary-key cursor column for backfill or datadiff."},
+		"set":             map[string]interface{}{"type": "string", "description": "SET expression for backfill (e.g. 'status = 1')."},
+		"where":           map[string]interface{}{"type": "string", "description": "Optional WHERE filter for backfill."},
+		"batch_size":      map[string]interface{}{"type": "integer", "description": "Rows per batch transaction for backfill."},
+		"throttle":        map[string]interface{}{"type": "string", "description": "Sleep duration between backfill batches (e.g. '100ms')."},
+		"start_after":     map[string]interface{}{"type": "integer", "description": "Resume backfill after this key_column value."},
+		"source_database": map[string]interface{}{"type": "string", "description": "Source bound database name for datadiff comparison."},
+		"columns":         map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Optional column list for datadiff."},
+		"chunk_size":      map[string]interface{}{"type": "integer", "description": "Rows per hash chunk for datadiff."},
+		"generate_fix":    map[string]interface{}{"type": "boolean", "description": "Generate reconciling SQL statements in datadiff output."},
+		"all_sessions":    map[string]interface{}{"type": "boolean", "description": "Include all sessions when querying history/versions."},
+		"mongo_operation": map[string]interface{}{"type": "object", "description": "Structured MongoDB operation document when engine='mongodb'."},
 	}
 	schema := map[string]interface{}{
 		"type": "object", "additionalProperties": false, "required": required, "properties": properties,
@@ -167,7 +175,7 @@ func callDoSQLTool(ctx context.Context, request k8sMCPRequest, boundSessionID st
 		if errors.Is(err, errExecutionOutcomeUnknown) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return mcpErrorResponse(request.ID, -32008, errExecutionOutcomeUnknown.Error())
 		}
-		return doSQLMCPErrorResponse(request.ID, -32003, sanitizeSecretText(err.Error()))
+		return buildToolErrorResponse(request.ID, "dosql: "+sanitizeSecretText(err.Error()))
 	}
 	return api.JSONRPCResponse{JSONRPC: "2.0", ID: request.ID, Result: map[string]interface{}{
 		"content": []interface{}{map[string]interface{}{"type": "text", "text": result}},
@@ -263,13 +271,13 @@ func handleDoSQLTool(ctx context.Context, raw json.RawMessage) (string, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&params); err != nil {
-		return "", fmt.Errorf("invalid SQL request")
+		return "", fmt.Errorf("invalid SQL request: %s", sanitizeSecretText(err.Error()))
 	}
 	if decoder.Decode(&struct{}{}) != io.EOF {
-		return "", fmt.Errorf("invalid SQL request")
+		return "", fmt.Errorf("invalid SQL request: trailing data after JSON object")
 	}
 	if params.SessionID == "" || params.Operation == "" {
-		return "", errors.New("dosql_request_invalid")
+		return "", errors.New("dosql_request_invalid: session_id and operation are required")
 	}
 	if params.Operation == "discover" {
 		return discoverDatabaseCandidates(ctx)
@@ -277,12 +285,15 @@ func handleDoSQLTool(ctx context.Context, raw json.RawMessage) (string, error) {
 	if params.Operation != "" {
 		applyDoSQLResolution(&params)
 	}
-	if params.CredentialRef == "" || params.DatabaseName == "" || !validDatabaseName(params.DatabaseName) {
-		return "", errors.New("dosql_request_invalid")
+	if params.CredentialRef == "" {
+		return "", errors.New("dosql_request_invalid: credential_ref is required (pass bound credential resource name or call operation=discover first)")
+	}
+	if params.DatabaseName == "" || !validDatabaseName(params.DatabaseName) {
+		return "", fmt.Errorf("dosql_request_invalid: database_name %q is missing or invalid", params.DatabaseName)
 	}
 	params.Engine = strings.ToLower(strings.TrimSpace(params.Engine))
 	if params.Engine != "mysql" && params.Engine != "postgres" && params.Engine != "mongodb" && params.Engine != "oracle" && params.Engine != "mssql" {
-		return "", errors.New("dosql_engine_invalid")
+		return "", fmt.Errorf("dosql_engine_invalid: %q (supported: mysql, postgres, mongodb, oracle, mssql)", params.Engine)
 	}
 	switch params.Operation {
 	case "query", "inspect", "diff", "datadiff", "status", "versions", "history", "lint", "apply", "migrate", "backfill":

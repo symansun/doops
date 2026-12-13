@@ -185,6 +185,24 @@ func pruneK8SObjectNoise(obj map[string]interface{}) {
 	}
 }
 
+func classifyWebReadExpectedMiss(errText string) (reason string, summary string, ok bool) {
+	combined := strings.ToLower(errText)
+	switch {
+	case strings.Contains(combined, "enoent") && strings.Contains(combined, "nginx"),
+		strings.Contains(combined, "nginx: not found"),
+		strings.Contains(combined, "no such container"),
+		strings.Contains(combined, "doweb-nginx"):
+		return "nginx_not_managed_by_doweb", "目标未安装 DoWeb 托管的 Nginx 运行时；若是存量宿主机/容器 Nginx，请直接使用 Bash 执行 nginx -T / ss -lntp / curl 排查", true
+	case strings.Contains(combined, "site not found"),
+		strings.Contains(combined, "config not found"),
+		strings.Contains(combined, "no releases found"),
+		strings.Contains(combined, "no such file or directory") && (strings.Contains(combined, "/var/lib/doweb") || strings.Contains(combined, "/etc/doweb")):
+		return "doweb_site_not_found", "DoWeb 托管台账中未找到该站点或配置；若是存量非托管站点，请直接使用 Bash 排查 /etc/nginx 或对应反代配置", true
+	default:
+		return "", "", false
+	}
+}
+
 func classifyK8SReadExpectedMiss(progressText, errText string) (reason string, summary string, ok bool) {
 	combined := strings.ToLower(progressText + "\n" + errText)
 	switch {
@@ -333,6 +351,28 @@ func callK8SMCPToolDomain(
 							map[string]interface{}{
 								"type": "text",
 								"text": fmt.Sprintf("[k8s_read:%s] %s", reason, summary),
+							},
+						},
+						"structuredContent": map[string]interface{}{
+							"found":  false,
+							"reason": reason,
+							"detail": summary,
+						},
+						"isError": false,
+					},
+				}
+			}
+		}
+		if call.Name == webReadMCPToolName {
+			if reason, summary, ok := classifyWebReadExpectedMiss(err.Error()); ok {
+				return api.JSONRPCResponse{
+					JSONRPC: "2.0",
+					ID:      request.ID,
+					Result: map[string]interface{}{
+						"content": []interface{}{
+							map[string]interface{}{
+								"type": "text",
+								"text": fmt.Sprintf("[web_read:%s] %s", reason, summary),
 							},
 						},
 						"structuredContent": map[string]interface{}{

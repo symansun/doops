@@ -182,3 +182,54 @@ func TestDiscoverDatabaseCandidatesWhenKubectlMissing(t *testing.T) {
 		t.Fatalf("kubectl failure must be dosql_discovery_unavailable, got %v", err)
 	}
 }
+
+func TestCallDoSQLToolReturnsStructuredMCPErrorWithActionableDetail(t *testing.T) {
+	// Unknown field should return MCP isError:true result with the unknown field name, not JSON-RPC -32003.
+	params, _ := json.Marshal(k8sMCPToolCall{
+		Name:      doSQLReadMCPToolName,
+		Arguments: json.RawMessage(`{"operation":"query","sql":"SELECT 1"}`),
+	})
+	resp := callDoSQLTool(t.Context(), k8sMCPRequest{JSONRPC: "2.0", ID: 1, Method: "tools/call", Params: params}, "sess-1")
+	if resp.Error != nil {
+		t.Fatalf("expected MCP tool result instead of JSON-RPC protocol error: %#v", resp.Error)
+	}
+	resMap, ok := resp.Result.(map[string]interface{})
+	if !ok || resMap["isError"] != true {
+		t.Fatalf("expected isError=true result, got %#v", resp.Result)
+	}
+	encoded, _ := json.Marshal(resMap)
+	var parsed struct {
+		IsError bool `json:"isError"`
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal(encoded, &parsed); err != nil || !parsed.IsError || len(parsed.Content) == 0 {
+		t.Fatalf("unexpected MCP error payload: %s", string(encoded))
+	}
+	if !strings.Contains(parsed.Content[0].Text, `unknown field "sql"`) {
+		t.Fatalf("expected actionable unknown field detail, got %q", parsed.Content[0].Text)
+	}
+
+	// Tool schema should include descriptions on key fields so LLMs don't guess parameter names.
+	def := doSQLMCPToolDefinition(doSQLReadMCPToolName, doSQLReadOperations, "read")
+	props := def["inputSchema"].(map[string]interface{})["properties"].(map[string]interface{})
+	for _, field := range []string{"operation", "engine", "database_name", "statement", "tables"} {
+		prop := props[field].(map[string]interface{})
+		if strings.TrimSpace(prop["description"].(string)) == "" {
+			t.Fatalf("expected non-empty description for %s", field)
+		}
+	}
+}
+
+func TestClassifyWebReadExpectedMiss(t *testing.T) {
+	if reason, _, ok := classifyWebReadExpectedMiss("doweb execution failed: spawn nginx ENOENT"); !ok || reason != "nginx_not_managed_by_doweb" {
+		t.Fatalf("unexpected classification for missing nginx: ok=%v reason=%q", ok, reason)
+	}
+	if reason, _, ok := classifyWebReadExpectedMiss("doweb execution failed: site not found: demo"); !ok || reason != "doweb_site_not_found" {
+		t.Fatalf("unexpected classification for missing site: ok=%v reason=%q", ok, reason)
+	}
+	if _, _, ok := classifyWebReadExpectedMiss("doweb execution failed: permission denied"); ok {
+		t.Fatal("unexpected classification for real failure")
+	}
+}

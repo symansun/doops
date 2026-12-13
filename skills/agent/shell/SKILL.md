@@ -98,5 +98,6 @@ nsenter -t 1 -m -u -i -n -- sh -c '
 | 服务与系统日志 | `systemctl status <svc> --no-pager`、`journalctl -u <svc> -n 100 --no-pager` | 必须带 `--no-pager` 与 `-n` / `--since`，防分页器阻塞 |
 | 磁盘空间与 inode | `df -hT`、`df -ih`、`du -xh --max-depth=2 /var \| sort -hr \| head -n 20` | 空间满但 `du` 对不上时，查 `lsof +L1`（已删除但进程仍占用的句柄） |
 | 内存与负载 | `free -h`、`uptime`、`ps -eo pid,ppid,comm,%cpu,%mem --sort=-%mem \| head -n 15` | 避免不加 `-b -n 1` 直接运行交互式 `top` |
-| 网络监听与连通 | `ss -lntup`、`ip -br addr`、`ip route`、`curl -fsS -m 5 -I <url>` | 外部探测必须加超时（`-m 5` / `--connect-timeout 3`） |
-| 时钟同步 | `timedatectl status`、`chronyc tracking` / `chronyc sources -v` | 仅做只读确认，未获变更授权不执行 `chronyc makestep` |
+| 网络监听与连通 | `ss -lntup`、`ip -br addr`、`ip route`、`curl -Isv -m 5 <url>` | 外部探测必须加超时（`-m 5` / `--connect-timeout 3`）；查连接跟踪打满用 `cat /proc/sys/net/netfilter/nf_conntrack_count` |
+| 内核 OOM / IO / 句柄 | `dmesg -T \| grep -iE 'oom\|killed\|ext4\|xfs\|i/o error' \| tail -n 30`、`cat /proc/sys/fs/file-nr` | 快速确认进程是否被内核 OOM Killer 强杀、文件系统是否降级只读或 FD 耗尽 |
+| 时钟同步 | `timedatectl status`、`chronyc tracking` / `chronyc sources -v` | 仅做只读确认；若用户明确授权校时再执行 `chronyc makestep` 并复核时间偏差 |

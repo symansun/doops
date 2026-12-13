@@ -184,3 +184,27 @@ func TestResolveDirectDoSQLBindingSelectsByCredentialDatabase(t *testing.T) {
 		})
 	}
 }
+
+func TestDoSQLReadOnlyStatementRejectsExplainAnalyzeDML(t *testing.T) {
+	allowed := []string{
+		"EXPLAIN SELECT * FROM orders",
+		"EXPLAIN ANALYZE SELECT * FROM orders",
+		"EXPLAIN (ANALYZE, BUFFERS) SELECT * FROM orders",
+		"EXPLAIN DELETE FROM orders WHERE id = 1",
+	}
+	for _, stmt := range allowed {
+		if !doSQLReadOnlyStatement(stmt) {
+			t.Fatalf("expected read-only statement to be allowed: %s", stmt)
+		}
+	}
+	blocked := []string{
+		"EXPLAIN ANALYZE DELETE FROM orders WHERE id = 1",
+		"EXPLAIN (ANALYZE, BUFFERS) UPDATE orders SET status = 1 WHERE id = 1",
+		"EXPLAIN ANALYSE INSERT INTO orders VALUES (1)",
+	}
+	for _, stmt := range blocked {
+		if doSQLReadOnlyStatement(stmt) {
+			t.Fatalf("expected EXPLAIN ANALYZE DML to be rejected: %s", stmt)
+		}
+	}
+}

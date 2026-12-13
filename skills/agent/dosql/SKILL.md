@@ -58,6 +58,19 @@ calls execute directly in-process through the unified Go `internal/dosql` engine
 6. **Verify post-change state**: run `operation=diff` (`latest` vs `live` or `vN`) to detect drift, `operation=datadiff` for cross-database table consistency, and read-back `operation=query` against acceptance criteria.
 7. **Truthful reporting**: report exact `operation_id`, `version`, `applied`/`total`, `segments`, `schema_hash`, `evidence_path`, and any `partially_committed` note from tool output. Never claim success when a tool returned an error or unknown outcome.
 
+## DBA Read-Only Diagnostic Queries (via `mcp_dosql_read operation=query`)
+
+When troubleshooting database slowness, lock contention, connection exhaustion, or disk growth, run bounded read-only queries through `mcp_dosql_read operation=query` (200-row cap, 5s lock wait, 60s statement timeout):
+
+| Dimension | MySQL | PostgreSQL |
+|---|---|---|
+| Active sessions & slow queries | `SHOW FULL PROCESSLIST` | `SELECT pid, usename, state, wait_event_type, now() - query_start AS dur, left(query, 200) FROM pg_stat_activity WHERE state <> 'idle' ORDER BY dur DESC LIMIT 50` |
+| Lock contention | `SELECT * FROM information_schema.INNODB_TRX ORDER BY trx_started LIMIT 30` | `SELECT blocked.pid, blocking.pid AS blocker_pid, left(blocked.query, 150) FROM pg_stat_activity blocked JOIN pg_stat_activity blocking ON blocking.pid = ANY(pg_blocking_pids(blocked.pid)) LIMIT 30` |
+| Database / table size | `SELECT table_schema, table_name, round((data_length+index_length)/1048576, 1) AS mb FROM information_schema.tables ORDER BY (data_length+index_length) DESC LIMIT 20` | `SELECT relname, pg_size_pretty(pg_total_relation_size(relid)) AS total FROM pg_catalog.pg_statio_user_tables ORDER BY pg_total_relation_size(relid) DESC LIMIT 20` |
+| Replication lag | `SHOW REPLICA STATUS` (or `SHOW SLAVE STATUS`) | `SELECT client_addr, state, pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn) AS replay_lag_bytes FROM pg_stat_replication` |
+
+Note: `EXPLAIN ANALYZE` on DML (`INSERT`/`UPDATE`/`DELETE`) is rejected in read-only mode because it executes the write; use plain `EXPLAIN <sql>` or `EXPLAIN ANALYZE SELECT ...`.
+
 ## Target & Credential Boundaries
 
 - Database credentials are DoOps managed credentials (`create -> put -> grant -> verify -> promote`). Pass only resource names or `credential_id`; never print or store passwords, URIs, or tokens.

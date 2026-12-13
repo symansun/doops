@@ -57,9 +57,13 @@ func handleWebTool(ctx context.Context, raw json.RawMessage, push notificationSe
 		node = "node"
 	}
 	command := exec.Command(node, append([]string{script}, args...)...)
-	if params.Operation == "site-list" {
-		// Published-site records belong to the target, even before this session has a workspace.
-		command.Dir = filepath.Dir(script)
+	if containsWebString(webReadOperations, params.Operation) {
+		// Read-only DoWeb queries belong to the target and should work even before a session workspace exists.
+		if workspace, err := resolveWebSession(params.SessionID); err == nil {
+			command.Dir = workspace
+		} else {
+			command.Dir = filepath.Dir(script)
+		}
 	} else {
 		workspace, err := resolveWebSession(params.SessionID)
 		if err != nil {

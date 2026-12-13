@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.159] — 2026-12-13
+
+### Changed
+
+- **全面优化 DoSql / DoWeb 工具层与 Linux / Docker / Nginx / 数据库 Skill**：
+  - `dosql_tool.go` 业务/参数错误改走标准 MCP `isError: true` 结构化结果（不再返回裸 JSON-RPC `-32003`），透出缺失/未知字段明细并补全 MCP Schema 核心字段说明；`dosql_statements.go` 只读校验拦截 `EXPLAIN ANALYZE <DML>`；
+  - `k8s_mcp_stdio.go` 新增 `classifyWebReadExpectedMiss`，在未安装 DoWeb 或查询非托管站点时返回结构化提示而非 `mcp_tool_error`；`web_tool.go` 对只读操作放宽 session workspace 目录依赖；
+  - 升级 `doweb`（解除“禁止 Bash”限制，明确 DoWeb 托管 vs 存量 Nginx 原生排障分层）、`dosql`（补齐 MySQL/PG DBA 只读诊断速查）、`shell`（补内核 OOM/FD/连接跟踪速查）与 `docker-runtime`（补授权日常运维与 json-file 日志安全截断指南）四大 Skill。
+
 ## [0.3.158] — 2026-12-13
 
 ### Fixed

@@ -102,14 +102,26 @@ func doSQLLeadingKeywords(statement string, limit int) []string {
 }
 
 func doSQLReadOnlyStatement(statement string) bool {
-	words := doSQLLeadingKeywords(statement, 1)
-	if len(words) != 1 || !doSQLReadKeywords[words[0]] {
+	words := doSQLLeadingKeywords(statement, 8)
+	if len(words) == 0 || !doSQLReadKeywords[words[0]] {
 		return false
 	}
 	if words[0] == "WITH" {
 		stmts, err := lexer.Split("postgres", statement)
 		if err == nil && len(stmts) == 1 && stmts[0].Kind != lexer.KindRead {
 			return false
+		}
+	}
+	if words[0] == "EXPLAIN" {
+		hasAnalyze := false
+		for _, w := range words[1:] {
+			if w == "ANALYZE" || w == "ANALYSE" {
+				hasAnalyze = true
+				continue
+			}
+			if hasAnalyze && (w == "INSERT" || w == "UPDATE" || w == "DELETE" || w == "MERGE" || w == "CREATE" || w == "ALTER" || w == "DROP" || w == "TRUNCATE" || w == "REPLACE") {
+				return false
+			}
 		}
 	}
 	return true

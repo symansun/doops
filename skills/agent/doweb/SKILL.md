@@ -18,13 +18,23 @@ DoWeb's MVP deploys a customer-built dist directory. It does not build source
 code on the server. The user compiles locally or in CI, then DoWeb publishes the
 finished static artifact into an Nginx-backed web container.
 
-## Atomic Tooling
+## Atomic Tooling & Unmanaged Nginx Boundary
 
-Use structured `mcp_doops_web` for target operations and `scripts/doweb.mjs` as
-the deterministic implementation behind that tool. Do not edit live Nginx
-files by hand or use Bash/SSH to bypass the structured tool.
-The script runs on the selected DoOps target. It must not receive SSH host,
-username, password or user token from a prompt.
+- **DoWeb-managed sites** (deployed under `/var/lib/doweb` / `/etc/doweb`): use
+  structured `mcp_doops_web_read` / `mcp_doops_web` (`scripts/doweb.mjs`) so
+  releases, config edits, `nginx -t`, reload, health checks and rollback stay
+  atomic and audited.
+- **Unmanaged / legacy host or container Nginx & OpenResty**: when `web_read`
+  reports `nginx_not_managed_by_doweb` or `doweb_site_not_found`, or when the
+  user is troubleshooting an existing host/container Nginx (502/504, TLS cert
+  expiry, upstream timeout, `error.log`), use `Bash` directly instead of forcing
+  `mcp_doops_web`:
+  - Effective config & syntax: `nginx -T 2>/dev/null | head -n 200`, `nginx -t`
+  - Listeners & logs: `ss -lntp | grep -E ':80|:443'`, `tail -n 100 /var/log/nginx/error.log`
+  - Origin bypass & TLS check: `curl -Isv --max-time 5 --resolve <domain>:443:<ip> https://<domain>/`, `echo | openssl s_client -servername <domain> -connect <ip>:443 2>/dev/null | openssl x509 -noout -dates -subject`
+  - Authorized reload after `nginx -t` passes: `nginx -s reload` (or `systemctl reload nginx`).
+- The DoWeb script runs on the selected DoOps target and must never receive SSH
+  host, username, password or user token from a prompt.
 
 ```bash
 node /app/skills/doweb/scripts/doweb.mjs install-nginx \
