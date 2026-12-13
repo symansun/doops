@@ -6,6 +6,13 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.202] — 2026-12-14
+
+### Fixed
+
+- **同步内置插件目录 `plugin_catalog.go` 与 `builtin-catalog.json`**：
+  - 从 `doops.delivery` 后端插件目录中同步移除已退役的 `deploy-workload` 导航项与描述，打通 `v0.3.202` 全量 Go / Web / Skill / 安全契约发布门禁。
+
 ## [0.3.201] — 2026-12-14
 
 ### Added
