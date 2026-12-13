@@ -413,19 +413,11 @@ export function mapMachineSSHError(err: unknown, context: "ssh" | "sftp" = "ssh"
       hint: "中转 Agent 当前离线，请先确认对应 Agent 恢复在线后再重试。",
     }
   }
-  if (
-    text.includes("auth_failed") ||
-    text.includes("jump_auth_failed") ||
-    text.includes("unable to authenticate") ||
-    text.includes("machine_login_not_found") ||
-    (context === "ssh" && text.includes("permission denied"))
-  ) {
+  if (text.includes("machine_login_not_found")) {
     return {
-      code: text.includes("jump_auth_failed") ? "jump_auth_failed" : "auth_failed",
+      code: "machine_login_not_found",
       message: rawMessage,
-      hint: text.includes("jump_auth_failed")
-        ? "跳板机 SSH 认证失败，请核对跳板机绑定的受管凭据或更换跳板机后重试。"
-        : "SSH 认证失败，请检查该机器绑定的受管 SSH 凭据（用户名/密码或私钥）并在详情页测试连通性。",
+      hint: "该机器尚未绑定受管 SSH 凭据（未配置登录账号与密码/私钥），请先在详情页绑定受管凭据后再连接。",
     }
   }
   if (
@@ -434,12 +426,29 @@ export function mapMachineSSHError(err: unknown, context: "ssh" | "sftp" = "ssh"
     text.includes("no route to host") ||
     text.includes("network is unreachable") ||
     text.includes("i/o timeout") ||
+    text.includes("timed out") ||
+    text.includes("context deadline exceeded") ||
+    text.includes("connection reset") ||
     text.includes("dial tcp")
   ) {
     return {
       code: "unreachable",
       message: rawMessage,
-      hint: "目标主机网络不可达或 SSH 端口拒绝连接，请核对管理地址、端口与防火墙策略，或尝试经跳板机连接。",
+      hint: "目标主机网络不可达或 SSH 端口连接超时（请确认机器已开机、已开放 SSH 端口，且不是 Windows 或已停用主机）。",
+    }
+  }
+  if (
+    text.includes("auth_failed") ||
+    text.includes("jump_auth_failed") ||
+    text.includes("unable to authenticate") ||
+    (context === "ssh" && text.includes("permission denied"))
+  ) {
+    return {
+      code: text.includes("jump_auth_failed") ? "jump_auth_failed" : "auth_failed",
+      message: rawMessage,
+      hint: text.includes("jump_auth_failed")
+        ? "跳板机 SSH 认证失败，请核对跳板机绑定的受管凭据或更换跳板机后重试。"
+        : "SSH 认证失败，请检查该机器绑定的受管 SSH 凭据（用户名/密码或私钥）并在详情页测试连通性。",
     }
   }
   if (text.includes("host_key") || text.includes("host key") || text.includes("knownhosts")) {

@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.169] — 2026-12-13
+
+### Fixed
+
+- **修复 SSH 终端错误误报与机器详情页非 Linux / 停用机入口门禁**：
+  - `lib/machine-ssh.ts` 将 `machine_login_not_found`（未绑定凭据）与网络连接超时（`timed out` / `context deadline exceeded` / `connection reset`）独立分类，不再把未绑凭据或网络不通误报为「SSH 认证失败」；
+  - `components/machine-assets-panel.tsx` 详情页「SSH 终端 / 文件浏览」统一收口到 `canShowMachineSSHActions` 门禁（对 `os=windows` / `os=network-device` / `inactive` 及未绑凭据机器置灰并展示原因），列表默认将活跃且已实采机器排在停用机之前。
+
 ## [0.3.168] — 2026-12-13
 
 ### Changed

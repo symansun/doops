@@ -193,7 +193,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
   const back = () => setScreen({ page: "list" })
   const availableTags = [...new Set([...(machines ?? []).flatMap(m => m.tags ?? []), ...selectedTags])].sort()
   const term = query.trim().toLowerCase()
-  const filtered = screen.page === "list" ? machines?.filter((m) => {
+  const filtered = screen.page === "list" ? (machines?.filter((m) => {
     if (kind !== "all" && m.kind !== kind) return false
     if (statusFilter !== "all") {
       const health = classifyMachineHealth(snapshotByAssetId.get(m.asset_id)?.snapshot)
@@ -201,7 +201,15 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
     }
     if (!selectedTags.every(tag => m.tags?.includes(tag))) return false
     return [...(m.tags ?? []), m.asset_id, m.name, m.address, m.cluster && `${m.cluster}/${m.instance}`].some((field) => field?.toLowerCase().includes(term))
-  }) ?? [] : []
+  }) ?? []).sort((a, b) => {
+    const aInactive = (a.tags ?? []).some((t) => t.toLowerCase() === "inactive") ? 1 : 0
+    const bInactive = (b.tags ?? []).some((t) => t.toLowerCase() === "inactive") ? 1 : 0
+    if (aInactive !== bInactive) return aInactive - bInactive
+    const aSampled = snapshotByAssetId.get(a.asset_id)?.snapshot ? 0 : 1
+    const bSampled = snapshotByAssetId.get(b.asset_id)?.snapshot ? 0 : 1
+    if (aSampled !== bSampled) return aSampled - bSampled
+    return a.name.localeCompare(b.name, "zh-CN")
+  }) : []
   const paged = paginateItems(filtered, page, pageSize)
 
   async function inspectSingleMachine(m: Machine) {
@@ -635,16 +643,16 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
               )}
               <Button
                 size="sm"
-                disabled={!canOpenMachineSSH(selected).ok}
-                title={canOpenMachineSSH(selected).reason}
+                disabled={!canShowMachineSSHActions(selected).ok}
+                title={canShowMachineSSHActions(selected).reason}
                 onClick={() => setSshTerminalMachine(selected)}
               >
                 SSH 终端
               </Button>
               <Button
                 size="sm"
-                disabled={!canOpenMachineSSH(selected).ok}
-                title={canOpenMachineSSH(selected).reason}
+                disabled={!canShowMachineSSHActions(selected).ok}
+                title={canShowMachineSSHActions(selected).reason}
                 onClick={() => setSftpBrowserMachine(selected)}
               >
                 文件浏览
