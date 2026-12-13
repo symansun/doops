@@ -89,7 +89,7 @@ func (s *GatewayStore) readMonitorSummary(ctx context.Context, auth TokenAuth, q
  ) AS o
 ) AS classified`
 	classifiedArgs := append([]any{monitorStaleCutoff(now)}, sourceArgs...)
-	err = tx.QueryRowContext(ctx, "SELECT "+gatewayFilteredCountSQL(gatewayDialect(), "state='open'")+","+gatewayFilteredCountSQL(gatewayDialect(), "state='missing'")+classifiedFrom, classifiedArgs...).Scan(&result.Open, &result.Missing)
+	err = tx.QueryRowContext(ctx, "SELECT "+gatewayFilteredCountSQL("state='open'")+","+gatewayFilteredCountSQL("state='missing'")+classifiedFrom, classifiedArgs...).Scan(&result.Open, &result.Missing)
 	if err != nil || state == "" {
 		return result, err
 	}

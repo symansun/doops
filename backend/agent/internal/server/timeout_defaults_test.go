@@ -167,7 +167,6 @@ func TestTimeoutDefaultsKeepPreWiringValues(t *testing.T) {
 		{"EdgeConnIDQuarantine", timeouts.EdgeConnIDQuarantine, 30 * time.Second},
 		{"EdgeHelloTimeout", timeouts.EdgeHelloTimeout, 5 * time.Second},
 		{"EdgeWSReadTimeout", timeouts.EdgeWSReadTimeout, 20 * time.Second},
-		{"MySQLConnectTimeout", timeouts.MySQLConnectTimeout, 8 * time.Second},
 		{"CredentialDeliveryTimeout", timeouts.CredentialDeliveryTimeout, 3 * time.Minute},
 		{"MonitorRetentionMinInterval", timeouts.MonitorRetentionMinInterval, 15 * time.Minute},
 		// INT-96 moved the last literals (tunnel_hub.go:82 / :232 and
@@ -244,8 +243,6 @@ func timeoutField(t timeoutDefaults, env string) time.Duration {
 		return t.EdgeHelloTimeout
 	case "DOOPS_EDGE_WS_READ_TIMEOUT":
 		return t.EdgeWSReadTimeout
-	case "DOOPS_MYSQL_CONNECT_TIMEOUT":
-		return t.MySQLConnectTimeout
 	case "DOOPS_MCP_PROBE_TIMEOUT":
 		return t.MCPProbeTimeout
 	case "DOOPS_CREDENTIAL_DELIVERY_TIMEOUT":
@@ -307,7 +304,6 @@ func TestTimeoutDefaultsResolveValidValues(t *testing.T) {
 		"DOOPS_AGENT_LEASE":                    "2m",
 		"DOOPS_AGENT_HEARTBEAT_FLUSH":          "20s",
 		"DOOPS_EDGE_DIAL_TIMEOUT":              "9s",
-		"DOOPS_MYSQL_CONNECT_TIMEOUT":          "10s",
 		"DOOPS_MCP_PROBE_TIMEOUT":              "20s",
 		"DOOPS_CREDENTIAL_DELIVERY_TIMEOUT":    "5m",
 		"DOOPS_MONITOR_RETENTION_MIN_INTERVAL": "1h",

@@ -199,9 +199,6 @@ func (s *GatewayStore) RequestDeleteAgentInstance(ctx context.Context, instanceI
 	}()
 
 	selectSQL := `SELECT ` + agentInstanceColumns + ` FROM agent_instances WHERE id=?`
-	if s.dialect == gatewayDialectMySQL {
-		selectSQL += ` FOR UPDATE`
-	}
 	rec, err := scanAgentInstance(tx.QueryRowContext(ctx, selectSQL, instanceID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return AgentInstance{}, ErrAgentInstanceNotFound

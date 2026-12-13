@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"fmt"
-	"log"
 )
 
 // gatewayRuntimeSeedStep is one named piece of startup seeding. Every step must
@@ -30,7 +29,7 @@ func gatewayRuntimeSeedSteps() []gatewayRuntimeSeedStep {
 		{
 			name: "bootstrap-rows",
 			run: func(ctx context.Context, s *GatewayStore) error {
-				return applyGatewayStoreBootstrapRows(s.db, s.storeDialect())
+				return applyGatewayStoreBootstrapRows(s.db)
 			},
 		},
 		{
@@ -51,15 +50,6 @@ func gatewayRuntimeSeedSteps() []gatewayRuntimeSeedStep {
 		{
 			name: "audit-indexes",
 			run: func(ctx context.Context, s *GatewayStore) error {
-				if s.storeDialect() == gatewayDialectMySQL {
-					// optimizeAuditIndexes is SQLite-only by contract (INT-32): it
-					// parses PRAGMA query plans and fails closed on MySQL. The MySQL
-					// baseline schema already ships the audit indexes, so there is no
-					// work to do here. The skip is explicit, not silent, so an operator
-					// reading the log knows the step ran and why it did nothing.
-					log.Printf("gateway store: backend=mysql audit index maintenance skipped (SQLite-only step; MySQL baseline ships the indexes)")
-					return nil
-				}
 				_, err := s.optimizeAuditIndexes(ctx)
 				return err
 			},
@@ -86,13 +76,4 @@ func (s *GatewayStore) seedRuntimeDefaults(ctx context.Context) error {
 		}
 	}
 	return nil
-}
-
-// storeDialect reports the dialect this store renders SQL for. A store built
-// without an explicit dialect is a SQLite store, which is the process default.
-func (s *GatewayStore) storeDialect() gatewaySQLDialect {
-	if s.dialect == "" {
-		return gatewayDialectSQLite
-	}
-	return s.dialect
 }

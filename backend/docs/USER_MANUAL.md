@@ -493,4 +493,4 @@ doops admin proxy list --target <gw-target>
 | **能力包巡检与自定义能力包编写** | [能力包巡检规范](design/SKILL_FIRST_INSPECTION_SPEC.md) · [业务能力包编写与集成](SKILL_INTEGRATION_GUIDE.md) |
 | **配置文件、环境变量与运行时超时表** | [配置文件与环境变量参考](CONFIGURATION.md) · [运行时超时与限额](RUNTIME_LIMITS.md) |
 | **Gateway 隧道、API 对接与 Webhook** | [Gateway 隧道与生命周期](DOOPS_GATEWAY_TUNNEL.md) · [API 对接指南](DOOPS_API_GUIDE.md) · [出站 Webhook 通知](design/DOOPS_WEBHOOKS.md) |
-| **自托管构建、发布、回滚与 MySQL 运维** | [构建与部署 SOP](BUILD_DEPLOY_SOP.md) · [Gateway MySQL 运维手册](GATEWAY_MYSQL_OPERATIONS.md) |
+| **自托管构建、发布与回滚运维** | [构建与部署 SOP](BUILD_DEPLOY_SOP.md) |

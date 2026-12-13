@@ -74,7 +74,8 @@ ENV_TEMPLATES = {
     ROOT / "backend" / "deploy" / "config" / "doops-gateway.env.example": {
         "DOOPS_GATEWAY_SECRET_KEY",
         "DOOPS_GATEWAY_STORE",
-        "DOOPS_GATEWAY_MYSQL_DSN",
+        "DOOPS_GATEWAY_MONGODB_URI",
+        "DOOPS_GATEWAY_MONGODB_DATABASE",
         "DOOPS_GATEWAY_DATA_DIR",
         "DOOPS_AUDIT_STORAGE",
         "DOOPS_REQUIRE_AGENT_ENROLLMENT",

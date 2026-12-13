@@ -10,16 +10,10 @@ import (
 )
 
 func TestTargetManifestAndDirectoryAuthorization(t *testing.T) {
-	for _, engine := range []string{"sqlite", "mysql"} {
+	for _, engine := range []string{"sqlite"} {
 		t.Run(engine, func(t *testing.T) {
-			var store *GatewayStore
-			if engine == "mysql" {
-				store = openGatewayMySQLResourceTestStore(t)
-				t.Cleanup(func() { store.Close() })
-			} else {
-				t.Setenv("DOOPS_GATEWAY_STORE", "sqlite")
-				store = openCredentialTestStore(t)
-			}
+			t.Setenv("DOOPS_GATEWAY_STORE", "sqlite")
+			store := openCredentialTestStore(t)
 			hub := NewGatewayHub(store, GatewayHubOptions{})
 			t.Cleanup(hub.CloseTunnels)
 			mux := http.NewServeMux()

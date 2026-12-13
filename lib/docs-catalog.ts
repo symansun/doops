@@ -74,7 +74,7 @@ export const DOC_CATEGORIES: DocCategory[] = [
   {
     id: "operations",
     title: "巡检、监控与平台运维",
-    description: "Skill-First 智能巡检、出站 Webhook、资产盘点、构建发布 SOP 与 MySQL 后端。",
+    description: "Skill-First 智能巡检、出站 Webhook、资产盘点与构建发布 SOP。",
   },
 ]
 
@@ -354,16 +354,6 @@ export const DOCS_CATALOG: DocEntry[] = [
     category: "operations",
     status: "sop",
     keywords: ["build", "docker", "release", "rollback", "sop", "构建", "镜像"],
-  },
-  {
-    slug: "mysql-ops",
-    sourcePath: "GATEWAY_MYSQL_OPERATIONS.md",
-    title: "Gateway MySQL 8.4 后端运维手册",
-    shortTitle: "Gateway MySQL 运维",
-    description: "开启 MySQL 8.4 存储后端、字符集与排序规则启动门禁、快照割接（store mysql-copy）与备份回退。",
-    category: "operations",
-    status: "sop",
-    keywords: ["mysql", "sqlite", "storage", "migration", "backup", "数据库", "后端"],
   },
   {
     slug: "edge-tunnel",

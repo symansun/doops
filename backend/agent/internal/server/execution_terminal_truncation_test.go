@@ -3,10 +3,8 @@ package server
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
-	"time"
 )
 
 // INT-87: a terminal payload larger than executionRecordTerminalLimit is stored
@@ -153,49 +151,5 @@ func TestExecutionTerminalTruncationIsParseable(t *testing.T) {
 				t.Fatalf("wrapper terminal is %d bytes, want at most %d", len(*decoded.Execution.Result.Terminal), executionRecordTerminalLimit)
 			}
 		})
-	}
-}
-
-// The MySQL backend stores the marker in its own columns; the read-back must not
-// depend on SQLite.
-func TestExecutionTerminalTruncationOnMySQL(t *testing.T) {
-	if strings.TrimSpace(os.Getenv("DOOPS_TEST_GATEWAY_MYSQL_COPY_PORT")) == "" {
-		t.Skip("set DOOPS_TEST_GATEWAY_MYSQL_COPY_PORT to run the MySQL round-trip")
-	}
-	suffix := fmt.Sprintf("%d", time.Now().UnixNano())
-	store := openGatewayMySQLCredentialE2EStore(t)
-	registry := newExecutionRegistry(time.Minute)
-	if err := registry.restore(store, time.Now()); err != nil {
-		t.Fatalf("restore: %v", err)
-	}
-	terminal := truncationPayload(executionRecordTerminalLimit+64*1024, false)
-	id := "exec-mysql-trunc-" + suffix
-	registry.begin(id, "doops_shell", "dev", "local", "user-mysql-trunc")
-	registry.finish(id, executionStatusSucceeded, "", terminal)
-
-	reloaded := newExecutionRegistry(time.Minute)
-	if err := reloaded.restore(store, time.Now()); err != nil {
-		t.Fatalf("restore: %v", err)
-	}
-	record, ok := reloaded.get(id)
-	if !ok {
-		t.Fatalf("record did not come back from MySQL")
-	}
-	if !record.terminalTruncated {
-		t.Fatalf("restored terminalTruncated = false, want true")
-	}
-	if record.terminalBytes != int64(len(terminal)) {
-		t.Fatalf("restored terminalBytes = %d, want %d", record.terminalBytes, len(terminal))
-	}
-	view := record.view()
-	result, ok := view["result"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("view result = %T, want the wrapper map", view["result"])
-	}
-	if result["truncated"] != true || result["bytes"] != int64(len(terminal)) {
-		t.Fatalf("wrapper = %v, want truncated/bytes", result)
-	}
-	if _, err := json.Marshal(view); err != nil {
-		t.Fatalf("wrapper view is not JSON-serializable: %v", err)
 	}
 }

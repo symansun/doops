@@ -258,36 +258,28 @@ func (h *GatewayHub) verifyInventoryObservation(ctx context.Context, store clust
 // inventoryTokenFreshSQL renders the token-expiry guard of inventoryGrants for
 // the live store dialect: an empty expires_at never expires, otherwise the
 // stored RFC3339 text must be strictly newer than the database clock.
-func inventoryTokenFreshSQL(dialect gatewaySQLDialect) string {
-	return inventoryTokenFreshAt(dialect, gatewayEpochNowFor(dialect))
+func inventoryTokenFreshSQL() string {
+	return inventoryTokenFreshAt(gatewayEpochNowSQL())
 }
 
-// inventoryTokenFreshAt takes the clock as an SQL expression so a test can pin
-// it to a fixed second. The comparison is a strict greater-than on integer
-// epoch seconds, so a token whose expires_at falls in the current second is
-// already expired: truncating a fractional second can only shorten a token's
-// life, never extend it, which keeps an authorization guard fail-closed.
-func inventoryTokenFreshAt(dialect gatewaySQLDialect, clock string) string {
-	return "(t.expires_at='' OR " + gatewayEpochSecondsFor(dialect, "t.expires_at") + " > " + clock + ")"
+func inventoryTokenFreshAt(clock string) string {
+	return "(t.expires_at='' OR " + gatewayEpochSecondsSQL("t.expires_at") + " > " + clock + ")"
 }
 
 type inventoryRowQuerier interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-// inventoryActor is the authenticated caller's authority resolved once inside
-// the active transaction/snapshot without a WITH CTE, so every inventory query
-// runs identically on SQLite, MySQL 5.7, and MySQL 8.0/8.4.
 type inventoryActor struct {
 	active  bool
 	isAdmin bool
 	userID  string
 }
 
-func inventoryActorSQL(dialect gatewaySQLDialect) string {
+func inventoryActorSQL() string {
 	return `SELECT u.is_admin FROM users u JOIN tokens t ON t.user_id=u.id
  WHERE u.id=? AND t.id=? AND t.kind='user' AND u.disabled=0 AND t.revoked_at=''
- AND ` + inventoryTokenFreshSQL(dialect)
+ AND ` + inventoryTokenFreshSQL()
 }
 
 func resolveInventoryActor(ctx context.Context, q inventoryRowQuerier, auth TokenAuth) (inventoryActor, error) {
@@ -299,7 +291,7 @@ func resolveInventoryActor(ctx context.Context, q inventoryRowQuerier, auth Toke
 	if strings.TrimSpace(auth.TokenID) == "" {
 		err = q.QueryRowContext(ctx, `SELECT u.is_admin FROM users u WHERE u.id=? AND u.disabled=0`, auth.UserID).Scan(&isAdmin)
 	} else {
-		err = q.QueryRowContext(ctx, inventoryActorSQL(gatewayDialect()), auth.UserID, auth.TokenID).Scan(&isAdmin)
+		err = q.QueryRowContext(ctx, inventoryActorSQL(), auth.UserID, auth.TokenID).Scan(&isAdmin)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return inventoryActor{}, nil
@@ -317,7 +309,7 @@ func (a inventoryActor) targetPredicate(clusterExpr, instanceExpr string) (strin
 	if a.isAdmin {
 		return "1=1", nil
 	}
-	return "EXISTS(SELECT 1 FROM grants g WHERE g.user_id=? AND " + targetGrantPredicate(gatewayDialect(), "g", clusterExpr, instanceExpr) + ")", []any{a.userID}
+	return "EXISTS(SELECT 1 FROM grants g WHERE g.user_id=? AND " + targetGrantPredicate("g", clusterExpr, instanceExpr) + ")", []any{a.userID}
 }
 
 func (a inventoryActor) canUseTarget(ctx context.Context, q inventoryRowQuerier, cluster, instance string) (bool, error) {
@@ -328,26 +320,20 @@ func (a inventoryActor) canUseTarget(ctx context.Context, q inventoryRowQuerier,
 		return true, nil
 	}
 	var allowed bool
-	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM grants g WHERE g.user_id=? AND `+targetGrantPredicate(gatewayDialect(), "g", "?", "?")+`)`, a.userID, cluster, instance).Scan(&allowed)
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM grants g WHERE g.user_id=? AND `+targetGrantPredicate("g", "?", "?")+`)`, a.userID, cluster, instance).Scan(&allowed)
 	return allowed, err
 }
 
-// Resolve the same target authority as UserCanUseTarget within the caller's
-// database snapshot. A platform admin resolves to the wildcard target grant.
-// Retained as a dialect helper for unit tests; runtime queries use
-// resolveInventoryActor so they require no WITH CTE on MySQL 5.7.
-func inventoryGrantsSQL(dialect gatewaySQLDialect) string {
+func inventoryGrants() string {
 	return `WITH actor AS (
  SELECT u.id, u.is_admin FROM users u JOIN tokens t ON t.user_id=u.id
  WHERE u.id=? AND t.id=? AND t.kind='user' AND u.disabled=0 AND t.revoked_at=''
- AND ` + inventoryTokenFreshSQL(dialect) + `
+ AND ` + inventoryTokenFreshSQL() + `
 ), permitted AS (
  SELECT '*' AS cluster, '*' AS instance, is_admin FROM actor WHERE is_admin=1
  UNION ALL SELECT g.cluster, g.instance, a.is_admin FROM actor a JOIN grants g ON g.user_id=a.id WHERE a.is_admin=0
 ) `
 }
-
-func inventoryGrants() string { return inventoryGrantsSQL(gatewayDialect()) }
 
 func authorizeInventory(ctx context.Context, q inventoryRowQuerier, auth TokenAuth, req inventoryRequest) error {
 	actor, err := resolveInventoryActor(ctx, q, auth)

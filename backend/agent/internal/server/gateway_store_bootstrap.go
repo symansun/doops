@@ -107,9 +107,9 @@ func gatewayStoreBootstrapTables() map[string]bool {
 // idempotent: the insert renders as a do-nothing upsert, so a restart keeps the
 // existing row and a racing startup cannot fail on the primary key. The error
 // names the table, because "which row" is the only useful fact at startup.
-func applyGatewayStoreBootstrapRows(exec gatewayBootstrapExecutor, dialect gatewaySQLDialect) error {
+func applyGatewayStoreBootstrapRows(exec gatewayBootstrapExecutor) error {
 	for _, row := range gatewayStoreBootstrapRows() {
-		statement := row.seed.render(dialect)
+		statement := row.seed.sqliteSQL()
 		if _, err := exec.Exec(statement, row.args()...); err != nil {
 			return fmt.Errorf("gateway_bootstrap_seed_failed: %s: %w", row.table, err)
 		}

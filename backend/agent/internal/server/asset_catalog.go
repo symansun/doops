@@ -683,7 +683,7 @@ func (r sqlResourceCatalogStore) MutateCatalogRow(ctx context.Context, a TokenAu
 		if op == "create" {
 			res, e = tx.Exec(gatewayUpsertSQL(gatewayUpsert{insert: "INSERT INTO inventory_resource_catalog(id,kind,cluster,instance,created_by,name,environment,details,identity_key,revision) VALUES(?,?,?,?,?,?,?,?,?,1)", doNothing: true}), row.ID, row.Kind, row.Cluster, row.Instance, a.UserID, row.Name, row.Environment, string(b), identity)
 		} else {
-			res, e = tx.Exec(gatewayUpdateIgnoreSQL(gatewayDialect(), "inventory_resource_catalog SET cluster=?,instance=?,name=?,environment=?,details=?,identity_key=?,revision=revision+1 WHERE id=?"), row.Cluster, row.Instance, row.Name, row.Environment, string(b), identity, row.ID)
+			res, e = tx.Exec(gatewayUpdateIgnoreSQL("inventory_resource_catalog SET cluster=?,instance=?,name=?,environment=?,details=?,identity_key=?,revision=revision+1 WHERE id=?"), row.Cluster, row.Instance, row.Name, row.Environment, string(b), identity, row.ID)
 		}
 		if e != nil {
 			return e

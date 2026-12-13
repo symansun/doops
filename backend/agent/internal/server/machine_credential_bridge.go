@@ -48,7 +48,7 @@ type machineSSHVerifyResult struct {
 
 func deleteMachineCredentialBindingsTx(tx *sql.Tx, credentialID string) error {
 	var hasTable bool
-	if err := tx.QueryRow(gatewayTableExistsSQL(gatewayDialect()), "inventory_machine_credentials").Scan(&hasTable); err != nil || !hasTable {
+	if err := tx.QueryRow(gatewayTableExistsSQL(), "inventory_machine_credentials").Scan(&hasTable); err != nil || !hasTable {
 		return nil
 	}
 	_, err := tx.Exec(`DELETE FROM inventory_machine_credentials WHERE credential_id = ?`, strings.TrimSpace(credentialID))
@@ -60,7 +60,7 @@ func populateMachineSSHCredentials(tx *sql.Tx, machines []inventoryMachine) {
 		return
 	}
 	var hasTable bool
-	if err := tx.QueryRow(gatewayTableExistsSQL(gatewayDialect()), "inventory_machine_credentials").Scan(&hasTable); err != nil || !hasTable {
+	if err := tx.QueryRow(gatewayTableExistsSQL(), "inventory_machine_credentials").Scan(&hasTable); err != nil || !hasTable {
 		return
 	}
 	indexByAsset := make(map[string]int, len(machines))
@@ -353,7 +353,7 @@ func (s *GatewayStore) resolveMachineManagedSSHCredential(auth TokenAuth, assetI
 	} else {
 		err = tx.QueryRow(`SELECT m.address FROM inventory_machines m
  WHERE m.asset_id=? AND m.cluster<>'' AND m.instance<>''
-   AND EXISTS (SELECT 1 FROM grants g WHERE g.user_id=? AND `+targetGrantPredicate(s.dialect, "g", "m.cluster", "m.instance")+`)`,
+   AND EXISTS (SELECT 1 FROM grants g WHERE g.user_id=? AND `+targetGrantPredicate("g", "m.cluster", "m.instance")+`)`,
 			assetID, actor.userID).Scan(&address)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
@@ -364,7 +364,7 @@ func (s *GatewayStore) resolveMachineManagedSSHCredential(auth TokenAuth, assetI
 	}
 
 	var hasTable bool
-	if err := tx.QueryRow(gatewayTableExistsSQL(s.dialect), "inventory_machine_credentials").Scan(&hasTable); err != nil || !hasTable {
+	if err := tx.QueryRow(gatewayTableExistsSQL(), "inventory_machine_credentials").Scan(&hasTable); err != nil || !hasTable {
 		return nil, nil
 	}
 	var out resolvedManagedMachineSSH

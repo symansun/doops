@@ -59,51 +59,11 @@ const (
 // LIMIT-in-IN-subquery site attributed to the retention code that owns it
 // instead of hiding it in a renderer file the audit skips.
 const (
-	// monitorRetentionMetricPruneSQLiteSQL deletes one metric batch on SQLite.
-	// SQLite accepts LIMIT inside an IN subquery.
+	// monitorRetentionMetricPruneSQLiteSQL deletes one bounded metric batch on SQLite.
 	monitorRetentionMetricPruneSQLiteSQL = "DELETE FROM inspection_metric_points WHERE id IN (SELECT id FROM inspection_metric_points WHERE collected_at_ms < ? ORDER BY collected_at_ms, id LIMIT ?)"
-
-	// monitorRetentionMetricPruneMySQLSQL deletes the same batch on MySQL 8.4,
-	// which raises ERROR 1235 for LIMIT inside IN/ALL/ANY/SOME. The id batch
-	// moves into a derived table that the multi-table DELETE joins; because the
-	// derived table carries ORDER BY ... LIMIT MySQL materializes it, so ERROR
-	// 1093 ("You can't specify target table ... for update in FROM clause")
-	// does not fire. Both forms order by (collected_at_ms, id) so they delete the
-	// same rows; neither drops LIMIT, which is what caps a batch at
-	// monitorRetentionMetricBatch for the caller's bounded loop.
-	monitorRetentionMetricPruneMySQLSQL = "DELETE target FROM inspection_metric_points AS target JOIN (SELECT id FROM inspection_metric_points WHERE collected_at_ms < ? ORDER BY collected_at_ms, id LIMIT ?) AS batch ON batch.id = target.id"
 )
 
-// gatewayMetricPruneBatchSQL renders one metric prune batch for the process
-// dialect. SQLite keeps the single-statement DELETE ... WHERE id IN (SELECT ...
-// LIMIT): SQLite accepts LIMIT in an IN subquery. MySQL 8.4 does not — the same
-// statement fails with ERROR 1235 (42000) "This version of MySQL doesn't yet
-// support 'LIMIT & IN/ALL/ANY/SOME subquery'" — which is the INT-34 failure that
-// made every metric prune tick fail on a MySQL Gateway while the rows kept
-// growing.
-//
-// MySQL names the target table a second time, and that is where ERROR 1093
-// ("You can't specify target table ... for update in FROM clause") waits: the
-// multi-table DELETE reads the id batch through a derived table, which MySQL
-// cannot merge into the outer statement because it carries ORDER BY ... LIMIT,
-// so it materializes the batch and deletes against that snapshot. A bare merged
-// subquery is rejected, which is why the batch is a derived table.
-//
-// Dropping LIMIT is not the equivalent of this statement: LIMIT caps one batch
-// at monitorRetentionMetricBatch (500) rows so the caller's 20-batch loop bounds
-// lock time, undo growth and WAL churn; without it one delete takes the whole
-// expired window in a single transaction. Both spellings order by
-// (collected_at_ms, id) inside the LIMIT so the batch is deterministic and the
-// two backends delete the same rows; SQLite's answer used to depend on rowid
-// scan order, which happened to agree but was never pinned.
 func gatewayMetricPruneBatchSQL() string {
-	return gatewayMetricPruneBatchFor(gatewayDialect())
-}
-
-func gatewayMetricPruneBatchFor(dialect gatewaySQLDialect) string {
-	if dialect == gatewayDialectMySQL {
-		return monitorRetentionMetricPruneMySQLSQL
-	}
 	return monitorRetentionMetricPruneSQLiteSQL
 }
 
@@ -439,15 +399,9 @@ func (s *GatewayStore) pruneMonitorRetentionMetrics(cutoffMs int64) int64 {
 	if cutoffMs <= 0 {
 		return 0
 	}
-	dialect := s.dialect
-	if dialect == "" {
-		// Stores opened by tests carry no dialect field; fall back to the
-		// process value the rest of the store statements render for.
-		dialect = gatewayDialect()
-	}
 	var total int64
 	for batch := 0; batch < monitorRetentionMetricBatches; batch++ {
-		res, err := s.db.Exec(gatewayMetricPruneBatchFor(dialect), cutoffMs, monitorRetentionMetricBatch)
+		res, err := s.db.Exec(gatewayMetricPruneBatchSQL(), cutoffMs, monitorRetentionMetricBatch)
 		if err != nil {
 			log.Printf("[gateway] monitor retention: metric prune failed: %v", err)
 			return total

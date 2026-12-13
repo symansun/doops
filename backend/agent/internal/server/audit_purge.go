@@ -80,53 +80,6 @@ const deleteAuditBatchSQL = `DELETE FROM audit_events WHERE id IN (
 	LIMIT ?
 )`
 
-// deleteCompletedAuditSQLMySQL is the MySQL rendering of
-// deleteCompletedAuditSQL. MySQL 8.4 rejects AS MATERIALIZED and INDEXED BY
-// (Error 1064) and rejects a DELETE whose subquery reads the table being
-// deleted (Error 1093), so the two-step-on-paper form becomes one multi-table
-// DELETE whose id list comes from a derived table. The derived table is forced
-// to materialize (ORDER BY ... LIMIT <max>) so the optimizer cannot merge the
-// self-read back into the DELETE and resurrect 1093; the LIMIT itself excludes
-// no row. The terminal CTE carries GROUP BY, so MySQL materializes it once and
-// the admission row is still judged against a fixed snapshot in the same
-// statement - a separate SELECT-then-DELETE would lose that promise because a
-// terminal row could be purged in between.
-const deleteCompletedAuditSQLMySQL = `DELETE target FROM audit_events AS target JOIN (
-	SELECT victim.id AS id FROM audit_events AS victim
-	LEFT JOIN (
-		SELECT cluster, instance, correlation_id,
-			JSON_UNQUOTE(json_extract(CASE WHEN json_valid(tail) THEN tail ELSE '{}' END, '$.result.job')) AS job,
-			MAX(id) AS id
-		FROM audit_events
-		WHERE action = 'agent:upgrade' AND status IN ('success', 'error')
-			AND JSON_UNQUOTE(json_extract(CASE WHEN json_valid(tail) THEN tail ELSE '{}' END, '$.result.outcome')) IN ('succeeded', 'failed')
-		GROUP BY cluster, instance, correlation_id, job
-	) AS terminal
-		ON terminal.id > victim.id
-		AND terminal.cluster = victim.cluster AND terminal.instance = victim.instance
-		AND terminal.correlation_id = victim.correlation_id AND terminal.correlation_id != ''
-		AND terminal.job = JSON_UNQUOTE(json_extract(CASE WHEN json_valid(victim.tail) THEN victim.tail ELSE '{}' END, '$.result.job'))
-	WHERE victim.started_at_ms < ?
-		AND victim.status NOT IN (` + activeAuditStatusSQL + `) AND victim.action != 'audit:purge'
-		AND (victim.status NOT IN ('accepted', 'observing') OR terminal.id IS NOT NULL)
-	ORDER BY victim.started_at_ms, victim.id
-	LIMIT 18446744073709551615
-) AS batch ON batch.id = target.id`
-
-// deleteAuditBatchSQLMySQL is the MySQL rendering of deleteAuditBatchSQL. The
-// derived table keeps the batch cap (AuditPurgeBatchSize) and the
-// oldest-first ORDER BY, and its ORDER BY ... LIMIT forces materialization so
-// the multi-table DELETE never trips Error 1093. Both dialects order by
-// (started_at_ms, id), so a batch removes the same rows on either backend.
-const deleteAuditBatchSQLMySQL = `DELETE target FROM audit_events AS target JOIN (
-	SELECT candidate.id AS id FROM audit_events AS candidate
-	WHERE candidate.started_at_ms < ?
-		AND candidate.action NOT IN ('agent:upgrade', 'audit:purge')
-		AND candidate.status NOT IN (` + activeAuditStatusSQL + `)
-	ORDER BY candidate.started_at_ms, candidate.id
-	LIMIT ?
-) AS batch ON batch.id = target.id`
-
 // deleteUpgradeAuditSQL removes only completed agent:upgrade evidence rows that
 // have a later terminal observation. Used by drainAuditTx once the bounded
 // ordinary-row batches are drained so multi-million-row tables never execute an
@@ -153,69 +106,7 @@ DELETE FROM audit_events WHERE id IN (
 		))
 )`
 
-// deleteUpgradeAuditSQLMySQL is the MySQL rendering of deleteUpgradeAuditSQL.
-const deleteUpgradeAuditSQLMySQL = `DELETE target FROM audit_events AS target JOIN (
-	SELECT victim.id AS id FROM audit_events AS victim
-	LEFT JOIN (
-		SELECT cluster, instance, correlation_id,
-			JSON_UNQUOTE(json_extract(CASE WHEN json_valid(tail) THEN tail ELSE '{}' END, '$.result.job')) AS job,
-			MAX(id) AS id
-		FROM audit_events
-		WHERE action = 'agent:upgrade' AND status IN ('success', 'error')
-			AND JSON_UNQUOTE(json_extract(CASE WHEN json_valid(tail) THEN tail ELSE '{}' END, '$.result.outcome')) IN ('succeeded', 'failed')
-		GROUP BY cluster, instance, correlation_id, job
-	) AS terminal
-		ON terminal.id > victim.id
-		AND terminal.cluster = victim.cluster AND terminal.instance = victim.instance
-		AND terminal.correlation_id = victim.correlation_id AND terminal.correlation_id != ''
-		AND terminal.job = JSON_UNQUOTE(json_extract(CASE WHEN json_valid(victim.tail) THEN victim.tail ELSE '{}' END, '$.result.job'))
-	WHERE victim.started_at_ms < ?
-		AND victim.action = 'agent:upgrade'
-		AND victim.status NOT IN (` + activeAuditStatusSQL + `)
-		AND (victim.status NOT IN ('accepted', 'observing') OR terminal.id IS NOT NULL)
-	ORDER BY victim.started_at_ms, victim.id
-	LIMIT 18446744073709551615
-) AS batch ON batch.id = target.id`
-
-func deleteUpgradeAuditSQLFor(dialect gatewaySQLDialect) string {
-	if dialect == gatewayDialectMySQL {
-		return deleteUpgradeAuditSQLMySQL
-	}
-	return deleteUpgradeAuditSQL
-}
-
-// deleteCompletedAuditSQLFor renders the upgrade-evidence statement for dialect.
-// The SQLite branch stays byte-identical to deleteCompletedAuditSQL: its
-// INDEXED BY hint and its DELETE-from-a-self-reading-subquery are only valid
-// there, and rewriting the SQLite statement into the MySQL shape would give up
-// the index pin that keeps a purge from scanning the whole audit table.
-func deleteCompletedAuditSQLFor(dialect gatewaySQLDialect) string {
-	if dialect == gatewayDialectMySQL {
-		return deleteCompletedAuditSQLMySQL
-	}
-	return deleteCompletedAuditSQL
-}
-
-// deleteAuditBatchSQLFor renders the bounded batch for dialect. The SQLite
-// branch stays byte-identical to deleteAuditBatchSQL for the same index-pin
-// reason; both branches keep "RowsAffected < AuditPurgeBatchSize means the
-// ordinary window is drained".
-func deleteAuditBatchSQLFor(dialect gatewaySQLDialect) string {
-	if dialect == gatewayDialectMySQL {
-		return deleteAuditBatchSQLMySQL
-	}
-	return deleteAuditBatchSQL
-}
-
-// auditPurgeDialect resolves the SQL dialect for a purge. Stores opened by
-// tests carry no dialect field, so fall back to the process-wide dialect the
-// way the monitor retention renderer does.
-func (s *GatewayStore) auditPurgeDialect() gatewaySQLDialect {
-	if s != nil && s.dialect != "" {
-		return s.dialect
-	}
-	return gatewayDialect()
-}
+// deleteCompletedAuditSQL is defined above; no dialect switch needed.
 
 // AuditPurgeResult reports one retention or purge run.
 type AuditPurgeResult struct {
@@ -389,8 +280,7 @@ func (p *auditPurgeSession) deleteBatch(before time.Time) (int64, bool, error) {
 		return 0, false, err
 	}
 	defer tx.Rollback()
-	dialect := p.store.auditPurgeDialect()
-	deleted, complete, err := drainAuditTx(tx, before.UTC().UnixMilli(), dialect)
+	deleted, complete, err := drainAuditTx(tx, before.UTC().UnixMilli())
 	if err != nil {
 		return 0, false, err
 	}
@@ -398,7 +288,7 @@ func (p *auditPurgeSession) deleteBatch(before time.Time) (int64, bool, error) {
 		// Another writer may have added rows after this transaction took its
 		// read snapshot. Delete them here so the committed receipt covers
 		// every row this run removed.
-		extra, _, err := drainAuditTx(tx, before.UTC().UnixMilli(), dialect)
+		extra, _, err := drainAuditTx(tx, before.UTC().UnixMilli())
 		if err != nil {
 			return 0, false, err
 		}
@@ -424,15 +314,15 @@ func (p *auditPurgeSession) deleteBatch(before time.Time) (int64, bool, error) {
 // batches first ensures multi-million-row tables stay strictly bounded to
 // AuditPurgeBatchSize rows per transaction instead of deleting the entire table
 // inside one unbounded upgrade-evidence statement.
-func drainAuditTx(tx *sql.Tx, cutoffMs int64, dialect gatewaySQLDialect) (int64, bool, error) {
-	batch, err := execRowsAffected(tx, deleteAuditBatchSQLFor(dialect), cutoffMs, AuditPurgeBatchSize)
+func drainAuditTx(tx *sql.Tx, cutoffMs int64) (int64, bool, error) {
+	batch, err := execRowsAffected(tx, deleteAuditBatchSQL, cutoffMs, AuditPurgeBatchSize)
 	if err != nil {
 		return 0, false, err
 	}
 	if batch >= AuditPurgeBatchSize {
 		return batch, false, nil
 	}
-	upgrades, err := execRowsAffected(tx, deleteUpgradeAuditSQLFor(dialect), cutoffMs)
+	upgrades, err := execRowsAffected(tx, deleteUpgradeAuditSQL, cutoffMs)
 	if err != nil {
 		return 0, false, err
 	}
@@ -473,15 +363,6 @@ func (s *GatewayStore) ReclaimTables(ctx context.Context, tables ...string) erro
 		seen[name] = true
 		validated = append(validated, name)
 	}
-	dialect := s.auditPurgeDialect()
-	if dialect == gatewayDialectMySQL {
-		for _, table := range validated {
-			if err := s.reclaimMySQLTable(ctx, table); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
 	rows, err := s.db.QueryContext(ctx, gatewaySQLiteWALCheckpointSQL())
 	if err == nil {
 		for rows.Next() {
@@ -490,27 +371,6 @@ func (s *GatewayStore) ReclaimTables(ctx context.Context, tables ...string) erro
 	}
 	if _, err := s.db.ExecContext(ctx, "VACUUM"); err != nil {
 		return fmt.Errorf("reclaim_sqlite_vacuum_failed: %w", err)
-	}
-	return nil
-}
-
-func (s *GatewayStore) reclaimMySQLTable(ctx context.Context, table string) error {
-	rows, err := s.db.QueryContext(ctx, "OPTIMIZE TABLE "+gatewayIdentifierFor(gatewayDialectMySQL, table))
-	if err != nil {
-		return fmt.Errorf("reclaim_mysql_optimize_failed: table=%s: %w", table, err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var tbl, op, msgType, msgText string
-		if err := rows.Scan(&tbl, &op, &msgType, &msgText); err != nil {
-			return fmt.Errorf("reclaim_mysql_optimize_scan_failed: table=%s: %w", table, err)
-		}
-		if strings.EqualFold(strings.TrimSpace(msgType), "error") {
-			return fmt.Errorf("reclaim_mysql_optimize_error: table=%s: %s", table, msgText)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("reclaim_mysql_optimize_rows_failed: table=%s: %w", table, err)
 	}
 	return nil
 }

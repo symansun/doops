@@ -213,25 +213,3 @@ func TestMCPProbeTimeoutComesFromTheTable(t *testing.T) {
 		t.Fatalf("tools/list returned no tools, got %d", len(tools))
 	}
 }
-
-// TestMySQLConfigTakesConnectTimeoutFromTheTable pins the driver config to the
-// table: all three MySQL entry points build it, so a private 8s literal would
-// survive only here.
-func TestMySQLConfigTakesConnectTimeoutFromTheTable(t *testing.T) {
-	config := gatewayMySQLConfig{Host: "db.example", Port: 3306, User: "u", Password: "p", Database: "d"}
-	cfg, err := config.driverConfig()
-	if err != nil {
-		t.Fatalf("driverConfig: %v", err)
-	}
-	if cfg.Timeout != timeouts.MySQLConnectTimeout {
-		t.Fatalf("driver timeout %s, want the table value %s", cfg.Timeout, timeouts.MySQLConnectTimeout)
-	}
-	withTimeoutField(t, func(d *timeoutDefaults) { d.MySQLConnectTimeout = 50 * time.Millisecond })
-	cfg, err = config.driverConfig()
-	if err != nil {
-		t.Fatalf("driverConfig after the swap: %v", err)
-	}
-	if cfg.Timeout != 50*time.Millisecond {
-		t.Fatalf("the driver timeout ignored the table swap, got %s", cfg.Timeout)
-	}
-}

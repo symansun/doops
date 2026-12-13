@@ -173,7 +173,7 @@ func loadManifestAudit(ctx context.Context, db *sql.DB, events []AuditEvent) err
 		return nil
 	}
 	var installed int
-	if err := db.QueryRowContext(ctx, gatewayExistingTableCountSQL(gatewayDialect(), 1), "agent_resource_audit").Scan(&installed); err != nil || installed != 1 {
+	if err := db.QueryRowContext(ctx, gatewayExistingTableCountSQL(1), "agent_resource_audit").Scan(&installed); err != nil || installed != 1 {
 		return err
 	}
 	args := make([]any, len(events))

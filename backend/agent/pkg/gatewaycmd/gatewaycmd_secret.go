@@ -152,18 +152,8 @@ func secretKeyRotate(args []string) {
 	fmt.Println("secret-key marker: rotated")
 }
 
-// previewSecretRotation keeps -dry-run on the SQLite -db path read-only. The
-// MySQL backend has no database file, so it keeps the store's own read-only
-// query path instead.
+// previewSecretRotation keeps -dry-run on the SQLite -db path read-only.
 func previewSecretRotation(ctx context.Context, dbPath string) (server.SecretRotationPreview, error) {
-	if strings.TrimSpace(os.Getenv("DOOPS_GATEWAY_STORE")) == "mysql" {
-		store, err := server.OpenGatewayStore(dbPath)
-		if err != nil {
-			return server.SecretRotationPreview{}, err
-		}
-		defer store.Close()
-		return store.PreviewSecretRotation(ctx)
-	}
 	return server.PreviewSecretRotationAtPath(ctx, dbPath)
 }
 

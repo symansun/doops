@@ -279,7 +279,7 @@ func TestSQLiteAutoMigrationCoversAllDocsMigrationTables(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read %s: %v", path, err)
 		}
-		clean := gatewayMySQLTestStripSQLComments(string(raw))
+		clean := stripSQLTestComments(string(raw))
 		for _, m := range re.FindAllStringSubmatch(clean, -1) {
 			name := strings.ToLower(m[1])
 			if strings.HasSuffix(name, "_new") {
@@ -300,6 +300,18 @@ func TestSQLiteAutoMigrationCoversAllDocsMigrationTables(t *testing.T) {
 	if len(missing) > 0 {
 		t.Fatalf("SQLite OpenGatewayStore startup auto-migration is missing table(s) declared in backend/docs/migrations/*.sql: %v", missing)
 	}
+}
+
+func stripSQLTestComments(sqlText string) string {
+	var b strings.Builder
+	for _, line := range strings.Split(sqlText, "\n") {
+		if idx := strings.Index(line, "--"); idx >= 0 {
+			line = line[:idx]
+		}
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	return b.String()
 }
 
 func TestSQLiteStartupUpgradesLegacyAssetMonitorSeriesSchema(t *testing.T) {

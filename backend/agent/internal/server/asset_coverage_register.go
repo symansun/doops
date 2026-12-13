@@ -31,7 +31,7 @@ type coverageKey struct{ kind, id string }
 
 func registerSchema(tx *sql.Tx) (bool, error) {
 	var count int
-	err := tx.QueryRow(gatewayExistingTableCountSQL(gatewayDialect(), 2), "asset_coverage_registers", "asset_coverage_cluster_versions").Scan(&count)
+	err := tx.QueryRow(gatewayExistingTableCountSQL(2), "asset_coverage_registers", "asset_coverage_cluster_versions").Scan(&count)
 	return count == 2, err
 }
 func coverageClusterSources(tx *sql.Tx) (map[coverageTarget]string, error) {

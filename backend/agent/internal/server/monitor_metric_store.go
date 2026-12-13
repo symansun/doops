@@ -491,7 +491,7 @@ func persistInspectionMetricExtractions(ctx context.Context, tx *sql.Tx, run mon
 	}
 	written := 0
 	var hasMetricTable bool
-	if err := tx.QueryRowContext(ctx, gatewayTableExistsSQL(gatewayDialect()), "inspection_metric_points").Scan(&hasMetricTable); err != nil {
+	if err := tx.QueryRowContext(ctx, gatewayTableExistsSQL(), "inspection_metric_points").Scan(&hasMetricTable); err != nil {
 		return 0, err
 	}
 	if !hasMetricTable {

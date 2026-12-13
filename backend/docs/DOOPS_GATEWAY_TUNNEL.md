@@ -108,8 +108,7 @@ sequenceDiagram
   → `postgres://db/app%EF%BC%8C…`）。ASCII 标点同理：INT-71 记录的
   `see https://example.com/path?a=b). done` → `see https://example.com/path done`
   在扩展 scheme 后行为不变，单元测试钉住了这个边界。
-- 范围限制：`audit_events` 里改动之前写入的历史行不会由本步骤回填清洗，需要
-  `store audit-scrub`（见 `GATEWAY_MYSQL_OPERATIONS.md` §7.1）。
+- 范围限制：`audit_events` 里改动之前写入的历史行不会由运行期脱敏自动回填清洗。
 - 覆盖范围：代理路径的 `recordProxyFinish` / `finishProxyAudit` 和内部工具调用的终态行
   （`internal_call.go`，经 `scrubAuditError` = `scrubURLCredentials` +
   `sanitizeSecretText`）在落库前走这一步。客户端 tools/call 的终态行目前只过
@@ -376,14 +375,14 @@ Token 只打印一次，数据库里只保存哈希。
 
 ### 存量 Gateway 的 Agent 能力列迁移
 
-新建 Gateway 库的 `agent_status` 表包含 `mode` 和 `kubernetes_available`。升级已有库时，先用 DoOps 维护会话确认 target、数据库引擎和实际库，停止 Gateway 写入，记录 `SELECT count(*) FROM agent_status` 及已知离线实例的 `cluster/instance`。SQLite 用 `PRAGMA database_list` 核对 `main` 文件，MySQL 用 `SELECT DATABASE()` 核对库名。
+新建 Gateway 库的 `agent_status` 表包含 `mode` 和 `kubernetes_available`。升级已有 SQLite 库时，先用 DoOps 维护会话确认 target 与实际库文件，停止 Gateway 写入，记录 `SELECT count(*) FROM agent_status` 及已知离线实例的 `cluster/instance`，并用 `PRAGMA database_list` 核对 `main` 文件。
 
-按引擎执行仓库里的只读预检，保存返回的 `status` 和 `upgrade_sql`。[SQLite 预检与迁移 SQL](migrations/agent_status_capabilities.sqlite.sql) · [MySQL 8.4 预检与迁移 SQL](migrations/agent_status_capabilities.mysql.sql)
+执行仓库里的只读预检，保存返回的 `status` 和 `upgrade_sql`：[SQLite 预检与迁移 SQL](migrations/agent_status_capabilities.sqlite.sql)
 
 | `status` | 维护操作 |
 | :--- | :--- |
 | `READY` | 两列定义符合预期，`upgrade_sql` 为 `NULL`，可以启动 Gateway。 |
-| `UPGRADE` | 通过同一 DoOps 维护会话显式执行返回的 `upgrade_sql`，它只添加缺少的列。SQLite 在同一连接中执行生成的事务，遇错停止并回滚；MySQL 在已核对的数据库内执行生成的单条 InnoDB `ALTER TABLE`。 |
+| `UPGRADE` | 通过同一 DoOps 维护会话显式执行返回的 `upgrade_sql`，它只添加缺少的列。SQLite 在同一连接中执行生成的事务，遇错停止并回滚。 |
 | `STOP: …` | 核对是否选对库、主键是否为 `(cluster, instance)`、已有列定义是否符合预期。此时没有待执行的 DDL。 |
 
 迁移后和 Gateway 重启后各重跑一次预检，回读 `READY` 和 `NULL`，并对照迁移前行数及已有能力值。新增列在未收到 Agent 报告时分别为 `''` 和 `NULL`。用管理员身份读 `GET /v1/admin/instances?include=history`，按同一 `cluster/instance` 对照离线记录；未知能力字段可省略。维护记录保留目标、库名或文件、预检输出、执行结果及回读结果。

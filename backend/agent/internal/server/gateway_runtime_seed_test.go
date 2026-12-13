@@ -101,7 +101,7 @@ func gatewayCallsFunc(fn *ast.FuncDecl, name string) bool {
 // straight into migrate() (the old bug shape) turns this red.
 func TestGatewayStartupSeedsRunThroughOnePath(t *testing.T) {
 	sources := gatewayParsePackageSources(t)
-	for _, name := range []string{"migrate", "gatewayMySQLPrepareRuntimeSchema"} {
+	for _, name := range []string{"migrate"} {
 		_, fn := gatewayFuncDecl(sources, name)
 		if fn == nil {
 			t.Fatalf("startup function %s is gone; the INT-33 guard cannot run", name)

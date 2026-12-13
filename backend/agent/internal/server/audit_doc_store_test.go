@@ -176,7 +176,7 @@ func TestAuditDocStoreFileFirstWriteHydrateFallbackAndPrune(t *testing.T) {
 		Reclaim:     true,
 		KeepDocDays: 30,
 	}, &buf)
-	if code != GatewayMySQLCopyExitOK || err != nil {
+	if code != GatewayStoreExitOK || err != nil {
 		t.Fatalf("RunGatewayAuditExport(file mode) failed: code=%d err=%v out=%s", code, err, buf.String())
 	}
 

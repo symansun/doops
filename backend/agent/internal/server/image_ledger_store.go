@@ -1094,7 +1094,7 @@ func (s *GatewayStore) UpsertImageRegistry(ctx context.Context, auth TokenAuth, 
 			if in.ExpectedRevision > 0 && oldRev != in.ExpectedRevision {
 				return assetIssue(409, "record_conflict")
 			}
-			res, err := tx.ExecContext(ctx, gatewayUpdateIgnoreSQL(gatewayDialect(),
+			res, err := tx.ExecContext(ctx, gatewayUpdateIgnoreSQL(
 				`inventory_image_registries SET identity_key=?, cluster=?, instance=?, registry=?, name=?, endpoint_url=?, provider=?, credential_name=?, tls_insecure=?, enabled=?, updated_at=?, revision=revision+1 WHERE id=?`),
 				in.IdentityKey, in.Cluster, in.Instance, in.Registry, in.Name, in.EndpointURL, in.Provider, in.CredentialName, boolToInt(in.TLSInsecure), boolToInt(in.Enabled), in.Now, in.ID,
 			)

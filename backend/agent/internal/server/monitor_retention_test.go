@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -12,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	mysql "github.com/go-sql-driver/mysql"
 )
 
 // --- INT-34: the batched metric delete must remove the same rows on both backends ---
@@ -117,34 +114,17 @@ func sameIDSet(left, right []int64) bool {
 	return true
 }
 
-// TestMonitorRetentionMetricPruneParityAcrossDialects is the INT-34 guard: the
-// same fixture must lose the same rows on SQLite and MySQL 8.4. It compares the
-// deleted primary-key sets per batch and after a full retention scan, and it
-// pins why the dialect split exists by making MySQL reject the SQLite shape with
-// error 1235.
-func TestMonitorRetentionMetricPruneParityAcrossDialects(t *testing.T) {
+func TestMonitorRetentionMetricPruneOrder(t *testing.T) {
 	resetMonitorRetentionGate()
 	now := time.Now().UTC()
 	cutoffMs := now.Add(-24 * time.Hour).UnixMilli()
 	fixture := metricPruneParityFixture(cutoffMs)
 
 	sqliteStore := openMonitorArtifactStore(t)
-	mysqlDB := gatewayMySQLTestOpenEmpty(t)
-	if _, err := installGatewayMySQLSchema(context.Background(), mysqlDB); err != nil {
-		t.Fatalf("install MySQL schema: %v", err)
-	}
-	mysqlStore := &GatewayStore{db: mysqlDB, dialect: gatewayDialectMySQL, backend: "mysql"}
-
 	insertMetricPruneParityRows(t, sqliteStore.db, fixture)
-	insertMetricPruneParityRows(t, mysqlDB, fixture)
 	seededSQLite := metricPruneParityIDs(t, sqliteStore.db)
-	seededMySQL := metricPruneParityIDs(t, mysqlDB)
-	if !sameIDSet(seededSQLite, seededMySQL) {
-		t.Fatalf("fixture ids differ before pruning: sqlite=%v mysql=%v", seededSQLite, seededMySQL)
-	}
 
-	// Expected batch: the 500 rows with the smallest (collected_at_ms, id),
-	// computed from the fixture rather than from either server's answer.
+	// Expected batch: the 500 rows with the smallest (collected_at_ms, id).
 	type collectedID struct{ id, collected int64 }
 	ordered := make([]collectedID, 0, len(fixture))
 	for i, row := range fixture {
@@ -161,44 +141,22 @@ func TestMonitorRetentionMetricPruneParityAcrossDialects(t *testing.T) {
 		expectedBatch = append(expectedBatch, entry.id)
 	}
 
-	if _, err := sqliteStore.db.Exec(gatewayMetricPruneBatchFor(gatewayDialectSQLite), cutoffMs, monitorRetentionMetricBatch); err != nil {
+	if _, err := sqliteStore.db.Exec(gatewayMetricPruneBatchSQL(), cutoffMs, monitorRetentionMetricBatch); err != nil {
 		t.Fatalf("sqlite metric batch: %v", err)
 	}
-	if _, err := mysqlDB.Exec(gatewayMetricPruneBatchFor(gatewayDialectMySQL), cutoffMs, monitorRetentionMetricBatch); err != nil {
-		t.Fatalf("mysql metric batch: %v", err)
-	}
 	deletedSQLite := metricPruneDeletedIDs(seededSQLite, metricPruneParityIDs(t, sqliteStore.db))
-	deletedMySQL := metricPruneDeletedIDs(seededMySQL, metricPruneParityIDs(t, mysqlDB))
-	if !sameIDSet(deletedSQLite, deletedMySQL) {
-		t.Fatalf("one batch deleted different rows: sqlite=%v mysql=%v", deletedSQLite, deletedMySQL)
-	}
 	if !sameIDSet(deletedSQLite, expectedBatch) {
 		t.Fatalf("batch deleted %d rows, want the %d oldest by (collected_at_ms, id): deleted=%v expected=%v",
 			len(deletedSQLite), len(expectedBatch), deletedSQLite, expectedBatch)
 	}
 
-	// MySQL must still reject the SQLite spelling. If a future MySQL accepts it,
-	// this test fails and the split can be retired deliberately instead of
-	// silently.
-	if _, err := mysqlDB.Exec(gatewayMetricPruneBatchFor(gatewayDialectSQLite), cutoffMs, monitorRetentionMetricBatch); err == nil {
-		t.Fatal("MySQL accepted the SQLite LIMIT-subquery delete; the dialect split no longer needs to exist")
-	} else {
-		var mysqlErr *mysql.MySQLError
-		if !errors.As(err, &mysqlErr) || mysqlErr.Number != 1235 {
-			t.Fatalf("SQLite shape on MySQL = %v, want MySQL error 1235 (LIMIT & IN subquery)", err)
-		}
-	}
-
 	// A full scan on the same fixture, including the run-level rules: keep_runs
 	// protects the newest runs, running runs are never deleted, other expired runs
 	// go, and every expired metric point goes while the in-window points stay.
-	for _, db := range []*sql.DB{sqliteStore.db, mysqlDB} {
-		if _, err := db.Exec("DELETE FROM inspection_metric_points"); err != nil {
-			t.Fatalf("reset metric points: %v", err)
-		}
+	if _, err := sqliteStore.db.Exec("DELETE FROM inspection_metric_points"); err != nil {
+		t.Fatalf("reset metric points: %v", err)
 	}
 	insertMetricPruneParityRows(t, sqliteStore.db, fixture)
-	insertMetricPruneParityRows(t, mysqlDB, fixture)
 
 	seedRun := func(store *GatewayStore, runID string, startedAt time.Time, status string) {
 		if err := store.CreateMonitorRun(context.Background(), monitorRunRecord{
@@ -212,27 +170,21 @@ func TestMonitorRetentionMetricPruneParityAcrossDialects(t *testing.T) {
 			t.Fatalf("seed run %s: %v", runID, err)
 		}
 	}
-	for _, store := range []*GatewayStore{sqliteStore, mysqlStore} {
-		seedRun(store, "run_parity_newest", now.Add(-40*24*time.Hour), "passed")
-		seedRun(store, "run_parity_second", now.Add(-41*24*time.Hour), "passed")
-		seedRun(store, "run_parity_expired_a", now.Add(-42*24*time.Hour), "failed")
-		seedRun(store, "run_parity_expired_b", now.Add(-43*24*time.Hour), "failed")
-		seedRun(store, "run_parity_running", now.Add(-44*24*time.Hour), "running")
-	}
+	seedRun(sqliteStore, "run_parity_newest", now.Add(-40*24*time.Hour), "passed")
+	seedRun(sqliteStore, "run_parity_second", now.Add(-41*24*time.Hour), "passed")
+	seedRun(sqliteStore, "run_parity_expired_a", now.Add(-42*24*time.Hour), "failed")
+	seedRun(sqliteStore, "run_parity_expired_b", now.Add(-43*24*time.Hour), "failed")
+	seedRun(sqliteStore, "run_parity_running", now.Add(-44*24*time.Hour), "running")
 
 	policy := retentionTestPolicy(30, 1, 2)
 	resetMonitorRetentionGate()
 	sqliteResult := sqliteStore.PruneMonitorRetention(now, policy, true)
-	resetMonitorRetentionGate()
-	mysqlResult := mysqlStore.PruneMonitorRetention(now, policy, true)
 
-	if sqliteResult.RunsDeleted != 2 || mysqlResult.RunsDeleted != 2 {
-		t.Fatalf("runs deleted: sqlite=%d mysql=%d, want 2 on both (keep_runs=2 plus the running run survive)",
-			sqliteResult.RunsDeleted, mysqlResult.RunsDeleted)
+	if sqliteResult.RunsDeleted != 2 {
+		t.Fatalf("runs deleted: sqlite=%d, want 2 (keep_runs=2 plus the running run survive)", sqliteResult.RunsDeleted)
 	}
-	if sqliteResult.MetricsDeleted != metricPruneParityExpired || mysqlResult.MetricsDeleted != metricPruneParityExpired {
-		t.Fatalf("metrics deleted: sqlite=%d mysql=%d, want %d on both",
-			sqliteResult.MetricsDeleted, mysqlResult.MetricsDeleted, metricPruneParityExpired)
+	if sqliteResult.MetricsDeleted != metricPruneParityExpired {
+		t.Fatalf("metrics deleted: sqlite=%d, want %d", sqliteResult.MetricsDeleted, metricPruneParityExpired)
 	}
 	for runID, want := range map[string]bool{
 		"run_parity_newest":    true,
@@ -244,15 +196,8 @@ func TestMonitorRetentionMetricPruneParityAcrossDialects(t *testing.T) {
 		if got := monitorRetentionRunExists(t, sqliteStore, runID); got != want {
 			t.Fatalf("sqlite run %s exists=%v, want %v", runID, got, want)
 		}
-		if got := monitorRetentionRunExists(t, mysqlStore, runID); got != want {
-			t.Fatalf("mysql run %s exists=%v, want %v", runID, got, want)
-		}
 	}
 	remainingSQLite := metricPruneParityIDs(t, sqliteStore.db)
-	remainingMySQL := metricPruneParityIDs(t, mysqlDB)
-	if !sameIDSet(remainingSQLite, remainingMySQL) {
-		t.Fatalf("remaining metric points differ: sqlite=%v mysql=%v", remainingSQLite, remainingMySQL)
-	}
 	if len(remainingSQLite) != 5 {
 		t.Fatalf("remaining metric points = %v, want the 5 in-window points", remainingSQLite)
 	}

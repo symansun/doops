@@ -11,9 +11,6 @@ import (
 var auditIndexesSQL string
 
 func (s *GatewayStore) optimizeAuditIndexes(ctx context.Context) ([]string, error) {
-	if gatewayDialect() == gatewayDialectMySQL {
-		return nil, gatewaySQLiteOnlyPath("optimizeAuditIndexes")
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err

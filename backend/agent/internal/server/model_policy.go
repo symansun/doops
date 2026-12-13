@@ -113,7 +113,7 @@ func (s *GatewayStore) SetPlatformSharedModel(credentialID, actorID string) (Pla
 		target: []string{"id"},
 		set:    []string{"shared_credential_id=excluded.shared_credential_id", "updated_by=excluded.updated_by", "updated_at=excluded.updated_at"},
 	}
-	if _, err := s.db.Exec(upsert.render(gatewayDialect()), platformModelPolicyRowID, credentialID, actorID, now); err != nil {
+	if _, err := s.db.Exec(gatewayUpsertSQL(upsert), platformModelPolicyRowID, credentialID, actorID, now); err != nil {
 		return PlatformModelPolicy{}, "", err
 	}
 	next, err := s.PlatformModelPolicy()
@@ -204,7 +204,7 @@ func (s *GatewayStore) SetTargetUsePlatformModel(cluster, instance string, usePl
 		target: []string{"cluster", "instance"},
 		set:    []string{"use_platform_model=excluded.use_platform_model", "updated_by=excluded.updated_by", "updated_at=excluded.updated_at"},
 	}
-	_, err := s.db.Exec(upsert.render(gatewayDialect()), cluster, instance, val, strings.TrimSpace(actorID), now)
+	_, err := s.db.Exec(gatewayUpsertSQL(upsert), cluster, instance, val, strings.TrimSpace(actorID), now)
 	return err
 }
 

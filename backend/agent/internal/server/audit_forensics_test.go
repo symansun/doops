@@ -778,7 +778,7 @@ func TestAuditExportPreservesForensicsColumnsAndFileBackfill(t *testing.T) {
 		Before:    &cutoff,
 		Purge:     true,
 	}, io.Discard)
-	if err != nil || exitCode != GatewayMySQLCopyExitOK {
+	if err != nil || exitCode != GatewayStoreExitOK {
 		t.Fatalf("RunGatewayAuditExport: code=%d err=%v", exitCode, err)
 	}
 

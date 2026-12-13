@@ -414,8 +414,8 @@ func populateMachineSampleTimestamps(tx *sql.Tx, machines []inventoryMachine) {
 		return
 	}
 	var hasMonitor, hasSnapshots bool
-	_ = tx.QueryRow(gatewayTableExistsSQL(gatewayDialect()), "asset_monitor_samples").Scan(&hasMonitor)
-	_ = tx.QueryRow(gatewayTableExistsSQL(gatewayDialect()), "monitor_resource_snapshots").Scan(&hasSnapshots)
+	_ = tx.QueryRow(gatewayTableExistsSQL(), "asset_monitor_samples").Scan(&hasMonitor)
+	_ = tx.QueryRow(gatewayTableExistsSQL(), "monitor_resource_snapshots").Scan(&hasSnapshots)
 	if !hasMonitor && !hasSnapshots {
 		return
 	}
@@ -622,7 +622,7 @@ func applySQLMachineDelete(tx *sql.Tx, rawIDs []string) (any, AuditFinish, error
 			"inventory_node_links",
 		} {
 			var exists bool
-			if tx.QueryRow(gatewayTableExistsSQL(gatewayDialect()), table).Scan(&exists) == nil && exists {
+			if tx.QueryRow(gatewayTableExistsSQL(), table).Scan(&exists) == nil && exists {
 				col := "asset_id"
 				if table == "inventory_node_links" {
 					col = "machine_id"

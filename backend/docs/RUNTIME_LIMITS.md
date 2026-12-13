@@ -33,7 +33,6 @@
 | `DOOPS_EDGE_CONN_ID_QUARANTINE` | 30s | 1s..10m | 被释放的 Edge 连接 id 多久不可复用，避免旧握手的应答落到 id 的新主人；原来的 `defaultEdgeConnIDQuarantine` 已删除 | I12 |
 | `DOOPS_EDGE_HELLO_TIMEOUT` | 5s | 100ms..1m | websocket 建立后 Edge hello 交换的死线；原来的 `defaultEdgeHelloTimeout` 已删除 | — |
 | `DOOPS_EDGE_WS_READ_TIMEOUT` | 20s | 1s..5m | 单条 Edge websocket 的空闲读死线（Edge 侧每 5s ping 一次）。它与 `DOOPS_TUNNEL_READ_TIMEOUT` 是两个旋钮：后者是 Agent 侧隧道死线并绑定 `DOOPS_AGENT_LEASE`，合并会把 Edge 侧失联检测从 20s 拉到租约量级；原来的 `edgeWSReadTimeout` 常量已删除 | I13 |
-| `DOOPS_MYSQL_CONNECT_TIMEOUT` | 8s | 100ms..2m | MySQL 连接超时（驱动 `cfg.Timeout`，三处各写一份值） | — |
 | `DOOPS_MCP_PROBE_TIMEOUT` | 12s | 100ms..5m | MCP 服务探测上下文与 HTTP client 超时 | — |
 | `DOOPS_CREDENTIAL_DELIVERY_TIMEOUT` | 3m | 1s..30m | 模型供应商与仓库凭证的投递等待 | D4 |
 | `DOOPS_MONITOR_RETENTION_MIN_INTERVAL` | 15m | 1s..24h | 巡检产物清理的后台触发节流窗口（小时兜底扫描不受影响） | — |
@@ -127,13 +126,6 @@
 | `backend/agent/internal/server/tool_deadline.go:37` | `ToolDeadlineMargin` |
 | `backend/agent/internal/server/model_provider_delivery.go:61` | `CredentialDeliveryTimeout` |
 | `backend/agent/internal/server/registry_auth_delivery.go:95` | `CredentialDeliveryTimeout` |
-| `backend/agent/internal/server/gateway_store_mysql.go:67` | `MySQLConnectTimeout` |
-| `backend/agent/internal/server/gateway_store_mysql_runtime.go:155` | `MySQLConnectTimeout` |
-| `backend/agent/internal/server/gateway_mysql_copy_command.go:313` | `MySQLConnectTimeout` |
-| `backend/agent/internal/server/gateway_store_mysql.go:88` | `MySQLConnectTimeout`（`mysqlPingTimeout()`：ping 与拨号共用一个旋钮，ping 不许比拨号更短） |
-| `backend/agent/internal/server/gateway_store_mysql_runtime.go:164`、`:376` | `mysqlPingTimeout()` |
-| `backend/agent/internal/server/gateway_mysql_copy_command.go:322` | `mysqlPingTimeout()` |
-| `backend/agent/internal/server/audit_scrub.go:170` | `mysqlPingTimeout()` |
 | `backend/agent/internal/server/runtime_limits.go:57`、`:61` | `timeouts.ToolExecutionTimeout`、`timeouts.CompletedTaskMaxAge`（原来每次调用读 env 的 `durationOverride` 第二轨已删除，两个第二份默认值常量一并删除） |
 | `backend/agent/internal/server/edge_config.go:35`、`:39`、`:43` | `timeouts.EdgeWriteStall` / `timeouts.EdgeConnIDQuarantine` / `timeouts.EdgeHelloTimeout`（原来的 `positiveEnvDuration` 每调用读取已删除） |
 | `backend/agent/internal/server/edge_listener.go:63` | `edgeHelloTimeout()`（握手阶段给整个 hello 交换设的 socket 死线） |

@@ -140,7 +140,7 @@ func GatewayStoreBackend() (string, error) {
 	return gatewayStoreBackend()
 }
 
-// OpenGatewayRuntimeStore opens the configured Gateway backend (sqlite, mysql, or
+// OpenGatewayRuntimeStore opens the configured Gateway backend (sqlite or
 // mongodb). MongoDB requires a valid TLS replica-set URI, database name, and a
 // writable absolute DOOPS_GATEWAY_DATA_DIR for Skill bundles and File-First artifacts.
 func OpenGatewayRuntimeStore(ctx context.Context, path string) (GatewayRuntimeStore, error) {
@@ -149,7 +149,7 @@ func OpenGatewayRuntimeStore(ctx context.Context, path string) (GatewayRuntimeSt
 		return nil, err
 	}
 	if backend == "mongodb" {
-		dataDir, err := gatewayMySQLDataDir()
+		dataDir, err := gatewayDataDir()
 		if err != nil {
 			return nil, err
 		}

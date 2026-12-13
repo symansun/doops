@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.199] — 2026-12-14
+
+### Removed
+
+- **彻底移除 Gateway 控制面 MySQL 存储引擎（Phase 1 存储引擎收敛，净删 3 万余行遗留代码）**：
+  - 下线 `DOOPS_GATEWAY_STORE=mysql`、`DOOPS_GATEWAY_MYSQL_DSN`、`DOOPS_MYSQL_CONNECT_TIMEOUT` 及配套 MySQL 离线/运维子命令（`store mysql-copy`、`store mongo-migrate`、`store audit-scrub`），Gateway 仅保留生产 `mongodb` 与本地/测试 `sqlite` 双路径，配置 `mysql` 时启动 fail-closed 报错 `gateway_store_invalid`；
+  - 移除 MySQL 控制面 schema、方言分支、行受影响守卫、割接脚本及旧文档，保留 DoSql 面向业务 MySQL 目标库的治理能力不受影响；同步更新配置模板、部署脚本、文档中心与架构守卫测试。
+
 ## [0.3.198] — 2026-12-14
 
 ### Fixed

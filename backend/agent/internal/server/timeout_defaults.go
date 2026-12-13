@@ -8,7 +8,7 @@ package server
 //
 // This file is step one: one table for the durations that matter operationally,
 // loaded and validated once at process start. The modules that still own their
-// constants (Helm, MCP, MySQL, Edge, monitor retention) are pinned to this table
+// constants (Helm, MCP, Edge, monitor retention) are pinned to this table
 // by TestTimeoutDefaultsMatchCodeConstants rather than rewired here, so this
 // change cannot move a single value.
 //
@@ -47,7 +47,6 @@ type timeoutDefaults struct {
 	EdgeConnIDQuarantine        time.Duration // how long a released Edge connection id stays unusable
 	EdgeHelloTimeout            time.Duration // deadline for the Edge hello exchange
 	EdgeWSReadTimeout           time.Duration // idle read deadline on one Edge websocket (D43: never merged with the Agent tunnel)
-	MySQLConnectTimeout         time.Duration // driver connect timeout
 	MCPProbeTimeout             time.Duration // MCP server probe and HTTP client timeout
 	CredentialDeliveryTimeout   time.Duration // model provider and registry credential delivery
 	MonitorRetentionMinInterval time.Duration // throttle window for the post-run retention trigger
@@ -228,15 +227,6 @@ func timeoutSpecs() []timeoutSpec {
 			Min:      time.Second,
 			Max:      5 * time.Minute,
 			set:      func(t *timeoutDefaults, d time.Duration) { t.EdgeWSReadTimeout = d },
-		},
-		{
-			Env:      "DOOPS_MYSQL_CONNECT_TIMEOUT",
-			Constant: "cfg.Timeout literals in the MySQL stores",
-			Meaning:  "bounds opening one MySQL connection",
-			Default:  8 * time.Second,
-			Min:      100 * time.Millisecond,
-			Max:      2 * time.Minute,
-			set:      func(t *timeoutDefaults, d time.Duration) { t.MySQLConnectTimeout = d },
 		},
 		{
 			Env:      "DOOPS_MCP_PROBE_TIMEOUT",
@@ -484,18 +474,6 @@ var timeouts = mustLoadTimeouts(os.Getenv)
 // to doagent instead of leaving the two out of step.
 func mcpToolTimeoutSeconds() int {
 	return int(timeouts.MCPToolTimeout / time.Second)
-}
-
-// mysqlPingTimeout bounds the initial ping of every MySQL opener. It shares the
-// DOOPS_MYSQL_CONNECT_TIMEOUT knob on purpose: a ping that gives up sooner than
-// the dial allowance reports "cannot connect" for a slow database the operator
-// already permitted. The fallback only matters for a zeroed snapshot (tests);
-// a zero deadline would fail the ping instantly.
-func mysqlPingTimeout() time.Duration {
-	if d := timeouts.MySQLConnectTimeout; d > 0 {
-		return d
-	}
-	return defaultTimeouts().MySQLConnectTimeout
 }
 
 // executionResumeGrace, executionResumeTTL and agentExecutionTTL are the resume

@@ -16,8 +16,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/go-sql-driver/mysql"
 )
 
 const (
@@ -97,40 +95,40 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 	outputDir := strings.TrimSpace(opts.OutputDir)
 	outputPath := strings.TrimSpace(opts.OutputPath)
 	if outputDir != "" && outputPath != "" {
-		return GatewayMySQLCopyExitUsage, errors.New("audit_export_output_conflict: specify either -output-dir or -output, not both")
+		return GatewayStoreExitUsage, errors.New("audit_export_output_conflict: specify either -output-dir or -output, not both")
 	}
 	if outputDir == "" && outputPath == "" {
-		return GatewayMySQLCopyExitUsage, errors.New("audit_export_output_required: -output-dir or -output is required")
+		return GatewayStoreExitUsage, errors.New("audit_export_output_required: -output-dir or -output is required")
 	}
 	if opts.IncludePlatformEvents && outputPath != "" {
-		return GatewayMySQLCopyExitUsage, errors.New("audit_export_platform_requires_dir: -include-platform-events requires -output-dir")
+		return GatewayStoreExitUsage, errors.New("audit_export_platform_requires_dir: -include-platform-events requires -output-dir")
 	}
 	if opts.OlderThan < 0 {
-		return GatewayMySQLCopyExitUsage, errors.New("audit_export_older_than_invalid: -older-than must be positive")
+		return GatewayStoreExitUsage, errors.New("audit_export_older_than_invalid: -older-than must be positive")
 	}
 	if opts.KeepCOSDays < 0 {
-		return GatewayMySQLCopyExitUsage, errors.New("audit_export_keep_cos_invalid: -keep-cos-days must be >= 0")
+		return GatewayStoreExitUsage, errors.New("audit_export_keep_cos_invalid: -keep-cos-days must be >= 0")
 	}
 	if opts.KeepDocDays < 0 {
-		return GatewayMySQLCopyExitUsage, errors.New("audit_export_keep_doc_invalid: -keep-doc-days must be >= 0")
+		return GatewayStoreExitUsage, errors.New("audit_export_keep_doc_invalid: -keep-doc-days must be >= 0")
 	}
 	cosPrefix, err := cleanCOSBackupPrefix(opts.COSPrefix)
 	if err != nil {
-		return GatewayMySQLCopyExitUsage, err
+		return GatewayStoreExitUsage, err
 	}
 	if opts.KeepLocal < 0 {
-		return GatewayMySQLCopyExitUsage, errors.New("audit_export_keep_local_invalid: KeepLocal must be >= 0")
+		return GatewayStoreExitUsage, errors.New("audit_export_keep_local_invalid: KeepLocal must be >= 0")
 	}
 	if opts.DeleteLocalAfterUpload && cosPrefix == "" {
-		return GatewayMySQLCopyExitUsage, errors.New("audit_export_keep_local_unsafe: -keep-local=0 requires -cos-prefix so the archive is not discarded without remote storage")
+		return GatewayStoreExitUsage, errors.New("audit_export_keep_local_unsafe: -keep-local=0 requires -cos-prefix so the archive is not discarded without remote storage")
 	}
 	if opts.KeepCOSDays > 0 && cosPrefix == "" {
-		return GatewayMySQLCopyExitUsage, errors.New("audit_export_keep_cos_requires_prefix: -keep-cos-days requires -cos-prefix")
+		return GatewayStoreExitUsage, errors.New("audit_export_keep_cos_requires_prefix: -keep-cos-days requires -cos-prefix")
 	}
 
 	cutoff, hasExplicitCutoff := resolveAuditExportCutoff(nowUTC, opts)
 	if opts.Purge && !hasExplicitCutoff {
-		return GatewayMySQLCopyExitUsage, errors.New("audit_export_cutoff_required: -purge requires one of -before, -older-than, or -all")
+		return GatewayStoreExitUsage, errors.New("audit_export_cutoff_required: -purge requires one of -before, -older-than, or -all")
 	}
 	if opts.Reclaim && !opts.Purge && !hasExplicitCutoff {
 		cutoff = nowUTC
@@ -138,15 +136,9 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 
 	store, err := OpenGatewayStore(opts.DBPath)
 	if err != nil {
-		return GatewayMySQLCopyExitRuntime, err
+		return GatewayStoreExitRuntime, err
 	}
 	defer store.Close()
-
-	if store.StoreBackend() == "mysql" && (opts.Purge || opts.Reclaim) {
-		if err := confirmGatewayMySQLDatabase(opts.ConfirmDatabase); err != nil {
-			return GatewayMySQLCopyExitUsage, err
-		}
-	}
 
 	stamp := nowUTC.Format("20060102T150405Z")
 	dateDir := nowUTC.Format("2006-01-02")
@@ -156,25 +148,25 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 	var manifestPath string
 	if outputDir != "" {
 		if err := os.MkdirAll(outputDir, 0700); err != nil {
-			return GatewayMySQLCopyExitRuntime, fmt.Errorf("audit_export_mkdir_failed: %w", err)
+			return GatewayStoreExitRuntime, fmt.Errorf("audit_export_mkdir_failed: %w", err)
 		}
 		bundleDir = filepath.Join(outputDir, "audit-export-"+stamp)
 		if err := os.MkdirAll(bundleDir, 0700); err != nil {
-			return GatewayMySQLCopyExitRuntime, fmt.Errorf("audit_export_bundle_mkdir_failed: %w", err)
+			return GatewayStoreExitRuntime, fmt.Errorf("audit_export_bundle_mkdir_failed: %w", err)
 		}
 		auditArchivePath = filepath.Join(bundleDir, "audit-events-"+stamp+".jsonl.gz")
 		platformArchivePath = filepath.Join(bundleDir, "platform-events-"+stamp+".jsonl.gz")
 		manifestPath = filepath.Join(bundleDir, "manifest.json")
 	} else {
 		if err := os.MkdirAll(filepath.Dir(outputPath), 0700); err != nil {
-			return GatewayMySQLCopyExitRuntime, fmt.Errorf("audit_export_mkdir_failed: %w", err)
+			return GatewayStoreExitRuntime, fmt.Errorf("audit_export_mkdir_failed: %w", err)
 		}
 		auditArchivePath = outputPath
 	}
 
 	auditSummary, tailDocPaths, err := exportAuditEventsGzip(ctx, store, auditArchivePath, cutoff, opts.IncludeUnresolved)
 	if err != nil {
-		return GatewayMySQLCopyExitRuntime, err
+		return GatewayStoreExitRuntime, err
 	}
 	fmt.Fprintf(out, "audit_export: rows=%d min_id=%d max_id=%d resource_audit=%d bytes=%d sha256=%s file=%s\n",
 		auditSummary.Rows, auditSummary.MinID, auditSummary.MaxID, auditSummary.ResourceMap, auditSummary.Bytes, auditSummary.SHA256, auditArchivePath)
@@ -183,7 +175,7 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 	if opts.IncludePlatformEvents {
 		ps, err := exportPlatformEventsGzip(ctx, store, platformArchivePath, cutoff)
 		if err != nil {
-			return GatewayMySQLCopyExitRuntime, err
+			return GatewayStoreExitRuntime, err
 		}
 		platformSummary = &ps
 		fmt.Fprintf(out, "platform_events_export: rows=%d bytes=%d sha256=%s file=%s\n",
@@ -206,19 +198,19 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 	if cosPrefix != "" {
 		cosStore, err = openCOSBackupStoreFunc(ctx)
 		if err != nil {
-			return GatewayMySQLCopyExitRuntime, fmt.Errorf("audit_export_cos_open_failed: %w", err)
+			return GatewayStoreExitRuntime, fmt.Errorf("audit_export_cos_open_failed: %w", err)
 		}
 		remoteBase := cosPrefix + "/" + dateDir + "/" + stamp
 		auditKey := remoteBase + "/" + filepath.Base(auditArchivePath)
 		if _, err := cosStore.UploadFile(ctx, auditKey, "application/gzip", auditArchivePath); err != nil {
-			return GatewayMySQLCopyExitRuntime, err
+			return GatewayStoreExitRuntime, err
 		}
 		uploadedKeys[auditKey] = true
 		manifest.Audit.COSKey = auditKey
 
 		auditSHAKey := auditKey + ".sha256"
 		if _, err := cosStore.UploadFile(ctx, auditSHAKey, "text/plain; charset=utf-8", auditArchivePath+".sha256"); err != nil {
-			return GatewayMySQLCopyExitRuntime, err
+			return GatewayStoreExitRuntime, err
 		}
 		uploadedKeys[auditSHAKey] = true
 		fmt.Fprintf(out, "cos_uploaded: bucket=%s key=%s bytes=%d verified=yes\n", cosStore.BucketName(), auditKey, auditSummary.Bytes)
@@ -226,14 +218,14 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 		if platformSummary != nil {
 			peKey := remoteBase + "/" + filepath.Base(platformArchivePath)
 			if _, err := cosStore.UploadFile(ctx, peKey, "application/gzip", platformArchivePath); err != nil {
-				return GatewayMySQLCopyExitRuntime, err
+				return GatewayStoreExitRuntime, err
 			}
 			uploadedKeys[peKey] = true
 			manifest.PlatformEvents.COSKey = peKey
 
 			peSHAKey := peKey + ".sha256"
 			if _, err := cosStore.UploadFile(ctx, peSHAKey, "text/plain; charset=utf-8", platformArchivePath+".sha256"); err != nil {
-				return GatewayMySQLCopyExitRuntime, err
+				return GatewayStoreExitRuntime, err
 			}
 			uploadedKeys[peSHAKey] = true
 			fmt.Fprintf(out, "cos_uploaded: bucket=%s key=%s bytes=%d verified=yes\n", cosStore.BucketName(), peKey, platformSummary.Bytes)
@@ -242,12 +234,12 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 
 	if manifestPath != "" {
 		if err := writeJSONFileAtomic0600(manifestPath, manifest); err != nil {
-			return GatewayMySQLCopyExitRuntime, fmt.Errorf("audit_export_manifest_failed: %w", err)
+			return GatewayStoreExitRuntime, fmt.Errorf("audit_export_manifest_failed: %w", err)
 		}
 		if cosStore != nil {
 			manifestKey := cosPrefix + "/" + dateDir + "/" + stamp + "/manifest.json"
 			if _, err := cosStore.UploadFile(ctx, manifestKey, "application/json", manifestPath); err != nil {
-				return GatewayMySQLCopyExitRuntime, err
+				return GatewayStoreExitRuntime, err
 			}
 			uploadedKeys[manifestKey] = true
 		}
@@ -262,7 +254,7 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 		if auditSummary.MaxID > 0 {
 			del, batches, receiptID, err := purgeExportedAuditRows(ctx, store, cutoff, auditSummary.MaxID, opts.IncludeUnresolved, manifest.Audit.SHA256, manifest.Audit.COSKey)
 			if err != nil {
-				return GatewayMySQLCopyExitRuntime, err
+				return GatewayStoreExitRuntime, err
 			}
 			auditDeleted = del
 			auditBatches = batches
@@ -277,7 +269,7 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 		if platformSummary != nil && platformSummary.Rows > 0 {
 			peDel, wdDel, err := purgeExportedPlatformEvents(ctx, store, platformSummary.MaxOccurredMs, platformSummary.MaxID)
 			if err != nil {
-				return GatewayMySQLCopyExitRuntime, err
+				return GatewayStoreExitRuntime, err
 			}
 			platformDeleted = peDel
 			deliveriesDeleted = wdDel
@@ -292,7 +284,7 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 			tables = append(tables, "platform_events", "webhook_deliveries")
 		}
 		if err := store.ReclaimTables(ctx, tables...); err != nil {
-			return GatewayMySQLCopyExitRuntime, err
+			return GatewayStoreExitRuntime, err
 		}
 		fmt.Fprintf(out, "storage_reclaimed: backend=%s tables=%s\n", store.StoreBackend(), strings.Join(tables, ","))
 	}
@@ -305,7 +297,7 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 		}
 		removed, err := pruneLocalBackupEntries(outputDir, "audit-export-", keep)
 		if err != nil {
-			return GatewayMySQLCopyExitRuntime, fmt.Errorf("audit_export_prune_local_failed: %w", err)
+			return GatewayStoreExitRuntime, fmt.Errorf("audit_export_prune_local_failed: %w", err)
 		}
 		if removed > 0 {
 			fmt.Fprintf(out, "local_pruned: removed=%d keep=%d\n", removed, keep)
@@ -315,7 +307,7 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 		pruneCutoff := nowUTC.Add(-time.Duration(opts.KeepCOSDays) * 24 * time.Hour)
 		removed, err := pruneCOSBackupObjects(ctx, cosStore, cosPrefix, pruneCutoff, uploadedKeys)
 		if err != nil {
-			return GatewayMySQLCopyExitRuntime, fmt.Errorf("audit_export_prune_cos_failed: %w", err)
+			return GatewayStoreExitRuntime, fmt.Errorf("audit_export_prune_cos_failed: %w", err)
 		}
 		if removed > 0 {
 			fmt.Fprintf(out, "cos_pruned: removed=%d keep_days=%d\n", removed, opts.KeepCOSDays)
@@ -324,14 +316,14 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 	if opts.KeepDocDays > 0 && store.auditDocStoreEnabled() {
 		removed, err := store.pruneExpiredAuditDocs(opts.KeepDocDays, nowUTC)
 		if err != nil {
-			return GatewayMySQLCopyExitRuntime, fmt.Errorf("audit_export_prune_docs_failed: %w", err)
+			return GatewayStoreExitRuntime, fmt.Errorf("audit_export_prune_docs_failed: %w", err)
 		}
 		if removed > 0 {
 			fmt.Fprintf(out, "audit_docs_pruned: removed=%d keep_doc_days=%d\n", removed, opts.KeepDocDays)
 		}
 	}
 
-	return GatewayMySQLCopyExitOK, nil
+	return GatewayStoreExitOK, nil
 }
 
 func resolveAuditExportCutoff(nowUTC time.Time, opts GatewayAuditExportOptions) (time.Time, bool) {
@@ -347,52 +339,30 @@ func resolveAuditExportCutoff(nowUTC time.Time, opts GatewayAuditExportOptions) 
 	return nowUTC, false
 }
 
-func confirmGatewayMySQLDatabase(confirm string) error {
-	trimmed := strings.TrimSpace(confirm)
-	if trimmed == "" {
-		return errors.New("confirm_database_required: -confirm-database <name> is required for destructive MySQL maintenance and must equal the database named by DOOPS_GATEWAY_MYSQL_DSN")
-	}
-	dsn := strings.TrimSpace(os.Getenv(gatewayMySQLCopyDSNEnv))
-	if dsn == "" {
-		return errors.New("gateway_mysql_dsn_missing: DOOPS_GATEWAY_MYSQL_DSN is required")
-	}
-	cfg, err := mysql.ParseDSN(dsn)
-	if err != nil {
-		return errors.New("gateway_mysql_dsn_invalid: DOOPS_GATEWAY_MYSQL_DSN is invalid (value is never echoed)")
-	}
-	if cfg.DBName != trimmed {
-		return fmt.Errorf("confirm_database_mismatch: -confirm-database=%q does not match DSN database %q", trimmed, cfg.DBName)
-	}
-	return nil
-}
-
 func exportAuditEventsGzip(ctx context.Context, store *GatewayStore, destPath string, cutoff time.Time, includeUnresolved bool) (auditExportSectionSummary, []string, error) {
 	db := store.readDB()
-	cols, err := tableColumnNames(ctx, db, store.auditPurgeDialect(), "audit_events")
+	cols, err := tableColumnNames(ctx, db, "audit_events")
 	if err != nil {
 		return auditExportSectionSummary{}, nil, fmt.Errorf("audit_export_columns_failed: %w", err)
 	}
 	idColIdx := -1
-	quotedCols := make([]string, len(cols))
-	dialect := store.auditPurgeDialect()
 	for i, c := range cols {
 		if c == "id" {
 			idColIdx = i
 		}
-		quotedCols[i] = gatewayIdentifierFor(dialect, c)
 	}
 	if idColIdx < 0 {
 		return auditExportSectionSummary{}, nil, errors.New("audit_export_missing_id_column: audit_events has no id column")
 	}
 
-	hasResourceAudit := tableExists(ctx, db, dialect, "agent_resource_audit")
+	hasResourceAudit := tableExists(ctx, db, "agent_resource_audit")
 	statusPredicate := `status NOT IN ('running', 'executing', 'outcome_unknown')`
 	if includeUnresolved {
 		statusPredicate = `status NOT IN ('running', 'executing')`
 	}
 	pageSQL := fmt.Sprintf(
 		`SELECT %s FROM audit_events WHERE id > ? AND started_at_ms < ? AND action != 'audit:purge' AND %s ORDER BY id ASC LIMIT ?`,
-		strings.Join(quotedCols, ", "),
+		strings.Join(cols, ", "),
 		statusPredicate,
 	)
 
@@ -682,8 +652,7 @@ func fetchResourceAuditForBatch(ctx context.Context, db *sql.DB, ids []int64) (m
 
 func exportPlatformEventsGzip(ctx context.Context, store *GatewayStore, destPath string, cutoff time.Time) (platformEventExportSummary, error) {
 	db := store.readDB()
-	dialect := store.auditPurgeDialect()
-	if !tableExists(ctx, db, dialect, "platform_events") {
+	if !tableExists(ctx, db, "platform_events") {
 		return platformEventExportSummary{File: filepath.Base(destPath)}, nil
 	}
 	tmpPath := destPath + ".tmp"
@@ -872,7 +841,6 @@ func purgeExportedAuditRows(ctx context.Context, store *GatewayStore, cutoff tim
 		return cause
 	}
 
-	dialect := store.auditPurgeDialect()
 	cutoffMs := cutoff.UTC().UnixMilli()
 	var totalDeleted int64
 	batches := 0
@@ -882,7 +850,7 @@ func purgeExportedAuditRows(ctx context.Context, store *GatewayStore, cutoff tim
 		if err != nil {
 			return totalDeleted, batches, receiptID, failReceipt(err)
 		}
-		deleted, complete, err := drainExportedAuditBatchTx(ctx, btx, cutoffMs, maxExportedID, includeUnresolved, dialect)
+		deleted, complete, err := drainExportedAuditBatchTx(ctx, btx, cutoffMs, maxExportedID, includeUnresolved)
 		if err != nil {
 			_ = btx.Rollback()
 			return totalDeleted, batches, receiptID, failReceipt(err)
@@ -914,7 +882,7 @@ func purgeExportedAuditRows(ctx context.Context, store *GatewayStore, cutoff tim
 	}
 }
 
-func drainExportedAuditBatchTx(ctx context.Context, tx *sql.Tx, cutoffMs, maxExportedID int64, includeUnresolved bool, dialect gatewaySQLDialect) (int64, bool, error) {
+func drainExportedAuditBatchTx(ctx context.Context, tx *sql.Tx, cutoffMs, maxExportedID int64, includeUnresolved bool) (int64, bool, error) {
 	if includeUnresolved {
 		return deleteAuditIDBatchTx(ctx, tx,
 			`SELECT id FROM audit_events
@@ -943,55 +911,28 @@ func drainExportedAuditBatchTx(ctx context.Context, tx *sql.Tx, cutoffMs, maxExp
 		return batch, false, err
 	}
 
-	var upgradeQuery string
-	if dialect == gatewayDialectMySQL {
-		upgradeQuery = `DELETE target FROM audit_events AS target JOIN (
-			SELECT victim.id AS id FROM audit_events AS victim
-			LEFT JOIN (
-				SELECT cluster, instance, correlation_id,
-					JSON_UNQUOTE(json_extract(CASE WHEN json_valid(tail) THEN tail ELSE '{}' END, '$.result.job')) AS job,
-					MAX(id) AS id
-				FROM audit_events
-				WHERE action = 'agent:upgrade' AND status IN ('success', 'error')
-					AND JSON_UNQUOTE(json_extract(CASE WHEN json_valid(tail) THEN tail ELSE '{}' END, '$.result.outcome')) IN ('succeeded', 'failed')
-				GROUP BY cluster, instance, correlation_id, job
-			) AS terminal
-				ON terminal.id > victim.id
-				AND terminal.cluster = victim.cluster AND terminal.instance = victim.instance
-				AND terminal.correlation_id = victim.correlation_id AND terminal.correlation_id != ''
-				AND terminal.job = JSON_UNQUOTE(json_extract(CASE WHEN json_valid(victim.tail) THEN victim.tail ELSE '{}' END, '$.result.job'))
-			WHERE victim.id <= ?
-				AND victim.started_at_ms < ?
-				AND victim.action = 'agent:upgrade'
-				AND victim.status NOT IN (` + activeAuditStatusSQL + `)
-				AND (victim.status NOT IN ('accepted', 'observing') OR terminal.id IS NOT NULL)
-			ORDER BY victim.id ASC
-			LIMIT 18446744073709551615
-		) AS batch ON batch.id = target.id`
-	} else {
-		upgradeQuery = `WITH terminal AS (
-			SELECT cluster, instance, correlation_id,
-				json_extract(CASE WHEN json_valid(tail) THEN tail ELSE '{}' END, '$.result.job') AS job,
-				MAX(id) AS id
-			FROM audit_events
-			WHERE action = 'agent:upgrade' AND status IN ('success', 'error')
-				AND json_extract(CASE WHEN json_valid(tail) THEN tail ELSE '{}' END, '$.result.outcome') IN ('succeeded', 'failed')
-			GROUP BY cluster, instance, correlation_id, job
-		)
-		DELETE FROM audit_events WHERE id IN (
-			SELECT audit_events.id FROM audit_events
-			WHERE id <= ?
-				AND started_at_ms < ?
-				AND action = 'agent:upgrade'
-				AND status NOT IN (` + activeAuditStatusSQL + `)
-				AND (status NOT IN ('accepted', 'observing') OR EXISTS (
-					SELECT 1 FROM terminal WHERE terminal.id > audit_events.id
-						AND terminal.cluster = audit_events.cluster AND terminal.instance = audit_events.instance
-						AND terminal.correlation_id = audit_events.correlation_id AND terminal.correlation_id != ''
-						AND terminal.job = json_extract(CASE WHEN json_valid(audit_events.tail) THEN audit_events.tail ELSE '{}' END, '$.result.job')
-				))
-		)`
-	}
+	upgradeQuery := `WITH terminal AS (
+		SELECT cluster, instance, correlation_id,
+			json_extract(CASE WHEN json_valid(tail) THEN tail ELSE '{}' END, '$.result.job') AS job,
+			MAX(id) AS id
+		FROM audit_events
+		WHERE action = 'agent:upgrade' AND status IN ('success', 'error')
+			AND json_extract(CASE WHEN json_valid(tail) THEN tail ELSE '{}' END, '$.result.outcome') IN ('succeeded', 'failed')
+		GROUP BY cluster, instance, correlation_id, job
+	)
+	DELETE FROM audit_events WHERE id IN (
+		SELECT audit_events.id FROM audit_events
+		WHERE id <= ?
+			AND started_at_ms < ?
+			AND action = 'agent:upgrade'
+			AND status NOT IN (` + activeAuditStatusSQL + `)
+			AND (status NOT IN ('accepted', 'observing') OR EXISTS (
+				SELECT 1 FROM terminal WHERE terminal.id > audit_events.id
+					AND terminal.cluster = audit_events.cluster AND terminal.instance = audit_events.instance
+					AND terminal.correlation_id = audit_events.correlation_id AND terminal.correlation_id != ''
+					AND terminal.job = json_extract(CASE WHEN json_valid(audit_events.tail) THEN audit_events.tail ELSE '{}' END, '$.result.job')
+			))
+	)`
 	uRes, err := tx.ExecContext(ctx, upgradeQuery, maxExportedID, cutoffMs)
 	if err != nil {
 		return 0, false, err
@@ -1140,33 +1081,22 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func tableExists(ctx context.Context, db *sql.DB, dialect gatewaySQLDialect, name string) bool {
+func tableExists(ctx context.Context, db *sql.DB, name string) bool {
 	var count int
-	if err := db.QueryRowContext(ctx, gatewayExistingTableCountSQL(dialect, 1), name).Scan(&count); err != nil {
+	if err := db.QueryRowContext(ctx, gatewayExistingTableCountSQL(1), name).Scan(&count); err != nil {
 		return false
 	}
 	return count == 1
 }
 
 // tableColumnNames returns non-generated column names in ordinal order.
-func tableColumnNames(ctx context.Context, db *sql.DB, dialect gatewaySQLDialect, table string) ([]string, error) {
-	query, args := gatewayTableColumnsSQLFor(dialect, table)
-	rows, err := db.QueryContext(ctx, query, args...)
+func tableColumnNames(ctx context.Context, db *sql.DB, table string) ([]string, error) {
+	rows, err := db.QueryContext(ctx, gatewayTableColumnsSQL(table))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var cols []string
-	if dialect == gatewayDialectMySQL {
-		for rows.Next() {
-			var name string
-			if err := rows.Scan(&name); err != nil {
-				return nil, err
-			}
-			cols = append(cols, name)
-		}
-		return cols, rows.Err()
-	}
 	for rows.Next() {
 		var cid int
 		var name, colType string

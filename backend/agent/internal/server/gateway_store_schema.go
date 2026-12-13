@@ -22,7 +22,7 @@ const gatewaySchemaBaselineVersion = "0001_baseline"
 func (s *GatewayStore) migrate() error {
 	// A legacy agent_status must be upgraded by the operator before any startup DDL.
 	var hasAgentStatus bool
-	if err := s.db.QueryRow(gatewayTableExistsSQL(gatewayDialectSQLite), "agent_status").Scan(&hasAgentStatus); err != nil {
+	if err := s.db.QueryRow(gatewayTableExistsSQL(), "agent_status").Scan(&hasAgentStatus); err != nil {
 		return err
 	}
 	if hasAgentStatus {

@@ -68,7 +68,7 @@ func storeMonitorPoint(ctx context.Context, tx *sql.Tx, req monitorRequest, p mo
 	}
 	if last.Valid && p.At <= last.Int64 {
 		var same bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM asset_monitor_samples WHERE series_id=? AND at_ms=? AND status=? AND `+gatewayNullSafeEqualsSQL(gatewayDialect(), "value", "?")+`)`, id, p.At, p.Status, p.Value).Scan(&same); err != nil {
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM asset_monitor_samples WHERE series_id=? AND at_ms=? AND status=? AND `+gatewayNullSafeEqualsSQL("value", "?")+`)`, id, p.At, p.Status, p.Value).Scan(&same); err != nil {
 			return nil, err
 		}
 		if same {

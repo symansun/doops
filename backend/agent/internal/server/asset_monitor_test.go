@@ -2,24 +2,18 @@ package server
 
 import (
 	"bytes"
-	"context"
-	"database/sql"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/go-sql-driver/mysql"
 )
 
 const monitorPath = "/v1/assets/monitor"
@@ -680,151 +674,5 @@ func TestAssetMonitorInternalErrorLoggedAndReturns503(t *testing.T) {
 	}
 	if !strings.Contains(logBuf.String(), "asset monitor GET internal error:") {
 		t.Fatalf("expected Gateway log to capture internal asset monitor error, got %q", logBuf.String())
-	}
-}
-
-// TestAssetMonitorReadDetailMySQL reproduces BUG-1 against a real MySQL server:
-// reading /v1/assets/monitor detail for a multi-series K8s Pod asset must drain
-// and close the outer asset_monitor_series cursor before querying samples, rules,
-// and alerts on the same transaction, otherwise go-sql-driver/mysql fails with
-// busy-buffer / bad-connection and HandleAssetMonitor returns 503.
-func TestAssetMonitorReadDetailMySQL(t *testing.T) {
-	port := strings.TrimSpace(os.Getenv("DOOPS_TEST_GATEWAY_MYSQL_COPY_PORT"))
-	if port == "" {
-		t.Skip("set DOOPS_TEST_GATEWAY_MYSQL_COPY_PORT to run the live MySQL asset monitor detail regression")
-	}
-	addr := net.JoinHostPort("127.0.0.1", port)
-	adminCfg := mysql.Config{
-		User:                 "root",
-		Passwd:               os.Getenv("DOOPS_TEST_GATEWAY_MYSQL_PASSWORD"),
-		Net:                  "tcp",
-		Addr:                 addr,
-		AllowNativePasswords: true,
-		Timeout:              8 * time.Second,
-	}
-	adminDB, err := sql.Open("mysql", adminCfg.FormatDSN())
-	if err != nil {
-		t.Fatalf("open MySQL admin: %v", err)
-	}
-	t.Cleanup(func() { adminDB.Close() })
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	if err := adminDB.PingContext(ctx); err != nil {
-		t.Fatalf("DOOPS_TEST_GATEWAY_MYSQL_COPY_PORT=%s is unreachable: %v", port, err)
-	}
-	dbName := "gw_mon_" + strings.ToLower(randomHex(6))
-	if _, err := adminDB.ExecContext(ctx, "CREATE DATABASE `"+dbName+"` DEFAULT CHARACTER SET utf8mb4 DEFAULT COLLATE utf8mb4_0900_ai_ci"); err != nil {
-		t.Fatalf("create db %s: %v", dbName, err)
-	}
-	t.Cleanup(func() {
-		cctx, ccancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer ccancel()
-		_, _ = adminDB.ExecContext(cctx, "DROP DATABASE IF EXISTS `"+dbName+"`")
-	})
-	dbCfg := adminCfg
-	dbCfg.DBName = dbName
-	t.Setenv("DOOPS_GATEWAY_STORE", "mysql")
-	t.Setenv("DOOPS_GATEWAY_MYSQL_DSN", dbCfg.FormatDSN())
-	t.Setenv("DOOPS_GATEWAY_DATA_DIR", t.TempDir())
-
-	store, err := OpenGatewayStore("")
-	if err != nil {
-		t.Fatalf("OpenGatewayStore(mysql): %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-
-	adminUser, err := store.CreateUser("mon-admin")
-	if err != nil {
-		t.Fatalf("CreateUser: %v", err)
-	}
-	if _, err := store.db.ExecContext(ctx, "UPDATE users SET is_admin=1 WHERE id=?", adminUser.ID); err != nil {
-		t.Fatalf("promote mon-admin: %v", err)
-	}
-	avail := true
-	if err := store.MarkAgentOnline(AgentStatus{
-		Cluster: "prod", Instance: "k8s-a", Generation: 1, ConnectedAt: time.Now().UTC(), Mode: "kubernetes", KubernetesAvailable: &avail,
-	}); err != nil {
-		t.Fatalf("MarkAgentOnline: %v", err)
-	}
-
-	nowMs := time.Now().UnixMilli()
-	cpuVal, memVal, thresh := 0.25, float64(64*1024*1024), 0.1
-	tx, err := store.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatalf("begin seed tx: %v", err)
-	}
-	req := monitorRequest{Cluster: "prod", Instance: "k8s-a"}
-	samples := []monitorInput{
-		{monitorAsset: monitorAsset{Type: "app", AssetID: "order-api-0", Namespace: "orders", Origin: "k8s_top"}, Metric: "cpu", Unit: "cores", monitorPoint: monitorPoint{At: nowMs - 60_000, Status: "ok", Value: &cpuVal}},
-		{monitorAsset: monitorAsset{Type: "app", AssetID: "order-api-0", Namespace: "orders", Origin: "k8s_top"}, Metric: "cpu", Unit: "cores", monitorPoint: monitorPoint{At: nowMs, Status: "ok", Value: &cpuVal}},
-		{monitorAsset: monitorAsset{Type: "app", AssetID: "order-api-0", Namespace: "orders", Origin: "k8s_top"}, Metric: "memory", Unit: "bytes", monitorPoint: monitorPoint{At: nowMs - 60_000, Status: "ok", Value: &memVal}},
-		{monitorAsset: monitorAsset{Type: "app", AssetID: "order-api-0", Namespace: "orders", Origin: "k8s_top"}, Metric: "memory", Unit: "bytes", monitorPoint: monitorPoint{At: nowMs, Status: "ok", Value: &memVal}},
-	}
-	for _, sample := range samples {
-		if _, err := storeMonitorPoint(ctx, tx, req, sample, "k8s_top", adminUser.ID); err != nil {
-			_ = tx.Rollback()
-			t.Fatalf("storeMonitorPoint %s: %v", sample.Metric, err)
-		}
-	}
-	ruleReq := monitorRequest{
-		Cluster:      "prod",
-		Instance:     "k8s-a",
-		monitorAsset: monitorAsset{Type: "app", AssetID: "order-api-0", Namespace: "orders", Origin: "k8s_top"},
-		Metric:       "cpu",
-		monitorRule:  monitorRule{Threshold: &thresh, Duration: 1},
-	}
-	if _, err := saveMonitorRule(tx, ruleReq, nowMs, adminUser.ID); err != nil {
-		_ = tx.Rollback()
-		t.Fatalf("saveMonitorRule: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit seed tx: %v", err)
-	}
-
-	tok, err := store.CreateToken(CreateTokenRequest{
-		Kind:      TokenKindUser,
-		UserID:    adminUser.ID,
-		Name:      "mon-admin-tok",
-		ExpiresAt: time.Now().UTC().Add(time.Hour),
-	})
-	if err != nil {
-		t.Fatalf("CreateToken: %v", err)
-	}
-	auth := TokenAuth{UserID: adminUser.ID, TokenID: tok.ID, Kind: TokenKindUser}
-	// 1) List endpoint must return 200 with the seeded k8s_top Pod asset.
-	listAny, err := store.readAssetMonitor(ctx, auth, url.Values{"cluster": {"prod"}, "instance": {"k8s-a"}})
-	if err != nil {
-		t.Fatalf("readAssetMonitor list on MySQL failed: %v", err)
-	}
-	listMap, _ := listAny.(map[string]any)
-	assets, _ := listMap["assets"].([]monitorAsset)
-	if len(assets) != 1 || assets[0].AssetID != "order-api-0" || assets[0].Origin != "k8s_top" {
-		t.Fatalf("unexpected MySQL list assets: %+v", listAny)
-	}
-
-	// 2) Detail endpoint for the same Pod (2 series: cpu + memory) must return both
-	// series, samples, and rule without MySQL busy-buffer / bad-connection errors.
-	detailAny, err := store.readAssetMonitor(ctx, auth, url.Values{
-		"cluster":   {"prod"},
-		"instance":  {"k8s-a"},
-		"type":      {"app"},
-		"asset_id":  {"order-api-0"},
-		"namespace": {"orders"},
-		"origin":    {"k8s_top"},
-		"range":     {"1h"},
-	})
-	if err != nil {
-		t.Fatalf("readAssetMonitor detail on MySQL failed: %v", err)
-	}
-	detailMap, _ := detailAny.(map[string]any)
-	seriesList, _ := detailMap["series"].([]monitorSeries)
-	if len(seriesList) != 2 {
-		t.Fatalf("expected 2 series (cpu, memory) on MySQL, got %d: %+v", len(seriesList), seriesList)
-	}
-	if seriesList[0].Metric != "cpu" || len(seriesList[0].Points) != 2 || seriesList[0].Rule == nil || *seriesList[0].Rule.Threshold != 0.1 {
-		t.Fatalf("unexpected cpu series on MySQL: %+v", seriesList[0])
-	}
-	if seriesList[1].Metric != "memory" || len(seriesList[1].Points) != 2 {
-		t.Fatalf("unexpected memory series on MySQL: %+v", seriesList[1])
 	}
 }

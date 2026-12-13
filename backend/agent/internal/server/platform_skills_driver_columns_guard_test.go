@@ -101,7 +101,7 @@ func TestPlatformSkillsDriverColumnsHaveNoRuntimeSQL(t *testing.T) {
 			return true
 		})
 	}
-	for _, path := range []string{"gateway_mysql_schema.sql", filepath.Join("testdata", "gateway-sqlite-schema.sql")} {
+	for _, path := range []string{filepath.Join("testdata", "gateway-sqlite-schema.sql")} {
 		body, err := os.ReadFile(filepath.Join(dir, path))
 		if err != nil {
 			t.Fatalf("cannot read %s: %v", path, err)
@@ -109,7 +109,7 @@ func TestPlatformSkillsDriverColumnsHaveNoRuntimeSQL(t *testing.T) {
 		text := string(body)
 		for _, column := range platformSkillsRetiredColumns {
 			if !sqlDeclaresColumn(text, "platform_skills", column) {
-				failures = append(failures, path+" no longer declares platform_skills."+column+"; dropping a retired column needs a migration and an update to this guard and GATEWAY_MYSQL_MIGRATION_PLAN.md")
+				failures = append(failures, path+" no longer declares platform_skills."+column+"; dropping a retired column needs a migration and an update to this guard")
 			}
 		}
 	}

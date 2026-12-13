@@ -20,8 +20,8 @@ const machineVaultScope CredentialScope = "machine_login"
 // machineLoginAccountsSQL aggregates the visible login accounts. SQLite orders
 // inside the aggregate; MySQL cannot, so scanInventoryMachine sorts the decoded
 // array and both dialects return the same order to callers.
-func machineLoginAccountsSQL(dialect gatewaySQLDialect) string {
-	return `(SELECT ` + gatewayJSONOrderedArraySQL(dialect, "json_object('username', a.username, 'credential_id', a.credential_id)", "a.username") + `
+func machineLoginAccountsSQL() string {
+	return `(SELECT ` + gatewayJSONOrderedArraySQL("json_object('username', a.username, 'credential_id', a.credential_id)", "a.username") + `
  FROM inventory_machine_login_accounts a WHERE a.asset_id=m.asset_id)`
 }
 

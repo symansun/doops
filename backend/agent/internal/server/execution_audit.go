@@ -56,8 +56,8 @@ func (s *GatewayStore) MarkExecutionUncertain(id int64) error {
 // stored error into a silent partial string. gatewayAuditAppendErrorSQL is
 // exposed to the tests as a function so the NULL check runs the same expression
 // the store runs, not a copy.
-func gatewayAuditAppendErrorSQL(dialect gatewaySQLDialect) string {
-	return gatewayConcatFor(dialect, "error", "'; '", "?")
+func gatewayAuditAppendErrorSQL() string {
+	return gatewayConcatSQL("error", "'; '", "?")
 }
 
 // FinalizeExecution closes an operation that still owns a lease after the
@@ -72,7 +72,7 @@ func (s *GatewayStore) FinalizeExecution(id int64) error {
 
 	result, err := s.db.Exec(`UPDATE audit_events
 		SET status = 'error',
-			error = CASE WHEN error = '' THEN ? ELSE `+gatewayAuditAppendErrorSQL(gatewayDialect())+` END,
+			error = CASE WHEN error = '' THEN ? ELSE `+gatewayAuditAppendErrorSQL()+` END,
 			ended_at = ?
 		WHERE id = ? AND status = 'running'`,
 		interruptedAdmissionError, interruptedAdmissionError, formatTime(time.Now().UTC()), id)
@@ -107,7 +107,7 @@ func (s *GatewayStore) AuditEventStatus(id int64) (string, error) {
 func (s *GatewayStore) RecoverInterruptedExecutions() error {
 	if _, err := s.db.Exec(`UPDATE audit_events
 		SET status = 'outcome_unknown',
-			error = CASE WHEN error = '' THEN ? ELSE `+gatewayAuditAppendErrorSQL(gatewayDialect())+` END,
+			error = CASE WHEN error = '' THEN ? ELSE `+gatewayAuditAppendErrorSQL()+` END,
 			ended_at = ?
 		WHERE status = 'executing'`,
 		interruptedExecutionError, interruptedExecutionError, formatTime(time.Now().UTC())); err != nil {
@@ -115,7 +115,7 @@ func (s *GatewayStore) RecoverInterruptedExecutions() error {
 	}
 	if _, err := s.db.Exec(`UPDATE audit_events
 		SET status = 'error',
-			error = CASE WHEN error = '' THEN ? ELSE `+gatewayAuditAppendErrorSQL(gatewayDialect())+` END,
+			error = CASE WHEN error = '' THEN ? ELSE `+gatewayAuditAppendErrorSQL()+` END,
 			ended_at = ?
 		WHERE status = 'running'`,
 		interruptedAdmissionError, interruptedAdmissionError, formatTime(time.Now().UTC())); err != nil {

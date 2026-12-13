@@ -161,9 +161,6 @@ func (s *GatewayStore) migrateCredentialVerifications() error {
 }
 
 func (s *GatewayStore) tableHasColumn(table, column string) (bool, error) {
-	if gatewayDialect() == gatewayDialectMySQL {
-		return false, gatewaySQLiteOnlyPath("tableHasColumn")
-	}
 	rows, err := s.db.Query(`PRAGMA table_info(` + table + `)`)
 	if err != nil {
 		return false, err

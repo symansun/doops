@@ -62,11 +62,13 @@ def test_gateway_release_fetches_the_ci_binary_from_release_assets():
     assert "! test -e /app/doops-gateway" in dockerfile
 
 
-def test_gateway_deploy_supports_mysql_backend_and_prunes_old_rollbacks():
+def test_gateway_deploy_supports_mongodb_backend_and_prunes_old_rollbacks():
     text = DEPLOY.read_text()
 
     assert "DOOPS_GATEWAY_STORE=" in text
     assert "DOOPS_GATEWAY_DATA_DIR=" in text
+    assert "'mongodb'" in text
+    assert "'mysql'" not in text
     assert "tail -n +6" in text
 
 

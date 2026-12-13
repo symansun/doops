@@ -136,35 +136,13 @@ func (s *GatewayStore) MutatePluginConfig(ctx context.Context, params pluginMuta
 		}, nil
 	}
 
-	dialect := s.dialect
-	if dialect == "" {
-		dialect = gatewayDialect()
-	}
-
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return resp, err
 	}
 	defer tx.Rollback()
 
-	// For MySQL, ensure the singleton config row exists inside the transaction
-	// so SELECT ... FOR UPDATE serializes concurrent first-time writers. If the
-	// revision check fails and we roll back, no row is left behind.
-	if dialect == gatewayDialectMySQL {
-		seed := gatewayUpsert{
-			insert:    "INSERT INTO platform_plugin_config (id, scenario_id, revision, updated_by, updated_at_ms) VALUES (?, ?, ?, ?, ?)",
-			target:    []string{"id"},
-			doNothing: true,
-		}
-		if _, err := tx.ExecContext(ctx, seed.render(dialect), pluginConfigRowID, defaultPluginScenarioID, 0, "", 0); err != nil {
-			return resp, err
-		}
-	}
-
 	selectSQL := `SELECT scenario_id, revision, updated_by, updated_at_ms FROM platform_plugin_config WHERE id = ?`
-	if dialect == gatewayDialectMySQL {
-		selectSQL += ` FOR UPDATE`
-	}
 
 	cfg := pluginConfigRecord{
 		ScenarioID: defaultPluginScenarioID,
@@ -220,7 +198,7 @@ func (s *GatewayStore) MutatePluginConfig(ctx context.Context, params pluginMuta
 				target: []string{"plugin_id"},
 				set:    []string{"enabled=excluded.enabled", "updated_by=excluded.updated_by", "updated_at_ms=excluded.updated_at_ms"},
 			}
-			if _, err := tx.ExecContext(ctx, upsert.render(dialect), params.PluginID, enabledInt, params.Actor, nowMs); err != nil {
+			if _, err := tx.ExecContext(ctx, gatewayUpsertSQL(upsert), params.PluginID, enabledInt, params.Actor, nowMs); err != nil {
 				return resp, err
 			}
 		} else {
@@ -241,7 +219,7 @@ func (s *GatewayStore) MutatePluginConfig(ctx context.Context, params pluginMuta
 		target: []string{"id"},
 		set:    []string{"scenario_id=excluded.scenario_id", "revision=excluded.revision", "updated_by=excluded.updated_by", "updated_at_ms=excluded.updated_at_ms"},
 	}
-	if _, err := tx.ExecContext(ctx, upsertCfg.render(dialect), pluginConfigRowID, afterScenario, nextRev, params.Actor, nowMs); err != nil {
+	if _, err := tx.ExecContext(ctx, gatewayUpsertSQL(upsertCfg), pluginConfigRowID, afterScenario, nextRev, params.Actor, nowMs); err != nil {
 		return resp, err
 	}
 

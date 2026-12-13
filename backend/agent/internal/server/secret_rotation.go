@@ -122,9 +122,8 @@ func PreviewSecretRotationAtPath(ctx context.Context, path string) (SecretRotati
 		return SecretRotationPreview{}, err
 	}
 	db.SetMaxOpenConns(1)
-	store := &GatewayStore{db: db, dbPath: path, dialect: gatewayDialectSQLite, backend: "sqlite"}
+	store := &GatewayStore{db: db, dbPath: path, backend: "sqlite"}
 	defer store.Close()
-	gatewaySetDialect(gatewayDialectSQLite)
 	return store.PreviewSecretRotation(ctx)
 }
 

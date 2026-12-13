@@ -28,14 +28,15 @@ import (
 // growth of the GatewayHub / GatewayStore God Objects.
 
 func TestArchitectureSchemaTableBudget(t *testing.T) {
-	raw, err := os.ReadFile("gateway_mysql_schema.sql")
+	schemaPath := filepath.Join("testdata", "gateway-sqlite-schema.sql")
+	raw, err := os.ReadFile(schemaPath)
 	if err != nil {
-		t.Fatalf("read gateway_mysql_schema.sql: %v", err)
+		t.Fatalf("read %s: %v", schemaPath, err)
 	}
-	re := regexp.MustCompile("(?m)^CREATE TABLE(?: IF NOT EXISTS)?\\s+`?([a-zA-Z0-9_]+)`?")
+	re := regexp.MustCompile("(?m)^CREATE TABLE(?: IF NOT EXISTS)?\\s+[\"`]?([a-zA-Z0-9_]+)[\"`]?")
 	matches := re.FindAllStringSubmatch(string(raw), -1)
 	if len(matches) == 0 {
-		t.Fatal("parsed 0 CREATE TABLE statements from gateway_mysql_schema.sql")
+		t.Fatalf("parsed 0 CREATE TABLE statements from %s", schemaPath)
 	}
 
 	// Frozen 74-table inventory classified per ARCHITECTURE_CONVERGENCE_RFC.md §3.1
@@ -94,7 +95,7 @@ func TestArchitectureSchemaTableBudget(t *testing.T) {
 		tbl := m[1]
 		actual[tbl] = true
 		if _, ok := budget[tbl]; !ok {
-			t.Errorf("unapproved new table %q in gateway_mysql_schema.sql: freeze schema growth and move observations to ObservationStore per backend/docs/design/ARCHITECTURE_CONVERGENCE_RFC.md", tbl)
+			t.Errorf("unapproved new table %q in %s: freeze schema growth and move observations to ObservationStore per backend/docs/design/ARCHITECTURE_CONVERGENCE_RFC.md", tbl, schemaPath)
 		}
 	}
 	var retiredStillListed []string
@@ -105,7 +106,7 @@ func TestArchitectureSchemaTableBudget(t *testing.T) {
 	}
 	if len(retiredStillListed) > 0 {
 		sort.Strings(retiredStillListed)
-		t.Errorf("retired table(s) %v removed from gateway_mysql_schema.sql; remove them from the budget list in architecture_guard_test.go", retiredStillListed)
+		t.Errorf("retired table(s) %v removed from %s; remove them from the budget list in architecture_guard_test.go", retiredStillListed, schemaPath)
 	}
 }
 
@@ -781,8 +782,7 @@ var tierCWriteEntryBaseline = map[string]bool{
 	// Shrunk in batch 2: runtime CSV login writers (storeMachineLogin, checkMachineLoginKey,
 	// storeMongoMachineLogin, checkMongoMachineLoginKey) were retired; only master-key
 	// rotation and offline SQL->Mongo hydration remain.
-	"secret_rotation.go:GatewayStore.commitSecretKeyMarker":                true,
-	"gateway_mongo_migration_runtime.go:hydrateMongoCredentialsCollection": true,
+	"secret_rotation.go:GatewayStore.commitSecretKeyMarker": true,
 }
 
 var (

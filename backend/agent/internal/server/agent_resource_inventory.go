@@ -205,7 +205,7 @@ func (s *GatewayStore) registerObservedResource(ctx context.Context, auth TokenA
 			return assetIssue(409, "cluster_registration_required")
 		}
 		var currentUID string
-		err = tx.QueryRowContext(ctx, `SELECT `+gatewayJSONTextScalarFor(gatewayDialect(), "json_extract(details,'$.identity')")+` FROM agent_observations WHERE cluster=? AND instance=? AND kind='cluster' AND `+gatewayKeyColumn()+`='current' AND misses=0 AND last_seen=?`, cluster, instance, seen).Scan(&currentUID)
+		err = tx.QueryRowContext(ctx, `SELECT json_extract(details,'$.identity') FROM agent_observations WHERE cluster=? AND instance=? AND kind='cluster' AND `+gatewayKeyColumn()+`='current' AND misses=0 AND last_seen=?`, cluster, instance, seen).Scan(&currentUID)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && uid != currentUID {
 			return assetIssue(409, "cluster_identity_conflict")
 		}

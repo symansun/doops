@@ -263,13 +263,13 @@ func (s *GatewayStore) FinishAudit(id int64, finish AuditFinish) error {
 		return nil
 	}
 	if !s.auditDocStoreEnabled() {
-		return finishAuditWith(gatewayRetryExecer{s.db}, id, finish)
+		return finishAuditWith(s.db, id, finish)
 	}
 	ev, dbFinish, tailRelPath, err := s.prepareAuditDocFinish(id, finish)
 	if err != nil {
 		return err
 	}
-	transitioned, err := finishAuditRow(gatewayRetryExecer{s.db}, id, dbFinish)
+	transitioned, err := finishAuditRow(s.db, id, dbFinish)
 	if err != nil {
 		if tailRelPath != "" {
 			s.removeAuditTailDoc(tailRelPath)
@@ -538,5 +538,5 @@ func credentialAuditScopeJSON(scope *CredentialGrantScope) (string, error) {
 // deleteCompletedAuditSQLFor instead of a second selector is what stops this
 // path from drifting back to the SQLite text.
 func (s *GatewayStore) DeleteAuditBefore(before time.Time) (int64, error) {
-	return execRowsAffected(s.db, deleteCompletedAuditSQLFor(s.auditPurgeDialect()), before.UTC().UnixMilli())
+	return execRowsAffected(s.db, deleteCompletedAuditSQL, before.UTC().UnixMilli())
 }

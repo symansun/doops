@@ -125,6 +125,13 @@ func OpenGatewayMongoStore(ctx context.Context, opts GatewayMongoOpenOptions) (*
 	return store, nil
 }
 
+// gatewayMongoAggregateCollections lists the 11 canonical MongoDB collections
+// owned by the Gateway control-plane store.
+var gatewayMongoAggregateCollections = map[string]struct{}{
+	"users": {}, "targets": {}, "credentials": {}, "runs": {}, "observations": {},
+	"assets": {}, "skills": {}, "executions": {}, "audit_events": {}, "outbox": {}, "system_state": {},
+}
+
 func validateGatewayMongoRuntimeCollections(names []string) error {
 	seen := make(map[string]struct{}, len(names))
 	for _, name := range names {

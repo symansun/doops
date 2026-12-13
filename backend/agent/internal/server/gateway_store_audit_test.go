@@ -16,14 +16,6 @@ import (
 // left for the batch statement, so it must survive this path.
 var completedOnlyIndexes = []int{0, 4, 5, 8, 10, 13}
 
-func openAuditDeleteParityStores(t *testing.T) map[string]*GatewayStore {
-	t.Helper()
-	return map[string]*GatewayStore{
-		"sqlite": openAuditPurgeParitySQLiteStore(t),
-		"mysql":  openAuditPurgeParityMySQLStore(t),
-	}
-}
-
 func auditDeleteSurvivors(t *testing.T, store *GatewayStore, ids []int64, indexes []int) {
 	t.Helper()
 	for _, index := range indexes {
@@ -37,134 +29,94 @@ func auditDeleteSurvivors(t *testing.T, store *GatewayStore, ids []int64, indexe
 	}
 }
 
-// TestDeleteAuditBeforeParityAcrossDialects is the store-level guard: the same
-// fixture deleted through DeleteAuditBefore must remove the same rows on SQLite
-// and on MySQL, and the active-status rows must survive on both.
-func TestDeleteAuditBeforeParityAcrossDialects(t *testing.T) {
-	stores := openAuditDeleteParityStores(t)
+func TestDeleteAuditBefore(t *testing.T) {
+	store := openAuditPurgeSQLiteStore(t)
 	cutoff := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
 	seeds, _ := auditPurgeParitySeeds(cutoff)
 
-	ids := map[string][]int64{}
-	removed := map[string][]int64{}
-	counts := map[string]int64{}
-	for name, store := range stores {
-		ids[name] = auditPurgeInsertSeeds(t, store.db, seeds, "int41-delete")
-		count, err := store.DeleteAuditBefore(cutoff)
-		if err != nil {
-			t.Fatalf("%s DeleteAuditBefore: %v", name, err)
-		}
-		counts[name] = count
-		removed[name] = auditPurgeSorted(auditPurgeRemoved(ids[name], auditPurgeAllIDs(t, store.db)))
+	ids := auditPurgeInsertSeeds(t, store.db, seeds, "int41-delete")
+	count, err := store.DeleteAuditBefore(cutoff)
+	if err != nil {
+		t.Fatalf("DeleteAuditBefore: %v", err)
 	}
+	removed := auditPurgeSorted(auditPurgeRemoved(ids, auditPurgeAllIDs(t, store.db)))
 
 	want := make([]int64, 0, len(completedOnlyIndexes))
 	for _, index := range completedOnlyIndexes {
-		want = append(want, ids["sqlite"][index])
+		want = append(want, ids[index])
 	}
 	want = auditPurgeSorted(want)
 
-	if !reflect.DeepEqual(removed["sqlite"], removed["mysql"]) {
-		t.Fatalf("one scan deleted different rows: sqlite=%v mysql=%v", removed["sqlite"], removed["mysql"])
+	if !reflect.DeepEqual(removed, want) {
+		t.Fatalf("DeleteAuditBefore deleted %v, want %v", removed, want)
 	}
-	if !reflect.DeepEqual(removed["sqlite"], want) {
-		t.Fatalf("DeleteAuditBefore deleted %v, want %v", removed["sqlite"], want)
+	if count != int64(len(want)) {
+		t.Fatalf("affected rows=%d, want %d", count, len(want))
 	}
-	if counts["sqlite"] != int64(len(want)) || counts["mysql"] != int64(len(want)) {
-		t.Fatalf("affected rows sqlite=%d mysql=%d, want %d", counts["sqlite"], counts["mysql"], len(want))
-	}
-	for name, store := range stores {
-		// 1 running, 2 outcome_unknown, 3 executing are live or unresolved.
-		auditDeleteSurvivors(t, store, ids[name], []int{1, 2, 3, 6, 7, 9, 11, 12, 14})
-	}
+	// 1 running, 2 outcome_unknown, 3 executing are live or unresolved.
+	auditDeleteSurvivors(t, store, ids, []int{1, 2, 3, 6, 7, 9, 11, 12, 14})
 }
 
-// TestAuditPurgeHTTPParityAcrossDialects drives the real HTTP entry point: an
-// admin DELETE /v1/audit?before=... through the registered mux. Both backends
-// must delete the same rows, keep the protected statuses, and report the same
-// deleted count.
-func TestAuditPurgeHTTPParityAcrossDialects(t *testing.T) {
+func TestAuditPurgeHTTP(t *testing.T) {
 	previousPause := auditPurgePause
 	auditPurgePause = func() {}
 	t.Cleanup(func() { auditPurgePause = previousPause })
 
-	stores := openAuditDeleteParityStores(t)
+	store := openAuditPurgeSQLiteStore(t)
 	cutoff := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
 	seeds, purgeIndexes := auditPurgeParitySeeds(cutoff)
 
-	type purgeRun struct {
-		ids     []int64
-		removed []int64
-		deleted int64
+	hub := NewGatewayHub(store, GatewayHubOptions{AgentLease: time.Minute, AllowOpenAgentRegistration: true})
+	defer hub.CloseTunnels()
+	mux := http.NewServeMux()
+	hub.RegisterRoutes(mux)
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	ids := auditPurgeInsertSeeds(t, store.db, seeds, "int41-http")
+	admin, err := store.CreateUser("admin")
+	if err != nil {
+		t.Fatalf("create admin: %v", err)
 	}
-	runs := map[string]purgeRun{}
-	for name, store := range stores {
-		// The handler needs only the store and the auth options. The full hub
-		// constructor also builds the edge registry, which panics on a fresh
-		// MySQL database because its bootstrap row is still owned by another
-		// in-flight change; registering the real route on a bare hub keeps this
-		// test on the HTTP path without depending on that file.
-		hub := &GatewayHub{store: store, opts: GatewayHubOptions{AgentLease: time.Minute, AllowOpenAgentRegistration: true}}
-		mux := http.NewServeMux()
-		hub.RegisterRoutes(mux)
-		server := httptest.NewServer(mux)
-
-		ids := auditPurgeInsertSeeds(t, store.db, seeds, "int41-http")
-		admin, err := store.CreateUser("admin")
-		if err != nil {
-			t.Fatalf("%s create admin: %v", name, err)
-		}
-		if err := store.SetUserAdmin(admin.ID, true); err != nil {
-			t.Fatalf("%s grant admin: %v", name, err)
-		}
-		token, err := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: admin.ID, Name: "admin"})
-		if err != nil {
-			t.Fatalf("%s create token: %v", name, err)
-		}
-
-		request, err := http.NewRequest(http.MethodDelete, server.URL+"/v1/audit?before="+url.QueryEscape(cutoff.Format(time.RFC3339Nano)), nil)
-		if err != nil {
-			t.Fatalf("%s build request: %v", name, err)
-		}
-		request.Header.Set("Authorization", "Bearer "+token.Plaintext)
-		response, err := http.DefaultClient.Do(request)
-		if err != nil {
-			t.Fatalf("%s HTTP purge: %v", name, err)
-		}
-		var payload auditPurgeResponse
-		decodeErr := json.NewDecoder(response.Body).Decode(&payload)
-		response.Body.Close()
-		server.Close()
-		if response.StatusCode != http.StatusOK {
-			t.Fatalf("%s HTTP purge status=%d, want 200", name, response.StatusCode)
-		}
-		if decodeErr != nil {
-			t.Fatalf("%s decode purge response: %v", name, decodeErr)
-		}
-
-		runs[name] = purgeRun{
-			ids:     ids,
-			removed: auditPurgeSorted(auditPurgeRemoved(ids, auditPurgeAllIDs(t, store.db))),
-			deleted: payload.Deleted,
-		}
+	if err := store.SetUserAdmin(admin.ID, true); err != nil {
+		t.Fatalf("grant admin: %v", err)
+	}
+	token, err := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: admin.ID, Name: "admin"})
+	if err != nil {
+		t.Fatalf("create token: %v", err)
 	}
 
+	request, err := http.NewRequest(http.MethodDelete, server.URL+"/v1/audit?before="+url.QueryEscape(cutoff.Format(time.RFC3339Nano)), nil)
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	request.Header.Set("Authorization", "Bearer "+token.Plaintext)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatalf("HTTP purge: %v", err)
+	}
+	var payload auditPurgeResponse
+	decodeErr := json.NewDecoder(response.Body).Decode(&payload)
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("HTTP purge status=%d, want 200", response.StatusCode)
+	}
+	if decodeErr != nil {
+		t.Fatalf("decode purge response: %v", decodeErr)
+	}
+
+	removed := auditPurgeSorted(auditPurgeRemoved(ids, auditPurgeAllIDs(t, store.db)))
 	want := make([]int64, 0, len(purgeIndexes))
 	for _, index := range purgeIndexes {
-		want = append(want, runs["sqlite"].ids[index])
+		want = append(want, ids[index])
 	}
 	want = auditPurgeSorted(want)
 
-	if !reflect.DeepEqual(runs["sqlite"].removed, runs["mysql"].removed) {
-		t.Fatalf("one batch deleted different rows: sqlite=%v mysql=%v", runs["sqlite"].removed, runs["mysql"].removed)
+	if !reflect.DeepEqual(removed, want) {
+		t.Fatalf("HTTP purge deleted %v, want %v", removed, want)
 	}
-	if !reflect.DeepEqual(runs["sqlite"].removed, want) {
-		t.Fatalf("HTTP purge deleted %v, want %v", runs["sqlite"].removed, want)
+	if payload.Deleted != int64(len(want)) {
+		t.Fatalf("HTTP purge count=%d, want %d", payload.Deleted, len(want))
 	}
-	if runs["sqlite"].deleted != runs["mysql"].deleted || runs["mysql"].deleted != int64(len(want)) {
-		t.Fatalf("HTTP purge counts sqlite=%d mysql=%d, want %d", runs["sqlite"].deleted, runs["mysql"].deleted, len(want))
-	}
-	for name, store := range stores {
-		auditDeleteSurvivors(t, store, runs[name].ids, []int{1, 2, 3, 6, 7, 9, 11, 12})
-	}
+	auditDeleteSurvivors(t, store, ids, []int{1, 2, 3, 6, 7, 9, 11, 12})
 }

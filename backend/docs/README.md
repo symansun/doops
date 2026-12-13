@@ -14,7 +14,7 @@ Web 控制台内置的文档中心（`/docs`）直接渲染本目录的现行文
 | **新用户与运维（首次必读）** | [DoOps 用户手册](USER_MANUAL.md) → [Web 控制台指南](DOOPS_WEBUI.md) → [受管凭据资源](CREDENTIAL_RESOURCES.md) |
 | **开发者（5 分钟接入）** | [DoOps 用户手册](USER_MANUAL.md) → [集群接入指南](CLUSTER_INSTALL_GUIDE.md) → [CLI 使用指南](DOOPS_USAGE_GUIDE.md) → [自然语言业务发布](NATURAL_LANGUAGE_DEPLOYMENT.md) |
 | **后端 / DBA（数据治理）** | [统一运维工作台](UNIFIED_OPERATIONS_WORKBENCH.md) → [DoSql 引擎规范](design/DOSQL_ENGINE_SPEC.md) → [受管凭据资源](CREDENTIAL_RESOURCES.md) |
-| **平台管理员（部署与纳管）** | [构建与部署 SOP](BUILD_DEPLOY_SOP.md) → [配置文件与环境变量参考](CONFIGURATION.md) → [Gateway 隧道与生命周期](DOOPS_GATEWAY_TUNNEL.md) → [Gateway MySQL 运维手册](GATEWAY_MYSQL_OPERATIONS.md) |
+| **平台管理员（部署与纳管）** | [构建与部署 SOP](BUILD_DEPLOY_SOP.md) → [配置文件与环境变量参考](CONFIGURATION.md) → [Gateway 隧道与生命周期](DOOPS_GATEWAY_TUNNEL.md) |
 | **安全与架构审查** | [受管凭据资源](CREDENTIAL_RESOURCES.md) → [Agent 双层命令过滤](design/COMMAND_FILTER.md) → [运行时超时与限额](RUNTIME_LIMITS.md) |
 | **巡检与扩展开发** | [能力包巡检规范](design/SKILL_FIRST_INSPECTION_SPEC.md) → [业务能力包编写与集成](SKILL_INTEGRATION_GUIDE.md) → [出站 Webhook 通知](design/DOOPS_WEBHOOKS.md) |
 
@@ -66,8 +66,6 @@ Web 控制台内置的文档中心（`/docs`）直接渲染本目录的现行文
 | [宿主机采样与机器详情](MACHINE_SAMPLING.md) | 只读宿主采样服务部署、`machine-id` 指纹核验与机器详情绑定 | 运维手册 |
 | [机器详情的宿主试采](MACHINE_DIAGNOSTICS.md) | 宿主诊断绑定、区间 CPU/内存计算口径与只读挂载兼容说明 | 运维手册 |
 | [构建与部署 SOP](BUILD_DEPLOY_SOP.md) | CLI、Gateway、Agent 与 Web 的不可变镜像构建、发布与回滚流程 | 强制 SOP |
-| [Gateway MySQL 后端运维手册](GATEWAY_MYSQL_OPERATIONS.md) | MySQL 8.4 存储后端开启、启动门禁、`store mysql-copy` 割接与备份回退 | 运维手册 |
-| [Gateway MySQL 迁移方案](GATEWAY_MYSQL_MIGRATION_PLAN.md) | 离线 schema、数据搬运器与运行期 SQL 方言审计计划 | 迁移参考 |
 | [综合感知运营与巡检用户手册](DOOPS_ACCEPTANCE_USER_MANUAL.md) | 特定项目历史验收演示参考（菜单已演进，日常通用操作请见 [DoOps 用户手册](USER_MANUAL.md)） | 历史验收参考 |
 
 ### 五、草案与演进中设计

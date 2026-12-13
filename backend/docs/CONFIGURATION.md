@@ -33,11 +33,10 @@
 
 | 变量 | 必填 | 默认值 | 合法取值 / 格式 | 说明与失败行为 |
 | --- | --- | --- | --- | --- |
-| `DOOPS_GATEWAY_STORE` | 否 | `sqlite` | `sqlite` \| `mysql` | 选择 Gateway 控制面存储引擎。未设置时默认 `sqlite`（路径由 `-db` 指定，默认 `/var/lib/doops-gateway/gateway.db`）；MongoDB 尚未实现，填写 `mongodb` 或其它值启动直接报错 `gateway_store_invalid`，绝不静默回退。MongoDB 迁移边界见 [Gateway MongoDB migration plan](GATEWAY_MONGODB_MIGRATION_PLAN.md)。 |
-| `DOOPS_GATEWAY_MYSQL_DSN` | MySQL 必填 | 空 | Go `go-sql-driver/mysql` DSN，如 `user:pass@tcp(db.example.com:3306)/doops?parseTime=true` | 当 `DOOPS_GATEWAY_STORE=mysql`、以及执行 `store mysql-copy` / `store mongo-migrate` / `audit-scrub` / `audit export` / `store backup` 时必须配置。缺失或格式错误时 fail-closed 拒绝启动，口令不会写入日志。 |
-| `DOOPS_GATEWAY_DATA_DIR` | 否 | `/var/lib/doops-gateway` | 绝对路径目录（启动会自动创建 `skills/` 与 `artifacts/`，`0700`） | **仅在 `DOOPS_GATEWAY_STORE=mysql` 时生效**，保存落盘的 Skill 包、File-First 巡检产物及文件化审计目录（SQLite 模式自动沿用 `-db` 所在目录）。相对路径报 `gateway_data_dir_invalid`，目录不可写报 `gateway_data_dir_unwritable` 并拒绝启动。 |
-| `DOOPS_GATEWAY_MONGODB_URI` | 迁移命令必填 | 空 | TLS-enabled MongoDB URI | `store mongo-preflight` 与 `store mongo-migrate` 使用。URI 不进入命令参数或输出，缺失、TLS 未启用、副本集不可用或事务能力缺失时 fail-closed。 |
-| `DOOPS_GATEWAY_MONGODB_DATABASE` | 迁移命令必填 | 空 | MongoDB 数据库名 | 必须与 `store mongo-preflight -confirm-database` 或 `store mongo-migrate -confirm-destination-database` 完全一致，目标数据库必须为空。 |
+| `DOOPS_GATEWAY_STORE` | 否 | `sqlite` | `sqlite` \| `mongodb` | 选择 Gateway 控制面存储引擎。未设置时默认 `sqlite`（路径由 `-db` 指定，默认 `/var/lib/doops-gateway/gateway.db`）；生产环境统一使用 `mongodb`。填写 `mysql` 或其它未支持值时启动直接报错 `gateway_store_invalid`，绝不静默回退。 |
+| `DOOPS_GATEWAY_DATA_DIR` | 否 | `/var/lib/doops-gateway` | 绝对路径目录（启动会自动创建 `skills/` 与 `artifacts/`，`0700`） | **仅在 `DOOPS_GATEWAY_STORE=mongodb` 时生效**，保存落盘的 Skill 包、File-First 巡检产物及文件化审计目录（SQLite 模式自动沿用 `-db` 所在目录）。相对路径报 `gateway_data_dir_invalid`，目录不可写报 `gateway_data_dir_unwritable` 并拒绝启动。 |
+| `DOOPS_GATEWAY_MONGODB_URI` | MongoDB 必填 | 空 | MongoDB 副本集连接 URI（推荐启用 TLS） | 当 `DOOPS_GATEWAY_STORE=mongodb` 以及执行 `store mongo-preflight` 时必填。URI 不进入命令参数或输出，缺失、格式错误或副本集/事务能力不可用时 fail-closed。 |
+| `DOOPS_GATEWAY_MONGODB_DATABASE` | MongoDB 必填 | 空 | MongoDB 数据库名 | 当 `DOOPS_GATEWAY_STORE=mongodb` 时作为控制面目标库；执行 `store mongo-preflight -confirm-database` 时必须与之完全一致且目标库为空。 |
 | `DOOPS_AUDIT_STORAGE` | 否 | `db` | `db` \| `file` | 控制审计大正文存储方式：`db` 全量内联存在数据库；`file` 开启 File-First 审计文档存储（普通操作 `tail` 写入 `<dataDir>/audit/docs/YYYY-MM-DD/`、终态记录追加到 `<dataDir>/audit/records/YYYY-MM-DD.jsonl`，热库仅存轻量指针，支持热库清理后无缝回读）。非法值报 `gateway_audit_storage_invalid`、目录不可写报 `gateway_audit_doc_dir_unwritable` 并拒绝启动。 |
 
 ### 2.2 受管凭据加密主密钥与轮换
@@ -127,7 +126,6 @@
 | `DOOPS_EXECUTION_RESUME_WAIT_MAX` | `5s` | 单次 `GET /v1/executions/<id>?wait_ms=N` 长轮询阻塞硬顶 |
 | `DOOPS_EXECUTION_RESUME_TTL` | `30m` | Gateway 侧终态执行记录可寻址保留时长 |
 | `DOOPS_CREDENTIAL_DELIVERY_TIMEOUT` | `3m` | Agent 连入后模型与镜像仓库凭据投递等待上限 |
-| `DOOPS_MYSQL_CONNECT_TIMEOUT` | `8s` | MySQL 拨号与 Ping 连接超时 |
 | `DOOPS_MONITOR_TICK` | `15s` | 定时巡检计划扫描周期（`-monitor-tick` 默认值；flag 传 `0` 禁用） |
 | `DOOPS_MONITOR_RETENTION_MIN_INTERVAL` | `15m` | 巡检产物自动清理触发节流间隔 |
 | `DOOPS_AUDIT_RETENTION_INTERVAL` | `6h` | 审计保留清理巡检周期（保留天数由 `-audit-retention` 决定） |

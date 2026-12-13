@@ -28,9 +28,9 @@ func (s *GatewayStore) GrantUser(userID string, grant ScopeGrant) error {
 }
 
 // targetGrantPredicate accepts SQL fragments. Request values are bound to placeholders.
-func targetGrantPredicate(dialect gatewaySQLDialect, grantAlias, cluster, instance string) string {
-	return gatewayIdentityTextFor(dialect, grantAlias+".cluster") + " IN ('*'," + cluster + ") AND " +
-		gatewayIdentityTextFor(dialect, grantAlias+".instance") + " IN ('*'," + instance + ")"
+func targetGrantPredicate(grantAlias, cluster, instance string) string {
+	return grantAlias + ".cluster IN ('*'," + cluster + ") AND " +
+		grantAlias + ".instance IN ('*'," + instance + ")"
 }
 
 // UserCanUseTarget is the only target authorization check. Platform admins can
@@ -47,7 +47,7 @@ func (s *GatewayStore) UserCanUseTarget(userID, cluster, instance string) bool {
 	}
 	var n int
 	err := s.readDB().QueryRow(`SELECT COUNT(1) FROM grants g JOIN users u ON u.id = g.user_id
-		WHERE g.user_id = ? AND u.disabled = 0 AND `+targetGrantPredicate(s.dialect, "g", "?", "?"),
+		WHERE g.user_id = ? AND u.disabled = 0 AND `+targetGrantPredicate("g", "?", "?"),
 		userID, cluster, instance).Scan(&n)
 	return err == nil && n > 0
 }

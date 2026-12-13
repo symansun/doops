@@ -286,48 +286,4 @@ func TestExecutionCancelAfterClientDisconnect(t *testing.T) {
 	}
 }
 
-// TestExecutionRecordsRoundTripOnMySQL is the same persistence contract on the
-// native MySQL backend: the frozen DDL, the upsert and the restore query all run
-// against a real MySQL 8.4 when the operator supplies one.
-func TestExecutionRecordsRoundTripOnMySQL(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skip the MySQL round trip in -short")
-	}
-	store := openGatewayMySQLCredentialE2EStore(t)
-	now := time.Now()
-	first := newExecutionRegistry(time.Minute)
-	if err := first.restore(store, now); err != nil {
-		t.Fatalf("restore on an empty MySQL store: %v", err)
-	}
-	if _, created := first.begin("exec-mysql-done", "doops_shell", executionResumeCluster, executionResumeInstance, "op-mysql"); !created {
-		t.Fatalf("MySQL already knows exec-mysql-done")
-	}
-	first.finish("exec-mysql-done", executionStatusSucceeded, "", executionSucceededTerminal(4, "mysql"))
-	if _, created := first.begin("exec-mysql-running", "doops_shell", executionResumeCluster, executionResumeInstance, "op-mysql"); !created {
-		t.Fatalf("MySQL already knows exec-mysql-running")
-	}
-
-	second := newExecutionRegistry(time.Minute)
-	if err := second.restore(store, time.Now()); err != nil {
-		t.Fatalf("restore from MySQL: %v", err)
-	}
-	done, ok := second.get("exec-mysql-done")
-	if !ok || done.status != executionStatusSucceeded {
-		t.Fatalf("exec-mysql-done after reopen on MySQL: %+v (ok=%v)", done, ok)
-	}
-	if len(done.terminal) == 0 {
-		t.Fatalf("the MySQL round trip dropped the terminal payload")
-	}
-	running, ok := second.get("exec-mysql-running")
-	if !ok || running.status != executionStatusFailed {
-		t.Fatalf("a running record must restore as failed on MySQL: %+v (ok=%v)", running, ok)
-	}
-	if !strings.Contains(running.errText, errExecutionResultUnavailable.Error()) {
-		t.Fatalf("restored running record error = %q, want the %s category", running.errText, errExecutionResultUnavailable)
-	}
-	if err := store.purgeExecutionRecords(time.Now().Add(3 * time.Minute)); err != nil {
-		t.Fatalf("purge expired MySQL execution records: %v", err)
-	}
-}
-
 var _ = os.Getenv

@@ -16,7 +16,7 @@ import (
 
 func (s *GatewayStore) tableExists(ctx context.Context, name string) bool {
 	var ok bool
-	_ = s.db.QueryRowContext(ctx, gatewayTableExistsSQL(gatewayDialect()), name).Scan(&ok)
+	_ = s.db.QueryRowContext(ctx, gatewayTableExistsSQL(), name).Scan(&ok)
 	return ok
 }
 
@@ -400,14 +400,14 @@ func (s *GatewayStore) PersistMonitorRunResults(
 	// Optionally bridge granular series into asset_monitor_series / asset_monitor_samples when migrated.
 	bridged := 0
 	var hasAssetMonitor bool
-	_ = tx.QueryRowContext(ctx, gatewayTableExistsSQL(gatewayDialect()), "asset_monitor_series").Scan(&hasAssetMonitor)
+	_ = tx.QueryRowContext(ctx, gatewayTableExistsSQL(), "asset_monitor_series").Scan(&hasAssetMonitor)
 	// Items carry their own artifact JSON; merge explicit series_points first
 	// and then derived physical metrics (vm-host, container, k8s node, app probe)
 	// so every Skill-First run feeds Agent Monitor curves & threshold rules uniformly.
 	merged := append([]monitorSeriesBridgeEntry(nil), seriesPoints...)
 	if hasAssetMonitor {
 		var hasMachines bool
-		_ = tx.QueryRowContext(ctx, gatewayTableExistsSQL(gatewayDialect()), "inventory_machines").Scan(&hasMachines)
+		_ = tx.QueryRowContext(ctx, gatewayTableExistsSQL(), "inventory_machines").Scan(&hasMachines)
 		hostAssetCache := make(map[string]string, len(items))
 		resolveTargetHostAsset := func(cluster, instance string) string {
 			k := tunnelKey(cluster, instance)
@@ -631,14 +631,14 @@ func (s *GatewayStore) ListMonitorRunsFiltered(ctx context.Context, auth TokenAu
 	if filter.Cluster != "" && filter.Instance != "" {
 		where = append(where, `EXISTS(
 			SELECT 1 FROM monitor_run_items ti
-			WHERE ti.run_id=r.id AND `+gatewayIdentityTextFor(s.dialect, "ti.cluster")+`=? AND `+gatewayIdentityTextFor(s.dialect, "ti.instance")+`=?
+			WHERE ti.run_id=r.id AND ti.cluster=? AND ti.instance=?
 		)`)
 		args = append(args, filter.Cluster, filter.Instance)
 	}
 	if !isAdmin {
 		where = append(where, `(r.triggered_by=? OR EXISTS(
 			SELECT 1 FROM monitor_run_items i JOIN grants g ON g.user_id=?
-			WHERE i.run_id=r.id AND `+targetGrantPredicate(s.dialect, "g", "i.cluster", "i.instance")+`
+			WHERE i.run_id=r.id AND `+targetGrantPredicate("g", "i.cluster", "i.instance")+`
 		))`)
 		args = append(args, auth.UserID, auth.UserID)
 	}
@@ -707,7 +707,7 @@ func (s *GatewayStore) filterVisibleMonitorSchedules(auth TokenAuth, isAdmin boo
 	if hasAnyGrant {
 		var dummy int
 		if err := s.db.QueryRow(`SELECT 1 FROM inventory_machines m
-			JOIN grants g ON g.user_id=? AND `+targetGrantPredicate(s.dialect, "g", "m.cluster", "m.instance")+`
+			JOIN grants g ON g.user_id=? AND `+targetGrantPredicate("g", "m.cluster", "m.instance")+`
 			WHERE m.active=1 LIMIT 1`, auth.UserID).Scan(&dummy); err == nil {
 			hasGrantedSSHMachine = true
 		}
@@ -765,7 +765,7 @@ func (s *GatewayStore) filterVisibleMonitorSchedules(auth TokenAuth, isAdmin boo
 		if sc.LastRunID != "" {
 			itemRows, itemErr := s.db.Query(`SELECT i.cluster, i.instance, i.status, i.checks_json
 				FROM monitor_run_items i
-				WHERE i.run_id=? AND EXISTS(SELECT 1 FROM grants g WHERE g.user_id=? AND `+targetGrantPredicate(s.dialect, "g", "i.cluster", "i.instance")+`)
+				WHERE i.run_id=? AND EXISTS(SELECT 1 FROM grants g WHERE g.user_id=? AND `+targetGrantPredicate("g", "i.cluster", "i.instance")+`)
 				ORDER BY i.id ASC`, sc.LastRunID, auth.UserID)
 			if itemErr != nil {
 				sc.LastRunID = ""
@@ -966,7 +966,7 @@ func (s *GatewayStore) projectMonitorRunsForTenant(ctx context.Context, auth Tok
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT i.run_id, i.cluster, i.instance, i.status, i.checks_json
 		FROM monitor_run_items i
-		WHERE EXISTS(SELECT 1 FROM grants g WHERE g.user_id=? AND `+targetGrantPredicate(s.dialect, "g", "i.cluster", "i.instance")+`)
+		WHERE EXISTS(SELECT 1 FROM grants g WHERE g.user_id=? AND `+targetGrantPredicate("g", "i.cluster", "i.instance")+`)
 		  AND i.run_id IN (`+strings.Join(placeholders, ",")+`)
 		ORDER BY i.id ASC`, args...)
 	if err != nil {
@@ -1041,7 +1041,7 @@ func (s *GatewayStore) GetMonitorRunDetail(ctx context.Context, auth TokenAuth, 
 		FROM monitor_run_items i WHERE i.run_id=?`
 	args := []any{runID}
 	if !isAdmin {
-		query += ` AND EXISTS(SELECT 1 FROM grants g WHERE g.user_id=? AND ` + targetGrantPredicate(s.dialect, "g", "i.cluster", "i.instance") + `)`
+		query += ` AND EXISTS(SELECT 1 FROM grants g WHERE g.user_id=? AND ` + targetGrantPredicate("g", "i.cluster", "i.instance") + `)`
 		args = append(args, auth.UserID)
 	}
 	query += ` ORDER BY i.id ASC`
@@ -1200,7 +1200,7 @@ func (s *GatewayStore) CountMonitorRuns(ctx context.Context, auth TokenAuth, isA
 	}
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM monitor_runs r WHERE (r.triggered_by=? OR EXISTS(
 		SELECT 1 FROM monitor_run_items i JOIN grants g ON g.user_id=?
-		WHERE i.run_id=r.id AND `+targetGrantPredicate(s.dialect, "g", "i.cluster", "i.instance")+`
+		WHERE i.run_id=r.id AND `+targetGrantPredicate("g", "i.cluster", "i.instance")+`
 	))`, auth.UserID, auth.UserID).Scan(&count)
 	return count, err
 }

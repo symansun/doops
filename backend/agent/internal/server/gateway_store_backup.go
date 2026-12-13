@@ -73,23 +73,23 @@ func RunGatewayStoreBackup(ctx context.Context, opts GatewayStoreBackupOptions, 
 	}
 	outputDir := strings.TrimSpace(opts.OutputDir)
 	if outputDir == "" {
-		return GatewayMySQLCopyExitUsage, errors.New("store_backup_output_required: -output-dir is required")
+		return GatewayStoreExitUsage, errors.New("store_backup_output_required: -output-dir is required")
 	}
 	if opts.KeepCOSDays < 0 {
-		return GatewayMySQLCopyExitUsage, errors.New("store_backup_keep_cos_invalid: -keep-cos-days must be >= 0")
+		return GatewayStoreExitUsage, errors.New("store_backup_keep_cos_invalid: -keep-cos-days must be >= 0")
 	}
 	cosPrefix, err := cleanCOSBackupPrefix(opts.COSPrefix)
 	if err != nil {
-		return GatewayMySQLCopyExitUsage, err
+		return GatewayStoreExitUsage, err
 	}
 	if opts.KeepLocal < 0 {
-		return GatewayMySQLCopyExitUsage, errors.New("store_backup_keep_local_invalid: KeepLocal must be >= 0")
+		return GatewayStoreExitUsage, errors.New("store_backup_keep_local_invalid: KeepLocal must be >= 0")
 	}
 	if opts.DeleteLocalAfterUpload && cosPrefix == "" {
-		return GatewayMySQLCopyExitUsage, errors.New("store_backup_keep_local_unsafe: -keep-local=0 requires -cos-prefix so the backup is not discarded without remote storage")
+		return GatewayStoreExitUsage, errors.New("store_backup_keep_local_unsafe: -keep-local=0 requires -cos-prefix so the backup is not discarded without remote storage")
 	}
 	if opts.KeepCOSDays > 0 && cosPrefix == "" {
-		return GatewayMySQLCopyExitUsage, errors.New("store_backup_keep_cos_requires_prefix: -keep-cos-days requires -cos-prefix")
+		return GatewayStoreExitUsage, errors.New("store_backup_keep_cos_requires_prefix: -keep-cos-days requires -cos-prefix")
 	}
 
 	excluded := make(map[string]bool, len(opts.ExcludeTables))
@@ -106,7 +106,7 @@ func RunGatewayStoreBackup(ctx context.Context, opts GatewayStoreBackupOptions, 
 
 	store, err := OpenGatewayStore(opts.DBPath)
 	if err != nil {
-		return GatewayMySQLCopyExitRuntime, err
+		return GatewayStoreExitRuntime, err
 	}
 	defer store.Close()
 
@@ -115,17 +115,17 @@ func RunGatewayStoreBackup(ctx context.Context, opts GatewayStoreBackupOptions, 
 	dateDir := nowUTC.Format("2006-01-02")
 
 	if err := os.MkdirAll(outputDir, 0700); err != nil {
-		return GatewayMySQLCopyExitRuntime, fmt.Errorf("store_backup_mkdir_failed: %w", err)
+		return GatewayStoreExitRuntime, fmt.Errorf("store_backup_mkdir_failed: %w", err)
 	}
 	bundleDir := filepath.Join(outputDir, "gateway-backup-"+stamp)
 	if err := os.MkdirAll(bundleDir, 0700); err != nil {
-		return GatewayMySQLCopyExitRuntime, fmt.Errorf("store_backup_bundle_mkdir_failed: %w", err)
+		return GatewayStoreExitRuntime, fmt.Errorf("store_backup_bundle_mkdir_failed: %w", err)
 	}
 
 	dbArchivePath := filepath.Join(bundleDir, "db-tables-"+stamp+".tar.gz")
 	dbArchiveInfo, tables, totalRows, err := backupStoreTablesTarGz(ctx, store, dbArchivePath, excluded)
 	if err != nil {
-		return GatewayMySQLCopyExitRuntime, err
+		return GatewayStoreExitRuntime, err
 	}
 	fmt.Fprintf(out, "db_backup: backend=%s tables=%d rows=%d bytes=%d sha256=%s file=%s\n",
 		store.StoreBackend(), len(tables), totalRows, dbArchiveInfo.Bytes, dbArchiveInfo.SHA256, dbArchivePath)
@@ -136,7 +136,7 @@ func RunGatewayStoreBackup(ctx context.Context, opts GatewayStoreBackupOptions, 
 		dataArchivePath = filepath.Join(bundleDir, "data-dir-"+stamp+".tar.gz")
 		summary, err := archiveGatewayDataDir(store.StoreDataDir(), dataArchivePath)
 		if err != nil {
-			return GatewayMySQLCopyExitRuntime, err
+			return GatewayStoreExitRuntime, err
 		}
 		dataDirSummary = &summary
 		fmt.Fprintf(out, "data_dir_backup: files=%d bytes=%d sha256=%s file=%s\n",
@@ -158,19 +158,19 @@ func RunGatewayStoreBackup(ctx context.Context, opts GatewayStoreBackupOptions, 
 	if cosPrefix != "" {
 		cosStore, err = openCOSBackupStoreFunc(ctx)
 		if err != nil {
-			return GatewayMySQLCopyExitRuntime, fmt.Errorf("store_backup_cos_open_failed: %w", err)
+			return GatewayStoreExitRuntime, fmt.Errorf("store_backup_cos_open_failed: %w", err)
 		}
 		remoteBase := cosPrefix + "/" + dateDir + "/" + stamp
 		dbKey := remoteBase + "/" + filepath.Base(dbArchivePath)
 		if _, err := cosStore.UploadFile(ctx, dbKey, "application/gzip", dbArchivePath); err != nil {
-			return GatewayMySQLCopyExitRuntime, err
+			return GatewayStoreExitRuntime, err
 		}
 		uploadedKeys[dbKey] = true
 		manifest.DBArchive.COSKey = dbKey
 
 		dbSHAKey := dbKey + ".sha256"
 		if _, err := cosStore.UploadFile(ctx, dbSHAKey, "text/plain; charset=utf-8", dbArchivePath+".sha256"); err != nil {
-			return GatewayMySQLCopyExitRuntime, err
+			return GatewayStoreExitRuntime, err
 		}
 		uploadedKeys[dbSHAKey] = true
 		fmt.Fprintf(out, "cos_uploaded: bucket=%s key=%s bytes=%d verified=yes\n", cosStore.BucketName(), dbKey, dbArchiveInfo.Bytes)
@@ -178,14 +178,14 @@ func RunGatewayStoreBackup(ctx context.Context, opts GatewayStoreBackupOptions, 
 		if dataDirSummary != nil {
 			ddKey := remoteBase + "/" + filepath.Base(dataArchivePath)
 			if _, err := cosStore.UploadFile(ctx, ddKey, "application/gzip", dataArchivePath); err != nil {
-				return GatewayMySQLCopyExitRuntime, err
+				return GatewayStoreExitRuntime, err
 			}
 			uploadedKeys[ddKey] = true
 			manifest.DataDir.COSKey = ddKey
 
 			ddSHAKey := ddKey + ".sha256"
 			if _, err := cosStore.UploadFile(ctx, ddSHAKey, "text/plain; charset=utf-8", dataArchivePath+".sha256"); err != nil {
-				return GatewayMySQLCopyExitRuntime, err
+				return GatewayStoreExitRuntime, err
 			}
 			uploadedKeys[ddSHAKey] = true
 			fmt.Fprintf(out, "cos_uploaded: bucket=%s key=%s bytes=%d verified=yes\n", cosStore.BucketName(), ddKey, dataDirSummary.Bytes)
@@ -194,12 +194,12 @@ func RunGatewayStoreBackup(ctx context.Context, opts GatewayStoreBackupOptions, 
 
 	manifestPath := filepath.Join(bundleDir, "manifest.json")
 	if err := writeJSONFileAtomic0600(manifestPath, manifest); err != nil {
-		return GatewayMySQLCopyExitRuntime, fmt.Errorf("store_backup_manifest_failed: %w", err)
+		return GatewayStoreExitRuntime, fmt.Errorf("store_backup_manifest_failed: %w", err)
 	}
 	if cosStore != nil {
 		manifestKey := cosPrefix + "/" + dateDir + "/" + stamp + "/manifest.json"
 		if _, err := cosStore.UploadFile(ctx, manifestKey, "application/json", manifestPath); err != nil {
-			return GatewayMySQLCopyExitRuntime, err
+			return GatewayStoreExitRuntime, err
 		}
 		uploadedKeys[manifestKey] = true
 	}
@@ -211,7 +211,7 @@ func RunGatewayStoreBackup(ctx context.Context, opts GatewayStoreBackupOptions, 
 		}
 		removed, err := pruneLocalBackupEntries(outputDir, "gateway-backup-", keep)
 		if err != nil {
-			return GatewayMySQLCopyExitRuntime, fmt.Errorf("store_backup_prune_local_failed: %w", err)
+			return GatewayStoreExitRuntime, fmt.Errorf("store_backup_prune_local_failed: %w", err)
 		}
 		if removed > 0 {
 			fmt.Fprintf(out, "local_pruned: removed=%d keep=%d\n", removed, keep)
@@ -221,29 +221,25 @@ func RunGatewayStoreBackup(ctx context.Context, opts GatewayStoreBackupOptions, 
 		pruneCutoff := nowUTC.Add(-time.Duration(opts.KeepCOSDays) * 24 * time.Hour)
 		removed, err := pruneCOSBackupObjects(ctx, cosStore, cosPrefix, pruneCutoff, uploadedKeys)
 		if err != nil {
-			return GatewayMySQLCopyExitRuntime, fmt.Errorf("store_backup_prune_cos_failed: %w", err)
+			return GatewayStoreExitRuntime, fmt.Errorf("store_backup_prune_cos_failed: %w", err)
 		}
 		if removed > 0 {
 			fmt.Fprintf(out, "cos_pruned: removed=%d keep_days=%d\n", removed, opts.KeepCOSDays)
 		}
 	}
 
-	return GatewayMySQLCopyExitOK, nil
+	return GatewayStoreExitOK, nil
 }
 
 func backupStoreTablesTarGz(ctx context.Context, store *GatewayStore, destPath string, excluded map[string]bool) (storeBackupArchiveInfo, []storeBackupTableSummary, int64, error) {
-	dialect := store.auditPurgeDialect()
 	db := store.readDB()
 
-	tableNames, err := listGatewayBaseTables(ctx, db, dialect)
+	tableNames, err := listGatewayBaseTables(ctx, db)
 	if err != nil {
 		return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_list_tables_failed: %w", err)
 	}
 
 	txOpts := &sql.TxOptions{ReadOnly: true}
-	if dialect == gatewayDialectMySQL {
-		txOpts.Isolation = sql.LevelRepeatableRead
-	}
 	tx, err := db.BeginTx(ctx, txOpts)
 	if err != nil {
 		return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_tx_failed: %w", err)
@@ -273,17 +269,13 @@ func backupStoreTablesTarGz(ctx context.Context, store *GatewayStore, destPath s
 		if excluded[table] {
 			continue
 		}
-		cols, err := tableColumnNamesTx(ctx, tx, dialect, table)
+		cols, err := tableColumnNamesTx(ctx, tx, table)
 		if err != nil {
 			cleanupTmp()
 			return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_columns_failed: table=%s: %w", table, err)
 		}
 		if len(cols) == 0 {
 			continue
-		}
-		quotedCols := make([]string, len(cols))
-		for i, c := range cols {
-			quotedCols[i] = gatewayIdentifierFor(dialect, c)
 		}
 
 		// Stream the table to a temporary file first so tar header gets exact size
@@ -298,7 +290,7 @@ func backupStoreTablesTarGz(ctx context.Context, store *GatewayStore, destPath s
 		tableCW := &countingWriter{w: io.MultiWriter(tableTmp, tableHasher)}
 		tableBW := bufio.NewWriterSize(tableCW, 128<<10)
 
-		query := fmt.Sprintf("SELECT %s FROM %s", strings.Join(quotedCols, ", "), gatewayIdentifierFor(dialect, table))
+		query := fmt.Sprintf("SELECT %s FROM %s", strings.Join(cols, ", "), table)
 		rows, err := tx.QueryContext(ctx, query)
 		if err != nil {
 			_ = tableTmp.Close()
@@ -432,8 +424,8 @@ func backupStoreTablesTarGz(ctx context.Context, store *GatewayStore, destPath s
 	}, summaries, totalRows, nil
 }
 
-func listGatewayBaseTables(ctx context.Context, db *sql.DB, dialect gatewaySQLDialect) ([]string, error) {
-	rows, err := db.QueryContext(ctx, gatewayListBaseTablesSQLFor(dialect))
+func listGatewayBaseTables(ctx context.Context, db *sql.DB) ([]string, error) {
+	rows, err := db.QueryContext(ctx, gatewayListBaseTablesSQL())
 	if err != nil {
 		return nil, err
 	}
@@ -449,24 +441,13 @@ func listGatewayBaseTables(ctx context.Context, db *sql.DB, dialect gatewaySQLDi
 	return names, rows.Err()
 }
 
-func tableColumnNamesTx(ctx context.Context, tx *sql.Tx, dialect gatewaySQLDialect, table string) ([]string, error) {
-	query, args := gatewayTableColumnsSQLFor(dialect, table)
-	rows, err := tx.QueryContext(ctx, query, args...)
+func tableColumnNamesTx(ctx context.Context, tx *sql.Tx, table string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, gatewayTableColumnsSQL(table))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var cols []string
-	if dialect == gatewayDialectMySQL {
-		for rows.Next() {
-			var name string
-			if err := rows.Scan(&name); err != nil {
-				return nil, err
-			}
-			cols = append(cols, name)
-		}
-		return cols, rows.Err()
-	}
 	for rows.Next() {
 		var cid int
 		var name, colType string

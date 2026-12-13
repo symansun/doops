@@ -75,7 +75,7 @@ func (s *GatewayStore) RecordCredentialMaterializationIntent(
 		return CredentialMaterializationRecord{}, err
 	}
 	var prior credentialMaterializationPrior
-	err = tx.QueryRow(credentialMaterializationPriorSQLFor(gatewayDialect()),
+	err = tx.QueryRow(credentialMaterializationPriorSQL(),
 		record.VersionID, record.GrantID, record.Use, record.ContextKey,
 	).Scan(&prior.status, &prior.errorCategory, &prior.requestJSON, &prior.evidenceJSON)
 	switch {
@@ -84,7 +84,7 @@ func (s *GatewayStore) RecordCredentialMaterializationIntent(
 	case !errors.Is(err, sql.ErrNoRows):
 		return CredentialMaterializationRecord{}, err
 	}
-	if _, err := tx.Exec(credentialMaterializationIntentUpsertFor(gatewayDialect()).render(gatewayDialect()),
+	if _, err := tx.Exec(gatewayUpsertSQL(credentialMaterializationIntentUpsert()),
 		record.ID, record.CredentialID, record.VersionID, record.GrantID, record.Use,
 		record.ContextKey, string(requestJSON), formatTime(now), formatTime(now)); err != nil {
 		return CredentialMaterializationRecord{}, err
@@ -95,19 +95,13 @@ func (s *GatewayStore) RecordCredentialMaterializationIntent(
 	return record, nil
 }
 
-// credentialMaterializationPriorSQLFor renders the prior-record lookup. The
-// credential use column goes through the dialect layer because MySQL reserves
-// USE; the SQLite spelling stays bare.
-func credentialMaterializationPriorSQLFor(dialect gatewaySQLDialect) string {
+func credentialMaterializationPriorSQL() string {
 	return `SELECT status, error_category, request_json, evidence_json
 		FROM credential_materializations
-		WHERE version_id = ? AND grant_id = ? AND ` + gatewayIdentifierFor(dialect, "use") + ` = ? AND context_key = ?`
+		WHERE version_id = ? AND grant_id = ? AND use = ? AND context_key = ?`
 }
 
-// credentialMaterializationIntentUpsertFor renders the intent upsert. The insert
-// text quotes the use column itself, because
-// gatewayMySQLUpsertInsert quotes the whole column list for MySQL.
-func credentialMaterializationIntentUpsertFor(dialect gatewaySQLDialect) gatewayUpsert {
+func credentialMaterializationIntentUpsert() gatewayUpsert {
 	return gatewayUpsert{
 		insert: "INSERT INTO credential_materializations\n\t\t(id, credential_id, version_id, grant_id, `use`, context_key, request_json,\n\t\t evidence_json, status, error_category, created_at, updated_at)\n\t\tVALUES (?, ?, ?, ?, ?, ?, ?, '{}', 'pending', '', ?, ?)",
 		target: []string{"version_id", "grant_id", "use", "context_key"},
@@ -115,17 +109,14 @@ func credentialMaterializationIntentUpsertFor(dialect gatewaySQLDialect) gateway
 	}
 }
 
-// credentialMaterializationCleanedSQLFor renders the cleanup update used by
-// revocation. byVersion selects the version scope; both spellings filter on the
-// use column, which MySQL requires quoted.
-func credentialMaterializationCleanedSQLFor(dialect gatewaySQLDialect, byVersion bool) string {
+func credentialMaterializationCleanedSQL(byVersion bool) string {
 	scope := "credential_id"
 	if byVersion {
 		scope = "version_id"
 	}
 	return `UPDATE credential_materializations
 		SET status = 'cleaned', error_category = '', updated_at = ?
-		WHERE ` + scope + ` = ? AND grant_id = ? AND ` + gatewayIdentifierFor(dialect, "use") + ` = ? AND context_key = ?`
+		WHERE ` + scope + ` = ? AND grant_id = ? AND use = ? AND context_key = ?`
 }
 
 type credentialRowQuerier interface {
@@ -298,14 +289,14 @@ func (s *GatewayStore) MarkCredentialMaterializationFailed(intent CredentialMate
 }
 
 func (s *GatewayStore) MarkCredentialMaterializationCleaned(request CredentialMaterializeRequest) error {
-	_, err := s.db.Exec(credentialMaterializationCleanedSQLFor(gatewayDialect(), true),
+	_, err := s.db.Exec(credentialMaterializationCleanedSQL(true),
 		formatTime(time.Now().UTC()), request.VersionID, request.GrantID, request.Scope.Use,
 		credentialMaterializationContextKey(request))
 	return err
 }
 
 func (s *GatewayStore) MarkCredentialMaterializationContextCleaned(request CredentialMaterializeRequest) error {
-	_, err := s.db.Exec(credentialMaterializationCleanedSQLFor(gatewayDialect(), false),
+	_, err := s.db.Exec(credentialMaterializationCleanedSQL(false),
 		formatTime(time.Now().UTC()), request.CredentialID, request.GrantID, request.Scope.Use,
 		credentialMaterializationContextKey(request))
 	return err

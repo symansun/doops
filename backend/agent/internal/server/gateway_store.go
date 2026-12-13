@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
@@ -21,30 +20,9 @@ type GatewayStore struct {
 	db      *sql.DB
 	rdb     *sql.DB
 	dbDir   string
-	dialect gatewaySQLDialect
 	backend string
-	// dbPath is the SQLite database file, kept for operator-facing logs. It is
-	// empty for the MySQL backend, which has no database file.
+	// dbPath is the SQLite database file, kept for operator-facing logs.
 	dbPath string
-	// mysqlAddr and mysqlDatabase are the MySQL endpoint the store opened, kept
-	// for startup logs and diagnostics. They never contain a user or
-	// password.
-	mysqlAddr     string
-	mysqlDatabase string
-	// previousDialect is the process dialect that was current when this store
-	// opened. Close restores it, because the ambient value is a property of the
-	// live store: a process that hosts more than one store (tests, offline
-	// tooling) would otherwise keep rendering MySQL SQL after the MySQL store is
-	// gone, and every later renderer that reads gatewayDialect() would inherit a
-	// backend it no longer has.
-	previousDialect gatewaySQLDialect
-	// mysql57 records whether this MySQL store targets MySQL 5.7 (e.g. Aliyun
-	// RDS 5.7.44), so dialect helpers choose 5.7-compatible spellings while
-	// keeping MySQL 8.0/8.4 byte-identical.
-	mysql57         bool
-	previousMySQL57 bool
-	// dialectRestored guards the restore so a second Close is a no-op.
-	dialectRestored bool
 
 	// webhookWake is set by the Gateway hub after the outbox worker exists.
 	// It is called after an event is committed so the worker does not sleep
@@ -87,12 +65,8 @@ type tokenUsageStamp struct {
 func (s *GatewayStore) StoreBackend() string { return s.backend }
 
 // StoreLocation renders the address the store is using, for operator-facing
-// startup logs. The MySQL backend reports host:port/database because the SQLite
-// path printed before it pointed at a file the process never opened.
+// startup logs.
 func (s *GatewayStore) StoreLocation() string {
-	if s.backend == "mysql" {
-		return "mysql " + s.mysqlAddr + "/" + s.mysqlDatabase
-	}
 	if s.dbPath != "" {
 		return s.dbPath
 	}
@@ -115,23 +89,20 @@ func (s *GatewayStore) readDB() *sql.DB {
 }
 
 // gatewayStoreBackend reads DOOPS_GATEWAY_STORE. An empty value keeps the
-// historical SQLite store; anything other than the three supported names is a
-// startup error rather than a silent fallback, because a typo must never move
-// production data to a backend the operator did not choose.
+// embedded SQLite store; anything other than sqlite or mongodb is a startup
+// error rather than a silent fallback.
 func gatewayStoreBackend() (string, error) {
 	switch backend := strings.TrimSpace(os.Getenv("DOOPS_GATEWAY_STORE")); backend {
 	case "", "sqlite":
 		return "sqlite", nil
-	case "mysql":
-		return "mysql", nil
 	case "mongodb":
 		return "mongodb", nil
 	default:
-		return "", fmt.Errorf("gateway_store_invalid: DOOPS_GATEWAY_STORE=%q is not a supported backend (allowed: sqlite, mysql, mongodb)", backend)
+		return "", fmt.Errorf("gateway_store_invalid: DOOPS_GATEWAY_STORE=%q is not a supported backend (allowed: sqlite, mongodb)", backend)
 	}
 }
 
-// OpenGatewayStore opens the Gateway's SQL store (sqlite or mysql). Callers that
+// OpenGatewayStore opens the Gateway's embedded SQLite store. Callers that
 // support MongoDB must call OpenGatewayRuntimeStore instead.
 func OpenGatewayStore(path string) (*GatewayStore, error) {
 	backend, err := gatewayStoreBackend()
@@ -141,24 +112,6 @@ func OpenGatewayStore(path string) (*GatewayStore, error) {
 	if backend == "mongodb" {
 		return nil, errors.New("gateway_store_mongodb_requires_runtime_open: use OpenGatewayRuntimeStore for DOOPS_GATEWAY_STORE=mongodb")
 	}
-	if backend == "mysql" {
-		store, err := openGatewayMySQLStore(context.Background())
-		if err != nil {
-			return nil, err
-		}
-		if err := store.initAuditStorage(); err != nil {
-			_ = store.Close()
-			return nil, err
-		}
-		return store, nil
-	}
-	// D16: the dialect is process-global, so every open path states it instead of
-	// relying on the init-time default. Without this line, a process that opened a
-	// MySQL store earlier would keep rendering MySQL SQL here, and the first
-	// statement below (_pragma, PRAGMA, CREATE TABLE ... AUTOINCREMENT) would fail
-	// on a database that is in fact SQLite.
-	gatewaySetDialect(gatewayDialectSQLite)
-	gatewaySetMySQL57(false)
 	path = strings.TrimSpace(path)
 	if path == "" {
 		path = "/var/lib/doops-gateway/gateway.db"
@@ -195,7 +148,7 @@ func OpenGatewayStore(path string) (*GatewayStore, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	store := &GatewayStore{db: db, dbDir: storeDir, dbPath: path, dialect: gatewayDialectSQLite, backend: "sqlite"}
+	store := &GatewayStore{db: db, dbDir: storeDir, dbPath: path, backend: "sqlite"}
 	if err := store.migrate(); err != nil {
 		db.Close()
 		return nil, err
@@ -239,7 +192,6 @@ func (s *GatewayStore) Close() error {
 	if s == nil {
 		return nil
 	}
-	s.restoreAmbientDialect()
 	var firstErr error
 	if s.rdb != nil {
 		if err := s.rdb.Close(); err != nil && firstErr == nil {
@@ -252,26 +204,6 @@ func (s *GatewayStore) Close() error {
 		}
 	}
 	return firstErr
-}
-
-// restoreAmbientDialect puts the process dialect back to the value that was
-// current when this store opened. The ambient value describes the live store, so
-// a closed MySQL store must stop claiming it: otherwise the next renderer that
-// reads gatewayDialect() - in a test process that hosts several stores, or in
-// offline tooling - renders MySQL SQL against a backend that is no longer there.
-// An SQLite store does not restore, because opening it already published the
-// SQLite spelling and a process without a MySQL store must keep rendering it.
-func (s *GatewayStore) restoreAmbientDialect() {
-	if s.backend != "mysql" || s.dialectRestored {
-		return
-	}
-	s.dialectRestored = true
-	previous := s.previousDialect
-	if previous != gatewayDialectMySQL && previous != gatewayDialectSQLite {
-		previous = gatewayDialectSQLite
-	}
-	gatewaySetDialect(previous)
-	gatewaySetMySQL57(s.previousMySQL57)
 }
 
 func firstNonEmpty(values ...string) string {
@@ -306,19 +238,7 @@ func randomHex(n int) string {
 	return hex.EncodeToString(buf)
 }
 
-// errGatewaySQLiteOnlyPath marks a call into the SQLite migration path while the store
-// is running against MySQL. The signatures already return errors, so misuse fails closed
-// with a named contract instead of a 1064 syntax error from PRAGMA or EXPLAIN.
-var errGatewaySQLiteOnlyPath = errors.New("gateway_sqlite_only_path")
-
-func gatewaySQLiteOnlyPath(fn string) error {
-	return fmt.Errorf("%w: %s runs only in the SQLite migration path", errGatewaySQLiteOnlyPath, fn)
-}
-
 func (s *GatewayStore) ensureColumn(table, column, definition string) error {
-	if gatewayDialect() == gatewayDialectMySQL {
-		return gatewaySQLiteOnlyPath("ensureColumn")
-	}
 	rows, err := s.db.Query(`PRAGMA table_info(` + table + `)`)
 	if err != nil {
 		return err

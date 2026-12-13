@@ -83,7 +83,7 @@ func (s *GatewayStore) agentResourceSyncReady(ctx context.Context) bool {
 		args[i] = name
 	}
 	var count int
-	if err := s.db.QueryRowContext(ctx, gatewayExistingTableCountSQL(gatewayDialect(), len(names)), args...).Scan(&count); err != nil {
+	if err := s.db.QueryRowContext(ctx, gatewayExistingTableCountSQL(len(names)), args...).Scan(&count); err != nil {
 		return false
 	}
 	if count == len(names) {
@@ -109,13 +109,7 @@ func (s *GatewayStore) targetResourceTransaction(ctx context.Context, cluster, i
 	m := &result.Manifest
 	m.Target = targetManifestTarget{Cluster: cluster, Instance: instance}
 	var available sql.NullBool
-	identityParam := gatewayIdentityTextFor(s.dialect, "?")
-	statusQuery := `SELECT status='online',generation,connected_at,mode,kubernetes_available FROM agent_status WHERE cluster=` + identityParam + ` AND instance=` + identityParam + ` AND archived_at=''`
-	if s.dialect == gatewayDialectMySQL {
-		// Serialize projection and revision writes with reconnects and other
-		// readers rebuilding this target on a different pooled connection.
-		statusQuery += ` FOR UPDATE`
-	}
+	statusQuery := `SELECT status='online',generation,connected_at,mode,kubernetes_available FROM agent_status WHERE cluster=? AND instance=? AND archived_at=''`
 	err = tx.QueryRowContext(ctx, statusQuery, cluster, instance).Scan(&result.Online, &generation, &connected, &m.Target.Mode, &available)
 	if errors.Is(err, sql.ErrNoRows) {
 		return result, ErrAgentStatusNotFound
@@ -209,30 +203,11 @@ func (s *GatewayStore) targetResourceTransaction(ctx context.Context, cluster, i
 // and MIN return NULL when any argument is NULL, so the cap keeps its meaning on
 // both engines; TestAgentObservationMissesAcrossEngines runs this exact
 // statement against real SQLite and real MySQL.
-func agentObservationMissesSQL(dialect gatewaySQLDialect) string {
-	return "UPDATE agent_observations SET misses=" + gatewayScalarLeastSQL(dialect, "misses+1", "?") + " WHERE cluster=? AND instance=? AND kind IN (" + gatewayJSONEachValuesSQL(dialect, "?") + ")"
+func agentObservationMissesInSQL(count int) string {
+	return "UPDATE agent_observations SET misses=" + gatewayScalarLeastSQL("misses+1", "?") + " WHERE cluster=? AND instance=? AND kind IN (" + gatewayInPlaceholders(count) + ")"
 }
 
-// agentObservationMissesInSQL renders the same update using explicit "?"
-// placeholders instead of JSON_TABLE/json_each, so it executes identically on
-// SQLite, MySQL 5.7, and MySQL 8.0/8.4.
-func agentObservationMissesInSQL(dialect gatewaySQLDialect, count int) string {
-	return "UPDATE agent_observations SET misses=" + gatewayScalarLeastSQL(dialect, "misses+1", "?") + " WHERE cluster=? AND instance=? AND kind IN (" + gatewayInPlaceholders(count) + ")"
-}
-
-// agentObservationUpsert is the observations upsert, rendered once per dialect by
-// gatewayUpsertSQL. The key column goes through gatewayKeyColumn because KEY is
-// reserved in MySQL 8.4; SQLite renders the same bare column as before, so the
-// statement it sends is byte-identical to the pre-INT-44 text.
 func agentObservationUpsert() gatewayUpsert {
-	// The insert stays a string literal so the AST guards can enumerate this
-	// upsert. Its column list spells the reserved column as a backtick-quoted
-	// identifier: MySQL needs the quoting, SQLite accepts it as a quoted
-	// identifier too, and gatewayMySQLUpsertInsert leaves an already-quoted
-	// column alone instead of quoting it twice. The conflict target stays bare
-	// because SQLite has no reserved word there and the unique-key parity guard
-	// compares those names literally. Only the read and the predicates go
-	// through gatewayKeyColumn, because they are not column lists.
 	return gatewayUpsert{
 		insert: "INSERT INTO agent_observations(cluster,instance,kind,`key`,details,first_seen,last_seen,generation,misses) VALUES (?,?,?,?,?,?,?,?,0)",
 		target: []string{"cluster", "instance", "kind", "key"},
@@ -240,15 +215,8 @@ func agentObservationUpsert() gatewayUpsert {
 	}
 }
 
-// readAgentObservationsSQL renders the observation read for the live dialect.
-func readAgentObservationsSQL() string { return readAgentObservationsSQLFor(gatewayDialect()) }
-
-// readAgentObservationsSQLFor renders ORDER BY kind,<key column>. The column used
-// to be spelled bare, which MySQL 8.4 rejects with Error 1064 (42000) near
-// 'key' -- the error the target resource sync logged every 30 seconds. SQLite
-// renders the same text it did before.
-func readAgentObservationsSQLFor(dialect gatewaySQLDialect) string {
-	return "SELECT details,last_seen,misses FROM agent_observations WHERE cluster=? AND instance=? ORDER BY kind," + gatewayKeyColumnFor(dialect)
+func readAgentObservationsSQL() string {
+	return "SELECT details,last_seen,misses FROM agent_observations WHERE cluster=? AND instance=? ORDER BY kind," + gatewayKeyColumn()
 }
 
 const agentObservationUpsertBatchSize = 150
@@ -260,7 +228,7 @@ func storeObservationEpoch(ctx context.Context, tx *sql.Tx, cluster, instance st
 		for _, kind := range snapshot.Complete {
 			args = append(args, kind)
 		}
-		if _, err := tx.ExecContext(ctx, agentObservationMissesInSQL(gatewayDialect(), len(snapshot.Complete)), args...); err != nil {
+		if _, err := tx.ExecContext(ctx, agentObservationMissesInSQL(len(snapshot.Complete)), args...); err != nil {
 			return err
 		}
 	}
@@ -507,16 +475,14 @@ func (s *GatewayStore) saveAgentResourceApplied(ctx context.Context, agent *Gate
 // so MySQL binds the same values SQLite used to bind by index; the INT-19 test
 // executes this exact text against a real MySQL server.
 func declaredAgentResourcesSQL() string {
-	return declaredAgentResourcesSQLFor(gatewayDialect())
-}
-
-func declaredAgentResourcesSQLFor(dialect gatewaySQLDialect) string {
-	useColumn := gatewayIdentifierFor(dialect, "use")
-	keyColumn := gatewayIdentifierFor(dialect, "key")
-	database := gatewayJSONTextScalarFor(dialect, "json_array(json_extract(c.details,'$.engine'),json_extract(c.details,'$.host'),json_extract(c.details,'$.port'),json_extract(c.details,'$.database'))")
-	grantUse := gatewayJSONTextScalarFor(dialect, "json_extract(g.scope_json,'$.use')")
-	grantCluster := gatewayJSONTextScalarFor(dialect, "json_extract(g.scope_json,'$.cluster')")
-	grantInstance := gatewayJSONTextScalarFor(dialect, "json_extract(g.scope_json,'$.instance')")
+	const (
+		useColumn     = "use"
+		keyColumn     = "key"
+		database      = "json_array(json_extract(c.details,'$.engine'),json_extract(c.details,'$.host'),json_extract(c.details,'$.port'),json_extract(c.details,'$.database'))"
+		grantUse      = "json_extract(g.scope_json,'$.use')"
+		grantCluster  = "json_extract(g.scope_json,'$.cluster')"
+		grantInstance = "json_extract(g.scope_json,'$.instance')"
+	)
 	return `SELECT kind,id,name,` + keyColumn + `,identity,credential_type,` + useColumn + ` FROM (
 		SELECT 'machine' AS kind, m.asset_id AS id, m.name AS name, CASE WHEN b.host_sha256 IS NULL THEN '' ELSE 'host' END AS ` + keyColumn + `,
 		 COALESCE(b.host_sha256,'') AS identity, '' AS credential_type, '' AS ` + useColumn + ` FROM inventory_machines m

@@ -1,8 +1,6 @@
 package server
 
 import (
-	"context"
-	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,69 +9,10 @@ import (
 	"time"
 )
 
-// The MySQL openers, the hub zero-value fallback block and the audit purge
-// backoff used to spell their budget as a literal. These tests pin the table as
-// the only source: a non-default table value must change what the process does,
-// and the literals must not come back.
-
-// silentMySQLListener accepts connections and never sends the server greeting,
-// so a driver ping can only end on its own deadline.
-func silentMySQLListener(t *testing.T) uint16 {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	t.Cleanup(func() { listener.Close() })
-	addr, ok := listener.Addr().(*net.TCPAddr)
-	if !ok {
-		t.Fatalf("unexpected listener address %v", listener.Addr())
-	}
-	done := make(chan struct{})
-	t.Cleanup(func() { close(done) })
-	go func() {
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				<-done
-				conn.Close()
-			}()
-		}
-	}()
-	return uint16(addr.Port)
-}
-
-func TestMySQLPingBudgetComesFromTheTable(t *testing.T) {
-	port := silentMySQLListener(t)
-	// 50ms stands in for an operator who raised DOOPS_MYSQL_CONNECT_TIMEOUT: the
-	// old 10s literal would still cut the ping at 10s, this value must win.
-	withTimeoutField(t, func(d *timeoutDefaults) { d.MySQLConnectTimeout = 50 * time.Millisecond })
-	cfg := gatewayMySQLConfig{Host: "127.0.0.1", Port: port, User: "probe", Password: "probe", Database: "probe"}
-	start := time.Now()
-	db, err := openGatewayMySQL(context.Background(), cfg)
-	elapsed := time.Since(start)
-	if db != nil {
-		db.Close()
-		t.Fatal("a silent MySQL listener must not yield a usable connection")
-	}
-	if err == nil {
-		t.Fatal("expected a connection error")
-	}
-	if elapsed > 2*time.Second {
-		t.Fatalf("the ping ran %s: the opener ignored the 50ms table budget and still used the old 10s literal", elapsed)
-	}
-	t.Logf("ping with a 50ms table budget failed after %s: %v", elapsed, err)
-}
-
-func TestMySQLPingBudgetFallsBackWhenTheTableIsZero(t *testing.T) {
-	withTimeoutField(t, func(d *timeoutDefaults) { d.MySQLConnectTimeout = 0 })
-	if got, want := mysqlPingTimeout(), defaultTimeouts().MySQLConnectTimeout; got != want {
-		t.Fatalf("a zeroed table value must fall back to the table default %s, got %s", want, got)
-	}
-}
+// The hub zero-value fallback block and the audit purge backoff used to spell
+// their budget as a literal. These tests pin the table as the only source: a
+// non-default table value must change what the process does, and the literals
+// must not come back.
 
 func TestHubZeroOptionsTakeBudgetsFromTheTable(t *testing.T) {
 	// The environment is the path an operator actually uses; loadTimeouts is the
@@ -115,15 +54,11 @@ func TestWiredTimeoutSitesKeepNoHandWrittenLiteral(t *testing.T) {
 	// Needles are whitespace-free: gofmt writes "10 * time.Second" but hand
 	// edits write "10*time.Second", and only the expression matters.
 	forbidden := map[string][]string{
-		"gateway_store_mysql.go":         {"10*time.Second"},
-		"gateway_store_mysql_runtime.go": {"10*time.Second"},
-		"gateway_mysql_copy_command.go":  {"10*time.Second"},
-		"audit_scrub.go":                 {"10*time.Second"},
-		"tunnel_hub.go":                  {"10*time.Second", "60*time.Minute", "24*time.Hour"},
-		"audit_purge.go":                 {"50*time.Millisecond"},
+		"tunnel_hub.go":  {"10*time.Second", "60*time.Minute", "24*time.Hour"},
+		"audit_purge.go": {"50*time.Millisecond"},
 	}
-	if len(forbidden) != 6 {
-		t.Fatalf("scan set shrank to %d files; it must cover all six wired sites", len(forbidden))
+	if len(forbidden) != 2 {
+		t.Fatalf("scan set shrank to %d files; it must cover all wired sites", len(forbidden))
 	}
 	for name, needles := range forbidden {
 		src, err := os.ReadFile(filepath.Join(dir, name))

@@ -29,10 +29,8 @@ Fail-closed guarantees:
   - -purge deletes strictly rows covered by the verified export (id <= max_id
     and started_at_ms < cutoff) in bounded 5000-row batches and records an
     audit:purge receipt containing the archive SHA-256 and COS key.
-  - On MySQL, -purge or -reclaim requires -confirm-database matching the
-    database named in DOOPS_GATEWAY_MYSQL_DSN.
-  - -reclaim runs OPTIMIZE TABLE on MySQL (or WAL checkpoint + VACUUM on SQLite)
-    so freed InnoDB / SQLite pages are actually returned to disk.
+  - -reclaim runs WAL checkpoint + VACUUM on SQLite so freed pages are actually
+    returned to disk.
 
 Exit codes:
   0  success
@@ -43,8 +41,8 @@ Exit codes:
 func auditExport(args []string) {
 	fs := flag.NewFlagSet("audit export", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	dbPath := fs.String("db", defaultGatewayDB, "SQLite database path (ignored when DOOPS_GATEWAY_STORE=mysql)")
-	confirmDB := fs.String("confirm-database", "", "MySQL database name confirmation (required on MySQL with -purge or -reclaim)")
+	dbPath := fs.String("db", defaultGatewayDB, "SQLite database path (ignored when DOOPS_GATEWAY_STORE=mongodb)")
+	confirmDB := fs.String("confirm-database", "", "Optional database name confirmation")
 	outputDir := fs.String("output-dir", "", "Directory to write timestamped archive bundle and manifest.json")
 	outputPath := fs.String("output", "", "Single .jsonl.gz output path (mutually exclusive with -output-dir)")
 	beforeStr := fs.String("before", "", "Export/purge rows strictly before this RFC3339 timestamp")
@@ -54,7 +52,7 @@ func auditExport(args []string) {
 	includePlatformEvents := fs.Bool("include-platform-events", false, "Also export (and purge/reclaim when requested) terminal platform_events older than cutoff")
 	cosPrefix := fs.String("cos-prefix", "", "Optional COS key prefix (for example backups/gateway/audit) using DOOPS_COS_* env")
 	purge := fs.Bool("purge", false, "Delete exported rows only after local archive and COS upload verification succeed")
-	reclaim := fs.Bool("reclaim", false, "Reclaim freed storage (OPTIMIZE TABLE on MySQL; WAL checkpoint + VACUUM on SQLite)")
+	reclaim := fs.Bool("reclaim", false, "Reclaim freed storage (WAL checkpoint + VACUUM on SQLite)")
 	keepLocal := fs.Int("keep-local", -1, "Local archive bundles to keep in -output-dir (-1 keeps all; 0 deletes local bundle after verified COS upload)")
 	keepCOSDays := fs.Int("keep-cos-days", 0, "Prune COS objects under -cos-prefix older than this many days (0 keeps all)")
 	keepDocDays := fs.Int("keep-doc-days", 0, "Prune local File-First audit document logs (<dataDir>/audit/{records,docs}) older than this many days (0 keeps all)")
@@ -64,14 +62,14 @@ func auditExport(args []string) {
 	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			os.Exit(server.GatewayMySQLCopyExitOK)
+			os.Exit(server.GatewayStoreExitOK)
 		}
-		os.Exit(server.GatewayMySQLCopyExitUsage)
+		os.Exit(server.GatewayStoreExitUsage)
 	}
 	if fs.NArg() != 0 {
 		fmt.Fprintf(os.Stderr, "unexpected arguments: %v\n\n", fs.Args())
 		fs.Usage()
-		os.Exit(server.GatewayMySQLCopyExitUsage)
+		os.Exit(server.GatewayStoreExitUsage)
 	}
 	cutoffSpecs := 0
 	var beforePtr *time.Time
@@ -80,7 +78,7 @@ func auditExport(args []string) {
 		parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(*beforeStr))
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "audit export: invalid -before timestamp: %v\n", err)
-			os.Exit(server.GatewayMySQLCopyExitUsage)
+			os.Exit(server.GatewayStoreExitUsage)
 		}
 		utc := parsed.UTC()
 		beforePtr = &utc
@@ -93,7 +91,7 @@ func auditExport(args []string) {
 	}
 	if cutoffSpecs > 1 {
 		fmt.Fprintln(os.Stderr, "audit export: specify at most one of -before, -older-than, or -all")
-		os.Exit(server.GatewayMySQLCopyExitUsage)
+		os.Exit(server.GatewayStoreExitUsage)
 	}
 
 	keepLocalVal := 0
@@ -104,7 +102,7 @@ func auditExport(args []string) {
 		keepLocalVal = *keepLocal
 	} else if *keepLocal < -1 {
 		fmt.Fprintln(os.Stderr, "audit export: -keep-local must be -1 (keep all), 0 (delete after COS upload), or a positive count")
-		os.Exit(server.GatewayMySQLCopyExitUsage)
+		os.Exit(server.GatewayStoreExitUsage)
 	}
 
 	code, err := server.RunGatewayAuditExport(context.Background(), server.GatewayAuditExportOptions{
@@ -141,8 +139,6 @@ bundle at mode 0600, optionally upload to Tencent COS / S3 with multipart
 streaming and HeadObject verification, and prune expired local and remote copies.
 
 What it guarantees:
-  - MySQL reads run inside one REPEATABLE READ read-only transaction (no write
-    locks) and skip virtual/stored generated columns.
   - Database tables and data directory (skills/ + artifacts/) are bundled as a
     matched pair with per-table row counts and SHA-256 digests in manifest.json.
   - No DSN, password, or COS secret is ever written to output or manifest.json.
@@ -158,7 +154,7 @@ Exit codes:
 func storeBackup(args []string) {
 	fs := flag.NewFlagSet("store backup", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	dbPath := fs.String("db", defaultGatewayDB, "SQLite database path (ignored when DOOPS_GATEWAY_STORE=mysql)")
+	dbPath := fs.String("db", defaultGatewayDB, "SQLite database path (ignored when DOOPS_GATEWAY_STORE=mongodb)")
 	outputDir := fs.String("output-dir", "", "Directory to write timestamped backup bundle (required)")
 	excludeTables := fs.String("exclude-tables", "", "Optional comma-separated table names to exclude (for example audit_events,platform_events)")
 	skipDataDir := fs.Bool("skip-data-dir", false, "Skip archiving skills/ and artifacts/ data directory")
@@ -171,14 +167,14 @@ func storeBackup(args []string) {
 	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			os.Exit(server.GatewayMySQLCopyExitOK)
+			os.Exit(server.GatewayStoreExitOK)
 		}
-		os.Exit(server.GatewayMySQLCopyExitUsage)
+		os.Exit(server.GatewayStoreExitUsage)
 	}
 	if fs.NArg() != 0 {
 		fmt.Fprintf(os.Stderr, "unexpected arguments: %v\n\n", fs.Args())
 		fs.Usage()
-		os.Exit(server.GatewayMySQLCopyExitUsage)
+		os.Exit(server.GatewayStoreExitUsage)
 	}
 	var excluded []string
 	if strings.TrimSpace(*excludeTables) != "" {
@@ -196,7 +192,7 @@ func storeBackup(args []string) {
 		keepLocalVal = *keepLocal
 	} else if *keepLocal < -1 {
 		fmt.Fprintln(os.Stderr, "store backup: -keep-local must be -1 (keep all), 0 (delete after COS upload), or a positive count")
-		os.Exit(server.GatewayMySQLCopyExitUsage)
+		os.Exit(server.GatewayStoreExitUsage)
 	}
 	code, err := server.RunGatewayStoreBackup(context.Background(), server.GatewayStoreBackupOptions{
 		DBPath:                 *dbPath,

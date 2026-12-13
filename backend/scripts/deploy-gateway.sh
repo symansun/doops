@@ -345,7 +345,7 @@ store_backend=''
 if sudo -n test -r /etc/doops-gateway.env; then
   store_backend=\$(sudo -n awk -F= '/^DOOPS_GATEWAY_STORE=/{print \$2; exit}' /etc/doops-gateway.env | tr -d '\r')
 fi
-if [[ \"\$store_backend\" = 'mysql' || \"\$store_backend\" = 'mongodb' || \"\$store_backend\" = 'mongo' ]]; then
+if [[ \"\$store_backend\" = 'mongodb' || \"\$store_backend\" = 'mongo' ]]; then
   data_dir=\$(sudo -n awk -F= '/^DOOPS_GATEWAY_DATA_DIR=/{print \$2; exit}' /etc/doops-gateway.env | tr -d '\r')
   data_dir=\"\${data_dir:-/var/lib/doops-gateway}\"
   sudo -n test -d \"\$data_dir\"

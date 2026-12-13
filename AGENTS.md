@@ -52,8 +52,6 @@ Each topic has one authoritative document. Expand a rule only there; elsewhere, 
 | Configuration and environment variables | `backend/docs/CONFIGURATION.md` |
 | Runtime timeouts and limits | `backend/docs/RUNTIME_LIMITS.md` |
 | Edge tunnel design | `backend/docs/design/DOOPS_EDGE_TUNNEL.md` |
-| Gateway MySQL backend operations | `backend/docs/GATEWAY_MYSQL_OPERATIONS.md` |
-| Gateway MySQL migration (offline schema, copier, runtime SQL audit) | `backend/docs/GATEWAY_MYSQL_MIGRATION_PLAN.md` |
 | Skill-First inspection & capability framework | `backend/docs/design/SKILL_FIRST_INSPECTION_SPEC.md` |
 | Console plugins & scenario packs | `backend/docs/design/PLUGIN_ARCHITECTURE_SPEC.md` |
 | Architecture convergence & guardrails | `backend/docs/design/ARCHITECTURE_CONVERGENCE_RFC.md` |

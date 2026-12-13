@@ -187,8 +187,8 @@ type diagnosticApplication struct {
 // sample is bound in whole seconds. Truncating the millisecond part can only
 // include a deployment verified inside the sample's second, never exclude a
 // deployment the previous julianday comparison included.
-func diagnosticVerifiedAtSQL(dialect gatewaySQLDialect) string {
-	return gatewayEpochSecondsFor(dialect, "d.verified_at") + " <= ?"
+func diagnosticVerifiedAtSQL() string {
+	return gatewayEpochSecondsSQL("d.verified_at") + " <= ?"
 }
 
 // diagnosticVerifiedAtArg binds the sample instant in the same unit the SQL
@@ -199,7 +199,7 @@ func diagnosticVerifiedAtArg(at int64) int64 {
 }
 
 func diagnosticDeployments(tx *sql.Tx, v *diagnosticSample) (map[diagnosticApp]*diagnosticApplication, error) {
-	rows, err := tx.Query(`SELECT d.asset_id,s.name,d.namespace,d.application,d.database_name,d.verified_at FROM inventory_business_deployments d JOIN inventory_business_systems s USING(asset_id) WHERE cluster=? AND instance=? AND `+diagnosticVerifiedAtSQL(gatewayDialect())+` ORDER BY d.asset_id,d.namespace,d.application,d.database_name`, v.Cluster, v.Instance, diagnosticVerifiedAtArg(v.At))
+	rows, err := tx.Query(`SELECT d.asset_id,s.name,d.namespace,d.application,d.database_name,d.verified_at FROM inventory_business_deployments d JOIN inventory_business_systems s USING(asset_id) WHERE cluster=? AND instance=? AND `+diagnosticVerifiedAtSQL()+` ORDER BY d.asset_id,d.namespace,d.application,d.database_name`, v.Cluster, v.Instance, diagnosticVerifiedAtArg(v.At))
 	if err != nil {
 		return nil, err
 	}

@@ -135,9 +135,9 @@ func validInventoryCapacity(n *float64) bool { return n == nil || (*n > 0 && !ma
 
 // A single read snapshot controls both membership and the host reference. An
 // inventory record can outlive the gateway's offline agent-status retention.
-func machineInventoryColumns(dialect gatewaySQLDialect) string {
+func machineInventoryColumns() string {
 	return `m.asset_id,m.name,m.kind,m.address,m.cpu_count,m.memory_gib,m.disk_gib,
- (SELECT ` + gatewayJSONOrderedArraySQL(dialect, "t.tag", "t.tag") + ` FROM inventory_machine_tags t WHERE t.asset_id=m.asset_id),
+ (SELECT ` + gatewayJSONOrderedArraySQL("t.tag", "t.tag") + ` FROM inventory_machine_tags t WHERE t.asset_id=m.asset_id),
  COALESCE(host.asset_id,''),m.cluster,m.instance,m.created_at,m.revision,
  CASE WHEN m.cluster='' THEN 'unbound' ELSE COALESCE(a.status,'offline') END,COALESCE(a.last_seen,'')`
 }
@@ -205,9 +205,9 @@ func listInventoryMachines(tx *sql.Tx, auth TokenAuth, tags ...string) ([]invent
 	}
 	accountsExpr := "NULL"
 	if actor.isAdmin {
-		accountsExpr = machineLoginAccountsSQL(gatewayDialect())
+		accountsExpr = machineLoginAccountsSQL()
 	}
-	rows, err := tx.Query(`SELECT `+machineInventoryColumns(gatewayDialect())+`, `+accountsExpr+` FROM inventory_machines m `+hostJoin+` `+machineStatusJoin+where+` ORDER BY m.asset_id`, args...)
+	rows, err := tx.Query(`SELECT `+machineInventoryColumns()+`, `+accountsExpr+` FROM inventory_machines m `+hostJoin+` `+machineStatusJoin+where+` ORDER BY m.asset_id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +226,7 @@ func listInventoryMachines(tx *sql.Tx, auth TokenAuth, tags ...string) ([]invent
 const machineByIDFrom = ` FROM inventory_machines m LEFT JOIN inventory_machines host ON host.asset_id=m.host_asset_id ` + machineStatusJoin + ` WHERE m.asset_id=?`
 
 func getInventoryMachine(tx *sql.Tx, id string) (inventoryMachine, error) {
-	return scanInventoryMachine(tx.QueryRow(`SELECT `+machineInventoryColumns(gatewayDialect())+`, NULL`+machineByIDFrom, id))
+	return scanInventoryMachine(tx.QueryRow(`SELECT `+machineInventoryColumns()+`, NULL`+machineByIDFrom, id))
 }
 
 func insertInventoryMachine(tx *sql.Tx, m machineInventoryInput) error {
@@ -335,5 +335,5 @@ func saveInventoryMachine(tx *sql.Tx, m machineInventoryInput, revision *int64) 
 		}
 	}
 	// The mutation was authorized by requireInventoryAdmin in this transaction.
-	return scanInventoryMachine(tx.QueryRow(`SELECT `+machineInventoryColumns(gatewayDialect())+`, `+machineLoginAccountsSQL(gatewayDialect())+machineByIDFrom, m.AssetID))
+	return scanInventoryMachine(tx.QueryRow(`SELECT `+machineInventoryColumns()+`, `+machineLoginAccountsSQL()+machineByIDFrom, m.AssetID))
 }

@@ -14,33 +14,25 @@ import (
 )
 
 func TestResourceProjectionAcrossEngines(t *testing.T) {
-	for _, engine := range []string{"SQLite", "MySQL"} {
-		t.Run(engine, func(t *testing.T) {
-			var store *GatewayStore
-			if engine == "MySQL" {
-				store = openGatewayMySQLResourceTestStore(t)
-			} else {
-				t.Setenv("DOOPS_GATEWAY_STORE", "sqlite")
-				var err error
-				store, err = OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, migration := range []string{"machine_inventory", "agent_resource_sync", "cluster_inventory", "machine_diagnostics", "business_inventory", "asset_catalog", "agent_asset_scope"} {
-					ddl, err := os.ReadFile("../../../docs/migrations/" + migration + ".sql")
-					if err != nil {
-						t.Fatal(err)
-					}
-					if _, err := store.db.Exec(string(ddl)); err != nil {
-						t.Fatal(err)
-					}
-				}
+	t.Run("SQLite", func(t *testing.T) {
+		t.Setenv("DOOPS_GATEWAY_STORE", "sqlite")
+		store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, migration := range []string{"machine_inventory", "agent_resource_sync", "cluster_inventory", "machine_diagnostics", "business_inventory", "asset_catalog", "agent_asset_scope"} {
+			ddl, err := os.ReadFile("../../../docs/migrations/" + migration + ".sql")
+			if err != nil {
+				t.Fatal(err)
 			}
-			defer store.Close()
-			t.Run("ledger", func(t *testing.T) { checkResourceProjection(t, store) })
-			t.Run("credential_names", func(t *testing.T) { checkProjectionCredentialNames(t, store) })
-		})
-	}
+			if _, err := store.db.Exec(string(ddl)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		defer store.Close()
+		t.Run("ledger", func(t *testing.T) { checkResourceProjection(t, store) })
+		t.Run("credential_names", func(t *testing.T) { checkProjectionCredentialNames(t, store) })
+	})
 }
 
 func checkResourceProjection(t *testing.T, store *GatewayStore) {

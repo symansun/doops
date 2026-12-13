@@ -183,9 +183,6 @@ func (s *GatewayStore) TouchAgentsContext(ctx context.Context, updates []AgentHe
 		return ordered[i].Generation < ordered[j].Generation
 	})
 	now := formatTime(time.Now().UTC())
-	if s.dialect == gatewayDialectMySQL {
-		return s.touchAgentsMySQL(ctx, ordered, now)
-	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -208,52 +205,6 @@ func (s *GatewayStore) TouchAgentsContext(ctx context.Context, updates []AgentHe
 		}
 	}
 	return tx.Commit()
-}
-
-const touchAgentsMySQLBatchSize = 100
-
-func touchAgentsMySQLBatchSQL(count int) string {
-	var b strings.Builder
-	b.Grow(160 + count*72)
-	b.WriteString("UPDATE agent_status SET last_seen = CASE")
-	for i := 0; i < count; i++ {
-		b.WriteString(" WHEN cluster = ? AND instance = ? AND generation = ? THEN ?")
-	}
-	b.WriteString(" ELSE last_seen END, updated_at = ? WHERE status = 'online' AND (cluster, instance, generation) IN (")
-	for i := 0; i < count; i++ {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		b.WriteString("(?,?,?)")
-	}
-	b.WriteByte(')')
-	return b.String()
-}
-
-func (s *GatewayStore) touchAgentsMySQL(ctx context.Context, ordered []AgentHeartbeatUpdate, now string) error {
-	for start := 0; start < len(ordered); start += touchAgentsMySQLBatchSize {
-		end := start + touchAgentsMySQLBatchSize
-		if end > len(ordered) {
-			end = len(ordered)
-		}
-		chunk := ordered[start:end]
-		args := make([]any, 0, len(chunk)*7+1)
-		for _, u := range chunk {
-			lastSeen := u.LastSeen
-			if lastSeen.IsZero() {
-				lastSeen = time.Now().UTC()
-			}
-			args = append(args, u.Cluster, u.Instance, u.Generation, formatTime(lastSeen.UTC()))
-		}
-		args = append(args, now)
-		for _, u := range chunk {
-			args = append(args, u.Cluster, u.Instance, u.Generation)
-		}
-		if _, err := s.db.ExecContext(ctx, touchAgentsMySQLBatchSQL(len(chunk)), args...); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 const agentStatusColumns = `cluster, instance, token_id, remote, release_commit, status, generation, mode, kubernetes_available, connected_at, last_seen, updated_at,

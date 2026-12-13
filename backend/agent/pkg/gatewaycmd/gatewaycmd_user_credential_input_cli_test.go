@@ -26,7 +26,7 @@ func cliEnv() []string {
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
 		switch name {
-		case "GOROOT", "DOOPS_GATEWAY_STORE", "DOOPS_GATEWAY_MYSQL_DSN", "DOOPS_GATEWAY_DATA_DIR":
+		case "GOROOT", "DOOPS_GATEWAY_STORE", "DOOPS_GATEWAY_DATA_DIR":
 			continue
 		}
 		env = append(env, entry)

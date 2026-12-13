@@ -96,23 +96,3 @@ func TestExecutionBootIDSurvivesGatewayRestart(t *testing.T) {
 		t.Fatalf("restored agent_boot_id = %q, want boot-a", record.agentBootID)
 	}
 }
-
-func TestExecutionBootIDRoundTripsOnMySQL(t *testing.T) {
-	gatewayMySQLCredentialE2EPort(t)
-	store := openGatewayMySQLCredentialE2EStore(t)
-	registry := newExecutionRegistry(time.Minute)
-	registry.store = store
-	bootGuardRecord(registry, "exec-boot-mysql", "boot-mysql")
-
-	restored := newExecutionRegistry(time.Minute)
-	if err := restored.restore(store, time.Now()); err != nil {
-		t.Fatalf("restore from MySQL: %v", err)
-	}
-	record, ok := restored.get("exec-boot-mysql")
-	if !ok {
-		t.Fatalf("record did not come back from MySQL")
-	}
-	if record.agentBootID != "boot-mysql" {
-		t.Fatalf("agent_boot_id from MySQL = %q, want boot-mysql", record.agentBootID)
-	}
-}

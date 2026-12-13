@@ -91,8 +91,8 @@ const HONEST_PRINCIPLES = [
   },
   {
     icon: Database,
-    title: "SQLite 开箱即用，MySQL 8.4 规模扩展",
-    desc: "单文件 SQLite 零运维启动；生产大规模集群可切换 MySQL 8.4 后端，配套 store mysql-copy 只读快照校验割接。",
+    title: "MongoDB 生产持久层，SQLite 本地零配置",
+    desc: "本地开发与单元测试支持单文件 SQLite 零运维启动；生产大规模集群统一采用 MongoDB 副本集控制面，搭配文件化巡检与审计产物存储。",
   },
 ]
 
@@ -192,7 +192,7 @@ const FAQS = [
   },
   {
     q: "控制面数据怎么存储？团队规模扩大后如何扩展？",
-    a: "默认使用单文件 SQLite，零外部依赖即可跑起完整控制面、资产记录与巡检产物；生产环境需要更高并发与高可用备份时，可设 DOOPS_GATEWAY_STORE=mysql 切换至 MySQL 8.4 后端，并使用内置的 doops-gateway store mysql-copy 完成带校验的快照割接。",
+    a: "本地体验与单机模式可使用单文件 SQLite，零外部依赖即可跑起控制面；生产环境统一设置 DOOPS_GATEWAY_STORE=mongodb 接入 MongoDB 副本集，并配合 DOOPS_GATEWAY_DATA_DIR 与对象存储完成高可用持久化与归档。",
   },
 ]
 

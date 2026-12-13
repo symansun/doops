@@ -187,11 +187,11 @@ func serve(args []string) {
 	hub.RegisterRoutes(mux)
 
 	log.Printf("🌉 doops-gateway starting on :%s", *port)
-	// Print what the store actually opened. The MySQL backend reads
-	// DOOPS_GATEWAY_MYSQL_DSN, so printing the SQLite path here pointed operators
+	// Print what the store actually opened. The MongoDB backend reads
+	// DOOPS_GATEWAY_MONGODB_URI, so printing the SQLite path here pointed operators
 	// at a database file the process never touched (D18).
 	log.Printf("   database: %s", store.StoreLocation())
-	if store.StoreBackend() == "mysql" || store.StoreBackend() == "mongodb" {
+	if store.StoreBackend() == "mongodb" {
 		log.Printf("   data dir: %s", store.StoreDataDir())
 	}
 	if store.AuditStorageMode() == "file" {
@@ -695,7 +695,7 @@ func auditPurge(args []string) {
 	fs := flag.NewFlagSet("audit purge", flag.ExitOnError)
 	dbPath := fs.String("db", defaultGatewayDB, "SQLite database path")
 	before := fs.String("before", "", "Delete eligible completed audit rows before this RFC3339 timestamp and record a local operator receipt")
-	reclaim := fs.Bool("reclaim", false, "Reclaim freed storage after purge (OPTIMIZE TABLE on MySQL; WAL checkpoint + VACUUM on SQLite)")
+	reclaim := fs.Bool("reclaim", false, "Reclaim freed storage after purge (WAL checkpoint + VACUUM on SQLite)")
 	fs.Parse(args)
 	if strings.TrimSpace(*before) == "" {
 		log.Fatal("-before is required")

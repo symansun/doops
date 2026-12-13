@@ -191,7 +191,7 @@ func TestAuditExportFailClosedAndPurgeReclaim(t *testing.T) {
 		Purge:                 true,
 		Reclaim:               true,
 	}, &buf)
-	if code != GatewayMySQLCopyExitRuntime || err == nil {
+	if code != GatewayStoreExitRuntime || err == nil {
 		t.Fatalf("expected COS failure to abort purge: code=%d err=%v", code, err)
 	}
 	verifyStore, err := OpenGatewayStore(dbPath)
@@ -223,7 +223,7 @@ func TestAuditExportFailClosedAndPurgeReclaim(t *testing.T) {
 		DeleteLocalAfterUpload: true,
 		KeepCOSDays:            30,
 	}, &buf)
-	if code != GatewayMySQLCopyExitOK || err != nil {
+	if code != GatewayStoreExitOK || err != nil {
 		t.Fatalf("RunGatewayAuditExport failed: code=%d err=%v out=%s", code, err, buf.String())
 	}
 
@@ -300,7 +300,7 @@ func TestAuditExportFailClosedAndPurgeReclaim(t *testing.T) {
 		IncludeUnresolved: true,
 		Purge:             true,
 	}, &buf)
-	if code != GatewayMySQLCopyExitOK || err != nil {
+	if code != GatewayStoreExitOK || err != nil {
 		t.Fatalf("RunGatewayAuditExport(include-unresolved) failed: code=%d err=%v", code, err)
 	}
 	verifyStore, err = OpenGatewayStore(dbPath)
@@ -364,7 +364,7 @@ func TestStoreBackupSnapshotAndDataDir(t *testing.T) {
 		DeleteLocalAfterUpload: true,
 		KeepCOSDays:            14,
 	}, &buf)
-	if code != GatewayMySQLCopyExitOK || err != nil {
+	if code != GatewayStoreExitOK || err != nil {
 		t.Fatalf("RunGatewayStoreBackup failed: code=%d err=%v out=%s", code, err, buf.String())
 	}
 

@@ -1,10 +1,10 @@
 # Gateway MongoDB migration plan
 
-Status: implementation plan and fail-closed migration contract. This document does not authorize a production cutover.
+Status: Gateway MongoDB runtime is active for production (`DOOPS_GATEWAY_STORE=mongodb`); the legacy Gateway MySQL storage backend and offline MySQL→MongoDB migrator (`store mongo-migrate`) have been retired.
 
 ## Current truth
 
-DoOps Gateway control-plane data is stored by `GatewayStore` through `database/sql`. The supported backends are SQLite and MySQL only. The existing MongoDB driver is used by DoSql for user-managed MongoDB targets and is not a Gateway persistence backend.
+DoOps Gateway supports `mongodb` (production replica-set runtime via `MongoGatewayStore`) and `sqlite` (embedded single-file runtime for local/dev and unit tests). Gateway MySQL storage has been removed (`DOOPS_GATEWAY_STORE=mysql` fails closed with `gateway_store_invalid`). DoSql continues to support user-managed MySQL, PostgreSQL, and MongoDB target databases independently of Gateway storage.
 
 The Gateway store contains authentication, grants, credentials, agents, assets, skills, webhooks, audit records, monitor schedules, monitor runs, inspection items, metrics, alerts, and platform events. File-first inspection artifacts remain under the configured Gateway data directory and are indexed by the SQL store.
 
@@ -33,32 +33,9 @@ DOOPS_GATEWAY_MONGODB_DATABASE='doops_gateway' \
 doops-gateway store mongo-preflight -confirm-database doops_gateway
 ```
 
-The command never prints the URI and fails when the URI is missing or invalid, TLS is disabled, the server is not a replica set, transactions are unavailable, the database cannot be listed, or the destination contains any collection. It does not enable MongoDB runtime storage. The runtime opener uses a separate existing-database validation path after migration, so a populated database with the expected schema marker can be reopened safely.
+The command never prints the URI and fails when the URI is missing or invalid, TLS is disabled, the server is not a replica set, transactions are unavailable, the database cannot be listed, or the destination contains any collection. The runtime opener uses a separate existing-database validation path, so a populated MongoDB database with the expected schema marker can be reopened safely.
 
-After the Mongo runtime bootstrap is prepared, the offline migration command
-is:
-
-```text
-DOOPS_GATEWAY_MYSQL_DSN='...' \
-DOOPS_GATEWAY_MONGODB_URI='mongodb://.../doops_gateway?tls=true' \
-DOOPS_GATEWAY_MONGODB_DATABASE='doops_gateway' \
-doops-gateway store mongo-migrate \
-  -confirm-source-database zjcm \
-  -confirm-destination-database doops_gateway \
-  -source-data-dir /var/lib/doops-gateway/mysql-data \
-  -target-data-dir /var/lib/doops-gateway/mongodb-data
-```
-
-The command reads both connection strings only from environment variables,
-requires the Mongo destination to be empty, imports all 81 source tables into
-the eleven aggregate collections, and verifies per-table counts and stable
-digests in source-row order before reporting success. The source snapshot uses
-MySQL repeatable-read isolation so a long read does not take serializable range
-locks. It does not change `DOOPS_GATEWAY_STORE` or
-switch a running Gateway. When both data-directory flags are supplied, the
-`artifacts/`, `skills/`, and `audit/` trees are copied and verified by byte
-count and SHA-256. The two data-directory flags are required as a pair and the
-destination cannot be nested under the source.
+> The one-shot MySQL→MongoDB offline migrator (`store mongo-migrate`) has been retired together with the Gateway MySQL storage backend.
 
 ### Phase 0 status — inventory captured 2026-12-06
 

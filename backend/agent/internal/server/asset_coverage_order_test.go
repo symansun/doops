@@ -1,10 +1,8 @@
 package server
 
 import (
-	"context"
 	"database/sql"
 	"reflect"
-	"strings"
 	"testing"
 )
 
@@ -63,31 +61,6 @@ func TestAssetCoverageBaselineOrderAcrossEngines(t *testing.T) {
 	if summary.Baseline == nil || summary.Baseline.ID != assetCoverageOrderWant[0] {
 		t.Fatalf("SQLite default baseline = %v, want %s", summary.Baseline, assetCoverageOrderWant[0])
 	}
-
-	// MySQL side: the authoritative MySQL DDL in a disposable database, filled
-	// with the same rows and asked the same question.
-	db := gatewayCopyTestDestination(t)
-	if _, err := installGatewayMySQLSchema(context.Background(), db); err != nil {
-		t.Fatalf("install MySQL schema: %v", err)
-	}
-	for _, row := range assetCoverageOrderFixture {
-		if _, err := db.Exec("INSERT INTO asset_coverage_baselines(id,frozen_at,frozen_by,snapshot) VALUES(?,?,?,?)", row.id, row.frozenAt, "qa", "[]"); err != nil {
-			t.Fatalf("insert baseline %s: %v", row.id, err)
-		}
-	}
-	mysqlIDs := gatewayCoverageBaselineIDs(t, db, assetCoveragePlatformBaselinesSQL)
-	if !reflect.DeepEqual(mysqlIDs, assetCoverageOrderWant) {
-		t.Fatalf("MySQL returned baseline order %v, want %v", mysqlIDs, assetCoverageOrderWant)
-	}
-
-	// The equivalence claim itself, stated as the two sequences a reviewer can
-	// compare: identical order, so the same default row.
-	if strings.Join(sqliteIDs, ",") != strings.Join(mysqlIDs, ",") {
-		t.Fatalf("baseline order differs by engine:\n sqlite: %v\n  mysql: %v", sqliteIDs, mysqlIDs)
-	}
-	t.Logf("SQLite baseline ids: %v", sqliteIDs)
-	t.Logf("MySQL  baseline ids: %v", mysqlIDs)
-	t.Logf("default baseline on both engines: %s", mysqlIDs[0])
 }
 
 // gatewayCoverageBaselineIDs runs one baseline query and returns the id column in

@@ -573,7 +573,7 @@ doops -session agent-upgrade upgrade \
 
 | 配置或参数 | 作用 | 注意事项 |
 | --- | --- | --- |
-| `DOOPS_GATEWAY_STORE` / `DOOPS_GATEWAY_MYSQL_DSN` | Gateway 控制面存储引擎（默认 `sqlite`，可选 `mysql`） | 非法值或缺失 DSN 启动即 fail-closed；MySQL 模式宿主机跑离线命令前先 `source /etc/doops-gateway.env`；Mongo 迁移使用 `store mongo-migrate`，不会自动切换运行时 |
+| `DOOPS_GATEWAY_STORE` / `DOOPS_GATEWAY_MONGODB_URI` | Gateway 控制面存储引擎（默认 `sqlite`，生产 `mongodb`） | 非法值（含已下线的 `mysql`）或缺失 MongoDB URI 启动即 fail-closed；MongoDB 模式宿主机跑离线命令前先 `source /etc/doops-gateway.env` |
 | `DOOPS_GATEWAY_SECRET_KEY` | Gateway 加密受管凭据的 32+ 字节主密钥 | 启用凭据功能时安全注入（`0600`）、持久保存并独立备份 |
 | `DOOPS_REQUIRE_AGENT_ENROLLMENT` | Agent 注册密钥策略 | 默认 `1`，所有 Agent 必须使用目标专属 enrollment token；迁移期间可显式设置为 `0` |
 | `DOOPS_AGENT_ENROLL_TOKEN` | 可选的 Agent enrollment token | 优先用环境变量（Helm：`gateway.enrollmentTokenSecret`），不要用 `-enroll-token` 命令行参数；不要填 user token；详见 [Gateway 隧道](backend/docs/DOOPS_GATEWAY_TUNNEL.md) |
@@ -645,7 +645,6 @@ doops/
 | [Agent 双层命令过滤](backend/docs/design/COMMAND_FILTER.md) | 结构化 argv AST 策略与正则兜底安全过滤 |
 | [出站 Webhook 通知](backend/docs/design/DOOPS_WEBHOOKS.md) | Outbox 事件投递、HMAC-SHA256 签名与 SSRF 防护 |
 | [运行时超时与限额](backend/docs/RUNTIME_LIMITS.md) | 全部 `DOOPS_*` 超时配置权威表（与测试代码逐项比对） |
-| [Gateway MySQL 运维手册](backend/docs/GATEWAY_MYSQL_OPERATIONS.md) | MySQL 8.4 存储后端开启、校验与 `store mysql-copy` 割接 |
 | [Skill 集成指南](backend/docs/SKILL_INTEGRATION_GUIDE.md) | 对接与编写项目业务 Skill |
 | [模型规范](backend/docs/MODEL_STANDARDS.md) | 模型配置及使用规范 |
 | [构建部署 SOP](backend/docs/BUILD_DEPLOY_SOP.md) | 构建、不可变镜像发布和自动回滚流程 |
