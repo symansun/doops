@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import { X } from "lucide-react"
+import { Globe, X } from "lucide-react"
 import type { Session, Target } from "@/lib/client"
 import {
   formatExecutionDuration,
@@ -10,7 +10,9 @@ import {
 import { destructiveCommandReason, type TerminalPrefill } from "@/lib/shell-blocks"
 import type { TerminalAiActionMode, TerminalModeKind } from "@/lib/terminal-ai"
 import { TerminalPty, type TerminalPtyActions, type TerminalPtyChromeState } from "./terminal-pty"
-import { Button } from "./ui"
+import { ServicePreviewDialog } from "./service-preview-dialog"
+import { extractPreviewCandidates, mergePreviewCandidates } from "@/lib/service-preview"
+import { Badge, Button } from "./ui"
 
 export type AgentTerminalTab = "log" | "pty"
 
@@ -48,6 +50,7 @@ export function AgentTerminalPane({
   onClose: () => void
 }) {
   const [onlyShell, setOnlyShell] = useState(false)
+  const [previewOpen, setPreviewOpen] = useState(false)
   const [ptyMounted, setPtyMounted] = useState(activeTab === "pty")
   const [ptyChrome, setPtyChrome] = useState<TerminalPtyChromeState>({
     status: "connecting",
@@ -87,6 +90,10 @@ export function AgentTerminalPane({
   }, [activeTab, focusedEntryId])
 
   const targetOffline = !targetOnline || target.status === "offline"
+  const detectedPreviewPorts = useMemo(() => {
+    const fromEntries = extractPreviewCandidates(entries.map((entry) => entry.output), "terminal")
+    return mergePreviewCandidates(fromEntries, ptyChrome.detectedPorts ?? [])
+  }, [entries, ptyChrome.detectedPorts])
 
   return (
     <section
@@ -202,6 +209,30 @@ export function AgentTerminalPane({
               重连
             </Button>
           )}
+          <Button
+            type="button"
+            size="sm"
+            variant={detectedPreviewPorts.length > 0 ? "secondary" : "ghost"}
+            disabled={targetOffline}
+            data-testid="ask-terminal-preview-trigger"
+            title={
+              targetOffline
+                ? "目标离线"
+                : detectedPreviewPorts.length > 0
+                  ? `已识别端口 ${detectedPreviewPorts.map((p) => `:${p.port}`).join("、")}，点击在线预览`
+                  : "查看当前目标 Agent 监听端口并在线预览已部署服务"
+            }
+            onClick={() => setPreviewOpen(true)}
+            className="h-6 px-2 text-2xs"
+          >
+            <Globe aria-hidden="true" className="size-3" />
+            <span>预览</span>
+            {detectedPreviewPorts.length > 0 && (
+              <Badge variant="primary" className="px-1 py-0 text-2xs">
+                {detectedPreviewPorts.length}
+              </Badge>
+            )}
+          </Button>
           <Button
             type="button"
             size="icon-xs"
@@ -363,6 +394,13 @@ export function AgentTerminalPane({
           />
         </div>
       )}
+      <ServicePreviewDialog
+        open={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        session={session}
+        target={target}
+        detectedPorts={detectedPreviewPorts}
+      />
     </section>
   )
 }

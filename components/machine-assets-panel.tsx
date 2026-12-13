@@ -4,8 +4,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import { assetRequest } from "@/lib/assets"
 import { Badge, Button, Card, Checkbox, EmptyState, FilterBar, Input, PageHeader, SegmentedControl, Select, Skeleton, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
-import { MachineDiagnosticPanel } from "./machine-diagnostic-panel"
-import { formatMachineCreatedDate, formatMachineCreatedDetail, resolveMachineCreatedAtPayload, toMachineDateInput } from "@/lib/machine-created-at"
+import { formatMachineCreatedDate, resolveMachineCreatedAtPayload, toMachineDateInput } from "@/lib/machine-created-at"
 import {
   DEFAULT_MACHINE_PAGE_SIZE,
   MACHINE_PAGE_SIZE_OPTIONS,
@@ -23,7 +22,6 @@ import {
   buildUnifiedMachineRows,
   classifyMachineAssetType,
   classifyMachineConnectivity,
-  classifyMachineHealth,
   classifyMachineLifecycle,
   extractTopProcesses,
   filterDisplayMachineTags,
@@ -37,7 +35,7 @@ import {
 import { useMonitorOverview } from "@/lib/use-monitor-overview"
 import { BUILTIN_L2_MANIFESTS, builtinSkillSlugFromManifest } from "@/lib/plugins/types"
 import type { MachinePage, RenderAssetTargetAction } from "./asset-inventory"
-import { AssetNodeLinks } from "./asset-node-links"
+import { MachineDetailView } from "./machine-detail-view"
 
 type Machine = {
   asset_id: string
@@ -692,8 +690,10 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
         />}
       </>}
       {machines && "id" in screen && !selected && <div role="status" className="space-y-2 text-sm"><p>这台机器已不在当前可见资产中。</p><Button size="sm" onClick={back}>返回资产列表</Button></div>}
-      {screen.page === "detail" && selected && machines && <>
-        <MachineDetail
+      {screen.page === "detail" && selected && machines && (
+        <MachineDetailView
+          session={session}
+          admin={admin}
           machine={selected}
           machines={machines}
           snapshot={snapshotByAssetId.get(selected.asset_id)?.snapshot ?? null}
@@ -704,125 +704,33 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
               ? { key: `${selected.cluster}/${selected.instance}`, cluster: selected.cluster, instance: selected.instance, status: "offline", sessions: [] }
               : undefined)
           }
+          nodesOpen={nodesOpen}
+          onNodesOpenChange={(open) => {
+            setNodesOpen(open)
+            if (open && !admin) refresh()
+          }}
+          origin={{ section: "machines", machineId: selected.asset_id, kind, query, tags: selectedTags, nodesOpen, page: paged.page, pageSize: paged.pageSize }}
+          renderTargetAction={renderTargetAction}
           onBack={back}
-          onSelect={detail}
+          onSelectMachine={detail}
           onEdit={(admin || Boolean(selected.cluster && selected.instance)) ? () => setScreen({ page: "edit", id: selected.asset_id }) : undefined}
-          onDelete={admin ? () => setConfirmDeleteId(selected.asset_id) : undefined}
-          confirmDelete={admin && confirmDeleteId === selected.asset_id}
+          onDelete={admin ? () => void runDeleteMachines([selected.asset_id]) : undefined}
           deleting={deleting}
-          onConfirmDelete={() => void runDeleteMachines([selected.asset_id])}
-          onCancelDelete={() => setConfirmDeleteId(null)}
-          origin={{ section: "machines", machineId: selected.asset_id, kind, query, tags: selectedTags, nodesOpen, page: paged.page, pageSize: paged.pageSize }} renderTargetAction={renderTargetAction} />
-        <details className="rounded-lg border bg-card/40 p-3">
-          <summary className="cursor-pointer text-sm font-medium text-muted-foreground">
-            高级：宿主进程诊断（旧版宿主采样）
-          </summary>
-          <div className="mt-3">
-            <MachineDiagnosticPanel isAdmin={admin} key={JSON.stringify([selected.asset_id, selected.cluster, selected.instance])} assetId={selected.asset_id} cluster={selected.cluster} instance={selected.instance} />
-          </div>
-        </details>
-        <section aria-label="机器登录凭据" className="space-y-2 border-t pt-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h4 className="font-medium">机器受管 SSH 凭据</h4>
-              <p className="text-xs text-muted-foreground">仅展示受管凭据元数据（名称、端口与状态），密码/私钥由 Gateway 加密托管，永不回显明文。</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {admin && (
-                <>
-                  <Button size="sm" variant="primary" onClick={() => setBindModalMachines([selected])}>
-                    {selected.ssh_credential ? "更换受管凭据" : "绑定受管凭据"}
-                  </Button>
-                  <Button
-                    size="sm"
-                    disabled={verifyingSSH || (!selected.ssh_credential && !selected.login_accounts?.length)}
-                    onClick={() => void runVerifySSH([selected.asset_id])}
-                  >
-                    {verifyingSSH ? "验证中…" : "测试 SSH 连通"}
-                  </Button>
-                  <Button
-                    size="sm"
-                    disabled={verifyingSSH || (!selected.ssh_credential && !selected.login_accounts?.length)}
-                    onClick={() => setSshInspectModalMachines([selected])}
-                  >
-                    受管 SSH 巡检
-                  </Button>
-                </>
-              )}
-              <Button
-                size="sm"
-                disabled={!canShowMachineSSHActions(selected).ok}
-                title={canShowMachineSSHActions(selected).reason}
-                onClick={() => setSshTerminalMachine(selected)}
-              >
-                SSH 终端
-              </Button>
-              <Button
-                size="sm"
-                disabled={!canShowMachineSSHActions(selected).ok}
-                title={canShowMachineSSHActions(selected).reason}
-                onClick={() => setSftpBrowserMachine(selected)}
-              >
-                文件浏览
-              </Button>
-              {admin && selected.ssh_credential && (
-                <Button size="sm" variant="ghost" disabled={verifyingSSH} onClick={() => void runUnbindCredential([selected.asset_id])}>
-                  解绑凭据
-                </Button>
-              )}
-            </div>
-          </div>
-          {credError && <StatusBanner tone="error">{credError}</StatusBanner>}
-          {credNotice && (
-          <StatusBanner tone="info" className="flex flex-wrap items-center justify-between gap-2">
-            <span>{credNotice}</span>
-            {lastSshRun && onOpenInspection && (
-              <Button
-                type="button"
-                size="sm"
-                variant="link"
-                className="h-auto p-0 text-xs"
-                onClick={() => onOpenInspection(lastSshRun.id)}
-              >
-                查看巡检报告 →
-              </Button>
-            )}
-          </StatusBanner>
-        )}
-          {verifyResults && verifyResults.some((r) => r.asset_id === selected.asset_id) && (() => {
-            const item = verifyResults.find((r) => r.asset_id === selected.asset_id)!
-            return (
-              <StatusBanner tone={item.status === "ok" ? "success" : "error"}>
-                {item.status === "ok"
-                  ? `SSH 连通正常（${item.duration_ms}ms）：主机名 ${item.hostname || "-"}，系统 ${item.os || "-"}`
-                  : `SSH 验证失败（${item.error_code || "error"}）：${item.message || "无法连接"}`}
-              </StatusBanner>
-            )
-          })()}
-          {selected.ssh_credential ? (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 p-3 text-sm">
-              <Badge variant={selected.ssh_credential.credential_state === "active" ? "success" : "warning"}>
-                {selected.ssh_credential.credential_state === "active" ? "已绑定受管凭据" : "凭据异常"}
-              </Badge>
-              <span className="font-mono font-medium">{selected.ssh_credential.credential_name || selected.ssh_credential.credential_id}</span>
-              <span className="font-mono text-xs text-muted-foreground">端口 {selected.ssh_credential.ssh_port}</span>
-              {selected.ssh_credential.username && <span className="font-mono text-xs text-muted-foreground">覆盖用户 {selected.ssh_credential.username}</span>}
-            </div>
-          ) : selected.login_accounts?.length ? (
-            <ul>{selected.login_accounts.map(login => <li className="text-sm" key={login.credential_id}>{login.username} · 已保存（历史独立保险库）</li>)}</ul>
-          ) : (
-            <p className="text-sm text-muted-foreground">
-              {admin
-                ? "尚无受管 SSH 凭据绑定。点击右上角「绑定受管凭据」即可复用凭据中心的通用密钥（opaque）并支持一对多统一轮换。"
-                : "当前机器尚未绑定受管 SSH 凭据，请联系管理员在机器详情页绑定。"}
-            </p>
-          )}
-        </section>
-        <AssetNodeLinks key={selected.asset_id} machineId={selected.asset_id} session={session} open={nodesOpen} onOpenChange={(open) => {
-          setNodesOpen(open)
-          if (open && !admin) refresh()
-        }} />
-      </>}
+          onBindCredential={admin ? () => setBindModalMachines([selected]) : undefined}
+          onVerifySSH={admin ? () => void runVerifySSH([selected.asset_id]) : undefined}
+          onUnbindCredential={admin ? () => void runUnbindCredential([selected.asset_id]) : undefined}
+          onOpenSshInspect={admin ? () => setSshInspectModalMachines([selected]) : undefined}
+          onOpenSshTerminal={() => setSshTerminalMachine(selected)}
+          onOpenSftpBrowser={() => setSftpBrowserMachine(selected)}
+          onAskMachine={onAskMachine ? (m, t) => onAskMachine(selected, t) : undefined}
+          onOpenInspection={onOpenInspection}
+          verifyingSSH={verifyingSSH}
+          verifyResult={verifyResults?.find((r) => r.asset_id === selected.asset_id) ?? null}
+          credError={credError}
+          credNotice={credNotice}
+          lastSshRun={lastSshRun}
+        />
+      )}
       {machines && ((admin && screen.page === "create") || (screen.page === "edit" && selected && (admin || Boolean(selected.cluster && selected.instance)))) && <MachineForm initialKind={kind === "vm" ? "vm" : "physical"} key={selected?.asset_id ?? ""}
         machine={selected} machines={machines} online={online} onCancel={() => selected ? detail(selected.asset_id) : back()}
         onReload={refresh} onSaved={(id) => { detail(id); refresh() }} />}
@@ -870,62 +778,6 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
       />
     </section>
   )
-}
-
-function MachineDetail({ machine, machines, snapshot, target, monitorTarget, onBack, onSelect, onEdit, onDelete, confirmDelete, deleting, onConfirmDelete, onCancelDelete, origin, renderTargetAction }: {
-  machine: Machine; machines: Machine[]; snapshot?: MonitorResourceSnapshot | null; target?: Target; monitorTarget?: Target; onBack: () => void; onSelect: (id: string) => void
-  onEdit?: () => void; onDelete?: () => void; confirmDelete?: boolean; deleting?: boolean; onConfirmDelete?: () => void; onCancelDelete?: () => void
-  origin: MachinePage; renderTargetAction: RenderAssetTargetAction
-}) {
-  const host = machines.find((m) => m.kind === "physical" && m.asset_id === machine.host_asset_id)
-  const children = machines.filter((m) => m.kind === "vm" && m.host_asset_id === machine.asset_id)
-  const lastSeen = target?.last_seen || machine.last_seen
-  const health = classifyMachineHealth(snapshot)
-  const topProcs = extractTopProcesses(snapshot, 5)
-  const facts = [
-    ["资产编号", machine.asset_id], ["类型", kindLabel[machine.kind]], ["管理地址", machine.address || "未登记"], ["运行状态", health.label],
-    ["实时 CPU", snapshot?.cpu_percent != null ? `${snapshot.cpu_percent.toFixed(1)}%` : "待采集"],
-    ["实时内存", snapshot?.memory_percent != null ? `${snapshot.memory_percent.toFixed(1)}%${formatGiBUsage(snapshot.memory_used_bytes, snapshot.memory_total_bytes) ? ` (${formatGiBUsage(snapshot.memory_used_bytes, snapshot.memory_total_bytes)})` : ""}` : "待采集"],
-    ["实时存储", snapshot?.disk_percent != null ? `${snapshot.disk_percent.toFixed(1)}%${formatGiBUsage(snapshot.disk_used_bytes, snapshot.disk_total_bytes) ? ` (${formatGiBUsage(snapshot.disk_used_bytes, snapshot.disk_total_bytes)})` : ""}` : "待采集"],
-    ["主要进程", topProcs.length > 0 ? topProcs.join("、") : "暂无进程样本"],
-    ...(snapshot?.collected_at_ms ? [["最近采集", new Date(snapshot.collected_at_ms).toLocaleString("zh-CN", { hour12: false })]] : []),
-    ["标签", machine.tags?.join("、") || "未打标签"],
-    ["录入时间", formatMachineCreatedDetail(machine.created_at)],
-    ...capacities.map(({ key, label, unit }) => [label, machine[key] == null ? "未登记" : `${machine[key]} ${unit}`]),
-    ["中转 Agent", bindingKey(machine) ? `${machine.cluster}/${machine.instance}（${connection(machine, target)}）` : "未关联"],
-    ...(lastSeen ? [["最后在线", lastSeen]] : []),
-  ]
-  const relation = (m: Machine) => <Button key={m.asset_id} size="sm" className="max-w-full whitespace-normal break-all text-left" onClick={() => onSelect(m.asset_id)}>{m.name} · {m.asset_id}</Button>
-  return <div className="space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="break-all font-semibold">{machine.name}</h3>
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" onClick={onBack}>返回资产列表</Button>
-        {onEdit && <Button variant="primary" size="sm" onClick={onEdit}>编辑机器</Button>}
-        {onDelete && !confirmDelete && <Button variant="danger-outline" size="sm" onClick={onDelete}>删除机器</Button>}
-        {confirmDelete && (
-          <>
-            <Button variant="danger" size="sm" disabled={deleting} onClick={onConfirmDelete}>
-              {deleting ? "删除中…" : "确认删除"}
-            </Button>
-            <Button variant="ghost" size="sm" disabled={deleting} onClick={onCancelDelete}>取消</Button>
-          </>
-        )}
-      </div></div>
-    <dl className="grid grid-cols-2 gap-4 rounded-lg border p-4 sm:grid-cols-3 lg:grid-cols-4">{facts.map(([label, value]) => <div key={label} className="min-w-0">
-      <dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 break-all text-sm">{value}</dd></div>)}</dl>
-    <div className="space-y-2"><h4 className="text-sm font-medium">{machine.kind === "vm" ? "宿主物理机" : "名下虚拟机"}</h4>
-      <div className="flex flex-wrap gap-2 text-sm text-muted-foreground">{machine.kind === "vm" ? host ? relation(host) : "暂无可查看的宿主" : children.length ? children.map(relation) : "暂无可见虚拟机"}</div></div>
-    {bindingKey(machine) ? <div className="flex flex-wrap gap-2">
-      {renderTargetAction({ target, origin, tab: "overview", label: "进入目标运维" })}
-      {renderTargetAction({
-        target: monitorTarget ?? target,
-        origin,
-        tab: "monitor",
-        label: target ? "查看机器资源与告警" : "查看历史机器资源与告警",
-      })}
-      {renderTargetAction({ target, origin, tab: "credentials", label: "查看当前目标可用凭据" })}
-    </div> : <p className="text-xs text-muted-foreground">配置采集目标后可进入目标运维、机器资源和查看凭据（目标离线时仍可查阅历史指标与告警）。</p>}
-  </div>
 }
 
 function MachineForm({ initialKind, machine, machines, online, onCancel, onSaved, onReload }: {

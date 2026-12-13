@@ -64,6 +64,16 @@ proxy:
   # Empty rejects every public proxy upstream until an operator explicitly allows one.
   allowedHosts: ""
 
+tunnelPreview:
+  # Optional L7 authenticated online preview & L4 SNI tunnel-agent settings.
+  # Both gatewayUrl and agentTokenSecret (referencing a K8s Secret, never plaintext)
+  # are required to start the managed tunnel-agent side process.
+  gatewayUrl: ""
+  agentTokenSecret: ""
+  agentTokenKey: token
+  # Optional comma-separated host:port / CIDR:port allowlist; empty defaults to loopback-only.
+  backendAllow: ""
+
 # Mapped to DOOPS_COMMAND_DENY_RULES (JSON array) as guardrails against mistakes:
 # [{name, match, hint}]. Invalid regexes or duplicate names fail closed.
 # This is not a security boundary. A target grant still authorizes every command,

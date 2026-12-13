@@ -13,6 +13,11 @@ import { FitAddon } from "@xterm/addon-fit"
 import "@xterm/xterm/css/xterm.css"
 import type { Session, Target } from "@/lib/client"
 import type { AgentExecutionEntry } from "@/lib/agent-execution-stream"
+import {
+  extractPreviewCandidates,
+  mergePreviewCandidates,
+  type PreviewCandidate,
+} from "@/lib/service-preview"
 import { destructiveCommandReason, type TerminalPrefill } from "@/lib/shell-blocks"
 import {
   buildAiMirrorWritePayload,
@@ -116,6 +121,7 @@ export interface TerminalPtyChromeState {
   hasBlocks: boolean
   aiMirrorEnabled?: boolean
   aiMirrorPendingCount?: number
+  detectedPorts?: readonly PreviewCandidate[]
 }
 
 export interface TerminalPtyActions {
@@ -257,6 +263,24 @@ export function TerminalPty({
   const mirroredEntryIdsRef = useRef<Set<string>>(new Set())
   const [mirrorTick, setMirrorTick] = useState(0)
   const pendingMirrorCountRef = useRef(0)
+  const [detectedPorts, setDetectedPorts] = useState<readonly PreviewCandidate[]>([])
+  const portDecoderRef = useRef<TextDecoder | null>(null)
+  const portTailRef = useRef("")
+
+  const sniffPtyBytes = useCallback((bytes: Uint8Array) => {
+    if (!bytes.length) return
+    if (!portDecoderRef.current) {
+      portDecoderRef.current = new TextDecoder("utf-8", { fatal: false })
+    }
+    const chunk = portDecoderRef.current.decode(bytes, { stream: true })
+    if (!chunk) return
+    const windowText = portTailRef.current + chunk
+    portTailRef.current = windowText.length > 512 ? windowText.slice(-512) : windowText
+    const found = extractPreviewCandidates([windowText], "terminal")
+    if (found.length > 0) {
+      setDetectedPorts((prev) => mergePreviewCandidates(prev, found))
+    }
+  }, [])
 
   useEffect(() => {
     const saved = readAutoIntentPref()
@@ -391,6 +415,7 @@ export function TerminalPty({
       }
       if (payload.data) {
         const bytes = base64ToBytes(payload.data)
+        sniffPtyBytes(bytes)
         termRef.current?.write(bytes, () => {
           if (runRef.current === run) scheduleInitialPromptReady()
         })
@@ -438,6 +463,7 @@ export function TerminalPty({
           } else if (ev.type === "data") {
             if (ev.data) {
               const bytes = base64ToBytes(ev.data)
+              sniffPtyBytes(bytes)
               termRef.current?.write(bytes, () => {
                 if (runRef.current === run) scheduleInitialPromptReady()
               })
@@ -845,7 +871,9 @@ export function TerminalPty({
               // H1: 重放历史环形缓冲期间保持回调静音，待 xterm 异步解析完重放字节后再恢复，
               // 防止历史 `# 问题` 注释被重新发给 AI。
               trackerRef.current?.setSuppressCallbacks(true)
-              term.write(base64ToBytes(probe.data), () => {
+              const replayBytes = base64ToBytes(probe.data)
+              sniffPtyBytes(replayBytes)
+              term.write(replayBytes, () => {
                 if (runRef.current === run) {
                   trackerRef.current?.setSuppressCallbacks(false)
                   scheduleInitialPromptReady()
@@ -969,13 +997,15 @@ export function TerminalPty({
                 term.write("\r\n[断线期间输出过快，较早的部分已被丢弃]\r\n")
               }
               if (probe.data) {
+                const replayBytes = base64ToBytes(probe.data)
+                sniffPtyBytes(replayBytes)
                 if (replayFromZero) {
                   trackerRef.current?.setSuppressCallbacks(true)
-                  term.write(base64ToBytes(probe.data), () => {
+                  term.write(replayBytes, () => {
                     if (runRef.current === run) trackerRef.current?.setSuppressCallbacks(false)
                   })
                 } else {
-                  term.write(base64ToBytes(probe.data))
+                  term.write(replayBytes)
                 }
               } else if (replayFromZero) {
                 trackerRef.current?.setSuppressCallbacks(false)
@@ -1525,8 +1555,9 @@ export function TerminalPty({
       hasBlocks: blocks.some((b) => b.state !== "prompt" && !b.isAiPrompt && b.command.trim().length > 0),
       aiMirrorEnabled,
       aiMirrorPendingCount: pendingAiMirrorCount,
+      detectedPorts,
     })
-  }, [actionNotice, aiMirrorEnabled, blocks, cwd, detail, onChromeState, pendingAiMirrorCount, status])
+  }, [actionNotice, aiMirrorEnabled, blocks, cwd, detail, detectedPorts, onChromeState, pendingAiMirrorCount, status])
 
   useEffect(() => {
     if (!actionsRef) return

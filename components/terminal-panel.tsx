@@ -1,6 +1,7 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Globe } from "lucide-react"
 import { callTool, extractText, rpcManifestWarning, type Session, type Target, type ToolCancel } from "@/lib/client"
 import type { AgentExecutionEntry } from "@/lib/agent-execution-stream"
 import { TOOLS } from "@/lib/gateway"
@@ -17,7 +18,9 @@ import {
 import { commandJournal } from "@/lib/console-persistence"
 import type { TerminalAiActionMode, TerminalModeKind } from "@/lib/terminal-ai"
 import type { TerminalAiDispatchMode } from "@/lib/terminal-intent"
-import { Button, SegmentedControl, Textarea } from "./ui"
+import { Badge, Button, SegmentedControl, Textarea } from "./ui"
+import { ServicePreviewDialog } from "./service-preview-dialog"
+import { extractPreviewCandidates, mergePreviewCandidates } from "@/lib/service-preview"
 import { TerminalIcon, SendIcon, SparkIcon, StopIcon } from "./icons"
 import { SessionInput } from "./session-input"
 import {
@@ -89,6 +92,7 @@ export function TerminalPanel({
   onToggleAi?: () => void
 }) {
   const [command, setCommand] = useState("")
+  const [previewOpen, setPreviewOpen] = useState(false)
   const appliedPrefillRef = useRef(0)
   const pendingFocusRef = useRef(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -164,6 +168,13 @@ export function TerminalPanel({
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
   }, [])
   const [lines, setLines] = useState<Line[]>([])
+  const detectedPreviewPorts = useMemo(() => {
+    const fromText = extractPreviewCandidates(
+      [...lines.map((line) => line.text), ...aiExecutionEntries.map((entry) => entry.output)],
+      "terminal",
+    )
+    return mergePreviewCandidates(fromText, ptyChrome.detectedPorts ?? [])
+  }, [lines, aiExecutionEntries, ptyChrome.detectedPorts])
   const [running, setRunning] = useState(false)
   const [progress, setProgress] = useState("")
   const [stopPending, setStopPending] = useState(false)
@@ -578,6 +589,30 @@ export function TerminalPanel({
               AI 回显
             </button>
           )}
+          <Button
+            type="button"
+            size="sm"
+            variant={detectedPreviewPorts.length > 0 ? "secondary" : "ghost"}
+            disabled={targetOffline}
+            data-testid="terminal-preview-trigger"
+            className="shrink-0 whitespace-nowrap"
+            title={
+              targetOffline
+                ? "目标离线"
+                : detectedPreviewPorts.length > 0
+                  ? `已识别端口 ${detectedPreviewPorts.map((p) => `:${p.port}`).join("、")}，点击在线预览`
+                  : "查看当前目标 Agent 监听端口并在线预览已部署服务"
+            }
+            onClick={() => setPreviewOpen(true)}
+          >
+            <Globe aria-hidden="true" className="size-3.5" />
+            <span>在线预览</span>
+            {detectedPreviewPorts.length > 0 && (
+              <Badge variant="primary" className="px-1.5 py-0 text-2xs">
+                {detectedPreviewPorts.length}
+              </Badge>
+            )}
+          </Button>
           {onToggleAi && (
             <Button
               type="button"
@@ -780,6 +815,13 @@ export function TerminalPanel({
       />
       </>
       )}
+      <ServicePreviewDialog
+        open={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        session={session}
+        target={target}
+        detectedPorts={detectedPreviewPorts}
+      />
     </div>
   )
 }

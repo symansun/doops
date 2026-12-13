@@ -47,8 +47,16 @@ const operationsPrompts = [
   },
   {
     id: "services",
-    label: { "zh-CN": "网站与数据库", "en-US": "Web and databases" },
+    label: { "zh-CN": "服务与预览", "en-US": "Services and preview" },
     prompts: [
+      {
+        id: "deploy-and-preview",
+        label: { "zh-CN": "部署服务并在线预览", "en-US": "Deploy and preview a service" },
+        prompt: {
+          "zh-CN": "帮我在当前目标 Agent 上部署或启动一个 Web / API 服务：先确认代码目录、启动命令和监听端口，以后台常驻方式启动并校验 http://127.0.0.1:<端口> 可访问，最后输出实际监听地址与健康检查结果，方便我通过「在线预览」直接打开。",
+          "en-US": "Deploy or start a Web/API service on the selected Agent target. Confirm the working directory, start command, and port first, start it in the background, verify http://127.0.0.1:<port> responds, and report the listening URL and health check result so I can open it via Online Preview.",
+        },
+      },
       {
         id: "website-health",
         label: { "zh-CN": "检查网站与证书", "en-US": "Check a website and certificate" },

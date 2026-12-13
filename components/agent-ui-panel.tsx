@@ -11,7 +11,7 @@ import {
   type ComposerHostOptions,
   type ComposerPrefill,
 } from "@agent-cloud/agent-ui"
-import { BookOpen, History, KeyRound, ListTodo, Plus, RefreshCw, Sparkles, Terminal as TerminalLucide, Wrench } from "lucide-react"
+import { BookOpen, Globe, History, KeyRound, ListTodo, Plus, RefreshCw, Sparkles, Terminal as TerminalLucide, Wrench } from "lucide-react"
 import { IncidentPostmortemDialog } from "./incident-postmortem-dialog"
 import { ControlPlaneAssistantSheet } from "./control-plane-assistant-sheet"
 import type { ControlPlaneAIPlanResponse } from "@/lib/control-plane-ai"
@@ -53,6 +53,8 @@ import {
 import { fetchAgentSessions, fetchAudit, type AuditEvent, type Session, type Target } from "@/lib/client"
 import { AgentExecBar } from "./agent-exec-bar"
 import { AgentTaskDispatchDialog } from "./agent-task-dispatch-dialog"
+import { ServicePreviewDialog } from "./service-preview-dialog"
+import { extractPreviewCandidatesFromTimeline, type TimelinePreviewItemLike } from "@/lib/service-preview"
 
 // Legacy fallback only: audit pages are 200 rows; read up to five before grouping sessions.
 const HISTORY_EVENT_LIMIT = 1000
@@ -149,6 +151,7 @@ export function AgentUiPanel({
   const [assetSheetOpen, setAssetSheetOpen] = useState(false)
   const [assetSheetMessage, setAssetSheetMessage] = useState<string | undefined>(undefined)
   const [assetSheetPlan, setAssetSheetPlan] = useState<ControlPlaneAIPlanResponse | null>(null)
+  const [previewOpen, setPreviewOpen] = useState(false)
   const lastConsumedPlanId = useRef<string | null>(null)
   useEffect(() => {
     if (!controlPlanePlan || controlPlanePlan.id === lastConsumedPlanId.current) return
@@ -198,6 +201,10 @@ export function AgentUiPanel({
   const hasRunningTool = useMemo(
     () => executionEntries.some((entry) => entry.status === "running" || entry.status === "pending"),
     [executionEntries],
+  )
+  const detectedPreviewPorts = useMemo(
+    () => extractPreviewCandidatesFromTimeline(snapshot.items as readonly TimelinePreviewItemLike[]),
+    [snapshot.items],
   )
   const toolRenderers = useMemo(() => {
     const registry = new ToolRendererRegistry<AgentToolRendererRegistration>()
@@ -721,6 +728,28 @@ export function AgentUiPanel({
             </Button>
           )}
           <Button
+            aria-label="在线预览"
+            data-testid="ask-preview-trigger"
+            variant={detectedPreviewPorts.length > 0 ? "secondary" : "ghost"}
+            size="sm"
+            icon={splitMode && detectedPreviewPorts.length === 0}
+            onClick={() => setPreviewOpen(true)}
+            title={
+              detectedPreviewPorts.length > 0
+                ? `已识别端口 ${detectedPreviewPorts.map((p) => `:${p.port}`).join("、")}，点击在线预览`
+                : "查看当前目标 Agent 监听端口并在线预览已部署服务"
+            }
+            type="button"
+          >
+            <Globe aria-hidden="true" className="size-3.5" />
+            <span className={splitMode ? "sr-only" : "hidden sm:inline"}>在线预览</span>
+            {detectedPreviewPorts.length > 0 && (
+              <Badge variant="primary" className="px-1.5 py-0 text-2xs">
+                {detectedPreviewPorts.length}
+              </Badge>
+            )}
+          </Button>
+          <Button
             aria-label="派任务"
             variant="ghost"
             size="sm"
@@ -804,6 +833,13 @@ export function AgentUiPanel({
       initialMessage={assetSheetMessage}
       initialPlanResult={assetSheetPlan}
       onSendToAgent={onForwardPromptToAgent}
+    />
+    <ServicePreviewDialog
+      open={previewOpen}
+      onClose={() => setPreviewOpen(false)}
+      session={session}
+      target={target}
+      detectedPorts={detectedPreviewPorts}
     />
     </div>
   )

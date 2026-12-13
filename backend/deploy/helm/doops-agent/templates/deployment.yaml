@@ -103,6 +103,21 @@ spec:
             {{- end }}
             - name: DOOPS_PROXY_ALLOW_HOSTS
               value: {{ .Values.proxy.allowedHosts | quote }}
+            {{- if and .Values.tunnelPreview .Values.tunnelPreview.gatewayUrl }}
+            - name: DOOPS_TUNNEL_GATEWAY_URL
+              value: {{ .Values.tunnelPreview.gatewayUrl | quote }}
+            {{- end }}
+            {{- if and .Values.tunnelPreview .Values.tunnelPreview.agentTokenSecret }}
+            - name: DOOPS_TUNNEL_AGENT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.tunnelPreview.agentTokenSecret | quote }}
+                  key: {{ .Values.tunnelPreview.agentTokenKey | default "token" | quote }}
+            {{- end }}
+            {{- if and .Values.tunnelPreview .Values.tunnelPreview.backendAllow }}
+            - name: DOOPS_TUNNEL_BACKEND_ALLOW
+              value: {{ .Values.tunnelPreview.backendAllow | quote }}
+            {{- end }}
             {{- with .Values.commandDenyRules }}
             - name: DOOPS_COMMAND_DENY_RULES
               value: {{ . | toJson | quote }}
