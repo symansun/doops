@@ -514,7 +514,7 @@ export function targetSwitchBlocker(state: TargetSwitchState): string | null {
   return null
 }
 
-export const TERMINAL_RUNNING_MESSAGE = "终端命令仍在执行，请先等待结束或停止命令，再切换目标、会话或页面"
+export const TERMINAL_RUNNING_MESSAGE = "终端命令仍在执行，请先等待结束或停止命令，再切换目标或会话"
 
 export interface NavigationLockState {
   terminalRunning: boolean
@@ -522,11 +522,24 @@ export interface NavigationLockState {
   execRunning: boolean
 }
 
-// navigationBlocker 返回不能切换页面或会话的原因；可以切换时返回 null。面板按页签挂载，
-// 离开会卸载它并丢掉正在执行的操作的输出和终态。
+// navigationBlocker 返回不能切换目标或会话的原因；可以切换时返回 null。
 export function navigationBlocker(state: NavigationLockState): string | null {
   if (state.terminalRunning) return TERMINAL_RUNNING_MESSAGE
   if (state.skillRunning) return "请先等待当前操作结束，再切换页面或会话"
   if (state.execRunning) return "AI 助手执行栏里的命令还在运行，请等它结束或停止后再切换页面或会话"
   return null
+}
+
+// pageNavigationBlocker 用于标签页、视图与浏览器历史切换：终端面板在命令运行期间
+// 保持后台挂载不卸载，因此只拦截仍按页签卸载的普通操作面板。
+export function pageNavigationBlocker(state: { skillRunning: boolean; execRunning: boolean }): string | null {
+  return navigationBlocker({ terminalRunning: false, ...state })
+}
+
+// terminalCommandSessionId 为「终端 → 命令」模式选择执行会话：当同会话正被 AI 助手
+// 占用（持有 workspace:<session> 租约）时改用同源隔离后缀，避免被同会话 AI 任务静默阻塞。
+export function terminalCommandSessionId(sessionId: string, aiBusy: boolean): string {
+  const trimmed = sessionId.trim()
+  if (!aiBusy || !trimmed) return trimmed
+  return trimmed.endsWith("-cmd") ? trimmed : `${trimmed}-cmd`
 }

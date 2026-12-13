@@ -441,7 +441,9 @@ by the Gateway on authenticated use, and the console cookie is refreshed when
   overall (atomically reserving capacity before spawning local PTY or remote SSH handshakes so concurrent opens cannot overshoot limits) and reaps an idle one after 30 minutes; terminal inputs larger than 64 KiB are rejected with an explicit JSON-RPC `-32602` error instead of silent truncation, and the web console automatically chunks large pastes in ordered 32 KiB UTF-8-safe segments. 「断开」 sends `close`, which hangs up
   the process group. 「命令」 keeps the single `doops_shell` execution with exit code,
   「后台运行」 and 「停止」 for deterministic one-shot commands, and is the fallback when
-  an Agent predates `doops_terminal`.
+  an Agent predates `doops_terminal`. 当当前会话的 AI 助手正在执行任务时，「命令」页自动以
+  `<session>-cmd` 同源隔离会话提交单条命令，避免与 AI 助手的 `workspace:<session>` 租约互斥排队；
+  终端面板在首次打开或命令执行期间保持后台持久化挂载，切到其他页签或视图不会中断命令也不会锁死侧边栏导航（离开「终端」页后顶部展示非阻塞状态条并支持一键返回查看，仅切换目标或会话时先提示等待或停止）。
 - 在终端的「交互终端」或「命令」输出区拖选文本后点击鼠标右键（按住 `Shift` 右键保留浏览器原生菜单），弹出跟随主题的终端右键菜单：
   - **「复制选中内容」**：将选中文本写入剪贴板（兼容非 HTTPS 内网控制台环境）。
   - **「AI 单次解释 / 排查」**（交互终端首选）：将选中文本直走 `POST /api/terminal-ai` 单次模型调用，快速在终端底部返回中文解释与只读排查命令，不弹开右侧「AI 协同」侧栏。

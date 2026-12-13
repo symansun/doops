@@ -61,7 +61,7 @@ import { ConnectScreen } from "./connect-screen"
 import { TargetSwitcher } from "./target-switcher"
 import { TerminalPanel } from "./terminal-panel"
 import { AgentTerminalPane, type AgentTerminalTab } from "./agent-terminal-pane"
-import { navigationBlocker, nextTerminalPrefill, prefillToApply, targetSwitchBlocker, TERMINAL_RUNNING_MESSAGE, type TerminalPrefill } from "@/lib/shell-blocks"
+import { navigationBlocker, nextTerminalPrefill, pageNavigationBlocker, prefillToApply, targetSwitchBlocker, TERMINAL_RUNNING_MESSAGE, type TerminalPrefill } from "@/lib/shell-blocks"
 import { dispatchTerminalAiRequest, dispatchTerminalPromptToAi, type TerminalAiActionMode, type TerminalModeKind } from "@/lib/terminal-ai"
 import { createDoopsAgentUiRuntime, isDoopsAgentSessionBusy } from "@/lib/agent-ui-runtime"
 import type { ControlPlaneAIPlanResponse } from "@/lib/control-plane-ai"
@@ -293,18 +293,29 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   const [authLoading, setAuthLoading] = useState(true)
   const [disconnecting, setDisconnecting] = useState(false)
   const [skillRunning, setSkillRunning] = useState(false)
+  const [terminalCmdRunning, setTerminalCmdRunning] = useState(false)
+  const [terminalMounted, setTerminalMounted] = useState(false)
   const onTerminalRunningChange = useCallback((running: boolean) => {
     terminalRunning.current = running
-    setSkillRunning(running)
+    setTerminalCmdRunning(running)
     if (!running) setError((current) => current === TERMINAL_RUNNING_MESSAGE ? "" : current)
   }, [])
+  useEffect(() => {
+    if (!selected) {
+      setTerminalMounted(false)
+      return
+    }
+    if (view === "console" && tab === "terminal") {
+      setTerminalMounted(true)
+    }
+  }, [selected, tab, view])
   // Read by the popstate listener, which outlives the render that registered it.
   const navLock = useRef({ skillRunning, execRunning: false })
   navLock.current = { skillRunning, execRunning: false }
   const navLockMessage = useRef("")
   useEffect(() => {
-    if (!skillRunning) setError((current) => current && current === navLockMessage.current ? "" : current)
-  }, [skillRunning])
+    if (!skillRunning && !terminalCmdRunning) setError((current) => current && current === navLockMessage.current ? "" : current)
+  }, [skillRunning, terminalCmdRunning])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   // A failed target poll is shown apart from operation errors and clears itself
@@ -850,7 +861,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   useEffect(() => {
     if (!session || typeof window === "undefined") return
     function onPopState() {
-      const blocker = navigationBlocker({ terminalRunning: terminalRunning.current, ...navLock.current })
+      const blocker = pageNavigationBlocker(navLock.current)
       if (blocker) {
         navLockMessage.current = blocker
         setError(blocker)
@@ -1113,7 +1124,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
 
   // Switching views clears the operation error, like a refresh the user asked for.
   function openView(next: typeof view) {
-    if (next !== view && blockTerminalSwitch()) return
+    if (next !== view && blockPageSwitch()) return
     if (next !== view) {
       pendingHomeTab.current = null
       if (next !== "admin") setAdminTab(undefined)
@@ -1154,7 +1165,16 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     setDeploySection("onboard")
   }
 
-  // 终端有命令在跑时，切换视图、目标或工具会中断那次执行，所以先拦下来告诉用户。
+  // 普通页签/视图切换：终端面板在命令执行期间保持后台挂载不卸载，仅拦截仍按页签卸载的普通面板。
+  function blockPageSwitch() {
+    const blocker = pageNavigationBlocker({ skillRunning, execRunning: false })
+    if (!blocker) return false
+    navLockMessage.current = blocker
+    setError(blocker)
+    return true
+  }
+
+  // 切换目标或会话会重挂载终端面板，终端有命令仍在执行时先拦截提示。
   function blockTerminalSwitch() {
     const blocker = navigationBlocker({ terminalRunning: terminalRunning.current, skillRunning, execRunning: false })
     if (!blocker) return false
@@ -1168,7 +1188,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       openObservabilityArea("monitor", { monitorSub: "target", targetKey: selected?.key })
       return
     }
-    if (next !== tab && blockTerminalSwitch()) return
+    if (next !== tab && blockPageSwitch()) return
     if (next !== "k8s") setAssetNamespace("")
     if (next !== "audit") setAuditOperationId("")
     if (next !== "credentials") setCredentialLaunch(null)
@@ -1217,7 +1237,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   }
 
   function openHomeTool(next: Tab) {
-    if (blockTerminalSwitch()) return
+    if (blockPageSwitch()) return
     openView("console")
     selectTab(next)
     if (!selected) pendingHomeTab.current = next
@@ -1681,10 +1701,27 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           <Button size="sm" variant="ghost" onClick={() => openView(CONSOLE_HOME)}>返回首页</Button>
         </StatusBanner>
       )}
-      {terminalRunning.current && selected && (
-        <div role="status" className="shrink-0 border-b bg-card px-4 py-2 text-sm text-muted-foreground">
-          {selected.cluster}/{selected.instance} · {sessionId}：{TERMINAL_RUNNING_MESSAGE}
-        </div>
+      {terminalCmdRunning && selected && !(view === "console" && tab === "terminal") && (
+        <StatusBanner
+          tone="warning"
+          data-testid="terminal-busy-banner"
+          className="flex shrink-0 flex-wrap items-center gap-2 rounded-none border-x-0 border-t-0 px-4"
+        >
+          <span className="min-w-0 flex-1">
+            终端命令正在后台执行（{selected.cluster}/{selected.instance}）；切到其他页面不会停止它。
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              openView("console")
+              selectTab("terminal")
+            }}
+            className="shrink-0"
+          >
+            查看终端
+          </Button>
+        </StatusBanner>
       )}
       {restoreNotice && (
         <StatusBanner tone="warning" className="flex shrink-0 items-center gap-2 rounded-none border-x-0 border-t-0 px-4">
@@ -1703,7 +1740,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                   size="sm"
                   variant="ghost"
                   onClick={() => {
-                    if (!blockTerminalSwitch()) {
+                    if (!blockPageSwitch()) {
                       setCatalogKind(resource.kind)
                       openView("catalog")
                     }
@@ -2136,7 +2173,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
         className={view === "console" && !isCredentialsView && !pluginBootLoading && !pluginDisabledBlocked ? "flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row" : "hidden"}
       >
       {view === "console" && !isCredentialsView && !pluginBootLoading && !pluginDisabledBlocked && (
-      <div className={tab === "ask" && onlineSelected ? "hidden" : "flex min-h-0 min-w-0 flex-1 flex-col"}>
+      <div className={(tab === "ask" && onlineSelected) || (tab === "terminal" && selected) ? "hidden" : "flex min-h-0 min-w-0 flex-1 flex-col"}>
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
 
           {tab === "tasks" ? (
@@ -2265,7 +2302,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                   sessionId={sessionId}
                   onRunningChange={setSkillRunning}
                   onOpenCompare={() => {
-                    if (blockTerminalSwitch()) return
+                    if (blockPageSwitch()) return
                     setCompareReturnTarget(true)
                     setCatalogKind("database")
                     setDatabaseCatalogView("compare")
@@ -2302,26 +2339,6 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                     onRunningChange={setSkillRunning}
                   />
                 )}
-                {tab === "terminal" && (
-                  <TerminalPanel
-                    key={`term-${selected.key}-${sessionId}`}
-                    session={session}
-                    target={selected}
-                    sessionId={sessionId}
-                    onSessionChange={changeSession}
-                    sessionDisabled={skillRunning}
-                    prefill={prefillToApply(terminalPrefill, consumedPrefillNonce) === null ? null : terminalPrefill}
-                    onPrefillApplied={setConsumedPrefillNonce}
-                    onRunningChange={onTerminalRunningChange}
-                    onSendToAi={sendTerminalSelectionToAi}
-                    onAskAi={askTerminalAi}
-                    aiOpen={terminalAiOpen}
-                    aiBusy={Boolean(agentSnapshot && isDoopsAgentSessionBusy(agentSnapshot))}
-                    aiExecutionEntries={askExecutionEntries}
-                    targetOnline={Boolean(onlineSelected)}
-                    onToggleAi={toggleTerminalAi}
-                  />
-                )}
                 {tab === "files" && (
                   <FilesPanel
                     key={`files-${selected.key}-${sessionId}`}
@@ -2345,6 +2362,36 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           )}
         </main>
       </div>
+      )}
+      {selected && (terminalMounted || terminalCmdRunning) && (
+        <div
+          hidden={view !== "console" || tab !== "terminal" || isCredentialsView || pluginBootLoading || pluginDisabledBlocked}
+          data-testid="terminal-workspace-pane"
+          className={
+            view === "console" && tab === "terminal" && !isCredentialsView && !pluginBootLoading && !pluginDisabledBlocked
+              ? "flex min-h-0 min-w-0 flex-1 flex-col"
+              : "hidden"
+          }
+        >
+          <TerminalPanel
+            key={`term-${selected.key}-${sessionId}`}
+            session={session}
+            target={selected}
+            sessionId={sessionId}
+            onSessionChange={changeSession}
+            sessionDisabled={skillRunning || terminalCmdRunning}
+            prefill={prefillToApply(terminalPrefill, consumedPrefillNonce) === null ? null : terminalPrefill}
+            onPrefillApplied={setConsumedPrefillNonce}
+            onRunningChange={onTerminalRunningChange}
+            onSendToAi={sendTerminalSelectionToAi}
+            onAskAi={askTerminalAi}
+            aiOpen={terminalAiOpen}
+            aiBusy={Boolean(agentSnapshot && isDoopsAgentSessionBusy(agentSnapshot))}
+            aiExecutionEntries={askExecutionEntries}
+            targetOnline={Boolean(onlineSelected)}
+            onToggleAi={toggleTerminalAi}
+          />
+        </div>
       )}
       {terminalSplitAi && (
         <SplitResizeHandle
@@ -2375,9 +2422,9 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                   aria-label="独立打开 AI 助手"
                   variant="ghost"
                   size="sm"
-                  disabled={Boolean(navigationBlocker({ terminalRunning: terminalRunning.current, skillRunning, execRunning: false }))}
+                  disabled={Boolean(pageNavigationBlocker({ skillRunning, execRunning: false }))}
                   onClick={() => selectTab("ask")}
-                  title={navigationBlocker({ terminalRunning: terminalRunning.current, skillRunning, execRunning: false }) ?? "切换到 AI 助手页签"}
+                  title={pageNavigationBlocker({ skillRunning, execRunning: false }) ?? "切换到 AI 助手页签"}
                   type="button"
                 >
                   <Maximize2 aria-hidden="true" className="size-3.5" />

@@ -10,6 +10,7 @@ import {
   describeShellFailure,
   prefillToApply,
   shellResultOutcome,
+  terminalCommandSessionId,
   type ShellOutputState,
   type TerminalPrefill,
 } from "@/lib/shell-blocks"
@@ -246,9 +247,10 @@ export function TerminalPanel({
     setHistIdx(-1)
     setCommand("")
     push({ kind: "cmd", text: cmd })
+    const execSessionId = terminalCommandSessionId(sessionId, aiBusy)
     // Only a short redacted summary is kept, so a reload can say a command was
     // cut off; it is cleared when the command ends.
-    const journalId = commandJournal.begin(session, { targetKey: target.key, sessionId, command: cmd, source: "terminal" })
+    const journalId = commandJournal.begin(session, { targetKey: target.key, sessionId: execSessionId, command: cmd, source: "terminal" })
     setRunning(true)
     onRunningChange?.(true)
     setProgress("")
@@ -266,7 +268,7 @@ export function TerminalPanel({
           cluster: target.cluster,
           instance: target.instance,
           tool: TOOLS.shell,
-          arguments: { session_id: sessionId, command: cmd },
+          arguments: { session_id: execSessionId, command: cmd },
           onCancelReady: (cancel) => {
             cancelRef.current = cancel
             // 连接建立得慢时用户可能先点了停止：这里补发，别再静默丢弃。
@@ -340,13 +342,14 @@ export function TerminalPanel({
     setBgRunning(true)
     let submitted = false
     try {
+      const execSessionId = terminalCommandSessionId(sessionId, aiBusy)
       await callTool(
         session,
         {
           cluster: target.cluster,
           instance: target.instance,
           tool: TOOLS.bg,
-          arguments: { session_id: sessionId, command: cmd, detach: true },
+          arguments: { session_id: execSessionId, command: cmd, detach: true },
           signal: abort.signal,
         },
         (ev) => {
