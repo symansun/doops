@@ -293,3 +293,40 @@ func TestMonitorRunSuccessSummaryFilteredTargets(t *testing.T) {
 		t.Fatalf("zero-tracked fallback summary = %q, want 全部 5 项巡检通过，覆盖 2 个目标", got)
 	}
 }
+
+func TestMonitorScheduleDeterministicIDValidationAndDuplicateConflict(t *testing.T) {
+	f := monitorEngineFixture(t)
+
+	// 1. Invalid schedule ID on create returns 400 invalid_schedule_id.
+	for _, badID := range []string{"../escape", "bad:colon", "with space", strings.Repeat("a", 65)} {
+		raw := string(f.http(t, f.admin, "POST", "/v1/monitor/schedules", `{
+			"action": "create",
+			"id": "`+badID+`",
+			"name": "Invalid ID Test",
+			"scope_mode": "all_online",
+			"skills": ["inspect-host"],
+			"interval_seconds": 300
+		}`, 400))
+		if !strings.Contains(raw, "invalid_schedule_id") {
+			t.Fatalf("bad id %q: expected invalid_schedule_id, got %s", badID, raw)
+		}
+	}
+
+	// 2. Valid deterministic ID succeeds on first create and returns 409 on duplicate create.
+	createBody := `{
+		"action": "create",
+		"id": "sched-gitops-fw-15m",
+		"name": "GitOps Firewall Check",
+		"scope_mode": "all_online",
+		"skills": ["inspect-host"],
+		"interval_seconds": 900
+	}`
+	createdRaw := f.http(t, f.admin, "POST", "/v1/monitor/schedules", createBody, 200)
+	if !strings.Contains(string(createdRaw), `"id":"sched-gitops-fw-15m"`) {
+		t.Fatalf("expected deterministic schedule ID in response, got %s", string(createdRaw))
+	}
+	dupRaw := string(f.http(t, f.admin, "POST", "/v1/monitor/schedules", createBody, 409))
+	if !strings.Contains(dupRaw, "schedule_already_exists") {
+		t.Fatalf("expected 409 schedule_already_exists on duplicate create, got %s", dupRaw)
+	}
+}

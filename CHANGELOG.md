@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.182] — 2026-12-13
+
+### Added
+
+- **声明式定时巡检计划 YAML（`MonitorSchedule`）与 CLI 导入导出**：
+  - 新增 `doops monitor schedule apply --target <t> -f <file|dir|-> [--dry-run]` 与 `doops monitor schedule export --target <t> [--id <id>] [--skill <slug>] [--out <file>]`，采用 `apiVersion: doops.sh/v1alpha1` / `kind: MonitorSchedule` 多文档 YAML 声明，支持人类可读周期（`15m` / `1h` / `24h` / `1d`）、`cluster/instance` 目标简写、`inputs` 托管凭据引用、`--dry-run` 变更差异预览、幂等 `create`/`update`/`unchanged` 与写后回读校验；
+  - Gateway `POST /v1/monitor/schedules` 对新建计划的自定义 `id` 增加严格格式校验（`400 invalid_schedule_id`）与重复 ID 冲突返回（`409 schedule_already_exists`），原生支持确定性 GitOps 计划标识。
+
 ## [0.3.181] — 2026-12-13
 
 ### Changed

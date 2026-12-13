@@ -301,6 +301,16 @@ func (h *GatewayHub) applyMonitorScheduleMutation(r *http.Request, auth TokenAut
 			IntervalSeconds: interval,
 			CreatedBy:       auth.UserID,
 		}
+		if rec.ID != "" && (len(rec.ID) > 64 || !monitorID(rec.ID) || strings.ContainsRune(rec.ID, ':')) {
+			return nil, "invalid_schedule_id", "计划 ID 仅允许 1–64 位字母、数字及 ._-，且须以字母或数字开头", 400
+		}
+		if req.Action == "create" && rec.ID != "" {
+			if _, err := h.monitorStore.GetMonitorSchedule(ctx, rec.ID); err == nil {
+				return nil, "schedule_already_exists", "定时计划 ID 已存在，请使用 update 或更换 ID", 409
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return nil, "schedule_load_failed", "读取计划失败", 503
+			}
+		}
 		if req.Action == "update" {
 			if rec.ID == "" {
 				return nil, "invalid_schedule_id", "更新计划需要提供 ID", 400

@@ -79,8 +79,36 @@ doops monitor runs trigger --target <t> --skill inspect-app-web --bound-target <
 - 巡检记录：`doops monitor runs list --target <t> [--status critical|warning|ok] [--bound-target <cluster>/<instance>]`
 - 失败明细：`doops monitor runs get --target <t> --id <run-id> [--failed-only]`
 - 触发复检：`doops monitor runs trigger --target <t> --skill <slug> --bound-target <cluster>/<instance> [--wait]`；或 `doops monitor runs trigger --target <t> --retest-run <run-id> [--wait]`
-- 定时计划：`doops monitor schedule list --target <t>`；`doops monitor schedule toggle --target <t> --id <id> --enabled true|false [--dry-run]`；`doops monitor schedule delete --target <t> --id <id> [--dry-run]`
+- 定时计划：`doops monitor schedule list --target <t>`；`doops monitor schedule export --target <t> [--id <id>] [--skill <slug>] [--out <file>]`；`doops monitor schedule apply --target <t> -f <file> [--dry-run]`；`doops monitor schedule toggle --target <t> --id <id> --enabled true|false [--dry-run]`；`doops monitor schedule delete --target <t> --id <id> [--dry-run]`
 - 告警规则：`doops monitor rule list --target <t> --bound-target <cluster>/<instance>`；`doops monitor rule delete --target <t> --bound-target <cluster>/<instance> --type <type> --asset-id <id> --origin <origin> --metric <metric> [--dry-run]`
+
+### 4.5 声明式定时计划 YAML（`MonitorSchedule`）
+
+定时巡检计划支持以 Kubernetes 风格多文档 YAML（`---` 分隔）声明、导出与幂等导入，方便纳入 Git/CNB 版本库维护与环境一键部署（凭据仅引用 DoOps 凭据中心名称，严禁写入任何明文口令）：
+
+```yaml
+apiVersion: doops.sh/v1alpha1
+kind: MonitorSchedule
+metadata:
+  id: sched-fw-15m                 # 可选（1-64 位字母数字及 ._-）；指定后按 ID 幂等 create/update
+  name: 出口防火墙定时巡检
+  description: 每 15 分钟经 DoOps 凭据中心只读采集防火墙态势
+spec:
+  enabled: true
+  interval: 15m                    # 支持 60s..7d（如 5m / 15m / 1h / 24h / 1d），亦兼容 interval_seconds
+  scope:
+    mode: targets                  # all_online | targets | tags | ssh_machines
+    targets:
+      - zheyin/admin               # 支持 cluster/instance 简写或 {cluster, instance} 对象
+  skills:
+    - qianxin-secgate-fw
+  inputs:
+    FW_CREDENTIAL: zjcm-qianxin-secgate-fw
+    CPU_WARN: 75
+```
+
+- **导入与预览**：`doops monitor schedule apply --target <t> -f <file> [--dry-run]` 支持单文件、目录（按文件名排序读取 `*.yaml`/`*.yml`）、多个 `-f` 或 `-f -` 标准输入；按 `metadata.id`（未填时按唯一 `metadata.name`）计算 `create` / `update` / `unchanged` 差异，未变更项自动跳过，写入后执行回读确认，且绝不隐式删除未列出的计划。
+- **导出与回环**：`doops monitor schedule export --target <t> [--id <id>] [--skill <slug>] [--out <file>]` 直接输出标准 `MonitorSchedule` YAML（自动省略与默认阈值一致的冗余项），可直接管道回传 `apply -f - --dry-run` 校验零漂移。
 
 ## 5. Web 控制台控制面 AI 处置闭环
 

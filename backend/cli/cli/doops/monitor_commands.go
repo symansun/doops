@@ -18,7 +18,7 @@ var monitorRunPollInterval = 2 * time.Second
 const monitorUsage = `Usage:
   doops monitor overview --target <t> [--range 1h|6h|24h|7d] [--cluster <c>] [--kind <k>] [--tag <tag>]
   doops monitor runs <list|get|trigger> [flags]
-  doops monitor schedule <list|toggle|delete> [flags]
+  doops monitor schedule <list|export|apply|toggle|delete> [flags]
   doops monitor rule <list|set|delete> [flags]
 
 Query monitoring anomalies, inspect failed checks (e.g. app.http.*), manage
@@ -34,6 +34,8 @@ const monitorRunsUsage = `Usage:
 
 const monitorScheduleUsage = `Usage:
   doops monitor schedule list   --target <t>
+  doops monitor schedule export --target <t> [--id <schedule-id> ...] [--skill <slug>] [--out <file>]
+  doops monitor schedule apply  --target <t> -f <file|dir|-> [-f ...] [--dry-run]
   doops monitor schedule toggle --target <t> --id <schedule-id> --enabled true|false [--dry-run]
   doops monitor schedule delete --target <t> --id <schedule-id> [--dry-run]
 `
@@ -460,23 +462,34 @@ func runMonitorScheduleCommand(args []string, servers []Server, configErr error,
 	switch args[0] {
 	case "list":
 		return runMonitorScheduleList(args[1:], servers, configErr, out)
+	case "export":
+		return runMonitorScheduleExport(args[1:], servers, configErr, out)
+	case "apply":
+		return runMonitorScheduleApply(args[1:], servers, configErr, out)
 	case "toggle":
 		return runMonitorScheduleToggle(args[1:], servers, configErr, out)
 	case "delete":
 		return runMonitorScheduleDelete(args[1:], servers, configErr, out)
 	default:
-		return fmt.Errorf("unknown monitor schedule subcommand %q (expected list, toggle, or delete)", args[0])
+		return fmt.Errorf("unknown monitor schedule subcommand %q (expected list, export, apply, toggle, or delete)", args[0])
 	}
 }
 
 type cliMonitorSchedule struct {
-	ID              string   `json:"id"`
-	Name            string   `json:"name"`
-	Description     string   `json:"description,omitempty"`
-	ScopeMode       string   `json:"scope_mode"`
-	Enabled         bool     `json:"enabled"`
-	IntervalSeconds int      `json:"interval_seconds"`
-	Skills          []string `json:"skills,omitempty"`
+	ID              string                `json:"id"`
+	Name            string                `json:"name"`
+	Description     string                `json:"description,omitempty"`
+	ScopeMode       string                `json:"scope_mode"`
+	Targets         []cliMonitorTargetRef `json:"targets,omitempty"`
+	Tags            []string              `json:"tags,omitempty"`
+	MachineIDs      []string              `json:"machine_ids,omitempty"`
+	Enabled         bool                  `json:"enabled"`
+	IntervalSeconds int                   `json:"interval_seconds"`
+	Skills          []string              `json:"skills,omitempty"`
+	Prompt          string                `json:"prompt,omitempty"`
+	Command         string                `json:"command,omitempty"`
+	Inputs          map[string]any        `json:"inputs,omitempty"`
+	Thresholds      map[string]any        `json:"thresholds,omitempty"`
 }
 
 func fetchMonitorSchedules(gateway, token string) ([]cliMonitorSchedule, map[string]any, error) {
