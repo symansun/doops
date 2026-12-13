@@ -38,6 +38,7 @@ import {
 } from "@/lib/monitor-engine"
 import {
   buildUnifiedMachineRows,
+  filterDisplayMachineTags,
   summarizeMachineResources,
   type RegisteredMachineSummary,
 } from "@/lib/machine-resource-summary"
@@ -612,7 +613,7 @@ export function SystemResourceMonitor({
   onOpenMachineLedger?: (machineId: string) => void
 }) {
   const [range, setRange] = useState<MonitorRange>("1h")
-  const [machineFilter, setMachineFilter] = useState<"all" | "sampled" | "attention" | "unsampled">("all")
+  const [machineFilter, setMachineFilter] = useState<"active" | "all" | "attention" | "inactive" | "unsampled">("active")
   const [query, setQuery] = useState("")
   const [page, setPage] = useState(1)
   const [skills, setSkills] = useState<PlatformSkillRecord[]>([])
@@ -756,15 +757,18 @@ export function SystemResourceMonitor({
   )
 
   const sampledCount = useMemo(() => unifiedRows.filter((r) => r.sampled).length, [unifiedRows])
+  const activeCount = useMemo(() => unifiedRows.filter((r) => r.lifecycle.bucket !== "inactive").length, [unifiedRows])
+  const inactiveCount = useMemo(() => unifiedRows.filter((r) => r.lifecycle.bucket === "inactive").length, [unifiedRows])
   const attentionCount = useMemo(() => unifiedRows.filter((r) => r.attention).length, [unifiedRows])
-  const unsampledCount = useMemo(() => unifiedRows.filter((r) => !r.sampled).length, [unifiedRows])
+  const unsampledCount = useMemo(() => unifiedRows.filter((r) => !r.sampled && r.lifecycle.bucket !== "inactive").length, [unifiedRows])
 
   const filteredRows = useMemo(() => {
     const q = query.trim().toLowerCase()
     return unifiedRows.filter((row) => {
-      if (machineFilter === "sampled" && !row.sampled) return false
+      if (machineFilter === "active" && row.lifecycle.bucket === "inactive") return false
+      if (machineFilter === "inactive" && row.lifecycle.bucket !== "inactive") return false
       if (machineFilter === "attention" && !row.attention) return false
-      if (machineFilter === "unsampled" && row.sampled) return false
+      if (machineFilter === "unsampled" && (row.sampled || row.lifecycle.bucket === "inactive")) return false
       if (!q) return true
       return [
         row.assetId,
@@ -772,6 +776,10 @@ export function SystemResourceMonitor({
         row.address,
         row.cluster,
         row.instance,
+        row.assetType.osLabel,
+        row.assetType.kindLabel,
+        row.lifecycle.label,
+        row.connectivity.label,
         row.snapshot?.os_info,
         ...row.tags,
       ].some((field) => field?.toLowerCase().includes(q))
@@ -798,12 +806,13 @@ export function SystemResourceMonitor({
 
   const filterOptions = useMemo(
     () => [
-      { value: "all" as const, label: `全部机器 (${unifiedRows.length})` },
-      { value: "sampled" as const, label: `已采集 (${sampledCount})` },
+      { value: "active" as const, label: `在用 (${activeCount})` },
       { value: "attention" as const, label: `异常 / 告警 (${attentionCount})` },
+      { value: "inactive" as const, label: `已停用 (${inactiveCount})` },
       { value: "unsampled" as const, label: `待采集 (${unsampledCount})` },
+      { value: "all" as const, label: `全部 (${unifiedRows.length})` },
     ],
-    [unifiedRows.length, sampledCount, attentionCount, unsampledCount],
+    [unifiedRows.length, activeCount, inactiveCount, attentionCount, unsampledCount],
   )
 
   return (
@@ -812,7 +821,7 @@ export function SystemResourceMonitor({
         <div className="space-y-0.5">
           <h2 className="text-base font-semibold text-foreground">全网机器资源监控</h2>
           <p className="text-xs text-muted-foreground">
-            台账中的每台机器统一展示实时 CPU、内存、磁盘与采集状态；未装 Agent 的机器由所属管理 Agent 通过受管 SSH 采样。
+            统一呈现全量纳管主机的在用状态、连通性、CPU/内存/磁盘水位与开放端口探活结果。
           </p>
         </div>
         <Inline gap={2} className="flex-wrap">
@@ -912,10 +921,10 @@ export function SystemResourceMonitor({
                   {unifiedRows.length}
                 </div>
                 <div className="mt-1 text-2xs text-muted-foreground">
-                  已采集 {sampledCount}（Agent {breakdown.agentCollectedCount} · SSH {breakdown.sshCollectedCount}）
+                  在用 {activeCount} · 已停用 {inactiveCount}（已采 {sampledCount}）
                 </div>
                 <div className="mt-0.5 text-2xs text-muted-foreground">
-                  待采集 {unsampledCount} · 在线管理 Agent {s.online_agents} 个
+                  SSH {breakdown.sshCollectedCount} · TCP 探活 {breakdown.tcpCollectedCount} · 待采集 {unsampledCount}
                 </div>
               </CardContent>
             </Card>
@@ -954,7 +963,7 @@ export function SystemResourceMonitor({
             </Card>
             <Card>
               <CardContent className="p-3.5">
-                <div className="text-xs text-muted-foreground">机器健康状态</div>
+                <div className="text-xs text-muted-foreground">在用机器健康状态</div>
                 <div className="mt-1 flex items-center gap-1.5 font-mono text-lg font-semibold tabular-nums">
                   <span className="text-success">{hasMachineMetrics ? m.healthyCount : s.healthy_assets}</span>
                   <span className="text-muted-foreground">/</span>
@@ -963,7 +972,7 @@ export function SystemResourceMonitor({
                   <span className="text-destructive">{hasMachineMetrics ? m.criticalOrOfflineCount : s.critical_assets + s.offline_assets}</span>
                 </div>
                 <div className="mt-1 text-2xs text-muted-foreground">
-                  正常 / 告警 / 严重·离线 · {fmtRelative(hasMachineMetrics && m.lastCollectedAtMs ? m.lastCollectedAtMs : s.last_collected_at_ms)}
+                  正常 / 告警 / 异常·不通 · {fmtRelative(hasMachineMetrics && m.lastCollectedAtMs ? m.lastCollectedAtMs : s.last_collected_at_ms)}
                 </div>
               </CardContent>
             </Card>
@@ -1068,13 +1077,13 @@ export function SystemResourceMonitor({
                 <Table>
                   <TableHeader className="bg-muted/40">
                     <TableRow>
-                      <TableHead>机器 / IP / 管理 Agent</TableHead>
+                      <TableHead>机器 / IP / 状态</TableHead>
                       <TableHead>类型 / 采集方式</TableHead>
                       <TableHead>CPU</TableHead>
                       <TableHead>内存</TableHead>
                       <TableHead>磁盘</TableHead>
-                      <TableHead>网络 / I/O / 负载</TableHead>
-                      <TableHead>状态 / 采集时间</TableHead>
+                      <TableHead>网络 / 端口 / 负载</TableHead>
+                      <TableHead>连通与健康 / 采集时间</TableHead>
                       <TableHead className="text-right">操作</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -1083,8 +1092,11 @@ export function SystemResourceMonitor({
                       const r = row.snapshot
                       const isExpanded = Boolean(r && expandedKey === row.rowKey)
                       const st = r ? describeMonitorStatus(!r.online ? "offline" : r.status) : null
+                      const isInactive = row.lifecycle.bucket === "inactive"
+                      const displayTags = filterDisplayMachineTags(row.tags)
                       const canInlineSsh =
                         !r &&
+                        !isInactive &&
                         Boolean(row.machine) &&
                         row.hasRelay &&
                         row.hasSshCredential &&
@@ -1094,25 +1106,35 @@ export function SystemResourceMonitor({
                         <Fragment key={row.rowKey}>
                           <TableRow>
                             <TableCell>
-                              <div className="font-medium text-foreground">{row.name}</div>
-                              <div className="font-mono text-2xs text-muted-foreground">
-                                {row.address ? `${row.address} · ` : ""}
-                                {row.hasRelay ? `管理 Agent：${row.cluster}/${row.instance}` : "未绑定管理 Agent"}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-medium text-foreground">{row.name}</span>
+                                <Badge variant={row.lifecycle.variant}>{row.lifecycle.label}</Badge>
+                                {row.assetType.isCore && <Badge variant="warning">重点</Badge>}
                               </div>
-                              {row.tags.length > 0 && (
+                              <div
+                                className="font-mono text-2xs text-muted-foreground"
+                                title={row.hasRelay ? `采集通道：${row.cluster}/${row.instance}` : undefined}
+                              >
+                                {row.address || row.assetId}
+                              </div>
+                              {displayTags.length > 0 && (
                                 <div className="mt-1 flex flex-wrap gap-1">
-                                  {row.tags.slice(0, 4).map((tg) => (
+                                  {displayTags.slice(0, 3).map((tg) => (
                                     <Badge key={tg} variant="outline">{tg}</Badge>
                                   ))}
                                 </div>
                               )}
                             </TableCell>
                             <TableCell className="text-xs">
-                              <div>{ASSET_KIND_LABELS[row.kind] || (row.kind === "physical" ? "物理机" : row.kind === "vm" ? "虚拟机" : "主机")}</div>
+                              <div>{row.assetType.osLabel} · {row.assetType.kindLabel}</div>
                               <div className="mt-0.5 text-2xs text-muted-foreground">
                                 {r
-                                  ? (row.viaSSH ? "经 Agent 受管 SSH 采集" : (COLLECTOR_METHOD_LABELS[r.collector_method] || "Agent 本机直采"))
-                                  : (row.hasSshCredential ? "受管 SSH（待采样）" : "未配置采集凭据")}
+                                  ? row.viaTCP
+                                    ? "TCP 端口探活"
+                                    : row.viaSSH
+                                      ? "SSH 资源采集"
+                                      : (COLLECTOR_METHOD_LABELS[r.collector_method] || "节点直采")
+                                  : row.unsampledReason}
                               </div>
                             </TableCell>
                             <TableCell>
@@ -1153,39 +1175,88 @@ export function SystemResourceMonitor({
                             </TableCell>
                             <TableCell className="font-mono text-2xs text-muted-foreground">
                               {r ? (
-                                <>
-                                  {r.net_bytes_per_sec != null && <div>网 {formatRateBytes(r.net_bytes_per_sec)}</div>}
-                                  {r.disk_iops != null && (
-                                    <div>
-                                      I/O {r.disk_iops.toFixed(0)} ops/s
-                                      {r.disk_latency_ms != null ? ` · ${r.disk_latency_ms.toFixed(1)}ms` : ""}
-                                    </div>
-                                  )}
-                                  {r.gpu_percent != null && <div>GPU {r.gpu_percent.toFixed(0)}%</div>}
-                                  {r.load_1m != null && <div>负载 {r.load_1m.toFixed(2)}</div>}
-                                  {r.net_bytes_per_sec == null && r.disk_iops == null && r.gpu_percent == null && r.load_1m == null && "—"}
-                                </>
+                                row.viaTCP ? (
+                                  <>
+                                    {row.connectivity.openPorts.length > 0 && (
+                                      <div className="text-foreground">端口 {row.connectivity.openPorts.slice(0, 4).join(", ")}</div>
+                                    )}
+                                    {r.response_time_ms != null && r.response_time_ms > 0 && (
+                                      <div>耗时 {Math.round(r.response_time_ms)}ms</div>
+                                    )}
+                                    {row.connectivity.openPorts.length === 0 && !(r.response_time_ms && r.response_time_ms > 0) && "—"}
+                                  </>
+                                ) : (
+                                  <>
+                                    {r.net_bytes_per_sec != null && <div>网 {formatRateBytes(r.net_bytes_per_sec)}</div>}
+                                    {r.disk_iops != null && (
+                                      <div>
+                                        I/O {r.disk_iops.toFixed(0)} ops/s
+                                        {r.disk_latency_ms != null ? ` · ${r.disk_latency_ms.toFixed(1)}ms` : ""}
+                                      </div>
+                                    )}
+                                    {r.gpu_percent != null && <div>GPU {r.gpu_percent.toFixed(0)}%</div>}
+                                    {r.load_1m != null && <div>负载 {r.load_1m.toFixed(2)}</div>}
+                                    {r.net_bytes_per_sec == null && r.disk_iops == null && r.gpu_percent == null && r.load_1m == null && "—"}
+                                  </>
+                                )
                               ) : "—"}
                             </TableCell>
                             <TableCell>
-                              {r && st ? (
+                              {isInactive ? (
                                 <>
                                   <div className="flex flex-wrap items-center gap-1">
-                                    <Badge variant={st.variant}>{st.label}</Badge>
+                                    <Badge variant="outline">已停用</Badge>
+                                    {r && row.connectivity.bucket === "reachable" && (
+                                      <Badge variant="warning" title="台账标为已停用，但网络或 SSH 仍有响应">
+                                        仍有响应
+                                      </Badge>
+                                    )}
+                                  </div>
+                                  {r && (
+                                    <div className="mt-1 font-mono text-2xs text-muted-foreground">
+                                      {fmtRelative(r.collected_at_ms)}
+                                    </div>
+                                  )}
+                                </>
+                              ) : r && st ? (
+                                <>
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    {row.viaTCP ? (
+                                      <Badge variant={row.connectivity.variant}>
+                                        {row.connectivity.bucket === "reachable" ? "TCP 连通" : "网络不通"}
+                                      </Badge>
+                                    ) : row.connectivity.bucket === "unreachable" ? (
+                                      <Badge variant={row.connectivity.label === "认证失败" ? "warning" : "danger"}>
+                                        {row.connectivity.label === "认证失败" ? "SSH 认证失败" : "SSH 不通"}
+                                      </Badge>
+                                    ) : (
+                                      <Badge variant={st.variant}>{st.label}</Badge>
+                                    )}
                                     {r.stale && (
-                                      <Badge variant="outline" title="最近一次采集距今超过 15 分钟">
+                                      <Badge variant="outline" title="最近一次采集距今超过周期上限">
                                         数据较旧
                                       </Badge>
                                     )}
                                   </div>
-                                  {r.online && (r.status === "warning" || r.status === "critical" || r.status === "error") && (
+                                  {row.viaTCP && row.connectivity.subLabel ? (
+                                    <div className="mt-1 max-w-52 truncate text-2xs text-muted-foreground" title={row.connectivity.subLabel}>
+                                      {row.connectivity.subLabel}
+                                    </div>
+                                  ) : row.connectivity.bucket === "unreachable" && row.connectivity.subLabel ? (
+                                    <div
+                                      className="mt-1 max-w-52 truncate text-2xs text-muted-foreground"
+                                      title={formatResourceSnapshotAttentionTooltip(r)}
+                                    >
+                                      {row.connectivity.subLabel}
+                                    </div>
+                                  ) : r.online && (r.status === "warning" || r.status === "critical" || r.status === "error") ? (
                                     <div
                                       className="mt-1 max-w-52 truncate text-2xs text-muted-foreground"
                                       title={formatResourceSnapshotAttentionTooltip(r)}
                                     >
                                       {formatResourceSnapshotAttentionDetail(r)}
                                     </div>
-                                  )}
+                                  ) : null}
                                   <div className="mt-1 font-mono text-2xs text-muted-foreground">
                                     {fmtRelative(r.collected_at_ms)}
                                   </div>

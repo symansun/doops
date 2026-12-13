@@ -6,6 +6,16 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.184] — 2026-12-13
+
+### Fixed
+
+- **修复「监控中心 → 机器资源」状态误报、重复机器与采集方式错误**：
+  - 修复 `buildUnifiedMachineRows` 仅将 `status === "ok"` 视作健康导致全部 `status === "pass"` 机器被计入「异常 / 告警」的问题；
+  - 前后端（`dedupeMonitorOverviewHostSnapshots` 与 `dedupeMachineSnapshots`）统一按基础机器 ID 去重历史 `<machine_id>:<skill>` 遗留快照，消除重复幽灵行；
+  - 将「已停用」机器与在用机器解耦（默认展示在用机器，已停用机器沉底且不计入在用健康/告警统计）；
+  - 准确区分 `TCP 端口探活` 与 `SSH 资源采集`，状态列按真实探活结果展示「正常 / 告警 / 严重 / TCP 连通（含开放端口与耗时）/ SSH 认证失败 / SSH 不通 / 网络不通 / 已停用」，不再把认证失败与停用主机笼统标为「离线」。
+
 ## [0.3.183] — 2026-12-13
 
 ### Fixed

@@ -1516,9 +1516,32 @@ func isMonitorHostSkillSnapshot(r monitorResourceSnapshot) bool {
 // are never deduped against the relay Agent's local skill:inspect-host snapshot.
 func dedupeMonitorOverviewHostSnapshots(resources []monitorResourceSnapshot) []monitorResourceSnapshot {
 	bestHostIdx := map[string]int{}
+	bestRemoteIdx := map[string]int{}
 	drop := map[int]bool{}
 	for i, r := range resources {
 		if isRemoteMachineSnapshot(r) {
+			baseID := strings.ToLower(strings.TrimSpace(r.AssetID))
+			if colon := strings.IndexByte(baseID, ':'); colon > 0 {
+				baseID = baseID[:colon]
+			}
+			if baseID == "" {
+				continue
+			}
+			prevIdx, exists := bestRemoteIdx[baseID]
+			if !exists {
+				bestRemoteIdx[baseID] = i
+				continue
+			}
+			prev := resources[prevIdx]
+			rClean := !strings.Contains(r.AssetID, ":")
+			prevClean := !strings.Contains(prev.AssetID, ":")
+			replace := (rClean && !prevClean) || (rClean == prevClean && r.CollectedAtMs > prev.CollectedAtMs)
+			if replace {
+				drop[prevIdx] = true
+				bestRemoteIdx[baseID] = i
+			} else {
+				drop[i] = true
+			}
 			continue
 		}
 		isMachine := r.AssetKind == "vm" || r.AssetKind == "physical"

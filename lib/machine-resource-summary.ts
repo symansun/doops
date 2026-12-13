@@ -33,10 +33,14 @@ export interface UnifiedMachineRow {
   snapshot: MonitorResourceSnapshot | null
   sampled: boolean
   viaSSH: boolean
+  viaTCP: boolean
   hasRelay: boolean
   hasSshCredential: boolean
   attention: boolean
   unsampledReason: string
+  lifecycle: MachineLifecycleInfo
+  assetType: MachineAssetTypeInfo
+  connectivity: MachineConnectivityInfo
 }
 
 export interface MachineResourceMetricsSummary {
@@ -52,6 +56,7 @@ export interface MachineResourceMetricsSummary {
   healthyCount: number
   warningCount: number
   criticalOrOfflineCount: number
+  inactiveCount: number
   lastCollectedAtMs: number
 }
 
@@ -60,6 +65,7 @@ export interface MachineResourceBreakdown {
   otherSnapshots: MonitorResourceSnapshot[]
   agentCollectedCount: number
   sshCollectedCount: number
+  tcpCollectedCount: number
   registeredMachines: RegisteredMachineSummary[]
   unsampledMachines: RegisteredMachineSummary[]
   metrics: MachineResourceMetricsSummary
@@ -67,9 +73,18 @@ export interface MachineResourceBreakdown {
 
 const NON_MACHINE_KINDS = new Set(["k8s", "container", "app", "database", "command", "prompt", "skill"])
 
+export function isTCPProbedSnapshot(snapshot: Pick<MonitorResourceSnapshot, "collector_method">): boolean {
+  return (snapshot.collector_method || "").trim().toLowerCase() === "tcp_reachability_probe"
+}
+
 export function isSSHCollectedSnapshot(snapshot: Pick<MonitorResourceSnapshot, "collector_method">): boolean {
   const method = (snapshot.collector_method || "").trim().toLowerCase()
   return method === "ssh" || method.startsWith("ssh_") || method === "tcp_reachability_probe"
+}
+
+export function isHealthySnapshotStatus(status?: string | null): boolean {
+  const s = (status || "").trim().toLowerCase()
+  return s === "pass" || s === "ok" || s === "healthy"
 }
 
 export type MachineHealthBucket = "healthy" | "warning" | "critical" | "unsampled"
@@ -505,32 +520,81 @@ function findMatchingSnapshotIndex(
   return -1
 }
 
+function canonicalMachineSnapshotId(assetId?: string): string {
+  const norm = normalizeToken(assetId)
+  const colon = norm.indexOf(":")
+  return colon > 0 ? norm.slice(0, colon) : norm
+}
+
+function dedupeMachineSnapshots(snapshots: MonitorResourceSnapshot[]): MonitorResourceSnapshot[] {
+  const bestByBase = new Map<string, number>()
+  const drop = new Set<number>()
+  for (let i = 0; i < snapshots.length; i++) {
+    const snap = snapshots[i]
+    const base = canonicalMachineSnapshotId(snap.asset_id)
+    if (!base) continue
+    const prevIdx = bestByBase.get(base)
+    if (prevIdx === undefined) {
+      bestByBase.set(base, i)
+      continue
+    }
+    const prev = snapshots[prevIdx]
+    const currClean = !String(snap.asset_id || "").includes(":")
+    const prevClean = !String(prev.asset_id || "").includes(":")
+    const replace =
+      (currClean && !prevClean) ||
+      (currClean === prevClean && (snap.collected_at_ms ?? 0) > (prev.collected_at_ms ?? 0))
+    if (replace) {
+      drop.add(prevIdx)
+      bestByBase.set(base, i)
+    } else {
+      drop.add(i)
+    }
+  }
+  if (drop.size === 0) return snapshots
+  return snapshots.filter((_, idx) => !drop.has(idx))
+}
+
 export function summarizeMachineResources(
   resources: MonitorResourceSnapshot[],
   registeredMachines: RegisteredMachineSummary[],
   clusterFilter?: string,
 ): MachineResourceBreakdown {
-  const machineSnapshots: MonitorResourceSnapshot[] = []
+  const rawMachineSnapshots: MonitorResourceSnapshot[] = []
   const otherSnapshots: MonitorResourceSnapshot[] = []
-  let agentCollectedCount = 0
-  let sshCollectedCount = 0
 
   for (const snapshot of resources) {
     if (isMachineResourceSnapshot(snapshot)) {
-      machineSnapshots.push(snapshot)
-      if (isSSHCollectedSnapshot(snapshot)) {
-        sshCollectedCount++
-      } else {
-        agentCollectedCount++
-      }
+      rawMachineSnapshots.push(snapshot)
     } else {
       otherSnapshots.push(snapshot)
+    }
+  }
+
+  const machineSnapshots = dedupeMachineSnapshots(rawMachineSnapshots)
+  let agentCollectedCount = 0
+  let sshCollectedCount = 0
+  let tcpCollectedCount = 0
+  for (const snapshot of machineSnapshots) {
+    if (isTCPProbedSnapshot(snapshot)) {
+      tcpCollectedCount++
+    } else if (isSSHCollectedSnapshot(snapshot)) {
+      sshCollectedCount++
+    } else {
+      agentCollectedCount++
     }
   }
 
   const scopedRegistered = clusterFilter
     ? registeredMachines.filter((m) => (m.cluster || "").trim() === clusterFilter)
     : registeredMachines
+
+  const inactiveMachineIds = new Set<string>()
+  for (const m of scopedRegistered) {
+    if (classifyMachineLifecycle(m.tags).bucket === "inactive") {
+      inactiveMachineIds.add(normalizeToken(m.asset_id))
+    }
+  }
 
   const snapshotIndex = buildSnapshotIndex(machineSnapshots)
   const unsampledMachines = scopedRegistered.filter(
@@ -552,18 +616,25 @@ export function summarizeMachineResources(
   let healthyCount = 0
   let warningCount = 0
   let criticalOrOfflineCount = 0
+  let inactiveCount = inactiveMachineIds.size
   let lastCollectedAtMs = 0
 
   for (const r of machineSnapshots) {
     if (r.collected_at_ms > lastCollectedAtMs) {
       lastCollectedAtMs = r.collected_at_ms
     }
-    if (!r.online || r.status === "offline" || r.status === "critical" || r.status === "error") {
-      criticalOrOfflineCount++
-    } else if (r.status === "warning") {
-      warningCount++
-    } else {
-      healthyCount++
+    const baseId = canonicalMachineSnapshotId(r.asset_id)
+    const isInactive = inactiveMachineIds.has(baseId) || classifyMachineLifecycle(r.tags).bucket === "inactive"
+    if (!isInactive) {
+      if (!r.online || r.status === "offline" || r.status === "critical" || r.status === "error") {
+        criticalOrOfflineCount++
+      } else if (r.status === "warning") {
+        warningCount++
+      } else {
+        healthyCount++
+      }
+    } else if (!inactiveMachineIds.has(baseId)) {
+      inactiveCount++
     }
     if (r.cpu_percent != null && Number.isFinite(r.cpu_percent)) {
       cpuSum += r.cpu_percent
@@ -602,6 +673,7 @@ export function summarizeMachineResources(
     otherSnapshots,
     agentCollectedCount,
     sshCollectedCount,
+    tcpCollectedCount,
     registeredMachines: scopedRegistered,
     unsampledMachines,
     metrics: {
@@ -617,12 +689,16 @@ export function summarizeMachineResources(
       healthyCount,
       warningCount,
       criticalOrOfflineCount,
+      inactiveCount,
       lastCollectedAtMs,
     },
   }
 }
 
 function rowSeverityRank(row: UnifiedMachineRow): number {
+  if (row.lifecycle.bucket === "inactive") {
+    return 9
+  }
   if (row.snapshot) {
     if (!row.snapshot.online || row.snapshot.status === "critical" || row.snapshot.status === "error") return 0
     if (row.snapshot.status === "warning") return 1
@@ -641,13 +717,15 @@ export function buildUnifiedMachineRows(
   machineSnapshots: MonitorResourceSnapshot[],
   registeredMachines: RegisteredMachineSummary[],
 ): UnifiedMachineRow[] {
+  const cleanSnapshots = dedupeMachineSnapshots(machineSnapshots)
   const usedSnapshotIndexes = new Set<number>()
-  const snapshotIndex = buildSnapshotIndex(machineSnapshots)
+  const snapshotIndex = buildSnapshotIndex(cleanSnapshots)
+  const registeredIdSet = new Set(registeredMachines.map((m) => normalizeToken(m.asset_id)))
   const rows: UnifiedMachineRow[] = []
 
   for (const machine of registeredMachines) {
     const matchedIndex = findMatchingSnapshotIndex(machine, snapshotIndex, usedSnapshotIndexes)
-    const snapshot = matchedIndex >= 0 ? machineSnapshots[matchedIndex] : null
+    const snapshot = matchedIndex >= 0 ? cleanSnapshots[matchedIndex] : null
     if (matchedIndex >= 0) usedSnapshotIndexes.add(matchedIndex)
 
     const cluster = (machine.cluster || snapshot?.cluster || "").trim()
@@ -656,17 +734,23 @@ export function buildUnifiedMachineRows(
     const hasSshCredential = Boolean(
       machine.ssh_credential?.credential_id || machine.ssh_credential?.credential_name,
     )
-    const viaSSH = snapshot ? isSSHCollectedSnapshot(snapshot) : hasSshCredential
-    const attention = snapshot
-      ? !snapshot.online || snapshot.stale || snapshot.status !== "ok"
-      : false
+    const mergedTags = Array.from(new Set([...(machine.tags ?? []), ...(snapshot?.tags ?? [])]))
+    const lifecycle = classifyMachineLifecycle(mergedTags)
+    const assetType = classifyMachineAssetType({ kind: machine.kind || snapshot?.asset_kind || "vm", tags: mergedTags })
+    const connectivity = classifyMachineConnectivity(machine, snapshot)
+    const viaTCP = Boolean(snapshot && isTCPProbedSnapshot(snapshot))
+    const viaSSH = snapshot ? isSSHCollectedSnapshot(snapshot) && !viaTCP : hasSshCredential
+    const attention =
+      lifecycle.bucket !== "inactive" && Boolean(snapshot)
+        ? !snapshot!.online || Boolean(snapshot!.stale) || !isHealthySnapshotStatus(snapshot!.status)
+        : false
     const unsampledReason = snapshot
       ? ""
       : !hasRelay
-        ? "未绑定管理 Agent"
+        ? "未绑定管理节点"
         : !hasSshCredential
-          ? "未绑定受管 SSH 凭据"
-          : "待发起 SSH 采样"
+          ? "未绑定 SSH 凭据"
+          : "待发起采集"
 
     rows.push({
       rowKey: `machine:${machine.asset_id}`,
@@ -676,24 +760,35 @@ export function buildUnifiedMachineRows(
       kind: machine.kind || snapshot?.asset_kind || "vm",
       cluster,
       instance,
-      tags: Array.from(new Set([...(machine.tags ?? []), ...(snapshot?.tags ?? [])])),
+      tags: mergedTags,
       machine,
       snapshot,
       sampled: Boolean(snapshot),
       viaSSH,
+      viaTCP,
       hasRelay,
       hasSshCredential,
       attention,
       unsampledReason,
+      lifecycle,
+      assetType,
+      connectivity,
     })
   }
 
   // Only include unmatched snapshots if they came from managed SSH/TCP machine collection
-  // (never leak Agent self-inspection rows into the Machine Resources table).
-  for (let i = 0; i < machineSnapshots.length; i++) {
+  // and do NOT duplicate an already registered CMDB machine (e.g. legacy `<id>:inspect-host`).
+  for (let i = 0; i < cleanSnapshots.length; i++) {
     if (usedSnapshotIndexes.has(i)) continue
-    const snapshot = machineSnapshots[i]
+    const snapshot = cleanSnapshots[i]
     if (!isSSHCollectedSnapshot(snapshot)) continue
+    const baseId = canonicalMachineSnapshotId(snapshot.asset_id)
+    if (baseId && registeredIdSet.has(baseId)) continue
+    const tags = snapshot.tags ?? []
+    const lifecycle = classifyMachineLifecycle(tags)
+    const assetType = classifyMachineAssetType({ kind: snapshot.asset_kind || "vm", tags })
+    const connectivity = classifyMachineConnectivity(null, snapshot)
+    const viaTCP = isTCPProbedSnapshot(snapshot)
     rows.push({
       rowKey: `snap:${snapshot.cluster}/${snapshot.instance}/${snapshot.asset_kind}/${snapshot.asset_id}`,
       assetId: snapshot.asset_id,
@@ -702,15 +797,22 @@ export function buildUnifiedMachineRows(
       kind: snapshot.asset_kind || "vm",
       cluster: snapshot.cluster,
       instance: snapshot.instance,
-      tags: snapshot.tags ?? [],
+      tags,
       machine: null,
       snapshot,
       sampled: true,
-      viaSSH: true,
+      viaSSH: !viaTCP,
+      viaTCP,
       hasRelay: Boolean(snapshot.cluster && snapshot.instance),
       hasSshCredential: false,
-      attention: !snapshot.online || snapshot.stale || snapshot.status !== "ok",
+      attention:
+        lifecycle.bucket !== "inactive"
+          ? !snapshot.online || Boolean(snapshot.stale) || !isHealthySnapshotStatus(snapshot.status)
+          : false,
       unsampledReason: "",
+      lifecycle,
+      assetType,
+      connectivity,
     })
   }
 
