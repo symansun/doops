@@ -268,9 +268,9 @@ export function SituationalDashboardPanel({
   const loadAssets = useCallback(async () => {
     try {
       const [sysRes, clsRes, mchRes] = await Promise.all([
-        assetRequest<{ systems: BusinessSystemRow[] }>("systems", session).catch(() => ({ systems: [] })),
-        assetRequest<{ clusters: ClusterRow[] }>("clusters", session).catch(() => ({ clusters: [] })),
-        assetRequest<{ machines: MachineRow[] }>("machines", session).catch(() => ({ machines: [] })),
+        assetRequest<{ systems: BusinessSystemRow[] }>("systems").catch(() => ({ systems: [] })),
+        assetRequest<{ clusters: ClusterRow[] }>("clusters").catch(() => ({ clusters: [] })),
+        assetRequest<{ machines: MachineRow[] }>("machines").catch(() => ({ machines: [] })),
       ])
       setSystems(sysRes.systems ?? [])
       setClusters(clsRes.clusters ?? [])

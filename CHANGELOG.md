@@ -6,6 +6,13 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.198] — 2026-12-14
+
+### Fixed
+
+- **修复「监控中心 → 业务态势」网站可用性、在用机器台账与集群数量显示为 0 的问题**：
+  - 修复 `SituationalDashboardPanel` 调用 `assetRequest("systems" | "clusters" | "machines")` 时误将 `session` 作为第二个 `body` 参数传入导致错误发送 `POST` 请求并被吞错返回空数组的问题，恢复全校网站探活统计、异常网站与证书告警、在用/重点机器台账与集群数量展示。
+
 ## [0.3.197] — 2026-12-14
 
 ### Fixed
