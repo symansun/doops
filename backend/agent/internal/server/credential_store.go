@@ -10,17 +10,17 @@ import (
 )
 
 var (
-	ErrSecretKeyUnavailable       = errors.New("DOOPS_GATEWAY_SECRET_KEY is required")
-	ErrCredentialNotFound         = errors.New("credential not found")
-	ErrCredentialVersionNotFound  = errors.New("credential version not found")
-	ErrCredentialRevoked          = errors.New("credential is revoked")
-	ErrCredentialGrantDenied      = errors.New("credential grant denied")
+	ErrSecretKeyUnavailable         = errors.New("DOOPS_GATEWAY_SECRET_KEY is required")
+	ErrCredentialNotFound           = errors.New("credential not found")
+	ErrCredentialVersionNotFound    = errors.New("credential version not found")
+	ErrCredentialRevoked            = errors.New("credential is revoked")
+	ErrCredentialGrantDenied        = errors.New("credential grant denied")
 	ErrCredentialForbidden          = errors.New("credential operation forbidden")
 	ErrCredentialPayloadInvalid     = errors.New("credential payload is invalid")
 	ErrCredentialDescriptionInvalid = errors.New("credential description is invalid")
 	ErrCredentialBundleNotFound     = errors.New("credential bundle not found")
-	ErrCredentialAmbiguous        = errors.New("credential reference is ambiguous")
-	ErrCredentialAuditUnavailable = errors.New("credential audit unavailable")
+	ErrCredentialAmbiguous          = errors.New("credential reference is ambiguous")
+	ErrCredentialAuditUnavailable   = errors.New("credential audit unavailable")
 	// ErrCredentialCleanupPending refuses a revocation's terminal state while a
 	// materialization record may still own something on a target.
 	ErrCredentialCleanupPending = errors.New("credential cleanup pending")
