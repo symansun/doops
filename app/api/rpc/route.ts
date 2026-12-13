@@ -20,6 +20,11 @@ interface RpcBody {
   expectedReleaseCommit?: string
   requestId?: string
   cancelRequestId?: string
+  persistOnDisconnect?: boolean
+  attachProbe?: boolean
+  attachSession?: boolean
+  skipReplay?: boolean
+  attachRequestId?: string
 }
 
 const AGENT_PROMPT_EXECUTION_MS = 30 * 60_000
@@ -28,18 +33,145 @@ const AGENT_PROMPT_EXECUTION_MS = 30 * 60_000
 // 否则一次成功的停止也会被判成「远端终态未确认」。
 const CANCEL_CONFIRM_MS = 35_000
 const MAX_ACTIVE_RPC_CALLS = 64
+const MAX_BUFFERED_FRAMES = 4096
+const MAX_BUFFERED_BYTES = 4 * 1024 * 1024
+const RECENT_COMPLETED_TTL_MS = 15_000
+const MAX_RECENT_COMPLETED = 8
+const MAX_RECENT_COMPLETED_TOTAL_BYTES = 8 * 1024 * 1024
+const MAX_STORED_INSTRUCTION_CHARS = 65_536
 const RPC_REQUEST_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+const NDJSON_STREAM_HEADERS = {
+  "Content-Type": "application/x-ndjson; charset=utf-8",
+  "Cache-Control": "no-store, no-cache, no-transform",
+  "X-Content-Type-Options": "nosniff",
+  "X-Accel-Buffering": "no",
+  Connection: "keep-alive",
+} as const
+
+interface RpcSubscriber {
+  enqueueChunk: (chunk: Uint8Array) => void
+  close: () => void
+}
+
+interface PersistedProbeInfo {
+  request_id: string
+  execution_id: string
+  instruction: string
+  is_extension: boolean
+  buffer_truncated: boolean
+  has_output_events: boolean
+  started_at: number
+}
 
 interface ActiveRpcCall {
+  requestId: string
   gateway: string
   token: string
   cluster: string
   instance: string
   sessionId: string
+  persisted: boolean
   cancel: () => void
+  probeInfo?: () => PersistedProbeInfo
+  attach?: (subscriber: RpcSubscriber, options?: { skipReplay?: boolean }) => () => void
+}
+
+interface RecentCompletedRun {
+  requestId: string
+  gateway: string
+  token: string
+  cluster: string
+  instance: string
+  sessionId: string
+  info: PersistedProbeInfo
+  chunks: Uint8Array[]
+  totalBytes: number
+  completedAt: number
 }
 
 const activeRpcCalls = new Map<string, ActiveRpcCall>()
+const recentCompletedRuns = new Map<string, RecentCompletedRun>()
+
+function matchesCallOwner(
+  entry: { gateway: string; token: string; cluster: string; instance: string; sessionId: string },
+  gateway: string,
+  token: string,
+  cluster: string,
+  instance: string,
+  sessionId: string,
+): boolean {
+  return (
+    entry.gateway === gateway &&
+    entry.token === token &&
+    entry.cluster === cluster &&
+    entry.instance === instance &&
+    entry.sessionId === sessionId
+  )
+}
+
+function pruneRecentCompletedRuns(now = Date.now()): void {
+  let totalBytes = 0
+  for (const [id, entry] of recentCompletedRuns) {
+    if (now - entry.completedAt > RECENT_COMPLETED_TTL_MS) {
+      recentCompletedRuns.delete(id)
+    } else {
+      totalBytes += entry.totalBytes
+    }
+  }
+  while (recentCompletedRuns.size > MAX_RECENT_COMPLETED || totalBytes > MAX_RECENT_COMPLETED_TOTAL_BYTES) {
+    const oldestKey = recentCompletedRuns.keys().next().value
+    if (!oldestKey) break
+    const oldest = recentCompletedRuns.get(oldestKey)
+    recentCompletedRuns.delete(oldestKey)
+    if (oldest) totalBytes -= oldest.totalBytes
+  }
+}
+
+function recordRecentCompletedRun(entry: RecentCompletedRun): void {
+  pruneRecentCompletedRuns(entry.completedAt)
+  if (entry.totalBytes > MAX_RECENT_COMPLETED_TOTAL_BYTES) return
+  recentCompletedRuns.delete(entry.requestId)
+  recentCompletedRuns.set(entry.requestId, entry)
+  pruneRecentCompletedRuns(entry.completedAt)
+}
+
+function clearRecentCompletedForSession(
+  gateway: string,
+  token: string,
+  cluster: string,
+  instance: string,
+  sessionId: string,
+): void {
+  for (const [id, entry] of recentCompletedRuns) {
+    if (matchesCallOwner(entry, gateway, token, cluster, instance, sessionId)) {
+      recentCompletedRuns.delete(id)
+    }
+  }
+}
+
+function findActivePersistedCall(
+  gateway: string,
+  token: string,
+  cluster: string,
+  instance: string,
+  sessionId: string,
+  preferredRequestId?: string,
+): ActiveRpcCall | null {
+  if (preferredRequestId) {
+    const exact = activeRpcCalls.get(preferredRequestId)
+    if (exact?.persisted && matchesCallOwner(exact, gateway, token, cluster, instance, sessionId)) {
+      return exact
+    }
+    return null
+  }
+  let latest: ActiveRpcCall | null = null
+  for (const candidate of activeRpcCalls.values()) {
+    if (!candidate.persisted) continue
+    if (!matchesCallOwner(candidate, gateway, token, cluster, instance, sessionId)) continue
+    latest = candidate
+  }
+  return latest
+}
 
 // 通过服务端 WS 桥接 gateway /v1/rpc。
 // 浏览器 POST 工具调用，服务端注入 Bearer token，
@@ -90,14 +222,23 @@ export async function POST(req: Request) {
       (typeof body.cancelRequestId !== "string" || !RPC_REQUEST_ID_PATTERN.test(body.cancelRequestId))) {
     return Response.json({ error: "cancelRequestId 无效" }, { status: 400 })
   }
+  if (body.attachRequestId !== undefined &&
+      (typeof body.attachRequestId !== "string" || !RPC_REQUEST_ID_PATTERN.test(body.attachRequestId))) {
+    return Response.json({ error: "attachRequestId 无效" }, { status: 400 })
+  }
+  if ((body.persistOnDisconnect !== undefined && typeof body.persistOnDisconnect !== "boolean") ||
+      (body.attachProbe !== undefined && typeof body.attachProbe !== "boolean") ||
+      (body.attachSession !== undefined && typeof body.attachSession !== "boolean") ||
+      (body.skipReplay !== undefined && typeof body.skipReplay !== "boolean")) {
+    return Response.json({ error: "布尔控制参数无效" }, { status: 400 })
+  }
+  if ((body.attachProbe || body.attachSession) &&
+      (body.cancelRequestId !== undefined || body.requestId !== undefined || tool !== undefined || (body.attachProbe && body.attachSession))) {
+    return Response.json({ error: "附加会话参数冲突" }, { status: 400 })
+  }
   if (body.cancelRequestId) {
     const active = activeRpcCalls.get(body.cancelRequestId)
-    if (!active ||
-        active.gateway !== gateway ||
-        active.token !== token ||
-        active.cluster !== cluster ||
-        active.instance !== instance ||
-        active.sessionId !== args.session_id) {
+    if (!active || !matchesCallOwner(active, gateway, token, cluster, instance, args.session_id)) {
       // 调用已经不在这张表里：可能刚刚完成，也可能停在了别的 Next 实例上。
       // 用 code 区分于鉴权/参数错误，浏览器据此提示「已结束」而不是「停止失败」。
       return Response.json({ error: "RPC 不存在或已结束", code: "rpc_not_active" }, { status: 409 })
@@ -107,6 +248,107 @@ export async function POST(req: Request) {
       request_id: body.cancelRequestId,
       cancel_requested: true,
     }, { headers: { "Cache-Control": "no-store" } })
+  }
+  if (body.attachProbe) {
+    pruneRecentCompletedRuns()
+    const active = findActivePersistedCall(
+      gateway,
+      token,
+      cluster,
+      instance,
+      args.session_id,
+      body.attachRequestId,
+    )
+    if (!active?.probeInfo) {
+      return Response.json({ active: false }, { headers: { "Cache-Control": "no-store" } })
+    }
+    return Response.json(
+      { active: true, ...active.probeInfo() },
+      { headers: { "Cache-Control": "no-store" } },
+    )
+  }
+  if (body.attachSession) {
+    pruneRecentCompletedRuns()
+    const encoder = new TextEncoder()
+    const active = findActivePersistedCall(
+      gateway,
+      token,
+      cluster,
+      instance,
+      args.session_id,
+      body.attachRequestId,
+    )
+    if (active?.attach && active.probeInfo) {
+      const probe = active.probeInfo()
+      let detach = () => {}
+      const attachStream = new ReadableStream({
+        start(controller) {
+          let closed = false
+          const closeSelf = () => {
+            if (closed) return
+            closed = true
+            req.signal.removeEventListener("abort", handleDetach)
+            try { controller.close() } catch { /* noop */ }
+          }
+          const subscriber: RpcSubscriber = {
+            enqueueChunk(chunk) {
+              if (closed) return
+              try {
+                controller.enqueue(chunk)
+              } catch {
+                handleDetach()
+              }
+            },
+            close: closeSelf,
+          }
+          let unsubscribe = () => {}
+          const handleDetach = () => {
+            unsubscribe()
+            closeSelf()
+          }
+          detach = handleDetach
+          subscriber.enqueueChunk(encoder.encode(JSON.stringify({ type: "attached", ...probe }) + "\n"))
+          unsubscribe = active.attach!(subscriber, { skipReplay: body.skipReplay === true })
+          if (closed || req.signal.aborted) {
+            handleDetach()
+            return
+          }
+          req.signal.addEventListener("abort", handleDetach, { once: true })
+        },
+        cancel() {
+          detach()
+        },
+      })
+      return new Response(attachStream, { headers: NDJSON_STREAM_HEADERS })
+    }
+
+    if (body.attachRequestId) {
+      const recent = recentCompletedRuns.get(body.attachRequestId)
+      if (recent && matchesCallOwner(recent, gateway, token, cluster, instance, args.session_id)) {
+        recentCompletedRuns.delete(body.attachRequestId)
+        const recentStream = new ReadableStream({
+          start(controller) {
+            try {
+              controller.enqueue(encoder.encode(JSON.stringify({ type: "attached", ...recent.info }) + "\n"))
+              if (body.skipReplay !== true) {
+                for (const chunk of recent.chunks) {
+                  controller.enqueue(chunk)
+                }
+              }
+              controller.enqueue(encoder.encode(JSON.stringify({ type: "done" }) + "\n"))
+            } catch {
+              /* noop */
+            } finally {
+              try { controller.close() } catch { /* noop */ }
+            }
+          },
+        })
+        return new Response(recentStream, { headers: NDJSON_STREAM_HEADERS })
+      }
+    }
+
+    const notActiveBody = `${JSON.stringify({ type: "not_active" })}\n${JSON.stringify({ type: "done" })}\n`
+    return new Response(notActiveBody, { headers: NDJSON_STREAM_HEADERS })
   }
   if (!tool) {
     return Response.json({ error: "缺少 tool" }, { status: 400 })
@@ -131,47 +373,187 @@ export async function POST(req: Request) {
   // upstream socket without tools/cancel. Explicit stop uses the
   // /api/background-tasks/<id>/cancel endpoint.
   const detached = tool === TOOLS.bg && args.detach === true
+  const persistOnDisconnect =
+    body.persistOnDisconnect === true &&
+    tool === TOOLS.prompt &&
+    args.mode !== "metadata" &&
+    args.mode !== "history" &&
+    args.mode !== "sessions"
+
+  if (persistOnDisconnect) {
+    clearRecentCompletedForSession(gateway, token, cluster, instance, args.session_id)
+  }
+
+  const storedInstruction =
+    persistOnDisconnect && typeof args.instruction === "string"
+      ? args.instruction.slice(0, MAX_STORED_INSTRUCTION_CHARS)
+      : ""
+  const isExtension = persistOnDisconnect && args.operation === "apply"
+  const startedAt = Date.now()
 
   const encoder = new TextEncoder()
+  const subscribers = new Set<RpcSubscriber>()
+  const bufferedChunks: Uint8Array[] = []
+  let bufferedBytes = 0
+  let bufferTruncated = false
+  let hasOutputEvents = false
+  let hadSubscriberDetach = false
+  let terminalChunk: Uint8Array | null = null
+  let finished = false
   let requestCancellation = () => {}
   let cancellationRequested = false
+
+  const buildProbeInfo = (): PersistedProbeInfo => ({
+    request_id: requestId,
+    execution_id: requestId,
+    instruction: storedInstruction,
+    is_extension: isExtension,
+    buffer_truncated: bufferTruncated,
+    has_output_events: hasOutputEvents,
+    started_at: startedAt,
+  })
+
   const activeCall: ActiveRpcCall = {
+    requestId,
     gateway,
     token,
     cluster,
     instance,
     sessionId: args.session_id,
+    persisted: persistOnDisconnect,
     cancel: () => {
       cancellationRequested = true
       requestCancellation()
     },
+    ...(persistOnDisconnect
+      ? {
+          probeInfo: buildProbeInfo,
+          attach: (subscriber: RpcSubscriber, options?: { skipReplay?: boolean }) => {
+            if (finished) {
+              if (options?.skipReplay !== true) {
+                for (const chunk of bufferedChunks) {
+                  subscriber.enqueueChunk(chunk)
+                }
+              }
+              subscriber.enqueueChunk(encoder.encode(JSON.stringify({ type: "done" }) + "\n"))
+              subscriber.close()
+              return () => {}
+            }
+            if (options?.skipReplay !== true) {
+              for (const chunk of bufferedChunks) {
+                subscriber.enqueueChunk(chunk)
+              }
+            }
+            subscribers.add(subscriber)
+            return () => {
+              if (subscribers.delete(subscriber)) {
+                hadSubscriberDetach = true
+              }
+            }
+          },
+        }
+      : {}),
   }
   activeRpcCalls.set(requestId, activeCall)
 
+  let detachInitial = () => {}
   const stream = new ReadableStream({
     start(controller) {
-      let closed = false
-      const send = (obj: unknown) => {
-        if (closed) return
-        try {
-          controller.enqueue(encoder.encode(JSON.stringify(obj) + "\n"))
-        } catch {
-          // The browser may have canceled the response while the upstream RPC
-          // is still being drained for terminal evidence.
-        }
-      }
-      const finish = () => {
-        if (closed) return
-        send({ type: "done" })
-        closed = true
-        clearCancelTimer()
-        clearExecutionTimer()
-        activeRpcCalls.delete(requestId)
-        req.signal.removeEventListener("abort", requestCancellation)
+      let initialClosed = false
+      const closeInitial = () => {
+        if (initialClosed) return
+        initialClosed = true
+        req.signal.removeEventListener("abort", handleInitialAbort)
         try {
           controller.close()
         } catch {
           /* noop */
+        }
+      }
+      const initialSubscriber: RpcSubscriber = {
+        enqueueChunk(chunk) {
+          if (initialClosed) return
+          try {
+            controller.enqueue(chunk)
+          } catch {
+            // The browser may have canceled the response while the upstream RPC
+            // is still being drained for terminal evidence or running detached.
+            if (persistOnDisconnect) {
+              handleInitialDetach()
+            }
+          }
+        },
+        close: closeInitial,
+      }
+      const handleInitialDetach = () => {
+        if (subscribers.delete(initialSubscriber)) {
+          hadSubscriberDetach = true
+        }
+        closeInitial()
+      }
+      const handleInitialAbort = () => {
+        if (persistOnDisconnect) {
+          handleInitialDetach()
+          return
+        }
+        requestCancellation()
+      }
+      detachInitial = handleInitialDetach
+      subscribers.add(initialSubscriber)
+
+      const send = (obj: Record<string, unknown>) => {
+        if (finished) return
+        const chunk = encoder.encode(JSON.stringify(obj) + "\n")
+        const frameType = typeof obj.type === "string" ? obj.type : ""
+        if (persistOnDisconnect && frameType !== "open" && frameType !== "done") {
+          if (frameType === "output") hasOutputEvents = true
+          if (frameType === "result" || frameType === "error") terminalChunk = chunk
+          if (!bufferTruncated) {
+            if (bufferedChunks.length < MAX_BUFFERED_FRAMES && bufferedBytes + chunk.byteLength <= MAX_BUFFERED_BYTES) {
+              bufferedChunks.push(chunk)
+              bufferedBytes += chunk.byteLength
+            } else {
+              bufferTruncated = true
+            }
+          }
+        }
+        for (const sub of [...subscribers]) {
+          sub.enqueueChunk(chunk)
+        }
+      }
+      const finish = () => {
+        if (finished) return
+        const doneChunk = encoder.encode(JSON.stringify({ type: "done" }) + "\n")
+        const subscriberCountBeforeClose = subscribers.size
+        for (const sub of [...subscribers]) {
+          sub.enqueueChunk(doneChunk)
+          sub.close()
+        }
+        subscribers.clear()
+        finished = true
+        clearCancelTimer()
+        clearExecutionTimer()
+        activeRpcCalls.delete(requestId)
+        req.signal.removeEventListener("abort", handleInitialAbort)
+        if (persistOnDisconnect && (hadSubscriberDetach || subscriberCountBeforeClose === 0)) {
+          const snapshotChunks = [...bufferedChunks]
+          let snapshotBytes = bufferedBytes
+          if (bufferTruncated && terminalChunk) {
+            snapshotChunks.push(terminalChunk)
+            snapshotBytes += terminalChunk.byteLength
+          }
+          recordRecentCompletedRun({
+            requestId,
+            gateway,
+            token,
+            cluster,
+            instance,
+            sessionId: activeCall.sessionId,
+            info: buildProbeInfo(),
+            chunks: snapshotChunks,
+            totalBytes: snapshotBytes,
+            completedAt: Date.now(),
+          })
         }
       }
 
@@ -197,19 +579,19 @@ export async function POST(req: Request) {
         clearExecutionTimer()
         if (tool !== TOOLS.prompt) return
         executionTimer = setTimeout(() => {
-          if (closed || terminal) return
+          if (finished || terminal) return
           requestCancellation()
         }, AGENT_PROMPT_EXECUTION_MS)
       }
       const finishUncertain = () => {
-        if (terminal || closed) return
+        if (terminal || finished) return
         terminal = true
         send({ type: "error", error: "execution_outcome_unknown：远端终态未确认，请核对实际状态，不要直接重放原任务", code: -32008 })
         try { ws?.close() } catch { /* noop */ }
         finish()
       }
       const sendCancel = () => {
-        if (!cancellationRequested || cancelSent || terminal || closed) return
+        if (!cancellationRequested || cancelSent || terminal || finished) return
         if (!dispatched) {
           // 派发前停止由 requestCancellation 回 -32007；这里只补一条可见提示。
           send({ type: "cancel", state: "not_dispatched" })
@@ -323,7 +705,11 @@ export async function POST(req: Request) {
               jsonrpc: "2.0",
               id: callId,
               method: "tools/call",
-              params: { name: tool, arguments: args || {} },
+              params: {
+                name: tool,
+                arguments: args || {},
+                ...(persistOnDisconnect ? { execution_id: requestId } : {}),
+              },
             }),
           )
           dispatched = true
@@ -412,21 +798,17 @@ export async function POST(req: Request) {
       })
 
       // Cancellation is deliberately separate from closing the original RPC stream.
-      req.signal.addEventListener("abort", requestCancellation, { once: true })
-      if (req.signal.aborted) requestCancellation()
+      req.signal.addEventListener("abort", handleInitialAbort, { once: true })
+      if (req.signal.aborted) handleInitialAbort()
     },
     cancel() {
+      if (persistOnDisconnect) {
+        detachInitial()
+        return
+      }
       activeCall.cancel()
     },
   })
 
-  return new Response(stream, {
-    headers: {
-      "Content-Type": "application/x-ndjson; charset=utf-8",
-      "Cache-Control": "no-store, no-cache, no-transform",
-      "X-Content-Type-Options": "nosniff",
-      "X-Accel-Buffering": "no",
-      Connection: "keep-alive",
-    },
-  })
+  return new Response(stream, { headers: NDJSON_STREAM_HEADERS })
 }

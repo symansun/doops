@@ -10,7 +10,11 @@ import type { Session, Target } from "./client"
 import { agentTurnRunning } from "./agent-busy-banner"
 import { agentErrorMessage } from "./agent-error"
 import { createDoopsCodeWorkspace, loadDoopsWorkspaceArtifact } from "./agent-code-workspace"
-import { createDoopsAcpTransport, type ControlPlanePlanCallbackPayload } from "./doops-acp-transport"
+import {
+  createDoopsAcpTransport,
+  DOOPS_ATTACH_EXTENSION,
+  type ControlPlanePlanCallbackPayload,
+} from "./doops-acp-transport"
 
 export function isDoopsAgentSessionBusy(snapshot: AgentSessionSnapshot): boolean {
   return agentTurnRunning(snapshot)
@@ -27,7 +31,7 @@ export function createDoopsAgentUiRuntime(options: {
 }): SimpleAgentRuntime {
   const codeWorkspace = options.codeWorkspace || createDoopsCodeWorkspace(options)
   const transport = createDoopsAcpTransport(options)
-  return createSimpleAgentRuntime({
+  const baseRuntime = createSimpleAgentRuntime({
     sessionId: options.sessionId,
     defaultTitle: "AI 运维助手",
     defaultAgentLabel: "AI 运维助手",
@@ -50,5 +54,33 @@ export function createDoopsAgentUiRuntime(options: {
         { id: "target", label: "目标", value: `${options.target.cluster}/${options.target.instance}` },
       ],
     }),
+  })
+  if (!transport.consumePendingAttach) {
+    return baseRuntime
+  }
+  const bound = new Map<PropertyKey, unknown>()
+  const open = async (targetSessionId: string): Promise<void> => {
+    await baseRuntime.open(targetSessionId)
+    const pending = transport.consumePendingAttach?.()
+    if (!pending) return
+    if (baseRuntime.getSnapshot(targetSessionId).status === "running") return
+    const attachPromise = baseRuntime.executeExtension?.(targetSessionId, `attach-${pending.request_id}`, {
+      namespace: DOOPS_ATTACH_EXTENSION.namespace,
+      semanticType: DOOPS_ATTACH_EXTENSION.semanticType,
+      schemaVersion: DOOPS_ATTACH_EXTENSION.schemaVersion,
+      payload: pending,
+    })
+    void attachPromise?.catch(() => {
+      // Errors and terminal transitions are published into the session snapshot.
+    })
+  }
+  return new Proxy(baseRuntime, {
+    get(target, property) {
+      if (property === "open") return open
+      const value = Reflect.get(target, property, target)
+      if (typeof value !== "function") return value
+      if (!bound.has(property)) bound.set(property, value.bind(target))
+      return bound.get(property)
+    },
   })
 }

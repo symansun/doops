@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.197] — 2026-12-14
+
+### Fixed
+
+- **修复 AI 助手执行期间刷新页面直接中断后台会话的问题，支持刷新后无损续接实时执行流**：
+  - BFF `/api/rpc` 对交互式 `doops_agent_prompt` 启用 `persistOnDisconnect` 后台持久桥接并携带 Gateway `execution_id` 断线续接标识：浏览器刷新或关闭流仅解绑当前 HTTP 订阅者，不再误发 `tools/cancel` 杀掉运行中的 Agent 任务，同时维护单会话有界回放缓冲（4096 帧 / 4 MiB）与短时断线完成态缓存；
+  - 新增严格按 `(gateway, token, cluster, instance, session_id)` 五元组与同源校验隔离的 `attachProbe` / `attachSession` 续接协议；前端在刷新恢复会话时自动通过独立锁域 `<session>-meta` 读取模型元信息（避免与运行中任务的 `workspace:<session>` 锁冲突），自动去重历史水合与回放事件，立即恢复「运行中」状态、实时工具与文本流以及可用的「停止」按钮。
+
 ## [0.3.196] — 2026-12-14
 
 ### Added

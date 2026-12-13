@@ -8,6 +8,7 @@ import {
   type AcpSessionUpdate,
   type AgentAttachmentReference,
   type AgentStreamEvent,
+  type AgentTimelineItem,
   type SimpleAgentExtensionParams,
   type SimpleAgentInterruptParams,
   type SimpleAgentSendParams,
@@ -41,6 +42,115 @@ const APPLY_EXTENSION = {
   schemaVersion: "1",
   actions: ["session.apply"],
 } as const
+
+export const DOOPS_ATTACH_EXTENSION = {
+  namespace: "doops.operations",
+  semanticType: "attach",
+  schemaVersion: "1",
+} as const
+
+export interface ActiveAttachProbe {
+  request_id: string
+  execution_id: string
+  instruction: string
+  is_extension: boolean
+  buffer_truncated: boolean
+  has_output_events: boolean
+  started_at?: number
+  skipReplay?: boolean
+}
+
+export interface DoopsAcpTransport extends SimpleAgentTransport {
+  consumePendingAttach?: () => ActiveAttachProbe | null
+}
+
+// Gateway maps `mode=metadata` to ActionAsk with lock key `workspace:<session_id>`,
+// while Agent's metadata handler does not read any session workspace files. Using a
+// derived `-meta` suffix lets a refreshed browser read model metadata concurrently
+// while an interactive AI turn still holds `workspace:<session_id>`.
+export function metadataSessionId(sessionId: string): string {
+  const base = sessionId.trim() || "console"
+  if (base.endsWith("-meta")) return base.slice(0, 128)
+  return `${base.slice(0, 123)}-meta`
+}
+
+export function reconcileHistoryForAttach(
+  items: AgentTimelineItem[],
+  probe: ActiveAttachProbe,
+): { items: AgentTimelineItem[]; skipReplay: boolean } {
+  const instruction = probe.instruction.trim()
+  if (probe.buffer_truncated) {
+    if (items.length === 0 && !probe.is_extension && instruction) {
+      return {
+        items: [
+          {
+            id: `attach-user:${probe.request_id}`,
+            kind: "message",
+            role: "user",
+            text: instruction,
+            status: "completed",
+            occurredAt: new Date(probe.started_at || Date.now()).toISOString(),
+          },
+        ],
+        skipReplay: true,
+      }
+    }
+    return { items, skipReplay: true }
+  }
+
+  let lastUserIdx = -1
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    const item = items[i]
+    if (item.kind === "message" && item.role === "user") {
+      lastUserIdx = i
+      break
+    }
+  }
+
+  if (probe.is_extension) {
+    return {
+      items: lastUserIdx >= 0 ? items.slice(0, lastUserIdx + 1) : [],
+      skipReplay: false,
+    }
+  }
+
+  let lastUserMatchesActive = false
+  if (lastUserIdx >= 0) {
+    const lastUser = items[lastUserIdx]
+    const lastUserText = lastUser.kind === "message" ? lastUser.text.trim() : ""
+    const textMatches = Boolean(
+      instruction &&
+      lastUserText &&
+      (lastUserText === instruction || instruction.endsWith(lastUserText) || lastUserText.endsWith(instruction)),
+    )
+    const trailing = items.slice(lastUserIdx + 1)
+    const hasCompletedAssistantReply = trailing.some(
+      (item) => item.kind === "message" && item.role === "assistant" && item.text.trim().length > 0,
+    )
+    lastUserMatchesActive = textMatches && (probe.has_output_events || !hasCompletedAssistantReply)
+  }
+
+  if (lastUserMatchesActive) {
+    return { items: items.slice(0, lastUserIdx + 1), skipReplay: false }
+  }
+  if (!instruction) {
+    return { items, skipReplay: false }
+  }
+  return {
+    items: [
+      ...items,
+      {
+        id: `attach-user:${probe.request_id}`,
+        kind: "message",
+        role: "user",
+        text: instruction,
+        status: "completed",
+        occurredAt: new Date(probe.started_at || Date.now()).toISOString(),
+      },
+    ],
+    skipReplay: false,
+  }
+}
 
 interface StagedAttachment {
   id: string
@@ -165,7 +275,7 @@ export function createDoopsAcpTransport(options: {
   readOnly?: boolean
   onControlPlanePlan?: (payload: ControlPlanePlanCallbackPayload) => void
   shouldBypassControlPlane?: (text: string) => boolean
-}): SimpleAgentTransport {
+}): DoopsAcpTransport {
   if (options.session.demo) {
     return createDemoDoopsAcpTransport(options.sessionId, options.readOnly)
   }
@@ -173,29 +283,16 @@ export function createDoopsAcpTransport(options: {
   const { target, sessionId, readOnly = false } = options
   const stagedAttachments = new Map<string, StagedAttachment>()
   const activeRequestIds = new Map<string, string>()
+  let pendingAttach: ActiveAttachProbe | null = null
 
-  async function callAskRpc(
-    args: Record<string, unknown>,
+  async function consumeAskRpcStream(
+    response: Response,
     opts: {
-      requestId: string
       signal?: AbortSignal
       onUpdate?: (update: { kind: string; data: string }) => void
+      onAttached?: (attachedRequestId: string) => void
     },
-  ): Promise<RpcStreamResult> {
-    const response = await consoleFetch("/api/rpc", {
-      method: "POST",
-      cache: "no-store",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        cluster: target.cluster,
-        instance: target.instance,
-        tool: TOOLS.prompt,
-        arguments: { ...args, session_id: sessionId },
-        requestId: opts.requestId,
-      }),
-      signal: opts.signal,
-    })
-
+  ): Promise<RpcStreamResult & { notActive?: boolean }> {
     if (!response.ok) {
       let detail: { error?: string } | null = null
       try { detail = (await response.json()) as { error?: string } } catch { /* ignore */ }
@@ -213,9 +310,20 @@ export function createDoopsAcpTransport(options: {
     let canceled = false
     let uncertain = false
     let remoteCancelConfirmed = false
+    let notActive = false
 
     for await (const frame of parseNdjsonStream<Record<string, unknown>>(response.body, { signal: opts.signal })) {
       const type = typeof frame.type === "string" ? frame.type : ""
+      if (type === "attached") {
+        if (typeof frame.request_id === "string" && frame.request_id) {
+          opts.onAttached?.(frame.request_id)
+        }
+        continue
+      }
+      if (type === "not_active") {
+        notActive = true
+        continue
+      }
       if (type === "capabilities") {
         manifestNote = manifestWarning(frame.capabilities as Parameters<typeof manifestWarning>[0]) || manifestNote
         continue
@@ -251,7 +359,93 @@ export function createDoopsAcpTransport(options: {
     if (remoteCancelConfirmed && error && !uncertain) {
       canceled = true
     }
-    return { text, structuredContent, manifestWarning: manifestNote, error, errorCode, canceled, uncertain }
+    return { text, structuredContent, manifestWarning: manifestNote, error, errorCode, canceled, uncertain, notActive }
+  }
+
+  async function callAskRpc(
+    args: Record<string, unknown>,
+    opts: {
+      requestId: string
+      sessionIdOverride?: string
+      persistOnDisconnect?: boolean
+      signal?: AbortSignal
+      onUpdate?: (update: { kind: string; data: string }) => void
+    },
+  ): Promise<RpcStreamResult> {
+    const response = await consoleFetch("/api/rpc", {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        cluster: target.cluster,
+        instance: target.instance,
+        tool: TOOLS.prompt,
+        arguments: { ...args, session_id: opts.sessionIdOverride ?? sessionId },
+        requestId: opts.requestId,
+        ...(opts.persistOnDisconnect ? { persistOnDisconnect: true } : {}),
+      }),
+      signal: opts.signal,
+    })
+    return consumeAskRpcStream(response, opts)
+  }
+
+  async function probeActiveRpc(): Promise<ActiveAttachProbe | null> {
+    try {
+      const response = await consoleFetch("/api/rpc", {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          cluster: target.cluster,
+          instance: target.instance,
+          arguments: { session_id: sessionId },
+          attachProbe: true,
+        }),
+      })
+      if (!response.ok) return null
+      const contentType = (response.headers.get("content-type") || "").toLowerCase()
+      if (!contentType.includes("application/json")) return null
+      const data = (await response.json()) as Partial<ActiveAttachProbe> & { active?: unknown }
+      if (data?.active !== true || typeof data.request_id !== "string" || !data.request_id) {
+        return null
+      }
+      return {
+        request_id: data.request_id,
+        execution_id: typeof data.execution_id === "string" && data.execution_id ? data.execution_id : data.request_id,
+        instruction: typeof data.instruction === "string" ? data.instruction : "",
+        is_extension: data.is_extension === true,
+        buffer_truncated: data.buffer_truncated === true,
+        has_output_events: data.has_output_events === true,
+        started_at: typeof data.started_at === "number" ? data.started_at : undefined,
+      }
+    } catch {
+      return null
+    }
+  }
+
+  async function attachAskRpc(
+    probe: ActiveAttachProbe,
+    opts: {
+      signal?: AbortSignal
+      onUpdate?: (update: { kind: string; data: string }) => void
+      onAttached?: (attachedRequestId: string) => void
+    },
+  ): Promise<RpcStreamResult & { notActive?: boolean }> {
+    const response = await consoleFetch("/api/rpc", {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        cluster: target.cluster,
+        instance: target.instance,
+        arguments: { session_id: sessionId },
+        attachSession: true,
+        attachRequestId: probe.request_id,
+        skipReplay: Boolean(probe.skipReplay),
+      }),
+      signal: opts.signal,
+    })
+    return consumeAskRpcStream(response, opts)
   }
 
   async function cancelAskRpc(cancelRequestId: string): Promise<void> {
@@ -273,76 +467,75 @@ export function createDoopsAcpTransport(options: {
     }
   }
 
-  async function runTurn(
-    commandId: string,
-    args: Record<string, unknown>,
+  function createTurnEventPipeline(
     isExtension: boolean,
-    signal: AbortSignal,
     emit: (event: AgentStreamEvent) => void,
-  ): Promise<void> {
-    const requestId = randomRequestId("ask")
-    activeRequestIds.set(commandId, requestId)
+  ) {
     const translator = createAcpUpdateTranslator({
       namespace: "doagent",
       rejectReplay: true,
     })
-
     let projectionError: string | undefined
     let assistantTextReceived = false
-    let rpcResult: RpcStreamResult | undefined
-    try {
-      rpcResult = await callAskRpc(
-        { ...args, event_format: "acp" },
-        {
-          requestId,
-          signal,
-          onUpdate: (update) => {
-            if (projectionError) return
-            if (update.kind === "error") {
-              projectionError = update.data || "智能体执行失败"
-              return
-            }
-            if (update.kind !== "acp_update") {
-              projectionError = "Agent 返回了非结构化事件，协议不匹配"
-              return
-            }
-            try {
-              const parsed = JSON.parse(update.data) as AcpSessionUpdate
-              const updateType = (parsed as { sessionUpdate?: string }).sessionUpdate
-              if (!isExtension && (updateType === "doops_notice" || updateType === "system_notice")) {
-                // Interactive chat must not expose internal Skill/tool progress or raw wait notices to end users.
-                return
-              }
-              if (updateType === "agent_message" || updateType === "agent_message_chunk") {
-                assistantTextReceived = true
-              }
-              const events = translator.translateUpdate(parsed)
-              for (const event of events) {
-                if (event.type === "text-delta" && event.delta.trim().length > 0) {
-                  assistantTextReceived = true
-                }
-                emit(event)
-              }
-            } catch (cause) {
-              projectionError = cause instanceof Error ? cause.message : "ACP 事件无效"
-            }
-          },
-        },
-      )
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : "智能体执行失败"
-      const admission = classifyAgentAdmission(message)
-      const uncertain = admission.needsMutationRecheck || admission.kind === "other"
-      emit({
-        type: "run-error",
-        message,
-        uncertain,
-        status: isExtension || uncertain ? "failed" : "idle",
-      })
-      return
-    } finally {
-      activeRequestIds.delete(commandId)
+    const onUpdate = (update: { kind: string; data: string }) => {
+      if (projectionError) return
+      if (update.kind === "error") {
+        projectionError = update.data || "智能体执行失败"
+        return
+      }
+      if (update.kind !== "acp_update") {
+        projectionError = "Agent 返回了非结构化事件，协议不匹配"
+        return
+      }
+      try {
+        const parsed = JSON.parse(update.data) as AcpSessionUpdate
+        const updateType = (parsed as { sessionUpdate?: string }).sessionUpdate
+        if (!isExtension && (updateType === "doops_notice" || updateType === "system_notice")) {
+          // Interactive chat must not expose internal Skill/tool progress or raw wait notices to end users.
+          return
+        }
+        if (updateType === "agent_message" || updateType === "agent_message_chunk") {
+          assistantTextReceived = true
+        }
+        const events = translator.translateUpdate(parsed)
+        for (const event of events) {
+          if (event.type === "text-delta" && event.delta.trim().length > 0) {
+            assistantTextReceived = true
+          }
+          emit(event)
+        }
+      } catch (cause) {
+        projectionError = cause instanceof Error ? cause.message : "ACP 事件无效"
+      }
     }
+    return {
+      translator,
+      onUpdate,
+      getProjectionError: () => projectionError,
+      hasAssistantText: () => assistantTextReceived,
+    }
+  }
+
+  function settleTurnResult(params: {
+    commandId: string
+    isExtension: boolean
+    rpcResult: RpcStreamResult
+    projectionError?: string
+    turnFinished: boolean
+    assistantTextReceived: boolean
+    allowResultWithoutTurnFinished?: boolean
+    emit: (event: AgentStreamEvent) => void
+  }): void {
+    const {
+      commandId,
+      isExtension,
+      rpcResult,
+      projectionError,
+      turnFinished,
+      assistantTextReceived,
+      allowResultWithoutTurnFinished = false,
+      emit,
+    } = params
 
     if (rpcResult.manifestWarning) {
       emitSystemNotice(emit, `${commandId}:manifest-warning`, rpcResult.manifestWarning)
@@ -368,7 +561,6 @@ export function createDoopsAcpTransport(options: {
       emit({ type: "run-cancelled", status: isExtension ? "completed" : "idle" })
       return
     }
-    const turnFinished = translator.getTurnState().finished
     if (
       failure &&
       !shouldTreatCompletedAskToolFailureAsSuccess({
@@ -389,6 +581,16 @@ export function createDoopsAcpTransport(options: {
       return
     }
     if (!turnFinished) {
+      if (allowResultWithoutTurnFinished && !uncertain && rpcResult.text.trim()) {
+        if (!assistantTextReceived) {
+          const msgId = `${commandId}:recovered-reply`
+          emit({ type: "text-start", id: msgId, role: "assistant" })
+          emit({ type: "text-delta", id: msgId, delta: rpcResult.text })
+          emit({ type: "text-end", id: msgId })
+        }
+        emit({ type: "run-finish", status: isExtension ? "completed" : "idle" })
+        return
+      }
       emit({
         type: "run-error",
         message: "缺少 DoAgent turn_finished 终态，执行结果未确认",
@@ -400,9 +602,162 @@ export function createDoopsAcpTransport(options: {
     emit({ type: "run-finish", status: isExtension ? "completed" : "idle" })
   }
 
+  async function runTurn(
+    commandId: string,
+    args: Record<string, unknown>,
+    isExtension: boolean,
+    signal: AbortSignal,
+    emit: (event: AgentStreamEvent) => void,
+  ): Promise<void> {
+    const requestId = randomRequestId("ask")
+    activeRequestIds.set(commandId, requestId)
+    const pipeline = createTurnEventPipeline(isExtension, emit)
+
+    let rpcResult: RpcStreamResult | undefined
+    try {
+      rpcResult = await callAskRpc(
+        { ...args, event_format: "acp" },
+        {
+          requestId,
+          persistOnDisconnect: true,
+          signal,
+          onUpdate: pipeline.onUpdate,
+        },
+      )
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "智能体执行失败"
+      const admission = classifyAgentAdmission(message)
+      const uncertain = admission.needsMutationRecheck || admission.kind === "other"
+      emit({
+        type: "run-error",
+        message,
+        uncertain,
+        status: isExtension || uncertain ? "failed" : "idle",
+      })
+      return
+    } finally {
+      activeRequestIds.delete(commandId)
+    }
+
+    settleTurnResult({
+      commandId,
+      isExtension,
+      rpcResult,
+      projectionError: pipeline.getProjectionError(),
+      turnFinished: pipeline.translator.getTurnState().finished,
+      assistantTextReceived: pipeline.hasAssistantText(),
+      emit,
+    })
+  }
+
+  async function recoverFinishedTurnFromHistory(
+    commandId: string,
+    isExtension: boolean,
+    emit: (event: AgentStreamEvent) => void,
+  ): Promise<void> {
+    try {
+      const histRpc = await callAskRpc({ mode: "history" }, { requestId: randomRequestId("hist") })
+      if (!histRpc.error && histRpc.text) {
+        const parsed = JSON.parse(histRpc.text) as { messages?: AcpHistoryMessageLike[] }
+        if (Array.isArray(parsed?.messages)) {
+          const projected = projectAcpHistoryMessages(parsed.messages, {
+            namespace: "doagent",
+            fallbackTimestamp: new Date().toISOString(),
+          })
+          let lastUserIdx = -1
+          for (let i = projected.length - 1; i >= 0; i -= 1) {
+            const item = projected[i]
+            if (item.kind === "message" && item.role === "user") {
+              lastUserIdx = i
+              break
+            }
+          }
+          const trailingAssistant = projected
+            .slice(lastUserIdx + 1)
+            .filter((item): item is Extract<AgentTimelineItem, { kind: "message" }> =>
+              item.kind === "message" && item.role === "assistant" && item.text.trim().length > 0,
+            )
+            .at(-1)
+          if (trailingAssistant) {
+            const msgId = `${commandId}:recovered-history`
+            emit({ type: "text-start", id: msgId, role: "assistant" })
+            emit({ type: "text-delta", id: msgId, delta: trailingAssistant.text })
+            emit({ type: "text-end", id: msgId })
+          }
+        }
+      }
+    } catch {
+      // Best-effort recovery when the turn finished right before attach.
+    }
+    emit({ type: "run-finish", status: isExtension ? "completed" : "idle" })
+  }
+
+  async function attachTurn(
+    commandId: string,
+    probe: ActiveAttachProbe,
+    signal: AbortSignal,
+    emit: (event: AgentStreamEvent) => void,
+  ): Promise<void> {
+    const isExtension = probe.is_extension
+    activeRequestIds.set(commandId, probe.request_id)
+    const pipeline = createTurnEventPipeline(isExtension, emit)
+
+    let rpcResult: (RpcStreamResult & { notActive?: boolean }) | undefined
+    try {
+      rpcResult = await attachAskRpc(probe, {
+        signal,
+        onAttached: (attachedRequestId) => {
+          activeRequestIds.set(commandId, attachedRequestId)
+        },
+        onUpdate: pipeline.onUpdate,
+      })
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "恢复后台会话流失败"
+      const admission = classifyAgentAdmission(message)
+      const uncertain = admission.needsMutationRecheck || admission.kind === "other"
+      emit({
+        type: "run-error",
+        message,
+        uncertain,
+        status: isExtension || uncertain ? "failed" : "idle",
+      })
+      return
+    } finally {
+      activeRequestIds.delete(commandId)
+    }
+
+    if (rpcResult.notActive) {
+      await recoverFinishedTurnFromHistory(commandId, isExtension, emit)
+      return
+    }
+
+    settleTurnResult({
+      commandId,
+      isExtension,
+      rpcResult,
+      projectionError: pipeline.getProjectionError(),
+      turnFinished: pipeline.translator.getTurnState().finished,
+      assistantTextReceived: pipeline.hasAssistantText(),
+      allowResultWithoutTurnFinished: Boolean(probe.skipReplay),
+      emit,
+    })
+  }
+
   return {
+    consumePendingAttach(): ActiveAttachProbe | null {
+      const next = pendingAttach
+      pendingAttach = null
+      return next
+    },
+
     async loadHistory(): Promise<SimpleAgentSessionSeed> {
-      const metaRpc = await callAskRpc({ mode: "metadata" }, { requestId: randomRequestId("meta") })
+      const metaRpc = await callAskRpc(
+        { mode: "metadata" },
+        {
+          requestId: randomRequestId("meta"),
+          sessionIdOverride: metadataSessionId(sessionId),
+        },
+      )
       if (metaRpc.error) {
         throw new Error(metaRpc.error)
       }
@@ -413,6 +768,7 @@ export function createDoopsAcpTransport(options: {
         throw new Error("DoAgent metadata 不是合法 JSON")
       }
       const model = resolveMetadataModel(metadata)
+      const activeProbe = readOnly ? null : await probeActiveRpc()
 
       let items: ReturnType<typeof projectAcpHistoryMessages> = []
       if (metadata.history_schema === AGENT_HISTORY_SCHEMA) {
@@ -437,6 +793,14 @@ export function createDoopsAcpTransport(options: {
         } catch {
           // 历史读取失败不阻断打开会话，允许用户继续正常发消息
         }
+      }
+
+      if (activeProbe) {
+        const reconciled = reconcileHistoryForAttach(items, activeProbe)
+        items = reconciled.items
+        pendingAttach = { ...activeProbe, skipReplay: reconciled.skipReplay }
+      } else {
+        pendingAttach = null
       }
 
       return {
@@ -547,6 +911,18 @@ export function createDoopsAcpTransport(options: {
     async executeExtension(params: SimpleAgentExtensionParams): Promise<void> {
       if (readOnly) {
         throw new Error("原发布回执只读，请返回当前发布会话提交")
+      }
+      if (
+        params.command.namespace === DOOPS_ATTACH_EXTENSION.namespace &&
+        params.command.semanticType === DOOPS_ATTACH_EXTENSION.semanticType &&
+        params.command.schemaVersion === DOOPS_ATTACH_EXTENSION.schemaVersion
+      ) {
+        const probe = params.command.payload as ActiveAttachProbe | undefined
+        if (!probe || typeof probe !== "object" || typeof probe.request_id !== "string" || !probe.request_id) {
+          throw new Error("缺少恢复会话所需的请求标识")
+        }
+        await attachTurn(params.commandId, probe, params.signal, params.emit)
+        return
       }
       if (
         params.command.namespace !== APPLY_EXTENSION.namespace ||
