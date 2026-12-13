@@ -105,12 +105,58 @@ type WebProbeInfo = {
   latencyMs: number
   certDays: number | null
   error: string
-  todayPv?: number
-  monthPv?: number
+  todayPv?: number | null
+  todayUv?: number | null
+  weekPv?: number | null
+  monthPv?: number | null
+}
+
+type WebTrafficSummary = {
+  dayVisits: number
+  yesterdayVisits?: number
+  monthVisits?: number
+  activeTrafficSites?: number
 }
 
 function normalizeProbeUrl(raw?: string): string {
   return (raw || "").trim().toLowerCase().replace(/\/+$/, "")
+}
+
+function extractDomain(rawUrl?: string): string {
+  const s = (rawUrl || "").trim()
+  if (!s) return ""
+  try {
+    return new URL(s).hostname.toLowerCase()
+  } catch {
+    return s.replace(/^https?:\/\//i, "").split("/")[0].split(":")[0].toLowerCase()
+  }
+}
+
+function isClosedWebsiteEnv(env?: string): boolean {
+  const s = (env || "").trim().toLowerCase()
+  return s.includes("已关闭") || s.includes("已停用") || s === "closed" || s === "disabled"
+}
+
+function formatOwnerLabel(owner?: string): string {
+  const v = (owner || "").trim()
+  if (!v || /^usr_[a-f0-9]{12,}$/i.test(v)) return "未标注部门"
+  return v
+}
+
+function formatCompactPv(pv?: number | null): string {
+  if (pv == null || !Number.isFinite(pv)) return "—"
+  if (pv >= 100000000) return `${(pv / 100000000).toFixed(2)}亿`
+  if (pv >= 10000) return `${(pv / 10000).toFixed(1)}万`
+  return pv.toLocaleString("zh-CN")
+}
+
+function isCertIssue(p?: WebProbeInfo): boolean {
+  if (!p) return false
+  return (
+    (p.certDays != null && p.certDays <= 14) ||
+    p.error.includes("certificate") ||
+    p.error.includes("SSL")
+  )
 }
 
 function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
@@ -120,8 +166,13 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   const [query, setQuery] = useState("")
-  const [scopeFilter, setScopeFilter] = useState<"all" | "abnormal" | "public" | "internal" | "unprobed">("all")
+  const [healthFilter, setHealthFilter] = useState<
+    "all" | "ok" | "abnormal" | "traffic_abnormal" | "slow" | "cert" | "unprobed" | "closed"
+  >("all")
+  const [exposureFilter, setExposureFilter] = useState<"all" | "public" | "internal">("all")
+  const [trafficFilter, setTrafficFilter] = useState<"all" | "high" | "active" | "zero">("all")
   const [ownerFilter, setOwnerFilter] = useState("all")
+  const [sortBy, setSortBy] = useState<"status" | "pv_desc" | "latency_desc" | "cert_asc" | "name">("status")
   const [version, setVersion] = useState(0)
   const [editor, setEditor] = useState<{ system?: BusinessSystem } | null>(null)
   const [detailSystem, setDetailSystem] = useState<BusinessSystem | null>(null)
@@ -139,8 +190,15 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
     const res = overview?.resources ?? []
     const runs = overview?.recent_runs ?? []
     return (
+      runs.find(
+        (r) =>
+          (r.skills ?? []).some((sk) => {
+            const low = sk.toLowerCase()
+            return low.includes("web") || low.includes("site")
+          }) &&
+          r.passed_checks + r.warning_checks + r.failed_checks > 0,
+      )?.id ??
       res.find((r) => r.asset_kind === "app" && r.run_id)?.run_id ??
-      runs.find((r) => (r.skills ?? []).some((sk) => sk.includes("web")))?.id ??
       ""
     )
   }, [overview])
@@ -161,29 +219,57 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
     return () => ctrl.abort()
   }, [session, latestWebRunId])
 
-  const probeByUrl = useMemo(() => {
+  const { probeByUrl, trafficSummary } = useMemo(() => {
     const map = new Map<string, WebProbeInfo>()
+    const topByDomain = new Map<string, { todayPv?: number; todayUv?: number; weekPv?: number; monthPv?: number }>()
+    let tSummary: WebTrafficSummary | null = null
+
     for (const it of webRunDetail?.items ?? []) {
       const aj = it.artifact_json as Record<string, unknown> | undefined
-      const endpoints = Array.isArray(aj?.endpoints) ? (aj.endpoints as Record<string, unknown>[]) : []
+      if (!aj) continue
+      const ts = aj.traffic_summary as Record<string, unknown> | undefined
+      if (ts && typeof ts.day_visits === "number" && !tSummary) {
+        tSummary = {
+          dayVisits: ts.day_visits,
+          yesterdayVisits: typeof ts.yesterday_visits === "number" ? ts.yesterday_visits : undefined,
+          monthVisits: typeof ts.month_visits === "number" ? ts.month_visits : undefined,
+          activeTrafficSites: typeof ts.active_traffic_sites === "number" ? ts.active_traffic_sites : undefined,
+        }
+      }
+      const topList = Array.isArray(aj.traffic_top) ? (aj.traffic_top as Record<string, unknown>[]) : []
+      for (const row of topList) {
+        const dom = String(row.domain || "").trim().toLowerCase()
+        if (!dom) continue
+        topByDomain.set(dom, {
+          todayPv: typeof row.today_pv === "number" ? row.today_pv : undefined,
+          todayUv: typeof row.today_uv === "number" ? row.today_uv : undefined,
+          weekPv: typeof row.week_pv === "number" ? row.week_pv : undefined,
+          monthPv: typeof row.month_pv === "number" ? row.month_pv : undefined,
+        })
+      }
+      const endpoints = Array.isArray(aj.endpoints) ? (aj.endpoints as Record<string, unknown>[]) : []
       for (const ep of endpoints) {
         const rawUrl = String(ep.url || "")
         if (!rawUrl) continue
         const stRaw = String(ep.status || "pass")
         const status: "pass" | "warning" | "critical" =
           stRaw === "critical" || stRaw === "failed" ? "critical" : stRaw === "warning" ? "warning" : "pass"
+        const dom = extractDomain(rawUrl)
+        const top = dom ? topByDomain.get(dom) : undefined
         map.set(normalizeProbeUrl(rawUrl), {
           status,
           code: Number(ep.status_code || 0),
           latencyMs: Number(ep.latency_ms || 0),
           certDays: typeof ep.cert_days_left === "number" ? ep.cert_days_left : null,
           error: String(ep.error || ""),
-          todayPv: typeof ep.today_pv === "number" ? ep.today_pv : undefined,
-          monthPv: typeof ep.month_pv === "number" ? ep.month_pv : undefined,
+          todayPv: typeof ep.today_pv === "number" ? ep.today_pv : (top?.todayPv ?? null),
+          todayUv: typeof ep.today_uv === "number" ? ep.today_uv : (top?.todayUv ?? null),
+          weekPv: typeof ep.week_pv === "number" ? ep.week_pv : (top?.weekPv ?? null),
+          monthPv: typeof ep.month_pv === "number" ? ep.month_pv : (top?.monthPv ?? null),
         })
       }
     }
-    return map
+    return { probeByUrl: map, trafficSummary: tSummary }
   }, [webRunDetail])
 
   function refresh() {
@@ -250,65 +336,147 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
   }
 
   const owners = useMemo(() => {
-    const set = new Set<string>()
+    const counts = new Map<string, number>()
     for (const s of systems ?? []) {
-      if (s.owner) set.add(s.owner)
+      const label = formatOwnerLabel(s.owner)
+      counts.set(label, (counts.get(label) ?? 0) + 1)
     }
-    return [...set].sort()
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "zh-CN"))
   }, [systems])
 
   const summary = useMemo(() => {
     const all = systems ?? []
     let totalSites = 0
+    let activeSites = 0
+    let closedSites = 0
     let publicSites = 0
     let internalSites = 0
     let okSites = 0
     let abnormalSites = 0
+    let trafficAbnormalSites = 0
+    let slowSites = 0
     let unprobedSites = 0
     let certWarnSites = 0
+    let activeTrafficSites = 0
+    let sumTodayPv = 0
     for (const s of all) {
       const ws = s.websites ?? []
       for (const w of ws) {
         totalSites++
+        const closed = isClosedWebsiteEnv(w.environment)
+        if (closed) closedSites++
+        else activeSites++
         if (isPublicWebsiteEnv(w.environment)) publicSites++
         else internalSites++
         const p = probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(w)))
-        if (!p) unprobedSites++
-        else if (p.status === "pass") okSites++
-        else abnormalSites++
-        if (p?.certDays != null && p.certDays <= 14) certWarnSites++
+        if (!p) {
+          if (!closed) unprobedSites++
+        } else {
+          if (p.status === "pass") okSites++
+          else {
+            abnormalSites++
+            if ((p.todayPv ?? 0) > 0) trafficAbnormalSites++
+          }
+          if (p.latencyMs >= 1000) slowSites++
+          if (isCertIssue(p)) certWarnSites++
+          if ((p.todayPv ?? 0) > 0) {
+            activeTrafficSites++
+            sumTodayPv += p.todayPv ?? 0
+          }
+        }
       }
     }
-    return { totalSystems: all.length, totalSites, publicSites, internalSites, okSites, abnormalSites, unprobedSites, certWarnSites }
-  }, [systems, probeByUrl])
+    return {
+      totalSystems: all.length,
+      totalSites,
+      activeSites,
+      closedSites,
+      publicSites,
+      internalSites,
+      okSites,
+      abnormalSites,
+      trafficAbnormalSites,
+      slowSites,
+      unprobedSites,
+      certWarnSites,
+      activeTrafficSites: trafficSummary?.activeTrafficSites ?? activeTrafficSites,
+      dayVisits: trafficSummary?.dayVisits ?? sumTodayPv,
+      monthVisits: trafficSummary?.monthVisits,
+    }
+  }, [systems, probeByUrl, trafficSummary])
+
+  const hasActiveFilter =
+    Boolean(query.trim()) ||
+    healthFilter !== "all" ||
+    exposureFilter !== "all" ||
+    trafficFilter !== "all" ||
+    ownerFilter !== "all"
+
+  function resetFilters() {
+    setQuery("")
+    setHealthFilter("all")
+    setExposureFilter("all")
+    setTrafficFilter("all")
+    setOwnerFilter("all")
+    setSortBy("status")
+  }
 
   const term = query.trim().toLowerCase()
   const filtered = useMemo(() => {
     const list = (systems ?? []).filter((s) => {
-      if (ownerFilter !== "all" && s.owner !== ownerFilter) return false
+      const ownerLabel = formatOwnerLabel(s.owner)
+      if (ownerFilter !== "all" && ownerLabel !== ownerFilter) return false
       const websites = s.websites ?? []
       const primarySite = websites[0]
+      const closed = primarySite ? isClosedWebsiteEnv(primarySite.environment) : false
       const probe = primarySite ? probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(primarySite))) : undefined
-      if (scopeFilter === "abnormal" && (!probe || probe.status === "pass")) return false
-      if (scopeFilter === "public" && !websites.some((w) => isPublicWebsiteEnv(w.environment))) return false
-      if (scopeFilter === "internal" && !websites.some((w) => !isPublicWebsiteEnv(w.environment))) return false
-      if (scopeFilter === "unprobed" && Boolean(probe)) return false
+
+      if (healthFilter === "ok" && (!probe || probe.status !== "pass")) return false
+      if (healthFilter === "abnormal" && (!probe || probe.status === "pass")) return false
+      if (healthFilter === "traffic_abnormal" && (!probe || probe.status === "pass" || (probe.todayPv ?? 0) <= 0)) return false
+      if (healthFilter === "slow" && (!probe || probe.latencyMs < 1000)) return false
+      if (healthFilter === "cert" && !isCertIssue(probe)) return false
+      if (healthFilter === "unprobed" && (Boolean(probe) || closed)) return false
+      if (healthFilter === "closed" && !closed) return false
+
+      if (exposureFilter === "public" && !websites.some((w) => isPublicWebsiteEnv(w.environment))) return false
+      if (exposureFilter === "internal" && !websites.some((w) => !isPublicWebsiteEnv(w.environment))) return false
+
+      if (trafficFilter === "high" && (probe?.todayPv ?? 0) < 1000) return false
+      if (trafficFilter === "active" && (probe?.todayPv ?? 0) <= 0) return false
+      if (trafficFilter === "zero" && (probe?.todayPv ?? 0) > 0) return false
+
       if (!term) return true
       return [
         s.asset_id,
         s.name,
-        s.owner,
+        ownerLabel,
         ...websites.flatMap((w) => [w.name, w.environment ?? "", w.domain, w.path, w.cluster ?? "", w.instance ?? ""]),
         ...s.deployments.flatMap((d) => [d.cluster, d.instance, d.namespace, d.application, d.database]),
       ].some((field) => field.toLowerCase().includes(term))
     })
+
     return [...list].sort((a, b) => {
       const pa = a.websites?.[0] ? probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(a.websites[0]))) : undefined
       const pb = b.websites?.[0] ? probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(b.websites[0]))) : undefined
-      const rank = (p?: WebProbeInfo) => (!p ? 2 : p.status === "critical" ? 0 : p.status === "warning" ? 1 : 3)
-      return rank(pa) - rank(pb) || a.name.localeCompare(b.name, "zh-CN")
+      if (sortBy === "pv_desc") {
+        return (pb?.todayPv ?? -1) - (pa?.todayPv ?? -1) || a.name.localeCompare(b.name, "zh-CN")
+      }
+      if (sortBy === "latency_desc") {
+        return (pb?.latencyMs ?? -1) - (pa?.latencyMs ?? -1) || a.name.localeCompare(b.name, "zh-CN")
+      }
+      if (sortBy === "cert_asc") {
+        const ca = pa?.certDays ?? 99999
+        const cb = pb?.certDays ?? 99999
+        return ca - cb || a.name.localeCompare(b.name, "zh-CN")
+      }
+      if (sortBy === "name") {
+        return a.name.localeCompare(b.name, "zh-CN")
+      }
+      const rank = (p?: WebProbeInfo) => (!p ? 3 : p.status === "critical" ? 0 : p.status === "warning" ? 1 : 2)
+      return rank(pa) - rank(pb) || (pb?.todayPv ?? -1) - (pa?.todayPv ?? -1) || a.name.localeCompare(b.name, "zh-CN")
     })
-  }, [systems, ownerFilter, scopeFilter, term, probeByUrl])
+  }, [systems, ownerFilter, healthFilter, exposureFilter, trafficFilter, sortBy, term, probeByUrl])
 
   return (
     <section aria-label="业务系统与网站资产" className="min-w-0 space-y-4">
@@ -366,26 +534,34 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Card>
               <CardContent className="p-3.5">
-                <div className="text-xs text-muted-foreground">业务系统与网站</div>
-                <div className="mt-1 font-mono text-2xl font-semibold text-foreground tabular-nums">
-                  {summary.totalSites} <span className="text-xs font-normal text-muted-foreground">站</span>
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>探活可用状态</span>
+                  <Badge variant={summary.abnormalSites > 0 ? "danger" : summary.okSites > 0 ? "success" : "outline"}>
+                    {summary.abnormalSites > 0 ? `异常 ${summary.abnormalSites}` : summary.okSites > 0 ? "全部正常" : "待探活"}
+                  </Badge>
                 </div>
-                <div className="mt-0.5 text-xs text-muted-foreground">共 {summary.totalSystems} 套业务系统</div>
+                <div className="mt-1 font-mono text-2xl font-semibold text-foreground tabular-nums">
+                  {summary.okSites} <span className="text-xs font-normal text-muted-foreground">/ {summary.activeSites} 在用站</span>
+                </div>
+                <div className="mt-0.5 text-xs text-muted-foreground">
+                  有流量异常 {summary.trafficAbnormalSites} · 已关闭 {summary.closedSites} · 慢响应 {summary.slowSites}
+                </div>
               </CardContent>
             </Card>
             <Card>
               <CardContent className="p-3.5">
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
-                  <span>探活状态</span>
-                  <Badge variant={summary.abnormalSites > 0 ? "danger" : summary.okSites > 0 ? "success" : "outline"}>
-                    {summary.abnormalSites > 0 ? `异常 ${summary.abnormalSites}` : summary.okSites > 0 ? "正常" : "待探活"}
-                  </Badge>
+                  <span>今日访问流量</span>
+                  <Badge variant="outline">活跃 {summary.activeTrafficSites} 站</Badge>
                 </div>
                 <div className="mt-1 font-mono text-2xl font-semibold text-foreground tabular-nums">
-                  {summary.okSites} <span className="text-xs font-normal text-muted-foreground">正常</span>
+                  {summary.dayVisits > 0 ? formatCompactPv(summary.dayVisits) : "—"}
+                  <span className="ml-1 text-xs font-normal text-muted-foreground">PV</span>
                 </div>
                 <div className="mt-0.5 text-xs text-muted-foreground">
-                  异常 {summary.abnormalSites} · 待探活 {summary.unprobedSites}
+                  {summary.monthVisits != null
+                    ? `本月累计 ${formatCompactPv(summary.monthVisits)} PV`
+                    : `共登记 ${summary.totalSystems} 套业务系统`}
                 </div>
               </CardContent>
             </Card>
@@ -403,13 +579,13 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
                   <span>TLS 证书预警</span>
                   <Badge variant={summary.certWarnSites > 0 ? "warning" : "success"}>
-                    {summary.certWarnSites > 0 ? `≤14天 ${summary.certWarnSites}` : "正常"}
+                    {summary.certWarnSites > 0 ? `预警 ${summary.certWarnSites}` : "正常"}
                   </Badge>
                 </div>
                 <div className="mt-1 font-mono text-2xl font-semibold text-foreground tabular-nums">
                   {summary.certWarnSites} <span className="text-xs font-normal text-muted-foreground">个</span>
                 </div>
-                <div className="mt-0.5 text-xs text-muted-foreground">剩余 ≤14 天自动标黄</div>
+                <div className="mt-0.5 text-xs text-muted-foreground">剩余 ≤14 天或证书失效自动标红</div>
               </CardContent>
             </Card>
           </div>
@@ -418,7 +594,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
             <Input
               type="search"
               scale="sm"
-              className="w-full sm:w-72"
+              className="w-full sm:w-64"
               aria-label="搜索业务系统与网站"
               placeholder="搜索站点名称、域名、部门或数据库"
               value={query}
@@ -426,15 +602,39 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
             />
             <Select
               scale="sm"
-              aria-label="按状态与暴露面筛选"
-              value={scopeFilter}
-              onChange={(ev) => setScopeFilter(ev.target.value as typeof scopeFilter)}
+              aria-label="按健康状态筛选"
+              value={healthFilter}
+              onChange={(ev) => setHealthFilter(ev.target.value as typeof healthFilter)}
             >
-              <option value="all">全部站点 ({summary.totalSystems})</option>
-              <option value="abnormal">仅看异常 ({summary.abnormalSites})</option>
+              <option value="all">全部状态 ({summary.totalSystems})</option>
+              <option value="traffic_abnormal">有流量且异常 ({summary.trafficAbnormalSites})</option>
+              <option value="abnormal">全部异常 ({summary.abnormalSites})</option>
+              <option value="ok">探活正常 ({summary.okSites})</option>
+              <option value="slow">慢响应 ≥1s ({summary.slowSites})</option>
+              <option value="cert">证书异常/临期 ({summary.certWarnSites})</option>
+              <option value="unprobed">待探活 ({summary.unprobedSites})</option>
+              <option value="closed">已关闭 ({summary.closedSites})</option>
+            </Select>
+            <Select
+              scale="sm"
+              aria-label="按暴露面筛选"
+              value={exposureFilter}
+              onChange={(ev) => setExposureFilter(ev.target.value as typeof exposureFilter)}
+            >
+              <option value="all">全部暴露面</option>
               <option value="public">外网可见 ({summary.publicSites})</option>
               <option value="internal">仅内网 ({summary.internalSites})</option>
-              <option value="unprobed">待探活 ({summary.unprobedSites})</option>
+            </Select>
+            <Select
+              scale="sm"
+              aria-label="按访问流量筛选"
+              value={trafficFilter}
+              onChange={(ev) => setTrafficFilter(ev.target.value as typeof trafficFilter)}
+            >
+              <option value="all">全部流量</option>
+              <option value="high">高流量 ≥1,000 PV</option>
+              <option value="active">有流量 ({summary.activeTrafficSites})</option>
+              <option value="zero">零流量 / 未统计</option>
             </Select>
             <Select
               scale="sm"
@@ -442,13 +642,30 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
               value={ownerFilter}
               onChange={(ev) => setOwnerFilter(ev.target.value)}
             >
-              <option value="all">全部归属部门</option>
-              {owners.map((o) => (
-                <option key={o} value={o}>
-                  {o}
+              <option value="all">全部归属部门 ({owners.length})</option>
+              {owners.map(([dept, cnt]) => (
+                <option key={dept} value={dept}>
+                  {dept} ({cnt})
                 </option>
               ))}
             </Select>
+            <Select
+              scale="sm"
+              aria-label="排序方式"
+              value={sortBy}
+              onChange={(ev) => setSortBy(ev.target.value as typeof sortBy)}
+            >
+              <option value="status">排序：异常优先</option>
+              <option value="pv_desc">排序：今日流量降序</option>
+              <option value="latency_desc">排序：响应耗时降序</option>
+              <option value="cert_asc">排序：证书剩余升序</option>
+              <option value="name">排序：站点名称</option>
+            </Select>
+            {hasActiveFilter && (
+              <Button size="sm" variant="ghost" onClick={resetFilters}>
+                重置筛选 ({filtered.length})
+              </Button>
+            )}
           </FilterBar>
 
           {filtered.length ? (
@@ -457,6 +674,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                 <TableRow className="hover:bg-transparent">
                   <TableHead>站点与域名</TableHead>
                   <TableHead>健康状态</TableHead>
+                  <TableHead className="text-right">今日流量</TableHead>
                   <TableHead className="text-right">响应耗时</TableHead>
                   <TableHead className="text-right">TLS 证书</TableHead>
                   <TableHead>暴露面</TableHead>
@@ -475,6 +693,8 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                       ? onlineBySource.get(sourceKey(primary.cluster, primary.instance))
                       : undefined
                   const isPublic = isPublicWebsiteEnv(primary?.environment)
+                  const closed = primary ? isClosedWebsiteEnv(primary.environment) : false
+                  const ownerLabel = formatOwnerLabel(s.owner)
                   return (
                     <TableRow key={s.asset_id}>
                       <TableCell>
@@ -498,7 +718,9 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                         </div>
                       </TableCell>
                       <TableCell>
-                        {probe ? (
+                        {closed ? (
+                          <Badge variant="outline">已关闭</Badge>
+                        ) : probe ? (
                           <Badge variant={probe.status === "critical" ? "danger" : probe.status === "warning" ? "warning" : "success"}>
                             {probe.code > 0 ? `HTTP ${probe.code}` : "连接失败"}
                           </Badge>
@@ -507,8 +729,22 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                         )}
                       </TableCell>
                       <TableCell className="text-right font-mono text-xs tabular-nums">
+                        {probe?.todayPv != null ? (
+                          <div>
+                            <div className={probe.todayPv > 0 ? "font-medium text-foreground" : "text-muted-foreground"}>
+                              {formatCompactPv(probe.todayPv)} PV
+                            </div>
+                            {probe.monthPv != null && (
+                              <div className="text-2xs text-muted-foreground">月 {formatCompactPv(probe.monthPv)}</div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums">
                         {probe && probe.latencyMs > 0 ? (
-                          <span className={probe.latencyMs > 1000 ? "text-warning" : "text-foreground"}>
+                          <span className={probe.latencyMs >= 1000 ? "text-warning" : "text-foreground"}>
                             {probe.latencyMs.toFixed(0)} ms
                           </span>
                         ) : (
@@ -539,7 +775,9 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                           <span className="text-xs text-muted-foreground">—</span>
                         )}
                       </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">{s.owner || "—"}</TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        <Badge variant="outline">{ownerLabel}</Badge>
+                      </TableCell>
                       <TableCell className="text-right">
                         <Inline gap={1} className="justify-end">
                           <Button size="sm" variant="ghost" onClick={() => setDetailSystem(s)}>
@@ -566,8 +804,8 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
           ) : (
             <EmptyState
               role="status"
-              title={term ? "没有匹配的业务系统。" : admin ? "尚未登记业务系统。" : "当前账号没有可见的业务系统。"}
-              action={term ? <Button size="sm" onClick={() => setQuery("")}>清空筛选</Button> : undefined}
+              title={hasActiveFilter ? "当前筛选条件下没有匹配的业务系统。" : admin ? "尚未登记业务系统。" : "当前账号没有可见的业务系统。"}
+              action={hasActiveFilter ? <Button size="sm" onClick={resetFilters}>清空筛选</Button> : undefined}
             />
           )}
         </>
@@ -582,7 +820,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
           }}
           size="lg"
           title={detailSystem.name}
-          description={`${detailSystem.asset_id} · ${detailSystem.active ? "在役" : "退役"} · ${detailSystem.owner || "未指定部门"}`}
+          description={`${detailSystem.asset_id} · ${detailSystem.active ? "在役" : "退役"} · ${formatOwnerLabel(detailSystem.owner)}`}
         >
           <div className="space-y-4">
             {admin && (
@@ -655,6 +893,14 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                                   {p.latencyMs > 0 ? `${p.latencyMs.toFixed(0)}ms` : "—"}
                                   {p.certDays != null ? ` · 证书剩 ${Math.floor(p.certDays)} 天` : ""}
                                 </div>
+                                {p.todayPv != null && (
+                                  <div className="font-mono text-foreground">
+                                    今日 {formatCompactPv(p.todayPv)} PV
+                                    {p.todayUv != null ? ` / ${formatCompactPv(p.todayUv)} UV` : ""}
+                                    {p.weekPv != null ? ` · 周 ${formatCompactPv(p.weekPv)}` : ""}
+                                    {p.monthPv != null ? ` · 月 ${formatCompactPv(p.monthPv)}` : ""}
+                                  </div>
+                                )}
                                 {p.error && <div className="text-destructive">{p.error}</div>}
                               </div>
                             ) : (
