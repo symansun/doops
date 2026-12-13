@@ -1,8 +1,6 @@
 module github.com/user/doops/agent
 
-go 1.24.0
-
-toolchain go1.25.14
+go 1.26.12
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.41.5
@@ -22,6 +20,7 @@ require (
 	golang.org/x/sys v0.41.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.45.0
+	mvdan.cc/sh/v3 v3.11.0
 )
 
 require (
@@ -65,7 +64,6 @@ require (
 	modernc.org/libc v1.67.6 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
-	mvdan.cc/sh/v3 v3.11.0 // indirect
 )
 
 replace github.com/user/doops/dosqlir => ../dosqlir

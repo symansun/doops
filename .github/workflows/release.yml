@@ -111,7 +111,7 @@ jobs:
         with:
           # backend/scripts/build-cli.sh --all refuses any other builder identity
           # and releases must be built with the immutability-pinned toolchain.
-          go-version: "1.25.14"
+          go-version: "1.26.12"
           cache-dependency-path: |
             backend/cli/go.sum
             backend/gateway/go.sum

@@ -24,7 +24,7 @@ INSTALL = ROOT / "backend" / "scripts" / "install.sh"
 PACKAGE_SKILL = ROOT / "backend" / "scripts" / "package-skill-release.sh"
 
 # builder identity backend/scripts/build-cli.sh --all insists on
-RELEASE_BUILDER = "1.25.14"
+RELEASE_BUILDER = "1.26.12"
 
 # artifacts backend/scripts/build-cli.sh --all publishes
 RELEASE_ASSETS = (

@@ -17,14 +17,11 @@ name: Fortify AST Scan
 
 # Customize trigger events based on your DevSecOps process and/or policy
 on:
-  push:
-    branches: [ "main" ]
-  pull_request:
-    # The branches below must be a subset of the branches above
-    branches: [ "main" ]
-  schedule:
-    - cron: '37 13 * * 6'
+  # Disabled automatic push/PR/schedule triggers until Fortify SaaS/SSC credentials are configured.
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   Fortify-AST-Scan:

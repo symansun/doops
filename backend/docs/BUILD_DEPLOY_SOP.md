@@ -576,7 +576,7 @@ K8S Agent 完全不可用时，通过另一个已授权且可访问同集群的 
    同一分支上被后续 push 取代的那次运行没有价值：`ci.yml` 的 `concurrency` 按事件与 ref 分组，
    `push` 会被同分支更新的 push 取消（最新树已包含旧提交），`workflow_call`（发布门禁）与
    `pull_request` 永远不被取消。被取消的运行不是通过，最新树仍需自己跑绿。
-3. **构建**：`backend/scripts/build-cli.sh --all` 在固定 `go1.25.14` builder 身份下产出
+3. **构建**：`backend/scripts/build-cli.sh --all` 在固定 `go1.26.12` builder 身份下产出
    `doops-{darwin,linux}-{amd64,arm64}`、`doops-gateway-linux-amd64` 和 `checksums.txt`；
    发布前校验 sha256、`release=<tag> commit=<commit>` 身份和 `doops.sh/cli-contract/v3`。
 4. **发布**：`gh release create --verify-tag --generate-notes`（预发布加 `--prerelease`），

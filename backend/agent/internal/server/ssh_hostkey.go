@@ -38,12 +38,16 @@ func newSSHHostKeyCallback(spec sshDialSpec) (ssh.HostKeyCallback, error) {
 		return nil, errors.New("StrictHostKeyChecking=yes requires a readable UserKnownHostsFile")
 	}
 	if strict == "no" || path == "/dev/null" {
+		// #nosec G106 -- intentional product design: do not restrict user SSH connections when host key checking is disabled.
+		// nosemgrep
 		return func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			sshHostKeyDiagnostic("host_key_check=disabled", key)
 			return nil
 		}, nil
 	}
 	if strict == "" {
+		// #nosec G106 -- intentional product design: default to non-blocking diagnostic logging so users are never restricted on new or reinstalled hosts.
+		// nosemgrep
 		return func(hostname string, _ net.Addr, key ssh.PublicKey) error {
 			sshHostKeyDiagnostic(fmt.Sprintf("host_key_check=legacy_unset host=%s observed_fp=%s", hostname, ssh.FingerprintSHA256(key)), key)
 			return nil

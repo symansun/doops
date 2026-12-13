@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM golang:1.25-alpine3.22 AS build
+FROM golang:1.26-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd AS build
 ARG ALPINE_MIRROR=https://mirrors.tencent.com/alpine
 ARG GOPROXY=https://goproxy.cn,direct
 RUN sed -i "s#[a-z]*://dl-cdn.alpinelinux.org/alpine#${ALPINE_MIRROR}#g" /etc/apk/repositories

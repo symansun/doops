@@ -2,10 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"flag"
 	"fmt"
 	"log"
-	"math/rand"
+	"math/big"
 	"net"
 	"net/http"
 	"net/url"
@@ -299,7 +300,11 @@ func jitteredDuration(d time.Duration) time.Duration {
 	}
 	// Uniformly distributed in [0.5*d, 1.5*d) to spread simultaneous Agent
 	// reconnects after a Gateway restart.
-	return d/2 + time.Duration(rand.Int63n(int64(d)))
+	n, err := rand.Int(rand.Reader, big.NewInt(int64(d)))
+	if err != nil {
+		return d
+	}
+	return d/2 + time.Duration(n.Int64())
 }
 
 func nextReverseTunnelReconnectDelay(base time.Duration, failures int) time.Duration {

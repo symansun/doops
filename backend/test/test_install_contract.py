@@ -15,8 +15,8 @@ RELEASE_BUILD = ROOT / "scripts" / "build-cli-release.sh"
 PUBLISH = ROOT / "scripts" / "publish-cli-release.mjs"
 VERIFY_PUBLISHED = ROOT / "scripts" / "verify-published-cli-release.sh"
 BUILDER_IMAGE = (
-    "docker.io/library/golang:1.25-alpine@"
-    "sha256:1ae0735f00daffa3aaf1363a5184c0d2dc55c78e3db4ec70241cdac97bf84b59"
+    "docker.io/library/golang:1.26-alpine@"
+    "sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd"
 )
 
 
@@ -55,7 +55,7 @@ def test_cli_release_builds_to_ignored_distribution_directory():
     build = BUILD.read_text()
     release = RELEASE_BUILD.read_text()
 
-    assert 'expected_builder="linux/amd64 go1.25.14"' in build
+    assert 'expected_builder="linux/amd64 go1.26.12"' in build
     assert "run scripts/build-cli-release.sh instead" in build
     assert f'BUILDER_IMAGE="{BUILDER_IMAGE}"' in release
     assert "--platform linux/amd64" in release

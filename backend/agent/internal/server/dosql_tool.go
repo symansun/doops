@@ -3,11 +3,12 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"math/rand"
+	"math/big"
 	"net/url"
 	"os"
 	"os/exec"
@@ -801,5 +802,9 @@ func doSQLResultSummary(result map[string]interface{}, operationID, journalPath,
 }
 
 func randomDoSQLID() string {
-	return fmt.Sprintf("%d-%06d", time.Now().UnixNano(), rand.Intn(1000000))
+	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
+	if err != nil {
+		return fmt.Sprintf("%d-000000", time.Now().UnixNano())
+	}
+	return fmt.Sprintf("%d-%06d", time.Now().UnixNano(), n.Int64())
 }
