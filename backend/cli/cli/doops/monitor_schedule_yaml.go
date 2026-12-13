@@ -27,7 +27,7 @@ const (
 )
 
 var (
-	cliScheduleIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	cliScheduleIDPattern           = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 	cliScheduleStdin     io.Reader = os.Stdin
 )
 
@@ -618,10 +618,10 @@ func runMonitorScheduleApply(args []string, servers []Server, configErr error, o
 	}
 
 	type applyPlanItem struct {
-		Spec      normalizedScheduleSpec
-		Op        string // create | update | unchanged
-		TargetID  string
-		Changes   []string
+		Spec     normalizedScheduleSpec
+		Op       string // create | update | unchanged
+		TargetID string
+		Changes  []string
 	}
 	plan := make([]applyPlanItem, 0, len(specs))
 	createCount, updateCount, unchangedCount := 0, 0, 0

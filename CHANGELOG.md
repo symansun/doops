@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.183] — 2026-12-13
+
+### Fixed
+
+- 修正 `monitor_schedule_yaml.go` 与单测文件的 `gofmt` 格式对齐以通过正式发布门禁并发布 `v0.3.183` CLI/Gateway 资产。
+
 ## [0.3.182] — 2026-12-13
 
 ### Added

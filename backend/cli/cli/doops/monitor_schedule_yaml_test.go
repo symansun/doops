@@ -13,17 +13,17 @@ import (
 
 func TestMonitorScheduleYAMLApplyExportAndRoundTrip(t *testing.T) {
 	defaults := map[string]any{
-		"cpu_warn_percent":    float64(80),
-		"cpu_crit_percent":    float64(90),
-		"mem_warn_percent":    float64(80),
-		"mem_crit_percent":    float64(90),
-		"disk_warn_percent":   float64(85),
-		"disk_crit_percent":   float64(95),
+		"cpu_warn_percent":     float64(80),
+		"cpu_crit_percent":     float64(90),
+		"mem_warn_percent":     float64(80),
+		"mem_crit_percent":     float64(90),
+		"disk_warn_percent":    float64(85),
+		"disk_crit_percent":    float64(95),
 		"disk_latency_warn_ms": float64(50),
-		"latency_warn_ms":     float64(1000),
-		"error_rate_warn_pct": float64(5),
-		"cert_warn_days":      float64(14),
-		"min_uptime_seconds":  float64(300),
+		"latency_warn_ms":      float64(1000),
+		"error_rate_warn_pct":  float64(5),
+		"cert_warn_days":       float64(14),
+		"min_uptime_seconds":   float64(300),
 	}
 
 	schedules := []cliMonitorSchedule{
