@@ -6,7 +6,13 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
-## [Unreleased]
+## [0.3.177] — 2026-12-13
+
+### Fixed
+
+- **补全无 `python3` Linux 主机资源采集与 SSH 失败通断快照落盘**：
+  - `inspect-host/scripts/inspect.sh` 在目标主机缺少 `python3` 时降级为 POSIX `sh` 模式，直接从 `/proc/stat`、`/proc/meminfo`、`/proc/loadavg`、`/proc/uptime`、`df -Pk /`、`ps` 采集真实 CPU/内存/磁盘/负载与 Top 3 进程（同时保留 `status=warning` 与 `runtime.python3` 降级提示）；
+  - `buildRemoteMachineResourceSnapshots` 识别 `skill:inspect-host`（`category=inspection`）的失败/超时/认证失败/降级可达结果并落盘通断快照，同时提取真实 SSH 报错文本分类 `auth_failed` 与 `ssh_unreachable`，消除「列表仍有未探测或通用报错」问题。
 
 ### Added
 

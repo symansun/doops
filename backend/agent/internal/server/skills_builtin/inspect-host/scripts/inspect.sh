@@ -3,21 +3,132 @@ set -eu
 # 目标身份安全编码：cluster/instance 名仅允许常见字符集，其余一律 null（不编造）
 tgtj() { case "${1:-}" in ''|*[!A-Za-z0-9_.:@/-]*) printf 'null';; *) printf '"%s"' "$1";; esac; }
 
-# 无 python3 时的降级路径：仍输出协议合规载荷（status=warning，不伪造 0 值）
+# 无 python3 时的 POSIX sh 降级路径：在宿主机可读范围内采集真实 CPU/内存/磁盘/负载/主要进程（绝不伪造 0 值），
+# 同时保留 status=warning 与 runtime.python3 降级提示以满足契约与运维透明度。
 if ! command -v python3 >/dev/null 2>&1; then
   HOST=$(hostname 2>/dev/null || echo unknown)
   KERN=$(uname -sr 2>/dev/null || echo unknown)
-  # JSON 字符串转义：反斜杠与双引号，避免主机名/内核串破坏 JSON
+  OS_INFO=""
+  if [ -r /etc/os-release ]; then
+    OS_INFO=$(sed -n 's/^PRETTY_NAME=//p' /etc/os-release 2>/dev/null | head -n 1 | tr -d '"' || true)
+  elif [ -r /etc/redhat-release ]; then
+    OS_INFO=$(head -n 1 /etc/redhat-release 2>/dev/null || true)
+  fi
+  [ -z "$OS_INFO" ] && OS_INFO="$KERN"
   esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr -d '\r\n'; }
   HOST_J=$(esc "$HOST")
   KERN_J=$(esc "$KERN")
+  OS_J=$(esc "$OS_INFO")
+
+  METRICS=""
+  add_m() {
+    if [ -n "$METRICS" ]; then
+      METRICS="${METRICS},$1"
+    else
+      METRICS="$1"
+    fi
+  }
+
+  CORES=""
+  if command -v nproc >/dev/null 2>&1; then
+    CORES=$(nproc 2>/dev/null || true)
+  elif [ -r /proc/cpuinfo ]; then
+    CORES=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || true)
+  fi
+  case "$CORES" in
+    ''|*[!0-9]*) CORES="" ;;
+    0) CORES="" ;;
+    *) add_m "{\"key\":\"cpu_total_cores\",\"label\":\"CPU 总核数\",\"value\":${CORES},\"unit\":\"核\",\"status\":\"pass\"}" ;;
+  esac
+
+  CPU_PCT=""
+  if [ -r /proc/stat ] && command -v awk >/dev/null 2>&1; then
+    S1=$(awk '/^cpu /{print $2+$3+$4+$5+$6+$7+$8, $5+$6; exit}' /proc/stat 2>/dev/null || true)
+    sleep 0.3 2>/dev/null || sleep 1 2>/dev/null || true
+    S2=$(awk '/^cpu /{print $2+$3+$4+$5+$6+$7+$8, $5+$6; exit}' /proc/stat 2>/dev/null || true)
+    if [ -n "$S1" ] && [ -n "$S2" ]; then
+      CPU_PCT=$(printf '%s %s\n' "$S1" "$S2" | awk '{dt=$3-$1; di=$4-$2; if (dt>0) printf "%.1f", (dt-di)*100.0/dt}' 2>/dev/null || true)
+    fi
+  fi
+  if [ -n "$CPU_PCT" ]; then
+    add_m "{\"key\":\"cpu_percent\",\"label\":\"CPU 使用率\",\"value\":${CPU_PCT},\"unit\":\"%\",\"status\":\"pass\"}"
+  fi
+
+  LOAD1=""
+  if [ -r /proc/loadavg ] && command -v awk >/dev/null 2>&1; then
+    LOAD1=$(awk '{print $1}' /proc/loadavg 2>/dev/null || true)
+  fi
+  case "$LOAD1" in
+    [0-9]*) add_m "{\"key\":\"load_1m\",\"label\":\"1分钟负载\",\"value\":${LOAD1},\"unit\":\"\",\"status\":\"pass\"}" ;;
+  esac
+
+  UPTIME_S=""
+  if [ -r /proc/uptime ] && command -v awk >/dev/null 2>&1; then
+    UPTIME_S=$(awk '{printf "%.0f", $1}' /proc/uptime 2>/dev/null || true)
+  fi
+  case "$UPTIME_S" in
+    [0-9]*) add_m "{\"key\":\"uptime_seconds\",\"label\":\"运行时长\",\"value\":${UPTIME_S},\"unit\":\"s\",\"status\":\"pass\"}" ;;
+  esac
+
+  if [ -r /proc/meminfo ] && command -v awk >/dev/null 2>&1; then
+    MEM_LINE=$(awk '
+      /^MemTotal:/ {t=$2}
+      /^MemAvailable:/ {a=$2; ha=1}
+      /^MemFree:/ {f=$2}
+      /^Buffers:/ {b=$2}
+      /^Cached:/ {c=$2}
+      END {
+        if (t > 0) {
+          avail = ha ? a : (f + b + c)
+          used = t - avail
+          if (used < 0) used = 0
+          printf "%.0f %.0f %.1f", used*1024, t*1024, used*100.0/t
+        }
+      }' /proc/meminfo 2>/dev/null || true)
+    if [ -n "$MEM_LINE" ]; then
+      M_USED=$(printf '%s' "$MEM_LINE" | awk '{print $1}')
+      M_TOT=$(printf '%s' "$MEM_LINE" | awk '{print $2}')
+      M_PCT=$(printf '%s' "$MEM_LINE" | awk '{print $3}')
+      add_m "{\"key\":\"memory_used_bytes\",\"label\":\"已用内存\",\"value\":${M_USED},\"unit\":\"B\",\"status\":\"pass\"}"
+      add_m "{\"key\":\"memory_total_bytes\",\"label\":\"内存总量\",\"value\":${M_TOT},\"unit\":\"B\",\"status\":\"pass\"}"
+      add_m "{\"key\":\"memory_percent\",\"label\":\"内存使用率\",\"value\":${M_PCT},\"unit\":\"%\",\"status\":\"pass\"}"
+    fi
+  fi
+
+  if command -v df >/dev/null 2>&1 && command -v awk >/dev/null 2>&1; then
+    DISK_LINE=$(df -Pk / 2>/dev/null | awk 'NR==2 && $2+0>0 {printf "%.0f %.0f %.1f", $3*1024, $2*1024, $3*100.0/$2}' || true)
+    if [ -n "$DISK_LINE" ]; then
+      D_USED=$(printf '%s' "$DISK_LINE" | awk '{print $1}')
+      D_TOT=$(printf '%s' "$DISK_LINE" | awk '{print $2}')
+      D_PCT=$(printf '%s' "$DISK_LINE" | awk '{print $3}')
+      add_m "{\"key\":\"disk_used_bytes\",\"label\":\"根分区已用\",\"value\":${D_USED},\"unit\":\"B\",\"status\":\"pass\"}"
+      add_m "{\"key\":\"disk_total_bytes\",\"label\":\"根分区总量\",\"value\":${D_TOT},\"unit\":\"B\",\"status\":\"pass\"}"
+      add_m "{\"key\":\"disk_percent\",\"label\":\"磁盘使用率\",\"value\":${D_PCT},\"unit\":\"%\",\"status\":\"pass\"}"
+    fi
+  fi
+
+  PROCS_JSON=""
+  if command -v ps >/dev/null 2>&1 && command -v awk >/dev/null 2>&1; then
+    PROCS_JSON=$(ps -eo comm=,%cpu= --sort=-%cpu 2>/dev/null | awk '
+      $1 != "ps" && $1 != "sh" && $1 != "awk" && $1 != "" {
+        gsub(/\\/, "\\\\", $1); gsub(/"/, "\\\"", $1);
+        cpu = $2 + 0;
+        if (n > 0) printf ",";
+        printf "{\"name\":\"%s\",\"cpu_percent\":%.1f}", $1, cpu;
+        n++;
+        if (n >= 3) exit;
+      }' || true)
+  fi
+
   printf '## 主机资源与安全基线巡检（%s）\n\n' "$HOST"
   cat <<'MD'
-- **综合结论**：`warning` — 缺少 python3，仅输出基础系统信息
+- **综合结论**：`warning` — 缺少 python3，已降级为 POSIX sh 模式采集基础 CPU / 内存 / 磁盘 / 进程指标
 
 ```json
 MD
-  printf '{"target":{"cluster":%s,"instance":%s},"status":"warning","summary":"缺少 python3，仅输出基础系统信息","host":{"hostname":"%s","kernel":"%s"},"metrics":[],"checks":[{"id":"runtime.python3","name":"采集依赖","category":"runtime","status":"warning","value":"missing","detail":"未检测到 python3，CPU/内存/磁盘/进程指标均未采集"}]}\n' "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")" "$HOST_J" "$KERN_J"
+  printf '{"target":{"cluster":%s,"instance":%s},"status":"warning","summary":"缺少 python3，已降级为 POSIX sh 模式采集基础资源指标","host":{"hostname":"%s","os":"%s","kernel":"%s"},"metrics":[%s],"top_cpu_processes":[%s],"checks":[{"id":"runtime.python3","name":"采集依赖","category":"runtime","status":"warning","value":"posix_fallback","detail":"未检测到 python3，已降级为 POSIX sh 模式采集基础 CPU/内存/磁盘/进程指标（建议安装 python3 以启用完整基线）"}]}\n' \
+    "$(tgtj "${DOOPS_TARGET_CLUSTER:-}")" "$(tgtj "${DOOPS_TARGET_INSTANCE:-}")" \
+    "$HOST_J" "$OS_J" "$KERN_J" "$METRICS" "$PROCS_JSON"
   cat <<'MD'
 ```
 MD

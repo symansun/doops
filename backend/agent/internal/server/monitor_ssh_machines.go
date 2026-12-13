@@ -686,8 +686,17 @@ func (h *GatewayHub) runSSHMachineSkillInspection(
 	item.Status = parsed.Status
 	if callErr != nil {
 		item.Status = "critical"
-		errDetail := trimTail(sanitizeSecretText(callErr.Error()), 240)
-		item.Reason = classifySSHInspectionErrorReason(errDetail)
+		rawDetail := strings.TrimSpace(sanitizeSecretText(cleaned))
+		errText := strings.TrimSpace(sanitizeSecretText(callErr.Error()))
+		combined := errText
+		if rawDetail != "" && !strings.Contains(strings.ToLower(errText), strings.ToLower(rawDetail)) {
+			combined = rawDetail
+			if errText != "" && errText != "tool returned an error" {
+				combined = rawDetail + " (" + errText + ")"
+			}
+		}
+		errDetail := trimTail(combined, 240)
+		item.Reason = classifySSHInspectionErrorReason(combined)
 		item.Checks = []api.MonitorInspectCheck{{
 			ID: "skill.ssh_script", Name: sk.Name, Category: sk.Category,
 			Status: "critical", Value: "受管 SSH 巡检失败",
@@ -1223,12 +1232,10 @@ func buildRemoteMachineResourceSnapshots(
 			snaps = append(snaps, snap)
 			continue
 		}
-		isResourceItem := skillCategoryByStrategy[item.Strategy] == "resource" || (item.Strategy == "ssh_machine" && hasResourceSkill)
-		if !isResourceItem {
-			continue
-		}
-		st := strings.ToLower(strings.TrimSpace(item.Status))
-		if st != "critical" && st != "error" && st != "offline" {
+		isHostResourceItem := item.Strategy == "skill:inspect-host" ||
+			skillCategoryByStrategy[item.Strategy] == "resource" ||
+			(item.Strategy == "ssh_machine" && hasResourceSkill)
+		if !isHostResourceItem {
 			continue
 		}
 		collectedMs := item.FinishedAtMs
@@ -1237,6 +1244,40 @@ func buildRemoteMachineResourceSnapshots(
 		}
 		if collectedMs <= 0 {
 			collectedMs = time.Now().UnixMilli()
+		}
+		st := strings.ToLower(strings.TrimSpace(item.Status))
+		if st == "pass" || st == "warning" {
+			errRate := 0.0
+			details := map[string]any{
+				"source":       "ssh_probe",
+				"probe_mode":   "ssh",
+				"reachability": "reachable",
+				"reason":       item.Reason,
+				"detail":       firstMonitorCheckDetail(item),
+			}
+			if item.Evidence != nil {
+				if addr, ok := item.Evidence["machine_address"].(string); ok && strings.TrimSpace(addr) != "" {
+					details["machine_address"] = strings.TrimSpace(addr)
+				}
+			}
+			snaps = append(snaps, monitorResourceSnapshot{
+				Cluster:         item.Cluster,
+				Instance:        item.Instance,
+				AssetID:         item.AssetID,
+				AssetName:       item.AssetName,
+				AssetKind:       item.AssetKind,
+				Strategy:        item.Strategy,
+				CollectorMethod: item.CollectorMethod,
+				CollectedAtMs:   collectedMs,
+				RunID:           run.ID,
+				Status:          item.Status,
+				ErrorRate:       &errRate,
+				Details:         details,
+			})
+			continue
+		}
+		if st != "critical" && st != "error" && st != "offline" {
+			continue
 		}
 		errRate := 100.0
 		reach := "unreachable"

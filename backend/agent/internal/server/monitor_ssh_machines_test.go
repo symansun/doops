@@ -464,7 +464,8 @@ func TestDedupeMonitorOverviewPreservesRemoteSSHAndTCPMachines(t *testing.T) {
 func TestBuildRemoteMachineResourceSnapshotsCoversReachableFailedTCPAndSecuritySkip(t *testing.T) {
 	now := time.Now().UnixMilli()
 	run := monitorRunRecord{ID: "run_snap_test", FinishedAtMs: now}
-	resourceSkills := []platformSkillRecord{{Slug: "inspect-host", Category: "resource"}}
+	// Production inspect-host carries category="inspection" (not "resource"); both failed and degraded reachable items must persist snapshots.
+	resourceSkills := []platformSkillRecord{{Slug: "inspect-host", Category: "inspection"}}
 	securitySkills := []platformSkillRecord{{Slug: "host-security", Category: "security"}}
 
 	items := []monitorRunItemRecord{
