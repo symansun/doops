@@ -30,7 +30,11 @@ export default async function RootLayout({
   await connection()
   const portalConfig = readPortalPublicConfig()
   return (
-    <html lang="zh-CN" className="dark bg-background">
+    <html
+      lang="zh-CN"
+      className="dark bg-background"
+      data-hide-time-fields={portalConfig.hideTimeFields ? "true" : undefined}
+    >
       <body className="font-sans antialiased">
         <PortalConfigProvider config={portalConfig}>{children}</PortalConfigProvider>
       </body>

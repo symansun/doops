@@ -574,3 +574,9 @@ body {
 .agent-ui .cm-scroller::-webkit-scrollbar-corner {
   background: transparent;
 }
+
+/* Runtime DOOPS_HIDE_TIME_FIELDS=true toggle: hide semantic <time> elements and guard-marked nodes. */
+[data-hide-time-fields="true"] time,
+[data-hide-time-fields="true"] [data-time-field-hidden="true"] {
+  display: none !important;
+}

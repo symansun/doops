@@ -255,6 +255,7 @@
 | `DOOPS_CONSOLE_TRUSTED_PROXY_HOPS` | 反代登录限流时配置 | `0`（禁用转发） | 整数 `1..16`（如 Nginx 单层反代填 `1`，CDN + Nginx 填 `2`） | 指定浏览器到 Next.js 之间的可信反向代理层数，从 `X-Forwarded-For` 右侧取第 N 个合法 IP 供登录限流使用；非法值或 `0` 关闭转发。 |
 | `DOOPS_CONSOLE_FORWARD_SECRET` | 反代登录限流时配置 | 空 | 与 Gateway 侧 `DOOPS_CONSOLE_FORWARD_SECRET` 完全一致的高熵随机串 | 对 `X-DoOps-Client-IP` 做 HMAC-SHA256 签名后传给 Gateway；与 `DOOPS_CONSOLE_TRUSTED_PROXY_HOPS` 成对配置。 |
 | `DOOPS_SHOW_GITHUB_LINKS` | 否 | `true`（显示） | `true` / `false`（亦接受 `1`/`0`、`on`/`off`、`yes`/`no`；别名 `DOOPS_CONSOLE_SHOW_GITHUB_LINKS`） | **运行期开关**：控制门户页头、页脚、落地页与文档详情页是否显示 GitHub 仓库链接与源码入口。私有化部署设为 `false` 即可在复用同一不可变 Web 镜像的前提下隐藏全部 GitHub 外部链接，无需重新构建镜像。 |
+| `DOOPS_HIDE_TIME_FIELDS` | 否 | `false`（正常显示） | `true` / `false`（亦接受 `1`/`0`、`on`/`off`、`yes`/`no`；别名 `DOOPS_CONSOLE_HIDE_TIME_FIELDS`） | **运行期开关**：设为 `true` 时临时隐藏前端页面中的时间字段（`<time>` 标签、表格时间列、详情时间键值对、行内时间戳/相对时间与图表时间刻度），不影响终端 PTY、输入框与后端数据；改回 `false` 或移除变量即可即时恢复，无需重新构建镜像。 |
 | `NEXT_PUBLIC_DOOPS_DEMO` | 否 | 未设置（生产关闭；开发模式默认允许） | `1`（在生产构建中显式开放只读演示模式） | 决定浏览器端是否允许进入无后端的演示模式；**构建期变量**，需在 `pnpm build` 时传入才会在静态包中生效。 |
 | `NODE_ENV` | 容器镜像已置为 `production` | 开发 `development` / 生产镜像 `production` | `development` \| `production` | 控制 Cookie `Secure` 属性、严格 CSP（生产禁用 `'unsafe-eval'`）、HTTPS 强校验与 Gateway 白名单 fail-closed 开关。 |
 | `HOSTNAME` / `PORT` | 容器镜像默认 `0.0.0.0` / `3000` | `0.0.0.0` / `3000` | 绑定地址 / 端口号 | Next.js standalone 服务监听地址与端口。 |
