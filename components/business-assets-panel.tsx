@@ -18,6 +18,7 @@ import {
   Input,
   Modal,
   PageHeader,
+  SegmentedControl,
   Select,
   Skeleton,
   StatusBanner,
@@ -99,6 +100,8 @@ export function BusinessAssetsPanel({ session, targets, onOpenDeployment, onOpen
   return <Ledger key={identity} session={session} targets={targets} onOpenDeployment={onOpenDeployment} onOpenWebsite={onOpenWebsite} />
 }
 
+type WebDnsStatus = "ok" | "nxdomain" | "dangling_cname" | "drift" | "ip_only"
+
 type WebProbeInfo = {
   status: "pass" | "warning" | "critical"
   code: number
@@ -109,6 +112,11 @@ type WebProbeInfo = {
   todayUv?: number | null
   weekPv?: number | null
   monthPv?: number | null
+  dnsStatus?: WebDnsStatus
+  dnsInternal?: string
+  dnsPublic?: string
+  dnsCname?: string
+  dnsNote?: string
 }
 
 type WebTrafficSummary = {
@@ -159,6 +167,63 @@ function isCertIssue(p?: WebProbeInfo): boolean {
   )
 }
 
+function isDnsIssue(p?: WebProbeInfo): boolean {
+  if (!p?.dnsStatus) return false
+  return p.dnsStatus === "nxdomain" || p.dnsStatus === "dangling_cname" || p.dnsStatus === "drift"
+}
+
+function isSystemInactive(system: BusinessSystem): boolean {
+  if (system.active === false) return true
+  const primary = system.websites?.[0]
+  return Boolean(primary && isClosedWebsiteEnv(primary.environment))
+}
+
+function renderDnsSummary(p?: WebProbeInfo): {
+  label: string
+  sub: string
+  variant: "success" | "warning" | "danger" | "outline"
+} {
+  if (!p?.dnsStatus) {
+    return { label: "待核对", sub: "", variant: "outline" }
+  }
+  if (p.dnsStatus === "ip_only") {
+    return { label: "仅 IP", sub: "无域名记录", variant: "outline" }
+  }
+  if (p.dnsStatus === "dangling_cname") {
+    return {
+      label: "悬空 CNAME",
+      sub: p.dnsCname ? `${p.dnsCname} → NXDOMAIN` : "公网 NXDOMAIN",
+      variant: "danger",
+    }
+  }
+  if (p.dnsStatus === "nxdomain") {
+    return { label: "NXDOMAIN", sub: p.dnsNote || "域名解析失败", variant: "danger" }
+  }
+  if (p.dnsStatus === "drift") {
+    return {
+      label: "解析漂移",
+      sub: p.dnsNote || p.dnsCname || p.dnsPublic || "",
+      variant: "warning",
+    }
+  }
+  const sub = p.dnsCname
+    ? p.dnsCname
+    : p.dnsPublic && p.dnsInternal && p.dnsPublic !== p.dnsInternal
+      ? `内 ${p.dnsInternal} / 外 ${p.dnsPublic}`
+      : p.dnsPublic || p.dnsInternal || ""
+  return {
+    label: p.dnsCname ? "CNAME 正常" : "DNS 正常",
+    sub,
+    variant: "success",
+  }
+}
+
+const lifecycleOptions = [
+  { value: "all", label: "全部" },
+  { value: "active", label: "在用" },
+  { value: "inactive", label: "已停用" },
+] as const
+
 function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
   const admin = sessionIsAdmin(session)
   const [systems, setSystems] = useState<BusinessSystem[] | null>(null)
@@ -166,8 +231,9 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   const [query, setQuery] = useState("")
+  const [lifecycleFilter, setLifecycleFilter] = useState<"all" | "active" | "inactive">("all")
   const [healthFilter, setHealthFilter] = useState<
-    "all" | "ok" | "abnormal" | "traffic_abnormal" | "slow" | "cert" | "unprobed" | "closed"
+    "all" | "ok" | "abnormal" | "traffic_abnormal" | "slow" | "cert" | "dns_issue" | "unprobed" | "closed"
   >("all")
   const [exposureFilter, setExposureFilter] = useState<"all" | "public" | "internal">("all")
   const [trafficFilter, setTrafficFilter] = useState<"all" | "high" | "active" | "zero">("all")
@@ -178,6 +244,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
   const [detailSystem, setDetailSystem] = useState<BusinessSystem | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<BusinessSystem | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const [togglingId, setTogglingId] = useState<string | null>(null)
   const [webRunDetail, setWebRunDetail] = useState<MonitorRunDetailData | null>(null)
 
   const { data: overview, refresh: refreshOverview } = useMonitorOverview(session, { range: "24h" })
@@ -256,6 +323,15 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
           stRaw === "critical" || stRaw === "failed" ? "critical" : stRaw === "warning" ? "warning" : "pass"
         const dom = extractDomain(rawUrl)
         const top = dom ? topByDomain.get(dom) : undefined
+        const rawDnsStatus = typeof ep.dns_status === "string" ? ep.dns_status.trim().toLowerCase() : ""
+        const dnsStatus: WebDnsStatus | undefined =
+          rawDnsStatus === "ok" ||
+          rawDnsStatus === "nxdomain" ||
+          rawDnsStatus === "dangling_cname" ||
+          rawDnsStatus === "drift" ||
+          rawDnsStatus === "ip_only"
+            ? rawDnsStatus
+            : undefined
         map.set(normalizeProbeUrl(rawUrl), {
           status,
           code: Number(ep.status_code || 0),
@@ -266,6 +342,11 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
           todayUv: typeof ep.today_uv === "number" ? ep.today_uv : (top?.todayUv ?? null),
           weekPv: typeof ep.week_pv === "number" ? ep.week_pv : (top?.weekPv ?? null),
           monthPv: typeof ep.month_pv === "number" ? ep.month_pv : (top?.monthPv ?? null),
+          dnsStatus,
+          dnsInternal: typeof ep.dns_internal === "string" ? ep.dns_internal : undefined,
+          dnsPublic: typeof ep.dns_public === "string" ? ep.dns_public : undefined,
+          dnsCname: typeof ep.dns_cname === "string" ? ep.dns_cname : undefined,
+          dnsNote: typeof ep.dns_note === "string" ? ep.dns_note : undefined,
         })
       }
     }
@@ -315,6 +396,34 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
     }
   }, [admin, version])
 
+  async function handleToggleActive(system: BusinessSystem) {
+    if (!admin || togglingId) return
+    const nextActive = !system.active
+    setTogglingId(system.asset_id)
+    setError("")
+    setNotice("")
+    try {
+      await assetRequest("systems", {
+        action: "update",
+        system: {
+          asset_id: system.asset_id,
+          name: system.name,
+          owner: system.owner,
+          active: nextActive,
+          deployments: system.deployments,
+          websites: system.websites ?? [],
+        },
+        expected_revision: system.revision,
+      })
+      setNotice(`已将「${system.name}」设为${nextActive ? "在用" : "已停用"}。`)
+      refresh()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setTogglingId(null)
+    }
+  }
+
   async function handleDelete(system: BusinessSystem) {
     if (!admin || deleting) return
     setDeleting(true)
@@ -357,13 +466,15 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
     let slowSites = 0
     let unprobedSites = 0
     let certWarnSites = 0
+    let dnsIssueSites = 0
     let activeTrafficSites = 0
     let sumTodayPv = 0
     for (const s of all) {
       const ws = s.websites ?? []
+      const sysInactive = isSystemInactive(s)
       for (const w of ws) {
         totalSites++
-        const closed = isClosedWebsiteEnv(w.environment)
+        const closed = sysInactive || isClosedWebsiteEnv(w.environment)
         if (closed) closedSites++
         else activeSites++
         if (isPublicWebsiteEnv(w.environment)) publicSites++
@@ -372,13 +483,16 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
         if (!p) {
           if (!closed) unprobedSites++
         } else {
-          if (p.status === "pass") okSites++
-          else {
-            abnormalSites++
-            if ((p.todayPv ?? 0) > 0) trafficAbnormalSites++
+          if (isDnsIssue(p)) dnsIssueSites++
+          if (!closed) {
+            if (p.status === "pass") okSites++
+            else {
+              abnormalSites++
+              if ((p.todayPv ?? 0) > 0) trafficAbnormalSites++
+            }
+            if (p.latencyMs >= 1000) slowSites++
+            if (isCertIssue(p)) certWarnSites++
           }
-          if (p.latencyMs >= 1000) slowSites++
-          if (isCertIssue(p)) certWarnSites++
           if ((p.todayPv ?? 0) > 0) {
             activeTrafficSites++
             sumTodayPv += p.todayPv ?? 0
@@ -399,6 +513,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
       slowSites,
       unprobedSites,
       certWarnSites,
+      dnsIssueSites,
       activeTrafficSites: trafficSummary?.activeTrafficSites ?? activeTrafficSites,
       dayVisits: trafficSummary?.dayVisits ?? sumTodayPv,
       monthVisits: trafficSummary?.monthVisits,
@@ -407,6 +522,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
 
   const hasActiveFilter =
     Boolean(query.trim()) ||
+    lifecycleFilter !== "all" ||
     healthFilter !== "all" ||
     exposureFilter !== "all" ||
     trafficFilter !== "all" ||
@@ -414,6 +530,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
 
   function resetFilters() {
     setQuery("")
+    setLifecycleFilter("all")
     setHealthFilter("all")
     setExposureFilter("all")
     setTrafficFilter("all")
@@ -428,14 +545,18 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
       if (ownerFilter !== "all" && ownerLabel !== ownerFilter) return false
       const websites = s.websites ?? []
       const primarySite = websites[0]
-      const closed = primarySite ? isClosedWebsiteEnv(primarySite.environment) : false
+      const closed = isSystemInactive(s)
       const probe = primarySite ? probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(primarySite))) : undefined
 
-      if (healthFilter === "ok" && (!probe || probe.status !== "pass")) return false
-      if (healthFilter === "abnormal" && (!probe || probe.status === "pass")) return false
-      if (healthFilter === "traffic_abnormal" && (!probe || probe.status === "pass" || (probe.todayPv ?? 0) <= 0)) return false
+      if (lifecycleFilter === "active" && closed) return false
+      if (lifecycleFilter === "inactive" && !closed) return false
+
+      if (healthFilter === "ok" && (closed || !probe || probe.status !== "pass")) return false
+      if (healthFilter === "abnormal" && (closed || !probe || probe.status === "pass")) return false
+      if (healthFilter === "traffic_abnormal" && (closed || !probe || probe.status === "pass" || (probe.todayPv ?? 0) <= 0)) return false
       if (healthFilter === "slow" && (!probe || probe.latencyMs < 1000)) return false
       if (healthFilter === "cert" && !isCertIssue(probe)) return false
+      if (healthFilter === "dns_issue" && !isDnsIssue(probe)) return false
       if (healthFilter === "unprobed" && (Boolean(probe) || closed)) return false
       if (healthFilter === "closed" && !closed) return false
 
@@ -451,12 +572,19 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
         s.asset_id,
         s.name,
         ownerLabel,
+        closed ? "已停用" : "在用",
+        probe?.dnsInternal ?? "",
+        probe?.dnsPublic ?? "",
+        probe?.dnsCname ?? "",
+        probe?.dnsNote ?? "",
         ...websites.flatMap((w) => [w.name, w.environment ?? "", w.domain, w.path, w.cluster ?? "", w.instance ?? ""]),
         ...s.deployments.flatMap((d) => [d.cluster, d.instance, d.namespace, d.application, d.database]),
       ].some((field) => field.toLowerCase().includes(term))
     })
 
     return [...list].sort((a, b) => {
+      const aInactive = isSystemInactive(a) ? 1 : 0
+      const bInactive = isSystemInactive(b) ? 1 : 0
       const pa = a.websites?.[0] ? probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(a.websites[0]))) : undefined
       const pb = b.websites?.[0] ? probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(b.websites[0]))) : undefined
       if (sortBy === "pv_desc") {
@@ -473,10 +601,11 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
       if (sortBy === "name") {
         return a.name.localeCompare(b.name, "zh-CN")
       }
+      if (aInactive !== bInactive) return aInactive - bInactive
       const rank = (p?: WebProbeInfo) => (!p ? 3 : p.status === "critical" ? 0 : p.status === "warning" ? 1 : 2)
       return rank(pa) - rank(pb) || (pb?.todayPv ?? -1) - (pa?.todayPv ?? -1) || a.name.localeCompare(b.name, "zh-CN")
     })
-  }, [systems, ownerFilter, healthFilter, exposureFilter, trafficFilter, sortBy, term, probeByUrl])
+  }, [systems, ownerFilter, lifecycleFilter, healthFilter, exposureFilter, trafficFilter, sortBy, term, probeByUrl])
 
   return (
     <section aria-label="业务系统与网站资产" className="min-w-0 space-y-4">
@@ -544,7 +673,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                   {summary.okSites} <span className="text-xs font-normal text-muted-foreground">/ {summary.activeSites} 在用站</span>
                 </div>
                 <div className="mt-0.5 text-xs text-muted-foreground">
-                  有流量异常 {summary.trafficAbnormalSites} · 已关闭 {summary.closedSites} · 慢响应 {summary.slowSites}
+                  有流量异常 {summary.trafficAbnormalSites} · 已停用 {summary.closedSites} · 慢响应 {summary.slowSites}
                 </div>
               </CardContent>
             </Card>
@@ -577,26 +706,36 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
             <Card>
               <CardContent className="p-3.5">
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
-                  <span>TLS 证书预警</span>
-                  <Badge variant={summary.certWarnSites > 0 ? "warning" : "success"}>
-                    {summary.certWarnSites > 0 ? `预警 ${summary.certWarnSites}` : "正常"}
+                  <span>TLS 证书 / DNS 核对</span>
+                  <Badge variant={summary.certWarnSites > 0 || summary.dnsIssueSites > 0 ? "warning" : "success"}>
+                    {summary.dnsIssueSites > 0
+                      ? `DNS 异常 ${summary.dnsIssueSites}`
+                      : summary.certWarnSites > 0
+                        ? `证书预警 ${summary.certWarnSites}`
+                        : "正常"}
                   </Badge>
                 </div>
                 <div className="mt-1 font-mono text-2xl font-semibold text-foreground tabular-nums">
-                  {summary.certWarnSites} <span className="text-xs font-normal text-muted-foreground">个</span>
+                  {summary.dnsIssueSites} <span className="text-xs font-normal text-muted-foreground">DNS 异常 · 证书预警 {summary.certWarnSites}</span>
                 </div>
-                <div className="mt-0.5 text-xs text-muted-foreground">剩余 ≤14 天或证书失效自动标红</div>
+                <div className="mt-0.5 text-xs text-muted-foreground">自动核对内外网解析、悬空 CNAME 与证书有效期</div>
               </CardContent>
             </Card>
           </div>
 
           <FilterBar>
+            <SegmentedControl
+              ariaLabel="网站在用状态"
+              value={lifecycleFilter}
+              options={lifecycleOptions}
+              onChange={(next) => setLifecycleFilter(next)}
+            />
             <Input
               type="search"
               scale="sm"
-              className="w-full sm:w-64"
+              className="w-full sm:w-56"
               aria-label="搜索业务系统与网站"
-              placeholder="搜索站点名称、域名、部门或数据库"
+              placeholder="搜索名称、域名、DNS、部门"
               value={query}
               onChange={(ev) => setQuery(ev.target.value)}
             />
@@ -609,11 +748,12 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
               <option value="all">全部状态 ({summary.totalSystems})</option>
               <option value="traffic_abnormal">有流量且异常 ({summary.trafficAbnormalSites})</option>
               <option value="abnormal">全部异常 ({summary.abnormalSites})</option>
+              <option value="dns_issue">DNS 异常/漂移 ({summary.dnsIssueSites})</option>
               <option value="ok">探活正常 ({summary.okSites})</option>
               <option value="slow">慢响应 ≥1s ({summary.slowSites})</option>
               <option value="cert">证书异常/临期 ({summary.certWarnSites})</option>
               <option value="unprobed">待探活 ({summary.unprobedSites})</option>
-              <option value="closed">已关闭 ({summary.closedSites})</option>
+              <option value="closed">已停用/已关闭 ({summary.closedSites})</option>
             </Select>
             <Select
               scale="sm"
@@ -673,12 +813,13 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
                   <TableHead>站点与域名</TableHead>
-                  <TableHead>健康状态</TableHead>
-                  <TableHead className="text-right">今日流量</TableHead>
-                  <TableHead className="text-right">响应耗时</TableHead>
-                  <TableHead className="text-right">TLS 证书</TableHead>
-                  <TableHead>暴露面</TableHead>
-                  <TableHead>归属部门</TableHead>
+                  <TableHead className="whitespace-nowrap">在用状态</TableHead>
+                  <TableHead className="whitespace-nowrap">健康状态</TableHead>
+                  <TableHead>DNS 解析</TableHead>
+                  <TableHead className="text-right whitespace-nowrap">今日流量</TableHead>
+                  <TableHead className="text-right whitespace-nowrap">响应 / 证书</TableHead>
+                  <TableHead className="whitespace-nowrap">暴露面</TableHead>
+                  <TableHead className="whitespace-nowrap">归属部门</TableHead>
                   <TableHead className="text-right">操作</TableHead>
                 </TableRow>
               </TableHeader>
@@ -693,7 +834,18 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                       ? onlineBySource.get(sourceKey(primary.cluster, primary.instance))
                       : undefined
                   const isPublic = isPublicWebsiteEnv(primary?.environment)
-                  const closed = primary ? isClosedWebsiteEnv(primary.environment) : false
+                  const closed = isSystemInactive(s)
+                  const dnsInfo = renderDnsSummary(probe)
+                  const dnsTitle = probe
+                    ? [
+                        probe.dnsInternal ? `内网 DNS：${probe.dnsInternal}` : "",
+                        probe.dnsPublic ? `公网 DNS：${probe.dnsPublic}` : "",
+                        probe.dnsCname ? `CNAME：${probe.dnsCname}` : "",
+                        probe.dnsNote ? `核对：${probe.dnsNote}` : "",
+                      ]
+                        .filter(Boolean)
+                        .join("\n")
+                    : "尚未执行 DNS 解析核对"
                   const ownerLabel = formatOwnerLabel(s.owner)
                   return (
                     <TableRow key={s.asset_id}>
@@ -717,9 +869,14 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                           )}
                         </div>
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        <Badge variant={closed ? "outline" : "success"}>{closed ? "已停用" : "在用"}</Badge>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
                         {closed ? (
-                          <Badge variant="outline">已关闭</Badge>
+                          <Badge variant={probe?.code === 200 ? "warning" : "outline"} title={probe?.code === 200 ? "台账已停用但仍返回 HTTP 200" : undefined}>
+                            {probe?.code === 200 ? "已停用(仍200)" : "已停用"}
+                          </Badge>
                         ) : probe ? (
                           <Badge variant={probe.status === "critical" ? "danger" : probe.status === "warning" ? "warning" : "success"}>
                             {probe.code > 0 ? `HTTP ${probe.code}` : "连接失败"}
@@ -728,7 +885,15 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                           <Badge variant="outline">待探活</Badge>
                         )}
                       </TableCell>
-                      <TableCell className="text-right font-mono text-xs tabular-nums">
+                      <TableCell>
+                        <Badge variant={dnsInfo.variant} title={dnsTitle}>{dnsInfo.label}</Badge>
+                        {dnsInfo.sub && (
+                          <span className="mt-0.5 block max-w-44 truncate font-mono text-xs text-muted-foreground" title={dnsTitle}>
+                            {dnsInfo.sub}
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums whitespace-nowrap">
                         {probe?.todayPv != null ? (
                           <div>
                             <div className={probe.todayPv > 0 ? "font-medium text-foreground" : "text-muted-foreground"}>
@@ -742,44 +907,46 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                           <span className="text-muted-foreground">—</span>
                         )}
                       </TableCell>
-                      <TableCell className="text-right font-mono text-xs tabular-nums">
-                        {probe && probe.latencyMs > 0 ? (
-                          <span className={probe.latencyMs >= 1000 ? "text-warning" : "text-foreground"}>
-                            {probe.latencyMs.toFixed(0)} ms
-                          </span>
-                        ) : (
-                          <span className="text-muted-foreground">—</span>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-xs tabular-nums">
-                        {probe?.certDays != null ? (
-                          <span
+                      <TableCell className="text-right font-mono text-xs tabular-nums whitespace-nowrap">
+                        <div className={probe && probe.latencyMs >= 1000 ? "text-warning" : "text-foreground"}>
+                          {probe && probe.latencyMs > 0 ? `${probe.latencyMs.toFixed(0)} ms` : "—"}
+                        </div>
+                        {probe?.certDays != null && (
+                          <div
                             className={
                               probe.certDays <= 7
                                 ? "text-destructive"
                                 : probe.certDays <= 14
                                   ? "text-warning"
-                                  : "text-foreground"
+                                  : "text-muted-foreground"
                             }
                           >
-                            剩 {Math.floor(probe.certDays)} 天
-                          </span>
-                        ) : (
-                          <span className="text-muted-foreground">—</span>
+                            证书 {Math.floor(probe.certDays)} 天
+                          </div>
                         )}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="whitespace-nowrap">
                         {primary ? (
                           <Badge variant={isPublic ? "primary" : "outline"}>{isPublic ? "外网可见" : "仅内网"}</Badge>
                         ) : (
                           <span className="text-xs text-muted-foreground">—</span>
                         )}
                       </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
+                      <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
                         <Badge variant="outline">{ownerLabel}</Badge>
                       </TableCell>
                       <TableCell className="text-right">
                         <Inline gap={1} className="justify-end">
+                          {admin && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={Boolean(togglingId)}
+                              onClick={() => void handleToggleActive(s)}
+                            >
+                              {togglingId === s.asset_id ? "保存中…" : s.active ? "停用" : "启用"}
+                            </Button>
+                          )}
                           <Button size="sm" variant="ghost" onClick={() => setDetailSystem(s)}>
                             详情
                           </Button>
@@ -820,7 +987,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
           }}
           size="lg"
           title={detailSystem.name}
-          description={`${detailSystem.asset_id} · ${detailSystem.active ? "在役" : "退役"} · ${formatOwnerLabel(detailSystem.owner)}`}
+          description={`${detailSystem.asset_id} · ${isSystemInactive(detailSystem) ? "已停用" : "在用"} · ${formatOwnerLabel(detailSystem.owner)}`}
         >
           <div className="space-y-4">
             {admin && (
@@ -837,6 +1004,13 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                   </Inline>
                 ) : (
                   <>
+                    <Button
+                      size="sm"
+                      disabled={Boolean(togglingId)}
+                      onClick={() => void handleToggleActive(detailSystem)}
+                    >
+                      {togglingId === detailSystem.asset_id ? "保存中…" : detailSystem.active ? "设为停用" : "恢复在用"}
+                    </Button>
                     <Button
                       size="sm"
                       onClick={() => {
@@ -899,6 +1073,17 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                                     {p.todayUv != null ? ` / ${formatCompactPv(p.todayUv)} UV` : ""}
                                     {p.weekPv != null ? ` · 周 ${formatCompactPv(p.weekPv)}` : ""}
                                     {p.monthPv != null ? ` · 月 ${formatCompactPv(p.monthPv)}` : ""}
+                                  </div>
+                                )}
+                                {p.dnsStatus && (
+                                  <div className="space-y-0.5 text-muted-foreground">
+                                    <div>
+                                      DNS：{renderDnsSummary(p).label}
+                                      {p.dnsNote ? ` · ${p.dnsNote}` : ""}
+                                    </div>
+                                    {p.dnsInternal && <div className="font-mono">内网：{p.dnsInternal}</div>}
+                                    {p.dnsPublic && <div className="font-mono">公网：{p.dnsPublic}</div>}
+                                    {p.dnsCname && <div className="font-mono">CNAME：{p.dnsCname}</div>}
                                   </div>
                                 )}
                                 {p.error && <div className="text-destructive">{p.error}</div>}
@@ -1148,10 +1333,10 @@ function SystemForm({
           <Input name="owner" required maxLength={256} defaultValue={system?.owner} />
         </label>
         <label>
-          服役状态
+          使用状态
           <Select name="active" defaultValue={String(system?.active ?? true)}>
-            <option value="true">在役</option>
-            <option value="false">退役</option>
+            <option value="true">在用</option>
+            <option value="false">已停用</option>
           </Select>
         </label>
       </fieldset>
