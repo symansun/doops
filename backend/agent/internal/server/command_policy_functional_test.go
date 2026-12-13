@@ -127,37 +127,37 @@ printf '{}\n'
 		})
 	})
 
-	t.Run("mcp_stdio", func(t *testing.T) {
-		t.Chdir(sessionDir)
-		call := func(t *testing.T, arguments string) map[string]any {
-			t.Helper()
-			input := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"k8s_read","arguments":` + arguments + "}}\n")
-			var output bytes.Buffer
-			if err := RunK8SMCPStdioContext(t.Context(), input, &output); err != nil {
-				t.Fatal(err)
-			}
-			return decodeK8SMCPResponse(t, output.Bytes())
-		}
-		for _, tc := range []struct{ name, arguments string }{
-			{"kubectl", `{"operation":"get","kind":"pods","namespace":"policy-held"}`},
-			{"configmap_keys", `{"operation":"configmap-keys","namespace":"policy-held"}`},
-			{"helm_read", `{"operation":"helm-status","name":"app","namespace":"policy-held"}`},
+	t.Run("doops_k8s_reads_and_retired_mcp_k8s_read", func(t *testing.T) {
+		fixture := newExecutionLifecycleFixture(t, GatewayHubOptions{})
+		startClusterAgent(t, fixture, "dev")
+		client := fixture.client(t, fixture.admin)
+		for idx, tc := range []struct {
+			name string
+			args map[string]any
+		}{
+			{"kubectl", map[string]any{"operation": "get", "kind": "pods", "namespace": "policy-held"}},
+			{"configmap_keys", map[string]any{"operation": "configmap-keys", "namespace": "policy-held"}},
+			{"helm_read", map[string]any{"operation": "helm-status", "name": "app", "namespace": "policy-held"}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				response := call(t, tc.arguments)
+				reqID := 20 + idx
+				lifecycleSend(t, client, reqID, "doops_k8s", session, tc.args)
+				response := readK8SFunctionalResponse(t, client, reqID)
 				requireNoStart(t)
 				requireToolDenial(t, response)
 			})
 		}
-		t.Run("unmatched_allowed", func(t *testing.T) {
-			response := call(t, `{"operation":"get","kind":"pods","namespace":"open"}`)
-			if result := requireK8SToolResult(t, response); result["isError"] != false {
-				t.Fatalf("unmatched read failed: %#v", result)
+		t.Run("retired_mcp_k8s_read_rejected", func(t *testing.T) {
+			t.Chdir(sessionDir)
+			input := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"k8s_read","arguments":{"operation":"get","kind":"pods","namespace":"open"}}}` + "\n")
+			var output bytes.Buffer
+			if err := RunK8SMCPStdioContext(t.Context(), input, &output); err != nil {
+				t.Fatal(err)
 			}
-			data, err := os.ReadFile(calls)
-			if err != nil || string(data) != "kubectl get pods --namespace open\n" {
-				t.Fatalf("expected one allowed kubectl start, got %q, err=%v", data, err)
+			if !strings.Contains(output.String(), "unknown tool") {
+				t.Fatalf("retired k8s_read MCP tool was not rejected: %s", output.String())
 			}
+			requireNoStart(t)
 		})
 	})
 }

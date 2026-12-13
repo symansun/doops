@@ -241,7 +241,7 @@ func doagentRuntimeMCPServer(domain string) map[string]any {
 var doagentRuntimePermissions = map[string]any{
 	"default_mode": "restricted",
 	"presets": map[string]any{
-		"always_allow": []string{"mcp_doops_k8s_read", "mcp_dosql_read"},
+		"always_allow": []string{"mcp_doops_inventory_search", "mcp_doops_kb_read", "mcp_dosql_read"},
 		"always_deny":  []string{},
 	},
 	"timeout_seconds": 30,

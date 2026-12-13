@@ -225,23 +225,14 @@ func callK8SMCPToolDomain(
 	if !mcpToolBelongsToDomain(call.Name, domain) {
 		return mcpErrorResponse(request.ID, -32601, "unknown tool")
 	}
-	if (call.Name == k8sReadMCPToolName || call.Name == helmMCPToolName) && !currentTargetRuntime(ctx).Kubernetes {
-		if call.Name == helmMCPToolName {
-			return helmMCPFailureResponse(request.ID, &helmToolFailure{
-				cause: errKubernetesUnavailable, phase: "validation", executionStarted: false,
-			})
-		}
-		return buildStructuredToolErrorResponse(request.ID, errKubernetesUnavailable.Error(), map[string]interface{}{
-			"errorCode":        "kubernetes_unavailable",
-			"phase":            "validation",
-			"executionStarted": false,
+	if call.Name == helmMCPToolName && !currentTargetRuntime(ctx).Kubernetes {
+		return helmMCPFailureResponse(request.ID, &helmToolFailure{
+			cause: errKubernetesUnavailable, phase: "validation", executionStarted: false,
 		})
 	}
 	switch call.Name {
-	case k8sReadMCPToolName:
-		if !k8sMCPOperationAllowed(call.Arguments, k8sReadOperations) {
-			return mcpErrorResponse(request.ID, -32602, "read tool requires a read-only operation"+mcpAllowedOperationsSuffix(k8sReadOperations))
-		}
+	case inventorySearchMCPToolName:
+		// Read-only Gateway-scoped search; session is strictly bound from cwd.
 	case helmMCPToolName:
 		if !k8sMCPOperationAllowed(call.Arguments, helmMutationOperations) {
 			return helmMCPFailureResponse(request.ID, &helmToolFailure{
@@ -262,6 +253,31 @@ func callK8SMCPToolDomain(
 		}
 	default:
 		return mcpErrorResponse(request.ID, -32601, "unknown tool")
+	}
+	if call.Name == inventorySearchMCPToolName {
+		ctx, cancel := context.WithTimeout(ctx, timeouts.MCPToolTimeout-timeouts.MCPCallSettle)
+		defer cancel()
+		result, err := handleInventorySearchMCPCall(ctx, boundSessionID, call.Arguments)
+		if err != nil {
+			switch {
+			case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
+				return buildStructuredToolErrorResponse(request.ID, fmt.Sprintf("tool_timeout: %s did not finish within %s; nothing was changed", call.Name, timeouts.MCPToolTimeout-timeouts.MCPCallSettle),
+					map[string]interface{}{"errorCode": "tool_timeout"})
+			case errors.Is(ctx.Err(), context.Canceled), errors.Is(err, context.Canceled):
+				return buildStructuredToolErrorResponse(request.ID, "tool_cancelled: "+call.Name, map[string]interface{}{"errorCode": "tool_cancelled"})
+			}
+			return buildToolErrorResponse(request.ID, sanitizeSecretText(err.Error()))
+		}
+		return api.JSONRPCResponse{
+			JSONRPC: "2.0",
+			ID:      request.ID,
+			Result: map[string]interface{}{
+				"content": []interface{}{
+					map[string]interface{}{"type": "text", "text": capToolOutput(result)},
+				},
+				"isError": false,
+			},
+		}
 	}
 	boundArguments, err := bindK8SMCPSession(call.Arguments, boundSessionID)
 	if err != nil {
@@ -296,7 +312,7 @@ func callK8SMCPToolDomain(
 	} else if call.Name == doSQLReadMCPToolName || call.Name == doSQLExecMCPToolName {
 		return callDoSQLTool(ctx, request, boundSessionID)
 	} else {
-		result, err = handleK8STool(ctx, boundArguments, push)
+		return mcpErrorResponse(request.ID, -32601, "unknown tool")
 	}
 	if err != nil {
 		if readOnlyMCPTool(call.Name) {

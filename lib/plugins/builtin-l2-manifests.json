@@ -2452,7 +2452,7 @@
           {
             "title": "排查异常 Pod 与近期 Warning 事件",
             "description": "结合 kubectl 状态与事件定位 CrashLoopBackOff / Pending 根因",
-            "prompt": "请使用 inspect-k8s-cluster Skill 与 mcp_doops_k8s_read 只读核查当前集群的异常节点、CrashLoopBackOff/OOMKilled/Pending Pod 及近期 Warning 事件，给出根因与修复建议。"
+            "prompt": "请使用 inspect-k8s-cluster 巡检能力与只读 Kubernetes 工具核查当前集群的异常节点、CrashLoopBackOff/OOMKilled/Pending Pod 及近期 Warning 事件，给出根因与修复建议。"
           }
         ]
       },
@@ -2476,17 +2476,17 @@
           "title": "AI 异常工作负载根因研判",
           "description": "结合集群体检结果深挖异常 Pod 日志与调度阻塞事件",
           "mode": "agent",
-          "prompt": "请结合 inspect-k8s-cluster 巡检结果与 mcp_doops_k8s_read，逐项排查异常 Pod 的容器日志、前一次崩溃原因与命名空间事件，输出按优先级排序的恢复建议。"
+          "prompt": "请结合 inspect-k8s-cluster 巡检结果与只读 Kubernetes 日志/事件查询能力，逐项排查异常 Pod 的容器日志、前一次崩溃原因与命名空间事件，输出按优先级排序的恢复建议。"
         }
       ],
       "actions": [
         {
           "id": "k8s-triage",
           "label": "异常 Pod 根因排查",
-          "description": "只读调用 mcp_doops_k8s_read 拉取所选 Pod 日志、状态与事件",
+          "description": "只读拉取所选 Pod 日志、状态与事件定位异常根因",
           "mode": "check",
           "skill": "k8s",
-          "prompt_template": "请使用 mcp_doops_k8s_read 只读检查所选命名空间与 Pod 的状态、近期事件与容器日志（必要时查 previous 日志），定位异常根因，严禁执行写操作。"
+          "prompt_template": "请只读检查所选命名空间与 Pod 的状态、近期事件与容器日志（必要时查 previous 日志），定位异常根因，严禁执行写操作。"
         },
         {
           "id": "k8s-remediate-plan",

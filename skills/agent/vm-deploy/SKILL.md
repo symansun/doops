@@ -1,6 +1,14 @@
 ---
 name: vm-deploy
 description: 面向虚机与物理机的应用发布与回滚操作规范（Spring Boot Jar + systemd、Docker Compose、静态站点目录）；与 Kubernetes Helm 发布完全解耦
+triggers:
+  keywords: [虚机发布, 物理机发布, systemd, jar, docker compose, 回滚, vm-deploy]
+  regex: "vm-deploy|systemd|docker\\s+compose|\\.jar"
+phase: [analyze, deploy, cleanup]
+priority: 14
+max_tokens: 1400
+requires: []
+conflicts: []
 ---
 
 # 虚机应用发布与回滚（vm-deploy）
@@ -8,7 +16,7 @@ description: 面向虚机与物理机的应用发布与回滚操作规范（Spri
 本 Skill 仅覆盖 **Linux 虚机 / 物理机 / 独立容器宿主** 上的应用发布与回滚；Kubernetes Helm 发布走 `k8s` + `mcp_doops_helm`，Nginx 建站、虚拟主机与 TLS 配置维护走 `nginx-ops` Skill（原生 `Bash`）。
 
 ## 1. 适用场景与发布前核对
-在执行任何变更前（需 `--apply` 或用户明确授权），先只读确认 4 项事实：
+在执行任何变更前（需 `--apply` 或用户明确授权），先通过 `mcp_doops_inventory_search` 核对当前用户可见范围内的目标机器、业务系统、代码仓库与受管凭据名（不猜 IP 或凭据名、不索要明文密码），再只读确认 4 项事实：
 1. **部署形态**：`systemd` 服务（Jar / 二进制）、`docker compose` 项目，或静态资源目录。
 2. **当前运行状态与健康入口**：服务名、工作目录、监听端口、`curl -fsS` 健康检查 URL。
 3. **产物来源与完整性**：确认新包路径存在且非空，计算并记录 `sha256sum`；有期望摘要时严格比对，不一致立即中止。

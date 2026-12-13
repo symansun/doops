@@ -81,6 +81,44 @@ func (gw *Gateway) serveWebSocketConn(conn *websocket.Conn, remoteAddr string, o
 	activeProxyCancels := make(map[int64]context.CancelFunc)
 	activeToolMu := sync.Mutex{}
 	activeToolCalls := make(map[int64]activeToolCall)
+	reverseRPCMu := sync.Mutex{}
+	reverseRPCPending := make(map[string]chan api.JSONRPCResponse)
+	var reverseRPCSeq atomic.Uint64
+	callGatewayReverseRPC := func(ctx context.Context, method string, params any) (json.RawMessage, error) {
+		reqID := fmt.Sprintf("gwreq-%d-%s", reverseRPCSeq.Add(1), randomHex(6))
+		ch := make(chan api.JSONRPCResponse, 1)
+		reverseRPCMu.Lock()
+		reverseRPCPending[reqID] = ch
+		reverseRPCMu.Unlock()
+		defer func() {
+			reverseRPCMu.Lock()
+			delete(reverseRPCPending, reqID)
+			reverseRPCMu.Unlock()
+		}()
+		if err := writeWebSocketJSON(conn, &connMu, &dataWriteState, map[string]interface{}{
+			"jsonrpc": "2.0",
+			"id":      reqID,
+			"method":  method,
+			"params":  params,
+		}, agentWSDataWriteTimeout); err != nil {
+			return nil, fmt.Errorf("gateway reverse rpc write failed: %w", err)
+		}
+		select {
+		case resp := <-ch:
+			if resp.Error != nil {
+				return nil, fmt.Errorf("%s", resp.Error.Message)
+			}
+			encoded, err := json.Marshal(resp.Result)
+			if err != nil {
+				return nil, err
+			}
+			return encoded, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-connectionCtx.Done():
+			return nil, fmt.Errorf("gateway tunnel closed")
+		}
+	}
 	var executionWG sync.WaitGroup
 	// inFlightToolCalls counts started tool calls that have not returned yet.
 	// It only feeds the disconnect log; cancellation semantics stay with
@@ -144,6 +182,23 @@ func (gw *Gateway) serveWebSocketConn(conn *websocket.Conn, remoteAddr string, o
 		var req api.JSONRPCRequest
 		if err := json.Unmarshal(message, &req); err != nil {
 			// 如果连格式都不是 JSONRPC，忽略
+			continue
+		}
+		if req.Method == "" {
+			if idStr, ok := req.ID.(string); ok && strings.HasPrefix(idStr, "gwreq-") {
+				var resp api.JSONRPCResponse
+				if json.Unmarshal(message, &resp) == nil {
+					reverseRPCMu.Lock()
+					ch := reverseRPCPending[idStr]
+					reverseRPCMu.Unlock()
+					if ch != nil {
+						select {
+						case ch <- resp:
+						default:
+						}
+					}
+				}
+			}
 			continue
 		}
 
@@ -445,6 +500,14 @@ func (gw *Gateway) serveWebSocketConn(conn *websocket.Conn, remoteAddr string, o
 						return
 					}
 					ctx = pinned
+				}
+				if params.SearchToken != "" {
+					sess := extractSession(params.Arguments)
+					if sess == "" {
+						sess = "default"
+					}
+					unbind := bindSessionInventorySearch(sess, params.SearchToken, callGatewayReverseRPC)
+					defer unbind()
 				}
 				gw.handleToolCallOverWS(ctx, req.ID, params.Name, params.Arguments, params.TimeoutMS, write)
 			}

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -268,11 +269,13 @@ func buildControlPlanePlannerPrompts(req controlPlaneAIPlanRequest, snap control
 		DeployCount int      `json:"deployments_count"`
 		Websites    []string `json:"websites"`
 	}
-	sysSummaries := make([]siteSummary, 0, min(len(snap.Systems), 40))
-	for i, s := range snap.Systems {
-		if i >= 40 {
-			break
-		}
+	// Prioritize systems, machines, and credentials matching the user's message/finding
+	// so large inventories (hundreds of machines/websites/credentials) are never hidden
+	// behind arbitrary head truncation.
+	hintTokens := extractControlPlaneHintTokens(req)
+	rankedSystems := rankControlPlaneSystems(snap.Systems, hintTokens, 60)
+	sysSummaries := make([]siteSummary, 0, len(rankedSystems))
+	for _, s := range rankedSystems {
 		urls := make([]string, 0, len(s.Websites))
 		for _, w := range s.Websites {
 			u := websiteCanonicalIdentity(w)
@@ -289,10 +292,8 @@ func buildControlPlanePlannerPrompts(req controlPlaneAIPlanRequest, snap control
 			Websites:    urls,
 		})
 	}
-	machSummaries := snap.Machines
-	if len(machSummaries) > 40 {
-		machSummaries = machSummaries[:40]
-	}
+	machSummaries := rankControlPlaneMachines(snap.Machines, hintTokens, 60)
+	credSummaries := rankControlPlaneCredentials(snap.Credentials, hintTokens, 30)
 	schedSummaries := make([]map[string]any, 0, min(len(snap.Schedules), 30))
 	for i, sc := range snap.Schedules {
 		if i >= 30 {
@@ -304,11 +305,15 @@ func buildControlPlanePlannerPrompts(req controlPlaneAIPlanRequest, snap control
 	}
 
 	invJSON, _ := json.Marshal(map[string]any{
-		"is_admin":  snap.IsAdmin,
-		"systems":   sysSummaries,
-		"machines":  machSummaries,
-		"catalog":   snap.Catalog,
-		"schedules": schedSummaries,
+		"is_admin":          snap.IsAdmin,
+		"total_systems":     len(snap.Systems),
+		"total_machines":    len(snap.Machines),
+		"total_credentials": len(snap.Credentials),
+		"systems":           sysSummaries,
+		"machines":          machSummaries,
+		"credentials":       credSummaries,
+		"catalog":           snap.Catalog,
+		"schedules":         schedSummaries,
 	})
 
 	redactedMsg, msgRedacted := redactPromptInput(req.Message)
@@ -387,4 +392,139 @@ func (c *controlPlaneAIHandler) HandleExecute(w http.ResponseWriter, r *http.Req
 		return
 	}
 	writeJSONHTTP(w, resp)
+}
+
+func extractControlPlaneHintTokens(req controlPlaneAIPlanRequest) []string {
+	var parts []string
+	parts = append(parts, req.Message)
+	if req.Finding != nil {
+		parts = append(parts, req.Finding.CheckName, req.Finding.Detail, req.Finding.Cluster, req.Finding.Instance)
+		parts = append(parts, req.Finding.ExtractedURLs...)
+	}
+	raw := strings.ToLower(strings.Join(parts, " "))
+	seen := map[string]bool{}
+	var out []string
+	for _, tok := range strings.FieldsFunc(raw, func(r rune) bool {
+		return r <= 0x20 || strings.ContainsRune(",;，。；()（）[]【】\"'<>", r)
+	}) {
+		tok = strings.TrimSpace(tok)
+		if len(tok) < 2 || seen[tok] {
+			continue
+		}
+		seen[tok] = true
+		out = append(out, tok)
+		if len(out) >= 24 {
+			break
+		}
+	}
+	return out
+}
+
+func controlPlaneTokenHits(haystack string, tokens []string) int {
+	if len(tokens) == 0 {
+		return 0
+	}
+	low := strings.ToLower(haystack)
+	hits := 0
+	for _, tok := range tokens {
+		if strings.Contains(low, tok) {
+			hits++
+		}
+	}
+	return hits
+}
+
+func rankControlPlaneSystems(systems []inventoryBusinessSystem, tokens []string, limit int) []inventoryBusinessSystem {
+	if len(systems) <= limit {
+		return systems
+	}
+	type scored struct {
+		item  inventoryBusinessSystem
+		hits  int
+		index int
+	}
+	list := make([]scored, len(systems))
+	for i, s := range systems {
+		var sb strings.Builder
+		sb.WriteString(s.AssetID)
+		sb.WriteByte(' ')
+		sb.WriteString(s.Name)
+		sb.WriteByte(' ')
+		sb.WriteString(s.Owner)
+		for _, w := range s.Websites {
+			sb.WriteByte(' ')
+			sb.WriteString(w.Name)
+			sb.WriteByte(' ')
+			sb.WriteString(w.Domain)
+			sb.WriteByte(' ')
+			sb.WriteString(websiteCanonicalIdentity(w))
+		}
+		list[i] = scored{item: s, hits: controlPlaneTokenHits(sb.String(), tokens), index: i}
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		if list[i].hits != list[j].hits {
+			return list[i].hits > list[j].hits
+		}
+		return list[i].index < list[j].index
+	})
+	out := make([]inventoryBusinessSystem, 0, limit)
+	for i := 0; i < limit && i < len(list); i++ {
+		out = append(out, list[i].item)
+	}
+	return out
+}
+
+func rankControlPlaneMachines(machines []controlPlaneMachineSummary, tokens []string, limit int) []controlPlaneMachineSummary {
+	if len(machines) <= limit {
+		return machines
+	}
+	type scored struct {
+		item  controlPlaneMachineSummary
+		hits  int
+		index int
+	}
+	list := make([]scored, len(machines))
+	for i, m := range machines {
+		hay := strings.Join([]string{m.AssetID, m.Name, m.Address, m.Cluster, m.Instance, strings.Join(m.Tags, " ")}, " ")
+		list[i] = scored{item: m, hits: controlPlaneTokenHits(hay, tokens), index: i}
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		if list[i].hits != list[j].hits {
+			return list[i].hits > list[j].hits
+		}
+		return list[i].index < list[j].index
+	})
+	out := make([]controlPlaneMachineSummary, 0, limit)
+	for i := 0; i < limit && i < len(list); i++ {
+		out = append(out, list[i].item)
+	}
+	return out
+}
+
+func rankControlPlaneCredentials(creds []inventorySearchItem, tokens []string, limit int) []inventorySearchItem {
+	if len(creds) <= limit {
+		return creds
+	}
+	type scored struct {
+		item  inventorySearchItem
+		hits  int
+		index int
+	}
+	list := make([]scored, len(creds))
+	for i, c := range creds {
+		rawAttrs, _ := json.Marshal(c.Attributes)
+		hay := strings.Join([]string{c.ID, c.Name, c.Description, c.Target, string(rawAttrs)}, " ")
+		list[i] = scored{item: c, hits: controlPlaneTokenHits(hay, tokens), index: i}
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		if list[i].hits != list[j].hits {
+			return list[i].hits > list[j].hits
+		}
+		return list[i].index < list[j].index
+	})
+	out := make([]inventorySearchItem, 0, limit)
+	for i := 0; i < limit && i < len(list); i++ {
+		out = append(out, list[i].item)
+	}
+	return out
 }

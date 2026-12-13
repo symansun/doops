@@ -57,7 +57,7 @@ CI 可以调用同一命令。对需要新构建镜像的任务，建议记录 s
 CI 或镜像证据。CI 调用只负责准备临时 Gateway 登录并提交这条自然语言任务；它不
 同步当前仓库、不创建 target 隔离 workspace，也不是独立部署协议，不读取环境注册表。
 
-Agent 必须把 doagent 会话创建为 `auto`。普通 `ask` 提供内置读取工具、`Bash` 和 `mcp_doops_kb_read`。有本轮清单时，`mcp_doops_k8s_read` 同时要求 `kubernetes_available=true` 且清单内至少有一个 `verified` 或 `discovered` 的 `cluster`。只有失联、冲突或未核验的集群时，即使 API 可达，也不提供该工具。缺清单时按本机探测结果选择工具。K8s 读取工具拒绝 Secret、ServiceAccount 和其它凭据载体。主机、容器与 Nginx 站点的诊断与发布可走 `Bash`（配合 `nginx-ops` 等 Skill），`--apply` 的变更工具按技能与授权选择。
+Agent 必须把 doagent 会话创建为 `auto`。普通 `ask` 提供内置读取工具、`Bash`、`mcp_doops_inventory_search`（在当前登录用户全局授权范围内只读检索资产与凭据元数据，绝不返回明文密钥）和 `mcp_doops_kb_read`。当本轮目标为可用 Kubernetes 集群（`kubernetes_available=true` 且有已核验集群）时，结构化 K8s 只读由开源 `containers/kubernetes-mcp-server`（`mcp_k8s_*`，`read_only=true` 且禁读 `Secret`/`TokenRequest`）配合受审计 `Bash`（`/app/skills/k8s/scripts/cluster-overview` 与只读 `kubectl`/`helm`）承担；旧版内置 `mcp_doops_k8s_read` 已退役。主机、容器与 Nginx 站点的诊断与发布可走 `Bash`（配合 `nginx-ops` 等 Skill），`--apply` 的变更工具按技能与授权选择。
 `Bash` 由 doagent 的统一 PermissionEngine 决策，运行在目标 Agent 执行环境中，
 用于结构化读取工具未覆盖的诊断；普通 `ask` 不暴露业务 workload mutation MCP。
 DoOps 不提供交互式 `permission/reply`，Auto 会话的合法工具不应触发 `permission.updated`。

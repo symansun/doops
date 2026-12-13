@@ -6,6 +6,24 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.194] — 2026-12-14
+
+### Added
+
+- **AI 主动检索平台全局资产与凭据元数据（严格按登录用户全局权限隔离）**：
+  - 新增 Gateway 统一只读全文检索接口 `GET /v1/search`（跨 SQLite、MySQL 与 MongoDB 引擎），支持多关键词与 `kinds=credential,machine,website,system,cluster,repository,database,image` 过滤，严格复用当前登录用户的全局权限边界（管理员可见全平台资产及平台/本人个人凭据；普通用户仅可见已获 `target grant` 授权目标的资产、本人个人凭据及绑定至授权目标的活跃凭据元数据且抹除 `owner_id`/`created_by`，机器反查仅限本人可见机器），全链路不触碰密文表、零明文返回；
+  - 新增 Gateway↔Agent 反向控制通道（`gateway/inventory/search`）与 Agent 本地 `0600` Unix Domain Socket 会话绑定代理及 MCP 工具 `mcp_doops_inventory_search`：在多人共享同一 Agent 场景下，Gateway 为单次 AI 请求签发绑定 `(user_id, token_id, agent_key, TTL)` 的临时会话令牌并在每次检索时实时复验用户身份，请求结束立即注销，使 AI 在任何形态目标上都能安全、主动检索当前用户可见的凭据（含备注与关联机器）、网站、主机、代码仓库、数据库与镜像；
+  - 工作区 `target.json` 资产投影同步写入绑定凭据的非敏感 `description` 备注（冲突条目自动清除）；控制面 AI 资产规划（`/v1/control-plane/ai/plan`）纳入当前用户可见凭据元数据并按用户问题关键词相关性排序，彻底消除此前仅截取前 40 条业务系统与机器导致的漏查盲区。
+
+### Changed
+
+- **彻底退役旧版 `mcp_doops_k8s_read` 工具，收口清晰三层 Kubernetes 运维能力**：
+  - 从 `coreMCPContracts`、Agent 运行时白名单与内置 `doops` stdio MCP 移除已冗余的 `mcp_doops_k8s_read`，统一由开源只读 `containers/kubernetes-mcp-server`（`k8s` MCP，强制 `read_only=true` 且禁读 `Secret`/`TokenRequest`）承担结构化只读排查，受审计 `Bash`（`/app/skills/k8s/scripts/cluster-overview` 等聚合脚本与原生 `kubectl`/`helm`）承担灵活排查与授权内日常运维，`mcp_doops_helm` 承担带可信存证的 Helm 正式发布/回滚/卸载；
+  - 保留底层 `doops_k8s` RPC 供控制面集群发现与 `doops k8s` CLI 兼容使用；同步更新内置 `inspect-k8s-cluster` Skill、`plugin.yaml` 及 `lib/plugins/builtin-l2-manifests.json`。
+- **全面升级 Agent 系统提示词与核心运维 Skills**：
+  - 在 `skills/agent/system_prompt.md` 顶部建立清晰的「平台资源能力与禁区总表」，明确告知 AI 哪些平台资源能用、哪些绝对禁止、哪些需交回上层受审计入口，并要求遇到系统、网站、主机、凭据用途/备注查询时优先主动检索；
+  - 同步升级 `k8s`、`security-baseline`、`dosecurity`、`nginx-ops`、`vm-deploy`、`dosql`、`shell` 等核心 Skill 与权威技术文档（`DOOPS_API_GUIDE.md`、`CREDENTIAL_RESOURCES.md`、`NATURAL_LANGUAGE_DEPLOYMENT.md`、`SKILL_PRODUCT_DESIGN_MATRIX.md`）。
+
 ## [0.3.193] — 2026-12-14
 
 ### Fixed

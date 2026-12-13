@@ -12,7 +12,7 @@ required_mcp: doops
 - 不做什么：只读，仅调用 `kubectl get` / `kubectl top`；不扩缩容、不删除 Pod、不读取 Secret。无 Kubernetes API 的目标（主机或独立容器）不应运行本 Skill。
 
 ## 执行方式与输入
-- 通道 `script`：`scripts/inspect.sh`。附加提示词时可结合 `mcp_doops_k8s_read` 深入读取具体 Pod 的日志与事件。
+- 通道 `script`：`scripts/inspect.sh`。附加提示词时可结合开源只读 `mcp_k8s_*`（如 `mcp_k8s_pods_log`、`mcp_k8s_events_list`）或只读 `kubectl` 深入读取具体 Pod 的日志与事件。
 
 | 输入 | 类型 | 默认 | 说明 |
 |---|---|---|---|
@@ -71,4 +71,4 @@ KPI 色阶阈值（`pod_bad` ≥ 1 / 3、`pod_pending` ≥ 1 / 10、`pod_restart
 - PVC / Service / Ingress 的明细当前没有独立表格，数量见指标，逐项明细在「完整 K8s 巡检产物」的 `asset_inventory` 中查看。
 
 ## AI 分析规则
-只引用本次产物；定位异常 Pod 时给出 `namespace/pod`、原因与重启数；需要日志或事件时使用 `mcp_doops_k8s_read` 只读读取；禁止扩缩容、删除或重启。
+只引用本次产物；定位异常 Pod 时给出 `namespace/pod`、原因与重启数；需要日志或事件时使用开源只读 `mcp_k8s_*` 或只读 `kubectl` 读取；禁止扩缩容、删除或重启。

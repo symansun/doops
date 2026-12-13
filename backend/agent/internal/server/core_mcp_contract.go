@@ -28,7 +28,7 @@ var coreMCPContracts = []coreMCPContract{
 		ServerSlug: "doops",
 		Domain:     mcpDomainDoops,
 		Tools: []coreMCPToolContract{
-			{Name: k8sReadMCPToolName, ReadOnly: true, KubernetesOnly: true},
+			{Name: inventorySearchMCPToolName, ReadOnly: true},
 			{Name: helmMCPToolName, KubernetesOnly: true},
 			{Name: kbReadMCPToolName, ReadOnly: true},
 		},
@@ -110,8 +110,8 @@ func coreMCPToolsForTarget(domain string, kubernetes bool) ([]interface{}, error
 			continue
 		}
 		switch name {
-		case k8sReadMCPToolName:
-			tools = append(tools, k8sMCPToolDefinition(k8sReadMCPToolName, k8sReadOperations, "Optional structured Kubernetes/Helm read tool (Secret/ServiceAccount redacted). For general cluster/GPU/workload discovery and multi-resource filtering, prefer read-only kubectl/helm or /app/skills/k8s/scripts/cluster-overview via Bash."))
+		case inventorySearchMCPToolName:
+			tools = append(tools, inventorySearchMCPToolDefinition())
 		case helmMCPToolName:
 			tools = append(tools, helmMCPToolDefinition())
 		case kbReadMCPToolName:

@@ -36,11 +36,11 @@ func TestTargetWithoutKubernetesIsNotOfferedKubernetesReads(t *testing.T) {
 		}
 		for _, skill := range []string{"", "dosql", "nginx-ops"} {
 			tools := doagentAllowedTools(false, skill, runtime.Kubernetes, runtime.mode())
-			if sliceContainsString(tools, "mcp_doops_k8s_read") != available {
-				t.Fatalf("kubernetes=%v skill=%q tools=%#v", available, skill, tools)
+			if sliceContainsString(tools, "mcp_doops_k8s_read") {
+				t.Fatalf("retired mcp_doops_k8s_read exposed: kubernetes=%v skill=%q tools=%#v", available, skill, tools)
 			}
-			if !sliceContainsString(tools, "Bash") || !sliceContainsString(tools, "mcp_doops_kb_read") {
-				t.Fatalf("host diagnostics were lost: %#v", tools)
+			if !sliceContainsString(tools, "Bash") || !sliceContainsString(tools, "mcp_doops_kb_read") || !sliceContainsString(tools, "mcp_doops_inventory_search") {
+				t.Fatalf("host diagnostics or inventory search were lost: %#v", tools)
 			}
 		}
 		if sliceContainsString(doagentAllowedTools(true, "", runtime.Kubernetes, runtime.mode()), "mcp_doops_helm") != available {
@@ -48,7 +48,7 @@ func TestTargetWithoutKubernetesIsNotOfferedKubernetesReads(t *testing.T) {
 		}
 		facts := runtime.promptFacts()
 		if strings.Contains(facts, "Kubernetes API：可用") != available ||
-			strings.Contains(facts, "不提供 `mcp_doops_k8s_read` 或 `mcp_doops_helm`") == available {
+			strings.Contains(facts, "不提供 Kubernetes MCP 或 Helm 发布工具") == available {
 			t.Fatalf("prompt facts disagree with the probe: %s", facts)
 		}
 	}

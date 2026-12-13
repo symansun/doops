@@ -95,11 +95,12 @@ type controlPlaneProposalDraft struct {
 }
 
 type controlPlaneInventorySnapshot struct {
-	IsAdmin   bool
-	Systems   []inventoryBusinessSystem
-	Catalog   map[string][]catalogRow
-	Machines  []controlPlaneMachineSummary
-	Schedules []monitorScheduleRecord
+	IsAdmin     bool
+	Systems     []inventoryBusinessSystem
+	Catalog     map[string][]catalogRow
+	Machines    []controlPlaneMachineSummary
+	Schedules   []monitorScheduleRecord
+	Credentials []inventorySearchItem
 }
 
 type controlPlaneMachineSummary struct {
@@ -209,6 +210,12 @@ func loadControlPlaneInventorySnapshot(ctx context.Context, h *GatewayHub, auth 
 				}
 			}
 		}
+	}
+	if credSearch, err := executeUserScopedInventorySearch(ctx, h, auth, inventorySearchRequest{
+		Kinds:             []string{"credential"},
+		unboundedInternal: true,
+	}); err == nil {
+		snap.Credentials = credSearch.Items
 	}
 	return snap
 }

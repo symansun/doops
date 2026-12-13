@@ -148,6 +148,7 @@ type ToolCallParams struct {
 	Arguments      json.RawMessage `json:"arguments"`
 	TimeoutMS      int64           `json:"timeout_ms,omitempty"`
 	TargetManifest json.RawMessage `json:"target_manifest,omitempty"`
+	SearchToken    string          `json:"search_token,omitempty"`
 }
 
 // FileWriteParams 用于 doops_file_write 远程文件写入。

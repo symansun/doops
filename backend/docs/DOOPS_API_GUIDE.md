@@ -36,6 +36,7 @@
 
 | 接口 | 请求和回执 |
 | --- | --- |
+| `GET /v1/search` | 按当前登录用户全局授权范围执行跨资产只读全文检索（`q` 多关键词、`kinds=credential,machine,website,system,cluster,repository,database,image`、`cluster`、`instance`、`limit` 默认 20 上限 100）。管理员可见全平台资产及平台与本人个人凭据；普通用户仅可见已获 `target grant` 授权目标关联的资产、本人个人凭据及绑定至授权目标的活跃凭据（且抹除 `owner_id`/`created_by` 管理字段，机器反查仅限本人可见机器）。绝不返回任何凭据 payload 明文；同时供 Agent 会话内的 `mcp_doops_inventory_search` 经反向通道与会话级临时令牌复验调用身份后使用。 |
 | `GET /v1/assets/workspace` | `view=directory` 的 `targets` 数组列出当前用户获授权、未归档的 Agent，包含 `cluster`、`instance` 和已上报的 `mode`、`kubernetes_available`；离线仍可查上次报告的身份。按 `cluster,instance` 查询工作区，返回台账直接关联及平台分配的资产元数据。管理员可用 `view=targets` 选择目标，再以 `view=manage` 和具体目标核对全台账分配状态。 |
 | `POST /v1/assets/workspace` | 平台管理员提交具体 `cluster,instance,kind,asset_id,assigned`。类型为 `machine`、`cluster` 或 `system`。逐资产分配和撤销与成功审计在同一事务提交。凭据使用仍由目标已有绑定决定。 |
 | `GET /v1/assets/machines` | `machines` 数组包含资产编号、规格、宿主、目标和版本。管理员用 `?batch_id=…` 查最近一次 CSV 确认的回执，以 `attempt_id` 指定历史回执。 |
@@ -50,7 +51,7 @@
 | `GET/POST /v1/assets/coverage` | `baseline_id=live` 预览当前台账，省略时读取最近冻结版本。`kind=machines/systems/all`、`status=covered/gap/all` 可筛选明细，`format=csv` 下载。`summary=1` 单独使用时仅返回看板摘要。管理员提交 `action=freeze` 与唯一 `baseline_id` 冻结，或以 `set_machine_active`、`machine_id`、`active`、`expected_revision` 调整机器服役状态。旧版本仍按读取者当前授权筛选。 |
 | `GET/POST /v1/assets/monitor` | 按来源 `cluster`、`instance` 读取对象或时间序列，支持 `cluster_id`、`namespace`、`type`、`asset_id`、`metric`、`origin`、`range` 等筛选，网卡、挂载点和 GPU 可用 `metric` 与 `device_id` 精确查询。外部指标 `ingest`、阈值规则保存 `rule` 与规则删除 `delete_rule`（删除规则同步将未恢复告警收口为 `reconfigured`）需要平台管理员；历史原生 `action=collect` 已退役并返回 `400 native_collect_removed`，在线目标采集统一走 `POST /v1/monitor/runs`（Skill-First 定时与手动巡检的物理量产物会自动桥接写入该时序并参与阈值判定）。见 [宿主采样、中心提交与页面验收](ASSET_MONITOR_DEVICES.md)。 |
 | `GET/POST /v1/monitor/schedules` | 读取、创建、更新、启停和删除 Skill-First 巡检计划。计划可按在线目标、指定目标或标签选择范围，绑定一个或多个 Skill，并配置输入参数、阈值、提示词或脚本命令。 |
-| `GET/POST /v1/monitor/runs` | 手动触发 Skill-First 巡检并查询运行历史。支持按计划、状态和目标筛选，运行详情通过 `GET /v1/monitor/runs/{run_id}` 读取检查项、证据、产物和跨次 diff。 |
+| `GET/POST /v1/monitor/runs` | 手动触发 Skill-First 巡检并查询运行历史。支持按计划、状态和目标筛选，运行详情通过 `GET /v1/monitor/runs/{run_id}` 读取检查项、证据、产物和跨次 diff。使用 `status=running`、`cluster` 和 `instance` 且不指定计划时，`active_version_ids` 列出该目标在当前 Gateway 进程中正在处理的手动版本任务 ID。读取这些任务详情会复核目标和仓库授权，返回 `target`、`repository_version` 和运行信息。仅在运行中提供这些交接字段，结束后按既有详情读取结果。 |
 | `GET /v1/monitor/metrics` | 查询 Skill 产出的结构化指标时序，支持 Skill、目标和时间范围筛选。 |
 | `GET /v1/plugins` | 任意已登录用户可读，返回当前场景包、8 个内置 L1 功能插件与可见 L2 声明式 Skill 插件（系统 L2 及调用者本人拥有的自定义 L2，附 `manifest` JSON 投影与 `manifest_error`）的生效状态与 Skill/MCP 依赖就绪度（`ready`/`disabled`/`missing`），支持 `ETag` 与 `If-None-Match` 返回 `304`。非管理员的 `stale_overrides` 恒为空。详见 [插件架构规范](design/PLUGIN_ARCHITECTURE_SPEC.md)。 |
 | `POST /v1/admin/plugins` | 仅平台管理员可写（挂 `auditAdminMutation`，审计落在 `action=admin`、`session=admin-plugins`）。严格 JSON 解码，必须携带 `expected_revision`（并发冲突返回 `409 plugin_revision_conflict` 及 `current_revision`），支持 `apply_scenario`、`set_plugin`（支持 L1 `doops.*` 与系统 L2 `skill.<slug>`，拒绝 Core ID 与自定义 Skill）、`clear_override`、`reset` 与 `dry_run: true` 预览差异（含受影响但继续运行的定时计划提示）。只控制控制台 UI 装配，不改写 Skill、MCP 或定时计划，也不阻断 CLI。 |

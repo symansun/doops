@@ -83,6 +83,7 @@ type GatewayAgent struct {
 	modelVersionID    string
 	deliveredModels   map[string]deliveredModelSlot
 	resourceSync      gatewayAgentResourceSync
+	onReverseRPC      func(*GatewayAgent, string, any, json.RawMessage)
 }
 
 type agentResourceSlot struct {
@@ -301,6 +302,14 @@ func (a *GatewayAgent) readLoop(lease, initialReadTimeout time.Duration) {
 					log.Printf("[gateway] agent notification queue failed: %s request_id=%d: %v", a.Key, requestID, err)
 					a.cancelPending(queue, true)
 				}
+			}
+		} else if method == gatewayInventorySearchMethod && a.onReverseRPC != nil {
+			var reverseReq struct {
+				ID     any             `json:"id"`
+				Params json.RawMessage `json:"params"`
+			}
+			if json.Unmarshal(data, &reverseReq) == nil && reverseReq.ID != nil {
+				go a.onReverseRPC(a, method, reverseReq.ID, reverseReq.Params)
 			}
 		}
 	}

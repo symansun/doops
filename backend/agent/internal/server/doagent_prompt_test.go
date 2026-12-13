@@ -59,7 +59,7 @@ func TestAgentPromptNotificationIncludesAssistantDeltaKind(t *testing.T) {
 				params, _ := req["params"].(map[string]interface{})
 				prompt, _ := params["prompt"].(string)
 				allowed, _ := params["allowedTools"].([]interface{})
-				if strings.Join(interfaceStringValues(allowed), ",") != "Read,glob,grep,Skill,Bash,mcp_doops_k8s_read,mcp_doops_kb_read" {
+				if strings.Join(interfaceStringValues(allowed), ",") != "Read,glob,grep,Skill,Bash,mcp_doops_inventory_search,mcp_doops_kb_read" {
 					t.Fatalf("ordinary prompt must expose the Auto diagnostic tool surface: %#v", params)
 				}
 				if params["responseMode"] != "stream" {

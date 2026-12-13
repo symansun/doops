@@ -716,7 +716,7 @@ func sensitivePluginAttrKey(key string) bool {
 // secrets, raw credential IDs, arbitrary details keys, or database hosts.
 func enrichDeclaredResourceAttributes(ctx context.Context, tx *sql.Tx, cluster, instance string, out *[]declaredAgentResource) error {
 	byRef := make(map[string]int, len(*out))
-	hasMachine, hasSystem := false, false
+	hasMachine, hasSystem, hasCredential := false, false, false
 	for i := range *out {
 		r := (*out)[i].resource
 		byRef[r.Ref] = i
@@ -725,6 +725,8 @@ func enrichDeclaredResourceAttributes(ctx context.Context, tx *sql.Tx, cluster, 
 			hasMachine = true
 		case "system":
 			hasSystem = true
+		case "credential":
+			hasCredential = true
 		}
 	}
 
@@ -906,6 +908,40 @@ func enrichDeclaredResourceAttributes(ctx context.Context, tx *sql.Tx, cluster, 
 					(*out)[idx].resource.Attributes = map[string]any{}
 				}
 				(*out)[idx].resource.Attributes["deployments"] = joined
+			}
+		}
+	}
+
+	// 4. Non-secret credential descriptions (remarks) for credentials declared on this target.
+	if hasCredential {
+		descByID := map[string]string{}
+		cdRows, err := tx.QueryContext(ctx, `SELECT id, COALESCE(description,'') FROM credentials WHERE state='active' AND COALESCE(description,'')<>''`)
+		if err != nil {
+			return err
+		}
+		defer cdRows.Close()
+		for cdRows.Next() {
+			var id, desc string
+			if err := cdRows.Scan(&id, &desc); err != nil {
+				return err
+			}
+			if safeManifestAttrValue(desc) {
+				descByID[id] = desc
+			}
+		}
+		if err := cdRows.Err(); err != nil {
+			return err
+		}
+		for i := range *out {
+			d := &(*out)[i]
+			if d.resource.Kind != "credential" || d.resource.State == "conflict" {
+				continue
+			}
+			if desc, ok := descByID[d.key]; ok && desc != "" {
+				if d.resource.Attributes == nil {
+					d.resource.Attributes = map[string]any{}
+				}
+				d.resource.Attributes["description"] = desc
 			}
 		}
 	}

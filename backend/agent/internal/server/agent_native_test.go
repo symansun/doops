@@ -49,15 +49,18 @@ func TestDoagentModeForPromptUsesOnlyNativeAskMode(t *testing.T) {
 
 func TestDoagentAllowedToolsUsesPermissionEngineForDiagnostics(t *testing.T) {
 	ordinary := doagentAllowedTools(false, "", true, "")
-	wantOrdinary := []string{"Read", "glob", "grep", "Skill", "Bash", "mcp_doops_k8s_read", "mcp_doops_kb_read"}
+	wantOrdinary := []string{"Read", "glob", "grep", "Skill", "Bash", "mcp_doops_inventory_search", "mcp_doops_kb_read"}
 	if !reflect.DeepEqual(ordinary, wantOrdinary) {
 		t.Fatalf("ordinary prompt tool directory = %#v, want %#v", ordinary, wantOrdinary)
 	}
 
 	apply := doagentAllowedTools(true, "", true, "")
-	wantApply := []string{"Read", "glob", "grep", "Skill", "Bash", "mcp_doops_k8s_read", "mcp_doops_kb_read", "mcp_doops_helm"}
+	wantApply := []string{"Read", "glob", "grep", "Skill", "Bash", "mcp_doops_inventory_search", "mcp_doops_kb_read", "mcp_doops_helm"}
 	if !reflect.DeepEqual(apply, wantApply) {
 		t.Fatalf("apply prompt tool directory = %#v, want %#v", apply, wantApply)
+	}
+	if sliceContainsString(ordinary, "mcp_doops_k8s_read") || sliceContainsString(apply, "mcp_doops_k8s_read") {
+		t.Fatalf("retired mcp_doops_k8s_read must not be exposed: ordinary=%#v apply=%#v", ordinary, apply)
 	}
 	if sliceContainsString(doagentAllowedTools(true, "", false, ""), "mcp_doops_helm") {
 		t.Fatal("unavailable Kubernetes target still exposes Helm mutation")

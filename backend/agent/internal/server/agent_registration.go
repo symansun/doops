@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -25,6 +26,8 @@ type AgentRegistrationHandler struct {
 	acknowledge           func(*GatewayAgent) error
 	// onRegistered runs after an Agent is registered, outside the read loop.
 	onRegistered func(*GatewayAgent)
+	// onReverseRPC handles Agent-initiated read-only control-plane callbacks.
+	onReverseRPC func(*GatewayAgent, string, any, json.RawMessage)
 }
 
 func NewAgentRegistrationHandler(
@@ -107,6 +110,7 @@ func (h *AgentRegistrationHandler) ServeHTTP(w http.ResponseWriter, r *http.Requ
 		conn,
 		h.messageBudget,
 	)
+	session.onReverseRPC = h.onReverseRPC
 	initialReadTimeout := h.lease
 	if h.heartbeatTimeout > initialReadTimeout {
 		initialReadTimeout = h.heartbeatTimeout

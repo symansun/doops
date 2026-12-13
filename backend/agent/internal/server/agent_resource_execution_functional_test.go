@@ -243,7 +243,7 @@ func TestManifestExecutionTurnsAndAudit(t *testing.T) {
 	finishManifestTestCall(t, client, 13)
 	second := <-turns
 	version := fmt.Sprintf("目标清单版本 %d", old.Revision)
-	if second.Session != first.Session || !strings.Contains(second.Prompt, version) || !strings.Contains(second.System, version) || !slices.Contains(second.Tools, "mcp_doops_k8s_read") || strings.Contains(second.System, "可能过期") {
+	if second.Session != first.Session || !strings.Contains(second.Prompt, version) || !strings.Contains(second.System, version) || !strings.Contains(second.System, "Kubernetes 可用集群：true") || !slices.Contains(second.Tools, "mcp_doops_inventory_search") || slices.Contains(second.Tools, "mcp_doops_k8s_read") || strings.Contains(second.System, "可能过期") {
 		t.Fatalf("confirmed turn: %+v", second)
 	}
 	checkManifestAudit(t, f, user, session, ActionAsk, "success", old.Revision, siteRef)
@@ -282,7 +282,7 @@ func TestManifestExecutionTurnsAndAudit(t *testing.T) {
 	finishManifestTestCall(t, client, 15)
 	third := <-turns
 	version = fmt.Sprintf("目标清单版本 %d", newManifest.Revision)
-	if third.Session != first.Session || !strings.Contains(third.Prompt, version) || !strings.Contains(third.Prompt, "可能过期") || !strings.Contains(third.System, "可能过期") || slices.Contains(third.Tools, "mcp_doops_k8s_read") || !slices.Contains(third.Tools, "Bash") {
+	if third.Session != first.Session || !strings.Contains(third.Prompt, version) || !strings.Contains(third.Prompt, "可能过期") || !strings.Contains(third.System, "可能过期") || !strings.Contains(third.System, "Kubernetes 可用集群：false") || slices.Contains(third.Tools, "mcp_doops_k8s_read") || !slices.Contains(third.Tools, "Bash") {
 		t.Fatalf("stale/conflicting cluster turn: %+v", third)
 	}
 	checkManifestAudit(t, f, user, session, ActionAsk, "success", newManifest.Revision, "cluster/cluster-id")
@@ -318,7 +318,7 @@ func TestManifestExecutionTurnsAndAudit(t *testing.T) {
 		lifecycleSend(t, client, 16, "doops_agent_prompt", session, map[string]any{"instruction": "重新核对 cluster/cluster-id"})
 		finishManifestTestCall(t, client, 16)
 		turn := <-turns
-		if slices.Contains(turn.Tools, "mcp_doops_k8s_read") || !strings.Contains(turn.Prompt, fmt.Sprintf("目标清单版本 %d", m.Revision)) {
+		if slices.Contains(turn.Tools, "mcp_doops_k8s_read") || !strings.Contains(turn.System, "Kubernetes 可用集群：false") || !strings.Contains(turn.Prompt, fmt.Sprintf("目标清单版本 %d", m.Revision)) {
 			t.Fatalf("%s ask tools/facts: %+v", state, turn)
 		}
 		checkManifestAudit(t, f, user, session, ActionAsk, "success", m.Revision, "cluster/cluster-id")

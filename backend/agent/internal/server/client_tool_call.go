@@ -827,6 +827,11 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		}
 		return nil
 	}
+	if params.Name == "doops_agent_prompt" && h.hub != nil {
+		searchToken := registerInventorySearchSession(auth, agent.Key, relayTimeout+5*time.Minute)
+		defer unregisterInventorySearchSession(searchToken)
+		params.SearchToken = searchToken
+	}
 	// 断线续接: with a client execution_id the relay survives a tunnel drop and
 	// is re-sent to the reconnected Agent under the same execution ID, so the
 	// command runs once and the terminal state comes back.

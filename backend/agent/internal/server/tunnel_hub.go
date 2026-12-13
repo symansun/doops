@@ -213,6 +213,7 @@ func NewGatewayHubRuntime(store GatewayRuntimeStore, opts GatewayHubOptions) *Ga
 		go hub.runAgentResourceSync(agent)
 		go hub.reconcileAgentBoundSkills(agent)
 	}
+	hub.registration.onReverseRPC = makeGatewayReverseRPCHandler(hub)
 	edge, err := NewEdgeRegistry(store)
 	if err != nil {
 		panic(err)
@@ -274,6 +275,7 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/assets/coverage", h.HandleAssetCoverage)
 	mux.HandleFunc("/v1/assets/monitor", h.HandleAssetMonitor)
 	mux.HandleFunc("/v1/assets/target-manifest", h.HandleTargetManifest)
+	mux.HandleFunc("/v1/search", newInventorySearchHandler(h).Handle)
 	mux.HandleFunc("/v1/audit", h.HandleAudit)
 	mux.HandleFunc("/v1/background-tasks", h.HandleBackgroundTasks)
 	mux.HandleFunc("/v1/background-tasks/", h.HandleBackgroundTask)

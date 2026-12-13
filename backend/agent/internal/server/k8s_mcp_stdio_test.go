@@ -28,7 +28,7 @@ func TestK8SMCPStdioExposesBoundedDomainTools(t *testing.T) {
 	result, _ := response["result"].(map[string]interface{})
 	tools, _ := result["tools"].([]interface{})
 	if len(tools) != 3 {
-		t.Fatalf("expected read, helm and kb tools, got %#v", tools)
+		t.Fatalf("expected inventory_search, helm and kb tools, got %#v", tools)
 	}
 	names := make([]string, 0, len(tools))
 	for _, value := range tools {
@@ -40,9 +40,11 @@ func TestK8SMCPStdioExposesBoundedDomainTools(t *testing.T) {
 		expectedRequired := "operation"
 		if name == "helm" {
 			expectedRequired = "operation,release,namespace"
+		} else if name == "inventory_search" {
+			expectedRequired = ""
 		}
 		if strings.Join(interfaceStrings(required), ",") != expectedRequired {
-			t.Fatalf("unexpected required fields: %#v", required)
+			t.Fatalf("unexpected required fields for %s: %#v", name, required)
 		}
 		properties, _ := schema["properties"].(map[string]interface{})
 		if _, exists := properties["confirm"]; exists {
@@ -51,19 +53,14 @@ func TestK8SMCPStdioExposesBoundedDomainTools(t *testing.T) {
 		if _, exists := properties["session_id"]; exists {
 			t.Fatalf("runtime-bound session leaked into model-visible schema: %#v", properties)
 		}
-		if name == "k8s_read" {
-			oneOf, _ := schema["oneOf"].([]interface{})
-			if len(oneOf) != 6 { // get, top, describe, logs/rollout-status, events/helm-list, helm release reads
-				t.Fatalf("k8s operation conditional schema missing: %#v", schema)
+		if name == "inventory_search" {
+			if _, exists := properties["user_id"]; exists {
+				t.Fatalf("server-bound user_id must not be exposed in inventory_search schema: %#v", properties)
 			}
-			resource, _ := properties["resource"].(map[string]interface{})
-			description, _ := resource["description"].(string)
-			if !strings.Contains(description, "Required for logs") || !strings.Contains(description, "omit for namespace-wide events") || !strings.Contains(description, "kind/name") {
-				t.Fatalf("k8s resource contract missing: %#v", resource)
-			}
-			kind, _ := properties["kind"].(map[string]interface{})
-			if !strings.Contains(kind["description"].(string), "Required for get, top and describe") {
-				t.Fatalf("k8s kind contract missing: %#v", kind)
+			for _, field := range []string{"query", "kinds", "cluster", "instance", "limit"} {
+				if _, exists := properties[field]; !exists {
+					t.Fatalf("inventory_search schema missing %q: %#v", field, properties)
+				}
 			}
 		}
 		if name == "helm" {
@@ -96,7 +93,7 @@ func TestK8SMCPStdioExposesBoundedDomainTools(t *testing.T) {
 			}
 		}
 	}
-	if strings.Join(names, ",") != "k8s_read,helm,kb_read" {
+	if strings.Join(names, ",") != "inventory_search,helm,kb_read" {
 		t.Fatalf("unexpected tools: %#v", names)
 	}
 }
@@ -118,7 +115,7 @@ func TestK8SMCPStdioHidesKubernetesToolsWhenAPIUnavailable(t *testing.T) {
 		tool, _ := value.(map[string]interface{})
 		names = append(names, tool["name"].(string))
 	}
-	if strings.Join(names, ",") != "kb_read" {
+	if strings.Join(names, ",") != "inventory_search,kb_read" {
 		t.Fatalf("unavailable Kubernetes target exposed Kubernetes tools: %#v", names)
 	}
 }
@@ -129,7 +126,6 @@ func TestK8SMCPStdioRejectsKubernetesToolsWhenAPIUnavailable(t *testing.T) {
 		name      string
 		arguments string
 	}{
-		{name: "k8s_read", arguments: `{"operation":"get","kind":"pod","resource":"app"}`},
 		{name: "helm", arguments: `{"operation":"uninstall","release":"app","namespace":"apps"}`},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -264,9 +260,9 @@ func TestK8SMCPStdioRejectsRemovedK8sMutationTool(t *testing.T) {
 	}
 }
 
-func TestK8SMCPStdioReadToolRejectsMutation(t *testing.T) {
+func TestK8SMCPStdioRetiredK8SReadToolRejected(t *testing.T) {
 	input := strings.NewReader(
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"k8s_read","arguments":{"operation":"rollout-restart","resource":"deployment/app"}}}` + "\n",
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"k8s_read","arguments":{"operation":"get","kind":"pods"}}}` + "\n",
 	)
 	var output bytes.Buffer
 	if err := runK8SMCPStdioContext(
@@ -277,79 +273,8 @@ func TestK8SMCPStdioReadToolRejectsMutation(t *testing.T) {
 	); err != nil {
 		t.Fatalf("run MCP server: %v", err)
 	}
-	if !strings.Contains(output.String(), "read tool requires a read-only operation") ||
-		!strings.Contains(output.String(), "allowed operations: get, describe") {
-		t.Fatalf("read tool accepted mutation or hid the allowed operations: %s", output.String())
-	}
-}
-
-func TestK8SMCPStdioK8SExecutionFailureIsToolError(t *testing.T) {
-	bin := t.TempDir()
-	writeK8SMCPExecutable(t, bin, "kubectl", `#!/bin/sh
-printf 'password=stdio-k8s-canary\n' >&2
-exit 7
-`)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-
-	input := strings.NewReader(
-		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"k8s_read","arguments":{"operation":"get","kind":"pods"}}}` + "\n",
-	)
-	var output bytes.Buffer
-	if err := runK8SMCPStdioContext(
-		t.Context(),
-		input,
-		&output,
-		func() (string, error) { return "stdio-k8s", nil },
-	); err != nil {
-		t.Fatalf("run MCP server: %v", err)
-	}
-	response := decodeK8SMCPResponse(t, output.Bytes())
-	if _, exists := response["error"]; exists {
-		t.Fatalf("execution failure used JSON-RPC error: %#v", response)
-	}
-	result, _ := response["result"].(map[string]interface{})
-	if result["isError"] != true {
-		t.Fatalf("execution failure did not set result.isError: %#v", response)
-	}
-	content, _ := result["content"].([]interface{})
-	text := content[0].(map[string]interface{})["text"].(string)
-	if text != "kubectl get pods failed: exit status 7" {
-		t.Fatalf("unexpected stable execution error: %q", text)
-	}
-	if strings.Contains(output.String(), "stdio-k8s-canary") {
-		t.Fatalf("execution error leaked secret output: %s", output.String())
-	}
-}
-
-func TestK8SMCPStdioReadExpectedMissReturnsStructuredNonError(t *testing.T) {
-	bin := t.TempDir()
-	writeK8SMCPExecutable(t, bin, "kubectl", `#!/bin/sh
-printf 'Error from server (NotFound): pods "missing-pod" not found\n' >&2
-exit 1
-`)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("DOOPS_TARGET_KUBERNETES", "true")
-
-	input := strings.NewReader(
-		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"k8s_read","arguments":{"operation":"get","kind":"pods","name":"missing-pod","namespace":"default"}}}` + "\n",
-	)
-	var output bytes.Buffer
-	if err := runK8SMCPStdioContext(
-		t.Context(),
-		input,
-		&output,
-		func() (string, error) { return "stdio-k8s-miss", nil },
-	); err != nil {
-		t.Fatalf("run MCP server: %v", err)
-	}
-	response := decodeK8SMCPResponse(t, output.Bytes())
-	result, _ := response["result"].(map[string]interface{})
-	if result["isError"] != false {
-		t.Fatalf("expected NotFound on k8s_read not to raise mcp_tool_error, got %#v", response)
-	}
-	sc, _ := result["structuredContent"].(map[string]interface{})
-	if sc["found"] != false || sc["reason"] != "resource_not_found" {
-		t.Fatalf("expected structured resource_not_found, got %#v", sc)
+	if !strings.Contains(output.String(), "unknown tool") {
+		t.Fatalf("retired k8s_read tool was not rejected: %s", output.String())
 	}
 }
 
@@ -426,11 +351,7 @@ exit 9
 }
 
 func TestK8SMCPStdioReadInterruptionReturnsMachineCode(t *testing.T) {
-	bin := t.TempDir()
-	writeK8SMCPExecutable(t, bin, "kubectl", `#!/bin/sh
-sleep 10
-`)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv(envInventorySearchSock, filepath.Join(t.TempDir(), "search.sock"))
 	for _, code := range []string{"tool_cancelled", "tool_timeout"} {
 		t.Run(code, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
@@ -439,7 +360,7 @@ sleep 10
 				ctx, cancel = context.WithTimeout(t.Context(), 0)
 				defer cancel()
 			}
-			input := strings.NewReader(`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"k8s_read","arguments":{"operation":"get","kind":"pods"}}}` + "\n")
+			input := strings.NewReader(`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"inventory_search","arguments":{"query":"app"}}}` + "\n")
 			var output bytes.Buffer
 			if err := runK8SMCPStdioContext(ctx, input, &output, func() (string, error) { return "stdio-cancel", nil }); err != nil {
 				t.Fatal(err)

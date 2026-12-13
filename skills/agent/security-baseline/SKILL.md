@@ -18,7 +18,8 @@ conflicts: []
 
 ## 检查边界
 
-- Kubernetes 查询统一使用 `mcp_doops_k8s_read` 或本 Skill 的只读巡检脚本。
+- Kubernetes 查询统一使用开源只读 `mcp_k8s_*`、本 Skill 的只读巡检脚本或只读 `kubectl`（禁止导出 Secret 明文）；查找当前用户授权范围内的集群、镜像、业务系统或凭据元数据时先调用 `mcp_doops_inventory_search`。
+- 边界分工：本 Skill 专注 Kubernetes 集群安全基线、Pod Security、镜像供应链（Trivy/SBOM/SLSA）与策略引擎（OPA/Gatekeeper/Kyverno）；网站外部暴露面与低速授权安全评估走 `dosecurity` Skill。
 - 只读取 Namespace 标签、Pod/工作负载安全上下文、策略对象和工具版本。
 - 不读取 Secret、ServiceAccount token、ConfigMap 值、环境变量值、kubeconfig 或本地凭据。
 - 本 Skill 不直接执行 `kubectl apply/delete/patch/exec`、Helm 变更、镜像推送、签名、

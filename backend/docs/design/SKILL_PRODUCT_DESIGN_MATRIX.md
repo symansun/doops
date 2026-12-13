@@ -52,7 +52,7 @@ DoOps 不把 Skill 当作散落脚本，而是按「内核通用能力 vs 外部
 - **产品定位与用户**：集群管理员的定期基线体检与容量审计工作台，与 L1 `doops.k8s`（实时对象操作）形成「日常操作 + 定时体检/趋势/管理报告」闭环。
 - **挂载位与场景**：Sidebar(`order: 15`) + Target Tab(`order: 15`, 仅 `kubernetes` 目标显示) + Home Widget(`k8s_nodes_total` / `node_bad` / `pod_bad` / `pod_pending`)；场景：`ai-compute-cluster`、`app-delivery-web`、`all-in-one`。
 - **视图流水线**：`kpi_grid`（节点总数 / 异常节点 / Pod 总数 / 异常 Pod / Warning 事件 / 有用量 Pod 数）→ `resource_table`（`pod_usage`：命名空间、Pod 名称、CPU m、内存 Bytes，点击行带入排查）→ `checks_table`（Node 压力 / 控制器副本 / PVC 绑定 / Warning 事件）→ `trend_series`（24h 节点与 Pod 异常趋势）→ `artifact_viewer`。
-- **操作台与终端联动**：`k8s-triage`（`check`，`k8s`：调用 `mcp_doops_k8s_read` 深入核查异常 Pod 日志与事件）、`k8s-remediate-plan`（`plan`，`k8s`：生成副本扩容、资源限额或驱逐修复方案并联动终端）。
+- **操作台与终端联动**：`k8s-triage`（`check`，`k8s`：调用开源只读 `mcp_k8s_*` 与只读 `kubectl` 深入核查异常 Pod 日志与事件）、`k8s-remediate-plan`（`plan`，`k8s`：生成副本扩容、资源限额或驱逐修复方案并联动终端）。
 
 ### 2.4 `host-security` — 主机安全与合规治理（L2+ 升级）
 - **产品定位与用户**：安全运维管理员的一站式主机内生安全基线工作台（挖矿木马、违规代理、SSH 配置加固、待更新安全补丁）。
@@ -137,7 +137,7 @@ DoOps 不把 Skill 当作散落脚本，而是按「内核通用能力 vs 外部
 
 | Agent Skill | 所属交互承载形态 | 产品定位与核心工作流 | 权限 / 凭据 / 终端联动边界 |
 |---|---|---|---|
-| **`k8s`** | L1 专属面板 `doops.k8s` + `inspect-k8s-cluster` 伴生 | 集群工作负载查看、日志/事件排查、Helm 发布/回滚/卸载（`mcp_doops_k8s_read` + `mcp_doops_helm`） | K8s API 不可用时两个工具均隐藏；旧会话直接调用返回 `kubernetes_unavailable` 且不启动执行；变更以 `mcp_doops_helm` 签证回执为权威证据 |
+| **`k8s`** | L1 专属面板 `doops.k8s` + `inspect-k8s-cluster` 伴生 | 集群工作负载查看、日志/事件排查、Helm 发布/回滚/卸载（开源只读 `mcp_k8s_*` + 聚合脚本/原生 `kubectl`/`helm` + `mcp_doops_helm`） | K8s API 不可用时 `mcp_k8s_*` 与 `mcp_doops_helm` 均隐藏；旧版 `mcp_doops_k8s_read` 已退役；变更以 `mcp_doops_helm` 签证回执为权威证据 |
 | **`dosql`** | L1 专属面板 `doops.database` + `inspect-database` 伴生 | 表数据浏览、SQL 门禁预检（`lint`）、Schema 结构治理/版本漂移/只读 `status`（`SQL-08`）与受控迁移（`mcp_dosql_read` / `mcp_dosql_exec`） | 强制 Gateway 托管 `database` 凭据，零明文连接串；静态历史样本已脱敏清零 |
 | **`doweb`** | L1 专属面板 `doops.website` + `inspect-app-web` 伴生 | 声明式 SiteSpec 管理、`nginx -t` 预检、受控重载、健康验收与快照回滚（`mcp_doops_web_read` / `mcp_doops_web`） | 严禁明文 SSH；变更以 `mcp_doops_web` 签证回执为权威证据 |
 | **`image-build`** | L1 专属面板 `doops.image` + `doops.delivery` | 多语言 Dockerfile 规范核验、BuildKit (`buildctl`) OCI 镜像构建与 Harbor/Registry 同步 | 仅构建/同步明确授权目标，凭据走 `imagePull` 托管通道 |

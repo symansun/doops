@@ -75,6 +75,9 @@ func toolCallParamsFor(a *GatewayAgent, params api.ToolCallParams, timeout time.
 	if len(params.TargetManifest) != 0 {
 		callParams["target_manifest"] = params.TargetManifest
 	}
+	if params.SearchToken != "" {
+		callParams["search_token"] = params.SearchToken
+	}
 	if a != nil && a.ToolDeadline && timeout > 0 {
 		callParams["timeout_ms"] = timeout.Milliseconds()
 	}

@@ -47,6 +47,7 @@ calls execute directly in-process through the unified Go `internal/dosql` engine
 
 ## Standard Playbook for AI Agents
 
+0. **Locate database & credential metadata first**: when the user names a business system, database, or credential remark without giving an exact `credential_ref`, call `mcp_doops_inventory_search` (scoped strictly to the current user's authorized targets, zero plaintext secrets) to confirm the exact database metadata and bound credential resource name before running DoSql tools.
 1. **Before writing DDL or DML**: call `mcp_dosql_read operation=inspect` (returns MySQL/PG tables, columns, indexes, and foreign keys) and `operation=versions` / `status` to know live table structure, current version, and pending migrations.
 2. **Validate with Policy-as-Code**: run `operation=lint` before executing mutations; fix `error` findings (e.g. missing `WHERE` clause—keywords inside string literals or comments do not bypass checks) rather than overriding them unless the operator provides an explicit audit reason. Policy is enforced on both `apply` and `migrate`.
 3. **Prefer safe execution primitives**:

@@ -272,7 +272,7 @@ func mcpServerSupportsTargetMode(declared []string, targetMode string) bool {
 }
 
 func effectiveDoagentPermissions() map[string]any {
-	allow := []string{"mcp_doops_k8s_read", "mcp_dosql_read"}
+	allow := []string{"mcp_doops_inventory_search", "mcp_doops_kb_read", "mcp_dosql_read"}
 	allow = append(allow, k8sExternalMCPRuntimeToolNames()...)
 	allow = append(allow, customSyncedMCPAllowedTools()...)
 	return map[string]any{

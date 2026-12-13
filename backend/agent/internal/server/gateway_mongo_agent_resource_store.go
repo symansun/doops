@@ -857,16 +857,20 @@ func (s *MongoGatewayStore) declaredAgentResourcesMongo(ctx context.Context, clu
 			if scope.Cluster != cluster || scope.Instance != instance {
 				continue
 			}
+			credRes := targetManifestResource{
+				Kind:           "credential",
+				Name:           cred.Name,
+				CredentialType: cred.Type,
+			}
+			if safeManifestAttrValue(cred.Description) {
+				credRes.Attributes = map[string]any{"description": cred.Description}
+			}
 			entries = append(entries, mongoDeclaredSortEntry{
 				rawID: cred.Name,
 				use:   string(scope.Use),
 				item: declaredAgentResource{
-					key: cred.ID,
-					resource: targetManifestResource{
-						Kind:           "credential",
-						Name:           cred.Name,
-						CredentialType: cred.Type,
-					},
+					key:      cred.ID,
+					resource: credRes,
 				},
 			})
 		}
@@ -928,6 +932,7 @@ func (s *MongoGatewayStore) declaredAgentResourcesMongo(ctx context.Context, clu
 					prev.resource.Reason = "目标绑定了多个同名凭据，请核对授权"
 					prev.resource.CredentialType = ""
 					prev.resource.Uses = nil
+					prev.resource.Attributes = nil
 				} else if prev.resource.State != "conflict" && !slices.Contains(prev.resource.Uses, use) {
 					prev.resource.Uses = append(prev.resource.Uses, use)
 				}

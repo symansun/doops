@@ -33,32 +33,19 @@ conflicts: []
 - `release-status` 调用 `helm history --max 5`，返回最新修订 `current` 与最多四条 `previous`，字段为 revision、status、chart、updated。输出省略 values、manifest、notes 和可能回显模板内容的 description。
 - 每步通过固定的 `/app/doops-shell --argv` 执行。退出 0 表示读取完成，结合 JSON 判断运行状态。任一步读取失败即停止，stdout 无部分结果，stderr 保留脱敏原因并返回非零状态。遇到 `blocked_command` 时向上层报告规则和提示，结束本次诊断。
 
-## 读状态：开源只读 K8s MCP（`mcp_k8s_*`，首选结构化入口）与兼容 `mcp_doops_k8s_read`
+## 读状态：开源只读 K8s MCP（`mcp_k8s_*`，唯一结构化只读入口）与只读 `kubectl`/`helm`
 
-当目标会话提供 `mcp_k8s_*`（由开源 Red Hat `containers/kubernetes-mcp-server` 以 `read_only=true` + 禁读 `Secret`/`ServiceAccount` 提供）时，优先直接调用其专用只读工具：
+当目标会话提供 `mcp_k8s_*`（由开源 Red Hat `containers/kubernetes-mcp-server` 以 `read_only=true` + 禁读 `Secret`/`TokenRequest` 提供）时，直接调用其专用只读工具：
 - Pod 与日志：`mcp_k8s_pods_list`、`mcp_k8s_pods_list_in_namespace`、`mcp_k8s_pods_get`、`mcp_k8s_pods_log`、`mcp_k8s_pods_top`
 - 节点、事件与任意资源/CRD：`mcp_k8s_nodes_top`、`mcp_k8s_nodes_stats_summary`、`mcp_k8s_events_list`、`mcp_k8s_namespaces_list`、`mcp_k8s_resources_list`、`mcp_k8s_resources_get`
 - Helm 列表：`mcp_k8s_helm_list`
 
-如需 `configmap-keys`、`helm-values`（仅键路径）或在旧版 Agent 上兼容只读，可使用 `mcp_doops_k8s_read`：
+当需要查看 Helm 修订历史/状态、Chart values 键结构或 ConfigMap 键名（不含值）时，使用受审计 `Bash` 只读命令：
+- Helm 历史与状态：`/app/skills/k8s/scripts/release-status -n <ns> <release>`，或 `helm history <release> -n <ns> --max 10`、`helm status <release> -n <ns>`
+- ConfigMap 仅查看键名（禁止输出敏感值）：`kubectl get cm <name> -n <ns> -o jsonpath='{range .data}{@key}{"\n"}{end}'` 或 `kubectl describe cm <name> -n <ns>`（不含机密字段时）
+- 跨集群/跨目标检索已知集群、业务系统部署或受管凭据名：先调用 `mcp_doops_inventory_search`（严禁导出 Secret 明文值）
 
-| 操作 | 必填 | 例子 |
-|---|---|---|
-| `get` | `kind` | `kind=pods namespace=apps output=wide`；单个对象加 `name`；`selector=app=api`；`all_namespaces=true`；`output=json`；简单字段提取才用 `output=jsonpath={.items[*].metadata.name}` |
-| `describe` | `kind`、`name` | `kind=deployment name=api namespace=apps` |
-| `logs` | `resource` | `resource=deployment/api namespace=apps tail=200`；崩溃前日志加 `previous=true`；`since=10m` |
-| `events` | — | 整个 namespace 省略 `resource`；只看一个对象用 `resource=pod/<name>` |
-| `top` | `kind` | `kind=pods namespace=apps` |
-| `rollout-status` | `resource` | `resource=deployment/api namespace=apps` |
-| `helm-history` / `helm-status` | `name`、`namespace` | `name=<release>`；可读 history 记录回滚目标。status 只给修订、状态和时间，不给 values/manifest/notes |
-| `helm-list` | — | `namespace=<ns>` 或 `all_namespaces=true` |
-| `helm-values` | `name`、`namespace` | 只返回 key 路径，看 chart 支持哪些配置 |
-| `configmap-keys` | — | `namespace=apps` 或 `all_namespaces=true`；可加 `name`、`selector`。只返回 ConfigMap 的键名，不返回值；不要对 ConfigMap 用 `describe` 或 `output=json` |
-
-namespaced 资源显式带 `namespace`，授权的跨 namespace 查询用 `all_namespaces=true`（与 `namespace` 互斥，不要同时传）；
-`nodes` 这类集群级资源不带虚假 namespace。kind 用 kubectl 小写名。
-**`output` 规范**：筛选异常 Pod/状态列表时优先用 `output=wide` 或 `output=json`（避免在 `output=jsonpath=...` 中手写 `[?(!=...)]`、`range` 嵌套引号等易报错表达式，`jsonpath` 仅用于提取简单确定字段路径）。
-Secret、ServiceAccount 不开放读取。
+namespaced 资源显式带 `namespace`；`nodes` 这类集群级资源不带虚假 namespace。Secret 明文、TokenRequest 与原始 kubeconfig 严禁读取或输出。
 
 ## 常见故障只读排查顺序
 

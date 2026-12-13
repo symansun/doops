@@ -62,6 +62,8 @@ doops credential list --target <target> --view managed
 - `managed` 视图只返回 resource metadata，不加载 target binding 详情。
 - target 视图不返回 owner、creator 或 payload 等管理/秘密字段。
 - 未授权详情使用 404，避免泄露资源是否存在。
+- AI 与控制台统一全局只读检索（`GET /v1/search` 与 Agent 会话内 `mcp_doops_inventory_search`）严格复用同一套用户身份和 target 授权过滤：普通用户只能检索本人个人凭据以及绑定到自己已获授权目标的活跃凭据元数据（名称、类型、备注 `description`、用途、绑定目标与当前用户可见机器反查），不返回 `owner_id`/`created_by`，且整个检索链路不触碰密文表或返回任何明文；在多人共享同一 Agent 的场景下，Gateway 为每次 AI 请求签发单次会话绑定令牌，并在反向通道回调时实时复验用户令牌与 target 归属，会话结束后立即注销，避免跨会话串权。
+- 单个目标的工作区资产投影（`target.json`）同步投影绑定凭据的非敏感 `description` 备注（冲突条目自动清除），便于 AI 在目标上下文内快速辨认凭据用途而不暴露任何秘密。
 
 ## Web 控制台管理
 
