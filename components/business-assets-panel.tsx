@@ -546,25 +546,15 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                             详情
                           </Button>
                           {primary && onOpenWebsite && (
-                            <>
-                              <Button
-                                size="sm"
-                                variant="primary"
-                                disabled={!onlineTarget}
-                                title={!onlineTarget ? "绑定的 Agent 未在线" : `前往 ${primary.cluster}/${primary.instance} 站点运维`}
-                                onClick={() => onlineTarget && onOpenWebsite(s, primary, onlineTarget, "website")}
-                              >
-                                运维
-                              </Button>
-                              <Button
-                                size="sm"
-                                disabled={!onlineTarget}
-                                title={!onlineTarget ? "绑定的 Agent 未在线" : buildBusinessWebsitePrompt(s, primary)}
-                                onClick={() => onlineTarget && onOpenWebsite(s, primary, onlineTarget, "ask")}
-                              >
-                                AI 排查
-                              </Button>
-                            </>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={!onlineTarget}
+                              title={!onlineTarget ? "绑定的 Agent 未在线" : buildBusinessWebsitePrompt(s, primary)}
+                              onClick={() => onlineTarget && onOpenWebsite(s, primary, onlineTarget, "ask")}
+                            >
+                              AI 排查
+                            </Button>
                           )}
                         </Inline>
                       </TableCell>
@@ -679,14 +669,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                               <Inline gap={1} className="justify-end">
                                 <Button
                                   size="sm"
-                                  variant="primary"
-                                  disabled={!onlineTarget}
-                                  onClick={() => onlineTarget && onOpenWebsite(detailSystem, w, onlineTarget, "website")}
-                                >
-                                  站点运维
-                                </Button>
-                                <Button
-                                  size="sm"
+                                  variant="secondary"
                                   disabled={!onlineTarget}
                                   onClick={() => onlineTarget && onOpenWebsite(detailSystem, w, onlineTarget, "ask")}
                                 >
@@ -930,7 +913,7 @@ function SystemForm({
       <div className="space-y-2">
         <h4 className="text-sm font-semibold">关联网站入口</h4>
         <p className="text-xs text-muted-foreground">
-          填写站点域名与路径；绑定受管 Agent 后，可在列表中一键跳转 DoWeb 站点运维或 AI 排查。
+          填写站点域名与路径；绑定受管 Agent 后，可在列表中自动探活并一键 AI 排查。
         </p>
         {websiteRows.map(({ id, initial: w }, index) => {
           const binding = w.cluster && w.instance ? sourceKey(w.cluster, w.instance) : ""
