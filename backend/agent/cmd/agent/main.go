@@ -157,6 +157,7 @@ func main() {
 
 	log.Printf("🚦 health endpoints: /health/live (always 200), /health/ready (200 when tunnel connected)")
 	gw.SetupGitHandler()
+	startTunnelPreviewSupervisor(context.Background())
 
 	bindHost := strings.TrimSpace(*listen)
 	listenAddr := net.JoinHostPort(bindHost, *port)

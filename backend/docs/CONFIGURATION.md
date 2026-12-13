@@ -205,6 +205,13 @@
 | `DOSQL_NODE` | 空 | 仅在回落外部 Node 脚本驱动模式时指定 Node 路径（现行默认走原生 Go 引擎）。 |
 | `DOSQL_SCRIPT` | 空 | 仅在回落外部 Node 脚本驱动模式时指定 DoSql 脚本路径。 |
 | `KUBECTL` | `kubectl` | 覆盖 DoSql / Agent 调用 `kubectl` 的二进制路径。 |
+| `DOOPS_TUNNEL_GATEWAY_URL` | 空 | 统一 `tunnel-gateway` 控制面地址（如 `http://tunnel-gateway.doops.svc.cluster.local:8095`），启用后支持 L7 在线端口预览与 L4 SNI 边缘路由管理。 |
+| `DOOPS_TUNNEL_GATEWAY_SECRET` | 空 | DoOps Gateway 访问 `tunnel-gateway` 控制面的共享密钥（仅服务端使用，绝不返回客户端）。 |
+| `DOOPS_TUNNEL_AGENT_TOKEN` | 空 | Agent 侧启动托管 `tunnel-agent` 进程时使用的签发 JWT（启动后立即从父进程环境擦除，仅传递给 `tunnel-agent`）。 |
+| `DOOPS_TUNNEL_AGENT_BIN` | `/usr/local/bin/tunnel-agent` | Agent 侧 `tunnel-agent` 二进制路径覆盖。 |
+| `DOOPS_TUNNEL_BACKEND_ALLOW` | 空 | 可选 `host:port` / `CIDR:port` 白名单；设置后 `tunnel-agent` 以 allowlist/edge 模式运行，否则默认 loopback-only 模式。 |
+| `DOOPS_TUNNEL_STATIC_PORTS` | 空 | 可选逗号分隔的静态端口列表，随自动发现端口一并上报给 `tunnel-gateway`。 |
+| `DOOPS_TUNNEL_RESERVE_PORTS` | 空 | 可选额外封禁的环回保留端口列表（默认始终封禁 `42222`）。 |
 
 ### 3.6 容器入口与旧版可选开关（`sandbox-entrypoint.sh` / `agent-entrypoint.sh`）
 

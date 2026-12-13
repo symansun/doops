@@ -1,12 +1,14 @@
 "use client"
 
-import { Globe2, Send, Square } from "lucide-react"
-import { useRef, useState } from "react"
+import { ExternalLink, Globe2, Plug, RefreshCw, Send, Square } from "lucide-react"
+import { useCallback, useRef, useState } from "react"
 import { callTool, extractText, type Session, type Target, type ToolCancel } from "@/lib/client"
 import { TOOLS } from "@/lib/gateway"
 import { addAgentRunNote, addAgentRunOutput, addAgentRunResult, startAgentRun, type AgentRun, type AgentRunNote } from "@/lib/agent-output"
+import { getTunnelStatus, isSafePreviewUrl, issueTunnelPreviewGrant } from "@/lib/tunnels"
+import { useLoader } from "@/lib/use-loader"
 import { AgentRunOutput } from "@/components/agent-run-output"
-import { Button, Input, Select, SegmentedControl, StatusBanner, Textarea } from "./ui"
+import { Badge, Button, Input, Select, SegmentedControl, StatusBanner, Textarea } from "./ui"
 
 type WebsiteMode = "check" | "plan" | "apply"
 type SiteKind = "auto" | "static" | "proxy"
@@ -75,6 +77,56 @@ export function WebsitePanel({
   const [error, setError] = useState("")
   const cancelRef = useRef<ToolCancel | null>(null)
 
+  // Tunnel port mapping & online preview state
+  const [tunnelRevision, setTunnelRevision] = useState(0)
+  const [manualPort, setManualPort] = useState("")
+  const [manualPath, setManualPath] = useState("/")
+  const [openingPort, setOpeningPort] = useState<number | null>(null)
+  const [tunnelError, setTunnelError] = useState("")
+  const [lastPreviewUrl, setLastPreviewUrl] = useState("")
+
+  const { cluster, instance } = target
+  const { data: tunnelStatus, error: tunnelLoadError, loading: tunnelLoading } = useLoader(
+    (signal) => getTunnelStatus(session, cluster, instance, signal),
+    [session, cluster, instance, tunnelRevision],
+    { initialData: null },
+  )
+
+  const openPortOnline = useCallback(async (port: number, path = "/") => {
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+      setTunnelError("请输入 1–65535 之间的有效端口号")
+      return
+    }
+    setTunnelError("")
+    setOpeningPort(port)
+    try {
+      const grant = await issueTunnelPreviewGrant(session, {
+        cluster,
+        instance,
+        port,
+        path: path.trim() || "/",
+        mountKind: "app-live",
+      })
+      if (!isSafePreviewUrl(grant.previewUrl)) {
+        throw new Error("隧道网关返回了无效的预览地址")
+      }
+      setLastPreviewUrl(grant.previewUrl)
+      window.open(grant.previewUrl, "_blank", "noopener,noreferrer")
+    } catch (err) {
+      setTunnelError((err as Error).message)
+    } finally {
+      setOpeningPort(null)
+    }
+  }, [session, cluster, instance])
+
+  function bindPortToNginx(port: number) {
+    setMode("apply")
+    setSiteKind("proxy")
+    setSourceOrUpstream(`http://127.0.0.1:${port}`)
+    setRequest(`将本机端口 ${port} 通过统一 Nginx 反向代理发布到指定域名，透传 Host/X-Forwarded-* 头并支持 WebSocket/SSE，完成备份、nginx -t、平滑 reload 与回源验证。`)
+    setError("")
+  }
+
   function push(note: AgentRunNote) {
     setAgentRun((current) => current && addAgentRunNote(current, note))
   }
@@ -138,6 +190,7 @@ export function WebsitePanel({
           }
         },
       )
+      if (mode === "apply") setTunnelRevision((n) => n + 1)
     } catch (err) {
       if ((err as Error).name !== "AbortError") {
         const message = (err as Error).message
@@ -168,8 +221,143 @@ export function WebsitePanel({
       ? "静态产物路径，例如 dist 或 /var/www/app"
       : "静态目录或后端地址（选填）"
 
+  const tunnelConnected = Boolean(tunnelStatus?.configured && tunnelStatus?.connected)
+
   return (
-    <div className="h-full overflow-y-auto p-4">
+    <div className="h-full space-y-4 overflow-y-auto p-4">
+      <section aria-label="在线端口与内部站点直达" className="card-surface space-y-3 p-4">
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Plug aria-hidden="true" className="size-5 shrink-0 text-primary" />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-semibold">在线端口与内部站点直达</h2>
+                {tunnelStatus?.configured ? (
+                  <Badge variant={tunnelStatus.connected ? "success" : "warning"}>
+                    {tunnelStatus.connected ? "隧道在线" : "等待隧道接入"}
+                  </Badge>
+                ) : (
+                  <Badge variant="outline">未接入隧道网关</Badge>
+                )}
+              </div>
+              <p className="break-all text-xs text-muted-foreground">
+                {tunnelStatus?.publicOrigin
+                  ? `统一预览出口 ${tunnelStatus.publicOrigin}（${tunnelStatus.routingMode ?? "path"}）· Tunnel ${tunnelStatus.tunnelId}`
+                  : `通过 DoOps 授权隧道直接在线打开目标机内部网站与端口 · ${cluster}/${instance}`}
+              </p>
+            </div>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            disabled={tunnelLoading}
+            onClick={() => setTunnelRevision((n) => n + 1)}
+          >
+            <RefreshCw aria-hidden="true" className={`size-3.5 ${tunnelLoading ? "motion-safe:animate-spin" : ""}`} />
+            刷新端口
+          </Button>
+        </header>
+
+        {tunnelLoadError && <StatusBanner tone="warning">读取隧道端口失败：{tunnelLoadError}</StatusBanner>}
+        {tunnelError && <StatusBanner tone="error">{tunnelError}</StatusBanner>}
+
+        {tunnelStatus && !tunnelStatus.configured ? (
+          <p className="rounded-md bg-muted/30 px-3 py-2 text-xs leading-5 text-muted-foreground">
+            尚未配置隧道网关。在 Gateway 配置 <code className="font-mono text-foreground">DOOPS_TUNNEL_GATEWAY_URL</code> 与{" "}
+            <code className="font-mono text-foreground">DOOPS_TUNNEL_GATEWAY_SECRET</code>，并为目标 Agent 启用{" "}
+            <code className="font-mono text-foreground">tunnel-agent</code> 后，即可自动发现监听端口并一键在线访问内部站点。
+          </p>
+        ) : tunnelConnected ? (
+          <div className="space-y-3">
+            {tunnelStatus!.ports.length > 0 ? (
+              <ul className="divide-y divide-border/50">
+                {tunnelStatus!.ports.map((item) => (
+                  <li
+                    key={item.port}
+                    className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono font-medium text-foreground">:{item.port}</span>
+                      {item.process && <span className="text-muted-foreground">{item.process}</span>}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="primary"
+                        disabled={openingPort === item.port}
+                        onClick={() => void openPortOnline(item.port, "/")}
+                      >
+                        <ExternalLink aria-hidden="true" className="size-3" />
+                        {openingPort === item.port ? "签发中…" : "在线访问"}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={running}
+                        onClick={() => bindPortToNginx(item.port)}
+                      >
+                        挂到域名
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                当前未自动扫描到监听端口，可在下方直接输入目标端口号在线打开。
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                aria-label="指定端口号"
+                scale="sm"
+                className="w-32 font-mono"
+                value={manualPort}
+                onChange={(event) => setManualPort(event.target.value)}
+                placeholder="端口如 8080"
+              />
+              <Input
+                aria-label="访问路径"
+                scale="sm"
+                className="w-40 font-mono"
+                value={manualPath}
+                onChange={(event) => setManualPath(event.target.value)}
+                placeholder="路径如 /"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                disabled={openingPort !== null || !manualPort.trim()}
+                onClick={() => void openPortOnline(Number(manualPort.trim()), manualPath)}
+              >
+                <ExternalLink aria-hidden="true" className="size-3.5" />
+                直接打开
+              </Button>
+              {lastPreviewUrl && (
+                <a
+                  href={lastPreviewUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-xs text-primary underline-offset-4 hover:underline"
+                >
+                  重新打开最近链接
+                </a>
+              )}
+            </div>
+          </div>
+        ) : tunnelStatus?.configured ? (
+          <p className="rounded-md bg-muted/30 px-3 py-2 text-xs leading-5 text-muted-foreground">
+            隧道网关已就绪，等待目标 <code className="font-mono text-foreground">{tunnelStatus.tunnelId}</code> 的{" "}
+            <code className="font-mono text-foreground">tunnel-agent</code> 上线连接（配置{" "}
+            <code className="font-mono text-foreground">DOOPS_TUNNEL_GATEWAY_URL</code> 与{" "}
+            <code className="font-mono text-foreground">DOOPS_TUNNEL_AGENT_TOKEN</code>）。
+          </p>
+        ) : null}
+      </section>
+
       <div className="card-surface space-y-4 p-4">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2.5">

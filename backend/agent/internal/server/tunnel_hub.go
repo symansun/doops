@@ -281,6 +281,8 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	cpAI := newControlPlaneAIHandler(h)
 	mux.HandleFunc("/v1/control-plane/ai/plan", cpAI.HandlePlan)
 	mux.HandleFunc("/v1/control-plane/ai/execute", cpAI.HandleExecute)
+	tunnelBridge := newTunnelGatewayBridge(h)
+	mux.HandleFunc("/v1/tunnels/", tunnelBridge.Handle)
 	mux.HandleFunc("/v1/sql/compare", h.HandleSQLCompare)
 	mux.HandleFunc("/v1/executions/", h.HandleExecution)
 	mux.HandleFunc("/v1/credential-bundles", h.resourceCatalogHandler(h.HandleCredentialBundles))

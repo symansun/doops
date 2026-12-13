@@ -14,6 +14,15 @@
   - `lib/machine-ssh.ts` 将 `machine_login_not_found`（未绑定凭据）与网络连接超时（`timed out` / `context deadline exceeded` / `connection reset`）独立分类，不再把未绑凭据或网络不通误报为「SSH 认证失败」；
   - `components/machine-assets-panel.tsx` 详情页「SSH 终端 / 文件浏览」统一收口到 `canShowMachineSSHActions` 门禁（对 `os=windows` / `os=network-device` / `inactive` 及未绑凭据机器置灰并展示原因），列表默认将活跃且已实采机器排在停用机之前。
 
+## [0.3.170] — 2026-12-13
+
+### Added
+
+- **集成统一 `tunnel-gateway` 端口映射与内部站点在线访问能力**：
+  - Gateway 新增独立 `tunnelGatewayBridge`（`/v1/tunnels/status`、`preview-grant`、`agent-token`、`edge-routes`），严格复用 `(user, cluster, instance)` 目标授权签发一次性 L7 Bootstrap 在线预览链接，零新增数据库表；
+  - Agent 新增受管 `tunnel-agent` 后台进程看护（支持自动端口发现、loopback/allowlist 双安全模式与父进程令牌环境擦除）；
+  - 控制台网站工作台新增「在线端口与内部站点直达」面板，支持自动列出监听端口、一键在线打开内部站点、指定端口直达与一键挂到 Nginx 域名。
+
 ## [0.3.168] — 2026-12-13
 
 ### Changed
