@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { Session, Target } from "@/lib/client"
+import { assetRequest } from "@/lib/assets"
 import { mapWithConcurrency } from "@/lib/console-refresh"
 import { fetchAdminModelPolicy, setPlatformSharedModel, type PlatformModelPolicy } from "@/lib/admin"
 import { randomSession } from "@/lib/gateway"
@@ -111,6 +112,16 @@ export interface CredentialReturnContext {
   focusType?: CredentialType
 }
 
+interface BoundMachineRef {
+  asset_id: string
+  name: string
+  address?: string
+  cluster?: string
+  instance?: string
+  username?: string
+  ssh_port?: number
+}
+
 type Action =
   | { kind: "revoke"; credential: CredentialResource }
   | { kind: "revokeBinding"; credential: CredentialResource; binding: CredentialBinding }
@@ -118,6 +129,7 @@ type Action =
   | { kind: "binding"; credential: CredentialResource }
   | { kind: "import"; credential: CredentialResource }
   | { kind: "version"; credential: CredentialResource; version?: CredentialVersion }
+  | { kind: "machines"; credential: CredentialResource; machines: BoundMachineRef[] }
   | {
       kind: "verify"
       credential: CredentialResource
@@ -186,6 +198,8 @@ export function CredentialPanel({
     Record<string, VerificationStatus>
   >({})
   const [modelPolicy, setModelPolicy] = useState<PlatformModelPolicy | null>(null)
+  const [machinesByCredential, setMachinesByCredential] = useState<Record<string, BoundMachineRef[]>>({})
+  const [machineQuery, setMachineQuery] = useState("")
 
   const loadController = useRef<AbortController | null>(null)
 
@@ -230,6 +244,51 @@ export function CredentialPanel({
       const nextVersions = Object.fromEntries(versionEntries)
       setRows(nextRows)
       setVersionsByCredential(nextVersions)
+      if (!session.demo) {
+        assetRequest<{
+          machines?: Array<{
+            asset_id: string
+            name: string
+            address?: string
+            cluster?: string
+            instance?: string
+            ssh_credential?: {
+              credential_id?: string
+              credential_name?: string
+              username?: string
+              ssh_port?: number
+            } | null
+          }>
+        }>("machines", session)
+          .then((res) => {
+            if (signal.aborted) return
+            const map: Record<string, BoundMachineRef[]> = {}
+            for (const m of res.machines ?? []) {
+              const cid = m.ssh_credential?.credential_id?.trim()
+              const cname = m.ssh_credential?.credential_name?.trim()
+              if (!cid && !cname) continue
+              const ref: BoundMachineRef = {
+                asset_id: m.asset_id,
+                name: m.name || m.asset_id,
+                address: m.address,
+                cluster: m.cluster,
+                instance: m.instance,
+                username: m.ssh_credential?.username,
+                ssh_port: m.ssh_credential?.ssh_port,
+              }
+              if (cid) {
+                map[cid] = map[cid] ? [...map[cid], ref] : [ref]
+              }
+              if (cname && cname !== cid) {
+                map[cname] = map[cname] ? [...map[cname], ref] : [ref]
+              }
+            }
+            setMachinesByCredential(map)
+          })
+          .catch(() => {
+            // Non-fatal: machines list may be unavailable in restricted/test contexts
+          })
+      }
       if (effectiveIsAdmin && !session.demo) {
         fetchAdminModelPolicy(session).then(
           (policy) => {
@@ -570,6 +629,7 @@ export function CredentialPanel({
                     verified: Boolean(verification),
                   })
                 : null
+              const boundMachines = machinesByCredential[resource.id] ?? machinesByCredential[resource.name] ?? []
               return (
               <TableRow key={resource.id} className="align-top">
                 <TableCell className="px-4 py-3 align-top">
@@ -630,6 +690,27 @@ export function CredentialPanel({
                           onSelect={(versionID) => selectVersion(resource.id, versionID)}
                         />
                       )}
+                      {boundMachines.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setMachineQuery("")
+                              setAction({ kind: "machines", credential: resource, machines: boundMachines })
+                            }}
+                          >
+                            关联 {boundMachines.length} 台机器
+                          </Button>
+                          <span className="truncate text-2xs text-muted-foreground">
+                            {boundMachines
+                              .slice(0, 2)
+                              .map((m) => (m.address ? `${m.name} (${m.address})` : m.name))
+                              .join("、")}
+                            {boundMachines.length > 2 ? ` 等 ${boundMachines.length} 台` : ""}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="flex flex-col gap-2">
@@ -650,6 +731,27 @@ export function CredentialPanel({
                         }
                         onRevoke={(binding) => setAction({ kind: "revokeBinding", credential: resource, binding })}
                       />
+                      {boundMachines.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setMachineQuery("")
+                              setAction({ kind: "machines", credential: resource, machines: boundMachines })
+                            }}
+                          >
+                            关联 {boundMachines.length} 台机器
+                          </Button>
+                          <span className="truncate text-2xs text-muted-foreground">
+                            {boundMachines
+                              .slice(0, 2)
+                              .map((m) => (m.address ? `${m.name} (${m.address})` : m.name))
+                              .join("、")}
+                            {boundMachines.length > 2 ? ` 等 ${boundMachines.length} 台` : ""}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   )}
                 </TableCell>
@@ -895,9 +997,79 @@ export function CredentialPanel({
             </div>
           }
         >
-          <StatusBanner tone="warning" compact>
-            依赖该凭据的发布、数据库连接、镜像拉取或模型调用会在吊销后失败。若只想让某个目标停用，请改用该目标的「解除绑定」。
-          </StatusBanner>
+          <div className="space-y-2">
+            <StatusBanner tone="warning" compact>
+              依赖该凭据的发布、数据库连接、镜像拉取或模型调用会在吊销后失败。若只想让某个目标停用，请改用该目标的「解除绑定」。
+            </StatusBanner>
+            {(machinesByCredential[action.credential.id] ?? machinesByCredential[action.credential.name] ?? []).length > 0 && (
+              <StatusBanner tone="error" compact>
+                当前有 {(machinesByCredential[action.credential.id] ?? machinesByCredential[action.credential.name] ?? []).length} 台机器正在使用此凭据（
+                {(machinesByCredential[action.credential.id] ?? machinesByCredential[action.credential.name] ?? [])
+                  .slice(0, 3)
+                  .map((m) => (m.address ? `${m.name}(${m.address})` : m.name))
+                  .join("、")}
+                ），吊销后这些机器的 SSH 巡检与连接将中断。
+              </StatusBanner>
+            )}
+          </div>
+        </Modal>
+      )}
+      {action?.kind === "machines" && (
+        <Modal
+          title={`使用凭据「${action.credential.name}」的机器（${action.machines.length} 台）`}
+          description="以下机器已绑定此受管 SSH 凭据；轮换或吊销该凭据会直接影响这些机器的巡检与连接。"
+          size="lg"
+          onClose={() => setAction(null)}
+          footer={
+            <div className="flex justify-end">
+              <Button type="button" onClick={() => setAction(null)}>关闭</Button>
+            </div>
+          }
+        >
+          <div className="space-y-3">
+            {action.machines.length > 5 && (
+              <Input
+                value={machineQuery}
+                onChange={(e) => setMachineQuery(e.target.value)}
+                placeholder="按机器名称、IP 或用户名筛选..."
+              />
+            )}
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>机器名称</TableHead>
+                  <TableHead>IP 地址</TableHead>
+                  <TableHead>SSH 用户 / 端口</TableHead>
+                  <TableHead>管理 Agent</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {action.machines
+                  .filter((m) => {
+                    const q = machineQuery.trim().toLowerCase()
+                    if (!q) return true
+                    return [m.name, m.asset_id, m.address, m.username, m.cluster, m.instance].some((v) =>
+                      (v || "").toLowerCase().includes(q),
+                    )
+                  })
+                  .map((m) => (
+                    <TableRow key={m.asset_id}>
+                      <TableCell>
+                        <div className="text-xs font-medium text-foreground">{m.name}</div>
+                        <div className="font-mono text-2xs text-muted-foreground">{m.asset_id}</div>
+                      </TableCell>
+                      <TableCell className="font-mono text-xs">{m.address || "—"}</TableCell>
+                      <TableCell className="font-mono text-xs">
+                        {m.username || "默认"}:{m.ssh_port || 22}
+                      </TableCell>
+                      <TableCell className="font-mono text-xs text-muted-foreground">
+                        {m.cluster && m.instance ? `${m.cluster}/${m.instance}` : "未绑定"}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+              </TableBody>
+            </Table>
+          </div>
         </Modal>
       )}
       {action?.kind === "revokeBinding" && (
