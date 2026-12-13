@@ -32,12 +32,18 @@ export function ControlPlaneAssistantSheet({
   open,
   onOpenChange,
   finding,
+  initialMessage,
+  initialPlanResult,
   onMutated,
+  onSendToAgent,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   finding: ControlPlaneFindingContext | null
+  initialMessage?: string
+  initialPlanResult?: ControlPlaneAIPlanResponse | null
   onMutated?: (receipt: ControlPlaneAIExecuteResponse) => void
+  onSendToAgent?: (message: string) => void
 }) {
   const [message, setMessage] = useState("")
   const [planning, setPlanning] = useState(false)
@@ -50,14 +56,14 @@ export function ControlPlaneAssistantSheet({
 
   useEffect(() => {
     if (!open) return
-    setMessage(defaultDisposalPromptForFinding(finding))
-    setPlanResult(null)
+    setMessage(initialMessage ?? defaultDisposalPromptForFinding(finding))
+    setPlanResult(initialPlanResult ?? null)
     setError("")
     setExecutingIdx(null)
     setReceipts({})
     setRetestingIdx(null)
     setRetestRuns({})
-  }, [open, finding])
+  }, [open, finding, initialMessage, initialPlanResult])
 
   async function handlePlan(overrideMessage?: string) {
     const text = (overrideMessage ?? message).trim()
@@ -149,7 +155,23 @@ export function ControlPlaneAssistantSheet({
               placeholder="例如：这个站点不要了，删除 https://legacy.example.edu/ 这个资产"
               disabled={planning}
             />
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {onSendToAgent && message.trim() && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={planning}
+                  data-testid="control-plane-ai-send-to-agent"
+                  onClick={() => {
+                    const text = message.trim()
+                    onOpenChange(false)
+                    onSendToAgent(text)
+                  }}
+                >
+                  改为交给节点 Agent 执行
+                </Button>
+              )}
               <Button
                 type="button"
                 size="sm"

@@ -10,7 +10,7 @@ import type { Session, Target } from "./client"
 import { agentTurnRunning } from "./agent-busy-banner"
 import { agentErrorMessage } from "./agent-error"
 import { createDoopsCodeWorkspace, loadDoopsWorkspaceArtifact } from "./agent-code-workspace"
-import { createDoopsAcpTransport } from "./doops-acp-transport"
+import { createDoopsAcpTransport, type ControlPlanePlanCallbackPayload } from "./doops-acp-transport"
 
 export function isDoopsAgentSessionBusy(snapshot: AgentSessionSnapshot): boolean {
   return agentTurnRunning(snapshot)
@@ -22,6 +22,8 @@ export function createDoopsAgentUiRuntime(options: {
   sessionId: string
   codeWorkspace?: CodeWorkspaceSource
   readOnly?: boolean
+  onControlPlanePlan?: (payload: ControlPlanePlanCallbackPayload) => void
+  shouldBypassControlPlane?: (text: string) => boolean
 }): SimpleAgentRuntime {
   const codeWorkspace = options.codeWorkspace || createDoopsCodeWorkspace(options)
   const transport = createDoopsAcpTransport(options)

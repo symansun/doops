@@ -11,8 +11,10 @@ import {
   type ComposerHostOptions,
   type ComposerPrefill,
 } from "@agent-cloud/agent-ui"
-import { BookOpen, History, KeyRound, ListTodo, Plus, RefreshCw, Sparkles, Terminal as TerminalLucide } from "lucide-react"
+import { BookOpen, History, KeyRound, ListTodo, Plus, RefreshCw, Sparkles, Terminal as TerminalLucide, Wrench } from "lucide-react"
 import { IncidentPostmortemDialog } from "./incident-postmortem-dialog"
+import { ControlPlaneAssistantSheet } from "./control-plane-assistant-sheet"
+import type { ControlPlaneAIPlanResponse } from "@/lib/control-plane-ai"
 import type { PostmortemTimelineItem } from "@/lib/incident-postmortem"
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { createAgentResourceReferenceSource } from "@/lib/agent-resource-mentions"
@@ -115,6 +117,9 @@ export function AgentUiPanel({
   onOpenAutomationRun,
   reconnectNonce = 0,
   onSessionChange,
+  controlPlanePlan,
+  onControlPlanePlanConsumed,
+  onForwardPromptToAgent,
 }: {
   session: Session
   target: Target
@@ -136,8 +141,23 @@ export function AgentUiPanel({
   onOpenAutomationRun?: (runId: string) => void
   reconnectNonce?: number
   onSessionChange?: (id: string) => void
+  controlPlanePlan?: { id: string; message: string; result: ControlPlaneAIPlanResponse } | null
+  onControlPlanePlanConsumed?: () => void
+  onForwardPromptToAgent?: (message: string) => void
 }) {
   const [taskDialogOpen, setTaskDialogOpen] = useState(false)
+  const [assetSheetOpen, setAssetSheetOpen] = useState(false)
+  const [assetSheetMessage, setAssetSheetMessage] = useState<string | undefined>(undefined)
+  const [assetSheetPlan, setAssetSheetPlan] = useState<ControlPlaneAIPlanResponse | null>(null)
+  const lastConsumedPlanId = useRef<string | null>(null)
+  useEffect(() => {
+    if (!controlPlanePlan || controlPlanePlan.id === lastConsumedPlanId.current) return
+    lastConsumedPlanId.current = controlPlanePlan.id
+    setAssetSheetMessage(controlPlanePlan.message)
+    setAssetSheetPlan(controlPlanePlan.result)
+    setAssetSheetOpen(true)
+    onControlPlanePlanConsumed?.()
+  }, [controlPlanePlan, onControlPlanePlanConsumed])
   const resourceReferences = useMemo(
     () => createAgentResourceReferenceSource(session, target),
     [session, target],
@@ -171,6 +191,14 @@ export function AgentUiPanel({
   const [postmortemOpen, setPostmortemOpen] = useState(false)
   const workspaceSourceId = useMemo(() => `workspace:${codeWorkspace.workspaceKey}/${sessionId}`, [codeWorkspace.workspaceKey, sessionId])
   const hasConversation = snapshot.items.length > 0
+  const executionEntries = useMemo(
+    () => extractAgentExecutionEntries(snapshot.items as readonly AgentTimelineToolItemLike[]),
+    [snapshot.items],
+  )
+  const hasRunningTool = useMemo(
+    () => executionEntries.some((entry) => entry.status === "running" || entry.status === "pending"),
+    [executionEntries],
+  )
   const toolRenderers = useMemo(() => {
     const registry = new ToolRendererRegistry<AgentToolRendererRegistration>()
     registry.register(
@@ -317,7 +345,7 @@ export function AgentUiPanel({
   const workspaceConfig = useMemo<AgentUiConfig>(
     () => ({
       app: "doops",
-      evidence: "hidden",
+      evidence: "full",
       messages: {
         activityTitle: (raw) => {
           const labels: Record<string, string> = {
@@ -460,7 +488,6 @@ export function AgentUiPanel({
       className="agent-ui min-h-0 flex-1"
       clientLabel="doops-console"
       config={workspaceConfig}
-      renderModelControl={() => null}
       renderHeader={({ controls, identity }) => (
         <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-border/80 bg-background/95 px-4 backdrop-blur-sm sm:gap-3">
           <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
@@ -674,6 +701,25 @@ export function AgentUiPanel({
               <span className={splitMode ? "sr-only" : "hidden sm:inline"}>沉淀复盘</span>
             </Button>
           )}
+          {!session.demo && (
+            <Button
+              aria-label="资产处置"
+              variant="ghost"
+              size="sm"
+              icon={splitMode}
+              disabled={busy}
+              onClick={() => {
+                setAssetSheetMessage("")
+                setAssetSheetPlan(null)
+                setAssetSheetOpen(true)
+              }}
+              title="通过 AI 规划与受审计确认，维护业务系统、网站、机器、目录与定时巡检资产"
+              type="button"
+            >
+              <Wrench aria-hidden="true" className="size-3.5" />
+              <span className={splitMode ? "sr-only" : "hidden sm:inline"}>资产处置</span>
+            </Button>
+          )}
           <Button
             aria-label="派任务"
             variant="ghost"
@@ -702,17 +748,18 @@ export function AgentUiPanel({
           </Button>
           {!splitMode && onToggleTerminal && (
             <Button
-              aria-label="打开交互终端"
+              aria-label="打开执行终端"
               aria-pressed={terminalOpen}
               data-testid="ask-terminal-toggle"
               variant={terminalOpen ? "primary" : "ghost"}
               size="sm"
               onClick={onToggleTerminal}
-              title={terminalOpen ? "收起右侧交互终端" : "打开右侧交互终端"}
+              title={terminalOpen ? "收起右侧执行过程与交互终端" : "打开右侧执行过程与交互终端（人机协作）"}
               type="button"
             >
               <TerminalLucide aria-hidden="true" className="size-3.5" />
-              <span>终端</span>
+              <span>终端{executionEntries.length > 0 ? ` · ${executionEntries.length}` : ""}</span>
+              {hasRunningTool && <span aria-label="命令执行中" className="size-1.5 rounded-full bg-accent animate-pulse" />}
             </Button>
           )}
         </div>
@@ -749,6 +796,14 @@ export function AgentUiPanel({
       target={target}
       sessionId={sessionId}
       items={snapshot.items as readonly PostmortemTimelineItem[]}
+    />
+    <ControlPlaneAssistantSheet
+      open={assetSheetOpen}
+      onOpenChange={setAssetSheetOpen}
+      finding={{ source: "ai_assistant", cluster: target.cluster, instance: target.instance }}
+      initialMessage={assetSheetMessage}
+      initialPlanResult={assetSheetPlan}
+      onSendToAgent={onForwardPromptToAgent}
     />
     </div>
   )

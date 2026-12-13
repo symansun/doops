@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.189] — 2026-12-13
+
+### Fixed
+
+- **升级 `@agent-cloud/agent-ui` 至 `0.7.1`，修复 AI 运维助手模型不可见、执行过程黑屏与控制面资产清理死循环问题**：
+  - 移除 `AgentUiPanel` 中屏蔽模型控件的 `renderModelControl={() => null}` 覆盖并将时间线证据模式恢复为 `evidence: "full"`，重新在输入框栏展示当前目标已绑定模型，在对话流实时呈现工具执行进度并在顶栏「终端」按钮恢复命令计数与运行中状态指示；
+  - 打通主「AI 助手」与控制面资产维护闭环：新增顶栏「资产处置」抽屉入口，并对清理/删除/停用网站、业务系统、机器台账、目录资产与定时巡检计划等控制面资产变更请求自动路由至 `POST /api/control-plane/ai/plan`，即时弹出受审计确认计划卡片（保留「改为交给节点 Agent 执行」兜底按钮）；
+  - 在 Agent 系统提示词（`skills/agent/system_prompt.md`）中明确 DoOps 控制面资产台账变更边界，防止目标节点 Agent 在无控制面凭证时反复尝试调用 `doops` CLI、Gateway HTTP 接口或本地数据库造成长时间空转。
+
 ## [0.3.188] — 2026-12-13
 
 ### Added

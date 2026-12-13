@@ -64,6 +64,7 @@ import { AgentTerminalPane, type AgentTerminalTab } from "./agent-terminal-pane"
 import { navigationBlocker, nextTerminalPrefill, prefillToApply, targetSwitchBlocker, TERMINAL_RUNNING_MESSAGE, type TerminalPrefill } from "@/lib/shell-blocks"
 import { dispatchTerminalAiRequest, dispatchTerminalPromptToAi, type TerminalAiActionMode, type TerminalModeKind } from "@/lib/terminal-ai"
 import { createDoopsAgentUiRuntime, isDoopsAgentSessionBusy } from "@/lib/agent-ui-runtime"
+import type { ControlPlaneAIPlanResponse } from "@/lib/control-plane-ai"
 import { extractAgentExecutionEntries, type AgentTimelineToolItemLike } from "@/lib/agent-execution-stream"
 import { agentBusyView } from "@/lib/agent-busy-banner"
 import { createDoopsCodeWorkspace } from "@/lib/agent-code-workspace"
@@ -387,14 +388,51 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     openWhatsNew("auto")
   }, [autoOpenPending, session, showGuide, openWhatsNew])
 
+  const [pendingControlPlanePlan, setPendingControlPlanePlan] = useState<{
+    id: string
+    message: string
+    result: ControlPlaneAIPlanResponse
+  } | null>(null)
+  const bypassControlPlaneOnce = useRef<string | null>(null)
   const codeWorkspace = useMemo(() => {
     if (!session || !onlineSelected) return null
     return createDoopsCodeWorkspace({ session, target: onlineSelected, sessionId })
   }, [session, onlineSelected?.cluster, onlineSelected?.instance, sessionId])
   const agentRuntime = useMemo(() => {
     if (!session || !onlineSelected || !codeWorkspace) return null
-    return createDoopsAgentUiRuntime({ session, target: onlineSelected, sessionId, codeWorkspace })
+    return createDoopsAgentUiRuntime({
+      session,
+      target: onlineSelected,
+      sessionId,
+      codeWorkspace,
+      onControlPlanePlan: (payload) => {
+        setPendingControlPlanePlan({
+          id: crypto.randomUUID(),
+          message: payload.message,
+          result: payload.result,
+        })
+      },
+      shouldBypassControlPlane: (text) => {
+        if (bypassControlPlaneOnce.current && bypassControlPlaneOnce.current === text.trim()) {
+          bypassControlPlaneOnce.current = null
+          return true
+        }
+        return false
+      },
+    })
   }, [session, onlineSelected?.cluster, onlineSelected?.instance, sessionId, codeWorkspace])
+  const handleControlPlanePlanConsumed = useCallback(() => {
+    setPendingControlPlanePlan(null)
+  }, [])
+  const handleForwardPromptToAgent = useCallback((text: string) => {
+    if (!agentRuntime) return
+    const trimmed = text.trim()
+    if (!trimmed) return
+    bypassControlPlaneOnce.current = trimmed
+    void agentRuntime.sendMessage(sessionId, crypto.randomUUID(), { text: trimmed }).catch(() => {
+      // Errors are surfaced via the runtime snapshot.
+    })
+  }, [agentRuntime, sessionId])
   const [openedAgentRuntime, setOpenedAgentRuntime] = useState<AgentSessionRuntime | null>(null)
   useEffect(() => {
     if (!agentRuntime || (view === "console" && (tab === "ask" || terminalAiOpen))) {
@@ -2393,6 +2431,9 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             } : undefined}
             reconnectNonce={agentReconnectNonce}
             onSessionChange={changeSession}
+            controlPlanePlan={pendingControlPlanePlan}
+            onControlPlanePlanConsumed={handleControlPlanePlanConsumed}
+            onForwardPromptToAgent={handleForwardPromptToAgent}
           />
         </div>
       )}

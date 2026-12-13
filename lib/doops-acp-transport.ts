@@ -19,6 +19,13 @@ import { classifyAgentAdmission, shouldTreatCompletedAskToolFailureAsSuccess } f
 import { deploymentRequest, type DeploymentInput } from "./deployment"
 import { TOOLS, manifestWarning } from "./gateway"
 import { consoleFetch } from "./network-error.ts"
+import {
+  formatControlPlanePlanReply,
+  requestControlPlaneAIPlan,
+  shouldRoutePromptToControlPlaneAI,
+  extractFindingUrls,
+  type ControlPlaneAIPlanResponse,
+} from "./control-plane-ai.ts"
 
 export const AGENT_HISTORY_SCHEMA = "doops.sh/agent-history/v1"
 export const AGENT_SESSIONS_SCHEMA = "doops.sh/agent-sessions/v1"
@@ -145,11 +152,19 @@ export function resolveMetadataModel(metadata: Record<string, unknown>): string 
   return model.trim()
 }
 
+export interface ControlPlanePlanCallbackPayload {
+  sessionId: string
+  message: string
+  result: ControlPlaneAIPlanResponse
+}
+
 export function createDoopsAcpTransport(options: {
   session: Session
   target: Target
   sessionId: string
   readOnly?: boolean
+  onControlPlanePlan?: (payload: ControlPlanePlanCallbackPayload) => void
+  shouldBypassControlPlane?: (text: string) => boolean
 }): SimpleAgentTransport {
   if (options.session.demo) {
     return createDemoDoopsAcpTransport(options.sessionId, options.readOnly)
@@ -483,6 +498,40 @@ export function createDoopsAcpTransport(options: {
       const instruction = params.input.promptContext
         ? `${params.input.promptContext}\n\n${text}`.trim()
         : text
+      if (
+        options.onControlPlanePlan &&
+        attachments.length === 0 &&
+        !params.input.promptContext &&
+        !options.shouldBypassControlPlane?.(text) &&
+        shouldRoutePromptToControlPlaneAI(text)
+      ) {
+        try {
+          const planResp = await requestControlPlaneAIPlan(text, {
+            source: "ai_assistant",
+            cluster: target.cluster,
+            instance: target.instance,
+            extracted_urls: extractFindingUrls(text),
+          })
+          if (planResp.plans.length > 0 || extractFindingUrls(text).length > 0 || planResp.explanation) {
+            options.onControlPlanePlan({ sessionId, message: text, result: planResp })
+            const msgId = `${params.commandId}:control-plane-plan`
+            params.emit({ type: "text-start", id: msgId, role: "assistant" })
+            params.emit({ type: "text-delta", id: msgId, delta: formatControlPlanePlanReply(planResp) })
+            params.emit({ type: "text-end", id: msgId })
+            params.emit({ type: "run-finish", status: "idle" })
+            return
+          }
+        } catch (cause) {
+          const message = cause instanceof Error ? cause.message : "生成控制面资产变更计划失败"
+          params.emit({
+            type: "run-error",
+            message,
+            uncertain: false,
+            status: "idle",
+          })
+          return
+        }
+      }
       await runTurn(
         params.commandId,
         {

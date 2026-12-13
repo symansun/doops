@@ -128,6 +128,51 @@ export function controlPlaneRiskLabel(risk: ControlPlaneAIPlan["risk"]): {
   return { label: "低风险", variant: "default" }
 }
 
+const CONTROL_PLANE_MUTATION_RE =
+  /(删除|删掉|清理|移除|去掉|不要了|下线|停用|禁用|暂停|启用|恢复|新增|添加|\bdelete\b|\bremove\b|\bdrop\b|\bdisable\b|\benable\b)/i
+const CONTROL_PLANE_ASSET_NOUN_RE =
+  /(资产|台账|业务系统|网站入口|站点入口|网站探活|探活|机器资产|主机资产|目录资产|定时巡检|巡检计划|告警规则|监控规则|这个站点|该站点|这个网站|该网站|此站点|此网站)/i
+const CONTROL_PLANE_STRONG_NOUN_RE =
+  /(资产台账|业务系统|机器资产|目录资产|定时巡检|巡检计划|告警规则|监控规则)/i
+const RUNTIME_WORKLOAD_NOUN_RE =
+  /(\bpod\b|\bpods\b|\bdeployment\b|\bcontainer\b|\bdocker\b|\bhelm\b|容器|镜像缓存|磁盘|日志|缓存|进程|临时文件|\/tmp|\/var\/|nginx|systemd|k8s|kubectl)/i
+
+export function shouldRoutePromptToControlPlaneAI(raw: string): boolean {
+  const text = raw.trim()
+  if (!text) return false
+  if (!CONTROL_PLANE_MUTATION_RE.test(text)) return false
+  const hasUrl = extractFindingUrls(text).length > 0
+  if (CONTROL_PLANE_STRONG_NOUN_RE.test(text)) return true
+  if (CONTROL_PLANE_ASSET_NOUN_RE.test(text)) {
+    if (hasUrl) return true
+    if (!RUNTIME_WORKLOAD_NOUN_RE.test(text)) return true
+  }
+  return false
+}
+
+export function formatControlPlanePlanReply(result: ControlPlaneAIPlanResponse): string {
+  if (!result.plans || result.plans.length === 0) {
+    return (
+      result.explanation ||
+      "未在当前账号可见的控制面资产台账中匹配到可执行变更；如需在目标节点上执行命令，可在右侧「AI 处置 DoOps 资产」抽屉中点击「改为交给节点 Agent 执行」。"
+    )
+  }
+  const lines: string[] = [
+    `已根据 DoOps 控制面资产台账生成 **${result.plans.length}** 项受控变更计划，并已在右侧「**AI 处置 DoOps 资产**」抽屉中展开，请核对影响面后点击「**确认执行**」：`,
+    "",
+  ]
+  result.plans.forEach((plan, index) => {
+    const risk = controlPlaneRiskLabel(plan.risk).label
+    const perm = plan.permitted ? "" : "（当前账号无执行权限）"
+    lines.push(`${index + 1}. **${plan.title}**（${risk}）${perm} — ${plan.summary}`)
+  })
+  lines.push(
+    "",
+    "> 控制面资产写入均经人工确认、乐观锁校验与审计回读；若您实际希望在目标节点上排查或执行运维命令，可在右侧抽屉中点击「改为交给节点 Agent 执行」。",
+  )
+  return lines.join("\n")
+}
+
 export async function requestControlPlaneAIPlan(
   message: string,
   finding?: ControlPlaneFindingContext | null,

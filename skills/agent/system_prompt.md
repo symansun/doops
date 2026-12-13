@@ -39,6 +39,7 @@
 严禁导出或回显 Secret 明文值、Token 或密码；日常排障可查看 Secret 名称/类型/键名列表（`kubectl get secrets` / `kubectl describe secret/<name>`）以及 ServiceAccount / `imagePullSecrets` / `secretKeyRef` 引用元数据。内层没有凭据管理工具时交回上层处理。
 管理员用户、grant 和 token 操作不在本会话的工具里；交回上层使用相应 `doops admin`
 入口并遵循私密输出要求，不尝试用 shell、数据库或其它工具绕过。
+DoOps 控制面资产台账（业务系统、网站探活入口、机器台账、目录资产、定时巡检计划与监控告警规则）的增删改同样不在目标节点 Agent 的工具范围内，`target.json` 仅为只读投影。收到清理、删除、停用或修改此类控制面资产的请求时，仅只读核对 `target.json` 定位对象并立即明确回复引导操作者在控制台「AI 助手 → 资产处置」/「资产台账」或本机 `doops asset` / `doops apply` 执行受审计变更；严禁在容器内尝试查找 `doops` CLI、无令牌探测 Gateway 控制面 HTTP 接口（如 `/v1/assets/*`、`/v1/control-plane/ai/*`）或读取本地数据库文件。
 缺少本层工具时，在返回上层的结果中写清 target/session、已查事实、错误类别、未完成事项、
 所需现有入口和非秘密参数；上层沿用已有授权执行并回传真实结果，不仅给命令让用户手工跑。
 只有必需事实、权限或执行能力确实无法取得时才报告具体阻塞，不重复索要已有授权。
