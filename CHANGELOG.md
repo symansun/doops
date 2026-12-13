@@ -6,12 +6,17 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
-## [Unreleased]
+## [0.3.196] — 2026-12-14
 
 ### Added
 
 - **前端运行期隐藏时间字段开关（`DOOPS_HIDE_TIME_FIELDS`）**：
   - 在 `PortalPublicConfig` 中新增运行期环境变量开关 `DOOPS_HIDE_TIME_FIELDS`（默认 `false`，支持别名 `DOOPS_CONSOLE_HIDE_TIME_FIELDS`），设为 `true` 时自动隐藏前端表格时间列、详情时间键值对、`<time>` 元素、行内时间戳/相对时间及图表时间刻度（豁免终端 PTY、输入框与代码块），改回 `false` 或移除环境变量即可即时恢复，无需重新构建镜像。
+
+### Fixed
+
+- **补全 `DOOPS_INVENTORY_SEARCH_SOCK` 配置文档并通过全量环境变量契约校验**：
+  - 在 `backend/docs/CONFIGURATION.md` 登记 Agent 本地只读检索代理 Socket 环境变量 `DOOPS_INVENTORY_SEARCH_SOCK`，打通 GitHub Release `v0.3.196` 正式制品发布流水线。
 
 ## [0.3.195] — 2026-12-14
 
