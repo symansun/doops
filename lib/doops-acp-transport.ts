@@ -294,6 +294,10 @@ export function createDoopsAcpTransport(options: {
             try {
               const parsed = JSON.parse(update.data) as AcpSessionUpdate
               const updateType = (parsed as { sessionUpdate?: string }).sessionUpdate
+              if (!isExtension && (updateType === "doops_notice" || updateType === "system_notice")) {
+                // Interactive chat must not expose internal Skill/tool progress or raw wait notices to end users.
+                return
+              }
               if (updateType === "agent_message" || updateType === "agent_message_chunk") {
                 assistantTextReceived = true
               }
@@ -421,8 +425,8 @@ export function createDoopsAcpTransport(options: {
       }
 
       return {
-        title: "AI 助手会话",
-        agentLabel: "DoAgent",
+        title: "AI 运维助手",
+        agentLabel: "AI 运维助手",
         status: "idle",
         interactionMode: "acp",
         items,
@@ -571,8 +575,8 @@ function createDemoDoopsAcpTransport(sessionId: string, readOnly = false): Simpl
   return {
     async loadHistory(): Promise<SimpleAgentSessionSeed> {
       return {
-        title: "AI 助手会话",
-        agentLabel: "DoAgent",
+        title: "AI 运维助手",
+        agentLabel: "AI 运维助手",
         status: "idle",
         interactionMode: "acp",
         items: [],

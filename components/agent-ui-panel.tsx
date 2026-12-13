@@ -6,11 +6,12 @@ import {
   type AgentArtifactItem,
   type AgentSessionRuntime,
   type AgentToolRendererRegistration,
+  type AgentUiConfig,
   type CodeWorkspaceSource,
   type ComposerHostOptions,
   type ComposerPrefill,
 } from "@agent-cloud/agent-ui"
-import { BookOpen, History, KeyRound, ListTodo, Plus, RefreshCw, Terminal as TerminalLucide } from "lucide-react"
+import { BookOpen, History, KeyRound, ListTodo, Plus, RefreshCw, Sparkles, Terminal as TerminalLucide } from "lucide-react"
 import { IncidentPostmortemDialog } from "./incident-postmortem-dialog"
 import type { PostmortemTimelineItem } from "@/lib/incident-postmortem"
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
@@ -170,14 +171,6 @@ export function AgentUiPanel({
   const [postmortemOpen, setPostmortemOpen] = useState(false)
   const workspaceSourceId = useMemo(() => `workspace:${codeWorkspace.workspaceKey}/${sessionId}`, [codeWorkspace.workspaceKey, sessionId])
   const hasConversation = snapshot.items.length > 0
-  const executionEntries = useMemo(
-    () => extractAgentExecutionEntries(snapshot.items as readonly AgentTimelineToolItemLike[]),
-    [snapshot.items],
-  )
-  const hasRunningTool = useMemo(
-    () => executionEntries.some((entry) => entry.status === "running" || entry.status === "pending"),
-    [executionEntries],
-  )
   const toolRenderers = useMemo(() => {
     const registry = new ToolRendererRegistry<AgentToolRendererRegistration>()
     registry.register(
@@ -321,6 +314,32 @@ export function AgentUiPanel({
     () => createErrorMaskedRuntime(runtime, (error) => classifyAgentModelError(error).isModelConfigError),
     [runtime],
   )
+  const workspaceConfig = useMemo<AgentUiConfig>(
+    () => ({
+      app: "doops",
+      evidence: "hidden",
+      messages: {
+        activityTitle: (raw) => {
+          const labels: Record<string, string> = {
+            "Execution progress": "正在分析处理",
+            "Sending task…": "正在提交请求…",
+            "Starting agent…": "正在准备服务…",
+            "Processing task…": "正在分析处理…",
+            "Thinking…": "正在分析…",
+            "Waiting for the model…": "正在分析…",
+            "Using tools…": "正在核查数据…",
+            "Writing response…": "正在整理结论…",
+            "Waiting for your confirmation…": "等待您确认…",
+            "Waiting for your confirmation in the terminal…": "等待您在终端确认…",
+            "Reconnecting and syncing execution status…": "正在重新连接…",
+            "Disconnected; execution status is unavailable": "连接已断开",
+          }
+          return labels[raw] ?? raw
+        },
+      },
+    }),
+    [],
+  )
 
   // 历史会话：优先从目标 Agent 读取持久化的会话列表与摘要；旧版 Agent 自动回退至审计记录
   const [historyLoading, setHistoryLoading] = useState(false)
@@ -440,6 +459,23 @@ export function AgentUiPanel({
     <AgentWorkspace
       className="agent-ui min-h-0 flex-1"
       clientLabel="doops-console"
+      config={workspaceConfig}
+      renderModelControl={() => null}
+      renderHeader={({ controls, identity }) => (
+        <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-border/80 bg-background/95 px-4 backdrop-blur-sm sm:gap-3">
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
+            <Sparkles aria-hidden="true" className="size-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm font-semibold tracking-tight text-foreground">AI 运维助手</div>
+            <div className="hidden min-w-0 items-center gap-1.5 overflow-hidden text-xs text-muted-foreground sm:flex">
+              <span className="truncate">{target.cluster}/{target.instance}</span>
+            </div>
+          </div>
+          {identity}
+          {controls}
+        </header>
+      )}
       headerActions={
         <div className="flex shrink-0 items-center gap-1">
           {workspaceError && (
@@ -577,15 +613,15 @@ export function AgentUiPanel({
               <DropdownMenuContent className="max-h-96 w-80 overflow-y-auto sm:w-96">
                 <DropdownMenuLabel className="px-2 py-1.5 text-xs text-muted-foreground">
                   {historyMode === "agent"
-                    ? "本 Agent 历史会话（按最近对话排序）"
-                    : "本目标的历史会话（旧版 Agent 审计回退）"}
+                    ? "当前目标历史会话（按最近对话排序）"
+                    : "当前目标历史记录"}
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 {historyLoading && <div className="px-2 py-2 text-xs text-muted-foreground">正在加载…</div>}
                 {historyError && <div className="px-2 py-2 text-xs text-destructive">{historyError}</div>}
                 {!historyLoading && !historyError && historyMode === "audit_fallback" && (
                   <div className="px-2 py-1.5 text-xs text-muted-foreground">
-                    当前 Agent 版本较旧，升级后可查看完整历史对话与摘要
+                    当前展示近期审计摘要，更新节点版本后可查看完整多轮对话
                   </div>
                 )}
                 {!historyLoading && !historyError && history && history.length === 0 && (
@@ -645,7 +681,7 @@ export function AgentUiPanel({
             icon={splitMode}
             disabled={busy}
             onClick={() => setTaskDialogOpen(true)}
-            title="输入运维意图，由 Agent 自动圈选资源并派发任务"
+            title="输入运维需求，自动匹配相关资产并派发任务"
             type="button"
           >
             <ListTodo aria-hidden="true" className="size-3.5" />
@@ -666,18 +702,17 @@ export function AgentUiPanel({
           </Button>
           {!splitMode && onToggleTerminal && (
             <Button
-              aria-label="打开执行终端"
+              aria-label="打开交互终端"
               aria-pressed={terminalOpen}
               data-testid="ask-terminal-toggle"
               variant={terminalOpen ? "primary" : "ghost"}
               size="sm"
               onClick={onToggleTerminal}
-              title={terminalOpen ? "收起右侧执行过程与交互终端" : "打开右侧执行过程与交互终端（人机协作）"}
+              title={terminalOpen ? "收起右侧交互终端" : "打开右侧交互终端"}
               type="button"
             >
               <TerminalLucide aria-hidden="true" className="size-3.5" />
-              <span>终端{executionEntries.length > 0 ? ` · ${executionEntries.length}` : ""}</span>
-              {hasRunningTool && <span aria-label="命令执行中" className="size-1.5 rounded-full bg-accent animate-pulse" />}
+              <span>终端</span>
             </Button>
           )}
         </div>

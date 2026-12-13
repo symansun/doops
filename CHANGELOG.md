@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.181] — 2026-12-13
+
+### Changed
+
+- **AI 运维助手对话界面全面隐藏底层技术细节**：
+  - 交互对话默认以简洁模式呈现（`evidence: "hidden"`），不再向用户展示内部「执行过程 / 运行命令次数 / 执行轨迹 / 推理过程」、底层框架名（`DoAgent`）及原始模型路径（如 `openai/ollama/...`）；
+  - 屏蔽对话流中的内部进度播报（如「发现某 Skill，加载其说明」「Still waiting for the terminal result」等）与终端按钮后台命令计数；
+  - 精简资产一键「AI 排查」自动生成的提问文案（移除 `target.json`、`gitCheckout`、内部资产编号等技术词），并在 Agent 交互输出提示词中禁止向最终用户泄露 Skill、`SKILL.md`、MCP 工具名与脚本路径等内部实现细节。
+
 ## [0.3.180] — 2026-12-13
 
 ### Security

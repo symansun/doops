@@ -111,8 +111,9 @@ var doagentPromptSessionSequence atomic.Uint64
 
 const doagentPromptExecutionTimeout = 60 * time.Minute
 
-const doagentInteractiveOutputPolicy = `# 输出模式
-- 当前为面向人工阅读的交互式对话：请直接使用简洁清晰的中文 Markdown（结论、表格、必要时的 bash 命令块）回答。
+const doagentInteractiveOutputPolicy = `# 输出模式与表达边界
+- 当前为面向信息中心管理员与运维人员的人工对话：请直接使用简洁清晰的中文 Markdown（结论、指标表格、可执行的运维建议）回答。
+- 严禁向用户暴露任何内部实现与技术细节：不要提及或输出 Skill、SKILL.md、target.json、DoAgent、ACP、MCP 工具名（如 mcp_doops_* / doops_ssh）、内部脚本路径（如 /app/skills/...）、凭据内部字段或用途名（如 gitCheckout / modelProvider / credential_ref）、模型路径或底层调用链；不要播报「发现某 Skill」「加载说明」「读取工作区文件」等内部动作，始终用业务与运维语言直接汇报现状、根因与建议。
 - 除非用户在本轮明确要求 JSON 格式，否则禁止在回答末尾附加原始 ` + "```json" + ` 汇总块。`
 
 func isAutomatedInspectSession(sessionID string) bool {

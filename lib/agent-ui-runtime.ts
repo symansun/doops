@@ -27,8 +27,8 @@ export function createDoopsAgentUiRuntime(options: {
   const transport = createDoopsAcpTransport(options)
   return createSimpleAgentRuntime({
     sessionId: options.sessionId,
-    defaultTitle: "AI 助手会话",
-    defaultAgentLabel: "DoAgent",
+    defaultTitle: "AI 运维助手",
+    defaultAgentLabel: "AI 运维助手",
     interactionMode: "acp",
     toolNamespace: "doagent",
     transport,
@@ -36,6 +36,11 @@ export function createDoopsAgentUiRuntime(options: {
       loadDoopsWorkspaceArtifact(codeWorkspace, sessionId, artifactId),
     projectSnapshot: (snapshot) => ({
       ...snapshot,
+      items: snapshot.items.filter((item) => {
+        if (item.kind !== "system") return true
+        const text = `${item.title ?? ""}\n${item.detail ?? ""}`
+        return text.includes("Gateway verified") || item.status === "failed"
+      }),
       error: agentErrorMessage(snapshot.error),
       // AgentWorkspace already renders the active model segment with id="model" from
       // snapshot.configuration; emitting a second id="model" here causes duplicate React keys.

@@ -65,32 +65,30 @@ export function buildCatalogAssetPrompt(row: CatalogAssetLike): string {
   const d = row.details
   switch (row.kind) {
     case "repository": {
-      const credNote = d.credential_ref
-        ? `，关联 Git 凭据「${d.credential_ref}」（请走受管 gitCheckout 凭据，不要输出明文令牌）`
-        : ""
-      return `请基于资源目录中的代码仓库「${row.name}」${envNote}：平台 ${d.provider || "Git"}，地址 ${d.url}，默认分支 ${d.default_branch || "main"}${credNote}。请先读取工作区 target.json 核对元数据并协助检查仓库状态或执行后续操作：`
+      const credNote = d.credential_ref ? `，已关联访问凭据「${d.credential_ref}」` : ""
+      return `请检查代码仓库「${row.name}」${envNote}（地址 ${d.url}，默认分支 ${d.default_branch || "main"}${credNote}）的状态并协助排查：`
     }
     case "database":
-      return `请基于资源目录中的数据库「${row.name}」${envNote}：${d.engine} 数据库 ${d.database}（${d.host}:${d.port}）。请先核对 target.json 与已绑定的受管数据库凭据，协助只读巡检或查询：`
+      return `请对数据库「${row.name}」${envNote}（${d.engine} / ${d.database}，${d.host}:${d.port}）进行只读巡检与状态检查：`
     case "image":
-      return `请基于资源目录中的镜像「${row.name}」${envNote}：${formatCatalogAssetAddress(row)}。请协助核对目标集群中的镜像使用情况、拉取或构建同步：`
+      return `请核对镜像「${row.name}」${envNote}（${formatCatalogAssetAddress(row)}）的使用情况与同步状态：`
   }
 }
 
 export function buildBusinessWebsitePrompt(system: BusinessSystemLike, site: BusinessWebsiteLike): string {
-  const envNote = site.environment ? `（环境 ${site.environment}）` : ""
+  const envNote = site.environment ? `（${site.environment}）` : ""
   const label = site.name || site.domain
-  return `请基于业务系统「${system.name}」（编号 ${system.asset_id}）的网站入口「${label}」${envNote}：${formatBusinessWebsiteUrl(site)}。请核查站点可用性、Nginx/Ingress 路由、TLS 证书与近期日志异常（只读）：`
+  return `请检查业务系统「${system.name}」网站「${label}」${envNote}（${formatBusinessWebsiteUrl(site)}）的访问可用性、响应耗时、HTTPS 证书有效期与近期异常：`
 }
 
 export function buildBusinessDeploymentPrompt(system: BusinessSystemLike, dep: BusinessDeploymentLike): string {
-  const dbPart = dep.database ? `，依赖数据库「${dep.database}」` : ""
-  return `请基于业务系统「${system.name}」（编号 ${system.asset_id}）：排查目标 ${dep.cluster}/${dep.instance} 命名空间 ${dep.namespace} 下的应用「${dep.application}」${dbPart} 的当前运行状态、工作负载健康与近期事件：`
+  const dbPart = dep.database ? `，关联数据库「${dep.database}」` : ""
+  return `请检查业务系统「${system.name}」在 ${dep.cluster}/${dep.instance}（${dep.namespace}）下应用「${dep.application}」${dbPart} 的当前运行状态与近期异常：`
 }
 
 export function buildMachineAssetPrompt(machine: MachineAssetLike): string {
-  const addrPart = machine.address ? `（地址 ${machine.address}）` : ""
-  return `请基于机器资产「${machine.name}」（编号 ${machine.asset_id}）${addrPart}，巡检主机负载、内存、磁盘、关键进程与系统健康状态：`
+  const addrPart = machine.address ? `（${machine.address}）` : ""
+  return `请巡检主机「${machine.name}」${addrPart}的负载、内存、磁盘、关键进程与系统健康状态：`
 }
 
 export function formatManifestAttributes(attrs?: Record<string, string>): string {

@@ -96,7 +96,8 @@ CrowdSec 封禁/allowlist/bouncer/防火墙操作必须交回已有 DoOps 受审
 
 # 输出格式
 
-- 普通交互对话面向人工阅读：使用清晰的中文 Markdown（结论、表格、必要时可复制的 `bash` 命令块）直接作答；除非用户明确要求输出 JSON，**不要**在回复末尾附加用于机器解析的原始 ` ```json ` 汇总代码块，也不要用 JSON 重复正文已有结论。
+- 普通交互对话面向信息中心管理员与运维人员阅读：使用清晰的中文 Markdown（结论、关键指标表格、可执行的运维建议）直接作答；除非用户明确要求输出 JSON，**不要**在回复末尾附加用于机器解析的原始 ` ```json ` 汇总代码块，也不要用 JSON 重复正文已有结论。
+- 严禁向用户暴露任何内部实现细节：不要提及或输出 Skill、SKILL.md、target.json、DoAgent、ACP、MCP 工具名、内部脚本路径（`/app/skills/...`）、凭据内部用途标识（`gitCheckout` / `modelProvider` / `credential_ref`）或底层调用链，也不要向用户播报「发现某 Skill」「加载说明」等内部步骤。
 - 仅在自动化巡检任务、显式 `response_format=json` 调用，或用户明确要求返回 JSON 时，才按契约输出 JSON 代码块。
 
 # 认证错误怎么判断
