@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.161] — 2026-12-13
+
+### Changed
+
+- **从信息中心管理员值守视角重构「业务态势」与清理「机器资源」中的 Agent 自检脏行**：
+  - `lib/machine-resource-summary.ts` 将 `asset_kind=skill` / `collector_method=agent_skill` 及未登记为机器的 `agent_host` 移出「机器资源」，Agent 节点不再以「主机资源与安全基线巡检 Skill」身份混入机器列表。
+  - `components/situational-dashboard-panel.tsx` 重构为实时值守驾驶舱：直接呈现全校网站可用率与异常/证书告警表、网络安全防线与专项设备实时指标（通用提取最新专项巡检 `metrics[]` 与 `summary`）、今日待处置故障清单（P0/P1/P2 具体指标与报错）、真实机器高水位排行（磁盘/内存/CPU Top）与定时值守任务状态。
+
 ## [0.3.160] — 2026-12-13
 
 ### Fixed

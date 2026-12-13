@@ -65,43 +65,35 @@ export interface MachineResourceBreakdown {
   metrics: MachineResourceMetricsSummary
 }
 
-const NON_MACHINE_KINDS = new Set(["k8s", "container", "app", "database", "command", "prompt"])
-const NON_MACHINE_SKILL_PATTERN = /(k8s|kubernetes|cluster|container|pod|app|web|site|database|mysql|postgres|redis|mongo|cert|dns|mail)/i
+const NON_MACHINE_KINDS = new Set(["k8s", "container", "app", "database", "command", "prompt", "skill"])
 
 export function isSSHCollectedSnapshot(snapshot: Pick<MonitorResourceSnapshot, "collector_method">): boolean {
   const method = (snapshot.collector_method || "").trim().toLowerCase()
-  return method === "ssh" || method.startsWith("ssh_")
+  return method === "ssh" || method.startsWith("ssh_") || method === "tcp_reachability_probe"
 }
 
 /**
- * Classifies whether a monitor resource snapshot represents a machine (physical/VM host,
- * either Agent-local or collected by an Agent via managed SSH) vs. a non-machine object
- * (K8s cluster, container runtime, app/web, database).
+ * Classifies whether a monitor resource snapshot represents a real machine (physical/VM host
+ * collected via managed SSH or TCP reachability probe, or registered vm/physical host) vs.
+ * a DoOps Agent self-inspection (asset_kind="skill" / collector_method="agent_skill") or
+ * non-machine object (K8s cluster, container runtime, app/web, database).
+ * Agents are NOT machines; their own host checks belong in Agent monitoring, not Machine Resources.
  */
 export function isMachineResourceSnapshot(snapshot: MonitorResourceSnapshot): boolean {
   const kind = (snapshot.asset_kind || "").trim().toLowerCase()
-  if (kind === "vm" || kind === "physical" || kind === "host") {
-    return true
-  }
-  if (NON_MACHINE_KINDS.has(kind)) {
+  const method = (snapshot.collector_method || "").trim().toLowerCase()
+  if (NON_MACHINE_KINDS.has(kind) || method === "agent_skill") {
     return false
   }
   if (isSSHCollectedSnapshot(snapshot)) {
     return true
   }
-  if (kind === "skill") {
-    const identity = `${snapshot.asset_id || ""} ${snapshot.strategy || ""}`
-    if (NON_MACHINE_SKILL_PATTERN.test(identity)) {
+  if (kind === "vm" || kind === "physical" || kind === "host") {
+    // Exclude bare Agent-local host snapshots unless explicitly matched to a registered CMDB machine.
+    if (method === "agent_host") {
       return false
     }
-    return (
-      snapshot.cpu_percent != null ||
-      snapshot.memory_percent != null ||
-      snapshot.disk_percent != null ||
-      snapshot.load_1m != null ||
-      Boolean(snapshot.os_info) ||
-      !snapshot.online
-    )
+    return true
   }
   return false
 }
@@ -376,10 +368,12 @@ export function buildUnifiedMachineRows(
     })
   }
 
-  // Also include sampled machine snapshots (e.g. Agent host) that are not yet registered in CMDB.
+  // Only include unmatched snapshots if they came from managed SSH/TCP machine collection
+  // (never leak Agent self-inspection rows into the Machine Resources table).
   for (let i = 0; i < machineSnapshots.length; i++) {
     if (usedSnapshotIndexes.has(i)) continue
     const snapshot = machineSnapshots[i]
+    if (!isSSHCollectedSnapshot(snapshot)) continue
     rows.push({
       rowKey: `snap:${snapshot.cluster}/${snapshot.instance}/${snapshot.asset_kind}/${snapshot.asset_id}`,
       assetId: snapshot.asset_id,
@@ -392,7 +386,7 @@ export function buildUnifiedMachineRows(
       machine: null,
       snapshot,
       sampled: true,
-      viaSSH: isSSHCollectedSnapshot(snapshot),
+      viaSSH: true,
       hasRelay: Boolean(snapshot.cluster && snapshot.instance),
       hasSshCredential: false,
       attention: !snapshot.online || snapshot.stale || snapshot.status !== "ok",
