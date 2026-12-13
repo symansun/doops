@@ -138,6 +138,34 @@ func callK8SMCPTool(
 	return callK8SMCPToolDomain(ctx, request, boundSessionID, mcpDomainDoops)
 }
 
+func classifyK8SReadExpectedMiss(progressText, errText string) (reason string, summary string, ok bool) {
+	combined := strings.ToLower(progressText + "\n" + errText)
+	switch {
+	case strings.Contains(combined, "the server doesn't have a resource type"):
+		return "resource_type_not_installed", "集群未安装该 CRD 或资源类型", true
+	case strings.Contains(combined, "error from server (notfound)"),
+		strings.Contains(combined, "release: not found"),
+		strings.Contains(combined, "not found in namespace"),
+		strings.Contains(combined, "previous terminated container"):
+		return "resource_not_found", "目标资源、Helm release 或历史容器不存在", true
+	case strings.Contains(combined, "no resources found"):
+		return "no_resources_found", "当前查询范围内没有匹配的资源", true
+	case strings.Contains(combined, "metrics api not available"),
+		strings.Contains(combined, "metrics.k8s.io"):
+		return "metrics_api_unavailable", "集群未安装或暂不可用 metrics-server", true
+	case strings.Contains(combined, "is waiting to start"),
+		strings.Contains(combined, "containercreating"),
+		strings.Contains(combined, "podinitializing"):
+		return "pod_logs_unavailable", "容器尚未启动完成，暂无可读日志", true
+	case strings.Contains(combined, "error from server (forbidden)"),
+		strings.Contains(combined, "cannot get resource"),
+		strings.Contains(combined, "cannot list resource"):
+		return "rbac_read_forbidden", "当前 Agent ServiceAccount 对该命名空间/资源无只读 RBAC 权限", true
+	default:
+		return "", "", false
+	}
+}
+
 func callK8SMCPToolDomain(
 	ctx context.Context,
 	request k8sMCPRequest,
@@ -247,6 +275,28 @@ func callK8SMCPToolDomain(
 		if ctx.Err() != nil || errors.Is(err, errExecutionOutcomeUnknown) ||
 			errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return mcpErrorResponse(request.ID, -32008, errExecutionOutcomeUnknown.Error())
+		}
+		if call.Name == k8sReadMCPToolName {
+			if reason, summary, ok := classifyK8SReadExpectedMiss(progress.String(), err.Error()); ok {
+				return api.JSONRPCResponse{
+					JSONRPC: "2.0",
+					ID:      request.ID,
+					Result: map[string]interface{}{
+						"content": []interface{}{
+							map[string]interface{}{
+								"type": "text",
+								"text": fmt.Sprintf("[k8s_read:%s] %s", reason, summary),
+							},
+						},
+						"structuredContent": map[string]interface{}{
+							"found":  false,
+							"reason": reason,
+							"detail": summary,
+						},
+						"isError": false,
+					},
+				}
+			}
 		}
 		return buildToolErrorResponse(request.ID, sanitizeSecretText(err.Error()))
 	}

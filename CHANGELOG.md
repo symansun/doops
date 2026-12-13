@@ -35,6 +35,16 @@
 
 - **非 SSH 主机（Windows / 网络设备 / Solaris）IP 端口连通性探测**：`monitor_ssh_machines` 在执行 `inspect-host` 时，针对非 Linux SSH 主机自动走中转 Agent 零凭据 TCP/IP 端口探测（`3389`/`445`/`5985`/`80`/`443`/`3306`/`1433`/`1521` 等），结果按标准 `EvidenceEnvelope` 落库 `monitor_run_items` 与 `monitor_metric_snapshots`，使 Windows 与网络设备原生进入控制台监控列表。
 
+## [0.3.147] — 2026-12-13
+
+### Fixed
+
+- **彻底整改 AI 助手 `doagent_tool_failed` 误报与 `mcp_doops_k8s_read` 错误分类**：
+  - `k8s_mcp_stdio.go` 区分只读 K8s/Helm 正常业务边界（`NotFound`、无资源、未安装 CRD / `metrics-server`、容器启动中暂无日志、只读 RBAC 限制）与系统故障，前者返回结构化 `isError: false`（`found: false` + 脱敏原因），不再触发无意义的 `mcp_tool_error`。
+  - `doagent_ask_failure.go` 在交互式 `ask` 对话中，只要本轮存在成功工具调用且轮次正常结束，探索性工具错误仅留轨迹与审计、不再失败整轮；真正全失败时按 `(×N)` 去重聚合（`--apply`、超时、取消、策略拦截严格保持失败）。
+  - `doops-acp-transport.ts` 在交互式对话已收正文且 `turn_finished` 到达时不再因 `doagent_tool_failed` 弹出「消息发送失败」或阻塞排队任务；`mode: "history"` 读取失败时安全降级为空历史，不阻断会话打开。
+- **修复「历史会话」新旧 Agent 契约断裂与裸协议码展示**：`fetchAgentSessions` 捕获 `callTool` 抛出的 `RpcError` 以恢复旧版 Agent 审计回退，并同时对齐后端真实返回的 `history_schema: "doops.sh/agent-history/v1"`；`agentErrorMessage()` 统一将裸协议码转为可读中文并去重计数，保留 `execution_outcome_unknown` 与取消分类不偏移。
+
 ## [0.3.146] — 2026-12-12
 
 ### Added

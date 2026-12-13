@@ -23,7 +23,7 @@ import {
   shouldSuppressWorkspaceError,
   workspaceArtifactsFromChanges,
 } from "@/lib/agent-code-workspace"
-import { createErrorMaskedRuntime, createVisibilityScopedRuntime } from "@/lib/agent-error"
+import { agentErrorMessage, createErrorMaskedRuntime, createVisibilityScopedRuntime } from "@/lib/agent-error"
 import {
   AGENT_WORKSPACE_ALLOWED_MODES,
   classifyAgentModelError,
@@ -397,7 +397,8 @@ export function AgentUiPanel({
           .slice(0, 20),
       )
     } catch (err) {
-      setHistoryError((err as Error).message)
+      const rawMsg = err instanceof Error ? err.message : "加载历史会话失败"
+      setHistoryError(agentErrorMessage(rawMsg) || rawMsg)
     } finally {
       setHistoryLoading(false)
     }

@@ -321,6 +321,38 @@ exit 7
 	}
 }
 
+func TestK8SMCPStdioReadExpectedMissReturnsStructuredNonError(t *testing.T) {
+	bin := t.TempDir()
+	writeK8SMCPExecutable(t, bin, "kubectl", `#!/bin/sh
+printf 'Error from server (NotFound): pods "missing-pod" not found\n' >&2
+exit 1
+`)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DOOPS_TARGET_KUBERNETES", "true")
+
+	input := strings.NewReader(
+		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"k8s_read","arguments":{"operation":"get","kind":"pods","name":"missing-pod","namespace":"default"}}}` + "\n",
+	)
+	var output bytes.Buffer
+	if err := runK8SMCPStdioContext(
+		t.Context(),
+		input,
+		&output,
+		func() (string, error) { return "stdio-k8s-miss", nil },
+	); err != nil {
+		t.Fatalf("run MCP server: %v", err)
+	}
+	response := decodeK8SMCPResponse(t, output.Bytes())
+	result, _ := response["result"].(map[string]interface{})
+	if result["isError"] != false {
+		t.Fatalf("expected NotFound on k8s_read not to raise mcp_tool_error, got %#v", response)
+	}
+	sc, _ := result["structuredContent"].(map[string]interface{})
+	if sc["found"] != false || sc["reason"] != "resource_not_found" {
+		t.Fatalf("expected structured resource_not_found, got %#v", sc)
+	}
+}
+
 func TestK8SMCPStdioHelmSessionPreparationFailureIsAttestable(t *testing.T) {
 	input := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"helm","arguments":{"operation":"rollback","release":"app","namespace":"apps","revision":2}}}` + "\n")
 	var output bytes.Buffer

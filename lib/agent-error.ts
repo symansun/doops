@@ -33,9 +33,60 @@ export function agentErrorMessage(raw: string | null | undefined): string | null
     return "工具读取路径受工作区沙箱限制（path_denied）：Read 仅可读取当前会话工作区文件；查看宿主机系统配置或日志请改用只读命令排查"
   }
   if (/^doagent_tool_failed:\s*/.test(message)) {
-    return `Agent 工具执行失败：${message.replace(/^doagent_tool_failed:\s*/, "")}`
+    const rawDetail = message.replace(/^doagent_tool_failed:\s*/, "")
+    const parts = rawDetail.split(/\s*;\s*/).filter(Boolean)
+    const counts = new Map<string, number>()
+    const order: string[] = []
+    for (const part of parts) {
+      if (!counts.has(part)) order.push(part)
+      counts.set(part, (counts.get(part) ?? 0) + 1)
+    }
+    const deduped = order
+      .map((part) => {
+        const n = counts.get(part) ?? 1
+        return n > 1 ? `${part} (×${n})` : part
+      })
+      .join("；")
+    return `Agent 工具执行失败：${deduped || rawDetail}`
+  }
+  // Preserve execution_outcome_unknown intact so deployment quarantine gates always classify it as unknown.
+  if (OUTCOME_UNKNOWN.test(message)) {
+    return message
+  }
+  if (/\bdoagent_tool_timeout\b|\boperation_timeout\b/.test(message)) {
+    return "智能体执行超时，请缩小排查范围或稍后重试"
+  }
+  if (/\bdoagent_tool_cancelled\b/.test(message)) {
+    return "本次执行已取消"
+  }
+  if (/\bdoagent_unavailable\b/.test(message)) {
+    return "目标节点上的 DoAgent 运行时暂不可用，请检查 Agent 状态后重试"
+  }
+  if (/\bdoagent_prompt_no_prompt\b/.test(message)) {
+    return "请求缺少提示词内容，或目标 Agent 版本较旧不支持该查询模式"
+  }
+  if (/\btarget_offline\b/.test(message)) {
+    return "目标 Agent 当前离线，请等待节点恢复在线后重试"
   }
   return message
+}
+
+// In interactive chat (not --apply extension), when DoAgent already streamed a
+// complete assistant answer and reached turn_finished, an exploratory
+// doagent_tool_failed (including from older un-upgraded Agents) must not flash
+// a red "消息发送失败" banner or stall queued follow-ups.
+export function shouldTreatCompletedAskToolFailureAsSuccess(params: {
+  failure?: string
+  isExtension: boolean
+  turnFinished: boolean
+  assistantTextReceived: boolean
+  uncertain: boolean
+  canceled: boolean
+}): boolean {
+  if (params.isExtension || !params.turnFinished || !params.assistantTextReceived || params.uncertain || params.canceled) {
+    return false
+  }
+  return Boolean(params.failure && /\bdoagent_tool_failed\b/.test(params.failure))
 }
 
 // Stable categories for a refused doops_agent_prompt: the Gateway classifies doagent's

@@ -15,7 +15,7 @@ import {
   type SimpleAgentTransport,
 } from "@agent-cloud/agent-ui"
 import type { Session, Target } from "./client"
-import { classifyAgentAdmission } from "./agent-error"
+import { classifyAgentAdmission, shouldTreatCompletedAskToolFailureAsSuccess } from "./agent-error"
 import { deploymentRequest, type DeploymentInput } from "./deployment"
 import { TOOLS, manifestWarning } from "./gateway"
 import { consoleFetch } from "./network-error.ts"
@@ -273,6 +273,7 @@ export function createDoopsAcpTransport(options: {
     })
 
     let projectionError: string | undefined
+    let assistantTextReceived = false
     let rpcResult: RpcStreamResult | undefined
     try {
       rpcResult = await callAskRpc(
@@ -292,8 +293,17 @@ export function createDoopsAcpTransport(options: {
             }
             try {
               const parsed = JSON.parse(update.data) as AcpSessionUpdate
+              const updateType = (parsed as { sessionUpdate?: string }).sessionUpdate
+              if (updateType === "agent_message" || updateType === "agent_message_chunk") {
+                assistantTextReceived = true
+              }
               const events = translator.translateUpdate(parsed)
-              for (const event of events) emit(event)
+              for (const event of events) {
+                if (event.type === "text-delta" && event.delta.trim().length > 0) {
+                  assistantTextReceived = true
+                }
+                emit(event)
+              }
             } catch (cause) {
               projectionError = cause instanceof Error ? cause.message : "ACP 事件无效"
             }
@@ -339,7 +349,18 @@ export function createDoopsAcpTransport(options: {
       emit({ type: "run-cancelled", status: isExtension ? "completed" : "idle" })
       return
     }
-    if (failure) {
+    const turnFinished = translator.getTurnState().finished
+    if (
+      failure &&
+      !shouldTreatCompletedAskToolFailureAsSuccess({
+        failure,
+        isExtension,
+        turnFinished,
+        assistantTextReceived,
+        uncertain,
+        canceled,
+      })
+    ) {
       emit({
         type: "run-error",
         message: failure,
@@ -348,7 +369,7 @@ export function createDoopsAcpTransport(options: {
       })
       return
     }
-    if (!translator.getTurnState().finished) {
+    if (!turnFinished) {
       emit({
         type: "run-error",
         message: "缺少 DoAgent turn_finished 终态，执行结果未确认",
@@ -376,23 +397,26 @@ export function createDoopsAcpTransport(options: {
 
       let items: ReturnType<typeof projectAcpHistoryMessages> = []
       if (metadata.history_schema === AGENT_HISTORY_SCHEMA) {
-        const histRpc = await callAskRpc({ mode: "history" }, { requestId: randomRequestId("hist") })
-        if (histRpc.error) {
-          throw new Error(`无法加载该会话的历史记录：${histRpc.error}`)
-        }
-        let parsed: { schema?: string; messages?: AcpHistoryMessageLike[]; truncated?: boolean }
         try {
-          parsed = JSON.parse(histRpc.text) as { schema?: string; messages?: AcpHistoryMessageLike[]; truncated?: boolean }
+          const histRpc = await callAskRpc({ mode: "history" }, { requestId: randomRequestId("hist") })
+          if (!histRpc.error && histRpc.text) {
+            const parsed = JSON.parse(histRpc.text) as {
+              schema?: string
+              history_schema?: string
+              messages?: AcpHistoryMessageLike[]
+              truncated?: boolean
+            }
+            if (Array.isArray(parsed?.messages)) {
+              items = projectAcpHistoryMessages(parsed.messages, {
+                namespace: "doagent",
+                truncated: Boolean(parsed.truncated),
+                truncatedNotice: "更早的对话历史已在 Agent 侧截断，仅展示最近消息。",
+                fallbackTimestamp: new Date().toISOString(),
+              })
+            }
+          }
         } catch {
-          throw new Error("Agent 历史会话协议无效")
-        }
-        if (Array.isArray(parsed?.messages)) {
-          items = projectAcpHistoryMessages(parsed.messages, {
-            namespace: "doagent",
-            truncated: Boolean(parsed.truncated),
-            truncatedNotice: "更早的对话历史已在 Agent 侧截断，仅展示最近消息。",
-            fallbackTimestamp: new Date().toISOString(),
-          })
+          // 历史读取失败不阻断打开会话，允许用户继续正常发消息
         }
       }
 

@@ -202,20 +202,28 @@ export async function fetchAgentSessions(
   }
   let raw = ""
   let rpcError = ""
-  await callTool(
-    s,
-    {
-      cluster: target.cluster,
-      instance: target.instance,
-      tool: TOOLS.prompt,
-      arguments: { session_id: "console-sessions-list", mode: "sessions" },
-      signal,
-    },
-    (ev) => {
-      if (ev.type === "result") raw = extractText(ev.result) || raw
-      else if (ev.type === "error") rpcError = ev.error
-    },
-  )
+  try {
+    await callTool(
+      s,
+      {
+        cluster: target.cluster,
+        instance: target.instance,
+        tool: TOOLS.prompt,
+        arguments: { session_id: "console-sessions-list", mode: "sessions" },
+        signal,
+      },
+      (ev) => {
+        if (ev.type === "result") raw = extractText(ev.result) || raw
+        else if (ev.type === "error") rpcError = ev.error
+      },
+    )
+  } catch (err) {
+    const message = rpcError || (err instanceof Error ? err.message : String(err))
+    if (LEGACY_SESSIONS_MODE_UNSUPPORTED.test(message)) {
+      return { supported: false, sessions: [] }
+    }
+    throw err
+  }
   if (rpcError) {
     if (LEGACY_SESSIONS_MODE_UNSUPPORTED.test(rpcError)) {
       return { supported: false, sessions: [] }
@@ -231,8 +239,11 @@ export async function fetchAgentSessions(
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("历史会话列表返回了无效协议")
   }
-  const rec = parsed as { schema?: unknown; sessions?: unknown }
-  if (rec.schema !== "doops.sh/agent-sessions/v1" || !Array.isArray(rec.sessions)) {
+  const rec = parsed as { schema?: unknown; history_schema?: unknown; sessions?: unknown }
+  const validSchema =
+    rec.history_schema === "doops.sh/agent-history/v1" ||
+    rec.schema === "doops.sh/agent-sessions/v1"
+  if (!validSchema || !Array.isArray(rec.sessions)) {
     throw new Error("历史会话列表返回了无效协议")
   }
   const sessions = (rec.sessions as AgentHistorySession[])
