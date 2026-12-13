@@ -401,7 +401,7 @@ func TestNonSSHMachineTCPProbeRoutingAndValidation(t *testing.T) {
 		t.Fatalf("expected unknown probe profile when no SSH cred, got %q", got)
 	}
 
-	if !isSafeProbeAddress("172.16.60.39") || !isSafeProbeAddress("host-01.zjcm.edu.cn") {
+	if !isSafeProbeAddress("172.16.60.39") || !isSafeProbeAddress("host-01.example.internal") {
 		t.Fatalf("valid IP/hostname rejected")
 	}
 	if isSafeProbeAddress("172.16.60.39; rm -rf /") || isSafeProbeAddress("") {

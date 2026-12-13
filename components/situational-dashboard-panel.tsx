@@ -760,7 +760,7 @@ export function SituationalDashboardPanel({
                     <Inline gap={2}>
                       {onOpenResourceMonitor && (
                         <Button size="sm" variant="ghost" onClick={() => onOpenResourceMonitor()}>
-                          机器资源曲线
+                          前往机器资源
                         </Button>
                       )}
                       {onOpenTarget && targets[0] && (
