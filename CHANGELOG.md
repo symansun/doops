@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.158] — 2026-12-13
+
+### Fixed
+
+- **修正 `system_prompt.md` 工具名正则契约**：将提示词中的通配写法 `mcp_k8s_*` 调整为自然描述，消除 `TestAgentSystemPromptNamesOnlyOfferedTools` 误匹配，恢复 Release CI 全绿。
+
 ## [0.3.157] — 2026-12-13
 
 ### Fixed

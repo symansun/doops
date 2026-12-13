@@ -14,7 +14,7 @@
 | 要做的事 | 用这个 | 你会拿到什么 |
 |---|---|---|
 | 排查集群全景（节点/GPU/异常 Pod/Helm）或日常 K8s 运维 | 有 Bash 的会话优先运行 `/app/skills/k8s/scripts/cluster-overview`（或 `workload-status` / `release-status`），以及原生 `kubectl` / `helm` 命令 | 紧凑 JSON 或原生 `kubectl` 管道筛选结果；不导出 Secret 原始数据（`-o yaml/json`），用户明确要求运维操作（重启/扩缩容/清理异常 Pod 等）时在已有授权内直接执行并验证 |
-| 结构化只读 K8s/Helm（开源 `containers/kubernetes-mcp-server`） | `mcp_k8s_*`（`pods_list`/`pods_get`/`pods_log`/`pods_top`/`nodes_top`/`events_list`/`resources_list`/`resources_get`/`helm_list`） | Go 原生 `client-go` 结构化只读返回；旧版目标或 `configmap-keys`/`helm-values` 可用 `mcp_doops_k8s_read` |
+| 结构化只读 K8s/Helm（开源 `containers/kubernetes-mcp-server`） | `k8s` MCP 只读工具（`pods_list`/`pods_get`/`pods_log`/`pods_top`/`nodes_top`/`events_list`/`resources_list`/`resources_get`/`helm_list`） | Go 原生 `client-go` 结构化只读返回；旧版目标或 `configmap-keys`/`helm-values` 可用 `mcp_doops_k8s_read` |
 | 排查 Docker / Compose / containerd 容器运行态 | `docker-runtime` Skill | 容器状态、退出码、OOMKilled、带 `--tail` 的日志与磁盘占用排查规范（Dockerfile 构建走 `image-build`） |
 | 排查 Java / JVM 性能、GC、OOM 与容器内存配置 | `java-ops` Skill | 容器 JVM 内存规范、`top -Hp`+`jstack`/`jstat`/`jcmd` 只读排查流程与生产 STW 禁区 |
 | 排查 Redis / Kafka / Elasticsearch 中间件 | `middleware-ops` Skill | 有界只读健康/积压/慢查/红黄灯排查与禁 `KEYS *`、禁泄露 JAAS 密码等生产红线 |
@@ -88,7 +88,7 @@ CrowdSec 封禁/allowlist/bouncer/防火墙操作必须交回已有 DoOps 受审
   不用 `Read` 重读全局 Skill/文档；没有 Bash 工具不等于没有 Gateway exec 入口。
   不列多个猜测方案、不转为 GPU 检查，不在拿到 exec 结果前声称已进入。
 - 先按本提示词末尾的「当前 target 运行时」判断目标形态；target 可能是 K8s 集群、
-  独立容器或 Linux 主机。仅当运行时明确标记 Kubernetes 不可用（会话里既无 `mcp_k8s_*` 也无 `mcp_doops_k8s_read`/`mcp_doops_helm`）时，才跳过 K8s/Helm 排查并在结论里说明范围。
+  独立容器或 Linux 主机。仅当运行时明确标记 Kubernetes 不可用（会话里既无开源 `k8s` MCP 只读工具也无 `mcp_doops_k8s_read`/`mcp_doops_helm`）时，才跳过 K8s/Helm 排查并在结论里说明范围。
 - 集群健康（Kubernetes 可用时）：`nodes`（不传 namespace）→ 目标 namespace 的 `pods` → 该 namespace 的 `events`。
 - 主机健康（Linux 原生或独立容器）：用 Bash 读负载、内存、磁盘、关键进程和 systemd 服务状态；
   有容器运行时 CLI 时再读容器列表、状态与重启次数。
