@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.166] — 2026-12-13
+
+### Changed
+
+- **全面增强 `host-security` 网络安全巡检能力并下线旧分叉 `inspect-crypto-mining`**：
+  - `host-security` 新增 **异常与隐匿进程**（反弹 Shell、`(deleted)` 内存驻留程序、伪装内核线程名、`/tmp`/`/dev/shm` 执行）、**持久化后门与特权账号**（非 `root` `UID=0`、`/etc/ld.so.preload` 劫持、恶意 `cron` 下载执行链、`authorized_keys` 强制命令）、**矿池/C2 异常外联**、**SSH 暴力破解审计**（尾部 4000 行有界统计）、**基线指纹 `baseline`** 与 **无 `python3` 时的 POSIX `sh` 降级模式**，支持 `PROFILE`（`quick`/`standard`）与进程/端口白名单降噪；
+  - 移除重复旧分叉 `skills_builtin/inspect-crypto-mining`，同步更新 `lib/plugins/builtin-l2-manifests.json` 与全量 Go/前端单测。
+
 ## [0.3.165] — 2026-12-13
 
 ### Changed
