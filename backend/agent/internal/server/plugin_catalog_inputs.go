@@ -13,18 +13,23 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/url"
 	"sort"
 	"strings"
 )
 
+const maxPluginCatalogJSONBytes = 16 * 1024
+
 type catalogInputSpec struct {
 	Key           string
 	EnvVar        string
+	JSONEnvVar    string
 	EvidenceKey   string
 	MaxItems      int
 	SourceKind    string
 	Extract       func(details map[string]string) (string, bool)
+	ExtractRow    func(details map[string]string) (map[string]string, bool)
 	CustomResolve func(ctx context.Context, h *GatewayHub, cluster, instance string) map[string]string
 }
 
@@ -275,10 +280,12 @@ func (h *GatewayHub) resolvePluginCatalogSchemaInputs(
 			maxItems = 24
 		}
 		pf := primaryField
+		fields := append([]SkillPluginCatalogField(nil), sc.Fields...)
 		kinds = append(kinds, kind)
 		specs = append(specs, catalogInputSpec{
 			Key:         sc.Key,
 			EnvVar:      sc.EnvVar,
+			JSONEnvVar:  sc.EnvVar + "_JSON",
 			EvidenceKey: "plugin_catalog_" + sc.Key + "_count",
 			MaxItems:    maxItems,
 			SourceKind:  kind,
@@ -292,6 +299,21 @@ func (h *GatewayHub) resolvePluginCatalogSchemaInputs(
 					return "", false
 				}
 				return norm, true
+			},
+			ExtractRow: func(d map[string]string) (map[string]string, bool) {
+				row := make(map[string]string, len(fields))
+				for _, f := range fields {
+					v, exists := d[f.Key]
+					if !exists {
+						return nil, false
+					}
+					norm, ok := validatePluginCatalogFieldValue(f, v)
+					if !ok {
+						return nil, false
+					}
+					row[f.Key] = norm
+				}
+				return row, true
 			},
 		})
 	}
@@ -387,23 +409,50 @@ func (h *GatewayHub) queryCatalogSpecsForTarget(
 		if len(rowsForKind) == 0 {
 			continue
 		}
-		vals := make([]string, 0, spec.MaxItems)
+		type extractedEntry struct {
+			key string
+			row map[string]string
+		}
+		entries := make([]extractedEntry, 0, spec.MaxItems)
 		seen := make(map[string]bool, spec.MaxItems)
 		for _, d := range rowsForKind {
 			val, ok := spec.Extract(d)
 			if !ok || seen[val] {
 				continue
 			}
+			var row map[string]string
+			if spec.ExtractRow != nil {
+				r, rowOK := spec.ExtractRow(d)
+				if !rowOK {
+					continue
+				}
+				row = r
+			}
 			seen[val] = true
-			vals = append(vals, val)
-			if spec.MaxItems > 0 && len(vals) >= spec.MaxItems {
+			entries = append(entries, extractedEntry{key: val, row: row})
+			if spec.MaxItems > 0 && len(entries) >= spec.MaxItems {
 				break
 			}
 		}
-		if len(vals) > 0 {
-			sort.Strings(vals)
+		if len(entries) > 0 {
+			sort.Slice(entries, func(i, j int) bool { return entries[i].key < entries[j].key })
+			vals := make([]string, len(entries))
+			for i, e := range entries {
+				vals[i] = e.key
+			}
 			env[spec.EnvVar] = strings.Join(vals, ",")
 			counts[spec.EvidenceKey] = len(vals)
+			if spec.JSONEnvVar != "" && spec.ExtractRow != nil {
+				rows := make([]map[string]string, 0, len(entries))
+				for _, e := range entries {
+					if e.row != nil {
+						rows = append(rows, e.row)
+					}
+				}
+				if encoded := marshalCappedPluginCatalogJSON(rows, maxPluginCatalogJSONBytes); encoded != "" {
+					env[spec.JSONEnvVar] = encoded
+				}
+			}
 		}
 	}
 	if len(env) == 0 {
@@ -443,4 +492,29 @@ func (h *GatewayHub) resolveSkillCatalogInputs(
 		return nil, nil
 	}
 	return mergedEnv, mergedCounts
+}
+
+// marshalCappedPluginCatalogJSON serializes validated non-secret catalog rows
+// into a compact JSON array bounded by maxBytes so shell command lines stay
+// well below ARG_MAX on both target Agents and remote SSH hosts.
+func marshalCappedPluginCatalogJSON(rows []map[string]string, maxBytes int) string {
+	if len(rows) == 0 || maxBytes <= 2 {
+		return ""
+	}
+	if b, err := json.Marshal(rows); err == nil && len(b) <= maxBytes {
+		return string(b)
+	}
+	lo, hi := 0, len(rows)
+	var best string
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		b, err := json.Marshal(rows[:mid])
+		if err == nil && len(b) <= maxBytes {
+			best = string(b)
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	return best
 }

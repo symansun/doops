@@ -1136,7 +1136,6 @@ func (s *MongoGatewayStore) UpsertPlatformSkill(ctx context.Context, rec platfor
 			{Key: "$setOnInsert", Value: bson.D{
 				{Key: "kind", Value: "platform_skill"},
 				{Key: "skill.slug", Value: rec.Slug},
-				{Key: "skill.scope", Value: rec.Scope},
 				{Key: "skill.owner_id", Value: rec.OwnerID},
 				{Key: "skill.owner_name", Value: rec.OwnerName},
 				{Key: "skill.created_at_ms", Value: rec.CreatedAtMs},
@@ -1148,6 +1147,7 @@ func (s *MongoGatewayStore) UpsertPlatformSkill(ctx context.Context, rec platfor
 				{Key: "updated_at", Value: formatTime(now)},
 				{Key: "skill.name", Value: rec.Name},
 				{Key: "skill.description", Value: rec.Description},
+				{Key: "skill.scope", Value: rec.Scope},
 				{Key: "skill.category", Value: rec.Category},
 				{Key: "skill.enabled", Value: rec.Enabled},
 				{Key: "skill.skill_md", Value: rec.SkillMD},

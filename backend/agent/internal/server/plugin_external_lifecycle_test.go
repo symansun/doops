@@ -397,3 +397,162 @@ func TestExternalPluginFullLifecycleDoDNSAndDoEmail(t *testing.T) {
 		}
 	}
 }
+
+func TestPluginCatalogStructuredJSONAndSSHMachineInjectionAndScopePromotion(t *testing.T) {
+	store, hub, mux, adminTok, userTok := newPluginTestServer(t)
+	ctx := context.Background()
+	if _, err := store.db.ExecContext(ctx,
+		`INSERT INTO agent_status(cluster,instance,status,updated_at) VALUES(?,?,?,?)`,
+		"prod", "relay-01", "online", time.Now().UTC().Format(time.RFC3339),
+	); err != nil {
+		t.Fatalf("seed agent_status: %v", err)
+	}
+
+	manifestYAML := `apiVersion: doops.sh/v1alpha1
+kind: SkillPlugin
+plugin:
+  name: External Device Plugin
+  category: security
+catalog_schemas:
+  - key: device_nodes
+    label: Device Nodes
+    env_var: DOOPS_PLUGIN_DEV_NODES
+    primary_field: host
+    max_items: 16
+    fields:
+      - key: host
+        label: Host
+        type: ip
+      - key: port
+        label: Port
+        type: port
+      - key: role
+        label: Role
+        type: enum
+        options: [primary, standby]
+ui:
+  views:
+    - type: checks_table
+      title: Checks
+schedule_template:
+  name: Daily Device Patrol
+  interval_seconds: 86400
+  scope_mode: ssh_machines
+`
+	skillMD := "---\nname: External Device Plugin\ndescription: Generic external device plugin\nexec_mode: script\nentrypoint: scripts/inspect.sh\n---\n# Device Plugin\n"
+	files := []map[string]string{
+		{"path": "plugin.yaml", "content": manifestYAML},
+		{"path": "scripts/inspect.sh", "content": "#!/usr/bin/env sh\necho ok\n"},
+	}
+
+	// 1. schedule_template.scope_mode=ssh_machines parses cleanly; non-admin creates custom skill.
+	createCustom := doPluginRequest(t, mux, http.MethodPost, "/v1/skills", userTok, map[string]any{
+		"action":   "upsert",
+		"slug":     "ext-device",
+		"scope":    "custom",
+		"category": "security",
+		"skill_md": skillMD,
+		"files":    files,
+	}, nil)
+	if createCustom.Code != http.StatusOK {
+		t.Fatalf("create custom skill = %d (%s)", createCustom.Code, createCustom.Body.String())
+	}
+
+	// 2. Non-admin cannot promote custom -> system (403).
+	nonAdminPromote := doPluginRequest(t, mux, http.MethodPost, "/v1/skills", userTok, map[string]any{
+		"action":   "upsert",
+		"slug":     "ext-device",
+		"scope":    "system",
+		"category": "security",
+		"skill_md": skillMD,
+		"files":    files,
+	}, nil)
+	if nonAdminPromote.Code != http.StatusForbidden {
+		t.Fatalf("non-admin scope promotion = %d (%s), want 403", nonAdminPromote.Code, nonAdminPromote.Body.String())
+	}
+
+	// 3. Platform admin promotes custom -> system in-place without delete-and-recreate.
+	adminPromote := doPluginRequest(t, mux, http.MethodPost, "/v1/skills", adminTok, map[string]any{
+		"action":   "upsert",
+		"slug":     "ext-device",
+		"scope":    "system",
+		"category": "security",
+		"skill_md": skillMD,
+		"files":    files,
+	}, nil)
+	if adminPromote.Code != http.StatusOK || !strings.Contains(adminPromote.Body.String(), `"scope":"system"`) {
+		t.Fatalf("admin promote custom->system = %d (%s)", adminPromote.Code, adminPromote.Body.String())
+	}
+	sk, err := store.GetPlatformSkill(ctx, TokenAuth{UserID: "system"}, "ext-device")
+	if err != nil || sk.Scope != "system" || !sk.HasUIPlugin {
+		t.Fatalf("promoted skill readback mismatch: sk=%+v err=%v", sk, err)
+	}
+	manifest := decodeStoredSkillUIManifest(sk.UIManifestJSON)
+	if manifest == nil || manifest.ScheduleTemplate == nil || manifest.ScheduleTemplate.ScopeMode != monitorScopeSSHMachines {
+		t.Fatalf("schedule_template.scope_mode = %+v, want ssh_machines", manifest)
+	}
+
+	// 4. Add 2 catalog rows and verify both CSV (DOOPS_PLUGIN_DEV_NODES) and structured JSON (DOOPS_PLUGIN_DEV_NODES_JSON).
+	for _, row := range []map[string]any{
+		{"op": "create", "kind": "plugin:ext-device:device_nodes", "name": "Node B", "environment": "prod", "cluster": "prod", "instance": "relay-01", "details": map[string]string{"host": "198.51.100.20", "port": "8443", "role": "standby"}},
+		{"op": "create", "kind": "plugin:ext-device:device_nodes", "name": "Node A", "environment": "prod", "cluster": "prod", "instance": "relay-01", "details": map[string]string{"host": "198.51.100.10", "port": "18443", "role": "primary"}},
+	} {
+		rec := doPluginRequest(t, mux, http.MethodPost, "/v1/assets/catalog", adminTok, row, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("create plugin catalog row = %d (%s)", rec.Code, rec.Body.String())
+		}
+	}
+
+	env, counts := hub.resolveSkillCatalogInputs(ctx, sk, monitorTargetRef{Cluster: "prod", Instance: "relay-01"})
+	if counts["plugin_catalog_device_nodes_count"] != 2 {
+		t.Fatalf("counts = %v, want plugin_catalog_device_nodes_count=2", counts)
+	}
+	if env["DOOPS_PLUGIN_DEV_NODES"] != "198.51.100.10,198.51.100.20" {
+		t.Fatalf("DOOPS_PLUGIN_DEV_NODES = %q", env["DOOPS_PLUGIN_DEV_NODES"])
+	}
+	var decoded []map[string]string
+	if err := json.Unmarshal([]byte(env["DOOPS_PLUGIN_DEV_NODES_JSON"]), &decoded); err != nil {
+		t.Fatalf("invalid DOOPS_PLUGIN_DEV_NODES_JSON: %v (%q)", err, env["DOOPS_PLUGIN_DEV_NODES_JSON"])
+	}
+	if len(decoded) != 2 || decoded[0]["host"] != "198.51.100.10" || decoded[0]["port"] != "18443" || decoded[0]["role"] != "primary" || decoded[1]["port"] != "8443" {
+		t.Fatalf("unexpected DOOPS_PLUGIN_DEV_NODES_JSON rows: %+v", decoded)
+	}
+
+	// 5. Verify encodeSSHScriptCommand injects both CSV and JSON catalog env vars and ignores reserved keys.
+	badEnv := map[string]string{
+		"DOOPS_PLUGIN_DEV_NODES":      env["DOOPS_PLUGIN_DEV_NODES"],
+		"DOOPS_PLUGIN_DEV_NODES_JSON": env["DOOPS_PLUGIN_DEV_NODES_JSON"],
+		"DOOPS_RUN_ID":                "spoofed",
+		"DOOPS_MACHINE_ID":            "spoofed",
+		"PATH":                        "/evil",
+	}
+	cmd, err := encodeSSHScriptCommand("#!/usr/bin/env sh\necho ok\n", inventoryMachine{
+		machineInventoryInput: machineInventoryInput{AssetID: "dev-node-1", Name: "Primary", Cluster: "prod", Instance: "relay-01"},
+	}, "run_real", map[string]string{"PROBE_TIMEOUT": "4"}, badEnv)
+	if err != nil {
+		t.Fatalf("encodeSSHScriptCommand: %v", err)
+	}
+	if !strings.Contains(cmd, "export DOOPS_PLUGIN_DEV_NODES='198.51.100.10,198.51.100.20'") {
+		t.Fatalf("SSH cmd missing DOOPS_PLUGIN_DEV_NODES: %s", cmd)
+	}
+	if !strings.Contains(cmd, "export DOOPS_PLUGIN_DEV_NODES_JSON=") || !strings.Contains(cmd, `"port":"18443"`) {
+		t.Fatalf("SSH cmd missing DOOPS_PLUGIN_DEV_NODES_JSON: %s", cmd)
+	}
+	if strings.Contains(cmd, "spoofed") || strings.Contains(cmd, "export PATH=") {
+		t.Fatalf("SSH cmd allowed reserved or non-DOOPS env override: %s", cmd)
+	}
+
+	// 6. Verify JSON byte-cap helper trims gracefully instead of exceeding budget.
+	many := make([]map[string]string, 0, 500)
+	for i := 0; i < 500; i++ {
+		many = append(many, map[string]string{"host": "198.51.100.10", "label": strings.Repeat("x", 60)})
+	}
+	capped := marshalCappedPluginCatalogJSON(many, 512)
+	if len(capped) == 0 || len(capped) > 512 {
+		t.Fatalf("marshalCappedPluginCatalogJSON len=%d, want 1..512", len(capped))
+	}
+	var cappedRows []map[string]string
+	if err := json.Unmarshal([]byte(capped), &cappedRows); err != nil || len(cappedRows) == 0 {
+		t.Fatalf("capped JSON invalid: %v (%q)", err, capped)
+	}
+}

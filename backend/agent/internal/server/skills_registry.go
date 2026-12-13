@@ -846,6 +846,7 @@ func (s *GatewayStore) UpsertPlatformSkill(ctx context.Context, rec platformSkil
 		set: []string{
 			"name=excluded.name",
 			"description=excluded.description",
+			"scope=excluded.scope",
 			"category=excluded.category",
 			"enabled=excluded.enabled",
 			"skill_md=excluded.skill_md",
@@ -1157,6 +1158,13 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 				if scope == "custom" && !isAdmin && existing.OwnerID != auth.UserID {
 					writeSkillMutationError(403, "skill_owner_required", "无权修改其他用户上传的自定义 Skill")
 					return
+				}
+				if scope == "custom" && strings.TrimSpace(req.Scope) == "system" {
+					if !isAdmin {
+						writeSkillMutationError(403, "system_skill_admin_required", "仅平台管理员可将自定义 Skill 晋升为系统插件")
+						return
+					}
+					scope = "system"
 				}
 			} else if strings.TrimSpace(req.Scope) == "system" {
 				if !isAdmin {

@@ -172,7 +172,7 @@ func (h *GatewayHub) resolveSSHMachineRelayTargets(ctx context.Context, plan mon
 	return out
 }
 
-func encodeSSHScriptCommand(scriptContent string, m inventoryMachine, runID string, inputs map[string]string) (string, error) {
+func encodeSSHScriptCommand(scriptContent string, m inventoryMachine, runID string, inputs map[string]string, catalogEnv ...map[string]string) (string, error) {
 	var gzBuf bytes.Buffer
 	gz, err := gzip.NewWriterLevel(&gzBuf, gzip.BestCompression)
 	if err != nil {
@@ -196,6 +196,25 @@ func encodeSSHScriptCommand(scriptContent string, m inventoryMachine, runID stri
 		"export DOOPS_RUN_ID=" + shellSingleQuote(runID),
 		"export DOOPS_MACHINE_ID=" + shellSingleQuote(m.AssetID),
 		"export DOOPS_MACHINE_NAME=" + shellSingleQuote(m.Name),
+	}
+	mergedCatalog := map[string]string{}
+	for _, env := range catalogEnv {
+		for rawKey, val := range env {
+			key := strings.ToUpper(strings.TrimSpace(rawKey))
+			if strings.HasPrefix(key, "DOOPS_") && isSafeShellEnvKey(key) && !reservedSkillSystemEnvKeys[key] && key != "DOOPS_MACHINE_ID" && key != "DOOPS_MACHINE_NAME" {
+				mergedCatalog[key] = val
+			}
+		}
+	}
+	if len(mergedCatalog) > 0 {
+		catKeys := make([]string, 0, len(mergedCatalog))
+		for k := range mergedCatalog {
+			catKeys = append(catKeys, k)
+		}
+		sort.Strings(catKeys)
+		for _, k := range catKeys {
+			envParts = append(envParts, "export "+k+"="+shellSingleQuote(redactSecretText(mergedCatalog[k])))
+		}
 	}
 	if len(inputs) > 0 {
 		keys := make([]string, 0, len(inputs))
@@ -589,7 +608,17 @@ func (h *GatewayHub) runSSHMachineSkillInspection(
 		item.Evidence["inputs"] = evInputs
 	}
 
-	remoteCmd, encErr := encodeSSHScriptCommand(scriptContent, m, runID, inputs)
+	catalogInputs, catalogCounts := h.resolveSkillCatalogInputs(ctx, sk, monitorTargetRef{
+		Cluster:  strings.TrimSpace(m.Cluster),
+		Instance: strings.TrimSpace(m.Instance),
+	})
+	for key, count := range catalogCounts {
+		if count > 0 {
+			item.Evidence[key] = count
+		}
+	}
+
+	remoteCmd, encErr := encodeSSHScriptCommand(scriptContent, m, runID, inputs, catalogInputs)
 	if encErr != nil {
 		item.FinishedAtMs = time.Now().UnixMilli()
 		item.DurationMs = time.Since(started).Milliseconds()

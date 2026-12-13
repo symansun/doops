@@ -1033,8 +1033,8 @@ func normalizeAndValidateSkillPluginManifest(slug string, m SkillPluginManifest)
 		if sm == "" {
 			sm = "all_online"
 		}
-		if sm != "all_online" && sm != "targets" && sm != "tags" {
-			return m, &pluginManifestError{Field: "schedule_template.scope_mode", Reason: "范围模式仅支持 all_online / targets / tags"}
+		if sm != "all_online" && sm != "targets" && sm != "tags" && sm != monitorScopeSSHMachines {
+			return m, &pluginManifestError{Field: "schedule_template.scope_mode", Reason: "范围模式仅支持 all_online / targets / tags / ssh_machines"}
 		}
 		st.ScopeMode = sm
 		if len(st.Inputs) > 0 {
