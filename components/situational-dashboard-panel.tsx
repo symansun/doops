@@ -45,8 +45,36 @@ interface BusinessWebsiteRow {
   name: string
   url?: string
   entry_url?: string
+  scheme?: string
+  domain?: string
+  path?: string
   environment?: string
+  cluster?: string
+  instance?: string
   bound_target?: string
+}
+
+function formatWebsiteRowUrl(w: BusinessWebsiteRow): string {
+  const direct = (w.url || w.entry_url || "").trim()
+  if (direct) return direct
+  const domain = (w.domain || "").trim().replace(/\.$/, "")
+  if (!domain) return ""
+  const scheme = w.scheme === "http" ? "http" : "https"
+  const rawPath = (w.path || "/").trim() || "/"
+  const path = rawPath.startsWith("/") ? rawPath : `/${rawPath}`
+  return `${scheme}://${domain}${path}`
+}
+
+function isPublicWebsiteEnv(env?: string): boolean {
+  const s = (env || "").trim().toLowerCase()
+  if (!s) return false
+  if (s.includes("仅内网") || s.includes("仅校内") || s.includes("外网拒绝")) return false
+  return s === "public" || s.includes("对外公开") || s.includes("外网") || s.includes("公网") || s.includes("互联网")
+}
+
+function isClosedWebsiteEnv(env?: string): boolean {
+  const s = (env || "").trim().toLowerCase()
+  return s.includes("已关闭") || s.includes("已停用") || s === "closed" || s === "disabled"
 }
 
 interface BusinessDeploymentRow {
@@ -328,8 +356,9 @@ export function SituationalDashboardPanel({
     const sites: { systemId: string; systemName: string; owner: string; name: string; url: string; env: string }[] = []
     for (const sys of activeSystems) {
       for (const w of sys.websites ?? []) {
-        const u = w.url || w.entry_url || ""
+        const u = formatWebsiteRowUrl(w)
         if (!u) continue
+        if (isClosedWebsiteEnv(w.environment)) continue
         sites.push({
           systemId: sys.asset_id,
           systemName: sys.name,
@@ -381,7 +410,7 @@ export function SituationalDashboardPanel({
     }[] = []
 
     for (const site of sites) {
-      if (site.env === "public") publicCount++
+      if (isPublicWebsiteEnv(site.env)) publicCount++
       else internalCount++
       const p = probedByUrl.get(normalizeUrl(site.url))
       if (!p) {

@@ -77,6 +77,12 @@ const normalizeSitePath = (raw: string) => {
   const trimmed = raw.trim() || "/"
   return trimmed.startsWith("/") ? trimmed : `/${trimmed}`
 }
+const isPublicWebsiteEnv = (env?: string) => {
+  const s = (env || "").trim().toLowerCase()
+  if (!s) return false
+  if (s.includes("仅内网") || s.includes("仅校内") || s.includes("外网拒绝")) return false
+  return s === "public" || s.includes("对外公开") || s.includes("外网") || s.includes("公网") || s.includes("互联网")
+}
 const siteKey = (w: BusinessWebsite) =>
   JSON.stringify([
     (w.scheme === "http" ? "http" : "https"),
@@ -264,7 +270,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
       const ws = s.websites ?? []
       for (const w of ws) {
         totalSites++
-        if ((w.environment || "").toLowerCase() === "public") publicSites++
+        if (isPublicWebsiteEnv(w.environment)) publicSites++
         else internalSites++
         const p = probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(w)))
         if (!p) unprobedSites++
@@ -284,8 +290,8 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
       const primarySite = websites[0]
       const probe = primarySite ? probeByUrl.get(normalizeProbeUrl(formatBusinessWebsiteUrl(primarySite))) : undefined
       if (scopeFilter === "abnormal" && (!probe || probe.status === "pass")) return false
-      if (scopeFilter === "public" && !websites.some((w) => (w.environment || "").toLowerCase() === "public")) return false
-      if (scopeFilter === "internal" && !websites.some((w) => (w.environment || "").toLowerCase() !== "public")) return false
+      if (scopeFilter === "public" && !websites.some((w) => isPublicWebsiteEnv(w.environment))) return false
+      if (scopeFilter === "internal" && !websites.some((w) => !isPublicWebsiteEnv(w.environment))) return false
       if (scopeFilter === "unprobed" && Boolean(probe)) return false
       if (!term) return true
       return [
@@ -468,7 +474,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                     primary?.cluster && primary.instance
                       ? onlineBySource.get(sourceKey(primary.cluster, primary.instance))
                       : undefined
-                  const isPublic = (primary?.environment || "").toLowerCase() === "public"
+                  const isPublic = isPublicWebsiteEnv(primary?.environment)
                   return (
                     <TableRow key={s.asset_id}>
                       <TableCell>
@@ -645,8 +651,8 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                           <TableCell className="text-xs">
                             <div className="font-medium text-foreground">{w.name}</div>
                             <div className="font-mono text-muted-foreground">{url}</div>
-                            <Badge variant={(w.environment || "").toLowerCase() === "public" ? "primary" : "outline"}>
-                              {(w.environment || "").toLowerCase() === "public" ? "外网可见" : "仅内网"}
+                            <Badge variant={isPublicWebsiteEnv(w.environment) ? "primary" : "outline"}>
+                              {w.environment?.trim() ? w.environment.trim() : isPublicWebsiteEnv(w.environment) ? "外网可见" : "仅内网"}
                             </Badge>
                           </TableCell>
                           <TableCell className="text-xs">

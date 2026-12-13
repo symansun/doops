@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.160] — 2026-12-13
+
+### Fixed
+
+- **修复「业务态势」网站服务显示 0 站与中文暴露面环境标签识别**：`situational-dashboard-panel.tsx` 改为按 `scheme + domain + path` 拼接真实站点 URL 并过滤已关闭站点；`situational-dashboard-panel.tsx` 与 `business-assets-panel.tsx` 统一识别「对外公开访问」「外网部分IP访问」「公网」等中文暴露面标签。
+
 ## [0.3.159] — 2026-12-13
 
 ### Changed
