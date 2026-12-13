@@ -44,6 +44,21 @@ func TestTunnelGatewayBridgeAuthGrantAndProxy(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/edge/routes":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"version":1,"routes":[]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/tunnels/agent-token":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"tunnelId":"worker-abc","token":"synthetic-jwt","connectUrl":"ws://tg:8095","expiresAt":"2026-12-13T12:00:00Z"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/tunnels/activity":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"activity":{"worker-abc":"2026-12-13T09:00:00Z"}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/tunnels/worker-abc/status":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"tunnelId":"worker-abc","connected":true,"sessionCount":1,"ports":[{"port":5173,"process":"vite"}]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/tunnels/worker-abc/preview-grant":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"tunnelId":"worker-abc","port":5173,"path":"/","routingMode":"path","previewUrl":"https://apps.example.test/p/worker-abc/5173/__bootstrap?token=synthetic","expiresAt":"2026-12-13T10:00:00Z"}`))
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/v1/tunnels/worker-abc":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"tunnelId":"worker-abc","closedSessions":1}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -159,5 +174,35 @@ func TestTunnelGatewayBridgeAuthGrantAndProxy(t *testing.T) {
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 for admin edge-routes, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 6. Upstream platform integration APIs (dynamic tunnelId, activity, delete) are admin-only
+	for _, tc := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodPost, "/v1/tunnels/agent-token", `{"tunnelId":"worker-abc","tenantId":"t1","ownerId":"u1","mode":"loopback"}`},
+		{http.MethodGet, "/v1/tunnels/activity", ""},
+		{http.MethodGet, "/v1/tunnels/worker-abc/status", ""},
+		{http.MethodPost, "/v1/tunnels/worker-abc/preview-grant", `{"port":5173,"path":"/","mountKind":"sandbox-preview"}`},
+		{http.MethodDelete, "/v1/tunnels/worker-abc", ""},
+	} {
+		// Non-admin must be denied
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
+		req.Header.Set("Authorization", "Bearer "+opsTok)
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("%s %s non-admin expected 403, got %d: %s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+		// Admin / service account succeeds
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString(tc.body))
+		req.Header.Set("Authorization", "Bearer "+adminTok)
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s %s admin expected 200, got %d: %s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
 	}
 }

@@ -43,6 +43,14 @@
   - `lib/machine-ssh.ts` 将 `machine_login_not_found`（未绑定凭据）与网络连接超时（`timed out` / `context deadline exceeded` / `connection reset`）独立分类，不再把未绑凭据或网络不通误报为「SSH 认证失败」；
   - `components/machine-assets-panel.tsx` 详情页「SSH 终端 / 文件浏览」统一收口到 `canShowMachineSSHActions` 门禁（对 `os=windows` / `os=network-device` / `inactive` 及未绑凭据机器置灰并展示原因），列表默认将活跃且已实采机器排在停用机之前。
 
+## [0.3.174] — 2026-12-13
+
+### Added
+
+- **收编 `backend/tunnel-gateway` 独立模块并开放上游平台（AgentCloud）集成接口**：
+  - 将 `tunnel-gateway` 迁入 `backend/tunnel-gateway/` 作为独立 Go Module，并在 Agent 镜像（`backend/Dockerfile`）中默认编译内置 `/usr/local/bin/tunnel-agent`；
+  - Gateway `/v1/tunnels/` 新增上游集成标准端点（`GET /v1/tunnels/activity`、`GET /v1/tunnels/{tunnelId}/status`、`POST /v1/tunnels/{tunnelId}/preview-grant`、`DELETE /v1/tunnels/{tunnelId}` 与自定义 `tunnelId` 模式的 `POST /v1/tunnels/agent-token`），统一由 DoOps 服务账号鉴权并屏蔽底层密钥。
+
 ## [0.3.170] — 2026-12-13
 
 ### Added

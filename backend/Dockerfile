@@ -26,6 +26,7 @@ RUN CGO_ENABLED=0 go build \
     -ldflags "-X github.com/user/doops/agent/pkg/release.Version=${DOOPS_RELEASE_TAG} -X github.com/user/doops/agent/pkg/release.Commit=${DOOPS_SOURCE_COMMIT}" \
     -o /app/doops-agent ./cmd/agent \
     && CGO_ENABLED=0 go build -o /app/doops-shell ./cmd/doops-shell \
+    && (cd /app/tunnel-gateway && CGO_ENABLED=0 go build -o /app/tunnel-agent ./cmd/tunnel-agent) \
     && apk add --no-cache ca-certificates curl \
     && arch="${TARGETARCH:-amd64}" \
     && case "$arch" in \
@@ -66,6 +67,7 @@ ENV LANG=C.UTF-8 \
 
 COPY --from=builder /app/doops-agent /app/doops-agent
 COPY --from=builder /app/doops-shell /app/doops-shell
+COPY --from=builder /app/tunnel-agent /usr/local/bin/tunnel-agent
 COPY --from=builder /app/kubernetes-mcp-server /usr/local/bin/kubernetes-mcp-server
 COPY --from=builder /app/agent/config/kubernetes-mcp-server.toml /app/config/kubernetes-mcp-server.toml
 COPY --from=doagent-runtime /usr/local/bin/do-agent /usr/local/bin/do-agent
@@ -84,6 +86,7 @@ RUN chmod +x /app/agent-entrypoint.sh /app/sandbox-entrypoint.sh \
     && /app/doops-shell -c 'test -n "$BASH_VERSION"' \
     && /app/doops-shell --argv kubectl version --client=true \
     && /usr/local/bin/kubernetes-mcp-server --version \
+    && test -x /usr/local/bin/tunnel-agent \
     && /app/skills/k8s/scripts/cluster-overview --help >/dev/null \
     && /app/skills/k8s/scripts/pod-logs --help >/dev/null \
     && /app/skills/k8s/scripts/workload-status --help >/dev/null \

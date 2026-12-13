@@ -87,8 +87,16 @@ func (b *tunnelGatewayBridge) Handle(w http.ResponseWriter, r *http.Request) {
 		b.handlePreviewGrant(w, r, auth)
 	case sub == "agent-token":
 		b.handleAgentToken(w, r, auth)
+	case sub == "activity":
+		b.handleActivity(w, r, auth)
 	case sub == "edge-routes" || strings.HasPrefix(sub, "edge-routes/"):
 		b.handleEdgeRoutes(w, r, auth, strings.TrimPrefix(sub, "edge-routes"))
+	case strings.HasSuffix(sub, "/status") && !strings.Contains(strings.TrimSuffix(sub, "/status"), "/"):
+		b.handleTunnelIDStatus(w, r, auth, strings.TrimSuffix(sub, "/status"))
+	case strings.HasSuffix(sub, "/preview-grant") && !strings.Contains(strings.TrimSuffix(sub, "/preview-grant"), "/"):
+		b.handleTunnelIDPreviewGrant(w, r, auth, strings.TrimSuffix(sub, "/preview-grant"))
+	case sub != "" && !strings.Contains(sub, "/") && r.Method == http.MethodDelete:
+		b.handleDeleteTunnel(w, r, auth, sub)
 	default:
 		writeDoopsError(w, http.StatusNotFound, "", doopsErrorResponse{
 			Error: "not_found", Code: "not_found", Message: "unknown tunnel endpoint",
@@ -229,6 +237,10 @@ func (b *tunnelGatewayBridge) handleAgentToken(w http.ResponseWriter, r *http.Re
 	var req struct {
 		Cluster    string `json:"cluster"`
 		Instance   string `json:"instance"`
+		TunnelID   string `json:"tunnelId"`
+		TenantID   string `json:"tenantId"`
+		OwnerID    string `json:"ownerId"`
+		Mode       string `json:"mode"`
 		TTLSeconds int    `json:"ttlSeconds"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
@@ -237,25 +249,50 @@ func (b *tunnelGatewayBridge) handleAgentToken(w http.ResponseWriter, r *http.Re
 	}
 	req.Cluster = strings.TrimSpace(req.Cluster)
 	req.Instance = strings.TrimSpace(req.Instance)
-	if !monitorID(req.Cluster) || !monitorID(req.Instance) {
-		writeDoopsError(w, http.StatusBadRequest, "", doopsErrorResponse{Error: "invalid_target", Code: "invalid_target", Message: "请提供有效的 cluster 和 instance"})
-		return
-	}
-	if !b.hub.adminStore.UserIsPlatformAdmin(auth.UserID) && !b.hub.targetStore.UserCanUseTarget(auth.UserID, req.Cluster, req.Instance) {
-		writeDoopsError(w, http.StatusForbidden, "", doopsErrorResponse{Error: "tunnel_forbidden", Code: "tunnel_forbidden", Message: "当前账号无权为该目标签发隧道令牌"})
-		return
+	req.TunnelID = strings.TrimSpace(req.TunnelID)
+	isAdmin := b.hub.adminStore.UserIsPlatformAdmin(auth.UserID)
+
+	var tunnelID, tenantID, ownerID, mode string
+	if req.TunnelID != "" {
+		// Upstream platform integration mode (e.g. AgentCloud dynamic worker Pods)
+		if !isAdmin {
+			writeDoopsError(w, http.StatusForbidden, "", doopsErrorResponse{Error: "admin_required", Code: "admin_required", Message: "仅平台管理员或集成服务账号可按自定义 tunnelId 签发令牌"})
+			return
+		}
+		tunnelID = req.TunnelID
+		tenantID = strings.TrimSpace(req.TenantID)
+		ownerID = strings.TrimSpace(req.OwnerID)
+		if ownerID == "" {
+			ownerID = auth.UserID
+		}
+		mode = strings.TrimSpace(req.Mode)
+		if mode == "" {
+			mode = "loopback"
+		}
+	} else {
+		if !monitorID(req.Cluster) || !monitorID(req.Instance) {
+			writeDoopsError(w, http.StatusBadRequest, "", doopsErrorResponse{Error: "invalid_target", Code: "invalid_target", Message: "请提供有效的 cluster 和 instance"})
+			return
+		}
+		if !isAdmin && !b.hub.targetStore.UserCanUseTarget(auth.UserID, req.Cluster, req.Instance) {
+			writeDoopsError(w, http.StatusForbidden, "", doopsErrorResponse{Error: "tunnel_forbidden", Code: "tunnel_forbidden", Message: "当前账号无权为该目标签发隧道令牌"})
+			return
+		}
+		tunnelID = doopsTunnelID(req.Cluster, req.Instance)
+		tenantID = req.Cluster
+		ownerID = auth.UserID
+		mode = "both"
 	}
 	baseURL, secret, ok := b.config()
 	if !ok {
 		writeDoopsError(w, http.StatusServiceUnavailable, "", doopsErrorResponse{Error: "tunnel_gateway_not_configured", Code: "tunnel_gateway_not_configured", Message: "尚未配置 DOOPS_TUNNEL_GATEWAY_URL 与 DOOPS_TUNNEL_GATEWAY_SECRET"})
 		return
 	}
-	tunnelID := doopsTunnelID(req.Cluster, req.Instance)
 	body, code, err := b.doJSON(r.Context(), http.MethodPost, baseURL+"/api/v1/tunnels/agent-token", secret, map[string]interface{}{
 		"tunnelId":   tunnelID,
-		"tenantId":   req.Cluster,
-		"ownerId":    auth.UserID,
-		"mode":       "both",
+		"tenantId":   tenantID,
+		"ownerId":    ownerID,
+		"mode":       mode,
 		"ttlSeconds": req.TTLSeconds,
 	})
 	if err != nil {
@@ -268,6 +305,121 @@ func (b *tunnelGatewayBridge) handleAgentToken(w http.ResponseWriter, r *http.Re
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}
+
+func (b *tunnelGatewayBridge) handleActivity(w http.ResponseWriter, r *http.Request, auth TokenAuth) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		writeDoopsError(w, http.StatusMethodNotAllowed, "", doopsErrorResponse{Error: "method_not_allowed", Code: "method_not_allowed", Message: "method not allowed"})
+		return
+	}
+	if !b.hub.adminStore.UserIsPlatformAdmin(auth.UserID) {
+		writeDoopsError(w, http.StatusForbidden, "", doopsErrorResponse{Error: "admin_required", Code: "admin_required", Message: "仅平台管理员或集成服务账号可查询隧道活跃度"})
+		return
+	}
+	baseURL, secret, ok := b.config()
+	if !ok {
+		writeDoopsError(w, http.StatusServiceUnavailable, "", doopsErrorResponse{Error: "tunnel_gateway_not_configured", Code: "tunnel_gateway_not_configured", Message: "尚未配置 DOOPS_TUNNEL_GATEWAY_URL 与 DOOPS_TUNNEL_GATEWAY_SECRET"})
+		return
+	}
+	body, code, err := b.doJSON(r.Context(), http.MethodGet, baseURL+"/api/v1/tunnels/activity", secret, nil)
+	if err != nil {
+		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{Error: "tunnel_gateway_unreachable", Code: "tunnel_gateway_unreachable", Message: "无法连接隧道网关：" + err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_, _ = w.Write(body)
+}
+
+func (b *tunnelGatewayBridge) handleTunnelIDStatus(w http.ResponseWriter, r *http.Request, auth TokenAuth, tunnelID string) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		writeDoopsError(w, http.StatusMethodNotAllowed, "", doopsErrorResponse{Error: "method_not_allowed", Code: "method_not_allowed", Message: "method not allowed"})
+		return
+	}
+	if !b.hub.adminStore.UserIsPlatformAdmin(auth.UserID) {
+		writeDoopsError(w, http.StatusForbidden, "", doopsErrorResponse{Error: "admin_required", Code: "admin_required", Message: "仅平台管理员或集成服务账号可按 tunnelId 查询状态"})
+		return
+	}
+	tunnelID = strings.TrimSpace(tunnelID)
+	if tunnelID == "" {
+		writeDoopsError(w, http.StatusBadRequest, "", doopsErrorResponse{Error: "invalid_tunnel_id", Code: "invalid_tunnel_id", Message: "tunnelId 不能为空"})
+		return
+	}
+	baseURL, secret, ok := b.config()
+	if !ok {
+		writeDoopsError(w, http.StatusServiceUnavailable, "", doopsErrorResponse{Error: "tunnel_gateway_not_configured", Code: "tunnel_gateway_not_configured", Message: "尚未配置 DOOPS_TUNNEL_GATEWAY_URL 与 DOOPS_TUNNEL_GATEWAY_SECRET"})
+		return
+	}
+	body, code, err := b.doJSON(r.Context(), http.MethodGet, baseURL+"/api/v1/tunnels/"+url.PathEscape(tunnelID)+"/status", secret, nil)
+	if err != nil {
+		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{Error: "tunnel_gateway_unreachable", Code: "tunnel_gateway_unreachable", Message: "无法连接隧道网关：" + err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_, _ = w.Write(body)
+}
+
+func (b *tunnelGatewayBridge) handleTunnelIDPreviewGrant(w http.ResponseWriter, r *http.Request, auth TokenAuth, tunnelID string) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		writeDoopsError(w, http.StatusMethodNotAllowed, "", doopsErrorResponse{Error: "method_not_allowed", Code: "method_not_allowed", Message: "method not allowed"})
+		return
+	}
+	if !b.hub.adminStore.UserIsPlatformAdmin(auth.UserID) {
+		writeDoopsError(w, http.StatusForbidden, "", doopsErrorResponse{Error: "admin_required", Code: "admin_required", Message: "仅平台管理员或集成服务账号可按 tunnelId 签发预览票据"})
+		return
+	}
+	tunnelID = strings.TrimSpace(tunnelID)
+	if tunnelID == "" {
+		writeDoopsError(w, http.StatusBadRequest, "", doopsErrorResponse{Error: "invalid_tunnel_id", Code: "invalid_tunnel_id", Message: "tunnelId 不能为空"})
+		return
+	}
+	var raw map[string]interface{}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&raw); err != nil {
+		writeDoopsError(w, http.StatusBadRequest, "", doopsErrorResponse{Error: "invalid_request", Code: "invalid_request", Message: "请求体不是有效 JSON"})
+		return
+	}
+	baseURL, secret, ok := b.config()
+	if !ok {
+		writeDoopsError(w, http.StatusServiceUnavailable, "", doopsErrorResponse{Error: "tunnel_gateway_not_configured", Code: "tunnel_gateway_not_configured", Message: "尚未配置 DOOPS_TUNNEL_GATEWAY_URL 与 DOOPS_TUNNEL_GATEWAY_SECRET"})
+		return
+	}
+	body, code, err := b.doJSON(r.Context(), http.MethodPost, baseURL+"/api/v1/tunnels/"+url.PathEscape(tunnelID)+"/preview-grant", secret, raw)
+	if err != nil {
+		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{Error: "tunnel_gateway_unreachable", Code: "tunnel_gateway_unreachable", Message: "无法连接隧道网关：" + err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_, _ = w.Write(body)
+}
+
+func (b *tunnelGatewayBridge) handleDeleteTunnel(w http.ResponseWriter, r *http.Request, auth TokenAuth, tunnelID string) {
+	if !b.hub.adminStore.UserIsPlatformAdmin(auth.UserID) {
+		writeDoopsError(w, http.StatusForbidden, "", doopsErrorResponse{Error: "admin_required", Code: "admin_required", Message: "仅平台管理员或集成服务账号可销毁隧道会话"})
+		return
+	}
+	tunnelID = strings.TrimSpace(tunnelID)
+	if tunnelID == "" {
+		writeDoopsError(w, http.StatusBadRequest, "", doopsErrorResponse{Error: "invalid_tunnel_id", Code: "invalid_tunnel_id", Message: "tunnelId 不能为空"})
+		return
+	}
+	baseURL, secret, ok := b.config()
+	if !ok {
+		writeDoopsError(w, http.StatusServiceUnavailable, "", doopsErrorResponse{Error: "tunnel_gateway_not_configured", Code: "tunnel_gateway_not_configured", Message: "尚未配置 DOOPS_TUNNEL_GATEWAY_URL 与 DOOPS_TUNNEL_GATEWAY_SECRET"})
+		return
+	}
+	body, code, err := b.doJSON(r.Context(), http.MethodDelete, baseURL+"/api/v1/tunnels/"+url.PathEscape(tunnelID), secret, nil)
+	if err != nil {
+		writeDoopsError(w, http.StatusBadGateway, "", doopsErrorResponse{Error: "tunnel_gateway_unreachable", Code: "tunnel_gateway_unreachable", Message: "无法连接隧道网关：" + err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
 	_, _ = w.Write(body)
 }
 
