@@ -439,6 +439,10 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 				// Every Skill is executed by doagent after the package is synced to
 				// the target Agent. Gateway only selects the package and supplies
 				// validated inputs.
+				execAuth := plan.Auth
+				if strings.TrimSpace(execAuth.UserID) == "" && strings.TrimSpace(plan.ScheduleCreatedBy) != "" {
+					execAuth.UserID = strings.TrimSpace(plan.ScheduleCreatedBy)
+				}
 				for _, sk := range targetSkills {
 					var item monitorRunItemRecord
 					if incompatible := skillTargetModeIncompatibility(sk, targetSnapshot); incompatible != "" {
@@ -450,7 +454,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 					runInputs := plan.Inputs
 					if len(runInputs) == 0 && len(plan.RawInputs) > 0 && len(selectedSkills) == 1 {
 						validatedEnv, _, errCode, errMsg, status := validatePluginRunInputs(
-							ctx, resolvePluginInputCredentialValidator(h), plan.Auth, sk, plan.RawInputs, []monitorTargetRef{t}, false,
+							ctx, resolvePluginInputCredentialValidator(h), execAuth, sk, plan.RawInputs, []monitorTargetRef{t}, false,
 						)
 						if status != 0 {
 							nowMs := time.Now().UnixMilli()
@@ -470,7 +474,7 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 						}
 						runInputs = validatedEnv
 					}
-					item = h.runAgentDrivenSkillInspection(ctx, plan.Auth, t, runID, sk, plan.Prompt, runInputs)
+					item = h.runAgentDrivenSkillInspection(ctx, execAuth, t, runID, sk, plan.Prompt, runInputs)
 					mu.Lock()
 					allItems = append(allItems, item)
 					mu.Unlock()
@@ -907,13 +911,20 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 		} else {
 			item.DispatchMode = skillExecModeScript
 			item.Evidence["dispatch_mode"] = skillExecModeScript
-			command := buildSkillEntrypointCommand(sk, entrypoint, target, runID, inputs, catalogInputs)
+			sessionID := "skill-inspect-" + runID + "-" + sk.Slug
 			callCtx, cancel := context.WithTimeout(contextWithInternalAuditAuth(ctx, auth), 90*time.Second)
 			defer cancel()
-			rawOut, err = h.runMonitorTool(callCtx, &item, "doops_shell", map[string]any{
-				"session_id": "skill-inspect-" + runID + "-" + sk.Slug,
-				"command":    command,
-			}, monitorScriptSource(sk, entrypoint))
+			credEnvFiles, cleanupCreds, credErr := h.prepareSkillRuntimeOpaqueCredentials(callCtx, auth, sk, target, sessionID, inputs)
+			if credErr != nil {
+				err = credErr
+			} else {
+				defer cleanupCreds()
+				command := buildSkillEntrypointCommand(sk, entrypoint, target, runID, inputs, catalogInputs, credEnvFiles)
+				rawOut, err = h.runMonitorTool(callCtx, &item, "doops_shell", map[string]any{
+					"session_id": sessionID,
+					"command":    command,
+				}, monitorScriptSource(sk, entrypoint))
+			}
 		}
 	} else {
 		instruction := buildSkillPromptInstruction(&sk, userPrompt, promptInputs)

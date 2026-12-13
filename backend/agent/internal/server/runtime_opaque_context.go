@@ -191,7 +191,7 @@ func (h *GatewayHub) prepareSkillRuntimeOpaqueCredentials(
 	sessionID string,
 	inputs map[string]string,
 ) (map[string]string, func(), error) {
-	if h == nil || h.credentialStore == nil || len(inputs) == 0 {
+	if h == nil || len(inputs) == 0 {
 		return nil, func() {}, nil
 	}
 	manifest := decodeStoredSkillUIManifest(sk.UIManifestJSON)
@@ -203,8 +203,10 @@ func (h *GatewayHub) prepareSkillRuntimeOpaqueCredentials(
 	var cleanups []CredentialMaterializeRequest
 	cleanupAll := func() {
 		for _, req := range cleanups {
-			cleanCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			_ = h.cleanupRuntimeOpaqueVersion(cleanCtx, req)
+			cleanCtx, cancel := context.WithTimeout(withoutReconnectWait(context.Background()), 10*time.Second)
+			if h.cleanupRuntimeOpaqueVersion(cleanCtx, req) == nil && h.credentialStore != nil {
+				_ = h.credentialStore.MarkCredentialMaterializationCleaned(req)
+			}
 			cancel()
 		}
 	}
@@ -220,10 +222,14 @@ func (h *GatewayHub) prepareSkillRuntimeOpaqueCredentials(
 		if spec.CredentialUse != "" && spec.CredentialUse != string(CredentialUseOpaqueSecret) {
 			continue
 		}
-		actorID := auth.UserID
+		if h.credentialStore == nil {
+			cleanupAll()
+			return nil, func() {}, ErrCredentialGrantDenied
+		}
+		actorID := strings.TrimSpace(auth.UserID)
 		if actorID == "" || actorID == "system" {
-			// Scheduled/system runs resolve bound active opaque credentials on the target.
-			continue
+			cleanupAll()
+			return nil, func() {}, ErrCredentialGrantDenied
 		}
 		resolved, err := h.credentialStore.AuthorizeCredentialUse(CredentialUseRequest{
 			ActorID:    actorID,
@@ -239,6 +245,17 @@ func (h *GatewayHub) prepareSkillRuntimeOpaqueCredentials(
 			return nil, func() {}, err
 		}
 		if resolved.Resource.Type != CredentialTypeOpaque {
+			if spec.CredentialUse == string(CredentialUseOpaqueSecret) {
+				cleanupAll()
+				return nil, func() {}, errors.New("credential_type_unsupported")
+			}
+			continue
+		}
+		if resolved.Grant.Scope.Use != CredentialUseOpaqueSecret {
+			if spec.CredentialUse == string(CredentialUseOpaqueSecret) {
+				cleanupAll()
+				return nil, func() {}, ErrCredentialGrantDenied
+			}
 			continue
 		}
 		scope := normalizeCredentialGrantScope(resolved.Grant.Scope)
@@ -253,11 +270,11 @@ func (h *GatewayHub) prepareSkillRuntimeOpaqueCredentials(
 			cleanupAll()
 			return nil, func() {}, err
 		}
+		cleanups = append(cleanups, req)
 		if mat.ContextKind != runtimeOpaqueContextKind || !validRuntimeOpaqueEnvPath(mat.ContextSocket) {
 			cleanupAll()
 			return nil, func() {}, errors.New("runtime_opaque_materialization_invalid")
 		}
-		cleanups = append(cleanups, req)
 		envFiles["DOOPS_CRED_FILE_"+spec.Key] = mat.ContextSocket
 	}
 	if len(envFiles) == 0 {

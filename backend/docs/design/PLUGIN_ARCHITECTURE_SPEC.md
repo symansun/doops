@@ -129,7 +129,7 @@ Core MCP 与外部插件 MCP 使用同一工具协议，但拥有不同的注册
 - `POST /v1/monitor/runs` 与 `POST /v1/monitor/schedules`（`create`/`update`，持久化至 `monitor_schedules.inputs_json`）均支持可选 `inputs`：
   - **单 Skill 硬约束**：传入非空 `inputs` 但 `len(skills) != 1` 时返回 `400 inputs_require_single_skill`。
   - **强校验与防泄露**：未声明键返回 `400 unknown_plugin_input`；类型/范围/枚举违规或疑似内联凭据明文返回 `400 invalid_plugin_input`。
-  - **`credential_ref` 失败关闭**：名称须为合法小写资源名（否则 `400 plugin_credential_ref_invalid`），必须已激活、有已发布 active 版本且已授权绑定到本次运行范围内的每一个目标（否则 `400 plugin_credential_ref_unbound` 或 `403 monitor_target_forbidden`）；定时计划在运行期按目标复检绑定状态；全链路**只传递凭据资源名，绝不解密或传递凭据载荷**。
+  - **`credential_ref` 失败关闭与脚本运行时物化**：名称须为合法小写资源名（否则 `400 plugin_credential_ref_invalid`），必须已激活、有已发布 active 版本且已授权绑定到本次运行范围内的每一个目标（否则 `400 plugin_credential_ref_unbound` 或 `403 monitor_target_forbidden`）；定时计划在运行期以计划创建者身份（`ScheduleCreatedBy`）按目标复检绑定状态。提示词/命令行参数/审计与证据字段中**只传递凭据资源名，绝不携带载荷**；当确定性脚本（`exec_mode: script` / `entrypoint`）声明 `type: credential_ref` 且用途为 `opaqueSecret` 时，Gateway 仅通过内部受审计私有通道 `doops_credential_materialize`（`RuntimeEnvOnly=true`）在目标 Agent 的工作区外临时目录（`0700`）生成 `0600` JSON 文件并向脚本注入文件路径变量 `DOOPS_CRED_FILE_<KEY>`，脚本结束后立即覆零销毁并标记物化记录为已清理。
 - **注入方式**：Gateway 将通过校验的输入以结构化定界块 `<<DOOPS_INPUTS>>...<<END_DOOPS_INPUTS>>` 附加至 doagent 提示词，并在 `evidence.inputs` 中记录脱敏值。
 
 ---

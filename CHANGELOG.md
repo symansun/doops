@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Security
+
+- **接通插件脚本 `credential_ref`（`opaqueSecret`）运行时安全物化与自动销毁**：
+  - `runAgentDrivenSkillInspection` 执行声明了 `type: credential_ref`（`credential_use: opaqueSecret`）的确定性脚本插件前，自动调用 `prepareSkillRuntimeOpaqueCredentials` 经内部私有通道在目标 Agent 上生成工作区外 `0600` 临时 JSON 文件并注入 `DOOPS_CRED_FILE_<KEY>` 路径变量，脚本退出后立即覆零销毁并将凭据物化记录标记为已清理；
+  - 定时巡检（`RunDueMonitorSchedules`）按计划创建者身份（`ScheduleCreatedBy`）完成凭据授权校验与物化，权限缺失、用途不匹配、目标不匹配或吊销后一律失败关闭，不执行脚本；外部插件与设备巡检脚本不再保存或手写任何明文口令。
+
 ## [0.3.179] — 2026-12-13
 
 ### Added
