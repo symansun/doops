@@ -20,6 +20,8 @@ WEB_IMAGE="${DOOPS_IMAGE_REGISTRY}/${DOOPS_IMAGE_REPOSITORY}/web:${DOOPS_IMAGE_T
 
 docker build \
   --platform linux/amd64 \
+  --build-arg DOOPS_RELEASE_TAG="${DOOPS_IMAGE_TAG}" \
+  --build-arg DOOPS_SOURCE_COMMIT="${DOOPS_SOURCE_COMMIT}" \
   --label org.opencontainers.image.revision="${DOOPS_SOURCE_COMMIT}" \
   --label org.opencontainers.image.version="${DOOPS_IMAGE_TAG}" \
   -f "${REPO_ROOT}/../Dockerfile.web" \
@@ -42,6 +44,8 @@ for _ in $(seq 1 30); do
 done
 docker exec "${container}" node -e \
   'fetch("http://127.0.0.1:3000").then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))'
+test "$(docker exec "${container}" /usr/local/bin/doops-gateway version)" = "release=${DOOPS_IMAGE_TAG} commit=${DOOPS_SOURCE_COMMIT}"
+docker exec "${container}" test -x /usr/local/bin/tunnel-gateway
 docker rm -f "${container}" >/dev/null
 trap - EXIT
 

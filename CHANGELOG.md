@@ -6,6 +6,16 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Added
+
+- **外部插件资产台账结构化注入与受管 SSH 巡检对齐**：
+  - `catalog_schemas[]` 在保持 `DOOPS_PLUGIN_*`（主字段逗号列表）兼容的同时，新增 `DOOPS_PLUGIN_*_JSON` 非密结构化数组注入（逐字段校验、按主字段排序、单变量上限 16 KiB），支持外部插件零硬编码消费完整地址/端口/角色等非密台账字段；
+  - `scope_mode=ssh_machines` 受管 SSH 巡检路径补齐 `resolveSkillCatalogInputs` 注入，与目标 Agent 模式保持一致的 `DOOPS_PLUGIN_*` / `DOOPS_CATALOG_*` 上下文；
+  - `plugin.yaml` 的 `schedule_template.scope_mode` 新增支持 `ssh_machines`；
+  - 平台管理员通过 `POST /v1/skills`（`scope: "system"`）支持将已有 `custom` 插件原位晋升为系统插件（保留历史计数与目标绑定，非管理员仍返回 `403`）。
+
 ## [0.3.173] — 2026-12-13
 
 ### Fixed
@@ -42,6 +52,14 @@
 - **修复 SSH 终端错误误报与机器详情页非 Linux / 停用机入口门禁**：
   - `lib/machine-ssh.ts` 将 `machine_login_not_found`（未绑定凭据）与网络连接超时（`timed out` / `context deadline exceeded` / `connection reset`）独立分类，不再把未绑凭据或网络不通误报为「SSH 认证失败」；
   - `components/machine-assets-panel.tsx` 详情页「SSH 终端 / 文件浏览」统一收口到 `canShowMachineSSHActions` 门禁（对 `os=windows` / `os=network-device` / `inactive` 及未绑凭据机器置灰并展示原因），列表默认将活跃且已实采机器排在停用机之前。
+
+## [0.3.175] — 2026-12-13
+
+### Changed
+
+- **统一控制面一体镜像（`Dockerfile.web` 直接内置 `doops-gateway` 与 `tunnel-gateway`）**：
+  - 在 `Dockerfile.web` 新增 `go-builder` 构建阶段，编译内嵌版本与 commit 的 `/usr/local/bin/doops-gateway` 及 `/usr/local/bin/tunnel-gateway` 打入 `doops.sh/web` 镜像，`build-web-image.sh` 启动冒烟自动校验版本一致性；
+  - `deploy/doops-gateway` 可直接以不可变镜像启动 `/usr/local/bin/doops-gateway serve`，彻底告别 `start-gateway.js` 运行时外网下载二进制。
 
 ## [0.3.174] — 2026-12-13
 

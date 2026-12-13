@@ -1,5 +1,19 @@
 # syntax=docker/dockerfile:1
 
+FROM golang:1.25-alpine@sha256:1ae0735f00daffa3aaf1363a5184c0d2dc55c78e3db4ec70241cdac97bf84b59 AS go-builder
+ARG DOOPS_RELEASE_TAG=dev
+ARG DOOPS_SOURCE_COMMIT=missing-source-commit
+WORKDIR /src
+COPY backend/agent ./agent
+COPY backend/gateway ./gateway
+COPY backend/tunnel-gateway ./tunnel-gateway
+RUN mkdir -p /out \
+  && (cd /src/gateway && CGO_ENABLED=0 go build \
+    -ldflags "-X github.com/user/doops/agent/pkg/release.Version=${DOOPS_RELEASE_TAG} -X github.com/user/doops/agent/pkg/release.Commit=${DOOPS_SOURCE_COMMIT}" \
+    -o /out/doops-gateway .) \
+  && (cd /src/tunnel-gateway && CGO_ENABLED=0 go build \
+    -o /out/tunnel-gateway ./cmd/tunnel-gateway)
+
 FROM node:24-bookworm-slim AS deps
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
@@ -37,6 +51,8 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 
+COPY --from=go-builder /out/doops-gateway /usr/local/bin/doops-gateway
+COPY --from=go-builder /out/tunnel-gateway /usr/local/bin/tunnel-gateway
 COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
 COPY public ./public
