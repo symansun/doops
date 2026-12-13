@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@agent-cloud/agent-ui':
-        specifier: 0.5.0
-        version: 0.5.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(@xterm/addon-fit@0.11.0)(@xterm/xterm@6.0.0)(lucide-react@0.577.0(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react-markdown@10.1.0(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)(remark-gfm@4.0.1)
+        specifier: 0.5.1
+        version: 0.5.1(3e74cb68221ea90ecaf1da07f56644bf)
       '@bufbuild/protobuf':
         specifier: 2.12.0
         version: 2.12.0
@@ -171,24 +171,97 @@ importers:
 
 packages:
 
-  '@agent-cloud/agent-ui@0.5.0':
-    resolution: {integrity: sha512-oIBvgfTGFEsV8dToLh2GK9xlU41gGZQ7tidmNn+yXW3YNJTNEqDSQrvKYmFqrb4X+3pUeXBo0HLPd6j/Ua6oBQ==, tarball: https://npm.cnb.cool/l8ai/npm-common/-/packages/@agent-cloud/agent-ui/-/@agent-cloud/agent-ui-0.5.0.tgz}
+  '@agent-cloud/agent-ui@0.5.1':
+    resolution: {integrity: sha512-PyWd+K6atqcKbbZZccWDQf/TRr2cFtPyBM6U7WOu3ta4YFopq1DUbwWSDgCeuh1zrcEpxRFi8v7SPFFr8sU3Rw==, tarball: https://npm.cnb.cool/l8ai/npm-common/-/packages/@agent-cloud/agent-ui/-/@agent-cloud/agent-ui-0.5.1.tgz}
     peerDependencies:
+      '@bufbuild/protobuf': 2.12.0
+      '@codemirror/commands': ^6.10.3
+      '@codemirror/lang-css': ^6.3.1
+      '@codemirror/lang-go': ^6.0.1
+      '@codemirror/lang-html': ^6.4.12
+      '@codemirror/lang-javascript': ^6.2.5
+      '@codemirror/lang-json': ^6.0.2
+      '@codemirror/lang-markdown': ^6.5.2
+      '@codemirror/lang-python': ^6.2.1
+      '@codemirror/lang-yaml': ^6.1.3
+      '@codemirror/language': ^6.12.3
+      '@codemirror/legacy-modes': ^6.5.4
+      '@codemirror/merge': ^6.12.2
+      '@codemirror/search': ^6.7.2
+      '@codemirror/state': ^6.6.0
+      '@codemirror/view': ^6.41.1
+      '@connectrpc/connect': 2.1.2
+      '@connectrpc/connect-web': 2.1.2
       '@json-render/core': 0.20.0
       '@json-render/react': 0.20.0
       '@rjsf/core': 6.10.0
       '@rjsf/shadcn': 6.10.0
       '@rjsf/utils': 6.10.0
       '@rjsf/validator-ajv8': 6.10.0
+      '@univerjs-pro/license': 1.4.0
+      '@univerjs-pro/slides': 1.4.0
+      '@univerjs-pro/slides-table': 1.4.0
+      '@univerjs-pro/slides-table-ui': 1.4.0
+      '@univerjs-pro/slides-ui': 1.4.0
+      '@univerjs/core': 1.4.0
+      '@univerjs/design': 1.4.0
+      '@univerjs/docs': 1.4.0
+      '@univerjs/docs-ui': 1.4.0
+      '@univerjs/drawing': 1.4.0
+      '@univerjs/engine-render': 1.4.0
+      '@univerjs/ui': 1.4.0
       '@xterm/addon-fit': '*'
       '@xterm/xterm': '*'
+      echarts: ^6.1.0
+      katex: 0.16.45
       lucide-react: '*'
+      mermaid: ^11.12.0
+      pdfjs-dist: 6.5.438
       react: '>=18.2.0 <20'
       react-dom: '>=18.2.0 <20'
       react-markdown: '*'
+      rehype-katex: 7.0.1
       remark-gfm: '*'
+      remark-math: 6.0.0
+      rxjs: 7.8.2
       zod: 4.3.6
     peerDependenciesMeta:
+      '@bufbuild/protobuf':
+        optional: true
+      '@codemirror/commands':
+        optional: true
+      '@codemirror/lang-css':
+        optional: true
+      '@codemirror/lang-go':
+        optional: true
+      '@codemirror/lang-html':
+        optional: true
+      '@codemirror/lang-javascript':
+        optional: true
+      '@codemirror/lang-json':
+        optional: true
+      '@codemirror/lang-markdown':
+        optional: true
+      '@codemirror/lang-python':
+        optional: true
+      '@codemirror/lang-yaml':
+        optional: true
+      '@codemirror/language':
+        optional: true
+      '@codemirror/legacy-modes':
+        optional: true
+      '@codemirror/merge':
+        optional: true
+      '@codemirror/search':
+        optional: true
+      '@codemirror/state':
+        optional: true
+      '@codemirror/view':
+        optional: true
+      '@connectrpc/connect':
+        optional: true
+      '@connectrpc/connect-web':
+        optional: true
       '@json-render/core':
         optional: true
       '@json-render/react':
@@ -200,6 +273,44 @@ packages:
       '@rjsf/utils':
         optional: true
       '@rjsf/validator-ajv8':
+        optional: true
+      '@univerjs-pro/license':
+        optional: true
+      '@univerjs-pro/slides':
+        optional: true
+      '@univerjs-pro/slides-table':
+        optional: true
+      '@univerjs-pro/slides-table-ui':
+        optional: true
+      '@univerjs-pro/slides-ui':
+        optional: true
+      '@univerjs/core':
+        optional: true
+      '@univerjs/design':
+        optional: true
+      '@univerjs/docs':
+        optional: true
+      '@univerjs/docs-ui':
+        optional: true
+      '@univerjs/drawing':
+        optional: true
+      '@univerjs/engine-render':
+        optional: true
+      '@univerjs/ui':
+        optional: true
+      echarts:
+        optional: true
+      katex:
+        optional: true
+      mermaid:
+        optional: true
+      pdfjs-dist:
+        optional: true
+      rehype-katex:
+        optional: true
+      remark-math:
+        optional: true
+      rxjs:
         optional: true
       zod:
         optional: true
@@ -3549,8 +3660,38 @@ packages:
 
 snapshots:
 
-  '@agent-cloud/agent-ui@0.5.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(@xterm/addon-fit@0.11.0)(@xterm/xterm@6.0.0)(lucide-react@0.577.0(react@19.2.7))(react-dom@19.2.7(react@19.2.7))(react-markdown@10.1.0(@types/react@19.2.17)(react@19.2.7))(react@19.2.7)(remark-gfm@4.0.1)':
+  '@agent-cloud/agent-ui@0.5.1(3e74cb68221ea90ecaf1da07f56644bf)':
     dependencies:
+      '@radix-ui/react-alert-dialog': 1.1.15(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@radix-ui/react-checkbox': 1.3.3(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@radix-ui/react-collapsible': 1.1.12(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@radix-ui/react-context-menu': 2.2.16(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@radix-ui/react-dialog': 1.1.15(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@radix-ui/react-dropdown-menu': 2.1.16(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@radix-ui/react-label': 2.1.8(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@radix-ui/react-popover': 1.1.15(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@radix-ui/react-select': 2.2.6(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@radix-ui/react-separator': 1.1.8(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@radix-ui/react-slot': 1.2.4(@types/react@19.2.17)(react@19.2.7)
+      '@radix-ui/react-switch': 1.2.6(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@radix-ui/react-tabs': 1.1.13(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@radix-ui/react-toggle-group': 1.2.1(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@radix-ui/react-tooltip': 1.2.8(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@tanstack/react-table': 8.21.3(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@tanstack/react-virtual': 3.14.13(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
+      '@xterm/addon-fit': 0.11.0
+      '@xterm/xterm': 6.0.0
+      class-variance-authority: 0.7.1
+      clsx: 2.1.1
+      lucide-react: 0.577.0(react@19.2.7)
+      papaparse: 5.7.0
+      react: 19.2.7
+      react-dom: 19.2.7(react@19.2.7)
+      react-markdown: 10.1.0(@types/react@19.2.17)(react@19.2.7)
+      remark-gfm: 4.0.1
+      remend: 1.4.0
+      tailwind-merge: 3.5.0
+    optionalDependencies:
       '@bufbuild/protobuf': 2.12.0
       '@codemirror/commands': 6.11.1
       '@codemirror/lang-css': 6.3.1
@@ -3569,23 +3710,6 @@ snapshots:
       '@codemirror/view': 6.43.13
       '@connectrpc/connect': 2.1.2(@bufbuild/protobuf@2.12.0)
       '@connectrpc/connect-web': 2.1.2(@bufbuild/protobuf@2.12.0)(@connectrpc/connect@2.1.2(@bufbuild/protobuf@2.12.0))
-      '@radix-ui/react-alert-dialog': 1.1.15(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@radix-ui/react-checkbox': 1.3.3(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@radix-ui/react-collapsible': 1.1.12(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@radix-ui/react-context-menu': 2.2.16(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@radix-ui/react-dialog': 1.1.15(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@radix-ui/react-dropdown-menu': 2.1.16(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@radix-ui/react-label': 2.1.8(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@radix-ui/react-popover': 1.1.15(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@radix-ui/react-select': 2.2.6(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@radix-ui/react-separator': 1.1.8(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@radix-ui/react-slot': 1.2.4(@types/react@19.2.17)(react@19.2.7)
-      '@radix-ui/react-switch': 1.2.6(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@radix-ui/react-tabs': 1.1.13(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@radix-ui/react-toggle-group': 1.2.1(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@radix-ui/react-tooltip': 1.2.8(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@tanstack/react-table': 8.21.3(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
-      '@tanstack/react-virtual': 3.14.13(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       '@univerjs-pro/license': 1.4.0(react@19.2.7)(rxjs@7.8.2)
       '@univerjs-pro/slides': 1.4.0(react@19.2.7)(rxjs@7.8.2)
       '@univerjs-pro/slides-table': 1.4.0(react@19.2.7)
@@ -3598,29 +3722,16 @@ snapshots:
       '@univerjs/drawing': 1.4.0(react@19.2.7)(rxjs@7.8.2)
       '@univerjs/engine-render': 1.4.0(react@19.2.7)(rxjs@7.8.2)
       '@univerjs/ui': 1.4.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rxjs@7.8.2)
-      '@xterm/addon-fit': 0.11.0
-      '@xterm/xterm': 6.0.0
-      class-variance-authority: 0.7.1
-      clsx: 2.1.1
       echarts: 6.1.0
       katex: 0.16.45
-      lucide-react: 0.577.0(react@19.2.7)
       mermaid: 11.17.2
-      papaparse: 5.7.0
       pdfjs-dist: 6.5.438
-      react: 19.2.7
-      react-dom: 19.2.7(react@19.2.7)
-      react-markdown: 10.1.0(@types/react@19.2.17)(react@19.2.7)
       rehype-katex: 7.0.1
-      remark-gfm: 4.0.1
       remark-math: 6.0.0
-      remend: 1.4.0
       rxjs: 7.8.2
-      tailwind-merge: 3.5.0
     transitivePeerDependencies:
       - '@types/react'
       - '@types/react-dom'
-      - supports-color
 
   '@alloc/quick-lru@5.2.0': {}
 
@@ -3878,6 +3989,7 @@ snapshots:
       '@codemirror/view': 6.43.13
       '@lezer/highlight': 1.2.5
       style-mod: 4.1.4
+    optional: true
 
   '@codemirror/search@6.7.2':
     dependencies:
@@ -3907,6 +4019,7 @@ snapshots:
     dependencies:
       '@bufbuild/protobuf': 2.12.0
       '@connectrpc/connect': 2.1.2(@bufbuild/protobuf@2.12.0)
+    optional: true
 
   '@connectrpc/connect@2.1.2(@bufbuild/protobuf@2.12.0)':
     dependencies:
@@ -3917,7 +4030,8 @@ snapshots:
       tslib: 2.8.1
     optional: true
 
-  '@flatten-js/interval-tree@1.1.3': {}
+  '@flatten-js/interval-tree@1.1.3':
+    optional: true
 
   '@floating-ui/core@1.8.0':
     dependencies:
@@ -3940,6 +4054,7 @@ snapshots:
     dependencies:
       '@grpc/proto-loader': 0.8.1
       '@js-sdsl/ordered-map': 4.4.2
+    optional: true
 
   '@grpc/proto-loader@0.8.1':
     dependencies:
@@ -3947,6 +4062,7 @@ snapshots:
       long: 5.3.2
       protobufjs: 7.6.6
       yargs: 17.7.3
+    optional: true
 
   '@iconify/types@2.0.0': {}
 
@@ -4072,7 +4188,8 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.2
       '@jridgewell/sourcemap-codec': 1.5.5
 
-  '@js-sdsl/ordered-map@4.4.2': {}
+  '@js-sdsl/ordered-map@4.4.2':
+    optional: true
 
   '@lezer/common@1.5.3': {}
 
@@ -4251,33 +4368,46 @@ snapshots:
   '@next/swc-win32-x64-msvc@16.2.9':
     optional: true
 
-  '@noble/ciphers@2.4.0': {}
+  '@noble/ciphers@2.4.0':
+    optional: true
 
-  '@noble/ed25519@3.1.0': {}
+  '@noble/ed25519@3.1.0':
+    optional: true
 
-  '@noble/hashes@1.8.0': {}
+  '@noble/hashes@1.8.0':
+    optional: true
 
-  '@noble/hashes@2.2.0': {}
+  '@noble/hashes@2.2.0':
+    optional: true
 
-  '@protobufjs/aspromise@1.1.2': {}
+  '@protobufjs/aspromise@1.1.2':
+    optional: true
 
-  '@protobufjs/base64@1.1.2': {}
+  '@protobufjs/base64@1.1.2':
+    optional: true
 
-  '@protobufjs/codegen@2.0.5': {}
+  '@protobufjs/codegen@2.0.5':
+    optional: true
 
-  '@protobufjs/eventemitter@1.1.1': {}
+  '@protobufjs/eventemitter@1.1.1':
+    optional: true
 
   '@protobufjs/fetch@1.1.1':
     dependencies:
       '@protobufjs/aspromise': 1.1.2
+    optional: true
 
-  '@protobufjs/float@1.0.2': {}
+  '@protobufjs/float@1.0.2':
+    optional: true
 
-  '@protobufjs/path@1.1.2': {}
+  '@protobufjs/path@1.1.2':
+    optional: true
 
-  '@protobufjs/pool@1.1.0': {}
+  '@protobufjs/pool@1.1.0':
+    optional: true
 
-  '@protobufjs/utf8@1.1.2': {}
+  '@protobufjs/utf8@1.1.2':
+    optional: true
 
   '@radix-ui/number@1.1.1': {}
 
@@ -4593,6 +4723,7 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.2.17
       '@types/react-dom': 19.2.3(@types/react@19.2.17)
+    optional: true
 
   '@radix-ui/react-id@1.1.1(@types/react@19.2.17)(react@19.2.7)':
     dependencies:
@@ -4724,6 +4855,7 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.2.17
       '@types/react-dom': 19.2.3(@types/react@19.2.17)
+    optional: true
 
   '@radix-ui/react-popper@1.2.8(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
     dependencies:
@@ -5610,6 +5742,7 @@ snapshots:
       - '@types/react'
       - '@types/react-dom'
       - '@univerjs-pro/embed'
+    optional: true
 
   '@univerjs-pro/bases@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5622,6 +5755,7 @@ snapshots:
     transitivePeerDependencies:
       - react
       - rxjs
+    optional: true
 
   '@univerjs-pro/boards-mind@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5632,6 +5766,7 @@ snapshots:
     transitivePeerDependencies:
       - react
       - rxjs
+    optional: true
 
   '@univerjs-pro/boards-table@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5642,6 +5777,7 @@ snapshots:
     transitivePeerDependencies:
       - react
       - rxjs
+    optional: true
 
   '@univerjs-pro/boards@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5654,6 +5790,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs-pro/chart-embed@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5664,6 +5801,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs-pro/collaboration-client@1.4.0(@univerjs-pro/embed@1.4.0(react@19.2.7)(rxjs@7.8.2))(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5682,6 +5820,7 @@ snapshots:
     transitivePeerDependencies:
       - '@univerjs-pro/embed'
       - react
+    optional: true
 
   '@univerjs-pro/collaboration@1.4.0(@univerjs-pro/embed@1.4.0(react@19.2.7)(rxjs@7.8.2))(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5719,6 +5858,7 @@ snapshots:
     transitivePeerDependencies:
       - '@univerjs-pro/embed'
       - react
+    optional: true
 
   '@univerjs-pro/docs-table@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5728,6 +5868,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs-pro/embed-unit-ui@1.4.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5754,6 +5895,7 @@ snapshots:
       - '@types/react'
       - '@types/react-dom'
       - react-dom
+    optional: true
 
   '@univerjs-pro/embed@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5770,6 +5912,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs-pro/engine-chart@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5779,6 +5922,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs-pro/engine-formula@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5789,6 +5933,7 @@ snapshots:
     transitivePeerDependencies:
       - react
       - rxjs
+    optional: true
 
   '@univerjs-pro/engine-pivot@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5796,6 +5941,7 @@ snapshots:
     transitivePeerDependencies:
       - react
       - rxjs
+    optional: true
 
   '@univerjs-pro/engine-shape@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5806,6 +5952,7 @@ snapshots:
     transitivePeerDependencies:
       - react
       - rxjs
+    optional: true
 
   '@univerjs-pro/ink@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5815,6 +5962,7 @@ snapshots:
     transitivePeerDependencies:
       - react
       - rxjs
+    optional: true
 
   '@univerjs-pro/license@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5825,6 +5973,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs-pro/pdfs@1.4.0(react@19.2.7)':
     dependencies:
@@ -5833,6 +5982,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs-pro/pivot-cache@1.4.0(@univerjs-pro/embed@1.4.0(react@19.2.7)(rxjs@7.8.2))(@univerjs-pro/engine-pivot@1.4.0(react@19.2.7)(rxjs@7.8.2))(react@19.2.7)':
     dependencies:
@@ -5842,6 +5992,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs-pro/pivot-chart@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5851,6 +6002,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs-pro/shape-editor-ui@1.4.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5877,6 +6029,7 @@ snapshots:
       - '@types/react'
       - '@types/react-dom'
       - react-dom
+    optional: true
 
   '@univerjs-pro/shape-editor@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5888,6 +6041,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs-pro/sheets-chart@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5901,6 +6055,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs-pro/sheets-outline@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5910,6 +6065,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs-pro/sheets-pivot-chart@1.4.0(@univerjs-pro/embed@1.4.0(react@19.2.7)(rxjs@7.8.2))(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5929,6 +6085,7 @@ snapshots:
     transitivePeerDependencies:
       - '@univerjs-pro/embed'
       - react
+    optional: true
 
   '@univerjs-pro/sheets-pivot@1.4.0(@univerjs-pro/embed@1.4.0(react@19.2.7)(rxjs@7.8.2))(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5946,6 +6103,7 @@ snapshots:
     transitivePeerDependencies:
       - '@univerjs-pro/embed'
       - react
+    optional: true
 
   '@univerjs-pro/sheets-shape@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5958,6 +6116,7 @@ snapshots:
     transitivePeerDependencies:
       - react
       - rxjs
+    optional: true
 
   '@univerjs-pro/sheets-slicer@1.4.0(@univerjs-pro/embed@1.4.0(react@19.2.7)(rxjs@7.8.2))(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5977,6 +6136,7 @@ snapshots:
     transitivePeerDependencies:
       - '@univerjs-pro/embed'
       - react
+    optional: true
 
   '@univerjs-pro/slicer@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5986,6 +6146,7 @@ snapshots:
     transitivePeerDependencies:
       - react
       - rxjs
+    optional: true
 
   '@univerjs-pro/slides-chart@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -5998,6 +6159,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs-pro/slides-table-ui@1.4.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
     dependencies:
@@ -6022,6 +6184,7 @@ snapshots:
     transitivePeerDependencies:
       - '@types/react'
       - '@types/react-dom'
+    optional: true
 
   '@univerjs-pro/slides-table@1.4.0(react@19.2.7)':
     dependencies:
@@ -6031,6 +6194,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs-pro/slides-ui@1.4.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6056,6 +6220,7 @@ snapshots:
     transitivePeerDependencies:
       - '@types/react'
       - '@types/react-dom'
+    optional: true
 
   '@univerjs-pro/slides@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6068,6 +6233,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs/core@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6083,6 +6249,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs/data-validation@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6090,6 +6257,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs/design@1.4.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
     dependencies:
@@ -6109,6 +6277,7 @@ snapshots:
     transitivePeerDependencies:
       - '@types/react'
       - '@types/react-dom'
+    optional: true
 
   '@univerjs/docs-ui@1.4.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6126,6 +6295,7 @@ snapshots:
       - '@types/react'
       - '@types/react-dom'
       - react-dom
+    optional: true
 
   '@univerjs/docs@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6136,6 +6306,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs/drawing-ui@1.4.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6151,6 +6322,7 @@ snapshots:
       - '@types/react'
       - '@types/react-dom'
       - react-dom
+    optional: true
 
   '@univerjs/drawing@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6159,6 +6331,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs/engine-formula@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6169,6 +6342,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs/engine-render@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6179,11 +6353,13 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs/icons@1.47.0(react-dom@19.2.7(react@19.2.7))(react@19.2.7)':
     dependencies:
       react: 19.2.7
       react-dom: 19.2.7(react@19.2.7)
+    optional: true
 
   '@univerjs/network@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6191,10 +6367,12 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs/protocol@1.4.0':
     dependencies:
       '@grpc/grpc-js': 1.14.7
+    optional: true
 
   '@univerjs/rpc@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6202,6 +6380,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs/sheets-conditional-formatting@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6212,6 +6391,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs/sheets-drawing@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6222,6 +6402,7 @@ snapshots:
     transitivePeerDependencies:
       - react
       - rxjs
+    optional: true
 
   '@univerjs/sheets-filter@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6233,6 +6414,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs/sheets-formula-ui@1.4.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6253,6 +6435,7 @@ snapshots:
     transitivePeerDependencies:
       - '@types/react'
       - '@types/react-dom'
+    optional: true
 
   '@univerjs/sheets-formula@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6264,6 +6447,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs/sheets-hyper-link@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6274,6 +6458,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs/sheets-numfmt@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6283,6 +6468,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs/sheets-table@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6292,6 +6478,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs/sheets-ui@1.4.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6312,6 +6499,7 @@ snapshots:
       - '@types/react'
       - '@types/react-dom'
       - react-dom
+    optional: true
 
   '@univerjs/sheets@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6323,6 +6511,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs/telemetry@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6330,8 +6519,10 @@ snapshots:
     transitivePeerDependencies:
       - react
       - rxjs
+    optional: true
 
-  '@univerjs/themes@1.4.0': {}
+  '@univerjs/themes@1.4.0':
+    optional: true
 
   '@univerjs/thread-comment@1.4.0(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6339,6 +6530,7 @@ snapshots:
       rxjs: 7.8.2
     transitivePeerDependencies:
       - react
+    optional: true
 
   '@univerjs/ui@1.4.0(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rxjs@7.8.2)':
     dependencies:
@@ -6354,6 +6546,7 @@ snapshots:
     transitivePeerDependencies:
       - '@types/react'
       - '@types/react-dom'
+    optional: true
 
   '@upsetjs/venn.js@2.0.0':
     optionalDependencies:
@@ -6363,6 +6556,7 @@ snapshots:
   '@wendellhu/redi@1.1.3(react@19.2.7)':
     optionalDependencies:
       react: 19.2.7
+    optional: true
 
   '@xterm/addon-fit@0.11.0': {}
 
@@ -6370,17 +6564,20 @@ snapshots:
 
   '@zip.js/zip.js@2.25.0': {}
 
-  ansi-regex@5.0.1: {}
+  ansi-regex@5.0.1:
+    optional: true
 
   ansi-styles@4.3.0:
     dependencies:
       color-convert: 2.0.1
+    optional: true
 
   aria-hidden@1.2.6:
     dependencies:
       tslib: 2.8.1
 
-  async-lock@1.5.0: {}
+  async-lock@1.5.0:
+    optional: true
 
   bail@2.0.2: {}
 
@@ -6409,6 +6606,7 @@ snapshots:
       string-width: 4.2.3
       strip-ansi: 6.0.1
       wrap-ansi: 7.0.0
+    optional: true
 
   clsx@2.1.1: {}
 
@@ -6423,6 +6621,7 @@ snapshots:
     transitivePeerDependencies:
       - '@types/react'
       - '@types/react-dom'
+    optional: true
 
   codemirror@6.0.2:
     dependencies:
@@ -6434,13 +6633,16 @@ snapshots:
       '@codemirror/state': 6.7.6
       '@codemirror/view': 6.43.13
 
-  collapse-white-space@2.1.0: {}
+  collapse-white-space@2.1.0:
+    optional: true
 
   color-convert@2.0.1:
     dependencies:
       color-name: 1.1.4
+    optional: true
 
-  color-name@1.1.4: {}
+  color-name@1.1.4:
+    optional: true
 
   comma-separated-tokens@2.0.3: {}
 
@@ -6650,7 +6852,8 @@ snapshots:
     dependencies:
       ms: 2.1.3
 
-  decimal.js@10.6.0: {}
+  decimal.js@10.6.0:
+    optional: true
 
   decode-named-character-reference@1.3.0:
     dependencies:
@@ -6678,8 +6881,10 @@ snapshots:
     dependencies:
       tslib: 2.3.0
       zrender: 6.1.0
+    optional: true
 
-  emoji-regex@8.0.0: {}
+  emoji-regex@8.0.0:
+    optional: true
 
   enhanced-resolve@5.21.6:
     dependencies:
@@ -6690,7 +6895,8 @@ snapshots:
 
   es-toolkit@1.52.0: {}
 
-  escalade@3.2.0: {}
+  escalade@3.2.0:
+    optional: true
 
   escape-string-regexp@5.0.0: {}
 
@@ -6698,7 +6904,8 @@ snapshots:
 
   extend@3.0.2: {}
 
-  fast-diff@1.3.0: {}
+  fast-diff@1.3.0:
+    optional: true
 
   fastdom@1.0.12:
     dependencies:
@@ -6707,8 +6914,10 @@ snapshots:
   franc-min@6.2.0:
     dependencies:
       trigram-utils: 2.0.1
+    optional: true
 
-  get-caller-file@2.0.5: {}
+  get-caller-file@2.0.5:
+    optional: true
 
   get-east-asian-width@1.7.0: {}
 
@@ -6862,7 +7071,8 @@ snapshots:
 
   is-decimal@2.0.1: {}
 
-  is-fullwidth-code-point@3.0.0: {}
+  is-fullwidth-code-point@3.0.0:
+    optional: true
 
   is-hexadecimal@2.0.1: {}
 
@@ -6878,7 +7088,8 @@ snapshots:
     dependencies:
       commander: 8.3.0
 
-  kdbush@4.1.0: {}
+  kdbush@4.1.0:
+    optional: true
 
   khroma@2.1.0: {}
 
@@ -6937,11 +7148,13 @@ snapshots:
 
   lodash-es@4.18.1: {}
 
-  lodash.camelcase@4.3.0: {}
+  lodash.camelcase@4.3.0:
+    optional: true
 
   loglevel@1.9.2: {}
 
-  long@5.3.2: {}
+  long@5.3.2:
+    optional: true
 
   longest-streak@3.1.0: {}
 
@@ -7429,7 +7642,8 @@ snapshots:
 
   ms@2.1.3: {}
 
-  n-gram@2.0.2: {}
+  n-gram@2.0.2:
+    optional: true
 
   nanoid@3.3.15: {}
 
@@ -7465,15 +7679,18 @@ snapshots:
       regex: 6.1.0
       regex-recursion: 6.0.2
 
-  opentype.js@2.0.0: {}
+  opentype.js@2.0.0:
+    optional: true
 
   ot-json1@1.0.2:
     dependencies:
       ot-text-unicode: 4.0.0
+    optional: true
 
   ot-text-unicode@4.0.0:
     dependencies:
       unicount: 1.1.0
+    optional: true
 
   package-manager-detector@1.8.0: {}
 
@@ -7498,6 +7715,7 @@ snapshots:
   pdfjs-dist@6.5.438:
     optionalDependencies:
       '@napi-rs/canvas': 1.2.1
+    optional: true
 
   picocolors@1.1.1: {}
 
@@ -7535,12 +7753,15 @@ snapshots:
       '@protobufjs/utf8': 1.1.2
       '@types/node': 26.0.1
       long: 5.3.2
+    optional: true
 
-  quickselect@3.0.0: {}
+  quickselect@3.0.0:
+    optional: true
 
   rbush@4.0.1:
     dependencies:
       quickselect: 3.0.0
+    optional: true
 
   react-dom@19.2.7(react@19.2.7):
     dependencies:
@@ -7704,7 +7925,8 @@ snapshots:
 
   remend@1.4.0: {}
 
-  require-directory@2.1.1: {}
+  require-directory@2.1.1:
+    optional: true
 
   robust-predicates@3.0.3: {}
 
@@ -7720,6 +7942,7 @@ snapshots:
   rxjs@7.8.2:
     dependencies:
       tslib: 2.8.1
+    optional: true
 
   safer-buffer@2.1.2: {}
 
@@ -7777,6 +8000,7 @@ snapshots:
       react-dom: 19.2.7(react@19.2.7)
     optionalDependencies:
       '@types/react': 19.2.17
+    optional: true
 
   source-map-js@1.2.1: {}
 
@@ -7811,6 +8035,7 @@ snapshots:
       emoji-regex: 8.0.0
       is-fullwidth-code-point: 3.0.0
       strip-ansi: 6.0.1
+    optional: true
 
   stringify-entities@4.0.4:
     dependencies:
@@ -7820,6 +8045,7 @@ snapshots:
   strip-ansi@6.0.1:
     dependencies:
       ansi-regex: 5.0.1
+    optional: true
 
   style-mod@4.1.4: {}
 
@@ -7852,6 +8078,7 @@ snapshots:
     dependencies:
       collapse-white-space: 2.1.0
       n-gram: 2.0.2
+    optional: true
 
   trim-lines@3.0.1: {}
 
@@ -7859,7 +8086,8 @@ snapshots:
 
   ts-dedent@2.3.0: {}
 
-  tslib@2.3.0: {}
+  tslib@2.3.0:
+    optional: true
 
   tslib@2.8.1: {}
 
@@ -7869,7 +8097,8 @@ snapshots:
 
   undici-types@8.3.0: {}
 
-  unicount@1.1.0: {}
+  unicount@1.1.0:
+    optional: true
 
   unified@11.0.5:
     dependencies:
@@ -7950,12 +8179,15 @@ snapshots:
       ansi-styles: 4.3.0
       string-width: 4.2.3
       strip-ansi: 6.0.1
+    optional: true
 
   ws@8.21.0: {}
 
-  y18n@5.0.8: {}
+  y18n@5.0.8:
+    optional: true
 
-  yargs-parser@21.1.1: {}
+  yargs-parser@21.1.1:
+    optional: true
 
   yargs@17.7.3:
     dependencies:
@@ -7966,9 +8198,11 @@ snapshots:
       string-width: 4.2.3
       y18n: 5.0.8
       yargs-parser: 21.1.1
+    optional: true
 
   zrender@6.1.0:
     dependencies:
       tslib: 2.3.0
+    optional: true
 
   zwitch@2.0.4: {}

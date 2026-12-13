@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.163] — 2026-12-13
+
+### Fixed
+
+- **升级 `@agent-cloud/agent-ui` 至 `0.5.1` 修复 `agent_prompt_not_delivered` 误报**：补全 `createSimpleAgentRuntime` 发消息时的 `execution.causationCommandId` 与 `confirmedCommandIds`，消除发消息后输入框不清空及 15 秒送达超时红条。
+
 ## [0.3.162] — 2026-12-13
 
 ### Changed
