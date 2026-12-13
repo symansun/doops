@@ -24,13 +24,14 @@ platform admin Gateway login and enforce expected_revision optimistic locking.
 `
 
 type cliBusinessWebsite struct {
-	Name        string `json:"name"`
-	Environment string `json:"environment,omitempty"`
-	Scheme      string `json:"scheme"`
-	Domain      string `json:"domain"`
-	Path        string `json:"path"`
-	Cluster     string `json:"cluster,omitempty"`
-	Instance    string `json:"instance,omitempty"`
+	Name        string   `json:"name"`
+	Environment string   `json:"environment,omitempty"`
+	Scheme      string   `json:"scheme"`
+	Domain      string   `json:"domain"`
+	Path        string   `json:"path"`
+	Cluster     string   `json:"cluster,omitempty"`
+	Instance    string   `json:"instance,omitempty"`
+	Tags        []string `json:"tags,omitempty"`
 }
 
 type cliBusinessDeployment struct {

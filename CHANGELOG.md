@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.186] — 2026-12-13
+
+### Added
+
+- **全量控制面配置声明式 YAML 与双向同步（`doops export` / `doops diff` / `doops apply`）**：
+  - 统一支持 `Credential`（零明文元数据与目标授权）、`Machine`（含按凭据名跨环境绑定的受管 SSH 信息）、`BusinessSystem`（含网站入口与标签，保留服务端部署记录）、`CatalogAsset`（含 `database`/`image`/`repository` 及自动发现的 `plugin:<slug>:<key>`）与 `MonitorSchedule` 共 5 类资源的多文档/目录 YAML 导出、只读漂移对比与按拓扑依赖顺序幂等同步；
+  - `Credential` YAML 严格禁止口令/私钥/载荷字段（解析期 fail-closed 拒收），并在目标环境缺少已激活版本时返回 `credentials_needing_payload` 与 `doops credential configure` stdin 录入引导；同步补齐 `cliBusinessWebsite.Tags` 读写支持。
+
 ## [0.3.185] — 2026-12-13
 
 ### Fixed

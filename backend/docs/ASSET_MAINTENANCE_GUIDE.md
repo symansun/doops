@@ -99,16 +99,34 @@ spec:
   scope:
     mode: targets                  # all_online | targets | tags | ssh_machines
     targets:
-      - zheyin/admin               # 支持 cluster/instance 简写或 {cluster, instance} 对象
+      - ops/admin                  # 支持 cluster/instance 简写或 {cluster, instance} 对象
   skills:
-    - qianxin-secgate-fw
+    - inspect-app-web
   inputs:
-    FW_CREDENTIAL: zjcm-qianxin-secgate-fw
+    DEVICE_CREDENTIAL: ops-device-cred
     CPU_WARN: 75
 ```
 
 - **导入与预览**：`doops monitor schedule apply --target <t> -f <file> [--dry-run]` 支持单文件、目录（按文件名排序读取 `*.yaml`/`*.yml`）、多个 `-f` 或 `-f -` 标准输入；按 `metadata.id`（未填时按唯一 `metadata.name`）计算 `create` / `update` / `unchanged` 差异，未变更项自动跳过，写入后执行回读确认，且绝不隐式删除未列出的计划。
 - **导出与回环**：`doops monitor schedule export --target <t> [--id <id>] [--skill <slug>] [--out <file>]` 直接输出标准 `MonitorSchedule` YAML（自动省略与默认阈值一致的冗余项），可直接管道回传 `apply -f - --dry-run` 校验零漂移。
+
+### 4.6 全量声明式 GitOps 同步（`doops export` / `doops diff` / `doops apply`）
+
+除定时计划外，全部 DoOps 控制面配置均支持统一的 `apiVersion: doops.sh/v1alpha1` 声明式 YAML 纳管到项目私有 Git/CNB 仓库，并与线上 Gateway 双向同步：
+
+| 依赖顺序 | `kind` | 默认导出文件 | 关键契约与安全边界 |
+| :---: | :--- | :--- | :--- |
+| 1 | `Credential` | `credentials.yaml` | **仅元数据与目标授权（零明文）**：声明 `metadata.name`、`spec.scope`、`spec.type`、`spec.grants[]`（含 `required_keys` 键名）；严禁任何口令/私钥/载荷字段（解析期即 fail-closed 拒收）。新环境 `apply` 创建元数据与授权后，若尚无 `active` 版本则返回 `credentials_needing_payload` 与 `doops credential configure` 引导命令，由操作员经 stdin 单独注入密文 |
+| 2 | `Machine` | `machines.yaml` | 声明机器 `metadata.id`/`name`、硬件/地址/标签与 `spec.ssh`（**按凭据名 `credential` 绑定**，跨环境可移植，绝不硬编码环境专属 `cred_*` ID 或口令） |
+| 3 | `BusinessSystem` | `systems.yaml` | 声明业务系统 `metadata.id`/`name`/`owner`/`active` 及 `websites[]`（含 `url`、`target`、`tags`），更新时保留服务端自动发现的 `deployments` 与 `verified_at` |
+| 4 | `CatalogAsset` | `catalog.yaml` | 声明 `database`、`image`、`repository` 及已安装插件自声明的 `plugin:<slug>:<key>` 目录记录（`export` 自动从 `/v1/plugins` 发现全部插件目录 Schema） |
+| 5 | `MonitorSchedule` | `schedules.yaml` | 复用 §4.5 规范，自动在凭据与机器就绪后执行幂等同步 |
+
+常用 GitOps 同步命令（均不消费 `-session`，严格复用 Gateway 登录态，且绝不隐式删除或吊销未列出的线上资源）：
+
+- **从线上导出整库配置到目录**：`doops export --target <t> --out-dir <dir>`（可选 `--kind credential,machine,system,catalog,schedule` 或 `--tag <tag>` 过滤，或 `--out <file>` 合并为单文件）
+- **只读漂移检查（零写入）**：`doops diff --target <t> -f <dir>`
+- **预览与拓扑序幂等同步**：`doops apply --target <t> -f <dir> [--dry-run]`
 
 ## 5. Web 控制台控制面 AI 处置闭环
 

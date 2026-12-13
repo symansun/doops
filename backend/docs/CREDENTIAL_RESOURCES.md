@@ -908,3 +908,7 @@ Agent 重连后，Gateway 补投模型 provider 和 registry authfile（见「�
 成功和跳过都不写审计：跳过指目标未 enroll、或旧 Agent 没有 authfile 能力。这两种是正常状态，每次重连都记一条只会淹没真正的失败。
 
 这条审计不带 `credential_id`，所以 platform admin 能看到，凭据 owner 的「按凭据」查询看不到。按目标查：`cluster=<cluster>&instance=<instance>&action=credential:redeliver`。
+
+### 声明式凭据元数据同步
+
+可将凭据的元数据与目标授权声明（`kind: Credential`，不含任何载荷、口令或私钥）纳入版本库，并通过 `doops export` / `doops diff` / `doops apply` 与线上同步；任何内联密文字段在解析期即 fail-closed 拒收，新环境密文仍必须通过 stdin 专用命令 `doops credential configure` 录入，详见 [ASSET_MAINTENANCE_GUIDE.md](ASSET_MAINTENANCE_GUIDE.md)。

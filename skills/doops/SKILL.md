@@ -79,6 +79,7 @@ Kubernetes / Helm / Shell / 数据库操作并返回实时证据。本文件只�
 | 结构化 K8s | `doops -session <s> k8s --target <t> get pods -n <ns> -l <selector>`；`doops -session <s> k8s --target <t> helm status <release> -n <ns>` |
 | 节点与机器 | `doops -session <s> info --target <t>`；`doops machines --target <t> [--tag <tag>]`；`doops machines delete --target <t> --id <asset-id> [--dry-run]` |
 | 控制面资产 | `doops asset system list --target <t> [--url <url>]`；`doops asset system website-remove --target <t> --url <url> [--id <asset-id>] [--dry-run]`；`doops asset catalog list --target <t> --kind database\|image\|repository` |
+| 声明式同步 | `doops export --target <t> [--out-dir <dir>]`；`doops diff --target <t> -f <dir>`；`doops apply --target <t> -f <dir> [--dry-run]`（含零明文 `Credential` 元数据、机器、业务系统、资源目录与定时计划） |
 | 监控与复检 | `doops monitor overview --target <t>`；`doops monitor runs get --target <t> --id <run-id> [--failed-only]`；`doops monitor runs trigger --target <t> --skill <slug> --bound-target <cluster>/<instance> [--wait]`；`doops monitor schedule export --target <t> [--out <file>]`；`doops monitor schedule apply --target <t> -f <file> [--dry-run]`；`doops monitor schedule toggle --target <t> --id <id> --enabled true\|false [--dry-run]` |
 | 嵌套 SSH | `doops -session <s> ssh --target <t> (--host <user@host> [--credential <name>]\|--machine <asset-id>) [--sudo] -- <cmd>` |
 | 诊断分析 | `doops -session <s> ask --target <t> --msg '只读检查 <对象与问题>，禁止变更'` |

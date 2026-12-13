@@ -26,6 +26,9 @@ func TestSubcommandHelpWorksWithoutSessionOrConfig(t *testing.T) {
 			return runMonitorCommand([]string{"schedule", "-h"}, nil, configErr, out)
 		}, "schedule toggle"},
 		{"monitor rule", func(out *bytes.Buffer) error { return runMonitorCommand([]string{"rule", "-h"}, nil, configErr, out) }, "rule delete"},
+		{"export", func(out *bytes.Buffer) error { return runStateExportCommand([]string{"-h"}, nil, configErr, out) }, "doops export"},
+		{"diff", func(out *bytes.Buffer) error { return runStateApplyCommand([]string{"-h"}, nil, configErr, out, true) }, "doops diff"},
+		{"apply", func(out *bytes.Buffer) error { return runStateApplyCommand([]string{"-h"}, nil, configErr, out, false) }, "doops apply"},
 		{"machines", func(out *bytes.Buffer) error { return runMachines([]string{"help"}, nil, configErr, out) }, "machines delete"},
 	}
 	for _, tc := range cases {
