@@ -126,7 +126,9 @@
 
 对话记录持久化在目标 Agent 上（Gateway 仅作为鉴权、授权与审计通道）。点击「AI 助手」顶栏的「历史会话」时，控制台经 `GET /api/agent-sessions?view=list` 向目标 Agent 读取按最近对话时间排序的会话清单，展示首条问题摘要、会话 ID、轮次与更新时间（同时覆盖控制台与 CLI 会话）。切换任意历史会话、刷新页面、重新登录（新令牌）或控制台重启后，BFF 在首次打开该会话时若目标 Agent 声明 `history_schema: "doops.sh/agent-history/v1"`，会通过 `mode=history` 将 Agent 持久化的用户消息、思考过程、工具调用/结果与助手回复完整水合到会话时间线，并支持在原上下文中继续追问；Agent 侧 24 小时工作区清理保留 `.agent/sessions/` 30 天，且工作区「成果」面板自动过滤 `.agent/` 内部文件。若目标 Agent 尚未升级至支持 `mode=sessions` 的版本，「历史会话」自动回退至本人 `action=ask` 审计记录列表并提示升级。
 
-在 AI 助手执行长耗时任务期间刷新页面或短暂断开浏览器连接时，控制台不会自动向 Gateway 发送 `tools/cancel` 中断后台执行：BFF `/api/rpc` 为交互式 `doops_agent_prompt` 启用 `persistOnDisconnect`（同步携带 Gateway `execution_id` 断线保护）并保留有界事件回放缓冲（4096 帧 / 4 MiB），浏览器断开仅解绑当前响应流订阅者；页面重新加载后，前端通过独立锁域 `<session>-meta` 并发读取模型元信息、校验同源及 `(gateway, token, cluster, instance, session_id)` 归属后经 `attachProbe` / `attachSession` 自动无损续接实时 ACP 事件流（自动去重进行中轮次的已落盘工具卡片，并在恢复后的运行态中继续支持「停止」按钮显式中止远端任务与后续消息排队）。若任务恰好在刷新间隙完成，则通过短时完成态回放或 `mode=history` 自动呈现出完整结果。
+在 AI 助手执行长耗时任务期间，运行态、单调递增事件序列（`seq`）与有界回放环形缓冲（4096 帧 / 4 MiB + 30 秒完成态缓存）完全归属目标 Agent 进程（`doagent_turn_hub.go`，由 `mode=metadata` 声明 `live_turn_schema: "doops.sh/agent-live-turn/v1"`）；Gateway 保持纯透传（鉴权、目标授权、审计与并发路由 `mode=status|attach|cancel`），Web 控制台 BFF `/api/rpc` 保持完全无状态（仅桥接 WS↔NDJSON 并每 15 秒发送 `heartbeat` 保活帧，天然支持多副本与滚动重启）。浏览器刷新、标签页关闭、反代超时、Web 重启或 Gateway 重启均不会向正在运行的 Agent 任务误发 `tools/cancel`：
+- **刷新恢复**：页面重新加载后，前端先经独立锁域 `<session>-meta` 读取模型元信息并确认 `live_turn_schema`，再通过 Agent `mode=status` 探测在跑轮次，自动去重历史水合后经 `mode=attach` 无损续接实时 ACP 事件流，恢复「运行中」状态与可用的「停止」按钮（显式停止经 Agent `mode=cancel` 直接中止远端执行）；
+- **运行中断线自动重连**：对话进行中如遇网络抖动、Web 控制台滚动重启或 Gateway 暂断，前端保留已消费的 `seq` 游标并自动指数退避调用 `mode=attach`（携带 `turn_id` 与 `after_seq`）无感续接剩余事件与最终结果，不中断界面也不重复渲染事件；`apply` 发布扩展若在重连后确认任务状态已失效，严格 fail-closed 提示核对实际状态，绝不伪造成功。尚未升级至 `live_turn_schema` 的旧版 Agent 自动降级回原有交互语义。
 
 ## AI 助手常用提示词
 

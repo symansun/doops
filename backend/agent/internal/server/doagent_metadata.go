@@ -74,18 +74,19 @@ func (gw *Gateway) handleAgentMetadataWSForModel(ctx context.Context, doopsSessi
 		Message: "doagent ACP initialize ok",
 	})
 	data, err := json.Marshal(map[string]interface{}{
-		"source":         "doagent",
-		"event_formats":  []string{"acp"},
-		"event_schema":   "doops.sh/acp-events/v1",
-		"history_schema": doagentHistorySchema,
-		"status":         status.status,
-		"provider":       status.provider,
-		"model":          status.model,
-		"models":         status.models,
-		"tools":          tools,
-		"channels":       status.channels,
-		"channel_status": modelChannelsByName(status.channels),
-		"metadata":       meta,
+		"source":           "doagent",
+		"event_formats":    []string{"acp"},
+		"event_schema":     "doops.sh/acp-events/v1",
+		"history_schema":   doagentHistorySchema,
+		"live_turn_schema": doagentLiveTurnSchema,
+		"status":           status.status,
+		"provider":         status.provider,
+		"model":            status.model,
+		"models":           status.models,
+		"tools":            tools,
+		"channels":         status.channels,
+		"channel_status":   modelChannelsByName(status.channels),
+		"metadata":         meta,
 	})
 	if err != nil {
 		return "", fmt.Errorf("marshal doagent metadata: %w", err)

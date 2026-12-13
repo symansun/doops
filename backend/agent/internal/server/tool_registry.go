@@ -122,9 +122,10 @@ func agentPromptAction(args json.RawMessage) GatewayAction {
 		return ActionExec
 	}
 	switch strings.ToLower(strings.TrimSpace(extractStringArg(args, "mode"))) {
-	case "history", "sessions":
-		// Read-only Agent session history/catalog queries stay concurrent info
-		// reads so they never block on active prompts or pollute ask audits.
+	case "history", "sessions", "status", "attach", "cancel":
+		// Read-only Agent session queries, live-turn observers, and explicit
+		// Agent-side turn cancel stay concurrent info calls so they never block
+		// on active prompts or pollute ask audits.
 		return ActionInfo
 	}
 	return ActionAsk

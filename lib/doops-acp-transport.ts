@@ -30,12 +30,14 @@ import {
 
 export const AGENT_HISTORY_SCHEMA = "doops.sh/agent-history/v1"
 export const AGENT_SESSIONS_SCHEMA = "doops.sh/agent-sessions/v1"
+export const AGENT_LIVE_TURN_SCHEMA = "doops.sh/agent-live-turn/v1"
 export const MAX_AGENT_ATTACHMENT_BYTES = 25 * 1024 * 1024
 const MAX_PENDING_ATTACHMENTS = 4
 const MAX_PENDING_BYTES = 100 * 1024 * 1024
 const MAX_PROMPT_CHARS = 64_000
 const GATEWAY_RPC_CANCELLED_CODE = -32007
 const GATEWAY_RPC_OUTCOME_UNKNOWN_CODE = -32008
+const DEFAULT_RECONNECT_DELAYS_MS: readonly number[] = [400, 800, 1500, 2500, 3000, 4000, 5000, 5000]
 const APPLY_EXTENSION = {
   namespace: "doops.operations",
   semanticType: "apply",
@@ -51,11 +53,13 @@ export const DOOPS_ATTACH_EXTENSION = {
 
 export interface ActiveAttachProbe {
   request_id: string
+  turn_id?: string
   execution_id: string
   instruction: string
   is_extension: boolean
   buffer_truncated: boolean
   has_output_events: boolean
+  latest_seq?: number
   started_at?: number
   skipReplay?: boolean
 }
@@ -72,6 +76,67 @@ export function metadataSessionId(sessionId: string): string {
   const base = sessionId.trim() || "console"
   if (base.endsWith("-meta")) return base.slice(0, 128)
   return `${base.slice(0, 123)}-meta`
+}
+
+export function isRecoverableStreamDisconnect(params: {
+  aborted: boolean
+  canceled: boolean
+  turnFinished: boolean
+  receivedTerminal?: boolean
+  projectionError?: string
+  rpcError?: string
+  rpcErrorCode?: number
+  thrownError?: string
+}): boolean {
+  if (params.aborted || params.canceled || params.turnFinished || params.projectionError) {
+    return false
+  }
+  if (params.thrownError) {
+    if (/HTTP 40[0134]|登录已失效|无权访问|跨站请求|参数|JSON|提示词包含敏感/.test(params.thrownError)) {
+      return false
+    }
+    return true
+  }
+  if (!params.rpcError) {
+    return !params.receivedTerminal
+  }
+  if (params.rpcErrorCode === -32001 || params.rpcErrorCode === -32003 || params.rpcErrorCode === -32602) {
+    return false
+  }
+  return (
+    params.rpcErrorCode === GATEWAY_RPC_OUTCOME_UNKNOWN_CODE ||
+    params.rpcErrorCode === -32009 ||
+    params.rpcErrorCode === -32010 ||
+    /Gateway 连接已结束|连接错误|gateway_draining|target_offline|attach_stream_lagged|execution_outcome_unknown|502|503|504|ECONNRESET|ECONNREFUSED|EOF|network/i.test(
+      params.rpcError,
+    )
+  )
+}
+
+function isAttachNotActiveResult(text: string): boolean {
+  const trimmed = text.trim()
+  if (!trimmed.startsWith("{")) return false
+  try {
+    const parsed = JSON.parse(trimmed) as { attached?: unknown; not_active?: unknown }
+    return parsed?.attached === false && parsed?.not_active === true
+  } catch {
+    return false
+  }
+}
+
+function waitAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false)
+  return new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort)
+      resolve(true)
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve(false)
+    }
+    signal.addEventListener("abort", onAbort, { once: true })
+  })
 }
 
 export function reconcileHistoryForAttach(
@@ -177,6 +242,7 @@ interface RpcStreamResult {
   errorCode?: number
   canceled: boolean
   uncertain: boolean
+  receivedTerminal: boolean
 }
 
 function readRpcResultText(result: unknown): string {
@@ -273,6 +339,7 @@ export function createDoopsAcpTransport(options: {
   target: Target
   sessionId: string
   readOnly?: boolean
+  reconnectDelaysMs?: readonly number[]
   onControlPlanePlan?: (payload: ControlPlanePlanCallbackPayload) => void
   shouldBypassControlPlane?: (text: string) => boolean
 }): DoopsAcpTransport {
@@ -281,22 +348,30 @@ export function createDoopsAcpTransport(options: {
   }
 
   const { target, sessionId, readOnly = false } = options
+  const reconnectDelaysMs = options.reconnectDelaysMs ?? DEFAULT_RECONNECT_DELAYS_MS
   const stagedAttachments = new Map<string, StagedAttachment>()
-  const activeRequestIds = new Map<string, string>()
+  interface ActiveTurnControl {
+    requestId: string
+    turnId?: string
+    cancelRequested: boolean
+    isReconnecting: boolean
+    wakeReconnect?: () => void
+  }
+  const activeTurns = new Map<string, ActiveTurnControl>()
+  let supportsAgentLiveTurn = false
   let pendingAttach: ActiveAttachProbe | null = null
 
   async function consumeAskRpcStream(
     response: Response,
     opts: {
       signal?: AbortSignal
-      onUpdate?: (update: { kind: string; data: string }) => void
-      onAttached?: (attachedRequestId: string) => void
+      onUpdate?: (update: { kind: string; data: string; seq?: number }) => void
     },
-  ): Promise<RpcStreamResult & { notActive?: boolean }> {
+  ): Promise<RpcStreamResult> {
     if (!response.ok) {
       let detail: { error?: string } | null = null
       try { detail = (await response.json()) as { error?: string } } catch { /* ignore */ }
-      throw new Error(detail?.error || `智能体请求失败 (${response.status})`)
+      throw new Error(detail?.error || `智能体请求失败 (HTTP ${response.status})`)
     }
     if (!response.body) {
       throw new Error("智能体流缺少响应正文")
@@ -310,18 +385,11 @@ export function createDoopsAcpTransport(options: {
     let canceled = false
     let uncertain = false
     let remoteCancelConfirmed = false
-    let notActive = false
+    let receivedTerminal = false
 
     for await (const frame of parseNdjsonStream<Record<string, unknown>>(response.body, { signal: opts.signal })) {
       const type = typeof frame.type === "string" ? frame.type : ""
-      if (type === "attached") {
-        if (typeof frame.request_id === "string" && frame.request_id) {
-          opts.onAttached?.(frame.request_id)
-        }
-        continue
-      }
-      if (type === "not_active") {
-        notActive = true
+      if (type === "heartbeat" || type === "open" || type === "done") {
         continue
       }
       if (type === "capabilities") {
@@ -331,7 +399,8 @@ export function createDoopsAcpTransport(options: {
       if (type === "output") {
         const kind = typeof frame.kind === "string" ? frame.kind : ""
         const data = typeof frame.data === "string" ? frame.data : ""
-        opts.onUpdate?.({ kind, data })
+        const seq = typeof frame.seq === "number" && Number.isFinite(frame.seq) && frame.seq > 0 ? frame.seq : undefined
+        opts.onUpdate?.({ kind, data, seq })
         continue
       }
       if (type === "cancel") {
@@ -339,11 +408,13 @@ export function createDoopsAcpTransport(options: {
         continue
       }
       if (type === "result") {
+        receivedTerminal = true
         text = readRpcResultText(frame.result)
         structuredContent = readVerifiedMutationReceipt(frame.result) || structuredContent
         continue
       }
       if (type === "error") {
+        receivedTerminal = true
         error = typeof frame.error === "string" ? frame.error : "智能体执行失败"
         errorCode = typeof frame.code === "number" ? frame.code : undefined
         const dataObj = frame.data as { result?: unknown } | undefined
@@ -359,7 +430,7 @@ export function createDoopsAcpTransport(options: {
     if (remoteCancelConfirmed && error && !uncertain) {
       canceled = true
     }
-    return { text, structuredContent, manifestWarning: manifestNote, error, errorCode, canceled, uncertain, notActive }
+    return { text, structuredContent, manifestWarning: manifestNote, error, errorCode, canceled, uncertain, receivedTerminal }
   }
 
   async function callAskRpc(
@@ -369,7 +440,7 @@ export function createDoopsAcpTransport(options: {
       sessionIdOverride?: string
       persistOnDisconnect?: boolean
       signal?: AbortSignal
-      onUpdate?: (update: { kind: string; data: string }) => void
+      onUpdate?: (update: { kind: string; data: string; seq?: number }) => void
     },
   ): Promise<RpcStreamResult> {
     const response = await consoleFetch("/api/rpc", {
@@ -389,33 +460,33 @@ export function createDoopsAcpTransport(options: {
     return consumeAskRpcStream(response, opts)
   }
 
-  async function probeActiveRpc(): Promise<ActiveAttachProbe | null> {
+  async function probeActiveTurn(): Promise<ActiveAttachProbe | null> {
     try {
-      const response = await consoleFetch("/api/rpc", {
-        method: "POST",
-        cache: "no-store",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          cluster: target.cluster,
-          instance: target.instance,
-          arguments: { session_id: sessionId },
-          attachProbe: true,
-        }),
-      })
-      if (!response.ok) return null
-      const contentType = (response.headers.get("content-type") || "").toLowerCase()
-      if (!contentType.includes("application/json")) return null
-      const data = (await response.json()) as Partial<ActiveAttachProbe> & { active?: unknown }
-      if (data?.active !== true || typeof data.request_id !== "string" || !data.request_id) {
+      const statusRpc = await callAskRpc({ mode: "status" }, { requestId: randomRequestId("status") })
+      if (statusRpc.error || !statusRpc.text) return null
+      const data = JSON.parse(statusRpc.text) as {
+        active?: unknown
+        turn_id?: unknown
+        execution_id?: unknown
+        instruction?: unknown
+        is_extension?: unknown
+        buffer_truncated?: unknown
+        has_output_events?: unknown
+        latest_seq?: unknown
+        started_at?: unknown
+      }
+      if (data?.active !== true || typeof data.turn_id !== "string" || !data.turn_id) {
         return null
       }
       return {
-        request_id: data.request_id,
-        execution_id: typeof data.execution_id === "string" && data.execution_id ? data.execution_id : data.request_id,
+        request_id: data.turn_id,
+        turn_id: data.turn_id,
+        execution_id: typeof data.execution_id === "string" && data.execution_id ? data.execution_id : data.turn_id,
         instruction: typeof data.instruction === "string" ? data.instruction : "",
         is_extension: data.is_extension === true,
         buffer_truncated: data.buffer_truncated === true,
         has_output_events: data.has_output_events === true,
+        latest_seq: typeof data.latest_seq === "number" && Number.isFinite(data.latest_seq) ? data.latest_seq : 0,
         started_at: typeof data.started_at === "number" ? data.started_at : undefined,
       }
     } catch {
@@ -423,29 +494,48 @@ export function createDoopsAcpTransport(options: {
     }
   }
 
-  async function attachAskRpc(
-    probe: ActiveAttachProbe,
+  async function attachAgentTurn(
+    params: { turnId?: string; afterSeq: number; skipReplay?: boolean },
     opts: {
       signal?: AbortSignal
-      onUpdate?: (update: { kind: string; data: string }) => void
-      onAttached?: (attachedRequestId: string) => void
+      onUpdate?: (update: { kind: string; data: string; seq?: number }) => void
     },
-  ): Promise<RpcStreamResult & { notActive?: boolean }> {
-    const response = await consoleFetch("/api/rpc", {
-      method: "POST",
-      cache: "no-store",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        cluster: target.cluster,
-        instance: target.instance,
-        arguments: { session_id: sessionId },
-        attachSession: true,
-        attachRequestId: probe.request_id,
-        skipReplay: Boolean(probe.skipReplay),
-      }),
-      signal: opts.signal,
-    })
-    return consumeAskRpcStream(response, opts)
+  ): Promise<RpcStreamResult> {
+    return callAskRpc(
+      {
+        mode: "attach",
+        ...(params.turnId ? { turn_id: params.turnId } : {}),
+        ...(params.afterSeq > 0 ? { after_seq: params.afterSeq } : {}),
+        ...(params.skipReplay ? { skip_replay: true } : {}),
+      },
+      {
+        requestId: randomRequestId("attach"),
+        signal: opts.signal,
+        onUpdate: opts.onUpdate,
+      },
+    )
+  }
+
+  async function cancelAgentTurn(turnId?: string): Promise<{ canceled: boolean; notActive: boolean }> {
+    const res = await callAskRpc(
+      {
+        mode: "cancel",
+        ...(turnId ? { turn_id: turnId } : {}),
+      },
+      { requestId: randomRequestId("cancel") },
+    )
+    if (res.error) {
+      throw new Error(res.error)
+    }
+    try {
+      const parsed = JSON.parse(res.text || "{}") as { canceled?: unknown; not_active?: unknown }
+      return {
+        canceled: parsed?.canceled === true,
+        notActive: parsed?.not_active === true,
+      }
+    } catch {
+      return { canceled: false, notActive: false }
+    }
   }
 
   async function cancelAskRpc(cancelRequestId: string): Promise<void> {
@@ -470,6 +560,15 @@ export function createDoopsAcpTransport(options: {
   function createTurnEventPipeline(
     isExtension: boolean,
     emit: (event: AgentStreamEvent) => void,
+    opts?: {
+      onTurnAttached?: (meta: {
+        turn_id?: string
+        execution_id?: string
+        latest_seq?: number
+        buffer_truncated?: boolean
+        is_extension?: boolean
+      }) => void
+    },
   ) {
     const translator = createAcpUpdateTranslator({
       namespace: "doagent",
@@ -477,8 +576,30 @@ export function createDoopsAcpTransport(options: {
     })
     let projectionError: string | undefined
     let assistantTextReceived = false
-    const onUpdate = (update: { kind: string; data: string }) => {
+    let lastSeq = 0
+    const onUpdate = (update: { kind: string; data: string; seq?: number }) => {
       if (projectionError) return
+      if (update.kind === "turn_attached") {
+        try {
+          const meta = JSON.parse(update.data) as {
+            turn_id?: string
+            execution_id?: string
+            latest_seq?: number
+            buffer_truncated?: boolean
+            is_extension?: boolean
+          }
+          opts?.onTurnAttached?.(meta)
+        } catch {
+          // Ignore optional metadata parse errors on turn_attached.
+        }
+        return
+      }
+      if (typeof update.seq === "number" && update.seq > 0) {
+        if (update.seq <= lastSeq) {
+          return
+        }
+        lastSeq = update.seq
+      }
       if (update.kind === "error") {
         projectionError = update.data || "智能体执行失败"
         return
@@ -513,6 +634,12 @@ export function createDoopsAcpTransport(options: {
       onUpdate,
       getProjectionError: () => projectionError,
       hasAssistantText: () => assistantTextReceived,
+      getLastSeq: () => lastSeq,
+      advanceSeq: (seq: number) => {
+        if (Number.isFinite(seq) && seq > lastSeq) {
+          lastSeq = seq
+        }
+      },
     }
   }
 
@@ -602,59 +729,16 @@ export function createDoopsAcpTransport(options: {
     emit({ type: "run-finish", status: isExtension ? "completed" : "idle" })
   }
 
-  async function runTurn(
-    commandId: string,
-    args: Record<string, unknown>,
-    isExtension: boolean,
-    signal: AbortSignal,
-    emit: (event: AgentStreamEvent) => void,
-  ): Promise<void> {
-    const requestId = randomRequestId("ask")
-    activeRequestIds.set(commandId, requestId)
-    const pipeline = createTurnEventPipeline(isExtension, emit)
-
-    let rpcResult: RpcStreamResult | undefined
-    try {
-      rpcResult = await callAskRpc(
-        { ...args, event_format: "acp" },
-        {
-          requestId,
-          persistOnDisconnect: true,
-          signal,
-          onUpdate: pipeline.onUpdate,
-        },
-      )
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : "智能体执行失败"
-      const admission = classifyAgentAdmission(message)
-      const uncertain = admission.needsMutationRecheck || admission.kind === "other"
-      emit({
-        type: "run-error",
-        message,
-        uncertain,
-        status: isExtension || uncertain ? "failed" : "idle",
-      })
-      return
-    } finally {
-      activeRequestIds.delete(commandId)
-    }
-
-    settleTurnResult({
-      commandId,
-      isExtension,
-      rpcResult,
-      projectionError: pipeline.getProjectionError(),
-      turnFinished: pipeline.translator.getTurnState().finished,
-      assistantTextReceived: pipeline.hasAssistantText(),
-      emit,
-    })
-  }
-
-  async function recoverFinishedTurnFromHistory(
-    commandId: string,
-    isExtension: boolean,
-    emit: (event: AgentStreamEvent) => void,
-  ): Promise<void> {
+  async function recoverFinishedTurnFromHistory(params: {
+    commandId: string
+    instruction: string
+    alreadyHasAssistantText: boolean
+    confirmedPreviouslyActive: boolean
+    fallbackError?: string
+    emit: (event: AgentStreamEvent) => void
+  }): Promise<void> {
+    const trimmedInstr = params.instruction.trim()
+    let foundMatchingAssistant = false
     try {
       const histRpc = await callAskRpc({ mode: "history" }, { requestId: randomRequestId("hist") })
       if (!histRpc.error && histRpc.text) {
@@ -672,24 +756,265 @@ export function createDoopsAcpTransport(options: {
               break
             }
           }
-          const trailingAssistant = projected
-            .slice(lastUserIdx + 1)
-            .filter((item): item is Extract<AgentTimelineItem, { kind: "message" }> =>
-              item.kind === "message" && item.role === "assistant" && item.text.trim().length > 0,
-            )
-            .at(-1)
-          if (trailingAssistant) {
-            const msgId = `${commandId}:recovered-history`
-            emit({ type: "text-start", id: msgId, role: "assistant" })
-            emit({ type: "text-delta", id: msgId, delta: trailingAssistant.text })
-            emit({ type: "text-end", id: msgId })
+          const lastUserItem = lastUserIdx >= 0 ? projected[lastUserIdx] : null
+          const lastUserText = lastUserItem && lastUserItem.kind === "message" ? lastUserItem.text.trim() : ""
+          const userMatches =
+            !trimmedInstr ||
+            !lastUserText ||
+            lastUserText === trimmedInstr ||
+            trimmedInstr.endsWith(lastUserText) ||
+            lastUserText.endsWith(trimmedInstr)
+          if (userMatches) {
+            const trailingAssistant = projected
+              .slice(lastUserIdx + 1)
+              .filter((item): item is Extract<AgentTimelineItem, { kind: "message" }> =>
+                item.kind === "message" && item.role === "assistant" && item.text.trim().length > 0,
+              )
+              .at(-1)
+            if (trailingAssistant) {
+              foundMatchingAssistant = true
+              if (!params.alreadyHasAssistantText) {
+                const msgId = `${params.commandId}:recovered-history`
+                params.emit({ type: "text-start", id: msgId, role: "assistant" })
+                params.emit({ type: "text-delta", id: msgId, delta: trailingAssistant.text })
+                params.emit({ type: "text-end", id: msgId })
+              }
+            }
           }
         }
       }
     } catch {
-      // Best-effort recovery when the turn finished right before attach.
+      // Best-effort recovery when the turn finished before attach.
     }
-    emit({ type: "run-finish", status: isExtension ? "completed" : "idle" })
+    if (foundMatchingAssistant || params.alreadyHasAssistantText || params.confirmedPreviouslyActive) {
+      params.emit({ type: "run-finish", status: "idle" })
+      return
+    }
+    params.emit({
+      type: "run-error",
+      message: params.fallbackError || "与 Agent 连接中断，后台任务状态已失效，请检查历史记录或重试",
+      uncertain: true,
+      status: "failed",
+    })
+  }
+
+  async function streamWithAutoReconnect(params: {
+    commandId: string
+    isExtension: boolean
+    instruction: string
+    signal: AbortSignal
+    emit: (event: AgentStreamEvent) => void
+    initialRequestId: string
+    initialTurnId?: string
+    initialSkipReplay?: boolean
+    initialConfirmedStarted?: boolean
+    startStream: (onUpdate: (update: { kind: string; data: string; seq?: number }) => void) => Promise<RpcStreamResult>
+  }): Promise<void> {
+    const control: ActiveTurnControl = {
+      requestId: params.initialRequestId,
+      turnId: params.initialTurnId,
+      cancelRequested: false,
+      isReconnecting: false,
+    }
+    activeTurns.set(params.commandId, control)
+
+    let currentSkipReplay = Boolean(params.initialSkipReplay)
+    let allowResultWithoutTurnFinished = Boolean(params.initialSkipReplay)
+    let confirmedStarted = Boolean(params.initialConfirmedStarted)
+    let rpcResult: RpcStreamResult | undefined
+    let thrownError: string | undefined
+    let lastDisconnectError: string | undefined
+
+    const pipeline = createTurnEventPipeline(params.isExtension, params.emit, {
+      onTurnAttached: (meta) => {
+        confirmedStarted = true
+        if (typeof meta.turn_id === "string" && meta.turn_id) {
+          control.turnId = meta.turn_id
+        }
+        if (currentSkipReplay && typeof meta.latest_seq === "number" && meta.latest_seq > 0) {
+          pipeline.advanceSeq(meta.latest_seq)
+          allowResultWithoutTurnFinished = true
+        }
+      },
+    })
+    const onUpdate = (update: { kind: string; data: string; seq?: number }) => {
+      if (typeof update.seq === "number" && update.seq > 0) {
+        confirmedStarted = true
+      }
+      pipeline.onUpdate(update)
+    }
+
+    try {
+      try {
+        rpcResult = await params.startStream(onUpdate)
+      } catch (cause) {
+        thrownError = cause instanceof Error ? cause.message : "智能体执行失败"
+      }
+
+      let retryAttempt = 0
+      while (supportsAgentLiveTurn && !control.cancelRequested) {
+        const recoverable = isRecoverableStreamDisconnect({
+          aborted: params.signal.aborted,
+          canceled: Boolean(rpcResult?.canceled),
+          turnFinished: pipeline.translator.getTurnState().finished,
+          receivedTerminal: rpcResult?.receivedTerminal,
+          projectionError: pipeline.getProjectionError(),
+          rpcError: rpcResult?.error,
+          rpcErrorCode: rpcResult?.errorCode,
+          thrownError,
+        })
+        if (!recoverable || retryAttempt >= reconnectDelaysMs.length) {
+          break
+        }
+        lastDisconnectError = thrownError || rpcResult?.error || lastDisconnectError
+        const delayMs = reconnectDelaysMs[retryAttempt]
+        const sleepController = new AbortController()
+        const onOuterAbort = () => sleepController.abort()
+        params.signal.addEventListener("abort", onOuterAbort, { once: true })
+        control.isReconnecting = true
+        control.wakeReconnect = () => sleepController.abort()
+        let waited = false
+        try {
+          waited = await waitAbortable(delayMs, sleepController.signal)
+        } finally {
+          control.isReconnecting = false
+          control.wakeReconnect = undefined
+          params.signal.removeEventListener("abort", onOuterAbort)
+        }
+        if (!waited || params.signal.aborted || control.cancelRequested) {
+          break
+        }
+
+        const seqBeforeReconnect = pipeline.getLastSeq()
+        currentSkipReplay = false
+        rpcResult = undefined
+        thrownError = undefined
+        try {
+          rpcResult = await attachAgentTurn(
+            {
+              turnId: control.turnId || control.requestId,
+              afterSeq: seqBeforeReconnect,
+              skipReplay: false,
+            },
+            {
+              signal: params.signal,
+              onUpdate,
+            },
+          )
+        } catch (cause) {
+          thrownError = cause instanceof Error ? cause.message : "重连后台会话流失败"
+        }
+
+        if (pipeline.getLastSeq() > seqBeforeReconnect) {
+          retryAttempt = 0
+        } else {
+          retryAttempt += 1
+        }
+      }
+    } finally {
+      activeTurns.delete(params.commandId)
+    }
+
+    if (control.cancelRequested && !rpcResult?.canceled && !pipeline.translator.getTurnState().finished) {
+      if (params.isExtension) {
+        params.emit({
+          type: "run-error",
+          message: "停止请求已发送，但未收到远端终态确认，请核对集群实际状态",
+          uncertain: true,
+          status: "failed",
+        })
+      } else {
+        params.emit({ type: "run-cancelled", status: "idle" })
+      }
+      return
+    }
+
+    if (rpcResult && !rpcResult.error && isAttachNotActiveResult(rpcResult.text)) {
+      if (params.isExtension) {
+        params.emit({
+          type: "run-error",
+          message: "后台发布任务状态已失效，无法确认最终回执，请核对集群实际状态，不要直接重放原任务",
+          uncertain: true,
+          status: "failed",
+        })
+        return
+      }
+      if (!confirmedStarted) {
+        const message = lastDisconnectError || "智能体连接中断，请求未能送达目标 Agent"
+        const admission = classifyAgentAdmission(message)
+        const uncertain = admission.needsMutationRecheck || admission.kind === "other"
+        params.emit({
+          type: "run-error",
+          message,
+          uncertain,
+          status: uncertain ? "failed" : "idle",
+        })
+        return
+      }
+      await recoverFinishedTurnFromHistory({
+        commandId: params.commandId,
+        instruction: params.instruction,
+        alreadyHasAssistantText: pipeline.hasAssistantText(),
+        confirmedPreviouslyActive: Boolean(params.initialConfirmedStarted),
+        fallbackError: lastDisconnectError,
+        emit: params.emit,
+      })
+      return
+    }
+
+    if (!rpcResult) {
+      const message = thrownError || lastDisconnectError || "智能体执行失败"
+      const admission = classifyAgentAdmission(message)
+      const uncertain = admission.needsMutationRecheck || admission.kind === "other"
+      params.emit({
+        type: "run-error",
+        message,
+        uncertain,
+        status: params.isExtension || uncertain ? "failed" : "idle",
+      })
+      return
+    }
+
+    settleTurnResult({
+      commandId: params.commandId,
+      isExtension: params.isExtension,
+      rpcResult,
+      projectionError: pipeline.getProjectionError(),
+      turnFinished: pipeline.translator.getTurnState().finished,
+      assistantTextReceived: pipeline.hasAssistantText(),
+      allowResultWithoutTurnFinished,
+      emit: params.emit,
+    })
+  }
+
+  async function runTurn(
+    commandId: string,
+    args: Record<string, unknown>,
+    isExtension: boolean,
+    signal: AbortSignal,
+    emit: (event: AgentStreamEvent) => void,
+  ): Promise<void> {
+    const requestId = randomRequestId("ask")
+    const instruction = typeof args.instruction === "string" ? args.instruction : ""
+    await streamWithAutoReconnect({
+      commandId,
+      isExtension,
+      instruction,
+      signal,
+      emit,
+      initialRequestId: requestId,
+      initialTurnId: supportsAgentLiveTurn ? requestId : undefined,
+      startStream: (onUpdate) =>
+        callAskRpc(
+          { ...args, event_format: "acp" },
+          {
+            requestId,
+            persistOnDisconnect: supportsAgentLiveTurn,
+            signal,
+            onUpdate,
+          },
+        ),
+    })
   }
 
   async function attachTurn(
@@ -698,48 +1023,29 @@ export function createDoopsAcpTransport(options: {
     signal: AbortSignal,
     emit: (event: AgentStreamEvent) => void,
   ): Promise<void> {
-    const isExtension = probe.is_extension
-    activeRequestIds.set(commandId, probe.request_id)
-    const pipeline = createTurnEventPipeline(isExtension, emit)
-
-    let rpcResult: (RpcStreamResult & { notActive?: boolean }) | undefined
-    try {
-      rpcResult = await attachAskRpc(probe, {
-        signal,
-        onAttached: (attachedRequestId) => {
-          activeRequestIds.set(commandId, attachedRequestId)
-        },
-        onUpdate: pipeline.onUpdate,
-      })
-    } catch (cause) {
-      const message = cause instanceof Error ? cause.message : "恢复后台会话流失败"
-      const admission = classifyAgentAdmission(message)
-      const uncertain = admission.needsMutationRecheck || admission.kind === "other"
-      emit({
-        type: "run-error",
-        message,
-        uncertain,
-        status: isExtension || uncertain ? "failed" : "idle",
-      })
-      return
-    } finally {
-      activeRequestIds.delete(commandId)
-    }
-
-    if (rpcResult.notActive) {
-      await recoverFinishedTurnFromHistory(commandId, isExtension, emit)
-      return
-    }
-
-    settleTurnResult({
+    const turnId = probe.turn_id || probe.request_id
+    await streamWithAutoReconnect({
       commandId,
-      isExtension,
-      rpcResult,
-      projectionError: pipeline.getProjectionError(),
-      turnFinished: pipeline.translator.getTurnState().finished,
-      assistantTextReceived: pipeline.hasAssistantText(),
-      allowResultWithoutTurnFinished: Boolean(probe.skipReplay),
+      isExtension: probe.is_extension,
+      instruction: probe.instruction,
+      signal,
       emit,
+      initialRequestId: turnId,
+      initialTurnId: turnId,
+      initialSkipReplay: Boolean(probe.skipReplay),
+      initialConfirmedStarted: true,
+      startStream: (onUpdate) =>
+        attachAgentTurn(
+          {
+            turnId,
+            afterSeq: 0,
+            skipReplay: Boolean(probe.skipReplay),
+          },
+          {
+            signal,
+            onUpdate,
+          },
+        ),
     })
   }
 
@@ -768,7 +1074,8 @@ export function createDoopsAcpTransport(options: {
         throw new Error("DoAgent metadata 不是合法 JSON")
       }
       const model = resolveMetadataModel(metadata)
-      const activeProbe = readOnly ? null : await probeActiveRpc()
+      supportsAgentLiveTurn = metadata.live_turn_schema === AGENT_LIVE_TURN_SCHEMA
+      const activeProbe = !readOnly && supportsAgentLiveTurn ? await probeActiveTurn() : null
 
       let items: ReturnType<typeof projectAcpHistoryMessages> = []
       if (metadata.history_schema === AGENT_HISTORY_SCHEMA) {
@@ -943,12 +1250,24 @@ export function createDoopsAcpTransport(options: {
       if (readOnly) {
         throw new Error("原发布回执只读，请返回当前发布会话提交")
       }
-      const requestId = activeRequestIds.get(params.activeCommandId)
-      if (!requestId) {
+      const control = activeTurns.get(params.activeCommandId)
+      if (!control) {
         params.abortLocal()
         return
       }
-      await cancelAskRpc(requestId)
+      control.cancelRequested = true
+      if (supportsAgentLiveTurn) {
+        const result = await cancelAgentTurn(control.turnId || control.requestId)
+        if (result.notActive || control.isReconnecting) {
+          control.wakeReconnect?.()
+          if (result.notActive) {
+            params.abortLocal()
+          }
+        }
+        await params.waitForActiveRun()
+        return
+      }
+      await cancelAskRpc(control.requestId)
       await params.waitForActiveRun()
     },
 

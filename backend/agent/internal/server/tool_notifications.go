@@ -14,6 +14,7 @@ type notificationEvent struct {
 	Tool   string
 	Status string
 	Path   string
+	Seq    int64
 }
 
 func rawNotification(text string) notificationEvent {

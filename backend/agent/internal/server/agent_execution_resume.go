@@ -221,6 +221,23 @@ func (r *agentExecutionRegistry) claim(id, tool string) (*agentExecution, bool) 
 // silently pinning a default here; tests replace this value explicitly.
 var agentExecutionStore = newAgentExecutionRegistry(agentExecutionTTL())
 
+type agentExecutionIDKey struct{}
+
+func withAgentExecutionID(ctx context.Context, executionID string) context.Context {
+	if strings.TrimSpace(executionID) == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, agentExecutionIDKey{}, strings.TrimSpace(executionID))
+}
+
+func agentExecutionIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	value, _ := ctx.Value(agentExecutionIDKey{}).(string)
+	return strings.TrimSpace(value)
+}
+
 // resumeAgentToolCall runs a tools/call detached from connectionCtx, or attaches
 // to the execution that already exists under this ID.
 func (gw *Gateway) resumeAgentToolCall(connectionCtx context.Context, executionID string, reqID interface{}, params api.ToolCallParams, run func(context.Context, func(interface{})), write func(interface{})) {
@@ -231,7 +248,7 @@ func (gw *Gateway) resumeAgentToolCall(connectionCtx context.Context, executionI
 		go replayAgentExecution(connectionCtx, entry, reqID, write)
 		return
 	}
-	execCtx, cancel := context.WithTimeout(context.WithoutCancel(connectionCtx), maxToolExecutionDuration())
+	execCtx, cancel := context.WithTimeout(withAgentExecutionID(context.WithoutCancel(connectionCtx), executionID), maxToolExecutionDuration())
 	entry.setCancel(cancel)
 	go func() {
 		defer cancel()

@@ -60,6 +60,11 @@ type Gateway struct {
 	// 交互式终端（PTY）注册表，与后台任务一样按 session 隔离。
 	terminals *terminalManager
 
+	// Agent-owned live AI prompt turns (supports refresh/reconnect attach and cancel
+	// independently of browser, doops-web, or Gateway tunnel restarts).
+	liveTurns     *agentPromptTurnHub
+	liveTurnsOnce sync.Once
+
 	// Optional per-instance skills root override (defaults to agentSkillsRoot()).
 	skillsRoot string
 }
@@ -70,6 +75,7 @@ func NewGateway() *Gateway {
 		sessionMap:      make(map[string]*sessionEntry),
 		proxyAllowHosts: proxyAllowlistFromEnv(),
 		terminals:       newTerminalManager(),
+		liveTurns:       newAgentPromptTurnHub(),
 	}
 }
 

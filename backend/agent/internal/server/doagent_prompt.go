@@ -102,6 +102,7 @@ type agentPromptExecutionContext struct {
 	RequireToolEvidence bool
 	StructuredEvents    bool
 	Skill               string
+	DisplayInstruction  string
 }
 
 // handleAgentPromptWS 封装 doops_agent_prompt 处理逻辑，通过 ACP HTTP API 调用本地 doagent 服务。
@@ -223,6 +224,43 @@ func (gw *Gateway) handleAgentPromptWS(ctx context.Context, reqID interface{}, d
 	if redacted, changed := redactPromptInput(instr); changed {
 		instr = redacted
 		log.Printf("[doagent] prompt_input_redacted: session=%s mode=%s", doopsSessionID, promptRedactionMode())
+	}
+
+	if responseFormat != "json" {
+		displayInstr := execution.DisplayInstruction
+		if strings.TrimSpace(displayInstr) == "" {
+			displayInstr = instr
+		}
+		if redacted, changed := redactPromptInput(displayInstr); changed {
+			displayInstr = redacted
+		}
+		executionID := agentExecutionIDFromContext(ctx)
+		turnID := executionID
+		if turnID == "" {
+			turnID = "turn-" + randomHex(8)
+		}
+		liveTurn := gw.promptTurnHub().begin(
+			doopsSessionID,
+			turnID,
+			executionID,
+			displayInstr,
+			execution.RequireToolEvidence,
+			cancelExecution,
+		)
+		origPush := pushProgress
+		pushProgress = func(evt notificationEvent) {
+			seq := liveTurn.publish(evt)
+			if seq > 0 {
+				evt.Seq = seq
+			}
+			origPush(evt)
+		}
+		origWrite := writeJSON
+		writeJSON = func(v interface{}) {
+			liveTurn.finish(v)
+			origWrite(v)
+		}
+		defer liveTurn.finishIfMissing(buildErrorResponse(reqID, -32603, "agent_turn_terminal_missing"))
 	}
 
 	var mutationContext string

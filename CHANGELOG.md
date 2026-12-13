@@ -6,6 +6,20 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.200] — 2026-12-14
+
+### Changed
+
+- **AI 助手运行态与事件回放彻底收口至目标 Agent，Gateway 保持纯透传，Web 控制台彻底无状态化**：
+  - 在目标 Agent 侧新增进程内实时轮次中心（`doagent_turn_hub.go`，由 `mode=metadata` 声明 `live_turn_schema: "doops.sh/agent-live-turn/v1"`）：为每轮交互式 AI 执行维护单调递增事件序列 `seq`、有界环形回放缓冲（4096 帧 / 4 MiB）与 30 秒完成态短缓存，并通过 `doops_agent_prompt` 的 `mode=status` / `mode=attach`（支持 `turn_id`、`after_seq`、`skip_replay`）/ `mode=cancel` 暴露只读探测、增量续接与显式停止；观察者断连仅解绑订阅，绝不取消正在目标 Agent 上运行的 `doagent` 轮次；
+  - Gateway 严格保持纯透传（鉴权、目标授权、审计与隧道路由），仅将 `status` / `attach` / `cancel` 映射为并发无锁 `ActionInfo`（且 `attach` 旁路订阅不重复累计 LLM Token 用量），不在 Gateway 增表或缓存对话事件；
+  - Web 控制台 BFF `/api/rpc` 移除跨请求内存会话缓冲与 `attachProbe`/`attachSession` 私有协议，回归完全无状态的 WS↔NDJSON 桥接并新增 15 秒 `heartbeat` 保活帧，天然支持多副本与滚动重启；
+
+### Fixed
+
+- **修复 AI 助手执行长任务期间因网络抖动、反代超时、Web 控制台滚动重启或 Gateway 暂断导致的对话中途报错中断**：
+  - 前端 ACP 传输层新增基于 `seq` 游标的运行中断线自动指数退避重连（通过 Agent `mode=attach` + `after_seq` 无缝续传剩余事件并按 `seq` 自动去重），用户刷新页面或经历后台 Web/Gateway 重启均无需重新提问即可自动续接实时输出并继续支持「停止」按钮；`apply` 发布扩展在状态失效时保持 fail-closed 强校验，未升级旧版 Agent 自动兼容回退。
+
 ## [0.3.199] — 2026-12-14
 
 ### Removed

@@ -29,7 +29,10 @@ import (
 var gatewayErrorCodePrefixes = map[int][]string{
 	-32011: {"execution_agent_restarted"},
 	-32010: {"gateway_draining"},
-	-32009: {"execution_result_unavailable"},
+	-32009: {
+		"attach_stream_lagged",
+		"execution_result_unavailable",
+	},
 	-32003: {
 		"credential_authorization_changed",
 		"doagent_prompt_rejected",
@@ -43,6 +46,9 @@ var gatewayErrorCodePrefixes = map[int][]string{
 		"target_resource_sync_requires_gateway",
 	},
 	-32603: {
+		"agent_turn_terminal_invalid",
+		"agent_turn_terminal_missing",
+		"agent_turn_terminal_unmarshalable",
 		"audit_completion_failed",
 		"audit_unavailable",
 		"credential_binding_encode_failed",

@@ -14,6 +14,7 @@ func (gw *Gateway) handleToolAgentPrompt(call toolInvocation) {
 	ctx, reqID, argBytes, writeJSON, sessionID, pushProgress := call.ctx, call.reqID, call.args, call.writeJSON, call.sessionID, call.pushProgress
 	var args api.AgentPromptParams
 	json.Unmarshal(argBytes, &args)
+	displayInstruction := args.Instruction
 	operation := strings.ToLower(strings.TrimSpace(args.Operation))
 	if operation == "apply" {
 		if strings.TrimSpace(args.Instruction) == "" {
@@ -160,6 +161,39 @@ func (gw *Gateway) handleToolAgentPrompt(call toolInvocation) {
 			writeJSON(buildSuccessResponse(reqID, result))
 		}
 		return
+	case "status":
+		if args.ResponseFormat != "" {
+			writeJSON(buildErrorResponse(reqID, -32602, "response_format is only supported for agent prompts"))
+			return
+		}
+		statusView := gw.promptTurnHub().status(sessionID)
+		encoded, err := json.Marshal(statusView)
+		if err != nil {
+			writeJSON(buildErrorResponse(reqID, -32603, err.Error()))
+		} else {
+			writeJSON(buildSuccessResponse(reqID, string(encoded)))
+		}
+		return
+	case "attach":
+		if args.ResponseFormat != "" {
+			writeJSON(buildErrorResponse(reqID, -32602, "response_format is only supported for agent prompts"))
+			return
+		}
+		gw.promptTurnHub().attach(ctx, reqID, sessionID, args.TurnID, args.AfterSeq, args.SkipReplay, pushProgress, writeJSON)
+		return
+	case "cancel":
+		if args.ResponseFormat != "" {
+			writeJSON(buildErrorResponse(reqID, -32602, "response_format is only supported for agent prompts"))
+			return
+		}
+		canceled, activeTurnID := gw.promptTurnHub().cancel(sessionID, args.TurnID)
+		encoded, _ := json.Marshal(map[string]interface{}{
+			"canceled":   canceled,
+			"turn_id":    activeTurnID,
+			"not_active": !canceled,
+		})
+		writeJSON(buildSuccessResponse(reqID, string(encoded)))
+		return
 	case "":
 	default:
 		writeJSON(buildErrorResponse(reqID, -32602, "unsupported agent prompt mode: "+mode))
@@ -178,6 +212,7 @@ func (gw *Gateway) handleToolAgentPrompt(call toolInvocation) {
 			RequireToolEvidence: operation == "apply",
 			StructuredEvents:    args.EventFormat == "acp",
 			Skill:               args.Skill,
+			DisplayInstruction:  displayInstruction,
 		},
 		pushProgress,
 		writeJSON,

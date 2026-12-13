@@ -736,8 +736,10 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			if p, ok := msg.Parsed["params"].(map[string]interface{}); ok {
 				if chunk, ok := p["data"].(string); ok {
 					bytesOut += int64(len(chunk))
-					if kind, _ := p["kind"].(string); kind == "acp_update" {
-						observePromptACPUpdateUsage(chunk, &observedModel, &observedInputTokens, &observedOutputTokens, &observedTotalTokens)
+					if action != ActionInfo {
+						if kind, _ := p["kind"].(string); kind == "acp_update" {
+							observePromptACPUpdateUsage(chunk, &observedModel, &observedInputTokens, &observedOutputTokens, &observedTotalTokens)
+						}
 					}
 					if detached {
 						h.detached.appendOutput(auditID, chunk)

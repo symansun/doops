@@ -94,6 +94,9 @@ func (gw *Gateway) handleToolCallOverWS(ctx context.Context, reqID interface{}, 
 		if evt.Path != "" {
 			params["path"] = evt.Path
 		}
+		if evt.Seq > 0 {
+			params["seq"] = evt.Seq
+		}
 		writeJSON(map[string]interface{}{
 			"jsonrpc": "2.0",
 			"method":  "notifications/message",

@@ -727,6 +727,14 @@ tools/call 可以在 `params` 顶层带一个客户端生成的 `execution_id`�
   `agent_execution_resume.go`：带 `execution_id` 的执行用 `context.WithoutCancel` 从隧道连接解耦，
   上界是该 Agent 的工具时限（`maxToolExecutionDuration`，缺省 30m），终态在进程内保留
   `DOOPS_AGENT_EXECUTION_TTL`（缺省 30m）。
+- **AI 交互轮次的 Agent 侧实时归属与 Gateway 纯透传（`doops.sh/agent-live-turn/v1`）**：对于非机器 JSON 模式的
+  `doops_agent_prompt`，Agent 进程内通过 `agentPromptTurnHub`（`doagent_turn_hub.go`）为在跑轮次维护单调递
+  增 `seq`（随 `notifications/message` 的 `params.seq` 透传）、有界事件环形缓冲（4096 帧 / 4 MiB）与 30s
+  完成态短缓存，并通过 `mode=status` / `mode=attach`（支持 `turn_id`、`after_seq`、`skip_replay`）/
+  `mode=cancel` 提供只读探测、增量断线续接与显式取消。Gateway 对这三个控制模式仅映射为并发无锁
+  `ActionInfo` 做纯透传与目标授权/审计（`attach` 旁路订阅不重复累计 LLM Token 用量），不在 Gateway 落库或缓
+  存对话事件，也不引入新表或调度器；浏览器刷新、Web BFF 重启或 Gateway 重启期间，观察者连接断开不会取消
+  Agent 上正在运行的 `doagent` 轮次。
 - **不加 `execution_id` 的调用语义不变**：断线仍是即时的 `-32008 execution_outcome_unknown` /
   `-32603 gateway_agent_disconnected`，不重放、不额外等待（见 Reliability Notes 里
   `ask --apply` 的既有约定）。

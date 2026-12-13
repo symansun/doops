@@ -343,6 +343,9 @@ type AgentPromptParams struct {
 	Attachments        []AgentPromptAttachment  `json:"attachments,omitempty"`
 	Model              string                   `json:"model,omitempty"`
 	Mode               string                   `json:"mode,omitempty"`
+	TurnID             string                   `json:"turn_id,omitempty"`
+	AfterSeq           int64                    `json:"after_seq,omitempty"`
+	SkipReplay         bool                     `json:"skip_replay,omitempty"`
 	ResponseFormat     string                   `json:"response_format,omitempty"`
 	EventFormat        string                   `json:"event_format,omitempty"` // Empty or "acp"; validated by the prompt bridge.
 	Operation          string                   `json:"operation,omitempty"`

@@ -26,6 +26,7 @@ export function createDoopsAgentUiRuntime(options: {
   sessionId: string
   codeWorkspace?: CodeWorkspaceSource
   readOnly?: boolean
+  reconnectDelaysMs?: readonly number[]
   onControlPlanePlan?: (payload: ControlPlanePlanCallbackPayload) => void
   shouldBypassControlPlane?: (text: string) => boolean
 }): SimpleAgentRuntime {
@@ -64,7 +65,7 @@ export function createDoopsAgentUiRuntime(options: {
     const pending = transport.consumePendingAttach?.()
     if (!pending) return
     if (baseRuntime.getSnapshot(targetSessionId).status === "running") return
-    const attachPromise = baseRuntime.executeExtension?.(targetSessionId, `attach-${pending.request_id}`, {
+    const attachPromise = baseRuntime.executeExtension?.(targetSessionId, `attach-${pending.turn_id || pending.request_id}`, {
       namespace: DOOPS_ATTACH_EXTENSION.namespace,
       semanticType: DOOPS_ATTACH_EXTENSION.semanticType,
       schemaVersion: DOOPS_ATTACH_EXTENSION.schemaVersion,
