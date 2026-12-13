@@ -6,6 +6,13 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.188] — 2026-12-13
+
+### Added
+
+- **新增运行期 GitHub 链接显示开关（`DOOPS_SHOW_GITHUB_LINKS`）**：
+  - 支持在复用同一不可变 Web 镜像的前提下，通过容器运行期环境变量 `DOOPS_SHOW_GITHUB_LINKS=false`（默认 `true`，亦兼容 `DOOPS_CONSOLE_SHOW_GITHUB_LINKS` 及 `deploy-web-console.sh --show-github-links true|false`）一键隐藏门户页头、移动端菜单、页脚、落地页与文档详情页中的全部 GitHub 外部链接与源码跳转，便于私有化与校内环境按需关闭。
+
 ## [0.3.187] — 2026-12-13
 
 ### Added

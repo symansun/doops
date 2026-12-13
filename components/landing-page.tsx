@@ -26,6 +26,7 @@ import {
 } from "lucide-react"
 import { isDemoAllowed } from "@/lib/demo-policy"
 import { GITHUB_REPO_URL } from "@/lib/docs-catalog"
+import { usePortalConfig } from "./portal-config-provider"
 import { SiteFooter, SiteHeader } from "./site-chrome"
 import { LandingWorkbench } from "./landing-workbench"
 import { LandingAiTools } from "./landing-ai-tools"
@@ -231,12 +232,45 @@ function CopyBlock({ code, embedded = false }: { code: string; embedded?: boolea
 }
 
 export function LandingPage() {
+  const { showGitHubLinks } = usePortalConfig()
   const [heroTab, setHeroTab] = useState<(typeof HERO_SNIPPETS)[number]["id"]>("login")
   const [heroCopied, setHeroCopied] = useState(false)
   const [trackId, setTrackId] = useState<(typeof QUICKSTART_TRACKS)[number]["id"]>("developer")
 
+  const quickstartTracks = showGitHubLinks
+    ? QUICKSTART_TRACKS
+    : QUICKSTART_TRACKS.map((track) => {
+        if (track.id === "developer") {
+          return {
+            ...track,
+            steps: [
+              {
+                label: "1. 使用发布安装包安装 CLI 与项目 Skill（含 sha256 与 commit 校验）",
+                code: `bash backend/scripts/install.sh --version <release-tag> --project /abs/path/to/your-app \\
+  --target-gateway https://gateway.example.com`,
+              },
+              ...track.steps.slice(1),
+            ],
+          }
+        }
+        if (track.id === "console") {
+          return {
+            ...track,
+            steps: [
+              {
+                label: "1. 安装前端依赖并启动本地服务（Node 24 + pnpm 10.18）",
+                code: `corepack enable && pnpm install --frozen-lockfile
+pnpm dev`,
+              },
+              ...track.steps.slice(1),
+            ],
+          }
+        }
+        return track
+      })
+
   const activeSnippet = HERO_SNIPPETS.find((s) => s.id === heroTab) ?? HERO_SNIPPETS[0]
-  const activeTrack = QUICKSTART_TRACKS.find((t) => t.id === trackId) ?? QUICKSTART_TRACKS[0]
+  const activeTrack = quickstartTracks.find((t) => t.id === trackId) ?? quickstartTracks[0]
 
   function copyHeroSnippet() {
     navigator.clipboard?.writeText(activeSnippet.cmd).then(() => {
@@ -788,7 +822,7 @@ export function LandingPage() {
 
           <div className="grid items-start gap-5 lg:grid-cols-12">
             <div className="grid gap-3 sm:grid-cols-3 lg:col-span-4 lg:grid-cols-1">
-              {QUICKSTART_TRACKS.map((t) => {
+              {quickstartTracks.map((t) => {
                 const selected = t.id === trackId
                 return (
                   <button
@@ -994,12 +1028,14 @@ export function LandingPage() {
                     阅读文档中心
                   </Link>
                 </Button>
-                <Button asChild variant="ghost" size="lg" className="w-full sm:w-auto">
-                  <a href={GITHUB_REPO_URL} target="_blank" rel="noreferrer">
-                    查看 GitHub 源码
-                    <ArrowRight className="size-4" aria-hidden="true" />
-                  </a>
-                </Button>
+                {showGitHubLinks && (
+                  <Button asChild variant="ghost" size="lg" className="w-full sm:w-auto">
+                    <a href={GITHUB_REPO_URL} target="_blank" rel="noreferrer">
+                      查看 GitHub 源码
+                      <ArrowRight className="size-4" aria-hidden="true" />
+                    </a>
+                  </Button>
+                )}
               </div>
             </div>
           </div>

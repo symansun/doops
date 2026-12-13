@@ -59,6 +59,7 @@ function stripLeadingHeading(markdown: string): { heading: string | null; body: 
 export async function loadDocBySlug(
   slug: string,
   root: string = process.cwd(),
+  options?: { showGitHubLinks?: boolean },
 ): Promise<LoadedDoc | null> {
   const entry = findDocBySlug(slug)
   if (!entry || !entry.sourcePath) return null
@@ -69,7 +70,7 @@ export async function loadDocBySlug(
 
   const withoutFm = stripFrontMatter(raw)
   const { heading, body: withoutH1 } = stripLeadingHeading(withoutFm)
-  const rewritten = rewriteDocLinks(withoutH1, entry.sourcePath)
+  const rewritten = rewriteDocLinks(withoutH1, entry.sourcePath, options)
   const toc = extractMarkdownToc(rewritten).filter((item) => item.level >= 2 && item.level <= 3)
   const { prev, next } = adjacentDocs(slug)
 

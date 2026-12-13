@@ -17,6 +17,7 @@ Options:
   --image IMAGE       Immutable Web image digest. Required.
   --gateway URL       Allowed Gateway origin. Default: https://doops.l8ai.cn.
   --console-origin URL Public HTTPS console origin for TLS-terminating proxies.
+  --show-github-links BOOL Toggle GitHub links on portal/docs (true|false). Default: true.
   --dry-run           Verify host, Docker, current container, and image only.
 EOF
 }
@@ -27,6 +28,7 @@ SSH_PORT="22"
 IMAGE=""
 GATEWAY="https://doops.l8ai.cn"
 CONSOLE_ORIGIN=""
+SHOW_GITHUB_LINKS="true"
 DRY_RUN=false
 
 while [[ $# -gt 0 ]]; do
@@ -37,6 +39,7 @@ while [[ $# -gt 0 ]]; do
     --image) IMAGE="${2:-}"; shift 2 ;;
     --gateway) GATEWAY="${2:-}"; shift 2 ;;
     --console-origin) CONSOLE_ORIGIN="${2:?--console-origin requires a URL}"; shift 2 ;;
+    --show-github-links) SHOW_GITHUB_LINKS="${2:?--show-github-links requires true or false}"; shift 2 ;;
     --dry-run) DRY_RUN=true; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -65,6 +68,11 @@ if [[ -n "$CONSOLE_ORIGIN" ]]; then
   CONSOLE_ORIGIN="${CONSOLE_ORIGIN%:443}"
 fi
 
+if [[ "${SHOW_GITHUB_LINKS}" != "true" && "${SHOW_GITHUB_LINKS}" != "false" ]]; then
+  echo "--show-github-links must be true or false" >&2
+  exit 2
+fi
+
 deploy_id="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 candidate="doops-web-candidate-${deploy_id}"
 backup="doops-web-rollback-${deploy_id}"
@@ -75,6 +83,7 @@ echo "  host: ${SSH_USER}@${HOST}:${SSH_PORT}"
 echo "  image: ${IMAGE}"
 echo "  allowed Gateway: ${GATEWAY}"
 echo "  console origin: ${CONSOLE_ORIGIN:-derive from request}"
+echo "  show GitHub links: ${SHOW_GITHUB_LINKS}"
 
 "${SSH[@]}" "set -e
 hostname
@@ -88,13 +97,14 @@ if [[ "${DRY_RUN}" == "true" ]]; then
   exit 0
 fi
 
-"${SSH[@]}" bash -s -- "${IMAGE}" "${GATEWAY}" "${candidate}" "${backup}" "${CONSOLE_ORIGIN}" <<'REMOTE'
+"${SSH[@]}" bash -s -- "${IMAGE}" "${GATEWAY}" "${candidate}" "${backup}" "${CONSOLE_ORIGIN}" "${SHOW_GITHUB_LINKS}" <<'REMOTE'
 set -euo pipefail
 image="$1"
 gateway="$2"
 candidate="$3"
 backup="$4"
 console_origin="${5:-}"
+show_github_links="${6:-true}"
 committed=false
 
 cleanup() {
@@ -119,6 +129,7 @@ check_console_origin() {
 sudo -n docker run -d --name "$candidate" \
   -e "DOOPS_CONSOLE_ALLOWED_GATEWAYS=$gateway" \
   -e "DOOPS_CONSOLE_ORIGIN=$console_origin" \
+  -e "DOOPS_SHOW_GITHUB_LINKS=$show_github_links" \
   -p 127.0.0.1:3001:3000 \
   "$image" >/dev/null
 for _ in $(seq 1 30); do
@@ -135,6 +146,7 @@ sudo -n docker rename doops-web "$backup"
 sudo -n docker run -d --name doops-web --restart unless-stopped \
   -e "DOOPS_CONSOLE_ALLOWED_GATEWAYS=$gateway" \
   -e "DOOPS_CONSOLE_ORIGIN=$console_origin" \
+  -e "DOOPS_SHOW_GITHUB_LINKS=$show_github_links" \
   -p 127.0.0.1:3000:3000 \
   "$image" >/dev/null
 for _ in $(seq 1 30); do

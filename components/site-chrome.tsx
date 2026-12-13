@@ -19,6 +19,7 @@ import {
 } from "./ui"
 import { isDemoAllowed } from "@/lib/demo-policy"
 import { GITHUB_REPO_URL } from "@/lib/docs-catalog"
+import { usePortalConfig } from "./portal-config-provider"
 
 const DEMO_ENABLED = isDemoAllowed()
 
@@ -48,6 +49,7 @@ export function SiteHeader({
 }) {
   const pathname = usePathname()
   const [mobileOpen, setMobileOpen] = useState(false)
+  const { showGitHubLinks } = usePortalConfig()
 
   useEffect(() => {
     setMobileOpen(false)
@@ -103,17 +105,19 @@ export function SiteHeader({
 
         <div className="flex shrink-0 items-center gap-2">
           {rightSlot ? <div className="hidden shrink-0 sm:flex">{rightSlot}</div> : null}
-          <Button
-            asChild
-            variant="ghost"
-            size="sm"
-            className="hidden gap-1.5 px-2 text-muted-foreground hover:text-foreground md:inline-flex xl:px-2.5"
-          >
-            <a href={GITHUB_REPO_URL} target="_blank" rel="noreferrer" aria-label="GitHub 仓库" title="GitHub 开源仓库">
-              <GitHubGlyph className="size-4" />
-              <span className="hidden font-mono text-2xs xl:inline">GitHub</span>
-            </a>
-          </Button>
+          {showGitHubLinks && (
+            <Button
+              asChild
+              variant="ghost"
+              size="sm"
+              className="hidden gap-1.5 px-2 text-muted-foreground hover:text-foreground md:inline-flex xl:px-2.5"
+            >
+              <a href={GITHUB_REPO_URL} target="_blank" rel="noreferrer" aria-label="GitHub 仓库" title="GitHub 开源仓库">
+                <GitHubGlyph className="size-4" />
+                <span className="hidden font-mono text-2xs xl:inline">GitHub</span>
+              </a>
+            </Button>
+          )}
           {DEMO_ENABLED && (
             <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
               <Link href="/console?demo=1">
@@ -170,24 +174,30 @@ export function SiteHeader({
                     )
                   })}
                 </nav>
-                <Separator className="my-3" />
-                <div className="grid grid-cols-2 gap-2">
-                  {DEMO_ENABLED && (
-                    <Button asChild size="sm" className="justify-center">
-                      <Link href="/console?demo=1" onClick={() => setMobileOpen(false)}>
-                        <Sparkles className="size-3.5 text-accent" aria-hidden="true" />
-                        在线演示
-                      </Link>
-                    </Button>
-                  )}
-                  <Button asChild size="sm" className="justify-center">
-                    <a href={GITHUB_REPO_URL} target="_blank" rel="noreferrer">
-                      <GitHubGlyph className="size-3.5" />
-                      GitHub
-                      <ArrowUpRight className="size-3 text-muted-foreground" aria-hidden="true" />
-                    </a>
-                  </Button>
-                </div>
+                {(DEMO_ENABLED || showGitHubLinks) && (
+                  <>
+                    <Separator className="my-3" />
+                    <div className={`grid gap-2 ${DEMO_ENABLED && showGitHubLinks ? "grid-cols-2" : "grid-cols-1"}`}>
+                      {DEMO_ENABLED && (
+                        <Button asChild size="sm" className="justify-center">
+                          <Link href="/console?demo=1" onClick={() => setMobileOpen(false)}>
+                            <Sparkles className="size-3.5 text-accent" aria-hidden="true" />
+                            在线演示
+                          </Link>
+                        </Button>
+                      )}
+                      {showGitHubLinks && (
+                        <Button asChild size="sm" className="justify-center">
+                          <a href={GITHUB_REPO_URL} target="_blank" rel="noreferrer">
+                            <GitHubGlyph className="size-3.5" />
+                            GitHub
+                            <ArrowUpRight className="size-3 text-muted-foreground" aria-hidden="true" />
+                          </a>
+                        </Button>
+                      )}
+                    </div>
+                  </>
+                )}
               </SheetBody>
             </SheetContent>
           </Sheet>
@@ -197,50 +207,60 @@ export function SiteHeader({
   )
 }
 
-const FOOTER_COLUMNS = [
-  {
-    heading: "产品与入口",
-    links: [
-      { label: "Web 控制台", href: "/console" },
-      ...(DEMO_ENABLED ? [{ label: "在线交互演示", href: "/console?demo=1" }] : []),
-      { label: "核心能力矩阵", href: "/#capabilities" },
-      { label: "快速上手", href: "/#quickstart" },
-      { label: "使用案例", href: "/cases" },
-    ],
-  },
-  {
-    heading: "开发者文档",
-    links: [
-      { label: "文档中心总览", href: "/docs" },
-      { label: "客户端与集群接入", href: "/docs/cluster-install" },
-      { label: "CLI 命令手册", href: "/docs/usage-guide" },
-      { label: "Agent 部署与升级", href: "/docs/deploy" },
-      { label: "HTTP / WS API 指南", href: "/docs/api-guide" },
-    ],
-  },
-  {
-    heading: "架构与安全",
-    links: [
-      { label: "Gateway 隧道与生命周期", href: "/docs/gateway-tunnel" },
-      { label: "受管凭据资源", href: "/docs/credentials" },
-      { label: "DoSql 数据治理引擎", href: "/docs/dosql" },
-      { label: "能力包自动化巡检", href: "/docs/skill-first-inspection" },
-      { label: "运行时超时权威表", href: "/docs/runtime-limits" },
-    ],
-  },
-  {
-    heading: "开源社区",
-    links: [
-      { label: "技术深度博客", href: "/blog" },
-      { label: "GitHub 仓库", href: GITHUB_REPO_URL, external: true },
-      { label: "Issue 与反馈", href: `${GITHUB_REPO_URL}/issues`, external: true },
-      { label: "Releases 下载", href: `${GITHUB_REPO_URL}/releases`, external: true },
-      { label: "MIT 开源协议", href: `${GITHUB_REPO_URL}/blob/main/LICENSE`, external: true },
-    ],
-  },
-] as const
+function buildFooterColumns(showGitHubLinks: boolean) {
+  return [
+    {
+      heading: "产品与入口",
+      links: [
+        { label: "Web 控制台", href: "/console" },
+        ...(DEMO_ENABLED ? [{ label: "在线交互演示", href: "/console?demo=1" }] : []),
+        { label: "核心能力矩阵", href: "/#capabilities" },
+        { label: "快速上手", href: "/#quickstart" },
+        { label: "使用案例", href: "/cases" },
+      ],
+    },
+    {
+      heading: "开发者文档",
+      links: [
+        { label: "文档中心总览", href: "/docs" },
+        { label: "客户端与集群接入", href: "/docs/cluster-install" },
+        { label: "CLI 命令手册", href: "/docs/usage-guide" },
+        { label: "Agent 部署与升级", href: "/docs/deploy" },
+        { label: "HTTP / WS API 指南", href: "/docs/api-guide" },
+      ],
+    },
+    {
+      heading: "架构与安全",
+      links: [
+        { label: "Gateway 隧道与生命周期", href: "/docs/gateway-tunnel" },
+        { label: "受管凭据资源", href: "/docs/credentials" },
+        { label: "DoSql 数据治理引擎", href: "/docs/dosql" },
+        { label: "能力包自动化巡检", href: "/docs/skill-first-inspection" },
+        { label: "运行时超时权威表", href: "/docs/runtime-limits" },
+      ],
+    },
+    {
+      heading: showGitHubLinks ? "开源社区" : "更多资源",
+      links: showGitHubLinks
+        ? [
+            { label: "技术深度博客", href: "/blog" },
+            { label: "GitHub 仓库", href: GITHUB_REPO_URL, external: true },
+            { label: "Issue 与反馈", href: `${GITHUB_REPO_URL}/issues`, external: true },
+            { label: "Releases 下载", href: `${GITHUB_REPO_URL}/releases`, external: true },
+            { label: "MIT 开源协议", href: `${GITHUB_REPO_URL}/blob/main/LICENSE`, external: true },
+          ]
+        : [
+            { label: "技术深度博客", href: "/blog" },
+            { label: "用户手册与 FAQ", href: "/docs/user-manual" },
+            { label: "工作台能力指南", href: "/docs/workbench" },
+          ],
+    },
+  ]
+}
 
 export function SiteFooter() {
+  const { showGitHubLinks } = usePortalConfig()
+  const footerColumns = buildFooterColumns(showGitHubLinks)
   return (
     <footer className="border-t border-border/50 bg-card/20">
       <PortalContainer className="py-14">
@@ -254,8 +274,9 @@ export function SiteFooter() {
               </div>
             </div>
             <p className="mt-4 max-w-xs text-xs leading-relaxed text-muted-foreground">
-              面向开发者的开源智能运维中心。通过 Gateway-First 反向隧道统一收口 Web、CLI、IDE Skill 与
-              API，让每一次操作可授权、可审计、可验证。
+              {showGitHubLinks
+                ? "面向开发者的开源智能运维中心。通过 Gateway-First 反向隧道统一收口 Web、CLI、IDE Skill 与 API，让每一次操作可授权、可审计、可验证。"
+                : "面向开发者的智能运维中心。通过 Gateway-First 反向隧道统一收口 Web、CLI、IDE Skill 与 API，让每一次操作可授权、可审计、可验证。"}
             </p>
             <div className="mt-5 flex flex-wrap items-center gap-2">
               <Button asChild size="sm">
@@ -264,17 +285,19 @@ export function SiteFooter() {
                   文档中心
                 </Link>
               </Button>
-              <Button asChild variant="ghost" size="sm">
-                <a href={GITHUB_REPO_URL} target="_blank" rel="noreferrer">
-                  <GitHubGlyph className="size-3.5" />
-                  Star on GitHub
-                </a>
-              </Button>
+              {showGitHubLinks && (
+                <Button asChild variant="ghost" size="sm">
+                  <a href={GITHUB_REPO_URL} target="_blank" rel="noreferrer">
+                    <GitHubGlyph className="size-3.5" />
+                    Star on GitHub
+                  </a>
+                </Button>
+              )}
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-8 sm:grid-cols-4 lg:col-span-8">
-            {FOOTER_COLUMNS.map((col) => (
+            {footerColumns.map((col) => (
               <div key={col.heading}>
                 <h3 className="text-xs font-semibold tracking-wide text-foreground">{col.heading}</h3>
                 <ul className="mt-3.5 space-y-2.5 text-xs text-muted-foreground">

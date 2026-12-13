@@ -428,7 +428,12 @@ const GITHUB_BACKEND_BLOB_BASE = "https://github.com/symansun/doops/blob/main/ba
  * cross-references resolve to `/docs/<slug>` instead of 404ing, and repo assets
  * outside the catalog resolve cleanly to GitHub.
  */
-export function rewriteDocLinks(markdown: string, currentSourcePath: string): string {
+export function rewriteDocLinks(
+  markdown: string,
+  currentSourcePath: string,
+  options?: { showGitHubLinks?: boolean },
+): string {
+  const showGitHubLinks = options?.showGitHubLinks ?? true
   const currentDir = currentSourcePath.includes("/")
     ? currentSourcePath.slice(0, currentSourcePath.lastIndexOf("/"))
     : ""
@@ -475,6 +480,7 @@ export function rewriteDocLinks(markdown: string, currentSourcePath: string): st
         const upLevels = (filePart.match(/^\.\.\//g) ? filePart.split("../").length - 1 : 0)
         const dirDepth = currentDir ? currentDir.split("/").length : 0
         if (upLevels > dirDepth) {
+          if (!showGitHubLinks) return label
           const stripped = filePart.replace(/^(\.\.\/)+/, "")
           return `[${label}](${GITHUB_BACKEND_BLOB_BASE}${stripped}${hashPart})`
         }
@@ -484,6 +490,7 @@ export function rewriteDocLinks(markdown: string, currentSourcePath: string): st
         if (targetSlug) {
           return `[${label}](/docs/${targetSlug}${hashPart})`
         }
+        if (!showGitHubLinks) return label
         return `[${label}](${GITHUB_DOCS_BLOB_BASE}${normalized}${hashPart})`
       },
     )

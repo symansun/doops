@@ -14,6 +14,7 @@ import {
   markdownDocSlugs,
 } from "@/lib/docs-catalog"
 import { loadDocBySlug } from "@/lib/docs"
+import { readPortalPublicConfig } from "@/lib/portal-config"
 
 type DocPageProps = { params: Promise<{ slug: string }> }
 
@@ -35,15 +36,17 @@ export async function generateMetadata({ params }: DocPageProps): Promise<Metada
 
 export default async function DocDetailPage({ params }: DocPageProps) {
   const { slug } = await params
-  const loaded = await loadDocBySlug(slug)
+  const { showGitHubLinks } = readPortalPublicConfig()
+  const loaded = await loadDocBySlug(slug, process.cwd(), { showGitHubLinks })
   if (!loaded) notFound()
 
   const { entry, headingTitle, body, toc, readingMinutes, prev, next } = loaded
   const statusMeta = DOC_STATUS_META[entry.status]
   const category = DOC_CATEGORIES.find((c) => c.id === entry.category)
-  const sourceGithubUrl = entry.sourcePath
-    ? `${GITHUB_REPO_URL}/blob/main/backend/docs/${entry.sourcePath}`
-    : null
+  const sourceGithubUrl =
+    showGitHubLinks && entry.sourcePath
+      ? `${GITHUB_REPO_URL}/blob/main/backend/docs/${entry.sourcePath}`
+      : null
 
   return (
     <div className="flex items-start gap-8 pb-14">
