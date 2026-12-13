@@ -249,7 +249,7 @@ func insertInventoryMachine(tx *sql.Tx, m machineInventoryInput) error {
 	return err
 }
 
-func saveInventoryMachine(tx *sql.Tx, m machineInventoryInput, revision *int64) (inventoryMachine, error) {
+func saveInventoryMachine(tx *sql.Tx, actor inventoryActor, m machineInventoryInput, revision *int64) (inventoryMachine, error) {
 	var empty inventoryMachine
 	var tagErr error
 	if m.Tags, tagErr = normalizeMachineTags(m.Tags); tagErr != nil {
@@ -282,6 +282,9 @@ func saveInventoryMachine(tx *sql.Tx, m machineInventoryInput, revision *int64) 
 		}
 		if err != nil {
 			return empty, err
+		}
+		if !actor.isAdmin && !hasSQLTargetGrant(tx, actor.userID, host.Cluster, host.Instance) {
+			return empty, machineBadRequest("invalid_host_asset_id", inventoryHostRequired)
 		}
 	}
 	if m.Cluster != "" {
@@ -334,6 +337,9 @@ func saveInventoryMachine(tx *sql.Tx, m machineInventoryInput, revision *int64) 
 			}
 		}
 	}
-	// The mutation was authorized by requireInventoryAdmin in this transaction.
-	return scanInventoryMachine(tx.QueryRow(`SELECT `+machineInventoryColumns()+`, `+machineLoginAccountsSQL()+machineByIDFrom, m.AssetID))
+	loginAccountsExpr := "NULL"
+	if actor.isAdmin {
+		loginAccountsExpr = machineLoginAccountsSQL()
+	}
+	return scanInventoryMachine(tx.QueryRow(`SELECT `+machineInventoryColumns()+`, `+loginAccountsExpr+machineByIDFrom, m.AssetID))
 }

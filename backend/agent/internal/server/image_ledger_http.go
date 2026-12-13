@@ -135,22 +135,33 @@ func (h *GatewayHub) listImageDiscoverySchedules(ctx context.Context, auth Token
 		return []monitorScheduleRecord{}
 	}
 	isAdmin := h.imageLedgerStore.UserIsPlatformAdmin(auth.UserID)
+	hasAnyGrant := isAdmin
+	if !isAdmin && h.adminStore != nil {
+		if grants, gErr := h.adminStore.ListGrants(auth.UserID); gErr == nil && len(grants) > 0 {
+			hasAnyGrant = true
+		}
+	}
 	out := make([]monitorScheduleRecord, 0)
 	for _, s := range all {
 		if !slices.Contains(s.Skills, imageDiscoverySkillSlug) {
 			continue
 		}
-		if !isAdmin && s.ScopeMode == "targets" {
-			matched := false
-			for _, t := range s.Targets {
-				if h.imageLedgerStore.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
-					matched = true
-					break
+		if !isAdmin {
+			if s.ScopeMode == "targets" {
+				visibleTargets := make([]monitorTargetRef, 0, len(s.Targets))
+				for _, t := range s.Targets {
+					if h.imageLedgerStore.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
+						visibleTargets = append(visibleTargets, t)
+					}
 				}
-			}
-			if !matched {
+				if len(visibleTargets) == 0 {
+					continue
+				}
+				s.Targets = visibleTargets
+			} else if !hasAnyGrant {
 				continue
 			}
+			s.CreatedBy = ""
 		}
 		out = append(out, s)
 	}

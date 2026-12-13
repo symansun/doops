@@ -752,6 +752,9 @@ func (r sqlPlatformMonitorStore) LoadPlatformMonitorData(ctx context.Context, qu
 		if !query.IsAdmin && !query.VisibleTargetKeys[item.Key] {
 			continue
 		}
+		if !query.IsAdmin {
+			item.Remote = ""
+		}
 		item.Enrolled = enrolledInt != 0
 		if parsed, pErr := parseTime(rawTime); pErr == nil {
 			item.OccurredAt = formatOptionalTime(parsed)

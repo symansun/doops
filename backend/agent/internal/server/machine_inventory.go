@@ -544,7 +544,7 @@ func (s *GatewayStore) applyMachineInventory(ctx context.Context, auth TokenAuth
 		}
 		result, finish = res, fin
 	} else if req.Machine != nil {
-		m, err := saveInventoryMachine(tx, *req.Machine, req.ExpectedRevision)
+		m, err := saveInventoryMachine(tx, actor, *req.Machine, req.ExpectedRevision)
 		if err != nil {
 			return nil, err
 		}

@@ -297,9 +297,42 @@ func (h *opsAlertGovernanceHandler) Handle(w http.ResponseWriter, r *http.Reques
 	}
 	nowMs := time.Now().UnixMilli()
 
+	isAdmin := h.hub.monitorStore.UserIsPlatformAdmin(auth.UserID)
+	actor := auth.UserName
+	if actor == "" {
+		actor = auth.UserID
+	}
+	canAccessSilence := func(rec alertSilenceRecord) bool {
+		if isAdmin {
+			return true
+		}
+		return rec.Cluster != "" && rec.Instance != "" && h.hub.monitorStore.UserCanUseTarget(auth.UserID, rec.Cluster, rec.Instance)
+	}
+	filterSnapshot := func(raw opsAlertGovernanceSnapshot) opsAlertGovernanceSnapshot {
+		if isAdmin {
+			return raw
+		}
+		filteredSilences := make([]alertSilenceRecord, 0, len(raw.Silences))
+		for _, s := range raw.Silences {
+			if canAccessSilence(s) {
+				filteredSilences = append(filteredSilences, s)
+			}
+		}
+		filteredAcks := make([]alertAckRecord, 0, len(raw.Acks))
+		for _, a := range raw.Acks {
+			if a.AckedBy == actor || a.AckedBy == auth.UserID {
+				filteredAcks = append(filteredAcks, a)
+			}
+		}
+		out := raw
+		out.Silences = filteredSilences
+		out.Acks = filteredAcks
+		return out
+	}
+
 	switch r.Method {
 	case http.MethodGet:
-		snap := h.store.Snapshot(nowMs)
+		snap := filterSnapshot(h.store.Snapshot(nowMs))
 		writeJSONHTTP(w, snap)
 		return
 	case http.MethodPost:
@@ -309,10 +342,6 @@ func (h *opsAlertGovernanceHandler) Handle(w http.ResponseWriter, r *http.Reques
 		if err := dec.Decode(&req); err != nil || dec.Decode(&struct{}{}) != io.EOF {
 			writeMonitorHTTPError(w, http.StatusBadRequest, "invalid_request", "请求体格式无效")
 			return
-		}
-		actor := auth.UserName
-		if actor == "" {
-			actor = auth.UserID
 		}
 		switch strings.TrimSpace(req.Action) {
 		case "create_silence":
@@ -344,8 +373,8 @@ func (h *opsAlertGovernanceHandler) Handle(w http.ResponseWriter, r *http.Reques
 				CreatedAtMs:   nowMs,
 				EndsAtMs:      endsAt,
 			}
-			if rec.Cluster == "" && rec.Instance == "" && rec.ScheduleID == "" && rec.AssetID == "" && !h.hub.monitorStore.UserIsPlatformAdmin(auth.UserID) {
-				writeMonitorHTTPError(w, http.StatusForbidden, "admin_required", "全局维护静默仅平台管理员可创建")
+			if !canAccessSilence(rec) {
+				writeMonitorHTTPError(w, http.StatusForbidden, "alert_governance_forbidden", "无权在该范围创建维护静默窗口（非平台管理员仅限已授权的具体目标）")
 				return
 			}
 			saved, saveErr := h.store.CreateSilence(rec, nowMs)
@@ -353,7 +382,7 @@ func (h *opsAlertGovernanceHandler) Handle(w http.ResponseWriter, r *http.Reques
 				writeMonitorHTTPError(w, http.StatusBadRequest, "silence_create_failed", saveErr.Error())
 				return
 			}
-			writeJSONHTTP(w, map[string]any{"silence": saved, "snapshot": h.store.Snapshot(nowMs)})
+			writeJSONHTTP(w, map[string]any{"silence": saved, "snapshot": filterSnapshot(h.store.Snapshot(nowMs))})
 			return
 		case "delete_silence":
 			id := strings.TrimSpace(req.ID)
@@ -361,14 +390,35 @@ func (h *opsAlertGovernanceHandler) Handle(w http.ResponseWriter, r *http.Reques
 				writeMonitorHTTPError(w, http.StatusBadRequest, "id_required", "缺少静默规则 id")
 				return
 			}
+			if !isAdmin {
+				snap := h.store.Snapshot(nowMs)
+				var existing *alertSilenceRecord
+				for i := range snap.Silences {
+					if snap.Silences[i].ID == id {
+						existing = &snap.Silences[i]
+						break
+					}
+				}
+				if existing == nil || !canAccessSilence(*existing) || (existing.CreatedBy != actor && existing.CreatedBy != auth.UserID) {
+					writeMonitorHTTPError(w, http.StatusForbidden, "alert_governance_forbidden", "仅平台管理员或规则创建者可删除该静默规则")
+					return
+				}
+			}
 			deleted, delErr := h.store.DeleteSilence(id, nowMs)
 			if delErr != nil {
 				writeMonitorHTTPError(w, http.StatusInternalServerError, "silence_delete_failed", delErr.Error())
 				return
 			}
-			writeJSONHTTP(w, map[string]any{"deleted": deleted, "snapshot": h.store.Snapshot(nowMs)})
+			writeJSONHTTP(w, map[string]any{"deleted": deleted, "snapshot": filterSnapshot(h.store.Snapshot(nowMs))})
 			return
 		case "ack_alert":
+			if !isAdmin {
+				grants, gErr := h.hub.adminStore.ListGrants(auth.UserID)
+				if gErr != nil || len(grants) == 0 {
+					writeMonitorHTTPError(w, http.StatusForbidden, "alert_governance_forbidden", "当前账号没有已授权的 Agent 目标，无权确认告警")
+					return
+				}
+			}
 			key := strings.TrimSpace(req.AlertKey)
 			if key == "" || len(key) > 256 {
 				writeMonitorHTTPError(w, http.StatusBadRequest, "invalid_alert_key", "缺少有效的告警标识 alert_key")
@@ -393,7 +443,7 @@ func (h *opsAlertGovernanceHandler) Handle(w http.ResponseWriter, r *http.Reques
 				writeMonitorHTTPError(w, http.StatusBadRequest, "ack_failed", saveErr.Error())
 				return
 			}
-			writeJSONHTTP(w, map[string]any{"ack": saved, "snapshot": h.store.Snapshot(nowMs)})
+			writeJSONHTTP(w, map[string]any{"ack": saved, "snapshot": filterSnapshot(h.store.Snapshot(nowMs))})
 			return
 		case "unack_alert":
 			key := strings.TrimSpace(req.AlertKey)
@@ -401,12 +451,26 @@ func (h *opsAlertGovernanceHandler) Handle(w http.ResponseWriter, r *http.Reques
 				writeMonitorHTTPError(w, http.StatusBadRequest, "invalid_alert_key", "缺少告警标识 alert_key")
 				return
 			}
+			if !isAdmin {
+				snap := h.store.Snapshot(nowMs)
+				allowed := false
+				for _, a := range snap.Acks {
+					if a.AlertKey == key && (a.AckedBy == actor || a.AckedBy == auth.UserID) {
+						allowed = true
+						break
+					}
+				}
+				if !allowed {
+					writeMonitorHTTPError(w, http.StatusForbidden, "alert_governance_forbidden", "仅平台管理员或原确认人可取消该告警确认")
+					return
+				}
+			}
 			deleted, delErr := h.store.UnackAlert(key, nowMs)
 			if delErr != nil {
 				writeMonitorHTTPError(w, http.StatusInternalServerError, "unack_failed", delErr.Error())
 				return
 			}
-			writeJSONHTTP(w, map[string]any{"deleted": deleted, "snapshot": h.store.Snapshot(nowMs)})
+			writeJSONHTTP(w, map[string]any{"deleted": deleted, "snapshot": filterSnapshot(h.store.Snapshot(nowMs))})
 			return
 		default:
 			writeMonitorHTTPError(w, http.StatusBadRequest, "invalid_action", "不支持的操作类型")
