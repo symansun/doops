@@ -18,9 +18,7 @@ func TestK8SExternalMCPConfigContainsReadOnlyAndDeniedCredentials(t *testing.T) 
 		"read_only = true",
 		"disable_destructive = true",
 		`kind = "Secret"`,
-		`kind = "ServiceAccount"`,
 		`kind = "TokenRequest"`,
-		`kind = "CertificateSigningRequest"`,
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("kubernetes-mcp-server.toml missing required security setting %q", want)

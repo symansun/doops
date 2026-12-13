@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/user/doops/agent/api"
-	"github.com/user/doops/agent/internal/dispatcher"
 	"log"
 	"os"
 	"path/filepath"
@@ -507,17 +506,6 @@ func (gw *Gateway) handleAgentPromptWS(ctx context.Context, reqID interface{}, d
 		promptParams["response_format"] = "json"
 	}
 	promptParams["responseMode"] = "stream"
-	if wsDir, wsErr := workspacePath(doopsSessionID); wsErr == nil && strings.TrimSpace(wsDir) != "" {
-		markerPath := filepath.Join(wsDir, dispatcher.K8SReadOnlyMarkerFile)
-		if !execution.RequireToolEvidence {
-			if os.MkdirAll(wsDir, 0o750) == nil {
-				_ = os.WriteFile(markerPath, []byte("1\n"), 0o600)
-				defer func() { _ = os.Remove(markerPath) }()
-			}
-		} else {
-			_ = os.Remove(markerPath)
-		}
-	}
 	if ctx.Err() != nil {
 		writeJSON(promptContextResponse(reqID, ctx.Err(), true))
 		return

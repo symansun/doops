@@ -26,7 +26,7 @@ conflicts: []
 ```
 
 - **集群/GPU/工作负载全景首选 `cluster-overview`**：1 次调用即可返回节点（含 `nvidia.com/gpu` 容量与可分配数）、所有占卡 GPU Pod（含 Owner 与镜像）、异常 Pod 与 Helm release 索引，避免 30+ 轮盲查。
-- **深入排查优先使用受护栏保护的原生只读 `kubectl` / `helm`**：`kubectl get/describe/logs/top/events/rollout status/auth can-i` 与 `helm list/history/status` 均可直接经 `Bash` + 管道（`grep`/`jq`/`custom-columns`）高效执行；`dispatcher` 会在执行前硬性拦截所有 Secret/SA Token、`helm get values/manifest` 明文以及非 `--apply` 会话中的写操作。
+- **日常排查与运维优先使用原生 `kubectl` / `helm`**：`kubectl get/describe/logs/top/events/rollout/scale/delete` 与 `helm list/history/status/get values` 均可经 `Bash` + 管道高效执行；仅禁止导出 Secret 原始数据（`kubectl get secret -o yaml/json`）、`config view --raw` 与 `create token`，绝不输出明文密钥。
 - `workload-status` **必须**传入 `-n <ns>` 且位置参数只接受 `deployment/<name>`、`statefulset/<name>`、`daemonset/<name>`（不支持单个 `pod/<name>`，也不要省略 `-n`）。返回期望、就绪和已更新副本数、模板镜像、所属 Pod 已报告的镜像及 imageID（去重后最多 20 项）。Deployment 按控制器 UID 经 ReplicaSet 找 Pod，其余两类按直接控制器 UID 归属。`pods` 单列终止中和已完成的 Pod，列出异常总数及最多 20 个样本。
 - `warningEvents` 是同 namespace 当前工作负载、所属 ReplicaSet 和 Pod 的最近 10 条 Warning，按最近发生时间倒序，仅含对象名及类型、reason、次数和时间。需要读取工作负载并列出该 namespace 的 Pod、Event，Deployment 还需要列出 ReplicaSet。多次读取之间集群可能变化。
 - `release-status` 调用 `helm history --max 5`，返回最新修订 `current` 与最多四条 `previous`，字段为 revision、status、chart、updated。输出省略 values、manifest、notes 和可能回显模板内容的 description。
@@ -97,10 +97,9 @@ Secret、ServiceAccount 不开放读取。
 - 失败后先读相关状态和配置，在已有授权内修复根因并继续验证；同一目标的明确失败可
   由后续同意图成功纠正，保留两次回执并反馈修复过程。不能只报告错误或要求用户重做检查。
 
-## 运维变更
+## 日常运维变更
 
-重启、扩缩、cordon、删 Pod 交回上层用 `doops -session <s> k8s --target <t> ...`
-直接执行用户要求的操作，不再要求确认参数或用户重复批准；你在 ask 里只读不改。
+当已授权用户在对话中明确要求执行 K8s 运维操作（如重启工作负载 `kubectl rollout restart`、扩缩容 `kubectl scale`、清理卡死 Pod `kubectl delete pod`、节点 `cordon/uncordon` 等）时，先核对目标对象与影响范围，直接执行并回读验证结果，不推诿让用户手工执行；纯排查提问时只读不改。Helm Chart 正式发布/回滚/卸载走 `mcp_doops_helm`。
 
 ## Helm 与发布前审查
 

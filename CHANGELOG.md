@@ -12,6 +12,15 @@
 
 - **修复 MongoDB 后端机器台账删除与非管理员更新查询错误集合**：`gateway_mongo_machine_inventory_store.go` 将机器删除与权限校验改为查询 `assets` 集合（`kind: inventory_machine` / `inventory_machine_credential` / `inventory_node_link` / `machine_diagnostic_binding`），解决 `doops machines delete` 在 MongoDB 模式下回读校验失败的问题；同步修正 `deploy-gateway.sh` 支持 `DOOPS_GATEWAY_STORE=mongodb` 预检。
 
+## [0.3.154] — 2026-12-13
+
+### Changed
+
+- **收口 K8s 护栏与提示词，确保日常运维默认开放不被阻塞**：
+  - 移除 `doagent_prompt.go` 对普通交互式 `ask` 自动加只读锁（`.doops_readonly_turn`）的限制，恢复已授权目标用户在 AI 助手中执行 `kubectl rollout restart` / `scale` / `delete pod` / `exec` 等日常运维操作的能力；`DOOPS_K8S_READONLY=1` 仅作显式只读自动化任务按需启用。
+  - `k8s_guard.go` 放行正常的 `kubectl get secrets`、`kubectl describe secret/<name>`、`kubectl get sa` 与 `helm get values`，仅拦截原始 Secret 数据导出（`kubectl get secret -o yaml/json/jsonpath`）、`kubectl config view --raw` 与 `kubectl create token`；`kubernetes-mcp-server.toml` 同步放开 `ServiceAccount` 排障只读，仅拒绝 `Secret` 与 `TokenRequest`。
+  - 彻底清理 `skills/agent/system_prompt.md` 与 `skills/agent/k8s/SKILL.md` 中残留的“ask 里只读不改 / 禁止用 Bash 跑 kubectl”矛盾指令，统一引导为“纯排查只读不改、用户明确要求运维操作时直接执行并回传证据、Helm 正式发布走 `mcp_doops_helm`”。
+
 ## [0.3.153] — 2026-12-13
 
 ### Added

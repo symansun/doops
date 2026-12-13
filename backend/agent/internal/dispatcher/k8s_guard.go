@@ -7,38 +7,24 @@ import (
 )
 
 const (
-	// K8SReadOnlyEnv enables the strict read-only kubectl/helm verb allowlist.
+	// K8SReadOnlyEnv enables an opt-in strict read-only kubectl/helm verb allowlist
+	// (used by automated read-only inspection jobs; never forced on interactive ops).
 	K8SReadOnlyEnv = "DOOPS_K8S_READONLY"
-	// K8SReadOnlyMarkerFile is written in the session workspace during non-apply
-	// interactive ask turns so doops-shell enforces read-only kubectl/helm without
-	// restarting the long-lived doagent sidecar.
-	K8SReadOnlyMarkerFile = ".doops_readonly_turn"
 
 	ruleDenyK8SSecretRead       = "deny_k8s_secret_read"
-	hintDenyK8SSecretRead       = "禁止读取 Secret/ServiceAccount 明文；如需核对配置请检查工作负载 env/secretKeyRef 引用名，或使用受管凭据元数据"
-	ruleDenyHelmSecretValues    = "deny_helm_secret_values"
-	hintDenyHelmSecretValues    = "禁止读取集群 Helm release 明文 values/manifest；查看修订与状态请用 helm history / helm status，查看配置键名请用 mcp_doops_k8s_read(operation=helm-values)"
+	hintDenyK8SSecretRead       = "禁止导出 Secret 原始明文或签发/导出原始凭据；查看 Secret 名称/键名请用 kubectl get secrets 或 kubectl describe secret/<name>（不含 -o yaml/json）"
 	ruleDenyK8SMutationReadOnly = "deny_k8s_mutation_in_readonly"
-	hintDenyK8SMutationReadOnly = "当前为只读排查会话，禁止执行变更操作；如需变更请使用 ask --apply 或 doops k8s 受审计入口"
+	hintDenyK8SMutationReadOnly = "当前任务显式启用了只读模式（DOOPS_K8S_READONLY=1），禁止执行变更操作"
 )
 
 var k8sGuardReportedRules = []struct{ name, hint string }{
 	{ruleDenyK8SSecretRead, hintDenyK8SSecretRead},
-	{ruleDenyHelmSecretValues, hintDenyHelmSecretValues},
 	{ruleDenyK8SMutationReadOnly, hintDenyK8SMutationReadOnly},
 }
 
-var k8sSensitiveResourceKinds = map[string]bool{
-	"secret":                     true,
-	"secrets":                    true,
-	"serviceaccount":             true,
-	"serviceaccounts":            true,
-	"sa":                         true,
-	"tokenrequest":               true,
-	"tokenrequests":              true,
-	"certificatesigningrequest":  true,
-	"certificatesigningrequests": true,
-	"csr":                        true,
+var k8sSecretKinds = map[string]bool{
+	"secret":  true,
+	"secrets": true,
 }
 
 var kubectlReadOnlyVerbs = map[string]bool{
@@ -63,6 +49,7 @@ var helmReadOnlyVerbs = map[string]bool{
 	"version": true,
 	"show":    true,
 	"search":  true,
+	"get":     true,
 }
 
 var kubectlGuardValueFlags = map[string]bool{
@@ -83,15 +70,7 @@ var helmGuardValueFlags = map[string]bool{
 }
 
 func isK8SReadOnlyMode() bool {
-	if strings.TrimSpace(os.Getenv(K8SReadOnlyEnv)) == "1" {
-		return true
-	}
-	if cwd, err := os.Getwd(); err == nil && cwd != "" {
-		if _, statErr := os.Stat(filepath.Join(cwd, K8SReadOnlyMarkerFile)); statErr == nil {
-			return true
-		}
-	}
-	return false
+	return strings.TrimSpace(os.Getenv(K8SReadOnlyEnv)) == "1"
 }
 
 func checkK8SCommandGuard(command string, argv []word) *BlockedError {
@@ -114,7 +93,10 @@ func checkKubectlGuard(command string, args []word) *BlockedError {
 	sub, rest := firstSubcommandWithRest(args, kubectlGuardValueFlags)
 	subLow := strings.ToLower(sub)
 
-	// Layer 1 (always on): block any Secret / ServiceAccount / Token / raw kubeconfig leak.
+	// Minimal hard security boundary: prevent raw Secret data dumps, raw kubeconfig
+	// key export, and minting raw SA JWT tokens — while allowing normal SRE inspection
+	// such as `kubectl get secrets`, `kubectl describe secret/<name>`, `kubectl get sa`,
+	// and daily cluster operations (`rollout restart`, `scale`, `delete pod`, etc.).
 	for i := 0; i < len(args); i++ {
 		v := strings.ToLower(args[i].value)
 		if v == "--raw" || strings.HasPrefix(v, "--raw=") {
@@ -137,19 +119,19 @@ func checkKubectlGuard(command string, args []word) *BlockedError {
 		}
 	}
 
-	// Check resource operands for secret / serviceaccount kinds (including comma lists & kind/name).
-	if subLow == "get" || subLow == "describe" || subLow == "edit" || subLow == "patch" || subLow == "delete" || subLow == "logs" {
+	// Only block `kubectl get secret(s)` when explicitly exporting data payloads (-o yaml/json/jsonpath/go-template).
+	if subLow == "get" && hasSecretDataExportFlag(rest) {
 		for _, w := range rest {
 			if w.flag || strings.HasPrefix(w.value, "-") {
 				continue
 			}
-			if mentionsSensitiveK8SKind(w.value) {
+			if mentionsSecretKind(w.value) {
 				return blockedK8S(ruleDenyK8SSecretRead, hintDenyK8SSecretRead, command, w)
 			}
 		}
 	}
 
-	// Layer 2 (read-only ask turns): strict verb allowlist.
+	// Opt-in read-only mode (only when DOOPS_K8S_READONLY=1 is explicitly set).
 	if !isK8SReadOnlyMode() {
 		return nil
 	}
@@ -175,29 +157,18 @@ func checkKubectlGuard(command string, args []word) *BlockedError {
 }
 
 func checkHelmGuard(command string, args []word) *BlockedError {
+	if !isK8SReadOnlyMode() {
+		return nil
+	}
 	sub, rest := firstSubcommandWithRest(args, helmGuardValueFlags)
 	subLow := strings.ToLower(sub)
+	if subLow == "" || helmReadOnlyVerbs[subLow] {
+		return nil
+	}
 	ops := operandsSkippingValueFlags(rest, helmGuardValueFlags)
 	sub2 := ""
 	if len(ops) > 0 {
 		sub2 = strings.ToLower(ops[0])
-	}
-
-	// Layer 1 (always on): block helm get values/manifest/all/notes plaintext leaks.
-	if subLow == "get" && (sub2 == "values" || sub2 == "manifest" || sub2 == "all" || sub2 == "notes" || sub2 == "") {
-		anchor := word{value: sub, raw: sub}
-		if len(args) > 0 {
-			anchor = args[0]
-		}
-		return blockedK8S(ruleDenyHelmSecretValues, hintDenyHelmSecretValues, command, anchor)
-	}
-
-	// Layer 2 (read-only ask turns): strict verb allowlist.
-	if !isK8SReadOnlyMode() {
-		return nil
-	}
-	if subLow == "" || helmReadOnlyVerbs[subLow] {
-		return nil
 	}
 	if subLow == "repo" && sub2 == "list" {
 		return nil
@@ -209,7 +180,33 @@ func checkHelmGuard(command string, args []word) *BlockedError {
 	return blockedK8S(ruleDenyK8SMutationReadOnly, hintDenyK8SMutationReadOnly, command, anchor)
 }
 
-func mentionsSensitiveK8SKind(operand string) bool {
+func hasSecretDataExportFlag(args []word) bool {
+	for i := 0; i < len(args); i++ {
+		v := strings.ToLower(args[i].value)
+		var outFmt string
+		switch {
+		case v == "-o" || v == "--output":
+			if i+1 < len(args) {
+				outFmt = strings.ToLower(args[i+1].value)
+			}
+		case strings.HasPrefix(v, "-o="):
+			outFmt = strings.TrimPrefix(v, "-o=")
+		case strings.HasPrefix(v, "--output="):
+			outFmt = strings.TrimPrefix(v, "--output=")
+		case strings.HasPrefix(v, "-o") && len(v) > 2:
+			outFmt = v[2:]
+		}
+		if outFmt == "" {
+			continue
+		}
+		if outFmt == "yaml" || outFmt == "json" || strings.HasPrefix(outFmt, "jsonpath") || strings.HasPrefix(outFmt, "go-template") {
+			return true
+		}
+	}
+	return false
+}
+
+func mentionsSecretKind(operand string) bool {
 	for _, part := range strings.Split(strings.ToLower(strings.TrimSpace(operand)), ",") {
 		part = strings.TrimSpace(part)
 		if part == "" {
@@ -221,7 +218,7 @@ func mentionsSensitiveK8SKind(operand string) bool {
 		if idx := strings.IndexByte(part, '.'); idx >= 0 {
 			part = part[:idx]
 		}
-		if k8sSensitiveResourceKinds[part] {
+		if k8sSecretKinds[part] {
 			return true
 		}
 	}
@@ -230,10 +227,7 @@ func mentionsSensitiveK8SKind(operand string) bool {
 
 func containsSensitiveAPIPath(path string) bool {
 	p := strings.ToLower(strings.TrimSpace(path))
-	return strings.Contains(p, "/secrets") ||
-		strings.Contains(p, "/serviceaccounts") ||
-		strings.Contains(p, "/token") ||
-		strings.Contains(p, "/certificatesigningrequests")
+	return strings.Contains(p, "/secrets") || strings.Contains(p, "/token")
 }
 
 func blockedK8S(ruleName, hint, command string, anchor word) *BlockedError {
