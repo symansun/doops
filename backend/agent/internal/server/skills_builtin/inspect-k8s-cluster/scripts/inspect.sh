@@ -358,17 +358,22 @@ node_capacity_cpu = 0
 node_capacity_memory = 0
 node_capacity_pods = 0
 node_capacity_complete = False if namespace_scoped else True
+node_meta_rows = []
 for n in nodes:
     meta = n.get("metadata") or {}
+    spec = n.get("spec") or {}
+    status_obj = n.get("status") or {}
     name = meta.get("name", "")
-    conds = {c.get("type"): c.get("status") for c in ((n.get("status") or {}).get("conditions") or [])}
-    if conds.get("Ready") != "True":
+    conds = {c.get("type"): c.get("status") for c in (status_obj.get("conditions") or [])}
+    is_ready = conds.get("Ready") == "True"
+    if not is_ready:
         not_ready_nodes.append(name)
     elif name:
         ready_nodes.add(name)
-    if any(conds.get(key) == "True" for key in ("MemoryPressure", "DiskPressure", "PIDPressure")):
+    active_pressures = [key for key in ("MemoryPressure", "DiskPressure", "PIDPressure") if conds.get(key) == "True"]
+    if active_pressures:
         pressured_nodes.append(name)
-    alloc = (n.get("status") or {}).get("allocatable") or {}
+    alloc = status_obj.get("allocatable") or {}
     cpu = parse_cpu_millicores(alloc.get("cpu"))
     memory = parse_mem_bytes(alloc.get("memory"))
     pod_capacity = parse_quantity(alloc.get("pods"))
@@ -378,6 +383,30 @@ for n in nodes:
         node_capacity_cpu += cpu
         node_capacity_memory += memory
         node_capacity_pods += pod_capacity
+    internal_ip = ""
+    for addr in (status_obj.get("addresses") or []):
+        if addr.get("type") == "InternalIP" and addr.get("address"):
+            internal_ip = str(addr.get("address")).strip()
+            break
+    labels = meta.get("labels") or {}
+    roles = sorted({
+        k.split("node-role.kubernetes.io/", 1)[1]
+        for k in labels.keys()
+        if isinstance(k, str) and k.startswith("node-role.kubernetes.io/") and k.split("node-role.kubernetes.io/", 1)[1]
+    })
+    node_info = status_obj.get("nodeInfo") or {}
+    node_meta_rows.append({
+        "name": name,
+        "ip": internal_ip,
+        "roles": roles,
+        "ready": is_ready,
+        "schedulable": not bool(spec.get("unschedulable")),
+        "pressures": active_pressures,
+        "kubelet_version": str(node_info.get("kubeletVersion") or ""),
+        "os_image": str(node_info.get("osImage") or ""),
+        "cpu_allocatable_millicores": cpu,
+        "memory_allocatable_bytes": memory,
+    })
 
 if namespace_scoped:
     namespaces_doc, namespaces_err = None, ""
@@ -591,6 +620,238 @@ for row in namespace_usage:
     if node_capacity_complete and node_capacity_memory > 0 and row.get("memory_bytes") is not None:
         row["memory_percent_of_allocatable"] = round(row["memory_bytes"] / node_capacity_memory * 100, 1)
 namespace_usage.sort(key=lambda x: (x.get("cpu_millicores") or 0, x.get("memory_bytes") or 0, x.get("pod_count") or 0), reverse=True)
+
+SYSTEM_NAMESPACES = {
+    "kube-system", "kube-public", "kube-node-lease", "default",
+    "cert-manager", "logging", "monitoring", "ingress-nginx", "istio-system",
+    "velero", "velero-system", "longhorn-system", "metallb-system", "rook-ceph",
+    "kubevirt", "cdi", "dns-system", "cloudmonitor", "caas-system", "caas-terminal",
+    "middleware-operator", "harbor-system", "heimdallr-system", "iris-system",
+    "mystra-system", "sisyphus-system", "stellaris-system",
+    "stellaris-workspace-cluster", "vela-system", "calico-system",
+    "tigera-operator", "cilium-system", "cattle-system", "kubesphere-system",
+}
+
+def _is_system_namespace(name):
+    n = (name or "").strip().lower()
+    return (
+        n in SYSTEM_NAMESPACES
+        or n.startswith("kube-")
+        or n.endswith("-system")
+        or n.startswith("cloudservice-")
+    )
+
+# 节点全景清单（融合容量、状态、调度开关、运行 Pod 数与 metrics-server 实时用量）
+pods_by_node = {}
+for p in pods:
+    node_name = ((p.get("spec") or {}).get("nodeName") or "").strip()
+    if node_name:
+        pods_by_node[node_name] = pods_by_node.get(node_name, 0) + 1
+usage_node_map = {n.get("node"): n for n in (usage_nodes or []) if n.get("node")}
+node_inventory = []
+for nm in node_meta_rows:
+    un = usage_node_map.get(nm["name"]) or {}
+    row = dict(nm)
+    row["pod_count"] = pods_by_node.get(nm["name"], 0)
+    row["cpu_millicores"] = un.get("cpu_millicores")
+    row["cpu_percent"] = un.get("cpu_percent")
+    row["memory_bytes"] = un.get("memory_bytes")
+    row["memory_percent"] = un.get("memory_percent")
+    node_inventory.append(row)
+
+# 命名空间（项目）全景清单：覆盖全量命名空间（含 0 Pod 空置），按项目维度汇总工作负载、Pod、用量、Service、Ingress 域名与 PVC
+ns_inv_map = {}
+def _ensure_ns(name, phase="Active"):
+    if not name:
+        return None
+    if name not in ns_inv_map:
+        ns_inv_map[name] = {
+            "namespace": name,
+            "phase": phase or "Active",
+            "deployments": 0,
+            "statefulsets": 0,
+            "daemonsets": 0,
+            "jobs": 0,
+            "cronjobs": 0,
+            "unready_workloads": 0,
+            "pod_count": 0,
+            "ready_pod_count": 0,
+            "abnormal_pod_count": 0,
+            "critical_pod_count": 0,
+            "restart_count": 0,
+            "service_count": 0,
+            "ingress_count": 0,
+            "ingress_hosts": set(),
+            "pvc_count": 0,
+            "unbound_pvc_count": 0,
+            "cpu_millicores": None,
+            "memory_bytes": None,
+            "cpu_percent_of_allocatable": None,
+            "memory_percent_of_allocatable": None,
+            "has_doops_agent": False,
+        }
+    elif phase:
+        ns_inv_map[name]["phase"] = phase
+    return ns_inv_map[name]
+
+if namespace_scoped and sa_ns:
+    _ensure_ns(sa_ns, "Active")
+for ns_obj in ((namespaces_doc or {}).get("items") or []):
+    nmeta = ns_obj.get("metadata") or {}
+    nstatus = ns_obj.get("status") or {}
+    _ensure_ns(nmeta.get("name", ""), nstatus.get("phase") or "Active")
+
+bad_pod_status_map = {(x.get("namespace", ""), x.get("pod", "")): x.get("status", "warning") for x in bad_pods}
+for p in pods:
+    pmeta = p.get("metadata") or {}
+    pst = p.get("status") or {}
+    pns = pmeta.get("namespace", "")
+    pname = pmeta.get("name", "")
+    entry = _ensure_ns(pns)
+    if entry is None:
+        continue
+    entry["pod_count"] += 1
+    phase = pst.get("phase", "")
+    cstatuses = pst.get("containerStatuses") or []
+    is_pod_ready = (phase == "Running" and (not cstatuses or all(bool(cs.get("ready")) for cs in cstatuses))) or phase == "Succeeded"
+    if is_pod_ready:
+        entry["ready_pod_count"] += 1
+    restarts = sum(int(cs.get("restartCount") or 0) for cs in cstatuses)
+    entry["restart_count"] += restarts
+    bad_st = bad_pod_status_map.get((pns, pname))
+    if bad_st:
+        entry["abnormal_pod_count"] += 1
+        if bad_st == "critical":
+            entry["critical_pod_count"] += 1
+    if "doops-agent" in pname:
+        entry["has_doops_agent"] = True
+
+for w in workload_inventory:
+    entry = _ensure_ns(w.get("namespace", ""))
+    if entry is None:
+        continue
+    wk = w.get("kind", "")
+    if wk == "Deployment":
+        entry["deployments"] += 1
+    elif wk == "StatefulSet":
+        entry["statefulsets"] += 1
+    elif wk == "DaemonSet":
+        entry["daemonsets"] += 1
+    if w.get("status") == "warning":
+        entry["unready_workloads"] += 1
+
+for b in batch_inventory:
+    entry = _ensure_ns(b.get("namespace", ""))
+    if entry is None:
+        continue
+    bk = b.get("kind", "")
+    if bk == "Job":
+        entry["jobs"] += 1
+    elif bk == "CronJob":
+        entry["cronjobs"] += 1
+
+for s in services:
+    entry = _ensure_ns(((s.get("metadata") or {}).get("namespace") or ""))
+    if entry is not None:
+        entry["service_count"] += 1
+
+for ing in ingresses:
+    entry = _ensure_ns(((ing.get("metadata") or {}).get("namespace") or ""))
+    if entry is None:
+        continue
+    entry["ingress_count"] += 1
+    for rule in ((ing.get("spec") or {}).get("rules") or []):
+        host = str(rule.get("host") or "").strip().lower()
+        if host:
+            entry["ingress_hosts"].add(host)
+
+for v in pvcs:
+    entry = _ensure_ns(((v.get("metadata") or {}).get("namespace") or ""))
+    if entry is None:
+        continue
+    entry["pvc_count"] += 1
+    if (v.get("status") or {}).get("phase") != "Bound":
+        entry["unbound_pvc_count"] += 1
+
+for urow in namespace_usage:
+    entry = _ensure_ns(urow.get("namespace", ""))
+    if entry is None:
+        continue
+    if urow.get("cpu_millicores") is not None:
+        entry["cpu_millicores"] = urow.get("cpu_millicores")
+    if urow.get("memory_bytes") is not None:
+        entry["memory_bytes"] = urow.get("memory_bytes")
+    if urow.get("cpu_percent_of_allocatable") is not None:
+        entry["cpu_percent_of_allocatable"] = urow.get("cpu_percent_of_allocatable")
+    if urow.get("memory_percent_of_allocatable") is not None:
+        entry["memory_percent_of_allocatable"] = urow.get("memory_percent_of_allocatable")
+
+namespace_inventory = []
+for entry in ns_inv_map.values():
+    total_objs = (
+        entry["pod_count"]
+        + entry["deployments"]
+        + entry["statefulsets"]
+        + entry["daemonsets"]
+        + entry["jobs"]
+        + entry["cronjobs"]
+        + entry["service_count"]
+        + entry["ingress_count"]
+        + entry["pvc_count"]
+    )
+    if _is_system_namespace(entry["namespace"]):
+        category = "system"
+    elif total_objs == 0:
+        category = "empty"
+    else:
+        category = "project"
+    if entry["critical_pod_count"] > 0:
+        ns_st = "critical"
+    elif entry["abnormal_pod_count"] > 0 or entry["unready_workloads"] > 0 or entry["unbound_pvc_count"] > 0:
+        ns_st = "warning"
+    elif category == "empty":
+        ns_st = "empty"
+    else:
+        ns_st = "pass"
+    namespace_inventory.append({
+        "namespace": entry["namespace"],
+        "phase": entry["phase"],
+        "category": category,
+        "status": ns_st,
+        "deployments": entry["deployments"],
+        "statefulsets": entry["statefulsets"],
+        "daemonsets": entry["daemonsets"],
+        "jobs": entry["jobs"],
+        "cronjobs": entry["cronjobs"],
+        "unready_workloads": entry["unready_workloads"],
+        "pod_count": entry["pod_count"],
+        "ready_pod_count": entry["ready_pod_count"],
+        "abnormal_pod_count": entry["abnormal_pod_count"],
+        "restart_count": entry["restart_count"],
+        "service_count": entry["service_count"],
+        "ingress_count": entry["ingress_count"],
+        "ingress_hosts": sorted(entry["ingress_hosts"]),
+        "pvc_count": entry["pvc_count"],
+        "unbound_pvc_count": entry["unbound_pvc_count"],
+        "cpu_millicores": entry["cpu_millicores"],
+        "memory_bytes": entry["memory_bytes"],
+        "cpu_percent_of_allocatable": entry["cpu_percent_of_allocatable"],
+        "memory_percent_of_allocatable": entry["memory_percent_of_allocatable"],
+        "has_doops_agent": entry["has_doops_agent"],
+    })
+
+_cat_rank = {"project": 0, "system": 1, "empty": 2}
+_st_rank = {"critical": 0, "warning": 1, "pass": 2, "empty": 3}
+namespace_inventory.sort(
+    key=lambda r: (
+        _cat_rank.get(r["category"], 9),
+        _st_rank.get(r["status"], 9),
+        -(r["cpu_millicores"] or 0),
+        -(r["memory_bytes"] or 0),
+        -(r["pod_count"] or 0),
+        r["namespace"],
+    )
+)
 usage_metrics = []
 if usage_nodes:
     usage_metrics.append({"key": "k8s_node_cpu_millicores", "label": "节点 CPU 合计", "value": sum(n["cpu_millicores"] for n in usage_nodes), "unit": "m", "status": "pass"})
@@ -723,8 +984,10 @@ payload = {
     "batch_inventory": batch_inventory,
     "unready_workloads": unready_wl,
     "node_usage": usage_nodes,
+    "node_inventory": node_inventory,
     "pod_usage": (usage_pods or {}).get("pods", []),
     "namespace_usage": namespace_usage,
+    "namespace_inventory": namespace_inventory,
     "namespace_usage_status": "warning" if usage_err else "pass",
     "node_clock_skew": node_clock_rows,
     "asset_inventory": {

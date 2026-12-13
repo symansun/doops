@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic"
 import { useRef, useState, type ReactNode } from "react"
-import { buildBusinessDeploymentPrompt, buildBusinessWebsitePrompt, buildMachineAssetPrompt } from "@/lib/asset-agent-link"
+import { buildBusinessDeploymentPrompt, buildBusinessWebsitePrompt, buildK8sNamespacePrompt, buildMachineAssetPrompt } from "@/lib/asset-agent-link"
 import { assetRequest } from "@/lib/assets"
 import { ASSET_LEDGER_SECTIONS } from "@/lib/console-views"
 import { fetchTargets, sessionIsAdmin, type Session, type Target } from "@/lib/client"
@@ -177,6 +177,14 @@ export function AssetInventory({
             targets={targets}
             selectedTarget={selectedTarget}
             onOpenTargetK8s={onOpenDirectK8s}
+            onOpenNamespaceK8s={(target, namespace, origin) => onOpenTarget(target, "k8s", namespace, origin)}
+            onAskNamespace={
+              onAskAsset
+                ? (target, clusterName, namespace, systemNames, origin) =>
+                    onAskAsset(target, buildK8sNamespacePrompt(clusterName, namespace, systemNames), origin)
+                : undefined
+            }
+            onOpenInspection={openAutomationRun}
             initialPage={"query" in page ? page : undefined}
             renderTargetAction={renderTargetAction}
           />

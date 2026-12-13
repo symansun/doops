@@ -91,6 +91,11 @@ export function buildMachineAssetPrompt(machine: MachineAssetLike): string {
   return `请巡检主机「${machine.name}」${addrPart}的负载、内存、磁盘、关键进程与系统健康状态：`
 }
 
+export function buildK8sNamespacePrompt(clusterName: string, namespace: string, systemNames: string[] = []): string {
+  const sysPart = systemNames.length > 0 ? `（对应业务：${systemNames.slice(0, 3).join("、")}）` : ""
+  return `请只读排查集群「${clusterName}」下项目命名空间「${namespace}」${sysPart}的工作负载副本、异常或高重启 Pod、近期事件、资源占用与入口服务状态：`
+}
+
 export function formatManifestAttributes(attrs?: Record<string, string>): string {
   if (!attrs) return ""
   const entries = Object.entries(attrs).filter(([, v]) => Boolean(v && v.trim()))

@@ -6,9 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
-## [Unreleased]
+## [0.3.187] — 2026-12-13
 
 ### Added
+
+- **Kubernetes 集群与「命名空间 = 项目」全景台账与实时资源总览**：
+  - 升级内置 `inspect-k8s-cluster` 巡检 Skill，补全集群级 `node_inventory`（含节点内网 IP、角色、Ready/不可调度状态、版本、系统、运行 Pod 数与实时 CPU/内存占用）及全量 `namespace_inventory`（覆盖业务项目、系统底座与空置命名空间，按项目维度汇总 Deployment/StatefulSet/DaemonSet/Job/CronJob、Pod 就绪与异常重启、CPU/内存用量、Service 数、Ingress 域名列表、PVC 绑定状态与专属 Agent 标记）；
+  - 重构「资产台账 → 集群资产」页面，展示集群 5 项核心 KPI、按「业务项目 / 存在异常 / 系统底座 / 空置」分组的项目总览表、自动通过 Ingress 域名匹配业务系统名称、自动通过节点 IP 关联机器台账、自动收敛同集群项目级 Agent，并提供一键「立即巡检刷新」、直达项目明细与 AI 排查入口；
+  - 升级「Kubernetes 实时资源」页，补齐 `Service`、`Ingress`、`PVC` 三类实时资源查询，并将全集群默认首屏升级为按命名空间聚合的「项目总览」视图与下拉项目切换器。
 
 - **通用可安装 `cnb` 插件与 CNB 组织仓库资产自动同步**：
   - 新增独立可安装插件包 `plugins/cnb/`（含 `plugin.yaml`、`SKILL.md`、纯 Python 3 只读发现脚本 `scripts/cnb_sync.py` 与只读 stdio MCP `mcp/server.py`），支持按组织路径（`org_slug`）、CNB Host（默认 `cnb.cool`）、是否含子组织、是否含归档仓库及启停状态配置（`plugin:cnb:org`），通过受管 `opaqueSecret` 凭据（`DOOPS_CRED_FILE_CNB_CREDENTIAL`）零明文分页发现活跃与归档仓库，并支持手动触发与 `monitor_schedules` 定时计划自动触发；
