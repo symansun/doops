@@ -29,6 +29,7 @@ var agentToolHandlers = map[string]func(*Gateway, toolInvocation){
 	"doops_ssh_sftp":               (*Gateway).handleToolSSHSFTP,
 	"doops_ssh_pool_evict":         (*Gateway).handleToolSSHPoolEvict,
 	"doops_database_inventory":     (*Gateway).handleToolDatabaseInventory,
+	"doops_repository_branches":    handleRepositoryBranches,
 	"doops_node_info":              (*Gateway).handleToolNodeInfo,
 	"doops_k8s":                    (*Gateway).handleToolK8s,
 	"doops_terminal":               (*Gateway).handleToolTerminal,

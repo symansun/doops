@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from "react"
 import { assetRequest } from "@/lib/assets"
 import { formatCatalogAssetAddress } from "@/lib/asset-agent-link"
 import { assetKinds } from "@/lib/console-views"
-import type { Target } from "@/lib/client"
+import type { Session, Target } from "@/lib/client"
+import { RepositoryReports } from "./repository-reports"
 import { Badge, Button, DataTable, DataTableColumnHeader, EmptyState, FilterBar, Input, PageHeader, Select, Skeleton, StatusBanner, type ColumnDef } from "./ui"
 
 export type ResourceKind = "database" | "image" | "repository"
@@ -46,6 +47,7 @@ export function resourceAddress(r: CatalogRow) {
 }
 
 export function ResourceCatalogPanel({
+  session,
   kind,
   targets,
   selectedTarget,
@@ -56,6 +58,7 @@ export function ResourceCatalogPanel({
   onOpenCredentials,
   onOpenTargetTool,
 }: {
+  session: Session
   kind: ResourceKind
   targets: Target[]
   selectedTarget?: Target | null
@@ -73,6 +76,7 @@ export function ResourceCatalogPanel({
   const [version, refresh] = useState(0)
   const [draft, edit] = useState<CatalogRow | null>(null)
   const [remove, setRemove] = useState<CatalogRow | null>(null)
+  const [reports, setReports] = useState<CatalogRow | null>(null)
 
   const label = assetKinds[kind]
   const cols = fields[kind]
@@ -213,6 +217,7 @@ export function ResourceCatalogPanel({
                   Git 凭据
                 </Button>
               )}
+              {kind === "repository" && <Button size="sm" variant="outline" onClick={() => setReports(r)}>扫描报告</Button>}
               <Button
                 size="sm"
                 disabled={busy}
@@ -291,6 +296,7 @@ export function ResourceCatalogPanel({
       )}
 
       {error && <StatusBanner tone="error">{error}</StatusBanner>}
+      {reports && <RepositoryReports key={reports.id} session={session} row={reports} onClose={() => setReports(null)} />}
 
       {draft && (
         <form

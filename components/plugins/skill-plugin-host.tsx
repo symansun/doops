@@ -62,6 +62,7 @@ import {
   type SkillPluginView,
 } from "@/lib/plugins/types"
 import { AgentRunOutput } from "@/components/agent-run-output"
+import { RepositoryVersionInput } from "@/components/repository-version-input"
 import { InspectionArtifactViewer } from "@/components/inspection-artifact-viewer"
 import { GpuGovernanceWorkbench } from "@/components/plugins/gpu-workbench-view"
 import { AssetInventoryWorkbench } from "@/components/plugins/asset-inventory-workbench"
@@ -204,6 +205,7 @@ export function SkillPluginHost({
 }) {
   const manifest = plugin.manifest
   const skillSlug = plugin.skill_slug || plugin.id.replace(/^skill\./, "")
+  const versionInput = manifest?.ui.inputs?.find((input) => input.type === "repository_version")
   const isAdmin = sessionIsAdmin(session)
   const onlineTargets = useMemo(() => targets.filter((t) => t.status !== "offline"), [targets])
 
@@ -317,10 +319,11 @@ export function SkillPluginHost({
   }, [session, skillSlug, scopedTarget])
 
   useEffect(() => {
+    if (versionInput) return
     const ctrl = new AbortController()
     void loadLatestRun(ctrl.signal)
     return () => ctrl.abort()
-  }, [loadLatestRun])
+  }, [loadLatestRun, versionInput])
 
   const activeItem = useMemo(() => {
     if (runItems.length === 0) return null
@@ -498,7 +501,7 @@ export function SkillPluginHost({
   // domain workbench with no cached run yet (just like K8s / Database workbenches).
   const autoProbeKey = `${plugin.id}:${scopedTarget?.key ?? targetScope}`
   useEffect(() => {
-    if (!manifest || loadingLatest || running) return
+    if (!manifest || loadingLatest || running || versionInput) return
     const shouldProbe = shouldAutoLiveProbe({
       plugin,
       hasCachedRun: Boolean(latestRun && runItems.length > 0),
@@ -508,7 +511,7 @@ export function SkillPluginHost({
     if (!shouldProbe) return
     autoProbedKeyRef.current = autoProbeKey
     void executePluginRun(undefined, undefined, true)
-  }, [manifest, loadingLatest, running, plugin, latestRun, runItems.length, onlineTargets.length, scopedTarget, autoProbeKey, executePluginRun])
+  }, [manifest, loadingLatest, running, plugin, latestRun, runItems.length, onlineTargets.length, scopedTarget, autoProbeKey, executePluginRun, versionInput])
 
   if (!manifest) {
     return (
@@ -600,7 +603,7 @@ export function SkillPluginHost({
   const tabItems = [
     { id: "workbench" as const, label: "实时工作台" },
     ...(hasOperationsTab ? [{ id: "actions" as const, label: "运维操作" }] : []),
-    { id: "strategy" as const, label: "策略与报告" },
+    ...(!versionInput ? [{ id: "strategy" as const, label: "策略与报告" }] : []),
   ]
   const effectiveTab = activeTab === "actions" && !hasOperationsTab ? "workbench" : activeTab
 
@@ -672,7 +675,7 @@ export function SkillPluginHost({
                   }
                 }}
               >
-                <option value="all_online">全部在线节点 ({onlineTargets.length})</option>
+                <option value="all_online">{versionInput ? "请选择单个目标" : `全部在线节点 (${onlineTargets.length})`}</option>
                 {onlineTargets.map((t) => (
                   <option key={t.key} value={t.key}>
                     {t.key}
@@ -680,7 +683,7 @@ export function SkillPluginHost({
                 ))}
               </Select>
             )}
-            <Button
+            {!versionInput && <Button
               size="sm"
               variant="primary"
               disabled={running || (onlineTargets.length === 0 && !scopedTarget)}
@@ -688,7 +691,7 @@ export function SkillPluginHost({
             >
               <RefreshCw className={`size-3.5 ${running ? "animate-spin" : ""}`} aria-hidden="true" />
               {running ? "采集中…" : activeItem ? "刷新实时状态" : "采集实时状态"}
-            </Button>
+            </Button>}
             {primaryAiPrompt && onOpenAskWithPrompt && (
               <Button
                 size="sm"
@@ -699,7 +702,7 @@ export function SkillPluginHost({
                 AI 分析
               </Button>
             )}
-            {activeItem && (
+            {activeItem && !versionInput && (
               <Button size="sm" variant="ghost" onClick={() => handleExportFormalReport(false)}>
                 <Download className="size-3.5" aria-hidden="true" />
                 导出报告
@@ -740,6 +743,16 @@ export function SkillPluginHost({
 
           {effectiveTab === "workbench" && (
             <div className="space-y-4">
+              {versionInput && (
+                <RepositoryVersionInput
+                  key={`${skillSlug}:${targetScope}`}
+                  session={session}
+                  target={onlineTargets.find((target) => target.key === targetScope)}
+                  skill={skillSlug}
+                  input={versionInput}
+                  onItems={setRunItems}
+                />
+              )}
               {/* Managed Domain Asset Directory FIRST (e.g. DNS Zones / Mail Domains) */}
               {catalogSchemas.length > 0 && (
                 <InlineCatalogManager
@@ -776,7 +789,7 @@ export function SkillPluginHost({
               )}
 
               {/* Primary Live Domain Canvas */}
-              {(loadingLatest || running) && !activeItem ? (
+              {versionInput && !activeItem ? null : (loadingLatest || running) && !activeItem ? (
                 <div className="space-y-4" role="status" aria-live="polite">
                   <Card className="border-primary/30 bg-card">
                     <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">

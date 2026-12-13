@@ -8,6 +8,8 @@
 
 ## 1. 核心定位与架构红线
 
+外部只读报告工作台示例见 [docodesec 交接与复核契约](../../../plugins/docodesec/references/review-policy.md)。系统包按需装配，授权边界沿用独占目标。批次、根因组和问题详情均使用通用 `resource_table`，预览不经过写操作或模型会话。
+
 DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugins）** 架构，使不同运维场景按需装配控制台能力而不破坏平台安全与开放边界：
 
 1. **授权模型不变**：目标授权仍是 `(user, cluster, instance)` 与平台管理员标记 `is_admin`。插件开关只控制控制台 UI 装配与路由可见性，**绝不**演化为按操作/按插件权限门禁。`TestPluginTablesOnlyReadByPluginFiles` 强制阻止授权、RPC、执行和巡检调度路径引用 `platform_plugin_*` 表。
@@ -114,7 +116,8 @@ Core MCP 与外部插件 MCP 使用同一工具协议，但拥有不同的注册
 ### 4.2 `plugin.yaml` 校验红线
 
 - 文件大小 `<= 32 KiB`；`apiVersion: doops.sh/v1alpha1`、`kind: SkillPlugin`；`plugin.id` 省略或严格等于 `skill.<slug>`；文本字段纯文本无控制字符（`name/label/title <= 24` rune、`description <= 200` rune）；图标归一化至 20 项白名单 Lucide 图标（越界回退 `layers`）；`scenarios[]` 必须命中 5 套内置场景 ID。
-- **`ui.inputs[]`（上限 16 项）**：键匹配 `^[A-Z][A-Z0-9_]{0,31}$`；类型严格限定 `number | boolean | select | credential_ref | namespace`，**严禁自由文本 `text` 类型**（直接 `400 invalid_plugin_manifest`）；`namespace` 是结构化标识符（DNS-1123 label，最长 63 字符），只用于收窄 K8s 命名空间，不是自由文本通道。
+- **`ui.inputs[]`（上限 16 项）**：键匹配 `^[A-Z][A-Z0-9_]{0,31}$`；类型严格限定 `number | boolean | select | credential_ref | namespace | repository_version`，**严禁自由文本 `text` 类型**（直接 `400 invalid_plugin_manifest`）；`namespace` 是结构化标识符（DNS-1123 label，最长 63 字符），只用于收窄 K8s 命名空间，不是自由文本通道。
+- **`repository_version`** 仅作单目标、单技能手动任务的唯一必填输入 `REPOSITORY_VERSION`。调用方传入 `{repository_id,branch}`。Gateway 核对目标与目录归属，由目标 Agent 核对 CNB 仓库身份、分页读取分支，在提交时按分支名精确匹配最新提交。仅使用已登记的公开仓库或显式绑定的目标 Git 凭据。受理返回 HTTP 202 和巡检 ID，同进程同目标、技能、分支和版本在执行中重复请求返回 409。脚本通过 `DOOPS_RUN_ID`、`DOOPS_INPUT_REPOSITORY_BRANCH` 和 `DOOPS_INPUT_REPOSITORY_VERSION`（目录 ID 加 `@` 和固定提交）取得绑定。交付须提供 Markdown 与包含 `run_id`、`repository_branch`、`repository_version`、`target`、`delivery_complete: true` 和检查项的 JSON。下载时在详情请求中传 `branch` 和 `version`，失败、错批、截断或摘要失配返回 409。控制台停用自动采集和跨任务最近结果填充。
 - **`ui.presets[]`（上限 8 项）**：`mode` 仅限 `script | agent`；`inputs` 键必须全部已在 `ui.inputs` 声明且值合法；`agent` 模式必须提供非空 `prompt`（`<= 2000` rune）。
 - **`ui.views[]`（上限 8 项）**：支持 `kpi_grid | checks_table | charts | trend_series | artifact_viewer | resource_table | findings_list`；指标键匹配 `^[a-z0-9_.-]{1,96}$`。`resource_table` 须声明合法 `source_key` 与 1..8 列（`text | badge | code | number`），可选绑定已声明的 `row_action_id`；`findings_list` 自动接入平台根因封顶评分引擎与覆盖缺口提示。
 - **`ui.actions[]`（上限 6 项）**：声明就地受控操作面板动作（`mode: check | plan | apply`，绑定 `skill`、可选 `credential_use` 与 `prompt_template`），通过既有受审计 `doops_agent_prompt` 流式返回真实执行证据，绝不绕过 `doagentAllowedTools` 变更白名单。

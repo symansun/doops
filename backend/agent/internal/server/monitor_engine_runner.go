@@ -13,6 +13,7 @@ import (
 )
 
 type monitorRunPlan struct {
+	Accepted          func(monitorRunRecord)
 	ScheduleID        string
 	ScheduleName      string
 	ScheduleCreatedBy string
@@ -233,6 +234,10 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 			if err != nil || !h.skillAllowedForMonitorPlan(ctx, sk, plan) {
 				continue
 			}
+			manifest := decodeStoredSkillUIManifest(sk.UIManifestJSON)
+			if manifest != nil && len(manifest.UI.Inputs) == 1 && manifest.UI.Inputs[0].Type == "repository_version" && plan.Accepted == nil {
+				return monitorRunRecord{}, nil, fmt.Errorf("仓库版本任务必须选择目标、仓库和分支后发起")
+			}
 			drivenSkillSlugs = append(drivenSkillSlugs, sk.Slug)
 			selectedSkills = append(selectedSkills, sk)
 		}
@@ -268,6 +273,17 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 	}.withAuth(plan.Auth))
 	if auditStartErr != nil {
 		log.Printf("[gateway] monitor run audit start failed: run=%s err=%v", runID, auditStartErr)
+		if plan.Accepted != nil {
+			run.Status, run.Summary, run.FinishedAtMs = "failed", "审计不可用，未执行任务", time.Now().UnixMilli()
+			_, persistErr := persistMonitorRunResultsAfterExecution(ctx, h.monitorStore, run, nil, nil, nil)
+			if persistErr != nil {
+				return run, nil, persistErr
+			}
+			return run, nil, auditStartErr
+		}
+	}
+	if plan.Accepted != nil {
+		plan.Accepted(run)
 	}
 
 	var (
@@ -967,6 +983,9 @@ func (h *GatewayHub) runAgentDrivenSkillInspection(
 	item.RawOutput = parsed.Raw
 	item.Checks = parsed.Checks
 	item.Status = parsed.Status
+	if version := inputs[repositoryVersionKey]; version != "" {
+		bindVersionArtifact(&item, version, inputs[repositoryBranchKey])
+	}
 	ingestSkillArtifactSidecars(ctx, h.monitorStore, sk, target, runID, sidecarPayload, &item)
 	ingestSkillCatalogOutputs(ctx, h, auth, sk, target, runID, catalogSyncPayload, &item)
 	return item

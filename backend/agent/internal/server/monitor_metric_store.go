@@ -981,7 +981,7 @@ func (s *GatewayStore) attachMonitorRunItemDiffs(ctx context.Context, run monito
 }
 
 func (s *GatewayStore) buildMonitorRunItemDiff(ctx context.Context, run monitorRunRecord, item monitorRunItemRecord) *monitorRunDiff {
-	if run.StartedAtMs <= 0 {
+	if run.StartedAtMs <= 0 || item.Evidence["repository_version"] != nil {
 		return nil
 	}
 	prev, ok := s.findPreviousMonitorRunItem(ctx, run, item)

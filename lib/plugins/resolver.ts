@@ -333,7 +333,6 @@ export function pluginOwningCatalogKind(kind: CatalogKind): PluginOwnerRef | nul
 
 export function pluginOwningDeploySection(section: DeploySection): PluginOwnerRef | null {
   switch (section) {
-    case "workload":
     case "cicd": {
       const p = PLUGIN_BY_ID.get("doops.delivery")
       return p ? toOwnerRef(p) : null
@@ -432,12 +431,6 @@ export function resolveConsoleNavItems({
     if (entry.needsTarget && !hasTarget) {
       disabled = true
       disabledReason = "请先选择在线 Agent"
-    } else if (
-      kubernetesAvailable === false &&
-      entry.id === "deploy-workload"
-    ) {
-      disabled = true
-      disabledReason = "当前目标不支持 Kubernetes"
     }
     items.push({
       entry,
@@ -517,10 +510,7 @@ export function canNavigateDestination(
     }
   }
   if (options.kubernetesAvailable === false) {
-    if (
-      (dest.view === "console" && dest.tab === "k8s") ||
-      (dest.view === "deploy" && dest.section === "workload")
-    ) {
+    if (dest.view === "console" && dest.tab === "k8s") {
       return { ok: false, reason: "当前目标不支持 Kubernetes", pluginId: owner?.id }
     }
   }

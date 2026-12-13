@@ -56,6 +56,7 @@ var gatewayToolSpecs = []gatewayToolSpec{
 	{name: "doops_cos_sync", visibility: gatewayInternal, publicDenial: "cos_sync_internal", action: constantAction(ActionWrite)},
 	{name: "doops_node_info", visibility: clientCallable, action: constantAction(ActionInfo)},
 	{name: "doops_database_inventory", visibility: clientCallable, action: constantAction(ActionInfo), summary: constantSummary("doops_database_inventory")},
+	{name: "doops_repository_branches", visibility: gatewayInternal, publicDenial: "repository_branches_internal", action: constantAction(ActionRead)},
 	{name: "doops_check_deployment", visibility: clientCallable, action: constantAction(ActionCheck)},
 	{name: "doops_clean_workspace", visibility: clientCallable, action: constantAction(ActionClean)},
 	{name: "doops_agent_upgrade", visibility: clientCallable, action: constantAction(ActionAgentUpgrade), summary: upgradeCommandSummary},

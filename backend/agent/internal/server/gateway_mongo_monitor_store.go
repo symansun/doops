@@ -1156,12 +1156,22 @@ func (s *MongoGatewayStore) ListMonitorRunsFiltered(ctx context.Context, auth To
 	if filter.Status != "" && isAdmin {
 		runFilter = append(runFilter, bson.E{Key: "run.status", Value: filter.Status})
 	}
+	if before := filter.Before; before != nil {
+		runFilter = append(runFilter, bson.E{Key: "$or", Value: bson.A{
+			bson.M{"run.started_at_ms": bson.M{"$lt": before.StartedAtMs}},
+			bson.M{"run.started_at_ms": before.StartedAtMs, "run.id": bson.M{"$lt": before.ID}},
+		}})
+	}
 	if filter.Cluster != "" && filter.Instance != "" {
+		projection := bson.D{{Key: "item.run_id", Value: 1}}
+		if filter.RepositoryID != "" {
+			projection = append(projection, bson.E{Key: "item.evidence_json", Value: 1})
+		}
 		itemCursor, err := runsCol.Find(ctx, bson.D{
 			{Key: "kind", Value: "monitor_run_item"},
 			{Key: "item.cluster", Value: filter.Cluster},
 			{Key: "item.instance", Value: filter.Instance},
-		}, options.Find().SetProjection(bson.D{{Key: "item.run_id", Value: 1}}))
+		}, options.Find().SetProjection(projection))
 		if err != nil {
 			return nil, err
 		}
@@ -1169,7 +1179,19 @@ func (s *MongoGatewayStore) ListMonitorRunsFiltered(ctx context.Context, auth To
 		runIDs := make(bson.A, 0)
 		for itemCursor.Next(ctx) {
 			var doc mongoRunsAggregateDoc
-			if itemCursor.Decode(&doc) == nil && doc.Item.RunID != "" {
+			if err := itemCursor.Decode(&doc); err != nil {
+				_ = itemCursor.Close(ctx)
+				return nil, err
+			}
+			if doc.Item.RunID != "" {
+				if filter.RepositoryID != "" {
+					var evidence struct {
+						RepositoryID string `json:"repository_id"`
+					}
+					if json.Unmarshal([]byte(doc.Item.EvidenceJSON), &evidence) != nil || evidence.RepositoryID != filter.RepositoryID {
+						continue
+					}
+				}
 				if _, seen := idSet[doc.Item.RunID]; !seen {
 					idSet[doc.Item.RunID] = struct{}{}
 					runIDs = append(runIDs, doc.Item.RunID)
@@ -1177,6 +1199,9 @@ func (s *MongoGatewayStore) ListMonitorRunsFiltered(ctx context.Context, auth To
 			}
 		}
 		_ = itemCursor.Close(ctx)
+		if err := itemCursor.Err(); err != nil {
+			return nil, err
+		}
 		if len(runIDs) == 0 {
 			return []monitorRunRecord{}, nil
 		}
@@ -1187,7 +1212,7 @@ func (s *MongoGatewayStore) ListMonitorRunsFiltered(ctx context.Context, auth To
 		{Key: "run.started_at_ms", Value: -1},
 		{Key: "run.id", Value: -1},
 	})
-	if isAdmin {
+	if isAdmin || filter.RepositoryID != "" {
 		findOpts.SetLimit(int64(limit))
 	}
 

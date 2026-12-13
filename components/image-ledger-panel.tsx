@@ -1227,6 +1227,7 @@ export function ImageLedgerPanel({
 
       {subTab === "manual" && (
         <ResourceCatalogPanel
+          session={session}
           embedded
           kind="image"
           targets={targets}

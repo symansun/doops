@@ -109,11 +109,12 @@ var pluginAllowedTargetModes = map[string]bool{
 // identifier, not free text, so operators can scope a run to one namespace
 // without reopening an arbitrary-string input channel.
 var pluginAllowedInputTypes = map[string]bool{
-	"number":         true,
-	"boolean":        true,
-	"select":         true,
-	"credential_ref": true,
-	"namespace":      true,
+	"repository_version": true,
+	"number":             true,
+	"boolean":            true,
+	"select":             true,
+	"credential_ref":     true,
+	"namespace":          true,
 }
 
 var pluginAllowedViewTypes = map[string]bool{
@@ -744,9 +745,16 @@ func normalizeAndValidateSkillPluginManifest(slug string, m SkillPluginManifest)
 		}
 		inp.Type = strings.ToLower(strings.TrimSpace(inp.Type))
 		if !pluginAllowedInputTypes[inp.Type] {
-			return m, &pluginManifestError{Field: prefix + ".type", Reason: fmt.Sprintf("不支持的输入类型 %q（仅支持 number / boolean / select / credential_ref / namespace，禁止自由文本 text）", inp.Type)}
+			return m, &pluginManifestError{Field: prefix + ".type", Reason: fmt.Sprintf("不支持的输入类型 %q（仅支持 number / boolean / select / credential_ref / namespace / repository_version，禁止自由文本 text）", inp.Type)}
+		}
+		if (inp.Key == repositoryVersionKey) != (inp.Type == "repository_version") {
+			return m, &pluginManifestError{Field: prefix, Reason: "REPOSITORY_VERSION 必须使用 repository_version 类型"}
 		}
 		switch inp.Type {
+		case "repository_version":
+			if len(m.UI.Inputs) != 1 || !inp.Required || inp.Default != nil || len(inp.Options) > 0 || inp.Min != nil || inp.Max != nil || inp.Step != nil {
+				return m, &pluginManifestError{Field: prefix, Reason: "仓库版本须为唯一必填输入，不支持默认值或选项"}
+			}
 		case "number":
 			if len(inp.Options) > 0 {
 				return m, &pluginManifestError{Field: prefix + ".options", Reason: "number 类型不允许声明 options"}
@@ -1281,6 +1289,12 @@ func normalizeAndValidateSkillPluginManifest(slug string, m SkillPluginManifest)
 
 func coerceAndValidatePluginInputValue(field string, spec SkillPluginInput, raw any) (any, string, error) {
 	switch spec.Type {
+	case "repository_version":
+		value, ok := raw.(string)
+		if !ok || !repositoryVersionPattern.MatchString(value) {
+			return nil, "", &pluginManifestError{Field: field, Reason: "仓库分支未解析到有效版本，请刷新分支"}
+		}
+		return value, value, nil
 	case "number":
 		var f float64
 		switch v := raw.(type) {

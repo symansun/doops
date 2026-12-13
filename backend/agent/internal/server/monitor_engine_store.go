@@ -597,11 +597,13 @@ func (s *GatewayStore) persistMonitorRunItemArtifact(ctx context.Context, tx *sq
 // ---------------- Queries (Target-Grant Scoped) ----------------
 
 type monitorRunListFilter struct {
-	ScheduleID string
-	Status     string
-	Cluster    string
-	Instance   string
-	Limit      int
+	RepositoryID string
+	Before       *monitorRunRecord
+	ScheduleID   string
+	Status       string
+	Cluster      string
+	Instance     string
+	Limit        int
 }
 
 func (s *GatewayStore) ListMonitorRuns(ctx context.Context, auth TokenAuth, scheduleID, statusFilter string, limit int) ([]monitorRunRecord, error) {
@@ -628,12 +630,23 @@ func (s *GatewayStore) ListMonitorRunsFiltered(ctx context.Context, auth TokenAu
 		where = append(where, "r.status=?")
 		args = append(args, filter.Status)
 	}
+	if before := filter.Before; before != nil {
+		where = append(where, "(r.started_at_ms < ? OR (r.started_at_ms = ? AND r.id < ?))")
+		args = append(args, before.StartedAtMs, before.StartedAtMs, before.ID)
+	}
 	if filter.Cluster != "" && filter.Instance != "" {
+		repositoryClause := ""
+		if filter.RepositoryID != "" {
+			repositoryClause = ` AND json_extract(CASE WHEN json_valid(ti.evidence_json) THEN ti.evidence_json ELSE '{}' END, '$.repository_id')=?`
+		}
 		where = append(where, `EXISTS(
 			SELECT 1 FROM monitor_run_items ti
-			WHERE ti.run_id=r.id AND ti.cluster=? AND ti.instance=?
+			WHERE ti.run_id=r.id AND ti.cluster=? AND ti.instance=?`+repositoryClause+`
 		)`)
 		args = append(args, filter.Cluster, filter.Instance)
+		if filter.RepositoryID != "" {
+			args = append(args, filter.RepositoryID)
+		}
 	}
 	if !isAdmin {
 		where = append(where, `(r.triggered_by=? OR EXISTS(

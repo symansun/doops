@@ -367,7 +367,23 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 
 	switch r.Method {
 	case http.MethodGet:
+		if subPath == "branches" || subPath == "reports" {
+			query := r.URL.Query()
+			target := monitorTargetRef{Cluster: query.Get("cluster"), Instance: query.Get("instance")}
+			if subPath == "reports" {
+				serveRepositoryReports(w, r, h, auth, target, query.Get("repository_id"))
+				return
+			}
+			if result, ok := repositoryBranches(w, r, h, auth, target, query.Get("repository_id"), ""); ok {
+				writeJSONHTTP(w, result)
+			}
+			return
+		}
 		if subPath != "" {
+			if active, ok := h.monitorRunning.Load("version:" + subPath); ok {
+				serveActiveVersionRun(w, r, h, auth, active.(activeVersionRun))
+				return
+			}
 			run, items, err := h.monitorStore.GetMonitorRunDetail(r.Context(), auth, subPath)
 			if err != nil {
 				if errors.Is(err, sql.ErrNoRows) {
@@ -375,6 +391,9 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				writeMonitorHTTPError(w, 503, "monitor_run_unavailable", "无法读取巡检执行明细")
+				return
+			}
+			if serveVersionRun(w, r, h, auth, run, items) {
 				return
 			}
 			writeJSONHTTP(w, map[string]any{
@@ -409,6 +428,9 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 		resp := map[string]any{"runs": runs}
 		if cluster != "" {
 			resp["target_filtered"] = true
+			if q.Get("status") == "running" && q.Get("schedule_id") == "" {
+				resp["active_version_ids"] = activeVersionIDs(h, cluster, instance)
+			}
 		}
 		writeJSONHTTP(w, resp)
 	case http.MethodPost:
@@ -500,6 +522,25 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 				writeMonitorHTTPError(w, 503, "schedule_load_failed", "读取计划失败")
 				return
 			}
+			if !h.monitorStore.UserIsPlatformAdmin(auth.UserID) {
+				visible := false
+				if sched.ScopeMode == "targets" {
+					for _, t := range sched.Targets {
+						if h.monitorStore.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
+							visible = true
+							break
+						}
+					}
+				} else if h.adminStore != nil {
+					if grants, gErr := h.adminStore.ListGrants(auth.UserID); gErr == nil && len(grants) > 0 {
+						visible = true
+					}
+				}
+				if !visible {
+					writeMonitorHTTPError(w, 404, "schedule_not_found", "定时巡检计划不存在")
+					return
+				}
+			}
 			plan.ScheduleID = sched.ID
 			plan.ScheduleName = sched.Name
 			plan.ScheduleCreatedBy = sched.CreatedBy
@@ -567,6 +608,10 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 			if plan.ScopeMode == monitorScopeSSHMachines {
 				resolvedTargets = h.resolveSSHMachineRelayTargets(r.Context(), plan)
 			}
+			branch, ok := resolveVersionInput(w, r, h, plan, req.Inputs, sk)
+			if !ok {
+				return
+			}
 			envInputs, _, errCode, errMsg, status := validatePluginRunInputs(
 				r.Context(), resolvePluginInputCredentialValidator(h), auth, sk, req.Inputs, resolvedTargets, false,
 			)
@@ -575,6 +620,12 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			plan.Inputs = envInputs
+			if branch != "" {
+				plan.Inputs[repositoryBranchKey] = branch
+			}
+		}
+		if startVersionRun(w, r, h, plan) {
+			return
 		}
 
 		run, items, err := h.ExecuteMonitorRun(r.Context(), plan)

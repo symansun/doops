@@ -293,6 +293,8 @@ export interface MonitorSchedulesData {
 export interface MonitorRunDetailData {
   run: MonitorRunRecord
   items: MonitorRunItemRecord[]
+  repository_version?: string
+  repository_branch?: string
 }
 
 export const ASSET_KIND_LABELS: Record<string, string> = {
@@ -500,8 +502,25 @@ export function fetchMonitorRuns(
   return monitorRequest(session, `runs${suffix}`, undefined, signal)
 }
 
-export function fetchMonitorRunDetail(session: Session, runId: string, signal?: AbortSignal): Promise<MonitorRunDetailData> {
-  return monitorRequest<MonitorRunDetailData>(session, `runs/${encodeURIComponent(runId)}`, undefined, signal)
+export function fetchRepositoryBranches(session: Session, target: MonitorTargetRef, repository: string, signal: AbortSignal) {
+  const query = new URLSearchParams({ cluster: target.cluster, instance: target.instance, repository_id: repository })
+  return monitorRequest<{ branches: string[]; default_branch: string }>(session, `runs/branches?${query}`, undefined, signal)
+}
+
+export interface RepositoryTask {
+  id: string
+  version: string
+  branch: string
+}
+
+export function fetchRepositoryReports(session: Session, target: MonitorTargetRef, repository: string, signal: AbortSignal) {
+  const query = new URLSearchParams({ cluster: target.cluster, instance: target.instance, repository_id: repository })
+  return monitorRequest<{ reports: (RepositoryTask & { generated_at: string; batch: string })[] }>(session, `runs/reports?${query}`, undefined, signal)
+}
+
+export function fetchMonitorRunDetail(session: Session, runId: string, signal?: AbortSignal, binding?: RepositoryTask): Promise<MonitorRunDetailData> {
+  const query = binding ? `?${new URLSearchParams({ version: binding.version, branch: binding.branch })}` : ""
+  return monitorRequest<MonitorRunDetailData>(session, `runs/${encodeURIComponent(runId)}${query}`, undefined, signal)
 }
 
 export interface MonitorMetricSeriesPoint {
@@ -559,9 +578,9 @@ export function triggerMonitorRun(
     skills?: string[]
     prompt?: string
     command?: string
-    inputs?: Record<string, string | number | boolean>
+    inputs?: Record<string, string | number | boolean | { repository_id: string; branch: string }>
     thresholds?: MonitorThresholds
   },
-): Promise<{ run: MonitorRunRecord; items: MonitorRunItemRecord[] }> {
+): Promise<MonitorRunDetailData> {
   return monitorRequest(session, "runs", body)
 }

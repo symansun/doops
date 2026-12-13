@@ -147,6 +147,17 @@ const GATEWAY_PHRASES: Record<string, string> = {
 
 // 有中文说明的 lower_snake 类别；其它类别由调用方自己的映射解释，message 按状态码给。
 const CATEGORY_MESSAGES: Record<string, string> = {
+  repository_unavailable: "仓库不存在或不属于当前授权目标",
+  repository_identity: "缺少可核对的 CNB 仓库身份或路径，请检查受管来源",
+  repository_grant: "当前目标没有可用的仓库 Git 读取授权，请联系管理员检查绑定",
+  repository_credential_missing: "仓库未绑定分支读取凭据，请联系管理员在仓库资产中绑定已授权的 Git 凭据",
+  repository_changed: "仓库身份已变化，请重新同步后再选择",
+  branch_agent_unavailable: "目标 Agent 未能查询仓库分支，请检查连接和宿主版本",
+  branch_forbidden: "无权读取仓库分支，请检查该仓库的 Git 凭据、地址和 CNB 只读权限",
+  branch_deleted: "所选分支已删除或没有提交，请刷新分支后重新选择",
+  branches_unavailable: "分支或默认分支读取失败，请检查仓库来源后刷新",
+  report_mismatch: "报告归属或完整性校验失败",
+  delivery_mismatch: "任务未成功、版本不匹配或产物不完整，禁止下载",
   ...CODE_MESSAGES,
   audit_unavailable: "Gateway 审计存储不可用，本次操作未执行，请稍后重试",
   invalid_inventory_request: "资产编号、来源 Agent 或命名空间格式无效，请检查输入",

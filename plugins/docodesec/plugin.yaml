@@ -1,0 +1,92 @@
+apiVersion: doops.sh/v1alpha1
+kind: SkillPlugin
+plugin:
+  id: skill.docodesec
+  name: 代码安全报告
+  description: 选择仓库和分支，核验该分支最新提交的已有授权报告。未接入报告来源时不可用。此插件不执行代码检查或漏洞扫描。
+  category: security
+  icon: shield
+  opt_in: true
+capabilities:
+  target_modes: [kubernetes, docker, linux]
+  requires_skills: [docodesec]
+mcp_server:
+  slug: docodesec
+  name: 代码安全报告只读查询
+  description: 仅支持在已绑定的独占目标中按完整问题 ID 查看脱敏详情和核销条件。
+  transport: stdio
+  command: python3
+  args: [-I, "${SKILL_DIR}/mcp/server.py"]
+  read_tools: [finding_detail, closure_preview]
+  tool_timeout_secs: 10
+ui:
+  inputs:
+    - key: REPOSITORY_VERSION
+      label: 仓库与分支
+      type: repository_version
+      required: true
+  slots:
+    sidebar:
+      enabled: true
+      label: 代码安全报告
+      group: extensions
+      order: 35
+    target_tab:
+      enabled: true
+      label: 代码安全
+      order: 35
+    home_widget:
+      enabled: true
+      title: 代码安全 · 最近已知峰值
+      span: 1
+      metrics:
+        - {key: blocking_open, label: 阻断, unit: 项, aggregate: max}
+        - {key: pending_review, label: 待复核, unit: 项, aggregate: max}
+        - {key: confirmed_open, label: 确认待修, unit: 项, aggregate: max}
+        - {key: secret_open, label: 疑似凭据, unit: 项, aggregate: max}
+  views:
+    - type: resource_table
+      title: 本次报告与覆盖情况
+      source_key: evidence
+      columns:
+        - {key: batch, label: 批次, kind: text}
+        - {key: conclusion, label: 范围与结论, kind: text}
+    - type: checks_table
+      title: 批次与证据范围
+    - type: kpi_grid
+      title: 已知风险与处置 · 各项可重叠
+      items:
+        - {key: blocking_open, label: 阻断, unit: 项, crit_threshold: 1}
+        - {key: pending_review, label: 待复核, unit: 项, warn_threshold: 1}
+        - {key: confirmed_open, label: 确认待修, unit: 项, warn_threshold: 1}
+        - {key: excluded_active, label: 有效排除, unit: 项}
+        - {key: verified_closed, label: 本轮已核销, unit: 项}
+        - {key: secret_open, label: 疑似凭据, unit: 项, crit_threshold: 1}
+        - {key: repo_count, label: 授权仓库, unit: 个}
+    - type: resource_table
+      title: 待处理整改组
+      source_key: findings
+      columns:
+        - {key: root_cause, label: 整改组, kind: code}
+        - {key: title, label: 影响范围, kind: text}
+        - {key: recommendation, label: 建议, kind: text}
+    - type: resource_table
+      title: 问题明细 · 点击查看证据与核销条件
+      source_key: resources
+      columns:
+        - {key: vuln_id, label: 问题 ID, kind: code}
+        - {key: severity_badge, label: 原始级别, kind: badge}
+        - {key: review_status, label: 当前状态, kind: badge}
+        - {key: repo_and_loc, label: 仓库与位置, kind: code}
+        - {key: tech_stack, label: 技术栈, kind: text}
+        - {key: plain_title, label: 问题, kind: text}
+        - {key: fix_action, label: 整改建议, kind: text}
+        - {key: reachability, label: 可达性, kind: text}
+    - type: charts
+      title: 已知风险分布
+    - type: trend_series
+      title: 授权目标 · 已知风险采样趋势
+      metric_keys: [blocking_open, pending_review, confirmed_open, excluded_active, verified_closed, secret_open, repo_count]
+      range: 7d
+    - type: artifact_viewer
+      title: 管理摘要与完整脱敏证据
