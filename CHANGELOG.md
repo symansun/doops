@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.154] — 2026-12-13
+
+### Fixed
+
+- **修复 MongoDB 后端机器台账删除与非管理员更新查询错误集合**：`gateway_mongo_machine_inventory_store.go` 将机器删除与权限校验改为查询 `assets` 集合（`kind: inventory_machine` / `inventory_machine_credential` / `inventory_node_link` / `machine_diagnostic_binding`），解决 `doops machines delete` 在 MongoDB 模式下回读校验失败的问题；同步修正 `deploy-gateway.sh` 支持 `DOOPS_GATEWAY_STORE=mongodb` 预检。
+
 ## [0.3.153] — 2026-12-13
 
 ### Added

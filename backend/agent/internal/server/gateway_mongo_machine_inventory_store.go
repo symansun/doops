@@ -601,15 +601,17 @@ func (s *MongoGatewayStore) PostMachineInventory(ctx context.Context, auth Token
 			if req.Action != "update" || req.Machine == nil {
 				return machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "platform administrator required"}
 			}
-			var existingDoc struct {
-				Cluster  string `bson:"cluster"`
-				Instance string `bson:"instance"`
-			}
-			if getErr := s.Collection("inventory_machines").FindOne(txCtx, bson.D{{Key: "asset_id", Value: strings.TrimSpace(req.Machine.AssetID)}}).Decode(&existingDoc); getErr != nil {
+			var existingDoc mongoInventoryMachineDoc
+			if getErr := s.Collection("assets").FindOne(txCtx, bson.D{
+				{Key: "kind", Value: "inventory_machine"},
+				{Key: "machine.asset_id", Value: strings.TrimSpace(req.Machine.AssetID)},
+			}).Decode(&existingDoc); getErr != nil {
 				return machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "target grant required to edit machine"}
 			}
-			allowedExisting, grantErr := s.userHasGrantInContext(txCtx, auth.UserID, existingDoc.Cluster, existingDoc.Instance)
-			if grantErr != nil || !allowedExisting || existingDoc.Cluster == "" || existingDoc.Instance == "" {
+			existingCluster := strings.TrimSpace(existingDoc.Machine.Cluster)
+			existingInstance := strings.TrimSpace(existingDoc.Machine.Instance)
+			allowedExisting, grantErr := s.userHasGrantInContext(txCtx, auth.UserID, existingCluster, existingInstance)
+			if grantErr != nil || !allowedExisting || existingCluster == "" || existingInstance == "" {
 				return machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "target grant required to edit machine"}
 			}
 			nextCluster := strings.TrimSpace(req.Machine.Cluster)
@@ -627,11 +629,25 @@ func (s *MongoGatewayStore) PostMachineInventory(ctx context.Context, auth Token
 			if normErr != nil {
 				return normErr
 			}
+			assets := s.Collection("assets")
 			deleted := make([]string, 0, len(ids))
 			for _, id := range ids {
-				_, _ = s.Collection("inventory_machine_credentials").DeleteMany(txCtx, bson.D{{Key: "asset_id", Value: id}})
-				_, _ = s.Collection("inventory_node_links").DeleteMany(txCtx, bson.D{{Key: "machine_id", Value: id}})
-				delRes, delErr := s.Collection("inventory_machines").DeleteOne(txCtx, bson.D{{Key: "asset_id", Value: id}})
+				_, _ = assets.DeleteMany(txCtx, bson.D{
+					{Key: "kind", Value: "inventory_machine_credential"},
+					{Key: "binding.asset_id", Value: id},
+				})
+				_, _ = assets.DeleteMany(txCtx, bson.D{
+					{Key: "kind", Value: "inventory_node_link"},
+					{Key: "link.machine_id", Value: id},
+				})
+				_, _ = assets.DeleteMany(txCtx, bson.D{
+					{Key: "kind", Value: "machine_diagnostic_binding"},
+					{Key: "binding.asset_id", Value: id},
+				})
+				delRes, delErr := assets.DeleteOne(txCtx, bson.D{
+					{Key: "kind", Value: "inventory_machine"},
+					{Key: "machine.asset_id", Value: id},
+				})
 				if delErr != nil {
 					return delErr
 				}
