@@ -14,13 +14,14 @@ import (
 )
 
 type inventoryBusinessWebsite struct {
-	Name        string `json:"name" bson:"name"`
-	Environment string `json:"environment,omitempty" bson:"environment,omitempty"`
-	Scheme      string `json:"scheme" bson:"scheme"`
-	Domain      string `json:"domain" bson:"domain"`
-	Path        string `json:"path" bson:"path"`
-	Cluster     string `json:"cluster,omitempty" bson:"cluster,omitempty"`
-	Instance    string `json:"instance,omitempty" bson:"instance,omitempty"`
+	Name        string   `json:"name" bson:"name"`
+	Environment string   `json:"environment,omitempty" bson:"environment,omitempty"`
+	Scheme      string   `json:"scheme" bson:"scheme"`
+	Domain      string   `json:"domain" bson:"domain"`
+	Path        string   `json:"path" bson:"path"`
+	Cluster     string   `json:"cluster,omitempty" bson:"cluster,omitempty"`
+	Instance    string   `json:"instance,omitempty" bson:"instance,omitempty"`
+	Tags        []string `json:"tags,omitempty" bson:"tags,omitempty"`
 }
 
 type inventoryBusinessDeployment struct {
@@ -63,6 +64,15 @@ func decodeBusinessWebsitesJSON(raw string) []inventoryBusinessWebsite {
 		}
 		w.Cluster = strings.TrimSpace(w.Cluster)
 		w.Instance = strings.TrimSpace(w.Instance)
+		if len(w.Tags) > 0 {
+			if normTags, err := normalizeMachineTags(w.Tags); err == nil {
+				w.Tags = normTags
+			} else {
+				w.Tags = nil
+			}
+		} else {
+			w.Tags = nil
+		}
 		clean = append(clean, w)
 	}
 	return clean
@@ -227,6 +237,20 @@ func (in *businessSystemInput) validateAndNormalize() error {
 		}
 		if w.Cluster != "" && (!inventoryKeyPattern.MatchString(w.Cluster) || !inventoryKeyPattern.MatchString(w.Instance) || !inventoryMetadata(w.Cluster) || !inventoryMetadata(w.Instance)) {
 			return machineBadRequest("invalid_website", "归属 Agent 目标标识无效")
+		}
+		if len(w.Tags) > 0 {
+			cleanTags, tagErr := normalizeMachineTags(w.Tags)
+			if tagErr != nil {
+				return tagErr
+			}
+			for _, t := range cleanTags {
+				if credentialScalarContainsInlineMaterial(t) {
+					return machineBadRequest("invalid_tags", "网站标签不得包含凭据内容")
+				}
+			}
+			w.Tags = cleanTags
+		} else {
+			w.Tags = nil
 		}
 		key := websiteCanonicalIdentity(w)
 		if seenSites[key] {

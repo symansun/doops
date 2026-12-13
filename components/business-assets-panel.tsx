@@ -47,6 +47,7 @@ export type BusinessWebsite = {
   path: string
   cluster?: string
   instance?: string
+  tags?: string[]
 }
 
 export type BusinessSystem = {
@@ -178,6 +179,30 @@ function isSystemInactive(system: BusinessSystem): boolean {
   return Boolean(primary && isClosedWebsiteEnv(primary.environment))
 }
 
+function collectSystemTags(system: BusinessSystem): string[] {
+  const seen = new Set<string>()
+  for (const w of system.websites ?? []) {
+    for (const raw of w.tags ?? []) {
+      const t = raw.trim()
+      if (t) seen.add(t)
+    }
+  }
+  return [...seen].sort((a, b) => a.localeCompare(b, "zh-CN"))
+}
+
+function parseWebsiteTagsInput(raw: string): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const part of raw.split(/[,，\s]+/)) {
+    const t = part.trim()
+    if (t && !seen.has(t.toLowerCase())) {
+      seen.add(t.toLowerCase())
+      out.push(t)
+    }
+  }
+  return out
+}
+
 function renderDnsSummary(p?: WebProbeInfo): {
   label: string
   sub: string
@@ -236,6 +261,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
     "all" | "ok" | "abnormal" | "traffic_abnormal" | "slow" | "cert" | "dns_issue" | "unprobed" | "closed"
   >("all")
   const [exposureFilter, setExposureFilter] = useState<"all" | "public" | "internal">("all")
+  const [tagFilter, setTagFilter] = useState("all")
   const [trafficFilter, setTrafficFilter] = useState<"all" | "high" | "active" | "zero">("all")
   const [ownerFilter, setOwnerFilter] = useState("all")
   const [sortBy, setSortBy] = useState<"status" | "pv_desc" | "latency_desc" | "cert_asc" | "name">("status")
@@ -410,7 +436,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
           name: system.name,
           owner: system.owner,
           active: nextActive,
-          deployments: system.deployments,
+          deployments: system.deployments.map(({ verified_at: _verifiedAt, ...rest }) => rest),
           websites: system.websites ?? [],
         },
         expected_revision: system.revision,
@@ -451,6 +477,25 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
       counts.set(label, (counts.get(label) ?? 0) + 1)
     }
     return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "zh-CN"))
+  }, [systems])
+
+  const { availableTags, untaggedCount } = useMemo(() => {
+    const counts = new Map<string, number>()
+    let untagged = 0
+    for (const s of systems ?? []) {
+      const tags = collectSystemTags(s)
+      if (!tags.length) {
+        untagged++
+        continue
+      }
+      for (const tag of tags) {
+        counts.set(tag, (counts.get(tag) ?? 0) + 1)
+      }
+    }
+    return {
+      availableTags: [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "zh-CN")),
+      untaggedCount: untagged,
+    }
   }, [systems])
 
   const summary = useMemo(() => {
@@ -525,6 +570,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
     lifecycleFilter !== "all" ||
     healthFilter !== "all" ||
     exposureFilter !== "all" ||
+    tagFilter !== "all" ||
     trafficFilter !== "all" ||
     ownerFilter !== "all"
 
@@ -533,6 +579,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
     setLifecycleFilter("all")
     setHealthFilter("all")
     setExposureFilter("all")
+    setTagFilter("all")
     setTrafficFilter("all")
     setOwnerFilter("all")
     setSortBy("status")
@@ -563,6 +610,10 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
       if (exposureFilter === "public" && !websites.some((w) => isPublicWebsiteEnv(w.environment))) return false
       if (exposureFilter === "internal" && !websites.some((w) => !isPublicWebsiteEnv(w.environment))) return false
 
+      const systemTags = collectSystemTags(s)
+      if (tagFilter === "__untagged__" && systemTags.length > 0) return false
+      if (tagFilter !== "all" && tagFilter !== "__untagged__" && !systemTags.includes(tagFilter)) return false
+
       if (trafficFilter === "high" && (probe?.todayPv ?? 0) < 1000) return false
       if (trafficFilter === "active" && (probe?.todayPv ?? 0) <= 0) return false
       if (trafficFilter === "zero" && (probe?.todayPv ?? 0) > 0) return false
@@ -573,6 +624,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
         s.name,
         ownerLabel,
         closed ? "已停用" : "在用",
+        ...systemTags,
         probe?.dnsInternal ?? "",
         probe?.dnsPublic ?? "",
         probe?.dnsCname ?? "",
@@ -605,7 +657,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
       const rank = (p?: WebProbeInfo) => (!p ? 3 : p.status === "critical" ? 0 : p.status === "warning" ? 1 : 2)
       return rank(pa) - rank(pb) || (pb?.todayPv ?? -1) - (pa?.todayPv ?? -1) || a.name.localeCompare(b.name, "zh-CN")
     })
-  }, [systems, ownerFilter, lifecycleFilter, healthFilter, exposureFilter, trafficFilter, sortBy, term, probeByUrl])
+  }, [systems, ownerFilter, lifecycleFilter, healthFilter, exposureFilter, tagFilter, trafficFilter, sortBy, term, probeByUrl])
 
   return (
     <section aria-label="业务系统与网站资产" className="min-w-0 space-y-4">
@@ -735,7 +787,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
               scale="sm"
               className="w-full sm:w-56"
               aria-label="搜索业务系统与网站"
-              placeholder="搜索名称、域名、DNS、部门"
+              placeholder="搜索名称、域名、标签、DNS、部门"
               value={query}
               onChange={(ev) => setQuery(ev.target.value)}
             />
@@ -765,6 +817,22 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
               <option value="public">外网可见 ({summary.publicSites})</option>
               <option value="internal">仅内网 ({summary.internalSites})</option>
             </Select>
+            {availableTags.length > 0 && (
+              <Select
+                scale="sm"
+                aria-label="按网站标签筛选"
+                value={tagFilter}
+                onChange={(ev) => setTagFilter(ev.target.value)}
+              >
+                <option value="all">全部标签 ({availableTags.length})</option>
+                {availableTags.map(([tag, cnt]) => (
+                  <option key={tag} value={tag}>
+                    {tag} ({cnt})
+                  </option>
+                ))}
+                {untaggedCount > 0 && <option value="__untagged__">未打标签 ({untaggedCount})</option>}
+              </Select>
+            )}
             <Select
               scale="sm"
               aria-label="按访问流量筛选"
@@ -808,6 +876,38 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
             )}
           </FilterBar>
 
+          {availableTags.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5" aria-label="网站标签快捷筛选">
+              <span className="text-xs text-muted-foreground">标签：</span>
+              <Button
+                size="sm"
+                variant={tagFilter === "all" ? "primary" : "ghost"}
+                onClick={() => setTagFilter("all")}
+              >
+                全部 ({summary.totalSystems})
+              </Button>
+              {availableTags.map(([tag, cnt]) => (
+                <Button
+                  key={tag}
+                  size="sm"
+                  variant={tagFilter === tag ? "primary" : "outline"}
+                  onClick={() => setTagFilter(tagFilter === tag ? "all" : tag)}
+                >
+                  {tag} ({cnt})
+                </Button>
+              ))}
+              {untaggedCount > 0 && (
+                <Button
+                  size="sm"
+                  variant={tagFilter === "__untagged__" ? "primary" : "ghost"}
+                  onClick={() => setTagFilter(tagFilter === "__untagged__" ? "all" : "__untagged__")}
+                >
+                  未打标签 ({untaggedCount})
+                </Button>
+              )}
+            </div>
+          )}
+
           {filtered.length ? (
             <Table>
               <TableHeader>
@@ -847,11 +947,12 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                         .join("\n")
                     : "尚未执行 DNS 解析核对"
                   const ownerLabel = formatOwnerLabel(s.owner)
+                  const systemTags = collectSystemTags(s)
                   return (
                     <TableRow key={s.asset_id}>
                       <TableCell>
                         <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 font-medium text-foreground">
+                          <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
                             <span className="truncate">{s.name}</span>
                             {websites.length > 1 && <Badge variant="outline">+{websites.length - 1}</Badge>}
                           </div>
@@ -866,6 +967,15 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                             </a>
                           ) : (
                             <span className="text-xs text-muted-foreground">未登记网站入口</span>
+                          )}
+                          {systemTags.length > 0 && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1">
+                              {systemTags.map((tag) => (
+                                <Badge key={tag} variant="default">
+                                  {tag}
+                                </Badge>
+                              ))}
+                            </div>
                           )}
                         </div>
                       </TableCell>
@@ -1053,9 +1163,16 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                           <TableCell className="text-xs">
                             <div className="font-medium text-foreground">{w.name}</div>
                             <div className="font-mono text-muted-foreground">{url}</div>
-                            <Badge variant={isPublicWebsiteEnv(w.environment) ? "primary" : "outline"}>
-                              {w.environment?.trim() ? w.environment.trim() : isPublicWebsiteEnv(w.environment) ? "外网可见" : "仅内网"}
-                            </Badge>
+                            <div className="mt-1 flex flex-wrap items-center gap-1">
+                              <Badge variant={isPublicWebsiteEnv(w.environment) ? "primary" : "outline"}>
+                                {w.environment?.trim() ? w.environment.trim() : isPublicWebsiteEnv(w.environment) ? "外网可见" : "仅内网"}
+                              </Badge>
+                              {(w.tags ?? []).map((tag) => (
+                                <Badge key={tag} variant="default">
+                                  {tag}
+                                </Badge>
+                              ))}
+                            </div>
                           </TableCell>
                           <TableCell className="text-xs">
                             {p ? (
@@ -1249,6 +1366,7 @@ function SystemForm({
       const binding = field(`site-source-${id}`)
       const [cluster, instance] = binding ? (JSON.parse(binding) as [string, string]) : ["", ""]
       const scheme = field(`site-scheme-${id}`) === "http" ? "http" : "https"
+      const tags = parseWebsiteTagsInput(field(`site-tags-${id}`))
       return {
         name: field(`site-name-${id}`),
         environment: field(`site-env-${id}`),
@@ -1257,6 +1375,7 @@ function SystemForm({
         path: normalizeSitePath(field(`site-path-${id}`)),
         cluster,
         instance,
+        ...(tags.length ? { tags } : {}),
       }
     })
 
@@ -1377,6 +1496,15 @@ function SystemForm({
               <label>
                 路径
                 <Input name={`site-path-${id}`} maxLength={253} placeholder="/" defaultValue={w.path || "/"} />
+              </label>
+              <label className="sm:col-span-3">
+                标签（可选，逗号或空格分隔）
+                <Input
+                  name={`site-tags-${id}`}
+                  maxLength={256}
+                  placeholder="例如 官网, 反代"
+                  defaultValue={(w.tags ?? []).join(", ")}
+                />
               </label>
               <label className="sm:col-span-2">
                 绑定 Agent（可选）

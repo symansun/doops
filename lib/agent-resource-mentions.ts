@@ -71,6 +71,7 @@ export interface BusinessWebsiteLike {
   path?: string
   cluster?: string
   instance?: string
+  tags?: string[]
 }
 
 export interface BusinessSystemLike {

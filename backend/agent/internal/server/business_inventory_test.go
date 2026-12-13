@@ -172,9 +172,9 @@ func TestBusinessInventoryWebsitesAndDeleteHTTP(t *testing.T) {
 		Owner:   "platform",
 		Active:  &active,
 		Websites: []inventoryBusinessWebsite{
-			{Name: "Permitted", Environment: "prod", Scheme: "https", Domain: "Permitted.Example.COM", Path: "/app", Cluster: "east", Instance: "a"},
+			{Name: "Permitted", Environment: "prod", Scheme: "https", Domain: "Permitted.Example.COM", Path: "/app", Cluster: "east", Instance: "a", Tags: []string{"反代", "官网", "官网"}},
 			{Name: "Restricted", Environment: "prod", Scheme: "https", Domain: "secret.example.com", Path: "/", Cluster: "east", Instance: "b"},
-			{Name: "Unbound", Environment: "prod", Scheme: "https", Domain: "unbound.example.com", Path: "/"},
+			{Name: "Unbound", Environment: "prod", Scheme: "https", Domain: "unbound.example.com", Path: "/", Tags: []string{"官网"}},
 		},
 	}
 	createReq, _ := json.Marshal(businessInventoryRequest{Action: "create", System: &sys})
@@ -186,6 +186,7 @@ func TestBusinessInventoryWebsitesAndDeleteHTTP(t *testing.T) {
 		{Name: "Dup", Scheme: "https", Domain: "permitted.example.com", Path: "/app", Cluster: "east", Instance: "a"},
 		{Name: "BadPath", Scheme: "https", Domain: "bad.example.com", Path: "no-leading-slash"},
 		{Name: "BadHost", Scheme: "https", Domain: "https://user:pass@bad.example.com", Path: "/"},
+		{Name: "BadTag", Scheme: "https", Domain: "badtag.example.com", Path: "/", Tags: []string{"bad tag with spaces"}},
 		{Name: "MissingTarget", Scheme: "https", Domain: "missing.example.com", Path: "/", Cluster: "east", Instance: "absent"},
 	} {
 		invalid := sys
@@ -198,6 +199,12 @@ func TestBusinessInventoryWebsitesAndDeleteHTTP(t *testing.T) {
 	adminRows := get(f.admin)
 	if len(adminRows) != 1 || len(adminRows[0].Websites) != 3 || adminRows[0].Websites[0].Domain != "permitted.example.com" {
 		t.Fatalf("admin websites = %+v", adminRows)
+	}
+	if got := strings.Join(adminRows[0].Websites[0].Tags, ","); got != "反代,官网" {
+		t.Fatalf("expected deduplicated sorted website tags, got %q", got)
+	}
+	if len(adminRows[0].Websites[1].Tags) != 0 {
+		t.Fatalf("expected omitted website tags to stay empty, got %+v", adminRows[0].Websites[1].Tags)
 	}
 	opRows := get(op)
 	if len(opRows) != 1 || opRows[0].AssetID != "SYS-WEB" || len(opRows[0].Websites) != 1 || opRows[0].Websites[0].Domain != "permitted.example.com" {
