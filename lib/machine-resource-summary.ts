@@ -72,6 +72,100 @@ export function isSSHCollectedSnapshot(snapshot: Pick<MonitorResourceSnapshot, "
   return method === "ssh" || method.startsWith("ssh_") || method === "tcp_reachability_probe"
 }
 
+export type MachineHealthBucket = "healthy" | "warning" | "critical" | "unsampled"
+
+export interface MachineHealthStatus {
+  bucket: MachineHealthBucket
+  label: string
+  variant: "success" | "warning" | "danger" | "outline"
+}
+
+export function classifyMachineHealth(snapshot: MonitorResourceSnapshot | null | undefined): MachineHealthStatus {
+  if (!snapshot) {
+    return { bucket: "unsampled", label: "待采集", variant: "outline" }
+  }
+  const cpu = snapshot.cpu_percent ?? null
+  const mem = snapshot.memory_percent ?? null
+  const disk = snapshot.disk_percent ?? null
+  if (!snapshot.online || snapshot.status === "offline") {
+    return { bucket: "critical", label: "离线", variant: "danger" }
+  }
+  if (
+    snapshot.status === "critical" ||
+    snapshot.status === "error" ||
+    (cpu != null && cpu >= 90) ||
+    (mem != null && mem >= 90) ||
+    (disk != null && disk >= 90)
+  ) {
+    return { bucket: "critical", label: "异常", variant: "danger" }
+  }
+  if (
+    snapshot.status === "warning" ||
+    snapshot.stale ||
+    (cpu != null && cpu >= 80) ||
+    (mem != null && mem >= 80) ||
+    (disk != null && disk >= 80)
+  ) {
+    return { bucket: "warning", label: snapshot.stale ? "数据陈旧" : "告警", variant: "warning" }
+  }
+  return { bucket: "healthy", label: "正常", variant: "success" }
+}
+
+function formatProcessEntry(entry: unknown): string {
+  if (typeof entry === "string") {
+    return entry.trim()
+  }
+  if (!entry || typeof entry !== "object") return ""
+  const rec = entry as Record<string, unknown>
+  const name = String(rec.name ?? rec.comm ?? rec.process ?? rec.command ?? rec.cmd ?? "").trim()
+  if (!name) return ""
+  const cpu = typeof rec.cpu_percent === "number" ? rec.cpu_percent : typeof rec.cpu === "number" ? rec.cpu : null
+  const mem = typeof rec.mem_percent === "number" ? rec.mem_percent : typeof rec.memory_percent === "number" ? rec.memory_percent : null
+  if (cpu != null && Number.isFinite(cpu) && cpu >= 1) {
+    return `${name} (${cpu.toFixed(0)}%)`
+  }
+  if (mem != null && Number.isFinite(mem) && mem >= 1) {
+    return `${name} (${mem.toFixed(0)}%)`
+  }
+  return name
+}
+
+export function extractTopProcesses(snapshot: MonitorResourceSnapshot | null | undefined, max = 3): string[] {
+  const details = snapshot?.details
+  if (!details || typeof details !== "object") return []
+  const candidates = [
+    details.top_processes,
+    details.top_cpu_processes,
+    details.top_mem_processes,
+    details.processes,
+    details.main_processes,
+  ]
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const list of candidates) {
+    if (!Array.isArray(list)) continue
+    for (const item of list) {
+      const formatted = formatProcessEntry(item)
+      if (!formatted || seen.has(formatted)) continue
+      seen.add(formatted)
+      out.push(formatted)
+      if (out.length >= max) return out
+    }
+  }
+  return out
+}
+
+export function formatGiBUsage(usedBytes?: number | null, totalBytes?: number | null): string {
+  const gib = 1024 ** 3
+  if (usedBytes != null && totalBytes != null && totalBytes > 0) {
+    return `${(usedBytes / gib).toFixed(1)}/${(totalBytes / gib).toFixed(0)}G`
+  }
+  if (totalBytes != null && totalBytes > 0) {
+    return `${(totalBytes / gib).toFixed(0)}G`
+  }
+  return ""
+}
+
 /**
  * Classifies whether a monitor resource snapshot represents a real machine (physical/VM host
  * collected via managed SSH or TCP reachability probe, or registered vm/physical host) vs.

@@ -1,26 +1,35 @@
 "use client"
 
-import { useEffect, useState, type FormEvent } from "react"
+import { useEffect, useMemo, useState, type FormEvent } from "react"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import { assetRequest } from "@/lib/assets"
 import { Badge, Button, Card, Checkbox, EmptyState, FilterBar, Input, PageHeader, SegmentedControl, Select, Skeleton, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
 import { MachineDiagnosticPanel } from "./machine-diagnostic-panel"
-import { inspectionKey } from "@/lib/machine-inspection"
-import { formatMachineCreatedDate, formatMachineCreatedDetail, resolveMachineCreatedAtPayload, toMachineDateInput } from "@/lib/machine-created-at"
+import { formatMachineCreatedDetail, resolveMachineCreatedAtPayload, toMachineDateInput } from "@/lib/machine-created-at"
 import {
   DEFAULT_MACHINE_PAGE_SIZE,
   MACHINE_PAGE_SIZE_OPTIONS,
   paginateItems,
   visiblePageNumbers,
 } from "@/lib/machine-pagination"
-import { useMachineInspections } from "./use-machine-inspections"
 import { MachineCsvImport } from "./machine-csv-import"
 import { MachineCredentialBindModal } from "./machine-credential-bind-modal"
 import { MachineSSHInspectModal } from "./machine-ssh-inspect-modal"
 import { MachineSSHTerminalModal } from "./machine-ssh-terminal-modal"
 import { MachineSFTPBrowserModal } from "./machine-sftp-browser-modal"
-import { canOpenMachineSSH } from "@/lib/machine-ssh"
-import type { MonitorRunRecord } from "@/lib/monitor-engine"
+import { canOpenMachineSSH, canShowMachineSSHActions } from "@/lib/machine-ssh"
+import { triggerMonitorRun, type MonitorResourceSnapshot, type MonitorRunRecord } from "@/lib/monitor-engine"
+import {
+  buildUnifiedMachineRows,
+  classifyMachineHealth,
+  extractTopProcesses,
+  formatGiBUsage,
+  summarizeMachineResources,
+  type MachineHealthBucket,
+  type UnifiedMachineRow,
+} from "@/lib/machine-resource-summary"
+import { useMonitorOverview } from "@/lib/use-monitor-overview"
+import { BUILTIN_L2_MANIFESTS, builtinSkillSlugFromManifest } from "@/lib/plugins/types"
 import type { MachinePage, RenderAssetTargetAction } from "./asset-inventory"
 import { AssetNodeLinks } from "./asset-node-links"
 
@@ -63,7 +72,7 @@ type MachineSSHVerifyResult = {
   os?: string
   duration_ms: number
 }
-type AgentFilter = "all" | "online" | "offline"
+type MachineStatusFilter = "all" | MachineHealthBucket
 type PanelProps = {
   session: Session
   targets: Target[]
@@ -76,16 +85,31 @@ type PanelProps = {
 type Screen = { page: "list" | "create" | "csv" | "text" } | { page: "detail" | "edit"; id: string }
 const kindLabel = { physical: "物理机", vm: "虚拟机" }
 const kindOptions = [{ value: "all", label: "全部" }, { value: "physical", label: "物理机" }, { value: "vm", label: "虚拟机" }] as const
-const agentFilterOptions = [
+const statusFilterOptions: readonly { value: MachineStatusFilter; label: string }[] = [
   { value: "all", label: "全部状态" },
-  { value: "online", label: "Agent 在线" },
-  { value: "offline", label: "Agent 离线" },
-] as const
+  { value: "healthy", label: "正常" },
+  { value: "warning", label: "告警" },
+  { value: "critical", label: "异常/离线" },
+  { value: "unsampled", label: "待采集" },
+]
+const DEFAULT_HOST_INSPECT_SKILL = (() => {
+  const hostManifest = BUILTIN_L2_MANIFESTS.find(
+    (m) => !m.plugin.opt_in && (m.capabilities?.target_modes ?? []).includes("linux") && builtinSkillSlugFromManifest(m).endsWith("-host"),
+  )
+  return hostManifest ? builtinSkillSlugFromManifest(hostManifest) : ""
+})()
 const capacities = [
   { key: "cpu_count", label: "CPU 数", unit: "核" },
   { key: "memory_gib", label: "内存", unit: "GiB" },
   { key: "disk_gib", label: "磁盘", unit: "GiB" },
 ] as const
+
+function metricToneClass(pct: number | null | undefined): string {
+  if (pct == null || !Number.isFinite(pct)) return "text-muted-foreground"
+  if (pct >= 90) return "font-semibold text-destructive"
+  if (pct >= 80) return "font-medium text-warning"
+  return "font-medium text-foreground"
+}
 
 function bindingKey({ cluster, instance }: Pick<Machine, "cluster" | "instance">) {
   return cluster && instance ? JSON.stringify([cluster, instance]) : ""
@@ -109,7 +133,8 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
   const [screen, setScreen] = useState<Screen>(initialPage ? { page: "detail", id: initialPage.machineId } : { page: "list" })
   const [nodesOpen, setNodesOpen] = useState(initialPage?.nodesOpen ?? false)
   const [kind, setKind] = useState<Machine["kind"] | "all">(initialPage?.kind ?? "all")
-  const [agentFilter, setAgentFilter] = useState<AgentFilter>("all")
+  const [statusFilter, setStatusFilter] = useState<MachineStatusFilter>("all")
+  const [inspectingId, setInspectingId] = useState<string | null>(null)
   const [selectedTags, setSelectedTags] = useState<string[]>(initialPage?.tags ?? [])
   const [query, setQuery] = useState(initialPage?.query ?? "")
   const [selectedIds, setSelectedIds] = useState<string[]>([])
@@ -125,10 +150,22 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
   const [page, setPage] = useState<number>(initialPage?.page ?? 1)
   const [pageSize, setPageSize] = useState<number>(initialPage?.pageSize ?? DEFAULT_MACHINE_PAGE_SIZE)
 
+  const monitorOverview = useMonitorOverview(session, { range: "1h" })
+  const snapshotByAssetId = useMemo(() => {
+    const map = new Map<string, UnifiedMachineRow>()
+    if (!machines?.length) return map
+    const breakdown = summarizeMachineResources(monitorOverview.data?.resources ?? [], machines)
+    for (const row of buildUnifiedMachineRows(breakdown.machineSnapshots, machines)) {
+      if (row.assetId) map.set(row.assetId, row)
+    }
+    return map
+  }, [machines, monitorOverview.data?.resources])
+
   function refresh() {
     setMachines(null)
     setReadError("")
     setVersion((value) => value + 1)
+    monitorOverview.refresh()
   }
   useEffect(() => {
     let active = true
@@ -158,20 +195,39 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
   const term = query.trim().toLowerCase()
   const filtered = screen.page === "list" ? machines?.filter((m) => {
     if (kind !== "all" && m.kind !== kind) return false
-    if (agentFilter !== "all") {
-      const bound = Boolean(bindingKey(m))
-      const isOnline = bound && online.has(bindingKey(m))
-      if (agentFilter === "online" && !isOnline) return false
-      if (agentFilter === "offline" && (!bound || isOnline)) return false
+    if (statusFilter !== "all") {
+      const health = classifyMachineHealth(snapshotByAssetId.get(m.asset_id)?.snapshot)
+      if (health.bucket !== statusFilter) return false
     }
     if (!selectedTags.every(tag => m.tags?.includes(tag))) return false
     return [...(m.tags ?? []), m.asset_id, m.name, m.address, m.cluster && `${m.cluster}/${m.instance}`].some((field) => field?.toLowerCase().includes(term))
   }) ?? [] : []
   const paged = paginateItems(filtered, page, pageSize)
-  const inspection = useMachineInspections(machines, screen.page === "list" ? paged.items : [])
 
-  function inspect(rows: Machine[]) {
-    void inspection.inspect(rows, m => online.has(bindingKey(m)))
+  async function inspectSingleMachine(m: Machine) {
+    if (inspectingId) return
+    const sshGate = canShowMachineSSHActions(m)
+    if (!sshGate.ok) {
+      setCredError(`${m.name} 暂无法巡检：${sshGate.reason}`)
+      return
+    }
+    setInspectingId(m.asset_id)
+    setCredError("")
+    setCredNotice("")
+    try {
+      const res = await triggerMonitorRun(session, {
+        scope_mode: "ssh_machines",
+        machine_ids: [m.asset_id],
+        ...(DEFAULT_HOST_INSPECT_SKILL ? { skills: [DEFAULT_HOST_INSPECT_SKILL] } : {}),
+      })
+      setLastSshRun(res.run)
+      setCredNotice(`已触发 ${m.name} 的实时 SSH 巡检，最新 CPU / 内存 / 存储 / 进程指标已刷新。`)
+      monitorOverview.refresh()
+    } catch (cause) {
+      setCredError(`${m.name} 巡检失败：${cause instanceof Error ? cause.message : String(cause)}`)
+    } finally {
+      setInspectingId(null)
+    }
   }
 
   const selectedSet = new Set(selectedIds)
@@ -274,7 +330,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
           <>
             {admin && screen.page === "create" && <Button size="sm" onClick={() => setScreen({ page: "text" })}>文本导入</Button>}
             {screen.page === "list" && <>
-              <Button size="sm" onClick={refresh} disabled={inspection.running || (!machines && !readError)}>刷新</Button>
+              <Button size="sm" onClick={refresh} disabled={Boolean(inspectingId) || (!machines && !readError)}>刷新</Button>
               {admin && <>
                 <Button size="sm" disabled={!machines} onClick={() => setScreen({ page: "text" })}>文本导入</Button>
                 <Button size="sm" disabled={!machines} onClick={() => setScreen({ page: "csv" })}>CSV 导入</Button>
@@ -294,7 +350,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
         <FilterBar className="justify-between">
           <div className="flex flex-wrap items-center gap-2">
             <SegmentedControl ariaLabel="机器类型" value={kind} options={kindOptions} onChange={(next) => { setKind(next); setPage(1) }} />
-            <SegmentedControl ariaLabel="Agent 状态" value={agentFilter} options={agentFilterOptions} onChange={(next) => { setAgentFilter(next); setPage(1) }} />
+            <SegmentedControl ariaLabel="机器状态" value={statusFilter} options={statusFilterOptions} onChange={(next) => { setStatusFilter(next); setPage(1) }} />
           </div>
           <Input type="search" scale="sm" className="w-full sm:w-72" aria-label="搜索机器" placeholder="搜索编号、名称、地址、目标或标签" value={query} onChange={(e) => { setQuery(e.target.value); setPage(1) }} />
         </FilterBar>
@@ -311,8 +367,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
           ))}
           {selectedTags.length > 0 && <Button size="sm" onClick={() => { setSelectedTags([]); setPage(1) }}>清除标签</Button>}
         </fieldset>}
-        <p className="text-xs text-muted-foreground">巡检范围：当前筛选的 {filtered.length} 台机器{paged.totalPages > 1 ? `（当前第 ${paged.page}/${paged.totalPages} 页，每页 ${paged.pageSize} 台）` : ""}。列表显示最近样本，CPU 或内存使用率达到 90% 时提示偏高。</p>
-        {inspection.progress && <p role="status" className="text-sm">{inspection.running ? "巡检进行中" : "巡检结束"}：已处理 {inspection.progress.done}/{inspection.progress.total} 台，跳过 {inspection.progress.skipped} 台，请求失败 {inspection.progress.failed} 台。</p>}
+        <p className="text-xs text-muted-foreground">当前筛选 {filtered.length} 台机器{paged.totalPages > 1 ? `（第 ${paged.page}/${paged.totalPages} 页，每页 ${paged.pageSize} 台）` : ""}。展示机器实时状态、CPU、内存、存储与主要进程；中转 Agent、SSH 凭据与录入时间可在详情查看。</p>
         {credError && <StatusBanner tone="error">{credError}</StatusBanner>}
         {credNotice && (
           <StatusBanner tone="info" className="flex flex-wrap items-center justify-between gap-2">
@@ -384,56 +439,87 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
           <Table wrapperClassName="rounded-lg border bg-card">
             <TableHeader className="bg-muted/40"><TableRow className="hover:bg-transparent">
               {admin && <TableHead className="w-10"><Checkbox aria-label="全选当前页机器" checked={allPageSelected} onChange={(e) => togglePageSelection(e.target.checked)} /></TableHead>}
-              <TableHead>机器 / 资产编号</TableHead><TableHead>类型</TableHead>
-              <TableHead className="hidden sm:table-cell">管理地址</TableHead><TableHead>Agent / SSH 凭据</TableHead>
-              <TableHead className="whitespace-nowrap">录入时间</TableHead>
-              <TableHead>主机巡检 / 采样时间</TableHead><TableHead>操作</TableHead>
+              <TableHead>机器 / 资产编号</TableHead>
+              <TableHead className="hidden sm:table-cell">管理地址</TableHead>
+              <TableHead className="whitespace-nowrap">状态</TableHead>
+              <TableHead className="whitespace-nowrap">CPU</TableHead>
+              <TableHead className="whitespace-nowrap">内存</TableHead>
+              <TableHead className="whitespace-nowrap">存储</TableHead>
+              <TableHead>主要进程</TableHead>
+              <TableHead>操作</TableHead>
             </TableRow></TableHeader>
             <TableBody>{paged.items.map((m) => {
-              const target = online.get(bindingKey(m))
-              const result = inspection.results[inspectionKey(m)]
+              const relayTarget = online.get(bindingKey(m))
+              const unified = snapshotByAssetId.get(m.asset_id)
+              const snap = unified?.snapshot ?? null
+              const health = classifyMachineHealth(snap)
+              const topProcs = extractTopProcesses(snap, 3)
+              const sshGate = canShowMachineSSHActions(m)
+              const collectedTitle = snap?.collected_at_ms
+                ? `最近采集：${new Date(snap.collected_at_ms).toLocaleString("zh-CN", { hour12: false })}`
+                : unified?.unsampledReason || "尚未采集到运行态样本"
+              const cpuPct = snap?.cpu_percent ?? null
+              const memPct = snap?.memory_percent ?? null
+              const diskPct = snap?.disk_percent ?? null
+              const cpuSub = snap?.cpu_total_cores != null ? `${snap.cpu_total_cores} 核` : m.cpu_count != null ? `${m.cpu_count} 核` : ""
+              const memSub = formatGiBUsage(snap?.memory_used_bytes, snap?.memory_total_bytes) || (m.memory_gib != null ? `${m.memory_gib}G` : "")
+              const diskSub = formatGiBUsage(snap?.disk_used_bytes, snap?.disk_total_bytes) || (m.disk_gib != null ? `${m.disk_gib}G` : "")
               return <TableRow key={m.asset_id}>
                 {admin && <TableCell><Checkbox aria-label={`选择 ${m.name}`} checked={selectedSet.has(m.asset_id)} onChange={(e) => toggleRowSelection(m.asset_id, e.target.checked)} /></TableCell>}
-                <TableCell><button type="button" onClick={() => detail(m.asset_id)} className="block break-all text-left font-medium text-primary hover:underline">{m.name}<span className="block font-mono text-xs text-muted-foreground">{m.asset_id}</span></button>{!!m.tags?.length && <div className="mt-1 flex flex-wrap gap-1">{m.tags.map(tag => <Badge key={tag}>{tag}</Badge>)}</div>}</TableCell>
-                <TableCell className="whitespace-nowrap">{kindLabel[m.kind]}</TableCell>
+                <TableCell>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button type="button" onClick={() => detail(m.asset_id)} className="break-all text-left font-medium text-primary hover:underline">{m.name}</button>
+                    <Badge variant="outline">{kindLabel[m.kind]}</Badge>
+                  </div>
+                  <span className="block font-mono text-xs text-muted-foreground">{m.asset_id}</span>
+                  {!!m.tags?.length && <div className="mt-1 flex flex-wrap gap-1">{m.tags.map(tag => <Badge key={tag}>{tag}</Badge>)}</div>}
+                </TableCell>
                 <TableCell className="hidden break-all font-mono text-xs sm:table-cell">{m.address || "未登记"}</TableCell>
-                <TableCell className="text-xs"><span className={target ? "text-success" : "text-muted-foreground"}>{connection(m, target)}</span>
-                  {bindingKey(m) && <span className="hidden break-all font-mono text-muted-foreground md:block">{m.cluster}/{m.instance}</span>}
-                  {m.ssh_credential ? (
-                    <div className="mt-1 flex flex-wrap items-center gap-1">
-                      <Badge variant={m.ssh_credential.credential_state === "active" ? "primary" : "warning"} className="font-mono">
-                        SSH:{m.ssh_credential.credential_name}:{m.ssh_credential.ssh_port}
-                      </Badge>
+                <TableCell className="whitespace-nowrap">
+                  <Badge variant={health.variant} title={collectedTitle}>{health.label}</Badge>
+                </TableCell>
+                <TableCell className="whitespace-nowrap font-mono text-xs">
+                  <span className={metricToneClass(cpuPct)}>{cpuPct != null ? `${cpuPct.toFixed(1)}%` : "—"}</span>
+                  {cpuSub && <span className="block text-muted-foreground">{cpuSub}</span>}
+                </TableCell>
+                <TableCell className="whitespace-nowrap font-mono text-xs">
+                  <span className={metricToneClass(memPct)}>{memPct != null ? `${memPct.toFixed(1)}%` : "—"}</span>
+                  {memSub && <span className="block text-muted-foreground">{memSub}</span>}
+                </TableCell>
+                <TableCell className="whitespace-nowrap font-mono text-xs">
+                  <span className={metricToneClass(diskPct)}>{diskPct != null ? `${diskPct.toFixed(1)}%` : "—"}</span>
+                  {diskSub && <span className="block text-muted-foreground">{diskSub}</span>}
+                </TableCell>
+                <TableCell className="max-w-xs text-xs">
+                  {topProcs.length > 0 ? (
+                    <div className="flex flex-wrap gap-1">
+                      {topProcs.map((proc) => <Badge key={proc} variant="outline" className="font-mono">{proc}</Badge>)}
                     </div>
-                  ) : m.login_accounts?.length ? (
-                    <div className="mt-1"><Badge variant="outline">历史账号 {m.login_accounts.length}</Badge></div>
-                  ) : null}
+                  ) : (
+                    <span className="text-muted-foreground">—</span>
+                  )}
                 </TableCell>
-                <TableCell className="whitespace-nowrap font-mono text-xs text-muted-foreground">
-                  {m.created_at ? (
-                    <time dateTime={m.created_at} title={formatMachineCreatedDetail(m.created_at)}>
-                      {formatMachineCreatedDate(m.created_at)}
-                    </time>
-                  ) : "未登记"}
-                </TableCell>
-                <TableCell className="text-xs"><strong>{result?.label ?? (bindingKey(m) ? "正在读取样本…" : "待采样")}</strong>
-                  {result?.metrics && <span className="block">{result.metrics}</span>}
-                  {result?.at != null && <time className="block text-muted-foreground" dateTime={new Date(result.at).toISOString()}>{new Date(result.at).toLocaleString("zh-CN", { hour12: false })}</time>}</TableCell>
                 <TableCell><div className="flex flex-wrap gap-1">
-                  <Button size="sm" disabled={inspection.running || !bindingKey(m)} onClick={() => inspect([m])}>巡检</Button>
+                  <Button
+                    size="sm"
+                    disabled={Boolean(inspectingId) || !sshGate.ok || !relayTarget}
+                    title={!sshGate.ok ? sshGate.reason : !relayTarget ? "中转采集节点离线" : "立即发起受管 SSH 巡检"}
+                    onClick={() => void inspectSingleMachine(m)}
+                  >
+                    {inspectingId === m.asset_id ? "巡检中…" : "巡检"}
+                  </Button>
                   {onAskMachine && (
-                    <Button size="sm" variant="primary" disabled={!online.get(bindingKey(m))} onClick={() => {
-                      const t = online.get(bindingKey(m))
-                      if (t) onAskMachine(m, t)
+                    <Button size="sm" variant="primary" disabled={!relayTarget} onClick={() => {
+                      if (relayTarget) onAskMachine(m, relayTarget)
                     }}>AI 排查</Button>
                   )}
-                  {canOpenMachineSSH(m).ok && (
+                  {sshGate.ok && (
                     <>
-                      <Button size="sm" disabled={!online.get(bindingKey(m))} onClick={() => setSshTerminalMachine(m)}>SSH 终端</Button>
-                      <Button size="sm" disabled={!online.get(bindingKey(m))} onClick={() => setSftpBrowserMachine(m)}>文件浏览</Button>
+                      <Button size="sm" disabled={!relayTarget} onClick={() => setSshTerminalMachine(m)}>SSH 终端</Button>
+                      <Button size="sm" disabled={!relayTarget} onClick={() => setSftpBrowserMachine(m)}>文件浏览</Button>
                     </>
                   )}
-                  <Button size="sm" onClick={() => detail(m.asset_id)}>详情与诊断</Button>
+                  <Button size="sm" onClick={() => detail(m.asset_id)}>详情</Button>
                 </div></TableCell>
               </TableRow>
             })}</TableBody>
@@ -486,7 +572,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
           role="status"
           title={machines.length ? "没有匹配的机器" : admin ? "尚未登记机器" : "当前账号没有可查看的机器"}
           description={machines.length ? "请调整筛选条件或清空关键词后重试。" : admin ? "可手工新增、粘贴文本或从 CSV 导入。" : undefined}
-          action={machines.length > 0 ? <Button size="sm" onClick={() => { setQuery(""); setKind("all"); setAgentFilter("all"); setSelectedTags([]); setPage(1) }}>清除筛选</Button> : undefined}
+          action={machines.length > 0 ? <Button size="sm" onClick={() => { setQuery(""); setKind("all"); setStatusFilter("all"); setSelectedTags([]); setPage(1) }}>清除筛选</Button> : undefined}
         />}
       </>}
       {machines && "id" in screen && !selected && <div role="status" className="space-y-2 text-sm"><p>这台机器已不在当前可见资产中。</p><Button size="sm" onClick={back}>返回资产列表</Button></div>}
@@ -494,6 +580,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
         <MachineDetail
           machine={selected}
           machines={machines}
+          snapshot={snapshotByAssetId.get(selected.asset_id)?.snapshot ?? null}
           target={online.get(bindingKey(selected))}
           monitorTarget={
             knownTargets.get(bindingKey(selected)) ??
@@ -648,6 +735,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
             setCredNotice(notice)
             setLastSshRun(run ?? null)
             setSelectedIds([])
+            monitorOverview.refresh()
           }}
         />
       )}
@@ -668,19 +756,27 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
   )
 }
 
-function MachineDetail({ machine, machines, target, monitorTarget, onBack, onSelect, onEdit, onDelete, confirmDelete, deleting, onConfirmDelete, onCancelDelete, origin, renderTargetAction }: {
-  machine: Machine; machines: Machine[]; target?: Target; monitorTarget?: Target; onBack: () => void; onSelect: (id: string) => void
+function MachineDetail({ machine, machines, snapshot, target, monitorTarget, onBack, onSelect, onEdit, onDelete, confirmDelete, deleting, onConfirmDelete, onCancelDelete, origin, renderTargetAction }: {
+  machine: Machine; machines: Machine[]; snapshot?: MonitorResourceSnapshot | null; target?: Target; monitorTarget?: Target; onBack: () => void; onSelect: (id: string) => void
   onEdit?: () => void; onDelete?: () => void; confirmDelete?: boolean; deleting?: boolean; onConfirmDelete?: () => void; onCancelDelete?: () => void
   origin: MachinePage; renderTargetAction: RenderAssetTargetAction
 }) {
   const host = machines.find((m) => m.kind === "physical" && m.asset_id === machine.host_asset_id)
   const children = machines.filter((m) => m.kind === "vm" && m.host_asset_id === machine.asset_id)
   const lastSeen = target?.last_seen || machine.last_seen
+  const health = classifyMachineHealth(snapshot)
+  const topProcs = extractTopProcesses(snapshot, 5)
   const facts = [
-    ["资产编号", machine.asset_id], ["类型", kindLabel[machine.kind]], ["管理地址", machine.address || "未登记"], ["标签", machine.tags?.join("、") || "未打标签"],
+    ["资产编号", machine.asset_id], ["类型", kindLabel[machine.kind]], ["管理地址", machine.address || "未登记"], ["运行状态", health.label],
+    ["实时 CPU", snapshot?.cpu_percent != null ? `${snapshot.cpu_percent.toFixed(1)}%` : "待采集"],
+    ["实时内存", snapshot?.memory_percent != null ? `${snapshot.memory_percent.toFixed(1)}%${formatGiBUsage(snapshot.memory_used_bytes, snapshot.memory_total_bytes) ? ` (${formatGiBUsage(snapshot.memory_used_bytes, snapshot.memory_total_bytes)})` : ""}` : "待采集"],
+    ["实时存储", snapshot?.disk_percent != null ? `${snapshot.disk_percent.toFixed(1)}%${formatGiBUsage(snapshot.disk_used_bytes, snapshot.disk_total_bytes) ? ` (${formatGiBUsage(snapshot.disk_used_bytes, snapshot.disk_total_bytes)})` : ""}` : "待采集"],
+    ["主要进程", topProcs.length > 0 ? topProcs.join("、") : "暂无进程样本"],
+    ...(snapshot?.collected_at_ms ? [["最近采集", new Date(snapshot.collected_at_ms).toLocaleString("zh-CN", { hour12: false })]] : []),
+    ["标签", machine.tags?.join("、") || "未打标签"],
     ["录入时间", formatMachineCreatedDetail(machine.created_at)],
     ...capacities.map(({ key, label, unit }) => [label, machine[key] == null ? "未登记" : `${machine[key]} ${unit}`]),
-    ["Agent 状态", connection(machine, target)], ["关联目标", bindingKey(machine) ? `${machine.cluster}/${machine.instance}` : "未关联"],
+    ["中转 Agent", bindingKey(machine) ? `${machine.cluster}/${machine.instance}（${connection(machine, target)}）` : "未关联"],
     ...(lastSeen ? [["最后在线", lastSeen]] : []),
   ]
   const relation = (m: Machine) => <Button key={m.asset_id} size="sm" className="max-w-full whitespace-normal break-all text-left" onClick={() => onSelect(m.asset_id)}>{m.name} · {m.asset_id}</Button>

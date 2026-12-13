@@ -36,6 +36,7 @@ export interface MachineSSHRecord {
   ssh_user?: string
   login_accounts?: { username: string; credential_id: string }[]
   ssh_credential?: MachineSSHCredentialInfo | null
+  tags?: string[]
 }
 
 export interface MachineSSHAvailability {
@@ -188,6 +189,36 @@ export function canOpenMachineSSH(machine: MachineSSHRecord | null | undefined):
     ok: false,
     reason: "该机器未绑定受管 SSH 凭据，且未配置管理地址（IP 或主机名）",
   }
+}
+
+const NON_SSH_MACHINE_TAGS = new Set(["os=windows", "os=network-device", "inactive"])
+
+/**
+ * Stricter UI gate for showing list-row SSH/SFTP/SSH-inspect actions:
+ * requires an active managed SSH credential (or legacy login_accounts) AND excludes
+ * Windows, network devices, and inactive assets so operators never click dead buttons.
+ */
+export function canShowMachineSSHActions(machine: MachineSSHRecord | null | undefined): MachineSSHAvailability {
+  const base = canOpenMachineSSH(machine)
+  if (!base.ok || !machine) return base
+  const tags = (machine.tags ?? []).map((t) => t.trim().toLowerCase())
+  if (tags.includes("inactive")) {
+    return { ok: false, reason: "该机器已标记为停用（inactive）" }
+  }
+  if (tags.includes("os=windows")) {
+    return { ok: false, reason: "Windows 主机不支持 Linux SSH 终端与巡检" }
+  }
+  if (tags.includes("os=network-device")) {
+    return { ok: false, reason: "网络设备不支持标准 SSH 终端与文件浏览" }
+  }
+  const hasCred = Boolean(machine.ssh_credential?.credential_id) || Boolean(machine.login_accounts?.length)
+  if (!hasCred) {
+    return { ok: false, reason: "尚未绑定受管 SSH 凭据，请先在详情中绑定" }
+  }
+  if (tags.some((t) => NON_SSH_MACHINE_TAGS.has(t))) {
+    return { ok: false, reason: "当前资产类型不支持 SSH 操作" }
+  }
+  return { ok: true }
 }
 
 export function listJumpHostCandidates(
