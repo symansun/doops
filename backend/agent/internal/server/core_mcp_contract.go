@@ -113,7 +113,7 @@ func coreMCPToolsForTarget(domain string, kubernetes bool) ([]interface{}, error
 		}
 		switch name {
 		case k8sReadMCPToolName:
-			tools = append(tools, k8sMCPToolDefinition(k8sReadMCPToolName, k8sReadOperations, "Read Kubernetes state through the canonical doops_k8s contract. For operation=events, omit resource for namespace-wide events; an object filter must be kind/name. Never use Bash or kubectl as a fallback."))
+			tools = append(tools, k8sMCPToolDefinition(k8sReadMCPToolName, k8sReadOperations, "Optional structured Kubernetes/Helm read tool (Secret/ServiceAccount redacted). For general cluster/GPU/workload discovery and multi-resource filtering, prefer read-only kubectl/helm or /app/skills/k8s/scripts/cluster-overview via Bash."))
 		case helmMCPToolName:
 			tools = append(tools, helmMCPToolDefinition())
 		case webReadMCPToolName:

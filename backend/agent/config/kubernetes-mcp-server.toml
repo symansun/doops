@@ -1,0 +1,27 @@
+# Red Hat containers/kubernetes-mcp-server (Apache-2.0) read-only runtime configuration
+# for DoOps Agent. Enforces read-only Kubernetes/Helm inspection and denies credential
+# resources at the MCP boundary (in addition to Kubernetes RBAC and dispatcher guards).
+
+read_only = true
+disable_destructive = true
+toolsets = ["core", "helm", "config"]
+
+[[denied_resources]]
+group = ""
+version = "v1"
+kind = "Secret"
+
+[[denied_resources]]
+group = ""
+version = "v1"
+kind = "ServiceAccount"
+
+[[denied_resources]]
+group = "authentication.k8s.io"
+version = "v1"
+kind = "TokenRequest"
+
+[[denied_resources]]
+group = "certificates.k8s.io"
+version = "v1"
+kind = "CertificateSigningRequest"

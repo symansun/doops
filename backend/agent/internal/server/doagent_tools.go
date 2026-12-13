@@ -102,6 +102,9 @@ func doagentAllowedTools(apply bool, skill string, kubernetes bool, targetMode s
 	for _, tool := range coreMCPReadToolsForTarget(mcpDomainDoops, kubernetes) {
 		tools = append(tools, coreMCPRuntimeToolName(mcpDomainDoops, tool))
 	}
+	if kubernetes {
+		tools = append(tools, k8sExternalMCPRuntimeToolNames()...)
+	}
 	// Exact-match lookup intentionally fails closed for untrimmed skill names.
 	if spec, ok := builtinCapabilityToolSpecs[skill]; ok {
 		if len(spec.ReadTools) > 0 {

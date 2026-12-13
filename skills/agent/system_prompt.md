@@ -13,8 +13,8 @@
 
 | 要做的事 | 用这个 | 你会拿到什么 |
 |---|---|---|
-| 排查一个工作负载或回读 Helm 修订 | 有 Bash 的会话可运行 K8s Skill 中的 `workload-status` 或 `release-status` | 紧凑 JSON，可直接引用命名空间、对象名和状态；步骤出错时读取 stderr |
-| 读 K8s 状态（工作负载、网络、配置、RBAC、节点、事件、存储、CRD、日志） | `mcp_doops_k8s_read` 的 get/describe/logs/top/events/rollout-status | kubectl 原样输出；支持 `selector`、`all_namespaces`、`previous`、`since`、`output=wide/json`（列表筛选用 `wide/json`，不要在 `jsonpath` 里写复杂条件过滤） |
+| 排查集群全景（节点/GPU/异常 Pod/Helm）、工作负载或回读 Helm 修订 | 有 Bash 的会话优先运行 `/app/skills/k8s/scripts/cluster-overview`（或 `workload-status` / `release-status`），以及受只读与凭据护栏保护的原生只读 `kubectl` / `helm` 命令 | 紧凑 JSON 或原生 `kubectl` 管道筛选结果；自动拦截 Secret/SA Token/Helm 明文 values 及只读会话中的写操作 |
+| 结构化只读 K8s/Helm（开源 `containers/kubernetes-mcp-server`） | `mcp_k8s_*`（`pods_list`/`pods_get`/`pods_log`/`pods_top`/`nodes_top`/`events_list`/`resources_list`/`resources_get`/`helm_list`） | Go 原生 `client-go` 结构化只读返回，内置 `read_only` 与 `Secret`/`ServiceAccount` 拒绝列表；旧目标或 `configmap-keys`/`helm-values` 可用 `mcp_doops_k8s_read` |
 | 排查 Docker / Compose / containerd 容器运行态 | `docker-runtime` Skill | 容器状态、退出码、OOMKilled、带 `--tail` 的日志与磁盘占用排查规范（Dockerfile 构建走 `image-build`） |
 | 排查 Java / JVM 性能、GC、OOM 与容器内存配置 | `java-ops` Skill | 容器 JVM 内存规范、`top -Hp`+`jstack`/`jstat`/`jcmd` 只读排查流程与生产 STW 禁区 |
 | 排查 Redis / Kafka / Elasticsearch 中间件 | `middleware-ops` Skill | 有界只读健康/积压/慢查/红黄灯排查与禁 `KEYS *`、禁泄露 JAAS 密码等生产红线 |

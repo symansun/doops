@@ -1,0 +1,192 @@
+#!/usr/bin/python3 -B
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+from _diagnostic import namespace, read_json, report
+
+
+def _parse_int(val):
+    try:
+        return int(str(val).strip())
+    except Exception:
+        return 0
+
+
+def _node_summary(item):
+    meta = item.get("metadata") or {}
+    labels = meta.get("labels") or {}
+    status = item.get("status") or {}
+    cap = status.get("capacity") or {}
+    alloc = status.get("allocatable") or {}
+    ready = "Unknown"
+    for cond in status.get("conditions") or []:
+        if cond.get("type") == "Ready":
+            ready = "True" if cond.get("status") == "True" else "False"
+            break
+    roles = sorted(
+        k.split("/", 1)[1]
+        for k in labels
+        if k.startswith("node-role.kubernetes.io/") and k.split("/", 1)[1]
+    )
+    gpu_cap = _parse_int(cap.get("nvidia.com/gpu", 0))
+    gpu_alloc = _parse_int(alloc.get("nvidia.com/gpu", 0))
+    out = {
+        "name": meta.get("name", ""),
+        "ready": ready,
+        "roles": roles or ["worker"],
+        "cpu": cap.get("cpu", ""),
+        "memory": cap.get("memory", ""),
+    }
+    if gpu_cap > 0 or gpu_alloc > 0:
+        out["gpu_capacity"] = gpu_cap
+        out["gpu_allocatable"] = gpu_alloc
+    if labels.get("gpu"):
+        out["gpu_label"] = labels["gpu"]
+    return out
+
+
+def _pod_gpu_count(spec):
+    total = 0
+    for c in (spec.get("containers") or []):
+        res = c.get("resources") or {}
+        reqs = res.get("requests") or {}
+        lims = res.get("limits") or {}
+        val = lims.get("nvidia.com/gpu") or reqs.get("nvidia.com/gpu") or 0
+        total += _parse_int(val)
+    return total
+
+
+def _pod_owner(meta):
+    owners = meta.get("ownerReferences") or []
+    if not owners:
+        return "", ""
+    first = owners[0]
+    return str(first.get("kind") or ""), str(first.get("name") or "")
+
+
+def _pod_reason(status):
+    for cs in (status.get("initContainerStatuses") or []) + (status.get("containerStatuses") or []):
+        state = cs.get("state") or {}
+        waiting = state.get("waiting") or {}
+        if waiting.get("reason"):
+            return str(waiting["reason"])
+        terminated = state.get("terminated") or {}
+        if terminated.get("reason") and terminated.get("exitCode", 0) != 0:
+            return f"{terminated['reason']}(exit={terminated['exitCode']})"
+    for cond in status.get("conditions") or []:
+        if cond.get("status") == "False" and cond.get("reason"):
+            return str(cond["reason"])
+    return str(status.get("reason") or status.get("phase") or "Unknown")
+
+
+def _read_helm_releases(ns):
+    if not shutil.which("helm"):
+        return []
+    args = ["helm", "list", "--output", "json"]
+    if ns:
+        args.extend(["--namespace", ns])
+    else:
+        args.append("--all-namespaces")
+    shell = "/app/doops-shell" if os.path.exists("/app/doops-shell") else None
+    cmd = [shell, "--argv", *args] if shell else args
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return []
+        rows = json.loads(proc.stdout)
+        if not isinstance(rows, list):
+            return []
+        out = []
+        for row in rows[:50]:
+            out.append({
+                "name": row.get("name", ""),
+                "namespace": row.get("namespace", ""),
+                "revision": str(row.get("revision", "")),
+                "status": row.get("status", ""),
+                "chart": row.get("chart", ""),
+                "app_version": row.get("app_version", ""),
+            })
+        return out
+    except Exception:
+        return []
+
+
+def collect():
+    parser = argparse.ArgumentParser(
+        description="Compact read-only Kubernetes cluster overview (nodes, GPUs, GPU/abnormal pods, Helm releases)."
+    )
+    parser.add_argument("-n", "--namespace", type=namespace, default=None)
+    args = parser.parse_args()
+
+    nodes_doc = read_json("kubectl", "get", "nodes", "--output", "json")
+    nodes = [_node_summary(item) for item in (nodes_doc.get("items") or [])]
+
+    pod_cmd = ["kubectl", "get", "pods", "--output", "json"]
+    if args.namespace:
+        pod_cmd.extend(["--namespace", args.namespace])
+    else:
+        pod_cmd.append("--all-namespaces")
+    pods_doc = read_json(*pod_cmd)
+    pod_items = pods_doc.get("items") or []
+
+    counts = {"total": len(pod_items), "running": 0, "succeeded": 0, "pending": 0, "failed": 0, "other": 0}
+    gpu_pods = []
+    abnormal_pods = []
+
+    for pod in pod_items:
+        meta = pod.get("metadata") or {}
+        spec = pod.get("spec") or {}
+        status = pod.get("status") or {}
+        phase = str(status.get("phase") or "Unknown")
+        low_phase = phase.lower()
+        if low_phase in counts:
+            counts[low_phase] += 1
+        else:
+            counts["other"] += 1
+
+        restarts = sum(int(cs.get("restartCount") or 0) for cs in (status.get("containerStatuses") or []))
+        ready_all = all(bool(cs.get("ready")) for cs in (status.get("containerStatuses") or [])) if status.get("containerStatuses") else False
+        gpus = _pod_gpu_count(spec)
+        owner_kind, owner_name = _pod_owner(meta)
+        images = sorted({str(c.get("image") or "") for c in (spec.get("containers") or []) if c.get("image")})
+
+        if gpus > 0:
+            gpu_pods.append({
+                "namespace": meta.get("namespace", ""),
+                "name": meta.get("name", ""),
+                "node": spec.get("nodeName", ""),
+                "phase": phase,
+                "ready": ready_all,
+                "restarts": restarts,
+                "gpus": gpus,
+                "owner": f"{owner_kind}/{owner_name}" if owner_kind and owner_name else "",
+                "images": images[:4],
+            })
+
+        is_abnormal = (phase not in ("Running", "Succeeded")) or (phase == "Running" and not ready_all) or restarts >= 5
+        if is_abnormal and len(abnormal_pods) < 30:
+            abnormal_pods.append({
+                "namespace": meta.get("namespace", ""),
+                "name": meta.get("name", ""),
+                "node": spec.get("nodeName", ""),
+                "phase": phase,
+                "restarts": restarts,
+                "reason": _pod_reason(status),
+                "owner": f"{owner_kind}/{owner_name}" if owner_kind and owner_name else "",
+            })
+
+    return {
+        "scope": args.namespace or "all-namespaces",
+        "nodes": nodes,
+        "pod_counts": counts,
+        "gpu_pods": gpu_pods,
+        "abnormal_pods": abnormal_pods,
+        "helm_releases": _read_helm_releases(args.namespace),
+    }
+
+
+report(collect)

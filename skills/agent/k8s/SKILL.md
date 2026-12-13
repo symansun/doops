@@ -17,19 +17,29 @@ conflicts: []
 沿用本次 Gateway target 对应的集群和运行时配置，资源名、namespace、release 从任务
 或指定资产核对，不从示例补默认值。只读/方案任务到证据或方案结束，不进入发布。
 
-## 前台 Bash 只读诊断
+## 前台 Bash 只读诊断（首选：原生只读 `kubectl`/`helm` + 聚合脚本）
 
 ```bash
+/app/skills/k8s/scripts/cluster-overview [-n <ns>]
 /app/skills/k8s/scripts/workload-status -n <ns> deployment/<name>
 /app/skills/k8s/scripts/release-status -n <ns> <release>
 ```
 
+- **集群/GPU/工作负载全景首选 `cluster-overview`**：1 次调用即可返回节点（含 `nvidia.com/gpu` 容量与可分配数）、所有占卡 GPU Pod（含 Owner 与镜像）、异常 Pod 与 Helm release 索引，避免 30+ 轮盲查。
+- **深入排查优先使用受护栏保护的原生只读 `kubectl` / `helm`**：`kubectl get/describe/logs/top/events/rollout status/auth can-i` 与 `helm list/history/status` 均可直接经 `Bash` + 管道（`grep`/`jq`/`custom-columns`）高效执行；`dispatcher` 会在执行前硬性拦截所有 Secret/SA Token、`helm get values/manifest` 明文以及非 `--apply` 会话中的写操作。
 - `workload-status` **必须**传入 `-n <ns>` 且位置参数只接受 `deployment/<name>`、`statefulset/<name>`、`daemonset/<name>`（不支持单个 `pod/<name>`，也不要省略 `-n`）。返回期望、就绪和已更新副本数、模板镜像、所属 Pod 已报告的镜像及 imageID（去重后最多 20 项）。Deployment 按控制器 UID 经 ReplicaSet 找 Pod，其余两类按直接控制器 UID 归属。`pods` 单列终止中和已完成的 Pod，列出异常总数及最多 20 个样本。
 - `warningEvents` 是同 namespace 当前工作负载、所属 ReplicaSet 和 Pod 的最近 10 条 Warning，按最近发生时间倒序，仅含对象名及类型、reason、次数和时间。需要读取工作负载并列出该 namespace 的 Pod、Event，Deployment 还需要列出 ReplicaSet。多次读取之间集群可能变化。
 - `release-status` 调用 `helm history --max 5`，返回最新修订 `current` 与最多四条 `previous`，字段为 revision、status、chart、updated。输出省略 values、manifest、notes 和可能回显模板内容的 description。
 - 每步通过固定的 `/app/doops-shell --argv` 执行。退出 0 表示读取完成，结合 JSON 判断运行状态。任一步读取失败即停止，stdout 无部分结果，stderr 保留脱敏原因并返回非零状态。遇到 `blocked_command` 时向上层报告规则和提示，结束本次诊断。
 
-## 读状态：`mcp_doops_k8s_read`
+## 读状态：开源只读 K8s MCP（`mcp_k8s_*`，首选结构化入口）与兼容 `mcp_doops_k8s_read`
+
+当目标会话提供 `mcp_k8s_*`（由开源 Red Hat `containers/kubernetes-mcp-server` 以 `read_only=true` + 禁读 `Secret`/`ServiceAccount` 提供）时，优先直接调用其专用只读工具：
+- Pod 与日志：`mcp_k8s_pods_list`、`mcp_k8s_pods_list_in_namespace`、`mcp_k8s_pods_get`、`mcp_k8s_pods_log`、`mcp_k8s_pods_top`
+- 节点、事件与任意资源/CRD：`mcp_k8s_nodes_top`、`mcp_k8s_nodes_stats_summary`、`mcp_k8s_events_list`、`mcp_k8s_namespaces_list`、`mcp_k8s_resources_list`、`mcp_k8s_resources_get`
+- Helm 列表：`mcp_k8s_helm_list`
+
+如需 `configmap-keys`、`helm-values`（仅键路径）或在旧版 Agent 上兼容只读，可使用 `mcp_doops_k8s_read`：
 
 | 操作 | 必填 | 例子 |
 |---|---|---|

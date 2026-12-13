@@ -11,8 +11,12 @@ ARG DOOPS_SOURCE_COMMIT=missing-source-commit
 # Stage 1: Build the Agent. The Gateway runs on its own host and ships as a
 # release asset, so it is not part of the image every target pulls.
 FROM golang:1.25-alpine@sha256:1ae0735f00daffa3aaf1363a5184c0d2dc55c78e3db4ec70241cdac97bf84b59 AS builder
+ARG TARGETARCH
 ARG DOOPS_RELEASE_TAG
 ARG DOOPS_SOURCE_COMMIT
+ARG K8S_MCP_VERSION=v0.2.0
+ARG K8S_MCP_SHA256_AMD64=cac9b4475bc94d2ba40041b9c1fc828459ad8bbc77c8b1d3804f4ed6a3ef2e61
+ARG K8S_MCP_SHA256_ARM64=72b1c54c4781d291451daac7bde86b1aa3a1a6754563f4e0531e875c593f3705
 USER root
 WORKDIR /app
 COPY backend /app
@@ -21,7 +25,18 @@ WORKDIR /app/agent
 RUN CGO_ENABLED=0 go build \
     -ldflags "-X github.com/user/doops/agent/pkg/release.Version=${DOOPS_RELEASE_TAG} -X github.com/user/doops/agent/pkg/release.Commit=${DOOPS_SOURCE_COMMIT}" \
     -o /app/doops-agent ./cmd/agent \
-    && CGO_ENABLED=0 go build -o /app/doops-shell ./cmd/doops-shell
+    && CGO_ENABLED=0 go build -o /app/doops-shell ./cmd/doops-shell \
+    && apk add --no-cache ca-certificates curl \
+    && arch="${TARGETARCH:-amd64}" \
+    && case "$arch" in \
+         amd64) expected_sha="${K8S_MCP_SHA256_AMD64}" ;; \
+         arm64) expected_sha="${K8S_MCP_SHA256_ARM64}" ;; \
+         *) echo "unsupported TARGETARCH: $arch" >&2; exit 1 ;; \
+       esac \
+    && curl -fsSL "https://github.com/containers/kubernetes-mcp-server/releases/download/${K8S_MCP_VERSION}/kubernetes-mcp-server-linux-${arch}" \
+       -o /app/kubernetes-mcp-server \
+    && echo "${expected_sha}  /app/kubernetes-mcp-server" | sha256sum -c - \
+    && chmod 0755 /app/kubernetes-mcp-server
 
 FROM ${DO_AGENT_IMAGE} AS doagent-runtime
 
@@ -51,6 +66,8 @@ ENV LANG=C.UTF-8 \
 
 COPY --from=builder /app/doops-agent /app/doops-agent
 COPY --from=builder /app/doops-shell /app/doops-shell
+COPY --from=builder /app/kubernetes-mcp-server /usr/local/bin/kubernetes-mcp-server
+COPY --from=builder /app/agent/config/kubernetes-mcp-server.toml /app/config/kubernetes-mcp-server.toml
 COPY --from=doagent-runtime /usr/local/bin/do-agent /usr/local/bin/do-agent
 COPY --from=builder /app/agent-skills /app/skills
 COPY --from=builder /app/agent/agent-entrypoint.sh /app/agent-entrypoint.sh
@@ -66,6 +83,8 @@ RUN rm -rf /app/self-docs/docs/reviews
 RUN chmod +x /app/agent-entrypoint.sh /app/sandbox-entrypoint.sh \
     && /app/doops-shell -c 'test -n "$BASH_VERSION"' \
     && /app/doops-shell --argv kubectl version --client=true \
+    && /usr/local/bin/kubernetes-mcp-server --version \
+    && /app/skills/k8s/scripts/cluster-overview --help >/dev/null \
     && /app/skills/k8s/scripts/workload-status --help >/dev/null \
     && /app/skills/k8s/scripts/release-status --help >/dev/null \
     && /app/doops-agent -help >/dev/null \

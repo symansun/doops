@@ -197,8 +197,11 @@ func mcpEntryToDoagentSetting(e agentMCPServerEntry) map[string]any {
 }
 
 func effectiveDoagentMCPServers() []map[string]any {
-	out := make([]map[string]any, 0, len(doagentRuntimeMCPServers)+4)
+	out := make([]map[string]any, 0, len(doagentRuntimeMCPServers)+5)
 	out = append(out, doagentRuntimeMCPServers...)
+	if k8sSrv, ok := k8sExternalMCPServerSetting(); ok {
+		out = append(out, k8sSrv)
+	}
 	for _, custom := range readCustomMCPServers() {
 		out = append(out, mcpEntryToDoagentSetting(custom))
 	}
@@ -270,6 +273,7 @@ func mcpServerSupportsTargetMode(declared []string, targetMode string) bool {
 
 func effectiveDoagentPermissions() map[string]any {
 	allow := []string{"mcp_doops_k8s_read", "mcp_dosql_read"}
+	allow = append(allow, k8sExternalMCPRuntimeToolNames()...)
 	allow = append(allow, customSyncedMCPAllowedTools()...)
 	return map[string]any{
 		"default_mode": "restricted",

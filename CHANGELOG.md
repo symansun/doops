@@ -12,6 +12,14 @@
 
 - **同步内置 L2 插件目录清单与计数测试**：重新生成 `lib/plugins/builtin-l2-manifests.json` 并更新 Go 与前端插件计数用例以对齐 `inspect-backup-health` 内置技能，修复 Release CI 门禁。
 
+## [0.3.152] — 2026-12-13
+
+### Added
+
+- **K8s 只读工具层全面开源化与安全护栏重构**：
+  - **集成开源 Red Hat `containers/kubernetes-mcp-server v0.2.0`（Apache-2.0）**：在 `backend/Dockerfile` 固定版本与双架构 SHA-256 校验打包至 `/usr/local/bin/kubernetes-mcp-server`，配套只读不可变配置 `/app/config/kubernetes-mcp-server.toml`（`read_only = true`、`disable_destructive = true`、拒绝 `Secret`/`ServiceAccount`/`TokenRequest`/`CertificateSigningRequest`），并自动挂载至 `doagent` 暴露 `mcp_k8s_*` 原生 `client-go` 结构化只读工具（`pods_list`/`pods_get`/`pods_log`/`pods_top`/`nodes_top`/`events_list`/`resources_list`/`resources_get`/`helm_list`）。
+  - **确定性 `dispatcher` argv 级 K8s/Helm 护栏**：新增 `backend/agent/internal/dispatcher/k8s_guard.go`，全时段拦截 `Secret`/`ServiceAccount`/Token/`helm get values|manifest` 明文读取，并在非 `--apply` 只读会话自动启用 `.doops_readonly_turn` 严格动词白名单；新增 1 步只读聚合脚本 `/app/skills/k8s/scripts/cluster-overview`（节点/GPU/占卡 Pod/异常 Pod/Helm release 紧凑 JSON），同时保留 `mcp_doops_helm` 权威变更存证与 `mcp_doops_k8s_read` 旧版兼容。
+
 ## [0.3.151] — 2026-12-13
 
 ### Fixed

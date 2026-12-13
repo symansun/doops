@@ -157,6 +157,9 @@ func Check(command string) error {
 		if denied := matchStructured(structured, command, argv); denied != nil {
 			return denied
 		}
+		if denied := checkK8SCommandGuard(command, argv); denied != nil {
+			return denied
+		}
 	}
 	if denied := matchCommand(rules, command); denied != nil {
 		return denied
@@ -227,6 +230,11 @@ func ReportedDenial(output string) *BlockedError {
 			if denied := reportedDenial(output, rule.name, rule.hint); denied != nil {
 				return denied
 			}
+		}
+	}
+	for _, rule := range k8sGuardReportedRules {
+		if denied := reportedDenial(output, rule.name, rule.hint); denied != nil {
+			return denied
 		}
 	}
 	rules, err := configuredRules()
