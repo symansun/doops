@@ -152,7 +152,11 @@ func prepareMongoAuditFinishUpdate(finish AuditFinish) (AuditFinish, bson.D, err
 }
 
 func (s *MongoGatewayStore) nextAuditEventID(ctx context.Context) (int64, error) {
-	if s == nil || s.database == nil {
+	if s == nil {
+		return 0, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	db := s.database
+	if db == nil {
 		return 0, errors.New("gateway_mongodb_store_uninitialized")
 	}
 	var seq struct {
@@ -161,7 +165,7 @@ func (s *MongoGatewayStore) nextAuditEventID(ctx context.Context) (int64, error)
 	opts := options.FindOneAndUpdate().
 		SetUpsert(true).
 		SetReturnDocument(options.After)
-	err := s.Collection(gatewayMongoSchemaCollection).FindOneAndUpdate(
+	err := db.Collection(gatewayMongoSchemaCollection).FindOneAndUpdate(
 		ctx,
 		bson.D{{Key: "_id", Value: gatewayMongoAuditSeqDocID}},
 		bson.D{
@@ -183,7 +187,11 @@ func (s *MongoGatewayStore) nextAuditEventID(ctx context.Context) (int64, error)
 }
 
 func (s *MongoGatewayStore) StartAudit(event AuditEvent) (int64, error) {
-	if s == nil || s.database == nil {
+	if s == nil {
+		return 0, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	db := s.database
+	if db == nil {
 		return 0, errors.New("gateway_mongodb_store_uninitialized")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -197,7 +205,7 @@ func (s *MongoGatewayStore) StartAudit(event AuditEvent) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if _, err := s.Collection("audit_events").InsertOne(ctx, prepared.Doc); err != nil {
+	if _, err := db.Collection("audit_events").InsertOne(ctx, prepared.Doc); err != nil {
 		return 0, fmt.Errorf("gateway_mongodb_audit_insert_failed: %w", err)
 	}
 	return id, nil
@@ -216,7 +224,11 @@ func (s *MongoGatewayStore) finishAuditInContext(ctx context.Context, id int64, 
 	if id < 0 {
 		return errors.New("gateway_mongodb_audit_id_invalid")
 	}
-	if s == nil || s.database == nil {
+	if s == nil {
+		return errors.New("gateway_mongodb_store_uninitialized")
+	}
+	db := s.database
+	if db == nil {
 		return errors.New("gateway_mongodb_store_uninitialized")
 	}
 	normalized, updateDoc, err := prepareMongoAuditFinishUpdate(finish)
@@ -224,7 +236,7 @@ func (s *MongoGatewayStore) finishAuditInContext(ctx context.Context, id int64, 
 		return err
 	}
 
-	res, err := s.Collection("audit_events").UpdateOne(
+	res, err := db.Collection("audit_events").UpdateOne(
 		ctx,
 		bson.D{
 			{Key: "kind", Value: "audit_event"},
@@ -243,7 +255,7 @@ func (s *MongoGatewayStore) finishAuditInContext(ctx context.Context, id int64, 
 	var existing struct {
 		Status string `bson:"status"`
 	}
-	err = s.Collection("audit_events").FindOne(ctx, bson.D{{Key: "kind", Value: "audit_event"}, {Key: "audit.id", Value: id}}).Decode(&existing)
+	err = db.Collection("audit_events").FindOne(ctx, bson.D{{Key: "kind", Value: "audit_event"}, {Key: "audit.id", Value: id}}).Decode(&existing)
 	if errors.Is(err, mongo.ErrNoDocuments) {
 		return fmt.Errorf("gateway_mongodb_audit_not_found: audit-%d", id)
 	}

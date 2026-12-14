@@ -19,10 +19,23 @@ var (
 	sharedTestMongoClientOnce sync.Once
 	sharedTestMongoClient     *mongo.Client
 	sharedTestMongoClientErr  error
+	closedTestMongoClientOnce sync.Once
+	closedTestMongoClient     *mongo.Client
 	sharedTestMongoDBMu       sync.Mutex
 	sharedTestMongoDBFree     []string
 	sharedTestMongoDBCounter  atomic.Int64
 )
+
+func disconnectedTestMongoClient() *mongo.Client {
+	closedTestMongoClientOnce.Do(func() {
+		client, err := mongo.Connect(options.Client().ApplyURI("mongodb://127.0.0.1:1"))
+		if err == nil {
+			_ = client.Disconnect(context.Background())
+			closedTestMongoClient = client
+		}
+	})
+	return closedTestMongoClient
+}
 
 func popPooledTestMongoDB() (string, bool) {
 	sharedTestMongoDBMu.Lock()
@@ -244,11 +257,18 @@ func openTestGatewayStoreWithOptions(t testing.TB, opts testMongoStoreOptions) *
 	return &testMongoStore{MongoGatewayStore: ms, dbName: dbName}
 }
 
-// Close detaches this test handle from its database (so closed-store tests see
-// gateway_mongodb_store_uninitialized) without disconnecting the shared *mongo.Client.
+// Close detaches this test handle onto a real disconnected *mongo.Client so
+// closed-store tests observe ErrClientDisconnected (matching production Close)
+// without disconnecting the shared *mongo.Client or causing nil-database panics
+// if an async teardown goroutine is still draining.
 func (s *testMongoStore) Close() error {
 	if s != nil && s.MongoGatewayStore != nil {
-		s.MongoGatewayStore.database = nil
+		if closedClient := disconnectedTestMongoClient(); closedClient != nil {
+			s.MongoGatewayStore.client = closedClient
+			s.MongoGatewayStore.database = closedClient.Database(s.dbName)
+		} else {
+			s.MongoGatewayStore.database = nil
+		}
 	}
 	return nil
 }

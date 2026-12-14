@@ -541,6 +541,20 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			return nil
 		}
 	}
+	var authCleanups []func()
+	authCleaned := false
+	runAuthCleanups := func() {
+		if authCleaned {
+			return
+		}
+		authCleaned = true
+		for i := len(authCleanups) - 1; i >= 0; i-- {
+			if authCleanups[i] != nil {
+				authCleanups[i]()
+			}
+		}
+	}
+	defer runAuthCleanups()
 	if needsNativeSSH && h.hub != nil {
 		sshSessionID := extractSession(params.Arguments)
 		var sshReq sshLoginResolveRequest
@@ -583,18 +597,18 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			writeJSON(buildErrorResponse(req.ID, -32003, category))
 			return nil
 		}
-		defer preparedSSH.Cleanup()
+		authCleanups = append(authCleanups, preparedSSH.Cleanup)
 		preparedHops, cleanupHops, hopAuthErr := h.hub.prepareSSHJumpHopsAuth(
 			opCtx, auth, cluster, instance, sshSessionID, jumpHops,
 		)
 		if hopAuthErr != nil {
-			preparedSSH.Cleanup()
+			runAuthCleanups()
 			category := sshLoginErrorCategory(hopAuthErr)
 			finishAudit("blocked", category, "", 0)
 			writeJSON(buildErrorResponse(req.ID, -32003, category))
 			return nil
 		}
-		defer cleanupHops()
+		authCleanups = append(authCleanups, cleanupHops)
 		switch params.Name {
 		case "doops_ssh":
 			sshArgs.Host = preparedSSH.Host
@@ -625,8 +639,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 			params.Arguments, err = json.Marshal(termSSHArgs)
 		}
 		if err != nil {
-			cleanupHops()
-			preparedSSH.Cleanup()
+			runAuthCleanups()
 			finishAudit("error", "ssh_auth_encode_failed", "", 0)
 			writeJSON(buildErrorResponse(req.ID, -32603, "ssh_auth_encode_failed"))
 			return nil
@@ -646,12 +659,13 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 				h.hub, opCtx, auth, cluster, instance, sudoSessionID, sudoCredRef,
 			)
 			if sudoAuthErr != nil {
+				runAuthCleanups()
 				category := sshLoginErrorCategory(sudoAuthErr)
 				finishAudit("blocked", category, "", 0)
 				writeJSON(buildErrorResponse(req.ID, -32003, category))
 				return nil
 			}
-			defer preparedSudo.Cleanup()
+			authCleanups = append(authCleanups, preparedSudo.Cleanup)
 			switch params.Name {
 			case "doops_ssh":
 				sshArgs.SudoAuthHandle = preparedSudo.AuthHandle
@@ -663,7 +677,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 				params.Arguments, err = json.Marshal(shellArgs)
 			}
 			if err != nil {
-				preparedSudo.Cleanup()
+				runAuthCleanups()
 				finishAudit("error", "sudo_auth_encode_failed", "", 0)
 				writeJSON(buildErrorResponse(req.ID, -32603, "sudo_auth_encode_failed"))
 				return nil
@@ -673,6 +687,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 	// Include the resolved bindings actually sent to the Agent in this execution's audit.
 	manifestUse, err := h.hub.pinExecutionManifest(opCtx, agent, auditID, &params, "")
 	if err != nil {
+		runAuthCleanups()
 		if cleanupErr := h.hub.rollbackCredentialPrepare(opCtx, credentialPreparation.completed); cleanupErr != nil {
 			err = errors.Join(err, errors.New(credentialOperationErrorCategory(cleanupErr)))
 		}
@@ -920,6 +935,7 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		finishDetached()
 	}
 	if err := finishAudit(finalStatus, finalErr, auditTail, bytesOut); err != nil {
+		runAuthCleanups()
 		h.finishActiveOperation(opID)
 		operationFinished = true
 		response := buildErrorResponse(req.ID, -32603, "audit_completion_failed; execution outcome requires verification")
@@ -931,8 +947,11 @@ func (h *ClientService) handleGatewayToolCall(ctx context.Context, auth TokenAut
 		failure, _ := json.Marshal(response)
 		return writeRaw(failure)
 	}
-	// Persist the terminal audit state before releasing the resource lease. The
-	// client response is sent last so a follow-up mutation cannot race cleanup.
+	// Clean up ephemeral runtime-opaque SSH/sudo credentials and persist the
+	// terminal audit state before releasing the resource lease. The client
+	// response is sent last so a follow-up mutation (e.g. credential revoke)
+	// cannot race cleanup.
+	runAuthCleanups()
 	h.finishActiveOperation(opID)
 	operationFinished = true
 	if len(fileWriteResult) != 0 {

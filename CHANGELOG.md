@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.210] — 2026-12-14
+
+### Fixed
+
+- **修复原生 SSH / Sudo 临时运行时凭据清理与 RPC 返回的竞态窗口**：
+  - `handleGatewayToolCall` 在释放资源租约并向客户端写回最终 JSON-RPC 响应之前，同步逆序执行 `preparedSSH`、跳板机与 `preparedSudo` 临时运行时凭据清理（`runAuthCleanups`），避免客户端收到返回后立即吊销凭据时撞上尚未落库的 `credential cleanup pending`；
+  - `MongoGatewayStore` 审计读写（`StartAudit`、`nextAuditEventID`、`finishAuditInContext`）统一先快照本地 `db := s.database`，同时测试句柄 `testMongoStore.Close` 切换至真实已断开的 `*mongo.Client`，消除连接退场竞态下的空指针 panic 并与生产 `ErrClientDisconnected` 行为对齐。
+
 ## [0.3.209] — 2026-12-14
 
 ### Changed
