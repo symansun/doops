@@ -15,6 +15,7 @@ import {
   Upload,
 } from "lucide-react"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
+import { formatDateTime } from "@/lib/format"
 import type { MonitorRunDiff } from "@/lib/monitor-metrics"
 import {
   describeMonitorStatus,
@@ -66,10 +67,7 @@ description: 只读核查主机 Nginx 配置基线、TLS 证书与访问日志�
 - 不得输出私钥或凭据内容。
 `
 
-function fmtStamp(ms?: number): string {
-  if (!ms || !Number.isFinite(ms)) return "尚未执行"
-  return new Date(ms).toLocaleString("zh-CN", { hour12: false })
-}
+const fmtStamp = (ms?: number) => formatDateTime(ms || undefined, { unit: "ms", fallback: "尚未执行" })
 
 type FilterMode = "all" | "system" | "custom" | "inspection" | "security" | "ops"
 type SkillPanelTab = "registry" | "agent"

@@ -1,3 +1,4 @@
+import { apiGet, apiPost } from "./api-client.ts"
 import type { Session } from "./client"
 
 export type DetectedTunnelPort = {
@@ -40,17 +41,6 @@ function authHeaders(session: Session): HeadersInit {
   return session.token ? { Authorization: `Bearer ${session.token}` } : {}
 }
 
-async function readErrorMessage(res: Response, fallback: string): Promise<string> {
-  try {
-    const data = await res.json()
-    if (typeof data?.message === "string" && data.message.trim()) return data.message.trim()
-    if (typeof data?.error === "string" && data.error.trim()) return data.error.trim()
-  } catch {
-    // ignore JSON parse errors
-  }
-  return `${fallback} (HTTP ${res.status})`
-}
-
 export async function getTunnelStatus(
   session: Session,
   cluster: string,
@@ -58,16 +48,11 @@ export async function getTunnelStatus(
   signal?: AbortSignal,
 ): Promise<TunnelStatus> {
   const qs = new URLSearchParams({ cluster, instance })
-  const res = await fetch(`/api/tunnels/status?${qs.toString()}`, {
-    method: "GET",
+  const data = await apiGet<Partial<TunnelStatus>>(`/api/tunnels/status?${qs.toString()}`, {
     headers: authHeaders(session),
     signal,
-    cache: "no-store",
+    fallbackError: "读取在线端口状态失败",
   })
-  if (!res.ok) {
-    throw new Error(await readErrorMessage(res, "读取在线端口状态失败"))
-  }
-  const data = (await res.json()) as Partial<TunnelStatus>
   return {
     configured: Boolean(data.configured),
     tunnelId: typeof data.tunnelId === "string" ? data.tunnelId : "",
@@ -94,24 +79,20 @@ export async function issueTunnelPreviewGrant(
     mountKind?: "app-live" | "sandbox"
   },
 ): Promise<TunnelPreviewGrant> {
-  const res = await fetch("/api/tunnels/preview-grant", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...authHeaders(session),
-    },
-    body: JSON.stringify({
+  return apiPost<TunnelPreviewGrant>(
+    "/api/tunnels/preview-grant",
+    {
       cluster: params.cluster,
       instance: params.instance,
       port: params.port,
       path: params.path?.trim() || "/",
       mountKind: params.mountKind || "app-live",
-    }),
-  })
-  if (!res.ok) {
-    throw new Error(await readErrorMessage(res, "签发在线访问地址失败"))
-  }
-  return (await res.json()) as TunnelPreviewGrant
+    },
+    {
+      headers: authHeaders(session),
+      fallbackError: "签发在线访问地址失败",
+    },
+  )
 }
 
 export async function issueTunnelAgentToken(
@@ -119,18 +100,14 @@ export async function issueTunnelAgentToken(
   cluster: string,
   instance: string,
 ): Promise<TunnelAgentTokenResult> {
-  const res = await fetch("/api/tunnels/agent-token", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      ...authHeaders(session),
+  return apiPost<TunnelAgentTokenResult>(
+    "/api/tunnels/agent-token",
+    { cluster, instance },
+    {
+      headers: authHeaders(session),
+      fallbackError: "生成隧道接入令牌失败",
     },
-    body: JSON.stringify({ cluster, instance }),
-  })
-  if (!res.ok) {
-    throw new Error(await readErrorMessage(res, "生成隧道接入令牌失败"))
-  }
-  return (await res.json()) as TunnelAgentTokenResult
+  )
 }
 
 export function isSafePreviewUrl(raw: string): boolean {

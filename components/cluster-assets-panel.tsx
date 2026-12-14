@@ -2,7 +2,7 @@
 
 import { RefreshCw } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { assetRequest } from "@/lib/assets"
+import { assetGet, assetPost, fetchMachines, fetchSystems } from "@/lib/assets"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import { formatDateTime } from "@/lib/format"
 import { targetClusterAvailable } from "@/lib/gateway"
@@ -182,16 +182,16 @@ export function ClusterAssetsPanel({
     setReadError("")
     try {
       const [{ clusters }, { profiles: profileRows }, sysRes, machRes, skillRes] = await Promise.all([
-        assetRequest<{ clusters: ClusterRecord[] }>("clusters"),
-        assetRequest<{ profiles: Profile[] }>("cluster-profiles"),
-        assetRequest<{ systems?: BusinessSystemLinkInput[] }>("systems").catch(() => ({ systems: [] })),
-        assetRequest<{ machines?: MachineLinkInput[] }>("machines").catch(() => ({ machines: [] })),
+        assetGet<{ clusters: ClusterRecord[] }>("clusters"),
+        assetGet<{ profiles: Profile[] }>("cluster-profiles"),
+        fetchSystems().catch(() => []),
+        fetchMachines().catch(() => []),
         fetchPlatformSkills(session).catch(() => ({ skills: [] })),
       ])
       setProfiles(profileRows)
       setRecords(clusters)
-      setSystems(sysRes.systems ?? [])
-      setMachines(machRes.machines ?? [])
+      setSystems(sysRes)
+      setMachines(machRes)
       const slug = findK8sClusterSkillSlug(skillRes.skills ?? [])
       setK8sSkillSlug(slug)
       void loadTelemetryForSources(clusters, slug)
@@ -256,7 +256,7 @@ export function ClusterAssetsPanel({
     setError("")
     setBusy(true)
     try {
-      const result = await assetRequest<{ namespaces: NamespaceRecord[] }>("clusters", { action: "discover", ...input })
+      const result = await assetPost<{ namespaces: NamespaceRecord[] }>("clusters", { action: "discover", ...input })
       setPreview({ input, namespaces: result.namespaces })
     } catch (reason) {
       setError((reason as Error).message)
@@ -270,7 +270,7 @@ export function ClusterAssetsPanel({
     setBusy(true)
     setError("")
     try {
-      const result = await assetRequest<{ namespaces: NamespaceRecord[] }>("clusters", {
+      const result = await assetPost<{ namespaces: NamespaceRecord[] }>("clusters", {
         action: attaching ? "attach" : "import",
         ...preview.input,
       })
@@ -290,7 +290,7 @@ export function ClusterAssetsPanel({
     setError("")
     setNotice("")
     try {
-      await assetRequest("cluster-profiles", {
+      await assetPost("cluster-profiles", {
         ...profile,
         op,
         ...(source ? { cluster: source.cluster, instance: source.instance, verified_at: source.verified_at } : {}),

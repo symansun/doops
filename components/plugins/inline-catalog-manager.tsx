@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react"
 import { Database, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react"
-import { assetRequest } from "@/lib/assets"
+import { assetGet, assetPost } from "@/lib/assets"
 import type { Target } from "@/lib/client"
 import type { SkillPluginCatalogSchema } from "@/lib/plugins/types"
 import {
@@ -56,10 +56,8 @@ export function InlineCatalogManager({
     setLoading(true)
     setError("")
     try {
-      const res = await assetRequest<{ records?: PluginCatalogRow[] }>(
-        "catalog",
-        undefined,
-        new URLSearchParams({ kind: activeKind }),
+      const res = await assetGet<{ records?: PluginCatalogRow[] }>(
+        "catalog", new URLSearchParams({ kind: activeKind }),
       )
       const list = Array.isArray(res.records) ? res.records : []
       setRows(list)
@@ -108,7 +106,7 @@ export function InlineCatalogManager({
     setNotice("")
     try {
       const op = check.normalized.id ? "update" : "create"
-      await assetRequest("catalog", buildPluginCatalogPayload(check.normalized, op))
+      await assetPost("catalog", buildPluginCatalogPayload(check.normalized, op))
       setDraft(null)
       setNotice(
         `${op === "create" ? "已登记" : "已更新"}${activeSchema.label}「${check.normalized.name}」，下次执行插件时将自动注入 ${activeSchema.env_var}。`,
@@ -127,7 +125,7 @@ export function InlineCatalogManager({
     setError("")
     setNotice("")
     try {
-      await assetRequest("catalog", buildPluginCatalogPayload(row, "delete"))
+      await assetPost("catalog", buildPluginCatalogPayload(row, "delete"))
       setPendingDelete(null)
       setNotice(`已从资源目录移除${activeSchema.label}「${row.name}」（不影响线上实际服务）。`)
       await loadRows()

@@ -17,7 +17,7 @@ import {
   Upload,
 } from "lucide-react"
 import { useEffect, useId, useMemo, useRef, useState } from "react"
-import { assetRequest } from "@/lib/assets"
+import { assetGet } from "@/lib/assets"
 import type { Session, Target } from "@/lib/client"
 import { listCredentials } from "@/lib/credentials"
 import {
@@ -134,10 +134,8 @@ export function DatabaseCompare({
 
   useEffect(() => {
     let active = true
-    assetRequest<{ resources?: Array<{ cluster?: string; instance?: string; attributes?: { database?: string } }> }>(
-      "catalog",
-      undefined,
-      new URLSearchParams({ kind: "database" }),
+    assetGet<{ resources?: Array<{ cluster?: string; instance?: string; attributes?: { database?: string } }> }>(
+      "catalog", new URLSearchParams({ kind: "database" }),
     )
       .then((res) => {
         if (!active) return

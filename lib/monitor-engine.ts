@@ -1,6 +1,6 @@
+import { apiRequest } from "./api-client.ts"
 import type { Session } from "./client.ts"
 import type { MonitorRunDiff } from "./monitor-metrics.ts"
-import { consoleFetch } from "./network-error.ts"
 
 export type MonitorRange = "1h" | "6h" | "24h" | "7d"
 
@@ -430,24 +430,17 @@ export function buildRunReportCSV(detail: MonitorRunDetailData): string {
   return "\uFEFF" + lines.join("\n")
 }
 
-async function monitorRequest<T>(session: Session, path: string, body?: object, signal?: AbortSignal): Promise<T> {
+async function monitorRequest<T>(session: Session, path: string, body?: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
   if (session.demo) {
     const { demoMonitorEngineRequest } = await import("./demo.ts")
-    return demoMonitorEngineRequest(path, body as Record<string, unknown> | undefined) as Promise<T>
+    return demoMonitorEngineRequest(path, body) as Promise<T>
   }
-  const res = await consoleFetch(`/api/monitor/${path}`, {
+  return apiRequest<T>(`/api/monitor/${path}`, {
     method: body ? "POST" : "GET",
-    cache: "no-store",
+    body,
     signal,
-    ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+    fallbackError: "监控接口调用失败",
   })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) {
-    const err = new Error(data.message || data.error || `监控接口返回 HTTP ${res.status}`) as Error & { code?: string }
-    err.code = data.code || data.error
-    throw err
-  }
-  return data as T
 }
 
 export function fetchMonitorOverview(

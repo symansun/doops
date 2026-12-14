@@ -1,5 +1,5 @@
+import { apiRequest } from "./api-client.ts"
 import type { Session } from "./client.ts"
-import { consoleFetch } from "./network-error.ts"
 
 export interface AlertSilenceRecord {
   id: string
@@ -109,22 +109,17 @@ export function parseTargetKeyScope(targetKey?: string): { cluster?: string; ins
   }
 }
 
-async function governanceRequest<T>(session: Session, body?: object, signal?: AbortSignal): Promise<T> {
+async function governanceRequest<T>(session: Session, body?: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
   if (session.demo) {
     const empty: AlertGovernanceSnapshot = { silences: [], acks: [], now_ms: Date.now() }
     return (body ? { snapshot: empty } : empty) as T
   }
-  const res = await consoleFetch("/api/monitor/alert-governance", {
+  return apiRequest<T>("/api/monitor/alert-governance", {
     method: body ? "POST" : "GET",
-    cache: "no-store",
+    body,
     signal,
-    ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+    fallbackError: "告警治理接口调用失败",
   })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) {
-    throw new Error(data.message || data.error || `告警治理接口返回 HTTP ${res.status}`)
-  }
-  return data as T
 }
 
 export function fetchAlertGovernance(session: Session, signal?: AbortSignal): Promise<AlertGovernanceSnapshot> {

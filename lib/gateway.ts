@@ -306,3 +306,11 @@ export function pluginAgentSessionId(skillSlug: string, cluster: string, instanc
   const trimmed = raw.slice(0, 128)
   return /^[A-Za-z0-9]/.test(trimmed) ? trimmed : `plugin-${trimmed.replace(/^[^A-Za-z0-9]+/, "")}`
 }
+
+/** Resolve a live Target from cluster/instance, or synthesize an offline stub for history views. */
+export function resolveTargetModel(cluster: string, instance: string, liveTargets: Target[]): Target {
+  const key = `${cluster}/${instance}`
+  const live = liveTargets.find((item) => item.key === key)
+  if (live) return live
+  return { key, cluster, instance, status: "offline", sessions: [] }
+}

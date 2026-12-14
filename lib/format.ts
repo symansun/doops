@@ -65,3 +65,10 @@ export function formatMiB(value: number | null | undefined, fallback = "—"): s
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback
   return (value / 1048576).toLocaleString("zh-CN", { maximumFractionDigits: 2 })
 }
+
+/** 毫秒耗时格式化（< 1s 显示 ms，>= 1s 显示 s）。 */
+export function formatDuration(ms: number | null | undefined, fallback = "—"): string {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return fallback
+  if (ms < 1000) return `${Math.round(ms)} ms`
+  return `${(ms / 1000).toFixed(1)} s`
+}

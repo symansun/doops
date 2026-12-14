@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from "react"
 import type { MonitorAssetFocus } from "@/lib/agent-monitor"
-import { assetRequest } from "@/lib/assets"
+import { assetGet, fetchMachines, fetchSystems } from "@/lib/assets"
 import {
   resolveAssetImpactRadius,
   type ImpactCatalogSource,
@@ -285,11 +285,11 @@ function AssetDetailDrawer({
   useEffect(() => {
     const ctrl = new AbortController()
     void Promise.allSettled([
-      assetRequest<{ systems?: ImpactSystemSource[] }>("systems", undefined, undefined, ctrl.signal),
-      assetRequest<{ records?: ImpactCatalogSource[] }>("catalog", undefined, undefined, ctrl.signal),
+      fetchSystems(ctrl.signal),
+      assetGet<{ records?: ImpactCatalogSource[] }>("catalog", undefined, ctrl.signal),
     ]).then(([sysRes, catRes]) => {
       if (ctrl.signal.aborted) return
-      const systems = sysRes.status === "fulfilled" && Array.isArray(sysRes.value?.systems) ? sysRes.value.systems : []
+      const systems = sysRes.status === "fulfilled" ? sysRes.value : []
       const catalog = catRes.status === "fulfilled" && Array.isArray(catRes.value?.records) ? catRes.value.records : []
       setImpact(
         resolveAssetImpactRadius({
@@ -666,12 +666,15 @@ export function SystemResourceMonitor({
         if (!ctrl.signal.aborted) setSkills(res.skills || [])
       })
       .catch(() => {})
-    assetRequest<{ machines?: RegisteredMachineSummary[] }>("machines", undefined, undefined, ctrl.signal)
-      .then((res) => {
-        if (!ctrl.signal.aborted) setRegisteredMachines(Array.isArray(res.machines) ? res.machines : [])
+    fetchMachines(ctrl.signal)
+      .then((machines) => {
+        if (!ctrl.signal.aborted) setRegisteredMachines(machines)
       })
-      .catch(() => {
-        if (!ctrl.signal.aborted) setRegisteredMachines([])
+      .catch((err) => {
+        if (!ctrl.signal.aborted) {
+          setRegisteredMachines([])
+          setActionError(`读取机器台账失败：${(err as Error).message}`)
+        }
       })
     return () => ctrl.abort()
   }, [session])

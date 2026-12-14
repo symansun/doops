@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from "react"
 import { Check, CircleAlert, Loader2, ShieldCheck } from "lucide-react"
 import { callTool, extractText, sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import { TOOLS, randomSession } from "@/lib/gateway"
-import { assetMutationEndpoint, assetRequest, type AssetMutationEndpoint } from "@/lib/assets"
+import { assetMutationEndpoint, assetGet, assetPost, type AssetMutationEndpoint } from "@/lib/assets"
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle, EmptyState, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Textarea } from "@/components/ui"
 import type { SkillPluginView } from "@/lib/plugins/types"
 
@@ -314,7 +314,7 @@ export function AssetInventoryWorkbench({
         continue
       }
       try {
-        const response = await assetRequest(endpoint, body)
+        const response = await assetPost(endpoint, body)
         const query = verificationQuery(endpoint, body)
         if (!query) {
           nextResults.push({ index, change, status: "failed", message: "写入已收到 Gateway 响应，但缺少回读范围，未标记为成功", response })
@@ -322,9 +322,9 @@ export function AssetInventoryWorkbench({
         }
         let verification: unknown
         if (endpoint === "machines" || endpoint === "systems") {
-          verification = await assetRequest(endpoint)
+          verification = await assetGet(endpoint)
         } else {
-          verification = await assetRequest(endpoint, undefined, query)
+          verification = await assetGet(endpoint, query)
         }
         nextResults.push({ index, change, status: "success", message: "已写入并完成资产回读", response: { write: response, verification } })
       } catch (err) {

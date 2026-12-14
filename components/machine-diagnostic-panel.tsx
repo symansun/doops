@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { assetRequest } from "@/lib/assets"
+import { assetGet, assetPost } from "@/lib/assets"
 import { formatDateTime, formatMiB } from "@/lib/format"
 import { Button, Input, Select, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
 
@@ -51,7 +51,7 @@ export function MachineDiagnosticPanel({ assetId, cluster, instance, isAdmin }: 
   useEffect(() => {
     if (!cluster || !instance) return
     let active = true
-    assetRequest<Report>("machine-diagnostics", undefined, new URLSearchParams(query)).then(report => {
+    assetGet<Report>("machine-diagnostics", new URLSearchParams(query)).then(report => {
       if (active) setResponse({ key, report })
     }).catch(cause => { if (active) setResponse({ key, error: cause instanceof Error ? cause.message : String(cause) }) })
     return () => { active = false }
@@ -63,7 +63,7 @@ export function MachineDiagnosticPanel({ assetId, cluster, instance, isAdmin }: 
     setBusy(true)
     setNotice(undefined)
     try {
-      const receipt = await assetRequest<{ at_ms: number; new_sample: boolean }>("machine-diagnostics", {
+      const receipt = await assetPost<{ at_ms: number; new_sample: boolean }>("machine-diagnostics", {
         action, asset_id: assetId, cluster, instance, ...(action === "bind" ? { host_sha256: fingerprint } : {}),
       })
       setNotice({ text: action === "bind" ? "宿主指纹已核验并绑定。" : receipt.new_sample ? "已获取新样本。" : "宿主尚未产生更新的样本。" })

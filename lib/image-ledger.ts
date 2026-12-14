@@ -1,4 +1,4 @@
-import { assetRequest } from "./assets.ts"
+import { assetGet, assetPost } from "./assets.ts"
 
 export interface ImageRegistryRecord {
   id: string
@@ -259,14 +259,14 @@ export function filterImageRepositories(
 }
 
 export async function fetchImageLedger(signal?: AbortSignal): Promise<ImageLedgerResponse> {
-  return assetRequest<ImageLedgerResponse>("images", undefined, undefined, signal)
+  return assetGet<ImageLedgerResponse>("images", undefined, signal)
 }
 
 export async function fetchImageRepositoryDetail(repoId: string, signal?: AbortSignal): Promise<ImageRepositoryRecord> {
-  const res = await assetRequest<{ repository: ImageRepositoryRecord }>("images", undefined, new URLSearchParams({ repo_id: repoId }), signal)
+  const res = await assetGet<{ repository: ImageRepositoryRecord }>("images", new URLSearchParams({ repo_id: repoId }), signal)
   return res.repository
 }
 
 export async function mutateImageLedger<T = Record<string, unknown>>(body: Record<string, unknown>): Promise<T> {
-  return assetRequest<T>("images", body)
+  return assetPost<T>("images", body)
 }

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import { Badge, Button, Card, CardContent, Select, StatusBanner } from "@/components/ui"
-import { assetRequest } from "@/lib/assets"
+import { assetGet } from "@/lib/assets"
 import type { Session, Target } from "@/lib/client"
 import { consoleScopeKey } from "@/lib/console-persistence"
 import { fetchMonitorRunDetail, fetchRepositoryBranches, triggerMonitorRun, type MonitorRunItemRecord, type RepositoryTask } from "@/lib/monitor-engine"
@@ -44,7 +44,7 @@ export function RepositoryVersionInput({ session, target, skill, input, onItems 
       sessionStorage.removeItem(key)
       return
     }
-    assetRequest<{ records: Repository[] }>("catalog", undefined, new URLSearchParams({ kind: "repository" })).then(({ records }) => {
+    assetGet<{ records: Repository[] }>("catalog", new URLSearchParams({ kind: "repository" })).then(({ records }) => {
       if (!live) return
       const rows = records.filter((row) => row.cluster === target.cluster && row.instance === target.instance && row.details.provider === "CNB")
       setRepositories(rows)

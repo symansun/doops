@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic"
 import { useRef, useState, type ReactNode } from "react"
 import { buildBusinessDeploymentPrompt, buildBusinessWebsitePrompt, buildK8sNamespacePrompt, buildMachineAssetPrompt } from "@/lib/asset-agent-link"
-import { assetRequest } from "@/lib/assets"
+import { assetGet } from "@/lib/assets"
 import { ASSET_LEDGER_SECTIONS } from "@/lib/console-views"
 import { fetchTargets, sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import { canNavigateDestination } from "@/lib/plugins/resolver"
@@ -59,9 +59,9 @@ async function verifyTarget(
 ) {
   const matchesTarget = (item: { cluster?: string; instance?: string }) => item.cluster === target.cluster && item.instance === target.instance
   const binding = origin.section === "machines"
-    ? assetRequest<{ machines: { asset_id: string; cluster?: string; instance?: string }[] }>("machines")
+    ? assetGet<{ machines: { asset_id: string; cluster?: string; instance?: string }[] }>("machines")
       .then(({ machines }) => machines.some(row => row.asset_id === origin.machineId && matchesTarget(row)))
-    : assetRequest<{ clusters: { asset_id: string; cluster: string; instance: string; namespaces: { name: string }[] }[] }>("clusters")
+    : assetGet<{ clusters: { asset_id: string; cluster: string; instance: string; namespaces: { name: string }[] }[] }>("clusters")
       .then(({ clusters }) => clusters.some(row => row.asset_id === origin.source.assetId && matchesTarget(row) &&
         (!origin.source.namespace || row.namespaces.some(ns => ns.name === origin.source.namespace))))
   const [visible, bound] = await Promise.all([fetchTargets(session), binding])

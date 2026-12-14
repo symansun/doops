@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { Check, Copy, RefreshCw, Tag } from "lucide-react"
 import { sessionIsAdmin, type Session } from "@/lib/client"
-import { assetRequest } from "@/lib/assets"
+import { assetGet, assetPost } from "@/lib/assets"
 import {
   MAX_MACHINE_TAGS,
   buildMachineTagUpdatePayload,
@@ -52,7 +52,7 @@ export function MachineTagSyncCard({
     let active = true
     setLoadingMachines(true)
     setLoadError("")
-    assetRequest<{ machines?: MachineInventorySummary[] }>("machines")
+    assetGet<{ machines?: MachineInventorySummary[] }>("machines")
       .then((res) => {
         if (!active) return
         const matched = (res.machines ?? []).filter(
@@ -115,7 +115,7 @@ export function MachineTagSyncCard({
     setSaveSuccess("")
     try {
       const payload = buildMachineTagUpdatePayload(activeMachine, mergePlan.merged)
-      const res = await assetRequest<{ machine?: MachineInventorySummary }>("machines", payload)
+      const res = await assetPost<{ machine?: MachineInventorySummary }>("machines", payload)
       if (res.machine) {
         setMachines((prev) =>
           prev.map((m) => (m.asset_id === res.machine!.asset_id ? res.machine! : m)),

@@ -13,6 +13,7 @@ import {
   XCircle,
 } from "lucide-react"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
+import { formatDateTime } from "@/lib/format"
 import {
   deletePlatformMCPServer,
   fetchPlatformMCPServers,
@@ -27,8 +28,7 @@ import {
 import { Badge, Button, Card, CardContent, EmptyState, FilterBar, Inline, Input, Modal, PageHeader, PageSection, Select, Skeleton, Stack, StatusBanner, Switch, Textarea } from "./ui"
 
 function fmtStamp(ms?: number): string {
-  if (!ms || !Number.isFinite(ms)) return "尚未探测"
-  return new Date(ms).toLocaleString("zh-CN", { hour12: false })
+  return formatDateTime(ms || undefined, { unit: "ms", fallback: "尚未探测" })
 }
 
 function parseKeyValueLines(raw: string, sep: "=" | ":"): Record<string, string> {

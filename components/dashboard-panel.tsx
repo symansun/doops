@@ -26,7 +26,7 @@ import {
 } from "@/lib/client"
 import { listInstances } from "@/lib/admin"
 import { commandPreview, summarizeInstanceScope, type InstanceScope } from "@/lib/admin-views"
-import { assetRequest } from "@/lib/assets"
+import { assetGet, fetchMachines, fetchSystems } from "@/lib/assets"
 import type { ConsoleNavEntry, TargetTab } from "@/lib/console-views"
 import {
   buildAttentionItems,
@@ -207,10 +207,10 @@ export function DashboardPanel({
     Promise.allSettled([
       fetchAudit(session, { limit: "10" }),
       isAdmin ? listInstances(session) : Promise.resolve(null),
-      shouldLoadAssets ? assetRequest<AssetDashboardSummary>("dashboard", undefined, undefined, ctrl.signal) : Promise.resolve(null),
-      isAdmin && cmdbEnabled ? assetRequest<{ machines?: DashboardMachineTagSource[] }>("machines", undefined, undefined, ctrl.signal) : Promise.resolve(null),
-      shouldLoadScopedSystems ? assetRequest<{ systems?: { active?: boolean; websites?: unknown[] }[] }>("systems", undefined, undefined, ctrl.signal) : Promise.resolve(null),
-      databaseEnabled ? assetRequest<{ records?: { id: string }[] }>("catalog", undefined, new URLSearchParams({ kind: "database" }), ctrl.signal) : Promise.resolve(null),
+      shouldLoadAssets ? assetGet<AssetDashboardSummary>("dashboard", undefined, ctrl.signal) : Promise.resolve(null),
+      isAdmin && cmdbEnabled ? fetchMachines(ctrl.signal).then((machines) => ({ machines })) : Promise.resolve(null),
+      shouldLoadScopedSystems ? fetchSystems(ctrl.signal).then((systems) => ({ systems })) : Promise.resolve(null),
+      databaseEnabled ? assetGet<{ records?: { id: string }[] }>("catalog", new URLSearchParams({ kind: "database" }), ctrl.signal) : Promise.resolve(null),
     ]).then(([auditResult, instancesResult, assetResult, machinesResult, scopedSystemsResult, databaseResult]) => {
       if (!alive || ctrl.signal.aborted) return
       setAuditLoading(false)

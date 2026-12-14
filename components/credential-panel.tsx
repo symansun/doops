@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { Session, Target } from "@/lib/client"
-import { assetRequest } from "@/lib/assets"
+import { fetchMachines } from "@/lib/assets"
 import { mapWithConcurrency } from "@/lib/console-refresh"
 import { fetchAdminModelPolicy, setPlatformSharedModel, type PlatformModelPolicy } from "@/lib/admin"
 import { randomSession } from "@/lib/gateway"
@@ -252,25 +252,11 @@ export function CredentialPanel({
       setRows(nextRows)
       setVersionsByCredential(nextVersions)
       if (!session.demo) {
-        assetRequest<{
-          machines?: Array<{
-            asset_id: string
-            name: string
-            address?: string
-            cluster?: string
-            instance?: string
-            ssh_credential?: {
-              credential_id?: string
-              credential_name?: string
-              username?: string
-              ssh_port?: number
-            } | null
-          }>
-        }>("machines", session)
-          .then((res) => {
+        fetchMachines(signal)
+          .then((machines) => {
             if (signal.aborted) return
             const map: Record<string, BoundMachineRef[]> = {}
-            for (const m of res.machines ?? []) {
+            for (const m of machines) {
               const cid = m.ssh_credential?.credential_id?.trim()
               const cname = m.ssh_credential?.credential_name?.trim()
               if (!cid && !cname) continue

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import type { Session, Target } from "@/lib/client"
+import { formatDateTime, formatDuration } from "@/lib/format"
 import { humanizeAuditActor } from "@/lib/humanize-messages"
 import { describeInspectionRunTitle } from "@/lib/inspection-run-groups"
 import {
@@ -25,16 +26,8 @@ import { RefreshIcon } from "./icons"
 import { InspectionArtifactViewer } from "./inspection-artifact-viewer"
 import { Badge, Button, Card, CardContent, Inline, Select, Stack, StatusBanner } from "./ui"
 
-function fmtStamp(ms?: number): string {
-  if (!ms || !Number.isFinite(ms)) return "—"
-  return new Date(ms).toLocaleString("zh-CN", { hour12: false })
-}
-
-function fmtDuration(ms?: number): string {
-  if (!ms || !Number.isFinite(ms)) return "—"
-  if (ms < 1000) return `${ms} ms`
-  return `${(ms / 1000).toFixed(1)} s`
-}
+const fmtStamp = (ms?: number) => formatDateTime(ms || undefined, { unit: "ms" })
+const fmtDuration = (ms?: number) => formatDuration(ms)
 
 function downloadText(filename: string, content: string, mime: string) {
   const url = URL.createObjectURL(new Blob([content], { type: mime }))

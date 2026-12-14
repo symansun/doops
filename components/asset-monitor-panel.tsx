@@ -1,8 +1,9 @@
 "use client"
 
 import { useEffect, useId, useMemo, useState, type FormEvent } from "react"
-import { assetRequest, type TargetManifestResponse } from "@/lib/assets"
+import { assetGet, type TargetManifestResponse } from "@/lib/assets"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
+import { formatDateTime } from "@/lib/format"
 import {
   buildSparklineGeometry,
   formatAssetMonitorError,
@@ -55,9 +56,9 @@ type Series = {
 type Detail = { from_ms: number; to_ms: number; max_gap_ms: number; series: Series[] }
 type MonitorRange = AgentMonitorRange
 
-const stamp = (at: number) => new Date(at).toLocaleString("zh-CN", { hour12: false })
+const stamp = (at: number) => formatDateTime(at, { unit: "ms" })
 
-async function request<T>(url: string, signal?: AbortSignal, body?: object, demo?: boolean): Promise<T> {
+async function request<T>(url: string, signal?: AbortSignal, body?: Record<string, unknown>, demo?: boolean): Promise<T> {
   if (demo) {
     const { demoAssetMonitorRead, demoAssetMonitorWrite } = await import("@/lib/demo")
     return (body ? demoAssetMonitorWrite(body as Record<string, unknown>) : demoAssetMonitorRead(url)) as Promise<T>
@@ -582,10 +583,8 @@ export function AgentMonitor({
       .then((res) => { if (!c.signal.aborted) setSkills(res.skills || []) })
       .catch(() => {})
     if (!demo && target.kubernetes_available !== false) {
-      assetRequest<TargetManifestResponse>(
-        "target-manifest",
-        undefined,
-        new URLSearchParams({ cluster: target.cluster, instance: target.instance }),
+      assetGet<TargetManifestResponse>(
+        "target-manifest", new URLSearchParams({ cluster: target.cluster, instance: target.instance }),
         c.signal,
       )
         .then((res) => {

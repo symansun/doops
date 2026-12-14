@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from "react"
 import { MachineTextFields } from "./machine-text-fields"
 import { machineTextPlan, type MachineKind, type TextInventoryMachine } from "@/lib/machine-text-import"
-import { assetRequest } from "@/lib/assets"
+import { assetGet } from "@/lib/assets"
 import { consoleFetch } from "@/lib/network-error"
 import { Button, Input, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
 
@@ -94,7 +94,7 @@ export function MachineCsvImport({ machines, machine, textMode = false, onClose,
     if (busy) return
     setBusy("lookup"); resetResult()
     try {
-      const result = await assetRequest<CsvResult>("machines", undefined, new URLSearchParams({ batch_id: batchId.trim() }))
+      const result = await assetGet<CsvResult>("machines", new URLSearchParams({ batch_id: batchId.trim() }))
       checkReceipt(result, "import"); setReceipt({ action: "import", result }); onReadback()
     } catch (cause) { setError(cause instanceof Error ? cause.message : "获取批次回执失败") }
     finally { setBusy(null) }

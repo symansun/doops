@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { assetRequest } from "@/lib/assets"
+import { assetGet, assetPost } from "@/lib/assets"
 import { classifyHost, eachMachine, inspectionKey, inspectionQuery, type HostEvidence, type InspectionTarget } from "@/lib/machine-inspection"
 
 type Summary = ReturnType<typeof classifyHost>
@@ -17,7 +17,7 @@ export function useMachineInspections(machines: InspectionTarget[] | null, visib
   const active = useRef<AbortController | null>(null)
   const touched = useRef(new Set<string>())
   const loaded = useRef(new Set<string>())
-  const read = (m: InspectionTarget, signal: AbortSignal) => assetRequest<HostEvidence>("machine-diagnostics", undefined, inspectionQuery(m), signal)
+  const read = (m: InspectionTarget, signal: AbortSignal) => assetGet<HostEvidence>("machine-diagnostics", inspectionQuery(m), signal)
   function put(m: InspectionTarget, s: Summary, signal: AbortSignal) {
     if (!signal.aborted) setResults(prev => ({ ...prev, [inspectionKey(m)]: s }))
   }
@@ -78,7 +78,7 @@ export function useMachineInspections(machines: InspectionTarget[] | null, visib
         if (report.gap === "binding_missing") skipped = true
         else if (report.evidence_mode === "tunnel") {
           if (!isOnline(m)) { skipped = true; put(m, { label: "Agent 离线，未取样", at: report.sample?.at_ms }, signal); return }
-          await assetRequest("machine-diagnostics", { action: "refresh", asset_id: m.asset_id, cluster: m.cluster, instance: m.instance }, undefined, signal)
+          await assetPost("machine-diagnostics", { action: "refresh", asset_id: m.asset_id, cluster: m.cluster, instance: m.instance }, undefined, signal)
           report = await read(m, signal)
         }
         put(m, classifyHost(report, Date.now()), signal)

@@ -12,7 +12,7 @@ import { randomSession, resolveDefaultGateway, targetClusterAvailable } from "@/
 import { isDemoAllowed } from "@/lib/demo-policy"
 import { DEMO_TOKEN } from "@/lib/demo"
 import { errorAfterRefresh, reconcileSelected, reconcileTargets, workspaceTargets, type TargetRef, type RefreshTrigger } from "@/lib/console-refresh"
-import { assetRequest, setDemoAssetsActive } from "@/lib/assets"
+import { assetGet, setDemoAssetsActive } from "@/lib/assets"
 import { buildCatalogAssetPrompt, buildManifestResourcePrompt } from "@/lib/asset-agent-link"
 import { isNetworkError, resolveConsoleErrorBanners, subscribeNetworkStatus } from "@/lib/network-error"
 import { invalidateMonitorOverviewCache } from "@/lib/use-monitor-overview"
@@ -644,7 +644,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       const [t, catalog] = await Promise.all([
         fetchTargets(session),
         session.demo ? Promise.resolve({ targets: [], error: "" }) :
-          assetRequest<{ targets: TargetRef[] }>("workspace", undefined, new URLSearchParams({ view: "directory" }))
+          assetGet<{ targets: TargetRef[] }>("workspace", new URLSearchParams({ view: "directory" }))
             .then(({ targets }) => ({ targets, error: "" }), (err: Error) => ({ targets: [], error: err.message })),
       ])
       if (request !== latestRefresh.current) return

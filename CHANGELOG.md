@@ -6,6 +6,27 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.203] — 2026-12-14
+
+### Added
+
+- **新增 Agent 侧 `agent-onboard` 运维技能与系统提示词边界强化**：
+  - 新增 `skills/agent/agent-onboard/SKILL.md` 并注册至 `agentRuntimeImageSkills`，明确新 DoOps Agent 接入（Kubernetes 集群 Helm 部署 / 独立 Docker 主机接入）与集群资产登记的标准控制面路径（「平台管理 → 首次接入」+「资产台账 → 集群资产」）；
+  - 在 `skills/agent/system_prompt.md` 明确禁止节点 Agent 反向拆解自身 Deployment / `doops-web` / `doops-gateway` 猜测安装命令，以及禁止在未物化 SSH 凭据的容器内反复试探 `ls /root/.ssh` / `ssh` / `showmount`，大幅减少无效探索轮次与上下文膨胀。
+
+### Fixed
+
+- **修复凭据列表关联机器/IP 映射失效的同款 `assetRequest` 误传 `session` Bug**：
+  - `components/credential-panel.tsx` 原先调用 `assetRequest("machines", session)` 将 `session` 误作 `POST` body 导致读取关联机器静默失败，已随全站 `assetGet` / `assetPost` 读写分离一并修复。
+
+### Changed
+
+- **全站前端数据访问与格式化收敛**：
+  - 新增统一底层 JSON 客户端 `lib/api-client.ts`（`apiRequest` / `apiGet` / `apiPost` / `apiPatch` / `apiDelete`），将 `lib/assets.ts`、`lib/tunnels.ts`、`lib/monitor-engine.ts`、`lib/alert-governance.ts` 全部收敛至统一 `consoleFetch` + `readJsonObject` 错误规范化通道；
+  - 将 `lib/assets.ts` 彻底拆分为强类型只读 `assetGet` 与写入 `assetPost`，并沉淀权威 CMDB 台账类型与加载函数 `fetchMachines` / `fetchSystems` / `fetchClusters`，消除跨组件自造临时类型与 `body?: object` 编译期盲区；
+  - `SituationalDashboardPanel` 与 `SystemResourceMonitor` 消除台账加载静默吞错（失败时显式展示警告条而非伪装为 0 台/0 站）；
+  - 将分散在 6 个面板中的时间/耗时格式化与重复的 `toTargetModel` 收敛至 `lib/format.ts` 与 `lib/gateway.ts`。
+
 ## [0.3.202] — 2026-12-14
 
 ### Fixed

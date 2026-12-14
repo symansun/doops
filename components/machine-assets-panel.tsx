@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, type FormEvent } from "react"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
-import { assetRequest } from "@/lib/assets"
+import { assetGet, assetPost } from "@/lib/assets"
 import { Badge, Button, Card, Checkbox, EmptyState, FilterBar, Input, PageHeader, SegmentedControl, Select, Skeleton, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
 import { formatMachineCreatedDate, resolveMachineCreatedAtPayload, toMachineDateInput } from "@/lib/machine-created-at"
 import {
@@ -195,7 +195,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
     let active = true
     async function load() {
       try {
-        const result = await assetRequest<{ machines: Machine[] }>("machines")
+        const result = await assetGet<{ machines: Machine[] }>("machines")
         if (!Array.isArray(result.machines)) throw new Error("服务器返回的机器列表无效")
         if (active) setMachines(result.machines)
       } catch (error) {
@@ -331,7 +331,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
     setCredNotice("")
     setVerifyResults(null)
     try {
-      const res = await assetRequest<{ total: number; ok: number; failed: number; results: MachineSSHVerifyResult[] }>("machines", {
+      const res = await assetPost<{ total: number; ok: number; failed: number; results: MachineSSHVerifyResult[] }>("machines", {
         action: "verify_ssh",
         asset_ids: ids,
       })
@@ -353,7 +353,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
     setCredError("")
     setCredNotice("")
     try {
-      const res = await assetRequest<{ deleted: number; asset_ids?: string[] }>("machines", {
+      const res = await assetPost<{ deleted: number; asset_ids?: string[] }>("machines", {
         action: "delete",
         asset_ids: ids,
       })
@@ -374,7 +374,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
     setCredError("")
     setCredNotice("")
     try {
-      const res = await assetRequest<{ unbound: number }>("machines", {
+      const res = await assetPost<{ unbound: number }>("machines", {
         action: "unbind_credential",
         asset_ids: ids,
       })
@@ -814,7 +814,7 @@ function MachineForm({ initialKind, machine, machines, online, onCancel, onSaved
     setBusy(true)
     setError("")
     try {
-      await assetRequest("machines", machine ? { action: "update", machine: next, expected_revision: machine.revision } : { action: "create", machine: next })
+      await assetPost("machines", machine ? { action: "update", machine: next, expected_revision: machine.revision } : { action: "create", machine: next })
       onSaved(asset_id)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))

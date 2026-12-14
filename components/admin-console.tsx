@@ -54,7 +54,7 @@ import {
 import { ADMIN_TABS, ADMIN_TAB_GROUPS, type AdminTab } from "@/lib/console-views"
 import { buildAdminSearch, parseAdminTab } from "@/lib/console-url"
 import { PlatformAssetScope } from "./agent-asset-scope"
-import { assetRequest } from "@/lib/assets"
+import { assetGet } from "@/lib/assets"
 import type { TargetRef } from "@/lib/console-refresh"
 import { AdminConfigDispatch } from "./admin-config-dispatch"
 import { AdminModelPolicyPanel } from "./admin-model-policy-panel"
@@ -260,7 +260,7 @@ function AdminAssetScope({ initialTargetKey = "" }: { initialTargetKey?: string 
   const [error, setError] = useState("")
   useEffect(() => {
     let active = true
-    assetRequest<{targets: TargetRef[]}>("workspace", undefined, new URLSearchParams({view: "targets"}))
+    assetGet<{targets: TargetRef[]}>("workspace", new URLSearchParams({view: "targets"}))
       .then(data => { if (active) setTargets(data.targets) })
       .catch(err => { if (active) setError(err.message) })
       .finally(() => { if (active) setLoading(false) })

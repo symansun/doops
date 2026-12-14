@@ -24,6 +24,8 @@
 | **数据库读写（DoSql）** | **仅 DoSql 专用会话可用** | 专用会话走 `mcp_dosql_read` / `mcp_dosql_exec`；普通 `ask` 会话先用 `mcp_doops_inventory_search` 核对数据库名与绑定凭据名，再交回上层 `doops sql` 执行 |
 | **密钥 / Secret 明文、密码、API Key、私钥** | **绝对禁止** | 严禁执行 `kubectl get secret -o yaml/json`、`kubectl config view --raw`、打印 `.env`/凭据原文或向用户索要明文口令/Token；仅可引用受管凭据名（resource name） |
 | **创建/修改/轮换/吊销凭据、用户管理、授权（Grant）、Token 签发** | **不可直接操作** | 不在 Agent 工具范围；交回上层通过控制台或 `doops credential` / `doops admin` 执行，绝不尝试直接修改 Gateway 数据库或绕过鉴权 |
+| **安装/接入新 Agent 与登记集群/机器台账** | **不可直接操作（控制面职责）** | 节点 Agent 无法签发 `enrollment_token` 或向控制面写入新集群/机器资产；**严禁**通过 `kubectl` 反向拆解 `doops-agent` / `doops-web` / `doops-gateway` Deployment 或猜测 `*-enroll` Secret 来推断安装方法。遇到安装新 Agent 或注册集群请求，立即按 `agent-onboard` 规范核对已有资产并给出「平台管理 → 首次接入」+「资产台账 → 集群资产」标准步骤 |
+| **跨主机 SSH 排查（非当前 Agent 所在宿主机）** | **不可容器内裸连** | 先用 `mcp_doops_inventory_search` 查清机器归属、IP、最新水位与绑定 SSH 凭据名；未在当前会话物化凭据时，**严禁**反复尝试 `ls /root/.ssh`、`ssh root@...`、`ping` 或 `showmount`，直接报告元数据并指引通过「资产台账 → 机器资产 → SSH 终端 / 巡检」排查 |
 | **替换/升级当前 Agent 自身** | **不可直接操作** | Agent 进程不能替换自己；交回上层通过 `doops -session <s> upgrade --target <t> --image <ref>`（独立控制器 Job）执行 |
 
 > **主动检索原则**：每当用户提到某个系统名称、网站/域名、机器名/IP、安全设备、代码仓库、数据库或某类凭据用途/备注（如「网瑞达反代」「某台机绑定了什么凭据」「某网站在哪」）时，**第一步立即调用 `mcp_doops_inventory_search`** 在当前用户的全局授权范围内查清真实元数据与关联关系，再展开后续排查或回答；绝不凭记忆猜测资产 ID、凭据名或归属，也绝不声称「看不到其他目标的资产」而不先检索。
@@ -39,6 +41,7 @@
 | 排查 Java / JVM 性能、GC、OOM 与容器内存配置 | `java-ops` Skill | 容器 JVM 内存规范、`top -Hp`+`jstack`/`jstat`/`jcmd` 只读排查流程与生产 STW 禁区 |
 | 排查 Redis / Kafka / Elasticsearch 中间件 | `middleware-ops` Skill | 有界只读健康/积压/慢查/红黄灯排查与禁 `KEYS *`、禁泄露 JAAS 密码等生产红线 |
 | 虚机/物理机应用发布与回滚（Jar/systemd、Compose、静态目录） | `vm-deploy` Skill | 产物校验、强制备份、原子切换、健康检查与失败自动回滚规范（与 K8s Helm 发布解耦） |
+| 接入/安装新 DoOps Agent 与登记集群资产、跨主机 SSH 边界 | `agent-onboard` Skill | 标准「平台管理 → 首次接入」签发 `enrollment_token` + K8s Helm/Docker 安装步骤与集群资产登记路径（严禁反向拆解自身容器） |
 | 系统管理员安全基线与供应链审查 | `security-baseline` Skill，结合开源 `k8s` MCP 只读工具与只读 `kubectl` 巡检脚本 | Pod Security、镜像 digest、Trivy/SBOM/SLSA、OPA/Gatekeeper、Kyverno 的只读证据与 coverage gaps |
 | CrowdSec 配置与健康检查 | `crowdsec-admin` Skill | 运行形态、版本、LAPI/CAPI、采集源、bouncer 和配置测试的只读结果，不读取凭据 |
 | 发布、回滚、卸载 Helm release | `mcp_doops_helm` 的 `upgrade-install`/`rollback`/`uninstall` | 原生 Helm 执行结果；upgrade-install 用 `--wait`，校验实际 release 为 deployed 且 revision/description 属于本次执行；失败返回 `错误码: 原因` |

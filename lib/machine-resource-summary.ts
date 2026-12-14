@@ -17,7 +17,7 @@ export interface RegisteredMachineSummary {
     credential_state?: string
     ssh_port?: number
     username?: string
-  }
+  } | null
 }
 
 export interface UnifiedMachineRow {

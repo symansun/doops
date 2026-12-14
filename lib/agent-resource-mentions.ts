@@ -1,7 +1,7 @@
 import type { AgentComposerReference, AgentComposerReferenceKind, AgentComposerReferenceSource } from "@agent-cloud/agent-ui"
 import { callTool, extractText, type Session, type Target } from "./client.ts"
 import { TOOLS } from "./gateway.ts"
-import { assetRequest, type ManifestResource, type TargetManifestResponse } from "./assets.ts"
+import { assetGet, type ManifestResource, type TargetManifestResponse } from "./assets.ts"
 import { listCredentials, type CredentialResource, type CredentialType, type CredentialUse } from "./credentials.ts"
 import { effectiveSkillTargetMode, fetchPlatformSkills, type PlatformSkillRecord } from "./skills-registry.ts"
 import { formatCatalogAssetAddress, formatManifestAttributes } from "./asset-agent-link.ts"
@@ -1040,13 +1040,13 @@ export async function loadAgentResourceCatalog(
     skillsRes,
     knowledgeRes,
   ] = await Promise.allSettled([
-    assetRequest<{ records?: ResourceCatalogRecordLike[] }>("catalog", undefined, new URLSearchParams({ kind: "repository" }), signal),
-    assetRequest<{ records?: ResourceCatalogRecordLike[] }>("catalog", undefined, new URLSearchParams({ kind: "database" }), signal),
-    assetRequest<{ records?: ResourceCatalogRecordLike[] }>("catalog", undefined, new URLSearchParams({ kind: "image" }), signal),
-    assetRequest<{ machines?: MachineAssetLike[] }>("machines", undefined, undefined, signal),
-    assetRequest<{ systems?: BusinessSystemLike[] }>("systems", undefined, undefined, signal),
-    assetRequest<{ clusters?: ClusterAssetLike[] }>("clusters", undefined, undefined, signal),
-    assetRequest<TargetManifestResponse>("target-manifest", undefined, manifestQuery, signal),
+    assetGet<{ records?: ResourceCatalogRecordLike[] }>("catalog", new URLSearchParams({ kind: "repository" }), signal),
+    assetGet<{ records?: ResourceCatalogRecordLike[] }>("catalog", new URLSearchParams({ kind: "database" }), signal),
+    assetGet<{ records?: ResourceCatalogRecordLike[] }>("catalog", new URLSearchParams({ kind: "image" }), signal),
+    assetGet<{ machines?: MachineAssetLike[] }>("machines", undefined, signal),
+    assetGet<{ systems?: BusinessSystemLike[] }>("systems", undefined, signal),
+    assetGet<{ clusters?: ClusterAssetLike[] }>("clusters", undefined, signal),
+    assetGet<TargetManifestResponse>("target-manifest", manifestQuery, signal),
     listCredentials(session, target, "target"),
     fetchPlatformSkills(session, {}, signal),
     listKnowledgeDocumentNames(session, target, signal),

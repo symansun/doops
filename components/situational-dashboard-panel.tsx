@@ -2,7 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import type { Session, Target } from "@/lib/client"
-import { assetRequest } from "@/lib/assets"
+import {
+  fetchClusters,
+  fetchMachines,
+  fetchSystems,
+  type BusinessSystemRecord,
+  type ClusterAssetRecord,
+  type MachineAssetRecord,
+} from "@/lib/assets"
 import type { SituationSubTab, TargetTab } from "@/lib/console-views"
 import {
   buildRunReportCSV,
@@ -78,53 +85,6 @@ function isClosedWebsiteEnv(env?: string): boolean {
   return s.includes("已关闭") || s.includes("已停用") || s === "closed" || s === "disabled"
 }
 
-interface BusinessDeploymentRow {
-  cluster: string
-  instance: string
-  namespace: string
-  application: string
-  database: string
-  verified_at?: string
-}
-
-interface BusinessSystemRow {
-  asset_id: string
-  name: string
-  owner: string
-  active: boolean
-  deployments?: BusinessDeploymentRow[]
-  websites?: BusinessWebsiteRow[]
-}
-
-interface ClusterRow {
-  asset_id: string
-  name: string
-  environment?: string
-  owner?: string
-  sources?: { cluster: string; instance: string; online?: boolean }[]
-  namespaces?: { name: string }[]
-}
-
-interface MachineRow {
-  asset_id: string
-  name: string
-  kind: "physical" | "vm"
-  address?: string
-  cpu_count?: number | null
-  memory_gib?: number | null
-  disk_gib?: number | null
-  cluster?: string
-  instance?: string
-  target_status?: string
-  tags?: string[]
-  ssh_credential?: {
-    credential_id?: string
-    credential_name?: string
-    username?: string
-    ssh_port?: number
-  } | null
-}
-
 const REPORT_SECTIONS: { key: ReportSectionKey; label: string }[] = [
   { key: "topology_coverage", label: "业务 → 集群 → 机器整体架构" },
   { key: "system_gpu", label: "机器与集群资源水位（含 GPU）" },
@@ -165,15 +125,15 @@ function normalizeUrl(raw?: string): string {
   return (raw || "").trim().toLowerCase().replace(/\/+$/, "")
 }
 
-function hasTag(m: MachineRow, tag: string): boolean {
+function hasTag(m: MachineAssetRecord, tag: string): boolean {
   return (m.tags ?? []).some((t) => t.toLowerCase() === tag.toLowerCase())
 }
 
-function isKeyAsset(m: MachineRow): boolean {
+function isKeyAsset(m: MachineAssetRecord): boolean {
   return hasTag(m, "重点资产") || hasTag(m, "tier=core")
 }
 
-function isInactiveMachine(m: MachineRow): boolean {
+function isInactiveMachine(m: MachineAssetRecord): boolean {
   return hasTag(m, "inactive")
 }
 
@@ -248,9 +208,10 @@ export function SituationalDashboardPanel({
   const [latestDetail, setLatestDetail] = useState<MonitorRunDetailData | null>(null)
   const [webRunDetail, setWebRunDetail] = useState<MonitorRunDetailData | null>(null)
   const [securityRunDetail, setSecurityRunDetail] = useState<MonitorRunDetailData | null>(null)
-  const [systems, setSystems] = useState<BusinessSystemRow[]>([])
-  const [clusters, setClusters] = useState<ClusterRow[]>([])
-  const [machines, setMachines] = useState<MachineRow[]>([])
+  const [systems, setSystems] = useState<BusinessSystemRecord[]>([])
+  const [clusters, setClusters] = useState<ClusterAssetRecord[]>([])
+  const [machines, setMachines] = useState<MachineAssetRecord[]>([])
+  const [assetWarning, setAssetWarning] = useState("")
   const [rankDim, setRankDim] = useState<"disk" | "memory" | "cpu">("disk")
 
   // Report export modal state
@@ -266,19 +227,29 @@ export function SituationalDashboardPanel({
   } = useMonitorOverview(session, { range: "1h", cluster: clusterFilter })
 
   const loadAssets = useCallback(async () => {
-    try {
-      const [sysRes, clsRes, mchRes] = await Promise.all([
-        assetRequest<{ systems: BusinessSystemRow[] }>("systems").catch(() => ({ systems: [] })),
-        assetRequest<{ clusters: ClusterRow[] }>("clusters").catch(() => ({ clusters: [] })),
-        assetRequest<{ machines: MachineRow[] }>("machines").catch(() => ({ machines: [] })),
-      ])
-      setSystems(sysRes.systems ?? [])
-      setClusters(clsRes.clusters ?? [])
-      setMachines(mchRes.machines ?? [])
-    } catch {
-      // Non-fatal: overview telemetry still renders
+    const [sysRes, clsRes, mchRes] = await Promise.allSettled([
+      fetchSystems(),
+      fetchClusters(),
+      fetchMachines(),
+    ])
+    const failures: string[] = []
+    if (sysRes.status === "fulfilled") {
+      setSystems(sysRes.value)
+    } else {
+      failures.push(`业务系统（${(sysRes.reason as Error)?.message || "读取失败"}）`)
     }
-  }, [session])
+    if (clsRes.status === "fulfilled") {
+      setClusters(clsRes.value)
+    } else {
+      failures.push(`集群资产（${(clsRes.reason as Error)?.message || "读取失败"}）`)
+    }
+    if (mchRes.status === "fulfilled") {
+      setMachines(mchRes.value)
+    } else {
+      failures.push(`机器资产（${(mchRes.reason as Error)?.message || "读取失败"}）`)
+    }
+    setAssetWarning(failures.length ? `部分台账读取失败：${failures.join("；")}，请点击「刷新」重试。` : "")
+  }, [])
 
   useEffect(() => {
     void loadAssets()
@@ -720,6 +691,7 @@ export function SituationalDashboardPanel({
       />
 
       {error && <StatusBanner tone="error">{error}</StatusBanner>}
+      {assetWarning && <StatusBanner tone="warning">{assetWarning}</StatusBanner>}
 
       {subTab === "topology" ? (
         <AssetTopologyPanel />

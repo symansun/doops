@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import { assetRequest } from "@/lib/assets"
+import { assetGet, assetPost } from "@/lib/assets"
 import { formatCatalogAssetAddress } from "@/lib/asset-agent-link"
 import { assetKinds } from "@/lib/console-views"
 import type { Session, Target } from "@/lib/client"
@@ -102,7 +102,7 @@ export function ResourceCatalogPanel({
     let live = true
     setRows(null)
     setError("")
-    assetRequest<{ records: CatalogRow[] }>("catalog", undefined, new URLSearchParams({ kind }))
+    assetGet<{ records: CatalogRow[] }>("catalog", new URLSearchParams({ kind }))
       .then((r) => {
         if (live) setRows(r.records)
       })
@@ -118,7 +118,7 @@ export function ResourceCatalogPanel({
     setBusy(true)
     setError("")
     try {
-      await assetRequest("catalog", { ...row, op })
+      await assetPost("catalog", { ...row, op })
       edit(null)
       setRemove(null)
       refresh((x) => x + 1)

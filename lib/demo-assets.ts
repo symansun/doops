@@ -580,7 +580,7 @@ function buildDemoDiagnostics(query?: URLSearchParams) {
   }
 }
 
-export async function demoAssetRequest(kind: AssetEndpoint, body?: object, query?: URLSearchParams): Promise<unknown> {
+export async function demoAssetRequest(kind: AssetEndpoint, body?: Record<string, unknown>, query?: URLSearchParams): Promise<unknown> {
   await new Promise((r) => setTimeout(r, 60))
   switch (kind) {
     case "machines": {

@@ -8,6 +8,7 @@ import {
   type TargetTab as WorkspaceTab,
 } from "@/lib/console-views"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
+import { resolveTargetModel } from "@/lib/gateway"
 import { canNavigateDestination } from "@/lib/plugins/resolver"
 import type { PluginStateResponse } from "@/lib/plugins/types"
 
@@ -34,13 +35,6 @@ export function observabilityReturnLabel(page: ObservabilityPage): string {
   if (page.section === "situation") return "返回业务态势"
   if (page.section === "monitor") return "返回机器资源"
   return "返回 Agent 连接与用量"
-}
-
-function toTargetModel(cluster: string, instance: string, liveTargets: Target[]): Target {
-  const key = `${cluster}/${instance}`
-  const live = liveTargets.find((item) => item.key === key)
-  if (live) return live
-  return { key, cluster, instance, status: "offline", sessions: [] }
 }
 
 export function ObservabilityHub({
@@ -133,7 +127,7 @@ export function ObservabilityHub({
             clusterFilter={page.clusterId}
             onOpenTarget={
               onOpenMonitorTarget
-                ? (cluster, instance, tab) => onOpenMonitorTarget(toTargetModel(cluster, instance, directory), tab, page)
+                ? (cluster, instance, tab) => onOpenMonitorTarget(resolveTargetModel(cluster, instance, directory), tab, page)
                 : undefined
             }
             onOpenInspection={openAutomationRun}

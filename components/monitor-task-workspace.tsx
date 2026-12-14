@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react"
 import { CalendarClock, ChevronDown, ChevronRight, Pencil, Play, Plus, Trash2 } from "lucide-react"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
+import { formatDateTime, formatDuration } from "@/lib/format"
 import {
   describeScheduleScopeForTarget,
   filterRunsForTargetFallback,
@@ -59,16 +60,8 @@ import {
 
 export type MonitorWorkspaceTab = "schedules" | "runs"
 
-function fmtStamp(ms?: number): string {
-  if (!ms || !Number.isFinite(ms)) return "—"
-  return new Date(ms).toLocaleString("zh-CN", { hour12: false })
-}
-
-function fmtDuration(ms?: number): string {
-  if (!ms || !Number.isFinite(ms)) return "—"
-  if (ms < 1000) return `${ms} ms`
-  return `${(ms / 1000).toFixed(1)} s`
-}
+const fmtStamp = (ms?: number) => formatDateTime(ms || undefined, { unit: "ms" })
+const fmtDuration = (ms?: number) => formatDuration(ms)
 
 function toggleItem(list: string[], id: string): string[] {
   return list.includes(id) ? list.filter((x) => x !== id) : [...list, id]

@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
-import { assetRequest } from "@/lib/assets"
+import { assetGet, assetPost } from "@/lib/assets"
 import { Badge, Button, Inline, Input, SegmentedControl, Select } from "./ui"
 
 const kinds = { cluster: "集群", workload: "工作负载", pod: "Pod", source: "访问来源", system: "业务系统", application: "应用", database: "数据库", node: "K8s Node", machine: "机器" }
@@ -346,7 +346,7 @@ function RuntimeControls({ scopes, canBind, read }: { scopes: RuntimeScope[]; ca
     setBusy(true); setError("")
     try {
       const { cluster_id, cluster, instance, namespace, revision } = scope
-      await assetRequest("topology", { action, cluster_id, cluster, instance, namespace, ...(action === "collect" ? {} : { application, workload_uid, revision }) })
+      await assetPost("topology", { action, cluster_id, cluster, instance, namespace, ...(action === "collect" ? {} : { application, workload_uid, revision }) })
       await read()
     } catch (reason) { setError((reason as Error).message); await read() }
     finally { setBusy(false) }
@@ -384,7 +384,7 @@ function TopologyScope({ clusterId }: { clusterId?: string }) {
     const params = new URLSearchParams()
     if (clusterId !== undefined) params.set("cluster_id", clusterId)
     try {
-      const next = await assetRequest<Graph>("topology", undefined, params)
+      const next = await assetGet<Graph>("topology", params)
       if (request !== generation.current) return
       setGraph(next)
       setID(old => next.nodes.some(n => n.id === old) ? old : "")

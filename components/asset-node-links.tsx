@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState, type FormEvent } from "react"
-import { assetRequest } from "@/lib/assets"
+import { assetGet, assetPost, fetchClusters, fetchMachines } from "@/lib/assets"
 import { sessionIsAdmin, type Session } from "@/lib/client"
 import { Button, Input, Select } from "./ui"
 
@@ -31,7 +31,7 @@ function NodeLinks({ assetId, machineId, cluster, instance, admin, open, onOpenC
   useEffect(() => {
     if (!open) return
     let active = true
-    assetRequest<{ links: Link[] }>("node-links").then(({ links }) => {
+    assetGet<{ links: Link[] }>("node-links").then(({ links }) => {
       if (active) setLinks(links.filter((link) => machineId ? link.machine_id === machineId : link.asset_id === assetId &&
         (!cluster || (link.cluster === cluster && link.instance === instance))))
     }).catch((reason: Error) => { if (active) setError(reason.message) })
@@ -51,7 +51,7 @@ function NodeLinks({ assetId, machineId, cluster, instance, admin, open, onOpenC
     setError("")
     setNotice("")
     try {
-      await assetRequest("node-links", { action, asset_id, cluster, instance, node_name, machine_id })
+      await assetPost("node-links", { action, asset_id, cluster, instance, node_name, machine_id })
       setNotice(action === "bind" ? "已保存手工关联。" : "已解除手工关联。")
       refresh()
     } catch (reason) {
@@ -97,8 +97,8 @@ function BindNodeForm({ assetId, machineId, cluster, instance, busy, onCancel, o
   useEffect(() => {
     let active = true
     Promise.all([
-      machineId ? Promise.resolve([]) : assetRequest<{ machines: Machine[] }>("machines").then((r) => r.machines),
-      fixedSource ? Promise.resolve([]) : assetRequest<{ clusters: ClusterSource[] }>("clusters").then((r) => r.clusters.filter((s) => !assetId || s.asset_id === assetId)),
+      machineId ? Promise.resolve([]) : fetchMachines(),
+      fixedSource ? Promise.resolve([]) : fetchClusters().then((clusters) => clusters.filter((s) => !assetId || s.asset_id === assetId)),
     ]).then(([machines, sources]) => { if (active) setChoices({ machines, sources }) })
       .catch((reason: Error) => { if (active) setError(reason.message) })
     return () => { active = false }

@@ -2,6 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { callTool, extractText, sessionIsAdmin, type Session, type Target } from "@/lib/client"
+import { formatDateTime } from "@/lib/format"
 import { TOOLS } from "@/lib/gateway"
 import type { PlatformMonitorTab, TargetTab } from "@/lib/console-views"
 import {
@@ -75,10 +76,7 @@ type ProbeState = {
 }
 
 function fmtStamp(iso?: string): string {
-  if (!iso) return "—"
-  const ms = Date.parse(iso)
-  if (!Number.isFinite(ms) || ms <= 0) return "—"
-  return new Date(ms).toLocaleString("zh-CN", { hour12: false })
+  return formatDateTime(iso)
 }
 
 function fmtRelativeAge(ageMs?: number): string {

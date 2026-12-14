@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import { AssetRequestError, assetRequest, type ManifestResource, type TargetManifestResponse } from "@/lib/assets"
+import { AssetRequestError, assetGet, assetPost, type ManifestResource, type TargetManifestResponse } from "@/lib/assets"
 import { formatManifestAttributes } from "@/lib/asset-agent-link"
 import type { TargetRef } from "@/lib/console-refresh"
 import {
@@ -53,7 +53,7 @@ export function TargetManifestCard({ target, mode = "full", onAskResource }: Tar
     const request = new AbortController()
     setLoading(true)
     setReadError(undefined)
-    void assetRequest<TargetManifestResponse>("target-manifest", undefined, new URLSearchParams({ cluster, instance }), request.signal)
+    void assetGet<TargetManifestResponse>("target-manifest", new URLSearchParams({ cluster, instance }), request.signal)
       .then(result => {
         if (!request.signal.aborted) setData(result)
       })
@@ -76,7 +76,7 @@ export function TargetManifestCard({ target, mode = "full", onAskResource }: Tar
     setActionError("")
     setNotice("")
     try {
-      const result = await assetRequest<TargetManifestResponse>("target-manifest", { cluster, instance, ...action }, undefined, request.signal)
+      const result = await assetPost<TargetManifestResponse>("target-manifest", { cluster, instance, ...action }, undefined, request.signal)
       if (request.signal.aborted) return
       setData(result)
       setNotice(action.action === "refresh" ? "已请求重新同步。" : "已登记为资产。")

@@ -90,7 +90,7 @@ var agentOrchestrationDigestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`
 // so adding or retiring a builtin skill package never requires hand-editing a second Go map.
 var agentRuntimeImageSkills = []string{
 	"k8s", "image-build", "docker-runtime", "java-ops", "middleware-ops", "vm-deploy",
-	"security-baseline", "crowdsec-admin",
+	"agent-onboard", "security-baseline", "crowdsec-admin",
 	"dosecurity", "dosql", "nginx-ops", "shell", "distill",
 }
 
@@ -116,6 +116,7 @@ var agentOrchestrationProfileSkills = map[string]map[string]struct{}{
 	"system-admin": agentOrchestrationKnownSkills,
 	"general-ops": {
 		"k8s": {}, "image-build": {}, "docker-runtime": {}, "java-ops": {}, "middleware-ops": {}, "vm-deploy": {},
+		"agent-onboard": {},
 		"nginx-ops": {}, "dosql": {}, "shell": {}, "distill": {},
 	},
 }

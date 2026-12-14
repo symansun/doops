@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
-import { assetRequest } from "@/lib/assets"
+import { assetGet, assetPost } from "@/lib/assets"
 import { buildBusinessWebsitePrompt, formatBusinessWebsiteUrl } from "@/lib/asset-agent-link"
 import { formatDateTime } from "@/lib/format"
 import { fetchMonitorRunDetail, type MonitorRunDetailData } from "@/lib/monitor-engine"
@@ -390,7 +390,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
 
   useEffect(() => {
     let current = true
-    assetRequest<{ systems: BusinessSystem[] }>("systems")
+    assetGet<{ systems: BusinessSystem[] }>("systems")
       .then((result) => {
         if (!Array.isArray(result.systems)) throw new Error("Gateway 返回的系统列表无效")
         if (current) setSystems(result.systems)
@@ -400,7 +400,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
       })
 
     if (admin) {
-      assetRequest<{ records?: DatabaseOption[] }>("catalog", undefined, new URLSearchParams({ kind: "database" }))
+      assetGet<{ records?: DatabaseOption[] }>("catalog", new URLSearchParams({ kind: "database" }))
         .then((res) => {
           if (!current || !Array.isArray(res.records)) return
           const names = Array.from(
@@ -429,7 +429,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
     setError("")
     setNotice("")
     try {
-      await assetRequest("systems", {
+      await assetPost("systems", {
         action: "update",
         system: {
           asset_id: system.asset_id,
@@ -455,7 +455,7 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
     setDeleting(true)
     setError("")
     try {
-      await assetRequest("systems", {
+      await assetPost("systems", {
         action: "delete",
         asset_id: system.asset_id,
         expected_revision: system.revision,
@@ -1416,7 +1416,7 @@ function SystemForm({
     setError("")
     setBusy(true)
     try {
-      await assetRequest(
+      await assetPost(
         "systems",
         system
           ? { action: "update", system: value, expected_revision: system.revision }

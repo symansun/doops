@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import { assetRequest } from "@/lib/assets"
+import { assetGet, assetPost } from "@/lib/assets"
 import { type Session, type Target } from "@/lib/client"
 import type { TargetRef } from "@/lib/console-refresh"
 import { filterWorkspaceAssets, resourceKindLabel, type WorkspaceAssetRow } from "@/lib/target-manifest"
@@ -28,7 +28,7 @@ export function WorkspaceScopeSection({ target, manage, allowManageToggle = fals
     if (effectiveManage) params.set("view", "manage")
     setAssets(null)
     setError("")
-    assetRequest<{ assets: WorkspaceAssetRow[] }>("workspace", undefined, params)
+    assetGet<{ assets: WorkspaceAssetRow[] }>("workspace", params)
       .then(data => { if (active) setAssets(data.assets) })
       .catch(err => { if (active) setError((err as Error).message) })
     return () => { active = false }
@@ -43,7 +43,7 @@ export function WorkspaceScopeSection({ target, manage, allowManageToggle = fals
     setBusy(true)
     setError("")
     try {
-      await assetRequest("workspace", {
+      await assetPost("workspace", {
         cluster: target.cluster,
         instance: target.instance,
         kind: row.kind,

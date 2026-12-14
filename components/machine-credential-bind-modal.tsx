@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react"
 import type { Session, Target } from "@/lib/client"
-import { assetRequest } from "@/lib/assets"
+import { assetPost } from "@/lib/assets"
 import { listCredentials, type CredentialResource } from "@/lib/credentials"
 import { Badge, Button, Input, Modal, Select, StatusBanner } from "./ui"
 
@@ -116,7 +116,7 @@ export function MachineCredentialBindModal({
     setBusy(true)
     setError("")
     try {
-      const res = await assetRequest<BindResponse>("machines", {
+      const res = await assetPost<BindResponse>("machines", {
         action: "bind_credential",
         asset_ids: machines.map((m) => m.asset_id),
         credential_id: credentialId,

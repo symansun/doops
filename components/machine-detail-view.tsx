@@ -22,7 +22,7 @@ import {
   Terminal as TerminalIcon,
 } from "lucide-react"
 import { fetchAudit, type AuditEvent, type Session, type Target } from "@/lib/client"
-import { assetRequest } from "@/lib/assets"
+import { fetchSystems } from "@/lib/assets"
 import { formatMachineCreatedDetail } from "@/lib/machine-created-at"
 import {
   classifyMachineHealth,
@@ -280,8 +280,8 @@ export function MachineDetailView({
   const [systems, setSystems] = useState<BusinessSystemSummary[] | null>(null)
   useEffect(() => {
     const controller = new AbortController()
-    assetRequest<{ systems?: BusinessSystemSummary[] }>("systems", undefined, undefined, controller.signal)
-      .then((res) => setSystems(Array.isArray(res.systems) ? res.systems : []))
+    fetchSystems(controller.signal)
+      .then((list) => setSystems(list))
       .catch(() => setSystems([]))
     return () => controller.abort()
   }, [machine.asset_id])
