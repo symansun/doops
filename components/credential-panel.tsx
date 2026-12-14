@@ -624,15 +624,15 @@ export function CredentialPanel({
       )}
 
       <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
-        <Table wrapperClassName="rounded-lg border bg-card" className="min-w-full border-collapse text-sm">
+        <Table wrapperClassName="rounded-lg border bg-card" className="w-full border-collapse text-sm">
           <TableHeader className="bg-muted/30">
             <TableRow className="hover:bg-transparent">
-              <TableHead className="w-72 px-4 py-2.5">名称 / 备注</TableHead>
-              <TableHead className="w-28">类型</TableHead>
-              <TableHead className="w-20">归属</TableHead>
-              <TableHead className="w-24">状态</TableHead>
-              <TableHead>目标与关联资产</TableHead>
-              <TableHead className="px-4 text-right">操作</TableHead>
+              <TableHead className="w-60 px-4 py-2.5 whitespace-nowrap">名称 / 备注</TableHead>
+              <TableHead className="w-24 whitespace-nowrap">类型</TableHead>
+              <TableHead className="w-20 whitespace-nowrap">归属</TableHead>
+              <TableHead className="w-20 whitespace-nowrap">状态</TableHead>
+              <TableHead className="min-w-52 whitespace-nowrap">目标与关联资产</TableHead>
+              <TableHead className="min-w-56 px-4 text-right whitespace-nowrap">操作</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -660,9 +660,9 @@ export function CredentialPanel({
               )
               return (
               <TableRow key={resource.id} className="align-top">
-                <TableCell className="px-4 py-3 align-top">
+                <TableCell className="max-w-64 px-4 py-3 align-top">
                   <div className="flex items-center gap-1.5">
-                    <span className="break-words font-medium text-foreground">{resource.name}</span>
+                    <span className="min-w-0 break-all font-medium text-foreground">{resource.name}</span>
                     {view === "managed" && resource.state === "active" && !session.demo && (
                       <Button
                         type="button"
@@ -702,8 +702,8 @@ export function CredentialPanel({
                     </div>
                   )}
                 </TableCell>
-                <TableCell className="py-3 align-top text-xs text-foreground">{TYPE_LABELS[resource.type]}</TableCell>
-                <TableCell className="py-3 align-top text-xs text-muted-foreground">
+                <TableCell className="whitespace-nowrap py-3 align-top text-xs text-foreground">{TYPE_LABELS[resource.type]}</TableCell>
+                <TableCell className="whitespace-nowrap py-3 align-top text-xs text-muted-foreground">
                   <div className="flex flex-col items-start gap-1">
                     <span>{resource.scope === "platform" ? "平台" : "个人"}</span>
                     {resource.type === "modelProvider" &&
@@ -713,12 +713,12 @@ export function CredentialPanel({
                       )}
                   </div>
                 </TableCell>
-                <TableCell className="py-3 align-top">
+                <TableCell className="whitespace-nowrap py-3 align-top">
                   <Badge variant={resource.state === "active" ? "success" : "default"}>
                     {stateLabel(resource.state)}
                   </Badge>
                 </TableCell>
-                <TableCell className="min-w-0 break-words py-3 align-top text-xs text-muted-foreground">
+                <TableCell className="min-w-52 max-w-sm break-words py-3 align-top text-xs text-muted-foreground">
                   <div className="flex flex-col gap-2">
                     {view === "managed" && hasStagedVersion && (
                       <div className="flex flex-wrap items-center gap-2">
@@ -737,30 +737,37 @@ export function CredentialPanel({
                       }
                       onRevoke={(binding) => setAction({ kind: "revokeBinding", credential: resource, binding })}
                     />
-                    {boundMachines.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            setMachineQuery("")
-                            setAction({ kind: "machines", credential: resource, machines: boundMachines })
-                          }}
-                        >
-                          关联 {boundMachines.length} 台机器
-                        </Button>
-                        <span className="truncate text-2xs text-muted-foreground">
-                          {boundMachines
-                            .slice(0, 2)
-                            .map((m) => (m.address ? `${m.name} (${m.address})` : m.name))
-                            .join("、")}
-                          {boundMachines.length > 2 ? ` 等 ${boundMachines.length} 台` : ""}
-                        </span>
-                      </div>
-                    )}
+                    {boundMachines.length > 0 && (() => {
+                      const machineSummary =
+                        boundMachines
+                          .slice(0, 2)
+                          .map((m) => (m.address ? `${m.name} (${m.address})` : m.name))
+                          .join("、") + (boundMachines.length > 2 ? ` 等 ${boundMachines.length} 台` : "")
+                      return (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="shrink-0 whitespace-nowrap"
+                            onClick={() => {
+                              setMachineQuery("")
+                              setAction({ kind: "machines", credential: resource, machines: boundMachines })
+                            }}
+                          >
+                            关联 {boundMachines.length} 台机器
+                          </Button>
+                          <span
+                            className="block max-w-56 truncate text-2xs text-muted-foreground"
+                            title={machineSummary}
+                          >
+                            {machineSummary}
+                          </span>
+                        </div>
+                      )
+                    })()}
                   </div>
                 </TableCell>
-                <TableCell className="px-4 py-3 align-top">
+                <TableCell className="min-w-56 px-4 py-3 align-top">
                   <div className="flex flex-wrap justify-end gap-1.5 [&>button]:whitespace-nowrap">
                     <Button size="sm" onClick={() => setAction({ kind: "version", credential: resource, version })}>详情</Button>
                     {target && view === "managed" && resource.state === "active" && canImportFromSecret(resource.type) && (
