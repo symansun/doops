@@ -38,16 +38,14 @@ import {
   CardHeader,
   CardTitle,
   Checkbox,
+  DataTable,
+  DataTableEllipsis,
+  DataTableRowActions,
   Input,
   Modal,
   StatusBanner,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
   Textarea,
+  type DataTableRowAction,
 } from "./ui"
 
 const P0_EVENTS = [
@@ -487,98 +485,154 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
                 {readonly ? "Demo 会话没有可用的 Webhook 端点。" : "还没有 Webhook 端点，创建第一个端点开始接收事件。"}
               </p>
             ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>端点</TableHead>
-                    <TableHead>事件</TableHead>
-                    <TableHead>作用域</TableHead>
-                    <TableHead>状态 / 投递</TableHead>
-                    <TableHead className="text-right">操作</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {endpoints.map((endpoint) => {
-                    const status = endpointStatus(endpoint)
-                    const endpointBusy = busyAction?.endsWith(endpoint.id) === true
-                    return (
-                      <TableRow key={endpoint.id}>
-                        <TableCell>
-                          <div className="min-w-56 space-y-1">
-                            <div className="font-medium text-foreground">{endpoint.name}</div>
-                            <div className="font-mono text-xs text-muted-foreground" title={endpoint.url_host || undefined}>
-                              {endpoint.url_host || "未知主机"}
-                            </div>
-                            <div className="break-all font-mono text-2xs text-muted-foreground" title={endpoint.url_sha256 || undefined}>
-                              {endpoint.url_sha256 ? "sha256:" + endpoint.url_sha256 : "URL hash 不可用"}
-                            </div>
-                            <div className="text-xs text-muted-foreground">更新于 {formatEndpointTime(endpoint.updated_at || endpoint.created_at)}</div>
+              <DataTable<AdminWebhookEndpoint, unknown>
+                bordered={false}
+                density="compact"
+                data={endpoints}
+                getRowId={(endpoint) => endpoint.id}
+                columns={[
+                  {
+                    id: "endpoint",
+                    accessorKey: "name",
+                    header: "端点",
+                    cell: ({ row }) => {
+                      const endpoint = row.original
+                      return (
+                        <div className="min-w-52 space-y-1">
+                          <div className="font-medium text-foreground">{endpoint.name}</div>
+                          <div className="font-mono text-xs text-muted-foreground" title={endpoint.url_host || undefined}>
+                            {endpoint.url_host || "未知主机"}
                           </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex max-w-72 flex-wrap gap-1">
-                            {(endpoint.event_types || []).map((event) => (
-                              <Badge key={event} variant="outline" title={event}>{eventLabel(event)}</Badge>
-                            ))}
+                          <div className="break-all font-mono text-2xs text-muted-foreground" title={endpoint.url_sha256 || undefined}>
+                            {endpoint.url_sha256 ? "sha256:" + endpoint.url_sha256 : "URL hash 不可用"}
                           </div>
-                        </TableCell>
-                        <TableCell>
-                          <span className="text-xs text-muted-foreground">{scopeLabel(endpoint)}</span>
-                        </TableCell>
-                        <TableCell>
-                          <div className="min-w-48 space-y-1.5">
-                            <Badge variant={status.variant}>{status.label}</Badge>
-                            <div className="text-xs text-muted-foreground">
-                              最近成功：{formatDeliveryTime(endpoint.last_success_at_ms)}
-                            </div>
-                            <div className="text-xs text-muted-foreground">
-                              最近失败：{formatDeliveryTime(endpoint.last_failure_at_ms)}
-                            </div>
-                            {endpoint.last_error_category ? (
-                              <div className="max-w-56 truncate text-xs text-destructive" title={endpoint.last_error_category}>
-                                {endpoint.last_error_category}
-                              </div>
-                            ) : null}
+                          <div className="text-xs text-muted-foreground">更新于 {formatEndpointTime(endpoint.updated_at || endpoint.created_at)}</div>
+                        </div>
+                      )
+                    },
+                  },
+                  {
+                    id: "events",
+                    header: "事件",
+                    cell: ({ row }) => (
+                      <div className="flex max-w-72 flex-wrap gap-1">
+                        {(row.original.event_types || []).map((event) => (
+                          <Badge key={event} variant="outline" title={event}>{eventLabel(event)}</Badge>
+                        ))}
+                      </div>
+                    ),
+                  },
+                  {
+                    id: "scope",
+                    header: "作用域",
+                    meta: { cellClassName: "whitespace-nowrap" },
+                    cell: ({ row }) => <span className="text-xs text-muted-foreground">{scopeLabel(row.original)}</span>,
+                  },
+                  {
+                    id: "status",
+                    header: "状态 / 投递",
+                    cell: ({ row }) => {
+                      const endpoint = row.original
+                      const status = endpointStatus(endpoint)
+                      return (
+                        <div className="min-w-44 space-y-1.5">
+                          <Badge variant={status.variant}>{status.label}</Badge>
+                          <div className="text-xs text-muted-foreground">
+                            最近成功：{formatDeliveryTime(endpoint.last_success_at_ms)}
                           </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex min-w-56 flex-wrap justify-end gap-1.5">
-                            {!readonly ? (
-                              <>
-                                <Button type="button" size="sm" variant="ghost" onClick={() => openEdit(endpoint)} disabled={isBusy} title="编辑">
-                                  <PencilIcon aria-hidden="true" />
-                                  编辑
-                                </Button>
-                                <Button type="button" size="sm" variant="ghost" onClick={() => void toggleEndpoint(endpoint)} disabled={isBusy} title={endpoint.enabled ? "停用" : "启用"}>
-                                  {endpoint.enabled ? <BanIcon aria-hidden="true" /> : <CheckIcon aria-hidden="true" />}
-                                  {endpoint.enabled ? "停用" : "启用"}
-                                </Button>
-                                <Button type="button" size="sm" variant="ghost" onClick={() => void rotateSecret(endpoint)} disabled={isBusy} title="轮换 Secret">
-                                  <KeyIcon aria-hidden="true" />
-                                  轮换
-                                </Button>
-                                <Button type="button" size="sm" variant="ghost" onClick={() => void sendTest(endpoint)} disabled={isBusy || !endpoint.enabled} title="发送测试">
-                                  <SendIcon aria-hidden="true" />
-                                  测试
-                                </Button>
-                                <Button type="button" size="sm" variant="danger-outline" onClick={() => void removeEndpoint(endpoint)} disabled={isBusy} title="删除">
-                                  <TrashIcon aria-hidden="true" />
-                                  删除
-                                </Button>
-                              </>
-                            ) : null}
-                            <Button type="button" size="sm" variant="ghost" onClick={() => void openDeliveries(endpoint)} disabled={isBusy} title="查看投递记录">
-                              <HistoryIcon aria-hidden="true" />
-                              投递
-                            </Button>
-                            {endpointBusy ? <span className="self-center text-xs text-muted-foreground">处理中…</span> : null}
+                          <div className="text-xs text-muted-foreground">
+                            最近失败：{formatDeliveryTime(endpoint.last_failure_at_ms)}
                           </div>
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </Table>
+                          {endpoint.last_error_category ? (
+                            <DataTableEllipsis
+                              maxWidth="md"
+                              title={endpoint.last_error_category}
+                              className="text-xs text-destructive"
+                            >
+                              {endpoint.last_error_category}
+                            </DataTableEllipsis>
+                          ) : null}
+                        </div>
+                      )
+                    },
+                  },
+                  {
+                    id: "actions",
+                    header: "操作",
+                    enableSorting: false,
+                    meta: { align: "right", sticky: "right" },
+                    cell: ({ row }) => {
+                      const endpoint = row.original
+                      const endpointBusy = busyAction?.endsWith(endpoint.id) === true
+                      const primaryActions: DataTableRowAction[] = [
+                        {
+                          key: "deliveries",
+                          label: "投递",
+                          variant: "ghost",
+                          disabled: isBusy,
+                          title: "查看投递记录",
+                          icon: <HistoryIcon aria-hidden="true" />,
+                          onClick: () => void openDeliveries(endpoint),
+                        },
+                      ]
+                      const overflowActions: DataTableRowAction[] = []
+                      if (!readonly) {
+                        primaryActions.unshift({
+                          key: "edit",
+                          label: "编辑",
+                          variant: "ghost",
+                          disabled: isBusy,
+                          title: "编辑",
+                          icon: <PencilIcon aria-hidden="true" />,
+                          onClick: () => openEdit(endpoint),
+                        })
+                        overflowActions.push(
+                          {
+                            key: "toggle",
+                            label: endpoint.enabled ? "停用" : "启用",
+                            disabled: isBusy,
+                            title: endpoint.enabled ? "停用" : "启用",
+                            icon: endpoint.enabled ? <BanIcon aria-hidden="true" /> : <CheckIcon aria-hidden="true" />,
+                            onClick: () => void toggleEndpoint(endpoint),
+                          },
+                          {
+                            key: "rotate",
+                            label: "轮换",
+                            disabled: isBusy,
+                            title: "轮换 Secret",
+                            icon: <KeyIcon aria-hidden="true" />,
+                            onClick: () => void rotateSecret(endpoint),
+                          },
+                          {
+                            key: "test",
+                            label: "测试",
+                            disabled: isBusy || !endpoint.enabled,
+                            title: "发送测试",
+                            icon: <SendIcon aria-hidden="true" />,
+                            onClick: () => void sendTest(endpoint),
+                          },
+                          {
+                            key: "delete",
+                            label: "删除",
+                            destructive: true,
+                            separatorBefore: true,
+                            disabled: isBusy,
+                            title: "删除",
+                            icon: <TrashIcon aria-hidden="true" />,
+                            onClick: () => void removeEndpoint(endpoint),
+                          },
+                        )
+                      }
+                      return (
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <DataTableRowActions primary={primaryActions} items={overflowActions} />
+                          {endpointBusy ? <span className="text-xs text-muted-foreground">处理中…</span> : null}
+                        </div>
+                      )
+                    },
+                  },
+                ]}
+              />
             )}
           </CardContent>
         </Card>
@@ -691,30 +745,73 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
           ) : deliveries.length === 0 && !deliveriesError ? (
             <div className="py-8 text-center text-sm text-muted-foreground">暂无投递记录。</div>
           ) : !deliveriesError ? (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>事件 ID</TableHead>
-                  <TableHead>状态</TableHead>
-                  <TableHead>尝试</TableHead>
-                  <TableHead>响应</TableHead>
-                  <TableHead>时间</TableHead>
-                  <TableHead>错误类别</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {deliveries.map((delivery) => (
-                  <TableRow key={delivery.id}>
-                    <TableCell><code className="max-w-44 truncate text-xs" title={delivery.event_id}>{delivery.event_id}</code></TableCell>
-                    <TableCell><Badge variant={deliveryStatusVariant(delivery.status)}>{deliveryStatusLabel(delivery.status)}</Badge></TableCell>
-                    <TableCell>{formatNumber(delivery.attempt, { fallback: "—" })}</TableCell>
-                    <TableCell>{delivery.response_status > 0 ? formatNumber(delivery.response_status, { fallback: "—" }) : "—"}</TableCell>
-                    <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{formatDeliveryTime(delivery.delivered_at_ms || delivery.updated_at_ms || delivery.created_at_ms)}</TableCell>
-                    <TableCell className="max-w-44 truncate text-xs text-muted-foreground" title={delivery.error_category || undefined}>{delivery.error_category || "—"}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            <DataTable<AdminWebhookDelivery, unknown>
+              bordered={false}
+              density="compact"
+              data={deliveries}
+              getRowId={(delivery) => delivery.id}
+              columns={[
+                {
+                  id: "event_id",
+                  accessorKey: "event_id",
+                  header: "事件 ID",
+                  cell: ({ row }) => (
+                    <DataTableEllipsis maxWidth="sm" mono title={row.original.event_id} className="text-xs">
+                      {row.original.event_id}
+                    </DataTableEllipsis>
+                  ),
+                },
+                {
+                  id: "status",
+                  accessorKey: "status",
+                  header: "状态",
+                  meta: { cellClassName: "whitespace-nowrap" },
+                  cell: ({ row }) => (
+                    <Badge variant={deliveryStatusVariant(row.original.status)}>
+                      {deliveryStatusLabel(row.original.status)}
+                    </Badge>
+                  ),
+                },
+                {
+                  id: "attempt",
+                  accessorKey: "attempt",
+                  header: "尝试",
+                  meta: { cellClassName: "whitespace-nowrap" },
+                  cell: ({ row }) => formatNumber(row.original.attempt, { fallback: "—" }),
+                },
+                {
+                  id: "response_status",
+                  header: "响应",
+                  meta: { cellClassName: "whitespace-nowrap" },
+                  cell: ({ row }) =>
+                    row.original.response_status > 0
+                      ? formatNumber(row.original.response_status, { fallback: "—" })
+                      : "—",
+                },
+                {
+                  id: "time",
+                  header: "时间",
+                  meta: { cellClassName: "whitespace-nowrap text-xs text-muted-foreground" },
+                  cell: ({ row }) =>
+                    formatDeliveryTime(
+                      row.original.delivered_at_ms || row.original.updated_at_ms || row.original.created_at_ms,
+                    ),
+                },
+                {
+                  id: "error_category",
+                  header: "错误类别",
+                  cell: ({ row }) => (
+                    <DataTableEllipsis
+                      maxWidth="sm"
+                      title={row.original.error_category || undefined}
+                      className="text-xs text-muted-foreground"
+                    >
+                      {row.original.error_category || "—"}
+                    </DataTableEllipsis>
+                  ),
+                },
+              ]}
+            />
           ) : null}
         </Modal>
       ) : null}

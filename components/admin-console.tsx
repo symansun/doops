@@ -1,6 +1,20 @@
 "use client"
 
-import { Badge, Button, Checkbox, Input, Select, StatusBanner, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
+import {
+  Badge,
+  Button,
+  Checkbox,
+  DataTable,
+  DataTableColumnHeader,
+  DataTableRowActions,
+  EmptyState,
+  Input,
+  Select,
+  StatusBanner,
+  Switch,
+  type ColumnDef,
+  type DataTableRowAction,
+} from "./ui"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { Session, Target } from "@/lib/client"
 import { formatDateTime } from "@/lib/format"
@@ -629,45 +643,77 @@ function InstancesView({
         </div>
       )}
       <div className="p-4">
-        <Table wrapperClassName="rounded-lg border bg-card">
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead>状态</TableHead>
-              <TableHead>集群</TableHead>
-              <TableHead>实例</TableHead>
-              <TableHead>形态 / 地址</TableHead>
-              <TableHead>公共模型</TableHead>
-              <TableHead>活动/排队</TableHead>
-              <TableHead>最后心跳</TableHead>
-              <TableHead className="text-right">操作</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.map((r) => {
-              const rowKey = `${r.cluster}/${r.instance}`
-              const useSharedModel = modelPolicy?.target_overrides?.[rowKey] ?? true
-              return (
-              <TableRow
-                key={rowKey}
-                className={`${historyKeys.has(rowKey) ? "opacity-60" : ""} ${archivedKeys.has(rowKey) ? "bg-muted/40 opacity-60" : ""}`}
-              >
-                <TableCell>
+        <DataTable<AdminInstance, unknown>
+          density="compact"
+          data={rows}
+          getRowId={(r) => `${r.cluster}/${r.instance}`}
+          rowClassName={(r) => {
+            const rowKey = `${r.cluster}/${r.instance}`
+            return `${historyKeys.has(rowKey) ? "opacity-60" : ""} ${archivedKeys.has(rowKey) ? "bg-muted/40 opacity-60" : ""}`.trim() || undefined
+          }}
+          empty={
+            loading
+              ? "加载中…"
+              : groups.history.length || groups.archived.length
+                ? `没有在线或 ${ACTIVE_INSTANCE_WINDOW_DAYS} 天内离线的实例；历史和已归档实例默认折叠`
+                : cluster
+                  ? "该集群暂无注册实例"
+                  : "暂无注册实例"
+          }
+          columns={[
+            {
+              id: "status",
+              accessorKey: "status",
+              header: "状态",
+              meta: { cellClassName: "whitespace-nowrap" },
+              cell: ({ row }) => {
+                const r = row.original
+                return (
                   <span className="flex items-center gap-2">
                     <StatusDot status={r.status} />
                     <span className="whitespace-nowrap text-xs text-muted-foreground">
                       {r.archived ? "已归档" : r.status === "online" ? (r.busy ? "忙碌" : "在线") : offlineLabel(r, now)}
                     </span>
                   </span>
-                </TableCell>
-                <TableCell className="font-mono text-xs text-muted-foreground">{r.cluster}</TableCell>
-                <TableCell className="font-medium text-foreground">{r.instance}</TableCell>
-                <TableCell className="text-xs text-muted-foreground">
+                )
+              },
+            },
+            {
+              id: "cluster",
+              accessorKey: "cluster",
+              header: ({ column }) => <DataTableColumnHeader column={column} title="集群" />,
+              meta: { cellClassName: "font-mono text-xs text-muted-foreground whitespace-nowrap" },
+            },
+            {
+              id: "instance",
+              accessorKey: "instance",
+              header: ({ column }) => <DataTableColumnHeader column={column} title="实例" />,
+              meta: { cellClassName: "font-medium text-foreground whitespace-nowrap" },
+            },
+            {
+              id: "mode",
+              header: "形态 / 地址",
+              enableSorting: false,
+              meta: { cellClassName: "text-xs text-muted-foreground" },
+              cell: ({ row }) => {
+                const r = row.original
+                return (
                   <div className="flex flex-col gap-0.5">
                     {r.mode ? <Badge variant="outline" className="w-fit">{targetModeLabel(r.mode)}</Badge> : null}
                     <span className="font-mono">{r.remote || "—"}</span>
                   </div>
-                </TableCell>
-                <TableCell>
+                )
+              },
+            },
+            {
+              id: "sharedModel",
+              header: "公共模型",
+              enableSorting: false,
+              cell: ({ row }) => {
+                const r = row.original
+                const rowKey = `${r.cluster}/${r.instance}`
+                const useSharedModel = modelPolicy?.target_overrides?.[rowKey] ?? true
+                return (
                   <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
                     <Switch
                       aria-label={`${rowKey} 使用平台公共模型`}
@@ -677,68 +723,82 @@ function InstancesView({
                     />
                     <span className="whitespace-nowrap">{useSharedModel ? "使用公共" : "仅自带/专属"}</span>
                   </label>
-                </TableCell>
-                <TableCell className="text-xs">
-                  <span className="text-primary">{r.active_ops}</span>
-                  <span className="text-muted-foreground"> / {r.queued_ops}</span>
-                </TableCell>
-                <TableCell className="text-xs text-muted-foreground">{fmtTime(r.last_seen)}</TableCell>
-                <TableCell className="text-right">
-                  <div className="flex flex-wrap items-center justify-end gap-1.5">
-                    {!r.archived && onOpenScope && (
-                      <Button type="button" size="sm" variant="ghost" onClick={() => onOpenScope(rowKey)}>
-                        资产范围
-                      </Button>
-                    )}
-                    {!r.archived && onOpenGrants && (
-                      <Button type="button" size="sm" variant="ghost" onClick={() => onOpenGrants(r.cluster)}>
-                        授权
-                      </Button>
-                    )}
-                    {r.status === "online" && onOpenUpgrade && (
-                      <Button type="button" size="sm" variant="outline" onClick={() => onOpenUpgrade(rowKey)}>
-                        升级
-                      </Button>
-                    )}
-                    {r.status !== "online" && (
-                      <>
-                        <Button
-                          type="button"
-                          size="sm"
-                          onClick={() => changeArchive(r)}
-                          disabled={!!busyKey}
-                        >
-                          {busyKey === rowKey && busyAction === "archive" ? "处理中…" : r.archived ? "取消归档" : "归档"}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="danger-outline"
-                          onClick={() => removeInstance(r)}
-                          disabled={!!busyKey}
-                        >
-                          {busyKey === rowKey && busyAction === "delete" ? "处理中…" : "退役删除"}
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                </TableCell>
-              </TableRow>
-              )
-            })}
-            {!rows.length && !loading && (
-              <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={8} className="py-8 text-center text-sm text-muted-foreground">
-                  {groups.history.length || groups.archived.length
-                    ? `没有在线或 ${ACTIVE_INSTANCE_WINDOW_DAYS} 天内离线的实例；历史和已归档实例默认折叠`
-                    : cluster
-                      ? "该集群暂无注册实例"
-                      : "暂无注册实例"}
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
+                )
+              },
+            },
+            {
+              id: "ops",
+              header: "活动/排队",
+              enableSorting: false,
+              meta: { cellClassName: "text-xs whitespace-nowrap" },
+              cell: ({ row }) => (
+                <>
+                  <span className="text-primary">{row.original.active_ops}</span>
+                  <span className="text-muted-foreground"> / {row.original.queued_ops}</span>
+                </>
+              ),
+            },
+            {
+              id: "last_seen",
+              accessorKey: "last_seen",
+              header: ({ column }) => <DataTableColumnHeader column={column} title="最后心跳" />,
+              meta: { cellClassName: "text-xs text-muted-foreground whitespace-nowrap" },
+              cell: ({ row }) => fmtTime(row.original.last_seen),
+            },
+            {
+              id: "actions",
+              header: "操作",
+              enableSorting: false,
+              meta: { align: "right", sticky: "right" },
+              cell: ({ row }) => {
+                const r = row.original
+                const rowKey = `${r.cluster}/${r.instance}`
+                const primaryActions: DataTableRowAction[] = []
+                const overflowActions: DataTableRowAction[] = []
+                if (!r.archived && onOpenScope) {
+                  primaryActions.push({
+                    key: "scope",
+                    label: "资产范围",
+                    variant: "ghost",
+                    onClick: () => onOpenScope(rowKey),
+                  })
+                }
+                if (r.status === "online" && onOpenUpgrade) {
+                  primaryActions.push({
+                    key: "upgrade",
+                    label: "升级",
+                    variant: "outline",
+                    onClick: () => onOpenUpgrade(rowKey),
+                  })
+                }
+                if (!r.archived && onOpenGrants) {
+                  overflowActions.push({
+                    key: "grants",
+                    label: "授权",
+                    onClick: () => onOpenGrants(r.cluster),
+                  })
+                }
+                if (r.status !== "online") {
+                  primaryActions.push({
+                    key: "archive",
+                    label: busyKey === rowKey && busyAction === "archive" ? "处理中…" : r.archived ? "取消归档" : "归档",
+                    disabled: !!busyKey,
+                    onClick: () => changeArchive(r),
+                  })
+                  overflowActions.push({
+                    key: "delete",
+                    label: busyKey === rowKey && busyAction === "delete" ? "处理中…" : "退役删除",
+                    destructive: true,
+                    separatorBefore: overflowActions.length > 0,
+                    disabled: !!busyKey,
+                    onClick: () => removeInstance(r),
+                  })
+                }
+                return <DataTableRowActions primary={primaryActions} items={overflowActions} />
+              },
+            },
+          ]}
+        />
         <div className="mt-2 flex flex-wrap gap-1">
           {groups.history.length > 0 && (
             <Button
@@ -977,153 +1037,159 @@ function UsersView({
       )}
 
       <div className="p-4">
-        <Table wrapperClassName="rounded-lg border bg-card">
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead>用户名</TableHead>
-              <TableHead>角色</TableHead>
-              <TableHead>授权数</TableHead>
-              <TableHead>状态</TableHead>
-              <TableHead>创建时间</TableHead>
-              <TableHead className="text-right">操作</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {displayRows.map((u) => {
-              const isSelf = Boolean(
-                (session.userId && session.userId === u.id) ||
-                (!session.userId && session.username && session.username === u.name),
-              )
-              const isLastActiveAdmin = u.is_admin && !u.disabled && userSummary.admins <= 1
-              const disableBlocked = !u.disabled && (isSelf || isLastActiveAdmin)
-              const demoteBlocked = u.is_admin && (isSelf || isLastActiveAdmin)
-              const deleteBlocked = isSelf || isLastActiveAdmin
-              const rowToggling = busyUserId === u.id && busyAction === "toggle"
-              const rowRoleBusy = busyUserId === u.id && busyAction === "role"
-              const rowDeleting = busyUserId === u.id && busyAction === "delete"
-              return (
-                <TableRow key={u.id} className={u.disabled ? "opacity-50" : ""}>
-                  <TableCell className="font-medium text-foreground">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span>{u.name}</span>
-                      {isSelf && <Badge variant="outline">当前账号</Badge>}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    {u.is_admin ? (
-                      <Badge variant="primary">admin</Badge>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">user</span>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-xs text-muted-foreground">
-                    {onInspectGrants ? (
-                      <button
-                        type="button"
-                        onClick={() => onInspectGrants(u.id)}
-                        className="font-mono text-primary underline-offset-4 hover:underline"
-                        title={`查看「${u.name}」的授权明细`}
-                      >
-                        {u.grant_count}
-                      </button>
-                    ) : (
-                      u.grant_count
-                    )}
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant={u.disabled ? "danger" : "success"}>
-                      {u.disabled ? "已停用" : "正常"}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-xs text-muted-foreground">{fmtTime(u.created_at)}</TableCell>
-                  <TableCell>
-                    <div className="flex items-center justify-end gap-1.5">
-                      <Button
-                        type="button"
-                        onClick={() => toggleAdminRole(u)}
-                        disabled={!!busyUserId || demoteBlocked}
-                        title={
+        <DataTable<AdminUser, unknown>
+          density="compact"
+          data={displayRows}
+          getRowId={(u) => u.id}
+          rowClassName={(u) => (u.disabled ? "opacity-50" : undefined)}
+          empty={loading ? "加载中…" : "暂无用户"}
+          columns={[
+            {
+              id: "name",
+              accessorKey: "name",
+              header: ({ column }) => <DataTableColumnHeader column={column} title="用户名" />,
+              meta: { cellClassName: "font-medium text-foreground whitespace-nowrap" },
+              cell: ({ row }) => {
+                const u = row.original
+                const isSelf = Boolean(
+                  (session.userId && session.userId === u.id) ||
+                    (!session.userId && session.username && session.username === u.name),
+                )
+                return (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>{u.name}</span>
+                    {isSelf && <Badge variant="outline">当前账号</Badge>}
+                  </span>
+                )
+              },
+            },
+            {
+              id: "role",
+              accessorFn: (u) => (u.is_admin ? 1 : 0),
+              header: "角色",
+              meta: { cellClassName: "whitespace-nowrap" },
+              cell: ({ row }) =>
+                row.original.is_admin ? (
+                  <Badge variant="primary">admin</Badge>
+                ) : (
+                  <span className="text-xs text-muted-foreground">user</span>
+                ),
+            },
+            {
+              id: "grants",
+              accessorKey: "grant_count",
+              header: ({ column }) => <DataTableColumnHeader column={column} title="授权数" />,
+              meta: { cellClassName: "text-xs text-muted-foreground whitespace-nowrap" },
+              cell: ({ row }) => {
+                const u = row.original
+                return onInspectGrants ? (
+                  <button
+                    type="button"
+                    onClick={() => onInspectGrants(u.id)}
+                    className="font-mono text-primary underline-offset-4 hover:underline"
+                    title={`查看「${u.name}」的授权明细`}
+                  >
+                    {u.grant_count}
+                  </button>
+                ) : (
+                  u.grant_count
+                )
+              },
+            },
+            {
+              id: "disabled",
+              accessorFn: (u) => (u.disabled ? 0 : 1),
+              header: "状态",
+              meta: { cellClassName: "whitespace-nowrap" },
+              cell: ({ row }) => (
+                <Badge variant={row.original.disabled ? "danger" : "success"}>
+                  {row.original.disabled ? "已停用" : "正常"}
+                </Badge>
+              ),
+            },
+            {
+              id: "created_at",
+              accessorKey: "created_at",
+              header: ({ column }) => <DataTableColumnHeader column={column} title="创建时间" />,
+              meta: { cellClassName: "text-xs text-muted-foreground whitespace-nowrap" },
+              cell: ({ row }) => fmtTime(row.original.created_at),
+            },
+            {
+              id: "actions",
+              header: "操作",
+              enableSorting: false,
+              meta: { align: "right", sticky: "right" },
+              cell: ({ row }) => {
+                const u = row.original
+                const isSelf = Boolean(
+                  (session.userId && session.userId === u.id) ||
+                    (!session.userId && session.username && session.username === u.name),
+                )
+                const isLastActiveAdmin = u.is_admin && !u.disabled && userSummary.admins <= 1
+                const disableBlocked = !u.disabled && (isSelf || isLastActiveAdmin)
+                const demoteBlocked = u.is_admin && (isSelf || isLastActiveAdmin)
+                const deleteBlocked = isSelf || isLastActiveAdmin
+                const rowToggling = busyUserId === u.id && busyAction === "toggle"
+                const rowRoleBusy = busyUserId === u.id && busyAction === "role"
+                const rowDeleting = busyUserId === u.id && busyAction === "delete"
+                return (
+                  <DataTableRowActions
+                    primary={[
+                      {
+                        key: "password",
+                        label: "改密码",
+                        disabled: !!busyUserId,
+                        onClick: () => resetPassword(u),
+                      },
+                    ]}
+                    items={[
+                      {
+                        key: "role",
+                        label: rowRoleBusy ? "处理中…" : u.is_admin ? "撤管理员" : "设管理员",
+                        disabled: !!busyUserId || demoteBlocked,
+                        title:
                           u.is_admin && isSelf
                             ? "不能取消当前登录账号的管理员角色"
                             : u.is_admin && isLastActiveAdmin
                               ? "不能取消最后一位活跃管理员的角色"
-                              : undefined
-                        }
-                        size="sm"
-                      >
-                        {rowRoleBusy ? "处理中…" : u.is_admin ? "撤管理员" : "设管理员"}
-                      </Button>
-                      <Button
-                        type="button"
-                        onClick={() => resetPassword(u)}
-                        disabled={!!busyUserId}
-                        size="sm"
-                      >
-                        改密码
-                      </Button>
-                      <Button
-                        type="button"
-                        onClick={() => toggleDisabled(u)}
-                        disabled={!!busyUserId || disableBlocked}
-                        title={
+                              : undefined,
+                        onClick: () => toggleAdminRole(u),
+                      },
+                      {
+                        key: "toggle",
+                        label: rowToggling ? "处理中…" : u.disabled ? "启用" : "停用",
+                        disabled: !!busyUserId || disableBlocked,
+                        destructive: !u.disabled,
+                        icon: u.disabled ? <CheckIcon width={12} height={12} /> : <BanIcon width={12} height={12} />,
+                        title:
                           !u.disabled && isSelf
                             ? "不能停用当前登录账号"
                             : !u.disabled && isLastActiveAdmin
                               ? "不能停用最后一位活跃管理员"
-                              : undefined
-                        }
-                        size="sm"
-                        variant={u.disabled ? "default" : "danger-outline"}
-                        className={u.disabled ? "text-success" : undefined}
-                      >
-                        {rowToggling ? (
-                          "处理中…"
-                        ) : u.disabled ? (
-                          <>
-                            <CheckIcon width={12} height={12} /> 启用
-                          </>
-                        ) : (
-                          <>
-                            <BanIcon width={12} height={12} /> 停用
-                          </>
-                        )}
-                      </Button>
-                      <Button
-                        type="button"
-                        onClick={() => removeUser(u)}
-                        disabled={!!busyUserId || deleteBlocked}
-                        title={
-                          isSelf
-                            ? "不能删除当前登录账号"
-                            : isLastActiveAdmin
-                              ? "不能删除最后一位活跃管理员"
-                              : undefined
-                        }
-                        size="sm"
-                        variant="danger-outline"
-                      >
-                        {rowDeleting ? (
-                          "处理中…"
-                        ) : (
-                          <>
-                            <TrashIcon width={12} height={12} /> 删除
-                          </>
-                        )}
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              )
-            })}
-            {!rows.length && !loading && (
-              <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
-                  暂无用户
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
+                              : undefined,
+                        onClick: () => toggleDisabled(u),
+                      },
+                      {
+                        key: "delete",
+                        label: rowDeleting ? "处理中…" : "删除",
+                        destructive: true,
+                        separatorBefore: true,
+                        disabled: !!busyUserId || deleteBlocked,
+                        icon: <TrashIcon width={12} height={12} />,
+                        title: isSelf
+                          ? "不能删除当前登录账号"
+                          : isLastActiveAdmin
+                            ? "不能删除最后一位活跃管理员"
+                            : undefined,
+                        onClick: () => removeUser(u),
+                      },
+                    ]}
+                  />
+                )
+              },
+            },
+          ]}
+        />
       </div>
       {dialog}
     </div>
@@ -1368,44 +1434,52 @@ function GrantsView({
       )}
 
       <div className="p-4">
-        <Table wrapperClassName="rounded-lg border bg-card">
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead>用户</TableHead>
-              <TableHead>集群</TableHead>
-              <TableHead>实例</TableHead>
-              <TableHead className="text-right">操作</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {filteredGrants.map((g) => (
-              <TableRow key={g.id}>
-                <TableCell className="font-medium text-foreground">{g.user_name || g.user_id}</TableCell>
-                <TableCell className="font-mono text-xs text-muted-foreground">{g.cluster}</TableCell>
-                <TableCell className="font-mono text-xs text-muted-foreground">{g.instance}</TableCell>
-                <TableCell>
-                  <div className="flex justify-end">
-                    <Button
-                      onClick={() => remove(g.id)}
-                      disabled={busy}
-                      size="sm"
-                      variant="danger-outline"
-                    >
-                      <TrashIcon width={12} height={12} /> 删除
-                    </Button>
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-            {!filteredGrants.length && !loading && (
-              <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={4} className="py-8 text-center text-sm text-muted-foreground">
-                  {grants.length ? "没有符合当前筛选条件的授权" : "暂无授权"}
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
+        <DataTable<AdminGrant, unknown>
+          density="compact"
+          data={filteredGrants}
+          getRowId={(g) => String(g.id)}
+          empty={loading ? "加载中…" : grants.length ? "没有符合当前筛选条件的授权" : "暂无授权"}
+          columns={[
+            {
+              id: "user",
+              accessorFn: (g) => g.user_name || g.user_id,
+              header: ({ column }) => <DataTableColumnHeader column={column} title="用户" />,
+              meta: { cellClassName: "font-medium text-foreground whitespace-nowrap" },
+            },
+            {
+              id: "cluster",
+              accessorKey: "cluster",
+              header: ({ column }) => <DataTableColumnHeader column={column} title="集群" />,
+              meta: { cellClassName: "font-mono text-xs text-muted-foreground whitespace-nowrap" },
+            },
+            {
+              id: "instance",
+              accessorKey: "instance",
+              header: ({ column }) => <DataTableColumnHeader column={column} title="实例" />,
+              meta: { cellClassName: "font-mono text-xs text-muted-foreground whitespace-nowrap" },
+            },
+            {
+              id: "actions",
+              header: "操作",
+              enableSorting: false,
+              meta: { align: "right", sticky: "right" },
+              cell: ({ row }) => (
+                <DataTableRowActions
+                  primary={[
+                    {
+                      key: "delete",
+                      label: "删除",
+                      variant: "danger-outline",
+                      disabled: busy,
+                      icon: <TrashIcon width={12} height={12} />,
+                      onClick: () => remove(row.original.id),
+                    },
+                  ]}
+                />
+              ),
+            },
+          ]}
+        />
       </div>
     </div>
   )
@@ -1592,97 +1666,133 @@ function TokensView({ session }: { session: Session }) {
         </div>
       )}
 
-      <div className="p-4">
-        <Table wrapperClassName="rounded-lg border bg-card">
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              <TableHead>备注名</TableHead>
-              <TableHead>前缀</TableHead>
-              <TableHead>状态</TableHead>
-              <TableHead>创建时间</TableHead>
-              <TableHead>最近使用</TableHead>
-              <TableHead>过期时间</TableHead>
-              <TableHead className="text-right">操作</TableHead>
-            </TableRow>
-          </TableHeader>
-          {groups.map((group) => {
+      <div className="space-y-3 p-4">
+        {groups.length > 0 ? (
+          groups.map((group) => {
             const collapsed = isTokenGroupCollapsed(group, toggled)
             return (
-              <TableBody key={group.key || "unknown"}>
-                <TableRow className={`bg-muted/40 ${group.userDisabled ? "opacity-60" : ""}`}>
-                  <TableCell colSpan={7} className="py-2">
-                    <button
-                      type="button"
-                      aria-expanded={!collapsed}
-                      onClick={() => toggleGroup(group.key)}
-                      className="flex w-full items-center gap-2 text-left text-xs"
-                    >
-                      <span aria-hidden className="text-muted-foreground">{collapsed ? "▸" : "▾"}</span>
-                      <span className="font-medium text-foreground">{group.userName}</span>
-                      {group.userDisabled && <span className="text-warning">用户已停用</span>}
-                      <span className="text-muted-foreground">
-                        令牌 {group.total} 个 · 可用 {group.usable}
-                        {group.revoked > 0 ? ` · 已撤销 ${group.revoked}` : ""}
-                      </span>
-                    </button>
-                  </TableCell>
-                </TableRow>
-                {!collapsed &&
-                  group.rows.map(({ token: t, state }) => (
-                    <TableRow key={t.id} className={state === "active" ? "" : "opacity-70"}>
-                      <TableCell className="pl-8 text-xs text-foreground">
-                        {t.name || "—"}
-                        {t.id === session.tokenId && <span className="ml-2 text-primary">当前登录</span>}
-                      </TableCell>
-                      <TableCell className="font-mono text-xs text-muted-foreground">{t.prefix}…</TableCell>
-                      <TableCell>
-                        <span className={`whitespace-nowrap text-xs ${TOKEN_STATE_TONE[state]}`}>
-                          {TOKEN_STATE_LABELS[state]}
-                        </span>
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">{fmtTime(t.created_at)}</TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        {gatewayTime(t.last_used_at) === null && !t.last_used_ip ? (
-                          "未使用"
-                        ) : (
-                          <div className="flex flex-col gap-0.5">
-                            <span>{gatewayTime(t.last_used_at) === null ? "—" : fmtTime(t.last_used_at)}</span>
-                            {t.last_used_ip && <span className="font-mono text-2xs text-muted-foreground">{t.last_used_ip}</span>}
-                          </div>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        {gatewayTime(t.expires_at) === null ? "不过期" : fmtTime(t.expires_at)}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex justify-end">
-                          {!t.revoked && (
-                            <Button
-                              onClick={() => revoke(t.id)}
-                              disabled={busy}
-                              size="sm"
-                              variant="danger-outline"
-                            >
-                              <BanIcon width={12} height={12} /> 撤销
-                            </Button>
-                          )}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-              </TableBody>
+              <section key={group.key || "unknown"} className="space-y-1.5">
+                <button
+                  type="button"
+                  aria-expanded={!collapsed}
+                  onClick={() => toggleGroup(group.key)}
+                  className={`flex w-full items-center gap-2 rounded-md bg-muted/40 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/60 ${group.userDisabled ? "opacity-60" : ""}`}
+                >
+                  <span aria-hidden className="text-muted-foreground">{collapsed ? "▸" : "▾"}</span>
+                  <span className="font-medium text-foreground">{group.userName}</span>
+                  {group.userDisabled && <span className="text-warning">用户已停用</span>}
+                  <span className="text-muted-foreground">
+                    令牌 {group.total} 个 · 可用 {group.usable}
+                    {group.revoked > 0 ? ` · 已撤销 ${group.revoked}` : ""}
+                  </span>
+                </button>
+                {!collapsed && (
+                  <DataTable
+                    density="compact"
+                    data={group.rows}
+                    getRowId={({ token }) => token.id}
+                    rowClassName={({ state }) => (state === "active" ? undefined : "opacity-70")}
+                    columns={
+                      [
+                        {
+                          id: "name",
+                          accessorFn: ({ token }) => token.name || "",
+                          header: "备注名",
+                          meta: { cellClassName: "text-xs text-foreground" },
+                          cell: ({ row }) => {
+                            const { token: t } = row.original
+                            return (
+                              <>
+                                {t.name || "—"}
+                                {t.id === session.tokenId && <span className="ml-2 text-primary">当前登录</span>}
+                              </>
+                            )
+                          },
+                        },
+                        {
+                          id: "prefix",
+                          header: "前缀",
+                          meta: { cellClassName: "font-mono text-xs text-muted-foreground whitespace-nowrap" },
+                          cell: ({ row }) => `${row.original.token.prefix}…`,
+                        },
+                        {
+                          id: "state",
+                          accessorKey: "state",
+                          header: "状态",
+                          meta: { cellClassName: "whitespace-nowrap" },
+                          cell: ({ row }) => (
+                            <span className={`whitespace-nowrap text-xs ${TOKEN_STATE_TONE[row.original.state]}`}>
+                              {TOKEN_STATE_LABELS[row.original.state]}
+                            </span>
+                          ),
+                        },
+                        {
+                          id: "created_at",
+                          accessorFn: ({ token }) => token.created_at || "",
+                          header: ({ column }) => <DataTableColumnHeader column={column} title="创建时间" />,
+                          meta: { cellClassName: "text-xs text-muted-foreground whitespace-nowrap" },
+                          cell: ({ row }) => fmtTime(row.original.token.created_at),
+                        },
+                        {
+                          id: "last_used_at",
+                          header: "最近使用",
+                          meta: { cellClassName: "text-xs text-muted-foreground whitespace-nowrap" },
+                          cell: ({ row }) => {
+                            const { token: t } = row.original
+                            if (gatewayTime(t.last_used_at) === null && !t.last_used_ip) return "未使用"
+                            return (
+                              <div className="flex flex-col gap-0.5">
+                                <span>{gatewayTime(t.last_used_at) === null ? "—" : fmtTime(t.last_used_at)}</span>
+                                {t.last_used_ip && <span className="font-mono text-2xs text-muted-foreground">{t.last_used_ip}</span>}
+                              </div>
+                            )
+                          },
+                        },
+                        {
+                          id: "expires_at",
+                          header: "过期时间",
+                          meta: { cellClassName: "text-xs text-muted-foreground whitespace-nowrap" },
+                          cell: ({ row }) => {
+                            const { token: t } = row.original
+                            return gatewayTime(t.expires_at) === null ? "不过期" : fmtTime(t.expires_at)
+                          },
+                        },
+                        {
+                          id: "actions",
+                          header: "操作",
+                          enableSorting: false,
+                          meta: { align: "right", sticky: "right" },
+                          cell: ({ row }) => {
+                            const { token: t } = row.original
+                            if (t.revoked) return null
+                            return (
+                              <DataTableRowActions
+                                primary={[
+                                  {
+                                    key: "revoke",
+                                    label: "撤销",
+                                    variant: "danger-outline",
+                                    disabled: busy,
+                                    icon: <BanIcon width={12} height={12} />,
+                                    onClick: () => revoke(t.id),
+                                  },
+                                ]}
+                              />
+                            )
+                          },
+                        },
+                      ] satisfies ColumnDef<{ token: AdminToken; state: TokenState }, unknown>[]
+                    }
+                  />
+                )}
+              </section>
             )
-          })}
-          {!groups.length && !loading && (
-            <TableBody>
-              <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={7} className="py-8 text-center text-sm text-muted-foreground">
-                  {rows.length ? "没有未撤销的令牌，已撤销令牌已隐藏" : "暂无令牌"}
-                </TableCell>
-              </TableRow>
-            </TableBody>
-          )}
-        </Table>
+          })
+        ) : !loading ? (
+          <EmptyState
+            title={rows.length ? "没有未撤销的令牌，已撤销令牌已隐藏" : "暂无令牌"}
+          />
+        ) : null}
       </div>
     </div>
   )

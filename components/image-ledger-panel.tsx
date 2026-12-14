@@ -45,6 +45,8 @@ import {
   Checkbox,
   DataTable,
   DataTableColumnHeader,
+  DataTableEllipsis,
+  DataTableRowActions,
   Dialog,
   DialogBody,
   DialogContent,
@@ -67,12 +69,6 @@ import {
   Skeleton,
   StatusBanner,
   Switch,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
   type ColumnDef,
 } from "./ui"
 
@@ -532,12 +528,12 @@ export function ImageLedgerPanel({
         header: ({ column }) => <DataTableColumnHeader column={column} title="项目" />,
         cell: ({ row }) => (
           <div className="flex max-w-28 flex-col gap-0.5">
-            <span className="truncate font-mono text-xs font-medium text-foreground" title={row.original.project}>
+            <DataTableEllipsis maxWidth="xs" mono title={row.original.project} className="text-xs font-medium text-foreground">
               {row.original.project}
-            </span>
-            <span className="truncate text-xs text-muted-foreground" title={row.original.registry}>
+            </DataTableEllipsis>
+            <DataTableEllipsis maxWidth="xs" title={row.original.registry} className="text-xs text-muted-foreground">
               {row.original.registry}
-            </span>
+            </DataTableEllipsis>
           </div>
         ),
       },
@@ -588,9 +584,9 @@ export function ImageLedgerPanel({
                 {r.tag_count} 个版本
               </Button>
               {r.latest_tag && (
-                <span className="max-w-28 truncate font-mono text-xs text-muted-foreground" title={r.latest_tag}>
+                <DataTableEllipsis maxWidth="xs" mono title={r.latest_tag} className="text-xs text-muted-foreground">
                   {r.latest_tag}
-                </span>
+                </DataTableEllipsis>
               )}
             </div>
           )
@@ -629,25 +625,30 @@ export function ImageLedgerPanel({
       },
       {
         id: "actions",
-        header: () => <span className="block whitespace-nowrap text-right">操作</span>,
+        header: "操作",
         enableSorting: false,
+        meta: { align: "right", sticky: "right" },
         cell: ({ row }) => {
           const r = row.original
           const online = onlineTargets.some((t) => t.cluster === r.cluster && t.instance === r.instance)
           return (
-            <div className="flex flex-nowrap justify-end gap-1">
-              <Button size="sm" variant="primary" onClick={() => setDetailRepoId(r.id)}>
-                详情
-              </Button>
-              <Button
-                size="sm"
-                disabled={!online || busy}
-                title={online ? "带入镜像工作台执行复制或同步" : "归属 Agent 当前离线"}
-                onClick={() => openImageToolForRepo(r)}
-              >
-                复制
-              </Button>
-            </div>
+            <DataTableRowActions
+              primary={[
+                {
+                  key: "detail",
+                  label: "详情",
+                  variant: "primary",
+                  onClick: () => setDetailRepoId(r.id),
+                },
+                {
+                  key: "copy",
+                  label: "复制",
+                  disabled: !online || busy,
+                  title: online ? "带入镜像工作台执行复制或同步" : "归属 Agent 当前离线",
+                  onClick: () => openImageToolForRepo(r),
+                },
+              ]}
+            />
           )
         },
       },
@@ -999,10 +1000,10 @@ export function ImageLedgerPanel({
                   />
                 ) : (
                   <DataTable
+                    density="compact"
                     columns={repoColumns}
                     data={visibleRepositories}
                     getRowId={(r) => r.id}
-                    tableClassName="[&_th]:px-2 [&_td]:px-2"
                     paginate={visibleRepositories.length > 20}
                     initialPageSize={20}
                   />
@@ -1036,100 +1037,141 @@ export function ImageLedgerPanel({
               }
             />
           ) : (
-            <Table wrapperClassName="rounded-lg border">
-              <TableHeader className="bg-muted/40">
-                <TableRow className="hover:bg-transparent">
-                  <TableHead>名称 / 仓库地址</TableHead>
-                  <TableHead>API 端点 / 版本</TableHead>
-                  <TableHead>归属 Agent / 凭据</TableHead>
-                  <TableHead>规模</TableHead>
-                  <TableHead>状态 / 最近扫描</TableHead>
-                  <TableHead className="text-right">操作</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {registries.map((reg) => {
-                  const online = onlineTargets.some((t) => t.cluster === reg.cluster && t.instance === reg.instance)
-                  return (
-                    <TableRow key={reg.id}>
-                      <TableCell>
-                        <div className="flex flex-col gap-0.5">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-medium text-foreground">{reg.name}</span>
-                            {reg.auto_discovered && <Badge variant="primary">自动发现</Badge>}
-                          </div>
-                          <span className="font-mono text-xs text-muted-foreground">{reg.registry}</span>
+            <DataTable<ImageRegistryRecord, unknown>
+              density="compact"
+              headerClassName="bg-muted/40"
+              data={registries}
+              getRowId={(reg) => reg.id}
+              columns={[
+                {
+                  id: "name",
+                  accessorKey: "name",
+                  header: ({ column }) => <DataTableColumnHeader column={column} title="名称 / 仓库地址" />,
+                  cell: ({ row }) => {
+                    const reg = row.original
+                    return (
+                      <div className="flex flex-col gap-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-medium text-foreground">{reg.name}</span>
+                          {reg.auto_discovered && <Badge variant="primary">自动发现</Badge>}
                         </div>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-col gap-0.5">
-                          <span className="break-all font-mono text-xs">{reg.endpoint_url}</span>
-                          <span className="text-xs text-muted-foreground">
-                            {reg.provider.toUpperCase()} {reg.harbor_version || ""}
-                          </span>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-col items-start gap-1">
-                          <Badge variant={online ? "success" : "warning"} className="font-mono">
-                            {reg.cluster}/{reg.instance}
-                          </Badge>
-                          <span className="text-xs text-muted-foreground">
-                            {reg.credential_name ? `凭据：${reg.credential_name}` : "自动复用目标受管凭据"}
-                          </span>
-                        </div>
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">
-                        {reg.project_count} 项目 / {reg.repository_count} 镜像 / {reg.tag_count} 版本
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-col items-start gap-1">
-                          <Badge variant={scanStatusVariant(reg.scan_status)}>
-                            {scanStatusLabel(reg.scan_status)}
-                          </Badge>
-                          <span className="text-xs text-muted-foreground">{formatTime(reg.last_scanned_at)}</span>
-                          {reg.last_scan_error && (
-                            <span className="max-w-52 truncate text-xs text-destructive" title={reg.last_scan_error}>
-                              {reg.last_scan_error}
-                            </span>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex justify-end gap-1.5">
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            disabled={!online || scanning || busy}
-                            onClick={() =>
+                        <span className="font-mono text-xs text-muted-foreground">{reg.registry}</span>
+                      </div>
+                    )
+                  },
+                },
+                {
+                  id: "endpoint",
+                  header: "API 端点 / 版本",
+                  cell: ({ row }) => {
+                    const reg = row.original
+                    return (
+                      <div className="flex flex-col gap-0.5">
+                        <span className="break-all font-mono text-xs">{reg.endpoint_url}</span>
+                        <span className="text-xs text-muted-foreground">
+                          {reg.provider.toUpperCase()} {reg.harbor_version || ""}
+                        </span>
+                      </div>
+                    )
+                  },
+                },
+                {
+                  id: "target",
+                  header: "归属 Agent / 凭据",
+                  cell: ({ row }) => {
+                    const reg = row.original
+                    const online = onlineTargets.some((t) => t.cluster === reg.cluster && t.instance === reg.instance)
+                    return (
+                      <div className="flex flex-col items-start gap-1">
+                        <Badge variant={online ? "success" : "warning"} className="font-mono">
+                          {reg.cluster}/{reg.instance}
+                        </Badge>
+                        <span className="text-xs text-muted-foreground">
+                          {reg.credential_name ? `凭据：${reg.credential_name}` : "自动复用目标受管凭据"}
+                        </span>
+                      </div>
+                    )
+                  },
+                },
+                {
+                  id: "scale",
+                  accessorKey: "repository_count",
+                  header: ({ column }) => <DataTableColumnHeader column={column} title="规模" />,
+                  meta: { cellClassName: "font-mono text-xs whitespace-nowrap" },
+                  cell: ({ row }) =>
+                    `${row.original.project_count} 项目 / ${row.original.repository_count} 镜像 / ${row.original.tag_count} 版本`,
+                },
+                {
+                  id: "status",
+                  header: "状态 / 最近扫描",
+                  cell: ({ row }) => {
+                    const reg = row.original
+                    return (
+                      <div className="flex flex-col items-start gap-1">
+                        <Badge variant={scanStatusVariant(reg.scan_status)}>
+                          {scanStatusLabel(reg.scan_status)}
+                        </Badge>
+                        <span className="text-xs text-muted-foreground">{formatTime(reg.last_scanned_at)}</span>
+                        {reg.last_scan_error && (
+                          <DataTableEllipsis
+                            maxWidth="md"
+                            title={reg.last_scan_error}
+                            className="text-xs text-destructive"
+                          >
+                            {reg.last_scan_error}
+                          </DataTableEllipsis>
+                        )}
+                      </div>
+                    )
+                  },
+                },
+                {
+                  id: "actions",
+                  header: "操作",
+                  enableSorting: false,
+                  meta: { align: "right", sticky: "right" },
+                  cell: ({ row }) => {
+                    const reg = row.original
+                    const online = onlineTargets.some((t) => t.cluster === reg.cluster && t.instance === reg.instance)
+                    return (
+                      <DataTableRowActions
+                        primary={[
+                          {
+                            key: "scan",
+                            label: "扫描",
+                            variant: "primary",
+                            disabled: !online || scanning || busy,
+                            onClick: () =>
                               void triggerScan({
                                 cluster: reg.cluster,
                                 instance: reg.instance,
                                 registry: reg.registry,
                                 credential: reg.credential_name || undefined,
-                              })
-                            }
-                          >
-                            扫描
-                          </Button>
-                          <Button size="sm" disabled={busy} onClick={() => openEditRegistryModal(reg)}>
-                            编辑
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="danger-outline"
-                            disabled={busy}
-                            onClick={() => void deleteRegistry(reg, false)}
-                          >
-                            移除
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  )
-                })}
-              </TableBody>
-            </Table>
+                              }),
+                          },
+                        ]}
+                        items={[
+                          {
+                            key: "edit",
+                            label: "编辑",
+                            disabled: busy,
+                            onClick: () => openEditRegistryModal(reg),
+                          },
+                          {
+                            key: "delete",
+                            label: "移除",
+                            destructive: true,
+                            separatorBefore: true,
+                            disabled: busy,
+                            onClick: () => void deleteRegistry(reg, false),
+                          },
+                        ]}
+                      />
+                    )
+                  },
+                },
+              ]}
+            />
           )}
         </div>
       )}
@@ -1165,67 +1207,108 @@ export function ImageLedgerPanel({
               }
             />
           ) : (
-            <Table wrapperClassName="rounded-lg border">
-              <TableHeader className="bg-muted/40">
-                <TableRow className="hover:bg-transparent">
-                  <TableHead>计划名称</TableHead>
-                  <TableHead>扫描范围</TableHead>
-                  <TableHead>周期</TableHead>
-                  <TableHead>最近执行</TableHead>
-                  <TableHead>启用</TableHead>
-                  {isAdmin && <TableHead className="text-right">操作</TableHead>}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {schedules.map((s) => (
-                  <TableRow key={s.id}>
-                    <TableCell className="font-medium text-foreground">{s.name}</TableCell>
-                    <TableCell className="font-mono text-xs">
-                      {s.scope_mode === "targets" && s.targets?.length
-                        ? s.targets.map((t) => `${t.cluster}/${t.instance}`).join(", ")
-                        : "全部在线目标"}
-                    </TableCell>
-                    <TableCell className="text-xs">{formatScanInterval(s.interval_seconds)}</TableCell>
-                    <TableCell>
+            <DataTable<ImageScanSchedule, unknown>
+              density="compact"
+              headerClassName="bg-muted/40"
+              data={schedules}
+              getRowId={(s) => s.id}
+              columns={[
+                {
+                  id: "name",
+                  accessorKey: "name",
+                  header: "计划名称",
+                  meta: { cellClassName: "font-medium text-foreground" },
+                },
+                {
+                  id: "scope",
+                  header: "扫描范围",
+                  meta: { cellClassName: "font-mono text-xs" },
+                  cell: ({ row }) => {
+                    const s = row.original
+                    return s.scope_mode === "targets" && s.targets?.length
+                      ? s.targets.map((t) => `${t.cluster}/${t.instance}`).join(", ")
+                      : "全部在线目标"
+                  },
+                },
+                {
+                  id: "interval",
+                  header: "周期",
+                  meta: { cellClassName: "text-xs whitespace-nowrap" },
+                  cell: ({ row }) => formatScanInterval(row.original.interval_seconds),
+                },
+                {
+                  id: "lastRun",
+                  header: "最近执行",
+                  cell: ({ row }) => {
+                    const s = row.original
+                    return (
                       <div className="flex flex-col gap-0.5 text-xs">
                         <span>{formatTime(s.last_run_at_ms)}</span>
                         {s.last_run_summary && (
-                          <span className="max-w-64 truncate text-muted-foreground" title={s.last_run_summary}>
+                          <DataTableEllipsis
+                            maxWidth="md"
+                            title={s.last_run_summary}
+                            className="text-muted-foreground"
+                          >
                             {s.last_run_summary}
-                          </span>
+                          </DataTableEllipsis>
                         )}
                       </div>
-                    </TableCell>
-                    <TableCell>
+                    )
+                  },
+                },
+                {
+                  id: "enabled",
+                  header: "启用",
+                  cell: ({ row }) => {
+                    const s = row.original
+                    return (
                       <Switch
                         aria-label={`切换 ${s.name} 启用状态`}
                         checked={s.enabled}
                         disabled={!isAdmin || busy}
                         onCheckedChange={(checked) => void toggleSchedule(s, checked)}
                       />
-                    </TableCell>
-                    {isAdmin && (
-                      <TableCell>
-                        <div className="flex justify-end gap-1.5">
-                          <Button size="sm" disabled={busy} onClick={() => openScheduleModal(s)}>
-                            编辑
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="danger-outline"
-                            disabled={busy}
-                            onClick={() => void deleteSchedule(s.id)}
-                          >
-                            <Trash2 aria-hidden="true" className="size-3.5" />
-                            删除
-                          </Button>
-                        </div>
-                      </TableCell>
-                    )}
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                    )
+                  },
+                },
+                ...(isAdmin
+                  ? [
+                      {
+                        id: "actions",
+                        header: "操作",
+                        enableSorting: false,
+                        meta: { align: "right" as const, sticky: "right" as const },
+                        cell: ({ row }: { row: { original: ImageScanSchedule } }) => {
+                          const s = row.original
+                          return (
+                            <DataTableRowActions
+                              primary={[
+                                {
+                                  key: "edit",
+                                  label: "编辑",
+                                  disabled: busy,
+                                  onClick: () => openScheduleModal(s),
+                                },
+                              ]}
+                              items={[
+                                {
+                                  key: "delete",
+                                  label: "删除",
+                                  destructive: true,
+                                  disabled: busy,
+                                  icon: <Trash2 aria-hidden="true" className="size-3.5" />,
+                                  onClick: () => void deleteSchedule(s.id),
+                                },
+                              ]}
+                            />
+                          )
+                        },
+                      },
+                    ]
+                  : []),
+              ]}
+            />
           )}
         </div>
       )}
@@ -1298,95 +1381,124 @@ export function ImageLedgerPanel({
                   {!detailRepo.tags?.length ? (
                     <EmptyState title="当前镜像暂无已采集的 Tag 版本" />
                   ) : (
-                    <Table wrapperClassName="rounded-lg border">
-                      <TableHeader className="bg-muted/40">
-                        <TableRow className="hover:bg-transparent">
-                          <TableHead>版本号 (Tag)</TableHead>
-                          <TableHead>Digest / 平台</TableHead>
-                          <TableHead>体积 / 推送时间</TableHead>
-                          <TableHead>漏洞</TableHead>
-                          <TableHead className="text-right">操作</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {detailRepo.tags.map((tg) => {
-                          const fullRef = formatImageRef(detailRepo.registry, detailRepo.repository, tg.name)
-                          const isRunningTag = runningTagsInDetail.has(tg.name)
-                          const targetOnline = onlineTargets.some(
-                            (t) => t.cluster === detailRepo.cluster && t.instance === detailRepo.instance,
-                          )
-                          return (
-                            <TableRow key={`${tg.name}-${tg.digest || ""}`}>
-                              <TableCell>
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="break-all font-mono text-xs font-semibold text-foreground">
-                                    {tg.name}
+                    <DataTable
+                      bordered={false}
+                      density="compact"
+                      headerClassName="bg-muted/40"
+                      data={detailRepo.tags}
+                      getRowId={(tg) => `${tg.name}-${tg.digest || ""}`}
+                      columns={[
+                        {
+                          id: "tag",
+                          accessorKey: "name",
+                          header: "版本号 (Tag)",
+                          cell: ({ row }) => {
+                            const tg = row.original
+                            const isRunningTag = runningTagsInDetail.has(tg.name)
+                            return (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="break-all font-mono text-xs font-semibold text-foreground">
+                                  {tg.name}
+                                </span>
+                                {isRunningTag && <Badge variant="success">运行中</Badge>}
+                              </div>
+                            )
+                          },
+                        },
+                        {
+                          id: "digest",
+                          header: "Digest / 平台",
+                          cell: ({ row }) => {
+                            const tg = row.original
+                            return (
+                              <div className="flex flex-col gap-0.5">
+                                <span className="font-mono text-xs text-muted-foreground" title={tg.digest}>
+                                  {shortDigest(tg.digest)}
+                                </span>
+                                {(tg.os || tg.arch) && (
+                                  <span className="font-mono text-xs text-muted-foreground">
+                                    {[tg.os, tg.arch].filter(Boolean).join("/")}
                                   </span>
-                                  {isRunningTag && <Badge variant="success">运行中</Badge>}
-                                </div>
-                              </TableCell>
-                              <TableCell>
-                                <div className="flex flex-col gap-0.5">
-                                  <span className="font-mono text-xs text-muted-foreground" title={tg.digest}>
-                                    {shortDigest(tg.digest)}
-                                  </span>
-                                  {(tg.os || tg.arch) && (
-                                    <span className="font-mono text-xs text-muted-foreground">
-                                      {[tg.os, tg.arch].filter(Boolean).join("/")}
-                                    </span>
+                                )}
+                              </div>
+                            )
+                          },
+                        },
+                        {
+                          id: "size",
+                          header: "体积 / 推送时间",
+                          cell: ({ row }) => {
+                            const tg = row.original
+                            return (
+                              <div className="flex flex-col gap-0.5 text-xs">
+                                <span className="font-mono">{formatImageBytes(tg.size_bytes)}</span>
+                                <span className="text-muted-foreground">{formatTime(tg.pushed_at)}</span>
+                              </div>
+                            )
+                          },
+                        },
+                        {
+                          id: "vuln",
+                          header: "漏洞",
+                          cell: ({ row }) => {
+                            const tg = row.original
+                            if (
+                              tg.scan_status === "scanned" ||
+                              (tg.vuln_critical ?? 0) + (tg.vuln_high ?? 0) > 0
+                            ) {
+                              return (
+                                <div className="flex flex-wrap gap-1">
+                                  {(tg.vuln_critical ?? 0) > 0 && (
+                                    <Badge variant="danger">C:{tg.vuln_critical}</Badge>
+                                  )}
+                                  {(tg.vuln_high ?? 0) > 0 && <Badge variant="warning">H:{tg.vuln_high}</Badge>}
+                                  {(tg.vuln_critical ?? 0) === 0 && (tg.vuln_high ?? 0) === 0 && (
+                                    <Badge variant="success">安全</Badge>
                                   )}
                                 </div>
-                              </TableCell>
-                              <TableCell>
-                                <div className="flex flex-col gap-0.5 text-xs">
-                                  <span className="font-mono">{formatImageBytes(tg.size_bytes)}</span>
-                                  <span className="text-muted-foreground">{formatTime(tg.pushed_at)}</span>
-                                </div>
-                              </TableCell>
-                              <TableCell>
-                                {tg.scan_status === "scanned" ||
-                                (tg.vuln_critical ?? 0) + (tg.vuln_high ?? 0) > 0 ? (
-                                  <div className="flex flex-wrap gap-1">
-                                    {(tg.vuln_critical ?? 0) > 0 && (
-                                      <Badge variant="danger">C:{tg.vuln_critical}</Badge>
-                                    )}
-                                    {(tg.vuln_high ?? 0) > 0 && <Badge variant="warning">H:{tg.vuln_high}</Badge>}
-                                    {(tg.vuln_critical ?? 0) === 0 && (tg.vuln_high ?? 0) === 0 && (
-                                      <Badge variant="success">安全</Badge>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <span className="text-xs text-muted-foreground">未扫描</span>
-                                )}
-                              </TableCell>
-                              <TableCell>
-                                <div className="flex justify-end gap-1">
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    title="复制完整镜像地址"
-                                    onClick={() => void copyText(fullRef, fullRef)}
-                                  >
-                                    <Copy aria-hidden="true" className="size-3.5" />
-                                    {copiedKey === fullRef ? "已复制" : "复制"}
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    disabled={!targetOnline}
-                                    onClick={() => {
+                              )
+                            }
+                            return <span className="text-xs text-muted-foreground">未扫描</span>
+                          },
+                        },
+                        {
+                          id: "actions",
+                          header: "操作",
+                          enableSorting: false,
+                          meta: { align: "right", sticky: "right" },
+                          cell: ({ row }) => {
+                            const tg = row.original
+                            const fullRef = formatImageRef(detailRepo.registry, detailRepo.repository, tg.name)
+                            const targetOnline = onlineTargets.some(
+                              (t) => t.cluster === detailRepo.cluster && t.instance === detailRepo.instance,
+                            )
+                            return (
+                              <DataTableRowActions
+                                primary={[
+                                  {
+                                    key: "copy",
+                                    label: copiedKey === fullRef ? "已复制" : "复制",
+                                    variant: "ghost",
+                                    title: "复制完整镜像地址",
+                                    icon: <Copy aria-hidden="true" className="size-3.5" />,
+                                    onClick: () => void copyText(fullRef, fullRef),
+                                  },
+                                  {
+                                    key: "sync",
+                                    label: "同步",
+                                    disabled: !targetOnline,
+                                    onClick: () => {
                                       setDetailRepoId(null)
                                       openImageToolForRepo(detailRepo, tg.name)
-                                    }}
-                                  >
-                                    同步
-                                  </Button>
-                                </div>
-                              </TableCell>
-                            </TableRow>
-                          )
-                        })}
-                      </TableBody>
-                    </Table>
+                                    },
+                                  },
+                                ]}
+                              />
+                            )
+                          },
+                        },
+                      ]}
+                    />
                   )}
                 </section>
 
@@ -1399,37 +1511,44 @@ export function ImageLedgerPanel({
                       最近一次扫描未发现集群 Pod 或容器运行时正在使用该镜像。
                     </p>
                   ) : (
-                    <Table wrapperClassName="rounded-lg border">
-                      <TableHeader className="bg-muted/40">
-                        <TableRow className="hover:bg-transparent">
-                          <TableHead>命名空间</TableHead>
-                          <TableHead>类型 / 工作负载</TableHead>
-                          <TableHead>当前运行版本</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {detailRepo.workloads.map((wk, idx) => {
-                          const drifted =
-                            Boolean(detailRepo.latest_tag) &&
-                            Boolean(wk.tag) &&
-                            wk.tag !== detailRepo.latest_tag
-                          return (
-                            <TableRow key={`${wk.namespace}-${wk.kind}-${wk.name}-${wk.tag}-${idx}`}>
-                              <TableCell className="font-mono text-xs">{wk.namespace}</TableCell>
-                              <TableCell className="font-mono text-xs">
-                                {wk.kind}/{wk.name}
-                              </TableCell>
-                              <TableCell>
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="font-mono text-xs font-medium">{wk.tag}</span>
-                                  {drifted && <Badge variant="warning">落后于最新</Badge>}
-                                </div>
-                              </TableCell>
-                            </TableRow>
-                          )
-                        })}
-                      </TableBody>
-                    </Table>
+                    <DataTable
+                      bordered={false}
+                      density="compact"
+                      headerClassName="bg-muted/40"
+                      data={detailRepo.workloads}
+                      getRowId={(wk, idx) => `${wk.namespace}-${wk.kind}-${wk.name}-${wk.tag}-${idx}`}
+                      columns={[
+                        {
+                          id: "namespace",
+                          accessorKey: "namespace",
+                          header: "命名空间",
+                          meta: { cellClassName: "font-mono text-xs whitespace-nowrap" },
+                        },
+                        {
+                          id: "workload",
+                          header: "类型 / 工作负载",
+                          meta: { cellClassName: "font-mono text-xs" },
+                          cell: ({ row }) => `${row.original.kind}/${row.original.name}`,
+                        },
+                        {
+                          id: "tag",
+                          header: "当前运行版本",
+                          cell: ({ row }) => {
+                            const wk = row.original
+                            const drifted =
+                              Boolean(detailRepo.latest_tag) &&
+                              Boolean(wk.tag) &&
+                              wk.tag !== detailRepo.latest_tag
+                            return (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-mono text-xs font-medium">{wk.tag}</span>
+                                {drifted && <Badge variant="warning">落后于最新</Badge>}
+                              </div>
+                            )
+                          },
+                        },
+                      ]}
+                    />
                   )}
                 </section>
               </>

@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.215] — 2026-12-14
+
+### Changed
+
+- **全面统一控制台核心列表页至框架级 TanStack `<DataTable>` + Radix UI 表格体系**：
+  - 升级 `@/components/ui` 表格框架原语：`<TableHead>` 默认强制 `whitespace-nowrap` 防止中文表头断行；`<DataTable>` 支持 `meta.sticky = "right"` 右侧固定操作列（不透明 OKLCH 表面防止底字透出）、`density="compact"`、`bordered={false}`（消除 Modal/Sheet/Card 内嵌套娃边框）、`onRowClick` 与可展开子行 `renderSubRow`；新增有界单行省略原语 `<DataTableEllipsis>` 与「主操作内联 + Radix `DropdownMenu` 收纳」原语 `<DataTableRowActions>`；
+  - 将 **凭据资源**、**审计记录**、**业务系统与网站**、**集群资产**、**机器资产**、**机器资源**、**镜像台账** 与 **平台管理**（实例、用户、授权、令牌、模型策略、Webhook 与代理路由）共 11 个核心页面组件全量收口至 `<DataTable>`，统一列头排序、有界省略、右侧固定操作列与溢出菜单体验；
+  - 在 `lib/console-guards.test.mjs` 新增全站表格框架防线与 `lib/data-table.test.mjs` 单元测试，自动阻断退回手写 `<Table>` 或在表格内使用无界 `truncate`，并同步更新 `DESIGN.md`。
+
 ## [0.3.214] — 2026-12-14
 
 ### Performance

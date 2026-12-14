@@ -44,7 +44,7 @@ export const TableRow = forwardRef<HTMLTableRowElement, HTMLAttributes<HTMLTable
     return (
       <tr
         ref={ref}
-        className={cn("border-b border-border/60 transition-colors hover:bg-muted/30", className)}
+        className={cn("group border-b border-border/60 transition-colors hover:bg-muted/30", className)}
         {...props}
       />
     )
@@ -57,7 +57,7 @@ export const TableHead = forwardRef<HTMLTableCellElement, ThHTMLAttributes<HTMLT
       <th
         ref={ref}
         scope={scope}
-        className={cn("px-3 py-2 font-medium text-muted-foreground", className)}
+        className={cn("whitespace-nowrap px-3 py-2 font-medium text-muted-foreground", className)}
         {...props}
       />
     )

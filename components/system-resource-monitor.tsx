@@ -1,6 +1,6 @@
 "use client"
 
-import { Fragment, useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import type { MonitorAssetFocus } from "@/lib/agent-monitor"
 import { assetGet, fetchMachines, fetchSystems } from "@/lib/assets"
 import {
@@ -56,18 +56,17 @@ import {
   Button,
   Card,
   CardContent,
+  DataTable,
+  DataTableColumnHeader,
+  DataTableEllipsis,
+  DataTableRowActions,
   Grid,
   Inline,
   Input,
   SegmentedControl,
   Stack,
   StatusBanner,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
+  type DataTableRowAction,
 } from "./ui"
 
 function fmtTime(ms?: number): string {
@@ -437,60 +436,79 @@ function AssetDetailDrawer({
           {mounts.length > 0 && (
             <div className="space-y-1.5">
               <h5 className="text-xs font-semibold text-foreground">文件系统挂载点 ({mounts.length})</h5>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>挂载点</TableHead>
-                    <TableHead>已用 / 总量</TableHead>
-                    <TableHead>可用</TableHead>
-                    <TableHead>使用率</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {mounts.map((m, idx) => (
-                    <TableRow key={String(m.mount ?? idx)}>
-                      <TableCell className="font-mono text-xs">{String(m.mount ?? "")}</TableCell>
-                      <TableCell className="font-mono text-xs">
-                        {formatBytesCompact(Number(m.used_bytes))} / {formatBytesCompact(Number(m.total_bytes))}
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">{formatBytesCompact(Number(m.avail_bytes))}</TableCell>
-                      <TableCell><UsageBar pct={Number(m.used_pct)} /></TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+              <DataTable
+                bordered={false}
+                density="compact"
+                data={mounts}
+                getRowId={(m, idx) => String(m.mount ?? idx)}
+                columns={[
+                  {
+                    id: "mount",
+                    header: "挂载点",
+                    meta: { cellClassName: "font-mono text-xs" },
+                    cell: ({ row }) => String(row.original.mount ?? ""),
+                  },
+                  {
+                    id: "usage",
+                    header: "已用 / 总量",
+                    meta: { cellClassName: "font-mono text-xs whitespace-nowrap" },
+                    cell: ({ row }) =>
+                      `${formatBytesCompact(Number(row.original.used_bytes))} / ${formatBytesCompact(Number(row.original.total_bytes))}`,
+                  },
+                  {
+                    id: "avail",
+                    header: "可用",
+                    meta: { cellClassName: "font-mono text-xs whitespace-nowrap" },
+                    cell: ({ row }) => formatBytesCompact(Number(row.original.avail_bytes)),
+                  },
+                  {
+                    id: "pct",
+                    header: "使用率",
+                    cell: ({ row }) => <UsageBar pct={Number(row.original.used_pct)} />,
+                  },
+                ]}
+              />
             </div>
           )}
 
           {disks.length > 0 && (
             <div className="space-y-1.5">
               <h5 className="text-xs font-semibold text-foreground">物理磁盘 I/O ({disks.length})</h5>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>块设备</TableHead>
-                    <TableHead>读 / 写 IOPS</TableHead>
-                    <TableHead>读 / 写吞吐</TableHead>
-                    <TableHead>读 / 写延迟</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {disks.map((d, idx) => (
-                    <TableRow key={String(d.device_id ?? idx)}>
-                      <TableCell className="font-mono text-xs">{String(d.device_id ?? "")}</TableCell>
-                      <TableCell className="font-mono text-xs">
-                        {d.read_iops != null ? Number(d.read_iops).toFixed(1) : "—"} / {d.write_iops != null ? Number(d.write_iops).toFixed(1) : "—"} ops/s
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">
-                        {formatRateBytes(d.read_bytes_per_sec as number | null)} / {formatRateBytes(d.write_bytes_per_sec as number | null)}
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">
-                        {d.read_latency_ms != null ? `${Number(d.read_latency_ms).toFixed(1)}ms` : "—"} / {d.write_latency_ms != null ? `${Number(d.write_latency_ms).toFixed(1)}ms` : "—"}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+              <DataTable
+                bordered={false}
+                density="compact"
+                data={disks}
+                getRowId={(d, idx) => String(d.device_id ?? idx)}
+                columns={[
+                  {
+                    id: "device",
+                    header: "块设备",
+                    meta: { cellClassName: "font-mono text-xs" },
+                    cell: ({ row }) => String(row.original.device_id ?? ""),
+                  },
+                  {
+                    id: "iops",
+                    header: "读 / 写 IOPS",
+                    meta: { cellClassName: "font-mono text-xs whitespace-nowrap" },
+                    cell: ({ row }) =>
+                      `${row.original.read_iops != null ? Number(row.original.read_iops).toFixed(1) : "—"} / ${row.original.write_iops != null ? Number(row.original.write_iops).toFixed(1) : "—"} ops/s`,
+                  },
+                  {
+                    id: "throughput",
+                    header: "读 / 写吞吐",
+                    meta: { cellClassName: "font-mono text-xs whitespace-nowrap" },
+                    cell: ({ row }) =>
+                      `${formatRateBytes(row.original.read_bytes_per_sec as number | null)} / ${formatRateBytes(row.original.write_bytes_per_sec as number | null)}`,
+                  },
+                  {
+                    id: "latency",
+                    header: "读 / 写延迟",
+                    meta: { cellClassName: "font-mono text-xs whitespace-nowrap" },
+                    cell: ({ row }) =>
+                      `${row.original.read_latency_ms != null ? `${Number(row.original.read_latency_ms).toFixed(1)}ms` : "—"} / ${row.original.write_latency_ms != null ? `${Number(row.original.write_latency_ms).toFixed(1)}ms` : "—"}`,
+                  },
+                ]}
+              />
             </div>
           )}
 
@@ -546,50 +564,67 @@ function AssetDetailDrawer({
           {abnormalPods.length > 0 && (
             <div className="space-y-1.5">
               <h5 className="text-xs font-semibold text-destructive">异常 Pod 清单 ({abnormalPods.length})</h5>
-              <Table wrapperClassName="rounded-md border bg-card">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>命名空间 / Pod</TableHead>
-                    <TableHead>状态原因</TableHead>
-                    <TableHead>重启次数</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {abnormalPods.map((p, idx) => (
-                    <TableRow key={`${p.namespace}/${p.name}/${idx}`}>
-                      <TableCell className="font-mono text-xs">{String(p.namespace)}/{String(p.name)}</TableCell>
-                      <TableCell><Badge variant="danger">{String(p.reason || p.phase)}</Badge></TableCell>
-                      <TableCell className="font-mono text-xs">{String(p.restarts ?? 0)}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+              <DataTable
+                bordered={false}
+                density="compact"
+                data={abnormalPods}
+                getRowId={(p, idx) => `${p.namespace}/${p.name}/${idx}`}
+                columns={[
+                  {
+                    id: "pod",
+                    header: "命名空间 / Pod",
+                    meta: { cellClassName: "font-mono text-xs" },
+                    cell: ({ row }) => `${String(row.original.namespace)}/${String(row.original.name)}`,
+                  },
+                  {
+                    id: "reason",
+                    header: "状态原因",
+                    cell: ({ row }) => (
+                      <Badge variant="danger">{String(row.original.reason || row.original.phase)}</Badge>
+                    ),
+                  },
+                  {
+                    id: "restarts",
+                    header: "重启次数",
+                    meta: { cellClassName: "font-mono text-xs whitespace-nowrap" },
+                    cell: ({ row }) => String(row.original.restarts ?? 0),
+                  },
+                ]}
+              />
             </div>
           )}
 
           {containers.length > 0 && (
             <div className="space-y-1.5">
               <h5 className="text-xs font-semibold text-foreground">运行中容器 ({containers.length})</h5>
-              <Table wrapperClassName="rounded-md border bg-card">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>容器名</TableHead>
-                    <TableHead>CPU</TableHead>
-                    <TableHead>内存 / 上限</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {containers.map((c, idx) => (
-                    <TableRow key={String(c.name ?? idx)}>
-                      <TableCell className="font-mono text-xs">{String(c.name ?? "")}</TableCell>
-                      <TableCell className="font-mono text-xs">{c.cpu_cores != null ? `${Number(c.cpu_cores).toFixed(2)} cores` : "—"}</TableCell>
-                      <TableCell className="font-mono text-xs">
-                        {formatBytesCompact(c.memory_bytes as number | null)} / {formatBytesCompact(c.memory_limit_bytes as number | null)}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+              <DataTable
+                bordered={false}
+                density="compact"
+                data={containers}
+                getRowId={(c, idx) => String(c.name ?? idx)}
+                columns={[
+                  {
+                    id: "name",
+                    header: "容器名",
+                    meta: { cellClassName: "font-mono text-xs" },
+                    cell: ({ row }) => String(row.original.name ?? ""),
+                  },
+                  {
+                    id: "cpu",
+                    header: "CPU",
+                    meta: { cellClassName: "font-mono text-xs whitespace-nowrap" },
+                    cell: ({ row }) =>
+                      row.original.cpu_cores != null ? `${Number(row.original.cpu_cores).toFixed(2)} cores` : "—",
+                  },
+                  {
+                    id: "memory",
+                    header: "内存 / 上限",
+                    meta: { cellClassName: "font-mono text-xs whitespace-nowrap" },
+                    cell: ({ row }) =>
+                      `${formatBytesCompact(row.original.memory_bytes as number | null)} / ${formatBytesCompact(row.original.memory_limit_bytes as number | null)}`,
+                  },
+                ]}
+              />
             </div>
           )}
         </>
@@ -1078,265 +1113,346 @@ export function SystemResourceMonitor({
                   当前筛选条件下暂无机器记录。可在「资产台账 → 机器资产」登记机器，或点击上方「采集全部资源」发起采集。
                 </p>
               ) : (
-                <Table className="[&_th]:px-2 [&_td]:px-2">
-                  <TableHeader className="bg-muted/40">
-                    <TableRow>
-                      <TableHead className="whitespace-nowrap">机器 / IP / 状态</TableHead>
-                      <TableHead className="whitespace-nowrap">类型 / 采集</TableHead>
-                      <TableHead className="whitespace-nowrap">CPU</TableHead>
-                      <TableHead className="whitespace-nowrap">内存</TableHead>
-                      <TableHead className="whitespace-nowrap">磁盘</TableHead>
-                      <TableHead className="whitespace-nowrap">网络 / 负载</TableHead>
-                      <TableHead className="whitespace-nowrap">连通与健康</TableHead>
-                      <TableHead className="whitespace-nowrap text-right">操作</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {pagedRows.items.map((row) => {
-                      const r = row.snapshot
-                      const isExpanded = Boolean(r && expandedKey === row.rowKey)
-                      const health = r ? classifyMachineHealth(r) : null
-                      const st =
-                        r && health
-                          ? describeMonitorStatus(
-                              !r.online
-                                ? "offline"
-                                : health.bucket === "critical"
-                                  ? "critical"
-                                  : health.bucket === "warning"
-                                    ? "warning"
-                                    : "pass",
-                            )
-                          : null
-                      const isInactive = row.lifecycle.bucket === "inactive"
-                      const displayTags = filterDisplayMachineTags(row.tags)
-                      const canInlineSsh =
-                        !r &&
-                        !isInactive &&
-                        Boolean(row.machine) &&
-                        row.hasRelay &&
-                        row.hasSshCredential &&
-                        onlineTargetKeys.has(`${row.cluster}/${row.instance}`)
-                      const rowSampling = sshCollectingIds.includes(row.assetId)
-                      return (
-                        <Fragment key={row.rowKey}>
-                          <TableRow>
-                            <TableCell className="max-w-44">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="break-words font-medium text-foreground">{row.name}</span>
-                                <Badge variant={row.lifecycle.variant}>{row.lifecycle.label}</Badge>
-                                {row.assetType.isCore && <Badge variant="warning">重点</Badge>}
+                <DataTable
+                  bordered={false}
+                  density="compact"
+                  headerClassName="bg-muted/40"
+                  data={pagedRows.items}
+                  getRowId={(row) => row.rowKey}
+                  isRowExpanded={(row) => Boolean(row.snapshot && expandedKey === row.rowKey)}
+                  renderSubRow={(row) =>
+                    row.snapshot ? (
+                      <div className="p-3">
+                        <AssetDetailDrawer
+                          session={session}
+                          resource={row.snapshot}
+                          range={range}
+                          onClose={() => setExpandedKey(null)}
+                          onOpenTarget={onOpenTarget}
+                        />
+                      </div>
+                    ) : null
+                  }
+                  columns={[
+                    {
+                      id: "name",
+                      accessorKey: "name",
+                      header: ({ column }) => <DataTableColumnHeader column={column} title="机器 / IP / 状态" />,
+                      meta: { cellClassName: "max-w-44" },
+                      cell: ({ row }) => {
+                        const item = row.original
+                        const displayTags = filterDisplayMachineTags(item.tags)
+                        return (
+                          <>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="break-words font-medium text-foreground">{item.name}</span>
+                              <Badge variant={item.lifecycle.variant}>{item.lifecycle.label}</Badge>
+                              {item.assetType.isCore && <Badge variant="warning">重点</Badge>}
+                            </div>
+                            <div
+                              className="font-mono text-2xs text-muted-foreground"
+                              title={item.hasRelay ? `采集通道：${item.cluster}/${item.instance}` : undefined}
+                            >
+                              {item.address || item.assetId}
+                            </div>
+                            {displayTags.length > 0 && (
+                              <div className="mt-1 flex flex-wrap gap-1">
+                                {displayTags.slice(0, 3).map((tg) => (
+                                  <Badge key={tg} variant="outline">{tg}</Badge>
+                                ))}
                               </div>
-                              <div
-                                className="font-mono text-2xs text-muted-foreground"
-                                title={row.hasRelay ? `采集通道：${row.cluster}/${row.instance}` : undefined}
-                              >
-                                {row.address || row.assetId}
+                            )}
+                          </>
+                        )
+                      },
+                    },
+                    {
+                      id: "type",
+                      header: "类型 / 采集",
+                      enableSorting: false,
+                      meta: { cellClassName: "whitespace-nowrap text-xs" },
+                      cell: ({ row }) => {
+                        const item = row.original
+                        const r = item.snapshot
+                        return (
+                          <>
+                            <div>{item.assetType.osLabel} · {item.assetType.kindLabel}</div>
+                            <div className="mt-0.5 text-2xs text-muted-foreground">
+                              {r
+                                ? item.viaTCP
+                                  ? "TCP 端口探活"
+                                  : item.viaSSH
+                                    ? "SSH 资源采集"
+                                    : (COLLECTOR_METHOD_LABELS[r.collector_method] || "节点直采")
+                                : item.unsampledReason}
+                            </div>
+                          </>
+                        )
+                      },
+                    },
+                    {
+                      id: "cpu",
+                      accessorFn: (item) => item.snapshot?.cpu_percent ?? -1,
+                      header: ({ column }) => <DataTableColumnHeader column={column} title="CPU" />,
+                      cell: ({ row }) => {
+                        const item = row.original
+                        const r = item.snapshot
+                        if (!r) {
+                          return (
+                            <span className="font-mono text-xs text-muted-foreground">
+                              {item.machine?.cpu_count ? `${item.machine.cpu_count} 核` : "—"}
+                            </span>
+                          )
+                        }
+                        return (
+                          <UsageBar
+                            pct={r.cpu_percent}
+                            sub={r.cpu_cores != null ? `${r.cpu_cores.toFixed(2)}c` : (item.machine?.cpu_count ? `${item.machine.cpu_count} 核` : undefined)}
+                          />
+                        )
+                      },
+                    },
+                    {
+                      id: "memory",
+                      accessorFn: (item) => item.snapshot?.memory_percent ?? -1,
+                      header: ({ column }) => <DataTableColumnHeader column={column} title="内存" />,
+                      cell: ({ row }) => {
+                        const item = row.original
+                        const r = item.snapshot
+                        if (!r) {
+                          return (
+                            <span className="font-mono text-xs text-muted-foreground">
+                              {item.machine?.memory_gib ? `${item.machine.memory_gib} GiB` : "—"}
+                            </span>
+                          )
+                        }
+                        return (
+                          <UsageBar
+                            pct={r.memory_percent}
+                            sub={r.memory_used_bytes != null ? formatBytesCompact(r.memory_used_bytes) : (item.machine?.memory_gib ? `${item.machine.memory_gib} GiB` : undefined)}
+                          />
+                        )
+                      },
+                    },
+                    {
+                      id: "disk",
+                      accessorFn: (item) => item.snapshot?.disk_percent ?? -1,
+                      header: ({ column }) => <DataTableColumnHeader column={column} title="磁盘" />,
+                      cell: ({ row }) => {
+                        const item = row.original
+                        const r = item.snapshot
+                        if (!r) {
+                          return (
+                            <span className="font-mono text-xs text-muted-foreground">
+                              {item.machine?.disk_gib ? `${item.machine.disk_gib} GiB` : "—"}
+                            </span>
+                          )
+                        }
+                        return (
+                          <UsageBar
+                            pct={r.disk_percent}
+                            sub={r.disk_used_bytes != null ? formatBytesCompact(r.disk_used_bytes) : (item.machine?.disk_gib ? `${item.machine.disk_gib} GiB` : undefined)}
+                          />
+                        )
+                      },
+                    },
+                    {
+                      id: "net",
+                      header: "网络 / 负载",
+                      enableSorting: false,
+                      meta: { cellClassName: "whitespace-nowrap font-mono text-2xs text-muted-foreground" },
+                      cell: ({ row }) => {
+                        const item = row.original
+                        const r = item.snapshot
+                        if (!r) return "—"
+                        if (item.viaTCP) {
+                          return (
+                            <>
+                              {item.connectivity.openPorts.length > 0 && (
+                                <div className="text-foreground">端口 {item.connectivity.openPorts.slice(0, 4).join(", ")}</div>
+                              )}
+                              {r.response_time_ms != null && r.response_time_ms > 0 && (
+                                <div>耗时 {Math.round(r.response_time_ms)}ms</div>
+                              )}
+                              {item.connectivity.openPorts.length === 0 && !(r.response_time_ms && r.response_time_ms > 0) && "—"}
+                            </>
+                          )
+                        }
+                        return (
+                          <>
+                            {r.net_bytes_per_sec != null && <div>网 {formatRateBytes(r.net_bytes_per_sec)}</div>}
+                            {r.disk_iops != null && (
+                              <div>
+                                I/O {r.disk_iops.toFixed(0)} ops/s
+                                {r.disk_latency_ms != null ? ` · ${r.disk_latency_ms.toFixed(1)}ms` : ""}
                               </div>
-                              {displayTags.length > 0 && (
-                                <div className="mt-1 flex flex-wrap gap-1">
-                                  {displayTags.slice(0, 3).map((tg) => (
-                                    <Badge key={tg} variant="outline">{tg}</Badge>
-                                  ))}
+                            )}
+                            {r.gpu_percent != null && <div>GPU {r.gpu_percent.toFixed(0)}%</div>}
+                            {r.load_1m != null && <div>负载 {r.load_1m.toFixed(2)}</div>}
+                            {r.net_bytes_per_sec == null && r.disk_iops == null && r.gpu_percent == null && r.load_1m == null && "—"}
+                          </>
+                        )
+                      },
+                    },
+                    {
+                      id: "health",
+                      header: "连通与健康",
+                      enableSorting: false,
+                      meta: { cellClassName: "max-w-44" },
+                      cell: ({ row }) => {
+                        const item = row.original
+                        const r = item.snapshot
+                        const health = r ? classifyMachineHealth(r) : null
+                        const st =
+                          r && health
+                            ? describeMonitorStatus(
+                                !r.online
+                                  ? "offline"
+                                  : health.bucket === "critical"
+                                    ? "critical"
+                                    : health.bucket === "warning"
+                                      ? "warning"
+                                      : "pass",
+                              )
+                            : null
+                        const isInactive = item.lifecycle.bucket === "inactive"
+                        if (isInactive) {
+                          return (
+                            <>
+                              <div className="flex flex-wrap items-center gap-1">
+                                <Badge variant="outline">已停用</Badge>
+                                {r && item.connectivity.bucket === "reachable" && (
+                                  <Badge variant="warning" title="台账标为已停用，但网络或 SSH 仍有响应">
+                                    仍有响应
+                                  </Badge>
+                                )}
+                              </div>
+                              {r && (
+                                <div className="mt-1 font-mono text-2xs text-muted-foreground">
+                                  {fmtRelative(r.collected_at_ms)}
                                 </div>
                               )}
-                            </TableCell>
-                            <TableCell className="whitespace-nowrap text-xs">
-                              <div>{row.assetType.osLabel} · {row.assetType.kindLabel}</div>
-                              <div className="mt-0.5 text-2xs text-muted-foreground">
-                                {r
-                                  ? row.viaTCP
-                                    ? "TCP 端口探活"
-                                    : row.viaSSH
-                                      ? "SSH 资源采集"
-                                      : (COLLECTOR_METHOD_LABELS[r.collector_method] || "节点直采")
-                                  : row.unsampledReason}
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              {r ? (
-                                <UsageBar
-                                  pct={r.cpu_percent}
-                                  sub={r.cpu_cores != null ? `${r.cpu_cores.toFixed(2)}c` : (row.machine?.cpu_count ? `${row.machine.cpu_count} 核` : undefined)}
-                                />
-                              ) : (
-                                <span className="font-mono text-xs text-muted-foreground">
-                                  {row.machine?.cpu_count ? `${row.machine.cpu_count} 核` : "—"}
-                                </span>
-                              )}
-                            </TableCell>
-                            <TableCell>
-                              {r ? (
-                                <UsageBar
-                                  pct={r.memory_percent}
-                                  sub={r.memory_used_bytes != null ? formatBytesCompact(r.memory_used_bytes) : (row.machine?.memory_gib ? `${row.machine.memory_gib} GiB` : undefined)}
-                                />
-                              ) : (
-                                <span className="font-mono text-xs text-muted-foreground">
-                                  {row.machine?.memory_gib ? `${row.machine.memory_gib} GiB` : "—"}
-                                </span>
-                              )}
-                            </TableCell>
-                            <TableCell>
-                              {r ? (
-                                <UsageBar
-                                  pct={r.disk_percent}
-                                  sub={r.disk_used_bytes != null ? formatBytesCompact(r.disk_used_bytes) : (row.machine?.disk_gib ? `${row.machine.disk_gib} GiB` : undefined)}
-                                />
-                              ) : (
-                                <span className="font-mono text-xs text-muted-foreground">
-                                  {row.machine?.disk_gib ? `${row.machine.disk_gib} GiB` : "—"}
-                                </span>
-                              )}
-                            </TableCell>
-                            <TableCell className="whitespace-nowrap font-mono text-2xs text-muted-foreground">
-                              {r ? (
-                                row.viaTCP ? (
-                                  <>
-                                    {row.connectivity.openPorts.length > 0 && (
-                                      <div className="text-foreground">端口 {row.connectivity.openPorts.slice(0, 4).join(", ")}</div>
-                                    )}
-                                    {r.response_time_ms != null && r.response_time_ms > 0 && (
-                                      <div>耗时 {Math.round(r.response_time_ms)}ms</div>
-                                    )}
-                                    {row.connectivity.openPorts.length === 0 && !(r.response_time_ms && r.response_time_ms > 0) && "—"}
-                                  </>
-                                ) : (
-                                  <>
-                                    {r.net_bytes_per_sec != null && <div>网 {formatRateBytes(r.net_bytes_per_sec)}</div>}
-                                    {r.disk_iops != null && (
-                                      <div>
-                                        I/O {r.disk_iops.toFixed(0)} ops/s
-                                        {r.disk_latency_ms != null ? ` · ${r.disk_latency_ms.toFixed(1)}ms` : ""}
-                                      </div>
-                                    )}
-                                    {r.gpu_percent != null && <div>GPU {r.gpu_percent.toFixed(0)}%</div>}
-                                    {r.load_1m != null && <div>负载 {r.load_1m.toFixed(2)}</div>}
-                                    {r.net_bytes_per_sec == null && r.disk_iops == null && r.gpu_percent == null && r.load_1m == null && "—"}
-                                  </>
-                                )
-                              ) : "—"}
-                            </TableCell>
-                            <TableCell className="max-w-44">
-                              {isInactive ? (
-                                <>
-                                  <div className="flex flex-wrap items-center gap-1">
-                                    <Badge variant="outline">已停用</Badge>
-                                    {r && row.connectivity.bucket === "reachable" && (
-                                      <Badge variant="warning" title="台账标为已停用，但网络或 SSH 仍有响应">
-                                        仍有响应
-                                      </Badge>
-                                    )}
-                                  </div>
-                                  {r && (
-                                    <div className="mt-1 font-mono text-2xs text-muted-foreground">
-                                      {fmtRelative(r.collected_at_ms)}
-                                    </div>
-                                  )}
-                                </>
-                              ) : r && st ? (
-                                <>
-                                  <div className="flex flex-wrap items-center gap-1">
-                                    {row.viaTCP ? (
-                                      <Badge variant={row.connectivity.variant}>
-                                        {row.connectivity.bucket === "reachable" ? "TCP 连通" : "网络不通"}
-                                      </Badge>
-                                    ) : row.connectivity.bucket === "unreachable" ? (
-                                      <Badge
-                                        variant={
-                                          row.connectivity.label === "认证失败" || row.connectivity.label === "采集异常"
-                                            ? "warning"
-                                            : "danger"
-                                        }
-                                      >
-                                        {row.connectivity.label === "认证失败"
-                                          ? "SSH 认证失败"
-                                          : row.connectivity.label === "采集异常"
-                                            ? "SSH 采集异常"
-                                            : "SSH 不通"}
-                                      </Badge>
-                                    ) : (
-                                      <Badge variant={st.variant}>{st.label}</Badge>
-                                    )}
-                                    {r.stale && (
-                                      <Badge variant="outline" title="最近一次采集距今超过周期上限">
-                                        数据较旧
-                                      </Badge>
-                                    )}
-                                  </div>
-                                  {row.viaTCP && row.connectivity.subLabel ? (
-                                    <div className="mt-1 max-w-40 truncate text-2xs text-muted-foreground" title={row.connectivity.subLabel}>
-                                      {row.connectivity.subLabel}
-                                    </div>
-                                  ) : row.connectivity.bucket === "unreachable" && row.connectivity.subLabel ? (
-                                    <div
-                                      className="mt-1 max-w-40 truncate text-2xs text-muted-foreground"
-                                      title={formatResourceSnapshotAttentionTooltip(r)}
-                                    >
-                                      {row.connectivity.subLabel}
-                                    </div>
-                                  ) : r.online && health && (health.bucket === "warning" || health.bucket === "critical") ? (
-                                    <div
-                                      className="mt-1 max-w-40 truncate text-2xs text-muted-foreground"
-                                      title={formatResourceSnapshotAttentionTooltip(r)}
-                                    >
-                                      {formatResourceSnapshotAttentionDetail(r)}
-                                    </div>
-                                  ) : null}
-                                  <div className="mt-1 font-mono text-2xs text-muted-foreground">
-                                    {fmtRelative(r.collected_at_ms)}
-                                  </div>
-                                </>
-                              ) : (
-                                <>
-                                  <Badge variant="outline">待采集</Badge>
-                                  <div className="mt-1 text-2xs text-muted-foreground">{row.unsampledReason}</div>
-                                </>
-                              )}
-                            </TableCell>
-                            <TableCell className="whitespace-nowrap text-right">
-                              <Inline gap={1} className="justify-end">
-                                {r && (
-                                  <Button size="sm" onClick={() => setExpandedKey(isExpanded ? null : row.rowKey)}>
-                                    {isExpanded ? "收起" : "曲线与明细"}
-                                  </Button>
-                                )}
-                                {canInlineSsh && (
-                                  <Button
-                                    size="sm"
-                                    variant="primary"
-                                    disabled={sshCollectingIds.length > 0}
-                                    onClick={() => void collectSSHMachinesNow([row.assetId])}
+                            </>
+                          )
+                        }
+                        if (r && st) {
+                          return (
+                            <>
+                              <div className="flex flex-wrap items-center gap-1">
+                                {item.viaTCP ? (
+                                  <Badge variant={item.connectivity.variant}>
+                                    {item.connectivity.bucket === "reachable" ? "TCP 连通" : "网络不通"}
+                                  </Badge>
+                                ) : item.connectivity.bucket === "unreachable" ? (
+                                  <Badge
+                                    variant={
+                                      item.connectivity.label === "认证失败" || item.connectivity.label === "采集异常"
+                                        ? "warning"
+                                        : "danger"
+                                    }
                                   >
-                                    {rowSampling ? "采集中…" : "SSH 采样"}
-                                  </Button>
+                                    {item.connectivity.label === "认证失败"
+                                      ? "SSH 认证失败"
+                                      : item.connectivity.label === "采集异常"
+                                        ? "SSH 采集异常"
+                                        : "SSH 不通"}
+                                  </Badge>
+                                ) : (
+                                  <Badge variant={st.variant}>{st.label}</Badge>
                                 )}
-                                {row.machine && onOpenMachineLedger && (
-                                  <Button size="sm" variant="ghost" onClick={() => onOpenMachineLedger(row.assetId)}>
-                                    台账
-                                  </Button>
+                                {r.stale && (
+                                  <Badge variant="outline" title="最近一次采集距今超过周期上限">
+                                    数据较旧
+                                  </Badge>
                                 )}
-                              </Inline>
-                            </TableCell>
-                          </TableRow>
-                          {isExpanded && r && (
-                            <TableRow>
-                              <TableCell colSpan={8} className="p-3">
-                                <AssetDetailDrawer
-                                  session={session}
-                                  resource={r}
-                                  range={range}
-                                  onClose={() => setExpandedKey(null)}
-                                  onOpenTarget={onOpenTarget}
-                                />
-                              </TableCell>
-                            </TableRow>
-                          )}
-                        </Fragment>
-                      )
-                    })}
-                  </TableBody>
-                </Table>
+                              </div>
+                              {item.viaTCP && item.connectivity.subLabel ? (
+                                <DataTableEllipsis
+                                  maxWidth="sm"
+                                  title={item.connectivity.subLabel}
+                                  className="mt-1 text-2xs text-muted-foreground"
+                                >
+                                  {item.connectivity.subLabel}
+                                </DataTableEllipsis>
+                              ) : item.connectivity.bucket === "unreachable" && item.connectivity.subLabel ? (
+                                <DataTableEllipsis
+                                  maxWidth="sm"
+                                  title={formatResourceSnapshotAttentionTooltip(r)}
+                                  className="mt-1 text-2xs text-muted-foreground"
+                                >
+                                  {item.connectivity.subLabel}
+                                </DataTableEllipsis>
+                              ) : r.online && health && (health.bucket === "warning" || health.bucket === "critical") ? (
+                                <DataTableEllipsis
+                                  maxWidth="sm"
+                                  title={formatResourceSnapshotAttentionTooltip(r)}
+                                  className="mt-1 text-2xs text-muted-foreground"
+                                >
+                                  {formatResourceSnapshotAttentionDetail(r)}
+                                </DataTableEllipsis>
+                              ) : null}
+                              <div className="mt-1 font-mono text-2xs text-muted-foreground">
+                                {fmtRelative(r.collected_at_ms)}
+                              </div>
+                            </>
+                          )
+                        }
+                        return (
+                          <>
+                            <Badge variant="outline">待采集</Badge>
+                            <div className="mt-1 text-2xs text-muted-foreground">{item.unsampledReason}</div>
+                          </>
+                        )
+                      },
+                    },
+                    {
+                      id: "actions",
+                      header: "操作",
+                      enableSorting: false,
+                      meta: { align: "right", sticky: "right" },
+                      cell: ({ row }) => {
+                        const item = row.original
+                        const r = item.snapshot
+                        const isExpanded = Boolean(r && expandedKey === item.rowKey)
+                        const isInactive = item.lifecycle.bucket === "inactive"
+                        const canInlineSsh =
+                          !r &&
+                          !isInactive &&
+                          Boolean(item.machine) &&
+                          item.hasRelay &&
+                          item.hasSshCredential &&
+                          onlineTargetKeys.has(`${item.cluster}/${item.instance}`)
+                        const rowSampling = sshCollectingIds.includes(item.assetId)
+                        const primaryActions: DataTableRowAction[] = []
+                        if (r) {
+                          primaryActions.push({
+                            key: "expand",
+                            label: isExpanded ? "收起" : "曲线与明细",
+                            onClick: () => setExpandedKey(isExpanded ? null : item.rowKey),
+                          })
+                        }
+                        if (canInlineSsh) {
+                          primaryActions.push({
+                            key: "ssh-sample",
+                            label: rowSampling ? "采集中…" : "SSH 采样",
+                            variant: "primary",
+                            disabled: sshCollectingIds.length > 0,
+                            onClick: () => void collectSSHMachinesNow([item.assetId]),
+                          })
+                        }
+                        if (item.machine && onOpenMachineLedger) {
+                          primaryActions.push({
+                            key: "ledger",
+                            label: "台账",
+                            variant: "ghost",
+                            onClick: () => onOpenMachineLedger(item.assetId),
+                          })
+                        }
+                        return <DataTableRowActions primary={primaryActions} />
+                      },
+                    },
+                  ]}
+                />
               )}
               {pagedRows.totalPages > 1 && (
                 <nav aria-label="机器监控分页" className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">

@@ -42,7 +42,22 @@ import {
   type OpaquePayloadEntry,
   type StructuredCredentialPayloadInput,
 } from "@/lib/credential-workflow"
-import { Badge, Button, Input, Modal, SegmentedControl, Select, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Textarea } from "./ui"
+import {
+  Badge,
+  Button,
+  DataTable,
+  DataTableColumnHeader,
+  DataTableEllipsis,
+  DataTableRowActions,
+  Input,
+  Modal,
+  SegmentedControl,
+  Select,
+  StatusBanner,
+  Textarea,
+  type ColumnDef,
+  type DataTableRowAction,
+} from "./ui"
 import {
   BanIcon,
   CheckIcon,
@@ -691,126 +706,238 @@ export function CredentialPanel({
       )}
 
       <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
-        <Table wrapperClassName="rounded-lg border bg-card" className="w-full border-collapse text-sm">
-          <TableHeader className="bg-muted/30">
-            <TableRow className="hover:bg-transparent">
-              <TableHead className="w-60 px-4 py-2.5 whitespace-nowrap">名称 / 备注</TableHead>
-              <TableHead className="w-24 whitespace-nowrap">类型</TableHead>
-              <TableHead className="w-20 whitespace-nowrap">归属</TableHead>
-              <TableHead className="w-20 whitespace-nowrap">状态</TableHead>
-              <TableHead className="min-w-52 whitespace-nowrap">目标与关联资产</TableHead>
-              <TableHead className="min-w-56 px-4 text-right whitespace-nowrap">操作</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {visibleRows.map((resource) => {
-              const versions = versionsByCredential[resource.id] ?? []
-              const version = versions.find(
-                (candidate) => candidate.id === selectedVersionIDs[resource.id],
-              )
-              const verification = version
-                ? verificationStatuses[`${resource.id}:${version.id}`]
-                : undefined
-              const stage = view === "managed"
-                ? resolveCredentialStage({
-                    resource,
-                    versions,
-                    selectedVersion: version,
-                    target,
-                    verified: Boolean(verification),
-                  })
-                : null
-              const boundMachines = machinesByCredential[resource.id] ?? machinesByCredential[resource.name] ?? []
-              const hasStagedVersion = versions.some((candidate) => candidate.state === "staged")
-              const showStageCue = Boolean(
-                stage && (stage.key !== "active" || (target && !stage.targetBound)),
-              )
-              return (
-              <TableRow key={resource.id} className="align-top">
-                <TableCell className="max-w-64 px-4 py-3 align-top">
-                  <div className="flex items-center gap-1.5">
-                    <span className="min-w-0 break-all font-medium text-foreground">{resource.name}</span>
-                    {view === "managed" && resource.state === "active" && !session.demo && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        icon
-                        disabled={mutating}
-                        title={resource.description ? "编辑备注" : "添加备注"}
-                        aria-label={resource.description ? "编辑备注" : "添加备注"}
-                        onClick={() => setAction({ kind: "description", credential: resource })}
-                      >
-                        <PencilIcon width={12} height={12} />
-                      </Button>
-                    )}
-                  </div>
-                  {resource.description ? (
-                    <div className="mt-0.5 break-words text-xs leading-snug text-muted-foreground">
-                      {resource.description}
-                    </div>
-                  ) : view === "managed" && resource.state === "active" && !session.demo ? (
-                    <div className="mt-0.5 text-2xs text-muted-foreground/70">未填写备注</div>
-                  ) : null}
-                  {showStageCue && stage && (
-                    <div className="mt-1.5 space-y-0.5">
-                      <Badge
-                        variant={
-                          stage.key === "revoked"
-                            ? "default"
-                            : stage.key === "ready_to_promote"
-                            ? "primary"
-                            : "warning"
-                        }
-                      >
-                        {stage.label}
-                      </Badge>
-                      <div className="text-2xs leading-snug text-muted-foreground">{stage.hint}</div>
-                    </div>
+        <DataTable<CredentialResource, unknown>
+          density="compact"
+          headerClassName="bg-muted/30"
+          data={loading && visibleRows.length === 0 ? [] : visibleRows}
+          getRowId={(resource) => resource.id}
+          empty={
+            loading ? (
+              "正在加载凭据列表..."
+            ) : error ? (
+              "凭据加载失败，请查看错误并刷新"
+            ) : searchQuery.trim() ? (
+              <div className="flex flex-col items-center gap-2.5 py-6">
+                <span>未找到匹配「{searchQuery.trim()}」的凭据</span>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setSearchQuery("")
+                      setTypeFilter("all")
+                    }}
+                    type="button"
+                  >
+                    清空筛选 ({rows.length})
+                  </Button>
+                </div>
+              </div>
+            ) : typeFilter !== "all" ? (
+              <div className="flex flex-col items-center gap-2.5 py-6">
+                <span>
+                  {view === "target"
+                    ? `当前目标暂无可用的「${TYPE_LABELS[typeFilter]}」凭据`
+                    : `当前筛选下暂无「${TYPE_LABELS[typeFilter]}」凭据`}
+                </span>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {rows.length > 0 && (
+                    <Button size="sm" onClick={() => setTypeFilter("all")} type="button">
+                      显示全部 ({rows.length})
+                    </Button>
                   )}
-                </TableCell>
-                <TableCell className="whitespace-nowrap py-3 align-top text-xs text-foreground">{TYPE_LABELS[resource.type]}</TableCell>
-                <TableCell className="whitespace-nowrap py-3 align-top text-xs text-muted-foreground">
-                  <div className="flex flex-col items-start gap-1">
-                    <span>{resource.scope === "platform" ? "平台" : "个人"}</span>
-                    {resource.type === "modelProvider" &&
-                      resource.scope === "platform" &&
-                      modelPolicy?.shared_credential_id === resource.id && (
-                        <Badge variant="primary">平台公共模型</Badge>
-                      )}
-                  </div>
-                </TableCell>
-                <TableCell className="whitespace-nowrap py-3 align-top">
-                  <Badge variant={resource.state === "active" ? "success" : "default"}>
-                    {stateLabel(resource.state)}
-                  </Badge>
-                </TableCell>
-                <TableCell className="min-w-52 max-w-sm break-words py-3 align-top text-xs text-muted-foreground">
-                  <div className="flex flex-col gap-2">
-                    {view === "managed" && hasStagedVersion && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant="warning">待激活新密钥</Badge>
-                        {verification && <span>验证记录：{verification.evidence} 条</span>}
+                  {!session.demo && (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={() => openCreateForm(typeFilter)}
+                      type="button"
+                    >
+                      <PlusIcon width={14} height={14} /> 新建{TYPE_LABELS[typeFilter]}凭据
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ) : view === "target" ? (
+              "当前目标没有已配置的可用凭据"
+            ) : (
+              "当前账号没有可管理的凭据"
+            )
+          }
+          columns={
+            [
+              {
+                id: "name",
+                accessorKey: "name",
+                header: ({ column }) => <DataTableColumnHeader column={column} title="名称 / 备注" />,
+                meta: {
+                  headerClassName: "w-60",
+                  cellClassName: "max-w-64 align-top",
+                },
+                cell: ({ row }) => {
+                  const resource = row.original
+                  const versions = versionsByCredential[resource.id] ?? []
+                  const version = versions.find(
+                    (candidate) => candidate.id === selectedVersionIDs[resource.id],
+                  )
+                  const verification = version
+                    ? verificationStatuses[`${resource.id}:${version.id}`]
+                    : undefined
+                  const stage =
+                    view === "managed"
+                      ? resolveCredentialStage({
+                          resource,
+                          versions,
+                          selectedVersion: version,
+                          target,
+                          verified: Boolean(verification),
+                        })
+                      : null
+                  const showStageCue = Boolean(
+                    stage && (stage.key !== "active" || (target && !stage.targetBound)),
+                  )
+                  return (
+                    <>
+                      <div className="flex items-center gap-1.5">
+                        <span className="min-w-0 break-all font-medium text-foreground">{resource.name}</span>
+                        {view === "managed" && resource.state === "active" && !session.demo && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            icon
+                            disabled={mutating}
+                            title={resource.description ? "编辑备注" : "添加备注"}
+                            aria-label={resource.description ? "编辑备注" : "添加备注"}
+                            onClick={() => setAction({ kind: "description", credential: resource })}
+                          >
+                            <PencilIcon width={12} height={12} />
+                          </Button>
+                        )}
                       </div>
-                    )}
-                    <BindingSummary
-                      resource={resource}
-                      version={version}
-                      disabled={view === "target" || Boolean(session.demo)}
-                      busy={mutating}
-                      onVerify={(binding) =>
-                        version &&
-                        setAction({ kind: "verify", credential: resource, version, binding })
-                      }
-                      onRevoke={(binding) => setAction({ kind: "revokeBinding", credential: resource, binding })}
-                    />
-                    {boundMachines.length > 0 && (() => {
-                      const machineSummary =
-                        boundMachines
+                      {resource.description ? (
+                        <div className="mt-0.5 break-words text-xs leading-snug text-muted-foreground">
+                          {resource.description}
+                        </div>
+                      ) : view === "managed" && resource.state === "active" && !session.demo ? (
+                        <div className="mt-0.5 text-2xs text-muted-foreground/70">未填写备注</div>
+                      ) : null}
+                      {showStageCue && stage && (
+                        <div className="mt-1.5 space-y-0.5">
+                          <Badge
+                            variant={
+                              stage.key === "revoked"
+                                ? "default"
+                                : stage.key === "ready_to_promote"
+                                  ? "primary"
+                                  : "warning"
+                            }
+                          >
+                            {stage.label}
+                          </Badge>
+                          <div className="text-2xs leading-snug text-muted-foreground">{stage.hint}</div>
+                        </div>
+                      )}
+                    </>
+                  )
+                },
+              },
+              {
+                id: "type",
+                accessorFn: (resource) => TYPE_LABELS[resource.type],
+                header: ({ column }) => <DataTableColumnHeader column={column} title="类型" />,
+                meta: {
+                  headerClassName: "w-24",
+                  cellClassName: "whitespace-nowrap align-top text-xs text-foreground",
+                },
+                cell: ({ row }) => TYPE_LABELS[row.original.type],
+              },
+              {
+                id: "scope",
+                accessorKey: "scope",
+                header: "归属",
+                meta: {
+                  headerClassName: "w-20",
+                  cellClassName: "whitespace-nowrap align-top text-xs text-muted-foreground",
+                },
+                cell: ({ row }) => {
+                  const resource = row.original
+                  return (
+                    <div className="flex flex-col items-start gap-1">
+                      <span>{resource.scope === "platform" ? "平台" : "个人"}</span>
+                      {resource.type === "modelProvider" &&
+                        resource.scope === "platform" &&
+                        modelPolicy?.shared_credential_id === resource.id && (
+                          <Badge variant="primary" title="可在「平台管理 → 模型策略」调整">
+                            平台公共模型
+                          </Badge>
+                        )}
+                    </div>
+                  )
+                },
+              },
+              {
+                id: "state",
+                accessorKey: "state",
+                header: "状态",
+                meta: {
+                  headerClassName: "w-20",
+                  cellClassName: "whitespace-nowrap align-top",
+                },
+                cell: ({ row }) => (
+                  <Badge variant={row.original.state === "active" ? "success" : "default"}>
+                    {stateLabel(row.original.state)}
+                  </Badge>
+                ),
+              },
+              {
+                id: "bindings",
+                header: "目标与关联资产",
+                enableSorting: false,
+                meta: {
+                  headerClassName: "min-w-52",
+                  cellClassName: "min-w-52 max-w-sm break-words align-top text-xs text-muted-foreground",
+                },
+                cell: ({ row }) => {
+                  const resource = row.original
+                  const versions = versionsByCredential[resource.id] ?? []
+                  const version = versions.find(
+                    (candidate) => candidate.id === selectedVersionIDs[resource.id],
+                  )
+                  const verification = version
+                    ? verificationStatuses[`${resource.id}:${version.id}`]
+                    : undefined
+                  const boundMachines =
+                    machinesByCredential[resource.id] ?? machinesByCredential[resource.name] ?? []
+                  const hasStagedVersion = versions.some((candidate) => candidate.state === "staged")
+                  const machineSummary =
+                    boundMachines.length > 0
+                      ? boundMachines
                           .slice(0, 2)
                           .map((m) => (m.address ? `${m.name} (${m.address})` : m.name))
                           .join("、") + (boundMachines.length > 2 ? ` 等 ${boundMachines.length} 台` : "")
-                      return (
+                      : ""
+                  return (
+                    <div className="flex flex-col gap-2">
+                      {view === "managed" && hasStagedVersion && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant="warning">待激活新密钥</Badge>
+                          {verification && <span>验证记录：{verification.evidence} 条</span>}
+                        </div>
+                      )}
+                      <BindingSummary
+                        resource={resource}
+                        version={version}
+                        disabled={view === "target" || Boolean(session.demo)}
+                        busy={mutating}
+                        onVerify={(binding) =>
+                          version &&
+                          setAction({ kind: "verify", credential: resource, version, binding })
+                        }
+                        onRevoke={(binding) =>
+                          setAction({ kind: "revokeBinding", credential: resource, binding })
+                        }
+                      />
+                      {boundMachines.length > 0 && (
                         <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                           <Button
                             size="sm"
@@ -823,163 +950,135 @@ export function CredentialPanel({
                           >
                             关联 {boundMachines.length} 台机器
                           </Button>
-                          <span
-                            className="block max-w-56 truncate text-2xs text-muted-foreground"
+                          <DataTableEllipsis
+                            maxWidth="md"
                             title={machineSummary}
+                            className="text-2xs text-muted-foreground"
                           >
                             {machineSummary}
-                          </span>
+                          </DataTableEllipsis>
                         </div>
-                      )
-                    })()}
-                  </div>
-                </TableCell>
-                <TableCell className="min-w-56 px-4 py-3 align-top">
-                  <div className="flex flex-wrap justify-end gap-1.5 [&>button]:whitespace-nowrap">
-                    <Button size="sm" onClick={() => setAction({ kind: "version", credential: resource, version })}>详情</Button>
-                    {target && view === "managed" && resource.state === "active" && canImportFromSecret(resource.type) && (
-                      <Button
-                        onClick={() => setAction({ kind: "import", credential: resource })}
-                        disabled={mutating}
-                        size="sm"
-                      >
-                        从 Secret 导入
-                      </Button>
-                    )}
-                    {view === "managed" && resource.state === "active" && !session.demo && (
-                      <>
-                        <Button
-                          onClick={() => setAction({ kind: "payload", credential: resource })}
-                          disabled={mutating}
-                          variant={stage?.primaryAction === "payload" ? "primary" : "default"}
-                          size="sm"
-                        >
-                          {stage?.primaryAction === "payload" ? "录入内容" : "更新密钥"}
-                        </Button>
-                        {stage?.primaryAction === "verify" && stage.verifyBinding && version?.state === "staged" && (
-                          <Button
-                            onClick={() =>
-                              setAction({
-                                kind: "verify",
-                                credential: resource,
-                                version,
-                                binding: stage.verifyBinding!,
-                              })
-                            }
-                            disabled={mutating}
-                            variant="primary"
-                            size="sm"
-                          >
-                            验证暂存
-                          </Button>
-                        )}
-                        {version?.state === "staged" && (
-                          <Button
-                            onClick={() => promote(resource, version)}
-                            disabled={mutating}
-                            variant={stage?.primaryAction === "promote" ? "primary" : "default"}
-                            size="sm"
-                          >
-                            激活
-                          </Button>
-                        )}
-                        {effectiveIsAdmin &&
-                          resource.type === "modelProvider" &&
-                          resource.scope === "platform" &&
-                          modelPolicy?.shared_credential_id === resource.id && (
-                            <Badge variant="primary" title="可在「平台管理 → 模型策略」调整">
-                              平台公共模型
-                            </Badge>
-                          )}
-                        <Button
-                          onClick={() => setAction({ kind: "binding", credential: resource })}
-                          disabled={!target || mutating}
-                          variant={stage?.primaryAction === "binding" ? "primary" : "default"}
-                          size="sm"
-                        >
-                          <ShieldIcon width={12} height={12} /> 绑定目标
-                        </Button>
-                        <Button
-                          onClick={() => setAction({ kind: "revoke", credential: resource })}
-                          disabled={mutating}
-                          title="吊销凭据"
-                          aria-label="吊销凭据"
-                          variant="danger-outline"
-                          size="sm"
-                          icon
-                        >
-                          <BanIcon width={14} height={14} />
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                </TableCell>
-              </TableRow>
-              )
-            })}
-            {!visibleRows.length && loading && (
-              <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={6} className="px-4 py-14 text-center text-sm text-muted-foreground">
-                  正在加载凭据列表...
-                </TableCell>
-              </TableRow>
-            )}
-            {!visibleRows.length && !loading && (
-              <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={6} className="px-4 py-14 text-center text-sm text-muted-foreground">
-                  {error ? (
-                    "凭据加载失败，请查看错误并刷新"
-                  ) : searchQuery.trim() ? (
-                    <div className="flex flex-col items-center gap-2.5">
-                      <span>未找到匹配「{searchQuery.trim()}」的凭据</span>
-                      <div className="flex flex-wrap items-center justify-center gap-2">
-                        <Button
-                          size="sm"
-                          onClick={() => {
-                            setSearchQuery("")
-                            setTypeFilter("all")
-                          }}
-                          type="button"
-                        >
-                          清空筛选 ({rows.length})
-                        </Button>
-                      </div>
+                      )}
                     </div>
-                  ) : typeFilter !== "all" ? (
-                    <div className="flex flex-col items-center gap-2.5">
-                      <span>
-                        {view === "target"
-                          ? `当前目标暂无可用的「${TYPE_LABELS[typeFilter]}」凭据`
-                          : `当前筛选下暂无「${TYPE_LABELS[typeFilter]}」凭据`}
-                      </span>
-                      <div className="flex flex-wrap items-center justify-center gap-2">
-                        {rows.length > 0 && (
-                          <Button size="sm" onClick={() => setTypeFilter("all")} type="button">
-                            显示全部 ({rows.length})
-                          </Button>
-                        )}
-                        {!session.demo && (
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            onClick={() => openCreateForm(typeFilter)}
-                            type="button"
-                          >
-                            <PlusIcon width={14} height={14} /> 新建{TYPE_LABELS[typeFilter]}凭据
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  ) : view === "target" ? (
-                    "当前目标没有已配置的可用凭据"
-                  ) : (
-                    "当前账号没有可管理的凭据"
-                  )}
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
+                  )
+                },
+              },
+              {
+                id: "actions",
+                header: "操作",
+                enableSorting: false,
+                meta: {
+                  align: "right",
+                  sticky: "right",
+                  cellClassName: "align-top",
+                },
+                cell: ({ row }) => {
+                  const resource = row.original
+                  const versions = versionsByCredential[resource.id] ?? []
+                  const version = versions.find(
+                    (candidate) => candidate.id === selectedVersionIDs[resource.id],
+                  )
+                  const verification = version
+                    ? verificationStatuses[`${resource.id}:${version.id}`]
+                    : undefined
+                  const stage =
+                    view === "managed"
+                      ? resolveCredentialStage({
+                          resource,
+                          versions,
+                          selectedVersion: version,
+                          target,
+                          verified: Boolean(verification),
+                        })
+                      : null
+                  const canManage = view === "managed" && resource.state === "active" && !session.demo
+                  const primaryActions: DataTableRowAction[] = [
+                    {
+                      key: "detail",
+                      label: "详情",
+                      onClick: () => setAction({ kind: "version", credential: resource, version }),
+                    },
+                  ]
+                  const overflowActions: DataTableRowAction[] = []
+                  if (canManage) {
+                    if (stage?.primaryAction === "verify" && stage.verifyBinding && version?.state === "staged") {
+                      primaryActions.push({
+                        key: "verify",
+                        label: "验证暂存",
+                        variant: "primary",
+                        disabled: mutating,
+                        onClick: () =>
+                          setAction({
+                            kind: "verify",
+                            credential: resource,
+                            version,
+                            binding: stage.verifyBinding!,
+                          }),
+                      })
+                    }
+                    if (version?.state === "staged") {
+                      primaryActions.push({
+                        key: "promote",
+                        label: "激活",
+                        variant: stage?.primaryAction === "promote" ? "primary" : "default",
+                        disabled: mutating,
+                        onClick: () => promote(resource, version),
+                      })
+                    } else {
+                      primaryActions.push({
+                        key: "payload",
+                        label: stage?.primaryAction === "payload" ? "录入内容" : "更新密钥",
+                        variant: stage?.primaryAction === "payload" ? "primary" : "default",
+                        disabled: mutating,
+                        onClick: () => setAction({ kind: "payload", credential: resource }),
+                      })
+                    }
+                    if (version?.state === "staged") {
+                      overflowActions.push({
+                        key: "payload",
+                        label: stage?.primaryAction === "payload" ? "录入内容" : "更新密钥",
+                        disabled: mutating,
+                        onClick: () => setAction({ kind: "payload", credential: resource }),
+                      })
+                    }
+                    overflowActions.push({
+                      key: "binding",
+                      label: "绑定目标",
+                      disabled: !target || mutating,
+                      icon: <ShieldIcon width={12} height={12} />,
+                      onClick: () => setAction({ kind: "binding", credential: resource }),
+                    })
+                    if (target && canImportFromSecret(resource.type)) {
+                      overflowActions.push({
+                        key: "import",
+                        label: "从 Secret 导入",
+                        disabled: mutating,
+                        onClick: () => setAction({ kind: "import", credential: resource }),
+                      })
+                    }
+                    overflowActions.push({
+                      key: "revoke",
+                      label: "吊销凭据",
+                      destructive: true,
+                      separatorBefore: true,
+                      disabled: mutating,
+                      icon: <BanIcon width={13} height={13} />,
+                      onClick: () => setAction({ kind: "revoke", credential: resource }),
+                    })
+                  } else if (target && view === "managed" && resource.state === "active" && canImportFromSecret(resource.type)) {
+                    overflowActions.push({
+                      key: "import",
+                      label: "从 Secret 导入",
+                      disabled: mutating,
+                      onClick: () => setAction({ kind: "import", credential: resource }),
+                    })
+                  }
+                  return <DataTableRowActions primary={primaryActions} items={overflowActions} />
+                },
+              },
+            ] satisfies ColumnDef<CredentialResource, unknown>[]
+          }
+        />
       </div>
 
       {action?.kind === "payload" && (
@@ -1170,41 +1269,54 @@ export function CredentialPanel({
                 placeholder="按机器名称、IP 或用户名筛选..."
               />
             )}
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>机器名称</TableHead>
-                  <TableHead>IP 地址</TableHead>
-                  <TableHead>SSH 用户 / 端口</TableHead>
-                  <TableHead>管理 Agent</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {action.machines
-                  .filter((m) => {
-                    const q = machineQuery.trim().toLowerCase()
-                    if (!q) return true
-                    return [m.name, m.asset_id, m.address, m.username, m.cluster, m.instance].some((v) =>
-                      (v || "").toLowerCase().includes(q),
-                    )
-                  })
-                  .map((m) => (
-                    <TableRow key={m.asset_id}>
-                      <TableCell>
-                        <div className="text-xs font-medium text-foreground">{m.name}</div>
-                        <div className="font-mono text-2xs text-muted-foreground">{m.asset_id}</div>
-                      </TableCell>
-                      <TableCell className="font-mono text-xs">{m.address || "—"}</TableCell>
-                      <TableCell className="font-mono text-xs">
-                        {m.username || "默认"}:{m.ssh_port || 22}
-                      </TableCell>
-                      <TableCell className="font-mono text-xs text-muted-foreground">
-                        {m.cluster && m.instance ? `${m.cluster}/${m.instance}` : "未绑定"}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-              </TableBody>
-            </Table>
+            <DataTable<BoundMachineRef, unknown>
+              bordered={false}
+              density="compact"
+              getRowId={(m) => m.asset_id}
+              empty="没有匹配的关联机器"
+              data={action.machines.filter((m) => {
+                const q = machineQuery.trim().toLowerCase()
+                if (!q) return true
+                return [m.name, m.asset_id, m.address, m.username, m.cluster, m.instance].some((v) =>
+                  (v || "").toLowerCase().includes(q),
+                )
+              })}
+              columns={[
+                {
+                  id: "name",
+                  accessorKey: "name",
+                  header: "机器名称",
+                  cell: ({ row }) => (
+                    <>
+                      <div className="text-xs font-medium text-foreground">{row.original.name}</div>
+                      <div className="font-mono text-2xs text-muted-foreground">{row.original.asset_id}</div>
+                    </>
+                  ),
+                },
+                {
+                  id: "address",
+                  accessorKey: "address",
+                  header: "IP 地址",
+                  meta: { cellClassName: "font-mono text-xs whitespace-nowrap" },
+                  cell: ({ row }) => row.original.address || "—",
+                },
+                {
+                  id: "ssh",
+                  header: "SSH 用户 / 端口",
+                  meta: { cellClassName: "font-mono text-xs whitespace-nowrap" },
+                  cell: ({ row }) => `${row.original.username || "默认"}:${row.original.ssh_port || 22}`,
+                },
+                {
+                  id: "agent",
+                  header: "管理 Agent",
+                  meta: { cellClassName: "font-mono text-xs text-muted-foreground whitespace-nowrap" },
+                  cell: ({ row }) =>
+                    row.original.cluster && row.original.instance
+                      ? `${row.original.cluster}/${row.original.instance}`
+                      : "未绑定",
+                },
+              ]}
+            />
           </div>
         </Modal>
       )}

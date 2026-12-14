@@ -23,15 +23,11 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  DataTable,
+  DataTableColumnHeader,
   Select,
   StatusBanner,
   Switch,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
 } from "./ui"
 
 export function AdminModelPolicyPanel({
@@ -247,53 +243,56 @@ export function AdminModelPolicyPanel({
             <h3 className="text-sm font-semibold text-foreground">各 Agent 继承策略</h3>
             <span className="text-xs text-muted-foreground">共 {activeInstances.length} 台活跃实例</span>
           </div>
-          <Table wrapperClassName="rounded-lg border bg-card">
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead>状态</TableHead>
-                <TableHead>集群 / 实例</TableHead>
-                <TableHead>运行形态</TableHead>
-                <TableHead>公共模型策略</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {activeInstances.map((row) => {
-                const key = `${row.cluster}/${row.instance}`
-                const useShared = policy?.target_overrides?.[key] ?? true
-                return (
-                  <TableRow key={key}>
-                    <TableCell>
-                      <Badge variant={row.status === "online" ? "success" : "outline"}>
-                        {row.status === "online" ? "在线" : "离线"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="font-mono text-xs text-foreground">{key}</TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      {row.mode ? targetModeLabel(row.mode) : "—"}
-                    </TableCell>
-                    <TableCell>
-                      <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-                        <Switch
-                          aria-label={`${key} 使用平台公共模型`}
-                          checked={useShared}
-                          disabled={!!busyKey || row.archived || Boolean(session.demo)}
-                          onCheckedChange={(checked) => void toggleTarget(row, checked)}
-                        />
-                        <span>{useShared ? "使用公共模型" : "仅自带 / 专属模型"}</span>
-                      </label>
-                    </TableCell>
-                  </TableRow>
-                )
-              })}
-              {!activeInstances.length && !loading && (
-                <TableRow className="hover:bg-transparent">
-                  <TableCell colSpan={4} className="py-8 text-center text-sm text-muted-foreground">
-                    暂无活跃 Agent 实例
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
+          <DataTable<AdminInstance, unknown>
+            density="compact"
+            data={activeInstances}
+            getRowId={(row) => `${row.cluster}/${row.instance}`}
+            empty={loading ? "加载中…" : "暂无活跃 Agent 实例"}
+            columns={[
+              {
+                id: "status",
+                accessorKey: "status",
+                header: "状态",
+                meta: { cellClassName: "whitespace-nowrap" },
+                cell: ({ row }) => (
+                  <Badge variant={row.original.status === "online" ? "success" : "outline"}>
+                    {row.original.status === "online" ? "在线" : "离线"}
+                  </Badge>
+                ),
+              },
+              {
+                id: "target",
+                accessorFn: (row) => `${row.cluster}/${row.instance}`,
+                header: ({ column }) => <DataTableColumnHeader column={column} title="集群 / 实例" />,
+                meta: { cellClassName: "font-mono text-xs text-foreground whitespace-nowrap" },
+              },
+              {
+                id: "mode",
+                header: "运行形态",
+                meta: { cellClassName: "text-xs text-muted-foreground whitespace-nowrap" },
+                cell: ({ row }) => (row.original.mode ? targetModeLabel(row.original.mode) : "—"),
+              },
+              {
+                id: "sharedModel",
+                header: "公共模型策略",
+                cell: ({ row }) => {
+                  const key = `${row.original.cluster}/${row.original.instance}`
+                  const useShared = policy?.target_overrides?.[key] ?? true
+                  return (
+                    <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                      <Switch
+                        aria-label={`${key} 使用平台公共模型`}
+                        checked={useShared}
+                        disabled={!!busyKey || row.original.archived || Boolean(session.demo)}
+                        onCheckedChange={(checked) => void toggleTarget(row.original, checked)}
+                      />
+                      <span>{useShared ? "使用公共模型" : "仅自带 / 专属模型"}</span>
+                    </label>
+                  )
+                },
+              },
+            ]}
+          />
         </div>
       </div>
     </div>

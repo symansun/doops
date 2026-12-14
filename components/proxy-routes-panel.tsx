@@ -1,6 +1,18 @@
 "use client"
 
-import { Badge, Button, Checkbox, Input, Modal, Select, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
+import {
+  Badge,
+  Button,
+  Checkbox,
+  DataTable,
+  DataTableColumnHeader,
+  DataTableEllipsis,
+  DataTableRowActions,
+  Input,
+  Modal,
+  Select,
+  StatusBanner,
+} from "./ui"
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { Session } from "@/lib/client"
 import { formatDateTime } from "@/lib/format"
@@ -343,84 +355,120 @@ export function ProxyRoutesPanel({ session }: { session: Session }) {
           )}
 
           <div className="p-4">
-            <Table className="min-w-full">
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead>域名</TableHead>
-                  <TableHead>目标</TableHead>
-                  <TableHead>上游</TableHead>
-                  <TableHead>状态</TableHead>
-                  <TableHead>更新时间</TableHead>
-                  <TableHead className="text-right">操作</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {listState === "rows" &&
-                  rows.map((r) => {
+            <DataTable<ProxyRoute, unknown>
+              density="compact"
+              data={listState === "rows" ? rows : []}
+              getRowId={(r) => r.id}
+              empty={
+                listState === "loading"
+                  ? "加载中…"
+                  : listState === "error"
+                    ? "未能加载代理路由，请点击刷新重试"
+                    : "暂无代理路由"
+              }
+              columns={[
+                {
+                  id: "host",
+                  accessorKey: "host",
+                  header: ({ column }) => <DataTableColumnHeader column={column} title="域名" />,
+                  cell: ({ row }) => (
+                    <>
+                      <div className="font-medium text-foreground">{row.original.host}</div>
+                      <div className="font-mono text-2xs text-muted-foreground">{row.original.id}</div>
+                    </>
+                  ),
+                },
+                {
+                  id: "target",
+                  accessorFn: (r) => `${r.cluster}/${r.instance}`,
+                  header: "目标",
+                  meta: { cellClassName: "font-mono text-xs text-muted-foreground whitespace-nowrap" },
+                  cell: ({ row }) => {
+                    const r = row.original
                     const badge = TARGET_BADGE[proxyRouteTargetStatus(r, instances)]
                     return (
-                      <TableRow key={r.id}>
-                        <TableCell>
-                          <div className="font-medium text-foreground">{r.host}</div>
-                          <div className="font-mono text-2xs text-muted-foreground">{r.id}</div>
-                        </TableCell>
-                        <TableCell className="font-mono text-xs text-muted-foreground">
-                          {r.cluster}/{r.instance}
-                          {badge && <Badge variant="warning" className="ml-1.5 font-sans">{badge}</Badge>}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs text-muted-foreground">{r.upstream}</TableCell>
-                        <TableCell>
-                          <Badge variant={r.enabled ? "success" : "default"}>
-                            {r.enabled ? "启用" : "已停用"}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">{fmtTime(r.updated_at)}</TableCell>
-                        <TableCell>
-                          <div className="flex justify-end gap-1.5">
-                            <Button
-                              onClick={() => {
-                                setError("")
-                                setNotice("")
-                                setBase(r)
-                                setForm(proxyRouteForm(r))
-                              }}
-                              disabled={busy}
-                              size="sm"
-                            >
-                              编辑
-                            </Button>
-                            <Button
-                              onClick={() => toggle(r)}
-                              disabled={busy}
-                              size="sm"
-                            >
-                              {r.enabled ? <BanIcon width={12} height={12} /> : <CheckIcon width={12} height={12} />}
-                              {r.enabled ? "停用" : "启用"}
-                            </Button>
-                            <Button
-                              onClick={() => remove(r)}
-                              disabled={busy}
-                              variant="danger-outline"
-                              size="sm"
-                            >
-                              <TrashIcon width={12} height={12} /> 删除
-                            </Button>
-                          </div>
-                        </TableCell>
-                      </TableRow>
+                      <>
+                        {r.cluster}/{r.instance}
+                        {badge && <Badge variant="warning" className="ml-1.5 font-sans">{badge}</Badge>}
+                      </>
                     )
-                  })}
-                {listState !== "rows" && (
-                  <TableRow className="hover:bg-transparent">
-                    <TableCell colSpan={6} className="py-8 text-center text-sm text-muted-foreground">
-                      {listState === "loading" && "加载中…"}
-                      {listState === "empty" && "暂无代理路由"}
-                      {listState === "error" && "未能加载代理路由，请点击刷新重试"}
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
+                  },
+                },
+                {
+                  id: "upstream",
+                  accessorKey: "upstream",
+                  header: "上游",
+                  meta: { cellClassName: "font-mono text-xs text-muted-foreground" },
+                  cell: ({ row }) => (
+                    <DataTableEllipsis maxWidth="md" mono title={row.original.upstream}>
+                      {row.original.upstream}
+                    </DataTableEllipsis>
+                  ),
+                },
+                {
+                  id: "enabled",
+                  accessorFn: (r) => (r.enabled ? 1 : 0),
+                  header: "状态",
+                  meta: { cellClassName: "whitespace-nowrap" },
+                  cell: ({ row }) => (
+                    <Badge variant={row.original.enabled ? "success" : "default"}>
+                      {row.original.enabled ? "启用" : "已停用"}
+                    </Badge>
+                  ),
+                },
+                {
+                  id: "updated_at",
+                  accessorKey: "updated_at",
+                  header: ({ column }) => <DataTableColumnHeader column={column} title="更新时间" />,
+                  meta: { cellClassName: "text-xs text-muted-foreground whitespace-nowrap" },
+                  cell: ({ row }) => fmtTime(row.original.updated_at),
+                },
+                {
+                  id: "actions",
+                  header: "操作",
+                  enableSorting: false,
+                  meta: { align: "right", sticky: "right" },
+                  cell: ({ row }) => {
+                    const r = row.original
+                    return (
+                      <DataTableRowActions
+                        primary={[
+                          {
+                            key: "edit",
+                            label: "编辑",
+                            disabled: busy,
+                            onClick: () => {
+                              setError("")
+                              setNotice("")
+                              setBase(r)
+                              setForm(proxyRouteForm(r))
+                            },
+                          },
+                        ]}
+                        items={[
+                          {
+                            key: "toggle",
+                            label: r.enabled ? "停用" : "启用",
+                            disabled: busy,
+                            icon: r.enabled ? <BanIcon width={12} height={12} /> : <CheckIcon width={12} height={12} />,
+                            onClick: () => toggle(r),
+                          },
+                          {
+                            key: "delete",
+                            label: "删除",
+                            destructive: true,
+                            separatorBefore: true,
+                            disabled: busy,
+                            icon: <TrashIcon width={12} height={12} />,
+                            onClick: () => remove(r),
+                          },
+                        ]}
+                      />
+                    )
+                  },
+                },
+              ]}
+            />
           </div>
         </>
       )}

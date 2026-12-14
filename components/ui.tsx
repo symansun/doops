@@ -79,7 +79,14 @@ export {
   DataTable,
   DataTablePagination,
   DataTableColumnHeader,
+  DataTableEllipsis,
+  DataTableRowActions,
   type DataTableProps,
+  type DataTableColumnMeta,
+  type DataTableDensity,
+  type DataTableEllipsisWidth,
+  type DataTableRowAction,
+  type DataTableRowActionsProps,
   type ColumnDef,
 } from "./ui/data-table"
 export { PortalContainer, PortalFrame, type PortalContainerProps, type PortalFrameProps } from "./ui/portal-shell"

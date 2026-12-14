@@ -23,6 +23,9 @@ import {
   Badge,
   Button,
   Checkbox,
+  DataTable,
+  DataTableColumnHeader,
+  DataTableEllipsis,
   EmptyState,
   FilterBar,
   Input,
@@ -36,12 +39,7 @@ import {
   SheetTitle,
   Skeleton,
   StatusBanner,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
+  type ColumnDef,
 } from "./ui"
 
 const PAGE_SIZE = 50
@@ -582,94 +580,186 @@ export function AuditPanel({
         )}
 
         {visibleEvents.length > 0 && (
-          <Table>
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="w-36 whitespace-nowrap">时间</TableHead>
-                <TableHead className="w-20 whitespace-nowrap">状态</TableHead>
-                <TableHead className="w-32 whitespace-nowrap">动作</TableHead>
-                <TableHead className="min-w-44 whitespace-nowrap">操作摘要 / 错误</TableHead>
-                <TableHead className="hidden w-36 whitespace-nowrap md:table-cell">执行主体 / IP</TableHead>
-                <TableHead className="hidden w-40 whitespace-nowrap lg:table-cell">目标</TableHead>
-                <TableHead className="w-20 whitespace-nowrap text-right">耗时</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {visibleEvents.map((e) => {
-                const humanizedCmd = humanizeAuditCommand(e)
-                const actionLabel = humanizeAuditAction(e.action, { commandSummary: e.command_summary })
-                const statusLabel = humanizeAuditStatus(e.status)
-                const actorLabel = humanizeAuditActor(e.user_id, e.username)
-                const hasTarget = Boolean(e.cluster || e.instance)
-                const selected = selectedEvent?.id === e.id
-
-                return (
-                  <TableRow
-                    key={e.id}
-                    onClick={() => setSelectedEvent(e)}
-                    className={`cursor-pointer ${selected ? "bg-primary/10" : ""}`}
-                  >
-                    <TableCell className="whitespace-nowrap align-top font-mono text-xs text-muted-foreground">
-                      <div>{fmtTime(e.started_at)}</div>
-                      <div className="text-2xs text-muted-foreground/75">#{e.id}</div>
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap align-top">
+          <DataTable<AuditEvent, unknown>
+            density="compact"
+            data={visibleEvents}
+            getRowId={(e) => String(e.id)}
+            onRowClick={(e) => setSelectedEvent(e)}
+            rowClassName={(e) => (selectedEvent?.id === e.id ? "bg-primary/10" : undefined)}
+            columns={
+              [
+                {
+                  id: "started_at",
+                  accessorFn: (e) => Date.parse(e.started_at || "") || 0,
+                  header: ({ column }) => <DataTableColumnHeader column={column} title="时间" />,
+                  meta: {
+                    headerClassName: "w-36",
+                    cellClassName: "whitespace-nowrap align-top font-mono text-xs text-muted-foreground",
+                  },
+                  cell: ({ row }) => (
+                    <>
+                      <div>{fmtTime(row.original.started_at)}</div>
+                      <div className="text-2xs text-muted-foreground/75">#{row.original.id}</div>
+                    </>
+                  ),
+                },
+                {
+                  id: "status",
+                  accessorKey: "status",
+                  header: "状态",
+                  meta: {
+                    headerClassName: "w-20",
+                    cellClassName: "whitespace-nowrap align-top",
+                  },
+                  cell: ({ row }) => {
+                    const e = row.original
+                    return (
                       <Badge
                         variant={statusBadgeVariant(e.status)}
                         title={e.status ? `原始状态：${e.status}` : undefined}
                       >
-                        {statusLabel}
+                        {humanizeAuditStatus(e.status)}
                       </Badge>
-                    </TableCell>
-                    <TableCell className="align-top">
-                      <Badge variant="outline" className="max-w-36 truncate text-foreground" title={e.action || undefined}>
+                    )
+                  },
+                },
+                {
+                  id: "action",
+                  accessorFn: (e) => humanizeAuditAction(e.action, { commandSummary: e.command_summary }),
+                  header: "动作",
+                  meta: {
+                    headerClassName: "w-32",
+                    cellClassName: "align-top",
+                  },
+                  cell: ({ row }) => {
+                    const e = row.original
+                    const actionLabel = humanizeAuditAction(e.action, { commandSummary: e.command_summary })
+                    return (
+                      <Badge
+                        variant="outline"
+                        className="max-w-36 truncate text-foreground"
+                        title={e.action || undefined}
+                      >
                         {actionLabel}
                       </Badge>
-                    </TableCell>
-                    <TableCell className="max-w-xs align-top">
-                      {e.command_summary ? (
-                        <div className="line-clamp-2 break-all text-xs text-foreground">
-                          {humanizedCmd.isInternal ? (
-                            <span className="font-medium">{humanizedCmd.label}</span>
-                          ) : (
-                            <span className="font-mono">{e.command_summary}</span>
-                          )}
-                        </div>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">—</span>
-                      )}
-                      {e.error && (
-                        <div className="mt-1 line-clamp-1 break-all text-2xs font-medium text-destructive">
-                          错误：{e.error}
-                        </div>
-                      )}
-                    </TableCell>
-                    <TableCell className="hidden max-w-36 align-top text-xs md:table-cell">
-                      <div className="max-w-32 truncate font-medium text-foreground" title={e.user_id || undefined}>
-                        {actorLabel}
-                      </div>
-                      <div className="max-w-32 truncate font-mono text-2xs text-muted-foreground">
-                        {e.client_ip || "—"}
-                      </div>
-                    </TableCell>
-                    <TableCell className="hidden max-w-40 align-top font-mono text-xs text-muted-foreground lg:table-cell">
-                      <div className="max-w-36 truncate" title={hasTarget ? `${e.cluster || "—"}/${e.instance || "—"}` : undefined}>
-                        {hasTarget ? `${e.cluster || "—"}/${e.instance || "—"}` : "—"}
-                      </div>
-                      {e.session && (
-                        <div className="max-w-36 truncate text-2xs text-muted-foreground/75" title={e.session}>
-                          {e.session}
-                        </div>
-                      )}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap text-right align-top font-mono text-xs text-muted-foreground">
-                      {duration(e)}
-                    </TableCell>
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
+                    )
+                  },
+                },
+                {
+                  id: "summary",
+                  header: "操作摘要 / 错误",
+                  enableSorting: false,
+                  meta: {
+                    headerClassName: "min-w-44",
+                    cellClassName: "max-w-xs align-top",
+                  },
+                  cell: ({ row }) => {
+                    const e = row.original
+                    const humanizedCmd = humanizeAuditCommand(e)
+                    return (
+                      <>
+                        {e.command_summary ? (
+                          <div className="line-clamp-2 break-all text-xs text-foreground">
+                            {humanizedCmd.isInternal ? (
+                              <span className="font-medium">{humanizedCmd.label}</span>
+                            ) : (
+                              <span className="font-mono">{e.command_summary}</span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        )}
+                        {e.error && (
+                          <div className="mt-1 line-clamp-1 break-all text-2xs font-medium text-destructive">
+                            错误：{e.error}
+                          </div>
+                        )}
+                      </>
+                    )
+                  },
+                },
+                {
+                  id: "actor",
+                  accessorFn: (e) => humanizeAuditActor(e.user_id, e.username),
+                  header: "执行主体 / IP",
+                  meta: {
+                    headerClassName: "hidden w-36 md:table-cell",
+                    cellClassName: "hidden max-w-36 align-top text-xs md:table-cell",
+                  },
+                  cell: ({ row }) => {
+                    const e = row.original
+                    const actorLabel = humanizeAuditActor(e.user_id, e.username)
+                    return (
+                      <>
+                        <DataTableEllipsis
+                          maxWidth="xs"
+                          title={e.user_id || actorLabel}
+                          className="font-medium text-foreground"
+                        >
+                          {actorLabel}
+                        </DataTableEllipsis>
+                        <DataTableEllipsis
+                          maxWidth="xs"
+                          mono
+                          title={e.client_ip || "—"}
+                          className="text-2xs text-muted-foreground"
+                        >
+                          {e.client_ip || "—"}
+                        </DataTableEllipsis>
+                      </>
+                    )
+                  },
+                },
+                {
+                  id: "target",
+                  accessorFn: (e) =>
+                    e.cluster || e.instance ? `${e.cluster || "—"}/${e.instance || "—"}` : "",
+                  header: "目标",
+                  meta: {
+                    headerClassName: "hidden w-40 lg:table-cell",
+                    cellClassName: "hidden max-w-40 align-top font-mono text-xs text-muted-foreground lg:table-cell",
+                  },
+                  cell: ({ row }) => {
+                    const e = row.original
+                    const hasTarget = Boolean(e.cluster || e.instance)
+                    const label = hasTarget ? `${e.cluster || "—"}/${e.instance || "—"}` : "—"
+                    return (
+                      <>
+                        <DataTableEllipsis maxWidth="sm" mono title={hasTarget ? label : undefined}>
+                          {label}
+                        </DataTableEllipsis>
+                        {e.session && (
+                          <DataTableEllipsis
+                            maxWidth="sm"
+                            mono
+                            title={e.session}
+                            className="text-2xs text-muted-foreground/75"
+                          >
+                            {e.session}
+                          </DataTableEllipsis>
+                        )}
+                      </>
+                    )
+                  },
+                },
+                {
+                  id: "duration",
+                  accessorFn: (e) => {
+                    if (!e.started_at || !e.ended_at) return -1
+                    const ms = Date.parse(e.ended_at) - Date.parse(e.started_at)
+                    return Number.isFinite(ms) ? ms : -1
+                  },
+                  header: ({ column }) => <DataTableColumnHeader column={column} title="耗时" />,
+                  meta: {
+                    align: "right",
+                    headerClassName: "w-20",
+                    cellClassName: "whitespace-nowrap align-top font-mono text-xs text-muted-foreground",
+                  },
+                  cell: ({ row }) => duration(row.original),
+                },
+              ] satisfies ColumnDef<AuditEvent, unknown>[]
+            }
+          />
         )}
 
         {events.length > 0 && (

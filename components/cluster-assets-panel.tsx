@@ -28,6 +28,10 @@ import {
   Button,
   Card,
   CardContent,
+  DataTable,
+  DataTableColumnHeader,
+  DataTableEllipsis,
+  DataTableRowActions,
   EmptyState,
   FilterBar,
   Inline,
@@ -37,12 +41,7 @@ import {
   Select,
   Skeleton,
   StatusBanner,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
+  type DataTableRowAction,
 } from "./ui"
 import type { AssetPage, ClusterListState, ClusterSourcePage, RenderAssetTargetAction } from "./asset-inventory"
 import { AssetNodeLinks } from "./asset-node-links"
@@ -69,7 +68,7 @@ function UsageMeter({ pct, detail }: { pct?: number | null; detail?: string }) {
     <div className="min-w-24 space-y-1">
       <div className="flex items-center justify-between gap-2 font-mono text-xs tabular-nums">
         <span className="font-medium text-foreground">{clamped.toFixed(1)}%</span>
-        {detail && <span className="truncate text-2xs text-muted-foreground">{detail}</span>}
+        {detail && <span className="max-w-24 truncate text-2xs text-muted-foreground" title={detail}>{detail}</span>}
       </div>
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
         <div className={`h-full rounded-full ${tone}`} style={{ width: `${Math.max(2, clamped)}%` }} />
@@ -988,196 +987,243 @@ export function ClusterAssetsPanel({
                 }
               />
             ) : (
-              <Card>
-                <CardContent className="p-0">
-                  <Table>
-                    <TableHeader className="bg-muted/40">
-                      <TableRow>
-                        <TableHead>项目（命名空间 / 对应业务）</TableHead>
-                        <TableHead className="whitespace-nowrap">健康状态</TableHead>
-                        <TableHead className="whitespace-nowrap">工作负载</TableHead>
-                        <TableHead className="whitespace-nowrap">Pod 状态</TableHead>
-                        <TableHead className="whitespace-nowrap">CPU / 内存占用</TableHead>
-                        <TableHead className="whitespace-nowrap">对外入口与服务</TableHead>
-                        <TableHead className="whitespace-nowrap">存储 (PVC)</TableHead>
-                        <TableHead className="whitespace-nowrap text-right">操作</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {filteredProjects.map((proj) => {
-                        const actionTarget = proj.scopedAgent ?? primaryTarget
-                        const openNsOrigin: ClusterSourcePage = {
-                          section: "clusters",
-                          source: {
-                            assetId: primarySource.asset_id,
-                            cluster: primarySource.cluster,
-                            instance: primarySource.instance,
-                            namespace: proj.namespace,
-                          },
-                          query,
-                          expanded: [...expanded],
-                        }
-                        const workloadParts: string[] = []
-                        if (proj.deployments > 0) workloadParts.push(`Deploy ${proj.deployments}`)
-                        if (proj.statefulsets > 0) workloadParts.push(`STS ${proj.statefulsets}`)
-                        if (proj.daemonsets > 0) workloadParts.push(`DS ${proj.daemonsets}`)
-                        const batchCount = proj.jobs + proj.cronjobs
+              <DataTable
+                density="compact"
+                headerClassName="bg-muted/40"
+                data={filteredProjects}
+                getRowId={(proj) => proj.namespace}
+                columns={[
+                  {
+                    id: "namespace",
+                    accessorKey: "namespace",
+                    header: ({ column }) => <DataTableColumnHeader column={column} title="项目（命名空间 / 对应业务）" />,
+                    cell: ({ row }) => {
+                      const proj = row.original
+                      return (
+                        <>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-sm font-medium text-foreground">
+                              {proj.namespace}
+                            </span>
+                            {proj.category === "system" && <Badge variant="outline">系统底座</Badge>}
+                            {proj.scopedAgent && (
+                              <Badge
+                                variant="primary"
+                                title={`已部署专属项目 Agent：${proj.scopedAgent.key}`}
+                              >
+                                专属 Agent
+                              </Badge>
+                            )}
+                            {!proj.inInventory && (
+                              <Badge variant="outline" title="巡检新发现的命名空间，可点击更新纳管范围同步台账">
+                                新发现
+                              </Badge>
+                            )}
+                          </div>
+                          {proj.linkedSystems.length > 0 && (
+                            <div className="mt-0.5 text-xs text-muted-foreground">
+                              {proj.linkedSystems.map((s) => s.name).join(" / ")}
+                            </div>
+                          )}
+                        </>
+                      )
+                    },
+                  },
+                  {
+                    id: "status",
+                    accessorKey: "status",
+                    header: "健康状态",
+                    meta: { cellClassName: "whitespace-nowrap" },
+                    cell: ({ row }) => projectStatusBadge(row.original.status),
+                  },
+                  {
+                    id: "workloads",
+                    accessorFn: (proj) => proj.deployments + proj.statefulsets + proj.daemonsets,
+                    header: ({ column }) => <DataTableColumnHeader column={column} title="工作负载" />,
+                    meta: { cellClassName: "text-xs whitespace-nowrap" },
+                    cell: ({ row }) => {
+                      const proj = row.original
+                      const workloadParts: string[] = []
+                      if (proj.deployments > 0) workloadParts.push(`Deploy ${proj.deployments}`)
+                      if (proj.statefulsets > 0) workloadParts.push(`STS ${proj.statefulsets}`)
+                      if (proj.daemonsets > 0) workloadParts.push(`DS ${proj.daemonsets}`)
+                      const batchCount = proj.jobs + proj.cronjobs
+                      return (
+                        <>
+                          <div className="font-mono tabular-nums text-foreground">
+                            {workloadParts.length > 0 ? workloadParts.join(" · ") : "—"}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1 text-2xs text-muted-foreground">
+                            {proj.unreadyWorkloads > 0 && (
+                              <Badge variant="warning">{proj.unreadyWorkloads} 未就绪</Badge>
+                            )}
+                            {batchCount > 0 && <span>任务 {batchCount}</span>}
+                          </div>
+                        </>
+                      )
+                    },
+                  },
+                  {
+                    id: "pods",
+                    accessorKey: "podCount",
+                    header: ({ column }) => <DataTableColumnHeader column={column} title="Pod 状态" />,
+                    meta: { cellClassName: "font-mono text-xs tabular-nums whitespace-nowrap" },
+                    cell: ({ row }) => {
+                      const proj = row.original
+                      return (
+                        <>
+                          <div className="flex items-center gap-1.5">
+                            <span>
+                              {proj.readyPodCount}/{proj.podCount}
+                            </span>
+                            {proj.abnormalPodCount > 0 && (
+                              <Badge variant={proj.status === "critical" ? "danger" : "warning"}>
+                                {proj.abnormalPodCount} 异常
+                              </Badge>
+                            )}
+                          </div>
+                          {proj.restartCount > 0 && (
+                            <div className="mt-0.5 text-2xs text-muted-foreground">
+                              累计重启 {proj.restartCount} 次
+                            </div>
+                          )}
+                        </>
+                      )
+                    },
+                  },
+                  {
+                    id: "resources",
+                    accessorFn: (proj) => proj.cpuMillicores ?? -1,
+                    header: ({ column }) => <DataTableColumnHeader column={column} title="CPU / 内存占用" />,
+                    meta: { cellClassName: "font-mono text-xs tabular-nums whitespace-nowrap" },
+                    cell: ({ row }) => {
+                      const proj = row.original
+                      if (proj.cpuMillicores == null && proj.memoryBytes == null) {
+                        return <span className="text-muted-foreground">—</span>
+                      }
+                      return (
+                        <div className="space-y-0.5">
+                          <div>
+                            CPU {formatMillicores(proj.cpuMillicores)}
+                            {proj.cpuPercent != null ? (
+                              <span className="ml-1 text-2xs text-muted-foreground">
+                                ({proj.cpuPercent.toFixed(1)}%)
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="text-muted-foreground">
+                            内存 {formatBytesCompact(proj.memoryBytes)}
+                            {proj.memoryPercent != null ? (
+                              <span className="ml-1 text-2xs">({proj.memoryPercent.toFixed(1)}%)</span>
+                            ) : null}
+                          </div>
+                        </div>
+                      )
+                    },
+                  },
+                  {
+                    id: "ingress",
+                    header: "对外入口与服务",
+                    enableSorting: false,
+                    meta: { cellClassName: "text-xs" },
+                    cell: ({ row }) => {
+                      const proj = row.original
+                      if (proj.ingressHosts.length > 0) {
                         return (
-                          <TableRow key={proj.namespace}>
-                            <TableCell>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-mono text-sm font-medium text-foreground">
-                                  {proj.namespace}
-                                </span>
-                                {proj.category === "system" && <Badge variant="outline">系统底座</Badge>}
-                                {proj.scopedAgent && (
-                                  <Badge
-                                    variant="primary"
-                                    title={`已部署专属项目 Agent：${proj.scopedAgent.key}`}
-                                  >
-                                    专属 Agent
-                                  </Badge>
-                                )}
-                                {!proj.inInventory && (
-                                  <Badge variant="outline" title="巡检新发现的命名空间，可点击更新纳管范围同步台账">
-                                    新发现
-                                  </Badge>
-                                )}
+                          <div className="space-y-0.5">
+                            {proj.ingressHosts.slice(0, 2).map((host) => (
+                              <DataTableEllipsis key={host} maxWidth="md" mono title={host} className="text-foreground">
+                                {host}
+                              </DataTableEllipsis>
+                            ))}
+                            {proj.ingressHosts.length > 2 && (
+                              <div className="text-2xs text-muted-foreground">
+                                等 {proj.ingressHosts.length} 个域名
                               </div>
-                              {proj.linkedSystems.length > 0 && (
-                                <div className="mt-0.5 text-xs text-muted-foreground">
-                                  {proj.linkedSystems.map((s) => s.name).join(" / ")}
-                                </div>
-                              )}
-                            </TableCell>
-                            <TableCell>{projectStatusBadge(proj.status)}</TableCell>
-                            <TableCell className="text-xs">
-                              <div className="font-mono tabular-nums text-foreground">
-                                {workloadParts.length > 0 ? workloadParts.join(" · ") : "—"}
+                            )}
+                            {proj.serviceCount != null && (
+                              <div className="font-mono text-2xs text-muted-foreground">
+                                SVC {proj.serviceCount}
                               </div>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-1 text-2xs text-muted-foreground">
-                                {proj.unreadyWorkloads > 0 && (
-                                  <Badge variant="warning">{proj.unreadyWorkloads} 未就绪</Badge>
-                                )}
-                                {batchCount > 0 && <span>任务 {batchCount}</span>}
-                              </div>
-                            </TableCell>
-                            <TableCell className="font-mono text-xs tabular-nums">
-                              <div className="flex items-center gap-1.5">
-                                <span>
-                                  {proj.readyPodCount}/{proj.podCount}
-                                </span>
-                                {proj.abnormalPodCount > 0 && (
-                                  <Badge variant={proj.status === "critical" ? "danger" : "warning"}>
-                                    {proj.abnormalPodCount} 异常
-                                  </Badge>
-                                )}
-                              </div>
-                              {proj.restartCount > 0 && (
-                                <div className="mt-0.5 text-2xs text-muted-foreground">
-                                  累计重启 {proj.restartCount} 次
-                                </div>
-                              )}
-                            </TableCell>
-                            <TableCell className="font-mono text-xs tabular-nums">
-                              {proj.cpuMillicores != null || proj.memoryBytes != null ? (
-                                <div className="space-y-0.5">
-                                  <div>
-                                    CPU {formatMillicores(proj.cpuMillicores)}
-                                    {proj.cpuPercent != null ? (
-                                      <span className="ml-1 text-2xs text-muted-foreground">
-                                        ({proj.cpuPercent.toFixed(1)}%)
-                                      </span>
-                                    ) : null}
-                                  </div>
-                                  <div className="text-muted-foreground">
-                                    内存 {formatBytesCompact(proj.memoryBytes)}
-                                    {proj.memoryPercent != null ? (
-                                      <span className="ml-1 text-2xs">({proj.memoryPercent.toFixed(1)}%)</span>
-                                    ) : null}
-                                  </div>
-                                </div>
-                              ) : (
-                                <span className="text-muted-foreground">—</span>
-                              )}
-                            </TableCell>
-                            <TableCell className="text-xs">
-                              {proj.ingressHosts.length > 0 ? (
-                                <div className="space-y-0.5">
-                                  {proj.ingressHosts.slice(0, 2).map((host) => (
-                                    <div key={host} className="max-w-52 truncate font-mono text-foreground" title={host}>
-                                      {host}
-                                    </div>
-                                  ))}
-                                  {proj.ingressHosts.length > 2 && (
-                                    <div className="text-2xs text-muted-foreground">
-                                      等 {proj.ingressHosts.length} 个域名
-                                    </div>
-                                  )}
-                                  {proj.serviceCount != null && (
-                                    <div className="font-mono text-2xs text-muted-foreground">
-                                      SVC {proj.serviceCount}
-                                    </div>
-                                  )}
-                                </div>
-                              ) : proj.serviceCount != null ? (
-                                <span className="font-mono text-muted-foreground">
-                                  SVC {proj.serviceCount} · 无外部域名
-                                </span>
-                              ) : (
-                                <span className="text-muted-foreground">—</span>
-                              )}
-                            </TableCell>
-                            <TableCell className="font-mono text-xs tabular-nums">
-                              {proj.pvcCount != null ? (
-                                <div className="flex items-center gap-1">
-                                  <span>{proj.pvcCount}</span>
-                                  {proj.unboundPvcCount > 0 && (
-                                    <Badge variant="warning">{proj.unboundPvcCount} 未绑定</Badge>
-                                  )}
-                                </div>
-                              ) : (
-                                <span className="text-muted-foreground">—</span>
-                              )}
-                            </TableCell>
-                            <TableCell className="text-right">
-                              <Inline gap={1} className="justify-end">
-                                {actionTarget &&
-                                  targetClusterAvailable(actionTarget) !== false &&
-                                  onOpenNamespaceK8s && (
-                                    <Button
-                                      size="sm"
-                                      onClick={() => onOpenNamespaceK8s(actionTarget, proj.namespace, openNsOrigin)}
-                                    >
-                                      项目明细
-                                    </Button>
-                                  )}
-                                {actionTarget && onAskNamespace && (
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() =>
-                                      onAskNamespace(
-                                        actionTarget,
-                                        primarySource.name,
-                                        proj.namespace,
-                                        proj.linkedSystems.map((s) => s.name),
-                                        openNsOrigin,
-                                      )
-                                    }
-                                  >
-                                    AI 排查
-                                  </Button>
-                                )}
-                              </Inline>
-                            </TableCell>
-                          </TableRow>
+                            )}
+                          </div>
                         )
-                      })}
-                    </TableBody>
-                  </Table>
-                </CardContent>
-              </Card>
+                      }
+                      if (proj.serviceCount != null) {
+                        return (
+                          <span className="font-mono text-muted-foreground">
+                            SVC {proj.serviceCount} · 无外部域名
+                          </span>
+                        )
+                      }
+                      return <span className="text-muted-foreground">—</span>
+                    },
+                  },
+                  {
+                    id: "pvc",
+                    accessorFn: (proj) => proj.pvcCount ?? -1,
+                    header: "存储 (PVC)",
+                    meta: { cellClassName: "font-mono text-xs tabular-nums whitespace-nowrap" },
+                    cell: ({ row }) => {
+                      const proj = row.original
+                      if (proj.pvcCount == null) return <span className="text-muted-foreground">—</span>
+                      return (
+                        <div className="flex items-center gap-1">
+                          <span>{proj.pvcCount}</span>
+                          {proj.unboundPvcCount > 0 && (
+                            <Badge variant="warning">{proj.unboundPvcCount} 未绑定</Badge>
+                          )}
+                        </div>
+                      )
+                    },
+                  },
+                  {
+                    id: "actions",
+                    header: "操作",
+                    enableSorting: false,
+                    meta: { align: "right", sticky: "right" },
+                    cell: ({ row }) => {
+                      const proj = row.original
+                      const actionTarget = proj.scopedAgent ?? primaryTarget
+                      const openNsOrigin: ClusterSourcePage = {
+                        section: "clusters",
+                        source: {
+                          assetId: primarySource.asset_id,
+                          cluster: primarySource.cluster,
+                          instance: primarySource.instance,
+                          namespace: proj.namespace,
+                        },
+                        query,
+                        expanded: [...expanded],
+                      }
+                      const primaryActions: DataTableRowAction[] = []
+                      if (actionTarget && targetClusterAvailable(actionTarget) !== false && onOpenNamespaceK8s) {
+                        primaryActions.push({
+                          key: "k8s",
+                          label: "项目明细",
+                          onClick: () => onOpenNamespaceK8s(actionTarget, proj.namespace, openNsOrigin),
+                        })
+                      }
+                      if (actionTarget && onAskNamespace) {
+                        primaryActions.push({
+                          key: "ask",
+                          label: "AI 排查",
+                          variant: "ghost",
+                          onClick: () =>
+                            onAskNamespace(
+                              actionTarget,
+                              primarySource.name,
+                              proj.namespace,
+                              proj.linkedSystems.map((s) => s.name),
+                              openNsOrigin,
+                            ),
+                        })
+                      }
+                      return <DataTableRowActions primary={primaryActions} />
+                    },
+                  },
+                ]}
+              />
             ))}
 
           {/* Tab 2：集群节点与机器台账自动映射 */}
@@ -1199,87 +1245,123 @@ export function ClusterAssetsPanel({
                 }
               />
             ) : (
-              <Card>
-                <CardContent className="p-0">
-                  <Table>
-                    <TableHeader className="bg-muted/40">
-                      <TableRow>
-                        <TableHead>节点 / 内网 IP</TableHead>
-                        <TableHead>角色 / 版本</TableHead>
-                        <TableHead>节点状态</TableHead>
-                        <TableHead>CPU 占用</TableHead>
-                        <TableHead>内存占用</TableHead>
-                        <TableHead>运行 Pod</TableHead>
-                        <TableHead>关联机器台账</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {filteredNodes.map((node) => (
-                        <TableRow key={node.name}>
-                          <TableCell>
-                            <div className="font-mono text-xs font-medium text-foreground">{node.name}</div>
-                            <div className="mt-0.5 font-mono text-2xs text-muted-foreground">
-                              {node.ip || "未上报 IP"}
-                            </div>
-                          </TableCell>
-                          <TableCell className="text-xs">
-                            <div className="flex flex-wrap gap-1">
-                              {node.roles.length > 0 ? (
-                                node.roles.slice(0, 3).map((role) => (
-                                  <Badge key={role} variant="outline">
-                                    {role}
-                                  </Badge>
-                                ))
-                              ) : (
-                                <Badge variant="outline">worker</Badge>
-                              )}
-                            </div>
-                            {(node.kubeletVersion || node.osImage) && (
-                              <div className="mt-0.5 max-w-48 truncate text-2xs text-muted-foreground" title={node.osImage}>
-                                {[node.kubeletVersion, node.osImage].filter(Boolean).join(" · ")}
-                              </div>
-                            )}
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex flex-wrap items-center gap-1">
-                              <Badge variant={node.ready ? "success" : "danger"}>
-                                {node.ready ? "Ready" : "NotReady"}
-                              </Badge>
-                              {!node.schedulable && <Badge variant="warning">不可调度</Badge>}
-                              {node.pressures.map((pr) => (
-                                <Badge key={pr} variant="danger">
-                                  {pr}
+              <DataTable
+                density="compact"
+                headerClassName="bg-muted/40"
+                data={filteredNodes}
+                getRowId={(node) => node.name}
+                columns={[
+                  {
+                    id: "name",
+                    accessorKey: "name",
+                    header: ({ column }) => <DataTableColumnHeader column={column} title="节点 / 内网 IP" />,
+                    cell: ({ row }) => (
+                      <>
+                        <div className="font-mono text-xs font-medium text-foreground">{row.original.name}</div>
+                        <div className="mt-0.5 font-mono text-2xs text-muted-foreground">
+                          {row.original.ip || "未上报 IP"}
+                        </div>
+                      </>
+                    ),
+                  },
+                  {
+                    id: "roles",
+                    header: "角色 / 版本",
+                    enableSorting: false,
+                    meta: { cellClassName: "text-xs" },
+                    cell: ({ row }) => {
+                      const node = row.original
+                      const metaLine = [node.kubeletVersion, node.osImage].filter(Boolean).join(" · ")
+                      return (
+                        <>
+                          <div className="flex flex-wrap gap-1">
+                            {node.roles.length > 0 ? (
+                              node.roles.slice(0, 3).map((role) => (
+                                <Badge key={role} variant="outline">
+                                  {role}
                                 </Badge>
-                              ))}
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <UsageMeter pct={node.cpuPercent} detail={formatMillicores(node.cpuMillicores)} />
-                          </TableCell>
-                          <TableCell>
-                            <UsageMeter pct={node.memoryPercent} detail={formatBytesCompact(node.memoryBytes)} />
-                          </TableCell>
-                          <TableCell className="font-mono text-xs tabular-nums">
-                            {node.podCount != null ? node.podCount : "—"}
-                          </TableCell>
-                          <TableCell className="text-xs">
-                            {node.linkedMachine ? (
-                              <div>
-                                <div className="font-medium text-foreground">{node.linkedMachine.name}</div>
-                                <div className="font-mono text-2xs text-muted-foreground">
-                                  IP 自动匹配 · {node.linkedMachine.address}
-                                </div>
-                              </div>
+                              ))
                             ) : (
-                              <span className="text-muted-foreground">未在机器台账匹配到该 IP</span>
+                              <Badge variant="outline">worker</Badge>
                             )}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </CardContent>
-              </Card>
+                          </div>
+                          {metaLine && (
+                            <DataTableEllipsis
+                              maxWidth="md"
+                              title={node.osImage || metaLine}
+                              className="mt-0.5 text-2xs text-muted-foreground"
+                            >
+                              {metaLine}
+                            </DataTableEllipsis>
+                          )}
+                        </>
+                      )
+                    },
+                  },
+                  {
+                    id: "ready",
+                    accessorFn: (node) => (node.ready ? 1 : 0),
+                    header: "节点状态",
+                    cell: ({ row }) => {
+                      const node = row.original
+                      return (
+                        <div className="flex flex-wrap items-center gap-1">
+                          <Badge variant={node.ready ? "success" : "danger"}>
+                            {node.ready ? "Ready" : "NotReady"}
+                          </Badge>
+                          {!node.schedulable && <Badge variant="warning">不可调度</Badge>}
+                          {node.pressures.map((pr) => (
+                            <Badge key={pr} variant="danger">
+                              {pr}
+                            </Badge>
+                          ))}
+                        </div>
+                      )
+                    },
+                  },
+                  {
+                    id: "cpu",
+                    accessorFn: (node) => node.cpuPercent ?? -1,
+                    header: ({ column }) => <DataTableColumnHeader column={column} title="CPU 占用" />,
+                    cell: ({ row }) => (
+                      <UsageMeter pct={row.original.cpuPercent} detail={formatMillicores(row.original.cpuMillicores)} />
+                    ),
+                  },
+                  {
+                    id: "memory",
+                    accessorFn: (node) => node.memoryPercent ?? -1,
+                    header: ({ column }) => <DataTableColumnHeader column={column} title="内存占用" />,
+                    cell: ({ row }) => (
+                      <UsageMeter pct={row.original.memoryPercent} detail={formatBytesCompact(row.original.memoryBytes)} />
+                    ),
+                  },
+                  {
+                    id: "pods",
+                    accessorFn: (node) => node.podCount ?? -1,
+                    header: ({ column }) => <DataTableColumnHeader column={column} title="运行 Pod" />,
+                    meta: { cellClassName: "font-mono text-xs tabular-nums whitespace-nowrap" },
+                    cell: ({ row }) => (row.original.podCount != null ? row.original.podCount : "—"),
+                  },
+                  {
+                    id: "machine",
+                    header: "关联机器台账",
+                    enableSorting: false,
+                    meta: { cellClassName: "text-xs" },
+                    cell: ({ row }) => {
+                      const linked = row.original.linkedMachine
+                      if (!linked) return <span className="text-muted-foreground">未在机器台账匹配到该 IP</span>
+                      return (
+                        <div>
+                          <div className="font-medium text-foreground">{linked.name}</div>
+                          <div className="font-mono text-2xs text-muted-foreground">
+                            IP 自动匹配 · {linked.address}
+                          </div>
+                        </div>
+                      )
+                    },
+                  },
+                ]}
+              />
             ))}
 
           {/* Tab 3：全集群异常清单 */}
@@ -1292,121 +1374,150 @@ export function ClusterAssetsPanel({
             ) : (
               <div className="space-y-4">
                 {overview.unreadyWorkloads.length > 0 && (
-                  <Card>
-                    <CardContent className="space-y-2 p-4">
-                      <h3 className="text-sm font-semibold text-foreground">
-                        未就绪工作负载（{overview.unreadyWorkloads.length}）
-                      </h3>
-                      <Table>
-                        <TableHeader className="bg-muted/40">
-                          <TableRow>
-                            <TableHead>项目（命名空间）</TableHead>
-                            <TableHead>类型</TableHead>
-                            <TableHead>工作负载名称</TableHead>
-                            <TableHead>副本就绪</TableHead>
-                            <TableHead className="text-right">操作</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {overview.unreadyWorkloads.map((w) => (
-                            <TableRow key={`${w.namespace}/${w.kind}/${w.name}`}>
-                              <TableCell className="font-mono text-xs">{w.namespace}</TableCell>
-                              <TableCell>
-                                <Badge variant="outline">{w.kind}</Badge>
-                              </TableCell>
-                              <TableCell className="font-mono text-xs">{w.name}</TableCell>
-                              <TableCell>
-                                <Badge variant="warning">{w.ready || "未就绪"}</Badge>
-                              </TableCell>
-                              <TableCell className="text-right">
-                                {primaryTarget && onOpenNamespaceK8s && primaryOrigin && (
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() =>
+                  <section className="space-y-2">
+                    <h3 className="text-sm font-semibold text-foreground">
+                      未就绪工作负载（{overview.unreadyWorkloads.length}）
+                    </h3>
+                    <DataTable
+                      density="compact"
+                      headerClassName="bg-muted/40"
+                      data={overview.unreadyWorkloads}
+                      getRowId={(w) => `${w.namespace}/${w.kind}/${w.name}`}
+                      columns={[
+                        {
+                          id: "namespace",
+                          accessorKey: "namespace",
+                          header: "项目（命名空间）",
+                          meta: { cellClassName: "font-mono text-xs whitespace-nowrap" },
+                        },
+                        {
+                          id: "kind",
+                          accessorKey: "kind",
+                          header: "类型",
+                          meta: { cellClassName: "whitespace-nowrap" },
+                          cell: ({ row }) => <Badge variant="outline">{row.original.kind}</Badge>,
+                        },
+                        {
+                          id: "name",
+                          accessorKey: "name",
+                          header: "工作负载名称",
+                          meta: { cellClassName: "font-mono text-xs" },
+                        },
+                        {
+                          id: "ready",
+                          header: "副本就绪",
+                          meta: { cellClassName: "whitespace-nowrap" },
+                          cell: ({ row }) => <Badge variant="warning">{row.original.ready || "未就绪"}</Badge>,
+                        },
+                        {
+                          id: "actions",
+                          header: "操作",
+                          enableSorting: false,
+                          meta: { align: "right", sticky: "right" },
+                          cell: ({ row }) => {
+                            const w = row.original
+                            if (!primaryTarget || !onOpenNamespaceK8s || !primaryOrigin) return null
+                            return (
+                              <DataTableRowActions
+                                primary={[
+                                  {
+                                    key: "view",
+                                    label: "查看项目",
+                                    variant: "ghost",
+                                    onClick: () =>
                                       onOpenNamespaceK8s(primaryTarget, w.namespace, {
                                         ...primaryOrigin,
                                         source: { ...primaryOrigin.source, namespace: w.namespace },
-                                      })
-                                    }
-                                  >
-                                    查看项目
-                                  </Button>
-                                )}
-                              </TableCell>
-                            </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
-                    </CardContent>
-                  </Card>
+                                      }),
+                                  },
+                                ]}
+                              />
+                            )
+                          },
+                        },
+                      ]}
+                    />
+                  </section>
                 )}
 
                 {overview.abnormalPods.length > 0 && (
-                  <Card>
-                    <CardContent className="space-y-2 p-4">
-                      <h3 className="text-sm font-semibold text-foreground">
-                        异常与高重启 Pod（{overview.abnormalPods.length}）
-                      </h3>
-                      <Table>
-                        <TableHeader className="bg-muted/40">
-                          <TableRow>
-                            <TableHead>项目（命名空间）</TableHead>
-                            <TableHead>Pod 名称</TableHead>
-                            <TableHead>阶段 / 原因</TableHead>
-                            <TableHead>重启次数</TableHead>
-                            <TableHead className="text-right">操作</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {overview.abnormalPods.map((pod) => (
-                            <TableRow key={`${pod.namespace}/${pod.pod}`}>
-                              <TableCell className="font-mono text-xs">{pod.namespace}</TableCell>
-                              <TableCell className="font-mono text-xs">{pod.pod}</TableCell>
-                              <TableCell>
-                                <Badge variant={pod.status === "critical" ? "danger" : "warning"}>
-                                  {pod.reason || pod.phase || "异常"}
-                                </Badge>
-                              </TableCell>
-                              <TableCell className="font-mono text-xs tabular-nums">{pod.restarts ?? 0}</TableCell>
-                              <TableCell className="text-right">
-                                <Inline gap={1} className="justify-end">
-                                  {primaryTarget && onOpenNamespaceK8s && primaryOrigin && (
-                                    <Button
-                                      size="sm"
-                                      variant="ghost"
-                                      onClick={() =>
-                                        onOpenNamespaceK8s(primaryTarget, pod.namespace, {
-                                          ...primaryOrigin,
-                                          source: { ...primaryOrigin.source, namespace: pod.namespace },
-                                        })
-                                      }
-                                    >
-                                      查看项目
-                                    </Button>
-                                  )}
-                                  {primaryTarget && onAskNamespace && primaryOrigin && (
-                                    <Button
-                                      size="sm"
-                                      variant="ghost"
-                                      onClick={() =>
-                                        onAskNamespace(primaryTarget, primarySource.name, pod.namespace, [], {
-                                          ...primaryOrigin,
-                                          source: { ...primaryOrigin.source, namespace: pod.namespace },
-                                        })
-                                      }
-                                    >
-                                      AI 排查
-                                    </Button>
-                                  )}
-                                </Inline>
-                              </TableCell>
-                            </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
-                    </CardContent>
-                  </Card>
+                  <section className="space-y-2">
+                    <h3 className="text-sm font-semibold text-foreground">
+                      异常与高重启 Pod（{overview.abnormalPods.length}）
+                    </h3>
+                    <DataTable
+                      density="compact"
+                      headerClassName="bg-muted/40"
+                      data={overview.abnormalPods}
+                      getRowId={(pod) => `${pod.namespace}/${pod.pod}`}
+                      columns={[
+                        {
+                          id: "namespace",
+                          accessorKey: "namespace",
+                          header: "项目（命名空间）",
+                          meta: { cellClassName: "font-mono text-xs whitespace-nowrap" },
+                        },
+                        {
+                          id: "pod",
+                          accessorKey: "pod",
+                          header: "Pod 名称",
+                          meta: { cellClassName: "font-mono text-xs" },
+                        },
+                        {
+                          id: "reason",
+                          header: "阶段 / 原因",
+                          meta: { cellClassName: "whitespace-nowrap" },
+                          cell: ({ row }) => (
+                            <Badge variant={row.original.status === "critical" ? "danger" : "warning"}>
+                              {row.original.reason || row.original.phase || "异常"}
+                            </Badge>
+                          ),
+                        },
+                        {
+                          id: "restarts",
+                          accessorFn: (pod) => pod.restarts ?? 0,
+                          header: ({ column }) => <DataTableColumnHeader column={column} title="重启次数" />,
+                          meta: { cellClassName: "font-mono text-xs tabular-nums whitespace-nowrap" },
+                          cell: ({ row }) => row.original.restarts ?? 0,
+                        },
+                        {
+                          id: "actions",
+                          header: "操作",
+                          enableSorting: false,
+                          meta: { align: "right", sticky: "right" },
+                          cell: ({ row }) => {
+                            const pod = row.original
+                            const primaryActions: DataTableRowAction[] = []
+                            if (primaryTarget && onOpenNamespaceK8s && primaryOrigin) {
+                              primaryActions.push({
+                                key: "view",
+                                label: "查看项目",
+                                variant: "ghost",
+                                onClick: () =>
+                                  onOpenNamespaceK8s(primaryTarget, pod.namespace, {
+                                    ...primaryOrigin,
+                                    source: { ...primaryOrigin.source, namespace: pod.namespace },
+                                  }),
+                              })
+                            }
+                            if (primaryTarget && onAskNamespace && primaryOrigin) {
+                              primaryActions.push({
+                                key: "ask",
+                                label: "AI 排查",
+                                variant: "ghost",
+                                onClick: () =>
+                                  onAskNamespace(primaryTarget, primarySource.name, pod.namespace, [], {
+                                    ...primaryOrigin,
+                                    source: { ...primaryOrigin.source, namespace: pod.namespace },
+                                  }),
+                              })
+                            }
+                            return <DataTableRowActions primary={primaryActions} />
+                          },
+                        },
+                      ]}
+                    />
+                  </section>
                 )}
 
                 {overview.unboundPvcs.length > 0 && (

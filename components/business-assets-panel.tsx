@@ -12,6 +12,10 @@ import {
   Button,
   Card,
   CardContent,
+  DataTable,
+  DataTableColumnHeader,
+  DataTableEllipsis,
+  DataTableRowActions,
   EmptyState,
   FilterBar,
   Inline,
@@ -22,12 +26,8 @@ import {
   Select,
   Skeleton,
   StatusBanner,
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
+  type ColumnDef,
+  type DataTableRowAction,
 } from "./ui"
 
 export type BusinessDeployment = {
@@ -909,51 +909,32 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
           )}
 
           {filtered.length ? (
-            <Table className="[&_th]:px-2 [&_td]:px-2">
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="max-w-48 whitespace-nowrap">站点与域名</TableHead>
-                  <TableHead className="whitespace-nowrap">在用状态</TableHead>
-                  <TableHead className="whitespace-nowrap">健康状态</TableHead>
-                  <TableHead className="whitespace-nowrap">DNS 解析</TableHead>
-                  <TableHead className="text-right whitespace-nowrap">今日流量</TableHead>
-                  <TableHead className="text-right whitespace-nowrap">响应 / 证书</TableHead>
-                  <TableHead className="whitespace-nowrap">暴露面</TableHead>
-                  <TableHead className="whitespace-nowrap">归属部门</TableHead>
-                  <TableHead className="text-right whitespace-nowrap">操作</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filtered.map((s) => {
-                  const websites = s.websites ?? []
-                  const primary = websites[0]
-                  const url = primary ? formatBusinessWebsiteUrl(primary) : ""
-                  const probe = url ? probeByUrl.get(normalizeProbeUrl(url)) : undefined
-                  const onlineTarget =
-                    primary?.cluster && primary.instance
-                      ? onlineBySource.get(sourceKey(primary.cluster, primary.instance))
-                      : undefined
-                  const isPublic = isPublicWebsiteEnv(primary?.environment)
-                  const closed = isSystemInactive(s)
-                  const dnsInfo = renderDnsSummary(probe)
-                  const dnsTitle = probe
-                    ? [
-                        probe.dnsInternal ? `内网 DNS：${probe.dnsInternal}` : "",
-                        probe.dnsPublic ? `公网 DNS：${probe.dnsPublic}` : "",
-                        probe.dnsCname ? `CNAME：${probe.dnsCname}` : "",
-                        probe.dnsNote ? `核对：${probe.dnsNote}` : "",
-                      ]
-                        .filter(Boolean)
-                        .join("\n")
-                    : "尚未执行 DNS 解析核对"
-                  const ownerLabel = formatOwnerLabel(s.owner)
-                  const systemTags = collectSystemTags(s)
-                  return (
-                    <TableRow key={s.asset_id}>
-                      <TableCell className="max-w-48">
+            <DataTable<BusinessSystem, unknown>
+              density="compact"
+              data={filtered}
+              getRowId={(s) => s.asset_id}
+              columns={
+                [
+                  {
+                    id: "name",
+                    accessorKey: "name",
+                    header: ({ column }) => <DataTableColumnHeader column={column} title="站点与域名" />,
+                    meta: {
+                      headerClassName: "max-w-48",
+                      cellClassName: "max-w-48",
+                    },
+                    cell: ({ row }) => {
+                      const s = row.original
+                      const websites = s.websites ?? []
+                      const primary = websites[0]
+                      const url = primary ? formatBusinessWebsiteUrl(primary) : ""
+                      const systemTags = collectSystemTags(s)
+                      return (
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
-                            <span className="max-w-40 truncate" title={s.name}>{s.name}</span>
+                            <DataTableEllipsis maxWidth="sm" title={s.name}>
+                              {s.name}
+                            </DataTableEllipsis>
                             {websites.length > 1 && <Badge variant="outline">+{websites.length - 1}</Badge>}
                           </div>
                           {url ? (
@@ -979,106 +960,245 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                             </div>
                           )}
                         </div>
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        <Badge variant={closed ? "outline" : "success"}>{closed ? "已停用" : "在用"}</Badge>
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        {closed ? (
-                          <Badge variant={probe?.code === 200 ? "warning" : "outline"} title={probe?.code === 200 ? "台账已停用但仍返回 HTTP 200" : undefined}>
+                      )
+                    },
+                  },
+                  {
+                    id: "active",
+                    accessorFn: (s) => (isSystemInactive(s) ? 0 : 1),
+                    header: "在用状态",
+                    meta: { cellClassName: "whitespace-nowrap" },
+                    cell: ({ row }) => {
+                      const closed = isSystemInactive(row.original)
+                      return <Badge variant={closed ? "outline" : "success"}>{closed ? "已停用" : "在用"}</Badge>
+                    },
+                  },
+                  {
+                    id: "health",
+                    header: "健康状态",
+                    enableSorting: false,
+                    meta: { cellClassName: "whitespace-nowrap" },
+                    cell: ({ row }) => {
+                      const s = row.original
+                      const primary = (s.websites ?? [])[0]
+                      const url = primary ? formatBusinessWebsiteUrl(primary) : ""
+                      const probe = url ? probeByUrl.get(normalizeProbeUrl(url)) : undefined
+                      const closed = isSystemInactive(s)
+                      if (closed) {
+                        return (
+                          <Badge
+                            variant={probe?.code === 200 ? "warning" : "outline"}
+                            title={probe?.code === 200 ? "台账已停用但仍返回 HTTP 200" : undefined}
+                          >
                             {probe?.code === 200 ? "已停用(仍200)" : "已停用"}
                           </Badge>
-                        ) : probe ? (
-                          <Badge variant={probe.status === "critical" ? "danger" : probe.status === "warning" ? "warning" : "success"}>
-                            {probe.code > 0 ? `HTTP ${probe.code}` : "连接失败"}
-                          </Badge>
-                        ) : (
-                          <Badge variant="outline">待探活</Badge>
-                        )}
-                      </TableCell>
-                      <TableCell className="max-w-32">
-                        <Badge variant={dnsInfo.variant} title={dnsTitle}>{dnsInfo.label}</Badge>
-                        {dnsInfo.sub && (
-                          <span className="mt-0.5 block max-w-28 truncate font-mono text-xs text-muted-foreground" title={dnsTitle}>
-                            {dnsInfo.sub}
-                          </span>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-xs tabular-nums whitespace-nowrap">
-                        {probe?.todayPv != null ? (
-                          <div>
-                            <div className={probe.todayPv > 0 ? "font-medium text-foreground" : "text-muted-foreground"}>
-                              {formatCompactPv(probe.todayPv)} PV
-                            </div>
-                            {probe.monthPv != null && (
-                              <div className="text-2xs text-muted-foreground">月 {formatCompactPv(probe.monthPv)}</div>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-muted-foreground">—</span>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right font-mono text-xs tabular-nums whitespace-nowrap">
-                        <div className={probe && probe.latencyMs >= 1000 ? "text-warning" : "text-foreground"}>
-                          {probe && probe.latencyMs > 0 ? `${probe.latencyMs.toFixed(0)} ms` : "—"}
-                        </div>
-                        {probe?.certDays != null && (
-                          <div
-                            className={
-                              probe.certDays <= 7
-                                ? "text-destructive"
-                                : probe.certDays <= 14
-                                  ? "text-warning"
-                                  : "text-muted-foreground"
+                        )
+                      }
+                      if (probe) {
+                        return (
+                          <Badge
+                            variant={
+                              probe.status === "critical"
+                                ? "danger"
+                                : probe.status === "warning"
+                                  ? "warning"
+                                  : "success"
                             }
                           >
-                            证书 {Math.floor(probe.certDays)} 天
+                            {probe.code > 0 ? `HTTP ${probe.code}` : "连接失败"}
+                          </Badge>
+                        )
+                      }
+                      return <Badge variant="outline">待探活</Badge>
+                    },
+                  },
+                  {
+                    id: "dns",
+                    header: "DNS 解析",
+                    enableSorting: false,
+                    meta: { cellClassName: "max-w-32" },
+                    cell: ({ row }) => {
+                      const primary = (row.original.websites ?? [])[0]
+                      const url = primary ? formatBusinessWebsiteUrl(primary) : ""
+                      const probe = url ? probeByUrl.get(normalizeProbeUrl(url)) : undefined
+                      const dnsInfo = renderDnsSummary(probe)
+                      const dnsTitle = probe
+                        ? [
+                            probe.dnsInternal ? `内网 DNS：${probe.dnsInternal}` : "",
+                            probe.dnsPublic ? `公网 DNS：${probe.dnsPublic}` : "",
+                            probe.dnsCname ? `CNAME：${probe.dnsCname}` : "",
+                            probe.dnsNote ? `核对：${probe.dnsNote}` : "",
+                          ]
+                            .filter(Boolean)
+                            .join("\n")
+                        : "尚未执行 DNS 解析核对"
+                      return (
+                        <>
+                          <Badge variant={dnsInfo.variant} title={dnsTitle}>
+                            {dnsInfo.label}
+                          </Badge>
+                          {dnsInfo.sub && (
+                            <DataTableEllipsis
+                              maxWidth="xs"
+                              mono
+                              title={dnsTitle}
+                              className="mt-0.5 text-xs text-muted-foreground"
+                            >
+                              {dnsInfo.sub}
+                            </DataTableEllipsis>
+                          )}
+                        </>
+                      )
+                    },
+                  },
+                  {
+                    id: "todayPv",
+                    accessorFn: (s) => {
+                      const primary = (s.websites ?? [])[0]
+                      const url = primary ? formatBusinessWebsiteUrl(primary) : ""
+                      return probeByUrl.get(normalizeProbeUrl(url))?.todayPv ?? -1
+                    },
+                    header: ({ column }) => <DataTableColumnHeader column={column} title="今日流量" />,
+                    meta: {
+                      align: "right",
+                      cellClassName: "font-mono text-xs tabular-nums whitespace-nowrap",
+                    },
+                    cell: ({ row }) => {
+                      const primary = (row.original.websites ?? [])[0]
+                      const url = primary ? formatBusinessWebsiteUrl(primary) : ""
+                      const probe = url ? probeByUrl.get(normalizeProbeUrl(url)) : undefined
+                      if (probe?.todayPv == null) return <span className="text-muted-foreground">—</span>
+                      return (
+                        <div>
+                          <div className={probe.todayPv > 0 ? "font-medium text-foreground" : "text-muted-foreground"}>
+                            {formatCompactPv(probe.todayPv)} PV
                           </div>
-                        )}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        {primary ? (
-                          <Badge variant={isPublic ? "primary" : "outline"}>{isPublic ? "外网可见" : "仅内网"}</Badge>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">—</span>
-                        )}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                        <Badge variant="outline" className="max-w-24 truncate" title={ownerLabel}>{ownerLabel}</Badge>
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-right">
-                        <Inline gap={1} className="justify-end">
-                          {admin && (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={Boolean(togglingId)}
-                              onClick={() => void handleToggleActive(s)}
-                            >
-                              {togglingId === s.asset_id ? "保存中…" : s.active ? "停用" : "启用"}
-                            </Button>
+                          {probe.monthPv != null && (
+                            <div className="text-2xs text-muted-foreground">月 {formatCompactPv(probe.monthPv)}</div>
                           )}
-                          <Button size="sm" variant="ghost" onClick={() => setDetailSystem(s)}>
-                            详情
-                          </Button>
-                          {primary && onOpenWebsite && (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              disabled={!onlineTarget}
-                              title={!onlineTarget ? "绑定的 Agent 未在线" : buildBusinessWebsitePrompt(s, primary)}
-                              onClick={() => onlineTarget && onOpenWebsite(s, primary, onlineTarget, "ask")}
+                        </div>
+                      )
+                    },
+                  },
+                  {
+                    id: "latency",
+                    accessorFn: (s) => {
+                      const primary = (s.websites ?? [])[0]
+                      const url = primary ? formatBusinessWebsiteUrl(primary) : ""
+                      return probeByUrl.get(normalizeProbeUrl(url))?.latencyMs ?? -1
+                    },
+                    header: ({ column }) => <DataTableColumnHeader column={column} title="响应 / 证书" />,
+                    meta: {
+                      align: "right",
+                      cellClassName: "font-mono text-xs tabular-nums whitespace-nowrap",
+                    },
+                    cell: ({ row }) => {
+                      const primary = (row.original.websites ?? [])[0]
+                      const url = primary ? formatBusinessWebsiteUrl(primary) : ""
+                      const probe = url ? probeByUrl.get(normalizeProbeUrl(url)) : undefined
+                      return (
+                        <>
+                          <div className={probe && probe.latencyMs >= 1000 ? "text-warning" : "text-foreground"}>
+                            {probe && probe.latencyMs > 0 ? `${probe.latencyMs.toFixed(0)} ms` : "—"}
+                          </div>
+                          {probe?.certDays != null && (
+                            <div
+                              className={
+                                probe.certDays <= 7
+                                  ? "text-destructive"
+                                  : probe.certDays <= 14
+                                    ? "text-warning"
+                                    : "text-muted-foreground"
+                              }
                             >
-                              AI 排查
-                            </Button>
+                              证书 {Math.floor(probe.certDays)} 天
+                            </div>
                           )}
-                        </Inline>
-                      </TableCell>
-                    </TableRow>
-                  )
-                })}
-              </TableBody>
-            </Table>
+                        </>
+                      )
+                    },
+                  },
+                  {
+                    id: "exposure",
+                    header: "暴露面",
+                    enableSorting: false,
+                    meta: { cellClassName: "whitespace-nowrap" },
+                    cell: ({ row }) => {
+                      const primary = (row.original.websites ?? [])[0]
+                      if (!primary) return <span className="text-xs text-muted-foreground">—</span>
+                      const isPublic = isPublicWebsiteEnv(primary.environment)
+                      return <Badge variant={isPublic ? "primary" : "outline"}>{isPublic ? "外网可见" : "仅内网"}</Badge>
+                    },
+                  },
+                  {
+                    id: "owner",
+                    accessorFn: (s) => formatOwnerLabel(s.owner),
+                    header: "归属部门",
+                    meta: { cellClassName: "whitespace-nowrap text-xs text-muted-foreground" },
+                    cell: ({ row }) => {
+                      const ownerLabel = formatOwnerLabel(row.original.owner)
+                      return (
+                        <Badge variant="outline" className="max-w-24 truncate" title={ownerLabel}>
+                          {ownerLabel}
+                        </Badge>
+                      )
+                    },
+                  },
+                  {
+                    id: "actions",
+                    header: "操作",
+                    enableSorting: false,
+                    meta: {
+                      align: "right",
+                      sticky: "right",
+                    },
+                    cell: ({ row }) => {
+                      const s = row.original
+                      const primary = (s.websites ?? [])[0]
+                      const onlineTarget =
+                        primary?.cluster && primary.instance
+                          ? onlineBySource.get(sourceKey(primary.cluster, primary.instance))
+                          : undefined
+                      const primaryActions: DataTableRowAction[] = [
+                        {
+                          key: "detail",
+                          label: "详情",
+                          variant: "ghost",
+                          onClick: () => setDetailSystem(s),
+                        },
+                      ]
+                      if (primary && onOpenWebsite) {
+                        primaryActions.push({
+                          key: "ask",
+                          label: "AI 排查",
+                          variant: "secondary",
+                          disabled: !onlineTarget,
+                          title: !onlineTarget ? "绑定的 Agent 未在线" : buildBusinessWebsitePrompt(s, primary),
+                          onClick: () => {
+                            if (onlineTarget) onOpenWebsite(s, primary, onlineTarget, "ask")
+                          },
+                        })
+                      }
+                      const overflowActions: DataTableRowAction[] = []
+                      if (admin) {
+                        overflowActions.push({
+                          key: "toggle",
+                          label: togglingId === s.asset_id ? "保存中…" : s.active ? "停用" : "启用",
+                          disabled: Boolean(togglingId),
+                          onClick: () => void handleToggleActive(s),
+                        })
+                        overflowActions.push({
+                          key: "edit",
+                          label: "编辑系统",
+                          onClick: () => setEditor({ system: s }),
+                        })
+                      }
+                      return <DataTableRowActions primary={primaryActions} items={overflowActions} />
+                    },
+                  },
+                ] satisfies ColumnDef<BusinessSystem, unknown>[]
+              }
+            />
           ) : (
             <EmptyState
               role="status"
@@ -1144,24 +1264,21 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
             <div className="space-y-2">
               <h3 className="text-sm font-semibold">关联网站入口（{(detailSystem.websites ?? []).length}）</h3>
               {(detailSystem.websites ?? []).length ? (
-                <Table>
-                  <TableHeader>
-                    <TableRow className="hover:bg-transparent">
-                      <TableHead>地址与暴露面</TableHead>
-                      <TableHead>状态 / 耗时 / 证书</TableHead>
-                      <TableHead>绑定 Agent</TableHead>
-                      {onOpenWebsite && <TableHead className="text-right">操作</TableHead>}
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {(detailSystem.websites ?? []).map((w) => {
-                      const url = formatBusinessWebsiteUrl(w)
-                      const p = probeByUrl.get(normalizeProbeUrl(url))
-                      const onlineTarget =
-                        w.cluster && w.instance ? onlineBySource.get(sourceKey(w.cluster, w.instance)) : undefined
-                      return (
-                        <TableRow key={siteKey(w)}>
-                          <TableCell className="text-xs">
+                <DataTable<BusinessWebsite, unknown>
+                  bordered={false}
+                  density="compact"
+                  data={detailSystem.websites ?? []}
+                  getRowId={(w) => siteKey(w)}
+                  columns={[
+                    {
+                      id: "address",
+                      header: "地址与暴露面",
+                      meta: { cellClassName: "text-xs" },
+                      cell: ({ row }) => {
+                        const w = row.original
+                        const url = formatBusinessWebsiteUrl(w)
+                        return (
+                          <>
                             <div className="font-medium text-foreground">{w.name}</div>
                             <div className="font-mono text-muted-foreground">{url}</div>
                             <div className="mt-1 flex flex-wrap items-center gap-1">
@@ -1174,64 +1291,91 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                                 </Badge>
                               ))}
                             </div>
-                          </TableCell>
-                          <TableCell className="text-xs">
-                            {p ? (
-                              <div className="space-y-1">
-                                <Badge variant={p.status === "critical" ? "danger" : p.status === "warning" ? "warning" : "success"}>
-                                  {p.code > 0 ? `HTTP ${p.code}` : "连接失败"}
-                                </Badge>
-                                <div className="font-mono text-muted-foreground">
-                                  {p.latencyMs > 0 ? `${p.latencyMs.toFixed(0)}ms` : "—"}
-                                  {p.certDays != null ? ` · 证书剩 ${Math.floor(p.certDays)} 天` : ""}
-                                </div>
-                                {p.todayPv != null && (
-                                  <div className="font-mono text-foreground">
-                                    今日 {formatCompactPv(p.todayPv)} PV
-                                    {p.todayUv != null ? ` / ${formatCompactPv(p.todayUv)} UV` : ""}
-                                    {p.weekPv != null ? ` · 周 ${formatCompactPv(p.weekPv)}` : ""}
-                                    {p.monthPv != null ? ` · 月 ${formatCompactPv(p.monthPv)}` : ""}
-                                  </div>
-                                )}
-                                {p.dnsStatus && (
-                                  <div className="space-y-0.5 text-muted-foreground">
-                                    <div>
-                                      DNS：{renderDnsSummary(p).label}
-                                      {p.dnsNote ? ` · ${p.dnsNote}` : ""}
-                                    </div>
-                                    {p.dnsInternal && <div className="font-mono">内网：{p.dnsInternal}</div>}
-                                    {p.dnsPublic && <div className="font-mono">公网：{p.dnsPublic}</div>}
-                                    {p.dnsCname && <div className="font-mono">CNAME：{p.dnsCname}</div>}
-                                  </div>
-                                )}
-                                {p.error && <div className="text-destructive">{p.error}</div>}
+                          </>
+                        )
+                      },
+                    },
+                    {
+                      id: "probe",
+                      header: "状态 / 耗时 / 证书",
+                      meta: { cellClassName: "text-xs" },
+                      cell: ({ row }) => {
+                        const url = formatBusinessWebsiteUrl(row.original)
+                        const p = probeByUrl.get(normalizeProbeUrl(url))
+                        if (!p) return <Badge variant="outline">待探活</Badge>
+                        return (
+                          <div className="space-y-1">
+                            <Badge variant={p.status === "critical" ? "danger" : p.status === "warning" ? "warning" : "success"}>
+                              {p.code > 0 ? `HTTP ${p.code}` : "连接失败"}
+                            </Badge>
+                            <div className="font-mono text-muted-foreground">
+                              {p.latencyMs > 0 ? `${p.latencyMs.toFixed(0)}ms` : "—"}
+                              {p.certDays != null ? ` · 证书剩 ${Math.floor(p.certDays)} 天` : ""}
+                            </div>
+                            {p.todayPv != null && (
+                              <div className="font-mono text-foreground">
+                                今日 {formatCompactPv(p.todayPv)} PV
+                                {p.todayUv != null ? ` / ${formatCompactPv(p.todayUv)} UV` : ""}
+                                {p.weekPv != null ? ` · 周 ${formatCompactPv(p.weekPv)}` : ""}
+                                {p.monthPv != null ? ` · 月 ${formatCompactPv(p.monthPv)}` : ""}
                               </div>
-                            ) : (
-                              <Badge variant="outline">待探活</Badge>
                             )}
-                          </TableCell>
-                          <TableCell className="font-mono text-xs text-muted-foreground">
-                            {w.cluster && w.instance ? `${w.cluster}/${w.instance}` : "未绑定"}
-                          </TableCell>
-                          {onOpenWebsite && (
-                            <TableCell className="text-right">
-                              <Inline gap={1} className="justify-end">
-                                <Button
-                                  size="sm"
-                                  variant="secondary"
-                                  disabled={!onlineTarget}
-                                  onClick={() => onlineTarget && onOpenWebsite(detailSystem, w, onlineTarget, "ask")}
-                                >
-                                  AI 排查
-                                </Button>
-                              </Inline>
-                            </TableCell>
-                          )}
-                        </TableRow>
-                      )
-                    })}
-                  </TableBody>
-                </Table>
+                            {p.dnsStatus && (
+                              <div className="space-y-0.5 text-muted-foreground">
+                                <div>
+                                  DNS：{renderDnsSummary(p).label}
+                                  {p.dnsNote ? ` · ${p.dnsNote}` : ""}
+                                </div>
+                                {p.dnsInternal && <div className="font-mono">内网：{p.dnsInternal}</div>}
+                                {p.dnsPublic && <div className="font-mono">公网：{p.dnsPublic}</div>}
+                                {p.dnsCname && <div className="font-mono">CNAME：{p.dnsCname}</div>}
+                              </div>
+                            )}
+                            {p.error && <div className="text-destructive">{p.error}</div>}
+                          </div>
+                        )
+                      },
+                    },
+                    {
+                      id: "agent",
+                      header: "绑定 Agent",
+                      meta: { cellClassName: "font-mono text-xs text-muted-foreground whitespace-nowrap" },
+                      cell: ({ row }) =>
+                        row.original.cluster && row.original.instance
+                          ? `${row.original.cluster}/${row.original.instance}`
+                          : "未绑定",
+                    },
+                    ...(onOpenWebsite
+                      ? [
+                          {
+                            id: "actions",
+                            header: "操作",
+                            meta: { align: "right" as const, sticky: "right" as const },
+                            cell: ({ row }: { row: { original: BusinessWebsite } }) => {
+                              const w = row.original
+                              const onlineTarget =
+                                w.cluster && w.instance ? onlineBySource.get(sourceKey(w.cluster, w.instance)) : undefined
+                              return (
+                                <DataTableRowActions
+                                  primary={[
+                                    {
+                                      key: "ask",
+                                      label: "AI 排查",
+                                      variant: "secondary",
+                                      disabled: !onlineTarget,
+                                      onClick: () => {
+                                        if (onlineTarget) onOpenWebsite(detailSystem, w, onlineTarget, "ask")
+                                      },
+                                    },
+                                  ]}
+                                />
+                              )
+                            },
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
               ) : (
                 <p className="text-xs text-muted-foreground">尚未登记关联网站入口。</p>
               )}
@@ -1240,54 +1384,79 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
             <div className="space-y-2">
               <h3 className="text-sm font-semibold">部署与数据库依赖（{detailSystem.deployments.length}）</h3>
               {detailSystem.deployments.length ? (
-                <Table>
-                  <TableHeader>
-                    <TableRow className="hover:bg-transparent">
-                      <TableHead>目标 / 命名空间</TableHead>
-                      <TableHead>应用</TableHead>
-                      <TableHead>依赖数据库</TableHead>
-                      <TableHead>核验时间</TableHead>
-                      {onOpenDeployment && <TableHead className="text-right">联动</TableHead>}
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {detailSystem.deployments.map((d) => {
-                      const onlineTarget = onlineBySource.get(sourceKey(d.cluster, d.instance))
-                      return (
-                        <TableRow key={edgeKey(d)}>
-                          <TableCell className="text-xs">
-                            {d.cluster}/{d.instance}
-                            <div className="text-muted-foreground">{d.namespace}</div>
-                          </TableCell>
-                          <TableCell className="text-xs">{d.application}</TableCell>
-                          <TableCell className="text-xs">{d.database || "未登记"}</TableCell>
-                          <TableCell className="text-xs">{formatDateTime(d.verified_at)}</TableCell>
-                          {onOpenDeployment && (
-                            <TableCell className="text-right">
-                              <Inline gap={1} className="justify-end">
-                                <Button
-                                  size="sm"
-                                  variant="primary"
-                                  disabled={!onlineTarget}
-                                  onClick={() => onlineTarget && onOpenDeployment(detailSystem, d, onlineTarget, "ask")}
-                                >
-                                  AI 排查
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  disabled={!onlineTarget || onlineTarget.kubernetes_available === false}
-                                  onClick={() => onlineTarget && onOpenDeployment(detailSystem, d, onlineTarget, "k8s")}
-                                >
-                                  K8s
-                                </Button>
-                              </Inline>
-                            </TableCell>
-                          )}
-                        </TableRow>
-                      )
-                    })}
-                  </TableBody>
-                </Table>
+                <DataTable<BusinessDeployment, unknown>
+                  bordered={false}
+                  density="compact"
+                  data={detailSystem.deployments}
+                  getRowId={(d) => edgeKey(d)}
+                  columns={[
+                    {
+                      id: "target",
+                      header: "目标 / 命名空间",
+                      meta: { cellClassName: "text-xs" },
+                      cell: ({ row }) => (
+                        <>
+                          {row.original.cluster}/{row.original.instance}
+                          <div className="text-muted-foreground">{row.original.namespace}</div>
+                        </>
+                      ),
+                    },
+                    {
+                      id: "application",
+                      accessorKey: "application",
+                      header: "应用",
+                      meta: { cellClassName: "text-xs" },
+                    },
+                    {
+                      id: "database",
+                      header: "依赖数据库",
+                      meta: { cellClassName: "text-xs" },
+                      cell: ({ row }) => row.original.database || "未登记",
+                    },
+                    {
+                      id: "verified_at",
+                      header: "核验时间",
+                      meta: { cellClassName: "text-xs whitespace-nowrap" },
+                      cell: ({ row }) => formatDateTime(row.original.verified_at),
+                    },
+                    ...(onOpenDeployment
+                      ? [
+                          {
+                            id: "actions",
+                            header: "联动",
+                            meta: { align: "right" as const, sticky: "right" as const },
+                            cell: ({ row }: { row: { original: BusinessDeployment } }) => {
+                              const d = row.original
+                              const onlineTarget = onlineBySource.get(sourceKey(d.cluster, d.instance))
+                              return (
+                                <DataTableRowActions
+                                  primary={[
+                                    {
+                                      key: "ask",
+                                      label: "AI 排查",
+                                      variant: "primary",
+                                      disabled: !onlineTarget,
+                                      onClick: () => {
+                                        if (onlineTarget) onOpenDeployment(detailSystem, d, onlineTarget, "ask")
+                                      },
+                                    },
+                                    {
+                                      key: "k8s",
+                                      label: "K8s",
+                                      disabled: !onlineTarget || onlineTarget.kubernetes_available === false,
+                                      onClick: () => {
+                                        if (onlineTarget) onOpenDeployment(detailSystem, d, onlineTarget, "k8s")
+                                      },
+                                    },
+                                  ]}
+                                />
+                              )
+                            },
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
               ) : (
                 <p className="text-xs text-muted-foreground">尚未登记集群部署或数据库依赖。</p>
               )}
