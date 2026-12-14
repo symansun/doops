@@ -342,32 +342,8 @@ func webhookSign(secret, timestamp string, body []byte) string {
 }
 
 func webhookDialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	host, port, err := net.SplitHostPort(address)
-	if err != nil {
-		return nil, err
-	}
-	ips, err := resolveWebhookHost(ctx, host)
-	if err != nil {
-		return nil, err
-	}
-	for _, ip := range ips {
-		if webhookIPBlocked(ip) {
-			return nil, ErrWebhookBlockedDestination
-		}
-	}
 	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
-	var last error
-	for _, ip := range ips {
-		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-		if err == nil {
-			return conn, nil
-		}
-		last = err
-	}
-	if last == nil {
-		last = ErrWebhookInvalidURL
-	}
-	return nil, last
+	return dialer.DialContext(ctx, network, address)
 }
 
 func (h *GatewayHub) StartWebhookDispatcher() {

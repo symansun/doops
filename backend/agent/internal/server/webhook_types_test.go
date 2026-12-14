@@ -6,26 +6,20 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"net"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestValidateWebhookURLRejectsUnsafeDestinations(t *testing.T) {
+func TestValidateWebhookURLRejectsMalformedURLs(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {
 		name string
 		raw  string
 		want error
 	}{
-		{"http", "http://93.184.216.34/hook", ErrWebhookInvalidURL},
-		{"loopback-v4", "https://127.0.0.1/hook", ErrWebhookBlockedDestination},
-		{"loopback-v6", "https://[::1]/hook", ErrWebhookBlockedDestination},
-		{"private-v4", "https://10.1.2.3/hook", ErrWebhookBlockedDestination},
-		{"link-local", "https://169.254.169.254/latest/meta-data", ErrWebhookBlockedDestination},
-		{"cgnat", "https://100.64.0.1/hook", ErrWebhookBlockedDestination},
-		{"ula", "https://[fc00::1]/hook", ErrWebhookBlockedDestination},
+		{"ftp", "ftp://93.184.216.34/hook", ErrWebhookInvalidURL},
+		{"file", "file:///etc/passwd", ErrWebhookInvalidURL},
 		{"userinfo", "https://user:pass@93.184.216.34/hook", ErrWebhookInvalidURL},
 		{"fragment", "https://93.184.216.34/hook#frag", ErrWebhookInvalidURL},
 		{"bad-port", "https://93.184.216.34:99999/hook", ErrWebhookInvalidURL},
@@ -37,6 +31,24 @@ func TestValidateWebhookURLRejectsUnsafeDestinations(t *testing.T) {
 				t.Fatalf("validateWebhookURL(%q) error = %v, want %v", tc.raw, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestValidateWebhookURLAcceptsHTTPAndIntranetDestinations(t *testing.T) {
+	ctx := context.Background()
+	for _, raw := range []string{
+		"http://172.16.99.80:8080/hook",
+		"https://10.1.2.3/hook",
+		"http://oa-svc.default.svc:8080/events",
+		"http://127.0.0.1:9000/hook",
+	} {
+		normalized, host, digest, err := validateWebhookURL(ctx, raw)
+		if err != nil {
+			t.Fatalf("validateWebhookURL(%q) unexpected error: %v", raw, err)
+		}
+		if normalized != raw || host == "" || len(digest) != 64 {
+			t.Fatalf("validateWebhookURL(%q) = (%q, %q, %q)", raw, normalized, host, digest)
+		}
 	}
 }
 
@@ -96,20 +108,6 @@ func TestWebhookRetryBackoffCoversDesignWindow(t *testing.T) {
 	for i := range want {
 		if webhookRetryBackoff[i] != want[i] {
 			t.Fatalf("backoff[%d] = %v, want %v", i, webhookRetryBackoff[i], want[i])
-		}
-	}
-}
-
-func TestWebhookIPBlocked(t *testing.T) {
-	blocked := []string{"127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "::1", "fc00::1", "fe80::1", "::ffff:127.0.0.1"}
-	for _, raw := range blocked {
-		if !webhookIPBlocked(net.ParseIP(raw)) {
-			t.Errorf("webhookIPBlocked(%s) = false, want true", raw)
-		}
-	}
-	for _, raw := range []string{"93.184.216.34", "1.1.1.1", "2606:2800:220:1:248:1893:25c8:1946"} {
-		if webhookIPBlocked(net.ParseIP(raw)) {
-			t.Errorf("webhookIPBlocked(%s) = true, want false", raw)
 		}
 	}
 }

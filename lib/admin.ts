@@ -242,7 +242,7 @@ const WEBHOOK_ERROR_MESSAGES: Record<string, string> = {
   webhook_scope_invalid: "作用域不合法",
   webhook_url_too_long: "Webhook URL 过长",
   webhook_blocked_destination: "目标地址被安全策略拒绝",
-  webhook_invalid_url: "Webhook URL 必须是合法的 HTTPS 地址",
+  webhook_invalid_url: "Webhook URL 必须是合法的 HTTP 或 HTTPS 地址",
   webhook_internal_error: "Gateway 内部错误，请稍后重试",
   gateway_auth_expired: "登录状态已过期，请重新登录",
   gateway_auth_invalid: "登录状态无效，请重新登录",

@@ -6,6 +6,13 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.207] — 2026-12-14
+
+### Changed
+
+- **放开管理员出站 Webhook 目标地址限制（配了就能用）**：
+  - 移除 `validateWebhookURL` 与 `webhookDialContext` 对私网 IP（`10.x`、`172.16.x`、`192.168.x` 等）及仅限 HTTPS 的硬拦截，支持管理员直接配置公网、校内私网及 K8s 集群内 HTTP/HTTPS 外部系统回调地址；同步放宽前端「平台管理 → 出站 Webhook」URL 校验与提示。
+
 ## [0.3.206] — 2026-12-14
 
 ### Changed

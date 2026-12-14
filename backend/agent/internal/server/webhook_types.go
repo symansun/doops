@@ -216,12 +216,13 @@ func validateWebhookName(name string) error {
 }
 
 func validateWebhookURL(ctx context.Context, raw string) (normalized, host string, digest string, err error) {
+	_ = ctx
 	raw = strings.TrimSpace(raw)
 	if len(raw) > webhookMaxURLLength {
 		return "", "", "", ErrWebhookURLTooLong
 	}
 	u, parseErr := url.Parse(raw)
-	if parseErr != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" {
+	if parseErr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" {
 		return "", "", "", ErrWebhookInvalidURL
 	}
 	if u.Port() != "" {
@@ -230,21 +231,8 @@ func validateWebhookURL(ctx context.Context, raw string) (normalized, host strin
 			return "", "", "", ErrWebhookInvalidURL
 		}
 	}
-	hostname := u.Hostname()
-	if hostname == "" {
+	if u.Hostname() == "" {
 		return "", "", "", ErrWebhookInvalidURL
-	}
-	ips, resolveErr := resolveWebhookHost(ctx, hostname)
-	if resolveErr != nil {
-		return "", "", "", resolveErr
-	}
-	if len(ips) == 0 {
-		return "", "", "", ErrWebhookInvalidURL
-	}
-	for _, ip := range ips {
-		if webhookIPBlocked(ip) {
-			return "", "", "", ErrWebhookBlockedDestination
-		}
 	}
 	sum := sha256.Sum256([]byte(u.String()))
 	return u.String(), u.Host, hex.EncodeToString(sum[:]), nil

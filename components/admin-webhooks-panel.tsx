@@ -162,7 +162,7 @@ function formatDeliveryTime(value: number | undefined): string {
 function isValidUrl(value: string): boolean {
   try {
     const parsed = new URL(value)
-    return parsed.protocol === "https:"
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
   } catch {
     return false
   }
@@ -254,7 +254,7 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
       return
     }
     if (url && !isValidUrl(url)) {
-      setFormError("URL 必须是有效的 HTTPS 地址（仅支持 HTTPS）")
+      setFormError("URL 必须是有效的 HTTP 或 HTTPS 地址")
       return
     }
     if (form.eventTypes.length === 0) {
@@ -608,7 +608,7 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
               <label className="space-y-1.5 text-sm">
                 <span className="font-medium">URL</span>
                 <Input type="url" value={form.url} onChange={(event) => setForm((current) => ({ ...current, url: event.target.value }))} placeholder={editingEndpoint ? "留空以保留现有 URL" : "https://example.com/hooks/doops"} required={!editingEndpoint} disabled={busyAction === "save"} autoComplete="off" />
-                <span className="block text-xs text-muted-foreground">仅支持 HTTPS URL；列表不会回显完整 URL。{editingEndpoint ? "编辑时留空会保留现有 URL。" : ""}</span>
+                <span className="block text-xs text-muted-foreground">支持 HTTP / HTTPS URL（含内网与集群服务地址）；列表不会回显完整 URL。{editingEndpoint ? "编辑时留空会保留现有 URL。" : ""}</span>
               </label>
             </div>
             <label className="block space-y-1.5 text-sm">
