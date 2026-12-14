@@ -176,7 +176,22 @@ func TestTunnelGatewayBridgeAuthGrantAndProxy(t *testing.T) {
 		t.Fatalf("expected 200 for admin edge-routes, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// 6. Upstream platform integration APIs (dynamic tunnelId, activity, delete) are admin-only
+	// 6. Tunnel agent-token (both cluster/instance and custom tunnelId) and upstream integration APIs are admin-only
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/v1/tunnels/agent-token", bytes.NewBufferString(`{"cluster":"zheyin","instance":"admin"}`))
+	req.Header.Set("Authorization", "Bearer "+opsTok)
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin cluster/instance agent-token even with target grant, got %d: %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/v1/tunnels/agent-token", bytes.NewBufferString(`{"cluster":"zheyin","instance":"admin"}`))
+	req.Header.Set("Authorization", "Bearer "+adminTok)
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for admin cluster/instance agent-token, got %d: %s", rec.Code, rec.Body.String())
+	}
+
 	for _, tc := range []struct {
 		method string
 		path   string

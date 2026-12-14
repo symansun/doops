@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.205] — 2026-12-14
+
+### Security
+
+- **收紧 `POST /v1/tunnels/agent-token` 隧道 Agent 接入令牌签发权限至仅平台管理员**：
+  - 修复普通用户凭借共享目标 `target grant` 即可签发 `tunnel-agent` 接入令牌的横向冒充越权风险，后端强制校验 `UserIsPlatformAdmin`（非管理员返回 `403 admin_required`），前端 `ServicePreviewDialog` 同步按管理员身份隐藏签发按钮；
+  - 强化 `skills/agent/agent-onboard/SKILL.md` 的管理员/普通用户权限边界、严禁跨集群复用 `kubeconfig`/`DOOPS_AGENT_ENROLL_TOKEN` 与严禁回显令牌明文红线。
+
 ## [0.3.204] — 2026-12-14
 
 ### Added

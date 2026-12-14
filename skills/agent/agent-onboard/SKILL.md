@@ -7,11 +7,16 @@ description: 指导或配合完成新 DoOps Agent 接入（Kubernetes 集群 Hel
 
 当用户要求「在某个集群/主机上装一个 DoOps Agent」「把某个集群注册成集群资产」「接入新节点」时，严格遵循本规范。
 
-## 一、核心边界（先判断，禁止盲目探索）
+## 一、核心边界与防越权红线（先判断，禁止盲目探索）
 
-1. **签发 Agent 接入令牌（`enrollment_token`）与写入控制面台账属于控制面权限**，不在当前节点 Agent 的工具范围内。
-2. **严禁反向拆解自身容器来猜安装方式**：不要执行 `kubectl get deploy/doops-agent-*`、`kubectl get deploy/doops-web`、`kubectl get deploy/doops-gateway`、读取 `last-applied-configuration`、猜测 `*-enroll` Secret 或探测 `42222`/`3000` 端口来拼凑安装命令。
-3. **先查平台已有资产（最多 1 次检索）**：先调用 `mcp_doops_inventory_search` 核对目标集群/主机是否已存在、是否已有在线 Agent、以及是否已登记相关 SSH/Kubeconfig 凭据元数据；拿到事实后立即给出精准步骤或执行计划，不要展开多轮试探。
+1. **严格区分管理员与普通用户权限**：
+   - 签发 Agent 接入令牌（`DOOPS_AGENT_ENROLL_TOKEN`）、签发隧道 Agent 令牌、登记集群/机器台账均属于**仅平台管理员**的控制面操作，不在当前节点 Agent 的工具范围内。
+   - 若当前会话为普通用户（无平台管理员权限），直接说明需由平台管理员在控制面操作，不得引导其尝试绕过鉴权或探测未授权目标。
+2. **严禁跨集群/跨目标复用凭据与泄露令牌**：
+   - 严禁将当前集群的 `kubeconfig`、`ServiceAccount` 或 `DOOPS_AGENT_ENROLL_TOKEN` 复用到另一套集群或另一个 `cluster/instance`；每个目标必须独立签发专属接入令牌。
+   - 严禁在命令行参数、工单、日志或对话回复中输出任何 `enrollment_token`、隧道令牌或 SSH 凭据明文。
+3. **严禁反向拆解自身容器来猜安装方式**：不要执行 `kubectl get deploy/doops-agent-*`、`kubectl get deploy/doops-web`、`kubectl get deploy/doops-gateway`、读取 `last-applied-configuration`、猜测 `*-enroll` Secret 或探测 `42222`/`3000` 端口来拼凑安装命令。
+4. **先查平台已有资产（最多 1 次检索，严守授权范围）**：先调用 `mcp_doops_inventory_search` 核对当前用户可见范围内目标集群/主机是否已存在、是否已有在线 Agent 及绑定凭据名；严禁越出授权范围猜测或探测未授权主机 IP。
 
 ## 二、标准接入流程
 

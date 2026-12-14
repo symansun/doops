@@ -251,14 +251,14 @@ func (b *tunnelGatewayBridge) handleAgentToken(w http.ResponseWriter, r *http.Re
 	req.Instance = strings.TrimSpace(req.Instance)
 	req.TunnelID = strings.TrimSpace(req.TunnelID)
 	isAdmin := b.hub.adminStore.UserIsPlatformAdmin(auth.UserID)
+	if !isAdmin {
+		writeDoopsError(w, http.StatusForbidden, "", doopsErrorResponse{Error: "admin_required", Code: "admin_required", Message: "仅平台管理员可签发隧道 Agent 接入令牌"})
+		return
+	}
 
 	var tunnelID, tenantID, ownerID, mode string
 	if req.TunnelID != "" {
 		// Upstream platform integration mode (e.g. AgentCloud dynamic worker Pods)
-		if !isAdmin {
-			writeDoopsError(w, http.StatusForbidden, "", doopsErrorResponse{Error: "admin_required", Code: "admin_required", Message: "仅平台管理员或集成服务账号可按自定义 tunnelId 签发令牌"})
-			return
-		}
 		tunnelID = req.TunnelID
 		tenantID = strings.TrimSpace(req.TenantID)
 		ownerID = strings.TrimSpace(req.OwnerID)
@@ -272,10 +272,6 @@ func (b *tunnelGatewayBridge) handleAgentToken(w http.ResponseWriter, r *http.Re
 	} else {
 		if !monitorID(req.Cluster) || !monitorID(req.Instance) {
 			writeDoopsError(w, http.StatusBadRequest, "", doopsErrorResponse{Error: "invalid_target", Code: "invalid_target", Message: "请提供有效的 cluster 和 instance"})
-			return
-		}
-		if !isAdmin && !b.hub.targetStore.UserCanUseTarget(auth.UserID, req.Cluster, req.Instance) {
-			writeDoopsError(w, http.StatusForbidden, "", doopsErrorResponse{Error: "tunnel_forbidden", Code: "tunnel_forbidden", Message: "当前账号无权为该目标签发隧道令牌"})
 			return
 		}
 		tunnelID = doopsTunnelID(req.Cluster, req.Instance)

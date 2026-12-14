@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Check, Copy, ExternalLink, Eye, Globe, KeyRound, RefreshCw, X } from "lucide-react"
-import type { Session, Target } from "@/lib/client"
+import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import {
   getTunnelStatus,
   isSafePreviewUrl,
@@ -205,16 +205,20 @@ export function ServicePreviewDialog({
                 隧道网关已就绪，等待目标 <code className="font-mono text-foreground">{status.tunnelId}</code> 的{" "}
                 <code className="font-mono text-foreground">tunnel-agent</code> 建立连接。
               </div>
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                disabled={tokenLoading}
-                onClick={() => void generateAgentToken()}
-              >
-                <KeyRound aria-hidden="true" className="size-3.5" />
-                <span>{tokenLoading ? "签发中…" : "签发 Agent 接入令牌"}</span>
-              </Button>
+              {sessionIsAdmin(session) ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  disabled={tokenLoading}
+                  onClick={() => void generateAgentToken()}
+                >
+                  <KeyRound aria-hidden="true" className="size-3.5" />
+                  <span>{tokenLoading ? "签发中…" : "签发 Agent 接入令牌"}</span>
+                </Button>
+              ) : (
+                <span className="text-2xs text-muted-foreground">需平台管理员签发隧道接入令牌</span>
+              )}
             </div>
             <p>
               在目标 Agent 部署配置（Secret / 环境变量）中设置{" "}
