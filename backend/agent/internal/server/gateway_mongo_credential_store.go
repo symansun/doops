@@ -498,6 +498,101 @@ func (s *MongoGatewayStore) CredentialVersions(credentialID string) ([]Credentia
 	return versions, cursor.Err()
 }
 
+// loadMongoManagedCredentialDetails batch-loads version and grant metadata for
+// a set of already-authorized credential IDs in two indexed MongoDB queries,
+// excluding encrypted payload ciphertext from the wire projection.
+func loadMongoManagedCredentialDetails(
+	ctx context.Context,
+	s *MongoGatewayStore,
+	ids []string,
+) (map[string][]CredentialVersion, map[string][]CredentialGrant, error) {
+	versionsByID := make(map[string][]CredentialVersion, len(ids))
+	grantsByID := make(map[string][]CredentialGrant, len(ids))
+	if len(ids) == 0 {
+		return versionsByID, grantsByID, nil
+	}
+	if s == nil {
+		return nil, nil, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	db := s.database
+	if db == nil {
+		return nil, nil, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	cleanIDs := make([]string, 0, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id != "" {
+			cleanIDs = append(cleanIDs, id)
+		}
+	}
+	if len(cleanIDs) == 0 {
+		return versionsByID, grantsByID, nil
+	}
+
+	col := db.Collection("credentials")
+
+	verCur, err := col.Find(
+		ctx,
+		bson.D{
+			{Key: "kind", Value: "credential_version"},
+			{Key: "version.credential_id", Value: bson.D{{Key: "$in", Value: cleanIDs}}},
+		},
+		options.Find().
+			SetProjection(bson.D{{Key: "version.payload_ciphertext", Value: 0}}).
+			SetSort(bson.D{
+				{Key: "version.created_at", Value: -1},
+				{Key: "version.id", Value: -1},
+			}),
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer verCur.Close(ctx)
+	for verCur.Next(ctx) {
+		var doc mongoCredentialAggregateDoc
+		if err := verCur.Decode(&doc); err != nil {
+			return nil, nil, err
+		}
+		v := credentialVersionFromMongo(doc.Version)
+		versionsByID[v.CredentialID] = append(versionsByID[v.CredentialID], v)
+	}
+	if err := verCur.Err(); err != nil {
+		return nil, nil, err
+	}
+
+	grantCur, err := col.Find(
+		ctx,
+		bson.D{
+			{Key: "kind", Value: "credential_grant"},
+			{Key: "grant.credential_id", Value: bson.D{{Key: "$in", Value: cleanIDs}}},
+		},
+		options.Find().SetSort(bson.D{
+			{Key: "grant.created_at", Value: -1},
+			{Key: "grant.id", Value: -1},
+		}),
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer grantCur.Close(ctx)
+	for grantCur.Next(ctx) {
+		var doc mongoCredentialLifecycleDoc
+		if err := grantCur.Decode(&doc); err != nil {
+			return nil, nil, err
+		}
+		g, err := credentialGrantFromMongo(doc.Grant)
+		if err != nil {
+			return nil, nil, err
+		}
+		grantsByID[g.CredentialID] = append(grantsByID[g.CredentialID], g)
+	}
+	if err := grantCur.Err(); err != nil {
+		return nil, nil, err
+	}
+
+	return versionsByID, grantsByID, nil
+}
+
 // ActiveCredentialVersion returns the active version for an active credential.
 func (s *MongoGatewayStore) ActiveCredentialVersion(credentialID string) (CredentialVersion, error) {
 	if s == nil || s.database == nil {

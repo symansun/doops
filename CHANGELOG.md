@@ -6,6 +6,20 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.214] — 2026-12-14
+
+### Performance
+
+- **消除「凭据资源 → 我管理的」N+1 请求风暴，将 135+ 凭据首屏加载从 271 次请求收敛为 1 次批量请求**：
+  - Gateway `GET /v1/credentials?view=managed` 支持 `include_details=1` 参数，通过两次 MongoDB `$in` 索引批量查询一次性返回已授权凭据的元数据、版本列表与目标绑定（并在投影阶段排除 `version.payload_ciphertext`，零明文或密文泄露）；
+  - 控制台 `CredentialPanel` 默认启用单次 `include_details=1` 批量读取；即使对接旧版 Gateway 也会先立即渲染全部凭据列表再后台渐进补齐版本与绑定，单个详情请求波动不再清空整表。
+
+### Fixed
+
+- **修复「凭据资源」加载期间显示 `全部 (0)` 与空白黑表、以及目标就绪触发整组件重复挂载的问题**：
+  - `CredentialPanel` 加载且列表为空时显式呈现「正在加载凭据列表...」占位行，消除无提示空白表体验；
+  - `ConsoleShell` 移除 `CredentialPanel` 上依赖 `selected?.key` 的 `key` 后缀，且 `managed` 视图加载不再因目标心跳或初始水合被中止重拉。
+
 ## [0.3.213] — 2026-12-14
 
 ### Fixed

@@ -674,3 +674,128 @@ func credentialHTTPRequest(
 	handler.ServeHTTP(recorder, req)
 	return recorder
 }
+
+func TestCredentialHTTPManagedListIncludeDetails(t *testing.T) {
+	t.Setenv("DOOPS_GATEWAY_SECRET_KEY", strings.Repeat("d", 32))
+	store := openCredentialTestStore(t)
+	admin, adminToken := createCredentialHTTPUser(t, store, "cred-batch-admin", true)
+	owner, ownerToken := createCredentialHTTPUser(t, store, "cred-batch-owner", false)
+	other, _ := createCredentialHTTPUser(t, store, "cred-batch-other", false)
+	if err := store.GrantUser(owner.ID, ScopeGrant{Cluster: "cluster-a", Instance: "instance-a"}); err != nil {
+		t.Fatalf("grant owner target: %v", err)
+	}
+
+	platformCred, err := store.CreateCredential(CredentialCreateRequest{
+		Name: "platform-batch-cred", Description: "平台共享密钥", Scope: CredentialScopePlatform,
+		Type: CredentialTypeOpaque, CreatedBy: admin.ID,
+	})
+	if err != nil {
+		t.Fatalf("create platform cred: %v", err)
+	}
+	canaryPlatform := "CANARY_PLATFORM_SECRET_VALUE_9911"
+	if _, err := store.PutCredentialVersion(CredentialVersionPutRequest{
+		CredentialID: platformCred.ID,
+		Payload:      json.RawMessage(`{"data":{"TOKEN":"` + canaryPlatform + `"}}`),
+		CreatedBy:    admin.ID,
+		Activate:     true,
+	}); err != nil {
+		t.Fatalf("put platform version: %v", err)
+	}
+	if _, err := store.CreateCredentialGrant(CredentialGrantCreateRequest{
+		CredentialID: platformCred.ID,
+		Scope:        credentialHTTPTestTLSOrOpaqueScope("cluster-a", "instance-a", CredentialUseOpaqueSecret),
+		CreatedBy:    admin.ID,
+	}); err != nil {
+		t.Fatalf("grant platform cred: %v", err)
+	}
+
+	personalCred, err := store.CreateCredential(CredentialCreateRequest{
+		Name: "owner-batch-cred", Scope: CredentialScopePersonal, Type: CredentialTypeOpaque,
+		OwnerID: owner.ID, CreatedBy: owner.ID,
+	})
+	if err != nil {
+		t.Fatalf("create personal cred: %v", err)
+	}
+	canaryOwner := "CANARY_OWNER_SECRET_VALUE_8822"
+	if _, err := store.PutCredentialVersion(CredentialVersionPutRequest{
+		CredentialID: personalCred.ID,
+		Payload:      json.RawMessage(`{"data":{"PASS":"` + canaryOwner + `"}}`),
+		CreatedBy:    owner.ID,
+	}); err != nil {
+		t.Fatalf("put personal version: %v", err)
+	}
+
+	emptyOtherCred, err := store.CreateCredential(CredentialCreateRequest{
+		Name: "other-empty-cred", Scope: CredentialScopePersonal, Type: CredentialTypeOpaque,
+		OwnerID: other.ID, CreatedBy: other.ID,
+	})
+	if err != nil {
+		t.Fatalf("create other empty cred: %v", err)
+	}
+
+	hub := NewGatewayHub(store, GatewayHubOptions{})
+	mux := http.NewServeMux()
+	hub.RegisterRoutes(mux)
+
+	// Invalid include_details parameter fails closed with 400.
+	bad := credentialHTTPRequest(t, mux, adminToken, http.MethodGet, "/v1/credentials?view=managed&include_details=bogus", nil)
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("invalid include_details = HTTP %d, want 400", bad.Code)
+	}
+
+	// Admin gets all 3 credentials with inline non-nil versions & grants, and ZERO secret payload leakage.
+	adminResp := credentialHTTPRequest(t, mux, adminToken, http.MethodGet, "/v1/credentials?view=managed&include_details=1", nil)
+	if adminResp.Code != http.StatusOK {
+		t.Fatalf("admin include_details list = HTTP %d: %s", adminResp.Code, adminResp.Body.String())
+	}
+	rawAdmin := adminResp.Body.String()
+	for _, secret := range []string{canaryPlatform, canaryOwner, "payload_ciphertext"} {
+		if strings.Contains(rawAdmin, secret) {
+			t.Fatalf("managed list leaked secret marker %q", secret)
+		}
+	}
+	var adminParsed struct {
+		View        string                       `json:"view"`
+		Credentials []credentialManagedListEntry `json:"credentials"`
+	}
+	if err := json.Unmarshal(adminResp.Body.Bytes(), &adminParsed); err != nil {
+		t.Fatalf("decode admin response: %v", err)
+	}
+	if adminParsed.View != "managed" || len(adminParsed.Credentials) != 3 {
+		t.Fatalf("admin credentials count = %d, want 3: %+v", len(adminParsed.Credentials), adminParsed)
+	}
+	byID := map[string]credentialManagedListEntry{}
+	for _, entry := range adminParsed.Credentials {
+		byID[entry.ID] = entry
+	}
+	if got := byID[platformCred.ID]; len(got.Versions) != 1 || got.Versions[0].State != CredentialVersionActive || len(got.Grants) != 1 {
+		t.Fatalf("platform cred details mismatch: %+v", got)
+	}
+	if got := byID[personalCred.ID]; len(got.Versions) != 1 || got.Versions[0].State != CredentialVersionStaged || got.Grants == nil || len(got.Grants) != 0 {
+		t.Fatalf("personal cred details mismatch: %+v", got)
+	}
+	if got := byID[emptyOtherCred.ID]; got.Versions == nil || len(got.Versions) != 0 || got.Grants == nil || len(got.Grants) != 0 {
+		t.Fatalf("empty cred details must return empty slices, got: %+v", got)
+	}
+
+	// Non-admin receives strictly their own personal credentials with details.
+	ownerResp := credentialHTTPRequest(t, mux, ownerToken, http.MethodGet, "/v1/credentials?view=managed&include_details=true", nil)
+	if ownerResp.Code != http.StatusOK {
+		t.Fatalf("owner include_details list = HTTP %d: %s", ownerResp.Code, ownerResp.Body.String())
+	}
+	var ownerParsed struct {
+		Credentials []credentialManagedListEntry `json:"credentials"`
+	}
+	if err := json.Unmarshal(ownerResp.Body.Bytes(), &ownerParsed); err != nil {
+		t.Fatalf("decode owner response: %v", err)
+	}
+	if len(ownerParsed.Credentials) != 1 || ownerParsed.Credentials[0].ID != personalCred.ID || len(ownerParsed.Credentials[0].Versions) != 1 {
+		t.Fatalf("owner isolation failed: %+v", ownerParsed.Credentials)
+	}
+
+	// Default view=managed without include_details keeps backward-compatible lean payload.
+	plainResp := credentialHTTPRequest(t, mux, ownerToken, http.MethodGet, "/v1/credentials?view=managed", nil)
+	if plainResp.Code != http.StatusOK || strings.Contains(plainResp.Body.String(), `"versions"`) {
+		t.Fatalf("plain managed list should omit versions when include_details is absent: HTTP %d %s", plainResp.Code, plainResp.Body.String())
+	}
+}

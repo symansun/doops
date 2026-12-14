@@ -108,8 +108,8 @@ const TYPE_USES: Record<CredentialType, CredentialUse> = {
   modelProvider: "modelProvider",
 }
 
-// Two requests per managed resource; at most this many resources load at once.
-const MANAGED_DETAIL_CONCURRENCY = 4
+// Fallback concurrency when connected to a Gateway without inline include_details.
+const MANAGED_DETAIL_CONCURRENCY = 6
 
 export interface CredentialReturnContext {
   label: string
@@ -181,8 +181,21 @@ export function CredentialPanel({
   const [typeFilter, setTypeFilter] = useState<CredentialType | "all">(initialTypeFilter)
 
   useEffect(() => {
-    setView(target ? initialView : "managed")
+    setView((current) => {
+      if (!target) return "managed"
+      return initialView || current
+    })
   }, [launchNonce, target?.key, initialView])
+
+  useEffect(() => {
+    setAction((current) => {
+      if (!current) return null
+      if (current.kind === "binding" || current.kind === "import" || current.kind === "verify") {
+        return null
+      }
+      return current
+    })
+  }, [target?.key])
 
   useEffect(() => {
     setTypeFilter(initialTypeFilter)
@@ -209,6 +222,8 @@ export function CredentialPanel({
   const [searchQuery, setSearchQuery] = useState("")
 
   const loadController = useRef<AbortController | null>(null)
+  const loadTargetCluster = view === "target" ? target?.cluster ?? "" : ""
+  const loadTargetInstance = view === "target" ? target?.instance ?? "" : ""
 
   // Loads run on a view or target change and on a user action, never on the
   // console's background target poll. A newer load aborts the older one.
@@ -219,38 +234,22 @@ export function CredentialPanel({
     const { signal } = controller
     setLoading(true)
     setError("")
+    const applySelectedVersions = (nextVersions: Record<string, CredentialVersion[]>) => {
+      setSelectedVersionIDs((current) => {
+        const next = { ...current }
+        for (const [credentialID, versions] of Object.entries(nextVersions)) {
+          if (!versions.some((version) => version.id === next[credentialID])) {
+            next[credentialID] =
+              versions.find((version) => version.state === "staged")?.id ??
+              versions.find((version) => version.state === "active")?.id ??
+              versions[0]?.id ??
+              ""
+          }
+        }
+        return next
+      })
+    }
     try {
-      let nextRows: CredentialResource[]
-      const versionEntries: Array<[string, CredentialVersion[]]> = []
-      if (session.demo) {
-        nextRows = await listCredentials(session, target, view)
-      } else if (view === "managed") {
-        // Gateway has no batch endpoint for versions and grants, so each
-        // resource takes two requests; keep only a few resources in flight.
-        const managedRows = await listCredentials(session, target, "managed", signal)
-        nextRows = await mapWithConcurrency(
-          managedRows,
-          MANAGED_DETAIL_CONCURRENCY,
-          async (resource) => {
-            const [versions, bindings] = await Promise.all([
-              listCredentialVersions(session, resource.id, signal),
-              listCredentialBindings(session, resource.id, signal),
-            ])
-            versionEntries.push([resource.id, versions])
-            return { ...resource, bindings }
-          },
-          signal,
-        )
-      } else {
-        // Target visibility is authoritative for operators. Do not load the
-        // management view here: its owner/admin boundary is independent and
-        // must not erase a successful target credential response.
-        nextRows = await listCredentials(session, target, "target", signal)
-      }
-      if (signal.aborted) return
-      const nextVersions = Object.fromEntries(versionEntries)
-      setRows(nextRows)
-      setVersionsByCredential(nextVersions)
       if (!session.demo) {
         fetchMachines(signal)
           .then((machines) => {
@@ -290,19 +289,87 @@ export function CredentialPanel({
           () => {},
         )
       }
-      setSelectedVersionIDs((current) => {
-        const next = { ...current }
-        for (const [credentialID, versions] of Object.entries(nextVersions)) {
-          if (!versions.some((version) => version.id === next[credentialID])) {
-            next[credentialID] =
-              versions.find((version) => version.state === "staged")?.id ??
-              versions.find((version) => version.state === "active")?.id ??
-              versions[0]?.id ??
-              ""
+
+      if (session.demo) {
+        const nextRows = await listCredentials(session, target, view)
+        if (signal.aborted) return
+        setRows(nextRows)
+        setVersionsByCredential({})
+      } else if (view === "managed") {
+        // Prefer the Gateway's single-request batch payload (include_details=1);
+        // paint the credential list immediately so the table never sits blank at
+        // 全部 (0), and only fall back to per-credential fetches against older
+        // Gateways that omit inline versions/grants.
+        const managedRows = await listCredentials(session, target, "managed", signal, {
+          includeDetails: true,
+        })
+        if (signal.aborted) return
+
+        const versionsMap: Record<string, CredentialVersion[]> = {}
+        const missingDetailIndices: number[] = []
+        const workingRows: CredentialResource[] = managedRows.map((resource, index) => {
+          const hasInlineVersions = Array.isArray(resource.versions)
+          const hasInlineBindings = Array.isArray(resource.bindings)
+          if (hasInlineVersions) {
+            versionsMap[resource.id] = resource.versions!
           }
+          if (!hasInlineVersions || !hasInlineBindings) {
+            missingDetailIndices.push(index)
+          }
+          return resource
+        })
+
+        // Render all credentials immediately before any legacy fallback enrichment.
+        setRows(workingRows)
+        setVersionsByCredential({ ...versionsMap })
+        applySelectedVersions(versionsMap)
+
+        if (missingDetailIndices.length > 0) {
+          let completed = 0
+          await mapWithConcurrency(
+            missingDetailIndices,
+            MANAGED_DETAIL_CONCURRENCY,
+            async (rowIndex) => {
+              const resource = workingRows[rowIndex]
+              try {
+                const [versions, bindings] = await Promise.all([
+                  Array.isArray(resource.versions)
+                    ? Promise.resolve(resource.versions)
+                    : listCredentialVersions(session, resource.id, signal),
+                  Array.isArray(resource.bindings)
+                    ? Promise.resolve(resource.bindings)
+                    : listCredentialBindings(session, resource.id, signal),
+                ])
+                if (signal.aborted) return
+                versionsMap[resource.id] = versions
+                workingRows[rowIndex] = { ...resource, bindings, versions }
+                completed += 1
+                if (completed % 12 === 0) {
+                  setRows([...workingRows])
+                  setVersionsByCredential({ ...versionsMap })
+                  applySelectedVersions(versionsMap)
+                }
+              } catch (detailErr) {
+                if (signal.aborted) throw detailErr
+                // Non-fatal per-item failure: keep the credential list visible.
+              }
+            },
+            signal,
+          )
+          if (signal.aborted) return
+          setRows([...workingRows])
+          setVersionsByCredential({ ...versionsMap })
+          applySelectedVersions(versionsMap)
         }
-        return next
-      })
+      } else {
+        // Target visibility is authoritative for operators. Do not load the
+        // management view here: its owner/admin boundary is independent and
+        // must not erase a successful target credential response.
+        const nextRows = await listCredentials(session, target, "target", signal)
+        if (signal.aborted) return
+        setRows(nextRows)
+        setVersionsByCredential({})
+      }
     } catch (err) {
       if (signal.aborted) return
       setRows([])
@@ -313,9 +380,9 @@ export function CredentialPanel({
       if (loadController.current === controller) setLoading(false)
     }
     // The target poll replaces the object on every heartbeat; reload only when
-    // the target itself changes.
+    // the active view's scope actually changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session, target?.cluster, target?.instance, view])
+  }, [session, loadTargetCluster, loadTargetInstance, view])
 
   useEffect(() => {
     load()
@@ -850,6 +917,13 @@ export function CredentialPanel({
               </TableRow>
               )
             })}
+            {!visibleRows.length && loading && (
+              <TableRow className="hover:bg-transparent">
+                <TableCell colSpan={6} className="px-4 py-14 text-center text-sm text-muted-foreground">
+                  正在加载凭据列表...
+                </TableCell>
+              </TableRow>
+            )}
             {!visibleRows.length && !loading && (
               <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={6} className="px-4 py-14 text-center text-sm text-muted-foreground">

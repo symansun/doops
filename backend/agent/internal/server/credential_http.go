@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,6 +52,12 @@ type credentialTargetListGrant struct {
 	Scope        CredentialGrantScope `json:"scope"`
 	State        CredentialState      `json:"state"`
 	CreatedAt    time.Time            `json:"created_at"`
+}
+
+type credentialManagedListEntry struct {
+	CredentialResource
+	Versions []CredentialVersion `json:"versions"`
+	Grants   []CredentialGrant   `json:"grants"`
 }
 
 func (h *GatewayHub) HandleCredentials(w http.ResponseWriter, r *http.Request) {
@@ -733,6 +740,16 @@ func (h *GatewayHub) handleCredentialList(w http.ResponseWriter, r *http.Request
 		http.Error(w, "invalid credential list view", http.StatusBadRequest)
 		return
 	}
+	includeDetailsRaw := strings.TrimSpace(strings.ToLower(r.URL.Query().Get("include_details")))
+	includeDetails := false
+	switch includeDetailsRaw {
+	case "", "0", "false":
+	case "1", "true":
+		includeDetails = true
+	default:
+		http.Error(w, "invalid include_details parameter", http.StatusBadRequest)
+		return
+	}
 	filter := CredentialListFilter{ActorID: auth.UserID}
 	if h.credentialStore.UserIsPlatformAdmin(auth.UserID) {
 		filter.ActorID = ""
@@ -745,7 +762,61 @@ func (h *GatewayHub) handleCredentialList(w http.ResponseWriter, r *http.Request
 	if resources == nil {
 		resources = []CredentialResource{}
 	}
-	writeJSONHTTP(w, map[string]any{"view": "managed", "credentials": resources})
+	if !includeDetails {
+		writeJSONHTTP(w, map[string]any{"view": "managed", "credentials": resources})
+		return
+	}
+	ids := make([]string, 0, len(resources))
+	for _, res := range resources {
+		ids = append(ids, res.ID)
+	}
+	var (
+		versionsByID map[string][]CredentialVersion
+		grantsByID   map[string][]CredentialGrant
+	)
+	if ms, ok := h.credentialStore.(*MongoGatewayStore); ok {
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		versionsByID, grantsByID, err = loadMongoManagedCredentialDetails(ctx, ms, ids)
+		if err != nil {
+			http.Error(w, "failed to list managed credentials", http.StatusInternalServerError)
+			return
+		}
+	} else {
+		versionsByID = make(map[string][]CredentialVersion, len(resources))
+		grantsByID = make(map[string][]CredentialGrant, len(resources))
+		for _, res := range resources {
+			vers, vErr := h.credentialStore.CredentialVersions(res.ID)
+			if vErr != nil {
+				http.Error(w, "failed to list managed credentials", http.StatusInternalServerError)
+				return
+			}
+			grants, gErr := h.credentialStore.CredentialGrants(res.ID)
+			if gErr != nil {
+				http.Error(w, "failed to list managed credentials", http.StatusInternalServerError)
+				return
+			}
+			versionsByID[res.ID] = vers
+			grantsByID[res.ID] = grants
+		}
+	}
+	detailed := make([]credentialManagedListEntry, 0, len(resources))
+	for _, res := range resources {
+		vers := versionsByID[res.ID]
+		if vers == nil {
+			vers = []CredentialVersion{}
+		}
+		grants := grantsByID[res.ID]
+		if grants == nil {
+			grants = []CredentialGrant{}
+		}
+		detailed = append(detailed, credentialManagedListEntry{
+			CredentialResource: res,
+			Versions:           vers,
+			Grants:             grants,
+		})
+	}
+	writeJSONHTTP(w, map[string]any{"view": "managed", "credentials": detailed})
 }
 
 func (h *GatewayHub) canRotateCredential(actorID string, resource CredentialResource) bool {

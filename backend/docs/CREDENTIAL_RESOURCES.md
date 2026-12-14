@@ -67,8 +67,7 @@ doops credential list --target <target> --view managed
 
 ## Web 控制台管理
 
-凭据页面的 `我管理的` 视图使用 `credential list --view managed` 的资源元数据，并行读取
-`GET /v1/credentials/<id>/versions` 和 `GET /v1/credentials/<id>/grants`。页面提供按凭据类型筛选（全部 / 模型服务 / 镜像仓库 / 通用密钥 / Helm 仓库 / Git 令牌 / TLS 证书）与多关键词全文检索（支持按凭据名称、备注、目标、类型与关联机器名/IP 过滤），并支持在创建凭据（`POST /v1/credentials`）或列表/详情页（`PATCH /v1/credentials/<id>`，沿用 owner/平台管理员权限并强制落盘 `credential:metadata` 审计）维护单行非敏感备注。列表对已正常生效的凭据保持精简展示，仅在待录入、待绑定、待验证或待激活等未完成阶段提示下一步动作；完整版本历史、内容摘要（digest）与安全轮换版本切换收敛在「详情」对话框内，不会从本地状态、更新时间或 resource ID 推断版本。写入新版本默认提供按 6 类凭据定制的结构化表单（如 `modelProvider` 预设服务商、模型名、API Key 掩码与可选 Base URL，提交前按 Gateway 契约校验并拒绝 `{env:...}` 等间接引用），同时保留「切换到高级 JSON」入口；页面在提交完成或关闭对话框时立即清空所有敏感输入状态，不会缓存、回显或把 payload 放入任务上下文。
+凭据页面的 `我管理的` 视图默认一次调用 `GET /v1/credentials?view=managed&include_details=1` 批量获取已授权凭据的元数据、版本列表与目标绑定（后端仅返回非敏感元信息，并在 MongoDB 投影阶段排除密文字段；对接旧版 Gateway 时前端自动先渲染列表再按需降级补拉 `GET /v1/credentials/<id>/versions` 和 `GET /v1/credentials/<id>/grants`）。页面提供按凭据类型筛选（全部 / 模型服务 / 镜像仓库 / 通用密钥 / Helm 仓库 / Git 令牌 / TLS 证书）与多关键词全文检索（支持按凭据名称、备注、目标、类型与关联机器名/IP 过滤），并支持在创建凭据（`POST /v1/credentials`）或列表/详情页（`PATCH /v1/credentials/<id>`，沿用 owner/平台管理员权限并强制落盘 `credential:metadata` 审计）维护单行非敏感备注。列表对已正常生效的凭据保持精简展示，仅在待录入、待绑定、待验证或待激活等未完成阶段提示下一步动作；完整版本历史、内容摘要（digest）与安全轮换版本切换收敛在「详情」对话框内，不会从本地状态、更新时间或 resource ID 推断版本。写入新版本默认提供按 6 类凭据定制的结构化表单（如 `modelProvider` 预设服务商、模型名、API Key 掩码与可选 Base URL，提交前按 Gateway 契约校验并拒绝 `{env:...}` 等间接引用），同时保留「切换到高级 JSON」入口；页面在提交完成或关闭对话框时立即清空所有敏感输入状态，不会缓存、回显或把 payload 放入任务上下文。
 
 切换到 `当前目标可用` 后，页面使用该 target 返回的实际 binding 元数据展示可用状态。对
 active target binding 的 staged version 执行验证时，页面提交 target/use 和物化 namespace；

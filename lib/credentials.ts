@@ -75,6 +75,7 @@ export interface CredentialResource {
   created_at?: string
   updated_at?: string
   bindings?: CredentialBinding[]
+  versions?: CredentialVersion[]
 }
 
 function headers(s: Session): HeadersInit {
@@ -285,6 +286,7 @@ export async function listCredentials(
   target: Target | undefined,
   view: "target" | "managed",
   signal?: AbortSignal,
+  options?: { includeDetails?: boolean },
 ): Promise<CredentialResource[]> {
   if (s.demo) {
     const managed: CredentialResource[] = [
@@ -345,11 +347,16 @@ export async function listCredentials(
     if (!target) throw new Error("请选择目标 Agent")
     qs.set("cluster", target.cluster)
     qs.set("instance", target.instance)
+  } else if (options?.includeDetails) {
+    qs.set("include_details", "1")
   }
-  const response = await request<{ credentials: Array<CredentialResource & { grants?: CredentialBinding[] }> }>(s, `?${qs}`, { signal })
-  return (response.credentials || []).map(({ grants, ...credential }) => ({
+  const response = await request<{
+    credentials: Array<CredentialResource & { grants?: CredentialBinding[]; versions?: CredentialVersion[] }>
+  }>(s, `?${qs}`, { signal })
+  return (response.credentials || []).map(({ grants, versions, ...credential }) => ({
     ...credential,
-    ...(grants ? { bindings: grants } : {}),
+    ...(Array.isArray(grants) ? { bindings: grants } : {}),
+    ...(Array.isArray(versions) ? { versions } : {}),
   }))
 }
 

@@ -1815,7 +1815,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
         />
       ) : isCredentialsView ? (
         <CredentialPanel
-          key={`credentials-${consoleScopeKey(session)}-${selected?.key ?? "none"}`}
+          key={`credentials-${consoleScopeKey(session)}`}
           session={session}
           target={selected ?? undefined}
           isAdmin={isAdmin}
