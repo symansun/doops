@@ -6,6 +6,13 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.208] — 2026-12-14
+
+### Fixed
+
+- **对齐 `TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver` 内置 Skill 数量断言至收敛后的 5 个核心内置包**：
+  - 修复 `v0.3.206` 内置 Skill 收敛（14 → 5）后遗留的旧数量基线测试断言（`>= 8` → `5`），打通全量 Go / MongoDB / Web / Skill 实跑发布门禁。
+
 ## [0.3.207] — 2026-12-14
 
 ### Changed
