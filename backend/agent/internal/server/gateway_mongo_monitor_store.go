@@ -1303,7 +1303,135 @@ func (s *MongoGatewayStore) GetMonitorRunDetail(ctx context.Context, auth TokenA
 	if !isAdmin && len(items) > 0 {
 		run = projectMonitorRunForVisibleItems(run, items)
 	}
+	attachMongoMonitorRunItemDiffs(ctx, s, run, items)
 	return run, items, nil
+}
+
+// attachMongoMonitorRunItemDiffs populates item.Diff by comparing each item
+// against the previous terminal run of the same (cluster, instance, strategy)
+// series in (run.started_at_ms DESC, item.id DESC) order.
+func attachMongoMonitorRunItemDiffs(ctx context.Context, s *MongoGatewayStore, run monitorRunRecord, items []monitorRunItemRecord) {
+	if s == nil || s.database == nil || run.StartedAtMs <= 0 || len(items) == 0 {
+		return
+	}
+	for i := range items {
+		items[i].Diff = buildMongoMonitorRunItemDiff(ctx, s, run, items[i])
+	}
+}
+
+func buildMongoMonitorRunItemDiff(ctx context.Context, s *MongoGatewayStore, run monitorRunRecord, item monitorRunItemRecord) *monitorRunDiff {
+	if run.StartedAtMs <= 0 || item.Evidence["repository_version"] != nil {
+		return nil
+	}
+	runsCol := s.Collection("runs")
+	itemCursor, err := runsCol.Find(
+		ctx,
+		bson.D{
+			{Key: "kind", Value: "monitor_run_item"},
+			{Key: "item.cluster", Value: item.Cluster},
+			{Key: "item.instance", Value: item.Instance},
+			{Key: "item.strategy", Value: item.Strategy},
+			{Key: "item.run_id", Value: bson.D{{Key: "$ne", Value: run.ID}}},
+		},
+		options.Find().SetSort(bson.D{{Key: "item.id", Value: -1}}),
+	)
+	if err != nil {
+		return nil
+	}
+	candidates := make([]monitorRunItemRecord, 0)
+	runIDSet := make(map[string]struct{})
+	runIDs := make(bson.A, 0)
+	for itemCursor.Next(ctx) {
+		var doc mongoRunsAggregateDoc
+		if err := itemCursor.Decode(&doc); err != nil {
+			_ = itemCursor.Close(ctx)
+			return nil
+		}
+		rec := monitorRunItemFromMongo(doc.Item)
+		candidates = append(candidates, rec)
+		if rec.RunID != "" {
+			if _, seen := runIDSet[rec.RunID]; !seen {
+				runIDSet[rec.RunID] = struct{}{}
+				runIDs = append(runIDs, rec.RunID)
+			}
+		}
+	}
+	_ = itemCursor.Close(ctx)
+	if len(runIDs) == 0 {
+		return nil
+	}
+
+	runCursor, err := runsCol.Find(
+		ctx,
+		bson.D{
+			{Key: "kind", Value: "monitor_run"},
+			{Key: "run.id", Value: bson.D{{Key: "$in", Value: runIDs}}},
+			{Key: "run.status", Value: bson.D{{Key: "$nin", Value: bson.A{"", "running"}}}},
+			{Key: "run.started_at_ms", Value: bson.D{{Key: "$lt", Value: run.StartedAtMs}}},
+		},
+		options.Find().SetSort(bson.D{{Key: "run.started_at_ms", Value: -1}}),
+	)
+	if err != nil {
+		return nil
+	}
+	var topStart int64
+	topRuns := make(map[string]monitorRunRecord)
+	for runCursor.Next(ctx) {
+		var doc mongoRunsAggregateDoc
+		if err := runCursor.Decode(&doc); err != nil {
+			_ = runCursor.Close(ctx)
+			return nil
+		}
+		if len(topRuns) == 0 {
+			topStart = doc.Run.StartedAtMs
+		} else if doc.Run.StartedAtMs < topStart {
+			break
+		}
+		topRuns[doc.Run.ID] = doc.Run
+	}
+	_ = runCursor.Close(ctx)
+	if len(topRuns) == 0 {
+		return nil
+	}
+
+	var (
+		prevItem monitorRunItemRecord
+		prevRun  monitorRunRecord
+		found    bool
+	)
+	// candidates are already sorted by item.id DESC.
+	for _, cand := range candidates {
+		if r, ok := topRuns[cand.RunID]; ok {
+			prevItem = cand
+			prevRun = r
+			found = true
+			break
+		}
+	}
+	if !found {
+		return nil
+	}
+
+	byRun := map[string][]monitorRunItemRecord{prevItem.RunID: {prevItem}}
+	if err := attachMongoArtifactChunks(ctx, s, byRun); err == nil && len(byRun[prevItem.RunID]) == 1 {
+		prevItem = byRun[prevItem.RunID][0]
+	}
+
+	diff := &monitorRunDiff{
+		PreviousRunID:  prevRun.ID,
+		PreviousAtMs:   prevRun.StartedAtMs,
+		PreviousStatus: prevRun.Status,
+		StatusChanged:  run.Status != "" && prevRun.Status != run.Status,
+		MetricDeltas:   []monitorMetricDelta{},
+		AddedChecks:    []api.MonitorInspectCheck{},
+		ResolvedChecks: []api.MonitorInspectCheck{},
+		ChangedChecks:  []monitorRunCheckChange{},
+	}
+	prevPoints, _ := extractMonitorArtifactMetrics(prevItem.ArtifactJSON, prevRun.Status)
+	currPoints, _ := extractMonitorArtifactMetrics(item.ArtifactJSON, item.Status)
+	diff.MetricDeltas = buildMonitorMetricDeltas(prevPoints, currPoints)
+	diff.AddedChecks, diff.ResolvedChecks, diff.ChangedChecks = buildMonitorCheckDiff(prevItem.Checks, item.Checks)
+	return diff
 }
 
 // ListInspectionMetricSeries returns time-series points grouped by metric_key

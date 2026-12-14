@@ -291,9 +291,6 @@ func (s *MongoGatewayStore) verifyMongoTokenHash(ctx context.Context, token, tok
 }
 
 func (s *MongoGatewayStore) VerifyUserToken(token string) (TokenAuth, error) {
-	if s == nil || s.database == nil {
-		return TokenAuth{}, errors.New("gateway_mongodb_store_uninitialized")
-	}
 	token = strings.TrimSpace(token)
 	if token == "" {
 		return TokenAuth{}, authFailure(AuthFailureMissing)
@@ -301,6 +298,9 @@ func (s *MongoGatewayStore) VerifyUserToken(token string) (TokenAuth, error) {
 	tokenID := tokenIDFromPlaintext(token)
 	if tokenID == "" {
 		return TokenAuth{}, authFailure(AuthFailureInvalid)
+	}
+	if s == nil || s.database == nil {
+		return TokenAuth{}, errors.New("gateway_mongodb_store_uninitialized")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

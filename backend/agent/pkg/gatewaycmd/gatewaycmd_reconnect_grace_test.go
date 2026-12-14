@@ -3,7 +3,6 @@ package gatewaycmd
 import (
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -16,13 +15,9 @@ import (
 // Agent that registers after a fixed delay must succeed only when the
 // configured grace covers that delay.
 func TestGatewayServeTargetReconnectGraceFlag(t *testing.T) {
-	root := t.TempDir()
-	dbPath := filepath.Join(root, "gateway.db")
-	store, err := server.OpenGatewayStore(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	user, err := store.CreateUser("grace-flag")
+	env := newGatewayCmdMongoEnv(t)
+	store := env.openStore(t)
+	user, err := store.CreateUserWithPassword(server.CreateUserRequest{Name: "grace-flag"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +28,7 @@ func TestGatewayServeTargetReconnectGraceFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Close(); err != nil {
+	if err := store.CloseStore(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -46,8 +41,8 @@ func TestGatewayServeTargetReconnectGraceFlag(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			port := freeGatewayLockTestPort(t)
-			child := startGatewayLockHelper(t,
-				append(gatewayServeTestArgs(dbPath, port), "-target-reconnect-grace", tc.grace, "-allow-open-agent-registration")...)
+			child := startGatewayLockHelper(t, env,
+				append(gatewayServeTestArgs(port), "-target-reconnect-grace", tc.grace, "-allow-open-agent-registration")...)
 			waitGatewayLockTestHealth(t, child, port)
 
 			conn, _, err := websocket.DefaultDialer.Dial(

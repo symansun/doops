@@ -12,6 +12,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/user/doops/agent/api"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 const credentialTargetPermissionCanary = "postgres://app:synthetic-target-permission-payload@db.invalid/app"
@@ -302,7 +303,13 @@ func TestTargetCredentialPromptRejectsUnauthorizedUse(t *testing.T) {
 					t.Fatal(err)
 				}
 				if scenario == "no_grant" {
-					if _, err := f.store.db.Exec("DELETE FROM grants WHERE user_id = ?", auth.UserID); err != nil {
+					ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+					_, err = f.store.Collection("targets").DeleteMany(ctx, bson.D{
+						{Key: "kind", Value: "grant"},
+						{Key: "grant.user_id", Value: auth.UserID},
+					})
+					cancel()
+					if err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -316,10 +323,26 @@ func TestTargetCredentialPromptRejectsUnauthorizedUse(t *testing.T) {
 				wantError, wantStatus := "credential_grant_denied", "blocked"
 				switch scenario {
 				case "no_active_version":
-					_, err = f.store.db.Exec("UPDATE credential_versions SET state = ? WHERE id = ?", CredentialVersionStaged, version.ID)
+					ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+					_, err = f.store.Collection("credentials").UpdateOne(ctx, bson.D{
+						{Key: "kind", Value: "credential_version"},
+						{Key: "version.id", Value: version.ID},
+					}, bson.D{{Key: "$set", Value: bson.D{
+						{Key: "status", Value: string(CredentialVersionStaged)},
+						{Key: "version.state", Value: string(CredentialVersionStaged)},
+					}}})
+					cancel()
 					wantError = "credential_version_not_found"
 				case "revoked_version":
-					_, err = f.store.db.Exec("UPDATE credential_versions SET state = ? WHERE id = ?", CredentialVersionRevoked, version.ID)
+					ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+					_, err = f.store.Collection("credentials").UpdateOne(ctx, bson.D{
+						{Key: "kind", Value: "credential_version"},
+						{Key: "version.id", Value: version.ID},
+					}, bson.D{{Key: "$set", Value: bson.D{
+						{Key: "status", Value: string(CredentialVersionRevoked)},
+						{Key: "version.state", Value: string(CredentialVersionRevoked)},
+					}}})
+					cancel()
 					wantError = "credential_version_not_found"
 				case "revoked_grant":
 					body, marshalErr := json.Marshal(map[string]string{"grant_id": grant.ID})
@@ -450,7 +473,15 @@ func TestTargetCredentialPromptRechecksQueuedAuthority(t *testing.T) {
 						}
 					}
 				case "revoked_version":
-					_, err = f.store.db.Exec("UPDATE credential_versions SET state = ? WHERE id = ?", CredentialVersionRevoked, version.ID)
+					ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+					_, err = f.store.Collection("credentials").UpdateOne(ctx, bson.D{
+						{Key: "kind", Value: "credential_version"},
+						{Key: "version.id", Value: version.ID},
+					}, bson.D{{Key: "$set", Value: bson.D{
+						{Key: "status", Value: string(CredentialVersionRevoked)},
+						{Key: "version.state", Value: string(CredentialVersionRevoked)},
+					}}})
+					cancel()
 				}
 				if err != nil {
 					t.Fatal(err)

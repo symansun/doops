@@ -2,14 +2,17 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 // Synthetic canaries only. Neither may ever appear in an error, an HTTP body
@@ -25,7 +28,7 @@ func syntheticMasterKey(seed byte) string {
 	return strings.Repeat(string(rune('a'+seed)), secretKeyTestKeyLength)
 }
 
-func markSecretKeyVerified(t *testing.T, store *GatewayStore) {
+func markSecretKeyVerified(t *testing.T, store *testMongoStore) {
 	t.Helper()
 	state, err := store.VerifySecretKey()
 	if err != nil || state != GatewaySecretKeyReady {
@@ -33,18 +36,22 @@ func markSecretKeyVerified(t *testing.T, store *GatewayStore) {
 	}
 }
 
-func secretKeyMarkerCount(t *testing.T, store *GatewayStore) int {
+func secretKeyMarkerCount(t *testing.T, store *testMongoStore) int {
 	t.Helper()
-	var count int
-	if err := store.db.QueryRow(`SELECT COUNT(*) FROM gateway_secret_key_check`).Scan(&count); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	count, err := store.Collection(gatewayMongoSchemaCollection).CountDocuments(ctx, bson.D{
+		{Key: "_id", Value: gatewayMongoSecretKeyMarkerID},
+	})
+	if err != nil {
 		t.Fatalf("count key marker: %v", err)
 	}
-	return count
+	return int(count)
 }
 
 // putSyntheticCredential writes one ordinary encrypted credential version and
 // returns its resource.
-func putSyntheticCredential(t *testing.T, store *GatewayStore) CredentialResource {
+func putSyntheticCredential(t *testing.T, store *testMongoStore) CredentialResource {
 	t.Helper()
 	owner := createCredentialTestUser(t, store, "key-check-owner")
 	resource, err := store.CreateCredential(CredentialCreateRequest{
@@ -100,10 +107,17 @@ func TestSecretKeyEmptyDatabaseStartup(t *testing.T) {
 		if got := secretKeyMarkerCount(t, store); got != 1 {
 			t.Fatalf("marker rows = %d, want 1", got)
 		}
-		var stored string
-		if err := store.db.QueryRow(`SELECT key_mac FROM gateway_secret_key_check WHERE singleton=1`).Scan(&stored); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		var markerDoc struct {
+			KeyMAC string `bson:"key_mac"`
+		}
+		if err := store.Collection(gatewayMongoSchemaCollection).FindOne(ctx, bson.D{
+			{Key: "_id", Value: gatewayMongoSecretKeyMarkerID},
+		}).Decode(&markerDoc); err != nil {
 			t.Fatalf("read marker: %v", err)
 		}
+		stored := markerDoc.KeyMAC
 		if stored == "" || strings.Contains(stored, key) || strings.Contains(stored, secretKeyCanary) {
 			t.Fatal("marker stores key material instead of a MAC")
 		}
@@ -140,7 +154,11 @@ func TestSecretKeyMarkerMatchMismatchAndMissing(t *testing.T) {
 	}
 
 	t.Setenv("DOOPS_GATEWAY_SECRET_KEY", key)
-	if _, err := store.db.Exec(`DELETE FROM gateway_secret_key_check`); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, err := store.Collection(gatewayMongoSchemaCollection).DeleteMany(ctx, bson.D{
+		{Key: "_id", Value: gatewayMongoSecretKeyMarkerID},
+	}); err != nil {
 		t.Fatalf("drop marker: %v", err)
 	}
 	// Marker missing: the stored ciphertext must prove the key before it is re-recorded.
@@ -153,15 +171,15 @@ func TestSecretKeyMarkerMatchMismatchAndMissing(t *testing.T) {
 func TestSecretKeyUpgradeWithoutMarker(t *testing.T) {
 	writeKey := syntheticMasterKey(3)
 	t.Setenv("DOOPS_GATEWAY_SECRET_KEY", writeKey)
-	databasePath := filepath.Join(t.TempDir(), "gateway.db")
-	store, err := OpenGatewayStore(databasePath)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStoreDedicated(t, "", t.TempDir(), true)
 	putSyntheticCredential(t, store)
-	// Simulate a database written before the key check existed.
-	if _, err := store.db.Exec(`DROP TABLE gateway_secret_key_check`); err != nil {
-		t.Fatalf("drop marker table: %v", err)
+	// Simulate a database written before the key check marker existed.
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, err := store.Collection(gatewayMongoSchemaCollection).DeleteMany(ctx, bson.D{
+		{Key: "_id", Value: gatewayMongoSecretKeyMarkerID},
+	}); err != nil {
+		t.Fatalf("delete marker: %v", err)
 	}
 	if err := store.Close(); err != nil {
 		t.Fatalf("close store: %v", err)
@@ -169,10 +187,7 @@ func TestSecretKeyUpgradeWithoutMarker(t *testing.T) {
 
 	t.Run("wrong key refuses and writes nothing", func(t *testing.T) {
 		t.Setenv("DOOPS_GATEWAY_SECRET_KEY", wrongSecretKeyCanary)
-		reopened, err := OpenGatewayStore(databasePath)
-		if err != nil {
-			t.Fatalf("reopen store: %v", err)
-		}
+		reopened := reopenTestGatewayStore(t, store, true)
 		defer reopened.Close()
 		if _, err := reopened.VerifySecretKey(); !errors.Is(err, ErrSecretKeyMismatch) {
 			t.Fatalf("wrong key upgrade error = %v, want ErrSecretKeyMismatch", err)
@@ -184,10 +199,7 @@ func TestSecretKeyUpgradeWithoutMarker(t *testing.T) {
 
 	t.Run("missing key refuses", func(t *testing.T) {
 		t.Setenv("DOOPS_GATEWAY_SECRET_KEY", "")
-		reopened, err := OpenGatewayStore(databasePath)
-		if err != nil {
-			t.Fatalf("reopen store: %v", err)
-		}
+		reopened := reopenTestGatewayStore(t, store, true)
 		defer reopened.Close()
 		if _, err := reopened.VerifySecretKey(); !errors.Is(err, ErrSecretKeyUnavailable) {
 			t.Fatalf("missing key upgrade error = %v, want ErrSecretKeyUnavailable", err)
@@ -199,88 +211,22 @@ func TestSecretKeyUpgradeWithoutMarker(t *testing.T) {
 
 	t.Run("original key records the marker", func(t *testing.T) {
 		t.Setenv("DOOPS_GATEWAY_SECRET_KEY", writeKey)
-		reopened, err := OpenGatewayStore(databasePath)
-		if err != nil {
-			t.Fatalf("reopen store: %v", err)
-		}
+		reopened := reopenTestGatewayStore(t, store, true)
 		defer reopened.Close()
 		markSecretKeyVerified(t, reopened)
 		if got := secretKeyMarkerCount(t, reopened); got != 1 {
 			t.Fatalf("marker rows after upgrade = %d, want 1", got)
 		}
-		var count int
-		if err := reopened.db.QueryRow(`SELECT COUNT(*) FROM credential_versions WHERE payload_ciphertext <> ''`).Scan(&count); err != nil || count != 1 {
+		countCtx, countCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer countCancel()
+		count, err := reopened.Collection("credentials").CountDocuments(countCtx, bson.D{
+			{Key: "kind", Value: "credential_version"},
+			{Key: "version.payload_ciphertext", Value: bson.D{{Key: "$ne", Value: ""}}},
+		})
+		if err != nil || count != 1 {
 			t.Fatalf("upgrade changed stored versions: %d, %v", count, err)
 		}
 	})
-}
-
-func TestSecretKeyMachineLoginOnlyUpgrade(t *testing.T) {
-	for _, scenario := range []struct {
-		name string
-		key  string
-		want error
-	}{
-		{name: "wrong key", key: wrongSecretKeyCanary, want: ErrSecretKeyMismatch},
-		{name: "missing key", key: "", want: ErrSecretKeyUnavailable},
-		{name: "original key", key: syntheticMasterKey(4)},
-	} {
-		t.Run(scenario.name, func(t *testing.T) {
-			t.Setenv("DOOPS_GATEWAY_SECRET_KEY", syntheticMasterKey(4))
-			databasePath := filepath.Join(t.TempDir(), "gateway.db")
-			store, err := OpenGatewayStore(databasePath)
-			if err != nil {
-				t.Fatalf("open store: %v", err)
-			}
-			// Only the machine-login vault holds ciphertext; it carries its own
-			// key marker, and the gateway marker is simulated as absent.
-			if _, err := store.db.Exec(`CREATE TABLE IF NOT EXISTS inventory_machine_login_key (
-    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    key_mac TEXT NOT NULL
-) STRICT`); err != nil {
-				t.Fatalf("create vault key table: %v", err)
-			}
-			vaultKey, err := store.machineLoginMAC("vault-key", "v1")
-			if err != nil {
-				t.Fatalf("vault key MAC: %v", err)
-			}
-			if _, err := store.db.Exec(`INSERT INTO inventory_machine_login_key(singleton,key_mac) VALUES(1,?)`, vaultKey); err != nil {
-				t.Fatalf("initialize vault key: %v", err)
-			}
-			owner := createCredentialTestUser(t, store, "owner")
-			if _, err := store.db.Exec(`INSERT INTO credentials(id,name,scope,owner_id,type,state,created_by,created_at,updated_at)
- VALUES('cred_vault','cred_vault','machine_login',?, 'opaque','active',?,?,'2026-01-01T00:00:00Z')`, owner.ID, owner.ID, "2026-01-01T00:00:00Z"); err != nil {
-				t.Fatalf("insert vault credential: %v", err)
-			}
-			if _, err := store.db.Exec(`INSERT INTO credential_versions(id,credential_id,payload_ciphertext,payload_digest,state,created_by,created_at,promoted_at)
- VALUES('credver_vault','cred_vault','v2:opaque-account-bound','digest','active',?,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')`, owner.ID); err != nil {
-				t.Fatalf("insert vault version: %v", err)
-			}
-			if _, err := store.db.Exec(`DROP TABLE gateway_secret_key_check`); err != nil {
-				t.Fatalf("drop marker table: %v", err)
-			}
-			if err := store.Close(); err != nil {
-				t.Fatalf("close store: %v", err)
-			}
-
-			t.Setenv("DOOPS_GATEWAY_SECRET_KEY", scenario.key)
-			reopened, err := OpenGatewayStore(databasePath)
-			if err != nil {
-				t.Fatalf("reopen store: %v", err)
-			}
-			defer reopened.Close()
-			if _, err := reopened.VerifySecretKey(); !errors.Is(err, scenario.want) {
-				t.Fatalf("machine-login-only upgrade error = %v, want %v", err, scenario.want)
-			}
-			wantMarkers := 0
-			if scenario.want == nil {
-				wantMarkers = 1
-			}
-			if got := secretKeyMarkerCount(t, reopened); got != wantMarkers {
-				t.Fatalf("machine-login-only marker rows = %d, want %d", got, wantMarkers)
-			}
-		})
-	}
 }
 
 func TestSecretKeyTamperedCiphertext(t *testing.T) {
@@ -290,17 +236,28 @@ func TestSecretKeyTamperedCiphertext(t *testing.T) {
 	resource := putSyntheticCredential(t, store)
 	markSecretKeyVerified(t, store)
 
-	var ciphertext string
-	if err := store.db.QueryRow(`SELECT payload_ciphertext FROM credential_versions WHERE credential_id=?`, resource.ID).Scan(&ciphertext); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var verDoc mongoCredentialAggregateDoc
+	if err := store.Collection("credentials").FindOne(ctx, bson.D{
+		{Key: "kind", Value: "credential_version"},
+		{Key: "version.credential_id", Value: resource.ID},
+	}).Decode(&verDoc); err != nil {
 		t.Fatalf("read ciphertext: %v", err)
 	}
+	ciphertext := verDoc.Version.PayloadCiphertext
 	raw, err := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(ciphertext, "v2:"))
 	if err != nil {
 		t.Fatalf("decode ciphertext: %v", err)
 	}
 	raw[len(raw)/2] ^= 0x01
 	tampered := "v2:" + base64.RawStdEncoding.EncodeToString(raw)
-	if _, err := store.db.Exec(`UPDATE credential_versions SET payload_ciphertext=? WHERE credential_id=?`, tampered, resource.ID); err != nil {
+	if _, err := store.Collection("credentials").UpdateOne(ctx, bson.D{
+		{Key: "kind", Value: "credential_version"},
+		{Key: "version.credential_id", Value: resource.ID},
+	}, bson.D{{Key: "$set", Value: bson.D{
+		{Key: "version.payload_ciphertext", Value: tampered},
+	}}}); err != nil {
 		t.Fatalf("tamper ciphertext: %v", err)
 	}
 	// The marker still matches, so startup stays up; the affected row fails closed.

@@ -6,8 +6,6 @@ package server
 // trends and run-to-run diffs stay cheap to query.
 
 import (
-	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -485,77 +483,9 @@ func monitorMetricClampText(s string, limit int) string {
 // row plus one per bridged snapshot), because the run's metrics_written counter
 // promises "how many metrics this run wrote" and Skill-driven runs write their
 // metrics here, not through the legacy strategy snapshots.
-func persistInspectionMetricExtractions(ctx context.Context, tx *sql.Tx, run monitorRunRecord, items []monitorRunItemRecord, extractions []monitorMetricExtraction, snapshots []monitorResourceSnapshot, snapshotStore monitorSnapshotStore) (int, error) {
-	if len(items) != len(extractions) {
-		return 0, nil
-	}
-	written := 0
-	var hasMetricTable bool
-	if err := tx.QueryRowContext(ctx, gatewayTableExistsSQL(), "inspection_metric_points").Scan(&hasMetricTable); err != nil {
-		return 0, err
-	}
-	if !hasMetricTable {
-		return 0, nil
-	}
-	providedSnapshotTargets := make(map[string]bool, len(snapshots))
-	for _, snap := range snapshots {
-		providedSnapshotTargets[tunnelKey(snap.Cluster, snap.Instance)] = true
-	}
-	for i, item := range items {
-		extraction := extractions[i]
-		if len(extraction.Points) == 0 {
-			continue
-		}
-		const metricInsertBatchSize = 200
-		const metricTuple = "(?,?,?,?,?,?,?,?,?,?,?)"
-		for start := 0; start < len(extraction.Points); start += metricInsertBatchSize {
-			end := start + metricInsertBatchSize
-			if end > len(extraction.Points) {
-				end = len(extraction.Points)
-			}
-			chunk := extraction.Points[start:end]
-			var q strings.Builder
-			q.Grow(180 + len(chunk)*(len(metricTuple)+1))
-			q.WriteString(`INSERT INTO inspection_metric_points(
-				collected_at_ms, run_id, schedule_id, cluster, instance, skill_slug,
-				metric_key, metric_label, value, unit, status
-			) VALUES `)
-			args := make([]any, 0, len(chunk)*11)
-			for idx, point := range chunk {
-				if idx > 0 {
-					q.WriteByte(',')
-				}
-				q.WriteString(metricTuple)
-				args = append(args,
-					extraction.CollectedAtMs, run.ID, run.ScheduleID, item.Cluster, item.Instance, extraction.SkillSlug,
-					point.Key, point.Label, point.Value, point.Unit, point.Status,
-				)
-			}
-			if _, err := tx.ExecContext(ctx, q.String(), args...); err != nil {
-				return 0, err
-			}
-			written += len(chunk)
-		}
-		if providedSnapshotTargets[tunnelKey(item.Cluster, item.Instance)] {
-			// The strategy already produced a richer snapshot for this target;
-			// bridging again would duplicate the same point.
-			continue
-		}
-		if err := bridgeInspectionMetricSnapshot(ctx, tx, run, item, extraction, snapshotStore); err != nil {
-			return 0, err
-		}
-		written++
-	}
-	return written, nil
-}
 
-func bridgeInspectionMetricSnapshot(ctx context.Context, tx *sql.Tx, run monitorRunRecord, item monitorRunItemRecord, extraction monitorMetricExtraction, snapshotStore monitorSnapshotStore) error {
-	snap, ok := buildInspectionMetricSnapshot(run, item, extraction)
-	if !ok {
-		return nil
-	}
-	return snapshotStore.InsertResourceSnapshot(ctx, tx, run.ID, snap)
-}
+// The strategy already produced a richer snapshot for this target;
+// bridging again would duplicate the same point.
 
 func buildInspectionMetricSnapshot(run monitorRunRecord, item monitorRunItemRecord, extraction monitorMetricExtraction) (monitorResourceSnapshot, bool) {
 	snap := monitorResourceSnapshot{
@@ -645,49 +575,6 @@ func buildInspectionMetricSnapshot(run monitorRunRecord, item monitorRunItemReco
 // monitorMetricSeriesMaxBucketsPerKey time buckets, keeping each bucket's
 // minimum and maximum so spikes cannot be hidden. Full raw points stay in
 // inspection_metric_points and the run artifact.
-func (s *GatewayStore) ListInspectionMetricSeries(ctx context.Context, cluster, instance, skill string, fromMs, toMs int64) ([]monitorMetricSeries, error) {
-	rows, err := s.readDB().QueryContext(ctx, `SELECT metric_key, metric_label, unit, collected_at_ms, value, status, run_id
-		FROM inspection_metric_points
-		WHERE skill_slug=? AND cluster=? AND instance=? AND collected_at_ms>=? AND collected_at_ms<=?
-		ORDER BY collected_at_ms ASC, id ASC`,
-		skill, cluster, instance, fromMs, toMs,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	byKey := make(map[string]*monitorMetricSeries)
-	for rows.Next() {
-		var key, label, unit, status, runID string
-		var atMs int64
-		var value float64
-		if err := rows.Scan(&key, &label, &unit, &atMs, &value, &status, &runID); err != nil {
-			return nil, err
-		}
-		series, ok := byKey[key]
-		if !ok {
-			series = &monitorMetricSeries{Key: key}
-			byKey[key] = series
-		}
-		if series.Label == "" && label != "" {
-			series.Label = label
-		}
-		if series.Unit == "" && unit != "" {
-			series.Unit = unit
-		}
-		series.Points = append(series.Points, monitorMetricSeriesPoint{AtMs: atMs, Value: value, Status: status, RunID: runID})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	out := make([]monitorMetricSeries, 0, len(byKey))
-	for _, series := range byKey {
-		downsampleMonitorMetricSeries(series, fromMs, toMs)
-		out = append(out, *series)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
-	return out, nil
-}
 
 // downsampleMonitorMetricSeries reduces one key to per-bucket min/max points.
 // Points must arrive oldest-first. Every bucket contributes its minimum and,
@@ -753,135 +640,10 @@ func downsampleMonitorMetricSeries(series *monitorMetricSeries, fromMs, toMs int
 // (cluster, instance, skill_slug, metric_key) across authorized targets for the
 // requested skills and metric keys. Delegates to per-pair queries so a
 // high-frequency skill can never starve low-frequency plugins.
-func (s *GatewayStore) ListLatestInspectionMetrics(
-	ctx context.Context,
-	skills []string,
-	keys []string,
-	allowTarget func(cluster, instance string) bool,
-) ([]monitorLatestMetricItem, error) {
-	if len(skills) == 0 || len(keys) == 0 {
-		return []monitorLatestMetricItem{}, nil
-	}
-	pairs := make([]monitorLatestMetricPair, 0, len(skills)*len(keys))
-	for _, sk := range skills {
-		for _, k := range keys {
-			pairs = append(pairs, monitorLatestMetricPair{Skill: sk, Key: k})
-		}
-	}
-	return s.ListLatestInspectionMetricPairs(ctx, pairs, allowTarget)
-}
 
 // ListLatestInspectionMetricPairs queries each exact (skill_slug, metric_key)
 // pair independently with a per-pair row cap, eliminating cross-skill row
 // starvation while remaining 100% compatible with SQLite and MySQL 5.7/8.0/8.4.
-func (s *GatewayStore) ListLatestInspectionMetricPairs(
-	ctx context.Context,
-	pairs []monitorLatestMetricPair,
-	allowTarget func(cluster, instance string) bool,
-) ([]monitorLatestMetricItem, error) {
-	if len(pairs) == 0 {
-		return []monitorLatestMetricItem{}, nil
-	}
-	type aggBucket struct {
-		item monitorLatestMetricItem
-		sum  float64
-	}
-	out := make([]monitorLatestMetricItem, 0, len(pairs))
-	seenPairs := make(map[string]bool, len(pairs))
-	for _, pair := range pairs {
-		pairKey := pair.Skill + "\x00" + pair.Key
-		if seenPairs[pairKey] {
-			continue
-		}
-		seenPairs[pairKey] = true
-
-		rows, err := s.readDB().QueryContext(ctx,
-			`SELECT metric_label, unit, cluster, instance, collected_at_ms, value, status
-			FROM inspection_metric_points
-			WHERE skill_slug = ? AND metric_key = ?
-			ORDER BY collected_at_ms DESC, id DESC
-			LIMIT ?`,
-			pair.Skill, pair.Key, latestMonitorMetricsRowsPerPair,
-		)
-		if err != nil {
-			return nil, err
-		}
-
-		seenTarget := make(map[string]bool)
-		var b *aggBucket
-		for rows.Next() {
-			var label, unit, cluster, instance, status string
-			var atMs int64
-			var value float64
-			if err := rows.Scan(&label, &unit, &cluster, &instance, &atMs, &value, &status); err != nil {
-				_ = rows.Close()
-				return nil, err
-			}
-			if allowTarget != nil && !allowTarget(cluster, instance) {
-				continue
-			}
-			targetKey := cluster + "\x00" + instance
-			if seenTarget[targetKey] {
-				continue
-			}
-			seenTarget[targetKey] = true
-
-			if b == nil {
-				b = &aggBucket{
-					item: monitorLatestMetricItem{
-						Skill:            pair.Skill,
-						Key:              pair.Key,
-						Label:            label,
-						Unit:             unit,
-						Max:              value,
-						Latest:           value,
-						LatestAtMs:       atMs,
-						Status:           status,
-						ReportingTargets: 1,
-					},
-					sum: value,
-				}
-				continue
-			}
-			b.item.ReportingTargets++
-			b.sum += value
-			if value > b.item.Max {
-				b.item.Max = value
-			}
-			if atMs > b.item.LatestAtMs {
-				b.item.LatestAtMs = atMs
-				b.item.Latest = value
-				if status != "" {
-					b.item.Status = status
-				}
-			}
-			if b.item.Label == "" && label != "" {
-				b.item.Label = label
-			}
-			if b.item.Unit == "" && unit != "" {
-				b.item.Unit = unit
-			}
-		}
-		rowErr := rows.Err()
-		_ = rows.Close()
-		if rowErr != nil {
-			return nil, rowErr
-		}
-		if b != nil {
-			if b.item.ReportingTargets > 0 {
-				b.item.Avg = math.Round((b.sum/float64(b.item.ReportingTargets))*10000) / 10000
-			}
-			out = append(out, b.item)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Skill != out[j].Skill {
-			return out[i].Skill < out[j].Skill
-		}
-		return out[i].Key < out[j].Key
-	})
-	return out, nil
-}
 
 type monitorMetricDelta struct {
 	Key      string   `json:"key"`
@@ -952,68 +714,9 @@ type monitorRunDiffPrevious struct {
 // temp B-tree is built. Keeping the EXISTS-probe-per-run variant instead would
 // have degraded to runs×series index visits whenever recent runs of other
 // targets sit between two runs of this series.
-func (s *GatewayStore) findPreviousMonitorRunItem(ctx context.Context, run monitorRunRecord, item monitorRunItemRecord) (monitorRunDiffPrevious, bool) {
-	var topStart sql.NullInt64
-	if err := s.readDB().QueryRowContext(ctx, monitorRunDiffPrevStartSQL,
-		item.Cluster, item.Instance, item.Strategy, run.ID, run.StartedAtMs,
-	).Scan(&topStart); err != nil || !topStart.Valid {
-		return monitorRunDiffPrevious{}, false
-	}
-	var (
-		prev   monitorRunDiffPrevious
-		itemID int64
-	)
-	prev.AtMs = topStart.Int64
-	if err := s.readDB().QueryRowContext(ctx, monitorRunDiffPrevItemSQL,
-		item.Cluster, item.Instance, item.Strategy, run.ID, prev.AtMs,
-	).Scan(&prev.RunID, &prev.Status, &itemID, &prev.ChecksJSON, &prev.ArtifactDir, &prev.ArtifactJSON); err != nil {
-		return monitorRunDiffPrevious{}, false
-	}
-	return prev, true
-}
 
 // attachMonitorRunItemDiffs fills item.Diff by comparing each item against the
 // previous terminal run of the same (cluster, instance, strategy) series.
-func (s *GatewayStore) attachMonitorRunItemDiffs(ctx context.Context, run monitorRunRecord, items []monitorRunItemRecord) {
-	for i := range items {
-		items[i].Diff = s.buildMonitorRunItemDiff(ctx, run, items[i])
-	}
-}
-
-func (s *GatewayStore) buildMonitorRunItemDiff(ctx context.Context, run monitorRunRecord, item monitorRunItemRecord) *monitorRunDiff {
-	if run.StartedAtMs <= 0 || item.Evidence["repository_version"] != nil {
-		return nil
-	}
-	prev, ok := s.findPreviousMonitorRunItem(ctx, run, item)
-	if !ok {
-		return nil
-	}
-	diff := &monitorRunDiff{
-		PreviousRunID:  prev.RunID,
-		PreviousAtMs:   prev.AtMs,
-		PreviousStatus: prev.Status,
-		StatusChanged:  run.Status != "" && prev.Status != run.Status,
-		MetricDeltas:   []monitorMetricDelta{},
-		AddedChecks:    []api.MonitorInspectCheck{},
-		ResolvedChecks: []api.MonitorInspectCheck{},
-		ChangedChecks:  []monitorRunCheckChange{},
-	}
-
-	prevJSON := []byte(prev.ArtifactJSON)
-	if prev.ArtifactDir != "" {
-		if content, ok := s.readMonitorArtifactFiles(prev.ArtifactDir); ok && len(content.JSON) > 0 {
-			prevJSON = content.JSON
-		}
-	}
-	prevPoints, _ := extractMonitorArtifactMetrics(json.RawMessage(prevJSON), prev.Status)
-	currPoints, _ := extractMonitorArtifactMetrics(item.ArtifactJSON, item.Status)
-	diff.MetricDeltas = buildMonitorMetricDeltas(prevPoints, currPoints)
-
-	prevChecks := []api.MonitorInspectCheck{}
-	_ = json.Unmarshal([]byte(prev.ChecksJSON), &prevChecks)
-	diff.AddedChecks, diff.ResolvedChecks, diff.ChangedChecks = buildMonitorCheckDiff(prevChecks, item.Checks)
-	return diff
-}
 
 func buildMonitorMetricDeltas(previous, current []monitorMetricPoint) []monitorMetricDelta {
 	type pair struct {

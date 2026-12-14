@@ -25,10 +25,7 @@ func TestHubZeroOptionsTakeBudgetsFromTheTable(t *testing.T) {
 		t.Fatalf("load timeouts: %v", err)
 	}
 	withTimeoutField(t, func(d *timeoutDefaults) { *d = loaded })
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	t.Cleanup(func() { store.Close() })
 	hub := NewGatewayHub(store, GatewayHubOptions{})
 	if got := hub.opts.OperationTimeout; got != 7*time.Minute {

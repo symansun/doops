@@ -2,7 +2,7 @@ package server
 
 import (
 	"crypto/sha256"
-	"database/sql"
+
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -13,9 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-
-	"modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
 )
 
 const (
@@ -286,77 +283,7 @@ func inventoryDifference(a, b machineInventoryInput, ignoreEmptyCreatedAt bool) 
 	return ""
 }
 
-func classifyInventoryRows(tx *sql.Tx, rows []inventoryCSVRow) error {
-	first := map[string]int{}
-	conflicts := map[string]string{}
-	for i, row := range rows {
-		id := row.result.AssetID
-		if id == "" {
-			continue
-		}
-		j, ok := first[id]
-		if !ok {
-			first[id] = i
-			continue
-		}
-		field := inventoryDifference(rows[j].machine, row.machine, false)
-		if field != "" {
-			conflicts[id] = field
-		} else if (row.result.Status == "error") != (rows[j].result.Status == "error") {
-			conflicts[id] = "asset_id"
-		}
-	}
-	// A valid physical host in this CSV can satisfy a VM on any earlier line.
-	availableHosts := map[string]bool{}
-	for _, kind := range []string{"physical", "vm"} {
-		for i := range rows {
-			row := &rows[i]
-			m := row.machine
-			result := &row.result
-			if field := conflicts[result.AssetID]; field != "" {
-				result.Status, result.Code, result.Field, result.Message = "error", "batch_asset_conflict", field, "conflicting "+field+" for this asset_id; resolve all rows for this identifier"
-			}
-			if m.Kind != kind || result.Status == "error" {
-				continue
-			}
-			if j := first[m.AssetID]; j != i {
-				if rows[j].result.Status == "error" {
-					result.Status, result.Code, result.Field, result.Message = "error", rows[j].result.Code, rows[j].result.Field, rows[j].result.Message
-				} else {
-					result.Status, result.Code, result.Message = "duplicate", "duplicate_row", "machine metadata matches an earlier row"
-				}
-				continue
-			}
-			existing, err := getInventoryMachine(tx, m.AssetID)
-			switch {
-			case err == nil:
-				if field := inventoryDifference(existing.machineInventoryInput, m, true); field != "" {
-					result.Status, result.Code, result.Field, result.Message = "error", "registered_asset_conflict", field, field+" conflicts with the registered asset; edit it using its current revision"
-				} else {
-					result.Status, result.Code, result.Message = "duplicate", "already_registered", "asset already registered"
-				}
-				continue
-			case !errors.Is(err, sql.ErrNoRows):
-				return err
-			}
-			if m.HostAssetID != "" && !availableHosts[m.HostAssetID] {
-				host, err := getInventoryMachine(tx, m.HostAssetID)
-				if errors.Is(err, sql.ErrNoRows) || (err == nil && host.Kind != "physical") {
-					result.Status, result.Code, result.Message = "error", "invalid_host_asset_id", inventoryHostRequired
-					continue
-				}
-				if err != nil {
-					return err
-				}
-			}
-			result.Status, result.Code, result.Message = "new", "ready_to_import", "ready to import"
-			if kind == "physical" && result.Status != "error" {
-				availableHosts[m.AssetID] = true
-			}
-		}
-	}
-	return nil
-}
+// A valid physical host in this CSV can satisfy a VM on any earlier line.
 
 // All inputs here are fixed-format identifiers or server-generated classifications.
 // Exclude presentation text so rewording a message does not change a preview.
@@ -370,97 +297,4 @@ func inventoryPreviewToken(batchID string, rows []inventoryCSVRow) string {
 	return fmt.Sprintf("%x", digest.Sum(nil))
 }
 
-func importInventoryRows(tx *sql.Tx, rows []inventoryCSVRow) error {
-	failed := map[string]inventoryRowResult{}
-	for _, kind := range []string{"physical", "vm"} {
-		for i := range rows {
-			row := &rows[i]
-			m, result := row.machine, &row.result
-			if m.Kind != kind {
-				continue
-			}
-			if previous, ok := failed[m.AssetID]; ok && result.Status == "duplicate" {
-				result.Status, result.Code, result.Message = "error", previous.Code, previous.Message
-			}
-			if result.Status != "new" {
-				continue
-			}
-			if _, ok := failed[m.HostAssetID]; ok {
-				result.Status, result.Code, result.Message = "error", "invalid_host_asset_id", inventoryHostRequired
-			} else {
-				// A constraint can reject one machine; roll back that row's side effects.
-				if _, err := tx.Exec(`SAVEPOINT inventory_row`); err != nil {
-					return err
-				}
-				err := insertInventoryMachine(tx, m)
-				if err != nil {
-					var dbErr *sqlite.Error
-					if !errors.Is(err, errInventoryInsertSkipped) && (!errors.As(err, &dbErr) || dbErr.Code()&0xff != sqlite3.SQLITE_CONSTRAINT) {
-						return err
-					}
-					if _, err := tx.Exec(`ROLLBACK TO inventory_row`); err != nil {
-						return err
-					}
-					result.Status, result.Code, result.Message = "error", "insert_rejected", "asset_id could not be inserted; check registration constraints"
-				} else {
-					result.Status, result.Code, result.Message = "imported", "asset_imported", "asset registered"
-				}
-				if _, err := tx.Exec(`RELEASE inventory_row`); err != nil {
-					return err
-				}
-			}
-			if result.Status == "error" {
-				failed[m.AssetID] = *result
-			}
-		}
-	}
-	return nil
-}
-
-func (s *GatewayStore) runInventoryBatch(tx *sql.Tx, req machineInventoryRequest, auditID int64) (inventoryBatch, error) {
-	rows, err := parseInventoryCSV(*req.CSV)
-	if err != nil {
-		return inventoryBatch{}, err
-	}
-	confirmation := req.PreviewToken
-	if req.Action == "import" && (confirmation == nil || *confirmation == "") {
-		return inventoryBatch{}, machineBadRequest("preview_token_required", "preview the CSV before confirming the import")
-	}
-	if req.Action == "preview" && confirmation != nil {
-		return inventoryBatch{}, machineBadRequest("invalid_inventory_request", "preview_token is only accepted on import")
-	}
-	if err := classifyInventoryRows(tx, rows); err != nil {
-		return inventoryBatch{}, err
-	}
-	batch := metadataBatch(inventoryBatchContent{BatchID: inventoryBatchID(*req.CSV)})
-	token := inventoryPreviewToken(batch.BatchID, rows)
-	if confirmation == nil {
-		batch.PreviewToken = token
-	} else {
-		if *confirmation != token {
-			return inventoryBatch{}, machineInventoryProblem{http.StatusConflict, "preview_stale", "preview changed; preview the CSV again before confirming"}
-		}
-		if err := importInventoryRows(tx, rows); err != nil {
-			return inventoryBatch{}, err
-		}
-	}
-	batch.Rows = make([]inventoryRowResult, len(rows))
-	for i, row := range rows {
-		batch.Rows[i] = row.result
-	}
-	if confirmation != nil {
-		batch.AttemptID = auditID
-		receipt, err := json.Marshal(batch)
-		if err != nil {
-			return inventoryBatch{}, err
-		}
-		insert, err := tx.Exec(`INSERT INTO inventory_import_attempts(attempt_id,batch_id,receipt) VALUES(?,?,?)`, auditID, batch.BatchID, string(receipt))
-		if err != nil {
-			return inventoryBatch{}, err
-		}
-		if n, err := insert.RowsAffected(); err != nil || n != 1 {
-			return inventoryBatch{}, errors.New("inventory receipt was not inserted")
-		}
-	}
-	return batch, nil
-}
+// A constraint can reject one machine; roll back that row's side effects.

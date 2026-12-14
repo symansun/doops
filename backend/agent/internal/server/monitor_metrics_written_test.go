@@ -8,23 +8,18 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"testing"
 
 	"github.com/user/doops/agent/api"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
-func openWrittenTestStore(t *testing.T) *GatewayStore {
+func openWrittenTestStore(t *testing.T) *testMongoStore {
 	t.Helper()
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open gateway store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	return store
+	return openTestGatewayStore(t)
 }
 
-func writtenTestRun(store *GatewayStore, t *testing.T, runID string) monitorRunRecord {
+func writtenTestRun(store *testMongoStore, t *testing.T, runID string) monitorRunRecord {
 	t.Helper()
 	run := monitorRunRecord{
 		ID:           runID,
@@ -58,13 +53,31 @@ func writtenTestItem(runID string) monitorRunItemRecord {
 	}
 }
 
-func countRunRows(t *testing.T, store *GatewayStore, table, runID string) int {
+func countRunRows(t *testing.T, store *testMongoStore, table, runID string) int {
 	t.Helper()
-	var n int
-	if err := store.db.QueryRow("SELECT COUNT(*) FROM "+table+" WHERE run_id=?", runID).Scan(&n); err != nil {
+	ctx := context.Background()
+	var (
+		n   int64
+		err error
+	)
+	switch table {
+	case "inspection_metric_points":
+		n, err = store.Collection("observations").CountDocuments(ctx, bson.D{
+			{Key: "kind", Value: "inspection_metric_point"},
+			{Key: "metric.run_id", Value: runID},
+		})
+	case "monitor_resource_snapshots":
+		n, err = store.Collection("runs").CountDocuments(ctx, bson.D{
+			{Key: "kind", Value: "monitor_resource_snapshot"},
+			{Key: "snap.run_id", Value: runID},
+		})
+	default:
+		t.Fatalf("unsupported table %q", table)
+	}
+	if err != nil {
 		t.Fatalf("count %s rows: %v", table, err)
 	}
-	return n
+	return int(n)
 }
 
 // TestMonitorRunCountsInspectionMetricRows pins the whole definition: the
@@ -98,12 +111,15 @@ func TestMonitorRunCountsInspectionMetricRows(t *testing.T) {
 	if written != points+snapshots {
 		t.Fatalf("metrics_written = %d, want %d (points %d + snapshots %d)", written, points+snapshots, points, snapshots)
 	}
-	var stored int
-	if err := store.db.QueryRow("SELECT metrics_written FROM monitor_runs WHERE id=?", runID).Scan(&stored); err != nil {
+	var runDoc mongoRunsAggregateDoc
+	if err := store.Collection("runs").FindOne(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "monitor_run"}, {Key: "run.id", Value: runID}},
+	).Decode(&runDoc); err != nil {
 		t.Fatalf("read stored metrics_written: %v", err)
 	}
-	if stored != written {
-		t.Fatalf("stored metrics_written = %d, want the returned %d", stored, written)
+	if runDoc.Run.MetricsWritten != written {
+		t.Fatalf("stored metrics_written = %d, want the returned %d", runDoc.Run.MetricsWritten, written)
 	}
 }
 

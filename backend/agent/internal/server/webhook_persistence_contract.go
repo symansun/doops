@@ -15,5 +15,3 @@ type webhookPersistence interface {
 	FailWebhookDelivery(context.Context, *webhookDeliveryJob, int, string, time.Time, bool) error
 	CompleteWebhookDelivery(context.Context, *webhookDeliveryJob, int) error
 }
-
-var _ webhookPersistence = (*GatewayStore)(nil)

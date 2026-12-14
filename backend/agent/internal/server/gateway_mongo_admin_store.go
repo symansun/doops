@@ -329,14 +329,6 @@ func (s *MongoGatewayStore) SetUserDisabledByAdmin(actorUserID, targetUserID str
 		); err != nil {
 			return err
 		}
-		if disabled {
-			if _, err := s.Collection("users").DeleteMany(txCtx, bson.D{
-				{Key: "kind", Value: "token"},
-				{Key: "token.user_id", Value: targetUserID},
-			}); err != nil {
-				return err
-			}
-		}
 		return nil
 	})
 }

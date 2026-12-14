@@ -5,20 +5,20 @@ package server
 // non-default value, so a site that keeps its old literal turns red.
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
-// openWiringStore opens a throwaway SQLite store for these wiring tests.
-func openWiringStore(t *testing.T) *GatewayStore {
+// openWiringStore opens an isolated MongoDB test store for these wiring tests.
+func openWiringStore(t *testing.T) *testMongoStore {
 	t.Helper()
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	t.Cleanup(func() { _ = store.Close() })
 	return store
 }
@@ -87,7 +87,7 @@ func TestHeartbeatFlusherFallbackUsesTheTableCadence(t *testing.T) {
 // old hard-coded 30 days would keep both in the first case.
 func TestPlatformLoadSampleRetentionComesFromTheTable(t *testing.T) {
 	now := time.Time{}
-	seed := func(t *testing.T) *GatewayStore {
+	seed := func(t *testing.T) *testMongoStore {
 		t.Helper()
 		store := openWiringStore(t)
 		now = time.Now().UTC().Truncate(time.Millisecond)
@@ -98,13 +98,16 @@ func TestPlatformLoadSampleRetentionComesFromTheTable(t *testing.T) {
 		}
 		return store
 	}
-	count := func(t *testing.T, store *GatewayStore) int {
+	count := func(t *testing.T, store *testMongoStore) int {
 		t.Helper()
-		var n int
-		if err := store.db.QueryRow(`SELECT COUNT(*) FROM platform_load_samples`).Scan(&n); err != nil {
+		n, err := store.Collection("observations").CountDocuments(
+			context.Background(),
+			bson.D{{Key: "kind", Value: "platform_load_sample"}},
+		)
+		if err != nil {
 			t.Fatalf("count samples: %v", err)
 		}
-		return n
+		return int(n)
 	}
 	withTimeoutField(t, func(d *timeoutDefaults) { d.PlatformLoadSampleRetention = time.Hour })
 	store := seed(t)

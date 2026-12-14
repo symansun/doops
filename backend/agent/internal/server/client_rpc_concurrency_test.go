@@ -12,10 +12,7 @@ import (
 )
 
 func TestGatewayRPCRunsSameSessionShellConcurrentlyAndFencesWorkspace(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, _ := store.CreateUser("alice")
 	userToken, _ := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: user.ID, Name: "alice"})
@@ -81,10 +78,7 @@ func TestGatewayRPCRunsSameSessionShellConcurrentlyAndFencesWorkspace(t *testing
 }
 
 func TestGatewayRPCAllowsConcurrentStructuredWorkspacesForSameTarget(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, _ := store.CreateUser("alice")
 	userToken, _ := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: user.ID, Name: "alice"})
@@ -150,10 +144,7 @@ func TestGatewayRPCAllowsConcurrentStructuredWorkspacesForSameTarget(t *testing.
 }
 
 func TestGatewayRPCAllowsConcurrentCallsOnOneClientConnection(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, _ := store.CreateUser("alice")
 	userToken, _ := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: user.ID, Name: "alice"})
@@ -219,10 +210,7 @@ func TestGatewayRPCAllowsConcurrentCallsOnOneClientConnection(t *testing.T) {
 }
 
 func TestGatewayRPCAllowsShellMutationsAcrossSessions(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, _ := store.CreateUser("alice")
 	userToken, _ := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: user.ID, Name: "alice"})
@@ -303,10 +291,7 @@ func TestGatewayRPCAllowsConcurrentReadOnlyOperationsForSameTarget(t *testing.T)
 
 func testGatewayConcurrentReadOnlyRPC(t *testing.T, action GatewayAction, tool string) {
 	t.Helper()
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, _ := store.CreateUser("alice")
 	userToken, _ := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: user.ID, Name: "alice"})
@@ -368,10 +353,7 @@ func testGatewayConcurrentReadOnlyRPC(t *testing.T, action GatewayAction, tool s
 }
 
 func TestGatewayRPCQueuesSecondOperationForSameTarget(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, _ := store.CreateUser("alice")
 	userToken, _ := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: user.ID, Name: "alice"})
@@ -424,10 +406,7 @@ func TestGatewayRPCQueuesSecondOperationForSameTarget(t *testing.T) {
 }
 
 func TestGatewayRPCDefaultDoesNotQueueBehindBusyTarget(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, _ := store.CreateUser("alice")
 	userToken, _ := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: user.ID, Name: "alice"})
@@ -478,10 +457,7 @@ func TestGatewayRPCDefaultDoesNotQueueBehindBusyTarget(t *testing.T) {
 }
 
 func TestGatewayRPCAllowsOneUserToRunOnSeveralTargetsAtOnce(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, _ := store.CreateUser("alice")
 	userToken, _ := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: user.ID, Name: "alice"})

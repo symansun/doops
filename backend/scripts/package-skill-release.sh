@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Package the operator Skill/docs for a GitHub Release.
-#
-# Keep the operator's inventory migrations next to the guides that link to
-# them. Packaging and installing these documents never applies the SQL.
+# Package the operator Skill and docs for a GitHub Release.
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 RELEASE_DIR="${1:?usage: package-skill-release.sh <release-dir>}"
 
@@ -20,11 +17,9 @@ fi
 mkdir -p "${RELEASE_DIR}"
 staging="$(mktemp -d "${TMPDIR:-/tmp}/doops-skill.XXXXXX")"
 trap 'rm -rf "${staging}"' EXIT
-mkdir -p "${staging}/skills" "${staging}/docs/migrations" "${staging}/scripts"
+mkdir -p "${staging}/skills" "${staging}/docs" "${staging}/scripts"
 cp "${ROOT_DIR}/skills/doops/SKILL.md" "${staging}/skills/SKILL.md"
 cp "${ROOT_DIR}"/backend/docs/*.md "${staging}/docs/"
-cp "${ROOT_DIR}/backend/docs/migrations/"{machine_inventory,cluster_inventory,inventory_node_links}.sql "${staging}/docs/migrations/"
-cp "${ROOT_DIR}/backend/docs/migrations/agent_resource_sync.sql" "${staging}/docs/migrations/"
 cp "${ROOT_DIR}/scripts/install.sh" "${staging}/scripts/install.sh"
 
 # Do not add macOS AppleDouble (._*) metadata entries to the portable bundle.
@@ -46,4 +41,4 @@ if [[ -f "${checksums}" ]]; then
   mv "${checksums}.tmp" "${checksums}"
 fi
 printf '%s  doops-skill.tar.gz\n' "$(hash_file "${RELEASE_DIR}/doops-skill.tar.gz")" >> "${checksums}"
-echo "packaged doops-skill.tar.gz with operator guides and inventory migrations"
+echo "packaged doops-skill.tar.gz with operator guides"

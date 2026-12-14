@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestMonitorRunsSkillFilterAndRetiredBuiltinCleanup(t *testing.T) {
@@ -16,18 +18,52 @@ func TestMonitorRunsSkillFilterAndRetiredBuiltinCleanup(t *testing.T) {
 	// copy of image-registry-discovery owned by an admin user; re-running SeedBuiltinSystemSkills
 	// must purge the retired system-seeded copy while preserving the admin-installed plugin.
 	nowMs := time.Now().UnixMilli()
-	_, err := store.db.ExecContext(ctx, `INSERT INTO platform_skills (
-		slug, name, description, scope, category, enabled, skill_md, files_json, file_count, storage_dir, sha256,
-		owner_id, owner_name, created_at_ms, updated_at_ms, last_run_at_ms, run_count, ui_manifest_json, ui_manifest_error
-	) VALUES
-		('gpu-governance', 'GPU', 'retired', 'system', 'inspection', 1, '', '[]', 0, '', 'sha1', 'system', 'DoOps 系统内置', ?, ?, 0, 0, '', ''),
-		('image-registry-discovery', 'Harbor', 'installed external', 'system', 'inspection', 1, '', '[]', 0, '', 'sha2', 'usr_admin', 'admin', ?, ?, 0, 0, '', '')`,
-		nowMs, nowMs, nowMs, nowMs)
+	nowText := formatTime(time.Now().UTC())
+	_, err := store.Collection("skills").InsertMany(ctx, []any{
+		bson.D{
+			{Key: "kind", Value: "platform_skill"},
+			{Key: "status", Value: "enabled"},
+			{Key: "updated_at", Value: nowText},
+			{Key: "skill", Value: mongoPlatformSkillRecord{
+				Slug:        "gpu-governance",
+				Name:        "GPU",
+				Description: "retired",
+				Scope:       "system",
+				Category:    "inspection",
+				Enabled:     true,
+				Files:       []platformSkillFile{},
+				SHA256:      "sha1",
+				OwnerID:     "system",
+				OwnerName:   "DoOps 系统内置",
+				CreatedAtMs: nowMs,
+				UpdatedAtMs: nowMs,
+			}},
+		},
+		bson.D{
+			{Key: "kind", Value: "platform_skill"},
+			{Key: "status", Value: "enabled"},
+			{Key: "updated_at", Value: nowText},
+			{Key: "skill", Value: mongoPlatformSkillRecord{
+				Slug:        "image-registry-discovery",
+				Name:        "Harbor",
+				Description: "installed external",
+				Scope:       "system",
+				Category:    "inspection",
+				Enabled:     true,
+				Files:       []platformSkillFile{},
+				SHA256:      "sha2",
+				OwnerID:     "usr_admin",
+				OwnerName:   "admin",
+				CreatedAtMs: nowMs,
+				UpdatedAtMs: nowMs,
+			}},
+		},
+	})
 	if err != nil {
 		t.Fatalf("seed retired + external rows: %v", err)
 	}
-	if err := store.SeedBuiltinSystemSkills(ctx); err != nil {
-		t.Fatalf("SeedBuiltinSystemSkills: %v", err)
+	if err := seedMongoBuiltinSystemSkills(ctx, store.MongoGatewayStore); err != nil {
+		t.Fatalf("seedMongoBuiltinSystemSkills: %v", err)
 	}
 	if _, err := store.GetPlatformSkill(ctx, TokenAuth{UserID: "system"}, "gpu-governance"); err == nil {
 		t.Fatal("expected system-owned retired gpu-governance to be purged on startup")

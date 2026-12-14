@@ -75,24 +75,6 @@ func (m adminAuditMetadata) summary() string {
 
 // Probe the same completion write before dispatch, without publishing a false
 // success. The pending event remains durable if execution or completion fails.
-func (s *GatewayStore) startMutationAudit(event AuditEvent) (int64, error) {
-	id, err := s.StartAudit(event)
-	if err != nil {
-		return 0, err
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-	if err := finishAuditWith(tx, id, AuditFinish{Status: "success"}); err != nil {
-		return 0, err
-	}
-	if err := tx.Rollback(); err != nil {
-		return 0, err
-	}
-	return id, nil
-}
 
 type adminAuditResponse struct {
 	header http.Header

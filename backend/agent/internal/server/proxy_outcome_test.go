@@ -291,12 +291,9 @@ func newProxyOutcomeFixture(
 	t *testing.T,
 	upstreamURL string,
 	host string,
-) (*GatewayStore, *GatewayHub, *httptest.Server, io.Closer) {
+) (*testMongoStore, *GatewayHub, *httptest.Server, io.Closer) {
 	t.Helper()
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	if _, err := store.UpsertProxyRoute(ProxyRouteInput{
 		Host: host, Cluster: "dev", Instance: "local",
 		Upstream: upstreamURL, Enabled: true,

@@ -1,26 +1,72 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
-	"os"
 	"testing"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestAssetDashboardUsesVisibleClusterIdentity(t *testing.T) {
+	ctx := context.Background()
 	f := newNodeLinkFixture(t)
-	migration, err := os.ReadFile("../../../docs/migrations/business_inventory.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = f.store.db.Exec(string(migration)); err != nil {
-		t.Fatal(err)
-	}
 	// Different Agent routes lead to the same cluster, namespace and business system.
-	_, err = f.store.db.Exec(`INSERT INTO cluster_inventory_namespaces SELECT cluster,instance,'shared','','','','2026-11-19T02:00:00Z','tester','list_pods' FROM cluster_inventory_sources;
- INSERT INTO inventory_node_links VALUES ('agents','one','node-a','vm-a');
- INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision) VALUES ('shared','Shared','ops',1,1),('retired','Retired','ops',0,1);
- INSERT INTO inventory_business_deployments SELECT 'shared',cluster,instance,'shared','workload','','2026-11-19T02:00:00Z','tester' FROM cluster_inventory_sources;`)
-	if err != nil {
+	if _, err := f.store.Collection("assets").InsertMany(ctx, []any{
+		mongoClusterNamespaceDoc{
+			ID:        "cluster_inventory_namespace:agents/one:shared",
+			Kind:      "cluster_inventory_namespace",
+			Status:    "verified",
+			UpdatedAt: "2026-11-19T02:00:00Z",
+			Target:    mongoResourceCatalogTarget{Cluster: "agents", Instance: "one"},
+			Namespace: mongoClusterInventoryNamespaceRecord{Cluster: "agents", Instance: "one", Name: "shared", VerifiedAt: "2026-11-19T02:00:00Z", VerifiedBy: "tester", Scope: "list_pods"},
+		},
+		mongoClusterNamespaceDoc{
+			ID:        "cluster_inventory_namespace:agents/two:shared",
+			Kind:      "cluster_inventory_namespace",
+			Status:    "verified",
+			UpdatedAt: "2026-11-19T02:00:00Z",
+			Target:    mongoResourceCatalogTarget{Cluster: "agents", Instance: "two"},
+			Namespace: mongoClusterInventoryNamespaceRecord{Cluster: "agents", Instance: "two", Name: "shared", VerifiedAt: "2026-11-19T02:00:00Z", VerifiedBy: "tester", Scope: "list_pods"},
+		},
+		mongoNodeLinkDoc{
+			ID:        "inventory_node_link:agents/one:node-a",
+			Kind:      "inventory_node_link",
+			UpdatedAt: "2026-11-19T02:00:00Z",
+			Target:    mongoResourceCatalogTarget{Cluster: "agents", Instance: "one"},
+			Link:      mongoNodeLinkRecord{Cluster: "agents", Instance: "one", NodeName: "node-a", MachineID: "vm-a"},
+		},
+		mongoBusinessSystemDoc{
+			ID:        "inventory_business_system:shared",
+			Kind:      "inventory_business_system",
+			Status:    "active",
+			UpdatedAt: "2026-11-19T02:00:00Z",
+			System:    mongoBusinessSystemDetail{AssetID: "shared", Name: "Shared", Owner: "ops", Active: true, Revision: 1},
+		},
+		mongoBusinessSystemDoc{
+			ID:        "inventory_business_system:retired",
+			Kind:      "inventory_business_system",
+			Status:    "active",
+			UpdatedAt: "2026-11-19T02:00:00Z",
+			System:    mongoBusinessSystemDetail{AssetID: "retired", Name: "Retired", Owner: "ops", Active: false, Revision: 1},
+		},
+		mongoBusinessDeploymentDoc{
+			ID:         "inventory_business_deployment:shared:agents/one:shared:workload:",
+			Kind:       "inventory_business_deployment",
+			Status:     "verified",
+			UpdatedAt:  "2026-11-19T02:00:00Z",
+			Target:     mongoResourceCatalogTarget{Cluster: "agents", Instance: "one"},
+			Deployment: mongoBusinessDeploymentDetail{AssetID: "shared", Cluster: "agents", Instance: "one", Namespace: "shared", Application: "workload", VerifiedAt: "2026-11-19T02:00:00Z", VerifiedBy: "tester"},
+		},
+		mongoBusinessDeploymentDoc{
+			ID:         "inventory_business_deployment:shared:agents/two:shared:workload:",
+			Kind:       "inventory_business_deployment",
+			Status:     "verified",
+			UpdatedAt:  "2026-11-19T02:00:00Z",
+			Target:     mongoResourceCatalogTarget{Cluster: "agents", Instance: "two"},
+			Deployment: mongoBusinessDeploymentDetail{AssetID: "shared", Cluster: "agents", Instance: "two", Namespace: "shared", Application: "workload", VerifiedAt: "2026-11-19T02:00:00Z", VerifiedBy: "tester"},
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	read := func(token CreatedToken) assetDashboard {
@@ -49,7 +95,10 @@ func TestAssetDashboardUsesVisibleClusterIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.store.db.Exec(`DELETE FROM grants WHERE user_id=?`, u.UserID); err != nil {
+	if _, err = f.store.Collection("targets").DeleteMany(ctx, bson.D{
+		{Key: "kind", Value: "grant"},
+		{Key: "grant.user_id", Value: u.UserID},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	d = read(viewer)

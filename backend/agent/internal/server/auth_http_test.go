@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestBearerTokenRejectsRetiredXDoopsKeyHeader(t *testing.T) {
@@ -19,10 +22,7 @@ func TestBearerTokenRejectsRetiredXDoopsKeyHeader(t *testing.T) {
 }
 
 func TestGatewayPasswordLoginIssuesUserToken(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	user, err := store.CreateUserWithPassword(CreateUserRequest{Name: "alice", Password: "Ab123456"})
@@ -122,10 +122,7 @@ func TestGatewayPasswordLoginIssuesUserToken(t *testing.T) {
 }
 
 func TestGatewayHTTPReportsTokenLifecycleReason(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, err := store.CreateUser("auth-http-reasons")
 	if err != nil {
@@ -168,15 +165,33 @@ func TestGatewayHTTPReportsTokenLifecycleReason(t *testing.T) {
 		}
 	}
 
-	if _, err := store.db.Exec("UPDATE tokens SET expires_at = ? WHERE id = ?", formatTime(time.Now().Add(-time.Minute)), token.ID); err != nil {
+	if _, err := store.Collection("users").UpdateOne(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "token"}, {Key: "token.id", Value: token.ID}},
+		bson.D{{Key: "$set", Value: bson.D{{Key: "token.expires_at", Value: formatTime(time.Now().Add(-time.Minute))}}}},
+	); err != nil {
 		t.Fatal(err)
 	}
 	check("gateway_auth_expired")
-	if _, err := store.db.Exec("UPDATE tokens SET expires_at = '', revoked_at = ? WHERE id = ?", formatTime(time.Now()), token.ID); err != nil {
+	if _, err := store.Collection("users").UpdateOne(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "token"}, {Key: "token.id", Value: token.ID}},
+		bson.D{{Key: "$set", Value: bson.D{
+			{Key: "token.expires_at", Value: ""},
+			{Key: "token.revoked_at", Value: formatTime(time.Now())},
+		}}},
+	); err != nil {
 		t.Fatal(err)
 	}
 	check("gateway_auth_revoked")
-	if _, err := store.db.Exec("UPDATE tokens SET revoked_at = '', expires_at = '' WHERE id = ?", token.ID); err != nil {
+	if _, err := store.Collection("users").UpdateOne(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "token"}, {Key: "token.id", Value: token.ID}},
+		bson.D{{Key: "$set", Value: bson.D{
+			{Key: "token.revoked_at", Value: ""},
+			{Key: "token.expires_at", Value: ""},
+		}}},
+	); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SetUserDisabled(user.ID, true); err != nil {
@@ -186,10 +201,7 @@ func TestGatewayHTTPReportsTokenLifecycleReason(t *testing.T) {
 }
 
 func TestGatewayAdminTokenCreateRequiresAdminAndIssuesUserToken(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	admin, _ := store.CreateUser("admin")

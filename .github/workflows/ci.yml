@@ -207,9 +207,21 @@ jobs:
       - name: Install test dependencies
         run: python3 -m pip install --quiet pytest pyyaml
 
+      - name: Start single-node TLS MongoDB replica set
+        run: |
+          set -euo pipefail
+          mongo_env="$(bash backend/scripts/start-test-mongodb-rs.sh start)"
+          eval "${mongo_env}"
+          test -n "${DOOPS_GATEWAY_MONGODB_TEST_URI}"
+          echo "DOOPS_GATEWAY_MONGODB_TEST_URI=${DOOPS_GATEWAY_MONGODB_TEST_URI}" >> "${GITHUB_ENV}"
+
       - name: Run all backend tests
         working-directory: backend
         run: python3 -m pytest test -q
+
+      - name: Stop test MongoDB replica set
+        if: always()
+        run: bash backend/scripts/start-test-mongodb-rs.sh stop
 
   skills-packages:
     name: Skill packages (real-run)

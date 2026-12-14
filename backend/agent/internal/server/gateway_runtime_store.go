@@ -34,8 +34,8 @@ type detachedTaskPersistence interface {
 	markDetachedTaskCancelRequested(auditID int64) error
 }
 
-// GatewayRuntimeStore is the backend-agnostic persistence contract satisfied by
-// both SQL (*GatewayStore) and MongoDB (*MongoGatewayStore) stores.
+// GatewayRuntimeStore is the control-plane persistence contract satisfied by
+// *MongoGatewayStore.
 type GatewayRuntimeStore interface {
 	auditPersistence
 	authPersistence
@@ -85,78 +85,62 @@ func hubRuntimeStore(h *GatewayHub) GatewayRuntimeStore {
 	if h == nil {
 		return nil
 	}
-	if h.lifecycleStore != nil {
-		return h.lifecycleStore
-	}
-	if h.store != nil {
-		return h.store
-	}
-	return nil
+	return h.lifecycleStore
 }
 
-var errSQLStoreRequired = errors.New("sql_store_required")
+var errRuntimeStoreUnavailable = errors.New("gateway_runtime_store_unavailable")
 
-func writeSQLStoreUnsupported(w http.ResponseWriter, code string) {
+func writeStoreUnsupported(w http.ResponseWriter, code string) {
 	writeDoopsError(w, http.StatusNotImplemented, "", doopsErrorResponse{
 		Error:   code,
 		Code:    code,
-		Message: "该历史 SQL 观测/资产接口尚未迁移至当前非 SQL 存储后端",
+		Message: "当前存储后端不支持该接口",
 	})
 }
 
-func (s *GatewayStore) CloseStore() error {
-	return s.Close()
-}
-
-func (s *GatewayStore) setWebhookWake(fn func()) {
-	if s == nil {
-		return
-	}
-	s.webhookWake = fn
-}
-
-var (
-	_ GatewayRuntimeStore = (*GatewayStore)(nil)
-	_ GatewayRuntimeStore = (*MongoGatewayStore)(nil)
-)
+var _ GatewayRuntimeStore = (*MongoGatewayStore)(nil)
 
 // GatewayStoreBackend reports the validated DOOPS_GATEWAY_STORE selection.
 func GatewayStoreBackend() (string, error) {
 	return gatewayStoreBackend()
 }
 
-// OpenGatewayRuntimeStore opens the configured Gateway backend (sqlite or
-// mongodb). MongoDB requires a valid TLS replica-set URI, database name, and a
-// writable absolute DOOPS_GATEWAY_DATA_DIR for Skill bundles and File-First artifacts.
-func OpenGatewayRuntimeStore(ctx context.Context, path string) (GatewayRuntimeStore, error) {
-	backend, err := gatewayStoreBackend()
+// OpenGatewayRuntimeStore opens the Gateway's MongoDB control-plane store.
+// MongoDB requires a valid TLS replica-set URI, database name, and a writable
+// absolute DOOPS_GATEWAY_DATA_DIR for Skill bundles and File-First artifacts.
+func OpenGatewayRuntimeStore(ctx context.Context, _ string) (GatewayRuntimeStore, error) {
+	if _, err := gatewayStoreBackend(); err != nil {
+		return nil, err
+	}
+	dataDir, err := gatewayDataDir()
 	if err != nil {
 		return nil, err
 	}
-	if backend == "mongodb" {
-		dataDir, err := gatewayDataDir()
-		if err != nil {
-			return nil, err
-		}
-		uri := strings.TrimSpace(os.Getenv(GatewayMongoURIEnv))
-		database := strings.TrimSpace(os.Getenv(GatewayMongoDatabaseEnv))
-		store, err := OpenGatewayMongoStore(ctx, GatewayMongoOpenOptions{
-			URI:      uri,
-			Database: database,
-			Timeout:  15 * time.Second,
-		})
-		if err != nil {
-			return nil, err
-		}
-		store.dataDir = dataDir
-		if parsed, parseErr := url.Parse(uri); parseErr == nil && parsed.Host != "" {
-			store.sanitizedHost = parsed.Host
-		}
-		if err := seedMongoBuiltinSystemSkills(ctx, store); err != nil {
-			_ = store.Close(ctx)
-			return nil, fmt.Errorf("gateway_mongo_seed_builtin_skills_failed: %w", err)
-		}
-		return store, nil
+	uri := strings.TrimSpace(os.Getenv(GatewayMongoURIEnv))
+	database := strings.TrimSpace(os.Getenv(GatewayMongoDatabaseEnv))
+	store, err := OpenGatewayMongoStore(ctx, GatewayMongoOpenOptions{
+		URI:      uri,
+		Database: database,
+		Timeout:  15 * time.Second,
+	})
+	if err != nil {
+		return nil, err
 	}
-	return OpenGatewayStore(path)
+	store.dataDir = dataDir
+	if parsed, parseErr := url.Parse(uri); parseErr == nil && parsed.Host != "" {
+		store.sanitizedHost = parsed.Host
+	}
+	if err := seedMongoBuiltinSystemSkills(ctx, store); err != nil {
+		_ = store.Close(ctx)
+		return nil, fmt.Errorf("gateway_mongo_seed_builtin_skills_failed: %w", err)
+	}
+	if err := validateCoreMCPContracts(); err != nil {
+		_ = store.Close(ctx)
+		return nil, fmt.Errorf("gateway_mongo_validate_core_mcp_failed: %w", err)
+	}
+	if err := seedMongoBuiltinSystemMCPServers(ctx, store); err != nil {
+		_ = store.Close(ctx)
+		return nil, fmt.Errorf("gateway_mongo_seed_builtin_mcp_failed: %w", err)
+	}
+	return store, nil
 }

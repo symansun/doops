@@ -1411,43 +1411,13 @@ type pluginInputCredentialValidator interface {
 	AuthorizeCredentialUse(req CredentialUseRequest) (AuthorizedCredentialUse, error)
 }
 
-type sqlPluginInputCredentialValidator struct {
-	s *GatewayStore
-}
-
 func resolvePluginInputCredentialValidator(h *GatewayHub) pluginInputCredentialValidator {
 	rt := hubRuntimeStore(h)
 	if v, ok := rt.(pluginInputCredentialValidator); ok {
 		return v
 	}
-	if h != nil && h.store != nil {
-		return sqlPluginInputCredentialValidator{s: h.store}
-	}
-	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
-		return sqlPluginInputCredentialValidator{s: sqlStore}
-	}
+
 	return nil
-}
-
-func (v sqlPluginInputCredentialValidator) VerifyCredentialRefActiveGlobally(ctx context.Context, name string, use CredentialUse) error {
-	if v.s == nil {
-		return ErrCredentialGrantDenied
-	}
-	return v.s.verifyCredentialRefActiveGlobally(ctx, name, string(use))
-}
-
-func (v sqlPluginInputCredentialValidator) VerifyCredentialRefBoundForTarget(ctx context.Context, name string, use CredentialUse, cluster, instance string) error {
-	if v.s == nil {
-		return ErrCredentialGrantDenied
-	}
-	return v.s.verifyCredentialRefBoundForTarget(ctx, name, string(use), cluster, instance)
-}
-
-func (v sqlPluginInputCredentialValidator) AuthorizeCredentialUse(req CredentialUseRequest) (AuthorizedCredentialUse, error) {
-	if v.s == nil {
-		return AuthorizedCredentialUse{}, ErrCredentialGrantDenied
-	}
-	return v.s.AuthorizeCredentialUse(req)
 }
 
 // validatePluginRunInputs strictly validates L2 inputs against the single
@@ -1569,79 +1539,6 @@ func verifyPluginCredentialRef(
 		}
 	}
 	return "", "", 0
-}
-
-func (s *GatewayStore) verifyCredentialRefActiveGlobally(ctx context.Context, credName, requiredUse string) error {
-	rows, err := s.readDB().QueryContext(ctx, `SELECT c.id, c.type, g.scope_json
-		FROM credentials c JOIN credential_grants g ON g.credential_id = c.id
-		WHERE c.name = ? AND c.state = ? AND g.state = ?`,
-		credName, CredentialStateActive, CredentialStateActive)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var credID, credType, scopeJSON string
-		if err := rows.Scan(&credID, &credType, &scopeJSON); err != nil {
-			return err
-		}
-		var scope CredentialGrantScope
-		if err := json.Unmarshal([]byte(scopeJSON), &scope); err != nil {
-			continue
-		}
-		scope = normalizeCredentialGrantScope(scope)
-		if scope.Use == "" {
-			scope.Use = credentialUseForType(CredentialType(credType))
-		}
-		if requiredUse != "" && scope.Use != CredentialUse(requiredUse) {
-			continue
-		}
-		if _, err := s.ActiveCredentialVersion(credID); err == nil {
-			return nil
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	return ErrCredentialGrantDenied
-}
-
-func (s *GatewayStore) verifyCredentialRefBoundForTarget(ctx context.Context, credName, requiredUse, cluster, instance string) error {
-	rows, err := s.readDB().QueryContext(ctx, `SELECT c.id, c.type, g.scope_json
-		FROM credentials c JOIN credential_grants g ON g.credential_id = c.id
-		WHERE c.name = ? AND c.state = ? AND g.state = ?`,
-		credName, CredentialStateActive, CredentialStateActive)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var credID, credType, scopeJSON string
-		if err := rows.Scan(&credID, &credType, &scopeJSON); err != nil {
-			return err
-		}
-		var scope CredentialGrantScope
-		if err := json.Unmarshal([]byte(scopeJSON), &scope); err != nil {
-			continue
-		}
-		scope = normalizeCredentialGrantScope(scope)
-		if scope.Cluster != cluster || scope.Instance != instance {
-			continue
-		}
-		if scope.Use == "" {
-			scope.Use = credentialUseForType(CredentialType(credType))
-		}
-		if requiredUse != "" && scope.Use != CredentialUse(requiredUse) {
-			continue
-		}
-		if _, err := s.ActiveCredentialVersion(credID); err == nil {
-			return nil
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	return ErrCredentialGrantDenied
 }
 
 // formatPluginInputsPromptBlock formats validated L2 inputs as a delimited

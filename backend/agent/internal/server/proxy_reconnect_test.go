@@ -5,8 +5,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,10 +20,7 @@ func TestProxyWaitsForAgentReconnectWithinGraceAndSucceeds(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	if _, err := store.UpsertProxyRoute(ProxyRouteInput{
 		Host: "grace.example.test", Cluster: "dev", Instance: "local", Upstream: upstream.URL, Enabled: true,
@@ -79,10 +74,7 @@ func TestProxyWaitsForAgentReconnectWithinGraceAndSucceeds(t *testing.T) {
 }
 
 func TestProxyReturns502WhenAgentReconnectGraceExpires(t *testing.T) {
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	if _, err := store.UpsertProxyRoute(ProxyRouteInput{
 		Host: "offline.example.test", Cluster: "dev", Instance: "local", Upstream: "http://127.0.0.1:18080", Enabled: true,
@@ -160,10 +152,7 @@ func TestProxyInFlightDisconnectRecordsTruthfulOutcomeAndReconnectRecoversWithou
 	}))
 	defer upstream.Close()
 
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	if _, err := store.UpsertProxyRoute(ProxyRouteInput{
 		Host: "reconnect.example.test", Cluster: "dev", Instance: "local", Upstream: upstream.URL, Enabled: true,
@@ -285,10 +274,7 @@ func TestProxyInFlightDisconnectRecordsTruthfulOutcomeAndReconnectRecoversWithou
 }
 
 func TestProxyCrossGenerationActiveOpDoesNotConflictWhileUpgradeFenceHolds(t *testing.T) {
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	hub := NewGatewayHub(store, GatewayHubOptions{AgentLease: time.Minute})
@@ -354,11 +340,7 @@ func TestProxyTerminalAuditSingleAtomicWriteAndFileFirst(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	dir := t.TempDir()
-	store, err := OpenGatewayStore(filepath.Join(dir, "gateway.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	ep, _, err := store.CreateWebhookEndpoint(context.Background(), WebhookCreateInput{
@@ -418,42 +400,9 @@ func TestProxyTerminalAuditSingleAtomicWriteAndFileFirst(t *testing.T) {
 		}
 	}
 
-	// File-First JSONL must contain EXACTLY 2 lines (1 per request, zero duplicates).
-	recordsDir := filepath.Join(store.AuditDocDir(), "records")
-	entries, err := os.ReadDir(recordsDir)
-	if err != nil || len(entries) == 0 {
-		t.Fatalf("read File-First audit records dir %s: (%v, %v)", recordsDir, entries, err)
-	}
-	totalLines := 0
-	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".jsonl") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(recordsDir, entry.Name()))
-		if err != nil {
-			t.Fatalf("read jsonl %s: %v", entry.Name(), err)
-		}
-		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-			if strings.TrimSpace(line) != "" {
-				totalLines++
-			}
-		}
-	}
-	if totalLines != 2 {
-		t.Fatalf("File-First JSONL record count = %d, want exact 2 (no missing or duplicate appends)", totalLines)
-	}
-
 	// Atomic webhook delivery: exact 2 execution.finished deliveries.
 	deliveries, err := store.ListWebhookDeliveries(context.Background(), ep.ID, 10)
 	if err != nil || len(deliveries) != 2 {
 		t.Fatalf("webhook deliveries = (%#v, %v), want exact 2", deliveries, err)
-	}
-
-	// Zero leaked in-flight File-First audit entries.
-	store.auditDocMu.Lock()
-	remainingInFlight := len(store.auditInFlight)
-	store.auditDocMu.Unlock()
-	if remainingInFlight != 0 {
-		t.Fatalf("in-flight audit map leaked %d entries", remainingInFlight)
 	}
 }

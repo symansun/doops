@@ -11,12 +11,9 @@ import (
 	"time"
 )
 
-func newLoginTestServer(t *testing.T, limit int) (*GatewayStore, *httptest.Server) {
+func newLoginTestServer(t *testing.T, limit int) (*testMongoStore, *httptest.Server) {
 	t.Helper()
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	t.Cleanup(func() { store.Close() })
 	hub := NewGatewayHub(store, GatewayHubOptions{LoginFailureLimit: limit, LoginFailureWindow: time.Minute})
 	mux := http.NewServeMux()

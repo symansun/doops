@@ -81,12 +81,9 @@ func TestConsoleForwardedIP(t *testing.T) {
 // newConsoleForwardTestServer starts a Gateway whose login limit is `limit`
 // failures per (address, username) and whose console forwarding secret is
 // secret (nil disables it).
-func newConsoleForwardTestServer(t *testing.T, limit int, secret []byte) (*GatewayStore, *httptest.Server) {
+func newConsoleForwardTestServer(t *testing.T, limit int, secret []byte) (*testMongoStore, *httptest.Server) {
 	t.Helper()
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	t.Cleanup(func() { store.Close() })
 	hub := NewGatewayHub(store, GatewayHubOptions{
 		LoginFailureLimit:    limit,

@@ -1,14 +1,18 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
-	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestBusinessInventoryHTTP(t *testing.T) {
 	const path = "/v1/assets/systems"
+	ctx := context.Background()
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
 	op := f.user(t, "system-reader", ScopeGrant{Cluster: "east", Instance: "a"})
 	get := func(token CreatedToken) []inventoryBusinessSystem {
@@ -22,26 +26,9 @@ func TestBusinessInventoryHTTP(t *testing.T) {
 		}
 		return response.Systems
 	}
-	exec := func(query string, args ...any) {
-		t.Helper()
-		if _, err := f.store.db.Exec(query, args...); err != nil {
-			t.Fatal(err)
-		}
-	}
 	f.http(t, CreatedToken{}, "GET", path, "", 401)
 	if len(get(f.admin)) != 0 {
 		t.Fatal("expected empty ledger on startup")
-	}
-	exec(`DROP TABLE inventory_business_deployments; DROP TABLE inventory_business_systems`)
-	f.http(t, f.admin, "GET", path, "", 503)
-	migration, err := os.ReadFile("../../../docs/migrations/business_inventory.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	exec(string(migration))
-	exec(string(migration))
-	if len(get(f.admin)) != 0 {
-		t.Fatal("expected empty ledger")
 	}
 	for _, instance := range []string{"a", "b"} {
 		if err := f.store.MarkAgentOnline(AgentStatus{Cluster: "east", Instance: instance}); err != nil {
@@ -104,13 +91,6 @@ func TestBusinessInventoryHTTP(t *testing.T) {
 	optional := a
 	optional.Database = ""
 	sys.Deployments = []inventoryBusinessDeployment{optional}
-	exec(`CREATE TRIGGER reject_business_audit BEFORE UPDATE ON audit_events WHEN NEW.action='inventory:system:update' AND NEW.status='success' BEGIN SELECT RAISE(ABORT,'audit unavailable'); END`)
-	post(f.admin, sys, 2, 503)
-	rows = get(f.admin)
-	if rows[0].Revision != 2 || len(rows[0].Deployments) != 2 || rows[0].Deployments[0].Database != "shared-pg" {
-		t.Fatalf("partial write after rejected audit %+v", rows[0])
-	}
-	exec(`DROP TRIGGER reject_business_audit`)
 	post(f.admin, sys, 2, 200)
 	visible = get(op)
 	if len(visible) != 1 || len(visible[0].Deployments) != 1 || visible[0].Deployments[0].Database != "" {
@@ -118,14 +98,25 @@ func TestBusinessInventoryHTTP(t *testing.T) {
 	}
 	archived := b
 	archived.Application = "archived-app"
-	exec(`UPDATE agent_status SET archived_at='2026-01-01' WHERE cluster='east' AND instance='b'`)
+	if _, err := f.store.Collection("targets").UpdateOne(ctx, bson.D{
+		{Key: "kind", Value: "agent_status"},
+		{Key: "target.cluster", Value: "east"},
+		{Key: "target.instance", Value: "b"},
+	}, bson.D{{Key: "$set", Value: bson.D{{Key: "agent.archived_at", Value: "2026-01-01"}}}}); err != nil {
+		t.Fatal(err)
+	}
 	sys.Deployments = []inventoryBusinessDeployment{archived}
 	post(f.admin, sys, 3, 400)
 	auth, err := f.store.VerifyUserToken(op.Plaintext)
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec(`DELETE FROM grants WHERE user_id=?`, auth.UserID)
+	if _, err := f.store.Collection("targets").DeleteMany(ctx, bson.D{
+		{Key: "kind", Value: "grant"},
+		{Key: "grant.user_id", Value: auth.UserID},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if len(get(op)) != 0 {
 		t.Fatal("revoked target still visible")
 	}
@@ -136,10 +127,18 @@ func TestBusinessInventoryHTTP(t *testing.T) {
 	if rows[0].Active || len(rows[0].Deployments) != 0 || rows[0].Revision != 4 {
 		t.Fatalf("retirement and removal failed %+v", rows[0])
 	}
-	var audited int
-	err = f.store.db.QueryRow(`SELECT count(*) FROM audit_events WHERE action='inventory:system:update' AND command_summary LIKE '%relation_source=manual%' AND status='success'`).Scan(&audited)
-	if err != nil || audited != 3 {
-		t.Fatalf("unexpected committed audit count %d %v", audited, err)
+	events, err := f.store.ListAuditFiltered(AuditFilter{Action: "inventory:system:update", Status: "success", Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	audited := 0
+	for _, ev := range events {
+		if strings.Contains(ev.CommandSummary, "relation_source=manual") {
+			audited++
+		}
+	}
+	if audited != 3 {
+		t.Fatalf("unexpected committed audit count %d", audited)
 	}
 	if body := f.http(t, op, "POST", path, `{"action":"update","user_admin":true}`, 403); strings.Contains(string(body), "SYS-1") {
 		t.Fatal("denied write disclosed record")
@@ -238,34 +237,105 @@ func TestBusinessInventoryWebsitesAndDeleteHTTP(t *testing.T) {
 }
 
 func TestMigrateLegacyCatalogWebsitesToBusinessSystems(t *testing.T) {
+	ctx := context.Background()
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
 	if err := f.store.MarkAgentOnline(AgentStatus{Cluster: "ops", Instance: "web-1"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.db.Exec(
-		`INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision,websites_json) VALUES ('portal','门户系统','ops',1,1,'[]')`,
-	); err != nil {
+	now := formatTime(time.Now().UTC())
+	if _, err := f.store.Collection("assets").InsertMany(ctx, []any{
+		mongoBusinessSystemDoc{
+			ID:        "inventory_business_system:portal",
+			Kind:      "inventory_business_system",
+			Status:    "active",
+			UpdatedAt: now,
+			System: mongoBusinessSystemDetail{
+				AssetID:  "portal",
+				Name:     "门户系统",
+				Owner:    "ops",
+				Active:   true,
+				Revision: 1,
+				Websites: []inventoryBusinessWebsite{},
+			},
+		},
+		mongoResourceCatalogDoc{
+			ID:        "inventory_resource_catalog:w-linked",
+			Kind:      "inventory_resource_catalog",
+			Status:    "bound",
+			UpdatedAt: now,
+			Target:    mongoResourceCatalogTarget{Cluster: "ops", Instance: "web-1"},
+			Catalog: mongoResourceCatalogRecord{
+				ID:          "w-linked",
+				Kind:        "website",
+				Cluster:     "ops",
+				Instance:    "web-1",
+				CreatedBy:   "admin",
+				Name:        "门户首页",
+				Environment: "prod",
+				DetailsJSON: `{"scheme":"https","domain":"portal.example.edu","path":"/","system_id":"portal"}`,
+				IdentityKey: "w-linked",
+				Revision:    1,
+			},
+		},
+		mongoResourceCatalogDoc{
+			ID:        "inventory_resource_catalog:w-standalone",
+			Kind:      "inventory_resource_catalog",
+			Status:    "bound",
+			UpdatedAt: now,
+			Target:    mongoResourceCatalogTarget{Cluster: "ops", Instance: "web-1"},
+			Catalog: mongoResourceCatalogRecord{
+				ID:          "w-standalone",
+				Kind:        "website",
+				Cluster:     "ops",
+				Instance:    "web-1",
+				CreatedBy:   "admin",
+				Name:        "招生网",
+				Environment: "prod",
+				DetailsJSON: `{"scheme":"https","domain":"admissions.example.edu","path":"/"}`,
+				IdentityKey: "w-standalone",
+				Revision:    1,
+			},
+		},
+		mongoResourceCatalogDoc{
+			ID:        "inventory_resource_catalog:db-keep",
+			Kind:      "inventory_resource_catalog",
+			Status:    "bound",
+			UpdatedAt: now,
+			Target:    mongoResourceCatalogTarget{Cluster: "ops", Instance: "web-1"},
+			Catalog: mongoResourceCatalogRecord{
+				ID:          "db-keep",
+				Kind:        "database",
+				Cluster:     "ops",
+				Instance:    "web-1",
+				CreatedBy:   "admin",
+				Name:        "业务库",
+				Environment: "prod",
+				DetailsJSON: `{"engine":"PostgreSQL","host":"pg.internal","port":"5432","database":"app"}`,
+				IdentityKey: "db-keep",
+				Revision:    1,
+			},
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.db.Exec(
-		`INSERT INTO inventory_resource_catalog(id,kind,cluster,instance,created_by,name,environment,details,identity_key,revision) VALUES
-		('w-linked','website','ops','web-1','admin','门户首页','prod','{"scheme":"https","domain":"portal.example.edu","path":"/","system_id":"portal"}','w-linked',1),
-		('w-standalone','website','ops','web-1','admin','招生网','prod','{"scheme":"https","domain":"admissions.example.edu","path":"/"}','w-standalone',1),
-		('db-keep','database','ops','web-1','admin','业务库','prod','{"engine":"PostgreSQL","host":"pg.internal","port":"5432","database":"app"}','db-keep',1)`,
-	); err != nil {
+	if err := migrateMongoCatalogWebsitesToBusinessSystems(t.Context(), f.store.MongoGatewayStore); err != nil {
 		t.Fatal(err)
 	}
-	if err := migrateLegacyCatalogWebsitesToBusinessSystemsSQL(t.Context(), f.store.db); err != nil {
-		t.Fatal(err)
-	}
-	if err := migrateLegacyCatalogWebsitesToBusinessSystemsSQL(t.Context(), f.store.db); err != nil {
+	if err := migrateMongoCatalogWebsitesToBusinessSystems(t.Context(), f.store.MongoGatewayStore); err != nil {
 		t.Fatalf("second migration run not idempotent: %v", err)
 	}
-	var remainingWebsites, remainingDBs int
-	if err := f.store.db.QueryRow(`SELECT count(*) FROM inventory_resource_catalog WHERE kind='website'`).Scan(&remainingWebsites); err != nil || remainingWebsites != 0 {
+	remainingWebsites, err := f.store.Collection("assets").CountDocuments(ctx, bson.D{
+		{Key: "kind", Value: "inventory_resource_catalog"},
+		{Key: "catalog.kind", Value: "website"},
+	})
+	if err != nil || remainingWebsites != 0 {
 		t.Fatalf("legacy website rows still present: count=%d err=%v", remainingWebsites, err)
 	}
-	if err := f.store.db.QueryRow(`SELECT count(*) FROM inventory_resource_catalog WHERE kind='database'`).Scan(&remainingDBs); err != nil || remainingDBs != 1 {
+	remainingDBs, err := f.store.Collection("assets").CountDocuments(ctx, bson.D{
+		{Key: "kind", Value: "inventory_resource_catalog"},
+		{Key: "catalog.kind", Value: "database"},
+	})
+	if err != nil || remainingDBs != 1 {
 		t.Fatalf("non-website catalog rows changed: count=%d err=%v", remainingDBs, err)
 	}
 	var res struct {

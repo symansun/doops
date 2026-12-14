@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -8,38 +9,128 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func machineDiagnosticFixture(t *testing.T) (*executionLifecycleFixture, string, int64) {
 	t.Helper()
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
-	for _, migration := range []string{"cluster_inventory", "machine_inventory", "inventory_node_links", "business_inventory", "asset_monitor", "machine_diagnostics"} {
-		raw, err := os.ReadFile("../../../docs/migrations/" + migration + ".sql")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = f.store.db.Exec(string(raw)); err != nil {
-			t.Fatal(err)
-		}
-	}
+	ctx := context.Background()
 	root := t.TempDir()
 	t.Setenv("DOOPS_MACHINE_DIAGNOSTICS_ROOT", root)
 	at := time.Now().Add(-time.Minute).UnixMilli()
 	fp := strings.Repeat("a", 64)
-	_, err := f.store.db.Exec(`INSERT INTO inventory_machines(asset_id,name,kind,cluster,instance) VALUES('host1','Host One','physical','east','a'),('host2','Host Two','physical','east','a'),('host3','Other','physical','east','b');
- INSERT INTO cluster_inventory_sources(cluster,instance,asset_id,name,verified_at,verified_by,scope) VALUES('east','a','source-a','East','2020-01-01','test','list_pods');
- INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision) VALUES('sys','Orders','Team',1,1);
- INSERT INTO inventory_business_deployments VALUES('sys','east','a','orders','app','orders-db','2020-02-01T00:00:00Z','reviewer');
- INSERT INTO asset_monitor_series(id,cluster,instance,namespace,type,asset_id,origin,metric) VALUES(1,'east','a','orders','app','app','exporter','memory')`)
-	if err != nil {
+	now := formatTime(time.Now().UTC())
+	if _, err := f.store.Collection("assets").InsertMany(ctx, []any{
+		mongoInventoryMachineDoc{
+			ID:        "inventory_machine:host1",
+			Kind:      "inventory_machine",
+			Status:    "active",
+			UpdatedAt: now,
+			Target:    mongoResourceCatalogTarget{Cluster: "east", Instance: "a"},
+			Machine:   mongoMachineAssetRecord{AssetID: "host1", Name: "Host One", Kind: "physical", Cluster: "east", Instance: "a", Active: true, Revision: 1, Tags: []string{}},
+		},
+		mongoInventoryMachineDoc{
+			ID:        "inventory_machine:host2",
+			Kind:      "inventory_machine",
+			Status:    "active",
+			UpdatedAt: now,
+			Target:    mongoResourceCatalogTarget{Cluster: "east", Instance: "a"},
+			Machine:   mongoMachineAssetRecord{AssetID: "host2", Name: "Host Two", Kind: "physical", Cluster: "east", Instance: "a", Active: true, Revision: 1, Tags: []string{}},
+		},
+		mongoInventoryMachineDoc{
+			ID:        "inventory_machine:host3",
+			Kind:      "inventory_machine",
+			Status:    "active",
+			UpdatedAt: now,
+			Target:    mongoResourceCatalogTarget{Cluster: "east", Instance: "b"},
+			Machine:   mongoMachineAssetRecord{AssetID: "host3", Name: "Other", Kind: "physical", Cluster: "east", Instance: "b", Active: true, Revision: 1, Tags: []string{}},
+		},
+		mongoClusterSourceDoc{
+			ID:        "cluster_inventory_source:east/a",
+			Kind:      "cluster_inventory_source",
+			Status:    "verified",
+			UpdatedAt: now,
+			Target:    mongoResourceCatalogTarget{Cluster: "east", Instance: "a"},
+			Source:    mongoClusterInventorySourceRecord{Cluster: "east", Instance: "a", AssetID: "source-a", Name: "East", VerifiedAt: "2020-01-01", VerifiedBy: "test", Scope: "list_pods"},
+		},
+		mongoBusinessSystemDoc{
+			ID:        "inventory_business_system:sys",
+			Kind:      "inventory_business_system",
+			Status:    "active",
+			UpdatedAt: now,
+			System:    mongoBusinessSystemDetail{AssetID: "sys", Name: "Orders", Owner: "Team", Active: true, Revision: 1},
+		},
+		mongoBusinessDeploymentDoc{
+			ID:         "inventory_business_deployment:sys:east/a:orders:app:orders-db",
+			Kind:       "inventory_business_deployment",
+			Status:     "verified",
+			UpdatedAt:  now,
+			Target:     mongoResourceCatalogTarget{Cluster: "east", Instance: "a"},
+			Deployment: mongoBusinessDeploymentDetail{AssetID: "sys", Cluster: "east", Instance: "a", Namespace: "orders", Application: "app", DatabaseName: "orders-db", VerifiedAt: "2020-02-01T00:00:00Z", VerifiedBy: "reviewer"},
+		},
+		mongoMachineDiagnosticBindingDoc{
+			ID:        "machine_diagnostic_binding:host1:east/a",
+			Kind:      "machine_diagnostic_binding",
+			UpdatedAt: now,
+			Target:    mongoResourceCatalogTarget{Cluster: "east", Instance: "a"},
+			Binding:   mongoMachineDiagnosticBindingRecord{AssetID: "host1", Cluster: "east", Instance: "a", HostSHA256: fp},
+		},
+		mongoMachineDiagnosticBindingDoc{
+			ID:        "machine_diagnostic_binding:host2:east/a",
+			Kind:      "machine_diagnostic_binding",
+			UpdatedAt: now,
+			Target:    mongoResourceCatalogTarget{Cluster: "east", Instance: "a"},
+			Binding:   mongoMachineDiagnosticBindingRecord{AssetID: "host2", Cluster: "east", Instance: "a", HostSHA256: strings.Repeat("b", 64)},
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
-	_, err = f.store.db.Exec(`INSERT INTO machine_diagnostic_bindings VALUES('host1','east','a',?),('host2','east','a',?)`, fp, strings.Repeat("b", 64))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = f.store.db.Exec(`INSERT INTO asset_monitor_samples VALUES(1,?,'ok',500),(1,?,'ok',999)`, at-1000, at+5000)
-	if err != nil {
+	if _, err := f.store.Collection("observations").InsertMany(ctx, []any{
+		mongoAssetMonitorSeriesDoc{
+			Kind:      "asset_monitor_series",
+			UpdatedAt: now,
+			Target:    mongoResourceCatalogTarget{Cluster: "east", Instance: "a"},
+			Series: mongoAssetMonitorSeriesRecord{
+				ID: 1, Cluster: "east", Instance: "a", Namespace: "orders", Type: "app", AssetID: "app", Origin: "exporter", Metric: "memory",
+			},
+		},
+		bson.D{
+			{Key: "kind", Value: "asset_monitor_sample"},
+			{Key: "updated_at", Value: now},
+			{Key: "target", Value: mongoResourceCatalogTarget{Cluster: "east", Instance: "a"}},
+			{Key: "sample", Value: bson.D{
+				{Key: "series_id", Value: int64(1)},
+				{Key: "namespace", Value: "orders"},
+				{Key: "type", Value: "app"},
+				{Key: "asset_id", Value: "app"},
+				{Key: "origin", Value: "exporter"},
+				{Key: "metric", Value: "memory"},
+				{Key: "device_id", Value: ""},
+				{Key: "at_ms", Value: at - 1000},
+				{Key: "status", Value: "ok"},
+				{Key: "value", Value: float64(500)},
+			}},
+		},
+		bson.D{
+			{Key: "kind", Value: "asset_monitor_sample"},
+			{Key: "updated_at", Value: now},
+			{Key: "target", Value: mongoResourceCatalogTarget{Cluster: "east", Instance: "a"}},
+			{Key: "sample", Value: bson.D{
+				{Key: "series_id", Value: int64(1)},
+				{Key: "namespace", Value: "orders"},
+				{Key: "type", Value: "app"},
+				{Key: "asset_id", Value: "app"},
+				{Key: "origin", Value: "exporter"},
+				{Key: "metric", Value: "memory"},
+				{Key: "device_id", Value: ""},
+				{Key: "at_ms", Value: at + 5000},
+				{Key: "status", Value: "ok"},
+				{Key: "value", Value: float64(999)},
+			}},
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	sample := diagnosticSample{AssetID: "host1", Cluster: "east", Instance: "a", Fingerprint: fp, At: at, Source: "host-procfs", OS: "linux", Version: "1", Kernel: "6.8", BootAt: at/1000 - 200, BootID: "12345678-1234-1234-1234-123456789012"}
@@ -107,11 +198,16 @@ func TestMachineDiagnosticsHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	get(strings.Replace(url, "host1", "host2", 1), 503)
-	if _, err = f.store.db.Exec(`DELETE FROM inventory_business_deployments`); err != nil {
+	ctx := context.Background()
+	if _, err = f.store.Collection("assets").DeleteMany(ctx, bson.D{{Key: "kind", Value: "inventory_business_deployment"}}); err != nil {
 		t.Fatal(err)
 	}
 	get(detail, 404)
-	if _, err := f.store.db.Exec(`DELETE FROM grants WHERE cluster='east' AND instance='a'`); err != nil {
+	if _, err := f.store.Collection("targets").DeleteMany(ctx, bson.D{
+		{Key: "kind", Value: "grant"},
+		{Key: "grant.cluster", Value: "east"},
+		{Key: "grant.instance", Value: "a"},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	get(url, 403)

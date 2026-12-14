@@ -2,17 +2,15 @@ package server
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestWebhookStoreCreateEnqueueAndClaim(t *testing.T) {
 	t.Setenv(secretKeyEnv, "test-webhook-secret-key")
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	ep, secret, err := store.CreateWebhookEndpoint(ctx, WebhookCreateInput{
@@ -52,10 +50,7 @@ func TestWebhookStoreCreateEnqueueAndClaim(t *testing.T) {
 
 func TestWebhookDeliveryLeaseRecoversAfterExpiry(t *testing.T) {
 	t.Setenv(secretKeyEnv, "test-webhook-lease-key")
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	ep, _, err := store.CreateWebhookEndpoint(ctx, WebhookCreateInput{
@@ -110,10 +105,7 @@ func TestWebhookDeliveryLeaseRecoversAfterExpiry(t *testing.T) {
 
 func TestFinishExecutionAuditWritesEventInSameTransaction(t *testing.T) {
 	t.Setenv(secretKeyEnv, "test-webhook-finish-key")
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	if _, _, err := store.CreateWebhookEndpoint(ctx, WebhookCreateInput{
@@ -139,18 +131,25 @@ func TestFinishExecutionAuditWritesEventInSameTransaction(t *testing.T) {
 	if err := store.FinishExecutionAudit(ctx, id, AuditFinish{Status: "success", EndedAt: ended}, ev); err != nil {
 		t.Fatal(err)
 	}
-	var status string
-	if err := store.db.QueryRowContext(ctx, "SELECT status FROM audit_events WHERE id=?", id).Scan(&status); err != nil {
+	status, err := store.AuditEventStatus(id)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if status != "success" {
 		t.Fatalf("audit status = %q, want success", status)
 	}
-	var events, deliveries int
-	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM platform_events WHERE id=?", ev.ID).Scan(&events); err != nil {
+	events, err := store.Collection("outbox").CountDocuments(ctx, bson.D{
+		{Key: "kind", Value: "event"},
+		{Key: "event.id", Value: ev.ID},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM webhook_deliveries WHERE event_id=?", ev.ID).Scan(&deliveries); err != nil {
+	deliveries, err := store.Collection("outbox").CountDocuments(ctx, bson.D{
+		{Key: "kind", Value: "delivery"},
+		{Key: "delivery.event_id", Value: ev.ID},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if events != 1 || deliveries != 1 {
@@ -160,10 +159,7 @@ func TestFinishExecutionAuditWritesEventInSameTransaction(t *testing.T) {
 
 func TestPruneWebhookDataKeepsActiveDeliveries(t *testing.T) {
 	t.Setenv(secretKeyEnv, "test-webhook-prune-key")
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	if _, _, err := store.CreateWebhookEndpoint(ctx, WebhookCreateInput{
@@ -200,11 +196,16 @@ func TestPruneWebhookDataKeepsActiveDeliveries(t *testing.T) {
 	if events != 1 || deliveries != 1 {
 		t.Fatalf("pruned events=%d deliveries=%d, want 1/1", events, deliveries)
 	}
-	var n int
-	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM platform_events WHERE id=?", pending.ID).Scan(&n); err != nil || n != 1 {
+	if n, err := store.Collection("outbox").CountDocuments(ctx, bson.D{
+		{Key: "kind", Value: "event"},
+		{Key: "event.id", Value: pending.ID},
+	}); err != nil || n != 1 {
 		t.Fatalf("pending event kept=%d err=%v", n, err)
 	}
-	if err := store.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM webhook_deliveries WHERE event_id=?", pending.ID).Scan(&n); err != nil || n != 1 {
+	if n, err := store.Collection("outbox").CountDocuments(ctx, bson.D{
+		{Key: "kind", Value: "delivery"},
+		{Key: "delivery.event_id", Value: pending.ID},
+	}); err != nil || n != 1 {
 		t.Fatalf("pending delivery kept=%d err=%v", n, err)
 	}
 }

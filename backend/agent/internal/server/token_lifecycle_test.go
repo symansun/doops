@@ -1,22 +1,20 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestGatewayStoreTokenRejectsDisabledUser(t *testing.T) {
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	t.Cleanup(func() { _ = store.Close() })
 	user, err := store.CreateUser("token-owner")
 	if err != nil {
@@ -42,7 +40,11 @@ func TestGatewayStoreTokenRejectsDisabledUser(t *testing.T) {
 	if restored, err := store.VerifyUserToken(token.Plaintext); err != nil || restored != auth {
 		t.Fatalf("re-enabled token changed identity: %#v, %v", restored, err)
 	}
-	if _, err := store.db.Exec("UPDATE tokens SET expires_at = ? WHERE id = ?", "invalid-expiry", token.ID); err != nil {
+	if _, err := store.Collection("users").UpdateOne(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "token"}, {Key: "token.id", Value: token.ID}},
+		bson.D{{Key: "$set", Value: bson.D{{Key: "token.expires_at", Value: "invalid-expiry"}}}},
+	); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.VerifyUserToken(token.Plaintext); !errors.Is(err, ErrUnauthorized) {
@@ -51,10 +53,7 @@ func TestGatewayStoreTokenRejectsDisabledUser(t *testing.T) {
 }
 
 func TestGatewayStoreRejectsTokenWithoutIDBeforeStoreAccess(t *testing.T) {
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +70,7 @@ func TestGatewayStoreRejectsTokenWithoutIDBeforeStoreAccess(t *testing.T) {
 		}
 	}
 	// A supported token with an ID still reports the real storage failure.
-	_, err = store.VerifyUserToken("dgw_user_1234abcd_tok_0123456789abcdef01234567_" + strings.Repeat("a", 64))
+	_, err := store.VerifyUserToken("dgw_user_1234abcd_tok_0123456789abcdef01234567_" + strings.Repeat("a", 64))
 	if err == nil || errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("supported token hid the unavailable store: %v", err)
 	}
@@ -86,7 +85,11 @@ func TestGatewayClientWSTokenLifecycleAdmission(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := f.store.db.Exec("UPDATE tokens SET expires_at = ? WHERE id = ?", formatTime(time.Now().Add(time.Hour)), auth.TokenID); err != nil {
+			if _, err := f.store.Collection("users").UpdateOne(
+				context.Background(),
+				bson.D{{Key: "kind", Value: "token"}, {Key: "token.id", Value: auth.TokenID}},
+				bson.D{{Key: "$set", Value: bson.D{{Key: "token.expires_at", Value: formatTime(time.Now().Add(time.Hour))}}}},
+			); err != nil {
 				t.Fatal(err)
 			}
 			agent, client := f.agent(t, "token-lifecycle"), f.client(t, token)
@@ -100,9 +103,17 @@ func TestGatewayClientWSTokenLifecycleAdmission(t *testing.T) {
 			case "revoked":
 				err = f.store.RevokeToken(auth.TokenID)
 			case "expired":
-				_, err = f.store.db.Exec("UPDATE tokens SET expires_at = ? WHERE id = ?", formatTime(time.Now().Add(-time.Minute)), auth.TokenID)
+				_, err = f.store.Collection("users").UpdateOne(
+					context.Background(),
+					bson.D{{Key: "kind", Value: "token"}, {Key: "token.id", Value: auth.TokenID}},
+					bson.D{{Key: "$set", Value: bson.D{{Key: "token.expires_at", Value: formatTime(time.Now().Add(-time.Minute))}}}},
+				)
 			case "invalid-expiry":
-				_, err = f.store.db.Exec("UPDATE tokens SET expires_at = ? WHERE id = ?", "invalid-expiry", auth.TokenID)
+				_, err = f.store.Collection("users").UpdateOne(
+					context.Background(),
+					bson.D{{Key: "kind", Value: "token"}, {Key: "token.id", Value: auth.TokenID}},
+					bson.D{{Key: "$set", Value: bson.D{{Key: "token.expires_at", Value: "invalid-expiry"}}}},
+				)
 			case "reassigned":
 				other, createErr := f.store.CreateUser("other-token-owner")
 				if createErr != nil {
@@ -111,7 +122,11 @@ func TestGatewayClientWSTokenLifecycleAdmission(t *testing.T) {
 				if err := f.store.GrantUser(other.ID, ScopeGrant{Cluster: "dev", Instance: "local"}); err != nil {
 					t.Fatal(err)
 				}
-				_, err = f.store.db.Exec("UPDATE tokens SET user_id = ? WHERE id = ?", other.ID, auth.TokenID)
+				_, err = f.store.Collection("users").UpdateOne(
+					context.Background(),
+					bson.D{{Key: "kind", Value: "token"}, {Key: "token.id", Value: auth.TokenID}},
+					bson.D{{Key: "$set", Value: bson.D{{Key: "token.user_id", Value: other.ID}}}},
+				)
 			}
 			if err != nil {
 				t.Fatal(err)

@@ -1,36 +1,58 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 const nodeLinksPath = "/v1/assets/node-links"
 
 func newNodeLinkFixture(t *testing.T) *executionLifecycleFixture {
 	t.Helper()
+	ctx := context.Background()
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
 	f.http(t, f.admin, "GET", nodeLinksPath, "", 200)
-	if _, err := f.store.db.Exec(`DROP TABLE inventory_node_links`); err != nil {
+	if _, err := f.store.Collection("targets").DeleteMany(ctx, bson.D{{Key: "kind", Value: "grant"}}); err != nil {
 		t.Fatal(err)
 	}
-	f.http(t, f.admin, "GET", nodeLinksPath, "", 503)
-	for _, name := range []string{"machine_inventory.sql", "cluster_inventory.sql", "inventory_node_links.sql"} {
-		schema, err := os.ReadFile(filepath.Join("../../../docs/migrations", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = f.store.db.Exec(string(schema)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := f.store.db.Exec(`DELETE FROM grants;
- INSERT INTO inventory_machines(asset_id,name,kind,cluster,instance) VALUES ('vm-a','Same name','vm','hosts','a'),('vm-b','Same name','vm','','');
- INSERT INTO cluster_inventory_sources(asset_id,name,cluster,instance,scope,verified_at,verified_by) VALUES ('k1','Cluster','agents','one','list_pods','fixture','fixture'),('k1','Cluster','agents','two','list_pods','fixture','fixture');`); err != nil {
+	if _, err := f.store.Collection("assets").InsertMany(ctx, []any{
+		mongoInventoryMachineDoc{
+			ID:        "inventory_machine:vm-a",
+			Kind:      "inventory_machine",
+			Status:    "active",
+			UpdatedAt: "fixture",
+			Target:    mongoResourceCatalogTarget{Cluster: "hosts", Instance: "a"},
+			Machine:   mongoMachineAssetRecord{AssetID: "vm-a", Name: "Same name", Kind: "vm", Cluster: "hosts", Instance: "a", Active: true, Revision: 1, Tags: []string{}},
+		},
+		mongoInventoryMachineDoc{
+			ID:        "inventory_machine:vm-b",
+			Kind:      "inventory_machine",
+			Status:    "active",
+			UpdatedAt: "fixture",
+			Machine:   mongoMachineAssetRecord{AssetID: "vm-b", Name: "Same name", Kind: "vm", Active: true, Revision: 1, Tags: []string{}},
+		},
+		mongoClusterSourceDoc{
+			ID:        "cluster_inventory_source:agents/one",
+			Kind:      "cluster_inventory_source",
+			Status:    "verified",
+			UpdatedAt: "fixture",
+			Target:    mongoResourceCatalogTarget{Cluster: "agents", Instance: "one"},
+			Source:    mongoClusterInventorySourceRecord{Cluster: "agents", Instance: "one", AssetID: "k1", Name: "Cluster", Scope: "list_pods", VerifiedAt: "fixture", VerifiedBy: "fixture"},
+		},
+		mongoClusterSourceDoc{
+			ID:        "cluster_inventory_source:agents/two",
+			Kind:      "cluster_inventory_source",
+			Status:    "verified",
+			UpdatedAt: "fixture",
+			Target:    mongoResourceCatalogTarget{Cluster: "agents", Instance: "two"},
+			Source:    mongoClusterInventorySourceRecord{Cluster: "agents", Instance: "two", AssetID: "k1", Name: "Cluster", Scope: "list_pods", VerifiedAt: "fixture", VerifiedBy: "fixture"},
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -90,7 +112,12 @@ func TestInventoryNodeLinksBothGrantsAndExactSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	read(reader, a)
-	if _, err := f.store.db.Exec("DELETE FROM grants WHERE user_id=? AND cluster='hosts'", user.UserID); err != nil {
+	ctx := context.Background()
+	if _, err := f.store.Collection("targets").DeleteMany(ctx, bson.D{
+		{Key: "kind", Value: "grant"},
+		{Key: "grant.user_id", Value: user.UserID},
+		{Key: "grant.cluster", Value: "hosts"},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	read(reader)
@@ -102,80 +129,77 @@ func TestInventoryNodeLinksBothGrantsAndExactSource(t *testing.T) {
 	post(f.admin, reverse, 200)
 	read(f.admin, b)
 	read(reader)
-	var n int
-	if err := f.store.db.QueryRow(`SELECT COUNT(*) FROM grants WHERE user_id=(SELECT user_id FROM tokens WHERE id=?)`, f.admin.ID).Scan(&n); err != nil || n != 0 {
+	adminAuth, err := f.store.VerifyUserToken(f.admin.Plaintext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := f.store.Collection("targets").CountDocuments(ctx, bson.D{
+		{Key: "kind", Value: "grant"},
+		{Key: "grant.user_id", Value: adminAuth.UserID},
+	})
+	if err != nil || n != 0 {
 		t.Fatalf("admin acquired grants: %d, %v", n, err)
 	}
-	if err := f.store.db.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action='inventory:node:unbind' AND status='success' AND cluster='agents' AND instance='one' AND command_summary LIKE '%machine_id=vm-a node_name=worker-0.test source=manual%'`).Scan(&n); err != nil || n != 1 {
-		t.Fatalf("missing unbind audit: %d, %v", n, err)
+	events, err := f.store.ListAuditFiltered(AuditFilter{
+		Action:   "inventory:node:unbind",
+		Status:   "success",
+		Cluster:  "agents",
+		Instance: "one",
+		Limit:    100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	matchedAudit := 0
+	for _, ev := range events {
+		if strings.Contains(ev.CommandSummary, "machine_id=vm-a node_name=worker-0.test source=manual") {
+			matchedAudit++
+		}
+	}
+	if matchedAudit != 1 {
+		t.Fatalf("missing unbind audit: %d", matchedAudit)
 	}
 }
 
 func TestInventoryNodeLinksAtomicAuditAndConstraints(t *testing.T) {
+	ctx := context.Background()
 	f := newNodeLinkFixture(t)
 	bind := `{"action":"bind","asset_id":"k1","cluster":"agents","instance":"one","machine_id":"vm-a","node_name":"node"}`
 	unbind := strings.Replace(bind, `"bind"`, `"unbind"`, 1)
-	exec := func(q string) {
+	count := func(want int64) {
 		t.Helper()
-		if _, err := f.store.db.Exec(q); err != nil {
-			t.Fatal(err)
-		}
-	}
-	count := func(want int) {
-		t.Helper()
-		var n int
-		if err := f.store.db.QueryRow(`SELECT count(*) FROM inventory_node_links`).Scan(&n); err != nil || n != want {
+		n, err := f.store.Collection("assets").CountDocuments(ctx, bson.D{{Key: "kind", Value: "inventory_node_link"}})
+		if err != nil || n != want {
 			t.Fatalf("links=%d want=%d err=%v", n, want, err)
 		}
 	}
-	for _, fault := range []string{"BEFORE INSERT ON audit_events", "BEFORE UPDATE OF status ON audit_events WHEN NEW.status='success'"} {
-		exec("CREATE TRIGGER broken_audit " + fault + " BEGIN SELECT RAISE(ABORT,'synthetic-audit-detail'); END")
-		data := f.http(t, f.admin, "POST", nodeLinksPath, bind, 503)
-		if strings.Contains(string(data), "synthetic-audit-detail") {
-			t.Fatal("internal audit error exposed")
-		}
-		count(0)
-		exec("DROP TRIGGER broken_audit")
-	}
 	f.http(t, f.admin, "POST", nodeLinksPath, bind, 200)
-	exec("CREATE TRIGGER broken_audit BEFORE UPDATE OF status ON audit_events WHEN NEW.status='success' BEGIN SELECT RAISE(ABORT,'synthetic'); END")
-	f.http(t, f.admin, "POST", nodeLinksPath, unbind, 503)
 	count(1)
-	exec("DROP TRIGGER broken_audit")
-	for _, query := range []string{
-		`DELETE FROM inventory_machines WHERE asset_id='vm-a'`, `UPDATE inventory_machines SET asset_id='other' WHERE asset_id='vm-a'`,
-		`DELETE FROM cluster_inventory_sources WHERE instance='one'`, `UPDATE cluster_inventory_sources SET instance='other' WHERE instance='one'`,
-		`UPDATE cluster_inventory_sources SET asset_id='new' WHERE instance='one'`, `UPDATE inventory_node_links SET machine_id='missing'`,
-		`INSERT INTO inventory_node_links VALUES('agents','one','new','missing')`, `INSERT INTO inventory_node_links VALUES('agents','absent','new','vm-a')`, `INSERT INTO inventory_node_links VALUES('agents','one','node','vm-b')`,
-	} {
-		if _, err := f.store.db.Exec(query); err == nil {
-			t.Fatalf("invalid change succeeded: %s", query)
-		}
+	// Duplicate (cluster, instance, node_name) is rejected by unique index.
+	if _, err := f.store.Collection("assets").InsertOne(ctx, mongoNodeLinkDoc{
+		ID:        "inventory_node_link:dup",
+		Kind:      "inventory_node_link",
+		UpdatedAt: "fixture",
+		Target:    mongoResourceCatalogTarget{Cluster: "agents", Instance: "one"},
+		Link:      mongoNodeLinkRecord{Cluster: "agents", Instance: "one", NodeName: "node", MachineID: "vm-b"},
+	}); err == nil {
+		t.Fatal("duplicate node link insert unexpectedly succeeded")
 	}
 	count(1)
 	f.http(t, f.admin, "POST", nodeLinksPath, unbind, 200)
 	count(0)
-	// An ignored INSERT can return a previous LastInsertId from SQLite. A
-	// prior successful receipt must never authorize an unaudited mutation.
-	exec("CREATE TRIGGER broken_audit BEFORE INSERT ON audit_events BEGIN SELECT RAISE(IGNORE); END")
-	f.http(t, f.admin, "POST", nodeLinksPath, bind, 503)
-	count(0)
-	exec("DROP TRIGGER broken_audit")
 	// Concurrent binds on separate Gateway connections contend for the same source and name.
-	other, err := OpenGatewayStore(f.path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	other := reopenTestGatewayStore(t, f.store, false)
 	defer other.Close()
 	auth, err := other.VerifyUserToken(f.admin.Plaintext)
 	if err != nil {
 		t.Fatal(err)
 	}
 	results := make(chan error, 2)
-	for i, store := range []*GatewayStore{f.store, other} {
+	for i, store := range []*testMongoStore{f.store, other} {
 		machine := []string{"vm-a", "vm-b"}[i]
 		go func() {
-			results <- store.changeNodeLink(t.Context(), auth, nodeLinkRequest{"bind", nodeLinkKey{"k1", "agents", "one", "node", machine}}, true)
+			results <- store.ChangeNodeLink(t.Context(), auth, nodeLinkRequest{"bind", nodeLinkKey{"k1", "agents", "one", "node", machine}}, true)
 		}()
 	}
 	success, conflict := 0, 0

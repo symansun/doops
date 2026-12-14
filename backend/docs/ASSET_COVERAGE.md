@@ -16,6 +16,6 @@
 
 ## 迁移与验收
 
-Gateway 启动时会自动幂等创建并升级覆盖率基线与集群盘点底册表（DDL 参考 [覆盖率基线迁移](migrations/asset_coverage.sql) 与 [底册与集群快照迁移](migrations/asset_coverage_registers.sql)），不再需要部署前手工执行 SQL。若运行期两张底册专用表缺任一张，Gateway 覆盖审计接口仍会 fail-closed 返回 503 `coverage_register_migration_required`。
+Gateway 启动时会在 MongoDB `assets` 集合自动幂等初始化覆盖率基线与集群盘点底册索引，不再需要部署前手工执行 SQL 迁移。若控制面数据库不可用，Gateway 覆盖审计接口会 fail-closed 返回 `503 coverage_unavailable`。
 
 在 `backend/agent` 下执行 `go test -count=1 ./internal/server -run '^TestAssetCoverage' -v`。用两个不同授权的账号读取同一冻结版本，核对 JSON 与 CSV 的资产编号；撤权后重新读取旧版本，确认记录与导出同时收回。空导出仍保留相同范围的完整表头。

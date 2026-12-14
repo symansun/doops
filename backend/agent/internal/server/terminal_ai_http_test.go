@@ -13,15 +13,13 @@ import (
 	"time"
 
 	"github.com/user/doops/agent/internal/dispatcher"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
-func setupTerminalAIFixture(t *testing.T) (*GatewayHub, *http.ServeMux, string, string) {
+func setupTerminalAIFixture(t *testing.T) (*testMongoStore, *GatewayHub, *http.ServeMux, string, string) {
 	t.Helper()
 	t.Setenv("DOOPS_GATEWAY_SECRET_KEY", "test-terminal-ai-master-key-32-bytes!!")
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	t.Cleanup(func() { _ = store.Close() })
 
 	admin, err := store.CreateUser("admin")
@@ -54,10 +52,10 @@ func setupTerminalAIFixture(t *testing.T) (*GatewayHub, *http.ServeMux, string, 
 	hub := NewGatewayHub(store, GatewayHubOptions{})
 	mux := http.NewServeMux()
 	hub.RegisterRoutes(mux)
-	return hub, mux, aliceTok.Plaintext, bobTok.Plaintext
+	return store, hub, mux, aliceTok.Plaintext, bobTok.Plaintext
 }
 
-func bindActiveModelProvider(t *testing.T, store *GatewayStore, name, cluster, instance, payloadJSON string) {
+func bindActiveModelProvider(t *testing.T, store *testMongoStore, name, cluster, instance, payloadJSON string) {
 	t.Helper()
 	users, err := store.ListUsers()
 	if err != nil || len(users) == 0 {
@@ -156,7 +154,7 @@ func TestHandleTerminalAI_OpenAIAndAnthropicSingleShotSuccessAndAudit(t *testing
 	}))
 	defer openaiUpstream.Close()
 
-	hub, mux, adminTok, bobTok := setupTerminalAIFixture(t)
+	store, _, mux, adminTok, bobTok := setupTerminalAIFixture(t)
 
 	// 1. Unauthenticated -> 401
 	if rr := postTerminalAI(mux, "", map[string]any{
@@ -190,7 +188,7 @@ func TestHandleTerminalAI_OpenAIAndAnthropicSingleShotSuccessAndAudit(t *testing
 	})
 	t.Cleanup(func() { terminalAIHTTPTransport = prevTransport })
 
-	bindActiveModelProvider(t, hub.store, "mp-deepseek", "prod", "node-1",
+	bindActiveModelProvider(t, store, "mp-deepseek", "prod", "node-1",
 		`{"model":"deepseek/deepseek-flash","provider":{"deepseek":{"options":{"apiKey":"`+openaiCanary+`","baseURL":"https://api.deepseek.com","kind":"openai"}}}}`)
 
 	rr := postTerminalAI(mux, adminTok, map[string]any{
@@ -230,7 +228,7 @@ func TestHandleTerminalAI_OpenAIAndAnthropicSingleShotSuccessAndAudit(t *testing
 	}
 
 	// Verify audit event recorded with model & tokens and zero canary leakage.
-	events, err := hub.store.ListAuditFiltered(AuditFilter{Cluster: "prod", Instance: "node-1", Limit: 20})
+	events, err := store.ListAuditFiltered(AuditFilter{Cluster: "prod", Instance: "node-1", Limit: 20})
 	if err != nil {
 		t.Fatalf("list audit: %v", err)
 	}
@@ -285,8 +283,8 @@ func TestHandleTerminalAI_AnthropicFallbackAndUpstreamSanitization(t *testing.T)
 	})
 	t.Cleanup(func() { terminalAIHTTPTransport = prevTransport })
 
-	hub, mux, adminTok, _ := setupTerminalAIFixture(t)
-	bindActiveModelProvider(t, hub.store, "mp-anth", "prod", "node-1",
+	store, _, mux, adminTok, _ := setupTerminalAIFixture(t)
+	bindActiveModelProvider(t, store, "mp-anth", "prod", "node-1",
 		`{"model":"minimax/MiniMax-M3","provider":{"minimax":{"options":{"apiKey":"`+anthCanary+`","baseURL":"https://api.minimaxi.com/anthropic","kind":"anthropic"}}}}`)
 
 	// Markdown fallback success
@@ -338,14 +336,14 @@ func TestHandleTerminalAI_AuditUnavailableFailsClosedWithoutCallingUpstream(t *t
 	})
 	t.Cleanup(func() { terminalAIHTTPTransport = prevTransport })
 
-	hub, mux, adminTok, _ := setupTerminalAIFixture(t)
-	bindActiveModelProvider(t, hub.store, "mp-ok", "prod", "node-1",
+	store, _, mux, adminTok, _ := setupTerminalAIFixture(t)
+	bindActiveModelProvider(t, store, "mp-ok", "prod", "node-1",
 		`{"model":"deepseek/deepseek-flash","provider":{"deepseek":{"options":{"apiKey":"sk-canary-no-call","baseURL":"https://api.deepseek.com","kind":"openai"}}}}`)
 
-	// Break audit_events table to simulate unavailable audit persistence.
-	if _, err := hub.store.db.Exec(`DROP TABLE audit_events`); err != nil {
-		t.Fatalf("drop audit_events: %v", err)
-	}
+	// Block audit_events inserts to simulate unavailable audit persistence.
+	setTestMongoCollectionValidator(t, store, "audit_events", bson.D{
+		{Key: "kind", Value: bson.D{{Key: "$ne", Value: "audit_event"}}},
+	})
 
 	rr := postTerminalAI(mux, adminTok, map[string]any{
 		"cluster": "prod", "instance": "node-1", "session_id": "s3", "question": "查看内存",
@@ -402,7 +400,7 @@ func TestHandleTerminalAI_ParsingSummaryAndTrailingJSON(t *testing.T) {
 	}
 
 	// 3. Trailing JSON payload after valid object must be rejected with 400.
-	_, mux, aliceTok, _ := setupTerminalAIFixture(t)
+	_, _, mux, aliceTok, _ := setupTerminalAIFixture(t)
 	rr := postTerminalAI(mux, aliceTok, `{"cluster":"prod","instance":"node-1","session_id":"s1","question":"查cpu"}{"extra":1}`)
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("trailing JSON status = %d, want 400: %s", rr.Code, rr.Body.String())
@@ -436,8 +434,8 @@ func TestTerminalAI_CommandRiskMetadataPopulated(t *testing.T) {
 	})
 	t.Cleanup(func() { terminalAIHTTPTransport = prevTransport })
 
-	hub, mux, aliceTok, _ := setupTerminalAIFixture(t)
-	bindActiveModelProvider(t, hub.store, "mp-risk", "prod", "node-1",
+	store, _, mux, aliceTok, _ := setupTerminalAIFixture(t)
+	bindActiveModelProvider(t, store, "mp-risk", "prod", "node-1",
 		`{"model":"deepseek/deepseek-flash","provider":{"deepseek":{"options":{"apiKey":"sk-synthetic-risk-canary","baseURL":"https://api.deepseek.com","kind":"openai"}}}}`)
 
 	rr := postTerminalAI(mux, aliceTok, map[string]any{
@@ -498,12 +496,12 @@ func TestTerminalAI_SessionIDValidationAndOwnershipBinding(t *testing.T) {
 	})
 	t.Cleanup(func() { terminalAIHTTPTransport = prevTransport })
 
-	hub, mux, aliceTok, bobTok := setupTerminalAIFixture(t)
-	bindActiveModelProvider(t, hub.store, "mp-sess", "prod", "node-1",
+	store, _, mux, aliceTok, bobTok := setupTerminalAIFixture(t)
+	bindActiveModelProvider(t, store, "mp-sess", "prod", "node-1",
 		`{"model":"deepseek/deepseek-flash","provider":{"deepseek":{"options":{"apiKey":"sk-synthetic-sess-canary","baseURL":"https://api.deepseek.com","kind":"openai"}}}}`)
 
 	// Grant bob access to the same target so ownership check is exercised independently of UserCanUseTarget.
-	users, err := hub.store.ListUsers()
+	users, err := store.ListUsers()
 	if err != nil {
 		t.Fatalf("list users: %v", err)
 	}
@@ -519,7 +517,7 @@ func TestTerminalAI_SessionIDValidationAndOwnershipBinding(t *testing.T) {
 	if aliceID == "" || bobID == "" {
 		t.Fatalf("expected alice and bob users, got %+v", users)
 	}
-	if err := hub.store.GrantUser(bobID, ScopeGrant{Cluster: "prod", Instance: "node-1"}); err != nil {
+	if err := store.GrantUser(bobID, ScopeGrant{Cluster: "prod", Instance: "node-1"}); err != nil {
 		t.Fatalf("grant bob: %v", err)
 	}
 
@@ -568,7 +566,7 @@ func TestTerminalAI_SessionIDValidationAndOwnershipBinding(t *testing.T) {
 
 	// 6. Active terminal session recorded only in audit store (no in-memory entry yet)
 	// blocks another user while allowing the session owner.
-	if _, err := hub.store.StartAudit(AuditEvent{
+	if _, err := store.StartAudit(AuditEvent{
 		UserID:   aliceID,
 		Username: "alice",
 		Cluster:  "prod",
@@ -592,7 +590,7 @@ func TestTerminalAI_SessionIDValidationAndOwnershipBinding(t *testing.T) {
 }
 
 func TestHandleTerminalAISensitiveFilter(t *testing.T) {
-	hub, mux, aliceTok, _ := setupTerminalAIFixture(t)
+	store, _, mux, aliceTok, _ := setupTerminalAIFixture(t)
 	upstreamHits := 0
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamHits++
@@ -610,7 +608,7 @@ func TestHandleTerminalAISensitiveFilter(t *testing.T) {
 	})
 	t.Cleanup(func() { terminalAIHTTPTransport = prevTransport })
 
-	bindActiveModelProvider(t, hub.store, "sens-model", "prod", "node-1",
+	bindActiveModelProvider(t, store, "sens-model", "prod", "node-1",
 		`{"model":"openai/gpt-test","provider":{"openai":{"options":{"apiKey":"sk-synth-sens","baseURL":"https://model.example.test/v1"}}}}`)
 
 	const (
@@ -618,14 +616,14 @@ func TestHandleTerminalAISensitiveFilter(t *testing.T) {
 		contextCanary = "CANARY_TERMINAL_CONTEXT_TERM"
 		commandCanary = "CANARY_TERMINAL_COMMAND_ONLY"
 	)
-	if _, _, err := hub.store.AddSensitiveRules([]SensitiveRuleInput{
+	if _, _, err := store.AddSensitiveRules([]SensitiveRuleInput{
 		{Text: promptCanary, Scope: sensitiveScopePrompt},
 		{Text: contextCanary, Scope: sensitiveScopeAll},
 		{Text: commandCanary, Scope: sensitiveScopeCommand},
 	}); err != nil {
 		t.Fatalf("add sensitive rules: %v", err)
 	}
-	if err := hub.store.SetSensitiveFilterEnabled(true); err != nil {
+	if err := store.SetSensitiveFilterEnabled(true); err != nil {
 		t.Fatalf("enable sensitive filter: %v", err)
 	}
 
@@ -668,7 +666,7 @@ func TestHandleTerminalAISensitiveFilter(t *testing.T) {
 	}
 
 	// Verify both blocked requests were persisted as blocked audit records without plaintext sensitive terms.
-	events, err := hub.store.ListAuditFiltered(AuditFilter{Cluster: "prod", Instance: "node-1", Limit: 20})
+	events, err := store.ListAuditFiltered(AuditFilter{Cluster: "prod", Instance: "node-1", Limit: 20})
 	if err != nil {
 		t.Fatalf("list audit: %v", err)
 	}
@@ -709,10 +707,10 @@ func TestHandleTerminalAISensitiveFilter(t *testing.T) {
 }
 
 func TestTerminalAISessionOwnerFromStoreSurvivesRestartAndNoise(t *testing.T) {
-	hub, _, aliceTok, bobTok := setupTerminalAIFixture(t)
+	store, hub, _, aliceTok, bobTok := setupTerminalAIFixture(t)
 	_ = aliceTok
 	_ = bobTok
-	users, err := hub.store.ListUsers()
+	users, err := store.ListUsers()
 	if err != nil {
 		t.Fatalf("list users: %v", err)
 	}
@@ -729,24 +727,24 @@ func TestTerminalAISessionOwnerFromStoreSurvivesRestartAndNoise(t *testing.T) {
 		t.Fatalf("missing users: %+v", users)
 	}
 	const session = "owned-across-restart"
-	if _, err := hub.store.StartAudit(AuditEvent{
+	if _, err := store.StartAudit(AuditEvent{
 		UserID: aliceID, Username: "alice", Cluster: "prod", Instance: "node-1",
 		Action: GatewayAction("terminal"), Session: session, Status: "running",
 	}); err != nil {
 		t.Fatalf("seed owner: %v", err)
 	}
 	for i := 0; i < 12; i++ {
-		id, err := hub.store.StartAudit(AuditEvent{
+		id, err := store.StartAudit(AuditEvent{
 			UserID: bobID, Username: "bob", Cluster: "prod", Instance: "node-1",
 			Action: GatewayAction("terminal:ai"), Session: session, Status: "running",
 		})
 		if err != nil {
 			t.Fatalf("seed noise: %v", err)
 		}
-		if err := hub.store.FinishAudit(id, AuditFinish{Status: "error", Error: "noise"}); err != nil {
+		if err := store.FinishAudit(id, AuditFinish{Status: "error", Error: "noise"}); err != nil {
 			t.Fatalf("finish noise: %v", err)
 		}
-		if _, err := hub.store.StartAudit(AuditEvent{
+		if _, err := store.StartAudit(AuditEvent{
 			UserID: bobID, Username: "bob", Cluster: "other", Instance: "node-9",
 			Action: GatewayAction("terminal:ai"), Session: "other-session", Status: "success",
 		}); err != nil {
@@ -931,8 +929,8 @@ func TestTerminalAIBurstRateLimit(t *testing.T) {
 		}
 	}
 
-	hub, mux, aliceTok, _ := setupTerminalAIFixture(t)
-	users, err := hub.store.ListUsers()
+	store, _, mux, aliceTok, _ := setupTerminalAIFixture(t)
+	users, err := store.ListUsers()
 	if err != nil {
 		t.Fatal(err)
 	}

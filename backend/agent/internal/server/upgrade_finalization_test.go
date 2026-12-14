@@ -2,11 +2,12 @@ package server
 
 import (
 	"encoding/json"
-	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestUpgradeFinalizationReleasesExclusiveLockWhileAuditRetries(t *testing.T) {
@@ -31,15 +32,17 @@ func TestUpgradeFinalizationReleasesExclusiveLockWhileAuditRetries(t *testing.T)
 	lifecycleSend(t, other, 3, "doops_file_write", session, map[string]interface{}{"path": "config.txt", "content": "blocked"})
 	lifecycleResponse(t, other, 3, "target busy")
 	before := executionAuditTestEvent(t, f.store, owner.AuditID)
-	if _, err := f.store.db.Exec(fmt.Sprintf(`CREATE TRIGGER fail_upgrade_finalization
-		BEFORE UPDATE ON audit_events WHEN OLD.id = %d
-		BEGIN SELECT RAISE(FAIL, 'synthetic upgrade audit outage'); END`, owner.AuditID)); err != nil {
-		t.Fatal(err)
-	}
+	setTestMongoCollectionValidator(t, f.store, "audit_events", bson.D{
+		{Key: "$nor", Value: bson.A{
+			bson.D{
+				{Key: "kind", Value: "audit_event"},
+				{Key: "audit.id", Value: owner.AuditID},
+				{Key: "status", Value: bson.D{{Key: "$nin", Value: bson.A{"running", "executing"}}}},
+			},
+		}},
+	})
 	t.Cleanup(func() {
-		if _, err := f.store.db.Exec("DROP TRIGGER IF EXISTS fail_upgrade_finalization"); err != nil {
-			t.Error(err)
-		}
+		clearTestMongoCollectionValidator(t, f.store, "audit_events")
 	})
 
 	const output = "self-upgrade-accepted: controller Job continues independently"
@@ -80,9 +83,7 @@ func TestUpgradeFinalizationReleasesExclusiveLockWhileAuditRetries(t *testing.T)
 	}
 
 	recoveryAt := time.Now()
-	if _, err := f.store.db.Exec("DROP TRIGGER fail_upgrade_finalization"); err != nil {
-		t.Fatal(err)
-	}
+	clearTestMongoCollectionValidator(t, f.store, "audit_events")
 	requireEventually(t, 4*time.Second, func() bool { return len(f.hub.listActiveOperations()) == 0 })
 	got := executionAuditTestEvent(t, f.store, owner.AuditID)
 	if got.Status != "accepted" || got.Error != "" || got.CorrelationID != operationID ||

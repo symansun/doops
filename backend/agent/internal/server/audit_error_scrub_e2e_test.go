@@ -26,7 +26,7 @@ const (
 )
 
 type proxyAuditScrubEnv struct {
-	store   *GatewayStore
+	store   *testMongoStore
 	hub     *GatewayHub
 	server  *httptest.Server
 	routeID string
@@ -34,10 +34,7 @@ type proxyAuditScrubEnv struct {
 
 func newProxyAuditScrubEnv(t *testing.T, upstreamURL string) *proxyAuditScrubEnv {
 	t.Helper()
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	t.Cleanup(func() { store.Close() })
 	route, err := store.UpsertProxyRoute(ProxyRouteInput{
 		Host: auditScrubHost, Cluster: "dev", Instance: "local",

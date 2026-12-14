@@ -12,10 +12,7 @@ import (
 )
 
 func TestGatewayAgentRegistrationStaysOpenUntilEnrollmentIsConfirmed(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	// Open registration is opt-in: this test exercises the temporary
@@ -103,10 +100,7 @@ func TestGatewayAgentRegistrationStaysOpenUntilEnrollmentIsConfirmed(t *testing.
 }
 
 func TestGatewayAgentCandidateDoesNotReplaceReadySessionBeforeInitialize(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	gw := NewGatewayHub(store, GatewayHubOptions{AgentLease: time.Minute, AllowOpenAgentRegistration: true})
@@ -135,10 +129,7 @@ func TestGatewayAgentCandidateDoesNotReplaceReadySessionBeforeInitialize(t *test
 }
 
 func TestGatewayAgentCandidateAckFailureKeepsReadySession(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	gw := NewGatewayHub(store, GatewayHubOptions{AgentLease: time.Minute, AllowOpenAgentRegistration: true})
@@ -171,10 +162,7 @@ func TestGatewayAgentCandidateAckFailureKeepsReadySession(t *testing.T) {
 }
 
 func TestGatewayAgentCandidateHeartbeatFailureKeepsReadySession(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	gw := NewGatewayHub(store, GatewayHubOptions{AgentLease: time.Minute, AllowOpenAgentRegistration: true})
 	gw.registration.heartbeatTimeout = 50 * time.Millisecond
@@ -212,10 +200,7 @@ func TestGatewayAgentCandidateHeartbeatFailureKeepsReadySession(t *testing.T) {
 }
 
 func TestGatewayRejectsSupersededRuntimeReconnect(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	registry, err := NewAgentRegistry(store)
 	if err != nil {
@@ -244,10 +229,7 @@ func TestGatewayRejectsSupersededRuntimeReconnect(t *testing.T) {
 }
 
 func TestGatewayAllowsSupersededRuntimeToRecoverAfterCandidateDisconnects(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	registry, err := NewAgentRegistry(store)
 	if err != nil {
@@ -279,10 +261,7 @@ func TestGatewayAllowsSupersededRuntimeToRecoverAfterCandidateDisconnects(t *tes
 }
 
 func TestGatewayKeepsCurrentRuntimeEligibleWhenCandidatePersistenceFails(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	registry, err := NewAgentRegistry(store)
 	if err != nil {
 		t.Fatalf("create registry: %v", err)
@@ -310,10 +289,7 @@ func TestGatewayKeepsCurrentRuntimeEligibleWhenCandidatePersistenceFails(t *test
 }
 
 func TestGatewayStartupReconcilesPersistedOnlineStatus(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	if err := store.MarkAgentOnline(AgentStatus{
 		Cluster:    "dev",
@@ -342,10 +318,7 @@ func TestGatewayStartupReconcilesPersistedOnlineStatus(t *testing.T) {
 }
 
 func TestGatewayStaleAgentDisconnectDoesNotMarkReplacementOffline(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	gw := NewGatewayHub(store, GatewayHubOptions{AgentLease: time.Minute, AllowOpenAgentRegistration: true})

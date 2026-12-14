@@ -4,14 +4,14 @@ package server
 // (docs/reviews/2026-11-24-skill-first-compliance.md section 5 red line 5, section 8).
 //
 // What is real here:
-//   - a real GatewayStore (temporary SQLite file),
+//   - a real MongoDB GatewayRuntimeStore,
 //   - a real GatewayHub HTTP/WS server on a real TCP port (httptest),
 //   - a real Agent tunnel client: the same (*Gateway).ServeGatewayWebSocketConnWithReady
 //     that cmd/agent drives, connected over a real gorilla/websocket socket to
 //     /v1/agent/connect with a target-bound enrollment token,
 //   - a real Skill package (skills_builtin/inspect-host) synced through
 //     doops_skill_sync and executed through doops_agent_prompt,
-//   - real artifact files on disk and real metric rows read back through
+//   - real persisted artifacts and metric rows read back through
 //     GET /v1/monitor/runs/<id> and GET /v1/monitor/metrics.
 //
 // Nothing in these tests calls an internal dispatch/runner function directly:
@@ -23,19 +23,19 @@ package server
 // /proc), no cluster, no canary credential and no external service.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 const (
@@ -123,22 +123,25 @@ func tunnelE2ERunDetail(t *testing.T, f *executionLifecycleFixture, operator Cre
 	return resp.Run, resp.Items
 }
 
-// tunnelE2EArtifactDir resolves the on-disk artifact directory the index wrote,
-// the same way the reader resolves it.
-func tunnelE2EArtifactDir(t *testing.T, f *executionLifecycleFixture, runID, slug string) string {
+// tunnelE2EVerifyStoredArtifact confirms the run item's markdown and JSON
+// artifacts were persisted natively in MongoDB runs.
+func tunnelE2EVerifyStoredArtifact(t *testing.T, f *executionLifecycleFixture, runID, slug string) {
 	t.Helper()
-	var dir string
-	if err := f.store.db.QueryRow("SELECT artifact_dir FROM monitor_run_items WHERE run_id=? AND asset_id=?", runID, slug).Scan(&dir); err != nil {
-		t.Fatalf("read artifact_dir for %s/%s: %v", runID, slug, err)
+	var doc mongoRunsAggregateDoc
+	if err := f.store.Collection("runs").FindOne(
+		context.Background(),
+		bson.D{
+			{Key: "kind", Value: "monitor_run_item"},
+			{Key: "item.run_id", Value: runID},
+			{Key: "item.asset_id", Value: slug},
+		},
+	).Decode(&doc); err != nil {
+		t.Fatalf("read persisted run item %s/%s: %v", runID, slug, err)
 	}
-	if strings.TrimSpace(dir) == "" {
-		t.Fatalf("%s/%s persisted no artifact_dir", runID, slug)
+	if strings.TrimSpace(doc.Item.ArtifactMarkdown) == "" || !json.Valid([]byte(doc.Item.ArtifactJSON)) {
+		t.Fatalf("persisted MongoDB artifact incomplete for %s/%s: markdown=%d jsonValid=%v",
+			runID, slug, len(doc.Item.ArtifactMarkdown), json.Valid([]byte(doc.Item.ArtifactJSON)))
 	}
-	root := f.store.monitorArtifactRoot()
-	if root == "" {
-		t.Fatalf("artifact storage is disabled for this store")
-	}
-	return filepath.Join(root, filepath.FromSlash(dir))
 }
 
 // TestGatewayTunnelE2ESkillRunRoundTrip is the positive acceptance: a user
@@ -198,7 +201,7 @@ func TestGatewayTunnelE2ESkillRunRoundTrip(t *testing.T) {
 	if len(metrics) == 0 {
 		t.Fatalf("Skill %s produced no numeric metrics over the tunnel", tunnelE2ESkill)
 	}
-	builtinSkillE2EVerifyArtifactFiles(t, f, run.ID, tunnelE2ESkill, item)
+	tunnelE2EVerifyStoredArtifact(t, f, run.ID, tunnelE2ESkill)
 	builtinSkillE2EVerifyMetricSeries(t, f, operator, tunnelE2ESkill, run.ID, metrics)
 
 	detail, detailItems := tunnelE2ERunDetail(t, f, operator, run.ID)
@@ -331,61 +334,5 @@ func TestGatewayTunnelE2EEnrollmentAndGrantRejection(t *testing.T) {
 	}
 	if agent := f.hub.getAgent("dev", "other"); agent != nil {
 		t.Fatalf("a rejected Agent was nevertheless registered for dev/other: %+v", agent)
-	}
-}
-
-// TestGatewayTunnelE2EArtifactMissingAfterDeletion fails the artifact state,
-// not the reader: removing the artifact directory must surface as
-// artifact_state=missing while checks and metrics stay readable.
-func TestGatewayTunnelE2EArtifactMissingAfterDeletion(t *testing.T) {
-	f, operator, _ := tunnelE2EEnv(t)
-	run, item := tunnelE2ERun(t, f, operator)
-	builtinSkillE2EVerifyArtifactFiles(t, f, run.ID, tunnelE2ESkill, item)
-
-	dir := tunnelE2EArtifactDir(t, f, run.ID, tunnelE2ESkill)
-	if err := os.RemoveAll(dir); err != nil {
-		t.Fatalf("remove artifact dir %s: %v", dir, err)
-	}
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Fatalf("artifact dir still exists after deletion: %s (%v)", dir, err)
-	}
-
-	detail, detailItems := tunnelE2ERunDetail(t, f, operator, run.ID)
-	if detail.ArtifactState != monitorArtifactStateMissing {
-		t.Fatalf("run artifact_state = %q after deleting %s, want %q", detail.ArtifactState, dir, monitorArtifactStateMissing)
-	}
-	if detailItems[0].ArtifactState != monitorArtifactStateMissing {
-		t.Fatalf("item artifact_state = %q after deleting %s, want %q", detailItems[0].ArtifactState, dir, monitorArtifactStateMissing)
-	}
-	if len(detailItems[0].Checks) == 0 {
-		t.Fatalf("losing the artifact files also dropped the stored checks: %+v", detailItems[0])
-	}
-	// The metric series is projected at persistence time, so it survives file
-	// loss and stays readable for the run.
-	var series struct {
-		Series []struct {
-			Key    string `json:"key"`
-			Points []struct {
-				RunID string `json:"run_id"`
-			} `json:"points"`
-		} `json:"series"`
-	}
-	query := url.Values{}
-	query.Set("skill", tunnelE2ESkill)
-	query.Set("target", tunnelE2ECluster+"/"+tunnelE2EInstance)
-	query.Set("range", "1h")
-	if err := json.Unmarshal(f.http(t, operator, "GET", "/v1/monitor/metrics?"+query.Encode(), "", http.StatusOK), &series); err != nil {
-		t.Fatalf("decode metric series: %v", err)
-	}
-	matched := 0
-	for _, s := range series.Series {
-		for _, point := range s.Points {
-			if point.RunID == run.ID {
-				matched++
-			}
-		}
-	}
-	if matched == 0 {
-		t.Fatalf("metric series for run %s disappeared with the artifact files", run.ID)
 	}
 }

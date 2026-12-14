@@ -2,19 +2,19 @@ package server
 
 import (
 	"context"
-	"database/sql"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 // TestBuiltinSkillPackagesEmbedDiskIndexAndReset locks the SF-01 contract: the
 // builtin inspection skills are real, embedded directory packages; seeding
-// materializes them under <dbDir>/skills/<slug>/ while SQLite keeps only a
+// materializes them under <dataDir>/skills/<slug>/ while MongoDB keeps only a
 // lightweight index; editing SKILL.md on disk is visible on the next read; and
 // reset_system restores the whole package including scripts.
 func TestBuiltinSkillPackagesEmbedDiskIndexAndReset(t *testing.T) {
@@ -63,8 +63,8 @@ func TestBuiltinSkillPackagesEmbedDiskIndexAndReset(t *testing.T) {
 		}
 	}
 
-	// 2. Seeding materializes the package and keeps SQLite a lightweight index.
-	vmDir := filepath.Join(f.store.dbDir, "skills", "inspect-host")
+	// 2. Seeding materializes the package and keeps MongoDB a lightweight index.
+	vmDir := filepath.Join(f.store.skillStorageRoot(), "inspect-host")
 	mdPath := filepath.Join(vmDir, "SKILL.md")
 	diskMD, err := os.ReadFile(mdPath)
 	if err != nil {
@@ -84,18 +84,18 @@ func TestBuiltinSkillPackagesEmbedDiskIndexAndReset(t *testing.T) {
 			t.Fatalf("materialized entrypoint does not match embedded package")
 		}
 	}
-	var dbMD, filesJSON, storageDir string
-	var fileCount int
-	if err := f.store.db.QueryRowContext(context.Background(),
-		`SELECT skill_md, files_json, file_count, storage_dir FROM platform_skills WHERE slug=?`,
-		"inspect-host").Scan(&dbMD, &filesJSON, &fileCount, &storageDir); err != nil {
-		t.Fatalf("query builtin index row: %v", err)
+	var skillDoc mongoSkillsAggregateDoc
+	if err := f.store.Collection("skills").FindOne(context.Background(), bson.D{
+		{Key: "kind", Value: "platform_skill"},
+		{Key: "skill.slug", Value: "inspect-host"},
+	}).Decode(&skillDoc); err != nil {
+		t.Fatalf("query builtin index doc: %v", err)
 	}
-	if dbMD != "" || filesJSON != "[]" {
-		t.Fatalf("expected lightweight SQLite index, got skill_md=%q files_json=%q", dbMD, filesJSON)
+	if skillDoc.Skill.SkillMD != "" || len(skillDoc.Skill.Files) != 0 {
+		t.Fatalf("expected lightweight MongoDB index, got skill_md=%q files=%d", skillDoc.Skill.SkillMD, len(skillDoc.Skill.Files))
 	}
-	if storageDir != "skills/inspect-host" || fileCount != len(builtinFiles) {
-		t.Fatalf("unexpected storage index storage_dir=%q file_count=%d", storageDir, fileCount)
+	if skillDoc.Skill.FileCount != len(builtinFiles) {
+		t.Fatalf("unexpected storage index file_count=%d, want %d", skillDoc.Skill.FileCount, len(builtinFiles))
 	}
 
 	// 3. Editing SKILL.md on disk is reflected on the detail read.
@@ -103,18 +103,19 @@ func TestBuiltinSkillPackagesEmbedDiskIndexAndReset(t *testing.T) {
 	if err := os.WriteFile(mdPath, []byte(builtinMD+marker), 0600); err != nil {
 		t.Fatalf("edit disk SKILL.md: %v", err)
 	}
-	var beforeUpdatedAt, afterUpdatedAt int64
-	if err := f.store.db.QueryRow("SELECT updated_at_ms FROM platform_skills WHERE slug=?", "inspect-host").Scan(&beforeUpdatedAt); err != nil {
-		t.Fatalf("read persisted Skill timestamp before detail read: %v", err)
-	}
+	beforeUpdatedAt := skillDoc.Skill.UpdatedAtMs
 	rec, err := f.store.GetPlatformSkill(context.Background(), TokenAuth{UserID: "system"}, "inspect-host")
 	if err != nil {
 		t.Fatalf("GetPlatformSkill after disk edit: %v", err)
 	}
-	if err := f.store.db.QueryRow("SELECT updated_at_ms FROM platform_skills WHERE slug=?", "inspect-host").Scan(&afterUpdatedAt); err != nil {
+	var afterDoc mongoSkillsAggregateDoc
+	if err := f.store.Collection("skills").FindOne(context.Background(), bson.D{
+		{Key: "kind", Value: "platform_skill"},
+		{Key: "skill.slug", Value: "inspect-host"},
+	}).Decode(&afterDoc); err != nil {
 		t.Fatalf("read persisted Skill timestamp after detail read: %v", err)
 	}
-	if beforeUpdatedAt != afterUpdatedAt {
+	if beforeUpdatedAt != afterDoc.Skill.UpdatedAtMs {
 		t.Fatalf("detail read unexpectedly rewrote the platform_skills index")
 	}
 	if !strings.Contains(rec.SkillMD, marker) {
@@ -154,7 +155,7 @@ func TestBuiltinSkillPackagesEmbedDiskIndexAndReset(t *testing.T) {
 func TestBuiltinSkillDiskMetadataDrivesIndex(t *testing.T) {
 	f := monitorEngineFixture(t)
 	slug := "inspect-host"
-	skillDir := filepath.Join(f.store.dbDir, "skills", slug)
+	skillDir := filepath.Join(f.store.skillStorageRoot(), slug)
 	mdPath := filepath.Join(skillDir, "SKILL.md")
 	manifestPath := filepath.Join(skillDir, "plugin.yaml")
 	originalMD, err := os.ReadFile(mdPath)
@@ -190,12 +191,16 @@ func TestBuiltinSkillDiskMetadataDrivesIndex(t *testing.T) {
 	if rec.Name != "磁盘重载后的主机巡检" || rec.Description != "磁盘重载后的主机巡检元数据" || rec.Category != "ops" {
 		t.Fatalf("disk metadata did not drive index: %+v", rec)
 	}
-	var dbName, dbDescription, dbCategory string
-	if err := f.store.db.QueryRowContext(context.Background(), `SELECT name, description, category FROM platform_skills WHERE slug=?`, slug).Scan(&dbName, &dbDescription, &dbCategory); err != nil {
+	var persistedDoc mongoSkillsAggregateDoc
+	if err := f.store.Collection("skills").FindOne(context.Background(), bson.D{
+		{Key: "kind", Value: "platform_skill"},
+		{Key: "skill.slug", Value: slug},
+	}).Decode(&persistedDoc); err != nil {
 		t.Fatalf("read persisted metadata index: %v", err)
 	}
-	if dbName == rec.Name || dbDescription == rec.Description || dbCategory == rec.Category {
-		t.Fatalf("detail read unexpectedly rewrote metadata index: name=%q description=%q category=%q record=%+v", dbName, dbDescription, dbCategory, rec)
+	if persistedDoc.Skill.Name == rec.Name || persistedDoc.Skill.Description == rec.Description || persistedDoc.Skill.Category == rec.Category {
+		t.Fatalf("detail read unexpectedly rewrote metadata index: name=%q description=%q category=%q record=%+v",
+			persistedDoc.Skill.Name, persistedDoc.Skill.Description, persistedDoc.Skill.Category, rec)
 	}
 	filtered, err := f.store.ListPlatformSkills(context.Background(), TokenAuth{UserID: "system"}, "system", "ops", false)
 	if err != nil {
@@ -219,7 +224,7 @@ func TestBuiltinSkillDiskMetadataDrivesIndex(t *testing.T) {
 func TestBuiltinSkillLegacyPackageReceivesManifestMigration(t *testing.T) {
 	f := monitorEngineFixture(t)
 	slug := "inspect-host"
-	skillDir := filepath.Join(f.store.dbDir, "skills", slug)
+	skillDir := filepath.Join(f.store.skillStorageRoot(), slug)
 	mdPath := filepath.Join(skillDir, "SKILL.md")
 	manifestPath := filepath.Join(skillDir, "plugin.yaml")
 	entryPath := filepath.Join(skillDir, "scripts", "inspect.sh")
@@ -304,11 +309,23 @@ func TestBuiltinSkillUnmodifiedPreUpgradePackageAutoRefreshesOnBoot(t *testing.T
 		t.Fatal("readSkillFilesFromRoot failed")
 	}
 	staleSHA := computeSkillSHA256(diskMD, diskFiles)
-	if _, err := f.store.db.ExecContext(ctx,
-		`UPDATE platform_skills SET sha256=?, updated_at_ms=created_at_ms, owner_id='system', skill_md='' WHERE slug=?`,
-		staleSHA, slug,
-	); err != nil {
-		t.Fatalf("pin pre-upgrade platform_skills row: %v", err)
+	var pinnedDoc mongoSkillsAggregateDoc
+	if err := f.store.Collection("skills").FindOne(ctx, bson.D{
+		{Key: "kind", Value: "platform_skill"},
+		{Key: "skill.slug", Value: slug},
+	}).Decode(&pinnedDoc); err != nil {
+		t.Fatalf("read pre-upgrade platform_skill doc: %v", err)
+	}
+	if _, err := f.store.Collection("skills").UpdateOne(ctx, bson.D{
+		{Key: "kind", Value: "platform_skill"},
+		{Key: "skill.slug", Value: slug},
+	}, bson.D{{Key: "$set", Value: bson.D{
+		{Key: "skill.sha256", Value: staleSHA},
+		{Key: "skill.updated_at_ms", Value: pinnedDoc.Skill.CreatedAtMs},
+		{Key: "skill.owner_id", Value: "system"},
+		{Key: "skill.skill_md", Value: ""},
+	}}}); err != nil {
+		t.Fatalf("pin pre-upgrade platform_skill doc: %v", err)
 	}
 
 	if err := f.store.SeedBuiltinSystemSkills(ctx); err != nil {
@@ -399,48 +416,19 @@ func TestHistoricalSystemSkillWithRetiredManifestInputRemainsReadable(t *testing
 	}
 }
 
-func TestPlatformSkillRowAcceptsLegacyNullColumns(t *testing.T) {
-	row := legacyNullPlatformSkillRow{}
-	store := &GatewayStore{}
-	got, err := store.scanPlatformSkillRow(row, "system", true, false)
-	if err != nil {
-		t.Fatalf("scan legacy platform Skill row: %v", err)
+func TestPlatformSkillDocAcceptsMissingOptionalFields(t *testing.T) {
+	got := platformSkillFromMongo(mongoPlatformSkillRecord{
+		Slug:        "legacy-null-manifest",
+		Name:        "空声明历史 Skill",
+		Description: "兼容缺少可选声明字段的历史文档",
+		Scope:       "system",
+		Category:    "inspection",
+		Enabled:     true,
+		SkillMD:     "---\nname: 空声明历史 Skill\ndescription: 兼容缺少可选声明字段的历史文档\n---\n",
+	}, "system", true, false)
+	if got.Slug != "legacy-null-manifest" || got.UIManifestJSON != "" || got.UIManifestError != "" || got.HasUIPlugin {
+		t.Fatalf("unexpected legacy platform Skill doc conversion: %+v", got)
 	}
-	if got.Slug != "legacy-null-manifest" || got.UIManifestJSON != "" || got.UIManifestError != "" {
-		t.Fatalf("unexpected legacy platform Skill row: %+v", got)
-	}
-}
-
-type legacyNullPlatformSkillRow struct{}
-
-func (legacyNullPlatformSkillRow) Scan(dest ...any) error {
-	values := []any{
-		"legacy-null-manifest", "空声明历史 Skill", "兼容旧数据库 NULL 声明列", "system", "inspection",
-		1, "---\nname: 空声明历史 Skill\ndescription: 兼容旧数据库 NULL 声明列\n---\n", "[]", 0,
-		nil, "", "", "", int64(0), int64(0), int64(0), 0, nil, nil,
-	}
-	for i, target := range dest {
-		value := values[i]
-		switch typed := target.(type) {
-		case *string:
-			if value != nil {
-				*typed = value.(string)
-			}
-		case *int:
-			*typed = value.(int)
-		case *int64:
-			*typed = value.(int64)
-		case *sql.NullString:
-			if value == nil {
-				*typed = sql.NullString{}
-				continue
-			}
-			*typed = sql.NullString{String: value.(string), Valid: true}
-		default:
-			return fmt.Errorf("unsupported scan target %T", target)
-		}
-	}
-	return nil
 }
 
 // TestBuiltinSkillMetadataIsPackageDriven locks the package metadata boundary.

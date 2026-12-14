@@ -630,9 +630,10 @@ func (s *MongoGatewayStore) PostMachineInventory(ctx context.Context, auth Token
 				return normErr
 			}
 			assets := s.Collection("assets")
+			credsColl := s.Collection("credentials")
 			deleted := make([]string, 0, len(ids))
 			for _, id := range ids {
-				_, _ = assets.DeleteMany(txCtx, bson.D{
+				_, _ = credsColl.DeleteMany(txCtx, bson.D{
 					{Key: "kind", Value: "inventory_machine_credential"},
 					{Key: "binding.asset_id", Value: id},
 				})
@@ -643,6 +644,10 @@ func (s *MongoGatewayStore) PostMachineInventory(ctx context.Context, auth Token
 				_, _ = assets.DeleteMany(txCtx, bson.D{
 					{Key: "kind", Value: "machine_diagnostic_binding"},
 					{Key: "binding.asset_id", Value: id},
+				})
+				_, _ = assets.DeleteMany(txCtx, bson.D{
+					{Key: "kind", Value: "machine_diagnostic_sample"},
+					{Key: "sample.asset_id", Value: id},
 				})
 				delRes, delErr := assets.DeleteOne(txCtx, bson.D{
 					{Key: "kind", Value: "inventory_machine"},
@@ -877,6 +882,16 @@ func (s *MongoGatewayStore) saveMongoInventoryMachine(ctx context.Context, m mac
 		}
 		if res.MatchedCount != 1 {
 			return empty, machineInventoryProblem{http.StatusConflict, "revision_conflict", "revision changed; reload the machine"}
+		}
+		if existingDoc.Machine.Cluster != m.Cluster || existingDoc.Machine.Instance != m.Instance {
+			_, _ = assets.DeleteMany(ctx, bson.D{
+				{Key: "kind", Value: "machine_diagnostic_binding"},
+				{Key: "binding.asset_id", Value: m.AssetID},
+			})
+			_, _ = assets.DeleteMany(ctx, bson.D{
+				{Key: "kind", Value: "machine_diagnostic_sample"},
+				{Key: "sample.asset_id", Value: m.AssetID},
+			})
 		}
 	}
 

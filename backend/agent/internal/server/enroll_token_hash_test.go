@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -9,37 +10,36 @@ import (
 	"sync"
 	"testing"
 
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"golang.org/x/crypto/bcrypt"
 )
 
-// INT-69 acceptance cases. agent_enrollments and edge_enrollments now use the
-// same two-generation hash scheme INT-64 landed for tokens: new rows store
-// "sha256:<64 hex>", a legacy bcrypt row is upgraded in the request that first
-// verifies it, and a failed verification never upgrades. Every case runs
-// against a real OpenGatewayStore (real tables, real SQL, the real
-// Verify*Enrollment functions), and both tables are exercised separately - the
-// edge implementation is never inferred from the agent one.
+// INT-69 acceptance cases. agent_enrollment and edge_enrollment documents use
+// the same two-generation hash scheme INT-64 landed for tokens: new documents
+// store "sha256:<64 hex>", a legacy bcrypt hash is upgraded in the request that
+// first verifies it, and a failed verification never upgrades. Every case runs
+// against a real MongoDB store and exercises both enrollment kinds separately.
 
 type enrollFixture struct {
-	name      string
-	unknown   string
-	hashTable enrollmentHashTable
-	// issue returns the row id and the plaintext shown once at issuance.
-	issue  func(t *testing.T, store *GatewayStore, cluster, instance string) (id, plain string)
-	verify func(store *GatewayStore, plain, cluster, instance string) (id string, err error)
-	revoke func(store *GatewayStore, id string) error
-	// confirm is nil when the table has no confirmed_at column (edge).
-	confirm func(store *GatewayStore, id string) error
+	name    string
+	docKind string
+	unknown string
+	// issue returns the document id and the plaintext shown once at issuance.
+	issue  func(t *testing.T, store *testMongoStore, cluster, instance string) (id, plain string)
+	verify func(store *testMongoStore, plain, cluster, instance string) (id string, err error)
+	revoke func(store *testMongoStore, id string) error
+	// confirm is nil when the enrollment kind has no confirmed_at field (edge).
+	confirm func(store *testMongoStore, id string) error
 }
 
 func enrollFixtures(t *testing.T) []enrollFixture {
 	t.Helper()
 	return []enrollFixture{
 		{
-			name:      "agent",
-			unknown:   "dga_aen_aen_deadbeefcafe_nope",
-			hashTable: agentEnrollmentHashTable,
-			issue: func(t *testing.T, store *GatewayStore, cluster, instance string) (string, string) {
+			name:    "agent",
+			docKind: "agent_enrollment",
+			unknown: "dga_aen_aen_deadbeefcafe_nope",
+			issue: func(t *testing.T, store *testMongoStore, cluster, instance string) (string, string) {
 				t.Helper()
 				created, err := store.CreateAgentEnrollment(cluster, instance)
 				if err != nil {
@@ -47,18 +47,18 @@ func enrollFixtures(t *testing.T) []enrollFixture {
 				}
 				return created.ID, created.Plaintext
 			},
-			verify: func(store *GatewayStore, plain, cluster, instance string) (string, error) {
+			verify: func(store *testMongoStore, plain, cluster, instance string) (string, error) {
 				got, err := store.VerifyAgentEnrollment(plain, cluster, instance)
 				return got.ID, err
 			},
-			revoke:  func(store *GatewayStore, id string) error { return store.RevokeAgentEnrollment(id) },
-			confirm: func(store *GatewayStore, id string) error { return store.ConfirmAgentEnrollment(id) },
+			revoke:  func(store *testMongoStore, id string) error { return store.RevokeAgentEnrollment(id) },
+			confirm: func(store *testMongoStore, id string) error { return store.ConfirmAgentEnrollment(id) },
 		},
 		{
-			name:      "edge",
-			unknown:   "dge_een_een_deadbeefcafe_nope",
-			hashTable: edgeEnrollmentHashTable,
-			issue: func(t *testing.T, store *GatewayStore, cluster, instance string) (string, string) {
+			name:    "edge",
+			docKind: "edge_enrollment",
+			unknown: "dge_een_een_deadbeefcafe_nope",
+			issue: func(t *testing.T, store *testMongoStore, cluster, instance string) (string, string) {
 				t.Helper()
 				created, err := store.CreateEdgeEnrollment(cluster, instance)
 				if err != nil {
@@ -66,74 +66,58 @@ func enrollFixtures(t *testing.T) []enrollFixture {
 				}
 				return created.ID, created.Plaintext
 			},
-			verify: func(store *GatewayStore, plain, cluster, instance string) (string, error) {
+			verify: func(store *testMongoStore, plain, cluster, instance string) (string, error) {
 				got, err := store.VerifyEdgeEnrollment(plain, cluster, instance)
 				return got.ID, err
 			},
-			revoke: func(store *GatewayStore, id string) error { return store.RevokeEdgeEnrollment(id) },
+			revoke: func(store *testMongoStore, id string) error { return store.RevokeEdgeEnrollment(id) },
 		},
 	}
 }
 
-// enrollRecordSelect reads the seven columns both enrollment tables share. The
-// upgrade statement only ever writes hash, so comparing this string before and
-// after a rejected verification is a byte-for-byte check of the decision inputs.
-func enrollRecord(t *testing.T, store *GatewayStore, fx enrollFixture, id string) string {
+// enrollRecord reads the seven fields both enrollment kinds share. The upgrade
+// update only ever writes hash, so comparing this string before and after a
+// rejected verification is a byte-for-byte check of the decision inputs.
+func enrollRecord(t *testing.T, store *testMongoStore, fx enrollFixture, id string) string {
 	t.Helper()
-	var query string
-	switch fx.name {
-	case "agent":
-		query = `SELECT id, cluster, instance, prefix, hash, revoked_at, created_at FROM agent_enrollments WHERE id = ?`
-	case "edge":
-		query = `SELECT id, cluster, instance, prefix, hash, revoked_at, created_at FROM edge_enrollments WHERE id = ?`
-	default:
-		t.Fatalf("unknown enrollment fixture %q", fx.name)
+	var doc mongoTargetAggregateDoc
+	if err := store.Collection("targets").FindOne(context.Background(), bson.D{
+		{Key: "kind", Value: fx.docKind},
+		{Key: "enrollment.id", Value: id},
+	}).Decode(&doc); err != nil {
+		t.Fatalf("read %s doc %s: %v", fx.name, id, err)
 	}
-	var rowID, cluster, instance, prefix, hash, revoked, created string
-	if err := store.db.QueryRow(query, id).Scan(&rowID, &cluster, &instance, &prefix, &hash, &revoked, &created); err != nil {
-		t.Fatalf("read %s row %s: %v", fx.name, id, err)
-	}
-	return strings.Join([]string{rowID, cluster, instance, prefix, hash, revoked, created}, "\x00")
+	rec := doc.Enrollment
+	return strings.Join([]string{rec.ID, rec.Cluster, rec.Instance, rec.Prefix, rec.Hash, rec.RevokedAt, rec.CreatedAt}, "\x00")
 }
 
-func enrollHash(t *testing.T, store *GatewayStore, fx enrollFixture, id string) string {
+func enrollHash(t *testing.T, store *testMongoStore, fx enrollFixture, id string) string {
 	t.Helper()
-	var query string
-	switch fx.name {
-	case "agent":
-		query = `SELECT hash FROM agent_enrollments WHERE id = ?`
-	case "edge":
-		query = `SELECT hash FROM edge_enrollments WHERE id = ?`
-	default:
-		t.Fatalf("unknown enrollment fixture %q", fx.name)
-	}
-	var hash string
-	if err := store.db.QueryRow(query, id).Scan(&hash); err != nil {
+	var doc mongoTargetAggregateDoc
+	if err := store.Collection("targets").FindOne(context.Background(), bson.D{
+		{Key: "kind", Value: fx.docKind},
+		{Key: "enrollment.id", Value: id},
+	}).Decode(&doc); err != nil {
 		t.Fatalf("read %s hash for %s: %v", fx.name, id, err)
 	}
-	return hash
+	return doc.Enrollment.Hash
 }
 
-func writeEnrollHash(t *testing.T, store *GatewayStore, fx enrollFixture, id, hash string) {
+func writeEnrollHash(t *testing.T, store *testMongoStore, fx enrollFixture, id, hash string) {
 	t.Helper()
-	var stmt string
-	switch fx.name {
-	case "agent":
-		stmt = `UPDATE agent_enrollments SET hash = ? WHERE id = ?`
-	case "edge":
-		stmt = `UPDATE edge_enrollments SET hash = ? WHERE id = ?`
-	default:
-		t.Fatalf("unknown enrollment fixture %q", fx.name)
-	}
-	if _, err := store.db.Exec(stmt, hash, id); err != nil {
+	if _, err := store.Collection("targets").UpdateOne(
+		context.Background(),
+		bson.D{{Key: "kind", Value: fx.docKind}, {Key: "enrollment.id", Value: id}},
+		bson.D{{Key: "$set", Value: bson.D{{Key: "enrollment.hash", Value: hash}}}},
+	); err != nil {
 		t.Fatalf("write %s hash for %s: %v", fx.name, id, err)
 	}
 }
 
-// presetLegacyEnrollHash turns a freshly issued row into the pre-INT-69 shape: a
+// presetLegacyEnrollHash turns a freshly issued doc into the pre-INT-69 shape: a
 // real bcrypt hash over tokenPassword(plaintext), exactly what the old
 // Create*Enrollment wrote.
-func presetLegacyEnrollHash(t *testing.T, store *GatewayStore, fx enrollFixture, id, plain string) string {
+func presetLegacyEnrollHash(t *testing.T, store *testMongoStore, fx enrollFixture, id, plain string) string {
 	t.Helper()
 	legacy, err := bcrypt.GenerateFromPassword(tokenPassword(plain), bcrypt.DefaultCost)
 	if err != nil {
@@ -141,45 +125,6 @@ func presetLegacyEnrollHash(t *testing.T, store *GatewayStore, fx enrollFixture,
 	}
 	writeEnrollHash(t, store, fx, id, string(legacy))
 	return string(legacy)
-}
-
-// installEnrollWriteCounter counts real hash rewrites with a SQLite trigger, so
-// the concurrency case observes the database, not the return value of the
-// compare-and-set statement. It must run after the legacy hash was written:
-// only UPDATEs that change hash are counted.
-func installEnrollWriteCounter(t *testing.T, store *GatewayStore, fx enrollFixture) {
-	t.Helper()
-	var trigger string
-	switch fx.name {
-	case "agent":
-		trigger = `CREATE TRIGGER enroll_hash_write_agent AFTER UPDATE OF hash ON agent_enrollments
-			WHEN OLD.hash <> NEW.hash
-			BEGIN UPDATE enroll_hash_write_counter SET n = n + 1; END`
-	case "edge":
-		trigger = `CREATE TRIGGER enroll_hash_write_edge AFTER UPDATE OF hash ON edge_enrollments
-			WHEN OLD.hash <> NEW.hash
-			BEGIN UPDATE enroll_hash_write_counter SET n = n + 1; END`
-	default:
-		t.Fatalf("unknown enrollment fixture %q", fx.name)
-	}
-	for _, stmt := range []string{
-		`CREATE TABLE enroll_hash_write_counter (n INTEGER NOT NULL)`,
-		`INSERT INTO enroll_hash_write_counter (n) VALUES (0)`,
-		trigger,
-	} {
-		if _, err := store.db.Exec(stmt); err != nil {
-			t.Fatalf("install %s hash write counter: %v", fx.name, err)
-		}
-	}
-}
-
-func enrollHashWriteCount(t *testing.T, store *GatewayStore) int {
-	t.Helper()
-	var n int
-	if err := store.db.QueryRow(`SELECT n FROM enroll_hash_write_counter`).Scan(&n); err != nil {
-		t.Fatalf("read hash write counter: %v", err)
-	}
-	return n
 }
 
 func requireEnrollUnauthorized(t *testing.T, fx enrollFixture, id string, err error) {
@@ -274,10 +219,22 @@ func TestEnrollTokenHashLegacyRowUpgradesOnFirstUse(t *testing.T) {
 			if want := tokenFastHash(plain); upgraded != want {
 				t.Fatalf("upgraded %s hash = %q, want %q", fx.name, upgraded, want)
 			}
-			// The statement is a compare-and-set on the legacy hash: replaying it
-			// must change zero rows, so a concurrent stale writer cannot win.
-			if n := store.upgradeEnrollmentHash(fx.hashTable, id, legacy, tokenFastHash(plain)); n != 0 {
-				t.Fatalf("stale compare-and-set changed %d %s rows, want 0", n, fx.name)
+			// The update is a compare-and-set on the legacy hash: replaying it
+			// must modify zero documents, so a concurrent stale writer cannot win.
+			res, err := store.Collection("targets").UpdateOne(
+				context.Background(),
+				bson.D{
+					{Key: "kind", Value: fx.docKind},
+					{Key: "enrollment.id", Value: id},
+					{Key: "enrollment.hash", Value: legacy},
+				},
+				bson.D{{Key: "$set", Value: bson.D{{Key: "enrollment.hash", Value: tokenFastHash(plain)}}}},
+			)
+			if err != nil {
+				t.Fatalf("stale compare-and-set %s: %v", fx.name, err)
+			}
+			if res.ModifiedCount != 0 {
+				t.Fatalf("stale compare-and-set changed %d %s docs, want 0", res.ModifiedCount, fx.name)
 			}
 
 			secondID, err := fx.verify(store, plain, "demo", "gw-demo")
@@ -407,16 +364,11 @@ func TestEnrollTokenHashAgedRowStillVerifies(t *testing.T) {
 		t.Run(fx.name, func(t *testing.T) {
 			store := openTokenHashStore(t)
 			id, plain := fx.issue(t, store, "demo", "gw-demo")
-			var stmt string
-			switch fx.name {
-			case "agent":
-				stmt = `UPDATE agent_enrollments SET created_at = ? WHERE id = ?`
-			case "edge":
-				stmt = `UPDATE edge_enrollments SET created_at = ? WHERE id = ?`
-			default:
-				t.Fatalf("unknown enrollment fixture %q", fx.name)
-			}
-			if _, err := store.db.Exec(stmt, "2000-01-01T00:00:00Z", id); err != nil {
+			if _, err := store.Collection("targets").UpdateOne(
+				context.Background(),
+				bson.D{{Key: "kind", Value: fx.docKind}, {Key: "enrollment.id", Value: id}},
+				bson.D{{Key: "$set", Value: bson.D{{Key: "enrollment.created_at", Value: "2000-01-01T00:00:00Z"}}}},
+			); err != nil {
 				t.Fatalf("age %s enrollment: %v", fx.name, err)
 			}
 			if _, err := fx.verify(store, plain, "demo", "gw-demo"); err != nil {
@@ -440,15 +392,15 @@ func TestEnrollTokenHashConfirmedAgentEnrollmentStillVerifies(t *testing.T) {
 	}
 }
 
-// 10: eight goroutines race the first use of one legacy row. The trigger counts
-// real rewrites, so this asserts the database saw exactly one upgrade.
+// 10: eight goroutines race the first use of one legacy doc. A MongoDB Change
+// Stream counts real hash rewrites, asserting the database saw exactly one upgrade.
 func TestEnrollTokenHashConcurrentLegacyUseUpgradesOnce(t *testing.T) {
 	for _, fx := range enrollFixtures(t) {
 		t.Run(fx.name, func(t *testing.T) {
 			store := openTokenHashStore(t)
 			id, plain := fx.issue(t, store, "demo", "gw-demo")
 			presetLegacyEnrollHash(t, store, fx, id, plain)
-			installEnrollWriteCounter(t, store, fx)
+			watcher := startMongoHashWriteWatcher(t, store.Collection("targets"), "enrollment.hash", "enrollment.watch_sentinel")
 
 			const goroutines = 8
 			start := make(chan struct{})
@@ -476,7 +428,13 @@ func TestEnrollTokenHashConcurrentLegacyUseUpgradesOnce(t *testing.T) {
 				t.Fatalf("concurrent %s verification failed: %v", fx.name, err)
 			}
 
-			if n := enrollHashWriteCount(t, store); n != 1 {
+			n := watcher.stopAndCount(
+				t,
+				store.Collection("targets"),
+				bson.D{{Key: "kind", Value: fx.docKind}, {Key: "enrollment.id", Value: id}},
+				"enrollment.watch_sentinel",
+			)
+			if n != 1 {
 				t.Fatalf("concurrent first use rewrote the %s hash %d times, want exactly 1", fx.name, n)
 			}
 			if hash := enrollHash(t, store, fx, id); hash != tokenFastHash(plain) {

@@ -2,12 +2,15 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestCredentialHTTPPersonalOwnershipPlatformBoundaryAndPayloadRedaction(t *testing.T) {
@@ -216,14 +219,9 @@ func TestCredentialHTTPMutationFailsClosedWhenAuditCannotStart(t *testing.T) {
 	t.Setenv("DOOPS_GATEWAY_SECRET_KEY", strings.Repeat("f", 32))
 	store := openCredentialTestStore(t)
 	_, token := createCredentialHTTPUser(t, store, "audit-fail-owner", false)
-	if _, err := store.db.Exec(`CREATE TRIGGER fail_credential_audit
-		BEFORE INSERT ON audit_events
-		WHEN NEW.action LIKE 'credential:%'
-		BEGIN
-			SELECT RAISE(FAIL, 'synthetic audit failure');
-		END`); err != nil {
-		t.Fatalf("create audit failure trigger: %v", err)
-	}
+	setTestMongoAuditValidator(t, store, bson.D{{Key: "$nor", Value: bson.A{
+		bson.D{{Key: "audit.action", Value: bson.D{{Key: "$regex", Value: "^credential:"}}}},
+	}}})
 	hub := NewGatewayHub(store, GatewayHubOptions{})
 	mux := http.NewServeMux()
 	hub.RegisterRoutes(mux)
@@ -248,14 +246,12 @@ func TestCredentialHTTPMutationRollsBackWhenAuditCannotFinish(t *testing.T) {
 	t.Setenv("DOOPS_GATEWAY_SECRET_KEY", strings.Repeat("f", 32))
 	store := openCredentialTestStore(t)
 	_, token := createCredentialHTTPUser(t, store, "audit-finish-owner", false)
-	if _, err := store.db.Exec(`CREATE TRIGGER fail_credential_audit_finish
-		BEFORE UPDATE ON audit_events
-		WHEN NEW.action LIKE 'credential:%' AND NEW.status = 'success'
-		BEGIN
-			SELECT RAISE(FAIL, 'synthetic audit finish failure');
-		END`); err != nil {
-		t.Fatalf("create audit finish failure trigger: %v", err)
-	}
+	setTestMongoAuditValidator(t, store, bson.D{{Key: "$nor", Value: bson.A{
+		bson.D{
+			{Key: "audit.action", Value: bson.D{{Key: "$regex", Value: "^credential:"}}},
+			{Key: "status", Value: "success"},
+		},
+	}}})
 	hub := NewGatewayHub(store, GatewayHubOptions{})
 	mux := http.NewServeMux()
 	hub.RegisterRoutes(mux)
@@ -606,7 +602,34 @@ func TestCredentialAuditPermissionCannotReadNonCredentialEvents(t *testing.T) {
 	}
 }
 
-func createCredentialHTTPUser(t *testing.T, store *GatewayStore, name string, admin bool) (GatewayUser, string) {
+// setTestMongoAuditValidator installs a strict MongoDB collection validator on
+// audit_events for fail-closed audit tests and removes it on test cleanup so
+// pooled test databases are never left with a validator.
+func setTestMongoAuditValidator(t *testing.T, store *testMongoStore, validator bson.D) {
+	t.Helper()
+	db := store.database
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := db.RunCommand(ctx, bson.D{
+		{Key: "collMod", Value: "audit_events"},
+		{Key: "validator", Value: validator},
+		{Key: "validationLevel", Value: "strict"},
+		{Key: "validationAction", Value: "error"},
+	}).Err(); err != nil {
+		t.Fatalf("set audit_events validator: %v", err)
+	}
+	t.Cleanup(func() {
+		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cleanCancel()
+		_ = db.RunCommand(cleanCtx, bson.D{
+			{Key: "collMod", Value: "audit_events"},
+			{Key: "validator", Value: bson.D{}},
+			{Key: "validationLevel", Value: "off"},
+		}).Err()
+	})
+}
+
+func createCredentialHTTPUser(t *testing.T, store *testMongoStore, name string, admin bool) (GatewayUser, string) {
 	t.Helper()
 	user, err := store.CreateUser(name)
 	if err != nil {

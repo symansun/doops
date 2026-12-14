@@ -23,90 +23,78 @@ import (
 
 // Architecture convergence guardrails defined in
 // backend/docs/design/ARCHITECTURE_CONVERGENCE_RFC.md §4.
-// These tests fail closed on unplanned schema sprawl, new domain-specific
-// extractors in the metric engine, orphaned builtin Skill dirs, or unbounded
-// growth of the GatewayHub / GatewayStore God Objects.
+// These tests fail closed on unplanned MongoDB collection sprawl, retired
+// SQLite/GatewayStore reintroduction, new domain-specific extractors in the
+// metric engine, orphaned builtin Skill dirs, or unbounded growth of the
+// GatewayHub / MongoGatewayStore God Objects.
 
 func TestArchitectureSchemaTableBudget(t *testing.T) {
-	schemaPath := filepath.Join("testdata", "gateway-sqlite-schema.sql")
-	raw, err := os.ReadFile(schemaPath)
-	if err != nil {
-		t.Fatalf("read %s: %v", schemaPath, err)
-	}
-	re := regexp.MustCompile("(?m)^CREATE TABLE(?: IF NOT EXISTS)?\\s+[\"`]?([a-zA-Z0-9_]+)[\"`]?")
-	matches := re.FindAllStringSubmatch(string(raw), -1)
-	if len(matches) == 0 {
-		t.Fatalf("parsed 0 CREATE TABLE statements from %s", schemaPath)
+	if _, err := os.Stat(filepath.Join("testdata", "gateway-sqlite-schema.sql")); !os.IsNotExist(err) {
+		t.Fatalf("retired SQLite schema testdata/gateway-sqlite-schema.sql must not exist in MongoDB-only Gateway")
 	}
 
-	// Frozen 74-table inventory classified per ARCHITECTURE_CONVERGENCE_RFC.md §3.1
-	// after removing the 7 zero-reference dead tables (git_repos, release_events,
-	// release_tickets, scheduler_issues, scheduler_job_leases, scheduler_jobs,
-	// upgrade_operations). Adding a new table is rejected unless explicitly
-	// approved in the RFC; retiring a Tier B/C table shrinks this budget.
-	tierA := []string{
-		"users", "tokens", "grants",
-		"agent_enrollments", "agent_instances", "agent_instance_assignments",
-		"credentials", "credential_versions", "credential_grants", "credential_bundles",
-		"credential_bundle_items", "credential_materializations", "credential_verifications",
-		"gateway_secret_key_check",
-		"proxy_routes", "edge_routes", "edge_route_revision", "edge_enrollments",
-		"audit_events", "execution_records", "detached_tasks",
-		"platform_skills", "platform_skill_policies", "platform_skill_target_bindings",
-		"platform_mcp_servers", "platform_model_policy", "target_model_policies",
-		"platform_plugin_config", "platform_plugin_overrides",
-		"webhook_endpoints", "webhook_subscriptions", "webhook_deliveries",
-		"gateway_schema_migrations",
+	// Frozen 11-collection canonical MongoDB aggregate inventory per
+	// backend/docs/design/GATEWAY_MONGODB_SOURCE_MAPPING.md. Adding a new
+	// collection is rejected unless explicitly approved in the RFC.
+	canonicalCollections := map[string]bool{
+		"assets":       true,
+		"audit_events": true,
+		"credentials":  true,
+		"executions":   true,
+		"observations": true,
+		"outbox":       true,
+		"runs":         true,
+		"skills":       true,
+		"system_state": true,
+		"targets":      true,
+		"users":        true,
 	}
-	tierB := []string{
-		"monitor_runs", "monitor_schedules", "monitor_schedule_machines", "monitor_run_items",
-		"monitor_resource_snapshots", "platform_load_samples",
-		"agent_status", "edge_agent_status", "agent_connection_events", "platform_events",
-		"inspection_metric_points",
-		"machine_diagnostic_bindings", "machine_diagnostic_samples",
-		"asset_monitor_series", "asset_monitor_rules", "asset_monitor_samples", "asset_monitor_alerts",
-		"asset_coverage_registers", "asset_coverage_baselines", "asset_coverage_cluster_versions",
-		"asset_runtime_snapshots", "asset_runtime_bindings",
-		"cluster_inventory_sources", "cluster_inventory_namespaces",
-		"inventory_business_systems", "inventory_business_deployments",
-		"inventory_machines", "inventory_node_links", "inventory_import_attempts",
-		"inventory_image_registries", "inventory_image_repositories",
-		"inventory_cluster_profiles", "inventory_resource_catalog",
-		"inventory_agent_assets", "inventory_machine_tags",
-		"agent_resource_state", "agent_observations", "agent_resource_audit",
+	if len(gatewayMongoAggregateCollections) != len(canonicalCollections) {
+		t.Fatalf("gatewayMongoAggregateCollections has %d entries, want frozen %d", len(gatewayMongoAggregateCollections), len(canonicalCollections))
 	}
-	tierC := []string{
-		"inventory_machine_login_accounts", "inventory_machine_credentials", "inventory_machine_login_key",
-	}
-
-	budget := make(map[string]string, len(tierA)+len(tierB)+len(tierC))
-	for _, tbl := range tierA {
-		budget[tbl] = "TierA"
-	}
-	for _, tbl := range tierB {
-		budget[tbl] = "TierB"
-	}
-	for _, tbl := range tierC {
-		budget[tbl] = "TierC"
-	}
-
-	actual := make(map[string]bool, len(matches))
-	for _, m := range matches {
-		tbl := m[1]
-		actual[tbl] = true
-		if _, ok := budget[tbl]; !ok {
-			t.Errorf("unapproved new table %q in %s: freeze schema growth and move observations to ObservationStore per backend/docs/design/ARCHITECTURE_CONVERGENCE_RFC.md", tbl, schemaPath)
+	for name := range gatewayMongoAggregateCollections {
+		if !canonicalCollections[name] {
+			t.Errorf("unapproved MongoDB aggregate collection %q in gatewayMongoAggregateCollections", name)
 		}
 	}
-	var retiredStillListed []string
-	for tbl := range budget {
-		if !actual[tbl] {
-			retiredStillListed = append(retiredStillListed, tbl)
+	for name := range canonicalCollections {
+		if _, ok := gatewayMongoAggregateCollections[name]; !ok {
+			t.Errorf("expected canonical MongoDB collection %q missing from gatewayMongoAggregateCollections", name)
 		}
 	}
-	if len(retiredStillListed) > 0 {
-		sort.Strings(retiredStillListed)
-		t.Errorf("retired table(s) %v removed from %s; remove them from the budget list in architecture_guard_test.go", retiredStillListed, schemaPath)
+
+	// Oversized (>16 MiB) monitor run artifacts shard into run_item_artifacts.
+	allowedCollectionCalls := map[string]bool{"run_item_artifacts": true}
+	for name := range canonicalCollections {
+		allowedCollectionCalls[name] = true
+	}
+
+	files := parseProductionSources(t)
+	usedCollections := map[string]bool{}
+	for _, src := range files {
+		if !strings.HasPrefix(src.name, "gateway_mongo_") {
+			continue
+		}
+		ast.Inspect(src.file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) != 1 {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "Collection" {
+				return true
+			}
+			if name, ok := stringLiteralValue(call.Args[0]); ok {
+				usedCollections[name] = true
+				if !allowedCollectionCalls[name] {
+					t.Errorf("%s references unapproved MongoDB collection %q; freeze collection sprawl per ARCHITECTURE_CONVERGENCE_RFC.md", src.name, name)
+				}
+			}
+			return true
+		})
+	}
+	if len(usedCollections) == 0 {
+		t.Fatal("AST scan found zero .Collection(...) calls in gateway_mongo_*.go; check is vacuous")
 	}
 }
 
@@ -226,7 +214,7 @@ func TestArchitectureGodObjectMethodCeiling(t *testing.T) {
 	// and Tier C runtime CSV login writers (-19 God Object methods total).
 	const (
 		maxGatewayHubMethods        = 240
-		maxGatewayStoreMethods      = 388
+		maxGatewayStoreMethods      = 0 // Retired SQLite GatewayStore must never return.
 		maxMongoGatewayStoreMethods = 353
 		maxGatewayMethods           = 55
 	)
@@ -294,108 +282,58 @@ func receiverBaseTypeName(expr ast.Expr) string {
 	return ""
 }
 
-// TestArchitectureGatewayHubSQLStoreBoundary locks down which files may touch
-// h.store (*GatewayStore) inside *GatewayHub methods. Newly migrated paths
-// (webhook_dispatcher.go, ssh_pool.go) are excluded and must never regress to
-// h.store; retiring SQL usage from a listed file shrinks this allowlist.
+// TestArchitectureGatewayHubSQLStoreBoundary enforces single-engine MongoDB
+// convergence across Gateway control-plane code: no production file in
+// internal/server may reintroduce GatewayStore, import modernc.org/sqlite, or
+// touch *sql.DB/*sql.Tx/*sql.Rows/*sql.Row outside target-DB dosql_*.go files.
 func TestArchitectureGatewayHubSQLStoreBoundary(t *testing.T) {
-	allowed := map[string]bool{}
-
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read server dir: %v", err)
-	}
-	fset := token.NewFileSet()
-	actual := map[string]bool{}
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+	files := parseProductionSources(t)
+	for _, src := range files {
+		for _, imp := range src.file.Imports {
+			pkgPath := strings.Trim(imp.Path.Value, `"`)
+			if strings.HasPrefix(pkgPath, "modernc.org/sqlite") {
+				t.Errorf("%s imports retired %s in non-test Gateway server code", src.name, pkgPath)
+			}
+		}
+		if strings.HasPrefix(src.name, "dosql_") {
 			continue
 		}
-		file, err := parser.ParseFile(fset, name, nil, 0)
-		if err != nil {
-			t.Fatalf("parse %s: %v", name, err)
-		}
-		for _, decl := range file.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Recv == nil || len(fn.Recv.List) == 0 || fn.Body == nil {
-				continue
-			}
-			if receiverBaseTypeName(fn.Recv.List[0].Type) != "GatewayHub" {
-				continue
-			}
-			recvNames := make([]string, 0, len(fn.Recv.List[0].Names))
-			for _, id := range fn.Recv.List[0].Names {
-				recvNames = append(recvNames, id.Name)
-			}
-			if len(recvNames) == 0 {
-				continue
-			}
-			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				sel, ok := n.(*ast.SelectorExpr)
-				if !ok || sel.Sel.Name != "store" {
-					return true
+		ast.Inspect(src.file, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.TypeSpec:
+				if node.Name.Name == "GatewayStore" {
+					t.Errorf("%s redeclares retired SQLite type GatewayStore", src.name)
 				}
-				if id, ok := sel.X.(*ast.Ident); ok {
-					for _, rn := range recvNames {
-						if id.Name == rn {
-							actual[name] = true
-							return false
-						}
+			case *ast.SelectorExpr:
+				if id, ok := node.X.(*ast.Ident); ok && id.Name == "sql" {
+					switch node.Sel.Name {
+					case "DB", "Tx", "Rows", "Row", "Result":
+						t.Errorf("%s uses sql.%s outside dosql_*.go; Gateway control-plane is MongoDB-only", src.name, node.Sel.Name)
 					}
 				}
-				return true
-			})
-		}
+			}
+			return true
+		})
 	}
-
-	for name := range actual {
-		if !allowed[name] {
-			t.Errorf("%s touches h.store inside a *GatewayHub method; use GatewayHub interface stores (lifecycleStore/targetStore/credentialStore/monitorStore/skillsStore) so non-SQL backends never panic", name)
-		}
-	}
-	var migrated []string
-	for name := range allowed {
-		if !actual[name] {
-			migrated = append(migrated, name)
-		}
-	}
-	if len(migrated) > 0 {
-		sort.Strings(migrated)
-		t.Errorf("file(s) %v no longer reference h.store in *GatewayHub methods; remove them from TestArchitectureGatewayHubSQLStoreBoundary allowlist", migrated)
-	}
-}
-
-type nonSQLRuntimeStore struct {
-	GatewayRuntimeStore
 }
 
 func TestGatewayHubNonSQLRuntimeStoreNoPanic(t *testing.T) {
-	t.Setenv("DOOPS_GATEWAY_STORE", "sqlite")
-	sqlStore, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open sqlite store: %v", err)
-	}
-	defer sqlStore.Close()
+	store := openTestGatewayStore(t)
 
-	// Wrapping *GatewayStore reproduces hub.store == nil identically to DOOPS_GATEWAY_STORE=mongodb.
-	hub := NewGatewayHubRuntime(nonSQLRuntimeStore{GatewayRuntimeStore: sqlStore}, GatewayHubOptions{
+	hub := NewGatewayHubRuntime(store, GatewayHubOptions{
 		AuditRetention:   24 * time.Hour,
 		WebhookRetention: 24 * time.Hour,
 	})
 	defer hub.CloseTunnels()
-	if hub.store != nil {
-		t.Fatal("expected wrapped nonSQLRuntimeStore to leave hub.store == nil")
-	}
 
-	adminUser, err := sqlStore.CreateUserWithPassword(CreateUserRequest{Name: "nonsql-admin", Password: "AdminNonSQL!Pass99"})
+	adminUser, err := store.CreateUserWithPassword(CreateUserRequest{Name: "nonsql-admin", Password: "AdminNonSQL!Pass99"})
 	if err != nil {
 		t.Fatalf("create admin user: %v", err)
 	}
-	if err := sqlStore.SetUserAdmin(adminUser.ID, true); err != nil {
+	if err := store.SetUserAdmin(adminUser.ID, true); err != nil {
 		t.Fatalf("set admin: %v", err)
 	}
-	if _, err := sqlStore.CreateUserWithPassword(CreateUserRequest{Name: "nonsql-user", Password: "UserNonSQL!Pass99"}); err != nil {
+	if _, err := store.CreateUserWithPassword(CreateUserRequest{Name: "nonsql-user", Password: "UserNonSQL!Pass99"}); err != nil {
 		t.Fatalf("create normal user: %v", err)
 	}
 
@@ -437,7 +375,9 @@ func TestGatewayHubNonSQLRuntimeStoreNoPanic(t *testing.T) {
 		t.Fatalf("EnqueueWebhookEvent on non-SQL hub failed: %v", err)
 	}
 	hub.StartOfflineInstanceReaper(time.Hour)
-	hub.runAgentResourceSync(&GatewayAgent{Cluster: "prod", Instance: "app", AgentResourceSync: true})
+	closedCh := make(chan struct{})
+	close(closedCh)
+	hub.runAgentResourceSync(&GatewayAgent{Cluster: "prod", Instance: "app", AgentResourceSync: true, closed: closedCh})
 
 	callHTTP := func(method, targetPath, token string) int {
 		t.Helper()
@@ -469,19 +409,19 @@ func TestGatewayHubNonSQLRuntimeStoreNoPanic(t *testing.T) {
 		{"monitor schedules user", http.MethodGet, "/v1/monitor/schedules", userTok, []int{http.StatusOK}},
 		{"platform monitor admin", http.MethodGet, "/v1/platform-monitor", adminTok, []int{http.StatusOK}},
 		{"git tunnel ungranted forbidden", http.MethodGet, "/v1/git/prod/app/sess-1.git/info/refs?service=git-upload-pack", userTok, []int{http.StatusForbidden}},
-		{"legacy catalog", http.MethodGet, "/v1/assets/catalog?kind=website", adminTok, []int{http.StatusNotImplemented}},
-		{"legacy workspace", http.MethodGet, "/v1/assets/workspace", adminTok, []int{http.StatusNotImplemented}},
-		{"legacy cluster profiles", http.MethodGet, "/v1/assets/cluster-profiles", adminTok, []int{http.StatusNotImplemented}},
-		{"legacy machines", http.MethodGet, "/v1/assets/machines", adminTok, []int{http.StatusNotImplemented}},
-		{"legacy clusters", http.MethodGet, "/v1/assets/clusters", adminTok, []int{http.StatusNotImplemented}},
-		{"legacy node links", http.MethodGet, "/v1/assets/node-links", adminTok, []int{http.StatusNotImplemented}},
-		{"legacy asset dashboard", http.MethodGet, "/v1/assets/dashboard", adminTok, []int{http.StatusNotImplemented}},
-		{"legacy machine diagnostics", http.MethodGet, "/v1/assets/machine-diagnostics", adminTok, []int{http.StatusNotImplemented}},
-		{"legacy business systems", http.MethodGet, "/v1/assets/systems", adminTok, []int{http.StatusNotImplemented}},
-		{"legacy asset topology", http.MethodGet, "/v1/assets/topology", adminTok, []int{http.StatusNotImplemented}},
-		{"legacy asset coverage", http.MethodGet, "/v1/assets/coverage", adminTok, []int{http.StatusNotImplemented}},
-		{"legacy asset monitor", http.MethodGet, "/v1/assets/monitor", adminTok, []int{http.StatusNotImplemented}},
-		{"legacy target manifest", http.MethodGet, "/v1/assets/target-manifest?cluster=prod&instance=app", adminTok, []int{http.StatusNotImplemented}},
+		{"catalog", http.MethodGet, "/v1/assets/catalog?kind=database", adminTok, []int{http.StatusOK}},
+		{"workspace", http.MethodGet, "/v1/assets/workspace?cluster=prod&instance=app", adminTok, []int{http.StatusOK, http.StatusNotFound}},
+		{"cluster profiles", http.MethodGet, "/v1/assets/cluster-profiles", adminTok, []int{http.StatusOK}},
+		{"machines", http.MethodGet, "/v1/assets/machines", adminTok, []int{http.StatusOK}},
+		{"clusters", http.MethodGet, "/v1/assets/clusters", adminTok, []int{http.StatusOK}},
+		{"node links", http.MethodGet, "/v1/assets/node-links", adminTok, []int{http.StatusOK}},
+		{"asset dashboard", http.MethodGet, "/v1/assets/dashboard", adminTok, []int{http.StatusOK}},
+		{"machine diagnostics", http.MethodGet, "/v1/assets/machine-diagnostics", adminTok, []int{http.StatusOK, http.StatusBadRequest}},
+		{"business systems", http.MethodGet, "/v1/assets/systems", adminTok, []int{http.StatusOK}},
+		{"asset topology", http.MethodGet, "/v1/assets/topology", adminTok, []int{http.StatusOK}},
+		{"asset coverage", http.MethodGet, "/v1/assets/coverage", adminTok, []int{http.StatusOK}},
+		{"asset monitor", http.MethodGet, "/v1/assets/monitor?view=summary", adminTok, []int{http.StatusOK, http.StatusBadRequest}},
+		{"target manifest", http.MethodGet, "/v1/assets/target-manifest?cluster=prod&instance=app", adminTok, []int{http.StatusOK, http.StatusNotFound}},
 	} {
 		code := callHTTP(tc.method, tc.path, tc.token)
 		matched := false
@@ -779,10 +719,8 @@ func TestArchitectureMetricSnapshotNoNewDomainExtractors(t *testing.T) {
 // are frozen. Write entry points (SQL INSERT/UPDATE/DELETE/REPLACE, or Mongo
 // write calls in a function naming a Tier C kind) are pinned; new writers fail.
 var tierCWriteEntryBaseline = map[string]bool{
-	// Shrunk in batch 2: runtime CSV login writers (storeMachineLogin, checkMachineLoginKey,
-	// storeMongoMachineLogin, checkMongoMachineLoginKey) were retired; only master-key
-	// rotation and offline SQL->Mongo hydration remain.
-	"secret_rotation.go:GatewayStore.commitSecretKeyMarker": true,
+	// Cleared completely after SQLite GatewayStore removal: zero production
+	// write paths remain for Tier C legacy machine-login tables/kinds.
 }
 
 var (

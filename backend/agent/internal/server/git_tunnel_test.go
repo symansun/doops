@@ -19,10 +19,7 @@ import (
 )
 
 func TestGatewayGitHTTPRoutesByClusterAndInstance(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	user, _ := store.CreateUser("alice")
@@ -68,10 +65,7 @@ func TestGatewayGitHTTPRoutesByClusterAndInstance(t *testing.T) {
 }
 
 func TestGatewayGitHTTPWaitsForShortAgentReconnect(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, _ := store.CreateUser("alice")
 	userToken, _ := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: user.ID, Name: "alice"})
@@ -130,10 +124,7 @@ func TestGatewayGitHTTPEndToEndPushAndFetch(t *testing.T) {
 		t.Skip("git is required for gateway git e2e test")
 	}
 
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	user, _ := store.CreateUser("alice")
@@ -254,10 +245,7 @@ func TestGatewayGitHTTPLargeFilePushAndPull(t *testing.T) {
 }
 
 func TestGatewayGitClientCancelReleasesTarget(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, _ := store.CreateUser("alice")
 	userToken, _ := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: user.ID, Name: "alice"})
@@ -343,10 +331,7 @@ type gatewayGitE2ETokens struct {
 
 func newGatewayGitE2E(t *testing.T, targets []gatewayGitE2ETarget) (*GatewayHub, *httptest.Server, gatewayGitE2ETokens) {
 	t.Helper()
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	t.Cleanup(func() { _ = store.Close() })
 
 	hub := NewGatewayHub(store, GatewayHubOptions{AgentLease: time.Minute, OperationTimeout: 30 * time.Second, MaxQueuedPerTarget: -1, AllowOpenAgentRegistration: true})

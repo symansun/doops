@@ -2,12 +2,12 @@ package server
 
 import (
 	"context"
-	"database/sql"
+
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
-	"sort"
+
 	"strings"
 	"time"
 )
@@ -59,25 +59,6 @@ type runtimeStamp struct {
 	Status                                  string
 }
 
-func currentRuntime(ctx context.Context, db interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, auth TokenAuth, k runtimeKey) (runtimeStamp, error) {
-	var v runtimeStamp
-	actor, err := resolveInventoryActor(ctx, db, auth)
-	if err != nil {
-		return v, err
-	}
-	if !actor.active {
-		return v, inventoryFailure{404, "runtime_scope_unavailable"}
-	}
-	pred, predArgs := actor.targetPredicate("n.cluster", "n.instance")
-	args := append([]any{k.AssetID, k.Cluster, k.Instance, k.Namespace}, predArgs...)
-	err = db.QueryRowContext(ctx, `SELECT n.uid,n.verified_at,s.verified_at,COALESCE(x.revision,''),COALESCE(a.generation,0),COALESCE(a.status,'offline') FROM cluster_inventory_namespaces n JOIN cluster_inventory_sources s USING(cluster,instance) LEFT JOIN agent_status a USING(cluster,instance) LEFT JOIN asset_runtime_snapshots x ON (x.cluster,x.instance,x.namespace,x.asset_id)=(n.cluster,n.instance,n.name,s.asset_id) WHERE s.asset_id=? AND n.cluster=? AND n.instance=? AND n.name=? AND n.verified_at<>'' AND `+pred, args...).Scan(&v.UID, &v.Verified, &v.SourceVerified, &v.Revision, &v.Generation, &v.Status)
-	if errors.Is(err, sql.ErrNoRows) {
-		return v, inventoryFailure{404, "runtime_scope_unavailable"}
-	}
-	return v, err
-}
 func parseRuntime(output, kind, namespace string, seen map[string]runtimeObject) error {
 	bad := inventoryFailure{502, "invalid_runtime_projection"}
 	if len(output) > 1024*1024 {
@@ -211,101 +192,4 @@ func (h *GatewayHub) applyRuntime(ctx context.Context, store assetTopologyStore,
 	return store.CommitRuntimeAction(ctx, auth, r, start, objects, session, auditID)
 }
 
-func commitSQLRuntimeAction(ctx context.Context, s *GatewayStore, auth TokenAuth, r runtimeRequest, start runtimeStamp, objects map[string]runtimeObject, session string, auditID int64) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	// Reserve the writer, then recheck identity, grants, managed namespace, Agent generation and previous snapshot.
-	if err = gatewayExecExactlyOne(tx, `UPDATE audit_events SET status='executing' WHERE id=? AND session=? AND status='running'`, auditID, session); err != nil {
-		return err
-	}
-	current, err := currentRuntime(ctx, tx, auth, r.runtimeKey)
-	if err != nil {
-		return err
-	}
-	if start != current {
-		return inventoryFailure{409, "runtime_scope_changed"}
-	}
-	if r.Action == "collect" {
-		raw, err := json.Marshal(objects)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(gatewayUpsertSQL(gatewayUpsert{insert: "INSERT INTO asset_runtime_snapshots(cluster,instance,namespace,asset_id,revision,observed_at,objects) VALUES(?,?,?,?,?,?,?)", target: []string{"cluster", "instance", "namespace"}, set: []string{"asset_id=excluded.asset_id", "revision=excluded.revision", "observed_at=excluded.observed_at", "objects=excluded.objects"}}), r.Cluster, r.Instance, r.Namespace, r.AssetID, session, formatTime(time.Now()), string(raw))
-		if err != nil {
-			return err
-		}
-		if len(objects) == 0 {
-			_, err = tx.Exec(`DELETE FROM asset_runtime_bindings WHERE cluster=? AND instance=? AND namespace=?`, r.Cluster, r.Instance, r.Namespace)
-		} else {
-			keys := make([]string, 0, len(objects))
-			for k := range objects {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			delArgs := make([]any, 0, 3+len(keys))
-			delArgs = append(delArgs, r.Cluster, r.Instance, r.Namespace)
-			for _, k := range keys {
-				delArgs = append(delArgs, k)
-			}
-			_, err = tx.Exec(`DELETE FROM asset_runtime_bindings WHERE cluster=? AND instance=? AND namespace=? AND workload_uid NOT IN (`+gatewayInPlaceholders(len(keys))+`)`, delArgs...)
-		}
-		if err != nil {
-			return err
-		}
-	} else {
-		if err = requireInventoryAdmin(tx, auth); err != nil {
-			var p machineInventoryProblem
-			if errors.As(err, &p) {
-				return inventoryFailure{p.status, p.code}
-			}
-			return err
-		}
-		if current.Revision != r.Revision {
-			return inventoryFailure{409, "runtime_snapshot_changed"}
-		}
-		if r.Action == "bind" {
-			if current.Status != "online" {
-				return inventoryFailure{503, "runtime_source_offline"}
-			}
-			var depValid bool
-			err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM inventory_business_deployments WHERE cluster=? AND instance=? AND namespace=? AND application=? AND verified_at<>'')`, r.Cluster, r.Instance, r.Namespace, r.Application).Scan(&depValid)
-			if err != nil {
-				return err
-			}
-			valid := false
-			if depValid {
-				var snapRaw string
-				err = tx.QueryRow(`SELECT objects FROM asset_runtime_snapshots WHERE cluster=? AND instance=? AND namespace=? AND asset_id=?`, r.Cluster, r.Instance, r.Namespace, r.AssetID).Scan(&snapRaw)
-				if err != nil && !errors.Is(err, sql.ErrNoRows) {
-					return err
-				}
-				if err == nil {
-					var snapObjects map[string]runtimeObject
-					if uerr := json.Unmarshal([]byte(snapRaw), &snapObjects); uerr != nil {
-						return uerr
-					}
-					if obj, ok := snapObjects[r.Workload]; ok && obj.Kind != "Pod" {
-						valid = true
-					}
-				}
-				err = nil
-			}
-			if !valid {
-				return inventoryFailure{409, "runtime_binding_subject_changed"}
-			}
-			_, err = tx.Exec(gatewayUpsertSQL(gatewayUpsert{insert: "INSERT INTO asset_runtime_bindings(cluster,instance,namespace,application,workload_uid,verified_at) VALUES(?,?,?,?,?,?)", doNothing: true}), r.Cluster, r.Instance, r.Namespace, r.Application, r.Workload, formatTime(time.Now()))
-		} else {
-			_, err = tx.Exec(`DELETE FROM asset_runtime_bindings WHERE cluster=? AND instance=? AND namespace=? AND application=? AND workload_uid=?`, r.Cluster, r.Instance, r.Namespace, r.Application, r.Workload)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	if err = finishAuditWith(tx, auditID, AuditFinish{Status: "success"}); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
+// Reserve the writer, then recheck identity, grants, managed namespace, Agent generation and previous snapshot.

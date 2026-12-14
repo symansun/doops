@@ -1,20 +1,72 @@
 package server
 
 import (
+	"context"
 	"encoding/csv"
 	"encoding/json"
-	"os"
 	"slices"
 	"strings"
 	"testing"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func installCoverageRegisterFixture(t *testing.T, f *machineFixture) {
 	t.Helper()
-	f.exec(t, `INSERT INTO cluster_inventory_sources(cluster,instance,asset_id,name,verified_at,verified_by,scope) VALUES('route','east','C-E','same','2025-01-01T00:00:00Z','tester','list_namespaces'),('route','west','C-W','same','2025-01-01T00:00:00Z','tester','list_namespaces');
- INSERT INTO inventory_machines(asset_id,name,kind,cluster,instance) VALUES('M1','host east','physical','route','east'),('VM','private west','vm','route','west'),('NO-SCOPE','platform host','physical','',''); UPDATE inventory_machines SET host_asset_id='M1' WHERE asset_id='VM';
- INSERT INTO inventory_node_links VALUES('route','west','private-node','M1'); INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision) VALUES('B1','shared','team',1,1),('SYS-OTHER','platform-only','team',1,1);
- INSERT INTO inventory_business_deployments VALUES('B1','route','east','ns','east-app','','2025-01-01T00:00:00Z','admin'),('B1','route','west','ns','west-secret','','2025-01-01T00:00:00Z','admin');`)
+	ctx := context.Background()
+	assets := f.store.Collection("assets")
+	docs := []any{
+		mongoClusterSourceDoc{
+			ID: "cluster_inventory_source:route/east", Kind: "cluster_inventory_source", Status: "active", UpdatedAt: "2025-01-01T00:00:00Z",
+			Target: mongoResourceCatalogTarget{Cluster: "route", Instance: "east"},
+			Source: mongoClusterInventorySourceRecord{Cluster: "route", Instance: "east", AssetID: "C-E", Name: "same", VerifiedAt: "2025-01-01T00:00:00Z", VerifiedBy: "tester", Scope: "list_namespaces"},
+		},
+		mongoClusterSourceDoc{
+			ID: "cluster_inventory_source:route/west", Kind: "cluster_inventory_source", Status: "active", UpdatedAt: "2025-01-01T00:00:00Z",
+			Target: mongoResourceCatalogTarget{Cluster: "route", Instance: "west"},
+			Source: mongoClusterInventorySourceRecord{Cluster: "route", Instance: "west", AssetID: "C-W", Name: "same", VerifiedAt: "2025-01-01T00:00:00Z", VerifiedBy: "tester", Scope: "list_namespaces"},
+		},
+		mongoInventoryMachineDoc{
+			ID: "inventory_machine:M1", Kind: "inventory_machine", Status: "active", UpdatedAt: "2025-01-01T00:00:00Z",
+			Target:  mongoResourceCatalogTarget{Cluster: "route", Instance: "east"},
+			Machine: mongoMachineAssetRecord{AssetID: "M1", Name: "host east", Kind: "physical", Cluster: "route", Instance: "east", Active: true, Revision: 1, Tags: []string{}},
+		},
+		mongoInventoryMachineDoc{
+			ID: "inventory_machine:VM", Kind: "inventory_machine", Status: "active", UpdatedAt: "2025-01-01T00:00:00Z",
+			Target:  mongoResourceCatalogTarget{Cluster: "route", Instance: "west"},
+			Machine: mongoMachineAssetRecord{AssetID: "VM", Name: "private west", Kind: "vm", HostAssetID: "M1", Cluster: "route", Instance: "west", Active: true, Revision: 1, Tags: []string{}},
+		},
+		mongoInventoryMachineDoc{
+			ID: "inventory_machine:NO-SCOPE", Kind: "inventory_machine", Status: "active", UpdatedAt: "2025-01-01T00:00:00Z",
+			Machine: mongoMachineAssetRecord{AssetID: "NO-SCOPE", Name: "platform host", Kind: "physical", Active: true, Revision: 1, Tags: []string{}},
+		},
+		mongoNodeLinkDoc{
+			ID: "inventory_node_link:route/west:private-node", Kind: "inventory_node_link", UpdatedAt: "2025-01-01T00:00:00Z",
+			Target: mongoResourceCatalogTarget{Cluster: "route", Instance: "west"},
+			Link:   mongoNodeLinkRecord{Cluster: "route", Instance: "west", NodeName: "private-node", MachineID: "M1"},
+		},
+		mongoBusinessSystemDoc{
+			ID: "inventory_business_system:B1", Kind: "inventory_business_system", Status: "active", UpdatedAt: "2025-01-01T00:00:00Z",
+			System: mongoBusinessSystemDetail{AssetID: "B1", Name: "shared", Owner: "team", Active: true, Revision: 1},
+		},
+		mongoBusinessSystemDoc{
+			ID: "inventory_business_system:SYS-OTHER", Kind: "inventory_business_system", Status: "active", UpdatedAt: "2025-01-01T00:00:00Z",
+			System: mongoBusinessSystemDetail{AssetID: "SYS-OTHER", Name: "platform-only", Owner: "team", Active: true, Revision: 1},
+		},
+		mongoBusinessDeploymentDoc{
+			ID: "inventory_business_deployment:B1:route/east:ns:east-app", Kind: "inventory_business_deployment", Status: "active", UpdatedAt: "2025-01-01T00:00:00Z",
+			Target:     mongoResourceCatalogTarget{Cluster: "route", Instance: "east"},
+			Deployment: mongoBusinessDeploymentDetail{AssetID: "B1", Cluster: "route", Instance: "east", Namespace: "ns", Application: "east-app", VerifiedAt: "2025-01-01T00:00:00Z", VerifiedBy: "admin"},
+		},
+		mongoBusinessDeploymentDoc{
+			ID: "inventory_business_deployment:B1:route/west:ns:west-secret", Kind: "inventory_business_deployment", Status: "active", UpdatedAt: "2025-01-01T00:00:00Z",
+			Target:     mongoResourceCatalogTarget{Cluster: "route", Instance: "west"},
+			Deployment: mongoBusinessDeploymentDetail{AssetID: "B1", Cluster: "route", Instance: "west", Namespace: "ns", Application: "west-secret", VerifiedAt: "2025-01-01T00:00:00Z", VerifiedBy: "admin"},
+		},
+	}
+	if _, err := assets.InsertMany(ctx, docs); err != nil {
+		t.Fatalf("seed coverage register fixture: %v", err)
+	}
 	if err := f.store.GrantUser(f.userID, ScopeGrant{Cluster: "route", Instance: "east"}); err != nil {
 		t.Fatal(err)
 	}
@@ -31,16 +83,14 @@ func TestAssetCoverageRegisterScopeHTTP(t *testing.T) {
 		data, _ := json.Marshal(body)
 		return coverageDecoded(t, coverageHTTP(t, f, f.admin, "POST", "", string(data), want))
 	}
-	f.exec(t, `DROP TABLE asset_coverage_registers; DROP TABLE asset_coverage_cluster_versions;
- INSERT INTO asset_coverage_baselines VALUES('legacy','2025-01-01T00:00:00Z','qa','[]')`)
-	freeze("", "incomplete", 503)
-	coverageHTTP(t, f, f.admin, "GET", "?summary=1", "", 503)
-	coverageHTTP(t, f, f.admin, "GET", "?cluster_id=C-E", "", 503)
-	ddl, err := os.ReadFile("../../../docs/migrations/asset_coverage_registers.sql")
-	if err != nil {
-		t.Fatal(err)
+	if _, err := f.store.Collection("assets").InsertOne(context.Background(), mongoCoverageBaselineDoc{
+		ID:        "asset_coverage_baseline:legacy",
+		Kind:      "asset_coverage_baseline",
+		UpdatedAt: "2025-01-01T00:00:00Z",
+		Baseline:  mongoCoverageBaselineRecord{ID: "legacy", FrozenAt: "2025-01-01T00:00:00Z", FrozenBy: "qa", Snapshot: "[]"},
+	}); err != nil {
+		t.Fatalf("seed legacy baseline: %v", err)
 	}
-	f.exec(t, string(ddl))
 	installCoverageRegisterFixture(t, f)
 	type E = coverageEntry
 	east := coverageTarget{"route", "east"}
@@ -116,7 +166,12 @@ func TestAssetCoverageRegisterScopeHTTP(t *testing.T) {
 	coverageHTTP(t, f, f.admin, "GET", "?cluster_id=same", "", 404)
 	coverageHTTP(t, f, f.admin, "GET", "?cluster_id=&summary=1", "", 400)
 	coverageHTTP(t, f, f.admin, "GET", "?cluster_id=C-E&cluster_id=C-W", "", 400)
-	f.exec(t, `DELETE FROM grants WHERE user_id=?`, f.userID)
+	if _, err := f.store.Collection("targets").DeleteMany(context.Background(), bson.D{
+		{Key: "kind", Value: "grant"},
+		{Key: "grant.user_id", Value: f.userID},
+	}); err != nil {
+		t.Fatalf("delete grants: %v", err)
+	}
 	for _, q := range []string{eastQ, eastQ + "&format=csv", "?summary=1&cluster_id=C-E"} {
 		coverageHTTP(t, f, f.user, "GET", q, "", 404)
 	}

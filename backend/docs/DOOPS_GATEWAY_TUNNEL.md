@@ -11,7 +11,7 @@ flowchart LR
     AG1["doops-agent\ndoops-oilan/oilan-node"] -->|"WS /v1/agent/connect\ncluster/instance"| GW
     AG2["doops-agent\ndoops-edu/edu-coder"] -->|"WS /v1/agent/connect\ncluster/instance"| GW
     AG3["doops-agent\ndoops-demo/demo-228"] -->|"WS /v1/agent/connect\ncluster/instance"| GW
-    DB["SQLite\nusers / tokens / grants / audit / targets"] <--> GW
+    DB["MongoDB 副本集\nusers / targets / credentials / audit / assets"] <--> GW
 
     GW -->|"route by cluster/instance"| AG1
     GW -->|"route by cluster/instance"| AG2
@@ -192,9 +192,9 @@ bash scripts/deploy-gateway.sh \
   --verify-session gateway-release-<release>
 ```
 
-第一版是 SQLite + 单活可靠部署：
+控制面采用 MongoDB 副本集 + 单活可靠部署：
 
-- SQLite WAL 数据库：用户、token、权限、审计。
+- MongoDB 副本集（启用 TLS 与事务）：保存用户、token、权限、受管凭据、审计、目标、资产与巡检记录（11 个规范集合）。
 - Agent 注册默认**开放**（针对尚未确认过 enrollment token 的 target）：新 Agent 只需提供
   `cluster/instance` 即可直接接入 Gateway，并在开放模式下正常接收模型与受管凭据下发。
 - 需要开启强制注册密钥校验时，可在 Gateway 宿主机 `/etc/doops-gateway.env` 设置
@@ -289,7 +289,7 @@ bash scripts/deploy-gateway.sh \
 - Gateway `serve` 收到 `SIGTERM`/`SIGINT` 后进入排空（`-shutdown-drain-timeout`，默认 `2m`，设为 `0` 立即退出）：`/health` 返回 `503`，新 RPC 返回 `-32010`（`gateway_draining`）且不写审计，新 Git / Proxy / Agent 注册返回 `503` + `Retry-After: 5`；等待所有在途操作结束后再关闭 HTTP 服务与隧道并执行存储清理。再次收到终止信号时立即退出。
 - CLI 拨号 `WS /v1/rpc` 时，仅在**建连握手阶段**（任何 RPC/tool 调用尚未发出前，天然幂等）对瞬态 HTTP 状态码 `502`/`503`/`504` 以及收到响应前的瞬态 EOF/连接重置做有界指数退避重试（最多 5 次尝试，退避 `300ms`/`600ms`/`1.2s`/`2.4s`，总窗口约 `4.5s`）；对 `400`/`401`/`403`/`404`/`409`/`500` 等非瞬态或鉴权/业务错误零重试直接失败，且绝不自动重放已发出的任何 RPC 或变更调用。
 - Agent 反向隧道在普通断线或非 401/403 拨号失败后按指数退避并叠加 `[0.5x, 1.5x)` 抖动（上限 `30s`），稳定在线超过 1 分钟后重置为初始间隔；401/403 鉴权失败维持独立退避（上限 `60s`）。
-- Gateway 存储使用独立只读 SQLite 连接池承接热点读查询，Agent 注册按目标串行且在全局注册表锁外访问数据库，心跳落库按 30 秒周期单事务批量持久化。
+- Gateway 存储采用 MongoDB 副本集连接池承接热点读写查询，Agent 注册按目标串行且在全局注册表锁外访问数据库，心跳落库按 30 秒周期批量持久化。
 
 隧道与代理接口：
 
@@ -373,19 +373,9 @@ Token 只打印一次，数据库里只保存哈希。
 但会在 `auth.json` 中保存 token ID、用户名、签发时间、到期时间和来源等非密码元数据。
 `logout` 只删除本机缓存，不会撤销 Gateway token；撤销必须使用管理员 token 管理接口。
 
-### 存量 Gateway 的 Agent 能力列迁移
+### Agent 能力状态持久化
 
-新建 Gateway 库的 `agent_status` 表包含 `mode` 和 `kubernetes_available`。升级已有 SQLite 库时，先用 DoOps 维护会话确认 target 与实际库文件，停止 Gateway 写入，记录 `SELECT count(*) FROM agent_status` 及已知离线实例的 `cluster/instance`，并用 `PRAGMA database_list` 核对 `main` 文件。
-
-执行仓库里的只读预检，保存返回的 `status` 和 `upgrade_sql`：[SQLite 预检与迁移 SQL](migrations/agent_status_capabilities.sqlite.sql)
-
-| `status` | 维护操作 |
-| :--- | :--- |
-| `READY` | 两列定义符合预期，`upgrade_sql` 为 `NULL`，可以启动 Gateway。 |
-| `UPGRADE` | 通过同一 DoOps 维护会话显式执行返回的 `upgrade_sql`，它只添加缺少的列。SQLite 在同一连接中执行生成的事务，遇错停止并回滚。 |
-| `STOP: …` | 核对是否选对库、主键是否为 `(cluster, instance)`、已有列定义是否符合预期。此时没有待执行的 DDL。 |
-
-迁移后和 Gateway 重启后各重跑一次预检，回读 `READY` 和 `NULL`，并对照迁移前行数及已有能力值。新增列在未收到 Agent 报告时分别为 `''` 和 `NULL`。用管理员身份读 `GET /v1/admin/instances?include=history`，按同一 `cluster/instance` 对照离线记录；未知能力字段可省略。维护记录保留目标、库名或文件、预检输出、执行结果及回读结果。
+Gateway 在 MongoDB `targets` 集合的 `agent_status` 文档中保存 `mode` 和 `kubernetes_available` 字段；启动引导会自动幂等建好所需索引，无需手工执行 SQL 迁移。未收到 Agent 报告时对应字段为空/省略；管理员可通过 `GET /v1/admin/instances?include=history` 按 `cluster/instance` 核对在线与离线能力记录。
 
 ## User Management
 
@@ -755,7 +745,7 @@ tools/call 可以在 `params` 顶层带一个客户端生成的 `execution_id`�
   代价是这次动作可追溯到具体管理员。读执行记录本身不写审计行，与 `GET /v1/background-tasks` 同一口径——
   可追溯性由「谁铸了 token」提供，而不是由读动作提供。这条是刻意设计（裁决 D42）：再加一条直读旁路，等于给「看别人的执行输出」
   多一条不留痕的路，同一件事的两种可观测性会互相掩盖。
-- **持久化**：执行记录写进 Gateway store（SQLite 的 `execution_records` 表；MySQL 部署是同一张表），
+- **持久化**：执行记录写进 Gateway MongoDB `executions` 集合（`kind: "execution_record"`），
   字段是 `execution_id`、`tool`、`cluster`、`instance`、`owner_id`、`agent_boot_id`、`status`、`error_text`、`terminal`
   与四个毫秒时间戳；`error_text` 落库前过敏感信息脱敏（保留尾部），`terminal` 只做脱敏、不截尾，
   超过 256 KiB 才截断，并同时写 `terminal_truncated`（0/1）与 `terminal_bytes`（截断前的原始字节数）。
@@ -808,7 +798,7 @@ curl -s -X POST -H "Authorization: Bearer $DOOPS_TOKEN" \
 
 ## Reliability Notes
 
-- SQLite 数据库建议放持久卷：`/var/lib/doops-gateway/gateway.db`。
+- MongoDB 副本集建议启用独立持久卷与定时快照，宿主机文件根目录 `DOOPS_GATEWAY_DATA_DIR`（默认 `/var/lib/doops-gateway`）也应落持久卷。
 - 单活部署即可，K8s 使用单副本 Deployment 或 systemd 托管。
 - 构建入口是 `backend/gateway/`，实现在 `backend/agent/internal/server/`（与 Agent 共用，
   文件索引见该目录 `README.md`）。
@@ -820,8 +810,8 @@ curl -s -X POST -H "Authorization: Bearer $DOOPS_TOKEN" \
   凭据授权和物化见 [凭据文档](CREDENTIAL_RESOURCES.md)。
   Gateway 不另设业务发布准入条件。
 - `/v1/targets` 中 `busy=true` 只表示 target-wide 阻塞；普通 session 运行显示为 `status=active`、`busy=false`，并在 `resources` 中标出锁住的资源。
-- gateway 会主动对 agent WebSocket 发 ping，agent pong 后刷新租约和 SQLite `last_seen`。
-- agent 上下线状态写入 SQLite，在线目标由内存连接表提供，断线时立即标记 offline。
+- gateway 会主动对 agent WebSocket 发 ping，agent pong 后刷新租约和 MongoDB `last_seen`。
+- agent 上下线状态写入 MongoDB `targets` 集合，在线目标由内存连接表提供，断线时立即标记 offline。
 - agent 重连替换旧连接时，旧连接的关闭不会把新连接错误标记为 offline。
 - 实例记录会自动过滤和清理。活跃窗口是 7 天：在线实例，以及未归档且离线 `last_seen` 距今不超过 7 天（含恰好 7 天）的实例，出现在 `GET /v1/admin/instances` 的默认结果里。没有心跳时间的离线记录以及已归档（`archived=true`）记录不在默认结果里。`include=history` 才一并返回尚未删除的历史记录，包括已归档记录；`include` 的其它取值返回 `400`。控制台实例页用 `include=history` 拉取后自行折叠历史和已归档记录；概览的纳管数量和配置发布使用默认结果，不列出历史或已归档实例。归档只改变展示，不改变这套保留期。
 - Gateway 进程启动时先清理一次，之后每小时再清理一次，只有一条清理路径：
@@ -844,14 +834,8 @@ curl -s -X POST -H "Authorization: Bearer $DOOPS_TOKEN" \
   未知结果没有自动到期或“手动标记成功”入口。审计库没有自动清理策略，保留期由管理员明确执行。
   本机 `doops-gateway audit purge` 使用相同事务与保护规则，回执记录
   `local:uid:<有效 UID>`，不冒用 Gateway 用户或 token；HTTP 清理仍要求平台管理员身份。
-- `/v1/audit` 的下列筛选组合都有按 `id` 倒序的索引（`audit_indexes.sql`）：用户、用户+session、
-  目标、单独 action 或 status、用户或目标再加 action/status、目标内的 session、单独 session
-  （凭据的资源级审计不带目标，session 存凭据 ID）。只按 `cluster` 或只按 `instance` 过滤
-  （只有 `doops-gateway audit list` 或手写的 `/v1/audit` 查询会这样发）不在覆盖范围内，会退化为
-  排序或全表扫描。Gateway 启动时在一个事务里补建缺失的索引，
-  并用 `EXPLAIN QUERY PLAN` 确认每个组合用到对应索引，任一不符则回滚并启动失败，期限 4 分钟。
-  结果顺序不变（按 `id` 倒序）。已有库升级后首次启动要补建索引，耗时随审计行数增长。
-- gateway 模式只转发操作流量和 Git HTTP 流量，不保存仓库快照。`cos` 模式把对象字节交给腾讯云 COS 桶 `doops-1253657668`：16 MiB 及以下由 Gateway 用受管凭据单次 PutObject，更大的对象由客户端持预签名直接 PUT。字节不进 Gateway SQLite，也不进 Git 对象库。Gateway 不把自己变成对象存储。
+- `/v1/audit` 所需的 `audit.id` 唯一索引与 `(kind, audit.started_at_ms)` 倒序索引由 Gateway 启动时在 MongoDB `audit_events` 集合自动幂等维护，结果按 `id` 倒序返回。
+- gateway 模式只转发操作流量和 Git HTTP 流量，不保存仓库快照。`cos` 模式把对象字节交给腾讯云 COS 桶 `doops-1253657668`：16 MiB 及以下由 Gateway 用受管凭据单次 PutObject，更大的对象由客户端持预签名直接 PUT。字节不进 Gateway MongoDB，也不进 Git 对象库。Gateway 不把自己变成对象存储。
 
 ## Current Managed Targets
 

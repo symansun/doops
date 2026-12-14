@@ -51,55 +51,6 @@ func normalizeMonitorMachineIDs(raw []string) ([]string, error) {
 	return out, nil
 }
 
-func (s *GatewayStore) loadMonitorScheduleMachines(ctx context.Context, schedules []monitorScheduleRecord) {
-	if len(schedules) == 0 || !s.tableExists(ctx, "monitor_schedule_machines") {
-		return
-	}
-	idxByID := make(map[string]int, len(schedules))
-	placeholders := make([]string, 0, len(schedules))
-	args := make([]any, 0, len(schedules))
-	for i := range schedules {
-		idxByID[schedules[i].ID] = i
-		placeholders = append(placeholders, "?")
-		args = append(args, schedules[i].ID)
-	}
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT schedule_id, asset_id FROM monitor_schedule_machines WHERE schedule_id IN (`+strings.Join(placeholders, ",")+`) ORDER BY asset_id ASC`,
-		args...)
-	if err != nil {
-		return
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var schedID, assetID string
-		if rows.Scan(&schedID, &assetID) == nil {
-			if idx, ok := idxByID[schedID]; ok {
-				schedules[idx].MachineIDs = append(schedules[idx].MachineIDs, assetID)
-			}
-		}
-	}
-}
-
-func (s *GatewayStore) saveMonitorScheduleMachines(ctx context.Context, scheduleID string, machineIDs []string) error {
-	if !s.tableExists(ctx, "monitor_schedule_machines") {
-		return nil
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM monitor_schedule_machines WHERE schedule_id=?`, scheduleID); err != nil {
-		return err
-	}
-	for _, id := range machineIDs {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO monitor_schedule_machines(schedule_id, asset_id) VALUES(?, ?)`, scheduleID, id); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
 type resolvedMonitorSSHMachine struct {
 	AssetID string
 	Found   bool
@@ -273,7 +224,7 @@ func (h *GatewayHub) executeSSHMachineMonitorRun(
 	started time.Time,
 ) (monitorRunRecord, []monitorRunItemRecord, error) {
 	if h.monitorStore == nil || h.targetStore == nil || h.skillsStore == nil || resolveMachineInventoryStore(h) == nil {
-		return monitorRunRecord{}, nil, errSQLStoreRequired
+		return monitorRunRecord{}, nil, errRuntimeStoreUnavailable
 	}
 	runID := "run_" + randomHex(8)
 	machines, execAuth := h.resolveMonitorSSHMachines(ctx, plan)

@@ -2,10 +2,11 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 // TestMonitorEvidenceAndSnapshotDetailsStoredInFull is the run-record contract:
@@ -62,15 +63,14 @@ func TestMonitorEvidenceAndSnapshotDetailsStoredInFull(t *testing.T) {
 		t.Fatalf("evidence note length = %d, want %d", len(got), len(big))
 	}
 
-	var detailsRaw string
-	if err := store.db.QueryRow(`SELECT details_json FROM monitor_resource_snapshots WHERE run_id=?`, runID).Scan(&detailsRaw); err != nil {
+	var snapDoc mongoRunsAggregateDoc
+	if err := store.Collection("runs").FindOne(
+		ctx,
+		bson.D{{Key: "kind", Value: "monitor_resource_snapshot"}, {Key: "snap.run_id", Value: runID}},
+	).Decode(&snapDoc); err != nil {
 		t.Fatalf("read snapshot details: %v", err)
 	}
-	var details map[string]any
-	if err := json.Unmarshal([]byte(detailsRaw), &details); err != nil {
-		t.Fatalf("decode snapshot details: %v", err)
-	}
-	if got, _ := details["note"].(string); got != big {
+	if got, _ := snapDoc.Snap.Details["note"].(string); got != big {
 		t.Fatalf("snapshot details note length = %d, want %d", len(got), len(big))
 	}
 }

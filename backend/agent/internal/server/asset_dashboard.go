@@ -2,7 +2,7 @@ package server
 
 import (
 	"context"
-	"database/sql"
+
 	"net/http"
 	"sort"
 )
@@ -35,26 +35,13 @@ type assetDashboardStore interface {
 	AssetDashboard(ctx context.Context, auth TokenAuth) (assetDashboard, error)
 }
 
-type sqlAssetDashboardStore struct {
-	s *GatewayStore
-}
-
 func resolveAssetDashboardStore(h *GatewayHub) assetDashboardStore {
 	rt := hubRuntimeStore(h)
 	if ds, ok := rt.(assetDashboardStore); ok {
 		return ds
 	}
-	if h != nil && h.store != nil {
-		return sqlAssetDashboardStore{s: h.store}
-	}
-	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
-		return sqlAssetDashboardStore{s: sqlStore}
-	}
-	return nil
-}
 
-func (r sqlAssetDashboardStore) AssetDashboard(ctx context.Context, auth TokenAuth) (assetDashboard, error) {
-	return r.s.assetDashboard(ctx, auth)
+	return nil
 }
 
 func (h *GatewayHub) HandleAssetDashboard(w http.ResponseWriter, r *http.Request) {
@@ -71,7 +58,7 @@ func (h *GatewayHub) HandleAssetDashboard(w http.ResponseWriter, r *http.Request
 	}
 	store := resolveAssetDashboardStore(h)
 	if store == nil {
-		writeSQLStoreUnsupported(w, "asset_dashboard_backend_unsupported")
+		writeStoreUnsupported(w, "asset_dashboard_backend_unsupported")
 		return
 	}
 	result, err := store.AssetDashboard(r.Context(), auth)
@@ -80,33 +67,6 @@ func (h *GatewayHub) HandleAssetDashboard(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSONHTTP(w, result)
-}
-
-func (s *GatewayStore) assetDashboard(ctx context.Context, auth TokenAuth) (assetDashboard, error) {
-	var result assetDashboard
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return result, err
-	}
-	defer tx.Rollback()
-	sources, err := readInventoryClusters(ctx, tx, auth)
-	if err != nil {
-		return result, err
-	}
-	machines, err := listInventoryMachines(tx, auth)
-	if err != nil {
-		return result, err
-	}
-	links, err := readInventoryNodeLinks(ctx, tx, auth)
-	if err != nil {
-		return result, err
-	}
-	systems, err := listBusinessInventory(tx, auth)
-	if err != nil {
-		return result, err
-	}
-	result = buildAssetDashboard(sources, machines, links, systems)
-	return result, tx.Commit()
 }
 
 func buildAssetDashboard(sources []inventoryCluster, machines []inventoryMachine, links []inventoryNodeLink, systems []inventoryBusinessSystem) assetDashboard {

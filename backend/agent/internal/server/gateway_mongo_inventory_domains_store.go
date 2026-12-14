@@ -1096,7 +1096,7 @@ func (s *MongoGatewayStore) PostBusinessInventory(ctx context.Context, auth Toke
 		}
 		if e := s.finishAuditInContext(txCtx, auditID, AuditFinish{
 			Status:         "success",
-			CommandSummary: fmt.Sprintf("asset_id=%s revision=%d", in.AssetID, nextRev),
+			CommandSummary: fmt.Sprintf("asset_id=%s revision=%d relation_source=manual", in.AssetID, nextRev),
 		}); e != nil {
 			return auditFailure
 		}

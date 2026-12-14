@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -17,16 +16,60 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/user/doops/agent/api"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 type executionLifecycleFixture struct {
-	path        string
-	store       *GatewayStore
+	store       *testMongoStore
 	hub         *GatewayHub
 	server      *httptest.Server
 	admin       CreatedToken
 	opts        GatewayHubOptions
 	httpTimeout time.Duration
+}
+
+// setTestMongoCollectionValidator installs a strict MongoDB collection validator
+// on the test's isolated database to inject write failures without SQLite triggers.
+func setTestMongoCollectionValidator(t testing.TB, store *testMongoStore, collection string, validator bson.D) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := bson.D{
+		{Key: "collMod", Value: collection},
+		{Key: "validator", Value: validator},
+		{Key: "validationLevel", Value: "strict"},
+		{Key: "validationAction", Value: "error"},
+	}
+	if err := store.database.RunCommand(ctx, cmd).Err(); err != nil {
+		t.Fatalf("set validator on %s: %v", collection, err)
+	}
+	t.Cleanup(func() {
+		if store == nil || store.MongoGatewayStore == nil || store.client == nil || store.dbName == "" {
+			return
+		}
+		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cleanCancel()
+		_ = store.client.Database(store.dbName).RunCommand(cleanCtx, bson.D{
+			{Key: "collMod", Value: collection},
+			{Key: "validator", Value: bson.D{}},
+		}).Err()
+	})
+}
+
+func clearTestMongoCollectionValidator(t testing.TB, store *testMongoStore, collection string) {
+	t.Helper()
+	if store == nil || store.MongoGatewayStore == nil || store.client == nil || store.dbName == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := bson.D{
+		{Key: "collMod", Value: collection},
+		{Key: "validator", Value: bson.D{}},
+	}
+	if err := store.client.Database(store.dbName).RunCommand(ctx, cmd).Err(); err != nil {
+		t.Fatalf("clear validator on %s: %v", collection, err)
+	}
 }
 
 // executionTestHTTPMargin keeps the test client's deadline wider than the
@@ -51,7 +94,7 @@ func (f *executionLifecycleFixture) httpClientTimeout() time.Duration {
 
 func newExecutionLifecycleFixture(t *testing.T, opts GatewayHubOptions) *executionLifecycleFixture {
 	t.Helper()
-	f := &executionLifecycleFixture{path: filepath.Join(t.TempDir(), "gateway.db"), opts: opts}
+	f := &executionLifecycleFixture{opts: opts}
 	f.open(t)
 	f.admin = f.adminUser(t, "lifecycle-admin")
 	return f
@@ -59,9 +102,11 @@ func newExecutionLifecycleFixture(t *testing.T, opts GatewayHubOptions) *executi
 
 func (f *executionLifecycleFixture) open(t *testing.T) {
 	t.Helper()
-	store, err := OpenGatewayStore(f.path)
-	if err != nil {
-		t.Fatal(err)
+	var store *testMongoStore
+	if f.store == nil {
+		store = openTestGatewayStore(t)
+	} else {
+		store = reopenTestGatewayStore(t, f.store, true)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	f.store = store
@@ -402,14 +447,17 @@ func TestExecutionLifecycleBackgroundRequiresCapabilityBeforeDispatch(t *testing
 func TestExecutionLifecycleInternalCapabilityRejectionRetriesAuditWithoutOwnerGap(t *testing.T) {
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
 	agent := f.agentWithInitialize(t, gatewayTestInitializeResult("legacy-internal-retry"))
-	if _, err := f.store.db.Exec(`CREATE TRIGGER fail_internal_capability_audit
-		BEFORE UPDATE ON audit_events
-		WHEN OLD.session = 'legacy-internal-retry' AND NEW.status = 'blocked'
-		BEGIN SELECT RAISE(FAIL, 'synthetic blocked audit outage'); END`); err != nil {
-		t.Fatal(err)
-	}
+	setTestMongoCollectionValidator(t, f.store, "audit_events", bson.D{
+		{Key: "$nor", Value: bson.A{
+			bson.D{
+				{Key: "kind", Value: "audit_event"},
+				{Key: "audit.session", Value: "legacy-internal-retry"},
+				{Key: "status", Value: "blocked"},
+			},
+		}},
+	})
 	t.Cleanup(func() {
-		_, _ = f.store.db.Exec("DROP TRIGGER IF EXISTS fail_internal_capability_audit")
+		clearTestMongoCollectionValidator(t, f.store, "audit_events")
 		requireEventually(t, 4*time.Second, func() bool { return len(f.hub.listActiveOperations()) == 0 })
 	})
 
@@ -428,9 +476,7 @@ func TestExecutionLifecycleInternalCapabilityRejectionRetriesAuditWithoutOwnerGa
 		operations := f.hub.listActiveOperations()
 		return len(operations) == 1 && operations[0].State == "finalizing"
 	})
-	if _, err := f.store.db.Exec("DROP TRIGGER fail_internal_capability_audit"); err != nil {
-		t.Fatal(err)
-	}
+	clearTestMongoCollectionValidator(t, f.store, "audit_events")
 	requireEventually(t, 4*time.Second, func() bool { return len(f.hub.listActiveOperations()) == 0 })
 	events, err := f.store.ListAuditFiltered(AuditFilter{Session: "legacy-internal-retry"})
 	if err != nil || len(events) != 1 || events[0].Status != "blocked" || events[0].EndedAt.IsZero() {

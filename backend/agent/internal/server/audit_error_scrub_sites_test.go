@@ -125,10 +125,7 @@ func TestInternalToolCallFixedCategoryAuditHasNoURL(t *testing.T) {
 // "git_relay_failed" category. If a future change writes relayErr.Error() into
 // the audit, this test fails on the canaries.
 func TestGitTunnelAuditKeepsOnlyRelayCategory(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, _ := store.CreateUser("alice")
 	userToken, _ := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: user.ID, Name: "alice"})

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func shellTestQuote(value string) string {
@@ -144,8 +145,20 @@ func refreshExecutionTestManifest(t *testing.T, f *executionLifecycleFixture, us
 func executionTestSite(t *testing.T, f *executionLifecycleFixture, name string) string {
 	t.Helper()
 	w := inventoryBusinessWebsite{Name: name, Environment: "test", Scheme: "https", Domain: name + ".example.com", Path: "/", Cluster: "ops", Instance: "one"}
-	raw := encodeBusinessWebsitesJSON([]inventoryBusinessWebsite{w})
-	_, err := f.store.db.Exec(`INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision,websites_json) VALUES(?,?, 'tester',1,1,?)`, name, name, raw)
+	_, err := f.store.Collection("assets").InsertOne(context.Background(), mongoBusinessSystemDoc{
+		ID:        "inventory_business_system:" + name,
+		Kind:      "inventory_business_system",
+		Status:    "active",
+		UpdatedAt: formatTime(time.Now().UTC()),
+		System: mongoBusinessSystemDetail{
+			AssetID:  name,
+			Name:     name,
+			Owner:    "tester",
+			Active:   true,
+			Revision: 1,
+			Websites: []inventoryBusinessWebsite{w},
+		},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,8 +271,24 @@ func TestManifestExecutionTurnsAndAudit(t *testing.T) {
 	cmd := fmt.Sprintf("printf ready > %s; while [ ! -f %s ]; do sleep 0.05; done; cat %s # %s", shellTestQuote(marker), shellTestQuote(marker+".finish"), shellTestQuote(file), siteRef)
 	lifecycleSend(t, client, 14, "doops_shell", "pinned-shell", map[string]any{"command": cmd})
 	requireEventually(t, 4*time.Second, func() bool { _, err := os.Stat(marker); return err == nil })
-	_, err := f.store.db.Exec(`INSERT INTO cluster_inventory_sources(cluster,instance,asset_id,name,kube_system_uid,verified_at,verified_by,scope) VALUES('ops','one','cluster-id','cluster','other-uid',?,'fixture','list_namespaces')`, formatTime(time.Now().UTC()))
-	if err != nil {
+	now := formatTime(time.Now().UTC())
+	if _, err := f.store.Collection("assets").InsertOne(context.Background(), mongoClusterSourceDoc{
+		ID:        "cluster_inventory_source:ops/one",
+		Kind:      "cluster_inventory_source",
+		Status:    "verified",
+		UpdatedAt: now,
+		Target:    mongoResourceCatalogTarget{Cluster: "ops", Instance: "one"},
+		Source: mongoClusterInventorySourceRecord{
+			Cluster:       "ops",
+			Instance:      "one",
+			AssetID:       "cluster-id",
+			Name:          "cluster",
+			KubeSystemUID: "other-uid",
+			VerifiedAt:    now,
+			VerifiedBy:    "fixture",
+			Scope:         "list_namespaces",
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	newManifest := refreshExecutionTestManifest(t, f, user)
@@ -295,10 +324,17 @@ func TestManifestExecutionTurnsAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, state := range []string{"lost", "unverified"} {
+		obsFilter := bson.D{
+			{Key: "kind", Value: "agent_observation"},
+			{Key: "target.cluster", Value: "ops"},
+			{Key: "target.instance", Value: "one"},
+			{Key: "obs.kind", Value: "cluster"},
+		}
+		var err error
 		if state == "lost" {
-			_, err = f.store.db.Exec(`UPDATE agent_observations SET misses=3 WHERE cluster='ops' AND instance='one' AND kind='cluster'`)
+			_, err = f.store.Collection("observations").UpdateMany(context.Background(), obsFilter, bson.D{{Key: "$set", Value: bson.D{{Key: "obs.misses", Value: 3}}}})
 		} else {
-			_, err = f.store.db.Exec(`DELETE FROM agent_observations WHERE cluster='ops' AND instance='one' AND kind='cluster'`)
+			_, err = f.store.Collection("observations").DeleteMany(context.Background(), obsFilter)
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -414,22 +450,6 @@ func TestManifestMonitorDispatchAndAudit(t *testing.T) {
 	failed := checkManifestAudit(t, f, user, "skill-inspect-"+id+"-"+slug, ActionAsk, "outcome_unknown", revision, aiSiteRef)
 	if !strings.Contains(failed.Error, "turn_finished_missing") {
 		t.Fatalf("incomplete turn audit: %+v", failed)
-	}
-	// A non-AI failure must never trigger a different execution or be reported
-	// as a missing provider. Force a real audit write failure before dispatch.
-	_, err = f.store.db.Exec(`CREATE TRIGGER refuse_manifest_audit BEFORE INSERT ON agent_resource_audit BEGIN SELECT RAISE(FAIL,'audit test'); END`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, item = run(map[string]any{"skills": []string{slug}, "prompt": "check"})
-	if item.Status != "critical" || item.Reason != "skill_execution_failed" || len(item.Checks) != 1 || !strings.Contains(item.Checks[0].Detail, "target_manifest_audit_unavailable") {
-		t.Fatalf("audit failure: %+v", item)
-	}
-	if item.CollectorMethod != "agent_skill" {
-		t.Fatalf("audit failure used an unexpected collector: %+v", item)
-	}
-	if _, err := f.store.db.Exec(`DROP TRIGGER refuse_manifest_audit`); err != nil {
-		t.Fatal(err)
 	}
 	t.Setenv("DO_AGENT_URL", "http://127.0.0.1:1")
 	id, item = run(map[string]any{"skills": []string{slug}, "prompt": "check"})

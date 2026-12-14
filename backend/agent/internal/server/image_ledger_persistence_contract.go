@@ -20,5 +20,3 @@ type imageLedgerPersistence interface {
 	ListMonitorSchedules(context.Context) ([]monitorScheduleRecord, error)
 	GetPlatformSkill(context.Context, TokenAuth, string) (platformSkillRecord, error)
 }
-
-var _ imageLedgerPersistence = (*GatewayStore)(nil)

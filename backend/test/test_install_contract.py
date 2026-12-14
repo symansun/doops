@@ -399,12 +399,13 @@ def test_installer_uses_release_commit_when_worktree_skill_and_docs_are_updated(
         assert installed_doc.read_text() == "release docs\n"
 
 
-@pytest.mark.parametrize("has_migrations", [True, False], ids=["inventory-release", "historical-release"])
+@pytest.mark.parametrize("has_migrations", [True, False], ids=["legacy-sql-release", "mongodb-only-release"])
 def test_installer_updates_existing_agent_copies_without_touching_runtime_state(tmp_path, has_migrations):
     sql_names = ("machine_inventory.sql", "cluster_inventory.sql", "inventory_node_links.sql", "agent_resource_sync.sql")
+    synthetic_sql = {name: f"-- synthetic historical migration {name}\n" for name in sql_names}
     docs = {"release.md": "release docs\n"}
     if has_migrations:
-        docs.update({f"migrations/{name}": (ROOT / "docs/migrations" / name).read_text() for name in sql_names})
+        docs.update({f"migrations/{name}": synthetic_sql[name] for name in sql_names})
         docs["migrations/unrelated.sql"] = "-- outside the operator inventory bundle\n"
     repo, commit = prepare_synthetic_repo(
         tmp_path / "source",
@@ -447,7 +448,7 @@ def test_installer_updates_existing_agent_copies_without_touching_runtime_state(
         if has_migrations:
             assert {path.name for path in installed_migrations.iterdir()} == set(sql_names)
             for name in sql_names:
-                assert (installed_migrations / name).read_bytes() == (ROOT / "docs/migrations" / name).read_bytes()
+                assert (installed_migrations / name).read_text() == synthetic_sql[name]
         else:
             assert not installed_migrations.exists()
         expected_docs = {"migrations", "release.md"} if has_migrations else {"release.md"}

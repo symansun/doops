@@ -1,9 +1,12 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 // TestMonitorTickDrivesScheduledRuns proves the monitor runner keeps claiming
@@ -26,19 +29,27 @@ func TestMonitorTickDrivesScheduledRuns(t *testing.T) {
 	}
 	id := created.Schedule.ID
 	age := func() {
-		if _, err := f.store.db.Exec("UPDATE monitor_schedules SET next_run_at_ms = ? WHERE id = ?",
-			time.Now().UTC().Add(-time.Second).UnixMilli(), id); err != nil {
+		if _, err := f.store.Collection("runs").UpdateOne(
+			context.Background(),
+			bson.D{{Key: "kind", Value: "monitor_schedule"}, {Key: "schedule.id", Value: id}},
+			bson.D{{Key: "$set", Value: bson.D{
+				{Key: "schedule.next_run_at_ms", Value: time.Now().UTC().Add(-time.Second).UnixMilli()},
+			}}},
+		); err != nil {
 			t.Fatalf("age schedule: %v", err)
 		}
 	}
 	waitRuns := func(want int) {
 		deadline := time.Now().Add(2 * time.Second)
 		for {
-			var runs int
-			if err := f.store.db.QueryRow("SELECT COUNT(*) FROM monitor_runs WHERE schedule_id = ?", id).Scan(&runs); err != nil {
+			runs, err := f.store.Collection("runs").CountDocuments(
+				context.Background(),
+				bson.D{{Key: "kind", Value: "monitor_run"}, {Key: "run.schedule_id", Value: id}},
+			)
+			if err != nil {
 				t.Fatalf("count runs: %v", err)
 			}
-			if runs >= want {
+			if int(runs) >= want {
 				return
 			}
 			if time.Now().After(deadline) {
@@ -55,7 +66,7 @@ func TestMonitorTickDrivesScheduledRuns(t *testing.T) {
 	waitRuns(2)
 }
 
-func hasAgentInstance(t *testing.T, store *GatewayStore, cluster, instance string) bool {
+func hasAgentInstance(t *testing.T, store *testMongoStore, cluster, instance string) bool {
 	t.Helper()
 	statuses, err := store.ListAgentStatus()
 	if err != nil {
@@ -72,12 +83,9 @@ func hasAgentInstance(t *testing.T, store *GatewayStore, cluster, instance strin
 // TestOfflineInstanceRetentionComesFromTheTimeoutTable proves the reaper uses
 // the configured retention window instead of the retired 90-day constant.
 func TestOfflineInstanceRetentionComesFromTheTimeoutTable(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
-	hub := &GatewayHub{store: store}
+	hub := &GatewayHub{lifecycleStore: store}
 	putInstanceStatus(t, store, "dev", "short-lived", "offline", time.Now().UTC().Add(-5*time.Second))
 
 	// With the shipped 90-day default the row is kept.

@@ -57,7 +57,6 @@ type GatewayHubOptions struct {
 }
 
 type GatewayHub struct {
-	store            *GatewayStore
 	lifecycleStore   GatewayRuntimeStore
 	credentialStore  credentialPersistence
 	targetStore      targetPersistence
@@ -125,7 +124,20 @@ func publicGatewayTargetFrom(target GatewayTarget) publicGatewayTarget {
 	}
 }
 
-func NewGatewayHub(store *GatewayStore, opts GatewayHubOptions) *GatewayHub {
+type mongoStoreUnwrapper interface {
+	unwrapMongoGatewayStore() *MongoGatewayStore
+}
+
+func asMongoGatewayStore(store any) (*MongoGatewayStore, bool) {
+	if u, ok := store.(mongoStoreUnwrapper); ok {
+		ms := u.unwrapMongoGatewayStore()
+		return ms, ms != nil
+	}
+	ms, ok := store.(*MongoGatewayStore)
+	return ms, ok && ms != nil
+}
+
+func NewGatewayHub(store GatewayRuntimeStore, opts GatewayHubOptions) *GatewayHub {
 	return NewGatewayHubRuntime(store, opts)
 }
 
@@ -133,7 +145,9 @@ func NewGatewayHubRuntime(store GatewayRuntimeStore, opts GatewayHubOptions) *Ga
 	if store == nil {
 		panic("gateway store is required")
 	}
-	sqlStore, _ := store.(*GatewayStore)
+	if u, ok := store.(mongoStoreUnwrapper); ok {
+		store = u.unwrapMongoGatewayStore()
+	}
 	registry, err := NewAgentRegistry(store)
 	if err != nil {
 		panic(err)
@@ -178,7 +192,6 @@ func NewGatewayHubRuntime(store GatewayRuntimeStore, opts GatewayHubOptions) *Ga
 	}
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	hub := &GatewayHub{
-		store:            sqlStore,
 		lifecycleStore:   store,
 		credentialStore:  store,
 		targetStore:      store,

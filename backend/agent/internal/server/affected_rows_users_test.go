@@ -1,42 +1,46 @@
 package server
 
-// INT-86: SetUserAdmin and SetUserPassword used to read MySQL's
-// changed-rows count as proof of existence, so a caller repeating the same
-// value (is_admin true twice, or a repeatable hash) would get "user not found"
-// for a user that exists. Both now re-check existence in the same transaction.
-//
-// SQLite matches rows and therefore cannot reproduce the defect; the MySQL
-// half of this file runs against a real server through the same
-// DOOPS_TEST_GATEWAY_MYSQL_COPY_PORT gate as affected_rows_mysql_test.go.
+// INT-86: SetUserAdmin and SetUserPassword must treat repeating the same value
+// (is_admin true twice, or a repeatable hash) as a no-op success and only
+// report not-found when the user does not exist.
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"strings"
 	"testing"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
-func readUserIsAdmin(t *testing.T, store *GatewayStore, id string) int {
+func readUserIsAdmin(t *testing.T, store *testMongoStore, id string) int {
 	t.Helper()
-	var admin int
-	if err := store.db.QueryRow(`SELECT is_admin FROM users WHERE id = ?`, id).Scan(&admin); err != nil {
+	var doc mongoUserAggregateDoc
+	if err := store.Collection("users").FindOne(context.Background(), bson.D{
+		{Key: "kind", Value: "user"},
+		{Key: "user.id", Value: id},
+	}).Decode(&doc); err != nil {
 		t.Fatalf("read is_admin for %s: %v", id, err)
 	}
-	return admin
+	return doc.User.IsAdmin
 }
 
-func deleteUser(t *testing.T, store *GatewayStore, id string) {
+func deleteUser(t *testing.T, store *testMongoStore, id string) {
 	t.Helper()
-	if _, err := store.db.Exec(`DELETE FROM users WHERE id = ?`, id); err != nil {
+	if _, err := store.Collection("users").DeleteOne(context.Background(), bson.D{
+		{Key: "kind", Value: "user"},
+		{Key: "user.id", Value: id},
+	}); err != nil {
 		t.Fatalf("delete user %s: %v", id, err)
 	}
 }
 
-// TestSetUserAdminRepeatedCallSucceeds pins the contract on SQLite:
+// TestSetUserAdminRepeatedCallSucceeds pins the contract:
 // repeating the same is_admin value is a no-op success, and only a truly
 // missing user reports "user not found".
 func TestSetUserAdminRepeatedCallSucceeds(t *testing.T) {
-	store := newAffectedRowsSQLiteStore(t)
+	store := newAffectedRowsTestStore(t)
 	user, err := store.CreateUser("admin-repeat")
 	if err != nil {
 		t.Fatalf("create user: %v", err)
@@ -69,7 +73,7 @@ func TestSetUserAdminRepeatedCallSucceeds(t *testing.T) {
 // twice succeeds, that a disabled account still reports sql.ErrNoRows, and
 // that a missing account keeps the same error.
 func TestSetUserPasswordRepeatedCallSucceeds(t *testing.T) {
-	store := newAffectedRowsSQLiteStore(t)
+	store := newAffectedRowsTestStore(t)
 	user, err := store.CreateUserWithPassword(CreateUserRequest{Name: "pw-repeat", Password: "first-password"})
 	if err != nil {
 		t.Fatalf("create user: %v", err)

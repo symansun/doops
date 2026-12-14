@@ -7,12 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 // This file carries the B-11 evidence: a real Gateway (HTTP listener, SQLite
@@ -42,7 +43,7 @@ type proxyBenchUpstream struct {
 	probeMin    int
 	probeCalls  int
 
-	store *GatewayStore
+	store *testMongoStore
 }
 
 func (u *proxyBenchUpstream) String() string { return u.server.URL }
@@ -71,10 +72,13 @@ func (u *proxyBenchUpstream) handler(w http.ResponseWriter, r *http.Request) {
 	u.mu.Unlock()
 
 	if u.probeOpenAudits && u.store != nil {
-		var open int
-		row := u.store.readDB().QueryRow(
-			"SELECT COUNT(*) FROM audit_events WHERE action = 'proxy' AND status IN ('running','executing')")
-		if err := row.Scan(&open); err == nil {
+		open64, err := u.store.Collection("audit_events").CountDocuments(context.Background(), bson.D{
+			{Key: "kind", Value: "audit_event"},
+			{Key: "audit.action", Value: "proxy"},
+			{Key: "status", Value: bson.D{{Key: "$in", Value: bson.A{"running", "executing"}}}},
+		})
+		if err == nil {
+			open := int(open64)
 			u.mu.Lock()
 			u.probeCalls++
 			if open == 0 {
@@ -119,7 +123,7 @@ func (s proxyBenchSample) total() time.Duration { return s.done.Sub(s.start) }
 
 type proxyBenchEnv struct {
 	t        *testing.T
-	store    *GatewayStore
+	store    *testMongoStore
 	hub      *GatewayHub
 	gateway  *httptest.Server
 	agent    *Gateway
@@ -131,10 +135,7 @@ type proxyBenchEnv struct {
 func newProxyBenchEnv(t *testing.T, opts GatewayHubOptions, hosts []string, service time.Duration) *proxyBenchEnv {
 	t.Helper()
 	env := &proxyBenchEnv{t: t, hosts: hosts}
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	env.store = store
 
 	env.upstream = &proxyBenchUpstream{service: service, store: store}
@@ -322,7 +323,7 @@ func proxyBenchMS(d time.Duration) string {
 // the request path, on the same store the benchmark serves from. concurrency
 // replicates N requests writing at once, which is where the single write
 // connection serializes them.
-func measureProxyAuditCost(t *testing.T, store *GatewayStore, concurrency, rounds int) map[string][]time.Duration {
+func measureProxyAuditCost(t *testing.T, store *testMongoStore, concurrency, rounds int) map[string][]time.Duration {
 	t.Helper()
 	phases := map[string][]time.Duration{"start": {}, "dispatch": {}, "finish": {}, "total": {}}
 	var mu sync.Mutex
@@ -493,7 +494,7 @@ func (u *proxyBenchUpstream) inFlightNow() int {
 
 // proxyAuditRows waits until want proxied requests have reached a terminal audit
 // state and returns every stored proxy row.
-func proxyAuditRows(t *testing.T, store *GatewayStore, want int) []AuditEvent {
+func proxyAuditRows(t *testing.T, store *testMongoStore, want int) []AuditEvent {
 	t.Helper()
 	var events []AuditEvent
 	requireEventually(t, 5*time.Second, func() bool {

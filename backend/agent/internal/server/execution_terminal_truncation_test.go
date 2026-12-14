@@ -1,10 +1,13 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 // INT-87: a terminal payload larger than executionRecordTerminalLimit is stored
@@ -21,12 +24,17 @@ func truncationPayload(size int, text bool) json.RawMessage {
 
 func truncationColumns(t *testing.T, f *executionLifecycleFixture, id string) (truncated int, bytes int64) {
 	t.Helper()
-	if err := f.store.db.QueryRow(
-		`SELECT terminal_truncated, terminal_bytes FROM execution_records WHERE execution_id = ?`, id,
-	).Scan(&truncated, &bytes); err != nil {
+	var doc mongoExecutionsAggregateDoc
+	if err := f.store.Collection("executions").FindOne(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "execution_record"}, {Key: "execution.id", Value: id}},
+	).Decode(&doc); err != nil {
 		t.Fatalf("read truncation columns for %s: %v", id, err)
 	}
-	return truncated, bytes
+	if doc.Execution.TerminalTruncated {
+		truncated = 1
+	}
+	return truncated, doc.Execution.TerminalBytes
 }
 
 func TestExecutionTerminalSmallResultIsUnchanged(t *testing.T) {

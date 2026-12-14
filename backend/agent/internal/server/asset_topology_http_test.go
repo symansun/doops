@@ -1,40 +1,109 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
-	"os"
 	"strings"
 	"testing"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestAssetTopologyHTTPVisibleEvidenceAndRevocation(t *testing.T) {
 	const path = "/v1/assets/topology"
+	ctx := context.Background()
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
 	f.http(t, CreatedToken{}, "GET", path, "", 401)
 	f.http(t, f.admin, "DELETE", path, "", 405)
 	f.http(t, f.admin, "GET", path, "", 200)
-	if _, err := f.store.db.Exec(`DROP TABLE inventory_node_links`); err != nil {
-		t.Fatal(err)
-	}
-	f.http(t, f.admin, "GET", path, "", 503)
-	for _, name := range []string{"cluster_inventory", "machine_inventory", "inventory_node_links", "business_inventory", "asset_runtime_topology"} {
-		migration, err := os.ReadFile("../../../docs/migrations/" + name + ".sql")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = f.store.db.Exec(string(migration)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := f.store.db.Exec(`INSERT INTO cluster_inventory_sources(asset_id,name,cluster,instance,scope,verified_at,verified_by) VALUES
- ('east','East','dev','agent-a','list_pods','2026-11-01T00:00:00Z','tester'),('east','East','dev','agent-b','list_pods','2026-11-02T00:00:00Z','tester'),('west','West','dev','west-only','list_pods','2026-11-03T00:00:00Z','tester');
- INSERT INTO inventory_machines(asset_id,name,kind,cluster,instance) VALUES ('hidden-host','restricted host','physical','dev','agent-b'),('standalone','independent machine','physical','',''),('other-machine','West','physical','dev','west-only');
- INSERT INTO inventory_machines(asset_id,name,kind,cluster,instance,host_asset_id) VALUES ('vm','authorized VM','vm','dev','agent-a','hidden-host');
- INSERT INTO inventory_node_links VALUES ('dev','agent-a','linked-node','vm'),('dev','agent-a','node-hidden-endpoint','hidden-host'),('dev','agent-b','node-hidden-source','vm');
- INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision) VALUES ('sys','Orders','Ops',1,1),('sys-b','Billing','Ops',1,1),('sys-west','West App','Ops',1,1);
- INSERT INTO inventory_business_deployments VALUES
- ('sys','dev','agent-a','orders','order-api','shared-db','2026-11-01T00:00:00Z','tester'),('sys','dev','agent-b','orders','order-api','shared-db','2026-11-02T00:00:00Z','tester'),
- ('sys-b','dev','agent-b','billing','billing-api','shared-db','2026-11-02T00:00:00Z','tester'),('sys-west','dev','west-only','orders','order-api','shared-db','2026-11-03T00:00:00Z','tester'),('sys','dev','agent-a','orders','unverified-app','unverified-db','','tester');`); err != nil {
+	if _, err := f.store.Collection("assets").InsertMany(ctx, []any{
+		mongoClusterSourceDoc{
+			ID: "cluster_inventory_source:dev/agent-a", Kind: "cluster_inventory_source", Status: "verified", UpdatedAt: "2026-11-01T00:00:00Z",
+			Target: mongoResourceCatalogTarget{Cluster: "dev", Instance: "agent-a"},
+			Source: mongoClusterInventorySourceRecord{Cluster: "dev", Instance: "agent-a", AssetID: "east", Name: "East", Scope: "list_pods", VerifiedAt: "2026-11-01T00:00:00Z", VerifiedBy: "tester"},
+		},
+		mongoClusterSourceDoc{
+			ID: "cluster_inventory_source:dev/agent-b", Kind: "cluster_inventory_source", Status: "verified", UpdatedAt: "2026-11-02T00:00:00Z",
+			Target: mongoResourceCatalogTarget{Cluster: "dev", Instance: "agent-b"},
+			Source: mongoClusterInventorySourceRecord{Cluster: "dev", Instance: "agent-b", AssetID: "east", Name: "East", Scope: "list_pods", VerifiedAt: "2026-11-02T00:00:00Z", VerifiedBy: "tester"},
+		},
+		mongoClusterSourceDoc{
+			ID: "cluster_inventory_source:dev/west-only", Kind: "cluster_inventory_source", Status: "verified", UpdatedAt: "2026-11-03T00:00:00Z",
+			Target: mongoResourceCatalogTarget{Cluster: "dev", Instance: "west-only"},
+			Source: mongoClusterInventorySourceRecord{Cluster: "dev", Instance: "west-only", AssetID: "west", Name: "West", Scope: "list_pods", VerifiedAt: "2026-11-03T00:00:00Z", VerifiedBy: "tester"},
+		},
+		mongoInventoryMachineDoc{
+			ID: "inventory_machine:hidden-host", Kind: "inventory_machine", Status: "active", UpdatedAt: "2026-11-01T00:00:00Z",
+			Target:  mongoResourceCatalogTarget{Cluster: "dev", Instance: "agent-b"},
+			Machine: mongoMachineAssetRecord{AssetID: "hidden-host", Name: "restricted host", Kind: "physical", Cluster: "dev", Instance: "agent-b", Active: true, Revision: 1, Tags: []string{}},
+		},
+		mongoInventoryMachineDoc{
+			ID: "inventory_machine:standalone", Kind: "inventory_machine", Status: "active", UpdatedAt: "2026-11-01T00:00:00Z",
+			Machine: mongoMachineAssetRecord{AssetID: "standalone", Name: "independent machine", Kind: "physical", Active: true, Revision: 1, Tags: []string{}},
+		},
+		mongoInventoryMachineDoc{
+			ID: "inventory_machine:other-machine", Kind: "inventory_machine", Status: "active", UpdatedAt: "2026-11-01T00:00:00Z",
+			Target:  mongoResourceCatalogTarget{Cluster: "dev", Instance: "west-only"},
+			Machine: mongoMachineAssetRecord{AssetID: "other-machine", Name: "West", Kind: "physical", Cluster: "dev", Instance: "west-only", Active: true, Revision: 1, Tags: []string{}},
+		},
+		mongoInventoryMachineDoc{
+			ID: "inventory_machine:vm", Kind: "inventory_machine", Status: "active", UpdatedAt: "2026-11-01T00:00:00Z",
+			Target:  mongoResourceCatalogTarget{Cluster: "dev", Instance: "agent-a"},
+			Machine: mongoMachineAssetRecord{AssetID: "vm", Name: "authorized VM", Kind: "vm", HostAssetID: "hidden-host", Cluster: "dev", Instance: "agent-a", Active: true, Revision: 1, Tags: []string{}},
+		},
+		mongoNodeLinkDoc{
+			ID: "inventory_node_link:dev/agent-a:linked-node", Kind: "inventory_node_link", UpdatedAt: "2026-11-01T00:00:00Z",
+			Target: mongoResourceCatalogTarget{Cluster: "dev", Instance: "agent-a"},
+			Link:   mongoNodeLinkRecord{Cluster: "dev", Instance: "agent-a", NodeName: "linked-node", MachineID: "vm"},
+		},
+		mongoNodeLinkDoc{
+			ID: "inventory_node_link:dev/agent-a:node-hidden-endpoint", Kind: "inventory_node_link", UpdatedAt: "2026-11-01T00:00:00Z",
+			Target: mongoResourceCatalogTarget{Cluster: "dev", Instance: "agent-a"},
+			Link:   mongoNodeLinkRecord{Cluster: "dev", Instance: "agent-a", NodeName: "node-hidden-endpoint", MachineID: "hidden-host"},
+		},
+		mongoNodeLinkDoc{
+			ID: "inventory_node_link:dev/agent-b:node-hidden-source", Kind: "inventory_node_link", UpdatedAt: "2026-11-01T00:00:00Z",
+			Target: mongoResourceCatalogTarget{Cluster: "dev", Instance: "agent-b"},
+			Link:   mongoNodeLinkRecord{Cluster: "dev", Instance: "agent-b", NodeName: "node-hidden-source", MachineID: "vm"},
+		},
+		mongoBusinessSystemDoc{
+			ID: "inventory_business_system:sys", Kind: "inventory_business_system", Status: "active", UpdatedAt: "2026-11-01T00:00:00Z",
+			System: mongoBusinessSystemDetail{AssetID: "sys", Name: "Orders", Owner: "Ops", Active: true, Revision: 1},
+		},
+		mongoBusinessSystemDoc{
+			ID: "inventory_business_system:sys-b", Kind: "inventory_business_system", Status: "active", UpdatedAt: "2026-11-01T00:00:00Z",
+			System: mongoBusinessSystemDetail{AssetID: "sys-b", Name: "Billing", Owner: "Ops", Active: true, Revision: 1},
+		},
+		mongoBusinessSystemDoc{
+			ID: "inventory_business_system:sys-west", Kind: "inventory_business_system", Status: "active", UpdatedAt: "2026-11-01T00:00:00Z",
+			System: mongoBusinessSystemDetail{AssetID: "sys-west", Name: "West App", Owner: "Ops", Active: true, Revision: 1},
+		},
+		mongoBusinessDeploymentDoc{
+			ID: "inventory_business_deployment:sys:dev/agent-a:orders:order-api:shared-db", Kind: "inventory_business_deployment", Status: "verified", UpdatedAt: "2026-11-01T00:00:00Z",
+			Target:     mongoResourceCatalogTarget{Cluster: "dev", Instance: "agent-a"},
+			Deployment: mongoBusinessDeploymentDetail{AssetID: "sys", Cluster: "dev", Instance: "agent-a", Namespace: "orders", Application: "order-api", DatabaseName: "shared-db", VerifiedAt: "2026-11-01T00:00:00Z", VerifiedBy: "tester"},
+		},
+		mongoBusinessDeploymentDoc{
+			ID: "inventory_business_deployment:sys:dev/agent-b:orders:order-api:shared-db", Kind: "inventory_business_deployment", Status: "verified", UpdatedAt: "2026-11-02T00:00:00Z",
+			Target:     mongoResourceCatalogTarget{Cluster: "dev", Instance: "agent-b"},
+			Deployment: mongoBusinessDeploymentDetail{AssetID: "sys", Cluster: "dev", Instance: "agent-b", Namespace: "orders", Application: "order-api", DatabaseName: "shared-db", VerifiedAt: "2026-11-02T00:00:00Z", VerifiedBy: "tester"},
+		},
+		mongoBusinessDeploymentDoc{
+			ID: "inventory_business_deployment:sys-b:dev/agent-b:billing:billing-api:shared-db", Kind: "inventory_business_deployment", Status: "verified", UpdatedAt: "2026-11-02T00:00:00Z",
+			Target:     mongoResourceCatalogTarget{Cluster: "dev", Instance: "agent-b"},
+			Deployment: mongoBusinessDeploymentDetail{AssetID: "sys-b", Cluster: "dev", Instance: "agent-b", Namespace: "billing", Application: "billing-api", DatabaseName: "shared-db", VerifiedAt: "2026-11-02T00:00:00Z", VerifiedBy: "tester"},
+		},
+		mongoBusinessDeploymentDoc{
+			ID: "inventory_business_deployment:sys-west:dev/west-only:orders:order-api:shared-db", Kind: "inventory_business_deployment", Status: "verified", UpdatedAt: "2026-11-03T00:00:00Z",
+			Target:     mongoResourceCatalogTarget{Cluster: "dev", Instance: "west-only"},
+			Deployment: mongoBusinessDeploymentDetail{AssetID: "sys-west", Cluster: "dev", Instance: "west-only", Namespace: "orders", Application: "order-api", DatabaseName: "shared-db", VerifiedAt: "2026-11-03T00:00:00Z", VerifiedBy: "tester"},
+		},
+		mongoBusinessDeploymentDoc{
+			ID: "inventory_business_deployment:sys:dev/agent-a:orders:unverified-app:unverified-db", Kind: "inventory_business_deployment", Status: "pending", UpdatedAt: "2026-11-01T00:00:00Z",
+			Target:     mongoResourceCatalogTarget{Cluster: "dev", Instance: "agent-a"},
+			Deployment: mongoBusinessDeploymentDetail{AssetID: "sys", Cluster: "dev", Instance: "agent-a", Namespace: "orders", Application: "unverified-app", DatabaseName: "unverified-db", VerifiedAt: "", VerifiedBy: "tester"},
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	read := func(token CreatedToken, query string) (assetTopology, string) {
@@ -104,7 +173,11 @@ func TestAssetTopologyHTTPVisibleEvidenceAndRevocation(t *testing.T) {
 	if string(private) != string(unknown) {
 		t.Fatal("cluster existence oracle")
 	}
-	if _, err = f.store.db.Exec(`DELETE FROM grants WHERE user_id=? AND instance='agent-b'`, auth.UserID); err != nil {
+	if _, err = f.store.Collection("targets").DeleteMany(ctx, bson.D{
+		{Key: "kind", Value: "grant"},
+		{Key: "grant.user_id", Value: auth.UserID},
+		{Key: "grant.instance", Value: "agent-b"},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	second, wire := read(operator, "?cluster_id=east")
@@ -116,7 +189,10 @@ func TestAssetTopologyHTTPVisibleEvidenceAndRevocation(t *testing.T) {
 	if !strings.Contains(wire, "linked-node") {
 		t.Fatal("authorized Node mapping removed")
 	}
-	if _, err = f.store.db.Exec(`DELETE FROM grants WHERE user_id=?`, auth.UserID); err != nil {
+	if _, err = f.store.Collection("targets").DeleteMany(ctx, bson.D{
+		{Key: "kind", Value: "grant"},
+		{Key: "grant.user_id", Value: auth.UserID},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	empty, _ := read(operator, "")

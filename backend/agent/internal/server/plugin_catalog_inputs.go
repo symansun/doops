@@ -327,45 +327,13 @@ func resolveBusinessWebsiteDetailsForTarget(ctx context.Context, h *GatewayHub, 
 	if h == nil {
 		return nil
 	}
-	if mongoStore, ok := hubRuntimeStore(h).(*MongoGatewayStore); ok && mongoStore != nil {
+	if mongoStore, ok := asMongoGatewayStore(hubRuntimeStore(h)); ok {
 		rows, err := queryMongoBusinessWebsiteDetailsForTarget(ctx, mongoStore, cluster, instance)
 		if err == nil {
 			return rows
 		}
-		return nil
 	}
-	var sqlStore *GatewayStore
-	if h.store != nil {
-		sqlStore = h.store
-	} else if s, ok := hubRuntimeStore(h).(*GatewayStore); ok {
-		sqlStore = s
-	}
-	if sqlStore == nil || sqlStore.db == nil {
-		return nil
-	}
-	rows, err := sqlStore.db.QueryContext(ctx, `SELECT COALESCE(NULLIF(websites_json,''),'[]') FROM inventory_business_systems WHERE active=1 AND COALESCE(NULLIF(websites_json,''),'[]')<>'[]'`)
-	if err != nil {
-		return nil
-	}
-	defer rows.Close()
-	var out []map[string]string
-	for rows.Next() {
-		var raw string
-		if rows.Scan(&raw) != nil {
-			continue
-		}
-		for _, w := range decodeBusinessWebsitesJSON(raw) {
-			if w.Cluster != cluster || w.Instance != instance {
-				continue
-			}
-			out = append(out, map[string]string{
-				"scheme": w.Scheme,
-				"domain": w.Domain,
-				"path":   w.Path,
-			})
-		}
-	}
-	return out
+	return nil
 }
 
 func (h *GatewayHub) queryCatalogSpecsForTarget(

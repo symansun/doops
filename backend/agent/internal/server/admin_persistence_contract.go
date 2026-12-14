@@ -58,12 +58,3 @@ type adminPersistence interface {
 	EnqueueWebhookTestEvent(context.Context, string, string) (string, error)
 	ListWebhookDeliveries(context.Context, string, int) ([]WebhookDelivery, error)
 }
-
-func (s *GatewayStore) LoadManifestAudit(ctx context.Context, events []AuditEvent) error {
-	if s == nil || s.db == nil {
-		return nil
-	}
-	return loadManifestAudit(ctx, s.db, events)
-}
-
-var _ adminPersistence = (*GatewayStore)(nil)

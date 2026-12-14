@@ -18,5 +18,3 @@ type authPersistence interface {
 	VerifyUserToken(token string) (TokenAuth, error)
 	MaybeRenewPasswordLoginToken(auth TokenAuth, ttl, maxLifetime time.Duration, now time.Time) error
 }
-
-var _ authPersistence = (*GatewayStore)(nil)

@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func seedOfflineAdminInstance(t *testing.T, store *GatewayStore) AgentStatus {
+func seedOfflineAdminInstance(t *testing.T, store *testMongoStore) AgentStatus {
 	t.Helper()
 	lastSeen := time.Now().UTC().Add(-time.Hour)
 	if err := store.MarkAgentOnline(AgentStatus{

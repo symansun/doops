@@ -60,5 +60,3 @@ type credentialPersistence interface {
 	ResolveCredentialBundle(string, string) (CredentialBundle, error)
 	CreateCredentialBundleAudited(CredentialBundleCreateRequest, int64) (CredentialBundle, error)
 }
-
-var _ credentialPersistence = (*GatewayStore)(nil)

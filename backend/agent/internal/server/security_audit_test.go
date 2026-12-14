@@ -6,21 +6,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestSecurityAuditTokenRejectedForbiddenAndConnectRejected(t *testing.T) {
-	t.Setenv("DOOPS_AUDIT_STORAGE", "file")
-	rootDir := t.TempDir()
-	dbPath := filepath.Join(rootDir, "gateway.db")
-	store, err := OpenGatewayStore(dbPath)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	t.Cleanup(func() { store.Close() })
 
 	secret := []byte("synthetic-console-forward-secret-sec-audit")
@@ -229,10 +223,7 @@ func TestSecurityAuditTokenRejectedForbiddenAndConnectRejected(t *testing.T) {
 }
 
 func TestSkillMCPAndMonitorMutationsFailClosedWhenAuditUnavailable(t *testing.T) {
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	t.Cleanup(func() { store.Close() })
 
 	hub := NewGatewayHub(store, GatewayHubOptions{})
@@ -253,10 +244,10 @@ func TestSkillMCPAndMonitorMutationsFailClosedWhenAuditUnavailable(t *testing.T)
 		t.Fatalf("create token: %v", err)
 	}
 
-	// Simulate audit persistence outage by dropping audit_events after authentication setup.
-	if _, err := store.db.Exec(`DROP TABLE audit_events`); err != nil {
-		t.Fatalf("drop audit_events: %v", err)
-	}
+	// Simulate audit persistence outage via a strict MongoDB collection validator after authentication setup.
+	setTestMongoCollectionValidator(t, store, "audit_events", bson.D{
+		{Key: "kind", Value: bson.D{{Key: "$ne", Value: "audit_event"}}},
+	})
 
 	cases := []struct {
 		name string
@@ -308,40 +299,31 @@ func TestSkillMCPAndMonitorMutationsFailClosedWhenAuditUnavailable(t *testing.T)
 	}
 }
 
-func TestAuditDocStoreSurvivesOversizedLineAndCaseInsensitiveUsername(t *testing.T) {
-	t.Setenv("DOOPS_AUDIT_STORAGE", "file")
-	rootDir := t.TempDir()
-	store, err := OpenGatewayStore(filepath.Join(rootDir, "gateway.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+func TestAuditCaseInsensitiveUsernameFilter(t *testing.T) {
+	store := openTestGatewayStore(t)
 	t.Cleanup(func() { store.Close() })
 
-	recordsDir := filepath.Join(store.AuditDocDir(), "records")
-	dayFile := filepath.Join(recordsDir, "2026-12-02.jsonl")
-
-	rec1, _ := json.Marshal(auditDocRecord{
-		ID: 101, UserID: "usr_a", Username: "AliceAdmin", Action: "exec", Status: "success",
-		ClientIP: "198.51.100.1", StartedAtMs: time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC).UnixMilli(),
-		StartedAt: "2026-12-02T10:00:00Z",
+	id1, err := store.StartAudit(AuditEvent{
+		UserID: "usr_a", Username: "AliceAdmin", Action: ActionExec, Status: "success",
+		ClientIP: "198.51.100.1", StartedAt: time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC),
 	})
-	oversized := `{"id":102,"user_id":"usr_a","username":"AliceAdmin","action":"exec","status":"success","tail":"` + strings.Repeat("X", auditDocMaxScanBytes+128) + `"}`
-	rec3, _ := json.Marshal(auditDocRecord{
-		ID: 103, UserID: "usr_a", Username: "AliceAdmin", Action: "exec", Status: "success",
-		ClientIP: "198.51.100.1", StartedAtMs: time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC).UnixMilli(),
-		StartedAt: "2026-12-02T12:00:00Z",
+	if err != nil {
+		t.Fatalf("StartAudit 1: %v", err)
+	}
+	id2, err := store.StartAudit(AuditEvent{
+		UserID: "usr_a", Username: "AliceAdmin", Action: ActionExec, Status: "success",
+		ClientIP: "198.51.100.1", StartedAt: time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC),
 	})
-	content := string(rec1) + "\n" + oversized + "\n" + string(rec3) + "\n"
-	if err := os.WriteFile(dayFile, []byte(content), 0600); err != nil {
-		t.Fatalf("write jsonl: %v", err)
+	if err != nil {
+		t.Fatalf("StartAudit 2: %v", err)
 	}
 
-	// Query with lowercase username against mixed-case record across an oversized line.
+	// Query with lowercase username against mixed-case audit records.
 	events, err := store.ListAuditFiltered(AuditFilter{Username: "aliceadmin", Limit: 10})
 	if err != nil {
 		t.Fatalf("ListAuditFiltered: %v", err)
 	}
-	if len(events) != 2 || events[0].ID != 103 || events[1].ID != 101 {
-		t.Fatalf("expected events [103, 101] surviving oversized line, got %+v", events)
+	if len(events) != 2 || events[0].ID != id2 || events[1].ID != id1 {
+		t.Fatalf("expected events [%d, %d] for case-insensitive username query, got %+v", id2, id1, events)
 	}
 }

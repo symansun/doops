@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 const monitorPath = "/v1/assets/monitor"
@@ -24,15 +27,6 @@ func monitorFixture(t *testing.T) *executionLifecycleFixture {
 	srv := httptest.NewServer(http.HandlerFunc(f.hub.HandleAssetMonitor))
 	t.Cleanup(srv.Close)
 	f.server = srv
-	ddl, err := os.ReadFile("../../../docs/migrations/asset_monitor.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if _, err = f.store.db.Exec(string(ddl)); err != nil {
-			t.Fatal(err)
-		}
-	}
 	return f
 }
 func monitorExporter(t *testing.T, f *executionLifecycleFixture, defaults ...string) func(CreatedToken, ...string) error {
@@ -56,8 +50,11 @@ func monitorExporter(t *testing.T, f *executionLifecycleFixture, defaults ...str
 }
 func TestAssetMonitorGatewayAndExporter(t *testing.T) {
 	f := monitorFixture(t)
-	_, err := f.store.db.Exec(`INSERT INTO agent_status(cluster,instance,status,updated_at) VALUES('dev','local','offline','now'),('dev','private','offline','now')`)
-	if err != nil {
+	now := time.Now().UTC()
+	if _, err := f.store.Collection("targets").InsertMany(context.Background(), []any{
+		buildMongoAgentStatusDoc(AgentStatus{Cluster: "dev", Instance: "local", Status: "offline"}, now),
+		buildMongoAgentStatusDoc(AgentStatus{Cluster: "dev", Instance: "private", Status: "offline"}, now),
+	}); err != nil {
 		t.Fatal(err)
 	}
 	operator := f.user(t, "monitor-reader", ScopeGrant{Cluster: "dev", Instance: "local"})
@@ -72,7 +69,7 @@ func TestAssetMonitorGatewayAndExporter(t *testing.T) {
 	rule := `{"action":"rule","cluster":"dev","instance":"local","type":"app","asset_id":"test-volume","origin":"exporter","metric":"storage","device_id":"/","threshold":0,"duration_seconds":1}`
 	f.http(t, operator, "POST", monitorPath, rule, 403)
 	f.http(t, f.admin, "POST", monitorPath, rule, 200)
-	if err = collect(f.admin, "--interval-seconds", "1", "--count", "3"); err != nil {
+	if err := collect(f.admin, "--interval-seconds", "1", "--count", "3"); err != nil {
 		t.Fatal(err)
 	}
 	query := monitorPath + "?cluster=dev&instance=local&type=app&asset_id=test-volume&origin=exporter&range=1h&metric=storage&device_id=%2F"
@@ -112,20 +109,20 @@ func TestAssetMonitorGatewayAndExporter(t *testing.T) {
 	f.http(t, operator, "POST", monitorPath, `{"action":"collect","cluster":"dev","instance":"local","namespace":"orders"}`, 400)
 	f.http(t, f.admin, "POST", monitorPath, strings.Replace(rule, "local", "never-registered", 1), 404)
 	f.http(t, operator, "GET", monitorPath+"?cluster=dev&instance=local&range=invalid", "", 400)
-	if _, err = f.store.db.Exec(`DELETE FROM grants WHERE user_id=(SELECT user_id FROM tokens WHERE id=?)`, operator.ID); err != nil {
+	opAuth, err := f.store.VerifyUserToken(operator.Plaintext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.store.Collection("targets").DeleteMany(context.Background(), bson.D{
+		{Key: "kind", Value: "grant"},
+		{Key: "grant.user_id", Value: opAuth.UserID},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	f.http(t, operator, "GET", query, "", 403)
 }
 func TestAssetMonitorNativeCollectRejectedWith400(t *testing.T) {
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
-	ddl, err := os.ReadFile("../../../docs/migrations/asset_monitor.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = f.store.db.Exec(string(ddl)); err != nil {
-		t.Fatal(err)
-	}
 	inventoryTestAgent(t, f, "local")
 	srv := httptest.NewServer(http.HandlerFunc(f.hub.HandleAssetMonitor))
 	defer srv.Close()
@@ -165,8 +162,28 @@ func TestAssetMonitorNativeCollectRejectedWith400(t *testing.T) {
 
 func TestAssetMonitorScopeHistoryAndRecovery(t *testing.T) {
 	f := monitorFixture(t)
-	applyInventoryMigration(t, f)
-	if _, err := f.store.db.Exec(`INSERT INTO agent_status(cluster,instance,updated_at) VALUES('dev','local','now'); INSERT INTO cluster_inventory_sources(cluster,instance,asset_id,name,verified_at,verified_by,scope) VALUES('dev','local','C-1','test','now','test','list_pods')`); err != nil {
+	now := time.Now().UTC()
+	if _, err := f.store.Collection("targets").InsertOne(context.Background(), buildMongoAgentStatusDoc(AgentStatus{
+		Cluster: "dev", Instance: "local", Status: "online",
+	}, now)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Collection("assets").InsertOne(context.Background(), mongoClusterSourceDoc{
+		ID:        "cluster_inventory_source:dev/local",
+		Kind:      "cluster_inventory_source",
+		Status:    "verified",
+		UpdatedAt: "now",
+		Target:    mongoResourceCatalogTarget{Cluster: "dev", Instance: "local"},
+		Source: mongoClusterInventorySourceRecord{
+			Cluster:    "dev",
+			Instance:   "local",
+			AssetID:    "C-1",
+			Name:       "test",
+			VerifiedAt: "now",
+			VerifiedBy: "test",
+			Scope:      "list_pods",
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	reader := f.user(t, "series-reader", ScopeGrant{Cluster: "dev", Instance: "local"})
@@ -237,7 +254,11 @@ func TestAssetMonitorScopeHistoryAndRecovery(t *testing.T) {
 	rule := `{"cluster":"dev","instance":"local","type":"machine","asset_id":"asset-1","origin":"exporter","metric":"cpu","action":"rule","threshold":1,"duration_seconds":1}`
 	f.http(t, f.admin, "POST", monitorPath, rule, 200)
 	// Move the fixture's rule effective time to exercise a six-minute gap without a wall-clock wait.
-	if _, err := f.store.db.Exec(`UPDATE asset_monitor_rules SET effective_ms=?`, start); err != nil {
+	if _, err := f.store.Collection("observations").UpdateMany(context.Background(), bson.D{
+		{Key: "kind", Value: "asset_monitor_rule"},
+	}, bson.D{{Key: "$set", Value: bson.D{
+		{Key: "rule.effective_ms", Value: start},
+	}}}); err != nil {
 		t.Fatal(err)
 	}
 	write(200, p)
@@ -266,7 +287,9 @@ const gpuB = "GPU-22222222-2222-2222-2222-222222222222"
 func monitorGPUFixture(t *testing.T) (*executionLifecycleFixture, func(CreatedToken, ...string) error) {
 	t.Helper()
 	f := monitorFixture(t)
-	if _, err := f.store.db.Exec(`INSERT INTO agent_status(cluster,instance,updated_at) VALUES('dev','local','now')`); err != nil {
+	if _, err := f.store.Collection("targets").InsertOne(context.Background(), buildMongoAgentStatusDoc(AgentStatus{
+		Cluster: "dev", Instance: "local", Status: "online",
+	}, time.Now().UTC())); err != nil {
 		t.Fatal(err)
 	}
 	return f, monitorExporter(t, f, "--type", "app", "--asset-id", "dual-host")
@@ -290,7 +313,7 @@ func TestAssetMonitorDualGPUCollectorHTTP(t *testing.T) {
 	t.Setenv("FIRST_GPU", gpuA)
 	t.Setenv("SECOND_GPU", gpuB)
 	// The fixture replaces only the NVIDIA driver output. The production Python
-	// collector, HTTPS bearer authentication, SQLite store and rule engine run normally.
+	// collector, HTTPS bearer authentication, MongoDB store and rule engine run normally.
 	driver := `#!/bin/sh
 [ "$1" = -i ] && [ "$4" = --format=csv,noheader,nounits ] || exit 2
 case "$2:$3" in
@@ -388,7 +411,9 @@ func TestAssetMonitorDualGPUHardware(t *testing.T) {
 
 func TestAssetMonitorDeleteRuleHTTP(t *testing.T) {
 	f := monitorFixture(t)
-	if _, err := f.store.db.Exec(`INSERT INTO agent_status(cluster,instance,updated_at) VALUES('dev','local','now')`); err != nil {
+	if _, err := f.store.Collection("targets").InsertOne(context.Background(), buildMongoAgentStatusDoc(AgentStatus{
+		Cluster: "dev", Instance: "local", Status: "online",
+	}, time.Now().UTC())); err != nil {
 		t.Fatal(err)
 	}
 	viewer := f.user(t, "rule-viewer", ScopeGrant{Cluster: "dev", Instance: "local"})
@@ -454,35 +479,42 @@ func TestAssetMonitorDeleteRuleHTTP(t *testing.T) {
 
 func TestBuildMonitorOverviewDeduplicatesHistoricalNativeAndSkillSnapshots(t *testing.T) {
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
-	ddl, err := os.ReadFile("../../../docs/migrations/asset_monitor.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = f.store.db.Exec(string(ddl)); err != nil {
-		t.Fatal(err)
-	}
 	inventoryTestAgent(t, f, "local")
 
 	// Verify BuildMonitorOverview still renders historical snapshots and deduplicates
 	// Skill-First vs historical native host rows for the same target without double-counting.
-	nowMs := time.Now().UnixMilli()
+	now := time.Now().UTC()
+	nowMs := now.UnixMilli()
 	vCPU, vCPU8, vCPUPct, vMem, vMemTot16, vMemPct50, vDiskTot, vDiskUsed, vDiskPct90, vNet, vLat, vErr := 7.2, 8.0, 90.0, float64(8<<30), float64(16<<30), 50.0, float64(100<<30), float64(90<<30), 90.0, 2048.0, 12.5, 0.0
 	contMem, contMemTot, contMemPct, podCPU, podMem := float64(128<<20), float64(512<<20), 25.0, 0.25, float64(64<<20)
-	tx, err := f.store.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(`INSERT INTO inventory_machines(asset_id, name, kind, address, cpu_count, memory_gib, disk_gib, cluster, instance, active, created_at) VALUES(?,?,?,?,?,?,?,?,?,1,?)`,
-		"vm-01", "业务节点 01", "vm", "10.0.0.10", 8, 16, 200, "dev", "local", "2026-11-28T00:00:00Z"); err != nil {
-		tx.Rollback()
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(`INSERT INTO inventory_machine_tags(asset_id, tag) VALUES(?,?)`, "vm-01", "env=prod"); err != nil {
-		tx.Rollback()
+	vmCPU := int64(8)
+	vmMem := float64(16)
+	vmDisk := float64(200)
+	if _, err := f.store.Collection("assets").InsertOne(t.Context(), mongoInventoryMachineDoc{
+		ID:        "inventory_machine:vm-01",
+		Kind:      "inventory_machine",
+		Status:    "active",
+		UpdatedAt: "2026-11-28T00:00:00Z",
+		Target:    mongoResourceCatalogTarget{Cluster: "dev", Instance: "local"},
+		Machine: mongoMachineAssetRecord{
+			AssetID:   "vm-01",
+			Name:      "业务节点 01",
+			Kind:      "vm",
+			Address:   "10.0.0.10",
+			CPUCount:  &vmCPU,
+			MemoryGiB: &vmMem,
+			DiskGiB:   &vmDisk,
+			Cluster:   "dev",
+			Instance:  "local",
+			CreatedAt: "2026-11-28T00:00:00Z",
+			Active:    true,
+			Tags:      []string{"env=prod"},
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	olderCores, olderUsed, olderMemTot := 8.0, 2.0, float64(16<<30)
-	for _, snap := range []struct {
+	for i, snap := range []struct {
 		runID string
 		rec   monitorResourceSnapshot
 	}{
@@ -583,20 +615,16 @@ func TestBuildMonitorOverviewDeduplicatesHistoricalNativeAndSkillSnapshots(t *te
 			},
 		},
 	} {
-		if err := insertMonitorResourceSnapshot(t.Context(), tx, snap.runID, snap.rec); err != nil {
-			tx.Rollback()
+		if _, err := f.store.Collection("runs").InsertOne(t.Context(), buildMongoMonitorSnapshotDoc(snap.runID, int64(i+1), snap.rec, now)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
 
-	var adminUserID string
-	if err := f.store.db.QueryRow(`SELECT user_id FROM tokens WHERE id=?`, f.admin.ID).Scan(&adminUserID); err != nil {
+	adminAuth, err := f.store.VerifyUserToken(f.admin.Plaintext)
+	if err != nil {
 		t.Fatalf("resolve admin user_id: %v", err)
 	}
-	overview, err := f.hub.BuildMonitorOverview(t.Context(), TokenAuth{UserID: adminUserID, TokenID: f.admin.ID}, "1h", "", "", "")
+	overview, err := f.hub.BuildMonitorOverview(t.Context(), adminAuth, "1h", "", "", "")
 	if err != nil {
 		t.Fatalf("BuildMonitorOverview failed: %v", err)
 	}
@@ -656,11 +684,29 @@ func TestBuildMonitorOverviewDeduplicatesHistoricalNativeAndSkillSnapshots(t *te
 
 func TestAssetMonitorInternalErrorLoggedAndReturns503(t *testing.T) {
 	f := monitorFixture(t)
-	if _, err := f.store.db.Exec(`INSERT INTO agent_status(cluster,instance,status,updated_at) VALUES('dev','local','online','now')`); err != nil {
+	now := time.Now().UTC()
+	if _, err := f.store.Collection("targets").InsertOne(context.Background(), buildMongoAgentStatusDoc(AgentStatus{
+		Cluster: "dev", Instance: "local", Status: "online",
+	}, now)); err != nil {
 		t.Fatal(err)
 	}
-	// Drop asset_monitor_series so readAssetMonitor triggers an unexpected internal DB error.
-	if _, err := f.store.db.Exec(`DROP TABLE asset_monitor_alerts; DROP TABLE asset_monitor_rules; DROP TABLE asset_monitor_samples; DROP TABLE asset_monitor_series`); err != nil {
+	// Seed a malformed asset_monitor_series document (non-int64 series.id) so ReadAssetMonitor
+	// triggers an unexpected internal decode error.
+	if _, err := f.store.Collection("observations").InsertOne(context.Background(), bson.D{
+		{Key: "kind", Value: "asset_monitor_series"},
+		{Key: "updated_at", Value: formatTime(now)},
+		{Key: "series", Value: bson.D{
+			{Key: "id", Value: "corrupt-not-int64"},
+			{Key: "cluster", Value: "dev"},
+			{Key: "instance", Value: "local"},
+			{Key: "type", Value: "app"},
+			{Key: "asset_id", Value: "order-api"},
+			{Key: "namespace", Value: "orders"},
+			{Key: "origin", Value: "k8s_top"},
+			{Key: "metric", Value: "cpu"},
+			{Key: "device_id", Value: ""},
+		}},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	var logBuf bytes.Buffer

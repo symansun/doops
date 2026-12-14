@@ -11,22 +11,20 @@ import (
 )
 
 type proxyRouteConflictSeed struct {
-	store *GatewayStore
+	store *testMongoStore
 	a, b  ProxyRoute
 }
 
 func seedProxyRouteConflict(t *testing.T) proxyRouteConflictSeed {
 	t.Helper()
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	t.Cleanup(func() { store.Close() })
 	seed := proxyRouteConflictSeed{store: store}
 	for _, target := range []struct {
 		route *ProxyRoute
 		host  string
 	}{{&seed.a, "app.example.test"}, {&seed.b, "other.example.test"}} {
+		var err error
 		*target.route, err = store.UpsertProxyRoute(ProxyRouteInput{
 			Host: target.host, Cluster: "dev", Instance: "node", Upstream: "http://127.0.0.1:8080", Enabled: true,
 		})
@@ -42,7 +40,7 @@ func proxyRouteEdit(route ProxyRoute, upstream string) ProxyRouteInput {
 		Upstream: upstream, Enabled: route.Enabled}
 }
 
-func proxyRoutesJSON(t *testing.T, store *GatewayStore) string {
+func proxyRoutesJSON(t *testing.T, store *testMongoStore) string {
 	t.Helper()
 	routes, err := store.ListProxyRoutes()
 	if err != nil {

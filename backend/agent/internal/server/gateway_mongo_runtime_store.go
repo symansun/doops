@@ -2,10 +2,12 @@ package server
 
 import (
 	"context"
+	"crypto/hmac"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -189,7 +191,7 @@ func (s *MongoGatewayStore) ListAuditFiltered(filter AuditFilter) ([]AuditEvent,
 		conds = append(conds, bson.D{{Key: "audit.user_id", Value: v}})
 	}
 	if v := strings.TrimSpace(filter.Username); v != "" {
-		conds = append(conds, bson.D{{Key: "audit.username", Value: v}})
+		conds = append(conds, bson.D{{Key: "audit.username", Value: bson.Regex{Pattern: "^" + regexp.QuoteMeta(v) + "$", Options: "i"}}})
 	}
 	if v := strings.TrimSpace(filter.TokenID); v != "" {
 		conds = append(conds, bson.D{{Key: "audit.token_id", Value: v}})
@@ -527,6 +529,20 @@ func (s *MongoGatewayStore) resolveMachineLogin(auth TokenAuth, assetID, request
 		return nil, err
 	}
 
+	var keyDoc mongoMachineLoginKeyDoc
+	keyErr := credsCol.FindOne(ctx, bson.D{{Key: "kind", Value: "inventory_machine_login_key"}}).Decode(&keyDoc)
+	if keyErr == nil && keyDoc.KeyMAC != "" {
+		mac, macErr := machineLoginMAC("vault-key", "v1")
+		if macErr != nil {
+			return nil, macErr
+		}
+		if !hmac.Equal([]byte(keyDoc.KeyMAC), []byte(mac)) {
+			return nil, ErrSecretKeyUnavailable
+		}
+	} else if keyErr != nil && !errors.Is(keyErr, mongo.ErrNoDocuments) {
+		return nil, keyErr
+	}
+
 	plain, err := s.decryptSecretWithAAD(
 		vaultVer.Version.PayloadCiphertext,
 		machineLoginAAD(chosen.credID, chosen.versionID, vaultVer.Version.PayloadDigest, assetID, chosen.username),
@@ -729,6 +745,14 @@ func (s *MongoGatewayStore) UpsertProxyRoute(input ProxyRouteInput) (ProxyRoute,
 		return nil
 	})
 	if err != nil {
+		switch {
+		case errors.Is(err, ErrProxyRouteHostInUse):
+			return ProxyRoute{}, ErrProxyRouteHostInUse
+		case errors.Is(err, ErrProxyRouteStale):
+			return ProxyRoute{}, ErrProxyRouteStale
+		case errors.Is(err, sql.ErrNoRows):
+			return ProxyRoute{}, sql.ErrNoRows
+		}
 		return ProxyRoute{}, err
 	}
 	return route, nil

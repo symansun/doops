@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 // revocationRaceKinds are the two revocations that clean materializations: one
@@ -80,7 +82,9 @@ func (f *revocationFixture) assertRevocationInvariant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pending, err := uncleanedCredentialMaterializations(f.store.db, f.resource.ID, "")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	pending, err := uncleanedCredentialMaterializationsMongo(ctx, f.store.Collection("credentials"), f.resource.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,13 +105,21 @@ func (f *revocationFixture) insertRacingRecord(t *testing.T, workload string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := formatTime(time.Now().UTC())
-	if _, err := f.store.db.Exec(`INSERT INTO credential_materializations
-		(id, credential_id, version_id, grant_id, use, context_key, request_json,
-		 evidence_json, status, error_category, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, '{}', 'verified', '', ?, ?)`,
-		"credmat_"+randomHex(12), f.resource.ID, f.version.ID, f.grant.ID, request.Scope.Use,
-		credentialMaterializationContextKey(request), string(requestJSON), now, now); err != nil {
+	now := time.Now().UTC()
+	rec := CredentialMaterializationRecord{
+		ID:           "credmat_" + randomHex(12),
+		CredentialID: f.resource.ID,
+		VersionID:    f.version.ID,
+		GrantID:      f.grant.ID,
+		Use:          request.Scope.Use,
+		ContextKey:   credentialMaterializationContextKey(request),
+		Status:       "verified",
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, err := f.store.Collection("credentials").InsertOne(ctx, buildMongoCredentialMaterializationDoc(rec, string(requestJSON), "{}")); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -321,9 +333,13 @@ func TestCredentialDeliveryRechecksTheGrantAfterTheLock(t *testing.T) {
 			case <-deadline.Done():
 				t.Fatal("delivery did not finish")
 			}
-			var rows int
-			if err := f.store.db.QueryRow(`SELECT COUNT(*) FROM credential_materializations WHERE credential_id = ?`,
-				resource.ID).Scan(&rows); err != nil || rows != 0 {
+			countCtx, countCancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer countCancel()
+			rows, err := f.store.Collection("credentials").CountDocuments(countCtx, bson.D{
+				{Key: "kind", Value: "credential_materialization"},
+				{Key: "materialization.credential_id", Value: resource.ID},
+			})
+			if err != nil || rows != 0 {
 				t.Fatalf("delivery of a revoked grant recorded %d materializations: %v", rows, err)
 			}
 		})

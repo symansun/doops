@@ -2,7 +2,7 @@ package server
 
 import (
 	"context"
-	"database/sql"
+
 	"math"
 	"net/http"
 	"sort"
@@ -674,206 +674,20 @@ func makeEmptyLoadBuckets(fromMs, toMs int64, count int) []platformLoadBucket {
 	return out
 }
 
-type sqlPlatformMonitorStore struct{ s *GatewayStore }
-
 func resolvePlatformMonitorReader(h *GatewayHub) platformMonitorReader {
 	rt := hubRuntimeStore(h)
 	if reader, ok := rt.(platformMonitorReader); ok {
 		return reader
 	}
-	if h != nil && h.store != nil {
-		return sqlPlatformMonitorStore{s: h.store}
-	}
-	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
-		return sqlPlatformMonitorStore{s: sqlStore}
-	}
+
 	return nil
 }
 
-func (r sqlPlatformMonitorStore) LoadPlatformMonitorData(ctx context.Context, query platformMonitorQuery) (platformMonitorData, error) {
-	data := platformMonitorData{
-		UserNames:  make(map[string]string),
-		AdminUsers: make(map[string]bool),
-	}
-	if r.s == nil || r.s.db == nil {
-		return data, nil
-	}
-	tx, err := r.s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return data, err
-	}
-	defer tx.Rollback()
+// 1. Agent connection events within [fromMs, toMs] (uses idx_agent_conn_events_time).
 
-	userRows, err := tx.QueryContext(ctx, `SELECT u.id, u.name,
-		EXISTS(SELECT 1 FROM grants g WHERE g.user_id = u.id AND g.cluster = '*' AND g.instance = '*')
-		FROM users u`)
-	if err != nil {
-		return data, err
-	}
-	for userRows.Next() {
-		var id, name string
-		var adminFlag bool
-		if err := userRows.Scan(&id, &name, &adminFlag); err != nil {
-			userRows.Close()
-			return data, err
-		}
-		data.UserNames[id] = name
-		data.AdminUsers[id] = adminFlag
-	}
-	if err := userRows.Err(); err != nil {
-		userRows.Close()
-		return data, err
-	}
-	userRows.Close()
+// 2. Global load samples (admin global view only).
 
-	// 1. Agent connection events within [fromMs, toMs] (uses idx_agent_conn_events_time).
-	connQuery := `SELECT id, cluster, instance, generation, event, release_commit, remote, enrolled, occurred_at
-		FROM agent_connection_events WHERE occurred_at_ms >= ? AND occurred_at_ms <= ?`
-	connArgs := []any{query.FromMs, query.ToMs}
-	if query.Cluster != "" {
-		connQuery += " AND cluster = ?"
-		connArgs = append(connArgs, query.Cluster)
-	}
-	connQuery += " ORDER BY occurred_at_ms DESC, id DESC"
-	connRows, err := tx.QueryContext(ctx, connQuery, connArgs...)
-	if err != nil {
-		return data, err
-	}
-	for connRows.Next() {
-		var item platformConnectionEventItem
-		var enrolledInt int
-		var rawTime string
-		if err := connRows.Scan(&item.ID, &item.Cluster, &item.Instance, &item.Generation,
-			&item.Event, &item.ReleaseCommit, &item.Remote, &enrolledInt, &rawTime); err != nil {
-			connRows.Close()
-			return data, err
-		}
-		item.Key = tunnelKey(item.Cluster, item.Instance)
-		if !query.IsAdmin && !query.VisibleTargetKeys[item.Key] {
-			continue
-		}
-		if !query.IsAdmin {
-			item.Remote = ""
-		}
-		item.Enrolled = enrolledInt != 0
-		if parsed, pErr := parseTime(rawTime); pErr == nil {
-			item.OccurredAt = formatOptionalTime(parsed)
-		} else {
-			item.OccurredAt = rawTime
-		}
-		data.ConnectionEvents = append(data.ConnectionEvents, item)
-	}
-	if err := connRows.Err(); err != nil {
-		connRows.Close()
-		return data, err
-	}
-	connRows.Close()
-
-	// 2. Global load samples (admin global view only).
-	if query.IncludeLoadSamples {
-		loadRows, err := tx.QueryContext(ctx, `SELECT at_ms, online_agents, busy_agents, active_ops, queued_ops, active_sessions
-			FROM platform_load_samples WHERE at_ms >= ? AND at_ms <= ? ORDER BY at_ms ASC`, query.FromMs, query.ToMs)
-		if err != nil {
-			return data, err
-		}
-		for loadRows.Next() {
-			var s PlatformLoadSample
-			if err := loadRows.Scan(&s.AtMs, &s.OnlineAgents, &s.BusyAgents, &s.ActiveOps, &s.QueuedOps, &s.ActiveSessions); err != nil {
-				loadRows.Close()
-				return data, err
-			}
-			data.LoadSamples = append(data.LoadSamples, s)
-		}
-		if err := loadRows.Err(); err != nil {
-			loadRows.Close()
-			return data, err
-		}
-		loadRows.Close()
-	}
-
-	// 3. Audit events within [fromMs, toMs] + running operations.
-	whereParts := []string{
-		"started_at_ms >= ?",
-		"started_at_ms <= ?",
-		"NOT (action = 'agent:upgrade' AND status = 'observing')",
-	}
-	args := []any{query.FromMs, query.ToMs}
-	if query.Cluster != "" {
-		whereParts = append(whereParts, "cluster = ?")
-		args = append(args, query.Cluster)
-	}
-	if !query.IsAdmin {
-		whereParts = append(whereParts, "(user_id = ? OR credential_id IN (SELECT id FROM credentials WHERE owner_id = ?))")
-		args = append(args, query.UserID, query.UserID)
-	}
-	whereParts, args = appendVisibleTargetFilter(whereParts, args, query.VisibleTargetKeys, query.IsAdmin)
-	var errWindow error
-	data.WindowEvents, errWindow = queryPlatformSQLAuditEvents(ctx, tx, strings.Join(whereParts, " AND "), args, 0)
-	if errWindow != nil {
-		return data, errWindow
-	}
-
-	runWhere := []string{
-		"status IN ('running', 'executing', 'accepted', 'observing')",
-		"NOT (action = 'agent:upgrade' AND status = 'observing')",
-	}
-	runArgs := []any{}
-	if query.Cluster != "" {
-		runWhere = append(runWhere, "cluster = ?")
-		runArgs = append(runArgs, query.Cluster)
-	}
-	if !query.IsAdmin {
-		runWhere = append(runWhere, "(user_id = ? OR credential_id IN (SELECT id FROM credentials WHERE owner_id = ?))")
-		runArgs = append(runArgs, query.UserID, query.UserID)
-	}
-	runWhere, runArgs = appendVisibleTargetFilter(runWhere, runArgs, query.VisibleTargetKeys, query.IsAdmin)
-	var errRunning error
-	data.RunningOps, errRunning = queryPlatformSQLAuditEvents(ctx, tx, strings.Join(runWhere, " AND "), runArgs, 30)
-	if errRunning != nil {
-		return data, errRunning
-	}
-
-	if err := tx.Commit(); err != nil {
-		return data, err
-	}
-	return data, nil
-}
-
-func queryPlatformSQLAuditEvents(ctx context.Context, tx *sql.Tx, whereClause string, args []any, limit int) ([]AuditEvent, error) {
-	q := `SELECT id, user_id, username, token_id, cluster, instance, action, session,
-		command_summary, status, error, correlation_id, bytes_in, bytes_out, model,
-		input_tokens, output_tokens, total_tokens, started_at, ended_at
-		FROM audit_events WHERE ` + whereClause + ` ORDER BY id DESC`
-	queryArgs := append([]any(nil), args...)
-	if limit > 0 {
-		q += ` LIMIT ?`
-		queryArgs = append(queryArgs, limit)
-	}
-	rows, err := tx.QueryContext(ctx, q, queryArgs...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []AuditEvent
-	for rows.Next() {
-		var ev AuditEvent
-		var action, startedRaw, endedRaw string
-		if err := rows.Scan(&ev.ID, &ev.UserID, &ev.Username, &ev.TokenID, &ev.Cluster, &ev.Instance, &action, &ev.Session,
-			&ev.CommandSummary, &ev.Status, &ev.Error, &ev.CorrelationID, &ev.BytesIn, &ev.BytesOut, &ev.Model,
-			&ev.InputTokens, &ev.OutputTokens, &ev.TotalTokens, &startedRaw, &endedRaw); err != nil {
-			return nil, err
-		}
-		ev.Action = GatewayAction(action)
-		ev.StartedAt, _ = parseTime(startedRaw)
-		if endedRaw != "" {
-			if endedAt, err := parseTime(endedRaw); err == nil {
-				ev.EndedAt = endedAt
-			}
-		}
-		out = append(out, ev)
-	}
-	return out, rows.Err()
-}
+// 3. Audit events within [fromMs, toMs] + running operations.
 
 func (h *GatewayHub) populatePlatformUsage(
 	ctx context.Context,

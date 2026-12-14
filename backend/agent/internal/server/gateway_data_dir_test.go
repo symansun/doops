@@ -29,12 +29,21 @@ func TestGatewayDataDirValidation(t *testing.T) {
 	}
 }
 
-func TestGatewayStoreRejectsMySQLBackend(t *testing.T) {
-	t.Setenv("DOOPS_GATEWAY_STORE", "mysql")
-	if _, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db")); err == nil || !strings.Contains(err.Error(), "gateway_store_invalid") {
-		t.Fatalf("OpenGatewayStore with DOOPS_GATEWAY_STORE=mysql err = %v, want gateway_store_invalid", err)
+func TestGatewayStoreRejectsRetiredBackends(t *testing.T) {
+	for _, valid := range []string{"", "mongodb"} {
+		t.Setenv("DOOPS_GATEWAY_STORE", valid)
+		got, err := GatewayStoreBackend()
+		if err != nil || got != "mongodb" {
+			t.Fatalf("GatewayStoreBackend(%q) = (%q, %v), want (mongodb, nil)", valid, got, err)
+		}
 	}
-	if _, err := OpenGatewayRuntimeStore(context.Background(), filepath.Join(t.TempDir(), "gateway.db")); err == nil || !strings.Contains(err.Error(), "gateway_store_invalid") {
-		t.Fatalf("OpenGatewayRuntimeStore with DOOPS_GATEWAY_STORE=mysql err = %v, want gateway_store_invalid", err)
+	for _, retired := range []string{"sqlite", "mysql", "postgres"} {
+		t.Setenv("DOOPS_GATEWAY_STORE", retired)
+		if _, err := GatewayStoreBackend(); err == nil || !strings.Contains(err.Error(), "gateway_store_invalid") {
+			t.Fatalf("GatewayStoreBackend(%q) err = %v, want gateway_store_invalid", retired, err)
+		}
+		if _, err := OpenGatewayRuntimeStore(context.Background(), ""); err == nil || !strings.Contains(err.Error(), "gateway_store_invalid") {
+			t.Fatalf("OpenGatewayRuntimeStore(%q) err = %v, want gateway_store_invalid", retired, err)
+		}
 	}
 }

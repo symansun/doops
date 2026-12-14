@@ -2,7 +2,7 @@ package server
 
 import (
 	"context"
-	"database/sql"
+
 	"errors"
 	"fmt"
 	"net/http"
@@ -76,77 +76,15 @@ func updateCredentialDescriptionAudited(
 	actorID string,
 	auditID int64,
 ) (CredentialResource, error) {
-	switch s := store.(type) {
-	case *GatewayStore:
-		return updateCredentialDescriptionSQL(s, credentialID, description, actorID, auditID)
-	case *MongoGatewayStore:
-		return updateCredentialDescriptionMongo(s, credentialID, description, actorID, auditID)
-	case interface {
+	if mongoStore, ok := asMongoGatewayStore(store); ok {
+		return updateCredentialDescriptionMongo(mongoStore, credentialID, description, actorID, auditID)
+	}
+	if s, ok := store.(interface {
 		UpdateCredentialDescriptionAudited(string, string, string, int64) (CredentialResource, error)
-	}:
+	}); ok {
 		return s.UpdateCredentialDescriptionAudited(credentialID, description, actorID, auditID)
-	default:
-		return CredentialResource{}, ErrCredentialForbidden
 	}
-}
-
-func updateCredentialDescriptionSQL(
-	s *GatewayStore,
-	credentialID string,
-	description string,
-	actorID string,
-	auditID int64,
-) (CredentialResource, error) {
-	credentialID = strings.TrimSpace(credentialID)
-	actorID = strings.TrimSpace(actorID)
-	normalized, err := normalizeCredentialDescription(description)
-	if err != nil {
-		return CredentialResource{}, err
-	}
-	resource, err := s.credentialByID(credentialID)
-	if err != nil {
-		return CredentialResource{}, err
-	}
-	if resource.State != CredentialStateActive {
-		return CredentialResource{}, ErrCredentialRevoked
-	}
-	if !s.canManageCredential(resource, actorID, ActionCredentialMetadata) {
-		return CredentialResource{}, ErrCredentialForbidden
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return CredentialResource{}, err
-	}
-	defer tx.Rollback()
-
-	row := tx.QueryRow(`SELECT id, name, scope, owner_id, type, state, created_by, created_at, updated_at, revoked_at, description
-		FROM credentials WHERE id = ? AND scope <> ?`, credentialID, machineVaultScope)
-	resource, err = scanCredentialResource(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return CredentialResource{}, ErrCredentialNotFound
-	}
-	if err != nil {
-		return CredentialResource{}, err
-	}
-	if resource.State != CredentialStateActive {
-		return CredentialResource{}, ErrCredentialRevoked
-	}
-	now := time.Now().UTC()
-	if _, err := tx.Exec(`UPDATE credentials SET description = ?, updated_at = ? WHERE id = ? AND scope <> ?`,
-		normalized, formatTime(now), resource.ID, machineVaultScope); err != nil {
-		return CredentialResource{}, err
-	}
-	if auditID != 0 {
-		if err := finishAuditWith(tx, auditID, AuditFinish{Status: "success", EndedAt: now}); err != nil {
-			return CredentialResource{}, fmt.Errorf("%w: %v", ErrCredentialAuditUnavailable, err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return CredentialResource{}, err
-	}
-	resource.Description = normalized
-	resource.UpdatedAt = now
-	return resource, nil
+	return CredentialResource{}, ErrCredentialForbidden
 }
 
 func updateCredentialDescriptionMongo(

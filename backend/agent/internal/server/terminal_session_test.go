@@ -1052,8 +1052,16 @@ func TestTerminalPooledWSBlocksRevokedTokenAndRevokedGrant(t *testing.T) {
 		{
 			name: "grant_revoked",
 			mutate: func(t *testing.T, f *executionLifecycleFixture, auth TokenAuth) {
-				if _, err := f.store.db.Exec(`DELETE FROM grants WHERE user_id = ? AND cluster = ? AND instance = ?`, auth.UserID, "dev", "local"); err != nil {
+				grants, err := f.store.ListGrants(auth.UserID)
+				if err != nil {
 					t.Fatal(err)
+				}
+				for _, g := range grants {
+					if g.Cluster == "dev" && g.Instance == "local" {
+						if err := f.store.DeleteGrant(g.ID); err != nil {
+							t.Fatal(err)
+						}
+					}
 				}
 			},
 			wantCode: -32003,

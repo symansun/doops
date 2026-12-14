@@ -24,7 +24,7 @@ func TestGatewayBackupAndExportHelperProcess(t *testing.T) {
 	os.Exit(2)
 }
 
-func runGatewayBackupHelper(t *testing.T, args ...string) (string, error) {
+func runGatewayBackupHelper(t *testing.T, env gatewayCmdMongoEnv, args ...string) (string, error) {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -32,18 +32,14 @@ func runGatewayBackupHelper(t *testing.T, args ...string) (string, error) {
 	}
 	cmdArgs := append([]string{"-test.run=^TestGatewayBackupAndExportHelperProcess$", "--"}, args...)
 	cmd := exec.Command(exe, cmdArgs...)
-	cmd.Env = append(os.Environ(), "DOOPS_GATEWAY_BACKUP_HELPER=1")
+	cmd.Env = env.envSlice(os.Environ(), "DOOPS_GATEWAY_BACKUP_HELPER=1")
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
 
 func TestGatewayBackupAndExportCLI(t *testing.T) {
-	tmpRoot := t.TempDir()
-	dbPath := filepath.Join(tmpRoot, "gateway.db")
-	store, err := server.OpenGatewayStore(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	env := newGatewayCmdMongoEnv(t)
+	store := env.openStore(t)
 	old := time.Now().UTC().Add(-2 * time.Hour)
 	id, err := store.StartAudit(server.AuditEvent{
 		Action:         server.ActionExec,
@@ -58,7 +54,7 @@ func TestGatewayBackupAndExportCLI(t *testing.T) {
 	if err := store.FinishAudit(id, server.AuditFinish{Status: "success", Tail: "done", EndedAt: old.Add(time.Second)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Close(); err != nil {
+	if err := store.CloseStore(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -67,7 +63,7 @@ func TestGatewayBackupAndExportCLI(t *testing.T) {
 		{"audit", "export", "-h"},
 		{"store", "backup", "-h"},
 	} {
-		out, err := runGatewayBackupHelper(t, args...)
+		out, err := runGatewayBackupHelper(t, env, args...)
 		if err != nil {
 			t.Fatalf("%v failed: %v\n%s", args, err, out)
 		}
@@ -78,8 +74,7 @@ func TestGatewayBackupAndExportCLI(t *testing.T) {
 
 	// 2. Real audit export + purge + reclaim
 	auditOutDir := filepath.Join(t.TempDir(), "audit-out")
-	out, err := runGatewayBackupHelper(t, "audit", "export",
-		"-db", dbPath,
+	out, err := runGatewayBackupHelper(t, env, "audit", "export",
 		"-output-dir", auditOutDir,
 		"-older-than", "1h",
 		"-purge",
@@ -88,21 +83,20 @@ func TestGatewayBackupAndExportCLI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("audit export failed: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "audit_export: rows=1") || !strings.Contains(out, "audit_purged: deleted=1") || !strings.Contains(out, "storage_reclaimed:") {
+	if !strings.Contains(out, "audit_export: rows=1") || !strings.Contains(out, "audit_purged: deleted=1") || !strings.Contains(out, "storage_reclaimed: backend=mongodb") {
 		t.Fatalf("unexpected audit export output:\n%s", out)
 	}
 
 	// 3. Real store backup
 	backupOutDir := filepath.Join(t.TempDir(), "backup-out")
-	out, err = runGatewayBackupHelper(t, "store", "backup",
-		"-db", dbPath,
+	out, err = runGatewayBackupHelper(t, env, "store", "backup",
 		"-output-dir", backupOutDir,
 		"-exclude-tables", "audit_events",
 	)
 	if err != nil {
 		t.Fatalf("store backup failed: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "db_backup: backend=sqlite") {
+	if !strings.Contains(out, "db_backup: backend=mongodb") {
 		t.Fatalf("unexpected store backup output:\n%s", out)
 	}
 	entries, err := os.ReadDir(backupOutDir)

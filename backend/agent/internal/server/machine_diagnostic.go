@@ -2,7 +2,7 @@ package server
 
 import (
 	"context"
-	"database/sql"
+
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,9 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+
 	"strconv"
-	"time"
 )
 
 const diagSlots int64 = 8 * 24 * 60
@@ -181,49 +180,9 @@ type diagnosticApplication struct {
 	Series    []diagnosticMetric `json:"series"`
 }
 
-// diagnosticVerifiedAtSQL renders "the deployment was verified no later than
-// the diagnostic sample" as an integer epoch second comparison: verified_at is
-// stored as RFC3339 text and the sample carries epoch milliseconds, so the
-// sample is bound in whole seconds. Truncating the millisecond part can only
-// include a deployment verified inside the sample's second, never exclude a
-// deployment the previous julianday comparison included.
-func diagnosticVerifiedAtSQL() string {
-	return gatewayEpochSecondsSQL("d.verified_at") + " <= ?"
-}
-
-// diagnosticVerifiedAtArg binds the sample instant in the same unit the SQL
-// renders (whole epoch seconds), so the unit lives with the statement and the
-// test can pin it.
+// diagnosticVerifiedAtArg binds the sample instant in whole epoch seconds.
 func diagnosticVerifiedAtArg(at int64) int64 {
 	return at / 1000
-}
-
-func diagnosticDeployments(tx *sql.Tx, v *diagnosticSample) (map[diagnosticApp]*diagnosticApplication, error) {
-	rows, err := tx.Query(`SELECT d.asset_id,s.name,d.namespace,d.application,d.database_name,d.verified_at FROM inventory_business_deployments d JOIN inventory_business_systems s USING(asset_id) WHERE cluster=? AND instance=? AND `+diagnosticVerifiedAtSQL()+` ORDER BY d.asset_id,d.namespace,d.application,d.database_name`, v.Cluster, v.Instance, diagnosticVerifiedAtArg(v.At))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	apps := map[diagnosticApp]*diagnosticApplication{}
-	for rows.Next() {
-		var k diagnosticApp
-		var name, db, verified string
-		if err := rows.Scan(&k.SystemID, &name, &k.Namespace, &k.Application, &db, &verified); err != nil {
-			return nil, err
-		}
-		a := apps[k]
-		if a == nil {
-			a = &diagnosticApplication{diagnosticApp: k, Name: name, Verified: verified, Databases: []string{}, Series: []diagnosticMetric{}}
-			apps[k] = a
-		}
-		if db != "" {
-			a.Databases = append(a.Databases, db)
-		}
-		if verified > a.Verified {
-			a.Verified = verified
-		}
-	}
-	return apps, rows.Err()
 }
 
 type machineDiagnosticStore interface {
@@ -232,26 +191,13 @@ type machineDiagnosticStore interface {
 	PersistDiagnosticSample(ctx context.Context, auth TokenAuth, req diagnosticRequest, agent *GatewayAgent, priorState diagnosticBinding, fp string, sample diagnosticSample, auditID int64) (any, error)
 }
 
-type sqlMachineDiagnosticStore struct {
-	s *GatewayStore
-}
-
 func resolveMachineDiagnosticStore(h *GatewayHub) machineDiagnosticStore {
 	rt := hubRuntimeStore(h)
 	if ds, ok := rt.(machineDiagnosticStore); ok {
 		return ds
 	}
-	if h != nil && h.store != nil {
-		return sqlMachineDiagnosticStore{s: h.store}
-	}
-	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
-		return sqlMachineDiagnosticStore{s: sqlStore}
-	}
-	return nil
-}
 
-func (r sqlMachineDiagnosticStore) ReadMachineDiagnostic(ctx context.Context, auth TokenAuth, query url.Values) (any, error) {
-	return r.s.machineDiagnostic(ctx, auth, query)
+	return nil
 }
 
 func (h *GatewayHub) HandleMachineDiagnostics(w http.ResponseWriter, r *http.Request) {
@@ -284,160 +230,6 @@ func (h *GatewayHub) HandleMachineDiagnostics(w http.ResponseWriter, r *http.Req
 		return
 	}
 	writeJSONHTTP(w, result)
-}
-
-func (s *GatewayStore) machineDiagnostic(ctx context.Context, auth TokenAuth, q url.Values) (any, error) {
-	bad := monitorErr(400, "invalid_diagnostic_query")
-	for k, values := range q {
-		switch k {
-		case "cluster", "instance", "asset_id", "range", "to_ms", "at_ms", "pid", "start_ticks":
-		default:
-			return nil, bad
-		}
-		if len(values) != 1 {
-			return nil, bad
-		}
-	}
-	id, cluster, instance := q.Get("asset_id"), q.Get("cluster"), q.Get("instance")
-	duration, ok := monitorRanges[q.Get("range")]
-	if !ok || !safeMachineID(id) || !safeMachineID(cluster) || !safeMachineID(instance) {
-		return nil, bad
-	}
-	now := time.Now().UnixMilli()
-	to := now
-	var err error
-	if q.Has("to_ms") {
-		to, err = strconv.ParseInt(q.Get("to_ms"), 10, 64)
-		if err != nil || to > now || to < now-int64((7*24*time.Hour)/time.Millisecond) {
-			return nil, bad
-		}
-	}
-	from := to - duration.Milliseconds()
-	var exact, pid, ticks int64
-	if q.Has("pid") || q.Has("at_ms") || q.Has("start_ticks") {
-		for name, dest := range map[string]*int64{"at_ms": &exact, "pid": &pid, "start_ticks": &ticks} {
-			*dest, err = strconv.ParseInt(q.Get(name), 10, 64)
-			if err != nil {
-				return nil, bad
-			}
-		}
-		if exact < from || exact > to || pid < 1 || ticks < 0 {
-			return nil, bad
-		}
-	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	if err := authorizeInventory(ctx, tx, auth, inventoryRequest{Cluster: cluster, Instance: instance}); err != nil {
-		return nil, err
-	}
-	var fp string
-	err = tx.QueryRow(`SELECT COALESCE(b.host_sha256,'') FROM inventory_machines m LEFT JOIN machine_diagnostic_bindings b USING(asset_id,cluster,instance) WHERE m.asset_id=? AND m.cluster=? AND m.instance=?`, id, cluster, instance).Scan(&fp)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, monitorErr(404, "machine_target_unavailable")
-	}
-	if err != nil {
-		return nil, err
-	}
-	root := os.Getenv("DOOPS_MACHINE_DIAGNOSTICS_ROOT")
-	result := map[string]any{"from_ms": from, "to_ms": to, "sample": nil, "evidence_mode": "tunnel"}
-	if root != "" {
-		result["evidence_mode"] = "mount"
-	}
-	if fp == "" {
-		result["gap"] = "binding_missing"
-		return result, nil
-	}
-	var v *diagnosticSample
-	if root != "" {
-		v, err = readDiagnosticSample(root, id, cluster, instance, from, to, exact)
-	} else {
-		var generation uint64
-		v, generation, err = cachedDiagnostic(tx, id, cluster, instance, fp, from, to, exact)
-		if v != nil {
-			result["generation"] = generation
-		}
-	}
-	if err != nil {
-		return nil, err
-	}
-	if v == nil {
-		result["gap"] = "sample_missing"
-		return result, nil
-	}
-	if !v.valid(id, cluster, instance, fp) {
-		return nil, monitorErr(503, "invalid_host_sample")
-	}
-	if pid == 0 {
-		var prev *diagnosticSample
-		if root != "" {
-			prev, err = readDiagnosticSample(root, id, cluster, instance, from, v.At-1, 0)
-		} else {
-			prev, _, err = cachedDiagnostic(tx, id, cluster, instance, fp, from, v.At-1, 0)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if prev != nil && !prev.valid(id, cluster, instance, fp) {
-			return nil, monitorErr(503, "invalid_host_sample")
-		}
-		result["comparison"] = compareDiagnosticSamples(prev, v)
-	}
-	v.Fingerprint = ""
-	apps, err := diagnosticDeployments(tx, v)
-	if err != nil {
-		return nil, err
-	}
-	var selected *diagnosticApplication
-	for i := range v.Processes {
-		p := &v.Processes[i]
-		if p.Deployment == nil {
-			continue
-		}
-		a := apps[*p.Deployment]
-		if a == nil {
-			p.Deployment = nil
-			continue
-		}
-		if int64(p.PID) == pid && *p.Start == ticks {
-			selected = a
-		}
-	}
-	if pid > 0 {
-		if selected == nil {
-			return nil, monitorErr(404, "process_application_unavailable")
-		}
-		rows, err := tx.Query(`SELECT s.metric,s.device_id,p.at_ms,p.status,p.value FROM asset_monitor_series s JOIN asset_monitor_samples p ON p.series_id=s.id
- WHERE s.cluster=? AND s.instance=? AND s.namespace=? AND s.type='app' AND s.asset_id=? AND s.origin='exporter'
- AND p.at_ms=(SELECT MAX(at_ms) FROM asset_monitor_samples WHERE series_id=s.id AND at_ms BETWEEN ? AND ?) ORDER BY s.metric,s.device_id`, cluster, instance, selected.Namespace, selected.Application, from, to)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var metric diagnosticMetric
-			if err := rows.Scan(&metric.Metric, &metric.Device, &metric.At, &metric.Status, &metric.Value); err != nil {
-				return nil, err
-			}
-			metric.Unit = monitorUnits[metric.Metric]
-			selected.Series = append(selected.Series, metric)
-		}
-		if err := rows.Err(); err != nil {
-			return nil, err
-		}
-		result["application"] = selected
-	}
-	sort.Slice(v.Processes, func(i, j int) bool {
-		a, b := v.Processes[i], v.Processes[j]
-		if *a.RSS == *b.RSS {
-			return a.PID < b.PID
-		}
-		return *a.RSS > *b.RSS
-	})
-	result["sample"] = v
-	return result, nil
 }
 
 func compareDiagnosticSamples(prev, current *diagnosticSample) map[string]any {

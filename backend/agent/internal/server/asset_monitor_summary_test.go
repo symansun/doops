@@ -1,13 +1,15 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 // Four source targets, two inventory cluster IDs, and one revoked operator.
@@ -15,19 +17,30 @@ import (
 func monitorDutyFixture(t *testing.T) (*executionLifecycleFixture, CreatedToken, int64) {
 	t.Helper()
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
-	applyInventoryMigration(t, f)
-	ddl, err := os.ReadFile("../../../docs/migrations/asset_monitor.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = f.store.db.Exec(string(ddl)); err != nil {
-		t.Fatal(err)
-	}
+	ctx := context.Background()
+	nowUTC := time.Now().UTC()
 	for _, src := range []struct{ instance, id, status string }{{"east-a", "CLS-A", "online"}, {"east-b", "CLS-A", "offline"}, {"empty", "CLS-A", "online"}, {"private", "CLS-B", "online"}} {
-		if _, err := f.store.db.Exec(`INSERT INTO agent_status(cluster,instance,status,updated_at) VALUES('dev',?,?, 'now')`, src.instance, src.status); err != nil {
+		if _, err := f.store.Collection("targets").InsertOne(ctx, buildMongoAgentStatusDoc(AgentStatus{
+			Cluster: "dev", Instance: src.instance, Status: src.status,
+		}, nowUTC)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := f.store.db.Exec(`INSERT INTO cluster_inventory_sources(cluster,instance,asset_id,name,verified_at,verified_by,scope) VALUES('dev',?,?,?,'now','test','list_pods')`, src.instance, src.id, src.id); err != nil {
+		if _, err := f.store.Collection("assets").InsertOne(ctx, mongoClusterSourceDoc{
+			ID:        "cluster_inventory_source:dev/" + src.instance,
+			Kind:      "cluster_inventory_source",
+			Status:    "verified",
+			UpdatedAt: "now",
+			Target:    mongoResourceCatalogTarget{Cluster: "dev", Instance: src.instance},
+			Source: mongoClusterInventorySourceRecord{
+				Cluster:    "dev",
+				Instance:   src.instance,
+				AssetID:    src.id,
+				Name:       src.id,
+				VerifiedAt: "now",
+				VerifiedBy: "test",
+				Scope:      "list_pods",
+			},
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -64,7 +77,20 @@ func monitorDutyFixture(t *testing.T) (*executionLifecycleFixture, CreatedToken,
 		body, _ := json.Marshal(map[string]any{"action": "rule", "cluster": "dev", "instance": source.instance, "type": "machine", "asset_id": "host", "origin": "exporter", "metric": "gpu", "device_id": gpuA, "threshold": 50, "duration_seconds": 60})
 		f.http(t, f.admin, "POST", monitorPath, string(body), 200)
 		// Backdate this fixture's configured rule so a two-day outage can be exercised immediately.
-		if _, err := f.store.db.Exec(`UPDATE asset_monitor_rules SET effective_ms=? WHERE series_id=(SELECT id FROM asset_monitor_series WHERE instance=? AND device_id=?)`, source.end-180000, source.instance, gpuA); err != nil {
+		var sDoc mongoAssetMonitorSeriesDoc
+		if err := f.store.Collection("observations").FindOne(ctx, bson.D{
+			{Key: "kind", Value: "asset_monitor_series"},
+			{Key: "series.instance", Value: source.instance},
+			{Key: "series.device_id", Value: gpuA},
+		}).Decode(&sDoc); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.Collection("observations").UpdateOne(ctx, bson.D{
+			{Key: "kind", Value: "asset_monitor_rule"},
+			{Key: "rule.series_id", Value: sDoc.Series.ID},
+		}, bson.D{{Key: "$set", Value: bson.D{
+			{Key: "rule.effective_ms", Value: source.end - 180000},
+		}}}); err != nil {
 			t.Fatal(err)
 		}
 		add(source.instance, "host", "gpu", gpuA, "ok", source.end-120000)
@@ -116,7 +142,15 @@ func TestAssetMonitorDutySummaryHTTP(t *testing.T) {
 	if graph.To != old || graph.To-graph.From != (6*time.Hour).Milliseconds() || len(graph.Series) != 1 || len(graph.Series[0].Points) != 2 {
 		t.Fatalf("offline curve %+v", graph)
 	}
-	if _, err := f.store.db.Exec(`DELETE FROM grants WHERE user_id=(SELECT user_id FROM tokens WHERE id=?) AND instance='east-b'`, op.ID); err != nil {
+	opAuth, err := f.store.VerifyUserToken(op.Plaintext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Collection("targets").DeleteMany(context.Background(), bson.D{
+		{Key: "kind", Value: "grant"},
+		{Key: "grant.user_id", Value: opAuth.UserID},
+		{Key: "grant.instance", Value: "east-b"},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	after := read(op, "&state=missing")

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,19 +9,24 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
-// completedOnlyIndexes is what deleteCompletedAuditSQL removes from the shared
-// audit purge fixture: expired ordinary rows plus upgrade rows whose terminal
-// evidence exists in the same snapshot. Row 14 (accepted, no terminal row) is
-// left for the batch statement, so it must survive this path.
-var completedOnlyIndexes = []int{0, 4, 5, 8, 10, 13}
+// completedOnlyIndexes matches the unified MongoDB PurgeLocalAuditStore
+// deletion set: expired completed rows, ordinary accepted rows, and upgrade
+// rows whose terminal evidence exists in the same snapshot.
+var completedOnlyIndexes = []int{0, 4, 5, 8, 10, 13, 14}
 
-func auditDeleteSurvivors(t *testing.T, store *GatewayStore, ids []int64, indexes []int) {
+func auditDeleteSurvivors(t *testing.T, store *testMongoStore, ids []int64, indexes []int) {
 	t.Helper()
+	ctx := context.Background()
 	for _, index := range indexes {
-		var count int
-		if err := store.db.QueryRow("SELECT COUNT(*) FROM audit_events WHERE id = ?", ids[index]).Scan(&count); err != nil {
+		count, err := store.Collection("audit_events").CountDocuments(ctx, bson.D{
+			{Key: "kind", Value: "audit_event"},
+			{Key: "audit.id", Value: ids[index]},
+		})
+		if err != nil {
 			t.Fatalf("count audit row %d: %v", ids[index], err)
 		}
 		if count != 1 {
@@ -30,16 +36,16 @@ func auditDeleteSurvivors(t *testing.T, store *GatewayStore, ids []int64, indexe
 }
 
 func TestDeleteAuditBefore(t *testing.T) {
-	store := openAuditPurgeSQLiteStore(t)
+	store := openAuditPurgeTestStore(t)
 	cutoff := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
 	seeds, _ := auditPurgeParitySeeds(cutoff)
 
-	ids := auditPurgeInsertSeeds(t, store.db, seeds, "int41-delete")
+	ids := auditPurgeInsertSeeds(t, store, seeds, "int41-delete")
 	count, err := store.DeleteAuditBefore(cutoff)
 	if err != nil {
 		t.Fatalf("DeleteAuditBefore: %v", err)
 	}
-	removed := auditPurgeSorted(auditPurgeRemoved(ids, auditPurgeAllIDs(t, store.db)))
+	removed := auditPurgeSorted(auditPurgeRemoved(ids, auditPurgeAllIDs(t, store)))
 
 	want := make([]int64, 0, len(completedOnlyIndexes))
 	for _, index := range completedOnlyIndexes {
@@ -53,8 +59,9 @@ func TestDeleteAuditBefore(t *testing.T) {
 	if count != int64(len(want)) {
 		t.Fatalf("affected rows=%d, want %d", count, len(want))
 	}
-	// 1 running, 2 outcome_unknown, 3 executing are live or unresolved.
-	auditDeleteSurvivors(t, store, ids, []int{1, 2, 3, 6, 7, 9, 11, 12, 14})
+	// 1 running, 2 outcome_unknown, 3 executing are live or unresolved;
+	// 6/7/9 are unresolved upgrade admissions; 11 is purge receipt; 12 is fresh.
+	auditDeleteSurvivors(t, store, ids, []int{1, 2, 3, 6, 7, 9, 11, 12})
 }
 
 func TestAuditPurgeHTTP(t *testing.T) {
@@ -62,7 +69,7 @@ func TestAuditPurgeHTTP(t *testing.T) {
 	auditPurgePause = func() {}
 	t.Cleanup(func() { auditPurgePause = previousPause })
 
-	store := openAuditPurgeSQLiteStore(t)
+	store := openAuditPurgeTestStore(t)
 	cutoff := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
 	seeds, purgeIndexes := auditPurgeParitySeeds(cutoff)
 
@@ -73,7 +80,7 @@ func TestAuditPurgeHTTP(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	ids := auditPurgeInsertSeeds(t, store.db, seeds, "int41-http")
+	ids := auditPurgeInsertSeeds(t, store, seeds, "int41-http")
 	admin, err := store.CreateUser("admin")
 	if err != nil {
 		t.Fatalf("create admin: %v", err)
@@ -105,7 +112,7 @@ func TestAuditPurgeHTTP(t *testing.T) {
 		t.Fatalf("decode purge response: %v", decodeErr)
 	}
 
-	removed := auditPurgeSorted(auditPurgeRemoved(ids, auditPurgeAllIDs(t, store.db)))
+	removed := auditPurgeSorted(auditPurgeRemoved(ids, auditPurgeAllIDs(t, store)))
 	want := make([]int64, 0, len(purgeIndexes))
 	for _, index := range purgeIndexes {
 		want = append(want, ids[index])

@@ -1,23 +1,20 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"database/sql"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestPasswordLoginTokenRenewsOnAuthenticatedUse(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, err := store.CreateUserWithPassword(CreateUserRequest{Name: "alice", Password: "Ab123456"})
 	if err != nil {
@@ -98,10 +95,7 @@ func TestPasswordLoginTokenRenewsOnAuthenticatedUse(t *testing.T) {
 }
 
 func TestPasswordLoginTokenExpiresWhenIdlePastTTL(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	if _, err := store.CreateUserWithPassword(CreateUserRequest{Name: "alice", Password: "Ab123456"}); err != nil {
 		t.Fatal(err)
@@ -130,10 +124,7 @@ func TestPasswordLoginTokenExpiresWhenIdlePastTTL(t *testing.T) {
 }
 
 func TestPasswordLoginRenewalNeverExceedsMaxLifetime(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, err := store.CreateUserWithPassword(CreateUserRequest{Name: "alice", Password: "Ab123456"})
 	if err != nil {
@@ -148,7 +139,11 @@ func TestPasswordLoginRenewalNeverExceedsMaxLifetime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`UPDATE tokens SET created_at = ? WHERE id = ?`, formatTime(createdAt), token.ID); err != nil {
+	if _, err := store.Collection("users").UpdateOne(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "token"}, {Key: "token.id", Value: token.ID}},
+		bson.D{{Key: "$set", Value: bson.D{{Key: "token.created_at", Value: formatTime(createdAt)}}}},
+	); err != nil {
 		t.Fatal(err)
 	}
 	auth, err := store.VerifyUserToken(token.Plaintext)
@@ -173,10 +168,7 @@ func TestPasswordLoginRenewalNeverExceedsMaxLifetime(t *testing.T) {
 }
 
 func TestAdminTokensAreNotRenewed(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, err := store.CreateUserWithPassword(CreateUserRequest{Name: "alice", Password: "Ab123456"})
 	if err != nil {
@@ -221,10 +213,7 @@ func TestAdminTokensAreNotRenewed(t *testing.T) {
 }
 
 func TestPasswordLoginTokenCapRevokesOldest(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, err := store.CreateUserWithPassword(CreateUserRequest{Name: "alice", Password: "Ab123456"})
 	if err != nil {
@@ -263,81 +252,6 @@ func TestPasswordLoginTokenCapRevokesOldest(t *testing.T) {
 	}
 }
 
-func TestBackfillMarksIdentifiablePasswordLoginTokens(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	user, err := store.CreateUser("alice")
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacy, err := store.CreateToken(CreateTokenRequest{
-		Kind: TokenKindUser, UserID: user.ID, Name: "doops-console",
-		ExpiresAt: time.Now().UTC().Add(time.Hour),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	custom, err := store.CreateToken(CreateTokenRequest{
-		Kind: TokenKindUser, UserID: user.ID, Name: "custom-label",
-		ExpiresAt: time.Now().UTC().Add(time.Hour),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if via, err := store.tokenIssuedVia(legacy.ID); err != nil || via != "" {
-		t.Fatalf("pre-backfill issued_via=%q err=%v", via, err)
-	}
-	if err := store.backfillPasswordLoginTokens(); err != nil {
-		t.Fatal(err)
-	}
-	if via, err := store.tokenIssuedVia(legacy.ID); err != nil || via != tokenIssuedViaPasswordLogin {
-		t.Fatalf("legacy console token issued_via=%q err=%v", via, err)
-	}
-	if via, err := store.tokenIssuedVia(custom.ID); err != nil || via != "" {
-		t.Fatalf("custom token should stay unmarked: issued_via=%q err=%v", via, err)
-	}
-}
-
-func TestIssuedViaMigrationFromLegacySchema(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "legacy.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, stmt := range []string{
-		`CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL DEFAULT '', disabled INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)`,
-		`CREATE TABLE tokens (
-			id TEXT PRIMARY KEY, kind TEXT NOT NULL, user_id TEXT, name TEXT NOT NULL,
-			prefix TEXT NOT NULL, hash TEXT NOT NULL, cluster TEXT NOT NULL DEFAULT '',
-			instance TEXT NOT NULL DEFAULT '', expires_at TEXT NOT NULL DEFAULT '',
-			revoked_at TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
-			FOREIGN KEY(user_id) REFERENCES users(id)
-		)`,
-		`INSERT INTO users (id, name, password_hash, disabled, created_at) VALUES ('usr_legacy', 'alice', '', 0, '2026-01-01T00:00:00Z')`,
-		`INSERT INTO tokens (id, kind, user_id, name, prefix, hash, cluster, instance, expires_at, revoked_at, created_at)
-			VALUES ('tok_legacy', 'user', 'usr_legacy', 'doops login', 'dgw_user_ab12', 'not-a-hash', '', '', '2026-12-01T00:00:00Z', '', '2026-11-01T00:00:00Z')`,
-	} {
-		if _, err := db.Exec(stmt); err != nil {
-			t.Fatalf("seed %q: %v", stmt, err)
-		}
-	}
-	if err := db.Close(); err != nil {
-		t.Fatal(err)
-	}
-	store, err := OpenGatewayStore(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	via, err := store.tokenIssuedVia("tok_legacy")
-	if err != nil || via != tokenIssuedViaPasswordLogin {
-		t.Fatalf("migrated issued_via=%q err=%v", via, err)
-	}
-}
-
 func TestDefaultLoginTokenLifetimes(t *testing.T) {
 	ttl, max := normalizeLoginTokenLifetimes(0, 0)
 	if ttl != DefaultLoginTokenTTL || max != DefaultLoginTokenMaxLifetime {
@@ -349,10 +263,16 @@ func TestDefaultLoginTokenLifetimes(t *testing.T) {
 	}
 }
 
-// tokenIssuedVia reads the provenance column the login flow writes. It is the
-// assertion helper for the tests below; production never needs to read it back.
-func (s *GatewayStore) tokenIssuedVia(id string) (string, error) {
-	var issuedVia string
-	err := s.db.QueryRow(`SELECT issued_via FROM tokens WHERE id = ?`, id).Scan(&issuedVia)
-	return issuedVia, err
+// tokenIssuedVia reads the provenance field the login flow writes. It is the
+// assertion helper for the tests above; production never needs to read it back.
+func (s *testMongoStore) tokenIssuedVia(id string) (string, error) {
+	var doc mongoUserAggregateDoc
+	err := s.Collection("users").FindOne(context.Background(), bson.D{
+		{Key: "kind", Value: "token"},
+		{Key: "token.id", Value: id},
+	}).Decode(&doc)
+	if err != nil {
+		return "", err
+	}
+	return doc.Token.IssuedVia, nil
 }

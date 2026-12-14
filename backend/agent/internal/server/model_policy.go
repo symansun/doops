@@ -2,13 +2,12 @@ package server
 
 import (
 	"context"
-	"database/sql"
+
 	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
 	"strings"
-	"time"
 )
 
 const (
@@ -52,161 +51,10 @@ func sharedModelGrantID(cluster, instance string) string {
 	return "shared:" + strings.TrimSpace(cluster) + "/" + strings.TrimSpace(instance)
 }
 
-func (s *GatewayStore) PlatformModelPolicy() (PlatformModelPolicy, error) {
-	policy := PlatformModelPolicy{}
-	var credID, updatedBy, updatedAt string
-	err := s.readDB().QueryRow(
-		`SELECT shared_credential_id, updated_by, updated_at FROM platform_model_policy WHERE id = ?`,
-		platformModelPolicyRowID,
-	).Scan(&credID, &updatedBy, &updatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return policy, nil
-	}
-	if err != nil {
-		return policy, err
-	}
-	policy.SharedCredentialID = strings.TrimSpace(credID)
-	policy.UpdatedBy = strings.TrimSpace(updatedBy)
-	policy.UpdatedAt = strings.TrimSpace(updatedAt)
-	if policy.SharedCredentialID != "" {
-		res, resErr := s.credentialByID(policy.SharedCredentialID)
-		if resErr == nil && res.State == CredentialStateActive &&
-			res.Scope == CredentialScopePlatform && res.Type == CredentialTypeModelProvider {
-			if _, verErr := s.ActiveCredentialVersion(res.ID); verErr == nil {
-				policy.SharedCredentialName = res.Name
-				policy.SharedModelConfigured = true
-				return policy, nil
-			}
-		}
-		// Stale or revoked credential: do not report it as configured.
-		policy.SharedCredentialID = ""
-	}
-	return policy, nil
-}
-
-func (s *GatewayStore) SetPlatformSharedModel(credentialID, actorID string) (PlatformModelPolicy, string, error) {
-	credentialID = strings.TrimSpace(credentialID)
-	actorID = strings.TrimSpace(actorID)
-
-	prev, err := s.PlatformModelPolicy()
-	if err != nil {
-		return PlatformModelPolicy{}, "", err
-	}
-	if credentialID != "" {
-		res, err := s.credentialByID(credentialID)
-		if err != nil {
-			return PlatformModelPolicy{}, "", err
-		}
-		if res.State != CredentialStateActive {
-			return PlatformModelPolicy{}, "", ErrCredentialRevoked
-		}
-		if res.Scope != CredentialScopePlatform || res.Type != CredentialTypeModelProvider {
-			return PlatformModelPolicy{}, "", errors.New("shared_model_requires_platform_model_provider")
-		}
-		if _, err := s.ActiveCredentialVersion(res.ID); err != nil {
-			return PlatformModelPolicy{}, "", errors.New("shared_model_requires_active_version")
-		}
-	}
-	now := formatTime(time.Now().UTC())
-	upsert := gatewayUpsert{
-		insert: `INSERT INTO platform_model_policy (id, shared_credential_id, updated_by, updated_at) VALUES (?, ?, ?, ?)`,
-		target: []string{"id"},
-		set:    []string{"shared_credential_id=excluded.shared_credential_id", "updated_by=excluded.updated_by", "updated_at=excluded.updated_at"},
-	}
-	if _, err := s.db.Exec(gatewayUpsertSQL(upsert), platformModelPolicyRowID, credentialID, actorID, now); err != nil {
-		return PlatformModelPolicy{}, "", err
-	}
-	next, err := s.PlatformModelPolicy()
-	return next, prev.SharedCredentialID, err
-}
-
-func (s *GatewayStore) ClearPlatformSharedModelIfMatches(credentialID, actorID string) (bool, error) {
-	credentialID = strings.TrimSpace(credentialID)
-	if credentialID == "" {
-		return false, nil
-	}
-	var current string
-	err := s.readDB().QueryRow(
-		`SELECT shared_credential_id FROM platform_model_policy WHERE id = ?`,
-		platformModelPolicyRowID,
-	).Scan(&current)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if strings.TrimSpace(current) != credentialID {
-		return false, nil
-	}
-	if _, err := s.db.Exec(
-		`UPDATE platform_model_policy SET shared_credential_id = '', updated_by = ?, updated_at = ? WHERE id = ? AND shared_credential_id = ?`,
-		strings.TrimSpace(actorID), formatTime(time.Now().UTC()), platformModelPolicyRowID, credentialID,
-	); err != nil {
-		return false, err
-	}
-	return true, nil
-}
+// Stale or revoked credential: do not report it as configured.
 
 // TargetUsesPlatformModel reports whether (cluster, instance) inherits the
 // platform shared modelProvider. Defaults to true when no explicit override exists.
-func (s *GatewayStore) TargetUsesPlatformModel(cluster, instance string) (bool, error) {
-	cluster = strings.TrimSpace(cluster)
-	instance = strings.TrimSpace(instance)
-	if cluster == "" || instance == "" {
-		return true, nil
-	}
-	var enabled int
-	err := s.readDB().QueryRow(
-		`SELECT use_platform_model FROM target_model_policies WHERE cluster = ? AND instance = ?`,
-		cluster, instance,
-	).Scan(&enabled)
-	if errors.Is(err, sql.ErrNoRows) {
-		return true, nil
-	}
-	if err != nil {
-		return true, err
-	}
-	return enabled != 0, nil
-}
-
-func (s *GatewayStore) ListTargetModelPolicies() (map[string]bool, error) {
-	rows, err := s.readDB().Query(`SELECT cluster, instance, use_platform_model FROM target_model_policies`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make(map[string]bool)
-	for rows.Next() {
-		var cluster, instance string
-		var enabled int
-		if err := rows.Scan(&cluster, &instance, &enabled); err != nil {
-			return nil, err
-		}
-		out[tunnelKey(cluster, instance)] = enabled != 0
-	}
-	return out, rows.Err()
-}
-
-func (s *GatewayStore) SetTargetUsePlatformModel(cluster, instance string, usePlatformModel bool, actorID string) error {
-	cluster = strings.TrimSpace(cluster)
-	instance = strings.TrimSpace(instance)
-	if cluster == "" || instance == "" {
-		return errors.New("cluster and instance are required")
-	}
-	val := 0
-	if usePlatformModel {
-		val = 1
-	}
-	now := formatTime(time.Now().UTC())
-	upsert := gatewayUpsert{
-		insert: `INSERT INTO target_model_policies (cluster, instance, use_platform_model, updated_by, updated_at) VALUES (?, ?, ?, ?, ?)`,
-		target: []string{"cluster", "instance"},
-		set:    []string{"use_platform_model=excluded.use_platform_model", "updated_by=excluded.updated_by", "updated_at=excluded.updated_at"},
-	}
-	_, err := s.db.Exec(gatewayUpsertSQL(upsert), cluster, instance, val, strings.TrimSpace(actorID), now)
-	return err
-}
 
 // ResolveEffectiveModelProvider is the single converged resolver used by
 // AI Assistant (doops_agent_prompt), Terminal AI, and model metadata probes.
@@ -215,82 +63,6 @@ func (s *GatewayStore) SetTargetUsePlatformModel(cluster, instance string, usePl
 //  1. Caller's own active promoted personal modelProvider bound to (cluster, instance)
 //  2. Target-dedicated active promoted platform modelProvider bound to (cluster, instance)
 //  3. Platform shared modelProvider (only when TargetUsesPlatformModel(cluster, instance) == true)
-func (s *GatewayStore) ResolveEffectiveModelProvider(userID, cluster, instance string) (*ResolvedModelProvider, error) {
-	bindings, err := s.ActiveModelProviderBindings(cluster, instance)
-	if err != nil {
-		return nil, err
-	}
-	userID = strings.TrimSpace(userID)
-	var targetPlatform *modelProviderBinding
-	for i := range bindings {
-		b := bindings[i]
-		if b.Resource.Scope == CredentialScopePersonal {
-			if userID != "" && b.Resource.OwnerID == userID {
-				ver, verErr := s.ActiveCredentialVersion(b.Resource.ID)
-				if verErr == nil {
-					return &ResolvedModelProvider{
-						Resource: b.Resource,
-						Version:  ver,
-						Grant:    b.Grant,
-						Source:   modelSourcePersonal,
-						OwnerID:  userID,
-					}, nil
-				}
-			}
-			continue
-		}
-		if b.Resource.Scope == CredentialScopePlatform && targetPlatform == nil {
-			bCopy := b
-			targetPlatform = &bCopy
-		}
-	}
-	if targetPlatform != nil {
-		ver, verErr := s.ActiveCredentialVersion(targetPlatform.Resource.ID)
-		if verErr == nil {
-			return &ResolvedModelProvider{
-				Resource: targetPlatform.Resource,
-				Version:  ver,
-				Grant:    targetPlatform.Grant,
-				Source:   modelSourceTarget,
-			}, nil
-		}
-	}
-	usePlatform, err := s.TargetUsesPlatformModel(cluster, instance)
-	if err != nil {
-		return nil, err
-	}
-	if !usePlatform {
-		return nil, nil
-	}
-	policy, err := s.PlatformModelPolicy()
-	if err != nil || !policy.SharedModelConfigured || policy.SharedCredentialID == "" {
-		return nil, err
-	}
-	res, err := s.credentialByID(policy.SharedCredentialID)
-	if err != nil {
-		return nil, nil
-	}
-	ver, err := s.ActiveCredentialVersion(res.ID)
-	if err != nil {
-		return nil, nil
-	}
-	return &ResolvedModelProvider{
-		Resource: res,
-		Version:  ver,
-		Grant: CredentialGrant{
-			ID:           sharedModelGrantID(cluster, instance),
-			CredentialID: res.ID,
-			Scope: CredentialGrantScope{
-				Cluster:   cluster,
-				Instance:  instance,
-				Namespace: "default",
-				Use:       CredentialUseModelProvider,
-			},
-			State: CredentialStateActive,
-		},
-		Source: modelSourcePlatform,
-	}, nil
-}
 
 // deliverSharedModelProviderToTarget delivers the platform shared modelProvider
 // directly over the private control channel without creating per-target grant rows.

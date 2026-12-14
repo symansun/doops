@@ -52,10 +52,7 @@ func TestGatewayHTTPProxyUsesAgentReverseTunnelAndStreamsResponse(t *testing.T) 
 	}))
 	defer upstream.Close()
 
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	if _, err := store.UpsertProxyRoute(ProxyRouteInput{
 		Host: "app.example.test", Cluster: "dev", Instance: "local",
@@ -108,10 +105,7 @@ func TestGatewayHTTPProxyUsesAgentReverseTunnelAndStreamsResponse(t *testing.T) 
 }
 
 func TestGatewayHTTPProxyRejectsMissingRouteAndOfflineTarget(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	if _, err := store.UpsertProxyRoute(ProxyRouteInput{
 		Host: "offline.example.test", Cluster: "dev", Instance: "missing",
@@ -149,10 +143,7 @@ func TestGatewayHTTPProxyRejectsMissingRouteAndOfflineTarget(t *testing.T) {
 }
 
 func TestProxyRouteStoreNormalizesAndPersistsRoute(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	route, err := store.UpsertProxyRoute(ProxyRouteInput{
@@ -244,10 +235,7 @@ func TestGatewayHTTPProxyTimeoutCancelsAgentRequest(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	if _, err := store.UpsertProxyRoute(ProxyRouteInput{
 		Host: "slow.example.test", Cluster: "dev", Instance: "local",

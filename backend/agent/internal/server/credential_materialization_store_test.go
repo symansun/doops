@@ -84,7 +84,7 @@ func TestCredentialMaterializationInventoryKeepsEveryWorkloadContext(t *testing.
 
 // activeInventoryGrant creates an active registry credential with an active
 // grant, the only state in which a materialization intent may be recorded.
-func activeInventoryGrant(t *testing.T, store *GatewayStore, name string) (string, string) {
+func activeInventoryGrant(t *testing.T, store *testMongoStore, name string) (string, string) {
 	t.Helper()
 	admin := createCredentialTestUser(t, store, name+"-admin")
 	if err := store.SetUserAdmin(admin.ID, true); err != nil {

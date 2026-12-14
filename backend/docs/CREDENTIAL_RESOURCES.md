@@ -17,7 +17,7 @@ session 的目标执行可以并行。取消或审计收尾不得把其中一个
 | Credential Bundle | 一组 credential ID 的静态元数据集合，当前不参与 `ask --apply` 展开 |
 | Materialization | 目标环境中的 Kubernetes Secret 或临时 Helm/Git 凭据上下文 |
 
-Gateway 在配置的数据库（SQLite 或 MySQL）中持久化元数据、加密 payload、grant、verification、materialization
+Gateway 在配置的 MongoDB 控制面数据库中持久化元数据、加密 payload、grant、verification、materialization
 inventory 和 audit。`DOOPS_GATEWAY_SECRET_KEY` 是必需的加密主密钥；Gateway 不自动生成
 替代 key。
 
@@ -581,12 +581,13 @@ Gateway 用一个主密钥加密所有 payload（`credential_versions.payload_ci
 会进入 `ps` 和 shell history。
 
 ```bash
+set -a; source /etc/doops-gateway.env; set +a
 export DOOPS_GATEWAY_SECRET_KEY=<新主密钥>
 export DOOPS_GATEWAY_SECRET_KEY_PREVIOUS=<旧主密钥>
-doops-gateway secret-key rotate -db /var/lib/doops/gateway.db
+doops-gateway secret-key rotate
 ```
 
-`-db` 必填，指向 Gateway 的 SQLite 数据库文件。成功时只输出计数与 marker：
+连接目标由环境变量 `DOOPS_GATEWAY_MONGODB_URI` / `DOOPS_GATEWAY_MONGODB_DATABASE` 指定（历史 `-db` 参数已废弃并忽略）。成功时只输出计数与 marker：
 
 ```
 secret-key rotate: credential_versions=3 machine_login_vault=2 skipped=0 already_primary=0
@@ -596,7 +597,7 @@ secret-key marker: rotated
 `-dry-run` 只读统计仍需 previous 解开的行数，零写入，也不碰 marker：
 
 ```bash
-doops-gateway secret-key rotate -db /var/lib/doops/gateway.db -dry-run
+doops-gateway secret-key rotate -dry-run
 ```
 
 ```

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 // renamedInstance stands for a target that was renamed and never comes back,
@@ -74,24 +77,29 @@ func (f *revocationFixture) lifecycleStates(t *testing.T) string {
 // rowsByTarget renders every materialization row of the resource by target.
 func (f *revocationFixture) rowsByTarget(t *testing.T) string {
 	t.Helper()
-	rows, err := f.store.db.Query(`SELECT request_json, status, error_category FROM credential_materializations WHERE credential_id = ?`, f.resource.ID)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cursor, err := f.store.Collection("credentials").Find(ctx, bson.D{
+		{Key: "kind", Value: "credential_materialization"},
+		{Key: "materialization.credential_id", Value: f.resource.ID},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer cursor.Close(ctx)
 	var parts []string
-	for rows.Next() {
-		var requestJSON, status, category string
-		if err := rows.Scan(&requestJSON, &status, &category); err != nil {
+	for cursor.Next(ctx) {
+		var doc mongoCredentialLifecycleDoc
+		if err := cursor.Decode(&doc); err != nil {
 			t.Fatal(err)
 		}
 		var request CredentialMaterializeRequest
-		if err := json.Unmarshal([]byte(requestJSON), &request); err != nil {
+		if err := json.Unmarshal([]byte(doc.Materialization.RequestJSON), &request); err != nil {
 			t.Fatal(err)
 		}
-		parts = append(parts, request.Instance+"="+status+"/"+category)
+		parts = append(parts, request.Instance+"="+doc.Materialization.Status+"/"+doc.Materialization.ErrorCategory)
 	}
-	if err := rows.Err(); err != nil {
+	if err := cursor.Err(); err != nil {
 		t.Fatal(err)
 	}
 	sort.Strings(parts)
@@ -198,8 +206,15 @@ func TestCredentialResourceRevocationOutcomes(t *testing.T) {
 		{
 			name: "caller does not own the personal credential",
 			given: func(t *testing.T, f *revocationFixture, renamed CredentialGrant) *executionLifecycleAgent {
-				if _, err := f.store.db.Exec(`UPDATE credentials SET scope = ?, owner_id = ? WHERE id = ?`,
-					CredentialScopePersonal, f.adminID(t), f.resource.ID); err != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				if _, err := f.store.Collection("credentials").UpdateOne(ctx, bson.D{
+					{Key: "kind", Value: "credential"},
+					{Key: "credential.id", Value: f.resource.ID},
+				}, bson.D{{Key: "$set", Value: bson.D{
+					{Key: "credential.scope", Value: string(CredentialScopePersonal)},
+					{Key: "credential.owner_id", Value: f.adminID(t)},
+				}}}); err != nil {
 					t.Fatal(err)
 				}
 				f.record(t, "api", "verified", "")
@@ -289,7 +304,15 @@ func TestCredentialResourceRevocationRetryAfterRevoking(t *testing.T) {
 	renamed := f.renamedGrant(t)
 	f.record(t, "api", "verified", "")
 	f.recordRequest(t, f.requestFor(renamed), "failed", "credential_secret_get_failed")
-	if _, err := f.store.db.Exec(`UPDATE credentials SET state = ? WHERE id = ?`, CredentialStateRevoking, f.resource.ID); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, err := f.store.Collection("credentials").UpdateOne(ctx, bson.D{
+		{Key: "kind", Value: "credential"},
+		{Key: "credential.id", Value: f.resource.ID},
+	}, bson.D{{Key: "$set", Value: bson.D{
+		{Key: "status", Value: string(CredentialStateRevoking)},
+		{Key: "credential.state", Value: string(CredentialStateRevoking)},
+	}}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.lifecycleStates(t); got != "resource=revoking local=active renamed=active" {

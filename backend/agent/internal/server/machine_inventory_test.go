@@ -2,35 +2,37 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 const inventoryTestPath = "/v1/assets/machines"
 
 type machineFixture struct {
-	path                string
-	store               *GatewayStore
+	store               *testMongoStore
 	server              *httptest.Server
 	admin, user, userID string
 }
 
 func (f *machineFixture) open(t *testing.T) {
 	t.Helper()
-	store, err := OpenGatewayStore(f.path)
-	if err != nil {
-		t.Fatal(err)
+	var store *testMongoStore
+	if f.store == nil {
+		store = openTestGatewayStoreDedicated(t, "", "", true)
+	} else {
+		store = reopenTestGatewayStore(t, f.store, false)
 	}
 	hub := NewGatewayHub(store, GatewayHubOptions{})
 	mux := http.NewServeMux()
@@ -41,7 +43,7 @@ func (f *machineFixture) open(t *testing.T) {
 }
 func newMachineFixture(t *testing.T) *machineFixture {
 	t.Helper()
-	f := &machineFixture{path: filepath.Join(t.TempDir(), "gateway.db")}
+	f := &machineFixture{}
 	f.open(t)
 	for _, name := range []string{"inventory-admin", "operator"} {
 		user, err := f.store.CreateUser(name)
@@ -61,20 +63,8 @@ func newMachineFixture(t *testing.T) *machineFixture {
 			}
 		}
 	}
-	f.request(t, f.admin, "GET", "", nil, 200) // Gateway startup auto-creates the inventory schema.
-	migration, err := os.ReadFile("../../../docs/migrations/machine_inventory.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.exec(t, string(migration))
-	f.exec(t, string(migration))
+	f.request(t, f.admin, "GET", "", nil, 200)
 	return f
-}
-func (f *machineFixture) exec(t *testing.T, query string, args ...any) {
-	t.Helper()
-	if _, err := f.store.db.Exec(query, args...); err != nil {
-		t.Fatal(err)
-	}
 }
 func (f *machineFixture) request(t *testing.T, token, method, query string, body any, expect int, alternatives ...int) []byte {
 	t.Helper()
@@ -200,7 +190,13 @@ func TestMachineInventoryManualRevisionAndTargetVisibility(t *testing.T) {
 	if got := f.list(t, f.user); len(got) != 2 || got[1].HostAssetID != host.AssetID {
 		t.Fatalf("wildcard did not match both bound targets: %+v", got)
 	}
-	f.exec(t, `DELETE FROM grants WHERE user_id=? AND instance='*'`, f.userID)
+	if _, err := f.store.Collection("targets").DeleteMany(context.Background(), bson.D{
+		{Key: "kind", Value: "grant"},
+		{Key: "grant.user_id", Value: f.userID},
+		{Key: "grant.instance", Value: "*"},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.store.GrantUser(f.userID, ScopeGrant{Cluster: "ops", Instance: "reports"}); err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +211,13 @@ func TestMachineInventoryManualRevisionAndTargetVisibility(t *testing.T) {
 	if got := f.list(t, f.user); len(got) != 2 || got[1].HostAssetID != host.AssetID {
 		t.Fatalf("visible host missing: %+v", got)
 	}
-	f.exec(t, `DELETE FROM grants WHERE user_id=? AND instance='reports'`, f.userID)
+	if _, err := f.store.Collection("targets").DeleteMany(context.Background(), bson.D{
+		{Key: "kind", Value: "grant"},
+		{Key: "grant.user_id", Value: f.userID},
+		{Key: "grant.instance", Value: "reports"},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if got := f.list(t, f.user); len(got) != 1 || got[0].AssetID != host.AssetID {
 		t.Fatalf("revocation: %+v", got)
 	}
@@ -352,26 +354,26 @@ func TestMachineInventoryBoundedInputAndMetadataOnlyAudit(t *testing.T) {
 
 func TestMachineInventoryImportRollbackAndFailedHost(t *testing.T) {
 	f := newMachineFixture(t)
-	csv := "asset_id,name,kind,host_asset_id\nguest,A,vm,host\nhost,B,physical,\nother,C,physical,\n"
-	f.exec(t, `CREATE TRIGGER block_host BEFORE INSERT ON inventory_machines WHEN NEW.asset_id='host' BEGIN SELECT RAISE(ABORT,'synthetic host failure'); END`)
-	out := f.batch(t, "import", csv, "error", "error", "imported")
+	ctx := context.Background()
+	badHostCSV := "asset_id,name,kind,host_asset_id\nguest,A,vm,host\nhost,B,physical,\nhost,Conflict,physical,\nother,C,physical,\n"
+	out := f.batch(t, "import", badHostCSV, "error", "error", "error", "imported")
 	if !strings.Contains(out.Rows[0].Message, "host_asset_id") {
 		t.Fatalf("dependent row: %+v", out.Rows[0])
 	}
-	f.exec(t, `DROP TRIGGER block_host`)
+	csv := "asset_id,name,kind,host_asset_id\nguest,A,vm,host\nhost,B,physical,\nother,C,physical,\n"
 	token := f.preview(t, csv).PreviewToken
-	for _, fault := range []string{`BEFORE INSERT ON audit_events`, `BEFORE UPDATE ON audit_events WHEN NEW.status='success'`, `BEFORE INSERT ON inventory_import_attempts`} {
-		f.exec(t, "CREATE TRIGGER fail_closed "+fault+" BEGIN SELECT RAISE(ABORT,'synthetic persistence failure'); END")
-		f.request(t, f.admin, "POST", "", confirmationRequest(csv, token), 503)
-		f.exec(t, `DROP TRIGGER fail_closed`)
-		rows := f.list(t, f.admin)
-		if len(rows) != 1 || rows[0].AssetID != "other" {
-			t.Fatalf("failed batch committed: %+v", rows)
-		}
-		var attempts int
-		if err := f.store.db.QueryRow(`SELECT count(*) FROM inventory_import_attempts`).Scan(&attempts); err != nil || attempts != 1 {
-			t.Fatalf("orphan receipt %d: %v", attempts, err)
-		}
+	if err := f.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.request(t, f.admin, "POST", "", confirmationRequest(csv, token), 503)
+	f.open(t)
+	rows := f.list(t, f.admin)
+	if len(rows) != 1 || rows[0].AssetID != "other" {
+		t.Fatalf("failed batch committed: %+v", rows)
+	}
+	attempts, err := f.store.Collection("assets").CountDocuments(ctx, bson.D{{Key: "kind", Value: "inventory_import_attempt"}})
+	if err != nil || attempts != 1 {
+		t.Fatalf("orphan receipt %d: %v", attempts, err)
 	}
 	f.batch(t, "import", csv, "imported", "imported", "duplicate")
 }
@@ -509,9 +511,25 @@ func TestMachineInventoryRejectsLoginCredentials(t *testing.T) {
 			t.Fatalf("unexpected header rejection: %s", data)
 		}
 	}
-	var machines, attempts, credentials, bindings int
-	if err := f.store.db.QueryRow(`SELECT (SELECT count(*) FROM inventory_machines), (SELECT count(*) FROM inventory_import_attempts), (SELECT count(*) FROM credentials), (SELECT count(*) FROM credential_grants)`).Scan(&machines, &attempts, &credentials, &bindings); err != nil || machines != 0 || attempts != 0 || credentials != 0 || bindings != 0 {
-		t.Fatalf("rejection wrote inventory or credentials: %d %d %d %d (%v)", machines, attempts, credentials, bindings, err)
+	ctx := context.Background()
+	machines, err := f.store.Collection("assets").CountDocuments(ctx, bson.D{{Key: "kind", Value: "inventory_machine"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempts, err := f.store.Collection("assets").CountDocuments(ctx, bson.D{{Key: "kind", Value: "inventory_import_attempt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	credentials, err := f.store.Collection("credentials").CountDocuments(ctx, bson.D{{Key: "kind", Value: "credential"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindings, err := f.store.Collection("credentials").CountDocuments(ctx, bson.D{{Key: "kind", Value: "credential_grant"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if machines != 0 || attempts != 0 || credentials != 0 || bindings != 0 {
+		t.Fatalf("rejection wrote inventory or credentials: %d %d %d %d", machines, attempts, credentials, bindings)
 	}
 	events, err := f.store.ListAudit(100)
 	if err != nil {
@@ -568,13 +586,17 @@ func TestMachineInventoryMetadataReceiptScope(t *testing.T) {
 	if len(imported.Rows) != 1 || imported.Rows[0].Status != "imported" || imported.AttemptID == 0 {
 		t.Fatalf("invalid confirmation: %+v", imported)
 	}
+	ctx := context.Background()
 	stored := func() string {
 		t.Helper()
-		var raw string
-		if err := f.store.db.QueryRow(`SELECT receipt FROM inventory_import_attempts WHERE attempt_id=?`, imported.AttemptID).Scan(&raw); err != nil {
+		var doc mongoInventoryImportAttemptDoc
+		if err := f.store.Collection("assets").FindOne(ctx, bson.D{
+			{Key: "kind", Value: "inventory_import_attempt"},
+			{Key: "attempt.attempt_id", Value: imported.AttemptID},
+		}).Decode(&doc); err != nil {
 			t.Fatal(err)
 		}
-		return raw
+		return doc.Attempt.Receipt
 	}
 	current := stored()
 	checkScope([]byte(current))
@@ -582,17 +604,52 @@ func TestMachineInventoryMetadataReceiptScope(t *testing.T) {
 	if got := checkScope(f.request(t, f.admin, "GET", query, nil, 200)); !reflect.DeepEqual(imported, got) {
 		t.Fatal("history differs from confirmation")
 	}
-	f.exec(t, `UPDATE inventory_import_attempts SET receipt=json_remove(receipt,'$.scope','$.credential_result') WHERE attempt_id=?`, imported.AttemptID)
+	var legacyObj map[string]any
+	if err := json.Unmarshal([]byte(current), &legacyObj); err != nil {
+		t.Fatal(err)
+	}
+	delete(legacyObj, "scope")
+	delete(legacyObj, "credential_result")
+	legacyBytes, err := json.Marshal(legacyObj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Collection("assets").UpdateOne(ctx, bson.D{
+		{Key: "kind", Value: "inventory_import_attempt"},
+		{Key: "attempt.attempt_id", Value: imported.AttemptID},
+	}, bson.D{{Key: "$set", Value: bson.D{{Key: "attempt.receipt", Value: string(legacyBytes)}}}}); err != nil {
+		t.Fatal(err)
+	}
 	legacy := stored()
 	if got := checkScope(f.request(t, f.admin, "GET", query, nil, 200)); !reflect.DeepEqual(imported, got) || stored() != legacy {
 		t.Fatal("legacy receipt changed when read")
 	}
-	var credentials, bindings, machines int
-	if err := f.store.db.QueryRow(`SELECT (SELECT count(*) FROM credentials), (SELECT count(*) FROM credential_grants), (SELECT count(*) FROM inventory_machines WHERE cluster='' AND instance='')`).Scan(&credentials, &bindings, &machines); err != nil || credentials != 1 || bindings != 0 || machines != 1 {
-		t.Fatalf("unexpected credentials, grants or unbound machines: %d %d %d (%v)", credentials, bindings, machines, err)
+	credentials, err := f.store.Collection("credentials").CountDocuments(ctx, bson.D{{Key: "kind", Value: "credential"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindings, err := f.store.Collection("credentials").CountDocuments(ctx, bson.D{{Key: "kind", Value: "credential_grant"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	machines, err := f.store.Collection("assets").CountDocuments(ctx, bson.D{
+		{Key: "kind", Value: "inventory_machine"},
+		{Key: "machine.cluster", Value: ""},
+		{Key: "machine.instance", Value: ""},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if credentials != 1 || bindings != 0 || machines != 1 {
+		t.Fatalf("unexpected credentials, grants or unbound machines: %d %d %d", credentials, bindings, machines)
 	}
 	for _, corrupt := range []string{"{", "null", "{}", strings.Replace(current, `"machine_metadata"`, `"machine_and_credentials"`, 1), strings.Replace(current, `"saved":0`, `"saved":3`, 1)} {
-		f.exec(t, `UPDATE inventory_import_attempts SET receipt=? WHERE attempt_id=?`, corrupt, imported.AttemptID)
+		if _, err := f.store.Collection("assets").UpdateOne(ctx, bson.D{
+			{Key: "kind", Value: "inventory_import_attempt"},
+			{Key: "attempt.attempt_id", Value: imported.AttemptID},
+		}, bson.D{{Key: "$set", Value: bson.D{{Key: "attempt.receipt", Value: corrupt}}}}); err != nil {
+			t.Fatal(err)
+		}
 		data := f.request(t, f.admin, "GET", query, nil, 503)
 		var failure doopsErrorResponse
 		if err := json.Unmarshal(data, &failure); err != nil || failure.Code != "machine_inventory_unavailable" {
@@ -631,7 +688,24 @@ func TestMachineInventoryCreatedAtLifecycleAndCSV(t *testing.T) {
 	}
 
 	// 4. Legacy empty created_at row can be backfilled via official update API.
-	f.exec(t, `INSERT INTO inventory_machines(asset_id,name,kind,address,created_at) VALUES('m-legacy','Legacy','physical','192.0.2.9','')`)
+	if _, err := f.store.Collection("assets").InsertOne(context.Background(), mongoInventoryMachineDoc{
+		ID:        "inventory_machine:m-legacy",
+		Kind:      "inventory_machine",
+		Status:    "active",
+		UpdatedAt: formatTime(time.Now().UTC()),
+		Machine: mongoMachineAssetRecord{
+			AssetID:   "m-legacy",
+			Name:      "Legacy",
+			Kind:      "physical",
+			Address:   "192.0.2.9",
+			CreatedAt: "",
+			Revision:  1,
+			Active:    true,
+			Tags:      []string{},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	backfilled := f.save(t, "update", machineInventoryInput{AssetID: "m-legacy", Name: "Legacy", Kind: "physical", Address: "192.0.2.9", CreatedAt: "2025-10-20"}, 1, 200)
 	if backfilled.CreatedAt != "2025-10-20T00:00:00Z" {
 		t.Fatalf("backfilled legacy created_at = %q, want 2025-10-20T00:00:00Z", backfilled.CreatedAt)

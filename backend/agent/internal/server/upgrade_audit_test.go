@@ -11,6 +11,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/user/doops/agent/api"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 type upgradeAuditCall struct {
@@ -174,10 +175,9 @@ func TestGatewayUpgradeAuditUnavailableNeverDispatches(t *testing.T) {
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
 	_, calls := startUpgradeAuditAgent(t, f)
 	client := f.client(t, f.admin)
-	if _, err := f.store.db.Exec(`CREATE TRIGGER fail_upgrade_audit BEFORE INSERT ON audit_events
-		BEGIN SELECT RAISE(FAIL, 'audit unavailable'); END`); err != nil {
-		t.Fatal(err)
-	}
+	setTestMongoCollectionValidator(t, f.store, "audit_events", bson.D{
+		{Key: "kind", Value: bson.D{{Key: "$ne", Value: "audit_event"}}},
+	})
 	sendUpgradeAuditCall(t, client, 10, map[string]interface{}{"image": "registry.example/doops:latest"})
 	response := readUntilID(t, client, 10)
 	if !strings.Contains(fmt.Sprint(response["error"]), "audit_unavailable") {
@@ -238,10 +238,14 @@ func TestGatewayUpgradeAuditCompletionErrorPreservesAcceptance(t *testing.T) {
 		"image": "registry.example/doops:latest", "upgrade_operation_id": "upg-pending-audit",
 	})
 	call := readUpgradeAuditCall(t, calls)
-	if _, err := f.store.db.Exec(`CREATE TRIGGER fail_upgrade_finish BEFORE UPDATE OF status ON audit_events
-		WHEN NEW.status = 'accepted' BEGIN SELECT RAISE(FAIL, 'audit unavailable'); END`); err != nil {
-		t.Fatal(err)
-	}
+	setTestMongoCollectionValidator(t, f.store, "audit_events", bson.D{
+		{Key: "$nor", Value: bson.A{
+			bson.D{
+				{Key: "kind", Value: "audit_event"},
+				{Key: "status", Value: "accepted"},
+			},
+		}},
+	})
 	result := upgradeAuditTestResult(call, "accepted", "self-upgrade-accepted job=doops-self-upgrade-12345678 namespace=doops-system release=doops-agent")
 	writeGatewayJSON(t, agent, map[string]interface{}{"jsonrpc": "2.0", "id": call.id, "result": result})
 	response := readUntilID(t, client, 10)
@@ -254,9 +258,7 @@ func TestGatewayUpgradeAuditCompletionErrorPreservesAcceptance(t *testing.T) {
 		!strings.Contains(fmt.Sprint(data["result"]), "doops-self-upgrade-12345678") {
 		t.Fatalf("acceptance recovery evidence was lost: %#v", response)
 	}
-	if _, err := f.store.db.Exec("DROP TRIGGER fail_upgrade_finish"); err != nil {
-		t.Fatal(err)
-	}
+	clearTestMongoCollectionValidator(t, f.store, "audit_events")
 	requireEventually(t, 3*time.Second, func() bool {
 		events, err := f.store.ListAuditFiltered(AuditFilter{CorrelationID: "upg-pending-audit"})
 		return err == nil && len(events) == 1 && events[0].Status == "accepted" && events[0].Tail != ""
@@ -309,18 +311,21 @@ func TestAuditOperationFilteringAndPurgeAreAudited(t *testing.T) {
 	}
 	f.http(t, f.admin, http.MethodGet, "/v1/audit?before_id=invalid", "", http.StatusBadRequest)
 	before := url.QueryEscape(time.Now().UTC().Add(-time.Minute).Format(time.RFC3339))
-	if _, err := f.store.db.Exec(`CREATE TRIGGER fail_purge_receipt BEFORE UPDATE OF status ON audit_events
-		WHEN OLD.action = 'audit:purge' BEGIN SELECT RAISE(FAIL, 'receipt unavailable'); END`); err != nil {
-		t.Fatal(err)
-	}
+	setTestMongoCollectionValidator(t, f.store, "audit_events", bson.D{
+		{Key: "$nor", Value: bson.A{
+			bson.D{
+				{Key: "kind", Value: "audit_event"},
+				{Key: "audit.action", Value: "audit:purge"},
+				{Key: "status", Value: bson.D{{Key: "$ne", Value: "running"}}},
+			},
+		}},
+	})
 	f.http(t, f.admin, http.MethodDelete, "/v1/audit?before="+before, "", http.StatusServiceUnavailable)
 	events, err := f.store.ListAuditFiltered(AuditFilter{CorrelationID: "upg-purge"})
 	if err != nil || len(events) != 5 {
 		t.Fatalf("failed purge removed records: %#v %v", events, err)
 	}
-	if _, err := f.store.db.Exec("DROP TRIGGER fail_purge_receipt"); err != nil {
-		t.Fatal(err)
-	}
+	clearTestMongoCollectionValidator(t, f.store, "audit_events")
 	f.http(t, f.admin, http.MethodDelete, "/v1/audit?before="+before, "", http.StatusOK)
 	events, err = f.store.ListAuditFiltered(AuditFilter{CorrelationID: "upg-purge"})
 	if err != nil || len(events) != 1 || events[0].Status != "outcome_unknown" {
@@ -370,7 +375,7 @@ func TestAuditPurgeRetainsOutstandingControllerEvidence(t *testing.T) {
 }
 
 func TestAuditTimeRangePreservesSecondBoundary(t *testing.T) {
-	store := openCredentialTestStore(t)
+	store := openTestGatewayStore(t)
 	base := time.Date(2026, 11, 11, 0, 0, 0, 0, time.UTC)
 	for _, offset := range []time.Duration{-time.Second, 0, 500 * time.Millisecond, time.Second} {
 		id, err := store.StartAudit(AuditEvent{StartedAt: base.Add(offset)})
@@ -441,16 +446,21 @@ func TestUpgradeVerificationAuditFailurePreservesActualOutcome(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := f.store.db.Exec(`CREATE TRIGGER fail_verify_finish BEFORE UPDATE ON audit_events BEGIN SELECT RAISE(FAIL, 'injected audit finish failure'); END`); err != nil {
-				t.Fatal(err)
-			}
+			setTestMongoCollectionValidator(t, f.store, "audit_events", bson.D{
+				{Key: "$nor", Value: bson.A{
+					bson.D{
+						{Key: "kind", Value: "audit_event"},
+						{Key: "status", Value: bson.D{{Key: "$ne", Value: "running"}}},
+					},
+				}},
+			})
 			params, _ := json.Marshal(map[string]string{"upgrade_operation_id": "verify-fault", "session_id": "verify-session", "expected_release_commit": strings.Repeat("a", 40), "required_protocol": "structuredSSH"})
 			response := f.hub.client.auditUpgradeVerification(auth, "dev", "local", api.JSONRPCRequest{ID: 1, Params: params}, &GatewayAgent{ReleaseCommit: tc.actual, StructuredSSH: true})
 			if response == nil || response.Error == nil || response.Error.Message != "audit_completion_failed" {
 				t.Fatalf("expected audit failure: %#v", response)
 			}
 			// Release the injected fault even on assertion failure so retry workers can finish.
-			t.Cleanup(func() { _, _ = f.store.db.Exec(`DROP TRIGGER IF EXISTS fail_verify_finish`) })
+			t.Cleanup(func() { clearTestMongoCollectionValidator(t, f.store, "audit_events") })
 			data, ok := response.Error.Data.(map[string]interface{})
 			if !ok || data["upgrade_operation_id"] != "verify-fault" || data["audit_id"] == nil {
 				t.Fatalf("missing correlated evidence: %#v", response.Error.Data)

@@ -3,15 +3,15 @@ package gatewaycmd
 import (
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestEnrollCreateListsMetadataWithoutRepeatingTheSecret(t *testing.T) {
-	db := filepath.Join(t.TempDir(), "gateway.db")
+	env := newGatewayCmdMongoEnv(t)
+	env.applyToTestEnv(t)
 	created := captureStdout(t, func() {
-		enroll([]string{"create", "-db", db, "-cluster", "dev", "-instance", "local"})
+		enroll([]string{"create", "-cluster", "dev", "-instance", "local"})
 	})
 	token := stdoutField(t, created, "token")
 	if !strings.HasPrefix(token, "dga_aen_") {
@@ -19,7 +19,7 @@ func TestEnrollCreateListsMetadataWithoutRepeatingTheSecret(t *testing.T) {
 	}
 	secret := token[strings.LastIndex(token, "_")+1:]
 	listed := captureStdout(t, func() {
-		enroll([]string{"list", "-db", db})
+		enroll([]string{"list"})
 	})
 	if strings.Contains(listed, secret) || strings.Contains(listed, token) {
 		t.Fatal("enrollment list included the secret")

@@ -3,7 +3,7 @@ package server
 import (
 	"fmt"
 	"log"
-	"log/slog"
+
 	"time"
 )
 
@@ -76,42 +76,6 @@ func parseInstanceInclude(raw string) (bool, error) {
 // retention window. It does not touch grants, tokens, credential bindings,
 // audit events, proxy routes, or edge routes. A row that is online at delete
 // time is left in place, including one that reconnected after it was listed.
-func (s *GatewayStore) PruneOfflineAgentStatus(now time.Time) (int64, error) {
-	if s == nil || s.db == nil {
-		return 0, fmt.Errorf("gateway store is required")
-	}
-	agents, err := s.ListAgentStatus()
-	if err != nil {
-		return 0, err
-	}
-	var deleted int64
-	for _, agent := range agents {
-		if !offlineInstanceExpired(agent, now) {
-			continue
-		}
-		res, err := s.db.Exec(`DELETE FROM agent_status
-			WHERE cluster = ? AND instance = ? AND status = 'offline'`,
-			agent.Cluster, agent.Instance)
-		if err != nil {
-			return deleted, err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return deleted, err
-		}
-		deleted += n
-	}
-	if _, err := s.db.Exec(`DELETE FROM agent_connection_events WHERE occurred_at_ms < ?`,
-		now.UTC().Add(-offlineInstanceRetention()).UnixMilli()); err != nil {
-		slog.Warn("could not prune agent connection events", "error", err)
-	}
-	if _, err := s.db.Exec(`DELETE FROM platform_load_samples WHERE at_ms < ?`,
-		now.UTC().Add(-timeouts.PlatformLoadSampleRetention).UnixMilli()); err != nil {
-		slog.Warn("could not prune platform load samples", "error", err)
-	}
-	s.PruneMonitorEngineHistory(now)
-	return deleted, nil
-}
 
 // StartOfflineInstanceReaper removes offline instance records past the
 // retention window once immediately and then on interval. It is started by

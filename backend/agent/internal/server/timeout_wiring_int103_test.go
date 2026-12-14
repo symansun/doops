@@ -1,7 +1,6 @@
 package server
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -39,10 +38,7 @@ func TestResumeWindowsComeFromTheTable(t *testing.T) {
 	if got := newAgentExecutionRegistry(0).ttl; got != 13*time.Minute {
 		t.Fatalf("newAgentExecutionRegistry(0) ttl = %s, want the 13m table value", got)
 	}
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	t.Cleanup(func() { store.Close() })
 	hub := NewGatewayHub(store, GatewayHubOptions{})
 	if got := hub.opts.ExecutionResumeGrace; got != 7*time.Second {

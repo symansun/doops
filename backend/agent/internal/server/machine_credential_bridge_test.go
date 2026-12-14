@@ -2,14 +2,17 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -296,8 +299,15 @@ func TestMachineCredentialBridgeLifecycleIsolationRevocationAndRedaction(t *test
 	}`, 409)
 
 	// Audit log must record bind/unbind/verify actions and NEVER contain the canary password.
-	var leakCount int
-	if err := f.store.readDB().QueryRow(`SELECT COUNT(1) FROM audit_events WHERE command_summary LIKE ? OR tail LIKE ?`, "%"+canarySecret+"%", "%"+canarySecret+"%").Scan(&leakCount); err != nil || leakCount != 0 {
+	canaryRegex := bson.Regex{Pattern: regexp.QuoteMeta(canarySecret)}
+	leakCount, err := f.store.Collection("audit_events").CountDocuments(context.Background(), bson.D{
+		{Key: "kind", Value: "audit_event"},
+		{Key: "$or", Value: bson.A{
+			bson.D{{Key: "audit.command_summary", Value: canaryRegex}},
+			bson.D{{Key: "audit.tail", Value: canaryRegex}},
+		}},
+	})
+	if err != nil || leakCount != 0 {
 		t.Fatalf("audit leak check failed: count=%d err=%v", leakCount, err)
 	}
 }
@@ -427,8 +437,12 @@ func TestMachineCredentialBridgeLiveVerifySSH(t *testing.T) {
 			t.Fatalf("unexpected verify_ssh result: %+v", r)
 		}
 	}
-	var uncleaned int
-	if err := f.store.readDB().QueryRow(`SELECT COUNT(1) FROM credential_materializations WHERE credential_id = ? AND status <> 'cleaned'`, cred.ID).Scan(&uncleaned); err != nil || uncleaned != 0 {
+	uncleaned, err := f.store.Collection("credentials").CountDocuments(context.Background(), bson.D{
+		{Key: "kind", Value: "credential_materialization"},
+		{Key: "materialization.credential_id", Value: cred.ID},
+		{Key: "status", Value: bson.D{{Key: "$ne", Value: "cleaned"}}},
+	})
+	if err != nil || uncleaned != 0 {
 		t.Fatalf("expected 0 uncleaned runtime-env materializations, got %d (err=%v)", uncleaned, err)
 	}
 }

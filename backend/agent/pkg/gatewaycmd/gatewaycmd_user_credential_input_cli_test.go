@@ -26,7 +26,7 @@ func cliEnv() []string {
 	for _, entry := range os.Environ() {
 		name, _, _ := strings.Cut(entry, "=")
 		switch name {
-		case "GOROOT", "DOOPS_GATEWAY_STORE", "DOOPS_GATEWAY_DATA_DIR":
+		case "GOROOT", "DOOPS_GATEWAY_STORE", "DOOPS_GATEWAY_DATA_DIR", server.GatewayMongoURIEnv, server.GatewayMongoDatabaseEnv:
 			continue
 		}
 		env = append(env, entry)
@@ -56,10 +56,10 @@ func buildGatewayCLI(t *testing.T) string {
 	return binary
 }
 
-func runGatewayCLI(t *testing.T, binary, stdin string, args ...string) cliRun {
+func runGatewayCLI(t *testing.T, binary string, env gatewayCmdMongoEnv, stdin string, args ...string) cliRun {
 	t.Helper()
 	cmd := exec.Command(binary, args...)
-	cmd.Env = cliEnv()
+	cmd.Env = env.envSlice(cliEnv())
 	cmd.Stdin = strings.NewReader(stdin)
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
@@ -76,14 +76,9 @@ func runGatewayCLI(t *testing.T, binary, stdin string, args ...string) cliRun {
 	return cliRun{stdout: stdout.String(), stderr: stderr.String(), exitCode: code}
 }
 
-func mustCLIStore(t *testing.T, dbPath string) *server.GatewayStore {
+func mustCLIStore(t *testing.T, env gatewayCmdMongoEnv) *server.MongoGatewayStore {
 	t.Helper()
-	store, err := server.OpenGatewayStore(dbPath)
-	if err != nil {
-		t.Fatalf("open store %s: %v", dbPath, err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	return store
+	return env.openStore(t)
 }
 
 func assertNoCredentialInOutput(t *testing.T, run cliRun, canaries ...string) {
@@ -149,9 +144,9 @@ func TestGatewayUserPasswordCLI(t *testing.T) {
 	binary := buildGatewayCLI(t)
 
 	t.Run("create_from_stdin_never_echoes_credential", func(t *testing.T) {
-		db := filepath.Join(t.TempDir(), "gateway.db")
-		run := runGatewayCLI(t, binary, cliPasswordCanary+"\n",
-			"user", "create", "-db", db, "-name", "stdin-admin", "-password-stdin")
+		env := newGatewayCmdMongoEnv(t)
+		run := runGatewayCLI(t, binary, env, cliPasswordCanary+"\n",
+			"user", "create", "-name", "stdin-admin", "-password-stdin")
 		if run.exitCode != 0 {
 			t.Fatalf("exit = %d, want 0; stderr=%q", run.exitCode, run.stderr)
 		}
@@ -159,47 +154,45 @@ func TestGatewayUserPasswordCLI(t *testing.T) {
 		if !strings.Contains(run.stdout, "name=stdin-admin") || !strings.Contains(run.stdout, "password=enabled") {
 			t.Fatalf("success output must be metadata only, got %q", run.stdout)
 		}
-		store := mustCLIStore(t, db)
+		store := mustCLIStore(t, env)
 		if _, err := store.VerifyUserPassword("stdin-admin", cliPasswordCanary); err != nil {
 			t.Fatalf("password read from stdin cannot log in: %v", err)
 		}
 	})
 
 	t.Run("stdin_reader_strips_crlf", func(t *testing.T) {
-		db := filepath.Join(t.TempDir(), "gateway.db")
-		run := runGatewayCLI(t, binary, cliPasswordCanary+"\r\n",
-			"user", "create", "-db", db, "-name", "crlf-admin", "-password-stdin")
+		env := newGatewayCmdMongoEnv(t)
+		run := runGatewayCLI(t, binary, env, cliPasswordCanary+"\r\n",
+			"user", "create", "-name", "crlf-admin", "-password-stdin")
 		if run.exitCode != 0 {
 			t.Fatalf("exit = %d, want 0; stderr=%q", run.exitCode, run.stderr)
 		}
-		store := mustCLIStore(t, db)
+		store := mustCLIStore(t, env)
 		if _, err := store.VerifyUserPassword("crlf-admin", cliPasswordCanary); err != nil {
 			t.Fatalf("CRLF must be trimmed from the stdin line: %v", err)
 		}
 	})
 
 	t.Run("empty_stdin_fails_closed", func(t *testing.T) {
-		db := filepath.Join(t.TempDir(), "gateway.db")
-		run := runGatewayCLI(t, binary, "\n",
-			"user", "create", "-db", db, "-name", "empty-admin", "-password-stdin")
+		env := newGatewayCmdMongoEnv(t)
+		run := runGatewayCLI(t, binary, env, "\n",
+			"user", "create", "-name", "empty-admin", "-password-stdin")
 		if run.exitCode != 2 {
 			t.Fatalf("exit = %d, want 2; stderr=%q", run.exitCode, run.stderr)
 		}
 		if !strings.Contains(run.stderr, "no password on stdin") {
 			t.Fatalf("empty stdin must be explained, got %q", run.stderr)
 		}
-		if _, err := os.Stat(db); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("store must not be created before credential validation: %v", err)
-		}
+		env.assertDatabaseEmpty(t)
 	})
 
 	t.Run("argv_passwd_fails_closed", func(t *testing.T) {
-		db := filepath.Join(t.TempDir(), "gateway.db")
+		env := newGatewayCmdMongoEnv(t)
 		for _, args := range [][]string{
-			{"user", "create", "-db", db, "-name", "argv-admin", "-password", "argv-only-canary"},
-			{"user", "passwd", "-db", db, "-name", "argv-admin", "-password", "argv-only-canary"},
+			{"user", "create", "-name", "argv-admin", "-password", "argv-only-canary"},
+			{"user", "passwd", "-name", "argv-admin", "-password", "argv-only-canary"},
 		} {
-			run := runGatewayCLI(t, binary, "", args...)
+			run := runGatewayCLI(t, binary, env, "", args...)
 			if run.exitCode != 2 {
 				t.Fatalf("%v: exit = %d, want 2; stdout=%q stderr=%q", args, run.exitCode, run.stdout, run.stderr)
 			}
@@ -210,9 +203,7 @@ func TestGatewayUserPasswordCLI(t *testing.T) {
 			}
 			assertNoCredentialInOutput(t, run, "argv-only-canary")
 		}
-		if _, err := os.Stat(db); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("refused argv password must not open the store: %v", err)
-		}
+		env.assertDatabaseEmpty(t)
 	})
 
 	t.Run("conflicting_flags_name_both", func(t *testing.T) {
@@ -243,9 +234,9 @@ func TestGatewayUserPasswordCLI(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				db := filepath.Join(t.TempDir(), "gateway.db")
-				args := append([]string{"user", "create", "-db", db, "-name", "conflict-admin"}, tc.args...)
-				run := runGatewayCLI(t, binary, cliPasswordCanary+"\n", args...)
+				env := newGatewayCmdMongoEnv(t)
+				args := append([]string{"user", "create", "-name", "conflict-admin"}, tc.args...)
+				run := runGatewayCLI(t, binary, env, cliPasswordCanary+"\n", args...)
 				if run.exitCode != 2 {
 					t.Fatalf("exit = %d, want 2; stderr=%q", run.exitCode, run.stderr)
 				}
@@ -254,14 +245,15 @@ func TestGatewayUserPasswordCLI(t *testing.T) {
 					t.Fatalf("stderr must name both conflicting flags (%q), got %q", want, run.stderr)
 				}
 				assertNoCredentialInOutput(t, run, "argv-only-canary", cliPasswordCanary)
+				env.assertDatabaseEmpty(t)
 			})
 		}
 	})
 
 	t.Run("generate_prints_strong_password_once", func(t *testing.T) {
-		db := filepath.Join(t.TempDir(), "gateway.db")
-		run := runGatewayCLI(t, binary, "",
-			"user", "create", "-db", db, "-name", "generated-admin", "-generate-password")
+		env := newGatewayCmdMongoEnv(t)
+		run := runGatewayCLI(t, binary, env, "",
+			"user", "create", "-name", "generated-admin", "-generate-password")
 		if run.exitCode != 0 {
 			t.Fatalf("exit = %d, want 0; stderr=%q", run.exitCode, run.stderr)
 		}
@@ -273,22 +265,22 @@ func TestGatewayUserPasswordCLI(t *testing.T) {
 		if !strings.Contains(run.stdout, "will not be shown again") {
 			t.Fatalf("generated password must warn that it is not shown again, got %q", run.stdout)
 		}
-		store := mustCLIStore(t, db)
+		store := mustCLIStore(t, env)
 		if _, err := store.VerifyUserPassword("generated-admin", generated); err != nil {
 			t.Fatalf("generated password cannot log in: %v", err)
 		}
 	})
 
 	t.Run("passwd_from_stdin_rotates_credential", func(t *testing.T) {
-		db := filepath.Join(t.TempDir(), "gateway.db")
+		env := newGatewayCmdMongoEnv(t)
 		rotated := cliPasswordCanary + "-rotated"
-		created := runGatewayCLI(t, binary, cliPasswordCanary+"\n",
-			"user", "create", "-db", db, "-name", "rotate-admin", "-password-stdin")
+		created := runGatewayCLI(t, binary, env, cliPasswordCanary+"\n",
+			"user", "create", "-name", "rotate-admin", "-password-stdin")
 		if created.exitCode != 0 {
 			t.Fatalf("create exit = %d; stderr=%q", created.exitCode, created.stderr)
 		}
-		updated := runGatewayCLI(t, binary, rotated+"\n",
-			"user", "passwd", "-db", db, "-name", "rotate-admin", "-password-stdin")
+		updated := runGatewayCLI(t, binary, env, rotated+"\n",
+			"user", "passwd", "-name", "rotate-admin", "-password-stdin")
 		if updated.exitCode != 0 {
 			t.Fatalf("passwd exit = %d; stderr=%q", updated.exitCode, updated.stderr)
 		}
@@ -296,7 +288,7 @@ func TestGatewayUserPasswordCLI(t *testing.T) {
 		if !strings.Contains(updated.stdout, "password=updated user=rotate-admin") {
 			t.Fatalf("passwd output must be metadata only, got %q", updated.stdout)
 		}
-		store := mustCLIStore(t, db)
+		store := mustCLIStore(t, env)
 		if _, err := store.VerifyUserPassword("rotate-admin", cliPasswordCanary); !errors.Is(err, server.ErrUnauthorized) {
 			t.Fatalf("old password must stop working, got err=%v", err)
 		}
@@ -306,19 +298,20 @@ func TestGatewayUserPasswordCLI(t *testing.T) {
 	})
 
 	t.Run("passwd_requires_a_credential_input", func(t *testing.T) {
-		db := filepath.Join(t.TempDir(), "gateway.db")
-		run := runGatewayCLI(t, binary, "", "user", "passwd", "-db", db, "-name", "rotate-admin")
+		env := newGatewayCmdMongoEnv(t)
+		run := runGatewayCLI(t, binary, env, "", "user", "passwd", "-name", "rotate-admin")
 		if run.exitCode != 2 {
 			t.Fatalf("exit = %d, want 2; stderr=%q", run.exitCode, run.stderr)
 		}
 		if !strings.Contains(run.stderr, "-password-stdin") || !strings.Contains(run.stderr, "-generate-password") {
 			t.Fatalf("stderr must name both supported inputs, got %q", run.stderr)
 		}
+		env.assertDatabaseEmpty(t)
 	})
 
 	t.Run("create_requires_a_credential_input", func(t *testing.T) {
-		db := filepath.Join(t.TempDir(), "gateway.db")
-		run := runGatewayCLI(t, binary, "", "user", "create", "-db", db, "-name", "no-credential-admin")
+		env := newGatewayCmdMongoEnv(t)
+		run := runGatewayCLI(t, binary, env, "", "user", "create", "-name", "no-credential-admin")
 		if run.exitCode != 2 {
 			t.Fatalf("exit = %d, want 2; stdout=%q stderr=%q", run.exitCode, run.stdout, run.stderr)
 		}
@@ -327,8 +320,6 @@ func TestGatewayUserPasswordCLI(t *testing.T) {
 				t.Fatalf("stderr must name %q, got %q", want, run.stderr)
 			}
 		}
-		if _, err := os.Stat(db); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("store must not be created when the credential input is missing: %v", err)
-		}
+		env.assertDatabaseEmpty(t)
 	})
 }

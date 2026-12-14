@@ -1,11 +1,16 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 const syntheticLogin = "synthetic-login-canary"
@@ -16,11 +21,11 @@ func newLoginImportFixture(t *testing.T) *machineFixture {
 	return newMachineFixture(t)
 }
 
-func (f *machineFixture) checkLoginImportCount(t *testing.T, query string, want int) {
+func (f *machineFixture) checkLoginImportCount(t *testing.T, collection string, filter bson.D, want int64) {
 	t.Helper()
-	var got int
-	if err := f.store.db.QueryRow(query).Scan(&got); err != nil || got != want {
-		t.Fatalf("%s = %d, want %d (%v)", query, got, want, err)
+	got, err := f.store.Collection(collection).CountDocuments(context.Background(), filter)
+	if err != nil || got != want {
+		t.Fatalf("%s count(%v) = %d, want %d (%v)", collection, filter, got, want, err)
 	}
 }
 
@@ -45,10 +50,10 @@ func TestMachineInventoryLoginImportRetiredWith400AndHistoricalReceiptReadable(t
 		}
 	}
 
-	f.checkLoginImportCount(t, `SELECT COUNT(*) FROM inventory_machines`, 0)
-	f.checkLoginImportCount(t, `SELECT COUNT(*) FROM inventory_import_attempts`, 0)
-	f.checkLoginImportCount(t, `SELECT COUNT(*) FROM inventory_machine_login_accounts`, 0)
-	f.checkLoginImportCount(t, `SELECT COUNT(*) FROM credentials`, 0)
+	f.checkLoginImportCount(t, "assets", bson.D{{Key: "kind", Value: "inventory_machine"}}, 0)
+	f.checkLoginImportCount(t, "assets", bson.D{{Key: "kind", Value: "inventory_import_attempt"}}, 0)
+	f.checkLoginImportCount(t, "credentials", bson.D{{Key: "kind", Value: "inventory_machine_login_account"}}, 0)
+	f.checkLoginImportCount(t, "credentials", bson.D{{Key: "kind", Value: "credential"}}, 0)
 
 	events, err := f.store.ListAudit(100)
 	if err != nil {
@@ -83,8 +88,18 @@ func TestMachineInventoryLoginImportRetiredWith400AndHistoricalReceiptReadable(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.exec(t, `INSERT INTO inventory_import_attempts(attempt_id,batch_id,receipt) VALUES(?,?,?)`,
-		historical.AttemptID, historical.BatchID, string(rawReceipt))
+	if _, err := f.store.Collection("assets").InsertOne(context.Background(), mongoInventoryImportAttemptDoc{
+		ID:        "inventory_import_attempt:" + historical.BatchID + ":" + strconv.FormatInt(historical.AttemptID, 10),
+		Kind:      "inventory_import_attempt",
+		UpdatedAt: formatTime(time.Now().UTC()),
+		Attempt: mongoInventoryImportAttemptRecord{
+			BatchID:   historical.BatchID,
+			AttemptID: historical.AttemptID,
+			Receipt:   string(rawReceipt),
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	query := fmt.Sprintf("?batch_id=%s&attempt_id=%d", historical.BatchID, historical.AttemptID)
 	f.request(t, f.user, "GET", query, nil, 403)

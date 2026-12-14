@@ -29,8 +29,7 @@ Fail-closed guarantees:
   - -purge deletes strictly rows covered by the verified export (id <= max_id
     and started_at_ms < cutoff) in bounded 5000-row batches and records an
     audit:purge receipt containing the archive SHA-256 and COS key.
-  - -reclaim runs WAL checkpoint + VACUUM on SQLite so freed pages are actually
-    returned to disk.
+  - -reclaim validates reclaimable table names (MongoDB WiredTiger reclaims space asynchronously).
 
 Exit codes:
   0  success
@@ -41,7 +40,7 @@ Exit codes:
 func auditExport(args []string) {
 	fs := flag.NewFlagSet("audit export", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	dbPath := fs.String("db", defaultGatewayDB, "SQLite database path (ignored when DOOPS_GATEWAY_STORE=mongodb)")
+	dbPath := fs.String("db", defaultGatewayDB, "Deprecated and ignored (Gateway uses MongoDB via DOOPS_GATEWAY_MONGODB_URI)")
 	confirmDB := fs.String("confirm-database", "", "Optional database name confirmation")
 	outputDir := fs.String("output-dir", "", "Directory to write timestamped archive bundle and manifest.json")
 	outputPath := fs.String("output", "", "Single .jsonl.gz output path (mutually exclusive with -output-dir)")
@@ -52,7 +51,7 @@ func auditExport(args []string) {
 	includePlatformEvents := fs.Bool("include-platform-events", false, "Also export (and purge/reclaim when requested) terminal platform_events older than cutoff")
 	cosPrefix := fs.String("cos-prefix", "", "Optional COS key prefix (for example backups/gateway/audit) using DOOPS_COS_* env")
 	purge := fs.Bool("purge", false, "Delete exported rows only after local archive and COS upload verification succeed")
-	reclaim := fs.Bool("reclaim", false, "Reclaim freed storage (WAL checkpoint + VACUUM on SQLite)")
+	reclaim := fs.Bool("reclaim", false, "Validate reclaimable storage targets after purge")
 	keepLocal := fs.Int("keep-local", -1, "Local archive bundles to keep in -output-dir (-1 keeps all; 0 deletes local bundle after verified COS upload)")
 	keepCOSDays := fs.Int("keep-cos-days", 0, "Prune COS objects under -cos-prefix older than this many days (0 keeps all)")
 	keepDocDays := fs.Int("keep-doc-days", 0, "Prune local File-First audit document logs (<dataDir>/audit/{records,docs}) older than this many days (0 keeps all)")
@@ -154,7 +153,7 @@ Exit codes:
 func storeBackup(args []string) {
 	fs := flag.NewFlagSet("store backup", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	dbPath := fs.String("db", defaultGatewayDB, "SQLite database path (ignored when DOOPS_GATEWAY_STORE=mongodb)")
+	dbPath := fs.String("db", defaultGatewayDB, "Deprecated and ignored (Gateway uses MongoDB via DOOPS_GATEWAY_MONGODB_URI)")
 	outputDir := fs.String("output-dir", "", "Directory to write timestamped backup bundle (required)")
 	excludeTables := fs.String("exclude-tables", "", "Optional comma-separated table names to exclude (for example audit_events,platform_events)")
 	skipDataDir := fs.Bool("skip-data-dir", false, "Skip archiving skills/ and artifacts/ data directory")

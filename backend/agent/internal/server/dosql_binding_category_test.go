@@ -1,9 +1,12 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestDoSQLAutoDiscoveryReportsWhyNoDatabaseBindingIsUsable(t *testing.T) {
@@ -40,8 +43,17 @@ func TestDoSQLAutoDiscoveryReportsWhyNoDatabaseBindingIsUsable(t *testing.T) {
 			if tt.scope != nil {
 				_, version, _ := credentialTargetPermissionResource(t, f, f.admin, *tt.scope)
 				if tt.unpromote {
-					if _, err := f.store.db.Exec("UPDATE credential_versions SET state = ? WHERE id = ?",
-						CredentialVersionStaged, version.ID); err != nil {
+					if _, err := f.store.Collection("credentials").UpdateOne(
+						context.Background(),
+						bson.D{
+							{Key: "kind", Value: "credential_version"},
+							{Key: "version.id", Value: version.ID},
+						},
+						bson.D{{Key: "$set", Value: bson.D{
+							{Key: "status", Value: string(CredentialVersionStaged)},
+							{Key: "version.state", Value: string(CredentialVersionStaged)},
+						}}},
+					); err != nil {
 						t.Fatal(err)
 					}
 				}

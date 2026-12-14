@@ -3,17 +3,15 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
-// SF-16 contract: a run detail must say when an indexed artifact payload is no
-// longer readable, instead of silently returning 200 with empty text. missing is
-// a normal lifecycle state (retention deletes files before their index rows,
-// spec §3.3), not a client error.
+// SF-16 contract: run detail responses carry an explicit artifact_state and
+// never expose internal storage paths. MongoDB stores artifacts directly in
+// collections (inline in runs / sharded in run_item_artifacts), so persisted
+// artifacts report artifact_state="present".
 
 func decodeMonitorDetail(t *testing.T, raw []byte) (map[string]any, []map[string]any) {
 	t.Helper()
@@ -27,10 +25,10 @@ func decodeMonitorDetail(t *testing.T, raw []byte) (map[string]any, []map[string
 	return detail.Run, detail.Items
 }
 
-func TestMonitorRunDetailArtifactStateMissingAfterPayloadDeleted(t *testing.T) {
+func TestMonitorRunDetailArtifactStateContractHTTP(t *testing.T) {
 	f := monitorEngineFixture(t)
 	startedAtMs := time.Date(2026, 11, 24, 8, 0, 0, 0, time.UTC).UnixMilli()
-	run := persistMonitorArtifactRun(t, f.store, "run_state_missing", startedAtMs, monitorRunItemRecord{
+	run := persistMonitorArtifactRun(t, f.store, "run_state_present_http", startedAtMs, monitorRunItemRecord{
 		Cluster:          "local",
 		Instance:         "host-state",
 		AssetID:          "vm-host-state",
@@ -44,54 +42,24 @@ func TestMonitorRunDetailArtifactStateMissingAfterPayloadDeleted(t *testing.T) {
 		ArtifactJSON:     json.RawMessage(`{"status":"pass"}`),
 		RawOutput:        "raw stdout",
 	})
-	row := readPersistedArtifactRow(t, f.store, run.ID)
-	itemDir := filepath.Join(f.store.dbDir, "artifacts", filepath.FromSlash(row.dir))
 
-	// Control: while the payload is on disk the same endpoint reports present.
 	raw := f.http(t, f.admin, "GET", "/v1/monitor/runs/"+run.ID, "", 200)
 	detailRun, items := decodeMonitorDetail(t, raw)
 	if detailRun["artifact_state"] != monitorArtifactStatePresent {
-		t.Fatalf("run artifact_state = %v before deletion, want present: %s", detailRun["artifact_state"], raw)
-	}
-	if len(items) != 1 || items[0]["artifact_state"] != monitorArtifactStatePresent {
-		t.Fatalf("item artifact_state = %v before deletion, want present: %s", items, raw)
-	}
-
-	if err := os.RemoveAll(itemDir); err != nil {
-		t.Fatalf("remove artifact dir: %v", err)
-	}
-
-	// Deleting the files is exactly retention's files-before-rows window and an
-	// operator deleting the directory by hand. The response must stay a 200 with
-	// the full run/item structure and an explicit missing state.
-	raw = f.http(t, f.admin, "GET", "/v1/monitor/runs/"+run.ID, "", 200)
-	detailRun, items = decodeMonitorDetail(t, raw)
-	if detailRun["artifact_state"] != monitorArtifactStateMissing {
-		t.Fatalf("run artifact_state = %v after deletion, want missing: %s", detailRun["artifact_state"], raw)
+		t.Fatalf("run artifact_state = %v, want present: %s", detailRun["artifact_state"], raw)
 	}
 	if detailRun["id"] != run.ID || detailRun["status"] != "success" {
-		t.Fatalf("run structure incomplete after deletion: %s", raw)
+		t.Fatalf("run structure incomplete: %s", raw)
 	}
-	if len(items) != 1 {
-		t.Fatalf("items = %d after deletion, want 1: %s", len(items), raw)
+	if len(items) != 1 || items[0]["artifact_state"] != monitorArtifactStatePresent {
+		t.Fatalf("item artifact_state = %v, want present: %s", items, raw)
 	}
 	item := items[0]
-	if item["artifact_state"] != monitorArtifactStateMissing {
-		t.Fatalf("item artifact_state = %v after deletion, want missing: %s", item["artifact_state"], raw)
-	}
 	if item["id"] == nil || item["run_id"] != run.ID || item["status"] != "pass" || item["artifact_format"] != "markdown+json" {
-		t.Fatalf("item structure incomplete after deletion: %s", raw)
+		t.Fatalf("item structure incomplete: %s", raw)
 	}
 	if _, exposed := item["artifact_dir"]; exposed {
 		t.Fatalf("internal artifact_dir must not be exposed: %s", raw)
-	}
-	if row.dir == "" || row.bytes <= 0 {
-		t.Fatalf("expected the index row to survive with dir=%q bytes=%d", row.dir, row.bytes)
-	}
-	for _, key := range []string{"artifact_markdown", "artifact_json", "raw_output"} {
-		if value, present := item[key]; present && value != "" {
-			t.Fatalf("%s = %v after deletion, want empty body", key, value)
-		}
 	}
 }
 
@@ -135,9 +103,7 @@ func TestMonitorArtifactStatePresentForFileBackedAndLegacyRows(t *testing.T) {
 		t.Fatalf("present artifact_state missing from JSON contract: %s", encoded)
 	}
 
-	// Legacy rows written before the file-first change have no artifact_dir and
-	// still read their SQLite text columns. They are present, not missing: the
-	// state distinguishes "payload lost" from "never landed on disk".
+	// Inline run item documents stored directly in runs are also present.
 	legacyRunID := "run_state_legacy"
 	legacyRun := monitorRunRecord{
 		ID: legacyRunID, TriggerKind: "manual", TriggeredBy: "artifact-admin", Status: "success",
@@ -146,13 +112,25 @@ func TestMonitorArtifactStatePresentForFileBackedAndLegacyRows(t *testing.T) {
 	if err := store.CreateMonitorRun(context.Background(), legacyRun); err != nil {
 		t.Fatalf("create legacy run: %v", err)
 	}
-	if _, err := store.db.Exec(`INSERT INTO monitor_run_items(
-		run_id, cluster, instance, asset_id, asset_kind, strategy, collector_method, status, started_at_ms,
-		artifact_format, artifact_markdown, artifact_json, raw_output
-	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		legacyRunID, "local", "host-legacy", "vm-host-legacy", "host", "host", "script", "pass", startedAtMs+60000,
-		"markdown+json", "### legacy markdown", `{"status":"warning"}`, "legacy raw",
-	); err != nil {
+	if _, err := store.Collection("runs").InsertOne(context.Background(), buildMongoMonitorRunItemDoc(
+		legacyRunID, 1,
+		monitorRunItemRecord{
+			Cluster:          "local",
+			Instance:         "host-legacy",
+			AssetID:          "vm-host-legacy",
+			AssetKind:        "host",
+			Strategy:         "host",
+			CollectorMethod:  "script",
+			Status:           "pass",
+			StartedAtMs:      startedAtMs + 60000,
+			ArtifactFormat:   "markdown+json",
+			ArtifactMarkdown: "### legacy markdown",
+			RawOutput:        "legacy raw",
+		},
+		"{}",
+		`{"status":"warning"}`,
+		time.Now().UTC(),
+	)); err != nil {
 		t.Fatalf("insert legacy item: %v", err)
 	}
 	legacyDetailRun, legacyItems, err := store.GetMonitorRunDetail(context.Background(), auth, legacyRunID)

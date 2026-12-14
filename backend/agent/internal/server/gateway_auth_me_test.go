@@ -1,13 +1,15 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestGatewayAuthMeReturnsOnlyTheAuthenticatedTokenMetadata(t *testing.T) {
@@ -17,10 +19,7 @@ func TestGatewayAuthMeReturnsOnlyTheAuthenticatedTokenMetadata(t *testing.T) {
 			name = "with-expiry"
 		}
 		t.Run(name, func(t *testing.T) {
-			store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			store := openTestGatewayStore(t)
 			defer store.Close()
 			user, err := store.CreateUser("non-admin-without-grants")
 			if err != nil {
@@ -101,10 +100,7 @@ func TestGatewayHTTPAuthFailureCategoriesAndStoreUnavailable(t *testing.T) {
 		{"store-unavailable", "gateway_auth_unavailable"},
 	} {
 		t.Run(scenario.state, func(t *testing.T) {
-			store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			store := openTestGatewayStore(t)
 			defer store.Close()
 			user, err := store.CreateUser("http-auth")
 			if err != nil {
@@ -121,13 +117,21 @@ func TestGatewayHTTPAuthFailureCategoriesAndStoreUnavailable(t *testing.T) {
 			case "invalid":
 				bearer += "invalid-secret"
 			case "expired":
-				_, err = store.db.Exec("UPDATE tokens SET expires_at = ? WHERE id = ?", formatTime(time.Now().Add(-time.Minute)), token.ID)
+				_, err = store.Collection("users").UpdateOne(
+					context.Background(),
+					bson.D{{Key: "kind", Value: "token"}, {Key: "token.id", Value: token.ID}},
+					bson.D{{Key: "$set", Value: bson.D{{Key: "token.expires_at", Value: formatTime(time.Now().Add(-time.Minute))}}}},
+				)
 			case "revoked":
 				err = store.RevokeToken(token.ID)
 			case "disabled":
 				err = store.SetUserDisabled(user.ID, true)
 			case "invalid-expiry":
-				_, err = store.db.Exec("UPDATE tokens SET expires_at = ? WHERE id = ?", "invalid-expiry", token.ID)
+				_, err = store.Collection("users").UpdateOne(
+					context.Background(),
+					bson.D{{Key: "kind", Value: "token"}, {Key: "token.id", Value: token.ID}},
+					bson.D{{Key: "$set", Value: bson.D{{Key: "token.expires_at", Value: "invalid-expiry"}}}},
+				)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -185,10 +189,7 @@ func TestGatewayHTTPAuthFailureCategoriesAndStoreUnavailable(t *testing.T) {
 }
 
 func TestGatewayAuthMeRejectsOtherMethods(t *testing.T) {
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	mux := http.NewServeMux()
 	NewGatewayHub(store, GatewayHubOptions{}).RegisterRoutes(mux)
@@ -214,10 +215,7 @@ func TestGatewayPasswordLoginDistinguishesRejectedCredentialsFromUnavailableAuth
 		{"invalid-password-hash", http.StatusServiceUnavailable, "gateway_auth_unavailable"},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
-			store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			store := openTestGatewayStore(t)
 			defer store.Close()
 			user, err := store.CreateUserWithPassword(CreateUserRequest{Name: "login-user", Password: "synthetic-password"})
 			if err != nil {
@@ -232,13 +230,25 @@ func TestGatewayPasswordLoginDistinguishesRejectedCredentialsFromUnavailableAuth
 			case "wrong-password":
 				password = "synthetic-wrong-password"
 			case "empty-password-hash":
-				_, err = store.db.Exec("UPDATE users SET password_hash = '' WHERE id = ?", user.ID)
+				_, err = store.Collection("users").UpdateOne(
+					context.Background(),
+					bson.D{{Key: "kind", Value: "user"}, {Key: "user.id", Value: user.ID}},
+					bson.D{{Key: "$set", Value: bson.D{{Key: "user.password_hash", Value: ""}}}},
+				)
 			case "closed-store":
 				err = store.Close()
 			case "failed-user-query":
-				_, err = store.db.Exec("DROP TABLE users")
+				_, err = store.Collection("users").UpdateOne(
+					context.Background(),
+					bson.D{{Key: "kind", Value: "user"}, {Key: "user.id", Value: user.ID}},
+					bson.D{{Key: "$set", Value: bson.D{{Key: "user.created_at", Value: bson.D{{Key: "corrupt", Value: true}}}}}},
+				)
 			case "invalid-password-hash":
-				_, err = store.db.Exec("UPDATE users SET password_hash = ? WHERE id = ?", "synthetic-invalid-hash", user.ID)
+				_, err = store.Collection("users").UpdateOne(
+					context.Background(),
+					bson.D{{Key: "kind", Value: "user"}, {Key: "user.id", Value: user.ID}},
+					bson.D{{Key: "$set", Value: bson.D{{Key: "user.password_hash", Value: "synthetic-invalid-hash"}}}},
+				)
 			}
 			if err != nil {
 				t.Fatal(err)

@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -112,13 +111,6 @@ func TestBoundTargetManifestTruncatesPerKind(t *testing.T) {
 
 func TestReconcileAgentResourcesPublishesManifest(t *testing.T) {
 	f := newMachineFixture(t)
-	for _, name := range []string{"agent_resource_sync", "cluster_inventory", "machine_diagnostics", "business_inventory", "asset_catalog", "agent_asset_scope"} {
-		data, err := os.ReadFile("../../../docs/migrations/" + name + ".sql")
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.exec(t, string(data))
-	}
 	connected := time.Date(2026, 11, 24, 1, 0, 0, 0, time.UTC)
 	available := true
 	if err := f.store.MarkAgentOnline(AgentStatus{Cluster: "ops", Instance: "left", Generation: 4, ConnectedAt: connected, Mode: "kubernetes", KubernetesAvailable: &available}); err != nil {
@@ -136,7 +128,7 @@ func TestReconcileAgentResourcesPublishesManifest(t *testing.T) {
 	}
 	snapshot.canonicalize()
 	ctx := context.Background()
-	first, err := f.store.reconcileAgentResources(ctx, agent, snapshot, agentResourceDigest(*snapshot))
+	first, err := f.store.ReconcileAgentResources(ctx, agent, snapshot, agentResourceDigest(*snapshot))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,20 +142,20 @@ func TestReconcileAgentResourcesPublishesManifest(t *testing.T) {
 	if len(manifest.Resources) != 2 || manifest.Counts["cluster"] != 1 || manifest.Counts["namespace"] != 1 {
 		t.Fatalf("manifest resources = %+v", manifest.Resources)
 	}
-	again, err := f.store.reconcileAgentResources(ctx, agent, snapshot, agentResourceDigest(*snapshot))
+	again, err := f.store.ReconcileAgentResources(ctx, agent, snapshot, agentResourceDigest(*snapshot))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if again.Manifest.Revision != manifest.Revision || again.Manifest.Digest != manifest.Digest {
 		t.Fatalf("identical observation bumped revision %d -> %d", manifest.Revision, again.Manifest.Revision)
 	}
-	if _, err := f.store.reconcileAgentResources(ctx, agent, snapshot, "sha256:deadbeef"); err == nil {
+	if _, err := f.store.ReconcileAgentResources(ctx, agent, snapshot, "sha256:deadbeef"); err == nil {
 		t.Fatal("digest mismatch must be rejected")
 	}
 	reduced := *snapshot
 	reduced.Resources = reduced.Resources[:1]
 	reduced.canonicalize()
-	next, err := f.store.reconcileAgentResources(ctx, agent, &reduced, agentResourceDigest(reduced))
+	next, err := f.store.ReconcileAgentResources(ctx, agent, &reduced, agentResourceDigest(reduced))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,13 +187,6 @@ func TestSnapshotValidAcceptsHierarchicalObservationKeys(t *testing.T) {
 func TestReconcileAgentResourcesAcceptsDatabaseObservation(t *testing.T) {
 	// Given a migrated store and a snapshot with a slash-delimited database key
 	f := newMachineFixture(t)
-	for _, name := range []string{"agent_resource_sync", "cluster_inventory", "machine_diagnostics", "business_inventory", "asset_catalog", "agent_asset_scope"} {
-		data, err := os.ReadFile("../../../docs/migrations/" + name + ".sql")
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.exec(t, string(data))
-	}
 	connected := time.Date(2026, 11, 24, 1, 0, 0, 0, time.UTC)
 	available := true
 	if err := f.store.MarkAgentOnline(AgentStatus{Cluster: "ops", Instance: "left", Generation: 5, ConnectedAt: connected, Mode: "kubernetes", KubernetesAvailable: &available}); err != nil {
@@ -218,7 +203,7 @@ func TestReconcileAgentResourcesAcceptsDatabaseObservation(t *testing.T) {
 	}
 	snapshot.canonicalize()
 	// When the observation is reconciled
-	status, err := f.store.reconcileAgentResources(context.Background(), agent, snapshot, agentResourceDigest(*snapshot))
+	status, err := f.store.ReconcileAgentResources(context.Background(), agent, snapshot, agentResourceDigest(*snapshot))
 	// Then the manifest publishes without rejecting the hierarchical key
 	if err != nil {
 		t.Fatal(err)

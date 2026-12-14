@@ -1,26 +1,25 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"reflect"
 	"testing"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
-func openSensitiveStore(t *testing.T) *GatewayStore {
+func openSensitiveStore(t *testing.T) *testMongoStore {
 	t.Helper()
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	t.Cleanup(func() { store.Close() })
 	return store
 }
 
 func TestSensitiveFilterRulesPersistAndMatch(t *testing.T) {
-	store := openSensitiveStore(t)
+	store := openTestGatewayStoreDedicated(t, "", "", true)
+	t.Cleanup(func() { store.Close() })
 	created, skipped, err := store.AddSensitiveRules([]SensitiveRuleInput{
 		{Text: "  RM   -RF  ", Scope: "command"},
 		{Text: "CANARY_SENSITIVE_TERM", Scope: "prompt"},
@@ -36,13 +35,14 @@ func TestSensitiveFilterRulesPersistAndMatch(t *testing.T) {
 		t.Fatalf("unexpected command rule: %+v", created[0])
 	}
 
-	path := store.sensitiveFilterFilePath()
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("stat filter file: %v", err)
+	var persisted mongoSensitiveFilterDoc
+	if err := store.Collection(gatewayMongoSchemaCollection).FindOne(context.Background(), bson.D{
+		{Key: "_id", Value: gatewayMongoSensitiveFilterDocID},
+	}).Decode(&persisted); err != nil {
+		t.Fatalf("read persisted filter doc: %v", err)
 	}
-	if info.Mode().Perm() != 0600 {
-		t.Fatalf("filter file mode = %o, want 600", info.Mode().Perm())
+	if len(persisted.Filter.Rules) != 2 {
+		t.Fatalf("persisted %d rules, want 2", len(persisted.Filter.Rules))
 	}
 
 	view, err := store.ListSensitiveFilter()
@@ -74,11 +74,8 @@ func TestSensitiveFilterRulesPersistAndMatch(t *testing.T) {
 		t.Fatal("expected prompt rule to match")
 	}
 
-	// Reopen the same database directory and prove the file is the source of truth.
-	reopened, err := OpenGatewayStore(filepath.Join(store.dbDir, "gateway.db"))
-	if err != nil {
-		t.Fatalf("reopen store: %v", err)
-	}
+	// Reopen against the same MongoDB database and prove system_state is the source of truth.
+	reopened := reopenTestGatewayStore(t, store, true)
 	defer reopened.Close()
 	view, err = reopened.ListSensitiveFilter()
 	if err != nil || len(view.Rules) != 2 {
@@ -199,20 +196,24 @@ func TestSensitiveFilterCorruptFileFailsOpen(t *testing.T) {
 	if err := store.SetSensitiveFilterEnabled(true); err != nil {
 		t.Fatalf("enable filter: %v", err)
 	}
-	if err := os.WriteFile(store.sensitiveFilterFilePath(), []byte("{broken"), 0600); err != nil {
-		t.Fatalf("corrupt filter file: %v", err)
+	if _, err := store.Collection(gatewayMongoSchemaCollection).UpdateOne(
+		context.Background(),
+		bson.D{{Key: "_id", Value: gatewayMongoSensitiveFilterDocID}},
+		bson.D{{Key: "$set", Value: bson.D{{Key: "filter", Value: "{broken"}}}},
+	); err != nil {
+		t.Fatalf("corrupt filter document: %v", err)
 	}
-	store.sensitiveFilter = nil
 	if _, blocked := store.MatchSensitiveText("usr_a", "dev", "node", "secret", sensitiveScopeCommand); blocked {
-		t.Fatal("corrupt filter file must fail open")
+		t.Fatal("corrupt filter document must fail open")
 	}
 	if _, err := store.ListSensitiveFilter(); err == nil {
-		t.Fatal("list must report the corrupt file")
+		t.Fatal("list must report the corrupt filter document")
 	}
 }
 
 func TestSensitiveFilterToggle(t *testing.T) {
-	store := openSensitiveStore(t)
+	store := openTestGatewayStoreDedicated(t, "", "", true)
+	t.Cleanup(func() { store.Close() })
 	if _, _, err := store.AddSensitiveRules([]SensitiveRuleInput{{Text: "drop table", Scope: "command"}}); err != nil {
 		t.Fatalf("add rule: %v", err)
 	}
@@ -234,10 +235,7 @@ func TestSensitiveFilterToggle(t *testing.T) {
 	if _, blocked := store.MatchSensitiveText("usr_a", "dev", "node", "drop table users", sensitiveScopeCommand); blocked {
 		t.Fatal("disabled filter must stop blocking")
 	}
-	reopened, err := OpenGatewayStore(filepath.Join(store.dbDir, "gateway.db"))
-	if err != nil {
-		t.Fatalf("reopen: %v", err)
-	}
+	reopened := reopenTestGatewayStore(t, store, true)
 	defer reopened.Close()
 	if view, err := reopened.ListSensitiveFilter(); err != nil || view.Enabled {
 		t.Fatalf("reopened enabled=%v err=%v", view.Enabled, err)

@@ -1,11 +1,14 @@
 package main
 
 import (
-	"database/sql"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -14,8 +17,39 @@ import (
 	"testing"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
+
+func gatewayLifecycleMongoEnv(t *testing.T) (uri, dbName, dataDir string, env []string) {
+	t.Helper()
+	uri = strings.TrimSpace(os.Getenv("DOOPS_GATEWAY_MONGODB_TEST_URI"))
+	if uri == "" {
+		t.Fatalf("DOOPS_GATEWAY_MONGODB_TEST_URI is not set; start the disposable TLS replica set with: eval \"$(bash backend/scripts/start-test-mongodb-rs.sh start)\"")
+	}
+	var buf [4]byte
+	_, _ = rand.Read(buf[:])
+	dbName = "doops_gw_life_" + hex.EncodeToString(buf[:])
+	dataDir = t.TempDir()
+
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if client, err := mongo.Connect(options.Client().ApplyURI(uri).SetRetryWrites(true)); err == nil {
+			_ = client.Database(dbName).Drop(ctx)
+			_ = client.Disconnect(ctx)
+		}
+	})
+
+	env = append(os.Environ(),
+		"DOOPS_GATEWAY_STORE=mongodb",
+		"DOOPS_GATEWAY_MONGODB_URI="+uri,
+		"DOOPS_GATEWAY_MONGODB_DATABASE="+dbName,
+		"DOOPS_GATEWAY_DATA_DIR="+dataDir,
+	)
+	return uri, dbName, dataDir, env
+}
 
 func TestGatewayBinaryInstallUpgradeHealthAndEdgeDefaultOff(t *testing.T) {
 	bin := buildGatewayBinary(t)
@@ -34,22 +68,22 @@ func TestGatewayBinaryInstallUpgradeHealthAndEdgeDefaultOff(t *testing.T) {
 		t.Fatalf("gateway help must document -shutdown-drain-timeout\n%s", helpText)
 	}
 
-	dbPath := filepath.Join(t.TempDir(), "gateway.db")
+	uri, dbName, _, env := gatewayLifecycleMongoEnv(t)
 	port := freeTCPPort(t)
 
-	first := startGatewayServe(t, bin, dbPath, port)
+	first := startGatewayServe(t, bin, env, port)
 	waitGatewayHealth(t, port)
 	assertUnauthenticatedTargets(t, port)
-	assertEdgeTablesExist(t, dbPath)
+	assertMongoCollectionsExist(t, uri, dbName)
 	if err := first.Process.Kill(); err != nil {
 		t.Fatalf("stop installed gateway: %v", err)
 	}
 	_, _ = first.Process.Wait()
 
-	_ = startGatewayServe(t, bin, dbPath, port)
+	_ = startGatewayServe(t, bin, env, port)
 	waitGatewayHealth(t, port)
 	assertUnauthenticatedTargets(t, port)
-	assertEdgeTablesExist(t, dbPath)
+	assertMongoCollectionsExist(t, uri, dbName)
 }
 
 func buildGatewayBinary(t *testing.T) string {
@@ -74,9 +108,10 @@ func freeTCPPort(t *testing.T) int {
 	return listener.Addr().(*net.TCPAddr).Port
 }
 
-func startGatewayServe(t *testing.T, bin, dbPath string, port int) *exec.Cmd {
+func startGatewayServe(t *testing.T, bin string, env []string, port int) *exec.Cmd {
 	t.Helper()
-	cmd := exec.Command(bin, "serve", "-db", dbPath, "-port", strconv.Itoa(port))
+	cmd := exec.Command(bin, "serve", "-port", strconv.Itoa(port))
+	cmd.Env = env
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
 	if err := cmd.Start(); err != nil {
@@ -92,7 +127,7 @@ func startGatewayServe(t *testing.T, bin, dbPath string, port int) *exec.Cmd {
 func waitGatewayHealth(t *testing.T, port int) {
 	t.Helper()
 	url := fmt.Sprintf("http://127.0.0.1:%d/health", port)
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	var last error
 	for time.Now().Before(deadline) {
 		resp, err := http.Get(url)
@@ -122,33 +157,37 @@ func assertUnauthenticatedTargets(t *testing.T, port int) {
 	}
 }
 
-func assertEdgeTablesExist(t *testing.T, dbPath string) {
+func assertMongoCollectionsExist(t *testing.T, uri, dbName string) {
 	t.Helper()
-	db, err := sql.Open("sqlite", dbPath)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	client, err := mongo.Connect(options.Client().ApplyURI(uri).SetRetryWrites(true))
 	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
+		t.Fatalf("connect mongodb: %v", err)
 	}
-	defer db.Close()
-	for _, table := range []string{"users", "edge_routes", "edge_enrollments"} {
-		var count int
-		if err := db.QueryRow(
-			`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`,
-			table,
-		).Scan(&count); err != nil {
-			t.Fatalf("query %s: %v", table, err)
-		}
-		if count != 1 {
-			t.Fatalf("missing table %s after gateway start", table)
+	defer client.Disconnect(context.Background())
+	names, err := client.Database(dbName).ListCollectionNames(ctx, bson.D{})
+	if err != nil {
+		t.Fatalf("list collections: %v", err)
+	}
+	got := map[string]bool{}
+	for _, n := range names {
+		got[n] = true
+	}
+	for _, want := range []string{"users", "targets", "credentials", "audit_events", "system_state"} {
+		if !got[want] {
+			t.Fatalf("missing collection %s after gateway start (have %v)", want, names)
 		}
 	}
 }
 
 func TestGatewayGracefulShutdownOnSIGTERM(t *testing.T) {
 	bin := buildGatewayBinary(t)
-	dbPath := filepath.Join(t.TempDir(), "gateway.db")
+	_, _, _, env := gatewayLifecycleMongoEnv(t)
 	port := freeTCPPort(t)
 
-	cmd := exec.Command(bin, "serve", "-db", dbPath, "-port", strconv.Itoa(port), "-shutdown-drain-timeout", "5s")
+	cmd := exec.Command(bin, "serve", "-port", strconv.Itoa(port), "-shutdown-drain-timeout", "5s")
+	cmd.Env = env
 	cmd.Stdout = io.Discard
 	cmd.Stderr = io.Discard
 	if err := cmd.Start(); err != nil {

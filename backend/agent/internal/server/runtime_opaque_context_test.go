@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestRuntimeOpaqueCredentialMaterializeAndShredCleanup(t *testing.T) {
@@ -390,8 +392,16 @@ PY
 	if len(mats) != 0 {
 		t.Fatalf("expected 0 pending materializations after manual run cleanup, got %+v", mats)
 	}
-	var cleanedCount int
-	if err := f.store.db.QueryRow(`SELECT COUNT(*) FROM credential_materializations WHERE credential_id = ? AND grant_id = ? AND status = 'cleaned'`, cred.ID, grant.ID).Scan(&cleanedCount); err != nil {
+	cleanedCount, err := f.store.Collection("credentials").CountDocuments(
+		context.Background(),
+		bson.D{
+			{Key: "kind", Value: "credential_materialization"},
+			{Key: "materialization.credential_id", Value: cred.ID},
+			{Key: "materialization.grant_id", Value: grant.ID},
+			{Key: "materialization.status", Value: "cleaned"},
+		},
+	)
+	if err != nil {
 		t.Fatalf("query cleaned materializations: %v", err)
 	}
 	if cleanedCount < 1 {
@@ -416,7 +426,16 @@ PY
 	if err := json.Unmarshal(schedRaw, &schedResp); err != nil {
 		t.Fatalf("decode schedResp: %v", err)
 	}
-	if _, err := f.store.db.Exec(`UPDATE monitor_schedules SET next_run_at_ms = ? WHERE id = ?`, time.Now().Add(-time.Minute).UnixMilli(), schedResp.Schedule.ID); err != nil {
+	if _, err := f.store.Collection("runs").UpdateOne(
+		context.Background(),
+		bson.D{
+			{Key: "kind", Value: "monitor_schedule"},
+			{Key: "schedule.id", Value: schedResp.Schedule.ID},
+		},
+		bson.D{{Key: "$set", Value: bson.D{
+			{Key: "schedule.next_run_at_ms", Value: time.Now().Add(-time.Minute).UnixMilli()},
+		}}},
+	); err != nil {
 		t.Fatalf("force schedule due: %v", err)
 	}
 	_ = os.Remove(pathMarker)
@@ -438,8 +457,16 @@ PY
 	if len(mats) != 0 {
 		t.Fatalf("expected 0 pending materializations after scheduled run cleanup, got %+v", mats)
 	}
-	var cleanedAfterSched int
-	if err := f.store.db.QueryRow(`SELECT COUNT(*) FROM credential_materializations WHERE credential_id = ? AND grant_id = ? AND status = 'cleaned'`, cred.ID, grant.ID).Scan(&cleanedAfterSched); err != nil {
+	cleanedAfterSched, err := f.store.Collection("credentials").CountDocuments(
+		context.Background(),
+		bson.D{
+			{Key: "kind", Value: "credential_materialization"},
+			{Key: "materialization.credential_id", Value: cred.ID},
+			{Key: "materialization.grant_id", Value: grant.ID},
+			{Key: "materialization.status", Value: "cleaned"},
+		},
+	)
+	if err != nil {
 		t.Fatalf("query cleaned materializations after schedule: %v", err)
 	}
 	if cleanedAfterSched <= cleanedCount {
@@ -498,7 +525,16 @@ PY
 		t.Fatalf("FinalizeCredentialGrantRevocation: %v", err)
 	}
 	_ = os.Remove(pathMarker)
-	if _, err := f.store.db.Exec(`UPDATE monitor_schedules SET next_run_at_ms = ? WHERE id = ?`, time.Now().Add(-time.Minute).UnixMilli(), schedResp.Schedule.ID); err != nil {
+	if _, err := f.store.Collection("runs").UpdateOne(
+		context.Background(),
+		bson.D{
+			{Key: "kind", Value: "monitor_schedule"},
+			{Key: "schedule.id", Value: schedResp.Schedule.ID},
+		},
+		bson.D{{Key: "$set", Value: bson.D{
+			{Key: "schedule.next_run_at_ms", Value: time.Now().Add(-time.Minute).UnixMilli()},
+		}}},
+	); err != nil {
 		t.Fatalf("force schedule due after revoke: %v", err)
 	}
 	revokedRuns := f.hub.RunDueMonitorSchedules(context.Background(), time.Now().UTC())

@@ -42,5 +42,3 @@ type monitorPersistence interface {
 	IngestImageDiscoveryResult(context.Context, string, string, string, *ImageDiscoveryPayload) (int, int, error)
 	ResolveImageDiscoveryEnvForTarget(context.Context, string, string) map[string]string
 }
-
-var _ monitorPersistence = (*GatewayStore)(nil)

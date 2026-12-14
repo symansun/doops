@@ -15,41 +15,6 @@ type registryAuthBinding struct {
 // active grant on cluster/instance. Unlike the model provider, a target may
 // hold several registry credentials: each one authenticates a different
 // registry, and the Agent's authfile holds all of them at once.
-func (s *GatewayStore) ActiveRegistryBindings(cluster, instance string) ([]registryAuthBinding, error) {
-	rows, err := s.db.Query(`SELECT g.id, g.credential_id, g.grantee_id, g.scope_json, g.state, g.created_by, g.created_at, g.revoked_at
-		FROM credentials c JOIN credential_grants g ON g.credential_id = c.id
-		WHERE c.state = ? AND c.type = ? AND g.state = ? ORDER BY c.id, g.id`,
-		CredentialStateActive, CredentialTypeRegistry, CredentialStateActive)
-	if err != nil {
-		return nil, err
-	}
-	var grants []CredentialGrant
-	for rows.Next() {
-		grant, scanErr := scanCredentialGrant(rows)
-		if scanErr != nil {
-			rows.Close()
-			return nil, scanErr
-		}
-		scope := normalizeCredentialGrantScope(grant.Scope)
-		if scope.Cluster == cluster && scope.Instance == instance {
-			grants = append(grants, grant)
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-	bindings := make([]registryAuthBinding, 0, len(grants))
-	for _, grant := range grants {
-		resource, err := s.credentialByID(grant.CredentialID)
-		if err != nil {
-			return nil, err
-		}
-		bindings = append(bindings, registryAuthBinding{Resource: resource, Grant: grant})
-	}
-	return bindings, nil
-}
 
 // ActionCredentialRedeliver is the audit action for a credential that a
 // connected Agent could not take again. It lives here because this file owns

@@ -76,33 +76,84 @@ func TestInventorySearchGlobalPerUserScopeAndCanaryRedaction(t *testing.T) {
 	_ = seedCred("bob-personal-key", "鲍勃个人私有凭据", CredentialScopePersonal, bob.ID, "", "", canaryPersonal)
 
 	// Seed machines on cluster-a and cluster-b, binding credA as managed SSH credential on machine-a.
+	ctx := context.Background()
 	now := formatTime(time.Now().UTC())
-	if _, err := store.db.Exec(`INSERT INTO inventory_machines(asset_id,name,kind,address,cluster,instance,active,revision,created_at) VALUES
-		('mach-a','数据中心前置机A','vm','172.16.50.169','cluster-a','node-a',1,1,?),
-		('mach-b','财务核心机B','vm','172.16.60.88','cluster-b','node-b',1,1,?)`, now, now); err != nil {
+	if _, err := store.Collection("assets").InsertMany(ctx, []any{
+		mongoInventoryMachineDoc{
+			ID:        "inventory_machine:mach-a",
+			Kind:      "inventory_machine",
+			Status:    "active",
+			UpdatedAt: now,
+			Target:    mongoResourceCatalogTarget{Cluster: "cluster-a", Instance: "node-a"},
+			Machine:   mongoMachineAssetRecord{AssetID: "mach-a", Name: "数据中心前置机A", Kind: "vm", Address: "172.16.50.169", Cluster: "cluster-a", Instance: "node-a", Active: true, Revision: 1, CreatedAt: now, Tags: []string{}},
+		},
+		mongoInventoryMachineDoc{
+			ID:        "inventory_machine:mach-b",
+			Kind:      "inventory_machine",
+			Status:    "active",
+			UpdatedAt: now,
+			Target:    mongoResourceCatalogTarget{Cluster: "cluster-b", Instance: "node-b"},
+			Machine:   mongoMachineAssetRecord{AssetID: "mach-b", Name: "财务核心机B", Kind: "vm", Address: "172.16.60.88", Cluster: "cluster-b", Instance: "node-b", Active: true, Revision: 1, CreatedAt: now, Tags: []string{}},
+		},
+	}); err != nil {
 		t.Fatalf("seed machines: %v", err)
 	}
-	if _, err := store.db.Exec(`INSERT INTO inventory_machine_credentials(asset_id,credential_id,ssh_port,username,updated_by,updated_at)
-		VALUES('mach-a',?,22,'ops-a',?,?)`, credA.ID, admin.ID, now); err != nil {
+	if _, err := store.Collection("credentials").InsertOne(ctx, mongoMachineCredentialDoc{
+		ID:        "inventory_machine_credential:mach-a",
+		Kind:      "inventory_machine_credential",
+		UpdatedAt: now,
+		Binding: mongoMachineCredentialRecord{
+			AssetID:      "mach-a",
+			CredentialID: credA.ID,
+			SSHPort:      22,
+			Username:     "ops-a",
+			UpdatedBy:    admin.ID,
+			UpdatedAt:    now,
+		},
+	}); err != nil {
 		t.Fatalf("bind machine ssh cred: %v", err)
 	}
 
 	// Seed business systems & websites on cluster-a and cluster-b.
-	sitesA, _ := json.Marshal([]inventoryBusinessWebsite{{
+	sitesA := []inventoryBusinessWebsite{{
 		Name: "教务门户A", Scheme: "https", Domain: "jw-a.example.edu", Path: "/", Cluster: "cluster-a", Instance: "node-a", Tags: []string{"官网", "反代"},
-	}})
-	sitesB, _ := json.Marshal([]inventoryBusinessWebsite{{
+	}}
+	sitesB := []inventoryBusinessWebsite{{
 		Name: "财务门户B", Scheme: "https", Domain: "cw-b.example.edu", Path: "/", Cluster: "cluster-b", Instance: "node-b", Tags: []string{"内网"},
-	}})
-	if _, err := store.db.Exec(`INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision,websites_json) VALUES
-		('sys-a','教务系统A','教务处',1,1,?),
-		('sys-b','财务系统B','财务处',1,1,?)`, string(sitesA), string(sitesB)); err != nil {
-		t.Fatalf("seed systems: %v", err)
-	}
-	if _, err := store.db.Exec(`INSERT INTO inventory_business_deployments(asset_id,cluster,instance,namespace,application,database_name,verified_at,verified_by) VALUES
-		('sys-a','cluster-a','node-a','edu','jw-app','',?,'admin'),
-		('sys-b','cluster-b','node-b','fin','cw-app','',?,'admin')`, now, now); err != nil {
-		t.Fatalf("seed deployments: %v", err)
+	}}
+	if _, err := store.Collection("assets").InsertMany(ctx, []any{
+		mongoBusinessSystemDoc{
+			ID:        "inventory_business_system:sys-a",
+			Kind:      "inventory_business_system",
+			Status:    "active",
+			UpdatedAt: now,
+			System:    mongoBusinessSystemDetail{AssetID: "sys-a", Name: "教务系统A", Owner: "教务处", Active: true, Revision: 1, Websites: sitesA},
+		},
+		mongoBusinessSystemDoc{
+			ID:        "inventory_business_system:sys-b",
+			Kind:      "inventory_business_system",
+			Status:    "active",
+			UpdatedAt: now,
+			System:    mongoBusinessSystemDetail{AssetID: "sys-b", Name: "财务系统B", Owner: "财务处", Active: true, Revision: 1, Websites: sitesB},
+		},
+		mongoBusinessDeploymentDoc{
+			ID:         "inventory_business_deployment:sys-a:cluster-a/node-a:edu:jw-app:",
+			Kind:       "inventory_business_deployment",
+			Status:     "verified",
+			UpdatedAt:  now,
+			Target:     mongoResourceCatalogTarget{Cluster: "cluster-a", Instance: "node-a"},
+			Deployment: mongoBusinessDeploymentDetail{AssetID: "sys-a", Cluster: "cluster-a", Instance: "node-a", Namespace: "edu", Application: "jw-app", VerifiedAt: now, VerifiedBy: "admin"},
+		},
+		mongoBusinessDeploymentDoc{
+			ID:         "inventory_business_deployment:sys-b:cluster-b/node-b:fin:cw-app:",
+			Kind:       "inventory_business_deployment",
+			Status:     "verified",
+			UpdatedAt:  now,
+			Target:     mongoResourceCatalogTarget{Cluster: "cluster-b", Instance: "node-b"},
+			Deployment: mongoBusinessDeploymentDetail{AssetID: "sys-b", Cluster: "cluster-b", Instance: "node-b", Namespace: "fin", Application: "cw-app", VerifiedAt: now, VerifiedBy: "admin"},
+		},
+	}); err != nil {
+		t.Fatalf("seed systems and deployments: %v", err)
 	}
 
 	hub := NewGatewayHub(store, GatewayHubOptions{})
@@ -231,8 +282,14 @@ func TestInventorySearchReverseTunnelPerUserIsolationOnSharedAgent(t *testing.T)
 		t.Fatal(err)
 	}
 	now := formatTime(time.Now().UTC())
-	if _, err := store.db.Exec(`INSERT INTO inventory_machines(asset_id,name,kind,address,cluster,instance,active,revision,created_at)
-		VALUES('alice-host','爱丽丝专属机器','vm','10.10.10.1','only-alice','a1',1,1,?)`, now); err != nil {
+	if _, err := store.Collection("assets").InsertOne(context.Background(), mongoInventoryMachineDoc{
+		ID:        "inventory_machine:alice-host",
+		Kind:      "inventory_machine",
+		Status:    "active",
+		UpdatedAt: now,
+		Target:    mongoResourceCatalogTarget{Cluster: "only-alice", Instance: "a1"},
+		Machine:   mongoMachineAssetRecord{AssetID: "alice-host", Name: "爱丽丝专属机器", Kind: "vm", Address: "10.10.10.1", Cluster: "only-alice", Instance: "a1", Active: true, Revision: 1, CreatedAt: now, Tags: []string{}},
+	}); err != nil {
 		t.Fatal(err)
 	}
 

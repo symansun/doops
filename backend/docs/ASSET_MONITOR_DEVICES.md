@@ -41,7 +41,7 @@ printf '%s' "$body" | curl --fail-with-body --silent --show-error --proto '=http
 
 单序列在窗口内超过 25000 个采样点时不再整窗拒绝。响应中的该序列带 `has_more: true` 与 `next_after_ms`，每个序列每页最多返回 25000 点；客户端用同一组筛选条件追加 `metric`、`device_id`（无设备维度时传空值）和 `after_ms=<next_after_ms>` 继续读取，直到 `has_more` 消失即可取得完整序列。控制台会自动逐页合并，无需人工操作。
 
-Gateway 启动时会自动幂等创建并升级监控表（含设备维度、磁盘 I/O、容器/应用/宿主来源及数据库指标的 `CHECK` 约束），存量 SQLite 库升级也会在启动时自动保留序列 ID、样本、规则、告警及旧空设备标识完成平滑迁移。对应 DDL 参考见 [监控基础表](migrations/asset_monitor.sql)、[设备维度升级](migrations/asset_monitor_devices.sql)、[磁盘 I/O 迁移](migrations/asset_monitor_disk_io.sql) 与 [数据库指标迁移](migrations/asset_monitor_db_metrics.sql)。
+Gateway 启动时会在 MongoDB `observations` 集合自动幂等初始化监控序列、样本、规则与告警索引（含设备维度、磁盘 I/O、容器/应用/宿主来源及数据库指标支持），无需手工执行 DDL 迁移。
 
 ## 磁盘 I/O
 

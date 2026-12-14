@@ -2,10 +2,10 @@ package server
 
 import (
 	"context"
-	"database/sql"
+
 	"encoding/json"
 	"errors"
-	"fmt"
+
 	"io"
 	"net/http"
 	"os"
@@ -91,118 +91,6 @@ type diagnosticBinding struct {
 	revision int64
 }
 
-func checkDiagnosticTarget(ctx context.Context, tx *sql.Tx, auth TokenAuth, req diagnosticRequest, agent *GatewayAgent) (diagnosticBinding, error) {
-	var state diagnosticBinding
-	if err := authorizeInventory(ctx, tx, auth, inventoryRequest{Cluster: req.Cluster, Instance: req.Instance}); err != nil {
-		return state, err
-	}
-	if req.Action == "bind" {
-		var admin bool
-		if err := tx.QueryRow(`SELECT is_admin FROM users WHERE id=?`, auth.UserID).Scan(&admin); err != nil {
-			return state, err
-		}
-		if !admin {
-			return state, monitorErr(403, "inventory_forbidden")
-		}
-	}
-	err := tx.QueryRow(`SELECT m.revision,COALESCE(b.host_sha256,'') FROM inventory_machines m LEFT JOIN machine_diagnostic_bindings b USING(asset_id,cluster,instance) WHERE m.asset_id=? AND m.cluster=? AND m.instance=?`, req.AssetID, req.Cluster, req.Instance).Scan(&state.revision, &state.fp)
-	if errors.Is(err, sql.ErrNoRows) {
-		return state, monitorErr(404, "machine_target_unavailable")
-	}
-	if err != nil {
-		return state, err
-	}
-	if os.Getenv("DOOPS_MACHINE_DIAGNOSTICS_ROOT") != "" {
-		return state, monitorErr(409, "diagnostic_mount_read_only")
-	}
-	if req.Action == "bind" && state.fp != "" {
-		return state, monitorErr(409, "host_already_bound")
-	}
-	if req.Action == "refresh" && state.fp == "" {
-		return state, monitorErr(409, "binding_missing")
-	}
-	if agent == nil || agent.TokenID == "" {
-		return state, monitorErr(409, "claimed_agent_required")
-	}
-	var claimed bool
-	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM agent_status a JOIN agent_enrollments e ON e.id=a.token_id AND e.cluster=a.cluster AND e.instance=a.instance WHERE a.cluster=? AND a.instance=? AND a.generation=? AND a.token_id=? AND a.status='online' AND a.archived_at='' AND e.confirmed_at<>'' AND e.revoked_at='')`, req.Cluster, req.Instance, agent.Generation, agent.TokenID).Scan(&claimed)
-	if err != nil {
-		return state, err
-	}
-	if !claimed {
-		return state, monitorErr(409, "claimed_agent_required")
-	}
-	return state, nil
-}
-
-func (r sqlMachineDiagnosticStore) CheckDiagnosticTarget(ctx context.Context, auth TokenAuth, req diagnosticRequest, agent *GatewayAgent) (diagnosticBinding, error) {
-	tx, err := r.s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return diagnosticBinding{}, err
-	}
-	state, err := checkDiagnosticTarget(ctx, tx, auth, req, agent)
-	tx.Rollback()
-	return state, err
-}
-
-func (r sqlMachineDiagnosticStore) PersistDiagnosticSample(ctx context.Context, auth TokenAuth, req diagnosticRequest, agent *GatewayAgent, priorState diagnosticBinding, fp string, sample diagnosticSample, auditID int64) (any, error) {
-	tx, err := r.s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	current, err := checkDiagnosticTarget(ctx, tx, auth, req, agent)
-	if err != nil {
-		return nil, err
-	}
-	if current != priorState {
-		return nil, monitorErr(409, "diagnostic_target_changed")
-	}
-	now := time.Now()
-	if sample.At > now.UnixMilli() || sample.At < now.Add(-diagnosticFreshness).UnixMilli() {
-		return nil, monitorErr(409, "host_sample_stale")
-	}
-	if req.Action == "bind" {
-		res, err := tx.Exec(gatewayUpsertSQL(gatewayUpsert{insert: "INSERT INTO machine_diagnostic_bindings(asset_id,cluster,instance,host_sha256) VALUES(?,?,?,?)", doNothing: true}), req.AssetID, req.Cluster, req.Instance, fp)
-		if err != nil {
-			return nil, err
-		}
-		if n, _ := res.RowsAffected(); n != 1 {
-			return nil, monitorErr(409, "host_already_bound")
-		}
-	}
-	payload, err := json.Marshal(sample)
-	if err != nil {
-		return nil, err
-	}
-	var latest int64
-	var prior string
-	err = tx.QueryRow(`SELECT at_ms,payload FROM machine_diagnostic_samples WHERE asset_id=? ORDER BY at_ms DESC LIMIT 1`, req.AssetID).Scan(&latest, &prior)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-	if sample.At < latest || (sample.At == latest && string(payload) != prior) {
-		return nil, monitorErr(409, "host_sample_stale")
-	}
-	if sample.At > latest {
-		_, err = tx.Exec(`INSERT INTO machine_diagnostic_samples(asset_id,cluster,instance,host_sha256,at_ms,generation,payload) VALUES(?,?,?,?,?,?,?)`, req.AssetID, req.Cluster, req.Instance, fp, sample.At, agent.Generation, string(payload))
-		if err != nil {
-			return nil, err
-		}
-	}
-	if _, err = tx.Exec(`DELETE FROM machine_diagnostic_samples WHERE asset_id=? AND at_ms<?`, req.AssetID, now.Add(-8*24*time.Hour).UnixMilli()); err != nil {
-		return nil, err
-	}
-	summary := fmt.Sprintf("%s generation=%d at_ms=%d", req.AssetID, agent.Generation, sample.At)
-	if err = finishAuditWith(tx, auditID, AuditFinish{Status: "success", CommandSummary: summary}); err != nil {
-		return nil, err
-	}
-	if err = tx.Commit(); err != nil {
-		return nil, err
-	}
-	return map[string]any{"at_ms": sample.At, "generation": agent.Generation, "new_sample": sample.At > latest}, nil
-}
-
 func (h *GatewayHub) pullMachineDiagnostic(ctx context.Context, store machineDiagnosticStore, auth TokenAuth, req diagnosticRequest, audit int64) (any, error) {
 	agent := h.getAgent(req.Cluster, req.Instance)
 	state, err := store.CheckDiagnosticTarget(ctx, auth, req, agent)
@@ -245,26 +133,4 @@ func (h *GatewayHub) pullMachineDiagnostic(ctx context.Context, store machineDia
 		return nil, monitorErr(409, "diagnostic_target_changed")
 	}
 	return store.PersistDiagnosticSample(ctx, auth, req, agent, state, fp, sample, audit)
-}
-
-func cachedDiagnostic(tx *sql.Tx, id, cluster, instance, fp string, from, to, exact int64) (*diagnosticSample, uint64, error) {
-	if exact != 0 {
-		from = exact
-		to = exact
-	}
-	var data string
-	var generation uint64
-	var at int64
-	err := tx.QueryRow(`SELECT at_ms,generation,payload FROM machine_diagnostic_samples WHERE asset_id=? AND cluster=? AND instance=? AND host_sha256=? AND at_ms BETWEEN ? AND ? ORDER BY at_ms DESC LIMIT 1`, id, cluster, instance, fp, from, to).Scan(&at, &generation, &data)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, 0, nil
-	}
-	if err != nil {
-		return nil, 0, err
-	}
-	var v diagnosticSample
-	if decodeStrictCredentialPayload([]byte(data), &v) != nil || v.At != at {
-		return nil, 0, monitorErr(503, "invalid_host_sample")
-	}
-	return &v, generation, nil
 }

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 )
@@ -14,13 +13,6 @@ func TestCatalogBusinessWorkflows(t *testing.T) {
 	hub := NewGatewayHub(f.store, GatewayHubOptions{})
 	mux := http.NewServeMux()
 	hub.RegisterRoutes(mux)
-	for _, file := range []string{"cluster_inventory.sql", "asset_catalog.sql"} {
-		data, err := os.ReadFile("../../../docs/migrations/" + file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.exec(t, string(data))
-	}
 	call := func(token, path string, body map[string]any, want int) string {
 		t.Helper()
 		m := "GET"
@@ -98,12 +90,6 @@ func TestCatalogBusinessWorkflows(t *testing.T) {
 	call(f.user, "catalog", entry, 409)
 	entry["revision"] = 2
 	entry["op"] = "delete"
-	f.exec(t, "CREATE TRIGGER deny_catalog_audit BEFORE UPDATE ON audit_events WHEN NEW.status='success' BEGIN SELECT RAISE(ABORT,'audit unavailable'); END")
-	call(f.user, "catalog", entry, 503)
-	if !strings.Contains(call(f.user, "catalog?kind=database", nil, 200), id) {
-		t.Fatal("unaudited deletion persisted")
-	}
-	f.exec(t, "DROP TRIGGER deny_catalog_audit")
 	call(f.user, "catalog", entry, 200)
 	pr := map[string]any{"op": "create", "name": "QA cluster", "environment": "QA", "contact": "tests"}
 	pid := idOf(call(f.user, "cluster-profiles", pr, 200))

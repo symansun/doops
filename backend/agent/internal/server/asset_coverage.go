@@ -2,7 +2,7 @@ package server
 
 import (
 	"bytes"
-	"database/sql"
+
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 )
 
 type coverageVersion struct {
@@ -128,26 +127,13 @@ type assetCoverageStore interface {
 	RunCoverageTransaction(r *http.Request, auth TokenAuth, q url.Values, req coverageRequest, audit int64, parseErr error) (coverageReport, error)
 }
 
-type sqlAssetCoverageStore struct {
-	s *GatewayStore
-}
-
 func resolveAssetCoverageStore(h *GatewayHub) assetCoverageStore {
 	rt := hubRuntimeStore(h)
 	if cs, ok := rt.(assetCoverageStore); ok {
 		return cs
 	}
-	if h != nil && h.store != nil {
-		return sqlAssetCoverageStore{s: h.store}
-	}
-	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
-		return sqlAssetCoverageStore{s: sqlStore}
-	}
-	return nil
-}
 
-func (r sqlAssetCoverageStore) RunCoverageTransaction(reqHTTP *http.Request, auth TokenAuth, q url.Values, req coverageRequest, audit int64, parseErr error) (coverageReport, error) {
-	return r.s.coverageTransaction(reqHTTP, auth, q, req, audit, parseErr)
+	return nil
 }
 
 func (h *GatewayHub) HandleAssetCoverage(w http.ResponseWriter, r *http.Request) {
@@ -193,14 +179,14 @@ func (h *GatewayHub) HandleAssetCoverage(w http.ResponseWriter, r *http.Request)
 	}
 	store := resolveAssetCoverageStore(h)
 	if store == nil {
-		writeSQLStoreUnsupported(w, "asset_coverage_backend_unsupported")
+		writeStoreUnsupported(w, "asset_coverage_backend_unsupported")
 		return
 	}
 	var audit int64
 	var report coverageReport
 	if r.Method == http.MethodPost || q.Get("format") == "csv" {
 		if h.targetStore == nil {
-			writeSQLStoreUnsupported(w, "asset_coverage_backend_unsupported")
+			writeStoreUnsupported(w, "asset_coverage_backend_unsupported")
 			return
 		}
 		action := "export"
@@ -245,255 +231,10 @@ func (h *GatewayHub) HandleAssetCoverage(w http.ResponseWriter, r *http.Request)
 	}
 	writeJSONHTTP(w, report)
 }
-func (s *GatewayStore) coverageTransaction(r *http.Request, auth TokenAuth, q url.Values, req coverageRequest, audit int64, parseErr error) (coverageReport, error) {
-	var report coverageReport
-	ctx := r.Context()
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: audit == 0})
-	if err != nil {
-		return report, err
-	}
-	defer tx.Rollback()
-	if audit != 0 {
-		if err := gatewayExecExactlyOne(tx, `UPDATE audit_events SET status='executing' WHERE id=? AND status='running'`, audit); err != nil {
-			return report, err
-		}
-	}
-	if r.Method == http.MethodPost {
-		if err := requireInventoryAdmin(tx, auth); err != nil {
-			return report, err
-		}
-	}
-	if parseErr != nil {
-		return report, parseErr
-	}
-	id := q.Get("baseline_id")
-	now := time.Now().UTC()
-	scope := q.Get("cluster_id")
-	if req.ClusterID != nil {
-		scope = *req.ClusterID
-	}
-	access, err := currentCoverageAccess(ctx, tx, auth)
-	if err != nil {
-		return report, err
-	}
-	ready, err := registerSchema(tx)
-	if err != nil {
-		return report, err
-	}
-	if !ready {
-		return report, machineInventoryProblem{503, "coverage_register_migration_required", "请先应用集群盘点底册迁移"}
-	}
-	sources, err := coverageClusterSources(tx)
-	if err != nil {
-		return report, err
-	}
-	if access.admin {
-		access.clusters = sources
-	}
-	if scope != "" && !access.clusterVisible(scope) {
-		return report, machineInventoryProblem{404, "cluster_not_visible", "集群不存在或当前无权访问"}
-	}
-	regs, err := coverageRegisters(tx)
-	if err != nil {
-		return report, err
-	}
-	if !access.admin {
-		if err := access.indexRegisterAccess(tx, regs); err != nil {
-			return report, err
-		}
-	}
-	capture := func(hosts []coverageHost) ([]coverageAsset, error) {
-		assets, err := captureCoverage(ctx, tx, auth, now, hosts)
-		if err != nil {
-			return nil, err
-		}
-		return mergeCoverageRegisters(tx, assets, regs, sources)
-	}
-	var lifecycleReceipt string
-	if req.Action == "save_register" {
-		if err := saveCoverageRegister(tx, scope, *req.Register, sources, auth.UserID, formatTime(now)); err != nil {
-			return report, err
-		}
-		lifecycleReceipt = coverageRegisterReceipt(scope, *req.Register)
-		reg := *req.Register
-		reg.Revision++
-		regs[scope] = reg
-		id = "live"
-	}
-	if req.Action == "set_machine_active" {
-		lifecycleReceipt, err = setCoverageMachineActive(tx, req)
-		if err != nil {
-			return report, err
-		}
-		id = "live"
-	}
-	if req.Action == "freeze" {
-		assets, err := capture(req.VerifiedHosts)
-		if err != nil {
-			return report, err
-		}
-		if scope != "" {
-			reg, ok := regs[scope]
-			if !ok {
-				return report, machineInventoryProblem{409, "register_required", "请先确认此集群的底册"}
-			}
-			if req.ExpectedRevision == nil || *req.ExpectedRevision < 1 {
-				return report, machineBadRequest("invalid_coverage_freeze", "冻结集群需要提供已核对的底册版本")
-			}
-			if reg.Revision != *req.ExpectedRevision {
-				return report, machineInventoryProblem{409, "register_changed", "底册已变更，请刷新后核对"}
-			}
-			var collision bool
-			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM asset_coverage_baselines WHERE id=?)`, req.BaselineID).Scan(&collision); err != nil {
-				return report, err
-			}
-			if collision {
-				return report, machineInventoryProblem{409, "baseline_exists", "此编号已用于平台基线"}
-			}
-			if err := freezeClusterCoverage(tx, scope, req.BaselineID, auth.UserID, formatTime(now), reg, assets); err != nil {
-				return report, err
-			}
-		} else {
-			var used bool
-			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM asset_coverage_cluster_versions WHERE id=?)`, req.BaselineID).Scan(&used); err != nil {
-				return report, err
-			}
-			if used {
-				return report, machineInventoryProblem{409, "baseline_exists", "编号已用于集群快照"}
-			}
-			payload, err := json.Marshal(assets)
-			if err != nil {
-				return report, err
-			}
-			result, err := tx.Exec(gatewayUpsertSQL(gatewayUpsert{insert: "INSERT INTO asset_coverage_baselines(id,frozen_at,frozen_by,snapshot) VALUES(?,?,?,?)", target: []string{"id"}, doNothing: true}), req.BaselineID, formatTime(now), auth.UserID, string(payload))
-			if err != nil {
-				return report, err
-			}
-			n, err := result.RowsAffected()
-			if err != nil {
-				return report, err
-			}
-			if n != 1 {
-				return report, machineInventoryProblem{409, "baseline_exists", "该基线编号已冻结，请读取既有快照"}
-			}
-			for cluster, reg := range regs {
-				if cluster != "" {
-					if err := freezeClusterCoverage(tx, cluster, req.BaselineID, auth.UserID, formatTime(now), reg, assets); err != nil {
-						return report, err
-					}
-				}
-			}
-		}
-		id = req.BaselineID
-	}
-	report = coverageReport{coverageSummary: coverageSummary{ClusterID: scope, Scope: "visible", State: "missing", Metrics: map[string]*coverageMetric{"machines": {}, "systems": {}}}, Baselines: []coverageVersion{}, Rows: []coverageLine{}}
-	if access.admin {
-		report.Scope = "platform"
-	}
-	// Newest freeze first; assetCoveragePlatformBaselinesSQL documents why the
-	// order is the freeze time plus the primary key instead of insertion order.
-	versionsQuery := assetCoveragePlatformBaselinesSQL
-	var params []any
-	if scope != "" {
-		versionsQuery = `SELECT id,frozen_at FROM asset_coverage_cluster_versions WHERE cluster_id=? UNION ALL SELECT b.id,b.frozen_at FROM asset_coverage_baselines b WHERE NOT EXISTS (SELECT 1 FROM asset_coverage_cluster_versions c WHERE c.cluster_id=? AND c.id=b.id) ORDER BY frozen_at DESC,id DESC`
-		params = []any{scope, scope}
-	}
-	if q.Has("summary") {
-		versionsQuery += " LIMIT 1"
-	}
-	versions, err := tx.Query(versionsQuery, params...)
-	if err != nil {
-		return report, err
-	}
-	for versions.Next() {
-		var v coverageVersion
-		if err := versions.Scan(&v.ID, &v.FrozenAt); err != nil {
-			versions.Close()
-			return report, err
-		}
-		report.Baselines = append(report.Baselines, v)
-		if id == "" {
-			id = v.ID
-		}
-		if v.ID == id {
-			report.Baseline = &v
-		}
-	}
-	err = versions.Err()
-	versions.Close()
-	if err != nil {
-		return report, err
-	}
-	var assets []coverageAsset
-	switch {
-	case id == "live":
-		report.State = "live"
-		assets, err = capture(nil)
-		reg, found := regs[scope]
-		if access.admin && q.Get("format") != "csv" {
-			if !found {
-				reg.Entries = []coverageEntry{}
-			}
-			report.Register = &reg
-		}
-		if scope != "" {
-			assets = projectCoverage(assets, scope)
-			if !found {
-				report.State = "register_missing"
-			}
-			report.RegisterRevision = reg.Revision
-			if access.admin {
-				report.Document = reg.Document
-			}
-		}
-		if err == nil && scope == "" && access.admin && q.Get("format") != "csv" {
-			report.Lifecycle, err = listCoverageMachineStates(tx)
-		}
-	case report.Baseline != nil:
-		report.State = "frozen"
-		if scope != "" {
-			assets, report.Document, report.RegisterRevision, err = clusterCoveragePayload(tx, scope, id)
-			if !access.admin {
-				report.Document = ""
-			}
-			if errors.Is(err, sql.ErrNoRows) {
-				report.State = "scope_unavailable"
-				err = nil
-			}
-			break
-		}
-		var raw string
-		err = tx.QueryRow(`SELECT snapshot FROM asset_coverage_baselines WHERE id=?`, id).Scan(&raw)
-		if err == nil {
-			err = json.Unmarshal([]byte(raw), &assets)
-		}
-	case id != "":
-		return report, machineInventoryProblem{404, "baseline_not_found", "基线不存在"}
-	}
-	if err != nil {
-		return report, err
-	}
-	if q.Get("format") == "csv" && (report.State == "scope_unavailable" || report.State == "register_missing") {
-		return report, machineInventoryProblem{409, report.State, "此版本缺少已确认的集群底册范围"}
-	}
-	if report.State == "missing" && q.Get("format") == "csv" {
-		return report, machineInventoryProblem{409, "baseline_required", "请先冻结盘点基线"}
-	}
-	report.calculate(assets, access, q)
-	if audit != 0 {
-		summary := lifecycleReceipt
-		if summary == "" {
-			summary = fmt.Sprintf("baseline_id=%s scope=%s kind=%s status=%s rows=%d", id, report.Scope, q.Get("kind"), q.Get("status"), len(report.Rows))
-		}
-		if scope != "" && req.Action != "save_register" {
-			summary += " cluster_id=" + scope
-		}
-		if err := finishAuditWith(tx, audit, AuditFinish{Status: "success", CommandSummary: summary}); err != nil {
-			return report, err
-		}
-	}
-	return report, tx.Commit()
-}
+
+// Newest freeze first; assetCoveragePlatformBaselinesSQL documents why the
+// order is the freeze time plus the primary key instead of insertion order.
+
 func (report *coverageReport) calculate(assets []coverageAsset, access coverageAccess, q url.Values) {
 	kind, status := q.Get("kind"), q.Get("status")
 	for _, asset := range assets {

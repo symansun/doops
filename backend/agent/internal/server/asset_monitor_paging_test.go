@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 // A 7d window can exceed 25k samples for one series. The read path must page
@@ -27,36 +29,53 @@ func TestAssetMonitorSeriesPagesOversizeWindow(t *testing.T) {
 	now := time.Now().UnixMilli()
 	window := monitorRanges["7d"].Milliseconds()
 	val := 1.0
-	tx, err := store.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatalf("begin seed tx: %v", err)
-	}
 	req := monitorRequest{Cluster: "prod", Instance: "k8s-a"}
 	sample := monitorInput{
 		monitorAsset: monitorAsset{Type: "app", AssetID: "order-api-0", Namespace: "orders", Origin: "k8s_top"},
 		Metric:       "cpu", Unit: "cores",
 		monitorPoint: monitorPoint{At: now - window + 1, Status: "ok", Value: &val},
 	}
-	if _, err := storeMonitorPoint(ctx, tx, req, sample, "k8s_top", admin.ID); err != nil {
-		_ = tx.Rollback()
+	nowText := formatTime(time.Now().UTC())
+	if _, err := store.storeMongoMonitorPoint(ctx, req, sample, "k8s_top", admin.ID, nowText); err != nil {
 		t.Fatalf("seed first sample: %v", err)
 	}
-	var seriesID int64
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM asset_monitor_series WHERE cluster=? AND instance=? AND type=? AND asset_id=? AND metric=? AND device_id=''`,
-		"prod", "k8s-a", "app", "order-api-0", "cpu").Scan(&seriesID); err != nil {
-		_ = tx.Rollback()
+	var sDoc mongoAssetMonitorSeriesDoc
+	if err := store.Collection("observations").FindOne(ctx, bson.D{
+		{Key: "kind", Value: "asset_monitor_series"},
+		{Key: "series.cluster", Value: "prod"},
+		{Key: "series.instance", Value: "k8s-a"},
+		{Key: "series.type", Value: "app"},
+		{Key: "series.asset_id", Value: "order-api-0"},
+		{Key: "series.metric", Value: "cpu"},
+		{Key: "series.device_id", Value: ""},
+	}).Decode(&sDoc); err != nil {
 		t.Fatalf("read series id: %v", err)
 	}
+	seriesID := sDoc.Series.ID
 	const extra = monitorSeriesPageSize + 10
-	for i := 0; i < extra; i++ {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO asset_monitor_samples(series_id,at_ms,status,value) VALUES(?,?,?,?)`,
-			seriesID, now-window+1000+int64(i)*1000, "ok", val); err != nil {
-			_ = tx.Rollback()
-			t.Fatalf("seed sample %d: %v", i, err)
+	const chunkSize = 5000
+	for start := 0; start < extra; start += chunkSize {
+		end := start + chunkSize
+		if end > extra {
+			end = extra
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit seed tx: %v", err)
+		batch := make([]any, 0, end-start)
+		for i := start; i < end; i++ {
+			v := val
+			batch = append(batch, mongoAssetMonitorSampleDoc{
+				Kind:      "asset_monitor_sample",
+				UpdatedAt: nowText,
+				Sample: mongoAssetMonitorSampleRecord{
+					SeriesID: seriesID,
+					AtMs:     now - window + 1000 + int64(i)*1000,
+					Status:   "ok",
+					Value:    &v,
+				},
+			})
+		}
+		if _, err := store.Collection("observations").InsertMany(ctx, batch); err != nil {
+			t.Fatalf("seed samples [%d..%d): %v", start, end, err)
+		}
 	}
 	total := extra + 1
 
@@ -72,7 +91,7 @@ func TestAssetMonitorSeriesPagesOversizeWindow(t *testing.T) {
 	}
 	readSeries := func(values url.Values) monitorSeries {
 		t.Helper()
-		anyResult, err := store.readAssetMonitor(ctx, auth, values)
+		anyResult, err := store.ReadAssetMonitor(ctx, auth, values)
 		if err != nil {
 			t.Fatalf("readAssetMonitor(%v): %v", values, err)
 		}

@@ -511,8 +511,9 @@ func (s *MongoGatewayStore) ListAgentStatus() ([]AgentStatus, error) {
 	return out, cursor.Err()
 }
 
-// TargetHasActiveAgentEnrollment reports whether an unrevoked enrollment exists
-// for the given cluster and instance.
+// TargetHasActiveAgentEnrollment reports whether this target already accepted
+// a connection carrying one of its enrollment tokens (unrevoked and confirmed).
+// Until confirmed, the target stays open so an existing Agent keeps its session.
 func (s *MongoGatewayStore) TargetHasActiveAgentEnrollment(cluster, instance string) (bool, error) {
 	if s == nil || s.database == nil {
 		return false, errors.New("gateway_mongodb_store_uninitialized")
@@ -532,6 +533,7 @@ func (s *MongoGatewayStore) TargetHasActiveAgentEnrollment(cluster, instance str
 			{Key: "target.cluster", Value: cluster},
 			{Key: "target.instance", Value: instance},
 			{Key: "enrollment.revoked_at", Value: ""},
+			{Key: "enrollment.confirmed_at", Value: bson.D{{Key: "$ne", Value: ""}}},
 		},
 		options.Count().SetLimit(1),
 	)

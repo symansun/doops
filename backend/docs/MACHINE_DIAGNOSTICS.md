@@ -18,7 +18,7 @@
 python3 /opt/doops/machine_diagnostic_collector.py --binding /etc/doops/host.json --root /var/lib/doops/diagnostics
 ```
 
-Gateway 启动时会自动幂等创建机器诊断绑定表、隧道快照表与目标变更清理触发器（DDL 参考 `backend/docs/migrations/machine_diagnostics.sql`），无需手工执行迁移。CPU 和内存保存在快照 JSON 中，无需迁移指标列。已有 Gateway 只读挂载模式继续使用 `DOOPS_MACHINE_DIAGNOSTICS_ROOT`、预置绑定和分钟证据树；配置该模式时，详情提供读取操作。
+Gateway 启动时会在 MongoDB `assets` 与 `observations` 集合自动幂等初始化机器诊断绑定与隧道快照索引，无需手工执行迁移。CPU 和内存保存在快照 JSON 中，无需迁移指标列。已有 Gateway 只读挂载模式继续使用 `DOOPS_MACHINE_DIAGNOSTICS_ROOT`、预置绑定和分钟证据树；配置该模式时，详情提供读取操作。
 
 ## 首采与第二次取样
 

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func skillBindingTestAgent(t *testing.T, f *executionLifecycleFixture, cluster, instance, skillsRoot string) func() {
@@ -129,8 +131,12 @@ func TestSkillAgentBindingLifecycleIsolationReconnectAndGuards(t *testing.T) {
 	}
 
 	// Verify audit trail recorded the policy mutation.
-	var auditCount int
-	if err := f.store.readDB().QueryRow(`SELECT COUNT(1) FROM audit_events WHERE action = 'skill:set_targets' AND status = 'success'`).Scan(&auditCount); err != nil || auditCount < 1 {
+	auditCount, err := f.store.Collection("audit_events").CountDocuments(context.Background(), bson.D{
+		{Key: "kind", Value: "audit_event"},
+		{Key: "audit.action", Value: "skill:set_targets"},
+		{Key: "status", Value: "success"},
+	})
+	if err != nil || auditCount < 1 {
 		t.Fatalf("expected skill:set_targets audit event, count=%d err=%v", auditCount, err)
 	}
 

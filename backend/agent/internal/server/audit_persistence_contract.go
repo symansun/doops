@@ -6,5 +6,3 @@ type auditPersistence interface {
 	StartAudit(AuditEvent) (int64, error)
 	FinishAudit(int64, AuditFinish) error
 }
-
-var _ auditPersistence = (*GatewayStore)(nil)

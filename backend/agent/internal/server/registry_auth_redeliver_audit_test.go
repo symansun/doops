@@ -37,22 +37,25 @@ func lastLogLineContaining(logs, needle string) string {
 
 func redeliverAuditRows(t *testing.T, f *executionLifecycleFixture) []redeliverAuditRow {
 	t.Helper()
-	rows, err := f.store.db.Query("SELECT id, user_id, cluster, instance, credential_id, action, status, error, command_summary, tail FROM audit_events WHERE action = ? ORDER BY id", "credential:redeliver")
+	events, err := f.store.ListAuditFiltered(AuditFilter{Action: ActionCredentialRedeliver, Limit: 100})
 	if err != nil {
 		t.Fatalf("query redelivery audit rows: %v", err)
 	}
-	defer rows.Close()
-	var out []redeliverAuditRow
-	for rows.Next() {
-		var row redeliverAuditRow
-		if err := rows.Scan(&row.ID, &row.UserID, &row.Cluster, &row.Instance, &row.CredentialID,
-			&row.Action, &row.Status, &row.Error, &row.CommandSummary, &row.Tail); err != nil {
-			t.Fatalf("scan redelivery audit row: %v", err)
-		}
-		out = append(out, row)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("iterate redelivery audit rows: %v", err)
+	out := make([]redeliverAuditRow, 0, len(events))
+	for i := len(events) - 1; i >= 0; i-- {
+		ev := events[i]
+		out = append(out, redeliverAuditRow{
+			ID:             ev.ID,
+			UserID:         ev.UserID,
+			Cluster:        ev.Cluster,
+			Instance:       ev.Instance,
+			CredentialID:   ev.CredentialID,
+			Action:         string(ev.Action),
+			Status:         ev.Status,
+			Error:          ev.Error,
+			CommandSummary: ev.CommandSummary,
+			Tail:           ev.Tail,
+		})
 	}
 	return out
 }

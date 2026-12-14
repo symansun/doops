@@ -21,42 +21,13 @@ type agentResourceSyncStore interface {
 	ReadTargetManifest(ctx context.Context, cluster, instance string) (targetManifestStatus, error)
 }
 
-type sqlAgentResourceSyncStore struct {
-	s *GatewayStore
-}
-
 func resolveAgentResourceSyncStore(h *GatewayHub) agentResourceSyncStore {
 	rt := hubRuntimeStore(h)
 	if rs, ok := rt.(agentResourceSyncStore); ok {
 		return rs
 	}
-	if h != nil && h.store != nil {
-		return sqlAgentResourceSyncStore{s: h.store}
-	}
-	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
-		return sqlAgentResourceSyncStore{s: sqlStore}
-	}
+
 	return nil
-}
-
-func (r sqlAgentResourceSyncStore) AgentResourceSyncReady(ctx context.Context) bool {
-	return r.s != nil && r.s.agentResourceSyncReady(ctx)
-}
-
-func (r sqlAgentResourceSyncStore) ReconcileAgentResources(ctx context.Context, agent *GatewayAgent, snapshot *agentResourceSnapshot, digest string) (targetManifestStatus, error) {
-	return r.s.reconcileAgentResources(ctx, agent, snapshot, digest)
-}
-
-func (r sqlAgentResourceSyncStore) SaveAgentResourceApplied(ctx context.Context, agent *GatewayAgent, revision uint64) error {
-	return r.s.saveAgentResourceApplied(ctx, agent, revision)
-}
-
-func (r sqlAgentResourceSyncStore) RegisterObservedResource(ctx context.Context, auth TokenAuth, cluster, instance, ref string) error {
-	return r.s.registerObservedResource(ctx, auth, cluster, instance, ref)
-}
-
-func (r sqlAgentResourceSyncStore) ReadTargetManifest(ctx context.Context, cluster, instance string) (targetManifestStatus, error) {
-	return r.s.readTargetManifest(ctx, cluster, instance)
 }
 
 type gatewayAgentResourceSync struct {

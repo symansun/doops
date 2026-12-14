@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/user/doops/agent/api"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func monitorEngineFixture(t *testing.T) *executionLifecycleFixture {
@@ -34,8 +35,14 @@ func TestMonitorEngineScheduledSkillRun(t *testing.T) {
 	t.Setenv("DOOPS_AGENT_SKILLS_ROOT", t.TempDir())
 
 	inventoryTestAgent(t, f, "local")
-	if _, err := f.store.db.Exec("INSERT INTO agent_status(cluster,instance,status,updated_at,last_seen) VALUES('dev','offline-node','offline',?,?)",
-		formatTime(time.Now().UTC()), formatTime(time.Now().UTC())); err != nil {
+	now := time.Now().UTC()
+	if _, err := f.store.Collection("targets").InsertOne(context.Background(), buildMongoAgentStatusDoc(AgentStatus{
+		Cluster:   "dev",
+		Instance:  "offline-node",
+		Status:    "offline",
+		LastSeen:  now,
+		UpdatedAt: now,
+	}, now)); err != nil {
 		t.Fatal(err)
 	}
 	operator := f.user(t, "mon-op", ScopeGrant{Cluster: "dev", Instance: "local"})
@@ -60,7 +67,11 @@ func TestMonitorEngineScheduledSkillRun(t *testing.T) {
 	}
 
 	pastMs := time.Now().Add(-time.Minute).UnixMilli()
-	if _, err := f.store.db.Exec("UPDATE monitor_schedules SET next_run_at_ms=? WHERE id=?", pastMs, schedID); err != nil {
+	if _, err := f.store.Collection("runs").UpdateOne(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "monitor_schedule"}, {Key: "schedule.id", Value: schedID}},
+		bson.D{{Key: "$set", Value: bson.D{{Key: "schedule.next_run_at_ms", Value: pastMs}}}},
+	); err != nil {
 		t.Fatal(err)
 	}
 	runs := f.hub.RunDueMonitorSchedules(context.Background(), time.Now().UTC())
@@ -176,12 +187,15 @@ func TestPersistMonitorRunResultsAfterExecutionIgnoresCanceledExecutionContext(t
 	if _, err := persistMonitorRunResultsAfterExecution(ctx, f.store, run, nil, nil, nil); err != nil {
 		t.Fatalf("persist with canceled execution context: %v", err)
 	}
-	var status string
-	if err := f.store.db.QueryRow("SELECT status FROM monitor_runs WHERE id=?", run.ID).Scan(&status); err != nil {
+	var runDoc mongoRunsAggregateDoc
+	if err := f.store.Collection("runs").FindOne(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "monitor_run"}, {Key: "run.id", Value: run.ID}},
+	).Decode(&runDoc); err != nil {
 		t.Fatal(err)
 	}
-	if status != "failed" {
-		t.Fatalf("persisted status = %q, want failed", status)
+	if runDoc.Run.Status != "failed" {
+		t.Fatalf("persisted status = %q, want failed", runDoc.Run.Status)
 	}
 }
 
@@ -253,10 +267,31 @@ func TestMonitorRunLegacyStrategiesRecordReadOnly(t *testing.T) {
 
 	ctx := context.Background()
 	nowMs := time.Now().UTC().UnixMilli()
-	if _, err := f.store.db.Exec(`INSERT INTO monitor_schedules(id,name,description,enabled,scope_mode,targets_json,tags_json,`+
-		`strategies_json,skills_json,prompt,command,thresholds_json,interval_seconds,next_run_at_ms,created_by,created_at,updated_at)`+
-		`VALUES('sched_legacy','legacy','',0,'targets','[{"cluster":"dev","instance":"local"}]','[]',`+
-		`'["vm_host"]','[]','','','{}',300,0,'system',?,?)`, formatTime(time.Now().UTC()), formatTime(time.Now().UTC())); err != nil {
+	stamp := formatTime(time.Now().UTC())
+	if _, err := f.store.Collection("runs").InsertOne(ctx, bson.D{
+		{Key: "kind", Value: "monitor_schedule"},
+		{Key: "status", Value: "disabled"},
+		{Key: "updated_at", Value: stamp},
+		{Key: "schedule", Value: bson.D{
+			{Key: "id", Value: "sched_legacy"},
+			{Key: "name", Value: "legacy"},
+			{Key: "description", Value: ""},
+			{Key: "enabled", Value: false},
+			{Key: "scope_mode", Value: "targets"},
+			{Key: "targets", Value: []monitorTargetRef{{Cluster: "dev", Instance: "local"}}},
+			{Key: "tags", Value: []string{}},
+			{Key: "strategies_json", Value: `["vm_host"]`},
+			{Key: "skills", Value: []string{}},
+			{Key: "prompt", Value: ""},
+			{Key: "command", Value: ""},
+			{Key: "thresholds", Value: api.MonitorInspectThresholds{}},
+			{Key: "interval_seconds", Value: 300},
+			{Key: "next_run_at_ms", Value: int64(0)},
+			{Key: "created_by", Value: "system"},
+			{Key: "created_at", Value: stamp},
+			{Key: "updated_at", Value: stamp},
+		}},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	run := monitorRunRecord{
@@ -319,11 +354,31 @@ func TestMonitorScheduleLegacyStrategiesColumnStillLoads(t *testing.T) {
 	f := monitorEngineFixture(t)
 	ctx := context.Background()
 	stamp := formatTime(time.Now().UTC())
-	// Old shape: strategies_json carries the pre-SF-09 native strategy list.
-	if _, err := f.store.db.Exec(`INSERT INTO monitor_schedules(id,name,description,enabled,scope_mode,targets_json,tags_json,`+
-		`strategies_json,skills_json,prompt,command,thresholds_json,interval_seconds,next_run_at_ms,created_by,created_at,updated_at)`+
-		`VALUES('sched_m02_legacy','legacy','',0,'all_online','[]','[]',`+
-		`'["vm_host","k8s_cluster"]','["inspect-host"]','','','{}',300,0,'system',?,?)`, stamp, stamp); err != nil {
+	// Old shape: legacy document carries the pre-SF-09 native strategy list.
+	if _, err := f.store.Collection("runs").InsertOne(ctx, bson.D{
+		{Key: "kind", Value: "monitor_schedule"},
+		{Key: "status", Value: "disabled"},
+		{Key: "updated_at", Value: stamp},
+		{Key: "schedule", Value: bson.D{
+			{Key: "id", Value: "sched_m02_legacy"},
+			{Key: "name", Value: "legacy"},
+			{Key: "description", Value: ""},
+			{Key: "enabled", Value: false},
+			{Key: "scope_mode", Value: "all_online"},
+			{Key: "targets", Value: []monitorTargetRef{}},
+			{Key: "tags", Value: []string{}},
+			{Key: "strategies_json", Value: `["vm_host","k8s_cluster"]`},
+			{Key: "skills", Value: []string{"inspect-host"}},
+			{Key: "prompt", Value: ""},
+			{Key: "command", Value: ""},
+			{Key: "thresholds", Value: api.MonitorInspectThresholds{}},
+			{Key: "interval_seconds", Value: 300},
+			{Key: "next_run_at_ms", Value: int64(0)},
+			{Key: "created_by", Value: "system"},
+			{Key: "created_at", Value: stamp},
+			{Key: "updated_at", Value: stamp},
+		}},
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -362,18 +417,21 @@ func TestMonitorScheduleLegacyStrategiesColumnStillLoads(t *testing.T) {
 		}
 	}
 
-	// The UPDATE no longer writes strategies_json: the retired value survives.
+	// Updating the legacy document replaces it cleanly without exposing retired strategies.
 	legacy.Enabled = true
 	legacy.NextRunAtMs = time.Now().UTC().Add(-time.Minute).UnixMilli()
 	if _, err := f.store.SaveMonitorSchedule(ctx, legacy, true); err != nil {
 		t.Fatalf("updating the legacy row failed: %v", err)
 	}
-	var kept string
-	if err := f.store.db.QueryRow(`SELECT strategies_json FROM monitor_schedules WHERE id=?`, "sched_m02_legacy").Scan(&kept); err != nil {
-		t.Fatalf("cannot read back the retired column: %v", err)
+	var updatedRaw bson.M
+	if err := f.store.Collection("runs").FindOne(
+		ctx,
+		bson.D{{Key: "kind", Value: "monitor_schedule"}, {Key: "schedule.id", Value: "sched_m02_legacy"}},
+	).Decode(&updatedRaw); err != nil {
+		t.Fatalf("cannot read back updated schedule doc: %v", err)
 	}
-	if kept != `["vm_host","k8s_cluster"]` {
-		t.Fatalf("UPDATE rewrote the retired column: %q", kept)
+	if schedMap, _ := updatedRaw["schedule"].(bson.M); schedMap["strategies_json"] != nil {
+		t.Fatalf("updated MongoDB schedule document unexpectedly retained retired strategies_json: %v", schedMap["strategies_json"])
 	}
 
 	// The due-claim SELECT is the third read site: it must load the legacy row.

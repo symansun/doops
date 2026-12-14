@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,10 +15,7 @@ import (
 
 func TestAdminWebhookDeliveriesHTTPContractSnakeCase(t *testing.T) {
 	t.Setenv(secretKeyEnv, "test-webhook-http-contract-key")
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	adminUser, err := store.CreateUser("wh-admin")

@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/user/doops/agent/api"
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -164,9 +166,13 @@ func TestMonitorSSHMachinesLiveOnDemandScheduledIsolationAndRedaction(t *testing
 		}
 	}
 
-	// Verify zero uncleaned RuntimeEnvOnly materialization rows after concurrent run.
-	var uncleaned int
-	if err := f.store.readDB().QueryRow(`SELECT COUNT(1) FROM credential_materializations WHERE credential_id=? AND status<>'cleaned'`, cred.ID).Scan(&uncleaned); err != nil || uncleaned != 0 {
+	// Verify zero uncleaned RuntimeEnvOnly materialization documents after concurrent run.
+	uncleaned, err := f.store.Collection("credentials").CountDocuments(context.Background(), bson.D{
+		{Key: "kind", Value: "credential_materialization"},
+		{Key: "materialization.credential_id", Value: cred.ID},
+		{Key: "materialization.status", Value: bson.D{{Key: "$ne", Value: "cleaned"}}},
+	})
+	if err != nil || uncleaned != 0 {
 		t.Fatalf("expected 0 uncleaned materializations, got %d (err=%v)", uncleaned, err)
 	}
 
@@ -255,7 +261,12 @@ func TestMonitorSSHMachinesLiveOnDemandScheduledIsolationAndRedaction(t *testing
 
 	// Trigger due scheduled execution.
 	now := time.Now().UTC()
-	if _, err := f.store.db.Exec(`UPDATE monitor_schedules SET next_run_at_ms=? WHERE id=?`, now.Add(-time.Second).UnixMilli(), schedResp.Schedule.ID); err != nil {
+	if _, err := f.store.Collection("runs").UpdateOne(context.Background(), bson.D{
+		{Key: "kind", Value: "monitor_schedule"},
+		{Key: "schedule.id", Value: schedResp.Schedule.ID},
+	}, bson.D{{Key: "$set", Value: bson.D{
+		{Key: "schedule.next_run_at_ms", Value: now.Add(-time.Second).UnixMilli()},
+	}}}); err != nil {
 		t.Fatalf("mark schedule due: %v", err)
 	}
 	dueRuns := f.hub.RunDueMonitorSchedules(context.Background(), now)
@@ -263,17 +274,33 @@ func TestMonitorSSHMachinesLiveOnDemandScheduledIsolationAndRedaction(t *testing
 		t.Fatalf("unexpected scheduled ssh_machines runs: %+v", dueRuns)
 	}
 
-	// Delete schedule and verify cascade cleanup of monitor_schedule_machines.
+	// Delete schedule and verify the schedule (with embedded machine_ids) is removed.
 	httpCall(adminTok.Plaintext, "POST", "/v1/monitor/schedules", fmt.Sprintf(`{"action":"delete","id":%q}`, schedResp.Schedule.ID), 200)
-	var leftover int
-	if err := f.store.readDB().QueryRow(`SELECT COUNT(1) FROM monitor_schedule_machines WHERE schedule_id=?`, schedResp.Schedule.ID).Scan(&leftover); err != nil || leftover != 0 {
-		t.Fatalf("expected 0 leftover monitor_schedule_machines rows after delete, got %d (err=%v)", leftover, err)
+	leftover, err := f.store.Collection("runs").CountDocuments(context.Background(), bson.D{
+		{Key: "kind", Value: "monitor_schedule"},
+		{Key: "schedule.id", Value: schedResp.Schedule.ID},
+	})
+	if err != nil || leftover != 0 {
+		t.Fatalf("expected 0 leftover schedule docs after delete, got %d (err=%v)", leftover, err)
 	}
 
 	// Audit + run items must never contain the canary password.
-	var leakAudit, leakItems int
-	_ = f.store.readDB().QueryRow(`SELECT COUNT(1) FROM audit_events WHERE command_summary LIKE ? OR tail LIKE ?`, "%"+canaryPass+"%", "%"+canaryPass+"%").Scan(&leakAudit)
-	_ = f.store.readDB().QueryRow(`SELECT COUNT(1) FROM monitor_run_items WHERE evidence_json LIKE ? OR raw_output LIKE ? OR artifact_markdown LIKE ?`, "%"+canaryPass+"%", "%"+canaryPass+"%", "%"+canaryPass+"%").Scan(&leakItems)
+	canaryRegex := bson.D{{Key: "$regex", Value: regexp.QuoteMeta(canaryPass)}}
+	leakAudit, _ := f.store.Collection("audit_events").CountDocuments(context.Background(), bson.D{
+		{Key: "kind", Value: "audit_event"},
+		{Key: "$or", Value: bson.A{
+			bson.D{{Key: "audit.command_summary", Value: canaryRegex}},
+			bson.D{{Key: "audit.tail", Value: canaryRegex}},
+		}},
+	})
+	leakItems, _ := f.store.Collection("runs").CountDocuments(context.Background(), bson.D{
+		{Key: "kind", Value: "monitor_run_item"},
+		{Key: "$or", Value: bson.A{
+			bson.D{{Key: "item.evidence_json", Value: canaryRegex}},
+			bson.D{{Key: "item.raw_output", Value: canaryRegex}},
+			bson.D{{Key: "item.artifact_markdown", Value: canaryRegex}},
+		}},
+	})
 	if leakAudit != 0 || leakItems != 0 {
 		t.Fatalf("canary password leaked into persistence: audit=%d items=%d", leakAudit, leakItems)
 	}
@@ -283,12 +310,50 @@ func TestMonitorSSHMachineHardwareSpecBackfill(t *testing.T) {
 	f, _, _ := setupSSHConvergedFixture(t)
 	ctx := context.Background()
 
-	// Seed two machines: m-empty has NULL hardware specs; m-preset has operator-entered cpu_count=16.
-	if _, err := f.store.db.Exec(
-		`INSERT INTO inventory_machines(asset_id,name,kind,address,cpu_count,memory_gib,disk_gib,cluster,instance,active) VALUES
-		('m-empty','App Empty','vm','10.10.0.1',NULL,NULL,NULL,'dev','local',1),
-		('m-preset','App Preset','vm','10.10.0.2',16,NULL,500,'dev','local',1)`,
-	); err != nil {
+	// Seed two machines: m-empty has nil hardware specs; m-preset has operator-entered cpu_count=16 and disk_gib=500.
+	nowText := formatTime(time.Now().UTC())
+	presetCPU := int64(16)
+	presetDisk := float64(500)
+	if _, err := f.store.Collection("assets").InsertMany(ctx, []any{
+		mongoInventoryMachineDoc{
+			ID:        "inventory_machine:m-empty",
+			Kind:      "inventory_machine",
+			Status:    "active",
+			UpdatedAt: nowText,
+			Target:    mongoResourceCatalogTarget{Cluster: "dev", Instance: "local"},
+			Machine: mongoMachineAssetRecord{
+				AssetID:   "m-empty",
+				Name:      "App Empty",
+				Kind:      "vm",
+				Address:   "10.10.0.1",
+				Cluster:   "dev",
+				Instance:  "local",
+				CreatedAt: nowText,
+				Active:    true,
+				Tags:      []string{},
+			},
+		},
+		mongoInventoryMachineDoc{
+			ID:        "inventory_machine:m-preset",
+			Kind:      "inventory_machine",
+			Status:    "active",
+			UpdatedAt: nowText,
+			Target:    mongoResourceCatalogTarget{Cluster: "dev", Instance: "local"},
+			Machine: mongoMachineAssetRecord{
+				AssetID:   "m-preset",
+				Name:      "App Preset",
+				Kind:      "vm",
+				Address:   "10.10.0.2",
+				CPUCount:  &presetCPU,
+				DiskGiB:   &presetDisk,
+				Cluster:   "dev",
+				Instance:  "local",
+				CreatedAt: nowText,
+				Active:    true,
+				Tags:      []string{},
+			},
+		},
+	}); err != nil {
 		t.Fatalf("seed machines: %v", err)
 	}
 
@@ -336,7 +401,7 @@ func TestMonitorSSHMachineHardwareSpecBackfill(t *testing.T) {
 		t.Fatalf("unexpected extracted spec patch: %+v", patches[0])
 	}
 
-	filled, err := (sqlMachineInventoryStore{s: f.store}).BackfillMachineHardwareSpecs(ctx, patches)
+	filled, err := backfillMongoMachineHardwareSpecs(ctx, f.store.MongoGatewayStore, patches)
 	if err != nil {
 		t.Fatalf("backfill failed: %v", err)
 	}
@@ -344,23 +409,31 @@ func TestMonitorSSHMachineHardwareSpecBackfill(t *testing.T) {
 		t.Fatalf("expected 2 updated machines, got %d", filled)
 	}
 
-	var cpu1 int64
-	var mem1, disk1 float64
-	if err := f.store.readDB().QueryRow(`SELECT cpu_count,memory_gib,disk_gib FROM inventory_machines WHERE asset_id='m-empty'`).Scan(&cpu1, &mem1, &disk1); err != nil {
+	var emptyDoc mongoInventoryMachineDoc
+	if err := f.store.Collection("assets").FindOne(ctx, bson.D{
+		{Key: "kind", Value: "inventory_machine"},
+		{Key: "machine.asset_id", Value: "m-empty"},
+	}).Decode(&emptyDoc); err != nil {
 		t.Fatalf("read m-empty: %v", err)
 	}
-	if cpu1 != 8 || mem1 != 32 || disk1 != 200 {
-		t.Fatalf("m-empty expected 8/32/200, got %d/%.1f/%.1f", cpu1, mem1, disk1)
+	if emptyDoc.Machine.CPUCount == nil || *emptyDoc.Machine.CPUCount != 8 ||
+		emptyDoc.Machine.MemoryGiB == nil || *emptyDoc.Machine.MemoryGiB != 32 ||
+		emptyDoc.Machine.DiskGiB == nil || *emptyDoc.Machine.DiskGiB != 200 {
+		t.Fatalf("m-empty expected 8/32/200, got %+v", emptyDoc.Machine)
 	}
 
 	// Operator-entered cpu_count=16 and disk_gib=500 must be preserved; only missing memory_gib=32 is filled.
-	var cpu2 int64
-	var mem2, disk2 float64
-	if err := f.store.readDB().QueryRow(`SELECT cpu_count,memory_gib,disk_gib FROM inventory_machines WHERE asset_id='m-preset'`).Scan(&cpu2, &mem2, &disk2); err != nil {
+	var presetDoc mongoInventoryMachineDoc
+	if err := f.store.Collection("assets").FindOne(ctx, bson.D{
+		{Key: "kind", Value: "inventory_machine"},
+		{Key: "machine.asset_id", Value: "m-preset"},
+	}).Decode(&presetDoc); err != nil {
 		t.Fatalf("read m-preset: %v", err)
 	}
-	if cpu2 != 16 || mem2 != 32 || disk2 != 500 {
-		t.Fatalf("m-preset must preserve existing specs (16/32/500), got %d/%.1f/%.1f", cpu2, mem2, disk2)
+	if presetDoc.Machine.CPUCount == nil || *presetDoc.Machine.CPUCount != 16 ||
+		presetDoc.Machine.MemoryGiB == nil || *presetDoc.Machine.MemoryGiB != 32 ||
+		presetDoc.Machine.DiskGiB == nil || *presetDoc.Machine.DiskGiB != 500 {
+		t.Fatalf("m-preset must preserve existing specs (16/32/500), got %+v", presetDoc.Machine)
 	}
 }
 

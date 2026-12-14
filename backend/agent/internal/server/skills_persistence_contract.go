@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"strings"
 )
 
 // skillsPersistence is the domain boundary used by Skills, MCP servers,
@@ -51,17 +50,3 @@ type skillsPersistence interface {
 	CredentialGrantUsable(string, string) error
 	ResolveCredentialPayload(string, string) (json.RawMessage, error)
 }
-
-func (s *GatewayStore) LookupUserNameByID(ctx context.Context, userID string) (string, bool) {
-	if s == nil || s.readDB() == nil || strings.TrimSpace(userID) == "" {
-		return "", false
-	}
-	var dbUserName string
-	if s.readDB().QueryRowContext(ctx, `SELECT name FROM users WHERE id=?`, userID).Scan(&dbUserName) != nil {
-		return "", false
-	}
-	trimmed := strings.TrimSpace(dbUserName)
-	return trimmed, trimmed != ""
-}
-
-var _ skillsPersistence = (*GatewayStore)(nil)

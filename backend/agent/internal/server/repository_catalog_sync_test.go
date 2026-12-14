@@ -81,10 +81,7 @@ func TestExternalPluginCNBInstallAndSyncLifecycle(t *testing.T) {
 	}
 
 	target := monitorTargetRef{Cluster: "zheyin", Instance: "admin"}
-	if _, err := store.db.ExecContext(ctx,
-		`INSERT INTO agent_status(cluster,instance,status,updated_at) VALUES(?,?,?,?)`,
-		target.Cluster, target.Instance, "online", time.Now().UTC().Format(time.RFC3339),
-	); err != nil {
+	if err := store.MarkAgentOnline(AgentStatus{Cluster: target.Cluster, Instance: target.Instance}); err != nil {
 		t.Fatalf("seed agent_status: %v", err)
 	}
 
@@ -135,11 +132,10 @@ func TestExternalPluginCNBInstallAndSyncLifecycle(t *testing.T) {
 
 	// 7. Sync engine: first sync, idempotent repeat, rename via external_id,
 	//    manual field protection, archived status sync, dry-run, and no-delete.
-	var adminUserID string
-	if err := store.db.QueryRowContext(ctx, `SELECT id FROM users WHERE is_admin=1 LIMIT 1`).Scan(&adminUserID); err != nil {
-		t.Fatalf("query admin user id: %v", err)
+	adminAuth, err := store.VerifyUserToken(adminTok)
+	if err != nil {
+		t.Fatalf("verify admin token: %v", err)
 	}
-	adminAuth := TokenAuth{UserID: adminUserID}
 
 	catalogStore := resolveResourceCatalogStore(hub)
 	initialPayload := &RepositorySyncPayload{

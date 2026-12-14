@@ -281,7 +281,7 @@ ui:
 	}
 
 	// Manual disk edit is visible through an explicit Skill detail read.
-	manifestPath := filepath.Join(store.dbDir, "skills", "custom-disk-check", "plugin.yaml")
+	manifestPath := filepath.Join(store.skillStorageRoot(), "custom-disk-check", "plugin.yaml")
 	updatedYAML := strings.Replace(validYAML, "磁盘自检插件", "磁盘热更新名", 1)
 	if err := os.WriteFile(manifestPath, []byte(updatedYAML), 0600); err != nil {
 		t.Fatalf("rewrite disk plugin.yaml: %v", err)
@@ -363,9 +363,15 @@ func TestPluginRunInputsValidationAndCredentialRefFailClosed(t *testing.T) {
 	ctx := context.Background()
 
 	// Locate created users.
-	var adminID, userID string
-	_ = store.readDB().QueryRow(`SELECT id FROM users WHERE name='admin-plg'`).Scan(&adminID)
-	_ = store.readDB().QueryRow(`SELECT id FROM users WHERE name='ops-plg'`).Scan(&userID)
+	adminUser, err := store.FindUserByName("admin-plg")
+	if err != nil {
+		t.Fatalf("find admin-plg: %v", err)
+	}
+	opsUser, err := store.FindUserByName("ops-plg")
+	if err != nil {
+		t.Fatalf("find ops-plg: %v", err)
+	}
+	adminID, userID := adminUser.ID, opsUser.ID
 
 	// Grant ops-plg access to prod/node-a ONLY (not prod/node-b).
 	if err := store.GrantUser(userID, ScopeGrant{Cluster: "prod", Instance: "node-a"}); err != nil {
@@ -604,18 +610,32 @@ func TestMonitorMetricsLatestAggregationAndAuthScoping(t *testing.T) {
 	store, _, mux, adminTok, userTok := newPluginTestServer(t)
 	ctx := context.Background()
 
-	var userID string
-	_ = store.readDB().QueryRow(`SELECT id FROM users WHERE name='ops-plg'`).Scan(&userID)
+	opsUser, err := store.FindUserByName("ops-plg")
+	if err != nil {
+		t.Fatalf("find ops-plg: %v", err)
+	}
+	userID := opsUser.ID
 	if err := store.GrantUser(userID, ScopeGrant{Cluster: "prod", Instance: "gpu-1"}); err != nil {
 		t.Fatalf("grant prod/gpu-1: %v", err)
 	}
 
 	now := time.Now().UnixMilli()
+	var seq int64
 	insertPoint := func(atMs int64, cluster, instance, skill, key, unit string, val float64, status string) {
-		_, err := store.db.ExecContext(ctx, `INSERT INTO inspection_metric_points(
-			collected_at_ms, run_id, schedule_id, cluster, instance, skill_slug, metric_key, metric_label, value, unit, status
-		) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, atMs, "run_x", "", cluster, instance, skill, key, key, val, unit, status)
-		if err != nil {
+		seq++
+		if _, err := store.Collection("observations").InsertOne(ctx, buildMongoInspectionMetricDoc(mongoInspectionMetricPointRecord{
+			Seq:           seq,
+			Skill:         skill,
+			Key:           key,
+			Label:         key,
+			Unit:          unit,
+			Cluster:       cluster,
+			Instance:      instance,
+			CollectedAtMs: atMs,
+			Value:         val,
+			Status:        status,
+			RunID:         "run_x",
+		}, time.Now().UTC())); err != nil {
 			t.Fatalf("insert metric point: %v", err)
 		}
 	}
@@ -752,16 +772,45 @@ func TestPluginL2PlusManifestValidationAndCatalogInjection(t *testing.T) {
 	if _, ok := catalogIdentity(catalogRow{Kind: "mail_domain", Details: map[string]string{"domain": "mail.example.com", "mx_host": "mx1.example.com", "dkim_selector": "default"}}); ok {
 		t.Fatal("Core catalogIdentity must reject decoupled legacy mail_domain kind")
 	}
-	_, err := store.db.ExecContext(ctx,
-		`INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision,websites_json) VALUES
-		('sys-web','Portal Systems','admin',1,1,'[{"name":"Portal","environment":"prod","scheme":"https","domain":"app.example.com","path":"/","cluster":"prod","instance":"node-1"},{"name":"Admin","environment":"prod","scheme":"https","domain":"admin.example.com","path":"/login","cluster":"prod","instance":"node-1"}]')`)
-	if err != nil {
+	nowText := formatTime(time.Now().UTC())
+	if _, err := store.Collection("assets").InsertOne(ctx, mongoBusinessSystemDoc{
+		ID:        "inventory_business_system:sys-web",
+		Kind:      "inventory_business_system",
+		Status:    "active",
+		UpdatedAt: nowText,
+		System: mongoBusinessSystemDetail{
+			AssetID:  "sys-web",
+			Name:     "Portal Systems",
+			Owner:    "admin",
+			Active:   true,
+			Revision: 1,
+			Websites: []inventoryBusinessWebsite{
+				{Name: "Portal", Environment: "prod", Scheme: "https", Domain: "app.example.com", Path: "/", Cluster: "prod", Instance: "node-1"},
+				{Name: "Admin", Environment: "prod", Scheme: "https", Domain: "admin.example.com", Path: "/login", Cluster: "prod", Instance: "node-1"},
+			},
+		},
+	}); err != nil {
 		t.Fatalf("seed business systems: %v", err)
 	}
-	_, err = store.db.ExecContext(ctx,
-		`INSERT INTO inventory_resource_catalog(id,kind,cluster,instance,created_by,name,environment,details,identity_key,revision) VALUES
-		('db-1','database','prod','node-1','admin','Orders DB','prod','{"engine":"PostgreSQL","host":"pg.internal","port":"5432","database":"orders"}','["PostgreSQL","pg.internal","5432","orders"]',1)`)
-	if err != nil {
+	if _, err := store.Collection("assets").InsertOne(ctx, mongoResourceCatalogDoc{
+		ID:        "inventory_resource_catalog:db-1",
+		Kind:      "inventory_resource_catalog",
+		Status:    "active",
+		UpdatedAt: nowText,
+		Target:    mongoResourceCatalogTarget{Cluster: "prod", Instance: "node-1"},
+		Catalog: mongoResourceCatalogRecord{
+			ID:          "db-1",
+			Kind:        "database",
+			Cluster:     "prod",
+			Instance:    "node-1",
+			CreatedBy:   "admin",
+			Name:        "Orders DB",
+			Environment: "prod",
+			DetailsJSON: `{"engine":"PostgreSQL","host":"pg.internal","port":"5432","database":"orders"}`,
+			IdentityKey: `["PostgreSQL","pg.internal","5432","orders"]`,
+			Revision:    1,
+		},
+	}); err != nil {
 		t.Fatalf("seed catalog: %v", err)
 	}
 	tgt := monitorTargetRef{Cluster: "prod", Instance: "node-1"}

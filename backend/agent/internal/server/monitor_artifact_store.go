@@ -1,8 +1,6 @@
 package server
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,12 +41,6 @@ type monitorArtifactContent struct {
 
 // monitorArtifactRoot returns <dbDir>/artifacts, or "" when filesystem storage
 // is disabled for this store.
-func (s *GatewayStore) monitorArtifactRoot() string {
-	if s == nil || s.dbDir == "" || s.dbDir == "." {
-		return ""
-	}
-	return filepath.Join(s.dbDir, "artifacts")
-}
 
 func monitorArtifactDate(atMs int64) string {
 	if atMs <= 0 {
@@ -124,97 +116,11 @@ func monitorArtifactContentEmpty(content monitorArtifactContent) bool {
 
 // writeMonitorArtifactFiles materializes one item directory atomically and
 // returns its artifacts-relative path, total byte count and sha256.
-func (s *GatewayStore) writeMonitorArtifactFiles(runID string, itemID int64, atMs int64, content monitorArtifactContent) (string, int64, string, error) {
-	root := s.monitorArtifactRoot()
-	if root == "" {
-		return "", 0, "", errMonitorArtifactStorageDisabled
-	}
-	if monitorArtifactContentEmpty(content) {
-		return "", 0, "", nil
-	}
-	relDir, err := monitorArtifactRelativeDir(runID, itemID, atMs)
-	if err != nil {
-		return "", 0, "", err
-	}
-	target := filepath.Join(root, filepath.FromSlash(relDir))
-	parent := filepath.Dir(target)
-	if err := os.MkdirAll(parent, 0700); err != nil {
-		return "", 0, "", err
-	}
-	tmpDir, err := os.MkdirTemp(parent, ".stage-item-*")
-	if err != nil {
-		return "", 0, "", err
-	}
-	defer os.RemoveAll(tmpDir)
 
-	digest := sha256.New()
-	var size int64
-	write := func(name, body string) error {
-		if body == "" {
-			return nil
-		}
-		fmt.Fprintf(digest, "%s\x00%d\x00", name, len(body))
-		digest.Write([]byte(body))
-		size += int64(len(body))
-		if len(body) <= monitorArtifactStorageChunkBytes {
-			return os.WriteFile(filepath.Join(tmpDir, name), []byte(body), 0600)
-		}
-		// Split oversized payloads into ordered shards instead of truncating.
-		for i, part := range splitUTF8Chunks(body, monitorArtifactStorageChunkBytes) {
-			if err := os.WriteFile(filepath.Join(tmpDir, monitorArtifactShardName(name, i)), []byte(part), 0600); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	if err := write(monitorArtifactMarkdownName, content.Markdown); err != nil {
-		return "", 0, "", err
-	}
-	if err := write(monitorArtifactJSONName, string(content.JSON)); err != nil {
-		return "", 0, "", err
-	}
-	if err := write(monitorArtifactRawName, content.Raw); err != nil {
-		return "", 0, "", err
-	}
-	if err := os.RemoveAll(target); err != nil {
-		return "", 0, "", err
-	}
-	if err := os.Rename(tmpDir, target); err != nil {
-		return "", 0, "", err
-	}
-	return relDir, size, hex.EncodeToString(digest.Sum(nil)), nil
-}
+// Split oversized payloads into ordered shards instead of truncating.
 
 // readMonitorArtifactFiles loads a file-backed artifact, returning false when
 // the directory has no readable payload (missing/deleted files).
-func (s *GatewayStore) readMonitorArtifactFiles(relDir string) (monitorArtifactContent, bool) {
-	var content monitorArtifactContent
-	root := s.monitorArtifactRoot()
-	if root == "" {
-		return content, false
-	}
-	clean, ok := cleanMonitorArtifactRelativeDir(relDir)
-	if !ok {
-		return content, false
-	}
-	dir := filepath.Join(root, filepath.FromSlash(clean))
-	found := false
-	if body, ok := readMonitorArtifactPayload(dir, monitorArtifactMarkdownName); ok {
-		content.Markdown = body
-		found = true
-	}
-	if body, ok := readMonitorArtifactPayload(dir, monitorArtifactJSONName); ok {
-		if compact, valid := compactValidJSON(body); valid {
-			content.JSON = compact
-			found = true
-		}
-	}
-	if body, ok := readMonitorArtifactPayload(dir, monitorArtifactRawName); ok {
-		content.Raw = body
-		found = true
-	}
-	return content, found
-}
 
 // monitorArtifactShardName returns the ordered shard filename for one payload.
 func monitorArtifactShardName(name string, index int) string {
@@ -245,15 +151,9 @@ func readMonitorArtifactPayload(dir, name string) (string, bool) {
 
 // removeMonitorArtifactDir deletes one item directory plus its now-empty run
 // and date parents.
-func (s *GatewayStore) removeMonitorArtifactDir(relDir string) {
-	_ = s.removeMonitorArtifactDirErr(relDir)
-}
 
 // removeMonitorArtifactDirErr is the retention path: it reports why a payload
 // directory survived so the scan can log it instead of failing silently.
-func (s *GatewayStore) removeMonitorArtifactDirErr(relDir string) error {
-	return removeMonitorArtifactDirAtRootErr(s.monitorArtifactRoot(), relDir)
-}
 
 func removeMonitorArtifactDirAtRootErr(root, relDir string) error {
 	if root == "" {

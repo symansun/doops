@@ -11,80 +11,127 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestResourceProjectionAcrossEngines(t *testing.T) {
-	t.Run("SQLite", func(t *testing.T) {
-		t.Setenv("DOOPS_GATEWAY_STORE", "sqlite")
-		store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, migration := range []string{"machine_inventory", "agent_resource_sync", "cluster_inventory", "machine_diagnostics", "business_inventory", "asset_catalog", "agent_asset_scope"} {
-			ddl, err := os.ReadFile("../../../docs/migrations/" + migration + ".sql")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := store.db.Exec(string(ddl)); err != nil {
-				t.Fatal(err)
-			}
-		}
+	t.Run("MongoDB", func(t *testing.T) {
+		store := openTestGatewayStore(t)
 		defer store.Close()
 		t.Run("ledger", func(t *testing.T) { checkResourceProjection(t, store) })
 		t.Run("credential_names", func(t *testing.T) { checkProjectionCredentialNames(t, store) })
 	})
 }
 
-func checkResourceProjection(t *testing.T, store *GatewayStore) {
+func checkResourceProjection(t *testing.T, store *testMongoStore) {
 	t.Helper()
-	exec := func(query string, args ...any) {
-		t.Helper()
-		if _, err := store.db.Exec(query, args...); err != nil {
-			t.Fatalf("%s: %v", query, err)
-		}
-	}
+	ctx := context.Background()
 	user, token := createCredentialHTTPUser(t, store, "projection-operator", true)
 	mux := http.NewServeMux()
 	NewGatewayHub(store, GatewayHubOptions{}).RegisterRoutes(mux)
 	fingerprint := strings.Repeat("a", 64)
-	exec(`INSERT INTO inventory_machines(asset_id,name,kind,address,cluster,instance) VALUES ('native','native host','vm','','ops','left'),('assigned','assigned VM','vm','','ops','right')`)
-	exec(`INSERT INTO machine_diagnostic_bindings(asset_id,cluster,instance,host_sha256) VALUES ('native','ops','left',?)`, fingerprint)
-	exec(`INSERT INTO inventory_agent_assets(cluster,instance,kind,asset_id) VALUES ('ops','left','machine','assigned')`)
-	exec(`INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision) VALUES ('orders','Orders','ops',1,1),('other','Other','ops',1,1)`)
-	for _, ns := range []string{"a", "b"} {
-		exec(`INSERT INTO inventory_business_deployments(asset_id,cluster,instance,namespace,application,database_name,verified_at,verified_by) VALUES ('orders','ops','left',?,'web','','now','operator')`, ns)
-	}
-	exec(`INSERT INTO inventory_business_deployments(asset_id,cluster,instance,namespace,application,database_name,verified_at,verified_by) VALUES ('other','ops','right','a','web','','now','operator')`)
-	exec(`INSERT INTO cluster_inventory_sources(cluster,instance,asset_id,name,kube_system_uid,verified_at,verified_by,scope) VALUES ('ops','left','k8s','Kubernetes','uid-a','now','operator','list_namespaces')`)
 	const canary = "RES01-CANARY-PRIVATE"
 	webSite := inventoryBusinessWebsite{Name: "Label web-id", Environment: "test", Scheme: "https", Domain: "Portal.Example.Org", Path: "/", Cluster: "ops", Instance: "left"}
 	diffSite := inventoryBusinessWebsite{Name: "Label new-site", Environment: "test", Scheme: "https", Domain: "different.example.org", Path: "/", Cluster: "ops", Instance: "left"}
 	otherSite := inventoryBusinessWebsite{Name: "Other Portal", Environment: "test", Scheme: "http", Domain: "portal.example.org", Path: "/", Cluster: "ops", Instance: "right"}
-	ordersWebsitesJSON := encodeBusinessWebsitesJSON([]inventoryBusinessWebsite{webSite, diffSite})
-	otherWebsitesJSON := encodeBusinessWebsitesJSON([]inventoryBusinessWebsite{otherSite})
-	exec(`UPDATE inventory_business_systems SET websites_json=? WHERE asset_id='orders'`, ordersWebsitesJSON)
-	exec(`UPDATE inventory_business_systems SET websites_json=? WHERE asset_id='other'`, otherWebsitesJSON)
 	webSiteRef := "site/" + businessSiteManifestID("orders", webSite)
 	diffSiteRef := "site/" + businessSiteManifestID("orders", diffSite)
 	otherSiteRef := "site/" + businessSiteManifestID("other", otherSite)
-	catalog := func(instance, id, kind, details string) {
-		exec(`INSERT INTO inventory_resource_catalog(id,kind,cluster,instance,created_by,name,environment,details,identity_key,revision) VALUES (?,?,'ops',?,?,?,'test',?,?,1)`, id, kind, instance, user.ID, "Label "+id, details, id)
+	now := formatTime(time.Now().UTC())
+	assets := store.Collection("assets")
+	credsColl := store.Collection("credentials")
+	if _, err := assets.InsertMany(ctx, []any{
+		mongoInventoryMachineDoc{
+			ID: "inventory_machine:native", Kind: "inventory_machine", Status: "active", UpdatedAt: now,
+			Target:  mongoResourceCatalogTarget{Cluster: "ops", Instance: "left"},
+			Machine: mongoMachineAssetRecord{AssetID: "native", Name: "native host", Kind: "vm", Cluster: "ops", Instance: "left", Active: true, Revision: 1, Tags: []string{}},
+		},
+		mongoInventoryMachineDoc{
+			ID: "inventory_machine:assigned", Kind: "inventory_machine", Status: "active", UpdatedAt: now,
+			Target:  mongoResourceCatalogTarget{Cluster: "ops", Instance: "right"},
+			Machine: mongoMachineAssetRecord{AssetID: "assigned", Name: "assigned VM", Kind: "vm", Cluster: "ops", Instance: "right", Active: true, Revision: 1, Tags: []string{}},
+		},
+		mongoMachineDiagnosticBindingDoc{
+			ID: "machine_diagnostic_binding:native:ops/left", Kind: "machine_diagnostic_binding", UpdatedAt: now,
+			Target:  mongoResourceCatalogTarget{Cluster: "ops", Instance: "left"},
+			Binding: mongoMachineDiagnosticBindingRecord{AssetID: "native", Cluster: "ops", Instance: "left", HostSHA256: fingerprint},
+		},
+		bson.D{
+			{Key: "kind", Value: "inventory_agent_asset"},
+			{Key: "updated_at", Value: now},
+			{Key: "target", Value: mongoResourceCatalogTarget{Cluster: "ops", Instance: "left"}},
+			{Key: "asset", Value: mongoInventoryAssetLinkRecord{Cluster: "ops", Instance: "left", Kind: "machine", AssetID: "assigned"}},
+		},
+		mongoBusinessSystemDoc{
+			ID: "inventory_business_system:orders", Kind: "inventory_business_system", Status: "active", UpdatedAt: now,
+			System: mongoBusinessSystemDetail{AssetID: "orders", Name: "Orders", Owner: "ops", Active: true, Revision: 1, Websites: []inventoryBusinessWebsite{webSite, diffSite}},
+		},
+		mongoBusinessSystemDoc{
+			ID: "inventory_business_system:other", Kind: "inventory_business_system", Status: "active", UpdatedAt: now,
+			System: mongoBusinessSystemDetail{AssetID: "other", Name: "Other", Owner: "ops", Active: true, Revision: 1, Websites: []inventoryBusinessWebsite{otherSite}},
+		},
+		mongoBusinessDeploymentDoc{
+			ID: "inventory_business_deployment:orders:ops/left:a:web:", Kind: "inventory_business_deployment", Status: "verified", UpdatedAt: now,
+			Target:     mongoResourceCatalogTarget{Cluster: "ops", Instance: "left"},
+			Deployment: mongoBusinessDeploymentDetail{AssetID: "orders", Cluster: "ops", Instance: "left", Namespace: "a", Application: "web", VerifiedAt: "now", VerifiedBy: "operator"},
+		},
+		mongoBusinessDeploymentDoc{
+			ID: "inventory_business_deployment:orders:ops/left:b:web:", Kind: "inventory_business_deployment", Status: "verified", UpdatedAt: now,
+			Target:     mongoResourceCatalogTarget{Cluster: "ops", Instance: "left"},
+			Deployment: mongoBusinessDeploymentDetail{AssetID: "orders", Cluster: "ops", Instance: "left", Namespace: "b", Application: "web", VerifiedAt: "now", VerifiedBy: "operator"},
+		},
+		mongoBusinessDeploymentDoc{
+			ID: "inventory_business_deployment:other:ops/right:a:web:", Kind: "inventory_business_deployment", Status: "verified", UpdatedAt: now,
+			Target:     mongoResourceCatalogTarget{Cluster: "ops", Instance: "right"},
+			Deployment: mongoBusinessDeploymentDetail{AssetID: "other", Cluster: "ops", Instance: "right", Namespace: "a", Application: "web", VerifiedAt: "now", VerifiedBy: "operator"},
+		},
+		mongoClusterSourceDoc{
+			ID: "cluster_inventory_source:ops/left", Kind: "cluster_inventory_source", Status: "verified", UpdatedAt: now,
+			Target: mongoResourceCatalogTarget{Cluster: "ops", Instance: "left"},
+			Source: mongoClusterInventorySourceRecord{Cluster: "ops", Instance: "left", AssetID: "k8s", Name: "Kubernetes", KubeSystemUID: "uid-a", VerifiedAt: "now", VerifiedBy: "operator", Scope: "list_namespaces"},
+		},
+		mongoResourceCatalogDoc{
+			ID: "inventory_resource_catalog:db-id", Kind: "inventory_resource_catalog", Status: "bound", UpdatedAt: now,
+			Target:  mongoResourceCatalogTarget{Cluster: "ops", Instance: "left"},
+			Catalog: mongoResourceCatalogRecord{ID: "db-id", Kind: "database", Cluster: "ops", Instance: "left", CreatedBy: user.ID, Name: "Label db-id", Environment: "test", DetailsJSON: `{"engine":"PostgreSQL","host":"pg.team.svc.cluster.local","port":"5432","database":"orders","extra":"RES01-CANARY-PRIVATE"}`, IdentityKey: "db-id", Revision: 1},
+		},
+		mongoResourceCatalogDoc{
+			ID: "inventory_resource_catalog:db-wrong-port", Kind: "inventory_resource_catalog", Status: "bound", UpdatedAt: now,
+			Target:  mongoResourceCatalogTarget{Cluster: "ops", Instance: "left"},
+			Catalog: mongoResourceCatalogRecord{ID: "db-wrong-port", Kind: "database", Cluster: "ops", Instance: "left", CreatedBy: user.ID, Name: "Label db-wrong-port", Environment: "test", DetailsJSON: `{"engine":"PostgreSQL","host":"pg.team.svc","port":"5433","database":"orders"}`, IdentityKey: "db-wrong-port", Revision: 1},
+		},
+	}); err != nil {
+		t.Fatal(err)
 	}
-	catalog("left", "db-id", "database", `{"engine":"PostgreSQL","host":"pg.team.svc.cluster.local","port":"5432","database":"orders","extra":"RES01-CANARY-PRIVATE"}`)
-	catalog("left", "db-wrong-port", "database", `{"engine":"PostgreSQL","host":"pg.team.svc","port":"5433","database":"orders"}`)
-	exec(`INSERT INTO credentials(id,name,scope,owner_id,type,state,created_by,created_at,updated_at,revoked_at) VALUES ('opaque-private-id','ops-db','personal',?,'opaque','active',?,'now','now','')`, user.ID, user.ID)
+	if _, err := credsColl.InsertMany(ctx, []any{
+		mongoCredentialAggregateDoc{
+			Kind: "credential", Status: "active", UpdatedAt: now,
+			Credential: mongoCredentialRecord{ID: "opaque-private-id", Name: "ops-db", Scope: "personal", OwnerID: user.ID, Type: "opaque", State: "active", CreatedBy: user.ID, CreatedAt: "now", UpdatedAt: "now"},
+		},
+		mongoCredentialAggregateDoc{
+			Kind: "credential_version", Status: "active", UpdatedAt: now,
+			Version: mongoCredentialVersionRecord{ID: "v1", CredentialID: "opaque-private-id", PayloadCiphertext: canary, PayloadDigest: "digest", State: "active", CreatedBy: user.ID, CreatedAt: "now", PromotedAt: "now"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	grant := func(id, instance, use, namespace, state string) {
+		t.Helper()
 		scope, _ := json.Marshal(map[string]string{"cluster": "ops", "instance": instance, "use": use, "namespace": namespace, "note": canary})
-		exec(`INSERT INTO credential_grants(id,credential_id,grantee_id,scope_json,state,created_by,created_at,revoked_at) VALUES (?,'opaque-private-id',?,?,?,?, 'now','')`, id, user.ID, string(scope), state, user.ID)
+		if _, err := credsColl.InsertOne(ctx, mongoCredentialLifecycleDoc{
+			Kind: "credential_grant", Status: state, UpdatedAt: now,
+			Grant: mongoCredentialGrantRecord{ID: id, CredentialID: "opaque-private-id", GranteeID: user.ID, ScopeJSON: string(scope), State: state, CreatedBy: user.ID, CreatedAt: "now"},
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	exec(`INSERT INTO credential_versions(id,credential_id,payload_ciphertext,payload_digest,state,created_by,created_at,promoted_at,revoked_at) VALUES ('v1','opaque-private-id',?,'digest','active',?,'now','now','')`, canary, user.ID)
 	grant("z", "left", "opaqueSecret", "b", "active")
 	grant("a", "left", "database", "a", "active")
 	grant("c", "left", "database", "c", "active")
 	grant("d", "right", "opaqueSecret", "d", "active")
 	grant("r", "right", "database", "a", "revoked")
 
-	ctx := context.Background()
 	agent := &GatewayAgent{Cluster: "ops", Instance: "left", Generation: 1, ConnectedAt: time.Now().UTC()}
 	available := true
 	for _, instance := range []string{"left", "right"} {
@@ -95,7 +142,7 @@ func checkResourceProjection(t *testing.T, store *GatewayStore) {
 	publish := func(snapshot agentResourceSnapshot) targetManifest {
 		t.Helper()
 		snapshot.canonicalize()
-		m, err := store.reconcileAgentResources(ctx, agent, &snapshot, agentResourceDigest(snapshot))
+		m, err := store.ReconcileAgentResources(ctx, agent, &snapshot, agentResourceDigest(snapshot))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -169,7 +216,7 @@ func checkResourceProjection(t *testing.T, store *GatewayStore) {
 	if next := publish(snapshot); next.Revision != first.Revision {
 		t.Errorf("identical report advanced revision %d to %d", first.Revision, next.Revision)
 	}
-	right, err := store.readTargetManifest(ctx, "ops", "right")
+	right, err := store.ReadTargetManifest(ctx, "ops", "right")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,20 +269,42 @@ func checkResourceProjection(t *testing.T, store *GatewayStore) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	exec(`INSERT INTO credentials(id,name,scope,owner_id,type,state,created_by,created_at,updated_at,revoked_at) VALUES ('second-private-id','ops-db','personal',?,'opaque','active',?,'now','now','')`, otherOwner.ID, otherOwner.ID)
-	exec(`INSERT INTO credential_grants(id,credential_id,grantee_id,scope_json,state,created_by,created_at,revoked_at) VALUES ('collision','second-private-id',?,'{"cluster":"ops","instance":"left","use":"database"}','active',?,'now','')`, user.ID, otherOwner.ID)
+	if _, err := credsColl.InsertMany(ctx, []any{
+		mongoCredentialAggregateDoc{
+			Kind: "credential", Status: "active", UpdatedAt: now,
+			Credential: mongoCredentialRecord{ID: "second-private-id", Name: "ops-db", Scope: "personal", OwnerID: otherOwner.ID, Type: "opaque", State: "active", CreatedBy: otherOwner.ID, CreatedAt: "now", UpdatedAt: "now"},
+		},
+		mongoCredentialLifecycleDoc{
+			Kind: "credential_grant", Status: "active", UpdatedAt: now,
+			Grant: mongoCredentialGrantRecord{ID: "collision", CredentialID: "second-private-id", GranteeID: user.ID, ScopeJSON: `{"cluster":"ops","instance":"left","use":"database"}`, State: "active", CreatedBy: otherOwner.ID, CreatedAt: "now"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	collision := byRef(publish(snapshot))["credential/ops-db"]
 	if collision.State != "conflict" || collision.Reason == "" || len(collision.Uses) != 0 || collision.CredentialType != "" {
 		t.Fatalf("ambiguous credential = %+v", collision)
 	}
-	exec(`UPDATE credential_grants SET state='revoked' WHERE id='collision'`)
+	if _, err := credsColl.UpdateOne(ctx, bson.D{
+		{Key: "kind", Value: "credential_grant"},
+		{Key: "grant.id", Value: "collision"},
+	}, bson.D{{Key: "$set", Value: bson.D{
+		{Key: "status", Value: "revoked"},
+		{Key: "grant.state", Value: "revoked"},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
 	if uses := byRef(publish(snapshot))["credential/ops-db"].Uses; !slices.Equal(uses, []string{"database", "opaqueSecret"}) {
 		t.Errorf("after revoke: uses = %q", uses)
 	}
 	// Same DoWeb domain with two website routes cannot distinguish their registrations.
 	pathSite := inventoryBusinessWebsite{Name: "Label web-path", Environment: "test", Scheme: "https", Domain: "portal.example.org", Path: "/app", Cluster: "ops", Instance: "left"}
-	ambiguousJSON := encodeBusinessWebsitesJSON([]inventoryBusinessWebsite{webSite, diffSite, newSite, pathSite})
-	exec(`UPDATE inventory_business_systems SET websites_json=? WHERE asset_id='orders'`, ambiguousJSON)
+	if _, err := assets.UpdateOne(ctx, bson.D{
+		{Key: "kind", Value: "inventory_business_system"},
+		{Key: "system.asset_id", Value: "orders"},
+	}, bson.D{{Key: "$set", Value: bson.D{{Key: "system.websites", Value: []inventoryBusinessWebsite{webSite, diffSite, newSite, pathSite}}}}}); err != nil {
+		t.Fatal(err)
+	}
 	ambiguous := byRef(publish(snapshot))
 	checkState(ambiguous, webSiteRef, "unverified")
 	checkState(ambiguous, "site/"+businessSiteManifestID("orders", pathSite), "unverified")
@@ -245,9 +314,14 @@ func checkResourceProjection(t *testing.T, store *GatewayStore) {
 	for range 3 {
 		checkState(byRef(publish(unavailable)), "cluster/k8s", "verified")
 	}
-	var misses int
-	if err := store.db.QueryRow(`SELECT misses FROM agent_observations WHERE cluster='ops' AND instance='left' AND kind='cluster'`).Scan(&misses); err != nil || misses != 0 {
-		t.Fatalf("cluster misses after failed probes = %d, %v", misses, err)
+	var clusterObs mongoAgentObservationDoc
+	if err := store.Collection("observations").FindOne(ctx, bson.D{
+		{Key: "kind", Value: "agent_observation"},
+		{Key: "target.cluster", Value: "ops"},
+		{Key: "target.instance", Value: "left"},
+		{Key: "obs.kind", Value: "cluster"},
+	}).Decode(&clusterObs); err != nil || clusterObs.Obs.Misses != 0 {
+		t.Fatalf("cluster misses after failed probes = %d, %v", clusterObs.Obs.Misses, err)
 	}
 	// A working API with a different UID conflicts; only complete empty lists count towards loss.
 	for i := range snapshot.Resources {
@@ -266,8 +340,17 @@ func checkResourceProjection(t *testing.T, store *GatewayStore) {
 	}
 	checkState(byRef(publish(snapshot)), "database/db-id", "verified")
 	// A stored observation must satisfy the same metadata boundary as a fresh report.
-	exec(`UPDATE agent_observations SET details=? WHERE cluster='ops' AND instance='left' AND kind='machine'`, `{"kind":"machine","key":"host","name":"token:RES01-CANARY-PRIVATE"}`)
-	if _, err := store.readTargetManifest(ctx, "ops", "left"); err == nil || strings.Contains(err.Error(), canary) {
+	if _, err := store.Collection("observations").UpdateOne(ctx, bson.D{
+		{Key: "kind", Value: "agent_observation"},
+		{Key: "target.cluster", Value: "ops"},
+		{Key: "target.instance", Value: "left"},
+		{Key: "obs.kind", Value: "machine"},
+	}, bson.D{{Key: "$set", Value: bson.D{
+		{Key: "obs.details_json", Value: `{"kind":"machine","key":"host","name":"token:RES01-CANARY-PRIVATE"}`},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ReadTargetManifest(ctx, "ops", "left"); err == nil || strings.Contains(err.Error(), canary) {
 		t.Errorf("unsafe persisted observation: expected a metadata error, got %v", err)
 	}
 }
@@ -298,8 +381,9 @@ func TestResourceProjectionDatabaseProbeMetadata(t *testing.T) {
 	}
 }
 
-func checkProjectionCredentialNames(t *testing.T, store *GatewayStore) {
+func checkProjectionCredentialNames(t *testing.T, store *testMongoStore) {
 	t.Helper()
+	ctx := context.Background()
 	owner, token := createCredentialHTTPUser(t, store, "name-owner", true)
 	other, err := store.CreateUser("name-other")
 	if err != nil {
@@ -313,11 +397,15 @@ func checkProjectionCredentialNames(t *testing.T, store *GatewayStore) {
 			t.Fatal(err)
 		}
 	}
+	credsColl := store.Collection("credentials")
 	grantName := func(credentialID, actor, instance string) string {
 		t.Helper()
 		scope, _ := json.Marshal(map[string]string{"cluster": "names", "instance": instance, "use": "opaqueSecret"})
 		id := randomHex(12)
-		if _, err := store.db.Exec(`INSERT INTO credential_grants(id,credential_id,grantee_id,scope_json,state,created_by,created_at,revoked_at) VALUES (?,?,?,?,'active',?,'now','')`, id, credentialID, actor, string(scope), actor); err != nil {
+		if _, err := credsColl.InsertOne(ctx, mongoCredentialLifecycleDoc{
+			Kind: "credential_grant", Status: "active", UpdatedAt: "now",
+			Grant: mongoCredentialGrantRecord{ID: id, CredentialID: credentialID, GranteeID: actor, ScopeJSON: string(scope), State: "active", CreatedBy: actor, CreatedAt: "now"},
+		}); err != nil {
 			t.Fatal(err)
 		}
 		return id
@@ -387,7 +475,13 @@ func checkProjectionCredentialNames(t *testing.T, store *GatewayStore) {
 	if entry := read("other")[ref]; entry.State != "unverified" || len(entry.Uses) != 1 {
 		t.Errorf("target-local conflict leaked: %+v", entry)
 	}
-	if _, err := store.db.Exec(`UPDATE credential_grants SET state='revoked' WHERE id=?`, duplicate); err != nil {
+	if _, err := credsColl.UpdateOne(ctx, bson.D{
+		{Key: "kind", Value: "credential_grant"},
+		{Key: "grant.id", Value: duplicate},
+	}, bson.D{{Key: "$set", Value: bson.D{
+		{Key: "status", Value: "revoked"},
+		{Key: "grant.state", Value: "revoked"},
+	}}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, unsafe := range []string{"token=RES01-NAME-CANARY", "postgres://probe:RES01-NAME-CANARY@db.invalid/app", "reader\nRES01-NAME-CANARY", "user:RES01-NAME-CANARY@tcp(db.invalid:3306)/app"} {
@@ -399,7 +493,13 @@ func checkProjectionCredentialNames(t *testing.T, store *GatewayStore) {
 		if len(read("other")) != 1 {
 			t.Fatal("another target was affected by unsafe metadata")
 		}
-		if _, err := store.db.Exec(`UPDATE credential_grants SET state='revoked' WHERE id=?`, id); err != nil {
+		if _, err := credsColl.UpdateOne(ctx, bson.D{
+			{Key: "kind", Value: "credential_grant"},
+			{Key: "grant.id", Value: id},
+		}, bson.D{{Key: "$set", Value: bson.D{
+			{Key: "status", Value: "revoked"},
+			{Key: "grant.state", Value: "revoked"},
+		}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -409,43 +509,60 @@ func checkProjectionCredentialNames(t *testing.T, store *GatewayStore) {
 }
 
 func TestResourceProjectionRepositoryAndAttributes(t *testing.T) {
-	t.Setenv("DOOPS_GATEWAY_STORE", "sqlite")
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	ctx := context.Background()
+	store := openTestGatewayStore(t)
 	defer store.Close()
-	for _, migration := range []string{"machine_inventory", "agent_resource_sync", "cluster_inventory", "machine_diagnostics", "business_inventory", "asset_catalog", "agent_asset_scope"} {
-		ddl, err := os.ReadFile("../../../docs/migrations/" + migration + ".sql")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := store.db.Exec(string(ddl)); err != nil {
-			t.Fatal(err)
-		}
-	}
 	user, _ := createCredentialHTTPUser(t, store, "attr-operator", true)
 	available := true
 	if err := store.MarkAgentOnline(AgentStatus{Cluster: "prod", Instance: "app-01", Generation: 1, ConnectedAt: time.Now().UTC(), Mode: "kubernetes", KubernetesAvailable: &available}); err != nil {
 		t.Fatal(err)
 	}
-	exec := func(q string, args ...any) {
-		t.Helper()
-		if _, err := store.db.Exec(q, args...); err != nil {
-			t.Fatalf("%s: %v", q, err)
-		}
+	now := formatTime(time.Now().UTC())
+	if _, err := store.Collection("assets").InsertMany(ctx, []any{
+		mongoInventoryMachineDoc{
+			ID: "inventory_machine:m-app", Kind: "inventory_machine", Status: "active", UpdatedAt: now,
+			Target:  mongoResourceCatalogTarget{Cluster: "prod", Instance: "app-01"},
+			Machine: mongoMachineAssetRecord{AssetID: "m-app", Name: "App Node", Kind: "vm", Address: "10.10.0.8", Cluster: "prod", Instance: "app-01", Active: true, Revision: 1, Tags: []string{}},
+		},
+		mongoBusinessSystemDoc{
+			ID: "inventory_business_system:sys-edu", Kind: "inventory_business_system", Status: "active", UpdatedAt: now,
+			System: mongoBusinessSystemDetail{AssetID: "sys-edu", Name: "Edu Portal", Owner: "alice", Active: true, Revision: 1},
+		},
+		mongoBusinessDeploymentDoc{
+			ID: "inventory_business_deployment:sys-edu:prod/app-01:edu:web:edu_db", Kind: "inventory_business_deployment", Status: "verified", UpdatedAt: now,
+			Target:     mongoResourceCatalogTarget{Cluster: "prod", Instance: "app-01"},
+			Deployment: mongoBusinessDeploymentDetail{AssetID: "sys-edu", Cluster: "prod", Instance: "app-01", Namespace: "edu", Application: "web", DatabaseName: "edu_db", VerifiedAt: "now", VerifiedBy: "alice"},
+		},
+		mongoBusinessDeploymentDoc{
+			ID: "inventory_business_deployment:sys-edu:other/node-2:secret-ns:secret-app:secret-db", Kind: "inventory_business_deployment", Status: "verified", UpdatedAt: now,
+			Target:     mongoResourceCatalogTarget{Cluster: "other", Instance: "node-2"},
+			Deployment: mongoBusinessDeploymentDetail{AssetID: "sys-edu", Cluster: "other", Instance: "node-2", Namespace: "secret-ns", Application: "secret-app", DatabaseName: "secret-db", VerifiedAt: "now", VerifiedBy: "alice"},
+		},
+		mongoResourceCatalogDoc{
+			ID: "inventory_resource_catalog:repo-1", Kind: "inventory_resource_catalog", Status: "bound", UpdatedAt: now,
+			Target:  mongoResourceCatalogTarget{Cluster: "prod", Instance: "app-01"},
+			Catalog: mongoResourceCatalogRecord{ID: "repo-1", Kind: "repository", Cluster: "prod", Instance: "app-01", CreatedBy: user.ID, Name: "DoOps Repo", Environment: "prod", DetailsJSON: `{"provider":"CNB","url":"https://cnb.cool/l8ai/ai/doops.sh","default_branch":"main","credential_ref":"git-cnb","extra":"CANARY-NO-LEAK"}`, IdentityKey: "repo-1", Revision: 1},
+		},
+		mongoResourceCatalogDoc{
+			ID: "inventory_resource_catalog:img-1", Kind: "inventory_resource_catalog", Status: "bound", UpdatedAt: now,
+			Target:  mongoResourceCatalogTarget{Cluster: "prod", Instance: "app-01"},
+			Catalog: mongoResourceCatalogRecord{ID: "img-1", Kind: "image", Cluster: "prod", Instance: "app-01", CreatedBy: user.ID, Name: "DoOps Image", Environment: "prod", DetailsJSON: `{"registry":"docker.cnb.cool","repository":"l8ai/ai/doops.sh","version":"v0.3.88"}`, IdentityKey: "img-1", Revision: 1},
+		},
+		mongoResourceCatalogDoc{
+			ID: "inventory_resource_catalog:db-1", Kind: "inventory_resource_catalog", Status: "bound", UpdatedAt: now,
+			Target:  mongoResourceCatalogTarget{Cluster: "prod", Instance: "app-01"},
+			Catalog: mongoResourceCatalogRecord{ID: "db-1", Kind: "database", Cluster: "prod", Instance: "app-01", CreatedBy: user.ID, Name: "Orders DB", Environment: "prod", DetailsJSON: `{"engine":"PostgreSQL","host":"pg-private.internal","port":"5432","database":"orders"}`, IdentityKey: "db-1", Revision: 1},
+		},
+		mongoResourceCatalogDoc{
+			ID: "inventory_resource_catalog:plug-1", Kind: "inventory_resource_catalog", Status: "bound", UpdatedAt: now,
+			Target:  mongoResourceCatalogTarget{Cluster: "prod", Instance: "app-01"},
+			Catalog: mongoResourceCatalogRecord{ID: "plug-1", Kind: "plugin:dodns:zone", Cluster: "prod", Instance: "app-01", CreatedBy: user.ID, Name: "Main Zone", Environment: "prod", DetailsJSON: `{"domain":"example.org","api_token":"CANARY-SECRET-KEY"}`, IdentityKey: "plug-1", Revision: 1},
+		},
+	}); err != nil {
+		t.Fatal(err)
 	}
-	exec(`INSERT INTO inventory_machines(asset_id,name,kind,address,cluster,instance) VALUES ('m-app','App Node','vm','10.10.0.8','prod','app-01')`)
-	exec(`INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision) VALUES ('sys-edu','Edu Portal','alice',1,1)`)
-	exec(`INSERT INTO inventory_business_deployments(asset_id,cluster,instance,namespace,application,database_name,verified_at,verified_by) VALUES ('sys-edu','prod','app-01','edu','web','edu_db','now','alice'),('sys-edu','other','node-2','secret-ns','secret-app','secret-db','now','alice')`)
-	exec(`INSERT INTO inventory_resource_catalog(id,kind,cluster,instance,created_by,name,environment,details,identity_key,revision) VALUES
-		('repo-1','repository','prod','app-01',?,'DoOps Repo','prod','{"provider":"CNB","url":"https://cnb.cool/l8ai/ai/doops.sh","default_branch":"main","credential_ref":"git-cnb","extra":"CANARY-NO-LEAK"}','repo-1',1),
-		('img-1','image','prod','app-01',?,'DoOps Image','prod','{"registry":"docker.cnb.cool","repository":"l8ai/ai/doops.sh","version":"v0.3.88"}','img-1',1),
-		('db-1','database','prod','app-01',?,'Orders DB','prod','{"engine":"PostgreSQL","host":"pg-private.internal","port":"5432","database":"orders"}','db-1',1),
-		('plug-1','plugin:dodns:zone','prod','app-01',?,'Main Zone','prod','{"domain":"example.org","api_token":"CANARY-SECRET-KEY"}','plug-1',1)`,
-		user.ID, user.ID, user.ID, user.ID)
 
-	status, err := store.readTargetManifest(context.Background(), "prod", "app-01")
+	status, err := store.ReadTargetManifest(ctx, "prod", "app-01")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -546,43 +663,31 @@ func TestMergeAgentResourcesPreservesDeclaredAttributesWhenObservedPresent(t *te
 }
 
 func TestEnrichDeclaredResourceAttributesHandlesNonStringCatalogAttributes(t *testing.T) {
-	t.Setenv("DOOPS_GATEWAY_STORE", "sqlite")
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	ctx := context.Background()
+	store := openTestGatewayStore(t)
 	defer store.Close()
-	for _, migration := range []string{"machine_inventory", "agent_resource_sync", "cluster_inventory", "machine_diagnostics", "business_inventory", "asset_catalog", "agent_asset_scope"} {
-		ddl, err := os.ReadFile("../../../docs/migrations/" + migration + ".sql")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := store.db.Exec(string(ddl)); err != nil {
-			t.Fatal(err)
-		}
-	}
 	user, _ := createCredentialHTTPUser(t, store, "nonstring-attr-operator", true)
 	available := true
 	if err := store.MarkAgentOnline(AgentStatus{Cluster: "prod", Instance: "web-01", Generation: 1, ConnectedAt: time.Now().UTC(), Mode: "linux", KubernetesAvailable: &available}); err != nil {
 		t.Fatal(err)
 	}
 	dynSite := inventoryBusinessWebsite{Name: "Portal", Environment: "prod", Scheme: "https", Domain: "portal.example.edu", Path: "/", Cluster: "prod", Instance: "web-01"}
-	dynWebsitesJSON := encodeBusinessWebsitesJSON([]inventoryBusinessWebsite{dynSite})
-	if _, err := store.db.Exec(
-		`INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision,websites_json) VALUES ('sys-dyn','Sys Dyn','ops',1,1,?)`,
-		dynWebsitesJSON,
-	); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec(
-		`INSERT INTO inventory_resource_catalog(id,kind,cluster,instance,created_by,name,environment,details,identity_key,revision) VALUES
-		('db-dyn','database','prod','web-01',?,'OrdersDB','prod','{"engine":"PostgreSQL","host":"pg-secret.internal","port":"5432","database":"orders","replicas":3,"ha":true}','db-dyn',1)`,
-		user.ID,
-	); err != nil {
+	now := formatTime(time.Now().UTC())
+	if _, err := store.Collection("assets").InsertMany(ctx, []any{
+		mongoBusinessSystemDoc{
+			ID: "inventory_business_system:sys-dyn", Kind: "inventory_business_system", Status: "active", UpdatedAt: now,
+			System: mongoBusinessSystemDetail{AssetID: "sys-dyn", Name: "Sys Dyn", Owner: "ops", Active: true, Revision: 1, Websites: []inventoryBusinessWebsite{dynSite}},
+		},
+		mongoResourceCatalogDoc{
+			ID: "inventory_resource_catalog:db-dyn", Kind: "inventory_resource_catalog", Status: "bound", UpdatedAt: now,
+			Target:  mongoResourceCatalogTarget{Cluster: "prod", Instance: "web-01"},
+			Catalog: mongoResourceCatalogRecord{ID: "db-dyn", Kind: "database", Cluster: "prod", Instance: "web-01", CreatedBy: user.ID, Name: "OrdersDB", Environment: "prod", DetailsJSON: `{"engine":"PostgreSQL","host":"pg-secret.internal","port":"5432","database":"orders","replicas":3,"ha":true}`, IdentityKey: "db-dyn", Revision: 1},
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
 
-	status, err := store.readTargetManifest(context.Background(), "prod", "web-01")
+	status, err := store.ReadTargetManifest(ctx, "prod", "web-01")
 	if err != nil {
 		t.Fatal(err)
 	}

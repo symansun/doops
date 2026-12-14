@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -23,7 +22,8 @@ func TestGatewayServeTimeoutTableReachesStartupLogs(t *testing.T) {
 	t.Setenv("DOOPS_OFFLINE_INSTANCE_RETENTION", "90s")
 
 	port := freeGatewayLockTestPort(t)
-	child := startGatewayLockHelper(t, gatewayServeTestArgs(filepath.Join(t.TempDir(), "gateway.db"), port)...)
+	env := newGatewayCmdMongoEnv(t)
+	child := startGatewayLockHelper(t, env, gatewayServeTestArgs(port)...)
 	waitGatewayLockTestHealth(t, child, port)
 
 	deadline := time.Now().Add(3 * time.Second)
@@ -44,12 +44,9 @@ func TestGatewayServeTimeoutTableReachesStartupLogs(t *testing.T) {
 // bounds the real drain: one in-flight operation that never completes releases
 // the process after roughly one second instead of the two-minute default.
 func TestGatewayServeShutdownDrainTimeoutBoundsShutdown(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "gateway.db")
-	store, err := server.OpenGatewayStore(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	user, err := store.CreateUser("drain-flag")
+	env := newGatewayCmdMongoEnv(t)
+	store := env.openStore(t)
+	user, err := store.CreateUserWithPassword(server.CreateUserRequest{Name: "drain-flag"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,13 +57,13 @@ func TestGatewayServeShutdownDrainTimeoutBoundsShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Close(); err != nil {
+	if err := store.CloseStore(); err != nil {
 		t.Fatal(err)
 	}
 
 	port := freeGatewayLockTestPort(t)
-	child := startGatewayLockHelper(t,
-		append(gatewayServeTestArgs(dbPath, port), "-shutdown-drain-timeout", "1s", "-allow-open-agent-registration")...)
+	child := startGatewayLockHelper(t, env,
+		append(gatewayServeTestArgs(port), "-shutdown-drain-timeout", "1s", "-allow-open-agent-registration")...)
 	waitGatewayLockTestHealth(t, child, port)
 
 	received := make(chan struct{}, 1)

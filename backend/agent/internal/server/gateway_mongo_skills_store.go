@@ -882,6 +882,9 @@ func (s *MongoGatewayStore) reconcilePluginDeclaredMCPServer(
 		Command:         ms.Command,
 		Args:            append([]string(nil), ms.Args...),
 		URL:             ms.URL,
+		TargetModes:     append([]string(nil), nextManifest.Capabilities.TargetModes...),
+		ReadTools:       append([]string(nil), ms.ReadTools...),
+		ApplyTools:      append([]string(nil), ms.ApplyTools...),
 		Enabled:         enabled,
 		AutoStart:       true,
 		ToolTimeoutSecs: ms.ToolTimeoutSecs,
@@ -1034,8 +1037,10 @@ func (s *MongoGatewayStore) ListPlatformSkills(ctx context.Context, auth TokenAu
 			return nil, err
 		}
 		rec := platformSkillFromMongo(doc.Skill, auth.UserID, isAdmin, includeBody)
-		if err := applySkillDiskState(skillRoot, &rec, includeBody); err != nil {
-			return nil, err
+		if includeBody {
+			if err := applySkillDiskState(skillRoot, &rec, true); err != nil {
+				return nil, err
+			}
 		}
 		if categoryFilter != "" && rec.Category != categoryFilter {
 			continue
@@ -1130,11 +1135,16 @@ func (s *MongoGatewayStore) UpsertPlatformSkill(ctx context.Context, rec platfor
 	if files == nil {
 		files = []platformSkillFile{}
 	}
+	dbSkillMD := rec.SkillMD
+	dbFiles := files
 	if root := mongoSkillStorageRoot(s.dataDir); root != "" {
 		if _, err := writeSkillFilesToRoot(root, rec.Slug, rec.SkillMD, files); err != nil {
 			return rec, err
 		}
 		syncBuiltinSkillMarkerOnUpsert(root, rec.Slug, rec.SHA256)
+		// Content lives on the Gateway filesystem; MongoDB keeps only the lightweight metadata index.
+		dbSkillMD = ""
+		dbFiles = []platformSkillFile{}
 	}
 	status := "disabled"
 	if rec.Enabled {
@@ -1165,8 +1175,8 @@ func (s *MongoGatewayStore) UpsertPlatformSkill(ctx context.Context, rec platfor
 				{Key: "skill.scope", Value: rec.Scope},
 				{Key: "skill.category", Value: rec.Category},
 				{Key: "skill.enabled", Value: rec.Enabled},
-				{Key: "skill.skill_md", Value: rec.SkillMD},
-				{Key: "skill.files", Value: files},
+				{Key: "skill.skill_md", Value: dbSkillMD},
+				{Key: "skill.files", Value: dbFiles},
 				{Key: "skill.file_count", Value: rec.FileCount},
 				{Key: "skill.sha256", Value: rec.SHA256},
 				{Key: "skill.updated_at_ms", Value: rec.UpdatedAtMs},

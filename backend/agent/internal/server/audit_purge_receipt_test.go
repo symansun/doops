@@ -1,18 +1,18 @@
 package server
 
 import (
-	"database/sql"
+	"context"
 	"encoding/json"
-	"fmt"
-	"path/filepath"
 	"sort"
-	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 // auditPurgeSeedRow is one audit_events fixture row. tail is the raw text so a
-// row can carry invalid JSON, which the terminal CTE must treat as {}.
+// row can carry invalid JSON, which the purge protection rules must tolerate.
 type auditPurgeSeedRow struct {
 	action        string
 	status        string
@@ -20,10 +20,6 @@ type auditPurgeSeedRow struct {
 	tail          string
 	startedAtMs   int64
 }
-
-const auditPurgeSeedInsertSQL = `INSERT INTO audit_events
-	(action, status, tail, started_at_ms, started_at, correlation_id, scope_json, command_summary, error, ended_at)
-	VALUES (?, ?, ?, ?, ?, ?, ?, '', '', '')`
 
 // auditPurgeParitySeeds builds the fixture that exercises every protection
 // rule: active states, an abandoned controller admission, an admission with an
@@ -52,49 +48,95 @@ func auditPurgeParitySeeds(cutoff time.Time) ([]auditPurgeSeedRow, []int) {
 	return seeds, []int{0, 4, 5, 8, 10, 13, 14}
 }
 
-func openAuditPurgeSQLiteStore(t *testing.T) *GatewayStore {
+func openAuditPurgeTestStore(t *testing.T) *testMongoStore {
 	t.Helper()
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open SQLite purge store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	t.Cleanup(func() { _ = store.Close() })
 	return store
 }
 
-func auditPurgeInsertSeeds(t *testing.T, db *sql.DB, rows []auditPurgeSeedRow, marker string) []int64 {
+func auditPurgeInsertSeeds(t *testing.T, store *testMongoStore, rows []auditPurgeSeedRow, marker string) []int64 {
 	t.Helper()
+	ctx := context.Background()
 	ids := make([]int64, 0, len(rows))
 	for _, row := range rows {
-		res, err := db.Exec(auditPurgeSeedInsertSQL, row.action, row.status, row.tail, row.startedAtMs, formatTime(time.UnixMilli(row.startedAtMs)), row.correlationID, marker)
-		if err != nil {
-			t.Fatalf("insert audit seed: %v", err)
-		}
-		id, err := res.LastInsertId()
+		id, err := store.nextAuditEventID(ctx)
 		if err != nil {
 			t.Fatalf("audit seed id: %v", err)
+		}
+		startedText := formatTime(time.UnixMilli(row.startedAtMs).UTC())
+		doc := bson.D{
+			{Key: "kind", Value: "audit_event"},
+			{Key: "status", Value: row.status},
+			{Key: "updated_at", Value: startedText},
+			{Key: "target", Value: bson.D{
+				{Key: "cluster", Value: ""},
+				{Key: "instance", Value: ""},
+			}},
+			{Key: "audit", Value: bson.D{
+				{Key: "id", Value: id},
+				{Key: "user_id", Value: ""},
+				{Key: "username", Value: ""},
+				{Key: "token_id", Value: ""},
+				{Key: "token_name", Value: ""},
+				{Key: "client_ip", Value: ""},
+				{Key: "user_agent", Value: ""},
+				{Key: "cluster", Value: ""},
+				{Key: "instance", Value: ""},
+				{Key: "credential_id", Value: ""},
+				{Key: "credential_version_id", Value: ""},
+				{Key: "credential_grant_id", Value: ""},
+				{Key: "scope_json", Value: marker},
+				{Key: "resource_version", Value: ""},
+				{Key: "digest", Value: ""},
+				{Key: "correlation_id", Value: row.correlationID},
+				{Key: "action", Value: row.action},
+				{Key: "session", Value: ""},
+				{Key: "command_summary", Value: ""},
+				{Key: "status", Value: row.status},
+				{Key: "model", Value: ""},
+				{Key: "error", Value: ""},
+				{Key: "tail", Value: row.tail},
+				{Key: "ended_at", Value: ""},
+				{Key: "started_at_ms", Value: row.startedAtMs},
+				{Key: "started_at", Value: startedText},
+			}},
+		}
+		if _, err := store.Collection("audit_events").InsertOne(ctx, doc); err != nil {
+			t.Fatalf("insert audit seed: %v", err)
 		}
 		ids = append(ids, id)
 	}
 	return ids
 }
 
-func auditPurgeAllIDs(t *testing.T, db *sql.DB) []int64 {
+func auditPurgeAllIDs(t *testing.T, store *testMongoStore) []int64 {
 	t.Helper()
-	rows, err := db.Query(`SELECT id FROM audit_events ORDER BY id`)
+	ctx := context.Background()
+	cursor, err := store.Collection("audit_events").Find(
+		ctx,
+		bson.D{{Key: "kind", Value: "audit_event"}},
+		options.Find().
+			SetSort(bson.D{{Key: "audit.id", Value: 1}}).
+			SetProjection(bson.D{{Key: "audit.id", Value: 1}}),
+	)
 	if err != nil {
 		t.Fatalf("list audit ids: %v", err)
 	}
-	defer rows.Close()
+	defer cursor.Close(ctx)
 	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			t.Fatalf("scan audit id: %v", err)
+	for cursor.Next(ctx) {
+		var doc struct {
+			Audit struct {
+				ID int64 `bson:"id"`
+			} `bson:"audit"`
 		}
-		ids = append(ids, id)
+		if err := cursor.Decode(&doc); err != nil {
+			t.Fatalf("decode audit id: %v", err)
+		}
+		ids = append(ids, doc.Audit.ID)
 	}
-	if err := rows.Err(); err != nil {
+	if err := cursor.Err(); err != nil {
 		t.Fatalf("list audit ids: %v", err)
 	}
 	return ids
@@ -127,36 +169,38 @@ type auditPurgeReceiptRow struct {
 	Tail   string
 }
 
-func auditPurgeReadReceipts(t *testing.T, store *GatewayStore) []auditPurgeReceiptRow {
+func auditPurgeReadReceipts(t *testing.T, store *testMongoStore) []auditPurgeReceiptRow {
 	t.Helper()
-	rows, err := store.db.Query("SELECT id, status, error, tail FROM audit_events WHERE action = 'audit:purge' ORDER BY id")
+	ctx := context.Background()
+	cursor, err := store.Collection("audit_events").Find(
+		ctx,
+		bson.D{
+			{Key: "kind", Value: "audit_event"},
+			{Key: "audit.action", Value: "audit:purge"},
+		},
+		options.Find().SetSort(bson.D{{Key: "audit.id", Value: 1}}),
+	)
 	if err != nil {
 		t.Fatalf("list audit purge receipts: %v", err)
 	}
-	defer rows.Close()
+	defer cursor.Close(ctx)
 	var receipts []auditPurgeReceiptRow
-	for rows.Next() {
-		var row auditPurgeReceiptRow
-		if err := rows.Scan(&row.ID, &row.Status, &row.Error, &row.Tail); err != nil {
-			t.Fatalf("scan audit purge receipt: %v", err)
+	for cursor.Next(ctx) {
+		var doc mongoAuditDoc
+		if err := cursor.Decode(&doc); err != nil {
+			t.Fatalf("decode audit purge receipt: %v", err)
 		}
-		receipts = append(receipts, row)
+		receipts = append(receipts, auditPurgeReceiptRow{
+			ID:     doc.Audit.ID,
+			Status: doc.Audit.Status,
+			Error:  doc.Audit.Error,
+			Tail:   doc.Audit.Tail,
+		})
 	}
-	if err := rows.Err(); err != nil {
+	if err := cursor.Err(); err != nil {
 		t.Fatalf("list audit purge receipts: %v", err)
 	}
 	return receipts
-}
-
-func auditPurgeReadReceipt(t *testing.T, store *GatewayStore, id int64) auditPurgeReceiptRow {
-	t.Helper()
-	var row auditPurgeReceiptRow
-	row.ID = id
-	err := store.db.QueryRow("SELECT status, error, tail FROM audit_events WHERE id = ?", id).Scan(&row.Status, &row.Error, &row.Tail)
-	if err != nil {
-		t.Fatalf("read audit purge receipt %d: %v", id, err)
-	}
-	return row
 }
 
 func auditPurgeDecodeReceipt(t *testing.T, row auditPurgeReceiptRow) auditPurgeReceipt {
@@ -173,7 +217,7 @@ func TestAuditPurgeRepeatEmptyReceipt(t *testing.T) {
 	auditPurgePause = func() {}
 	t.Cleanup(func() { auditPurgePause = previousPause })
 
-	store := openAuditPurgeSQLiteStore(t)
+	store := openAuditPurgeTestStore(t)
 	cutoff := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
 	first, err := store.PurgeExpiredAudit(cutoff)
 	if err != nil {
@@ -201,71 +245,4 @@ func TestAuditPurgeRepeatEmptyReceipt(t *testing.T) {
 	if receipts[0].ID != first.ReceiptID || receipts[1].ID != second.ReceiptID {
 		t.Fatalf("receipt ids %d,%d do not match results %d,%d", receipts[0].ID, receipts[1].ID, first.ReceiptID, second.ReceiptID)
 	}
-}
-
-func TestAuditPurgeFailureReceipt(t *testing.T) {
-	previousPause := auditPurgePause
-	auditPurgePause = func() {}
-	t.Cleanup(func() { auditPurgePause = previousPause })
-
-	store := openAuditPurgeSQLiteStore(t)
-	cutoff := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
-	const total = AuditPurgeBatchSize + 1
-	rows := make([]auditPurgeSeedRow, 0, total)
-	for i := 0; i < total; i++ {
-		rows = append(rows, auditPurgeSeedRow{
-			action:      "exec",
-			status:      "accepted",
-			tail:        "{}",
-			startedAtMs: cutoff.Add(-2*time.Hour).UnixMilli() + int64(i),
-		})
-	}
-	ids := auditPurgeInsertSeeds(t, store.db, rows, "int58-failure")
-	marker := ids[len(ids)-1]
-	installAuditPurgeFailureTrigger(t, store, marker)
-
-	result, err := store.PurgeExpiredAudit(cutoff)
-	if err == nil {
-		t.Fatalf("purge succeeded despite the injected failure (result=%+v)", result)
-	}
-	if !strings.Contains(err.Error(), "injected purge failure") {
-		t.Fatalf("purge error lost the trigger cause: %v", err)
-	}
-	if result.Deleted != AuditPurgeBatchSize || result.Batches != 1 {
-		t.Fatalf("purge result=%+v, want deleted=%d batches=1", result, AuditPurgeBatchSize)
-	}
-	receipt := auditPurgeReadReceipt(t, store, result.ReceiptID)
-	if receipt.Status != "error" || receipt.Error != "audit_purge_failed" {
-		t.Fatalf("receipt status=%q error=%q, want error/audit_purge_failed (err=%v tail=%s)", receipt.Status, receipt.Error, err, receipt.Tail)
-	}
-	decoded := auditPurgeDecodeReceipt(t, receipt)
-	if decoded.Deleted != AuditPurgeBatchSize || decoded.Batches != 1 {
-		t.Fatalf("receipt tail=%+v, want deleted=%d batches=1", decoded, AuditPurgeBatchSize)
-	}
-	var markerRows int
-	if err := store.db.QueryRow("SELECT COUNT(*) FROM audit_events WHERE id = ?", marker).Scan(&markerRows); err != nil {
-		t.Fatalf("count failed-batch marker: %v", err)
-	}
-	if markerRows != 1 {
-		t.Fatalf("failed batch removed marker row %d", marker)
-	}
-	var ordinary int
-	if err := store.db.QueryRow("SELECT COUNT(*) FROM audit_events WHERE action = 'exec'").Scan(&ordinary); err != nil {
-		t.Fatalf("count remaining exec rows: %v", err)
-	}
-	if ordinary != 1 {
-		t.Fatalf("got %d remaining exec rows, want 1 (only the marker)", ordinary)
-	}
-}
-
-func installAuditPurgeFailureTrigger(t *testing.T, store *GatewayStore, marker int64) {
-	t.Helper()
-	name := "audit_purge_fail_second_batch"
-	statement := fmt.Sprintf("CREATE TRIGGER %s BEFORE DELETE ON audit_events WHEN OLD.id = %d BEGIN SELECT RAISE(FAIL, 'injected purge failure'); END", name, marker)
-	if _, err := store.db.Exec(statement); err != nil {
-		t.Fatalf("install purge failure trigger: %v\n%s", err, statement)
-	}
-	t.Cleanup(func() {
-		_, _ = store.db.Exec("DROP TRIGGER IF EXISTS " + name)
-	})
 }

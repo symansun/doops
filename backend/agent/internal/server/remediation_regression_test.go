@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestRemediationWorkspaceRegularFileRoundTrip(t *testing.T) {
@@ -41,24 +43,22 @@ func TestRemediationMongoPolicyChecksKeysRatherThanValues(t *testing.T) {
 }
 
 func TestRemediationEdgeRegistrationDoesNotPublishFailedSession(t *testing.T) {
-	store := openCredentialTestStore(t)
+	store := openTestGatewayStore(t)
 	registry, err := NewEdgeRegistry(store)
 	if err != nil {
 		t.Fatal(err)
 	}
 	session := &edgeGatewaySession{cluster: "review", instance: "node"}
-	if _, err := store.db.Exec(`CREATE TRIGGER reject_test_edge_registration BEFORE INSERT ON edge_agent_status BEGIN SELECT RAISE(FAIL, 'synthetic fault'); END`); err != nil {
-		t.Fatal(err)
-	}
+	setTestMongoCollectionValidator(t, store, "targets", bson.D{
+		{Key: "kind", Value: bson.D{{Key: "$ne", Value: "edge_agent_status"}}},
+	})
 	if err := registry.register(session); err == nil {
 		t.Fatal("registration should report persistence failure")
 	}
 	if count := registry.SessionCount(session.cluster, session.instance); count != 0 {
 		t.Fatalf("failed registration left %d sessions", count)
 	}
-	if _, err := store.db.Exec("DROP TRIGGER reject_test_edge_registration"); err != nil {
-		t.Fatal(err)
-	}
+	clearTestMongoCollectionValidator(t, store, "targets")
 	if err := registry.register(session); err != nil {
 		t.Fatal(err)
 	}

@@ -1,22 +1,18 @@
 package server
 
 import (
-	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"os"
 	"strings"
-	"time"
 )
 
 // The primary key is the only key that encrypts. The previous key is a
@@ -46,33 +42,27 @@ var (
 	ErrCredentialCiphertextInvalid = errors.New("credential ciphertext could not be decrypted")
 )
 
-// secretRowQueryer is the single-row read surface shared by a store handle and
-// a transaction.
-type secretRowQueryer interface {
-	QueryRow(query string, args ...any) *sql.Row
+func encryptSecret(plaintext string) (string, error) {
+	return encryptSecretEnvelope(plaintext, nil, secretEnvelopePrefixV1)
 }
 
-func (s *GatewayStore) encryptSecret(plaintext string) (string, error) {
-	return s.encryptSecretEnvelope(plaintext, nil, secretEnvelopePrefixV1)
+func decryptSecret(ciphertext string) (string, error) {
+	return decryptSecretEnvelope(ciphertext, nil, secretEnvelopePrefixV1)
 }
 
-func (s *GatewayStore) decryptSecret(ciphertext string) (string, error) {
-	return s.decryptSecretEnvelope(ciphertext, nil, secretEnvelopePrefixV1)
+func encryptSecretWithAAD(plaintext string, aad []byte) (string, error) {
+	return encryptSecretEnvelope(plaintext, aad, secretEnvelopePrefixV2)
 }
 
-func (s *GatewayStore) encryptSecretWithAAD(plaintext string, aad []byte) (string, error) {
-	return s.encryptSecretEnvelope(plaintext, aad, secretEnvelopePrefixV2)
+func decryptSecretWithAAD(ciphertext string, aad []byte) (string, error) {
+	return decryptSecretEnvelope(ciphertext, aad, secretEnvelopePrefixV2)
 }
 
-func (s *GatewayStore) decryptSecretWithAAD(ciphertext string, aad []byte) (string, error) {
-	return s.decryptSecretEnvelope(ciphertext, aad, secretEnvelopePrefixV2)
-}
-
-func (s *GatewayStore) encryptSecretEnvelope(plaintext string, aad []byte, prefix string) (string, error) {
+func encryptSecretEnvelope(plaintext string, aad []byte, prefix string) (string, error) {
 	if strings.TrimSpace(prefix) == "" {
 		return "", errors.New("credential envelope prefix is required")
 	}
-	gcm, err := s.secretGCM()
+	gcm, err := secretGCM()
 	if err != nil {
 		return "", err
 	}
@@ -86,14 +76,14 @@ func (s *GatewayStore) encryptSecretEnvelope(plaintext string, aad []byte, prefi
 
 // decryptSecretEnvelope opens a stored envelope with the primary key and, while
 // a rotation window is configured, with the previous key. The previous key
-// never encrypts; it only keeps payloads readable until RotateSecretKey
+// never encrypts; it only keeps payloads readable until RotateStoreSecretKey
 // rewrites them.
-func (s *GatewayStore) decryptSecretEnvelope(ciphertext string, aad []byte, prefix string) (string, error) {
+func decryptSecretEnvelope(ciphertext string, aad []byte, prefix string) (string, error) {
 	raw, err := decodeSecretEnvelope(ciphertext, prefix)
 	if err != nil || raw == nil {
 		return "", err
 	}
-	ring, err := s.secretKeyRing()
+	ring, err := secretKeyRingFromEnv()
 	if err != nil {
 		return "", err
 	}
@@ -154,8 +144,8 @@ type secretKeyRing struct {
 	previous []byte
 }
 
-func (s *GatewayStore) secretKeyRing() (secretKeyRing, error) {
-	primary, err := s.secretKey()
+func secretKeyRingFromEnv() (secretKeyRing, error) {
+	primary, err := secretKeyFromEnv()
 	if err != nil {
 		return secretKeyRing{}, err
 	}
@@ -170,8 +160,8 @@ func (s *GatewayStore) secretKeyRing() (secretKeyRing, error) {
 	return secretKeyRing{primary: primary, previous: sum[:]}, nil
 }
 
-func (s *GatewayStore) secretGCM() (cipher.AEAD, error) {
-	key, err := s.secretKey()
+func secretGCM() (cipher.AEAD, error) {
+	key, err := secretKeyFromEnv()
 	if err != nil {
 		return nil, err
 	}
@@ -186,9 +176,9 @@ func secretGCMFor(key []byte) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-// secretKey derives the writer key from the environment on every call. The
-// derivation has not changed: sha256 over the trimmed configured value.
-func (s *GatewayStore) secretKey() ([]byte, error) {
+// secretKeyFromEnv derives the writer key from the environment on every call.
+// The derivation has not changed: sha256 over the trimmed configured value.
+func secretKeyFromEnv() ([]byte, error) {
 	raw := strings.TrimSpace(os.Getenv(secretKeyEnv))
 	if raw == "" {
 		return nil, ErrSecretKeyUnavailable
@@ -197,8 +187,8 @@ func (s *GatewayStore) secretKey() ([]byte, error) {
 	return sum[:], nil
 }
 
-func (s *GatewayStore) secretKeyMAC() (string, error) {
-	key, err := s.secretKey()
+func secretKeyMACFromEnv() (string, error) {
+	key, err := secretKeyFromEnv()
 	if err != nil {
 		return "", err
 	}
@@ -221,147 +211,18 @@ const (
 	// GatewaySecretKeyAbsent means no key is configured and no payload needs one.
 	GatewaySecretKeyAbsent
 	// GatewaySecretKeyRotationPending means the marker still names the previous
-	// key: reads work through the window, but RotateSecretKey has not finished.
+	// key: reads work through the window, but RotateStoreSecretKey has not finished.
 	GatewaySecretKeyRotationPending
 )
 
-// secretKeyMarker is the single gateway_secret_key_check row.
+// secretKeyMarker is the stored secret key MAC marker.
 type secretKeyMarker struct {
 	present bool
 	mac     string
 }
 
-func readSecretKeyMarker(q secretRowQueryer) (secretKeyMarker, error) {
-	var marker secretKeyMarker
-	err := q.QueryRow(`SELECT key_mac FROM gateway_secret_key_check WHERE singleton = 1`).Scan(&marker.mac)
-	if errors.Is(err, sql.ErrNoRows) {
-		return secretKeyMarker{}, nil
-	}
-	if err != nil {
-		return secretKeyMarker{}, err
-	}
-	marker.present = true
-	return marker, nil
-}
-
 func (m secretKeyMarker) matches(key []byte) bool {
 	return m.present && key != nil && hmac.Equal([]byte(m.mac), []byte(secretKeyMACValue(key)))
-}
-
-// VerifySecretKey is the startup gate. It fails closed when the marker matches
-// neither configured key, and reports GatewaySecretKeyRotationPending when the
-// marker still names the previous key.
-func (s *GatewayStore) VerifySecretKey() (GatewaySecretKeyState, error) {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return GatewaySecretKeyAbsent, err
-	}
-	defer tx.Rollback()
-
-	ring, ringErr := s.secretKeyRing()
-	if ringErr != nil && !errors.Is(ringErr, ErrSecretKeyUnavailable) {
-		return GatewaySecretKeyAbsent, ringErr
-	}
-	marker, err := readSecretKeyMarker(tx)
-	if err != nil {
-		return GatewaySecretKeyAbsent, err
-	}
-	if marker.present {
-		if ringErr != nil {
-			return GatewaySecretKeyAbsent, ErrSecretKeyUnavailable
-		}
-		if marker.matches(ring.primary) {
-			return GatewaySecretKeyReady, nil
-		}
-		if marker.matches(ring.previous) {
-			// Finish the transaction before counting: the SQLite store holds a
-			// single connection and the count reads through it.
-			if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
-				return GatewaySecretKeyAbsent, err
-			}
-			pending, err := s.countSecretPayloadsRequiringPrevious(context.Background(), false)
-			if err != nil {
-				return GatewaySecretKeyAbsent, err
-			}
-			log.Printf("[gateway] secret key rotation pending: previous key still required for %d stored payloads", pending)
-			return GatewaySecretKeyRotationPending, nil
-		}
-		return GatewaySecretKeyAbsent, ErrSecretKeyMismatch
-	}
-	if ringErr != nil {
-		var hasCiphertext bool
-		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM credential_versions WHERE payload_ciphertext <> '')`).Scan(&hasCiphertext)
-		if err != nil {
-			return GatewaySecretKeyAbsent, err
-		}
-		if hasCiphertext {
-			return GatewaySecretKeyAbsent, ErrSecretKeyUnavailable
-		}
-		return GatewaySecretKeyAbsent, nil
-	}
-	if err := s.proveSecretKey(tx); err != nil {
-		return GatewaySecretKeyAbsent, err
-	}
-	if err := s.writeSecretKeyMarker(tx); err != nil {
-		return GatewaySecretKeyAbsent, err
-	}
-	if err := tx.Commit(); err != nil {
-		return GatewaySecretKeyAbsent, err
-	}
-	return GatewaySecretKeyReady, nil
-}
-
-func (s *GatewayStore) writeSecretKeyMarker(tx *sql.Tx) error {
-	mac, err := s.secretKeyMAC()
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(`INSERT INTO gateway_secret_key_check(singleton, key_mac, created_at) VALUES(1, ?, ?)`, mac, formatTime(time.Now().UTC()))
-	return err
-}
-
-// proveSecretKey proves the writer key against one stored payload before the
-// marker is created. Only the primary key may prove itself here: the marker must
-// name the key that writes, never the read-only window key.
-func (s *GatewayStore) proveSecretKey(tx *sql.Tx) error {
-	key, err := s.secretKey()
-	if err != nil {
-		return err
-	}
-	var ciphertext, credentialID, versionID, credentialType, digest string
-	err = tx.QueryRow(`SELECT v.payload_ciphertext, c.id, v.id, c.type, v.payload_digest
-		FROM credential_versions v JOIN credentials c ON c.id = v.credential_id
-		WHERE v.payload_ciphertext <> '' AND c.scope <> ?
-		ORDER BY v.created_at DESC, v.id DESC LIMIT 1`, machineVaultScope).Scan(&ciphertext, &credentialID, &versionID, &credentialType, &digest)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if err == nil {
-		aad := credentialPayloadAAD(credentialID, versionID, CredentialType(credentialType), digest)
-		plain, err := openSecretEnvelopeWithKey(key, ciphertext, aad)
-		if err != nil {
-			return ErrSecretKeyMismatch
-		}
-		discardSecret(plain)
-		return nil
-	}
-	// No ordinary payload exists: a machine-login-only vault is proved through
-	// its own marker, which only accepts the writer key.
-	err = tx.QueryRow(`SELECT v.payload_ciphertext FROM credential_versions v JOIN credentials c ON c.id = v.credential_id
-		WHERE v.payload_ciphertext <> '' AND c.scope = ? LIMIT 1`, machineVaultScope).Scan(&ciphertext)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if err := s.checkMachineLoginKey(tx); err != nil {
-		if errors.Is(err, ErrSecretKeyUnavailable) {
-			return ErrSecretKeyMismatch
-		}
-		return err
-	}
-	return nil
 }
 
 // openSecretEnvelopeWithKey opens one stored envelope with exactly the given

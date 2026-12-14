@@ -8,9 +8,12 @@ package server
 // a row written before the column existed, stays on the old reattach path.
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func newBootGuardHub() (*GatewayHub, *executionRegistry) {
@@ -75,13 +78,19 @@ func TestExecutionBootIDSurvivesGatewayRestart(t *testing.T) {
 	registry := f.hub.client.executions
 	bootGuardRecord(registry, "exec-boot-persist", "boot-a")
 
-	var stored string
-	if err := f.store.db.QueryRow(
-		"SELECT agent_boot_id FROM execution_records WHERE execution_id = ?", "exec-boot-persist").Scan(&stored); err != nil {
+	var doc struct {
+		Execution struct {
+			AgentBootID string `bson:"agent_boot_id"`
+		} `bson:"execution"`
+	}
+	if err := f.store.Collection("executions").FindOne(context.Background(), bson.D{
+		{Key: "kind", Value: "execution_record"},
+		{Key: "execution.id", Value: "exec-boot-persist"},
+	}).Decode(&doc); err != nil {
 		t.Fatalf("read the stored boot id: %v", err)
 	}
-	if stored != "boot-a" {
-		t.Fatalf("stored agent_boot_id = %q, want boot-a", stored)
+	if doc.Execution.AgentBootID != "boot-a" {
+		t.Fatalf("stored agent_boot_id = %q, want boot-a", doc.Execution.AgentBootID)
 	}
 
 	restored := newExecutionRegistry(time.Minute)

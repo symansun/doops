@@ -324,7 +324,72 @@ func (s *MongoGatewayStore) diagnosticMongoDeployments(ctx context.Context, v *d
 }
 
 func (s *MongoGatewayStore) diagnosticMongoAppSeries(ctx context.Context, cluster, instance, namespace, app string, from, to int64) ([]diagnosticMetric, error) {
-	cursor, err := s.Collection("observations").Find(ctx, bson.D{
+	obs := s.Collection("observations")
+	type seriesKey struct {
+		metric string
+		device string
+	}
+	latest := map[seriesKey]diagnosticMetric{}
+
+	// 1. Query normalized asset_monitor_series -> asset_monitor_sample docs.
+	sCur, err := obs.Find(ctx, bson.D{
+		{Key: "kind", Value: "asset_monitor_series"},
+		{Key: "series.cluster", Value: cluster},
+		{Key: "series.instance", Value: instance},
+		{Key: "series.namespace", Value: namespace},
+		{Key: "series.type", Value: "app"},
+		{Key: "series.asset_id", Value: app},
+		{Key: "series.origin", Value: "exporter"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var seriesDocs []mongoAssetMonitorSeriesDoc
+	for sCur.Next(ctx) {
+		var sd mongoAssetMonitorSeriesDoc
+		if err := sCur.Decode(&sd); err != nil {
+			_ = sCur.Close(ctx)
+			return nil, err
+		}
+		seriesDocs = append(seriesDocs, sd)
+	}
+	if err := sCur.Err(); err != nil {
+		_ = sCur.Close(ctx)
+		return nil, err
+	}
+	_ = sCur.Close(ctx)
+	for _, sd := range seriesDocs {
+		var sampleDoc mongoAssetMonitorSampleDoc
+		err := obs.FindOne(
+			ctx,
+			bson.D{
+				{Key: "kind", Value: "asset_monitor_sample"},
+				{Key: "sample.series_id", Value: sd.Series.ID},
+				{Key: "sample.at_ms", Value: bson.D{{Key: "$gte", Value: from}, {Key: "$lte", Value: to}}},
+			},
+			options.FindOne().SetSort(bson.D{{Key: "sample.at_ms", Value: -1}}),
+		).Decode(&sampleDoc)
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		k := seriesKey{metric: sd.Series.Metric, device: sd.Series.DeviceID}
+		if prev, ok := latest[k]; !ok || sampleDoc.Sample.AtMs > prev.At {
+			latest[k] = diagnosticMetric{
+				Metric: sd.Series.Metric,
+				Device: sd.Series.DeviceID,
+				Unit:   monitorUnits[sd.Series.Metric],
+				At:     sampleDoc.Sample.AtMs,
+				Value:  sampleDoc.Sample.Value,
+				Status: sampleDoc.Sample.Status,
+			}
+		}
+	}
+
+	// 2. Also include any denormalized sample documents if present.
+	cursor, err := obs.Find(ctx, bson.D{
 		{Key: "kind", Value: "asset_monitor_sample"},
 		{Key: "target.cluster", Value: cluster},
 		{Key: "target.instance", Value: instance},
@@ -339,11 +404,6 @@ func (s *MongoGatewayStore) diagnosticMongoAppSeries(ctx context.Context, cluste
 	}
 	defer cursor.Close(ctx)
 
-	type seriesKey struct {
-		metric string
-		device string
-	}
-	latest := map[seriesKey]diagnosticMetric{}
 	for cursor.Next(ctx) {
 		var doc struct {
 			Sample struct {
@@ -356,6 +416,9 @@ func (s *MongoGatewayStore) diagnosticMongoAppSeries(ctx context.Context, cluste
 		}
 		if err := cursor.Decode(&doc); err != nil {
 			return nil, err
+		}
+		if doc.Sample.Metric == "" {
+			continue
 		}
 		k := seriesKey{metric: doc.Sample.Metric, device: doc.Sample.Device}
 		if prev, ok := latest[k]; !ok || doc.Sample.AtMs > prev.At {

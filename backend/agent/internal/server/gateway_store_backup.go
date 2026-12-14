@@ -2,13 +2,13 @@ package server
 
 import (
 	"archive/tar"
-	"bufio"
+
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
-	"database/sql"
+
 	"encoding/hex"
-	"encoding/json"
+
 	"errors"
 	"fmt"
 	"io"
@@ -123,17 +123,11 @@ func RunGatewayStoreBackup(ctx context.Context, opts GatewayStoreBackupOptions, 
 	}
 
 	dbArchivePath := filepath.Join(bundleDir, "db-tables-"+stamp+".tar.gz")
-	var dbArchiveInfo storeBackupArchiveInfo
-	var tables []storeBackupTableSummary
-	var totalRows int64
-	switch typed := rtStore.(type) {
-	case *MongoGatewayStore:
-		dbArchiveInfo, tables, totalRows, err = backupMongoCollectionsTarGz(ctx, typed, dbArchivePath, excluded)
-	case *GatewayStore:
-		dbArchiveInfo, tables, totalRows, err = backupStoreTablesTarGz(ctx, typed, dbArchivePath, excluded)
-	default:
+	mongoStore, ok := asMongoGatewayStore(rtStore)
+	if !ok {
 		return GatewayStoreExitRuntime, fmt.Errorf("store_backup_backend_unsupported: %s", rtStore.StoreBackend())
 	}
+	dbArchiveInfo, tables, totalRows, err := backupMongoCollectionsTarGz(ctx, mongoStore, dbArchivePath, excluded)
 	if err != nil {
 		return GatewayStoreExitRuntime, err
 	}
@@ -241,235 +235,8 @@ func RunGatewayStoreBackup(ctx context.Context, opts GatewayStoreBackupOptions, 
 	return GatewayStoreExitOK, nil
 }
 
-func backupStoreTablesTarGz(ctx context.Context, store *GatewayStore, destPath string, excluded map[string]bool) (storeBackupArchiveInfo, []storeBackupTableSummary, int64, error) {
-	db := store.readDB()
-
-	tableNames, err := listGatewayBaseTables(ctx, db)
-	if err != nil {
-		return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_list_tables_failed: %w", err)
-	}
-
-	txOpts := &sql.TxOptions{ReadOnly: true}
-	tx, err := db.BeginTx(ctx, txOpts)
-	if err != nil {
-		return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_tx_failed: %w", err)
-	}
-	defer tx.Rollback()
-
-	tmpPath := destPath + ".tmp"
-	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
-	if err != nil {
-		return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_open_failed: %w", err)
-	}
-	cleanupTmp := func() {
-		_ = f.Close()
-		_ = os.Remove(tmpPath)
-	}
-
-	hasher := sha256.New()
-	cw := &countingWriter{w: io.MultiWriter(f, hasher)}
-	gz := gzip.NewWriter(cw)
-	tw := tar.NewWriter(gz)
-
-	var summaries []storeBackupTableSummary
-	var totalRows int64
-	now := time.Now().UTC()
-
-	for _, table := range tableNames {
-		if excluded[table] {
-			continue
-		}
-		cols, err := tableColumnNamesTx(ctx, tx, table)
-		if err != nil {
-			cleanupTmp()
-			return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_columns_failed: table=%s: %w", table, err)
-		}
-		if len(cols) == 0 {
-			continue
-		}
-
-		// Stream the table to a temporary file first so tar header gets exact size
-		// without holding large tables in RAM.
-		tableTmp, err := os.CreateTemp(filepath.Dir(destPath), ".table-"+table+"-")
-		if err != nil {
-			cleanupTmp()
-			return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_table_tmp_failed: table=%s: %w", table, err)
-		}
-		tableTmpPath := tableTmp.Name()
-		tableHasher := sha256.New()
-		tableCW := &countingWriter{w: io.MultiWriter(tableTmp, tableHasher)}
-		tableBW := bufio.NewWriterSize(tableCW, 128<<10)
-
-		query := fmt.Sprintf("SELECT %s FROM %s", strings.Join(cols, ", "), table)
-		rows, err := tx.QueryContext(ctx, query)
-		if err != nil {
-			_ = tableTmp.Close()
-			_ = os.Remove(tableTmpPath)
-			cleanupTmp()
-			return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_query_failed: table=%s: %w", table, err)
-		}
-		var rowCount int64
-		for rows.Next() {
-			rawVals := make([]any, len(cols))
-			scanPtrs := make([]any, len(cols))
-			for i := range rawVals {
-				scanPtrs[i] = &rawVals[i]
-			}
-			if err := rows.Scan(scanPtrs...); err != nil {
-				rows.Close()
-				_ = tableTmp.Close()
-				_ = os.Remove(tableTmpPath)
-				cleanupTmp()
-				return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_scan_failed: table=%s: %w", table, err)
-			}
-			rec := make(map[string]any, len(cols))
-			for i, col := range cols {
-				rec[col] = normalizeExportCell(rawVals[i])
-			}
-			line, err := json.Marshal(rec)
-			if err != nil {
-				rows.Close()
-				_ = tableTmp.Close()
-				_ = os.Remove(tableTmpPath)
-				cleanupTmp()
-				return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_marshal_failed: table=%s: %w", table, err)
-			}
-			if _, err := tableBW.Write(line); err != nil {
-				rows.Close()
-				_ = tableTmp.Close()
-				_ = os.Remove(tableTmpPath)
-				cleanupTmp()
-				return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_write_failed: table=%s: %w", table, err)
-			}
-			if err := tableBW.WriteByte('\n'); err != nil {
-				rows.Close()
-				_ = tableTmp.Close()
-				_ = os.Remove(tableTmpPath)
-				cleanupTmp()
-				return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_write_failed: table=%s: %w", table, err)
-			}
-			rowCount++
-		}
-		rowsErr := rows.Err()
-		closeErr := rows.Close()
-		if rowsErr != nil || closeErr != nil {
-			_ = tableTmp.Close()
-			_ = os.Remove(tableTmpPath)
-			cleanupTmp()
-			if rowsErr != nil {
-				return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_rows_failed: table=%s: %w", table, rowsErr)
-			}
-			return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_rows_close_failed: table=%s: %w", table, closeErr)
-		}
-		if err := tableBW.Flush(); err != nil {
-			_ = tableTmp.Close()
-			_ = os.Remove(tableTmpPath)
-			cleanupTmp()
-			return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_flush_failed: table=%s: %w", table, err)
-		}
-		if _, err := tableTmp.Seek(0, io.SeekStart); err != nil {
-			_ = tableTmp.Close()
-			_ = os.Remove(tableTmpPath)
-			cleanupTmp()
-			return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_seek_failed: table=%s: %w", table, err)
-		}
-		hdr := &tar.Header{
-			Name:    "tables/" + table + ".jsonl",
-			Mode:    0600,
-			Size:    tableCW.n,
-			ModTime: now,
-		}
-		if err := tw.WriteHeader(hdr); err != nil {
-			_ = tableTmp.Close()
-			_ = os.Remove(tableTmpPath)
-			cleanupTmp()
-			return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_tar_header_failed: table=%s: %w", table, err)
-		}
-		if _, err := io.Copy(tw, tableTmp); err != nil {
-			_ = tableTmp.Close()
-			_ = os.Remove(tableTmpPath)
-			cleanupTmp()
-			return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_tar_copy_failed: table=%s: %w", table, err)
-		}
-		_ = tableTmp.Close()
-		_ = os.Remove(tableTmpPath)
-
-		summaries = append(summaries, storeBackupTableSummary{
-			Name:    table,
-			Columns: cols,
-			Rows:    rowCount,
-			SHA256:  hex.EncodeToString(tableHasher.Sum(nil)),
-		})
-		totalRows += rowCount
-	}
-
-	if err := tw.Close(); err != nil {
-		cleanupTmp()
-		return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_tar_close_failed: %w", err)
-	}
-	if err := gz.Close(); err != nil {
-		cleanupTmp()
-		return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_gzip_close_failed: %w", err)
-	}
-	if err := f.Sync(); err != nil {
-		cleanupTmp()
-		return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_fsync_failed: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_file_close_failed: %w", err)
-	}
-	if err := os.Rename(tmpPath, destPath); err != nil {
-		_ = os.Remove(tmpPath)
-		return storeBackupArchiveInfo{}, nil, 0, fmt.Errorf("store_backup_rename_failed: %w", err)
-	}
-	digest := hex.EncodeToString(hasher.Sum(nil))
-	if err := writeSHA256Sidecar(destPath, digest); err != nil {
-		return storeBackupArchiveInfo{}, nil, 0, err
-	}
-	return storeBackupArchiveInfo{
-		File:   filepath.Base(destPath),
-		Bytes:  cw.n,
-		SHA256: digest,
-	}, summaries, totalRows, nil
-}
-
-func listGatewayBaseTables(ctx context.Context, db *sql.DB) ([]string, error) {
-	rows, err := db.QueryContext(ctx, gatewayListBaseTablesSQL())
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var names []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		names = append(names, name)
-	}
-	return names, rows.Err()
-}
-
-func tableColumnNamesTx(ctx context.Context, tx *sql.Tx, table string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, gatewayTableColumnsSQL(table))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var cols []string
-	for rows.Next() {
-		var cid int
-		var name, colType string
-		var notNull, pk int
-		var dflt sql.NullString
-		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
-			return nil, err
-		}
-		cols = append(cols, name)
-	}
-	return cols, rows.Err()
-}
+// Stream the table to a temporary file first so tar header gets exact size
+// without holding large tables in RAM.
 
 func archiveGatewayDataDir(dataDir, destPath string) (storeBackupDataDirSummary, error) {
 	tmpPath := destPath + ".tmp"

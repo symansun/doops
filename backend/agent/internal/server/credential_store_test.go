@@ -1,21 +1,22 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestCredentialPayloadRequiresExternalMasterKey(t *testing.T) {
 	t.Setenv("DOOPS_GATEWAY_SECRET_KEY", "")
 	root := t.TempDir()
-	store, err := OpenGatewayStore(filepath.Join(root, "gateway.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStoreWithDataDir(t, root)
 	defer store.Close()
 
 	owner, err := store.CreateUser("owner")
@@ -48,11 +49,7 @@ func TestCredentialPayloadRequiresExternalMasterKey(t *testing.T) {
 
 func TestCredentialMetadataAndTargetGrantPersistAcrossGatewayRestart(t *testing.T) {
 	t.Setenv("DOOPS_GATEWAY_SECRET_KEY", strings.Repeat("p", 32))
-	databasePath := filepath.Join(t.TempDir(), "gateway.db")
-	store, err := OpenGatewayStore(databasePath)
-	if err != nil {
-		t.Fatalf("open credential store: %v", err)
-	}
+	store := openTestGatewayStoreDedicated(t, "", t.TempDir(), true)
 	owner := createCredentialTestUser(t, store, "persistent-owner")
 	resource, err := store.CreateCredential(CredentialCreateRequest{
 		Name: "persistent-registry", Scope: CredentialScopePersonal, Type: CredentialTypeRegistry,
@@ -83,10 +80,7 @@ func TestCredentialMetadataAndTargetGrantPersistAcrossGatewayRestart(t *testing.
 		t.Fatalf("close credential store: %v", err)
 	}
 
-	reopened, err := OpenGatewayStore(databasePath)
-	if err != nil {
-		t.Fatalf("reopen credential store: %v", err)
-	}
+	reopened := reopenTestGatewayStore(t, store, true)
 	defer reopened.Close()
 	managed, err := reopened.ListCredentials(CredentialListFilter{ActorID: owner.ID})
 	if err != nil || len(managed) != 1 || managed[0].ID != resource.ID {
@@ -308,10 +302,16 @@ func TestCredentialVersionIsEncryptedBoundAndNeverReturnedFromMetadata(t *testin
 		t.Fatalf("unexpected active version metadata: %#v", version)
 	}
 
-	var ciphertext string
-	if err := store.db.QueryRow(`SELECT payload_ciphertext FROM credential_versions WHERE id = ?`, version.ID).Scan(&ciphertext); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var verDoc mongoCredentialAggregateDoc
+	if err := store.Collection("credentials").FindOne(ctx, bson.D{
+		{Key: "kind", Value: "credential_version"},
+		{Key: "version.id", Value: version.ID},
+	}).Decode(&verDoc); err != nil {
 		t.Fatalf("read ciphertext: %v", err)
 	}
+	ciphertext := verDoc.Version.PayloadCiphertext
 	if ciphertext == "" || strings.Contains(ciphertext, "canary-secret") {
 		t.Fatalf("credential payload was not encrypted")
 	}
@@ -346,7 +346,12 @@ func TestCredentialVersionIsEncryptedBoundAndNeverReturnedFromMetadata(t *testin
 	if err != nil {
 		t.Fatalf("create second credential: %v", err)
 	}
-	if _, err := store.db.Exec(`UPDATE credential_versions SET credential_id = ? WHERE id = ?`, other.ID, version.ID); err != nil {
+	if _, err := store.Collection("credentials").UpdateOne(ctx, bson.D{
+		{Key: "kind", Value: "credential_version"},
+		{Key: "version.id", Value: version.ID},
+	}, bson.D{{Key: "$set", Value: bson.D{
+		{Key: "version.credential_id", Value: other.ID},
+	}}}); err != nil {
 		t.Fatalf("transplant ciphertext: %v", err)
 	}
 	if _, err := store.ResolveCredentialPayload(other.ID, version.ID); err == nil {
@@ -712,14 +717,9 @@ func TestCredentialGrantScopeRejectsUnsupportedWorkloadKinds(t *testing.T) {
 	}
 }
 
-func openCredentialTestStore(t *testing.T) *GatewayStore {
+func openCredentialTestStore(t *testing.T) *testMongoStore {
 	t.Helper()
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open gateway store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	return store
+	return openTestGatewayStore(t)
 }
 
 func credentialStoreImageScope(cluster, instance, namespace string) CredentialGrantScope {
@@ -734,7 +734,7 @@ func credentialStoreImageScope(cluster, instance, namespace string) CredentialGr
 	}
 }
 
-func createCredentialTestUser(t *testing.T, store *GatewayStore, name string) GatewayUser {
+func createCredentialTestUser(t *testing.T, store *testMongoStore, name string) GatewayUser {
 	t.Helper()
 	user, err := store.CreateUser(name)
 	if err != nil {

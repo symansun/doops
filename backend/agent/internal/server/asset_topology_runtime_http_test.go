@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -14,15 +15,6 @@ import (
 func TestAssetTopologyRuntimeRefreshAndRecreation(t *testing.T) {
 	const path = "/v1/assets/topology"
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
-	for _, name := range []string{"cluster_inventory", "machine_inventory", "inventory_node_links", "business_inventory", "asset_runtime_topology"} {
-		b, err := os.ReadFile("../../../docs/migrations/" + name + ".sql")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = f.store.db.Exec(string(b)); err != nil {
-			t.Fatal(err)
-		}
-	}
 	root := t.TempDir()
 	t.Setenv("TOPOLOGY_FIXTURE", root)
 	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -47,14 +39,27 @@ printf 'runtime-end\n'
 	write("kubectl", script, 0700)
 	write("uid", "old-uid", 0600)
 	closeAgent := inventoryTestAgent(t, f, "local")
-	if _, err := f.store.db.Exec(`
-INSERT INTO cluster_inventory_sources(asset_id,name,cluster,instance,scope,verified_at,verified_by)
- VALUES ('east','East','dev','local','list_pods','2026-11-01','QA');
-INSERT INTO cluster_inventory_namespaces(cluster,instance,name,uid,scope,verified_at,verified_by,namespace_observed_at,pods_listed_at)
- VALUES ('dev','local','orders','ns-uid','list_pods','2026-11-01','QA','','2026-11-01');
-INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision) VALUES ('svc','Orders','Ops',1,1);
-INSERT INTO inventory_business_deployments
- VALUES ('svc','dev','local','orders','api','','2026-11-01','QA')`); err != nil {
+	if _, err := f.store.Collection("assets").InsertMany(context.Background(), []any{
+		mongoClusterSourceDoc{
+			ID: "cluster_inventory_source:dev/local", Kind: "cluster_inventory_source", Status: "verified", UpdatedAt: "2026-11-01",
+			Target: mongoResourceCatalogTarget{Cluster: "dev", Instance: "local"},
+			Source: mongoClusterInventorySourceRecord{Cluster: "dev", Instance: "local", AssetID: "east", Name: "East", Scope: "list_pods", VerifiedAt: "2026-11-01", VerifiedBy: "QA"},
+		},
+		mongoClusterNamespaceDoc{
+			ID: "cluster_inventory_namespace:dev/local:orders", Kind: "cluster_inventory_namespace", Status: "verified", UpdatedAt: "2026-11-01",
+			Target:    mongoResourceCatalogTarget{Cluster: "dev", Instance: "local"},
+			Namespace: mongoClusterInventoryNamespaceRecord{Cluster: "dev", Instance: "local", Name: "orders", UID: "ns-uid", Scope: "list_pods", VerifiedAt: "2026-11-01", VerifiedBy: "QA", NamespaceObservedAt: "", PodsListedAt: "2026-11-01"},
+		},
+		mongoBusinessSystemDoc{
+			ID: "inventory_business_system:svc", Kind: "inventory_business_system", Status: "active", UpdatedAt: "2026-11-01",
+			System: mongoBusinessSystemDetail{AssetID: "svc", Name: "Orders", Owner: "Ops", Active: true, Revision: 1},
+		},
+		mongoBusinessDeploymentDoc{
+			ID: "inventory_business_deployment:svc:dev/local:orders:api:", Kind: "inventory_business_deployment", Status: "verified", UpdatedAt: "2026-11-01",
+			Target:     mongoResourceCatalogTarget{Cluster: "dev", Instance: "local"},
+			Deployment: mongoBusinessDeploymentDetail{AssetID: "svc", Cluster: "dev", Instance: "local", Namespace: "orders", Application: "api", VerifiedAt: "2026-11-01", VerifiedBy: "QA"},
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	viewer := f.user(t, "topology-reader", ScopeGrant{Cluster: "dev", Instance: "local"})

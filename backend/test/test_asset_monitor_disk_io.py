@@ -1,5 +1,4 @@
 import argparse
-import sqlite3
 import sys
 import unittest
 from pathlib import Path
@@ -43,25 +42,6 @@ class DiskIOTest(unittest.TestCase):
         for device in ("sda", "vdb"):
             for metric, _ in collector.DISK_METRICS:
                 self.assertEqual(result[device, metric], ("missing", None))
-
-    def test_migration_preserves_series_references(self):
-        migrations = Path(__file__).resolve().parents[1] / "docs/migrations"
-        with sqlite3.connect(":memory:") as db:
-            db.executescript((migrations / "asset_monitor.sql").read_text())
-            db.executescript((migrations / "asset_monitor_devices.sql").read_text())
-            db.executescript("""
-                INSERT INTO asset_monitor_series VALUES (42,'test','local','','machine','srv-1','exporter','network','eth0');
-                INSERT INTO asset_monitor_samples VALUES (42,100,'ok',2);
-                INSERT INTO asset_monitor_rules VALUES (42,1,1,0,0);
-                INSERT INTO asset_monitor_alerts VALUES (42,100,1,1,NULL,'open');
-            """)
-            db.executescript((migrations / "asset_monitor_disk_io.sql").read_text())
-            db.execute("INSERT INTO asset_monitor_series VALUES (43,'test','local','','machine','srv-1','exporter','disk_read_iops','nvme0n1')")
-            db.execute("INSERT INTO asset_monitor_series VALUES (44,'test','local','','machine','srv-1','agent_host','disk_read_iops','vda')")
-            db.execute("INSERT INTO asset_monitor_series VALUES (45,'test','local','','container','web-nginx','container_stats','memory_limit','')")
-            for table in ("samples", "rules", "alerts"):
-                self.assertEqual(db.execute(f"SELECT series_id FROM asset_monitor_{table}").fetchall(), [(42,)])
-            self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_collects_container_stats(self):
         sample_out = (

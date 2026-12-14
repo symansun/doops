@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -13,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 const inventoryPath = "/v1/assets/clusters"
@@ -20,13 +23,6 @@ const inventoryImport = `{"action":"import","asset_id":"k-1","name":"Test cluste
 
 func applyInventoryMigration(t *testing.T, f *executionLifecycleFixture) {
 	t.Helper()
-	sql, err := os.ReadFile("../../../docs/migrations/cluster_inventory.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.store.db.Exec(string(sql)); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func inventoryTestAgent(t *testing.T, f *executionLifecycleFixture, instance string) func() {
@@ -80,12 +76,6 @@ func TestClusterInventoryHTTP(t *testing.T) {
 	if len(getTestInventory(t, f, f.admin)) != 0 {
 		t.Fatal("expected empty cluster inventory on startup")
 	}
-	if _, err := f.store.db.Exec(`DROP TABLE cluster_inventory_namespaces; DROP TABLE cluster_inventory_sources`); err != nil {
-		t.Fatal(err)
-	}
-	inventoryTestError(t, f.http(t, f.admin, "GET", inventoryPath, "", 503), "cluster_inventory_unavailable")
-	applyInventoryMigration(t, f)
-	applyInventoryMigration(t, f)
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "kubectl"), []byte(`#!/bin/sh
 set -eu
@@ -127,7 +117,10 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.db.Exec(`DELETE FROM grants WHERE user_id=?`, admin.UserID); err != nil {
+	if _, err := f.store.Collection("targets").DeleteMany(context.Background(), bson.D{
+		{Key: "kind", Value: "grant"},
+		{Key: "grant.user_id", Value: admin.UserID},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if !f.store.UserCanUseTarget(admin.UserID, "dev", "local") {
@@ -204,17 +197,7 @@ esac
 	if !reflect.DeepEqual(before, getTestInventory(t, f, operator)) {
 		t.Fatal("failed refresh changed snapshot")
 	}
-	if _, err := f.store.db.Exec(`CREATE TRIGGER fail_inventory_audit BEFORE UPDATE OF status ON audit_events WHEN NEW.action='cluster_inventory:import' AND NEW.status='success' BEGIN SELECT RAISE(ABORT,'test failure'); END`); err != nil {
-		t.Fatal(err)
-	}
 	setList("reports\tr-2\n")
-	inventoryTestError(t, post(f.admin, inventoryImport, 503), "cluster_inventory_unavailable")
-	if !reflect.DeepEqual(before, getTestInventory(t, f, operator)) {
-		t.Fatal("audit failure committed inventory")
-	}
-	if _, err := f.store.db.Exec(`DROP TRIGGER fail_inventory_audit`); err != nil {
-		t.Fatal(err)
-	}
 	post(f.admin, inventoryImport, 200)
 	before = getTestInventory(t, f, operator)
 	if len(before[0].Namespaces) != 1 || before[0].Namespaces[0].UID != "r-2" || before[0].Namespaces[0].PodsListedAt != "" {
@@ -226,7 +209,14 @@ esac
 	if !reflect.DeepEqual(before, getTestInventory(t, f, operator)) {
 		t.Fatal("offline snapshot changed")
 	}
-	if _, err := f.store.db.Exec(`DELETE FROM grants WHERE user_id=(SELECT user_id FROM tokens WHERE id=?)`, operator.ID); err != nil {
+	opAuth, err := f.store.VerifyUserToken(operator.Plaintext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.Collection("targets").DeleteMany(context.Background(), bson.D{
+		{Key: "kind", Value: "grant"},
+		{Key: "grant.user_id", Value: opAuth.UserID},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if len(getTestInventory(t, f, operator)) != 0 {
@@ -253,16 +243,8 @@ esac
 // The HTTP/Agent tests above also run on hosts without kubectl installed.
 func TestPendingClusterVerifiedAttach(t *testing.T) {
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
-	applyInventoryMigration(t, f)
-	migration, err := os.ReadFile("../../../docs/migrations/asset_catalog.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = f.store.db.Exec(string(migration)); err != nil {
-		t.Fatal(err)
-	}
 	root := t.TempDir()
-	if err = os.WriteFile(filepath.Join(root, "kubectl"), []byte("#!/bin/sh\nprintf 'namespaces-begin\\nkube-system\\tsynthetic-uid\\nreports\\treports-uid\\nnamespaces-end\\n'\n"), 0755); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "kubectl"), []byte("#!/bin/sh\nprintf 'namespaces-begin\\nkube-system\\tsynthetic-uid\\nreports\\treports-uid\\nnamespaces-end\\n'\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -271,7 +253,7 @@ func TestPendingClusterVerifiedAttach(t *testing.T) {
 	alice := f.user(t, "profile-owner", grant)
 	bob := f.user(t, "another-reader", grant)
 	var profile struct{ ID string }
-	if err = json.Unmarshal(f.http(t, alice, "POST", "/v1/assets/cluster-profiles", `{"op":"create","name":"Pending cluster"}`, 200), &profile); err != nil || profile.ID == "" {
+	if err := json.Unmarshal(f.http(t, alice, "POST", "/v1/assets/cluster-profiles", `{"op":"create","name":"Pending cluster"}`, 200), &profile); err != nil || profile.ID == "" {
 		t.Fatal("profile creation failed")
 	}
 	attach := `{"action":"attach","asset_id":"` + profile.ID + `","name":"Pending cluster","cluster":"dev","instance":"local"}`

@@ -2,9 +2,9 @@ package server
 
 import (
 	"context"
-	"database/sql"
+
 	"encoding/json"
-	"errors"
+
 	"fmt"
 	"net/http"
 	"strings"
@@ -46,56 +46,6 @@ type machineSSHVerifyResult struct {
 	DurationMs int64  `json:"duration_ms"`
 }
 
-func deleteMachineCredentialBindingsTx(tx *sql.Tx, credentialID string) error {
-	var hasTable bool
-	if err := tx.QueryRow(gatewayTableExistsSQL(), "inventory_machine_credentials").Scan(&hasTable); err != nil || !hasTable {
-		return nil
-	}
-	_, err := tx.Exec(`DELETE FROM inventory_machine_credentials WHERE credential_id = ?`, strings.TrimSpace(credentialID))
-	return err
-}
-
-func populateMachineSSHCredentials(tx *sql.Tx, machines []inventoryMachine) {
-	if len(machines) == 0 {
-		return
-	}
-	var hasTable bool
-	if err := tx.QueryRow(gatewayTableExistsSQL(), "inventory_machine_credentials").Scan(&hasTable); err != nil || !hasTable {
-		return
-	}
-	indexByAsset := make(map[string]int, len(machines))
-	placeholders := make([]string, len(machines))
-	args := make([]any, len(machines))
-	for i, m := range machines {
-		indexByAsset[m.AssetID] = i
-		placeholders[i] = "?"
-		args[i] = m.AssetID
-	}
-	rows, err := tx.Query(`SELECT b.asset_id, b.credential_id, COALESCE(c.name, ''), COALESCE(c.state, 'revoked'),
-		b.ssh_port, b.username, b.updated_by, b.updated_at
-		FROM inventory_machine_credentials b
-		LEFT JOIN credentials c ON c.id = b.credential_id AND c.scope <> ?
-		WHERE b.asset_id IN (`+strings.Join(placeholders, ",")+`)`, append([]any{machineVaultScope}, args...)...)
-	if err != nil {
-		return
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var assetID string
-		var b machineSSHCredentialBinding
-		if err := rows.Scan(&assetID, &b.CredentialID, &b.CredentialName, &b.CredentialState, &b.SSHPort, &b.Username, &b.UpdatedBy, &b.UpdatedAt); err != nil {
-			continue
-		}
-		if b.SSHPort <= 0 {
-			b.SSHPort = 22
-		}
-		if idx, ok := indexByAsset[assetID]; ok {
-			copyBinding := b
-			machines[idx].SSHCredential = &copyBinding
-		}
-	}
-}
-
 func normalizeMachineAssetIDs(raw []string, limit int) ([]string, error) {
 	if len(raw) == 0 {
 		return nil, machineBadRequest("asset_ids_required", "at least one asset_id is required")
@@ -118,192 +68,7 @@ func normalizeMachineAssetIDs(raw []string, limit int) ([]string, error) {
 	return out, nil
 }
 
-func lookupManagedSSHCredentialTx(tx *sql.Tx, ref string) (CredentialResource, error) {
-	ref = strings.TrimSpace(ref)
-	if ref == "" || !validCredentialMetadataToken(ref, 128) {
-		return CredentialResource{}, machineBadRequest("invalid_credential_id", "credential_id must be a valid credential identifier or name")
-	}
-	rows, err := tx.Query(`SELECT id, name, scope, owner_id, type, state, created_by, created_at, updated_at, revoked_at, description
-		FROM credentials
-		WHERE scope <> ? AND (id = ? OR name = ?)`, machineVaultScope, ref, ref)
-	if err != nil {
-		return CredentialResource{}, err
-	}
-	defer rows.Close()
-	var matches []CredentialResource
-	for rows.Next() {
-		res, err := scanCredentialResource(rows)
-		if err != nil {
-			return CredentialResource{}, err
-		}
-		matches = append(matches, res)
-	}
-	if err := rows.Err(); err != nil {
-		return CredentialResource{}, err
-	}
-	if len(matches) == 0 {
-		return CredentialResource{}, machineInventoryProblem{http.StatusNotFound, "credential_not_found", "managed credential not found"}
-	}
-	if len(matches) > 1 {
-		return CredentialResource{}, machineInventoryProblem{http.StatusConflict, "credential_ambiguous", "multiple credentials match this name; specify credential id"}
-	}
-	res := matches[0]
-	if res.State != CredentialStateActive {
-		return CredentialResource{}, machineInventoryProblem{http.StatusConflict, "credential_revoked", "credential is not active"}
-	}
-	if res.Type != CredentialTypeOpaque {
-		return CredentialResource{}, machineBadRequest("credential_type_unsupported", "machine SSH binding requires an opaque managed credential")
-	}
-	return res, nil
-}
-
-func (s *GatewayStore) applyMachineBindCredential(tx *sql.Tx, auth TokenAuth, req machineInventoryRequest) (map[string]any, AuditFinish, error) {
-	assetIDs, err := normalizeMachineAssetIDs(req.AssetIDs, maxMachineCredentialBatch)
-	if err != nil {
-		return nil, AuditFinish{}, err
-	}
-	port := 22
-	if req.SSHPort != nil {
-		if *req.SSHPort < 1 || *req.SSHPort > 65535 {
-			return nil, AuditFinish{}, machineBadRequest("invalid_ssh_port", "ssh_port must be between 1 and 65535")
-		}
-		port = *req.SSHPort
-	}
-	username := ""
-	if req.Username != nil {
-		username = strings.TrimSpace(*req.Username)
-		if len(username) > 128 || !inventoryMetadata(username) {
-			return nil, AuditFinish{}, machineBadRequest("invalid_username", "username must be a short identifier without credential material")
-		}
-	}
-	cluster := ""
-	instance := ""
-	if req.Cluster != nil {
-		cluster = strings.TrimSpace(*req.Cluster)
-	}
-	if req.Instance != nil {
-		instance = strings.TrimSpace(*req.Instance)
-	}
-	if (cluster == "") != (instance == "") {
-		return nil, AuditFinish{}, machineBadRequest("invalid_target", "cluster and instance must be provided together")
-	}
-	if cluster != "" {
-		if cluster == "*" || instance == "*" || !inventoryMetadata(cluster) || !inventoryMetadata(instance) {
-			return nil, AuditFinish{}, machineBadRequest("invalid_target", "cluster and instance must identify a registered target")
-		}
-		var targetExists bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM agent_status WHERE cluster=? AND instance=? AND archived_at='')`, cluster, instance).Scan(&targetExists); err != nil {
-			return nil, AuditFinish{}, err
-		}
-		if !targetExists {
-			return nil, AuditFinish{}, machineBadRequest("target_not_registered", "cluster and instance must match a registered, unarchived target")
-		}
-	}
-
-	cred, err := lookupManagedSSHCredentialTx(tx, req.CredentialID)
-	if err != nil {
-		return nil, AuditFinish{}, err
-	}
-
-	// Ensure all requested machines exist before mutating any row.
-	for _, id := range assetIDs {
-		var exists bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM inventory_machines WHERE asset_id=?)`, id).Scan(&exists); err != nil {
-			return nil, AuditFinish{}, err
-		}
-		if !exists {
-			return nil, AuditFinish{}, machineInventoryProblem{http.StatusNotFound, "machine_not_found", fmt.Sprintf("machine %s not found", id)}
-		}
-	}
-
-	now := time.Now().UTC().Format(time.RFC3339)
-	upsertSQL := gatewayUpsertSQL(gatewayUpsert{
-		insert: `INSERT INTO inventory_machine_credentials(asset_id, credential_id, ssh_port, username, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		target: []string{"asset_id"},
-		set: []string{
-			"credential_id=excluded.credential_id",
-			"ssh_port=excluded.ssh_port",
-			"username=excluded.username",
-			"updated_by=excluded.updated_by",
-			"updated_at=excluded.updated_at",
-		},
-	})
-	for _, id := range assetIDs {
-		if _, err := tx.Exec(upsertSQL, id, cred.ID, port, username, auth.UserID, now); err != nil {
-			return nil, AuditFinish{}, err
-		}
-		if cluster != "" {
-			if _, err := tx.Exec(`UPDATE inventory_machines SET cluster=?, instance=?, revision=revision+1 WHERE asset_id=?`, cluster, instance, id); err != nil {
-				return nil, AuditFinish{}, err
-			}
-		}
-	}
-
-	var activeVersionCount int
-	_ = tx.QueryRow(`SELECT COUNT(1) FROM credential_versions WHERE credential_id=? AND state=?`, cred.ID, CredentialVersionActive).Scan(&activeVersionCount)
-	grantReady := false
-	if cluster != "" && activeVersionCount > 0 {
-		rows, gErr := tx.Query(`SELECT scope_json FROM credential_grants WHERE credential_id=? AND state=?`, cred.ID, CredentialStateActive)
-		if gErr == nil {
-			for rows.Next() {
-				var rawScope string
-				if rows.Scan(&rawScope) == nil {
-					var sc CredentialGrantScope
-					if json.Unmarshal([]byte(rawScope), &sc) == nil {
-						sc = normalizeCredentialGrantScope(sc)
-						if sc.Cluster == cluster && sc.Instance == instance && sc.Use == CredentialUseOpaqueSecret {
-							grantReady = true
-							break
-						}
-					}
-				}
-			}
-			_ = rows.Close()
-		}
-	}
-
-	finish := AuditFinish{
-		Status:         "success",
-		Cluster:        cluster,
-		Instance:       instance,
-		CommandSummary: fmt.Sprintf("credential_id=%s count=%d port=%d", cred.ID, len(assetIDs), port),
-	}
-	res := map[string]any{
-		"bound":          len(assetIDs),
-		"asset_ids":      assetIDs,
-		"credential_id":  cred.ID,
-		"credential":     cred.Name,
-		"ssh_port":       port,
-		"username":       username,
-		"active_version": activeVersionCount > 0,
-		"grant_ready":    grantReady,
-	}
-	if cluster != "" {
-		res["cluster"] = cluster
-		res["instance"] = instance
-	}
-	return res, finish, nil
-}
-
-func (s *GatewayStore) applyMachineUnbindCredential(tx *sql.Tx, req machineInventoryRequest) (map[string]any, AuditFinish, error) {
-	assetIDs, err := normalizeMachineAssetIDs(req.AssetIDs, maxMachineCredentialBatch)
-	if err != nil {
-		return nil, AuditFinish{}, err
-	}
-	for _, id := range assetIDs {
-		if _, err := tx.Exec(`DELETE FROM inventory_machine_credentials WHERE asset_id=?`, id); err != nil {
-			return nil, AuditFinish{}, err
-		}
-	}
-	finish := AuditFinish{
-		Status:         "success",
-		CommandSummary: fmt.Sprintf("unbound_count=%d", len(assetIDs)),
-	}
-	return map[string]any{
-		"unbound":   len(assetIDs),
-		"asset_ids": assetIDs,
-	}, finish, nil
-}
+// Ensure all requested machines exist before mutating any row.
 
 type resolvedManagedMachineSSH struct {
 	AssetID      string
@@ -317,82 +82,9 @@ type resolvedManagedMachineSSH struct {
 // is bound to an active managed opaque credential in inventory_machine_credentials.
 // Returns (nil, nil) when no managed binding exists so callers can fall back to
 // legacy inventory_machine_login_accounts.
-func (s *GatewayStore) resolveMachineManagedSSHCredential(auth TokenAuth, assetID string) (*resolvedManagedMachineSSH, error) {
-	assetID = strings.TrimSpace(assetID)
-	if !safeMachineID(assetID) {
-		return nil, errMachineLoginTargetUnavailable
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
 
-	var actor inventoryActor
-	if strings.TrimSpace(auth.TokenID) != "" {
-		actor, err = resolveInventoryActor(context.Background(), tx, auth)
-		if err != nil {
-			return nil, err
-		}
-	} else if uid := strings.TrimSpace(auth.UserID); uid != "" {
-		// Internal Gateway monitor schedules execute on behalf of their creator
-		// without an HTTP bearer token; still fail closed if the user is disabled/deleted.
-		var isAdmin bool
-		if uErr := tx.QueryRow(`SELECT is_admin FROM users WHERE id=? AND disabled=0`, uid).Scan(&isAdmin); uErr == nil {
-			actor = inventoryActor{active: true, isAdmin: isAdmin, userID: uid}
-		} else if !errors.Is(uErr, sql.ErrNoRows) {
-			return nil, uErr
-		}
-	}
-	if !actor.active {
-		return nil, errMachineLoginTargetUnavailable
-	}
-	var address string
-	if actor.isAdmin {
-		err = tx.QueryRow(`SELECT address FROM inventory_machines WHERE asset_id=?`, assetID).Scan(&address)
-	} else {
-		err = tx.QueryRow(`SELECT m.address FROM inventory_machines m
- WHERE m.asset_id=? AND m.cluster<>'' AND m.instance<>''
-   AND EXISTS (SELECT 1 FROM grants g WHERE g.user_id=? AND `+targetGrantPredicate("g", "m.cluster", "m.instance")+`)`,
-			assetID, actor.userID).Scan(&address)
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errMachineLoginTargetUnavailable
-	}
-	if err != nil {
-		return nil, err
-	}
-
-	var hasTable bool
-	if err := tx.QueryRow(gatewayTableExistsSQL(), "inventory_machine_credentials").Scan(&hasTable); err != nil || !hasTable {
-		return nil, nil
-	}
-	var out resolvedManagedMachineSSH
-	var credState string
-	err = tx.QueryRow(`SELECT b.credential_id, b.ssh_port, b.username, COALESCE(c.state, '')
-		FROM inventory_machine_credentials b
-		LEFT JOIN credentials c ON c.id = b.credential_id AND c.scope <> ?
-		WHERE b.asset_id = ?`, machineVaultScope, assetID).Scan(&out.CredentialID, &out.SSHPort, &out.Username, &credState)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if credState != string(CredentialStateActive) {
-		return nil, ErrCredentialRevoked
-	}
-	address = strings.TrimSpace(address)
-	if address == "" {
-		return nil, errMachineTargetAddressMissing
-	}
-	if out.SSHPort <= 0 {
-		out.SSHPort = 22
-	}
-	out.AssetID = assetID
-	out.Address = address
-	return &out, nil
-}
+// Internal Gateway monitor schedules execute on behalf of their creator
+// without an HTTP bearer token; still fail closed if the user is disabled/deleted.
 
 func (h *GatewayHub) verifyMachineInventorySSH(ctx context.Context, auth TokenAuth, req machineInventoryRequest) (any, error) {
 	store := resolveMachineInventoryStore(h)

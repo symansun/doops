@@ -11,14 +11,17 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/user/doops/agent/api"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 const adminAuditCanary = "SYNTHETIC_ADMIN_PAYLOAD_CANARY_DO_NOT_LOG"
 
 type adminAuditFixture struct {
-	store       *GatewayStore
+	store       *testMongoStore
 	hub         *GatewayHub
 	mux         *http.ServeMux
 	adminToken  string
@@ -107,51 +110,153 @@ func (f *adminAuditFixture) agent(t *testing.T, failed bool) {
 	waitForGatewayAgent(t, f.hub, "dev", "node")
 }
 
+func setAuditEventsValidator(t *testing.T, store *testMongoStore, validator bson.D) {
+	t.Helper()
+	db := store.Collection("audit_events").Database()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	level := "strict"
+	if len(validator) == 0 {
+		level = "off"
+	}
+	cmd := bson.D{
+		{Key: "collMod", Value: "audit_events"},
+		{Key: "validator", Value: validator},
+		{Key: "validationLevel", Value: level},
+		{Key: "validationAction", Value: "error"},
+	}
+	if err := db.RunCommand(ctx, cmd).Err(); err != nil {
+		t.Fatalf("collMod audit_events (%s): %v", level, err)
+	}
+	if len(validator) > 0 {
+		t.Cleanup(func() {
+			cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cleanCancel()
+			_ = db.RunCommand(cleanCtx, bson.D{
+				{Key: "collMod", Value: "audit_events"},
+				{Key: "validator", Value: bson.D{}},
+				{Key: "validationLevel", Value: "off"},
+			}).Err()
+		})
+	}
+}
+
+func denyAuditPhaseValidator(phase, canary string) bson.D {
+	denyKey := "deny_" + canary
+	if phase == "UPDATE" {
+		// Allow StartAudit inserts (audit.ended_at == "") while rejecting FinishAudit updates (non-empty ended_at).
+		return bson.D{{Key: "$or", Value: bson.A{
+			bson.D{{Key: "audit.ended_at", Value: ""}},
+			bson.D{{Key: denyKey, Value: true}},
+		}}}
+	}
+	return bson.D{{Key: denyKey, Value: true}}
+}
+
 func (f *adminAuditFixture) state(t *testing.T) string {
 	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
 	var snapshot bytes.Buffer
-	for _, query := range []string{
-		"SELECT * FROM users ORDER BY rowid",
-		"SELECT * FROM grants ORDER BY rowid",
-		// Exclude read-time authentication telemetry (last_used_at, last_used_ip),
-		// which records that a valid token authenticated even when a later gate
-		// rejects the request; every token lifecycle column stays under assertion.
-		"SELECT id, kind, user_id, name, prefix, hash, cluster, instance, expires_at, revoked_at, created_at, issued_via FROM tokens ORDER BY rowid",
-		"SELECT * FROM proxy_routes ORDER BY rowid",
-	} {
-		rows, err := f.store.db.Query(query)
+
+	writeEncoded := func(v any) {
+		data, err := json.Marshal(v)
 		if err != nil {
 			t.Fatal(err)
 		}
-		columns, err := rows.Columns()
-		if err != nil {
-			t.Fatal(err)
-		}
-		for rows.Next() {
-			values := make([]any, len(columns))
-			dest := make([]any, len(columns))
-			for i := range values {
-				dest[i] = &values[i]
-			}
-			if err := rows.Scan(dest...); err != nil {
-				t.Fatal(err)
-			}
-			data, err := json.Marshal(values)
-			if err != nil {
-				t.Fatal(err)
-			}
-			snapshot.Write(data)
-		}
-		if err := rows.Err(); err != nil {
-			t.Fatal(err)
-		}
-		rows.Close()
+		snapshot.Write(data)
 	}
+
+	userCur, err := f.store.Collection("users").Find(ctx, bson.D{{Key: "kind", Value: "user"}}, options.Find().SetSort(bson.D{{Key: "user.id", Value: 1}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var users []mongoUserRecord
+	for userCur.Next(ctx) {
+		var doc mongoUserAggregateDoc
+		if err := userCur.Decode(&doc); err != nil {
+			_ = userCur.Close(ctx)
+			t.Fatal(err)
+		}
+		users = append(users, doc.User)
+	}
+	if err := userCur.Err(); err != nil {
+		_ = userCur.Close(ctx)
+		t.Fatal(err)
+	}
+	_ = userCur.Close(ctx)
+	writeEncoded(users)
+
+	grantCur, err := f.store.Collection("targets").Find(ctx, bson.D{{Key: "kind", Value: "grant"}}, options.Find().SetSort(bson.D{{Key: "grant.id", Value: 1}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var grants []mongoScopeGrantRecord
+	for grantCur.Next(ctx) {
+		var doc mongoTargetAggregateDoc
+		if err := grantCur.Decode(&doc); err != nil {
+			_ = grantCur.Close(ctx)
+			t.Fatal(err)
+		}
+		grants = append(grants, doc.Grant)
+	}
+	if err := grantCur.Err(); err != nil {
+		_ = grantCur.Close(ctx)
+		t.Fatal(err)
+	}
+	_ = grantCur.Close(ctx)
+	writeEncoded(grants)
+
+	// Exclude read-time authentication telemetry (last_used_at, last_used_ip),
+	// which records that a valid token authenticated even when a later gate
+	// rejects the request; every token lifecycle field stays under assertion.
+	tokCur, err := f.store.Collection("users").Find(ctx, bson.D{{Key: "kind", Value: "token"}}, options.Find().SetSort(bson.D{{Key: "token.id", Value: 1}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tokens []mongoTokenRecord
+	for tokCur.Next(ctx) {
+		var doc mongoUserAggregateDoc
+		if err := tokCur.Decode(&doc); err != nil {
+			_ = tokCur.Close(ctx)
+			t.Fatal(err)
+		}
+		doc.Token.LastUsedAt = ""
+		doc.Token.LastUsedIP = ""
+		tokens = append(tokens, doc.Token)
+	}
+	if err := tokCur.Err(); err != nil {
+		_ = tokCur.Close(ctx)
+		t.Fatal(err)
+	}
+	_ = tokCur.Close(ctx)
+	writeEncoded(tokens)
+
+	routeCur, err := f.store.Collection("targets").Find(ctx, bson.D{{Key: "kind", Value: "proxy_route"}}, options.Find().SetSort(bson.D{{Key: "route.id", Value: 1}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var routes []mongoProxyRouteRecord
+	for routeCur.Next(ctx) {
+		var doc mongoProxyRouteDoc
+		if err := routeCur.Decode(&doc); err != nil {
+			_ = routeCur.Close(ctx)
+			t.Fatal(err)
+		}
+		routes = append(routes, doc.Route)
+	}
+	if err := routeCur.Err(); err != nil {
+		_ = routeCur.Close(ctx)
+		t.Fatal(err)
+	}
+	_ = routeCur.Close(ctx)
+	writeEncoded(routes)
+
 	fmt.Fprintf(&snapshot, "canceled=%v calls=%d", f.canceled.Err(), f.calls.Load())
 	return snapshot.String()
 }
 
-func assertAdminAudit(t *testing.T, store *GatewayStore, auth TokenAuth, route, method, status string, code int) AuditEvent {
+func assertAdminAudit(t *testing.T, store *testMongoStore, auth TokenAuth, route, method, status string, code int) AuditEvent {
 	t.Helper()
 	events, err := store.ListAuditFiltered(AuditFilter{Action: ActionAdmin, Limit: 1})
 	if err != nil || len(events) != 1 {
@@ -241,10 +346,7 @@ func TestAdminMutationRoutesAuditAndFailClosed(t *testing.T) {
 			}
 			assertAdminAudit(t, f.store, userAuth, req.path, req.method, "forbidden", http.StatusForbidden)
 			for _, phase := range []string{"INSERT", "UPDATE"} {
-				trigger := "CREATE TRIGGER deny_admin_audit BEFORE " + phase + " ON audit_events BEGIN SELECT RAISE(FAIL, '" + adminAuditCanary + "'); END"
-				if _, err := f.store.db.Exec(trigger); err != nil {
-					t.Fatal(err)
-				}
+				setAuditEventsValidator(t, f.store, denyAuditPhaseValidator(phase, adminAuditCanary))
 				response := credentialHTTPRequest(t, f.mux, f.adminToken, req.method, req.path, req.body)
 				if response.Code != http.StatusServiceUnavailable || strings.Contains(response.Body.String(), adminAuditCanary) {
 					t.Fatalf("%s audit unavailable: HTTP %d: %s", phase, response.Code, response.Body.String())
@@ -252,12 +354,10 @@ func TestAdminMutationRoutesAuditAndFailClosed(t *testing.T) {
 				if after := f.state(t); after != before {
 					t.Fatalf("%s audit failure allowed mutation", phase)
 				}
-				if _, err := f.store.db.Exec("DROP TRIGGER deny_admin_audit"); err != nil {
-					t.Fatal(err)
-				}
+				setAuditEventsValidator(t, f.store, bson.D{})
 			}
-			var countBefore int
-			if err := f.store.db.QueryRow("SELECT COUNT(*) FROM audit_events").Scan(&countBefore); err != nil {
+			countBefore, err := f.store.Collection("audit_events").CountDocuments(context.Background(), bson.D{{Key: "kind", Value: "audit_event"}})
+			if err != nil {
 				t.Fatal(err)
 			}
 			response := credentialHTTPRequest(t, f.mux, f.adminToken, req.method, req.path, req.body)
@@ -266,8 +366,8 @@ func TestAdminMutationRoutesAuditAndFailClosed(t *testing.T) {
 				t.Fatalf("admin success HTTP %d: %s", response.Code, response.Body.String())
 			}
 			assertAdminAudit(t, f.store, f.adminAuth, req.path, req.method, "success", wantCode)
-			var countAfter int
-			if err := f.store.db.QueryRow("SELECT COUNT(*) FROM audit_events").Scan(&countAfter); err != nil {
+			countAfter, err := f.store.Collection("audit_events").CountDocuments(context.Background(), bson.D{{Key: "kind", Value: "audit_event"}})
+			if err != nil {
 				t.Fatal(err)
 			}
 			wantCount := countBefore + 1
@@ -406,10 +506,7 @@ func TestAdminTokenDirectAndMuxEachAuditOnce(t *testing.T) {
 			if err != nil || len(events) != 2 || events[0].UserID != f.user.ID || events[0].Status != "forbidden" {
 				t.Fatalf("direct/mux token denial lost or duplicated audit: %v, %#v", err, events)
 			}
-			if _, err := f.store.db.Exec(`CREATE TRIGGER deny_token_audit BEFORE INSERT ON audit_events
-				BEGIN SELECT RAISE(FAIL, 'synthetic audit unavailable'); END`); err != nil {
-				t.Fatal(err)
-			}
+			setAuditEventsValidator(t, f.store, denyAuditPhaseValidator("INSERT", "synthetic_audit_unavailable"))
 			before = f.state(t)
 			response = credentialHTTPRequest(t, handler, f.adminToken, http.MethodPost, "/v1/admin/tokens", map[string]any{"user": f.user.Name})
 			if response.Code != http.StatusServiceUnavailable || f.state(t) != before {
@@ -511,10 +608,7 @@ func TestAdminAuditResponseStatusAndCompletionFailure(t *testing.T) {
 	called := false
 	handler := f.hub.auditAdminMutation("/v1/admin/users", func(w http.ResponseWriter, r *http.Request) {
 		called = true
-		if _, err := f.store.db.Exec(`CREATE TRIGGER late_audit_failure BEFORE UPDATE ON audit_events
-			BEGIN SELECT RAISE(FAIL, 'synthetic late audit failure'); END`); err != nil {
-			t.Fatal(err)
-		}
+		setAuditEventsValidator(t, f.store, denyAuditPhaseValidator("UPDATE", adminAuditCanary))
 		writeJSONHTTP(w, map[string]any{"ok": true, "message": adminAuditCanary})
 	})
 	response := credentialHTTPRequest(t, handler, f.adminToken, http.MethodPost, "/v1/admin/users", nil)
@@ -601,7 +695,11 @@ func TestAuditHTTPPersonalHistoryAndCredentialScope(t *testing.T) {
 	if crossCredential.Code != http.StatusForbidden {
 		t.Fatalf("explicit cross-user audit query accepted: %d", crossCredential.Code)
 	}
-	if _, err := f.store.db.Exec(`DROP TABLE audit_events`); err != nil {
+	if _, err := f.store.Collection("audit_events").UpdateMany(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "audit_event"}},
+		bson.D{{Key: "$set", Value: bson.D{{Key: "audit.scope_json", Value: "{corrupt"}}}},
+	); err != nil {
 		t.Fatal(err)
 	}
 	unavailable := credentialHTTPRequest(t, f.mux, f.userToken, http.MethodGet, "/v1/audit", nil)
@@ -625,7 +723,10 @@ func TestAuditHTTPExplicitSelfAndGlobalViews(t *testing.T) {
 	for _, role := range []string{"no-grant", "target-grant", "wildcard-grant", "platform-admin"} {
 		t.Run(role, func(t *testing.T) {
 			t.Cleanup(func() {
-				if _, err := f.store.db.Exec("DELETE FROM grants WHERE user_id = ?", f.user.ID); err != nil {
+				if _, err := f.store.Collection("targets").DeleteMany(context.Background(), bson.D{
+					{Key: "kind", Value: "grant"},
+					{Key: "grant.user_id", Value: f.user.ID},
+				}); err != nil {
 					t.Error(err)
 				}
 				if err := f.store.SetUserAdmin(f.user.ID, false); err != nil {
@@ -686,7 +787,11 @@ func TestAuditHTTPExplicitSelfAndGlobalViews(t *testing.T) {
 			}
 		})
 	}
-	if _, err := f.store.db.Exec("DROP TABLE audit_events"); err != nil {
+	if _, err := f.store.Collection("audit_events").UpdateMany(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "audit_event"}},
+		bson.D{{Key: "$set", Value: bson.D{{Key: "audit.scope_json", Value: "{corrupt"}}}},
+	); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ token, query string }{
@@ -732,7 +837,10 @@ func TestConfigWriteUsesOnePayloadFreeRPCAudit(t *testing.T) {
 					t.Fatal(err)
 				}
 				// Without a grant on the target the write must not reach the Agent.
-				if _, err := f.store.db.Exec("DELETE FROM grants WHERE user_id = ?", f.user.ID); err != nil {
+				if _, err := f.store.Collection("targets").DeleteMany(context.Background(), bson.D{
+					{Key: "kind", Value: "grant"},
+					{Key: "grant.user_id", Value: f.user.ID},
+				}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -741,9 +849,7 @@ func TestConfigWriteUsesOnePayloadFreeRPCAudit(t *testing.T) {
 				if mode == "update-unavailable" {
 					phase = "UPDATE"
 				}
-				if _, err := f.store.db.Exec("CREATE TRIGGER deny_config_audit BEFORE " + phase + " ON audit_events BEGIN SELECT RAISE(FAIL, '" + adminAuditCanary + "'); END"); err != nil {
-					t.Fatal(err)
-				}
+				setAuditEventsValidator(t, f.store, denyAuditPhaseValidator(phase, adminAuditCanary))
 			}
 			params, err := json.Marshal(api.ToolCallParams{
 				Name:      "doops_file_write",
@@ -825,16 +931,16 @@ func TestRemovedGatewayAdminOperationRoutesReturnNotFound(t *testing.T) {
 	} {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
 			before := f.state(t)
-			var countBefore int
-			if err := f.store.db.QueryRow("SELECT COUNT(*) FROM audit_events").Scan(&countBefore); err != nil {
+			countBefore, err := f.store.Collection("audit_events").CountDocuments(context.Background(), bson.D{{Key: "kind", Value: "audit_event"}})
+			if err != nil {
 				t.Fatal(err)
 			}
 			response := credentialHTTPRequest(t, f.mux, f.adminToken, tc.method, tc.path, nil)
 			if response.Code != http.StatusNotFound {
 				t.Fatalf("removed route answered HTTP %d: %s", response.Code, response.Body.String())
 			}
-			var countAfter int
-			if err := f.store.db.QueryRow("SELECT COUNT(*) FROM audit_events").Scan(&countAfter); err != nil {
+			countAfter, err := f.store.Collection("audit_events").CountDocuments(context.Background(), bson.D{{Key: "kind", Value: "audit_event"}})
+			if err != nil {
 				t.Fatal(err)
 			}
 			if f.state(t) != before || countAfter != countBefore {

@@ -279,8 +279,8 @@ func TestHandleTerminalAI_BlocksSSRFDestinationEndToEnd(t *testing.T) {
 		return nil, errors.New("should not dial blocked destination")
 	}
 
-	hub, mux, aliceTok, _ := setupTerminalAIFixture(t)
-	bindActiveModelProvider(t, hub.store, "ssrf-model", "prod", "node-1",
+	store, _, mux, aliceTok, _ := setupTerminalAIFixture(t)
+	bindActiveModelProvider(t, store, "ssrf-model", "prod", "node-1",
 		`{"model":"openai/gpt-test","provider":{"openai":{"options":{"apiKey":"sk-synth-ssrf","baseURL":"https://evil-rebind.example.test/v1"}}}}`)
 
 	rr := postTerminalAI(mux, aliceTok, map[string]any{

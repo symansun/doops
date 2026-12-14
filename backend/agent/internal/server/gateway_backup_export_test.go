@@ -16,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 type fakeCOSBackupStore struct {
@@ -95,25 +97,26 @@ func TestCleanCOSBackupPrefix(t *testing.T) {
 }
 
 func TestReclaimTablesAllowlist(t *testing.T) {
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "reclaim.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	if err := store.ReclaimTables(context.Background(), "users; DROP TABLE users"); err == nil {
 		t.Fatal("expected non-allowlisted table to be rejected")
 	}
 	if err := store.ReclaimTables(context.Background(), "audit_events", "agent_resource_audit"); err != nil {
-		t.Fatalf("allowlisted SQLite reclaim failed: %v", err)
+		t.Fatalf("allowlisted reclaim failed: %v", err)
 	}
 }
 
 func TestAuditExportFailClosedAndPurgeReclaim(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "gateway.db")
-	store, err := OpenGatewayStore(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	uri := strings.TrimSpace(os.Getenv("DOOPS_GATEWAY_MONGODB_TEST_URI"))
+	dataDir := t.TempDir()
+	store := openTestGatewayStoreDedicated(t, "", dataDir, false)
+	t.Setenv("DOOPS_GATEWAY_STORE", "mongodb")
+	t.Setenv("DOOPS_GATEWAY_DATA_DIR", dataDir)
+	t.Setenv(GatewayMongoURIEnv, uri)
+	t.Setenv(GatewayMongoDatabaseEnv, store.dbName)
+
+	ctx := context.Background()
 	now := time.Now().UTC()
 	old := now.Add(-2 * time.Hour)
 	cutoff := now.Add(-1 * time.Hour)
@@ -137,7 +140,7 @@ func TestAuditExportFailClosedAndPurgeReclaim(t *testing.T) {
 				t.Fatal(err)
 			}
 		} else if status == "executing" {
-			if _, err := store.db.Exec(`UPDATE audit_events SET status='executing' WHERE id=?`, id); err != nil {
+			if err := store.MarkExecutionDispatched(id); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -146,12 +149,18 @@ func TestAuditExportFailClosedAndPurgeReclaim(t *testing.T) {
 	idDone := seed(ActionExec, "success", old, "", "ok-中文")
 	idUnresolved := seed(ActionExec, "outcome_unknown", old, "", "")
 	idLive := seed(ActionExec, "executing", old, "", "")
-	if _, err := store.db.Exec(`UPDATE audit_events SET status='executing' WHERE id=?`, idLive); err != nil {
-		t.Fatal(err)
-	}
 	idFresh := seed(ActionExec, "success", now, "", "fresh")
-	// Attach an agent_resource_audit row to idDone.
-	if _, err := store.db.Exec(`INSERT INTO agent_resource_audit(audit_id, manifest_revision, resource_refs_json) VALUES(?, 7, '["machine/m1"]')`, idDone); err != nil {
+	// Attach an agent_resource_audit document to idDone.
+	if _, err := store.Collection("audit_events").InsertOne(ctx, bson.D{
+		{Key: "kind", Value: "agent_resource_audit"},
+		{Key: "status", Value: "recorded"},
+		{Key: "updated_at", Value: formatTime(old)},
+		{Key: "manifest", Value: bson.D{
+			{Key: "audit_id", Value: idDone},
+			{Key: "manifest_revision", Value: uint64(7)},
+			{Key: "resource_refs", Value: []string{"machine/m1"}},
+		}},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	// Seed 2 platform_events: 1 terminal (should be exported+purged), 1 with pending delivery (must be kept).
@@ -159,17 +168,22 @@ func TestAuditExportFailClosedAndPurgeReclaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := store.EnqueuePlatformEvent(context.Background(), evOld); err != nil {
+	if _, _, err := store.EnqueuePlatformEvent(ctx, evOld); err != nil {
 		t.Fatal(err)
 	}
 	evPending, err := newPlatformEvent("execution.finished", old.Add(time.Minute), "u1", "c1", "i1", "", map[string]any{"pending": true}, "pe-pending")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := store.EnqueuePlatformEvent(context.Background(), evPending); err != nil {
+	if _, _, err := store.EnqueuePlatformEvent(ctx, evPending); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`INSERT INTO webhook_deliveries(id, endpoint_id, event_id, status, attempt, next_attempt_at_ms, created_at_ms, updated_at_ms) VALUES('del-1','ep-1',?,'pending',0,0,0,0)`, evPending.ID); err != nil {
+	if _, err := store.Collection("outbox").InsertOne(ctx, buildMongoOutboxDeliveryDoc(mongoWebhookDeliveryRecord{
+		ID:         "del-1",
+		EndpointID: "ep-1",
+		EventID:    evPending.ID,
+		Status:     "pending",
+	}, old)); err != nil {
 		t.Fatal(err)
 	}
 	_ = store.Close()
@@ -182,8 +196,7 @@ func TestAuditExportFailClosedAndPurgeReclaim(t *testing.T) {
 	t.Cleanup(func() { openCOSBackupStoreFunc = origOpen })
 
 	var buf bytes.Buffer
-	code, err := RunGatewayAuditExport(context.Background(), GatewayAuditExportOptions{
-		DBPath:                dbPath,
+	code, err := RunGatewayAuditExport(ctx, GatewayAuditExportOptions{
 		OutputDir:             t.TempDir(),
 		Before:                &cutoff,
 		IncludePlatformEvents: true,
@@ -194,12 +207,9 @@ func TestAuditExportFailClosedAndPurgeReclaim(t *testing.T) {
 	if code != GatewayStoreExitRuntime || err == nil {
 		t.Fatalf("expected COS failure to abort purge: code=%d err=%v", code, err)
 	}
-	verifyStore, err := OpenGatewayStore(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var countAfterFail int
-	if err := verifyStore.db.QueryRow(`SELECT COUNT(*) FROM audit_events`).Scan(&countAfterFail); err != nil || countAfterFail != 4 {
+	verifyStore := reopenTestGatewayStore(t, store, false)
+	countAfterFail, err := verifyStore.Collection("audit_events").CountDocuments(ctx, bson.D{{Key: "kind", Value: "audit_event"}})
+	if err != nil || countAfterFail != 4 {
 		t.Fatalf("failed COS upload mutated audit_events: count=%d err=%v, want 4", countAfterFail, err)
 	}
 	_ = verifyStore.Close()
@@ -212,8 +222,7 @@ func TestAuditExportFailClosedAndPurgeReclaim(t *testing.T) {
 	}
 	outDir := t.TempDir()
 	buf.Reset()
-	code, err = RunGatewayAuditExport(context.Background(), GatewayAuditExportOptions{
-		DBPath:                 dbPath,
+	code, err = RunGatewayAuditExport(ctx, GatewayAuditExportOptions{
 		OutputDir:              outDir,
 		Before:                 &cutoff,
 		IncludePlatformEvents:  true,
@@ -278,23 +287,20 @@ func TestAuditExportFailClosedAndPurgeReclaim(t *testing.T) {
 	}
 
 	// Verify DB state: idDone purged; idUnresolved, idLive, idFresh, and 1 audit:purge receipt remain.
-	verifyStore, err = OpenGatewayStore(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var remainingAudit, remainingPE int
-	if err := verifyStore.db.QueryRow(`SELECT COUNT(*) FROM audit_events`).Scan(&remainingAudit); err != nil || remainingAudit != 4 {
+	verifyStore = reopenTestGatewayStore(t, store, false)
+	remainingAudit, err := verifyStore.Collection("audit_events").CountDocuments(ctx, bson.D{{Key: "kind", Value: "audit_event"}})
+	if err != nil || remainingAudit != 4 {
 		t.Fatalf("remaining audit_events=%d err=%v, want 4 (unresolved+live+fresh+receipt)", remainingAudit, err)
 	}
-	if err := verifyStore.db.QueryRow(`SELECT COUNT(*) FROM platform_events`).Scan(&remainingPE); err != nil || remainingPE != 1 {
+	remainingPE, err := verifyStore.Collection("outbox").CountDocuments(ctx, bson.D{{Key: "kind", Value: "event"}})
+	if err != nil || remainingPE != 1 {
 		t.Fatalf("remaining platform_events=%d err=%v, want 1 (pending delivery)", remainingPE, err)
 	}
 	_ = verifyStore.Close()
 
 	// 3. IncludeUnresolved=true purges idUnresolved while still protecting live executing row.
 	buf.Reset()
-	code, err = RunGatewayAuditExport(context.Background(), GatewayAuditExportOptions{
-		DBPath:            dbPath,
+	code, err = RunGatewayAuditExport(ctx, GatewayAuditExportOptions{
 		OutputDir:         t.TempDir(),
 		Before:            &cutoff,
 		IncludeUnresolved: true,
@@ -303,14 +309,22 @@ func TestAuditExportFailClosedAndPurgeReclaim(t *testing.T) {
 	if code != GatewayStoreExitOK || err != nil {
 		t.Fatalf("RunGatewayAuditExport(include-unresolved) failed: code=%d err=%v", code, err)
 	}
-	verifyStore, err = OpenGatewayStore(dbPath)
+	verifyStore = reopenTestGatewayStore(t, store, false)
+	defer verifyStore.Close()
+	unresolvedLeft, err := verifyStore.Collection("audit_events").CountDocuments(ctx, bson.D{
+		{Key: "kind", Value: "audit_event"},
+		{Key: "audit.id", Value: idUnresolved},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer verifyStore.Close()
-	var unresolvedLeft, liveLeft int
-	_ = verifyStore.db.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE id=?`, idUnresolved).Scan(&unresolvedLeft)
-	_ = verifyStore.db.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE id=?`, idLive).Scan(&liveLeft)
+	liveLeft, err := verifyStore.Collection("audit_events").CountDocuments(ctx, bson.D{
+		{Key: "kind", Value: "audit_event"},
+		{Key: "audit.id", Value: idLive},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if unresolvedLeft != 0 || liveLeft != 1 {
 		t.Fatalf("include-unresolved check: unresolvedLeft=%d (want 0), liveLeft=%d (want 1)", unresolvedLeft, liveLeft)
 	}
@@ -318,19 +332,21 @@ func TestAuditExportFailClosedAndPurgeReclaim(t *testing.T) {
 }
 
 func TestStoreBackupSnapshotAndDataDir(t *testing.T) {
+	uri := strings.TrimSpace(os.Getenv("DOOPS_GATEWAY_MONGODB_TEST_URI"))
 	tmpRoot := t.TempDir()
-	dbPath := filepath.Join(tmpRoot, "gateway.db")
-	store, err := OpenGatewayStore(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStoreDedicated(t, "", tmpRoot, false)
+	t.Setenv("DOOPS_GATEWAY_STORE", "mongodb")
+	t.Setenv("DOOPS_GATEWAY_DATA_DIR", tmpRoot)
+	t.Setenv(GatewayMongoURIEnv, uri)
+	t.Setenv(GatewayMongoDatabaseEnv, store.dbName)
+
 	if _, err := store.CreateUser("backup-user"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.StartAudit(AuditEvent{Action: ActionExec, CommandSummary: "excluded-audit"}); err != nil {
 		t.Fatal(err)
 	}
-	// Seed paired skills/ and artifacts/ files under the SQLite data dir.
+	// Seed paired skills/ and artifacts/ files under the Gateway data dir.
 	if err := os.MkdirAll(filepath.Join(tmpRoot, "skills", "demo"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +373,6 @@ func TestStoreBackupSnapshotAndDataDir(t *testing.T) {
 	outDir := t.TempDir()
 	var buf bytes.Buffer
 	code, err := RunGatewayStoreBackup(context.Background(), GatewayStoreBackupOptions{
-		DBPath:                 dbPath,
 		OutputDir:              outDir,
 		COSPrefix:              "backups/gateway/daily",
 		ExcludeTables:          []string{"audit_events"},

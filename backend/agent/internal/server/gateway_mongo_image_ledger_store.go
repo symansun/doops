@@ -223,6 +223,28 @@ func (s *MongoGatewayStore) resolveMongoInventoryActor(ctx context.Context, auth
 	if !found || user.Disabled != 0 {
 		return false, false, "", nil
 	}
+	if tokenID := strings.TrimSpace(auth.TokenID); tokenID != "" {
+		var tokDoc mongoUserAggregateDoc
+		err := s.Collection("users").FindOne(ctx, bson.D{
+			{Key: "kind", Value: "token"},
+			{Key: "token.id", Value: tokenID},
+			{Key: "token.user_id", Value: userID},
+			{Key: "token.kind", Value: string(TokenKindUser)},
+		}).Decode(&tokDoc)
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return false, false, "", nil
+		}
+		if err != nil {
+			return false, false, "", err
+		}
+		if _, err := classifyTokenRecord(TokenAuth{
+			TokenID: tokDoc.Token.ID,
+			UserID:  tokDoc.Token.UserID,
+			Kind:    TokenKindUser,
+		}, tokDoc.Token.ExpiresAt, tokDoc.Token.RevokedAt, user.Disabled, time.Now().UTC()); err != nil {
+			return false, false, "", nil
+		}
+	}
 	return true, user.IsAdmin == 1, user.Name, nil
 }
 

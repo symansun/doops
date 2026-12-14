@@ -4,25 +4,7 @@
 
 ## 资产登记
 
-资产保存在 Gateway 数据库（SQLite 或 MySQL）。Gateway 启动时会自动以幂等方式创建并升级全部资产登记、监控、自动化、业务资产目录与目标资源同步表（包含 `inventory_machines.active`、`inventory_machines.created_at`、`inventory_machine_tags` 与机器登录凭据关联表等），开箱即用，不再要求运维首次部署前手动执行下列 SQL；下列文件作为对应模块的 DDL 参考保留：
-
-1. [机器与导入批次](migrations/machine_inventory.sql)
-2. [集群来源与命名空间](migrations/cluster_inventory.sql)
-3. [Node 与机器关联](migrations/inventory_node_links.sql)
-
-若启用机器登录凭据保存/导入，Gateway 需配置并持续保管原有 `DOOPS_GATEWAY_SECRET_KEY`，接入页面和 Gateway 间使用受保护的连接；本机测试可使用回环地址。
-4. [业务系统与部署关系](migrations/business_inventory.sql)
-5. [服务器服役状态与覆盖率基线](migrations/asset_coverage.sql)
-6. [监控样本与规则](migrations/asset_monitor.sql)
-7. [巡检计划、运行与取证记录](migrations/asset_inspection.sql)
-8. [集群盘点底册及冻结版本](migrations/asset_coverage_registers.sql)
-9. [工作负载运行快照及绑定](migrations/asset_runtime_topology.sql)
-10. [机器指纹绑定及诊断样本](migrations/machine_diagnostics.sql)
-11. [Agent 资产分配](migrations/agent_asset_scope.sql)
-12. [业务资产登记与集群基本资料](migrations/asset_catalog.sql)
-13. [Agent 目标资源观测与清单同步](migrations/agent_resource_sync.sql)
-
-升级存量库时，`agent_status.mode` 和 `agent_status.kubernetes_available` 必须按引擎单独预检，缺列时由维护者显式迁移。预检 SQL、执行顺序与离线实例回读见 [Gateway 能力列迁移](DOOPS_GATEWAY_TUNNEL.md#存量-gateway-的-agent-能力列迁移)。设备/磁盘 I/O 采集见 [设备指标说明](ASSET_MONITOR_DEVICES.md#磁盘-io)。
+资产保存在 Gateway 唯一的控制面存储引擎 MongoDB 副本集（11 个规范聚合集合）中。Gateway 启动时会自动以幂等方式初始化全部集合与索引（包含资产登记、监控、自动化、业务资产目录与目标资源同步集合），开箱即用，不需要部署前手工执行 SQL 迁移。若启用机器登录凭据保存/回读，Gateway 需配置并持续保管原有 `DOOPS_GATEWAY_SECRET_KEY`，接入页面和 Gateway 间使用受保护的连接；本机测试可使用回环地址。设备/磁盘 I/O 采集见 [设备指标说明](ASSET_MONITOR_DEVICES.md#磁盘-io)。
 
 `GET /v1/assets/machines?tag=prod&tag=gateway` 返回同时匹配全部标签、当前账号有权查看的机器（包含 `created_at` 录入时间）。管理员可在 create/update 的 `machine.tags` 传字符串数组；不传保留旧值，`[]` 清除，更新必须携带 `expected_revision`。每台限 20 个标签，每项最多 32 个字符，可用中英文、数字、点、横线及下划线，自动去首尾空白、转小写和去重。CSV 重新导入不覆盖标签。`machine.created_at` 与 CSV 可选列 `created_at` 支持 `YYYY-MM-DD` 或 RFC3339 时间戳并归一化为 UTC RFC3339（非法值返回 `400 invalid_created_at`）；新建省略时默认写入当前 UTC 时间，更新省略或不含 `created_at` 列的 CSV 重复导入保留既有录入时间。
 

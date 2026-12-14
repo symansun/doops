@@ -11,10 +11,7 @@ import (
 )
 
 func TestGatewayHTTPListsTargetsForGrantedUserToken(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	user, err := store.CreateUser("alice")
@@ -97,10 +94,7 @@ func TestGatewayHTTPListsTargetsForGrantedUserToken(t *testing.T) {
 }
 
 func TestGatewayHTTPTargetResponseIsScopedByUserRole(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	user, err := store.CreateUser("alice")

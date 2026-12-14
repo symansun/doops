@@ -80,7 +80,7 @@ func (s *MongoGatewayStore) VerifySecretKey() (GatewaySecretKeyState, error) {
 		mac:     markerDoc.KeyMAC,
 	}
 
-	ring, ringErr := (*GatewayStore)(nil).secretKeyRing()
+	ring, ringErr := secretKeyRingFromEnv()
 	if ringErr != nil && !errors.Is(ringErr, ErrSecretKeyUnavailable) {
 		return GatewaySecretKeyAbsent, ringErr
 	}
@@ -134,45 +134,63 @@ func (s *MongoGatewayStore) VerifySecretKey() (GatewaySecretKeyState, error) {
 }
 
 func (s *MongoGatewayStore) proveMongoSecretKey(ctx context.Context, key []byte) error {
-	var verDoc mongoCredentialAggregateDoc
-	err := s.Collection("credentials").FindOne(
+	cur, err := s.Collection("credentials").Find(
 		ctx,
 		bson.D{
 			{Key: "kind", Value: "credential_version"},
 			{Key: "version.payload_ciphertext", Value: bson.D{{Key: "$ne", Value: ""}}},
 		},
-		options.FindOne().SetSort(bson.D{
+		options.Find().SetSort(bson.D{
 			{Key: "version.created_at", Value: -1},
 			{Key: "version.id", Value: -1},
 		}),
-	).Decode(&verDoc)
-	if errors.Is(err, mongo.ErrNoDocuments) {
-		return nil
-	}
+	)
 	if err != nil {
 		return err
 	}
-	var credDoc mongoCredentialAggregateDoc
-	err = s.Collection("credentials").FindOne(ctx, bson.D{
-		{Key: "kind", Value: "credential"},
-		{Key: "credential.id", Value: verDoc.Version.CredentialID},
-	}).Decode(&credDoc)
-	if errors.Is(err, mongo.ErrNoDocuments) {
+	defer cur.Close(ctx)
+
+	for cur.Next(ctx) {
+		var verDoc mongoCredentialAggregateDoc
+		if err := cur.Decode(&verDoc); err != nil {
+			return err
+		}
+		var credDoc mongoCredentialAggregateDoc
+		err = s.Collection("credentials").FindOne(ctx, bson.D{
+			{Key: "kind", Value: "credential"},
+			{Key: "credential.id", Value: verDoc.Version.CredentialID},
+		}).Decode(&credDoc)
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		var aad []byte
+		if credDoc.Credential.Scope == string(machineVaultScope) {
+			var acctDoc mongoMachineLoginAccountDoc
+			err = s.Collection("credentials").FindOne(ctx, bson.D{
+				{Key: "kind", Value: "inventory_machine_login_account"},
+				{Key: "account.version_id", Value: verDoc.Version.ID},
+			}).Decode(&acctDoc)
+			if errors.Is(err, mongo.ErrNoDocuments) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			aad = machineLoginAAD(credDoc.Credential.ID, verDoc.Version.ID, verDoc.Version.PayloadDigest, acctDoc.Account.AssetID, acctDoc.Account.Username)
+		} else {
+			aad = credentialPayloadAAD(credDoc.Credential.ID, verDoc.Version.ID, CredentialType(credDoc.Credential.Type), verDoc.Version.PayloadDigest)
+		}
+		plain, openErr := openSecretEnvelopeWithKey(key, verDoc.Version.PayloadCiphertext, aad)
+		if openErr != nil {
+			return ErrSecretKeyMismatch
+		}
+		discardSecret(plain)
 		return nil
 	}
-	if err != nil {
-		return err
-	}
-	if credDoc.Credential.Scope == string(machineVaultScope) {
-		return nil
-	}
-	aad := credentialPayloadAAD(credDoc.Credential.ID, verDoc.Version.ID, CredentialType(credDoc.Credential.Type), verDoc.Version.PayloadDigest)
-	plain, openErr := openSecretEnvelopeWithKey(key, verDoc.Version.PayloadCiphertext, aad)
-	if openErr != nil {
-		return ErrSecretKeyMismatch
-	}
-	discardSecret(plain)
-	return nil
+	return cur.Err()
 }
 
 func (s *MongoGatewayStore) RecoverInterruptedExecutions() error {
@@ -184,36 +202,48 @@ func (s *MongoGatewayStore) RecoverInterruptedExecutions() error {
 
 	now := time.Now().UTC()
 	nowText := formatTime(now)
-	if _, err := s.Collection("audit_events").UpdateMany(
-		ctx,
-		bson.D{
+	recoverAuditStatus := func(fromStatus, toStatus, msg string) error {
+		cur, err := s.Collection("audit_events").Find(ctx, bson.D{
 			{Key: "kind", Value: "audit_event"},
-			{Key: "status", Value: "executing"},
-		},
-		bson.D{{Key: "$set", Value: bson.D{
-			{Key: "status", Value: "outcome_unknown"},
-			{Key: "updated_at", Value: nowText},
-			{Key: "audit.status", Value: "outcome_unknown"},
-			{Key: "audit.error", Value: interruptedExecutionError},
-			{Key: "audit.ended_at", Value: nowText},
-		}}},
-	); err != nil {
+			{Key: "status", Value: fromStatus},
+		})
+		if err != nil {
+			return err
+		}
+		defer cur.Close(ctx)
+		for cur.Next(ctx) {
+			var doc mongoAuditDoc
+			if err := cur.Decode(&doc); err != nil {
+				return err
+			}
+			nextErr := msg
+			if strings.TrimSpace(doc.Audit.Error) != "" {
+				nextErr = doc.Audit.Error + "; " + msg
+			}
+			if _, err := s.Collection("audit_events").UpdateOne(
+				ctx,
+				bson.D{
+					{Key: "kind", Value: "audit_event"},
+					{Key: "audit.id", Value: doc.Audit.ID},
+					{Key: "status", Value: fromStatus},
+				},
+				bson.D{{Key: "$set", Value: bson.D{
+					{Key: "status", Value: toStatus},
+					{Key: "updated_at", Value: nowText},
+					{Key: "audit.status", Value: toStatus},
+					{Key: "audit.error", Value: nextErr},
+					{Key: "audit.ended_at", Value: nowText},
+				}}},
+			); err != nil {
+				return err
+			}
+		}
+		return cur.Err()
+	}
+	if err := recoverAuditStatus("executing", "outcome_unknown", interruptedExecutionError); err != nil {
 		return err
 	}
-	if _, err := s.Collection("audit_events").UpdateMany(
-		ctx,
-		bson.D{
-			{Key: "kind", Value: "audit_event"},
-			{Key: "status", Value: "running"},
-		},
-		bson.D{{Key: "$set", Value: bson.D{
-			{Key: "status", Value: "error"},
-			{Key: "updated_at", Value: nowText},
-			{Key: "audit.status", Value: "error"},
-			{Key: "audit.error", Value: interruptedAdmissionError},
-			{Key: "audit.ended_at", Value: nowText},
-		}}},
-	); err != nil {
+	if err := recoverAuditStatus("running", "error", interruptedAdmissionError); err != nil {
 		return err
 	}
 	if err := s.recoverAndPruneDetachedTasks(now); err != nil {
@@ -224,26 +254,80 @@ func (s *MongoGatewayStore) RecoverInterruptedExecutions() error {
 
 func (s *MongoGatewayStore) recoverInterruptedMongoMonitorRuns(ctx context.Context, now time.Time) error {
 	cutoffMs := now.Add(-monitorScheduleRunTimeout).UnixMilli()
+	finishedAtMs := now.UTC().UnixMilli()
 	nowText := formatTime(now.UTC())
-	_, err := s.Collection("runs").UpdateMany(
-		ctx,
-		bson.D{
-			{Key: "kind", Value: "monitor_run"},
-			{Key: "run.status", Value: "running"},
-			{Key: "run.started_at_ms", Value: bson.D{
-				{Key: "$gt", Value: int64(0)},
-				{Key: "$lt", Value: cutoffMs},
-			}},
-		},
-		bson.D{{Key: "$set", Value: bson.D{
-			{Key: "status", Value: "failed"},
-			{Key: "updated_at", Value: nowText},
-			{Key: "run.status", Value: "failed"},
-			{Key: "run.finished_at_ms", Value: now.UTC().UnixMilli()},
-			{Key: "run.summary", Value: "gateway restarted while scheduled run was running"},
-		}}},
-	)
-	return err
+	runsCol := s.Collection("runs")
+	cur, err := runsCol.Find(ctx, bson.D{
+		{Key: "kind", Value: "monitor_run"},
+		{Key: "run.status", Value: "running"},
+		{Key: "run.started_at_ms", Value: bson.D{
+			{Key: "$gt", Value: int64(0)},
+			{Key: "$lt", Value: cutoffMs},
+		}},
+	})
+	if err != nil {
+		return err
+	}
+	var stale []monitorRunRecord
+	for cur.Next(ctx) {
+		var doc mongoRunsAggregateDoc
+		if err := cur.Decode(&doc); err != nil {
+			_ = cur.Close(ctx)
+			return err
+		}
+		stale = append(stale, monitorRunRecord{
+			ID:          doc.Run.ID,
+			ScheduleID:  doc.Run.ScheduleID,
+			StartedAtMs: doc.Run.StartedAtMs,
+		})
+	}
+	if err := cur.Err(); err != nil {
+		_ = cur.Close(ctx)
+		return err
+	}
+	_ = cur.Close(ctx)
+	for _, run := range stale {
+		durationMs := finishedAtMs - run.StartedAtMs
+		if durationMs < 0 {
+			durationMs = 0
+		}
+		if _, err := runsCol.UpdateOne(
+			ctx,
+			bson.D{
+				{Key: "kind", Value: "monitor_run"},
+				{Key: "run.id", Value: run.ID},
+				{Key: "run.status", Value: "running"},
+			},
+			bson.D{{Key: "$set", Value: bson.D{
+				{Key: "status", Value: "failed"},
+				{Key: "updated_at", Value: nowText},
+				{Key: "run.status", Value: "failed"},
+				{Key: "run.finished_at_ms", Value: finishedAtMs},
+				{Key: "run.duration_ms", Value: durationMs},
+				{Key: "run.summary", Value: interruptedMonitorRunSummary},
+			}}},
+		); err != nil {
+			return err
+		}
+		if strings.TrimSpace(run.ScheduleID) != "" {
+			if _, err := runsCol.UpdateOne(
+				ctx,
+				bson.D{
+					{Key: "kind", Value: "monitor_schedule"},
+					{Key: "schedule.id", Value: run.ScheduleID},
+					{Key: "schedule.last_run_id", Value: run.ID},
+				},
+				bson.D{{Key: "$set", Value: bson.D{
+					{Key: "updated_at", Value: nowText},
+					{Key: "schedule.last_status", Value: "failed"},
+					{Key: "schedule.updated_at", Value: nowText},
+				}}},
+			); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 type mongoEdgeRouteRecord struct {
@@ -483,6 +567,22 @@ func (s *MongoGatewayStore) PurgeExpiredAudit(before time.Time) (AuditPurgeResul
 	return s.purgeMongoAuditBefore(TokenAuth{UserID: AuditRetentionActor, UserName: AuditRetentionActor}, before)
 }
 
+func mongoUpgradeTailFields(tail string) (job, outcome string) {
+	if !strings.HasPrefix(strings.TrimSpace(tail), "{") {
+		return "", ""
+	}
+	var doc struct {
+		Result struct {
+			Job     string `json:"job"`
+			Outcome string `json:"outcome"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(tail), &doc); err != nil {
+		return "", ""
+	}
+	return doc.Result.Job, doc.Result.Outcome
+}
+
 func (s *MongoGatewayStore) purgeMongoAuditBefore(auth TokenAuth, before time.Time) (AuditPurgeResult, error) {
 	result := AuditPurgeResult{Before: before.UTC()}
 	cutoffMs := before.UTC().UnixMilli()
@@ -493,9 +593,10 @@ func (s *MongoGatewayStore) purgeMongoAuditBefore(auth TokenAuth, before time.Ti
 		TokenName:      sanitizeAuditTokenName(auth.TokenName),
 		ClientIP:       sanitizeAuditClientIP(auth.ClientIP),
 		UserAgent:      sanitizeAuditUserAgent(auth.UserAgent),
+		Session:        "audit-purge",
 		Action:         GatewayAction("audit:purge"),
 		Status:         "running",
-		CommandSummary: fmt.Sprintf("audit purge before %s", formatTime(result.Before)),
+		CommandSummary: fmt.Sprintf("audit:purge before=%s", formatTime(result.Before)),
 	})
 	if err != nil {
 		return result, err
@@ -504,28 +605,111 @@ func (s *MongoGatewayStore) purgeMongoAuditBefore(auth TokenAuth, before time.Ti
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	res, delErr := s.Collection("audit_events").DeleteMany(ctx, bson.D{
-		{Key: "kind", Value: "audit_event"},
-		{Key: "audit.id", Value: bson.D{{Key: "$ne", Value: receiptID}}},
-		{Key: "status", Value: bson.D{{Key: "$nin", Value: bson.A{"running", "executing"}}}},
-		{Key: "audit.started_at_ms", Value: bson.D{{Key: "$lt", Value: cutoffMs}}},
+	col := s.Collection("audit_events")
+
+	txErr := s.WithTransaction(ctx, func(txCtx context.Context) error {
+		result.Deleted = 0
+		result.Batches = 0
+
+		// 1. Delete eligible non-upgrade audit rows (protecting active/unresolved
+		//    states and all audit:purge receipts).
+		ordRes, delErr := col.DeleteMany(txCtx, bson.D{
+			{Key: "kind", Value: "audit_event"},
+			{Key: "audit.id", Value: bson.D{{Key: "$ne", Value: receiptID}}},
+			{Key: "audit.action", Value: bson.D{{Key: "$nin", Value: bson.A{"audit:purge", "agent:upgrade"}}}},
+			{Key: "status", Value: bson.D{{Key: "$nin", Value: bson.A{"running", "executing", "outcome_unknown"}}}},
+			{Key: "audit.started_at_ms", Value: bson.D{{Key: "$lt", Value: cutoffMs}}},
+		})
+		if delErr != nil {
+			return delErr
+		}
+		result.Deleted += ordRes.DeletedCount
+		if ordRes.DeletedCount > 0 {
+			result.Batches++
+		}
+
+		// 2. Delete eligible agent:upgrade rows: terminal/non-pending rows older than
+		//    cutoff, plus accepted/observing rows superseded by a later terminal
+		//    (succeeded/failed) observation for the exact (cluster, instance, correlation_id, job).
+		upgCur, upgErr := col.Find(txCtx, bson.D{
+			{Key: "kind", Value: "audit_event"},
+			{Key: "audit.action", Value: "agent:upgrade"},
+		})
+		if upgErr != nil {
+			return upgErr
+		}
+		type upgradeKey struct{ cluster, instance, corr, job string }
+		maxTerminal := map[upgradeKey]int64{}
+		var upgDocs []mongoAuditRecord
+		for upgCur.Next(txCtx) {
+			var wrap mongoAuditDoc
+			if decErr := upgCur.Decode(&wrap); decErr != nil {
+				_ = upgCur.Close(txCtx)
+				return decErr
+			}
+			rec := wrap.Audit
+			upgDocs = append(upgDocs, rec)
+			if (rec.Status == "success" || rec.Status == "error") && rec.CorrelationID != "" {
+				job, outcome := mongoUpgradeTailFields(rec.Tail)
+				if job != "" && (outcome == "succeeded" || outcome == "failed") {
+					k := upgradeKey{rec.Cluster, rec.Instance, rec.CorrelationID, job}
+					if rec.ID > maxTerminal[k] {
+						maxTerminal[k] = rec.ID
+					}
+				}
+			}
+		}
+		_ = upgCur.Close(txCtx)
+		var delUpgradeIDs bson.A
+		for _, rec := range upgDocs {
+			if rec.ID == receiptID || rec.StartedAtMs >= cutoffMs {
+				continue
+			}
+			if rec.Status == "running" || rec.Status == "executing" || rec.Status == "outcome_unknown" {
+				continue
+			}
+			if rec.Status == "accepted" || rec.Status == "observing" {
+				if rec.CorrelationID == "" {
+					continue
+				}
+				job, _ := mongoUpgradeTailFields(rec.Tail)
+				if job == "" {
+					continue
+				}
+				k := upgradeKey{rec.Cluster, rec.Instance, rec.CorrelationID, job}
+				if maxTerminal[k] <= rec.ID {
+					continue
+				}
+			}
+			delUpgradeIDs = append(delUpgradeIDs, rec.ID)
+		}
+		if len(delUpgradeIDs) > 0 {
+			uRes, uErr := col.DeleteMany(txCtx, bson.D{
+				{Key: "kind", Value: "audit_event"},
+				{Key: "audit.id", Value: bson.D{{Key: "$in", Value: delUpgradeIDs}}},
+			})
+			if uErr != nil {
+				return uErr
+			}
+			result.Deleted += uRes.DeletedCount
+			if uRes.DeletedCount > 0 {
+				result.Batches++
+			}
+		}
+
+		receipt := auditPurgeReceipt{Before: formatTime(result.Before), Deleted: result.Deleted, Batches: result.Batches}
+		raw, _ := json.Marshal(receipt)
+		return s.finishAuditInContext(txCtx, receiptID, AuditFinish{
+			Status:  "success",
+			Tail:    string(raw),
+			EndedAt: time.Now().UTC(),
+		})
 	})
-	if delErr != nil {
-		_ = s.FinishAudit(receiptID, AuditFinish{Status: "error", Error: delErr.Error(), EndedAt: time.Now().UTC()})
-		return result, delErr
-	}
-	result.Deleted = res.DeletedCount
-	if result.Deleted > 0 {
-		result.Batches = 1
-	}
-	receipt := auditPurgeReceipt{Before: formatTime(result.Before), Deleted: result.Deleted, Batches: result.Batches}
-	raw, _ := json.Marshal(receipt)
-	if finishErr := s.FinishAudit(receiptID, AuditFinish{
-		Status:  "success",
-		Tail:    string(raw),
-		EndedAt: time.Now().UTC(),
-	}); finishErr != nil {
-		return result, finishErr
+	if txErr != nil {
+		result.Deleted = 0
+		result.Batches = 0
+		_ = s.FinishAudit(receiptID, AuditFinish{Status: "error", Error: txErr.Error(), EndedAt: time.Now().UTC()})
+		return result, txErr
 	}
 	return result, nil
 }

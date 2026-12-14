@@ -11,17 +11,16 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 var updatePluginCatalogJSON = flag.Bool("update-plugin-catalog", false, "rewrite lib/plugins/builtin-catalog.json from plugin_catalog.go")
 
-func newPluginTestServer(t *testing.T) (*GatewayStore, *GatewayHub, *http.ServeMux, string, string) {
+func newPluginTestServer(t *testing.T) (*testMongoStore, *GatewayHub, *http.ServeMux, string, string) {
 	t.Helper()
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open gateway store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
+	store := openTestGatewayStore(t)
 
 	adminUser, err := store.CreateUser("admin-plg")
 	if err != nil {
@@ -418,8 +417,8 @@ func TestPluginScenarioLifecycleDryRunOverridesConflictAuditAndSideEffectFree(t 
 		t.Fatalf("override row should be deleted when matching default, got %v", overridesNow)
 	}
 
-	// 6. Seed a stale override row directly, verify admin sees stale_overrides while user does not, then clear_override.
-	if _, err := store.db.ExecContext(ctx, `INSERT INTO platform_plugin_overrides (plugin_id, enabled, updated_by, updated_at_ms) VALUES ('skill.legacy-removed', 1, 'admin-plg', 1)`); err != nil {
+	// 6. Seed a stale override doc directly, verify admin sees stale_overrides while user does not, then clear_override.
+	if _, err := store.Collection("skills").InsertOne(ctx, buildMongoPluginOverrideDoc("skill.legacy-removed", true, "admin-plg", 1, time.Now().UTC())); err != nil {
 		t.Fatalf("seed stale override: %v", err)
 	}
 	userViewRec := doPluginRequest(t, mux, http.MethodGet, "/v1/plugins", userTok, nil, nil)
@@ -483,13 +482,39 @@ func TestPluginScenarioLifecycleDryRunOverridesConflictAuditAndSideEffectFree(t 
 }
 
 func TestPluginWriteFailsClosedWhenAuditUnavailable(t *testing.T) {
-	store, _, mux, adminTok, _ := newPluginTestServer(t)
-
-	// Drop audit_events to simulate audit persistence outage; mutation must fail closed with 503.
-	if _, err := store.db.Exec(`DROP TABLE audit_events`); err != nil {
-		t.Fatalf("drop audit_events: %v", err)
+	// Use a dedicated MongoDB database so tightening audit_events validation never
+	// affects pooled test databases.
+	store := openTestGatewayStoreDedicated(t, "", "", true)
+	adminUser, err := store.CreateUser("admin-plg")
+	if err != nil {
+		t.Fatalf("create admin user: %v", err)
 	}
-	rec := doPluginRequest(t, mux, http.MethodPost, "/v1/admin/plugins", adminTok, map[string]any{
+	if err := store.SetUserAdmin(adminUser.ID, true); err != nil {
+		t.Fatalf("set admin: %v", err)
+	}
+	adminTok, err := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: adminUser.ID, Name: "admin-tok"})
+	if err != nil {
+		t.Fatalf("create admin token: %v", err)
+	}
+	hub := NewGatewayHub(store, GatewayHubOptions{})
+	mux := http.NewServeMux()
+	hub.RegisterRoutes(mux)
+
+	// Block all inserts to audit_events via strict collection validation to
+	// simulate audit persistence outage; mutation must fail closed with 503.
+	if err := store.database.RunCommand(context.Background(), bson.D{
+		{Key: "collMod", Value: "audit_events"},
+		{Key: "validator", Value: bson.D{
+			{Key: "$jsonSchema", Value: bson.D{
+				{Key: "required", Value: bson.A{"__audit_unavailable_sentinel__"}},
+			}},
+		}},
+		{Key: "validationLevel", Value: "strict"},
+		{Key: "validationAction", Value: "error"},
+	}).Err(); err != nil {
+		t.Fatalf("block audit_events writes via collMod: %v", err)
+	}
+	rec := doPluginRequest(t, mux, http.MethodPost, "/v1/admin/plugins", adminTok.Plaintext, map[string]any{
 		"action":            "apply_scenario",
 		"scenario_id":       "minimal-workbench",
 		"expected_revision": 0,

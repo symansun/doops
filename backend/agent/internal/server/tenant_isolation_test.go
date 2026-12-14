@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/user/doops/agent/api"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestTenantIsolationTargetBoundSystemSkillsAndPlugins(t *testing.T) {
@@ -269,7 +270,13 @@ func TestTenantIsolationMonitorOverviewSchedulesAndRunProjection(t *testing.T) {
 		t.Fatalf("persist fleetRun: %v", err)
 	}
 
-	if _, err := f.store.db.Exec(`UPDATE monitor_schedules SET last_run_id=?, last_status='critical' WHERE name='Fleet Baseline Check'`, fleetRun.ID); err != nil {
+	if _, err := f.store.Collection("runs").UpdateOne(ctx, bson.D{
+		{Key: "kind", Value: "monitor_schedule"},
+		{Key: "schedule.name", Value: "Fleet Baseline Check"},
+	}, bson.D{{Key: "$set", Value: bson.D{
+		{Key: "schedule.last_run_id", Value: fleetRun.ID},
+		{Key: "schedule.last_status", Value: "critical"},
+	}}}); err != nil {
 		t.Fatalf("seed Fleet Baseline Check last_run_id: %v", err)
 	}
 

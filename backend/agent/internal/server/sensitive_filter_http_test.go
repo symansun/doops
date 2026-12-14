@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func newSensitiveHTTPFixture(t *testing.T) (*GatewayStore, *http.ServeMux, string) {
+func newSensitiveHTTPFixture(t *testing.T) (*testMongoStore, *http.ServeMux, string) {
 	t.Helper()
 	t.Setenv("DOOPS_GATEWAY_SECRET_KEY", strings.Repeat("a", 32))
 	store, token := newAdminStoreAndToken(t)

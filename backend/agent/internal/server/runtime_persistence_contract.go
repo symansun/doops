@@ -39,5 +39,3 @@ type runtimePersistence interface {
 	AddSensitiveWhitelist(SensitiveWhitelistInput) (SensitiveWhitelistEntry, error)
 	DeleteSensitiveWhitelist(SensitiveWhitelistInput) error
 }
-
-var _ runtimePersistence = (*GatewayStore)(nil)

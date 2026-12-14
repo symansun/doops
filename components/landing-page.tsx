@@ -91,8 +91,8 @@ const HONEST_PRINCIPLES = [
   },
   {
     icon: Database,
-    title: "MongoDB 生产持久层，SQLite 本地零配置",
-    desc: "本地开发与单元测试支持单文件 SQLite 零运维启动；生产大规模集群统一采用 MongoDB 副本集控制面，搭配文件化巡检与审计产物存储。",
+    title: "MongoDB 单引擎控制面持久层",
+    desc: "Gateway 统一采用 MongoDB 副本集控制面（TLS + 多文档事务，11 个规范集合），搭配文件化巡检与审计产物存储及对象存储归档。",
   },
 ]
 
@@ -192,7 +192,7 @@ const FAQS = [
   },
   {
     q: "控制面数据怎么存储？团队规模扩大后如何扩展？",
-    a: "本地体验与单机模式可使用单文件 SQLite，零外部依赖即可跑起控制面；生产环境统一设置 DOOPS_GATEWAY_STORE=mongodb 接入 MongoDB 副本集，并配合 DOOPS_GATEWAY_DATA_DIR 与对象存储完成高可用持久化与归档。",
+    a: "Gateway 控制面统一采用 MongoDB 副本集（默认 DOOPS_GATEWAY_STORE=mongodb，要求 TLS 与事务支持）持久化全部台账、凭据、审计与巡检数据，并配合 DOOPS_GATEWAY_DATA_DIR 与对象存储完成文件化产物保存与远程归档。",
   },
 ]
 

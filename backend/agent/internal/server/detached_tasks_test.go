@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func detachedSend(t *testing.T, client *websocket.Conn, id int, args map[string]interface{}) {
@@ -313,13 +314,16 @@ func TestDetachedBackgroundAuditFailureStillTerminatesTask(t *testing.T) {
 	auditID := detachedNotificationAuditID(t, notice)
 	call := agent.call(t, "doops_bg", "detached-session")
 
-	if _, err := f.store.db.Exec(`CREATE TRIGGER fail_detached_finalization
-		BEFORE UPDATE OF status ON audit_events
-		WHEN OLD.session = 'detached-session' AND OLD.status = 'executing'
-		BEGIN SELECT RAISE(FAIL, 'synthetic detached audit failure'); END`); err != nil {
-		t.Fatal(err)
-	}
-	defer f.store.db.Exec("DROP TRIGGER IF EXISTS fail_detached_finalization")
+	setTestMongoCollectionValidator(t, f.store, "audit_events", bson.D{
+		{Key: "$nor", Value: bson.A{
+			bson.D{
+				{Key: "kind", Value: "audit_event"},
+				{Key: "audit.session", Value: "detached-session"},
+				{Key: "status", Value: bson.D{{Key: "$nin", Value: bson.A{"running", "executing"}}}},
+			},
+		}},
+	})
+	defer clearTestMongoCollectionValidator(t, f.store, "audit_events")
 
 	agent.complete(t, call, "")
 	lifecycleResponse(t, conn, 11, "audit_completion_failed")

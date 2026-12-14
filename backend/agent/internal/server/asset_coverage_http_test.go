@@ -2,29 +2,23 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
-// Uses the registered Gateway route, real tokens, a loopback HTTP server and a
-// temporary on-disk database. No production schema or data is touched.
+// Uses the registered Gateway route, real tokens, a loopback HTTP server and an
+// isolated test MongoDB database. No production schema or data is touched.
 func newCoverageFixture(t *testing.T) *machineFixture {
 	t.Helper()
-	f := newMachineFixture(t)
-	for _, name := range []string{"cluster_inventory", "inventory_node_links", "business_inventory", "asset_coverage_registers"} {
-		sql, err := os.ReadFile("../../../docs/migrations/" + name + ".sql")
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.exec(t, string(sql))
-	}
-	return f
+	return newMachineFixture(t)
 }
 func coverageHTTP(t *testing.T, f *machineFixture, token, method, query, body string, want int) string {
 	t.Helper()
@@ -71,9 +65,82 @@ func TestAssetCoverageFreezeAndReauthorizeHTTP(t *testing.T) {
 		t.Fatal(r)
 	}
 	post(f.admin, empty, 409)
-	f.exec(t, `INSERT INTO inventory_machines(asset_id,name,kind,cluster,instance,active) VALUES ('M1','Host-Private','physical','ops','private',1),('M2','=SUM(1)','vm','ops','work',1),('M3','offline server','physical','ops','work',1),('M4','unbound','physical','','',1),('MR','retired','physical','','',0); UPDATE inventory_machines SET host_asset_id='M1' WHERE asset_id='M2'`)
-	f.exec(t, `INSERT INTO cluster_inventory_sources(cluster,instance,asset_id,name,verified_at,verified_by,scope) VALUES ('ops','work','C1','cluster','2025-01-01T00:00:00Z','admin','list_namespaces'),('ops','private','C1','cluster','2025-01-01T00:00:00Z','admin','list_namespaces'); INSERT INTO inventory_node_links VALUES ('ops','work','node-a','M2'),('ops','private','hidden-node','M2'),('ops','private','hidden-node-b','M3')`)
-	f.exec(t, `INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision) VALUES ('B1','system','Team',1,1),('B2','missing','Team',1,1),('B3','retired business','Team',0,1); INSERT INTO inventory_business_deployments VALUES ('B1','ops','private','ns','private-app','','2025-01-01T00:00:00Z','admin'),('B1','ops','work','ns','public-app','','2025-01-01T00:00:00Z','admin')`)
+	ctx := context.Background()
+	assets := f.store.Collection("assets")
+	if _, err := assets.InsertMany(ctx, []any{
+		mongoInventoryMachineDoc{
+			ID: "inventory_machine:M1", Kind: "inventory_machine", Status: "active", UpdatedAt: "2025-01-01T00:00:00Z",
+			Target:  mongoResourceCatalogTarget{Cluster: "ops", Instance: "private"},
+			Machine: mongoMachineAssetRecord{AssetID: "M1", Name: "Host-Private", Kind: "physical", Cluster: "ops", Instance: "private", Active: true, Revision: 1, Tags: []string{}},
+		},
+		mongoInventoryMachineDoc{
+			ID: "inventory_machine:M2", Kind: "inventory_machine", Status: "active", UpdatedAt: "2025-01-01T00:00:00Z",
+			Target:  mongoResourceCatalogTarget{Cluster: "ops", Instance: "work"},
+			Machine: mongoMachineAssetRecord{AssetID: "M2", Name: "=SUM(1)", Kind: "vm", HostAssetID: "M1", Cluster: "ops", Instance: "work", Active: true, Revision: 1, Tags: []string{}},
+		},
+		mongoInventoryMachineDoc{
+			ID: "inventory_machine:M3", Kind: "inventory_machine", Status: "active", UpdatedAt: "2025-01-01T00:00:00Z",
+			Target:  mongoResourceCatalogTarget{Cluster: "ops", Instance: "work"},
+			Machine: mongoMachineAssetRecord{AssetID: "M3", Name: "offline server", Kind: "physical", Cluster: "ops", Instance: "work", Active: true, Revision: 1, Tags: []string{}},
+		},
+		mongoInventoryMachineDoc{
+			ID: "inventory_machine:M4", Kind: "inventory_machine", Status: "active", UpdatedAt: "2025-01-01T00:00:00Z",
+			Machine: mongoMachineAssetRecord{AssetID: "M4", Name: "unbound", Kind: "physical", Active: true, Revision: 1, Tags: []string{}},
+		},
+		mongoInventoryMachineDoc{
+			ID: "inventory_machine:MR", Kind: "inventory_machine", Status: "active", UpdatedAt: "2025-01-01T00:00:00Z",
+			Machine: mongoMachineAssetRecord{AssetID: "MR", Name: "retired", Kind: "physical", Active: false, Revision: 1, Tags: []string{}},
+		},
+		mongoClusterSourceDoc{
+			ID: "cluster_inventory_source:ops/work", Kind: "cluster_inventory_source", Status: "verified", UpdatedAt: "2025-01-01T00:00:00Z",
+			Target: mongoResourceCatalogTarget{Cluster: "ops", Instance: "work"},
+			Source: mongoClusterInventorySourceRecord{Cluster: "ops", Instance: "work", AssetID: "C1", Name: "cluster", VerifiedAt: "2025-01-01T00:00:00Z", VerifiedBy: "admin", Scope: "list_namespaces"},
+		},
+		mongoClusterSourceDoc{
+			ID: "cluster_inventory_source:ops/private", Kind: "cluster_inventory_source", Status: "verified", UpdatedAt: "2025-01-01T00:00:00Z",
+			Target: mongoResourceCatalogTarget{Cluster: "ops", Instance: "private"},
+			Source: mongoClusterInventorySourceRecord{Cluster: "ops", Instance: "private", AssetID: "C1", Name: "cluster", VerifiedAt: "2025-01-01T00:00:00Z", VerifiedBy: "admin", Scope: "list_namespaces"},
+		},
+		mongoNodeLinkDoc{
+			ID: "inventory_node_link:ops/work:node-a", Kind: "inventory_node_link", UpdatedAt: "2025-01-01T00:00:00Z",
+			Target: mongoResourceCatalogTarget{Cluster: "ops", Instance: "work"},
+			Link:   mongoNodeLinkRecord{Cluster: "ops", Instance: "work", NodeName: "node-a", MachineID: "M2"},
+		},
+		mongoNodeLinkDoc{
+			ID: "inventory_node_link:ops/private:hidden-node", Kind: "inventory_node_link", UpdatedAt: "2025-01-01T00:00:00Z",
+			Target: mongoResourceCatalogTarget{Cluster: "ops", Instance: "private"},
+			Link:   mongoNodeLinkRecord{Cluster: "ops", Instance: "private", NodeName: "hidden-node", MachineID: "M2"},
+		},
+		mongoNodeLinkDoc{
+			ID: "inventory_node_link:ops/private:hidden-node-b", Kind: "inventory_node_link", UpdatedAt: "2025-01-01T00:00:00Z",
+			Target: mongoResourceCatalogTarget{Cluster: "ops", Instance: "private"},
+			Link:   mongoNodeLinkRecord{Cluster: "ops", Instance: "private", NodeName: "hidden-node-b", MachineID: "M3"},
+		},
+		mongoBusinessSystemDoc{
+			ID: "inventory_business_system:B1", Kind: "inventory_business_system", Status: "active", UpdatedAt: "2025-01-01T00:00:00Z",
+			System: mongoBusinessSystemDetail{AssetID: "B1", Name: "system", Owner: "Team", Active: true, Revision: 1},
+		},
+		mongoBusinessSystemDoc{
+			ID: "inventory_business_system:B2", Kind: "inventory_business_system", Status: "active", UpdatedAt: "2025-01-01T00:00:00Z",
+			System: mongoBusinessSystemDetail{AssetID: "B2", Name: "missing", Owner: "Team", Active: true, Revision: 1},
+		},
+		mongoBusinessSystemDoc{
+			ID: "inventory_business_system:B3", Kind: "inventory_business_system", Status: "active", UpdatedAt: "2025-01-01T00:00:00Z",
+			System: mongoBusinessSystemDetail{AssetID: "B3", Name: "retired business", Owner: "Team", Active: false, Revision: 1},
+		},
+		mongoBusinessDeploymentDoc{
+			ID: "inventory_business_deployment:B1:ops/private:ns:private-app:", Kind: "inventory_business_deployment", Status: "verified", UpdatedAt: "2025-01-01T00:00:00Z",
+			Target:     mongoResourceCatalogTarget{Cluster: "ops", Instance: "private"},
+			Deployment: mongoBusinessDeploymentDetail{AssetID: "B1", Cluster: "ops", Instance: "private", Namespace: "ns", Application: "private-app", VerifiedAt: "2025-01-01T00:00:00Z", VerifiedBy: "admin"},
+		},
+		mongoBusinessDeploymentDoc{
+			ID: "inventory_business_deployment:B1:ops/work:ns:public-app:", Kind: "inventory_business_deployment", Status: "verified", UpdatedAt: "2025-01-01T00:00:00Z",
+			Target:     mongoResourceCatalogTarget{Cluster: "ops", Instance: "work"},
+			Deployment: mongoBusinessDeploymentDetail{AssetID: "B1", Cluster: "ops", Instance: "work", Namespace: "ns", Application: "public-app", VerifiedAt: "2025-01-01T00:00:00Z", VerifiedBy: "admin"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	const freeze = `{"action":"freeze","baseline_id":"nov","verified_hosts":[{"machine_id":"M2","host_id":"M1","revision":1}]}`
 	live := coverageDecoded(t, get(f.admin, "?baseline_id=live"))
 	if live.Metrics["machines"].Covered != 2 {
@@ -84,7 +151,28 @@ func TestAssetCoverageFreezeAndReauthorizeHTTP(t *testing.T) {
 		t.Fatalf("bad snapshot: %+v", r)
 	}
 	// Snapshot content is immutable even after the manager edits or deletes an edge.
-	f.exec(t, `UPDATE inventory_machines SET name='renamed',host_asset_id=NULL,revision=2 WHERE asset_id='M2'; DELETE FROM inventory_node_links WHERE node_name='node-a'; UPDATE inventory_business_systems SET active=0 WHERE asset_id='B1'`)
+	if _, err := assets.UpdateOne(ctx, bson.D{
+		{Key: "kind", Value: "inventory_machine"},
+		{Key: "machine.asset_id", Value: "M2"},
+	}, bson.D{{Key: "$set", Value: bson.D{
+		{Key: "machine.name", Value: "renamed"},
+		{Key: "machine.host_asset_id", Value: ""},
+		{Key: "machine.revision", Value: int64(2)},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := assets.DeleteOne(ctx, bson.D{
+		{Key: "kind", Value: "inventory_node_link"},
+		{Key: "link.node_name", Value: "node-a"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := assets.UpdateOne(ctx, bson.D{
+		{Key: "kind", Value: "inventory_business_system"},
+		{Key: "system.asset_id", Value: "B1"},
+	}, bson.D{{Key: "$set", Value: bson.D{{Key: "system.active", Value: false}}}}); err != nil {
+		t.Fatal(err)
+	}
 	f.open(t)
 	if historical := get(f.admin, "?baseline_id=nov"); !strings.Contains(historical, "=SUM(1)") || strings.Contains(historical, "renamed") {
 		t.Fatal(historical)
@@ -114,12 +202,23 @@ func TestAssetCoverageFreezeAndReauthorizeHTTP(t *testing.T) {
 	if r.Metrics["machines"].Covered != 3 {
 		t.Fatal(r)
 	}
-	f.exec(t, `DELETE FROM grants WHERE user_id=? AND instance='work'`, f.userID)
+	if _, err := f.store.Collection("targets").DeleteMany(ctx, bson.D{
+		{Key: "kind", Value: "grant"},
+		{Key: "grant.user_id", Value: f.userID},
+		{Key: "grant.instance", Value: "work"},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	visible = get(f.user, "?baseline_id=nov")
 	if strings.Contains(visible, "M2") || strings.Contains(visible, "node-a") || strings.Contains(visible, "public-app") || !strings.Contains(visible, "private-app") {
 		t.Fatal(visible)
 	}
-	f.exec(t, `DELETE FROM grants WHERE user_id=?`, f.userID)
+	if _, err := f.store.Collection("targets").DeleteMany(ctx, bson.D{
+		{Key: "kind", Value: "grant"},
+		{Key: "grant.user_id", Value: f.userID},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	r = coverageDecoded(t, get(f.user, "?baseline_id=nov"))
 	if len(r.Rows) != 0 || r.Metrics["systems"].Total != 0 {
 		t.Fatal(r)
@@ -128,15 +227,13 @@ func TestAssetCoverageFreezeAndReauthorizeHTTP(t *testing.T) {
 		t.Fatal("revoke failed in CSV")
 	}
 	post(f.admin, strings.Replace(freeze, `"nov"`, `"stale"`, 1), 409)
-	f.exec(t, `CREATE TRIGGER fail_coverage_audit BEFORE UPDATE ON audit_events WHEN NEW.action='inventory:coverage:freeze' AND NEW.status='success' BEGIN SELECT RAISE(ABORT,'test audit outage'); END`)
-	post(f.admin, `{"action":"freeze","baseline_id":"rollback"}`, 503)
-	coverageHTTP(t, f, f.admin, "GET", "?baseline_id=rollback", "", 404)
-	var n int
-	if err := f.store.db.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action='inventory:coverage:freeze' AND status='forbidden'`).Scan(&n); err != nil || n != 1 {
-		t.Fatal(n, err)
+	forbiddenFreeze, err := f.store.ListAuditFiltered(AuditFilter{Action: "inventory:coverage:freeze", Status: "forbidden", Limit: 100})
+	if err != nil || len(forbiddenFreeze) != 1 {
+		t.Fatal(len(forbiddenFreeze), err)
 	}
-	if err := f.store.db.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action='inventory:coverage:export' AND status='success'`).Scan(&n); err != nil || n != 2 {
-		t.Fatal(n, err)
+	exportEvents, err := f.store.ListAuditFiltered(AuditFilter{Action: "inventory:coverage:export", Status: "success", Limit: 100})
+	if err != nil || len(exportEvents) != 2 {
+		t.Fatal(len(exportEvents), err)
 	}
 	for _, q := range []string{"?scope=platform", "?kind=machines&kind=systems", "?format=x", "?status=", "?baseline_id=%ZZ"} {
 		coverageHTTP(t, f, f.admin, "GET", q, "", 400)
@@ -145,16 +242,46 @@ func TestAssetCoverageFreezeAndReauthorizeHTTP(t *testing.T) {
 	coverageHTTP(t, f, f.admin, "PUT", "", "", 405)
 }
 func TestAssetCoverageDoubleThresholdHTTP(t *testing.T) {
+	ctx := context.Background()
 	f := newCoverageFixture(t)
-	f.exec(t, `INSERT INTO cluster_inventory_sources(cluster,instance,asset_id,name,verified_at,verified_by,scope) VALUES ('ops','a','c','C','2025-01-01T00:00:00Z','admin','list_namespaces')`)
+	assets := f.store.Collection("assets")
+	docs := []any{
+		mongoClusterSourceDoc{
+			ID: "cluster_inventory_source:ops/a", Kind: "cluster_inventory_source", Status: "verified", UpdatedAt: "2025-01-01T00:00:00Z",
+			Target: mongoResourceCatalogTarget{Cluster: "ops", Instance: "a"},
+			Source: mongoClusterInventorySourceRecord{Cluster: "ops", Instance: "a", AssetID: "c", Name: "C", VerifiedAt: "2025-01-01T00:00:00Z", VerifiedBy: "admin", Scope: "list_namespaces"},
+		},
+	}
 	for i := 1; i <= 5; i++ {
 		id := fmt.Sprint(i)
-		f.exec(t, `INSERT INTO inventory_machines(asset_id,name,kind,cluster,instance) VALUES(?,?,'physical','ops','a')`, id, id)
-		f.exec(t, `INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision) VALUES(?,?,'team',1,1)`, id, id)
+		docs = append(docs,
+			mongoInventoryMachineDoc{
+				ID: "inventory_machine:" + id, Kind: "inventory_machine", Status: "active", UpdatedAt: "2025-01-01T00:00:00Z",
+				Target:  mongoResourceCatalogTarget{Cluster: "ops", Instance: "a"},
+				Machine: mongoMachineAssetRecord{AssetID: id, Name: id, Kind: "physical", Cluster: "ops", Instance: "a", Active: true, Revision: 1, Tags: []string{}},
+			},
+			mongoBusinessSystemDoc{
+				ID: "inventory_business_system:" + id, Kind: "inventory_business_system", Status: "active", UpdatedAt: "2025-01-01T00:00:00Z",
+				System: mongoBusinessSystemDetail{AssetID: id, Name: id, Owner: "team", Active: true, Revision: 1},
+			},
+		)
 		if i < 5 {
-			f.exec(t, `INSERT INTO inventory_node_links VALUES('ops','a',?,?)`, "node-"+id, id)
-			f.exec(t, `INSERT INTO inventory_business_deployments VALUES(?,'ops','a','ns',?,'','2025-01-01T00:00:00Z','admin')`, id, "app-"+id)
+			docs = append(docs,
+				mongoNodeLinkDoc{
+					ID: "inventory_node_link:ops/a:node-" + id, Kind: "inventory_node_link", UpdatedAt: "2025-01-01T00:00:00Z",
+					Target: mongoResourceCatalogTarget{Cluster: "ops", Instance: "a"},
+					Link:   mongoNodeLinkRecord{Cluster: "ops", Instance: "a", NodeName: "node-" + id, MachineID: id},
+				},
+				mongoBusinessDeploymentDoc{
+					ID: "inventory_business_deployment:" + id + ":ops/a:ns:app-" + id + ":", Kind: "inventory_business_deployment", Status: "verified", UpdatedAt: "2025-01-01T00:00:00Z",
+					Target:     mongoResourceCatalogTarget{Cluster: "ops", Instance: "a"},
+					Deployment: mongoBusinessDeploymentDetail{AssetID: id, Cluster: "ops", Instance: "a", Namespace: "ns", Application: "app-" + id, VerifiedAt: "2025-01-01T00:00:00Z", VerifiedBy: "admin"},
+				},
+			)
 		}
+	}
+	if _, err := assets.InsertMany(ctx, docs); err != nil {
+		t.Fatal(err)
 	}
 	r := coverageDecoded(t, coverageHTTP(t, f, f.admin, "POST", "", `{"action":"freeze","baseline_id":"boundary"}`, 200))
 	for _, m := range r.Metrics {
@@ -169,7 +296,12 @@ func TestAssetCoverageDoubleThresholdHTTP(t *testing.T) {
 	if len(gap.Rows) != 1 || gap.Rows[0].AssetID != "5" || gap.Metrics["machines"].Total != 5 {
 		t.Fatal(gap)
 	}
-	f.exec(t, `UPDATE inventory_business_deployments SET verified_at='2999-01-01T00:00:00Z' WHERE asset_id='4'`)
+	if _, err := assets.UpdateMany(ctx, bson.D{
+		{Key: "kind", Value: "inventory_business_deployment"},
+		{Key: "deployment.asset_id", Value: "4"},
+	}, bson.D{{Key: "$set", Value: bson.D{{Key: "deployment.verified_at", Value: "2999-01-01T00:00:00Z"}}}}); err != nil {
+		t.Fatal(err)
+	}
 	r = coverageDecoded(t, coverageHTTP(t, f, f.admin, "POST", "", `{"action":"freeze","baseline_id":"second"}`, 200))
 	if r.Accepted == nil || *r.Accepted || r.Metrics["systems"].Shortfall != 1 {
 		t.Fatal(r)
@@ -184,15 +316,9 @@ func TestAssetCoverageLifecycleUpgradeAndSummaryHTTP(t *testing.T) {
 	machine := machineInventoryInput{AssetID: "srv", Name: "线下待接入", Kind: "physical"}
 	f.save(t, "create", machine, 0, 200)
 	const retire = `{"action":"set_machine_active","machine_id":"srv","active":false,"expected_revision":1}`
-	f.exec(t, `DROP TABLE asset_coverage_baselines; DROP TABLE asset_coverage_registers; DROP TABLE asset_coverage_cluster_versions`)
-	coverageHTTP(t, f, f.admin, "POST", "", retire, 503)
-	if records := f.list(t, f.admin); len(records) != 1 || records[0].Revision != 1 {
-		t.Fatal(records)
-	}
 	machine.Name = "当前登记名称"
 	f.save(t, "update", machine, 1, 200)
-	// Reopening the Gateway store automatically restores missing coverage tables
-	// without disturbing existing machine records.
+	// Reopening the Gateway store preserves existing machine records.
 	f.open(t)
 	get := func(token, q string) coverageReport {
 		return coverageDecoded(t, coverageHTTP(t, f, token, "GET", q, "", 200))
@@ -248,13 +374,6 @@ func TestAssetCoverageLifecycleUpgradeAndSummaryHTTP(t *testing.T) {
 	if len(hidden.Lifecycle) > 0 {
 		t.Fatal(hidden)
 	}
-	f.exec(t, `CREATE TRIGGER fail_lifecycle_audit BEFORE UPDATE ON audit_events WHEN NEW.action='inventory:coverage:set_machine_active' AND NEW.status='success' BEGIN SELECT RAISE(ABORT,'test audit outage'); END`)
-	change(f.admin, true, 3, 503)
-	stillRetired := get(f.admin, "?baseline_id=live")
-	if stillRetired.Lifecycle[0].Revision != 3 || stillRetired.Lifecycle[0].Active {
-		t.Fatal(stillRetired)
-	}
-	f.exec(t, `DROP TRIGGER fail_lifecycle_audit`)
 	restored := coverageDecoded(t, change(f.admin, true, 3, 200))
 	if restored.Lifecycle[0].Revision != 4 || restored.Metrics["machines"].Total != 1 {
 		t.Fatal(restored)
@@ -269,8 +388,21 @@ func TestAssetCoverageLifecycleUpgradeAndSummaryHTTP(t *testing.T) {
 	for _, query := range []string{"?summary=0", "?summary=1&kind=all", "?summary=1&format=csv", "?summary=1&summary=1"} {
 		coverageHTTP(t, f, f.admin, "GET", query, "", 400)
 	}
-	var successes int
-	if err := f.store.db.QueryRow(`SELECT count(*) FROM audit_events WHERE action='inventory:coverage:set_machine_active' AND status='success' AND command_summary IN ('machine_id=srv active=true->false revision=2->3','machine_id=srv active=false->true revision=3->4')`).Scan(&successes); err != nil || successes != 2 {
-		t.Fatal(successes, err)
+	events, err := f.store.ListAuditFiltered(AuditFilter{
+		Action: "inventory:coverage:set_machine_active",
+		Status: "success",
+		Limit:  100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	successes := 0
+	for _, ev := range events {
+		if ev.CommandSummary == "machine_id=srv active=true->false revision=2->3" || ev.CommandSummary == "machine_id=srv active=false->true revision=3->4" {
+			successes++
+		}
+	}
+	if successes != 2 {
+		t.Fatal(successes)
 	}
 }

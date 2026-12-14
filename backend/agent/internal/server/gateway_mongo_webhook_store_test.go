@@ -61,11 +61,11 @@ func TestGatewayMongoWebhookStoreLifecycleIntegration(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
 
-	urlCipher, err := (*GatewayStore)(nil).encryptSecretWithAAD("https://webhook.example.test/hook", webhookAADURL("wh_mongo"))
+	urlCipher, err := encryptSecretWithAAD("https://webhook.example.test/hook", webhookAADURL("wh_mongo"))
 	if err != nil {
 		t.Fatalf("encrypt URL: %v", err)
 	}
-	secCipher, err := (*GatewayStore)(nil).encryptSecretWithAAD("webhook-secret-canary", webhookAADSecret("wh_mongo"))
+	secCipher, err := encryptSecretWithAAD("webhook-secret-canary", webhookAADSecret("wh_mongo"))
 	if err != nil {
 		t.Fatalf("encrypt secret: %v", err)
 	}

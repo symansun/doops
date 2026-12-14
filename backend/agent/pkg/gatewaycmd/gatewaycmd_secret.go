@@ -13,7 +13,7 @@ import (
 
 // secretKeyUsage is the single usage text for both the secret-key subcommand and
 // its rotate verb. It names the environment variables but never a key value.
-const secretKeyUsage = `usage: doops-gateway secret-key rotate -db <path> [-dry-run]
+const secretKeyUsage = `usage: doops-gateway secret-key rotate [-dry-run]
 
 Re-encrypt every stored credential payload and the machine-login vault with
 DOOPS_GATEWAY_SECRET_KEY, then move the key marker to that key. Run it while the
@@ -27,10 +27,10 @@ A key flag (for example -key) is refused: argv is visible to every local user in
 'ps' and is recorded in shell history. Never pass a master key on argv.
 
 Flags:
-  -db string   Gateway SQLite database path (required)
   -dry-run     Count the payloads that still need the previous key and write
                nothing at all: no payload rewrite, no marker update, no file
                write
+  -db string   Deprecated and ignored (Gateway uses MongoDB via DOOPS_GATEWAY_MONGODB_URI)
 
 Output is counts and marker state only; keys, ciphertexts, digests and payloads
 are never printed.
@@ -105,7 +105,7 @@ func secretKeyRotate(args []string) {
 	}
 	fs := flag.NewFlagSet("secret-key rotate", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	dbPath := fs.String("db", "", "Gateway SQLite database path (required)")
+	dbPath := fs.String("db", "", "Deprecated and ignored (Gateway uses MongoDB via DOOPS_GATEWAY_MONGODB_URI)")
 	dryRun := fs.Bool("dry-run", false, "Count the payloads that still need the previous key and write nothing")
 	fs.Usage = func() { fmt.Fprint(fs.Output(), secretKeyUsage) }
 	switch err := fs.Parse(args); {
@@ -117,12 +117,6 @@ func secretKeyRotate(args []string) {
 	}
 	if fs.NArg() != 0 {
 		fmt.Fprintf(os.Stderr, "unexpected argument: %s\n\n", fs.Arg(0))
-		fmt.Fprint(os.Stderr, secretKeyUsage)
-		os.Exit(2)
-	}
-	backend, _ := server.GatewayStoreBackend()
-	if backend != "mongodb" && strings.TrimSpace(*dbPath) == "" {
-		fmt.Fprint(os.Stderr, "doops-gateway secret-key rotate: -db is required\n\n")
 		fmt.Fprint(os.Stderr, secretKeyUsage)
 		os.Exit(2)
 	}
@@ -153,18 +147,14 @@ func secretKeyRotate(args []string) {
 	fmt.Println("secret-key marker: rotated")
 }
 
-// previewSecretRotation keeps -dry-run on the SQLite -db path read-only and
-// delegates MongoDB dry-runs to the MongoDB runtime store's read-only preview.
+// previewSecretRotation runs a read-only dry-run against the configured MongoDB store.
 func previewSecretRotation(ctx context.Context, dbPath string) (server.SecretRotationPreview, error) {
-	if backend, err := server.GatewayStoreBackend(); err == nil && backend == "mongodb" {
-		store, err := server.OpenGatewayRuntimeStore(ctx, dbPath)
-		if err != nil {
-			return server.SecretRotationPreview{}, err
-		}
-		defer store.CloseStore()
-		return server.PreviewStoreSecretRotation(ctx, store)
+	store, err := server.OpenGatewayRuntimeStore(ctx, dbPath)
+	if err != nil {
+		return server.SecretRotationPreview{}, err
 	}
-	return server.PreviewSecretRotationAtPath(ctx, dbPath)
+	defer store.CloseStore()
+	return server.PreviewStoreSecretRotation(ctx, store)
 }
 
 // secretKeyFail prints one stable category and exits 1. The library's errors

@@ -5,12 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/gorilla/websocket"
-	"github.com/user/doops/agent/internal/server"
 )
 
 func TestEnvFlagEnabledSpellings(t *testing.T) {
@@ -213,23 +211,20 @@ func TestGatewayServeOpenRegistrationFromEnvironment(t *testing.T) {
 		t.Setenv("DOOPS_ALLOW_UNENROLLED_CREDENTIAL_DELIVERY", "")
 
 		port := freeGatewayLockTestPort(t)
-		dbPath := filepath.Join(t.TempDir(), "gateway.db")
-		store, err := server.OpenGatewayStore(dbPath)
-		if err != nil {
-			t.Fatalf("open store: %v", err)
-		}
+		env := newGatewayCmdMongoEnv(t)
+		store := env.openStore(t)
 		locked, err := store.CreateAgentEnrollment("prod", "locked")
 		if err != nil {
-			_ = store.Close()
+			_ = store.CloseStore()
 			t.Fatalf("create enrollment: %v", err)
 		}
 		if err := store.ConfirmAgentEnrollment(locked.ID); err != nil {
-			_ = store.Close()
+			_ = store.CloseStore()
 			t.Fatalf("confirm enrollment: %v", err)
 		}
-		_ = store.Close()
+		_ = store.CloseStore()
 
-		child := startGatewayLockHelper(t, gatewayServeTestArgs(dbPath, port)...)
+		child := startGatewayLockHelper(t, env, gatewayServeTestArgs(port)...)
 		waitGatewayLockTestHealth(t, child, port)
 
 		// Unenrolled Agent on a fresh target is rejected by default.
@@ -258,19 +253,16 @@ func TestGatewayServeOpenRegistrationFromEnvironment(t *testing.T) {
 		t.Setenv("DOOPS_REQUIRE_AGENT_ENROLLMENT", "1")
 		t.Setenv("DOOPS_ALLOW_OPEN_AGENT_REGISTRATION", "")
 		port := freeGatewayLockTestPort(t)
-		dbPath := filepath.Join(t.TempDir(), "gateway.db")
-		store, err := server.OpenGatewayStore(dbPath)
-		if err != nil {
-			t.Fatalf("open store: %v", err)
-		}
+		env := newGatewayCmdMongoEnv(t)
+		store := env.openStore(t)
 		enrolled, err := store.CreateAgentEnrollment("dev", "local")
 		if err != nil {
-			_ = store.Close()
+			_ = store.CloseStore()
 			t.Fatalf("create enrollment: %v", err)
 		}
-		_ = store.Close()
+		_ = store.CloseStore()
 
-		child := startGatewayLockHelper(t, gatewayServeTestArgs(dbPath, port)...)
+		child := startGatewayLockHelper(t, env, gatewayServeTestArgs(port)...)
 		waitGatewayLockTestHealth(t, child, port)
 
 		targetURL := fmt.Sprintf("ws://127.0.0.1:%d/v1/agent/connect?cluster=dev&instance=local", port)
@@ -287,8 +279,8 @@ func TestGatewayServeOpenRegistrationFromEnvironment(t *testing.T) {
 		t.Setenv("DOOPS_REQUIRE_AGENT_ENROLLMENT", "")
 		t.Setenv("DOOPS_ALLOW_OPEN_AGENT_REGISTRATION", "")
 		port := freeGatewayLockTestPort(t)
-		dbPath := filepath.Join(t.TempDir(), "gateway.db")
-		child := startGatewayLockHelper(t, append(gatewayServeTestArgs(dbPath, port), "-require-agent-enrollment")...)
+		env := newGatewayCmdMongoEnv(t)
+		child := startGatewayLockHelper(t, env, append(gatewayServeTestArgs(port), "-require-agent-enrollment")...)
 		waitGatewayLockTestHealth(t, child, port)
 
 		targetURL := fmt.Sprintf("ws://127.0.0.1:%d/v1/agent/connect?cluster=dev&instance=local", port)
@@ -299,8 +291,8 @@ func TestGatewayServeOpenRegistrationFromEnvironment(t *testing.T) {
 		t.Setenv("DOOPS_REQUIRE_AGENT_ENROLLMENT", "")
 		t.Setenv("DOOPS_ALLOW_OPEN_AGENT_REGISTRATION", "0")
 		port := freeGatewayLockTestPort(t)
-		dbPath := filepath.Join(t.TempDir(), "gateway.db")
-		child := startGatewayLockHelper(t, gatewayServeTestArgs(dbPath, port)...)
+		env := newGatewayCmdMongoEnv(t)
+		child := startGatewayLockHelper(t, env, gatewayServeTestArgs(port)...)
 		waitGatewayLockTestHealth(t, child, port)
 
 		targetURL := fmt.Sprintf("ws://127.0.0.1:%d/v1/agent/connect?cluster=dev&instance=local", port)

@@ -1,10 +1,13 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestAgentInstanceActivityWindow(t *testing.T) {
@@ -45,7 +48,7 @@ func TestAgentInstanceActivityWindow(t *testing.T) {
 	}
 }
 
-func putInstanceStatus(t *testing.T, store *GatewayStore, cluster, instance, status string, lastSeen time.Time) {
+func putInstanceStatus(t *testing.T, store *testMongoStore, cluster, instance, status string, lastSeen time.Time) {
 	t.Helper()
 	if err := store.MarkAgentOnline(AgentStatus{
 		Cluster: cluster, Instance: instance, Generation: 1,
@@ -61,10 +64,7 @@ func putInstanceStatus(t *testing.T, store *GatewayStore, cluster, instance, sta
 }
 
 func TestPruneOfflineAgentStatusKeepsAuthorityAndRecentRows(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	now := time.Now().UTC()
@@ -75,10 +75,22 @@ func TestPruneOfflineAgentStatusKeepsAuthorityAndRecentRows(t *testing.T) {
 	putInstanceStatus(t, store, "dev", "blank-old", "offline", now.Add(-time.Hour))
 	putInstanceStatus(t, store, "dev", "blank-new", "offline", now.Add(-time.Hour))
 	old := formatTime(now.Add(-OfflineInstanceRetention() - time.Second))
-	if _, err := store.db.Exec(`UPDATE agent_status SET last_seen = '', updated_at = ? WHERE cluster = 'dev' AND instance = 'blank-old'`, old); err != nil {
+	if _, err := store.Collection("targets").UpdateOne(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "agent_status"}, {Key: "target.cluster", Value: "dev"}, {Key: "target.instance", Value: "blank-old"}},
+		bson.D{{Key: "$set", Value: bson.D{
+			{Key: "updated_at", Value: old},
+			{Key: "agent.last_seen", Value: ""},
+			{Key: "agent.updated_at", Value: old},
+		}}},
+	); err != nil {
 		t.Fatalf("age blank-old: %v", err)
 	}
-	if _, err := store.db.Exec(`UPDATE agent_status SET last_seen = '' WHERE cluster = 'dev' AND instance = 'blank-new'`); err != nil {
+	if _, err := store.Collection("targets").UpdateOne(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "agent_status"}, {Key: "target.cluster", Value: "dev"}, {Key: "target.instance", Value: "blank-new"}},
+		bson.D{{Key: "$set", Value: bson.D{{Key: "agent.last_seen", Value: ""}}}},
+	); err != nil {
 		t.Fatalf("clear blank-new heartbeat: %v", err)
 	}
 

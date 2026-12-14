@@ -9,14 +9,48 @@ import (
 	"time"
 )
 
-func TestB04RegisterDoesNotHoldGlobalLockDuringDBWait(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
+type b04BlockingStore struct {
+	*MongoGatewayStore
+	onMarkOnline   func(AgentStatus)
+	onMarkDispatch func(int64)
+}
+
+func (s *b04BlockingStore) CloseStore() error { return nil }
+
+func (s *b04BlockingStore) MarkAgentOnline(status AgentStatus) error {
+	if s.onMarkOnline != nil {
+		s.onMarkOnline(status)
 	}
+	return s.MongoGatewayStore.MarkAgentOnline(status)
+}
+
+func (s *b04BlockingStore) MarkExecutionDispatched(id int64) error {
+	if s.onMarkDispatch != nil {
+		s.onMarkDispatch(id)
+	}
+	return s.MongoGatewayStore.MarkExecutionDispatched(id)
+}
+
+func TestB04RegisterDoesNotHoldGlobalLockDuringDBWait(t *testing.T) {
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
-	registry, err := NewAgentRegistry(store)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	defer releaseOnce.Do(func() { close(release) })
+
+	wrapped := &b04BlockingStore{
+		MongoGatewayStore: store.MongoGatewayStore,
+		onMarkOnline: func(status AgentStatus) {
+			if status.Cluster == "c" && status.Instance == "a" {
+				close(entered)
+				<-release
+			}
+		},
+	}
+
+	registry, err := NewAgentRegistry(wrapped)
 	if err != nil {
 		t.Fatalf("new registry: %v", err)
 	}
@@ -28,24 +62,15 @@ func TestB04RegisterDoesNotHoldGlobalLockDuringDBWait(t *testing.T) {
 		t.Fatalf("register other: %v", err)
 	}
 
-	// Hold the single SQLite write connection open with an uncommitted tx.
-	tx, err := store.db.Begin()
-	if err != nil {
-		t.Fatalf("begin tx: %v", err)
-	}
-	txOpen := true
-	defer func() {
-		if txOpen {
-			_ = tx.Rollback()
-		}
-	}()
-
 	regDone := make(chan error, 1)
 	go func() {
 		regDone <- registry.Register(newGatewayAgentSession("c", "a", "", "198.51.100.1:1", nil, nil))
 	}()
-	// Give Register time to reach MarkAgentOnline on the blocked write conn.
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Register did not reach MarkAgentOnline")
+	}
 
 	getDone := make(chan *GatewayAgent, 1)
 	go func() {
@@ -60,29 +85,36 @@ func TestB04RegisterDoesNotHoldGlobalLockDuringDBWait(t *testing.T) {
 		t.Fatal("registry.Get blocked behind a database wait inside Register")
 	}
 
-	if err := tx.Rollback(); err != nil {
-		t.Fatalf("rollback tx: %v", err)
-	}
-	txOpen = false
+	releaseOnce.Do(func() { close(release) })
 
 	select {
 	case err := <-regDone:
 		if err != nil {
-			t.Fatalf("register c/a after tx rollback: %v", err)
+			t.Fatalf("register c/a after DB wait release: %v", err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("register did not complete after tx rollback")
+		t.Fatal("register did not complete after DB wait release")
 	}
 }
 
 func TestB04BeginExecutionDoesNotHoldGlobalLocksDuringDBWait(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
-	hub := NewGatewayHub(store, GatewayHubOptions{AllowOpenAgentRegistration: true})
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	defer releaseOnce.Do(func() { close(release) })
+
+	wrapped := &b04BlockingStore{
+		MongoGatewayStore: store.MongoGatewayStore,
+		onMarkDispatch: func(int64) {
+			close(entered)
+			<-release
+		},
+	}
+
+	hub := NewGatewayHub(wrapped, GatewayHubOptions{AllowOpenAgentRegistration: true})
 	defer hub.CloseTunnels()
 
 	agentA := newGatewayAgentSession("c", "a", "", "198.51.100.1:1", nil, nil)
@@ -118,22 +150,15 @@ func TestB04BeginExecutionDoesNotHoldGlobalLocksDuringDBWait(t *testing.T) {
 	}, func() {}, agentA)
 	defer hub.client.finishActiveOperation(opID)
 
-	tx, err := store.db.Begin()
-	if err != nil {
-		t.Fatalf("begin tx: %v", err)
-	}
-	txOpen := true
-	defer func() {
-		if txOpen {
-			_ = tx.Rollback()
-		}
-	}()
-
 	beginDone := make(chan error, 1)
 	go func() {
 		beginDone <- hub.client.beginExecution(agentA, opID, auditID)
 	}()
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("beginExecution did not reach MarkExecutionDispatched")
+	}
 
 	// Neither registry.mu nor activeOpsMu may be held while MarkExecutionDispatched waits.
 	checkDone := make(chan struct{})
@@ -148,29 +173,36 @@ func TestB04BeginExecutionDoesNotHoldGlobalLocksDuringDBWait(t *testing.T) {
 		t.Fatal("registry.Get or listActiveOperations blocked behind beginExecution DB wait")
 	}
 
-	if err := tx.Rollback(); err != nil {
-		t.Fatalf("rollback tx: %v", err)
-	}
-	txOpen = false
+	releaseOnce.Do(func() { close(release) })
 
 	select {
 	case err := <-beginDone:
 		if err != nil {
-			t.Fatalf("beginExecution after tx rollback: %v", err)
+			t.Fatalf("beginExecution after DB wait release: %v", err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("beginExecution did not complete after tx rollback")
+		t.Fatal("beginExecution did not complete after DB wait release")
 	}
 }
 
 func TestB04BeginExecutionDetectsReplacedAgentDuringDBWrite(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
-	hub := NewGatewayHub(store, GatewayHubOptions{AllowOpenAgentRegistration: true})
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	defer releaseOnce.Do(func() { close(release) })
+
+	wrapped := &b04BlockingStore{
+		MongoGatewayStore: store.MongoGatewayStore,
+		onMarkDispatch: func(int64) {
+			close(entered)
+			<-release
+		},
+	}
+
+	hub := NewGatewayHub(wrapped, GatewayHubOptions{AllowOpenAgentRegistration: true})
 	defer hub.CloseTunnels()
 
 	agent1 := newGatewayAgentSession("c", "a", "", "198.51.100.1:1", nil, nil)
@@ -200,22 +232,22 @@ func TestB04BeginExecutionDetectsReplacedAgentDuringDBWrite(t *testing.T) {
 	}, func() {}, agent1)
 	defer hub.client.finishActiveOperation(opID)
 
-	tx, err := store.db.Begin()
-	if err != nil {
-		t.Fatalf("begin tx: %v", err)
-	}
 	beginDone := make(chan error, 1)
 	go func() {
 		beginDone <- hub.client.beginExecution(agent1, opID, auditID)
 	}()
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("beginExecution did not reach MarkExecutionDispatched")
+	}
 
-	// Unregister agent1 from memory while beginExecution is waiting on SQLite.
+	// Unregister agent1 from memory while beginExecution is waiting on the store write.
 	hub.registry.mu.Lock()
 	delete(hub.registry.sessions, agent1.Key)
 	hub.registry.mu.Unlock()
 
-	_ = tx.Rollback()
+	releaseOnce.Do(func() { close(release) })
 
 	select {
 	case err := <-beginDone:
@@ -227,81 +259,8 @@ func TestB04BeginExecutionDetectsReplacedAgentDuringDBWrite(t *testing.T) {
 	}
 }
 
-func TestB04ReadPoolServesReadsWhileWriteTxIsOpen(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer store.Close()
-
-	u, err := store.CreateUser("alice")
-	if err != nil {
-		t.Fatalf("create user: %v", err)
-	}
-	if err := store.GrantUser(u.ID, ScopeGrant{Cluster: "prod", Instance: "a1"}); err != nil {
-		t.Fatalf("grant user: %v", err)
-	}
-	if _, err := store.StartAudit(AuditEvent{
-		UserID:    u.ID,
-		Cluster:   "prod",
-		Instance:  "a1",
-		Action:    ActionExec,
-		StartedAt: time.Now().UTC(),
-	}); err != nil {
-		t.Fatalf("start audit: %v", err)
-	}
-
-	tx, err := store.db.Begin()
-	if err != nil {
-		t.Fatalf("begin tx: %v", err)
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE users SET is_admin = 1 WHERE id = ?`, u.ID); err != nil {
-		t.Fatalf("uncommitted update: %v", err)
-	}
-
-	done := make(chan error, 1)
-	go func() {
-		if !store.UserCanUseTarget(u.ID, "prod", "a1") {
-			done <- fmt.Errorf("UserCanUseTarget returned false")
-			return
-		}
-		// Must see the committed snapshot (not the uncommitted tx write).
-		if store.UserIsPlatformAdmin(u.ID) {
-			done <- fmt.Errorf("UserIsPlatformAdmin saw uncommitted write")
-			return
-		}
-		if _, err := store.TargetHasActiveAgentEnrollment("prod", "a1"); err != nil {
-			done <- fmt.Errorf("TargetHasActiveAgentEnrollment: %w", err)
-			return
-		}
-		events, err := store.ListAudit(10)
-		if err != nil || len(events) == 0 {
-			done <- fmt.Errorf("ListAudit: err=%v len=%d", err, len(events))
-			return
-		}
-		if _, err := store.ListAgentStatus(); err != nil {
-			done <- fmt.Errorf("ListAgentStatus: %w", err)
-			return
-		}
-		done <- nil
-	}()
-
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(200 * time.Millisecond):
-		t.Fatal("read-only pool queries blocked behind an uncommitted write transaction")
-	}
-}
-
 func TestB04ConcurrentRegisterSameTargetSerializesGenerations(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	registry, err := NewAgentRegistry(store)
@@ -355,10 +314,7 @@ func TestB04ConcurrentRegisterSameTargetSerializesGenerations(t *testing.T) {
 }
 
 func TestB04FlushHeartbeatsContextBatchesUpdates(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	registry, err := NewAgentRegistry(store)

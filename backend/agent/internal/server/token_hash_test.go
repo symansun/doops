@@ -1,33 +1,32 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"golang.org/x/crypto/bcrypt"
 )
 
-// S-04 acceptance cases. They run against a real GatewayStore (real tables,
-// real SQL, real VerifyUserToken) so the revocation, expiry and disabled-user
-// decisions are exercised exactly as a request would exercise them.
+// S-04 acceptance cases. They run against a real MongoDB store (real
+// collections, real VerifyUserToken) so the revocation, expiry and
+// disabled-user decisions are exercised exactly as a request would exercise them.
 
-func openTokenHashStore(t *testing.T) *GatewayStore {
+func openTokenHashStore(t *testing.T) *testMongoStore {
 	t.Helper()
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	t.Cleanup(func() { _ = store.Close() })
 	return store
 }
 
-func newTokenHashUser(t *testing.T, store *GatewayStore, name string) CreatedToken {
+func newTokenHashUser(t *testing.T, store *testMongoStore, name string) CreatedToken {
 	t.Helper()
 	user, err := store.CreateUser(name)
 	if err != nil {
@@ -40,26 +39,33 @@ func newTokenHashUser(t *testing.T, store *GatewayStore, name string) CreatedTok
 	return token
 }
 
-func readTokenHash(t *testing.T, store *GatewayStore, tokenID string) string {
+func readTokenHash(t *testing.T, store *testMongoStore, tokenID string) string {
 	t.Helper()
-	var hash string
-	if err := store.db.QueryRow("SELECT hash FROM tokens WHERE id = ?", tokenID).Scan(&hash); err != nil {
+	var doc mongoUserAggregateDoc
+	if err := store.Collection("users").FindOne(context.Background(), bson.D{
+		{Key: "kind", Value: "token"},
+		{Key: "token.id", Value: tokenID},
+	}).Decode(&doc); err != nil {
 		t.Fatalf("read hash for %s: %v", tokenID, err)
 	}
-	return hash
+	return doc.Token.Hash
 }
 
-func writeTokenHash(t *testing.T, store *GatewayStore, tokenID, hash string) {
+func writeTokenHash(t *testing.T, store *testMongoStore, tokenID, hash string) {
 	t.Helper()
-	if _, err := store.db.Exec("UPDATE tokens SET hash = ? WHERE id = ?", hash, tokenID); err != nil {
+	if _, err := store.Collection("users").UpdateOne(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "token"}, {Key: "token.id", Value: tokenID}},
+		bson.D{{Key: "$set", Value: bson.D{{Key: "token.hash", Value: hash}}}},
+	); err != nil {
 		t.Fatalf("write hash for %s: %v", tokenID, err)
 	}
 }
 
-// presetLegacyTokenHash turns a freshly issued row into the pre-S-04 shape: a
+// presetLegacyTokenHash turns a freshly issued document into the pre-S-04 shape: a
 // real bcrypt hash over tokenPassword(plaintext), exactly what the old
 // CreateToken wrote.
-func presetLegacyTokenHash(t *testing.T, store *GatewayStore, token CreatedToken) string {
+func presetLegacyTokenHash(t *testing.T, store *testMongoStore, token CreatedToken) string {
 	t.Helper()
 	legacy, err := bcrypt.GenerateFromPassword(tokenPassword(token.Plaintext), bcrypt.DefaultCost)
 	if err != nil {
@@ -67,6 +73,82 @@ func presetLegacyTokenHash(t *testing.T, store *GatewayStore, token CreatedToken
 	}
 	writeTokenHash(t, store, token.ID, string(legacy))
 	return string(legacy)
+}
+
+type mongoHashWriteWatcher struct {
+	cancel   context.CancelFunc
+	done     chan struct{}
+	writes   int
+	watchErr error
+}
+
+func startMongoHashWriteWatcher(t *testing.T, coll *mongo.Collection, hashField, sentinelField string) *mongoHashWriteWatcher {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	pipeline := mongo.Pipeline{
+		{{Key: "$match", Value: bson.D{{Key: "operationType", Value: "update"}}}},
+	}
+	stream, err := coll.Watch(ctx, pipeline)
+	if err != nil {
+		cancel()
+		t.Fatalf("watch %s change stream: %v", coll.Name(), err)
+	}
+	w := &mongoHashWriteWatcher{
+		cancel: cancel,
+		done:   make(chan struct{}),
+	}
+	go func() {
+		defer close(w.done)
+		defer func() { _ = stream.Close(context.Background()) }()
+		seenSentinel := false
+		for stream.Next(ctx) {
+			var ev struct {
+				UpdateDescription struct {
+					UpdatedFields bson.M `bson:"updatedFields"`
+				} `bson:"updateDescription"`
+			}
+			if err := stream.Decode(&ev); err != nil {
+				w.watchErr = err
+				return
+			}
+			if _, ok := ev.UpdateDescription.UpdatedFields[hashField]; ok {
+				w.writes++
+			}
+			if _, ok := ev.UpdateDescription.UpdatedFields[sentinelField]; ok {
+				seenSentinel = true
+				return
+			}
+		}
+		if !seenSentinel {
+			if err := stream.Err(); err != nil {
+				w.watchErr = err
+			} else if err := ctx.Err(); err != nil {
+				w.watchErr = err
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-w.done
+	})
+	return w
+}
+
+func (w *mongoHashWriteWatcher) stopAndCount(t *testing.T, coll *mongo.Collection, filter bson.D, sentinelField string) int {
+	t.Helper()
+	if _, err := coll.UpdateOne(
+		context.Background(),
+		filter,
+		bson.D{{Key: "$set", Value: bson.D{{Key: sentinelField, Value: true}}}},
+	); err != nil {
+		t.Fatalf("write change stream sentinel: %v", err)
+	}
+	<-w.done
+	w.cancel()
+	if w.watchErr != nil {
+		t.Fatalf("change stream error: %v", w.watchErr)
+	}
+	return w.writes
 }
 
 func requireTokenAuthFailure(t *testing.T, err error, want AuthFailureReason) {
@@ -242,7 +324,7 @@ func TestTokenHashFailedVerificationDoesNotUpgrade(t *testing.T) {
 	}
 }
 
-// 8: concurrent first use of one legacy row writes the hash once. The CAS
+// 8: concurrent first use of one legacy document writes the hash once. The CAS
 // predicate is what makes that true.
 func TestTokenHashConcurrentUpgradeWritesOnce(t *testing.T) {
 	store := openTokenHashStore(t)
@@ -250,32 +332,40 @@ func TestTokenHashConcurrentUpgradeWritesOnce(t *testing.T) {
 	legacy := presetLegacyTokenHash(t, store, token)
 
 	// Direct compare-and-set semantics: the first writer wins, the second sees
-	// the row already changed and must not overwrite it.
+	// the document already changed and must not overwrite it.
 	firstWrite := tokenFastHash("first-writer")
 	secondWrite := tokenFastHash("second-writer")
-	if got := store.upgradeTokenHash(token.ID, legacy, firstWrite); got != 1 {
-		t.Fatalf("first upgrade affected %d rows, want 1", got)
+	casUpdate := func(oldHash, newHash string) int64 {
+		t.Helper()
+		res, err := store.Collection("users").UpdateOne(
+			context.Background(),
+			bson.D{
+				{Key: "kind", Value: "token"},
+				{Key: "token.id", Value: token.ID},
+				{Key: "token.hash", Value: oldHash},
+			},
+			bson.D{{Key: "$set", Value: bson.D{{Key: "token.hash", Value: newHash}}}},
+		)
+		if err != nil {
+			t.Fatalf("cas update token hash: %v", err)
+		}
+		return res.ModifiedCount
 	}
-	if got := store.upgradeTokenHash(token.ID, legacy, secondWrite); got != 0 {
-		t.Fatalf("stale upgrade affected %d rows, want 0", got)
+	if got := casUpdate(legacy, firstWrite); got != 1 {
+		t.Fatalf("first upgrade affected %d docs, want 1", got)
+	}
+	if got := casUpdate(legacy, secondWrite); got != 0 {
+		t.Fatalf("stale upgrade affected %d docs, want 0", got)
 	}
 	if got := readTokenHash(t, store, token.ID); got != firstWrite {
 		t.Fatalf("stale writer overwrote the hash: %q, want %q", got, firstWrite)
 	}
 
-	// Real concurrency: count hash rewrites with a trigger so the assertion is
-	// about writes, not about which goroutine happened to win.
+	// Real concurrency: count hash rewrites via a MongoDB Change Stream so the
+	// assertion observes actual database writes, not which goroutine won.
 	race := newTokenHashUser(t, store, "concurrent-race")
 	presetLegacyTokenHash(t, store, race)
-	if _, err := store.db.Exec("CREATE TABLE token_hash_writes (n INTEGER NOT NULL)"); err != nil {
-		t.Fatalf("create counter: %v", err)
-	}
-	if _, err := store.db.Exec("INSERT INTO token_hash_writes (n) VALUES (0)"); err != nil {
-		t.Fatalf("seed counter: %v", err)
-	}
-	if _, err := store.db.Exec(`CREATE TRIGGER token_hash_write_count AFTER UPDATE OF hash ON tokens WHEN OLD.hash <> NEW.hash BEGIN UPDATE token_hash_writes SET n = n + 1; END`); err != nil {
-		t.Fatalf("create trigger: %v", err)
-	}
+	watcher := startMongoHashWriteWatcher(t, store.Collection("users"), "token.hash", "token.watch_sentinel")
 
 	const workers = 8
 	var wg sync.WaitGroup
@@ -293,10 +383,12 @@ func TestTokenHashConcurrentUpgradeWritesOnce(t *testing.T) {
 			t.Fatalf("worker %d rejected the legacy token: %v", i, err)
 		}
 	}
-	var writes int
-	if err := store.db.QueryRow("SELECT n FROM token_hash_writes").Scan(&writes); err != nil {
-		t.Fatalf("read counter: %v", err)
-	}
+	writes := watcher.stopAndCount(
+		t,
+		store.Collection("users"),
+		bson.D{{Key: "kind", Value: "token"}, {Key: "token.id", Value: race.ID}},
+		"token.watch_sentinel",
+	)
 	if writes != 1 {
 		t.Fatalf("concurrent upgrade wrote the hash %d times, want 1", writes)
 	}

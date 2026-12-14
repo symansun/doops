@@ -4,7 +4,7 @@ go 1.26.12
 
 require (
 	github.com/user/doops/agent v0.0.0
-	modernc.org/sqlite v1.45.0
+	go.mongodb.org/mongo-driver/v2 v2.3.0
 )
 
 require (
@@ -48,7 +48,6 @@ require (
 	github.com/xdg-go/scram v1.1.2 // indirect
 	github.com/xdg-go/stringprep v1.0.4 // indirect
 	github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78 // indirect
-	go.mongodb.org/mongo-driver/v2 v2.3.0 // indirect
 	golang.org/x/crypto v0.48.0 // indirect
 	golang.org/x/exp v0.0.0-20251023183803-a4bb9ffd2546 // indirect
 	golang.org/x/sync v0.19.0 // indirect
@@ -58,6 +57,7 @@ require (
 	modernc.org/libc v1.67.6 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
+	modernc.org/sqlite v1.45.0 // indirect
 	mvdan.cc/sh/v3 v3.11.0 // indirect
 )
 

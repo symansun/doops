@@ -222,83 +222,6 @@ func shellSingleQuote(s string) string {
 // is authoritative and is never overwritten here, so an admin edit survives a
 // restart. Legacy packages missing the embedded plugin manifest receive that
 // declaration during migration before the package is validated.
-func (s *GatewayStore) SeedBuiltinSystemSkills(ctx context.Context) error {
-	nowMs := time.Now().UnixMilli()
-	for _, spec := range builtinSystemSkills {
-		skillMD, files, err := loadBuiltinSkillPackage(spec)
-		if err != nil {
-			return err
-		}
-		storageDir, effectiveMD, effectiveFiles, err := s.materializeBuiltinSkillPackage(ctx, spec, skillMD, files)
-		if err != nil {
-			return err
-		}
-		metadata, err := parseBuiltinSkillPackageMetadata(spec.Slug, effectiveMD, effectiveFiles)
-		if err != nil {
-			return err
-		}
-		sha := computeSkillSHA256(effectiveMD, effectiveFiles)
-		fileCount := len(effectiveFiles)
-		_, uiManifestJSON, uiManifestErr := parseSkillUIManifestFromFiles(spec.Slug, effectiveFiles)
-		uiManifestErrStr := ""
-		if uiManifestErr != nil {
-			uiManifestJSON = ""
-			uiManifestErrStr = uiManifestErr.Error()
-		}
-		dbSkillMD := effectiveMD
-		dbFilesJSON := "[]"
-		if storageDir != "" {
-			// Content lives on the Gateway filesystem; SQLite keeps only the lightweight metadata index.
-			dbSkillMD = ""
-		} else {
-			raw, _ := json.Marshal(effectiveFiles)
-			dbFilesJSON = string(raw)
-		}
-		_, err = s.db.ExecContext(ctx, gatewayUpsertSQL(gatewayUpsert{
-			insert: `INSERT INTO platform_skills (
-			slug, name, description, scope, category,
-			enabled, skill_md, files_json, file_count, storage_dir, sha256, owner_id, owner_name,
-			created_at_ms, updated_at_ms, last_run_at_ms, run_count, ui_manifest_json, ui_manifest_error
-		) VALUES (?, ?, ?, 'system', ?, 1, ?, ?, ?, ?, ?, 'system', 'DoOps 系统内置', ?, ?, 0, 0, ?, ?)`,
-			// slug is the primary key; the follow-up UPDATE is what refreshes a row
-			// seeded by an older build, so a duplicate here must not be rewritten.
-			target:    []string{"slug"},
-			doNothing: true,
-		}),
-			spec.Slug, metadata.Name, metadata.Description, metadata.Category,
-			dbSkillMD, dbFilesJSON, fileCount, storageDir, sha, nowMs, nowMs, uiManifestJSON, uiManifestErrStr)
-		if err != nil {
-			return err
-		}
-		if storageDir != "" {
-			// Rows seeded by an older build kept the full body in SQLite; fold them onto
-			// the disk-backed index without touching any admin-edited on-disk body.
-			if _, err := s.db.ExecContext(ctx, `UPDATE platform_skills
-				SET name=?, description=?, category=?, skill_md='', files_json='[]', file_count=?, storage_dir=?, sha256=?, ui_manifest_json=?, ui_manifest_error=?
-				WHERE slug=?`, metadata.Name, metadata.Description, metadata.Category, fileCount, storageDir, sha, uiManifestJSON, uiManifestErrStr, spec.Slug); err != nil {
-				return err
-			}
-		} else {
-			if _, err := s.db.ExecContext(ctx, `UPDATE platform_skills
-				SET ui_manifest_json=?, ui_manifest_error=?
-				WHERE slug=?`, uiManifestJSON, uiManifestErrStr, spec.Slug); err != nil {
-				return err
-			}
-		}
-	}
-	root := s.skillStorageRoot()
-	for _, slug := range retiredBuiltinSystemSkills {
-		res, err := s.db.ExecContext(ctx, `DELETE FROM platform_skills WHERE slug=? AND scope='system' AND owner_id='system'`, slug)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n > 0 && root != "" {
-			_ = os.RemoveAll(filepath.Join(root, slug))
-			clearBuiltinSkillMarker(root, slug)
-		}
-	}
-	return nil
-}
 
 const builtinSkillMarkerDirName = ".builtin-sha256"
 
@@ -393,78 +316,11 @@ func shouldAutoRefreshOnDiskBuiltinSkill(root, slug, diskSHA, embeddedSHA string
 	return stored.updatedAtMs == 0 || stored.updatedAtMs == stored.createdAtMs
 }
 
-func loadStoredBuiltinSkillMeta(ctx context.Context, s *GatewayStore, slug string) storedBuiltinSkillMeta {
-	var sha, ownerID, skillMD string
-	var createdAtMs, updatedAtMs int64
-	err := s.db.QueryRowContext(ctx,
-		`SELECT sha256, owner_id, created_at_ms, updated_at_ms, skill_md FROM platform_skills WHERE slug=?`,
-		slug,
-	).Scan(&sha, &ownerID, &createdAtMs, &updatedAtMs, &skillMD)
-	if err != nil {
-		return storedBuiltinSkillMeta{}
-	}
-	return storedBuiltinSkillMeta{
-		exists:      true,
-		sha256:      strings.TrimSpace(sha),
-		ownerID:     strings.TrimSpace(ownerID),
-		createdAtMs: createdAtMs,
-		updatedAtMs: updatedAtMs,
-		hasInlineMD: strings.TrimSpace(skillMD) != "",
-	}
-}
-
 // materializeBuiltinSkillPackage resolves the effective content for one builtin
 // package (admin-edited disk > legacy admin-edited DB body > embedded default)
 // and writes it to <dbDir>/skills/<slug>/ on first use (or refreshes unmodified
 // builtin packages across Gateway upgrades). It returns the relative storage dir
 // ("" when filesystem storage is disabled) plus the content actually in effect.
-func (s *GatewayStore) materializeBuiltinSkillPackage(ctx context.Context, spec defaultSystemSkillSpec, skillMD string, files []platformSkillFile) (string, string, []platformSkillFile, error) {
-	root := s.skillStorageRoot()
-	if root == "" {
-		return "", skillMD, files, nil
-	}
-	embeddedSHA := computeSkillSHA256(skillMD, files)
-	if diskMD, diskFiles, ok := s.readSkillFilesFromDisk(spec.Slug); ok {
-		diskSHA := computeSkillSHA256(diskMD, diskFiles)
-		stored := loadStoredBuiltinSkillMeta(ctx, s, spec.Slug)
-		if shouldAutoRefreshOnDiskBuiltinSkill(root, spec.Slug, diskSHA, embeddedSHA, stored) {
-			if _, err := s.writeSkillFilesToDisk(spec.Slug, skillMD, files); err != nil {
-				return "", "", nil, err
-			}
-			writeBuiltinSkillMarker(root, spec.Slug, embeddedSHA)
-			return "skills/" + spec.Slug, skillMD, files, nil
-		}
-		migratedFiles := mergeEmbeddedBuiltinManifest(diskFiles, files)
-		if len(migratedFiles) != len(diskFiles) {
-			if _, err := s.writeSkillFilesToDisk(spec.Slug, diskMD, migratedFiles); err != nil {
-				return "", "", nil, err
-			}
-		}
-		diskFiles = migratedFiles
-		return "skills/" + spec.Slug, diskMD, diskFiles, nil
-	}
-	effectiveMD := skillMD
-	effectiveFiles := files
-	customizedFromDB := false
-	if dbMD, dbFiles, ok := s.storedBuiltinSkillContent(ctx, spec.Slug); ok {
-		if strings.TrimSpace(dbMD) != "" {
-			effectiveMD = dbMD
-			customizedFromDB = true
-		}
-		if len(dbFiles) > 0 {
-			effectiveFiles = dbFiles
-			customizedFromDB = true
-		}
-	}
-	effectiveFiles = mergeEmbeddedBuiltinManifest(effectiveFiles, files)
-	if _, err := s.writeSkillFilesToDisk(spec.Slug, effectiveMD, effectiveFiles); err != nil {
-		return "", "", nil, err
-	}
-	if !customizedFromDB && computeSkillSHA256(effectiveMD, effectiveFiles) == embeddedSHA {
-		writeBuiltinSkillMarker(root, spec.Slug, embeddedSHA)
-	}
-	return "skills/" + spec.Slug, effectiveMD, effectiveFiles, nil
-}
 
 func mergeEmbeddedBuiltinManifest(files, embeddedFiles []platformSkillFile) []platformSkillFile {
 	for _, file := range files {
@@ -486,27 +342,6 @@ func mergeEmbeddedBuiltinManifest(files, embeddedFiles []platformSkillFile) []pl
 
 // storedBuiltinSkillContent returns the body an older build persisted in SQLite.
 // New stores keep only the disk-backed index, in which case ok is false.
-func (s *GatewayStore) storedBuiltinSkillContent(ctx context.Context, slug string) (string, []platformSkillFile, bool) {
-	var skillMD, filesJSON string
-	if err := s.db.QueryRowContext(ctx, `SELECT skill_md, files_json FROM platform_skills WHERE slug=?`, slug).Scan(&skillMD, &filesJSON); err != nil {
-		return "", nil, false
-	}
-	var files []platformSkillFile
-	if filesJSON != "" && filesJSON != "[]" {
-		_ = json.Unmarshal([]byte(filesJSON), &files)
-	}
-	if strings.TrimSpace(skillMD) == "" && len(files) == 0 {
-		return "", nil, false
-	}
-	return skillMD, files, true
-}
-
-func (s *GatewayStore) skillStorageRoot() string {
-	if s.dbDir == "" || s.dbDir == "." {
-		return ""
-	}
-	return filepath.Join(s.dbDir, "skills")
-}
 
 // skillFileMode keeps packaged entry scripts executable after materialization.
 // The shipped inspect.sh files are 0755 (SF-07 pinned that), the Skill runner
@@ -518,10 +353,6 @@ func skillFileMode(path string) os.FileMode {
 		return 0700
 	}
 	return 0600
-}
-
-func (s *GatewayStore) writeSkillFilesToDisk(slug, skillMD string, files []platformSkillFile) (string, error) {
-	return writeSkillFilesToRoot(s.skillStorageRoot(), slug, skillMD, files)
 }
 
 func writeSkillFilesToRoot(root, slug, skillMD string, files []platformSkillFile) (string, error) {
@@ -566,10 +397,6 @@ func writeSkillFilesToRoot(root, slug, skillMD string, files []platformSkillFile
 	return "skills/" + slug, nil
 }
 
-func (s *GatewayStore) readSkillFilesFromDisk(slug string) (string, []platformSkillFile, bool) {
-	return readSkillFilesFromRoot(s.skillStorageRoot(), slug)
-}
-
 func readSkillFilesFromRoot(root, slug string) (string, []platformSkillFile, bool) {
 	if root == "" || !skillSlugPattern.MatchString(slug) {
 		return "", nil, false
@@ -603,150 +430,15 @@ func readSkillFilesFromRoot(root, slug string) (string, []platformSkillFile, boo
 	return string(mdBytes), files, true
 }
 
-func (s *GatewayStore) ListPlatformSkills(ctx context.Context, auth TokenAuth, scopeFilter, categoryFilter string, includeBody bool) ([]platformSkillRecord, error) {
-	isAdmin := auth.UserID == "system" || (auth.UserID != "" && s.UserIsPlatformAdmin(auth.UserID))
-	args := []any{}
-	where := []string{"1=1"}
-	if scopeFilter == "system" || scopeFilter == "custom" {
-		where = append(where, "scope=?")
-		args = append(args, scopeFilter)
-	}
-	if !isAdmin {
-		where = append(where, "(scope='system' OR owner_id=?)")
-		args = append(args, auth.UserID)
-	}
-	query := `SELECT slug, name, description, scope, category,
-		enabled, skill_md, files_json, file_count, storage_dir, sha256, owner_id, owner_name,
-		created_at_ms, updated_at_ms, last_run_at_ms, run_count, ui_manifest_json, ui_manifest_error
-		FROM platform_skills WHERE ` + strings.Join(where, " AND ") + `
-		ORDER BY CASE scope WHEN 'system' THEN 0 ELSE 1 END, category, slug`
-	rows, err := s.readDB().QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	out := []platformSkillRecord{}
-	for rows.Next() {
-		rec, err := s.scanPlatformSkillRow(rows, auth.UserID, isAdmin, includeBody)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, rec)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	rows.Close()
-	filtered := out[:0]
-	for i := range out {
-		if includeBody {
-			if err := s.loadSkillDiskState(&out[i], true); err != nil {
-				return nil, err
-			}
-		}
-		if categoryFilter != "" && out[i].Category != categoryFilter {
-			continue
-		}
-		filtered = append(filtered, out[i])
-	}
-	s.hydrateSkillTargetPolicies(ctx, auth, isAdmin, filtered)
-	if !isAdmin {
-		visible := make([]platformSkillRecord, 0, len(filtered))
-		for _, rec := range filtered {
-			if rec.Scope == "system" && rec.TargetMode == skillTargetModeTargets && len(rec.TargetBindings) == 0 {
-				continue
-			}
-			visible = append(visible, rec)
-		}
-		filtered = visible
-	}
-	return filtered, nil
-}
-
-func (s *GatewayStore) GetPlatformSkill(ctx context.Context, auth TokenAuth, slug string) (platformSkillRecord, error) {
-	isAdmin := auth.UserID == "system" || (auth.UserID != "" && s.UserIsPlatformAdmin(auth.UserID))
-	row := s.readDB().QueryRowContext(ctx, `SELECT slug, name, description, scope, category,
-		enabled, skill_md, files_json, file_count, storage_dir, sha256, owner_id, owner_name,
-		created_at_ms, updated_at_ms, last_run_at_ms, run_count, ui_manifest_json, ui_manifest_error
-		FROM platform_skills WHERE slug=?`, slug)
-	rec, err := s.scanPlatformSkillRow(row, auth.UserID, isAdmin, true)
-	if err != nil {
-		return rec, err
-	}
-	if !isAdmin && rec.Scope != "system" && rec.OwnerID != auth.UserID {
-		return platformSkillRecord{}, sql.ErrNoRows
-	}
-	if err := s.loadSkillDiskState(&rec, true); err != nil {
-		return platformSkillRecord{}, err
-	}
-	single := []platformSkillRecord{rec}
-	s.hydrateSkillTargetPolicies(ctx, auth, isAdmin, single)
-	if !isAdmin && single[0].Scope == "system" && single[0].TargetMode == skillTargetModeTargets && len(single[0].TargetBindings) == 0 {
-		return platformSkillRecord{}, sql.ErrNoRows
-	}
-	return single[0], nil
-}
-
 type skillRowScanner interface {
 	Scan(dest ...any) error
 }
 
-func (s *GatewayStore) scanPlatformSkillRow(sc skillRowScanner, userID string, isAdmin bool, includeBody bool) (platformSkillRecord, error) {
-	var (
-		rec            platformSkillRecord
-		enabled        int
-		skillMD        string
-		filesJSON      string
-		fileCount      int
-		storageDir     sql.NullString
-		uiManifestJSON sql.NullString
-		uiManifestErr  sql.NullString
-	)
-	if err := sc.Scan(
-		&rec.Slug, &rec.Name, &rec.Description, &rec.Scope, &rec.Category,
-		&enabled, &skillMD, &filesJSON, &fileCount, &storageDir, &rec.SHA256, &rec.OwnerID, &rec.OwnerName,
-		&rec.CreatedAtMs, &rec.UpdatedAtMs, &rec.LastRunAtMs, &rec.RunCount,
-		&uiManifestJSON, &uiManifestErr,
-	); err != nil {
-		return rec, err
-	}
-	rec.UIManifestJSON = uiManifestJSON.String
-	rec.UIManifestError = uiManifestErr.String
-	rec.Enabled = enabled != 0
-	var legacyFiles []platformSkillFile
-	if filesJSON != "" && filesJSON != "[]" {
-		_ = json.Unmarshal([]byte(filesJSON), &legacyFiles)
-	}
-	if fileCount > 0 {
-		rec.FileCount = fileCount
-	} else {
-		rec.FileCount = len(legacyFiles)
-	}
-	if includeBody {
-		rec.SkillMD = skillMD
-		rec.Files = legacyFiles
-	}
-	rec.HasUIPlugin = rec.UIManifestJSON != "" && rec.UIManifestError == ""
-	// The execution contract is part of the package: resolve it from the effective
-	// SKILL.md + files so an on-disk edit takes effect on the very next read.
-	rec.Entrypoint = resolveSkillEntrypoint(rec.SkillMD, rec.Files)
-	rec.ExecMode = resolveSkillExecMode(rec.SkillMD, rec.Entrypoint)
-	if rec.Scope == "system" {
-		rec.CanEdit = isAdmin
-		rec.CanDelete = isAdmin && !isBuiltinSystemSkill(rec.Slug)
-	} else {
-		rec.CanEdit = isAdmin || (userID != "" && rec.OwnerID == userID)
-		rec.CanDelete = rec.CanEdit
-	}
-	return rec, nil
-}
+// The execution contract is part of the package: resolve it from the effective
+// SKILL.md + files so an on-disk edit takes effect on the very next read.
 
 // loadSkillDiskState loads the effective Skill package into the returned record.
 // Reads never repair or rewrite the platform_skills index.
-func (s *GatewayStore) loadSkillDiskState(rec *platformSkillRecord, includeBody bool) error {
-	return applySkillDiskState(s.skillStorageRoot(), rec, includeBody)
-}
 
 func applySkillDiskState(root string, rec *platformSkillRecord, includeBody bool) error {
 	diskMD, diskFiles, ok := readSkillFilesFromRoot(root, rec.Slug)
@@ -813,175 +505,7 @@ func applySkillDiskState(root string, rec *platformSkillRecord, includeBody bool
 	return nil
 }
 
-func (s *GatewayStore) UpsertPlatformSkill(ctx context.Context, rec platformSkillRecord) (platformSkillRecord, error) {
-	_, uiManifestJSON, uiManifestErr := parseSkillUIManifestFromFiles(rec.Slug, rec.Files)
-	if uiManifestErr != nil {
-		return rec, uiManifestErr
-	}
-	rec.UIManifestJSON = uiManifestJSON
-	rec.UIManifestError = ""
-	rec.HasUIPlugin = uiManifestJSON != ""
-
-	nowMs := time.Now().UnixMilli()
-	if rec.CreatedAtMs <= 0 {
-		rec.CreatedAtMs = nowMs
-	}
-	rec.UpdatedAtMs = nowMs
-	rec.SHA256 = computeSkillSHA256(rec.SkillMD, rec.Files)
-	rec.FileCount = len(rec.Files)
-	rec.Entrypoint = resolveSkillEntrypoint(rec.SkillMD, rec.Files)
-	rec.ExecMode = resolveSkillExecMode(rec.SkillMD, rec.Entrypoint)
-
-	storageDir, diskErr := s.writeSkillFilesToDisk(rec.Slug, rec.SkillMD, rec.Files)
-	if diskErr == nil && storageDir != "" {
-		syncBuiltinSkillMarkerOnUpsert(s.skillStorageRoot(), rec.Slug, rec.SHA256)
-	}
-	dbSkillMD := rec.SkillMD
-	dbFilesJSON := "[]"
-	if diskErr == nil && storageDir != "" {
-		// Content lives on the Gateway filesystem; SQLite keeps only the lightweight metadata index.
-		dbSkillMD = ""
-		dbFilesJSON = "[]"
-	} else {
-		raw, _ := json.Marshal(rec.Files)
-		dbFilesJSON = string(raw)
-	}
-
-	enabledInt := 0
-	if rec.Enabled {
-		enabledInt = 1
-	}
-	_, err := s.db.ExecContext(ctx, gatewayUpsertSQL(gatewayUpsert{
-		insert: "INSERT INTO platform_skills (\n\t\tslug, name, description, scope, category,\n\t\tenabled, skill_md, files_json, file_count, storage_dir, sha256, owner_id, owner_name,\n\t\tcreated_at_ms, updated_at_ms, last_run_at_ms, run_count, ui_manifest_json, ui_manifest_error\n\t) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		target: []string{"slug"},
-		set: []string{
-			"name=excluded.name",
-			"description=excluded.description",
-			"scope=excluded.scope",
-			"category=excluded.category",
-			"enabled=excluded.enabled",
-			"skill_md=excluded.skill_md",
-			"files_json=excluded.files_json",
-			"file_count=excluded.file_count",
-			"storage_dir=excluded.storage_dir",
-			"sha256=excluded.sha256",
-			"updated_at_ms=excluded.updated_at_ms",
-			"ui_manifest_json=excluded.ui_manifest_json",
-			"ui_manifest_error=excluded.ui_manifest_error",
-		},
-	}),
-		rec.Slug, rec.Name, rec.Description, rec.Scope, rec.Category,
-		enabledInt, dbSkillMD, dbFilesJSON, rec.FileCount, storageDir, rec.SHA256, rec.OwnerID, rec.OwnerName,
-		rec.CreatedAtMs, rec.UpdatedAtMs, rec.LastRunAtMs, rec.RunCount, rec.UIManifestJSON, rec.UIManifestError,
-	)
-	if err != nil {
-		return rec, err
-	}
-	mode, bindings, policyErr := s.GetSkillTargetPolicy(ctx, rec.Slug, rec.Scope)
-	if policyErr == nil {
-		rec.TargetMode = mode
-		rec.TargetBindings = bindings
-	} else {
-		rec.TargetMode = defaultSkillTargetMode(rec.Scope)
-		rec.TargetBindings = []monitorTargetRef{}
-	}
-	return rec, nil
-}
-
-func (s *GatewayStore) TogglePlatformSkill(ctx context.Context, slug string, enabled bool) error {
-	v := 0
-	if enabled {
-		v = 1
-	}
-	res, err := s.db.ExecContext(ctx, `UPDATE platform_skills SET enabled=?, updated_at_ms=? WHERE slug=?`, v, time.Now().UnixMilli(), slug)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return sql.ErrNoRows
-	}
-	return nil
-}
-
-func (s *GatewayStore) DeletePlatformSkill(ctx context.Context, slug string) error {
-	if isBuiltinSystemSkill(slug) {
-		return errors.New("system_skill_protected")
-	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM platform_skills WHERE slug=?`, slug)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return sql.ErrNoRows
-	}
-	if root := s.skillStorageRoot(); root != "" && skillSlugPattern.MatchString(slug) {
-		_ = os.RemoveAll(filepath.Join(root, slug))
-	}
-	s.cleanupSkillPluginOverride(ctx, slug)
-	s.DeleteSkillTargetPolicy(ctx, slug)
-	return nil
-}
-
-func (s *GatewayStore) reconcilePluginDeclaredMCPServer(
-	ctx context.Context,
-	previousManifest, nextManifest *SkillPluginManifest,
-	enabled bool,
-	ownerID, ownerName string,
-) {
-	if s == nil {
-		return
-	}
-	var prevSlug, nextSlug string
-	if previousManifest != nil && previousManifest.MCPServer != nil {
-		prevSlug = previousManifest.MCPServer.Slug
-	}
-	if nextManifest != nil && nextManifest.MCPServer != nil {
-		nextSlug = nextManifest.MCPServer.Slug
-	}
-	if prevSlug != "" && prevSlug != nextSlug && prevSlug != mcpDomainDoops && prevSlug != mcpDomainDoSQL {
-		_ = s.DeletePlatformMCPServer(ctx, prevSlug)
-	}
-	if nextManifest == nil || nextManifest.MCPServer == nil {
-		return
-	}
-	ms := nextManifest.MCPServer
-	if ms.Slug == "" || ms.Slug == mcpDomainDoops || ms.Slug == mcpDomainDoSQL {
-		return
-	}
-	if existing, err := s.GetPlatformMCPServer(ctx, TokenAuth{UserID: "system"}, ms.Slug); err == nil && existing.Scope == "system" {
-		return
-	}
-	_, _ = s.UpsertPlatformMCPServer(ctx, platformMCPServerRecord{
-		Slug:            ms.Slug,
-		Name:            ms.Name,
-		Description:     ms.Description,
-		Scope:           "custom",
-		Transport:       ms.Transport,
-		Command:         ms.Command,
-		Args:            append([]string(nil), ms.Args...),
-		URL:             ms.URL,
-		Enabled:         enabled,
-		AutoStart:       true,
-		ToolTimeoutSecs: ms.ToolTimeoutSecs,
-		TargetModes:     append([]string(nil), nextManifest.Capabilities.TargetModes...),
-		ReadTools:       append([]string(nil), ms.ReadTools...),
-		ApplyTools:      append([]string(nil), ms.ApplyTools...),
-		OwnerID:         ownerID,
-		OwnerName:       ownerName,
-	})
-}
-
-func (s *GatewayStore) RecordPlatformSkillRun(ctx context.Context, slugs []string, atMs int64) {
-	if len(slugs) == 0 {
-		return
-	}
-	if atMs <= 0 {
-		atMs = time.Now().UnixMilli()
-	}
-	for _, slug := range slugs {
-		_, _ = s.db.ExecContext(ctx, `UPDATE platform_skills SET run_count=run_count+1, last_run_at_ms=? WHERE slug=?`, atMs, slug)
-	}
-}
+// Content lives on the Gateway filesystem; SQLite keeps only the lightweight metadata index.
 
 type skillMutationRequest struct {
 	Action      string              `json:"action"` // upsert | toggle | delete | reset_system | sync | set_targets | run

@@ -2,7 +2,6 @@ package server
 
 import (
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -252,17 +251,14 @@ func TestLoadEdgeRouteSnapshotServesJMRoutingPlan(t *testing.T) {
 	}
 }
 
-func openEdgeTestStore(t *testing.T) *GatewayStore {
+func openEdgeTestStore(t *testing.T) *testMongoStore {
 	t.Helper()
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open gateway store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	t.Cleanup(func() { _ = store.Close() })
 	return store
 }
 
-func mustLoadEdgeSnapshot(t *testing.T, store *GatewayStore) *edgeRouteSnapshot {
+func mustLoadEdgeSnapshot(t *testing.T, store *testMongoStore) *edgeRouteSnapshot {
 	t.Helper()
 	snapshot, err := store.LoadEdgeRouteSnapshot()
 	if err != nil {

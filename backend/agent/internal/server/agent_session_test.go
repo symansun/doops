@@ -15,10 +15,7 @@ import (
 )
 
 func TestGatewayKeepsIdleAgentAliveWithPing(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	lease := 200 * time.Millisecond
@@ -116,18 +113,9 @@ func TestGatewayAgentPingDoesNotWaitForDataWriteLock(t *testing.T) {
 }
 
 func TestGatewayAgentReadLoopKeepsPongResponsiveWhenStoreIsBusy(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	hub := NewGatewayHub(store, GatewayHubOptions{AgentLease: time.Second, AllowOpenAgentRegistration: true})
-
-	heldConn, err := store.db.Conn(context.Background())
-	if err != nil {
-		t.Fatalf("hold store connection: %v", err)
-	}
-	defer heldConn.Close()
 
 	serverConn := make(chan *websocket.Conn, 1)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -263,10 +251,7 @@ func TestGatewayAgentReadLoopAcknowledgesStreamingProgress(t *testing.T) {
 }
 
 func TestGatewayRelayTimeoutDoesNotCloseAgentConnection(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	gw := NewGatewayHub(store, GatewayHubOptions{AgentLease: time.Minute, OperationTimeout: 25 * time.Millisecond, AllowOpenAgentRegistration: true})
@@ -281,7 +266,7 @@ func TestGatewayRelayTimeoutDoesNotCloseAgentConnection(t *testing.T) {
 	go serveTimeoutFakeAgent(t, agentConn, cancelSeen)
 	waitForGatewayAgent(t, gw, "dev", "local")
 	agent := gw.getAgent("dev", "local")
-	err = agent.relayToolCall(context.Background(), api.ToolCallParams{
+	err := agent.relayToolCall(context.Background(), api.ToolCallParams{
 		Name:      "doops_shell",
 		Arguments: json.RawMessage(`{"session_id":"timeout","command":"sleep"}`),
 	}, 25*time.Millisecond, func(gatewayWSMessage) error { return nil })

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -12,20 +13,26 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
-// The reverse connection, enrollment, HTTP routes and SQLite store are real.
+// The reverse connection, enrollment, HTTP routes and MongoDB store are real.
 // Only the Linux host's published evidence is a fixture.
 func TestMachineDiagnosticsClaimedTunnel(t *testing.T) {
 	f, file, at := machineDiagnosticFixture(t)
+	ctx := context.Background()
 	t.Setenv("DOOPS_AGENT_MACHINE_DIAGNOSTICS_ROOT", os.Getenv("DOOPS_MACHINE_DIAGNOSTICS_ROOT"))
 	t.Setenv("DOOPS_MACHINE_DIAGNOSTICS_ROOT", "")
-	if _, err := f.store.db.Exec(`DELETE FROM machine_diagnostic_bindings`); err != nil {
+	if _, err := f.store.Collection("assets").DeleteMany(ctx, bson.D{{Key: "kind", Value: "machine_diagnostic_binding"}}); err != nil {
 		t.Fatal(err)
 	}
 	reader := f.user(t, "diag-reader", ScopeGrant{Cluster: "east", Instance: "a"})
 	admin := f.user(t, "diag-admin", ScopeGrant{Cluster: "east", Instance: "a"})
-	if _, err := f.store.db.Exec(`UPDATE users SET is_admin=1 WHERE name='diag-admin'`); err != nil {
+	adminAuth, err := f.store.VerifyUserToken(admin.Plaintext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.SetUserAdmin(adminAuth.UserID, true); err != nil {
 		t.Fatal(err)
 	}
 	const path = "/v1/assets/machine-diagnostics"
@@ -114,19 +121,39 @@ func TestMachineDiagnosticsClaimedTunnel(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.http(t, reader, "POST", path, refresh, 409)
-	if _, err = f.store.db.Exec(`DELETE FROM grants WHERE user_id=(SELECT id FROM users WHERE name='diag-reader')`); err != nil {
+	readerAuth, err := f.store.VerifyUserToken(reader.Plaintext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.store.Collection("targets").DeleteMany(ctx, bson.D{
+		{Key: "kind", Value: "grant"},
+		{Key: "grant.user_id", Value: readerAuth.UserID},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	f.http(t, reader, "GET", query, "", 403)
 	f.http(t, reader, "POST", path, refresh, 403)
-	if _, err = f.store.db.Exec(`UPDATE inventory_machines SET instance='b' WHERE asset_id='host1'`); err != nil {
+	if err = f.store.MarkAgentOnline(AgentStatus{Cluster: "east", Instance: "b"}); err != nil {
 		t.Fatal(err)
 	}
-	var n int
-	if err = f.store.db.QueryRow(`SELECT (SELECT count(*) FROM machine_diagnostic_bindings)+(SELECT count(*) FROM machine_diagnostic_samples)`).Scan(&n); err != nil || n != 0 {
+	f.http(t, admin, "POST", "/v1/assets/machines", `{"action":"update","expected_revision":1,"machine":{"asset_id":"host1","name":"Host One","kind":"physical","cluster":"east","instance":"b"}}`, 200)
+	n, err := f.store.Collection("assets").CountDocuments(ctx, bson.D{
+		{Key: "kind", Value: bson.D{{Key: "$in", Value: bson.A{"machine_diagnostic_binding", "machine_diagnostic_sample"}}}},
+	})
+	if err != nil || n != 0 {
 		t.Fatalf("rebind retained evidence: %d %v", n, err)
 	}
-	if err = f.store.db.QueryRow(`SELECT count(*) FROM audit_events WHERE session='machine-diagnostic' AND status='success' AND command_summary LIKE 'host1 generation=%'`).Scan(&n); err != nil || n != 3 {
-		t.Fatalf("missing successful audit %d %v", n, err)
+	events, err := f.store.ListAuditFiltered(AuditFilter{Session: "machine-diagnostic", Status: "success", Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	audited := 0
+	for _, ev := range events {
+		if strings.HasPrefix(ev.CommandSummary, "host1 generation=") {
+			audited++
+		}
+	}
+	if audited != 3 {
+		t.Fatalf("missing successful audit %d", audited)
 	}
 }

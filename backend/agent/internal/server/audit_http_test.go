@@ -9,10 +9,7 @@ import (
 )
 
 func TestGatewayAuditHTTPAllowsOwnHistoryAndFiltersEvents(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	admin, _ := store.CreateUser("admin")

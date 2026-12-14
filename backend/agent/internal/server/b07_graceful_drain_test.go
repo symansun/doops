@@ -13,10 +13,7 @@ import (
 )
 
 func TestB07DrainRejectsNewOperationsAndMarksHealth503(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	hub := NewGatewayHub(store, GatewayHubOptions{AllowOpenAgentRegistration: true})
@@ -128,10 +125,7 @@ func TestB07DrainRejectsNewOperationsAndMarksHealth503(t *testing.T) {
 }
 
 func TestB07WaitIdleTracksMultipleOperations(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	hub := NewGatewayHub(store, GatewayHubOptions{AllowOpenAgentRegistration: true})
@@ -180,10 +174,7 @@ func TestB07WaitIdleTracksMultipleOperations(t *testing.T) {
 }
 
 func TestB07AdminOperationsEndpointStaysRemoved(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	hub := NewGatewayHub(store, GatewayHubOptions{AllowOpenAgentRegistration: true})

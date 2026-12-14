@@ -2,38 +2,65 @@ package server
 
 import (
 	"bytes"
-	"database/sql"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
+
+func testMachineLoginMAC(purpose, text string) (string, error) {
+	raw := strings.TrimSpace(os.Getenv(secretKeyEnv))
+	if raw == "" {
+		return "", ErrSecretKeyUnavailable
+	}
+	sum := sha256.Sum256([]byte(raw))
+	derive := hmac.New(sha256.New, sum[:])
+	derive.Write([]byte("doops/machine-login/v1/" + purpose))
+	mac := hmac.New(sha256.New, derive.Sum(nil))
+	mac.Write([]byte(text))
+	return hex.EncodeToString(mac.Sum(nil)), nil
+}
 
 // seedLegacyMachineLoginForTest inserts a historical Tier C machine_login row
 // directly in test fixtures to verify read-only fallback, tenant isolation,
 // and master-key rotation after runtime CSV login writes were retired.
-func seedLegacyMachineLoginForTest(t *testing.T, s *GatewayStore, tx *sql.Tx, assetID, username, password, ownerID string) {
+func seedLegacyMachineLoginForTest(t *testing.T, s *testMongoStore, assetID, username, password, ownerID string) {
 	t.Helper()
-	mac, err := s.machineLoginMAC("vault-key", "v1")
+	ctx := context.Background()
+	mac, err := testMachineLoginMAC("vault-key", "v1")
 	if err != nil {
 		t.Fatalf("machineLoginMAC: %v", err)
 	}
-	var existingMAC string
-	if qErr := tx.QueryRow("SELECT key_mac FROM inventory_machine_login_key WHERE singleton=1").Scan(&existingMAC); errors.Is(qErr, sql.ErrNoRows) {
-		if _, err := tx.Exec("INSERT INTO inventory_machine_login_key(singleton,key_mac) VALUES(1,?)", mac); err != nil {
-			t.Fatalf("seed inventory_machine_login_key: %v", err)
-		}
-	} else if qErr != nil {
-		t.Fatalf("query inventory_machine_login_key: %v", qErr)
+	credsColl := s.Collection("credentials")
+	if _, err := credsColl.UpdateOne(
+		ctx,
+		bson.D{{Key: "kind", Value: "inventory_machine_login_key"}},
+		bson.D{{Key: "$setOnInsert", Value: mongoMachineLoginKeyDoc{
+			ID:     "inventory_machine_login_key:singleton",
+			Kind:   "inventory_machine_login_key",
+			KeyMAC: mac,
+		}}},
+		options.UpdateOne().SetUpsert(true),
+	); err != nil {
+		t.Fatalf("seed inventory_machine_login_key: %v", err)
 	}
 	credID, versionID := "cred_"+randomHex(12), "credver_"+randomHex(12)
 	payload, err := json.Marshal(map[string]map[string]string{"data": {"username": username, "password": password}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	digest, err := s.machineLoginMAC("payload/"+credID, string(payload))
+	digest, err := testMachineLoginMAC("payload/"+credID, string(payload))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,34 +69,95 @@ func seedLegacyMachineLoginForTest(t *testing.T, s *GatewayStore, tx *sql.Tx, as
 		t.Fatal(err)
 	}
 	now := formatTime(time.Now().UTC())
-	if _, err := tx.Exec("INSERT INTO credentials(id,name,scope,owner_id,type,state,revoked_at,created_by,created_at,updated_at) VALUES(?,?,?,?,'opaque','active','',?,?,?)",
-		credID, credID, machineVaultScope, ownerID, ownerID, now, now); err != nil {
+	if _, err := credsColl.InsertOne(ctx, mongoCredentialAggregateDoc{
+		Kind:      "credential",
+		Status:    string(CredentialStateActive),
+		UpdatedAt: now,
+		Credential: mongoCredentialRecord{
+			ID:        credID,
+			Name:      credID,
+			Scope:     string(machineVaultScope),
+			OwnerID:   ownerID,
+			Type:      string(CredentialTypeOpaque),
+			State:     string(CredentialStateActive),
+			RevokedAt: "",
+			CreatedBy: ownerID,
+			CreatedAt: now,
+			UpdatedAt: now,
+		},
+	}); err != nil {
 		t.Fatalf("seed legacy credential: %v", err)
 	}
-	if _, err := tx.Exec("INSERT INTO credential_versions(id,credential_id,payload_ciphertext,payload_digest,state,revoked_at,created_by,created_at,promoted_at) VALUES(?,?,?,?,'active','',?,?,?)",
-		versionID, credID, ciphertext, digest, ownerID, now, now); err != nil {
+	if _, err := credsColl.InsertOne(ctx, mongoCredentialAggregateDoc{
+		Kind:      "credential_version",
+		Status:    string(CredentialVersionActive),
+		UpdatedAt: now,
+		Version: mongoCredentialVersionRecord{
+			ID:                versionID,
+			CredentialID:      credID,
+			PayloadCiphertext: ciphertext,
+			PayloadDigest:     digest,
+			State:             string(CredentialVersionActive),
+			RevokedAt:         "",
+			CreatedBy:         ownerID,
+			CreatedAt:         now,
+			PromotedAt:        now,
+		},
+	}); err != nil {
 		t.Fatalf("seed legacy credential_version: %v", err)
 	}
-	if _, err := tx.Exec("INSERT INTO inventory_machine_login_accounts(asset_id,username,credential_id,version_id) VALUES(?,?,?,?)",
-		assetID, username, credID, versionID); err != nil {
+	if _, err := credsColl.InsertOne(ctx, mongoMachineLoginAccountDoc{
+		ID:        "inventory_machine_login_account:" + assetID + ":" + username,
+		Kind:      "inventory_machine_login_account",
+		UpdatedAt: now,
+		Account: mongoMachineLoginAccountRecord{
+			AssetID:      assetID,
+			Username:     username,
+			CredentialID: credID,
+			VersionID:    versionID,
+		},
+	}); err != nil {
 		t.Fatalf("seed legacy inventory_machine_login_accounts: %v", err)
 	}
 }
 
-func verifyLegacyMachineLoginPasswordForTest(s *GatewayStore, tx *sql.Tx, assetID, username, password string) (bool, error) {
-	var credID, versionID, ciphertext, digest string
-	err := tx.QueryRow(`SELECT c.id,v.id,v.payload_ciphertext,v.payload_digest
- FROM inventory_machine_login_accounts a
- LEFT JOIN credentials c ON c.id=a.credential_id AND c.scope=? AND c.type='opaque' AND c.state='active'
- LEFT JOIN credential_versions v ON v.id=a.version_id AND v.credential_id=c.id AND v.state='active'
- WHERE a.asset_id=? AND a.username=?`, machineVaultScope, assetID, username).Scan(&credID, &versionID, &ciphertext, &digest)
-	if errors.Is(err, sql.ErrNoRows) {
+func verifyLegacyMachineLoginPasswordForTest(s *testMongoStore, assetID, username, password string) (bool, error) {
+	ctx := context.Background()
+	credsColl := s.Collection("credentials")
+	var acctDoc mongoMachineLoginAccountDoc
+	err := credsColl.FindOne(ctx, bson.D{
+		{Key: "kind", Value: "inventory_machine_login_account"},
+		{Key: "account.asset_id", Value: assetID},
+		{Key: "account.username", Value: username},
+	}).Decode(&acctDoc)
+	if errors.Is(err, mongo.ErrNoDocuments) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	plain, err := s.decryptSecretWithAAD(ciphertext, machineLoginAAD(credID, versionID, digest, assetID, username))
+	var credDoc, verDoc mongoCredentialAggregateDoc
+	if err := credsColl.FindOne(ctx, bson.D{
+		{Key: "kind", Value: "credential"},
+		{Key: "credential.id", Value: acctDoc.Account.CredentialID},
+		{Key: "credential.scope", Value: string(machineVaultScope)},
+		{Key: "credential.type", Value: string(CredentialTypeOpaque)},
+		{Key: "credential.state", Value: string(CredentialStateActive)},
+	}).Decode(&credDoc); err != nil {
+		return false, err
+	}
+	if err := credsColl.FindOne(ctx, bson.D{
+		{Key: "kind", Value: "credential_version"},
+		{Key: "version.id", Value: acctDoc.Account.VersionID},
+		{Key: "version.credential_id", Value: credDoc.Credential.ID},
+		{Key: "version.state", Value: string(CredentialVersionActive)},
+	}).Decode(&verDoc); err != nil {
+		return false, err
+	}
+	plain, err := s.decryptSecretWithAAD(
+		verDoc.Version.PayloadCiphertext,
+		machineLoginAAD(credDoc.Credential.ID, verDoc.Version.ID, verDoc.Version.PayloadDigest, assetID, username),
+	)
 	if err != nil {
 		return false, err
 	}
@@ -95,20 +183,24 @@ func TestMachineLoginVaultVisibilityAndIsolation(t *testing.T) {
 		t.Fatal("admin should see an empty array for a new machine")
 	}
 	const password = "  synthetic-vault-pass  "
-	tx, err := f.store.db.Begin()
-	if err != nil {
+	seedLegacyMachineLoginForTest(t, f.store, "bound-host", "zeta", password, f.userID)
+	seedLegacyMachineLoginForTest(t, f.store, "bound-host", "alpha", password, f.userID)
+	ctx := context.Background()
+	var acctDoc mongoMachineLoginAccountDoc
+	if err := f.store.Collection("credentials").FindOne(ctx, bson.D{
+		{Key: "kind", Value: "inventory_machine_login_account"},
+		{Key: "account.username", Value: "alpha"},
+	}).Decode(&acctDoc); err != nil {
 		t.Fatal(err)
 	}
-	seedLegacyMachineLoginForTest(t, f.store, tx, "bound-host", "zeta", password, f.userID)
-	seedLegacyMachineLoginForTest(t, f.store, tx, "bound-host", "alpha", password, f.userID)
-	if err := tx.Commit(); err != nil {
+	var verDoc mongoCredentialAggregateDoc
+	if err := f.store.Collection("credentials").FindOne(ctx, bson.D{
+		{Key: "kind", Value: "credential_version"},
+		{Key: "version.id", Value: acctDoc.Account.VersionID},
+	}).Decode(&verDoc); err != nil {
 		t.Fatal(err)
 	}
-	var credID, versionID, digest, ciphertext string
-	if err := f.store.db.QueryRow(`SELECT a.credential_id,a.version_id,v.payload_digest,v.payload_ciphertext
- FROM inventory_machine_login_accounts a JOIN credential_versions v ON v.id=a.version_id WHERE a.username='alpha'`).Scan(&credID, &versionID, &digest, &ciphertext); err != nil {
-		t.Fatal(err)
-	}
+	credID, versionID, digest, ciphertext := acctDoc.Account.CredentialID, acctDoc.Account.VersionID, verDoc.Version.PayloadDigest, verDoc.Version.PayloadCiphertext
 	payload, err := f.store.decryptSecretWithAAD(ciphertext, machineLoginAAD(credID, versionID, digest, m.AssetID, "alpha"))
 	if err != nil || validateCredentialPayload(CredentialTypeOpaque, []byte(payload)) != nil {
 		t.Fatal("invalid encrypted opaque payload")
@@ -134,7 +226,7 @@ func TestMachineLoginVaultVisibilityAndIsolation(t *testing.T) {
 	if res.Code != 200 || strings.Contains(res.Body.String(), credID) {
 		t.Fatal("generic credential list exposed machine login")
 	}
-	f.checkLoginImportCount(t, `SELECT COUNT(*) FROM credential_grants`, 0)
+	f.checkLoginImportCount(t, "credentials", bson.D{{Key: "kind", Value: "credential_grant"}}, 0)
 	f.batch(t, "preview", "asset_id,kind,name\nbound-host,physical,Host\n", "duplicate")
 	adminList := f.list(t, f.admin)
 	if len(adminList) != 1 {
@@ -169,19 +261,11 @@ func TestMachineLoginVaultKeyAndCiphertextFailuresOnReadonlyResolve(t *testing.T
 		t.Fatal(err)
 	}
 	f.save(t, "create", machineInventoryInput{AssetID: "known", Name: "Known", Kind: "physical", Address: "192.0.2.20", Cluster: "ops", Instance: "staging"}, 0, 200)
-	var adminUserID, adminTokenID string
-	if err := f.store.db.QueryRow(`SELECT u.id, t.id FROM users u JOIN tokens t ON t.user_id=u.id WHERE u.is_admin=1 LIMIT 1`).Scan(&adminUserID, &adminTokenID); err != nil {
-		t.Fatal(err)
-	}
-	adminAuth := TokenAuth{Kind: TokenKindUser, UserID: adminUserID, TokenID: adminTokenID}
-	tx, err := f.store.db.Begin()
+	adminAuth, err := f.store.VerifyUserToken(f.admin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	seedLegacyMachineLoginForTest(t, f.store, tx, "known", "ops", "synthetic-pass", adminUserID)
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	seedLegacyMachineLoginForTest(t, f.store, "known", "ops", "synthetic-pass", adminAuth.UserID)
 
 	resolved, err := f.store.resolveMachineLogin(adminAuth, "known", "ops")
 	if err != nil || resolved.Password != "synthetic-pass" {
@@ -196,7 +280,13 @@ func TestMachineLoginVaultKeyAndCiphertextFailuresOnReadonlyResolve(t *testing.T
 	}
 
 	t.Setenv("DOOPS_GATEWAY_SECRET_KEY", key)
-	f.exec(t, `UPDATE credential_versions SET payload_digest='tampered'`)
+	if _, err := f.store.Collection("credentials").UpdateMany(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "credential_version"}},
+		bson.D{{Key: "$set", Value: bson.D{{Key: "version.payload_digest", Value: "tampered"}}}},
+	); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.store.resolveMachineLogin(adminAuth, "known", "ops"); err == nil {
 		t.Fatal("tampered ciphertext digest unexpectedly resolved")
 	}

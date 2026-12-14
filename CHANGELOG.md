@@ -6,6 +6,32 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.209] — 2026-12-14
+
+### Changed
+
+- **Gateway 控制面彻底收敛为单一 MongoDB 存储引擎**：
+  - `DOOPS_GATEWAY_STORE` 默认并仅支持 `mongodb`（要求启用 TLS 与多文档事务的 MongoDB 副本集，11 个规范聚合集合）；传入已退役的 `sqlite`、`mysql` 或其它未支持值一律在启动阶段 fail-closed 报错 `gateway_store_invalid`，绝不静默回退；
+  - `doops-gateway` 子命令（`serve`、`secret-key rotate`、`audit export`、`store backup`、`user`、`token`、`grant`、`enroll`）统一直连配置中的 MongoDB 副本集，历史 `-db` 参数保留为废弃兼容忽略项；
+  - 升级架构收敛护栏 `TestArchitectureSchemaTableBudget`、`TestArchitectureGodObjectMethodCeiling` 与 `TestArchitectureGatewayHubSQLStoreBoundary`：冻结 11 个规范 MongoDB 集合（含超大巡检产物分片集合 `run_item_artifacts`），强约束 `GatewayStore` 方法数为 `0`、生产 `internal/server` 零 `modernc.org/sqlite` 导入且除目标库引擎 `dosql_*.go` 外零 `*sql.DB/*sql.Tx` 引用，同时彻底清空 Tier C 遗留写入基线；
+  - 同步更新 `CONFIGURATION.md`、`doops-gateway.env.example`、`DOOPS_GATEWAY_TUNNEL.md`、`DOOPS_API_GUIDE.md`、`CREDENTIAL_RESOURCES.md`、`README.md` 与落地页文案。
+
+### Removed
+
+- **彻底移除历史 Gateway SQLite 控制面存储与迁移产物（净删逾 20,000 行代码）**：
+  - 删除 `GatewayStore`、`OpenGatewayStore`、`GatewayHub.store`、全部 `sql*Store` 适配器、SQLite 进程锁（`db_lock.go`）、`testdata/gateway-sqlite-schema.sql` 与全部 `backend/docs/migrations/*.sql`（DoSql 目标数据库引擎驱动与单测不受影响）；
+  - `doops-skill.tar.gz` 发布包与契约测试不再携带已退役的 SQLite 迁移脚本；
+  - 全部 `backend/agent/internal/server`、`backend/agent/pkg/gatewaycmd`、`backend/gateway` 与 `backend/test` 端到端测试全面迁移至真实 TLS MongoDB 8.0 副本集执行，并纳入 GitHub Actions CI。
+
+### Fixed
+
+- **在真实 MongoDB 8.0 全量回归中发现并修复多项控制面等价性缺陷与安全缺口**：
+  - 修复 `resolveMongoInventoryActor` 未在事务内复验调用方 `TokenID` 是否被吊销或过期的安全缺口（补齐与 `classifyTokenRecord` 一致的实时令牌状态校验）；
+  - 修复 `TargetHasActiveAgentEnrollment` 遗漏 `enrollment.confirmed_at != ""` 条件导致未确认注册令牌被误判为已激活的问题；
+  - 修复 `GetMonitorRunDetail` 补齐跨次巡检 `item.Diff`（含分片产物重组与指标/检查项增量对比）；
+  - 修复 `ListPlatformSkills` 在 `includeBody=false` 时误被磁盘状态覆盖持久化分类索引、`UpsertPlatformSkill` 磁盘化后仍内联大文本，以及 `reconcilePluginDeclaredMCPServer` 遗漏 `TargetModes`/`ReadTools`/`ApplyTools`；
+  - 修复 `RecoverInterruptedExecutions`、`purgeMongoAuditBefore`（事务化并保护 `outcome_unknown`、`audit:purge` 回执与在途 `agent:upgrade`）、`exportMongoAuditEventsGzip`（补齐 `_resource_audit.resource_refs_json`）、`SetUserDisabledByAdmin`（保留既有 Token 以便正确返回禁用态并在解禁后恢复）、`diagnosticMongoAppSeries`（归一化序列回读）、机器删除/重绑清理以及 `audit_events` 的 `audit_started_ms_idx` 索引。
+
 ## [0.3.208] — 2026-12-14
 
 ### Fixed

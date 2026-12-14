@@ -12,10 +12,7 @@ import (
 )
 
 func TestGatewayRPCForwardsAllowedActionAndRejectsDeniedAction(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, _ := store.CreateUser("alice")
 	userToken, _ := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: user.ID, Name: "alice"})
@@ -95,10 +92,7 @@ func TestGatewayRPCForwardsAllowedActionAndRejectsDeniedAction(t *testing.T) {
 }
 
 func TestGatewayRPCForwardsBackgroundToolsAsExec(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, _ := store.CreateUser("alice")
 	userToken, _ := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: user.ID, Name: "alice"})
@@ -148,6 +142,7 @@ func TestGatewayRPCForwardsBackgroundToolsAsExec(t *testing.T) {
 	var events []AuditEvent
 	deadline := time.Now().Add(2 * time.Second)
 	for {
+		var err error
 		events, err = store.ListAuditFiltered(AuditFilter{Session: "release", Limit: 10})
 		if err != nil {
 			t.Fatalf("list audit: %v", err)
@@ -171,10 +166,7 @@ func TestGatewayRPCForwardsBackgroundToolsAsExec(t *testing.T) {
 }
 
 func TestGatewayRPCDoesNotAllowClientActionOverrideForShell(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, _ := store.CreateUser("alice")
 	userToken, _ := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: user.ID, Name: "alice"})
@@ -229,10 +221,7 @@ func TestGatewayRPCDoesNotAllowClientActionOverrideForShell(t *testing.T) {
 }
 
 func TestGatewayRejectsStructuredSSHForAgentWithoutCapability(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, _ := store.CreateUser("alice")
 	userToken, _ := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: user.ID, Name: "alice"})
@@ -275,10 +264,7 @@ func TestGatewayRejectsStructuredSSHForAgentWithoutCapability(t *testing.T) {
 }
 
 func TestGatewayDispatchesTaggedAndPinnedAgentUpgrade(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, _ := store.CreateUser("alice")
 	userToken, _ := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: user.ID, Name: "alice"})
@@ -355,10 +341,7 @@ func TestGatewayDispatchesTaggedAndPinnedAgentUpgrade(t *testing.T) {
 }
 
 func TestGatewayForwardsShellCommandsWithoutInspectingContent(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, _ := store.CreateUser("alice")
 	userToken, _ := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: user.ID, Name: "alice"})
@@ -403,10 +386,7 @@ func TestGatewayForwardsShellCommandsWithoutInspectingContent(t *testing.T) {
 }
 
 func TestGatewayRPCDoesNotFallbackSessionNotificationsWithoutSessionID(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, _ := store.CreateUser("alice")
 	userToken, _ := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: user.ID, Name: "alice"})
@@ -491,10 +471,7 @@ func TestGatewayNotificationRoutingRequiresRequestID(t *testing.T) {
 }
 
 func TestGatewayRPCRejectsInternalToolsFromUserClients(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, err := store.CreateUser("credential-caller")
 	if err != nil {
@@ -547,10 +524,7 @@ func TestGatewayRPCRejectsInternalToolsFromUserClients(t *testing.T) {
 }
 
 func TestGatewayRPCCancelsOperationWhenClientDisconnects(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, _ := store.CreateUser("alice")
 	userToken, _ := store.CreateToken(CreateTokenRequest{Kind: TokenKindUser, UserID: user.ID, Name: "alice"})

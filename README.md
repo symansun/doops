@@ -62,7 +62,7 @@ DoOps 不替代 Kubernetes 本身，也不是完整的监控时序数据库、IT
 | 能力 | 说明 | 使用边界 |
 | --- | --- | --- |
 | Web 控制台与文档中心 | 登录、目标选择、AI 交互终端、AI 助手、资产态势、智能巡检、审计管理，以及内置文档中心（`/docs`）与博客（`/blog`） | 基于 Next.js；部分文件与知识库模块依赖目标工作区相对路径契约 |
-| 统一 Gateway | Agent 注册、目标路由、SHA-256 Token 鉴权、作用域授权、排队、并发控制、敏感词过滤与出站 HMAC Webhook | 默认 SQLite 开箱即用，生产支持 MySQL 8.4；公网访问需部署 TLS 反向代理 |
+| 统一 Gateway | Agent 注册、目标路由、SHA-256 Token 鉴权、作用域授权、排队、并发控制、敏感词过滤与出站 HMAC Webhook | 统一采用 MongoDB 副本集作为唯一控制面存储引擎；公网访问需部署 TLS 反向代理 |
 | Agent 反向连接 | 目标节点主动连接 Gateway，以 `cluster/instance` 标识执行目标，支持 `execution_id` 断线续接 | Agent 首次使用为其 `cluster/instance` 签发的 enrollment token 连接成功后，Gateway 要求该目标后续注册携带有效的 enrollment token |
 | 类 Warp AI 交互终端 | 真实 PTY（`doops_terminal`）、OSC 133/7 命令分块、`#`/`⌘I` 行内 AI、三层上下文脱敏、同屏 AI 协同与安全命令一键执行 | 需 Agent ≥ v0.3.32；命令具有 Agent 进程对应系统权限，AI 建议运行经敏感词与双层命令过滤审计 |
 | 确定性命令与后台任务 | `exec` 运行命令并返回输出；`exec --bg` 支持后台任务、日志及状态查询 | 命令经 Agent 双层（argv AST + 正则）拒绝规则防护；后台任务不保证跨 Agent 重启持久化 |
@@ -96,7 +96,7 @@ flowchart TB
     CLI[doops CLI / 项目 Skill]
     Proxy[Next.js API 代理]
     Gateway[doops-gateway]
-    Store[(SQLite / MySQL 控制面数据)]
+    Store[(MongoDB 副本集控制面数据)]
     Agent[目标节点 doops-agent]
     Runtime[Shell / Git / 文件 / BuildKit / Kubernetes]
     Doagent[doagent ACP 服务]
@@ -157,7 +157,7 @@ Gateway 和 Agent 若运行在同一宿主机网络中，必须避免默认端�
 | Web | Next.js 16、React 19、TypeScript 6、Tailwind CSS 4 |
 | 前端工具链 | 建议使用与 CI 一致的 **Node.js 24、pnpm 10.18.0** |
 | 后端与 CLI | Go；三个模块的 `go.mod` 均声明 **Go 1.24.0** |
-| 控制面存储 | SQLite（默认零配置）/ MySQL 8.4（生产扩展） |
+| 控制面存储 | MongoDB 副本集（唯一控制面存储引擎，TLS + 事务） |
 | 通信与同步 | HTTP、WebSocket、JSON-RPC、Git HTTP |
 | AI 执行 | doagent ACP HTTP 与 SSE |
 | 容器及集群工具 | BuildKit、kubectl、Helm，按部署场景配置 |
@@ -573,7 +573,7 @@ doops -session agent-upgrade upgrade \
 
 | 配置或参数 | 作用 | 注意事项 |
 | --- | --- | --- |
-| `DOOPS_GATEWAY_STORE` / `DOOPS_GATEWAY_MONGODB_URI` | Gateway 控制面存储引擎（默认 `sqlite`，生产 `mongodb`） | 非法值（含已下线的 `mysql`）或缺失 MongoDB URI 启动即 fail-closed；MongoDB 模式宿主机跑离线命令前先 `source /etc/doops-gateway.env` |
+| `DOOPS_GATEWAY_STORE` / `DOOPS_GATEWAY_MONGODB_URI` | Gateway 控制面存储引擎（唯一支持 `mongodb`，默认 `mongodb`） | 传入已退役的 `sqlite`/`mysql` 或缺失 TLS 副本集 MongoDB URI 启动即 fail-closed；宿主机跑离线命令前先 `source /etc/doops-gateway.env` |
 | `DOOPS_GATEWAY_SECRET_KEY` | Gateway 加密受管凭据的 32+ 字节主密钥 | 启用凭据功能时安全注入（`0600`）、持久保存并独立备份 |
 | `DOOPS_REQUIRE_AGENT_ENROLLMENT` | Agent 注册密钥策略 | 默认 `1`，所有 Agent 必须使用目标专属 enrollment token；迁移期间可显式设置为 `0` |
 | `DOOPS_AGENT_ENROLL_TOKEN` | 可选的 Agent enrollment token | 优先用环境变量（Helm：`gateway.enrollmentTokenSecret`），不要用 `-enroll-token` 命令行参数；不要填 user token；详见 [Gateway 隧道](backend/docs/DOOPS_GATEWAY_TUNNEL.md) |

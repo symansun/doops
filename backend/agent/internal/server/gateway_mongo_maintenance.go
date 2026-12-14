@@ -14,68 +14,62 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-// PurgeLocalAuditStore deletes completed audit rows older than before on any
-// GatewayRuntimeStore using the local OS uid as the receipt actor.
+// PurgeLocalAuditStore deletes completed audit rows older than before on a
+// MongoDB GatewayRuntimeStore using the local OS uid as the receipt actor.
 func PurgeLocalAuditStore(store GatewayRuntimeStore, before time.Time) (int64, error) {
-	switch typed := store.(type) {
-	case *GatewayStore:
-		return typed.PurgeLocalAuditBefore(before)
-	case *MongoGatewayStore:
-		if typed == nil || typed.database == nil {
-			return 0, errors.New("gateway_mongodb_store_uninitialized")
-		}
-		actor := fmt.Sprintf("local:uid:%d", os.Geteuid())
-		result, err := typed.purgeMongoAuditBefore(TokenAuth{UserID: actor, UserName: actor}, before)
-		return result.Deleted, err
-	default:
+	typed, ok := asMongoGatewayStore(store)
+	if !ok {
 		return 0, errors.New("audit_purge_backend_unsupported")
 	}
+	if typed.database == nil {
+		return 0, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	actor := fmt.Sprintf("local:uid:%d", os.Geteuid())
+	result, err := typed.purgeMongoAuditBefore(TokenAuth{UserID: actor, UserName: actor}, before)
+	return result.Deleted, err
 }
 
-// ReclaimStoreTables reclaims freed storage after purge (WAL checkpoint +
-// VACUUM on SQLite; no-op on MongoDB WiredTiger).
+// ReclaimStoreTables validates reclaimable table names on MongoDB (WiredTiger
+// reclaims deleted space asynchronously without an offline VACUUM).
 func ReclaimStoreTables(ctx context.Context, store GatewayRuntimeStore, tables ...string) error {
-	switch typed := store.(type) {
-	case *GatewayStore:
-		return typed.ReclaimTables(ctx, tables...)
-	case *MongoGatewayStore:
-		if typed == nil || typed.database == nil {
-			return errors.New("gateway_mongodb_store_uninitialized")
-		}
-		return ctx.Err()
-	default:
+	typed, ok := asMongoGatewayStore(store)
+	if !ok {
 		return errors.New("storage_reclaim_backend_unsupported")
 	}
+	if typed.database == nil {
+		return errors.New("gateway_mongodb_store_uninitialized")
+	}
+	for _, t := range tables {
+		if !reclaimableGatewayTables[strings.TrimSpace(t)] {
+			return fmt.Errorf("reclaim_table_not_allowed: %q", t)
+		}
+	}
+	return ctx.Err()
 }
 
-// PreviewStoreSecretRotation previews secret key rotation on any GatewayRuntimeStore.
+// PreviewStoreSecretRotation previews secret key rotation on a MongoDB store.
 func PreviewStoreSecretRotation(ctx context.Context, store GatewayRuntimeStore) (SecretRotationPreview, error) {
-	switch typed := store.(type) {
-	case *GatewayStore:
-		return typed.PreviewSecretRotation(ctx)
-	case *MongoGatewayStore:
-		return mongoSecretRotator{store: typed}.preview(ctx)
-	default:
+	typed, ok := asMongoGatewayStore(store)
+	if !ok {
 		return SecretRotationPreview{}, errors.New("secret_rotation_backend_unsupported")
 	}
+	return mongoSecretRotator{store: typed}.preview(ctx)
 }
 
-// RotateStoreSecretKey rotates the encryption master key on any GatewayRuntimeStore.
+// RotateStoreSecretKey rotates the encryption master key on a MongoDB store.
 func RotateStoreSecretKey(ctx context.Context, store GatewayRuntimeStore, opts SecretRotationOptions) (SecretRotationReport, error) {
-	switch typed := store.(type) {
-	case *GatewayStore:
-		return typed.RotateSecretKey(ctx, opts)
-	case *MongoGatewayStore:
-		return mongoSecretRotator{store: typed}.rotate(ctx, opts)
-	default:
+	typed, ok := asMongoGatewayStore(store)
+	if !ok {
 		return SecretRotationReport{}, errors.New("secret_rotation_backend_unsupported")
 	}
+	return mongoSecretRotator{store: typed}.rotate(ctx, opts)
 }
 
 type mongoSecretRotator struct {
@@ -90,7 +84,7 @@ func (r mongoSecretRotator) preview(ctx context.Context) (SecretRotationPreview,
 	if s == nil || s.database == nil {
 		return preview, errors.New("gateway_mongodb_store_uninitialized")
 	}
-	ring, err := (*GatewayStore)(nil).secretKeyRing()
+	ring, err := secretKeyRingFromEnv()
 	if err != nil {
 		return preview, err
 	}
@@ -128,7 +122,7 @@ func (r mongoSecretRotator) rotate(ctx context.Context, opts SecretRotationOptio
 	if s == nil || s.database == nil {
 		return report, errors.New("gateway_mongodb_store_uninitialized")
 	}
-	ring, err := (*GatewayStore)(nil).secretKeyRing()
+	ring, err := secretKeyRingFromEnv()
 	if err != nil {
 		return report, err
 	}
@@ -251,7 +245,9 @@ func (r mongoSecretRotator) loadPayloadRows(ctx context.Context) ([]secretPayloa
 		return nil, err
 	}
 	for vaultCur.Next(ctx) {
-		var doc mongoMachineLoginAccountDoc
+		var doc struct {
+			Account mongoMachineLoginAccountRecord `bson:"account"`
+		}
 		if err := vaultCur.Decode(&doc); err != nil {
 			_ = vaultCur.Close(ctx)
 			return nil, err
@@ -346,7 +342,7 @@ func (r mongoSecretRotator) rewritePayloadBatch(ctx context.Context, ring secret
 			if err != nil {
 				return fmt.Errorf("%w: table %s", ErrSecretRotationPayload, row.table)
 			}
-			next, err := (*GatewayStore)(nil).encryptSecretEnvelope(plain, aad, prefix)
+			next, err := encryptSecretEnvelope(plain, aad, prefix)
 			discardSecret(plain)
 			if err != nil {
 				return err
@@ -377,7 +373,7 @@ func (r mongoSecretRotator) rewritePayloadBatch(ctx context.Context, ring secret
 
 func (r mongoSecretRotator) commitKeyMarker(ctx context.Context) error {
 	s := r.store
-	mac, err := (*GatewayStore)(nil).secretKeyMAC()
+	mac, err := secretKeyMACFromEnv()
 	if err != nil {
 		return err
 	}
@@ -445,7 +441,31 @@ func exportMongoAuditEventsGzip(ctx context.Context, store *MongoGatewayStore, d
 	}
 	defer cur.Close(ctx)
 
-	var minID, maxID, totalRows int64
+	// Load agent_resource_audit attachments indexed by manifest.audit_id so
+	// exported JSONL lines preserve _resource_audit evidence parity.
+	resAuditByID := map[int64]map[string]any{}
+	if rCur, rErr := store.Collection("audit_events").Find(ctx, bson.D{
+		{Key: "kind", Value: "agent_resource_audit"},
+	}); rErr == nil {
+		for rCur.Next(ctx) {
+			var doc mongoAgentResourceAuditDoc
+			if rCur.Decode(&doc) == nil && doc.Manifest.AuditID > 0 {
+				refs := doc.Manifest.ResourceRefs
+				if refs == nil {
+					refs = []string{}
+				}
+				refsJSON, _ := json.Marshal(refs)
+				resAuditByID[doc.Manifest.AuditID] = map[string]any{
+					"manifest_revision":  doc.Manifest.ManifestRevision,
+					"resource_refs":      refs,
+					"resource_refs_json": string(refsJSON),
+				}
+			}
+		}
+		_ = rCur.Close(ctx)
+	}
+
+	var minID, maxID, totalRows, resourceMap int64
 	for cur.Next(ctx) {
 		var wrapper struct {
 			Audit bson.M `bson:"audit"`
@@ -458,6 +478,10 @@ func exportMongoAuditEventsGzip(ctx context.Context, store *MongoGatewayStore, d
 			continue
 		}
 		rowID := exportInt64(wrapper.Audit["id"])
+		if ra, ok := resAuditByID[rowID]; ok {
+			wrapper.Audit["_resource_audit"] = ra
+			resourceMap++
+		}
 		line, err := json.Marshal(wrapper.Audit)
 		if err != nil {
 			cleanupTmp()
@@ -509,12 +533,13 @@ func exportMongoAuditEventsGzip(ctx context.Context, store *MongoGatewayStore, d
 		return auditExportSectionSummary{}, err
 	}
 	return auditExportSectionSummary{
-		File:   filepath.Base(destPath),
-		Rows:   totalRows,
-		MinID:  minID,
-		MaxID:  maxID,
-		Bytes:  cw.n,
-		SHA256: digest,
+		File:        filepath.Base(destPath),
+		Rows:        totalRows,
+		MinID:       minID,
+		MaxID:       maxID,
+		ResourceMap: resourceMap,
+		Bytes:       cw.n,
+		SHA256:      digest,
 	}, nil
 }
 

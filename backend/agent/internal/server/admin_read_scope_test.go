@@ -41,7 +41,7 @@ func newAdminReadScopeFixture(t *testing.T) *adminAuditFixture {
 	return f
 }
 
-func assertAdminReadScopeNoAudit(t *testing.T, store *GatewayStore) {
+func assertAdminReadScopeNoAudit(t *testing.T, store *testMongoStore) {
 	t.Helper()
 	events, err := store.ListAudit(500)
 	if err != nil || len(events) != 0 {

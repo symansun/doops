@@ -16,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 // credentialImportOperationBudget is the Gateway's relay budget for one
@@ -202,10 +204,9 @@ func TestCredentialImportHTTPThroughRealAgent(t *testing.T) {
 			case "missing_encryption_key":
 				t.Setenv("DOOPS_GATEWAY_SECRET_KEY", "")
 			case "audit_unavailable":
-				if _, err := f.store.db.Exec(`CREATE TRIGGER deny_import BEFORE INSERT ON audit_events
-					WHEN NEW.action = 'credential:rotate' BEGIN SELECT RAISE(FAIL, 'synthetic failure'); END`); err != nil {
-					t.Fatal(err)
-				}
+				setTestMongoAuditValidator(t, f.store, bson.D{{Key: "$nor", Value: bson.A{
+					bson.D{{Key: "audit.action", Value: string(ActionCredentialRotate)}},
+				}}})
 			case "inline_password":
 				body["connection_uri"] = "postgres://app:inline-secret@db/app"
 			case "query":
@@ -490,10 +491,14 @@ func TestCredentialConfigureCLIThroughGatewayAndRealAgent(t *testing.T) {
 }
 
 // revokeAllAuthority removes every target grant and the platform admin flag.
-func revokeAllAuthority(store *GatewayStore, userID string) error {
-	if _, err := store.db.Exec("DELETE FROM grants WHERE user_id = ?", userID); err != nil {
+func revokeAllAuthority(store *testMongoStore, userID string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, err := store.Collection("targets").DeleteMany(ctx, bson.D{
+		{Key: "kind", Value: "grant"},
+		{Key: "grant.user_id", Value: userID},
+	}); err != nil {
 		return err
 	}
-	_, err := store.db.Exec("UPDATE users SET is_admin = 0 WHERE id = ?", userID)
-	return err
+	return store.SetUserAdmin(userID, false)
 }

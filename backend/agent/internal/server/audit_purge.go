@@ -1,13 +1,10 @@
 package server
 
 import (
-	"context"
-	"database/sql"
 	"encoding/json"
-	"fmt"
+
 	"log"
-	"os"
-	"strings"
+
 	"time"
 )
 
@@ -130,28 +127,13 @@ type auditPurgeReceipt struct {
 }
 
 // PurgeAuditBefore requires a current platform admin for remote callers.
-func (s *GatewayStore) PurgeAuditBefore(auth TokenAuth, before time.Time) (int64, error) {
-	if !s.UserIsPlatformAdmin(auth.UserID) {
-		return 0, ErrUnauthorized
-	}
-	result, err := s.purgeAuditBefore(auth, before)
-	return result.Deleted, err
-}
 
 // PurgeLocalAuditBefore is for the local maintenance command with direct
 // database access only. HTTP handlers must use PurgeAuditBefore for
 // authorization.
-func (s *GatewayStore) PurgeLocalAuditBefore(before time.Time) (int64, error) {
-	actor := fmt.Sprintf("local:uid:%d", os.Geteuid())
-	result, err := s.purgeAuditBefore(TokenAuth{UserID: actor, UserName: actor}, before)
-	return result.Deleted, err
-}
 
 // PurgeExpiredAudit is the scheduled retention entry point. It records the run
 // under AuditRetentionActor, never as a local operator or a Gateway user.
-func (s *GatewayStore) PurgeExpiredAudit(before time.Time) (AuditPurgeResult, error) {
-	return s.purgeAuditBefore(TokenAuth{UserID: AuditRetentionActor, UserName: AuditRetentionActor}, before)
-}
 
 // auditPurgePause runs between deletion batches. Production sleeps the table
 // value DOOPS_AUDIT_PURGE_BATCH_PAUSE (100ms by default); tests replace it to
@@ -169,165 +151,31 @@ var auditPurgePause = func() { time.Sleep(timeouts.AuditPurgeBatchPause) }
 //     the receipt as an error with the counts already removed.
 //   - Once a batch removes fewer than AuditPurgeBatchSize ordinary rows, the
 //     same transaction proves no eligible row remains as of its commit.
-func (s *GatewayStore) purgeAuditBefore(auth TokenAuth, before time.Time) (AuditPurgeResult, error) {
-	result := AuditPurgeResult{Before: before.UTC()}
-	cutoff := formatTime(result.Before)
-	purge := auditPurgeSession{
-		store:     s,
-		userID:    auth.UserID,
-		username:  sanitizeAuditUsername(auth.UserName),
-		tokenID:   auth.TokenID,
-		tokenName: sanitizeAuditTokenName(auth.TokenName),
-		clientIP:  sanitizeAuditClientIP(auth.ClientIP),
-		userAgent: sanitizeAuditUserAgent(auth.UserAgent),
-		receipt:   auditPurgeReceipt{Before: cutoff},
-	}
 
-	receiptID, err := purge.openReceipt()
-	if err != nil {
-		return result, err
-	}
-	result.ReceiptID = receiptID
-	if err := purge.record(nil); err != nil {
-		// The receipt never reached a terminal state and nothing was deleted,
-		// so remove it instead of leaving a running row that looks in flight.
-		// A discard failure is reported alongside: a silently orphaned
-		// 'running' receipt is indistinguishable from an in-flight purge.
-		if discardErr := purge.discardReceipt(); discardErr != nil {
-			return result, fmt.Errorf("%w; audit purge receipt %d could not be discarded: %v", err, purge.id, discardErr)
-		}
-		return result, err
-	}
-
-	for {
-		deleted, complete, err := purge.deleteBatch(before)
-		if err != nil {
-			return result, purge.fail(err)
-		}
-		result.Deleted += deleted
-		if deleted > 0 {
-			result.Batches++
-		}
-		if complete {
-			return result, nil
-		}
-		auditPurgePause()
-	}
-}
+// The receipt never reached a terminal state and nothing was deleted,
+// so remove it instead of leaving a running row that looks in flight.
+// A discard failure is reported alongside: a silently orphaned
+// 'running' receipt is indistinguishable from an in-flight purge.
 
 // discardReceipt rolls back a receipt that could not be finalized before any
 // deletion ran. A receipt already moved to a terminal state is left in place.
 // The delete is retried briefly: on a contended store a transient busy error
 // must not strand the running receipt.
-func (p *auditPurgeSession) discardReceipt() error {
-	var err error
-	for attempt := 0; attempt < 5; attempt++ {
-		if attempt > 0 {
-			time.Sleep(time.Duration(attempt) * timeouts.AuditPurgeBatchPause)
-		}
-		if _, err = p.store.db.Exec(`DELETE FROM audit_events
-			WHERE id = ? AND action = 'audit:purge' AND status IN ('running', 'executing')`, p.id); err == nil {
-			return nil
-		}
-	}
-	return err
-}
 
 // auditPurgeSession is one purge and its receipt. It is confined to one goroutine.
-type auditPurgeSession struct {
-	store     *GatewayStore
-	userID    string
-	username  string
-	tokenID   string
-	tokenName string
-	clientIP  string
-	userAgent string
-	id        int64
-	receipt   auditPurgeReceipt
-}
-
-func (p *auditPurgeSession) openReceipt() (int64, error) {
-	tx, err := p.store.db.Begin()
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-	nowUTC := time.Now().UTC()
-	res, err := tx.Exec(`INSERT INTO audit_events
-		(user_id, username, token_id, token_name, client_ip, user_agent, action, session, command_summary, status, error, tail, ended_at, scope_json, started_at_ms, started_at)
-		VALUES (?, ?, ?, ?, ?, ?, 'audit:purge', 'audit-purge', ?, 'running', '', '', '', '', ?, ?)`,
-		p.userID, p.username, p.tokenID, p.tokenName, p.clientIP, p.userAgent,
-		"audit:purge before="+p.receipt.Before, nowUTC.UnixMilli(), formatTime(nowUTC))
-	if err != nil {
-		return 0, err
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-	p.id = id
-	return id, nil
-}
 
 // deleteBatch runs one transaction that deletes the next batch, applies the
 // upgrade-evidence rule and records the running counts on the receipt.
-func (p *auditPurgeSession) deleteBatch(before time.Time) (int64, bool, error) {
-	tx, err := p.store.db.Begin()
-	if err != nil {
-		return 0, false, err
-	}
-	defer tx.Rollback()
-	deleted, complete, err := drainAuditTx(tx, before.UTC().UnixMilli())
-	if err != nil {
-		return 0, false, err
-	}
-	if complete && deleted > 0 {
-		// Another writer may have added rows after this transaction took its
-		// read snapshot. Delete them here so the committed receipt covers
-		// every row this run removed.
-		extra, _, err := drainAuditTx(tx, before.UTC().UnixMilli())
-		if err != nil {
-			return 0, false, err
-		}
-		deleted += extra
-	}
-	next := p.receipt
-	next.Deleted += deleted
-	if deleted > 0 {
-		next.Batches++
-	}
-	if _, err := writeAuditPurgeReceipt(tx, p.id, next); err != nil {
-		return 0, false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, false, err
-	}
-	p.receipt = next
-	return deleted, complete, nil
-}
+
+// Another writer may have added rows after this transaction took its
+// read snapshot. Delete them here so the committed receipt covers
+// every row this run removed.
 
 // drainAuditTx deletes one bounded ordinary batch first, and applies the
 // upgrade-evidence rule once the ordinary window is drained. Doing ordinary
 // batches first ensures multi-million-row tables stay strictly bounded to
 // AuditPurgeBatchSize rows per transaction instead of deleting the entire table
 // inside one unbounded upgrade-evidence statement.
-func drainAuditTx(tx *sql.Tx, cutoffMs int64) (int64, bool, error) {
-	batch, err := execRowsAffected(tx, deleteAuditBatchSQL, cutoffMs, AuditPurgeBatchSize)
-	if err != nil {
-		return 0, false, err
-	}
-	if batch >= AuditPurgeBatchSize {
-		return batch, false, nil
-	}
-	upgrades, err := execRowsAffected(tx, deleteUpgradeAuditSQL, cutoffMs)
-	if err != nil {
-		return 0, false, err
-	}
-	return batch + upgrades, true, nil
-}
 
 // reclaimableGatewayTables enumerates tables that maintenance commands may
 // compact to return freed pages back to the storage engine.
@@ -346,48 +194,9 @@ var reclaimableGatewayTables = map[string]bool{
 // On MySQL (with innodb_file_per_table=ON) it executes OPTIMIZE TABLE so InnoDB
 // rebuilds and shrinks the .ibd tablespace. On SQLite it checkpoints the WAL and
 // runs VACUUM once.
-func (s *GatewayStore) ReclaimTables(ctx context.Context, tables ...string) error {
-	if len(tables) == 0 {
-		return nil
-	}
-	seen := make(map[string]bool, len(tables))
-	validated := make([]string, 0, len(tables))
-	for _, raw := range tables {
-		name := strings.TrimSpace(raw)
-		if !reclaimableGatewayTables[name] {
-			return fmt.Errorf("reclaim_table_unsupported: table %q is not in the reclaim allowlist", name)
-		}
-		if seen[name] {
-			continue
-		}
-		seen[name] = true
-		validated = append(validated, name)
-	}
-	rows, err := s.db.QueryContext(ctx, gatewaySQLiteWALCheckpointSQL())
-	if err == nil {
-		for rows.Next() {
-		}
-		_ = rows.Close()
-	}
-	if _, err := s.db.ExecContext(ctx, "VACUUM"); err != nil {
-		return fmt.Errorf("reclaim_sqlite_vacuum_failed: %w", err)
-	}
-	return nil
-}
-
-func execRowsAffected(execer auditExecer, query string, args ...any) (int64, error) {
-	res, err := execer.Exec(query, args...)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
-}
 
 // record completes the receipt with the current counts, as success when cause
 // is nil and as an error otherwise. It never deletes rows.
-func (p *auditPurgeSession) record(cause error) error {
-	return p.store.FinishAudit(p.id, auditPurgeFinish(p.receipt, cause))
-}
 
 // fail records the failure on the completed receipt. The receipt is written as
 // success before the first batch so a crash cannot leave it looking in flight;
@@ -401,39 +210,9 @@ func (p *auditPurgeSession) record(cause error) error {
 // The tail carries the counts from batches that actually committed; a failed
 // batch rolls back its own deletion, so p.receipt already equals the real
 // number of rows removed.
-func (p *auditPurgeSession) fail(cause error) error {
-	data, err := json.Marshal(p.receipt)
-	if err != nil {
-		return fmt.Errorf("%w; audit purge receipt %d could not encode the failure: %v", cause, p.id, err)
-	}
-	res, err := p.store.db.Exec(`UPDATE audit_events
-		SET status = 'error', error = 'audit_purge_failed', tail = ?, ended_at = ?
-		WHERE id = ? AND action = 'audit:purge'`,
-		string(data), formatTime(time.Now().UTC()), p.id)
-	if err != nil {
-		return fmt.Errorf("%w; audit purge receipt %d could not record the failure: %v", cause, p.id, err)
-	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("%w; audit purge receipt %d could not confirm the failure: %v", cause, p.id, err)
-	}
-	if affected == 1 {
-		return cause
-	}
-	// MySQL reports 0 when the row already has these values; confirm the
-	// receipt still exists rather than assuming it was lost.
-	var status string
-	if err := p.store.db.QueryRow(`SELECT status FROM audit_events WHERE id = ? AND action = 'audit:purge'`, p.id).Scan(&status); err != nil {
-		if err == sql.ErrNoRows {
-			return fmt.Errorf("%w; audit purge receipt %d is no longer present", cause, p.id)
-		}
-		return fmt.Errorf("%w; audit purge receipt %d could not confirm the failure: %v", cause, p.id, err)
-	}
-	if status != "error" {
-		return fmt.Errorf("%w; audit purge receipt %d is %s, requested error", cause, p.id, status)
-	}
-	return cause
-}
+
+// MySQL reports 0 when the row already has these values; confirm the
+// receipt still exists rather than assuming it was lost.
 
 // auditPurgeFinish turns the receipt counts into a terminal audit update.
 func auditPurgeFinish(evidence auditPurgeReceipt, cause error) AuditFinish {
@@ -451,37 +230,12 @@ func auditPurgeFinish(evidence auditPurgeReceipt, cause error) AuditFinish {
 // writeAuditPurgeReceipt stores the running counts on the receipt row. It only
 // accepts a row whose action is still audit:purge, so a purged or overwritten
 // receipt stops the purge instead of losing its accounting.
-func writeAuditPurgeReceipt(tx *sql.Tx, id int64, evidence auditPurgeReceipt) (int64, error) {
-	data, err := json.Marshal(evidence)
-	if err != nil {
-		return 0, err
-	}
-	res, err := tx.Exec(`UPDATE audit_events SET tail = ? WHERE id = ? AND action = 'audit:purge'`,
-		string(data), id)
-	if err != nil {
-		return 0, err
-	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return 0, err
-	}
-	if affected == 1 {
-		return affected, nil
-	}
-	// MySQL's default CLIENT_FOUND_ROWS=false reports changed rows, so writing
-	// the same tail twice (notably a zero-row purge after record(nil) already
-	// wrote deleted=0) yields affected=0 even though the receipt is alive.
-	// Confirm existence in the same transaction instead of treating "unchanged"
-	// as "deleted"; SQLite counts matched rows and keeps the fast path.
-	var present int
-	if err := tx.QueryRow(`SELECT 1 FROM audit_events WHERE id = ? AND action = 'audit:purge'`, id).Scan(&present); err != nil {
-		if err == sql.ErrNoRows {
-			return 0, fmt.Errorf("audit purge receipt %d is no longer present", id)
-		}
-		return 0, err
-	}
-	return 1, nil
-}
+
+// MySQL's default CLIENT_FOUND_ROWS=false reports changed rows, so writing
+// the same tail twice (notably a zero-row purge after record(nil) already
+// wrote deleted=0) yields affected=0 even though the receipt is alive.
+// Confirm existence in the same transaction instead of treating "unchanged"
+// as "deleted"; SQLite counts matched rows and keeps the fast path.
 
 // StartAuditRetention runs audit retention once immediately and then every
 // interval. A non-positive retention keeps every row and starts nothing.

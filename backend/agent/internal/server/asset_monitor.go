@@ -2,7 +2,7 @@ package server
 
 import (
 	"context"
-	"database/sql"
+
 	"encoding/json"
 	"errors"
 	"io"
@@ -124,35 +124,6 @@ func (p monitorInput) valid(now time.Time) bool {
 
 // Authentication and exact target authorization run inside each read/write transaction.
 // An optional inventory asset ID further restricts the target; it never grants access.
-func (req monitorRequest) authorize(ctx context.Context, tx *sql.Tx, auth TokenAuth, admin bool) error {
-	if !monitorID(req.Cluster) || !monitorID(req.Instance) || (req.ClusterID != "" && !monitorID(req.ClusterID)) {
-		return monitorErr(400, "invalid_monitor_target")
-	}
-	action := "discover"
-	if admin {
-		action = "import"
-	}
-	if err := authorizeInventory(ctx, tx, auth, inventoryRequest{Action: action, Cluster: req.Cluster, Instance: req.Instance}); err != nil {
-		return err
-	}
-	var known bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_status WHERE cluster=? AND instance=? AND (?='' OR archived_at=''))`, req.Cluster, req.Instance, req.Action).Scan(&known); err != nil {
-		return err
-	}
-	if !known {
-		return monitorErr(404, "monitor_target_unknown")
-	}
-	if req.ClusterID != "" {
-		var bound bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM cluster_inventory_sources WHERE cluster=? AND instance=? AND asset_id=?)`, req.Cluster, req.Instance, req.ClusterID).Scan(&bound); err != nil {
-			return err
-		}
-		if !bound {
-			return monitorErr(403, "monitor_source_outside_cluster")
-		}
-	}
-	return nil
-}
 
 type assetMonitorStore interface {
 	ReadAssetMonitor(ctx context.Context, auth TokenAuth, q url.Values) (any, error)
@@ -160,90 +131,13 @@ type assetMonitorStore interface {
 	CommitAssetMonitorAction(ctx context.Context, auth TokenAuth, req monitorRequest, samples []monitorInput, origin string, auditID int64) (map[string]any, bool, error)
 }
 
-type sqlAssetMonitorStore struct {
-	s *GatewayStore
-}
-
 func resolveAssetMonitorStore(h *GatewayHub) assetMonitorStore {
 	rt := hubRuntimeStore(h)
 	if ms, ok := rt.(assetMonitorStore); ok {
 		return ms
 	}
-	if h != nil && h.store != nil {
-		return sqlAssetMonitorStore{s: h.store}
-	}
-	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
-		return sqlAssetMonitorStore{s: sqlStore}
-	}
+
 	return nil
-}
-
-func (r sqlAssetMonitorStore) ReadAssetMonitor(ctx context.Context, auth TokenAuth, q url.Values) (any, error) {
-	return r.s.readAssetMonitor(ctx, auth, q)
-}
-
-func (r sqlAssetMonitorStore) AuthorizeAssetMonitor(ctx context.Context, auth TokenAuth, req monitorRequest, admin bool) error {
-	pre, err := r.s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	err = req.authorize(ctx, pre, auth, admin)
-	_ = pre.Rollback()
-	return err
-}
-
-func (r sqlAssetMonitorStore) CommitAssetMonitorAction(
-	ctx context.Context,
-	auth TokenAuth,
-	req monitorRequest,
-	samples []monitorInput,
-	origin string,
-	auditID int64,
-) (map[string]any, bool, error) {
-	tx, err := r.s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return nil, false, err
-	}
-	defer tx.Rollback()
-	if _, err = tx.Exec(`UPDATE audit_events SET status='executing' WHERE id=?`, auditID); err != nil {
-		return nil, false, err
-	}
-	if err = req.authorize(ctx, tx, auth, true); err != nil {
-		return nil, false, err
-	}
-	now := time.Now()
-	var events []PlatformEvent
-	switch req.Action {
-	case "rule":
-		events, err = saveMonitorRule(tx, req, now.UnixMilli(), auth.UserID)
-	case "delete_rule":
-		events, err = deleteMonitorRule(tx, req, now.UnixMilli(), auth.UserID)
-	default:
-		for _, p := range samples {
-			var pointEvents []PlatformEvent
-			pointEvents, err = storeMonitorPoint(ctx, tx, req, p, origin, auth.UserID)
-			events = append(events, pointEvents...)
-			if err != nil {
-				break
-			}
-		}
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	for _, ev := range events {
-		if _, _, err = enqueuePlatformEventTx(ctx, tx, ev); err != nil {
-			return nil, false, err
-		}
-	}
-	if err = finishAuditWith(tx, auditID, AuditFinish{Status: "success"}); err != nil {
-		return nil, false, err
-	}
-	out := map[string]any{"action": req.Action, "accepted": len(samples)}
-	if err = tx.Commit(); err != nil {
-		return nil, false, err
-	}
-	return out, len(events) > 0, nil
 }
 
 func (h *GatewayHub) HandleAssetMonitor(w http.ResponseWriter, r *http.Request) {
@@ -255,7 +149,7 @@ func (h *GatewayHub) HandleAssetMonitor(w http.ResponseWriter, r *http.Request) 
 	}
 	store := resolveAssetMonitorStore(h)
 	if store == nil {
-		writeSQLStoreUnsupported(w, "asset_monitor_backend_unsupported")
+		writeStoreUnsupported(w, "asset_monitor_backend_unsupported")
 		return
 	}
 	var result any

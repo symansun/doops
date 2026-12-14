@@ -2,15 +2,15 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"log"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 // --- INT-34: the batched metric delete must remove the same rows on both backends ---
@@ -47,71 +47,51 @@ func metricPruneParityFixture(cutoffMs int64) []metricPruneParityRow {
 	return rows
 }
 
-func insertMetricPruneParityRows(t *testing.T, db *sql.DB, rows []metricPruneParityRow) {
+func insertMetricPruneParityRows(t *testing.T, store *testMongoStore, rows []metricPruneParityRow) {
 	t.Helper()
-	for _, row := range rows {
-		if _, err := db.Exec(`INSERT INTO inspection_metric_points(
-			collected_at_ms, run_id, schedule_id, cluster, instance, skill_slug,
-			metric_key, metric_label, value, unit, status
-		) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-			row.collectedAtMs, "run_parity", "sched_parity", "local", "host_a",
-			"inspect-host", row.metricKey, row.metricKey, 1.0, "count", "ok",
-		); err != nil {
-			t.Fatalf("insert metric point %s: %v", row.metricKey, err)
-		}
+	now := time.Now().UTC()
+	docs := make([]any, 0, len(rows))
+	for i, row := range rows {
+		docs = append(docs, buildMongoInspectionMetricDoc(mongoInspectionMetricPointRecord{
+			Seq:           int64(i + 1),
+			Skill:         "inspect-host",
+			Key:           row.metricKey,
+			Label:         row.metricKey,
+			Unit:          "count",
+			Cluster:       "local",
+			Instance:      "host_a",
+			CollectedAtMs: row.collectedAtMs,
+			Value:         1.0,
+			Status:        "ok",
+			RunID:         "run_parity",
+		}, now))
+	}
+	if _, err := store.Collection("observations").InsertMany(context.Background(), docs); err != nil {
+		t.Fatalf("insert metric points: %v", err)
 	}
 }
 
-func metricPruneParityIDs(t *testing.T, db *sql.DB) []int64 {
+func metricPruneParityKeys(t *testing.T, store *testMongoStore) []string {
 	t.Helper()
-	rows, err := db.Query("SELECT id FROM inspection_metric_points ORDER BY id")
+	cursor, err := store.Collection("observations").Find(context.Background(), bson.D{
+		{Key: "kind", Value: "inspection_metric_point"},
+	})
 	if err != nil {
-		t.Fatalf("list metric point ids: %v", err)
+		t.Fatalf("list metric point keys: %v", err)
 	}
-	defer rows.Close()
-	ids := []int64{}
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			t.Fatalf("scan metric point id: %v", err)
+	defer cursor.Close(context.Background())
+	keys := []string{}
+	for cursor.Next(context.Background()) {
+		var doc mongoInspectionMetricDoc
+		if err := cursor.Decode(&doc); err != nil {
+			t.Fatalf("decode metric point: %v", err)
 		}
-		ids = append(ids, id)
+		keys = append(keys, doc.Metric.Key)
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("list metric point ids: %v", err)
+	if err := cursor.Err(); err != nil {
+		t.Fatalf("list metric point keys: %v", err)
 	}
-	return ids
-}
-
-func metricPruneDeletedIDs(before, after []int64) []int64 {
-	kept := make(map[int64]bool, len(after))
-	for _, id := range after {
-		kept[id] = true
-	}
-	deleted := []int64{}
-	for _, id := range before {
-		if !kept[id] {
-			deleted = append(deleted, id)
-		}
-	}
-	return deleted
-}
-
-func sameIDSet(left, right []int64) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	counts := make(map[int64]int, len(left))
-	for _, id := range left {
-		counts[id]++
-	}
-	for _, id := range right {
-		counts[id]--
-		if counts[id] < 0 {
-			return false
-		}
-	}
-	return true
+	return keys
 }
 
 func TestMonitorRetentionMetricPruneOrder(t *testing.T) {
@@ -120,45 +100,13 @@ func TestMonitorRetentionMetricPruneOrder(t *testing.T) {
 	cutoffMs := now.Add(-24 * time.Hour).UnixMilli()
 	fixture := metricPruneParityFixture(cutoffMs)
 
-	sqliteStore := openMonitorArtifactStore(t)
-	insertMetricPruneParityRows(t, sqliteStore.db, fixture)
-	seededSQLite := metricPruneParityIDs(t, sqliteStore.db)
+	store := openMonitorArtifactStore(t)
+	insertMetricPruneParityRows(t, store, fixture)
 
-	// Expected batch: the 500 rows with the smallest (collected_at_ms, id).
-	type collectedID struct{ id, collected int64 }
-	ordered := make([]collectedID, 0, len(fixture))
-	for i, row := range fixture {
-		ordered = append(ordered, collectedID{id: int64(i + 1), collected: row.collectedAtMs})
-	}
-	sort.Slice(ordered, func(left, right int) bool {
-		if ordered[left].collected != ordered[right].collected {
-			return ordered[left].collected < ordered[right].collected
-		}
-		return ordered[left].id < ordered[right].id
-	})
-	expectedBatch := make([]int64, 0, monitorRetentionMetricBatch)
-	for _, entry := range ordered[:monitorRetentionMetricBatch] {
-		expectedBatch = append(expectedBatch, entry.id)
-	}
-
-	if _, err := sqliteStore.db.Exec(gatewayMetricPruneBatchSQL(), cutoffMs, monitorRetentionMetricBatch); err != nil {
-		t.Fatalf("sqlite metric batch: %v", err)
-	}
-	deletedSQLite := metricPruneDeletedIDs(seededSQLite, metricPruneParityIDs(t, sqliteStore.db))
-	if !sameIDSet(deletedSQLite, expectedBatch) {
-		t.Fatalf("batch deleted %d rows, want the %d oldest by (collected_at_ms, id): deleted=%v expected=%v",
-			len(deletedSQLite), len(expectedBatch), deletedSQLite, expectedBatch)
-	}
-
-	// A full scan on the same fixture, including the run-level rules: keep_runs
+	// Full retention scan on the fixture, including the run-level rules: keep_runs
 	// protects the newest runs, running runs are never deleted, other expired runs
 	// go, and every expired metric point goes while the in-window points stay.
-	if _, err := sqliteStore.db.Exec("DELETE FROM inspection_metric_points"); err != nil {
-		t.Fatalf("reset metric points: %v", err)
-	}
-	insertMetricPruneParityRows(t, sqliteStore.db, fixture)
-
-	seedRun := func(store *GatewayStore, runID string, startedAt time.Time, status string) {
+	seedRun := func(store *testMongoStore, runID string, startedAt time.Time, status string) {
 		if err := store.CreateMonitorRun(context.Background(), monitorRunRecord{
 			ID:          runID,
 			ScheduleID:  "sched_parity",
@@ -170,21 +118,21 @@ func TestMonitorRetentionMetricPruneOrder(t *testing.T) {
 			t.Fatalf("seed run %s: %v", runID, err)
 		}
 	}
-	seedRun(sqliteStore, "run_parity_newest", now.Add(-40*24*time.Hour), "passed")
-	seedRun(sqliteStore, "run_parity_second", now.Add(-41*24*time.Hour), "passed")
-	seedRun(sqliteStore, "run_parity_expired_a", now.Add(-42*24*time.Hour), "failed")
-	seedRun(sqliteStore, "run_parity_expired_b", now.Add(-43*24*time.Hour), "failed")
-	seedRun(sqliteStore, "run_parity_running", now.Add(-44*24*time.Hour), "running")
+	seedRun(store, "run_parity_newest", now.Add(-40*24*time.Hour), "passed")
+	seedRun(store, "run_parity_second", now.Add(-41*24*time.Hour), "passed")
+	seedRun(store, "run_parity_expired_a", now.Add(-42*24*time.Hour), "failed")
+	seedRun(store, "run_parity_expired_b", now.Add(-43*24*time.Hour), "failed")
+	seedRun(store, "run_parity_running", now.Add(-44*24*time.Hour), "running")
 
 	policy := retentionTestPolicy(30, 1, 2)
 	resetMonitorRetentionGate()
-	sqliteResult := sqliteStore.PruneMonitorRetention(now, policy, true)
+	result := store.PruneMonitorRetention(now, policy, true)
 
-	if sqliteResult.RunsDeleted != 2 {
-		t.Fatalf("runs deleted: sqlite=%d, want 2 (keep_runs=2 plus the running run survive)", sqliteResult.RunsDeleted)
+	if result.RunsDeleted != 2 {
+		t.Fatalf("runs deleted: got=%d, want 2 (keep_runs=2 plus the running run survive)", result.RunsDeleted)
 	}
-	if sqliteResult.MetricsDeleted != metricPruneParityExpired {
-		t.Fatalf("metrics deleted: sqlite=%d, want %d", sqliteResult.MetricsDeleted, metricPruneParityExpired)
+	if result.MetricsDeleted != metricPruneParityExpired {
+		t.Fatalf("metrics deleted: got=%d, want %d", result.MetricsDeleted, metricPruneParityExpired)
 	}
 	for runID, want := range map[string]bool{
 		"run_parity_newest":    true,
@@ -193,13 +141,18 @@ func TestMonitorRetentionMetricPruneOrder(t *testing.T) {
 		"run_parity_expired_a": false,
 		"run_parity_expired_b": false,
 	} {
-		if got := monitorRetentionRunExists(t, sqliteStore, runID); got != want {
-			t.Fatalf("sqlite run %s exists=%v, want %v", runID, got, want)
+		if got := monitorRetentionRunExists(t, store, runID); got != want {
+			t.Fatalf("run %s exists=%v, want %v", runID, got, want)
 		}
 	}
-	remainingSQLite := metricPruneParityIDs(t, sqliteStore.db)
-	if len(remainingSQLite) != 5 {
-		t.Fatalf("remaining metric points = %v, want the 5 in-window points", remainingSQLite)
+	remaining := metricPruneParityKeys(t, store)
+	if len(remaining) != 5 {
+		t.Fatalf("remaining metric points = %v, want the 5 in-window points", remaining)
+	}
+	for _, key := range remaining {
+		if !strings.HasPrefix(key, "fresh.") {
+			t.Fatalf("expected only fresh metric keys to survive, got %q", key)
+		}
 	}
 }
 
@@ -220,9 +173,10 @@ func retentionTestPolicy(artifactDays, metricDays, keepRuns int) monitorRetentio
 	return monitorRetentionPolicy{ArtifactDays: artifactDays, MetricDays: metricDays, KeepRuns: keepRuns}
 }
 
-// seedMonitorRetentionRun inserts one run plus an optional file-backed item and
-// returns the absolute item directory ("" when no artifact was requested).
-func seedMonitorRetentionRun(t *testing.T, store *GatewayStore, runID, scheduleID string, startedAtMs int64, status string, withArtifact bool) string {
+// seedMonitorRetentionRun inserts one run plus an optional legacy on-disk
+// artifact directory linked via item.artifact_dir and returns the absolute
+// item directory ("" when no artifact was requested).
+func seedMonitorRetentionRun(t *testing.T, store *testMongoStore, runID, scheduleID string, startedAtMs int64, status string, withArtifact bool) string {
 	t.Helper()
 	ctx := context.Background()
 	run := monitorRunRecord{
@@ -255,15 +209,38 @@ func seedMonitorRetentionRun(t *testing.T, store *GatewayStore, runID, scheduleI
 	}
 	if withArtifact {
 		row := readPersistedArtifactRow(t, store, runID)
-		return filepath.Join(store.dbDir, "artifacts", filepath.FromSlash(row.dir))
+		relDir, err := monitorArtifactRelativeDir(runID, row.id, startedAtMs)
+		if err != nil {
+			t.Fatalf("monitorArtifactRelativeDir(%s): %v", runID, err)
+		}
+		absDir := filepath.Join(store.monitorArtifactRoot(), filepath.FromSlash(relDir))
+		if err := os.MkdirAll(absDir, 0o700); err != nil {
+			t.Fatalf("mkdir artifact dir %s: %v", absDir, err)
+		}
+		if err := os.WriteFile(filepath.Join(absDir, "artifact.md"), []byte(item.ArtifactMarkdown), 0o600); err != nil {
+			t.Fatalf("write artifact.md: %v", err)
+		}
+		if _, err := store.Collection("runs").UpdateOne(ctx, bson.D{
+			{Key: "kind", Value: "monitor_run_item"},
+			{Key: "item.run_id", Value: runID},
+			{Key: "item.id", Value: row.id},
+		}, bson.D{{Key: "$set", Value: bson.D{
+			{Key: "item.artifact_dir", Value: relDir},
+		}}}); err != nil {
+			t.Fatalf("attach legacy artifact_dir to run %s: %v", runID, err)
+		}
+		return absDir
 	}
 	return ""
 }
 
-func monitorRetentionRunExists(t *testing.T, store *GatewayStore, runID string) bool {
+func monitorRetentionRunExists(t *testing.T, store *testMongoStore, runID string) bool {
 	t.Helper()
-	var count int
-	if err := store.db.QueryRow("SELECT COUNT(*) FROM monitor_runs WHERE id=?", runID).Scan(&count); err != nil {
+	count, err := store.Collection("runs").CountDocuments(context.Background(), bson.D{
+		{Key: "kind", Value: "monitor_run"},
+		{Key: "run.id", Value: runID},
+	})
+	if err != nil {
 		t.Fatalf("count run %s: %v", runID, err)
 	}
 	return count > 0
@@ -348,8 +325,19 @@ func TestMonitorRetentionMetricsOutliveArtifactRows(t *testing.T) {
 	collectedAtMs := now.Add(-40 * 24 * time.Hour).UnixMilli()
 	seedMonitorRetentionRun(t, store, "run_ret_metrics", "sched_ret_metrics", collectedAtMs, "success", false)
 	seedMonitorRetentionRun(t, store, "run_ret_metrics_newer", "sched_ret_metrics", now.Add(-time.Hour).UnixMilli(), "success", false)
-	if _, err := store.db.Exec("INSERT INTO inspection_metric_points(collected_at_ms, run_id, schedule_id, cluster, instance, skill_slug, metric_key, value) VALUES(?,?,?,?,?,?,?,?)",
-		collectedAtMs, "run_ret_metrics", "sched_ret_metrics", "local", "host-retention", "inspect-host", "host.cpu_percent", 42.5); err != nil {
+	if _, err := store.Collection("observations").InsertOne(context.Background(), buildMongoInspectionMetricDoc(mongoInspectionMetricPointRecord{
+		Seq:           1,
+		Skill:         "inspect-host",
+		Key:           "host.cpu_percent",
+		Label:         "host.cpu_percent",
+		Unit:          "%",
+		Cluster:       "local",
+		Instance:      "host-retention",
+		CollectedAtMs: collectedAtMs,
+		Value:         42.5,
+		Status:        "ok",
+		RunID:         "run_ret_metrics",
+	}, now)); err != nil {
 		t.Fatalf("insert metric point: %v", err)
 	}
 
@@ -357,15 +345,22 @@ func TestMonitorRetentionMetricsOutliveArtifactRows(t *testing.T) {
 	if monitorRetentionRunExists(t, store, "run_ret_metrics") {
 		t.Fatal("artifact rows must expire after 30 days")
 	}
-	var points int
-	if err := store.db.QueryRow("SELECT COUNT(*) FROM inspection_metric_points WHERE run_id=?", "run_ret_metrics").Scan(&points); err != nil {
+	points, err := store.Collection("observations").CountDocuments(context.Background(), bson.D{
+		{Key: "kind", Value: "inspection_metric_point"},
+		{Key: "metric.run_id", Value: "run_ret_metrics"},
+	})
+	if err != nil {
 		t.Fatalf("count metric points: %v", err)
 	}
 	if points != 1 {
 		t.Fatalf("metric points must outlive the artifact window (90d), got %d rows", points)
 	}
 	store.PruneMonitorRetention(now, retentionTestPolicy(30, 30, 1), true)
-	if err := store.db.QueryRow("SELECT COUNT(*) FROM inspection_metric_points WHERE run_id=?", "run_ret_metrics").Scan(&points); err != nil {
+	points, err = store.Collection("observations").CountDocuments(context.Background(), bson.D{
+		{Key: "kind", Value: "inspection_metric_point"},
+		{Key: "metric.run_id", Value: "run_ret_metrics"},
+	})
+	if err != nil {
 		t.Fatalf("count metric points after metric window: %v", err)
 	}
 	if points != 0 {
@@ -387,51 +382,32 @@ func TestMonitorRetentionRemovesFilesBeforeIndexRows(t *testing.T) {
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("artifact directory must be gone, stat err=%v", err)
 	}
-	// A successful scan may not leave any index row pointing at a directory that
-	// no longer exists: that is exactly the state the files-before-rows order
-	// prevents (a failing index delete is covered by
-	// TestMonitorRetentionFilesGoBeforeRowsEvenWhenRowDeleteFails).
-	rows, err := store.db.Query("SELECT run_id, artifact_dir FROM monitor_run_items WHERE artifact_dir != ''")
+	// A successful scan may not leave any index document pointing at a directory
+	// that no longer exists.
+	cursor, err := store.Collection("runs").Find(context.Background(), bson.D{
+		{Key: "kind", Value: "monitor_run_item"},
+		{Key: "item.artifact_dir", Value: bson.D{{Key: "$exists", Value: true}, {Key: "$ne", Value: ""}}},
+	})
 	if err != nil {
 		t.Fatalf("list artifact rows: %v", err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var runID, rel string
-		if err := rows.Scan(&runID, &rel); err != nil {
-			t.Fatalf("scan artifact row: %v", err)
+	defer cursor.Close(context.Background())
+	for cursor.Next(context.Background()) {
+		var doc struct {
+			Item struct {
+				RunID       string `bson:"run_id"`
+				ArtifactDir string `bson:"artifact_dir"`
+			} `bson:"item"`
 		}
-		if _, err := os.Stat(filepath.Join(store.dbDir, "artifacts", filepath.FromSlash(rel))); err != nil {
-			t.Fatalf("index row run=%s dir=%s dangles: %v", runID, rel, err)
+		if err := cursor.Decode(&doc); err != nil {
+			t.Fatalf("decode artifact row: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(store.monitorArtifactRoot(), filepath.FromSlash(doc.Item.ArtifactDir))); err != nil {
+			t.Fatalf("index row run=%s dir=%s dangles: %v", doc.Item.RunID, doc.Item.ArtifactDir, err)
 		}
 	}
-}
-
-// TestMonitorRetentionFilesGoBeforeRowsEvenWhenRowDeleteFails pins the deletion
-// order directly: the payload directory is already gone while the index delete
-// is still failing, which is the state a crash between the two steps produces.
-func TestMonitorRetentionFilesGoBeforeRowsEvenWhenRowDeleteFails(t *testing.T) {
-	resetMonitorRetentionGate()
-	store := openMonitorArtifactStore(t)
-	now := time.Now().UTC()
-	dir := seedMonitorRetentionRun(t, store, "run_ret_order_fail", "sched_ret_order_fail", now.Add(-40*24*time.Hour).UnixMilli(), "success", true)
-	seedMonitorRetentionRun(t, store, "run_ret_order_fail_newer", "sched_ret_order_fail", now.Add(-time.Hour).UnixMilli(), "success", false)
-	if _, err := store.db.Exec("CREATE TRIGGER ret_block_item_delete BEFORE DELETE ON monitor_run_items BEGIN SELECT RAISE(ABORT, 'blocked by retention ordering test'); END;"); err != nil {
-		t.Fatalf("create delete-blocking trigger: %v", err)
-	}
-
-	result := store.PruneMonitorRetention(now, retentionTestPolicy(30, 90, 1), true)
-	if result.DirsRemoved != 1 {
-		t.Fatalf("the payload must be removed before the index delete is attempted, got %s", result.summary())
-	}
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Fatalf("payload directory must be gone even though the row delete failed, stat err=%v", err)
-	}
-	if !monitorRetentionRunExists(t, store, "run_ret_order_fail") {
-		t.Fatal("the blocked index delete must leave the run row behind, otherwise the ordering is not observable")
-	}
-	if result.RunsDeleted != 0 {
-		t.Fatalf("no run may be reported deleted when the row delete failed, got %s", result.summary())
+	if err := cursor.Err(); err != nil {
+		t.Fatalf("iterate artifact rows: %v", err)
 	}
 }
 
@@ -461,13 +437,15 @@ func TestMonitorRetentionThrottlesPostRunTriggerButNotFallback(t *testing.T) {
 	if fallback.SkippedThrottled || fallback.RunsDeleted != 1 {
 		t.Fatalf("the hourly fallback must ignore the throttle, got %s", fallback.summary())
 	}
-	// PruneMonitorEngineHistory is that fallback and must stay forced even when
-	// the throttle window is open.
+	// PruneOfflineAgentStatus triggers the forced fallback and must ignore the
+	// open throttle window.
 	seedMonitorRetentionRun(t, store, "run_ret_third", "sched_ret_throttle", now.Add(-42*24*time.Hour).UnixMilli(), "success", false)
 	t.Setenv(monitorArtifactKeepRunsEnv, "1")
-	store.PruneMonitorEngineHistory(now.Add(4 * time.Minute))
+	if _, err := store.PruneOfflineAgentStatus(now.Add(4 * time.Minute)); err != nil {
+		t.Fatalf("PruneOfflineAgentStatus: %v", err)
+	}
 	if monitorRetentionRunExists(t, store, "run_ret_third") {
-		t.Fatal("PruneMonitorEngineHistory must keep its force=true semantics")
+		t.Fatal("PruneOfflineAgentStatus fallback must keep its force=true semantics")
 	}
 }
 

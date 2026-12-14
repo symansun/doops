@@ -1,19 +1,15 @@
 package server
 
 import (
-	"database/sql"
+	"context"
 	"reflect"
 	"testing"
 )
 
-// assetCoverageOrderFixture is the shared dual-engine fixture for the baseline
-// ordering proof. It is written the way the freeze path writes: id is the
-// operator-chosen baseline identifier and frozen_at comes from formatTime, so
-// the values are RFC3339Nano text. The six rows exercise every part of
-// assetCoveragePlatformBaselinesSQL: a later month must come first, two freezes
-// in the same second compare by their fractional part (RFC3339Nano trims trailing
-// zeros, so ".5Z" and ".25Z" have different widths), and two baselines frozen at
-// exactly the same instant can only be separated by the id tie-break.
+// assetCoverageOrderFixture exercises baseline ordering: a later month must
+// come first, two freezes in the same second compare by their fractional part
+// (RFC3339Nano trims trailing zeros, so ".5Z" and ".25Z" have different widths),
+// and two baselines frozen at the exact same instant are separated by id descending.
 var assetCoverageOrderFixture = []struct {
 	id       string
 	frozenAt string
@@ -26,28 +22,25 @@ var assetCoverageOrderFixture = []struct {
 	{"BL-2026-Q4b", "2026-03-01T00:00:00Z"},
 }
 
-// assetCoverageOrderWant is the newest-freeze-first order both engines must
-// return: the March tie broken by id descending, then February, then the two
-// January freezes by fractional part, then December.
 var assetCoverageOrderWant = []string{"BL-2026-Q4b", "BL-2026-Q4a", "BL-2026-Q3", "BL-2026-Q2", "BL-2026-Q1", "BL-2026-Q0"}
 
-// TestAssetCoverageBaselineOrderAcrossEngines runs assetCoveragePlatformBaselinesSQL
-// -- the statement the coverage handler itself executes -- against SQLite and a
-// disposable MySQL 8.4 database holding the same rows. It asserts that the id
-// sequences are identical, that the full coverage report lists the baselines in
-// that same order, and that the default baseline a caller gets when it names no
-// baseline_id is the first row of that order, so "newest freeze wins" cannot
-// drift with the storage engine.
-func TestAssetCoverageBaselineOrderAcrossEngines(t *testing.T) {
-	// SQLite side: the production store, the production migrations and the real
-	// HTTP handler.
+func TestAssetCoverageBaselineOrder(t *testing.T) {
 	f := newCoverageFixture(t)
+	ctx := context.Background()
 	for _, row := range assetCoverageOrderFixture {
-		f.exec(t, "INSERT INTO asset_coverage_baselines(id,frozen_at,frozen_by,snapshot) VALUES(?,?,?,?)", row.id, row.frozenAt, "qa", "[]")
-	}
-	sqliteIDs := gatewayCoverageBaselineIDs(t, f.store.db, assetCoveragePlatformBaselinesSQL)
-	if !reflect.DeepEqual(sqliteIDs, assetCoverageOrderWant) {
-		t.Fatalf("SQLite returned baseline order %v, want %v", sqliteIDs, assetCoverageOrderWant)
+		if _, err := f.store.Collection("assets").InsertOne(ctx, mongoCoverageBaselineDoc{
+			ID:        "asset_coverage_baseline:" + row.id,
+			Kind:      "asset_coverage_baseline",
+			UpdatedAt: row.frozenAt,
+			Baseline: mongoCoverageBaselineRecord{
+				ID:       row.id,
+				FrozenAt: row.frozenAt,
+				FrozenBy: "qa",
+				Snapshot: "[]",
+			},
+		}); err != nil {
+			t.Fatalf("seed baseline %s: %v", row.id, err)
+		}
 	}
 	report := coverageDecoded(t, coverageHTTP(t, f, f.admin, "GET", "", "", 200))
 	reportIDs := make([]string, 0, len(report.Baselines))
@@ -55,33 +48,10 @@ func TestAssetCoverageBaselineOrderAcrossEngines(t *testing.T) {
 		reportIDs = append(reportIDs, baseline.ID)
 	}
 	if !reflect.DeepEqual(reportIDs, assetCoverageOrderWant) {
-		t.Fatalf("SQLite coverage report listed baselines %v, want %v", reportIDs, assetCoverageOrderWant)
+		t.Fatalf("coverage report listed baselines %v, want %v", reportIDs, assetCoverageOrderWant)
 	}
 	summary := coverageDecoded(t, coverageHTTP(t, f, f.admin, "GET", "?summary=1", "", 200))
 	if summary.Baseline == nil || summary.Baseline.ID != assetCoverageOrderWant[0] {
-		t.Fatalf("SQLite default baseline = %v, want %s", summary.Baseline, assetCoverageOrderWant[0])
+		t.Fatalf("default baseline = %v, want %s", summary.Baseline, assetCoverageOrderWant[0])
 	}
-}
-
-// gatewayCoverageBaselineIDs runs one baseline query and returns the id column in
-// row order, so a comparison sees the engine's answer instead of a re-sort.
-func gatewayCoverageBaselineIDs(t *testing.T, db *sql.DB, query string) []string {
-	t.Helper()
-	rows, err := db.Query(query)
-	if err != nil {
-		t.Fatalf("query baselines: %v", err)
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id, frozenAt string
-		if err := rows.Scan(&id, &frozenAt); err != nil {
-			t.Fatalf("scan baseline: %v", err)
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("iterate baselines: %v", err)
-	}
-	return ids
 }

@@ -302,10 +302,7 @@ func TestInternalToolCallWaitIsBoundedByCallerContext(t *testing.T) {
 
 func TestGatewayHubReconnectGraceNormalization(t *testing.T) {
 	hubWith := func(opts GatewayHubOptions) *GatewayHub {
-		store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-		if err != nil {
-			t.Fatal(err)
-		}
+		store := openTestGatewayStore(t)
 		t.Cleanup(func() { _ = store.Close() })
 		return NewGatewayHub(store, opts)
 	}
@@ -334,10 +331,7 @@ func TestGatewayHubReconnectGraceNormalization(t *testing.T) {
 }
 
 func TestGatewayToolReconnectGraceExemptsLivenessProbes(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	service := NewGatewayHub(store, GatewayHubOptions{TargetReconnectGrace: 10 * time.Second}).client
 	for tool, want := range map[string]time.Duration{

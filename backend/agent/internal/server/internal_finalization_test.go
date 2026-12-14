@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestInternalFinalizationRetriesWithoutBlockingSameSession(t *testing.T) {
@@ -34,16 +36,17 @@ func TestInternalFinalizationRetriesWithoutBlockingSameSession(t *testing.T) {
 	if err := service.beginExecution(agent, parent, parentAudit); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.db.Exec(`CREATE TRIGGER fail_child_finalization
-		BEFORE UPDATE OF status ON audit_events
-		WHEN OLD.session = 'child' AND OLD.status = 'executing'
-		BEGIN SELECT RAISE(FAIL, 'synthetic child audit failure'); END`); err != nil {
-		t.Fatal(err)
-	}
+	setTestMongoCollectionValidator(t, f.store, "audit_events", bson.D{
+		{Key: "$nor", Value: bson.A{
+			bson.D{
+				{Key: "kind", Value: "audit_event"},
+				{Key: "audit.session", Value: "child"},
+				{Key: "status", Value: bson.D{{Key: "$nin", Value: bson.A{"running", "executing"}}}},
+			},
+		}},
+	})
 	t.Cleanup(func() {
-		if _, err := f.store.db.Exec("DROP TRIGGER IF EXISTS fail_child_finalization"); err != nil {
-			t.Error(err)
-		}
+		clearTestMongoCollectionValidator(t, f.store, "audit_events")
 		requireEventually(t, 3*time.Second, func() bool {
 			return len(service.listActiveOperations()) == 0
 		})
@@ -80,9 +83,7 @@ func TestInternalFinalizationRetriesWithoutBlockingSameSession(t *testing.T) {
 	if events, err := service.unresolvedExecutions("dev", "local"); err != nil || len(events) != 0 {
 		t.Fatalf("pending terminal evidence became unknown: %#v, %v", events, err)
 	}
-	if _, err := f.store.db.Exec("DROP TRIGGER fail_child_finalization"); err != nil {
-		t.Fatal(err)
-	}
+	clearTestMongoCollectionValidator(t, f.store, "audit_events")
 	requireEventually(t, 3*time.Second, func() bool { return len(service.listActiveOperations()) == 0 })
 	events, err := f.store.ListAuditFiltered(AuditFilter{Session: "child"})
 	if err != nil || len(events) != 2 {
@@ -101,14 +102,17 @@ func TestInternalFinalizationRetriesWithoutBlockingSameSession(t *testing.T) {
 func TestReadOnlyFinalizationRetriesOriginalTerminalEvidence(t *testing.T) {
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
 	remote := f.agent(t, "read-finalization")
-	if _, err := f.store.db.Exec(`CREATE TRIGGER fail_read_completion
-		BEFORE UPDATE ON audit_events
-		WHEN OLD.session = 'read-finalization'
-		BEGIN SELECT RAISE(FAIL, 'synthetic audit outage'); END`); err != nil {
-		t.Fatal(err)
-	}
+	setTestMongoCollectionValidator(t, f.store, "audit_events", bson.D{
+		{Key: "$nor", Value: bson.A{
+			bson.D{
+				{Key: "kind", Value: "audit_event"},
+				{Key: "audit.session", Value: "read-finalization"},
+				{Key: "status", Value: bson.D{{Key: "$ne", Value: "running"}}},
+			},
+		}},
+	})
 	t.Cleanup(func() {
-		_, _ = f.store.db.Exec("DROP TRIGGER IF EXISTS fail_read_completion")
+		clearTestMongoCollectionValidator(t, f.store, "audit_events")
 		requireEventually(t, 4*time.Second, func() bool { return len(f.hub.client.listActiveOperations()) == 0 })
 	})
 	client := f.client(t, f.admin)
@@ -125,9 +129,7 @@ func TestReadOnlyFinalizationRetriesOriginalTerminalEvidence(t *testing.T) {
 	lifecycleSend(t, client, 3, "doops_shell", "independent", map[string]interface{}{"command": "true"})
 	remote.complete(t, remote.call(t, "doops_shell", "independent"), "")
 	lifecycleResponse(t, client, 3, "")
-	if _, err := f.store.db.Exec("DROP TRIGGER fail_read_completion"); err != nil {
-		t.Fatal(err)
-	}
+	clearTestMongoCollectionValidator(t, f.store, "audit_events")
 	requireEventually(t, 4*time.Second, func() bool { return len(f.hub.client.listActiveOperations()) == 0 })
 	if got := executionAuditTestEvent(t, f.store, op.AuditID); got.Status != "success" ||
 		got.Error != "" || got.EndedAt.IsZero() {
@@ -189,14 +191,17 @@ func TestInternalToolCallDeadlineAuditUsesStableTimeoutCategory(t *testing.T) {
 
 func TestRejectedAdmissionRetriesAuditWithoutBlockingNewWork(t *testing.T) {
 	f := newExecutionLifecycleFixture(t, GatewayHubOptions{})
-	if _, err := f.store.db.Exec(`CREATE TRIGGER fail_offline_completion
-		BEFORE UPDATE ON audit_events
-		WHEN OLD.session = 'admission-rejected' AND NEW.status = 'offline'
-		BEGIN SELECT RAISE(FAIL, 'synthetic admission audit outage'); END`); err != nil {
-		t.Fatal(err)
-	}
+	setTestMongoCollectionValidator(t, f.store, "audit_events", bson.D{
+		{Key: "$nor", Value: bson.A{
+			bson.D{
+				{Key: "kind", Value: "audit_event"},
+				{Key: "audit.session", Value: "admission-rejected"},
+				{Key: "status", Value: "offline"},
+			},
+		}},
+	})
 	t.Cleanup(func() {
-		_, _ = f.store.db.Exec("DROP TRIGGER IF EXISTS fail_offline_completion")
+		clearTestMongoCollectionValidator(t, f.store, "audit_events")
 		requireEventually(t, 4*time.Second, func() bool { return len(f.hub.client.listActiveOperations()) == 0 })
 	})
 	client := f.client(t, f.admin)
@@ -211,9 +216,7 @@ func TestRejectedAdmissionRetriesAuditWithoutBlockingNewWork(t *testing.T) {
 	lifecycleSend(t, client, 3, "doops_shell", "admission-rejected", map[string]interface{}{"command": "true"})
 	remote.complete(t, remote.call(t, "doops_shell", "admission-rejected"), "")
 	lifecycleResponse(t, client, 3, "")
-	if _, err := f.store.db.Exec("DROP TRIGGER fail_offline_completion"); err != nil {
-		t.Fatal(err)
-	}
+	clearTestMongoCollectionValidator(t, f.store, "audit_events")
 	requireEventually(t, 4*time.Second, func() bool { return len(f.hub.client.listActiveOperations()) == 0 })
 	if got := executionAuditTestEvent(t, f.store, op.AuditID); got.Status != "offline" ||
 		got.Error != "target offline: dev/local" || got.EndedAt.IsZero() {

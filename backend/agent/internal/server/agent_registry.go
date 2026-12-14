@@ -103,8 +103,6 @@ type targetPersistence interface {
 	FinishAudit(int64, AuditFinish) error
 }
 
-var _ targetPersistence = (*GatewayStore)(nil)
-
 func NewAgentRegistry(store targetPersistence) (*AgentRegistry, error) {
 	if store == nil {
 		return nil, fmt.Errorf("gateway store is required")

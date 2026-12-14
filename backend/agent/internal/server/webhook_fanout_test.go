@@ -2,17 +2,13 @@ package server
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 )
 
 func TestWebhookFanoutScopeAndSecretRotation(t *testing.T) {
 	t.Setenv(secretKeyEnv, "test-webhook-fanout-key")
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	ctx := context.Background()
 	ep1, oldSecret, err := store.CreateWebhookEndpoint(ctx, WebhookCreateInput{

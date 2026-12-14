@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,17 +16,11 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	_ "modernc.org/sqlite"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestAuthLoginAuditSuccessFailureDisabledRateLimitAndRedaction(t *testing.T) {
-	t.Setenv("DOOPS_AUDIT_STORAGE", "file")
-	rootDir := t.TempDir()
-	dbPath := filepath.Join(rootDir, "gateway.db")
-	store, err := OpenGatewayStore(dbPath)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	t.Cleanup(func() { store.Close() })
 
 	secret := []byte("synthetic-console-forward-secret-audit-1")
@@ -173,32 +166,10 @@ func TestAuthLoginAuditSuccessFailureDisabledRateLimitAndRedaction(t *testing.T)
 			sawSuccess, sawWrong, sawDisabled, sawRateLimited)
 	}
 
-	// Verify File-First JSONL audit documents also never contain passwords or token plaintext.
-	recordsDir := filepath.Join(rootDir, "audit", "records")
-	entries, err := os.ReadDir(recordsDir)
-	if err != nil || len(entries) == 0 {
-		t.Fatalf("expected File-First audit record files in %s, err=%v", recordsDir, err)
-	}
-	for _, entry := range entries {
-		rawFile, err := os.ReadFile(filepath.Join(recordsDir, entry.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		text := string(rawFile)
-		for _, secretCanary := range []string{activePassword, wrongPassword, disabledPassword, loginResp.Token} {
-			if strings.Contains(text, secretCanary) {
-				t.Fatalf("secret canary leaked in audit file %s", entry.Name())
-			}
-		}
-		if !strings.Contains(text, `"action":"auth:login"`) || !strings.Contains(text, `"client_ip":"`+cleanBrowserIP+`"`) {
-			t.Fatalf("expected auth:login with client_ip in %s, got:\n%s", entry.Name(), text)
-		}
-	}
-
 	// 4. Fail-closed: if audit_events INSERT fails, login returns 503 and revokes the issued token.
-	if _, err := store.db.Exec(`CREATE TRIGGER deny_audit_insert BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'audit_disk_full'); END;`); err != nil {
-		t.Fatalf("create trigger: %v", err)
-	}
+	setTestMongoCollectionValidator(t, store, "audit_events", bson.D{
+		{Key: "kind", Value: bson.D{{Key: "$ne", Value: "audit_event"}}},
+	})
 	resp, body = doLogin("alice", activePassword, "fail-closed-token", cleanBrowserIP, "DoOps-Web/2.0")
 	if resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "audit_unavailable") {
 		t.Fatalf("fail-closed login = %d %s", resp.StatusCode, body)
@@ -263,10 +234,7 @@ func TestRequestClientIPAntiSpoofingAndSanitization(t *testing.T) {
 }
 
 func TestAuditContextPropagationAcrossOperationsAndTokenLastUsed(t *testing.T) {
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	t.Cleanup(func() { store.Close() })
 
 	secret := []byte("synthetic-console-secret-ops")
@@ -508,28 +476,31 @@ func TestAuditContextPropagationAcrossOperationsAndTokenLastUsed(t *testing.T) {
 	base := time.Date(2026, 12, 3, 15, 0, 0, 0, time.UTC)
 	store.TouchTokenUsage(opsTok.ID, "198.51.100.1", base)
 	store.TouchTokenUsage(opsTok.ID, "198.51.100.1", base.Add(10*time.Second))
-	var dbLastAt, dbLastIP string
-	if err := store.db.QueryRow(`SELECT last_used_at, last_used_ip FROM tokens WHERE id = ?`, opsTok.ID).Scan(&dbLastAt, &dbLastIP); err != nil {
+	var tokDoc mongoUserAggregateDoc
+	if err := store.Collection("users").FindOne(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "token"}, {Key: "token.id", Value: opsTok.ID}},
+	).Decode(&tokDoc); err != nil {
 		t.Fatal(err)
 	}
-	if dbLastAt != formatTime(base) || dbLastIP != "198.51.100.1" {
-		t.Fatalf("expected throttled same-IP timestamp %s, got at=%s ip=%s", formatTime(base), dbLastAt, dbLastIP)
+	if tokDoc.Token.LastUsedAt != formatTime(base) || tokDoc.Token.LastUsedIP != "198.51.100.1" {
+		t.Fatalf("expected throttled same-IP timestamp %s, got at=%s ip=%s", formatTime(base), tokDoc.Token.LastUsedAt, tokDoc.Token.LastUsedIP)
 	}
 	store.TouchTokenUsage(opsTok.ID, "198.51.100.2", base.Add(10*time.Second))
-	if err := store.db.QueryRow(`SELECT last_used_at, last_used_ip FROM tokens WHERE id = ?`, opsTok.ID).Scan(&dbLastAt, &dbLastIP); err != nil {
+	tokDoc = mongoUserAggregateDoc{}
+	if err := store.Collection("users").FindOne(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "token"}, {Key: "token.id", Value: opsTok.ID}},
+	).Decode(&tokDoc); err != nil {
 		t.Fatal(err)
 	}
-	if dbLastAt != formatTime(base.Add(10*time.Second)) || dbLastIP != "198.51.100.2" {
-		t.Fatalf("expected immediate flush on IP change, got at=%s ip=%s", dbLastAt, dbLastIP)
+	if tokDoc.Token.LastUsedAt != formatTime(base.Add(10*time.Second)) || tokDoc.Token.LastUsedIP != "198.51.100.2" {
+		t.Fatalf("expected immediate flush on IP change, got at=%s ip=%s", tokDoc.Token.LastUsedAt, tokDoc.Token.LastUsedIP)
 	}
 }
 
-func TestAuditQueryFiltersDBAndFileFirstAndIsolation(t *testing.T) {
-	t.Setenv("DOOPS_AUDIT_STORAGE", "file")
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+func TestAuditQueryFiltersAndIsolation(t *testing.T) {
+	store := openTestGatewayStore(t)
 	t.Cleanup(func() { store.Close() })
 
 	hub := NewGatewayHub(store, GatewayHubOptions{})
@@ -638,142 +609,45 @@ func TestAuditQueryFiltersDBAndFileFirstAndIsolation(t *testing.T) {
 
 	verifyFilters("db-hot")
 
-	// Purge rows from DB so queries must be served from File-First JSONL records.
 	deleted, err := store.DeleteAuditBefore(time.Now().UTC().Add(-24 * time.Hour))
 	if err != nil || deleted != 2 {
 		t.Fatalf("DeleteAuditBefore = %d, err=%v", deleted, err)
 	}
-	verifyFilters("file-first-fallback")
 }
 
-func TestLegacySQLiteAuditAndTokenSchemaMigration(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "legacy-gateway.db")
-	rawDB, err := sql.Open("sqlite", dbPath)
-	if err != nil {
-		t.Fatalf("open raw sqlite: %v", err)
-	}
-	legacyDDL := `
-	CREATE TABLE users (
-		id TEXT PRIMARY KEY,
-		name TEXT NOT NULL UNIQUE,
-		password_hash TEXT NOT NULL DEFAULT '',
-		disabled INTEGER NOT NULL DEFAULT 0,
-		created_at TEXT NOT NULL
-	);
-	CREATE TABLE tokens (
-		id TEXT PRIMARY KEY,
-		kind TEXT NOT NULL,
-		user_id TEXT,
-		name TEXT NOT NULL,
-		prefix TEXT NOT NULL,
-		hash TEXT NOT NULL,
-		cluster TEXT NOT NULL DEFAULT '',
-		instance TEXT NOT NULL DEFAULT '',
-		expires_at TEXT NOT NULL DEFAULT '',
-		revoked_at TEXT NOT NULL DEFAULT '',
-		created_at TEXT NOT NULL,
-		issued_via TEXT NOT NULL DEFAULT ''
-	);
-	CREATE TABLE audit_events (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		user_id TEXT NOT NULL DEFAULT '',
-		token_id TEXT NOT NULL DEFAULT '',
-		cluster TEXT NOT NULL DEFAULT '',
-		instance TEXT NOT NULL DEFAULT '',
-		credential_id TEXT NOT NULL DEFAULT '',
-		credential_version_id TEXT NOT NULL DEFAULT '',
-		credential_grant_id TEXT NOT NULL DEFAULT '',
-		scope_json TEXT NOT NULL DEFAULT '',
-		resource_version TEXT NOT NULL DEFAULT '',
-		digest TEXT NOT NULL DEFAULT '',
-		correlation_id TEXT NOT NULL DEFAULT '',
-		action TEXT NOT NULL DEFAULT '',
-		session TEXT NOT NULL DEFAULT '',
-		command_summary TEXT NOT NULL DEFAULT '',
-		status TEXT NOT NULL DEFAULT '',
-		error TEXT NOT NULL DEFAULT '',
-		tail TEXT NOT NULL DEFAULT '',
-		bytes_in INTEGER NOT NULL DEFAULT 0,
-		bytes_out INTEGER NOT NULL DEFAULT 0,
-		model TEXT NOT NULL DEFAULT '',
-		input_tokens INTEGER NOT NULL DEFAULT 0,
-		output_tokens INTEGER NOT NULL DEFAULT 0,
-		total_tokens INTEGER NOT NULL DEFAULT 0,
-		started_at_ms INTEGER NOT NULL DEFAULT 0,
-		started_at TEXT NOT NULL,
-		ended_at TEXT NOT NULL DEFAULT ''
-	);
-	INSERT INTO users (id, name, password_hash, disabled, created_at)
-	VALUES ('usr_legacy1', 'legacy-admin', '', 0, '2026-10-01T00:00:00Z');
-	INSERT INTO tokens (id, kind, user_id, name, prefix, hash, created_at)
-	VALUES ('tok_legacy1', 'user', 'usr_legacy1', 'legacy-tok', 'dgw_user', 'hash', '2026-10-01T00:00:00Z');
-	INSERT INTO audit_events (user_id, token_id, action, status, command_summary, started_at_ms, started_at)
-	VALUES ('usr_legacy1', 'tok_legacy1', 'exec', 'success', 'uptime', 1759276800000, '2026-10-01T00:00:00Z');
-	`
-	if _, err := rawDB.Exec(legacyDDL); err != nil {
-		rawDB.Close()
-		t.Fatalf("seed legacy sqlite: %v", err)
-	}
-	rawDB.Close()
-
-	store, err := OpenGatewayStore(dbPath)
-	if err != nil {
-		t.Fatalf("OpenGatewayStore on legacy DB: %v", err)
-	}
-	defer store.Close()
-
-	events, err := store.ListAudit(10)
-	if err != nil || len(events) != 1 || events[0].CommandSummary != "uptime" {
-		t.Fatalf("legacy audit read mismatch: events=%+v err=%v", events, err)
-	}
-	tokens, err := store.ListTokens(TokenKindUser)
-	if err != nil || len(tokens) != 1 || tokens[0].ID != "tok_legacy1" || tokens[0].LastUsedAt != nil {
-		t.Fatalf("legacy token read mismatch: tokens=%+v err=%v", tokens, err)
-	}
-
-	// Write a new event and touch token usage on the upgraded store.
-	now := time.Now().UTC()
-	store.TouchTokenUsage("tok_legacy1", "203.0.113.99", now)
-	newID, err := store.StartAudit(AuditEvent{
-		UserID: "usr_legacy1", Username: "legacy-admin", TokenID: "tok_legacy1", TokenName: "legacy-tok",
-		ClientIP: "203.0.113.99", UserAgent: "doops-cli/upgraded", Action: ActionAuthLogin, StartedAt: now,
-	})
-	if err != nil || newID <= 0 {
-		t.Fatalf("StartAudit after migration: id=%d err=%v", newID, err)
-	}
-	events, err = store.ListAuditFiltered(AuditFilter{ClientIP: "203.0.113.99", Limit: 10})
-	if err != nil || len(events) != 1 || events[0].Username != "legacy-admin" {
-		t.Fatalf("post-migration filtered audit = %+v err=%v", events, err)
-	}
-	tokens, err = store.ListTokens(TokenKindUser)
-	if err != nil || len(tokens) != 1 || tokens[0].LastUsedIP != "203.0.113.99" || tokens[0].LastUsedAt == nil {
-		t.Fatalf("post-migration token usage = %+v err=%v", tokens, err)
-	}
-}
-
-func TestAuditExportPreservesForensicsColumnsAndFileBackfill(t *testing.T) {
-	t.Setenv("DOOPS_AUDIT_STORAGE", "file")
+func TestAuditExportPreservesForensicsColumns(t *testing.T) {
+	uri := strings.TrimSpace(os.Getenv("DOOPS_GATEWAY_MONGODB_TEST_URI"))
 	rootDir := t.TempDir()
-	dbPath := filepath.Join(rootDir, "gateway.db")
-	store, err := OpenGatewayStore(dbPath)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStoreDedicated(t, "", rootDir, false)
+	t.Setenv("DOOPS_GATEWAY_STORE", "mongodb")
+	t.Setenv("DOOPS_GATEWAY_DATA_DIR", rootDir)
+	t.Setenv(GatewayMongoURIEnv, uri)
+	t.Setenv(GatewayMongoDatabaseEnv, store.dbName)
+
 	old := time.Now().UTC().Add(-72 * time.Hour)
-	// Insert a completed row directly (simulating a pre-file-mode row that needs backfill during export).
-	if _, err := store.db.Exec(`INSERT INTO audit_events
-		(user_id, username, token_id, token_name, client_ip, user_agent, action, session, command_summary, status, started_at_ms, started_at, ended_at)
-		VALUES ('usr_exp1', 'exporter', 'tok_exp1', 'export-key', '198.51.100.77', 'doops-cli/export', 'auth:login', 'auth-login', 'auth:login', 'success', ?, ?, ?)`,
-		old.UnixMilli(), formatTime(old), formatTime(old.Add(time.Second))); err != nil {
-		store.Close()
+	id, err := store.StartAudit(AuditEvent{
+		UserID:         "usr_exp1",
+		Username:       "exporter",
+		TokenID:        "tok_exp1",
+		TokenName:      "export-key",
+		ClientIP:       "198.51.100.77",
+		UserAgent:      "doops-cli/export",
+		Action:         ActionAuthLogin,
+		Session:        "auth-login",
+		CommandSummary: "auth:login",
+		StartedAt:      old,
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	store.Close()
+	if err := store.FinishAudit(id, AuditFinish{Status: "success", EndedAt: old.Add(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	_ = store.Close()
 
 	exportDir := filepath.Join(rootDir, "exports")
 	cutoff := time.Now().UTC().Add(-24 * time.Hour)
 	exitCode, err := RunGatewayAuditExport(context.Background(), GatewayAuditExportOptions{
-		DBPath:    dbPath,
 		OutputDir: exportDir,
 		Before:    &cutoff,
 		Purge:     true,
@@ -817,14 +691,10 @@ func TestAuditExportPreservesForensicsColumnsAndFileBackfill(t *testing.T) {
 		}
 	}
 
-	// Verify purged row was backfilled into File-First JSONL and remains filterable by client_ip.
-	reopened, err := OpenGatewayStore(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	reopened := reopenTestGatewayStore(t, store, false)
 	defer reopened.Close()
 	events, err := reopened.ListAuditFiltered(AuditFilter{ClientIP: "198.51.100.77", Limit: 10})
-	if err != nil || len(events) != 1 || events[0].Username != "exporter" || events[0].TokenName != "export-key" || events[0].UserAgent != "doops-cli/export" {
-		t.Fatalf("backfilled File-First audit mismatch: %+v err=%v", events, err)
+	if err != nil || len(events) != 0 {
+		t.Fatalf("expected purged audit row removed from MongoDB, got %+v err=%v", events, err)
 	}
 }

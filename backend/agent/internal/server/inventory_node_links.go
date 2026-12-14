@@ -2,10 +2,10 @@ package server
 
 import (
 	"context"
-	"database/sql"
+
 	"encoding/json"
 	"errors"
-	"fmt"
+
 	"io"
 	"net/http"
 	"regexp"
@@ -36,30 +36,13 @@ type nodeLinkStore interface {
 	ChangeNodeLink(ctx context.Context, auth TokenAuth, req nodeLinkRequest, valid bool) error
 }
 
-type sqlNodeLinkStore struct {
-	s *GatewayStore
-}
-
 func resolveNodeLinkStore(h *GatewayHub) nodeLinkStore {
 	rt := hubRuntimeStore(h)
 	if nl, ok := rt.(nodeLinkStore); ok {
 		return nl
 	}
-	if h != nil && h.store != nil {
-		return sqlNodeLinkStore{s: h.store}
-	}
-	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
-		return sqlNodeLinkStore{s: sqlStore}
-	}
+
 	return nil
-}
-
-func (r sqlNodeLinkStore) ListNodeLinks(ctx context.Context, auth TokenAuth) ([]inventoryNodeLink, error) {
-	return r.s.listNodeLinks(ctx, auth)
-}
-
-func (r sqlNodeLinkStore) ChangeNodeLink(ctx context.Context, auth TokenAuth, req nodeLinkRequest, valid bool) error {
-	return r.s.changeNodeLink(ctx, auth, req, valid)
 }
 
 // HandleAssetNodeLinks serves manual inventory mappings on /v1/assets/node-links.
@@ -112,124 +95,7 @@ func nodeLinkProblem(err error) machineInventoryProblem {
 	return machineInventoryProblem{503, "node_links_unavailable", "node link inventory unavailable"}
 }
 
-func (s *GatewayStore) listNodeLinks(ctx context.Context, auth TokenAuth) ([]inventoryNodeLink, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	return readInventoryNodeLinks(ctx, tx, auth)
-}
+// Match UserCanUseTarget independently for both endpoints. Only an admin
+// can see a machine without a target, even with an existing */* grant.
 
-func readInventoryNodeLinks(ctx context.Context, db inventoryReader, auth TokenAuth) ([]inventoryNodeLink, error) {
-	// Match UserCanUseTarget independently for both endpoints. Only an admin
-	// can see a machine without a target, even with an existing */* grant.
-	actor, err := resolveInventoryActor(ctx, db, auth)
-	if err != nil {
-		return nil, err
-	}
-	if !actor.active {
-		return []inventoryNodeLink{}, nil
-	}
-	srcPred, srcArgs := actor.targetPredicate("s.cluster", "s.instance")
-	mPred := "1=1"
-	var args []any
-	args = append(args, srcArgs...)
-	if !actor.isAdmin {
-		mPred = "(m.cluster<>'' AND m.instance<>'' AND EXISTS(SELECT 1 FROM grants g WHERE g.user_id=? AND g.cluster IN ('*',m.cluster) AND g.instance IN ('*',m.instance)))"
-		args = append(args, actor.userID)
-	}
-	rows, err := db.QueryContext(ctx, `
- SELECT s.asset_id,l.cluster,l.instance,l.node_name,l.machine_id FROM inventory_node_links l
- JOIN cluster_inventory_sources s USING(cluster,instance) JOIN inventory_machines m ON m.asset_id=l.machine_id
- WHERE `+srcPred+` AND `+mPred+`
- ORDER BY s.asset_id,l.cluster,l.instance,l.node_name`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	links := []inventoryNodeLink{}
-	for rows.Next() {
-		link := inventoryNodeLink{Source: "manual"}
-		if err := rows.Scan(&link.AssetID, &link.Cluster, &link.Instance, &link.NodeName, &link.MachineID); err != nil {
-			return nil, err
-		}
-		links = append(links, link)
-	}
-	return links, rows.Err()
-}
-
-func (s *GatewayStore) changeNodeLink(ctx context.Context, auth TokenAuth, req nodeLinkRequest, valid bool) error {
-	event := AuditEvent{Session: "node-links-" + randomHex(10), Action: "inventory:node:request"}.withAuth(auth)
-	if valid {
-		event.Action = GatewayAction("inventory:node:" + req.Action)
-		event.Cluster, event.Instance = req.Cluster, req.Instance
-		event.CommandSummary = fmt.Sprintf("asset_id=%s machine_id=%s node_name=%s source=manual", req.AssetID, req.MachineID, req.NodeName)
-	}
-	id, err := s.StartAudit(event)
-	if err != nil {
-		return machineInventoryProblem{503, "audit_unavailable", "audit unavailable"}
-	}
-	if err := s.applyNodeLink(ctx, auth, req, valid, id, event.Session); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return machineInventoryProblem{503, "audit_unavailable", "audit unavailable"}
-		}
-		p := nodeLinkProblem(err)
-		status := "error"
-		if p.status == http.StatusForbidden {
-			status = "forbidden"
-		}
-		if err := s.FinishAudit(id, AuditFinish{Status: status, Error: p.message}); err != nil {
-			return machineInventoryProblem{503, "audit_unavailable", "audit unavailable"}
-		}
-		return p
-	}
-	return nil
-}
-
-func (s *GatewayStore) applyNodeLink(ctx context.Context, auth TokenAuth, req nodeLinkRequest, valid bool, auditID int64, session string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	// Reserve the writer before reading the current role and the exact parents.
-	if err := gatewayExecExactlyOne(tx, `UPDATE audit_events SET status='executing' WHERE id=? AND session=? AND status='running'`, auditID, session); err != nil {
-		return err
-	}
-	if err := requireInventoryAdmin(tx, auth); err != nil {
-		return err
-	}
-	if !valid {
-		return machineBadRequest("invalid_node_link", "expected bind or unbind, exact asset_id, cluster, instance, machine_id and a valid node_name")
-	}
-	var parents bool
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM cluster_inventory_sources WHERE cluster=? AND instance=? AND asset_id=?) AND EXISTS(SELECT 1 FROM inventory_machines WHERE asset_id=?)`, req.Cluster, req.Instance, req.AssetID, req.MachineID).Scan(&parents); err != nil {
-		return err
-	}
-	if !parents {
-		return machineInventoryProblem{404, "asset_not_found", "machine or imported cluster source not found"}
-	}
-	query := gatewayUpsertSQL(gatewayUpsert{insert: "INSERT INTO inventory_node_links(cluster,instance,node_name,machine_id) VALUES(?,?,?,?)", target: []string{"cluster", "instance", "node_name"}, doNothing: true})
-	if req.Action == "unbind" {
-		query = `DELETE FROM inventory_node_links WHERE cluster=? AND instance=? AND node_name=? AND machine_id=?`
-	}
-	res, err := tx.Exec(query, req.Cluster, req.Instance, req.NodeName, req.MachineID)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n != 1 {
-		if req.Action == "bind" {
-			return machineInventoryProblem{409, "node_link_conflict", "node name already bound on this source"}
-		}
-		return machineInventoryProblem{404, "node_link_not_found", "exact node link not found"}
-	}
-	if err := finishAuditWith(tx, auditID, AuditFinish{Status: "success"}); err != nil {
-		return machineInventoryProblem{503, "audit_unavailable", "audit unavailable"}
-	}
-	return tx.Commit()
-}
+// Reserve the writer before reading the current role and the exact parents.

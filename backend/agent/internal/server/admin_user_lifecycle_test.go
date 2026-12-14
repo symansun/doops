@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestAdminUserDisableLifecycleAndSafetyGuards(t *testing.T) {
@@ -234,12 +237,19 @@ func TestAdminUserDeleteLifecycleAndInvariants(t *testing.T) {
 	if grants, err := f.store.ListGrants(f.user.ID); err != nil || len(grants) != 0 {
 		t.Fatalf("deleted user grants remain: %#v, %v", grants, err)
 	}
-	var tokenCount int
-	if err := f.store.db.QueryRow(`SELECT COUNT(1) FROM tokens WHERE user_id = ?`, f.user.ID).Scan(&tokenCount); err != nil || tokenCount != 0 {
+	tokenCount, err := f.store.Collection("users").CountDocuments(context.Background(), bson.D{
+		{Key: "kind", Value: "token"},
+		{Key: "token.user_id", Value: f.user.ID},
+	})
+	if err != nil || tokenCount != 0 {
 		t.Fatalf("deleted user tokens remain: count=%d err=%v", tokenCount, err)
 	}
-	var auditCount int
-	if err := f.store.db.QueryRow(`SELECT COUNT(1) FROM audit_events WHERE id = ? AND user_id = ?`, auditID, f.user.ID).Scan(&auditCount); err != nil || auditCount != 1 {
+	auditCount, err := f.store.Collection("audit_events").CountDocuments(context.Background(), bson.D{
+		{Key: "kind", Value: "audit_event"},
+		{Key: "audit.id", Value: auditID},
+		{Key: "audit.user_id", Value: f.user.ID},
+	})
+	if err != nil || auditCount != 1 {
 		t.Fatalf("historical audit event was not preserved: count=%d err=%v", auditCount, err)
 	}
 	// Previously issued token & password login immediately fail.
@@ -320,8 +330,19 @@ func TestAdminUserDeleteFailsClosedOnCredentialsAndReferencedResources(t *testin
 		t.Fatalf("blocked delete should preserve user: %v", err)
 	}
 
-	// Case B: user only has a revoked credential (still referenced by credentials.created_by FK) -> 409 ErrUserHasReferencedResources.
-	if _, err := f.store.db.Exec(`UPDATE credentials SET state = 'revoked', revoked_at = ? WHERE owner_id = ?`, formatTime(time.Now().UTC()), credUser.ID); err != nil {
+	// Case B: user only has a revoked credential (still referenced by credentials.created_by) -> 409 ErrUserHasReferencedResources.
+	nowText := formatTime(time.Now().UTC())
+	if _, err := f.store.Collection("credentials").UpdateMany(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "credential"}, {Key: "credential.owner_id", Value: credUser.ID}},
+		bson.D{{Key: "$set", Value: bson.D{
+			{Key: "status", Value: string(CredentialStateRevoked)},
+			{Key: "updated_at", Value: nowText},
+			{Key: "credential.state", Value: string(CredentialStateRevoked)},
+			{Key: "credential.revoked_at", Value: nowText},
+			{Key: "credential.updated_at", Value: nowText},
+		}}},
+	); err != nil {
 		t.Fatalf("mark credential revoked: %v", err)
 	}
 	revokedRefResp := credentialHTTPRequest(t, f.mux, f.adminToken, http.MethodPost, "/v1/admin/users/delete", map[string]any{
@@ -336,9 +357,7 @@ func TestAdminUserDeleteFailsClosedOnCredentialsAndReferencedResources(t *testin
 	if err != nil {
 		t.Fatalf("create clean user: %v", err)
 	}
-	if _, err := f.store.db.Exec(`CREATE TRIGGER deny_delete_audit BEFORE INSERT ON audit_events BEGIN SELECT RAISE(FAIL, 'audit_blocked'); END`); err != nil {
-		t.Fatalf("create trigger: %v", err)
-	}
+	setAuditEventsValidator(t, f.store, denyAuditPhaseValidator("INSERT", "audit_blocked"))
 	req := httptest.NewRequest(http.MethodPost, "/v1/admin/users/delete", bytes.NewReader([]byte(`{"user_id":"`+cleanUser.ID+`"}`)))
 	req.Header.Set("Authorization", "Bearer "+f.adminToken)
 	req.Header.Set("Content-Type", "application/json")

@@ -11,11 +11,7 @@ import (
 // this covers SQLite and MySQL: the shipped inspect.sh is 0755 (SF-07), and the
 // copy the Agent runs must not silently drop that.
 func TestMaterializedBuiltinScriptsAreExecutable(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "gateway.db")
-	store, err := OpenGatewayStore(dbPath)
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	for _, slug := range []string{"inspect-host", "host-security"} {
 		script := filepath.Join(store.skillStorageRoot(), slug, "scripts", "inspect.sh")

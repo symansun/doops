@@ -193,10 +193,11 @@ func TestExternalPluginFullLifecycleDoDNSAndDoEmail(t *testing.T) {
 
 	// 5. Dynamic plugin catalog CRUD (plugin:dodns:zone & plugin:doemail:domain) + DOOPS_PLUGIN_* env injection.
 	for _, target := range []monitorTargetRef{{Cluster: "prod", Instance: "dns-01"}, {Cluster: "prod", Instance: "mail-01"}} {
-		if _, err := store.db.ExecContext(ctx,
-			`INSERT INTO agent_status(cluster,instance,status,updated_at) VALUES(?,?,?,?)`,
-			target.Cluster, target.Instance, "online", time.Now().UTC().Format(time.RFC3339),
-		); err != nil {
+		if _, err := store.Collection("targets").InsertOne(ctx, buildMongoAgentStatusDoc(AgentStatus{
+			Cluster:  target.Cluster,
+			Instance: target.Instance,
+			Status:   "online",
+		}, time.Now().UTC())); err != nil {
 			t.Fatalf("seed agent_status %s/%s: %v", target.Cluster, target.Instance, err)
 		}
 	}
@@ -401,10 +402,11 @@ func TestExternalPluginFullLifecycleDoDNSAndDoEmail(t *testing.T) {
 func TestPluginCatalogStructuredJSONAndSSHMachineInjectionAndScopePromotion(t *testing.T) {
 	store, hub, mux, adminTok, userTok := newPluginTestServer(t)
 	ctx := context.Background()
-	if _, err := store.db.ExecContext(ctx,
-		`INSERT INTO agent_status(cluster,instance,status,updated_at) VALUES(?,?,?,?)`,
-		"prod", "relay-01", "online", time.Now().UTC().Format(time.RFC3339),
-	); err != nil {
+	if _, err := store.Collection("targets").InsertOne(ctx, buildMongoAgentStatusDoc(AgentStatus{
+		Cluster:  "prod",
+		Instance: "relay-01",
+		Status:   "online",
+	}, time.Now().UTC())); err != nil {
 		t.Fatalf("seed agent_status: %v", err)
 	}
 

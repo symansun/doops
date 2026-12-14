@@ -413,7 +413,8 @@ def e2e_stack(
     built_binaries: BuiltBinaries, tmp_path_factory: pytest.TempPathFactory
 ) -> LiveE2EStack:
     run_dir = tmp_path_factory.mktemp("doops-e2e-stack")
-    db_path = run_dir / "gateway.db"
+    gateway_data_dir = run_dir / "gateway-data"
+    gateway_data_dir.mkdir(parents=True, exist_ok=True)
     workspace_root = run_dir / "workspaces"
     workspace_root.mkdir(parents=True, exist_ok=True)
     agent_skills_root = run_dir / "agent-skills"
@@ -421,6 +422,13 @@ def e2e_stack(
     cli_state_dir = run_dir / "cli-state"
     cli_state_dir.mkdir(parents=True, exist_ok=True)
     config_path = cli_state_dir / "config.json"
+
+    mongo_uri = os.environ.get("DOOPS_GATEWAY_MONGODB_TEST_URI", "").strip()
+    assert mongo_uri, (
+        "DOOPS_GATEWAY_MONGODB_TEST_URI is required for E2E tests; "
+        'start the disposable TLS replica set with: eval "$(bash backend/scripts/start-test-mongodb-rs.sh start)"'
+    )
+    mongo_db = f"doops_e2e_{secrets.token_hex(6)}"
 
     gateway_port = _free_tcp_port()
     agent_health_port = _free_tcp_port()
@@ -430,11 +438,14 @@ def e2e_stack(
         drop_prefixes=("DOOPS_GATEWAY_", "DOOPS_AUDIT_", "DOOPS_REQUIRE_", "DOOPS_ALLOW_", "DOOPS_CONSOLE_")
     )
     gw_env["DOOPS_GATEWAY_SECRET_KEY"] = synthetic_secret_key
-    gw_env["DOOPS_GATEWAY_STORE"] = "sqlite"
+    gw_env["DOOPS_GATEWAY_STORE"] = "mongodb"
+    gw_env["DOOPS_GATEWAY_MONGODB_URI"] = mongo_uri
+    gw_env["DOOPS_GATEWAY_MONGODB_DATABASE"] = mongo_db
+    gw_env["DOOPS_GATEWAY_DATA_DIR"] = str(gateway_data_dir)
 
-    # 1. Provision isolated SQLite DB using real doops-gateway subcommands.
+    # 1. Provision isolated MongoDB database using real doops-gateway subcommands.
     user_res = subprocess.run(
-        [str(built_binaries.gateway), "user", "create", "-name", "e2e-admin", "-password-stdin", "-db", str(db_path)],
+        [str(built_binaries.gateway), "user", "create", "-name", "e2e-admin", "-password-stdin"],
         env=gw_env,
         input="E2eSyntheticPassword!2026\n",
         capture_output=True,
@@ -444,8 +455,8 @@ def e2e_stack(
     assert user_res.returncode == 0, f"user create failed: {user_res.stdout}\n{user_res.stderr}"
 
     for grant_args in (
-        ["grant", "-user", "e2e-admin", "-admin", "-db", str(db_path)],
-        ["grant", "-user", "e2e-admin", "-cluster", CLUSTER, "-instance", INSTANCE, "-db", str(db_path)],
+        ["grant", "-user", "e2e-admin", "-admin"],
+        ["grant", "-user", "e2e-admin", "-cluster", CLUSTER, "-instance", INSTANCE],
     ):
         grant_res = subprocess.run(
             [str(built_binaries.gateway), *grant_args],
@@ -457,7 +468,7 @@ def e2e_stack(
         assert grant_res.returncode == 0, f"{grant_args} failed: {grant_res.stdout}\n{grant_res.stderr}"
 
     token_res = subprocess.run(
-        [str(built_binaries.gateway), "token", "create", "-user", "e2e-admin", "-name", "e2e-cli", "-db", str(db_path)],
+        [str(built_binaries.gateway), "token", "create", "-user", "e2e-admin", "-name", "e2e-cli"],
         env=gw_env,
         capture_output=True,
         text=True,
@@ -480,8 +491,6 @@ def e2e_stack(
             CLUSTER,
             "-instance",
             INSTANCE,
-            "-db",
-            str(db_path),
         ],
         env=gw_env,
         capture_output=True,
@@ -527,8 +536,6 @@ def e2e_stack(
                 "serve",
                 "-port",
                 str(gateway_port),
-                "-db",
-                str(db_path),
                 "-monitor-tick",
                 "0",
                 "-shutdown-drain-timeout",

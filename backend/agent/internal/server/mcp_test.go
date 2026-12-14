@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestPlatformMCPRegistryProbeSyncAndSkillDiskStorage(t *testing.T) {
@@ -184,14 +187,17 @@ done
 		"files": [{"path": "scripts/inspect.sh", "content": "#!/bin/sh\necho '{\"status\":\"ok\"}'\n"}]
 	}`, 200)
 
-	// Assert files exist on Gateway filesystem AND SQLite skill_md column stays lightweight (empty).
-	diskMDPath := filepath.Join(f.store.dbDir, "skills", "disk-backed-skill", "SKILL.md")
+	// Assert files exist on Gateway filesystem AND MongoDB skill.skill_md field stays lightweight (empty).
+	diskMDPath := filepath.Join(f.store.skillStorageRoot(), "disk-backed-skill", "SKILL.md")
 	if data, err := os.ReadFile(diskMDPath); err != nil || !strings.Contains(string(data), "Disk Skill") {
 		t.Fatalf("expected Skill stored on Gateway filesystem at %s, err=%v", diskMDPath, err)
 	}
-	var dbSkillMD string
-	if err := f.store.db.QueryRow(`SELECT skill_md FROM platform_skills WHERE slug='disk-backed-skill'`).Scan(&dbSkillMD); err != nil || dbSkillMD != "" {
-		t.Fatalf("expected empty skill_md blob in SQLite when disk-backed, got err=%v val=%q", err, dbSkillMD)
+	var skillDoc mongoSkillsAggregateDoc
+	if err := f.store.Collection("skills").FindOne(context.Background(), bson.D{
+		{Key: "kind", Value: "platform_skill"},
+		{Key: "skill.slug", Value: "disk-backed-skill"},
+	}).Decode(&skillDoc); err != nil || skillDoc.Skill.SkillMD != "" {
+		t.Fatalf("expected empty skill_md blob in MongoDB when disk-backed, got err=%v val=%q", err, skillDoc.Skill.SkillMD)
 	}
 
 	// Bind custom skill to dev/local, then sync to Agent and query live loaded skills on dev/local!
@@ -304,18 +310,26 @@ func TestPlatformMCPSecurityAdminBoundaryAndSecretProtection(t *testing.T) {
 	})
 	f.http(t, f.admin, "POST", "/v1/mcp-servers", string(stdioBody), 200)
 
-	var rawHeadersDB, rawEnvDB string
-	if err := f.store.db.QueryRow(`SELECT headers_json FROM platform_mcp_servers WHERE slug='sec-http'`).Scan(&rawHeadersDB); err != nil {
-		t.Fatalf("read raw headers_json: %v", err)
+	var httpDoc, stdioDoc mongoSkillsAggregateDoc
+	if err := f.store.Collection("skills").FindOne(context.Background(), bson.D{
+		{Key: "kind", Value: "platform_mcp_server"},
+		{Key: "mcp.slug", Value: "sec-http"},
+	}).Decode(&httpDoc); err != nil {
+		t.Fatalf("read raw headers_stored: %v", err)
 	}
-	if err := f.store.db.QueryRow(`SELECT env_json FROM platform_mcp_servers WHERE slug='sec-stdio'`).Scan(&rawEnvDB); err != nil {
-		t.Fatalf("read raw env_json: %v", err)
+	if err := f.store.Collection("skills").FindOne(context.Background(), bson.D{
+		{Key: "kind", Value: "platform_mcp_server"},
+		{Key: "mcp.slug", Value: "sec-stdio"},
+	}).Decode(&stdioDoc); err != nil {
+		t.Fatalf("read raw env_stored: %v", err)
 	}
+	rawHeadersDB := httpDoc.MCP.HeadersStored
+	rawEnvDB := stdioDoc.MCP.EnvStored
 	if !strings.HasPrefix(rawHeadersDB, secretEnvelopePrefixV2) || strings.Contains(rawHeadersDB, hdrCanary) {
-		t.Fatalf("headers_json must be v2 encrypted without plaintext canary, got: %q", rawHeadersDB)
+		t.Fatalf("headers_stored must be v2 encrypted without plaintext canary, got: %q", rawHeadersDB)
 	}
 	if !strings.HasPrefix(rawEnvDB, secretEnvelopePrefixV2) || strings.Contains(rawEnvDB, envCanary) {
-		t.Fatalf("env_json must be v2 encrypted without plaintext canary, got: %q", rawEnvDB)
+		t.Fatalf("env_stored must be v2 encrypted without plaintext canary, got: %q", rawEnvDB)
 	}
 
 	// 4. HTTP GET responses never leak secret values, only expose key names, and hide admin-created custom MCP servers from non-admins.
@@ -367,15 +381,23 @@ func TestPlatformMCPSecurityAdminBoundaryAndSecretProtection(t *testing.T) {
 	}
 
 	// 6. Non-admin GET ?probe=1 must not overwrite persisted probe metadata in platform_mcp_servers.
-	if _, err := f.store.db.Exec(`UPDATE platform_mcp_servers SET last_probe_status='admin-baseline' WHERE slug='doops'`); err != nil {
+	if _, err := f.store.Collection("skills").UpdateOne(context.Background(), bson.D{
+		{Key: "kind", Value: "platform_mcp_server"},
+		{Key: "mcp.slug", Value: "doops"},
+	}, bson.D{{Key: "$set", Value: bson.D{
+		{Key: "mcp.last_probe_status", Value: "admin-baseline"},
+	}}}); err != nil {
 		t.Fatalf("seed baseline probe status: %v", err)
 	}
 	f.http(t, operator, "GET", "/v1/mcp-servers?target=dev/local&probe=1", "", 200)
-	var probeStatusAfter string
-	if err := f.store.db.QueryRow(`SELECT last_probe_status FROM platform_mcp_servers WHERE slug='doops'`).Scan(&probeStatusAfter); err != nil {
+	var doopsDoc mongoSkillsAggregateDoc
+	if err := f.store.Collection("skills").FindOne(context.Background(), bson.D{
+		{Key: "kind", Value: "platform_mcp_server"},
+		{Key: "mcp.slug", Value: "doops"},
+	}).Decode(&doopsDoc); err != nil {
 		t.Fatalf("read probe status after non-admin probe: %v", err)
 	}
-	if probeStatusAfter != "admin-baseline" {
-		t.Fatalf("non-admin probe mutated global platform_mcp_servers.last_probe_status to %q", probeStatusAfter)
+	if doopsDoc.MCP.LastProbeStatus != "admin-baseline" {
+		t.Fatalf("non-admin probe mutated global platform_mcp_server.last_probe_status to %q", doopsDoc.MCP.LastProbeStatus)
 	}
 }

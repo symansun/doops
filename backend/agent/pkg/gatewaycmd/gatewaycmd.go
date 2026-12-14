@@ -58,7 +58,7 @@ func Run(args []string) {
 func serve(args []string) {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	port := fs.String("port", "42222", "Public doops-gateway port")
-	dbPath := fs.String("db", defaultGatewayDB, "SQLite database path")
+	dbPath := fs.String("db", defaultGatewayDB, "Deprecated and ignored (Gateway uses MongoDB via DOOPS_GATEWAY_MONGODB_URI)")
 	loginTokenTTL := fs.Duration("login-token-ttl", server.DefaultLoginTokenTTL, "Password-login sliding token TTL")
 	loginTokenMaxLifetime := fs.Duration("login-token-max-lifetime", server.DefaultLoginTokenMaxLifetime, "Absolute max lifetime for a password-login token, including renewals")
 	operationTimeout := fs.Duration("operation-timeout", server.OperationTimeout(), "Maximum runtime for one forwarded operation")
@@ -115,27 +115,11 @@ func serve(args []string) {
 	if *detachedTaskTimeout <= 0 {
 		log.Fatal("-detached-task-timeout must be positive")
 	}
-	backend, err := server.GatewayStoreBackend()
-	if err != nil {
+	if _, err := server.GatewayStoreBackend(); err != nil {
 		log.Fatal(err)
 	}
-	var (
-		dbLock         *os.File
-		resolvedDBPath string
-	)
-	if backend != "mongodb" {
-		resolvedDBPath, err = canonicalGatewayDBPath(*dbPath)
-		if err != nil {
-			log.Fatal(err)
-		}
-		dbLock, err = acquireGatewayDBLock(resolvedDBPath)
-		if err != nil {
-			log.Fatal(err)
-		}
-		defer dbLock.Close()
-	}
 
-	store, err := server.OpenGatewayRuntimeStore(context.Background(), resolvedDBPath)
+	store, err := server.OpenGatewayRuntimeStore(context.Background(), *dbPath)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -143,16 +127,13 @@ func serve(args []string) {
 
 	consoleForwardSecret := strings.TrimSpace(os.Getenv("DOOPS_CONSOLE_FORWARD_SECRET"))
 
-	// Fail closed before listening. Release the database and lock explicitly:
+	// Fail closed before listening. Release the database explicitly:
 	// os.Exit skips defers, and the process must not look healthy when the key
 	// does not match the ciphertext in this database.
 	keyState, err := store.VerifySecretKey()
 	if err != nil {
 		log.Printf("[gateway] refusing to start: master key check failed for database %s: %s", store.StoreLocation(), secretKeyStartupMessage(err))
 		_ = store.CloseStore()
-		if dbLock != nil {
-			_ = dbLock.Close()
-		}
 		os.Exit(1)
 	}
 	if keyState == server.GatewaySecretKeyAbsent {
@@ -245,9 +226,6 @@ func serve(args []string) {
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("[gateway] http server stopped: %v", err)
 			_ = store.CloseStore()
-			if dbLock != nil {
-				_ = dbLock.Close()
-			}
 			os.Exit(1)
 		}
 		return
@@ -476,7 +454,7 @@ func userCreate(args []string) {
 	fs := flag.NewFlagSet("user create", flag.ExitOnError)
 	name := fs.String("name", "", "User name")
 	registerUserPasswordFlags(fs)
-	dbPath := fs.String("db", defaultGatewayDB, "SQLite database path")
+	dbPath := fs.String("db", defaultGatewayDB, "Deprecated and ignored (Gateway uses MongoDB via DOOPS_GATEWAY_MONGODB_URI)")
 	fs.Usage = func() {
 		printUserUsage(fs.Output())
 		fs.PrintDefaults()
@@ -506,7 +484,7 @@ func userPasswd(args []string) {
 	fs := flag.NewFlagSet("user passwd", flag.ExitOnError)
 	name := fs.String("name", "", "User name")
 	registerUserPasswordFlags(fs)
-	dbPath := fs.String("db", defaultGatewayDB, "SQLite database path")
+	dbPath := fs.String("db", defaultGatewayDB, "Deprecated and ignored (Gateway uses MongoDB via DOOPS_GATEWAY_MONGODB_URI)")
 	fs.Usage = func() {
 		printUserUsage(fs.Output())
 		fs.PrintDefaults()
@@ -543,7 +521,7 @@ func enroll(args []string) {
 	switch args[0] {
 	case "list":
 		fs := flag.NewFlagSet("enroll list", flag.ExitOnError)
-		dbPath := fs.String("db", defaultGatewayDB, "SQLite database path")
+		dbPath := fs.String("db", defaultGatewayDB, "Deprecated and ignored (Gateway uses MongoDB via DOOPS_GATEWAY_MONGODB_URI)")
 		fs.Parse(args[1:])
 		store := mustRuntimeStore(*dbPath)
 		defer store.CloseStore()
@@ -558,7 +536,7 @@ func enroll(args []string) {
 	case "revoke":
 		fs := flag.NewFlagSet("enroll revoke", flag.ExitOnError)
 		id := fs.String("id", "", "Enrollment id")
-		dbPath := fs.String("db", defaultGatewayDB, "SQLite database path")
+		dbPath := fs.String("db", defaultGatewayDB, "Deprecated and ignored (Gateway uses MongoDB via DOOPS_GATEWAY_MONGODB_URI)")
 		fs.Parse(args[1:])
 		if strings.TrimSpace(*id) == "" {
 			log.Fatal("enrollment id is required")
@@ -573,7 +551,7 @@ func enroll(args []string) {
 		fs := flag.NewFlagSet("enroll create", flag.ExitOnError)
 		cluster := fs.String("cluster", "", "Cluster name")
 		instance := fs.String("instance", "", "Instance name")
-		dbPath := fs.String("db", defaultGatewayDB, "SQLite database path")
+		dbPath := fs.String("db", defaultGatewayDB, "Deprecated and ignored (Gateway uses MongoDB via DOOPS_GATEWAY_MONGODB_URI)")
 		fs.Parse(args[1:])
 		store := mustRuntimeStore(*dbPath)
 		defer store.CloseStore()
@@ -594,7 +572,7 @@ func userToken(args []string) {
 	fs := flag.NewFlagSet("token create", flag.ExitOnError)
 	userName := fs.String("user", "", "User name")
 	name := fs.String("name", "", "Token label")
-	dbPath := fs.String("db", defaultGatewayDB, "SQLite database path")
+	dbPath := fs.String("db", defaultGatewayDB, "Deprecated and ignored (Gateway uses MongoDB via DOOPS_GATEWAY_MONGODB_URI)")
 	expires := fs.Duration("expires", 0, "Optional token TTL, e.g. 720h")
 	fs.Parse(args[1:])
 	store := mustRuntimeStore(*dbPath)
@@ -621,7 +599,7 @@ func grant(args []string) {
 	cluster := fs.String("cluster", "*", "Cluster scope")
 	instance := fs.String("instance", "*", "Instance scope")
 	admin := fs.Bool("admin", false, "Make the user a platform admin instead of granting a target")
-	dbPath := fs.String("db", defaultGatewayDB, "SQLite database path")
+	dbPath := fs.String("db", defaultGatewayDB, "Deprecated and ignored (Gateway uses MongoDB via DOOPS_GATEWAY_MONGODB_URI)")
 	fs.Parse(args)
 	store := mustRuntimeStore(*dbPath)
 	defer store.CloseStore()
@@ -661,7 +639,7 @@ func audit(args []string) {
 
 func auditList(args []string) {
 	fs := flag.NewFlagSet("audit list", flag.ExitOnError)
-	dbPath := fs.String("db", defaultGatewayDB, "SQLite database path")
+	dbPath := fs.String("db", defaultGatewayDB, "Deprecated and ignored (Gateway uses MongoDB via DOOPS_GATEWAY_MONGODB_URI)")
 	limit := fs.Int("limit", 50, "Rows to show")
 	userID := fs.String("user-id", "", "Filter by user id")
 	cluster := fs.String("cluster", "", "Filter by cluster")
@@ -693,7 +671,7 @@ func auditList(args []string) {
 
 func auditPurge(args []string) {
 	fs := flag.NewFlagSet("audit purge", flag.ExitOnError)
-	dbPath := fs.String("db", defaultGatewayDB, "SQLite database path")
+	dbPath := fs.String("db", defaultGatewayDB, "Deprecated and ignored (Gateway uses MongoDB via DOOPS_GATEWAY_MONGODB_URI)")
 	before := fs.String("before", "", "Delete eligible completed audit rows before this RFC3339 timestamp and record a local operator receipt")
 	reclaim := fs.Bool("reclaim", false, "Reclaim freed storage after purge (WAL checkpoint + VACUUM on SQLite)")
 	fs.Parse(args)

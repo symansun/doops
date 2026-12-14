@@ -5,16 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestAccountPasswordChangeRevokesSessionsAndUpdatesLogin(t *testing.T) {
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, err := store.CreateUserWithPassword(CreateUserRequest{Name: "self-service", Password: "{{SECRET_n5m2f9qk}}"})
 	if err != nil {
@@ -47,10 +43,7 @@ func TestAccountPasswordChangeRevokesSessionsAndUpdatesLogin(t *testing.T) {
 }
 
 func TestAccountPasswordChangeRejectsWeakOrWrongPassword(t *testing.T) {
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, err := store.CreateUserWithPassword(CreateUserRequest{Name: "self-service-errors", Password: "{{SECRET_n5m2f9qk}}"})
 	if err != nil {
@@ -84,10 +77,7 @@ func TestAccountPasswordChangeRejectsWeakOrWrongPassword(t *testing.T) {
 }
 
 func TestAccountDisableAndDeleteSelf(t *testing.T) {
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, err := store.CreateUserWithPassword(CreateUserRequest{Name: "self-close", Password: "{{SECRET_n5m2f9qk}}"})
 	if err != nil {

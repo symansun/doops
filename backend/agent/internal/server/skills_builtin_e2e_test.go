@@ -1,15 +1,14 @@
 package server
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"context"
 	"encoding/json"
-	"fmt"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 type builtinSkillE2EMetric struct {
@@ -46,55 +45,58 @@ func builtinSkillE2EMetrics(t *testing.T, raw json.RawMessage) (string, map[stri
 
 func builtinSkillE2EVerifyArtifactFiles(t *testing.T, f *executionLifecycleFixture, runID, slug string, item monitorRunItemRecord) {
 	t.Helper()
-	var dir, digest string
-	var bytes int64
-	if err := f.store.db.QueryRow(
-		"SELECT artifact_dir, artifact_bytes, artifact_sha256 FROM monitor_run_items WHERE run_id=? AND asset_id=?",
-		runID,
-		slug,
-	).Scan(&dir, &bytes, &digest); err != nil {
-		t.Fatalf("read artifact index: %v", err)
+	ctx := context.Background()
+	var doc mongoRunsAggregateDoc
+	if err := f.store.Collection("runs").FindOne(ctx, bson.D{
+		{Key: "kind", Value: "monitor_run_item"},
+		{Key: "item.run_id", Value: runID},
+		{Key: "item.asset_id", Value: slug},
+	}).Decode(&doc); err != nil {
+		t.Fatalf("read persisted monitor run item: %v", err)
 	}
-	if dir == "" || bytes <= 0 || digest == "" {
-		t.Fatalf("artifact index incomplete: dir=%q bytes=%d digest=%q item=%q", dir, bytes, digest, item.ArtifactDir)
+	markdown := doc.Item.ArtifactMarkdown
+	payload := doc.Item.ArtifactJSON
+
+	cursor, err := f.store.Collection("run_item_artifacts").Find(
+		ctx,
+		bson.D{
+			{Key: "kind", Value: mongoMonitorArtifactChunkKind},
+			{Key: "run_id", Value: runID},
+			{Key: "item_id", Value: doc.Item.ID},
+		},
+		options.Find().SetSort(bson.D{{Key: "field", Value: 1}, {Key: "part", Value: 1}}),
+	)
+	if err != nil {
+		t.Fatalf("list artifact chunks: %v", err)
 	}
-	root := f.store.monitorArtifactRoot()
-	if root == "" {
-		t.Fatalf("artifact root is empty")
-	}
-	itemDir := filepath.Join(root, filepath.FromSlash(dir))
-	read := func(name string) string {
-		body, err := os.ReadFile(filepath.Join(itemDir, name))
-		if err != nil {
-			t.Fatalf("read artifact %s: %v", name, err)
+	defer cursor.Close(ctx)
+	var mdBuf, jsonBuf strings.Builder
+	for cursor.Next(ctx) {
+		var chunk mongoMonitorArtifactChunkDoc
+		if err := cursor.Decode(&chunk); err != nil {
+			t.Fatalf("decode artifact chunk: %v", err)
 		}
-		return string(body)
+		switch chunk.Field {
+		case "markdown":
+			mdBuf.WriteString(chunk.Data)
+		case "json":
+			jsonBuf.WriteString(chunk.Data)
+		}
 	}
-	markdown := read(monitorArtifactMarkdownName)
-	payload := read(monitorArtifactJSONName)
-	raw := read(monitorArtifactRawName)
+	if err := cursor.Err(); err != nil {
+		t.Fatalf("iterate artifact chunks: %v", err)
+	}
+	if mdBuf.Len() > 0 {
+		markdown = mdBuf.String()
+	}
+	if jsonBuf.Len() > 0 {
+		payload = jsonBuf.String()
+	}
 	if strings.TrimSpace(markdown) == "" || !json.Valid([]byte(payload)) {
-		t.Fatalf("artifact files are incomplete")
+		t.Fatalf("persisted artifact payloads are incomplete: markdown_len=%d json_valid=%v", len(markdown), json.Valid([]byte(payload)))
 	}
-	hash := sha256.New()
-	var size int64
-	for _, file := range []struct {
-		name string
-		body string
-	}{
-		{monitorArtifactMarkdownName, markdown},
-		{monitorArtifactJSONName, payload},
-		{monitorArtifactRawName, raw},
-	} {
-		if file.body == "" {
-			continue
-		}
-		fmt.Fprintf(hash, "%s\x00%d\x00", file.name, len(file.body))
-		_, _ = hash.Write([]byte(file.body))
-		size += int64(len(file.body))
-	}
-	if size != bytes || hex.EncodeToString(hash.Sum(nil)) != digest {
-		t.Fatalf("artifact index does not match files: bytes=%d/%d digest=%s/%s", bytes, size, digest, hex.EncodeToString(hash.Sum(nil)))
+	if item.ArtifactState != "" && item.ArtifactState != "present" {
+		t.Fatalf("expected artifact_state=present, got %q", item.ArtifactState)
 	}
 }
 

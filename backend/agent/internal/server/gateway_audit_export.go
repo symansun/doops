@@ -1,12 +1,8 @@
 package server
 
 import (
-	"bufio"
-	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"database/sql"
-	"encoding/hex"
+
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -139,9 +135,8 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 		return GatewayStoreExitRuntime, err
 	}
 	defer rtStore.CloseStore()
-	sqlStore, _ := rtStore.(*GatewayStore)
-	mongoStore, _ := rtStore.(*MongoGatewayStore)
-	if sqlStore == nil && mongoStore == nil {
+	mongoStore, ok := asMongoGatewayStore(rtStore)
+	if !ok {
 		return GatewayStoreExitRuntime, fmt.Errorf("audit_export_backend_unsupported: %s", rtStore.StoreBackend())
 	}
 
@@ -169,13 +164,7 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 		auditArchivePath = outputPath
 	}
 
-	var auditSummary auditExportSectionSummary
-	var tailDocPaths []string
-	if mongoStore != nil {
-		auditSummary, err = exportMongoAuditEventsGzip(ctx, mongoStore, auditArchivePath, cutoff, opts.IncludeUnresolved)
-	} else {
-		auditSummary, tailDocPaths, err = exportAuditEventsGzip(ctx, sqlStore, auditArchivePath, cutoff, opts.IncludeUnresolved)
-	}
+	auditSummary, err := exportMongoAuditEventsGzip(ctx, mongoStore, auditArchivePath, cutoff, opts.IncludeUnresolved)
 	if err != nil {
 		return GatewayStoreExitRuntime, err
 	}
@@ -184,12 +173,7 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 
 	var platformSummary *platformEventExportSummary
 	if opts.IncludePlatformEvents {
-		var ps platformEventExportSummary
-		if mongoStore != nil {
-			ps, err = exportMongoPlatformEventsGzip(ctx, mongoStore, platformArchivePath, cutoff)
-		} else {
-			ps, err = exportPlatformEventsGzip(ctx, sqlStore, platformArchivePath, cutoff)
-		}
+		ps, err := exportMongoPlatformEventsGzip(ctx, mongoStore, platformArchivePath, cutoff)
 		if err != nil {
 			return GatewayStoreExitRuntime, err
 		}
@@ -268,36 +252,19 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 	var deliveriesDeleted int64
 	if opts.Purge {
 		if auditSummary.MaxID > 0 {
-			var del int64
-			var batches int
-			var receiptID int64
-			if mongoStore != nil {
-				del, batches, receiptID, err = purgeExportedMongoAuditRows(ctx, mongoStore, cutoff, auditSummary.MaxID, opts.IncludeUnresolved, manifest.Audit.SHA256, manifest.Audit.COSKey)
-			} else {
-				del, batches, receiptID, err = purgeExportedAuditRows(ctx, sqlStore, cutoff, auditSummary.MaxID, opts.IncludeUnresolved, manifest.Audit.SHA256, manifest.Audit.COSKey)
-			}
+			del, batches, receiptID, err := purgeExportedMongoAuditRows(ctx, mongoStore, cutoff, auditSummary.MaxID, opts.IncludeUnresolved, manifest.Audit.SHA256, manifest.Audit.COSKey)
 			if err != nil {
 				return GatewayStoreExitRuntime, err
 			}
 			auditDeleted = del
 			auditBatches = batches
-			if sqlStore != nil {
-				for _, rel := range tailDocPaths {
-					sqlStore.removeAuditTailDoc(rel)
-				}
-			}
 			fmt.Fprintf(out, "audit_purged: deleted=%d batches=%d receipt_id=%d max_id=%d before=%s\n",
 				auditDeleted, auditBatches, receiptID, auditSummary.MaxID, cutoff.UTC().Format(time.RFC3339))
 		} else {
 			fmt.Fprintf(out, "audit_purged: deleted=0 batches=0 before=%s\n", cutoff.UTC().Format(time.RFC3339))
 		}
 		if platformSummary != nil && platformSummary.Rows > 0 {
-			var peDel, wdDel int64
-			if mongoStore != nil {
-				peDel, wdDel, err = purgeExportedMongoPlatformEvents(ctx, mongoStore, platformSummary.MaxOccurredMs, platformSummary.MaxID)
-			} else {
-				peDel, wdDel, err = purgeExportedPlatformEvents(ctx, sqlStore, platformSummary.MaxOccurredMs, platformSummary.MaxID)
-			}
+			peDel, wdDel, err := purgeExportedMongoPlatformEvents(ctx, mongoStore, platformSummary.MaxOccurredMs, platformSummary.MaxID)
 			if err != nil {
 				return GatewayStoreExitRuntime, err
 			}
@@ -343,16 +310,6 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 			fmt.Fprintf(out, "cos_pruned: removed=%d keep_days=%d\n", removed, opts.KeepCOSDays)
 		}
 	}
-	if opts.KeepDocDays > 0 && sqlStore != nil && sqlStore.auditDocStoreEnabled() {
-		removed, err := sqlStore.pruneExpiredAuditDocs(opts.KeepDocDays, nowUTC)
-		if err != nil {
-			return GatewayStoreExitRuntime, fmt.Errorf("audit_export_prune_docs_failed: %w", err)
-		}
-		if removed > 0 {
-			fmt.Fprintf(out, "audit_docs_pruned: removed=%d keep_doc_days=%d\n", removed, opts.KeepDocDays)
-		}
-	}
-
 	return GatewayStoreExitOK, nil
 }
 
@@ -369,267 +326,10 @@ func resolveAuditExportCutoff(nowUTC time.Time, opts GatewayAuditExportOptions) 
 	return nowUTC, false
 }
 
-func exportAuditEventsGzip(ctx context.Context, store *GatewayStore, destPath string, cutoff time.Time, includeUnresolved bool) (auditExportSectionSummary, []string, error) {
-	db := store.readDB()
-	cols, err := tableColumnNames(ctx, db, "audit_events")
-	if err != nil {
-		return auditExportSectionSummary{}, nil, fmt.Errorf("audit_export_columns_failed: %w", err)
-	}
-	idColIdx := -1
-	for i, c := range cols {
-		if c == "id" {
-			idColIdx = i
-		}
-	}
-	if idColIdx < 0 {
-		return auditExportSectionSummary{}, nil, errors.New("audit_export_missing_id_column: audit_events has no id column")
-	}
-
-	hasResourceAudit := tableExists(ctx, db, "agent_resource_audit")
-	statusPredicate := `status NOT IN ('running', 'executing', 'outcome_unknown')`
-	if includeUnresolved {
-		statusPredicate = `status NOT IN ('running', 'executing')`
-	}
-	pageSQL := fmt.Sprintf(
-		`SELECT %s FROM audit_events WHERE id > ? AND started_at_ms < ? AND action != 'audit:purge' AND %s ORDER BY id ASC LIMIT ?`,
-		strings.Join(cols, ", "),
-		statusPredicate,
-	)
-
-	tmpPath := destPath + ".tmp"
-	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
-	if err != nil {
-		return auditExportSectionSummary{}, nil, fmt.Errorf("audit_export_open_failed: %w", err)
-	}
-	cleanupTmp := func() {
-		_ = f.Close()
-		_ = os.Remove(tmpPath)
-	}
-
-	hasher := sha256.New()
-	cw := &countingWriter{w: io.MultiWriter(f, hasher)}
-	gz := gzip.NewWriter(cw)
-	bw := bufio.NewWriterSize(gz, 256<<10)
-
-	cutoffMs := cutoff.UTC().UnixMilli()
-	var lastID, minID, maxID, totalRows, resourceAuditCount int64
-	var tailDocPaths []string
-	docStoreEnabled := store.auditDocStoreEnabled()
-	dateSeen := make(map[string]map[int64]bool)
-
-	type rawAuditRecord struct {
-		id     int64
-		fields map[string]any
-	}
-
-	for {
-		rows, err := db.QueryContext(ctx, pageSQL, lastID, cutoffMs, auditExportPageSize)
-		if err != nil {
-			cleanupTmp()
-			return auditExportSectionSummary{}, nil, fmt.Errorf("audit_export_query_failed: %w", err)
-		}
-		batch := make([]rawAuditRecord, 0, auditExportPageSize)
-		batchIDs := make([]int64, 0, auditExportPageSize)
-		for rows.Next() {
-			rawVals := make([]any, len(cols))
-			scanPtrs := make([]any, len(cols))
-			for i := range rawVals {
-				scanPtrs[i] = &rawVals[i]
-			}
-			if err := rows.Scan(scanPtrs...); err != nil {
-				rows.Close()
-				cleanupTmp()
-				return auditExportSectionSummary{}, nil, fmt.Errorf("audit_export_scan_failed: %w", err)
-			}
-			fields := make(map[string]any, len(cols)+1)
-			var rowID int64
-			for i, col := range cols {
-				v := normalizeExportCell(rawVals[i])
-				if col == "tail" {
-					if rawTail, ok := v.(string); ok {
-						if ptr, isPtr := parseAuditDocPointer(rawTail); isPtr {
-							tailDocPaths = append(tailDocPaths, ptr.Doc)
-							v = store.hydrateAuditTail(rawTail)
-						}
-					}
-				}
-				fields[col] = v
-				if i == idColIdx {
-					rowID = exportInt64(rawVals[i])
-				}
-			}
-			batch = append(batch, rawAuditRecord{id: rowID, fields: fields})
-			batchIDs = append(batchIDs, rowID)
-		}
-		rowsErr := rows.Err()
-		closeErr := rows.Close()
-		if rowsErr != nil {
-			cleanupTmp()
-			return auditExportSectionSummary{}, nil, fmt.Errorf("audit_export_rows_failed: %w", rowsErr)
-		}
-		if closeErr != nil {
-			cleanupTmp()
-			return auditExportSectionSummary{}, nil, fmt.Errorf("audit_export_rows_close_failed: %w", closeErr)
-		}
-		if len(batch) == 0 {
-			break
-		}
-
-		var resMap map[int64]map[string]any
-		if hasResourceAudit {
-			resMap, err = fetchResourceAuditForBatch(ctx, db, batchIDs)
-			if err != nil {
-				cleanupTmp()
-				return auditExportSectionSummary{}, nil, fmt.Errorf("audit_export_resource_audit_failed: %w", err)
-			}
-		}
-
-		for _, rec := range batch {
-			if ra, ok := resMap[rec.id]; ok {
-				rec.fields["_resource_audit"] = ra
-				resourceAuditCount++
-			}
-			if docStoreEnabled {
-				if err := ensureExportedRowInAuditDocLog(store, dateSeen, rec.id, rec.fields); err != nil {
-					cleanupTmp()
-					return auditExportSectionSummary{}, nil, fmt.Errorf("audit_export_doc_sync_failed: id=%d: %w", rec.id, err)
-				}
-			}
-			line, err := json.Marshal(rec.fields)
-			if err != nil {
-				cleanupTmp()
-				return auditExportSectionSummary{}, nil, fmt.Errorf("audit_export_marshal_failed: id=%d: %w", rec.id, err)
-			}
-			if _, err := bw.Write(line); err != nil {
-				cleanupTmp()
-				return auditExportSectionSummary{}, nil, fmt.Errorf("audit_export_write_failed: %w", err)
-			}
-			if err := bw.WriteByte('\n'); err != nil {
-				cleanupTmp()
-				return auditExportSectionSummary{}, nil, fmt.Errorf("audit_export_write_failed: %w", err)
-			}
-			if minID == 0 || rec.id < minID {
-				minID = rec.id
-			}
-			if rec.id > maxID {
-				maxID = rec.id
-			}
-			lastID = rec.id
-			totalRows++
-		}
-		if len(batch) < auditExportPageSize {
-			break
-		}
-	}
-
-	if err := bw.Flush(); err != nil {
-		cleanupTmp()
-		return auditExportSectionSummary{}, nil, fmt.Errorf("audit_export_flush_failed: %w", err)
-	}
-	if err := gz.Close(); err != nil {
-		cleanupTmp()
-		return auditExportSectionSummary{}, nil, fmt.Errorf("audit_export_gzip_close_failed: %w", err)
-	}
-	if err := f.Sync(); err != nil {
-		cleanupTmp()
-		return auditExportSectionSummary{}, nil, fmt.Errorf("audit_export_fsync_failed: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return auditExportSectionSummary{}, nil, fmt.Errorf("audit_export_close_failed: %w", err)
-	}
-	if err := os.Rename(tmpPath, destPath); err != nil {
-		_ = os.Remove(tmpPath)
-		return auditExportSectionSummary{}, nil, fmt.Errorf("audit_export_rename_failed: %w", err)
-	}
-	digest := hex.EncodeToString(hasher.Sum(nil))
-	if err := writeSHA256Sidecar(destPath, digest); err != nil {
-		return auditExportSectionSummary{}, nil, err
-	}
-	return auditExportSectionSummary{
-		File:        filepath.Base(destPath),
-		Rows:        totalRows,
-		MinID:       minID,
-		MaxID:       maxID,
-		Bytes:       cw.n,
-		SHA256:      digest,
-		ResourceMap: resourceAuditCount,
-	}, tailDocPaths, nil
-}
-
 // ensureExportedRowInAuditDocLog backfills any DB audit row that bypassed
 // FinishAudit (such as tx-committed credential/inventory rows or rows written
 // before DOOPS_AUDIT_STORAGE=file was enabled) into <dataDir>/audit/records/
 // before DB purge removes it.
-func ensureExportedRowInAuditDocLog(store *GatewayStore, dateSeen map[string]map[int64]bool, id int64, fields map[string]any) error {
-	if id <= 0 {
-		return nil
-	}
-	startedMs := exportInt64(fields["started_at_ms"])
-	var startedAt time.Time
-	if s, ok := fields["started_at"].(string); ok && s != "" {
-		startedAt, _ = parseTime(s)
-	}
-	if startedAt.IsZero() && startedMs > 0 {
-		startedAt = time.UnixMilli(startedMs).UTC()
-	}
-	if startedAt.IsZero() {
-		startedAt = time.Now().UTC()
-	}
-	dateKey := startedAt.UTC().Format("2006-01-02")
-	seen, loaded := dateSeen[dateKey]
-	if !loaded {
-		seen = store.readAuditDocDateFileIDs(dateKey)
-		dateSeen[dateKey] = seen
-	}
-	if seen[id] {
-		return nil
-	}
-	ev := AuditEvent{
-		ID:              id,
-		UserID:          exportString(fields["user_id"]),
-		Username:        exportString(fields["username"]),
-		TokenID:         exportString(fields["token_id"]),
-		TokenName:       exportString(fields["token_name"]),
-		ClientIP:        exportString(fields["client_ip"]),
-		UserAgent:       exportString(fields["user_agent"]),
-		Cluster:         exportString(fields["cluster"]),
-		Instance:        exportString(fields["instance"]),
-		CredentialID:    exportString(fields["credential_id"]),
-		VersionID:       exportString(fields["credential_version_id"]),
-		GrantID:         exportString(fields["credential_grant_id"]),
-		ResourceVersion: exportString(fields["resource_version"]),
-		Digest:          exportString(fields["digest"]),
-		CorrelationID:   exportString(fields["correlation_id"]),
-		Action:          GatewayAction(exportString(fields["action"])),
-		Session:         exportString(fields["session"]),
-		CommandSummary:  exportString(fields["command_summary"]),
-		Status:          exportString(fields["status"]),
-		Error:           exportString(fields["error"]),
-		Tail:            exportString(fields["tail"]),
-		BytesIn:         exportInt64(fields["bytes_in"]),
-		BytesOut:        exportInt64(fields["bytes_out"]),
-		Model:           exportString(fields["model"]),
-		InputTokens:     exportInt64(fields["input_tokens"]),
-		OutputTokens:    exportInt64(fields["output_tokens"]),
-		TotalTokens:     exportInt64(fields["total_tokens"]),
-		StartedAt:       startedAt.UTC(),
-	}
-	if rawScope := exportString(fields["scope_json"]); rawScope != "" {
-		var scope CredentialGrantScope
-		if err := json.Unmarshal([]byte(rawScope), &scope); err == nil {
-			ev.Scope = &scope
-		}
-	}
-	if ended := exportString(fields["ended_at"]); ended != "" {
-		ev.EndedAt, _ = parseTime(ended)
-	}
-	if err := store.appendAuditDocRecord(ev); err != nil {
-		return err
-	}
-	seen[id] = true
-	return nil
-}
 
 func exportString(v any) string {
 	if s, ok := v.(string); ok {
@@ -638,467 +338,16 @@ func exportString(v any) string {
 	return ""
 }
 
-func fetchResourceAuditForBatch(ctx context.Context, db *sql.DB, ids []int64) (map[int64]map[string]any, error) {
-	out := make(map[int64]map[string]any)
-	for start := 0; start < len(ids); start += 400 {
-		end := start + 400
-		if end > len(ids) {
-			end = len(ids)
-		}
-		args := make([]any, 0, end-start)
-		for _, id := range ids[start:end] {
-			args = append(args, id)
-		}
-		rows, err := db.QueryContext(ctx,
-			`SELECT audit_id, manifest_revision, resource_refs_json FROM agent_resource_audit WHERE audit_id IN (`+gatewayInPlaceholders(len(args))+`)`,
-			args...,
-		)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var auditID int64
-			var rev int64
-			var refs string
-			if err := rows.Scan(&auditID, &rev, &refs); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			out[auditID] = map[string]any{
-				"manifest_revision":  rev,
-				"resource_refs_json": refs,
-			}
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if err := rows.Close(); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
-}
-
-func exportPlatformEventsGzip(ctx context.Context, store *GatewayStore, destPath string, cutoff time.Time) (platformEventExportSummary, error) {
-	db := store.readDB()
-	if !tableExists(ctx, db, "platform_events") {
-		return platformEventExportSummary{File: filepath.Base(destPath)}, nil
-	}
-	tmpPath := destPath + ".tmp"
-	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
-	if err != nil {
-		return platformEventExportSummary{}, fmt.Errorf("platform_events_export_open_failed: %w", err)
-	}
-	cleanupTmp := func() {
-		_ = f.Close()
-		_ = os.Remove(tmpPath)
-	}
-
-	hasher := sha256.New()
-	cw := &countingWriter{w: io.MultiWriter(f, hasher)}
-	gz := gzip.NewWriter(cw)
-	bw := bufio.NewWriterSize(gz, 256<<10)
-
-	cutoffMs := cutoff.UTC().UnixMilli()
-	var lastOccurredMs int64 = -1
-	var lastID string
-	var totalRows int64
-
-	const pageSQL = `SELECT ev.id, ev.type, ev.occurred_at_ms, ev.occurred_at, ev.actor_user_id, ev.cluster, ev.instance, ev.correlation_id, ev.body_json, ev.dedupe_key, ev.created_at
-		FROM platform_events ev
-		WHERE (ev.occurred_at_ms > ? OR (ev.occurred_at_ms = ? AND ev.id > ?))
-		  AND ev.occurred_at_ms < ?
-		  AND NOT EXISTS (SELECT 1 FROM webhook_deliveries d WHERE d.event_id = ev.id AND d.status IN ('pending','delivering'))
-		ORDER BY ev.occurred_at_ms ASC, ev.id ASC
-		LIMIT ?`
-
-	for {
-		rows, err := db.QueryContext(ctx, pageSQL, lastOccurredMs, lastOccurredMs, lastID, cutoffMs, auditExportPageSize)
-		if err != nil {
-			cleanupTmp()
-			return platformEventExportSummary{}, fmt.Errorf("platform_events_export_query_failed: %w", err)
-		}
-		batchCount := 0
-		for rows.Next() {
-			var (
-				id, evType, occurredAt, actorUserID, cluster, instance, corrID, bodyJSON, createdAt string
-				occurredAtMs                                                                        int64
-				dedupeKey                                                                           sql.NullString
-			)
-			if err := rows.Scan(&id, &evType, &occurredAtMs, &occurredAt, &actorUserID, &cluster, &instance, &corrID, &bodyJSON, &dedupeKey, &createdAt); err != nil {
-				rows.Close()
-				cleanupTmp()
-				return platformEventExportSummary{}, fmt.Errorf("platform_events_export_scan_failed: %w", err)
-			}
-			rec := map[string]any{
-				"id":             id,
-				"type":           evType,
-				"occurred_at_ms": occurredAtMs,
-				"occurred_at":    occurredAt,
-				"actor_user_id":  actorUserID,
-				"cluster":        cluster,
-				"instance":       instance,
-				"correlation_id": corrID,
-				"body_json":      bodyJSON,
-				"created_at":     createdAt,
-			}
-			if dedupeKey.Valid {
-				rec["dedupe_key"] = dedupeKey.String
-			} else {
-				rec["dedupe_key"] = nil
-			}
-			line, err := json.Marshal(rec)
-			if err != nil {
-				rows.Close()
-				cleanupTmp()
-				return platformEventExportSummary{}, fmt.Errorf("platform_events_export_marshal_failed: %w", err)
-			}
-			if _, err := bw.Write(line); err != nil {
-				rows.Close()
-				cleanupTmp()
-				return platformEventExportSummary{}, fmt.Errorf("platform_events_export_write_failed: %w", err)
-			}
-			if err := bw.WriteByte('\n'); err != nil {
-				rows.Close()
-				cleanupTmp()
-				return platformEventExportSummary{}, fmt.Errorf("platform_events_export_write_failed: %w", err)
-			}
-			lastOccurredMs = occurredAtMs
-			lastID = id
-			totalRows++
-			batchCount++
-		}
-		rowsErr := rows.Err()
-		closeErr := rows.Close()
-		if rowsErr != nil {
-			cleanupTmp()
-			return platformEventExportSummary{}, fmt.Errorf("platform_events_export_rows_failed: %w", rowsErr)
-		}
-		if closeErr != nil {
-			cleanupTmp()
-			return platformEventExportSummary{}, fmt.Errorf("platform_events_export_close_failed: %w", closeErr)
-		}
-		if batchCount < auditExportPageSize {
-			break
-		}
-	}
-
-	if err := bw.Flush(); err != nil {
-		cleanupTmp()
-		return platformEventExportSummary{}, fmt.Errorf("platform_events_export_flush_failed: %w", err)
-	}
-	if err := gz.Close(); err != nil {
-		cleanupTmp()
-		return platformEventExportSummary{}, fmt.Errorf("platform_events_export_gzip_failed: %w", err)
-	}
-	if err := f.Sync(); err != nil {
-		cleanupTmp()
-		return platformEventExportSummary{}, fmt.Errorf("platform_events_export_fsync_failed: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return platformEventExportSummary{}, fmt.Errorf("platform_events_export_file_close_failed: %w", err)
-	}
-	if err := os.Rename(tmpPath, destPath); err != nil {
-		_ = os.Remove(tmpPath)
-		return platformEventExportSummary{}, fmt.Errorf("platform_events_export_rename_failed: %w", err)
-	}
-	digest := hex.EncodeToString(hasher.Sum(nil))
-	if err := writeSHA256Sidecar(destPath, digest); err != nil {
-		return platformEventExportSummary{}, err
-	}
-	return platformEventExportSummary{
-		File:          filepath.Base(destPath),
-		Rows:          totalRows,
-		MaxOccurredMs: lastOccurredMs,
-		MaxID:         lastID,
-		Bytes:         cw.n,
-		SHA256:        digest,
-	}, nil
-}
-
 // purgeExportedAuditRows deletes only rows that were guaranteed to be covered by
 // the just-verified export (id <= maxExportedID and started_at_ms < cutoffMs),
 // in bounded AuditPurgeBatchSize transactions with a persistent audit:purge
 // receipt recording the archive SHA-256 and COS key.
-func purgeExportedAuditRows(ctx context.Context, store *GatewayStore, cutoff time.Time, maxExportedID int64, includeUnresolved bool, archiveSHA256, cosKey string) (int64, int, int64, error) {
-	actor := fmt.Sprintf("local:uid:%d", os.Geteuid())
-	beforeStr := formatTime(cutoff.UTC())
-	tailMeta := auditExportPurgeReceiptTail{
-		Before:            beforeStr,
-		ArchiveSHA256:     archiveSHA256,
-		COSKey:            cosKey,
-		IncludeUnresolved: includeUnresolved,
-	}
 
-	tx, err := store.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	nowUTC := time.Now().UTC()
-	res, err := tx.ExecContext(ctx, `INSERT INTO audit_events
-		(user_id, token_id, action, session, command_summary, status, error, tail, ended_at, scope_json, started_at_ms, started_at)
-		VALUES (?, '', 'audit:purge', 'audit-export', ?, 'running', '', '', '', '', ?, ?)`,
-		actor, "audit:export-purge before="+beforeStr, nowUTC.UnixMilli(), formatTime(nowUTC))
-	if err != nil {
-		_ = tx.Rollback()
-		return 0, 0, 0, err
-	}
-	receiptID, err := res.LastInsertId()
-	if err != nil {
-		_ = tx.Rollback()
-		return 0, 0, 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, 0, 0, err
-	}
-
-	initialTail, _ := json.Marshal(tailMeta)
-	if err := store.FinishAudit(receiptID, AuditFinish{
-		Status:  "success",
-		Tail:    string(initialTail),
-		EndedAt: time.Now().UTC(),
-	}); err != nil {
-		_, _ = store.db.ExecContext(ctx, `DELETE FROM audit_events WHERE id = ? AND action = 'audit:purge' AND status IN ('running', 'executing')`, receiptID)
-		return 0, 0, receiptID, err
-	}
-
-	failReceipt := func(cause error) error {
-		encoded, _ := json.Marshal(tailMeta)
-		_, _ = store.db.ExecContext(ctx, `UPDATE audit_events SET status = 'error', error = 'audit_purge_failed', tail = ?, ended_at = ? WHERE id = ? AND action = 'audit:purge'`,
-			string(encoded), formatTime(time.Now().UTC()), receiptID)
-		return cause
-	}
-
-	cutoffMs := cutoff.UTC().UnixMilli()
-	var totalDeleted int64
-	batches := 0
-
-	for {
-		btx, err := store.db.BeginTx(ctx, nil)
-		if err != nil {
-			return totalDeleted, batches, receiptID, failReceipt(err)
-		}
-		deleted, complete, err := drainExportedAuditBatchTx(ctx, btx, cutoffMs, maxExportedID, includeUnresolved)
-		if err != nil {
-			_ = btx.Rollback()
-			return totalDeleted, batches, receiptID, failReceipt(err)
-		}
-		nextMeta := tailMeta
-		nextMeta.Deleted += deleted
-		if deleted > 0 {
-			nextMeta.Batches++
-		}
-		encoded, err := json.Marshal(nextMeta)
-		if err != nil {
-			_ = btx.Rollback()
-			return totalDeleted, batches, receiptID, failReceipt(err)
-		}
-		if _, err := btx.ExecContext(ctx, `UPDATE audit_events SET tail = ? WHERE id = ? AND action = 'audit:purge'`, string(encoded), receiptID); err != nil {
-			_ = btx.Rollback()
-			return totalDeleted, batches, receiptID, failReceipt(err)
-		}
-		if err := btx.Commit(); err != nil {
-			return totalDeleted, batches, receiptID, failReceipt(err)
-		}
-		tailMeta = nextMeta
-		totalDeleted = tailMeta.Deleted
-		batches = tailMeta.Batches
-		if complete {
-			return totalDeleted, batches, receiptID, nil
-		}
-		auditPurgePause()
-	}
-}
-
-func drainExportedAuditBatchTx(ctx context.Context, tx *sql.Tx, cutoffMs, maxExportedID int64, includeUnresolved bool) (int64, bool, error) {
-	if includeUnresolved {
-		return deleteAuditIDBatchTx(ctx, tx,
-			`SELECT id FROM audit_events
-			 WHERE id <= ?
-			   AND started_at_ms < ?
-			   AND action != 'audit:purge'
-			   AND status NOT IN ('running', 'executing')
-			 ORDER BY id ASC
-			 LIMIT ?`,
-			maxExportedID, cutoffMs, AuditPurgeBatchSize,
-		)
-	}
-
-	// Standard retention rules, strictly bounded by id <= maxExportedID.
-	batch, complete, err := deleteAuditIDBatchTx(ctx, tx,
-		`SELECT id FROM audit_events
-		 WHERE id <= ?
-		   AND started_at_ms < ?
-		   AND action NOT IN ('agent:upgrade', 'audit:purge')
-		   AND status NOT IN (`+activeAuditStatusSQL+`)
-		 ORDER BY id ASC
-		 LIMIT ?`,
-		maxExportedID, cutoffMs, AuditPurgeBatchSize,
-	)
-	if err != nil || !complete {
-		return batch, false, err
-	}
-
-	upgradeQuery := `WITH terminal AS (
-		SELECT cluster, instance, correlation_id,
-			json_extract(CASE WHEN json_valid(tail) THEN tail ELSE '{}' END, '$.result.job') AS job,
-			MAX(id) AS id
-		FROM audit_events
-		WHERE action = 'agent:upgrade' AND status IN ('success', 'error')
-			AND json_extract(CASE WHEN json_valid(tail) THEN tail ELSE '{}' END, '$.result.outcome') IN ('succeeded', 'failed')
-		GROUP BY cluster, instance, correlation_id, job
-	)
-	DELETE FROM audit_events WHERE id IN (
-		SELECT audit_events.id FROM audit_events
-		WHERE id <= ?
-			AND started_at_ms < ?
-			AND action = 'agent:upgrade'
-			AND status NOT IN (` + activeAuditStatusSQL + `)
-			AND (status NOT IN ('accepted', 'observing') OR EXISTS (
-				SELECT 1 FROM terminal WHERE terminal.id > audit_events.id
-					AND terminal.cluster = audit_events.cluster AND terminal.instance = audit_events.instance
-					AND terminal.correlation_id = audit_events.correlation_id AND terminal.correlation_id != ''
-					AND terminal.job = json_extract(CASE WHEN json_valid(audit_events.tail) THEN audit_events.tail ELSE '{}' END, '$.result.job')
-			))
-	)`
-	uRes, err := tx.ExecContext(ctx, upgradeQuery, maxExportedID, cutoffMs)
-	if err != nil {
-		return 0, false, err
-	}
-	upgrades, err := uRes.RowsAffected()
-	if err != nil {
-		return 0, false, err
-	}
-	return batch + upgrades, true, nil
-}
+// Standard retention rules, strictly bounded by id <= maxExportedID.
 
 // deleteAuditIDBatchTx selects up to limit matching audit_events ids and
 // deletes them in 400-id chunks within the same transaction, avoiding
 // dialect-specific DELETE ... WHERE id IN (SELECT ... LIMIT ?) incompatibilities.
-func deleteAuditIDBatchTx(ctx context.Context, tx *sql.Tx, selectSQL string, maxExportedID, cutoffMs int64, limit int) (int64, bool, error) {
-	rows, err := tx.QueryContext(ctx, selectSQL, maxExportedID, cutoffMs, limit)
-	if err != nil {
-		return 0, false, err
-	}
-	ids := make([]int64, 0, limit)
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return 0, false, err
-		}
-		ids = append(ids, id)
-	}
-	rowsErr := rows.Err()
-	closeErr := rows.Close()
-	if rowsErr != nil {
-		return 0, false, rowsErr
-	}
-	if closeErr != nil {
-		return 0, false, closeErr
-	}
-	if len(ids) == 0 {
-		return 0, true, nil
-	}
-	var deleted int64
-	for start := 0; start < len(ids); start += 400 {
-		end := start + 400
-		if end > len(ids) {
-			end = len(ids)
-		}
-		args := make([]any, 0, end-start)
-		for _, id := range ids[start:end] {
-			args = append(args, id)
-		}
-		res, err := tx.ExecContext(ctx, `DELETE FROM audit_events WHERE id IN (`+gatewayInPlaceholders(len(args))+`)`, args...)
-		if err != nil {
-			return deleted, false, err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return deleted, false, err
-		}
-		deleted += n
-	}
-	return deleted, len(ids) < limit, nil
-}
-
-func purgeExportedPlatformEvents(ctx context.Context, store *GatewayStore, maxOccurredMs int64, maxEventID string) (int64, int64, error) {
-	var totalEvents, totalDeliveries int64
-	for {
-		tx, err := store.db.BeginTx(ctx, nil)
-		if err != nil {
-			return totalEvents, totalDeliveries, err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT ev.id FROM platform_events ev
-			WHERE (ev.occurred_at_ms < ? OR (ev.occurred_at_ms = ? AND ev.id <= ?))
-			  AND NOT EXISTS (SELECT 1 FROM webhook_deliveries d WHERE d.event_id = ev.id AND d.status IN ('pending','delivering'))
-			ORDER BY ev.occurred_at_ms ASC, ev.id ASC
-			LIMIT ?`, maxOccurredMs, maxOccurredMs, maxEventID, platformEventBatchSize)
-		if err != nil {
-			_ = tx.Rollback()
-			return totalEvents, totalDeliveries, err
-		}
-		ids := make([]string, 0, platformEventBatchSize)
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				_ = tx.Rollback()
-				return totalEvents, totalDeliveries, err
-			}
-			ids = append(ids, id)
-		}
-		rowsErr := rows.Err()
-		closeErr := rows.Close()
-		if rowsErr != nil {
-			_ = tx.Rollback()
-			return totalEvents, totalDeliveries, rowsErr
-		}
-		if closeErr != nil {
-			_ = tx.Rollback()
-			return totalEvents, totalDeliveries, closeErr
-		}
-		if len(ids) == 0 {
-			_ = tx.Rollback()
-			return totalEvents, totalDeliveries, nil
-		}
-		for start := 0; start < len(ids); start += 400 {
-			end := start + 400
-			if end > len(ids) {
-				end = len(ids)
-			}
-			args := make([]any, 0, end-start)
-			for _, id := range ids[start:end] {
-				args = append(args, id)
-			}
-			ph := gatewayInPlaceholders(len(args))
-			res, err := tx.ExecContext(ctx, `DELETE FROM webhook_deliveries WHERE event_id IN (`+ph+`)`, args...)
-			if err != nil {
-				_ = tx.Rollback()
-				return totalEvents, totalDeliveries, err
-			}
-			n, _ := res.RowsAffected()
-			totalDeliveries += n
-			res, err = tx.ExecContext(ctx, `DELETE FROM platform_events WHERE id IN (`+ph+`)`, args...)
-			if err != nil {
-				_ = tx.Rollback()
-				return totalEvents, totalDeliveries, err
-			}
-			n, _ = res.RowsAffected()
-			totalEvents += n
-		}
-		if err := tx.Commit(); err != nil {
-			return totalEvents, totalDeliveries, err
-		}
-		if len(ids) < platformEventBatchSize {
-			return totalEvents, totalDeliveries, nil
-		}
-		auditPurgePause()
-	}
-}
 
 type countingWriter struct {
 	w io.Writer
@@ -1111,34 +360,7 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func tableExists(ctx context.Context, db *sql.DB, name string) bool {
-	var count int
-	if err := db.QueryRowContext(ctx, gatewayExistingTableCountSQL(1), name).Scan(&count); err != nil {
-		return false
-	}
-	return count == 1
-}
-
 // tableColumnNames returns non-generated column names in ordinal order.
-func tableColumnNames(ctx context.Context, db *sql.DB, table string) ([]string, error) {
-	rows, err := db.QueryContext(ctx, gatewayTableColumnsSQL(table))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var cols []string
-	for rows.Next() {
-		var cid int
-		var name, colType string
-		var notNull, pk int
-		var dflt sql.NullString
-		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
-			return nil, err
-		}
-		cols = append(cols, name)
-	}
-	return cols, rows.Err()
-}
 
 func normalizeExportCell(v any) any {
 	switch val := v.(type) {

@@ -185,8 +185,8 @@ func TestGatewayMongoTargetStoreRoundTripIntegration(t *testing.T) {
 		t.Fatalf("seed agent enrollment: %v", err)
 	}
 	hasEnroll, err := store.TargetHasActiveAgentEnrollment("prod", "main")
-	if err != nil || !hasEnroll {
-		t.Fatalf("TargetHasActiveAgentEnrollment = (%v, %v), want (true, nil)", hasEnroll, err)
+	if err != nil || hasEnroll {
+		t.Fatalf("TargetHasActiveAgentEnrollment before confirm = (%v, %v), want (false, nil)", hasEnroll, err)
 	}
 	if _, err := store.VerifyAgentEnrollment(plaintext, "staging", "main"); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("VerifyAgentEnrollment wrong target err = %v, want ErrUnauthorized", err)
@@ -203,6 +203,10 @@ func TestGatewayMongoTargetStoreRoundTripIntegration(t *testing.T) {
 	}
 	if err := store.ConfirmAgentEnrollment(verified.ID); err != nil {
 		t.Fatalf("ConfirmAgentEnrollment: %v", err)
+	}
+	hasEnrollAfter, err := store.TargetHasActiveAgentEnrollment("prod", "main")
+	if err != nil || !hasEnrollAfter {
+		t.Fatalf("TargetHasActiveAgentEnrollment after confirm = (%v, %v), want (true, nil)", hasEnrollAfter, err)
 	}
 	verifiedAfter, err := store.VerifyAgentEnrollment(plaintext, "prod", "main")
 	if err != nil {

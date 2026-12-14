@@ -2,7 +2,7 @@ package server
 
 import (
 	"context"
-	"database/sql"
+
 	"errors"
 	"net/http"
 	"net/url"
@@ -48,34 +48,13 @@ type assetTopologyStore interface {
 	CommitRuntimeAction(ctx context.Context, auth TokenAuth, req runtimeRequest, start runtimeStamp, objects map[string]runtimeObject, session string, auditID int64) error
 }
 
-type sqlAssetTopologyStore struct {
-	s *GatewayStore
-}
-
 func resolveAssetTopologyStore(h *GatewayHub) assetTopologyStore {
 	rt := hubRuntimeStore(h)
 	if ts, ok := rt.(assetTopologyStore); ok {
 		return ts
 	}
-	if h != nil && h.store != nil {
-		return sqlAssetTopologyStore{s: h.store}
-	}
-	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
-		return sqlAssetTopologyStore{s: sqlStore}
-	}
+
 	return nil
-}
-
-func (r sqlAssetTopologyStore) ReadAssetTopology(ctx context.Context, auth TokenAuth, scope string) (assetTopology, error) {
-	return r.s.readAssetTopology(ctx, auth, scope)
-}
-
-func (r sqlAssetTopologyStore) CurrentRuntimeStamp(ctx context.Context, auth TokenAuth, k runtimeKey) (runtimeStamp, error) {
-	return currentRuntime(ctx, r.s.db, auth, k)
-}
-
-func (r sqlAssetTopologyStore) CommitRuntimeAction(ctx context.Context, auth TokenAuth, req runtimeRequest, start runtimeStamp, objects map[string]runtimeObject, session string, auditID int64) error {
-	return commitSQLRuntimeAction(ctx, r.s, auth, req, start, objects, session, auditID)
 }
 
 func (h *GatewayHub) HandleAssetTopology(w http.ResponseWriter, r *http.Request) {
@@ -90,7 +69,7 @@ func (h *GatewayHub) HandleAssetTopology(w http.ResponseWriter, r *http.Request)
 	}
 	store := resolveAssetTopologyStore(h)
 	if store == nil {
-		writeSQLStoreUnsupported(w, "asset_topology_backend_unsupported")
+		writeStoreUnsupported(w, "asset_topology_backend_unsupported")
 		return
 	}
 	if r.Method == http.MethodPost {
@@ -121,56 +100,6 @@ func (h *GatewayHub) HandleAssetTopology(w http.ResponseWriter, r *http.Request)
 }
 
 var errTopologyScope = errors.New("topology scope not visible")
-
-func (s *GatewayStore) readAssetTopology(ctx context.Context, auth TokenAuth, scope string) (assetTopology, error) {
-	var empty assetTopology
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return empty, err
-	}
-	defer tx.Rollback()
-	clusters, err := readInventoryClusters(ctx, tx, auth)
-	if err != nil {
-		return empty, err
-	}
-	if scope != "" {
-		visible := false
-		for _, source := range clusters {
-			if source.AssetID == scope {
-				visible = true
-				break
-			}
-		}
-		if !visible {
-			return empty, errTopologyScope
-		}
-	}
-	machines, err := listInventoryMachines(tx, auth)
-	if err != nil {
-		return empty, err
-	}
-	links, err := readInventoryNodeLinks(ctx, tx, auth)
-	if err != nil {
-		return empty, err
-	}
-	systems, err := listBusinessInventory(tx, auth)
-	if err != nil {
-		return empty, err
-	}
-	g := buildAssetTopology(scope, clusters, machines, links, systems)
-	scopes, err := readRuntimeGraph(tx, auth, scope, &g, systems)
-	if err != nil {
-		return empty, err
-	}
-	out := g.result()
-	out.Runtime = scopes
-	actor, err := resolveInventoryActor(ctx, tx, auth)
-	if err != nil {
-		return out, err
-	}
-	out.CanBind = actor.active && actor.isAdmin
-	return out, nil
-}
 
 // The key encodes component boundaries so names and references stay opaque to callers.
 func topologyID(parts ...string) string {

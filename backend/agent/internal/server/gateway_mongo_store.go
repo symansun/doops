@@ -149,15 +149,15 @@ func validateGatewayMongoRuntimeCollections(names []string) error {
 }
 
 func (s *MongoGatewayStore) secretGCM() (cipher.AEAD, error) {
-	return (*GatewayStore)(nil).secretGCM()
+	return secretGCM()
 }
 
 func (s *MongoGatewayStore) encryptSecretWithAAD(plaintext string, aad []byte) (string, error) {
-	return (*GatewayStore)(nil).encryptSecretWithAAD(plaintext, aad)
+	return encryptSecretWithAAD(plaintext, aad)
 }
 
 func (s *MongoGatewayStore) decryptSecretWithAAD(ciphertext string, aad []byte) (string, error) {
-	return (*GatewayStore)(nil).decryptSecretWithAAD(ciphertext, aad)
+	return decryptSecretWithAAD(ciphertext, aad)
 }
 
 func (s *MongoGatewayStore) Collection(name string) *mongo.Collection {
@@ -713,6 +713,10 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 			mongo.IndexModel{
 				Keys:    bson.D{{Key: "audit.id", Value: 1}},
 				Options: options.Index().SetName("audit_id_unique").SetUnique(true).SetPartialFilterExpression(bson.D{{Key: "kind", Value: "audit_event"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "kind", Value: 1}, {Key: "audit.started_at_ms", Value: -1}},
+				Options: options.Index().SetName("audit_started_ms_idx"),
 			},
 			mongo.IndexModel{
 				Keys:    bson.D{{Key: "manifest.audit_id", Value: 1}},

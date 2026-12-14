@@ -21,7 +21,7 @@
 1. **优先级**：同时支持命令行参数（flag）与环境变量的项，**显式命令行参数优先于环境变量，环境变量优先于内置默认值**；显式传入互相冲突的开关组合会直接启动失败（fail-closed）。
 2. **禁止热加载**：Gateway 与 Agent 的环境变量仅在进程启动时读取或按启动快照定型，修改配置后必须重启对应服务才能生效。
 3. **凭据与权限红线**：含密钥、DSN、Token 的环境文件必须设置 `0600` 权限且**绝不提交到 Git 仓库**（`.gitignore` 已默认忽略 `.env` 与 `.env.local`，仅跟踪 `*.env.example` 模板）。
-4. **MongoDB 模式下执行宿主机离线命令**：当 Gateway 使用 `DOOPS_GATEWAY_STORE=mongodb` 时，在宿主机手工执行 `doops-gateway enroll`、`user`、`token`、`grant`、`audit`、`store`、`secret-key` 等子命令前，**必须先加载 `/etc/doops-gateway.env`**（例如 `set -a; source /etc/doops-gateway.env; set +a`），确保命令连接到线上 MongoDB 副本集而非本地默认路径。
+4. **执行宿主机离线命令前加载环境文件**：Gateway 统一使用 MongoDB 副本集作为唯一控制面存储引擎。在宿主机手工执行 `doops-gateway enroll`、`user`、`token`、`grant`、`audit`、`store`、`secret-key` 等子命令前，**必须先加载 `/etc/doops-gateway.env`**（例如 `set -a; source /etc/doops-gateway.env; set +a`），确保命令连接到线上 MongoDB 副本集。
 
 ---
 
@@ -33,10 +33,10 @@
 
 | 变量 | 必填 | 默认值 | 合法取值 / 格式 | 说明与失败行为 |
 | --- | --- | --- | --- | --- |
-| `DOOPS_GATEWAY_STORE` | 否 | `sqlite` | `sqlite` \| `mongodb` | 选择 Gateway 控制面存储引擎。未设置时默认 `sqlite`（路径由 `-db` 指定，默认 `/var/lib/doops-gateway/gateway.db`）；生产环境统一使用 `mongodb`。填写 `mysql` 或其它未支持值时启动直接报错 `gateway_store_invalid`，绝不静默回退。 |
-| `DOOPS_GATEWAY_DATA_DIR` | 否 | `/var/lib/doops-gateway` | 绝对路径目录（启动会自动创建 `skills/` 与 `artifacts/`，`0700`） | **仅在 `DOOPS_GATEWAY_STORE=mongodb` 时生效**，保存落盘的 Skill 包、File-First 巡检产物及文件化审计目录（SQLite 模式自动沿用 `-db` 所在目录）。相对路径报 `gateway_data_dir_invalid`，目录不可写报 `gateway_data_dir_unwritable` 并拒绝启动。 |
-| `DOOPS_GATEWAY_MONGODB_URI` | MongoDB 必填 | 空 | MongoDB 副本集连接 URI（推荐启用 TLS） | 当 `DOOPS_GATEWAY_STORE=mongodb` 以及执行 `store mongo-preflight` 时必填。URI 不进入命令参数或输出，缺失、格式错误或副本集/事务能力不可用时 fail-closed。 |
-| `DOOPS_GATEWAY_MONGODB_DATABASE` | MongoDB 必填 | 空 | MongoDB 数据库名 | 当 `DOOPS_GATEWAY_STORE=mongodb` 时作为控制面目标库；执行 `store mongo-preflight -confirm-database` 时必须与之完全一致且目标库为空。 |
+| `DOOPS_GATEWAY_STORE` | 否 | `mongodb` | `mongodb` | 选择 Gateway 控制面存储引擎（唯一受支持引擎为 `mongodb`，留空默认 `mongodb`）。填写已退役的 `sqlite`、`mysql` 或其它未支持值时启动直接报错 `gateway_store_invalid`，绝不静默回退。 |
+| `DOOPS_GATEWAY_DATA_DIR` | 否 | `/var/lib/doops-gateway` | 绝对路径目录（启动会自动创建 `skills/` 与 `artifacts/`，`0700`） | Gateway 宿主机文件根目录，保存落盘的 Skill 包、File-First 巡检产物及文件化审计目录。相对路径报 `gateway_data_dir_invalid`，目录不可写报 `gateway_data_dir_unwritable` 并拒绝启动。 |
+| `DOOPS_GATEWAY_MONGODB_URI` | 必填 | 空 | MongoDB 副本集连接 URI（必须启用 TLS 与 `replicaSet`） | Gateway 启动以及执行维护子命令与 `store mongo-preflight` 时必填。URI 不进入命令参数或输出，缺失、未启用 TLS、格式错误或副本集/事务能力不可用时 fail-closed。 |
+| `DOOPS_GATEWAY_MONGODB_DATABASE` | 必填 | 空 | MongoDB 数据库名 | Gateway 控制面目标库（11 个规范集合由启动引导幂等建索引）；执行 `store mongo-preflight -confirm-database` 时必须与之完全一致且目标库为空。 |
 | `DOOPS_AUDIT_STORAGE` | 否 | `db` | `db` \| `file` | 控制审计大正文存储方式：`db` 全量内联存在数据库；`file` 开启 File-First 审计文档存储（普通操作 `tail` 写入 `<dataDir>/audit/docs/YYYY-MM-DD/`、终态记录追加到 `<dataDir>/audit/records/YYYY-MM-DD.jsonl`，热库仅存轻量指针，支持热库清理后无缝回读）。非法值报 `gateway_audit_storage_invalid`、目录不可写报 `gateway_audit_doc_dir_unwritable` 并拒绝启动。 |
 
 ### 2.2 受管凭据加密主密钥与轮换

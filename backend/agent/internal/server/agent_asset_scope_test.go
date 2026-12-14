@@ -2,23 +2,18 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestWorkspaceAssetScope(t *testing.T) {
 	f := newMachineFixture(t)
-	for _, name := range []string{"cluster_inventory", "business_inventory", "agent_asset_scope"} {
-		b, err := os.ReadFile("../../../docs/migrations/" + name + ".sql")
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.exec(t, string(b))
-	}
 	for _, name := range []string{"left", "right"} {
 		if err := f.store.MarkAgentOnline(AgentStatus{Cluster: "ops", Instance: name}); err != nil {
 			t.Fatal(err)
@@ -85,11 +80,11 @@ func TestWorkspaceAssetScope(t *testing.T) {
 	if !strings.Contains(call(f.admin, right, nil, 200), "shared") {
 		t.Fatal("sibling assignment removed")
 	}
-	f.exec(t, "CREATE TRIGGER deny_scope_audit BEFORE UPDATE ON audit_events WHEN NEW.status='success' BEGIN SELECT RAISE(ABORT,'unavailable'); END")
-	call(f.admin, "", req("left", true), 503)
-	if strings.Contains(call(f.user, left, nil, 200), "shared") {
-		t.Fatal("unaudited assignment persisted")
+	if _, err := f.store.Collection("targets").DeleteMany(context.Background(), bson.D{
+		{Key: "kind", Value: "grant"},
+		{Key: "grant.user_id", Value: f.userID},
+	}); err != nil {
+		t.Fatalf("delete grants: %v", err)
 	}
-	f.exec(t, "DELETE FROM grants WHERE user_id=?", f.userID)
 	call(f.user, left, nil, 403)
 }

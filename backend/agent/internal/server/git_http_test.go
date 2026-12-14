@@ -342,7 +342,7 @@ wait
 	case <-time.After(3 * time.Second):
 		t.Fatal("Git client did not observe failed push")
 	}
-	audits, err := hub.store.ListAudit(10)
+	audits, err := hub.lifecycleStore.ListAuditFiltered(AuditFilter{Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +367,7 @@ wait
 		t.Fatalf("independent Git request after hook cancellation failed: HTTP %d %q, %v", response.StatusCode, body, err)
 	}
 	requireEventually(t, time.Second, func() bool { return len(hub.listActiveOperations()) == 0 })
-	audits, err = hub.store.ListAudit(10)
+	audits, err = hub.lifecycleStore.ListAuditFiltered(AuditFilter{Limit: 10})
 	if err != nil || len(audits) != len(originalAudits)+1 || audits[0].Status != "success" ||
 		!reflect.DeepEqual(audits[1:], originalAudits) {
 		t.Fatalf("independent Git request did not add exactly one success audit while preserving original audits: before=%#v, after=%#v, %v", originalAudits, audits, err)

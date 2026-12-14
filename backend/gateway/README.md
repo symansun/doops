@@ -14,9 +14,11 @@ go build -o ../bin/doops-gateway .
 ## 启动
 
 ```bash
-./bin/doops-gateway serve \
-  -db /var/lib/doops-gateway/gateway.db \
-  -port 42222
+export DOOPS_GATEWAY_STORE=mongodb
+export DOOPS_GATEWAY_MONGODB_URI='mongodb://user:pass@mongo.example/doops_gateway?replicaSet=rs0&tls=true'
+export DOOPS_GATEWAY_MONGODB_DATABASE=doops_gateway
+export DOOPS_GATEWAY_DATA_DIR=/var/lib/doops-gateway
+./bin/doops-gateway serve -port 42222
 ```
 
 ## 本地反向代理验收
@@ -28,7 +30,7 @@ go build -o ../bin/doops-gateway .
 bash backend/scripts/smoke-proxy-tunnel.sh
 ```
 
-脚本只使用临时 SQLite、临时端口和合成管理员数据；它会验证 GET 的 Host 路由、
+脚本使用临时 MongoDB 测试库（通过 `DOOPS_GATEWAY_MONGODB_URI` 或 `DOOPS_GATEWAY_MONGODB_TEST_URI`）、临时端口和合成管理员数据；它会验证 GET 的 Host 路由、
 查询参数、响应头、POST 请求体，以及 Agent 的 `/health/ready` 状态。测试结束后会
 清理进程和临时目录。
 

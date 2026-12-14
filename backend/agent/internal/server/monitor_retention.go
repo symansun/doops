@@ -169,118 +169,17 @@ var monitorRetentionGate struct {
 // the newest keepRuns runs of each schedule (the manual "" group included, so
 // every schedule and the manual history keep their latest runs) plus every run
 // still marked running.
-func (s *GatewayStore) monitorRetentionProtectedRuns(keepRuns int) (map[string]bool, error) {
-	protected := map[string]bool{}
-	rows, err := s.db.Query("SELECT DISTINCT schedule_id FROM monitor_runs WHERE status != 'running'")
-	if err != nil {
-		return nil, err
-	}
-	schedules := []string{}
-	for rows.Next() {
-		var scheduleID string
-		if err := rows.Scan(&scheduleID); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		schedules = append(schedules, scheduleID)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, err
-	}
-	_ = rows.Close()
-	if keepRuns <= 0 {
-		keepRuns = defaultMonitorArtifactKeepRuns
-	}
-	for _, scheduleID := range schedules {
-		runRows, err := s.db.Query("SELECT id FROM monitor_runs WHERE schedule_id=? ORDER BY started_at_ms DESC, id DESC LIMIT ?", scheduleID, keepRuns)
-		if err != nil {
-			return nil, err
-		}
-		for runRows.Next() {
-			var runID string
-			if err := runRows.Scan(&runID); err != nil {
-				_ = runRows.Close()
-				return nil, err
-			}
-			protected[runID] = true
-		}
-		if err := runRows.Err(); err != nil {
-			_ = runRows.Close()
-			return nil, err
-		}
-		_ = runRows.Close()
-	}
-	runningRows, err := s.db.Query("SELECT id FROM monitor_runs WHERE status = 'running'")
-	if err != nil {
-		return nil, err
-	}
-	defer runningRows.Close()
-	for runningRows.Next() {
-		var runID string
-		if err := runningRows.Scan(&runID); err != nil {
-			return nil, err
-		}
-		protected[runID] = true
-	}
-	return protected, runningRows.Err()
-}
 
 // monitorRetentionRunDirs lists the artifact directories a run still points at.
-func (s *GatewayStore) monitorRetentionRunDirs(runID string) ([]string, error) {
-	rows, err := s.db.Query("SELECT DISTINCT artifact_dir FROM monitor_run_items WHERE run_id=? AND artifact_dir != ''", runID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	dirs := []string{}
-	for rows.Next() {
-		var dir string
-		if err := rows.Scan(&dir); err != nil {
-			return nil, err
-		}
-		if strings.TrimSpace(dir) != "" {
-			dirs = append(dirs, dir)
-		}
-	}
-	return dirs, rows.Err()
-}
 
 // monitorRetentionExpiredRunIDs picks the expired candidates of one scan,
 // newest first so a large backlog drains predictably.
-func (s *GatewayStore) monitorRetentionExpiredRunIDs(cutoffMs int64, limit int) ([]string, error) {
-	if cutoffMs <= 0 {
-		return nil, nil
-	}
-	rows, err := s.db.Query("SELECT id FROM monitor_runs WHERE started_at_ms < ? AND status != 'running' ORDER BY started_at_ms DESC, id DESC LIMIT ?", cutoffMs, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	ids := []string{}
-	for rows.Next() {
-		var runID string
-		if err := rows.Scan(&runID); err != nil {
-			return nil, err
-		}
-		ids = append(ids, runID)
-	}
-	return ids, rows.Err()
-}
 
 // PruneMonitorRetention applies the retention policy once.
 //
 // force=false is the post-run trigger: it returns immediately unless the
 // throttle window has elapsed. force=true is the hourly fallback and always
 // scans. Both share one mutex so concurrent callers never prune in parallel.
-func (s *GatewayStore) PruneMonitorRetention(now time.Time, policy monitorRetentionPolicy, force bool) monitorRetentionResult {
-	if s == nil || s.db == nil {
-		return monitorRetentionResult{}
-	}
-	return runMonitorRetentionWithGate(now, policy, force, func() monitorRetentionResult {
-		return s.pruneMonitorRetentionLocked(now, policy)
-	})
-}
 
 func runMonitorRetentionWithGate(now time.Time, policy monitorRetentionPolicy, force bool, fn func() monitorRetentionResult) monitorRetentionResult {
 	var result monitorRetentionResult
@@ -315,108 +214,18 @@ func runMonitorRetentionWithGate(now time.Time, policy monitorRetentionPolicy, f
 	return fn()
 }
 
-func (s *GatewayStore) pruneMonitorRetentionLocked(now time.Time, policy monitorRetentionPolicy) monitorRetentionResult {
-	var result monitorRetentionResult
-	protected, err := s.monitorRetentionProtectedRuns(policy.KeepRuns)
-	if err != nil {
-		log.Printf("[gateway] monitor retention skipped: protected-run lookup failed: %v", err)
-		return result
-	}
-	expired, err := s.monitorRetentionExpiredRunIDs(policy.artifactCutoffMs(now), monitorRetentionRunsPerScan)
-	if err != nil {
-		log.Printf("[gateway] monitor retention skipped: expired-run lookup failed: %v", err)
-		return result
-	}
-	for _, runID := range expired {
-		if protected[runID] {
-			continue
-		}
-		dirs, err := s.monitorRetentionRunDirs(runID)
-		if err != nil {
-			log.Printf("[gateway] monitor retention run %s: artifact lookup failed: %v", runID, err)
-			continue
-		}
-		// Files first: the directory inventory is derived from these rows, so
-		// deleting the rows first would leak payload directories forever.
-		for _, dir := range dirs {
-			if err := s.removeMonitorArtifactDirErr(dir); err != nil {
-				// A directory we cannot remove must not block index cleanup:
-				// keeping the row would retry the same failure on every scan.
-				result.DirFailures++
-				log.Printf("[gateway] monitor retention run %s: remove artifact dir %s failed: %v (index row dropped anyway)", runID, dir, err)
-				continue
-			}
-			result.DirsRemoved++
-		}
-		tx, err := s.db.Begin()
-		if err != nil {
-			log.Printf("[gateway] monitor retention run %s: begin failed: %v", runID, err)
-			continue
-		}
-		itemsRes, err := tx.Exec("DELETE FROM monitor_run_items WHERE run_id=?", runID)
-		if err != nil {
-			_ = tx.Rollback()
-			log.Printf("[gateway] monitor retention run %s: item delete failed: %v", runID, err)
-			continue
-		}
-		runRes, err := tx.Exec("DELETE FROM monitor_runs WHERE id=? AND status != 'running'", runID)
-		if err != nil {
-			_ = tx.Rollback()
-			log.Printf("[gateway] monitor retention run %s: run delete failed: %v", runID, err)
-			continue
-		}
-		if err := tx.Commit(); err != nil {
-			log.Printf("[gateway] monitor retention run %s: commit failed: %v", runID, err)
-			continue
-		}
-		if n, err := itemsRes.RowsAffected(); err == nil {
-			result.ItemsDeleted += n
-		}
-		if n, err := runRes.RowsAffected(); err == nil && n > 0 {
-			result.RunsDeleted++
-		}
-	}
-	// Resource snapshots follow the artifact window: they are the per-run
-	// inventory the artifact rows point at.
-	if cutoffMs := policy.artifactCutoffMs(now); cutoffMs > 0 {
-		if _, err := s.db.Exec("DELETE FROM monitor_resource_snapshots WHERE collected_at_ms < ?", cutoffMs); err != nil {
-			log.Printf("[gateway] monitor retention: snapshot prune failed: %v", err)
-		}
-	}
-	result.MetricsDeleted = s.pruneMonitorRetentionMetrics(policy.metricCutoffMs(now))
-	if result.changed() {
-		log.Printf("[gateway] monitor retention removed runs=%d items=%d metrics=%d dirs=%d dir_failures=%d (artifact=%dd metric=%dd keep_runs=%d)",
-			result.RunsDeleted, result.ItemsDeleted, result.MetricsDeleted, result.DirsRemoved, result.DirFailures,
-			policy.ArtifactDays, policy.MetricDays, policy.KeepRuns)
-	}
-	return result
-}
+// Files first: the directory inventory is derived from these rows, so
+// deleting the rows first would leak payload directories forever.
+
+// A directory we cannot remove must not block index cleanup:
+// keeping the row would retry the same failure on every scan.
+
+// Resource snapshots follow the artifact window: they are the per-run
+// inventory the artifact rows point at.
 
 // pruneMonitorRetentionMetrics drops trend points older than the metric window.
 // Points outlive their run on purpose: the charts stay continuous after the
 // artifact rows expire, so this delete must not be tied to run deletion.
-func (s *GatewayStore) pruneMonitorRetentionMetrics(cutoffMs int64) int64 {
-	if cutoffMs <= 0 {
-		return 0
-	}
-	var total int64
-	for batch := 0; batch < monitorRetentionMetricBatches; batch++ {
-		res, err := s.db.Exec(gatewayMetricPruneBatchSQL(), cutoffMs, monitorRetentionMetricBatch)
-		if err != nil {
-			log.Printf("[gateway] monitor retention: metric prune failed: %v", err)
-			return total
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return total
-		}
-		total += n
-		if n < int64(monitorRetentionMetricBatch) {
-			break
-		}
-	}
-	return total
-}
 
 // maybePruneMonitorRetention is the post-run trigger. It is throttled and
 // returns silently inside the window.

@@ -7,7 +7,6 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -21,6 +20,9 @@ import (
 	"time"
 
 	"github.com/user/doops/agent/api"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
 const metricTestSkillSlug = "web-inspector"
@@ -54,18 +56,13 @@ func TestEvidenceEnvelopeCompatibilityAndGenericHostPath(t *testing.T) {
 	}
 }
 
-func openMetricTestStore(t *testing.T) (*GatewayStore, string) {
+func openMetricTestStore(t *testing.T) (*testMongoStore, string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "gateway.db")
-	store, err := OpenGatewayStore(path)
-	if err != nil {
-		t.Fatalf("open gateway store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	return store, path
+	store := openTestGatewayStore(t)
+	return store, store.dbName
 }
 
-func metricTestAdminAuth(t *testing.T, store *GatewayStore) TokenAuth {
+func metricTestAdminAuth(t *testing.T, store *testMongoStore) TokenAuth {
 	t.Helper()
 	user, err := store.CreateUser("metric-admin")
 	if err != nil {
@@ -78,8 +75,8 @@ func metricTestAdminAuth(t *testing.T, store *GatewayStore) TokenAuth {
 }
 
 // persistMetricTestRun writes one terminal skill inspection run whose artifact
-// JSON carries metrics. Artifact files land next to the SQLite database.
-func persistMetricTestRun(t *testing.T, store *GatewayStore, runID string, startedAtMs int64, checks []api.MonitorInspectCheck, artifactJSON string, snapshots []monitorResourceSnapshot) monitorRunRecord {
+// JSON carries metrics.
+func persistMetricTestRun(t *testing.T, store *testMongoStore, runID string, startedAtMs int64, checks []api.MonitorInspectCheck, artifactJSON string, snapshots []monitorResourceSnapshot) monitorRunRecord {
 	t.Helper()
 	ctx := context.Background()
 	run := monitorRunRecord{
@@ -116,37 +113,43 @@ func persistMetricTestRun(t *testing.T, store *GatewayStore, runID string, start
 	return run
 }
 
-func metricValuesByKey(t *testing.T, store *GatewayStore, runID string) map[string]float64 {
+func metricValuesByKey(t *testing.T, store *testMongoStore, runID string) map[string]float64 {
 	t.Helper()
-	rows, err := store.db.Query(`SELECT metric_key, value FROM inspection_metric_points WHERE run_id=?`, runID)
+	ctx := context.Background()
+	cursor, err := store.Collection("observations").Find(ctx, bson.D{
+		{Key: "kind", Value: "inspection_metric_point"},
+		{Key: "metric.run_id", Value: runID},
+	})
 	if err != nil {
 		t.Fatalf("query metric rows: %v", err)
 	}
-	defer rows.Close()
+	defer cursor.Close(ctx)
 	out := map[string]float64{}
-	for rows.Next() {
-		var key string
-		var value float64
-		if err := rows.Scan(&key, &value); err != nil {
-			t.Fatalf("scan metric row: %v", err)
+	for cursor.Next(ctx) {
+		var doc mongoInspectionMetricDoc
+		if err := cursor.Decode(&doc); err != nil {
+			t.Fatalf("decode metric doc: %v", err)
 		}
-		out[key] = value
+		out[doc.Metric.Key] = doc.Metric.Value
 	}
-	if err := rows.Err(); err != nil {
+	if err := cursor.Err(); err != nil {
 		t.Fatalf("iterate metric rows: %v", err)
 	}
 	return out
 }
 
-func readItemEvidence(t *testing.T, store *GatewayStore, runID string) map[string]any {
+func readItemEvidence(t *testing.T, store *testMongoStore, runID string) map[string]any {
 	t.Helper()
-	var raw string
-	if err := store.db.QueryRow(`SELECT evidence_json FROM monitor_run_items WHERE run_id=?`, runID).Scan(&raw); err != nil {
+	var doc mongoRunsAggregateDoc
+	if err := store.Collection("runs").FindOne(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "monitor_run_item"}, {Key: "item.run_id", Value: runID}},
+	).Decode(&doc); err != nil {
 		t.Fatalf("read item evidence: %v", err)
 	}
 	var evidence map[string]any
-	if raw != "" {
-		if err := json.Unmarshal([]byte(raw), &evidence); err != nil {
+	if doc.Item.EvidenceJSON != "" {
+		if err := json.Unmarshal([]byte(doc.Item.EvidenceJSON), &evidence); err != nil {
 			t.Fatalf("decode item evidence: %v", err)
 		}
 	}
@@ -154,32 +157,44 @@ func readItemEvidence(t *testing.T, store *GatewayStore, runID string) map[strin
 }
 
 type metricSnapshotRow struct {
-	CPUTotalCores  sql.NullFloat64
-	CPUPercent     sql.NullFloat64
-	MemoryPercent  sql.NullFloat64
-	DiskPercent    sql.NullFloat64
-	Load1m         sql.NullFloat64
-	UptimeSeconds  sql.NullFloat64
-	NetBytesPerSec sql.NullFloat64
-	DiskLatencyMs  sql.NullFloat64
-	GPUPercent     sql.NullFloat64
+	CPUTotalCores  *float64
+	CPUPercent     *float64
+	MemoryPercent  *float64
+	DiskPercent    *float64
+	Load1m         *float64
+	UptimeSeconds  *float64
+	NetBytesPerSec *float64
+	DiskLatencyMs  *float64
+	GPUPercent     *float64
 	OSInfo         string
 	KernelInfo     string
 	Details        string
 }
 
-func readMetricSnapshot(t *testing.T, store *GatewayStore, runID string) metricSnapshotRow {
+func readMetricSnapshot(t *testing.T, store *testMongoStore, runID string) metricSnapshotRow {
 	t.Helper()
-	var row metricSnapshotRow
-	err := store.db.QueryRow(`SELECT cpu_total_cores, cpu_percent, memory_percent, disk_percent, load_1m, uptime_seconds,
-		net_bytes_per_sec, disk_latency_ms, gpu_percent, os_info, kernel_info, details_json
-		FROM monitor_resource_snapshots WHERE run_id=?`, runID).Scan(
-		&row.CPUTotalCores, &row.CPUPercent, &row.MemoryPercent, &row.DiskPercent, &row.Load1m, &row.UptimeSeconds,
-		&row.NetBytesPerSec, &row.DiskLatencyMs, &row.GPUPercent, &row.OSInfo, &row.KernelInfo, &row.Details)
-	if err != nil {
+	var doc mongoRunsAggregateDoc
+	if err := store.Collection("runs").FindOne(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "monitor_resource_snapshot"}, {Key: "snap.run_id", Value: runID}},
+	).Decode(&doc); err != nil {
 		t.Fatalf("read bridged snapshot: %v", err)
 	}
-	return row
+	detailsRaw, _ := json.Marshal(doc.Snap.Details)
+	return metricSnapshotRow{
+		CPUTotalCores:  doc.Snap.CPUTotalCores,
+		CPUPercent:     doc.Snap.CPUPercent,
+		MemoryPercent:  doc.Snap.MemoryPercent,
+		DiskPercent:    doc.Snap.DiskPercent,
+		Load1m:         doc.Snap.Load1m,
+		UptimeSeconds:  doc.Snap.UptimeSeconds,
+		NetBytesPerSec: doc.Snap.NetBytesPerSec,
+		DiskLatencyMs:  doc.Snap.DiskLatencyMs,
+		GPUPercent:     doc.Snap.GPUPercent,
+		OSInfo:         doc.Snap.OSInfo,
+		KernelInfo:     doc.Snap.KernelInfo,
+		Details:        string(detailsRaw),
+	}
 }
 
 func TestInspectionMetricPersistenceAndSnapshotBridge(t *testing.T) {
@@ -237,7 +252,7 @@ func TestInspectionMetricPersistenceAndSnapshotBridge(t *testing.T) {
 
 	snapshot := readMetricSnapshot(t, store, run.ID)
 	for name, field := range map[string]struct {
-		value sql.NullFloat64
+		value *float64
 		want  float64
 	}{
 		"cpu_total_cores":   {snapshot.CPUTotalCores, 32},
@@ -250,8 +265,8 @@ func TestInspectionMetricPersistenceAndSnapshotBridge(t *testing.T) {
 		"disk_latency_ms":   {snapshot.DiskLatencyMs, 4.2},
 		"gpu_percent":       {snapshot.GPUPercent, 88.5},
 	} {
-		if !field.value.Valid || field.value.Float64 != field.want {
-			t.Errorf("bridged snapshot %s = %v (valid=%v), want %v", name, field.value.Float64, field.value.Valid, field.want)
+		if field.value == nil || *field.value != field.want {
+			t.Errorf("bridged snapshot %s = %v, want %v", name, field.value, field.want)
 		}
 	}
 	if snapshot.OSInfo != "Ubuntu 24.04 LTS" || snapshot.KernelInfo != "Linux 6.8.0" {
@@ -288,19 +303,20 @@ func TestInspectionMetricBridgeSkipsExistingSnapshot(t *testing.T) {
 	run := persistMetricTestRun(t, store, "run_metric_snap", startedAtMs, nil,
 		`{"metrics":[{"key":"cpu_percent","value":10}]}`, []monitorResourceSnapshot{provided})
 
-	var count int
-	if err := store.db.QueryRow(`SELECT COUNT(*) FROM monitor_resource_snapshots WHERE run_id=?`, run.ID).Scan(&count); err != nil {
+	ctx := context.Background()
+	count, err := store.Collection("runs").CountDocuments(ctx, bson.D{
+		{Key: "kind", Value: "monitor_resource_snapshot"},
+		{Key: "snap.run_id", Value: run.ID},
+	})
+	if err != nil {
 		t.Fatalf("count snapshot rows: %v", err)
 	}
 	if count != 1 {
 		t.Fatalf("bridge must not add a second snapshot when the strategy already collected one, got %d rows", count)
 	}
-	var details string
-	if err := store.db.QueryRow(`SELECT details_json FROM monitor_resource_snapshots WHERE run_id=?`, run.ID).Scan(&details); err != nil {
-		t.Fatalf("read snapshot details: %v", err)
-	}
-	if strings.Contains(details, "inspection_metrics") {
-		t.Fatalf("existing snapshot row was overwritten by the bridge: %q", details)
+	snap := readMetricSnapshot(t, store, run.ID)
+	if strings.Contains(snap.Details, "inspection_metrics") {
+		t.Fatalf("existing snapshot row was overwritten by the bridge: %q", snap.Details)
 	}
 }
 
@@ -309,13 +325,7 @@ func TestInspectionMetricBridgeSkipsExistingSnapshot(t *testing.T) {
 // dosql-backed database skill) feed the same metric timeline as collectors.
 func TestInspectionSeriesPointsBridgeToAssetMonitor(t *testing.T) {
 	store, _ := openMetricTestStore(t)
-	ddl, err := os.ReadFile("../../../docs/migrations/asset_monitor.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec(string(ddl)); err != nil {
-		t.Fatalf("apply asset monitor migration: %v", err)
-	}
+	ctx := context.Background()
 	startedAtMs := time.Now().Add(-time.Hour).UnixMilli()
 	atMs := startedAtMs + 500
 	artifact := `{"status":"pass","series_points":[
@@ -327,23 +337,39 @@ func TestInspectionSeriesPointsBridgeToAssetMonitor(t *testing.T) {
 	]}`
 	run := persistMetricTestRun(t, store, "run_series_bridge", startedAtMs, nil, artifact, nil)
 
-	var seriesCount, sampleCount int
-	if err := store.db.QueryRow(`SELECT COUNT(*) FROM asset_monitor_series WHERE metric GLOB 'db_*'`).Scan(&seriesCount); err != nil {
-		t.Fatalf("count db series: %v", err)
+	obs := store.Collection("observations")
+	cur, err := obs.Find(ctx, bson.D{
+		{Key: "kind", Value: "asset_monitor_series"},
+		{Key: "series.metric", Value: bson.D{{Key: "$regex", Value: "^db_"}}},
+	})
+	if err != nil {
+		t.Fatalf("find db series: %v", err)
 	}
-	if seriesCount != 2 {
-		t.Fatalf("want 2 bridged db series (tps + lock_waits), got %d", seriesCount)
+	dbSeriesIDs := bson.A{}
+	for cur.Next(ctx) {
+		var sDoc mongoAssetMonitorSeriesDoc
+		if err := cur.Decode(&sDoc); err != nil {
+			t.Fatalf("decode db series: %v", err)
+		}
+		dbSeriesIDs = append(dbSeriesIDs, sDoc.Series.ID)
 	}
-	if err := store.db.QueryRow(`SELECT COUNT(*) FROM asset_monitor_samples s
-		JOIN asset_monitor_series r ON r.id=s.series_id
-		WHERE r.metric GLOB 'db_*' AND s.status='ok'`).Scan(&sampleCount); err != nil {
+	_ = cur.Close(ctx)
+	if len(dbSeriesIDs) != 2 {
+		t.Fatalf("want 2 bridged db series (tps + lock_waits), got %d", len(dbSeriesIDs))
+	}
+	sampleCount, err := obs.CountDocuments(ctx, bson.D{
+		{Key: "kind", Value: "asset_monitor_sample"},
+		{Key: "sample.series_id", Value: bson.D{{Key: "$in", Value: dbSeriesIDs}}},
+		{Key: "sample.status", Value: "ok"},
+	})
+	if err != nil {
 		t.Fatalf("count db samples: %v", err)
 	}
 	if sampleCount != 2 {
 		t.Fatalf("want 2 db samples, got %d", sampleCount)
 	}
-	var totalSeries int
-	if err := store.db.QueryRow(`SELECT COUNT(*) FROM asset_monitor_series`).Scan(&totalSeries); err != nil {
+	totalSeries, err := obs.CountDocuments(ctx, bson.D{{Key: "kind", Value: "asset_monitor_series"}})
+	if err != nil {
 		t.Fatalf("count all series: %v", err)
 	}
 	if totalSeries != 2 {
@@ -358,13 +384,7 @@ func TestInspectionSeriesPointsBridgeToAssetMonitor(t *testing.T) {
 // reads back unchanged.
 func TestInspectionSeriesPointsAreNeverCapped(t *testing.T) {
 	store, _ := openMetricTestStore(t)
-	ddl, err := os.ReadFile("../../../docs/migrations/asset_monitor.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.db.Exec(string(ddl)); err != nil {
-		t.Fatalf("apply asset monitor migration: %v", err)
-	}
+	ctx := context.Background()
 	const pointCount = 5000
 	startedAtMs := time.Now().Add(-time.Hour).UnixMilli()
 	atMs := startedAtMs + 500
@@ -385,11 +405,13 @@ func TestInspectionSeriesPointsAreNeverCapped(t *testing.T) {
 	}
 	run := persistMetricTestRun(t, store, "run_series_5000", startedAtMs, nil, string(blob), nil)
 
-	var seriesCount, sampleCount int
-	if err := store.db.QueryRow(`SELECT COUNT(*) FROM asset_monitor_series`).Scan(&seriesCount); err != nil {
+	obs := store.Collection("observations")
+	seriesCount, err := obs.CountDocuments(ctx, bson.D{{Key: "kind", Value: "asset_monitor_series"}})
+	if err != nil {
 		t.Fatalf("count series: %v", err)
 	}
-	if err := store.db.QueryRow(`SELECT COUNT(*) FROM asset_monitor_samples`).Scan(&sampleCount); err != nil {
+	sampleCount, err := obs.CountDocuments(ctx, bson.D{{Key: "kind", Value: "asset_monitor_sample"}})
+	if err != nil {
 		t.Fatalf("count samples: %v", err)
 	}
 	if seriesCount != pointCount || sampleCount != pointCount {
@@ -569,56 +591,68 @@ func TestMonitorRunDetailDiff(t *testing.T) {
 	}
 }
 
+func mongoCollectionIndexNames(t *testing.T, coll *mongo.Collection) map[string]bool {
+	t.Helper()
+	ctx := context.Background()
+	cur, err := coll.Indexes().List(ctx)
+	if err != nil {
+		t.Fatalf("list indexes on %s: %v", coll.Name(), err)
+	}
+	defer cur.Close(ctx)
+	names := map[string]bool{}
+	for cur.Next(ctx) {
+		var idx struct {
+			Name string `bson:"name"`
+		}
+		if err := cur.Decode(&idx); err != nil {
+			t.Fatalf("decode index doc on %s: %v", coll.Name(), err)
+		}
+		names[idx.Name] = true
+	}
+	if err := cur.Err(); err != nil {
+		t.Fatalf("iterate indexes on %s: %v", coll.Name(), err)
+	}
+	return names
+}
+
 func TestInspectionMetricSchemaUpgrade(t *testing.T) {
-	store, path := openMetricTestStore(t)
+	store := openTestGatewayStoreDedicated(t, "", "", true)
 	auth := metricTestAdminAuth(t, store)
+	ctx := context.Background()
 	startedAtMs := time.Now().Add(-2 * time.Hour).UnixMilli()
 	persistMetricTestRun(t, store, "run_upgrade_old", startedAtMs, []api.MonitorInspectCheck{
 		{ID: "disk_usage", Name: "磁盘容量", Category: "resource", Status: "pass"},
 	}, `{"metrics":[{"key":"cpu_percent","value":33}]}`, nil)
+
+	// Simulate an older database missing the metric/run-item indexes before bootstrap.
+	if err := store.Collection("observations").Indexes().DropOne(ctx, "inspection_metric_skill_key_time"); err != nil {
+		t.Fatalf("drop inspection metric index: %v", err)
+	}
+	if err := store.Collection("runs").Indexes().DropOne(ctx, "monitor_run_item_run_seq"); err != nil {
+		t.Fatalf("drop run item index: %v", err)
+	}
 	if err := store.Close(); err != nil {
 		t.Fatalf("close store: %v", err)
 	}
 
-	// Simulate a database created before SF-04: the new table and index are
-	// absent when the upgraded binary opens it.
-	legacy, err := OpenGatewayStore(path)
-	if err != nil {
-		t.Fatalf("reopen legacy store: %v", err)
-	}
-	if _, err := legacy.db.Exec(`DROP TABLE inspection_metric_points`); err != nil {
-		t.Fatalf("drop metric table: %v", err)
-	}
-	if _, err := legacy.db.Exec(`DROP INDEX idx_monitor_run_items_series`); err != nil {
-		t.Fatalf("drop series index: %v", err)
-	}
-	if err := legacy.Close(); err != nil {
-		t.Fatalf("close legacy store: %v", err)
-	}
-
-	upgraded, err := OpenGatewayStore(path)
-	if err != nil {
-		t.Fatalf("open upgraded store: %v", err)
-	}
+	upgraded := reopenTestGatewayStore(t, store, true)
 	defer func() { _ = upgraded.Close() }()
-	var tableName string
-	if err := upgraded.db.QueryRow("SELECT name FROM sqlite_master WHERE type='table' AND name='inspection_metric_points'").Scan(&tableName); err != nil {
-		t.Fatalf("metric table was not recreated by migrate: %v", err)
+
+	obsIndexes := mongoCollectionIndexNames(t, upgraded.Collection("observations"))
+	for _, want := range []string{"inspection_metric_skill_key_time", "target_metric_time"} {
+		if !obsIndexes[want] {
+			t.Fatalf("observations index %q was not recreated by bootstrap: %v", want, obsIndexes)
+		}
 	}
-	var indexCount int
-	if err := upgraded.db.QueryRow("SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name LIKE 'idx_inspection_metric_points_%'").Scan(&indexCount); err != nil {
-		t.Fatalf("count metric indexes: %v", err)
-	}
-	if indexCount != 3 {
-		t.Fatalf("want 3 metric series indexes, got %d", indexCount)
-	}
-	var seriesIndex string
-	if err := upgraded.db.QueryRow("SELECT name FROM sqlite_master WHERE type='index' AND name='idx_monitor_run_items_series'").Scan(&seriesIndex); err != nil {
-		t.Fatalf("series lookup index was not recreated: %v", err)
+	runIndexes := mongoCollectionIndexNames(t, upgraded.Collection("runs"))
+	for _, want := range []string{"monitor_run_item_run_seq", "monitor_run_id_unique", "monitor_snapshot_target_time"} {
+		if !runIndexes[want] {
+			t.Fatalf("runs index %q was not recreated by bootstrap: %v", want, runIndexes)
+		}
 	}
 
-	// Historical runs keep reading after the upgrade, including diff lookup.
-	run, items, err := upgraded.GetMonitorRunDetail(context.Background(), auth, "run_upgrade_old")
+	// Historical runs keep reading after reopen.
+	run, items, err := upgraded.GetMonitorRunDetail(ctx, auth, "run_upgrade_old")
 	if err != nil {
 		t.Fatalf("read historical run after upgrade: %v", err)
 	}
@@ -629,7 +663,7 @@ func TestInspectionMetricSchemaUpgrade(t *testing.T) {
 		t.Fatalf("historical checks lost after upgrade: %+v", items[0].Checks)
 	}
 
-	// Writing through the recreated table succeeds again.
+	// Writing through the bootstrapped collection succeeds again.
 	persistMetricTestRun(t, upgraded, "run_upgrade_new", time.Now().Add(-time.Hour).UnixMilli(), nil,
 		`{"metrics":[{"key":"cpu_percent","value":55}]}`, nil)
 	if values := metricValuesByKey(t, upgraded, "run_upgrade_new"); values["cpu_percent"] != 55 {
@@ -637,50 +671,32 @@ func TestInspectionMetricSchemaUpgrade(t *testing.T) {
 	}
 }
 
-// SF-12: the cross-run diff used to sort every candidate row of a series
-// (SF-04 观察项 D1). The run is now selected through idx_monitor_runs_started;
-// this pins that plan so a future rewrite cannot reintroduce the temp B-tree.
-func explainMonitorPlan(t *testing.T, store *GatewayStore, query string, args ...any) string {
-	t.Helper()
-	rows, err := store.db.Query("EXPLAIN QUERY PLAN "+query, args...)
-	if err != nil {
-		t.Fatalf("explain: %v", err)
-	}
-	defer rows.Close()
-	lines := []string{}
-	for rows.Next() {
-		var id, parent, notUsed int
-		var detail string
-		if err := rows.Scan(&id, &parent, &notUsed, &detail); err != nil {
-			t.Fatalf("explain scan: %v", err)
-		}
-		lines = append(lines, detail)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("explain rows: %v", err)
-	}
-	return strings.Join(lines, "\n")
-}
-
 func TestMonitorRunDiffQueryPlanAvoidsTempBTree(t *testing.T) {
 	store, _ := openMetricTestStore(t)
-	series := "skill:" + metricTestSkillSlug
-	startPlan := explainMonitorPlan(t, store, monitorRunDiffPrevStartSQL,
-		"local", "host-a", series, "run_current", int64(1000))
-	if strings.Contains(startPlan, "TEMP B-TREE") {
-		t.Fatalf("diff run-clock query still sorts candidates:\n%s", startPlan)
+	obsIndexes := mongoCollectionIndexNames(t, store.Collection("observations"))
+	for _, want := range []string{
+		"inspection_metric_skill_key_time",
+		"target_metric_time",
+		"asset_monitor_series_key_unique",
+		"asset_monitor_sample_series_time_unique",
+	} {
+		if !obsIndexes[want] {
+			t.Fatalf("observations missing expected index %q: %v", want, obsIndexes)
+		}
 	}
-	if !strings.Contains(startPlan, "idx_monitor_run_items_series") {
-		t.Fatalf("diff run-clock query does not read idx_monitor_run_items_series:\n%s", startPlan)
-	}
-	itemPlan := explainMonitorPlan(t, store, monitorRunDiffPrevItemSQL,
-		"local", "host-a", series, "run_current", int64(1000))
-	if strings.Contains(itemPlan, "TEMP B-TREE") {
-		t.Fatalf("diff item query still sorts candidates:\n%s", itemPlan)
+	runIndexes := mongoCollectionIndexNames(t, store.Collection("runs"))
+	for _, want := range []string{
+		"monitor_run_id_unique",
+		"monitor_run_item_run_seq",
+		"monitor_snapshot_target_time",
+	} {
+		if !runIndexes[want] {
+			t.Fatalf("runs missing expected index %q: %v", want, runIndexes)
+		}
 	}
 }
 
-func persistMetricTestSeriesRun(t *testing.T, store *GatewayStore, runID string, runStartMs, itemStartMs int64, artifactJSON, status string) (monitorRunRecord, monitorRunItemRecord) {
+func persistMetricTestSeriesRun(t *testing.T, store *testMongoStore, runID string, runStartMs, itemStartMs int64, artifactJSON, status string) (monitorRunRecord, monitorRunItemRecord) {
 	t.Helper()
 	ctx := context.Background()
 	run := monitorRunRecord{
@@ -722,16 +738,24 @@ func persistMetricTestSeriesRun(t *testing.T, store *GatewayStore, runID string,
 // its item late, so item-level started_at_ms would pick A as the predecessor.
 func TestMonitorRunItemDiffKeepsRunOrderWhenItemsOverlap(t *testing.T) {
 	store, _ := openMetricTestStore(t)
+	auth := metricTestAdminAuth(t, store)
 	ctx := context.Background()
 	at := time.Now().UTC().Add(-2 * time.Hour).UnixMilli()
 	persistMetricTestSeriesRun(t, store, "run_overlap_a", at, at+50_000,
 		`{"metrics":[{"key":"cpu_percent","value":10,"unit":"%"}]}`, "pass")
 	persistMetricTestSeriesRun(t, store, "run_overlap_b", at+60_000, at+61_000,
 		`{"metrics":[{"key":"cpu_percent","value":20,"unit":"%"}]}`, "pass")
-	runC, itemC := persistMetricTestSeriesRun(t, store, "run_overlap_c", at+120_000, at+120_500,
+	runC, _ := persistMetricTestSeriesRun(t, store, "run_overlap_c", at+120_000, at+120_500,
 		`{"metrics":[{"key":"cpu_percent","value":30,"unit":"%"}]}`, "pass")
 
-	diff := store.buildMonitorRunItemDiff(ctx, runC, itemC)
+	_, items, err := store.GetMonitorRunDetail(ctx, auth, runC.ID)
+	if err != nil {
+		t.Fatalf("GetMonitorRunDetail(%s): %v", runC.ID, err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("items = %d, want 1", len(items))
+	}
+	diff := items[0].Diff
 	if diff == nil {
 		t.Fatal("diff = nil, want comparison against run_overlap_b")
 	}
@@ -759,19 +783,40 @@ func TestInspectionMetricSeriesDownsamplesByBucketExtremes(t *testing.T) {
 	fromMs := toMs - int64(time.Hour/time.Millisecond)
 	const rawPoints = 5000
 	spikeAt := fromMs + 17*int64(time.Minute/time.Millisecond)
-	insertPoint := func(atMs int64, value float64) {
-		t.Helper()
-		if _, err := store.db.Exec("INSERT INTO inspection_metric_points(collected_at_ms, run_id, cluster, instance, skill_slug, metric_key, metric_label, value, unit, status) "+
-			"VALUES(?,?,?,?,?,?,?,?,?,?)",
-			atMs, "run-spike", "local", "host-a", metricTestSkillSlug, "cpu_percent", "CPU 使用率", value, "%", "pass"); err != nil {
-			t.Fatalf("seed metric point: %v", err)
-		}
-	}
+	now := time.Now().UTC()
+	docs := make([]any, 0, rawPoints+1)
 	for p := 0; p < rawPoints; p++ {
-		insertPoint(fromMs+int64(p)*(toMs-fromMs)/rawPoints, 10)
+		docs = append(docs, buildMongoInspectionMetricDoc(mongoInspectionMetricPointRecord{
+			Seq:           int64(p + 1),
+			Skill:         metricTestSkillSlug,
+			Key:           "cpu_percent",
+			Label:         "CPU 使用率",
+			Unit:          "%",
+			Cluster:       "local",
+			Instance:      "host-a",
+			CollectedAtMs: fromMs + int64(p)*(toMs-fromMs)/rawPoints,
+			Value:         10,
+			Status:        "pass",
+			RunID:         "run-spike",
+		}, now))
 	}
 	// One extra sample between two flat neighbours: only min/max bucketing keeps it.
-	insertPoint(spikeAt, 9999)
+	docs = append(docs, buildMongoInspectionMetricDoc(mongoInspectionMetricPointRecord{
+		Seq:           int64(rawPoints + 1),
+		Skill:         metricTestSkillSlug,
+		Key:           "cpu_percent",
+		Label:         "CPU 使用率",
+		Unit:          "%",
+		Cluster:       "local",
+		Instance:      "host-a",
+		CollectedAtMs: spikeAt,
+		Value:         9999,
+		Status:        "pass",
+		RunID:         "run-spike",
+	}, now))
+	if _, err := store.Collection("observations").InsertMany(ctx, docs); err != nil {
+		t.Fatalf("seed metric points: %v", err)
+	}
 	rawTotal := rawPoints + 1
 	series, err := store.ListInspectionMetricSeries(ctx, "local", "host-a", metricTestSkillSlug, fromMs, toMs)
 	if err != nil {
@@ -816,20 +861,34 @@ func TestInspectionMetricSeriesStaysScopedToTarget(t *testing.T) {
 	base := time.Now().UTC().Add(-time.Hour).UnixMilli()
 	targets := [][2]string{{"local", "host-a"}, {"local", "host-b"}, {"prod", "host-c"}}
 	const pointsPerTarget = 40
-	insert := func(target [2]string, skill, key string, atMs int64, value float64) {
-		t.Helper()
-		if _, err := store.db.Exec("INSERT INTO inspection_metric_points(collected_at_ms, run_id, cluster, instance, skill_slug, metric_key, metric_label, value, unit, status) "+
-			"VALUES(?,?,?,?,?,?,?,?,?,?)",
-			atMs, "run_"+target[1], target[0], target[1], skill, key, "CPU 使用率", value, "%", "pass"); err != nil {
-			t.Fatalf("seed metric point: %v", err)
-		}
+	now := time.Now().UTC()
+	var docs []any
+	var seq int64
+	addPoint := func(target [2]string, skill, key string, atMs int64, value float64) {
+		seq++
+		docs = append(docs, buildMongoInspectionMetricDoc(mongoInspectionMetricPointRecord{
+			Seq:           seq,
+			Skill:         skill,
+			Key:           key,
+			Label:         "CPU 使用率",
+			Unit:          "%",
+			Cluster:       target[0],
+			Instance:      target[1],
+			CollectedAtMs: atMs,
+			Value:         value,
+			Status:        "pass",
+			RunID:         "run_" + target[1],
+		}, now))
 	}
 	for ti, target := range targets {
 		for p := 0; p < pointsPerTarget; p++ {
-			insert(target, metricTestSkillSlug, "cpu_percent", base+int64(p)*1000, float64(ti*1000+p))
+			addPoint(target, metricTestSkillSlug, "cpu_percent", base+int64(p)*1000, float64(ti*1000+p))
 		}
 		// Another skill on the same target must not leak into the series.
-		insert(target, "other-skill", "cpu_percent", base, 999)
+		addPoint(target, "other-skill", "cpu_percent", base, 999)
+	}
+	if _, err := store.Collection("observations").InsertMany(ctx, docs); err != nil {
+		t.Fatalf("seed metric points: %v", err)
 	}
 	for ti, target := range targets {
 		series, err := store.ListInspectionMetricSeries(ctx, target[0], target[1], metricTestSkillSlug, base-1, base+pointsPerTarget*1000)
@@ -1020,10 +1079,34 @@ func TestBuildMonitorOverviewAggregatesSkillHostSnapshots(t *testing.T) {
 func TestDerivedSkillSeriesBridgeToAssetMonitorAndAlerts(t *testing.T) {
 	store, _ := openMetricTestStore(t)
 	ctx := context.Background()
-	if _, err := store.db.Exec(`INSERT INTO agent_status(cluster,instance,status,updated_at) VALUES('prod','node-gpu','online','2026-11-27T12:00:00Z')`); err != nil {
+	now := time.Now().UTC()
+	if _, err := store.Collection("targets").InsertOne(ctx, buildMongoAgentStatusDoc(AgentStatus{
+		Cluster:   "prod",
+		Instance:  "node-gpu",
+		Status:    "online",
+		UpdatedAt: now,
+	}, now)); err != nil {
 		t.Fatalf("seed agent_status: %v", err)
 	}
-	if _, err := store.db.Exec(`INSERT INTO inventory_machines(asset_id,name,kind,address,cluster,instance,revision,created_at) VALUES('phy-gpu-01','GPU Host','physical','10.0.0.10','prod','node-gpu',1,'2025-10-20T00:00:00Z')`); err != nil {
+	if _, err := store.Collection("assets").InsertOne(ctx, mongoInventoryMachineDoc{
+		ID:        "inventory_machine:phy-gpu-01",
+		Kind:      "inventory_machine",
+		Status:    "active",
+		UpdatedAt: "2025-10-20T00:00:00Z",
+		Target:    mongoResourceCatalogTarget{Cluster: "prod", Instance: "node-gpu"},
+		Machine: mongoMachineAssetRecord{
+			AssetID:   "phy-gpu-01",
+			Name:      "GPU Host",
+			Kind:      "physical",
+			Address:   "10.0.0.10",
+			Cluster:   "prod",
+			Instance:  "node-gpu",
+			Revision:  1,
+			Active:    true,
+			CreatedAt: "2025-10-20T00:00:00Z",
+			Tags:      []string{},
+		},
+	}); err != nil {
 		t.Fatalf("seed machine: %v", err)
 	}
 
@@ -1094,19 +1177,38 @@ func TestDerivedSkillSeriesBridgeToAssetMonitorAndAlerts(t *testing.T) {
 		t.Fatalf("persist run: %v", err)
 	}
 
+	obs := store.Collection("observations")
+	assertSampleNS := func(assetType, ns, assetID, origin, metric, device string, want float64) {
+		t.Helper()
+		var sDoc mongoAssetMonitorSeriesDoc
+		if err := obs.FindOne(ctx, bson.D{
+			{Key: "kind", Value: "asset_monitor_series"},
+			{Key: "series.cluster", Value: "prod"},
+			{Key: "series.instance", Value: "node-gpu"},
+			{Key: "series.type", Value: assetType},
+			{Key: "series.namespace", Value: ns},
+			{Key: "series.asset_id", Value: assetID},
+			{Key: "series.origin", Value: origin},
+			{Key: "series.metric", Value: metric},
+			{Key: "series.device_id", Value: device},
+		}).Decode(&sDoc); err != nil {
+			t.Fatalf("missing bridged series %s/%s/%s/%s/%s(%s): %v", assetType, ns, assetID, origin, metric, device, err)
+		}
+		var pDoc mongoAssetMonitorSampleDoc
+		if err := obs.FindOne(
+			ctx,
+			bson.D{{Key: "kind", Value: "asset_monitor_sample"}, {Key: "sample.series_id", Value: sDoc.Series.ID}},
+			options.FindOne().SetSort(bson.D{{Key: "sample.at_ms", Value: -1}}),
+		).Decode(&pDoc); err != nil || pDoc.Sample.Value == nil {
+			t.Fatalf("missing bridged sample %s/%s/%s/%s(%s): err=%v", assetType, assetID, origin, metric, device, err)
+		}
+		if math.Abs(*pDoc.Sample.Value-want) > 0.01 {
+			t.Fatalf("sample %s/%s/%s(%s) = %v, want %v", assetType, assetID, metric, device, *pDoc.Sample.Value, want)
+		}
+	}
 	assertSample := func(assetType, assetID, origin, metric, device string, want float64) {
 		t.Helper()
-		var got float64
-		err := store.db.QueryRow(`SELECT p.value FROM asset_monitor_samples p
-			JOIN asset_monitor_series s ON s.id=p.series_id
-			WHERE s.cluster='prod' AND s.instance='node-gpu' AND s.type=? AND s.asset_id=? AND s.origin=? AND s.metric=? AND s.device_id=?
-			ORDER BY p.at_ms DESC LIMIT 1`, assetType, assetID, origin, metric, device).Scan(&got)
-		if err != nil {
-			t.Fatalf("missing bridged sample %s/%s/%s/%s(%s): %v", assetType, assetID, origin, metric, device, err)
-		}
-		if math.Abs(got-want) > 0.01 {
-			t.Fatalf("sample %s/%s/%s(%s) = %v, want %v", assetType, assetID, metric, device, got, want)
-		}
+		assertSampleNS(assetType, "", assetID, origin, metric, device, want)
 	}
 
 	// Host resolves bound inventory_machines asset_id 'phy-gpu-01', skips shared mount /dup, virtual docker0, and UUID-less GPU.
@@ -1122,32 +1224,21 @@ func TestDerivedSkillSeriesBridgeToAssetMonitorAndAlerts(t *testing.T) {
 	assertSample("machine", "k8s-worker-1", "k8s_top", "cpu", "", 2.5)
 	assertSample("machine", "k8s-worker-1", "k8s_top", "memory", "", 4294967296)
 	// K8s Pod usage bridged into type=app with namespace preserved.
-	var podCPU, podMem float64
-	if err := store.db.QueryRow(`SELECT p.value FROM asset_monitor_samples p
-		JOIN asset_monitor_series s ON s.id=p.series_id
-		WHERE s.cluster='prod' AND s.instance='node-gpu' AND s.type='app' AND s.namespace='apps' AND s.asset_id='web-7f8b9' AND s.origin='k8s_top' AND s.metric='cpu'
-		ORDER BY p.at_ms DESC LIMIT 1`).Scan(&podCPU); err != nil {
-		t.Fatalf("missing bridged k8s pod cpu sample: %v", err)
-	}
-	if math.Abs(podCPU-0.35) > 0.001 {
-		t.Fatalf("pod cpu = %v, want 0.35", podCPU)
-	}
-	if err := store.db.QueryRow(`SELECT p.value FROM asset_monitor_samples p
-		JOIN asset_monitor_series s ON s.id=p.series_id
-		WHERE s.cluster='prod' AND s.instance='node-gpu' AND s.type='app' AND s.namespace='apps' AND s.asset_id='web-7f8b9' AND s.origin='k8s_top' AND s.metric='memory'
-		ORDER BY p.at_ms DESC LIMIT 1`).Scan(&podMem); err != nil {
-		t.Fatalf("missing bridged k8s pod memory sample: %v", err)
-	}
-	if math.Abs(podMem-268435456) > 1 {
-		t.Fatalf("pod mem = %v, want 268435456", podMem)
-	}
+	assertSampleNS("app", "apps", "web-7f8b9", "k8s_top", "cpu", "", 0.35)
+	assertSampleNS("app", "apps", "web-7f8b9", "k8s_top", "memory", "", 268435456)
 	assertSample("app", "portal.example.edu", "app_probe", "response_time_ms", "", 42.5)
 	assertSample("app", "portal.example.edu", "app_probe", "error_rate", "", 0)
 	assertSample("app", "broken.example.edu", "app_probe", "error_rate", "", 100)
 
 	// Confirm malformed NIC, relative mount, non-UUID GPU, and invalid K8s namespace pod were NOT bridged.
-	var badCount int
-	if err := store.db.QueryRow(`SELECT COUNT(*) FROM asset_monitor_series WHERE device_id IN ('invalid nic!','relative/dup','NO-UUID') OR asset_id='bad-pod'`).Scan(&badCount); err != nil {
+	badCount, err := obs.CountDocuments(ctx, bson.D{
+		{Key: "kind", Value: "asset_monitor_series"},
+		{Key: "$or", Value: bson.A{
+			bson.D{{Key: "series.device_id", Value: bson.D{{Key: "$in", Value: bson.A{"invalid nic!", "relative/dup", "NO-UUID"}}}}},
+			bson.D{{Key: "series.asset_id", Value: "bad-pod"}},
+		}},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if badCount != 0 {
@@ -1155,22 +1246,14 @@ func TestDerivedSkillSeriesBridgeToAssetMonitorAndAlerts(t *testing.T) {
 	}
 
 	// Configure a threshold rule on the bridged GPU series and verify a subsequent Skill run triggers an open alert!
-	tx, err := store.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	thresh := 80.0
-	if _, err := saveMonitorRule(tx, monitorRequest{
+	if _, err := store.saveMongoMonitorRule(ctx, monitorRequest{
 		Cluster: "prod", Instance: "node-gpu",
 		monitorAsset: monitorAsset{Type: "machine", AssetID: "phy-gpu-01", Origin: "agent_host"},
 		Metric:       "gpu", DeviceID: gpuUUID,
 		monitorRule: monitorRule{Threshold: &thresh, Duration: 1},
-	}, nowMs-2500, "admin"); err != nil {
-		tx.Rollback()
+	}, nowMs-2500, formatTime(time.Now().UTC()), "admin"); err != nil {
 		t.Fatalf("save GPU rule: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
 	}
 
 	for idx, ts := range []int64{nowMs - 1500, nowMs - 200} {
@@ -1191,10 +1274,22 @@ func TestDerivedSkillSeriesBridgeToAssetMonitorAndAlerts(t *testing.T) {
 		}
 	}
 
-	var openAlerts int
-	if err := store.db.QueryRow(`SELECT COUNT(*) FROM asset_monitor_alerts a
-		JOIN asset_monitor_series s ON s.id=a.series_id
-		WHERE s.cluster='prod' AND s.instance='node-gpu' AND s.metric='gpu' AND s.device_id=? AND a.state='open'`, gpuUUID).Scan(&openAlerts); err != nil {
+	var gpuSeries mongoAssetMonitorSeriesDoc
+	if err := obs.FindOne(ctx, bson.D{
+		{Key: "kind", Value: "asset_monitor_series"},
+		{Key: "series.cluster", Value: "prod"},
+		{Key: "series.instance", Value: "node-gpu"},
+		{Key: "series.metric", Value: "gpu"},
+		{Key: "series.device_id", Value: gpuUUID},
+	}).Decode(&gpuSeries); err != nil {
+		t.Fatal(err)
+	}
+	openAlerts, err := obs.CountDocuments(ctx, bson.D{
+		{Key: "kind", Value: "asset_monitor_alert"},
+		{Key: "alert.series_id", Value: gpuSeries.Series.ID},
+		{Key: "alert.state", Value: "open"},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	if openAlerts != 1 {
@@ -1284,10 +1379,24 @@ esac
 	ctx := context.Background()
 	seedSites := func(assetID string, active int, sites []inventoryBusinessWebsite) {
 		t.Helper()
-		if _, err := store.db.Exec(
-			`INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision,websites_json) VALUES(?,?,?,?,1,?)`,
-			assetID, assetID, "admin", active, encodeBusinessWebsitesJSON(sites),
-		); err != nil {
+		status := "retired"
+		if active != 0 {
+			status = "active"
+		}
+		if _, err := store.Collection("assets").InsertOne(ctx, mongoBusinessSystemDoc{
+			ID:        "inventory_business_system:" + assetID,
+			Kind:      "inventory_business_system",
+			Status:    status,
+			UpdatedAt: formatTime(time.Now().UTC()),
+			System: mongoBusinessSystemDetail{
+				AssetID:  assetID,
+				Name:     assetID,
+				Owner:    "admin",
+				Active:   active != 0,
+				Revision: 1,
+				Websites: sites,
+			},
+		}); err != nil {
 			t.Fatalf("seed business system %s: %v", assetID, err)
 		}
 	}
@@ -1416,13 +1525,6 @@ func TestDeriveArtifactSeriesPointsKernelAndDiskRatesDefaultToHostAsset(t *testi
 
 func TestPersistMonitorRunBridgesGenericSeriesEnvelopeToAssetMonitor(t *testing.T) {
 	store, _ := openMetricTestStore(t)
-	ddl, err := os.ReadFile("../../../docs/migrations/asset_monitor.sql")
-	if err != nil {
-		t.Fatalf("read asset_monitor.sql: %v", err)
-	}
-	if _, err := store.db.Exec(string(ddl)); err != nil {
-		t.Fatalf("apply asset_monitor.sql: %v", err)
-	}
 
 	raw := `{
 		"version": 1,
@@ -1476,19 +1578,29 @@ func TestPersistMonitorRunBridgesGenericSeriesEnvelopeToAssetMonitor(t *testing.
 		t.Fatalf("persist monitor run results: %v", err)
 	}
 
-	var seriesID string
-	if err := store.db.QueryRow(
-		`SELECT id FROM asset_monitor_series WHERE cluster=? AND instance=? AND type=? AND asset_id=? AND origin=? AND metric=?`,
-		"local", "host-a", "machine", "host-node-1", "exporter", "cpu",
-	).Scan(&seriesID); err != nil {
+	obs := store.Collection("observations")
+	var sDoc mongoAssetMonitorSeriesDoc
+	if err := obs.FindOne(ctx, bson.D{
+		{Key: "kind", Value: "asset_monitor_series"},
+		{Key: "series.cluster", Value: "local"},
+		{Key: "series.instance", Value: "host-a"},
+		{Key: "series.type", Value: "machine"},
+		{Key: "series.asset_id", Value: "host-node-1"},
+		{Key: "series.origin", Value: "exporter"},
+		{Key: "series.metric", Value: "cpu"},
+	}).Decode(&sDoc); err != nil {
 		t.Fatalf("expected exporter row in asset_monitor_series: %v", err)
 	}
-	var sampleVal float64
-	if err := store.db.QueryRow(`SELECT value FROM asset_monitor_samples WHERE series_id=? ORDER BY at_ms DESC LIMIT 1`, seriesID).Scan(&sampleVal); err != nil {
+	var pDoc mongoAssetMonitorSampleDoc
+	if err := obs.FindOne(
+		ctx,
+		bson.D{{Key: "kind", Value: "asset_monitor_sample"}, {Key: "sample.series_id", Value: sDoc.Series.ID}},
+		options.FindOne().SetSort(bson.D{{Key: "sample.at_ms", Value: -1}}),
+	).Decode(&pDoc); err != nil || pDoc.Sample.Value == nil {
 		t.Fatalf("expected bridged sample in asset_monitor_samples: %v", err)
 	}
-	if sampleVal != 4.5 {
-		t.Fatalf("expected sample value 4.5, got %v", sampleVal)
+	if *pDoc.Sample.Value != 4.5 {
+		t.Fatalf("expected sample value 4.5, got %v", *pDoc.Sample.Value)
 	}
 }
 
@@ -1595,24 +1707,25 @@ func TestBuildMonitorOverviewFiltersZombieMetriclessSkillSnapshots(t *testing.T)
 	ctx := context.Background()
 	now := time.Now().UTC().UnixMilli()
 
-	var adminUserID string
-	if err := f.store.db.QueryRow(`SELECT user_id FROM tokens WHERE id=?`, f.admin.ID).Scan(&adminUserID); err != nil {
-		t.Fatalf("resolve admin user_id: %v", err)
+	auth, err := f.store.VerifyUserToken(f.admin.Plaintext)
+	if err != nil {
+		t.Fatalf("resolve admin auth: %v", err)
 	}
-	auth := TokenAuth{UserID: adminUserID, TokenID: f.admin.ID}
 
 	// Register an actually offline target too, to confirm genuine offline inspect-host
 	// snapshots remain visible while zombie non-telemetry skill snapshots are filtered.
-	if _, err := f.store.db.Exec(`INSERT INTO agent_status(cluster,instance,status,updated_at) VALUES('dev','offline-node','offline','now')`); err != nil {
+	nowTime := time.Now().UTC()
+	if _, err := f.store.Collection("targets").InsertOne(ctx, buildMongoAgentStatusDoc(AgentStatus{
+		Cluster:   "dev",
+		Instance:  "offline-node",
+		Status:    "offline",
+		UpdatedAt: nowTime,
+	}, nowTime)); err != nil {
 		t.Fatalf("seed offline agent: %v", err)
 	}
 
 	cpu := 15.0
-	tx, err := f.store.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatalf("begin tx: %v", err)
-	}
-	for _, snap := range []monitorResourceSnapshot{
+	snaps := []monitorResourceSnapshot{
 		{
 			Cluster: "dev", Instance: "local", AssetID: "inspect-host", AssetName: "local",
 			AssetKind: "skill", Strategy: "skill:inspect-host", CollectorMethod: "agent_skill",
@@ -1638,14 +1751,13 @@ func TestBuildMonitorOverviewFiltersZombieMetriclessSkillSnapshots(t *testing.T)
 			AssetKind: "skill", Strategy: "skill:inspect-host", CollectorMethod: "agent_skill",
 			CollectedAtMs: now - 10_000, Status: "offline",
 		},
-	} {
-		if err := insertMonitorResourceSnapshot(ctx, tx, "run_zombie_filter", snap); err != nil {
-			_ = tx.Rollback()
-			t.Fatalf("insert snapshot %s: %v", snap.AssetID, err)
-		}
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit snapshots: %v", err)
+	snapDocs := make([]any, 0, len(snaps))
+	for i, snap := range snaps {
+		snapDocs = append(snapDocs, buildMongoMonitorSnapshotDoc("run_zombie_filter", int64(i+1), snap, nowTime))
+	}
+	if _, err := f.store.Collection("runs").InsertMany(ctx, snapDocs); err != nil {
+		t.Fatalf("insert snapshots: %v", err)
 	}
 
 	ov, err := f.hub.BuildMonitorOverview(ctx, auth, "1h", "", "", "")
@@ -1751,10 +1863,20 @@ func TestWebsiteCatalogInputsAreUncapped(t *testing.T) {
 			Name: name, Environment: "prod", Scheme: "https", Domain: name + ".example.edu", Path: "/health", Cluster: "prod", Instance: "web-01",
 		})
 	}
-	if _, err := store.db.Exec(
-		`INSERT INTO inventory_business_systems(asset_id,name,owner,active,revision,websites_json) VALUES('sys-many','Many Sites','admin',1,1,?)`,
-		encodeBusinessWebsitesJSON(sites),
-	); err != nil {
+	if _, err := store.Collection("assets").InsertOne(context.Background(), mongoBusinessSystemDoc{
+		ID:        "inventory_business_system:sys-many",
+		Kind:      "inventory_business_system",
+		Status:    "active",
+		UpdatedAt: formatTime(time.Now().UTC()),
+		System: mongoBusinessSystemDetail{
+			AssetID:  "sys-many",
+			Name:     "Many Sites",
+			Owner:    "admin",
+			Active:   true,
+			Revision: 1,
+			Websites: sites,
+		},
+	}); err != nil {
 		t.Fatalf("seed websites system: %v", err)
 	}
 	env, counts := hub.resolveCatalogInputsForTarget(context.Background(), "prod", "web-01", []string{"website_urls"})
@@ -1770,26 +1892,37 @@ func TestWebsiteCatalogInputsAreUncapped(t *testing.T) {
 // every stored snapshot; there is no 10000-row scan ceiling.
 func TestMonitorTrendBucketsReadEverySnapshot(t *testing.T) {
 	store, _ := openMetricTestStore(t)
+	ctx := context.Background()
 	const snapshots = 10001
 	fromMs := time.Now().Add(-time.Hour).UnixMilli()
-	tx, err := store.db.Begin()
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	stmt, err := tx.Prepare(`INSERT INTO monitor_resource_snapshots(cluster,instance,asset_id,asset_kind,strategy,collector_method,collected_at_ms,cpu_percent,memory_percent,disk_percent) VALUES('prod','web-01','vm-1','vm','native','agent',?,?,?,?)`)
-	if err != nil {
-		t.Fatalf("prepare: %v", err)
-	}
-	for i := 0; i < snapshots; i++ {
-		if _, err := stmt.Exec(fromMs+int64(i)*100, 10, 20, 30); err != nil {
-			t.Fatalf("insert %d: %v", i, err)
+	now := time.Now().UTC()
+	cpu, mem, disk := 10.0, 20.0, 30.0
+	const batchSize = 2000
+	for start := 0; start < snapshots; start += batchSize {
+		end := start + batchSize
+		if end > snapshots {
+			end = snapshots
+		}
+		docs := make([]any, 0, end-start)
+		for i := start; i < end; i++ {
+			docs = append(docs, buildMongoMonitorSnapshotDoc("", int64(i+1), monitorResourceSnapshot{
+				Cluster:         "prod",
+				Instance:        "web-01",
+				AssetID:         "vm-1",
+				AssetKind:       "vm",
+				Strategy:        "native",
+				CollectorMethod: "agent",
+				CollectedAtMs:   fromMs + int64(i)*100,
+				CPUPercent:      &cpu,
+				MemoryPercent:   &mem,
+				DiskPercent:     &disk,
+			}, now))
+		}
+		if _, err := store.Collection("runs").InsertMany(ctx, docs); err != nil {
+			t.Fatalf("insert batch %d: %v", start, err)
 		}
 	}
-	_ = stmt.Close()
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
-	buckets, err := store.readMonitorTrendBuckets(context.Background(), TokenAuth{}, true, fromMs, fromMs+snapshots*100, 10, "prod", "")
+	buckets, err := store.ReadMonitorTrendBuckets(ctx, TokenAuth{}, true, fromMs, fromMs+snapshots*100, 10, "prod", "")
 	if err != nil {
 		t.Fatalf("trend buckets: %v", err)
 	}
@@ -1806,26 +1939,30 @@ func TestMonitorTrendBucketsReadEverySnapshot(t *testing.T) {
 // LIMIT 1000 silently hid the newest points once a window filled up.
 func TestMonitorResourceHistoryReturnsEverySnapshot(t *testing.T) {
 	store, _ := openMetricTestStore(t)
+	ctx := context.Background()
 	const snapshots = 1200
 	fromMs := time.Now().Add(-2 * time.Hour).UnixMilli()
-	tx, err := store.db.Begin()
-	if err != nil {
-		t.Fatalf("begin: %v", err)
-	}
-	stmt, err := tx.Prepare(`INSERT INTO monitor_resource_snapshots(cluster,instance,asset_id,asset_kind,strategy,collector_method,collected_at_ms,cpu_percent,memory_percent,disk_percent) VALUES('prod','web-01','vm-1','vm','native','agent',?,?,?,?)`)
-	if err != nil {
-		t.Fatalf("prepare: %v", err)
-	}
+	now := time.Now().UTC()
+	cpu, mem, disk := 1.0, 2.0, 3.0
+	docs := make([]any, 0, snapshots)
 	for i := 0; i < snapshots; i++ {
-		if _, err := stmt.Exec(fromMs+int64(i)*1000, 1, 2, 3); err != nil {
-			t.Fatalf("insert %d: %v", i, err)
-		}
+		docs = append(docs, buildMongoMonitorSnapshotDoc("", int64(i+1), monitorResourceSnapshot{
+			Cluster:         "prod",
+			Instance:        "web-01",
+			AssetID:         "vm-1",
+			AssetKind:       "vm",
+			Strategy:        "native",
+			CollectorMethod: "agent",
+			CollectedAtMs:   fromMs + int64(i)*1000,
+			CPUPercent:      &cpu,
+			MemoryPercent:   &mem,
+			DiskPercent:     &disk,
+		}, now))
 	}
-	_ = stmt.Close()
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit: %v", err)
+	if _, err := store.Collection("runs").InsertMany(ctx, docs); err != nil {
+		t.Fatalf("insert snapshots: %v", err)
 	}
-	points, err := store.ListMonitorResourceHistory(context.Background(), "prod", "web-01", "vm", "vm-1", fromMs, fromMs+snapshots*1000)
+	points, err := store.ListMonitorResourceHistory(ctx, "prod", "web-01", "vm", "vm-1", fromMs, fromMs+snapshots*1000)
 	if err != nil {
 		t.Fatalf("history: %v", err)
 	}

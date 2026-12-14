@@ -1,12 +1,12 @@
 # Gateway MongoDB migration plan
 
-Status: Gateway MongoDB runtime is active for production (`DOOPS_GATEWAY_STORE=mongodb`); the legacy Gateway MySQL storage backend and offline MySQL→MongoDB migrator (`store mongo-migrate`) have been retired.
+Status: **Completed** — DoOps Gateway now runs exclusively on a single control-plane storage engine (`DOOPS_GATEWAY_STORE=mongodb`, default `mongodb`); both legacy Gateway MySQL and Gateway SQLite (`GatewayStore`, `gateway-sqlite-schema.sql`, `backend/docs/migrations/*.sql`, and `store mongo-migrate`) have been retired.
 
 ## Current truth
 
-DoOps Gateway supports `mongodb` (production replica-set runtime via `MongoGatewayStore`) and `sqlite` (embedded single-file runtime for local/dev and unit tests). Gateway MySQL storage has been removed (`DOOPS_GATEWAY_STORE=mysql` fails closed with `gateway_store_invalid`). DoSql continues to support user-managed MySQL, PostgreSQL, and MongoDB target databases independently of Gateway storage.
+DoOps Gateway uses `mongodb` exclusively (`MongoGatewayStore` on a TLS MongoDB replica set with transactions across 11 canonical aggregate collections). Both `DOOPS_GATEWAY_STORE=sqlite` and `DOOPS_GATEWAY_STORE=mysql` (as well as any other non-`mongodb` value) fail closed at startup with `gateway_store_invalid`. DoSql continues to support user-managed MySQL, PostgreSQL, Oracle, MSSQL, and MongoDB target databases independently of Gateway storage.
 
-The Gateway store contains authentication, grants, credentials, agents, assets, skills, webhooks, audit records, monitor schedules, monitor runs, inspection items, metrics, alerts, and platform events. File-first inspection artifacts remain under the configured Gateway data directory and are indexed by the SQL store.
+The Gateway store contains authentication, grants, credentials, agents, assets, skills, webhooks, audit records, monitor schedules, monitor runs, inspection items, metrics, alerts, and platform events. File-first inspection artifacts and Skill packages remain under `DOOPS_GATEWAY_DATA_DIR` and are indexed by MongoDB.
 
 Adding `mongodb` to `DOOPS_GATEWAY_STORE` before the full implementation would create a partial backend and hide missing persistence paths. The selector must continue to reject unsupported values.
 

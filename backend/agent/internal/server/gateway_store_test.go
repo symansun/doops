@@ -4,85 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
-func TestOpenGatewayStoreRestrictsPersistentFilePermissions(t *testing.T) {
-	root := t.TempDir()
-	sharedDir := filepath.Join(root, "shared")
-	if err := os.Mkdir(sharedDir, 0755); err != nil {
-		t.Fatalf("create permissive store directory: %v", err)
-	}
-	databasePath := filepath.Join(sharedDir, "gateway.db")
-	if err := os.WriteFile(databasePath, nil, 0644); err != nil {
-		t.Fatalf("create permissive database file: %v", err)
-	}
-
-	// Creation modes are filtered by the process umask. Set the fixture's actual
-	// starting modes so the test checks the store, not the invoking shell.
-	if err := os.Chmod(sharedDir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(databasePath, 0644); err != nil {
-		t.Fatal(err)
-	}
-	store, err := OpenGatewayStore(databasePath)
-	if err != nil {
-		t.Fatalf("open gateway store: %v", err)
-	}
-	defer store.Close()
-
-	for path, want := range map[string]os.FileMode{
-		sharedDir:    0755,
-		databasePath: 0600,
-	} {
-		info, err := os.Stat(path)
-		if err != nil {
-			t.Fatalf("stat %s: %v", path, err)
-		}
-		if got := info.Mode().Perm(); got != want {
-			t.Fatalf("%s permissions = %04o, want %04o", path, got, want)
-		}
-	}
-	for _, sidecar := range []string{databasePath + "-wal", databasePath + "-shm"} {
-		info, err := os.Stat(sidecar)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			t.Fatalf("stat %s: %v", sidecar, err)
-		}
-		if got := info.Mode().Perm(); got != 0600 {
-			t.Fatalf("%s permissions = %04o, want 0600", sidecar, got)
-		}
-	}
-}
-
-func TestOpenGatewayStoreCreatesPrivateStoreDirectory(t *testing.T) {
-	storeDir := filepath.Join(t.TempDir(), "private")
-	store, err := OpenGatewayStore(filepath.Join(storeDir, "gateway.db"))
-	if err != nil {
-		t.Fatalf("open gateway store: %v", err)
-	}
-	defer store.Close()
-
-	info, err := os.Stat(storeDir)
-	if err != nil {
-		t.Fatalf("stat store directory: %v", err)
-	}
-	if got := info.Mode().Perm(); got != 0700 {
-		t.Fatalf("store directory permissions = %04o, want 0700", got)
-	}
-}
-
 func TestGatewayStoreOnlyIssuesUserTokensAndPermissions(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	user, err := store.CreateUser("alice")
@@ -121,36 +50,8 @@ func TestGatewayStoreOnlyIssuesUserTokensAndPermissions(t *testing.T) {
 	}
 }
 
-func TestGatewayStoreMigrationDropsRetiredCredentialRunAuthorizations(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
-	defer store.Close()
-
-	if _, err := store.db.Exec(`CREATE TABLE credential_run_authorizations (run_id TEXT PRIMARY KEY)`); err != nil {
-		t.Fatalf("create retired table: %v", err)
-	}
-	if err := store.migrate(); err != nil {
-		t.Fatalf("rerun migration: %v", err)
-	}
-
-	var count int
-	if err := store.db.QueryRow(
-		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'credential_run_authorizations'`,
-	).Scan(&count); err != nil {
-		t.Fatalf("query retired table: %v", err)
-	}
-	if count != 0 {
-		t.Fatal("retired credential run authorization table must be removed")
-	}
-}
-
 func TestGatewayStoreUserDefaultsToNoTargetAccess(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	user, err := store.CreateUser("operator")
@@ -179,10 +80,7 @@ func TestGatewayStoreUserDefaultsToNoTargetAccess(t *testing.T) {
 }
 
 func TestGatewayStoreTokenIDFastPathAndExpiredCleanup(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	user, err := store.CreateUser("alice")
@@ -233,10 +131,7 @@ func TestGatewayStoreTokenIDFastPathAndExpiredCleanup(t *testing.T) {
 }
 
 func TestGatewayStoreTokenAuthFailureReasons(t *testing.T) {
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, err := store.CreateUser("auth-reasons")
 	if err != nil {
@@ -289,19 +184,34 @@ func TestGatewayStoreTokenAuthFailureReasons(t *testing.T) {
 		t.Fatal(err)
 	}
 	invalidExpiry := newToken("invalid-expiry", time.Time{})
-	if _, err := store.db.Exec("UPDATE tokens SET expires_at = ? WHERE id = ?", "invalid-expiry", invalidExpiry.ID); err != nil {
+	if _, err := store.Collection("users").UpdateOne(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "token"}, {Key: "token.id", Value: invalidExpiry.ID}},
+		bson.D{{Key: "$set", Value: bson.D{{Key: "token.expires_at", Value: "invalid-expiry"}}}},
+	); err != nil {
 		t.Fatal(err)
 	}
 	if got := reasonOf(invalidExpiry.Plaintext); got != AuthFailureInvalidExpiry {
 		t.Fatalf("invalid expiry reason = %q", got)
 	}
-	if _, err := store.db.Exec("UPDATE tokens SET expires_at = ? WHERE id = ?", " ", invalidExpiry.ID); err != nil {
+	if _, err := store.Collection("users").UpdateOne(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "token"}, {Key: "token.id", Value: invalidExpiry.ID}},
+		bson.D{{Key: "$set", Value: bson.D{{Key: "token.expires_at", Value: " "}}}},
+	); err != nil {
 		t.Fatal(err)
 	}
 	if got := reasonOf(invalidExpiry.Plaintext); got != AuthFailureInvalidExpiry {
 		t.Fatalf("whitespace expiry became an unlimited token: %q", got)
 	}
-	if _, err := store.db.Exec("UPDATE tokens SET expires_at = '', revoked_at = ' ' WHERE id = ?", invalidExpiry.ID); err != nil {
+	if _, err := store.Collection("users").UpdateOne(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "token"}, {Key: "token.id", Value: invalidExpiry.ID}},
+		bson.D{{Key: "$set", Value: bson.D{
+			{Key: "token.expires_at", Value: ""},
+			{Key: "token.revoked_at", Value: " "},
+		}}},
+	); err != nil {
 		t.Fatal(err)
 	}
 	if got := reasonOf(invalidExpiry.Plaintext); got != AuthFailureRevoked {
@@ -314,10 +224,7 @@ func TestGatewayStoreTokenAuthFailureReasons(t *testing.T) {
 }
 
 func TestGatewayStoreTokenListOmitsExpiryForNonExpiringToken(t *testing.T) {
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, err := store.CreateUser("token-list")
 	if err != nil {
@@ -359,10 +266,7 @@ func TestGatewayStoreTokenListOmitsExpiryForNonExpiringToken(t *testing.T) {
 }
 
 func TestGatewayStoreTokenListRejectsInvalidExpiryMetadata(t *testing.T) {
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	user, err := store.CreateUser("token-list-corrupt-expiry")
 	if err != nil {
@@ -372,7 +276,11 @@ func TestGatewayStoreTokenListRejectsInvalidExpiryMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec("UPDATE tokens SET expires_at = ? WHERE id = ?", "invalid-expiry", token.ID); err != nil {
+	if _, err := store.Collection("users").UpdateOne(
+		context.Background(),
+		bson.D{{Key: "kind", Value: "token"}, {Key: "token.id", Value: token.ID}},
+		bson.D{{Key: "$set", Value: bson.D{{Key: "token.expires_at", Value: "invalid-expiry"}}}},
+	); err != nil {
 		t.Fatal(err)
 	}
 	_, err = store.ListTokens(TokenKindUser)
@@ -383,10 +291,7 @@ func TestGatewayStoreTokenListRejectsInvalidExpiryMetadata(t *testing.T) {
 }
 
 func TestGatewayStoreUserPasswordLogin(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	user, err := store.CreateUserWithPassword(CreateUserRequest{Name: "alice", Password: "Ab123456"})
@@ -420,10 +325,7 @@ func TestGatewayStoreUserPasswordLogin(t *testing.T) {
 }
 
 func TestGatewayStoreListUsersDoesNotDeadlockSingleConnection(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 
 	alice, err := store.CreateUser("alice")
 	if err != nil {
@@ -483,16 +385,13 @@ func TestGatewayStoreListUsersDoesNotDeadlockSingleConnection(t *testing.T) {
 		if byName["bob"].GrantCount != 1 || !byName["bob"].IsAdmin {
 			t.Fatalf("unexpected bob summary: %#v", byName["bob"])
 		}
-	case <-time.After(500 * time.Millisecond):
-		t.Fatal("ListUsers blocked while holding the only SQLite connection")
+	case <-time.After(5 * time.Second):
+		t.Fatal("ListUsers blocked while reading users and grants")
 	}
 }
 
 func TestGatewayStoreAuditCRUD(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	user, err := store.CreateUser("bob")
@@ -536,10 +435,7 @@ func TestGatewayStoreAuditCRUD(t *testing.T) {
 }
 
 func TestGatewayStoreAuditFilterAndPurge(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	alice, err := store.CreateUser("alice")
@@ -626,16 +522,22 @@ func TestGatewayStoreAuditFilterAndPurge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list remaining audit: %v", err)
 	}
-	if len(remaining) != 1 || remaining[0].Session != "new-session" {
+	var nonPurge []AuditEvent
+	var purgeReceipts int
+	for _, ev := range remaining {
+		if ev.Action == GatewayAction("audit:purge") {
+			purgeReceipts++
+			continue
+		}
+		nonPurge = append(nonPurge, ev)
+	}
+	if purgeReceipts != 1 || len(nonPurge) != 1 || nonPurge[0].Session != "new-session" {
 		t.Fatalf("unexpected remaining audit rows: %#v", remaining)
 	}
 }
 
 func TestGatewayStoreAgentStatusLifecycle(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	if err := store.MarkAgentOnline(AgentStatus{
@@ -681,10 +583,7 @@ func TestGatewayStoreAgentStatusLifecycle(t *testing.T) {
 }
 
 func TestGatewayStoreDoesNotLetStaleAgentTouchOverwriteLifecycle(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	oldConnectedAt := time.Now().UTC().Add(-time.Minute)
@@ -757,15 +656,15 @@ func TestGatewayStoreDoesNotLetStaleAgentTouchOverwriteLifecycle(t *testing.T) {
 }
 
 func TestGatewayStoreRecoversUpgradeAuditWithoutAnUnusedLedger(t *testing.T) {
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
-	var tables int
-	if err := store.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'upgrade_operations'`).Scan(&tables); err != nil || tables != 0 {
-		t.Fatalf("unexpected unused upgrade ledger: count=%d err=%v", tables, err)
+	collections, err := store.Collection("audit_events").Database().ListCollectionNames(
+		context.Background(),
+		bson.D{{Key: "name", Value: "upgrade_operations"}},
+	)
+	if err != nil || len(collections) != 0 {
+		t.Fatalf("unexpected unused upgrade ledger: collections=%v err=%v", collections, err)
 	}
 	id, err := store.StartAudit(AuditEvent{
 		Action: ActionAgentUpgrade, Cluster: "dev", Instance: "local",

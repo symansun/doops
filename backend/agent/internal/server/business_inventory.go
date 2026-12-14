@@ -3,10 +3,10 @@ package server
 import (
 	"bytes"
 	"context"
-	"database/sql"
+
 	"encoding/json"
 	"errors"
-	"fmt"
+
 	"io"
 	"net/http"
 	"unicode/utf8"
@@ -66,35 +66,13 @@ type businessInventoryStore interface {
 	PostBusinessInventory(ctx context.Context, auth TokenAuth, req businessInventoryRequest, parseErr error) (any, error)
 }
 
-type sqlBusinessInventoryStore struct {
-	s *GatewayStore
-}
-
 func resolveBusinessInventoryStore(h *GatewayHub) businessInventoryStore {
 	rt := hubRuntimeStore(h)
 	if bs, ok := rt.(businessInventoryStore); ok {
 		return bs
 	}
-	if h != nil && h.store != nil {
-		return sqlBusinessInventoryStore{s: h.store}
-	}
-	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
-		return sqlBusinessInventoryStore{s: sqlStore}
-	}
+
 	return nil
-}
-
-func (r sqlBusinessInventoryStore) ListBusinessInventory(ctx context.Context, auth TokenAuth) ([]inventoryBusinessSystem, error) {
-	tx, err := r.s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	return listBusinessInventory(tx, auth)
-}
-
-func (r sqlBusinessInventoryStore) PostBusinessInventory(ctx context.Context, auth TokenAuth, req businessInventoryRequest, parseErr error) (any, error) {
-	return r.s.postBusinessInventory(ctx, auth, req, parseErr)
 }
 
 func (h *GatewayHub) HandleBusinessInventory(w http.ResponseWriter, r *http.Request) {
@@ -133,74 +111,4 @@ func (h *GatewayHub) HandleBusinessInventory(w http.ResponseWriter, r *http.Requ
 	writeJSONHTTP(w, result)
 }
 
-func (s *GatewayStore) postBusinessInventory(ctx context.Context, auth TokenAuth, req businessInventoryRequest, parseErr error) (any, error) {
-	action := "request"
-	if req.Action == "create" || req.Action == "update" || req.Action == "delete" {
-		action = req.Action
-	}
-	event := AuditEvent{Action: GatewayAction("inventory:system:" + action), Session: "business-inventory-" + randomHex(10)}.withAuth(auth)
-	targetAssetID := req.AssetID
-	if req.System != nil && safeMachineID(req.System.AssetID) {
-		targetAssetID = req.System.AssetID
-	}
-	if safeMachineID(targetAssetID) {
-		event.CommandSummary = "asset_id=" + targetAssetID
-	}
-	auditFailure := machineInventoryProblem{503, "audit_unavailable", "审计暂不可用"}
-	auditID, err := s.StartAudit(event)
-	if err != nil {
-		return nil, auditFailure
-	}
-	revision, err := s.applyBusinessInventory(ctx, auth, req, parseErr, event.Session, auditID)
-	if err != nil {
-		p := businessProblem(err)
-		status := "error"
-		if p.status == 403 {
-			status = "forbidden"
-		}
-		if err := s.FinishAudit(auditID, AuditFinish{Status: status, Error: p.code}); err != nil {
-			return nil, auditFailure
-		}
-		return nil, p
-	}
-	if req.Action == "delete" {
-		return map[string]any{"asset_id": targetAssetID, "deleted": true}, nil
-	}
-	return map[string]any{"asset_id": targetAssetID, "revision": revision}, nil
-}
-
-func (s *GatewayStore) applyBusinessInventory(ctx context.Context, auth TokenAuth, req businessInventoryRequest, parseErr error, session string, auditID int64) (int64, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-	// Reserve the writer before checking the current role, revision and sources.
-	if err := gatewayExecExactlyOne(tx, `UPDATE audit_events SET status='executing' WHERE id=? AND session=? AND status='running'`, auditID, session); err != nil {
-		return 0, machineInventoryProblem{503, "audit_unavailable", "无法锁定本次审计记录"}
-	}
-	if err := requireInventoryAdmin(tx, auth); err != nil {
-		return 0, err
-	}
-	if parseErr != nil {
-		return 0, parseErr
-	}
-	var rev int64
-	var finish AuditFinish
-	if req.Action == "delete" {
-		if err := deleteBusinessSystem(tx, req.AssetID, *req.ExpectedRevision); err != nil {
-			return 0, err
-		}
-		finish = AuditFinish{Status: "success", CommandSummary: fmt.Sprintf("asset_id=%s deleted=true", req.AssetID)}
-	} else {
-		rev, err = saveBusinessSystem(ctx, tx, auth, *req.System, req.ExpectedRevision)
-		if err != nil {
-			return 0, err
-		}
-		finish = AuditFinish{Status: "success", CommandSummary: fmt.Sprintf("asset_id=%s revision=%d relation_source=manual", req.System.AssetID, rev)}
-	}
-	if err := finishAuditWith(tx, auditID, finish); err != nil {
-		return 0, machineInventoryProblem{503, "audit_unavailable", "审计写入失败"}
-	}
-	return rev, tx.Commit()
-}
+// Reserve the writer before checking the current role, revision and sources.

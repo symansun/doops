@@ -213,10 +213,8 @@ func TestCredentialHTTPDescriptionPatchFailsClosedWhenAuditUnavailable(t *testin
 	if err != nil {
 		t.Fatalf("create cred: %v", err)
 	}
-	// Make audit_events unwritable via trigger to prove fail-closed behavior.
-	if _, err := store.db.Exec(`CREATE TRIGGER block_audit_insert BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'audit_down'); END;`); err != nil {
-		t.Fatalf("create audit block trigger: %v", err)
-	}
+	// Make audit_events unwritable via collection validator to prove fail-closed behavior.
+	setTestMongoAuditValidator(t, store, bson.D{{Key: "kind", Value: "__audit_blocked_for_test__"}})
 
 	hub := NewGatewayHub(store, GatewayHubOptions{})
 	mux := http.NewServeMux()

@@ -1,11 +1,14 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 func TestPlatformMonitorFleetUsageAndIsolation(t *testing.T) {
@@ -208,20 +211,21 @@ func TestPlatformMonitorFleetUsageAndIsolation(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.store.db.Exec(`DELETE FROM grants WHERE user_id = ? AND cluster = ? AND instance = ?`,
-		aliceAuth.UserID, "prod", "api"); err != nil {
+	if _, err := f.store.Collection("targets").DeleteMany(context.Background(), bson.D{
+		{Key: "kind", Value: "grant"},
+		{Key: "grant.user_id", Value: aliceAuth.UserID},
+		{Key: "grant.cluster", Value: "prod"},
+		{Key: "grant.instance", Value: "api"},
+	}); err != nil {
 		t.Fatal(err)
 	}
 
-	// Verify idx_audit_started_ms is used for time-window scans.
-	var planID, planParent, planUnused int
-	var planDetail string
-	if err := f.store.db.QueryRow(`EXPLAIN QUERY PLAN SELECT id FROM audit_events WHERE started_at_ms >= ? AND started_at_ms <= ?`,
-		now.Add(-24*time.Hour).UnixMilli(), now.UnixMilli()).Scan(&planID, &planParent, &planUnused, &planDetail); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(planDetail, "idx_audit_started_ms") {
-		t.Fatalf("time window query did not use idx_audit_started_ms: %s", planDetail)
+	// Verify audit_events has MongoDB indexes bootstrapped for audit lookups and time ordering.
+	auditIndexes := mongoCollectionIndexNames(t, f.store.Collection("audit_events"))
+	for _, want := range []string{"audit_id_unique", "kind_target_updated", "status_updated"} {
+		if !auditIndexes[want] {
+			t.Fatalf("audit_events missing expected index %q: got %v", want, auditIndexes)
+		}
 	}
 
 	// Ordinary user sees only granted non-archived targets, own usage/tasks, and NO global load_trend.
@@ -241,7 +245,7 @@ func TestPlatformMonitorFleetUsageAndIsolation(t *testing.T) {
 }
 
 func TestDetachedTaskPersistenceAndRestartRecovery(t *testing.T) {
-	store := openCredentialTestStore(t)
+	store := openTestGatewayStore(t)
 	now := time.Now().UTC()
 	reg1 := newDetachedTaskRegistry(store)
 	reg1.register(&detachedTask{
@@ -256,7 +260,7 @@ func TestDetachedTaskPersistenceAndRestartRecovery(t *testing.T) {
 		Session: "s2", CommandSummary: "sleep 300", Status: "running", StartedAt: now.Add(-time.Minute),
 	})
 
-	// Simulate Gateway restart against the same SQLite store.
+	// Simulate Gateway restart against the same MongoDB store.
 	reg2 := newDetachedTaskRegistry(store)
 	done := reg2.get(501, "usr-1")
 	if done == nil || done.Status != "success" || done.TaskID != "t-501" || !strings.Contains(done.output, "all done") {

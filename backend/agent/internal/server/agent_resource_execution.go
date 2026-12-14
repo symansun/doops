@@ -2,9 +2,9 @@ package server
 
 import (
 	"context"
-	"database/sql"
+
 	"encoding/json"
-	"errors"
+
 	"slices"
 	"strings"
 	"time"
@@ -16,38 +16,12 @@ type agentResourceAuditWriter interface {
 	RecordAgentResourceAudit(ctx context.Context, auditID int64, cluster, instance string, generation uint64, connectedAt time.Time, manifestRevision uint64, refs []string) (bool, error)
 }
 
-type sqlAgentResourceAuditStore struct{ s *GatewayStore }
-
-func (w sqlAgentResourceAuditStore) RecordAgentResourceAudit(ctx context.Context, auditID int64, cluster, instance string, generation uint64, connectedAt time.Time, manifestRevision uint64, refs []string) (bool, error) {
-	if w.s == nil || w.s.db == nil {
-		return false, errors.New("target_manifest_audit_unavailable")
-	}
-	ids, err := json.Marshal(refs)
-	if err != nil {
-		return false, err
-	}
-	res, err := w.s.db.ExecContext(ctx, `INSERT INTO agent_resource_audit(audit_id,manifest_revision,resource_refs_json) SELECT e.id,?,? FROM audit_events e JOIN agent_status a ON a.cluster=e.cluster AND a.instance=e.instance WHERE e.id=? AND a.cluster=? AND a.instance=? AND a.generation=? AND a.connected_at=? AND a.status='online'`, manifestRevision, string(ids), auditID, cluster, instance, generation, formatTime(connectedAt))
-	if err != nil {
-		return false, errors.New("target_manifest_audit_unavailable")
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return false, errors.New("target_manifest_audit_unavailable")
-	}
-	return n == 1, nil
-}
-
 func resolveAgentResourceAuditWriter(h *GatewayHub) agentResourceAuditWriter {
 	rt := hubRuntimeStore(h)
 	if writer, ok := rt.(agentResourceAuditWriter); ok {
 		return writer
 	}
-	if h != nil && h.store != nil {
-		return sqlAgentResourceAuditStore{s: h.store}
-	}
-	if sqlStore, ok := rt.(*GatewayStore); ok && sqlStore != nil {
-		return sqlAgentResourceAuditStore{s: sqlStore}
-	}
+
 	return nil
 }
 
@@ -166,39 +140,4 @@ func executionResourceRefs(m targetManifest, raw json.RawMessage, tool, skillSou
 		}
 	}
 	return refs, nil
-}
-
-func loadManifestAudit(ctx context.Context, db *sql.DB, events []AuditEvent) error {
-	if len(events) == 0 {
-		return nil
-	}
-	var installed int
-	if err := db.QueryRowContext(ctx, gatewayExistingTableCountSQL(1), "agent_resource_audit").Scan(&installed); err != nil || installed != 1 {
-		return err
-	}
-	args := make([]any, len(events))
-	at := make(map[int64]int, len(events))
-	for i, e := range events {
-		args[i] = e.ID
-		at[e.ID] = i
-	}
-	rows, err := db.QueryContext(ctx, `SELECT audit_id,manifest_revision,resource_refs_json FROM agent_resource_audit WHERE audit_id IN (`+gatewayInPlaceholders(len(args))+`)`, args...)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id int64
-		var rev uint64
-		var refs []byte
-		if err := rows.Scan(&id, &rev, &refs); err != nil {
-			return err
-		}
-		e := &events[at[id]]
-		e.ManifestRevision = rev
-		if err := json.Unmarshal(refs, &e.ResourceRefs); err != nil {
-			return err
-		}
-	}
-	return rows.Err()
 }

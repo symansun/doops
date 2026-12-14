@@ -5,10 +5,20 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d /tmp/doops-proxy-smoke.XXXXXX)"
 GW_BIN="${TMP}/doops-gateway"
 AGENT_BIN="${TMP}/doops-agent"
-GW_DB="${TMP}/gateway.db"
+GW_DATA="${TMP}/data"
 GW_LOG="${TMP}/gateway.log"
 AGENT_LOG="${TMP}/agent.log"
 UPSTREAM_LOG="${TMP}/upstream.log"
+MONGO_URI="${DOOPS_GATEWAY_MONGODB_URI:-${DOOPS_GATEWAY_MONGODB_TEST_URI:-}}"
+if [[ -z "${MONGO_URI}" ]]; then
+  echo "missing DOOPS_GATEWAY_MONGODB_URI (or DOOPS_GATEWAY_MONGODB_TEST_URI); start local TLS replica set with: eval \"\$(bash backend/scripts/start-test-mongodb-rs.sh start)\"" >&2
+  exit 1
+fi
+export DOOPS_GATEWAY_STORE="mongodb"
+export DOOPS_GATEWAY_MONGODB_URI="${MONGO_URI}"
+export DOOPS_GATEWAY_MONGODB_DATABASE="doops_proxy_smoke_$$"
+export DOOPS_GATEWAY_DATA_DIR="${GW_DATA}"
+mkdir -p "${GW_DATA}"
 
 read -r GW_PORT AGENT_PORT UPSTREAM_PORT < <(
   python3 - <<'PY'
@@ -92,7 +102,6 @@ wait_for_http "http://127.0.0.1:${UPSTREAM_PORT}/health" 200
 
 echo "[3/8] starting the real gateway process"
 "${GW_BIN}" serve \
-  -db "${GW_DB}" \
   -port "${GW_PORT}" \
   -operation-timeout 10s \
   -target-queue-timeout 2s >"${GW_LOG}" 2>&1 &
@@ -100,9 +109,9 @@ GW_PID=$!
 wait_for_http "http://127.0.0.1:${GW_PORT}/health" 200
 
 echo "[4/8] creating a synthetic admin route"
-"${GW_BIN}" user create -db "${GW_DB}" -name smoke-admin >/dev/null
-"${GW_BIN}" grant -db "${GW_DB}" -user smoke-admin -admin >/dev/null
-TOKEN="$("${GW_BIN}" token create -db "${GW_DB}" -user smoke-admin -name smoke |
+"${GW_BIN}" user create -name smoke-admin >/dev/null
+"${GW_BIN}" grant -user smoke-admin -admin >/dev/null
+TOKEN="$("${GW_BIN}" token create -user smoke-admin -name smoke |
   awk -F= '/^token=/{print $2}')"
 test -n "${TOKEN}"
 curl --noproxy '*' -fsS -X POST \

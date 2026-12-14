@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -10,7 +11,9 @@ import (
 
 func TestAssetMonitorIndependentDeviceSeriesHTTP(t *testing.T) {
 	f := monitorFixture(t)
-	if _, err := f.store.db.Exec(`INSERT INTO agent_status(cluster,instance,updated_at) VALUES('dev','local','now')`); err != nil {
+	if _, err := f.store.Collection("targets").InsertOne(context.Background(), buildMongoAgentStatusDoc(AgentStatus{
+		Cluster: "dev", Instance: "local", Status: "online",
+	}, time.Now().UTC())); err != nil {
 		t.Fatal(err)
 	}
 	type channel struct {

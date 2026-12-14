@@ -8,12 +8,9 @@ import (
 	"testing"
 )
 
-func newAdminStoreAndToken(t *testing.T) (*GatewayStore, string) {
+func newAdminStoreAndToken(t *testing.T) (*testMongoStore, string) {
 	t.Helper()
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	user, err := store.CreateUser("admin")
 	if err != nil {
 		t.Fatalf("create user: %v", err)

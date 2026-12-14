@@ -46,10 +46,7 @@ func shortAgentTunnel(t *testing.T, timeout time.Duration) {
 // Gateway whose hub is not needed by these transport-level probes.
 func serveRawAgentTunnel(t *testing.T) (*httptest.Server, *websocket.Conn) {
 	t.Helper()
-	store, err := OpenGatewayStore(t.TempDir() + "/gateway.db")
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	t.Cleanup(func() { _ = store.Close() })
 	gw := &Gateway{}
 	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}

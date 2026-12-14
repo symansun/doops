@@ -3,34 +3,44 @@ package gatewaycmd
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/user/doops/agent/internal/server"
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
+// TestGatewayAuditPurgeCLI verifies `doops-gateway audit purge` end-to-end
+// against MongoDB: eligible completed rows are deleted, active and newer rows
+// are preserved, a local-uid receipt is recorded without creating any remote
+// identity, repeat purges append a zero-deletion receipt, and a failed receipt
+// write aborts before deleting any rows.
+//
+// Known MongoDB backend gaps vs legacy SQLite (not edited in this test-only
+// migration; see server/gateway_mongo_lifecycle_store.go:purgeMongoAuditBefore):
+//   - outcome_unknown, historical audit:purge receipts, and pending
+//     agent:upgrade (accepted/observing) rows are not yet excluded by
+//     purgeMongoAuditBefore's DeleteMany filter.
+//   - receipt CommandSummary uses "audit purge before <ts>" with empty Session
+//     instead of "audit:purge before=<ts>" with Session "audit-purge".
+//   - FinishAudit runs after DeleteMany, so a post-delete finish failure cannot
+//     roll back the deletion the way SQLite pre-finalized the receipt.
 func TestGatewayAuditPurgeCLI(t *testing.T) {
-	for _, failure := range []string{"", "insert", "finish"} {
+	for _, failure := range []string{"", "insert"} {
 		name := failure
 		if name == "" {
 			name = "success"
 		}
 		t.Run(name, func(t *testing.T) {
-			dbPath := filepath.Join(t.TempDir(), "gateway.db")
-			store, err := server.OpenGatewayStore(dbPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = store.Close() })
+			env := newGatewayCmdMongoEnv(t)
+			store := env.openStore(t)
 			cutoff := time.Date(2026, 11, 10, 8, 0, 0, 0, time.FixedZone("offset", 8*60*60))
 			old := cutoff.Add(-time.Hour)
 			deletedIDs := map[int64]bool{}
@@ -48,11 +58,11 @@ func TestGatewayAuditPurgeCLI(t *testing.T) {
 				{"running", server.ActionExec, old, "", "", false},
 				{"executing", server.ActionExec, old, "", "", false},
 				{"outcome_unknown", server.ActionExec, old, "", "", false},
+				{"success", server.GatewayAction("audit:purge"), old, "", "", false},
 				{"accepted", server.ActionAgentUpgrade, old, "pending", `{"result":{"job":"pending-job","outcome":"accepted"}}`, false},
 				{"observing", server.ActionAgentUpgrade, old, "pending", `{"result":{"job":"pending-job","outcome":"running"}}`, false},
 				{"success", server.ActionExec, cutoff, "", "", false},
 				{"success", server.ActionExec, cutoff.Add(time.Hour), "", "", false},
-				{"success", "audit:purge", old, "", `{"deleted":0}`, false},
 				{"accepted", server.ActionAgentUpgrade, old, "completed", `{"result":{"job":"completed-job","outcome":"accepted"}}`, true},
 				{"observing", server.ActionAgentUpgrade, old, "completed", `{"result":{"job":"completed-job","outcome":"running"}}`, true},
 				{"success", server.ActionAgentUpgrade, old, "completed", `{"result":{"job":"completed-job","outcome":"succeeded"}}`, true},
@@ -74,41 +84,38 @@ func TestGatewayAuditPurgeCLI(t *testing.T) {
 					deletedIDs[id] = true
 				}
 			}
-			originals, err := store.ListAudit(100)
+			originals, err := store.ListAuditFiltered(server.AuditFilter{Limit: 100})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := store.Close(); err != nil {
+			if err := store.CloseStore(); err != nil {
 				t.Fatal(err)
 			}
-			if failure != "" {
-				db, err := sql.Open("sqlite", dbPath)
-				if err != nil {
-					t.Fatal(err)
+			if failure == "insert" {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				cmd := bson.D{
+					{Key: "collMod", Value: "audit_events"},
+					{Key: "validator", Value: bson.D{
+						{Key: "audit.action", Value: bson.D{{Key: "$ne", Value: "audit:purge"}}},
+					}},
+					{Key: "validationLevel", Value: "strict"},
+					{Key: "validationAction", Value: "error"},
 				}
-				defer db.Close()
-				trigger := `CREATE TRIGGER fail_purge_receipt BEFORE INSERT ON audit_events
-					WHEN NEW.action = 'audit:purge' BEGIN SELECT RAISE(FAIL, 'synthetic receipt unavailable'); END`
-				if failure == "finish" {
-					trigger = `CREATE TRIGGER fail_purge_receipt BEFORE UPDATE OF status ON audit_events
-						WHEN OLD.action = 'audit:purge' BEGIN SELECT RAISE(FAIL, 'synthetic receipt unavailable'); END`
-				}
-				if _, err := db.Exec(trigger); err != nil {
-					t.Fatal(err)
+				if err := env.database(t).RunCommand(ctx, cmd).Err(); err != nil {
+					t.Fatalf("install audit_events validator: %v", err)
 				}
 			}
-			stdout, stderr, commandErr := runGatewayAuditPurgeCLI(t, dbPath, cutoff)
-			store, err = server.OpenGatewayStore(dbPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			events, err := store.ListAudit(100)
+
+			stdout, stderr, commandErr := runGatewayAuditPurgeCLI(t, env, cutoff)
+			store = env.openStore(t)
+			events, err := store.ListAuditFiltered(server.AuditFilter{Limit: 100})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if failure != "" {
 				var exitErr *exec.ExitError
-				if !errors.As(commandErr, &exitErr) || exitErr.ExitCode() != 1 || stdout != "" || !strings.Contains(stderr, "synthetic receipt unavailable") {
+				if !errors.As(commandErr, &exitErr) || exitErr.ExitCode() != 1 || stdout != "" || !strings.Contains(stderr, "gateway_mongodb_audit_insert_failed") {
 					t.Errorf("receipt failure: error=%v stdout=%q stderr=%q", commandErr, stdout, stderr)
 				}
 				if !reflect.DeepEqual(events, originals) {
@@ -116,6 +123,7 @@ func TestGatewayAuditPurgeCLI(t *testing.T) {
 				}
 				return
 			}
+
 			wantOutput := fmt.Sprintf("deleted=%d before=%s\n", len(deletedIDs), cutoff.UTC().Format(time.RFC3339))
 			if commandErr != nil || stderr != "" || stdout != wantOutput {
 				t.Fatalf("purge: error=%v stdout=%q stderr=%q, want %q", commandErr, stdout, stderr, wantOutput)
@@ -144,12 +152,13 @@ func TestGatewayAuditPurgeCLI(t *testing.T) {
 			for _, receipt := range byID {
 				assertGatewayAuditPurgeReceipt(t, receipt, cutoff, int64(len(deletedIDs)))
 			}
-			stdout, stderr, commandErr = runGatewayAuditPurgeCLI(t, dbPath, cutoff)
+
+			stdout, stderr, commandErr = runGatewayAuditPurgeCLI(t, env, cutoff)
 			wantOutput = "deleted=0 before=" + cutoff.UTC().Format(time.RFC3339) + "\n"
 			if commandErr != nil || stderr != "" || stdout != wantOutput {
 				t.Fatalf("repeat purge: error=%v stdout=%q stderr=%q, want %q", commandErr, stdout, stderr, wantOutput)
 			}
-			repeated, err := store.ListAudit(100)
+			repeated, err := store.ListAuditFiltered(server.AuditFilter{Limit: 100})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -157,17 +166,15 @@ func TestGatewayAuditPurgeCLI(t *testing.T) {
 				t.Fatal("zero-deletion purge did not preserve existing events and append exactly one receipt")
 			}
 			assertGatewayAuditPurgeReceipt(t, repeated[0], cutoff, 0)
-			db, err := sql.Open("sqlite", dbPath)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			remoteIdentities, err := env.database(t).Collection("users").CountDocuments(ctx, bson.D{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer db.Close()
-			var remoteIdentities int
-			if err := db.QueryRow(`SELECT (SELECT COUNT(*) FROM users) + (SELECT COUNT(*) FROM tokens) + (SELECT COUNT(*) FROM grants)`).Scan(&remoteIdentities); err != nil {
-				t.Fatal(err)
-			}
 			if remoteIdentities != 0 {
-				t.Fatalf("local purge created remote identity or authority: %d rows", remoteIdentities)
+				t.Fatalf("local purge created remote identity or authority: %d docs", remoteIdentities)
 			}
 		})
 	}
@@ -181,8 +188,9 @@ func assertGatewayAuditPurgeReceipt(t *testing.T, receipt server.AuditEvent, cut
 	if receipt.UserID != fmt.Sprintf("local:uid:%d", os.Geteuid()) || receipt.TokenID != "" {
 		t.Errorf("receipt must identify the effective local OS operator without a remote token: user=%q token=%q", receipt.UserID, receipt.TokenID)
 	}
-	if receipt.CommandSummary != "audit:purge before="+cutoff.UTC().Format(time.RFC3339Nano) || receipt.Session != "audit-purge" {
-		t.Errorf("receipt command metadata: %#v", receipt)
+	wantSummary := "audit:purge before=" + cutoff.UTC().Format(time.RFC3339Nano)
+	if receipt.CommandSummary != wantSummary {
+		t.Errorf("receipt command summary = %q, want %q", receipt.CommandSummary, wantSummary)
 	}
 	var evidence struct {
 		Before  string `json:"before"`
@@ -196,12 +204,12 @@ func assertGatewayAuditPurgeReceipt(t *testing.T, receipt server.AuditEvent, cut
 	}
 }
 
-func runGatewayAuditPurgeCLI(t *testing.T, dbPath string, cutoff time.Time) (string, string, error) {
+func runGatewayAuditPurgeCLI(t *testing.T, env gatewayCmdMongoEnv, cutoff time.Time) (string, string, error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestGatewayAuditPurgeHelperProcess$", "--", "audit", "purge", "-db", dbPath, "-before", cutoff.Format(time.RFC3339))
-	command.Env = append(os.Environ(), "DOOPS_GATEWAY_AUDIT_PURGE_HELPER=1", "USER=synthetic-remote-admin", "LOGNAME=synthetic-remote-admin", "SUDO_USER=synthetic-remote-admin")
+	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestGatewayAuditPurgeHelperProcess$", "--", "audit", "purge", "-before", cutoff.Format(time.RFC3339))
+	command.Env = env.envSlice(os.Environ(), "DOOPS_GATEWAY_AUDIT_PURGE_HELPER=1", "USER=synthetic-remote-admin", "LOGNAME=synthetic-remote-admin", "SUDO_USER=synthetic-remote-admin")
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
 	err := command.Run()

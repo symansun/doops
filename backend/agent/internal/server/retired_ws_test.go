@@ -4,7 +4,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,10 +11,7 @@ import (
 )
 
 func TestGatewayHubRetiresInboundWSWithGone(t *testing.T) {
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	hub := NewGatewayHub(store, GatewayHubOptions{})
@@ -26,10 +22,7 @@ func TestGatewayHubRetiresInboundWSWithGone(t *testing.T) {
 }
 
 func TestGatewayHubDoesNotUpgradeRetiredInboundWS(t *testing.T) {
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open store: %v", err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 
 	hub := NewGatewayHub(store, GatewayHubOptions{})

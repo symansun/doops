@@ -25,9 +25,11 @@ func TestOpenGatewayRuntimeStoreMongoFailClosed(t *testing.T) {
 		t.Fatalf("expected gateway_data_dir_invalid, got %v", err)
 	}
 
-	if _, err := OpenGatewayStore(t.TempDir() + "/gateway.db"); err == nil || !strings.Contains(err.Error(), "gateway_store_mongodb_requires_runtime_open") {
-		t.Fatalf("expected gateway_store_mongodb_requires_runtime_open, got %v", err)
+	t.Setenv("DOOPS_GATEWAY_STORE", "sqlite")
+	if _, err := OpenGatewayRuntimeStore(ctx, ""); err == nil || !strings.Contains(err.Error(), "gateway_store_invalid") {
+		t.Fatalf("expected gateway_store_invalid for sqlite, got %v", err)
 	}
+	t.Setenv("DOOPS_GATEWAY_STORE", "mongodb")
 
 	dataDir := t.TempDir()
 	t.Setenv("DOOPS_GATEWAY_DATA_DIR", dataDir)

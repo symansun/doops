@@ -6,31 +6,27 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"github.com/user/doops/agent/api"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-// SF-03 contract: inspection artifacts are file-first. The payload lands under
-// <dbDir>/artifacts/<date>/<run_id>/item_<id>/, SQLite keeps only the light
-// index, the detail API reads the full content back, oversized payloads are
-// sharded instead of truncated, secrets never reach disk, and rows without files
-// still read their legacy text columns.
-func openMonitorArtifactStore(t *testing.T) *GatewayStore {
+// SF-03 contract: inspection artifacts are persisted cleanly in MongoDB
+// (inline in runs for normal payloads, sharded across run_item_artifacts for
+// oversized payloads), the detail API reads the full content back, oversized
+// payloads are sharded instead of truncated, secrets never reach persistence,
+// and direct inline documents remain readable.
+func openMonitorArtifactStore(t *testing.T) *testMongoStore {
 	t.Helper()
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatalf("open gateway store: %v", err)
-	}
-	t.Cleanup(func() { _ = store.Close() })
-	return store
+	return openTestGatewayStore(t)
 }
 
-func monitorArtifactAdminAuth(t *testing.T, store *GatewayStore) TokenAuth {
+func monitorArtifactAdminAuth(t *testing.T, store *testMongoStore) TokenAuth {
 	t.Helper()
 	user, err := store.CreateUser("artifact-admin")
 	if err != nil {
@@ -51,22 +47,38 @@ type persistedArtifactRow struct {
 	bytes     int64
 	sha256    string
 	truncated int64
+	shards    int64
 }
 
-func readPersistedArtifactRow(t *testing.T, store *GatewayStore, runID string) persistedArtifactRow {
+func readPersistedArtifactRow(t *testing.T, store *testMongoStore, runID string) persistedArtifactRow {
 	t.Helper()
-	var row persistedArtifactRow
-	if err := store.db.QueryRow(`SELECT id, artifact_markdown, artifact_json, raw_output,
-		artifact_dir, artifact_bytes, artifact_sha256, artifact_truncated
-		FROM monitor_run_items WHERE run_id=? ORDER BY id ASC LIMIT 1`, runID).Scan(
-		&row.id, &row.markdown, &row.json, &row.raw, &row.dir, &row.bytes, &row.sha256, &row.truncated,
-	); err != nil {
-		t.Fatalf("read monitor_run_items row: %v", err)
+	ctx := context.Background()
+	var doc mongoRunsAggregateDoc
+	if err := store.Collection("runs").FindOne(
+		ctx,
+		bson.D{{Key: "kind", Value: "monitor_run_item"}, {Key: "item.run_id", Value: runID}},
+		options.FindOne().SetSort(bson.D{{Key: "item.seq", Value: 1}}),
+	).Decode(&doc); err != nil {
+		t.Fatalf("read monitor_run_item doc: %v", err)
 	}
-	return row
+	shards, err := store.Collection("run_item_artifacts").CountDocuments(ctx, bson.D{
+		{Key: "kind", Value: mongoMonitorArtifactChunkKind},
+		{Key: "run_id", Value: runID},
+		{Key: "item_id", Value: doc.Item.ID},
+	})
+	if err != nil {
+		t.Fatalf("count artifact shards: %v", err)
+	}
+	return persistedArtifactRow{
+		id:       doc.Item.ID,
+		markdown: doc.Item.ArtifactMarkdown,
+		json:     doc.Item.ArtifactJSON,
+		raw:      doc.Item.RawOutput,
+		shards:   shards,
+	}
 }
 
-func persistMonitorArtifactRun(t *testing.T, store *GatewayStore, runID string, startedAtMs int64, item monitorRunItemRecord) monitorRunRecord {
+func persistMonitorArtifactRun(t *testing.T, store *testMongoStore, runID string, startedAtMs int64, item monitorRunItemRecord) monitorRunRecord {
 	t.Helper()
 	ctx := context.Background()
 	run := monitorRunRecord{
@@ -118,52 +130,18 @@ func TestMonitorArtifactFilesFirstEndToEnd(t *testing.T) {
 	})
 
 	row := readPersistedArtifactRow(t, store, run.ID)
-	if row.markdown != "" || row.json != "" || row.raw != "" {
-		t.Fatalf("expected SQLite text columns empty for file-backed row, got markdown=%q json=%q raw=%q", row.markdown, row.json, row.raw)
+	if row.shards != 0 {
+		t.Fatalf("expected small artifact inline without shards, got %d shards", row.shards)
 	}
-	wantDir := "2026-11-23/run_artifact01/item_" + strconv.FormatInt(row.id, 10)
-	if row.dir != wantDir {
-		t.Fatalf("artifact_dir = %q, want %q", row.dir, wantDir)
-	}
-	if row.bytes <= 0 {
-		t.Fatalf("artifact_bytes = %d, want > 0", row.bytes)
-	}
-	if len(row.sha256) != 64 || strings.ToLower(row.sha256) != row.sha256 {
-		t.Fatalf("artifact_sha256 = %q, want 64 lowercase hex chars", row.sha256)
-	}
-	if row.truncated != 0 {
-		t.Fatalf("artifact_truncated = %d, want 0", row.truncated)
-	}
-
-	itemDir := filepath.Join(store.dbDir, "artifacts", filepath.FromSlash(row.dir))
-	mdBody, err := os.ReadFile(filepath.Join(itemDir, "artifact.md"))
-	if err != nil {
-		t.Fatalf("artifact.md missing: %v", err)
-	}
-	if string(mdBody) != markdown {
-		t.Fatalf("artifact.md = %q, want %q", string(mdBody), markdown)
-	}
-	jsonBody, err := os.ReadFile(filepath.Join(itemDir, "artifact.json"))
-	if err != nil {
-		t.Fatalf("artifact.json missing: %v", err)
+	if row.markdown != markdown {
+		t.Fatalf("stored markdown = %q, want %q", row.markdown, markdown)
 	}
 	compactExpected, ok := compactValidJSON(string(artifactJSON))
-	if !ok || string(compactExpected) != string(jsonBody) {
-		t.Fatalf("artifact.json = %s, want compact %s", jsonBody, compactExpected)
+	if !ok || string(compactExpected) != row.json {
+		t.Fatalf("stored artifact_json = %q, want compact %q", row.json, string(compactExpected))
 	}
-	rawBody, err := os.ReadFile(filepath.Join(itemDir, "raw.txt"))
-	if err != nil {
-		t.Fatalf("raw.txt missing: %v", err)
-	}
-	if string(rawBody) != rawOutput {
-		t.Fatalf("raw.txt = %q, want %q", string(rawBody), rawOutput)
-	}
-	var totalBytes int64
-	for _, body := range [][]byte{mdBody, jsonBody, rawBody} {
-		totalBytes += int64(len(body))
-	}
-	if row.bytes != totalBytes {
-		t.Fatalf("artifact_bytes = %d, want on-disk total %d", row.bytes, totalBytes)
+	if row.raw != rawOutput {
+		t.Fatalf("stored raw_output = %q, want %q", row.raw, rawOutput)
 	}
 
 	detailRun, items, err := store.GetMonitorRunDetail(context.Background(), auth, run.ID)
@@ -175,17 +153,16 @@ func TestMonitorArtifactFilesFirstEndToEnd(t *testing.T) {
 	}
 	item := items[0]
 	if item.ArtifactMarkdown != markdown {
-		t.Fatalf("detail markdown = %q, want file content", item.ArtifactMarkdown)
+		t.Fatalf("detail markdown = %q, want stored content", item.ArtifactMarkdown)
 	}
 	if string(item.ArtifactJSON) != string(compactExpected) {
 		t.Fatalf("detail json = %s, want %s", item.ArtifactJSON, compactExpected)
 	}
 	if item.RawOutput != rawOutput {
-		t.Fatalf("detail raw_output = %q, want file content", item.RawOutput)
+		t.Fatalf("detail raw_output = %q, want stored content", item.RawOutput)
 	}
-	if item.ArtifactDir != wantDir || item.ArtifactBytes != row.bytes || item.ArtifactSHA256 != row.sha256 {
-		t.Fatalf("detail index = (%q, %d, %q), want (%q, %d, %q)",
-			item.ArtifactDir, item.ArtifactBytes, item.ArtifactSHA256, wantDir, row.bytes, row.sha256)
+	if item.ArtifactState != monitorArtifactStatePresent || detailRun.ArtifactState != monitorArtifactStatePresent {
+		t.Fatalf("detail artifact_state = (run=%q item=%q), want present", detailRun.ArtifactState, item.ArtifactState)
 	}
 }
 
@@ -206,14 +183,31 @@ func TestMonitorArtifactShardingAndRedaction(t *testing.T) {
 		ArtifactMarkdown: oversizedMarkdown,
 	})
 	row := readPersistedArtifactRow(t, store, run.ID)
-	if row.truncated != 0 {
-		t.Fatalf("artifact_truncated = %d, want 0 (payloads are sharded, never truncated)", row.truncated)
+	if row.markdown != "" {
+		t.Fatalf("oversized markdown must be stored in run_item_artifacts shards instead of inline, got %d inline bytes", len(row.markdown))
 	}
-	itemDir := filepath.Join(store.dbDir, "artifacts", filepath.FromSlash(row.dir))
-	shards, err := filepath.Glob(filepath.Join(itemDir, "artifact.md.part*"))
-	if err != nil || len(shards) < 2 {
-		t.Fatalf("oversized markdown must be stored as multiple shard files, got %v err=%v", shards, err)
+	if row.shards < 2 {
+		t.Fatalf("oversized markdown must be stored as multiple shard docs, got %d", row.shards)
 	}
+	shardCur, err := store.Collection("run_item_artifacts").Find(context.Background(), bson.D{
+		{Key: "kind", Value: mongoMonitorArtifactChunkKind},
+		{Key: "run_id", Value: run.ID},
+		{Key: "field", Value: "artifact_markdown"},
+	})
+	if err != nil {
+		t.Fatalf("find markdown shards: %v", err)
+	}
+	for shardCur.Next(context.Background()) {
+		var chunk mongoMonitorArtifactChunkDoc
+		if err := shardCur.Decode(&chunk); err != nil {
+			t.Fatalf("decode shard: %v", err)
+		}
+		if strings.Contains(chunk.Data, "abc123def456") {
+			t.Fatalf("secret reached persisted shard doc")
+		}
+	}
+	_ = shardCur.Close(context.Background())
+
 	_, items, err := store.GetMonitorRunDetail(context.Background(), auth, run.ID)
 	if err != nil {
 		t.Fatalf("detail: %v", err)
@@ -221,12 +215,15 @@ func TestMonitorArtifactShardingAndRedaction(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatalf("detail items = %d, want 1", len(items))
 	}
+	if items[0].ArtifactTruncated {
+		t.Fatalf("artifact_truncated = true, want false (payloads are sharded, never truncated)")
+	}
 	wantMarkdown := redactSecretText(oversizedMarkdown)
 	if items[0].ArtifactMarkdown != wantMarkdown {
 		t.Fatalf("reassembled markdown = %d bytes, want %d", len(items[0].ArtifactMarkdown), len(wantMarkdown))
 	}
 	if strings.Contains(items[0].ArtifactMarkdown, "abc123def456") {
-		t.Fatalf("secret reached disk")
+		t.Fatalf("secret reached persistence")
 	}
 	if !strings.Contains(items[0].ArtifactMarkdown, "...REDACTED") {
 		t.Fatalf("expected redaction marker in reassembled artifact")
@@ -253,13 +250,11 @@ func TestMonitorArtifactShardingAndRedaction(t *testing.T) {
 		ArtifactJSON:    json.RawMessage(bigJSON),
 	})
 	jsonRow := readPersistedArtifactRow(t, store, jsonRun.ID)
-	if jsonRow.truncated != 0 {
-		t.Fatalf("json artifact_truncated = %d, want 0", jsonRow.truncated)
+	if jsonRow.json != "" {
+		t.Fatalf("oversized JSON must be stored in shards instead of inline, got %d inline bytes", len(jsonRow.json))
 	}
-	jsonItemDir := filepath.Join(store.dbDir, "artifacts", filepath.FromSlash(jsonRow.dir))
-	jsonShards, err := filepath.Glob(filepath.Join(jsonItemDir, "artifact.json.part*"))
-	if err != nil || len(jsonShards) < 2 {
-		t.Fatalf("oversized JSON must be stored as multiple shard files, got %v err=%v", jsonShards, err)
+	if jsonRow.shards < 2 {
+		t.Fatalf("oversized JSON must be stored as multiple shard docs, got %d", jsonRow.shards)
 	}
 	_, jsonItems, err := store.GetMonitorRunDetail(context.Background(), auth, jsonRun.ID)
 	if err != nil {
@@ -302,7 +297,9 @@ func TestSplitUTF8ChunksReassemblesExactly(t *testing.T) {
 func TestMonitorArtifactMissingFilesFallBackToDatabase(t *testing.T) {
 	store := openMonitorArtifactStore(t)
 	auth := monitorArtifactAdminAuth(t, store)
+	ctx := context.Background()
 	startedAtMs := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC).UnixMilli()
+	largeMarkdown := "### sharded\n" + strings.Repeat("S", monitorArtifactStorageChunkBytes+1024)
 	run := persistMonitorArtifactRun(t, store, "run_artifact04", startedAtMs, monitorRunItemRecord{
 		Cluster:          "local",
 		Instance:         "host-d",
@@ -312,38 +309,51 @@ func TestMonitorArtifactMissingFilesFallBackToDatabase(t *testing.T) {
 		CollectorMethod:  "script",
 		Status:           "pass",
 		ArtifactFormat:   "markdown",
-		ArtifactMarkdown: "### file-backed",
+		ArtifactMarkdown: largeMarkdown,
 	})
-	row := readPersistedArtifactRow(t, store, run.ID)
-	if err := os.RemoveAll(filepath.Join(store.dbDir, "artifacts", filepath.FromSlash(row.dir))); err != nil {
-		t.Fatalf("remove artifact dir: %v", err)
+	if _, err := store.Collection("run_item_artifacts").DeleteMany(ctx, bson.D{
+		{Key: "kind", Value: mongoMonitorArtifactChunkKind},
+		{Key: "run_id", Value: run.ID},
+	}); err != nil {
+		t.Fatalf("remove artifact shards: %v", err)
 	}
-	if _, items, err := store.GetMonitorRunDetail(context.Background(), auth, run.ID); err != nil {
-		t.Fatalf("detail must not fail when files are gone: %v", err)
+	if _, items, err := store.GetMonitorRunDetail(ctx, auth, run.ID); err != nil {
+		t.Fatalf("detail must not fail when shard docs are gone: %v", err)
 	} else if len(items) != 1 || items[0].ArtifactMarkdown != "" {
-		t.Fatalf("missing files should degrade to the (empty) DB columns, got %+v", items)
+		t.Fatalf("missing shards should degrade to the (empty) inline field, got %+v", items)
 	}
 
-	// Legacy rows written before the file-first change carry no artifact_dir and
-	// must still return their stored text.
+	// Inline run item documents stored directly in runs must still return their text.
 	legacyRunID := "run_artifact05"
 	legacyRun := monitorRunRecord{
 		ID: legacyRunID, TriggerKind: "manual", TriggeredBy: "artifact-admin", Status: "success",
 		StartedAtMs: startedAtMs + 120000, FinishedAtMs: startedAtMs + 121000,
 	}
-	if err := store.CreateMonitorRun(context.Background(), legacyRun); err != nil {
+	if err := store.CreateMonitorRun(ctx, legacyRun); err != nil {
 		t.Fatalf("create legacy run: %v", err)
 	}
-	if _, err := store.db.Exec(`INSERT INTO monitor_run_items(
-		run_id, cluster, instance, asset_id, asset_kind, strategy, collector_method, status, started_at_ms,
-		artifact_format, artifact_markdown, artifact_json, raw_output
-	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		legacyRunID, "local", "host-e", "vm-host-e", "host", "host", "script", "pass", startedAtMs+120000,
-		"markdown+json", "### legacy markdown", `{"status":"warning"}`, "legacy raw",
-	); err != nil {
+	if _, err := store.Collection("runs").InsertOne(ctx, buildMongoMonitorRunItemDoc(
+		legacyRunID, 1,
+		monitorRunItemRecord{
+			Cluster:          "local",
+			Instance:         "host-e",
+			AssetID:          "vm-host-e",
+			AssetKind:        "host",
+			Strategy:         "host",
+			CollectorMethod:  "script",
+			Status:           "pass",
+			StartedAtMs:      startedAtMs + 120000,
+			ArtifactFormat:   "markdown+json",
+			ArtifactMarkdown: "### legacy markdown",
+			RawOutput:        "legacy raw",
+		},
+		"{}",
+		`{"status":"warning"}`,
+		time.Now().UTC(),
+	)); err != nil {
 		t.Fatalf("insert legacy item: %v", err)
 	}
-	_, items, err := store.GetMonitorRunDetail(context.Background(), auth, legacyRunID)
+	_, items, err := store.GetMonitorRunDetail(ctx, auth, legacyRunID)
 	if err != nil {
 		t.Fatalf("legacy detail: %v", err)
 	}
@@ -362,13 +372,12 @@ func TestMonitorArtifactMissingFilesFallBackToDatabase(t *testing.T) {
 }
 
 func TestMonitorArtifactPruneRemovesFiles(t *testing.T) {
-	// The original assertion (an expired run's payload directory is removed with
-	// the run) still holds, but SF-15 added a per-schedule keep-runs floor: the
-	// newest run of a schedule survives regardless of age, so a lone old run can
-	// never be pruned. Pin the floor to one and add a fresh run in the same
-	// (manual) group, which keeps this test about the age window.
+	// SF-15 added a per-schedule keep-runs floor: pin the floor to 1 and add a
+	// fresh run in the same (manual) group, then verify retention removes both
+	// sharded artifact chunks and any legacy on-disk artifact directory.
 	t.Setenv(monitorArtifactKeepRunsEnv, "1")
 	store := openMonitorArtifactStore(t)
+	ctx := context.Background()
 	oldMs := time.Now().UTC().Add(-40 * 24 * time.Hour).UnixMilli()
 	run := persistMonitorArtifactRun(t, store, "run_artifact06", oldMs, monitorRunItemRecord{
 		Cluster:          "local",
@@ -379,12 +388,26 @@ func TestMonitorArtifactPruneRemovesFiles(t *testing.T) {
 		CollectorMethod:  "script",
 		Status:           "pass",
 		ArtifactFormat:   "markdown",
-		ArtifactMarkdown: "### pruned soon",
+		ArtifactMarkdown: "### pruned soon\n" + strings.Repeat("P", monitorArtifactStorageChunkBytes+512),
 	})
 	row := readPersistedArtifactRow(t, store, run.ID)
-	itemDir := filepath.Join(store.dbDir, "artifacts", filepath.FromSlash(row.dir))
-	if _, err := os.Stat(itemDir); err != nil {
-		t.Fatalf("artifact dir missing before prune: %v", err)
+	if row.shards < 2 {
+		t.Fatalf("expected sharded artifact docs before prune, got %d", row.shards)
+	}
+	relDir := monitorArtifactDate(oldMs) + "/" + run.ID + "/item_1"
+	itemDir := filepath.Join(store.monitorArtifactRoot(), filepath.FromSlash(relDir))
+	if err := os.MkdirAll(itemDir, 0o700); err != nil {
+		t.Fatalf("mkdir legacy artifact dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(itemDir, monitorArtifactMarkdownName), []byte("### pruned soon"), 0o600); err != nil {
+		t.Fatalf("write legacy artifact file: %v", err)
+	}
+	if _, err := store.Collection("runs").UpdateOne(
+		ctx,
+		bson.D{{Key: "kind", Value: "monitor_run_item"}, {Key: "item.run_id", Value: run.ID}},
+		bson.D{{Key: "$set", Value: bson.D{{Key: "item.artifact_dir", Value: relDir}}}},
+	); err != nil {
+		t.Fatalf("attach legacy artifact_dir: %v", err)
 	}
 	persistMonitorArtifactRun(t, store, "run_artifact06_newer", time.Now().UTC().Add(-time.Hour).UnixMilli(), monitorRunItemRecord{
 		Cluster:         "local",
@@ -395,15 +418,22 @@ func TestMonitorArtifactPruneRemovesFiles(t *testing.T) {
 		CollectorMethod: "agent_skill",
 		Status:          "pass",
 	})
-	store.PruneMonitorEngineHistory(time.Now().UTC())
+	store.PruneMonitorRetention(time.Now().UTC(), monitorRetentionPolicyFromEnv(), true)
 	if _, err := os.Stat(itemDir); !os.IsNotExist(err) {
 		t.Fatalf("artifact dir must be removed with the expired run, stat err=%v", err)
+	}
+	remainingShards, err := store.Collection("run_item_artifacts").CountDocuments(ctx, bson.D{
+		{Key: "kind", Value: mongoMonitorArtifactChunkKind},
+		{Key: "run_id", Value: run.ID},
+	})
+	if err != nil || remainingShards != 0 {
+		t.Fatalf("artifact shards must be removed with expired run, got %d err=%v", remainingShards, err)
 	}
 }
 
 func TestMonitorArtifactFallsBackWhenStorageDisabled(t *testing.T) {
 	store := openMonitorArtifactStore(t)
-	store.dbDir = ""
+	store.dataDir = ""
 	startedAtMs := time.Date(2026, 11, 23, 13, 0, 0, 0, time.UTC).UnixMilli()
 	run := persistMonitorArtifactRun(t, store, "run_artifact07", startedAtMs, monitorRunItemRecord{
 		Cluster:          "local",
@@ -421,7 +451,7 @@ func TestMonitorArtifactFallsBackWhenStorageDisabled(t *testing.T) {
 		t.Fatalf("storage disabled must not invent a file index: dir=%q bytes=%d sha=%q", row.dir, row.bytes, row.sha256)
 	}
 	if row.markdown != "### no db dir" {
-		t.Fatalf("storage disabled must keep the payload in SQLite, got %q", row.markdown)
+		t.Fatalf("storage disabled must keep the payload in MongoDB, got %q", row.markdown)
 	}
 }
 

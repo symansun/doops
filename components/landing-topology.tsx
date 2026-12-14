@@ -52,7 +52,7 @@ const NODE_DETAILS: Record<
     specs: [
       "Token 仅签发时显示一次，服务端常时比对 SHA-256 哈希，撤销下一条请求即生效",
       "受管凭据经 DOOPS_GATEWAY_SECRET_KEY AEAD 加密落库，支持原地双密钥轮换",
-      "默认 SQLite 零配置开箱即用，生产规模支持切换 MySQL 8.4 与 HMAC 出站 Webhook",
+      "统一采用 MongoDB 副本集控制面（TLS + 事务）与 HMAC 出站 Webhook",
     ],
     docHref: "/docs/gateway-tunnel",
     docLabel: "阅读 Gateway 架构文档",
@@ -200,7 +200,7 @@ export function LandingTopology() {
                 "SHA-256 Token 认证 · 即时撤销",
                 "cluster/instance 精确目标授权",
                 "AEAD 受管凭据库 · 按需物化",
-                "Fail-Closed 审计 · SQLite / MySQL",
+                "Fail-Closed 审计 · MongoDB 副本集",
               ].map((line) => (
                 <div
                   key={line}

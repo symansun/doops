@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -65,10 +64,7 @@ func TestTunnelGatewayBridgeAuthGrantAndProxy(t *testing.T) {
 	}))
 	defer mockTunnelGW.Close()
 
-	store, err := OpenGatewayStore(filepath.Join(t.TempDir(), "gateway.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := openTestGatewayStore(t)
 	defer store.Close()
 	adminUser, err := store.CreateUser("admin")
 	if err != nil {

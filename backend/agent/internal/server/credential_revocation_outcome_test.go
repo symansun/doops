@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
 const revocationCanary = "SYNTHETIC_REVOCATION_PAYLOAD_CANARY_DO_NOT_LOG"
@@ -113,24 +115,29 @@ func (f *revocationFixture) recordRequest(t *testing.T, request CredentialMateri
 
 func (f *revocationFixture) statuses(t *testing.T) map[string]string {
 	t.Helper()
-	rows, err := f.store.db.Query(`SELECT request_json, status, error_category FROM credential_materializations WHERE grant_id = ?`, f.grant.ID)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cursor, err := f.store.Collection("credentials").Find(ctx, bson.D{
+		{Key: "kind", Value: "credential_materialization"},
+		{Key: "materialization.grant_id", Value: f.grant.ID},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer cursor.Close(ctx)
 	out := map[string]string{}
-	for rows.Next() {
-		var requestJSON, status, category string
-		if err := rows.Scan(&requestJSON, &status, &category); err != nil {
+	for cursor.Next(ctx) {
+		var doc mongoCredentialLifecycleDoc
+		if err := cursor.Decode(&doc); err != nil {
 			t.Fatal(err)
 		}
 		var request CredentialMaterializeRequest
-		if err := json.Unmarshal([]byte(requestJSON), &request); err != nil {
+		if err := json.Unmarshal([]byte(doc.Materialization.RequestJSON), &request); err != nil {
 			t.Fatal(err)
 		}
-		out[request.Scope.Workload.Name] = status + "/" + category
+		out[request.Scope.Workload.Name] = doc.Materialization.Status + "/" + doc.Materialization.ErrorCategory
 	}
-	if err := rows.Err(); err != nil {
+	if err := cursor.Err(); err != nil {
 		t.Fatal(err)
 	}
 	return out
@@ -219,17 +226,25 @@ func (f *revocationFixture) assertNoPayload(t *testing.T) {
 	}
 	data, _ := json.Marshal(events)
 	var materializations strings.Builder
-	rows, err := f.store.db.Query(`SELECT request_json || evidence_json FROM credential_materializations`)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cursor, err := f.store.Collection("credentials").Find(ctx, bson.D{
+		{Key: "kind", Value: "credential_materialization"},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var value string
-		if err := rows.Scan(&value); err != nil {
+	defer cursor.Close(ctx)
+	for cursor.Next(ctx) {
+		var doc mongoCredentialLifecycleDoc
+		if err := cursor.Decode(&doc); err != nil {
 			t.Fatal(err)
 		}
-		materializations.WriteString(value)
+		materializations.WriteString(doc.Materialization.RequestJSON)
+		materializations.WriteString(doc.Materialization.EvidenceJSON)
+	}
+	if err := cursor.Err(); err != nil {
+		t.Fatal(err)
 	}
 	for name, text := range map[string]string{
 		"audit": string(data), "responses": strings.Join(f.bodies, "\n"), "materializations": materializations.String(),
@@ -497,8 +512,15 @@ func TestCredentialGrantRevocationOutcomes(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := f.store.db.Exec(`UPDATE credentials SET scope = ?, owner_id = ? WHERE id = ?`,
-					CredentialScopePersonal, owner.UserID, f.resource.ID); err != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				if _, err := f.store.Collection("credentials").UpdateOne(ctx, bson.D{
+					{Key: "kind", Value: "credential"},
+					{Key: "credential.id", Value: f.resource.ID},
+				}, bson.D{{Key: "$set", Value: bson.D{
+					{Key: "credential.scope", Value: string(CredentialScopePersonal)},
+					{Key: "credential.owner_id", Value: owner.UserID},
+				}}}); err != nil {
 					t.Fatal(err)
 				}
 				f.record(t, "api", "verified", "")
@@ -575,15 +597,27 @@ func TestCredentialGrantRevocationOutcomes(t *testing.T) {
 }
 
 // failCredentialAudit makes every new credential audit row fail to insert, the
-// way an unavailable audit store refuses to start a mutation. The failure text
-// is the payload canary, so the cleanup check also proves it is not echoed.
+// way an unavailable audit store refuses to start a mutation. The validator
+// description carries the payload canary, so the cleanup check also proves it
+// is not echoed.
 func (f *revocationFixture) failCredentialAudit(t *testing.T) {
 	t.Helper()
-	if _, err := f.store.db.Exec(`CREATE TRIGGER fail_credential_audit
-		BEFORE INSERT ON audit_events WHEN NEW.action LIKE 'credential:%'
-		BEGIN SELECT RAISE(FAIL, '` + revocationCanary + `'); END`); err != nil {
-		t.Fatal(err)
-	}
+	setTestMongoAuditValidator(t, f.store, bson.D{{Key: "$jsonSchema", Value: bson.D{
+		{Key: "description", Value: revocationCanary},
+		{Key: "not", Value: bson.D{
+			{Key: "required", Value: bson.A{"audit"}},
+			{Key: "properties", Value: bson.D{
+				{Key: "audit", Value: bson.D{
+					{Key: "required", Value: bson.A{"action"}},
+					{Key: "properties", Value: bson.D{
+						{Key: "action", Value: bson.D{
+							{Key: "pattern", Value: "^credential:"},
+						}},
+					}},
+				}},
+			}},
+		}},
+	}}})
 }
 
 func TestCredentialGrantRevocationRetryIsIdempotent(t *testing.T) {
