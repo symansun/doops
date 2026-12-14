@@ -531,9 +531,13 @@ export function ImageLedgerPanel({
         accessorKey: "project",
         header: ({ column }) => <DataTableColumnHeader column={column} title="项目" />,
         cell: ({ row }) => (
-          <div className="flex flex-col gap-0.5">
-            <span className="font-mono text-xs font-medium text-foreground">{row.original.project}</span>
-            <span className="text-xs text-muted-foreground">{row.original.registry}</span>
+          <div className="flex max-w-28 flex-col gap-0.5">
+            <span className="truncate font-mono text-xs font-medium text-foreground" title={row.original.project}>
+              {row.original.project}
+            </span>
+            <span className="truncate text-xs text-muted-foreground" title={row.original.registry}>
+              {row.original.registry}
+            </span>
           </div>
         ),
       },
@@ -543,13 +547,13 @@ export function ImageLedgerPanel({
         cell: ({ row }) => {
           const r = row.original
           return (
-            <div className="flex min-w-0 flex-col gap-1">
+            <div className="flex max-w-44 min-w-0 flex-col gap-1">
               <Button
                 type="button"
                 variant="link"
                 size="sm"
                 onClick={() => setDetailRepoId(r.id)}
-                className="h-auto justify-start p-0 text-left font-mono text-xs font-semibold"
+                className="h-auto justify-start break-all p-0 text-left font-mono text-xs font-semibold"
               >
                 {r.image_name}
               </Button>
@@ -573,19 +577,19 @@ export function ImageLedgerPanel({
         cell: ({ row }) => {
           const r = row.original
           return (
-            <div className="flex flex-col items-start gap-1">
+            <div className="flex max-w-32 flex-col items-start gap-1">
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
                 onClick={() => setDetailRepoId(r.id)}
-                className="h-6 px-2 font-mono text-xs"
+                className="h-6 whitespace-nowrap px-2 font-mono text-xs"
               >
-                {r.tag_count} 个版本 · 查看详情
+                {r.tag_count} 个版本
               </Button>
               {r.latest_tag && (
-                <span className="max-w-44 truncate font-mono text-xs text-muted-foreground" title={r.latest_tag}>
-                  最新：{r.latest_tag}
+                <span className="max-w-28 truncate font-mono text-xs text-muted-foreground" title={r.latest_tag}>
+                  {r.latest_tag}
                 </span>
               )}
             </div>
@@ -598,9 +602,9 @@ export function ImageLedgerPanel({
         header: ({ column }) => <DataTableColumnHeader column={column} title="集群使用" />,
         cell: ({ row }) =>
           row.original.running_count > 0 ? (
-            <Badge variant="success">{row.original.running_count} 个负载</Badge>
+            <Badge variant="success" className="whitespace-nowrap">{row.original.running_count} 个负载</Badge>
           ) : (
-            <span className="text-xs text-muted-foreground">未使用</span>
+            <span className="whitespace-nowrap text-xs text-muted-foreground">未使用</span>
           ),
       },
       {
@@ -610,7 +614,7 @@ export function ImageLedgerPanel({
         cell: ({ row }) => {
           const r = row.original
           if (r.vuln_status !== "scanned" && r.vuln_critical + r.vuln_high + r.vuln_medium + r.vuln_low === 0) {
-            return <span className="text-xs text-muted-foreground">未扫描</span>
+            return <span className="whitespace-nowrap text-xs text-muted-foreground">未扫描</span>
           }
           if (r.vuln_critical > 0 || r.vuln_high > 0) {
             return (
@@ -620,20 +624,20 @@ export function ImageLedgerPanel({
               </div>
             )
           }
-          return <Badge variant="success">无高危</Badge>
+          return <Badge variant="success" className="whitespace-nowrap">无高危</Badge>
         },
       },
       {
         id: "actions",
-        header: () => <span className="block text-right">操作</span>,
+        header: () => <span className="block whitespace-nowrap text-right">操作</span>,
         enableSorting: false,
         cell: ({ row }) => {
           const r = row.original
           const online = onlineTargets.some((t) => t.cluster === r.cluster && t.instance === r.instance)
           return (
-            <div className="flex flex-wrap justify-end gap-1.5">
+            <div className="flex flex-nowrap justify-end gap-1">
               <Button size="sm" variant="primary" onClick={() => setDetailRepoId(r.id)}>
-                版本详情
+                详情
               </Button>
               <Button
                 size="sm"
@@ -641,7 +645,7 @@ export function ImageLedgerPanel({
                 title={online ? "带入镜像工作台执行复制或同步" : "归属 Agent 当前离线"}
                 onClick={() => openImageToolForRepo(r)}
               >
-                复制/同步
+                复制
               </Button>
             </div>
           )
@@ -899,7 +903,7 @@ export function ImageLedgerPanel({
             />
           ) : (
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-              <Card className="lg:col-span-4">
+              <Card className="lg:col-span-3">
                 <CardContent className="space-y-2 p-3">
                   <div className="flex items-center justify-between px-1">
                     <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -970,7 +974,7 @@ export function ImageLedgerPanel({
                 </CardContent>
               </Card>
 
-              <div className="min-w-0 lg:col-span-8">
+              <div className="min-w-0 lg:col-span-9">
                 {visibleRepositories.length === 0 ? (
                   <EmptyState
                     title="当前筛选条件下没有匹配的镜像"
@@ -998,6 +1002,7 @@ export function ImageLedgerPanel({
                     columns={repoColumns}
                     data={visibleRepositories}
                     getRowId={(r) => r.id}
+                    tableClassName="[&_th]:px-2 [&_td]:px-2"
                     paginate={visibleRepositories.length > 20}
                     initialPageSize={20}
                   />

@@ -102,10 +102,10 @@ function UsageBar({ pct, sub }: { pct?: number | null; sub?: string }) {
   const clamped = Math.max(0, Math.min(100, pct))
   const tone = clamped >= 90 ? "bg-destructive" : clamped >= 80 ? "bg-warning" : "bg-primary"
   return (
-    <div className="min-w-24 space-y-1">
-      <div className="flex items-center justify-between gap-2 font-mono text-xs tabular-nums">
+    <div className="min-w-20 space-y-1">
+      <div className="flex items-center justify-between gap-1 font-mono text-xs tabular-nums">
         <span className="font-medium text-foreground">{clamped.toFixed(1)}%</span>
-        {sub && <span className="truncate text-2xs text-muted-foreground">{sub}</span>}
+        {sub && <span className="max-w-16 truncate text-2xs text-muted-foreground" title={sub}>{sub}</span>}
       </div>
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
         <div className={`h-full rounded-full ${tone}`} style={{ width: `${Math.max(2, clamped)}%` }} />
@@ -1078,17 +1078,17 @@ export function SystemResourceMonitor({
                   当前筛选条件下暂无机器记录。可在「资产台账 → 机器资产」登记机器，或点击上方「采集全部资源」发起采集。
                 </p>
               ) : (
-                <Table>
+                <Table className="[&_th]:px-2 [&_td]:px-2">
                   <TableHeader className="bg-muted/40">
                     <TableRow>
-                      <TableHead>机器 / IP / 状态</TableHead>
-                      <TableHead>类型 / 采集方式</TableHead>
-                      <TableHead>CPU</TableHead>
-                      <TableHead>内存</TableHead>
-                      <TableHead>磁盘</TableHead>
-                      <TableHead>网络 / 端口 / 负载</TableHead>
-                      <TableHead>连通与健康 / 采集时间</TableHead>
-                      <TableHead className="text-right">操作</TableHead>
+                      <TableHead className="whitespace-nowrap">机器 / IP / 状态</TableHead>
+                      <TableHead className="whitespace-nowrap">类型 / 采集</TableHead>
+                      <TableHead className="whitespace-nowrap">CPU</TableHead>
+                      <TableHead className="whitespace-nowrap">内存</TableHead>
+                      <TableHead className="whitespace-nowrap">磁盘</TableHead>
+                      <TableHead className="whitespace-nowrap">网络 / 负载</TableHead>
+                      <TableHead className="whitespace-nowrap">连通与健康</TableHead>
+                      <TableHead className="whitespace-nowrap text-right">操作</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -1121,9 +1121,9 @@ export function SystemResourceMonitor({
                       return (
                         <Fragment key={row.rowKey}>
                           <TableRow>
-                            <TableCell>
+                            <TableCell className="max-w-44">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-medium text-foreground">{row.name}</span>
+                                <span className="break-words font-medium text-foreground">{row.name}</span>
                                 <Badge variant={row.lifecycle.variant}>{row.lifecycle.label}</Badge>
                                 {row.assetType.isCore && <Badge variant="warning">重点</Badge>}
                               </div>
@@ -1141,7 +1141,7 @@ export function SystemResourceMonitor({
                                 </div>
                               )}
                             </TableCell>
-                            <TableCell className="text-xs">
+                            <TableCell className="whitespace-nowrap text-xs">
                               <div>{row.assetType.osLabel} · {row.assetType.kindLabel}</div>
                               <div className="mt-0.5 text-2xs text-muted-foreground">
                                 {r
@@ -1189,7 +1189,7 @@ export function SystemResourceMonitor({
                                 </span>
                               )}
                             </TableCell>
-                            <TableCell className="font-mono text-2xs text-muted-foreground">
+                            <TableCell className="whitespace-nowrap font-mono text-2xs text-muted-foreground">
                               {r ? (
                                 row.viaTCP ? (
                                   <>
@@ -1217,7 +1217,7 @@ export function SystemResourceMonitor({
                                 )
                               ) : "—"}
                             </TableCell>
-                            <TableCell>
+                            <TableCell className="max-w-44">
                               {isInactive ? (
                                 <>
                                   <div className="flex flex-wrap items-center gap-1">
@@ -1265,19 +1265,19 @@ export function SystemResourceMonitor({
                                     )}
                                   </div>
                                   {row.viaTCP && row.connectivity.subLabel ? (
-                                    <div className="mt-1 max-w-52 truncate text-2xs text-muted-foreground" title={row.connectivity.subLabel}>
+                                    <div className="mt-1 max-w-40 truncate text-2xs text-muted-foreground" title={row.connectivity.subLabel}>
                                       {row.connectivity.subLabel}
                                     </div>
                                   ) : row.connectivity.bucket === "unreachable" && row.connectivity.subLabel ? (
                                     <div
-                                      className="mt-1 max-w-52 truncate text-2xs text-muted-foreground"
+                                      className="mt-1 max-w-40 truncate text-2xs text-muted-foreground"
                                       title={formatResourceSnapshotAttentionTooltip(r)}
                                     >
                                       {row.connectivity.subLabel}
                                     </div>
                                   ) : r.online && health && (health.bucket === "warning" || health.bucket === "critical") ? (
                                     <div
-                                      className="mt-1 max-w-52 truncate text-2xs text-muted-foreground"
+                                      className="mt-1 max-w-40 truncate text-2xs text-muted-foreground"
                                       title={formatResourceSnapshotAttentionTooltip(r)}
                                     >
                                       {formatResourceSnapshotAttentionDetail(r)}
@@ -1294,7 +1294,7 @@ export function SystemResourceMonitor({
                                 </>
                               )}
                             </TableCell>
-                            <TableCell className="text-right">
+                            <TableCell className="whitespace-nowrap text-right">
                               <Inline gap={1} className="justify-end">
                                 {r && (
                                   <Button size="sm" onClick={() => setExpandedKey(isExpanded ? null : row.rowKey)}>

@@ -41,7 +41,7 @@ export function DataTableColumnHeader<TData, TValue>({
       type="button"
       variant="ghost"
       size="sm"
-      className={cn("-ml-2 h-7 px-2 text-xs font-medium text-muted-foreground hover:text-foreground", className)}
+      className={cn("-ml-2 h-7 whitespace-nowrap px-2 text-xs font-medium text-muted-foreground hover:text-foreground", className)}
       onClick={() => column.toggleSorting(sorted === "asc")}
     >
       <span>{title}</span>

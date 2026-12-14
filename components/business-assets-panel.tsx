@@ -909,18 +909,18 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
           )}
 
           {filtered.length ? (
-            <Table>
+            <Table className="[&_th]:px-2 [&_td]:px-2">
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
-                  <TableHead>站点与域名</TableHead>
+                  <TableHead className="max-w-48 whitespace-nowrap">站点与域名</TableHead>
                   <TableHead className="whitespace-nowrap">在用状态</TableHead>
                   <TableHead className="whitespace-nowrap">健康状态</TableHead>
-                  <TableHead>DNS 解析</TableHead>
+                  <TableHead className="whitespace-nowrap">DNS 解析</TableHead>
                   <TableHead className="text-right whitespace-nowrap">今日流量</TableHead>
                   <TableHead className="text-right whitespace-nowrap">响应 / 证书</TableHead>
                   <TableHead className="whitespace-nowrap">暴露面</TableHead>
                   <TableHead className="whitespace-nowrap">归属部门</TableHead>
-                  <TableHead className="text-right">操作</TableHead>
+                  <TableHead className="text-right whitespace-nowrap">操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -950,10 +950,10 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                   const systemTags = collectSystemTags(s)
                   return (
                     <TableRow key={s.asset_id}>
-                      <TableCell>
+                      <TableCell className="max-w-48">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
-                            <span className="truncate">{s.name}</span>
+                            <span className="max-w-40 truncate" title={s.name}>{s.name}</span>
                             {websites.length > 1 && <Badge variant="outline">+{websites.length - 1}</Badge>}
                           </div>
                           {url ? (
@@ -961,7 +961,8 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                               href={url}
                               target="_blank"
                               rel="noreferrer"
-                              className="block truncate font-mono text-xs text-muted-foreground hover:text-primary hover:underline"
+                              title={url}
+                              className="block max-w-44 truncate font-mono text-xs text-muted-foreground hover:text-primary hover:underline"
                             >
                               {url}
                             </a>
@@ -995,10 +996,10 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                           <Badge variant="outline">待探活</Badge>
                         )}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="max-w-32">
                         <Badge variant={dnsInfo.variant} title={dnsTitle}>{dnsInfo.label}</Badge>
                         {dnsInfo.sub && (
-                          <span className="mt-0.5 block max-w-44 truncate font-mono text-xs text-muted-foreground" title={dnsTitle}>
+                          <span className="mt-0.5 block max-w-28 truncate font-mono text-xs text-muted-foreground" title={dnsTitle}>
                             {dnsInfo.sub}
                           </span>
                         )}
@@ -1043,9 +1044,9 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
                         )}
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                        <Badge variant="outline">{ownerLabel}</Badge>
+                        <Badge variant="outline" className="max-w-24 truncate" title={ownerLabel}>{ownerLabel}</Badge>
                       </TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="whitespace-nowrap text-right">
                         <Inline gap={1} className="justify-end">
                           {admin && (
                             <Button

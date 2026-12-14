@@ -6,6 +6,17 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.213] — 2026-12-14
+
+### Fixed
+
+- **全面收敛控制台表格在 `1280px` 笔记本屏宽下的列宽溢出与右侧按钮裁切问题**：
+  - **审计记录**（`AuditPanel`）：为「执行主体 / IP」「目标 / 会话」内的 `truncate` 容器补充 `max-w-*` 上界，消除长会话 ID 撑宽 `408px` 导致右侧「目标」与「耗时」列溢出的问题；
+  - **业务系统与网站**（`BusinessAssetsPanel`）：收紧「站点与域名」「DNS 解析」「归属部门」列宽上界与单元格横向留白，确保 9 列完整呈现且最右侧「操作」列不再被挤出视口；
+  - **镜像台账**（`ImageLedgerPanel`）：调整分栏比例（`lg:col-span-3 / lg:col-span-9`），收敛项目/镜像/标签列宽与紧凑操作按钮，消除右侧「漏洞风险」与「操作」按钮裁切；
+  - **机器资产**（`MachineAssetsPanel`）与 **机器资源**（`SystemResourceMonitor`）：统一为表头与紧凑列补充 `whitespace-nowrap`、收紧 `UsageBar` 与辅助摘要宽度，消除「网络 / 负载」表头被挤成 4 行竖排及「操作」按钮半裁问题；
+  - **集群资产**（`ClusterAssetsPanel`）与通用 `DataTableColumnHeader` 补充表头 `whitespace-nowrap`，杜绝短中文表头断行。
+
 ## [0.3.212] — 2026-12-14
 
 ### Fixed

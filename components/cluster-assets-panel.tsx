@@ -994,13 +994,13 @@ export function ClusterAssetsPanel({
                     <TableHeader className="bg-muted/40">
                       <TableRow>
                         <TableHead>项目（命名空间 / 对应业务）</TableHead>
-                        <TableHead>健康状态</TableHead>
-                        <TableHead>工作负载</TableHead>
-                        <TableHead>Pod 状态</TableHead>
-                        <TableHead>CPU / 内存占用</TableHead>
-                        <TableHead>对外入口与服务</TableHead>
-                        <TableHead>存储 (PVC)</TableHead>
-                        <TableHead className="text-right">操作</TableHead>
+                        <TableHead className="whitespace-nowrap">健康状态</TableHead>
+                        <TableHead className="whitespace-nowrap">工作负载</TableHead>
+                        <TableHead className="whitespace-nowrap">Pod 状态</TableHead>
+                        <TableHead className="whitespace-nowrap">CPU / 内存占用</TableHead>
+                        <TableHead className="whitespace-nowrap">对外入口与服务</TableHead>
+                        <TableHead className="whitespace-nowrap">存储 (PVC)</TableHead>
+                        <TableHead className="whitespace-nowrap text-right">操作</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>

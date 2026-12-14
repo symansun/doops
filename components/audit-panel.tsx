@@ -588,9 +588,9 @@ export function AuditPanel({
                 <TableHead className="w-36 whitespace-nowrap">时间</TableHead>
                 <TableHead className="w-20 whitespace-nowrap">状态</TableHead>
                 <TableHead className="w-32 whitespace-nowrap">动作</TableHead>
-                <TableHead>操作摘要 / 错误</TableHead>
-                <TableHead className="hidden w-36 md:table-cell">执行主体 / IP</TableHead>
-                <TableHead className="hidden w-40 lg:table-cell">目标</TableHead>
+                <TableHead className="min-w-44 whitespace-nowrap">操作摘要 / 错误</TableHead>
+                <TableHead className="hidden w-36 whitespace-nowrap md:table-cell">执行主体 / IP</TableHead>
+                <TableHead className="hidden w-40 whitespace-nowrap lg:table-cell">目标</TableHead>
                 <TableHead className="w-20 whitespace-nowrap text-right">耗时</TableHead>
               </TableRow>
             </TableHeader>
@@ -626,9 +626,9 @@ export function AuditPanel({
                         {actionLabel}
                       </Badge>
                     </TableCell>
-                    <TableCell className="max-w-md align-top">
+                    <TableCell className="max-w-xs align-top">
                       {e.command_summary ? (
-                        <div className="line-clamp-2 break-words text-xs text-foreground">
+                        <div className="line-clamp-2 break-all text-xs text-foreground">
                           {humanizedCmd.isInternal ? (
                             <span className="font-medium">{humanizedCmd.label}</span>
                           ) : (
@@ -639,25 +639,25 @@ export function AuditPanel({
                         <span className="text-xs text-muted-foreground">—</span>
                       )}
                       {e.error && (
-                        <div className="mt-1 line-clamp-1 break-words text-2xs font-medium text-destructive">
+                        <div className="mt-1 line-clamp-1 break-all text-2xs font-medium text-destructive">
                           错误：{e.error}
                         </div>
                       )}
                     </TableCell>
-                    <TableCell className="hidden align-top text-xs md:table-cell">
-                      <div className="truncate font-medium text-foreground" title={e.user_id || undefined}>
+                    <TableCell className="hidden max-w-36 align-top text-xs md:table-cell">
+                      <div className="max-w-32 truncate font-medium text-foreground" title={e.user_id || undefined}>
                         {actorLabel}
                       </div>
-                      <div className="truncate font-mono text-2xs text-muted-foreground">
+                      <div className="max-w-32 truncate font-mono text-2xs text-muted-foreground">
                         {e.client_ip || "—"}
                       </div>
                     </TableCell>
-                    <TableCell className="hidden align-top font-mono text-xs text-muted-foreground lg:table-cell">
-                      <div className="truncate" title={hasTarget ? `${e.cluster || "—"}/${e.instance || "—"}` : undefined}>
+                    <TableCell className="hidden max-w-40 align-top font-mono text-xs text-muted-foreground lg:table-cell">
+                      <div className="max-w-36 truncate" title={hasTarget ? `${e.cluster || "—"}/${e.instance || "—"}` : undefined}>
                         {hasTarget ? `${e.cluster || "—"}/${e.instance || "—"}` : "—"}
                       </div>
                       {e.session && (
-                        <div className="truncate text-2xs text-muted-foreground/75" title={e.session}>
+                        <div className="max-w-36 truncate text-2xs text-muted-foreground/75" title={e.session}>
                           {e.session}
                         </div>
                       )}

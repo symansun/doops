@@ -530,18 +530,18 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
           </div>
         )}
         {filtered.length ? <>
-          <Table wrapperClassName="rounded-lg border bg-card">
+          <Table wrapperClassName="rounded-lg border bg-card" className="[&_th]:px-2 [&_td]:px-2">
             <TableHeader className="bg-muted/40"><TableRow className="hover:bg-transparent">
               {admin && <TableHead className="w-10"><Checkbox aria-label="全选当前页机器" checked={allPageSelected} onChange={(e) => togglePageSelection(e.target.checked)} /></TableHead>}
-              <TableHead>机器 / IP</TableHead>
+              <TableHead className="max-w-44 whitespace-nowrap">机器 / IP</TableHead>
               <TableHead className="whitespace-nowrap">资产类型</TableHead>
               <TableHead className="whitespace-nowrap">在用状态</TableHead>
               <TableHead className="whitespace-nowrap">连通性</TableHead>
               <TableHead className="whitespace-nowrap">CPU</TableHead>
               <TableHead className="whitespace-nowrap">内存</TableHead>
               <TableHead className="whitespace-nowrap">存储</TableHead>
-              <TableHead>进程 / 开放端口</TableHead>
-              <TableHead>操作</TableHead>
+              <TableHead className="whitespace-nowrap">进程 / 开放端口</TableHead>
+              <TableHead className="whitespace-nowrap text-right">操作</TableHead>
             </TableRow></TableHeader>
             <TableBody>{paged.items.map((m) => {
               const relayTarget = online.get(bindingKey(m))
@@ -565,7 +565,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
               const diskSub = formatGiBUsage(snap?.disk_used_bytes, snap?.disk_total_bytes) || (m.disk_gib != null ? `${m.disk_gib}G` : "")
               return <TableRow key={m.asset_id}>
                 {admin && <TableCell><Checkbox aria-label={`选择 ${m.name}`} checked={selectedSet.has(m.asset_id)} onChange={(e) => toggleRowSelection(m.asset_id, e.target.checked)} /></TableCell>}
-                <TableCell>
+                <TableCell className="max-w-44">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button type="button" onClick={() => detail(m.asset_id)} className="break-all text-left font-medium text-primary hover:underline">{m.name}</button>
                     {assetType.isCore && <Badge variant="warning">重点</Badge>}
@@ -583,7 +583,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
                 <TableCell className="whitespace-nowrap">
                   <Badge variant={connectivity.variant} title={collectedTitle}>{connectivity.label}</Badge>
                   {connectivity.subLabel && (
-                    <span className="mt-0.5 block max-w-44 truncate font-mono text-xs text-muted-foreground" title={collectedTitle}>
+                    <span className="mt-0.5 block max-w-32 truncate font-mono text-xs text-muted-foreground" title={collectedTitle}>
                       {connectivity.subLabel}
                     </span>
                   )}
@@ -600,7 +600,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
                   <span className={metricToneClass(diskPct)}>{diskPct != null ? `${diskPct.toFixed(1)}%` : "—"}</span>
                   {diskSub && <span className="block text-muted-foreground">{diskSub}</span>}
                 </TableCell>
-                <TableCell className="max-w-xs text-xs">
+                <TableCell className="max-w-36 text-xs">
                   {topProcs.length > 0 ? (
                     <div className="flex flex-wrap gap-1">
                       {topProcs.map((proc) => <Badge key={proc} variant="outline" className="font-mono">{proc}</Badge>)}
@@ -613,7 +613,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
                     <span className="text-muted-foreground">—</span>
                   )}
                 </TableCell>
-                <TableCell><div className="flex flex-wrap gap-1">
+                <TableCell className="min-w-36"><div className="flex flex-wrap justify-end gap-1 [&>button]:whitespace-nowrap">
                   <Button
                     size="sm"
                     disabled={Boolean(inspectingId) || !canProbe}
