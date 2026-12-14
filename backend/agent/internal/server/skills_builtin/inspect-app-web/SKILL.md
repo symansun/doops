@@ -7,12 +7,13 @@ entrypoint: scripts/inspect.sh
 # 应用服务与 Web 安全巡检 Skill
 
 ## 目的与边界
-- 查什么：本机 TCP 监听端口、Nginx 配置语法、资产目录已登记站点的 HTTP/HTTPS 可用性 / 延迟 / TLS 证书剩余天数 / 服务端时钟偏差，以及本机 Nginx `stub_status`。
-- 不做什么：只读；探测请求不带凭据与查询串；不跟随 `stub_status` 重定向、不走代理；不判断业务正确性。安全头 / 敏感路径深度扫描属于 `attack-surface-scan`。
+- 查什么：本机 TCP 监听端口、Nginx 配置语法、资产目录已登记站点的 HTTP/HTTPS 可用性 / 延迟 / TLS 证书剩余天数 / 服务端时钟偏差、本机 Nginx `stub_status`，以及可选开启的 OWASP 安全头与 `.env`/`.git`/`swagger`/`actuator` 敏感路径暴露检查（已合并原 `attack-surface-scan`）。
+- 不做什么：严格只读；探测请求不带凭据与查询串；不跟随 `stub_status` 重定向、不走代理；命中敏感路径绝不回显响应正文。
 
 ## 执行方式与输入
 - 通道 `script`：`scripts/inspect.sh`。
 - 环境变量 `DOOPS_INSPECT_URLS`：逗号分隔的站点 URL，由 Gateway 从资源目录已登记的 `website` 自动注入（不设上限、不含凭据与查询串）。为空时不探测任何站点，并输出 `app.scope` 说明。
+- 可选输入 `DOOPS_INPUT_CHECK_SECURITY_SURFACE`（默认 `false`）与 `DOOPS_INPUT_REQUEST_DELAY_MS`（默认 `300` ms）：开启后执行低速安全头与敏感路径暴露基线检查。
 
 ## 检查项
 
@@ -24,6 +25,7 @@ entrypoint: scripts/inspect.sh
 | `app.scope` | HTTP 探活范围 | 仅在 `DOOPS_INSPECT_URLS` 为空时出现：状态 `pass`，值「0 个站点（未探活）」，`detail` 说明未执行任何 HTTP/TLS 探活 | — | — | 未登记站点不是故障，不拉高整体状态；已登记站点时不出现 |
 | `app.http.<站点>` | HTTP 探活 `<URL>` | 状态码 < 400 且证书剩余 ≥ 14 天 | 状态码 ≥ 400，或证书剩余 < 14 天 | 请求失败，或状态码 ≥ 500 | `<站点>` 由 URL 的 host（及非根 path）派生，例如 `app.http.portal.example.edu`；重名时追加 `-2`、`-3`；**不得使用序号** |
 | `app.clock_sync` | 应用 / HTTP 服务端时钟偏差 | 最大偏差 < 30 s | ≥ 30 s | ≥ 60 s | 没有任何端点返回 `Date` 头时不出现 |
+| `app.security_surface` | 站点安全头与敏感路径暴露 | 无缺头且无敏感路径暴露 | 安全头缺失 | 命中 `.env`/`.git` 等敏感路径暴露 | 仅在 `CHECK_SECURITY_SURFACE=true` 且存在已登记站点时出现 |
 
 ## 指标
 
@@ -35,6 +37,7 @@ entrypoint: scripts/inspect.sh
 | `http_latency_max_ms` | ms | 成功响应站点的最高延迟 | KPI（≥ 1000 告警、≥ 5000 严重）、趋势 |
 | `cert_min_days_left` | 天 | 所有 HTTPS 站点中证书最短剩余天数 | KPI、趋势 |
 | `app_clock_skew_max_sec` | s | HTTP `Date` 头相对本机 UTC 的最大偏差 | KPI（≥ 30 告警、≥ 60 严重） |
+| `surface_exposed_paths` / `surface_missing_headers` | 处 / 项 | 开启安全扫描时输出的敏感路径命中与缺头数 | 完整报告 |
 
 另以 `series[]`（`asset_type=app`，`origin=app_probe`）输出每个站点的 `response_time_ms` 与 `error_rate`，以及本机 Nginx 的 `active_connections` 与 `requests`（`asset_id=nginx`，仅 `stub_status` 可读时输出）；这些曲线在「机器资源」页查看。
 

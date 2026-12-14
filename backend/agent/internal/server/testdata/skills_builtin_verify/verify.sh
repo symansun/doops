@@ -165,7 +165,6 @@ run_assert() { # out slug [assert-args...] -> 失败时向 stdout 打印原因�
 expected_mcp() {
   case "$1" in
     inspect-k8s-cluster) printf 'doops' ;;
-    inspect-database) printf 'dosql' ;;
     *) printf '' ;;
   esac
 }
@@ -265,7 +264,7 @@ check_pkg() {
     record FAIL "$slug" "$(($(now) - t0))" "shellcheck: $(head -1 "$TMP/sc")"
     return
   fi
-  if [ "$slug" = inspect-proxy-evasion ]; then
+  if [ "$slug" = host-security ]; then
     pports=$(sed -n 's/^PROXY_PORTS = //p' "$script" | head -1)
     pwanted='{"1080", "3128", "7890", "7891", "8118", "10808", "20170"}'
     if [ "$pports" != "$pwanted" ]; then
@@ -294,7 +293,7 @@ check_pkg() {
   fi
 
   case "$slug" in
-    inspect-host|inspect-container-runtime|inspect-k8s-cluster)
+    inspect-host|inspect-k8s-cluster)
       if ! image_ok "$IMG_SH"; then
         record FAIL "$slug" "$(($(now) - t0))" "缺少无 python3 镜像 $IMG_SH"
         return

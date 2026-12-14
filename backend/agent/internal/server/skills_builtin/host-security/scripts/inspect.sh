@@ -784,9 +784,35 @@ if PROFILE != "quick":
     else:
         auth_note = "未发现可读的 auth.log / secure 日志"
 
-# 8. Pending security updates (strictly read-only, bounded timeout, skipped in quick profile).
+# 8. Pending security updates & core package baseline (strictly read-only, bounded timeout, skipped in quick profile).
 effective_check_updates = CHECK_UPDATES and PROFILE != "quick"
+packages = []
+pkg_mgr = "unknown"
+reboot_required = False
+KEY_PKGS = ("openssl", "openssh-server", "openssh-client", "curl", "sudo", "nginx", "ca-certificates", "bash")
 if effective_check_updates:
+    reboot_required = os.path.exists("/var/run/reboot-required")
+    if shutil.which("dpkg-query"):
+        pkg_mgr = "dpkg/apt"
+        for pkg in KEY_PKGS:
+            prc, pout = run_rc(["dpkg-query", "-W", "-f=${Version}", pkg], timeout=4)
+            if prc == 0 and pout.strip():
+                packages.append({"package": pkg, "version": pout.strip(), "manager": pkg_mgr})
+    elif shutil.which("rpm"):
+        pkg_mgr = "rpm"
+        for pkg in KEY_PKGS:
+            prc, pout = run_rc(["rpm", "-q", "--qf", "%{VERSION}-%{RELEASE}", pkg], timeout=4)
+            if prc == 0 and pout.strip() and "not installed" not in pout:
+                packages.append({"package": pkg, "version": pout.strip(), "manager": pkg_mgr})
+    elif shutil.which("apk"):
+        pkg_mgr = "apk"
+        prc, pout = run_rc(["apk", "info", "-v"], timeout=5)
+        if prc == 0:
+            for ln in pout.splitlines():
+                for pkg in KEY_PKGS:
+                    if ln.startswith(pkg + "-"):
+                        packages.append({"package": pkg, "version": ln[len(pkg) + 1:], "manager": pkg_mgr})
+                        break
     if shutil.which("apt-get"):
         rc, out = run_rc(["apt-get", "-s", "-o", "Debug::NoLocking=true", "upgrade"], timeout=10)
         if rc == 0:
@@ -854,7 +880,7 @@ checks = [
     {"id": "sec.proxy", "name": "违规代理与高危外联检测", "category": "security", "status": proxy_st, "value": "已跳过" if not CHECK_PROXY else f"{len(proxy_suspects)} 条", "detail": "已按输入参数关闭代理与外联检测" if not CHECK_PROXY else ("未发现违规代理进程、代理端口或矿池/C2 外联" if not proxy_suspects else "; ".join(x["reason"] for x in proxy_suspects))},
     {"id": "sec.ssh", "name": "SSH 加固配置基线", "category": "security", "status": ssh_st, "value": f"{len(ssh_issues)} 项缺口", "detail": "未发现 SSH 弱配置或未安装 sshd" if not ssh_issues else "; ".join(x["reason"] for x in ssh_issues)},
     {"id": "sec.auth", "name": "SSH 暴力破解审计", "category": "security", "status": auth_st, "value": "已跳过" if PROFILE == "quick" else f"{auth_fail_count} 次失败", "detail": "快速模式已跳过日志审计" if PROFILE == "quick" else (auth_note or (f"近期尾部日志记录 {auth_fail_count} 次失败尝试" + (f"（Top IP：{', '.join(x['ip'] + '(' + str(x['count']) + ')' for x in auth_top_ips)}）" if auth_top_ips else "")))},
-    {"id": "sec.updates", "name": "待更新系统补丁", "category": "security", "status": upd_st, "value": "已跳过" if not effective_check_updates else f"{pending_updates} 个", "detail": "已按输入参数关闭或快速模式跳过补丁检查" if not effective_check_updates else (updates_note or f"当前待更新软件包共 {pending_updates} 个")},
+    {"id": "sec.updates", "name": "核心组件与待更新补丁", "category": "security", "status": upd_st, "value": "已跳过" if not effective_check_updates else f"{pending_updates} 个" + ("（需重启）" if reboot_required else ""), "detail": "已按输入参数关闭或快速模式跳过补丁检查" if not effective_check_updates else (updates_note or f"包管理器 {pkg_mgr} · 已盘点 {len(packages)} 个核心组件 · 待更新软件包 {pending_updates} 个" + (" · 存在 /var/run/reboot-required" if reboot_required else ""))},
 ]
 
 charts = [
@@ -880,6 +906,11 @@ baseline = {
     "cron_digest": cron_digest,
 }
 
+suspect_processes = [
+    {"pid": str(x.get("pid") or "-"), "comm": str(x.get("comm") or ""), "category": str(x.get("category") or ""), "reason": str(x.get("reason") or ""), "status": str(x.get("severity") or "warning")}
+    for x in (mining_suspects + process_anomalies + proxy_suspects)
+]
+
 payload = {
     "target": target_identity(),
     "status": overall,
@@ -891,10 +922,14 @@ payload = {
         "SENSITIVITY": SENSITIVITY,
         "PROFILE": PROFILE,
     },
+    "package_manager": pkg_mgr,
+    "reboot_required": reboot_required,
     "metrics": metrics,
     "checks": checks,
     "charts": charts,
     "findings": findings,
+    "packages": packages,
+    "suspect_processes": suspect_processes,
     "baseline": baseline,
 }
 

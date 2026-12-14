@@ -148,7 +148,6 @@ export const SKILL_TREND_RANGES: readonly SkillTrendRange[] = ["1h", "6h", "24h"
 
 export const CORE_TARGET_INSPECTION_SKILLS = [
   "inspect-host",
-  "inspect-container-runtime",
   "inspect-app-web",
   "inspect-k8s-cluster",
 ] as const
@@ -278,9 +277,9 @@ export type TargetMonitorCollectMode = "host" | "containers" | "apps" | "k8s_pod
 
 const MODE_INSPECTION_SKILLS: Record<TargetMonitorCollectMode, (typeof CORE_TARGET_INSPECTION_SKILLS)[number]> = {
   host: CORE_TARGET_INSPECTION_SKILLS[0],
-  containers: CORE_TARGET_INSPECTION_SKILLS[1],
-  apps: CORE_TARGET_INSPECTION_SKILLS[2],
-  k8s_pods: CORE_TARGET_INSPECTION_SKILLS[3],
+  containers: CORE_TARGET_INSPECTION_SKILLS[0],
+  apps: CORE_TARGET_INSPECTION_SKILLS[1],
+  k8s_pods: CORE_TARGET_INSPECTION_SKILLS[2],
 }
 
 export function resolveModeInspectionSkill(mode: TargetMonitorCollectMode): string {

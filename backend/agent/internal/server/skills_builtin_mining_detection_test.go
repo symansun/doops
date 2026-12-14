@@ -77,7 +77,6 @@ func runSkillWithFakeBin(t *testing.T, scriptRel, fakeDir string, extraEnv ...st
 
 func TestBuiltinMiningAndGPUAnomalyDetection(t *testing.T) {
 	hostSecScript := filepath.Join("skills_builtin", "host-security", "scripts", "inspect.sh")
-	gpuGovScript := filepath.Join("skills_builtin", "gpu-governance", "scripts", "inspect.sh")
 	inspectHostScript := filepath.Join("skills_builtin", "inspect-host", "scripts", "inspect.sh")
 
 	t.Run("host-security catches peakminer suffix, stratum args, and base64 ELF dropper", func(t *testing.T) {
@@ -99,7 +98,7 @@ EOF`)
 		}
 	})
 
-	t.Run("renamed GPU miner (100% util + 287 MiB VRAM) alerts across gpu-governance, inspect-host, host-security", func(t *testing.T) {
+	t.Run("renamed GPU miner (100% util + 287 MiB VRAM) alerts across inspect-host and host-security", func(t *testing.T) {
 		dir := t.TempDir()
 		writeFakeBin(t, dir, "ps", `echo "4242 python3 /usr/bin/python3 worker.py"`)
 		writeFakeBin(t, dir, "nvidia-smi", `
@@ -111,20 +110,12 @@ case "$*" in
     echo "4242, /usr/bin/python3, 287"
     ;;
   *ecc.errors*)
-    echo "0, NVIDIA A10, GPU-3d3f5dc8-6ba4-bebe-4a09-2a18cd390223, 100, 287, 23028, 61, 149, 0"
+    echo "0, NVIDIA A10, 100, 287, 23028, 61, 149, GPU-3d3f5dc8-6ba4-bebe-4a09-2a18cd390223, 0"
     ;;
   *)
     echo "0, NVIDIA A10, 100, 287, 23028, 61, 149, GPU-3d3f5dc8-6ba4-bebe-4a09-2a18cd390223"
     ;;
 esac`)
-		gpuPayload := runSkillWithFakeBin(t, gpuGovScript, dir)
-		if gpuPayload["status"] != "warning" {
-			t.Fatalf("gpu-governance status = %v, want warning", gpuPayload["status"])
-		}
-		if st, dt := checkStatusByID(t, gpuPayload, "gpu.anomaly"); st != "warning" {
-			t.Fatalf("gpu.anomaly = %q (%s), want warning", st, dt)
-		}
-
 		hostPayload := runSkillWithFakeBin(t, inspectHostScript, dir)
 		if st, dt := checkStatusByID(t, hostPayload, "host.gpu"); st != "warning" || !strings.Contains(dt, "高算力低显存") {
 			t.Fatalf("host.gpu = %q (%s), want warning with 高算力低显存", st, dt)
@@ -147,20 +138,12 @@ case "$*" in
     echo "9985, /hostopt/prl/peakminer.998677, 278"
     ;;
   *ecc.errors*)
-    echo "0, NVIDIA A10, GPU-3d3f5dc8-6ba4-bebe-4a09-2a18cd390223, 100, 278, 23028, 61, 149, 0"
+    echo "0, NVIDIA A10, 100, 278, 23028, 61, 149, GPU-3d3f5dc8-6ba4-bebe-4a09-2a18cd390223, 0"
     ;;
   *)
     echo "0, NVIDIA A10, 100, 278, 23028, 61, 149, GPU-3d3f5dc8-6ba4-bebe-4a09-2a18cd390223"
     ;;
 esac`)
-		gpuPayload := runSkillWithFakeBin(t, gpuGovScript, dir)
-		if gpuPayload["status"] != "critical" {
-			t.Fatalf("gpu-governance status = %v, want critical", gpuPayload["status"])
-		}
-		if st, _ := checkStatusByID(t, gpuPayload, "gpu.anomaly"); st != "critical" {
-			t.Fatalf("gpu.anomaly = %q, want critical", st)
-		}
-
 		hostPayload := runSkillWithFakeBin(t, inspectHostScript, dir)
 		if st, dt := checkStatusByID(t, hostPayload, "host.gpu"); st != "critical" || !strings.Contains(dt, "peakminer") {
 			t.Fatalf("host.gpu = %q (%s), want critical with peakminer", st, dt)
@@ -178,20 +161,12 @@ case "$*" in
     echo "7777, /usr/bin/python3, 18500"
     ;;
   *ecc.errors*)
-    echo "0, NVIDIA A10, GPU-3d3f5dc8-6ba4-bebe-4a09-2a18cd390223, 100, 18500, 23028, 68, 145, 0"
+    echo "0, NVIDIA A10, 100, 18500, 23028, 68, 145, GPU-3d3f5dc8-6ba4-bebe-4a09-2a18cd390223, 0"
     ;;
   *)
     echo "0, NVIDIA A10, 100, 18500, 23028, 68, 145, GPU-3d3f5dc8-6ba4-bebe-4a09-2a18cd390223"
     ;;
 esac`)
-		gpuPayload := runSkillWithFakeBin(t, gpuGovScript, dir)
-		if gpuPayload["status"] != "pass" {
-			t.Fatalf("gpu-governance status = %v, want pass", gpuPayload["status"])
-		}
-		if st, dt := checkStatusByID(t, gpuPayload, "gpu.anomaly"); st != "pass" {
-			t.Fatalf("gpu.anomaly = %q (%s), want pass", st, dt)
-		}
-
 		hostPayload := runSkillWithFakeBin(t, inspectHostScript, dir)
 		if st, dt := checkStatusByID(t, hostPayload, "host.gpu"); st != "pass" {
 			t.Fatalf("host.gpu = %q (%s), want pass", st, dt)
@@ -234,16 +209,12 @@ case "$*" in
     echo "8801, /opt/prl/worker, 310"
     ;;
   *ecc.errors*)
-    echo "0, NVIDIA A100, GPU-3d3f5dc8-6ba4-bebe-4a09-2a18cd390223, 98, 310, 40960, 62, 220, 0"
+    echo "0, NVIDIA A100, 98, 310, 40960, 62, 220, GPU-3d3f5dc8-6ba4-bebe-4a09-2a18cd390223, 0"
     ;;
   *)
     echo "0, NVIDIA A100, 98, 310, 40960, 62, 220, GPU-3d3f5dc8-6ba4-bebe-4a09-2a18cd390223"
     ;;
 esac`)
-		gpuPayload := runSkillWithFakeBin(t, gpuGovScript, dir)
-		if st, dt := checkStatusByID(t, gpuPayload, "gpu.anomaly"); st != "critical" {
-			t.Fatalf("gpu-governance gpu.anomaly = %q (%s), want critical for untrusted /opt/prl/worker", st, dt)
-		}
 		hostPayload := runSkillWithFakeBin(t, inspectHostScript, dir)
 		if st, dt := checkStatusByID(t, hostPayload, "host.gpu"); st != "critical" {
 			t.Fatalf("inspect-host host.gpu = %q (%s), want critical for untrusted /opt/prl/worker", st, dt)
@@ -266,16 +237,12 @@ case "$*" in
     echo "7453, /opt/sensenova-u1-api/venv/bin/python, 520"
     ;;
   *ecc.errors*)
-    echo "0, NVIDIA L40S, GPU-3d3f5dc8-6ba4-bebe-4a09-2a18cd390223, 8, 520, 46068, 42, 70, 0"
+    echo "0, NVIDIA L40S, 8, 520, 46068, 42, 70, GPU-3d3f5dc8-6ba4-bebe-4a09-2a18cd390223, 0"
     ;;
   *)
     echo "0, NVIDIA L40S, 8, 520, 46068, 42, 70, GPU-3d3f5dc8-6ba4-bebe-4a09-2a18cd390223"
     ;;
 esac`)
-		gpuPayload := runSkillWithFakeBin(t, gpuGovScript, dir)
-		if st, dt := checkStatusByID(t, gpuPayload, "gpu.anomaly"); st != "pass" {
-			t.Fatalf("gpu-governance false positive on /opt/.../venv/bin/python: %q (%s)", st, dt)
-		}
 		hostPayload := runSkillWithFakeBin(t, inspectHostScript, dir)
 		if st, dt := checkStatusByID(t, hostPayload, "host.gpu"); st != "pass" {
 			t.Fatalf("inspect-host false positive on /opt/.../venv/bin/python: %q (%s)", st, dt)

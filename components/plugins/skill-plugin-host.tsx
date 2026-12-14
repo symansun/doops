@@ -4,13 +4,16 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import {
   AlertTriangle,
   ArrowLeft,
+  CalendarCheck,
   CalendarPlus,
   Download,
   Layers,
+  Pause,
   Play,
   Printer,
   Puzzle,
   RefreshCw,
+  Save,
   Send,
   Sparkles,
   Square,
@@ -31,11 +34,13 @@ import {
   describeMonitorStatus,
   fetchMonitorRunDetail,
   fetchMonitorRuns,
+  fetchMonitorSchedules,
   formatIntervalLabel,
   mutateMonitorSchedule,
   triggerMonitorRun,
   type MonitorRunItemRecord,
   type MonitorRunRecord,
+  type MonitorScheduleRecord,
 } from "@/lib/monitor-engine"
 import {
   MONITOR_METRIC_RANGES,
@@ -64,16 +69,23 @@ import {
 import { AgentRunOutput } from "@/components/agent-run-output"
 import { RepositoryVersionInput } from "@/components/repository-version-input"
 import { InspectionArtifactViewer } from "@/components/inspection-artifact-viewer"
-import { GpuGovernanceWorkbench } from "@/components/plugins/gpu-workbench-view"
-import { AssetInventoryWorkbench } from "@/components/plugins/asset-inventory-workbench"
 import { InlineCatalogManager } from "@/components/plugins/inline-catalog-manager"
 import { MachineTagSyncCard } from "@/components/plugins/machine-tag-sync-card"
 import { CONSOLE_NAV_ICONS } from "@/components/plugins/registry"
 import {
-  resolveSkillPluginEvidenceRenderer,
   shouldAutoLiveProbe,
   splitPluginViewsForTabs,
 } from "@/lib/plugin-workbench"
+import {
+  extractItemFailureMessage,
+  formatScheduleScopeSummary,
+  hydratePluginInputs,
+  isExecutionFailureItem,
+  isRunUsableForFallback,
+  resolveBoundTargetScope,
+  selectBoundPluginSchedule,
+  shouldExecuteViaBoundSchedule,
+} from "@/lib/plugins/workbench-linkage"
 import {
   Badge,
   Button,
@@ -224,8 +236,12 @@ export function SkillPluginHost({
   const [inputValues, setInputValues] = useState<Record<string, string | number | boolean>>(() =>
     buildInitialInputs(manifest?.ui.inputs),
   )
+  const userEditedInputsRef = useRef(false)
+  const userChangedTargetRef = useRef(false)
 
   useEffect(() => {
+    userEditedInputsRef.current = false
+    userChangedTargetRef.current = false
     setInputValues(buildInitialInputs(manifest?.ui.inputs))
   }, [plugin.id, manifest])
 
@@ -280,35 +296,103 @@ export function SkillPluginHost({
   const [notice, setNotice] = useState("")
   const [latestRun, setLatestRun] = useState<MonitorRunRecord | null>(null)
   const [runItems, setRunItems] = useState<MonitorRunItemRecord[]>([])
+  const [fallbackRun, setFallbackRun] = useState<MonitorRunRecord | null>(null)
+  const [fallbackItems, setFallbackItems] = useState<MonitorRunItemRecord[]>([])
   const [selectedItemKey, setSelectedItemKey] = useState("")
+  const [boundSchedules, setBoundSchedules] = useState<MonitorScheduleRecord[]>([])
+  const [schedulesLoaded, setSchedulesLoaded] = useState(false)
+
+  const boundScheduleSelection = useMemo(
+    () => selectBoundPluginSchedule(boundSchedules, skillSlug, scopedTarget),
+    [boundSchedules, skillSlug, scopedTarget],
+  )
+  const boundSchedule = boundScheduleSelection.primary
+
+  const loadBoundSchedules = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const data = await fetchMonitorSchedules(session, signal)
+      if (signal?.aborted) return
+      setBoundSchedules(data.schedules || [])
+    } catch {
+      if (!signal?.aborted) setBoundSchedules([])
+    } finally {
+      if (!signal?.aborted) setSchedulesLoaded(true)
+    }
+  }, [session])
+
+  useEffect(() => {
+    if (versionInput) {
+      setBoundSchedules([])
+      setSchedulesLoaded(true)
+      return
+    }
+    setSchedulesLoaded(false)
+    const ctrl = new AbortController()
+    void loadBoundSchedules(ctrl.signal)
+    return () => ctrl.abort()
+  }, [loadBoundSchedules, plugin.id, versionInput])
 
   const loadLatestRun = useCallback(async (signal?: AbortSignal) => {
     setLoadingLatest(true)
     try {
-      const { runs } = await fetchMonitorRuns(session, { limit: 40 }, signal)
+      const { runs } = await fetchMonitorRuns(session, { skill: skillSlug, limit: 20 }, signal)
       if (signal?.aborted) return
-      const matching = (runs || []).find((r) => Array.isArray(r.skills) && r.skills.includes(skillSlug))
+      const matchingRuns = (runs || []).filter((r) => Array.isArray(r.skills) && r.skills.includes(skillSlug))
+      const matching = matchingRuns[0]
       if (!matching) {
         setLatestRun(null)
         setRunItems([])
+        setFallbackRun(null)
+        setFallbackItems([])
         setSelectedItemKey("")
         setLoadingLatest(false)
         return
       }
+      const filterItems = (items: MonitorRunItemRecord[] | undefined) =>
+        (items || []).filter((item) => {
+          if (scopedTarget && (item.cluster !== scopedTarget.cluster || item.instance !== scopedTarget.instance)) {
+            return false
+          }
+          return item.asset_id === skillSlug || item.strategy === `skill:${skillSlug}`
+        })
+
       const detail = await fetchMonitorRunDetail(session, matching.id, signal)
       if (signal?.aborted) return
-      const filteredItems = (detail.items || []).filter((item) => {
-        if (scopedTarget && (item.cluster !== scopedTarget.cluster || item.instance !== scopedTarget.instance)) {
-          return false
-        }
-        return item.asset_id === skillSlug || item.strategy === `skill:${skillSlug}`
-      })
+      const filteredItems = filterItems(detail.items)
       setLatestRun(detail.run)
       setRunItems(filteredItems)
       setSelectedItemKey((prev) => {
         if (prev && filteredItems.some((it) => `${it.cluster}/${it.instance}` === prev)) return prev
         return filteredItems[0] ? `${filteredItems[0].cluster}/${filteredItems[0].instance}` : ""
       })
+
+      const hasFailedItem =
+        detail.run.status === "failed" ||
+        detail.run.status === "error" ||
+        filteredItems.some((it) => isExecutionFailureItem(it))
+      if (hasFailedItem) {
+        const prevGood = matchingRuns.find((r) => r.id !== matching.id && isRunUsableForFallback(r))
+        if (prevGood) {
+          try {
+            const fbDetail = await fetchMonitorRunDetail(session, prevGood.id, signal)
+            if (!signal?.aborted) {
+              setFallbackRun(fbDetail.run)
+              setFallbackItems(filterItems(fbDetail.items))
+            }
+          } catch {
+            if (!signal?.aborted) {
+              setFallbackRun(null)
+              setFallbackItems([])
+            }
+          }
+        } else {
+          setFallbackRun(null)
+          setFallbackItems([])
+        }
+      } else {
+        setFallbackRun(null)
+        setFallbackItems([])
+      }
     } catch (err) {
       if (!signal?.aborted) {
         setError(err instanceof Error ? err.message : "加载最近一次插件运行结果失败")
@@ -330,13 +414,52 @@ export function SkillPluginHost({
     return runItems.find((it) => `${it.cluster}/${it.instance}` === selectedItemKey) ?? runItems[0]
   }, [runItems, selectedItemKey])
 
+  const latestItemFailed = useMemo(() => isExecutionFailureItem(activeItem), [activeItem])
+
+  const fallbackActiveItem = useMemo(() => {
+    if (!latestItemFailed || fallbackItems.length === 0) return null
+    const exact = activeItem
+      ? fallbackItems.find(
+          (it) =>
+            it.cluster === activeItem.cluster &&
+            it.instance === activeItem.instance &&
+            !isExecutionFailureItem(it),
+        )
+      : null
+    return exact ?? fallbackItems.find((it) => !isExecutionFailureItem(it)) ?? null
+  }, [latestItemFailed, fallbackItems, activeItem])
+
+  const displayItem = latestItemFailed && fallbackActiveItem ? fallbackActiveItem : activeItem
+
+  // Hydrate inputs & target selector from bound schedule (or latest run evidence)
+  // so clicking "刷新实时状态" immediately works with configured credentials.
+  useEffect(() => {
+    if (!manifest || userEditedInputsRef.current) return
+    const hydrated = hydratePluginInputs(manifest.ui.inputs, {
+      schedule: boundSchedule,
+      latestItem: activeItem ?? fallbackActiveItem,
+    })
+    setInputValues(hydrated)
+  }, [manifest, boundSchedule, activeItem, fallbackActiveItem])
+
+  useEffect(() => {
+    if (scopedTarget || userChangedTargetRef.current) return
+    const boundKey = resolveBoundTargetScope(
+      boundSchedule,
+      onlineTargets.map((t) => t.key),
+    )
+    if (boundKey) {
+      setTargetScope(boundKey)
+    }
+  }, [scopedTarget, boundSchedule, onlineTargets])
+
   const metricsMap = useMemo(
-    () => extractArtifactMetricsMap(activeItem?.artifact_json),
-    [activeItem?.artifact_json],
+    () => extractArtifactMetricsMap(displayItem?.artifact_json),
+    [displayItem?.artifact_json],
   )
   const parsedCharts = useMemo<InspectionChart[]>(
-    () => (activeItem?.artifact_json ? normalizeInspectionCharts(activeItem.artifact_json) : []),
-    [activeItem?.artifact_json],
+    () => (displayItem?.artifact_json ? normalizeInspectionCharts(displayItem.artifact_json) : []),
+    [displayItem?.artifact_json],
   )
 
   const validateAndBuildInputs = useCallback(
@@ -394,10 +517,14 @@ export function SkillPluginHost({
     async (overrideInputs?: Record<string, string | number | boolean>, label?: string, silent?: boolean) => {
       if (running) return
       const effectiveSource = overrideInputs ? { ...inputValues, ...overrideInputs } : inputValues
-      if (overrideInputs) setInputValues(effectiveSource)
+      if (overrideInputs) {
+        userEditedInputsRef.current = true
+        setInputValues(effectiveSource)
+      }
       const check = validateAndBuildInputs(effectiveSource)
       if (!check.ok) {
         setError(check.message)
+        if (!silent && !versionInput) setActiveTab("strategy")
         return
       }
       if (onlineTargets.length === 0 && !scopedTarget) {
@@ -409,29 +536,61 @@ export function SkillPluginHost({
       setError("")
       if (!silent) setNotice("")
       try {
-        let scopeMode: "all_online" | "targets" = "all_online"
-        let runTargets: { cluster: string; instance: string }[] | undefined
-        if (scopedTarget) {
-          scopeMode = "targets"
-          runTargets = [{ cluster: scopedTarget.cluster, instance: scopedTarget.instance }]
-        } else if (targetScope && targetScope !== "all_online") {
-          const found = onlineTargets.find((t) => t.key === targetScope)
-          if (found) {
-            scopeMode = "targets"
-            runTargets = [{ cluster: found.cluster, instance: found.instance }]
-          }
-        }
-        const res = await triggerMonitorRun(session, {
-          scope_mode: scopeMode,
-          targets: runTargets,
-          skills: [skillSlug],
-          inputs: Object.keys(check.payload).length > 0 ? check.payload : undefined,
+        const useBoundSchedule = shouldExecuteViaBoundSchedule({
+          schedule: boundSchedule,
+          skillSlug,
+          scopedTarget,
+          targetScope,
         })
-        setLatestRun(res.run)
+        let res
+        if (useBoundSchedule && boundSchedule) {
+          res = await triggerMonitorRun(session, {
+            schedule_id: boundSchedule.id,
+            skills: [skillSlug],
+            inputs: Object.keys(check.payload).length > 0 ? check.payload : undefined,
+          })
+        } else {
+          let scopeMode: "all_online" | "targets" = "all_online"
+          let runTargets: { cluster: string; instance: string }[] | undefined
+          if (scopedTarget) {
+            scopeMode = "targets"
+            runTargets = [{ cluster: scopedTarget.cluster, instance: scopedTarget.instance }]
+          } else if (targetScope && targetScope !== "all_online") {
+            const found = onlineTargets.find((t) => t.key === targetScope)
+            if (found) {
+              scopeMode = "targets"
+              runTargets = [{ cluster: found.cluster, instance: found.instance }]
+            }
+          }
+          res = await triggerMonitorRun(session, {
+            scope_mode: scopeMode,
+            targets: runTargets,
+            skills: [skillSlug],
+            inputs: Object.keys(check.payload).length > 0 ? check.payload : undefined,
+          })
+        }
         const matchingItems = (res.items || []).filter(
           (item) => item.asset_id === skillSlug || item.strategy === `skill:${skillSlug}`,
         )
+        const prevValidRun =
+          latestRun && isRunUsableForFallback(latestRun) && !runItems.some((it) => isExecutionFailureItem(it))
+            ? { run: latestRun, items: runItems }
+            : null
+        const nextFailed =
+          res.run.status === "failed" ||
+          res.run.status === "error" ||
+          matchingItems.some((it) => isExecutionFailureItem(it))
+        setLatestRun(res.run)
         setRunItems(matchingItems)
+        if (nextFailed) {
+          if (prevValidRun) {
+            setFallbackRun(prevValidRun.run)
+            setFallbackItems(prevValidRun.items)
+          }
+        } else {
+          setFallbackRun(null)
+          setFallbackItems([])
+        }
         if (matchingItems[0]) {
           setSelectedItemKey(`${matchingItems[0].cluster}/${matchingItems[0].instance}`)
         }
@@ -444,7 +603,21 @@ export function SkillPluginHost({
         setRunning(false)
       }
     },
-    [running, inputValues, validateAndBuildInputs, onlineTargets, scopedTarget, targetScope, session, skillSlug, plugin.name],
+    [
+      running,
+      inputValues,
+      validateAndBuildInputs,
+      versionInput,
+      onlineTargets,
+      scopedTarget,
+      boundSchedule,
+      skillSlug,
+      targetScope,
+      session,
+      latestRun,
+      runItems,
+      plugin.name,
+    ],
   )
 
   function openPluginAgentSession(prompt: string) {
@@ -469,24 +642,134 @@ export function SkillPluginHost({
 
   async function handleCreateRecommendedSchedule() {
     if (!manifest?.schedule_template || !isAdmin || plugin.scope !== "system" || scheduleBusy) return
+    const check = validateAndBuildInputs(inputValues)
+    if (!check.ok) {
+      setError(check.message)
+      return
+    }
     setScheduleBusy(true)
     setError("")
     setNotice("")
     try {
       const tpl = manifest.schedule_template
+      let scopeMode = tpl.scope_mode || "all_online"
+      let schedTargets: { cluster: string; instance: string }[] | undefined
+      if (scopedTarget) {
+        scopeMode = "targets"
+        schedTargets = [{ cluster: scopedTarget.cluster, instance: scopedTarget.instance }]
+      } else if (targetScope && targetScope !== "all_online") {
+        const found = onlineTargets.find((t) => t.key === targetScope)
+        if (found) {
+          scopeMode = "targets"
+          schedTargets = [{ cluster: found.cluster, instance: found.instance }]
+        }
+      }
+      const mergedInputs = { ...(tpl.inputs ?? {}), ...check.payload }
       const res = await mutateMonitorSchedule(session, {
         action: "create",
         name: tpl.name,
         description: tpl.description || plugin.description,
         enabled: true,
-        scope_mode: tpl.scope_mode || "all_online",
+        scope_mode: scopeMode,
+        targets: schedTargets,
         skills: [skillSlug],
         interval_seconds: tpl.interval_seconds,
-        inputs: tpl.inputs,
+        inputs: Object.keys(mergedInputs).length > 0 ? mergedInputs : undefined,
       })
+      userEditedInputsRef.current = false
+      await loadBoundSchedules()
       setNotice(`已创建定时巡检计划「${res.schedule?.name || tpl.name}」（${formatIntervalLabel(tpl.interval_seconds)}）`)
     } catch (err) {
       setError(err instanceof Error ? err.message : "创建推荐定时计划失败")
+    } finally {
+      setScheduleBusy(false)
+    }
+  }
+
+  async function handleSyncBoundSchedule() {
+    if (!boundSchedule || !isAdmin || scheduleBusy) return
+    if ((boundSchedule.skills?.length ?? 0) !== 1) return
+    const check = validateAndBuildInputs(inputValues)
+    if (!check.ok) {
+      setError(check.message)
+      return
+    }
+    setScheduleBusy(true)
+    setError("")
+    setNotice("")
+    try {
+      let nextScopeMode = boundSchedule.scope_mode
+      let nextTargets = boundSchedule.targets
+      if (boundSchedule.scope_mode === "targets" || boundSchedule.scope_mode === "all_online") {
+        if (scopedTarget) {
+          nextScopeMode = "targets"
+          nextTargets = [{ cluster: scopedTarget.cluster, instance: scopedTarget.instance }]
+        } else if (targetScope && targetScope !== "all_online") {
+          const found = onlineTargets.find((t) => t.key === targetScope)
+          if (found) {
+            nextScopeMode = "targets"
+            nextTargets = [{ cluster: found.cluster, instance: found.instance }]
+          }
+        } else if (targetScope === "all_online" && boundSchedule.scope_mode === "all_online") {
+          nextScopeMode = "all_online"
+          nextTargets = []
+        }
+      }
+      const res = await mutateMonitorSchedule(session, {
+        action: "update",
+        id: boundSchedule.id,
+        name: boundSchedule.name,
+        description: boundSchedule.description,
+        enabled: boundSchedule.enabled,
+        scope_mode: nextScopeMode,
+        targets: nextTargets,
+        tags: boundSchedule.tags,
+        machine_ids: boundSchedule.machine_ids,
+        skills: boundSchedule.skills,
+        prompt: boundSchedule.prompt,
+        command: boundSchedule.command,
+        interval_seconds: boundSchedule.interval_seconds,
+        thresholds: boundSchedule.thresholds,
+        inputs: Object.keys(check.payload).length > 0 ? check.payload : undefined,
+      })
+      userEditedInputsRef.current = false
+      await loadBoundSchedules()
+      setNotice(`已同步参数配置到定时计划「${res.schedule?.name || boundSchedule.name}」`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "同步定时巡检计划失败")
+    } finally {
+      setScheduleBusy(false)
+    }
+  }
+
+  async function handleToggleBoundSchedule() {
+    if (!boundSchedule || !isAdmin || scheduleBusy) return
+    setScheduleBusy(true)
+    setError("")
+    setNotice("")
+    try {
+      const nextEnabled = !boundSchedule.enabled
+      await mutateMonitorSchedule(session, {
+        action: "update",
+        id: boundSchedule.id,
+        name: boundSchedule.name,
+        description: boundSchedule.description,
+        enabled: nextEnabled,
+        scope_mode: boundSchedule.scope_mode,
+        targets: boundSchedule.targets,
+        tags: boundSchedule.tags,
+        machine_ids: boundSchedule.machine_ids,
+        skills: boundSchedule.skills,
+        prompt: boundSchedule.prompt,
+        command: boundSchedule.command,
+        interval_seconds: boundSchedule.interval_seconds,
+        thresholds: boundSchedule.thresholds,
+        inputs: boundSchedule.inputs,
+      })
+      await loadBoundSchedules()
+      setNotice(nextEnabled ? `已恢复定时计划「${boundSchedule.name}」` : `已暂停定时计划「${boundSchedule.name}」`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "切换定时计划状态失败")
     } finally {
       setScheduleBusy(false)
     }
@@ -501,7 +784,7 @@ export function SkillPluginHost({
   // domain workbench with no cached run yet (just like K8s / Database workbenches).
   const autoProbeKey = `${plugin.id}:${scopedTarget?.key ?? targetScope}`
   useEffect(() => {
-    if (!manifest || loadingLatest || running || versionInput) return
+    if (!manifest || loadingLatest || !schedulesLoaded || running || versionInput) return
     const shouldProbe = shouldAutoLiveProbe({
       plugin,
       hasCachedRun: Boolean(latestRun && runItems.length > 0),
@@ -511,7 +794,7 @@ export function SkillPluginHost({
     if (!shouldProbe) return
     autoProbedKeyRef.current = autoProbeKey
     void executePluginRun(undefined, undefined, true)
-  }, [manifest, loadingLatest, running, plugin, latestRun, runItems.length, onlineTargets.length, scopedTarget, autoProbeKey, executePluginRun, versionInput])
+  }, [manifest, loadingLatest, schedulesLoaded, running, plugin, latestRun, runItems.length, onlineTargets.length, scopedTarget, autoProbeKey, executePluginRun, versionInput])
 
   if (!manifest) {
     return (
@@ -669,6 +952,7 @@ export function SkillPluginHost({
                 disabled={running}
                 onChange={(e) => {
                   const next = e.target.value
+                  userChangedTargetRef.current = true
                   setTargetScope(next)
                   if (next !== "all_online" && runItems.some((it) => `${it.cluster}/${it.instance}` === next)) {
                     setSelectedItemKey(next)
@@ -883,28 +1167,69 @@ export function SkillPluginHost({
                 />
               ) : (
                 <div className="space-y-4">
-                  {hasMachineTagSync && (
-                    <MachineTagSyncCard
-                      session={session}
-                      cluster={activeItem.cluster}
-                      instance={activeItem.instance}
-                      artifactJson={activeItem.artifact_json}
-                    />
+                  {latestItemFailed && (
+                    <StatusBanner tone="error">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="font-medium">
+                            最近一次采集失败（{activeItem.cluster}/{activeItem.instance} · #{latestRun?.id || "—"} ·{" "}
+                            {formatRunStamp(latestRun?.finished_at_ms || latestRun?.started_at_ms)}）
+                          </div>
+                          <div className="text-xs opacity-90">
+                            {extractItemFailureMessage(activeItem, latestRun)}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="default"
+                            disabled={running}
+                            onClick={() => void executePluginRun(undefined, manifest.plugin.name)}
+                          >
+                            <RefreshCw className={`size-3.5 ${running ? "animate-spin" : ""}`} aria-hidden="true" />
+                            立即重试
+                          </Button>
+                          {!versionInput && (
+                            <Button size="sm" variant="ghost" onClick={() => setActiveTab("strategy")}>
+                              查看检查与策略
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    </StatusBanner>
                   )}
-                  {liveViews.map((view, idx) => (
-                    <SkillPluginEvidenceRenderer
-                      key={`${view.type}-${idx}`}
-                      session={session}
-                      skillSlug={skillSlug}
-                      view={view}
-                      item={activeItem}
-                      metricsMap={metricsMap}
-                      charts={parsedCharts}
-                      actions={actions}
-                      hasActions={actions.length > 0}
-                      onSelectResource={handleSelectResourceForAction}
-                    />
-                  ))}
+                  {latestItemFailed && fallbackActiveItem && fallbackRun && (
+                    <StatusBanner tone="info" compact>
+                      下方回退展示最近一次成功采集的有效快照（#{fallbackRun.id} ·{" "}
+                      {formatRunStamp(fallbackRun.finished_at_ms || fallbackRun.started_at_ms)}），本次异常未覆盖历史指标。
+                    </StatusBanner>
+                  )}
+                  {(!latestItemFailed || Boolean(fallbackActiveItem)) && displayItem && (
+                    <>
+                      {hasMachineTagSync && (
+                        <MachineTagSyncCard
+                          session={session}
+                          cluster={displayItem.cluster}
+                          instance={displayItem.instance}
+                          artifactJson={displayItem.artifact_json}
+                        />
+                      )}
+                      {liveViews.map((view, idx) => (
+                        <SkillPluginViewBlock
+                          key={`${view.type}-${idx}`}
+                          session={session}
+                          skillSlug={skillSlug}
+                          view={view}
+                          item={displayItem}
+                          metricsMap={metricsMap}
+                          charts={parsedCharts}
+                          actions={actions}
+                          hasActions={actions.length > 0}
+                          onSelectResource={handleSelectResourceForAction}
+                        />
+                      ))}
+                    </>
+                  )}
                 </div>
               )}
             </div>
@@ -1005,7 +1330,46 @@ export function SkillPluginHost({
                     </div>
                   )}
                 </CardHeader>
-                <CardContent>
+                <CardContent className="space-y-4">
+                  {boundSchedule && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <CalendarCheck className="size-3.5 text-primary" aria-hidden="true" />
+                        <span className="font-medium text-foreground">已联动定时计划：{boundSchedule.name}</span>
+                        <Badge variant={boundSchedule.enabled ? "success" : "outline"}>
+                          {boundSchedule.enabled
+                            ? `已启用 · ${formatIntervalLabel(boundSchedule.interval_seconds)}`
+                            : "已暂停"}
+                        </Badge>
+                        <Badge variant="outline" className="font-mono">
+                          {formatScheduleScopeSummary(boundSchedule)}
+                        </Badge>
+                      </div>
+                      {isAdmin && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={scheduleBusy}
+                            onClick={() => void handleToggleBoundSchedule()}
+                          >
+                            {boundSchedule.enabled ? (
+                              <>
+                                <Pause className="size-3" aria-hidden="true" />
+                                暂停定时
+                              </>
+                            ) : (
+                              <>
+                                <Play className="size-3" aria-hidden="true" />
+                                恢复定时
+                              </>
+                            )}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <form onSubmit={handleFormSubmit} className="space-y-4">
                     <div
                       className={`grid gap-3 ${
@@ -1023,7 +1387,10 @@ export function SkillPluginHost({
                           value={inputValues[inp.key]}
                           disabled={running}
                           credentials={targetCredentials}
-                          onChange={(next) => setInputValues((prev) => ({ ...prev, [inp.key]: next }))}
+                          onChange={(next) => {
+                            userEditedInputsRef.current = true
+                            setInputValues((prev) => ({ ...prev, [inp.key]: next }))
+                          }}
                         />
                       ))}
                       {inputs.length === 0 && (
@@ -1048,7 +1415,19 @@ export function SkillPluginHost({
                         )}
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
-                        {isAdmin && plugin.scope === "system" && manifest.schedule_template && (
+                        {isAdmin && boundSchedule && (boundSchedule.skills?.length ?? 0) === 1 && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="default"
+                            disabled={scheduleBusy || running}
+                            onClick={() => void handleSyncBoundSchedule()}
+                          >
+                            <Save className="size-3.5" aria-hidden="true" />
+                            {scheduleBusy ? "同步中…" : "保存并同步到定时计划"}
+                          </Button>
+                        )}
+                        {isAdmin && !boundSchedule && plugin.scope === "system" && manifest.schedule_template && (
                           <Button
                             type="button"
                             size="sm"
@@ -1062,7 +1441,7 @@ export function SkillPluginHost({
                               : `开启定时巡检（${formatIntervalLabel(manifest.schedule_template.interval_seconds)}）`}
                           </Button>
                         )}
-                        {!isAdmin && plugin.scope === "system" && manifest.schedule_template && (
+                        {!isAdmin && !boundSchedule && plugin.scope === "system" && manifest.schedule_template && (
                           <Badge variant="outline">定时巡检计划由平台管理员创建</Badge>
                         )}
                         <Button
@@ -1103,16 +1482,8 @@ export function SkillPluginHost({
                 </div>
               )}
 
-              {reportViews.some((view) => view.type === "asset_inventory") && (
-                <AssetInventoryWorkbench
-                  session={session}
-                  sessionId={sessionId}
-                  target={resolvedCredentialTarget}
-                  view={reportViews.find((view) => view.type === "asset_inventory")!}
-                />
-              )}
               {activeItem ? (
-                reportViews.filter((view) => view.type !== "asset_inventory").map((view, idx) => (
+                reportViews.map((view, idx) => (
                   <SkillPluginViewBlock
                     key={`${view.type}-${idx}`}
                     session={session}
@@ -1194,6 +1565,8 @@ function SkillPluginInputField({
   }
 
   if (input.type === "credential_ref") {
+    const selectedName = String(value ?? "").trim()
+    const hasSelectedInList = Boolean(selectedName) && credentials.some((c) => c.name === selectedName)
     return (
       <label className="block space-y-1 text-xs text-muted-foreground">
         <span className="block font-medium text-foreground">
@@ -1203,11 +1576,14 @@ function SkillPluginInputField({
         <Select
           scale="sm"
           className="w-full"
-          value={String(value ?? "")}
+          value={selectedName}
           disabled={disabled}
           onChange={(e) => onChange(e.target.value)}
         >
           <option value="">{credentials.length === 0 ? "当前目标无已绑定激活凭据" : "请选择已授权凭据…"}</option>
+          {selectedName && !hasSelectedInList && (
+            <option value={selectedName}>{selectedName}（已关联定时配置）</option>
+          )}
           {credentials.map((cred) => (
             <option key={cred.id} value={cred.name}>
               {cred.name} ({cred.type})
@@ -1267,20 +1643,6 @@ function SkillPluginInputField({
   )
 }
 
-function SkillPluginEvidenceRenderer(props: SkillPluginViewRendererProps) {
-  if (resolveSkillPluginEvidenceRenderer(props.view) === "gpu_workbench") {
-    return (
-      <GpuGovernanceWorkbench
-        artifactJson={props.item.artifact_json}
-        targetLabel={`${props.item.cluster}/${props.item.instance}`}
-        hasActions={Boolean(props.hasActions)}
-        onSelectResource={props.onSelectResource}
-      />
-    )
-  }
-  return <SkillPluginViewBlock {...props} />
-}
-
 type SkillPluginViewRendererProps = {
   session: Session
   skillSlug: string
@@ -1309,16 +1671,6 @@ function SkillPluginViewBlock({
       <SkillPluginFindingsSection
         title={view.title || "风险发现与覆盖缺口"}
         artifactJson={item.artifact_json}
-      />
-    )
-  }
-
-  if (view.type === "asset_inventory") {
-    return (
-      <AssetInventoryWorkbench
-        session={session}
-        target={{ cluster: item.cluster, instance: item.instance, key: `${item.cluster}/${item.instance}` }}
-        view={view}
       />
     )
   }

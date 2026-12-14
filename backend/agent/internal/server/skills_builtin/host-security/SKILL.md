@@ -16,7 +16,7 @@ exec_mode: auto
   5. `sec.ssh`：SSH 加固基线（`PermitEmptyPasswords`、`PermitRootLogin`、`PasswordAuthentication`）；
   6. `sec.auth`：SSH 暴力破解审计（有界读取 `auth.log`/`secure` 尾部 4000 行，输出 Top 攻击源 IP）；
   7. `sec.updates`：本地包管理器待更新安全补丁数。
-- 与专项包的分工：本包已合并并取代旧分叉 `inspect-crypto-mining`；只想单独深查代理可用 `inspect-proxy-evasion`，只想盘点补丁可用 `inspect-package-vuln`。
+- 与专项包的分工：本包已统一合并并取代旧分叉 `inspect-crypto-mining`、`inspect-proxy-evasion` 与 `inspect-package-vuln`，一站式覆盖异常进程、代理/穿透外联、核心软件包版本基线与待更新补丁。
 - 不做什么：严格只读、零落盘；不终止进程、不修改配置、不输出完整命令行中的凭据/环境变量。
 
 ## 执行方式与输入
@@ -60,7 +60,7 @@ exec_mode: auto
 - 趋势曲线追踪 `sec_risk_total`、`sec_confirmed_risks`、`sec_process_anomalies`、`sec_persistence_hits` 的变化；明细页按 `checks[]` 与 `findings[]` 展示证据与只读处置建议。
 
 ## 输出契约
-先 Markdown 摘要，再**一个** ```json 代码块。顶层字段：`target`、`status`、`summary`、`collected_at`、`applied_inputs`、`metrics[]`、`checks[]`、`charts[]`、`findings[]`（每项含 `confidence`: `confirmed` | `suspicious` | `baseline`）、`baseline`（`listening_ports`、`uid0_accounts`、`authorized_keys_sha256`、`cron_digest` 轻量基线指纹）。
+先 Markdown 摘要，再**一个** ```json 代码块。顶层字段：`target`、`status`、`summary`、`collected_at`、`applied_inputs`、`package_manager`、`reboot_required`、`metrics[]`、`checks[]`、`charts[]`、`findings[]`（每项含 `confidence`: `confirmed` | `suspicious` | `baseline`）、`packages[]`（核心组件版本基线）、`suspect_processes[]`（命中的挖矿/异常/代理进程明细）、`baseline`（`listening_ports`、`uid0_accounts`、`authorized_keys_sha256`、`cron_digest` 轻量基线指纹）。
 
 ## AI 分析规则
 只引用 `findings[]` 与 `checks[]` 中的进程短名、PID、脱敏路径与攻击源 IP；优先处置 `confidence=confirmed` 的严重风险；处置建议只给只读溯源与人工确认步骤，禁止直接终止进程或修改配置。

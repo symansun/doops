@@ -51,8 +51,6 @@ export type SkillPluginViewType =
   | "artifact_viewer"
   | "resource_table"
   | "findings_list"
-  | "gpu_workbench"
-  | "asset_inventory"
 export type SkillPluginTargetMode = "kubernetes" | "docker" | "linux"
 export type SkillPluginWidgetAggregate = "max" | "avg" | "latest"
 export type SkillPluginCatalogInput =

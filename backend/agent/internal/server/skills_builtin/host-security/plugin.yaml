@@ -183,6 +183,20 @@ ui:
           crit_threshold: 50
     - type: findings_list
       title: 安全风险发现清单（根因归并）
+    - type: resource_table
+      title: 核心组件版本基线
+      source_key: packages
+      row_action_id: sec-harden-plan
+      columns:
+        - key: package
+          label: 核心组件
+          kind: code
+        - key: version
+          label: 当前版本
+          kind: code
+        - key: manager
+          label: 包管理器
+          kind: badge
     - type: checks_table
       title: 安全检查明细
     - type: charts

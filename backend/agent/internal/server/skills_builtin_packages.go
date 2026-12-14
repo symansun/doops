@@ -36,6 +36,24 @@ type defaultSystemSkillSpec struct {
 // package cannot silently leave a stale slug-only index behind.
 var builtinSystemSkills = discoverBuiltinSkillSpecs()
 
+// retiredBuiltinSystemSkills lists formerly embedded builtin Skills that have
+// been merged into the 5 core builtin Skills, moved to optional external
+// plugins (plugins/harbor), or retired. On startup, SeedBuiltinSystemSkills
+// removes only rows still owned by the builtin seeder (scope="system",
+// owner_id="system") so an admin-installed external plugin (such as
+// plugins/harbor with owner_id="usr_...") is never deleted.
+var retiredBuiltinSystemSkills = []string{
+	"asset-inventory",
+	"attack-surface-scan",
+	"gpu-governance",
+	"image-registry-discovery",
+	"inspect-backup-health",
+	"inspect-container-runtime",
+	"inspect-database",
+	"inspect-package-vuln",
+	"inspect-proxy-evasion",
+}
+
 func discoverBuiltinSkillSpecs() []defaultSystemSkillSpec {
 	entries, err := fs.ReadDir(builtinSkillPackagesFS, builtinSkillPackagesRoot)
 	if err != nil {

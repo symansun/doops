@@ -3,7 +3,7 @@
 # docker stats shim 返回两条记录：一条带 MemPerc，一条只有 MemUsage used/limit（验证解析口径）。
 set -eu
 
-SLUG_DIR=/w/inspect-container-runtime
+SLUG_DIR=/w/inspect-host
 if [ "$#" -ge 1 ]; then
   SLUG_DIR="$1"
 fi
@@ -36,7 +36,8 @@ import sys
 
 text = open(sys.argv[1], encoding="utf-8").read()
 payload = json.loads(re.findall(r"```json\n(.*?)```", text, re.S)[-1])
-assert payload["status"] == "pass", payload["status"]
+checks = {c["id"]: c for c in payload["checks"]}
+assert checks["host.containers"]["status"] == "pass", checks
 metrics = {m["key"]: m["value"] for m in payload["metrics"]}
 assert metrics["containers_running"] == 2, metrics
 assert abs(float(metrics["container_max_mem_percent"]) - 75.0) < 0.01, metrics

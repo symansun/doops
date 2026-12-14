@@ -292,7 +292,7 @@ func verifyControlPlaneProposal(snap controlPlaneInventorySnapshot, draft contro
 				remSites := len(sys.Websites) - 1
 				becomesEmpty := remSites == 0 && len(sys.Deployments) == 0
 				impact := []string{
-					fmt.Sprintf("下次 inspect-app-web / attack-surface-scan 巡检将不再探活 %s", norm.Canonical),
+					fmt.Sprintf("下次 inspect-app-web 巡检将不再探活 %s", norm.Canonical),
 				}
 				if w.Cluster != "" {
 					impact = append(impact, fmt.Sprintf("目标 %s/%s 的 target.json 将自动移除该站点条目", w.Cluster, w.Instance))

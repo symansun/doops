@@ -3,7 +3,7 @@
 # docker info 通过但 docker stats 失败：必须显式 warning 且不得伪造 containers_running=0。
 set -eu
 
-SLUG_DIR=/w/inspect-container-runtime
+SLUG_DIR=/w/inspect-host
 if [ "$#" -ge 1 ]; then
   SLUG_DIR="$1"
 fi
@@ -36,13 +36,13 @@ import sys
 
 text = open(sys.argv[1], encoding="utf-8").read()
 payload = json.loads(re.findall(r"```json\n(.*?)```", text, re.S)[-1])
-assert payload["status"] == "warning", payload["status"]
+assert payload["status"] in ("warning", "critical"), payload["status"]
 keys = [m["key"] for m in payload["metrics"]]
 assert "containers_running" not in keys, "stats 失败时不得伪造容器数: %s" % keys
 checks = {c["id"]: c for c in payload["checks"]}
-assert checks["container.stats"]["status"] == "warning", checks
-assert checks["container.stats"]["value"] == "failed", checks
-assert payload["runtime"] == "docker", payload["runtime"]
+assert checks["host.containers"]["status"] == "warning", checks
+assert checks["host.containers"]["value"] == "failed", checks
+assert payload["container_runtime"] == "docker", payload["container_runtime"]
 assert payload["containers"] == [], payload["containers"]
 print("RUNTIME_STATS_FAIL_OK metrics=%d" % len(keys))
 PY

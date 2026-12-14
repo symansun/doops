@@ -22,7 +22,7 @@ const (
 	monitorScopeSSHMachines  = "ssh_machines"
 	maxMonitorSSHMachines    = 200
 	monitorSSHMachineWorkers = 6
-	maxSSHScriptEncodedBytes = 28 * 1024
+	maxSSHScriptEncodedBytes = 48 * 1024
 	monitorSSHInspectTimeout = 90 * time.Second
 )
 

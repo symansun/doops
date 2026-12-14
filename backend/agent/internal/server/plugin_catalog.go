@@ -249,7 +249,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 				Category:       "data",
 				NavIDs:         []string{"database"},
 				TargetTabs:     []string{"database"},
-				RequiredSkills: []string{"inspect-database"},
+				RequiredSkills: []string{},
 				RequiredMCP:    []string{"dosql"},
 			},
 			{
@@ -267,11 +267,11 @@ func builtinPluginCatalog() PluginCatalogExport {
 				ID:             "doops.image",
 				Tier:           "builtin",
 				Name:           "镜像构建与仓库",
-				Description:    "容器镜像目录、镜像构建任务与容器运行时巡检。",
+				Description:    "容器镜像目录与镜像构建任务。",
 				Category:       "delivery",
 				NavIDs:         []string{"image"},
 				TargetTabs:     []string{"image"},
-				RequiredSkills: []string{"inspect-container-runtime", "image-registry-discovery"},
+				RequiredSkills: []string{},
 				RequiredMCP:    []string{},
 			},
 			{
@@ -282,7 +282,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 				Category:       "infrastructure",
 				NavIDs:         []string{"ledger-machines"},
 				TargetTabs:     []string{},
-				RequiredSkills: []string{"inspect-host", "asset-inventory"},
+				RequiredSkills: []string{"inspect-host"},
 				RequiredMCP:    []string{},
 			},
 			{

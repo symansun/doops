@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -404,6 +405,11 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 		}
 		q := r.URL.Query()
 		limit, _ := strconv.Atoi(q.Get("limit"))
+		skill := strings.ToLower(strings.TrimSpace(q.Get("skill")))
+		if skill != "" && !skillSlugPattern.MatchString(skill) {
+			writeMonitorHTTPError(w, 400, "invalid_skill", "Skill 标识格式无效")
+			return
+		}
 		cluster := strings.TrimSpace(q.Get("cluster"))
 		instance := strings.TrimSpace(q.Get("instance"))
 		if (cluster != "") != (instance != "") || (cluster != "" && (!monitorID(cluster) || !monitorID(instance))) {
@@ -416,6 +422,7 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 		}
 		runs, err := h.monitorStore.ListMonitorRunsFiltered(r.Context(), auth, monitorRunListFilter{
 			ScheduleID: strings.TrimSpace(q.Get("schedule_id")),
+			Skill:      skill,
 			Status:     strings.TrimSpace(q.Get("status")),
 			Cluster:    cluster,
 			Instance:   instance,
@@ -549,6 +556,12 @@ func (h *GatewayHub) HandleMonitorRuns(w http.ResponseWriter, r *http.Request) {
 			plan.Tags = sched.Tags
 			plan.MachineIDs = sched.MachineIDs
 			plan.Skills = sched.Skills
+			if len(req.Skills) == 1 {
+				requestedSkill := normalizeSkillSlugs(req.Skills)
+				if len(requestedSkill) == 1 && slices.Contains(sched.Skills, requestedSkill[0]) {
+					plan.Skills = requestedSkill
+				}
+			}
 			plan.Prompt = sched.Prompt
 			plan.Command = sched.Command
 			plan.RawInputs = sched.Inputs

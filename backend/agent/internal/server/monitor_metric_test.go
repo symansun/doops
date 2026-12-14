@@ -1515,7 +1515,7 @@ esac
 	nvidiaBody := `#!/bin/sh
 case "$*" in
   *"--query-compute-apps"*) exit 0 ;;
-  *) printf '0, NVIDIA L40S, ` + gpuUUID + `, 76.5, 12288, 49152, 62, 185, 0\n' ;;
+  *) printf '0, NVIDIA L40S, 76.5, 12288, 49152, 62, 185, ` + gpuUUID + `, 0\n' ;;
 esac
 `
 	if err := os.WriteFile(nvidiaShim, []byte(nvidiaBody), 0o755); err != nil {
@@ -1555,7 +1555,8 @@ esac
 	}
 
 	hostPts := runScript("inspect-host")
-	hasHostCPU, hasHostMem := false, false
+	hasHostCPU, hasHostMem, hasHostGPU := false, false, false
+	ctrPtsCount := 0
 	for _, pt := range hostPts {
 		if pt.Type == "machine" && pt.AssetID == "phy-host-01" && pt.Origin == "agent_host" && pt.Metric == "cpu" {
 			hasHostCPU = true
@@ -1563,14 +1564,15 @@ esac
 		if pt.Type == "machine" && pt.AssetID == "phy-host-01" && pt.Origin == "agent_host" && pt.Metric == "memory" {
 			hasHostMem = true
 		}
+		if pt.Type == "machine" && pt.AssetID == "phy-host-01" && pt.Metric == "gpu" && pt.DeviceID == gpuUUID && pt.Value != nil && math.Abs(*pt.Value-76.5) <= 0.01 {
+			hasHostGPU = true
+		}
+		if pt.Type == "container" && pt.Origin == "container_stats" {
+			ctrPtsCount++
+		}
 	}
-	if !hasHostCPU || !hasHostMem {
-		t.Fatalf("inspect-host did not emit machine cpu/memory series for phy-host-01: %+v", hostPts)
-	}
-
-	ctrPts := runScript("inspect-container-runtime")
-	if len(ctrPts) != 3 {
-		t.Fatalf("inspect-container-runtime series = %+v, want 3 points (cpu, memory, memory_limit)", ctrPts)
+	if !hasHostCPU || !hasHostMem || !hasHostGPU || ctrPtsCount != 3 {
+		t.Fatalf("inspect-host consolidated series mismatch (cpu=%v mem=%v gpu=%v ctr=%d): %+v", hasHostCPU, hasHostMem, hasHostGPU, ctrPtsCount, hostPts)
 	}
 
 	appPts := runScript("inspect-app-web", "DOOPS_INSPECT_URLS="+srv.URL+"/ok")
@@ -1584,11 +1586,6 @@ esac
 	}
 	if len(endpointPts) != 2 {
 		t.Fatalf("inspect-app-web series = %+v, want 2 endpoint points (error_rate, response_time_ms)", appPts)
-	}
-
-	gpuPts := runScript("gpu-governance")
-	if len(gpuPts) != 1 || gpuPts[0].AssetID != "phy-host-01" || gpuPts[0].Metric != "gpu" || gpuPts[0].DeviceID != gpuUUID || gpuPts[0].Value == nil || math.Abs(*gpuPts[0].Value-76.5) > 0.01 {
-		t.Fatalf("gpu-governance series = %+v, want machine/phy-host-01/gpu/%s=76.5", gpuPts, gpuUUID)
 	}
 }
 

@@ -286,6 +286,17 @@ func (s *GatewayStore) SeedBuiltinSystemSkills(ctx context.Context) error {
 			}
 		}
 	}
+	root := s.skillStorageRoot()
+	for _, slug := range retiredBuiltinSystemSkills {
+		res, err := s.db.ExecContext(ctx, `DELETE FROM platform_skills WHERE slug=? AND scope='system' AND owner_id='system'`, slug)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n > 0 && root != "" {
+			_ = os.RemoveAll(filepath.Join(root, slug))
+			clearBuiltinSkillMarker(root, slug)
+		}
+	}
 	return nil
 }
 
@@ -1537,15 +1548,41 @@ func (h *GatewayHub) syncSkillsToTargets(ctx context.Context, auth TokenAuth, sl
 	return results, nil
 }
 
+var skillSyncBusyBackoffs = []time.Duration{
+	500 * time.Millisecond,
+	1 * time.Second,
+	2 * time.Second,
+}
+
 func (h *GatewayHub) syncOneSkillToAgent(ctx context.Context, auth TokenAuth, target monitorTargetRef, sk platformSkillRecord) error {
-	callCtx, cancel := context.WithTimeout(contextWithInternalAuditAuth(ctx, auth), 15*time.Second)
-	defer cancel()
-	_, err := h.RunInternalToolCall(callCtx, target.Cluster, target.Instance, skillSyncTool, map[string]any{
+	payload := map[string]any{
 		"session_id": "skill-sync",
 		"slug":       sk.Slug,
 		"skill_md":   sk.SkillMD,
 		"files":      filterAgentSyncSkillFiles(sk.Files),
 		"remove":     false,
-	})
-	return err
+	}
+	var lastErr error
+	for attempt := 0; attempt <= len(skillSyncBusyBackoffs); attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(skillSyncBusyBackoffs[attempt-1])
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return lastErr
+			case <-timer.C:
+			}
+		}
+		callCtx, cancel := context.WithTimeout(contextWithInternalAuditAuth(ctx, auth), 15*time.Second)
+		_, err := h.RunInternalToolCall(callCtx, target.Cluster, target.Instance, skillSyncTool, payload)
+		cancel()
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if !strings.Contains(strings.ToLower(err.Error()), "target busy") {
+			return err
+		}
+	}
+	return lastErr
 }

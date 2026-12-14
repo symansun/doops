@@ -600,6 +600,7 @@ type monitorRunListFilter struct {
 	RepositoryID string
 	Before       *monitorRunRecord
 	ScheduleID   string
+	Skill        string
 	Status       string
 	Cluster      string
 	Instance     string
@@ -625,6 +626,13 @@ func (s *GatewayStore) ListMonitorRunsFiltered(ctx context.Context, auth TokenAu
 	if filter.ScheduleID != "" {
 		where = append(where, "r.schedule_id=?")
 		args = append(args, filter.ScheduleID)
+	}
+	if filter.Skill != "" {
+		where = append(where, `EXISTS(
+			SELECT 1 FROM json_each(CASE WHEN json_valid(r.skills_json) THEN r.skills_json ELSE '[]' END)
+			WHERE value=?
+		)`)
+		args = append(args, filter.Skill)
 	}
 	if filter.Status != "" && isAdmin {
 		where = append(where, "r.status=?")

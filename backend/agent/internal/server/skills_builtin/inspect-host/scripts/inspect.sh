@@ -605,7 +605,11 @@ def _parse_float_opt(raw):
         return None
 
 def collect_gpus(allow_host_nsenter=False):
-    """探测 NVIDIA GPU 利用率/显存/温度/功耗/UUID；hostPID 容器可经只读 nsenter -t 1 -m 调用宿主 nvidia-smi；无 GPU 时返回空列表。"""
+    """探测 NVIDIA GPU 利用率/显存/温度/功耗/UUID/ECC；hostPID 容器可经只读 nsenter -t 1 -m 调用宿主 nvidia-smi；无 GPU 时返回空列表。"""
+    query_ecc_args = [
+        "--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,uuid,ecc.errors.uncorrected.volatile.total",
+        "--format=csv,noheader,nounits",
+    ]
     query_args = [
         "--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,uuid",
         "--format=csv,noheader,nounits",
@@ -619,14 +623,18 @@ def collect_gpus(allow_host_nsenter=False):
                 break
     if nvsmi:
         prefix = [nvsmi]
-        out = run_cmd(prefix + query_args, timeout=5)
+        out = run_cmd(prefix + query_ecc_args, timeout=5)
+        if not out.strip():
+            out = run_cmd(prefix + query_args, timeout=5)
     else:
         prefix = None
     if not out.strip() and allow_host_nsenter:
         nsenter = shutil.which("nsenter")
         if nsenter:
             prefix = [nsenter, "-t", "1", "-m", "--", "nvidia-smi"]
-            out = run_cmd(prefix + query_args, timeout=5)
+            out = run_cmd(prefix + query_ecc_args, timeout=5)
+            if not out.strip():
+                out = run_cmd(prefix + query_args, timeout=5)
     if not out.strip():
         return [], []
     gpus = []
@@ -642,6 +650,7 @@ def collect_gpus(allow_host_nsenter=False):
         temp = _parse_float_opt(parts[5])
         power = _parse_float_opt(parts[6]) if len(parts) > 6 else None
         raw_uuid = parts[7].strip() if len(parts) > 7 else ""
+        ecc_raw = _parse_float_opt(parts[8]) if len(parts) > 8 else None
         uuid_ok = (
             len(raw_uuid) == 40
             and raw_uuid.startswith("GPU-")
@@ -659,6 +668,7 @@ def collect_gpus(allow_host_nsenter=False):
             "mem_pct": mem_pct,
             "temp_c": round(temp, 1) if temp is not None else None,
             "power_w": round(power, 1) if power is not None else None,
+            "ecc_uncorrected": int(round(ecc_raw)) if ecc_raw is not None else 0,
         }
         if gpu_uuid:
             gpu_row["uuid"] = gpu_uuid
@@ -679,6 +689,98 @@ def collect_gpus(allow_host_nsenter=False):
                     exe_path = ""
             gpu_procs.append({"pid": pcols[0], "comm": comm, "raw_path": pcols[1], "exe_path": exe_path, "used_mib": _parse_float_opt(pcols[2])})
     return gpus, gpu_procs
+
+
+CONTAINER_BYTE_MULT = {
+    "b": 1, "kb": 1000, "kib": 1024, "mb": 1000 ** 2, "mib": 1024 ** 2,
+    "gb": 1000 ** 3, "gib": 1024 ** 3, "tb": 1000 ** 4, "tib": 1024 ** 4,
+    "pb": 1000 ** 5, "pib": 1024 ** 5,
+}
+
+def _parse_container_pct(s):
+    m = re.search(r"([0-9]+(?:\.[0-9]+)?)", str(s or ""))
+    return round(float(m.group(1)), 2) if m else None
+
+def _parse_container_bytes(s):
+    m = re.match(r"\s*([0-9.]+)\s*([KMGTP]i?B|B)\s*$", str(s or ""), re.IGNORECASE)
+    if not m:
+        return None
+    mult = CONTAINER_BYTE_MULT.get(m.group(2).lower())
+    return int(float(m.group(1)) * mult) if mult else None
+
+def collect_local_containers():
+    """在非 K8s 宿主机存在可用 Docker / nerdctl / Podman 守护进程时只读采集运行容器水位；K8s Pod 或无运行时静默返回空。"""
+    if os.environ.get("KUBERNETES_SERVICE_HOST"):
+        return None, [], [], ""
+    runtime = None
+    running_hint = None
+    for cand in ("docker", "nerdctl", "podman"):
+        if not shutil.which(cand):
+            continue
+        try:
+            r = subprocess.run([cand, "info", "--format", "{{.ContainersRunning}}"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", timeout=2)
+            if r.returncode == 0:
+                runtime = cand
+                hint = (r.stdout or "").strip()
+                if hint.isdigit():
+                    running_hint = int(hint)
+                break
+        except Exception:
+            continue
+    if not runtime:
+        return None, [], [], ""
+    if running_hint == 0:
+        return runtime, [], [], ""
+    try:
+        r = subprocess.run([runtime, "stats", "--no-stream", "--format", "{{json .}}"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", timeout=4)
+        if r.returncode != 0:
+            err_msg = (r.stderr or r.stdout or ("stats exited %d" % r.returncode)).strip()
+            return runtime, [], [], err_msg or ("stats exited %d" % r.returncode)
+    except Exception as e:
+        return runtime, [], [], str(e) or "stats exception"
+    containers = []
+    c_series = []
+    seen = set()
+    for line in (r.stdout or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            row = json.loads(line)
+        except Exception:
+            continue
+        cpu = _parse_container_pct(row.get("CPUPerc"))
+        mem_pct = _parse_container_pct(row.get("MemPerc"))
+        used_bytes = limit_bytes = None
+        mu = str(row.get("MemUsage") or "")
+        if "/" in mu:
+            left, right = mu.split("/", 1)
+            used_bytes = _parse_container_bytes(left)
+            limit_bytes = _parse_container_bytes(right)
+        if mem_pct is None and used_bytes and limit_bytes:
+            mem_pct = round(used_bytes * 100.0 / limit_bytes, 2)
+        st = "critical" if (mem_pct is not None and mem_pct >= 92.0) else ("warning" if (mem_pct is not None and mem_pct >= 80.0) else "pass")
+        cname = str(row.get("Name") or row.get("ID") or "").lstrip("/")
+        containers.append({
+            "name": cname,
+            "cpu_percent": cpu,
+            "mem_percent": mem_pct,
+            "mem_usage": mu,
+            "mem_limit_bytes": limit_bytes,
+            "pids": str(row.get("PIDs") or ""),
+            "status": st,
+        })
+        cid = re.sub(r"[^A-Za-z0-9._-]", "-", cname.strip()).strip("-._")
+        if cid and cid not in seen:
+            seen.add(cid)
+            if cpu is not None and cpu >= 0:
+                c_series.append({"asset_type": "container", "asset_id": cid, "origin": "container_stats", "metric": "cpu", "device_id": "", "value": round(cpu / 100.0, 4)})
+            eff_used = used_bytes if (used_bytes is not None and used_bytes >= 0) else (round((mem_pct / 100.0) * limit_bytes) if (mem_pct is not None and mem_pct >= 0 and limit_bytes is not None and limit_bytes > 0) else None)
+            if eff_used is not None:
+                c_series.append({"asset_type": "container", "asset_id": cid, "origin": "container_stats", "metric": "memory", "device_id": "", "value": eff_used})
+            if limit_bytes is not None and limit_bytes >= 0:
+                c_series.append({"asset_type": "container", "asset_id": cid, "origin": "container_stats", "metric": "memory_limit", "device_id": "", "value": limit_bytes})
+    return runtime, containers, c_series, ""
 
 def fmt_bytes(n):
     """人类可读字节数（检查项 detail 用，不做单位换算精度承诺）。"""
@@ -1156,17 +1258,19 @@ if gpus:
         gpu_util_st = "critical"
     elif gpu_high_low:
         gpu_util_st = "warning"
-    if (gpu_temp_max is not None and gpu_temp_max >= GPU_TEMP_CRIT) or (gpu_mem_pct is not None and gpu_mem_pct >= GPU_MEM_CRIT) or gpu_util_st == "critical":
+    gpu_ecc_total = sum(int(g.get("ecc_uncorrected") or 0) for g in gpus)
+    if (gpu_temp_max is not None and gpu_temp_max >= GPU_TEMP_CRIT) or (gpu_mem_pct is not None and gpu_mem_pct >= GPU_MEM_CRIT) or gpu_util_st == "critical" or gpu_ecc_total > 0:
         gpu_st = "critical"
     elif (gpu_temp_max is not None and gpu_temp_max >= GPU_TEMP_WARN) or (gpu_mem_pct is not None and gpu_mem_pct >= GPU_MEM_WARN) or gpu_util_st == "warning":
         gpu_st = "warning"
     gpu_briefs = [
-        "GPU%d(%s): 算力 %s%%, 显存 %s/%s MiB, 温度 %s°C" % (
+        "GPU%d(%s): 算力 %s%%, 显存 %s/%s MiB, 温度 %s°C%s" % (
             g["index"], g["name"],
             g["util_pct"] if g["util_pct"] is not None else "-",
             g["mem_used_mib"] if g["mem_used_mib"] is not None else "-",
             g["mem_total_mib"] if g["mem_total_mib"] is not None else "-",
             g["temp_c"] if g["temp_c"] is not None else "-",
+            (", ECC错误 %d" % g["ecc_uncorrected"]) if g.get("ecc_uncorrected") else "",
         )
         for g in gpus
     ]
@@ -1175,6 +1279,8 @@ if gpus:
         anomaly_note = "；疑似挖矿进程：" + ", ".join("%s(pid=%s)" % (p["comm"], p["pid"]) for p in gpu_miner_procs)
     elif gpu_high_low:
         anomaly_note = "；告警：检测到高算力低显存特征（算力≥85% 且显存≤5%/≤512 MiB，疑似 GPU 挖矿，请核查占卡进程）"
+    if gpu_ecc_total > 0:
+        anomaly_note += "；检测到 %d 次不可纠正 ECC 显存错误" % gpu_ecc_total
     add_check(
         "host.gpu",
         "GPU 算力与显存 (M8)",
@@ -1183,6 +1289,33 @@ if gpus:
         "%d 卡 · 均算力 %s%% · 显存 %s%%" % (len(gpus), gpu_avg_util if gpu_avg_util is not None else "-", gpu_mem_pct if gpu_mem_pct is not None else "-"),
         "最高温度 %s°C；%s%s" % (gpu_temp_max if gpu_temp_max is not None else "-", "；".join(gpu_briefs), anomaly_note),
     )
+
+container_runtime, containers, container_series, container_stats_err = collect_local_containers()
+container_max_mem = None
+if container_runtime:
+    if container_stats_err:
+        add_check(
+            "host.containers",
+            "单机容器运行时 (%s)" % container_runtime,
+            "resource",
+            "warning",
+            "failed",
+            "检测到容器运行时 %s，但容器 stats 采集失败（不按 0 伪造容器数）：%s" % (container_runtime, container_stats_err[:200]),
+        )
+    else:
+        parsed_c = [c for c in containers if c.get("mem_percent") is not None]
+        container_max_mem = max((c["mem_percent"] for c in parsed_c), default=None)
+        crit_c = [c for c in parsed_c if c["mem_percent"] >= 92.0]
+        warn_c = [c for c in parsed_c if c["mem_percent"] >= 80.0]
+        c_st = "critical" if crit_c else ("warning" if warn_c else "pass")
+        add_check(
+            "host.containers",
+            "单机容器运行时 (%s)" % container_runtime,
+            "resource",
+            c_st,
+            "%d 个运行容器%s" % (len(containers), (" · 最高内存 %.1f%%" % container_max_mem) if container_max_mem is not None else ""),
+            "检测到本机容器运行时 %s（共 %d 个运行中容器，告警 %d 个，严重 %d 个）" % (container_runtime, len(containers), len(warn_c), len(crit_c)),
+        )
 
 if proc_total is None:
     proc_st = "warning"
@@ -1280,6 +1413,10 @@ if gpus:
     if gpu_temp_max is not None:
         gpu_temp_st = "critical" if gpu_temp_max >= GPU_TEMP_CRIT else ("warning" if gpu_temp_max >= GPU_TEMP_WARN else "pass")
         metrics.append({"key": "gpu_temp_max_c", "label": "GPU 最高温度", "value": gpu_temp_max, "unit": "°C", "status": gpu_temp_st})
+if container_runtime and not container_stats_err:
+    metrics.append({"key": "containers_running", "label": "单机运行容器数", "value": len(containers), "unit": "个", "status": "pass"})
+    if container_max_mem is not None:
+        metrics.append({"key": "container_max_mem_percent", "label": "容器最高内存占比", "value": container_max_mem, "unit": "%", "status": "critical" if container_max_mem >= 92.0 else ("warning" if container_max_mem >= 80.0 else "pass")})
 
 chart_series = [
     {"label": "CPU", "value": cpu_pct if cpu_pct is not None else 0, "status": cpu_st},
@@ -1330,8 +1467,8 @@ for g in gpus:
     guuid = (g.get("uuid") or "").strip()
     if g.get("util_pct") is not None and re.match(r"^GPU-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", guuid):
         series.append({"asset_type": "machine", "asset_id": "", "origin": "agent_host", "metric": "gpu", "device_id": guuid, "value": g["util_pct"]})
-# 主机 series 优先保留，磁盘 IO 速率与内核 series 追加在同一 200 点上限内。
-series = series + rate_series
+# 主机 series 优先保留，磁盘 IO 速率、容器与内核 series 追加在同一 200 点上限内。
+series = series + rate_series + container_series
 
 payload = {
     "transport": "local_agent",
@@ -1369,6 +1506,9 @@ payload = {
     "disk_io": disk_io_rows,
     "network_interfaces": net_rows,
     "gpus": gpus,
+    "gpu_processes": gpu_procs,
+    "container_runtime": container_runtime,
+    "containers": containers,
     "top_cpu_processes": top_cpu_procs,
     "top_mem_processes": top_mem_procs,
 }

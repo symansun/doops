@@ -3,13 +3,10 @@ kind: SkillPlugin
 plugin:
   id: skill.image-registry-discovery
   name: 镜像与 Harbor 资产发现
-  description: 零 Token 自动发现并扫描 Harbor 仓库与运行态容器镜像，按项目/镜像采集版本、Digest 与漏洞摘要并同步至镜像台账
+  description: 独立插件：零 Token 自动发现并扫描 Harbor 仓库与运行态容器镜像，按项目/镜像采集版本、Digest 与漏洞摘要并同步至镜像台账
   category: delivery
   icon: layers
-  scenarios:
-    - all-in-one
-    - app-delivery-web
-    - ai-compute-cluster
+  opt_in: true
 capabilities:
   target_modes:
     - kubernetes

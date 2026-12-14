@@ -16,22 +16,14 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 	store, _, mux, adminTok, userTok := newPluginTestServer(t)
 	ctx := context.Background()
 
-	// 1. All 13 Core builtin system Skills must seed with valid L2+ plugin.yaml manifests and zero errors.
-	// DNS (dodns) and Email (doemail) are decoupled external installable plugins (plugins/dodns, plugins/doemail).
+	// 1. All 5 consolidated Core builtin system Skills must seed with valid L2+ plugin.yaml manifests and zero errors.
+	// Harbor (plugins/harbor), CNB (plugins/cnb), DNS (plugins/dodns), and Email (plugins/doemail) are decoupled external plugins.
 	builtinL2Slugs := []string{
 		"inspect-host",
 		"machine-workload-discovery",
-		"image-registry-discovery",
-		"gpu-governance",
 		"inspect-k8s-cluster",
 		"host-security",
-		"inspect-container-runtime",
 		"inspect-app-web",
-		"attack-surface-scan",
-		"inspect-database",
-		"inspect-host",
-		"inspect-package-vuln",
-		"inspect-proxy-evasion",
 	}
 	for _, slug := range builtinL2Slugs {
 		sk, err := store.GetPlatformSkill(ctx, TokenAuth{UserID: "system"}, slug)
@@ -70,21 +62,7 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 		t.Fatalf("machine-workload-discovery must declare machine_tag_sync.enabled=true: %v", slots)
 	}
 
-	// gpu_workbench is a manifest view, so a future Skill can opt into the same renderer without a slug special case.
-	gpuRaw, err := store.GetPlatformSkill(ctx, TokenAuth{UserID: "system"}, "gpu-governance")
-	if err != nil {
-		t.Fatalf("GetPlatformSkill(gpu-governance): %v", err)
-	}
-	var gpuManifest map[string]any
-	if err := json.Unmarshal([]byte(gpuRaw.UIManifestJSON), &gpuManifest); err != nil {
-		t.Fatalf("decode gpu manifest: %v", err)
-	}
-	views := gpuManifest["ui"].(map[string]any)["views"].([]any)
-	if len(views) == 0 || views[0].(map[string]any)["type"] != "gpu_workbench" {
-		t.Fatalf("gpu-governance must declare gpu_workbench first: %v", views)
-	}
-
-	// 2. GET /v1/plugins exposes all 12 Core builtin declarative L2+ plugins with manifests and builtin=true.
+	// 2. GET /v1/plugins exposes all 5 Core builtin declarative L2+ plugins with manifests and builtin=true.
 	rec := doPluginRequest(t, mux, http.MethodGet, "/v1/plugins", userTok, nil, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /v1/plugins = %d (%s)", rec.Code, rec.Body.String())
@@ -107,13 +85,18 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 			t.Fatalf("unexpected Core builtin L2+ plugin view %s: %+v", id, p)
 		}
 	}
-	for _, decoupled := range []string{"skill.dns-governance", "skill.mail-governance", "skill.dodns", "skill.doemail"} {
+	for _, decoupled := range []string{
+		"skill.dns-governance", "skill.mail-governance", "skill.dodns", "skill.doemail",
+		"skill.gpu-governance", "skill.inspect-container-runtime", "skill.inspect-package-vuln",
+		"skill.inspect-proxy-evasion", "skill.attack-surface-scan", "skill.inspect-backup-health",
+		"skill.inspect-database", "skill.asset-inventory", "skill.image-registry-discovery",
+	} {
 		if _, exists := byID[decoupled]; exists {
-			t.Fatalf("decoupled external plugin %s must NOT be pre-installed in Core", decoupled)
+			t.Fatalf("decoupled/retired plugin %s must NOT be pre-installed in Core", decoupled)
 		}
 	}
 
-	// 3. Switching to host-security-ops hides 4 non-host L2+ plugins while keeping the 8 host/security L2+ plugins active.
+	// 3. Switching to host-security-ops hides inspect-k8s-cluster while keeping the 4 host/web/security L2+ plugins active.
 	sw := doPluginRequest(t, mux, http.MethodPost, "/v1/admin/plugins", adminTok, map[string]any{
 		"action":            "apply_scenario",
 		"scenario_id":       "host-security-ops",
@@ -133,18 +116,10 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 		"skill.inspect-host",
 		"skill.machine-workload-discovery",
 		"skill.host-security",
-		"skill.inspect-container-runtime",
-		"skill.attack-surface-scan",
-		"skill.inspect-host",
-		"skill.inspect-package-vuln",
-		"skill.inspect-proxy-evasion",
+		"skill.inspect-app-web",
 	}
 	wantHiddenHostSec := []string{
-		"skill.image-registry-discovery",
-		"skill.gpu-governance",
 		"skill.inspect-k8s-cluster",
-		"skill.inspect-app-web",
-		"skill.inspect-database",
 	}
 	for _, id := range wantEnabledHostSec {
 		if !byID2[id].Effective {
@@ -157,10 +132,10 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 		}
 	}
 
-	// 4. Admin can override system L2 skill.gpu-governance ON under host-security-ops.
+	// 4. Admin can override system L2 skill.inspect-k8s-cluster ON under host-security-ops.
 	ov := doPluginRequest(t, mux, http.MethodPost, "/v1/admin/plugins", adminTok, map[string]any{
 		"action":            "set_plugin",
-		"plugin_id":         "skill.gpu-governance",
+		"plugin_id":         "skill.inspect-k8s-cluster",
 		"enabled":           true,
 		"expected_revision": 1,
 	}, nil)
@@ -171,7 +146,7 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 	var state3 PluginStateResponse
 	_ = json.Unmarshal(rec3.Body.Bytes(), &state3)
 	for _, p := range state3.Plugins {
-		if p.ID == "skill.gpu-governance" && (!p.Effective || p.Override == nil || !*p.Override) {
+		if p.ID == "skill.inspect-k8s-cluster" && (!p.Effective || p.Override == nil || !*p.Override) {
 			t.Fatalf("expected %s overridden to effective=true, got %+v", p.ID, p)
 		}
 	}
@@ -433,8 +408,8 @@ ui:
 
 	// 1. Multi-skill + inputs must return 400 inputs_require_single_skill.
 	multi := doPluginRequest(t, mux, http.MethodPost, "/v1/monitor/runs", adminTok, map[string]any{
-		"skills": []string{"gpu-governance", "host-security"},
-		"inputs": map[string]any{"WARN_TEMP_C": 80},
+		"skills": []string{"inspect-app-web", "host-security"},
+		"inputs": map[string]any{"REQUEST_DELAY_MS": 300},
 	}, nil)
 	if multi.Code != http.StatusBadRequest || !strings.Contains(multi.Body.String(), "inputs_require_single_skill") {
 		t.Fatalf("multi-skill inputs = %d (%s), want 400 inputs_require_single_skill", multi.Code, multi.Body.String())
@@ -442,7 +417,7 @@ ui:
 
 	// 2. Unknown input key returns 400 unknown_plugin_input.
 	unk := doPluginRequest(t, mux, http.MethodPost, "/v1/monitor/runs", adminTok, map[string]any{
-		"skills": []string{"gpu-governance"},
+		"skills": []string{"inspect-app-web"},
 		"inputs": map[string]any{"UNDECLARED_KEY": 123},
 	}, nil)
 	if unk.Code != http.StatusBadRequest || !strings.Contains(unk.Body.String(), "unknown_plugin_input") {
@@ -451,8 +426,8 @@ ui:
 
 	// 3. Out-of-range number returns 400 invalid_plugin_input.
 	oor := doPluginRequest(t, mux, http.MethodPost, "/v1/monitor/runs", adminTok, map[string]any{
-		"skills": []string{"gpu-governance"},
-		"inputs": map[string]any{"WARN_TEMP_C": 999},
+		"skills": []string{"inspect-app-web"},
+		"inputs": map[string]any{"REQUEST_DELAY_MS": 99999},
 	}, nil)
 	if oor.Code != http.StatusBadRequest || !strings.Contains(oor.Body.String(), "invalid_plugin_input") {
 		t.Fatalf("out-of-range input = %d (%s), want 400 invalid_plugin_input", oor.Code, oor.Body.String())
@@ -603,11 +578,11 @@ ui:
 	// 7. Schedule inputs_json persistence & validation.
 	schedCreate := doPluginRequest(t, mux, http.MethodPost, "/v1/monitor/schedules", adminTok, map[string]any{
 		"action":           "create",
-		"name":             "GPU 定时巡检",
+		"name":             "Web 安全巡检定时任务",
 		"scope_mode":       "all_online",
-		"skills":           []string{"gpu-governance"},
+		"skills":           []string{"inspect-app-web"},
 		"interval_seconds": 900,
-		"inputs":           map[string]any{"WARN_TEMP_C": 82, "INCLUDE_PROCESSES": false},
+		"inputs":           map[string]any{"REQUEST_DELAY_MS": 500, "CHECK_SECURITY_SURFACE": true},
 	}, nil)
 	if schedCreate.Code != http.StatusOK {
 		t.Fatalf("create schedule with inputs = %d (%s)", schedCreate.Code, schedCreate.Body.String())
@@ -620,7 +595,7 @@ ui:
 	if err != nil {
 		t.Fatalf("reload schedule: %v", err)
 	}
-	if reloaded.Inputs["WARN_TEMP_C"] != float64(82) || reloaded.Inputs["INCLUDE_PROCESSES"] != false {
+	if reloaded.Inputs["REQUEST_DELAY_MS"] != float64(500) || reloaded.Inputs["CHECK_SECURITY_SURFACE"] != true {
 		t.Fatalf("schedule inputs round-trip mismatch: %+v", reloaded.Inputs)
 	}
 }
@@ -791,13 +766,13 @@ func TestPluginL2PlusManifestValidationAndCatalogInjection(t *testing.T) {
 	}
 	tgt := monitorTargetRef{Cluster: "prod", Instance: "node-1"}
 
-	surfSkill, err := store.GetPlatformSkill(ctx, TokenAuth{UserID: "system"}, "attack-surface-scan")
+	webSkill, err := store.GetPlatformSkill(ctx, TokenAuth{UserID: "system"}, "inspect-app-web")
 	if err != nil {
-		t.Fatalf("get attack-surface-scan: %v", err)
+		t.Fatalf("get inspect-app-web: %v", err)
 	}
-	surfEnv, surfCounts := hub.resolveSkillCatalogInputs(ctx, surfSkill, tgt)
+	surfEnv, surfCounts := hub.resolveSkillCatalogInputs(ctx, webSkill, tgt)
 	if surfCounts["inspect_urls_count"] != 2 || surfCounts["inspect_domains_count"] != 0 || !strings.Contains(surfEnv["DOOPS_INSPECT_URLS"], "https://app.example.com/") {
-		t.Fatalf("attack-surface-scan catalog injection mismatch: env=%v counts=%v", surfEnv, surfCounts)
+		t.Fatalf("inspect-app-web catalog injection mismatch: env=%v counts=%v", surfEnv, surfCounts)
 	}
 
 	dbEnv, dbCounts := hub.resolveCatalogInputsForTarget(ctx, "prod", "node-1", []string{"database_refs"})
@@ -806,7 +781,7 @@ func TestPluginL2PlusManifestValidationAndCatalogInjection(t *testing.T) {
 	}
 
 	// Custom skills MUST NEVER receive automatic catalog_inputs injection even if declared in plugin.yaml.
-	customSkill := surfSkill
+	customSkill := webSkill
 	customSkill.Scope = "custom"
 	customEnv, customCounts := hub.resolveSkillCatalogInputs(ctx, customSkill, tgt)
 	if len(customEnv) != 0 || len(customCounts) != 0 {

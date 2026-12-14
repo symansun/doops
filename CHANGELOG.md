@@ -6,6 +6,27 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.206] — 2026-12-14
+
+### Changed
+
+- **内置 Skill 插件彻底收敛（14 → 5 核心内置 + 可选外部插件）**：
+  - `inspect-host` 统一吸收 GPU 算力/ECC 监控与非 K8s 宿主机单机容器运行时采集（无 GPU 或纯 K8s 节点静默零噪音）；
+  - `host-security` 统一吸收核心软件包版本基线（`packages[]`）与违规代理/异常进程明细（`suspect_processes[]`）；
+  - `inspect-app-web` 升级为「网站可用性与安全巡检」，新增可选开关 `CHECK_SECURITY_SURFACE` 吸收 OWASP 安全头与敏感路径低速暴露扫描；
+  - 将 `image-registry-discovery` 迁出内置核心至可选外部插件包 `plugins/harbor/`（与 `plugins/cnb/`、`plugins/dodns/`、`plugins/doemail/`、`plugins/docodesec/` 对齐）；
+  - 正式淘汰冗余/空壳内置插件（`gpu-governance`、`inspect-container-runtime`、`inspect-package-vuln`、`inspect-proxy-evasion`、`attack-surface-scan`、`inspect-backup-health`、`inspect-database`、`asset-inventory`），并在 Gateway 启动时自动清理旧版本由 `system` 预置的退役记录（保留管理员手动安装的外部插件）；
+  - 移除 `SkillPluginHost` 内历史残留的两个定制工作台组件（`GpuGovernanceWorkbench` 与 `AssetInventoryWorkbench`），全面收敛为纯通用声明式渲染引擎。
+
+### Fixed
+
+- **打通插件中心工作台、定时巡检计划与运行记录的完整联动**：
+  - 后端 `GET /v1/monitor/runs` 新增 `?skill=<slug>` 精确过滤（SQLite 与 MongoDB 双后端），彻底解决高频定时任务把低频每日插件记录挤出 40 条窗口的问题；
+  - `POST /v1/monitor/runs` 在指定 `schedule_id` 时支持携带单个 `skills` 与 `inputs` 参数覆盖，同时完整保留计划的 `scope_mode=ssh_machines`、`machine_ids`、`targets` 与 `tags`；
+  - `SkillPluginHost` 打开即自动加载关联定时计划，自动回填已选凭据、阈值与目标节点，已存在定时计划时切换为「保存并同步到定时计划」与「暂停/恢复定时」，顶部「刷新实时状态」直接复用关联定时计划模式与参数；
+  - 插件运行出现执行失败（如 `skill_sync_failed: target busy`）时，在「实时工作台」顶部直接展示真实失败原因与「立即重试」按钮，并自动回退呈现最近一次成功采集的有效指标与资产明细，不再刷空工作台；
+  - Gateway 下发 Skill 同步（`syncOneSkillToAgent`）遇到短暂 `target busy` 时增加有界退避重试，避免偶发并发锁冲突直接打红工作台。
+
 ## [0.3.205] — 2026-12-14
 
 ### Security

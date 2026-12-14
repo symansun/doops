@@ -3,7 +3,7 @@ kind: SkillPlugin
 plugin:
   id: skill.inspect-host
   name: 主机资源与安全基线巡检
-  description: 统一检查 Agent 本机或受管 SSH 主机的 CPU、内存、磁盘、I/O、网络、GPU、时钟与 NTP 同步、进程与内核安全基线
+  description: 统一检查 Agent 本机或受管 SSH 主机的 CPU、内存、磁盘、I/O、网络、GPU、单机容器运行时、时钟与 NTP 同步、进程与内核安全基线
   category: observability
   icon: server
   scenarios:

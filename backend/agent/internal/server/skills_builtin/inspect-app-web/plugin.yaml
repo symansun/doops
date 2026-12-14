@@ -2,12 +2,13 @@ apiVersion: doops.sh/v1alpha1
 kind: SkillPlugin
 plugin:
   id: skill.inspect-app-web
-  name: Web 可用性与证书巡检
-  description: 自动联动目标网站目录探测 HTTP/HTTPS 可用性、响应延迟、TLS 证书剩余天数与本机 Nginx 语法
+  name: 网站可用性与安全巡检
+  description: 自动联动目标网站目录探测 HTTP/HTTPS 可用性、响应延迟、TLS 证书剩余天数、Nginx 语法，并支持按需执行安全头与敏感路径暴露基线扫描
   category: delivery
   icon: activity
   scenarios:
     - app-delivery-web
+    - host-security-ops
     - all-in-one
 capabilities:
   target_modes:
@@ -43,11 +44,34 @@ ui:
       - title: 排查站点 5xx 与证书临期告警
         description: 结合 Nginx 配置、监听端口与 TLS 证书链定位站点不可用根因
         prompt: 请使用 inspect-app-web 与 nginx-ops Skill 只读核查当前目标已登记站点的 HTTP 可用性、响应延迟、TLS 证书剩余天数与 Nginx 语法，给出排查证据与恢复建议。
+  inputs:
+    - key: CHECK_SECURITY_SURFACE
+      label: 开启安全头与敏感路径暴露扫描
+      description: 低速只读检查 OWASP 安全头及 .env/.git/swagger/actuator 等敏感路径暴露（防 SPA 误报、零正文回显）
+      type: boolean
+      default: false
+    - key: REQUEST_DELAY_MS
+      label: 安全探针间隔 (ms)
+      description: 仅在开启安全暴露面扫描时生效，避免对业务站点形成请求压力
+      type: number
+      default: 300
+      min: 50
+      max: 3000
+      unit: ms
   presets:
     - id: web-avail-probe
       title: 站点可用性与证书体检
       description: 零 Token 探活全部已登记网站目录 URL，核验 TLS 剩余天数与 nginx -t
       mode: script
+      inputs:
+        CHECK_SECURITY_SURFACE: false
+    - id: web-security-surface
+      title: 站点可用性与暴露面安全体检
+      description: 探活可用性与证书，并低速只读核查 OWASP 安全头及敏感路径暴露
+      mode: script
+      inputs:
+        CHECK_SECURITY_SURFACE: true
+        REQUEST_DELAY_MS: 300
     - id: web-ai-diagnose
       title: AI 站点延迟与反代排障
       description: 结合网站巡检与 Nginx 站点配置定位慢响应、502/504 与证书问题
@@ -114,6 +138,8 @@ ui:
         - key: status
           label: 状态
           kind: badge
+    - type: findings_list
+      title: 站点安全头与暴露面发现
     - type: checks_table
       title: 监听、Nginx 与站点检查明细
     - type: trend_series

@@ -21,6 +21,7 @@ MD
 fi
 
 python3 - <<'PY'
+import hashlib
 import json
 import os
 import re
@@ -30,13 +31,52 @@ import ssl
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 APP_CLOCK_WARN_SEC = 30.0
 APP_CLOCK_CRIT_SEC = 60.0
+MAX_SURFACE_BUDGET = 120
+
+def _env_bool(name, default):
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw in ("1", "true", "yes", "on")
+
+def _env_int(name, default, lo, hi):
+    try:
+        v = int(float(os.environ.get(name, "").strip() or default))
+        return max(lo, min(hi, v))
+    except Exception:
+        return default
+
+CHECK_SECURITY_SURFACE = _env_bool("DOOPS_INPUT_CHECK_SECURITY_SURFACE", False)
+SURFACE_DELAY_MS = _env_int("DOOPS_INPUT_REQUEST_DELAY_MS", 300, 50, 3000)
+
+SURFACE_SECURITY_HEADERS = (
+    ("content-security-policy", "medium", "missing-csp-header", "缺少 Content-Security-Policy 响应头"),
+    ("strict-transport-security", "medium", "missing-hsts-header", "HTTPS 站点缺少 Strict-Transport-Security 响应头"),
+    ("x-frame-options", "low", "missing-security-header", "缺少 X-Frame-Options 防点击劫持头"),
+    ("x-content-type-options", "low", "missing-security-header", "缺少 X-Content-Type-Options 响应头"),
+    ("referrer-policy", "low", "missing-security-header", "缺少 Referrer-Policy 响应头"),
+    ("permissions-policy", "low", "missing-security-header", "缺少 Permissions-Policy 响应头"),
+)
+SURFACE_SENSITIVE_PATHS = (
+    ("/.git/config", "git-config-exposure", re.compile(r"\[core\]|repositoryformatversion", re.I), True, False),
+    ("/.git/HEAD", "git-head-exposure", re.compile(r"^\s*ref:\s*refs/", re.I), True, False),
+    ("/.env", "dotenv-exposure", re.compile(r"(?m)^[A-Z][A-Z0-9_]{2,}\s*=.+", re.M), True, False),
+    ("/swagger-ui.html", "swagger-ui-exposure", re.compile(r"swagger-ui|swaggerui", re.I), False, True),
+    ("/swagger-ui/index.html", "swagger-ui-exposure", re.compile(r"swagger-ui|swaggerui", re.I), False, True),
+    ("/v3/api-docs", "openapi-docs-exposure", re.compile(r'"openapi"\s*:|"paths"\s*:', re.I), False, False),
+    ("/openapi.json", "openapi-docs-exposure", re.compile(r'"openapi"\s*:|"swagger"\s*:', re.I), False, False),
+    ("/server-status", "apache-status-exposure", re.compile(r"apache server status|server uptime", re.I), False, True),
+    ("/actuator/env", "spring-actuator-exposure", re.compile(r'"activeProfiles"|"propertySources"', re.I), True, False),
+)
+VERSION_BANNER_RE = re.compile(r"/\d+\.\d+")
 
 def _target_identity():
     """消费平台注入的目标身份（monitor_engine_runner.go:938-953）；缺失时保持 null，不编造。"""
@@ -251,6 +291,110 @@ if clock_eps:
     checks.append({"id": "app.clock_sync", "name": "应用/HTTP 服务端时钟偏差", "category": "availability", "status": clk_st, "value": "%.1fs" % max_clock_skew, "detail": clk_detail})
     metrics.append({"key": "app_clock_skew_max_sec", "label": "HTTP 服务端最大时钟偏差", "value": max_clock_skew, "unit": "s", "status": clk_st})
 
+findings = []
+coverage_gaps = []
+if CHECK_SECURITY_SURFACE and urls:
+    surface_requests = 0
+    exposed_paths_total = 0
+    missing_headers_total = 0
+    for idx, u in enumerate(urls, 1):
+        if surface_requests >= MAX_SURFACE_BUDGET:
+            coverage_gaps.append({
+                "module": "surface-budget",
+                "reason": "达到单次低速安全探测预算上限（%d）" % MAX_SURFACE_BUDGET,
+                "impact": "剩余 %d 个站点延后扫描" % (len(urls) - idx + 1),
+            })
+            break
+        safe_u = redact_url(u)
+        parsed_u = urlparse(u)
+        if parsed_u.scheme not in ("http", "https") or not parsed_u.hostname or parsed_u.username is not None or parsed_u.password is not None:
+            continue
+        def _fetch_surface(target_url, timeout=5.0):
+            req = urllib.request.Request(target_url, headers={"User-Agent": "DoOps-Inspect/1.0 (read-only low-speed)"})
+            ctx = ssl.create_default_context()
+            try:
+                with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+                    raw = r.read(16384)
+                    hdrs = {k.lower(): v for k, v in r.headers.items()}
+                    return r.status, hdrs, raw.decode("utf-8", errors="replace"), hashlib.sha256(raw).hexdigest()[:16], hdrs.get("content-type", "")
+            except urllib.error.HTTPError as he:
+                try:
+                    raw = he.read(4096)
+                except Exception:
+                    raw = b""
+                hdrs = {k.lower(): v for k, v in (he.headers.items() if he.headers else [])}
+                return he.code, hdrs, raw.decode("utf-8", errors="replace"), hashlib.sha256(raw).hexdigest()[:16], hdrs.get("content-type", "")
+            except Exception:
+                return 0, {}, "", "", ""
+        st_code, hdrs, _, root_hash, _ = _fetch_surface(u, timeout=6.0)
+        surface_requests += 1
+        if st_code == 0:
+            continue
+        for hname, sev, rc_key, title in SURFACE_SECURITY_HEADERS:
+            if hname == "strict-transport-security" and parsed_u.scheme != "https":
+                continue
+            if not hdrs.get(hname):
+                missing_headers_total += 1
+                findings.append({
+                    "id": "WEB-HDR-%03d" % (len(findings) + 1),
+                    "severity": sev,
+                    "root_cause": rc_key,
+                    "title": "%s（%s）" % (title, safe_u),
+                    "asset": safe_u,
+                    "evidence": "GET / HTTP %d; header %s absent" % (st_code, hname),
+                    "recommendation": "在反向代理（Nginx/Ingress）中为兼容路径补充 %s 响应头。" % hname,
+                    "priority": "P2" if sev == "medium" else "P3",
+                })
+        banner = hdrs.get("server") or hdrs.get("x-powered-by") or ""
+        if VERSION_BANNER_RE.search(banner):
+            findings.append({
+                "id": "WEB-VER-%03d" % (len(findings) + 1),
+                "severity": "low",
+                "root_cause": "server-version-banner",
+                "title": "响应头暴露服务端精确版本号（%s）" % banner,
+                "asset": safe_u,
+                "evidence": "server/x-powered-by=%s" % banner,
+                "recommendation": "在 Nginx 配置 server_tokens off 并移除 X-Powered-By 头。",
+                "priority": "P3",
+            })
+        origin = "%s://%s/" % (parsed_u.scheme, parsed_u.netloc)
+        for spath, rule_name, pattern, is_secret_path, expects_html in SURFACE_SENSITIVE_PATHS:
+            if surface_requests >= MAX_SURFACE_BUDGET:
+                break
+            time.sleep(SURFACE_DELAY_MS / 1000.0)
+            p_url = urljoin(origin, spath)
+            p_code, _, p_body, p_hash, p_ct = _fetch_surface(p_url, timeout=5.0)
+            surface_requests += 1
+            if not (200 <= p_code < 300):
+                continue
+            if root_hash and p_hash == root_hash:
+                continue
+            if not expects_html and "text/html" in p_ct.lower() and "<html" in p_body[:512].lower():
+                continue
+            if pattern.search(p_body):
+                exposed_paths_total += 1
+                findings.append({
+                    "id": "WEB-EXP-%03d" % exposed_paths_total,
+                    "severity": "critical" if is_secret_path else "high",
+                    "root_cause": rule_name,
+                    "title": "疑似敏感路径公开暴露：%s" % spath,
+                    "asset": redact_url(p_url),
+                    "evidence": "HTTP %d; rule=%s; content_type=%s (已抑制响应正文防凭据泄露)" % (p_code, rule_name, p_ct or "unknown"),
+                    "recommendation": "立即在网关/Nginx 层阻断 %s 访问，并核查是否需要轮换可能泄露的凭据。" % spath,
+                    "priority": "P1",
+                })
+    surf_st = "critical" if exposed_paths_total > 0 else ("warning" if missing_headers_total > 0 else "pass")
+    checks.append({
+        "id": "app.security_surface",
+        "name": "站点安全头与敏感路径暴露",
+        "category": "security",
+        "status": surf_st,
+        "value": "暴露 %d 处 · 缺头 %d 项" % (exposed_paths_total, missing_headers_total),
+        "detail": "低速只读安全扫描 %d 次请求（已抑制敏感正文回显）" % surface_requests,
+    })
+    metrics.append({"key": "surface_exposed_paths", "label": "敏感路径命中", "value": exposed_paths_total, "unit": "处", "status": "critical" if exposed_paths_total else "pass"})
+    metrics.append({"key": "surface_missing_headers", "label": "安全头缺失总数", "value": missing_headers_total, "unit": "项", "status": "warning" if missing_headers_total else "pass"})
+
 overall = "critical" if any(c["status"] == "critical" for c in checks) else ("warning" if any(c["status"] == "warning" for c in checks) else "pass")
 summary = f"监听 {len(listeners)} 个 TCP 端口" + (f"，探测 {len(endpoints)} 个 HTTP 端点" if endpoints else "")
 
@@ -313,6 +457,8 @@ payload = {
     "checks": checks,
     "listeners": listeners,
     "endpoints": endpoints,
+    "findings": findings,
+    "coverage_gaps": coverage_gaps,
 }
 finish(payload)
 emit(["## 应用服务与 Web 巡检", "", "- %s" % summary], payload)

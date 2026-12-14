@@ -93,7 +93,7 @@ func TestBuiltinSkillMarkdownDocumentsContract(t *testing.T) {
 			}
 		}
 	}
-	if checked < 14 {
+	if checked < 5 {
 		t.Fatalf("only %d builtin SKILL.md files were checked; the contract test is not exercising the packages", checked)
 	}
 }

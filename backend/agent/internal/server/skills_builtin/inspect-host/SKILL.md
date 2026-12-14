@@ -31,7 +31,8 @@ exec_mode: auto
 | `host.disk_dedup` | 磁盘去重不确定性 | 不出现 | 存在容量近似但无法证明同盘的挂载点对 | — | — |
 | `host.disk_io` | 磁盘 I/O 与延迟 (M6) | 最高平均延迟 < 50 ms | ≥ 50 ms | ≥ 200 ms | `warning`，写明 `/proc/diskstats` 不可读 |
 | `host.network` | 物理网卡吞吐 (M7) | 采样成功且无错包增量 | 错包 / 丢包增量 > 0 或未采集 | — | 无物理网卡时回落非 `lo` 接口并说明 |
-| `host.gpu` | NVIDIA GPU (M8) | 显存 < 92% 且温度 < 85°C | 显存 ≥ 92% 或温度 ≥ 85°C | 显存 ≥ 98% 或温度 ≥ 92°C；或命中挖矿进程名 / 非信任路径占卡 | 无 GPU：不出现该项，不输出 0 |
+| `host.gpu` | NVIDIA GPU (M8) | 显存 < 92% 且温度 < 85°C 且无 ECC 错 | 显存 ≥ 92% 或温度 ≥ 85°C | 显存 ≥ 98%、温度 ≥ 92°C、ECC 不可纠正错或挖矿占卡 | 无 GPU：不出现该项，不输出 0 |
+| `host.containers` | 单机容器运行时 | 最高容器内存占比 < 80% | ≥ 80% | ≥ 92% | 仅非 K8s 主机检测到 Docker / nerdctl / Podman 时输出；K8s 或无运行时不出现 |
 | `host.processes` | 进程健康 (M3) | 僵尸进程 ≤ 5 | 僵尸进程 > 5，或 `ps` 不可用 | — | `warning`，值 `unknown`，不按 0 通过 |
 | `host.sysctl` | 内核参数合规 (M4) | 全部合规 | 任一不合规 | — | — |
 | `host.auth_baseline` | 账户文件基线 (M5) | 恒为通过 | — | — | 只输出 `/etc/passwd`、`/etc/group` 的 SHA-256 指纹，不输出内容 |
@@ -58,6 +59,7 @@ exec_mode: auto
 | `disk_io_latency_ms` | ms | 物理盘最高平均延迟 | KPI |
 | `net_bytes_per_sec` / `net_rx_bytes_per_sec` / `net_tx_bytes_per_sec` | B/s | 物理网卡总 / 入 / 出吞吐 | 完整报告 |
 | `gpu_count` / `gpu_percent` / `gpu_memory_percent` / `gpu_temp_max_c` | 张 / % / % / °C | 仅检出 GPU 时输出 | 完整报告 |
+| `containers_running` / `container_max_mem_percent` | 个 / % | 仅非 K8s 主机检出单机容器运行时输出 | 完整报告 |
 
 另以通用 `series[]` 输出每块物理盘的 IOPS / 吞吐 / 读写延迟速率，以及 `asset_type=kernel` 的内核 CPU 核数与 Slab 内存（250 ms 窗口两次采样；不可得不输出，不补 0）。这些曲线在「机器资源」页查看，不在本 Skill 的 KPI 里。
 
@@ -67,7 +69,7 @@ exec_mode: auto
 ## 失败与降级
 - 缺 `python3`：输出 `runtime.python3`（`warning`），`metrics[]` 为空，不伪造数值。
 - 任一数据源读不到：该指标不输出，同时输出对应检查项 `warning` 并写明原因；不得用 0 代替。
-- 无 GPU：不输出 GPU 检查项与指标。
+- 无 GPU 或非单机容器宿主：不输出 `host.gpu` / `host.containers` 检查项与指标，零误报。
 
 ## 页面呈现
 - 「主机核心资源态势」KPI：`cpu_percent`、`memory_percent`、`disk_percent`、`load_1m`、`process_count`、`disk_io_latency_ms`、`clock_offset_ms`。

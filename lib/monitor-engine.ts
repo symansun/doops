@@ -480,11 +480,12 @@ export function mutateMonitorSchedule(session: Session, body: Record<string, unk
 
 export function fetchMonitorRuns(
   session: Session,
-  opts: { scheduleId?: string; status?: string; limit?: number; cluster?: string; instance?: string } = {},
+  opts: { scheduleId?: string; skill?: string; status?: string; limit?: number; cluster?: string; instance?: string } = {},
   signal?: AbortSignal,
 ): Promise<{ runs: MonitorRunRecord[]; target_filtered?: boolean }> {
   const qs = new URLSearchParams()
   if (opts.scheduleId) qs.set("schedule_id", opts.scheduleId)
+  if (opts.skill) qs.set("skill", opts.skill)
   if (opts.status) qs.set("status", opts.status)
   if (opts.limit) qs.set("limit", String(opts.limit))
   if (opts.cluster && opts.instance) {

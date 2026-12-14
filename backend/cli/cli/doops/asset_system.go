@@ -18,7 +18,7 @@ const assetSystemUsage = `Usage:
   doops asset system website-add    --target <t> --id <asset-id> --name <site-name> --url <url> [--env <env>] [--bound-target <c/i>] [--revision <n>] [--dry-run]
   doops asset system website-remove --target <t> [--id <asset-id>] --url <url> [--bound-target <c/i>] [--revision <n>] [--delete-empty-system] [--dry-run]
 
-Note: Website probe targets (DOOPS_INSPECT_URLS for inspect-app-web / attack-surface-scan)
+Note: Website probe targets (DOOPS_INSPECT_URLS for inspect-app-web)
 are stored under business systems (/v1/assets/systems). Write operations require a
 platform admin Gateway login and enforce expected_revision optimistic locking.
 `
@@ -393,7 +393,7 @@ func runAssetSystemDelete(args []string, servers []Server, configErr error, out 
 		fmt.Sprintf("将永久删除业务系统「%s」（%s）及其名下 %d 个网站入口、%d 条部署关联", sys.Name, sys.AssetID, len(sys.Websites), len(sys.Deployments)),
 	}
 	if len(sys.Websites) > 0 {
-		impact = append(impact, "下次 inspect-app-web / attack-surface-scan 巡检将不再探活该系统下的任何站点")
+		impact = append(impact, "下次 inspect-app-web 巡检将不再探活该系统下的任何站点")
 	}
 	if *dryRun {
 		return writeJSONOutput(out, map[string]any{
@@ -508,7 +508,7 @@ func runAssetSystemWebsiteAdd(args []string, servers []Server, configErr error, 
 		fmt.Sprintf("向业务系统「%s」（%s）新增网站入口 %s", sys.Name, sys.AssetID, norm.Canonical),
 	}
 	if cluster != "" {
-		impact = append(impact, fmt.Sprintf("目标 %s/%s 的 inspect-app-web / attack-surface-scan 巡检及 target.json 将纳入该站点", cluster, instance))
+		impact = append(impact, fmt.Sprintf("目标 %s/%s 的 inspect-app-web 巡检及 target.json 将纳入该站点", cluster, instance))
 	}
 	if *dryRun {
 		return writeJSONOutput(out, map[string]any{
@@ -676,7 +676,7 @@ func runAssetSystemWebsiteRemove(args []string, servers []Server, configErr erro
 	willDeleteSystem := becomesEmpty && *deleteEmpty
 
 	impact := []string{
-		fmt.Sprintf("下次 inspect-app-web / attack-surface-scan 巡检将不再探活 %s", norm.Canonical),
+		fmt.Sprintf("下次 inspect-app-web 巡检将不再探活 %s", norm.Canonical),
 	}
 	if removed.Cluster != "" {
 		impact = append(impact, fmt.Sprintf("目标 %s/%s 的 target.json 将自动移除该站点条目", removed.Cluster, removed.Instance))

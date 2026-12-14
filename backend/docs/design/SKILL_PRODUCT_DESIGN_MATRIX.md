@@ -1,6 +1,6 @@
 # DoOps 全量 Skill 与官方外部插件产品设计矩阵
 
-> 本文是 DoOps 平台全部核心内置 Skill（**14 个平台核心内置 L2+ 巡检/发现/治理 Skill** + **7 个 Agent 镜像操作 Skill** + **1 个操作员外部 CLI Skill**）与 **2 个官方独立可安装全栈插件包（`plugins/dodns/` 与 `plugins/doemail/`，零内核耦合，`PLG-03`）** 的权威产品设计文档。
+> 本文是 DoOps 平台全部核心内置 Skill（**5 个平台核心内置 L2+ 巡检/发现/治理 Skill** + **7 个 Agent 镜像操作 Skill** + **1 个操作员外部 CLI Skill**）与 **5 个官方独立可安装全栈插件包（`plugins/cnb/`、`plugins/harbor/`、`plugins/docodesec/`、`plugins/dodns/`、`plugins/doemail/`，零内核耦合）** 的权威产品设计文档。
 > 底层插件协议与外部插件安装契约见 [PLUGIN_ARCHITECTURE_SPEC.md](PLUGIN_ARCHITECTURE_SPEC.md)，全栈插件演进规范见 [CAPABILITY_PLUGIN_INTEGRATION_SPEC.md](CAPABILITY_PLUGIN_INTEGRATION_SPEC.md)。
 
 ---
@@ -14,16 +14,16 @@
 DoOps 不把 Skill 当作散落脚本，而是按「内核通用能力 vs 外部可插拔领域插件」与「读写风险边界」分层装配进控制台与 CLI，严守四条信息架构准则：
 
 1. **四层能力定位清晰分离**：
-   - **Layer 1 · 核心内置巡检、发现与治理 Skill（14/14 全量 L2+ `plugin.yaml` 化）**：全部通过统一 `<SkillPluginHost>` 自动生成独立产品工作台（KPI 卡片、风险发现与根因封顶健康分、可检索领域资产明细表、图表、历史趋势、就地 `ui.actions` 操作台、终端分栏联动、一键中文 HTML/PDF 管理报告导出；含 `suggested_tags` 的发现型 Skill 自动挂载 `<MachineTagSyncCard>` 一键合并同步至 CMDB 机器台账）。
-   - **Layer 1B · 官方外部可安装全栈插件包（`plugins/dodns/`、`plugins/doemail/`，零内核硬编码）**：不在 DoOps 核心二进制、基础镜像或核心前端中写死任何 DNS/邮件代码；每个插件包自含 `SKILL.md`、`plugin.yaml`（含 `opt_in: true`、`catalog_schemas[]` 声明式资产目录与 `mcp_server` 独立 MCP 声明）、只读巡检脚本与独立 stdio MCP Server（`mcp/server.py` / `mcp/server.mjs`）。平台管理员在「插件中心 → 安装插件包 (.zip)」一键安装，即可动态获得资产目录 CRUD、侧栏工作台、受隔离独立 MCP 与一键卸载清理。
+   - **Layer 1 · 核心内置巡检、发现与治理 Skill（5 个核心收敛版 `plugin.yaml` 化）**：`inspect-host`（含自动 GPU/单机容器探测）、`inspect-k8s-cluster`、`host-security`（含挖矿/后门/代理/核心软件包与补丁基线）、`inspect-app-web`（含可选安全头与敏感路径暴露扫描）、`machine-workload-discovery`（应用挖掘与 CMDB 一键打标）。全部通过统一纯声明式 `<SkillPluginHost>` 渲染，联动关联定时巡检计划，并在采集失败时展示失败原因并回退上次有效快照。
+   - **Layer 1B · 官方外部可安装全栈插件包（`plugins/cnb/`、`plugins/harbor/`、`plugins/docodesec/`、`plugins/dodns/`、`plugins/doemail/`，零内核硬编码）**：不在 DoOps 核心二进制、基础镜像或核心前端中写死任何外部领域代码；管理员在「插件中心 → 安装插件包 (.zip)」按需安装、启停与卸载。原内置 `gpu-governance`、`inspect-container-runtime`、`inspect-package-vuln`、`inspect-proxy-evasion`、`attack-surface-scan` 已合并入核心 5 项；`image-registry-discovery` 迁出至 `plugins/harbor/`；`inspect-backup-health`、`inspect-database`、`asset-inventory` 已退役。
    - **Layer 2 · Agent 镜像内置操作 Skill（7 个）**：分为「L1 专属高频交互面板（`k8s`/`dosql`/`doweb`/`image-build`）」「Core 内核交互入口（`shell`）」「核心安全伴生只读工具（`dosecurity`）」「内部 AI 支撑能力（`distill`）」，均受 `PermissionEngine`、Gateway 审计与受管凭据通道保护；`ask --apply` 统一开放受审计 `Bash` 并与交互终端联动。
    - **Layer 3 · 操作员外部 CLI Skill（1 个 `skills/doops/SKILL.md`）**：面向外部 AI 编程/运维助手（Claude Code / Codex / OpenCode / Antigravity）的唯一标准版本化接入契约。
 2. **场景包按角色精准投放，绝不全量堆砌**：
-   - `ai-compute-cluster`（5 个核心 L2+）：`inspect-host`、`machine-workload-discovery`、`gpu-governance`、`inspect-k8s-cluster`、`host-security`。
-   - `app-delivery-web`（6 个核心 L2+）：`machine-workload-discovery`、`inspect-k8s-cluster`、`inspect-container-runtime`、`inspect-app-web`、`attack-surface-scan`、`inspect-database`。
-   - `host-security-ops`（7 个核心 L2+）：`inspect-host`、`machine-workload-discovery`、`host-security`、`inspect-container-runtime`、`attack-surface-scan`、`inspect-package-vuln`、`inspect-proxy-evasion`。
+   - `ai-compute-cluster`（4 个核心 L2+）：`inspect-host`、`machine-workload-discovery`、`inspect-k8s-cluster`、`host-security`。
+   - `app-delivery-web`（4 个核心 L2+）：`inspect-host`、`machine-workload-discovery`、`inspect-k8s-cluster`、`inspect-app-web`。
+   - `host-security-ops`（4 个核心 L2+）：`inspect-host`、`machine-workload-discovery`、`host-security`、`inspect-app-web`。
    - `minimal-workbench`（0 个插件）：纯粹 Core 内核（首页 / AI 助手 / 交互终端 / 知识库 / 凭据 / 审计 / 插件中心）。
-   - `all-in-one`（14 个核心 L2+，其中 `opt_in: true` 专项子插件按需开启）：首页 `<HomePluginWidgetGrid>` 通过 `home_widget.enabled` 精选实时健康概览卡（`machine-workload-discovery` 属资产挖掘工作台、`inspect-package-vuln`/`inspect-proxy-evasion`/`inspect-crypto-mining` 已由 `host-security` 首页聚合，均不占首页），支持分类筛选、自定义显隐与渐进展开，无硬上限截断；外部安装的 `dodns` / `doemail` 插件声明 `opt_in: true`，安装后按需一键启用。
+   - `all-in-one`（5 个核心 L2+）：全部 5 个无重叠核心内置能力；外部安装的 `cnb` / `harbor` / `docodesec` / `dodns` / `doemail` 插件声明 `opt_in: true`，安装后按需一键启用。
 3. **只读采集零 Token 优先 + 写操作受控闭环**：
    - 核心 Skill 统一由目标 Agent 的 doagent 加载执行，包内脚本和 MCP 依赖都通过 Skill 声明表达，能力缺口必须如实返回，绝不伪造 0 值。
    - 任意核心或外部插件工作台的「就地受控操作台」均支持 `check` / `plan` / `apply`，支持 **「终端分栏协同」** 与输出命令块 **「填入终端」**；外部插件在 `apply` 模式下通过 `customSyncedMCPToolsForServer(skill)` 严格隔离在「自身独立 MCP + 受审计 `Bash`」，不泄漏核心写 MCP 或其他插件工具。

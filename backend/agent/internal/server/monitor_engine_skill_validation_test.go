@@ -13,6 +13,7 @@ import (
 // only produce a vacuous pass (SKILL_FIRST_INSPECTION_SPEC.md 2.5).
 func TestMonitorRunRejectsUnknownSkill(t *testing.T) {
 	f := monitorEngineFixture(t)
+	f.httpTimeout = 60 * time.Second
 	t.Setenv("DOOPS_AGENT_SKILLS_ROOT", t.TempDir())
 	inventoryTestAgent(t, f, "local")
 

@@ -1153,6 +1153,9 @@ func (s *MongoGatewayStore) ListMonitorRunsFiltered(ctx context.Context, auth To
 	if filter.ScheduleID != "" {
 		runFilter = append(runFilter, bson.E{Key: "run.schedule_id", Value: filter.ScheduleID})
 	}
+	if filter.Skill != "" {
+		runFilter = append(runFilter, bson.E{Key: "run.skills", Value: filter.Skill})
+	}
 	if filter.Status != "" && isAdmin {
 		runFilter = append(runFilter, bson.E{Key: "run.status", Value: filter.Status})
 	}

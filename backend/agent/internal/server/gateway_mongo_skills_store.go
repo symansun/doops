@@ -164,6 +164,21 @@ func seedMongoBuiltinSystemSkills(ctx context.Context, s *MongoGatewayStore) err
 			return err
 		}
 	}
+	for _, slug := range retiredBuiltinSystemSkills {
+		delRes, err := skillsCol.DeleteOne(ctx, bson.D{
+			{Key: "kind", Value: "platform_skill"},
+			{Key: "skill.slug", Value: slug},
+			{Key: "skill.scope", Value: "system"},
+			{Key: "skill.owner_id", Value: "system"},
+		})
+		if err != nil {
+			return err
+		}
+		if delRes != nil && delRes.DeletedCount > 0 && root != "" {
+			_ = os.RemoveAll(filepath.Join(root, slug))
+			clearBuiltinSkillMarker(root, slug)
+		}
+	}
 	return nil
 }
 

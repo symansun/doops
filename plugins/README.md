@@ -6,6 +6,8 @@
 
 | 插件目录 | 插件 ID | 自声明资产目录（零 DDL） | 自带独立 MCP Server | 默认状态 |
 |---|---|---|---|---|
+| `plugins/cnb/` | `skill.cnb` | `plugin:cnb:org`（`DOOPS_PLUGIN_CNB_ORGS`） | `python3 ${SKILL_DIR}/mcp/server.py`（只读同步 CNB 组织仓库） | 按需安装 |
+| `plugins/harbor/` | `skill.image-registry-discovery` | 复用 `image_registry_sources` 与镜像台账 | 无（只读零 Token 采集脚本） | 按需安装 |
 | `plugins/docodesec/` | `skill.docodesec` | [独占目标的只读脱敏报告](docodesec/references/review-policy.md)，无新增目录 | `mcp/server.py`（仅详情和核销预览） | 按需启用 |
 | `plugins/dodns/` | `skill.dodns` | `plugin:dodns:zone`（`DOOPS_PLUGIN_DNS_ZONES`） | `python3 ${SKILL_DIR}/mcp/server.py`（自动备份/校验/回滚） | 按需安装 |
 | `plugins/doemail/` | `skill.doemail` | `plugin:doemail:domain`（`DOOPS_PLUGIN_MAIL_DOMAINS`） | `node ${SKILL_DIR}/mcp/server.mjs`（零明文密码/Secret URI） | 按需安装 |

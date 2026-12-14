@@ -241,6 +241,11 @@ func TestImageLedgerHTTPCRUDAuthAndCredentialBoundary(t *testing.T) {
 		t.Fatalf("create registry response: %s", string(createReg))
 	}
 
+	// Install the external Harbor discovery skill (moved from core builtin to plugins/harbor) before creating its auto-scan schedule.
+	f.http(t, f.admin, http.MethodPost, "/v1/skills",
+		`{"slug":"image-registry-discovery","name":"镜像与 Harbor 资产发现","description":"Harbor discovery","scope":"system","category":"inspection","enabled":true,"skill_md":"---\nname: Harbor\ndescription: Harbor discovery\n---\n# Harbor","files":[]}`,
+		http.StatusOK)
+
 	createSched := f.http(t, f.admin, http.MethodPost, "/v1/assets/images",
 		`{"action":"upsert_schedule","schedule_name":"示例 Harbor 定时扫描","scope_mode":"targets","targets":[{"cluster":"demo-cluster","instance":"node-239"}],"interval_seconds":21600}`,
 		http.StatusOK)
@@ -406,7 +411,7 @@ func TestImageDiscoveryScriptAgainstMockHarborAndCanaryRedaction(t *testing.T) {
 		"tls_insecure": true,
 	}})
 
-	scriptPath := filepath.Join("skills_builtin", "image-registry-discovery", "scripts", "inspect.sh")
+	scriptPath := filepath.Join("..", "..", "..", "..", "plugins", "harbor", "scripts", "inspect.sh")
 	cmd := exec.Command("sh", scriptPath)
 	cmd.Env = append(os.Environ(),
 		"DOOPS_TARGET_CLUSTER=doops-demo-cluster",
