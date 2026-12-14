@@ -6,6 +6,13 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.212] — 2026-12-14
+
+### Fixed
+
+- **确保 MongoDB 审计清理回执与删除在同一多文档事务内原子提交或回滚**：
+  - 修复 `purgeMongoAuditBefore` 在事务外调用 `StartAudit` 创建 `audit:purge` 回执的问题；现将回执序列号分配、写入与最终状态完成全部纳入同一个 MongoDB 多文档事务内，回执校验或写入失败时与审计删除一并原子回滚，不再遗留孤立的 `running` 状态回执。
+
 ## [0.3.211] — 2026-12-14
 
 ### Fixed

@@ -585,8 +585,15 @@ func mongoUpgradeTailFields(tail string) (job, outcome string) {
 
 func (s *MongoGatewayStore) purgeMongoAuditBefore(auth TokenAuth, before time.Time) (AuditPurgeResult, error) {
 	result := AuditPurgeResult{Before: before.UTC()}
+	if s == nil {
+		return result, errors.New("gateway_mongodb_store_uninitialized")
+	}
+	db := s.database
+	if db == nil {
+		return result, errors.New("gateway_mongodb_store_uninitialized")
+	}
 	cutoffMs := before.UTC().UnixMilli()
-	receiptID, err := s.StartAudit(AuditEvent{
+	receiptEvent := AuditEvent{
 		UserID:         auth.UserID,
 		Username:       sanitizeAuditUsername(auth.UserName),
 		TokenID:        auth.TokenID,
@@ -597,19 +604,29 @@ func (s *MongoGatewayStore) purgeMongoAuditBefore(auth TokenAuth, before time.Ti
 		Action:         GatewayAction("audit:purge"),
 		Status:         "running",
 		CommandSummary: fmt.Sprintf("audit:purge before=%s", formatTime(result.Before)),
-	})
-	if err != nil {
-		return result, err
 	}
-	result.ReceiptID = receiptID
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	col := s.Collection("audit_events")
+	col := db.Collection("audit_events")
 
 	txErr := s.WithTransaction(ctx, func(txCtx context.Context) error {
+		result.ReceiptID = 0
 		result.Deleted = 0
 		result.Batches = 0
+
+		receiptID, idErr := s.nextAuditEventID(txCtx)
+		if idErr != nil {
+			return idErr
+		}
+		prepared, prepErr := prepareMongoAuditStartDoc(receiptID, receiptEvent)
+		if prepErr != nil {
+			return prepErr
+		}
+		if _, insErr := col.InsertOne(txCtx, prepared.Doc); insErr != nil {
+			return fmt.Errorf("gateway_mongodb_audit_insert_failed: %w", insErr)
+		}
+		result.ReceiptID = receiptID
 
 		// 1. Delete eligible non-upgrade audit rows (protecting active/unresolved
 		//    states and all audit:purge receipts).
@@ -706,9 +723,9 @@ func (s *MongoGatewayStore) purgeMongoAuditBefore(auth TokenAuth, before time.Ti
 		})
 	})
 	if txErr != nil {
+		result.ReceiptID = 0
 		result.Deleted = 0
 		result.Batches = 0
-		_ = s.FinishAudit(receiptID, AuditFinish{Status: "error", Error: txErr.Error(), EndedAt: time.Now().UTC()})
 		return result, txErr
 	}
 	return result, nil
