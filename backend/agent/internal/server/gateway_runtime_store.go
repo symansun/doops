@@ -104,21 +104,6 @@ func writeSQLStoreUnsupported(w http.ResponseWriter, code string) {
 	})
 }
 
-func requireSQLStoreRoute(h *GatewayHub, code string, next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if h.store != nil {
-			next(w, r)
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		if _, err := h.authenticateUser(r); err != nil {
-			h.writeUserAuthError(w, r, err)
-			return
-		}
-		writeSQLStoreUnsupported(w, code)
-	}
-}
-
 func (s *GatewayStore) CloseStore() error {
 	return s.Close()
 }

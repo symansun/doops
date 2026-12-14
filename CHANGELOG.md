@@ -6,6 +6,23 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.204] — 2026-12-14
+
+### Added
+
+- **CI 接入真实单节点 TLS MongoDB 8.0 副本集测试基座**：
+  - 新增 `backend/scripts/start-test-mongodb-rs.sh`（自动签发本地 CA 与服务端证书、拉起单节点 TLS `rs0` 副本集并等待 `PRIMARY` 就绪），并接入 `.github/workflows/ci.yml` 的 Go 测试任务，使全部 Gateway MongoDB 集成与 E2E 测试在每次 CI 中真实执行而不再跳过；
+  - 新增 `TestGatewayMongoMaintenanceOperations` 端到端集成测试，覆盖 MongoDB 下的告警治理持久化、审计清理/归档、主密钥轮换与全量 11 集合备份。
+- **补齐 MongoDB 控制面运维与 CLI 维护命令能力闭环**：
+  - `doops-gateway audit purge`、`doops-gateway audit export`（含 `-include-platform-events` 与 `-purge`）、`doops-gateway store backup`（全量 11 个控制面集合 Extended JSONL + `dataDir` 归档与 SHA-256 校验）以及 `doops-gateway secret-key rotate`（含 `-dry-run`、凭据版本与主机登录保险库事务重加密及 `secret_key_marker` 校验）全部原生支持 `DOOPS_GATEWAY_STORE=mongodb`，且零新增 `*MongoGatewayStore` 巨型对象方法。
+
+### Fixed
+
+- **修复 MongoDB 控制面下告警治理规则无法落盘的问题**：
+  - `ops_alert_governance.go` 改为基于 `GatewayRuntimeStore.StoreDataDir()` 持久化 `ops_alert_governance.json`，修复生产 MongoDB 模式下告警静默与治理规则未持久化的问题。
+- **修复长期在 CI 中被跳过导致漂移的 3 处 MongoDB 集成测试**：
+  - 修正 `TestGatewayMongoAssetMonitorAndOverviewExtrasIntegration` 的规则生效时间竞态、`TestGatewayMongoImageLedgerBulkIngestIntegration` 的 `IncludeStale` 断言，以及 `TestGatewayMongoMonitorLifecycleIntegration` 在 G3 指标收敛后的标准指标键名。
+
 ## [0.3.203] — 2026-12-14
 
 ### Added

@@ -134,11 +134,16 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 		cutoff = nowUTC
 	}
 
-	store, err := OpenGatewayStore(opts.DBPath)
+	rtStore, err := OpenGatewayRuntimeStore(ctx, opts.DBPath)
 	if err != nil {
 		return GatewayStoreExitRuntime, err
 	}
-	defer store.Close()
+	defer rtStore.CloseStore()
+	sqlStore, _ := rtStore.(*GatewayStore)
+	mongoStore, _ := rtStore.(*MongoGatewayStore)
+	if sqlStore == nil && mongoStore == nil {
+		return GatewayStoreExitRuntime, fmt.Errorf("audit_export_backend_unsupported: %s", rtStore.StoreBackend())
+	}
 
 	stamp := nowUTC.Format("20060102T150405Z")
 	dateDir := nowUTC.Format("2006-01-02")
@@ -164,7 +169,13 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 		auditArchivePath = outputPath
 	}
 
-	auditSummary, tailDocPaths, err := exportAuditEventsGzip(ctx, store, auditArchivePath, cutoff, opts.IncludeUnresolved)
+	var auditSummary auditExportSectionSummary
+	var tailDocPaths []string
+	if mongoStore != nil {
+		auditSummary, err = exportMongoAuditEventsGzip(ctx, mongoStore, auditArchivePath, cutoff, opts.IncludeUnresolved)
+	} else {
+		auditSummary, tailDocPaths, err = exportAuditEventsGzip(ctx, sqlStore, auditArchivePath, cutoff, opts.IncludeUnresolved)
+	}
 	if err != nil {
 		return GatewayStoreExitRuntime, err
 	}
@@ -173,7 +184,12 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 
 	var platformSummary *platformEventExportSummary
 	if opts.IncludePlatformEvents {
-		ps, err := exportPlatformEventsGzip(ctx, store, platformArchivePath, cutoff)
+		var ps platformEventExportSummary
+		if mongoStore != nil {
+			ps, err = exportMongoPlatformEventsGzip(ctx, mongoStore, platformArchivePath, cutoff)
+		} else {
+			ps, err = exportPlatformEventsGzip(ctx, sqlStore, platformArchivePath, cutoff)
+		}
 		if err != nil {
 			return GatewayStoreExitRuntime, err
 		}
@@ -185,7 +201,7 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 	manifest := auditExportManifest{
 		Version:               1,
 		ExportedAt:            formatTime(nowUTC),
-		Backend:               store.StoreBackend(),
+		Backend:               rtStore.StoreBackend(),
 		CutoffBefore:          formatTime(cutoff),
 		IncludeUnresolved:     opts.IncludeUnresolved,
 		IncludePlatformEvents: opts.IncludePlatformEvents,
@@ -252,14 +268,23 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 	var deliveriesDeleted int64
 	if opts.Purge {
 		if auditSummary.MaxID > 0 {
-			del, batches, receiptID, err := purgeExportedAuditRows(ctx, store, cutoff, auditSummary.MaxID, opts.IncludeUnresolved, manifest.Audit.SHA256, manifest.Audit.COSKey)
+			var del int64
+			var batches int
+			var receiptID int64
+			if mongoStore != nil {
+				del, batches, receiptID, err = purgeExportedMongoAuditRows(ctx, mongoStore, cutoff, auditSummary.MaxID, opts.IncludeUnresolved, manifest.Audit.SHA256, manifest.Audit.COSKey)
+			} else {
+				del, batches, receiptID, err = purgeExportedAuditRows(ctx, sqlStore, cutoff, auditSummary.MaxID, opts.IncludeUnresolved, manifest.Audit.SHA256, manifest.Audit.COSKey)
+			}
 			if err != nil {
 				return GatewayStoreExitRuntime, err
 			}
 			auditDeleted = del
 			auditBatches = batches
-			for _, rel := range tailDocPaths {
-				store.removeAuditTailDoc(rel)
+			if sqlStore != nil {
+				for _, rel := range tailDocPaths {
+					sqlStore.removeAuditTailDoc(rel)
+				}
 			}
 			fmt.Fprintf(out, "audit_purged: deleted=%d batches=%d receipt_id=%d max_id=%d before=%s\n",
 				auditDeleted, auditBatches, receiptID, auditSummary.MaxID, cutoff.UTC().Format(time.RFC3339))
@@ -267,7 +292,12 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 			fmt.Fprintf(out, "audit_purged: deleted=0 batches=0 before=%s\n", cutoff.UTC().Format(time.RFC3339))
 		}
 		if platformSummary != nil && platformSummary.Rows > 0 {
-			peDel, wdDel, err := purgeExportedPlatformEvents(ctx, store, platformSummary.MaxOccurredMs, platformSummary.MaxID)
+			var peDel, wdDel int64
+			if mongoStore != nil {
+				peDel, wdDel, err = purgeExportedMongoPlatformEvents(ctx, mongoStore, platformSummary.MaxOccurredMs, platformSummary.MaxID)
+			} else {
+				peDel, wdDel, err = purgeExportedPlatformEvents(ctx, sqlStore, platformSummary.MaxOccurredMs, platformSummary.MaxID)
+			}
 			if err != nil {
 				return GatewayStoreExitRuntime, err
 			}
@@ -283,10 +313,10 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 		if opts.IncludePlatformEvents {
 			tables = append(tables, "platform_events", "webhook_deliveries")
 		}
-		if err := store.ReclaimTables(ctx, tables...); err != nil {
+		if err := ReclaimStoreTables(ctx, rtStore, tables...); err != nil {
 			return GatewayStoreExitRuntime, err
 		}
-		fmt.Fprintf(out, "storage_reclaimed: backend=%s tables=%s\n", store.StoreBackend(), strings.Join(tables, ","))
+		fmt.Fprintf(out, "storage_reclaimed: backend=%s tables=%s\n", rtStore.StoreBackend(), strings.Join(tables, ","))
 	}
 
 	// Post-verification retention pruning (local and COS).
@@ -313,8 +343,8 @@ func RunGatewayAuditExport(ctx context.Context, opts GatewayAuditExportOptions, 
 			fmt.Fprintf(out, "cos_pruned: removed=%d keep_days=%d\n", removed, opts.KeepCOSDays)
 		}
 	}
-	if opts.KeepDocDays > 0 && store.auditDocStoreEnabled() {
-		removed, err := store.pruneExpiredAuditDocs(opts.KeepDocDays, nowUTC)
+	if opts.KeepDocDays > 0 && sqlStore != nil && sqlStore.auditDocStoreEnabled() {
+		removed, err := sqlStore.pruneExpiredAuditDocs(opts.KeepDocDays, nowUTC)
 		if err != nil {
 			return GatewayStoreExitRuntime, fmt.Errorf("audit_export_prune_docs_failed: %w", err)
 		}

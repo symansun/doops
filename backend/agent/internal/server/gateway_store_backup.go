@@ -104,11 +104,11 @@ func RunGatewayStoreBackup(ctx context.Context, opts GatewayStoreBackupOptions, 
 	}
 	sort.Strings(excludedList)
 
-	store, err := OpenGatewayStore(opts.DBPath)
+	rtStore, err := OpenGatewayRuntimeStore(ctx, opts.DBPath)
 	if err != nil {
 		return GatewayStoreExitRuntime, err
 	}
-	defer store.Close()
+	defer rtStore.CloseStore()
 
 	nowUTC := time.Now().UTC()
 	stamp := nowUTC.Format("20060102T150405Z")
@@ -123,18 +123,28 @@ func RunGatewayStoreBackup(ctx context.Context, opts GatewayStoreBackupOptions, 
 	}
 
 	dbArchivePath := filepath.Join(bundleDir, "db-tables-"+stamp+".tar.gz")
-	dbArchiveInfo, tables, totalRows, err := backupStoreTablesTarGz(ctx, store, dbArchivePath, excluded)
+	var dbArchiveInfo storeBackupArchiveInfo
+	var tables []storeBackupTableSummary
+	var totalRows int64
+	switch typed := rtStore.(type) {
+	case *MongoGatewayStore:
+		dbArchiveInfo, tables, totalRows, err = backupMongoCollectionsTarGz(ctx, typed, dbArchivePath, excluded)
+	case *GatewayStore:
+		dbArchiveInfo, tables, totalRows, err = backupStoreTablesTarGz(ctx, typed, dbArchivePath, excluded)
+	default:
+		return GatewayStoreExitRuntime, fmt.Errorf("store_backup_backend_unsupported: %s", rtStore.StoreBackend())
+	}
 	if err != nil {
 		return GatewayStoreExitRuntime, err
 	}
 	fmt.Fprintf(out, "db_backup: backend=%s tables=%d rows=%d bytes=%d sha256=%s file=%s\n",
-		store.StoreBackend(), len(tables), totalRows, dbArchiveInfo.Bytes, dbArchiveInfo.SHA256, dbArchivePath)
+		rtStore.StoreBackend(), len(tables), totalRows, dbArchiveInfo.Bytes, dbArchiveInfo.SHA256, dbArchivePath)
 
 	var dataDirSummary *storeBackupDataDirSummary
 	var dataArchivePath string
-	if !opts.SkipDataDir && strings.TrimSpace(store.StoreDataDir()) != "" {
+	if !opts.SkipDataDir && strings.TrimSpace(rtStore.StoreDataDir()) != "" {
 		dataArchivePath = filepath.Join(bundleDir, "data-dir-"+stamp+".tar.gz")
-		summary, err := archiveGatewayDataDir(store.StoreDataDir(), dataArchivePath)
+		summary, err := archiveGatewayDataDir(rtStore.StoreDataDir(), dataArchivePath)
 		if err != nil {
 			return GatewayStoreExitRuntime, err
 		}
@@ -146,7 +156,7 @@ func RunGatewayStoreBackup(ctx context.Context, opts GatewayStoreBackupOptions, 
 	manifest := storeBackupManifest{
 		Version:    1,
 		BackedUpAt: formatTime(nowUTC),
-		Backend:    store.StoreBackend(),
+		Backend:    rtStore.StoreBackend(),
 		DBArchive:  dbArchiveInfo,
 		DataDir:    dataDirSummary,
 		Tables:     tables,

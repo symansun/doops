@@ -74,7 +74,9 @@ func resolveOpsAlertGovernanceStore(h *GatewayHub) *opsAlertGovernanceStore {
 		return existing
 	}
 	statePath := ""
-	if h != nil && h.store != nil && strings.TrimSpace(h.store.dbPath) != "" && h.store.dbPath != ":memory:" {
+	if rt := hubRuntimeStore(h); rt != nil && strings.TrimSpace(rt.StoreDataDir()) != "" {
+		statePath = filepath.Join(strings.TrimSpace(rt.StoreDataDir()), "ops_alert_governance.json")
+	} else if h != nil && h.store != nil && strings.TrimSpace(h.store.dbPath) != "" && h.store.dbPath != ":memory:" {
 		statePath = filepath.Join(filepath.Dir(h.store.dbPath), "ops_alert_governance.json")
 	}
 	store := newOpsAlertGovernanceStore(statePath)

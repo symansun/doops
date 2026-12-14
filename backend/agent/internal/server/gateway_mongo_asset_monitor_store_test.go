@@ -100,9 +100,10 @@ func TestGatewayMongoAssetMonitorAndOverviewExtrasIntegration(t *testing.T) {
 		t.Fatalf("save rule: %v", err)
 	}
 
+	afterRule := time.Now().UTC()
 	vHigh := 4.5
-	t1 := now.Add(1 * time.Second).UnixMilli()
-	t2 := now.Add(7 * time.Second).UnixMilli()
+	t1 := afterRule.Add(1 * time.Second).UnixMilli()
+	t2 := afterRule.Add(7 * time.Second).UnixMilli()
 	if _, _, err := store.CommitAssetMonitorAction(ctx, adminAuth, ingestReq, []monitorInput{
 		{monitorAsset: monitorAsset{Type: "machine", AssetID: "h-1"}, Metric: "cpu", Unit: "cores", monitorPoint: monitorPoint{At: t1, Status: "ok", Value: &vHigh}},
 	}, "exporter", 0); err != nil {
@@ -128,7 +129,7 @@ func TestGatewayMongoAssetMonitorAndOverviewExtrasIntegration(t *testing.T) {
 		t.Fatalf("unexpected monitorSummary: %+v", summary)
 	}
 
-	t3 := now.Add(12 * time.Second).UnixMilli()
+	t3 := afterRule.Add(12 * time.Second).UnixMilli()
 	_, resolvedEvents, err := store.CommitAssetMonitorAction(ctx, adminAuth, ingestReq, []monitorInput{
 		{monitorAsset: monitorAsset{Type: "machine", AssetID: "h-1"}, Metric: "cpu", Unit: "cores", monitorPoint: monitorPoint{At: t3, Status: "ok", Value: &vLow}},
 	}, "exporter", 0)
@@ -139,7 +140,7 @@ func TestGatewayMongoAssetMonitorAndOverviewExtrasIntegration(t *testing.T) {
 		t.Fatalf("expected 0 open alerts after recovery, got %+v", after)
 	}
 
-	t4 := now.Add(15 * time.Second).UnixMilli()
+	t4 := afterRule.Add(15 * time.Second).UnixMilli()
 	if err := store.insertMongoResourceSnapshot(ctx, monitorResourceSnapshot{
 		Cluster:         "zheyin",
 		Instance:        "admin",

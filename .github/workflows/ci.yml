@@ -72,6 +72,14 @@ jobs:
           GOOS=windows GOARCH=amd64 go build -o "${RUNNER_TEMP}/doops-windows-amd64.exe" ./cli/doops
           rm -f "${RUNNER_TEMP}/doops-darwin-arm64" "${RUNNER_TEMP}/doops-windows-amd64.exe"
 
+      - name: Start single-node TLS MongoDB replica set
+        run: |
+          set -euo pipefail
+          mongo_env="$(bash backend/scripts/start-test-mongodb-rs.sh start)"
+          eval "${mongo_env}"
+          test -n "${DOOPS_GATEWAY_MONGODB_TEST_URI}"
+          echo "DOOPS_GATEWAY_MONGODB_TEST_URI=${DOOPS_GATEWAY_MONGODB_TEST_URI}" >> "${GITHUB_ENV}"
+
       - name: Test dosqlir
         working-directory: backend/dosqlir
         run: go test -timeout 5m ./...
@@ -87,6 +95,10 @@ jobs:
       - name: Test CLI
         working-directory: backend/cli
         run: go test -timeout 20m ./...
+
+      - name: Stop test MongoDB replica set
+        if: always()
+        run: bash backend/scripts/start-test-mongodb-rs.sh stop
 
   web:
     name: Web console checks

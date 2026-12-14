@@ -120,7 +120,8 @@ func secretKeyRotate(args []string) {
 		fmt.Fprint(os.Stderr, secretKeyUsage)
 		os.Exit(2)
 	}
-	if strings.TrimSpace(*dbPath) == "" {
+	backend, _ := server.GatewayStoreBackend()
+	if backend != "mongodb" && strings.TrimSpace(*dbPath) == "" {
 		fmt.Fprint(os.Stderr, "doops-gateway secret-key rotate: -db is required\n\n")
 		fmt.Fprint(os.Stderr, secretKeyUsage)
 		os.Exit(2)
@@ -138,12 +139,12 @@ func secretKeyRotate(args []string) {
 		return
 	}
 
-	store, err := server.OpenGatewayStore(*dbPath)
+	store, err := server.OpenGatewayRuntimeStore(ctx, *dbPath)
 	if err != nil {
 		secretKeyFail(err)
 	}
-	defer store.Close()
-	report, err := store.RotateSecretKey(ctx, server.SecretRotationOptions{})
+	defer store.CloseStore()
+	report, err := server.RotateStoreSecretKey(ctx, store, server.SecretRotationOptions{})
 	if err != nil {
 		secretKeyFail(err)
 	}
@@ -152,8 +153,17 @@ func secretKeyRotate(args []string) {
 	fmt.Println("secret-key marker: rotated")
 }
 
-// previewSecretRotation keeps -dry-run on the SQLite -db path read-only.
+// previewSecretRotation keeps -dry-run on the SQLite -db path read-only and
+// delegates MongoDB dry-runs to the MongoDB runtime store's read-only preview.
 func previewSecretRotation(ctx context.Context, dbPath string) (server.SecretRotationPreview, error) {
+	if backend, err := server.GatewayStoreBackend(); err == nil && backend == "mongodb" {
+		store, err := server.OpenGatewayRuntimeStore(ctx, dbPath)
+		if err != nil {
+			return server.SecretRotationPreview{}, err
+		}
+		defer store.CloseStore()
+		return server.PreviewStoreSecretRotation(ctx, store)
+	}
 	return server.PreviewSecretRotationAtPath(ctx, dbPath)
 }
 

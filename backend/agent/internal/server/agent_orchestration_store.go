@@ -117,7 +117,7 @@ var agentOrchestrationProfileSkills = map[string]map[string]struct{}{
 	"general-ops": {
 		"k8s": {}, "image-build": {}, "docker-runtime": {}, "java-ops": {}, "middleware-ops": {}, "vm-deploy": {},
 		"agent-onboard": {},
-		"nginx-ops": {}, "dosql": {}, "shell": {}, "distill": {},
+		"nginx-ops":     {}, "dosql": {}, "shell": {}, "distill": {},
 	},
 }
 

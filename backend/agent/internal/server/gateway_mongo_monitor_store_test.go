@@ -324,13 +324,14 @@ func TestGatewayMongoMonitorLifecycleIntegration(t *testing.T) {
 	// Verify skill-derived snapshots, seriesPoints bridging, and outbox event emission.
 	woken := false
 	store.webhookWake = func() { woken = true }
+	run2Now := time.Now().UTC()
 	run2 := monitorRunRecord{
 		ID:          "run_zjcm_2",
 		TriggerKind: "manual",
 		TriggeredBy: "usr_admin",
 		Status:      "running",
 		Skills:      []string{"zjcm-mon-skill"},
-		StartedAtMs: now.Add(2 * time.Minute).UnixMilli(),
+		StartedAtMs: run2Now.Add(-2 * time.Second).UnixMilli(),
 	}
 	if err := store.CreateMonitorRun(ctx, run2); err != nil {
 		t.Fatalf("CreateMonitorRun run2: %v", err)
@@ -339,10 +340,10 @@ func TestGatewayMongoMonitorLifecycleIntegration(t *testing.T) {
 	run2.TotalTargets = 1
 	run2.TotalAssets = 1
 	run2.PassedChecks = 1
-	run2.FinishedAtMs = now.Add(2*time.Minute + time.Second).UnixMilli()
+	run2.FinishedAtMs = run2Now.Add(-1 * time.Second).UnixMilli()
 	run2.DurationMs = 1000
 	run2.Summary = "ok"
-	cpu2 := 33.2
+	cpu2 := 1.5
 	written2, err := store.PersistMonitorRunResults(
 		ctx,
 		run2,
@@ -358,18 +359,18 @@ func TestGatewayMongoMonitorLifecycleIntegration(t *testing.T) {
 			StartedAtMs:  run2.StartedAtMs,
 			FinishedAtMs: run2.FinishedAtMs,
 			Checks:       []api.MonitorInspectCheck{{Name: "cpu", Status: "ok"}},
-			ArtifactJSON: json.RawMessage(`{"status":"ok","cpu_usage":33.2,"mem_usage":41.0,"host":{"os":"Linux","kernel":"6.1"}}`),
+			ArtifactJSON: json.RawMessage(`{"status":"ok","cpu_percent":33.2,"memory_percent":41.0,"host":{"os":"Linux","kernel":"6.1"}}`),
 		}},
 		nil,
 		[]monitorSeriesBridgeEntry{{
 			Cluster:  "zheyin",
 			Instance: "zjcm",
 			Point: api.MonitorInspectSeriesPoint{
-				Origin:  "host",
-				Type:    "vm",
+				Origin:  "agent_host",
+				Type:    "machine",
 				AssetID: "zjcm",
-				Metric:  "cpu_usage",
-				Unit:    "%",
+				Metric:  "cpu",
+				Unit:    "cores",
 				AtMs:    run2.FinishedAtMs,
 				Status:  "ok",
 				Value:   &cpu2,

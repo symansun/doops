@@ -704,28 +704,20 @@ func auditPurge(args []string) {
 	if err != nil {
 		log.Fatalf("invalid -before timestamp: %v", err)
 	}
-	store := mustStore(*dbPath)
-	defer store.Close()
-	deleted, err := store.PurgeLocalAuditBefore(cutoff)
+	store := mustRuntimeStore(*dbPath)
+	defer store.CloseStore()
+	deleted, err := server.PurgeLocalAuditStore(store, cutoff)
 	if err != nil {
 		log.Fatal(err)
 	}
 	if *reclaim {
-		if err := store.ReclaimTables(context.Background(), "audit_events", "agent_resource_audit"); err != nil {
+		if err := server.ReclaimStoreTables(context.Background(), store, "audit_events", "agent_resource_audit"); err != nil {
 			log.Fatal(err)
 		}
 		fmt.Printf("deleted=%d before=%s reclaimed=true\n", deleted, cutoff.UTC().Format(time.RFC3339))
 		return
 	}
 	fmt.Printf("deleted=%d before=%s\n", deleted, cutoff.UTC().Format(time.RFC3339))
-}
-
-func mustStore(path string) *server.GatewayStore {
-	store, err := server.OpenGatewayStore(path)
-	if err != nil {
-		log.Fatal(err)
-	}
-	return store
 }
 
 func mustRuntimeStore(path string) server.GatewayRuntimeStore {

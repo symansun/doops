@@ -310,7 +310,11 @@ func TestGatewayMongoImageLedgerBulkIngestIntegration(t *testing.T) {
 	}
 
 	active, err := store.QueryImageLedger(ctx, adminAuth, imageLedgerFilter{Cluster: "zheyin", Instance: "bulk"})
-	if err != nil || len(active.Repositories) != totalRepos-1 || active.Summary.StaleReposTotal != 1 {
-		t.Fatalf("expected %d active & 1 stale, got active=%d summary=%+v err=%v", totalRepos-1, len(active.Repositories), active.Summary, err)
+	if err != nil || len(active.Repositories) != totalRepos-1 {
+		t.Fatalf("expected %d active repos, got active=%d summary=%+v err=%v", totalRepos-1, len(active.Repositories), active.Summary, err)
+	}
+	withStale, err := store.QueryImageLedger(ctx, adminAuth, imageLedgerFilter{Cluster: "zheyin", Instance: "bulk", IncludeStale: true})
+	if err != nil || len(withStale.Repositories) != totalRepos || withStale.Summary.StaleReposTotal != 1 {
+		t.Fatalf("expected %d total & 1 stale, got total=%d summary=%+v err=%v", totalRepos, len(withStale.Repositories), withStale.Summary, err)
 	}
 }

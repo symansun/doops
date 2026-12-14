@@ -21,7 +21,7 @@
 1. **优先级**：同时支持命令行参数（flag）与环境变量的项，**显式命令行参数优先于环境变量，环境变量优先于内置默认值**；显式传入互相冲突的开关组合会直接启动失败（fail-closed）。
 2. **禁止热加载**：Gateway 与 Agent 的环境变量仅在进程启动时读取或按启动快照定型，修改配置后必须重启对应服务才能生效。
 3. **凭据与权限红线**：含密钥、DSN、Token 的环境文件必须设置 `0600` 权限且**绝不提交到 Git 仓库**（`.gitignore` 已默认忽略 `.env` 与 `.env.local`，仅跟踪 `*.env.example` 模板）。
-4. **MySQL 模式下执行宿主机离线命令**：当 Gateway 使用 `DOOPS_GATEWAY_STORE=mysql` 时，在宿主机手工执行 `doops-gateway enroll`、`user`、`token`、`grant`、`audit`、`store` 等子命令前，**必须先加载 `/etc/doops-gateway.env`**（例如 `set -a; source /etc/doops-gateway.env; set +a`），否则命令会按默认行为打开旧的 SQLite 文件而非线上 MySQL 库。
+4. **MongoDB 模式下执行宿主机离线命令**：当 Gateway 使用 `DOOPS_GATEWAY_STORE=mongodb` 时，在宿主机手工执行 `doops-gateway enroll`、`user`、`token`、`grant`、`audit`、`store`、`secret-key` 等子命令前，**必须先加载 `/etc/doops-gateway.env`**（例如 `set -a; source /etc/doops-gateway.env; set +a`），确保命令连接到线上 MongoDB 副本集而非本地默认路径。
 
 ---
 
