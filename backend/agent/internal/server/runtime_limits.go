@@ -78,9 +78,9 @@ func positiveEnvInt(name string, fallback, maxValue int) int {
 	if raw == "" {
 		return fallback
 	}
-	n, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || n <= 0 || n > int64(maxValue) {
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 || n > maxValue {
 		return fallback
 	}
-	return int(n)
+	return n
 }

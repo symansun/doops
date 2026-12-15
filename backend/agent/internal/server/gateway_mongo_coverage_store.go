@@ -98,9 +98,9 @@ func (s *MongoGatewayStore) RunCoverageTransaction(
 
 		id := q.Get("baseline_id")
 		now := time.Now().UTC()
-		scope := q.Get("cluster_id")
+		rawScope := q.Get("cluster_id")
 		if req.ClusterID != nil {
-			scope = *req.ClusterID
+			rawScope = *req.ClusterID
 		}
 
 		access, e := s.currentMongoCoverageAccess(txCtx, auth, active, isAdmin)
@@ -114,16 +114,18 @@ func (s *MongoGatewayStore) RunCoverageTransaction(
 		if access.admin {
 			access.clusters = sources
 		}
-		if scope != "" {
-			if !access.clusterVisible(scope) {
-				return machineInventoryProblem{404, "cluster_not_visible", "集群不存在或当前无权访问"}
-			}
-			// Rebind scope to the canonical server-side cluster key from storage.
+		scope := ""
+		if rawScope != "" {
+			matched := false
 			for _, knownCluster := range access.clusters {
-				if knownCluster == scope {
+				if knownCluster == rawScope {
 					scope = knownCluster
+					matched = true
 					break
 				}
+			}
+			if !matched {
+				return machineInventoryProblem{404, "cluster_not_visible", "集群不存在或当前无权访问"}
 			}
 		}
 		regs, e := s.coverageMongoRegisters(txCtx)
@@ -154,9 +156,10 @@ func (s *MongoGatewayStore) RunCoverageTransaction(
 				return e
 			}
 			lifecycleReceipt = coverageRegisterReceipt(scope, *req.Register)
-			reg := *req.Register
-			reg.Revision++
-			regs[scope] = reg
+			regs, e = s.coverageMongoRegisters(txCtx)
+			if e != nil {
+				return e
+			}
 			id = "live"
 		}
 		if req.Action == "set_machine_active" {

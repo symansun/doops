@@ -183,7 +183,6 @@ func (h *GatewayHub) HandleAssetCoverage(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var audit int64
-	var report coverageReport
 	if r.Method == http.MethodPost || q.Get("format") == "csv" {
 		if h.targetStore == nil {
 			writeStoreUnsupported(w, "asset_coverage_backend_unsupported")
@@ -198,17 +197,10 @@ func (h *GatewayHub) HandleAssetCoverage(w http.ResponseWriter, r *http.Request)
 		}
 		audit, err = h.targetStore.StartAudit(AuditEvent{Session: "asset-coverage", Action: GatewayAction("inventory:coverage:" + action)}.withAuth(auth))
 	}
-	if err == nil {
-		if r.Method == http.MethodPost {
-			report, err = store.RunCoverageTransaction(r, auth, nil, req, audit, parseErr)
-		} else {
-			report, err = store.RunCoverageTransaction(r, auth, q, coverageRequest{}, audit, parseErr)
-		}
-	}
-	if err != nil {
+	writeCoverageErr := func(txErr error) {
 		problem := machineInventoryProblem{503, "coverage_unavailable", "覆盖率服务不可用，请检查数据库迁移和审计"}
 		var known machineInventoryProblem
-		if errors.As(err, &known) {
+		if errors.As(txErr, &known) {
 			problem = known
 		}
 		if audit != 0 && h.targetStore != nil {
@@ -221,24 +213,37 @@ func (h *GatewayHub) HandleAssetCoverage(w http.ResponseWriter, r *http.Request)
 			}
 		}
 		writeDoopsError(w, problem.status, "", doopsErrorResponse{Code: problem.code, Error: problem.code, Message: problem.message})
+	}
+	if err != nil {
+		writeCoverageErr(err)
 		return
 	}
 	if r.Method == http.MethodPost {
-		writeJSONHTTP(w, report)
+		postReport, txErr := store.RunCoverageTransaction(r, auth, nil, req, audit, parseErr)
+		if txErr != nil {
+			writeCoverageErr(txErr)
+			return
+		}
+		writeJSONHTTP(w, postReport)
+		return
+	}
+	getReport, txErr := store.RunCoverageTransaction(r, auth, q, coverageRequest{}, audit, parseErr)
+	if txErr != nil {
+		writeCoverageErr(txErr)
 		return
 	}
 	if q.Get("format") == "csv" {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Disposition", `attachment; filename="asset-coverage.csv"`)
-		_, _ = w.Write(coverageCSV(report))
+		_, _ = w.Write(coverageCSV(getReport))
 		return
 	}
 	if q.Has("summary") {
-		writeJSONHTTP(w, report.coverageSummary)
+		writeJSONHTTP(w, getReport.coverageSummary)
 		return
 	}
-	writeJSONHTTP(w, report)
+	writeJSONHTTP(w, getReport)
 }
 
 // Newest freeze first; assetCoveragePlatformBaselinesSQL documents why the

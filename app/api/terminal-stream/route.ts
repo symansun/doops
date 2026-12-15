@@ -15,6 +15,7 @@ const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const DEFAULT_WAIT_MS = 8_000
 const MIN_WAIT_MS = 500
 const MAX_WAIT_MS = 10_000
+const STREAM_CALL_TIMEOUT_MS = MAX_WAIT_MS + 10_000
 const LEGACY_POLL_DELAY_MS = 250
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -115,7 +116,7 @@ export async function GET(req: Request) {
               cursor,
               wait_ms: waitMs,
             },
-            { signal: abort.signal, timeoutMs: waitMs + 10_000 },
+            { signal: abort.signal, timeoutMs: STREAM_CALL_TIMEOUT_MS },
           )
           if (abort.signal.aborted || closed) break
 
