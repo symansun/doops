@@ -12,7 +12,7 @@
 
 `GET /v1/assets/catalog?kind=database|image|repository` 返回当前可见的 `records`。历史 `kind=website` 目录已彻底收敛至 `systems.websites[]`，请求 `kind=website` 返回 `400 catalog_website_retired`（启动迁移 `migrate-catalog-websites` 幂等迁移历史 `website` 目录记录至对应或新建业务系统并清理旧目录行）。POST 的 `op=create/update/delete` 分别创建、修改、移除台账元数据，更新及移除需传 `id` 与 `revision`。`details` 按类型分别为 `engine,host,port,database`、`registry,repository,version`、`provider,url,default_branch,credential_ref`，动态插件目录字段通过 `attributes` 返回。目录字段仅允许受声明 Schema 或属性键规则约束的非敏感 JSON 值，拒绝内联凭据、敏感字段名、过深嵌套和超大载荷，不接收认证材料。历史平面 `details` JSON 仍可读取，动态字符串属性为兼容旧客户端会同时出现在 `details` 和 `attributes`。未绑定目标只对创建者可见，绑定后按目标授权共享；同一范围内不可重复登记相同资源标识。
 
-`GET /v1/assets/cluster-profiles` 返回可见集群基本资料；POST 接受 `create/update/delete/unlink`。待接入资料确认关联使用集群接口 `action=attach`，要求是创建者、具有对应目标授权且来源尚未纳管，仍执行现场验证。删除已纳管的资料须先解除来源关联。
+`GET /v1/assets/cluster-profiles` 返回可见集群基本资料；`POST /v1/assets/cluster-profiles`（`create/update/delete/unlink`）与 `POST /v1/assets/clusters`（`import/attach`）均要求平台管理员（`is_admin`），非管理员返回 `403 inventory_forbidden`。待接入资料确认关联仍执行现场验证；删除已纳管的资料须先解除来源关联。
 
 其他台账的 `GET` 请求按登录身份返回可见记录。平台管理员维护平台台账。普通用户的机器、集群和 Node 关系按目标授权过滤，关系两端都可见才会展示。去掉目标授权后，后续查询立即采用新的可见范围。写入沿用 Gateway 身份和审计。
 
@@ -923,7 +923,7 @@ Agent 在 `initialize` 响应的 `capabilities.protocols` 中声明：
 
 ### Harbor 与镜像台账自动发现（`GET/POST /v1/assets/images`）
 
-支持基于目标权限隔离的 Harbor / Registry 实例登记、自动发现（`image-registry-discovery` Skill 覆盖 Harbor v2 API、K8s/Containerd/Docker 运行态镜像与定时扫描计划）、项目/仓库/Tag/运行实例反查及受管凭据引用（零明文口令入库）。
+支持基于目标权限隔离的 Harbor / Registry 实例与镜像只读查询（`GET` 按授权目标过滤），以及平台管理员专属的仓库源登记/删除、镜像仓库清理、手动扫描与定时扫描计划管理（`POST` 全部写操作要求平台管理员 `is_admin`，非管理员返回 `403 inventory_forbidden`），凭据引用仅保存受管凭据名（零明文口令入库）。
 
 能力声明格式：
 

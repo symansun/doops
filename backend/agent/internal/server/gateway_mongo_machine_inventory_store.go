@@ -598,28 +598,7 @@ func (s *MongoGatewayStore) PostMachineInventory(ctx context.Context, auth Token
 			return parseErr
 		}
 		if !isAdmin {
-			if req.Action != "update" || req.Machine == nil {
-				return machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "platform administrator required"}
-			}
-			var existingDoc mongoInventoryMachineDoc
-			if getErr := s.Collection("assets").FindOne(txCtx, bson.D{
-				{Key: "kind", Value: "inventory_machine"},
-				{Key: "machine.asset_id", Value: strings.TrimSpace(req.Machine.AssetID)},
-			}).Decode(&existingDoc); getErr != nil {
-				return machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "target grant required to edit machine"}
-			}
-			existingCluster := strings.TrimSpace(existingDoc.Machine.Cluster)
-			existingInstance := strings.TrimSpace(existingDoc.Machine.Instance)
-			allowedExisting, grantErr := s.userHasGrantInContext(txCtx, auth.UserID, existingCluster, existingInstance)
-			if grantErr != nil || !allowedExisting || existingCluster == "" || existingInstance == "" {
-				return machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "target grant required to edit machine"}
-			}
-			nextCluster := strings.TrimSpace(req.Machine.Cluster)
-			nextInstance := strings.TrimSpace(req.Machine.Instance)
-			allowedNext, grantErr := s.userHasGrantInContext(txCtx, auth.UserID, nextCluster, nextInstance)
-			if grantErr != nil || !allowedNext || nextCluster == "" || nextInstance == "" {
-				return machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "cannot reassign machine outside granted targets"}
-			}
+			return machineInventoryProblem{http.StatusForbidden, "inventory_forbidden", "platform administrator required"}
 		}
 
 		finish := AuditFinish{Status: "success"}

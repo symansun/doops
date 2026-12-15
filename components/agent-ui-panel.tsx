@@ -50,7 +50,7 @@ import {
   DropdownMenuTrigger,
   StatusBanner,
 } from "./ui"
-import { fetchAgentSessions, fetchAudit, type AuditEvent, type Session, type Target } from "@/lib/client"
+import { fetchAgentSessions, fetchAudit, sessionIsAdmin, type AuditEvent, type Session, type Target } from "@/lib/client"
 import { AgentExecBar } from "./agent-exec-bar"
 import { AgentTaskDispatchDialog } from "./agent-task-dispatch-dialog"
 import { ServicePreviewDialog } from "./service-preview-dialog"
@@ -708,7 +708,7 @@ export function AgentUiPanel({
               <span className={splitMode ? "sr-only" : "hidden sm:inline"}>沉淀复盘</span>
             </Button>
           )}
-          {!session.demo && (
+          {!session.demo && sessionIsAdmin(session) && (
             <Button
               aria-label="资产处置"
               variant="ghost"

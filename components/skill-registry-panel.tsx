@@ -1339,13 +1339,17 @@ export function SkillRegistryPanel({
                           <span>
                             归属：{sk.owner_name || sk.owner_id} · 附属 {sk.file_count} 文件
                           </span>
-                          <span>
-                            执行 {sk.run_count} 次
-                          </span>
+                          {(isAdmin || sk.scope !== "system") && (
+                            <span>
+                              执行 {sk.run_count} 次
+                            </span>
+                          )}
                         </div>
-                        <div className="font-mono text-2xs text-muted-foreground">
-                          最近执行：{fmtStamp(sk.last_run_at_ms)}
-                        </div>
+                        {(isAdmin || sk.scope !== "system") && (
+                          <div className="font-mono text-2xs text-muted-foreground">
+                            最近执行：{fmtStamp(sk.last_run_at_ms)}
+                          </div>
+                        )}
                         <Inline gap={2} className="flex-wrap pt-0.5">
                           <Button
                             size="sm"

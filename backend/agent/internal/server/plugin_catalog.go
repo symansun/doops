@@ -571,13 +571,17 @@ func buildPluginStateResponse(
 		sort.Strings(stale)
 	}
 
+	updatedBy := cfg.UpdatedBy
+	if !isAdmin {
+		updatedBy = ""
+	}
 	return PluginStateResponse{
 		Supported:      true,
 		Configured:     cfg.Configured,
 		ScenarioID:     scenarioID,
 		Revision:       cfg.Revision,
 		Customized:     activeOverrideCount > 0,
-		UpdatedBy:      cfg.UpdatedBy,
+		UpdatedBy:      updatedBy,
 		UpdatedAtMs:    cfg.UpdatedAtMs,
 		Scenarios:      catalog.Scenarios,
 		Plugins:        plugins,

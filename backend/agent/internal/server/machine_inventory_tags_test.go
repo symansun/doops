@@ -60,17 +60,18 @@ func TestMachineInventoryTagLifecycleAndVisibility(t *testing.T) {
 	if !slices.Equal(f.save(t, "update", m, 1, 200).Tags, saved.Tags) {
 		t.Fatal("an older client erased labels")
 	}
-	// Granted non-admin can update their own target-bound machine.
+	// Platform CMDB machine mutations are strictly admin-only: even a granted
+	// non-admin cannot update a machine record bound to their granted target.
 	mUserEdit := m
 	mUserEdit.Name = "user-edited"
-	f.request(t, f.user, "POST", "", map[string]any{"action": "update", "machine": mUserEdit, "expected_revision": 2}, 200)
+	f.request(t, f.user, "POST", "", map[string]any{"action": "update", "machine": mUserEdit, "expected_revision": 2}, 403)
 	m.Tags = []string{"bad/format"}
-	f.save(t, "update", m, 3, 400)
+	f.save(t, "update", m, 2, 400)
 	f.request(t, f.user, "GET", "?tag=", nil, 400)
 	m.Tags = []string{}
-	f.save(t, "update", m, 2, 409)
+	f.save(t, "update", m, 1, 409)
 	check(f.user, "?tag=qa", "visible")
-	f.save(t, "update", m, 3, 200)
+	f.save(t, "update", m, 2, 200)
 	check(f.user, "?tag=qa")
 	check(f.user, "", "visible")
 	// Admin can delete a machine cleanly.

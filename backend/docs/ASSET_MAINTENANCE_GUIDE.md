@@ -6,8 +6,8 @@
 
 - **控制面与执行面解耦**：维护 DoOps 自身台账与监控一律使用操作员的 Gateway 登录态（`doops login` 共享登录或 Web 控制台当前登录态），**不消费 `-session`**，**严禁将用户 Gateway Token 下发到被管目标 Agent 容器或主机**。
 - **权限沿用既有口径**：不引入额外按钮级 RBAC——
-  - `/v1/assets/systems`（业务系统与网站入口）、`/v1/assets/machines`（机器写操作）、`/v1/monitor/schedules`（定时巡检写操作）、`/v1/assets/monitor`（告警规则写操作）要求平台管理员（`is_admin`）。
-  - `/v1/assets/catalog`（`database` / `image` / `repository` / `plugin:<slug>:<key>`）与 `/v1/monitor/runs`（查看/触发巡检复检）对拥有该目标授权的用户及管理员开放。
+  - `/v1/assets/systems`（业务系统与网站入口）、`/v1/assets/machines`（机器台账全部写操作）、`/v1/assets/cluster-profiles` 与 `/v1/assets/clusters`（集群档案与纳管写操作）、`/v1/assets/images`（镜像仓库源、扫描与计划写操作）、`/v1/monitor/schedules`（定时巡检写操作）、`/v1/assets/monitor`（告警规则写操作）要求平台管理员（`is_admin`）。
+  - `/v1/assets/catalog`（`database` / `image` / `repository` / `plugin:<slug>:<key>`）对拥有该目标授权的用户及管理员开放查询与新增，非管理员仅可修改或删除本人创建的条目；`/v1/monitor/runs`（查看/触发巡检复检）与 `/v1/monitor/alert-governance`（目标级静默与认领）严格按目标授权隔离。
 - **网站资产唯一事实源**：独立目录 `catalog kind=website` 已退役，所有 HTTP/HTTPS 探活站点统一维护在 **业务系统（`/v1/assets/systems` → `websites[]`）** 中；`inspect-app-web` 与 `attack-surface-scan` 的 `DOOPS_INSPECT_URLS` 及目标工作区 `target.json` 均由此派生。
 - **高危红线**：凭据明文写入/读取、用户密码与管理员角色变更、Agent 注册令牌签发不属于本指南范围，不通过快捷资产删除或 AI 提案改写。
 

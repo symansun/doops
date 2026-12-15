@@ -559,6 +559,10 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 				writeSkillHTTPError(w, 503, "skill_store_unavailable", "无法读取 Skill 详情")
 				return
 			}
+			if !h.skillsStore.UserIsPlatformAdmin(auth.UserID) && rec.Scope == "system" {
+				rec.RunCount = 0
+				rec.LastRunAtMs = 0
+			}
 			writeJSONHTTP(w, map[string]any{"skill": rec})
 			return
 		}
@@ -568,6 +572,14 @@ func (h *GatewayHub) HandlePlatformSkills(w http.ResponseWriter, r *http.Request
 		if err != nil {
 			writeSkillHTTPError(w, 503, "skill_store_unavailable", "无法读取 Skill 列表")
 			return
+		}
+		if !h.skillsStore.UserIsPlatformAdmin(auth.UserID) {
+			for i := range items {
+				if items[i].Scope == "system" {
+					items[i].RunCount = 0
+					items[i].LastRunAtMs = 0
+				}
+			}
 		}
 		resp := map[string]any{"skills": items}
 		if rawTarget := strings.TrimSpace(q.Get("target")); rawTarget != "" {

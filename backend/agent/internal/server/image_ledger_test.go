@@ -210,17 +210,24 @@ func TestImageLedgerStoreIngestQueryDetailAndStale(t *testing.T) {
 func TestImageLedgerHTTPCRUDAuthAndCredentialBoundary(t *testing.T) {
 	f := monitorEngineFixture(t)
 	opTok := f.user(t, "op-limited", ScopeGrant{Cluster: "unrelated", Instance: "node-1"})
+	grantedOpTok := f.user(t, "op-granted", ScopeGrant{Cluster: "demo-cluster", Instance: "node-239"})
 
-	// Non-admin without grant on demo-cluster/node-239 gets 403 on upsert_registry and scan.
-	f.http(t, opTok, http.MethodPost, "/v1/assets/images",
-		`{"action":"upsert_registry","cluster":"demo-cluster","instance":"node-239","registry":"registry.example.com","endpoint_url":"http://harbor-core.harbor-system.svc"}`,
-		http.StatusForbidden)
-	f.http(t, opTok, http.MethodPost, "/v1/assets/images",
-		`{"action":"scan","cluster":"demo-cluster","instance":"node-239"}`,
-		http.StatusForbidden)
-	f.http(t, opTok, http.MethodPost, "/v1/assets/images",
-		`{"action":"upsert_schedule","schedule_name":"s1","interval_seconds":3600}`,
-		http.StatusForbidden)
+	// Non-admin without grant AND non-admin even WITH grant on demo-cluster/node-239
+	// must both receive 403 on all image-ledger write actions (registry CRUD, scan, schedules).
+	for _, tok := range []CreatedToken{opTok, grantedOpTok} {
+		f.http(t, tok, http.MethodPost, "/v1/assets/images",
+			`{"action":"upsert_registry","cluster":"demo-cluster","instance":"node-239","registry":"registry.example.com","endpoint_url":"http://harbor-core.harbor-system.svc"}`,
+			http.StatusForbidden)
+		f.http(t, tok, http.MethodPost, "/v1/assets/images",
+			`{"action":"scan","cluster":"demo-cluster","instance":"node-239"}`,
+			http.StatusForbidden)
+		f.http(t, tok, http.MethodPost, "/v1/assets/images",
+			`{"action":"scan"}`,
+			http.StatusForbidden)
+		f.http(t, tok, http.MethodPost, "/v1/assets/images",
+			`{"action":"upsert_schedule","schedule_name":"s1","interval_seconds":3600}`,
+			http.StatusForbidden)
+	}
 
 	// Admin cannot save inline credentials in endpoint_url or credential_name.
 	f.http(t, f.admin, http.MethodPost, "/v1/assets/images",
@@ -277,6 +284,14 @@ func TestImageLedgerHTTPCRUDAuthAndCredentialBoundary(t *testing.T) {
 	if !strings.Contains(env["DOOPS_IMAGE_REGISTRY_SOURCES"], "198.51.100.10") {
 		t.Fatalf("expected DOOPS_IMAGE_REGISTRY_SOURCES to contain 198.51.100.10, got %+v", env)
 	}
+
+	// Granted non-admin still cannot delete registries, repositories, or schedules.
+	f.http(t, grantedOpTok, http.MethodPost, "/v1/assets/images",
+		`{"action":"delete_schedule","schedule_id":"`+schedResp.Schedule.ID+`"}`, http.StatusForbidden)
+	f.http(t, grantedOpTok, http.MethodPost, "/v1/assets/images",
+		`{"action":"delete_registry","id":"`+regResp.ID+`","delete_repositories":true}`, http.StatusForbidden)
+	f.http(t, grantedOpTok, http.MethodPost, "/v1/assets/images",
+		`{"action":"delete_repository","repo_id":"repo_any"}`, http.StatusForbidden)
 
 	f.http(t, f.admin, http.MethodPost, "/v1/assets/images",
 		`{"action":"delete_schedule","schedule_id":"`+schedResp.Schedule.ID+`"}`, http.StatusOK)

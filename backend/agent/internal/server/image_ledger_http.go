@@ -92,6 +92,10 @@ func (h *GatewayHub) HandleImageLedger(w http.ResponseWriter, r *http.Request) {
 		writeJSONHTTP(w, resp)
 
 	case http.MethodPost:
+		if !h.imageLedgerStore.UserIsPlatformAdmin(auth.UserID) {
+			catalogHTTP(w, nil, assetIssue(403, "inventory_forbidden"))
+			return
+		}
 		var req imageLedgerMutationRequest
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024))
 		dec.DisallowUnknownFields()

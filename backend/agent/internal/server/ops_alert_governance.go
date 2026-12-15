@@ -36,10 +36,48 @@ type alertSilenceRecord struct {
 
 type alertAckRecord struct {
 	AlertKey    string `json:"alert_key"`
+	Cluster     string `json:"cluster,omitempty"`
+	Instance    string `json:"instance,omitempty"`
 	Note        string `json:"note,omitempty"`
 	AckedBy     string `json:"acked_by"`
 	AckedAtMs   int64  `json:"acked_at_ms"`
 	ExpiresAtMs int64  `json:"expires_at_ms"`
+}
+
+func alertAckStorageKey(alertKey, cluster, instance string) string {
+	key := strings.TrimSpace(alertKey)
+	c := strings.TrimSpace(cluster)
+	inst := strings.TrimSpace(instance)
+	if c == "" || inst == "" {
+		return key
+	}
+	if kc, ki, ok := parseAlertKeyTarget(key); ok && kc == c && ki == inst {
+		return key
+	}
+	return key + "@" + c + "/" + inst
+}
+
+func parseAlertKeyTarget(alertKey string) (cluster, instance string, ok bool) {
+	key := strings.TrimSpace(alertKey)
+	var rest string
+	switch {
+	case strings.HasPrefix(key, "threshold:"):
+		rest = strings.TrimPrefix(key, "threshold:")
+		if idx := strings.IndexByte(rest, ':'); idx >= 0 {
+			rest = rest[:idx]
+		}
+	case strings.HasPrefix(key, "resource:"):
+		rest = strings.TrimPrefix(key, "resource:")
+	case strings.HasPrefix(key, "offline:"):
+		rest = strings.TrimPrefix(key, "offline:")
+	default:
+		return "", "", false
+	}
+	c, inst, found := strings.Cut(rest, "/")
+	if !found || !monitorID(c) || !monitorID(inst) {
+		return "", "", false
+	}
+	return c, inst, true
 }
 
 type alertSilenceMatch struct {
@@ -111,7 +149,7 @@ func (s *opsAlertGovernanceStore) loadLocked() {
 	}
 	for _, item := range snap.Acks {
 		if item.AlertKey != "" {
-			s.acks[item.AlertKey] = item
+			s.acks[alertAckStorageKey(item.AlertKey, item.Cluster, item.Instance)] = item
 		}
 	}
 }
@@ -238,10 +276,11 @@ func (s *opsAlertGovernanceStore) AckAlert(rec alertAckRecord, nowMs int64) (ale
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pruneLocked(nowMs)
-	if _, exists := s.acks[rec.AlertKey]; !exists && len(s.acks) >= opsAlertGovernanceMaxItems {
+	storeKey := alertAckStorageKey(rec.AlertKey, rec.Cluster, rec.Instance)
+	if _, exists := s.acks[storeKey]; !exists && len(s.acks) >= opsAlertGovernanceMaxItems {
 		return alertAckRecord{}, fmt.Errorf("认领记录数量已达上限（%d）", opsAlertGovernanceMaxItems)
 	}
-	s.acks[rec.AlertKey] = rec
+	s.acks[storeKey] = rec
 	if err := s.persistLocked(nowMs); err != nil {
 		return alertAckRecord{}, err
 	}
@@ -249,14 +288,26 @@ func (s *opsAlertGovernanceStore) AckAlert(rec alertAckRecord, nowMs int64) (ale
 }
 
 func (s *opsAlertGovernanceStore) UnackAlert(alertKey string, nowMs int64) (bool, error) {
+	return s.UnackAlertScoped(alertKey, "", "", nowMs)
+}
+
+func (s *opsAlertGovernanceStore) UnackAlertScoped(alertKey, cluster, instance string, nowMs int64) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pruneLocked(nowMs)
-	if _, ok := s.acks[alertKey]; !ok {
-		return false, nil
+	storeKey := alertAckStorageKey(alertKey, cluster, instance)
+	if _, ok := s.acks[storeKey]; ok {
+		delete(s.acks, storeKey)
+		return true, s.persistLocked(nowMs)
 	}
-	delete(s.acks, alertKey)
-	return true, s.persistLocked(nowMs)
+	// If an admin clears by bare alert_key without target scope, fall back to exact key match.
+	if cluster == "" && instance == "" {
+		if _, ok := s.acks[alertKey]; ok {
+			delete(s.acks, alertKey)
+			return true, s.persistLocked(nowMs)
+		}
+	}
+	return false, nil
 }
 
 type opsAlertGovernanceHandler struct {
@@ -272,18 +323,26 @@ func newOpsAlertGovernanceHandler(h *GatewayHub) *opsAlertGovernanceHandler {
 }
 
 type opsAlertGovernanceRequest struct {
-	Action        string `json:"action"`
-	ID            string `json:"id,omitempty"`
-	Cluster       string `json:"cluster,omitempty"`
-	Instance      string `json:"instance,omitempty"`
-	ScheduleID    string `json:"schedule_id,omitempty"`
-	AssetID       string `json:"asset_id,omitempty"`
-	Reason        string `json:"reason,omitempty"`
-	FreezeChanges bool   `json:"freeze_changes,omitempty"`
-	DurationMins  int64  `json:"duration_minutes,omitempty"`
-	EndsAtMs      int64  `json:"ends_at_ms,omitempty"`
-	AlertKey      string `json:"alert_key,omitempty"`
-	Note          string `json:"note,omitempty"`
+	Action           string `json:"action"`
+	ID               string `json:"id,omitempty"`
+	Cluster          string `json:"cluster,omitempty"`
+	Instance         string `json:"instance,omitempty"`
+	ScheduleID       string `json:"schedule_id,omitempty"`
+	AssetID          string `json:"asset_id,omitempty"`
+	Reason           string `json:"reason,omitempty"`
+	FreezeChanges    bool   `json:"freeze_changes,omitempty"`
+	DurationMins     int64  `json:"duration_minutes,omitempty"`
+	DurationMinsAlt  int64  `json:"duration_mins,omitempty"`
+	EndsAtMs         int64  `json:"ends_at_ms,omitempty"`
+	AlertKey         string `json:"alert_key,omitempty"`
+	Note             string `json:"note,omitempty"`
+}
+
+func (r opsAlertGovernanceRequest) effectiveDurationMins() int64 {
+	if r.DurationMins > 0 {
+		return r.DurationMins
+	}
+	return r.DurationMinsAlt
 }
 
 func (h *opsAlertGovernanceHandler) Handle(w http.ResponseWriter, r *http.Request) {
@@ -308,6 +367,12 @@ func (h *opsAlertGovernanceHandler) Handle(w http.ResponseWriter, r *http.Reques
 		}
 		return rec.Cluster != "" && rec.Instance != "" && h.hub.monitorStore.UserCanUseTarget(auth.UserID, rec.Cluster, rec.Instance)
 	}
+	canAccessAck := func(rec alertAckRecord) bool {
+		if isAdmin {
+			return true
+		}
+		return rec.Cluster != "" && rec.Instance != "" && h.hub.monitorStore.UserCanUseTarget(auth.UserID, rec.Cluster, rec.Instance)
+	}
 	filterSnapshot := func(raw opsAlertGovernanceSnapshot) opsAlertGovernanceSnapshot {
 		if isAdmin {
 			return raw
@@ -320,7 +385,7 @@ func (h *opsAlertGovernanceHandler) Handle(w http.ResponseWriter, r *http.Reques
 		}
 		filteredAcks := make([]alertAckRecord, 0, len(raw.Acks))
 		for _, a := range raw.Acks {
-			if a.AckedBy == actor || a.AckedBy == auth.UserID {
+			if canAccessAck(a) {
 				filteredAcks = append(filteredAcks, a)
 			}
 		}
@@ -354,8 +419,8 @@ func (h *opsAlertGovernanceHandler) Handle(w http.ResponseWriter, r *http.Reques
 				reason = reason[:240]
 			}
 			endsAt := req.EndsAtMs
-			if endsAt <= 0 && req.DurationMins > 0 {
-				endsAt = nowMs + req.DurationMins*60*1000
+			if endsAt <= 0 && req.effectiveDurationMins() > 0 {
+				endsAt = nowMs + req.effectiveDurationMins()*60*1000
 			}
 			if endsAt <= nowMs || endsAt-nowMs > opsAlertSilenceMaxDuration.Milliseconds() {
 				writeMonitorHTTPError(w, http.StatusBadRequest, "invalid_duration", "维护窗口时长必须在 1 分钟至 30 天之间")
@@ -412,21 +477,64 @@ func (h *opsAlertGovernanceHandler) Handle(w http.ResponseWriter, r *http.Reques
 			writeJSONHTTP(w, map[string]any{"deleted": deleted, "snapshot": filterSnapshot(h.store.Snapshot(nowMs))})
 			return
 		case "ack_alert":
-			if !isAdmin {
-				grants, gErr := h.hub.adminStore.ListGrants(auth.UserID)
-				if gErr != nil || len(grants) == 0 {
-					writeMonitorHTTPError(w, http.StatusForbidden, "alert_governance_forbidden", "当前账号没有已授权的 Agent 目标，无权确认告警")
-					return
-				}
-			}
 			key := strings.TrimSpace(req.AlertKey)
 			if key == "" || len(key) > 256 {
 				writeMonitorHTTPError(w, http.StatusBadRequest, "invalid_alert_key", "缺少有效的告警标识 alert_key")
 				return
 			}
+			cluster := strings.TrimSpace(req.Cluster)
+			instance := strings.TrimSpace(req.Instance)
+			if kc, ki, hasKeyTarget := parseAlertKeyTarget(key); hasKeyTarget {
+				if cluster == "" && instance == "" {
+					cluster, instance = kc, ki
+				} else if cluster != kc || instance != ki {
+					writeMonitorHTTPError(w, http.StatusForbidden, "alert_governance_forbidden", "告警标识与指定目标不一致，已拒绝跨目标认领")
+					return
+				}
+			}
+			if !isAdmin {
+				if !monitorID(cluster) || !monitorID(instance) || !h.hub.monitorStore.UserCanUseTarget(auth.UserID, cluster, instance) {
+					writeMonitorHTTPError(w, http.StatusForbidden, "alert_governance_forbidden", "非平台管理员认领告警必须指定已授权的具体目标（cluster/instance）")
+					return
+				}
+				if strings.HasPrefix(key, "run:") {
+					runID := strings.TrimSpace(strings.TrimPrefix(key, "run:"))
+					if runID == "" {
+						writeMonitorHTTPError(w, http.StatusBadRequest, "invalid_alert_key", "巡检运行告警标识无效")
+						return
+					}
+					_, runItems, runErr := h.hub.monitorStore.GetMonitorRunDetail(r.Context(), auth, runID)
+					if runErr != nil {
+						writeMonitorHTTPError(w, http.StatusForbidden, "alert_governance_forbidden", "当前账号无权认领该巡检记录告警")
+						return
+					}
+					matchedTarget := false
+					for _, it := range runItems {
+						if it.Cluster == cluster && it.Instance == instance {
+							matchedTarget = true
+							break
+						}
+					}
+					if !matchedTarget {
+						writeMonitorHTTPError(w, http.StatusForbidden, "alert_governance_forbidden", "该巡检记录不包含指定授权目标，已拒绝跨目标认领")
+						return
+					}
+				}
+				// Prevent non-admins from overwriting an existing active ack created by another user or platform admin.
+				targetStoreKey := alertAckStorageKey(key, cluster, instance)
+				snap := h.store.Snapshot(nowMs)
+				for _, existing := range snap.Acks {
+					if alertAckStorageKey(existing.AlertKey, existing.Cluster, existing.Instance) == targetStoreKey {
+						if existing.AckedBy != actor && existing.AckedBy != auth.UserID {
+							writeMonitorHTTPError(w, http.StatusForbidden, "alert_governance_forbidden", "该告警已被其他成员认领，仅平台管理员或原认领人可更新")
+							return
+						}
+					}
+				}
+			}
 			ttlMs := opsAlertAckDefaultTTL.Milliseconds()
-			if req.DurationMins > 0 && req.DurationMins <= 7*24*60 {
-				ttlMs = req.DurationMins * 60 * 1000
+			if dur := req.effectiveDurationMins(); dur > 0 && dur <= 7*24*60 {
+				ttlMs = dur * 60 * 1000
 			}
 			note := strings.TrimSpace(req.Note)
 			if len(note) > 240 {
@@ -434,6 +542,8 @@ func (h *opsAlertGovernanceHandler) Handle(w http.ResponseWriter, r *http.Reques
 			}
 			saved, saveErr := h.store.AckAlert(alertAckRecord{
 				AlertKey:    key,
+				Cluster:     cluster,
+				Instance:    instance,
 				Note:        sanitizeSecretText(note),
 				AckedBy:     actor,
 				AckedAtMs:   nowMs,
@@ -451,11 +561,23 @@ func (h *opsAlertGovernanceHandler) Handle(w http.ResponseWriter, r *http.Reques
 				writeMonitorHTTPError(w, http.StatusBadRequest, "invalid_alert_key", "缺少告警标识 alert_key")
 				return
 			}
+			cluster := strings.TrimSpace(req.Cluster)
+			instance := strings.TrimSpace(req.Instance)
+			if kc, ki, hasKeyTarget := parseAlertKeyTarget(key); hasKeyTarget && cluster == "" && instance == "" {
+				cluster, instance = kc, ki
+			}
 			if !isAdmin {
 				snap := h.store.Snapshot(nowMs)
 				allowed := false
 				for _, a := range snap.Acks {
-					if a.AlertKey == key && (a.AckedBy == actor || a.AckedBy == auth.UserID) {
+					if a.AlertKey != key {
+						continue
+					}
+					if (cluster != "" && a.Cluster != cluster) || (instance != "" && a.Instance != instance) {
+						continue
+					}
+					if canAccessAck(a) && (a.AckedBy == actor || a.AckedBy == auth.UserID) {
+						cluster, instance = a.Cluster, a.Instance
 						allowed = true
 						break
 					}
@@ -465,7 +587,7 @@ func (h *opsAlertGovernanceHandler) Handle(w http.ResponseWriter, r *http.Reques
 					return
 				}
 			}
-			deleted, delErr := h.store.UnackAlert(key, nowMs)
+			deleted, delErr := h.store.UnackAlertScoped(key, cluster, instance, nowMs)
 			if delErr != nil {
 				writeMonitorHTTPError(w, http.StatusInternalServerError, "unack_failed", delErr.Error())
 				return

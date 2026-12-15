@@ -172,6 +172,10 @@ func (s *MongoGatewayStore) LoadPlatformMonitorData(ctx context.Context, query p
 		if parsed, pErr := parseTime(ev.OccurredAt); pErr == nil {
 			occurred = formatOptionalTime(parsed)
 		}
+		remoteAddr := ev.Remote
+		if !query.IsAdmin {
+			remoteAddr = ""
+		}
 		data.ConnectionEvents = append(data.ConnectionEvents, platformConnectionEventItem{
 			ID:            id,
 			Cluster:       ev.Cluster,
@@ -180,7 +184,7 @@ func (s *MongoGatewayStore) LoadPlatformMonitorData(ctx context.Context, query p
 			Generation:    ev.Generation,
 			Event:         ev.Event,
 			ReleaseCommit: ev.ReleaseCommit,
-			Remote:        ev.Remote,
+			Remote:        remoteAddr,
 			Enrolled:      ev.Enrolled,
 			OccurredAt:    occurred,
 		})

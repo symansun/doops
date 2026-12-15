@@ -96,7 +96,7 @@ func (s *MongoGatewayStore) authorizeMongoInventory(ctx context.Context, auth To
 	if err != nil {
 		return err
 	}
-	if !active || (req.Action == "import" && !isAdmin) {
+	if !active || ((req.Action == "import" || req.Action == "attach") && !isAdmin) {
 		return inventoryFailure{403, "inventory_forbidden"}
 	}
 	allowed := isAdmin
@@ -586,6 +586,13 @@ func (s *MongoGatewayStore) MutateClusterProfile(
 	}
 
 	err = s.WithTransaction(ctx, func(txCtx context.Context) error {
+		active, isAdmin, _, e := s.resolveMongoInventoryActor(txCtx, auth)
+		if e != nil {
+			return e
+		}
+		if !active || !isAdmin {
+			return assetIssue(403, "inventory_forbidden")
+		}
 		assets := s.Collection("assets")
 		nowText := formatTime(time.Now().UTC())
 		if op == "create" {
@@ -612,10 +619,6 @@ func (s *MongoGatewayStore) MutateClusterProfile(
 			return nil
 		}
 
-		active, isAdmin, _, e := s.resolveMongoInventoryActor(txCtx, auth)
-		if e != nil {
-			return e
-		}
 		srcCursor, e := assets.Find(txCtx, bson.D{
 			{Key: "kind", Value: "cluster_inventory_source"},
 			{Key: "source.asset_id", Value: profile.ID},

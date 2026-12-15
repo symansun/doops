@@ -169,6 +169,9 @@ func (s *MongoGatewayStore) MutateCatalogRow(
 		if e != nil {
 			return e
 		}
+		if !active {
+			return assetIssue(403, "inventory_forbidden")
+		}
 		assets := s.Collection("assets")
 		if op != "create" {
 			var doc mongoResourceCatalogDoc
@@ -190,6 +193,9 @@ func (s *MongoGatewayStore) MutateCatalogRow(
 			}
 			if !visible {
 				return assetIssue(409, "record_conflict")
+			}
+			if !isAdmin && doc.Catalog.CreatedBy != auth.UserID {
+				return assetIssue(403, "inventory_forbidden")
 			}
 			if op == "delete" {
 				_, e = assets.DeleteOne(txCtx, bson.D{

@@ -253,13 +253,7 @@ func (s *MongoGatewayStore) verifyImageTargetAuth(ctx context.Context, auth Toke
 	if err != nil {
 		return err
 	}
-	if !active {
-		return assetIssue(403, "inventory_forbidden")
-	}
-	if isAdmin {
-		return nil
-	}
-	if !s.UserCanUseTarget(auth.UserID, cluster, instance) {
+	if !active || !isAdmin {
 		return assetIssue(403, "inventory_forbidden")
 	}
 	return nil

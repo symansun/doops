@@ -92,18 +92,47 @@ func TestCatalogBusinessWorkflows(t *testing.T) {
 	entry["op"] = "delete"
 	call(f.user, "catalog", entry, 200)
 	pr := map[string]any{"op": "create", "name": "QA cluster", "environment": "QA", "contact": "tests"}
-	pid := idOf(call(f.user, "cluster-profiles", pr, 200))
-	if strings.Contains(call(f.admin, "cluster-profiles", nil, 200), pid) {
-		t.Fatal("pending cluster must stay private")
+	call(f.user, "cluster-profiles", pr, 403)
+	pid := idOf(call(f.admin, "cluster-profiles", pr, 200))
+	if strings.Contains(call(f.user, "cluster-profiles", nil, 200), pid) {
+		t.Fatal("pending cluster must stay hidden from non-admin")
 	}
 	pr["id"] = pid
 	pr["revision"] = 1
 	pr["op"] = "update"
-	call(f.admin, "cluster-profiles", pr, 409)
-	call(f.user, "cluster-profiles", pr, 200)
+	call(f.user, "cluster-profiles", pr, 403)
+	call(f.admin, "cluster-profiles", pr, 200)
 	pr["revision"] = 2
 	pr["op"] = "delete"
-	call(f.user, "cluster-profiles", pr, 200)
+	call(f.user, "cluster-profiles", pr, 403)
+	call(f.admin, "cluster-profiles", pr, 200)
+
+	// Cross-creator ownership boundary on target-bound catalog rows:
+	// Non-admin granted a target can read admin-created rows on that target,
+	// can create/edit/delete their own rows, and cannot modify/delete admin's rows.
+	if err := f.store.MarkAgentOnline(AgentStatus{Cluster: "ops", Instance: "shared"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.GrantUser(f.userID, ScopeGrant{Cluster: "ops", Instance: "shared"}); err != nil {
+		t.Fatal(err)
+	}
+	adminDB := map[string]any{
+		"kind": "database", "op": "create", "name": "admin-shared-db",
+		"cluster": "ops", "instance": "shared",
+		"details": map[string]string{"engine": "PostgreSQL", "host": "shared.db.test", "port": "5432", "database": "shared"},
+	}
+	adminDBID := idOf(call(f.admin, "catalog", adminDB, 200))
+	if !strings.Contains(call(f.user, "catalog?kind=database", nil, 200), adminDBID) {
+		t.Fatal("granted non-admin should be able to view target-bound catalog row")
+	}
+	adminDB["id"] = adminDBID
+	adminDB["revision"] = 1
+	adminDB["op"] = "update"
+	adminDB["name"] = "hijacked"
+	call(f.user, "catalog", adminDB, 403)
+	adminDB["op"] = "delete"
+	call(f.user, "catalog", adminDB, 403)
+	call(f.admin, "catalog", adminDB, 200)
 	for _, r := range []catalogRow{
 		{Kind: "website", Details: map[string]string{"scheme": "https", "domain": "example.test", "path": "/?token=synthetic"}},
 		{Kind: "image", Details: map[string]string{"registry": "u:p@host", "repository": "a/b", "version": "main"}},

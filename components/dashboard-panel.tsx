@@ -523,8 +523,10 @@ export function DashboardPanel({
             tone={metrics.activeOps > 0 ? "warning" : "muted"}
             hint={
               metrics.queuedOps > 0
-                ? `排队 ${metrics.queuedOps} · 定时 ${monitorSummary?.active_schedules ?? 0}`
-                : automationEnabled && monitorSummary
+                ? isAdmin
+                  ? `排队 ${metrics.queuedOps} · 定时 ${monitorSummary?.active_schedules ?? 0}`
+                  : `排队 ${metrics.queuedOps} · 活跃会话 ${metrics.activeSessions}`
+                : isAdmin && automationEnabled && monitorSummary
                   ? `定时任务 ${monitorSummary.active_schedules} · 近期操作 ${auditLoading || auditDenied || auditError ? "—" : recentRuns}`
                   : `活跃会话 ${metrics.activeSessions} · 近期操作 ${auditLoading || auditDenied || auditError ? "—" : recentRuns}`
             }
@@ -816,13 +818,17 @@ function AttentionSection({
     return () => ctrl.abort()
   }, [session])
 
-  async function handleToggleAck(item: DashboardAttentionItem, acked: boolean) {
+  async function handleToggleAck(
+    item: DashboardAttentionItem,
+    acked: boolean,
+    scope?: { cluster?: string; instance?: string },
+  ) {
     setGovBusyKey(`ack:${item.id}`)
     setGovError("")
     try {
       const snap = acked
-        ? await unacknowledgeAlert(session, item.id)
-        : await acknowledgeAlert(session, item.id, `${item.title} 已认领排查`)
+        ? await unacknowledgeAlert(session, item.id, scope)
+        : await acknowledgeAlert(session, item.id, `${item.title} 已认领排查`, 1440, scope)
       setGovernance(snap)
     } catch (err) {
       setGovError(err instanceof Error ? err.message : "更新认领状态失败")
@@ -992,8 +998,15 @@ function AttentionSection({
       <div className="divide-y divide-border/50">
         {displayed.map((item) => {
           const runSummary = item.kind === "failed_run" && item.runId ? runAnomalies[item.runId] : undefined
-          const ack = governance ? findAlertAck(governance.acks, item.id) : undefined
-          const targetScope = parseTargetKeyScope(item.targetKey)
+          const inferredTargetKey =
+            item.targetKey ||
+            (runSummary && runSummary.highlights.length > 0 && runSummary.highlights.every((h) => h.targetKey === runSummary.highlights[0].targetKey)
+              ? runSummary.highlights[0].targetKey
+              : undefined)
+          const targetScope = parseTargetKeyScope(inferredTargetKey)
+          const ackScope = targetScope.cluster && targetScope.instance ? targetScope : undefined
+          const ack = governance ? findAlertAck(governance.acks, item.id, Date.now(), ackScope) : undefined
+          const canAck = isAdmin || Boolean(ackScope)
           const silenced = governance ? matchAlertSilence(governance.silences, targetScope) : undefined
           return (
             <div key={item.id} className="space-y-1 py-2 first:pt-0 last:pb-0">
@@ -1026,14 +1039,16 @@ function AttentionSection({
                   <span className="min-w-0 truncate text-muted-foreground" title={item.tooltip || item.detail}>{item.detail}</span>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={govBusyKey === `ack:${item.id}`}
-                    onClick={() => void handleToggleAck(item, Boolean(ack))}
-                  >
-                    {ack ? "取消认领" : "认领"}
-                  </Button>
+                  {canAck && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={govBusyKey === `ack:${item.id}`}
+                      onClick={() => void handleToggleAck(item, Boolean(ack), ackScope)}
+                    >
+                      {ack ? "取消认领" : "认领"}
+                    </Button>
+                  )}
                   {!silenced && (item.targetKey || isAdmin) && (
                     <Button
                       size="sm"

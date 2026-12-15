@@ -6,6 +6,20 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.216] — 2026-12-15
+
+### Security
+
+- **收敛普通用户 RBAC 权限边界与跨目标越权防线**：
+  - **告警认领目标隔离与防覆盖**（`POST /v1/monitor/alert-governance`）：`alertAckRecord` 补充 `cluster` / `instance` 范围字段；非平台管理员认领告警必须提供已授权的具体目标且与 `alert_key` 内嵌目标或巡检运行明细一致，禁止跨目标认领或覆盖其他成员/管理员认领记录；同时兼容前端 `duration_mins` 与 `duration_minutes` 参数并按目标范围隔离前端认领匹配。
+  - **平台级 CMDB 写操作统一收口至平台管理员**：`POST /v1/assets/cluster-profiles`（`create`/`update`/`delete`/`unlink`）、`POST /v1/assets/clusters`（`attach`）、`POST /v1/assets/images`（仓库源增删改、删除仓库、触发扫描与扫描计划）及 `POST /v1/assets/machines`（`update`）均统一校验 `active && isAdmin`（非管理员返回 `403 inventory_forbidden`），与控制台管理员页面口径完全一致；只读查询继续按目标授权过滤。
+  - **资源目录跨创建者写保护**（`POST /v1/assets/catalog`）：补充账号活跃态前置校验，并限制非平台管理员仅可编辑或删除本人创建的目录条目，禁止覆盖或删除管理员及其他成员在共享目标上登记的数据库或代码仓库记录。
+  - **脱敏非管理员非必要全局元数据**：`GET /v1/platform-monitor` 在 `ConnectionEvents[]` 中对非管理员清空内网源 IP `remote`；`GET /v1/skills` / `GET /v1/skills/<slug>` 对非管理员隐去系统内置 Skill 的全平台 `run_count` 与 `last_run_at_ms`；`GET /v1/plugins` 对非管理员省略管理员 `updated_by` 用户 ID。
+
+### Fixed
+
+- **对齐普通用户控制台展示口径**：首页「任务与调度」卡片对普通用户不再展示隐藏的「定时任务 N」计数；AI 助手顶栏「资产处置」快捷入口仅向平台管理员展示；技能包列表对普通用户不再在系统技能卡片展示冗余的 0 次执行计数。
+
 ## [0.3.215] — 2026-12-14
 
 ### Changed

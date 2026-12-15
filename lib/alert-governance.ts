@@ -16,6 +16,8 @@ export interface AlertSilenceRecord {
 
 export interface AlertAckRecord {
   alert_key: string
+  cluster?: string
+  instance?: string
   note?: string
   acked_by: string
   acked_at_ms: number
@@ -62,9 +64,21 @@ export function findAlertAck(
   acks: AlertAckRecord[],
   alertKey: string,
   nowMs: number = Date.now(),
+  scope?: { cluster?: string; instance?: string },
 ): AlertAckRecord | undefined {
   if (!alertKey) return undefined
-  return acks.find((a) => a.alert_key === alertKey && a.expires_at_ms > nowMs)
+  const sc = scope?.cluster || ""
+  const si = scope?.instance || ""
+  return acks.find((a) => {
+    if (a.alert_key !== alertKey || a.expires_at_ms <= nowMs) return false
+    const ac = a.cluster || ""
+    const ai = a.instance || ""
+    // Target-scoped acks only match the exact same target scope (never mask platform-wide alerts).
+    if (ac || ai) {
+      return sc === ac && si === ai
+    }
+    return true
+  })
 }
 
 export function formatSilenceScope(rec: AlertSilenceRecord): string {
@@ -130,9 +144,11 @@ export async function createAlertSilence(
   session: Session,
   payload: AlertSilenceScope & { reason: string; duration_mins: number; freeze_changes?: boolean },
 ): Promise<AlertGovernanceSnapshot> {
+  const { duration_mins, ...rest } = payload
   const res = await governanceRequest<{ snapshot: AlertGovernanceSnapshot }>(session, {
     action: "create_silence",
-    ...payload,
+    ...rest,
+    duration_minutes: duration_mins,
   })
   return res.snapshot
 }
@@ -150,20 +166,29 @@ export async function acknowledgeAlert(
   alertKey: string,
   note?: string,
   durationMins = 1440,
+  scope?: { cluster?: string; instance?: string },
 ): Promise<AlertGovernanceSnapshot> {
   const res = await governanceRequest<{ snapshot: AlertGovernanceSnapshot }>(session, {
     action: "ack_alert",
     alert_key: alertKey,
+    ...(scope?.cluster ? { cluster: scope.cluster } : {}),
+    ...(scope?.instance ? { instance: scope.instance } : {}),
     note: note || "",
-    duration_mins: durationMins,
+    duration_minutes: durationMins,
   })
   return res.snapshot
 }
 
-export async function unacknowledgeAlert(session: Session, alertKey: string): Promise<AlertGovernanceSnapshot> {
+export async function unacknowledgeAlert(
+  session: Session,
+  alertKey: string,
+  scope?: { cluster?: string; instance?: string },
+): Promise<AlertGovernanceSnapshot> {
   const res = await governanceRequest<{ snapshot: AlertGovernanceSnapshot }>(session, {
     action: "unack_alert",
     alert_key: alertKey,
+    ...(scope?.cluster ? { cluster: scope.cluster } : {}),
+    ...(scope?.instance ? { instance: scope.instance } : {}),
   })
   return res.snapshot
 }

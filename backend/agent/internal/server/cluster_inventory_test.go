@@ -252,16 +252,19 @@ func TestPendingClusterVerifiedAttach(t *testing.T) {
 	grant := ScopeGrant{Cluster: "dev", Instance: "local"}
 	alice := f.user(t, "profile-owner", grant)
 	bob := f.user(t, "another-reader", grant)
+	// Non-admin users cannot create cluster profiles or attach cluster inventory sources.
+	f.http(t, alice, "POST", "/v1/assets/cluster-profiles", `{"op":"create","name":"Pending cluster"}`, 403)
 	var profile struct{ ID string }
-	if err := json.Unmarshal(f.http(t, alice, "POST", "/v1/assets/cluster-profiles", `{"op":"create","name":"Pending cluster"}`, 200), &profile); err != nil || profile.ID == "" {
-		t.Fatal("profile creation failed")
+	if err := json.Unmarshal(f.http(t, f.admin, "POST", "/v1/assets/cluster-profiles", `{"op":"create","name":"Pending cluster"}`, 200), &profile); err != nil || profile.ID == "" {
+		t.Fatal("admin profile creation failed")
 	}
 	attach := `{"action":"attach","asset_id":"` + profile.ID + `","name":"Pending cluster","cluster":"dev","instance":"local"}`
-	f.http(t, bob, "POST", inventoryPath, attach, 409)
+	f.http(t, bob, "POST", inventoryPath, attach, 403)
+	f.http(t, alice, "POST", inventoryPath, attach, 403)
 	if strings.Contains(string(f.http(t, bob, "GET", "/v1/assets/cluster-profiles", "", 200)), profile.ID) {
 		t.Fatal("pending profile disclosed")
 	}
-	f.http(t, alice, "POST", inventoryPath, attach, 200)
+	f.http(t, f.admin, "POST", inventoryPath, attach, 200)
 	got := getTestInventory(t, f, bob)
 	if len(got) != 1 || got[0].AssetID != profile.ID || len(got[0].Namespaces) != 2 {
 		t.Fatal("shared verified source missing")
@@ -269,7 +272,9 @@ func TestPendingClusterVerifiedAttach(t *testing.T) {
 	if !strings.Contains(string(f.http(t, bob, "GET", "/v1/assets/cluster-profiles", "", 200)), profile.ID) {
 		t.Fatal("authorized peer cannot see shared profile")
 	}
-	f.http(t, alice, "POST", inventoryPath, attach, 409)
+	// Granted non-admin still cannot mutate or unlink the shared cluster profile.
+	f.http(t, bob, "POST", "/v1/assets/cluster-profiles", `{"op":"update","id":"`+profile.ID+`","name":"Hijacked","revision":1}`, 403)
+	f.http(t, f.admin, "POST", inventoryPath, attach, 409)
 }
 
 func TestClusterInventoryRealKubectl(t *testing.T) {
