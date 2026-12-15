@@ -237,7 +237,10 @@ export class CommandJournal {
   }
 
   begin(scope: StorageScope, start: CommandStart): string {
-    const id = `cmd_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`
+    const bytes = new Uint8Array(6)
+    globalThis.crypto.getRandomValues(bytes)
+    const suffix = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")
+    const id = `cmd_${Date.now().toString(36)}${suffix}`
     this.active.add(id)
     // An id the Gateway would reject cannot be looked up later; still count it
     // as running so the unload warning covers it.

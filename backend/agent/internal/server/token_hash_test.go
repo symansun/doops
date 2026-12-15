@@ -67,7 +67,7 @@ func writeTokenHash(t *testing.T, store *testMongoStore, tokenID, hash string) {
 // CreateToken wrote.
 func presetLegacyTokenHash(t *testing.T, store *testMongoStore, token CreatedToken) string {
 	t.Helper()
-	legacy, err := bcrypt.GenerateFromPassword(tokenPassword(token.Plaintext), bcrypt.DefaultCost)
+	legacy, err := bcrypt.GenerateFromPassword(legacyTokenBcryptDigest(token.Plaintext), bcrypt.DefaultCost)
 	if err != nil {
 		t.Fatalf("bcrypt hash: %v", err)
 	}

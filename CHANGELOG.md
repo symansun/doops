@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Security
+
+- **系统性修复 GitHub CodeQL 与 Trivy 扫描发现的全部高危与严重安全告警**：
+  - **容器镜像与依赖 CVE 清零（Trivy）**：升级 `github.com/jackc/pgx/v5`（`v5.7.6` → `v5.13.0`，修复 2 个 Critical CVE 并同步适配 `pgx` v5.13 多主机端口解析）、`golang.org/x/crypto`（`v0.48.0` → `v0.61.0`）、`golang.org/x/text`（`v0.34.0` → `v0.45.0`）与 `github.com/klauspost/compress`（`v1.16.7` → `v1.21.0`）；`Dockerfile.web` 切换至 `node:24-alpine` 并在构建期执行 `apk upgrade`、移除运行期无用的内置 `npm`/`corepack`，消除全部 Debian 基础镜像与 `tar` 高危 CVE。
+  - **后端 Go 安全加固（CodeQL）**：将 DoSql `datadiff` 的 `WHERE` 过滤改为结构化参数化语法编译、SQLite 表结构探查改为参数化 `pragma_table_info(?)` 并对表名/列名按静态字符白名单重建，消除 SQL 注入风险；强化工作区 `extractTarGz` 路径边界、实际解压字节上限与符号链接拒绝（防 ZipSlip）；为 `git_http` 与 `skills_registry` 补充绝对根目录前缀约束（防路径穿越）；为 `asset_coverage` 与 JSON 响应统一补充 `X-Content-Type-Options: nosniff` 并隔离 GET/POST 响应流；规范化 `requestClientIP`/`sanitizeAuditClientIP` 至 `netip.Addr` 并在 `git_tunnel` 解耦 `r.BasicAuth` 与 API Token 摘要；为 `edge_*` 环境整数与切片/Map 分配消除越界转换与溢出风险。
+  - **前端 Web BFF 与 Python 插件加固（CodeQL）**：`allowedGatewayBase` 与 `readGatewayIdentity` 严格返回服务端配置白名单或规范化 loopback origin（消除 Critical SSRF 告警）；`GatewayWsPool` 钳位调用超时上限（防定时器资源耗尽）；全量移除前端 `Math.random()` 并替换为 Web Crypto `crypto.getRandomValues`；以迭代扫描替代单次 HTML 注释/标签正则清理并收紧终端 CSI 字符区间；加固 `docodesec` 与 `k8s` 脚本的协议输出与标签/URL 校验。
+
 ## [0.3.217] — 2026-12-15
 
 ### Security

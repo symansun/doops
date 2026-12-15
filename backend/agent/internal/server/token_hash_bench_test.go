@@ -43,7 +43,7 @@ func benchToken(b *testing.B, store *testMongoStore, user string) CreatedToken {
 func BenchmarkVerifyTokenLegacyBcrypt(b *testing.B) {
 	store := openTokenBenchStore(b)
 	token := benchToken(b, store, "bench-legacy-bcrypt")
-	legacyHash, err := bcrypt.GenerateFromPassword(tokenPassword(token.Plaintext), bcrypt.DefaultCost)
+	legacyHash, err := bcrypt.GenerateFromPassword(legacyTokenBcryptDigest(token.Plaintext), bcrypt.DefaultCost)
 	if err != nil {
 		b.Fatalf("bcrypt hash: %v", err)
 	}

@@ -19,6 +19,7 @@ import (
 
 const (
 	defaultEdgeFrameBytes = 32 << 10
+	maxEdgeFrameBytes     = 16 << 20
 	edgeFrameHeaderBytes  = 6
 	edgeOpenHeaderBytes   = 4
 )
@@ -26,8 +27,8 @@ const (
 // edgeControlConnID 保留给隧道级控制帧（ROUTES / STATS），永不分配给数据连接。
 const edgeControlConnID uint32 = 0
 
-func edgeFramePayloadBytes() int64 {
-	return positiveEnvInt64("DOOPS_EDGE_FRAME_BYTES", defaultEdgeFrameBytes)
+func edgeFramePayloadBytes() int {
+	return positiveEnvInt("DOOPS_EDGE_FRAME_BYTES", defaultEdgeFrameBytes, maxEdgeFrameBytes)
 }
 
 type edgeFrameType uint8
@@ -149,7 +150,7 @@ func (f edgeFrame) validate() error {
 	if f.Flags != 0 {
 		return fmt.Errorf("edge: reserved flags must be zero, got 0x%02x", f.Flags)
 	}
-	if limit := int(edgeFramePayloadBytes()); len(f.Payload) > limit {
+	if limit := edgeFramePayloadBytes(); len(f.Payload) > limit {
 		return fmt.Errorf("edge: %s payload %d exceeds limit %d", f.Type, len(f.Payload), limit)
 	}
 	switch f.Type {
@@ -242,7 +243,5 @@ func decodeEdgeOpenPayload(payload []byte) (int64, string, error) {
 
 func encodeEdgeClosePayload(reason edgeCloseReason, detail string) []byte {
 	trimmed := strings.TrimSpace(detail)
-	payload := make([]byte, 1, 1+len(trimmed))
-	payload[0] = byte(reason)
-	return append(payload, trimmed...)
+	return append([]byte{byte(reason)}, trimmed...)
 }

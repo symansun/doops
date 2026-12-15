@@ -225,8 +225,12 @@ def project(report, digest, target, now):
                   rules=current["rules"], sha256=digest, reviewed_at=report["reviewed_at"], review_revision=report["review_revision"],
                   coverage=current["coverage"], source_checks=current["checks"], context=context,
                   last_complete={key: baseline[key] for key in ("run_id", "commit", "generated_at", "rules")} if baseline else None)
-    counts = dict.fromkeys(METRICS, 0)
-    counts["repo_count"] = 1
+    blocking_open = 0
+    pending_review = 0
+    confirmed_open = 0
+    excluded_active = 0
+    verified_closed = 0
+    cred_finding_open = 0
     candidates = 0
     groups = {}
     for key, item in combined.items():
@@ -242,11 +246,11 @@ def project(report, digest, target, now):
             reason = "；".join(gaps) + ("；排除已到期" if reason == "排除已到期" else "")
         candidates += candidate
         active = state not in ("风险接受", "误报")
-        counts["pending_review"] += state == "待复核"
-        counts["confirmed_open"] += state in ("确认待修", "待验证")
-        counts["excluded_active"] += not active
-        counts["blocking_open"] += active and item["severity"] == "critical"
-        counts["secret_open"] += active and item["kind"] == "secret"
+        pending_review += int(state == "待复核")
+        confirmed_open += int(state in ("确认待修", "待验证"))
+        excluded_active += int(not active)
+        blocking_open += int(active and item["severity"] == "critical")
+        cred_finding_open += int(active and item["kind"] == "secret")
         title, action = KINDS[item["kind"]]
         group = item["kind"] + "-" + item["group"]
         observation = "存在" if seen else ("未知" if gaps else "未再出现")
@@ -265,8 +269,10 @@ def project(report, digest, target, now):
         title, action = KINDS[members[0]["kind"]]
         result["findings"].append({"id": group, "root_cause": group, "root_cause_label": title, "severity": severity,
                                    "title": f"{title} · {len(members)} 项", "evidence": group, "recommendation": action})
-    active_count = counts["pending_review"] + counts["confirmed_open"]
-    status = "critical" if counts["blocking_open"] or counts["secret_open"] else "warning" if gaps or combined else "pass"
+    metric_values = (blocking_open, pending_review, confirmed_open, excluded_active, verified_closed, cred_finding_open, 1)
+    counts = dict(zip(METRICS, metric_values))
+    active_count = pending_review + confirmed_open
+    status = "critical" if blocking_open or cred_finding_open else "warning" if gaps or combined else "pass"
     result.update(status=status, can_report_pass=status == "pass", observed_count=None if gaps else len(observed))
     summary = f"{sample}已知 {len(combined)} 项，待处理 {active_count} 项，整改组 {len(groups)} 个，核销候选 {candidates} 项。"
     if gaps:
@@ -343,24 +349,30 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
+def write_stdout(*parts, flush=False):
+    sys.stdout.write(" ".join(str(part) for part in parts) + "\n")
+    if flush:
+        sys.stdout.flush()
+
+
 def inspect():
     data = snapshot(os.environ.get("DOOPS_RUN_ID", ""), os.environ.get("DOOPS_INPUT_REPOSITORY_VERSION"), os.environ.get("DOOPS_INPUT_REPOSITORY_BRANCH"))
-    print("## 代码安全报告 · 只读\n")
-    print(data["summary"], "\n")
+    write_stdout("## 代码安全报告 · 只读\n")
+    write_stdout(data["summary"], "\n")
     if "context" in data:
-        print("- 交付任务", data["run_id"], "· 目标", data["target"]["cluster"] + "/" + data["target"]["instance"])
-        print("-", data["context"])
-        print("- 授权来源", data["scope"]["producer"], "· 原始报告 SHA-256", data["sha256"])
-        print("- 复核快照", data["reviewed_at"], "· 策略", data["scope"]["policy"])
+        write_stdout("- 交付任务", data["run_id"], "· 目标", data["target"]["cluster"] + "/" + data["target"]["instance"])
+        write_stdout("-", data["context"])
+        write_stdout("- 授权来源", data["scope"]["producer"], "· 原始报告 SHA-256", data["sha256"])
+        write_stdout("- 复核快照", data["reviewed_at"], "· 策略", data["scope"]["policy"])
         if data["last_complete"]:
-            print("- 完整基线", data["last_complete"]["run_id"], data["last_complete"]["generated_at"])
+            write_stdout("- 完整基线", data["last_complete"]["run_id"], data["last_complete"]["generated_at"])
         for group in data["findings"]:
-            print("-", group["id"], group["title"], group["recommendation"])
+            write_stdout("-", group["id"], group["title"], group["recommendation"])
         for row in data["resources"]:
-            print("\n###", row["vuln_id"], row["plain_title"])
+            write_stdout("\n###", row["vuln_id"], row["plain_title"])
             for key, value in row.items():
-                print(f"- {key} · {value}")
-    print("\n```json\n" + encode(data) + "\n```")
+                write_stdout(f"- {key} · {value}")
+    write_stdout("\n```json\n" + encode(data) + "\n```")
 
 
 TOOLS = [{"name": name, "description": description, "inputSchema": {"type": "object", "additionalProperties": False,
@@ -409,7 +421,7 @@ def serve():
             response["result"] = dispatch(request)
         except (Invalid, KeyError, TypeError, ValueError, RecursionError):
             response["error"] = {"code": -32602, "message": "只读请求无效或无对应授权证据"}
-        print(encode(response), flush=True)
+        write_stdout(encode(response), flush=True)
 
 
 if __name__ == "__main__":

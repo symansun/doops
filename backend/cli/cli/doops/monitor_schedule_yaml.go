@@ -499,7 +499,7 @@ func mergeThresholdDefaults(defaults, overrides map[string]any) map[string]any {
 	if len(defaults) == 0 && len(overrides) == 0 {
 		return nil
 	}
-	merged := make(map[string]any, len(defaults)+len(overrides))
+	merged := map[string]any{}
 	for k, v := range defaults {
 		merged[k] = v
 	}

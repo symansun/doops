@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -206,6 +207,26 @@ func normalizeLoginName(name string) string {
 // bucket. The proxy-supplied client address (X-Real-IP, then the last
 // X-Forwarded-For hop) is therefore used only when the direct peer is loopback
 // or private; a direct public peer can never choose its own bucket.
+func canonicalIPString(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(trimmed); err == nil {
+		trimmed = host
+	}
+	trimmed = strings.TrimPrefix(strings.TrimSuffix(trimmed, "]"), "[")
+	addr, err := netip.ParseAddr(trimmed)
+	if err != nil {
+		return ""
+	}
+	addr = addr.Unmap()
+	if addr.Is4() {
+		return netip.AddrFrom4(addr.As4()).String()
+	}
+	return netip.AddrFrom16(addr.As16()).String()
+}
+
 func loginClientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
 	if err != nil || host == "" {
@@ -213,18 +234,18 @@ func loginClientIP(r *http.Request) string {
 	}
 	peer := net.ParseIP(host)
 	if peer == nil || !(peer.IsLoopback() || peer.IsPrivate()) {
-		return host
+		return canonicalIPString(host)
 	}
-	if real := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP"))); real != nil {
-		return real.String()
+	if real := canonicalIPString(r.Header.Get("X-Real-IP")); real != "" {
+		return real
 	}
 	if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
 		parts := strings.Split(forwarded, ",")
-		if last := net.ParseIP(strings.TrimSpace(parts[len(parts)-1])); last != nil {
-			return last.String()
+		if last := canonicalIPString(parts[len(parts)-1]); last != "" {
+			return last
 		}
 	}
-	return host
+	return canonicalIPString(host)
 }
 
 // Headers the Web console sends with a signed browser address on
@@ -253,7 +274,8 @@ func consoleForwardedIP(r *http.Request, secret []byte, now time.Time) string {
 		return ""
 	}
 	ip := strings.TrimSpace(ips[0])
-	if parsed := net.ParseIP(ip); parsed == nil || parsed.String() != ip {
+	canonIP := canonicalIPString(ip)
+	if canonIP == "" || canonIP != ip {
 		return ""
 	}
 	fields := strings.Split(strings.TrimSpace(sigs[0]), ",")
@@ -281,11 +303,11 @@ func consoleForwardedIP(r *http.Request, secret []byte, now time.Time) string {
 		return ""
 	}
 	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(timestamp + "\n" + ip))
+	mac.Write([]byte(timestamp + "\n" + canonIP))
 	if !hmac.Equal(got, mac.Sum(nil)) {
 		return ""
 	}
-	return ip
+	return canonIP
 }
 
 // requestClientIP resolves the caller's real IP address for audit logging,
@@ -328,7 +350,7 @@ func sanitizeAuditTokenName(raw string) string {
 }
 
 func sanitizeAuditClientIP(raw string) string {
-	return sanitizeAuditText(raw, 64)
+	return canonicalIPString(raw)
 }
 
 func sanitizeAuditUserAgent(raw string) string {

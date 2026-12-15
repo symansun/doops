@@ -440,7 +440,7 @@ func handleDirectDoSQLAction(ctx context.Context, sessionID string, args api.Age
 			if stErr != nil {
 				return "", stErr
 			}
-			toValidate := make([]migrate.MigrationFile, 0, len(st.Pending)+1)
+			var toValidate []migrate.MigrationFile
 			if st.Dirty != nil && args.SQLResume {
 				for _, f := range files {
 					if f.Version == st.Dirty.Version {
@@ -989,7 +989,7 @@ func loadDoSQLBindingCandidate(ctx context.Context, binding api.AgentCredentialB
 }
 
 func describeDoSQLCandidates(candidates []doSQLBindingCandidate, unusable []string) string {
-	parts := make([]string, 0, len(candidates)+len(unusable))
+	var parts []string
 	for _, candidate := range candidates {
 		parts = append(parts, candidate.Binding.Name+"="+candidate.Engine+"/"+candidate.Database)
 	}

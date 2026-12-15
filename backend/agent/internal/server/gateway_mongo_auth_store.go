@@ -268,7 +268,7 @@ func (s *MongoGatewayStore) verifyMongoTokenHash(ctx context.Context, token, tok
 		}
 		return nil
 	case isLegacyTokenHash(hash):
-		if bcrypt.CompareHashAndPassword([]byte(hash), tokenPassword(token)) != nil {
+		if bcrypt.CompareHashAndPassword([]byte(hash), legacyTokenBcryptDigest(token)) != nil {
 			return authFailure(AuthFailureInvalid)
 		}
 		fastHash := tokenFastHash(token)

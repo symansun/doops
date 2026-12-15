@@ -294,9 +294,15 @@ export function resolveDefaultGateway(savedGateway: string | null, currentOrigin
   return saved
 }
 
+function secureRandomHex(byteCount = 6): string {
+  const bytes = new Uint8Array(byteCount)
+  globalThis.crypto.getRandomValues(bytes)
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")
+}
+
 // 生成一个随机 session id
 export function randomSession(prefix = "console"): string {
-  return `${prefix}-${Math.random().toString(36).slice(2, 10)}`
+  return `${prefix}-${secureRandomHex(4)}`
 }
 
 // Plugin workbench chats stay on /api/agent-sessions, but never share the

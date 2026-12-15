@@ -21,6 +21,26 @@ export function slugifyHeading(raw: string, seen: Map<string, number>): string {
   return count === 0 ? base : `${base}-${count}`
 }
 
+function stripAngleTagSpans(input: string): string {
+  let out = ""
+  let i = 0
+  while (i < input.length) {
+    if (input[i] === "<") {
+      const close = input.indexOf(">", i + 1)
+      if (close > i + 1) {
+        i = close + 1
+        continue
+      }
+      // Drop stray unclosed opening delimiter to prevent tag reconstruction.
+      i += 1
+      continue
+    }
+    out += input[i]
+    i += 1
+  }
+  return out
+}
+
 function stripInlineMarkdown(text: string): string {
   const codeSpans: string[] = []
   const masked = text.replace(/`([^`]+)`/g, (_, inner: string) => {
@@ -28,12 +48,12 @@ function stripInlineMarkdown(text: string): string {
     codeSpans.push(inner)
     return token
   })
-  return masked
+  const plain = masked
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/(\*\*|__|\*|~~)/g, "")
     .replace(/(^|\s)_([^_]+)_(\s|$)/g, "$1$2$3")
-    .replace(/<[^>]+>/g, "")
+  return stripAngleTagSpans(plain)
     .replace(/\u0000(\d+)\u0000/g, (_, idx: string) => codeSpans[Number(idx)] ?? "")
     .trim()
 }

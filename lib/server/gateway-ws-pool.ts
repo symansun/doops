@@ -57,6 +57,7 @@ const DEFAULT_MAX_CONNECTIONS = 200
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000
 const DEFAULT_MAX_LIFETIME_MS = 5 * 60_000
 const DEFAULT_CALL_TIMEOUT_MS = 20_000
+const MAX_CALL_TIMEOUT_MS = 10 * 60_000
 const DEFAULT_INIT_TIMEOUT_MS = 15_000
 
 export function poolKeyHash(scope: GatewayWsPoolKey): string {
@@ -380,7 +381,11 @@ export class GatewayWsPool {
     }
     this.clearIdleTimer(conn)
     const id = conn.nextId++
-    const timeoutMs = options.timeoutMs ?? this.callTimeoutMs
+    const rawTimeout = options.timeoutMs ?? this.callTimeoutMs
+    const timeoutMs =
+      typeof rawTimeout === "number" && Number.isFinite(rawTimeout) && rawTimeout > 0
+        ? Math.min(Math.max(Math.trunc(rawTimeout), 1), MAX_CALL_TIMEOUT_MS)
+        : this.callTimeoutMs
 
     return new Promise<unknown>((resolve, reject) => {
       const cleanupAbort = () => {

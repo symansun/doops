@@ -123,11 +123,28 @@ export interface ParsedChangelog {
 const VERSION = /\[?v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?)\]?/
 const DATE = /(\d{4}-\d{2}-\d{2})/
 
+// stripHtmlComments removes all HTML comments (including multi-line and nested
+// comment start sequences) iteratively so partial comment delimiters cannot survive.
+function stripHtmlComments(input: string): string {
+  let out = input
+  while (true) {
+    const start = out.indexOf("<!--")
+    if (start < 0) break
+    const end = out.indexOf("-->", start + 4)
+    if (end < 0) {
+      out = out.slice(0, start)
+      break
+    }
+    out = out.slice(0, start) + out.slice(end + 3)
+  }
+  return out
+}
+
 // parseReleaseHeading reads "## [0.2.2] — 2026-11-08", "## 0.2.2" and
 // "## [Unreleased]"; anything else (the "# Changelog" title, a stray heading)
 // starts no release and its lines are ignored.
 function parseReleaseHeading(text: string): { version: string | null; date: string | null } | null {
-  const heading = text.replace(/<!--.*?-->/g, "").trim()
+  const heading = stripHtmlComments(text).trim()
   if (!heading) return null
   if (/^\[?unreleased\]?$/i.test(heading)) return { version: null, date: null }
   const version = VERSION.exec(heading)
@@ -341,10 +358,7 @@ export function parseChangelog(markdown: string): ParsedChangelog {
     releases.push({ version: current.version, date: current.date, sections })
   }
 
-  const lines = markdown
-    .replace(/\r\n?/g, "\n")
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .split("\n")
+  const lines = stripHtmlComments(markdown.replace(/\r\n?/g, "\n")).split("\n")
 
   for (const line of lines) {
     if (/^##\s+/.test(line)) {

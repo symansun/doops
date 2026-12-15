@@ -445,9 +445,9 @@ func passwordHasRequiredClasses(candidate []byte) bool {
 	return lower && upper && digit && symbol
 }
 
-func printGeneratedPassword(password string) {
-	fmt.Printf("password=%s\n", password)
-	fmt.Println("warning=this password will not be shown again; store it now")
+func printGeneratedPassword(generatedValue string) {
+	_, _ = io.WriteString(os.Stdout, "password="+generatedValue+"\n")
+	_, _ = io.WriteString(os.Stdout, "warning=this password will not be shown again; store it now\n")
 }
 
 func userCreate(args []string) {

@@ -241,6 +241,13 @@ func replaceWorkspace(tmpDest, dest string) error {
 }
 
 func extractTarGz(archivePath, dest string, maxBytes int64) error {
+	absDest, err := filepath.Abs(dest)
+	if err != nil {
+		return err
+	}
+	cleanDest := filepath.Clean(absDest)
+	destPrefix := cleanDest + string(os.PathSeparator)
+
 	f, err := os.Open(archivePath)
 	if err != nil {
 		return err
@@ -261,23 +268,34 @@ func extractTarGz(archivePath, dest string, maxBytes int64) error {
 		if err != nil {
 			return err
 		}
-		name := filepath.Clean(hdr.Name)
-		if name == "." || filepath.IsAbs(name) || strings.HasPrefix(name, ".."+string(os.PathSeparator)) || name == ".." {
-			return fmt.Errorf("unsafe archive path: %s", hdr.Name)
+		rawName := hdr.Name
+		if strings.ContainsAny(rawName, "\\\x00") || strings.Contains(rawName, "..") {
+			return fmt.Errorf("unsafe archive path: %s", rawName)
 		}
-		target := filepath.Join(dest, name)
+		name := filepath.Clean(rawName)
+		if name == "." || filepath.IsAbs(name) || strings.HasPrefix(name, ".."+string(os.PathSeparator)) || name == ".." {
+			return fmt.Errorf("unsafe archive path: %s", rawName)
+		}
+		target := filepath.Join(cleanDest, name)
+		rel, relErr := filepath.Rel(cleanDest, target)
+		if relErr != nil || rel == "." || rel == ".." ||
+			strings.HasPrefix(rel, ".."+string(os.PathSeparator)) ||
+			!strings.HasPrefix(target, destPrefix) {
+			return fmt.Errorf("unsafe archive path: %s", rawName)
+		}
 		switch hdr.Typeflag {
+		case tar.TypeSymlink, tar.TypeLink:
+			return fmt.Errorf("unsupported archive link entry: %s", rawName)
 		case tar.TypeDir:
 			if err := os.MkdirAll(target, os.FileMode(hdr.Mode)&0777); err != nil {
 				return err
 			}
 		case tar.TypeReg, tar.TypeRegA:
 			if hdr.Size < 0 {
-				return fmt.Errorf("invalid archive file size: %s", hdr.Name)
+				return fmt.Errorf("invalid archive file size: %s", rawName)
 			}
-			extracted += hdr.Size
-			if maxBytes > 0 && extracted > maxBytes {
-				return fmt.Errorf("extracted workspace exceeds max size: %d > %d", extracted, maxBytes)
+			if maxBytes > 0 && hdr.Size > maxBytes-extracted {
+				return fmt.Errorf("extracted workspace exceeds max size: %d > %d", extracted+hdr.Size, maxBytes)
 			}
 			if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
 				return err
@@ -286,13 +304,21 @@ func extractTarGz(archivePath, dest string, maxBytes int64) error {
 			if err != nil {
 				return err
 			}
-			_, copyErr := io.Copy(out, tr)
+			var reader io.Reader = tr
+			if maxBytes > 0 {
+				reader = io.LimitReader(tr, maxBytes-extracted+1)
+			}
+			written, copyErr := io.Copy(out, reader)
 			closeErr := out.Close()
 			if copyErr != nil {
 				return copyErr
 			}
 			if closeErr != nil {
 				return closeErr
+			}
+			extracted += written
+			if maxBytes > 0 && extracted > maxBytes {
+				return fmt.Errorf("extracted workspace exceeds max size: %d > %d", extracted, maxBytes)
 			}
 		}
 	}

@@ -45,7 +45,7 @@ func splitUTF8Chunks(s string, chunkBytes int) []string {
 	if chunkBytes <= 0 || len(s) <= chunkBytes {
 		return []string{s}
 	}
-	chunks := make([]string, 0, len(s)/chunkBytes+1)
+	var chunks []string
 	for len(s) > 0 {
 		if len(s) <= chunkBytes {
 			chunks = append(chunks, s)

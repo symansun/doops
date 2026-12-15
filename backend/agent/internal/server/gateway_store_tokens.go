@@ -187,7 +187,11 @@ func tokenIDFromPlaintext(token string) string {
 	return "tok_" + parts[4]
 }
 
-func tokenPassword(token string) []byte {
+// legacyTokenBcryptDigest pre-hashes a 128-bit random API token to a fixed
+// 32-byte digest before legacy bcrypt comparison (bcrypt truncates inputs over
+// 72 bytes). This helper is strictly for high-entropy API tokens, never user
+// passwords.
+func legacyTokenBcryptDigest(token string) []byte {
 	sum := sha256.Sum256([]byte(token))
 	return sum[:]
 }

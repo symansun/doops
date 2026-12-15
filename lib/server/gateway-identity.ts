@@ -1,8 +1,11 @@
+import { allowedGatewayBase } from "@/lib/gateway-policy"
 import { forwardClientHeaders } from "@/lib/server/console-forward"
 import { gatewayErrorResponse } from "./gateway-errors"
 
 export async function readGatewayIdentity(gateway: string, token: string, req?: Request) {
-  const response = await fetch(`${gateway}/v1/auth/me`, {
+  const safeGateway = allowedGatewayBase(gateway)
+  const identityUrl = new URL("/v1/auth/me", safeGateway).href
+  const response = await fetch(identityUrl, {
     headers: { ...(req ? forwardClientHeaders(req) : {}), Authorization: `Bearer ${token}` },
     cache: "no-store",
     redirect: "manual",
@@ -24,7 +27,7 @@ export async function readGatewayIdentity(gateway: string, token: string, req?: 
   }
   return {
     session: {
-      gateway,
+      gateway: safeGateway,
       userId: identity.user_id as string,
       username: identity.username as string,
       isAdmin: identity.is_admin as boolean,

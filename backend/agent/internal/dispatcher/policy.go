@@ -325,8 +325,7 @@ func checkArgv(name string, args ...string) error {
 	if err != nil {
 		return err
 	}
-	argv := make([]string, 0, len(args)+1)
-	argv = append(argv, name)
+	argv := []string{name}
 	argv = append(argv, args...)
 	words := commandWords(argv)
 	if denied := matchStructured(rules, strings.Join(argv, " "), words); denied != nil {

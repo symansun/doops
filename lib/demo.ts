@@ -1329,10 +1329,9 @@ export function demoDeleteSensitiveWhitelist(input: SensitiveWhitelistInput): vo
   demoSensitiveWhitelist.splice(idx, 1)
 }
 function randomToken(n: number): string {
-  const chars = "0123456789abcdef"
-  let out = ""
-  for (let i = 0; i < n; i++) out += chars[Math.floor(Math.random() * chars.length)]
-  return out
+  const bytes = new Uint8Array(Math.ceil(n / 2))
+  globalThis.crypto.getRandomValues(bytes)
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("").slice(0, n)
 }
 
 // --- Detached background tasks (demo) -------------------------------------

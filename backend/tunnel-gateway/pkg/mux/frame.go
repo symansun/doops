@@ -17,10 +17,10 @@ import (
 // One WebSocket binary message carries exactly one frame. conn_id == 0 is
 // reserved for tunnel-level control frames (ROUTES, STATS, PORTS, PING, PONG).
 const (
-	HeaderBytes          = 6
-	ControlConnID uint32 = 0
-	DefaultMaxChunk      = 32 << 10 // 32 KiB
-	MaxFramePayload      = 2 << 20  // 2 MiB hard safety cap
+	HeaderBytes            = 6
+	ControlConnID   uint32 = 0
+	DefaultMaxChunk        = 32 << 10 // 32 KiB
+	MaxFramePayload        = 2 << 20  // 2 MiB hard safety cap
 )
 
 type FrameType uint8
@@ -163,10 +163,7 @@ type PortsPayload struct {
 }
 
 func EncodeClosePayload(reason CloseReason, detail string) []byte {
-	b := make([]byte, 1+len(detail))
-	b[0] = byte(reason)
-	copy(b[1:], detail)
-	return b
+	return append([]byte{byte(reason)}, detail...)
 }
 
 func DecodeClosePayload(payload []byte) (CloseReason, string) {

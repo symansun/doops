@@ -62,7 +62,7 @@ func (l *EdgeListener) handle(conn net.Conn) {
 	enableTCPKeepAlive(conn)
 	_ = conn.SetDeadline(time.Now().Add(edgeHelloTimeout()))
 
-	buf := make([]byte, 0, int(edgeHelloBytes()))
+	buf := make([]byte, 0, edgeHelloBytes())
 	scratch := make([]byte, 1024)
 	var client netip.AddrPort
 	proxyDone := !l.proxyProtocol
@@ -91,7 +91,7 @@ func (l *EdgeListener) handle(conn net.Conn) {
 		}
 		serverName, sniErr := extractTLSServerName(buf)
 		if errors.Is(sniErr, errEdgeHelloIncomplete) {
-			if errors.Is(err, io.EOF) || len(buf) >= int(edgeHelloBytes()) {
+			if errors.Is(err, io.EOF) || len(buf) >= edgeHelloBytes() {
 				return
 			}
 			continue

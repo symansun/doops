@@ -43,20 +43,40 @@ function normalizedGateway(rawGateway: string): URL {
   return url
 }
 
-function configuredGateways(env: GatewayEnvironment): Set<string> {
+const LOOPBACK_CANONICAL_HOSTS = new Map<string, string>([
+  ["localhost", "localhost"],
+  ["127.0.0.1", "127.0.0.1"],
+  ["[::1]", "[::1]"],
+  ["::1", "[::1]"],
+])
+
+function canonicalLoopbackOrigin(url: URL): string | null {
+  const host = LOOPBACK_CANONICAL_HOSTS.get(url.hostname.toLowerCase())
+  if (!host) return null
+  const protocol = url.protocol === "https:" ? "https:" : "http:"
+  if (!url.port) return `${protocol}//${host}`
+  const portNum = Number.parseInt(url.port, 10)
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+    return null
+  }
+  return `${protocol}//${host}:${portNum}`
+}
+
+function configuredGateways(env: GatewayEnvironment): Map<string, string> {
   const configured = env.DOOPS_CONSOLE_ALLOWED_GATEWAYS?.trim()
-  if (!configured) return new Set()
-  return new Set(
-    configured
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean)
-      .map((item) => normalizedGateway(item).origin),
-  )
+  if (!configured) return new Map()
+  const out = new Map<string, string>()
+  for (const item of configured.split(",")) {
+    const trimmed = item.trim()
+    if (!trimmed) continue
+    const origin = normalizedGateway(trimmed).origin
+    out.set(origin, origin)
+  }
+  return out
 }
 
 function isLoopback(url: URL): boolean {
-  return ["localhost", "127.0.0.1", "[::1]", "::1"].includes(url.hostname.toLowerCase())
+  return LOOPBACK_CANONICAL_HOSTS.has(url.hostname.toLowerCase())
 }
 
 export function allowedGatewayBase(
@@ -66,21 +86,23 @@ export function allowedGatewayBase(
   const gateway = normalizedGateway(rawGateway)
   const allowlist = configuredGateways(env)
   if (allowlist.size > 0) {
-    if (!allowlist.has(gateway.origin)) {
+    const matched = allowlist.get(gateway.origin)
+    if (!matched) {
       throw new GatewayPolicyError("该 gateway 未获控制台授权")
     }
     if (env.NODE_ENV === "production" && gateway.protocol !== "https:" && !isLoopback(gateway)) {
       throw new GatewayPolicyError("生产 gateway 必须使用 https")
     }
-    return gateway.origin
+    return matched
   }
   if (env.NODE_ENV === "production") {
     throw new GatewayPolicyError("控制台未配置 gateway allowlist")
   }
-  if (!isLoopback(gateway)) {
+  const loopbackOrigin = canonicalLoopbackOrigin(gateway)
+  if (!loopbackOrigin) {
     throw new GatewayPolicyError("开发模式只允许访问本机 gateway")
   }
-  return gateway.origin
+  return loopbackOrigin
 }
 
 export function readAllowedAuth(req: Request): { gateway: string; token: string } {

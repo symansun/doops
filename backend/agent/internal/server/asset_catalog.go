@@ -71,7 +71,7 @@ func catalogIdentityDetails(kind string, values map[string]any, schema *SkillPlu
 }
 
 func catalogStoredValuesMap(stored catalogStoredValues) map[string]any {
-	out := make(map[string]any, len(stored.Details)+len(stored.Attributes))
+	out := map[string]any{}
 	for key, value := range stored.Details {
 		out[key] = value
 	}
@@ -135,7 +135,7 @@ func sanitizeCatalogAttribute(value any, depth int, entries *int) (any, bool) {
 func catalogStoredValuesForWrite(r catalogRow, schema *SkillPluginCatalogSchema) (catalogStoredValues, bool) {
 	fields := catalogFieldsFor(r.Kind, schema)
 	details := make(map[string]string, len(r.Details))
-	attributes := make(map[string]any, len(r.Attributes)+len(r.Details))
+	attributes := map[string]any{}
 	entries := 0
 	for key, value := range r.Details {
 		if fields[key] {
@@ -194,7 +194,7 @@ func catalogStoredValuesFromJSON(raw []byte, kind string, schema *SkillPluginCat
 				if err := json.Unmarshal(raw, &envelope); err != nil {
 					return catalogStoredValues{}, err
 				}
-				flat := make(map[string]any, len(envelope.Details)+len(envelope.Attributes))
+				flat := map[string]any{}
 				for key, value := range envelope.Details {
 					flat[key] = value
 				}

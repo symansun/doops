@@ -141,6 +141,8 @@ func TestDoSQLPostgresMultiHostPreservesDriverEndpoints(t *testing.T) {
 		"db-a.test:5433,db-b.test:5434",
 		"db-a.test,db-b.test:5433",
 		"db-a.test:5433,db-b.test,db-c.test:5434",
+		"db-a.test:5432,db-b.test",
+		"db-a.test:5433,db-b.test",
 	} {
 		t.Run(authority, func(t *testing.T) {
 			raw := "postgres://synthetic:synthetic@" + authority + "/app?sslmode=disable"
@@ -171,19 +173,6 @@ func TestDoSQLPostgresMultiHostPreservesDriverEndpoints(t *testing.T) {
 				defaultPath = path
 			}
 		})
-	}
-	for _, authority := range []string{
-		"db-a.test:5432,db-b.test", "db-a.test:5433,db-b.test",
-	} {
-		// A host that omits its port cannot be paired by pgx on any supported
-		// toolchain, so this stays a rejection the Agent must mirror.
-		raw := "postgres://synthetic:synthetic@" + authority + "/app?sslmode=disable"
-		if _, err := pgconn.ParseConfig(raw); err == nil {
-			t.Fatalf("driver now supports %q; extend positive coverage", authority)
-		}
-		if _, err := doSQLConnectionTarget("postgres", "app", map[string]string{"connection_uri": raw}); err == nil {
-			t.Fatalf("accepted an authority the linked driver rejects: %q", authority)
-		}
 	}
 	for _, authority := range []string{"[::1]:5432,[::2]:5433"} {
 		// net/url's bracketed-IPv6 host validation tightened after Go 1.24:

@@ -120,7 +120,9 @@ export function hasUnpublishedChanges(c: ModelConfig): boolean {
 }
 
 export function newConfigId(): string {
-  return "cfg_" + Math.random().toString(36).slice(2, 10)
+  const bytes = new Uint8Array(6)
+  globalThis.crypto.getRandomValues(bytes)
+  return "cfg_" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")
 }
 
 async function writeRemote(session: Session, target: Target, sessionId: string, path: string, content: string) {

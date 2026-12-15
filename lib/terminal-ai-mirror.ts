@@ -32,7 +32,7 @@ export interface AiMirrorSelection {
 // 防止 AI 命令输出里的特殊转义字符篡改终端标题、剪贴板、备用屏或 OSC 133 块锚点。
 const OSC_RE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g
 const DCS_APC_RE = /\x1b[PX^_][\s\S]*?\x1b\\/g
-const UNSAFE_CSI_RE = /\x1b\[[0-?]*[ -/]*([@-ln-z~])/g
+const UNSAFE_CSI_RE = /\x1b\[[0-?]*[ -/]*([@A-Z[\\\]^_`a-ln-z~])/g
 const TWO_BYTE_ESC_RE = /\x1b[@-Z\\-_]/g
 const UNSAFE_CTRL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]/g
 

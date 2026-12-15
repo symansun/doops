@@ -38,7 +38,18 @@ func TestValidateIdentAndWhereRejectsInjection(t *testing.T) {
 	if err := ValidateWherePredicate("tenant_id = 1 AND enabled = 1"); err != nil {
 		t.Fatalf("expected safe WHERE, got %v", err)
 	}
-	for _, bad := range []string{"1=1; DELETE FROM sys_menu", "status = 'a' UNION SELECT password FROM users", "1=1 -- comment", "1=1 /* block */"} {
+	if err := ValidateWherePredicate("(status = 'active' OR status IN ('ready', 'done')) AND deleted_at IS NULL"); err != nil {
+		t.Fatalf("expected structured WHERE to pass, got %v", err)
+	}
+	for _, bad := range []string{
+		"1=1; DELETE FROM sys_menu",
+		"status = 'a' UNION SELECT password FROM users",
+		"1=1 -- comment",
+		"1=1 /* block */",
+		"status = 'a' OR EXISTS (SELECT 1 FROM sys_menu)",
+		"tenant_id = SLEEP(5)",
+		"1 = 1",
+	} {
 		if err := ValidateWherePredicate(bad); err == nil {
 			t.Fatalf("expected unsafe WHERE %q to be rejected", bad)
 		}

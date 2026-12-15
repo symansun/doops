@@ -170,9 +170,32 @@ func gitResourceKey(action GatewayAction, cluster, instance, session string) str
 	return "workspace:" + session
 }
 
+func extractGitBasicAPIToken(r *http.Request) (string, bool) {
+	if r == nil {
+		return "", false
+	}
+	authz := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(authz) <= len("Basic ") || !strings.EqualFold(authz[:len("Basic ")], "Basic ") {
+		return "", false
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(authz[len("Basic "):]))
+	if err != nil {
+		return "", false
+	}
+	_, apiToken, ok := strings.Cut(string(raw), ":")
+	if !ok {
+		return "", false
+	}
+	apiToken = strings.TrimSpace(apiToken)
+	if apiToken == "" {
+		return "", false
+	}
+	return apiToken, true
+}
+
 func (h *ClientService) authenticateGitUser(r *http.Request) (TokenAuth, error) {
-	if _, password, ok := r.BasicAuth(); ok && strings.TrimSpace(password) != "" {
-		return verifyAndRenewUserTokenWithRequest(h.authPersistence(), h.opts, password, r)
+	if apiToken, ok := extractGitBasicAPIToken(r); ok {
+		return verifyAndRenewUserTokenWithRequest(h.authPersistence(), h.opts, apiToken, r)
 	}
 	return h.authenticateUser(r)
 }

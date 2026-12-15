@@ -72,3 +72,15 @@ func positiveEnvInt64(name string, fallback int64) int64 {
 	}
 	return n
 }
+
+func positiveEnvInt(name string, fallback, maxValue int) int {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n <= 0 || n > int64(maxValue) {
+		return fallback
+	}
+	return int(n)
+}

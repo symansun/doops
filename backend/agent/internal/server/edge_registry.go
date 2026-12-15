@@ -306,7 +306,7 @@ func pipeEdgeTCP(ctx context.Context, ws *edgeWSSession, id uint32, conn net.Con
 		}
 		_ = conn.Close()
 	}()
-	buf := make([]byte, int(edgeFramePayloadBytes()))
+	buf := make([]byte, edgeFramePayloadBytes())
 	for {
 		n, err := conn.Read(buf)
 		if n > 0 {

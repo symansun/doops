@@ -285,8 +285,7 @@ func CommandContext(ctx context.Context, name string, args ...string) (*exec.Cmd
 	if err := checkArgv(name, args...); err != nil {
 		return nil, err
 	}
-	words := make([]string, 1, len(args)+1)
-	words[0] = name
+	words := []string{name}
 	for _, arg := range args {
 		if !plainArgument.MatchString(arg) {
 			arg = "'" + strings.ReplaceAll(arg, "'", "'\\''") + "'"

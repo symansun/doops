@@ -372,16 +372,37 @@ func writeSkillFilesToRoot(root, slug, skillMD string, files []platformSkillFile
 	}
 	defer os.RemoveAll(tmpDir)
 
-	if err := os.WriteFile(filepath.Join(tmpDir, "SKILL.md"), []byte(skillMD), 0600); err != nil {
+	absTmpDir, err := filepath.Abs(tmpDir)
+	if err != nil {
+		return "", err
+	}
+	absTmpDir = filepath.Clean(absTmpDir)
+	tmpPrefix := absTmpDir + string(os.PathSeparator)
+
+	if err := os.WriteFile(filepath.Join(absTmpDir, "SKILL.md"), []byte(skillMD), 0600); err != nil {
 		return "", err
 	}
 	for _, f := range files {
-		dst := filepath.Join(tmpDir, filepath.FromSlash(f.Path))
-		rel, err := filepath.Rel(tmpDir, dst)
-		if err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
+		if strings.ContainsAny(f.Path, "\\\x00") || strings.Contains(f.Path, "..") {
 			return "", errors.New("invalid skill attachment path")
 		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+		cleanRel := filepath.Clean(filepath.FromSlash(f.Path))
+		if cleanRel == "." || cleanRel == ".." || filepath.IsAbs(cleanRel) || strings.HasPrefix(cleanRel, ".."+string(os.PathSeparator)) {
+			return "", errors.New("invalid skill attachment path")
+		}
+		dst := filepath.Join(absTmpDir, cleanRel)
+		rel, err := filepath.Rel(absTmpDir, dst)
+		if err != nil || rel == "." || rel == ".." ||
+			strings.HasPrefix(rel, ".."+string(os.PathSeparator)) ||
+			filepath.IsAbs(rel) ||
+			!strings.HasPrefix(dst, tmpPrefix) {
+			return "", errors.New("invalid skill attachment path")
+		}
+		parentDir := filepath.Dir(dst)
+		if parentDir != absTmpDir && !strings.HasPrefix(parentDir, tmpPrefix) {
+			return "", errors.New("invalid skill attachment path")
+		}
+		if err := os.MkdirAll(parentDir, 0700); err != nil {
 			return "", err
 		}
 		if err := os.WriteFile(dst, []byte(f.Content), skillFileMode(f.Path)); err != nil {

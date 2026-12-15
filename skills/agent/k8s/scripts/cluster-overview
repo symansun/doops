@@ -28,9 +28,10 @@ def _node_summary(item):
             ready = "True" if cond.get("status") == "True" else "False"
             break
     roles = sorted(
-        k.split("/", 1)[1]
+        role
         for k in labels
-        if k.startswith("node-role.kubernetes.io/") and k.split("/", 1)[1]
+        for prefix, sep, role in (k.partition("/"),)
+        if sep and prefix == "node-role.kubernetes.io" and role
     )
     gpu_cap = _parse_int(cap.get("nvidia.com/gpu", 0))
     gpu_alloc = _parse_int(alloc.get("nvidia.com/gpu", 0))

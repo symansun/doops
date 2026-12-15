@@ -612,7 +612,10 @@ function makeRpcRequestId(): string {
   if (typeof globalThis.crypto?.randomUUID === "function") {
     return globalThis.crypto.randomUUID()
   }
-  return `ssh-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+  const bytes = new Uint8Array(6)
+  globalThis.crypto.getRandomValues(bytes)
+  const suffix = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")
+  return `ssh-${Date.now().toString(36)}-${suffix}`
 }
 
 async function callMachineRpcTool(opts: {

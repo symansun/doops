@@ -234,8 +234,7 @@ func chunkChecksum(ctx context.Context, db *sql.DB, opts Options, ch chunkRange)
 }
 
 func fetchChunkRows(ctx context.Context, db *sql.DB, opts Options, ch chunkRange) ([]orderedRow, error) {
-	cols := make([]string, 0, len(opts.Columns)+1)
-	cols = append(cols, quoteID(opts.Engine, opts.KeyColumn))
+	cols := []string{quoteID(opts.Engine, opts.KeyColumn)}
 	for _, c := range opts.Columns {
 		cols = append(cols, quoteID(opts.Engine, c))
 	}
@@ -255,7 +254,7 @@ func fetchChunkRows(ctx context.Context, db *sql.DB, opts Options, ch chunkRange
 
 	var out []orderedRow
 	for rows.Next() {
-		raw := make([]interface{}, len(opts.Columns)+1)
+		raw := append([]interface{}{nil}, make([]interface{}, len(opts.Columns))...)
 		ptrs := make([]interface{}, len(raw))
 		for i := range raw {
 			ptrs[i] = &raw[i]
@@ -332,8 +331,8 @@ func renderInsertSQL(opts Options, row orderedRow) string {
 			break
 		}
 	}
-	cols := make([]string, 0, len(opts.Columns)+1)
-	vals := make([]string, 0, len(opts.Columns)+1)
+	var cols []string
+	var vals []string
 	if !hasKey {
 		cols = append(cols, quoteID(opts.Engine, opts.KeyColumn))
 		vals = append(vals, fmt.Sprint(row.Key))

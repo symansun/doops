@@ -612,7 +612,7 @@ func (s *MongoGatewayStore) VerifyAgentEnrollment(token, cluster, instance strin
 			return AgentEnrollment{}, ErrUnauthorized
 		}
 	case isLegacyTokenHash(rec.Hash):
-		if err := bcrypt.CompareHashAndPassword([]byte(rec.Hash), tokenPassword(token)); err != nil {
+		if err := bcrypt.CompareHashAndPassword([]byte(rec.Hash), legacyTokenBcryptDigest(token)); err != nil {
 			return AgentEnrollment{}, ErrUnauthorized
 		}
 		upgraded := tokenFastHash(token)

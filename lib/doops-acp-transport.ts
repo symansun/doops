@@ -265,10 +265,13 @@ function readVerifiedMutationReceipt(result: unknown): RpcMutationReceipt | unde
 }
 
 function randomRequestId(prefix: string): string {
-  const raw = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID().replaceAll("-", "")
-    : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`
-  return `${prefix}-${raw.slice(0, 24)}`
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return `${prefix}-${globalThis.crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`
+  }
+  const bytes = new Uint8Array(12)
+  globalThis.crypto.getRandomValues(bytes)
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")
+  return `${prefix}-${hex.slice(0, 24)}`
 }
 
 function toBase64(bytes: Uint8Array): string {

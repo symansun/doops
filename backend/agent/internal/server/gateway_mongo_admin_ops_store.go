@@ -1184,7 +1184,7 @@ func (s *MongoGatewayStore) ListWebhookDeliveries(ctx context.Context, endpointI
 		return nil, err
 	}
 	defer cursor.Close(ctx)
-	out := make([]WebhookDelivery, 0, limit)
+	out := make([]WebhookDelivery, 0)
 	for cursor.Next(ctx) {
 		var doc mongoOutboxAggregateDoc
 		if err := cursor.Decode(&doc); err != nil {

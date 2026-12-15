@@ -18,34 +18,425 @@ import (
 const (
 	maxKeyDigestsPerCall = 50000
 	maxKeysPerFetchCall  = 500
+	maxWhereClauseBytes  = 500
+	maxWhereInItems      = 128
+	identAllowedChars    = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_$"
 )
 
 var (
 	safeIdentRe      = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_$]{0,127}$`)
-	unsafeWhereRe    = regexp.MustCompile(`(?i)(;|--|\*/|/\*|\b(insert|update|delete|drop|alter|create|truncate|grant|revoke|exec|execute|call|union|into\s+outfile|load_file)\b)`)
 	hexPrefixCheckRe = regexp.MustCompile(`^[0-9a-f]{1,8}$`)
 )
 
 // ValidateIdent enforces strict SQL identifier syntax to prevent injection in
 // dynamically quoted table and column names.
 func ValidateIdent(name string) error {
-	if !safeIdentRe.MatchString(strings.TrimSpace(name)) {
-		return fmt.Errorf("dosql_datadiff_invalid_ident: invalid SQL identifier %q", name)
-	}
-	return nil
+	_, err := sanitizeIdent(name)
+	return err
 }
 
-// ValidateWherePredicate rejects multi-statement, comment, or mutating SQL in
-// optional user-supplied row filter predicates.
+// sanitizeIdent validates and rebuilds a SQL identifier strictly from the
+// static ASCII identifier alphabet so only provably safe identifier characters
+// ever reach identifier quoting.
+func sanitizeIdent(name string) (string, error) {
+	trimmed := strings.TrimSpace(name)
+	if !safeIdentRe.MatchString(trimmed) {
+		return "", fmt.Errorf("dosql_datadiff_invalid_ident: invalid SQL identifier %q", name)
+	}
+	var b strings.Builder
+	b.Grow(len(trimmed))
+	for i := 0; i < len(trimmed); i++ {
+		idx := strings.IndexByte(identAllowedChars, trimmed[i])
+		if idx < 0 {
+			return "", fmt.Errorf("dosql_datadiff_invalid_ident: invalid SQL identifier %q", name)
+		}
+		b.WriteByte(identAllowedChars[idx])
+	}
+	return b.String(), nil
+}
+
+func sanitizeIdents(names []string) ([]string, error) {
+	out := make([]string, len(names))
+	for i, n := range names {
+		clean, err := sanitizeIdent(n)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = clean
+	}
+	return out, nil
+}
+
+// ValidateWherePredicate parses and validates an optional user-supplied row
+// filter predicate, permitting only structured column-to-literal comparisons
+// joined by AND/OR and rejecting subqueries, functions, comments, and multiple
+// statements.
 func ValidateWherePredicate(where string) error {
+	_, _, err := compileSafeWherePredicate("mysql", where, 1)
+	return err
+}
+
+type whereTokenKind int
+
+const (
+	wtEOF whereTokenKind = iota
+	wtIdent
+	wtString
+	wtNumber
+	wtOp
+	wtLParen
+	wtRParen
+	wtComma
+)
+
+type whereToken struct {
+	kind  whereTokenKind
+	text  string
+	value interface{}
+}
+
+func tokenizeWherePredicate(src string) ([]whereToken, error) {
+	var tokens []whereToken
+	i := 0
+	for i < len(src) {
+		c := src[i]
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+			i++
+			continue
+		}
+		// Reject SQL comments and statement terminators immediately.
+		if c == ';' || (c == '-' && i+1 < len(src) && src[i+1] == '-') || (c == '/' && i+1 < len(src) && src[i+1] == '*') {
+			return nil, fmt.Errorf("dosql_datadiff_invalid_where: unsafe or unsupported WHERE predicate")
+		}
+		switch c {
+		case '(':
+			tokens = append(tokens, whereToken{kind: wtLParen, text: "("})
+			i++
+		case ')':
+			tokens = append(tokens, whereToken{kind: wtRParen, text: ")"})
+			i++
+		case ',':
+			tokens = append(tokens, whereToken{kind: wtComma, text: ","})
+			i++
+		case '\'':
+			i++
+			var sb strings.Builder
+			closed := false
+			for i < len(src) {
+				if src[i] == '\'' {
+					if i+1 < len(src) && src[i+1] == '\'' {
+						sb.WriteByte('\'')
+						i += 2
+						continue
+					}
+					i++
+					closed = true
+					break
+				}
+				if src[i] == '\\' || src[i] == 0 {
+					return nil, fmt.Errorf("dosql_datadiff_invalid_where: unsafe or unsupported WHERE predicate")
+				}
+				sb.WriteByte(src[i])
+				i++
+			}
+			if !closed {
+				return nil, fmt.Errorf("dosql_datadiff_invalid_where: unterminated string literal")
+			}
+			tokens = append(tokens, whereToken{kind: wtString, text: sb.String(), value: sb.String()})
+		case '=', '!', '<', '>':
+			if i+1 < len(src) {
+				two := src[i : i+2]
+				if two == "!=" || two == "<>" || two == "<=" || two == ">=" {
+					tokens = append(tokens, whereToken{kind: wtOp, text: two})
+					i += 2
+					continue
+				}
+			}
+			if c == '!' {
+				return nil, fmt.Errorf("dosql_datadiff_invalid_where: unsafe operator")
+			}
+			tokens = append(tokens, whereToken{kind: wtOp, text: string(c)})
+			i++
+		default:
+			if (c >= '0' && c <= '9') || (c == '-' && i+1 < len(src) && src[i+1] >= '0' && src[i+1] <= '9') {
+				start := i
+				if c == '-' {
+					i++
+				}
+				dots := 0
+				for i < len(src) && ((src[i] >= '0' && src[i] <= '9') || src[i] == '.') {
+					if src[i] == '.' {
+						dots++
+						if dots > 1 {
+							return nil, fmt.Errorf("dosql_datadiff_invalid_where: invalid numeric literal")
+						}
+					}
+					i++
+				}
+				numText := src[start:i]
+				if dots == 0 {
+					v, err := strconv.ParseInt(numText, 10, 64)
+					if err != nil {
+						return nil, fmt.Errorf("dosql_datadiff_invalid_where: invalid integer literal")
+					}
+					tokens = append(tokens, whereToken{kind: wtNumber, text: numText, value: v})
+				} else {
+					v, err := strconv.ParseFloat(numText, 64)
+					if err != nil {
+						return nil, fmt.Errorf("dosql_datadiff_invalid_where: invalid float literal")
+					}
+					tokens = append(tokens, whereToken{kind: wtNumber, text: numText, value: v})
+				}
+				continue
+			}
+			if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' {
+				start := i
+				for i < len(src) && strings.IndexByte(identAllowedChars, src[i]) >= 0 {
+					i++
+				}
+				tokens = append(tokens, whereToken{kind: wtIdent, text: src[start:i]})
+				continue
+			}
+			return nil, fmt.Errorf("dosql_datadiff_invalid_where: unsafe or unsupported WHERE predicate")
+		}
+	}
+	tokens = append(tokens, whereToken{kind: wtEOF})
+	return tokens, nil
+}
+
+type whereParser struct {
+	eng    string
+	tokens []whereToken
+	pos    int
+	argIdx int
+	args   []interface{}
+}
+
+func (p *whereParser) peek() whereToken {
+	if p.pos >= len(p.tokens) {
+		return whereToken{kind: wtEOF}
+	}
+	return p.tokens[p.pos]
+}
+
+func (p *whereParser) next() whereToken {
+	tok := p.peek()
+	if p.pos < len(p.tokens) {
+		p.pos++
+	}
+	return tok
+}
+
+func (p *whereParser) placeholder(val interface{}) string {
+	p.args = append(p.args, val)
+	idx := p.argIdx
+	p.argIdx++
+	if p.eng == "postgres" {
+		return fmt.Sprintf("$%d", idx)
+	}
+	return "?"
+}
+
+func (p *whereParser) parseOr() (string, error) {
+	left, err := p.parseAnd()
+	if err != nil {
+		return "", err
+	}
+	for p.peek().kind == wtIdent && strings.EqualFold(p.peek().text, "OR") {
+		p.next()
+		right, err := p.parseAnd()
+		if err != nil {
+			return "", err
+		}
+		left = "(" + left + " OR " + right + ")"
+	}
+	return left, nil
+}
+
+func (p *whereParser) parseAnd() (string, error) {
+	left, err := p.parseAtom()
+	if err != nil {
+		return "", err
+	}
+	for p.peek().kind == wtIdent && strings.EqualFold(p.peek().text, "AND") {
+		p.next()
+		right, err := p.parseAtom()
+		if err != nil {
+			return "", err
+		}
+		left = "(" + left + " AND " + right + ")"
+	}
+	return left, nil
+}
+
+func (p *whereParser) parseLiteral() (interface{}, error) {
+	tok := p.next()
+	switch tok.kind {
+	case wtString, wtNumber:
+		return tok.value, nil
+	case wtIdent:
+		if strings.EqualFold(tok.text, "TRUE") {
+			return true, nil
+		}
+		if strings.EqualFold(tok.text, "FALSE") {
+			return false, nil
+		}
+	}
+	return nil, fmt.Errorf("dosql_datadiff_invalid_where: expected literal value")
+}
+
+func (p *whereParser) parseAtom() (string, error) {
+	if p.peek().kind == wtLParen {
+		p.next()
+		inner, err := p.parseOr()
+		if err != nil {
+			return "", err
+		}
+		if p.next().kind != wtRParen {
+			return "", fmt.Errorf("dosql_datadiff_invalid_where: missing closing parenthesis")
+		}
+		return "(" + inner + ")", nil
+	}
+	colTok := p.next()
+	if colTok.kind != wtIdent {
+		return "", fmt.Errorf("dosql_datadiff_invalid_where: expected column identifier")
+	}
+	upperCol := strings.ToUpper(colTok.text)
+	if upperCol == "AND" || upperCol == "OR" || upperCol == "NOT" || upperCol == "SELECT" || upperCol == "UNION" || upperCol == "EXISTS" {
+		return "", fmt.Errorf("dosql_datadiff_invalid_where: disallowed keyword %q", colTok.text)
+	}
+	cleanCol, err := sanitizeIdent(colTok.text)
+	if err != nil {
+		return "", err
+	}
+	quotedCol := quoteID(p.eng, cleanCol)
+
+	opTok := p.next()
+	switch opTok.kind {
+	case wtOp:
+		var safeOp string
+		switch opTok.text {
+		case "=":
+			safeOp = "="
+		case "!=":
+			safeOp = "!="
+		case "<>":
+			safeOp = "<>"
+		case "<":
+			safeOp = "<"
+		case "<=":
+			safeOp = "<="
+		case ">":
+			safeOp = ">"
+		case ">=":
+			safeOp = ">="
+		default:
+			return "", fmt.Errorf("dosql_datadiff_invalid_where: unsupported operator")
+		}
+		val, err := p.parseLiteral()
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%s %s %s", quotedCol, safeOp, p.placeholder(val)), nil
+	case wtIdent:
+		opWord := strings.ToUpper(opTok.text)
+		switch opWord {
+		case "IS":
+			neg := false
+			if p.peek().kind == wtIdent && strings.EqualFold(p.peek().text, "NOT") {
+				p.next()
+				neg = true
+			}
+			nullTok := p.next()
+			if nullTok.kind != wtIdent || !strings.EqualFold(nullTok.text, "NULL") {
+				return "", fmt.Errorf("dosql_datadiff_invalid_where: expected NULL after IS")
+			}
+			if neg {
+				return quotedCol + " IS NOT NULL", nil
+			}
+			return quotedCol + " IS NULL", nil
+		case "LIKE":
+			val, err := p.parseLiteral()
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("%s LIKE %s", quotedCol, p.placeholder(val)), nil
+		case "NOT":
+			nextOp := p.next()
+			if nextOp.kind != wtIdent {
+				return "", fmt.Errorf("dosql_datadiff_invalid_where: expected LIKE or IN after NOT")
+			}
+			if strings.EqualFold(nextOp.text, "LIKE") {
+				val, err := p.parseLiteral()
+				if err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("%s NOT LIKE %s", quotedCol, p.placeholder(val)), nil
+			}
+			if strings.EqualFold(nextOp.text, "IN") {
+				return p.parseInList(quotedCol, true)
+			}
+			return "", fmt.Errorf("dosql_datadiff_invalid_where: expected LIKE or IN after NOT")
+		case "IN":
+			return p.parseInList(quotedCol, false)
+		}
+	}
+	return "", fmt.Errorf("dosql_datadiff_invalid_where: unsupported WHERE expression")
+}
+
+func (p *whereParser) parseInList(quotedCol string, negated bool) (string, error) {
+	if p.next().kind != wtLParen {
+		return "", fmt.Errorf("dosql_datadiff_invalid_where: expected '(' after IN")
+	}
+	var placeholders []string
+	for {
+		val, err := p.parseLiteral()
+		if err != nil {
+			return "", err
+		}
+		placeholders = append(placeholders, p.placeholder(val))
+		if len(placeholders) > maxWhereInItems {
+			return "", fmt.Errorf("dosql_datadiff_invalid_where: IN list too large")
+		}
+		if p.peek().kind == wtComma {
+			p.next()
+			continue
+		}
+		break
+	}
+	if p.next().kind != wtRParen {
+		return "", fmt.Errorf("dosql_datadiff_invalid_where: expected ')' after IN list")
+	}
+	op := "IN"
+	if negated {
+		op = "NOT IN"
+	}
+	return fmt.Sprintf("%s %s (%s)", quotedCol, op, strings.Join(placeholders, ", ")), nil
+}
+
+// compileSafeWherePredicate parses a simple user WHERE filter into a strictly
+// parameterized SQL clause and argument slice, preventing arbitrary SQL injection.
+func compileSafeWherePredicate(eng, where string, argOffset int) (string, []interface{}, error) {
 	w := strings.TrimSpace(where)
 	if w == "" {
-		return nil
+		return "", nil, nil
 	}
-	if len(w) > 500 || unsafeWhereRe.MatchString(w) {
-		return fmt.Errorf("dosql_datadiff_invalid_where: unsafe or unsupported WHERE predicate")
+	if len(w) > maxWhereClauseBytes {
+		return "", nil, fmt.Errorf("dosql_datadiff_invalid_where: WHERE predicate exceeds %d bytes", maxWhereClauseBytes)
 	}
-	return nil
+	tokens, err := tokenizeWherePredicate(w)
+	if err != nil {
+		return "", nil, err
+	}
+	parser := &whereParser{eng: eng, tokens: tokens, argIdx: argOffset}
+	clause, err := parser.parseOr()
+	if err != nil {
+		return "", nil, err
+	}
+	if parser.peek().kind != wtEOF {
+		return "", nil, fmt.Errorf("dosql_datadiff_invalid_where: unexpected trailing tokens in WHERE predicate")
+	}
+	return clause, parser.args, nil
 }
 
 // SQLChunkReader implements dosqlir.DataChunkReader against a local *sql.DB
@@ -58,23 +449,24 @@ type SQLChunkReader struct {
 }
 
 func (r *SQLChunkReader) Probe(ctx context.Context, req dosqlir.DataProbeRequest) (*dosqlir.DataProbeResult, error) {
-	if err := ValidateIdent(req.Table); err != nil {
+	eng := strings.ToLower(strings.TrimSpace(r.Engine))
+	table, err := sanitizeIdent(req.Table)
+	if err != nil {
 		return nil, err
 	}
-	if err := ValidateWherePredicate(req.Where); err != nil {
+	userWhereSQL, userWhereArgs, err := compileSafeWherePredicate(eng, req.Where, 1)
+	if err != nil {
 		return nil, err
 	}
 	if len(req.KeyColumns) == 0 {
 		return nil, fmt.Errorf("dosql_datadiff_invalid: key_columns is required")
 	}
-	for _, k := range req.KeyColumns {
-		if err := ValidateIdent(k); err != nil {
-			return nil, err
-		}
+	keyCols, err := sanitizeIdents(req.KeyColumns)
+	if err != nil {
+		return nil, err
 	}
 
-	eng := strings.ToLower(strings.TrimSpace(r.Engine))
-	allCols, colTypes, err := r.discoverTableColumns(ctx, eng, req.Table)
+	allCols, colTypes, err := r.discoverTableColumns(ctx, eng, table)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +476,7 @@ func (r *SQLChunkReader) Probe(ctx context.Context, req dosqlir.DataProbeRequest
 		ignoreSet[strings.TrimSpace(c)] = true
 	}
 	keySet := map[string]bool{}
-	for _, k := range req.KeyColumns {
+	for _, k := range keyCols {
 		keySet[k] = true
 		delete(ignoreSet, k) // Never ignore a key column.
 	}
@@ -100,46 +492,44 @@ func (r *SQLChunkReader) Probe(ctx context.Context, req dosqlir.DataProbeRequest
 		if c == "" || seen[c] || ignoreSet[c] {
 			continue
 		}
-		if err := ValidateIdent(c); err != nil {
+		cleanCol, err := sanitizeIdent(c)
+		if err != nil {
 			return nil, err
 		}
-		seen[c] = true
-		effective = append(effective, c)
-		if dosqlir.IsSensitiveColumnName(c) {
-			redacted = append(redacted, c)
+		seen[cleanCol] = true
+		effective = append(effective, cleanCol)
+		if dosqlir.IsSensitiveColumnName(cleanCol) {
+			redacted = append(redacted, cleanCol)
 		}
 	}
 	// Ensure all key columns are included in effective columns.
-	for _, k := range req.KeyColumns {
+	for _, k := range keyCols {
 		if !seen[k] {
 			effective = append([]string{k}, effective...)
 			seen[k] = true
 		}
 	}
 
-	whereClause := ""
-	if w := strings.TrimSpace(req.Where); w != "" {
-		whereClause = " WHERE (" + w + ")"
-	}
+	whereClause := combineWhere(userWhereSQL, "")
 	var rowCount int64
-	cntQuery := fmt.Sprintf("SELECT COUNT(*) FROM %s%s", quoteID(eng, req.Table), whereClause)
-	if err := r.DB.QueryRowContext(ctx, cntQuery).Scan(&rowCount); err != nil {
+	cntQuery := fmt.Sprintf("SELECT COUNT(*) FROM %s%s", quoteID(eng, table), whereClause)
+	if err := r.DB.QueryRowContext(ctx, cntQuery, userWhereArgs...).Scan(&rowCount); err != nil {
 		return nil, err
 	}
 
 	keyKind := "string"
 	var minInt, maxInt *int64
-	if len(req.KeyColumns) > 1 {
+	if len(keyCols) > 1 {
 		keyKind = "composite"
-	} else if len(req.KeyColumns) == 1 {
-		kt := strings.ToLower(colTypes[req.KeyColumns[0]])
+	} else if len(keyCols) == 1 {
+		kt := strings.ToLower(colTypes[keyCols[0]])
 		if isIntegerColumnType(kt) {
 			keyKind = "int"
 			if rowCount > 0 {
 				q := fmt.Sprintf("SELECT MIN(%s), MAX(%s) FROM %s%s",
-					quoteID(eng, req.KeyColumns[0]), quoteID(eng, req.KeyColumns[0]), quoteID(eng, req.Table), whereClause)
+					quoteID(eng, keyCols[0]), quoteID(eng, keyCols[0]), quoteID(eng, table), whereClause)
 				var lo, hi sql.NullInt64
-				if err := r.DB.QueryRowContext(ctx, q).Scan(&lo, &hi); err == nil && lo.Valid && hi.Valid {
+				if err := r.DB.QueryRowContext(ctx, q, userWhereArgs...).Scan(&lo, &hi); err == nil && lo.Valid && hi.Valid {
 					v1, v2 := lo.Int64, hi.Int64
 					minInt, maxInt = &v1, &v2
 				} else {
@@ -151,7 +541,7 @@ func (r *SQLChunkReader) Probe(ctx context.Context, req dosqlir.DataProbeRequest
 
 	return &dosqlir.DataProbeResult{
 		Engine:          eng,
-		Table:           req.Table,
+		Table:           table,
 		RowCount:        rowCount,
 		KeyKind:         keyKind,
 		MinIntKey:       minInt,
@@ -162,7 +552,8 @@ func (r *SQLChunkReader) Probe(ctx context.Context, req dosqlir.DataProbeRequest
 }
 
 func (r *SQLChunkReader) ChunkChecksums(ctx context.Context, req dosqlir.DataChunkChecksumsRequest) ([]dosqlir.ChunkChecksum, error) {
-	if err := r.validateCommon(req.Table, req.KeyColumns, req.Columns, req.Where); err != nil {
+	table, keyCols, cols, err := r.validateCommon(req.Table, req.KeyColumns, req.Columns, req.Where)
+	if err != nil {
 		return nil, err
 	}
 	if len(req.Chunks) == 0 || len(req.Chunks) > 64 {
@@ -171,7 +562,7 @@ func (r *SQLChunkReader) ChunkChecksums(ctx context.Context, req dosqlir.DataChu
 	eng := strings.ToLower(strings.TrimSpace(r.Engine))
 	out := make([]dosqlir.ChunkChecksum, 0, len(req.Chunks))
 	for _, ch := range req.Chunks {
-		cs, err := r.computeOneChunkChecksum(ctx, eng, req.Table, req.KeyColumns, req.Columns, req.Where, ch)
+		cs, err := r.computeOneChunkChecksum(ctx, eng, table, keyCols, cols, req.Where, ch)
 		if err != nil {
 			return nil, err
 		}
@@ -181,11 +572,16 @@ func (r *SQLChunkReader) ChunkChecksums(ctx context.Context, req dosqlir.DataChu
 }
 
 func (r *SQLChunkReader) computeOneChunkChecksum(ctx context.Context, eng, table string, keyCols, cols []string, where string, ch dosqlir.ChunkSpec) (dosqlir.ChunkChecksum, error) {
-	chunkPred, args, err := buildChunkPredicate(eng, keyCols, ch, 1)
+	userWhereSQL, userWhereArgs, err := compileSafeWherePredicate(eng, where, 1)
 	if err != nil {
 		return dosqlir.ChunkChecksum{}, err
 	}
-	fullWhere := combineWhere(where, chunkPred)
+	chunkPred, chunkArgs, err := buildChunkPredicate(eng, keyCols, ch, 1+len(userWhereArgs))
+	if err != nil {
+		return dosqlir.ChunkChecksum{}, err
+	}
+	args := append(userWhereArgs, chunkArgs...)
+	fullWhere := combineWhere(userWhereSQL, chunkPred)
 
 	switch eng {
 	case "mysql":
@@ -246,7 +642,8 @@ func (r *SQLChunkReader) computeOneChunkChecksum(ctx context.Context, eng, table
 }
 
 func (r *SQLChunkReader) KeyDigests(ctx context.Context, req dosqlir.DataKeyDigestsRequest) ([]dosqlir.KeyDigest, error) {
-	if err := r.validateCommon(req.Table, req.KeyColumns, req.Columns, req.Where); err != nil {
+	table, keyCols, cols, err := r.validateCommon(req.Table, req.KeyColumns, req.Columns, req.Where)
+	if err != nil {
 		return nil, err
 	}
 	limit := req.Limit
@@ -255,30 +652,34 @@ func (r *SQLChunkReader) KeyDigests(ctx context.Context, req dosqlir.DataKeyDige
 	}
 	eng := strings.ToLower(strings.TrimSpace(r.Engine))
 
+	userWhereSQL, userWhereArgs, err := compileSafeWherePredicate(eng, req.Where, 1)
+	if err != nil {
+		return nil, err
+	}
 	var chunkPred string
-	var args []interface{}
+	var chunkArgs []interface{}
 	if req.Chunk != nil {
-		var err error
-		chunkPred, args, err = buildChunkPredicate(eng, req.KeyColumns, *req.Chunk, 1)
+		chunkPred, chunkArgs, err = buildChunkPredicate(eng, keyCols, *req.Chunk, 1+len(userWhereArgs))
 		if err != nil {
 			return nil, err
 		}
 	}
-	fullWhere := combineWhere(req.Where, chunkPred)
+	args := append(userWhereArgs, chunkArgs...)
+	fullWhere := combineWhere(userWhereSQL, chunkPred)
 
 	if eng == "mysql" || eng == "postgres" {
-		selectCols := make([]string, 0, len(req.KeyColumns)+1)
-		for _, k := range req.KeyColumns {
+		var selectCols []string
+		for _, k := range keyCols {
 			selectCols = append(selectCols, quoteID(eng, k))
 		}
 		orderCols := append([]string{}, selectCols...)
 		if eng == "mysql" {
-			selectCols = append(selectCols, buildMySQLRowDigestExpr(req.Columns))
+			selectCols = append(selectCols, buildMySQLRowDigestExpr(cols))
 		} else {
-			selectCols = append(selectCols, buildPostgresRowDigestExpr(req.Columns))
+			selectCols = append(selectCols, buildPostgresRowDigestExpr(cols))
 		}
 		q := fmt.Sprintf("SELECT %s FROM %s%s ORDER BY %s LIMIT %d",
-			strings.Join(selectCols, ", "), quoteID(eng, req.Table), fullWhere, strings.Join(orderCols, ", "), limit)
+			strings.Join(selectCols, ", "), quoteID(eng, table), fullWhere, strings.Join(orderCols, ", "), limit)
 		rows, err := r.DB.QueryContext(ctx, q, args...)
 		if err != nil {
 			return nil, err
@@ -286,7 +687,7 @@ func (r *SQLChunkReader) KeyDigests(ctx context.Context, req dosqlir.DataKeyDige
 		defer rows.Close()
 		var out []dosqlir.KeyDigest
 		for rows.Next() {
-			raw := make([]interface{}, len(req.KeyColumns)+1)
+			raw := append([]interface{}{nil}, make([]interface{}, len(keyCols))...)
 			ptrs := make([]interface{}, len(raw))
 			for i := range raw {
 				ptrs[i] = &raw[i]
@@ -294,13 +695,13 @@ func (r *SQLChunkReader) KeyDigests(ctx context.Context, req dosqlir.DataKeyDige
 			if err := rows.Scan(ptrs...); err != nil {
 				return nil, err
 			}
-			kv := make(map[string]string, len(req.KeyColumns))
-			for i, k := range req.KeyColumns {
+			kv := make(map[string]string, len(keyCols))
+			for i, k := range keyCols {
 				kv[k] = cellString(raw[i])
 			}
-			rowHash := cellString(raw[len(req.KeyColumns)])
+			rowHash := cellString(raw[len(keyCols)])
 			out = append(out, dosqlir.KeyDigest{
-				Key:       dosqlir.EncodeCompositeKey(req.KeyColumns, kv),
+				Key:       dosqlir.EncodeCompositeKey(keyCols, kv),
 				KeyValues: kv,
 				RowHash:   rowHash,
 			})
@@ -309,17 +710,17 @@ func (r *SQLChunkReader) KeyDigests(ctx context.Context, req dosqlir.DataKeyDige
 	}
 
 	// Generic SQLite fallback: fetch columns and hash in Go.
-	allCols := uniqueMerge(req.KeyColumns, req.Columns)
+	allCols := uniqueMerge(keyCols, cols)
 	qCols := make([]string, len(allCols))
 	for i, c := range allCols {
 		qCols[i] = quoteID(eng, c)
 	}
-	orderCols := make([]string, len(req.KeyColumns))
-	for i, k := range req.KeyColumns {
+	orderCols := make([]string, len(keyCols))
+	for i, k := range keyCols {
 		orderCols[i] = quoteID(eng, k)
 	}
 	q := fmt.Sprintf("SELECT %s FROM %s%s ORDER BY %s LIMIT %d",
-		strings.Join(qCols, ", "), quoteID(eng, req.Table), fullWhere, strings.Join(orderCols, ", "), limit)
+		strings.Join(qCols, ", "), quoteID(eng, table), fullWhere, strings.Join(orderCols, ", "), limit)
 	rows, err := r.DB.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -339,25 +740,25 @@ func (r *SQLChunkReader) KeyDigests(ctx context.Context, req dosqlir.DataKeyDige
 		for i, c := range allCols {
 			vals[c] = cellString(raw[i])
 		}
-		kv := make(map[string]string, len(req.KeyColumns))
-		for _, k := range req.KeyColumns {
+		kv := make(map[string]string, len(keyCols))
+		for _, k := range keyCols {
 			kv[k] = vals[k]
 		}
 		// Match hash-prefix filter in Go on SQLite.
 		if req.Chunk != nil && req.Chunk.Kind == "hash_prefix" {
-			kh := sha256.Sum256([]byte(dosqlir.EncodeCompositeKey(req.KeyColumns, kv)))
+			kh := sha256.Sum256([]byte(dosqlir.EncodeCompositeKey(keyCols, kv)))
 			if !strings.HasPrefix(hex.EncodeToString(kh[:]), req.Chunk.HashPrefix) {
 				continue
 			}
 		}
-		arr := make([]string, len(req.Columns))
-		for i, c := range req.Columns {
+		arr := make([]string, len(cols))
+		for i, c := range cols {
 			arr[i] = vals[c]
 		}
 		encoded, _ := json.Marshal(arr)
 		sum := sha256.Sum256(encoded)
 		out = append(out, dosqlir.KeyDigest{
-			Key:       dosqlir.EncodeCompositeKey(req.KeyColumns, kv),
+			Key:       dosqlir.EncodeCompositeKey(keyCols, kv),
 			KeyValues: kv,
 			RowHash:   hex.EncodeToString(sum[:16]),
 		})
@@ -366,7 +767,8 @@ func (r *SQLChunkReader) KeyDigests(ctx context.Context, req dosqlir.DataKeyDige
 }
 
 func (r *SQLChunkReader) FetchRowsByKeys(ctx context.Context, req dosqlir.DataFetchRowsRequest) ([]dosqlir.KeyedRow, error) {
-	if err := r.validateCommon(req.Table, req.KeyColumns, req.Columns, req.Where); err != nil {
+	table, keyCols, cols, err := r.validateCommon(req.Table, req.KeyColumns, req.Columns, req.Where)
+	if err != nil {
 		return nil, err
 	}
 	if len(req.Keys) == 0 {
@@ -376,18 +778,21 @@ func (r *SQLChunkReader) FetchRowsByKeys(ctx context.Context, req dosqlir.DataFe
 		return nil, fmt.Errorf("dosql_datadiff_too_many_keys: requested %d keys (max %d)", len(req.Keys), maxKeysPerFetchCall)
 	}
 	eng := strings.ToLower(strings.TrimSpace(r.Engine))
-	allCols := uniqueMerge(req.KeyColumns, req.Columns)
+	allCols := uniqueMerge(keyCols, cols)
 	qCols := make([]string, len(allCols))
 	for i, c := range allCols {
 		qCols[i] = quoteID(eng, c)
 	}
 
+	userWhereSQL, args, err := compileSafeWherePredicate(eng, req.Where, 1)
+	if err != nil {
+		return nil, err
+	}
 	var orPreds []string
-	var args []interface{}
-	argIdx := 1
+	argIdx := 1 + len(args)
 	for _, kv := range req.Keys {
-		andPreds := make([]string, len(req.KeyColumns))
-		for i, k := range req.KeyColumns {
+		andPreds := make([]string, len(keyCols))
+		for i, k := range keyCols {
 			ph := "?"
 			if eng == "postgres" {
 				ph = fmt.Sprintf("$%d", argIdx)
@@ -403,9 +808,9 @@ func (r *SQLChunkReader) FetchRowsByKeys(ctx context.Context, req dosqlir.DataFe
 		orPreds = append(orPreds, "("+strings.Join(andPreds, " AND ")+")")
 	}
 	keyPred := "(" + strings.Join(orPreds, " OR ") + ")"
-	fullWhere := combineWhere(req.Where, keyPred)
+	fullWhere := combineWhere(userWhereSQL, keyPred)
 
-	q := fmt.Sprintf("SELECT %s FROM %s%s", strings.Join(qCols, ", "), quoteID(eng, req.Table), fullWhere)
+	q := fmt.Sprintf("SELECT %s FROM %s%s", strings.Join(qCols, ", "), quoteID(eng, table), fullWhere)
 	rows, err := r.DB.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -422,16 +827,16 @@ func (r *SQLChunkReader) FetchRowsByKeys(ctx context.Context, req dosqlir.DataFe
 		if err := rows.Scan(ptrs...); err != nil {
 			return nil, err
 		}
-		kv := make(map[string]string, len(req.KeyColumns))
-		vals := make(map[string]string, len(req.Columns))
+		kv := make(map[string]string, len(keyCols))
+		vals := make(map[string]string, len(cols))
 		rawMap := make(map[string]string, len(allCols))
 		for i, c := range allCols {
 			rawMap[c] = cellString(raw[i])
 		}
-		for _, k := range req.KeyColumns {
+		for _, k := range keyCols {
 			kv[k] = rawMap[k]
 		}
-		for _, c := range req.Columns {
+		for _, c := range cols {
 			if dosqlir.IsSensitiveColumnName(c) {
 				vals[c] = dosqlir.RedactedPlaceholder
 			} else {
@@ -439,7 +844,7 @@ func (r *SQLChunkReader) FetchRowsByKeys(ctx context.Context, req dosqlir.DataFe
 			}
 		}
 		out = append(out, dosqlir.KeyedRow{
-			Key:       dosqlir.EncodeCompositeKey(req.KeyColumns, kv),
+			Key:       dosqlir.EncodeCompositeKey(keyCols, kv),
 			KeyValues: kv,
 			Values:    vals,
 		})
@@ -447,27 +852,26 @@ func (r *SQLChunkReader) FetchRowsByKeys(ctx context.Context, req dosqlir.DataFe
 	return out, rows.Err()
 }
 
-func (r *SQLChunkReader) validateCommon(table string, keyCols, cols []string, where string) error {
-	if err := ValidateIdent(table); err != nil {
-		return err
+func (r *SQLChunkReader) validateCommon(table string, keyCols, cols []string, where string) (string, []string, []string, error) {
+	cleanTable, err := sanitizeIdent(table)
+	if err != nil {
+		return "", nil, nil, err
 	}
 	if err := ValidateWherePredicate(where); err != nil {
-		return err
+		return "", nil, nil, err
 	}
 	if len(keyCols) == 0 || len(cols) == 0 {
-		return fmt.Errorf("dosql_datadiff_invalid: key_columns and columns are required")
+		return "", nil, nil, fmt.Errorf("dosql_datadiff_invalid: key_columns and columns are required")
 	}
-	for _, k := range keyCols {
-		if err := ValidateIdent(k); err != nil {
-			return err
-		}
+	cleanKeys, err := sanitizeIdents(keyCols)
+	if err != nil {
+		return "", nil, nil, err
 	}
-	for _, c := range cols {
-		if err := ValidateIdent(c); err != nil {
-			return err
-		}
+	cleanCols, err := sanitizeIdents(cols)
+	if err != nil {
+		return "", nil, nil, err
 	}
-	return nil
+	return cleanTable, cleanKeys, cleanCols, nil
 }
 
 func (r *SQLChunkReader) discoverTableColumns(ctx context.Context, eng, table string) ([]string, map[string]string, error) {
@@ -487,19 +891,16 @@ func (r *SQLChunkReader) discoverTableColumns(ctx context.Context, eng, table st
 		}
 		return cols, types, nil
 	}
-	// SQLite fallback (PRAGMA table_info)
-	rows, err := r.DB.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s)", quoteID(eng, table)))
+	// SQLite fallback via parameterized table-valued pragma_table_info(?)
+	rows, err := r.DB.QueryContext(ctx, "SELECT name, type FROM pragma_table_info(?)", table)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer rows.Close()
 	var cols []string
 	for rows.Next() {
-		var cid int
 		var name, ctype string
-		var notnull, pk int
-		var dflt interface{}
-		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+		if err := rows.Scan(&name, &ctype); err != nil {
 			return nil, nil, err
 		}
 		cols = append(cols, name)

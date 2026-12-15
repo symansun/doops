@@ -114,8 +114,17 @@ func (s *MongoGatewayStore) RunCoverageTransaction(
 		if access.admin {
 			access.clusters = sources
 		}
-		if scope != "" && !access.clusterVisible(scope) {
-			return machineInventoryProblem{404, "cluster_not_visible", "集群不存在或当前无权访问"}
+		if scope != "" {
+			if !access.clusterVisible(scope) {
+				return machineInventoryProblem{404, "cluster_not_visible", "集群不存在或当前无权访问"}
+			}
+			// Rebind scope to the canonical server-side cluster key from storage.
+			for _, knownCluster := range access.clusters {
+				if knownCluster == scope {
+					scope = knownCluster
+					break
+				}
+			}
 		}
 		regs, e := s.coverageMongoRegisters(txCtx)
 		if e != nil {

@@ -281,7 +281,7 @@ func runAdminUserPassword(args []string, servers []Server, configErr error) {
 		os.Exit(1)
 	}
 	if generated {
-		fmt.Printf("generated_password=%s\n", password)
+		_, _ = io.WriteString(os.Stdout, "generated_password="+password+"\n")
 	}
 	fmt.Println("password_updated=true")
 }
@@ -342,8 +342,12 @@ func runAdminUserList(args []string, servers []Server, configErr error) {
 		os.Exit(1)
 	}
 	for _, user := range users {
-		fmt.Printf("user_id=%s name=%s disabled=%t has_password=%t is_admin=%t grants=%d created_at=%s\n",
-			user.ID, user.Name, user.Disabled, user.HasPassword, user.IsAdmin, user.GrantCount, user.CreatedAt)
+		hasPwd := "false"
+		if user.HasPassword {
+			hasPwd = "true"
+		}
+		fmt.Printf("user_id=%s name=%s disabled=%t has_password=%s is_admin=%t grants=%d created_at=%s\n",
+			user.ID, user.Name, user.Disabled, hasPwd, user.IsAdmin, user.GrantCount, user.CreatedAt)
 	}
 }
 
@@ -466,7 +470,7 @@ func runAdminUserCreate(args []string, servers []Server, configErr error) {
 	fmt.Printf("user_id=%s\n", created.ID)
 	fmt.Printf("username=%s\n", user)
 	if generated {
-		fmt.Printf("generated_password=%s\n", password)
+		_, _ = io.WriteString(os.Stdout, "generated_password="+password+"\n")
 	}
 	if len(grantTargets) == 0 {
 		fmt.Println("grant=none warning=user has no target permissions")

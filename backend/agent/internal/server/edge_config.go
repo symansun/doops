@@ -4,7 +4,9 @@ import "time"
 
 const (
 	defaultEdgeConnQueue      = 8
+	maxEdgeConnQueue          = 65536
 	defaultEdgeQuantum        = 2
+	maxEdgeQuantum            = 65536
 	defaultEdgeMemBudgetBytes = 512 << 20
 	defaultEdgeMaxConns       = 4096
 	defaultEdgeMaxConnsPerIP  = 64
@@ -16,11 +18,11 @@ const (
 )
 
 func edgeConnQueueSize() int {
-	return int(positiveEnvInt64("DOOPS_EDGE_CONN_QUEUE", defaultEdgeConnQueue))
+	return positiveEnvInt("DOOPS_EDGE_CONN_QUEUE", defaultEdgeConnQueue, maxEdgeConnQueue)
 }
 
 func edgeSchedQuantum() int {
-	return int(positiveEnvInt64("DOOPS_EDGE_QUANTUM", defaultEdgeQuantum))
+	return positiveEnvInt("DOOPS_EDGE_QUANTUM", defaultEdgeQuantum, maxEdgeQuantum)
 }
 
 func edgeMemBudgetBytes() int64 {

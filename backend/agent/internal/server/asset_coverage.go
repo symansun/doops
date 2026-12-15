@@ -199,7 +199,11 @@ func (h *GatewayHub) HandleAssetCoverage(w http.ResponseWriter, r *http.Request)
 		audit, err = h.targetStore.StartAudit(AuditEvent{Session: "asset-coverage", Action: GatewayAction("inventory:coverage:" + action)}.withAuth(auth))
 	}
 	if err == nil {
-		report, err = store.RunCoverageTransaction(r, auth, q, req, audit, parseErr)
+		if r.Method == http.MethodPost {
+			report, err = store.RunCoverageTransaction(r, auth, nil, req, audit, parseErr)
+		} else {
+			report, err = store.RunCoverageTransaction(r, auth, q, coverageRequest{}, audit, parseErr)
+		}
 	}
 	if err != nil {
 		problem := machineInventoryProblem{503, "coverage_unavailable", "覆盖率服务不可用，请检查数据库迁移和审计"}
@@ -219,8 +223,13 @@ func (h *GatewayHub) HandleAssetCoverage(w http.ResponseWriter, r *http.Request)
 		writeDoopsError(w, problem.status, "", doopsErrorResponse{Code: problem.code, Error: problem.code, Message: problem.message})
 		return
 	}
+	if r.Method == http.MethodPost {
+		writeJSONHTTP(w, report)
+		return
+	}
 	if q.Get("format") == "csv" {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Disposition", `attachment; filename="asset-coverage.csv"`)
 		_, _ = w.Write(coverageCSV(report))
 		return

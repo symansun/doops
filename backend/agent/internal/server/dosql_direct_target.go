@@ -104,9 +104,45 @@ func doSQLMSSQLTarget(databaseName, raw string) (doSQLTarget, error) {
 	return doSQLTarget{Engine: "mssql", Driver: "sqlserver", DSN: dsn.String(), Database: database, Address: dsn.Host}, nil
 }
 
+// splitMultiHostURI separates the raw authority host list before invoking
+// net/url.Parse, because Go's net/url rejects RFC-3986-incompatible multi-host
+// authorities such as "db-a.test:5432,db-b.test" or "[::1]:5432,[::2]:5433"
+// that libpq/pgx v5.13+ and MongoDB accept.
+func parseDoSQLURI(raw string) (*url.URL, string, error) {
+	trimmed := strings.TrimSpace(raw)
+	schemeEnd := strings.Index(trimmed, "://")
+	if schemeEnd <= 0 {
+		u, err := url.Parse(trimmed)
+		return u, "", err
+	}
+	afterScheme := trimmed[schemeEnd+3:]
+	authEnd := strings.IndexAny(afterScheme, "/?#")
+	authority := afterScheme
+	rest := ""
+	if authEnd >= 0 {
+		authority = afterScheme[:authEnd]
+		rest = afterScheme[authEnd:]
+	}
+	userPart := ""
+	hostList := authority
+	if at := strings.LastIndex(authority, "@"); at >= 0 {
+		userPart = authority[:at+1]
+		hostList = authority[at+1:]
+	}
+	if !strings.Contains(hostList, ",") {
+		u, err := url.Parse(trimmed)
+		return u, "", err
+	}
+	u, err := url.Parse(trimmed[:schemeEnd+3] + userPart + "placeholder.invalid" + rest)
+	if err != nil {
+		return nil, "", err
+	}
+	return u, hostList, nil
+}
+
 func doSQLURITarget(engine, driver, databaseName, raw string, schemes []string, defaultPort string) (doSQLTarget, error) {
-	parsed, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || parsed.Hostname() == "" || !containsDoSQLString(schemes, parsed.Scheme) {
+	parsed, rawHostList, err := parseDoSQLURI(raw)
+	if err != nil || (rawHostList == "" && parsed.Hostname() == "") || !containsDoSQLString(schemes, parsed.Scheme) {
 		return doSQLTarget{}, fmt.Errorf("dosql_connection_uri_invalid: %s credential needs connection_uri %s://user:password@host:port/database", engine, schemes[0])
 	}
 	if err := doSQLValidateTargetURI(engine, parsed); err != nil {
@@ -122,46 +158,47 @@ func doSQLURITarget(engine, driver, databaseName, raw string, schemes []string, 
 	}
 	address := net.JoinHostPort(parsed.Hostname(), port)
 	if engine == "mongodb" || engine == "postgres" {
-		var endpoints, hosts, ports []string
-		for _, host := range strings.Split(parsed.Host, ",") {
+		hostList := parsed.Host
+		if rawHostList != "" {
+			hostList = rawHostList
+		}
+		var endpoints []string
+		for _, host := range strings.Split(hostList, ",") {
 			endpoint, err := url.Parse(engine + "://" + host)
 			if err != nil || endpoint.Hostname() == "" {
 				return doSQLTarget{}, errors.New("dosql_connection_uri_invalid: invalid database endpoint")
 			}
 			port := endpoint.Port()
-			hosts = append(hosts, endpoint.Hostname())
-			if port != "" {
-				ports = append(ports, port)
-			}
 			if port == "" {
 				port = defaultPort
 			}
 			endpoints = append(endpoints, net.JoinHostPort(endpoint.Hostname(), port))
 		}
-		if engine == "postgres" {
-			// pgx compacts explicitly supplied ports, pairs them by host
-			// index, then reuses the first port for remaining hosts.
-			if len(ports) == 0 {
-				ports = []string{defaultPort}
-			}
-			for i, host := range hosts {
-				port := ports[0]
-				if i < len(ports) {
-					port = ports[i]
-				}
-				endpoints[i] = net.JoinHostPort(host, port)
-			}
-		}
 		address = strings.Join(endpoints, ",")
+	} else if rawHostList != "" {
+		return doSQLTarget{}, errors.New("dosql_connection_uri_invalid: multi-host authority is unsupported for this engine")
 	}
 	// The driver must receive the same explicit endpoint as the journal.
 	// In particular, pgx otherwise takes an omitted port from PGPORT.
-	parsed.Host = address
+	scheme := parsed.Scheme
 	if engine == "postgres" {
-		parsed.Scheme = "postgres"
+		scheme = "postgres"
+	}
+	var dsn strings.Builder
+	dsn.WriteString(scheme)
+	dsn.WriteString("://")
+	if parsed.User != nil {
+		dsn.WriteString(parsed.User.String())
+		dsn.WriteByte('@')
+	}
+	dsn.WriteString(address)
+	dsn.WriteString(parsed.EscapedPath())
+	if parsed.RawQuery != "" {
+		dsn.WriteByte('?')
+		dsn.WriteString(parsed.RawQuery)
 	}
 	return doSQLTarget{
-		Engine: engine, Driver: driver, DSN: parsed.String(), Database: database,
+		Engine: engine, Driver: driver, DSN: dsn.String(), Database: database,
 		Address: address,
 	}, nil
 }

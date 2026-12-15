@@ -31,7 +31,8 @@ export async function POST(req: Request) {
     const gatewayBase = allowedGatewayBase(gateway)
     // Signed browser address so the Gateway limits per browser, not per console
     // host. Empty when DOOPS_CONSOLE_FORWARD_SECRET or the hop count is unset.
-    const res = await fetch(`${gatewayBase}/v1/auth/login`, {
+    const loginUrl = new URL("/v1/auth/login", gatewayBase).href
+    const res = await fetch(loginUrl, {
       method: "POST",
       headers: { ...forwardClientHeaders(req), "Content-Type": "application/json" },
       body: JSON.stringify({ username, password, name: name || "doops-console" }),

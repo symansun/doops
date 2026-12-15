@@ -119,7 +119,7 @@ func writeEnrollHash(t *testing.T, store *testMongoStore, fx enrollFixture, id, 
 // Create*Enrollment wrote.
 func presetLegacyEnrollHash(t *testing.T, store *testMongoStore, fx enrollFixture, id, plain string) string {
 	t.Helper()
-	legacy, err := bcrypt.GenerateFromPassword(tokenPassword(plain), bcrypt.DefaultCost)
+	legacy, err := bcrypt.GenerateFromPassword(legacyTokenBcryptDigest(plain), bcrypt.DefaultCost)
 	if err != nil {
 		t.Fatalf("bcrypt hash: %v", err)
 	}

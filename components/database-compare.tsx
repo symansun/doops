@@ -196,10 +196,13 @@ export function DatabaseCompare({
   }
 
   function addDataTableRow() {
+    const bytes = new Uint8Array(4)
+    globalThis.crypto.getRandomValues(bytes)
+    const suffix = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")
     setDataTables((prev) => [
       ...prev,
       {
-        id: `dt-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`,
+        id: `dt-${Date.now()}-${suffix}`,
         table: "",
         keyColumns: "id",
         ignoreColumns: "updated_at,created_at",

@@ -10,10 +10,13 @@ import (
 // 不解密后续记录，源站证书与私钥始终留在源站
 //（docs/design/DOOPS_EDGE_TUNNEL.md §3、§6.3）。
 
-const defaultEdgeHelloBytes = 4096
+const (
+	defaultEdgeHelloBytes = 4096
+	maxEdgeHelloBytes     = 1 << 20
+)
 
-func edgeHelloBytes() int64 {
-	return positiveEnvInt64("DOOPS_EDGE_HELLO_BYTES", defaultEdgeHelloBytes)
+func edgeHelloBytes() int {
+	return positiveEnvInt("DOOPS_EDGE_HELLO_BYTES", defaultEdgeHelloBytes, maxEdgeHelloBytes)
 }
 
 const (
@@ -85,7 +88,7 @@ func assembleTLSClientHello(buffered []byte) ([]byte, error) {
 		}
 		messageLen = int(body[1])<<16 | int(body[2])<<8 | int(body[3])
 		total := tlsHandshakeHeaderBytes + messageLen
-		if limit := int(edgeHelloBytes()); total > limit {
+		if limit := edgeHelloBytes(); total > limit {
 			return nil, fmt.Errorf("edge: client hello %d bytes exceeds limit %d", total, limit)
 		}
 	}

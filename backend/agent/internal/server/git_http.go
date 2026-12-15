@@ -9,9 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 )
+
+var gitRepoNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.git$`)
 
 // Git HTTP is private to the authenticated Gateway tunnel. Each request owns
 // its Git process group, including receive hooks, until synchronous cleanup.
@@ -22,17 +25,22 @@ type gitHTTPHandler struct {
 }
 
 func newGitHTTPHandler(root, postReceive string) (*gitHTTPHandler, error) {
-	if err := os.MkdirAll(root, 0755); err != nil {
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
 		return nil, err
 	}
-	handler := &gitHTTPHandler{root: root, gitPath: "git", postReceive: postReceive}
-	entries, err := os.ReadDir(root)
+	absRoot = filepath.Clean(absRoot)
+	if err := os.MkdirAll(absRoot, 0755); err != nil {
+		return nil, err
+	}
+	handler := &gitHTTPHandler{root: absRoot, gitPath: "git", postReceive: postReceive}
+	entries, err := os.ReadDir(absRoot)
 	if err != nil {
 		return nil, err
 	}
 	for _, entry := range entries {
-		if entry.IsDir() && strings.HasSuffix(entry.Name(), ".git") {
-			if err := handler.installHook(filepath.Join(root, entry.Name())); err != nil {
+		if entry.IsDir() && gitRepoNamePattern.MatchString(entry.Name()) && !strings.Contains(entry.Name(), "..") {
+			if err := handler.installHook(entry.Name()); err != nil {
 				return nil, err
 			}
 		}
@@ -40,17 +48,36 @@ func newGitHTTPHandler(root, postReceive string) (*gitHTTPHandler, error) {
 	return handler, nil
 }
 
-func (h *gitHTTPHandler) installHook(repo string) error {
+func (h *gitHTTPHandler) resolveRepoPath(name string) (string, error) {
+	if !gitRepoNamePattern.MatchString(name) || strings.Contains(name, "..") || filepath.Base(name) != name {
+		return "", fmt.Errorf("invalid Git repository name")
+	}
+	root := filepath.Clean(h.root)
+	repo := filepath.Join(root, name)
+	if !strings.HasPrefix(repo, root+string(os.PathSeparator)) {
+		return "", fmt.Errorf("Git repository escapes root")
+	}
+	return repo, nil
+}
+
+func (h *gitHTTPHandler) installHook(repoName string) error {
 	if h.postReceive == "" {
 		return nil
 	}
-	return os.WriteFile(filepath.Join(repo, "hooks", "post-receive"), []byte(h.postReceive), 0755)
+	repo, err := h.resolveRepoPath(repoName)
+	if err != nil {
+		return err
+	}
+	hookPath := filepath.Join(repo, "hooks", "post-receive")
+	if !strings.HasPrefix(hookPath, filepath.Clean(h.root)+string(os.PathSeparator)) {
+		return fmt.Errorf("Git hook escapes root")
+	}
+	return os.WriteFile(hookPath, []byte(h.postReceive), 0755)
 }
 
 func (h *gitHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/"), "/")
-	if len(parts) < 2 || !strings.HasSuffix(parts[0], ".git") || parts[0] == ".git" ||
-		strings.Contains(parts[0], "..") || strings.ContainsAny(parts[0], "\\\x00") {
+	if len(parts) < 2 || !gitRepoNamePattern.MatchString(parts[0]) || strings.Contains(parts[0], "..") {
 		http.Error(w, "invalid Git repository path", http.StatusBadRequest)
 		return
 	}
@@ -76,7 +103,10 @@ func (h *gitHTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *gitHTTPHandler) serve(w http.ResponseWriter, r *http.Request, name, service string, advertise bool) error {
-	repo := filepath.Join(h.root, name)
+	repo, err := h.resolveRepoPath(name)
+	if err != nil {
+		return err
+	}
 	info, err := os.Lstat(repo)
 	if os.IsNotExist(err) {
 		if err := runGitHTTPCommand(r.Context(), exec.Command(h.gitPath, "init", "--bare", repo), nil, io.Discard, ""); err != nil {
@@ -88,14 +118,18 @@ func (h *gitHTTPHandler) serve(w http.ResponseWriter, r *http.Request, name, ser
 		return fmt.Errorf("Git repository is not a directory")
 	}
 	for _, dir := range []string{"objects", "hooks"} {
-		info, err := os.Stat(filepath.Join(repo, dir))
+		subDir := filepath.Join(repo, dir)
+		if !strings.HasPrefix(subDir, filepath.Clean(h.root)+string(os.PathSeparator)) {
+			return fmt.Errorf("Git repository subdirectory escapes root")
+		}
+		info, err := os.Stat(subDir)
 		if err != nil || !info.IsDir() {
 			return fmt.Errorf("incomplete Git repository: missing %s directory", dir)
 		}
 	}
 	// Init may have exited before cancellation was observed but before hooks
 	// were installed. Every admitted request ensures the required hook exists.
-	if err := h.installHook(repo); err != nil {
+	if err := h.installHook(name); err != nil {
 		return err
 	}
 

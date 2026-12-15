@@ -15,14 +15,14 @@ RUN mkdir -p /out \
   && (cd /src/tunnel-gateway && CGO_ENABLED=0 go build \
     -o /out/tunnel-gateway ./cmd/tunnel-gateway)
 
-FROM node:24-bookworm-slim AS deps
+FROM node:24-alpine AS deps
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 RUN pnpm install --frozen-lockfile
 
-FROM node:24-bookworm-slim AS builder
+FROM node:24-alpine AS builder
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN corepack enable
@@ -39,18 +39,19 @@ COPY backend/docs ./backend/docs
 COPY next.config.mjs package.json pnpm-lock.yaml pnpm-workspace.yaml postcss.config.mjs tsconfig.json ./
 RUN pnpm build
 
-FROM node:24-bookworm-slim AS runner
+FROM node:24-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV HOSTNAME=0.0.0.0
 ENV PORT=3000
 
-# Ensure system root CAs exist for both Next.js and Go binaries (e.g., doops-gateway
-# bootstrapped in this image calling outbound HTTPS LLM / webhook endpoints).
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
+# Ensure system root CAs exist and strip build-time package managers (npm/corepack)
+# that are unused by Next.js standalone at runtime.
+RUN apk upgrade --no-cache \
+  && apk add --no-cache ca-certificates \
+  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+            /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 
 COPY --from=go-builder /out/doops-gateway /usr/local/bin/doops-gateway
 COPY --from=go-builder /out/tunnel-gateway /usr/local/bin/tunnel-gateway

@@ -1534,7 +1534,7 @@ func (s *MongoGatewayStore) VerifyEdgeEnrollment(token, cluster, instance string
 			return EdgeEnrollment{}, ErrUnauthorized
 		}
 	case isLegacyTokenHash(rec.Hash):
-		if bcrypt.CompareHashAndPassword([]byte(rec.Hash), tokenPassword(token)) != nil {
+		if bcrypt.CompareHashAndPassword([]byte(rec.Hash), legacyTokenBcryptDigest(token)) != nil {
 			return EdgeEnrollment{}, ErrUnauthorized
 		}
 		_, _ = s.Collection("targets").UpdateOne(
