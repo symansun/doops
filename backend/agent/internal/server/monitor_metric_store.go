@@ -674,22 +674,6 @@ type monitorRunDiff struct {
 	ChangedChecks  []monitorRunCheckChange   `json:"changed_checks"`
 }
 
-// monitorRunDiffPrevStartSQL returns the newest run clock that has an item for
-// one (cluster, instance, strategy) series. MAX() over the series index range
-// needs no sort, so the join no longer materialises a temp B-tree.
-const monitorRunDiffPrevStartSQL = `SELECT MAX(r.started_at_ms)
-	FROM monitor_run_items i JOIN monitor_runs r ON r.id=i.run_id
-	WHERE i.cluster=? AND i.instance=? AND i.strategy=? AND r.id<>? AND r.status<>'' AND r.status<>'running' AND r.started_at_ms<?`
-
-// monitorRunDiffPrevItemSQL returns the last item of the runs that started at
-// the newest run clock. Ordering by item id with the series prefix is served by
-// idx_monitor_run_items_series (entries are rowid-ordered), so it needs no sort
-// either; ties on started_at_ms still resolve by item id like the old query.
-const monitorRunDiffPrevItemSQL = `SELECT i.run_id, r.status, i.id, i.checks_json, i.artifact_dir, i.artifact_json
-	FROM monitor_run_items i JOIN monitor_runs r ON r.id=i.run_id
-	WHERE i.cluster=? AND i.instance=? AND i.strategy=? AND r.id<>? AND r.status<>'' AND r.status<>'running' AND r.started_at_ms=?
-	ORDER BY i.id DESC LIMIT 1`
-
 type monitorRunDiffPrevious struct {
 	RunID        string
 	AtMs         int64
@@ -698,25 +682,6 @@ type monitorRunDiffPrevious struct {
 	ArtifactDir  string
 	ArtifactJSON string
 }
-
-// findPreviousMonitorRunItem returns the item the diff compares against.
-//
-// The comparison order is (run.started_at_ms DESC, item.id DESC): the newest
-// terminal run of the series wins and inside it the last persisted item. Item
-// started_at_ms is not interchangeable with run started_at_ms — an item starts
-// when its target is dispatched, after the run started
-// (monitor_engine_runner.go newSkillRunItem / newCommandRunItem) — so ordering
-// by the item column would pick another run whenever two runs overlap. The old
-// join therefore had to sort every candidate row (SF-04 观察项 D1:
-// USE TEMP B-TREE FOR ORDER BY). Both statements below walk only the series'
-// index range: the first aggregates MAX(run started_at_ms) and the second picks
-// the last item inside that run-clock group, so the answer is unchanged and no
-// temp B-tree is built. Keeping the EXISTS-probe-per-run variant instead would
-// have degraded to runs×series index visits whenever recent runs of other
-// targets sit between two runs of this series.
-
-// attachMonitorRunItemDiffs fills item.Diff by comparing each item against the
-// previous terminal run of the same (cluster, instance, strategy) series.
 
 func buildMonitorMetricDeltas(previous, current []monitorMetricPoint) []monitorMetricDelta {
 	type pair struct {

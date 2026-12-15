@@ -451,10 +451,6 @@ func readSkillFilesFromRoot(root, slug string) (string, []platformSkillFile, boo
 	return string(mdBytes), files, true
 }
 
-type skillRowScanner interface {
-	Scan(dest ...any) error
-}
-
 // The execution contract is part of the package: resolve it from the effective
 // SKILL.md + files so an on-disk edit takes effect on the very next read.
 

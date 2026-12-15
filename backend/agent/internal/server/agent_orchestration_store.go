@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -221,34 +220,6 @@ func normalizeAgentSkillSlugs(slugs []string) []string {
 	out := append([]string(nil), slugs...)
 	sort.Strings(out)
 	return out
-}
-
-func scanAgentInstance(scanner interface{ Scan(...any) error }) (AgentInstance, error) {
-	var rec AgentInstance
-	var skillJSON string
-	var hostAccess int
-	if err := scanner.Scan(&rec.ID, &rec.RequestID, &rec.Name, &rec.TenantID, &rec.Cluster, &rec.Instance, &rec.Namespace, &rec.GatewayURL, &rec.ImageRepository, &rec.ImageDigest, &rec.SkillProfile, &skillJSON, &hostAccess, &rec.Kubeconfig, &rec.Status, &rec.FailureReason, &rec.CreatedBy, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
-		return AgentInstance{}, err
-	}
-	if err := json.Unmarshal([]byte(skillJSON), &rec.SkillSlugs); err != nil {
-		return AgentInstance{}, fmt.Errorf("decode agent skill slugs: %w", err)
-	}
-	rec.HostAccess = hostAccess != 0
-	return rec, nil
-}
-
-const agentInstanceColumns = `id, request_id, name, tenant_id, cluster, instance, namespace, gateway_url, image_repository, image_digest, skill_profile, skill_slugs_json, host_access, kubeconfig_source, status, failure_reason, created_by, created_at, updated_at`
-
-// Ensure the exact target and name cannot be claimed by two active desired instances.
-
-func isAgentInstanceUniqueErr(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := err.Error()
-	return strings.Contains(msg, "UNIQUE constraint failed") ||
-		strings.Contains(msg, "Duplicate entry") ||
-		strings.Contains(strings.ToLower(msg), "unique constraint")
 }
 
 func sameAgentInstanceCreateRequest(existing AgentInstance, req AgentInstanceCreateRequest) bool {

@@ -36,6 +36,7 @@ func TestArchitectureSchemaTableBudget(t *testing.T) {
 		"gateway_store_schema.go",
 		"audit_indexes.sql",
 		"audit_indexes.go",
+		"credential_store_scan.go",
 		filepath.Join("..", "..", "..", "scripts", "gateway-sqlite-snapshot.py"),
 	} {
 		if _, err := os.Stat(retired); !os.IsNotExist(err) {
@@ -116,6 +117,59 @@ func TestArchitectureSchemaTableBudget(t *testing.T) {
 	if len(usedCollections) == 0 {
 		t.Fatal("AST scan found zero .Collection(...) calls in gateway_mongo_*.go; check is vacuous")
 	}
+}
+
+// TestArchitectureControlPlaneNoRawSQL guarantees that the MongoDB-only Gateway
+// control plane does not retain or reintroduce hand-written SQL statements,
+// SQLite/MySQL clauses, or database/sql row scanners outside dosql_*.go.
+func TestArchitectureControlPlaneNoRawSQL(t *testing.T) {
+	rawSQLPattern := regexp.MustCompile(`(?is)\b(?:SELECT\s+.+?\s+FROM|INSERT\s+INTO|UPDATE\s+[A-Za-z_][A-Za-z0-9_]*\s+SET|DELETE\s+FROM|CREATE\s+TABLE|INDEXED\s+BY)\b|\bjson_extract\s*\(`)
+	files := parseProductionSources(t)
+	scanned := 0
+	for _, src := range files {
+		if strings.HasPrefix(src.name, "dosql_") {
+			continue
+		}
+		scanned++
+		ast.Inspect(src.file, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.BasicLit:
+				if val, ok := stringLiteralValue(node); ok && rawSQLPattern.MatchString(val) {
+					pos := src.fset.Position(node.Pos())
+					t.Errorf("%s:%d contains raw SQL literal in MongoDB-only control plane: %q", src.name, pos.Line, truncateForGuard(val, 96))
+				}
+			case *ast.SelectorExpr:
+				if pkg, ok := node.X.(*ast.Ident); ok && pkg.Name == "sql" && node.Sel.Name != "ErrNoRows" {
+					pos := src.fset.Position(node.Pos())
+					t.Errorf("%s:%d uses database/sql symbol sql.%s outside dosql_*.go (only sql.ErrNoRows sentinel is allowed in control plane)", src.name, pos.Line, node.Sel.Name)
+				}
+			case *ast.InterfaceType:
+				if node.Methods == nil {
+					return true
+				}
+				for _, field := range node.Methods.List {
+					for _, name := range field.Names {
+						if name.Name == "Scan" {
+							pos := src.fset.Position(field.Pos())
+							t.Errorf("%s:%d defines SQL row scanner interface method Scan(...) outside dosql_*.go", src.name, pos.Line)
+						}
+					}
+				}
+			}
+			return true
+		})
+	}
+	if scanned == 0 {
+		t.Fatal("AST scan found zero control-plane production files; check is vacuous")
+	}
+}
+
+func truncateForGuard(s string, max int) string {
+	compact := strings.Join(strings.Fields(s), " ")
+	if len(compact) <= max {
+		return compact
+	}
+	return compact[:max] + "..."
 }
 
 func TestArchitectureMetricEngineNoNewDomainExtractors(t *testing.T) {

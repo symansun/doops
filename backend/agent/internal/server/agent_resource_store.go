@@ -205,54 +205,6 @@ func boundTargetManifest(m *targetManifest) error {
 	return nil
 }
 
-// agentResourceAppliedPredicate is the WHERE clause of saveAgentResourceApplied.
-// The UPDATE and its existence re-check share it verbatim so the two statements
-// can never disagree about which rows count as an online, in-sync agent.
-const agentResourceAppliedPredicate = `cluster=? AND instance=? AND manifest_revision=? AND EXISTS(SELECT 1 FROM agent_status a WHERE a.cluster=agent_resource_state.cluster AND a.instance=agent_resource_state.instance AND a.status='online' AND a.generation=? AND a.connected_at=?)`
-
-// saveAgentResourceApplied records the manifest revision the agent confirmed.
-//
-// MySQL counts changed rows, not matched rows, for UPDATE: a heartbeat that
-// already wrote the same applied_revision matches the row but changes nothing,
-// so affected == 0 must not be read as "agent disconnected" (INT-61, which
-// agent_resource_sync.go:72 then swallowed). A zero count is re-checked with an
-// existence SELECT under the identical predicate in the same transaction; only a
-// row that is really gone, offline, or on another generation/connection returns
-// errResourceSyncDisconnected.
-
-// declaredAgentResourcesSQL returns the statement declaredAgentResources runs.
-// The seven unions repeat the target pair once per placeholder, in text order,
-// so MySQL binds the same values SQLite used to bind by index; the INT-19 test
-// executes this exact text against a real MySQL server.
-func declaredAgentResourcesSQL() string {
-	const (
-		useColumn     = "use"
-		keyColumn     = "key"
-		database      = "json_array(json_extract(c.details,'$.engine'),json_extract(c.details,'$.host'),json_extract(c.details,'$.port'),json_extract(c.details,'$.database'))"
-		grantUse      = "json_extract(g.scope_json,'$.use')"
-		grantCluster  = "json_extract(g.scope_json,'$.cluster')"
-		grantInstance = "json_extract(g.scope_json,'$.instance')"
-	)
-	return `SELECT kind,id,name,` + keyColumn + `,identity,credential_type,` + useColumn + ` FROM (
-		SELECT 'machine' AS kind, m.asset_id AS id, m.name AS name, CASE WHEN b.host_sha256 IS NULL THEN '' ELSE 'host' END AS ` + keyColumn + `,
-		 COALESCE(b.host_sha256,'') AS identity, '' AS credential_type, '' AS ` + useColumn + ` FROM inventory_machines m
-		 LEFT JOIN machine_diagnostic_bindings b ON b.asset_id=m.asset_id AND b.cluster=m.cluster AND b.instance=m.instance AND b.cluster=? AND b.instance=?
-		 WHERE (m.cluster=? AND m.instance=?) OR EXISTS (SELECT 1 FROM inventory_agent_assets a WHERE a.kind='machine' AND a.asset_id=m.asset_id AND a.cluster=? AND a.instance=?)
-		UNION ALL SELECT 'cluster', c.asset_id, c.name, 'current', c.kube_system_uid, '', '' FROM cluster_inventory_sources c WHERE c.cluster=? AND c.instance=?
-		UNION ALL SELECT 'cluster', a.asset_id, MIN(c.name), '', '', '', '' FROM inventory_agent_assets a JOIN cluster_inventory_sources c ON c.asset_id=a.asset_id
-		 WHERE a.kind='cluster' AND a.cluster=? AND a.instance=? AND NOT EXISTS (SELECT 1 FROM cluster_inventory_sources n WHERE n.cluster=a.cluster AND n.instance=a.instance AND n.asset_id=a.asset_id) GROUP BY a.asset_id
-		UNION ALL SELECT 'system', b.asset_id, b.name, '', '', '', '' FROM inventory_business_systems b WHERE
-		 EXISTS (SELECT 1 FROM inventory_business_deployments d WHERE d.asset_id=b.asset_id AND d.cluster=? AND d.instance=?) OR
-		 EXISTS (SELECT 1 FROM inventory_agent_assets a WHERE a.kind='system' AND a.asset_id=b.asset_id AND a.cluster=? AND a.instance=?)
-		UNION ALL SELECT 'namespace', n.name, n.name, n.name, n.uid, '', '' FROM cluster_inventory_namespaces n WHERE n.cluster=? AND n.instance=?
-		UNION ALL SELECT c.kind, c.id, c.name, '',
-		 CASE c.kind WHEN 'database' THEN ` + database + ` ELSE '' END, '', ''
-		 FROM inventory_resource_catalog c WHERE c.cluster=? AND c.instance=? AND c.kind IN ('database','image','repository')
-		UNION ALL SELECT 'credential', c.name, c.name, c.id, '', c.type, ` + grantUse + ` FROM credentials c JOIN credential_grants g ON g.credential_id=c.id
-		 WHERE c.state='active' AND g.state='active' AND ` + grantCluster + `=? AND ` + grantInstance + `=?
-	) AS declared ORDER BY 1,2,4,7`
-}
-
 func safeManifestAttrValue(v string) bool {
 	return v != "" && len(v) <= 253 && validManifestDisplayName(v) && !credentialScalarContainsInlineMaterial(v)
 }

@@ -1,10 +1,7 @@
 package server
 
 import (
-	"database/sql"
-
 	"errors"
-
 	"time"
 )
 
@@ -64,43 +61,6 @@ type AgentHeartbeatUpdate struct {
 	LastSeen   time.Time
 }
 
-// TouchAgentsContext persists heartbeats for all supplied live agent sessions.
-// Updates are sorted deterministically by (cluster, instance) to prevent
-// cross-transaction InnoDB row-lock deadlocks. On MySQL, updates are sent in
-// single-statement batches (up to 100 agents per UPDATE) so N online agents
-// consume 1 WAN round-trip instead of N+4.
-
-const agentStatusColumns = `cluster, instance, token_id, remote, release_commit, status, generation, mode, kubernetes_available, connected_at, last_seen, updated_at,
-	archived_at, archived_by`
-
-func scanAgentStatus(row interface{ Scan(dest ...any) error }) (AgentStatus, error) {
-	var agent AgentStatus
-	var connected, lastSeen, updated, archived, mode string
-	var kubernetesAvailable sql.NullBool
-	if err := row.Scan(&agent.Cluster, &agent.Instance, &agent.TokenID, &agent.Remote, &agent.ReleaseCommit,
-		&agent.Status, &agent.Generation, &mode, &kubernetesAvailable, &connected, &lastSeen, &updated, &archived, &agent.ArchivedBy); err != nil {
-		return AgentStatus{}, err
-	}
-	agent.Mode = mode
-	if kubernetesAvailable.Valid {
-		value := kubernetesAvailable.Bool
-		agent.KubernetesAvailable = &value
-	}
-	if connected != "" {
-		agent.ConnectedAt, _ = parseTime(connected)
-	}
-	if lastSeen != "" {
-		agent.LastSeen, _ = parseTime(lastSeen)
-	}
-	if updated != "" {
-		agent.UpdatedAt, _ = parseTime(updated)
-	}
-	if archived != "" {
-		agent.ArchivedAt, _ = parseTime(archived)
-	}
-	return agent, nil
-}
-
 // ListAgentStatus returns every instance record, archived ones included; the
 // registry needs all generations and callers filter what they display.
 
@@ -111,13 +71,6 @@ func scanAgentStatus(row interface{ Scan(dest ...any) error }) (AgentStatus, err
 
 // UnarchiveAgentStatus clears the archive mark; a record that is not archived
 // is returned unchanged.
-//
-// MySQL counts changed rows, not matched rows, for UPDATE: repeating this call
-// on a record whose archived_at is already empty matches the row but changes
-// nothing, so affected == 0 alone cannot mean "absent" (INT-61). A zero count is
-// re-checked with an existence SELECT in the same transaction; a record that is
-// still there takes the normal success path, and only a missing one returns
-// ErrAgentStatusNotFound.
 
 type AgentRemainingReferences struct {
 	ActiveCredentialGrants   int `json:"active_credential_grants"`

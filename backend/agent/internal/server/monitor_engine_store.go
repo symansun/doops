@@ -2,8 +2,6 @@ package server
 
 import (
 	"context"
-
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -11,51 +9,6 @@ import (
 	"strings"
 	"time"
 )
-
-// ---------------- Schedules CRUD ----------------
-
-func scanMonitorSchedule(row interface{ Scan(...any) error }) (monitorScheduleRecord, error) {
-	var rec monitorScheduleRecord
-	var enabledInt int
-	var targetsRaw, tagsRaw, skillsRaw, inputsRaw, thresholdsRaw string
-	err := row.Scan(
-		&rec.ID, &rec.Name, &rec.Description, &enabledInt, &rec.ScopeMode,
-		&targetsRaw, &tagsRaw, &skillsRaw, &rec.Prompt, &rec.Command, &inputsRaw, &thresholdsRaw,
-		&rec.IntervalSeconds, &rec.NextRunAtMs, &rec.LastRunAtMs,
-		&rec.LastRunID, &rec.LastStatus, &rec.CreatedBy, &rec.CreatedAt, &rec.UpdatedAt,
-	)
-	if err != nil {
-		return rec, err
-	}
-	rec.Enabled = enabledInt != 0
-	rec.Targets = []monitorTargetRef{}
-	rec.Tags = []string{}
-	rec.Skills = []string{}
-	_ = json.Unmarshal([]byte(targetsRaw), &rec.Targets)
-	_ = json.Unmarshal([]byte(tagsRaw), &rec.Tags)
-	_ = json.Unmarshal([]byte(skillsRaw), &rec.Skills)
-	if strings.TrimSpace(inputsRaw) != "" && strings.TrimSpace(inputsRaw) != "{}" {
-		var parsedInputs map[string]any
-		if json.Unmarshal([]byte(inputsRaw), &parsedInputs) == nil && len(parsedInputs) > 0 {
-			rec.Inputs = parsedInputs
-		}
-	}
-	_ = json.Unmarshal([]byte(thresholdsRaw), &rec.Thresholds)
-	rec.Skills = normalizeSkillSlugs(rec.Skills)
-	rec.Prompt = strings.TrimSpace(rec.Prompt)
-	rec.Command = strings.TrimSpace(rec.Command)
-	rec.Thresholds = normalizeMonitorThresholds(rec.Thresholds)
-	return rec, nil
-}
-
-// strategies_json is never read and never updated at runtime. It is still
-// named here with the constant "[]" because the frozen MySQL DDL declares
-// it NOT NULL with no default (gateway_mysql_schema.sql), and MySQL 8.4 in
-// strict mode rejects an INSERT that omits such a column with error 1364.
-// SQLite would fill its DDL default; MySQL has none to fill. Drop this
-// column from the INSERT once the MySQL DDL may give it a default that does
-// not trip the copier guard (INT-05/INT-08: a TEXT column takes no literal
-// default, and a DEFAULT_GENERATED extra is reported as schema drift).
 
 // ClaimDueMonitorSchedules atomically picks up to limit due schedules and advances their next_run_at_ms.
 
@@ -261,41 +214,6 @@ func projectMonitorRunForVisibleItems(run monitorRunRecord, items []monitorRunIt
 func monitorItemDispatchMode(evidence map[string]any) string {
 	mode, _ := evidence["dispatch_mode"].(string)
 	return mode
-}
-
-// File-first: a row with an artifact directory reads the full payload
-// back from disk. Legacy rows without one keep their SQLite text
-// columns, so upgrades stay lossless.
-
-// The index row survives its payload when retention deletes the files
-// first (spec §3.3), or when an operator removes the directory by hand.
-// Report that instead of returning a silent 200 with an empty body.
-// Rows without artifact_dir are legacy text fallbacks (or gap items that
-// never had an artifact) and stay present.
-
-// Close the item cursor before the diff lookups so the single write
-// connection is free (SQLite store runs with MaxOpenConns=1).
-
-func scanResourceSnapshot(row interface{ Scan(...any) error }) (monitorResourceSnapshot, error) {
-	var snap monitorResourceSnapshot
-	var tagsRaw, detailsRaw string
-	err := row.Scan(
-		&snap.ID, &snap.Cluster, &snap.Instance, &snap.AssetID, &snap.AssetName, &snap.AssetKind,
-		&snap.Strategy, &snap.CollectorMethod, &snap.CollectedAtMs, &snap.RunID, &snap.Status,
-		&snap.CPUCores, &snap.CPUTotalCores, &snap.CPUPercent,
-		&snap.MemoryUsedBytes, &snap.MemoryTotalBytes, &snap.MemoryPercent,
-		&snap.DiskUsedBytes, &snap.DiskTotalBytes, &snap.DiskPercent,
-		&snap.NetBytesPerSec, &snap.DiskIOPS, &snap.DiskLatencyMs, &snap.GPUPercent,
-		&snap.ResponseTimeMs, &snap.ErrorRate, &snap.ActiveConnections, &snap.RequestsPerSec,
-		&snap.UptimeSeconds, &snap.Load1m, &snap.OSInfo, &snap.KernelInfo, &tagsRaw, &detailsRaw,
-	)
-	if err != nil {
-		return snap, err
-	}
-	snap.Tags = []string{}
-	_ = json.Unmarshal([]byte(tagsRaw), &snap.Tags)
-	_ = json.Unmarshal([]byte(detailsRaw), &snap.Details)
-	return snap, nil
 }
 
 func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, rangeKey, clusterFilter, kindFilter, tagFilter string) (monitorOverviewResponse, error) {
