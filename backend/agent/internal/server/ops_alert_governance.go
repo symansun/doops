@@ -323,19 +323,19 @@ func newOpsAlertGovernanceHandler(h *GatewayHub) *opsAlertGovernanceHandler {
 }
 
 type opsAlertGovernanceRequest struct {
-	Action           string `json:"action"`
-	ID               string `json:"id,omitempty"`
-	Cluster          string `json:"cluster,omitempty"`
-	Instance         string `json:"instance,omitempty"`
-	ScheduleID       string `json:"schedule_id,omitempty"`
-	AssetID          string `json:"asset_id,omitempty"`
-	Reason           string `json:"reason,omitempty"`
-	FreezeChanges    bool   `json:"freeze_changes,omitempty"`
-	DurationMins     int64  `json:"duration_minutes,omitempty"`
-	DurationMinsAlt  int64  `json:"duration_mins,omitempty"`
-	EndsAtMs         int64  `json:"ends_at_ms,omitempty"`
-	AlertKey         string `json:"alert_key,omitempty"`
-	Note             string `json:"note,omitempty"`
+	Action          string `json:"action"`
+	ID              string `json:"id,omitempty"`
+	Cluster         string `json:"cluster,omitempty"`
+	Instance        string `json:"instance,omitempty"`
+	ScheduleID      string `json:"schedule_id,omitempty"`
+	AssetID         string `json:"asset_id,omitempty"`
+	Reason          string `json:"reason,omitempty"`
+	FreezeChanges   bool   `json:"freeze_changes,omitempty"`
+	DurationMins    int64  `json:"duration_minutes,omitempty"`
+	DurationMinsAlt int64  `json:"duration_mins,omitempty"`
+	EndsAtMs        int64  `json:"ends_at_ms,omitempty"`
+	AlertKey        string `json:"alert_key,omitempty"`
+	Note            string `json:"note,omitempty"`
 }
 
 func (r opsAlertGovernanceRequest) effectiveDurationMins() int64 {

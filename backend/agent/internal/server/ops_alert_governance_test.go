@@ -125,12 +125,12 @@ func TestOpsAlertGovernanceHTTPTargetScopeAndAntiOverwrite(t *testing.T) {
 	// Seed a multi-target failed run covering zheyin/node-a and zheyin/admin (not node-b).
 	now := time.Now().UTC().UnixMilli()
 	run := monitorRunRecord{
-		ID:          "run_multi_rbac",
-		TriggerKind: "scheduled",
-		Status:      "critical",
-		StartedAtMs: now - 5000,
+		ID:           "run_multi_rbac",
+		TriggerKind:  "scheduled",
+		Status:       "critical",
+		StartedAtMs:  now - 5000,
 		FinishedAtMs: now - 1000,
-		Skills:      []string{"inspect-host"},
+		Skills:       []string{"inspect-host"},
 	}
 	if err := f.store.CreateMonitorRun(ctx, run); err != nil {
 		t.Fatalf("CreateMonitorRun: %v", err)
