@@ -327,11 +327,11 @@ func (s *ClientService) beginExecution(agent *GatewayAgent, operationID string, 
 		return err
 	}
 	// Persist the dispatch state outside both registry.mu and activeOpsMu so a
-	// slow SQLite write never stalls unrelated targets or active-op lookups.
+	// slow database write never stalls unrelated targets or active-op lookups.
 	if err := s.store.MarkExecutionDispatched(auditID); err != nil {
 		return fmt.Errorf("execution_audit_unavailable: %w", err)
 	}
 	// Re-verify under locks in case the Agent was replaced or the operation was
-	// canceled while waiting on SQLite. Callers finish the audit record on error.
+	// canceled while waiting on persistence. Callers finish the audit record on error.
 	return s.admitExecutionCheck(agent, operationID, true)
 }

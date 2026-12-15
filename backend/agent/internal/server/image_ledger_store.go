@@ -379,13 +379,6 @@ type imageLedgerResponse struct {
 	Schedules    []monitorScheduleRecord `json:"schedules"`
 }
 
-// Pre-load non-admin target grants before opening row cursors; MySQL rejects
-// a second query on the same tx while regRows/repoRows are still streaming.
-
-// 1. Load registries
-
-// 2. Load repositories
-
 // Aggregate summary & project list across all authorized repos matching cluster/instance/registry
 
 // Apply row-level filters (project, source_kind, running, vuln, query)

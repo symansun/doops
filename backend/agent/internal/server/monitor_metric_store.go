@@ -643,7 +643,7 @@ func downsampleMonitorMetricSeries(series *monitorMetricSeries, fromMs, toMs int
 
 // ListLatestInspectionMetricPairs queries each exact (skill_slug, metric_key)
 // pair independently with a per-pair row cap, eliminating cross-skill row
-// starvation while remaining 100% compatible with SQLite and MySQL 5.7/8.0/8.4.
+// starvation.
 
 type monitorMetricDelta struct {
 	Key      string   `json:"key"`
@@ -672,15 +672,6 @@ type monitorRunDiff struct {
 	AddedChecks    []api.MonitorInspectCheck `json:"added_checks"`
 	ResolvedChecks []api.MonitorInspectCheck `json:"resolved_checks"`
 	ChangedChecks  []monitorRunCheckChange   `json:"changed_checks"`
-}
-
-type monitorRunDiffPrevious struct {
-	RunID        string
-	AtMs         int64
-	Status       string
-	ChecksJSON   string
-	ArtifactDir  string
-	ArtifactJSON string
 }
 
 func buildMonitorMetricDeltas(previous, current []monitorMetricPoint) []monitorMetricDelta {

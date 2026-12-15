@@ -340,9 +340,6 @@ func mergeEmbeddedBuiltinManifest(files, embeddedFiles []platformSkillFile) []pl
 	return files
 }
 
-// storedBuiltinSkillContent returns the body an older build persisted in SQLite.
-// New stores keep only the disk-backed index, in which case ok is false.
-
 // skillFileMode keeps packaged entry scripts executable after materialization.
 // The shipped inspect.sh files are 0755 (SF-07 pinned that), the Skill runner
 // invokes the entrypoint by path, and a 0600 copy would silently lose the mode.
@@ -521,8 +518,6 @@ func applySkillDiskState(root string, rec *platformSkillRecord, includeBody bool
 	rec.HasUIPlugin = rec.UIManifestJSON != "" && rec.UIManifestError == ""
 	return nil
 }
-
-// Content lives on the Gateway filesystem; SQLite keeps only the lightweight metadata index.
 
 type skillMutationRequest struct {
 	Action      string              `json:"action"` // upsert | toggle | delete | reset_system | sync | set_targets | run

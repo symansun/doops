@@ -3,9 +3,8 @@ package server
 // Persistence for addressable executions (INT-82a).
 //
 // INT-72 kept the Gateway's execution records in memory, so a Gateway restart
-// turned every unfinished-looking execution into "not found". This file stores
-// the same record in the gateway database (SQLite and MySQL share one upsert
-// through gatewayUpsertSQL) and reloads it when the hub starts.
+// turned every unfinished-looking execution into "not found". This file defines
+// the persisted record model stored in MongoDB and reloaded when the hub starts.
 //
 // What is stored: identity, target, tool name, owner, status, the bounded error
 // category and the terminal JSON-RPC envelope. Command arguments are never
@@ -17,7 +16,6 @@ package server
 // from "the Agent has not reconnected yet"; this change must not pretend it can.
 
 import (
-	"database/sql"
 	"encoding/json"
 	"time"
 )
@@ -83,38 +81,9 @@ func executionRecordFromMemory(record *executionRecord, ttl time.Duration) execu
 	}
 }
 
-func (row executionRecordRow) values() []interface{} {
-	return []interface{}{
-		row.id, row.tool, row.cluster, row.instance, row.ownerID, row.agentBootID, row.status,
-		row.errText, row.terminal,
-		boolToInt(row.terminalTruncated), row.terminalBytes,
-		row.createdAt.UnixMilli(), row.updatedAt.UnixMilli(),
-		row.finishedAt.UnixMilli(), row.expiresAt.UnixMilli(),
-	}
-}
-
-// loadExecutionRecords returns every record that has not reached its expiry, so
-// a restarted hub can answer by execution ID again.
-
-// purgeExecutionRecords deletes rows past their expiry. It is called from the
-// registry's lazy sweep, which already runs on every addressable access: the
-// repository has no second Gateway scheduler, and lazy eviction is the pattern
-// detached_tasks already uses.
-
-// boolToInt keeps the SQLite/MySQL contract to plain 0/1 integers: MySQL has no
-// boolean type and the two dialects must store exactly the same value.
-func boolToInt(v bool) int {
-	if v {
-		return 1
-	}
-	return 0
-}
-
 func executionRowTerminal(row executionRecordRow) json.RawMessage {
 	if row.terminal == "" {
 		return nil
 	}
 	return json.RawMessage(row.terminal)
 }
-
-var _ = sql.ErrNoRows

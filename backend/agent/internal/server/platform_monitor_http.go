@@ -1146,32 +1146,6 @@ func platformAuditItemFromEvent(ev AuditEvent, now time.Time, resolveUserName fu
 	return item
 }
 
-func appendVisibleTargetFilter(where []string, args []any, visibleTargetKeys map[string]bool, isAdmin bool) ([]string, []any) {
-	if isAdmin {
-		return where, args
-	}
-	targetClauses := make([]string, 0, len(visibleTargetKeys))
-	targetKeys := make([]string, 0, len(visibleTargetKeys))
-	for key := range visibleTargetKeys {
-		targetKeys = append(targetKeys, key)
-	}
-	sort.Strings(targetKeys)
-	for _, key := range targetKeys {
-		cluster, instance, ok := strings.Cut(key, "/")
-		if !ok || cluster == "" || instance == "" {
-			continue
-		}
-		targetClauses = append(targetClauses, "(cluster = ? AND instance = ?)")
-		args = append(args, cluster, instance)
-	}
-	targetScope := "(cluster = '' AND instance = '')"
-	if len(targetClauses) > 0 {
-		targetScope += " OR " + strings.Join(targetClauses, " OR ")
-	}
-	where = append(where, "("+targetScope+")")
-	return where, args
-}
-
 func (h *GatewayHub) listVisibleDetachedTasks(
 	userID string,
 	isAdmin bool,

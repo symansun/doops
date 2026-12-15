@@ -92,9 +92,9 @@ const (
 )
 
 // TouchTokenUsage records a verified token's latest activity timestamp and
-// client IP. Writes are throttled per token to avoid MySQL/SQLite write
-// amplification on high-frequency RPC/polling endpoints, while an IP change
-// flushes immediately so suspicious token reuse across addresses is visible.
+// client IP. Writes are throttled per token to avoid write amplification on
+// high-frequency RPC/polling endpoints, while an IP change flushes immediately
+// so suspicious token reuse across addresses is visible.
 
 // tokenFastHashPrefix marks the post-S-04 stored form of tokens.hash. The
 // prefix keeps the two generations distinguishable forever, which is what makes
@@ -103,11 +103,6 @@ const tokenFastHashPrefix = "sha256:"
 
 // tokenFastHashHexLength is the hex width of the digest tokenFastHash writes.
 const tokenFastHashHexLength = 2 * sha256.Size
-
-// tokenFastHashMaxLength is the longest stored form this generation can produce:
-// prefix plus digest. Storage widths derive from it rather than from the literal
-// 71, so changing the prefix or the digest size moves the schema guards with it.
-const tokenFastHashMaxLength = len(tokenFastHashPrefix) + tokenFastHashHexLength
 
 // tokenFastHash is the stored form for newly issued tokens: sha256 over the
 // full plaintext, 128-bit random secret included. bcrypt bought nothing here -

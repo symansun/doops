@@ -26,8 +26,4 @@ type monitorSeries struct {
 // monitorSeriesPageSize bounds one sample page, not the readable window.
 const monitorSeriesPageSize = 25000
 
-// Drain and close the series cursor before issuing per-series queries on
-// the same transaction: go-sql-driver/mysql rejects overlapping queries on
-// one connection with "driver: bad connection" / busy-buffer errors.
-
 func monitorStaleCutoff(at int64) int64 { return at - monitorGap.Milliseconds() }

@@ -153,8 +153,7 @@ func normalizeEdgeRouteMode(raw string) (string, error) {
 }
 
 // edgeRouteSnapshot 是一份不可变的路由视图，由 EdgeRegistry 原子替换。
-// 数据面只读快照，绝不在连接路径上查 SQLite——store 的连接池上限是 1，
-// 在连接路径上查库会被串行化。
+// 数据面只读快照，绝不在连接路径上访问数据库，避免热路径 I/O 抖动。
 type edgeRouteSnapshot struct {
 	version  int64
 	exact    map[string]EdgeRoute

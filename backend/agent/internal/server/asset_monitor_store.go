@@ -6,12 +6,6 @@ import (
 	"time"
 )
 
-const monitorSeriesKey = `cluster=? AND instance=? AND type=? AND asset_id=? AND namespace=? AND origin=? AND metric=? AND device_id=?`
-
-func monitorKey(req monitorRequest, a monitorAsset, origin, metric, device string) []any {
-	return []any{req.Cluster, req.Instance, a.Type, a.AssetID, a.Namespace, origin, metric, device}
-}
-
 type monitorAlertClose struct {
 	OpenedMs  int64
 	Threshold float64

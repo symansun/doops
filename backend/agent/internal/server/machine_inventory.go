@@ -178,9 +178,6 @@ func (h *GatewayHub) HandleMachineInventory(w http.ResponseWriter, r *http.Reque
 
 // Action is from the decoder's allowlist. Invalid payloads get a fixed label.
 
-// Acquire SQLite's writer reservation before reading permissions and asset
-// state. This also serializes independent Gateway connections using this DB.
-
 // Only a validated scope and CSV can supply the audit correlation ID.
 
 func normalizeDeleteMachineIDs(raw []string) ([]string, error) {

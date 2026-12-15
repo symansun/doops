@@ -130,26 +130,3 @@ func normalizeMachineTags(raw []string) ([]string, error) {
 }
 
 func validInventoryCapacity(n *float64) bool { return n == nil || (*n > 0 && !math.IsInf(*n, 0)) }
-
-// normalizeLoginAccounts returns the account array sorted by username. MySQL
-// aggregates without ORDER BY, so the array arrives in an arbitrary order; the
-// JSON object field order is the struct's, which matches the json_object()
-// spelling both dialects emit.
-func normalizeLoginAccounts(raw json.RawMessage) json.RawMessage {
-	if len(raw) == 0 {
-		return raw
-	}
-	var accounts []struct {
-		Username     string `json:"username"`
-		CredentialID string `json:"credential_id"`
-	}
-	if err := json.Unmarshal(raw, &accounts); err != nil {
-		return raw
-	}
-	sort.Slice(accounts, func(i, j int) bool { return accounts[i].Username < accounts[j].Username })
-	out, err := json.Marshal(accounts)
-	if err != nil {
-		return raw
-	}
-	return out
-}

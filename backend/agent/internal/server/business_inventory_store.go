@@ -2,10 +2,7 @@ package server
 
 import (
 	"crypto/sha256"
-
 	"encoding/hex"
-	"encoding/json"
-
 	"net/url"
 	"regexp"
 	"strings"
@@ -39,52 +36,6 @@ type inventoryBusinessSystem struct {
 	Revision    int64                         `json:"revision"`
 	Deployments []inventoryBusinessDeployment `json:"deployments"`
 	Websites    []inventoryBusinessWebsite    `json:"websites"`
-}
-
-func decodeBusinessWebsitesJSON(raw string) []inventoryBusinessWebsite {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || trimmed == "null" || trimmed == "[]" {
-		return []inventoryBusinessWebsite{}
-	}
-	var out []inventoryBusinessWebsite
-	if json.Unmarshal([]byte(trimmed), &out) != nil || len(out) == 0 {
-		return []inventoryBusinessWebsite{}
-	}
-	clean := make([]inventoryBusinessWebsite, 0, len(out))
-	for _, w := range out {
-		w.Name = strings.TrimSpace(w.Name)
-		w.Environment = strings.TrimSpace(w.Environment)
-		w.Scheme = strings.ToLower(strings.TrimSpace(w.Scheme))
-		w.Domain = strings.ToLower(strings.TrimSpace(w.Domain))
-		w.Path = strings.TrimSpace(w.Path)
-		if w.Path == "" {
-			w.Path = "/"
-		}
-		w.Cluster = strings.TrimSpace(w.Cluster)
-		w.Instance = strings.TrimSpace(w.Instance)
-		if len(w.Tags) > 0 {
-			if normTags, err := normalizeMachineTags(w.Tags); err == nil {
-				w.Tags = normTags
-			} else {
-				w.Tags = nil
-			}
-		} else {
-			w.Tags = nil
-		}
-		clean = append(clean, w)
-	}
-	return clean
-}
-
-func encodeBusinessWebsitesJSON(websites []inventoryBusinessWebsite) string {
-	if len(websites) == 0 {
-		return "[]"
-	}
-	b, err := json.Marshal(websites)
-	if err != nil {
-		return "[]"
-	}
-	return string(b)
 }
 
 func websiteCanonicalIdentity(w inventoryBusinessWebsite) string {
@@ -186,14 +137,8 @@ func (in *businessSystemInput) validateAndNormalize() error {
 	return nil
 }
 
-// The enclosing transaction already holds SQLite's write reservation.
-
 // The registered target is checked in the write transaction. The operator
 // attests the namespace, application and database relationship, not an Agent probe.
-
-type legacyCatalogWebsiteRow struct {
-	id, cluster, instance, createdBy, name, environment, rawDetails string
-}
 
 var legacySystemIDUnsafePattern = regexp.MustCompile(`[^A-Za-z0-9._:-]+`)
 

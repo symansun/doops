@@ -37,6 +37,7 @@ func TestArchitectureSchemaTableBudget(t *testing.T) {
 		"audit_indexes.sql",
 		"audit_indexes.go",
 		"credential_store_scan.go",
+		"monitor_snapshot_store.go",
 		filepath.Join("..", "..", "..", "scripts", "gateway-sqlite-snapshot.py"),
 	} {
 		if _, err := os.Stat(retired); !os.IsNotExist(err) {
@@ -121,9 +122,11 @@ func TestArchitectureSchemaTableBudget(t *testing.T) {
 
 // TestArchitectureControlPlaneNoRawSQL guarantees that the MongoDB-only Gateway
 // control plane does not retain or reintroduce hand-written SQL statements,
-// SQLite/MySQL clauses, or database/sql row scanners outside dosql_*.go.
+// SQL WHERE placeholder fragments, SQLite/MySQL clauses, or database/sql row
+// scanners outside dosql_*.go (DoSql legitimately executes SQL against target
+// user databases).
 func TestArchitectureControlPlaneNoRawSQL(t *testing.T) {
-	rawSQLPattern := regexp.MustCompile(`(?is)\b(?:SELECT\s+.+?\s+FROM|INSERT\s+INTO|UPDATE\s+[A-Za-z_][A-Za-z0-9_]*\s+SET|DELETE\s+FROM|CREATE\s+TABLE|INDEXED\s+BY)\b|\bjson_extract\s*\(`)
+	rawSQLPattern := regexp.MustCompile(`(?is)\b(?:SELECT\s+.+?\s+FROM|INSERT\s+INTO|UPDATE\s+[A-Za-z_][A-Za-z0-9_]*\s+SET|DELETE\s+FROM|CREATE\s+TABLE|INDEXED\s+BY)\b|\bjson_extract\s*\(|\b[a-z_][a-z0-9_]*\s*=\s*\?\s+AND\b`)
 	files := parseProductionSources(t)
 	scanned := 0
 	for _, src := range files {
@@ -137,6 +140,17 @@ func TestArchitectureControlPlaneNoRawSQL(t *testing.T) {
 				if val, ok := stringLiteralValue(node); ok && rawSQLPattern.MatchString(val) {
 					pos := src.fset.Position(node.Pos())
 					t.Errorf("%s:%d contains raw SQL literal in MongoDB-only control plane: %q", src.name, pos.Line, truncateForGuard(val, 96))
+				}
+			case *ast.ValueSpec:
+				for i, ident := range node.Names {
+					if ident.Name == "_" && i < len(node.Values) {
+						if sel, ok := node.Values[i].(*ast.SelectorExpr); ok {
+							if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "sql" {
+								pos := src.fset.Position(node.Pos())
+								t.Errorf("%s:%d keeps dummy database/sql anchor var _ = sql.%s outside dosql_*.go", src.name, pos.Line, sel.Sel.Name)
+							}
+						}
+					}
 				}
 			case *ast.SelectorExpr:
 				if pkg, ok := node.X.(*ast.Ident); ok && pkg.Name == "sql" && node.Sel.Name != "ErrNoRows" {

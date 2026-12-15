@@ -21,16 +21,6 @@ type CreateUserRequest struct {
 	Password string
 }
 
-// FindUserByNameAny 按用户名查找用户（包含已停用账号），供管理员管理接口与审计元数据使用。
-
-// lookupLoginAuditSubject looks up a user by exact username (including disabled
-// users) strictly for server-side login failure audit classification. It is
-// never used to alter the unauthenticated HTTP response.
-
-// MySQL reports changed rows, not matched rows: a repeated identical hash
-// yields 0 for an eligible row. Re-check inside the same transaction; a
-// missing or still-disabled user keeps returning sql.ErrNoRows.
-
 var ErrPasswordPolicy = errors.New("password does not meet policy")
 
 func validateSelfServicePassword(password string) error {

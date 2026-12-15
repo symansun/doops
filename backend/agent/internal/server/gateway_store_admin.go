@@ -52,39 +52,3 @@ type TokenInfo struct {
 	LastUsedIP string     `json:"last_used_ip,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 }
-
-// ListUsers 返回全部用户，并附带授权数量及是否具备 admin 权限。
-
-// FindUserByID 按 ID 查找用户。
-
-// SetUserDisabled 启用/停用用户。
-//
-// MySQL counts changed rows, not matched rows, for UPDATE: disabling a user who
-// is already disabled matches the row but changes nothing, so affected == 0
-// alone cannot mean "user not found" (INT-61). A zero count is re-checked with an
-// existence SELECT in the same transaction; an existing user still succeeds and
-// only a missing one returns sql.ErrNoRows.
-
-// SetUserDisabledByAdmin 管理员启用/停用用户，内置自停用与最后一位活跃管理员保护。
-// 普通用户始终允许停用；只有停用自己或停用最后一位未停用的平台管理员才会被 fail-closed 拒绝。
-
-// DeleteUser 删除指定用户及其令牌与授权（不含调用方自删检查，供内部调用）。
-
-// DeleteUserByAdmin 在单事务内原子删除用户、该用户的 tokens 与 grants，同时保留历史 audit_events。
-// 管理员调用方自删、删除最后一位活跃管理员、持有未吊销凭据以及存在外键引用的历史凭据/平台资源时 fail-closed 拒绝。
-
-// 在开启事务前检查可选表是否存在，避免单连接 SQLite 在写事务中二次查元信息阻塞。
-
-// 检查其余指向 users(id) 的外键引用（MySQL InnoDB 严格执行外键约束），零 Schema 变更下 fail-closed 拒绝。
-
-// ListGrants 返回授权规则；userID 为空时返回全部并填充用户名。
-
-// DeleteGrant 删除一条授权规则。
-
-// ListTokens 返回令牌元信息；kind 为空时返回全部。
-
-// CurrentUserTokenInfo returns only the authenticated token's metadata. Recheck
-// the record so a revoke or account change during the request cannot publish a
-// now-invalid credential as the current identity.
-
-// RevokeToken 撤销一个令牌（标记 revoked_at）。

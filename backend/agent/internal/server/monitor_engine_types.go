@@ -134,11 +134,8 @@ type monitorScheduleRecord struct {
 }
 
 // Inspection artifact availability states (spec §3.2). present means the
-// payload can be rendered, either from the file-first directory or from the
-// legacy SQLite text columns; missing means the index row still names an
-// artifact_dir but no artifact file under it could be read. artifact_truncated
-// is orthogonal and only refines present (the file exists but hit the 256 KiB
-// cap).
+// payload can be rendered from MongoDB (inline or sharded in run_item_artifacts);
+// missing means the artifact index points to content that could not be read.
 const (
 	monitorArtifactStatePresent = "present"
 	monitorArtifactStateMissing = "missing"
@@ -361,8 +358,7 @@ func sanitizeMonitorEvidence(in map[string]any) map[string]any {
 		return nil
 	}
 	// Redact any accidental secret material before persisting. Evidence is part
-	// of the run record and is stored in full; the SQL/MySQL evidence and
-	// snapshot detail columns are MEDIUMTEXT so no size cap is needed here.
+	// of the run record and is stored in full in MongoDB.
 	clean := normalizeUTF8ForStore(redactSecretText(string(raw)))
 	var out map[string]any
 	if json.Unmarshal([]byte(clean), &out) != nil {

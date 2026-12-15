@@ -326,29 +326,6 @@ func resolveAuditExportCutoff(nowUTC time.Time, opts GatewayAuditExportOptions) 
 	return nowUTC, false
 }
 
-// ensureExportedRowInAuditDocLog backfills any DB audit row that bypassed
-// FinishAudit (such as tx-committed credential/inventory rows or rows written
-// before DOOPS_AUDIT_STORAGE=file was enabled) into <dataDir>/audit/records/
-// before DB purge removes it.
-
-func exportString(v any) string {
-	if s, ok := v.(string); ok {
-		return s
-	}
-	return ""
-}
-
-// purgeExportedAuditRows deletes only rows that were guaranteed to be covered by
-// the just-verified export (id <= maxExportedID and started_at_ms < cutoffMs),
-// in bounded AuditPurgeBatchSize transactions with a persistent audit:purge
-// receipt recording the archive SHA-256 and COS key.
-
-// Standard retention rules, strictly bounded by id <= maxExportedID.
-
-// deleteAuditIDBatchTx selects up to limit matching audit_events ids and
-// deletes them in 400-id chunks within the same transaction, avoiding
-// dialect-specific DELETE ... WHERE id IN (SELECT ... LIMIT ?) incompatibilities.
-
 type countingWriter struct {
 	w io.Writer
 	n int64
@@ -358,21 +335,6 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
 	c.n += int64(n)
 	return n, err
-}
-
-// tableColumnNames returns non-generated column names in ordinal order.
-
-func normalizeExportCell(v any) any {
-	switch val := v.(type) {
-	case nil:
-		return nil
-	case []byte:
-		return string(val)
-	case time.Time:
-		return formatTime(val.UTC())
-	default:
-		return val
-	}
 }
 
 func exportInt64(v any) int64 {

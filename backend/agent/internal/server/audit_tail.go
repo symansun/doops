@@ -37,8 +37,8 @@ func (b *auditTailBuffer) Len() int {
 }
 
 // String drops a rune the byte bound split at the start of the tail and
-// normalizes any remaining invalid UTF-8 bytes to U+FFFD so strict MySQL
-// utf8mb4 writes never fail on binary or non-UTF-8 command output.
+// normalizes any remaining invalid UTF-8 bytes to U+FFFD so BSON/JSON
+// persistence never fails on binary or non-UTF-8 command output.
 func (b *auditTailBuffer) String() string {
 	start := 0
 	for start < len(b.buf) && start < utf8.UTFMax && !utf8.RuneStart(b.buf[start]) {

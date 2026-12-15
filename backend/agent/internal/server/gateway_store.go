@@ -3,7 +3,6 @@ package server
 import (
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -26,13 +25,6 @@ func gatewayStoreBackend() (string, error) {
 	default:
 		return "", fmt.Errorf("gateway_store_invalid: DOOPS_GATEWAY_STORE=%q is not a supported backend (allowed: mongodb)", backend)
 	}
-}
-
-func chmodIfExists(path string, mode os.FileMode) error {
-	if err := os.Chmod(path, mode); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
 }
 
 func firstNonEmpty(values ...string) string {

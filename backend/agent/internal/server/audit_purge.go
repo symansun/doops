@@ -1,10 +1,7 @@
 package server
 
 import (
-	"encoding/json"
-
 	"log"
-
 	"time"
 )
 
@@ -107,19 +104,6 @@ var reclaimableGatewayTables = map[string]bool{
 	"agent_observations":         true,
 	"monitor_run_items":          true,
 	"monitor_resource_snapshots": true,
-}
-
-// auditPurgeFinish turns the receipt counts into a terminal audit update.
-func auditPurgeFinish(evidence auditPurgeReceipt, cause error) AuditFinish {
-	finish := AuditFinish{Status: "success", EndedAt: time.Now().UTC()}
-	if cause != nil {
-		// Stable category only: a raw error may carry row data.
-		finish.Status, finish.Error = "error", "audit_purge_failed"
-	}
-	if data, err := json.Marshal(evidence); err == nil {
-		finish.Tail = string(data)
-	}
-	return finish
 }
 
 // StartAuditRetention runs audit retention once immediately and then every

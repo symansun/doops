@@ -10,37 +10,6 @@ import (
 	"time"
 )
 
-// ClaimDueMonitorSchedules atomically picks up to limit due schedules and advances their next_run_at_ms.
-
-// ---------------- Runs, Run Items & Snapshots Persistence ----------------
-
-// Extract trend metrics once; the same extraction both feeds
-// inspection_metric_points and records the skipped-entry count on evidence.
-
-// The row id names the on-disk item directory, so insert the light
-// columns first and attach either the file index or the legacy text
-// columns right after.
-
-// Optionally bridge granular series into asset_monitor_series / asset_monitor_samples when migrated.
-
-// Items carry their own artifact JSON; merge explicit series_points first
-// and then derived physical metrics (vm-host, container, k8s node, app probe)
-// so every Skill-First run feeds Agent Monitor curves & threshold rules uniformly.
-
-// metrics_written counts every metric row this run left behind: the Skill
-// metric series (metricRows), the strategy snapshots, and the bridged asset
-// monitor samples. Skill-driven runs have no legacy snapshots, so before this
-// they reported 0 while their metrics were readable from /v1/monitor/metrics.
-
-// persistMonitorRunItemArtifact writes the sanitized payload to
-// <dbDir>/artifacts (file-first) and stores only the index columns. When file
-// storage is unavailable — or a write fails — the sanitized payload stays in
-// the SQLite text columns so no inspection evidence is lost. Legacy rows keep
-// reading those columns (see GetMonitorRunDetail).
-
-// Keep the run usable: fall back to the SQLite text columns below
-// instead of failing the whole persistence.
-
 // ---------------- Queries (Target-Grant Scoped) ----------------
 
 type monitorRunListFilter struct {

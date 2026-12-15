@@ -135,7 +135,7 @@ func (t *detachedTask) view(withOutput bool) detachedTaskView {
 	return v
 }
 
-// The registry mirrors metadata and bounded output to SQLite so finished entries
+// The registry mirrors metadata and bounded output to Gateway MongoDB so finished entries
 // survive Gateway restarts for detachedTaskRetention; running entries interrupted
 // by a Gateway restart recover deterministically as outcome_unknown.
 type detachedTaskRegistry struct {

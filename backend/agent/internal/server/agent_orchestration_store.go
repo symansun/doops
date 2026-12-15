@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"sync"
 )
 
 var (
@@ -16,8 +15,6 @@ var (
 	ErrAgentInstanceInvalid    = errors.New("agent_instance_invalid")
 	ErrAgentInstanceTransition = errors.New("agent_instance_invalid_transition")
 )
-
-var agentInstanceCreateMu sync.Mutex
 
 type AgentInstance struct {
 	ID              string   `json:"id"`

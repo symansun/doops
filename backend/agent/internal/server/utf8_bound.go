@@ -6,8 +6,8 @@ import (
 )
 
 // normalizeUTF8ForStore replaces any malformed UTF-8 byte sequences with U+FFFD
-// so strict MySQL utf8mb4 writes never fail with Error 1366 (Incorrect string
-// value) when inputs or command outputs contain arbitrary bytes.
+// so BSON/JSON writes never fail when inputs or command outputs contain
+// arbitrary bytes.
 func normalizeUTF8ForStore(s string) string {
 	if utf8.ValidString(s) {
 		return s
@@ -17,7 +17,7 @@ func normalizeUTF8ForStore(s string) string {
 
 // truncateUTF8Bytes bounds s to at most maxBytes bytes without splitting a
 // multi-byte UTF-8 rune, and normalizes any malformed UTF-8 bytes so the result
-// is always valid UTF-8 safe for MySQL utf8mb4 columns and JSON payloads.
+// is always valid UTF-8 safe for MongoDB BSON documents and JSON payloads.
 func truncateUTF8Bytes(s string, maxBytes int) string {
 	if maxBytes <= 0 || s == "" {
 		return ""

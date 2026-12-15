@@ -338,7 +338,7 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 }
 
 // StartHeartbeatFlusher periodically persists all live Agents' in-memory
-// LastSeen timestamps in one batched SQLite write transaction.
+// LastSeen timestamps in one batched MongoDB bulk write.
 func (h *GatewayHub) StartHeartbeatFlusher(interval time.Duration) {
 	if h == nil || h.registry == nil {
 		return
