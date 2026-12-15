@@ -285,7 +285,10 @@ func extractTarGz(archivePath, dest string, maxBytes int64) error {
 		}
 		switch hdr.Typeflag {
 		case tar.TypeSymlink, tar.TypeLink:
-			return fmt.Errorf("unsupported archive link entry: %s", rawName)
+			// Skip symlinks and hardlinks safely without creating them so
+			// project archives with internal links still extract while
+			// preventing symlink-escape attacks.
+			continue
 		case tar.TypeDir:
 			if err := os.MkdirAll(target, os.FileMode(hdr.Mode)&0777); err != nil {
 				return err

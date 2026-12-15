@@ -39,21 +39,6 @@ type coverageSummary struct {
 	Accepted  *bool                      `json:"accepted"`
 }
 
-// assetCoveragePlatformBaselinesSQL lists the platform baseline catalogue with
-// the newest freeze first. asset_coverage_baselines carries only id, frozen_at,
-// frozen_by and snapshot (gateway_mysql_schema.sql:549-554), so it has no
-// insertion-order column: SQLite's implicit rowid stood in for "newest first"
-// until INT-35, and MySQL rejected that statement with Error 1054. Dropping the
-// ORDER BY instead would let either engine return rows arbitrarily and drift the
-// default selection, so the order is frozen_at with the primary key as the
-// tie-break, exactly like the cluster-scoped branch below. formatTime writes
-// frozen_at as RFC3339Nano, so freezes in the same second still compare by their
-// fractional part, and equal timestamps order deterministically by id; with
-// SQLite BINARY and MySQL utf8mb4_0900_bin the two engines agree on that total
-// order -- TestAssetCoverageBaselineOrderAcrossEngines runs this exact statement
-// on both.
-const assetCoveragePlatformBaselinesSQL = `SELECT id,frozen_at FROM asset_coverage_baselines ORDER BY frozen_at DESC, id DESC`
-
 type coverageMachineState struct {
 	AssetID  string `json:"asset_id"`
 	Name     string `json:"name"`
@@ -246,8 +231,7 @@ func (h *GatewayHub) HandleAssetCoverage(w http.ResponseWriter, r *http.Request)
 	writeJSONHTTP(w, getReport)
 }
 
-// Newest freeze first; assetCoveragePlatformBaselinesSQL documents why the
-// order is the freeze time plus the primary key instead of insertion order.
+// Newest freeze first: MongoDB orders baselines by frozen_at descending, id descending.
 
 func (report *coverageReport) calculate(assets []coverageAsset, access coverageAccess, q url.Values) {
 	kind, status := q.Get("kind"), q.Get("status")

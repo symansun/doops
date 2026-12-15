@@ -29,8 +29,28 @@ import (
 // GatewayHub / MongoGatewayStore God Objects.
 
 func TestArchitectureSchemaTableBudget(t *testing.T) {
-	if _, err := os.Stat(filepath.Join("testdata", "gateway-sqlite-schema.sql")); !os.IsNotExist(err) {
-		t.Fatalf("retired SQLite schema testdata/gateway-sqlite-schema.sql must not exist in MongoDB-only Gateway")
+	for _, retired := range []string{
+		filepath.Join("testdata", "gateway-sqlite-schema.sql"),
+		"gateway_sqlite_asset_schema.sql",
+		"gateway_sqlite_asset_monitor_upgrade.sql",
+		"gateway_store_schema.go",
+		"audit_indexes.sql",
+		"audit_indexes.go",
+		filepath.Join("..", "..", "..", "scripts", "gateway-sqlite-snapshot.py"),
+	} {
+		if _, err := os.Stat(retired); !os.IsNotExist(err) {
+			t.Fatalf("retired SQLite artifact %s must not exist in MongoDB-only Gateway", retired)
+		}
+	}
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("read server dir: %v", err)
+	}
+	for _, entry := range entries {
+		name := strings.ToLower(entry.Name())
+		if strings.HasSuffix(name, ".sql") || strings.Contains(name, "sqlite") {
+			t.Fatalf("retired SQL/SQLite artifact %s must not exist in internal/server", entry.Name())
+		}
 	}
 
 	// Frozen 11-collection canonical MongoDB aggregate inventory per

@@ -51,22 +51,6 @@ const (
 	monitorRetentionMetricBatches = 20
 )
 
-// The metric prune is the one retention statement whose spelling differs per
-// backend, so both renderings live here as full literals and
-// gatewayMetricPruneBatchFor only picks one. The literals stay in this file on
-// purpose: the Gateway runtime SQL audit reads every SQL string outside the
-// dialect layer, and pinning the SQLite form here keeps the remaining
-// LIMIT-in-IN-subquery site attributed to the retention code that owns it
-// instead of hiding it in a renderer file the audit skips.
-const (
-	// monitorRetentionMetricPruneSQLiteSQL deletes one bounded metric batch on SQLite.
-	monitorRetentionMetricPruneSQLiteSQL = "DELETE FROM inspection_metric_points WHERE id IN (SELECT id FROM inspection_metric_points WHERE collected_at_ms < ? ORDER BY collected_at_ms, id LIMIT ?)"
-)
-
-func gatewayMetricPruneBatchSQL() string {
-	return monitorRetentionMetricPruneSQLiteSQL
-}
-
 // monitorRetentionPolicy is the resolved (env or default) retention window.
 type monitorRetentionPolicy struct {
 	ArtifactDays int

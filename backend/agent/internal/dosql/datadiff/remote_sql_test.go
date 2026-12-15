@@ -41,6 +41,9 @@ func TestValidateIdentAndWhereRejectsInjection(t *testing.T) {
 	if err := ValidateWherePredicate("(status = 'active' OR status IN ('ready', 'done')) AND deleted_at IS NULL"); err != nil {
 		t.Fatalf("expected structured WHERE to pass, got %v", err)
 	}
+	if err := ValidateWherePredicate("created_at BETWEEN '2026-01-01' AND '2026-12-31' AND score NOT BETWEEN 10 AND 20"); err != nil {
+		t.Fatalf("expected BETWEEN WHERE to pass, got %v", err)
+	}
 	for _, bad := range []string{
 		"1=1; DELETE FROM sys_menu",
 		"status = 'a' UNION SELECT password FROM users",

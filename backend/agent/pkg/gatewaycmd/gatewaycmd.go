@@ -673,7 +673,7 @@ func auditPurge(args []string) {
 	fs := flag.NewFlagSet("audit purge", flag.ExitOnError)
 	dbPath := fs.String("db", defaultGatewayDB, "Deprecated and ignored (Gateway uses MongoDB via DOOPS_GATEWAY_MONGODB_URI)")
 	before := fs.String("before", "", "Delete eligible completed audit rows before this RFC3339 timestamp and record a local operator receipt")
-	reclaim := fs.Bool("reclaim", false, "Reclaim freed storage after purge (WAL checkpoint + VACUUM on SQLite)")
+	reclaim := fs.Bool("reclaim", false, "Reclaim freed storage after purge (retained for CLI compatibility; no-op on MongoDB)")
 	fs.Parse(args)
 	if strings.TrimSpace(*before) == "" {
 		log.Fatal("-before is required")

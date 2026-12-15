@@ -1,7 +1,9 @@
 package server
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"encoding/base64"
 	"os"
 	"path/filepath"
@@ -202,5 +204,75 @@ func TestCleanupExpiredWorkspaceUploads(t *testing.T) {
 	}
 	if _, err := os.Stat(uploadMetaPath(uploadID)); !os.IsNotExist(err) {
 		t.Fatalf("expected stale metadata removed, stat err=%v", err)
+	}
+}
+
+func TestExtractTarGzSkipsSymlinksAndRejectsZipSlip(t *testing.T) {
+	writeArchive := func(entries []struct {
+		hdr  tar.Header
+		body string
+	}) string {
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		tw := tar.NewWriter(gz)
+		for _, e := range entries {
+			h := e.hdr
+			if h.Typeflag == tar.TypeReg {
+				h.Size = int64(len(e.body))
+			}
+			if err := tw.WriteHeader(&h); err != nil {
+				t.Fatalf("WriteHeader %s: %v", h.Name, err)
+			}
+			if h.Typeflag == tar.TypeReg {
+				if _, err := tw.Write([]byte(e.body)); err != nil {
+					t.Fatalf("Write %s: %v", h.Name, err)
+				}
+			}
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatalf("tw.Close: %v", err)
+		}
+		if err := gz.Close(); err != nil {
+			t.Fatalf("gz.Close: %v", err)
+		}
+		p := filepath.Join(t.TempDir(), "archive.tar.gz")
+		if err := os.WriteFile(p, buf.Bytes(), 0600); err != nil {
+			t.Fatalf("WriteFile: %v", err)
+		}
+		return p
+	}
+
+	// Symlink entries are skipped safely without breaking extraction of normal files.
+	withSymlink := writeArchive([]struct {
+		hdr  tar.Header
+		body string
+	}{
+		{hdr: tar.Header{Name: "link-out", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd", Mode: 0777}},
+		{hdr: tar.Header{Name: "src/app.txt", Typeflag: tar.TypeReg, Mode: 0644}, body: "ok\n"},
+	})
+	dest := filepath.Join(t.TempDir(), "dest")
+	if err := os.MkdirAll(dest, 0755); err != nil {
+		t.Fatalf("mkdir dest: %v", err)
+	}
+	if err := extractTarGz(withSymlink, dest, 1<<20); err != nil {
+		t.Fatalf("extractTarGz should skip symlinks without error, got %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dest, "link-out")); !os.IsNotExist(err) {
+		t.Fatalf("symlink must not be materialized, lstat err=%v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dest, "src/app.txt"))
+	if err != nil || string(got) != "ok\n" {
+		t.Fatalf("normal file = %q err=%v, want ok\\n", string(got), err)
+	}
+
+	// ZipSlip traversal entries must still fail closed.
+	zipSlip := writeArchive([]struct {
+		hdr  tar.Header
+		body string
+	}{
+		{hdr: tar.Header{Name: "../escape.txt", Typeflag: tar.TypeReg, Mode: 0644}, body: "bad"},
+	})
+	if err := extractTarGz(zipSlip, filepath.Join(t.TempDir(), "dest2"), 1<<20); err == nil {
+		t.Fatalf("expected ZipSlip entry to be rejected")
 	}
 }

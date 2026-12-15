@@ -14,7 +14,7 @@ import (
 	"syscall"
 )
 
-var gitRepoNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.git$`)
+var gitRepoNamePattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}\.git$`)
 
 // Git HTTP is private to the authenticated Gateway tunnel. Each request owns
 // its Git process group, including receive hooks, until synchronous cleanup.

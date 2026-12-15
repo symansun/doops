@@ -9,7 +9,7 @@ it: `backend/gateway` (via `pkg/gatewaycmd`) and `backend/agent/cmd/agent`.
 |---|---|---|
 | `Gateway` / `NewGateway` | `gateway.go`, `handler_ws.go` | **Agent** process. Executes tool calls received over the tunnel. |
 | `GatewayHub` / `NewGatewayHub` | `tunnel_hub.go` | **Gateway** process. HTTP/WS entry, auth, routing, audit. |
-| `GatewayStore` | `gateway_store*.go` | Gateway. SQLite persistence. |
+| `MongoGatewayStore` | `gateway_mongo_*.go`, `gateway_store*.go` | Gateway. MongoDB persistence and shared domain types. |
 | `GatewayAgent` | `agent_session.go` | Gateway. Its handle on one connected Agent. |
 
 ## Files by prefix

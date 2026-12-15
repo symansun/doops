@@ -364,7 +364,7 @@ func (p *whereParser) parseAtom() (string, error) {
 		case "NOT":
 			nextOp := p.next()
 			if nextOp.kind != wtIdent {
-				return "", fmt.Errorf("dosql_datadiff_invalid_where: expected LIKE or IN after NOT")
+				return "", fmt.Errorf("dosql_datadiff_invalid_where: expected LIKE, IN, or BETWEEN after NOT")
 			}
 			if strings.EqualFold(nextOp.text, "LIKE") {
 				val, err := p.parseLiteral()
@@ -376,12 +376,37 @@ func (p *whereParser) parseAtom() (string, error) {
 			if strings.EqualFold(nextOp.text, "IN") {
 				return p.parseInList(quotedCol, true)
 			}
-			return "", fmt.Errorf("dosql_datadiff_invalid_where: expected LIKE or IN after NOT")
+			if strings.EqualFold(nextOp.text, "BETWEEN") {
+				return p.parseBetween(quotedCol, true)
+			}
+			return "", fmt.Errorf("dosql_datadiff_invalid_where: expected LIKE, IN, or BETWEEN after NOT")
 		case "IN":
 			return p.parseInList(quotedCol, false)
+		case "BETWEEN":
+			return p.parseBetween(quotedCol, false)
 		}
 	}
 	return "", fmt.Errorf("dosql_datadiff_invalid_where: unsupported WHERE expression")
+}
+
+func (p *whereParser) parseBetween(quotedCol string, negated bool) (string, error) {
+	low, err := p.parseLiteral()
+	if err != nil {
+		return "", err
+	}
+	andTok := p.next()
+	if andTok.kind != wtIdent || !strings.EqualFold(andTok.text, "AND") {
+		return "", fmt.Errorf("dosql_datadiff_invalid_where: expected AND in BETWEEN predicate")
+	}
+	high, err := p.parseLiteral()
+	if err != nil {
+		return "", err
+	}
+	op := "BETWEEN"
+	if negated {
+		op = "NOT BETWEEN"
+	}
+	return fmt.Sprintf("%s %s %s AND %s", quotedCol, op, p.placeholder(low), p.placeholder(high)), nil
 }
 
 func (p *whereParser) parseInList(quotedCol string, negated bool) (string, error) {
