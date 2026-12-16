@@ -774,7 +774,11 @@ export function SituationalDashboardPanel({
                   <span className="ml-1 text-sm font-normal text-muted-foreground">内存均载</span>
                 </div>
                 <div className="text-xs text-muted-foreground">
-                  CPU {summary ? `${summary.avg_cpu_percent.toFixed(1)}%` : "—"} · 磁盘 {summary ? `${summary.avg_disk_percent.toFixed(1)}%` : "—"} · {summary?.total_cpu_cores ?? 0} 核 / {formatBytesCompact(summary?.total_memory_bytes)}
+                  CPU {summary ? `${summary.avg_cpu_percent.toFixed(1)}%` : "—"} · 磁盘均值{" "}
+                  {summary ? `${summary.avg_disk_percent.toFixed(1)}%` : "—"}
+                  {summary && typeof summary.max_disk_percent === "number" && summary.max_disk_percent > 0
+                    ? `（峰值 ${summary.max_disk_percent.toFixed(1)}%${summary.peak_disk_asset ? ` · ${summary.peak_disk_asset}` : ""}）`
+                    : ""} · {summary?.total_cpu_cores ?? 0} 核 / {formatBytesCompact(summary?.total_memory_bytes)}
                 </div>
               </CardContent>
             </Card>

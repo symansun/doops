@@ -991,12 +991,18 @@ export function SystemResourceMonitor({
             </Card>
             <Card>
               <CardContent className="p-3.5">
-                <div className="text-xs text-muted-foreground">机器磁盘均值</div>
-                <div className="mt-1 font-mono text-xl font-semibold tabular-nums">
-                  {(hasMachineMetrics ? m.avgDiskPercent : s.avg_disk_percent).toFixed(1)}%
+                <div className="text-xs text-muted-foreground">
+                  {typeof s.max_disk_percent === "number" && s.max_disk_percent > 0 ? "磁盘峰值 / 均值" : "机器磁盘均值"}
                 </div>
-                <div className="mt-1 text-2xs text-muted-foreground">
-                  {formatBytesCompact(hasMachineMetrics ? m.usedDiskBytes : s.used_disk_bytes)} / {formatBytesCompact(hasMachineMetrics ? m.totalDiskBytes : s.total_disk_bytes)}
+                <div className="mt-1 font-mono text-xl font-semibold tabular-nums">
+                  {typeof s.max_disk_percent === "number" && s.max_disk_percent > 0
+                    ? `${s.max_disk_percent.toFixed(1)}%`
+                    : `${(hasMachineMetrics ? m.avgDiskPercent : s.avg_disk_percent).toFixed(1)}%`}
+                </div>
+                <div className="mt-1 truncate text-2xs text-muted-foreground" title={s.peak_disk_asset || undefined}>
+                  {typeof s.max_disk_percent === "number" && s.max_disk_percent > 0
+                    ? `均值 ${(hasMachineMetrics ? m.avgDiskPercent : s.avg_disk_percent).toFixed(1)}%${s.peak_disk_asset ? ` · 峰值 ${s.peak_disk_asset}` : ""}`
+                    : `${formatBytesCompact(hasMachineMetrics ? m.usedDiskBytes : s.used_disk_bytes)} / ${formatBytesCompact(hasMachineMetrics ? m.totalDiskBytes : s.total_disk_bytes)}`}
                 </div>
               </CardContent>
             </Card>

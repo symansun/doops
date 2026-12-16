@@ -224,6 +224,65 @@ export function humanizeMonitorIssue(
     }
   }
 
+  if (id === "k8s.node_disk") {
+    if (value.includes("盲区") || value === "未采集" || detail.includes("盲区") || detail.includes("未能读取 kubelet")) {
+      return {
+        categoryLabel: "监控盲区",
+        title: "K8s 节点本地磁盘",
+        headline: detail || "未能采集全部 K8s 节点本地磁盘，请授予只读 nodes/proxy 权限或将宿主纳入主机巡检",
+        badgeLabel: value.includes("盲区") ? "节点磁盘盲区" : "节点盘未采集",
+        technicalDetail,
+      }
+    }
+    const parsed = parseMountUsage(value)
+    const pct = parsed.percent ?? context?.diskPercent ?? null
+    if (pct != null && pct >= 90) {
+      return {
+        categoryLabel: "节点磁盘告急",
+        title: "K8s 节点本地磁盘",
+        headline: `${value}，已逼近 DiskPressure 驱逐线，请尽快清理节点空间`,
+        badgeLabel: `节点盘 ${Math.round(pct)}%`,
+        technicalDetail,
+      }
+    }
+    if (pct != null && pct >= 80) {
+      return {
+        categoryLabel: "节点磁盘紧张",
+        title: "K8s 节点本地磁盘",
+        headline: `${value}，建议提前清理镜像或本地日志`,
+        badgeLabel: `节点盘 ${Math.round(pct)}%`,
+        technicalDetail,
+      }
+    }
+    return {
+      categoryLabel: "节点磁盘提醒",
+      title: "K8s 节点本地磁盘",
+      headline: value ? `${value}（部分节点未采集或需关注）` : detail || "节点本地磁盘状态需关注",
+      badgeLabel: pct != null ? `节点盘 ${Math.round(pct)}%` : "节点盘提醒",
+      technicalDetail,
+    }
+  }
+
+  if (id === "k8s.scope") {
+    return {
+      categoryLabel: "覆盖范围提醒",
+      title: "K8s 节点可见性",
+      headline: detail || value || "当前命名空间跨多台宿主运行，但无只读节点权限，无法监测各节点磁盘与压力",
+      badgeLabel: "多节点盲区",
+      technicalDetail,
+    }
+  }
+
+  if (id === "host.k8s_single_node_scope") {
+    return {
+      categoryLabel: "覆盖范围提醒",
+      title: "单 Pod 宿主视角",
+      headline: detail || "当前仅采集 Agent 所在单台宿主节点，同命名空间其余节点未覆盖",
+      badgeLabel: "单 Pod 视角",
+      technicalDetail,
+    }
+  }
+
   if (id === "host.disk") {
     if (value === "未采集" || detail.includes("df 不可用") || detail.includes("磁盘容量未知")) {
       return {

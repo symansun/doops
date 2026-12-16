@@ -1336,6 +1336,26 @@ export function ClusterAssetsPanel({
                     ),
                   },
                   {
+                    id: "disk",
+                    accessorFn: (node) => node.diskMaxPercent ?? -1,
+                    header: ({ column }) => <DataTableColumnHeader column={column} title="本地磁盘" />,
+                    cell: ({ row }) => {
+                      const n = row.original
+                      const detail =
+                        n.diskUsedBytes != null && n.diskCapacityBytes != null
+                          ? `${formatBytesCompact(n.diskUsedBytes)} / ${formatBytesCompact(n.diskCapacityBytes)}`
+                          : n.imageFsPercent != null || n.rootFsPercent != null
+                            ? [
+                                n.imageFsPercent != null ? `镜像 ${n.imageFsPercent.toFixed(0)}%` : "",
+                                n.rootFsPercent != null ? `根盘 ${n.rootFsPercent.toFixed(0)}%` : "",
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")
+                            : undefined
+                      return <UsageMeter pct={n.diskMaxPercent} detail={detail} />
+                    },
+                  },
+                  {
                     id: "pods",
                     accessorFn: (node) => node.podCount ?? -1,
                     header: ({ column }) => <DataTableColumnHeader column={column} title="运行 Pod" />,

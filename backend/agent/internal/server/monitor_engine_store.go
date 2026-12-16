@@ -201,10 +201,18 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 
 	// Build live target status map.
 	liveTargets := make(map[string]bool)
+	liveTargetK8s := make(map[string]bool)
 	for _, t := range h.ListTargets() {
 		if isAdmin || h.monitorStore.UserCanUseTarget(auth.UserID, t.Cluster, t.Instance) {
 			if clusterFilter == "" || t.Cluster == clusterFilter {
-				liveTargets[tunnelKey(t.Cluster, t.Instance)] = true
+				key := tunnelKey(t.Cluster, t.Instance)
+				liveTargets[key] = true
+				modeLower := strings.ToLower(strings.TrimSpace(t.Mode))
+				if (t.KubernetesAvailable != nil && *t.KubernetesAvailable) ||
+					strings.TrimSpace(t.PodNamespace) != "" ||
+					modeLower == "kubernetes" || modeLower == "k8s" || strings.Contains(modeLower, "kube") {
+					liveTargetK8s[key] = true
+				}
 			}
 		}
 	}
@@ -272,6 +280,8 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 	byKind := map[string]int{}
 	var cpuPctSum, memPctSum, diskPctSum float64
 	var cpuPctCnt, memPctCnt, diskPctCnt int
+	var cpuPctMax, memPctMax, diskPctMax float64
+	var peakCPUAsset, peakMemAsset, peakDiskAsset string
 	coveredSet := map[string]bool{}
 	for _, r := range resources {
 		byKind[r.AssetKind]++
@@ -293,21 +303,50 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 			summary.HealthyAssets++
 		}
 		// Avoid double-counting container/k8s totals on top of host totals in fleet capacity KPIs,
-		// while still averaging all host/k8s assets (including Skill-First bridged snapshots).
+		// while still aggregating peak/avg across all host/k8s assets (including Skill-First bridged snapshots).
 		isHostSkill := r.AssetKind == "skill" && (r.Strategy == "skill:inspect-host" || r.AssetID == "inspect-host")
 		isK8sSkill := r.AssetKind == "skill" && (r.Strategy == "skill:inspect-k8s-cluster" || r.AssetID == "inspect-k8s-cluster")
 		if r.AssetKind == "vm" || r.AssetKind == "physical" || r.AssetKind == "k8s" || isHostSkill || isK8sSkill {
 			if r.CPUPercent != nil {
-				cpuPctSum += *r.CPUPercent
+				v := *r.CPUPercent
+				cpuPctSum += v
+				if cpuPctCnt == 0 || v > cpuPctMax {
+					cpuPctMax = v
+					peakCPUAsset = monitorSnapshotPeakAssetLabel(r, false)
+				}
 				cpuPctCnt++
 			}
 			if r.MemoryPercent != nil {
-				memPctSum += *r.MemoryPercent
+				v := *r.MemoryPercent
+				memPctSum += v
+				if memPctCnt == 0 || v > memPctMax {
+					memPctMax = v
+					peakMemAsset = monitorSnapshotPeakAssetLabel(r, false)
+				}
 				memPctCnt++
 			}
 			if r.DiskPercent != nil {
-				diskPctSum += *r.DiskPercent
+				v := *r.DiskPercent
+				diskPctSum += v
+				if diskPctCnt == 0 || v > diskPctMax {
+					diskPctMax = v
+					peakDiskAsset = monitorSnapshotPeakAssetLabel(r, true)
+				}
 				diskPctCnt++
+			}
+			// Distinguish real host / multi-node K8s disk coverage from single-Pod K8s host sampling.
+			if isK8sSkill {
+				if sampled := monitorDetailInt(r.Details, "node_disk_sampled_nodes"); sampled > 0 {
+					summary.K8sNodeDiskSamples += sampled
+				}
+			} else if isHostSkill && !isRemoteMachineSnapshot(r) {
+				if monitorDetailBool(r.Details, "k8s_pod_scope") || liveTargetK8s[tunnelKey(r.Cluster, r.Instance)] {
+					summary.K8sPodOnlySamples++
+				} else {
+					summary.HostCoverageSamples++
+				}
+			} else if r.AssetKind == "vm" || r.AssetKind == "physical" {
+				summary.HostCoverageSamples++
 			}
 		}
 		if r.AssetKind == "vm" || r.AssetKind == "physical" || isHostSkill {
@@ -336,12 +375,19 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 	summary.UsedCPUCores = math.Round(summary.UsedCPUCores*100) / 100
 	if cpuPctCnt > 0 {
 		summary.AvgCPUPercent = math.Round((cpuPctSum/float64(cpuPctCnt))*10) / 10
+		summary.MaxCPUPercent = math.Round(cpuPctMax*10) / 10
+		summary.PeakCPUAsset = peakCPUAsset
 	}
 	if memPctCnt > 0 {
 		summary.AvgMemoryPercent = math.Round((memPctSum/float64(memPctCnt))*10) / 10
+		summary.MaxMemoryPercent = math.Round(memPctMax*10) / 10
+		summary.PeakMemoryAsset = peakMemAsset
 	}
 	if diskPctCnt > 0 {
 		summary.AvgDiskPercent = math.Round((diskPctSum/float64(diskPctCnt))*10) / 10
+		summary.MaxDiskPercent = math.Round(diskPctMax*10) / 10
+		summary.PeakDiskAsset = peakDiskAsset
+		summary.DiskSampleCount = diskPctCnt
 	}
 	denom := len(resources)
 	if len(knownTargets) > denom {
@@ -484,6 +530,66 @@ func monitorSnapshotOnline(snap monitorResourceSnapshot, relayOnline bool) bool 
 
 func isMonitorHostSkillSnapshot(r monitorResourceSnapshot) bool {
 	return r.AssetKind == "skill" && (r.Strategy == "skill:inspect-host" || r.AssetID == "inspect-host")
+}
+
+func monitorDetailString(details map[string]any, key string) string {
+	if details == nil {
+		return ""
+	}
+	if s, ok := details[key].(string); ok {
+		return strings.TrimSpace(s)
+	}
+	return ""
+}
+
+func monitorDetailBool(details map[string]any, key string) bool {
+	if details == nil {
+		return false
+	}
+	b, ok := details[key].(bool)
+	return ok && b
+}
+
+func monitorDetailInt(details map[string]any, key string) int {
+	if details == nil {
+		return 0
+	}
+	switch v := details[key].(type) {
+	case int:
+		return v
+	case int32:
+		return int(v)
+	case int64:
+		return int(v)
+	case float64:
+		return int(v)
+	default:
+		return 0
+	}
+}
+
+func monitorSnapshotPeakAssetLabel(r monitorResourceSnapshot, isDisk bool) string {
+	if isDisk {
+		if peakNode := monitorDetailString(r.Details, "node_disk_peak_node"); peakNode != "" {
+			if inst := strings.TrimSpace(r.Instance); inst != "" {
+				return inst + " · " + peakNode
+			}
+			return peakNode
+		}
+	}
+	if k8sNode := monitorDetailString(r.Details, "k8s_node_name"); k8sNode != "" {
+		if inst := strings.TrimSpace(r.Instance); inst != "" {
+			return inst + " · " + k8sNode
+		}
+		return k8sNode
+	}
+	if name := strings.TrimSpace(r.AssetName); name != "" {
+		return name
+	}
+	if inst := strings.TrimSpace(r.Instance); inst != "" {
+		return inst
+	}
+	return strings.TrimSpace(r.AssetID)
 }
 
 // dedupeMonitorOverviewHostSnapshots prevents the same target Agent from being

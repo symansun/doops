@@ -65,6 +65,12 @@ export interface K8sArtifactNodeInventoryRow {
   cpu_percent?: number | null
   memory_bytes?: number | null
   memory_percent?: number | null
+  root_fs_percent?: number | null
+  image_fs_percent?: number | null
+  disk_max_percent?: number | null
+  disk_used_bytes?: number | null
+  disk_capacity_bytes?: number | null
+  inode_max_percent?: number | null
 }
 
 export interface K8sArtifactNamespaceInventoryRow {
@@ -224,6 +230,12 @@ export interface ClusterNodeRow {
   cpuPercent: number | null
   memoryBytes: number | null
   memoryPercent: number | null
+  rootFsPercent: number | null
+  imageFsPercent: number | null
+  diskMaxPercent: number | null
+  diskUsedBytes: number | null
+  diskCapacityBytes: number | null
+  inodeMaxPercent: number | null
   linkedMachine: { assetId: string; name: string; address: string } | null
 }
 
@@ -697,6 +709,12 @@ export function buildClusterProjectOverview(params: {
         cpuPercent: n.cpu_percent ?? null,
         memoryBytes: n.memory_bytes ?? null,
         memoryPercent: n.memory_percent ?? null,
+        rootFsPercent: n.root_fs_percent ?? null,
+        imageFsPercent: n.image_fs_percent ?? null,
+        diskMaxPercent: n.disk_max_percent ?? null,
+        diskUsedBytes: n.disk_used_bytes ?? null,
+        diskCapacityBytes: n.disk_capacity_bytes ?? null,
+        inodeMaxPercent: n.inode_max_percent ?? null,
         linkedMachine: ip ? (machineByIp.get(ip) ?? null) : null,
       })
     }
@@ -726,6 +744,12 @@ export function buildClusterProjectOverview(params: {
         cpuPercent: u.cpu_percent ?? null,
         memoryBytes: u.memory_bytes ?? null,
         memoryPercent: u.memory_percent ?? null,
+        rootFsPercent: null,
+        imageFsPercent: null,
+        diskMaxPercent: null,
+        diskUsedBytes: null,
+        diskCapacityBytes: null,
+        inodeMaxPercent: null,
         linkedMachine: ip ? (machineByIp.get(ip) ?? null) : null,
       })
     }
@@ -733,9 +757,19 @@ export function buildClusterProjectOverview(params: {
 
   nodes.sort((a, b) => {
     const score = (n: ClusterNodeRow) =>
-      (!n.ready ? 0 : n.pressures.length > 0 ? 1 : (n.memoryPercent ?? 0) >= 90 || (n.cpuPercent ?? 0) >= 90 ? 2 : !n.schedulable ? 3 : 4)
+      (!n.ready
+        ? 0
+        : n.pressures.length > 0 || (n.diskMaxPercent ?? 0) >= 90
+          ? 1
+          : (n.diskMaxPercent ?? 0) >= 80 || (n.memoryPercent ?? 0) >= 90 || (n.cpuPercent ?? 0) >= 90
+            ? 2
+            : !n.schedulable
+              ? 3
+              : 4)
     const d = score(a) - score(b)
     if (d !== 0) return d
+    const diskDiff = (b.diskMaxPercent ?? -1) - (a.diskMaxPercent ?? -1)
+    if (diskDiff !== 0) return diskDiff
     const memDiff = (b.memoryPercent ?? -1) - (a.memoryPercent ?? -1)
     if (memDiff !== 0) return memDiff
     return a.name.localeCompare(b.name)

@@ -442,7 +442,7 @@ export function DashboardPanel({
 
         {targets.length > 0 && <Grid className="mb-4" cols={2} lgCols={4} gap={3}>
           <KpiCard
-            label="在线节点"
+            label="在线 Agent"
             value={managed ? `${metrics.agentConnections}/${managed.active}` : metrics.agentConnections}
             icon={PlugIcon}
             tone={metrics.agentConnections > 0 ? "primary" : "muted"}
@@ -499,6 +499,9 @@ export function DashboardPanel({
               hasSample={waterline.hasSample}
               isStale={waterline.isStale}
               sampledNodes={waterline.sampledNodes}
+              isK8sSinglePodOnly={waterline.isK8sSinglePodOnly}
+              k8sNodeDiskSamples={waterline.k8sNodeDiskSamples}
+              hostCoverageSamples={waterline.hostCoverageSamples}
               onlineCount={metrics.agentConnections}
               onOpenMonitor={
                 onOpenDestination
@@ -649,6 +652,9 @@ function ResourceWaterlineKpiCard({
   hasSample,
   isStale,
   sampledNodes,
+  isK8sSinglePodOnly,
+  k8sNodeDiskSamples,
+  hostCoverageSamples,
   onlineCount,
   onOpenMonitor,
 }: {
@@ -657,16 +663,70 @@ function ResourceWaterlineKpiCard({
   hasSample: boolean
   isStale: boolean
   sampledNodes: number
+  isK8sSinglePodOnly: boolean
+  k8sNodeDiskSamples: number
+  hostCoverageSamples: number
   onlineCount: number
   onOpenMonitor?: () => void
 }) {
+  const resolvePeak = (maxVal: number | undefined, avgVal: number): number => {
+    if (typeof maxVal === "number" && Number.isFinite(maxVal) && (maxVal > 0 || avgVal <= 0)) {
+      return maxVal
+    }
+    return avgVal
+  }
   const rows = hasSample && summary
     ? [
-        { label: "CPU", value: summary.avg_cpu_percent },
-        { label: "内存", value: summary.avg_memory_percent },
-        { label: "磁盘", value: summary.avg_disk_percent },
+        {
+          label: "CPU",
+          value: resolvePeak(summary.max_cpu_percent, summary.avg_cpu_percent),
+          avg: summary.avg_cpu_percent,
+          peakAsset: summary.peak_cpu_asset,
+        },
+        {
+          label: "内存",
+          value: resolvePeak(summary.max_memory_percent, summary.avg_memory_percent),
+          avg: summary.avg_memory_percent,
+          peakAsset: summary.peak_memory_asset,
+        },
+        {
+          label: "磁盘",
+          value: resolvePeak(summary.max_disk_percent, summary.avg_disk_percent),
+          avg: summary.avg_disk_percent,
+          peakAsset: summary.peak_disk_asset,
+        },
       ]
     : []
+
+  const coverageText = (() => {
+    if (!hasSample || !summary) return "监控"
+    if (isStale) {
+      return `最近采样 ${sampledNodes}/${Math.max(summary.total_assets, onlineCount)}（超 15 分钟）`
+    }
+    if (isK8sSinglePodOnly) {
+      return "单 Pod 宿主视角"
+    }
+    if (k8sNodeDiskSamples > 0 && hostCoverageSamples > 0) {
+      return `${hostCoverageSamples} 主机 · ${k8sNodeDiskSamples} 节点`
+    }
+    if (k8sNodeDiskSamples > 0) {
+      return `已采 ${k8sNodeDiskSamples} 节点`
+    }
+    return `覆盖 ${summary.covered_assets}/${summary.total_assets}`
+  })()
+
+  const coverageTitle = (() => {
+    if (hasSample && isStale) {
+      return "数据来自最近一次巡检，距今已超过 15 分钟；可点击右上角「检查全部 Agent」更新"
+    }
+    if (hasSample && isK8sSinglePodOnly) {
+      return "当前磁盘与主机指标仅来自 K8s 单 Pod 所在宿主机，不代表同集群其余物理节点；建议授予只读 nodes/proxy 权限或接入主机 SSH 巡检"
+    }
+    if (hasSample && summary?.peak_disk_asset) {
+      return `按峰值水位展示（避免均值掩盖单节点高水位）；磁盘最高节点：${summary.peak_disk_asset}`
+    }
+    return "按峰值水位展示（避免均值掩盖单节点高水位）"
+  })()
 
   return (
     <Card className={onOpenMonitor ? "transition-colors hover:border-primary/40" : ""}>
@@ -674,24 +734,18 @@ function ResourceWaterlineKpiCard({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <Gauge size={14} className="text-primary" aria-hidden="true" />
-            <span>主机用量</span>
+            <span>资源峰值水位</span>
           </div>
           {onOpenMonitor && (
             <button
               type="button"
               onClick={onOpenMonitor}
-              title={
-                hasSample && isStale
-                  ? "数据来自最近一次巡检，距今已超过 15 分钟；可点击右上角「检查全部 Agent」更新"
-                  : undefined
-              }
-              className="inline-flex items-center gap-0.5 text-2xs text-muted-foreground hover:text-foreground"
+              title={coverageTitle}
+              className={`inline-flex items-center gap-0.5 text-2xs hover:text-foreground ${
+                hasSample && isK8sSinglePodOnly ? "font-medium text-warning" : "text-muted-foreground"
+              }`}
             >
-              {hasSample && summary
-                ? isStale
-                  ? `最近采样 ${sampledNodes}/${Math.max(summary.total_assets, onlineCount)}（超 15 分钟）`
-                  : `覆盖 ${summary.covered_assets}/${summary.total_assets}`
-                : "监控"}
+              {coverageText}
               <ChevronRightIcon width={11} height={11} />
             </button>
           )}
@@ -705,8 +759,11 @@ function ResourceWaterlineKpiCard({
               const clamped = Math.max(0, Math.min(100, Number.isFinite(r.value) ? r.value : 0))
               const barCls = clamped >= 90 ? "bg-destructive" : clamped >= 80 ? "bg-warning" : "bg-primary"
               const txtCls = clamped >= 90 ? "text-destructive" : clamped >= 80 ? "text-warning" : "text-foreground"
+              const tip = `${r.label} 最高 ${clamped.toFixed(1)}%${r.peakAsset ? `（${r.peakAsset}）` : ""} · 均值 ${
+                Number.isFinite(r.avg) ? r.avg.toFixed(1) : "0.0"
+              }%`
               return (
-                <div key={r.label} className="grid grid-cols-[2rem_1fr_2.4rem] items-center gap-2 text-2xs">
+                <div key={r.label} title={tip} className="grid grid-cols-[2rem_1fr_2.4rem] items-center gap-2 text-2xs">
                   <span className="text-muted-foreground">{r.label}</span>
                   <div className="h-1.5 overflow-hidden rounded-full bg-muted">
                     <div className={`h-full rounded-full ${barCls}`} style={{ width: `${Math.max(2, clamped)}%` }} />
@@ -715,13 +772,22 @@ function ResourceWaterlineKpiCard({
                 </div>
               )
             })}
+            {isK8sSinglePodOnly ? (
+              <div className="truncate text-2xs text-warning" title={coverageTitle}>
+                仅单 Pod 宿主样本 · 非全集群节点
+              </div>
+            ) : summary?.peak_disk_asset ? (
+              <div className="truncate font-mono text-2xs text-muted-foreground" title={`磁盘最高：${summary.peak_disk_asset}`}>
+                磁盘峰值：{summary.peak_disk_asset}
+              </div>
+            ) : null}
           </div>
         ) : (
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="text-sm font-semibold text-muted-foreground">尚未采样</div>
               <div className="truncate text-2xs text-muted-foreground/80">
-                {onlineCount > 0 ? `覆盖 0/${onlineCount} 节点` : "接入节点后可采样"}
+                {onlineCount > 0 ? `覆盖 0/${onlineCount} Agent` : "接入 Agent 后可采样"}
               </div>
             </div>
           </div>

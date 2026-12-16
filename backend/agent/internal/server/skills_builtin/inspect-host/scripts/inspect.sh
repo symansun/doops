@@ -266,6 +266,41 @@ def detect_view_scope():
         return True, True, "容器(hostPID=true，宿主机进程可见)"
     return True, False, "纯容器视角(未开hostPID，仅容器内进程可见)"
 
+
+def detect_k8s_pod_scope():
+    """识别当前是否运行在 Kubernetes Pod 内，并探测同命名空间 Pod 实际分布的宿主节点清单。
+
+    单副本 Deployment Pod 内的 df / free / /proc 只能看到其驻留的 1 台宿主机；
+    若同命名空间工作负载实际分布于多台独立节点，必须显式告警避免单机数据误导全集群水位。
+    非 K8s 宿主机 / SSH 目标 / 独立 Docker 容器立即返回 False，无额外开销。
+    """
+    in_k8s = bool(os.environ.get("KUBERNETES_SERVICE_HOST")) or os.path.exists("/var/run/secrets/kubernetes.io/serviceaccount/namespace")
+    if not in_k8s:
+        return False, "", "", []
+    ns = read_text("/var/run/secrets/kubernetes.io/serviceaccount/namespace") or os.environ.get("POD_NAMESPACE", "").strip()
+    own_node = (os.environ.get("NODE_NAME") or os.environ.get("K8S_NODE_NAME") or "").strip()
+    peer_nodes = []
+    if shutil.which("kubectl") and ns:
+        raw = run_cmd(["kubectl", "--request-timeout=5s", "get", "pods", "-n", ns, "-o", "json"], timeout=8)
+        if raw.strip():
+            try:
+                doc = json.loads(raw)
+                pod_host = socket.gethostname()
+                node_set = set()
+                for p in (doc.get("items") or []):
+                    pname = (p.get("metadata") or {}).get("name", "")
+                    nname = ((p.get("spec") or {}).get("nodeName") or "").strip()
+                    if nname:
+                        node_set.add(nname)
+                    if not own_node and pname == pod_host and nname:
+                        own_node = nname
+                peer_nodes = sorted(node_set)
+            except Exception:
+                pass
+    if own_node and own_node not in peer_nodes:
+        peer_nodes = sorted(set(peer_nodes + [own_node]))
+    return True, ns, own_node, peer_nodes
+
 def read_cpu_ticks():
     raw = read_text("/proc/stat")
     for line in raw.splitlines():
@@ -1114,6 +1149,7 @@ hostname = socket.gethostname()
 os_info = parse_os_release()
 kernel_info = "%s %s" % (platform.system(), platform.release())
 in_container, host_pid, view_scope = detect_view_scope()
+in_k8s_pod, k8s_ns, k8s_own_node, k8s_peer_nodes = detect_k8s_pod_scope()
 cores, cpu_pct, load1, net_info = collect_cpu_and_network(prefer_host_net=(in_container and host_pid))
 net_rows, net_rx_bps, net_tx_bps, net_total_bps, net_err_delta, net_note = net_info
 mem_total, mem_used, mem_pct, slab_bytes = collect_memory()
@@ -1357,6 +1393,30 @@ clk_val = (
 )
 add_check("host.clock_sync", "时钟与 NTP 同步 (M9)", "availability", clock_info["status"], clk_val, "；".join(clk_parts))
 
+if in_k8s_pod:
+    own_label = k8s_own_node or hostname
+    if len(k8s_peer_nodes) > 1:
+        uncovered = [n for n in k8s_peer_nodes if n != k8s_own_node]
+        add_check(
+            "host.k8s_single_node_scope",
+            "K8s 单 Pod 宿主机范围",
+            "availability",
+            "warning",
+            "仅覆盖 1/%d 节点 (%s)" % (len(k8s_peer_nodes), own_label),
+            "当前 Agent 运行于 K8s 单 Pod（命名空间 %s），本机 CPU/内存/磁盘仅反映所在节点 %s；同命名空间工作负载实际分布于 %d 台独立节点（未覆盖：%s），请结合 inspect-k8s-cluster（nodes/proxy 只读）或 SSH 主机巡检监测全部节点"
+            % (k8s_ns or "-", own_label, len(k8s_peer_nodes), ", ".join(uncovered)),
+        )
+    else:
+        add_check(
+            "host.k8s_single_node_scope",
+            "K8s 单 Pod 宿主机范围",
+            "availability",
+            "pass",
+            "单 Pod 宿主视角 (%s)" % own_label,
+            "当前 Agent 运行于 K8s Pod（命名空间 %s），本机 CPU/内存/磁盘仅反映所在单台宿主机；跨节点磁盘与压力请以 inspect-k8s-cluster 为准"
+            % (k8s_ns or "-"),
+        )
+
 overall = "pass"
 for c in checks:
     if c["status"] == "critical":
@@ -1487,6 +1547,16 @@ payload = {
         "view_scope": view_scope,
         "disk_unique_volumes": unique_vols,
         "gpu_count": len(gpus),
+        **(
+            {
+                "k8s_pod_scope": True,
+                "k8s_namespace": k8s_ns,
+                "k8s_node_name": k8s_own_node,
+                "k8s_namespace_nodes": k8s_peer_nodes,
+            }
+            if in_k8s_pod
+            else {}
+        ),
     },
     "metrics": metrics,
     "series": series,
@@ -1544,5 +1614,10 @@ if gpus:
         gpu_temp_max if gpu_temp_max is not None else "-",
     ))
 md_lines.append("- **时钟与 NTP**：`%s`（%s）" % (clk_val, "；".join(clk_parts)))
+if in_k8s_pod:
+    if len(k8s_peer_nodes) > 1:
+        md_lines.append("- **K8s 宿主范围**：`warning` — 当前为 K8s 单 Pod 视角（仅覆盖所在节点 `%s`，命名空间 `%s` 共分布于 %d 台节点，其余节点未由本机 df 覆盖）" % (k8s_own_node or hostname, k8s_ns or "-", len(k8s_peer_nodes)))
+    else:
+        md_lines.append("- **K8s 宿主范围**：K8s 单 Pod 宿主视角（所在节点 `%s`，命名空间 `%s`）" % (k8s_own_node or hostname, k8s_ns or "-"))
 emit(md_lines, payload)
 PY

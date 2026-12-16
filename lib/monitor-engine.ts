@@ -220,6 +220,16 @@ export interface MonitorOverviewSummary {
   avg_cpu_percent: number
   avg_memory_percent: number
   avg_disk_percent: number
+  max_cpu_percent?: number
+  max_memory_percent?: number
+  max_disk_percent?: number
+  peak_cpu_asset?: string
+  peak_memory_asset?: string
+  peak_disk_asset?: string
+  disk_sample_count?: number
+  host_coverage_samples?: number
+  k8s_pod_only_samples?: number
+  k8s_node_disk_samples?: number
   total_cpu_cores: number
   used_cpu_cores: number
   total_memory_bytes: number
@@ -255,6 +265,7 @@ export interface MonitorTrendBucket {
   avg_disk_percent?: number | null
   max_cpu_percent?: number | null
   max_memory_percent?: number | null
+  max_disk_percent?: number | null
 }
 
 export interface MonitorOverviewData {

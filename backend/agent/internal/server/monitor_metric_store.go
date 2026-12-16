@@ -548,9 +548,15 @@ func buildInspectionMetricSnapshot(run monitorRunRecord, item monitorRunItemReco
 	if len(item.ArtifactJSON) > 0 && json.Valid(item.ArtifactJSON) {
 		var meta struct {
 			Host struct {
-				OS     string `json:"os"`
-				Kernel string `json:"kernel"`
+				OS                string   `json:"os"`
+				Kernel            string   `json:"kernel"`
+				K8sPodScope       bool     `json:"k8s_pod_scope"`
+				K8sNodeName       string   `json:"k8s_node_name"`
+				K8sNamespaceNodes []string `json:"k8s_namespace_nodes"`
 			} `json:"host"`
+			NodeDiskPeakNode     string `json:"node_disk_peak_node"`
+			NodeDiskSampledNodes int    `json:"node_disk_sampled_nodes"`
+			NodeDiskTotalNodes   int    `json:"node_disk_total_nodes"`
 		}
 		if json.Unmarshal(item.ArtifactJSON, &meta) == nil {
 			if snap.OSInfo == "" {
@@ -558,6 +564,24 @@ func buildInspectionMetricSnapshot(run monitorRunRecord, item monitorRunItemReco
 			}
 			if snap.KernelInfo == "" {
 				snap.KernelInfo = monitorMetricClampText(meta.Host.Kernel, 128)
+			}
+			if meta.Host.K8sPodScope {
+				snap.Details["k8s_pod_scope"] = true
+			}
+			if nodeName := monitorMetricClampText(meta.Host.K8sNodeName, 128); nodeName != "" {
+				snap.Details["k8s_node_name"] = nodeName
+			}
+			if len(meta.Host.K8sNamespaceNodes) > 0 {
+				snap.Details["k8s_namespace_node_count"] = len(meta.Host.K8sNamespaceNodes)
+			}
+			if peakNode := monitorMetricClampText(meta.NodeDiskPeakNode, 128); peakNode != "" {
+				snap.Details["node_disk_peak_node"] = peakNode
+			}
+			if meta.NodeDiskSampledNodes > 0 {
+				snap.Details["node_disk_sampled_nodes"] = meta.NodeDiskSampledNodes
+			}
+			if meta.NodeDiskTotalNodes > 0 {
+				snap.Details["node_disk_total_nodes"] = meta.NodeDiskTotalNodes
 			}
 		}
 	}

@@ -276,6 +276,16 @@ type monitorOverviewSummary struct {
 	AvgCPUPercent       float64 `json:"avg_cpu_percent"`
 	AvgMemoryPercent    float64 `json:"avg_memory_percent"`
 	AvgDiskPercent      float64 `json:"avg_disk_percent"`
+	MaxCPUPercent       float64 `json:"max_cpu_percent"`
+	MaxMemoryPercent    float64 `json:"max_memory_percent"`
+	MaxDiskPercent      float64 `json:"max_disk_percent"`
+	PeakCPUAsset        string  `json:"peak_cpu_asset,omitempty"`
+	PeakMemoryAsset     string  `json:"peak_memory_asset,omitempty"`
+	PeakDiskAsset       string  `json:"peak_disk_asset,omitempty"`
+	DiskSampleCount     int     `json:"disk_sample_count"`
+	HostCoverageSamples int     `json:"host_coverage_samples"`
+	K8sPodOnlySamples   int     `json:"k8s_pod_only_samples"`
+	K8sNodeDiskSamples  int     `json:"k8s_node_disk_samples"`
 	TotalCPUCores       float64 `json:"total_cpu_cores"`
 	UsedCPUCores        float64 `json:"used_cpu_cores"`
 	TotalMemoryBytes    float64 `json:"total_memory_bytes"`
@@ -311,6 +321,7 @@ type monitorTrendBucket struct {
 	AvgDiskPercent   *float64 `json:"avg_disk_percent,omitempty"`
 	MaxCPUPercent    *float64 `json:"max_cpu_percent,omitempty"`
 	MaxMemoryPercent *float64 `json:"max_memory_percent,omitempty"`
+	MaxDiskPercent   *float64 `json:"max_disk_percent,omitempty"`
 }
 
 type monitorOverviewResponse struct {

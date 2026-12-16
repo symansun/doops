@@ -33,12 +33,15 @@ import os
 import re
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
 K8S_CLOCK_WARN_SEC = 30.0
 K8S_CLOCK_CRIT_SEC = 60.0
 K8S_POD_REF_WARN_SEC = 10.0
 K8S_POD_REF_CRIT_SEC = 30.0
+K8S_NODE_DISK_WARN_PCT = 80.0
+K8S_NODE_DISK_CRIT_PCT = 90.0
 
 def _target_identity():
     """消费平台注入的目标身份（monitor_engine_runner.go:938-953）；缺失时保持 null，不编造。"""
@@ -62,9 +65,10 @@ def emit(intro, payload):
     body = "\n".join(intro)
     print(body + ("\n\n" if body else "") + "```json\n" + json_text + "\n```")
 
-def kget(args):
+def kget(args, timeout=15):
     try:
-        r = subprocess.run(["kubectl", "--request-timeout=10s"] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", timeout=15)
+        req_timeout = max(5, min(10, int(timeout) - 3))
+        r = subprocess.run(["kubectl", "--request-timeout=%ds" % req_timeout] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", timeout=timeout)
         if r.returncode != 0:
             return None, r.stderr.strip() or f"exit {r.returncode}"
         return json.loads(r.stdout), ""
@@ -147,34 +151,39 @@ def _input_namespace():
         return ""
     return raw
 
-def collect_usage(scope_ns=None, pod_ns=None):
+def collect_usage(scope_ns=None, pod_ns=None, nodes_readable=True, allowed_nodes=None):
     """metrics-server 实时用量（kubectl top）。返回 (nodes, pods_agg, reason)；reason 说明缺哪一步。
 
-    scope_ns 表示 RBAC 受限时唯一可读的自身命名空间（此时不采集节点用量）。
+    scope_ns 表示工作负载限定在自身命名空间；nodes_readable 表示具备只读节点权限，
+    allowed_nodes 在多租户节点只读模式下收窄到本命名空间实际所在的宿主节点。
     pod_ns 是声明的命名空间输入：只把 Pod 用量限定到该命名空间，节点用量照常采集。
     """
     pod_scope_ns = pod_ns or scope_ns
     nodes_use = []
-    if not scope_ns:
+    if nodes_readable:
         out, err = krun(["top", "nodes", "--no-headers"])
         if out is None:
-            return [], None, "kubectl top nodes 失败：%s（metrics-server 未安装或当前身份无权限）" % err
-        for line in out.splitlines():
-            parts = line.split()
-            if len(parts) < 4:
-                continue
-            try:
-                nodes_use.append({
-                    "node": parts[0],
-                    "cpu_millicores": parse_cpu_millicores(parts[1]),
-                    "cpu_percent": float(parts[2].rstrip("%")) if len(parts) > 2 else None,
-                    "memory_bytes": parse_mem_bytes(parts[3]),
-                    "memory_percent": float(parts[4].rstrip("%")) if len(parts) > 4 else None,
-                })
-            except ValueError:
-                continue
-        if not nodes_use:
-            return [], None, "kubectl top nodes 输出无法解析（metrics-server 返回格式异常）"
+            if not scope_ns:
+                return [], None, "kubectl top nodes 失败：%s（metrics-server 未安装或当前身份无权限）" % err
+        else:
+            for line in out.splitlines():
+                parts = line.split()
+                if len(parts) < 4:
+                    continue
+                if allowed_nodes is not None and parts[0] not in allowed_nodes:
+                    continue
+                try:
+                    nodes_use.append({
+                        "node": parts[0],
+                        "cpu_millicores": parse_cpu_millicores(parts[1]),
+                        "cpu_percent": float(parts[2].rstrip("%")) if len(parts) > 2 else None,
+                        "memory_bytes": parse_mem_bytes(parts[3]),
+                        "memory_percent": float(parts[4].rstrip("%")) if len(parts) > 4 else None,
+                    })
+                except ValueError:
+                    continue
+            if not nodes_use and not scope_ns:
+                return [], None, "kubectl top nodes 输出无法解析（metrics-server 返回格式异常）"
     if pod_scope_ns:
         pout, perr = krun(["top", "pods", "-n", pod_scope_ns, "--no-headers"])
         if pout is None:
@@ -322,10 +331,111 @@ def collect_node_clock_skew(ready_node_names, scoped_only):
         detail = "%d 个 Ready 节点时钟同步正常（节点间最大差值 %.1fs）" % (len(rows), max_abs_skew)
     return rows, max_abs_skew, clock_st, clock_st != "pass", "", detail
 
+def _parse_kubelet_fs(fs_obj):
+    """解析 kubelet /stats/summary 中的文件系统用量。
+
+    优先使用 capacityBytes - availableBytes 作为真实已用空间：containerd/kubelet 的
+    imageFs.usedBytes 仅统计容器镜像层，而 capacityBytes - availableBytes 与宿主机 df 一致，
+    能真实反映本地卷、日志与容器写入导致的磁盘水位。
+    """
+    if not isinstance(fs_obj, dict):
+        return None
+    cap = fs_obj.get("capacityBytes")
+    avail = fs_obj.get("availableBytes")
+    used = fs_obj.get("usedBytes")
+    if not isinstance(cap, (int, float)) or cap <= 0:
+        return None
+    cap_b = int(cap)
+    if isinstance(avail, (int, float)) and avail >= 0:
+        avail_b = min(cap_b, int(avail))
+        used_b = max(0, cap_b - avail_b)
+    elif isinstance(used, (int, float)) and used >= 0:
+        used_b = min(cap_b, int(used))
+        avail_b = max(0, cap_b - used_b)
+    else:
+        return None
+    pct = round(used_b * 100.0 / cap_b, 1)
+    inode_pct = None
+    inodes_total = fs_obj.get("inodes")
+    inodes_free = fs_obj.get("inodesFree")
+    inodes_used = fs_obj.get("inodesUsed")
+    if isinstance(inodes_total, (int, float)) and inodes_total > 0:
+        if isinstance(inodes_free, (int, float)) and inodes_free >= 0:
+            inode_pct = round(max(0.0, float(inodes_total) - float(inodes_free)) * 100.0 / float(inodes_total), 1)
+        elif isinstance(inodes_used, (int, float)) and inodes_used >= 0:
+            inode_pct = round(min(float(inodes_total), float(inodes_used)) * 100.0 / float(inodes_total), 1)
+    return {
+        "capacity_bytes": cap_b,
+        "used_bytes": used_b,
+        "available_bytes": avail_b,
+        "used_percent": pct,
+        "inode_percent": inode_pct,
+    }
+
+
+def _fetch_one_node_disk_summary(node_name):
+    doc, err = kget(["get", "--raw", "/api/v1/nodes/%s/proxy/stats/summary" % node_name], timeout=12)
+    if doc is None:
+        return node_name, None, err or "stats/summary 不可达"
+    if not isinstance(doc, dict) or not isinstance(doc.get("node"), dict):
+        return node_name, None, "stats/summary 返回结构不含 node 字段"
+    node_obj = doc["node"]
+    root_fs = _parse_kubelet_fs(node_obj.get("fs"))
+    image_fs = _parse_kubelet_fs((node_obj.get("runtime") or {}).get("imageFs"))
+    if root_fs is None and image_fs is None:
+        return node_name, None, "stats/summary 缺少 fs / imageFs 容量字段"
+    candidates = []
+    if root_fs is not None:
+        candidates.append(("rootfs", root_fs))
+    if image_fs is not None:
+        candidates.append(("imagefs", image_fs))
+    dom_kind, dom_fs = max(candidates, key=lambda kv: (kv[1]["used_percent"], kv[1]["capacity_bytes"]))
+    inode_vals = [fs["inode_percent"] for _, fs in candidates if fs.get("inode_percent") is not None]
+    return node_name, {
+        "root_fs": root_fs,
+        "image_fs": image_fs,
+        "root_fs_percent": root_fs["used_percent"] if root_fs else None,
+        "image_fs_percent": image_fs["used_percent"] if image_fs else None,
+        "disk_max_percent": dom_fs["used_percent"],
+        "disk_used_bytes": dom_fs["used_bytes"],
+        "disk_capacity_bytes": dom_fs["capacity_bytes"],
+        "disk_available_bytes": dom_fs["available_bytes"],
+        "inode_max_percent": max(inode_vals) if inode_vals else None,
+        "dominant_fs": dom_kind,
+    }, ""
+
+
+def collect_node_disk_summary(ready_node_names):
+    """通过 Kubernetes kubelet Summary API 并发采集全部 Ready 节点的本地磁盘（rootFs + imageFs）。"""
+    names = sorted(n for n in (ready_node_names or []) if n)
+    if not names:
+        return {}, {}
+    disk_by_node = {}
+    errors_by_node = {}
+    max_workers = min(8, len(names))
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futs = [pool.submit(_fetch_one_node_disk_summary, name) for name in names]
+        for fut in as_completed(futs):
+            try:
+                node_name, info, err = fut.result()
+            except Exception as e:
+                errors_by_node["unknown"] = str(e)
+                continue
+            if info is not None:
+                disk_by_node[node_name] = info
+            else:
+                errors_by_node[node_name] = err or "unavailable"
+    return disk_by_node, errors_by_node
+
+
 namespace_scoped = False
 sa_ns = ""
 scope_args = ["-A"]
 nodes_doc, err = kget(["get", "nodes", "-o", "json"])
+nodes_readable = nodes_doc is not None
+namespaces_doc, namespaces_err = None, ""
+pods_doc, pods_err = None, ""
+namespace_count = 0
 if nodes_doc is None and "forbidden" in err.lower():
     cand_ns = _detect_own_namespace()
     if cand_ns:
@@ -335,6 +445,7 @@ if nodes_doc is None and "forbidden" in err.lower():
             sa_ns = cand_ns
             scope_args = ["-n", sa_ns]
             pods_doc, pods_err = scoped_pods_doc, scoped_pods_err
+            namespace_count = 1
 
 if nodes_doc is None and not namespace_scoped:
     payload = {
@@ -350,14 +461,50 @@ if nodes_doc is None and not namespace_scoped:
     emit(["## Kubernetes 集群巡检", "", "- 无法连接集群 API：`%s`" % err], payload)
     raise SystemExit(0)
 
-nodes = (nodes_doc or {}).get("items") or []
+if nodes_readable:
+    namespaces_doc, namespaces_err = kget(["get", "namespaces", "-o", "json"])
+    pods_doc, pods_err = kget(["get", "pods", "-A", "-o", "json"])
+    if pods_doc is None and "forbidden" in (pods_err or "").lower():
+        # 多租户最小只读节点权限场景：已授予 nodes + nodes/proxy 只读但工作负载仍隔离在本命名空间。
+        cand_ns = _detect_own_namespace()
+        if cand_ns:
+            scoped_pods_doc, scoped_pods_err = kget(["get", "pods", "-n", cand_ns, "-o", "json"])
+            if scoped_pods_doc is not None:
+                namespace_scoped = True
+                sa_ns = cand_ns
+                scope_args = ["-n", sa_ns]
+                pods_doc, pods_err = scoped_pods_doc, scoped_pods_err
+                namespaces_doc, namespaces_err = None, ""
+                namespace_count = 1
+    if not namespace_scoped:
+        namespace_count = len((namespaces_doc or {}).get("items") or [])
+
+pods = (pods_doc or {}).get("items") or []
+hosted_nodes = sorted({
+    ((p.get("spec") or {}).get("nodeName") or "").strip()
+    for p in pods
+    if ((p.get("spec") or {}).get("nodeName") or "").strip()
+})
+
+all_nodes = (nodes_doc or {}).get("items") or []
+if nodes_readable and namespace_scoped:
+    # 命名空间受限 + 只读节点权限模式下，仅纳管本命名空间 Pod 实际驻留的宿主节点，避免跨租户噪声。
+    hosted_set = set(hosted_nodes)
+    if hosted_set:
+        nodes = [n for n in all_nodes if ((n.get("metadata") or {}).get("name") or "") in hosted_set]
+    else:
+        own_node = (os.environ.get("NODE_NAME") or os.environ.get("K8S_NODE_NAME") or "").strip()
+        nodes = [n for n in all_nodes if own_node and ((n.get("metadata") or {}).get("name") or "") == own_node]
+else:
+    nodes = all_nodes
+
 not_ready_nodes = []
 ready_nodes = set()
 pressured_nodes = []
 node_capacity_cpu = 0
 node_capacity_memory = 0
 node_capacity_pods = 0
-node_capacity_complete = False if namespace_scoped else True
+node_capacity_complete = bool(nodes_readable and nodes)
 node_meta_rows = []
 for n in nodes:
     meta = n.get("metadata") or {}
@@ -408,14 +555,6 @@ for n in nodes:
         "memory_allocatable_bytes": memory,
     })
 
-if namespace_scoped:
-    namespaces_doc, namespaces_err = None, ""
-    namespace_count = 1
-else:
-    namespaces_doc, namespaces_err = kget(["get", "namespaces", "-o", "json"])
-    namespace_count = len((namespaces_doc or {}).get("items") or [])
-    pods_doc, pods_err = kget(["get", "pods", "-A", "-o", "json"])
-pods = (pods_doc or {}).get("items") or []
 bad_pods = []
 pending_pods = 0
 failed_pods = 0
@@ -576,19 +715,53 @@ node_st = "critical" if not_ready_nodes else ("warning" if pressured_nodes else 
 pod_st = "critical" if any(x["status"] == "critical" for x in bad_pods) else ("warning" if bad_pods else "pass")
 wl_st = "warning" if unready_wl else "pass"
 pvc_st = "warning" if unbound_pvcs else "pass"
-node_clock_rows, max_clock_skew_sec, clock_st, clock_drift_detected, _, clock_detail = collect_node_clock_skew(ready_nodes if nodes_doc is not None else None, namespace_scoped)
-overall = "critical" if "critical" in (node_st, pod_st) else ("warning" if "warning" in (node_st, pod_st, wl_st, pvc_st) else "pass")
+node_clock_rows, max_clock_skew_sec, clock_st, clock_drift_detected, _, clock_detail = collect_node_clock_skew(ready_nodes if nodes_readable else None, namespace_scoped)
+
+# 节点本地磁盘（rootFs + imageFs）：通过 kubelet /stats/summary 并发直采全部 Ready 节点，无需 DaemonSet。
+node_disk_map, node_disk_errors = collect_node_disk_summary(ready_nodes) if (nodes_readable and ready_nodes) else ({}, {})
+peak_disk_node = ""
+peak_disk_pct = None
+max_inode_pct = None
+disk_threshold_st = "pass"
+disk_check_st = "pass"
+if node_disk_map:
+    peak_disk_node, peak_disk_info = max(
+        node_disk_map.items(),
+        key=lambda kv: (kv[1]["disk_max_percent"], kv[1]["disk_used_bytes"], kv[0]),
+    )
+    peak_disk_pct = peak_disk_info["disk_max_percent"]
+    inode_candidates = [v["inode_max_percent"] for v in node_disk_map.values() if v.get("inode_max_percent") is not None]
+    if inode_candidates:
+        max_inode_pct = max(inode_candidates)
+    if peak_disk_pct >= K8S_NODE_DISK_CRIT_PCT or (max_inode_pct is not None and max_inode_pct >= K8S_NODE_DISK_CRIT_PCT):
+        disk_threshold_st = "critical"
+    elif peak_disk_pct >= K8S_NODE_DISK_WARN_PCT or (max_inode_pct is not None and max_inode_pct >= K8S_NODE_DISK_WARN_PCT):
+        disk_threshold_st = "warning"
+    disk_check_st = disk_threshold_st
+    if node_disk_errors and disk_check_st == "pass":
+        disk_check_st = "warning"
+
+multi_node_blindspot = (not nodes_readable) and len(hosted_nodes) > 1
+overall = "critical" if "critical" in (node_st, pod_st, disk_threshold_st) else ("warning" if "warning" in (node_st, pod_st, wl_st, pvc_st, disk_threshold_st) else "pass")
+if multi_node_blindspot and overall == "pass":
+    overall = "warning"
 if clock_drift_detected:
     if clock_st == "critical":
         overall = "critical"
     elif overall == "pass" and clock_st == "warning":
         overall = "warning"
 
-# metrics-server 实时用量（k8s.metrics）：不可用时只记 check 原因，不改集群健康结论（overall 只由四类资源状态决定）
+# metrics-server 实时用量（k8s.metrics）：不可用时只记 check 原因，不改集群健康结论
 # NAMESPACE 输入只收窄 Pod 用量；未提供时沿用既有范围（全集群或受限 RBAC 的自身命名空间）。
 input_namespace = _input_namespace()
 usage_pod_ns = input_namespace or (sa_ns if namespace_scoped else "")
-usage_nodes, usage_pods, usage_err = collect_usage(sa_ns if namespace_scoped else None, input_namespace or None)
+scoped_node_names = {nm["name"] for nm in node_meta_rows} if (namespace_scoped and nodes_readable) else None
+usage_nodes, usage_pods, usage_err = collect_usage(
+    sa_ns if namespace_scoped else None,
+    input_namespace or None,
+    nodes_readable=nodes_readable,
+    allowed_nodes=scoped_node_names,
+)
 namespace_status = {}
 for pod in pods:
     meta = pod.get("metadata") or {}
@@ -641,7 +814,7 @@ def _is_system_namespace(name):
         or n.startswith("cloudservice-")
     )
 
-# 节点全景清单（融合容量、状态、调度开关、运行 Pod 数与 metrics-server 实时用量）
+# 节点全景清单（融合容量、状态、调度开关、运行 Pod 数、metrics-server 实时用量与 kubelet 本地磁盘）
 pods_by_node = {}
 for p in pods:
     node_name = ((p.get("spec") or {}).get("nodeName") or "").strip()
@@ -651,13 +824,28 @@ usage_node_map = {n.get("node"): n for n in (usage_nodes or []) if n.get("node")
 node_inventory = []
 for nm in node_meta_rows:
     un = usage_node_map.get(nm["name"]) or {}
+    dn = node_disk_map.get(nm["name"]) or {}
     row = dict(nm)
     row["pod_count"] = pods_by_node.get(nm["name"], 0)
     row["cpu_millicores"] = un.get("cpu_millicores")
     row["cpu_percent"] = un.get("cpu_percent")
     row["memory_bytes"] = un.get("memory_bytes")
     row["memory_percent"] = un.get("memory_percent")
+    row["root_fs_percent"] = dn.get("root_fs_percent")
+    row["image_fs_percent"] = dn.get("image_fs_percent")
+    row["disk_max_percent"] = dn.get("disk_max_percent")
+    row["disk_used_bytes"] = dn.get("disk_used_bytes")
+    row["disk_capacity_bytes"] = dn.get("disk_capacity_bytes")
+    row["inode_max_percent"] = dn.get("inode_max_percent")
     node_inventory.append(row)
+node_inventory.sort(
+    key=lambda r: (
+        0 if not r.get("ready") else 1,
+        -(r["disk_max_percent"] if r.get("disk_max_percent") is not None else -1.0),
+        -(r["memory_percent"] if r.get("memory_percent") is not None else -1.0),
+        r.get("name") or "",
+    )
+)
 
 # 命名空间（项目）全景清单：覆盖全量命名空间（含 0 Pod 空置），按项目维度汇总工作负载、Pod、用量、Service、Ingress 域名与 PVC
 ns_inv_map = {}
@@ -877,15 +1065,97 @@ else:
     usage_top = "；".join("%s CPU %dm/%s%%、内存 %s/%s%%" % (n["node"], n["cpu_millicores"], n["cpu_percent"] if n["cpu_percent"] is not None else "-", n["memory_bytes"], n["memory_percent"] if n["memory_percent"] is not None else "-") for n in usage_nodes[:3])
     usage_chk = {"id": "k8s.metrics", "name": "metrics-server 实时用量", "category": "resource", "status": "pass", "value": "%d 节点 / %d Pod" % (len(usage_nodes), (usage_pods or {}).get("with_usage", 0)), "detail": usage_top}
 
-if namespace_scoped:
-    checks = [
-        {"id": "k8s.scope", "name": "集群访问权限范围", "category": "availability", "status": "pass", "value": f"命名空间级 ({sa_ns})", "detail": f"当前 ServiceAccount 仅授权命名空间 {sa_ns}，已自动降级为命名空间级巡检（跳过集群级 Node 列表）"},
-    ]
+def _build_node_disk_check():
+    if nodes_readable:
+        if node_disk_map:
+            ranked = sorted(
+                node_disk_map.items(),
+                key=lambda kv: (-kv[1]["disk_max_percent"], kv[0]),
+            )
+            parts = []
+            for nname, info in ranked:
+                fs_bits = []
+                if info.get("image_fs_percent") is not None:
+                    fs_bits.append("imageFs %.1f%%" % info["image_fs_percent"])
+                if info.get("root_fs_percent") is not None:
+                    fs_bits.append("rootFs %.1f%%" % info["root_fs_percent"])
+                parts.append("%s %.1f%%(%s)" % (nname, info["disk_max_percent"], "/".join(fs_bits)))
+            cov_suffix = "" if not node_disk_errors else (" · 已采 %d/%d 节点" % (len(node_disk_map), len(ready_nodes)))
+            err_suffix = "" if not node_disk_errors else ("；未采节点：" + ", ".join("%s(%s)" % (k, v[:80]) for k, v in sorted(node_disk_errors.items())[:5]))
+            inode_suffix = ("；最高 Inode %.1f%%" % max_inode_pct) if max_inode_pct is not None else ""
+            return {
+                "id": "k8s.node_disk",
+                "name": "节点本地磁盘水位",
+                "category": "storage",
+                "status": disk_check_st,
+                "value": "最高 %.1f%% (%s)%s" % (peak_disk_pct, peak_disk_node, cov_suffix),
+                "detail": "已通过 kubelet stats/summary 采集 %d/%d 台 Ready 节点本地磁盘：%s%s%s" % (
+                    len(node_disk_map), len(ready_nodes), "；".join(parts), inode_suffix, err_suffix
+                ),
+            }
+        sample_err = next(iter(node_disk_errors.values()), "无 Ready 节点") if node_disk_errors else "当前无 Ready 节点"
+        return {
+            "id": "k8s.node_disk",
+            "name": "节点本地磁盘水位",
+            "category": "storage",
+            "status": "warning",
+            "value": "未采集",
+            "detail": "未能读取 kubelet /api/v1/nodes/<node>/proxy/stats/summary（需 nodes/proxy 只读权限或节点 kubelet 可达）：%s" % sample_err[:200],
+        }
+    if multi_node_blindspot:
+        return {
+            "id": "k8s.node_disk",
+            "name": "节点本地磁盘水位",
+            "category": "storage",
+            "status": "warning",
+            "value": "未采集（%d 节点盲区）" % len(hosted_nodes),
+            "detail": "命名空间 %s 的 Pod 运行在 %d 台独立宿主节点（%s），当前 ServiceAccount 无 nodes 与 nodes/proxy 只读权限，无法采集各节点本地磁盘；建议授予最小只读 ClusterRole（nodes、nodes/proxy 的 get/list）或将宿主纳入主机 SSH 巡检" % (
+                sa_ns, len(hosted_nodes), ", ".join(hosted_nodes)
+            ),
+        }
+    return None
+
+node_disk_chk = _build_node_disk_check()
+checks = []
+if namespace_scoped and nodes_readable:
+    checks.extend([
+        {
+            "id": "k8s.scope",
+            "name": "集群访问权限范围",
+            "category": "availability",
+            "status": "pass",
+            "value": f"命名空间级 ({sa_ns}) + {len(nodes)} 宿主节点",
+            "detail": f"工作负载限定在命名空间 {sa_ns}，已通过只读节点权限覆盖该命名空间运行的 {len(nodes)} 台宿主节点（{', '.join(nm['name'] for nm in node_meta_rows)}）的就绪、压力与本地磁盘水位",
+        },
+        {"id": "k8s.nodes", "name": "节点 Ready 状态", "category": "availability", "status": node_st, "value": f"{len(nodes)-len(not_ready_nodes)}/{len(nodes)} Ready", "detail": "全部关联节点就绪" if not not_ready_nodes else "异常节点：" + ", ".join(not_ready_nodes)},
+        {"id": "k8s.pressure", "name": "节点资源压力", "category": "resource", "status": "warning" if pressured_nodes else "pass", "value": f"{len(pressured_nodes)} 个有压力", "detail": "未发现 Memory/Disk/PID 压力" if not pressured_nodes else "压力节点：" + ", ".join(pressured_nodes)},
+    ])
+elif namespace_scoped:
+    if multi_node_blindspot:
+        checks.append({
+            "id": "k8s.scope",
+            "name": "集群访问权限范围",
+            "category": "availability",
+            "status": "warning",
+            "value": f"命名空间级 ({sa_ns}) · {len(hosted_nodes)} 节点盲区",
+            "detail": f"当前 ServiceAccount 仅授权命名空间 {sa_ns}，工作负载分布于 {len(hosted_nodes)} 台宿主节点（{', '.join(hosted_nodes)}），但无 nodes 与 nodes/proxy 只读权限，无法监测各节点磁盘/内存/压力（单 Pod 本地 df 仅能看到 1 台宿主）；建议授予只读 nodes + nodes/proxy 权限或纳入 SSH 主机巡检",
+        })
+    else:
+        checks.append({
+            "id": "k8s.scope",
+            "name": "集群访问权限范围",
+            "category": "availability",
+            "status": "pass",
+            "value": f"命名空间级 ({sa_ns})",
+            "detail": f"当前 ServiceAccount 仅授权命名空间 {sa_ns}，已自动降级为命名空间级巡检（跳过集群级 Node 列表）",
+        })
 else:
-    checks = [
+    checks.extend([
         {"id": "k8s.nodes", "name": "节点 Ready 状态", "category": "availability", "status": node_st, "value": f"{len(nodes)-len(not_ready_nodes)}/{len(nodes)} Ready", "detail": "全部节点就绪" if not not_ready_nodes else "异常节点：" + ", ".join(not_ready_nodes)},
         {"id": "k8s.pressure", "name": "节点资源压力", "category": "resource", "status": "warning" if pressured_nodes else "pass", "value": f"{len(pressured_nodes)} 个有压力", "detail": "未发现 Memory/Disk/PID 压力" if not pressured_nodes else "压力节点：" + ", ".join(pressured_nodes)},
-    ]
+    ])
+if node_disk_chk is not None:
+    checks.append(node_disk_chk)
 checks.extend([
     {"id": "k8s.pods", "name": "异常与高重启 Pod", "category": "workload", "status": pod_st, "value": f"{len(bad_pods)}/{len(pods)} 异常", "detail": "未发现异常 Pod" if not bad_pods else f"发现 {len(bad_pods)} 个异常或高重启 Pod"},
     {"id": "k8s.workloads", "name": "控制器副本就绪", "category": "workload", "status": wl_st, "value": f"{len(unready_wl)} 个未就绪", "detail": "全部 Deployment/StatefulSet/DaemonSet 副本一致" if not unready_wl else f"{len(unready_wl)} 个控制器副本不足"},
@@ -914,10 +1184,16 @@ checks.append({
     "value": "%d 类资源采集失败" % len(collection_errors) if collection_errors else "全部资源类型已采集",
     "detail": "；".join("%s：%s" % (x["resource"], x["detail"]) for x in collection_errors) if collection_errors else ("已采集命名空间 %s 内工作负载、Pod、PVC、Service、Ingress 与 Warning 事件" % sa_ns if namespace_scoped else "节点、命名空间、工作负载、Pod、PVC、Service、Ingress 与 Warning 事件均已读取"),
 })
-if namespace_scoped:
+if namespace_scoped and nodes_readable:
+    summary = f"K8s 命名空间 {sa_ns}（覆盖 {len(nodes)} 台宿主节点）：{len(pods)} Pod（{len(bad_pods)} 异常），{len(unready_wl)} 控制器未就绪，{warn_events} 条 Warning 事件"
+elif namespace_scoped:
     summary = f"K8s 命名空间 {sa_ns}（受限视图）：{len(pods)} Pod（{len(bad_pods)} 异常），{len(unready_wl)} 控制器未就绪，{warn_events} 条 Warning 事件"
 else:
     summary = f"K8s 集群：{len(nodes)} 节点（{len(not_ready_nodes)} 异常），{len(pods)} Pod（{len(bad_pods)} 异常），{len(unready_wl)} 控制器未就绪，{warn_events} 条 Warning 事件"
+if peak_disk_pct is not None and peak_disk_node:
+    summary += f"，节点本地磁盘最高 {peak_disk_pct:.1f}%（{peak_disk_node}）"
+elif multi_node_blindspot:
+    summary += f"，跨 {len(hosted_nodes)} 台宿主节点但无节点只读权限"
 if clock_drift_detected and max_clock_skew_sec is not None:
     drifted_cnt = sum(1 for r in node_clock_rows if r.get("status") != "pass")
     if drifted_cnt > 0:
@@ -937,6 +1213,19 @@ for n in usage_nodes:
         series.append({"asset_type": "machine", "asset_id": nid, "origin": "k8s_top", "metric": "cpu", "device_id": "", "value": round(n["cpu_millicores"] / 1000.0, 4)})
     if n.get("memory_bytes") is not None and n["memory_bytes"] >= 0:
         series.append({"asset_type": "machine", "asset_id": nid, "origin": "k8s_top", "metric": "memory", "device_id": "", "value": n["memory_bytes"]})
+seen_k8s_node_disks = set()
+for raw_node, dinfo in sorted(node_disk_map.items()):
+    nid = re.sub(r"[^A-Za-z0-9._-]", "-", str(raw_node or "").strip()).strip("-._")
+    if not nid or nid in seen_k8s_node_disks:
+        continue
+    seen_k8s_node_disks.add(nid)
+    for dev_path, fs_key in (("/rootfs", "root_fs"), ("/imagefs", "image_fs")):
+        fs_obj = dinfo.get(fs_key)
+        if not fs_obj:
+            continue
+        series.append({"asset_type": "machine", "asset_id": nid, "origin": "k8s_top", "metric": "storage_total", "device_id": dev_path, "value": fs_obj["capacity_bytes"]})
+        series.append({"asset_type": "machine", "asset_id": nid, "origin": "k8s_top", "metric": "storage", "device_id": dev_path, "value": fs_obj["used_bytes"]})
+        series.append({"asset_type": "machine", "asset_id": nid, "origin": "k8s_top", "metric": "storage_available", "device_id": dev_path, "value": fs_obj["available_bytes"]})
 seen_k8s_pods = set()
 for p in (usage_pods or {}).get("pods", []):
     ns = str(p.get("namespace") or "").strip()
@@ -985,6 +1274,10 @@ payload = {
     "unready_workloads": unready_wl,
     "node_usage": usage_nodes,
     "node_inventory": node_inventory,
+    "hosted_nodes": hosted_nodes,
+    "node_disk_peak_node": peak_disk_node,
+    "node_disk_sampled_nodes": len(node_disk_map),
+    "node_disk_total_nodes": len(nodes) if nodes_readable else len(hosted_nodes),
     "pod_usage": (usage_pods or {}).get("pods", []),
     "namespace_usage": namespace_usage,
     "namespace_inventory": namespace_inventory,
@@ -1007,6 +1300,12 @@ payload = {
     },
 }
 payload["metrics"].extend(usage_metrics)
+if peak_disk_pct is not None:
+    payload["metrics"].append({"key": "node_disk_max_pct", "label": "节点磁盘最高占比", "value": peak_disk_pct, "unit": "%", "status": disk_check_st})
+    payload["metrics"].append({"key": "disk_percent", "label": "节点本地磁盘最高占比", "value": peak_disk_pct, "unit": "%", "status": disk_check_st})
+    if max_inode_pct is not None:
+        inode_st = "critical" if max_inode_pct >= K8S_NODE_DISK_CRIT_PCT else ("warning" if max_inode_pct >= K8S_NODE_DISK_WARN_PCT else "pass")
+        payload["metrics"].append({"key": "node_disk_max_inode_pct", "label": "节点 Inode 最高占比", "value": max_inode_pct, "unit": "%", "status": inode_st})
 if max_clock_skew_sec is not None:
     payload["metrics"].append({"key": "k8s_clock_skew_max_sec", "label": "节点最大时钟漂移", "value": max_clock_skew_sec, "unit": "s", "status": clock_st})
 if usage_pods is not None:
@@ -1054,5 +1353,10 @@ elif namespace_scoped:
     usage_line = "- 实时用量：%d Pod 有用量数据，Pod CPU 合计 %dm、内存合计 %s" % ((usage_pods or {}).get("with_usage", 0), (usage_pods or {}).get("cpu_millicores", 0), (usage_pods or {}).get("memory_bytes", 0))
 else:
     usage_line = "- 实时用量：%d 节点 / %d Pod 有用量数据，节点 CPU 合计 %dm、内存合计 %s" % (len(usage_nodes), (usage_pods or {}).get("with_usage", 0), sum(n["cpu_millicores"] for n in usage_nodes), sum(n["memory_bytes"] for n in usage_nodes))
-emit(["## Kubernetes 集群巡检", "", "- %s" % summary, usage_line, "- 时钟同步：%s" % clock_detail], payload)
+disk_line = (
+    "- 节点本地磁盘：最高 %.1f%%（%s，已采 %d/%d 台 Ready 节点）" % (peak_disk_pct, peak_disk_node, len(node_disk_map), len(ready_nodes))
+    if peak_disk_pct is not None
+    else ("- 节点本地磁盘：%s" % (node_disk_chk["detail"] if node_disk_chk else "未采集"))
+)
+emit(["## Kubernetes 集群巡检", "", "- %s" % summary, usage_line, disk_line, "- 时钟同步：%s" % clock_detail], payload)
 PY

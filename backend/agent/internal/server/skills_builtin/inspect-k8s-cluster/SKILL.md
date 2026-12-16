@@ -1,6 +1,6 @@
 ---
 name: Kubernetes 容器集群巡检 Skill
-description: 只读检查 K8s 集群资产、Node（含节点时钟漂移）、异常/高重启 Pod、控制器副本、PVC 绑定、Service/Ingress、Job/CronJob 与 Warning 事件
+description: 只读检查 K8s 集群资产、Node（含各节点本地磁盘水位与时钟漂移）、异常/高重启 Pod、控制器副本、PVC 绑定、Service/Ingress、Job/CronJob 与 Warning 事件
 entrypoint: scripts/inspect.sh
 required_mcp: doops
 ---
@@ -8,8 +8,8 @@ required_mcp: doops
 # Kubernetes 容器集群巡检 Skill
 
 ## 目的与边界
-- 查什么：集群 API 连通、Node 就绪与压力、Pod 异常与高重启、控制器副本、PVC 绑定、Warning 事件、节点 / Pod / 命名空间实时用量、节点间时钟漂移，以及命名空间 / Service / Ingress / Job / CronJob 数量与节点可分配容量。
-- 不做什么：只读，仅调用 `kubectl get` / `kubectl top`；不扩缩容、不删除 Pod、不读取 Secret。无 Kubernetes API 的目标（主机或独立容器）不应运行本 Skill。
+- 查什么：集群 API 连通、Node 就绪/压力/本地磁盘（经 kubelet `/stats/summary` 采 `rootFs` + `imageFs` + Inode，无需 DaemonSet）、Pod 异常与高重启、控制器副本、PVC 绑定、Warning 事件、节点 / Pod / 命名空间实时用量、节点间时钟漂移，以及命名空间 / Service / Ingress / Job / CronJob 数量与节点可分配容量。
+- 不做什么：只读，仅调用 `kubectl get` / `kubectl get --raw /api/v1/nodes/<node>/proxy/stats/summary` / `kubectl top`；不扩缩容、不删除 Pod、不读取 Secret。无 Kubernetes API 的目标（主机或独立容器）不应运行本 Skill。
 
 ## 执行方式与输入
 - 通道 `script`：`scripts/inspect.sh`。附加提示词时可结合开源只读 `mcp_k8s_*`（如 `mcp_k8s_pods_log`、`mcp_k8s_events_list`）或只读 `kubectl` 深入读取具体 Pod 的日志与事件。
@@ -25,10 +25,11 @@ required_mcp: doops
 |---|---|---|---|---|---|
 | `k8s.client` | 采集依赖 | 不出现 | 缺少 `kubectl` / `python3` | — | 其余检查不执行 |
 | `k8s.apiserver` | Kubernetes API 连通性 | 可连通 | — | 不可达（值 `unreachable`，`detail` 为错误文本） | 不可达时只输出本项，`metrics[]` 为空（不输出节点数 0），整体 `status` 为 `critical` |
-| `k8s.scope` | 集群访问权限范围 | 仅在 ServiceAccount 只授权单个命名空间时出现：状态 `pass`，值「命名空间级 (<ns>)」，说明已自动降级为命名空间级巡检并跳过集群级 Node 列表 | — | — | 集群级权限完整时不出现 |
+| `k8s.scope` | 集群访问权限范围 | 仅在命名空间受限时出现：若具备只读 `nodes` 权限则收窄至本命名空间驻留节点并记 `pass`；无 `nodes` 权限且跨多台节点（>1）时记 `warning` 并列出盲区节点 | 命名空间跨多台宿主且无节点只读权限 | — | 集群级权限完整时不出现 |
 | `k8s.asset_collection` | 资产采集完整性 | 各类资源全部读取成功 | 任一资源 API 读取失败（逐类写明原因） | — | 缺失数据不按 0 处理 |
 | `k8s.nodes` | 节点就绪 | 全部 Ready | — | 存在 NotReady 节点 | — |
 | `k8s.pressure` | 节点资源压力 | 无 Memory / Disk / PID 压力 | 存在压力节点 | — | — |
+| `k8s.node_disk` | 节点本地磁盘水位 | 全部 Ready 节点 `rootFs` / `imageFs` 与 Inode < 80% | ≥ 80%，或部分/全部节点无法读取 `stats/summary`，或跨多台节点但无 `nodes/proxy` 权限 | ≥ 90%（先于 kubelet `DiskPressure` 触发） | 无法采集时不补 0，显式说明缺失的 `nodes/proxy` 权限或节点盲区 |
 | `k8s.pods` | Pod 健康 | 全部 Running / Succeeded 且重启 < 5 | 存在异常 Pod | 存在 `CrashLoopBackOff` / `OOMKilled` 等严重原因 | 异常条件：phase 非 Running / Succeeded、重启 ≥ 5、`ImagePullBackOff` / `ErrImagePull` |
 | `k8s.workloads` | 控制器副本 | Deployment / StatefulSet / DaemonSet 副本全部就绪 | 存在未就绪控制器 | — | — |
 | `k8s.pvc` | PVC 绑定 | 全部 Bound | 存在未绑定 PVC | — | — |
@@ -47,6 +48,7 @@ required_mcp: doops
 | `event_warn` | 个 | Warning 事件数（> 20 告警） | KPI、趋势 |
 | `k8s_node_cpu_millicores` / `k8s_node_memory_bytes` | m / B | 节点 CPU / 内存合计 | 完整报告 |
 | `node_cpu_pct` / `node_mem_pct` | % | 节点 CPU / 内存占可分配量 | 完整报告、趋势 |
+| `node_disk_max_pct` / `disk_percent` / `node_disk_max_inode_pct` | % | 全部已采节点本地磁盘（`rootFs`/`imageFs`）最高占比 / 最高 Inode 占比 | 首页卡片、KPI、趋势、概览水位 |
 | `k8s_pod_cpu_millicores` / `k8s_pod_memory_bytes` / `pod_usage` | m / B / 个 | Pod 用量合计 / 有用量的 Pod 数 | 完整报告 |
 | `pod_cpu_pct` / `pod_mem_pct` | % | Pod 用量占可分配量 | 完整报告 |
 | `ns_total` / `ns_usage` / `ns_cpu` / `ns_mem` | 个 / m / B | 命名空间数 / 有用量命名空间数 / CPU / 内存合计 | 完整报告 |
@@ -67,8 +69,8 @@ KPI 色阶阈值（`pod_bad` ≥ 1 / 3、`pod_pending` ≥ 1 / 10、`pod_restart
 - metrics-server 缺失：仅 `k8s.metrics` 告警，节点 / Pod 用量指标不输出。
 
 ## 页面呈现
-- 「集群健康与资源态势」KPI；「工作负载清单」`workload_inventory[]`；「Job、CronJob 清单」`batch_inventory[]`；「全部 Pod 实时用量」；「Namespace 资源聚合」`namespace_usage[]`；「集群基线检查明细」`checks[]`；「集群异常与事件趋势」；「完整 K8s 巡检产物」。
-- PVC / Service / Ingress 的明细当前没有独立表格，数量见指标，逐项明细在「完整 K8s 巡检产物」的 `asset_inventory` 中查看。
+- 「集群健康与资源态势」KPI；「节点资源与本地磁盘明细」`node_inventory[]`；「工作负载清单」`workload_inventory[]`；「全部 Pod 实时用量」；「Namespace 资源聚合」`namespace_usage[]`；「集群基线检查明细」`checks[]`；「集群异常与事件趋势」；「完整 K8s 巡检产物」。
+- Job / CronJob / PVC / Service / Ingress 的明细与数量见指标与「完整 K8s 巡检产物」中的 `batch_inventory` / `asset_inventory`。
 
 ## AI 分析规则
 只引用本次产物；定位异常 Pod 时给出 `namespace/pod`、原因与重启数；需要日志或事件时使用开源只读 `mcp_k8s_*` 或只读 `kubectl` 读取；禁止扩缩容、删除或重启。

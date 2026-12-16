@@ -72,6 +72,9 @@ export interface FleetWaterlineState {
   hasSample: boolean
   isStale: boolean
   sampledNodes: number
+  isK8sSinglePodOnly: boolean
+  k8sNodeDiskSamples: number
+  hostCoverageSamples: number
 }
 
 export interface NodeIssueBadge {
@@ -479,10 +482,17 @@ export function resolveFleetWaterlineState(
   const covered = summary?.covered_assets ?? 0
   const sampledNodes = Math.max(covered, telemetrySampled)
   const hasSample = Boolean(summary && (covered > 0 || (sampledNodes > 0 && summary.last_collected_at_ms > 0)))
+  const hostCoverageSamples = summary?.host_coverage_samples ?? 0
+  const k8sNodeDiskSamples = summary?.k8s_node_disk_samples ?? 0
+  const k8sPodOnlySamples = summary?.k8s_pod_only_samples ?? 0
+  const isK8sSinglePodOnly = hasSample && k8sPodOnlySamples > 0 && hostCoverageSamples === 0 && k8sNodeDiskSamples === 0
   return {
     hasSample,
     isStale: hasSample && covered === 0,
     sampledNodes,
+    isK8sSinglePodOnly,
+    k8sNodeDiskSamples,
+    hostCoverageSamples,
   }
 }
 

@@ -37,6 +37,7 @@ exec_mode: auto
 | `host.sysctl` | 内核参数合规 (M4) | 全部合规 | 任一不合规 | — | — |
 | `host.auth_baseline` | 账户文件基线 (M5) | 恒为通过 | — | — | 只输出 `/etc/passwd`、`/etc/group` 的 SHA-256 指纹，不输出内容 |
 | `host.clock_sync` | 时钟与 NTP 同步 (M9) | 偏移 < 500 ms（相对参考 UTC < 10 s） | 偏移 ≥ 500 ms（参考 ≥ 10 s） | 偏移 ≥ 5000 ms（参考 ≥ 30 s） | 读不到 `chronyc` / `timedatectl` / `ntpq` 时说明缺口 |
+| `host.k8s_single_node_scope` | K8s 单 Pod 宿主机范围 | 仅在 K8s Pod 内出现：同命名空间仅在单台节点运行时记 `pass` 并标注单 Pod 宿主视角 | 同命名空间 Pod 跨多台独立节点（> 1）运行，提示本机 `df`/内存仅覆盖 1 台宿主并列出未覆盖节点 | — | 非 K8s 宿主机、独立容器与 SSH 主机不出现 |
 
 `host.sysctl` 核验：`kernel.kptr_restrict`、`kernel.dmesg_restrict`、`kernel.randomize_va_space`、`fs.protected_hardlinks`、`fs.protected_symlinks`、`net.ipv4.tcp_syncookies`。
 

@@ -6,6 +6,17 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.223] — 2026-12-16
+
+### Added
+
+- **K8s 全节点本地磁盘直采与多租户节点只读模式（零 DaemonSet）**：`inspect-k8s-cluster` 新增并发调用 kubelet `/api/v1/nodes/<node>/proxy/stats/summary`，按 `capacityBytes - availableBytes` 真实核算全部 Ready 节点的 `rootFs`、`imageFs` 与 Inode 水位；新增 `k8s.node_disk` 基线检查（≥80% 告警、≥90% 严重，早于 kubelet `DiskPressure` 触发）、`node_disk_max_pct` / `disk_percent` 指标、`node_inventory` 磁盘明细表与单节点 `storage` 时序曲线；解耦节点只读与工作负载命名空间隔离，授予最小只读 `nodes` + `nodes/proxy` ClusterRole 的命名空间 Agent 将自动收窄并精确覆盖本命名空间驻留的全部宿主节点；在集群资产「节点明细」新增「本地磁盘」列。
+- **单 Pod 宿主机覆盖盲区显式告警**：当命名空间工作负载跨多台独立宿主节点但无 `nodes` 只读权限时，`inspect-k8s-cluster` 将 `k8s.scope` 与 `k8s.node_disk` 标记为 `warning` 并列出未覆盖节点清单；`inspect-host` 在 Kubernetes Pod 内自动识别同命名空间跨节点分布并输出 `host.k8s_single_node_scope` 盲区告警与 `k8s_pod_scope` 元数据。
+
+### Fixed
+
+- **修复监控概览与首页卡片以均值掩盖单节点高磁盘及单 Pod 误导覆盖率缺陷**：后端 `BuildMonitorOverview` 与趋势桶新增峰值指标（`max_cpu_percent` / `max_memory_percent` / `max_disk_percent` / `peak_disk_asset`）与采样视角计数（`host_coverage_samples` / `k8s_pod_only_samples` / `k8s_node_disk_samples`），避免多台低水位主机平均后掩盖即将写满的节点；首页 KPI 将「在线节点」更正为「在线 Agent」，「资源峰值水位」优先展示峰值与最热节点，当仅含 K8s 单 Pod 本机样本时显式标注「单 Pod 宿主视角」而不再误导显示「覆盖 1/1」。
+
 ## [0.3.222] — 2026-12-16
 
 ### 修复

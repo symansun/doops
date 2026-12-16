@@ -1360,7 +1360,7 @@ func (s *MongoGatewayStore) ReadMonitorTrendBuckets(
 	type acc struct {
 		cpuSum, memSum, diskSum float64
 		cpuCnt, memCnt, diskCnt int
-		cpuMax, memMax          float64
+		cpuMax, memMax, diskMax float64
 	}
 	accs := make([]acc, bucketCount)
 	targetCache := map[string]bool{}
@@ -1404,8 +1404,12 @@ func (s *MongoGatewayStore) ReadMonitorTrendBuckets(
 			}
 		}
 		if doc.Snap.DiskPercent != nil {
-			accs[idx].diskSum += *doc.Snap.DiskPercent
+			v := *doc.Snap.DiskPercent
+			accs[idx].diskSum += v
 			accs[idx].diskCnt++
+			if v > accs[idx].diskMax {
+				accs[idx].diskMax = v
+			}
 		}
 	}
 	if err := cursor.Err(); err != nil {
@@ -1422,6 +1426,7 @@ func (s *MongoGatewayStore) ReadMonitorTrendBuckets(
 		}
 		if accs[i].diskCnt > 0 {
 			out[i].AvgDiskPercent = monitorFloatPtr(accs[i].diskSum / float64(accs[i].diskCnt))
+			out[i].MaxDiskPercent = monitorFloatPtr(accs[i].diskMax)
 		}
 	}
 	return out, nil
