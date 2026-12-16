@@ -265,7 +265,7 @@ func (h *ClientService) runInternalToolCall(ctx context.Context, cluster, instan
 					if internalCredentialTool(tool) {
 						return fmt.Errorf("%s", credentialToolErrorCategory(text))
 					}
-					if tool == "doops_agent_prompt" && text != "" {
+					if (tool == "doops_agent_prompt" || tool == "doops_agent_delegate_upgrade" || tool == "doops_agent_upgrade") && text != "" {
 						return errors.New(sanitizeSecretText(text))
 					}
 					return fmt.Errorf("tool returned an error")

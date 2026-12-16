@@ -261,17 +261,28 @@ func TestDelegateMirrorSyncAndCandidateJobManifest(t *testing.T) {
 	dst := "registry.internal.example/worker-a/doops.sh@" + digest
 
 	var copied bool
+	inspectCalls := 0
 	proc := upgradeProcess{
 		namespace: "doops",
 		hostname:  "doops-agent-admin-pod",
 		run: func(_ context.Context, _ string, name string, args ...string) ([]byte, error) {
 			joined := name + " " + strings.Join(args, " ")
+			if strings.Contains(joined, "get pod doops-agent-admin-pod") {
+				return nil, fmt.Errorf("not found")
+			}
 			if strings.HasPrefix(joined, "skopeo inspect") {
-				return nil, fmt.Errorf("manifest unknown")
+				inspectCalls++
+				if inspectCalls == 1 {
+					return nil, fmt.Errorf("manifest unknown")
+				}
+				return []byte(`{"schemaVersion":2}`), nil
 			}
 			if strings.HasPrefix(joined, "skopeo copy") {
-				if !strings.Contains(joined, "--preserve-digests") {
-					t.Fatalf("expected --preserve-digests in skopeo copy: %s", joined)
+				if !strings.Contains(joined, "--all") || !strings.Contains(joined, "--preserve-digests") {
+					t.Fatalf("expected --all --preserve-digests in skopeo copy: %s", joined)
+				}
+				if !strings.Contains(joined, "docker://registry.internal.example/worker-a/doops.sh:v0.3.221") {
+					t.Fatalf("expected tagged destination ref in skopeo copy: %s", joined)
 				}
 				copied = true
 				return []byte("copied"), nil
@@ -281,33 +292,43 @@ func TestDelegateMirrorSyncAndCandidateJobManifest(t *testing.T) {
 	}
 
 	res, err := runDelegateUpgrade(context.Background(), delegateUpgradeParams{
-		Action:      "mirror_sync",
-		SourceImage: src,
-		DestImage:   dst,
+		Action:        "mirror_sync",
+		TargetVersion: "v0.3.221",
+		SourceImage:   src,
+		DestImage:     dst,
 	}, proc)
 	if err != nil {
 		t.Fatalf("mirror_sync failed: %v", err)
 	}
-	if !copied || res.Outcome != "synced" {
-		t.Fatalf("expected synced, got copied=%v res=%+v", copied, res)
+	if !copied || inspectCalls != 2 || res.Outcome != "synced" {
+		t.Fatalf("expected synced with pre/post inspect, got copied=%v inspectCalls=%d res=%+v", copied, inspectCalls, res)
 	}
 
-	// Verify delegate Job manifest runs candidate image with /app/doops-agent upgrade-run.
+	// Verify delegate Job manifest inherits nodeSelector/tolerations/affinity and runs
+	// controller from source_image while passing mirrored --image to upgrade-run.
 	manifest, err := buildDelegateUpgradeJobManifest(
 		"doops-delegate-upg-1234567890abcdef1234-apply",
 		"doops",
-		selfUpgradePod{image: "old/image@sha256:" + strings.Repeat("1", 64), serviceAccountName: "doops-admin"},
-		dst,
-		[]string{"/app/doops-agent", "upgrade-run", "--action", "apply"},
-		delegateUpgradeParams{OperationID: "op-1", Phase: "apply", TargetCluster: "prod-cluster", TargetInstance: "worker-a", Image: dst},
+		selfUpgradePod{
+			image:              "old/image@sha256:" + strings.Repeat("1", 64),
+			serviceAccountName: "doops-admin",
+			nodeSelector:       map[string]string{"kubernetes.io/arch": "amd64"},
+			tolerations:        []json.RawMessage{json.RawMessage(`{"key":"pool-taint","operator":"Equal","value":"p1","effect":"NoSchedule"}`)},
+			affinity:           json.RawMessage(`{"nodeAffinity":{}}`),
+		},
+		src,
+		[]string{"/app/doops-agent", "upgrade-run", "--action", "apply", "--image", dst},
+		delegateUpgradeParams{OperationID: "op-1", Phase: "apply", TargetCluster: "prod-cluster", TargetInstance: "worker-a", Image: dst, SourceImage: src},
 		discoveredAgentDeployment{Namespace: "worker-a", Workload: "doops-agent"},
 	)
 	if err != nil {
 		t.Fatalf("buildDelegateUpgradeJobManifest: %v", err)
 	}
 	text := string(manifest)
-	if !strings.Contains(text, dst) || !strings.Contains(text, `"upgrade-run"`) || !strings.Contains(text, `"privileged":false`) {
-		t.Fatalf("unexpected delegate job manifest: %s", text)
+	for _, want := range []string{src, dst, `"upgrade-run"`, `"privileged":false`, `"pool-taint"`, `"kubernetes.io/arch":"amd64"`, `"nodeAffinity"`} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("delegate job manifest missing %s: %s", want, text)
+		}
 	}
 }
 

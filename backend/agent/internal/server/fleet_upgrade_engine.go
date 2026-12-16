@@ -756,6 +756,7 @@ func (s *fleetUpgradeService) executeRolloutTarget(ctx context.Context, rolloutI
 			"target_instance":  t.Instance,
 			"target_namespace": t.TargetNamespace,
 			"target_workload":  t.TargetWorkload,
+			"target_version":   r.TargetVersion,
 			"source_image":     t.SourceImage,
 			"dest_image":       t.EffectiveImage,
 		})
@@ -842,7 +843,9 @@ func (s *fleetUpgradeService) executeDelegateTarget(
 		"target_instance":  t.Instance,
 		"target_namespace": t.TargetNamespace,
 		"target_workload":  t.TargetWorkload,
+		"target_version":   r.TargetVersion,
 		"image":            t.EffectiveImage,
+		"source_image":     t.SourceImage,
 		"expected_commit":  r.TargetCommit,
 		"operation_id":     t.OperationID,
 	}

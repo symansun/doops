@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.221] — 2026-12-16
+
+### 修复
+
+- **代理升级 Job 调度继承与镜像同步修复**：同集群代理升级 Job 现自动继承代理 Agent Pod 的 `nodeSelector`、`tolerations` 与 `affinity`（兼容带污点节点池），且控制器容器优先拉取代理命名空间可达的源镜像；`mirror_sync` 改为 `skopeo copy --all --preserve-digests` 推送至不可变 Tag 后二次校验目标 Digest，并完整透传脱敏后的真实工具错误与 Job 失败原因。
+
 ## [0.3.220] — 2026-12-16
 
 ### Added

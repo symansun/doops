@@ -115,6 +115,9 @@ type selfUpgradePod struct {
 	serviceAccountName string
 	runtimeClassName   string
 	nodeName           string
+	nodeSelector       map[string]string
+	tolerations        []json.RawMessage
+	affinity           json.RawMessage
 	imagePullSecrets   []string
 	mount              jobVolumeMount
 	volume             json.RawMessage
@@ -133,9 +136,12 @@ func (p upgradeProcess) podSpec(ctx context.Context, namespace string) (selfUpgr
 	}
 	var pod struct {
 		Spec struct {
-			NodeName           string `json:"nodeName"`
-			ServiceAccountName string `json:"serviceAccountName"`
-			RuntimeClassName   string `json:"runtimeClassName"`
+			NodeName           string            `json:"nodeName"`
+			NodeSelector       map[string]string `json:"nodeSelector"`
+			Tolerations        []json.RawMessage `json:"tolerations"`
+			Affinity           json.RawMessage   `json:"affinity"`
+			ServiceAccountName string            `json:"serviceAccountName"`
+			RuntimeClassName   string            `json:"runtimeClassName"`
 			ImagePullSecrets   []struct {
 				Name string `json:"name"`
 			} `json:"imagePullSecrets"`
@@ -210,6 +216,9 @@ func (p upgradeProcess) podSpec(ctx context.Context, namespace string) (selfUpgr
 		serviceAccountName: pod.Spec.ServiceAccountName,
 		runtimeClassName:   pod.Spec.RuntimeClassName,
 		nodeName:           pod.Spec.NodeName,
+		nodeSelector:       pod.Spec.NodeSelector,
+		tolerations:        pod.Spec.Tolerations,
+		affinity:           pod.Spec.Affinity,
 		imagePullSecrets:   secrets,
 		mount:              selectedMount,
 		volume:             volume,

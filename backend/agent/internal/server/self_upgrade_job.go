@@ -58,9 +58,10 @@ type selfUpgradeJobStatus struct {
 	Succeeded  int `json:"succeeded"`
 	Failed     int `json:"failed"`
 	Conditions []struct {
-		Type   string `json:"type"`
-		Status string `json:"status"`
-		Reason string `json:"reason"`
+		Type    string `json:"type"`
+		Status  string `json:"status"`
+		Reason  string `json:"reason"`
+		Message string `json:"message"`
 	} `json:"conditions"`
 }
 
@@ -69,6 +70,24 @@ type selfUpgradeJob struct {
 		Annotations map[string]string `json:"annotations"`
 	} `json:"metadata"`
 	Status selfUpgradeJobStatus `json:"status"`
+}
+
+func (job *selfUpgradeJob) failureReason() string {
+	for _, condition := range job.Status.Conditions {
+		if condition.Status == "True" && condition.Type == "Failed" {
+			reason := strings.TrimSpace(condition.Reason)
+			msg := strings.TrimSpace(condition.Message)
+			switch {
+			case reason != "" && msg != "":
+				return reason + ": " + msg
+			case reason != "":
+				return reason
+			case msg != "":
+				return msg
+			}
+		}
+	}
+	return ""
 }
 
 func (job *selfUpgradeJob) phase() string {

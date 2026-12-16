@@ -26,6 +26,7 @@ type delegateUpgradeParams struct {
 	TargetInstance  string `json:"target_instance"`
 	TargetNamespace string `json:"target_namespace,omitempty"`
 	TargetWorkload  string `json:"target_workload,omitempty"`
+	TargetVersion   string `json:"target_version,omitempty"`
 	Phase           string `json:"phase,omitempty"` // preflight | apply | rollback
 	Image           string `json:"image,omitempty"`
 	SourceImage     string `json:"source_image,omitempty"`
@@ -150,8 +151,8 @@ func runDelegateMirrorSync(ctx context.Context, args delegateUpgradeParams, proc
 	if err != nil || srcDigest == "" {
 		return res, fmt.Errorf("source_image must be an immutable digest-pinned image")
 	}
-	_, _, dstDigest, err := parseUpgradeImage(res.DestImage)
-	if err != nil || dstDigest == "" {
+	destRepo, _, dstDigest, err := parseUpgradeImage(res.DestImage)
+	if err != nil || dstDigest == "" || destRepo == "" {
 		return res, fmt.Errorf("dest_image must be an immutable digest-pinned image")
 	}
 	if srcDigest != dstDigest {
@@ -163,7 +164,8 @@ func runDelegateMirrorSync(ctx context.Context, args delegateUpgradeParams, proc
 		return res, nil
 	}
 
-	authfile, cleanup, err := resolveDelegateMirrorAuthfile(ctx, runner, strings.TrimSpace(args.TargetNamespace), strings.TrimSpace(args.TargetWorkload))
+	delegateNS := firstNonEmptyString(strings.TrimSpace(args.JobNamespace), strings.TrimSpace(proc.namespace), readNamespaceFile())
+	authfile, cleanup, err := resolveDelegateMirrorAuthfile(ctx, proc, runner, delegateNS, strings.TrimSpace(args.TargetNamespace), strings.TrimSpace(args.TargetWorkload))
 	if err != nil {
 		return res, err
 	}
@@ -180,13 +182,18 @@ func runDelegateMirrorSync(ctx context.Context, args delegateUpgradeParams, proc
 		return res, nil
 	}
 
+	// OCI registries and skopeo reject digest-only destination references; push to an
+	// immutable tag with --all --preserve-digests and then verify the digest is pullable.
+	destTag := mirrorSyncDestinationTag(args.TargetVersion, dstDigest)
+	destTaggedRef := destRepo + ":" + destTag
+
 	copyCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	copyArgs := []string{"copy", "--preserve-digests", "--retry-times", "2"}
+	copyArgs := []string{"copy", "--all", "--preserve-digests", "--retry-times", "2"}
 	if authfile != "" {
 		copyArgs = append(copyArgs, "--authfile", authfile)
 	}
-	copyArgs = append(copyArgs, "docker://"+res.SourceImage, "docker://"+res.DestImage)
+	copyArgs = append(copyArgs, "docker://"+res.SourceImage, "docker://"+destTaggedRef)
 	runFn := proc.run
 	if runFn == nil {
 		runFn = defaultUpgradeExec
@@ -194,12 +201,32 @@ func runDelegateMirrorSync(ctx context.Context, args delegateUpgradeParams, proc
 	if out, copyErr := runFn(copyCtx, "", "skopeo", copyArgs...); copyErr != nil {
 		return res, fmt.Errorf("category=mirror_sync_failed %s", redactSecretText(commandError("skopeo copy", out, copyErr).Error()))
 	}
+	if out, verifyErr := runner.run(ctx, "", "skopeo", inspectArgs...); verifyErr != nil {
+		return res, fmt.Errorf("category=mirror_sync_verify_failed %s", redactSecretText(commandError("skopeo inspect mirrored digest", out, verifyErr).Error()))
+	}
 	res.Outcome = "synced"
-	res.Message = "mirrored immutable digest " + dstDigest + " to " + res.DestImage
+	res.Message = fmt.Sprintf("mirrored immutable digest %s to %s (tag %s)", dstDigest, res.DestImage, destTag)
 	return res, nil
 }
 
-func resolveDelegateMirrorAuthfile(ctx context.Context, runner upgradeControllerRunner, targetNS, targetWorkload string) (string, func(), error) {
+var ociMirrorTagPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
+
+func mirrorSyncDestinationTag(version, digest string) string {
+	v := strings.TrimSpace(version)
+	if v != "" && ociMirrorTagPattern.MatchString(v) {
+		return v
+	}
+	hexPart := strings.TrimPrefix(strings.TrimSpace(digest), "sha256:")
+	if len(hexPart) > 12 {
+		hexPart = hexPart[:12]
+	}
+	if hexPart == "" {
+		hexPart = "pinned"
+	}
+	return "doops-" + hexPart
+}
+
+func resolveDelegateMirrorAuthfile(ctx context.Context, proc upgradeProcess, runner upgradeControllerRunner, delegateNS, targetNS, targetWorkload string) (string, func(), error) {
 	noop := func() {}
 	merged := map[string]interface{}{}
 	readDockerConfigFile := func(path string) {
@@ -216,31 +243,15 @@ func resolveDelegateMirrorAuthfile(ctx context.Context, runner upgradeController
 			}
 		}
 	}
-	for _, candidate := range []string{
-		strings.TrimSpace(os.Getenv("REGISTRY_AUTH_FILE")),
-		"/root/.config/containers/auth.json",
-		"/root/.docker/config.json",
-	} {
-		if candidate != "" {
-			readDockerConfigFile(candidate)
+	mergePullSecretsFromNS := func(ns string, names []string) {
+		if ns == "" || validateK8sName("namespace", ns, 63) != nil {
+			return
 		}
-	}
-	if targetNS != "" && validateK8sName("namespace", targetNS, 63) == nil {
-		var secretNames []string
-		if targetWorkload != "" && validateK8sName("workload", targetWorkload, 63) == nil {
-			if out, err := runner.run(ctx, "", "kubectl", "-n", targetNS, "get", "deployment", targetWorkload, "-o", "json"); err == nil {
-				var dep k8sDeploymentObject
-				if json.Unmarshal(out, &dep) == nil {
-					for _, ps := range dep.Spec.Template.Spec.ImagePullSecrets {
-						if ps.Name != "" {
-							secretNames = append(secretNames, ps.Name)
-						}
-					}
-				}
+		for _, name := range names {
+			if strings.TrimSpace(name) == "" {
+				continue
 			}
-		}
-		for _, name := range secretNames {
-			out, err := runner.run(ctx, "", "kubectl", "-n", targetNS, "get", "secret", name, "-o", "json")
+			out, err := runner.run(ctx, "", "kubectl", "-n", ns, "get", "secret", name, "-o", "json")
 			if err != nil {
 				continue
 			}
@@ -263,6 +274,38 @@ func resolveDelegateMirrorAuthfile(ctx context.Context, runner upgradeController
 				}
 			}
 		}
+	}
+	for _, candidate := range []string{
+		strings.TrimSpace(os.Getenv("REGISTRY_AUTH_FILE")),
+		"/root/.config/containers/auth.json",
+		"/root/.docker/config.json",
+	} {
+		if candidate != "" {
+			readDockerConfigFile(candidate)
+		}
+	}
+	// Merge delegate pod's imagePullSecrets first (source registry auth), then
+	// target deployment's imagePullSecrets (destination registry auth).
+	if delegateNS != "" && validateK8sName("namespace", delegateNS, 63) == nil && strings.TrimSpace(proc.hostname) != "" {
+		if pod, err := proc.podSpec(ctx, delegateNS); err == nil && len(pod.imagePullSecrets) > 0 {
+			mergePullSecretsFromNS(delegateNS, pod.imagePullSecrets)
+		}
+	}
+	if targetNS != "" && validateK8sName("namespace", targetNS, 63) == nil {
+		var secretNames []string
+		if targetWorkload != "" && validateK8sName("workload", targetWorkload, 63) == nil {
+			if out, err := runner.run(ctx, "", "kubectl", "-n", targetNS, "get", "deployment", targetWorkload, "-o", "json"); err == nil {
+				var dep k8sDeploymentObject
+				if json.Unmarshal(out, &dep) == nil {
+					for _, ps := range dep.Spec.Template.Spec.ImagePullSecrets {
+						if ps.Name != "" {
+							secretNames = append(secretNames, ps.Name)
+						}
+					}
+				}
+			}
+		}
+		mergePullSecretsFromNS(targetNS, secretNames)
 	}
 	if len(merged) == 0 {
 		return "", noop, nil
@@ -337,7 +380,10 @@ func runDelegateUpgradeStart(ctx context.Context, args delegateUpgradeParams, pr
 	}
 
 	jobName := delegateUpgradeJobName(args.OperationID, phase)
-	controllerImage := strings.TrimSpace(args.Image)
+	// The delegate Job runs in the delegate Agent's namespace, so prefer source_image
+	// (pullable by the delegate namespace) as the controller binary image while still
+	// passing args.Image (e.g. target's intranet mirror) to `--image`.
+	controllerImage := firstNonEmptyString(strings.TrimSpace(args.SourceImage), strings.TrimSpace(args.Image))
 	if phase == "rollback" || controllerImage == "" {
 		controllerImage = pod.image
 	}
@@ -419,6 +465,20 @@ func buildDelegateUpgradeJobManifest(jobName, jobNS string, pod selfUpgradePod, 
 	}
 	if len(pullSecrets) > 0 {
 		podSpec["imagePullSecrets"] = pullSecrets
+	}
+	if len(pod.nodeSelector) > 0 {
+		podSpec["nodeSelector"] = pod.nodeSelector
+	}
+	if len(pod.tolerations) > 0 {
+		podSpec["tolerations"] = pod.tolerations
+	}
+	if len(pod.affinity) > 0 && strings.TrimSpace(string(pod.affinity)) != "null" {
+		podSpec["affinity"] = pod.affinity
+	}
+	if pod.volume != nil {
+		if pinnedNode, err := nodeNameForVolume(pod.volume, pod.nodeName); err == nil && pinnedNode != "" {
+			podSpec["nodeName"] = pinnedNode
+		}
 	}
 	annotations := map[string]string{
 		"doops.sh/upgrade-operation-id": strings.TrimSpace(args.OperationID),
@@ -508,6 +568,10 @@ func runDelegateUpgradeObserve(ctx context.Context, args delegateUpgradeParams, 
 		return res, nil
 	}
 	res.Outcome = "failed"
-	res.Message = firstNonEmptyString(selfUpgradeFailureCategory(res.LogsTail), "delegate_upgrade_job_failed")
+	detail := selfUpgradeFailureCategory(res.LogsTail)
+	if detail == "" {
+		detail = job.failureReason()
+	}
+	res.Message = firstNonEmptyString(detail, "delegate_upgrade_job_failed")
 	return res, nil
 }
