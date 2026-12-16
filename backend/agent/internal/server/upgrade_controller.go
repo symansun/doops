@@ -27,7 +27,7 @@ const (
 )
 
 var (
-	upgradeVersionLineRe = regexp.MustCompile(`^release=(\S+)\s+commit=([0-9a-f]{40})$`)
+	upgradeVersionLineRe = regexp.MustCompile(`(?m)^release=(\S+)\s+commit=([0-9a-f]{40})$`)
 	upgradeDigestRe      = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
@@ -779,7 +779,7 @@ func verifyRolledOutAgentDeploymentOnce(ctx context.Context, runner upgradeContr
 		if err != nil {
 			return verifiedAgentPodEvidence{}, fmt.Errorf("category=release_probe_failed %w", commandError("probe agent version", verOut, err))
 		}
-		verLine := strings.TrimSpace(string(verOut))
+		verLine := strings.TrimSpace(strings.ReplaceAll(string(verOut), "\r\n", "\n"))
 		matches := upgradeVersionLineRe.FindStringSubmatch(verLine)
 		if len(matches) != 3 {
 			return verifiedAgentPodEvidence{}, fmt.Errorf("category=release_commit_unknown unexpected agent version output %q", verLine)

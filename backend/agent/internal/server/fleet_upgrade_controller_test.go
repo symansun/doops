@@ -145,7 +145,7 @@ func TestUpgradeControllerAutoDiscoverApplyAndVerifyIgnoresEvictedPods(t *testin
 			case strings.Contains(joined, "get pods -l"):
 				return []byte(fakePodsWithEvictedCorpseJSON(currentImage, newDigest)), nil
 			case strings.Contains(joined, "/app/doops-agent -version"):
-				return []byte("release=v0.3.220 commit=" + newCommit + "\n"), nil
+				return []byte("2026/12/16 02:50:02 memory soft limit applied: 1638 MiB (source=cgroup-v1)\nrelease=v0.3.222 commit=" + newCommit + "\n"), nil
 			case strings.Contains(joined, "/health/ready"):
 				return []byte("ready"), nil
 			default:
@@ -173,7 +173,7 @@ func TestUpgradeControllerAutoDiscoverApplyAndVerifyIgnoresEvictedPods(t *testin
 	if !strings.Contains(patchPayload, `"maxUnavailable":0`) || !strings.Contains(patchPayload, `"maxSurge":1`) {
 		t.Fatalf("expected RollingUpdate maxUnavailable=0, maxSurge=1 in patch, got %s", patchPayload)
 	}
-	if receipt.Outcome != "succeeded" || receipt.VerifiedCommit != newCommit || receipt.VerifiedVersion != "v0.3.220" {
+	if receipt.Outcome != "succeeded" || receipt.VerifiedCommit != newCommit || receipt.VerifiedVersion != "v0.3.222" {
 		t.Fatalf("unexpected receipt: %+v", receipt)
 	}
 	if receipt.Namespace != "worker-a" || receipt.Workload != "doops-agent-worker-a" {

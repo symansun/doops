@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.222] — 2026-12-16
+
+### 修复
+
+- **升级控制器版本探测兼容多行启动日志**：修复 `doops-agent upgrade-run` 校验新 Pod `/app/doops-agent -version` 输出时未按行匹配的问题，兼容容器 cgroup 内存软限等 stderr 日志与 `release=... commit=...` 同屏输出。
+
 ## [0.3.221] — 2026-12-16
 
 ### 修复
