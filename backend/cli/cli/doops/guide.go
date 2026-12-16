@@ -99,14 +99,15 @@ var guideScenarios = map[string]guideScenario{
 		},
 	},
 	"upgrade": {
-		summary: "upgrade the Agent that serves a target",
+		summary: "inspect fleet versions, manage releases/policies, and run automated Agent upgrades",
 		steps: []string{
-			"doops targets --target <t>                         # note RELEASE_COMMIT",
-			"doops upgrade --target <t> --image <repo>@sha256:<digest> --dry-run",
-			"doops upgrade --target <t> --image <repo>@sha256:<digest>",
-			"doops targets --target <t>                         # RELEASE_COMMIT is the new commit",
+			"doops upgrade status --target <admin-t>                                              # view Gateway, catalog, and fleet version matrix",
+			"doops upgrade release add --target <admin-t> --version <v> --commit <sha> --image <repo>@sha256:<digest>",
+			"doops upgrade policy set --target <admin-t> --cluster <c> --delegate <inst> [--mirror-repo <repo> --sync-mirror]",
+			"doops upgrade rollout create --target <admin-t> --release <v> --targets <c/i,...> --wait",
+			"doops upgrade --target <t> --image <repo>@sha256:<digest>                            # single-target direct self-upgrade",
 		},
-		notes: []string{"the separate controller (in-cluster Job for K8s or sibling container for standalone Docker) rolls back automatically when the new Agent does not come up; later: doops upgrade --target <t> --rollback"},
+		notes: []string{"server-side rollouts support canary-first waves, active-op draining, Harbor mirror pre-sync, candidate-image delegate Jobs, reconnect verification, and automatic rollback; later: doops upgrade rollout rollback --target <admin-t> --id <rollout-id>"},
 	},
 	"user": {
 		summary: "give someone access to one target",

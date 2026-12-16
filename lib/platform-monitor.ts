@@ -32,6 +32,7 @@ export interface PlatformAgentSummary {
   enrolled_online: number
   unenrolled_online: number
   flapping_agents: number
+  gateway_release_version?: string
   gateway_release_commit?: string
   drifted_online?: number
   active_ops: number
@@ -52,6 +53,7 @@ export interface PlatformMonitorAgent {
   busy: boolean
   busy_reason?: string
   enrolled: boolean
+  release_version?: string
   release_commit?: string
   version_drifted?: boolean
   remote?: string

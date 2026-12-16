@@ -60,6 +60,7 @@ var gatewayToolSpecs = []gatewayToolSpec{
 	{name: "doops_check_deployment", visibility: clientCallable, action: constantAction(ActionCheck)},
 	{name: "doops_clean_workspace", visibility: clientCallable, action: constantAction(ActionClean)},
 	{name: "doops_agent_upgrade", visibility: clientCallable, action: constantAction(ActionAgentUpgrade), summary: upgradeCommandSummary},
+	{name: delegateUpgradeTool, visibility: gatewayInternal, publicDenial: "delegate_upgrade_internal_only", action: constantAction(ActionAgentUpgrade), summary: constantSummary("doops_agent_delegate_upgrade")},
 	{name: "doops_credential_materialize", visibility: gatewayInternal, publicDenial: credentialToolInternalMessage, action: constantAction(ActionCredentialUse)},
 	{name: "doops_credential_import", visibility: gatewayInternal, publicDenial: credentialToolInternalMessage, action: constantAction(ActionCredentialRotate)},
 	{name: "doops_credential_cleanup", visibility: gatewayInternal, publicDenial: credentialToolInternalMessage, action: constantAction(ActionCredentialRevoke)},

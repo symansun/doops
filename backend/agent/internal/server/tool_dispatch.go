@@ -36,6 +36,7 @@ var agentToolHandlers = map[string]func(*Gateway, toolInvocation){
 	"doops_check_deployment":       (*Gateway).handleToolCheckDeployment,
 	"doops_clean_workspace":        (*Gateway).handleToolCleanWorkspace,
 	"doops_agent_upgrade":          (*Gateway).handleToolAgentUpgrade,
+	delegateUpgradeTool:            handleToolDelegateUpgrade,
 	"doops_bg":                     (*Gateway).handleToolBackground,
 	"doops_task_status":            (*Gateway).handleToolTaskStatus,
 	"doops_agent_prompt":           (*Gateway).handleToolAgentPrompt,

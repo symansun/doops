@@ -58,6 +58,11 @@ export interface AdminInstance {
   instance: string
   status: string
   remote?: string
+  release_version?: string
+  release_commit?: string
+  pod_namespace?: string
+  upgrade_audit?: boolean
+  delegate_upgrade?: boolean
   busy: boolean
   active_ops: number
   queued_ops: number

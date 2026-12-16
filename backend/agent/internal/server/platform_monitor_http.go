@@ -47,7 +47,8 @@ type platformMonitorAgentSummary struct {
 	EnrolledOnline       int                           `json:"enrolled_online"`
 	UnenrolledOnline     int                           `json:"unenrolled_online"`
 	FlappingAgents       int                           `json:"flapping_agents"`
-	GatewayReleaseCommit string                        `json:"gateway_release_commit,omitempty"`
+	GatewayReleaseVersion string                        `json:"gateway_release_version,omitempty"`
+	GatewayReleaseCommit  string                        `json:"gateway_release_commit,omitempty"`
 	DriftedOnline        int                           `json:"drifted_online"`
 	ActiveOps            int                           `json:"active_ops"`
 	QueuedOps            int                           `json:"queued_ops"`
@@ -65,6 +66,7 @@ type platformMonitorAgent struct {
 	Busy              bool     `json:"busy"`
 	BusyReason        string   `json:"busy_reason,omitempty"`
 	Enrolled          bool     `json:"enrolled"`
+	ReleaseVersion    string   `json:"release_version,omitempty"`
 	ReleaseCommit     string   `json:"release_commit,omitempty"`
 	VersionDrifted    bool     `json:"version_drifted,omitempty"`
 	Remote            string   `json:"remote,omitempty"`
@@ -395,14 +397,15 @@ func (h *GatewayHub) buildPlatformMonitor(
 			remoteAddr = ""
 		}
 		row := platformMonitorAgent{
-			Cluster:       st.Cluster,
-			Instance:      st.Instance,
-			Key:           key,
-			Enrolled:      st.TokenID != "",
-			ReleaseCommit: st.ReleaseCommit,
-			Remote:        remoteAddr,
-			Sessions:      []string{},
-			Resources:     []string{},
+			Cluster:        st.Cluster,
+			Instance:       st.Instance,
+			Key:            key,
+			Enrolled:       st.TokenID != "",
+			ReleaseVersion: st.ReleaseVersion,
+			ReleaseCommit:  st.ReleaseCommit,
+			Remote:         remoteAddr,
+			Sessions:       []string{},
+			Resources:      []string{},
 		}
 		connectedAt := st.ConnectedAt
 		lastSeen := st.LastSeen
@@ -416,6 +419,9 @@ func (h *GatewayHub) buildPlatformMonitor(
 			row.Busy = live.Busy
 			row.BusyReason = live.BusyReason
 			row.Enrolled = live.Enrolled
+			if live.ReleaseVersion != "" {
+				row.ReleaseVersion = live.ReleaseVersion
+			}
 			if live.ReleaseCommit != "" {
 				row.ReleaseCommit = live.ReleaseCommit
 			}
@@ -500,11 +506,15 @@ func (h *GatewayHub) buildPlatformMonitor(
 	}
 	agentSummary.OfflineTotal = agentSummary.RecentOffline + agentSummary.History
 	if isAdmin {
+		if rv := sanitizeReportedReleaseVersion(release.Version); rv != "" && rv != "dev" {
+			agentSummary.GatewayReleaseVersion = rv
+		}
 		agentSummary.GatewayReleaseCommit, agentSummary.DriftedOnline = applyPlatformAgentVersionDrift(
 			allVisibleAgents,
 			release.Commit,
 		)
 	} else {
+		agentSummary.GatewayReleaseVersion = ""
 		agentSummary.GatewayReleaseCommit = ""
 		agentSummary.DriftedOnline = 0
 		for i := range allVisibleAgents {

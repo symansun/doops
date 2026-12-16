@@ -71,6 +71,15 @@ func resourceKeyForTool(action GatewayAction, tool string, args json.RawMessage,
 	case ActionCredentialUse, ActionCredentialRevoke:
 		return targetMutation
 	case ActionAgentUpgrade:
+		if tool == delegateUpgradeTool {
+			sub := strings.TrimSpace(extractStringArg(args, "action"))
+			tCluster := firstNonEmptyString(strings.TrimSpace(extractStringArg(args, "target_cluster")), cluster)
+			tInstance := firstNonEmptyString(strings.TrimSpace(extractStringArg(args, "target_instance")), instance)
+			if sub == "discover" || sub == "observe" {
+				return "query:delegate-upgrade:" + tCluster + "/" + tInstance
+			}
+			return "delegate-upgrade:" + tCluster + "/" + tInstance
+		}
 		return "target:" + cluster + "/" + instance
 	case ActionCredentialMetadata:
 		if sessionID := extractSession(args); sessionID != "" {

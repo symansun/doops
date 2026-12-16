@@ -15,7 +15,9 @@ type AgentStatus struct {
 	Instance            string
 	TokenID             string
 	Remote              string
+	ReleaseVersion      string
 	ReleaseCommit       string
+	PodNamespace        string
 	Status              string
 	Generation          uint64
 	Mode                string

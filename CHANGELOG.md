@@ -6,6 +6,20 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.219] — 2026-12-16
+
+### Added
+
+- **建立云原生自动化版本与升级中心（对标 Rancher / OpenTelemetry OpAMP / Teleport / KubeEdge 最佳实践）**：
+  - **全链路语义化版本与运行态可视化**：Agent 握手 `initialize` 上报的 `release_version`、`pod_namespace` 与 `delegateUpgrade` 能力已贯通 Gateway、MongoDB 持久化、`GET /v1/admin/instances`、`GET /v1/platform-monitor`、控制台实例列表与升级中心，直观展示 Gateway 与全量 Agent 的版本号、短 commit 与版本漂移状态。
+  - **新镜像自驱 Go 升级控制器（`doops-agent upgrade-run`）与同集群代理升级（`doops_agent_delegate_upgrade`）**：控制器编译进候选新镜像，摆脱旧 Agent 内嵌脚本限制；支持按 `DOOPS_GATEWAY_CLUSTER` / `DOOPS_GATEWAY_INSTANCE` 自动探测目标 Deployment，执行「写入运行态备份 ConfigMap → `RollingUpdate (maxUnavailable=0, maxSurge=1)` 安全滚动 → 过滤 `Evicted`/`Failed` 僵尸 Pod 核验 Ready、digest、`/app/doops-agent -version` 与 `/health/ready` → 失败自动回滚」四步硬约束，同时无缝兼容无 Helm 纳管或历史 Helm 存在 `failed` revision 的 Deployment。
+  - **Gateway 服务端自动化编排与内网 Harbor 镜像映射**：新增管理员接口 `/v1/admin/upgrades/{overview,releases,policies,rollouts,discover}`（持久化在规范 `system_state` 集合，不增新表、不增后台定时器），提供 **版本目录（Release Catalog）**、**集群代理与内网仓库前缀映射（保留不可变 `sha256` digest 并支持升级前 `skopeo copy --preserve-digests` 自动预同步）**、**金丝雀先行与分批灰度**、**活跃任务排空等待（Drain）**、**事件驱动重连验收（`boot_id` + `release_commit`）** 以及**单批失败自动熔断暂停、一键继续与一键回滚**，刷新或关闭浏览器不中断执行。
+  - **控制台「自动化版本与升级中心」与 CLI 编排子命令**：平台管理「Agent 版本升级」重构为包含「版本矩阵与批量升级」「服务端升级任务」「版本目录」「集群代理与内网镜像」与「单机手工模式」的一站式自动化升级中心；CLI 新增 `doops upgrade status|release|policy|rollout|discover` 子命令，完整兼容原有 `doops upgrade --target ... --image ...` 单机用法。
+
+### Fixed
+
+- **修复 K8s 自升级校验未过滤 `Evicted` / `Failed` 僵尸 Pod 的缺陷**：在 `self_upgrade_scripts.go` 的基线采集与滚动校验逻辑中过滤 `status.phase in ("Failed", "Succeeded")` 及 `status.reason == "Evicted"` 的终止态 Pod，消除低磁盘节点驱逐残留 Pod 导致健康新 Pod 验收死等超时的问题。
+
 ## [0.3.218] — 2026-12-15
 
 ### Security

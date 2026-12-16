@@ -205,39 +205,44 @@ func (gw *Gateway) serveWebSocketConn(conn *websocket.Conn, remoteAddr string, o
 		if req.Method == "initialize" {
 			// 处理初始化握手
 			runtime := currentTargetRuntime(connectionCtx)
+			initResult := map[string]interface{}{
+				"protocolVersion": "2024-11-05",
+				"serverInfo": map[string]string{
+					"name":          "doops-agent",
+					"version":       release.Version,
+					"releaseCommit": release.Commit,
+				},
+				"runtimeId": agentProcessRuntimeID,
+				// INT-82b: a per-process generation so the Gateway can tell a
+				// reattach to this process from a redelivery after a restart.
+				"bootId":              agentBootID,
+				"targetMode":          runtime.mode(),
+				"kubernetesAvailable": runtime.Kubernetes,
+				"capabilities": map[string]interface{}{
+					"tools": map[string]interface{}{},
+					"protocols": map[string]interface{}{
+						"credentialPlan":              credentialPlanCapability(),
+						"structuredSSH":               structuredSSHCapability(),
+						nativeSSHProtocol:             nativeSSHCapability(),
+						managedSudoProtocol:           managedSudoCapability(),
+						"executionLifecycle":          executionLifecycleCapability(),
+						upgradeAuditProtocol:          upgradeAuditCapability(),
+						delegateUpgradeProtocol:       delegateUpgradeCapability(),
+						registryAuthfileProtocol:      registryAuthfileCapability(),
+						cosSnapshotExecutableProtocol: cosSnapshotExecutableCapability(),
+						toolDeadlineProtocol:          toolDeadlineCapability(),
+						knowledgeBaseProtocol:         knowledgeBaseCapability(),
+						agentResourceSyncProtocol:     onReady != nil && manifestDir != "",
+					},
+				},
+			}
+			if podNS := strings.TrimSpace(readNamespaceFile()); podNS != "" {
+				initResult["podNamespace"] = podNS
+			}
 			writeJSON(api.JSONRPCResponse{
 				JSONRPC: "2.0",
 				ID:      req.ID,
-				Result: map[string]interface{}{
-					"protocolVersion": "2024-11-05",
-					"serverInfo": map[string]string{
-						"name":          "doops-agent",
-						"version":       release.Version,
-						"releaseCommit": release.Commit,
-					},
-					"runtimeId": agentProcessRuntimeID,
-					// INT-82b: a per-process generation so the Gateway can tell a
-					// reattach to this process from a redelivery after a restart.
-					"bootId":              agentBootID,
-					"targetMode":          runtime.mode(),
-					"kubernetesAvailable": runtime.Kubernetes,
-					"capabilities": map[string]interface{}{
-						"tools": map[string]interface{}{},
-						"protocols": map[string]interface{}{
-							"credentialPlan":              credentialPlanCapability(),
-							"structuredSSH":               structuredSSHCapability(),
-							nativeSSHProtocol:             nativeSSHCapability(),
-							managedSudoProtocol:           managedSudoCapability(),
-							"executionLifecycle":          executionLifecycleCapability(),
-							upgradeAuditProtocol:          upgradeAuditCapability(),
-							registryAuthfileProtocol:      registryAuthfileCapability(),
-							cosSnapshotExecutableProtocol: cosSnapshotExecutableCapability(),
-							toolDeadlineProtocol:          toolDeadlineCapability(),
-							knowledgeBaseProtocol:         knowledgeBaseCapability(),
-							agentResourceSyncProtocol:     onReady != nil && manifestDir != "",
-						},
-					},
-				},
+				Result:  initResult,
 			})
 			continue
 		}

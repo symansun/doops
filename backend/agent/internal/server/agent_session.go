@@ -36,7 +36,9 @@ type GatewayAgent struct {
 	// BootID is the Agent process generation (INT-82b). Empty means the Agent
 	// predates the field and the Gateway cannot judge a restart.
 	BootID                 string    `json:"boot_id,omitempty"`
+	ReleaseVersion         string    `json:"release_version,omitempty"`
 	ReleaseCommit          string    `json:"release_commit,omitempty"`
+	PodNamespace           string    `json:"pod_namespace,omitempty"`
 	Mode                   string    `json:"mode,omitempty"`
 	KubernetesAvailable    *bool     `json:"kubernetes_available,omitempty"`
 	CredentialPlanProtocol string    `json:"credential_plan_protocol,omitempty"`
@@ -45,6 +47,7 @@ type GatewayAgent struct {
 	ManagedSudo            bool      `json:"managed_sudo,omitempty"`
 	ExecutionLifecycle     bool      `json:"execution_lifecycle,omitempty"`
 	UpgradeAudit           bool      `json:"upgrade_audit,omitempty"`
+	DelegateUpgrade        bool      `json:"delegate_upgrade,omitempty"`
 	RegistryAuthfile       bool      `json:"registry_authfile,omitempty"`
 	COSSnapshotExecutable  bool      `json:"cos_snapshot_executable,omitempty"`
 	ToolDeadline           bool      `json:"tool_deadline,omitempty"`
@@ -97,9 +100,11 @@ type GatewayTarget struct {
 	Instance      string    `json:"instance"`
 	Key           string    `json:"key"`
 	Remote        string    `json:"remote"`
-	TokenID       string    `json:"token_id,omitempty"`
-	ReleaseCommit string    `json:"release_commit,omitempty"`
-	ConnectedAt   time.Time `json:"connected_at"`
+	TokenID        string    `json:"token_id,omitempty"`
+	ReleaseVersion string    `json:"release_version,omitempty"`
+	ReleaseCommit  string    `json:"release_commit,omitempty"`
+	PodNamespace   string    `json:"pod_namespace,omitempty"`
+	ConnectedAt    time.Time `json:"connected_at"`
 	LastSeen      time.Time `json:"last_seen"`
 	Busy          bool      `json:"busy"`
 	Status        string    `json:"status"`
@@ -194,6 +199,19 @@ func (a *GatewayAgent) initialize() error {
 	}
 }
 
+func sanitizeReportedReleaseVersion(raw string) string {
+	v := strings.TrimSpace(raw)
+	if v == "" || len(v) > 64 {
+		return ""
+	}
+	for _, r := range v {
+		if r < 0x21 || r > 0x7e {
+			return ""
+		}
+	}
+	return v
+}
+
 func (a *GatewayAgent) applyInitializeResult(result map[string]interface{}) {
 	runtimeID, _ := result["runtimeId"].(string)
 	a.RuntimeID = strings.TrimSpace(runtimeID)
@@ -205,12 +223,25 @@ func (a *GatewayAgent) applyInitializeResult(result map[string]interface{}) {
 		a.BootID = ""
 	}
 	serverInfo, _ := result["serverInfo"].(map[string]interface{})
+	releaseVersion, _ := serverInfo["version"].(string)
+	releaseVersion = sanitizeReportedReleaseVersion(releaseVersion)
+	a.ReleaseVersion = releaseVersion
 	releaseCommit, _ := serverInfo["releaseCommit"].(string)
 	releaseCommit = strings.TrimSpace(releaseCommit)
 	if !release.ValidCommit(releaseCommit) {
 		releaseCommit = ""
 	}
 	a.ReleaseCommit = releaseCommit
+	if podNS, ok := result["podNamespace"].(string); ok {
+		podNS = strings.TrimSpace(podNS)
+		if validateK8sName("namespace", podNS, 63) == nil {
+			a.PodNamespace = podNS
+		} else {
+			a.PodNamespace = ""
+		}
+	} else {
+		a.PodNamespace = ""
+	}
 	if mode, ok := result["targetMode"].(string); ok && validAgentResourceMode(mode) {
 		a.Mode = mode
 	} else {
@@ -225,6 +256,7 @@ func (a *GatewayAgent) applyInitializeResult(result map[string]interface{}) {
 	protocols, ok := capabilities["protocols"].(map[string]interface{})
 	a.ExecutionLifecycle = executionLifecycleCapabilityCompatible(protocols[executionLifecycleProtocol])
 	a.UpgradeAudit = upgradeAuditCapabilityCompatible(protocols[upgradeAuditProtocol])
+	a.DelegateUpgrade = delegateUpgradeCapabilityCompatible(protocols[delegateUpgradeProtocol])
 	// An Agent that does not advertise this rejects an authfile_only request
 	// outright, because it decodes the materialization request strictly.
 	a.RegistryAuthfile = registryAuthfileCapabilityCompatible(protocols[registryAuthfileProtocol])
@@ -510,7 +542,9 @@ func (a *GatewayAgent) snapshot() GatewayTarget {
 		Remote:              a.Remote,
 		TokenID:             a.TokenID,
 		Enrolled:            a.TokenID != "",
+		ReleaseVersion:      a.ReleaseVersion,
 		ReleaseCommit:       a.ReleaseCommit,
+		PodNamespace:        a.PodNamespace,
 		Mode:                a.Mode,
 		KubernetesAvailable: a.KubernetesAvailable,
 		ConnectedAt:         a.ConnectedAt,

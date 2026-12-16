@@ -57,6 +57,11 @@ type adminInstanceInfo struct {
 	Instance            string    `json:"instance"`
 	Status              string    `json:"status"`
 	Remote              string    `json:"remote,omitempty"`
+	ReleaseVersion      string    `json:"release_version,omitempty"`
+	ReleaseCommit       string    `json:"release_commit,omitempty"`
+	PodNamespace        string    `json:"pod_namespace,omitempty"`
+	UpgradeAudit        bool      `json:"upgrade_audit,omitempty"`
+	DelegateUpgrade     bool      `json:"delegate_upgrade,omitempty"`
 	Busy                bool      `json:"busy"`
 	ActiveOps           int       `json:"active_ops"`
 	QueuedOps           int       `json:"queued_ops"`
@@ -72,6 +77,7 @@ type adminInstanceInfo struct {
 func adminInstanceStatus(st AgentStatus) adminInstanceInfo {
 	return adminInstanceInfo{
 		Cluster: st.Cluster, Instance: st.Instance, Status: "offline", Remote: st.Remote,
+		ReleaseVersion: st.ReleaseVersion, ReleaseCommit: st.ReleaseCommit, PodNamespace: st.PodNamespace,
 		ConnectedAt: st.ConnectedAt, LastSeen: st.LastSeen, Mode: st.Mode, KubernetesAvailable: st.KubernetesAvailable,
 		Archived: !st.ArchivedAt.IsZero(), ArchivedAt: st.ArchivedAt, ArchivedBy: st.ArchivedBy,
 	}
@@ -411,6 +417,19 @@ func (h *GatewayHub) HandleAdminInstances(w http.ResponseWriter, r *http.Request
 			info.Busy = t.Busy
 			info.ActiveOps = t.ActiveOps
 			info.QueuedOps = t.QueuedOps
+			if t.ReleaseVersion != "" {
+				info.ReleaseVersion = t.ReleaseVersion
+			}
+			if t.ReleaseCommit != "" {
+				info.ReleaseCommit = t.ReleaseCommit
+			}
+			if t.PodNamespace != "" {
+				info.PodNamespace = t.PodNamespace
+			}
+			if agent := h.registry.Get(st.Cluster, st.Instance); agent != nil {
+				info.UpgradeAudit = agent.UpgradeAudit
+				info.DelegateUpgrade = agent.DelegateUpgrade
+			}
 		}
 		if !includeHistory && (info.Archived || !agentInstanceActive(info.Status, info.LastSeen, now)) {
 			continue

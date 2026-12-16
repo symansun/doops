@@ -80,6 +80,7 @@ type GatewayHub struct {
 	loginFailures           *loginFailureLimiter
 	securityAudit           *securityAuditLimiter
 	webhook                 *webhookDispatcher
+	fleetUpgrade            *fleetUpgradeService
 }
 
 type targetResponse struct {
@@ -221,7 +222,9 @@ func NewGatewayHubRuntime(store GatewayRuntimeStore, opts GatewayHubOptions) *Ga
 	hub.webhook = newWebhookDispatcher(store, opts.WebhookRetention)
 	hub.webhook.shouldSuppress = makeAlertSilenceSuppressor(resolveOpsAlertGovernanceStore(hub))
 	store.setWebhookWake(hub.webhook.Wake)
+	hub.fleetUpgrade = newFleetUpgradeService(hub)
 	hub.registration.onRegistered = func(agent *GatewayAgent) {
+		hub.fleetUpgrade.NotifyAgentRegistered(agent)
 		go hub.deliverAgentCredentials(agent)
 		go hub.runAgentResourceSync(agent)
 		go hub.reconcileAgentBoundSkills(agent)
@@ -327,6 +330,9 @@ func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	admin("/v1/admin/plugins", h.HandleAdminPlugins)
 	admin("/v1/admin/model-policy", h.HandleAdminModelPolicy)
 	admin("/v1/admin/targets/model-policy", h.HandleAdminTargetModelPolicy)
+	fleetUpgradeHandler := newFleetUpgradeHTTPHandler(h, h.fleetUpgrade)
+	admin("/v1/admin/upgrades", fleetUpgradeHandler.Handle)
+	admin("/v1/admin/upgrades/", fleetUpgradeHandler.Handle)
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		if h.IsDraining() {
 			http.Error(w, "draining", http.StatusServiceUnavailable)

@@ -1286,6 +1286,11 @@ export function AssetPlatformPanel({
                                 </TableCell>
                                 <TableCell>
                                   <div className="flex flex-wrap items-center gap-1.5">
+                                    {agent.release_version && agent.release_version !== "dev" ? (
+                                      <Badge variant="outline" className="font-mono">
+                                        {agent.release_version}
+                                      </Badge>
+                                    ) : null}
                                     {agent.release_commit ? (
                                       <span className="font-mono text-xs text-foreground" title={agent.release_commit}>
                                         {agent.release_commit.slice(0, 8)}

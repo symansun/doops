@@ -1,0 +1,326 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+func fakeDeploymentListJSON(ns, name, cluster, instance, image string, generation int64) string {
+	doc := map[string]interface{}{
+		"items": []map[string]interface{}{
+			fakeDeploymentObj(ns, name, cluster, instance, image, generation),
+		},
+	}
+	raw, _ := json.Marshal(doc)
+	return string(raw)
+}
+
+func fakeDeploymentObj(ns, name, cluster, instance, image string, generation int64) map[string]interface{} {
+	return map[string]interface{}{
+		"metadata": map[string]interface{}{
+			"name":       name,
+			"namespace":  ns,
+			"generation": generation,
+		},
+		"spec": map[string]interface{}{
+			"replicas": 1,
+			"selector": map[string]interface{}{
+				"matchLabels": map[string]string{"app": name},
+			},
+			"template": map[string]interface{}{
+				"spec": map[string]interface{}{
+					"containers": []map[string]interface{}{
+						{
+							"name":  "doops-agent",
+							"image": image,
+							"env": []map[string]string{
+								{"name": "DOOPS_GATEWAY_CLUSTER", "value": cluster},
+								{"name": "DOOPS_GATEWAY_INSTANCE", "value": instance},
+							},
+						},
+					},
+				},
+			},
+		},
+		"status": map[string]interface{}{
+			"observedGeneration":  generation,
+			"replicas":            1,
+			"updatedReplicas":     1,
+			"readyReplicas":       1,
+			"availableReplicas":   1,
+			"unavailableReplicas": 0,
+		},
+	}
+}
+
+func fakePodsWithEvictedCorpseJSON(newImage, newDigest string) string {
+	doc := map[string]interface{}{
+		"items": []map[string]interface{}{
+			{
+				"metadata": map[string]interface{}{"name": "doops-agent-evicted-corpse", "uid": "uid-evicted"},
+				"spec": map[string]interface{}{
+					"nodeName": "node-low-disk",
+					"containers": []map[string]interface{}{
+						{"name": "doops-agent", "image": newImage},
+					},
+				},
+				"status": map[string]interface{}{
+					"phase":  "Failed",
+					"reason": "Evicted",
+				},
+			},
+			{
+				"metadata": map[string]interface{}{"name": "doops-agent-healthy-1", "uid": "uid-healthy-1"},
+				"spec": map[string]interface{}{
+					"nodeName": "node-healthy",
+					"containers": []map[string]interface{}{
+						{"name": "doops-agent", "image": newImage},
+					},
+				},
+				"status": map[string]interface{}{
+					"phase": "Running",
+					"conditions": []map[string]string{
+						{"type": "Ready", "status": "True"},
+					},
+					"containerStatuses": []map[string]interface{}{
+						{
+							"name":    "doops-agent",
+							"ready":   true,
+							"imageID": "containerd://" + newImage + "@" + newDigest,
+						},
+					},
+				},
+			},
+		},
+	}
+	raw, _ := json.Marshal(doc)
+	return string(raw)
+}
+
+func TestUpgradeControllerAutoDiscoverApplyAndVerifyIgnoresEvictedPods(t *testing.T) {
+	oldImage := "repo.zjcm.edu.cn/zlm/doops.sh@sha256:" + strings.Repeat("1", 64)
+	newDigest := "sha256:" + strings.Repeat("2", 64)
+	newImage := "repo.zjcm.edu.cn/zlm/doops.sh@" + newDigest
+	newCommit := strings.Repeat("a", 40)
+
+	currentImage := oldImage
+	var backupWritten, receiptWritten, patched bool
+	var patchPayload string
+
+	runner := upgradeControllerRunner{
+		now:  func() time.Time { return time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC) },
+		wait: func(context.Context, time.Duration) error { return nil },
+		run: func(_ context.Context, stdin, name string, args ...string) ([]byte, error) {
+			joined := name + " " + strings.Join(args, " ")
+			switch {
+			case strings.Contains(joined, "get deployments -A"):
+				return []byte(fakeDeploymentListJSON("zlm", "doops-agent-zlm", "zheyin", "zlm", currentImage, 2)), nil
+			case strings.Contains(joined, "auth can-i patch deployments.apps"):
+				return []byte("yes\n"), nil
+			case strings.Contains(joined, "apply -f -"):
+				if strings.Contains(stdin, "doops-delegate-backup-doops-agent-zlm") {
+					if patched {
+						t.Fatalf("backup must be written before deployment patch")
+					}
+					backupWritten = true
+				}
+				if strings.Contains(stdin, delegateUpgradeReceiptPrefix) {
+					receiptWritten = true
+				}
+				return []byte("configmap/applied"), nil
+			case strings.Contains(joined, "patch deployment doops-agent-zlm"):
+				patched = true
+				patchPayload = args[len(args)-1]
+				currentImage = newImage
+				return []byte("deployment.apps/doops-agent-zlm patched"), nil
+			case strings.Contains(joined, "rollout status deployment/doops-agent-zlm"):
+				return []byte("successfully rolled out"), nil
+			case strings.Contains(joined, "get deployment doops-agent-zlm"):
+				raw, _ := json.Marshal(fakeDeploymentObj("zlm", "doops-agent-zlm", "zheyin", "zlm", currentImage, 3))
+				return raw, nil
+			case strings.Contains(joined, "get pods -l"):
+				return []byte(fakePodsWithEvictedCorpseJSON(currentImage, newDigest)), nil
+			case strings.Contains(joined, "/app/doops-agent -version"):
+				return []byte("release=v0.3.219 commit=" + newCommit + "\n"), nil
+			case strings.Contains(joined, "/health/ready"):
+				return []byte("ready"), nil
+			default:
+				return nil, fmt.Errorf("unexpected command: %s", joined)
+			}
+		},
+	}
+
+	receipt, err := executeUpgradeController(context.Background(), upgradeControllerOptions{
+		Action:           "apply",
+		Cluster:          "zheyin",
+		Instance:         "zlm",
+		ReceiptNamespace: "doops",
+		Image:            newImage,
+		ExpectedCommit:   newCommit,
+		OperationID:      "op-test-1",
+		JobName:          "doops-delegate-upg-1234567890abcdef1234-apply",
+	}, runner)
+	if err != nil {
+		t.Fatalf("executeUpgradeController failed: %v", err)
+	}
+	if !backupWritten || !patched || !receiptWritten {
+		t.Fatalf("expected backup=%v patched=%v receipt=%v all true", backupWritten, patched, receiptWritten)
+	}
+	if !strings.Contains(patchPayload, `"maxUnavailable":0`) || !strings.Contains(patchPayload, `"maxSurge":1`) {
+		t.Fatalf("expected RollingUpdate maxUnavailable=0, maxSurge=1 in patch, got %s", patchPayload)
+	}
+	if receipt.Outcome != "succeeded" || receipt.VerifiedCommit != newCommit || receipt.VerifiedVersion != "v0.3.219" {
+		t.Fatalf("unexpected receipt: %+v", receipt)
+	}
+	if receipt.Namespace != "zlm" || receipt.Workload != "doops-agent-zlm" {
+		t.Fatalf("auto-discovery mismatch: %+v", receipt)
+	}
+}
+
+func TestUpgradeControllerAutoRollsBackOnCommitMismatch(t *testing.T) {
+	oldDigest := "sha256:" + strings.Repeat("1", 64)
+	oldImage := "repo.example/doops@" + oldDigest
+	newDigest := "sha256:" + strings.Repeat("2", 64)
+	newImage := "repo.example/doops@" + newDigest
+	expectedCommit := strings.Repeat("a", 40)
+	wrongCommit := strings.Repeat("b", 40)
+
+	currentImage := oldImage
+	patchImages := []string{}
+
+	runner := upgradeControllerRunner{
+		now:  func() time.Time { return time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC) },
+		wait: func(context.Context, time.Duration) error { return nil },
+		run: func(_ context.Context, stdin, name string, args ...string) ([]byte, error) {
+			joined := name + " " + strings.Join(args, " ")
+			switch {
+			case strings.Contains(joined, "get deployment doops-agent"):
+				raw, _ := json.Marshal(fakeDeploymentObj("xct", "doops-agent", "zheyin", "xct", currentImage, 4))
+				return raw, nil
+			case strings.Contains(joined, "auth can-i patch deployments.apps"):
+				return []byte("yes\n"), nil
+			case strings.Contains(joined, "apply -f -"):
+				return []byte("ok"), nil
+			case strings.Contains(joined, "patch deployment doops-agent"):
+				payload := args[len(args)-1]
+				if strings.Contains(payload, newImage) {
+					currentImage = newImage
+					patchImages = append(patchImages, newImage)
+				} else if strings.Contains(payload, oldImage) {
+					currentImage = oldImage
+					patchImages = append(patchImages, oldImage)
+				}
+				return []byte("patched"), nil
+			case strings.Contains(joined, "rollout status deployment/doops-agent"):
+				return []byte("ok"), nil
+			case strings.Contains(joined, "get pods -l"):
+				d := newDigest
+				if currentImage == oldImage {
+					d = oldDigest
+				}
+				return []byte(fakePodsWithEvictedCorpseJSON(currentImage, d)), nil
+			case strings.Contains(joined, "/app/doops-agent -version"):
+				return []byte("release=v0.3.218 commit=" + wrongCommit + "\n"), nil
+			case strings.Contains(joined, "/health/ready"):
+				return []byte("ready"), nil
+			default:
+				return nil, fmt.Errorf("unexpected command: %s", joined)
+			}
+		},
+	}
+
+	receipt, err := executeUpgradeController(context.Background(), upgradeControllerOptions{
+		Action:           "apply",
+		Cluster:          "zheyin",
+		Instance:         "xct",
+		TargetNamespace:  "xct",
+		TargetWorkload:   "doops-agent",
+		ReceiptNamespace: "doops",
+		Image:            newImage,
+		ExpectedCommit:   expectedCommit,
+		OperationID:      "op-rb-1",
+	}, runner)
+	if err == nil {
+		t.Fatalf("expected commit mismatch error, got nil")
+	}
+	if len(patchImages) != 2 || patchImages[0] != newImage || patchImages[1] != oldImage {
+		t.Fatalf("expected apply then automatic rollback patch sequence, got %v", patchImages)
+	}
+	if receipt.Outcome != "failed" || receipt.RollbackOutcome != "succeeded" || receipt.Category != "release_commit_mismatch" {
+		t.Fatalf("unexpected rollback receipt: %+v", receipt)
+	}
+}
+
+func TestDelegateMirrorSyncAndCandidateJobManifest(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("c", 64)
+	src := "docker.cnb.cool/l8ai/ai/doops.sh@" + digest
+	dst := "repo.zjcm.edu.cn/zlm/doops.sh@" + digest
+
+	var copied bool
+	proc := upgradeProcess{
+		namespace: "doops",
+		hostname:  "doops-agent-admin-pod",
+		run: func(_ context.Context, _ string, name string, args ...string) ([]byte, error) {
+			joined := name + " " + strings.Join(args, " ")
+			if strings.HasPrefix(joined, "skopeo inspect") {
+				return nil, fmt.Errorf("manifest unknown")
+			}
+			if strings.HasPrefix(joined, "skopeo copy") {
+				if !strings.Contains(joined, "--preserve-digests") {
+					t.Fatalf("expected --preserve-digests in skopeo copy: %s", joined)
+				}
+				copied = true
+				return []byte("copied"), nil
+			}
+			return nil, fmt.Errorf("unexpected cmd: %s", joined)
+		},
+	}
+
+	res, err := runDelegateUpgrade(context.Background(), delegateUpgradeParams{
+		Action:      "mirror_sync",
+		SourceImage: src,
+		DestImage:   dst,
+	}, proc)
+	if err != nil {
+		t.Fatalf("mirror_sync failed: %v", err)
+	}
+	if !copied || res.Outcome != "synced" {
+		t.Fatalf("expected synced, got copied=%v res=%+v", copied, res)
+	}
+
+	// Verify delegate Job manifest runs candidate image with /app/doops-agent upgrade-run.
+	manifest, err := buildDelegateUpgradeJobManifest(
+		"doops-delegate-upg-1234567890abcdef1234-apply",
+		"doops",
+		selfUpgradePod{image: "old/image@sha256:" + strings.Repeat("1", 64), serviceAccountName: "doops-admin"},
+		dst,
+		[]string{"/app/doops-agent", "upgrade-run", "--action", "apply"},
+		delegateUpgradeParams{OperationID: "op-1", Phase: "apply", TargetCluster: "zheyin", TargetInstance: "zlm", Image: dst},
+		discoveredAgentDeployment{Namespace: "zlm", Workload: "doops-agent"},
+	)
+	if err != nil {
+		t.Fatalf("buildDelegateUpgradeJobManifest: %v", err)
+	}
+	text := string(manifest)
+	if !strings.Contains(text, dst) || !strings.Contains(text, `"upgrade-run"`) || !strings.Contains(text, `"privileged":false`) {
+		t.Fatalf("unexpected delegate job manifest: %s", text)
+	}
+}
+
+func TestSelfUpgradeScriptFiltersEvictedPods(t *testing.T) {
+	for _, marker := range []string{
+		`not in ("Failed", "Succeeded")`,
+		`!= "Evicted"`,
+	} {
+		if !strings.Contains(selfUpgradeDeploymentVerifier, marker) {
+			t.Fatalf("selfUpgradeDeploymentVerifier missing evicted/failed pod filter %s", marker)
+		}
+		if !strings.Contains(selfUpgradeApplyChecks, marker) {
+			t.Fatalf("selfUpgradeApplyChecks missing evicted/failed pod filter %s", marker)
+		}
+	}
+}

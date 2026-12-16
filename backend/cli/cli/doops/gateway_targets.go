@@ -19,12 +19,13 @@ type gatewayTargetsResponse struct {
 }
 
 type GatewayTarget struct {
-	Cluster       string    `json:"cluster"`
-	Instance      string    `json:"instance"`
-	Key           string    `json:"key"`
-	Remote        string    `json:"remote"`
-	ReleaseCommit string    `json:"release_commit"`
-	ConnectedAt   time.Time `json:"connected_at"`
+	Cluster        string    `json:"cluster"`
+	Instance       string    `json:"instance"`
+	Key            string    `json:"key"`
+	Remote         string    `json:"remote"`
+	ReleaseVersion string    `json:"release_version"`
+	ReleaseCommit  string    `json:"release_commit"`
+	ConnectedAt    time.Time `json:"connected_at"`
 	LastSeen      time.Time `json:"last_seen"`
 	Busy          bool      `json:"busy"`
 	Status        string    `json:"status"`

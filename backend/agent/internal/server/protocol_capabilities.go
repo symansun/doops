@@ -22,7 +22,23 @@ const (
 	toolDeadlineSchema            = "doops.sh/tool-deadline/v1"
 	knowledgeBaseProtocol         = "knowledgeBase"
 	knowledgeBaseSchema           = "doops.sh/knowledge-base/v1"
+	delegateUpgradeProtocol       = "delegateUpgrade"
+	delegateUpgradeSchema         = "doops.sh/delegate-upgrade/v1"
 )
+
+func delegateUpgradeCapability() map[string]interface{} {
+	return map[string]interface{}{
+		"schemaVersion":  delegateUpgradeSchema,
+		"candidateJob":   true,
+		"mirrorSync":     true,
+		"autoDiscover":   true,
+		"nativeRollback": true,
+	}
+}
+
+func delegateUpgradeCapabilityCompatible(value interface{}) bool {
+	return capabilityMatches(value, delegateUpgradeCapability())
+}
 
 // knowledgeBaseCapability tells a caller that this Agent serves the knowledge
 // base through doops_kb and reports the root it uses, instead of every caller
@@ -187,6 +203,9 @@ func clientCapabilitiesFor(agent *GatewayAgent, detachedTimeout time.Duration) m
 	if agent != nil && agent.UpgradeAudit {
 		protocols[upgradeAuditProtocol] = upgradeAuditCapability()
 	}
+	if agent != nil && agent.DelegateUpgrade {
+		protocols[delegateUpgradeProtocol] = delegateUpgradeCapability()
+	}
 	capabilities := map[string]interface{}{
 		"tools": map[string]interface{}{},
 		// Gateway-owned protocols apply even when the selected Agent is offline.
@@ -197,6 +216,9 @@ func clientCapabilitiesFor(agent *GatewayAgent, detachedTimeout time.Duration) m
 	}
 	if agent != nil && release.ValidCommit(agent.ReleaseCommit) {
 		capabilities["releaseCommit"] = agent.ReleaseCommit
+	}
+	if agent != nil && agent.ReleaseVersion != "" {
+		capabilities["releaseVersion"] = agent.ReleaseVersion
 	}
 	if len(protocols) != 0 {
 		capabilities["protocols"] = protocols

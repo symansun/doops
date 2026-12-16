@@ -1202,6 +1202,10 @@ Doops 分布式服务器管理工具 (doops.sh CLI)
 		RecordHistory(server.Name, *sessionName, fmt.Sprintf("clean workspace=%s", workspace))
 
 	case "upgrade":
+		if len(cmdArgs) > 0 && isFleetUpgradeSubcommand(cmdArgs[0]) {
+			runFleetUpgradeCommand(cmdArgs[0], cmdArgs[1:], servers, configErr)
+			break
+		}
 		var target, image, mode, namespace, workload, container, release, upgradeSession, sourceCommit, ciURL string
 		var dryRun, rollback, allowMissingRollbackBaseline bool
 		upgradeFlag := flag.NewFlagSet("upgrade", flag.ExitOnError)

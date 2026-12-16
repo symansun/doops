@@ -23,7 +23,9 @@ type mongoAgentStatusRecord struct {
 	Instance            string `bson:"instance"`
 	TokenID             string `bson:"token_id"`
 	Remote              string `bson:"remote"`
+	ReleaseVersion      string `bson:"release_version,omitempty"`
 	ReleaseCommit       string `bson:"release_commit"`
+	PodNamespace        string `bson:"pod_namespace,omitempty"`
 	Status              string `bson:"status"`
 	Generation          uint64 `bson:"generation"`
 	Mode                string `bson:"mode"`
@@ -100,7 +102,9 @@ func buildMongoAgentStatusDoc(agent AgentStatus, now time.Time) bson.D {
 		{Key: "instance", Value: agent.Instance},
 		{Key: "token_id", Value: agent.TokenID},
 		{Key: "remote", Value: agent.Remote},
+		{Key: "release_version", Value: agent.ReleaseVersion},
 		{Key: "release_commit", Value: agent.ReleaseCommit},
+		{Key: "pod_namespace", Value: agent.PodNamespace},
 		{Key: "status", Value: status},
 		{Key: "generation", Value: agent.Generation},
 		{Key: "mode", Value: agent.Mode},
@@ -268,12 +272,20 @@ func (s *MongoGatewayStore) MarkAgentOnline(agent AgentStatus) error {
 			{Key: "target.cluster", Value: agent.Cluster},
 			{Key: "target.instance", Value: agent.Instance},
 		}
-		if agent.ReleaseCommit == "" {
+		if agent.ReleaseCommit == "" || agent.ReleaseVersion == "" || agent.PodNamespace == "" {
 			var existing mongoTargetAggregateDoc
 			findErr := targets.FindOne(txCtx, filter).Decode(&existing)
-			if findErr == nil && existing.Agent.ReleaseCommit != "" {
-				agent.ReleaseCommit = existing.Agent.ReleaseCommit
-			} else if findErr != nil && !errors.Is(findErr, mongo.ErrNoDocuments) {
+			if findErr == nil {
+				if agent.ReleaseCommit == "" && existing.Agent.ReleaseCommit != "" {
+					agent.ReleaseCommit = existing.Agent.ReleaseCommit
+				}
+				if agent.ReleaseVersion == "" && existing.Agent.ReleaseVersion != "" {
+					agent.ReleaseVersion = existing.Agent.ReleaseVersion
+				}
+				if agent.PodNamespace == "" && existing.Agent.PodNamespace != "" {
+					agent.PodNamespace = existing.Agent.PodNamespace
+				}
+			} else if !errors.Is(findErr, mongo.ErrNoDocuments) {
 				return findErr
 			}
 		}
@@ -487,7 +499,9 @@ func (s *MongoGatewayStore) ListAgentStatus() ([]AgentStatus, error) {
 			Instance:            rec.Instance,
 			TokenID:             rec.TokenID,
 			Remote:              rec.Remote,
+			ReleaseVersion:      rec.ReleaseVersion,
 			ReleaseCommit:       rec.ReleaseCommit,
+			PodNamespace:        rec.PodNamespace,
 			Status:              rec.Status,
 			Generation:          rec.Generation,
 			Mode:                rec.Mode,

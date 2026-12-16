@@ -18,7 +18,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { Session, Target } from "@/lib/client"
 import { formatDateTime } from "@/lib/format"
-import { randomSession, targetModeLabel } from "@/lib/gateway"
+import { targetModeLabel } from "@/lib/gateway"
 import {
   GRANT_ALL,
   grantInstanceChoices,
@@ -72,7 +72,7 @@ import { assetGet } from "@/lib/assets"
 import type { TargetRef } from "@/lib/console-refresh"
 import { AdminConfigDispatch } from "./admin-config-dispatch"
 import { AdminModelPolicyPanel } from "./admin-model-policy-panel"
-import { AgentUpgradePanel } from "./agent-upgrade-panel"
+import { FleetUpgradeCenter } from "./fleet-upgrade-center"
 import { AuditPanel } from "./audit-panel"
 import { DeployGuideBody } from "./deploy-guide"
 import { ProxyRoutesPanel } from "./proxy-routes-panel"
@@ -294,105 +294,7 @@ function AdminAgentUpgrade({
   session: Session
   initialTargetKey?: string
 }) {
-  const [instances, setInstances] = useState<AdminInstance[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState("")
-  const [selectedKey, setSelectedKey] = useState(initialTargetKey)
-  const sessionIdRef = useRef(randomSession("admin-upgrade"))
-
-  const load = useCallback(async () => {
-    setLoading(true)
-    setError("")
-    try {
-      const list = await listInstances(session)
-      setInstances(list)
-      setSelectedKey((prev) => {
-        if (prev && list.some((i) => `${i.cluster}/${i.instance}` === prev && i.status === "online")) {
-          return prev
-        }
-        if (initialTargetKey && list.some((i) => `${i.cluster}/${i.instance}` === initialTargetKey && i.status === "online")) {
-          return initialTargetKey
-        }
-        const firstOnline = list.find((i) => i.status === "online")
-        return firstOnline ? `${firstOnline.cluster}/${firstOnline.instance}` : ""
-      })
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "读取在线实例失败")
-    } finally {
-      setLoading(false)
-    }
-  }, [session, initialTargetKey])
-
-  useEffect(() => {
-    void load()
-  }, [load])
-
-  const onlineInstances = useMemo(
-    () => instances.filter((i) => i.status === "online"),
-    [instances],
-  )
-  const activeInstance = onlineInstances.find((i) => `${i.cluster}/${i.instance}` === selectedKey) ?? null
-  const activeTarget: Target | null = activeInstance
-    ? {
-        key: `${activeInstance.cluster}/${activeInstance.instance}`,
-        cluster: activeInstance.cluster,
-        instance: activeInstance.instance,
-        status: "online",
-        mode:
-          activeInstance.mode === "kubernetes" ||
-          activeInstance.mode === "docker" ||
-          activeInstance.mode === "linux"
-            ? activeInstance.mode
-            : undefined,
-        kubernetes_available: activeInstance.kubernetes_available,
-        sessions: [],
-      }
-    : null
-
-  return (
-    <div>
-      <Toolbar
-        title="Agent 版本升级"
-        desc="选择一台在线 Agent，执行参数预览、预检、受控升级或回滚"
-        onRefresh={load}
-        loading={loading}
-      >
-        <Select
-          aria-label="选择要升级的在线 Agent"
-          value={selectedKey}
-          onChange={(e) => setSelectedKey(e.target.value)}
-          className="w-64 text-xs"
-          disabled={loading || onlineInstances.length === 0}
-        >
-          {onlineInstances.length === 0 ? (
-            <option value="">暂无在线 Agent</option>
-          ) : (
-            onlineInstances.map((i) => {
-              const key = `${i.cluster}/${i.instance}`
-              return (
-                <option key={key} value={key}>
-                  {key}{i.mode ? ` (${targetModeLabel(i.mode)})` : ""}
-                </option>
-              )
-            })
-          )}
-        </Select>
-      </Toolbar>
-      <ErrorBar msg={error} />
-      {activeTarget ? (
-        <AgentUpgradePanel
-          key={activeTarget.key}
-          session={session}
-          target={activeTarget}
-          sessionId={sessionIdRef.current}
-        />
-      ) : !loading ? (
-        <p className="p-6 text-sm text-muted-foreground">
-          当前没有在线的 Agent 实例；请先接入 Agent 或等待节点上线后再执行升级。
-        </p>
-      ) : null}
-    </div>
-  )
+  return <FleetUpgradeCenter session={session} initialTargetKey={initialTargetKey} />
 }
 
 function Toolbar({
@@ -699,8 +601,32 @@ function InstancesView({
                 const r = row.original
                 return (
                   <div className="flex flex-col gap-0.5">
-                    {r.mode ? <Badge variant="outline" className="w-fit">{targetModeLabel(r.mode)}</Badge> : null}
+                    <div className="flex flex-wrap items-center gap-1">
+                      {r.mode ? <Badge variant="outline" className="w-fit">{targetModeLabel(r.mode)}</Badge> : null}
+                      {r.pod_namespace ? <Badge variant="default" className="w-fit font-mono">ns:{r.pod_namespace}</Badge> : null}
+                    </div>
                     <span className="font-mono">{r.remote || "—"}</span>
+                  </div>
+                )
+              },
+            },
+            {
+              id: "version",
+              header: "版本",
+              enableSorting: false,
+              meta: { cellClassName: "text-xs" },
+              cell: ({ row }) => {
+                const r = row.original
+                const ver = r.release_version && r.release_version !== "dev" ? r.release_version : ""
+                const sha = r.release_commit ? r.release_commit.slice(0, 8) : ""
+                return (
+                  <div className="flex flex-col gap-0.5" title={r.release_commit || undefined}>
+                    {ver ? (
+                      <Badge variant="outline" className="w-fit font-mono">{ver}</Badge>
+                    ) : null}
+                    <span className="font-mono text-2xs text-muted-foreground">
+                      {sha || (r.status === "online" ? "未上报" : "—")}
+                    </span>
                   </div>
                 )
               },

@@ -32,6 +32,7 @@ commit 校验候选 Agent，因此直接调用或经脚本调用时，CLI 都必
 | :--- | :--- | :--- |
 | 普通业务 Helm release | `doops -session <s> ask --target <t> --apply`，或 `doops -session <s> exec --target <t> --cmd '<已授权的 helm 命令>'` | 目标 Agent 的运行环境，不读取本机 kubeconfig |
 | 已具备控制器的 Helm / 独立 Docker Agent 镜像 | `doops -session <s> upgrade --target <t> [--mode auto\|k8s\|docker] --image <repository:tag 或 repository@sha256:<digest>` | K8S 用集群内 Job；内网独立 Docker Agent（具备 `/var/run/docker.sock`、`/host/var/run/docker.sock` 或 `hostPID` 访问）用宿主兄弟容器控制器，不要求公网入站 SSH 或本机 kubeconfig |
+| 平台级自动化批量/代理升级（含内网 Harbor 镜像与非 Helm/老旧 Agent） | 控制台「平台管理 → Agent 版本升级」或 `doops upgrade status\|release\|policy\|rollout` | Gateway 服务端编排（`/v1/admin/upgrades/*`，仅平台管理员），支持版本目录、集群代理节点（`doops-agent upgrade-run` 候选新镜像控制器 Job）、`skopeo copy --preserve-digests` 镜像预同步、金丝雀灰度、任务排空、重连验收与自动回滚 |
 | 已具备控制器的 K8S Agent 脚本入口 | `scripts/release-managed-agent.sh` | 仅转发 Gateway `doops upgrade`，只接受已核验 digest；不读取或转发本机 kubeconfig |
 | 不支持自升级的旧 Agent 首升、显式 Helm 配置变更 | 经 Gateway `doops -session <s> exec --target <t>` 提交独立 Job | 需另行审查完整控制器；当前脚本未实现通用首升或配置变更 |
 | 尚无 Agent、release 或恢复对象的新身份首次安装 | 手工 GitOps 初装 | 经审查的仓库 Chart/values，通过集群已有管理流程实施；当前没有自动 installer |

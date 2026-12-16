@@ -81,7 +81,7 @@ func (h *ClientService) runInternalToolCall(ctx context.Context, cluster, instan
 	if action == "" {
 		return "", fmt.Errorf("unknown doops action for tool: %s", tool)
 	}
-	if action == ActionAgentUpgrade {
+	if action == ActionAgentUpgrade && tool == "doops_agent_upgrade" {
 		var upgrade agentUpgradeParams
 		if err := json.Unmarshal(rawArgs, &upgrade); err != nil {
 			return "", fmt.Errorf("invalid agent upgrade arguments: %w", err)
@@ -105,6 +105,11 @@ func (h *ClientService) runInternalToolCall(ctx context.Context, cluster, instan
 	}.withAuth(auth))
 	if err != nil {
 		return "", fmt.Errorf("execution_audit_unavailable")
+	}
+	if tool == "doops_agent_upgrade" {
+		if prepared, prepErr := prepareUpgradeAuditArguments(rawArgs, auth, auditID); prepErr == nil {
+			rawArgs = prepared
+		}
 	}
 	opCtx, cancel := context.WithCancel(ctx)
 	defer cancel()

@@ -128,7 +128,12 @@ pods = json.loads(subprocess.check_output(
     ["kubectl", "-n", namespace, "get", "pods", "-l", selector_text, "-o", "json"],
     timeout=30,
 )).get("items") or []
-pods = [pod for pod in pods if not (pod.get("metadata") or {}).get("deletionTimestamp")]
+pods = [
+    pod for pod in pods
+    if not (pod.get("metadata") or {}).get("deletionTimestamp")
+    and (pod.get("status") or {}).get("phase") not in ("Failed", "Succeeded")
+    and (pod.get("status") or {}).get("reason") != "Evicted"
+]
 matching_pods = []
 for pod in pods:
     containers = (pod.get("spec") or {}).get("containers") or []
@@ -402,7 +407,12 @@ selector = ",".join(f"{key}={value}" for key, value in sorted(json.loads(labels)
 pods = json.loads(subprocess.check_output(
     ["kubectl", "-n", ns, "get", "pods", "-l", selector, "-o", "json"], timeout=30,
 )).get("items") or []
-pods = [pod for pod in pods if not (pod.get("metadata") or {}).get("deletionTimestamp")]
+pods = [
+    pod for pod in pods
+    if not (pod.get("metadata") or {}).get("deletionTimestamp")
+    and (pod.get("status") or {}).get("phase") not in ("Failed", "Succeeded")
+    and (pod.get("status") or {}).get("reason") != "Evicted"
+]
 if len(pods) != 1:
     raise SystemExit("Rollback baseline requires one active Agent Pod")
 pod = pods[0]
