@@ -96,21 +96,21 @@ type agentResourceSlot struct {
 }
 
 type GatewayTarget struct {
-	Cluster       string    `json:"cluster"`
-	Instance      string    `json:"instance"`
-	Key           string    `json:"key"`
-	Remote        string    `json:"remote"`
+	Cluster        string    `json:"cluster"`
+	Instance       string    `json:"instance"`
+	Key            string    `json:"key"`
+	Remote         string    `json:"remote"`
 	TokenID        string    `json:"token_id,omitempty"`
 	ReleaseVersion string    `json:"release_version,omitempty"`
 	ReleaseCommit  string    `json:"release_commit,omitempty"`
 	PodNamespace   string    `json:"pod_namespace,omitempty"`
 	ConnectedAt    time.Time `json:"connected_at"`
-	LastSeen      time.Time `json:"last_seen"`
-	Busy          bool      `json:"busy"`
-	Status        string    `json:"status"`
-	BusyReason    string    `json:"busy_reason,omitempty"`
-	ActiveOps     int       `json:"active_ops"`
-	QueuedOps     int       `json:"queued_ops"`
+	LastSeen       time.Time `json:"last_seen"`
+	Busy           bool      `json:"busy"`
+	Status         string    `json:"status"`
+	BusyReason     string    `json:"busy_reason,omitempty"`
+	ActiveOps      int       `json:"active_ops"`
+	QueuedOps      int       `json:"queued_ops"`
 	// Enrolled reports whether the live session authenticated with a target
 	// enrollment token. The token and its ID never leave the Gateway.
 	Enrolled                 bool     `json:"enrolled"`

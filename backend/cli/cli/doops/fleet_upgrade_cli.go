@@ -288,7 +288,7 @@ func runFleetUpgradePolicy(args []string, servers []Server, configErr error) {
 		target := fs.String("target", "", "Configured admin Gateway target")
 		cluster := fs.String("cluster", "", "Cluster name")
 		delegate := fs.String("delegate", "", "Same-cluster delegate instance (e.g. admin)")
-		mirrorRepo := fs.String("mirror-repo", "", "Default cluster mirror repository (e.g. repo.zjcm.edu.cn/doops/doops-agent)")
+		mirrorRepo := fs.String("mirror-repo", "", "Default cluster mirror repository (e.g. registry.internal.example/doops/doops-agent)")
 		syncMirror := fs.Bool("sync-mirror", false, "Run skopeo mirror pre-sync before rolling out")
 		var overrides multiStringFlag
 		fs.Var(&overrides, "override", "Per-instance override: instance=namespace:workload:mirror_repo:strategy (repeatable)")
@@ -381,7 +381,7 @@ func runFleetUpgradeRollout(args []string, servers []Server, configErr error) {
 		releaseID := fs.String("release", "", "Release ID or version from catalog")
 		image := fs.String("image", "", "Explicit image (when --release is omitted)")
 		commit := fs.String("commit", "", "Explicit 40-char commit (when --release is omitted)")
-		targetsArg := fs.String("targets", "", "Comma-separated cluster/instance targets (e.g. zheyin/xct,zheyin/zlm)")
+		targetsArg := fs.String("targets", "", "Comma-separated cluster/instance targets (e.g. prod-cluster/worker-a,prod-cluster/worker-b)")
 		mode := fs.String("mode", "apply", "Rollout mode: apply, preflight, or rollback")
 		strategy := fs.String("strategy", "auto", "Strategy: auto, self, or delegate")
 		canaryFirst := fs.Bool("canary-first", true, "Upgrade first target alone as canary before remaining waves")

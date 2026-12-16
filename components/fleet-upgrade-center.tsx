@@ -1291,14 +1291,14 @@ export function FleetUpgradeCenter({
           <DialogHeader>
             <DialogTitle>集群升级与内网镜像策略</DialogTitle>
             <DialogDescription>
-              指定同集群代理升级节点（例如 zheyin 的 admin）和内网 Harbor 仓库映射；网关自动改写仓库前缀并保持 sha256 摘要一致。
+              指定同集群代理升级节点（例如 prod-cluster 的 admin）和内网 Harbor 仓库映射；网关自动改写仓库前缀并保持 sha256 摘要一致。
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="space-y-1 text-xs">
                 <span className="font-medium text-muted-foreground">集群名称 *</span>
-                <Input value={polCluster} onChange={(e) => setPolCluster(e.target.value)} placeholder="zheyin" />
+                <Input value={polCluster} onChange={(e) => setPolCluster(e.target.value)} placeholder="prod-cluster" />
               </label>
               <label className="space-y-1 text-xs">
                 <span className="font-medium text-muted-foreground">同集群代理升级实例（可选）</span>
@@ -1310,7 +1310,7 @@ export function FleetUpgradeCenter({
               <Input
                 value={polMirrorRepo}
                 onChange={(e) => setPolMirrorRepo(e.target.value)}
-                placeholder="repo.zjcm.edu.cn/doops/doops-agent"
+                placeholder="registry.internal.example/doops/doops-agent"
                 className="font-mono"
               />
             </label>
@@ -1341,7 +1341,7 @@ export function FleetUpgradeCenter({
                 <div key={idx} className="grid gap-2 py-1.5 sm:grid-cols-5">
                   <Input
                     scale="sm"
-                    placeholder="实例名 (如 zlm)"
+                    placeholder="实例名 (如 worker-a)"
                     value={row.instance}
                     onChange={(e) =>
                       setPolOverrides((prev) => prev.map((it, i) => (i === idx ? { ...it, instance: e.target.value } : it)))

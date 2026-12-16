@@ -37,24 +37,24 @@ type platformMonitorVersionCount struct {
 }
 
 type platformMonitorAgentSummary struct {
-	Online               int                           `json:"online"`
-	Active               int                           `json:"active"`
-	Busy                 int                           `json:"busy"`
-	RecentOffline        int                           `json:"recent_offline"`
-	History              int                           `json:"history"`
-	Archived             int                           `json:"archived"`
-	OfflineTotal         int                           `json:"offline_total"`
-	EnrolledOnline       int                           `json:"enrolled_online"`
-	UnenrolledOnline     int                           `json:"unenrolled_online"`
-	FlappingAgents       int                           `json:"flapping_agents"`
+	Online                int                           `json:"online"`
+	Active                int                           `json:"active"`
+	Busy                  int                           `json:"busy"`
+	RecentOffline         int                           `json:"recent_offline"`
+	History               int                           `json:"history"`
+	Archived              int                           `json:"archived"`
+	OfflineTotal          int                           `json:"offline_total"`
+	EnrolledOnline        int                           `json:"enrolled_online"`
+	UnenrolledOnline      int                           `json:"unenrolled_online"`
+	FlappingAgents        int                           `json:"flapping_agents"`
 	GatewayReleaseVersion string                        `json:"gateway_release_version,omitempty"`
 	GatewayReleaseCommit  string                        `json:"gateway_release_commit,omitempty"`
-	DriftedOnline        int                           `json:"drifted_online"`
-	ActiveOps            int                           `json:"active_ops"`
-	QueuedOps            int                           `json:"queued_ops"`
-	ActiveSessions       int                           `json:"active_sessions"`
-	ResourceLocks        int                           `json:"resource_locks"`
-	Versions             []platformMonitorVersionCount `json:"versions"`
+	DriftedOnline         int                           `json:"drifted_online"`
+	ActiveOps             int                           `json:"active_ops"`
+	QueuedOps             int                           `json:"queued_ops"`
+	ActiveSessions        int                           `json:"active_sessions"`
+	ResourceLocks         int                           `json:"resource_locks"`
+	Versions              []platformMonitorVersionCount `json:"versions"`
 }
 
 type platformMonitorAgent struct {

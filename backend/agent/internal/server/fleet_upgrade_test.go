@@ -46,27 +46,27 @@ func TestFleetUpgradeCatalogPolicyAndMirrorRewrite(t *testing.T) {
 		t.Fatalf("unexpected release: %+v", rel)
 	}
 
-	rewritten, err := rewriteImageWithMirrorRepository(rel.AgentImage, "repo.zjcm.edu.cn/zlm/doops.sh")
+	rewritten, err := rewriteImageWithMirrorRepository(rel.AgentImage, "registry.internal.example/worker-a/doops.sh")
 	if err != nil {
 		t.Fatalf("rewriteImageWithMirrorRepository: %v", err)
 	}
-	if rewritten != "repo.zjcm.edu.cn/zlm/doops.sh@"+digest {
+	if rewritten != "registry.internal.example/worker-a/doops.sh@"+digest {
 		t.Fatalf("rewritten = %q, want preserved digest", rewritten)
 	}
 
 	pol, err := st.UpsertPolicy(context.Background(), FleetClusterPolicy{
-		Cluster:               "zheyin",
+		Cluster:               "prod-cluster",
 		DelegateInstance:      "admin",
-		ImageMirrorRepository: "repo.zjcm.edu.cn/doops/doops-agent",
+		ImageMirrorRepository: "registry.internal.example/doops/doops-agent",
 		SyncMirror:            true,
 		TargetOverrides: map[string]FleetTargetOverride{
-			"zlm": {Namespace: "zlm", ImageMirrorRepository: "repo.zjcm.edu.cn/zlm/doops.sh"},
+			"worker-a": {Namespace: "worker-a", ImageMirrorRepository: "registry.internal.example/worker-a/doops.sh"},
 		},
 	})
 	if err != nil {
 		t.Fatalf("UpsertPolicy: %v", err)
 	}
-	if pol.DelegateInstance != "admin" || pol.TargetOverrides["zlm"].ImageMirrorRepository != "repo.zjcm.edu.cn/zlm/doops.sh" {
+	if pol.DelegateInstance != "admin" || pol.TargetOverrides["worker-a"].ImageMirrorRepository != "registry.internal.example/worker-a/doops.sh" {
 		t.Fatalf("unexpected policy: %+v", pol)
 	}
 }
@@ -82,18 +82,18 @@ func TestFleetUpgradeRolloutCanaryPauseResumeAndAutoRollback(t *testing.T) {
 		changed:     make(map[string]chan struct{}),
 		retired:     make(map[string][]string),
 	}
-	reg.sessions[tunnelKey("zheyin", "admin")] = &GatewayAgent{
-		Cluster: "zheyin", Instance: "admin", Key: "zheyin/admin",
-		ReleaseVersion: "v0.3.219", ReleaseCommit: targetCommit, BootID: "boot-admin",
+	reg.sessions[tunnelKey("prod-cluster", "admin")] = &GatewayAgent{
+		Cluster: "prod-cluster", Instance: "admin", Key: "prod-cluster/admin",
+		ReleaseVersion: "v0.3.220", ReleaseCommit: targetCommit, BootID: "boot-admin",
 		UpgradeAudit: true, DelegateUpgrade: true,
 	}
-	reg.sessions[tunnelKey("zheyin", "xct")] = &GatewayAgent{
-		Cluster: "zheyin", Instance: "xct", Key: "zheyin/xct",
-		ReleaseVersion: "v0.3.210", ReleaseCommit: oldCommit, BootID: "boot-xct-old",
+	reg.sessions[tunnelKey("prod-cluster", "worker-b")] = &GatewayAgent{
+		Cluster: "prod-cluster", Instance: "worker-b", Key: "prod-cluster/worker-b",
+		ReleaseVersion: "v0.3.210", ReleaseCommit: oldCommit, BootID: "boot-worker-b-old",
 	}
-	reg.sessions[tunnelKey("zheyin", "zlm")] = &GatewayAgent{
-		Cluster: "zheyin", Instance: "zlm", Key: "zheyin/zlm",
-		ReleaseVersion: "v0.3.210", ReleaseCommit: oldCommit, BootID: "boot-zlm-old",
+	reg.sessions[tunnelKey("prod-cluster", "worker-a")] = &GatewayAgent{
+		Cluster: "prod-cluster", Instance: "worker-a", Key: "prod-cluster/worker-a",
+		ReleaseVersion: "v0.3.210", ReleaseCommit: oldCommit, BootID: "boot-worker-a-old",
 	}
 
 	hub := &GatewayHub{
@@ -115,11 +115,11 @@ func TestFleetUpgradeRolloutCanaryPauseResumeAndAutoRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = svc.store.UpsertPolicy(context.Background(), FleetClusterPolicy{
-		Cluster:          "zheyin",
+		Cluster:          "prod-cluster",
 		DelegateInstance: "admin",
 		SyncMirror:       true,
 		TargetOverrides: map[string]FleetTargetOverride{
-			"zlm": {Namespace: "zlm", ImageMirrorRepository: "repo.zjcm.edu.cn/zlm/doops.sh"},
+			"worker-a": {Namespace: "worker-a", ImageMirrorRepository: "registry.internal.example/worker-a/doops.sh"},
 		},
 	})
 	if err != nil {
@@ -157,17 +157,17 @@ func TestFleetUpgradeRolloutCanaryPauseResumeAndAutoRollback(t *testing.T) {
 			})
 			return string(enc), nil
 		case "observe":
-			if phase == "apply" && targetInst == "zlm" {
-				// Simulate zlm reconnecting with the new boot ID and expected commit!
+			if phase == "apply" && targetInst == "worker-a" {
+				// Simulate worker-a reconnecting with the new boot ID and expected commit!
 				reg.mu.Lock()
-				reg.sessions[tunnelKey("zheyin", "zlm")] = &GatewayAgent{
-					Cluster: "zheyin", Instance: "zlm", Key: "zheyin/zlm",
-					ReleaseVersion: "v0.3.219", ReleaseCommit: targetCommit, BootID: "boot-zlm-new",
+				reg.sessions[tunnelKey("prod-cluster", "worker-a")] = &GatewayAgent{
+					Cluster: "prod-cluster", Instance: "worker-a", Key: "prod-cluster/worker-a",
+					ReleaseVersion: "v0.3.220", ReleaseCommit: targetCommit, BootID: "boot-worker-a-new",
 				}
 				reg.mu.Unlock()
-				svc.NotifyAgentRegistered(reg.Get("zheyin", "zlm"))
+				svc.NotifyAgentRegistered(reg.Get("prod-cluster", "worker-a"))
 			}
-			// Notice xct does NOT update its commit -> triggers Gateway reconnect verification failure + auto-rollback!
+			// Notice worker-b does NOT update its commit -> triggers Gateway reconnect verification failure + auto-rollback!
 			enc, _ := json.Marshal(delegateUpgradeResult{
 				Action: "observe", Outcome: "succeeded", Job: fmt.Sprint(args["job"]), JobNamespace: "doops",
 			})
@@ -188,8 +188,8 @@ func TestFleetUpgradeRolloutCanaryPauseResumeAndAutoRollback(t *testing.T) {
 		PauseOnFailure: &pause,
 		WaitForDrain:   &drain,
 		Targets: []fleetTargetRefSpec{
-			{Cluster: "zheyin", Instance: "xct"}, // Wave 1 (canary): fails reconnect -> auto-rollback -> pauses rollout!
-			{Cluster: "zheyin", Instance: "zlm"}, // Wave 2: stays pending until resumed, then mirror_sync + apply + verified!
+			{Cluster: "prod-cluster", Instance: "worker-b"}, // Wave 1 (canary): fails reconnect -> auto-rollback -> pauses rollout!
+			{Cluster: "prod-cluster", Instance: "worker-a"}, // Wave 2: stays pending until resumed, then mirror_sync + apply + verified!
 		},
 	})
 	if err != nil {
@@ -320,8 +320,8 @@ func TestFleetUpgradeHTTPRoutesAdminOnlyAndMongoPersistence(t *testing.T) {
 	}{
 		{http.MethodGet, "/v1/admin/upgrades/overview", nil},
 		{http.MethodPost, "/v1/admin/upgrades/releases", map[string]string{"version": "v0.3.219"}},
-		{http.MethodPut, "/v1/admin/upgrades/policies", map[string]string{"cluster": "zheyin"}},
-		{http.MethodPost, "/v1/admin/upgrades/rollouts", map[string]any{"targets": []map[string]string{{"cluster": "zheyin", "instance": "admin"}}}},
+		{http.MethodPut, "/v1/admin/upgrades/policies", map[string]string{"cluster": "prod-cluster"}},
+		{http.MethodPost, "/v1/admin/upgrades/rollouts", map[string]any{"targets": []map[string]string{{"cluster": "prod-cluster", "instance": "admin"}}}},
 	} {
 		if code, _ := call(tc.method, tc.path, userTok, tc.body); code != http.StatusForbidden {
 			t.Fatalf("non-admin %s %s = %d, want 403", tc.method, tc.path, code)
@@ -341,9 +341,9 @@ func TestFleetUpgradeHTTPRoutesAdminOnlyAndMongoPersistence(t *testing.T) {
 		t.Fatalf("create release = %d body=%s", code, raw)
 	}
 	code, raw = call(http.MethodPut, "/v1/admin/upgrades/policies", adminTok, map[string]any{
-		"cluster":                 "zheyin",
+		"cluster":                 "prod-cluster",
 		"delegate_instance":       "admin",
-		"image_mirror_repository": "repo.zjcm.edu.cn/doops/doops-agent",
+		"image_mirror_repository": "registry.internal.example/doops/doops-agent",
 		"sync_mirror":             true,
 	})
 	if code != http.StatusOK {
@@ -355,7 +355,7 @@ func TestFleetUpgradeHTTPRoutesAdminOnlyAndMongoPersistence(t *testing.T) {
 	if _, ok := reloaded.GetRelease("v0.3.219"); !ok {
 		t.Fatal("release catalog did not persist to MongoDB system_state")
 	}
-	if pol, ok := reloaded.GetPolicy("zheyin"); !ok || pol.DelegateInstance != "admin" || !pol.SyncMirror {
+	if pol, ok := reloaded.GetPolicy("prod-cluster"); !ok || pol.DelegateInstance != "admin" || !pol.SyncMirror {
 		t.Fatalf("cluster policy did not persist to MongoDB system_state: %+v", pol)
 	}
 

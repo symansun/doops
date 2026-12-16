@@ -6,18 +6,18 @@ import (
 
 func TestParseCLITargetOverrides(t *testing.T) {
 	ov, err := parseCLITargetOverrides([]string{
-		"zlm=zlm:doops-agent:repo.zjcm.edu.cn/zlm/doops.sh:delegate",
-		"agentcloud=zydn-apps::repo.zjcm.edu.cn:5000/oilan-system/doops.sh:delegate",
+		"worker-a=worker-a:doops-agent:registry.internal.example/worker-a/doops.sh:delegate",
+		"app-agent=apps-ns::registry.internal.example:5000/apps/doops.sh:delegate",
 		"admin=doops:doops-agent-admin::self",
 	})
 	if err != nil {
 		t.Fatalf("parseCLITargetOverrides: %v", err)
 	}
-	if ov["zlm"].Namespace != "zlm" || ov["zlm"].Workload != "doops-agent" || ov["zlm"].ImageMirrorRepository != "repo.zjcm.edu.cn/zlm/doops.sh" || ov["zlm"].Strategy != "delegate" {
-		t.Fatalf("unexpected zlm override: %+v", ov["zlm"])
+	if ov["worker-a"].Namespace != "worker-a" || ov["worker-a"].Workload != "doops-agent" || ov["worker-a"].ImageMirrorRepository != "registry.internal.example/worker-a/doops.sh" || ov["worker-a"].Strategy != "delegate" {
+		t.Fatalf("unexpected worker-a override: %+v", ov["worker-a"])
 	}
-	if ov["agentcloud"].ImageMirrorRepository != "repo.zjcm.edu.cn:5000/oilan-system/doops.sh" || ov["agentcloud"].Strategy != "delegate" {
-		t.Fatalf("unexpected agentcloud override (port preservation): %+v", ov["agentcloud"])
+	if ov["app-agent"].ImageMirrorRepository != "registry.internal.example:5000/apps/doops.sh" || ov["app-agent"].Strategy != "delegate" {
+		t.Fatalf("unexpected app-agent override (port preservation): %+v", ov["app-agent"])
 	}
 	if ov["admin"].Strategy != "self" || ov["admin"].ImageMirrorRepository != "" {
 		t.Fatalf("unexpected admin override: %+v", ov["admin"])
@@ -28,11 +28,11 @@ func TestParseCLITargetOverrides(t *testing.T) {
 }
 
 func TestParseCLIRolloutTargetsAndSubcommands(t *testing.T) {
-	refs, err := parseCLIRolloutTargets("zheyin/xct, zheyin/zlm")
+	refs, err := parseCLIRolloutTargets("prod-cluster/worker-b, prod-cluster/worker-a")
 	if err != nil {
 		t.Fatalf("parseCLIRolloutTargets: %v", err)
 	}
-	if len(refs) != 2 || refs[0]["cluster"] != "zheyin" || refs[0]["instance"] != "xct" || refs[1]["instance"] != "zlm" {
+	if len(refs) != 2 || refs[0]["cluster"] != "prod-cluster" || refs[0]["instance"] != "worker-b" || refs[1]["instance"] != "worker-a" {
 		t.Fatalf("unexpected refs: %+v", refs)
 	}
 	if _, err := parseCLIRolloutTargets("missing-slash"); err == nil {

@@ -26,12 +26,12 @@ type GatewayTarget struct {
 	ReleaseVersion string    `json:"release_version"`
 	ReleaseCommit  string    `json:"release_commit"`
 	ConnectedAt    time.Time `json:"connected_at"`
-	LastSeen      time.Time `json:"last_seen"`
-	Busy          bool      `json:"busy"`
-	Status        string    `json:"status"`
-	BusyReason    string    `json:"busy_reason"`
-	ActiveOps     int       `json:"active_ops"`
-	QueuedOps     int       `json:"queued_ops"`
+	LastSeen       time.Time `json:"last_seen"`
+	Busy           bool      `json:"busy"`
+	Status         string    `json:"status"`
+	BusyReason     string    `json:"busy_reason"`
+	ActiveOps      int       `json:"active_ops"`
+	QueuedOps      int       `json:"queued_ops"`
 	// Enrolled is true when the live Agent authenticated with the enrollment
 	// token of this target. The Gateway never sends token IDs.
 	Enrolled  bool     `json:"enrolled"`

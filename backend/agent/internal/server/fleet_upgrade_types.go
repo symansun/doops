@@ -104,7 +104,7 @@ type FleetRollout struct {
 	TargetCommit                 string                    `json:"target_commit,omitempty" bson:"target_commit,omitempty"`
 	SourceImage                  string                    `json:"source_image,omitempty" bson:"source_image,omitempty"`
 	CIURL                        string                    `json:"ci_url,omitempty" bson:"ci_url,omitempty"`
-	Mode                         string                    `json:"mode" bson:"mode"` // preflight | apply | rollback
+	Mode                         string                    `json:"mode" bson:"mode"`         // preflight | apply | rollback
 	Strategy                     string                    `json:"strategy" bson:"strategy"` // auto | self | delegate
 	CanaryFirst                  bool                      `json:"canary_first" bson:"canary_first"`
 	BatchSize                    int                       `json:"batch_size" bson:"batch_size"`
@@ -141,7 +141,7 @@ type FleetVersionMatrixItem struct {
 	ActiveOps           int    `json:"active_ops"`
 	QueuedOps           int    `json:"queued_ops"`
 	Busy                bool   `json:"busy"`
-	VersionState        string `json:"version_state"` // aligned | drifted | unknown | offline
+	VersionState        string `json:"version_state"`      // aligned | drifted | unknown | offline
 	EffectiveStrategy   string `json:"effective_strategy"` // self | delegate
 	DelegateInstance    string `json:"delegate_instance,omitempty"`
 	EffectiveMirrorRepo string `json:"effective_mirror_repo,omitempty"`
