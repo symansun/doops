@@ -175,7 +175,7 @@ export function AdminModelPolicyPanel({
           <CardHeader>
             <CardTitle className="text-sm">平台公共模型</CardTitle>
             <CardDescription>
-              选择一条已激活的平台级模型服务（modelProvider）凭据，开启公共模型的 Agent 将自动继承该模型。
+              选择一条已激活的平台级模型服务凭据，开启公共模型的 Agent 将自动继承该模型。
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
