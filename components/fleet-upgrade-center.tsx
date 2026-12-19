@@ -724,10 +724,11 @@ export function FleetUpgradeCenter({
             </CardHeader>
             <CardContent className="space-y-3">
               <div className="grid gap-3 md:grid-cols-4">
-                <label className="space-y-1 text-xs">
+                <label className="flex min-w-0 flex-col gap-1 text-xs">
                   <span className="font-medium text-muted-foreground">目标发布版本</span>
                   <Select
                     aria-label="选择目标发布版本"
+                    className="w-full"
                     value={selectedReleaseId}
                     onChange={(e) => setSelectedReleaseId(e.target.value)}
                   >
@@ -743,23 +744,25 @@ export function FleetUpgradeCenter({
                   </Select>
                 </label>
 
-                <label className="space-y-1 text-xs">
+                <label className="flex min-w-0 flex-col gap-1 text-xs">
                   <span className="font-medium text-muted-foreground">执行策略</span>
                   <Select
                     aria-label="选择执行策略"
+                    className="w-full"
                     value={strategy}
                     onChange={(e) => setStrategy(e.target.value as "auto" | "self" | "delegate")}
                   >
-                    <option value="auto">自动（按集群策略：有代理走代理，否则自升级）</option>
+                    <option value="auto">自动（优先代理，否则自升级）</option>
                     <option value="delegate">强制走同集群代理控制器</option>
                     <option value="self">强制走目标节点自升级</option>
                   </Select>
                 </label>
 
-                <label className="space-y-1 text-xs">
+                <label className="flex min-w-0 flex-col gap-1 text-xs">
                   <span className="font-medium text-muted-foreground">批次并发数（金丝雀之后）</span>
                   <Select
                     aria-label="选择批次并发数"
+                    className="w-full"
                     value={String(batchSize)}
                     onChange={(e) => setBatchSize(Number(e.target.value) || 2)}
                   >
@@ -770,10 +773,11 @@ export function FleetUpgradeCenter({
                   </Select>
                 </label>
 
-                <label className="space-y-1 text-xs">
+                <label className="flex min-w-0 flex-col gap-1 text-xs">
                   <span className="font-medium text-muted-foreground">按集群筛选</span>
                   <Select
                     aria-label="按集群筛选节点"
+                    className="w-full"
                     value={clusterFilter}
                     onChange={(e) => setClusterFilter(e.target.value)}
                   >

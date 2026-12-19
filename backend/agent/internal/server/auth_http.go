@@ -222,6 +222,68 @@ func (h *GatewayHub) HandleAuthMe(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type gatewayLogoutResponse struct {
+	OK      bool   `json:"ok"`
+	Revoked bool   `json:"revoked"`
+	TokenID string `json:"token_id,omitempty"`
+}
+
+// handleGatewayAuthLogout revokes the caller's current token when it was
+// issued by password login. Imported long-lived API/PAT tokens are never
+// destroyed on browser logout so CLI/CI integrations stay intact.
+func handleGatewayAuthLogout(h *GatewayHub, w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	auth, err := h.authenticateUser(r)
+	if err != nil {
+		h.writeUserAuthError(w, r, err)
+		return
+	}
+	store := h.authPersistence()
+	info, _, err := store.CurrentUserTokenInfo(auth)
+	if err != nil {
+		h.writeUserAuthError(w, r, err)
+		return
+	}
+	now := time.Now().UTC()
+	clientIP := requestClientIP(r, h.opts.ConsoleForwardSecret, now)
+	userAgent := sanitizeAuditUserAgent(r.UserAgent())
+	revoked := false
+	summary := "auth:logout (session_cleared_only)"
+	if info.IssuedVia == tokenIssuedViaPasswordLogin {
+		if err := store.RevokeToken(auth.TokenID); err != nil {
+			http.Error(w, "failed to revoke token", http.StatusInternalServerError)
+			return
+		}
+		revoked = true
+		summary = "auth:logout"
+	}
+	h.recordBestEffortAuthAudit(AuditEvent{
+		UserID:         auth.UserID,
+		Username:       auth.UserName,
+		TokenID:        auth.TokenID,
+		TokenName:      auth.TokenName,
+		ClientIP:       clientIP,
+		UserAgent:      userAgent,
+		Action:         ActionAuthLogout,
+		Session:        "auth-logout",
+		CommandSummary: summary,
+		StartedAt:      now,
+	}, AuditFinish{
+		Status:  "success",
+		EndedAt: time.Now().UTC(),
+	})
+	writeJSONHTTP(w, gatewayLogoutResponse{
+		OK:      true,
+		Revoked: revoked,
+		TokenID: auth.TokenID,
+	})
+}
+
 func tokenTimePtr(value time.Time) *time.Time {
 	if value.IsZero() {
 		return nil

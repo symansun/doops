@@ -463,5 +463,5 @@ export function ResourceCatalogPanel({
     return <div className="min-w-0 space-y-4">{content}</div>
   }
 
-  return <main className="min-h-0 flex-1 space-y-4 overflow-auto p-4">{content}</main>
+  return <section className="min-h-0 flex-1 space-y-4 overflow-auto p-4">{content}</section>
 }

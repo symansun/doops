@@ -987,7 +987,7 @@ export function MachineDetailView({
             ) : (
               <p className="text-muted-foreground">
                 {admin
-                  ? "尚无受管 SSH 凭据绑定。点击右上角「绑定受管凭据」即可复用凭据中心的通用密钥（opaque）并支持一对多统一轮换。"
+                  ? "尚无受管 SSH 凭据绑定。点击右上角「绑定受管凭据」即可复用「凭据」中的通用密钥凭据，并支持一对多统一轮换。"
                   : "当前机器尚未绑定受管 SSH 凭据，请联系平台管理员绑定。"}
               </p>
             )}

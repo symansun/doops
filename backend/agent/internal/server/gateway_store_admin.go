@@ -46,6 +46,7 @@ type TokenInfo struct {
 	Prefix     string     `json:"prefix"`
 	Cluster    string     `json:"cluster,omitempty"`
 	Instance   string     `json:"instance,omitempty"`
+	IssuedVia  string     `json:"issued_via,omitempty"`
 	Revoked    bool       `json:"revoked"`
 	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`

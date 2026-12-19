@@ -53,7 +53,11 @@ export function ResourceMonitorHub({
             采集来源：在线 {onlineCount} / 共 {targets.length} 个
           </Badge>
         }
-        description="查看机器的 CPU、内存、磁盘、进程等资源状态，配置告警规则并按需巡检。Agent 自身的连接与用量见「Agent 连接与用量」，机器登记见「资产台账 → 机器资产」。"
+        description={
+          isAdmin
+            ? "查看机器的 CPU、内存、磁盘、进程等资源状态，配置告警规则并按需巡检。Agent 自身的连接与用量见「Agent 连接与用量」，机器登记与 SSH 凭据绑定见「资产台账 → 机器资产」。"
+            : "查看已授权节点的 CPU、内存、磁盘与进程等资源状态，并按需查看巡检详情。"
+        }
       />
 
       {isAdmin && (

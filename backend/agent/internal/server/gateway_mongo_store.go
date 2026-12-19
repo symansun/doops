@@ -221,6 +221,9 @@ func (s *MongoGatewayStore) bootstrap(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := ensureMongoRunItemArtifactIndexes(ctx, s); err != nil {
+		return err
+	}
 	if err := s.verifySchemaVersion(ctx); err != nil {
 		return err
 	}
@@ -588,6 +591,26 @@ func gatewayMongoCollectionIndexes(name string) ([]mongo.IndexModel, error) {
 			mongo.IndexModel{
 				Keys:    bson.D{{Key: "item.run_id", Value: 1}, {Key: "item.seq", Value: 1}},
 				Options: options.Index().SetName("monitor_run_item_run_seq").SetPartialFilterExpression(bson.D{{Key: "kind", Value: "monitor_run_item"}}),
+			},
+			mongo.IndexModel{
+				Keys: bson.D{
+					{Key: "item.cluster", Value: 1},
+					{Key: "item.instance", Value: 1},
+					{Key: "item.strategy", Value: 1},
+					{Key: "item.id", Value: -1},
+				},
+				Options: options.Index().SetName("monitor_run_item_series_id").SetPartialFilterExpression(bson.D{{Key: "kind", Value: "monitor_run_item"}}),
+			},
+			mongo.IndexModel{
+				Keys:    bson.D{{Key: "run.started_at_ms", Value: -1}},
+				Options: options.Index().SetName("monitor_run_started_desc").SetPartialFilterExpression(bson.D{{Key: "kind", Value: "monitor_run"}}),
+			},
+			mongo.IndexModel{
+				Keys: bson.D{
+					{Key: "snap.collected_at_ms", Value: -1},
+					{Key: "snap.seq", Value: -1},
+				},
+				Options: options.Index().SetName("monitor_snapshot_time").SetPartialFilterExpression(bson.D{{Key: "kind", Value: "monitor_resource_snapshot"}}),
 			},
 			mongo.IndexModel{
 				Keys: bson.D{

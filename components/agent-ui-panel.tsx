@@ -151,6 +151,10 @@ export function AgentUiPanel({
   const [assetSheetOpen, setAssetSheetOpen] = useState(false)
   const [assetSheetMessage, setAssetSheetMessage] = useState<string | undefined>(undefined)
   const [assetSheetPlan, setAssetSheetPlan] = useState<ControlPlaneAIPlanResponse | null>(null)
+  const assistantFinding = useMemo(
+    () => ({ source: "ai_assistant" as const, cluster: target.cluster, instance: target.instance }),
+    [target.cluster, target.instance],
+  )
   const [previewOpen, setPreviewOpen] = useState(false)
   const lastConsumedPlanId = useRef<string | null>(null)
   useEffect(() => {
@@ -710,7 +714,7 @@ export function AgentUiPanel({
           )}
           {!session.demo && sessionIsAdmin(session) && (
             <Button
-              aria-label="资产处置"
+              aria-label="台账与规则"
               variant="ghost"
               size="sm"
               icon={splitMode}
@@ -720,11 +724,11 @@ export function AgentUiPanel({
                 setAssetSheetPlan(null)
                 setAssetSheetOpen(true)
               }}
-              title="通过 AI 规划与受审计确认，维护业务系统、网站、机器、目录与定时巡检资产"
+              title="通过控制面 AI 助手查询台账、调整监控规则或生成受审计变更计划"
               type="button"
             >
               <Wrench aria-hidden="true" className="size-3.5" />
-              <span className={splitMode ? "sr-only" : "hidden sm:inline"}>资产处置</span>
+              <span className={splitMode ? "sr-only" : "hidden sm:inline"}>台账与规则</span>
             </Button>
           )}
           <Button
@@ -829,7 +833,7 @@ export function AgentUiPanel({
     <ControlPlaneAssistantSheet
       open={assetSheetOpen}
       onOpenChange={setAssetSheetOpen}
-      finding={{ source: "ai_assistant", cluster: target.cluster, instance: target.instance }}
+      finding={assistantFinding}
       initialMessage={assetSheetMessage}
       initialPlanResult={assetSheetPlan}
       onSendToAgent={onForwardPromptToAgent}

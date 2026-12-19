@@ -286,6 +286,7 @@ function MetricCard({
                   <Input
                     name="threshold"
                     type="number"
+                    className="mt-1 block w-28"
                     min="0"
                     max={metric === "gpu" || metric === "error_rate" ? 100 : undefined}
                     step="any"
@@ -298,6 +299,7 @@ function MetricCard({
                   <Input
                     name="seconds"
                     type="number"
+                    className="mt-1 block w-28"
                     min="1"
                     max="604800"
                     step="1"

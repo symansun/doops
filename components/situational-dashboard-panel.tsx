@@ -15,11 +15,11 @@ import {
   buildRunReportCSV,
   fetchMonitorRunDetail,
   formatBytesCompact,
-  formatRateBytes,
   type MonitorResourceSnapshot,
   type MonitorRunDetailData,
 } from "@/lib/monitor-engine"
-import { isMachineResourceSnapshot } from "@/lib/machine-resource-summary"
+import { buildAttentionItems } from "@/lib/dashboard-summary"
+import { isMachineResourceSnapshot, isSSHCollectedSnapshot } from "@/lib/machine-resource-summary"
 import { useMonitorOverview } from "@/lib/use-monitor-overview"
 import {
   analyzeInspectionWithAi,
@@ -224,7 +224,7 @@ export function SituationalDashboardPanel({
     loading,
     error,
     refresh: reloadOverview,
-  } = useMonitorOverview(session, { range: "1h", cluster: clusterFilter })
+  } = useMonitorOverview(session, { range: "24h", cluster: clusterFilter })
 
   const loadAssets = useCallback(async () => {
     const [sysRes, clsRes, mchRes] = await Promise.allSettled([
@@ -305,18 +305,28 @@ export function SituationalDashboardPanel({
     void loadAssets()
   }, [reloadOverview, loadAssets])
 
-  const onlineTargets = useMemo(() => targets, [targets])
+  const onlineTargets = useMemo(() => targets.filter((t) => t.status !== "offline"), [targets])
   const resources = useMemo(() => overview?.resources ?? [], [overview?.resources])
   const recentRuns = useMemo(() => overview?.recent_runs ?? [], [overview?.recent_runs])
   const thresholdAlerts = useMemo(() => overview?.threshold_alerts ?? [], [overview?.threshold_alerts])
 
-  // Real machine snapshots only (exclude Agent self-skill rows so Agents never impersonate machines)
+  // Real machine snapshots first; fall back to sampled host/cluster snapshots if CMDB SSH rows are absent
+  // so the situational dashboard never reports 0 sampled hosts when telemetry actually exists.
   const machineSnapshots = useMemo(() => {
-    const raw = resources.filter((r) => isMachineResourceSnapshot(r))
+    let raw = resources.filter((r) => isMachineResourceSnapshot(r) || isSSHCollectedSnapshot(r))
+    if (raw.length === 0) {
+      raw = resources.filter(
+        (r) =>
+          (r.cpu_percent != null || r.memory_percent != null || r.disk_percent != null) &&
+          r.asset_kind !== "container" &&
+          r.asset_kind !== "app" &&
+          r.asset_kind !== "database",
+      )
+    }
     // Deduplicate legacy "asset_id:skill" vs "asset_id" keeping newest non-stale snapshot per machine
     const byId = new Map<string, MonitorResourceSnapshot>()
     for (const r of raw) {
-      const baseId = (r.asset_id || "").split(":")[0] || r.asset_id
+      const baseId = `${r.cluster}/${r.instance}/${(r.asset_id || "").split(":")[0] || r.asset_id}`
       const prev = byId.get(baseId)
       if (!prev || (!r.stale && prev.stale) || (r.collected_at_ms > prev.collected_at_ms && r.stale === prev.stale)) {
         byId.set(baseId, r)
@@ -509,16 +519,62 @@ export function SituationalDashboardPanel({
     return list.slice(0, 8)
   }, [machineSnapshots, rankDim])
 
-  // Actionable, non-generic risk queue for IT center administrators
+  // Actionable risk queue unified with Home dashboard buildAttentionItems + website/security checks
   const riskQueue = useMemo<ActionableRiskItem[]>(() => {
     const items: ActionableRiskItem[] = []
+    const seenIds = new Set<string>()
+    const coveredTargets = new Set<string>()
+    const pushUnique = (item: ActionableRiskItem) => {
+      if (seenIds.has(item.id)) return
+      seenIds.add(item.id)
+      items.push(item)
+    }
 
-    // 1. Real machine high disk / memory / offline from snapshots
+    // 0. Unified platform attention items (same source of truth as Home dashboard:
+    // threshold alerts, critical/warning host & Agent snapshots, failed/critical runs, offline targets).
+    const attention = buildAttentionItems({
+      onlineTargets,
+      directoryTargets: targets,
+      monitorOverview: overview,
+      maxItems: 50,
+    })
+    for (const att of attention.items) {
+      const priority: "P0" | "P1" | "P2" =
+        att.severity === "critical" ? "P0" : att.severity === "warning" || att.severity === "offline" ? "P1" : "P2"
+      const source =
+        att.kind === "threshold_alert"
+          ? "阈值告警"
+          : att.kind === "failed_run"
+            ? "巡检异常"
+            : att.kind === "offline_target"
+              ? "节点离线"
+              : "资源健康"
+      const [clusterPart, instancePart] = att.targetKey ? att.targetKey.split("/") : [undefined, undefined]
+      if (att.targetKey && (att.kind === "threshold_alert" || att.kind === "resource_health")) {
+        coveredTargets.add(att.targetKey)
+      }
+      pushUnique({
+        id: `att:${att.id}`,
+        priority,
+        source,
+        title: att.title,
+        evidence: att.detail,
+        targetCluster: clusterPart,
+        targetInstance: instancePart,
+        runId: att.runId,
+      })
+    }
+
+    // 1. High-watermark machine disk / memory alerts not already covered by target-level attention
     for (const snap of machineSnapshots) {
       const cleanName = (snap.asset_name || snap.asset_id).replace(/\s*·\s*.*$/, "").trim()
+      const targetKey = `${snap.cluster}/${snap.instance}`
+      if (coveredTargets.has(targetKey) && snap.asset_id === snap.instance) {
+        continue
+      }
       if ((snap.disk_percent ?? 0) >= 85) {
-        items.push({
-          id: `disk:${snap.asset_id}`,
+        pushUnique({
+          id: `disk:${snap.cluster}/${snap.instance}/${snap.asset_id}`,
           priority: (snap.disk_percent ?? 0) >= 92 ? "P0" : "P1",
           source: "主机磁盘",
           title: `${cleanName} 磁盘使用率 ${(snap.disk_percent ?? 0).toFixed(1)}%`,
@@ -529,8 +585,8 @@ export function SituationalDashboardPanel({
         })
       }
       if ((snap.memory_percent ?? 0) >= 85) {
-        items.push({
-          id: `mem:${snap.asset_id}`,
+        pushUnique({
+          id: `mem:${snap.cluster}/${snap.instance}/${snap.asset_id}`,
           priority: (snap.memory_percent ?? 0) >= 95 ? "P0" : "P1",
           source: "主机内存",
           title: `${cleanName} 内存使用率 ${(snap.memory_percent ?? 0).toFixed(1)}%`,
@@ -547,7 +603,7 @@ export function SituationalDashboardPanel({
       (s) => s.error.includes("certificate") || s.error.includes("SSL") || (s.certDays != null && s.certDays <= 14),
     )
     for (const site of certBroken.slice(0, 4)) {
-      items.push({
+      pushUnique({
         id: `cert:${site.url}`,
         priority: "P0",
         source: "网站证书",
@@ -562,7 +618,7 @@ export function SituationalDashboardPanel({
     )
     if (publicOutages.length > 0) {
       const sample = publicOutages.slice(0, 3).map((s) => `${s.name}(${humanizeError(s.error)})`).join("、")
-      items.push({
+      pushUnique({
         id: "web:public-outages",
         priority: "P0",
         source: "外网网站",
@@ -579,7 +635,7 @@ export function SituationalDashboardPanel({
       for (const c of checks) {
         const st = String(c.status || "pass")
         if (st === "pass" || st === "ok") continue
-        items.push({
+        pushUnique({
           id: `sec:${it.asset_id}:${String(c.id || c.name)}`,
           priority: st === "critical" || st === "failed" ? "P0" : "P2",
           source: "安全防线",
@@ -592,23 +648,10 @@ export function SituationalDashboardPanel({
       }
     }
 
-    // 4. Active threshold alerts
-    for (const al of thresholdAlerts) {
-      items.push({
-        id: `alert:${al.cluster}/${al.instance}/${al.asset_id}/${al.metric}`,
-        priority: "P1",
-        source: "阈值告警",
-        title: `${al.metric} 超过阈值（${al.cluster}/${al.instance}）`,
-        evidence: `对象 ${al.asset_id}，阈值 ${al.threshold}，持续 ${al.duration_seconds}s`,
-        targetCluster: al.cluster,
-        targetInstance: al.instance,
-      })
-    }
-
     const rank: Record<"P0" | "P1" | "P2", number> = { P0: 0, P1: 1, P2: 2 }
     items.sort((a, b) => rank[a.priority] - rank[b.priority])
     return items
-  }, [machineSnapshots, websiteStats, securityRunDetail, thresholdAlerts])
+  }, [onlineTargets, targets, overview, machineSnapshots, websiteStats, securityRunDetail])
 
   // Latest scheduled runs deduplicated by schedule_name so admin sees every patrol's health at a glance
   const scheduledStatusRows = useMemo(() => {
@@ -701,9 +744,32 @@ export function SituationalDashboardPanel({
           <Card>
             <CardContent className="flex flex-wrap items-center justify-between gap-3 py-3">
               <Inline gap={3} className="flex-wrap">
-                <Badge variant={p0Count > 0 ? "danger" : p1Count > 0 ? "warning" : "success"}>
-                  {p0Count > 0 ? `需立即处置 ${p0Count} 项 P0` : p1Count > 0 ? `需关注 ${p1Count} 项告警` : "全网运行平稳"}
-                </Badge>
+                {(() => {
+                  const hasSamplingData =
+                    machineSnapshots.length > 0 ||
+                    resources.length > 0 ||
+                    websiteStats.probedCount > 0 ||
+                    recentRuns.length > 0
+                  if (loading && !overview) {
+                    return <Badge variant="outline">正在同步态势…</Badge>
+                  }
+                  if (error || !overview) {
+                    return <Badge variant="warning">态势数据拉取异常</Badge>
+                  }
+                  if (p0Count > 0) {
+                    return <Badge variant="danger">需立即处置 {p0Count} 项 P0</Badge>
+                  }
+                  if (p1Count > 0) {
+                    return <Badge variant="warning">需关注 {p1Count} 项告警</Badge>
+                  }
+                  if (p2Count > 0) {
+                    return <Badge variant="warning">存在 {p2Count} 项提醒</Badge>
+                  }
+                  if (!hasSamplingData) {
+                    return <Badge variant="outline">暂无采样数据</Badge>
+                  }
+                  return <Badge variant="success">全网运行平稳</Badge>
+                })()}
                 <span className="text-sm text-foreground">
                   网站可用率{" "}
                   <strong className="font-mono">
@@ -713,11 +779,11 @@ export function SituationalDashboardPanel({
                 </span>
                 <span className="text-xs text-muted-foreground">
                   · 待办风险 {riskQueue.length} 项（P0:{p0Count} / P1:{p1Count} / P2:{p2Count}）
-                  · 定时巡检 {summary?.active_schedules ?? 0} 个 · 在线 Agent {onlineTargets.length}
+                  · 定时巡检 {summary?.active_schedules ?? 0} 个 · 在线 Agent {onlineTargets.length}/{targets.length}
                 </span>
               </Inline>
               <span className="font-mono text-xs text-muted-foreground">
-                同步 {fmtClock(summary?.last_collected_at_ms)} · 流量 {formatRateBytes(0)}
+                同步 {fmtClock(summary?.last_collected_at_ms)}
               </span>
             </CardContent>
           </Card>
@@ -787,14 +853,22 @@ export function SituationalDashboardPanel({
               <CardContent className="space-y-1.5 py-4">
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-muted-foreground">在用机器与重点资产</span>
-                  <Badge variant="outline">重点 {machineStats.keyCount}</Badge>
+                  <Badge variant="outline">
+                    {machineStats.activeCount === 0 && machineStats.sampledCount > 0
+                      ? "未登记台账"
+                      : `重点 ${machineStats.keyCount}`}
+                  </Badge>
                 </div>
                 <div className="font-mono text-2xl font-semibold text-foreground">
-                  {machineStats.activeCount}
-                  <span className="ml-1 text-sm font-normal text-muted-foreground">台在用</span>
+                  {machineStats.activeCount > 0 ? machineStats.activeCount : machineStats.sampledCount}
+                  <span className="ml-1 text-sm font-normal text-muted-foreground">
+                    {machineStats.activeCount > 0 ? "台在用" : "台已实采"}
+                  </span>
                 </div>
                 <div className="text-xs text-muted-foreground">
-                  台账总计 {machineStats.total} 台 · 实时已采 {machineStats.sampledCount} 台 · 集群 {clusters.length} 个
+                  {machineStats.total > 0
+                    ? `台账总计 ${machineStats.total} 台 · 实时已采 ${machineStats.sampledCount} 台 · 集群 ${clusters.length} 个`
+                    : `未登记台账 · 实时已采 ${machineStats.sampledCount} 台 · 集群 ${clusters.length} 个`}
                 </div>
               </CardContent>
             </Card>
@@ -923,7 +997,7 @@ export function SituationalDashboardPanel({
                   <p className="py-6 text-center text-sm text-muted-foreground">
                     {websiteStats.probedCount > 0
                       ? `已探活 ${websiteStats.probedCount} 个在用网站全部返回正常，未发现证书过期或超时站点。`
-                      : "尚未执行网站探活巡检，请前往「自动化」或「业务系统」触发网站探活。"}
+                      : "尚未执行网站探活巡检，请前往「资产台账 → 业务系统」登记网站入口并绑定受管 Agent，或在「自动化 → 计划任务」启用网站可用性巡检。"}
                   </p>
                 ) : (
                   <Table>
@@ -983,7 +1057,7 @@ export function SituationalDashboardPanel({
 
                 {rankedMachines.length === 0 ? (
                   <p className="py-6 text-center text-sm text-muted-foreground">
-                    暂无实采机器快照，请前往「机器资源」绑定凭据或触发主机巡检。
+                    暂无实采机器快照，请前往「资产台账 → 机器资产」登记主机并绑定凭据，或在「机器资源」点击「采集全部资源」。
                   </p>
                 ) : (
                   <Table>

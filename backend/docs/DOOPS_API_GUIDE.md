@@ -266,6 +266,19 @@ Authorization: Bearer <DOOPS_GATEWAY_USER_TOKEN>
 
 响应为 `Cache-Control: no-store`。永不过期 token 省略 `expires_at`；返回的身份、角色和
 到期时间以数据库当前记录为准，客户端不得靠用户输入的用户名或管理员接口探测推断。
+
+## 主动登出并吊销登录会话 Token
+
+```http
+POST /v1/auth/logout
+Authorization: Bearer <DOOPS_GATEWAY_USER_TOKEN>
+```
+
+用于 Web 控制台退出登录时作废当前浏览器会话令牌：
+
+- 仅当当前 Bearer Token 是由 `POST /v1/auth/login`（账号密码登录）签发时，Gateway 会立即在存储中吊销该 Token（返回 `{"ok": true, "revoked": true, "token_id": "..."}`），后续持有该 Token 的请求将收到 `401 gateway_auth_revoked`。
+- 若当前 Bearer Token 是管理员签发的长期 API / PAT 令牌，本接口保持该令牌有效（返回 `{"ok": true, "revoked": false, "token_id": "..."}`），仅由调用方清理本地浏览器会话，避免误伤 CLI 或 CI/CD 集成。
+- 每次调用写入 `action=auth:logout` 审计记录，响应头带 `Cache-Control: no-store`。
 认证失败保留上面的具体 401 类别，存储不可用为 503；非 GET 请求返回 405。
 管理端 token list 如果遇到损坏的 expiry，会明确报错，不把它当成永不过期。
 

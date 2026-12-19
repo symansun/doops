@@ -89,6 +89,7 @@ export function IncidentPostmortemDialog({
       size="lg"
       title="沉淀故障复盘至知识库"
       description="自动从当前排障对话提炼结构化复盘草稿，并已对常见密钥与口令模式脱敏。保存前可自由修订。"
+      hideCloseButton
       onClose={onClose}
       footer={
         <>

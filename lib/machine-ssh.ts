@@ -164,7 +164,7 @@ export function canOpenMachineSSH(machine: MachineSSHRecord | null | undefined):
     if (cred.credential_state && cred.credential_state !== "active") {
       return {
         ok: false,
-        reason: `绑定的受管 SSH 凭据状态异常（${cred.credential_state}），请先在凭据中心恢复或重新绑定`,
+        reason: `绑定的受管 SSH 凭据状态异常（${cred.credential_state}），请先在左侧「凭据」中恢复或重新绑定`,
       }
     }
     if (cred.grant_ready === false) {

@@ -1337,20 +1337,27 @@ func (s *MongoGatewayStore) ReadMonitorTrendBuckets(
 	}
 	if kindFilter != "" {
 		filter = append(filter, bson.E{Key: "snap.asset_kind", Value: kindFilter})
-	} else {
-		filter = append(filter, bson.E{Key: "$or", Value: bson.A{
-			bson.D{{Key: "snap.asset_kind", Value: bson.D{{Key: "$in", Value: bson.A{"vm", "physical", "k8s"}}}}},
-			bson.D{
-				{Key: "snap.asset_kind", Value: "skill"},
-				{Key: "snap.strategy", Value: bson.D{{Key: "$in", Value: bson.A{"skill:inspect-host", "skill:inspect-k8s-cluster"}}}},
-			},
-		}})
+	}
+
+	trendProj := bson.D{
+		{Key: "snap.cluster", Value: 1},
+		{Key: "snap.instance", Value: 1},
+		{Key: "snap.asset_kind", Value: 1},
+		{Key: "snap.asset_id", Value: 1},
+		{Key: "snap.strategy", Value: 1},
+		{Key: "snap.collector_method", Value: 1},
+		{Key: "snap.collected_at_ms", Value: 1},
+		{Key: "snap.cpu_percent", Value: 1},
+		{Key: "snap.memory_percent", Value: 1},
+		{Key: "snap.disk_percent", Value: 1},
 	}
 
 	cursor, err := s.Collection("runs").Find(
 		ctx,
 		filter,
-		options.Find().SetSort(bson.D{{Key: "snap.collected_at_ms", Value: 1}}),
+		options.Find().
+			SetSort(bson.D{{Key: "snap.collected_at_ms", Value: 1}}).
+			SetProjection(trendProj),
 	)
 	if err != nil {
 		return out, err
@@ -1368,6 +1375,12 @@ func (s *MongoGatewayStore) ReadMonitorTrendBuckets(
 		var doc mongoRunsAggregateDoc
 		if err := cursor.Decode(&doc); err != nil {
 			return out, err
+		}
+		if kindFilter == "" && !isMonitorFleetHostOrClusterSnapshot(monitorSnapshotFromMongo(doc.Snap)) {
+			continue
+		}
+		if doc.Snap.CPUPercent == nil && doc.Snap.MemoryPercent == nil && doc.Snap.DiskPercent == nil {
+			continue
 		}
 		if !isAdmin {
 			k := doc.Snap.Cluster + "\x00" + doc.Snap.Instance

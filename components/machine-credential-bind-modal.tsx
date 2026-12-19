@@ -126,9 +126,9 @@ export function MachineCredentialBindModal({
       })
       const warnings: string[] = []
       if (!res.active_version) {
-        warnings.push("该凭据尚无已发布（active）版本，请先在「凭据中心」录入并发布版本")
+        warnings.push("该凭据尚无已发布（active）版本，请先在左侧「凭据」中录入并发布版本")
       } else if (cluster && instance && !res.grant_ready) {
-        warnings.push(`该凭据尚未授权给执行目标 ${cluster}/${instance}（用途 opaqueSecret），请先在「凭据中心」完成授权与验真`)
+        warnings.push(`该凭据尚未授权给执行目标 ${cluster}/${instance}（通用密钥凭据用途），请先在左侧「凭据」中完成授权与验真`)
       }
       const notice =
         warnings.length > 0
@@ -148,7 +148,7 @@ export function MachineCredentialBindModal({
       open={open}
       onClose={onClose}
       title={machines.length > 1 ? `批量绑定受管 SSH 凭据（${machines.length} 台机器）` : `绑定受管 SSH 凭据 · ${machines[0]?.name ?? ""}`}
-      description="绑定凭据中心的受管通用密钥（opaque）与执行/跳板 Agent 后，支持 1 对 N 复用、统一轮换、连通性验真与免密 SSH 终端，密码全程不落地、不回显。"
+      description="绑定「凭据」中的通用密钥凭据与执行/跳板 Agent 后，支持一对多复用、统一轮换、连通性验真与免密 SSH 终端，密码全程不落地、不回显。"
       size="lg"
     >
       <form onSubmit={submit} className="space-y-4">

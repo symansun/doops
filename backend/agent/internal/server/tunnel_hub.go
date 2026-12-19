@@ -251,6 +251,9 @@ func NewGatewayHubRuntime(store GatewayRuntimeStore, opts GatewayHubOptions) *Ga
 func (h *GatewayHub) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/ws", HandleRetiredInboundWS)
 	mux.HandleFunc("/v1/auth/login", h.HandleAuthLogin)
+	mux.HandleFunc("/v1/auth/logout", func(w http.ResponseWriter, r *http.Request) {
+		handleGatewayAuthLogout(h, w, r)
+	})
 	mux.HandleFunc("/v1/auth/me", h.HandleAuthMe)
 	mux.HandleFunc("/v1/account/password", h.HandleAccountPassword)
 	mux.HandleFunc("/v1/account/disable", h.HandleAccountDisable)

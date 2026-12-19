@@ -677,7 +677,7 @@ export function ImageLedgerPanel({
   }, [detailRepo])
 
   return (
-    <main className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
+    <section aria-label="镜像管理" className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
       <PageHeader
         title="镜像台账"
         badge={
@@ -1750,6 +1750,6 @@ export function ImageLedgerPanel({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </main>
+    </section>
   )
 }

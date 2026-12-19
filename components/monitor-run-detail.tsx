@@ -533,7 +533,7 @@ export function MonitorRunDetailView({
                             )
                           }
                         >
-                          AI 处置
+                          AI 排查与处置
                         </Button>
                         <Button
                           size="sm"

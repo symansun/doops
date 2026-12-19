@@ -116,7 +116,7 @@ export function MachineCsvImport({ machines, machine, textMode = false, onClose,
     {plan ? <MachineTextFields source={source} onSource={value=>{setSource(value); resetResult()}} plan={plan} busy={!!busy}
       kind={kind} onKind={value=>{setKind(value); resetResult()}} /> : machine ? (
       <StatusBanner tone="info">
-        旧版单机私有口令导入已退役（既有历史凭据仍兼容只读回退）。请在「凭据中心」创建并激活受管 <code>opaque</code> 凭据后，在机器台账中通过「绑定受管凭据」完成 1 对 N 安全绑定。
+        旧版单机私有口令导入已退役（既有历史凭据仍兼容只读回退）。请在左侧「凭据」中创建并激活通用密钥凭据后，在机器台账中通过「绑定受管凭据」完成 1 对 N 安全绑定。
       </StatusBanner>
     ) : (
       <label className="grid max-w-xl gap-1.5 text-sm">选择 UTF-8 CSV 文件（仅机器资产元数据；SSH 登录凭据请导入后通过「绑定受管凭据」统一关联）
@@ -140,7 +140,7 @@ export function MachineCsvImport({ machines, machine, textMode = false, onClose,
       <Button size="sm" variant="ghost" disabled={!!busy} onClick={onClose}>返回台账</Button></div>}
     {machine && <div className="flex flex-wrap gap-2"><Button size="sm" variant="ghost" onClick={onClose}>返回机器详情</Button></div>}
     {!machine && <details className="border-t pt-2 text-sm"><summary className="cursor-pointer">按批次号查导入回执</summary>
-      <form className="mt-2 flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();void lookup()}}><Input aria-label="导入批次号" className="max-w-lg" value={batchId} required pattern="[a-f0-9]{64}" disabled={!!busy} onChange={e=>setBatchId(e.target.value)} /><Button type="submit" size="sm" disabled={!!busy || !batchId.trim()}>查询回执</Button></form>
+      <form className="mt-2 flex flex-wrap gap-2" onSubmit={e=>{e.preventDefault();void lookup()}}><Input aria-label="导入批次号" className="min-w-60 flex-1 max-w-lg" value={batchId} required pattern="[a-f0-9]{64}" disabled={!!busy} onChange={e=>setBatchId(e.target.value)} /><Button type="submit" size="sm" disabled={!!busy || !batchId.trim()}>查询回执</Button></form>
     </details>}
   </div>
 }

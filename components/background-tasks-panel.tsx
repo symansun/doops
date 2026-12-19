@@ -624,7 +624,7 @@ export function BackgroundTasksPanel({
           <HistoryIcon width={24} height={24} />
           <p className="text-sm text-foreground">当前目标暂无一次性后台执行记录</p>
           <p className="text-xs text-muted-foreground">
-            此处仅承接单次提交的 <code className="font-mono">doops exec --bg</code> 托管长耗时命令（终态保留 24 小时）；周期任务与巡检执行历史请在「定时任务 / 执行记录」查看。
+            此处仅承接单次提交的 <code className="font-mono">doops exec --bg</code> 托管长耗时命令（终态保留 24 小时）；周期任务与巡检执行历史请在「计划任务 / 执行记录」查看。
           </p>
           <Inline gap={2} wrap>
             {!targetOffline && bgSupported && (
@@ -635,7 +635,7 @@ export function BackgroundTasksPanel({
             )}
             {onOpenSchedules && (
               <Button size="sm" variant="ghost" onClick={onOpenSchedules}>
-                查看定时任务
+                查看计划任务
               </Button>
             )}
           </Inline>

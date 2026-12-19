@@ -1,8 +1,9 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import type { Session } from "@/lib/client"
+import { sessionIsAdmin, type Session } from "@/lib/client"
 import { cicdGatewaySnippetValue } from "@/lib/cicd-gateway"
+import { usePortalConfig } from "./portal-config-provider"
 import {
   KeyIcon,
   CopyIcon,
@@ -62,10 +63,22 @@ const PROVIDERS: { id: Provider; label: string }[] = [
   { id: "gitlab", label: "GitLab CI" },
 ]
 
-export function CicdGuide({ embedded = false }: { session: Session; embedded?: boolean }) {
+type RepoMirror = "github" | "cnb"
+
+const REPO_MIRRORS: Record<RepoMirror, { label: string; url: string }> = {
+  github: { label: "GitHub 源", url: "https://github.com/symansun/doops.git" },
+  cnb: { label: "CNB 国内源", url: "https://cnb.cool/l8ai/ai/doops.sh.git" },
+}
+
+export function CicdGuide({ session, embedded = false }: { session: Session; embedded?: boolean }) {
+  const isAdmin = sessionIsAdmin(session)
+  const { showGitHubLinks } = usePortalConfig()
   // 示例只使用占位符；当前 Web 会话 token 不能进入可复制的 CI/CD 代码。
-  const [gateway, setGateway] = useState("")
+  const initialGateway = session.gateway && session.gateway.startsWith("https://") ? session.gateway : ""
+  const [gateway, setGateway] = useState(initialGateway)
   const [provider, setProvider] = useState<Provider>("curl")
+  const [repoMirror, setRepoMirror] = useState<RepoMirror>(showGitHubLinks ? "github" : "cnb")
+  const repoUrl = REPO_MIRRORS[repoMirror].url
 
   // 地址不合法（带账号密码、http、查询参数或片段）时片段继续用占位符，不把输入写进可复制的代码。
   const { value: gw, error: gatewayError } = cicdGatewaySnippetValue(gateway)
@@ -76,7 +89,7 @@ export function CicdGuide({ embedded = false }: { session: Session; embedded?: b
         lang: "bash",
         code: `# 安装固定 Release 的 CLI 与同一提交的 Skill；不向业务 target 同步源码
 export DOOPS_VERSION="<PINNED_DOOPS_VERSION>"
-git clone --depth 1 --branch "$DOOPS_VERSION" https://github.com/symansun/doops.git /tmp/doops-release
+git clone --depth 1 --branch "$DOOPS_VERSION" ${repoUrl} /tmp/doops-release
 bash /tmp/doops-release/backend/scripts/install.sh --version "$DOOPS_VERSION" --project "$PWD"
 export PATH="$HOME/.local/bin:$PATH"
 export DOOPS_GATEWAY="${gw}"
@@ -117,7 +130,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install released DoOps CLI
         run: |
-          git clone --depth 1 --branch "$DOOPS_VERSION" https://github.com/symansun/doops.git /tmp/doops-release
+          git clone --depth 1 --branch "$DOOPS_VERSION" ${repoUrl} /tmp/doops-release
           bash /tmp/doops-release/backend/scripts/install.sh --version "$DOOPS_VERSION" --project "$GITHUB_WORKSPACE"
       - name: Trigger DoOps deploy
         env:
@@ -155,7 +168,7 @@ jobs:
   script:
     - |
       apk add --no-cache bash curl git
-      git clone --depth 1 --branch "$DOOPS_VERSION" https://github.com/symansun/doops.git /tmp/doops-release
+      git clone --depth 1 --branch "$DOOPS_VERSION" ${repoUrl} /tmp/doops-release
       bash /tmp/doops-release/backend/scripts/install.sh --version "$DOOPS_VERSION" --project "$CI_PROJECT_DIR"
       export PATH="$HOME/.local/bin:$PATH"
       export DOOPS_SESSION="release-$CI_COMMIT_SHORT_SHA"
@@ -174,7 +187,7 @@ jobs:
   only:
     - main`,
     }
-  }, [provider, gw])
+  }, [provider, gw, repoUrl])
 
   return (
     <div className={embedded ? "p-4 sm:p-6" : "px-4 py-6 sm:px-6"}>
@@ -214,23 +227,40 @@ jobs:
         </h2>
         <p className="mb-4 text-sm text-muted-foreground">
           API Key 即你的<strong className="text-foreground">用户访问令牌</strong>，
-          代表你的身份与权限。请由管理员在「平台管理 → 令牌」中单独签发 CI/CD 用户令牌，并只保存到流水线的加密 Secrets。
+          代表你的身份与权限。
+          {isAdmin
+            ? "可在「平台管理 → 令牌」中单独签发 CI/CD 专用访问令牌，并只保存到流水线的加密 Secrets。"
+            : "请联系平台管理员为你签发 CI/CD 专用访问令牌，并只保存到流水线的加密 Secrets。"}
         </p>
 
         <div className="flex flex-col gap-3 rounded-xl border bg-card p-4">
-          <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
-            网关地址 (Gateway)
-            <Input
-              value={gateway}
-              onChange={(e) => setGateway(e.target.value)}
-              placeholder="https://gateway.example.com"
-              aria-invalid={gatewayError ? true : undefined}
-              aria-describedby={gatewayError ? "cicd-gateway-error" : undefined}
-              className={`w-full font-mono ${
-                gatewayError ? "border-destructive" : ""
-              }`}
-            />
-          </label>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-xs font-medium text-muted-foreground">
+              网关地址 (Gateway)
+              <Input
+                value={gateway}
+                onChange={(e) => setGateway(e.target.value)}
+                placeholder={initialGateway || "https://gateway.example.com"}
+                aria-invalid={gatewayError ? true : undefined}
+                aria-describedby={gatewayError ? "cicd-gateway-error" : undefined}
+                className={`w-full font-mono ${
+                  gatewayError ? "border-destructive" : ""
+                }`}
+              />
+            </label>
+            <div className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
+              <span>安装源码镜像</span>
+              <SegmentedControl
+                value={repoMirror}
+                ariaLabel="安装源码镜像"
+                onChange={(next) => setRepoMirror(next as RepoMirror)}
+                options={[
+                  { value: "github", label: REPO_MIRRORS.github.label },
+                  { value: "cnb", label: REPO_MIRRORS.cnb.label },
+                ]}
+              />
+            </div>
+          </div>
           {gatewayError && (
             <p id="cicd-gateway-error" role="alert" className="text-xs text-destructive">
               {gatewayError}。下方片段仍使用占位符 <code className="font-mono">&lt;DOOPS_GATEWAY_URL&gt;</code>。

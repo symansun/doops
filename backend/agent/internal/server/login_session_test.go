@@ -263,6 +263,85 @@ func TestDefaultLoginTokenLifetimes(t *testing.T) {
 	}
 }
 
+func TestAuthLogoutRevokesOnlyPasswordLoginToken(t *testing.T) {
+	store := openTestGatewayStore(t)
+	defer store.Close()
+	user, err := store.CreateUserWithPassword(CreateUserRequest{Name: "logout-user", Password: "Ab123456"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := NewGatewayHub(store, GatewayHubOptions{})
+	mux := http.NewServeMux()
+	hub.RegisterRoutes(mux)
+
+	// 1. Login via password -> token MUST be revoked by POST /v1/auth/logout.
+	loginReq := httptest.NewRequest(http.MethodPost, "/v1/auth/login", strings.NewReader(`{"username":"logout-user","password":"Ab123456","name":"doops-console"}`))
+	loginRec := httptest.NewRecorder()
+	mux.ServeHTTP(loginRec, loginReq)
+	if loginRec.Code != http.StatusOK {
+		t.Fatalf("login status=%d body=%s", loginRec.Code, loginRec.Body.String())
+	}
+	var loginResp gatewayLoginResponse
+	if err := json.Unmarshal(loginRec.Body.Bytes(), &loginResp); err != nil {
+		t.Fatal(err)
+	}
+
+	logoutReq := httptest.NewRequest(http.MethodPost, "/v1/auth/logout", nil)
+	logoutReq.Header.Set("Authorization", "Bearer "+loginResp.Token)
+	logoutRec := httptest.NewRecorder()
+	mux.ServeHTTP(logoutRec, logoutReq)
+	if logoutRec.Code != http.StatusOK {
+		t.Fatalf("logout status=%d body=%s", logoutRec.Code, logoutRec.Body.String())
+	}
+	var logoutResp gatewayLogoutResponse
+	if err := json.Unmarshal(logoutRec.Body.Bytes(), &logoutResp); err != nil {
+		t.Fatal(err)
+	}
+	if !logoutResp.OK || !logoutResp.Revoked || logoutResp.TokenID != loginResp.TokenID {
+		t.Fatalf("unexpected password logout resp: %+v", logoutResp)
+	}
+
+	// Subsequent /v1/auth/me with the revoked password token MUST return 401.
+	meAfterReq := httptest.NewRequest(http.MethodGet, "/v1/auth/me", nil)
+	meAfterReq.Header.Set("Authorization", "Bearer "+loginResp.Token)
+	meAfterRec := httptest.NewRecorder()
+	mux.ServeHTTP(meAfterRec, meAfterReq)
+	if meAfterRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 after logout revocation, got %d body=%s", meAfterRec.Code, meAfterRec.Body.String())
+	}
+
+	// 2. Imported / admin-minted PAT token (IssuedVia == "") MUST NOT be revoked on logout.
+	pat, err := store.CreateToken(CreateTokenRequest{
+		Kind:   TokenKindUser,
+		UserID: user.ID,
+		Name:   "ci-pat",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	patLogoutReq := httptest.NewRequest(http.MethodPost, "/v1/auth/logout", nil)
+	patLogoutReq.Header.Set("Authorization", "Bearer "+pat.Plaintext)
+	patLogoutRec := httptest.NewRecorder()
+	mux.ServeHTTP(patLogoutRec, patLogoutReq)
+	if patLogoutRec.Code != http.StatusOK {
+		t.Fatalf("pat logout status=%d body=%s", patLogoutRec.Code, patLogoutRec.Body.String())
+	}
+	var patLogoutResp gatewayLogoutResponse
+	if err := json.Unmarshal(patLogoutRec.Body.Bytes(), &patLogoutResp); err != nil {
+		t.Fatal(err)
+	}
+	if !patLogoutResp.OK || patLogoutResp.Revoked {
+		t.Fatalf("PAT token must not be revoked on browser logout: %+v", patLogoutResp)
+	}
+	patMeReq := httptest.NewRequest(http.MethodGet, "/v1/auth/me", nil)
+	patMeReq.Header.Set("Authorization", "Bearer "+pat.Plaintext)
+	patMeRec := httptest.NewRecorder()
+	mux.ServeHTTP(patMeRec, patMeReq)
+	if patMeRec.Code != http.StatusOK {
+		t.Fatalf("PAT token must remain valid after logout, got %d body=%s", patMeRec.Code, patMeRec.Body.String())
+	}
+}
+
 // tokenIssuedVia reads the provenance field the login flow writes. It is the
 // assertion helper for the tests above; production never needs to read it back.
 func (s *testMongoStore) tokenIssuedVia(id string) (string, error) {

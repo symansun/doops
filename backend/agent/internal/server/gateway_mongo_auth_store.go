@@ -440,11 +440,12 @@ func (s *MongoGatewayStore) CurrentUserTokenInfo(auth TokenAuth) (TokenInfo, boo
 		return TokenInfo{}, false, err
 	}
 	info := TokenInfo{
-		ID:       tok.ID,
-		Kind:     tok.Kind,
-		UserID:   tok.UserID,
-		UserName: user.Name,
-		Name:     tok.Name,
+		ID:        tok.ID,
+		Kind:      tok.Kind,
+		UserID:    tok.UserID,
+		UserName:  user.Name,
+		Name:      tok.Name,
+		IssuedVia: tok.IssuedVia,
 	}
 	if tok.ExpiresAt != "" {
 		parsed, err := parseTime(tok.ExpiresAt)

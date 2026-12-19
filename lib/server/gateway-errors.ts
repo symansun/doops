@@ -73,6 +73,7 @@ const GATEWAY_PHRASES: Record<string, string> = {
   "missing id": "缺少 ID，请刷新后重试",
   "invalid include": "查询参数无效，请刷新页面后重试",
   "operation canceled": "操作已取消，请刷新后核对状态再重试",
+  "operation_canceled": "上次查询或操作已取消，请刷新后重试",
   // 用户
   "user not found": "用户不存在，请刷新用户列表",
   "name is required": "请填写用户名",

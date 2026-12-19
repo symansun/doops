@@ -551,7 +551,7 @@ function InstancesView({
           getRowId={(r) => `${r.cluster}/${r.instance}`}
           rowClassName={(r) => {
             const rowKey = `${r.cluster}/${r.instance}`
-            return `${historyKeys.has(rowKey) ? "opacity-60" : ""} ${archivedKeys.has(rowKey) ? "bg-muted/40 opacity-60" : ""}`.trim() || undefined
+            return `${historyKeys.has(rowKey) ? "text-muted-foreground" : ""} ${archivedKeys.has(rowKey) ? "bg-muted/40 text-muted-foreground" : ""}`.trim() || undefined
           }}
           empty={
             loading
@@ -668,7 +668,10 @@ function InstancesView({
               id: "last_seen",
               accessorKey: "last_seen",
               header: ({ column }) => <DataTableColumnHeader column={column} title="最后心跳" />,
-              meta: { cellClassName: "text-xs text-muted-foreground whitespace-nowrap" },
+              meta: {
+                headerClassName: "min-w-40",
+                cellClassName: "min-w-40 pr-4 font-mono text-xs text-muted-foreground whitespace-nowrap tabular-nums",
+              },
               cell: ({ row }) => fmtTime(row.original.last_seen),
             },
             {

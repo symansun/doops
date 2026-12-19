@@ -28,6 +28,7 @@ const (
 	ActionAdmin                GatewayAction = "admin"
 	ActionAccount              GatewayAction = "account"
 	ActionAuthLogin            GatewayAction = "auth:login"
+	ActionAuthLogout           GatewayAction = "auth:logout"
 	ActionAuthLoginFailed      GatewayAction = "auth:login_failed"
 	ActionAuthLoginRateLimited GatewayAction = "auth:login_rate_limited"
 	ActionAuthTokenRejected    GatewayAction = "auth:token_rejected"

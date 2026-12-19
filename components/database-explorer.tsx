@@ -8,7 +8,7 @@ import { CATALOG_PAGE_SIZE, databaseListSql, queryDatabase, tableListSql, tableP
 import type { DatabaseCandidate } from "./database-inventory"
 import { DatabaseGovernance } from "./database-governance"
 import { DatabaseRows, DatabaseSql } from "./database-sql"
-import { Button, SegmentedControl, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
+import { Button, EmptyState, SegmentedControl, Select, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui"
 
 type Connection = Pick<CredentialResource, "id" | "name">
 type Statement = Awaited<ReturnType<typeof queryDatabase>>["result"]["statements"][number]
@@ -51,6 +51,9 @@ export function DatabaseExplorer({ session, target, sessionId, asset, busy, onRu
         scope.namespace === asset.namespace && (!scope.database_asset_id || scope.database_asset_id === asset.database_asset_id) &&
         (!scope.database_engine || scope.database_engine === asset.engine)))
       setConnections(eligible)
+      if (eligible.length === 1) {
+        setCredentialId((current) => current || eligible[0].id)
+      }
     }).catch((cause) => { if (!controller.signal.aborted) setCredentialError(String(cause instanceof Error ? cause.message : cause)) })
     return () => controller.abort()
   }, [session, target, asset, supported, credentialRevision])
@@ -118,7 +121,22 @@ export function DatabaseExplorer({ session, target, sessionId, asset, busy, onRu
       </div>
       {!database && <details className="mb-3 text-xs text-muted-foreground"><summary className="cursor-pointer">实例信息</summary><dl className="mt-2 grid gap-1 break-all"><div><dt>资产 ID</dt><dd>{asset.database_asset_id}</dd></div><div><dt>服务地址</dt><dd>{asset.host ? `${asset.host}${asset.port ? `:${asset.port}` : ""}` : "未发现"}</dd></div><div><dt>发现来源</dt><dd>{asset.source}</dd></div></dl></details>}
       {!supported ? <p className="py-4 text-sm">此引擎暂不支持关系数据库目录和 SQL 编辑器。</p> : <>
-        {credentialError ? <div role="alert" className="text-sm text-warning">{credentialError} <Button size="sm" onClick={() => setCredentialRevision((n) => n + 1)}>重新读取凭据</Button></div> : !connections ? <p role="status">正在读取凭据…</p> : connections.length === 0 ? <p role="status" className="py-3 text-sm text-muted-foreground">请先在「凭据」中为当前目标和命名空间绑定数据库凭据。</p> : (
+        {credentialError ? (
+          <StatusBanner tone="warning" role="alert">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>{credentialError}</span>
+              <Button size="sm" variant="outline" onClick={() => setCredentialRevision((n) => n + 1)}>重新读取凭据</Button>
+            </div>
+          </StatusBanner>
+        ) : !connections ? (
+          <p role="status" className="py-3 text-sm text-muted-foreground">正在读取可用数据库凭据…</p>
+        ) : connections.length === 0 ? (
+          <EmptyState
+            role="status"
+            title="暂未绑定可用的数据库凭据"
+            description="请先在左侧「凭据」中为当前目标和命名空间创建并绑定用途为数据库的凭据。"
+          />
+        ) : (
           <label className="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">数据库凭据
             <Select scale="sm" value={credentialId} disabled={busy} onChange={(event) => { setCredentialId(event.target.value); navigate({ database }) }}>
               <option value="">选择此实例的连接凭据</option>{connections.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}

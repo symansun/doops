@@ -212,8 +212,11 @@ malformed identity endpoint is an explicit error and does not create a cookie.
 Token login therefore displays the real username and restores only that user's
 target/session selection. The token page marks the current login token; revoking
 it removes access for the console, CLI and any other clients using that same
-token. Disconnect only clears the browser cookie;
-revocation remains a separate explicit action. Password-login tokens are renewed
+token. Logging out via `DELETE /api/session` calls Gateway `POST /v1/auth/logout`
+before evicting pooled WebSocket connections and clearing the browser cookie:
+Gateway revokes password-login session tokens on the server while keeping
+imported administrator-issued API/PAT tokens intact (explicit revocation for
+service tokens remains on the token management page). Password-login tokens are renewed
 by the Gateway on authenticated use, and the console cookie is refreshed when
 `GET /api/session` succeeds; administrator-issued service tokens are not renewed.
 

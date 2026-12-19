@@ -23,8 +23,14 @@ export function ConnectScreen({
   const [token, setToken] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(initialError)
+  const [gatewayPlaceholder, setGatewayPlaceholder] = useState("https://gateway.example.com")
   useEffect(() => { setGateway(defaultGateway) }, [defaultGateway])
   useEffect(() => { if (initialError) setError(initialError) }, [initialError])
+  useEffect(() => {
+    if (typeof window !== "undefined" && window.location?.origin?.startsWith("http")) {
+      setGatewayPlaceholder(window.location.origin)
+    }
+  }, [])
 
   async function connect() {
     setError("")
@@ -73,76 +79,82 @@ export function ConnectScreen({
         </div>
 
         <Card className="card-surface p-6 sm:p-7">
-          <Label htmlFor="login-gateway" className="mb-1.5 block">
-            服务地址
-          </Label>
-          <Input
-            id="login-gateway"
-            aria-label="服务地址"
-            value={gateway}
-            onChange={(e) => setGateway(e.target.value)}
-            placeholder="https://doops.l8ai.cn"
-            className="mb-4 w-full font-mono"
-          />
-
-          <SegmentedControl
-            value={mode}
-            onChange={setMode}
-            className="mb-4"
-            ariaLabel="登录方式"
-            options={[
-              { value: "password", label: "账号密码" },
-              { value: "token", label: "使用访问令牌" },
-            ]}
-          />
-
-          {mode === "password" ? (
-            <div className="flex flex-col gap-3">
-              <Input
-                aria-label="用户名"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="用户名"
-                autoComplete="username"
-                className="w-full"
-              />
-              <Input
-                aria-label="密码"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && connect()}
-                type="password"
-                placeholder="密码"
-                autoComplete="current-password"
-                className="w-full"
-              />
-            </div>
-          ) : (
-            <Textarea
-              aria-label="用户 Token"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder="粘贴访问令牌"
-              rows={3}
-              className="min-h-24 w-full resize-none font-mono"
-            />
-          )}
-
-          {error && (
-            <StatusBanner tone="error" className="mt-3">
-              {error}
-            </StatusBanner>
-          )}
-
-          <Button
-            onClick={connect}
-            disabled={busy}
-            variant="primary"
-            className="mt-4 w-full"
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              void connect()
+            }}
           >
-            <PlugIcon width={16} height={16} />
-            {busy ? "登录中…" : "登录"}
-          </Button>
+            <Label htmlFor="login-gateway" className="mb-1.5 block">
+              服务地址
+            </Label>
+            <Input
+              id="login-gateway"
+              aria-label="服务地址"
+              value={gateway}
+              onChange={(e) => setGateway(e.target.value)}
+              placeholder={gatewayPlaceholder}
+              className="mb-4 w-full font-mono"
+            />
+
+            <SegmentedControl
+              value={mode}
+              onChange={setMode}
+              className="mb-4"
+              ariaLabel="登录方式"
+              options={[
+                { value: "password", label: "账号密码" },
+                { value: "token", label: "使用访问令牌" },
+              ]}
+            />
+
+            {mode === "password" ? (
+              <div className="flex flex-col gap-3">
+                <Input
+                  aria-label="用户名"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="用户名"
+                  autoComplete="username"
+                  className="w-full"
+                />
+                <Input
+                  aria-label="密码"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  type="password"
+                  placeholder="密码"
+                  autoComplete="current-password"
+                  className="w-full"
+                />
+              </div>
+            ) : (
+              <Textarea
+                aria-label="用户 Token"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                placeholder="粘贴访问令牌"
+                rows={3}
+                className="min-h-24 w-full resize-none font-mono"
+              />
+            )}
+
+            {error && (
+              <StatusBanner tone="error" className="mt-3">
+                {error}
+              </StatusBanner>
+            )}
+
+            <Button
+              type="submit"
+              disabled={busy}
+              variant="primary"
+              className="mt-4 w-full"
+            >
+              <PlugIcon width={16} height={16} />
+              {busy ? "登录中…" : "登录"}
+            </Button>
+          </form>
         </Card>
 
         <p className="mt-4 text-center text-xs">

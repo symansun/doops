@@ -70,6 +70,20 @@ function buildSlug(seed: string): string {
   return cleaned || "incident"
 }
 
+function truncateTitle(raw: string, maxLen: number): string {
+  const clean = raw.replace(/^\[引用资产:[^\]]*\]\s*/, "").trim()
+  if (clean.length <= maxLen) return clean
+  let cut = maxLen
+  // Avoid splitting an ASCII word/identifier (e.g. kube-system -> kube-sy)
+  if (/[A-Za-z0-9_-]/.test(clean[cut - 1] ?? "") && /[A-Za-z0-9_-]/.test(clean[cut] ?? "")) {
+    const boundary = clean.slice(0, cut).search(/[\s,，。；;、：:（）()【】[\]/|][^\s,，。；;、：:（）()【】[\]/|]*$/)
+    if (boundary >= Math.floor(maxLen * 0.45)) {
+      cut = boundary
+    }
+  }
+  return `${clean.slice(0, cut).trimEnd()}…`
+}
+
 export function buildIncidentPostmortemDraft(params: {
   cluster: string
   instance: string
@@ -97,7 +111,7 @@ export function buildIncidentPostmortemDraft(params: {
   }
 
   const firstQuestion = userMessages[0] || `${params.cluster}/${params.instance} 运维排查`
-  const titleLine = firstQuestion.split(/\r?\n/)[0].slice(0, 48)
+  const titleLine = truncateTitle(firstQuestion.split(/\r?\n/)[0].trim(), 48)
   const slug = buildSlug(`${params.cluster}-${params.instance}-${params.sessionId.slice(-6)}`)
   const name = `postmortems/${ymd}-${slug}.md`
 

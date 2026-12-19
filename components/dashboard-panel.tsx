@@ -381,7 +381,7 @@ export function DashboardPanel({
   const primaryOnlineTarget = targets[0] ?? null
 
   return (
-    <main aria-label="控制台首页" className="min-h-0 flex-1 overflow-auto">
+    <section aria-label="控制台首页" className="min-h-0 flex-1 overflow-auto">
       <div className="px-4 py-4">
         <header className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
@@ -443,10 +443,16 @@ export function DashboardPanel({
         {targets.length > 0 && <Grid className="mb-4" cols={2} lgCols={4} gap={3}>
           <KpiCard
             label="在线 Agent"
-            value={managed ? `${metrics.agentConnections}/${managed.active}` : metrics.agentConnections}
+            value={managed ? `${metrics.agentConnections}/${Math.max(managed.active, metrics.agentConnections)}` : metrics.agentConnections}
             icon={PlugIcon}
             tone={metrics.agentConnections > 0 ? "primary" : "muted"}
-            hint={managedError ? "实例状态暂不可用" : modeBreakdown.label}
+            hint={
+              managedError
+                ? "实例状态暂不可用"
+                : managed && managed.history > 0
+                  ? `${modeBreakdown.label} · 另 ${managed.history} 历史离线`
+                  : modeBreakdown.label
+            }
             onClick={
               onOpenDestination && inspectionEnabled
                 ? () =>
@@ -631,7 +637,7 @@ export function DashboardPanel({
           </Stack>
         </div>}
       </div>
-    </main>
+    </section>
   )
 }
 
@@ -1579,7 +1585,10 @@ function NodeWorkbenchSection({
                                   {machine.instance}
                                 </span>
                               )}
-                              <Badge variant="outline">{isK8s ? "K8s" : targetModeLabel(machine.mode)}</Badge>
+                              <Badge variant="outline">{targetModeLabel(machine.mode) || (isK8s ? "K8s" : "常规主机")}</Badge>
+                              {isK8s && !["kubernetes", "k8s"].includes((machine.mode || "").trim().toLowerCase()) && (
+                                <Badge variant="default" title="此节点已配置 Kubernetes 纳管权限">可管 K8s</Badge>
+                              )}
                               {tags.map((tag) => (
                                 <Badge key={tag} variant="primary" className="hidden sm:inline-flex" title={tag}>
                                   {formatTagChipLabel(tag)}

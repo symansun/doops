@@ -157,7 +157,7 @@ function FleetTrendChart({ data }: { data: MonitorOverviewData }) {
       </div>
       {!hasAny ? (
         <div className="flex h-40 items-center justify-center rounded-md bg-muted/25 text-xs text-muted-foreground">
-          所选时间窗内暂无时序样本。点击上方「采集全部资源」或配置定时任务后即可生成趋势曲线。
+          所选时间窗内暂无时序样本。点击上方「采集全部资源」或在「自动化 → 计划任务」中启用主机巡检后即可生成趋势曲线。
         </div>
       ) : (
         <svg viewBox={`0 0 ${width} ${height}`} className="h-44 w-full overflow-visible rounded-md bg-muted/25 p-2">

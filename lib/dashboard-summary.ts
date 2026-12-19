@@ -187,8 +187,9 @@ export function isFailedAuditEvent(event: AuditEvent): boolean {
 }
 
 /**
- * Classifies online targets by runtime mode so KPI #1 reports runtime distribution
- * ("K8s 4 · Linux 5 · Docker 2") without conflating Agent grouping with K8s clusters.
+ * Classifies online targets by deployment runtime mode so KPI #1 matches
+ * Platform Admin ("K8s 4 · Linux 5 · Docker 2") even when a Docker/Linux Agent
+ * also holds kubeconfig access (`kubernetes_available: true`).
  */
 export function buildTargetModeBreakdown(targets: Target[]): TargetModeBreakdown {
   let k8s = 0
@@ -196,14 +197,18 @@ export function buildTargetModeBreakdown(targets: Target[]): TargetModeBreakdown
   let docker = 0
   let other = 0
   for (const t of targets) {
-    if (isTargetKubernetes(t)) {
-      k8s++
-      continue
-    }
     const mode = (t.mode || "").trim().toLowerCase()
-    if (mode === "docker" || mode.includes("container")) docker++
-    else if (mode === "linux" || mode === "host" || mode === "standalone" || mode === "vm" || mode === "ssh") linux++
-    else other++
+    if (mode === "kubernetes" || mode === "k8s" || mode.includes("kube")) {
+      k8s++
+    } else if (mode === "docker" || mode.includes("container")) {
+      docker++
+    } else if (mode === "linux" || mode === "host" || mode === "standalone" || mode === "vm" || mode === "ssh") {
+      linux++
+    } else if (isTargetKubernetes(t)) {
+      k8s++
+    } else {
+      other++
+    }
   }
   const parts: string[] = []
   if (k8s > 0) parts.push(`K8s ${k8s}`)

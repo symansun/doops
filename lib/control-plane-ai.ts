@@ -111,12 +111,12 @@ export function defaultDisposalPromptForFinding(finding?: ControlPlaneFindingCon
   if (!finding) return ""
   const url = finding.extracted_urls?.[0] ?? extractFindingUrls(finding.check_name, finding.detail)[0]
   if (url) {
-    return `这个站点不要了，删除 ${url} 这个资产`
+    return `请分析告警关联的站点 ${url} 在台账与监控规则中的配置，给出调整阈值、暂停探活或下线清理方案`
   }
   if (finding.check_name) {
-    return `处理告警「${finding.check_name}」，这个资产不要了请帮我清理`
+    return `请分析告警「${finding.check_name}」关联的台账与监控规则，给出调整或处置方案`
   }
-  return "这个资产不要了，请帮我生成清理方案"
+  return ""
 }
 
 export function controlPlaneRiskLabel(risk: ControlPlaneAIPlan["risk"]): {
@@ -154,11 +154,11 @@ export function formatControlPlanePlanReply(result: ControlPlaneAIPlanResponse):
   if (!result.plans || result.plans.length === 0) {
     return (
       result.explanation ||
-      "未在当前账号可见的控制面资产台账中匹配到可执行变更；如需在目标节点上执行命令，可在右侧「AI 处置 DoOps 资产」抽屉中点击「改为交给节点 Agent 执行」。"
+      "未在当前账号可见的控制面资产台账中匹配到可执行变更；如需在目标节点上执行命令，可在右侧「控制面 AI 助手」抽屉中点击「改为交给节点 Agent 执行」。"
     )
   }
   const lines: string[] = [
-    `已根据 DoOps 控制面资产台账生成 **${result.plans.length}** 项受控变更计划，并已在右侧「**AI 处置 DoOps 资产**」抽屉中展开，请核对影响面后点击「**确认执行**」：`,
+    `已根据 DoOps 控制面资产台账生成 **${result.plans.length}** 项受控变更计划，并已在右侧「**控制面 AI 助手**」抽屉中展开，请核对影响面后点击「**确认执行**」：`,
     "",
   ]
   result.plans.forEach((plan, index) => {

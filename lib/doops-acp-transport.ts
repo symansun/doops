@@ -561,6 +561,7 @@ export function createDoopsAcpTransport(options: {
   }
 
   function createTurnEventPipeline(
+    commandId: string,
     isExtension: boolean,
     emit: (event: AgentStreamEvent) => void,
     opts?: {
@@ -577,6 +578,24 @@ export function createDoopsAcpTransport(options: {
       namespace: "doagent",
       rejectReplay: true,
     })
+    const scopeTurnEventId = (event: AgentStreamEvent): AgentStreamEvent => {
+      if (
+        (event.type === "text-start" ||
+          event.type === "text-delta" ||
+          event.type === "text-end" ||
+          event.type === "reasoning-start" ||
+          event.type === "reasoning-delta" ||
+          event.type === "reasoning-end" ||
+          event.type === "plan-update") &&
+        "id" in event &&
+        typeof event.id === "string" &&
+        event.id.length > 0 &&
+        !event.id.startsWith(`${commandId}:`)
+      ) {
+        return { ...event, id: `${commandId}:${event.id}` }
+      }
+      return event
+    }
     let projectionError: string | undefined
     let assistantTextReceived = false
     let lastSeq = 0
@@ -626,7 +645,7 @@ export function createDoopsAcpTransport(options: {
           if (event.type === "text-delta" && event.delta.trim().length > 0) {
             assistantTextReceived = true
           }
-          emit(event)
+          emit(scopeTurnEventId(event))
         }
       } catch (cause) {
         projectionError = cause instanceof Error ? cause.message : "ACP 事件无效"
@@ -828,7 +847,7 @@ export function createDoopsAcpTransport(options: {
     let thrownError: string | undefined
     let lastDisconnectError: string | undefined
 
-    const pipeline = createTurnEventPipeline(params.isExtension, params.emit, {
+    const pipeline = createTurnEventPipeline(params.commandId, params.isExtension, params.emit, {
       onTurnAttached: (meta) => {
         confirmedStarted = true
         if (typeof meta.turn_id === "string" && meta.turn_id) {
@@ -1156,18 +1175,22 @@ export function createDoopsAcpTransport(options: {
       if (refs.length > MAX_PENDING_ATTACHMENTS) {
         throw new Error("一次最多上传 4 个附件")
       }
-      const attachments: Array<{ filename: string; media_type: string; content_base64: string }> = []
+      const attachments: Array<{ filename: string; media_type: string; base64_data: string }> = []
+      const consumedAttachmentIds: string[] = []
       for (const ref of refs) {
         const staged = stagedAttachments.get(ref.id)
         if (!staged) {
           throw new Error("附件不存在或已过期，请重新上传")
         }
-        stagedAttachments.delete(ref.id)
+        consumedAttachmentIds.push(ref.id)
         attachments.push({
           filename: staged.filename,
           media_type: staged.mediaType,
-          content_base64: staged.base64,
+          base64_data: staged.base64,
         })
+      }
+      for (const id of consumedAttachmentIds) {
+        stagedAttachments.delete(id)
       }
       const instruction = params.input.promptContext
         ? `${params.input.promptContext}\n\n${text}`.trim()

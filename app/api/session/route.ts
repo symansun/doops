@@ -6,6 +6,7 @@ import {
   setGatewaySession,
 } from "@/lib/gateway-policy"
 import { readGatewayIdentity } from "@/lib/server/gateway-identity"
+import { forwardClientHeaders } from "@/lib/server/console-forward"
 import { defaultGatewayWsPool } from "@/lib/server/gateway-ws-pool"
 import { rejectCrossOriginMutation } from "@/lib/server/same-origin"
 
@@ -81,12 +82,26 @@ export async function DELETE(req: Request) {
   if (rejected) return rejected
   const stored = readGatewaySession(req)
   if (stored) {
+    let gateway = stored.gateway
     try {
-      const gateway = allowedGatewayBase(stored.gateway)
-      defaultGatewayWsPool.evictBySession(gateway, stored.token)
+      gateway = allowedGatewayBase(stored.gateway)
+      // Best-effort server-side revocation for password-login session tokens.
+      // Gateway only revokes tokens issued via password login and leaves imported PATs untouched.
+      const logoutHeaders = new Headers({
+        ...forwardClientHeaders(req),
+        Authorization: `Bearer ${stored.token}`,
+      })
+      await fetch(new URL("/v1/auth/logout", gateway).href, {
+        method: "POST",
+        headers: logoutHeaders,
+        cache: "no-store",
+        redirect: "manual",
+        signal: AbortSignal.timeout(5000),
+      }).catch(() => undefined)
     } catch {
-      defaultGatewayWsPool.evictBySession(stored.gateway, stored.token)
+      // Cookie clearing and WS eviction always proceed even if Gateway is unreachable.
     }
+    defaultGatewayWsPool.evictBySession(gateway, stored.token)
   }
   const headers = new Headers({
     "Content-Type": "application/json",

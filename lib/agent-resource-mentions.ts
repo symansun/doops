@@ -856,12 +856,24 @@ export function planAgentIntentDispatch(input: {
   const selectedKinds = new Set(matchedResources.map((m) => m.option.resourceKind))
 
   // 4. Recommend enabled skills dynamically by skill metadata (zero hardcoded builtin slugs).
+  // Never auto-select mutating / remediation / cleanup skills unless the user intent
+  // explicitly asks for remediation or cleanup actions.
+  const HIGH_RISK_REMEDIATION_SKILL_RE = /remediat|应急止血|止血|清理|查杀|清除|挖矿|入侵处置|封禁|强制下线|销毁|删除/i
+  const EXPLICIT_REMEDIATION_INTENT_RE = /清理|止血|查杀|清除|挖矿|应急处置|封禁|修复|回滚|重启|下线/i
+  const MAIL_DNS_GOVERNANCE_SKILL_RE = /邮件|mail|smtp|imap|dmarc|dkim|dns/i
+  const EXPLICIT_MAIL_DNS_INTENT_RE = /邮件|邮箱|mail|smtp|imap|dmarc|dkim|dns|域名解析/i
+  const allowRemediationSkill = EXPLICIT_REMEDIATION_INTENT_RE.test(intent)
+  const allowMailDnsSkill = EXPLICIT_MAIL_DNS_INTENT_RE.test(intent)
+
   const allEnabledSkills = Array.from(skillsBySlug.values())
   const recommendedSkills: RecommendedSkillPlan[] = []
   const addMatchingSkills = (matcher: RegExp, reason: string, exclude?: RegExp) => {
     for (const skill of allEnabledSkills) {
       const slug = skill.skillSlug
       if (!slug || recommendedSkills.some((s) => s.slug === slug)) continue
+      if (!allowRemediationSkill && HIGH_RISK_REMEDIATION_SKILL_RE.test(`${slug} ${skill.name} ${skill.searchText}`)) {
+        continue
+      }
       if (exclude && exclude.test(skill.searchText)) continue
       if (matcher.test(skill.searchText)) {
         recommendedSkills.push({ slug, name: skill.name, reason })
@@ -876,10 +888,14 @@ export function planAgentIntentDispatch(input: {
     }
   }
   if (selectedKinds.has("cluster") || matchedKinds.has("cluster")) {
-    addMatchingSkills(/k8s|kubernetes|集群|pod/i, "匹配 Kubernetes 集群与工作负载巡检")
+    addMatchingSkills(
+      /k8s|kubernetes|集群|pod/i,
+      "匹配 Kubernetes 集群与工作负载巡检",
+      allowMailDnsSkill ? undefined : MAIL_DNS_GOVERNANCE_SKILL_RE,
+    )
   }
   if (selectedKinds.has("database") || matchedKinds.has("database")) {
-    addMatchingSkills(/database|数据库|mysql|postgres|sql/i, "匹配数据库连通性与运行状态巡检")
+    addMatchingSkills(/database|数据库|mysql|postgres|mongodb|redis|sql|dosql/i, "匹配数据库连通性与运行状态巡检")
   }
   if (selectedKinds.has("machine") || matchedKinds.has("machine")) {
     addMatchingSkills(/主机|宿主机|host/i, "匹配宿主机资源水位与基础体检", /security|vuln|安全|漏洞/i)

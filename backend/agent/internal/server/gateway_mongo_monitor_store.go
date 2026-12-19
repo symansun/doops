@@ -1307,60 +1307,111 @@ func (s *MongoGatewayStore) GetMonitorRunDetail(ctx context.Context, auth TokenA
 	return run, items, nil
 }
 
+func ensureMongoRunItemArtifactIndexes(ctx context.Context, s *MongoGatewayStore) error {
+	if s == nil || s.database == nil {
+		return nil
+	}
+	return createMongoIndexes(ctx, s.Collection("run_item_artifacts"), "run_item_artifacts", []mongo.IndexModel{
+		{
+			Keys: bson.D{
+				{Key: "kind", Value: 1},
+				{Key: "run_id", Value: 1},
+				{Key: "item_id", Value: 1},
+				{Key: "field", Value: 1},
+				{Key: "part", Value: 1},
+			},
+			Options: options.Index().SetName("run_item_artifacts_lookup"),
+		},
+	})
+}
+
+const monitorRunDiffCandidateLimit int64 = 12
+
 // attachMongoMonitorRunItemDiffs populates item.Diff by comparing each item
 // against the previous terminal run of the same (cluster, instance, strategy)
 // series in (run.started_at_ms DESC, item.id DESC) order.
+//
+// Uses bounded indexed lookups with lightweight projections and batches both
+// monitor_run metadata queries and artifact chunk reassembly to keep
+// GetMonitorRunDetail fast across large fleets.
 func attachMongoMonitorRunItemDiffs(ctx context.Context, s *MongoGatewayStore, run monitorRunRecord, items []monitorRunItemRecord) {
 	if s == nil || s.database == nil || run.StartedAtMs <= 0 || len(items) == 0 {
 		return
 	}
-	for i := range items {
-		items[i].Diff = buildMongoMonitorRunItemDiff(ctx, s, run, items[i])
-	}
-}
-
-func buildMongoMonitorRunItemDiff(ctx context.Context, s *MongoGatewayStore, run monitorRunRecord, item monitorRunItemRecord) *monitorRunDiff {
-	if run.StartedAtMs <= 0 || item.Evidence["repository_version"] != nil {
-		return nil
-	}
 	runsCol := s.Collection("runs")
-	itemCursor, err := runsCol.Find(
-		ctx,
-		bson.D{
-			{Key: "kind", Value: "monitor_run_item"},
-			{Key: "item.cluster", Value: item.Cluster},
-			{Key: "item.instance", Value: item.Instance},
-			{Key: "item.strategy", Value: item.Strategy},
-			{Key: "item.run_id", Value: bson.D{{Key: "$ne", Value: run.ID}}},
-		},
-		options.Find().SetSort(bson.D{{Key: "item.id", Value: -1}}),
-	)
-	if err != nil {
-		return nil
+	itemProj := bson.D{
+		{Key: "item.id", Value: 1},
+		{Key: "item.run_id", Value: 1},
+		{Key: "item.cluster", Value: 1},
+		{Key: "item.instance", Value: 1},
+		{Key: "item.strategy", Value: 1},
+		{Key: "item.asset_id", Value: 1},
+		{Key: "item.status", Value: 1},
+		{Key: "item.artifact_json", Value: 1},
+		{Key: "item.checks", Value: 1},
 	}
-	candidates := make([]monitorRunItemRecord, 0)
+
+	// Step 1: fetch top bounded candidates per unique (cluster, instance, strategy) series.
+	type seriesKey struct{ cluster, instance, strategy string }
+	seriesCandidates := make(map[seriesKey][]monitorRunItemRecord, len(items))
 	runIDSet := make(map[string]struct{})
-	runIDs := make(bson.A, 0)
-	for itemCursor.Next(ctx) {
-		var doc mongoRunsAggregateDoc
-		if err := itemCursor.Decode(&doc); err != nil {
-			_ = itemCursor.Close(ctx)
-			return nil
+	runIDs := make(bson.A, 0, len(items))
+
+	for i := range items {
+		if items[i].Evidence["repository_version"] != nil {
+			continue
 		}
-		rec := monitorRunItemFromMongo(doc.Item)
-		candidates = append(candidates, rec)
-		if rec.RunID != "" {
-			if _, seen := runIDSet[rec.RunID]; !seen {
-				runIDSet[rec.RunID] = struct{}{}
-				runIDs = append(runIDs, rec.RunID)
+		sk := seriesKey{items[i].Cluster, items[i].Instance, items[i].Strategy}
+		if _, loaded := seriesCandidates[sk]; loaded {
+			continue
+		}
+		itemCursor, err := runsCol.Find(
+			ctx,
+			bson.D{
+				{Key: "kind", Value: "monitor_run_item"},
+				{Key: "item.cluster", Value: sk.cluster},
+				{Key: "item.instance", Value: sk.instance},
+				{Key: "item.strategy", Value: sk.strategy},
+				{Key: "item.run_id", Value: bson.D{{Key: "$ne", Value: run.ID}}},
+			},
+			options.Find().
+				SetSort(bson.D{{Key: "item.id", Value: -1}}).
+				SetLimit(monitorRunDiffCandidateLimit).
+				SetProjection(itemProj),
+		)
+		if err != nil {
+			seriesCandidates[sk] = nil
+			continue
+		}
+		cands := make([]monitorRunItemRecord, 0, 4)
+		for itemCursor.Next(ctx) {
+			var doc mongoRunsAggregateDoc
+			if err := itemCursor.Decode(&doc); err != nil {
+				break
+			}
+			rec := monitorRunItemFromMongo(doc.Item)
+			cands = append(cands, rec)
+			if rec.RunID != "" {
+				if _, seen := runIDSet[rec.RunID]; !seen {
+					runIDSet[rec.RunID] = struct{}{}
+					runIDs = append(runIDs, rec.RunID)
+				}
 			}
 		}
-	}
-	_ = itemCursor.Close(ctx)
-	if len(runIDs) == 0 {
-		return nil
+		_ = itemCursor.Close(ctx)
+		seriesCandidates[sk] = cands
 	}
 
+	if len(runIDs) == 0 {
+		return
+	}
+
+	// Step 2: batch-fetch terminal prior monitor_run metadata in ONE query.
+	runProj := bson.D{
+		{Key: "run.id", Value: 1},
+		{Key: "run.started_at_ms", Value: 1},
+		{Key: "run.status", Value: 1},
+	}
 	runCursor, err := runsCol.Find(
 		ctx,
 		bson.D{
@@ -1369,69 +1420,102 @@ func buildMongoMonitorRunItemDiff(ctx context.Context, s *MongoGatewayStore, run
 			{Key: "run.status", Value: bson.D{{Key: "$nin", Value: bson.A{"", "running"}}}},
 			{Key: "run.started_at_ms", Value: bson.D{{Key: "$lt", Value: run.StartedAtMs}}},
 		},
-		options.Find().SetSort(bson.D{{Key: "run.started_at_ms", Value: -1}}),
+		options.Find().SetProjection(runProj),
 	)
 	if err != nil {
-		return nil
+		return
 	}
-	var topStart int64
-	topRuns := make(map[string]monitorRunRecord)
+	priorRuns := make(map[string]monitorRunRecord, len(runIDs))
 	for runCursor.Next(ctx) {
 		var doc mongoRunsAggregateDoc
 		if err := runCursor.Decode(&doc); err != nil {
-			_ = runCursor.Close(ctx)
-			return nil
-		}
-		if len(topRuns) == 0 {
-			topStart = doc.Run.StartedAtMs
-		} else if doc.Run.StartedAtMs < topStart {
 			break
 		}
-		topRuns[doc.Run.ID] = doc.Run
+		if doc.Run.ID != "" {
+			priorRuns[doc.Run.ID] = doc.Run
+		}
 	}
 	_ = runCursor.Close(ctx)
-	if len(topRuns) == 0 {
-		return nil
+	if len(priorRuns) == 0 {
+		return
 	}
 
-	var (
-		prevItem monitorRunItemRecord
-		prevRun  monitorRunRecord
-		found    bool
-	)
-	// candidates are already sorted by item.id DESC.
-	for _, cand := range candidates {
-		if r, ok := topRuns[cand.RunID]; ok {
-			prevItem = cand
-			prevRun = r
-			found = true
-			break
+	// Step 3: pick the winning prior item per item and batch-fetch any sharded artifacts.
+	type winner struct {
+		itemIndex int
+		prevItem  monitorRunItemRecord
+		prevRun   monitorRunRecord
+	}
+	winners := make([]winner, 0, len(items))
+	shardsByRun := make(map[string][]monitorRunItemRecord)
+
+	for i := range items {
+		if items[i].Evidence["repository_version"] != nil {
+			continue
+		}
+		sk := seriesKey{items[i].Cluster, items[i].Instance, items[i].Strategy}
+		cands := seriesCandidates[sk]
+		var (
+			bestItem monitorRunItemRecord
+			bestRun  monitorRunRecord
+			found    bool
+		)
+		// cands are sorted by item.id DESC. Prefer highest prevRun.StartedAtMs, breaking ties by highest item.id.
+		for _, cand := range cands {
+			pr, ok := priorRuns[cand.RunID]
+			if !ok {
+				continue
+			}
+			if !found || pr.StartedAtMs > bestRun.StartedAtMs || (pr.StartedAtMs == bestRun.StartedAtMs && cand.ID > bestItem.ID) {
+				bestItem = cand
+				bestRun = pr
+				found = true
+			}
+		}
+		if !found {
+			continue
+		}
+		winners = append(winners, winner{itemIndex: i, prevItem: bestItem, prevRun: bestRun})
+		if len(bestItem.ArtifactJSON) == 0 {
+			shardsByRun[bestItem.RunID] = append(shardsByRun[bestItem.RunID], bestItem)
 		}
 	}
-	if !found {
-		return nil
+
+	if len(shardsByRun) > 0 {
+		if err := attachMongoArtifactChunks(ctx, s, shardsByRun); err == nil {
+			rehydrated := make(map[int64]monitorRunItemRecord)
+			for _, list := range shardsByRun {
+				for _, rec := range list {
+					rehydrated[rec.ID] = rec
+				}
+			}
+			for wi := range winners {
+				if rec, ok := rehydrated[winners[wi].prevItem.ID]; ok {
+					winners[wi].prevItem = rec
+				}
+			}
+		}
 	}
 
-	byRun := map[string][]monitorRunItemRecord{prevItem.RunID: {prevItem}}
-	if err := attachMongoArtifactChunks(ctx, s, byRun); err == nil && len(byRun[prevItem.RunID]) == 1 {
-		prevItem = byRun[prevItem.RunID][0]
+	// Step 4: compute metric & check diffs.
+	for _, w := range winners {
+		curr := items[w.itemIndex]
+		diff := &monitorRunDiff{
+			PreviousRunID:  w.prevRun.ID,
+			PreviousAtMs:   w.prevRun.StartedAtMs,
+			PreviousStatus: w.prevRun.Status,
+			StatusChanged:  run.Status != "" && w.prevRun.Status != run.Status,
+			MetricDeltas:   []monitorMetricDelta{},
+			AddedChecks:    []api.MonitorInspectCheck{},
+			ResolvedChecks: []api.MonitorInspectCheck{},
+			ChangedChecks:  []monitorRunCheckChange{},
+		}
+		prevPoints, _ := extractMonitorArtifactMetrics(w.prevItem.ArtifactJSON, w.prevRun.Status)
+		currPoints, _ := extractMonitorArtifactMetrics(curr.ArtifactJSON, curr.Status)
+		diff.MetricDeltas = buildMonitorMetricDeltas(prevPoints, currPoints)
+		diff.AddedChecks, diff.ResolvedChecks, diff.ChangedChecks = buildMonitorCheckDiff(w.prevItem.Checks, curr.Checks)
+		items[w.itemIndex].Diff = diff
 	}
-
-	diff := &monitorRunDiff{
-		PreviousRunID:  prevRun.ID,
-		PreviousAtMs:   prevRun.StartedAtMs,
-		PreviousStatus: prevRun.Status,
-		StatusChanged:  run.Status != "" && prevRun.Status != run.Status,
-		MetricDeltas:   []monitorMetricDelta{},
-		AddedChecks:    []api.MonitorInspectCheck{},
-		ResolvedChecks: []api.MonitorInspectCheck{},
-		ChangedChecks:  []monitorRunCheckChange{},
-	}
-	prevPoints, _ := extractMonitorArtifactMetrics(prevItem.ArtifactJSON, prevRun.Status)
-	currPoints, _ := extractMonitorArtifactMetrics(item.ArtifactJSON, item.Status)
-	diff.MetricDeltas = buildMonitorMetricDeltas(prevPoints, currPoints)
-	diff.AddedChecks, diff.ResolvedChecks, diff.ChangedChecks = buildMonitorCheckDiff(prevItem.Checks, item.Checks)
-	return diff
 }
 
 // ListInspectionMetricSeries returns time-series points grouped by metric_key

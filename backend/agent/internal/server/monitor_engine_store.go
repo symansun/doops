@@ -303,10 +303,10 @@ func (h *GatewayHub) BuildMonitorOverview(ctx context.Context, auth TokenAuth, r
 			summary.HealthyAssets++
 		}
 		// Avoid double-counting container/k8s totals on top of host totals in fleet capacity KPIs,
-		// while still aggregating peak/avg across all host/k8s assets (including Skill-First bridged snapshots).
+		// while still aggregating peak/avg across all host/k8s assets (including Skill-First and SSH snapshots).
 		isHostSkill := r.AssetKind == "skill" && (r.Strategy == "skill:inspect-host" || r.AssetID == "inspect-host")
 		isK8sSkill := r.AssetKind == "skill" && (r.Strategy == "skill:inspect-k8s-cluster" || r.AssetID == "inspect-k8s-cluster")
-		if r.AssetKind == "vm" || r.AssetKind == "physical" || r.AssetKind == "k8s" || isHostSkill || isK8sSkill {
+		if isMonitorFleetHostOrClusterSnapshot(r) {
 			if r.CPUPercent != nil {
 				v := *r.CPUPercent
 				cpuPctSum += v
@@ -530,6 +530,36 @@ func monitorSnapshotOnline(snap monitorResourceSnapshot, relayOnline bool) bool 
 
 func isMonitorHostSkillSnapshot(r monitorResourceSnapshot) bool {
 	return r.AssetKind == "skill" && (r.Strategy == "skill:inspect-host" || r.AssetID == "inspect-host")
+}
+
+// isMonitorFleetHostOrClusterSnapshot returns true for host/cluster resource
+// snapshots (including SSH remote machines and Skill-First host/cluster skills)
+// that belong in fleet utilization averages and trend curves.
+func isMonitorFleetHostOrClusterSnapshot(r monitorResourceSnapshot) bool {
+	kind := strings.ToLower(strings.TrimSpace(r.AssetKind))
+	switch kind {
+	case "vm", "physical", "k8s", "host", "machine", "server":
+		return true
+	case "container", "docker", "pod", "website", "app", "database", "service":
+		return false
+	}
+	if isRemoteMachineSnapshot(r) {
+		return true
+	}
+	if kind == "skill" {
+		if r.Strategy == "skill:inspect-host" || r.AssetID == "inspect-host" ||
+			r.Strategy == "skill:inspect-k8s-cluster" || r.AssetID == "inspect-k8s-cluster" {
+			return true
+		}
+		strategy := strings.ToLower(strings.TrimSpace(r.Strategy))
+		assetID := strings.ToLower(strings.TrimSpace(r.AssetID))
+		if strings.Contains(strategy, "container") || strings.Contains(strategy, "app-web") ||
+			strings.Contains(assetID, "container") || strings.Contains(assetID, "app-web") {
+			return false
+		}
+		return r.CPUPercent != nil || r.MemoryPercent != nil || r.DiskPercent != nil
+	}
+	return false
 }
 
 func monitorDetailString(details map[string]any, key string) string {

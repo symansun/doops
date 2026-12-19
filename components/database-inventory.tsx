@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react"
 import { callTool, extractText, type Session, type Target } from "@/lib/client"
 import { useLoader } from "@/lib/use-loader"
 import { TOOLS } from "@/lib/gateway"
-import { Button, DataTable, DataTableColumnHeader, EmptyState, FilterBar, Input, Select, Skeleton, type ColumnDef } from "./ui"
+import { Button, DataTable, DataTableColumnHeader, EmptyState, FilterBar, Input, Select, Skeleton, StatusBanner, type ColumnDef } from "./ui"
 
 export type DatabaseCandidate = {
   database_asset_id: string
@@ -130,15 +130,30 @@ export function DatabaseInventory({ session, target, sessionId, running, onOpen 
         </Button>
       </header>
       {loading ? (
-        <div role="status" className="space-y-2 py-2">
-          <span className="sr-only">正在发现数据库实例…</span>
+        <div role="status" className="space-y-3 py-2">
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <RefreshCw aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
+            <span>正在扫描当前目标的数据库实例，请稍候…</span>
+          </div>
           <Skeleton className="h-10 w-full" />
-          <Skeleton className="h-32 w-full" />
+          <Skeleton className="h-24 w-full" />
         </div>
       ) : error ? (
-        <p role="alert" className="break-words rounded-lg bg-warning/10 px-3 py-3 text-sm text-warning">数据库发现失败 · {error}</p>
+        <StatusBanner tone="warning" role="alert">
+          数据库发现失败 · {error}
+        </StatusBanner>
       ) : rows.length === 0 ? (
-        <EmptyState role="status" icon={<Database className="size-6" aria-hidden="true" />} title="当前目标未发现数据库实例" />
+        <EmptyState
+          role="status"
+          icon={<Database className="size-6" aria-hidden="true" />}
+          title="当前目标暂未发现数据库实例"
+          description="请确认当前节点已部署数据库服务，或点击下方按钮重新扫描；也可展开下方「数据库操作」直接发起 DoSql 探测。"
+          action={
+            <Button size="sm" variant="outline" disabled={running} onClick={() => setRevision((n) => n + 1)}>
+              立即扫描实例
+            </Button>
+          }
+        />
       ) : (
         <div className="space-y-3">
           <FilterBar>

@@ -4,7 +4,7 @@ import { cn } from "@/lib/cn"
 
 export const inputVariants = cva(
   [
-    "min-w-0 rounded-md border border-input bg-background text-foreground shadow-xs transition-colors",
+    "w-full min-w-0 rounded-md border border-input bg-background text-foreground shadow-xs transition-colors",
     "placeholder:text-muted-foreground",
     "focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
     "disabled:cursor-not-allowed disabled:opacity-50",

@@ -527,14 +527,14 @@ export function TerminalPanel({
                 variant="ghost"
                 aria-pressed={aiMode === "suggest"}
                 data-testid="terminal-ai-mode-suggest"
-                title="模式 1：用 # / ? 前缀或点「AI 提问」单次生成建议命令（不打开 AI 协同）"
+                title="仅生成建议命令，不自动执行（终端内可用 # / ? 前缀）"
                 onClick={() => selectAiMode("suggest")}
                 className={
                   "h-6 px-2 text-2xs " +
                   (aiMode === "suggest" ? "bg-primary/20 font-medium text-primary hover:bg-primary/25 hover:text-primary" : "text-muted-foreground")
                 }
               >
-                提示命令
+                命令建议
               </Button>
               <Button
                 type="button"
@@ -543,7 +543,7 @@ export function TerminalPanel({
                 aria-pressed={aiMode === "assistant"}
                 data-testid="terminal-ai-mode-assistant"
                 disabled={!onAskAi || targetOffline}
-                title="模式 2：用 @ai / ## 前缀或点「AI 提问」直接拍给右侧 AI 助手自主执行"
+                title="将问题与上下文派给右侧 AI 助手执行（终端内可用 @ai / ## 前缀）"
                 onClick={() => selectAiMode("assistant")}
                 className={
                   "h-6 px-2 text-2xs " +
@@ -561,7 +561,7 @@ export function TerminalPanel({
               variant="ghost"
               disabled={targetOffline}
               data-testid="terminal-inline-ai-trigger"
-              title="终端 AI 提问（⌘I / Ctrl+Shift+I；# 提示命令 · @ai 派给 AI）"
+              title="终端 AI 提问（⌘I / Ctrl+Shift+I；# / ? 命令建议 · @ai / ## 派给 AI 助手）"
               onClick={() => ptyActionsRef.current?.openInlineAi()}
               className="h-7 shrink-0 px-2 text-2xs text-primary hover:bg-primary/10 hover:text-primary"
             >
@@ -656,12 +656,15 @@ export function TerminalPanel({
             </Button>
           )}
           {onSessionChange && (
-            <SessionInput
-              value={sessionId}
-              disabled={sessionDisabled || running}
-              onCommit={onSessionChange}
-              className="hidden w-32 font-mono text-2xs lg:inline-flex"
-            />
+            <label className="hidden items-center gap-1.5 text-2xs text-muted-foreground lg:inline-flex">
+              <span>工作区会话</span>
+              <SessionInput
+                value={sessionId}
+                disabled={sessionDisabled || running}
+                onCommit={onSessionChange}
+                className="w-32 font-mono text-2xs"
+              />
+            </label>
           )}
         </div>
       </div>

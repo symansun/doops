@@ -653,6 +653,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       setTargets((previous) => reconcileTargets(previous, t))
       setTargetsError("")
       setTargetsNetworkError(false)
+      setOffline(false)
       const available = workspaceTargets(t, catalog.targets)
       const scopeKey = consoleScopeKey(session)
       if (restoredScope.current !== scopeKey) {
@@ -715,18 +716,21 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       setPluginStatus("ready")
       setPluginError("")
       setPluginNetworkError(false)
+      setOffline(false)
       writeCachedPluginState(browserSessionStorage(), session, result.state, result.etag)
     } else if (result.kind === "not_modified") {
       if (result.etag) pluginEtagRef.current = result.etag
       setPluginStatus((prev) => (prev === "loading" ? "ready" : prev))
       setPluginError("")
       setPluginNetworkError(false)
+      setOffline(false)
     } else if (result.kind === "unsupported") {
       pluginEtagRef.current = ""
       setPluginState(result.state)
       setPluginStatus("unsupported")
       setPluginError("")
       setPluginNetworkError(false)
+      setOffline(false)
     } else if (result.kind === "error") {
       if (!pluginStateRef.current) {
         setPluginState(buildDefaultPluginState({ supported: true }))
@@ -765,8 +769,14 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
 
   useEffect(() => {
     setOffline(typeof navigator !== "undefined" && navigator.onLine === false)
-    return subscribeNetworkStatus(window, (online) => setOffline(!online))
-  }, [])
+    return subscribeNetworkStatus(window, (online) => {
+      setOffline(!online)
+      if (online) {
+        void refresh("background")
+        void refreshPlugins()
+      }
+    })
+  }, [refresh, refreshPlugins])
 
   // A reload or close aborts the /api/rpc stream, which ends a running command
   // on the target. Warn while one runs; the unloading flag must be set in
@@ -1521,7 +1531,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
         <div className="ml-auto flex min-w-0 items-center gap-1.5 sm:gap-2">
           {showHeaderSession && (
             <label className="hidden items-center gap-1.5 text-2xs text-muted-foreground sm:flex">
-              <span>操作编号</span>
+              <span>工作区会话</span>
               <SessionInput value={sessionId} disabled={skillRunning} onCommit={changeSession} className="w-32 font-mono lg:w-36" />
             </label>
           )}
@@ -1601,8 +1611,8 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
         pluginsReady={pluginsReady}
         onNavigate={navigateEntry}
       />
-      <div className="console-workspace flex min-h-0 min-w-0 flex-1 flex-col">
-      {showGuide && <OnboardingGuide onClose={closeGuide} />}
+      <main className="console-workspace flex min-h-0 min-w-0 flex-1 flex-col">
+      {showGuide && <OnboardingGuide isAdmin={isAdmin} onClose={closeGuide} />}
 
       {whatsNewOpen && releaseVersion && changelog.length > 0 && (
         <WhatsNewDialog
@@ -2173,7 +2183,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       >
       {view === "console" && !isCredentialsView && !pluginBootLoading && !pluginDisabledBlocked && (
       <div className={(tab === "ask" && onlineSelected) || (tab === "terminal" && selected) ? "hidden" : "flex min-h-0 min-w-0 flex-1 flex-col"}>
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
 
           {tab === "tasks" ? (
             <section className="min-h-0 flex-1 overflow-auto p-4">
@@ -2359,7 +2369,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                 )}
             </div>
           )}
-        </main>
+        </div>
       </div>
       )}
       {selected && (terminalMounted || terminalCmdRunning) && (
@@ -2513,7 +2523,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
         </>
       )}
       </div>
-      </div>
+      </main>
       </div>
     </div>
   )

@@ -25,7 +25,7 @@ import {
   Webhook,
 } from "lucide-react"
 import { isDemoAllowed } from "@/lib/demo-policy"
-import { GITHUB_REPO_URL } from "@/lib/docs-catalog"
+import { DOCS_CATALOG, GITHUB_REPO_URL } from "@/lib/docs-catalog"
 import { usePortalConfig } from "./portal-config-provider"
 import { SiteFooter, SiteHeader } from "./site-chrome"
 import { LandingWorkbench } from "./landing-workbench"
@@ -56,7 +56,7 @@ const HERO_SNIPPETS = [
 const ENGINEERING_STATS = [
   { value: "0", unit: "入站端口", desc: "Agent 主动出站反连网关，内网与 NAT 后无需开放 SSH" },
   { value: "7", unit: "组读写隔离 MCP", desc: "mcp_doops_* 与 mcp_dosql_*，诊断与变更白名单严格分离" },
-  { value: "14", unit: "个内置 Skill 包", desc: "6 大领域执行 Skill + 8 大巡检包，支持团队自定义 SKILL.md" },
+  { value: "内置", unit: "多领域 Skill 包", desc: "覆盖主机、集群、数据库、Web 与安全巡检，支持团队自定义 SKILL.md" },
   { value: "4", unit: "端同一套审计", desc: "Web · CLI · IDE AI（Claude / Codex / Cursor）· Open API" },
 ]
 
@@ -888,7 +888,7 @@ pnpm dev`,
             {[
               {
                 icon: BookOpen,
-                tag: "24 篇权威主题",
+                tag: `${DOCS_CATALOG.length} 篇权威主题`,
                 title: "DoOps 文档中心",
                 desc: "按接入、能力、安全、运维分栏检索，支持 Mermaid 架构图与目录锚点。",
                 href: "/docs",

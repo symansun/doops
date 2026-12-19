@@ -889,7 +889,7 @@ export function FilesPanel({
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-card/60 px-4 py-2">
         {onSessionChange ? (
           <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            session
+            <span>工作区会话</span>
             <SessionInput value={sessionId} disabled={activeOp} onCommit={onSessionChange} className="w-40 font-mono" />
           </label>
         ) : (

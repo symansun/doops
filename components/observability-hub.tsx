@@ -115,7 +115,7 @@ export function ObservabilityHub({
         {page.section === "situation" ? (
           <SituationalDashboardPanel
             session={session}
-            targets={targets}
+            targets={directory}
             subTab={page.sub ?? "dashboard"}
             onSubTabChange={(nextSub) =>
               onPage({

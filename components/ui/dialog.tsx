@@ -171,7 +171,7 @@ export function Modal({
         className={contentClassName}
       >
         <DialogHeader>
-          <div className="min-w-0 space-y-1">
+          <div className="min-w-0 flex-1 space-y-1">
             <DialogTitle className={titleClassName}>{title}</DialogTitle>
             {description ? <DialogDescription>{description}</DialogDescription> : null}
           </div>

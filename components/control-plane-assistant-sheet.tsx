@@ -115,7 +115,7 @@ export function ControlPlaneAssistantSheet({
         <SheetHeader>
           <SheetTitle className="flex items-center gap-2">
             <Sparkles aria-hidden="true" className="size-4 text-primary" />
-            <span>AI 处置 DoOps 资产</span>
+            <span>控制面 AI 助手</span>
           </SheetTitle>
           <SheetDescription>
             先按当前账号权限只读反查并生成变更计划，经人工核对确认后再执行受审计写入与回读验证。
@@ -146,13 +146,31 @@ export function ControlPlaneAssistantSheet({
           )}
 
           <div className="space-y-2">
-            <div className="text-xs font-medium text-foreground">你想如何处理这项 DoOps 资产？</div>
+            <div className="text-xs font-medium text-foreground">你想如何调整 DoOps 资产台账或监控规则？</div>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { label: "调整阈值", prompt: "请检查该对象关联的告警阈值与监控规则，并给出合理的阈值调整计划" },
+                { label: "暂停探活", prompt: "请暂停该资产关联的定时探活或监控规则，保留台账记录" },
+                { label: "清理下线资产", prompt: "请核对该已下线资产的台账与关联巡检计划，生成安全清理方案" },
+              ].map((preset) => (
+                <Button
+                  key={preset.label}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={planning}
+                  onClick={() => setMessage(preset.prompt)}
+                >
+                  {preset.label}
+                </Button>
+              ))}
+            </div>
             <Textarea
               rows={3}
               className="w-full"
               value={message}
               onChange={(e) => setMessage(e.target.value)}
-              placeholder="例如：这个站点不要了，删除 https://legacy.example.edu/ 这个资产"
+              placeholder="例如：调整某站点的告警阈值、暂停定时探活，或下线已停用的历史资产"
               disabled={planning}
             />
             <div className="flex flex-wrap items-center justify-end gap-2">

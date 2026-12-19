@@ -492,11 +492,11 @@ export function AuditPanel({
             </form>
             <label className="flex min-w-0 items-center gap-1.5">
               <span>起</span>
-              <Input type="datetime-local" scale="sm" aria-label="开始时间" value={since} onChange={(e) => setSince(e.target.value)} />
+              <Input type="datetime-local" scale="sm" aria-label="开始时间" className="w-auto" value={since} onChange={(e) => setSince(e.target.value)} />
             </label>
             <label className="flex min-w-0 items-center gap-1.5">
               <span>止</span>
-              <Input type="datetime-local" scale="sm" aria-label="结束时间" value={until} onChange={(e) => setUntil(e.target.value)} />
+              <Input type="datetime-local" scale="sm" aria-label="结束时间" className="w-auto" value={until} onChange={(e) => setUntil(e.target.value)} />
             </label>
             <label className="flex cursor-pointer items-center gap-1.5">
               <Checkbox checked={!hideObserve} onChange={(e) => setHideObserve(!e.target.checked)} />

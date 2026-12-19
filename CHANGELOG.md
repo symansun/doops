@@ -6,6 +6,23 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.224] — 2026-12-19
+
+### Security
+
+- **补齐控制台登出令牌吊销闭环（`POST /v1/auth/logout`）**：Gateway 新增 `POST /v1/auth/logout`，退出登录时服务端自动吊销当前密码登录签发的会话令牌并记录 `auth:logout` 审计事件，同时保留通过访问令牌模式导入的长期 PAT/API 令牌不被误删；登录页表单补充 `<form onSubmit>` 与动态当前域名占位提示，支持在地址与用户名框直接回车登录。
+
+### Performance
+
+- **优化巡检报告详情查询性能（消除 41×3 次历史全表扫描）**：MongoDB 控制面为 `monitor_run_item` 序列查询、`monitor_run` 时间序、`monitor_resource_snapshot` 时间窗及 `run_item_artifacts` 分片表补齐复合索引；`attachMongoMonitorRunItemDiffs` 改为有界轻量投影查询并合并批查 `monitor_run` 元数据与分片产物，大幅降低单次报告打开耗时。
+
+### Fixed
+
+- **修复业务态势大屏与监控趋势漏数及节点口径分裂**：业务态势大屏改为 24h 共享监控缓存、接入首页同一套 `buildAttentionItems` 风险口径与离线节点列表，空台账时回退展示实采主机数，无采样或异常时严禁亮绿牌显示「全网运行平稳」；后端统一 `ReadMonitorTrendBuckets` 与 `BuildMonitorOverview` 主机/集群快照过滤谓词以纳入 SSH 与 Skill 主机样本；首页与平台管理统一按部署形态展示 K8s/Docker/Linux 并显式注明历史离线实例数。
+- **修复 AI 助手多轮对话错序与附件上传失败**：在 ACP 流式管道中为每轮 `text-*` / `reasoning-*` / `plan-update` 事件统一加 `${commandId}:` 前缀，彻底消除多轮消息 ID 冲突与覆盖错序；修复附件载荷字段名 `content_base64` → `base64_data`，恢复日志与文本附件上传。
+- **修复全站弹窗排版坍缩、高危派单推荐与假断网横幅**：基础 `Input`/`Textarea` 补齐默认 `w-full`（并修正 4 处紧凑行内输入宽度），`Modal` 标题栏补 `flex-1`，复盘弹窗去重关闭按钮并按词边界截断标题；派任务意图匹配默认拦截未显式提及的高危清理/止血与邮件治理 Skill；任意控制台接口或重试连接成功后自动清零假断网横幅；DoSql 数据库工作台补充可见扫描加载态与空态引导、单凭据自动选中。
+- **统一全站导航文案、地标语义与交互细节**：补齐新手引导第 1 步正文并按角色区分指引；全站清理「部署 → 升级 Agent」「凭据中心」「定时任务」「机器与集群资源」等废弃菜单名与 `modelProvider`/`opaque`/`operation_canceled` 内部代码词；控制面 AI 抽屉更名为「控制面 AI 助手」并移除默认删除预填与父重渲染清空状态缺陷；固定终端内联 AI 快捷键避免 `⌘↵ / Ctrl+Enter` 语义反转；控制台提升单一顶层 `<main>` 地标；修复 Agent 实例表最后心跳列被吸右操作列遮挡/透字与升级策略下拉框文字截断，并为终端工作区会话框补充可见标签。
+
 ## [0.3.223] — 2026-12-16
 
 ### Added

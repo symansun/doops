@@ -232,7 +232,7 @@ export function AdminModelPolicyPanel({
 
             {eligibleCredentials.length === 0 && !loading && (
               <p className="text-xs text-muted-foreground">
-                暂无已激活的平台级 modelProvider 凭据；请先前往「凭据」创建、绑定验证并激活一条模型服务凭据。
+                暂无已激活的平台级模型服务凭据；请先前往「凭据」创建、绑定验证并激活一条模型服务凭据。
               </p>
             )}
           </CardContent>

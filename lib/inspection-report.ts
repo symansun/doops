@@ -86,7 +86,7 @@ export function analyzeInspectionWithAi(
       businessImpact: `${alert.cluster}/${alert.instance}`,
       sources: ["asset_monitor_alerts"],
       rootCause: `实时指标 ${alert.metric} 超出阈值 ${alert.threshold}（已持续 ${alert.duration_seconds}s）。`,
-      remediation: "前往「机器与集群资源」或目标终端排查资源占用进程并确认负载恢复。",
+      remediation: "前往「机器资源」或目标终端排查资源占用进程并确认负载恢复。",
     })
   }
 

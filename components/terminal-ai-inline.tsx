@@ -368,7 +368,7 @@ export function TerminalAiInline({
               )}
               <label
                 className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap"
-                title="默认关闭，避免拦截终端中文输入；开启后仅在支持的 Shell 提示符下把整行自然语言回车转给 AI（平时推荐直接用 # / ? / @ai 前缀）"
+                title="默认关闭，避免拦截终端中文输入；开启后仅在支持的 Shell 提示符下把整行自然语言回车转给 AI（平时推荐直接用 # / ? / @ai / ## 前缀）"
               >
                 <Checkbox
                   checked={autoDetect}
@@ -411,8 +411,13 @@ export function TerminalAiInline({
                 }
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault()
-                  const alternateMode: TerminalAiDispatchMode = aiMode === "assistant" ? "suggest" : "assistant"
-                  submitAs(e.metaKey || e.ctrlKey ? alternateMode : aiMode)
+                  // 固定修饰键含义，避免切换模式时 ⌘↵ / Ctrl+Enter 语义反转导致误执行：
+                  // ⌘↵ / Ctrl+Enter 始终派给 AI 助手，Enter 始终执行当前高亮模式。
+                  if ((e.metaKey || e.ctrlKey) && onEscalateToAssistant) {
+                    submitAs("assistant")
+                  } else {
+                    submitAs(aiMode)
+                  }
                 }
               }}
               rows={1}
@@ -420,8 +425,8 @@ export function TerminalAiInline({
                 aiDisabled
                   ? aiDisabledReason || "AI 当前不可用"
                   : aiMode === "assistant"
-                    ? "输入排查任务（Enter 派给 AI 执行 · ⌘↵ 仅提示命令）"
-                    : "输入问题（Enter 提示命令 · ⌘↵ 派给 AI 执行）"
+                    ? "输入排查任务（Enter / ⌘↵ / Ctrl+Enter 派给 AI 助手执行 · 点「命令建议」仅生成命令）"
+                    : "输入问题（Enter 生成命令建议 · ⌘↵ / Ctrl+Enter 派给 AI 助手）"
               }
               className="min-h-8 flex-1 resize-none border-border bg-background text-xs text-foreground placeholder:text-muted-foreground/80"
             />
@@ -430,10 +435,10 @@ export function TerminalAiInline({
               size="sm"
               variant={aiMode === "suggest" ? "primary" : "ghost"}
               disabled={aiDisabled || !question.trim()}
-              title="模式 1：单次生成建议命令，不打开 AI 助手"
+              title="仅生成建议命令，不自动执行"
               onClick={() => submitAs("suggest")}
             >
-              <span>提示命令</span>
+              <span>命令建议</span>
             </Button>
             {onEscalateToAssistant && (
               <Button
@@ -441,7 +446,7 @@ export function TerminalAiInline({
                 size="sm"
                 variant={aiMode === "assistant" ? "primary" : "ghost"}
                 disabled={aiDisabled || !question.trim()}
-                title="模式 2：附带终端上下文，直接拍给 AI 助手自主执行"
+                title="附带终端上下文，派给 AI 助手自主执行（⌘↵ / Ctrl+Enter）"
                 onClick={() => submitAs("assistant")}
               >
                 <SendIcon width={12} height={12} aria-hidden="true" />
