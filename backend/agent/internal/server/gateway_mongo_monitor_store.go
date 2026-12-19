@@ -581,6 +581,17 @@ func (s *MongoGatewayStore) PersistMonitorRunResults(
 	nowStr := formatTime(now)
 	var written int
 
+	for _, item := range items {
+		if len(item.ArtifactMarkdown) > monitorArtifactStorageChunkBytes ||
+			len(item.RawOutput) > monitorArtifactStorageChunkBytes ||
+			len(item.ArtifactJSON) > monitorArtifactStorageChunkBytes {
+			if err := ensureMongoRunItemArtifactIndexes(ctx, s); err != nil {
+				return 0, err
+			}
+			break
+		}
+	}
+
 	err := s.WithTransaction(ctx, func(txCtx context.Context) error {
 		written = 0
 		runsCol := s.Collection("runs")

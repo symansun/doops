@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.225] — 2026-12-19
+
+### Fixed
+
+- **延迟初始化 `run_item_artifacts` 分片索引**：避免 Gateway 控制面 MongoDB 首次启动建库时提前物化第 12 个集合，仅在超大巡检产物（>16 MiB）实际分片落库时按需创建索引，并在运行时集合校验中兼容既有分片集合。
+
 ## [0.3.224] — 2026-12-19
 
 ### Security

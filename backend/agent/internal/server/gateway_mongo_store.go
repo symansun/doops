@@ -136,6 +136,9 @@ func validateGatewayMongoRuntimeCollections(names []string) error {
 	seen := make(map[string]struct{}, len(names))
 	for _, name := range names {
 		if _, ok := gatewayMongoAggregateCollections[name]; !ok {
+			if name == "run_item_artifacts" {
+				continue
+			}
 			return fmt.Errorf("gateway_mongodb_collection_unknown: %s", name)
 		}
 		seen[name] = struct{}{}
@@ -220,9 +223,6 @@ func (s *MongoGatewayStore) bootstrap(ctx context.Context) error {
 		if err := createMongoIndexes(ctx, s.Collection(name), name, indexes); err != nil {
 			return err
 		}
-	}
-	if err := ensureMongoRunItemArtifactIndexes(ctx, s); err != nil {
-		return err
 	}
 	if err := s.verifySchemaVersion(ctx); err != nil {
 		return err
