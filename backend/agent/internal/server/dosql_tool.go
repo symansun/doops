@@ -27,8 +27,9 @@ const (
 
 // Unified DoSql MCP operations backed directly by the Go internal/dosql engine.
 var (
-	doSQLReadOperations = []string{"query", "discover", "inspect", "diff", "datadiff", "status", "versions", "history", "lint"}
-	doSQLExecOperations = []string{"apply", "migrate", "backfill", "lint"}
+	doSQLReadOperations         = []string{"query", "discover", "inspect", "diff", "datadiff", "status", "versions", "history", "lint"}
+	doSQLExecOperations         = []string{"apply", "migrate", "backfill", "lint"}
+	doSQLExecMutationOperations = []string{"apply", "migrate", "backfill"}
 )
 
 type doSQLParams struct {
@@ -67,6 +68,7 @@ type doSQLParams struct {
 	Columns          []string        `json:"columns,omitempty"`
 	ChunkSize        int64           `json:"chunk_size,omitempty"`
 	GenerateFix      bool            `json:"generate_fix,omitempty"`
+	IncludeDeletes   bool            `json:"include_deletes,omitempty"`
 	AllSessions      bool            `json:"all_sessions,omitempty"`
 	MongoOperation   json.RawMessage `json:"mongo_operation,omitempty"`
 }
@@ -117,7 +119,7 @@ func doSQLMCPToolDefinition(name string, operations []string, description string
 		"summary_only":    map[string]interface{}{"type": "boolean", "description": "Return compact summary without full column/index details."},
 		"diff_from":       map[string]interface{}{"type": "string", "description": "Baseline schema ref for diff: 'latest', 'live', or 'v<N>'."},
 		"diff_to":         map[string]interface{}{"type": "string", "description": "Target schema ref for diff: 'live', 'latest', or 'v<N>'."},
-		"migrations":      map[string]interface{}{"type": "string", "description": "Workspace-relative migrations directory for migrate/status."},
+		"migrations":      map[string]interface{}{"type": "string", "description": "Workspace-relative migrations directory (e.g. '.dosql/migrations') or JSON MigrationFile array for migrate/status."},
 		"baseline":        map[string]interface{}{"type": "integer", "description": "Baseline migration version for legacy databases."},
 		"resume":          map[string]interface{}{"type": "boolean", "description": "Resume migrate after a partial failure."},
 		"table":           map[string]interface{}{"type": "string", "description": "Single target table name for backfill or datadiff."},
@@ -131,8 +133,9 @@ func doSQLMCPToolDefinition(name string, operations []string, description string
 		"columns":         map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Optional column list for datadiff."},
 		"chunk_size":      map[string]interface{}{"type": "integer", "description": "Rows per hash chunk for datadiff."},
 		"generate_fix":    map[string]interface{}{"type": "boolean", "description": "Generate reconciling SQL statements in datadiff output."},
+		"include_deletes": map[string]interface{}{"type": "boolean", "description": "Explicitly include DELETE statements for extra target rows when generate_fix is true (default false)."},
 		"all_sessions":    map[string]interface{}{"type": "boolean", "description": "Include all sessions when querying history/versions."},
-		"mongo_operation": map[string]interface{}{"type": "object", "description": "Structured MongoDB operation document when engine='mongodb'."},
+		"mongo_operation": map[string]interface{}{"type": []string{"object", "array"}, "description": "Structured MongoDB operation document or array of documents when engine='mongodb'."},
 	}
 	schema := map[string]interface{}{
 		"type": "object", "additionalProperties": false, "required": required, "properties": properties,
@@ -178,10 +181,47 @@ func callDoSQLTool(ctx context.Context, request k8sMCPRequest, boundSessionID st
 		}
 		return buildToolErrorResponse(request.ID, "dosql: "+sanitizeSecretText(err.Error()))
 	}
-	return api.JSONRPCResponse{JSONRPC: "2.0", ID: request.ID, Result: map[string]interface{}{
+	resObj := map[string]interface{}{
 		"content": []interface{}{map[string]interface{}{"type": "text", "text": result}},
 		"isError": false,
-	}}
+	}
+	if call.Name == doSQLExecMCPToolName {
+		facts := map[string]interface{}{
+			"executionStarted": true,
+			"phase":            "execution",
+		}
+		var parsed map[string]interface{}
+		if json.Unmarshal([]byte(result), &parsed) == nil {
+			if opID, ok := parsed["operation_id"].(string); ok && strings.TrimSpace(opID) != "" {
+				facts["operationId"] = opID
+			}
+			if mode, ok := parsed["mode"].(string); ok && strings.TrimSpace(mode) != "" {
+				facts["mode"] = mode
+			}
+			if engine, ok := parsed["engine"].(string); ok && strings.TrimSpace(engine) != "" {
+				facts["engine"] = engine
+			}
+			if dbName, ok := parsed["database"].(string); ok && strings.TrimSpace(dbName) != "" {
+				facts["database"] = dbName
+			}
+			if inner, ok := parsed["result"].(map[string]interface{}); ok {
+				if committed, ok := inner["committed"].(bool); ok {
+					facts["committed"] = committed
+				}
+				if dryRun, ok := inner["dry_run"].(bool); ok {
+					facts["dryRun"] = dryRun
+				}
+				if verStatus, ok := inner["verification_status"].(string); ok && verStatus != "" {
+					facts["verificationStatus"] = verStatus
+				}
+				if bizVerified, ok := inner["business_verified"].(bool); ok {
+					facts["businessVerified"] = bizVerified
+				}
+			}
+		}
+		resObj["structuredContent"] = facts
+	}
+	return api.JSONRPCResponse{JSONRPC: "2.0", ID: request.ID, Result: resObj}
 }
 
 // The executor's own reason is the only actionable signal for the caller; a bare
@@ -222,26 +262,29 @@ func executeDoSQLMCPDirect(ctx context.Context, params doSQLParams, binding api.
 		SQLPolicy:           params.Policy,
 		SQLOverrideRules:    params.OverrideRules,
 		SQLOverrideReason:   params.OverrideReason,
-		SQLTables:           params.Tables,
-		SQLDiffFrom:         params.DiffFrom,
-		SQLDiffTo:           params.DiffTo,
-		SQLMigrations:       params.Migrations,
-		SQLBaseline:         params.Baseline,
-		SQLResume:           params.Resume,
-		SQLBackfillTable:    params.Table,
-		SQLBackfillKey:      params.KeyColumn,
-		SQLBackfillSet:      params.SetClause,
-		SQLBackfillWhere:    params.WhereClause,
-		SQLBackfillBatch:    params.BatchSize,
-		SQLBackfillThrottle: params.Throttle,
-		SQLBackfillStartID:  params.StartAfter,
-		SQLDataDiffSource:   params.SourceDatabase,
-		SQLDataDiffTable:    params.Table,
-		SQLDataDiffKey:      params.KeyColumn,
-		SQLDataDiffColumns:  params.Columns,
-		SQLDataDiffChunk:    params.ChunkSize,
-		SQLDataDiffFix:      params.GenerateFix,
-		SQLAllSessions:      params.AllSessions,
+		SQLTables:                 params.Tables,
+		SQLSummaryOnly:            params.SummaryOnly,
+		SQLDatabaseAssetID:        params.DatabaseAssetID,
+		SQLDiffFrom:               params.DiffFrom,
+		SQLDiffTo:                 params.DiffTo,
+		SQLMigrations:             params.Migrations,
+		SQLBaseline:               params.Baseline,
+		SQLResume:                 params.Resume,
+		SQLBackfillTable:          params.Table,
+		SQLBackfillKey:            params.KeyColumn,
+		SQLBackfillSet:            params.SetClause,
+		SQLBackfillWhere:          params.WhereClause,
+		SQLBackfillBatch:          params.BatchSize,
+		SQLBackfillThrottle:       params.Throttle,
+		SQLBackfillStartID:        params.StartAfter,
+		SQLDataDiffSource:         params.SourceDatabase,
+		SQLDataDiffTable:          params.Table,
+		SQLDataDiffKey:            params.KeyColumn,
+		SQLDataDiffColumns:        params.Columns,
+		SQLDataDiffChunk:          params.ChunkSize,
+		SQLDataDiffFix:            params.GenerateFix,
+		SQLDataDiffIncludeDeletes: params.IncludeDeletes,
+		SQLAllSessions:            params.AllSessions,
 	}
 	if params.Operation == "datadiff" {
 		// Datadiff compares two bound databases on the same target; attach all
@@ -309,7 +352,7 @@ func handleDoSQLTool(ctx context.Context, raw json.RawMessage) (string, error) {
 		return "", errors.New("dosql_credential_keys_invalid")
 	}
 	if params.DatabaseAssetID != "" || binding.DatabaseAssetID != "" {
-		candidate, err := authorizeDoSQLDatabaseAsset(ctx, params, binding.Namespace)
+		candidate, err := authorizeDoSQLDatabaseAssetForBinding(ctx, params, binding)
 		if err != nil {
 			return "", err
 		}
@@ -506,6 +549,44 @@ func discoverDatabaseCandidates(ctx context.Context) (string, error) {
 	}
 	encoded, _ := json.Marshal(result)
 	return string(encoded), nil
+}
+
+// authorizeDoSQLDatabaseAssetForBinding verifies that any requested
+// database_asset_id matches the credential's bound database_asset_id directly
+// or via verified same-owner membership in databaseInventoryRows (e.g. a
+// StatefulSet owner merged with its Pod/Service members), without ever
+// expanding authorization to unrelated assets.
+func authorizeDoSQLDatabaseAssetForBinding(ctx context.Context, params doSQLParams, binding api.AgentCredentialBinding) (doSQLDatabaseCandidate, error) {
+	boundID := strings.TrimSpace(binding.DatabaseAssetID)
+	reqID := strings.TrimSpace(params.DatabaseAssetID)
+	if boundID != "" && reqID != "" && boundID != reqID {
+		objects, err := databaseDiscoveryObjects(ctx)
+		if err != nil {
+			return doSQLDatabaseCandidate{}, err
+		}
+		cluster := strings.TrimSpace(os.Getenv("DOOPS_GATEWAY_CLUSTER"))
+		instance := strings.TrimSpace(os.Getenv("DOOPS_GATEWAY_INSTANCE"))
+		rows := databaseInventoryRows(objects, cluster, instance)
+		memberVerified := false
+		for _, row := range rows {
+			if row.Engine != params.Engine || (row.Namespace != "" && row.Namespace != binding.Namespace) {
+				continue
+			}
+			if (row.DatabaseAssetID == reqID && containsDoSQLString(row.RelatedAssetIDs, boundID)) ||
+				(row.DatabaseAssetID == boundID && containsDoSQLString(row.RelatedAssetIDs, reqID)) {
+				memberVerified = true
+				break
+			}
+		}
+		if !memberVerified {
+			return doSQLDatabaseCandidate{}, fmt.Errorf("dosql_database_asset_scope_mismatch: requested asset %q is outside credential bound asset %q", reqID, boundID)
+		}
+		// Keep authorization anchored on the credential's exact bound asset ID.
+		params.DatabaseAssetID = boundID
+	} else if reqID == "" && boundID != "" {
+		params.DatabaseAssetID = boundID
+	}
+	return authorizeDoSQLDatabaseAsset(ctx, params, binding.Namespace)
 }
 
 func authorizeDoSQLDatabaseAsset(ctx context.Context, params doSQLParams, namespace string) (doSQLDatabaseCandidate, error) {

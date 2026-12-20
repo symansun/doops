@@ -160,7 +160,7 @@ func loadMySQLColumns(ctx context.Context, db *sql.DB, database string, tables m
 		if t, ok := tables[tbl]; ok {
 			t.Columns = append(t.Columns, ColumnIR{
 				Name:           name,
-				Type:           strings.ToLower(colType),
+				Type:           dosqlir.LowercaseOutsideSingleQuotes(colType),
 				Nullable:       strings.EqualFold(nullable, "YES"),
 				Default:        def,
 				Extra:          extra,
@@ -598,7 +598,7 @@ func loadPostgresTriggers(ctx context.Context, db *sql.DB, filter map[string]boo
 // can immediately report behind/ahead/tampered migration versions.
 func InspectMigrationLedger(ctx context.Context, db *sql.DB, engine, database string) *MigrationLedgerIR {
 	eng := strings.ToLower(strings.TrimSpace(engine))
-	if eng != "mysql" && eng != "postgres" {
+	if eng != "mysql" && eng != "postgres" && eng != "sqlite" {
 		return &MigrationLedgerIR{LedgerKind: "none"}
 	}
 	existing := listTableNamesLower(ctx, db, eng, database)
@@ -606,10 +606,12 @@ func InspectMigrationLedger(ctx context.Context, db *sql.DB, engine, database st
 		return &MigrationLedgerIR{LedgerKind: "none"}
 	}
 
-	// 1. DoSql native ledger
-	if tbl, ok := existing["dosql_schema_migrations"]; ok {
-		if entries, err := queryDoSQLLedger(ctx, db, eng, tbl); err == nil {
-			return &MigrationLedgerIR{LedgerKind: "dosql", Table: tbl, Applied: entries}
+	// 1. DoSql native ledger (_dosql_schema_history canonical, fallback to legacy dosql_schema_migrations)
+	for _, cand := range []string{"_dosql_schema_history", "dosql_schema_migrations"} {
+		if tbl, ok := existing[cand]; ok {
+			if entries, err := queryDoSQLLedger(ctx, db, eng, tbl); err == nil {
+				return &MigrationLedgerIR{LedgerKind: "dosql", Table: tbl, Applied: entries}
+			}
 		}
 	}
 	// 2. Flyway
@@ -647,6 +649,8 @@ func listTableNamesLower(ctx context.Context, db *sql.DB, engine, database strin
 	var err error
 	if engine == "mysql" {
 		rows, err = db.QueryContext(ctx, `SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE'`, database)
+	} else if engine == "sqlite" {
+		rows, err = db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table'`)
 	} else {
 		rows, err = db.QueryContext(ctx, `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = current_schema() AND c.relkind IN ('r','p')`)
 	}
@@ -674,6 +678,8 @@ func queryDoSQLLedger(ctx context.Context, db *sql.DB, engine, table string) ([]
 	q := fmt.Sprintf(`SELECT CAST(version AS CHAR), COALESCE(description,''), COALESCE(checksum,''), COALESCE(status,''), COALESCE(CAST(applied_at AS CHAR),'') FROM %s ORDER BY version ASC`, quoteLedgerTable(engine, table))
 	if engine == "postgres" {
 		q = fmt.Sprintf(`SELECT version::text, COALESCE(description,''), COALESCE(checksum,''), COALESCE(status,''), COALESCE(applied_at::text,'') FROM %s ORDER BY version ASC`, quoteLedgerTable(engine, table))
+	} else if engine == "sqlite" {
+		q = fmt.Sprintf(`SELECT CAST(version AS TEXT), COALESCE(description,''), COALESCE(checksum,''), COALESCE(status,''), COALESCE(CAST(applied_at AS TEXT),'') FROM %s ORDER BY version ASC`, quoteLedgerTable(engine, table))
 	}
 	rows, err := db.QueryContext(ctx, q)
 	if err != nil {

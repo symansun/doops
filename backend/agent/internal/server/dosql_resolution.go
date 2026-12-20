@@ -21,6 +21,7 @@ type doSQLResolution struct {
 	Engine          string `json:"engine"`
 	DatabaseName    string `json:"database_name"`
 	DatabaseAssetID string `json:"database_asset_id,omitempty"`
+	ForceDryRun     bool   `json:"force_dry_run,omitempty"`
 }
 
 func resolveSessionWorkspaceDir(session string) (string, error) {
@@ -90,26 +91,66 @@ func applyDoSQLResolution(params *doSQLParams) {
 	if resolution.DatabaseAssetID != "" {
 		params.DatabaseAssetID = resolution.DatabaseAssetID
 	}
+	if resolution.ForceDryRun {
+		params.DryRun = true
+	}
+}
+
+type doSQLPromptResolutionOptions struct {
+	CredentialRef   string
+	Database        string
+	DatabaseAssetID string
+	Operation       string
+	ForceDryRun     bool
 }
 
 // resolveDoSQLPromptResolution resolves the database binding without a model.
-// It returns a prompt hint and a session resolution; errors are non-fatal for
-// the prompt, but the caller must not let the model guess in that case.
+// It returns a prompt hint and a session resolution; errors must stop execution
+// rather than letting the model guess a database or credential.
 func resolveDoSQLPromptResolution(ctx context.Context, bindings []api.AgentCredentialBinding, database string,
 	read doSQLSecretReader, discover func(context.Context) (string, string, []doSQLDatabaseCandidate, error)) (doSQLResolution, string, error) {
-	bindingCandidate, err := resolveDirectDoSQLBinding(ctx, bindings, database, read)
+	return resolveDoSQLPromptResolutionWithOptions(ctx, bindings, doSQLPromptResolutionOptions{
+		Database: database,
+	}, read, discover)
+}
+
+func resolveDoSQLPromptResolutionWithOptions(ctx context.Context, bindings []api.AgentCredentialBinding,
+	opts doSQLPromptResolutionOptions, read doSQLSecretReader,
+	discover func(context.Context) (string, string, []doSQLDatabaseCandidate, error)) (doSQLResolution, string, error) {
+	filtered := bindings
+	if ref := strings.TrimSpace(opts.CredentialRef); ref != "" {
+		var matched []api.AgentCredentialBinding
+		for _, b := range bindings {
+			if b.Use != string(CredentialUseDatabase) {
+				continue
+			}
+			if b.Name == ref || b.CredentialID == ref || b.ResourceName == ref {
+				matched = append(matched, b)
+			}
+		}
+		if len(matched) == 0 {
+			return doSQLResolution{}, "", fmt.Errorf("dosql_credential_not_bound: selected credential %q is not an active database binding on this target", ref)
+		}
+		filtered = matched
+	}
+	bindingCandidate, err := resolveDirectDoSQLBinding(ctx, filtered, opts.Database, read)
 	if err != nil {
 		return doSQLResolution{}, "", err
 	}
 	resolution := doSQLResolution{
-		CredentialRef: bindingCandidate.Binding.Name,
-		Engine:        bindingCandidate.Engine,
-		DatabaseName:  bindingCandidate.Database,
+		CredentialRef:   bindingCandidate.Binding.Name,
+		Engine:          bindingCandidate.Engine,
+		DatabaseName:    bindingCandidate.Database,
+		DatabaseAssetID: strings.TrimSpace(opts.DatabaseAssetID),
+		ForceDryRun:     opts.ForceDryRun,
+	}
+	if resolution.DatabaseAssetID == "" {
+		resolution.DatabaseAssetID = strings.TrimSpace(bindingCandidate.Binding.DatabaseAssetID)
 	}
 	hint := fmt.Sprintf("[DoSQL server-side resolution] credential_ref=%s engine=%s database_name=%s",
 		resolution.CredentialRef, resolution.Engine, resolution.DatabaseName)
 
-	if discover != nil {
+	if discover != nil && resolution.DatabaseAssetID == "" {
 		cluster, instance, candidates, discoveryErr := discover(ctx)
 		if discoveryErr == nil {
 			var exact, unnamed []doSQLDatabaseCandidate
@@ -135,6 +176,17 @@ func resolveDoSQLPromptResolution(ctx context.Context, bindings []api.AgentCrede
 	if resolution.DatabaseAssetID != "" {
 		hint += " database_asset_id=" + resolution.DatabaseAssetID
 	}
-	hint += "。只能使用这些值调用 mcp_dosql_read query；不要选择其它 credential/engine/database/asset。"
+	if resolution.ForceDryRun {
+		hint += " dry_run=true"
+	}
+	op := strings.ToLower(strings.TrimSpace(opts.Operation))
+	switch {
+	case op == "apply" && resolution.ForceDryRun:
+		hint += "。当前为预演回滚模式（服务端强制 dry_run=true，不会提交写入）；只能使用这些值调用 mcp_dosql_read 或 mcp_dosql_exec（必须带 dry_run=true）；不要选择其它 credential/engine/database/asset。"
+	case op == "apply":
+		hint += "。只能使用这些值调用 mcp_dosql_read 或 mcp_dosql_exec；不要选择其它 credential/engine/database/asset。"
+	default:
+		hint += "。只能使用这些值调用 mcp_dosql_read query；不要选择其它 credential/engine/database/asset。"
+	}
 	return resolution, hint, nil
 }

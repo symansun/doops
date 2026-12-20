@@ -6,6 +6,29 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.232] — 2026-12-20
+
+### Added
+
+- **DoSql 预演回滚独立模式、结构化结果导出与完整核验状态**：
+  - Web 控制台「数据库 → 数据库操作」新增独立 **`预演回滚`** 模式（传递 `sql_dry_run=true` 并由 Agent 服务端强制回滚），并为正式 **`执行变更`** 增加目标/库/凭据确认开关与预演意图冲突拦截；支持自然语言查询结果直接导出 Excel（`.xlsx`，零漏洞原生 OOXML）与 CSV，多结果表支持导出前选择目标表，表预览导出明确标注当前页范围与行数。
+  - CLI `doops sql` 新增 `--mode migrate --dry-run` 预演透传、`--mode datadiff --include-deletes` 显式删除开关，以及 `--require-checksum` / `--allow-missing-checksum` 发布校验控制（带 `--release-tag` 缺失 `dosql.sum` 时默认阻断）。
+  - `doops_inventory_search` 新增 `partial`、`source_statuses`、`source_errors` 来源状态区分，并为目录 `database` 资产解析真实授权的 `use=database` 凭据绑定状态（`bound` / `ambiguous` / `unbound`）。
+
+### Fixed
+
+- **DoSql 核心执行链路、事务续跑与执行回执修复（P0）**：
+  - 修复 CLI `--mode migrate --dry-run` 丢弃 `sql_dry_run` 参数以及服务端预演回滚后仍写入 `_dosql_schema_history` 成功版本的问题，确保预演不污染正式账本。
+  - 修复原子事务段中途失败回滚时语句历史与 `applied` 提前记为成功导致 `--resume` 跳过未提交语句的问题，改为仅在 `tx.Commit()` 成功后推进进度并区分 `committed: true/false`。
+  - 修复 `doagent_tools.go` 遗漏登记 `mcp_dosql_exec` 导致已完成数据库变更被误判为 `doagent_apply_tool_evidence_missing` 的问题，并在 `structuredContent` 中剥离敏感键名、证据不足时提示按原 `operation_id` 查证。
+  - 修复 `--verify` 核验查询仅执行成功即宣称通过的问题，新增 `verification_status` 与 `business_verified` 字段区分查询执行与业务断言。
+  - 修复浏览器切换逻辑库/凭据/目标节点后下方 DoSql 助手未同步或未携带 `sql_credential` / `sql_database` / `sql_database_asset_id` 的问题，以及 CLI 自然语言 `query`/`plan` 未发送结构化 `sql_database` 且解析失败未阻断的问题。
+- **SQL 语法翻译、类型保真、动作记录与资产/页面联动修复**：
+  - 修复 `dosqlir` 中 `DECIMAL` 整数位缩小被判安全、MySQL 生成列丢失 `GENERATION_EXPRESSION`、MySQL `ENUM` 大小写差异被抹平、MySQL `MODIFY COLUMN` 遗漏 `COLLATE`、PostgreSQL 仅改注释却生成 `ALTER COLUMN TYPE`、以及数据对比同步 SQL 将前导零字符串（如 `00001`）生成为无引号数字的问题。
+  - 修复 `pack` 合并不同 `operation_id` 相同增量语句、重复打包生成重复版本、忽略历史 2000 条截断标记、回填中途失败丢失已提交游标、历史/日志写入异常静默吞错、迁移账本读表名 `_dosql_schema_history` 不一致，以及无迁移账本时仍报告版本完全一致的问题。
+  - 修复数据同步截断超过 200 行未明确阻断当作全量同步、同目标 `datadiff` 默认生成 `DELETE`、查询结果与导出无法区分 SQL `NULL` / 空字符串 / 文本 `"NULL"`、Markdown 转义竖线 `\|` 导出错列丢值，以及关联成员资产（`related_asset_ids`）绑定凭据不可见、跨环境对比页库名读取错字段、凭据候选混入非数据库用途、切换节点残留旧库与旧凭据的问题。
+  - 统一 DoSql Skill（`skills/agent/dosql/SKILL.md`）与 `backend/docs/DOOPS_USAGE_GUIDE.md` 对各入口写边界、MCP `migrations` 目录/JSON 传参、`summary_only` 透传、`mongo_operation` 单对象/数组格式及 `dosql.sum` 校验状态的说明。
+
 ## [0.3.231] — 2026-12-20
 
 ### Fixed

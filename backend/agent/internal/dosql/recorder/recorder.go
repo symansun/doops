@@ -39,6 +39,7 @@ type StatementRecord struct {
 	AffectedRows int64  `json:"affected_rows,omitempty"`
 	DurationMS   int64  `json:"duration_ms"`
 	Status       string `json:"status"`
+	Committed    *bool  `json:"committed,omitempty"`
 	Error        string `json:"error,omitempty"`
 	PrePosition  string `json:"pre_position,omitempty"`
 	PostPosition string `json:"post_position,omitempty"`
@@ -145,19 +146,24 @@ func (s *Store) Append(records ...StatementRecord) error {
 }
 
 func (s *Store) List(filter QueryFilter) ([]StatementRecord, error) {
+	records, _, _, err := s.ListWithMeta(filter)
+	return records, err
+}
+
+func (s *Store) ListWithMeta(filter QueryFilter) ([]StatementRecord, int, bool, error) {
 	if s == nil {
-		return nil, nil
+		return nil, 0, false, nil
 	}
 	file, err := os.Open(s.Path)
 	if errors.Is(err, os.ErrNotExist) {
-		return []StatementRecord{}, nil
+		return []StatementRecord{}, 0, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, 0, false, err
 	}
 	defer file.Close()
 	if err := unix.Flock(int(file.Fd()), unix.LOCK_SH); err != nil {
-		return nil, err
+		return nil, 0, false, err
 	}
 	defer unix.Flock(int(file.Fd()), unix.LOCK_UN)
 
@@ -188,12 +194,15 @@ func (s *Store) List(filter QueryFilter) ([]StatementRecord, error) {
 		out = append(out, rec)
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, err
+		return nil, 0, false, err
 	}
+	total := len(out)
+	truncated := false
 	if filter.Limit > 0 && len(out) > filter.Limit {
 		out = out[len(out)-filter.Limit:]
+		truncated = true
 	}
-	return out, nil
+	return out, total, truncated, nil
 }
 
 func lastSequence(file *os.File) (int64, error) {

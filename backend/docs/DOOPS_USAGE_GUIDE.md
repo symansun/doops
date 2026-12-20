@@ -76,10 +76,15 @@ prints it to stderr, and proceeds; pass that name again to continue in the same 
 | Issue token as admin | `doops admin token create ...` | Requires a gateway token with `admin` permission. |
 | Remove cached token | `doops logout --target <t>` | Removes local token cache. |
 
-DoSql 必须使用 `doops sql` 入口。普通 `doops ask --msg '使用 DoSql'` 不保证注入
-`mcp_dosql_read`，也不能替代 DoSql 的 target discovery、credential scope 或 journal/evidence 链。
-模型的 DoSql MCP 域只提供 `read`，自然语言 `--request` 只支持 query、plan、discover；
-变更需求先整理为可审查的 SQL，再用 apply 的 `--sql/--file` 直接交给 Agent 执行。
+DoSql 必须使用 `doops sql`、控制台「数据库」工作台或 Agent 内置 `dosql` MCP 域入口。普通 `doops ask --msg '使用 DoSql'` 不保证注入
+`mcp_dosql_read` / `mcp_dosql_exec`，也不能替代 DoSql 的 target discovery、credential scope 或 journal/evidence 链。
+各入口的读写边界与回执契约明确区分如下：
+
+- **CLI（`doops sql`）**：自然语言 `--request` 支持 `discover`、`query`、`plan`（传递 `--database` 时会携带结构化 `sql_database` 触发服务端确定性选库，解析失败或多匹配时直接停止报错而不猜测）；CLI 的 `--mode apply` 仅原样执行 `--sql`/`--file`（不翻译 `--request`），`--mode migrate` 和 `--mode backfill` 支持 `--dry-run` 预演回滚（且预演不写正式 `_dosql_schema_history`）；带 `--release-tag` 或 `--require-checksum` 的迁移发布强制校验 `dosql.sum` 存在且一致（缺失时以 `dosql_migrate_sum_missing` 停止，除非显式传 `--allow-missing-checksum`）；`--mode datadiff` 默认不生成 `DELETE` 语句，仅在显式传 `--include-deletes` 时生成。
+- **Web 控制台（「数据库 → 数据库操作」）**：提供 `只读查询`（`query`）、`扫描发现`（`discover`）、`变更计划`（`plan`）、`预演回滚`（`operation=apply` + `sql_dry_run=true`，服务端强制回滚）与 `执行变更`（`operation=apply`，需人工确认且拦截含“仅预演/不提交”的冲突请求）；切换逻辑库或凭据会自动同步并作废旧计划与写入模式，同时携带所选 `sql_credential`、`sql_database` 与 `sql_database_asset_id`。
+- **MCP 工具域（`dosql`）**：`operation=ask` 仅注入只读 `mcp_dosql_read`；`operation=apply` 同时注入受审计的 `mcp_dosql_exec`（支持 `apply`/`migrate`/`backfill`/`lint`），由运行时签发 `doops.tool-attestation/v2` 与 `structuredContent` 执行证据。证据不足时必须按原 `operation_id` 回查 `history`，禁止盲目重试。
+- **业务核验与提交状态**：`--verify` 查询仅返回原始值与 `verification_status: "query_executed_unasserted"` / `business_verified: false`，不将查询执行成功等同于业务断言达标；事务回滚的语句会显式记录 `committed: false` 且不计入续跑进度或 `pack` 打包。
+
 用户已明确授权的 target、数据库和变更范围持续有效，不要求每次调用重复批准；只有范围
 不清或超出已有授权时才补充确认。Gateway target grant 和执行器保护仍按实际请求检查。
 

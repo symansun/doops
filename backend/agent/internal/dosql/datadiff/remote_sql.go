@@ -564,6 +564,13 @@ func (r *SQLChunkReader) Probe(ctx context.Context, req dosqlir.DataProbeRequest
 		}
 	}
 
+	effectiveColTypes := make(map[string]string, len(effective))
+	for _, c := range effective {
+		if t, ok := colTypes[c]; ok && strings.TrimSpace(t) != "" {
+			effectiveColTypes[c] = t
+		}
+	}
+
 	return &dosqlir.DataProbeResult{
 		Engine:          eng,
 		Table:           table,
@@ -572,6 +579,7 @@ func (r *SQLChunkReader) Probe(ctx context.Context, req dosqlir.DataProbeRequest
 		MinIntKey:       minInt,
 		MaxIntKey:       maxInt,
 		EffectiveCols:   effective,
+		ColumnTypes:     effectiveColTypes,
 		RedactedColumns: redacted,
 	}, nil
 }

@@ -403,3 +403,128 @@ func TestDistributedDataDiffKAryMerkleBisection(t *testing.T) {
 		t.Fatalf("expected PostgreSQL ON CONFLICT upsert, got %q", dd.Diffs[0].FixSQL)
 	}
 }
+
+// SQL-01..05: DECIMAL integer narrowing, MySQL generated column expr, ENUM literal casing,
+// MySQL COLLATE emission, and PostgreSQL comment-only DDL without spurious TYPE alter.
+func TestSQLTranslationAndTypeFidelityRemediation(t *testing.T) {
+	// SQL-01: DECIMAL(10,2) -> DECIMAL(10,4) shrinks integer capacity from 8 to 6 -> destructive with warning.
+	curDec := &SchemaIR{
+		Engine: "mysql", Database: "a",
+		Tables: []TableIR{{
+			Name: "payments", Kind: "TABLE",
+			Columns: []ColumnIR{{Name: "amount", Type: "decimal(10,2)", Nullable: false}},
+		}},
+	}
+	desDec := &SchemaIR{
+		Engine: "mysql", Database: "b",
+		Tables: []TableIR{{
+			Name: "payments", Kind: "TABLE",
+			Columns: []ColumnIR{{Name: "amount", Type: "decimal(10,4)", Nullable: false}},
+		}},
+	}
+	decDiff := CompareSchemasWithOptions(curDec, desDec, DiffOptions{})
+	if len(decDiff.Changes) != 1 || !decDiff.Changes[0].Destructive || !strings.Contains(decDiff.Changes[0].Warning, "integer digit capacity") {
+		t.Fatalf("SQL-01 violated: expected destructive decimal integer narrowing with warning, got %+v", decDiff.Changes)
+	}
+
+	// SQL-02: MySQL generated column preserves expression; missing expression refuses broken DDL.
+	curGen := &SchemaIR{Engine: "mysql", Database: "a", Tables: []TableIR{{Name: "items", Kind: "TABLE", Columns: []ColumnIR{{Name: "cnt", Type: "int"}}}}}
+	desGenOK := &SchemaIR{Engine: "mysql", Database: "b", Tables: []TableIR{{Name: "items", Kind: "TABLE", Columns: []ColumnIR{
+		{Name: "cnt", Type: "int"},
+		{Name: "doubled", Type: "int", Extra: "STORED GENERATED", GenerationExpr: "`cnt` * 2"},
+	}}}}
+	genOK := CompareSchemasWithOptions(curGen, desGenOK, DiffOptions{})
+	if len(genOK.Changes) != 1 || !strings.Contains(genOK.Changes[0].DDL, "GENERATED ALWAYS AS (`cnt` * 2) STORED") {
+		t.Fatalf("SQL-02 violated (valid expr): got %+v", genOK.Changes)
+	}
+	desGenMissing := &SchemaIR{Engine: "mysql", Database: "b", Tables: []TableIR{{Name: "items", Kind: "TABLE", Columns: []ColumnIR{
+		{Name: "cnt", Type: "int"},
+		{Name: "doubled", Type: "int", Extra: "STORED GENERATED"},
+	}}}}
+	genMiss := CompareSchemasWithOptions(curGen, desGenMissing, DiffOptions{})
+	if len(genMiss.Changes) != 1 || genMiss.Changes[0].DDL != "" || !genMiss.Changes[0].Destructive {
+		t.Fatalf("SQL-02 violated (missing expr must refuse DDL): got %+v", genMiss.Changes)
+	}
+
+	// SQL-03: MySQL ENUM literal casing change is detected (not flattened to lowercase).
+	curEnum := &SchemaIR{Engine: "mysql", Database: "a", Tables: []TableIR{{Name: "tasks", Kind: "TABLE", Columns: []ColumnIR{{Name: "state", Type: "enum('READY','DONE')"}}}}}
+	desEnum := &SchemaIR{Engine: "mysql", Database: "b", Tables: []TableIR{{Name: "tasks", Kind: "TABLE", Columns: []ColumnIR{{Name: "state", Type: "enum('ready','done')"}}}}}
+	enumDiff := CompareSchemasWithOptions(curEnum, desEnum, DiffOptions{})
+	if enumDiff.Identical || len(enumDiff.Changes) != 1 {
+		t.Fatalf("SQL-03 violated: ENUM case diff ignored: %+v", enumDiff)
+	}
+
+	// SQL-04: MySQL column collation change emits COLLATE in MODIFY COLUMN.
+	curColl := &SchemaIR{Engine: "mysql", Database: "a", Tables: []TableIR{{Name: "codes", Kind: "TABLE", Columns: []ColumnIR{{Name: "code", Type: "varchar(32)", Collation: "utf8mb4_general_ci"}}}}}
+	desColl := &SchemaIR{Engine: "mysql", Database: "b", Tables: []TableIR{{Name: "codes", Kind: "TABLE", Columns: []ColumnIR{{Name: "code", Type: "varchar(32)", Collation: "utf8mb4_bin"}}}}}
+	collDiff := CompareSchemasWithOptions(curColl, desColl, DiffOptions{})
+	if len(collDiff.Changes) != 1 || !strings.Contains(collDiff.Changes[0].DDL, "COLLATE utf8mb4_bin") {
+		t.Fatalf("SQL-04 violated: COLLATE missing from MODIFY COLUMN: %+v", collDiff.Changes)
+	}
+
+	// SQL-05: PostgreSQL comment-only change emits COMMENT ON COLUMN without ALTER COLUMN TYPE.
+	curPG := &SchemaIR{Engine: "postgres", Database: "a", Tables: []TableIR{{Name: "notes", Kind: "TABLE", Columns: []ColumnIR{{Name: "body", Type: "text", Nullable: true, Comment: "old"}}}}}
+	desPG := &SchemaIR{Engine: "postgres", Database: "b", Tables: []TableIR{{Name: "notes", Kind: "TABLE", Columns: []ColumnIR{{Name: "body", Type: "text", Nullable: true, Comment: "new"}}}}}
+	pgDiff := CompareSchemasWithOptions(curPG, desPG, DiffOptions{})
+	if len(pgDiff.Changes) != 1 || !strings.Contains(pgDiff.Changes[0].DDL, `COMMENT ON COLUMN "notes"."body" IS 'new';`) || strings.Contains(pgDiff.Changes[0].DDL, "ALTER COLUMN") {
+		t.Fatalf("SQL-05 violated: expected COMMENT ON COLUMN only, got %+v", pgDiff.Changes)
+	}
+}
+
+// SQL-06 & DAT-01 & LOG-08: Leading-zero string keys stay quoted, 201-row truncation reports omitted count & partial warning,
+// and missing migration ledgers are reported as unverified instead of claiming identical migrations.
+func TestDataDiffStringKeysTruncationAndUnverifiedMigrations(t *testing.T) {
+	// SQL-06: student_no="00001" (varchar) vs seq=1 (int)
+	src := &memChunkReader{
+		engine: "mysql", keyCols: []string{"student_no"}, cols: []string{"student_no", "seq"},
+		rows: []map[string]string{{"student_no": "00001", "seq": "1"}},
+	}
+	dst := &memChunkReader{engine: "mysql", keyCols: []string{"student_no"}, cols: []string{"student_no", "seq"}}
+	dd, err := CompareTableData(context.Background(), src, dst, DataDiffOptions{
+		Engine:      "mysql",
+		Table:       "students",
+		KeyColumns:  []string{"student_no"},
+		ColumnTypes: map[string]string{"student_no": "varchar(16)", "seq": "int"},
+		GenerateFix: true,
+	})
+	if err != nil || len(dd.Diffs) != 1 {
+		t.Fatalf("SQL-06 datadiff failed: %+v err=%v", dd, err)
+	}
+	if !strings.Contains(dd.Diffs[0].FixSQL, "'00001', 1") {
+		t.Fatalf("SQL-06 violated: expected quoted '00001' and unquoted 1, got %q", dd.Diffs[0].FixSQL)
+	}
+
+	// DAT-01: 201 diffs capped at 200 reports omitted=1 and marks sync SQL as PARTIAL_SYNC_TRUNCATED.
+	var rows201 []map[string]string
+	for i := 1; i <= 201; i++ {
+		rows201 = append(rows201, map[string]string{"id": strconv.Itoa(i), "name": fmt.Sprintf("r-%d", i)})
+	}
+	src201 := &memChunkReader{engine: "mysql", keyCols: []string{"id"}, cols: []string{"id", "name"}, rows: rows201}
+	dst201 := &memChunkReader{engine: "mysql", keyCols: []string{"id"}, cols: []string{"id", "name"}}
+	dd201, err := CompareTableData(context.Background(), src201, dst201, DataDiffOptions{
+		Engine: "mysql", Table: "big_cfg", KeyColumns: []string{"id"}, GenerateFix: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dd201.Truncated || dd201.DiffCount != 201 || dd201.EmittedCount != 200 || dd201.OmittedCount != 1 {
+		t.Fatalf("DAT-01 violated: got %+v", dd201)
+	}
+
+	// LOG-08: Identical schemas with LedgerKind="none" must emit warning and NOT claim migration versions are identical.
+	schema := &SchemaIR{Engine: "mysql", Database: "app", Tables: []TableIR{{Name: "t", Kind: "TABLE", Columns: []ColumnIR{{Name: "id", Type: "int"}}}}}
+	b1 := &SchemaBundle{BundleVersion: BundleVersionV1, Capabilities: BundleCapabilities{Tables: true, Migrations: true}, Migrations: &MigrationLedgerIR{LedgerKind: "none"}, Schema: schema}
+	b2 := &SchemaBundle{BundleVersion: BundleVersionV1, Capabilities: BundleCapabilities{Tables: true, Migrations: true}, Migrations: &MigrationLedgerIR{LedgerKind: "none"}, Schema: schema}
+	rep, err := CompareBundles(b1, b2, CompareOptions{IncludeSyncSQL: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.MigrationsVerified || len(rep.Warnings) == 0 || !strings.Contains(rep.Summary, "迁移版本未核验") {
+		t.Fatalf("LOG-08 violated: rep.MigrationsVerified=%v warnings=%v summary=%q", rep.MigrationsVerified, rep.Warnings, rep.Summary)
+	}
+	rep.DataDiffs = []TableDataDiff{*dd201}
+	FinalizeCompareReport(rep, true, true)
+	if !rep.SyncSQLTruncated || rep.SyncSQLOmittedRows != 1 || !strings.Contains(rep.SyncSQL, "PARTIAL_SYNC_TRUNCATED") {
+		t.Fatalf("DAT-01 sync report violated: truncated=%v omitted=%d sql=%q", rep.SyncSQLTruncated, rep.SyncSQLOmittedRows, rep.SyncSQL[:min(len(rep.SyncSQL), 300)])
+	}
+}

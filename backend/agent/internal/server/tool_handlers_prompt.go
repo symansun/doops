@@ -60,19 +60,28 @@ func (gw *Gateway) handleToolAgentPrompt(call toolInvocation) {
 				return
 			}
 			defer cleanup()
-			if strings.EqualFold(strings.TrimSpace(args.Skill), "dosql") &&
-				strings.TrimSpace(args.SQLDatabase) != "" && !doSQLDirectRequested(args) {
-				resolution, hint, resolveErr := resolveDoSQLPromptResolution(ctx, args.CredentialBindings,
-					args.SQLDatabase, readDoSQLSecretData, discoverDatabaseCandidateList)
-				if resolveErr == nil {
-					args.Instruction += "\n\n" + hint
-					if cleanupResolution, writeErr := writeDoSQLResolution(sessionID, resolution); writeErr == nil {
-						defer cleanupResolution()
-					}
-				} else {
-					args.Instruction += "\n\n[DoSQL server-side resolution failed] " +
-						sanitizeSecretText(resolveErr.Error()) + "；不要猜测 credential/asset，直接报告该错误。"
+			if strings.EqualFold(strings.TrimSpace(args.Skill), "dosql") && !doSQLDirectRequested(args) &&
+				(strings.TrimSpace(args.SQLDatabase) != "" || strings.TrimSpace(args.SQLCredential) != "" ||
+					strings.TrimSpace(args.SQLDatabaseAssetID) != "" || args.SQLDryRun || operation == "apply") {
+				resolution, hint, resolveErr := resolveDoSQLPromptResolutionWithOptions(ctx, args.CredentialBindings,
+					doSQLPromptResolutionOptions{
+						CredentialRef:   args.SQLCredential,
+						Database:        args.SQLDatabase,
+						DatabaseAssetID: args.SQLDatabaseAssetID,
+						Operation:       operation,
+						ForceDryRun:     args.SQLDryRun,
+					}, readDoSQLSecretData, discoverDatabaseCandidateList)
+				if resolveErr != nil {
+					writeJSON(buildToolErrorResponse(reqID, sanitizeSecretText(resolveErr.Error())))
+					return
 				}
+				args.Instruction += "\n\n" + hint
+				cleanupResolution, writeErr := writeDoSQLResolution(sessionID, resolution)
+				if writeErr != nil {
+					writeJSON(buildErrorResponse(reqID, -32603, "dosql_resolution_write_failed: "+sanitizeSecretText(writeErr.Error())))
+					return
+				}
+				defer cleanupResolution()
 			}
 		}
 	}

@@ -51,9 +51,13 @@ type TableDataDiff struct {
 	MissingCount    int       `json:"missing_count"`
 	ExtraCount      int       `json:"extra_count"`
 	MismatchCount   int       `json:"mismatch_count"`
-	DiffCount       int       `json:"diff_count"`
-	Truncated       bool      `json:"truncated,omitempty"`
-	Diffs           []RowDiff `json:"diffs"`
+	DiffCount          int       `json:"diff_count"`
+	EmittedCount       int       `json:"emitted_count,omitempty"`
+	OmittedCount       int       `json:"omitted_count,omitempty"`
+	DeleteCount        int       `json:"delete_count,omitempty"`
+	OmittedDeleteCount int       `json:"omitted_delete_count,omitempty"`
+	Truncated          bool      `json:"truncated,omitempty"`
+	Diffs              []RowDiff `json:"diffs"`
 }
 
 type DataDiffOptions struct {
@@ -61,6 +65,7 @@ type DataDiffOptions struct {
 	Table              string
 	KeyColumns         []string
 	Columns            []string
+	ColumnTypes        map[string]string
 	IgnoreColumns      []string
 	Where              string
 	KeyDigestThreshold int64 // default 20000
@@ -82,14 +87,15 @@ type DataProbeRequest struct {
 }
 
 type DataProbeResult struct {
-	Engine          string   `json:"engine"`
-	Table           string   `json:"table"`
-	RowCount        int64    `json:"row_count"`
-	KeyKind         string   `json:"key_kind"` // int | string | composite
-	MinIntKey       *int64   `json:"min_int_key,omitempty"`
-	MaxIntKey       *int64   `json:"max_int_key,omitempty"`
-	EffectiveCols   []string `json:"effective_columns"`
-	RedactedColumns []string `json:"redacted_columns,omitempty"`
+	Engine          string            `json:"engine"`
+	Table           string            `json:"table"`
+	RowCount        int64             `json:"row_count"`
+	KeyKind         string            `json:"key_kind"` // int | string | composite
+	MinIntKey       *int64            `json:"min_int_key,omitempty"`
+	MaxIntKey       *int64            `json:"max_int_key,omitempty"`
+	EffectiveCols   []string          `json:"effective_columns"`
+	ColumnTypes     map[string]string `json:"column_types,omitempty"`
+	RedactedColumns []string          `json:"redacted_columns,omitempty"`
 }
 
 type ChunkSpec struct {
@@ -382,6 +388,30 @@ func CompareTableData(ctx context.Context, source, target DataChunkReader, opts 
 		}
 	}
 
+	colTypes := map[string]string{}
+	for k, v := range dstProbe.ColumnTypes {
+		if strings.TrimSpace(v) != "" {
+			colTypes[k] = v
+		}
+	}
+	for k, v := range srcProbe.ColumnTypes {
+		if strings.TrimSpace(v) != "" {
+			colTypes[k] = v
+		}
+	}
+	for k, v := range opts.ColumnTypes {
+		if strings.TrimSpace(v) != "" {
+			colTypes[k] = v
+		}
+	}
+	if len(keyCols) == 1 && colTypes[keyCols[0]] == "" {
+		if srcProbe.KeyKind == "string" || dstProbe.KeyKind == "string" {
+			colTypes[keyCols[0]] = "varchar"
+		} else if srcProbe.KeyKind == "int" && dstProbe.KeyKind == "int" {
+			colTypes[keyCols[0]] = "bigint"
+		}
+	}
+
 	for _, kv := range fetchMissing {
 		k := EncodeCompositeKey(keyCols, kv)
 		row, ok := srcRowMap[k]
@@ -395,7 +425,7 @@ func CompareTableData(ctx context.Context, source, target DataChunkReader, opts 
 			Source:    row.Values,
 		}
 		if opts.GenerateFix {
-			d.FixSQL = renderUpsertSQL(engine, opts.Table, keyCols, compareCols, row.Values, redactedSet)
+			d.FixSQL = renderUpsertSQL(engine, opts.Table, keyCols, compareCols, row.Values, redactedSet, colTypes)
 		}
 		res.Diffs = append(res.Diffs, d)
 	}
@@ -416,7 +446,7 @@ func CompareTableData(ctx context.Context, source, target DataChunkReader, opts 
 			ChangedCols: changed,
 		}
 		if opts.GenerateFix {
-			d.FixSQL = renderUpsertSQL(engine, opts.Table, keyCols, compareCols, sr.Values, redactedSet)
+			d.FixSQL = renderUpsertSQL(engine, opts.Table, keyCols, compareCols, sr.Values, redactedSet, colTypes)
 		}
 		res.Diffs = append(res.Diffs, d)
 	}
@@ -431,9 +461,17 @@ func CompareTableData(ctx context.Context, source, target DataChunkReader, opts 
 			Destructive: true,
 		}
 		if opts.GenerateFix && opts.IncludeDeletes {
-			d.FixSQL = renderDeleteSQL(engine, opts.Table, keyCols, kv)
+			d.FixSQL = renderDeleteSQL(engine, opts.Table, keyCols, kv, colTypes)
+			res.DeleteCount++
+		} else if opts.GenerateFix {
+			res.OmittedDeleteCount++
 		}
 		res.Diffs = append(res.Diffs, d)
+	}
+	res.EmittedCount = len(res.Diffs)
+	if res.DiffCount > res.EmittedCount {
+		res.OmittedCount = res.DiffCount - res.EmittedCount
+		res.Truncated = true
 	}
 
 	return res, nil
@@ -656,7 +694,7 @@ func diffRowColumns(cols []string, src, dst map[string]string) []string {
 	return changed
 }
 
-func renderUpsertSQL(engine, table string, keyCols, cols []string, vals map[string]string, redacted map[string]bool) string {
+func renderUpsertSQL(engine, table string, keyCols, cols []string, vals map[string]string, redacted map[string]bool, colTypes map[string]string) string {
 	var safeCols []string
 	for _, c := range cols {
 		if redacted[c] {
@@ -677,7 +715,7 @@ func renderUpsertSQL(engine, table string, keyCols, cols []string, vals map[stri
 	for i, c := range safeCols {
 		q := quoteIdent(engine, c)
 		colNames[i] = q
-		lit := sqlLiteral(vals[c])
+		lit := sqlLiteralForType(engine, vals[c], colTypes[c])
 		valLiterals[i] = lit
 		if !keySet[c] {
 			if engine == "mysql" {
@@ -701,22 +739,80 @@ func renderUpsertSQL(engine, table string, keyCols, cols []string, vals map[stri
 	return base + fmt.Sprintf(" ON CONFLICT (%s) DO UPDATE SET %s;", conflictCols, strings.Join(updatePairs, ", "))
 }
 
-func renderDeleteSQL(engine, table string, keyCols []string, keyVals map[string]string) string {
+func renderDeleteSQL(engine, table string, keyCols []string, keyVals map[string]string, colTypes map[string]string) string {
 	preds := make([]string, len(keyCols))
 	for i, k := range keyCols {
-		preds[i] = fmt.Sprintf("%s = %s", quoteIdent(engine, k), sqlLiteral(keyVals[k]))
+		preds[i] = fmt.Sprintf("%s = %s", quoteIdent(engine, k), sqlLiteralForType(engine, keyVals[k], colTypes[k]))
 	}
 	return fmt.Sprintf("DELETE FROM %s WHERE %s;", quoteIdent(engine, table), strings.Join(preds, " AND "))
 }
 
-func sqlLiteral(val string) string {
+func isNumericSQLColumnType(colType string) bool {
+	t := strings.ToLower(strings.TrimSpace(colType))
+	if t == "" {
+		return false
+	}
+	for _, prefix := range []string{
+		"tinyint", "smallint", "mediumint", "int", "integer", "bigint",
+		"decimal", "numeric", "float", "double", "real", "serial", "bigserial", "smallserial", "number", "money",
+	} {
+		if strings.HasPrefix(t, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func isBooleanSQLColumnType(colType string) bool {
+	t := strings.ToLower(strings.TrimSpace(colType))
+	return t == "bool" || t == "boolean"
+}
+
+func hasLeadingZeroInteger(val string) bool {
+	s := val
+	if strings.HasPrefix(s, "-") || strings.HasPrefix(s, "+") {
+		s = s[1:]
+	}
+	return len(s) > 1 && s[0] == '0'
+}
+
+func sqlLiteralForType(engine, val, colType string) string {
 	if val == "__DOSQL_NULL__" {
 		return "NULL"
 	}
-	if _, err := strconv.ParseInt(val, 10, 64); err == nil {
-		return val
+	ct := strings.TrimSpace(colType)
+	if ct != "" {
+		if isBooleanSQLColumnType(ct) {
+			if strings.EqualFold(val, "true") || strings.EqualFold(val, "false") {
+				return strings.ToUpper(val)
+			}
+		}
+		if isNumericSQLColumnType(ct) && !hasLeadingZeroInteger(val) {
+			if _, err := strconv.ParseInt(val, 10, 64); err == nil {
+				return val
+			}
+			if _, err := strconv.ParseFloat(val, 64); err == nil && !strings.EqualFold(val, "nan") && !strings.ContainsAny(strings.ToLower(val), "inf") {
+				return val
+			}
+		}
+		// Non-numeric / text / char / varchar / date / uuid / enum: always quote!
+		escaped := val
+		if engine == "mysql" {
+			escaped = strings.ReplaceAll(escaped, `\`, `\\`)
+		}
+		return "'" + strings.ReplaceAll(escaped, "'", "''") + "'"
 	}
-	return "'" + strings.ReplaceAll(val, "'", "''") + "'"
+	// Fallback when ColumnTypes metadata is absent: never strip leading zeros (e.g. '00001').
+	if !hasLeadingZeroInteger(val) {
+		if _, err := strconv.ParseInt(val, 10, 64); err == nil {
+			return val
+		}
+	}
+	escaped := val
+	if engine == "mysql" {
+		escaped = strings.ReplaceAll(escaped, `\`, `\\`)
+	}
+	return "'" + strings.ReplaceAll(escaped, "'", "''") + "'"
 }
 
 func normalizeUniqueList(in []string) []string {

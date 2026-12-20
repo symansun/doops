@@ -33,10 +33,13 @@ type doSQLDirectReport struct {
 	StatementFingerprint string            `json:"statement_fingerprint"`
 	Version              int64             `json:"version,omitempty"`
 	VersionRecordError   string            `json:"version_record_error,omitempty"`
+	RecordWarnings       []string          `json:"record_warnings,omitempty"`
+	EvidenceIncomplete   bool              `json:"evidence_incomplete,omitempty"`
 	JournalPath          string            `json:"journal_path,omitempty"`
 	EvidencePath         string            `json:"evidence_path,omitempty"`
 	SnapshotPath         string            `json:"snapshot_path,omitempty"`
 	SchemaHash           string            `json:"schema_hash,omitempty"`
+	BackfillProgress     *backfill.Result  `json:"backfill_progress,omitempty"`
 	Result               doSQLDirectResult `json:"result"`
 }
 
@@ -139,6 +142,57 @@ func loadSchemaRef(ctx context.Context, target doSQLTarget, ref string, tables [
 	return store.Load(ver)
 }
 
+// loadMigrationFilesArg accepts either a JSON MigrationFile array (as sent by
+// CLI --mode status/migrate) or a workspace-relative directory path (as
+// documented in MCP tools, e.g. ".dosql/migrations"). Paths outside the
+// session workspace are rejected fail-closed.
+func loadMigrationFilesArg(sessionID, raw string) ([]migrate.MigrationFile, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	if strings.HasPrefix(trimmed, "[") {
+		var files []migrate.MigrationFile
+		if err := json.Unmarshal([]byte(trimmed), &files); err != nil {
+			return nil, fmt.Errorf("dosql_migrations_invalid: expected JSON array of migration files or a workspace-relative directory path: %w", err)
+		}
+		return files, nil
+	}
+	if filepath.IsAbs(trimmed) {
+		return nil, fmt.Errorf("dosql_migrations_invalid: migrations path %q must be workspace-relative (e.g. .dosql/migrations) or a JSON array", trimmed)
+	}
+	wsDir, err := resolveSessionWorkspaceDir(sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("dosql_migrations_invalid: resolve session workspace for %q: %w", trimmed, err)
+	}
+	cleanRel := filepath.Clean(trimmed)
+	if cleanRel == ".." || strings.HasPrefix(cleanRel, ".."+string(filepath.Separator)) {
+		return nil, fmt.Errorf("dosql_migrations_invalid: migrations path %q escapes session workspace", trimmed)
+	}
+	targetPath := filepath.Join(wsDir, cleanRel)
+	resolvedTarget, err := filepath.EvalSymlinks(targetPath)
+	if err != nil {
+		return nil, fmt.Errorf("dosql_migrations_invalid: cannot open migrations directory %q (pass a valid workspace-relative directory or JSON array): %w", trimmed, err)
+	}
+	resolvedWS, err := filepath.EvalSymlinks(wsDir)
+	if err != nil {
+		return nil, fmt.Errorf("dosql_migrations_invalid: resolve workspace root: %w", err)
+	}
+	relCheck, err := filepath.Rel(resolvedWS, resolvedTarget)
+	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) {
+		return nil, fmt.Errorf("dosql_migrations_invalid: migrations path %q escapes session workspace", trimmed)
+	}
+	info, err := os.Stat(resolvedTarget)
+	if err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("dosql_migrations_invalid: %q is not a directory (pass a workspace-relative migrations directory or JSON array)", trimmed)
+	}
+	files, err := migrate.LoadDir(resolvedTarget)
+	if err != nil {
+		return nil, fmt.Errorf("dosql_migrations_invalid: %w", err)
+	}
+	return files, nil
+}
+
 func handleDirectDoSQLAction(ctx context.Context, sessionID string, args api.AgentPromptParams, binding api.AgentCredentialBinding, target doSQLTarget) (string, error) {
 	action := strings.ToLower(strings.TrimSpace(args.SQLAction))
 	switch action {
@@ -171,17 +225,23 @@ func handleDirectDoSQLAction(ctx context.Context, sessionID string, args api.Age
 		if args.SQLAllSessions {
 			filterSession = ""
 		}
-		records, err := recStore.List(recorder.QueryFilter{
+		const historyLimit = 2000
+		records, totalMatched, truncated, err := recStore.ListWithMeta(recorder.QueryFilter{
 			SessionID: filterSession,
-			Limit:     2000,
+			Limit:     historyLimit,
 		})
 		if err != nil {
 			return "", err
 		}
-		out, _ := json.MarshalIndent(map[string]interface{}{
+		payload := map[string]interface{}{
 			"mode": "history", "engine": target.Engine, "database": target.Database,
 			"credential": binding.Name, "records": records,
-		}, "", "  ")
+			"limit": historyLimit, "total": totalMatched, "truncated": truncated,
+		}
+		if truncated {
+			payload["warning"] = fmt.Sprintf("历史记录共 %d 条，当前仅返回最近 %d 条；结果不完整，切勿当作全量历史打包。", totalMatched, historyLimit)
+		}
+		out, _ := json.MarshalIndent(payload, "", "  ")
 		return string(out), nil
 
 	case "inspect":
@@ -195,6 +255,38 @@ func handleDirectDoSQLAction(ctx context.Context, sessionID string, args api.Age
 			return "", doSQLFailure("dosql_inspect_failed", err.Error())
 		}
 		ledger := inspect.InspectMigrationLedger(ctx, db, target.Engine, target.Database)
+		if args.SQLSummaryOnly {
+			type tableSummary struct {
+				Name        string `json:"name"`
+				ColumnCount int    `json:"column_count"`
+				IndexCount  int    `json:"index_count"`
+				FKCount     int    `json:"foreign_key_count"`
+			}
+			summaries := make([]tableSummary, 0, len(ir.Tables))
+			for _, t := range ir.Tables {
+				summaries = append(summaries, tableSummary{
+					Name:        t.Name,
+					ColumnCount: len(t.Columns),
+					IndexCount:  len(t.Indexes),
+					FKCount:     len(t.ForeignKeys),
+				})
+			}
+			out, _ := json.MarshalIndent(map[string]interface{}{
+				"mode":           "inspect",
+				"summary_only":   true,
+				"credential":     binding.Name,
+				"engine":         target.Engine,
+				"database":       target.Database,
+				"server_version": ir.ServerVersion,
+				"schema_hash":    ir.SchemaHash,
+				"table_count":    len(ir.Tables),
+				"view_count":     len(ir.Views),
+				"trigger_count":  len(ir.Triggers),
+				"tables":         summaries,
+				"migrations":     ledger,
+			}, "", "  ")
+			return string(out), nil
+		}
 		out, _ := json.MarshalIndent(map[string]interface{}{
 			"mode":           "inspect",
 			"bundle_version": dosqlir.BundleVersionV1,
@@ -325,12 +417,13 @@ func handleDirectDoSQLAction(ctx context.Context, sessionID string, args api.Age
 			}
 		}
 		ddRes, err := datadiff.CompareIntKeyTables(ctx, srcDB, dstDB, datadiff.Options{
-			Engine:      target.Engine,
-			Table:       table,
-			KeyColumn:   keyCol,
-			Columns:     cols,
-			ChunkSize:   args.SQLDataDiffChunk,
-			GenerateFix: args.SQLDataDiffFix,
+			Engine:         target.Engine,
+			Table:          table,
+			KeyColumn:      keyCol,
+			Columns:        cols,
+			ChunkSize:      args.SQLDataDiffChunk,
+			GenerateFix:    args.SQLDataDiffFix,
+			IncludeDeletes: args.SQLDataDiffIncludeDeletes,
 		})
 		if err != nil {
 			return "", doSQLFailure("dosql_datadiff_failed", err.Error())
@@ -365,11 +458,9 @@ func handleDirectDoSQLAction(ctx context.Context, sessionID string, args api.Age
 		return string(out), nil
 
 	case "status":
-		var files []migrate.MigrationFile
-		if strings.TrimSpace(args.SQLMigrations) != "" {
-			if err := json.Unmarshal([]byte(args.SQLMigrations), &files); err != nil {
-				return "", fmt.Errorf("dosql_migrate_manifest_invalid: %w", err)
-			}
+		files, err := loadMigrationFilesArg(sessionID, args.SQLMigrations)
+		if err != nil {
+			return "", err
 		}
 		db, err := openDoSQLDirectDB(doSQLDirectRequest{Target: target, ReadOnly: true})
 		if err != nil {
@@ -403,7 +494,7 @@ func handleDirectDoSQLAction(ctx context.Context, sessionID string, args api.Age
 		if len(args.SQLOverrideRules) > 0 && strings.TrimSpace(args.SQLOverrideReason) == "" {
 			return "", errors.New("dosql_policy_override_reason_required: --override-rule requires --override-reason")
 		}
-		useJournal := !(target.Engine == "sqlite" && strings.TrimSpace(target.Address) == "")
+		useJournal := !args.SQLDryRun && !(target.Engine == "sqlite" && strings.TrimSpace(target.Address) == "")
 		var journalPath string
 		if useJournal {
 			journalPath, err = doSQLVersionJournalPath(target)
@@ -411,11 +502,9 @@ func handleDirectDoSQLAction(ctx context.Context, sessionID string, args api.Age
 				return "", err
 			}
 		}
-		var files []migrate.MigrationFile
-		if strings.TrimSpace(args.SQLMigrations) != "" {
-			if err := json.Unmarshal([]byte(args.SQLMigrations), &files); err != nil {
-				return "", fmt.Errorf("dosql_migrate_manifest_invalid: %w", err)
-			}
+		files, err := loadMigrationFilesArg(sessionID, args.SQLMigrations)
+		if err != nil {
+			return "", err
 		}
 		db, err := openDoSQLDirectDB(doSQLDirectRequest{Target: target, ReadOnly: false})
 		if err != nil {
@@ -475,12 +564,19 @@ func handleDirectDoSQLAction(ctx context.Context, sessionID string, args api.Age
 		}
 		opID := "dbop_" + randomHex(8)
 		var lastJournalVersion int64
-		res, err := migrate.Apply(ctx, store, files, args.SQLBaseline, strings.TrimSpace(args.SQLReleaseTag), args.SQLResume,
+		var recordWarnings []string
+		res, err := migrate.ApplyWithOptions(ctx, store, files, migrate.ApplyOptions{
+			BaselineVersion: args.SQLBaseline,
+			ReleaseTag:      strings.TrimSpace(args.SQLReleaseTag),
+			Resume:          args.SQLResume,
+			DryRun:          args.SQLDryRun,
+		},
 			func(execCtx context.Context, f migrate.MigrationFile, startIdx int) (int, int, error) {
 				fileArgs := args
 				fileArgs.Operation = "apply"
 				fileArgs.SQLAction = ""
 				fileArgs.SQL = f.Content
+				fileArgs.SQLDryRun = args.SQLDryRun
 				req, planErr := planDirectDoSQL(target.Engine, fileArgs)
 				if planErr != nil {
 					return 0, 0, planErr
@@ -523,32 +619,51 @@ func handleDirectDoSQLAction(ctx context.Context, sessionID string, args api.Age
 				if recVersion == 0 {
 					recVersion = f.Version
 				}
+				recMode := "migrate"
+				if args.SQLDryRun {
+					recMode = "migrate_dry_run"
+				}
 				req.OnStatement = func(rec recorder.StatementRecord) {
 					rec.SessionID = sessionID
 					rec.OperationID = fileOpID
 					rec.Version = recVersion
 					rec.Credential = binding.Name
 					rec.ReleaseTag = strings.TrimSpace(args.SQLReleaseTag)
-					rec.Mode = "migrate"
-					rec.Statement = sanitizeSecretText(rec.Statement)
+					rec.Mode = recMode
+					rec.Statement = redactSQLPasswordLiterals(sanitizeSecretText(rec.Statement))
 					rec.Error = sanitizeSecretText(rec.Error)
-					_ = recStore.Append(rec)
+					if appendErr := recStore.Append(rec); appendErr != nil {
+						recordWarnings = append(recordWarnings, fmt.Sprintf("history append failed for %s: %v", fileOpID, appendErr))
+					}
 				}
 				execRes, execErr := executeDoSQLDirect(execCtx, req)
 				if useJournal && fileVersion != 0 {
-					_ = endDoSQLVersion(journalPath, fileVersion, fileOpID, binding.Name, fp, execRes, execErr)
+					if endErr := endDoSQLVersion(journalPath, fileVersion, fileOpID, binding.Name, fp, execRes, execErr); endErr != nil {
+						recordWarnings = append(recordWarnings, fmt.Sprintf("version journal end failed for %s v%d (committed=%v): %v — do not rerun business mutation blindly", fileOpID, fileVersion, execRes.Committed, endErr))
+					}
 				}
 				return execRes.Applied, total, execErr
 			})
+		if res != nil && len(res.Warnings) > 0 {
+			recordWarnings = append(recordWarnings, res.Warnings...)
+		}
+		migrateMode := "migrate"
+		if args.SQLDryRun {
+			migrateMode = "migrate_dry_run"
+		}
 		if err != nil {
 			_ = writeDirectDoSQLEvidence(sessionID, doSQLDirectReport{
-				OperationID: opID, Mode: "migrate", Engine: target.Engine, Database: target.Database,
+				OperationID: opID, Mode: migrateMode, Engine: target.Engine, Database: target.Database,
 				Credential: binding.Name, Version: lastJournalVersion, JournalPath: journalPath,
+				RecordWarnings: recordWarnings, EvidenceIncomplete: len(recordWarnings) > 0,
 			}, err)
+			if len(recordWarnings) > 0 {
+				return "", fmt.Errorf("%w (operation_id=%s record_warnings=%s)", err, opID, strings.Join(recordWarnings, "; "))
+			}
 			return "", err
 		}
 		var snapPath, snapHash string
-		if len(res.Executed) > 0 {
+		if !args.SQLDryRun && len(res.Executed) > 0 {
 			snapVer := lastJournalVersion
 			if snapVer == 0 {
 				snapVer = res.Current
@@ -556,15 +671,21 @@ func handleDirectDoSQLAction(ctx context.Context, sessionID string, args api.Age
 			snapPath, snapHash = captureDoSQLSnapshot(ctx, target, snapVer)
 		}
 		evidencePath := writeDirectDoSQLEvidence(sessionID, doSQLDirectReport{
-			OperationID: opID, Mode: "migrate", Engine: target.Engine, Database: target.Database,
+			OperationID: opID, Mode: migrateMode, Engine: target.Engine, Database: target.Database,
 			Credential: binding.Name, Version: lastJournalVersion, JournalPath: journalPath,
 			SnapshotPath: snapPath, SchemaHash: snapHash,
+			RecordWarnings: recordWarnings, EvidenceIncomplete: len(recordWarnings) > 0,
 		}, nil)
-		out, _ := json.MarshalIndent(map[string]interface{}{
-			"operation_id": opID, "mode": "migrate", "engine": target.Engine, "database": target.Database,
+		respMap := map[string]interface{}{
+			"operation_id": opID, "mode": migrateMode, "engine": target.Engine, "database": target.Database,
 			"credential": binding.Name, "version": lastJournalVersion, "journal_path": journalPath,
 			"evidence_path": evidencePath, "result": res, "snapshot_path": snapPath, "schema_hash": snapHash,
-		}, "", "  ")
+		}
+		if len(recordWarnings) > 0 {
+			respMap["record_warnings"] = recordWarnings
+			respMap["evidence_incomplete"] = true
+		}
+		out, _ := json.MarshalIndent(respMap, "", "  ")
 		return string(out), nil
 
 	case "backfill":
@@ -597,17 +718,40 @@ func handleDirectDoSQLAction(ctx context.Context, sessionID string, args api.Age
 			StartAfterID: args.SQLBackfillStartID,
 			DryRun:       args.SQLDryRun,
 		})
-		if err != nil {
-			_ = writeDirectDoSQLEvidence(sessionID, doSQLDirectReport{
-				OperationID: opID, Mode: "backfill", Engine: target.Engine, Database: target.Database, Credential: binding.Name,
-			}, err)
-			return "", err
-		}
 		bfMode := "backfill"
 		if args.SQLDryRun {
 			bfMode = "backfill_dry_run"
 		}
-		_ = recStore.Append(recorder.StatementRecord{
+		if err != nil {
+			committedPartial := !args.SQLDryRun && bfRes != nil && bfRes.Batches > 0
+			_ = recStore.Append(recorder.StatementRecord{
+				SessionID:    sessionID,
+				OperationID:  opID,
+				Engine:       target.Engine,
+				Database:     target.Database,
+				Credential:   binding.Name,
+				ReleaseTag:   strings.TrimSpace(args.SQLReleaseTag),
+				Mode:         bfMode,
+				Kind:         "backfill",
+				Statement:    sanitizeSecretText(fmt.Sprintf("BACKFILL %s SET %s WHERE %s", strings.TrimSpace(args.SQLBackfillTable), strings.TrimSpace(args.SQLBackfillSet), strings.TrimSpace(args.SQLBackfillWhere))),
+				AffectedRows: func() int64 { if bfRes != nil { return bfRes.TotalAffected }; return 0 }(),
+				DurationMS:   func() int64 { if bfRes != nil { return bfRes.DurationMS }; return 0 }(),
+				Status:       "failed",
+				Committed:    &committedPartial,
+				Error:        sanitizeSecretText(err.Error()),
+			})
+			_ = writeDirectDoSQLEvidence(sessionID, doSQLDirectReport{
+				OperationID: opID, Mode: bfMode, Engine: target.Engine, Database: target.Database,
+				Credential: binding.Name, BackfillProgress: bfRes,
+			}, err)
+			if bfRes != nil && bfRes.Batches > 0 {
+				return "", fmt.Errorf("%w (operation_id=%s committed_batches=%d committed_rows=%d last_key=%d; resume with --start-after %d)", err, opID, bfRes.Batches, bfRes.TotalAffected, bfRes.LastKey, bfRes.LastKey)
+			}
+			return "", fmt.Errorf("%w (operation_id=%s)", err, opID)
+		}
+		var bfWarnings []string
+		bfCommitted := !args.SQLDryRun
+		if appendErr := recStore.Append(recorder.StatementRecord{
 			SessionID:    sessionID,
 			OperationID:  opID,
 			Engine:       target.Engine,
@@ -620,14 +764,23 @@ func handleDirectDoSQLAction(ctx context.Context, sessionID string, args api.Age
 			AffectedRows: bfRes.TotalAffected,
 			DurationMS:   bfRes.DurationMS,
 			Status:       "succeeded",
-		})
+			Committed:    &bfCommitted,
+		}); appendErr != nil {
+			bfWarnings = append(bfWarnings, fmt.Sprintf("history append failed for %s: %v", opID, appendErr))
+		}
 		evidencePath := writeDirectDoSQLEvidence(sessionID, doSQLDirectReport{
 			OperationID: opID, Mode: bfMode, Engine: target.Engine, Database: target.Database, Credential: binding.Name,
+			BackfillProgress: bfRes, RecordWarnings: bfWarnings, EvidenceIncomplete: len(bfWarnings) > 0,
 		}, nil)
-		out, _ := json.MarshalIndent(map[string]interface{}{
+		bfResp := map[string]interface{}{
 			"operation_id": opID, "mode": bfMode, "engine": target.Engine, "database": target.Database,
 			"credential": binding.Name, "evidence_path": evidencePath, "result": bfRes,
-		}, "", "  ")
+		}
+		if len(bfWarnings) > 0 {
+			bfResp["record_warnings"] = bfWarnings
+			bfResp["evidence_incomplete"] = true
+		}
+		out, _ := json.MarshalIndent(bfResp, "", "  ")
 		return string(out), nil
 
 	case "lint":
@@ -725,9 +878,12 @@ func handleDirectDoSQLPrompt(ctx context.Context, sessionID string, args api.Age
 		rec.Credential = binding.Name
 		rec.ReleaseTag = strings.TrimSpace(args.SQLReleaseTag)
 		rec.Mode = report.Mode
-		rec.Statement = sanitizeSecretText(rec.Statement)
+		rec.Statement = redactSQLPasswordLiterals(sanitizeSecretText(rec.Statement))
 		rec.Error = sanitizeSecretText(rec.Error)
-		_ = recStore.Append(rec)
+		if appendErr := recStore.Append(rec); appendErr != nil {
+			report.RecordWarnings = append(report.RecordWarnings, fmt.Sprintf("history append failed for %s: %v", report.OperationID, appendErr))
+			report.EvidenceIncomplete = true
+		}
 	}
 	result, execErr := executeDoSQLDirect(ctx, request)
 	report.Result = result
@@ -735,6 +891,8 @@ func handleDirectDoSQLPrompt(ctx context.Context, sessionID string, args api.Age
 		if err := endDoSQLVersion(journalPath, report.Version, report.OperationID, binding.Name, report.StatementFingerprint, result, execErr); err != nil {
 			// The change already ran; say the record is missing instead of hiding it.
 			report.VersionRecordError = err.Error()
+			report.RecordWarnings = append(report.RecordWarnings, fmt.Sprintf("version journal end failed for %s v%d (committed=%v): %v — do not retry business mutation blindly", report.OperationID, report.Version, result.Committed, err))
+			report.EvidenceIncomplete = true
 		}
 		if execErr == nil {
 			report.SnapshotPath, report.SchemaHash = captureDoSQLSnapshot(ctx, target, report.Version)

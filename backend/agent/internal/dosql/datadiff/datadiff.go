@@ -27,27 +27,30 @@ type RowDiff struct {
 }
 
 type TableDiffResult struct {
-	Engine        string    `json:"engine"`
-	Table         string    `json:"table"`
-	KeyColumn     string    `json:"key_column"`
-	ChunksChecked int       `json:"chunks_checked"`
-	ChunksMatched int       `json:"chunks_matched"`
-	ChunksDiffed  int       `json:"chunks_diffed"`
-	Identical     bool      `json:"identical"`
-	DiffCount     int       `json:"diff_count"`
-	Truncated     bool      `json:"truncated,omitempty"`
-	Diffs         []RowDiff `json:"diffs"`
+	Engine             string    `json:"engine"`
+	Table              string    `json:"table"`
+	KeyColumn          string    `json:"key_column"`
+	ChunksChecked      int       `json:"chunks_checked"`
+	ChunksMatched      int       `json:"chunks_matched"`
+	ChunksDiffed       int       `json:"chunks_diffed"`
+	Identical          bool      `json:"identical"`
+	DiffCount          int       `json:"diff_count"`
+	DeleteCount        int       `json:"delete_count,omitempty"`
+	OmittedDeleteCount int       `json:"omitted_delete_count,omitempty"`
+	Truncated          bool      `json:"truncated,omitempty"`
+	Diffs              []RowDiff `json:"diffs"`
 }
 
 type Options struct {
-	Engine      string
-	Table       string
-	KeyColumn   string
-	Columns     []string
-	ChunkSize   int64 // default 10000
-	LeafSize    int64 // default 500 (below this, stream rows and merge-join)
-	MaxDiffs    int   // default 100
-	GenerateFix bool
+	Engine         string
+	Table          string
+	KeyColumn      string
+	Columns        []string
+	ChunkSize      int64 // default 10000
+	LeafSize       int64 // default 500 (below this, stream rows and merge-join)
+	MaxDiffs       int   // default 100
+	GenerateFix    bool
+	IncludeDeletes bool
 }
 
 type chunkRange struct {
@@ -137,6 +140,13 @@ func CompareIntKeyTables(ctx context.Context, srcDB, dstDB *sql.DB, opts Options
 		diffs := mergeCompareRows(opts, srcRows, dstRows)
 		for _, d := range diffs {
 			res.DiffCount++
+			if d.Kind == DiffExtraInTarget && opts.GenerateFix {
+				if opts.IncludeDeletes {
+					res.DeleteCount++
+				} else {
+					res.OmittedDeleteCount++
+				}
+			}
 			if len(res.Diffs) < opts.MaxDiffs {
 				res.Diffs = append(res.Diffs, d)
 			} else {
@@ -289,7 +299,7 @@ func mergeCompareRows(opts Options, src, dst []orderedRow) []RowDiff {
 			i++
 		case src[i].Key > dst[j].Key:
 			d := RowDiff{Kind: DiffExtraInTarget, Key: fmt.Sprint(dst[j].Key), Target: dst[j].Values}
-			if opts.GenerateFix {
+			if opts.GenerateFix && opts.IncludeDeletes {
 				d.FixSQL = fmt.Sprintf("DELETE FROM %s WHERE %s = %d;", quoteID(opts.Engine, opts.Table), quoteID(opts.Engine, opts.KeyColumn), dst[j].Key)
 			}
 			diffs = append(diffs, d)
@@ -315,7 +325,7 @@ func mergeCompareRows(opts Options, src, dst []orderedRow) []RowDiff {
 	}
 	for ; j < len(dst); j++ {
 		d := RowDiff{Kind: DiffExtraInTarget, Key: fmt.Sprint(dst[j].Key), Target: dst[j].Values}
-		if opts.GenerateFix {
+		if opts.GenerateFix && opts.IncludeDeletes {
 			d.FixSQL = fmt.Sprintf("DELETE FROM %s WHERE %s = %d;", quoteID(opts.Engine, opts.Table), quoteID(opts.Engine, opts.KeyColumn), dst[j].Key)
 		}
 		diffs = append(diffs, d)

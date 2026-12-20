@@ -55,6 +55,13 @@ var structuredDoopsMutationSpecs = []structuredDoopsMutationSpec{
 		MCPTool:           helmMCPToolName,
 		AllowedOperations: func() []string { return helmMutationOperations },
 	},
+	{
+		ModelTool:         "dosql_exec",
+		RuntimeTool:       "mcp_dosql_exec",
+		Server:            mcpDomainDoSQL,
+		MCPTool:           doSQLExecMCPToolName,
+		AllowedOperations: func() []string { return doSQLExecMutationOperations },
+	},
 }
 
 func lookupStructuredDoopsMutationSpec(modelTool string) (structuredDoopsMutationSpec, bool) {

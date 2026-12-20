@@ -178,9 +178,22 @@ func (c *doagentToolTraceCollector) rejectionSummary() string {
 	return strings.Join(rejections, ",")
 }
 
+func (c *doagentToolTraceCollector) hasDoSQLMutationTrace() bool {
+	for _, trace := range c.orderedTraces() {
+		if modelVisibleDoagentToolName(trace.ToolName) == "dosql_exec" {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *doagentToolTraceCollector) requireCompletedToolEvidence() error {
+	doSQLGuidance := ""
+	if c.hasDoSQLMutationTrace() {
+		doSQLGuidance = " (evidence incomplete: check original operation_id via doops sql --mode history before retrying)"
+	}
 	if unresolved := c.unresolvedMutationSummary(); unresolved != "" {
-		return fmt.Errorf("doagent_apply_tool_evidence_missing: %s", unresolved)
+		return fmt.Errorf("doagent_apply_tool_evidence_missing: %s%s", unresolved, doSQLGuidance)
 	}
 	traces := c.orderedTraces()
 	for i, trace := range traces {
@@ -237,9 +250,9 @@ func (c *doagentToolTraceCollector) requireCompletedToolEvidence() error {
 		}
 	}
 	if rejected := c.rejectionSummary(); rejected != "" {
-		return fmt.Errorf("doagent_apply_tool_evidence_missing: %s", rejected)
+		return fmt.Errorf("doagent_apply_tool_evidence_missing: %s%s", rejected, doSQLGuidance)
 	}
-	return fmt.Errorf("doagent_apply_tool_evidence_missing")
+	return fmt.Errorf("doagent_apply_tool_evidence_missing%s", doSQLGuidance)
 }
 
 // A later serial success can recover a known failure of the same Helm intent.

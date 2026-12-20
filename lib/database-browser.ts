@@ -9,7 +9,15 @@ export interface QueryResult {
   engine: string
   database: string
   credential: string
-  result: { status: "verified"; statements: { columns?: string[]; rows?: string[][]; truncated?: boolean }[] }
+  result: {
+    status: "verified"
+    statements: {
+      columns?: string[]
+      rows?: string[][]
+      values?: (string | number | boolean | null)[][]
+      truncated?: boolean
+    }[]
+  }
 }
 
 interface QueryOptions {
@@ -39,7 +47,9 @@ function validStatement(statement: QueryResult["result"]["statements"][number]) 
   return validStrings(columns) && columns.length > 0 &&
     (statement.truncated === undefined || typeof statement.truncated === "boolean") &&
     (statement.rows === undefined || (Array.isArray(statement.rows) && statement.rows.every(row =>
-      validStrings(row) && row.length === columns.length)))
+      validStrings(row) && row.length === columns.length))) &&
+    (statement.values === undefined || (Array.isArray(statement.values) && statement.values.every(row =>
+      Array.isArray(row) && row.length === columns.length)))
 }
 
 export async function queryDatabase({ session, target, sessionId, engine, database, credential, sql, signal, onCancelReady }: QueryOptions): Promise<QueryResult> {

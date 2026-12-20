@@ -103,6 +103,8 @@ func runSQLCommand(args []string, sessionName string, servers []Server, configEr
 	allSessions := flags.Bool("all-sessions", false, "Include history across all sessions for --mode history or --mode pack")
 	baseline := flags.Int64("baseline", 0, "Mark an existing database at this baseline version on first --mode migrate")
 	resume := flags.Bool("resume", false, "Resume a dirty/partially-committed migration from the last applied statement (--mode migrate)")
+	requireChecksum := flags.Bool("require-checksum", false, "Fail closed if dosql.sum is missing in --dir (automatic when --release-tag is set on --mode migrate)")
+	allowMissingChecksum := flags.Bool("allow-missing-checksum", false, "Explicitly permit --mode migrate without a dosql.sum checksum manifest")
 	backfillTable := flags.String("table", "", "Target table name for --mode backfill or --mode datadiff")
 	backfillKey := flags.String("key-column", "id", "Integer primary/unique key column for --mode backfill")
 	backfillSet := flags.String("set", "", "SQL SET assignment clause for --mode backfill (e.g. 'status_v2 = status')")
@@ -335,6 +337,9 @@ func runSQLCommand(args []string, sessionName string, servers []Server, configEr
 			if *generateFix {
 				arguments["sql_datadiff_fix"] = true
 			}
+			if *includeDeletes {
+				arguments["sql_datadiff_include_deletes"] = true
+			}
 		}
 		if parsedMode == sqlModeBackfill {
 			if strings.TrimSpace(*backfillTable) == "" || strings.TrimSpace(*backfillSet) == "" {
@@ -360,11 +365,18 @@ func runSQLCommand(args []string, sessionName string, servers []Server, configEr
 			}
 		}
 		if parsedMode == sqlModeStatus || parsedMode == sqlModeMigrate {
+			if parsedMode == sqlModeStatus && *dryRun {
+				return fmt.Errorf("--dry-run 不适用于 --mode status")
+			}
 			dir := resolveDefaultMigrationsDir(*migrateDir)
 			if dir != "" {
-				manifest, err := loadCLIMigrationDirJSON(dir, parsedMode == sqlModeMigrate)
+				requireSum := parsedMode == sqlModeMigrate && (strings.TrimSpace(*releaseTag) != "" || *requireChecksum) && !*allowMissingChecksum
+				manifest, sumStatus, err := loadCLIMigrationDirJSONWithOptions(dir, parsedMode == sqlModeMigrate, requireSum)
 				if err != nil {
 					return err
+				}
+				if sumStatus == "missing" {
+					fmt.Fprintf(os.Stderr, "dosql_checksum=missing dir=%s (未提供 dosql.sum，未执行迁移文件清单校验)\n", dir)
 				}
 				arguments["sql_migrations"] = manifest
 			} else if parsedMode == sqlModeMigrate && *baseline == 0 {
@@ -375,6 +387,9 @@ func runSQLCommand(args []string, sessionName string, servers []Server, configEr
 			}
 			if *resume {
 				arguments["sql_resume"] = true
+			}
+			if parsedMode == sqlModeMigrate && *dryRun {
+				arguments["sql_dry_run"] = true
 			}
 		}
 		if parsedMode == sqlModeLint {
@@ -446,7 +461,11 @@ func runSQLCommand(args []string, sessionName string, servers []Server, configEr
 	if parsedMode == sqlModeQuery {
 		credentialMode = "auto"
 	}
-	return runSkillPrompt("dosql", sqlGatewayOperation(parsedMode), *target, sessionName, instruction, credentialMode, nil, servers, configErr, ss, verbose)
+	var extraArgs map[string]interface{}
+	if db := strings.TrimSpace(*database); db != "" {
+		extraArgs = map[string]interface{}{"sql_database": db}
+	}
+	return runSkillPromptWith("dosql", sqlGatewayOperation(parsedMode), *target, sessionName, instruction, credentialMode, nil, extraArgs, servers, configErr, ss, verbose)
 }
 
 func runLocalSQLResourceDiscovery(root, resourcesFile, displayResourcesFile, project, environment, script, target string, servers []Server, configErr error) error {

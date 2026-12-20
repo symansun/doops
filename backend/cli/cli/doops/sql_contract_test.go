@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -61,7 +63,18 @@ func TestSQLCLIArgumentCombinationsReachTheExpectedRPC(t *testing.T) {
 	file := writeSQLFixture(t, "change.sql", change)
 	queryFile := writeSQLFixture(t, "query.sql", query)
 	migDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(migDir, "V001__init.sql"), []byte(change+";\n"), 0644); err != nil {
+	migBody := []byte(change + ";\n")
+	if err := os.WriteFile(filepath.Join(migDir, "V001__init.sql"), migBody, 0644); err != nil {
+		t.Fatal(err)
+	}
+	migSum := sha256.Sum256(migBody)
+	sumLine := "V001__init.sql sha256:" + hex.EncodeToString(migSum[:]) + "\n"
+	h1 := sha256.Sum256([]byte(sumLine))
+	if err := os.WriteFile(filepath.Join(migDir, "dosql.sum"), []byte("h1:"+hex.EncodeToString(h1[:])+"\n"+sumLine), 0644); err != nil {
+		t.Fatal(err)
+	}
+	migDirNoSum := t.TempDir()
+	if err := os.WriteFile(filepath.Join(migDirNoSum, "V001__init.sql"), migBody, 0644); err != nil {
 		t.Fatal(err)
 	}
 	migManifest, err := loadCLIMigrationDirJSON(migDir, true)
@@ -79,7 +92,9 @@ func TestSQLCLIArgumentCombinationsReachTheExpectedRPC(t *testing.T) {
 		fail string
 	}{
 		{"natural query", []string{"--mode", "query", "--request", "count orders"}, map[string]interface{}{"operation": "ask", "credential_mode": "auto"}, ""},
+		{"natural query with structured database", []string{"--mode", "query", "--database", "orders", "--request", "count orders"}, map[string]interface{}{"operation": "ask", "credential_mode": "auto", "sql_database": "orders"}, ""},
 		{"natural plan", []string{"--mode", "plan", "--request", "add external_id"}, map[string]interface{}{"operation": "ask"}, ""},
+		{"natural plan with structured database", []string{"--mode", "plan", "--database", "orders", "--request", "add external_id"}, map[string]interface{}{"operation": "ask", "sql_database": "orders"}, ""},
 		{"natural discover", []string{"--mode", "discover", "--request", "list databases"}, map[string]interface{}{"operation": "ask"}, ""},
 		{"direct query", []string{"--mode", "query", "--sql", query, "--credential", "orders-app"}, map[string]interface{}{"operation": "ask", "credential_mode": "auto", "sql": query, "sql_credential": "orders-app"}, ""},
 		{"query file", []string{"--mode", "query", "--file", queryFile}, map[string]interface{}{"operation": "ask", "credential_mode": "auto", "sql": query}, ""},
@@ -91,6 +106,9 @@ func TestSQLCLIArgumentCombinationsReachTheExpectedRPC(t *testing.T) {
 		{"lint", []string{"--mode", "lint", "--database", "orders", "--sql", change}, map[string]interface{}{"operation": "ask", "credential_mode": "auto", "sql_action": "lint", "sql_database": "orders", "sql": change}, ""},
 		{"status", []string{"--mode", "status", "--database", "orders", "--dir", migDir}, map[string]interface{}{"operation": "ask", "credential_mode": "auto", "sql_action": "status", "sql_database": "orders", "sql_migrations": migManifestNoContent}, ""},
 		{"migrate", []string{"--mode", "migrate", "--database", "orders", "--dir", migDir, "--release-tag", "v1.0"}, map[string]interface{}{"operation": "apply", "credential_mode": "auto", "sql_action": "migrate", "sql_database": "orders", "sql_migrations": migManifest, "sql_release_tag": "v1.0"}, ""},
+		{"migrate dry run", []string{"--mode", "migrate", "--database", "orders", "--dir", migDir, "--dry-run"}, map[string]interface{}{"operation": "apply", "credential_mode": "auto", "sql_action": "migrate", "sql_database": "orders", "sql_migrations": migManifest, "sql_dry_run": true}, ""},
+		{"migrate release missing sum rejected", []string{"--mode", "migrate", "--database", "orders", "--dir", migDirNoSum, "--release-tag", "v1.0"}, nil, "dosql_migrate_sum_missing"},
+		{"status dry run rejected", []string{"--mode", "status", "--database", "orders", "--dir", migDir, "--dry-run"}, nil, "--dry-run"},
 		{"backfill", []string{"--mode", "backfill", "--database", "orders", "--table", "orders", "--set", "status='ok'", "--batch-size", "500", "--dry-run"}, map[string]interface{}{"operation": "apply", "credential_mode": "auto", "sql_action": "backfill", "sql_database": "orders", "sql_backfill_table": "orders", "sql_backfill_key": "id", "sql_backfill_set": "status='ok'", "sql_backfill_batch": float64(500), "sql_dry_run": true}, ""},
 		{"history all sessions", []string{"--mode", "history", "--database", "orders", "--all-sessions"}, map[string]interface{}{"operation": "ask", "credential_mode": "auto", "sql_action": "history", "sql_database": "orders", "sql_all_sessions": true}, ""},
 		{"natural apply rejected", []string{"--mode", "apply", "--request", "add a column"}, nil, "it does not translate --request"},

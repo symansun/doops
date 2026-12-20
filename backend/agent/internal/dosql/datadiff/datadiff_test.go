@@ -45,7 +45,8 @@ func TestCompareIntKeyTablesBisectionAndFixSQL(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := CompareIntKeyTables(t.Context(), src, dst, Options{
+	// Default IncludeDeletes=false must NOT emit DELETE SQL for extra target rows (DAT-02).
+	defaultRes, err := CompareIntKeyTables(t.Context(), src, dst, Options{
 		Engine:      "sqlite",
 		Table:       "sys_dict",
 		KeyColumn:   "id",
@@ -57,8 +58,34 @@ func TestCompareIntKeyTablesBisectionAndFixSQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Identical || res.DiffCount != 3 || res.ChunksChecked < 4 {
-		t.Fatalf("unexpected datadiff result: %+v", res)
+	if defaultRes.Identical || defaultRes.DiffCount != 3 || defaultRes.ChunksChecked < 4 {
+		t.Fatalf("unexpected datadiff result: %+v", defaultRes)
+	}
+	if defaultRes.DeleteCount != 0 || defaultRes.OmittedDeleteCount != 1 {
+		t.Fatalf("expected DeleteCount=0 OmittedDeleteCount=1 by default, got %+v", defaultRes)
+	}
+	for _, d := range defaultRes.Diffs {
+		if d.Kind == DiffExtraInTarget && d.FixSQL != "" {
+			t.Fatalf("DELETE must not be emitted when IncludeDeletes=false: %+v", d)
+		}
+	}
+
+	// Explicit IncludeDeletes=true emits DELETE and reports DeleteCount=1.
+	res, err := CompareIntKeyTables(t.Context(), src, dst, Options{
+		Engine:         "sqlite",
+		Table:          "sys_dict",
+		KeyColumn:      "id",
+		Columns:        []string{"id", "code", "label"},
+		ChunkSize:      50,
+		LeafSize:       15,
+		GenerateFix:    true,
+		IncludeDeletes: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.DeleteCount != 1 || res.OmittedDeleteCount != 0 {
+		t.Fatalf("expected DeleteCount=1 OmittedDeleteCount=0, got %+v", res)
 	}
 	// Apply generated fix SQL to target and verify tables become 100% identical!
 	for _, d := range res.Diffs {

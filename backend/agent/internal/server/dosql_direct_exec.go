@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -63,6 +64,7 @@ type doSQLStatementResult struct {
 	AffectedRows int64      `json:"affected_rows,omitempty"`
 	Columns      []string   `json:"columns,omitempty"`
 	Rows         [][]string `json:"rows,omitempty"`
+	Values       [][]any    `json:"values,omitempty"`
 	Truncated    bool       `json:"truncated,omitempty"`
 	DurationMS   int64      `json:"duration_ms,omitempty"`
 }
@@ -76,17 +78,20 @@ type doSQLSegmentResult struct {
 }
 
 type doSQLDirectResult struct {
-	Status          string                 `json:"status"`
-	Committed       bool                   `json:"committed"`
-	ImplicitCommits int                    `json:"implicit_commits,omitempty"`
-	Applied         int                    `json:"applied,omitempty"`
-	Total           int                    `json:"total,omitempty"`
-	AuthSource      string                 `json:"auth_source,omitempty"`
-	Segments        []doSQLSegmentResult   `json:"segments,omitempty"`
-	Statements      []doSQLStatementResult `json:"statements"`
-	Verification    *doSQLStatementResult  `json:"verification,omitempty"`
-	Policy          *policy.Report         `json:"policy,omitempty"`
-	DurationMS      int64                  `json:"duration_ms"`
+	Status             string                 `json:"status"`
+	Committed          bool                   `json:"committed"`
+	ImplicitCommits    int                    `json:"implicit_commits,omitempty"`
+	Applied            int                    `json:"applied,omitempty"`
+	Total              int                    `json:"total,omitempty"`
+	AuthSource         string                 `json:"auth_source,omitempty"`
+	Segments           []doSQLSegmentResult   `json:"segments,omitempty"`
+	Statements         []doSQLStatementResult `json:"statements"`
+	Verification       *doSQLStatementResult  `json:"verification,omitempty"`
+	VerificationStatus string                 `json:"verification_status,omitempty"`
+	VerificationNote   string                 `json:"verification_note,omitempty"`
+	BusinessVerified   bool                   `json:"business_verified,omitempty"`
+	Policy             *policy.Report         `json:"policy,omitempty"`
+	DurationMS         int64                  `json:"duration_ms"`
 }
 
 type sqlQueryExecutor interface {
@@ -198,29 +203,39 @@ func executeDoSQLDirect(ctx context.Context, request doSQLDirectRequest) (doSQLD
 		return result, doSQLFailure("dosql_session_setup_failed", err.Error())
 	}
 
-	recordStmt := func(seg lexer.Segment, stmt lexer.Statement, res doSQLStatementResult, execErr error) {
-		if request.OnStatement == nil {
-			return
-		}
-		status := "succeeded"
+	buildRecord := func(seg lexer.Segment, stmt lexer.Statement, res doSQLStatementResult, status string, committed bool, execErr error) recorder.StatementRecord {
 		errText := ""
 		if execErr != nil {
-			status = "failed"
 			errText = sanitizeSecretText(execErr.Error())
 		}
-		request.OnStatement(recorder.StatementRecord{
+		c := committed
+		return recorder.StatementRecord{
 			Engine:       request.Target.Engine,
 			Database:     request.Target.Database,
 			Kind:         string(stmt.Kind),
 			SegmentIndex: seg.Index,
 			Atomic:       seg.Atomic,
-			Statement:    sanitizeSecretText(stmt.Executable),
+			Statement:    redactSQLPasswordLiterals(sanitizeSecretText(stmt.Executable)),
 			StmtHash:     stmt.Hash,
 			AffectedRows: res.AffectedRows,
 			DurationMS:   res.DurationMS,
 			Status:       status,
+			Committed:    &c,
 			Error:        errText,
-		})
+		}
+	}
+	emitRecord := func(rec recorder.StatementRecord) {
+		if request.OnStatement != nil {
+			request.OnStatement(rec)
+		}
+	}
+	flushRolledBack := func(pending []recorder.StatementRecord, status string) {
+		c := false
+		for _, rec := range pending {
+			rec.Status = status
+			rec.Committed = &c
+			emitRecord(rec)
+		}
 	}
 
 	// Fast-path: pure read-only or single transactional segment (preserves exact
@@ -237,46 +252,68 @@ func executeDoSQLDirect(ctx context.Context, request doSQLDirectRequest) (doSQLD
 			}
 		}()
 		seg := lexer.Segment{Index: 1, Kind: lexer.SegmentTransaction, Atomic: true, Statements: parsed}
+		var pendingRecs []recorder.StatementRecord
+		var pendingStmts []doSQLStatementResult
 		for _, stmt := range parsed {
 			stmtStart := time.Now()
 			executed, err := runDoSQLStatementOn(ctx, tx, stmt.Executable)
 			executed.Kind = string(stmt.Kind)
 			executed.SegmentIndex = seg.Index
 			executed.DurationMS = time.Since(stmtStart).Milliseconds()
-			recordStmt(seg, stmt, executed, err)
 			if err != nil {
+				_ = tx.Rollback()
+				flushRolledBack(pendingRecs, "rolled_back")
+				emitRecord(buildRecord(seg, stmt, executed, "failed", false, err))
 				if isPGReadCanceled(request, ctx, err) {
 					result.Status = "canceled"
 					return result, errDoSQLReadCanceled
 				}
 				return result, doSQLFailure("dosql_statement_failed", fmt.Sprintf("statement %d: %v%s", stmt.Index, err, partialCommitNote(&result)))
 			}
-			result.Statements = append(result.Statements, executed)
-			result.Applied++
+			pendingStmts = append(pendingStmts, executed)
+			pendingRecs = append(pendingRecs, buildRecord(seg, stmt, executed, "pending", false, nil))
 		}
 		if strings.TrimSpace(request.Verification) != "" {
 			verified, err := runDoSQLStatementOn(ctx, tx, request.Verification)
 			if err != nil {
+				_ = tx.Rollback()
+				flushRolledBack(pendingRecs, "rolled_back")
 				return result, doSQLFailure("dosql_verification_failed", err.Error()+partialCommitNote(&result))
 			}
 			result.Verification = &verified
 		}
+		applyVerificationMetadata(&result)
 		result.DurationMS = time.Since(started).Milliseconds()
 		if request.ReadOnly || request.DryRun {
-			result.Status = "verified"
+			result.Statements = pendingStmts
+			result.Applied = len(pendingStmts)
 			if request.DryRun {
 				result.Status = "dry_run_rolled_back"
+				flushRolledBack(pendingRecs, "dry_run_rolled_back")
+			} else {
+				result.Status = "verified"
+				flushRolledBack(pendingRecs, "succeeded")
 			}
 			result.Segments = []doSQLSegmentResult{{Index: 1, Kind: string(seg.Kind), Atomic: true, Committed: false, Statements: len(parsed)}}
 			return result, nil
 		}
 		if err := tx.Commit(); err != nil {
+			_ = tx.Rollback()
+			flushRolledBack(pendingRecs, "rolled_back")
 			return result, doSQLFailure("dosql_commit_failed", err.Error()+partialCommitNote(&result))
 		}
 		committed = true
 		result.Committed = true
+		result.Statements = pendingStmts
+		result.Applied = len(pendingStmts)
 		result.Status = "verified"
 		result.Segments = []doSQLSegmentResult{{Index: 1, Kind: string(seg.Kind), Atomic: true, Committed: true, Statements: len(parsed)}}
+		c := true
+		for _, rec := range pendingRecs {
+			rec.Status = "succeeded"
+			rec.Committed = &c
+			emitRecord(rec)
+		}
 		return result, nil
 	}
 
@@ -293,29 +330,39 @@ func executeDoSQLDirect(ctx context.Context, request doSQLDirectRequest) (doSQLD
 			if err != nil {
 				return result, doSQLFailure("dosql_transaction_failed", err.Error()+partialCommitNote(&result))
 			}
-			txCommitted := false
+			var pendingRecs []recorder.StatementRecord
+			var pendingStmts []doSQLStatementResult
 			for _, stmt := range seg.Statements {
 				stmtStart := time.Now()
 				executed, err := runDoSQLStatementOn(ctx, tx, stmt.Executable)
 				executed.Kind = string(stmt.Kind)
 				executed.SegmentIndex = seg.Index
 				executed.DurationMS = time.Since(stmtStart).Milliseconds()
-				recordStmt(seg, stmt, executed, err)
 				if err != nil {
 					_ = tx.Rollback()
+					flushRolledBack(pendingRecs, "rolled_back")
+					emitRecord(buildRecord(seg, stmt, executed, "failed", false, err))
 					return result, doSQLFailure("dosql_statement_failed", fmt.Sprintf("statement %d (segment %d): %v%s", stmt.Index, seg.Index, err, partialCommitNote(&result)))
 				}
-				result.Statements = append(result.Statements, executed)
-				result.Applied++
+				pendingStmts = append(pendingStmts, executed)
+				pendingRecs = append(pendingRecs, buildRecord(seg, stmt, executed, "pending", false, nil))
 			}
 			if err := tx.Commit(); err != nil {
 				_ = tx.Rollback()
+				flushRolledBack(pendingRecs, "rolled_back")
 				return result, doSQLFailure("dosql_commit_failed", err.Error()+partialCommitNote(&result))
 			}
-			txCommitted = true
-			segRes.Committed = txCommitted
+			segRes.Committed = true
 			result.Committed = true
+			result.Statements = append(result.Statements, pendingStmts...)
+			result.Applied += len(pendingStmts)
 			result.Segments = append(result.Segments, segRes)
+			c := true
+			for _, rec := range pendingRecs {
+				rec.Status = "succeeded"
+				rec.Committed = &c
+				emitRecord(rec)
+			}
 			continue
 		}
 
@@ -326,10 +373,12 @@ func executeDoSQLDirect(ctx context.Context, request doSQLDirectRequest) (doSQLD
 			executed.Kind = string(stmt.Kind)
 			executed.SegmentIndex = seg.Index
 			executed.DurationMS = time.Since(stmtStart).Milliseconds()
-			recordStmt(seg, stmt, executed, err)
 			if err != nil {
+				emitRecord(buildRecord(seg, stmt, executed, "failed", false, err))
 				return result, doSQLFailure("dosql_statement_failed", fmt.Sprintf("statement %d (segment %d): %v%s", stmt.Index, seg.Index, err, partialCommitNote(&result)))
 			}
+			segCommitted := seg.Kind != lexer.SegmentSession
+			emitRecord(buildRecord(seg, stmt, executed, "succeeded", segCommitted, nil))
 			result.Statements = append(result.Statements, executed)
 			result.Applied++
 			if stmt.ImplicitCommit || seg.Kind == lexer.SegmentNonTransaction {
@@ -349,6 +398,7 @@ func executeDoSQLDirect(ctx context.Context, request doSQLDirectRequest) (doSQLD
 		}
 		result.Verification = &verified
 	}
+	applyVerificationMetadata(&result)
 	result.DurationMS = time.Since(started).Milliseconds()
 	result.Committed = true
 	result.Status = "verified"
@@ -431,7 +481,7 @@ func runDoSQLStatement(ctx context.Context, tx *sql.Tx, statement string) (doSQL
 }
 
 func runDoSQLStatementOn(ctx context.Context, exec sqlQueryExecutor, statement string) (doSQLStatementResult, error) {
-	executed := doSQLStatementResult{Statement: statement}
+	executed := doSQLStatementResult{Statement: redactSQLPasswordLiterals(statement)}
 	if !doSQLReadOnlyStatement(statement) {
 		outcome, err := exec.ExecContext(ctx, statement)
 		if err != nil {
@@ -462,12 +512,62 @@ func runDoSQLStatementOn(ctx context.Context, exec sqlQueryExecutor, statement s
 			return executed, err
 		}
 		row := make([]string, len(values))
+		rawRow := make([]any, len(values))
 		for index, value := range values {
 			row[index] = doSQLCellText(value)
+			rawRow[index] = doSQLCellValue(value)
 		}
 		executed.Rows = append(executed.Rows, row)
+		executed.Values = append(executed.Values, rawRow)
 	}
 	return executed, rows.Err()
+}
+
+var sqlPasswordLiteralRe = regexp.MustCompile(`(?i)\b(PASSWORD|IDENTIFIED\s+BY)\s+('(?:''|[^'])*'|"[^"]*")`)
+
+func redactSQLPasswordLiterals(stmt string) string {
+	return sqlPasswordLiteralRe.ReplaceAllString(stmt, "$1 '<REDACTED>'")
+}
+
+func doSQLCellValue(value interface{}) any {
+	switch typed := value.(type) {
+	case nil:
+		return nil
+	case []byte:
+		return redactSecretText(string(typed))
+	case time.Time:
+		return typed.UTC().Format(time.RFC3339Nano)
+	case string:
+		return redactSecretText(typed)
+	default:
+		return redactSecretText(fmt.Sprint(typed))
+	}
+}
+
+func applyVerificationMetadata(result *doSQLDirectResult) {
+	if result == nil {
+		return
+	}
+	if result.Verification == nil {
+		result.VerificationStatus = "not_run"
+		result.BusinessVerified = false
+		return
+	}
+	result.VerificationStatus = "query_executed_unasserted"
+	result.BusinessVerified = false
+	v := result.Verification
+	if len(v.Rows) == 0 {
+		result.VerificationNote = "核验查询已执行，但返回 0 行且未配置业务断言；请核对 verification.rows 原始值，不能据此判定业务已达标。"
+		return
+	}
+	if len(v.Rows) == 1 && len(v.Rows[0]) == 1 {
+		cell := strings.ToLower(strings.TrimSpace(v.Rows[0][0]))
+		if cell == "0" || cell == "false" || cell == "f" || cell == "null" || cell == "" {
+			result.VerificationNote = fmt.Sprintf("核验查询已执行，但单值返回 %q 且未配置业务断言；请人工核对 verification.values 原始值，不要视作业务条件通过。", v.Rows[0][0])
+			return
+		}
+	}
+	result.VerificationNote = "核验查询已执行，未配置显式业务断言；请人工核对 verification.values 原始值。"
 }
 
 func doSQLCellText(value interface{}) string {

@@ -29,14 +29,23 @@ var cliMigrationRe = regexp.MustCompile(`^V(\d+)__([A-Za-z0-9._-]+?)\.(sql|mongo
 // loadCLIMigrationDirJSON reads V00N__desc.sql / .mongo.json files from dir,
 // verifies dosql.sum if present, and returns the serialized JSON manifest.
 func loadCLIMigrationDirJSON(dir string, includeContent bool) (string, error) {
+	manifest, _, err := loadCLIMigrationDirJSONWithOptions(dir, includeContent, false)
+	return manifest, err
+}
+
+// loadCLIMigrationDirJSONWithOptions reads migration files and reports exact
+// dosql.sum verification status ("verified" | "missing"). When requireSum is
+// true (e.g. release-tagged migrate or --require-checksum), a missing dosql.sum
+// fails closed instead of silently passing.
+func loadCLIMigrationDirJSONWithOptions(dir string, includeContent, requireSum bool) (string, string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return "", fmt.Errorf("读取迁移目录 %s: %w", dir, err)
+		return "", "", fmt.Errorf("读取迁移目录 %s: %w", dir, err)
 	}
 	var files []cliMigrationFile
 	seen := map[int64]string{}
 	for _, entry := range entries {
-		if entry.IsDir() || entry.Name() == "dosql.sum" {
+		if entry.IsDir() || entry.Name() == "dosql.sum" || entry.Name() == cliPackStateFileName {
 			continue
 		}
 		m := cliMigrationRe.FindStringSubmatch(entry.Name())
@@ -45,15 +54,15 @@ func loadCLIMigrationDirJSON(dir string, includeContent bool) (string, error) {
 		}
 		ver, err := strconv.ParseInt(m[1], 10, 64)
 		if err != nil || ver <= 0 {
-			return "", fmt.Errorf("无效的迁移版本号: %s", entry.Name())
+			return "", "", fmt.Errorf("无效的迁移版本号: %s", entry.Name())
 		}
 		if prev, dup := seen[ver]; dup {
-			return "", fmt.Errorf("迁移版本号重复: %s 与 %s (V%d)", prev, entry.Name(), ver)
+			return "", "", fmt.Errorf("迁移版本号重复: %s 与 %s (V%d)", prev, entry.Name(), ver)
 		}
 		seen[ver] = entry.Name()
 		raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		hint := "sql"
 		if m[3] == "mongo.json" {
@@ -74,23 +83,34 @@ func loadCLIMigrationDirJSON(dir string, includeContent bool) (string, error) {
 		files = append(files, f)
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Version < files[j].Version })
-	if err := verifyCLISumFile(dir, files); err != nil {
-		return "", err
+	sumStatus, err := verifyCLISumFileStatus(dir, files)
+	if err != nil {
+		return "", sumStatus, err
+	}
+	if sumStatus == "missing" && requireSum && len(files) > 0 {
+		return "", sumStatus, errors.New("dosql_migrate_sum_missing: 发布场景迁移目录缺少 dosql.sum 校验清单，请先核对完整性或重新打包生成 dosql.sum（确需跳过请显式传入 --allow-missing-checksum）")
 	}
 	encoded, err := json.Marshal(files)
 	if err != nil {
-		return "", err
+		return "", sumStatus, err
 	}
-	return string(encoded), nil
+	return string(encoded), sumStatus, nil
 }
 
+const cliPackStateFileName = ".dosql-pack-state.json"
+
 func verifyCLISumFile(dir string, files []cliMigrationFile) error {
+	_, err := verifyCLISumFileStatus(dir, files)
+	return err
+}
+
+func verifyCLISumFileStatus(dir string, files []cliMigrationFile) (string, error) {
 	raw, err := os.ReadFile(filepath.Join(dir, "dosql.sum"))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return "missing", nil
 	}
 	if err != nil {
-		return err
+		return "error", err
 	}
 	var b strings.Builder
 	h := sha256.New()
@@ -101,21 +121,61 @@ func verifyCLISumFile(dir string, files []cliMigrationFile) error {
 	}
 	want := fmt.Sprintf("h1:%s\n%s", hex.EncodeToString(h.Sum(nil)), b.String())
 	if strings.TrimSpace(string(raw)) != strings.TrimSpace(want) {
-		return errors.New("dosql_migrate_sum_mismatch: 迁移目录与 dosql.sum 不一致，请核对文件完整性")
+		return "mismatch", errors.New("dosql_migrate_sum_mismatch: 迁移目录与 dosql.sum 不一致，请核对文件完整性")
 	}
-	return nil
+	return "verified", nil
 }
 
 type cliHistoryRecord struct {
-	Mode      string `json:"mode"`
-	Kind      string `json:"kind"`
-	Statement string `json:"statement"`
-	StmtHash  string `json:"stmt_hash"`
-	Status    string `json:"status"`
+	OperationID string `json:"operation_id,omitempty"`
+	Seq         int    `json:"seq,omitempty"`
+	Mode        string `json:"mode"`
+	Kind        string `json:"kind"`
+	Statement   string `json:"statement"`
+	StmtHash    string `json:"stmt_hash"`
+	Status      string `json:"status"`
+	Committed   *bool  `json:"committed,omitempty"`
+}
+
+type cliPackState struct {
+	PackedKeys []string `json:"packed_keys"`
+}
+
+func loadCLIPackState(dir string) map[string]bool {
+	out := map[string]bool{}
+	raw, err := os.ReadFile(filepath.Join(dir, cliPackStateFileName))
+	if err != nil {
+		return out
+	}
+	var st cliPackState
+	if json.Unmarshal(raw, &st) == nil {
+		for _, k := range st.PackedKeys {
+			if k = strings.TrimSpace(k); k != "" {
+				out[k] = true
+			}
+		}
+	}
+	return out
+}
+
+func saveCLIPackState(dir string, packed map[string]bool) error {
+	keys := make([]string, 0, len(packed))
+	for k := range packed {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	raw, err := json.MarshalIndent(cliPackState{PackedKeys: keys}, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeCLIFileAtomic(filepath.Join(dir, cliPackStateFileName), append(raw, '\n'), 0644)
 }
 
 func isPackableCLIRecord(r cliHistoryRecord) bool {
 	if r.Status != "succeeded" {
+		return false
+	}
+	if r.Committed != nil && !*r.Committed {
 		return false
 	}
 	kind := strings.ToLower(strings.TrimSpace(r.Kind))
@@ -167,11 +227,16 @@ func writeCLIFileAtomic(path string, data []byte, perm os.FileMode) error {
 // JSON payload into the next V00N__<desc>.sql / .mongo.json file and updates dosql.sum.
 func packCLIHistoryToDir(dir, description, engineHint string, historyJSON []byte) (string, int, error) {
 	var payload struct {
-		Engine  string             `json:"engine"`
-		Records []cliHistoryRecord `json:"records"`
+		Engine    string             `json:"engine"`
+		Truncated bool               `json:"truncated"`
+		Total     int                `json:"total"`
+		Records   []cliHistoryRecord `json:"records"`
 	}
 	if err := json.Unmarshal(historyJSON, &payload); err != nil {
 		return "", 0, fmt.Errorf("解析 history JSON 失败: %w", err)
+	}
+	if payload.Truncated {
+		return "", 0, fmt.Errorf("dosql_pack_history_truncated: 历史查询结果已截断（总计 %d 条，仅返回 %d 条），禁止当作完整历史打包", payload.Total, len(payload.Records))
 	}
 	engine := strings.TrimSpace(engineHint)
 	if engine == "" {
@@ -195,20 +260,64 @@ func packCLIHistoryToDir(dir, description, engineHint string, historyJSON []byte
 		nextVer = existing[len(existing)-1].Version + 1
 	}
 
+	alreadyPacked := loadCLIPackState(dir)
+	seenInRun := map[string]bool{}
+	opSeqFallback := map[string]int{}
 	var stmts []string
-	lastHash := ""
+	var newKeys []string
+	skippedAlreadyPacked := 0
+	lastLegacyHash := ""
+	legacyOrdinal := 0
+
 	for _, r := range payload.Records {
 		if !isPackableCLIRecord(r) {
 			continue
 		}
 		s := strings.TrimSpace(r.Statement)
-		if s == "" || (r.StmtHash != "" && r.StmtHash == lastHash) {
+		if s == "" {
 			continue
 		}
-		lastHash = r.StmtHash
+		var eventKey string
+		opID := strings.TrimSpace(r.OperationID)
+		if opID != "" {
+			// Identify each committed statement by (operation_id, seq) so two
+			// distinct operations executing identical incremental SQL are both
+			// preserved, while duplicate delivery of the same event is deduped.
+			seq := r.Seq
+			if seq <= 0 {
+				opSeqFallback[opID]++
+				seq = opSeqFallback[opID]
+			}
+			eventKey = fmt.Sprintf("op:%s#%d", opID, seq)
+			lastLegacyHash = ""
+		} else {
+			hash := strings.TrimSpace(r.StmtHash)
+			if hash == "" {
+				sum := sha256.Sum256([]byte(s))
+				hash = hex.EncodeToString(sum[:8])
+			}
+			if hash == lastLegacyHash {
+				continue
+			}
+			lastLegacyHash = hash
+			legacyOrdinal++
+			eventKey = fmt.Sprintf("legacy:%d:%s", legacyOrdinal, hash)
+		}
+		if seenInRun[eventKey] {
+			continue
+		}
+		seenInRun[eventKey] = true
+		if alreadyPacked[eventKey] {
+			skippedAlreadyPacked++
+			continue
+		}
 		stmts = append(stmts, s)
+		newKeys = append(newKeys, eventKey)
 	}
 	if len(stmts) == 0 {
+		if skippedAlreadyPacked > 0 {
+			return "", 0, errors.New("dosql_pack_already_packed: 所选历史事件均已打包，未生成重复迁移版本")
+		}
 		return "", 0, errors.New("dosql_pack_no_mutations: 当前历史记录中没有可打包的成功变更语句")
 	}
 
@@ -250,6 +359,12 @@ func packCLIHistoryToDir(dir, description, engineHint string, historyJSON []byte
 	}
 	sumContent := fmt.Sprintf("h1:%s\n%s", hex.EncodeToString(h.Sum(nil)), sb.String())
 	if err := writeCLIFileAtomic(filepath.Join(dir, "dosql.sum"), []byte(sumContent), 0644); err != nil {
+		return "", 0, err
+	}
+	for _, k := range newKeys {
+		alreadyPacked[k] = true
+	}
+	if err := saveCLIPackState(dir, alreadyPacked); err != nil {
 		return "", 0, err
 	}
 	return fullPath, len(stmts), nil

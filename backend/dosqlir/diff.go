@@ -37,6 +37,7 @@ type Change struct {
 	Before      string     `json:"before,omitempty"`
 	After       string     `json:"after,omitempty"`
 	Destructive bool       `json:"destructive,omitempty"`
+	Warning     string     `json:"warning,omitempty"`
 	DDL         string     `json:"ddl,omitempty"`
 }
 
@@ -364,24 +365,50 @@ func CompareTablesWithOptions(engine string, current, desired TableIR, opts Diff
 		cc, exists := curCols[dc.Name]
 		if !exists {
 			addedCols = append(addedCols, dc)
+			colDef, colErr := formatColumnChecked(engine, dc)
+			if colErr != nil {
+				changes = append(changes, Change{
+					Kind:        ChangeAddColumn,
+					Table:       current.Name,
+					Object:      dc.Name,
+					After:       formatColumn(engine, dc),
+					Destructive: true,
+					Warning:     colErr.Error(),
+				})
+				continue
+			}
+			ddl := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s;", quoteIdent(engine, current.Name), colDef)
+			if engine == "postgres" && strings.TrimSpace(dc.Comment) != "" {
+				ddl += "\n" + renderPGColumnComment(current.Name, dc.Name, dc.Comment)
+			}
 			changes = append(changes, Change{
 				Kind:   ChangeAddColumn,
 				Table:  current.Name,
 				Object: dc.Name,
-				After:  formatColumn(engine, dc),
-				DDL:    fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s;", quoteIdent(engine, current.Name), formatColumn(engine, dc)),
+				After:  colDef,
+				DDL:    ddl,
 			})
 			continue
 		}
 		if !columnEqualWithOptions(engine, cc, dc, opts) {
+			narrowing, narrowWarn := checkTypeNarrowing(engine, cc.Type, dc.Type)
+			modDDL, modErr := renderModifyColumnChecked(engine, current.Name, cc, dc)
+			destructive := narrowing || (cc.Nullable && !dc.Nullable)
+			warn := narrowWarn
+			if modErr != nil {
+				destructive = true
+				warn = modErr.Error()
+				modDDL = ""
+			}
 			changes = append(changes, Change{
 				Kind:        ChangeModifyColumn,
 				Table:       current.Name,
 				Object:      dc.Name,
 				Before:      formatColumn(engine, cc),
 				After:       formatColumn(engine, dc),
-				Destructive: isTypeNarrowing(engine, cc.Type, dc.Type) || (cc.Nullable && !dc.Nullable),
-				DDL:         renderModifyColumn(engine, current.Name, cc, dc),
+				Destructive: destructive,
+				Warning:     warn,
+				DDL:         modDDL,
 			})
 		}
 	}
@@ -495,6 +522,9 @@ func RenderSyncScript(header string, schemaDiff *SchemaDiff, dataDiffs []TableDa
 	if schemaDiff != nil && len(schemaDiff.Changes) > 0 {
 		b.WriteString("-- ----- Schema Changes -----\n")
 		for _, c := range schemaDiff.Changes {
+			if strings.TrimSpace(c.Warning) != "" {
+				b.WriteString(fmt.Sprintf("-- [WARNING] %s %s.%s: %s\n", c.Kind, c.Table, c.Object, c.Warning))
+			}
 			if strings.TrimSpace(c.DDL) == "" {
 				continue
 			}
@@ -513,7 +543,11 @@ func RenderSyncScript(header string, schemaDiff *SchemaDiff, dataDiffs []TableDa
 	}
 
 	hasDataSQL := false
+	truncatedTables := 0
 	for _, dd := range dataDiffs {
+		if dd.Truncated {
+			truncatedTables++
+		}
 		for _, d := range dd.Diffs {
 			if strings.TrimSpace(d.FixSQL) != "" {
 				hasDataSQL = true
@@ -523,6 +557,9 @@ func RenderSyncScript(header string, schemaDiff *SchemaDiff, dataDiffs []TableDa
 	}
 	if hasDataSQL {
 		b.WriteString("-- ----- Reference / Config Data Changes -----\n")
+		if truncatedTables > 0 {
+			b.WriteString("-- [WARNING: PARTIAL_SYNC_TRUNCATED] One or more data tables exceeded the diff cap. This script is PARTIAL — do NOT treat it as a complete full-table sync.\n")
+		}
 		for _, dd := range dataDiffs {
 			var tableStmts []RowDiff
 			for _, d := range dd.Diffs {
@@ -533,7 +570,16 @@ func RenderSyncScript(header string, schemaDiff *SchemaDiff, dataDiffs []TableDa
 			if len(tableStmts) == 0 {
 				continue
 			}
-			b.WriteString(fmt.Sprintf("-- Table: %s (key=%s, diffs=%d)\n", dd.Table, strings.Join(dd.KeyColumns, ","), len(tableStmts)))
+			if dd.Truncated {
+				omitted := dd.OmittedCount
+				if omitted == 0 && dd.DiffCount > len(dd.Diffs) {
+					omitted = dd.DiffCount - len(dd.Diffs)
+				}
+				b.WriteString(fmt.Sprintf("-- [PARTIAL RESULT] Table: %s (key=%s, emitted=%d, total_diffs=%d, omitted=%d) — incomplete sync script\n",
+					dd.Table, strings.Join(dd.KeyColumns, ","), len(tableStmts), dd.DiffCount, omitted))
+			} else {
+				b.WriteString(fmt.Sprintf("-- Table: %s (key=%s, diffs=%d)\n", dd.Table, strings.Join(dd.KeyColumns, ","), len(tableStmts)))
+			}
 			for _, d := range tableStmts {
 				if d.Destructive && commentDestructive {
 					b.WriteString("-- [DESTRUCTIVE] " + strings.TrimSpace(d.FixSQL) + "\n")
@@ -667,8 +713,92 @@ var (
 	datetimePrecRe  = regexp.MustCompile(`^(?:datetime|timestamp)(?:\((\d+)\))?$`)
 )
 
+// LowercaseOutsideSingleQuotes lowercases SQL type keywords while preserving
+// exact casing and characters inside single-quoted string literals (such as
+// MySQL ENUM('READY','DONE') / SET('A','B')).
+func LowercaseOutsideSingleQuotes(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	inSingle := false
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if inSingle {
+			b.WriteByte(ch)
+			if ch == '\\' && i+1 < len(s) {
+				i++
+				b.WriteByte(s[i])
+				continue
+			}
+			if ch == '\'' {
+				if i+1 < len(s) && s[i+1] == '\'' {
+					i++
+					b.WriteByte(s[i])
+					continue
+				}
+				inSingle = false
+			}
+			continue
+		}
+		if ch == '\'' {
+			inSingle = true
+			b.WriteByte(ch)
+			continue
+		}
+		if ch >= 'A' && ch <= 'Z' {
+			b.WriteByte(ch + ('a' - 'A'))
+		} else {
+			b.WriteByte(ch)
+		}
+	}
+	return b.String()
+}
+
+func collapseWhitespaceOutsideSingleQuotes(s string) string {
+	s = strings.TrimSpace(s)
+	var b strings.Builder
+	b.Grow(len(s))
+	inSingle := false
+	prevSpace := false
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if inSingle {
+			b.WriteByte(ch)
+			if ch == '\\' && i+1 < len(s) {
+				i++
+				b.WriteByte(s[i])
+				continue
+			}
+			if ch == '\'' {
+				if i+1 < len(s) && s[i+1] == '\'' {
+					i++
+					b.WriteByte(s[i])
+					continue
+				}
+				inSingle = false
+			}
+			continue
+		}
+		if ch == '\'' {
+			inSingle = true
+			prevSpace = false
+			b.WriteByte(ch)
+			continue
+		}
+		if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' {
+			if !prevSpace {
+				b.WriteByte(' ')
+				prevSpace = true
+			}
+			continue
+		}
+		prevSpace = false
+		b.WriteByte(ch)
+	}
+	return b.String()
+}
+
 func normalizeColType(engine, typ string) string {
-	t := strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(typ))), " ")
+	t := collapseWhitespaceOutsideSingleQuotes(LowercaseOutsideSingleQuotes(typ))
 	if engine == "mysql" {
 		switch t {
 		case "bool", "boolean":
@@ -759,8 +889,7 @@ func columnEqualWithOptions(engine string, a, b ColumnIR, opts DiffOptions) bool
 		normalizeCharsetName(a.Collation) != normalizeCharsetName(b.Collation) {
 		return false
 	}
-	if !opts.IgnoreComments && strings.TrimSpace(a.Comment) != "" && strings.TrimSpace(b.Comment) != "" &&
-		strings.TrimSpace(a.Comment) != strings.TrimSpace(b.Comment) {
+	if !opts.IgnoreComments && strings.TrimSpace(a.Comment) != strings.TrimSpace(b.Comment) {
 		return false
 	}
 	return true
@@ -908,49 +1037,62 @@ func textRank(t string) int {
 }
 
 func isTypeNarrowing(engine, before, after string) bool {
+	narrowing, _ := checkTypeNarrowing(engine, before, after)
+	return narrowing
+}
+
+func checkTypeNarrowing(engine, before, after string) (bool, string) {
 	b := normalizeColType(engine, before)
 	a := normalizeColType(engine, after)
 	if b == a {
-		return false
+		return false, ""
 	}
 	if br, ar := intRank(b), intRank(a); br > 0 && ar > 0 {
 		if ar < br {
-			return true
+			return true, fmt.Sprintf("integer type narrowing (%s -> %s); verify existing values fit in target range", before, after)
 		}
 		if strings.Contains(b, "unsigned") && !strings.Contains(a, "unsigned") {
-			return true
+			return true, fmt.Sprintf("unsigned to signed narrowing (%s -> %s); verify existing values fit in signed range", before, after)
 		}
 	}
 	if bm, am := varcharLenRe.FindStringSubmatch(b), varcharLenRe.FindStringSubmatch(a); len(bm) == 2 && len(am) == 2 {
 		bn, _ := strconv.Atoi(bm[1])
 		an, _ := strconv.Atoi(am[1])
 		if an < bn {
-			return true
+			return true, fmt.Sprintf("character length narrowing (%s -> %s); verify max existing length <= %d", before, after, an)
 		}
 	}
 	if bt, at := textRank(b), textRank(a); bt > 0 && at > 0 && at < bt {
-		return true
+		return true, fmt.Sprintf("text capacity narrowing (%s -> %s); verify existing values do not truncate", before, after)
 	}
 	if strings.HasPrefix(b, "double") && strings.HasPrefix(a, "float") {
-		return true
+		return true, fmt.Sprintf("floating-point precision narrowing (%s -> %s); verify precision loss is acceptable", before, after)
 	}
 	if bm, am := decimalPrecRe.FindStringSubmatch(b), decimalPrecRe.FindStringSubmatch(a); len(bm) == 3 && len(am) == 3 {
 		bp, _ := strconv.Atoi(bm[1])
 		bs, _ := strconv.Atoi(bm[2])
 		ap, _ := strconv.Atoi(am[1])
 		as, _ := strconv.Atoi(am[2])
-		if ap < bp || as < bs {
-			return true
+		bInt := bp - bs
+		aInt := ap - as
+		if aInt < bInt {
+			return true, fmt.Sprintf("DECIMAL/NUMERIC integer digit capacity reduced from %d to %d (%s -> %s); verify existing values will not overflow", bInt, aInt, before, after)
+		}
+		if as < bs {
+			return true, fmt.Sprintf("DECIMAL/NUMERIC fractional scale reduced from %d to %d (%s -> %s); verify existing values will not round/truncate", bs, as, before, after)
+		}
+		if ap < bp {
+			return true, fmt.Sprintf("DECIMAL/NUMERIC precision narrowed (%s -> %s); verify existing values", before, after)
 		}
 	}
 	if bm, am := datetimePrecRe.FindStringSubmatch(b), datetimePrecRe.FindStringSubmatch(a); len(bm) == 2 && len(am) == 2 {
 		bp, _ := strconv.Atoi(bm[1])
 		ap, _ := strconv.Atoi(am[1])
 		if ap < bp {
-			return true
+			return true, fmt.Sprintf("datetime fractional precision narrowed (%s -> %s)", before, after)
 		}
 	}
-	return false
+	return false, ""
 }
 
 // topoSortTables uses Kahn's algorithm so referenced parent tables come before child tables.
@@ -1026,9 +1168,73 @@ func quoteIdent(engine, name string) string {
 	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
+func isGeneratedColumn(c ColumnIR) bool {
+	if strings.TrimSpace(c.GenerationExpr) != "" {
+		return true
+	}
+	upper := strings.ToUpper(strings.TrimSpace(c.Extra))
+	if upper == "" {
+		return false
+	}
+	// DEFAULT_GENERATED is MySQL 8 expression default, not a generated column.
+	cleaned := strings.ReplaceAll(upper, "DEFAULT_GENERATED", "")
+	return strings.Contains(cleaned, "GENERATED")
+}
+
+func generatedColumnStorage(engine string, c ColumnIR) string {
+	upper := strings.ToUpper(strings.TrimSpace(c.Extra))
+	if strings.Contains(upper, "STORED") {
+		return "STORED"
+	}
+	if strings.Contains(upper, "VIRTUAL") {
+		return "VIRTUAL"
+	}
+	if engine == "postgres" {
+		return "STORED"
+	}
+	return "VIRTUAL"
+}
+
+func formatColumnChecked(engine string, c ColumnIR) (string, error) {
+	if isGeneratedColumn(c) {
+		expr := strings.TrimSpace(c.GenerationExpr)
+		if expr == "" {
+			return "", fmt.Errorf("generated column %q (%s) is missing generation_expr; refusing to emit invalid DDL", c.Name, strings.TrimSpace(c.Extra))
+		}
+		var parts []string
+		parts = append(parts, quoteIdent(engine, c.Name), c.Type)
+		if engine == "mysql" && strings.TrimSpace(c.Collation) != "" {
+			if strings.TrimSpace(c.Charset) != "" {
+				parts = append(parts, "CHARACTER SET "+strings.TrimSpace(c.Charset))
+			}
+			parts = append(parts, "COLLATE "+strings.TrimSpace(c.Collation))
+		}
+		parts = append(parts, fmt.Sprintf("GENERATED ALWAYS AS (%s) %s", expr, generatedColumnStorage(engine, c)))
+		if !c.Nullable {
+			parts = append(parts, "NOT NULL")
+		}
+		if engine == "mysql" && strings.TrimSpace(c.Comment) != "" {
+			parts = append(parts, "COMMENT "+quoteSQLString(c.Comment))
+		}
+		return strings.Join(parts, " "), nil
+	}
+	return formatColumn(engine, c), nil
+}
+
 func formatColumn(engine string, c ColumnIR) string {
+	if isGeneratedColumn(c) && strings.TrimSpace(c.GenerationExpr) != "" {
+		if rendered, err := formatColumnChecked(engine, c); err == nil {
+			return rendered
+		}
+	}
 	var parts []string
 	parts = append(parts, quoteIdent(engine, c.Name), c.Type)
+	if engine == "mysql" && strings.TrimSpace(c.Collation) != "" {
+		if strings.TrimSpace(c.Charset) != "" {
+			parts = append(parts, "CHARACTER SET "+strings.TrimSpace(c.Charset))
+		}
+		parts = append(parts, "COLLATE "+strings.TrimSpace(c.Collation))
+	}
 	if !c.Nullable {
 		parts = append(parts, "NOT NULL")
 	}
@@ -1038,7 +1244,22 @@ func formatColumn(engine string, c ColumnIR) string {
 	if c.Extra != "" && !strings.EqualFold(strings.TrimSpace(c.Extra), "DEFAULT_GENERATED") {
 		parts = append(parts, c.Extra)
 	}
+	if engine == "mysql" && strings.TrimSpace(c.Comment) != "" {
+		parts = append(parts, "COMMENT "+quoteSQLString(c.Comment))
+	}
 	return strings.Join(parts, " ")
+}
+
+func quoteSQLString(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
+func renderPGColumnComment(table, col, comment string) string {
+	target := quoteIdent("postgres", table) + "." + quoteIdent("postgres", col)
+	if strings.TrimSpace(comment) == "" {
+		return fmt.Sprintf("COMMENT ON COLUMN %s IS NULL;", target)
+	}
+	return fmt.Sprintf("COMMENT ON COLUMN %s IS %s;", target, quoteSQLString(comment))
 }
 
 func formatDefaultExpr(engine string, c ColumnIR) string {
@@ -1192,12 +1413,27 @@ func renderCreateTableStatements(engine string, t TableIR) []string {
 }
 
 func renderModifyColumn(engine, table string, before, after ColumnIR) string {
+	ddl, _ := renderModifyColumnChecked(engine, table, before, after)
+	return ddl
+}
+
+func renderModifyColumnChecked(engine, table string, before, after ColumnIR) (string, error) {
 	if engine == "postgres" {
+		if isGeneratedColumn(after) && strings.TrimSpace(after.GenerationExpr) == "" {
+			return "", fmt.Errorf("generated column %q is missing generation_expr; refusing to emit invalid DDL", after.Name)
+		}
 		var stmts []string
 		t := quoteIdent(engine, table)
 		c := quoteIdent(engine, after.Name)
-		if normalizeColType(engine, before.Type) != normalizeColType(engine, after.Type) {
-			stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s TYPE %s;", t, c, after.Type))
+		typeChanged := normalizeColType(engine, before.Type) != normalizeColType(engine, after.Type)
+		collChanged := strings.TrimSpace(after.Collation) != "" &&
+			normalizeCharsetName(before.Collation) != normalizeCharsetName(after.Collation)
+		if typeChanged || collChanged {
+			stmt := fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s TYPE %s", t, c, after.Type)
+			if collChanged {
+				stmt += " COLLATE " + quoteIdent(engine, after.Collation)
+			}
+			stmts = append(stmts, stmt+";")
 		}
 		if normalizeDefaultValue(engine, before.Default) != normalizeDefaultValue(engine, after.Default) {
 			if strings.TrimSpace(after.Default) == "" {
@@ -1213,12 +1449,19 @@ func renderModifyColumn(engine, table string, before, after ColumnIR) string {
 				stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s DROP NOT NULL;", t, c))
 			}
 		}
-		if len(stmts) == 0 {
-			stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s TYPE %s;", t, c, after.Type))
+		if strings.TrimSpace(before.Comment) != strings.TrimSpace(after.Comment) {
+			stmts = append(stmts, renderPGColumnComment(table, after.Name, after.Comment))
 		}
-		return strings.Join(stmts, "\n")
+		if len(stmts) == 0 {
+			return "", fmt.Errorf("column %q metadata diff (%s -> %s) cannot be expressed safely as PostgreSQL ALTER COLUMN DDL", after.Name, before.Extra, after.Extra)
+		}
+		return strings.Join(stmts, "\n"), nil
 	}
-	return fmt.Sprintf("ALTER TABLE %s MODIFY COLUMN %s;", quoteIdent(engine, table), formatColumn(engine, after))
+	colDef, err := formatColumnChecked(engine, after)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("ALTER TABLE %s MODIFY COLUMN %s;", quoteIdent(engine, table), colDef), nil
 }
 
 func renderAddIndex(engine, table string, idx IndexIR) string {

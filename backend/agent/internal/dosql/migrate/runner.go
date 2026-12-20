@@ -35,9 +35,18 @@ type StatusReport struct {
 
 type MigrateResult struct {
 	BaselineSet int64      `json:"baseline_set,omitempty"`
+	DryRun      bool       `json:"dry_run,omitempty"`
 	Executed    []Revision `json:"executed"`
 	Skipped     int        `json:"skipped"`
 	Current     int64      `json:"current_version"`
+	Warnings    []string   `json:"warnings,omitempty"`
+}
+
+type ApplyOptions struct {
+	BaselineVersion int64
+	ReleaseTag      string
+	Resume          bool
+	DryRun          bool
 }
 
 // SQLHistoryStore manages the in-database _dosql_schema_history table (Goose + Atlas style).
@@ -204,33 +213,47 @@ type ExecFunc func(ctx context.Context, file MigrationFile, startStmtIndex int) 
 // Apply runs pending migrations in strict version order, supporting --baseline
 // (adopting existing legacy databases) and --resume (continuing after partial DDL).
 func Apply(ctx context.Context, store *SQLHistoryStore, files []MigrationFile, baselineVersion int64, releaseTag string, resume bool, execFn ExecFunc) (*MigrateResult, error) {
-	if err := store.EnsureTable(ctx); err != nil {
-		return nil, err
+	return ApplyWithOptions(ctx, store, files, ApplyOptions{
+		BaselineVersion: baselineVersion,
+		ReleaseTag:      releaseTag,
+		Resume:          resume,
+	}, execFn)
+}
+
+func ApplyWithOptions(ctx context.Context, store *SQLHistoryStore, files []MigrationFile, opts ApplyOptions, execFn ExecFunc) (*MigrateResult, error) {
+	if !opts.DryRun {
+		if err := store.EnsureTable(ctx); err != nil {
+			return nil, err
+		}
 	}
 	applied, err := store.ListRevisions(ctx)
 	if err != nil {
 		return nil, err
 	}
-	res := &MigrateResult{}
+	res := &MigrateResult{DryRun: opts.DryRun}
 
 	// Baseline onboarding for existing databases with no history yet.
-	if baselineVersion > 0 {
+	if opts.BaselineVersion > 0 {
 		if len(applied) > 0 {
 			return nil, errors.New("dosql_migrate_baseline_not_empty: history table already has revisions")
 		}
 		base := Revision{
-			Version:     baselineVersion,
+			Version:     opts.BaselineVersion,
 			Description: "baseline",
 			Type:        "baseline",
 			Checksum:    "baseline",
-			ReleaseTag:  releaseTag,
+			ReleaseTag:  opts.ReleaseTag,
 			Status:      "succeeded",
 		}
-		if err := store.UpsertRevision(ctx, base); err != nil {
-			return nil, err
+		if !opts.DryRun {
+			if err := store.UpsertRevision(ctx, base); err != nil {
+				return nil, err
+			}
+		} else {
+			base.Status = "dry_run_rolled_back"
 		}
-		res.BaselineSet = baselineVersion
-		res.Current = baselineVersion
+		res.BaselineSet = opts.BaselineVersion
+		res.Current = opts.BaselineVersion
 		applied = append(applied, base)
 	}
 
@@ -242,7 +265,7 @@ func Apply(ctx context.Context, store *SQLHistoryStore, files []MigrationFile, b
 	res.Skipped = len(files) - len(status.Pending)
 
 	if status.Dirty != nil {
-		if !resume {
+		if !opts.Resume {
 			return res, fmt.Errorf("dosql_migrate_dirty_version: version %d failed at statement %d/%d (%s); fix the issue and rerun with --resume", status.Dirty.Version, status.Dirty.Applied, status.Dirty.Total, status.Dirty.Error)
 		}
 		// Find matching file for dirty version and resume from Applied statement index.
@@ -262,19 +285,29 @@ func Apply(ctx context.Context, store *SQLHistoryStore, files []MigrationFile, b
 		rev.Applied = status.Dirty.Applied + done
 		rev.Total = total
 		rev.DurationMS = time.Since(started).Milliseconds()
-		rev.ReleaseTag = releaseTag
+		rev.ReleaseTag = opts.ReleaseTag
 		if execErr != nil {
 			rev.Status = "failed"
 			rev.Error = execErr.Error()
-			_ = store.UpsertRevision(ctx, rev)
+			if !opts.DryRun {
+				if upsertErr := store.UpsertRevision(ctx, rev); upsertErr != nil {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("failed to persist failed revision v%d in %s: %v", rev.Version, HistoryTableName, upsertErr))
+				}
+			}
 			return res, execErr
 		}
-		rev.Status = "succeeded"
-		rev.Error = ""
-		if err := store.UpsertRevision(ctx, rev); err != nil {
-			return res, err
+		if opts.DryRun {
+			rev.Status = "dry_run_rolled_back"
+			rev.Error = ""
+			res.Executed = append(res.Executed, rev)
+		} else {
+			rev.Status = "succeeded"
+			rev.Error = ""
+			if err := store.UpsertRevision(ctx, rev); err != nil {
+				return res, err
+			}
+			res.Executed = append(res.Executed, rev)
 		}
-		res.Executed = append(res.Executed, rev)
 	}
 
 	for _, f := range status.Pending {
@@ -284,11 +317,13 @@ func Apply(ctx context.Context, store *SQLHistoryStore, files []MigrationFile, b
 			Description: f.Description,
 			Type:        "execute",
 			Checksum:    f.Checksum,
-			ReleaseTag:  releaseTag,
+			ReleaseTag:  opts.ReleaseTag,
 			Status:      "running",
 		}
-		if err := store.UpsertRevision(ctx, rev); err != nil {
-			return res, err
+		if !opts.DryRun {
+			if err := store.UpsertRevision(ctx, rev); err != nil {
+				return res, err
+			}
 		}
 		done, total, execErr := execFn(ctx, f, 0)
 		rev.Applied = done
@@ -297,8 +332,17 @@ func Apply(ctx context.Context, store *SQLHistoryStore, files []MigrationFile, b
 		if execErr != nil {
 			rev.Status = "failed"
 			rev.Error = execErr.Error()
-			_ = store.UpsertRevision(ctx, rev)
+			if !opts.DryRun {
+				if upsertErr := store.UpsertRevision(ctx, rev); upsertErr != nil {
+					res.Warnings = append(res.Warnings, fmt.Sprintf("failed to persist failed revision v%d in %s: %v", rev.Version, HistoryTableName, upsertErr))
+				}
+			}
 			return res, fmt.Errorf("dosql_migrate_failed: version %d (%s) failed at %d/%d: %w", f.Version, f.FileName, done, total, execErr)
+		}
+		if opts.DryRun {
+			rev.Status = "dry_run_rolled_back"
+			res.Executed = append(res.Executed, rev)
+			continue
 		}
 		rev.Status = "succeeded"
 		if err := store.UpsertRevision(ctx, rev); err != nil {

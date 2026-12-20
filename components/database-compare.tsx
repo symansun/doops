@@ -134,14 +134,18 @@ export function DatabaseCompare({
 
   useEffect(() => {
     let active = true
-    assetGet<{ resources?: Array<{ cluster?: string; instance?: string; attributes?: { database?: string } }> }>(
+    assetGet<{
+      records?: Array<{ cluster?: string; instance?: string; details?: { database?: string }; attributes?: { database?: string } }>
+      resources?: Array<{ cluster?: string; instance?: string; details?: { database?: string }; attributes?: { database?: string } }>
+    }>(
       "catalog", new URLSearchParams({ kind: "database" }),
     )
       .then((res) => {
         if (!active) return
         const items: Array<{ targetKey: string; database: string }> = []
-        for (const r of res.resources ?? []) {
-          const db = r.attributes?.database?.trim()
+        const list = res.records ?? res.resources ?? []
+        for (const r of list) {
+          const db = (r.details?.database ?? r.attributes?.database)?.trim()
           if (!db) continue
           items.push({
             targetKey: r.cluster && r.instance ? `${r.cluster}/${r.instance}` : "",
@@ -181,6 +185,7 @@ export function DatabaseCompare({
   const [resultTab, setResultTab] = useState<ResultTab>("schema")
   const [riskFilter, setRiskFilter] = useState<SchemaRiskFilter>("all")
   const [copiedSql, setCopiedSql] = useState(false)
+  const [partialSyncAcknowledged, setPartialSyncAcknowledged] = useState(false)
 
   const targetByKey = useMemo(() => {
     const map = new Map<string, Target>()
@@ -288,6 +293,7 @@ export function DatabaseCompare({
         },
       })
       setReport(res)
+      setPartialSyncAcknowledged(false)
       if ((res.schema_diff?.changes?.length ?? 0) > 0) {
         setResultTab("schema")
       } else if (res.migration_diff?.available && res.migration_diff.status !== "identical") {
@@ -305,8 +311,25 @@ export function DatabaseCompare({
     }
   }
 
+  const syncTruncatedTables = useMemo(
+    () => (report?.data_diffs ?? []).filter((td) => td.truncated),
+    [report],
+  )
+  const syncOmittedRows = useMemo(() => {
+    if (report?.sync_sql_omitted_rows && report.sync_sql_omitted_rows > 0) return report.sync_sql_omitted_rows
+    return syncTruncatedTables.reduce(
+      (sum, td) => sum + (td.omitted_count ?? Math.max(0, td.diff_count - (td.diffs?.length ?? 0))),
+      0,
+    )
+  }, [report, syncTruncatedTables])
+  const isSyncTruncated = Boolean(report?.sync_sql_truncated || syncTruncatedTables.length > 0)
+
   async function copySyncSql() {
     if (!report?.sync_sql) return
+    if (isSyncTruncated && !partialSyncAcknowledged) {
+      setError(`当前同步脚本仅包含部分数据差异（省略 ${syncOmittedRows} 行），请先勾选确认不将其当作全量同步后再复制。`)
+      return
+    }
     try {
       await navigator.clipboard.writeText(report.sync_sql)
       setCopiedSql(true)
@@ -318,11 +341,16 @@ export function DatabaseCompare({
 
   function downloadSyncSql() {
     if (!report?.sync_sql) return
+    if (isSyncTruncated && !partialSyncAcknowledged) {
+      setError(`当前同步脚本仅包含部分数据差异（省略 ${syncOmittedRows} 行），请先勾选确认不将其当作全量同步后再下载。`)
+      return
+    }
     const blob = new Blob([report.sync_sql], { type: "text/sql;charset=utf-8" })
     const url = URL.createObjectURL(blob)
     const link = document.createElement("a")
     link.href = url
-    link.download = buildSyncFilename(report)
+    const baseName = buildSyncFilename(report)
+    link.download = isSyncTruncated ? baseName.replace(/\.sql$/i, "-partial.sql") : baseName
     link.click()
     URL.revokeObjectURL(url)
   }
@@ -369,7 +397,13 @@ export function DatabaseCompare({
             targets={orderedTargets}
             catalogDbs={catalogDbs}
             disabled={running}
-            onChange={setSource}
+            onChange={(next) => {
+              if (next.targetKey !== source.targetKey || next.mode !== source.mode) {
+                setReport(null)
+                setError("")
+              }
+              setSource(next)
+            }}
           />
           <EndpointCard
             title="待核对环境（待排查 / 待补齐）"
@@ -379,7 +413,13 @@ export function DatabaseCompare({
             targets={orderedTargets}
             catalogDbs={catalogDbs}
             disabled={running}
-            onChange={setTarget}
+            onChange={(next) => {
+              if (next.targetKey !== target.targetKey || next.mode !== target.mode) {
+                setReport(null)
+                setError("")
+              }
+              setTarget(next)
+            }}
           />
         </div>
 
@@ -559,7 +599,7 @@ export function DatabaseCompare({
             <div className="text-xs text-muted-foreground">迁移状态检查</div>
               <div className="mt-1 flex items-baseline gap-2">
                 <span className="text-lg font-semibold">
-                  {report.migration_diff?.available ? `${missingMigrationsCount} 项落后` : "无迁移表"}
+                  {report.migration_diff?.available ? `${missingMigrationsCount} 项落后` : "未核验（无迁移账本）"}
                 </span>
                 {report.migration_diff?.ledger_kind && report.migration_diff.ledger_kind !== "none" && (
                   <Badge variant="outline">{report.migration_diff.ledger_kind}</Badge>
@@ -602,17 +642,39 @@ export function DatabaseCompare({
             />
             {report.sync_sql && (
               <div className="flex flex-wrap items-center gap-2">
-                <Button type="button" size="sm" variant="outline" onClick={() => void copySyncSql()}>
+                <Button type="button" size="sm" variant="outline" disabled={isSyncTruncated && !partialSyncAcknowledged} onClick={() => void copySyncSql()}>
                   {copiedSql ? <Check className="size-3.5 text-success" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
-                  {copiedSql ? "已复制 SQL" : "复制同步 SQL"}
+                  {copiedSql ? "已复制 SQL" : isSyncTruncated ? "复制部分同步 SQL" : "复制同步 SQL"}
                 </Button>
-                <Button type="button" size="sm" variant="outline" onClick={downloadSyncSql}>
+                <Button type="button" size="sm" variant="outline" disabled={isSyncTruncated && !partialSyncAcknowledged} onClick={downloadSyncSql}>
                   <Download className="size-3.5" aria-hidden="true" />
-                  下载 sync.sql
+                  {isSyncTruncated ? `下载部分脚本（省略 ${syncOmittedRows} 行）` : "下载 sync.sql"}
                 </Button>
               </div>
             )}
           </div>
+
+          {isSyncTruncated && (
+            <StatusBanner tone="warning">
+              <div className="space-y-2">
+                <p>
+                  数据差异已触发上限截断：共省略 <strong className="font-mono">{syncOmittedRows}</strong> 行未写入同步 SQL（涉及表：
+                  {syncTruncatedTables.map((td) => `${td.table}（输出 ${td.diffs?.length ?? 0}/${td.diff_count} 行）`).join("、")}
+                  ）。该脚本仅为部分结果，禁止当作全量同步执行。
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Switch
+                    checked={partialSyncAcknowledged}
+                    onCheckedChange={setPartialSyncAcknowledged}
+                    aria-label="确认仅下载部分同步脚本"
+                  />
+                  <span className="text-xs font-medium text-foreground">
+                    我已知晓该脚本仅覆盖部分差异（缺 {syncOmittedRows} 行），不会将其当作完整全量同步执行
+                  </span>
+                </div>
+              </div>
+            </StatusBanner>
+          )}
 
           {resultTab === "schema" && (
             <div className="space-y-3">
@@ -907,8 +969,9 @@ function EndpointCard({
   )
 
   const dbSuggestions = useMemo(() => {
+    if (!draft.targetKey) return []
     const matched = catalogDbs
-      .filter((item) => !draft.targetKey || !item.targetKey || item.targetKey === draft.targetKey)
+      .filter((item) => item.targetKey === draft.targetKey)
       .map((item) => item.database)
     return Array.from(new Set(matched))
   }, [catalogDbs, draft.targetKey])
@@ -923,7 +986,18 @@ function EndpointCard({
       .then((rows) => {
         if (!active) return
         const names = rows
-          .filter((r) => r.type === "opaque")
+          .filter(
+            (r) =>
+              r.type === "opaque" &&
+              r.state === "active" &&
+              (r.bindings ?? []).some(
+                (b) =>
+                  b.state === "active" &&
+                  b.scope.use === "database" &&
+                  b.scope.cluster === selectedTarget.cluster &&
+                  b.scope.instance === selectedTarget.instance,
+              ),
+          )
           .map((r) => r.name)
           .filter(Boolean)
         setCredSuggestions(Array.from(new Set(names)))
@@ -977,7 +1051,14 @@ function EndpointCard({
               disabled={disabled}
               aria-label={`${title}目标节点`}
               value={draft.targetKey}
-              onChange={(e) => onChange({ ...draft, targetKey: e.target.value })}
+              onChange={(e) =>
+                onChange({
+                  ...draft,
+                  targetKey: e.target.value,
+                  database: "",
+                  credential: "",
+                })
+              }
             >
               <option value="">请选择目标节点…</option>
               {targets.map((t) => (

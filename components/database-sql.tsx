@@ -1,8 +1,10 @@
 "use client"
 
+import { Download } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import type { Session, Target, ToolCancel } from "@/lib/client"
 import { queryDatabase } from "@/lib/database-browser"
+import { downloadTableCsv, downloadXlsx } from "@/lib/database-export"
 import { describeGovernanceError, describeSegmentKind, lintDatabaseSql, type LintReport } from "@/lib/database-governance"
 import type { DatabaseCandidate } from "./database-inventory"
 import { Badge, Button, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Textarea } from "./ui"
@@ -10,16 +12,73 @@ import { Badge, Button, StatusBanner, Table, TableBody, TableCell, TableHead, Ta
 type QueryResult = Awaited<ReturnType<typeof queryDatabase>>
 type Statement = QueryResult["result"]["statements"][number]
 
-export function DatabaseRows({ statement }: { statement: Statement }) {
-  const { columns, rows, truncated } = statement
+export function DatabaseRows({
+  statement,
+  scopeLabel,
+  exportNamePrefix,
+}: {
+  statement: Statement
+  scopeLabel?: string
+  exportNamePrefix?: string
+}) {
+  const { columns, rows, values, truncated } = statement
+  const rowCount = rows?.length ?? 0
+  const hasExport = !!columns?.length && rowCount > 0
+  const isCurrentPage = Boolean(scopeLabel)
+  const filePrefix = exportNamePrefix?.trim() || (isCurrentPage ? "dosql-current-page" : "dosql-query-result")
+  const buildTable = () => ({
+    name: isCurrentPage ? "当前页结果" : "查询结果",
+    columns: (columns ?? []).map((c) => String(c ?? "")),
+    rows: (rows ?? []).map((r) => r.map((cell) => (cell === null || cell === undefined ? "" : String(cell)))),
+    ...(values ? { values } : {}),
+    source: "structured" as const,
+  })
+  const excelLabel = isCurrentPage
+    ? `导出当前页 Excel（${rowCount} 行）`
+    : truncated
+      ? `导出已截断结果 Excel（${rowCount} 行）`
+      : `导出 Excel（${rowCount} 行）`
+  const csvLabel = isCurrentPage
+    ? `导出当前页 CSV（${rowCount} 行）`
+    : truncated
+      ? `导出已截断结果 CSV（${rowCount} 行）`
+      : `导出 CSV（${rowCount} 行）`
   return <div className="min-w-0">
     {!!columns?.length && (
       <Table wrapperClassName="max-h-80 max-w-full overflow-auto rounded-md border" className="w-max min-w-full font-mono text-xs">
         <TableHeader><TableRow className="hover:bg-transparent">{columns.map((column, i) => <TableHead key={i} className="whitespace-pre border-r last:border-r-0">{column}</TableHead>)}</TableRow></TableHeader>
-        <TableBody>{rows?.map((row, i) => <TableRow key={i}>{row.map((cell, j) => <TableCell key={j} className="whitespace-pre border-r py-1.5 last:border-r-0">{cell}</TableCell>)}</TableRow>)}</TableBody>
+        <TableBody>{rows?.map((row, i) => {
+          const typedRow = values?.[i]
+          return (
+            <TableRow key={i}>
+              {row.map((cell, j) => {
+                const isSqlNull = typedRow !== undefined && typedRow[j] === null
+                return (
+                  <TableCell key={j} className="whitespace-pre border-r py-1.5 last:border-r-0">
+                    {isSqlNull ? <span data-sql-null="true" className="italic text-muted-foreground">NULL</span> : cell}
+                  </TableCell>
+                )
+              })}
+            </TableRow>
+          )
+        })}</TableBody>
       </Table>
     )}
-    <p className="mt-1 text-xs text-muted-foreground">{rows?.length ?? 0} 行{truncated && " · 结果已截断"}</p>
+    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+      <p className="text-xs text-muted-foreground">
+        {scopeLabel ? `${scopeLabel} · ` : ""}{rowCount} 行{truncated && " · 结果已截断"}
+      </p>
+      {hasExport && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" size="sm" variant="primary" onClick={() => void downloadXlsx(`${filePrefix}.xlsx`, [buildTable()])}>
+            <Download aria-hidden="true" className="size-3.5" /> {excelLabel}
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => downloadTableCsv(`${filePrefix}.csv`, buildTable())}>
+            {csvLabel}
+          </Button>
+        </div>
+      )}
+    </div>
   </div>
 }
 

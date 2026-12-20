@@ -15,17 +15,20 @@ type CompareOptions struct {
 // Direction convention: `Source` is the reference/desired environment; `Target` is
 // the environment being audited for missing updates (SyncSQL updates Target to match Source).
 type CompareReport struct {
-	Verdict       string            `json:"verdict"` // identical | behind | ahead | drifted | diverged
-	Summary       string            `json:"summary"`
-	CorrelationID string            `json:"correlation_id,omitempty"`
-	Source        BundleSource      `json:"source"`
-	Target        BundleSource      `json:"target"`
-	Capabilities  CompareCapSummary `json:"capabilities"`
-	Warnings      []string          `json:"warnings,omitempty"`
-	MigrationDiff *MigrationDiff    `json:"migration_diff,omitempty"`
-	SchemaDiff    *SchemaDiff       `json:"schema_diff,omitempty"`
-	DataDiffs     []TableDataDiff   `json:"data_diffs,omitempty"`
-	SyncSQL       string            `json:"sync_sql,omitempty"`
+	Verdict            string            `json:"verdict"` // identical | behind | ahead | drifted | diverged
+	Summary            string            `json:"summary"`
+	MigrationsVerified bool              `json:"migrations_verified"`
+	CorrelationID      string            `json:"correlation_id,omitempty"`
+	Source             BundleSource      `json:"source"`
+	Target             BundleSource      `json:"target"`
+	Capabilities       CompareCapSummary `json:"capabilities"`
+	Warnings           []string          `json:"warnings,omitempty"`
+	MigrationDiff      *MigrationDiff    `json:"migration_diff,omitempty"`
+	SchemaDiff         *SchemaDiff       `json:"schema_diff,omitempty"`
+	DataDiffs          []TableDataDiff   `json:"data_diffs,omitempty"`
+	SyncSQL            string            `json:"sync_sql,omitempty"`
+	SyncSQLTruncated   bool              `json:"sync_sql_truncated,omitempty"`
+	SyncSQLOmittedRows int               `json:"sync_sql_omitted_rows,omitempty"`
 }
 
 type CompareCapSummary struct {
@@ -74,8 +77,8 @@ func CompareBundles(target, source *SchemaBundle, opts CompareOptions) (*Compare
 
 	migDiff := CompareMigrations(target.Migrations, source.Migrations)
 	report.MigrationDiff = &migDiff
-	if !migDiff.Available && (!source.Capabilities.Migrations || !target.Capabilities.Migrations) {
-		report.Warnings = append(report.Warnings, "未检测到数据库迁移记录表（或旧版 Agent 未上报），本次结论基于实时表结构对比")
+	if !migDiff.Available {
+		report.Warnings = append(report.Warnings, "未检测到可用的数据库迁移账本（迁移版本未核验），本次结论仅覆盖已对比的表结构与配置数据")
 	}
 
 	// Transition target (current) -> source (desired).
@@ -92,9 +95,11 @@ func FinalizeCompareReport(report *CompareReport, includeSyncSQL, commentDestruc
 	if report == nil {
 		return
 	}
-	migStatus := "unavailable"
+	migAvailable := report.MigrationDiff != nil && report.MigrationDiff.Available
+	report.MigrationsVerified = migAvailable
+	migStatus := "unverified"
 	missingMigs, extraMigs, badChecksums := 0, 0, 0
-	if report.MigrationDiff != nil && report.MigrationDiff.Available {
+	if migAvailable {
 		migStatus = report.MigrationDiff.Status
 		missingMigs = len(report.MigrationDiff.MissingInTarget)
 		extraMigs = len(report.MigrationDiff.ExtraInTarget)
@@ -112,15 +117,38 @@ func FinalizeCompareReport(report *CompareReport, includeSyncSQL, commentDestruc
 
 	dataDiffTables := 0
 	dataDiffRows := 0
+	truncatedOmitted := 0
+	syncTruncated := false
 	for _, dd := range report.DataDiffs {
 		if !dd.Identical {
 			dataDiffTables++
 			dataDiffRows += dd.DiffCount
 		}
+		if dd.Truncated {
+			syncTruncated = true
+			omitted := dd.OmittedCount
+			if omitted == 0 && dd.DiffCount > len(dd.Diffs) {
+				omitted = dd.DiffCount - len(dd.Diffs)
+			}
+			truncatedOmitted += omitted
+			warn := fmt.Sprintf("表 %s 数据差异已截断：共 %d 条差异，当前同步脚本仅输出 %d 条（尚有 %d 条未包含），切勿当作全量同步执行", dd.Table, dd.DiffCount, len(dd.Diffs), omitted)
+			already := false
+			for _, existing := range report.Warnings {
+				if existing == warn {
+					already = true
+					break
+				}
+			}
+			if !already {
+				report.Warnings = append(report.Warnings, warn)
+			}
+		}
 	}
+	report.SyncSQLTruncated = syncTruncated
+	report.SyncSQLOmittedRows = truncatedOmitted
 
 	switch {
-	case schemaChanges == 0 && dataDiffRows == 0 && (migStatus == "identical" || migStatus == "unavailable"):
+	case schemaChanges == 0 && dataDiffRows == 0 && (migStatus == "identical" || migStatus == "unavailable" || migStatus == "unverified"):
 		report.Verdict = "identical"
 	case badChecksums > 0 || migStatus == "diverged":
 		report.Verdict = "diverged"
@@ -134,7 +162,7 @@ func FinalizeCompareReport(report *CompareReport, includeSyncSQL, commentDestruc
 		report.Verdict = "drifted"
 	}
 
-	report.Summary = buildPlainChineseSummary(report.Verdict, missingMigs, extraMigs, badChecksums, schemaChanges, destructiveChanges, dataDiffTables, dataDiffRows)
+	report.Summary = buildPlainChineseSummary(report.Verdict, migAvailable, missingMigs, extraMigs, badChecksums, schemaChanges, destructiveChanges, dataDiffTables, dataDiffRows)
 
 	if includeSyncSQL && (schemaChanges > 0 || dataDiffRows > 0) {
 		header := fmt.Sprintf("Reference (Source): %s/%s (%s)\nAudited   (Target): %s/%s (%s)\nVerdict: %s — %s",
@@ -146,8 +174,11 @@ func FinalizeCompareReport(report *CompareReport, includeSyncSQL, commentDestruc
 	}
 }
 
-func buildPlainChineseSummary(verdict string, missingMigs, extraMigs, badChecksums, schemaChanges, destructiveChanges, dataTables, dataRows int) string {
+func buildPlainChineseSummary(verdict string, migAvailable bool, missingMigs, extraMigs, badChecksums, schemaChanges, destructiveChanges, dataTables, dataRows int) string {
 	if verdict == "identical" {
+		if !migAvailable {
+			return "已对比的表结构与配置数据一致（迁移账本不可用，迁移版本未核验）"
+		}
 		return "两环境数据库迁移版本、表结构与已对比配置数据完全一致"
 	}
 	var parts []string

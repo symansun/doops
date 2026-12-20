@@ -124,6 +124,10 @@ export interface TableDataDiff {
   extra_count: number
   mismatch_count: number
   diff_count: number
+  emitted_count?: number
+  omitted_count?: number
+  delete_count?: number
+  omitted_delete_count?: number
   truncated?: boolean
   diffs?: RowDiff[]
 }
@@ -131,6 +135,7 @@ export interface TableDataDiff {
 export interface CompareReport {
   verdict: "identical" | "behind" | "ahead" | "drifted" | "diverged" | string
   summary: string
+  migrations_verified?: boolean
   correlation_id?: string
   source: BundleSource
   target: BundleSource
@@ -143,6 +148,8 @@ export interface CompareReport {
   schema_diff?: SchemaDiff | null
   data_diffs?: TableDataDiff[]
   sync_sql?: string
+  sync_sql_truncated?: boolean
+  sync_sql_omitted_rows?: number
 }
 
 export interface SqlCompareEndpointInput {
