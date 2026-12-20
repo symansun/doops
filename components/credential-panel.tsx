@@ -460,6 +460,10 @@ export function CredentialPanel({
     )
   }, [rows, typeFilter, stateFilter, searchQuery, machinesByCredential])
 
+  async function executeRevokeCredential(id: string) {
+    return await revokeCredential(session, id)
+  }
+
   async function batchRevoke(ids: string[]) {
     if (mutationRef.current || !ids.length) return
     mutationRef.current = true
@@ -470,7 +474,7 @@ export function CredentialPanel({
     try {
       for (const id of ids) {
         try {
-          await revokeCredential(session, id)
+          await executeRevokeCredential(id)
           ok++
         } catch (cause) {
           failed.push(`${id}: ${cause instanceof Error ? cause.message : String(cause)}`)
@@ -507,7 +511,7 @@ export function CredentialPanel({
     setMutating(true)
     setError("")
     try {
-      await revokeCredential(session, resource.id)
+      await executeRevokeCredential(resource.id)
       completed(`已吊销 ${resource.name}`)
       await load()
     } catch (err) {
