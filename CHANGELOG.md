@@ -6,13 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
-## [Unreleased]
+## [0.3.231] — 2026-12-20
 
 ### Fixed
 
-- **AI 助手误路由定位排查类问题与误报「没有访问该 Gateway 的权限」**：
+- **AI 助手误路由定位排查类问题与报错文案收敛**：
   - `lib/control-plane-ai.ts` 识别 `来自哪里 / 部署在哪 / 哪个节点 / 怎么 / 为什么 / 查一下 / 排查 / 定位` 等发现类问句，当未显式指定 URL 或强控制面资产名词时不再误拦截给控制面资产规划器，保留由节点 Agent 排查回答。
-  - `lib/server/gateway-errors.ts` 补齐 `terminal_ai_blocked_destination`、`terminal_ai_timeout`、`terminal_ai_upstream_failed`、`terminal_ai_rate_limited`、`control_plane_ai_rate_limited`、`sensitive_prompt_blocked` 等中文错误映射，避免内网模型域名被 Gateway SSRF 策略拦截（HTTP 403）时误显示为「没有访问该 Gateway 的权限」。
+  - `lib/server/gateway-errors.ts` 补齐 `terminal_ai_blocked_destination`、`terminal_ai_timeout`、`terminal_ai_upstream_failed`、`terminal_ai_rate_limited`、`control_plane_ai_rate_limited`、`sensitive_prompt_blocked` 等中文错误映射，避免内网模型域名被 Gateway SSRF 策略拦截（HTTP 403）时误显示为「没有访问该 Gateway 的权限」，且面向用户绝不回显模型上游地址或内部环境变量名。
+- **平台管理「令牌」与「自动化 · 计划任务」表格宽度收敛**：令牌表「创建时间」「过期时间」改用日期展示（悬停显示完整时间），计划任务表「能力包」列改用 `DataTableEllipsis` 截断（悬停显示完整名称），消除 `1440×900` 视口横向溢出。
+- **CI 测试入口契约修复**：在 `package.json` 的 `test:console` 中补齐遗漏的 `lib/csv-export.test.mjs`，修复 `test_test_entrypoints_contract.py` 门禁失败。
 
 ## [0.3.230] — 2026-12-20
 

@@ -841,9 +841,14 @@ export function MonitorTaskWorkspace({
         cell: ({ row }) => {
           const skills = row.original.skills
           if (!skills.length) return <span className="text-xs text-muted-foreground">—</span>
+          const primaryLabel = skillNameBySlug.get(skills[0]) || skills[0]
           return (
             <div className="flex items-center gap-1">
-              <Badge variant="outline" className="font-mono">{skillNameBySlug.get(skills[0]) || skills[0]}</Badge>
+              <Badge variant="outline" className="font-mono">
+                <DataTableEllipsis maxWidth="sm" title={primaryLabel}>
+                  {primaryLabel}
+                </DataTableEllipsis>
+              </Badge>
               {skills.length > 1 && <Badge variant="outline" title={skills.join(", ")}>+{skills.length - 1}</Badge>}
             </div>
           )

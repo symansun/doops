@@ -24,7 +24,7 @@ import {
 } from "./ui"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { Session, Target } from "@/lib/client"
-import { formatDateTime } from "@/lib/format"
+import { formatDate, formatDateTime } from "@/lib/format"
 import { targetModeLabel } from "@/lib/gateway"
 import {
   GRANT_ALL,
@@ -1889,7 +1889,10 @@ function TokensView({ session }: { session: Session }) {
           accessorFn: ({ token }) => token.created_at || "",
           header: ({ column }) => <DataTableColumnHeader column={column} title="创建时间" />,
           meta: { label: "创建时间", cellClassName: "text-xs text-muted-foreground whitespace-nowrap" },
-          cell: ({ row }) => fmtTime(row.original.token.created_at),
+          cell: ({ row }) => {
+            const raw = row.original.token.created_at
+            return <span title={fmtTime(raw)}>{formatDate(raw)}</span>
+          },
         },
         {
           id: "last_used_at",
@@ -1918,7 +1921,8 @@ function TokensView({ session }: { session: Session }) {
           meta: { label: "过期时间", cellClassName: "text-xs text-muted-foreground whitespace-nowrap" },
           cell: ({ row }) => {
             const { token: t } = row.original
-            return gatewayTime(t.expires_at) === null ? "不过期" : fmtTime(t.expires_at)
+            if (gatewayTime(t.expires_at) === null) return "不过期"
+            return <span title={fmtTime(t.expires_at)}>{formatDate(t.expires_at)}</span>
           },
         },
         {
