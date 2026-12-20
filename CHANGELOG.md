@@ -6,6 +6,16 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.229] — 2026-12-20
+
+### Added
+
+- **数据库面板支持自然语言执行变更（`apply`）**：在「数据库 → 数据库操作」中新增 **`执行变更`** 模式（向 Agent 传递 `operation: "apply"` 与 `credential_mode: "auto"`，同步注入受审计的 `mcp_dosql_exec`），支持通过自然语言直接执行建表、增删改、DDL、迁移与回填（可在需求中要求 `dry-run` 预演回滚），并附风险提示横幅与独立按钮区分。
+
+### Fixed
+
+- **数据库面板中文错误提示与防裁切**：将 `dosql_database_binding_missing`、`dosql_connection_uri_invalid`、`dosql_database_not_bound` 映射为清晰中文操作指引，避免直接展示内部错误码；补齐容器 `w-full min-w-0 overflow-x-hidden` 修复右侧 `带入 DoSql` / `运行 DoSql` 按钮被截断的问题。
+
 ## [0.3.228] — 2026-12-20
 
 ### Added
