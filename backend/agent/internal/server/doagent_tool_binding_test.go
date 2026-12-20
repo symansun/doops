@@ -216,7 +216,7 @@ func TestApplyCorrectionRequiresLaterTrustedSuccessForSameHelmTarget(t *testing.
 		{name: "different session", mutate: func(_, _, _ map[string]interface{}, next *doagentToolTrace) {
 			next.CanonicalScope["runtimeSessionId"] = "other"
 		}},
-		{name: "different tool", mutate: func(_, _, _ map[string]interface{}, next *doagentToolTrace) { next.ToolName = "mcp_dosql_exec" }},
+		{name: "different tool", mutate: func(_, _, _ map[string]interface{}, next *doagentToolTrace) { next.ToolName = "mcp_dosql_query" }},
 		{name: "success before failure", reverse: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {

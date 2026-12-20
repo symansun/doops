@@ -133,7 +133,7 @@ JSON
 	t.Setenv("DOOPS_GATEWAY_CLUSTER", "cluster-a")
 	t.Setenv("DOOPS_GATEWAY_INSTANCE", "node-a")
 	request, _ := json.Marshal(map[string]interface{}{"session_id": session, "operation": "query", "credential_ref": "orders-db", "database_asset_id": "db_other", "environment_id": "prod", "project_id": "ops", "engine": "postgres", "database_name": "orders", "statement": "select 1"})
-	if _, err := handleDoSQLTool(t.Context(), request); err == nil || !strings.Contains(err.Error(), "database_asset_not_found") {
+	if _, err := handleDoSQLTool(t.Context(), request); err == nil || !strings.Contains(err.Error(), "dosql_database_asset_scope_mismatch") {
 		t.Fatalf("database asset boundary was not enforced: %v", err)
 	}
 }

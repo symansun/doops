@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.234] — 2026-12-20
+
+### Fixed
+
+- **Agent 单测断言与 DoSql 整改行为对齐**：
+  - `TestApplyCorrectionRequiresLaterTrustedSuccessForSameHelmTarget/different_tool` 改用 `mcp_dosql_query` 作为非变更工具样例（因 `mcp_dosql_exec` 已正式纳入结构化变更证据校验）。
+  - `TestDoSQLRejectsDatabaseAssetMismatchAtAgentBoundary` 更新断言以匹配更精确的 `dosql_database_asset_scope_mismatch` 错误码。
+
 ## [0.3.233] — 2026-12-20
 
 ### Fixed
