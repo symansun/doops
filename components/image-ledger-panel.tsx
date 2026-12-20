@@ -18,6 +18,9 @@ import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import type { ImageCatalogSubTab } from "@/lib/console-views"
 import { listCredentials, type CredentialResource } from "@/lib/credentials"
 import {
+  aggregateImageProjects,
+  aggregateImageRepositories,
+  canonicalImageProjectKey,
   fetchImageLedger,
   fetchImageRepositoryDetail,
   filterImageProjects,
@@ -29,12 +32,16 @@ import {
   mutateImageLedger,
   shortDigest,
   validateImageRegistryDraft,
+  type AggregatedImageProject,
+  type AggregatedImageRepository,
   type ImageLedgerFilterState,
   type ImageLedgerResponse,
+  type ImageProjectSummary,
   type ImageRegistryDraft,
   type ImageRegistryRecord,
   type ImageRepositoryRecord,
   type ImageScanSchedule,
+  type ImageSourceRef,
 } from "@/lib/image-ledger"
 import { ResourceCatalogPanel, type CatalogRow } from "./resource-catalog-panel"
 import {
@@ -59,6 +66,7 @@ import {
   Input,
   PageHeader,
   PageTabs,
+  SegmentedControl,
   Select,
   Sheet,
   SheetBody,
@@ -140,6 +148,11 @@ export function ImageLedgerPanel({
   const [scanning, setScanning] = useState(false)
   const [busy, setBusy] = useState(false)
   const [refreshTick, setRefreshTick] = useState(0)
+
+  const [viewMode, setViewMode] = useState<"canonical" | "by_agent">("canonical")
+  const [selectedRepoIds, setSelectedRepoIds] = useState<string[]>([])
+  const [batchScanning, setBatchScanning] = useState(false)
+  const [copySourceCandidates, setCopySourceCandidates] = useState<{ repo: ImageRepositoryRecord; sources: ImageSourceRef[] } | null>(null)
 
   const [filter, setFilter] = useState<ImageLedgerFilterState>({
     targetKey: "",
@@ -265,11 +278,48 @@ export function ImageLedgerPanel({
     return [...keys].sort()
   }, [targets, registries, allRepositories])
 
-  const visibleProjects = useMemo(() => filterImageProjects(allProjects, filter), [allProjects, filter])
-  const visibleRepositories = useMemo(
-    () => filterImageRepositories(allRepositories, filter),
-    [allRepositories, filter],
+  const aggregatedProjects = useMemo(
+    () => aggregateImageProjects(allProjects, allRepositories),
+    [allProjects, allRepositories],
   )
+  const aggregatedRepositories = useMemo(
+    () => aggregateImageRepositories(allRepositories),
+    [allRepositories],
+  )
+
+  const visibleProjects = useMemo<(ImageProjectSummary | AggregatedImageProject)[]>(() => {
+    if (viewMode === "by_agent") return filterImageProjects(allProjects, filter)
+    return aggregatedProjects.filter((p) => {
+      if (filter.targetKey && !p.sources.some((s) => s.targetKey === filter.targetKey)) return false
+      if (filter.registry && p.registry.toLowerCase() !== filter.registry.toLowerCase()) return false
+      if (filter.sourceKind && !allRepositories.some((r) => canonicalImageProjectKey(r) === p.canonicalKey && r.source_kind === filter.sourceKind)) return false
+      if (filter.onlyRunning && p.running_count <= 0) return false
+      if (filter.onlyVulnerable && p.vuln_critical + p.vuln_high <= 0) return false
+      return true
+    })
+  }, [aggregatedProjects, allProjects, allRepositories, filter, viewMode])
+
+  const visibleRepositories = useMemo<(ImageRepositoryRecord | AggregatedImageRepository)[]>(() => {
+    if (viewMode === "by_agent") return filterImageRepositories(allRepositories, filter)
+    const term = filter.query.trim().toLowerCase()
+    return aggregatedRepositories.filter((r) => {
+      if (filter.targetKey && !r.sources.some((s) => s.targetKey === filter.targetKey)) return false
+      if (filter.registry && r.registry.toLowerCase() !== filter.registry.toLowerCase()) return false
+      if (filter.projectKey && canonicalImageProjectKey(r) !== filter.projectKey) return false
+      if (filter.sourceKind && !r.sources.some((s) => s.source_kind === filter.sourceKind)) return false
+      if (filter.onlyRunning && r.running_count <= 0) return false
+      if (filter.onlyVulnerable && r.vuln_critical + r.vuln_high <= 0) return false
+      if (term) {
+        const sourcesText = r.sources.map((s) => s.targetKey).join(" ")
+        const hay = `${r.registry} ${r.project} ${r.repository} ${r.image_name} ${r.latest_tag} ${sourcesText}`.toLowerCase()
+        if (!hay.includes(term)) return false
+      }
+      return true
+    })
+  }, [aggregatedRepositories, allRepositories, filter, viewMode])
+
+  const displayProjectCount = viewMode === "canonical" ? aggregatedProjects.length : allProjects.length
+  const displayRepoCount = viewMode === "canonical" ? aggregatedRepositories.length : allRepositories.length
 
   const openImageToolForRepo = useCallback(
     (repo: ImageRepositoryRecord, tagOverride?: string) => {
@@ -521,17 +571,113 @@ export function ImageLedgerPanel({
     }
   }
 
-  const repoColumns = useMemo<ColumnDef<ImageRepositoryRecord, unknown>[]>(
+  const handleCopyAction = useCallback(
+    (repo: ImageRepositoryRecord | AggregatedImageRepository) => {
+      const agg = "sources" in repo ? repo : null
+      if (!agg || agg.sources.length <= 1) {
+        openImageToolForRepo(repo)
+        return
+      }
+      const onlineSources = agg.sources.filter((s) =>
+        onlineTargets.some((t) => t.cluster === s.cluster && t.instance === s.instance),
+      )
+      if (onlineSources.length === 1) {
+        const src = onlineSources[0]
+        const targetRepo = allRepositories.find((x) => x.id === src.repoId) ?? { ...repo, cluster: src.cluster, instance: src.instance }
+        openImageToolForRepo(targetRepo)
+        return
+      }
+      if (onlineSources.length > 1) {
+        setCopySourceCandidates({ repo, sources: onlineSources })
+      }
+    },
+    [allRepositories, onlineTargets, openImageToolForRepo],
+  )
+
+  async function batchScanSelected(ids: string[]) {
+    if (batchScanning || ids.length === 0) return
+    setBatchScanning(true)
+    setError("")
+    setNotice("")
+    const selectedItems = visibleRepositories.filter((r) => {
+      const rowId = viewMode === "canonical" && "canonicalKey" in r ? r.canonicalKey : r.id
+      return ids.includes(rowId)
+    })
+    const tasks = new Map<string, { cluster: string; instance: string; registry: string }>()
+    let skipped = 0
+    for (const item of selectedItems) {
+      const sources: ImageSourceRef[] = "sources" in item ? item.sources : [{
+        repoId: item.id,
+        cluster: item.cluster,
+        instance: item.instance,
+        targetKey: `${item.cluster}/${item.instance}`,
+        source_kind: item.source_kind,
+        latest_pushed_at: item.latest_pushed_at,
+        vuln_status: item.vuln_status,
+        vuln_critical: item.vuln_critical,
+        vuln_high: item.vuln_high,
+        running_count: item.running_count,
+        tag_count: item.tag_count,
+      }]
+      const harborOnline = sources.find(
+        (s) =>
+          s.source_kind === "harbor" &&
+          onlineTargets.some((t) => t.cluster === s.cluster && t.instance === s.instance),
+      )
+      if (!harborOnline) {
+        skipped++
+        continue
+      }
+      const key = `${harborOnline.cluster}/${harborOnline.instance}|${item.registry}`
+      if (!tasks.has(key)) {
+        tasks.set(key, { cluster: harborOnline.cluster, instance: harborOnline.instance, registry: item.registry })
+      }
+    }
+    if (tasks.size === 0) {
+      setBatchScanning(false)
+      setError(`所选 ${ids.length} 项中没有在线的 Harbor 仓库来源可触发扫描（已跳过 ${skipped} 项离线或仅运行态镜像）。`)
+      return
+    }
+    let okCount = 0
+    const failures: string[] = []
+    for (const t of tasks.values()) {
+      try {
+        await mutateImageLedger({
+          action: "scan",
+          scan_harbor: true,
+          scan_runtime: false,
+          max_tags_per_repo: 15,
+          cluster: t.cluster,
+          instance: t.instance,
+          registry: t.registry,
+        })
+        okCount++
+      } catch (e) {
+        failures.push(`${t.cluster}/${t.instance} (${t.registry})：${e instanceof Error ? e.message : "扫描失败"}`)
+      }
+    }
+    setBatchScanning(false)
+    if (failures.length > 0) {
+      setError(`批量扫描部分失败（成功 ${okCount}，失败 ${failures.length}，跳过 ${skipped}）：${failures.join("；")}`)
+    } else {
+      setNotice(`已完成 ${okCount} 个仓库源扫描${skipped > 0 ? `（跳过 ${skipped} 项离线或仅运行态镜像）` : ""}。`)
+      setSelectedRepoIds([])
+    }
+    setRefreshTick((n) => n + 1)
+  }
+
+  const repoColumns = useMemo<ColumnDef<ImageRepositoryRecord | AggregatedImageRepository, unknown>[]>(
     () => [
       {
         accessorKey: "project",
         header: ({ column }) => <DataTableColumnHeader column={column} title="项目" />,
+        meta: { label: "项目" },
         cell: ({ row }) => (
-          <div className="flex max-w-28 flex-col gap-0.5">
+          <div className="flex max-w-28 flex-col gap-0.5 leading-tight">
             <DataTableEllipsis maxWidth="xs" mono title={row.original.project} className="text-xs font-medium text-foreground">
               {row.original.project}
             </DataTableEllipsis>
-            <DataTableEllipsis maxWidth="xs" title={row.original.registry} className="text-xs text-muted-foreground">
+            <DataTableEllipsis maxWidth="xs" title={row.original.registry} className="text-2xs text-muted-foreground">
               {row.original.registry}
             </DataTableEllipsis>
           </div>
@@ -540,16 +686,19 @@ export function ImageLedgerPanel({
       {
         accessorKey: "image_name",
         header: ({ column }) => <DataTableColumnHeader column={column} title="镜像" />,
+        meta: { label: "镜像" },
         cell: ({ row }) => {
           const r = row.original
+          const sources = "sources" in r ? r.sources : null
+          const sourceKeys = sources ? [...new Set(sources.map((s) => s.targetKey))] : [`${r.cluster}/${r.instance}`]
           return (
-            <div className="flex max-w-44 min-w-0 flex-col gap-1">
+            <div className="flex max-w-52 min-w-0 flex-col gap-1 leading-tight">
               <Button
                 type="button"
                 variant="link"
                 size="sm"
                 onClick={() => setDetailRepoId(r.id)}
-                className="h-auto justify-start break-all p-0 text-left font-mono text-xs font-semibold"
+                className="h-auto justify-start truncate p-0 text-left font-mono text-xs font-semibold"
               >
                 {r.image_name}
               </Button>
@@ -557,9 +706,16 @@ export function ImageLedgerPanel({
                 <Badge variant={r.source_kind === "harbor" ? "primary" : "outline"}>
                   {r.source_kind === "harbor" ? "Harbor" : r.source_kind === "runtime" ? "运行发现" : "手工"}
                 </Badge>
-                <Badge variant="outline" className="font-mono">
-                  {r.cluster}/{r.instance}
-                </Badge>
+                {sourceKeys.slice(0, 2).map((k) => (
+                  <Badge key={k} variant="outline" className="font-mono">
+                    {k}
+                  </Badge>
+                ))}
+                {sourceKeys.length > 2 && (
+                  <Badge variant="outline" className="font-mono" title={sourceKeys.join(", ")}>
+                    +{sourceKeys.length - 2}
+                  </Badge>
+                )}
                 {!r.project_public && <Badge variant="warning">私有</Badge>}
               </div>
             </div>
@@ -570,10 +726,11 @@ export function ImageLedgerPanel({
         id: "versions",
         accessorFn: (r) => r.tag_count,
         header: ({ column }) => <DataTableColumnHeader column={column} title="版本数 / 最新" />,
+        meta: { label: "版本数 / 最新" },
         cell: ({ row }) => {
           const r = row.original
           return (
-            <div className="flex max-w-32 flex-col items-start gap-1">
+            <div className="flex max-w-32 flex-col items-start gap-0.5 leading-tight">
               <Button
                 type="button"
                 size="sm"
@@ -584,7 +741,7 @@ export function ImageLedgerPanel({
                 {r.tag_count} 个版本
               </Button>
               {r.latest_tag && (
-                <DataTableEllipsis maxWidth="xs" mono title={r.latest_tag} className="text-xs text-muted-foreground">
+                <DataTableEllipsis maxWidth="xs" mono title={r.latest_tag} className="text-2xs text-muted-foreground">
                   {r.latest_tag}
                 </DataTableEllipsis>
               )}
@@ -596,6 +753,7 @@ export function ImageLedgerPanel({
         id: "running",
         accessorFn: (r) => r.running_count,
         header: ({ column }) => <DataTableColumnHeader column={column} title="集群使用" />,
+        meta: { label: "集群使用" },
         cell: ({ row }) =>
           row.original.running_count > 0 ? (
             <Badge variant="success" className="whitespace-nowrap">{row.original.running_count} 个负载</Badge>
@@ -607,30 +765,40 @@ export function ImageLedgerPanel({
         id: "vulns",
         accessorFn: (r) => r.vuln_critical * 1000 + r.vuln_high,
         header: ({ column }) => <DataTableColumnHeader column={column} title="漏洞风险" />,
+        meta: { label: "漏洞风险" },
         cell: ({ row }) => {
           const r = row.original
+          const scannedBy = "scanned_by" in r ? r.scanned_by : undefined
           if (r.vuln_status !== "scanned" && r.vuln_critical + r.vuln_high + r.vuln_medium + r.vuln_low === 0) {
             return <span className="whitespace-nowrap text-xs text-muted-foreground">未扫描</span>
           }
           if (r.vuln_critical > 0 || r.vuln_high > 0) {
             return (
-              <div className="flex flex-wrap gap-1">
+              <div className="flex flex-wrap items-center gap-1" title={scannedBy ? `扫描来源：${scannedBy}` : undefined}>
                 {r.vuln_critical > 0 && <Badge variant="danger">严重 {r.vuln_critical}</Badge>}
                 {r.vuln_high > 0 && <Badge variant="warning">高危 {r.vuln_high}</Badge>}
+                {scannedBy && <span className="font-mono text-2xs text-muted-foreground">{scannedBy.split("/")[1] || scannedBy}</span>}
               </div>
             )
           }
-          return <Badge variant="success" className="whitespace-nowrap">无高危</Badge>
+          return (
+            <Badge variant="success" className="whitespace-nowrap" title={scannedBy ? `扫描来源：${scannedBy}` : undefined}>
+              无高危
+            </Badge>
+          )
         },
       },
       {
         id: "actions",
         header: "操作",
         enableSorting: false,
-        meta: { align: "right", sticky: "right" },
+        meta: { align: "right", sticky: "right", hideable: false },
         cell: ({ row }) => {
           const r = row.original
-          const online = onlineTargets.some((t) => t.cluster === r.cluster && t.instance === r.instance)
+          const sources = "sources" in r ? r.sources : null
+          const online = sources
+            ? sources.some((s) => onlineTargets.some((t) => t.cluster === s.cluster && t.instance === s.instance))
+            : onlineTargets.some((t) => t.cluster === r.cluster && t.instance === r.instance)
           return (
             <DataTableRowActions
               primary={[
@@ -645,7 +813,7 @@ export function ImageLedgerPanel({
                   label: "复制",
                   disabled: !online || busy,
                   title: online ? "带入镜像工作台执行复制或同步" : "归属 Agent 当前离线",
-                  onClick: () => openImageToolForRepo(r),
+                  onClick: () => handleCopyAction(r),
                 },
               ]}
             />
@@ -653,7 +821,7 @@ export function ImageLedgerPanel({
         },
       },
     ],
-    [busy, onlineTargets, openImageToolForRepo],
+    [busy, handleCopyAction, onlineTargets],
   )
 
   const summary = ledger?.summary ?? {
@@ -806,6 +974,19 @@ export function ImageLedgerPanel({
       {subTab === "projects" && (
         <div className="space-y-4">
           <FilterBar>
+            <SegmentedControl
+              ariaLabel="镜像台账视角"
+              value={viewMode}
+              onChange={(next) => {
+                setViewMode(next)
+                setFilter((f) => ({ ...f, projectKey: "" }))
+                setSelectedRepoIds([])
+              }}
+              options={[
+                { value: "canonical" as const, label: `去重总览 (${aggregatedRepositories.length})` },
+                { value: "by_agent" as const, label: `按 Agent 明细 (${allRepositories.length})` },
+              ]}
+            />
             <Select
               scale="sm"
               aria-label="按目标 Agent 筛选"
@@ -931,11 +1112,11 @@ export function ImageLedgerPanel({
                     >
                       <span className="font-medium">全部项目</span>
                       <Badge variant={filter.projectKey === "" ? "outline" : "default"} className="font-mono">
-                        {allRepositories.length}
+                        {displayRepoCount}
                       </Badge>
                     </Button>
                     {visibleProjects.map((proj) => {
-                      const key = imageProjectKey(proj)
+                      const key = viewMode === "canonical" && "canonicalKey" in proj ? proj.canonicalKey : imageProjectKey(proj)
                       const active = filter.projectKey === key
                       return (
                         <Button
@@ -999,14 +1180,91 @@ export function ImageLedgerPanel({
                     }
                   />
                 ) : (
+                  <>
                   <DataTable
                     density="compact"
+                    stickyHeader
+                    maxHeightClassName="max-h-[calc(100dvh-20rem)]"
+                    columnToggle
                     columns={repoColumns}
                     data={visibleRepositories}
-                    getRowId={(r) => r.id}
+                    getRowId={(r) => (viewMode === "canonical" && "canonicalKey" in r ? r.canonicalKey : r.id)}
+                    selectedIds={selectedRepoIds}
+                    onSelectedIdsChange={setSelectedRepoIds}
+                    selectionUnit="个镜像"
+                    exportCsv={{
+                      filename: "doops-images.csv",
+                      columns: [
+                        { header: "仓库地址", value: (r) => r.registry },
+                        { header: "项目", value: (r) => r.project },
+                        { header: "镜像名", value: (r) => r.image_name },
+                        {
+                          header: "来源 Agent",
+                          value: (r) => ("sources" in r ? [...new Set(r.sources.map((s) => s.targetKey))].join(";") : `${r.cluster}/${r.instance}`),
+                        },
+                        { header: "版本数", value: (r) => r.tag_count },
+                        { header: "最新 Tag", value: (r) => r.latest_tag },
+                        { header: "运行负载数", value: (r) => r.running_count },
+                        { header: "严重漏洞", value: (r) => r.vuln_critical },
+                        { header: "高危漏洞", value: (r) => r.vuln_high },
+                      ],
+                    }}
+                    toolbarMeta={
+                      <span>
+                        {viewMode === "canonical" ? "已按仓库与镜像名去重" : "逐 Agent 原始记录"} ·{" "}
+                        {displayProjectCount} 项目 / {displayRepoCount} 镜像
+                      </span>
+                    }
+                    batchBar={
+                      isAdmin
+                        ? ({ selectedIds: ids }) => (
+                            <Button
+                              size="sm"
+                              className="h-7 px-2 text-xs"
+                              disabled={batchScanning || scanning}
+                              onClick={() => void batchScanSelected(ids)}
+                            >
+                              {batchScanning ? "扫描中…" : "批量触发扫描"}
+                            </Button>
+                          )
+                        : undefined
+                    }
                     paginate={visibleRepositories.length > 20}
                     initialPageSize={20}
                   />
+                  <Dialog open={Boolean(copySourceCandidates)} onOpenChange={(open) => { if (!open) setCopySourceCandidates(null) }}>
+                    <DialogContent>
+                      <DialogHeader>
+                        <DialogTitle>选择执行同步的 Agent 来源</DialogTitle>
+                        <DialogDescription>
+                          该镜像同时存在于多个在线 Agent 扫描范围内，请选择用于带入镜像工作台的目标。
+                        </DialogDescription>
+                      </DialogHeader>
+                      <DialogBody className="space-y-2">
+                        {copySourceCandidates?.sources.map((src) => (
+                          <Button
+                            key={src.repoId}
+                            type="button"
+                            variant="outline"
+                            className="w-full justify-between font-mono text-xs"
+                            onClick={() => {
+                              const found = allRepositories.find((x) => x.id === src.repoId)
+                              const targetRepo = found ?? { ...copySourceCandidates.repo, cluster: src.cluster, instance: src.instance }
+                              setCopySourceCandidates(null)
+                              openImageToolForRepo(targetRepo)
+                            }}
+                          >
+                            <span>{src.targetKey}</span>
+                            <span className="text-muted-foreground">{src.source_kind === "harbor" ? "Harbor" : "运行发现"}</span>
+                          </Button>
+                        ))}
+                      </DialogBody>
+                      <DialogFooter>
+                        <Button size="sm" onClick={() => setCopySourceCandidates(null)}>取消</Button>
+                      </DialogFooter>
+                    </DialogContent>
+                  </Dialog>
+                  </>
                 )}
               </div>
             </div>

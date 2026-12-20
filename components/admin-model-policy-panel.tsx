@@ -44,6 +44,8 @@ export function AdminModelPolicyPanel({
   const [loading, setLoading] = useState(false)
   const [savingShared, setSavingShared] = useState(false)
   const [busyKey, setBusyKey] = useState("")
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([])
+  const [policyFilter, setPolicyFilter] = useState<"all" | "shared" | "dedicated">("all")
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   const busyRef = useRef(false)
@@ -136,6 +138,35 @@ export function AdminModelPolicyPanel({
       busyRef.current = false
       setBusyKey("")
     }
+  }
+
+  async function batchToggleTargets(keys: string[], nextValue: boolean) {
+    if (busyRef.current || keys.length === 0) return
+    busyRef.current = true
+    setBusyKey("__batch__")
+    setError("")
+    setNotice("")
+    let ok = 0
+    const failedKeys: string[] = []
+    for (const key of keys) {
+      const [cluster, instance] = key.split("/", 2)
+      if (!cluster || !instance) continue
+      try {
+        await setTargetModelPolicy(session, { cluster, instance, use_platform_model: nextValue })
+        setPolicy((prev) => ({
+          ...(prev ?? { shared_credential_id: "", shared_model_configured: false }),
+          target_overrides: { ...(prev?.target_overrides ?? {}), [key]: nextValue },
+        }))
+        ok++
+      } catch {
+        failedKeys.push(key)
+      }
+    }
+    setSelectedKeys(failedKeys)
+    if (failedKeys.length > 0) setError(`批量切换部分失败（成功 ${ok}，失败 ${failedKeys.length}）`)
+    else setNotice(`已批量将 ${ok} 个 Agent 设为「${nextValue ? "使用公共模型" : "仅自带 / 专属模型"}」`)
+    busyRef.current = false
+    setBusyKey("")
   }
 
   return (
@@ -239,14 +270,42 @@ export function AdminModelPolicyPanel({
         </Card>
 
         <div className="space-y-2">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-foreground">各 Agent 继承策略</h3>
-            <span className="text-xs text-muted-foreground">共 {activeInstances.length} 台活跃实例</span>
+            <div className="flex items-center gap-2">
+              <Select scale="sm" aria-label="按模型策略筛选" value={policyFilter} onChange={(e) => setPolicyFilter(e.target.value as "all" | "shared" | "dedicated")} className="w-40">
+                <option value="all">全部策略</option>
+                <option value="shared">使用公共模型</option>
+                <option value="dedicated">仅自带 / 专属</option>
+              </Select>
+              <span className="text-xs text-muted-foreground">共 {activeInstances.length} 台活跃实例</span>
+            </div>
           </div>
           <DataTable<AdminInstance, unknown>
             density="compact"
-            data={activeInstances}
+            columnToggle
+            stickyHeader
+            data={activeInstances.filter((r) => {
+              const useShared = policy?.target_overrides?.[`${r.cluster}/${r.instance}`] ?? true
+              if (policyFilter === "shared") return useShared
+              if (policyFilter === "dedicated") return !useShared
+              return true
+            })}
             getRowId={(row) => `${row.cluster}/${row.instance}`}
+            selectedIds={selectedKeys}
+            onSelectedIdsChange={setSelectedKeys}
+            isRowSelectable={(row) => !row.archived && !session.demo}
+            selectionUnit="个实例"
+            batchBar={({ selectedIds: keys }) => (
+              <>
+                <Button size="sm" className="h-7 px-2 text-xs" disabled={!!busyKey || Boolean(session.demo)} onClick={() => void batchToggleTargets(keys, true)}>
+                  批量启用公共模型
+                </Button>
+                <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={!!busyKey || Boolean(session.demo)} onClick={() => void batchToggleTargets(keys, false)}>
+                  批量设为专属模型
+                </Button>
+              </>
+            )}
             empty={loading ? "加载中…" : "暂无活跃 Agent 实例"}
             columns={[
               {

@@ -20,6 +20,13 @@ import {
 } from "@/lib/monitor-engine"
 import { buildAttentionItems } from "@/lib/dashboard-summary"
 import { isMachineResourceSnapshot, isSSHCollectedSnapshot } from "@/lib/machine-resource-summary"
+import {
+  extractSecurityDeviceCards,
+  formatWebsiteKpiBadge,
+  formatWebsitePanelBadge,
+  selectLatestSecurityRuns,
+} from "@/lib/situational-dashboard"
+import { fetchPlatformSkills } from "@/lib/skills-registry"
 import { useMonitorOverview } from "@/lib/use-monitor-overview"
 import {
   analyzeInspectionWithAi,
@@ -39,6 +46,7 @@ import {
   Input,
   PageHeader,
   PageTabs,
+  SegmentedControl,
   Stack,
   StatusBanner,
   Table,
@@ -113,14 +121,6 @@ function fmtDateTime(ms?: number): string {
   return new Date(ms).toLocaleString("zh-CN", { hour12: false })
 }
 
-function fmtCompactNumber(val: unknown): string {
-  if (typeof val === "number" && Number.isFinite(val)) {
-    if (Math.abs(val) >= 10000) return `${(val / 10000).toFixed(1)}万`
-    return val.toLocaleString("zh-CN")
-  }
-  return String(val ?? "—")
-}
-
 function normalizeUrl(raw?: string): string {
   return (raw || "").trim().toLowerCase().replace(/\/+$/, "")
 }
@@ -153,16 +153,6 @@ function humanizeError(raw: string): string {
   const httpMatch = s.match(/HTTP Error (\d{3})(?::\s*(.*))?/i)
   if (httpMatch) return `HTTP ${httpMatch[1]}${httpMatch[2] ? ` ${httpMatch[2]}` : ""}`
   return s.length > 64 ? `${s.slice(0, 64)}…` : s
-}
-
-interface SecurityDeviceCard {
-  id: string
-  title: string
-  status: "pass" | "warning" | "critical"
-  summary: string
-  metrics: { label: string; value: string; unit: string; status: string }[]
-  runId: string
-  targetLabel: string
 }
 
 interface ActionableRiskItem {
@@ -207,7 +197,10 @@ export function SituationalDashboardPanel({
 
   const [latestDetail, setLatestDetail] = useState<MonitorRunDetailData | null>(null)
   const [webRunDetail, setWebRunDetail] = useState<MonitorRunDetailData | null>(null)
-  const [securityRunDetail, setSecurityRunDetail] = useState<MonitorRunDetailData | null>(null)
+  const [securityRunDetails, setSecurityRunDetails] = useState<MonitorRunDetailData[]>([])
+  const [securitySkillSlugs, setSecuritySkillSlugs] = useState<Set<string> | null>(null)
+  const [securitySkillsError, setSecuritySkillsError] = useState("")
+  const [websiteSeverityFilter, setWebsiteSeverityFilter] = useState<"all" | "critical" | "warning">("all")
   const [systems, setSystems] = useState<BusinessSystemRecord[]>([])
   const [clusters, setClusters] = useState<ClusterAssetRecord[]>([])
   const [machines, setMachines] = useState<MachineAssetRecord[]>([])
@@ -255,7 +248,25 @@ export function SituationalDashboardPanel({
     void loadAssets()
   }, [loadAssets])
 
-  // Fetch details of latest website probe run, latest security/domain telemetry run, and latest overall run
+  useEffect(() => {
+    let cancelled = false
+    setSecuritySkillsError("")
+    fetchPlatformSkills(session, { category: "security" })
+      .then((res) => {
+        if (cancelled) return
+        setSecuritySkillSlugs(new Set((res.skills ?? []).map((s) => s.slug.trim().toLowerCase()).filter(Boolean)))
+      })
+      .catch((err) => {
+        if (cancelled) return
+        setSecuritySkillSlugs(null)
+        setSecuritySkillsError((err as Error)?.message || "读取安全类能力包目录失败")
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [session])
+
+  // Fetch details of latest website probe run, latest security-category telemetry runs, and latest overall run
   useEffect(() => {
     let cancelled = false
     const runs = overview?.recent_runs ?? []
@@ -265,20 +276,14 @@ export function SituationalDashboardPanel({
         (r.skills ?? []).some((sk) => sk.toLowerCase().includes("web") || sk.toLowerCase().includes("site")) &&
         (r.passed_checks + r.warning_checks + r.failed_checks > 0),
     )
-    const secRun = runs.find(
-      (r) =>
-        r.metrics_written > 0 &&
-        (r.skills ?? []).some((sk) => {
-          const low = sk.toLowerCase()
-          return !low.includes("host") && !low.includes("web") && !low.includes("site") && !low.includes("gpu")
-        }),
-    )
+    const secRuns = securitySkillSlugs ? selectLatestSecurityRuns(runs, securitySkillSlugs) : []
+    const secRunIds = secRuns.map((r) => r.id)
 
-    const idsToFetch = Array.from(new Set([latestRun?.id, webRun?.id, secRun?.id].filter(Boolean) as string[]))
+    const idsToFetch = Array.from(new Set([latestRun?.id, webRun?.id, ...secRunIds].filter(Boolean) as string[]))
     if (idsToFetch.length === 0) {
       setLatestDetail(null)
       setWebRunDetail(null)
-      setSecurityRunDetail(null)
+      setSecurityRunDetails([])
       return
     }
 
@@ -293,12 +298,12 @@ export function SituationalDashboardPanel({
       const byId = new Map(entries)
       setLatestDetail(latestRun?.id ? (byId.get(latestRun.id) ?? null) : null)
       setWebRunDetail(webRun?.id ? (byId.get(webRun.id) ?? null) : null)
-      setSecurityRunDetail(secRun?.id ? (byId.get(secRun.id) ?? null) : null)
+      setSecurityRunDetails(secRunIds.map((id) => byId.get(id)).filter((d): d is MonitorRunDetailData => Boolean(d)))
     })
     return () => {
       cancelled = true
     }
-  }, [overview?.recent_runs, session])
+  }, [overview?.recent_runs, securitySkillSlugs, session])
 
   const reload = useCallback(() => {
     reloadOverview()
@@ -335,40 +340,11 @@ export function SituationalDashboardPanel({
     return Array.from(byId.values())
   }, [resources])
 
-  // Security & specialized device telemetry cards extracted generically from latest non-host/non-web scheduled run
-  const securityCards = useMemo<SecurityDeviceCard[]>(() => {
-    if (!securityRunDetail) return []
-    const cards: SecurityDeviceCard[] = []
-    for (const it of securityRunDetail.items ?? []) {
-      const aj = it.artifact_json as Record<string, unknown> | undefined
-      if (!aj) continue
-      const summary = String(aj.summary || "").trim()
-      const rawMetrics = Array.isArray(aj.metrics) ? (aj.metrics as Record<string, unknown>[]) : []
-      if (!summary && rawMetrics.length === 0) continue
-      const metrics = rawMetrics.slice(0, 6).map((m) => ({
-        label: String(m.label || m.key || ""),
-        value: fmtCompactNumber(m.value),
-        unit: String(m.unit || ""),
-        status: String(m.status || "pass"),
-      }))
-      const stRaw = String(it.status || aj.status || "pass")
-      const status: "pass" | "warning" | "critical" =
-        stRaw === "critical" || stRaw === "failed" ? "critical" : stRaw === "warning" ? "warning" : "pass"
-      const title =
-        (it.asset_name || "").split("·")[0].trim() ||
-        String((it.evidence as Record<string, unknown> | undefined)?.skill_slug || it.asset_id || "安全设备")
-      cards.push({
-        id: `${it.run_id}:${it.asset_id}:${title}`,
-        title,
-        status,
-        summary,
-        metrics,
-        runId: it.run_id,
-        targetLabel: `${it.cluster}/${it.instance}`,
-      })
-    }
-    return cards
-  }, [securityRunDetail])
+  // Security & specialized device telemetry cards strictly filtered by skill category === "security"
+  const securityCards = useMemo(
+    () => (securitySkillSlugs ? extractSecurityDeviceCards(securityRunDetails, securitySkillSlugs) : []),
+    [securityRunDetails, securitySkillSlugs],
+  )
 
   // Real website inventory & probed status from latest website probe run
   const websiteStats = useMemo(() => {
@@ -629,29 +605,31 @@ export function SituationalDashboardPanel({
     }
 
     // 3. Security & specialized scheduled inspection warnings/criticals
-    for (const it of securityRunDetail?.items ?? []) {
-      const aj = it.artifact_json as Record<string, unknown> | undefined
-      const checks = Array.isArray(aj?.checks) ? (aj.checks as Record<string, unknown>[]) : []
-      for (const c of checks) {
-        const st = String(c.status || "pass")
-        if (st === "pass" || st === "ok") continue
-        pushUnique({
-          id: `sec:${it.asset_id}:${String(c.id || c.name)}`,
-          priority: st === "critical" || st === "failed" ? "P0" : "P2",
-          source: "安全防线",
-          title: `${String(c.name || it.asset_name)}：${String(c.value || "")}`.trim(),
-          evidence: String(c.detail || aj?.summary || ""),
-          targetCluster: it.cluster,
-          targetInstance: it.instance,
-          runId: it.run_id,
-        })
+    for (const detail of securityRunDetails) {
+      for (const it of detail.items ?? []) {
+        const aj = it.artifact_json as Record<string, unknown> | undefined
+        const checks = Array.isArray(aj?.checks) ? (aj.checks as Record<string, unknown>[]) : []
+        for (const c of checks) {
+          const st = String(c.status || "pass")
+          if (st === "pass" || st === "ok") continue
+          pushUnique({
+            id: `sec:${it.asset_id}:${String(c.id || c.name)}`,
+            priority: st === "critical" || st === "failed" ? "P0" : "P2",
+            source: "安全防线",
+            title: `${String(c.name || it.asset_name)}：${String(c.value || "")}`.trim(),
+            evidence: String(c.detail || aj?.summary || ""),
+            targetCluster: it.cluster,
+            targetInstance: it.instance,
+            runId: it.run_id,
+          })
+        }
       }
     }
 
     const rank: Record<"P0" | "P1" | "P2", number> = { P0: 0, P1: 1, P2: 2 }
     items.sort((a, b) => rank[a.priority] - rank[b.priority])
     return items
-  }, [onlineTargets, targets, overview, machineSnapshots, websiteStats, securityRunDetail])
+  }, [onlineTargets, targets, overview, machineSnapshots, websiteStats, securityRunDetails])
 
   // Latest scheduled runs deduplicated by schedule_name so admin sees every patrol's health at a glance
   const scheduledStatusRows = useMemo(() => {
@@ -794,16 +772,17 @@ export function SituationalDashboardPanel({
               <CardContent className="space-y-1.5 py-4">
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-muted-foreground">全校网站可用性</span>
-                  <Badge variant={websiteStats.critCount > 0 ? "danger" : websiteStats.probedCount > 0 ? "success" : "outline"}>
-                    {websiteStats.critCount > 0 ? `${websiteStats.critCount} 站异常` : websiteStats.probedCount > 0 ? "全部正常" : "待探活"}
-                  </Badge>
+                  {(() => {
+                    const badge = formatWebsiteKpiBadge(websiteStats)
+                    return <Badge variant={badge.variant}>{badge.label}</Badge>
+                  })()}
                 </div>
                 <div className="font-mono text-2xl font-semibold text-foreground">
                   {websiteStats.okCount}
                   <span className="ml-1 text-sm font-normal text-muted-foreground">/ {websiteStats.totalSites} 站</span>
                 </div>
                 <div className="text-xs text-muted-foreground">
-                  外网可见 {websiteStats.publicCount} · 仅内网 {websiteStats.internalCount}
+                  已测 {websiteStats.probedCount} · 未测 {websiteStats.unprobedCount} · 外网 {websiteStats.publicCount} · 内网 {websiteStats.internalCount}
                   {websiteStats.certIssueCount > 0 ? ` · 证书异常 ${websiteStats.certIssueCount}` : ""}
                 </div>
               </CardContent>
@@ -874,25 +853,28 @@ export function SituationalDashboardPanel({
             </Card>
           </div>
 
-          {/* 3. Network Security & Perimeter Defense Live Telemetry (Generic from latest scheduled security/device run) */}
-          {securityCards.length > 0 && (
-            <Card>
-              <CardContent className="space-y-4 py-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <Inline gap={2}>
-                    <ActivityIcon />
-                    <h2 className="text-sm font-semibold text-foreground">网络安全防线与专项设备实况</h2>
-                    <Badge variant="outline">
-                      {securityRunDetail?.run.schedule_name || "最新专项巡检"} · {fmtClock(securityRunDetail?.run.finished_at_ms)}
-                    </Badge>
-                  </Inline>
-                  {onOpenInspection && securityRunDetail?.run.id && (
-                    <Button variant="ghost" size="sm" onClick={() => onOpenInspection(securityRunDetail.run.id)}>
-                      查看完整巡检产物 →
-                    </Button>
-                  )}
-                </div>
+          {/* 3. Network Security & Perimeter Defense Live Telemetry (Strictly category === "security") */}
+          <Card>
+            <CardContent className="space-y-4 py-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Inline gap={2}>
+                  <ActivityIcon />
+                  <h2 className="text-sm font-semibold text-foreground">网络安全防线与专项设备实况</h2>
+                  <Badge variant="outline">
+                    {securityCards.length > 0 ? `${securityCards.length} 项安全设备/基线` : securitySkillsError ? "读取失败" : "待接入"}
+                  </Badge>
+                </Inline>
+              </div>
 
+              {securitySkillsError ? (
+                <StatusBanner tone="error" compact>
+                  无法读取安全类能力包目录：{securitySkillsError}（为避免误展示非安全任务，此处不会回退显示其他类别巡检结果）
+                </StatusBanner>
+              ) : securityCards.length === 0 ? (
+                <p className="py-3 text-xs text-muted-foreground">
+                  尚未接入分类为「安全」的巡检能力，或尚无已完成的巡检样本；可在「插件中心」或「自动化 → 计划任务」启用安全类巡检任务。
+                </p>
+              ) : (
                 <div className="divide-y divide-border">
                   {securityCards.map((card) => (
                     <div key={card.id} className="space-y-2 py-3 first:pt-0 last:pb-0">
@@ -902,8 +884,19 @@ export function SituationalDashboardPanel({
                             {card.status === "critical" ? "异常" : card.status === "warning" ? "告警" : "正常"}
                           </Badge>
                           <span className="text-sm font-medium text-foreground">{card.title}</span>
+                          <Badge variant="outline" className="font-mono">{card.targetLabel}</Badge>
+                          <span className="text-xs text-muted-foreground">
+                            {card.scheduleName} · {fmtClock(card.finishedAtMs)}
+                          </span>
                         </Inline>
-                        <span className="text-xs text-muted-foreground">{card.summary}</span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs text-muted-foreground">{card.summary}</span>
+                          {onOpenInspection && card.runId && (
+                            <Button variant="ghost" size="sm" onClick={() => onOpenInspection(card.runId)}>
+                              查看巡检产物 →
+                            </Button>
+                          )}
+                        </div>
                       </div>
                       {card.metrics.length > 0 && (
                         <div className="grid gap-3 pt-1 sm:grid-cols-3 lg:grid-cols-6">
@@ -921,9 +914,9 @@ export function SituationalDashboardPanel({
                     </div>
                   ))}
                 </div>
-              </CardContent>
-            </Card>
-          )}
+              )}
+            </CardContent>
+          </Card>
 
           {/* 4. Actionable Risk Queue + Abnormal Websites Table */}
           <div className="grid gap-4 lg:grid-cols-12">
@@ -981,53 +974,89 @@ export function SituationalDashboardPanel({
               <CardContent className="space-y-3 py-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <Inline gap={2}>
-                    <h2 className="text-sm font-semibold text-foreground">异常网站与证书告警</h2>
-                    <Badge variant={websiteStats.abnormalSites.length > 0 ? "danger" : "success"}>
-                      {websiteStats.abnormalSites.length} 站异常 / 共 {websiteStats.probedCount} 站已测
-                    </Badge>
+                    <h2 className="text-sm font-semibold text-foreground">待关注网站与证书告警</h2>
+                    {(() => {
+                      const badge = formatWebsitePanelBadge(websiteStats)
+                      return <Badge variant={badge.variant}>{badge.label}</Badge>
+                    })()}
                   </Inline>
-                  {onOpenArea && (
-                    <Button variant="ghost" size="sm" onClick={() => onOpenArea("systems")}>
-                      全部 {websiteStats.totalSites} 站 →
-                    </Button>
-                  )}
+                  <Inline gap={2}>
+                    {websiteStats.abnormalSites.length > 0 && (
+                      <SegmentedControl
+                        ariaLabel="按严重度筛选异常网站"
+                        value={websiteSeverityFilter}
+                        onChange={(v) => setWebsiteSeverityFilter(v)}
+                        options={[
+                          { value: "all" as const, label: `全部 (${websiteStats.abnormalSites.length})` },
+                          { value: "critical" as const, label: `严重 (${websiteStats.critCount})` },
+                          { value: "warning" as const, label: `告警 (${websiteStats.warnCount})` },
+                        ]}
+                      />
+                    )}
+                    {onOpenArea && (
+                      <Button variant="ghost" size="sm" onClick={() => onOpenArea("systems")}>
+                        全部 {websiteStats.totalSites} 站 →
+                      </Button>
+                    )}
+                  </Inline>
                 </div>
 
-                {websiteStats.abnormalSites.length === 0 ? (
-                  <p className="py-6 text-center text-sm text-muted-foreground">
-                    {websiteStats.probedCount > 0
-                      ? `已探活 ${websiteStats.probedCount} 个在用网站全部返回正常，未发现证书过期或超时站点。`
-                      : "尚未执行网站探活巡检，请前往「资产台账 → 业务系统」登记网站入口并绑定受管 Agent，或在「自动化 → 计划任务」启用网站可用性巡检。"}
-                  </p>
-                ) : (
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>站点名称 / URL</TableHead>
-                        <TableHead>暴露面</TableHead>
-                        <TableHead>异常原因</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {websiteStats.abnormalSites.slice(0, 8).map((site) => (
-                        <TableRow key={site.url}>
-                          <TableCell>
-                            <div className="text-xs font-medium text-foreground">{site.name}</div>
-                            <div className="font-mono text-xs text-muted-foreground">{site.url}</div>
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant={site.isPublic ? "primary" : "outline"}>
-                              {site.isPublic ? "外网可见" : "仅内网"}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="text-xs text-destructive">
-                            {humanizeError(site.error)}
-                          </TableCell>
+                {(() => {
+                  const visibleSites = websiteStats.abnormalSites.filter((s) =>
+                    websiteSeverityFilter === "all" ? true : s.status === websiteSeverityFilter,
+                  )
+                  if (websiteStats.abnormalSites.length === 0) {
+                    return (
+                      <p className="py-6 text-center text-sm text-muted-foreground">
+                        {websiteStats.probedCount > 0
+                          ? `已探活 ${websiteStats.probedCount} 个在用网站全部返回正常，未发现证书过期或超时站点。`
+                          : "尚未执行网站探活巡检，请前往「资产台账 → 业务系统」登记网站入口并绑定受管 Agent，或在「自动化 → 计划任务」启用网站可用性巡检。"}
+                      </p>
+                    )
+                  }
+                  if (visibleSites.length === 0) {
+                    return (
+                      <p className="py-6 text-center text-sm text-muted-foreground">
+                        当前级别下无异常站点。
+                      </p>
+                    )
+                  }
+                  return (
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>级别</TableHead>
+                          <TableHead>站点名称 / URL</TableHead>
+                          <TableHead>暴露面</TableHead>
+                          <TableHead>异常原因</TableHead>
                         </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                )}
+                      </TableHeader>
+                      <TableBody>
+                        {visibleSites.slice(0, 8).map((site) => (
+                          <TableRow key={site.url}>
+                            <TableCell className="whitespace-nowrap">
+                              <Badge variant={site.status === "critical" ? "danger" : "warning"}>
+                                {site.status === "critical" ? "严重" : "告警"}
+                              </Badge>
+                            </TableCell>
+                            <TableCell>
+                              <div className="text-xs font-medium text-foreground">{site.name}</div>
+                              <div className="font-mono text-xs text-muted-foreground">{site.url}</div>
+                            </TableCell>
+                            <TableCell>
+                              <Badge variant={site.isPublic ? "primary" : "outline"}>
+                                {site.isPublic ? "外网可见" : "仅内网"}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className={site.status === "critical" ? "text-xs text-destructive" : "text-xs text-warning"}>
+                              {humanizeError(site.error)}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  )
+                })()}
               </CardContent>
             </Card>
           </div>

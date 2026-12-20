@@ -989,9 +989,23 @@ export function ClusterAssetsPanel({
             ) : (
               <DataTable
                 density="compact"
+                stickyHeader
+                maxHeightClassName="max-h-[calc(100dvh-18rem)]"
+                columnToggle
                 headerClassName="bg-muted/40"
                 data={filteredProjects}
                 getRowId={(proj) => proj.namespace}
+                exportCsv={{
+                  filename: "doops-cluster-projects.csv",
+                  columns: [
+                    { header: "命名空间", value: (p) => p.namespace },
+                    { header: "类型", value: (p) => p.category },
+                    { header: "工作负载数", value: (p) => p.totalWorkloads },
+                    { header: "Pod 总数", value: (p) => p.podCount },
+                    { header: "异常 Pod", value: (p) => p.abnormalPodCount },
+                    { header: "关联 Agent", value: (p) => (p.scopedAgent ? `${p.scopedAgent.cluster}/${p.scopedAgent.instance}` : "") },
+                  ],
+                }}
                 columns={[
                   {
                     id: "namespace",
@@ -1247,9 +1261,24 @@ export function ClusterAssetsPanel({
             ) : (
               <DataTable
                 density="compact"
+                stickyHeader
+                maxHeightClassName="max-h-[calc(100dvh-18rem)]"
+                columnToggle
                 headerClassName="bg-muted/40"
                 data={filteredNodes}
                 getRowId={(node) => node.name}
+                exportCsv={{
+                  filename: "doops-cluster-nodes.csv",
+                  columns: [
+                    { header: "节点名", value: (n) => n.name },
+                    { header: "IP", value: (n) => n.ip || "" },
+                    { header: "状态", value: (n) => (n.ready ? "就绪" : "未就绪") },
+                    { header: "CPU%", value: (n) => (n.cpuPercent != null ? n.cpuPercent.toFixed(1) : "") },
+                    { header: "内存%", value: (n) => (n.memoryPercent != null ? n.memoryPercent.toFixed(1) : "") },
+                    { header: "磁盘%", value: (n) => (n.diskMaxPercent != null ? n.diskMaxPercent.toFixed(1) : "") },
+                    { header: "Pod 数", value: (n) => n.podCount },
+                  ],
+                }}
                 columns={[
                   {
                     id: "name",
@@ -1400,9 +1429,21 @@ export function ClusterAssetsPanel({
                     </h3>
                     <DataTable
                       density="compact"
+                      stickyHeader
+                      maxHeightClassName="max-h-96"
+                      columnToggle
                       headerClassName="bg-muted/40"
                       data={overview.unreadyWorkloads}
                       getRowId={(w) => `${w.namespace}/${w.kind}/${w.name}`}
+                      exportCsv={{
+                        filename: "doops-unready-workloads.csv",
+                        columns: [
+                          { header: "命名空间", value: (w) => w.namespace },
+                          { header: "类型", value: (w) => w.kind },
+                          { header: "名称", value: (w) => w.name },
+                          { header: "就绪状态", value: (w) => w.ready || "" },
+                        ],
+                      }}
                       columns={[
                         {
                           id: "namespace",
@@ -1467,9 +1508,24 @@ export function ClusterAssetsPanel({
                     </h3>
                     <DataTable
                       density="compact"
+                      stickyHeader
+                      maxHeightClassName="max-h-96"
+                      columnToggle
+                      paginate={overview.abnormalPods.length > 20}
+                      initialPageSize={20}
                       headerClassName="bg-muted/40"
                       data={overview.abnormalPods}
                       getRowId={(pod) => `${pod.namespace}/${pod.pod}`}
+                      exportCsv={{
+                        filename: "doops-abnormal-pods.csv",
+                        columns: [
+                          { header: "命名空间", value: (p) => p.namespace },
+                          { header: "Pod", value: (p) => p.pod },
+                          { header: "阶段", value: (p) => p.phase || "" },
+                          { header: "原因", value: (p) => p.reason || "" },
+                          { header: "重启次数", value: (p) => p.restarts },
+                        ],
+                      }}
                       columns={[
                         {
                           id: "namespace",

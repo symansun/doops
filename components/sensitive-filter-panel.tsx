@@ -1,6 +1,22 @@
 "use client"
 
-import { Badge, Button, Input, Select, StatusBanner, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Textarea } from "./ui"
+import {
+  Badge,
+  Button,
+  DataTable,
+  DataTableRowActions,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  Select,
+  StatusBanner,
+  Textarea,
+  type ColumnDef,
+} from "./ui"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { Session } from "@/lib/client"
 import {
@@ -61,7 +77,13 @@ export function SensitiveFilterPanel({ session }: { session: Session }) {
   const [ruleText, setRuleText] = useState("")
   const [ruleScope, setRuleScope] = useState<SensitiveScope>("all")
   const [ruleQuery, setRuleQuery] = useState("")
+  const [ruleScopeFilter, setRuleScopeFilter] = useState<"all" | SensitiveScope>("all")
+  const [ruleStatusFilter, setRuleStatusFilter] = useState<"all" | "enabled" | "disabled">("all")
+  const [selectedRuleIds, setSelectedRuleIds] = useState<string[]>([])
+  const [batchRuleDeleteOpen, setBatchRuleDeleteOpen] = useState(false)
   const [whitelistQuery, setWhitelistQuery] = useState("")
+  const [whitelistKindFilter, setWhitelistKindFilter] = useState<"all" | SensitiveWhitelistKind>("all")
+  const [selectedWhitelistIds, setSelectedWhitelistIds] = useState<string[]>([])
   const [kind, setKind] = useState<SensitiveWhitelistKind>("user")
   const [userID, setUserID] = useState("")
   const [cluster, setCluster] = useState("")
@@ -204,8 +226,119 @@ export function SensitiveFilterPanel({ session }: { session: Session }) {
     })
   }
 
-  const rules = useMemo(() => filterSensitiveRules(view.rules, ruleQuery), [view.rules, ruleQuery])
-  const whitelist = useMemo(() => filterSensitiveWhitelist(view.whitelist, whitelistQuery), [view.whitelist, whitelistQuery])
+  async function batchToggleRules(ids: string[], enabled: boolean) {
+    if (ids.length === 0) return
+    await run("toggleRule", async () => {
+      let ok = 0
+      const failedIds: string[] = []
+      const failures: string[] = []
+      for (const id of ids) {
+        try {
+          await setSensitiveRuleEnabled(session, id, enabled)
+          ok++
+        } catch (e) {
+          failedIds.push(id)
+          failures.push((e as Error).message)
+        }
+      }
+      setSelectedRuleIds(failedIds)
+      if (failures.length) setError(`批量${enabled ? "启用" : "停用"}部分失败（成功 ${ok}，失败 ${failures.length}）`)
+      else setNotice(`已批量${enabled ? "启用" : "停用"} ${ok} 条规则`)
+      await refresh()
+    })
+  }
+
+  async function confirmBatchDeleteRules() {
+    if (selectedRuleIds.length === 0) return
+    await run("deleteRule", async () => {
+      let ok = 0
+      const failedIds: string[] = []
+      for (const id of selectedRuleIds) {
+        try {
+          await deleteSensitiveRule(session, id)
+          ok++
+        } catch {
+          failedIds.push(id)
+        }
+      }
+      setBatchRuleDeleteOpen(false)
+      setSelectedRuleIds(failedIds)
+      if (failedIds.length) setError(`批量删除部分失败（成功 ${ok}，失败 ${failedIds.length}）`)
+      else setNotice(`已批量删除 ${ok} 条规则`)
+      await refresh()
+    })
+  }
+
+  async function batchRemoveWhitelist(ids: string[]) {
+    if (ids.length === 0) return
+    await run("deleteWhitelist", async () => {
+      const keyed = new Map(whitelist.map((entry, idx) => [`${entry.kind}:${entry.user_id || `${entry.cluster}/${entry.instance || "*"}`}:${idx}`, entry]))
+      let ok = 0
+      const failedIds: string[] = []
+      for (const id of ids) {
+        const entry = keyed.get(id)
+        if (!entry) continue
+        try {
+          await deleteSensitiveWhitelist(session, {
+            kind: entry.kind,
+            user_id: entry.user_id,
+            cluster: entry.cluster,
+            instance: entry.instance,
+          })
+          ok++
+        } catch {
+          failedIds.push(id)
+        }
+      }
+      setSelectedWhitelistIds(failedIds)
+      if (failedIds.length) setError(`批量移除白名单部分失败（成功 ${ok}，失败 ${failedIds.length}）`)
+      else setNotice(`已批量移除 ${ok} 条白名单`)
+      await refresh()
+    })
+  }
+
+  const rules = useMemo(() => {
+    const base = filterSensitiveRules(view.rules, ruleQuery)
+    return base.filter((r) => {
+      if (ruleScopeFilter !== "all" && r.scope !== ruleScopeFilter) return false
+      if (ruleStatusFilter === "enabled" && !r.enabled) return false
+      if (ruleStatusFilter === "disabled" && r.enabled) return false
+      return true
+    })
+  }, [ruleQuery, ruleScopeFilter, ruleStatusFilter, view.rules])
+
+  const whitelist = useMemo(() => {
+    const base = filterSensitiveWhitelist(view.whitelist, whitelistQuery)
+    return base.filter((entry) => (whitelistKindFilter === "all" ? true : entry.kind === whitelistKindFilter))
+  }, [view.whitelist, whitelistKindFilter, whitelistQuery])
+
+  const ruleColumns = useMemo<ColumnDef<SensitiveRule, unknown>[]>(
+    () => [
+      { id: "text", accessorKey: "text", header: "敏感词", meta: { label: "敏感词", cellClassName: "font-mono text-xs" } },
+      { id: "scope", accessorKey: "scope", header: "适用范围", meta: { label: "适用范围", cellClassName: "whitespace-nowrap" }, cell: ({ row }) => <Badge variant="outline">{sensitiveScopeLabel(row.original.scope)}</Badge> },
+      { id: "enabled", accessorKey: "enabled", header: "状态", meta: { label: "状态", cellClassName: "whitespace-nowrap" }, cell: ({ row }) => <Badge variant={row.original.enabled ? "success" : "default"}>{row.original.enabled ? "已启用" : "已停用"}</Badge> },
+      { id: "updated_at", header: "更新时间", meta: { label: "更新时间", cellClassName: "whitespace-nowrap text-xs text-muted-foreground" }, cell: ({ row }) => fmtTime(row.original.updated_at || row.original.created_at) },
+      {
+        id: "actions",
+        header: "操作",
+        enableSorting: false,
+        meta: { align: "right", sticky: "right", hideable: false },
+        cell: ({ row }) => {
+          const rule = row.original
+          return (
+            <DataTableRowActions
+              primary={[
+                { key: "toggle", label: rule.enabled ? "停用" : "启用", variant: "ghost", disabled: busy, onClick: () => toggle(rule) },
+                { key: "delete", label: "删除", variant: "danger-outline", disabled: busy, onClick: () => removeRule(rule) },
+              ]}
+            />
+          )
+        },
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [busy],
+  )
   const clusters = useMemo(() => Array.from(new Set(instances.map((item) => item.cluster))).sort(), [instances])
   const instanceOptions = useMemo(
     () => instances.filter((item) => !cluster.trim() || item.cluster === cluster.trim()),
@@ -313,48 +446,66 @@ export function SensitiveFilterPanel({ session }: { session: Session }) {
             </div>
           </div>
 
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>敏感词</TableHead>
-                <TableHead>适用范围</TableHead>
-                <TableHead>状态</TableHead>
-                <TableHead>更新时间</TableHead>
-                <TableHead className="text-right">操作</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rules.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={5} className="py-8 text-center text-muted-foreground">
-                    {view.rules.length === 0 ? "还没有敏感词规则" : "没有匹配的规则"}
-                  </TableCell>
-                </TableRow>
-              ) : rules.map((rule) => (
-                <TableRow key={rule.id}>
-                  <TableCell className="font-mono text-xs">{rule.text}</TableCell>
-                  <TableCell><Badge variant="outline">{sensitiveScopeLabel(rule.scope)}</Badge></TableCell>
-                  <TableCell>
-                    <Badge variant={rule.enabled ? "success" : "default"}>{rule.enabled ? "已启用" : "已停用"}</Badge>
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{fmtTime(rule.updated_at || rule.created_at)}</TableCell>
-                  <TableCell>
-                    <div className="flex justify-end gap-1">
-                      <Button onClick={() => toggle(rule)} disabled={busy} variant="ghost" size="sm">
-                        {rule.enabled ? <BanIcon className="size-4" /> : <CheckIcon className="size-4" />}
-                        {rule.enabled ? "停用" : "启用"}
-                      </Button>
-                      <Button onClick={() => removeRule(rule)} disabled={busy} variant="danger-outline" size="sm">
-                        <TrashIcon className="size-4" />
-                        删除
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
+          <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
+            <Select scale="sm" aria-label="按适用范围筛选" value={ruleScopeFilter} onChange={(e) => setRuleScopeFilter(e.target.value as "all" | SensitiveScope)} className="w-32">
+              <option value="all">全部范围</option>
+              {SENSITIVE_SCOPE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
               ))}
-            </TableBody>
-          </Table>
+            </Select>
+            <Select scale="sm" aria-label="按规则状态筛选" value={ruleStatusFilter} onChange={(e) => setRuleStatusFilter(e.target.value as "all" | "enabled" | "disabled")} className="w-28">
+              <option value="all">全部状态</option>
+              <option value="enabled">已启用</option>
+              <option value="disabled">已停用</option>
+            </Select>
+          </div>
+          <div className="p-2">
+            <DataTable
+              bordered={false}
+              density="compact"
+              stickyHeader
+              maxHeightClassName="max-h-96"
+              columnToggle
+              paginate={rules.length > 20}
+              initialPageSize={20}
+              data={rules}
+              getRowId={(r) => r.id}
+              selectedIds={selectedRuleIds}
+              onSelectedIdsChange={setSelectedRuleIds}
+              selectionUnit="条规则"
+              empty={view.rules.length === 0 ? "还没有敏感词规则" : "没有匹配的规则"}
+              exportCsv={{
+                filename: "doops-sensitive-rules.csv",
+                columns: [
+                  { header: "敏感词", value: (r) => r.text },
+                  { header: "适用范围", value: (r) => sensitiveScopeLabel(r.scope) },
+                  { header: "状态", value: (r) => (r.enabled ? "已启用" : "已停用") },
+                ],
+              }}
+              batchBar={({ selectedIds: ids }) => (
+                <>
+                  <Button size="sm" className="h-7 px-2 text-xs" disabled={busy} onClick={() => void batchToggleRules(ids, true)}>批量启用</Button>
+                  <Button size="sm" className="h-7 px-2 text-xs" disabled={busy} onClick={() => void batchToggleRules(ids, false)}>批量停用</Button>
+                  <Button size="sm" variant="danger-outline" className="h-7 px-2 text-xs" disabled={busy} onClick={() => setBatchRuleDeleteOpen(true)}>批量删除</Button>
+                </>
+              )}
+              columns={ruleColumns}
+            />
+          </div>
         </section>
+
+        <Dialog open={batchRuleDeleteOpen} onOpenChange={(open) => { if (!open && !busy) setBatchRuleDeleteOpen(false) }}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>确认批量删除敏感词规则？</DialogTitle>
+              <DialogDescription>将删除所选 {selectedRuleIds.length} 条规则，操作立即生效且不可恢复。</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button size="sm" disabled={busy} onClick={() => setBatchRuleDeleteOpen(false)}>取消</Button>
+              <Button size="sm" variant="danger" disabled={busy} onClick={() => void confirmBatchDeleteRules()}>确认删除</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         <section className="rounded-lg border bg-card">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
@@ -436,39 +587,51 @@ export function SensitiveFilterPanel({ session }: { session: Session }) {
             </Button>
           </div>
 
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>类型</TableHead>
-                <TableHead>对象</TableHead>
-                <TableHead>创建时间</TableHead>
-                <TableHead className="text-right">操作</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {whitelist.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={4} className="py-8 text-center text-muted-foreground">
-                    {view.whitelist.length === 0 ? "还没有白名单" : "没有匹配的白名单"}
-                  </TableCell>
-                </TableRow>
-              ) : whitelist.map((entry, index) => (
-                <TableRow key={entry.kind + "-" + (entry.user_id || entry.cluster + "/" + (entry.instance || "*")) + "-" + index}>
-                  <TableCell><Badge variant={entry.kind === "user" ? "primary" : "outline"}>{entry.kind === "user" ? "用户" : "目标"}</Badge></TableCell>
-                  <TableCell className="text-xs">{sensitiveWhitelistLabel(entry)}</TableCell>
-                  <TableCell className="whitespace-nowrap text-xs text-muted-foreground">{fmtTime(entry.created_at)}</TableCell>
-                  <TableCell>
-                    <div className="flex justify-end">
-                      <Button onClick={() => removeWhitelist(entry)} disabled={busy} variant="danger-outline" size="sm">
-                        <TrashIcon className="size-4" />
-                        删除
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+          <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
+            <Select scale="sm" aria-label="按白名单类型筛选" value={whitelistKindFilter} onChange={(e) => setWhitelistKindFilter(e.target.value as "all" | SensitiveWhitelistKind)} className="w-32">
+              <option value="all">全部类型</option>
+              <option value="user">用户</option>
+              <option value="target">Agent 目标</option>
+            </Select>
+          </div>
+          <div className="p-2">
+            <DataTable
+              bordered={false}
+              density="compact"
+              stickyHeader
+              maxHeightClassName="max-h-96"
+              columnToggle
+              data={whitelist}
+              getRowId={(entry, idx) => `${entry.kind}:${entry.user_id || `${entry.cluster}/${entry.instance || "*"}`}:${idx}`}
+              selectedIds={selectedWhitelistIds}
+              onSelectedIdsChange={setSelectedWhitelistIds}
+              selectionUnit="条白名单"
+              empty={view.whitelist.length === 0 ? "还没有白名单" : "没有匹配的白名单"}
+              batchBar={({ selectedIds: ids }) => (
+                <Button size="sm" variant="danger-outline" className="h-7 px-2 text-xs" disabled={busy} onClick={() => void batchRemoveWhitelist(ids)}>
+                  批量移除
+                </Button>
+              )}
+              columns={[
+                { id: "kind", accessorKey: "kind", header: "类型", meta: { label: "类型", cellClassName: "whitespace-nowrap" }, cell: ({ row }) => <Badge variant={row.original.kind === "user" ? "primary" : "outline"}>{row.original.kind === "user" ? "用户" : "目标"}</Badge> },
+                { id: "label", accessorFn: (entry) => sensitiveWhitelistLabel(entry), header: "对象", meta: { label: "对象", cellClassName: "text-xs" } },
+                { id: "created_at", header: "创建时间", meta: { label: "创建时间", cellClassName: "whitespace-nowrap text-xs text-muted-foreground" }, cell: ({ row }) => fmtTime(row.original.created_at) },
+                {
+                  id: "actions",
+                  header: "操作",
+                  enableSorting: false,
+                  meta: { align: "right", sticky: "right", hideable: false },
+                  cell: ({ row }) => (
+                    <DataTableRowActions
+                      primary={[
+                        { key: "delete", label: "删除", variant: "danger-outline", disabled: busy, onClick: () => removeWhitelist(row.original) },
+                      ]}
+                    />
+                  ),
+                },
+              ]}
+            />
+          </div>
         </section>
 
         {empty && (

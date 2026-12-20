@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react"
-import { CalendarClock, ChevronDown, ChevronRight, Pencil, Play, Plus, Trash2 } from "lucide-react"
+import { CalendarClock, ChevronDown, ChevronRight, Download, Pencil, Play, Plus, Trash2, Upload } from "lucide-react"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import { formatDateTime, formatDuration } from "@/lib/format"
 import {
@@ -33,6 +33,10 @@ import {
   type MonitorRunRecord,
   type MonitorScheduleRecord,
 } from "@/lib/monitor-engine"
+import {
+  formatMonitorSchedulesYaml,
+  parseAndPlanScheduleYaml,
+} from "@/lib/monitor-schedule-yaml"
 import { fetchPlatformSkills, type PlatformSkillRecord } from "@/lib/skills-registry"
 import { HistoryIcon, RefreshIcon, RocketIcon } from "./icons"
 import { MonitorRunDetailView } from "./monitor-run-detail"
@@ -43,6 +47,17 @@ import {
   Card,
   CardContent,
   Checkbox,
+  DataTable,
+  DataTableColumnHeader,
+  DataTableEllipsis,
+  DataTableRowActions,
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   Inline,
   Input,
   SegmentedControl,
@@ -56,6 +71,8 @@ import {
   TableHeader,
   TableRow,
   Textarea,
+  type ColumnDef,
+  type DataTableRowAction,
 } from "./ui"
 
 export type MonitorWorkspaceTab = "schedules" | "runs"
@@ -116,6 +133,14 @@ export function MonitorTaskWorkspace({
   const [runStatusFilter, setRunStatusFilter] = useState("")
   const [runSourceFilter, setRunSourceFilter] = useState<RunSourceFilter>("all")
   const [searchQuery, setSearchQuery] = useState("")
+  const [scheduleViewMode, setScheduleViewMode] = useState<"list" | "card">("list")
+  const [scheduleEnabledFilter, setScheduleEnabledFilter] = useState<"all" | "enabled" | "paused">("all")
+  const [scheduleSkillFilter, setScheduleSkillFilter] = useState("")
+  const [selectedScheduleIds, setSelectedScheduleIds] = useState<string[]>([])
+  const [batchAction, setBatchAction] = useState<"" | "enable" | "pause" | "run" | "delete">("")
+  const [yamlImportOpen, setYamlImportOpen] = useState(false)
+  const [yamlImportText, setYamlImportText] = useState("")
+  const [yamlPreviewed, setYamlPreviewed] = useState(false)
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({})
   const [scheduleRunsById, setScheduleRunsById] = useState<Record<string, MonitorRunRecord[]>>({})
   const [loadingScheduleIds, setLoadingScheduleIds] = useState<Record<string, boolean>>({})
@@ -272,6 +297,7 @@ export function MonitorTaskWorkspace({
     if (focusedAppliedRef.current === token) return
     focusedAppliedRef.current = token
     const key = `schedule:${focusedScheduleId}`
+    setScheduleViewMode("card")
     setExpandedGroups((prev) => (prev[key] ? prev : { ...prev, [key]: true }))
     void loadScheduleHistory(focusedScheduleId)
   }, [focusedScheduleId, selectedTarget, showAllScope, applyTargetFilter, schedules, loadScheduleHistory])
@@ -643,6 +669,238 @@ export function MonitorTaskWorkspace({
 
   const totalScheduledRuns = visibleScheduleGroups.reduce((sum, g) => sum + g.runCount, 0)
 
+  function downloadSchedulesYaml(items: readonly MonitorScheduleRecord[]) {
+    const yaml = formatMonitorSchedulesYaml(items)
+    if (!yaml) return
+    const url = URL.createObjectURL(new Blob([yaml], { type: "application/x-yaml;charset=utf-8" }))
+    const a = document.createElement("a")
+    a.href = url
+    a.download = `doops-schedules-${new Date().toISOString().slice(0, 10)}.yaml`
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
+  const scheduleSkillOptions = useMemo(() => {
+    const set = new Set<string>()
+    for (const s of schedules) {
+      for (const sk of s.skills ?? []) set.add(sk)
+    }
+    return [...set].sort()
+  }, [schedules])
+
+  const filteredScheduleGroups = useMemo(() => {
+    return visibleScheduleGroups.filter((g) => {
+      const s = g.schedule
+      if (!s) return false
+      if (scheduleEnabledFilter === "enabled" && !s.enabled) return false
+      if (scheduleEnabledFilter === "paused" && s.enabled) return false
+      if (scheduleSkillFilter && !(s.skills ?? []).includes(scheduleSkillFilter)) return false
+      return true
+    })
+  }, [scheduleEnabledFilter, scheduleSkillFilter, visibleScheduleGroups])
+
+  const yamlPlan = useMemo(
+    () => (yamlPreviewed ? parseAndPlanScheduleYaml(yamlImportText, schedules) : null),
+    [schedules, yamlImportText, yamlPreviewed],
+  )
+
+  async function executeBatchSchedules(op: "enable" | "pause" | "run" | "delete") {
+    if (busy || selectedScheduleIds.length === 0) return
+    setBusy(true)
+    setError("")
+    setNotice("")
+    const map = new Map(schedules.map((s) => [s.id, s]))
+    let ok = 0
+    const failedIds: string[] = []
+    const failures: string[] = []
+    for (const id of selectedScheduleIds) {
+      const s = map.get(id)
+      if (!s) continue
+      try {
+        if (op === "enable" || op === "pause") {
+          await mutateMonitorSchedule(session, { action: "toggle", id: s.id, enabled: op === "enable" })
+        } else if (op === "run") {
+          await triggerMonitorRun(session, { schedule_id: s.id })
+        } else if (op === "delete") {
+          await mutateMonitorSchedule(session, { action: "delete", id: s.id })
+        }
+        ok++
+      } catch (err) {
+        failedIds.push(id)
+        failures.push(`${s.name}：${describeMonitorError(err)}`)
+      }
+    }
+    setBatchAction("")
+    setSelectedScheduleIds(failedIds)
+    const opLabel = op === "enable" ? "启用" : op === "pause" ? "暂停" : op === "run" ? "触发执行" : "删除"
+    if (failures.length > 0) {
+      setError(`批量${opLabel}部分失败（成功 ${ok}，失败 ${failures.length}）：${failures.join("；")}`)
+    } else {
+      setNotice(`已批量${opLabel} ${ok} 个定时任务。`)
+    }
+    setBusy(false)
+    reload()
+  }
+
+  async function applyYamlPlan() {
+    if (!yamlPlan || yamlPlan.issues.length > 0 || yamlPlan.items.length === 0 || busy) return
+    setBusy(true)
+    setError("")
+    setNotice("")
+    let ok = 0
+    const failures: string[] = []
+    for (const item of yamlPlan.items) {
+      try {
+        await mutateMonitorSchedule(session, {
+          action: item.op,
+          ...(item.op === "update" && item.existingId ? { id: item.existingId } : item.spec.id ? { id: item.spec.id } : {}),
+          name: item.spec.name,
+          description: item.spec.description,
+          enabled: item.spec.enabled,
+          interval_seconds: item.spec.interval_seconds,
+          scope_mode: item.spec.scope_mode,
+          targets: item.spec.targets,
+          tags: item.spec.tags,
+          machine_ids: item.spec.machine_ids,
+          skills: item.spec.skills,
+          prompt: item.spec.prompt,
+          command: item.spec.command,
+          inputs: item.spec.inputs,
+          thresholds: item.spec.thresholds,
+        })
+        ok++
+      } catch (err) {
+        failures.push(`${item.name}：${describeMonitorError(err)}`)
+      }
+    }
+    setBusy(false)
+    if (failures.length > 0) {
+      setError(`YAML 导入部分失败（成功 ${ok}，失败 ${failures.length}）：${failures.join("；")}`)
+    } else {
+      setNotice(`YAML 导入完成：已同步 ${ok} 个定时任务。`)
+      setYamlImportOpen(false)
+      setYamlImportText("")
+      setYamlPreviewed(false)
+    }
+    reload()
+  }
+
+  const scheduleColumns = useMemo<ColumnDef<InspectionTaskGroup, unknown>[]>(
+    () => [
+      {
+        id: "name",
+        accessorFn: (g) => g.title,
+        header: ({ column }) => <DataTableColumnHeader column={column} title="任务名称" />,
+        meta: { label: "任务名称" },
+        cell: ({ row }) => {
+          const g = row.original
+          const isPolicy = g.schedule ? scheduleIsInspectionPolicy(g.schedule) : false
+          return (
+            <div className="flex items-center gap-1.5">
+              <DataTableEllipsis maxWidth="md" title={g.title} className="font-medium text-foreground">
+                {g.title}
+              </DataTableEllipsis>
+              <Badge variant="outline">{isPolicy ? "巡检" : "命令"}</Badge>
+            </div>
+          )
+        },
+      },
+      {
+        id: "enabled",
+        accessorFn: (g) => (g.schedule?.enabled ? "enabled" : "paused"),
+        header: "状态",
+        meta: { label: "状态", cellClassName: "whitespace-nowrap" },
+        cell: ({ row }) => (
+          <Badge variant={row.original.schedule?.enabled ? "success" : "default"}>
+            {row.original.schedule?.enabled ? "启用中" : "已暂停"}
+          </Badge>
+        ),
+      },
+      {
+        id: "interval",
+        accessorFn: (g) => g.schedule?.interval_seconds ?? 0,
+        header: ({ column }) => <DataTableColumnHeader column={column} title="周期" />,
+        meta: { label: "周期", cellClassName: "whitespace-nowrap text-xs text-muted-foreground" },
+        cell: ({ row }) => (row.original.schedule ? formatIntervalLabel(row.original.schedule.interval_seconds) : "—"),
+      },
+      {
+        id: "scope",
+        header: "目标范围",
+        enableSorting: false,
+        meta: { label: "目标范围", cellClassName: "whitespace-nowrap text-xs" },
+        cell: ({ row }) =>
+          row.original.schedule ? (
+            <Badge variant="outline">{describeScheduleScopeForTarget(row.original.schedule, selectedTarget)}</Badge>
+          ) : "—",
+      },
+      {
+        id: "skills",
+        header: "能力包",
+        enableSorting: false,
+        meta: { label: "能力包", cellClassName: "whitespace-nowrap" },
+        cell: ({ row }) => {
+          const skills = row.original.skills
+          if (!skills.length) return <span className="text-xs text-muted-foreground">—</span>
+          return (
+            <div className="flex items-center gap-1">
+              <Badge variant="outline" className="font-mono">{skillNameBySlug.get(skills[0]) || skills[0]}</Badge>
+              {skills.length > 1 && <Badge variant="outline" title={skills.join(", ")}>+{skills.length - 1}</Badge>}
+            </div>
+          )
+        },
+      },
+      {
+        id: "latest",
+        accessorFn: (g) => g.latestStartedAtMs,
+        header: ({ column }) => <DataTableColumnHeader column={column} title="上次结果 / 时间" />,
+        meta: { label: "上次结果 / 时间", cellClassName: "whitespace-nowrap" },
+        cell: ({ row }) => {
+          const g = row.original
+          const st = g.latestStatus && g.latestStatus !== "unknown" ? describeMonitorStatus(g.latestStatus) : null
+          return (
+            <div className="flex items-center gap-1.5 text-xs">
+              {st ? <Badge variant={st.variant}>{st.label}</Badge> : <Badge variant="outline">未运行</Badge>}
+              {g.latestStartedAtMs > 0 && (
+                <span className="font-mono text-2xs text-muted-foreground">{fmtStamp(g.latestStartedAtMs)}</span>
+              )}
+            </div>
+          )
+        },
+      },
+      {
+        id: "actions",
+        header: "操作",
+        enableSorting: false,
+        meta: { align: "right", sticky: "right", hideable: false },
+        cell: ({ row }) => {
+          const g = row.original
+          const s = g.schedule
+          if (!s) return null
+          const items: DataTableRowAction[] = []
+          if (g.latestRunId) {
+            items.push({ key: "report", label: "最新报告", onClick: () => openRun(g.latestRunId!) })
+          }
+          if (isAdmin) {
+            items.push({ key: "edit", label: "编辑", disabled: busy, onClick: () => openEditEditor(s) })
+            items.push({ key: "toggle", label: s.enabled ? "暂停" : "启用", disabled: busy, onClick: () => void handleToggle(s) })
+            items.push({ key: "yaml", label: "导出 YAML", onClick: () => downloadSchedulesYaml([s]) })
+            items.push({ key: "delete", label: "删除", destructive: true, separatorBefore: true, disabled: busy, onClick: () => void handleDelete(s) })
+          }
+          return (
+            <DataTableRowActions
+              primary={[
+                { key: "run", label: "立即执行", variant: "outline", disabled: busy, onClick: () => void handleRunScheduleNow(s) },
+              ]}
+              items={items}
+            />
+          )
+        },
+      },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [busy, isAdmin, selectedTarget, skillNameBySlug],
+  )
+
   return (
     <Stack gap={3}>
       {/* Top unified scope & action bar */}
@@ -676,15 +934,42 @@ export function MonitorTaskWorkspace({
 
         <Inline gap={2} wrap>
           {activeTab === "schedules" && isAdmin && (
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={busy}
-              onClick={() => (editorOpen && !editingSchedule ? setEditorOpen(false) : openCreateEditor())}
-            >
-              <Plus width={14} height={14} aria-hidden="true" />
-              新建定时任务
-            </Button>
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  setYamlPreviewed(false)
+                  setYamlImportOpen(true)
+                }}
+              >
+                <Upload width={14} height={14} aria-hidden="true" />
+                导入 YAML
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={filteredScheduleGroups.length === 0}
+                onClick={() =>
+                  downloadSchedulesYaml(
+                    filteredScheduleGroups.map((g) => g.schedule).filter((s): s is MonitorScheduleRecord => Boolean(s)),
+                  )
+                }
+              >
+                <Download width={14} height={14} aria-hidden="true" />
+                导出 YAML
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={busy}
+                onClick={() => (editorOpen && !editingSchedule ? setEditorOpen(false) : openCreateEditor())}
+              >
+                <Plus width={14} height={14} aria-hidden="true" />
+                新建定时任务
+              </Button>
+            </>
           )}
           <Button
             size="sm"
@@ -904,40 +1189,82 @@ export function MonitorTaskWorkspace({
             <option value="partial">部分完成</option>
             <option value="failed">失败</option>
           </Select>
+          {activeTab === "schedules" && (
+            <>
+              <Select
+                scale="sm"
+                aria-label="按启用状态筛选"
+                className="w-28"
+                value={scheduleEnabledFilter}
+                onChange={(e) => setScheduleEnabledFilter(e.target.value as "all" | "enabled" | "paused")}
+              >
+                <option value="all">全部启停</option>
+                <option value="enabled">已启用</option>
+                <option value="paused">已暂停</option>
+              </Select>
+              {scheduleSkillOptions.length > 0 && (
+                <Select
+                  scale="sm"
+                  aria-label="按能力包筛选"
+                  className="w-40"
+                  value={scheduleSkillFilter}
+                  onChange={(e) => setScheduleSkillFilter(e.target.value)}
+                >
+                  <option value="">全部能力包</option>
+                  {scheduleSkillOptions.map((sk) => (
+                    <option key={sk} value={sk}>{skillNameBySlug.get(sk) || sk}</option>
+                  ))}
+                </Select>
+              )}
+            </>
+          )}
         </div>
 
-        {activeTab === "schedules" && visibleScheduleGroups.length > 0 && (() => {
-          const allExpanded = visibleScheduleGroups.every((g) => Boolean(expandedGroups[g.key]))
-          return (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                if (allExpanded) {
-                  setExpandedGroups({})
-                  return
-                }
-                const next: Record<string, boolean> = {}
-                for (const g of visibleScheduleGroups) {
-                  next[g.key] = true
-                  if (
-                    g.kind === "schedule" &&
-                    g.scheduleId &&
-                    g.hasUnloadedHistory &&
-                    !loadedScheduleIds[g.scheduleId] &&
-                    !loadingScheduleIds[g.scheduleId]
-                  ) {
-                    void loadScheduleHistory(g.scheduleId)
+        <Inline gap={2}>
+          {activeTab === "schedules" && (
+            <SegmentedControl
+              ariaLabel="计划任务视图切换"
+              value={scheduleViewMode}
+              onChange={(v) => setScheduleViewMode(v)}
+              options={[
+                { value: "list" as const, label: "列表视图" },
+                { value: "card" as const, label: "卡片视图" },
+              ]}
+            />
+          )}
+          {activeTab === "schedules" && scheduleViewMode === "card" && filteredScheduleGroups.length > 0 && (() => {
+            const allExpanded = filteredScheduleGroups.every((g) => Boolean(expandedGroups[g.key]))
+            return (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  if (allExpanded) {
+                    setExpandedGroups({})
+                    return
                   }
-                }
-                setExpandedGroups(next)
-              }}
-            >
-              {allExpanded ? "全部收起" : "全部展开"}
-            </Button>
-          )
-        })()}
+                  const next: Record<string, boolean> = {}
+                  for (const g of filteredScheduleGroups) {
+                    next[g.key] = true
+                    if (
+                      g.kind === "schedule" &&
+                      g.scheduleId &&
+                      g.hasUnloadedHistory &&
+                      !loadedScheduleIds[g.scheduleId] &&
+                      !loadingScheduleIds[g.scheduleId]
+                    ) {
+                      void loadScheduleHistory(g.scheduleId)
+                    }
+                  }
+                  setExpandedGroups(next)
+                }}
+              >
+                {allExpanded ? "全部收起" : "全部展开"}
+              </Button>
+            )
+          })()}
+        </Inline>
       </div>
 
       {/* Main content */}
@@ -961,7 +1288,7 @@ export function MonitorTaskWorkspace({
         ) : (
           renderChronologicalRunsTable(visibleRuns)
         )
-      ) : visibleScheduleGroups.length === 0 ? (
+      ) : filteredScheduleGroups.length === 0 ? (
         <div className="card-surface flex flex-col items-center gap-2.5 p-8 text-center text-muted-foreground">
           <CalendarClock width={24} height={24} aria-hidden="true" />
           <p className="text-sm text-foreground">
@@ -988,9 +1315,66 @@ export function MonitorTaskWorkspace({
             )}
           </Inline>
         </div>
+      ) : scheduleViewMode === "list" ? (
+        <DataTable<InspectionTaskGroup, unknown>
+          density="compact"
+          stickyHeader
+          maxHeightClassName="max-h-[calc(100dvh-18rem)]"
+          columnToggle
+          paginate={filteredScheduleGroups.length > 20}
+          initialPageSize={20}
+          data={filteredScheduleGroups}
+          getRowId={(g) => g.schedule?.id || g.key}
+          selectedIds={selectedScheduleIds}
+          onSelectedIdsChange={setSelectedScheduleIds}
+          isRowSelectable={(g) => Boolean(g.schedule?.id)}
+          selectionUnit="个任务"
+          exportCsv={{
+            filename: "doops-schedules.csv",
+            columns: [
+              { header: "ID", value: (g) => g.schedule?.id ?? "" },
+              { header: "任务名称", value: (g) => g.title },
+              { header: "状态", value: (g) => (g.schedule?.enabled ? "启用中" : "已暂停") },
+              { header: "周期", value: (g) => (g.schedule ? formatIntervalLabel(g.schedule.interval_seconds) : "") },
+              { header: "能力包", value: (g) => g.skills.join(";") },
+              { header: "上次结果", value: (g) => g.latestStatus ?? "" },
+            ],
+          }}
+          batchBar={({ selectedIds: ids }) => (
+            <>
+              {isAdmin && (
+                <>
+                  <Button size="sm" className="h-7 px-2 text-xs" disabled={busy} onClick={() => void executeBatchSchedules("enable")}>
+                    批量启用
+                  </Button>
+                  <Button size="sm" className="h-7 px-2 text-xs" disabled={busy} onClick={() => void executeBatchSchedules("pause")}>
+                    批量暂停
+                  </Button>
+                </>
+              )}
+              <Button size="sm" className="h-7 px-2 text-xs" disabled={busy} onClick={() => setBatchAction("run")}>
+                批量立即执行
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 px-2 text-xs"
+                onClick={() => downloadSchedulesYaml(schedules.filter((s) => ids.includes(s.id)))}
+              >
+                导出 YAML
+              </Button>
+              {isAdmin && (
+                <Button size="sm" variant="danger-outline" className="h-7 px-2 text-xs" disabled={busy} onClick={() => setBatchAction("delete")}>
+                  批量删除
+                </Button>
+              )}
+            </>
+          )}
+          columns={scheduleColumns}
+        />
       ) : (
         <div className="space-y-2.5">
-          {visibleScheduleGroups.map((group) => {
+          {filteredScheduleGroups.map((group) => {
             const schedule = group.schedule
             if (!schedule) return null
             const isExpanded = Boolean(expandedGroups[group.key])
@@ -1209,6 +1593,105 @@ export function MonitorTaskWorkspace({
           })}
         </div>
       )}
+
+      <Dialog open={batchAction === "run" || batchAction === "delete"} onOpenChange={(open) => { if (!open && !busy) setBatchAction("") }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{batchAction === "delete" ? "确认批量删除定时任务？" : "确认批量立即执行？"}</DialogTitle>
+            <DialogDescription>
+              {batchAction === "delete"
+                ? `将永久删除所选 ${selectedScheduleIds.length} 个定时任务配置（历史执行记录保留）。`
+                : `将立即向目标集群下发所选 ${selectedScheduleIds.length} 个任务的一次性执行，请确认不会引发巡检风暴。`}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button size="sm" disabled={busy} onClick={() => setBatchAction("")}>取消</Button>
+            <Button
+              size="sm"
+              variant={batchAction === "delete" ? "danger" : "primary"}
+              disabled={busy}
+              onClick={() => batchAction && void executeBatchSchedules(batchAction)}
+            >
+              {busy ? "处理中…" : batchAction === "delete" ? "确认删除" : "确认执行"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={yamlImportOpen} onOpenChange={(open) => { if (!open && !busy) setYamlImportOpen(false) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>导入声明式 YAML（MonitorSchedule）</DialogTitle>
+            <DialogDescription>
+              复用 CLI 同构格式（apiVersion: doops.sh/v1alpha1, kind: MonitorSchedule）。导入前强制 Dry-Run 校验并拒绝明文口令或私钥字段。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <label className="cursor-pointer text-xs text-primary hover:underline">
+                选择本地 .yaml / .yml 文件
+                <input
+                  type="file"
+                  accept=".yaml,.yml,text/yaml,application/x-yaml"
+                  className="sr-only"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0]
+                    if (!file) return
+                    void file.text().then((txt) => {
+                      setYamlImportText(txt)
+                      setYamlPreviewed(true)
+                    })
+                  }}
+                />
+              </label>
+              <Button size="sm" variant="outline" disabled={!yamlImportText.trim()} onClick={() => setYamlPreviewed(true)}>
+                预览校验 (Dry-Run)
+              </Button>
+            </div>
+            <Textarea
+              rows={8}
+              aria-label="MonitorSchedule YAML 内容"
+              className="w-full font-mono text-xs"
+              placeholder={"apiVersion: doops.sh/v1alpha1\nkind: MonitorSchedule\nmetadata:\n  name: 示例巡检\nspec:\n  interval: 15m\n  skills:\n    - inspect-host"}
+              value={yamlImportText}
+              onChange={(e) => {
+                setYamlImportText(e.target.value)
+                setYamlPreviewed(false)
+              }}
+            />
+            {yamlPlan && (
+              <div className="space-y-2 rounded-md bg-muted/30 p-3 text-xs">
+                <div className="flex flex-wrap gap-2">
+                  <Badge variant="success">新增 {yamlPlan.items.filter((i) => i.op === "create").length}</Badge>
+                  <Badge variant="primary">更新 {yamlPlan.items.filter((i) => i.op === "update").length}</Badge>
+                  <Badge variant={yamlPlan.issues.length > 0 ? "danger" : "outline"}>校验错误 {yamlPlan.issues.length}</Badge>
+                </div>
+                {yamlPlan.issues.map((iss, i) => (
+                  <p key={i} className="text-destructive">
+                    第 {iss.docIndex} 段{iss.name ? `（${iss.name}）` : ""}：{iss.message}
+                  </p>
+                ))}
+                {yamlPlan.items.map((it) => (
+                  <p key={`${it.docIndex}-${it.name}`} className="text-muted-foreground">
+                    [{it.op === "create" ? "新增" : "更新"}] {it.name}（{formatIntervalLabel(it.spec.interval_seconds)}）
+                  </p>
+                ))}
+              </div>
+            )}
+          </DialogBody>
+          <DialogFooter>
+            <Button size="sm" disabled={busy} onClick={() => setYamlImportOpen(false)}>取消</Button>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={busy || !yamlPlan || yamlPlan.issues.length > 0 || yamlPlan.items.length === 0}
+              onClick={() => void applyYamlPlan()}
+            >
+              {busy ? "导入中…" : "确认导入"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Stack>
   )
 }

@@ -1,6 +1,6 @@
 "use client"
 
-import { Check, Copy, Download, SlidersHorizontal } from "lucide-react"
+import { Check, Copy, SlidersHorizontal } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { fetchAudit, sessionIsAdmin, type AuditEvent, type Session, type Target } from "@/lib/client"
 import { formatDateTime } from "@/lib/format"
@@ -67,37 +67,6 @@ function statusBadgeVariant(rawStatus?: string): "success" | "warning" | "danger
 
 function isErrorAuditStatus(rawStatus?: string): boolean {
   return statusBadgeVariant(rawStatus) === "danger"
-}
-
-function exportAuditCsv(events: readonly AuditEvent[]) {
-  const esc = (v: unknown) => {
-    const s = String(v ?? "")
-    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-  }
-  const header = ["id", "started_at", "action", "status", "actor", "client_ip", "target", "duration", "command_summary", "error"]
-  const lines = [
-    header.join(","),
-    ...events.map((e) =>
-      [
-        esc(e.id),
-        esc(e.started_at || ""),
-        esc(humanizeAuditAction(e.action, { commandSummary: e.command_summary })),
-        esc(humanizeAuditStatus(e.status)),
-        esc(humanizeAuditActor(e.user_id, e.username)),
-        esc(e.client_ip || ""),
-        esc(e.cluster || e.instance ? `${e.cluster || "—"}/${e.instance || "—"}` : ""),
-        esc(duration(e)),
-        esc(e.command_summary || ""),
-        esc(e.error || ""),
-      ].join(","),
-    ),
-  ]
-  const url = URL.createObjectURL(new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8" }))
-  const a = document.createElement("a")
-  a.href = url
-  a.download = `doops-audit-${new Date().toISOString().slice(0, 10)}.csv`
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 export function AuditPanel({
@@ -320,12 +289,6 @@ export function AuditPanel({
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {visibleEvents.length > 0 && (
-              <Button size="sm" variant="outline" onClick={() => exportAuditCsv(visibleEvents)}>
-                <Download aria-hidden="true" className="size-3.5" />
-                导出 CSV
-              </Button>
-            )}
             <Button onClick={() => load()} disabled={loading} size="sm" className="shrink-0">
               <RefreshIcon width={14} height={14} className={loading ? "animate-spin" : ""} /> 刷新
             </Button>
@@ -531,11 +494,6 @@ export function AuditPanel({
               </>
             )}
           </div>
-          {!error && !hint && events.length > 0 && hasMore && (
-            <Button size="sm" variant="outline" disabled={loading} onClick={() => load(events[events.length - 1].id)}>
-              {loadingMore ? "正在加载…" : "加载更早记录"}
-            </Button>
-          )}
         </div>
 
         {scope === "credential" && (
@@ -590,12 +548,28 @@ export function AuditPanel({
             onRowClick={(e) => setSelectedEvent(e)}
             rowClassName={(e) => (selectedEvent?.id === e.id ? "bg-primary/10" : undefined)}
             toolbarMeta={
-              <span>
-                当前展示 <strong className="font-mono text-foreground">{visibleEvents.length}</strong> 条审计记录
+              <span className="flex flex-wrap items-center gap-2">
+                <span>
+                  已加载 <strong className="font-mono text-foreground">{events.length}</strong> 条
+                  （筛选后 <strong className="font-mono text-foreground">{visibleEvents.length}</strong> 条）· 导出范围仅限当前已加载记录
+                </span>
+                {!error && !hint && hasMore && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-6 px-2 text-xs"
+                    disabled={loading}
+                    onClick={() => load(events[events.length - 1].id)}
+                  >
+                    {loadingMore ? "正在加载…" : "加载更早记录"}
+                  </Button>
+                )}
               </span>
             }
             exportCsv={{
               filename: "doops-audit-events.csv",
+              label: `导出已加载 (${visibleEvents.length})`,
               columns: [
                 { header: "ID", value: (e) => e.id },
                 { header: "时间", value: (e) => e.started_at ?? "" },

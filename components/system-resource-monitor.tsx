@@ -94,12 +94,22 @@ function fmtAxis(ms: number, range: MonitorRange): string {
   return d.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" })
 }
 
-function UsageBar({ pct, sub }: { pct?: number | null; sub?: string }) {
+function UsageBar({ pct, sub, compact = false }: { pct?: number | null; sub?: string; compact?: boolean }) {
   if (pct == null || !Number.isFinite(pct)) {
     return <span className="font-mono text-xs text-muted-foreground">{sub || "—"}</span>
   }
   const clamped = Math.max(0, Math.min(100, pct))
   const tone = clamped >= 90 ? "bg-destructive" : clamped >= 80 ? "bg-warning" : "bg-primary"
+  if (compact) {
+    return (
+      <div className="flex min-w-20 items-center gap-1.5" title={sub ? `${clamped.toFixed(1)}% · ${sub}` : `${clamped.toFixed(1)}%`}>
+        <div className="h-1.5 w-10 shrink-0 overflow-hidden rounded-full bg-muted">
+          <div className={`h-full rounded-full ${tone}`} style={{ width: `${Math.max(4, clamped)}%` }} />
+        </div>
+        <span className="font-mono text-xs tabular-nums text-foreground">{clamped.toFixed(1)}%</span>
+      </div>
+    )
+  }
   return (
     <div className="min-w-20 space-y-1">
       <div className="flex items-center justify-between gap-1 font-mono text-xs tabular-nums">
@@ -660,6 +670,7 @@ export function SystemResourceMonitor({
   const [lastRunId, setLastRunId] = useState("")
   const [actionError, setActionError] = useState("")
   const [expandedKey, setExpandedKey] = useState<string | null>(null)
+  const [showTrendPanel, setShowTrendPanel] = useState(false)
 
   const {
     data,
@@ -1023,65 +1034,99 @@ export function SystemResourceMonitor({
             </Card>
           </div>
 
-          <div className="grid gap-4 lg:grid-cols-5">
-            <Card className="lg:col-span-3">
-              <CardContent className="p-4">
-                <FleetTrendChart data={data} />
-              </CardContent>
-            </Card>
-            <Card className="lg:col-span-2">
-              <CardContent className="space-y-3 p-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-foreground">高负载机器 Top 4</h3>
-                  <ActivityIcon width={15} height={15} className="text-muted-foreground" />
-                </div>
-                {topMachineCpu.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">暂无已采样的机器排行数据</p>
-                ) : (
-                  <div className="space-y-2.5 text-xs">
-                    {topMachineCpu.map((r) => (
-                      <div key={`top-${r.cluster}/${r.instance}/${r.asset_kind}/${r.asset_id}`} className="flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="truncate font-medium text-foreground">{r.asset_name}</div>
-                          <div className="truncate font-mono text-2xs text-muted-foreground">管理 Agent：{r.cluster}/{r.instance}</div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2 font-mono text-2xs">
-                          <Badge variant={(r.cpu_percent ?? 0) >= 90 ? "danger" : (r.cpu_percent ?? 0) >= 80 ? "warning" : "outline"}>
-                            CPU {formatPercent(r.cpu_percent)}
-                          </Badge>
-                          <Badge variant={(r.memory_percent ?? 0) >= 90 ? "danger" : (r.memory_percent ?? 0) >= 80 ? "warning" : "outline"}>
-                            内存 {formatPercent(r.memory_percent)}
-                          </Badge>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                {data.recent_runs.length > 0 && (
-                  <div className="border-t pt-2.5">
-                    <div className="mb-1.5 text-2xs font-medium text-muted-foreground">最近执行记录</div>
-                    <div className="space-y-1 text-xs">
-                      {data.recent_runs.slice(0, 3).map((r) => {
-                        const st = describeMonitorStatus(r.status)
-                        return (
-                          <div key={r.id} className="flex items-center justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => onOpenRunDetail?.(r.id)}
-                              className="truncate text-left text-primary hover:underline"
-                            >
-                              {r.schedule_name || r.id} · {fmtRelative(r.started_at_ms)}
-                            </button>
-                            <Badge variant={st.variant}>{st.label}</Badge>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
+          {/* Collapsible trend & Top-4 summary so the detail table stays visible above the fold at 1440×900 */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card/60 px-3 py-2 text-xs">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <ActivityIcon width={14} height={14} className="shrink-0 text-muted-foreground" />
+              <span className="font-medium text-foreground">高负载 Top 4：</span>
+              {topMachineCpu.length === 0 ? (
+                <span className="text-muted-foreground">暂无排行样本</span>
+              ) : (
+                topMachineCpu.slice(0, 4).map((r) => (
+                  <Badge
+                    key={`top-chip-${r.cluster}/${r.instance}/${r.asset_kind}/${r.asset_id}`}
+                    variant={(r.cpu_percent ?? 0) >= 90 ? "danger" : (r.cpu_percent ?? 0) >= 80 ? "warning" : "outline"}
+                    className="font-mono"
+                    title={`${r.asset_name} · ${r.cluster}/${r.instance} · 内存 ${formatPercent(r.memory_percent)}`}
+                  >
+                    {r.asset_name} {formatPercent(r.cpu_percent)}
+                  </Badge>
+                ))
+              )}
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 shrink-0 px-2 text-xs"
+              aria-expanded={showTrendPanel}
+              onClick={() => setShowTrendPanel((v) => !v)}
+            >
+              {showTrendPanel ? "收起趋势图 ▴" : "展开趋势图 ▾"}
+            </Button>
           </div>
+
+          {showTrendPanel && (
+            <div className="grid gap-4 lg:grid-cols-5">
+              <Card className="lg:col-span-3">
+                <CardContent className="p-4">
+                  <FleetTrendChart data={data} />
+                </CardContent>
+              </Card>
+              <Card className="lg:col-span-2">
+                <CardContent className="space-y-3 p-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-foreground">高负载机器 Top 4</h3>
+                    <ActivityIcon width={15} height={15} className="text-muted-foreground" />
+                  </div>
+                  {topMachineCpu.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">暂无已采样的机器排行数据</p>
+                  ) : (
+                    <div className="space-y-2.5 text-xs">
+                      {topMachineCpu.map((r) => (
+                        <div key={`top-${r.cluster}/${r.instance}/${r.asset_kind}/${r.asset_id}`} className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="truncate font-medium text-foreground">{r.asset_name}</div>
+                            <div className="truncate font-mono text-2xs text-muted-foreground">管理 Agent：{r.cluster}/{r.instance}</div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2 font-mono text-2xs">
+                            <Badge variant={(r.cpu_percent ?? 0) >= 90 ? "danger" : (r.cpu_percent ?? 0) >= 80 ? "warning" : "outline"}>
+                              CPU {formatPercent(r.cpu_percent)}
+                            </Badge>
+                            <Badge variant={(r.memory_percent ?? 0) >= 90 ? "danger" : (r.memory_percent ?? 0) >= 80 ? "warning" : "outline"}>
+                              内存 {formatPercent(r.memory_percent)}
+                            </Badge>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {data.recent_runs.length > 0 && (
+                    <div className="border-t pt-2.5">
+                      <div className="mb-1.5 text-2xs font-medium text-muted-foreground">最近执行记录</div>
+                      <div className="space-y-1 text-xs">
+                        {data.recent_runs.slice(0, 3).map((r) => {
+                          const st = describeMonitorStatus(r.status)
+                          return (
+                            <div key={r.id} className="flex items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => onOpenRunDetail?.(r.id)}
+                                className="truncate text-left text-primary hover:underline"
+                              >
+                                {r.schedule_name || r.id} · {fmtRelative(r.started_at_ms)}
+                              </button>
+                              <Badge variant={st.variant}>{st.label}</Badge>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+          )}
 
           <Card>
             <CardContent className="space-y-3 p-4">
@@ -1140,6 +1185,8 @@ export function SystemResourceMonitor({
                       { header: "名称", value: (r) => r.name },
                       { header: "IP", value: (r) => r.address },
                       { header: "状态", value: (r) => r.lifecycle.label },
+                      { header: "标签", value: (r) => r.tags.join(";") },
+                      { header: "采集方式", value: (r) => (r.snapshot ? (r.viaTCP ? "TCP" : r.viaSSH ? "SSH" : COLLECTOR_METHOD_LABELS[r.snapshot.collector_method] || "直采") : "待采集") },
                       { header: "连通性", value: (r) => r.connectivity.label },
                       { header: "CPU%", value: (r) => (r.snapshot?.cpu_percent != null ? r.snapshot.cpu_percent.toFixed(1) : "") },
                       { header: "内存%", value: (r) => (r.snapshot?.memory_percent != null ? r.snapshot.memory_percent.toFixed(1) : "") },
@@ -1165,63 +1212,78 @@ export function SystemResourceMonitor({
                     {
                       id: "name",
                       accessorKey: "name",
-                      header: ({ column }) => <DataTableColumnHeader column={column} title="机器 / IP / 状态" />,
-                      meta: { cellClassName: "max-w-44" },
+                      header: ({ column }) => <DataTableColumnHeader column={column} title="机器" />,
+                      meta: { label: "机器", cellClassName: "whitespace-nowrap" },
                       cell: ({ row }) => {
                         const item = row.original
-                        const displayTags = filterDisplayMachineTags(item.tags)
                         return (
-                          <>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="break-words font-medium text-foreground">{item.name}</span>
-                              <Badge variant={item.lifecycle.variant}>{item.lifecycle.label}</Badge>
-                              {item.assetType.isCore && <Badge variant="warning">重点</Badge>}
-                            </div>
-                            <div
-                              className="font-mono text-2xs text-muted-foreground"
-                              title={item.hasRelay ? `采集通道：${item.cluster}/${item.instance}` : undefined}
-                            >
-                              {item.address || item.assetId}
-                            </div>
-                            {displayTags.length > 0 && (
-                              <div className="mt-1 flex flex-wrap gap-1">
-                                {displayTags.slice(0, 3).map((tg) => (
-                                  <Badge key={tg} variant="outline">{tg}</Badge>
-                                ))}
-                              </div>
-                            )}
-                          </>
+                          <div className="flex items-center gap-1.5">
+                            <DataTableEllipsis maxWidth="sm" title={item.name} className="font-medium text-foreground">
+                              {item.name}
+                            </DataTableEllipsis>
+                            {item.assetType.isCore && <Badge variant="warning">重点</Badge>}
+                          </div>
                         )
                       },
                     },
                     {
-                      id: "type",
-                      header: "类型 / 采集",
+                      id: "address",
+                      accessorKey: "address",
+                      header: "IP / 编号",
                       enableSorting: false,
-                      meta: { cellClassName: "whitespace-nowrap text-xs" },
+                      meta: { label: "IP / 编号", cellClassName: "font-mono text-xs text-muted-foreground whitespace-nowrap" },
+                      cell: ({ row }) => (
+                        <span title={row.original.hasRelay ? `采集通道：${row.original.cluster}/${row.original.instance}` : undefined}>
+                          {row.original.address || row.original.assetId}
+                        </span>
+                      ),
+                    },
+                    {
+                      id: "lifecycle",
+                      accessorFn: (item) => item.lifecycle.label,
+                      header: "状态",
+                      enableSorting: false,
+                      meta: { label: "状态", cellClassName: "whitespace-nowrap" },
+                      cell: ({ row }) => <Badge variant={row.original.lifecycle.variant}>{row.original.lifecycle.label}</Badge>,
+                    },
+                    {
+                      id: "tags",
+                      header: "标签",
+                      enableSorting: false,
+                      meta: { label: "标签", defaultHidden: true, cellClassName: "whitespace-nowrap" },
+                      cell: ({ row }) => {
+                        const tags = filterDisplayMachineTags(row.original.tags)
+                        return tags.length > 0 ? (
+                          <div className="flex items-center gap-1">
+                            {tags.slice(0, 3).map((tg) => <Badge key={tg} variant="outline">{tg}</Badge>)}
+                            {tags.length > 3 && <Badge variant="outline" title={tags.join(", ")}>+{tags.length - 3}</Badge>}
+                          </div>
+                        ) : "—"
+                      },
+                    },
+                    {
+                      id: "type",
+                      header: "类型 / 采集方式",
+                      enableSorting: false,
+                      meta: { label: "类型 / 采集方式", defaultHidden: true, cellClassName: "whitespace-nowrap text-xs" },
                       cell: ({ row }) => {
                         const item = row.original
                         const r = item.snapshot
-                        return (
-                          <>
-                            <div>{item.assetType.osLabel} · {item.assetType.kindLabel}</div>
-                            <div className="mt-0.5 text-2xs text-muted-foreground">
-                              {r
-                                ? item.viaTCP
-                                  ? "TCP 端口探活"
-                                  : item.viaSSH
-                                    ? "SSH 资源采集"
-                                    : (COLLECTOR_METHOD_LABELS[r.collector_method] || "节点直采")
-                                : item.unsampledReason}
-                            </div>
-                          </>
-                        )
+                        const method = r
+                          ? item.viaTCP
+                            ? "TCP"
+                            : item.viaSSH
+                              ? "SSH"
+                              : (COLLECTOR_METHOD_LABELS[r.collector_method] || "直采")
+                          : item.unsampledReason
+                        return `${item.assetType.osLabel} · ${item.assetType.kindLabel} / ${method}`
                       },
                     },
                     {
                       id: "cpu",
                       accessorFn: (item) => item.snapshot?.cpu_percent ?? -1,
                       header: ({ column }) => <DataTableColumnHeader column={column} title="CPU" />,
+                      meta: { label: "CPU", cellClassName: "whitespace-nowrap" },
                       cell: ({ row }) => {
                         const item = row.original
                         const r = item.snapshot
@@ -1234,6 +1296,7 @@ export function SystemResourceMonitor({
                         }
                         return (
                           <UsageBar
+                            compact
                             pct={r.cpu_percent}
                             sub={r.cpu_cores != null ? `${r.cpu_cores.toFixed(2)}c` : (item.machine?.cpu_count ? `${item.machine.cpu_count} 核` : undefined)}
                           />
@@ -1244,6 +1307,7 @@ export function SystemResourceMonitor({
                       id: "memory",
                       accessorFn: (item) => item.snapshot?.memory_percent ?? -1,
                       header: ({ column }) => <DataTableColumnHeader column={column} title="内存" />,
+                      meta: { label: "内存", cellClassName: "whitespace-nowrap" },
                       cell: ({ row }) => {
                         const item = row.original
                         const r = item.snapshot
@@ -1256,6 +1320,7 @@ export function SystemResourceMonitor({
                         }
                         return (
                           <UsageBar
+                            compact
                             pct={r.memory_percent}
                             sub={r.memory_used_bytes != null ? formatBytesCompact(r.memory_used_bytes) : (item.machine?.memory_gib ? `${item.machine.memory_gib} GiB` : undefined)}
                           />
@@ -1266,6 +1331,7 @@ export function SystemResourceMonitor({
                       id: "disk",
                       accessorFn: (item) => item.snapshot?.disk_percent ?? -1,
                       header: ({ column }) => <DataTableColumnHeader column={column} title="磁盘" />,
+                      meta: { label: "磁盘", cellClassName: "whitespace-nowrap" },
                       cell: ({ row }) => {
                         const item = row.original
                         const r = item.snapshot
@@ -1278,6 +1344,7 @@ export function SystemResourceMonitor({
                         }
                         return (
                           <UsageBar
+                            compact
                             pct={r.disk_percent}
                             sub={r.disk_used_bytes != null ? formatBytesCompact(r.disk_used_bytes) : (item.machine?.disk_gib ? `${item.machine.disk_gib} GiB` : undefined)}
                           />
@@ -1288,45 +1355,45 @@ export function SystemResourceMonitor({
                       id: "net",
                       header: "网络 / 负载",
                       enableSorting: false,
-                      meta: { cellClassName: "whitespace-nowrap font-mono text-2xs text-muted-foreground" },
+                      meta: { label: "网络 / 负载", defaultHidden: true, cellClassName: "whitespace-nowrap font-mono text-xs text-muted-foreground" },
                       cell: ({ row }) => {
                         const item = row.original
                         const r = item.snapshot
                         if (!r) return "—"
                         if (item.viaTCP) {
-                          return (
-                            <>
-                              {item.connectivity.openPorts.length > 0 && (
-                                <div className="text-foreground">端口 {item.connectivity.openPorts.slice(0, 4).join(", ")}</div>
-                              )}
-                              {r.response_time_ms != null && r.response_time_ms > 0 && (
-                                <div>耗时 {Math.round(r.response_time_ms)}ms</div>
-                              )}
-                              {item.connectivity.openPorts.length === 0 && !(r.response_time_ms && r.response_time_ms > 0) && "—"}
-                            </>
-                          )
+                          return [
+                            item.connectivity.openPorts.length > 0 ? `端口 ${item.connectivity.openPorts.slice(0, 4).join(",")}` : "",
+                            r.response_time_ms != null && r.response_time_ms > 0 ? `${Math.round(r.response_time_ms)}ms` : "",
+                          ].filter(Boolean).join(" · ") || "—"
                         }
-                        return (
-                          <>
-                            {r.net_bytes_per_sec != null && <div>网 {formatRateBytes(r.net_bytes_per_sec)}</div>}
-                            {r.disk_iops != null && (
-                              <div>
-                                I/O {r.disk_iops.toFixed(0)} ops/s
-                                {r.disk_latency_ms != null ? ` · ${r.disk_latency_ms.toFixed(1)}ms` : ""}
-                              </div>
-                            )}
-                            {r.gpu_percent != null && <div>GPU {r.gpu_percent.toFixed(0)}%</div>}
-                            {r.load_1m != null && <div>负载 {r.load_1m.toFixed(2)}</div>}
-                            {r.net_bytes_per_sec == null && r.disk_iops == null && r.gpu_percent == null && r.load_1m == null && "—"}
-                          </>
-                        )
+                        return [
+                          r.net_bytes_per_sec != null ? `网 ${formatRateBytes(r.net_bytes_per_sec)}` : "",
+                          r.gpu_percent != null ? `GPU ${r.gpu_percent.toFixed(0)}%` : "",
+                          r.load_1m != null ? `负载 ${r.load_1m.toFixed(2)}` : "",
+                        ].filter(Boolean).join(" · ") || "—"
                       },
+                    },
+                    {
+                      id: "agent",
+                      accessorFn: (item) => (item.cluster && item.instance ? `${item.cluster}/${item.instance}` : ""),
+                      header: "归属 Agent",
+                      enableSorting: false,
+                      meta: { label: "归属 Agent", defaultHidden: true, cellClassName: "font-mono text-xs text-muted-foreground whitespace-nowrap" },
+                      cell: ({ row }) => (row.original.cluster && row.original.instance ? `${row.original.cluster}/${row.original.instance}` : "—"),
+                    },
+                    {
+                      id: "collected_at",
+                      accessorFn: (item) => item.snapshot?.collected_at_ms ?? 0,
+                      header: "采集时间",
+                      enableSorting: false,
+                      meta: { label: "采集时间", defaultHidden: true, cellClassName: "font-mono text-xs text-muted-foreground whitespace-nowrap" },
+                      cell: ({ row }) => (row.original.snapshot ? fmtRelative(row.original.snapshot.collected_at_ms) : "—"),
                     },
                     {
                       id: "health",
                       header: "连通与健康",
                       enableSorting: false,
-                      meta: { cellClassName: "max-w-44" },
+                      meta: { label: "连通与健康", cellClassName: "whitespace-nowrap" },
                       cell: ({ row }) => {
                         const item = row.original
                         const r = item.snapshot
@@ -1346,91 +1413,52 @@ export function SystemResourceMonitor({
                         const isInactive = item.lifecycle.bucket === "inactive"
                         if (isInactive) {
                           return (
-                            <>
-                              <div className="flex flex-wrap items-center gap-1">
-                                <Badge variant="outline">已停用</Badge>
-                                {r && item.connectivity.bucket === "reachable" && (
-                                  <Badge variant="warning" title="台账标为已停用，但网络或 SSH 仍有响应">
-                                    仍有响应
-                                  </Badge>
-                                )}
-                              </div>
-                              {r && (
-                                <div className="mt-1 font-mono text-2xs text-muted-foreground">
-                                  {fmtRelative(r.collected_at_ms)}
-                                </div>
+                            <div className="flex items-center gap-1" title={r ? `采集于 ${fmtRelative(r.collected_at_ms)}` : undefined}>
+                              <Badge variant="outline">已停用</Badge>
+                              {r && item.connectivity.bucket === "reachable" && (
+                                <Badge variant="warning" title="台账标为已停用，但网络或 SSH 仍有响应">
+                                  仍有响应
+                                </Badge>
                               )}
-                            </>
+                            </div>
                           )
                         }
                         if (r && st) {
+                          const tip = item.viaTCP && item.connectivity.subLabel
+                            ? item.connectivity.subLabel
+                            : item.connectivity.bucket === "unreachable" && item.connectivity.subLabel
+                              ? formatResourceSnapshotAttentionTooltip(r)
+                              : r.online && health && (health.bucket === "warning" || health.bucket === "critical")
+                                ? formatResourceSnapshotAttentionTooltip(r)
+                                : `采集于 ${fmtRelative(r.collected_at_ms)}`
                           return (
-                            <>
-                              <div className="flex flex-wrap items-center gap-1">
-                                {item.viaTCP ? (
-                                  <Badge variant={item.connectivity.variant}>
-                                    {item.connectivity.bucket === "reachable" ? "TCP 连通" : "网络不通"}
-                                  </Badge>
-                                ) : item.connectivity.bucket === "unreachable" ? (
-                                  <Badge
-                                    variant={
-                                      item.connectivity.label === "认证失败" || item.connectivity.label === "采集异常"
-                                        ? "warning"
-                                        : "danger"
-                                    }
-                                  >
-                                    {item.connectivity.label === "认证失败"
-                                      ? "SSH 认证失败"
-                                      : item.connectivity.label === "采集异常"
-                                        ? "SSH 采集异常"
-                                        : "SSH 不通"}
-                                  </Badge>
-                                ) : (
-                                  <Badge variant={st.variant}>{st.label}</Badge>
-                                )}
-                                {r.stale && (
-                                  <Badge variant="outline" title="最近一次采集距今超过周期上限">
-                                    数据较旧
-                                  </Badge>
-                                )}
-                              </div>
-                              {item.viaTCP && item.connectivity.subLabel ? (
-                                <DataTableEllipsis
-                                  maxWidth="sm"
-                                  title={item.connectivity.subLabel}
-                                  className="mt-1 text-2xs text-muted-foreground"
+                            <div className="flex items-center gap-1" title={tip}>
+                              {item.viaTCP ? (
+                                <Badge variant={item.connectivity.variant}>
+                                  {item.connectivity.bucket === "reachable" ? "TCP 连通" : "网络不通"}
+                                </Badge>
+                              ) : item.connectivity.bucket === "unreachable" ? (
+                                <Badge
+                                  variant={
+                                    item.connectivity.label === "认证失败" || item.connectivity.label === "采集异常"
+                                      ? "warning"
+                                      : "danger"
+                                  }
                                 >
-                                  {item.connectivity.subLabel}
-                                </DataTableEllipsis>
-                              ) : item.connectivity.bucket === "unreachable" && item.connectivity.subLabel ? (
-                                <DataTableEllipsis
-                                  maxWidth="sm"
-                                  title={formatResourceSnapshotAttentionTooltip(r)}
-                                  className="mt-1 text-2xs text-muted-foreground"
-                                >
-                                  {item.connectivity.subLabel}
-                                </DataTableEllipsis>
-                              ) : r.online && health && (health.bucket === "warning" || health.bucket === "critical") ? (
-                                <DataTableEllipsis
-                                  maxWidth="sm"
-                                  title={formatResourceSnapshotAttentionTooltip(r)}
-                                  className="mt-1 text-2xs text-muted-foreground"
-                                >
-                                  {formatResourceSnapshotAttentionDetail(r)}
-                                </DataTableEllipsis>
-                              ) : null}
-                              <div className="mt-1 font-mono text-2xs text-muted-foreground">
-                                {fmtRelative(r.collected_at_ms)}
-                              </div>
-                            </>
+                                  {item.connectivity.label === "认证失败"
+                                    ? "SSH 认证失败"
+                                    : item.connectivity.label === "采集异常"
+                                      ? "SSH 采集异常"
+                                      : "SSH 不通"}
+                                </Badge>
+                              ) : (
+                                <Badge variant={st.variant}>{st.label}</Badge>
+                              )}
+                              {r.stale && <Badge variant="outline" title="最近一次采集距今超过周期上限">较旧</Badge>}
+                            </div>
                           )
                         }
-                        return (
-                          <>
-                            <Badge variant="outline">待采集</Badge>
-                            <div className="mt-1 text-2xs text-muted-foreground">{item.unsampledReason}</div>
-                          </>
-                        )
+                        return <Badge variant="outline" title={item.unsampledReason}>待采集</Badge>
                       },
                     },
                     {

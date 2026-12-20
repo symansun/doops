@@ -7,8 +7,15 @@ import {
   DataTable,
   DataTableColumnHeader,
   DataTableRowActions,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   EmptyState,
   Input,
+  SegmentedControl,
   Select,
   StatusBanner,
   Switch,
@@ -640,73 +647,90 @@ function InstancesView({
               },
             },
             {
-              id: "cluster",
-              accessorKey: "cluster",
-              header: ({ column }) => <DataTableColumnHeader column={column} title="集群" />,
-              meta: { cellClassName: "font-mono text-xs text-muted-foreground whitespace-nowrap" },
-            },
-            {
-              id: "instance",
-              accessorKey: "instance",
-              header: ({ column }) => <DataTableColumnHeader column={column} title="实例" />,
-              meta: { cellClassName: "font-medium text-foreground whitespace-nowrap" },
+              id: "target",
+              accessorFn: (r) => `${r.cluster}/${r.instance}`,
+              header: ({ column }) => <DataTableColumnHeader column={column} title="集群 / 实例" />,
+              meta: { label: "集群 / 实例", cellClassName: "whitespace-nowrap" },
+              cell: ({ row }) => {
+                const r = row.original
+                return (
+                  <div className="flex flex-col leading-tight">
+                    <span className="text-xs font-medium text-foreground">{r.instance}</span>
+                    <span className="font-mono text-2xs text-muted-foreground">{r.cluster}</span>
+                  </div>
+                )
+              },
             },
             {
               id: "mode",
               header: "形态 / 地址",
               enableSorting: false,
-              meta: { cellClassName: "text-xs text-muted-foreground" },
+              meta: { label: "形态 / 地址", cellClassName: "text-xs text-muted-foreground" },
               cell: ({ row }) => {
                 const r = row.original
                 return (
-                  <div className="flex flex-col gap-0.5">
-                    <div className="flex flex-wrap items-center gap-1">
-                      {r.mode ? <Badge variant="outline" className="w-fit">{targetModeLabel(r.mode)}</Badge> : null}
-                      {r.pod_namespace ? <Badge variant="default" className="w-fit font-mono">ns:{r.pod_namespace}</Badge> : null}
-                    </div>
-                    <span className="font-mono">{r.remote || "—"}</span>
+                  <div className="flex flex-col gap-0.5 leading-tight">
+                    {r.mode ? <Badge variant="outline" className="w-fit">{targetModeLabel(r.mode)}</Badge> : null}
+                    <span className="max-w-44 truncate font-mono" title={r.remote || undefined}>{r.remote || "—"}</span>
                   </div>
                 )
               },
             },
             {
+              id: "namespace",
+              accessorKey: "pod_namespace",
+              header: "命名空间",
+              enableSorting: false,
+              meta: { label: "命名空间", defaultHidden: true, cellClassName: "font-mono text-xs text-muted-foreground whitespace-nowrap" },
+              cell: ({ row }) => row.original.pod_namespace || "—",
+            },
+            {
               id: "version",
+              accessorFn: (r) => r.release_version || r.release_commit || "",
               header: "版本",
               enableSorting: false,
-              meta: { cellClassName: "text-xs" },
+              meta: { label: "版本", cellClassName: "text-xs whitespace-nowrap" },
               cell: ({ row }) => {
                 const r = row.original
                 const ver = r.release_version && r.release_version !== "dev" ? r.release_version : ""
                 const sha = r.release_commit ? r.release_commit.slice(0, 8) : ""
-                return (
-                  <div className="flex flex-col gap-0.5" title={r.release_commit || undefined}>
-                    {ver ? (
-                      <Badge variant="outline" className="w-fit font-mono">{ver}</Badge>
-                    ) : null}
-                    <span className="font-mono text-2xs text-muted-foreground">
-                      {sha || (r.status === "online" ? "未上报" : "—")}
-                    </span>
-                  </div>
+                return ver ? (
+                  <Badge variant="outline" className="w-fit font-mono" title={r.release_commit || undefined}>
+                    {ver}
+                  </Badge>
+                ) : (
+                  <span className="font-mono text-2xs text-muted-foreground" title={r.release_commit || undefined}>
+                    {sha || (r.status === "online" ? "未上报" : "—")}
+                  </span>
                 )
               },
+            },
+            {
+              id: "commit",
+              accessorKey: "release_commit",
+              header: "Commit SHA",
+              enableSorting: false,
+              meta: { label: "Commit SHA", defaultHidden: true, cellClassName: "font-mono text-xs text-muted-foreground whitespace-nowrap" },
+              cell: ({ row }) => row.original.release_commit ? row.original.release_commit.slice(0, 12) : "—",
             },
             {
               id: "sharedModel",
               header: "公共模型",
               enableSorting: false,
+              meta: { label: "公共模型", cellClassName: "whitespace-nowrap" },
               cell: ({ row }) => {
                 const r = row.original
                 const rowKey = `${r.cluster}/${r.instance}`
                 const useSharedModel = modelPolicy?.target_overrides?.[rowKey] ?? true
                 return (
-                  <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                  <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                     <Switch
                       aria-label={`${rowKey} 使用平台公共模型`}
                       checked={useSharedModel}
                       disabled={!!busyKey || r.archived || Boolean(session.demo)}
                       onCheckedChange={(checked) => void togglePlatformModel(r, checked)}
                     />
-                    <span className="whitespace-nowrap">{useSharedModel ? "使用公共" : "仅自带/专属"}</span>
+                    <span className="whitespace-nowrap">{useSharedModel ? "公共" : "专属"}</span>
                   </label>
                 )
               },
@@ -715,7 +739,7 @@ function InstancesView({
               id: "ops",
               header: "活动/排队",
               enableSorting: false,
-              meta: { cellClassName: "text-xs whitespace-nowrap" },
+              meta: { label: "活动/排队", defaultHidden: true, cellClassName: "text-xs whitespace-nowrap" },
               cell: ({ row }) => (
                 <>
                   <span className="text-primary">{row.original.active_ops}</span>
@@ -728,10 +752,26 @@ function InstancesView({
               accessorKey: "last_seen",
               header: ({ column }) => <DataTableColumnHeader column={column} title="最后心跳" />,
               meta: {
-                headerClassName: "min-w-40",
-                cellClassName: "min-w-40 pr-4 font-mono text-xs text-muted-foreground whitespace-nowrap tabular-nums",
+                label: "最后心跳",
+                cellClassName: "font-mono text-xs text-muted-foreground whitespace-nowrap tabular-nums",
               },
-              cell: ({ row }) => fmtTime(row.original.last_seen),
+              cell: ({ row }) => {
+                const raw = row.original.last_seen
+                const full = fmtTime(raw)
+                const ms = raw ? Date.parse(raw) : NaN
+                let compact = full
+                if (Number.isFinite(ms)) {
+                  const diffSec = Math.max(0, Math.floor((now - ms) / 1000))
+                  if (diffSec < 60) compact = "刚刚"
+                  else if (diffSec < 3600) compact = `${Math.floor(diffSec / 60)} 分钟前`
+                  else if (diffSec < 86400) compact = `${Math.floor(diffSec / 3600)} 小时前`
+                  else {
+                    const d = new Date(ms)
+                    compact = `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`
+                  }
+                }
+                return <span title={full}>{compact}</span>
+              },
             },
             {
               id: "actions",
@@ -1628,23 +1668,61 @@ function TokensView({ session }: { session: Session }) {
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
   const [created, setCreated] = useState("")
-  const [showRevoked, setShowRevoked] = useState(false)
+  const [viewMode, setViewMode] = useState<"flat" | "grouped">("flat")
+  const [stateFilter, setStateFilter] = useState<"all" | "active" | "expiring" | "expired" | "revoked">("all")
+  const [userFilter, setUserFilter] = useState("")
+  const [selectedTokenIds, setSelectedTokenIds] = useState<string[]>([])
+  const [batchRevokeOpen, setBatchRevokeOpen] = useState(false)
+  const [batchNotice, setBatchNotice] = useState("")
   const [now, setNow] = useState(() => Date.now())
   const [toggled, setToggled] = useState<ReadonlySet<string>>(() => new Set())
 
-  const filteredRows = useMemo(() => {
+  const classifyState = useCallback((t: AdminToken): TokenState => {
+    if (t.revoked) return "revoked"
+    const u = users.find((x) => x.id === t.user_id || x.name === t.user_name)
+    if (!u && t.user_id) return "user_missing"
+    if (u?.disabled) return "user_disabled"
+    const exp = gatewayTime(t.expires_at)
+    if (exp !== null && exp <= now) return "expired"
+    return "active"
+  }, [now, users])
+
+  const allTokenItems = useMemo(() => {
     const q = query.trim().toLowerCase()
-    if (!q) return rows
-    return rows.filter((t) =>
-      `${t.user_name ?? ""} ${t.name ?? ""} ${t.prefix ?? ""} ${t.last_used_ip ?? ""}`.toLowerCase().includes(q),
-    )
-  }, [rows, query])
+    const sevenDaysMs = 7 * 24 * 3600 * 1000
+    return rows
+      .map((token) => ({
+        token,
+        state: classifyState(token),
+        userName: token.user_name || users.find((u) => u.id === token.user_id)?.name || "未知用户",
+      }))
+      .filter((item) => {
+        if (userFilter && item.userName !== userFilter) return false
+        if (stateFilter === "active" && item.state !== "active") return false
+        if (stateFilter === "revoked" && item.state !== "revoked") return false
+        if (stateFilter === "expired" && item.state !== "expired") return false
+        if (stateFilter === "expiring") {
+          const exp = gatewayTime(item.token.expires_at)
+          if (item.state !== "active" || exp === null || exp - now > sevenDaysMs) return false
+        }
+        if (q && !`${item.userName} ${item.token.name ?? ""} ${item.token.prefix ?? ""} ${item.token.last_used_ip ?? ""}`.toLowerCase().includes(q)) {
+          return false
+        }
+        return true
+      })
+  }, [classifyState, now, query, rows, stateFilter, userFilter, users])
+
+  const filteredRows = useMemo(() => allTokenItems.map((i) => i.token), [allTokenItems])
 
   const groups = useMemo(
-    () => groupTokensByUser(filteredRows, users, { now, showRevoked }),
-    [filteredRows, users, now, showRevoked],
+    () => groupTokensByUser(filteredRows, users, { now, showRevoked: stateFilter === "all" || stateFilter === "revoked" }),
+    [filteredRows, users, now, stateFilter],
   )
   const revokedTotal = rows.filter((t) => t.revoked).length
+  const tokenUserOptions = useMemo(
+    () => [...new Set(rows.map((t) => t.user_name || users.find((u) => u.id === t.user_id)?.name || "").filter(Boolean))].sort(),
+    [rows, users],
+  )
 
   function toggleGroup(key: string) {
     setToggled((current) => {
@@ -1702,8 +1780,10 @@ function TokensView({ session }: { session: Session }) {
     busyRef.current = true
     setBusy(true)
     setError("")
+    setBatchNotice("")
     try {
       await revokeToken(session, id)
+      setSelectedTokenIds((prev) => prev.filter((x) => x !== id))
       await load()
     } catch (e) {
       setError((e as Error).message)
@@ -1713,14 +1793,210 @@ function TokensView({ session }: { session: Session }) {
     }
   }
 
+  async function confirmBatchRevoke() {
+    if (busyRef.current || selectedTokenIds.length === 0) return
+    const eligibleIds = selectedTokenIds.filter((id) => {
+      if (id === session.tokenId) return false
+      const found = rows.find((r) => r.id === id)
+      return found && !found.revoked
+    })
+    if (eligibleIds.length === 0) {
+      setBatchRevokeOpen(false)
+      setSelectedTokenIds([])
+      return
+    }
+    busyRef.current = true
+    setBusy(true)
+    setError("")
+    setBatchNotice("")
+    let ok = 0
+    const failedIds: string[] = []
+    const failures: string[] = []
+    for (const id of eligibleIds) {
+      try {
+        await revokeToken(session, id)
+        ok++
+      } catch (e) {
+        failedIds.push(id)
+        const tok = rows.find((r) => r.id === id)
+        failures.push(`${tok?.prefix ?? id}…：${(e as Error).message}`)
+      }
+    }
+    setBatchRevokeOpen(false)
+    setSelectedTokenIds(failedIds)
+    if (failures.length > 0) {
+      setError(`批量撤销部分失败（成功 ${ok}，失败 ${failures.length}）：${failures.join("；")}`)
+    } else {
+      setBatchNotice(`已撤销 ${ok} 个令牌（已自动跳过当前登录令牌与已撤销令牌）。`)
+    }
+    try {
+      await load()
+    } finally {
+      busyRef.current = false
+      setBusy(false)
+    }
+  }
+
+  const tokenColumns = useMemo<ColumnDef<{ token: AdminToken; state: TokenState; userName?: string }, unknown>[]>(
+    () => {
+      type TokenRow = { token: AdminToken; state: TokenState; userName?: string }
+      const cols: ColumnDef<TokenRow, unknown>[] = []
+      if (viewMode === "flat") {
+        cols.push({
+          id: "userName",
+          accessorFn: (row) => row.userName || row.token.user_name || "",
+          header: ({ column }) => <DataTableColumnHeader column={column} title="用户" />,
+          meta: { label: "用户", cellClassName: "text-xs font-medium text-foreground whitespace-nowrap" },
+        })
+      }
+      cols.push(
+        {
+          id: "name",
+          accessorFn: ({ token }) => token.name || "",
+          header: "备注名",
+          meta: { label: "备注名", cellClassName: "text-xs text-foreground whitespace-nowrap" },
+          cell: ({ row }) => {
+            const { token: t } = row.original
+            return (
+              <>
+                {t.name || "—"}
+                {t.id === session.tokenId && (
+                  <Badge variant="primary" className="ml-1.5">当前登录</Badge>
+                )}
+              </>
+            )
+          },
+        },
+        {
+          id: "prefix",
+          header: "前缀",
+          meta: { label: "前缀", cellClassName: "font-mono text-xs text-muted-foreground whitespace-nowrap" },
+          cell: ({ row }) => `${row.original.token.prefix}…`,
+        },
+        {
+          id: "state",
+          accessorKey: "state",
+          header: "状态",
+          meta: { label: "状态", cellClassName: "whitespace-nowrap" },
+          cell: ({ row }) => (
+            <span className={`whitespace-nowrap text-xs ${TOKEN_STATE_TONE[row.original.state]}`}>
+              {TOKEN_STATE_LABELS[row.original.state]}
+            </span>
+          ),
+        },
+        {
+          id: "created_at",
+          accessorFn: ({ token }) => token.created_at || "",
+          header: ({ column }) => <DataTableColumnHeader column={column} title="创建时间" />,
+          meta: { label: "创建时间", cellClassName: "text-xs text-muted-foreground whitespace-nowrap" },
+          cell: ({ row }) => fmtTime(row.original.token.created_at),
+        },
+        {
+          id: "last_used_at",
+          header: "最近使用",
+          meta: { label: "最近使用", cellClassName: "text-xs text-muted-foreground whitespace-nowrap" },
+          cell: ({ row }) => {
+            const { token: t } = row.original
+            if (gatewayTime(t.last_used_at) === null && !t.last_used_ip) return "未使用"
+            return (
+              <span title={t.last_used_ip || undefined}>
+                {gatewayTime(t.last_used_at) === null ? "—" : fmtTime(t.last_used_at)}
+              </span>
+            )
+          },
+        },
+        {
+          id: "last_used_ip",
+          accessorFn: ({ token }) => token.last_used_ip || "",
+          header: "最近 IP",
+          meta: { label: "最近 IP", defaultHidden: true, cellClassName: "font-mono text-xs text-muted-foreground whitespace-nowrap" },
+          cell: ({ row }) => row.original.token.last_used_ip || "—",
+        },
+        {
+          id: "expires_at",
+          header: "过期时间",
+          meta: { label: "过期时间", cellClassName: "text-xs text-muted-foreground whitespace-nowrap" },
+          cell: ({ row }) => {
+            const { token: t } = row.original
+            return gatewayTime(t.expires_at) === null ? "不过期" : fmtTime(t.expires_at)
+          },
+        },
+        {
+          id: "actions",
+          header: "操作",
+          enableSorting: false,
+          meta: { align: "right", sticky: "right", hideable: false },
+          cell: ({ row }) => {
+            const { token: t } = row.original
+            if (t.revoked) return null
+            return (
+              <DataTableRowActions
+                primary={[
+                  {
+                    key: "revoke",
+                    label: "撤销",
+                    variant: "danger-outline",
+                    disabled: busy || t.id === session.tokenId,
+                    title: t.id === session.tokenId ? "当前登录令牌不可撤销" : undefined,
+                    icon: <BanIcon width={12} height={12} />,
+                    onClick: () => revoke(t.id),
+                  },
+                ]}
+              />
+            )
+          },
+        },
+      )
+      return cols
+    },
+    [busy, session.tokenId, viewMode],
+  )
+
   return (
     <div>
       <Toolbar
         title="令牌"
-        desc={`用户访问令牌 · ${groups.length} 个用户 · 共 ${rows.length} 个，已撤销 ${revokedTotal} 个`}
+        desc={`用户访问令牌 · 共 ${rows.length} 个（已撤销 ${revokedTotal} 个）`}
         onRefresh={load}
         loading={loading}
       >
+        <SegmentedControl
+          ariaLabel="令牌视图模式"
+          value={viewMode}
+          onChange={(v) => {
+            setViewMode(v)
+            setSelectedTokenIds([])
+          }}
+          options={[
+            { value: "flat" as const, label: "全部平铺" },
+            { value: "grouped" as const, label: "按用户分组" },
+          ]}
+        />
+        <Select
+          scale="sm"
+          aria-label="按令牌状态筛选"
+          value={stateFilter}
+          onChange={(e) => setStateFilter(e.target.value as typeof stateFilter)}
+          className="w-32 text-xs"
+        >
+          <option value="all">全部状态</option>
+          <option value="active">可用</option>
+          <option value="expiring">即将过期 (≤7天)</option>
+          <option value="expired">已过期</option>
+          <option value="revoked">已撤销 ({revokedTotal})</option>
+        </Select>
+        <Select
+          scale="sm"
+          aria-label="按用户筛选"
+          value={userFilter}
+          onChange={(e) => setUserFilter(e.target.value)}
+          className="w-36 text-xs"
+        >
+          <option value="">全部用户</option>
+          {tokenUserOptions.map((u) => (
+            <option key={u} value={u}>{u}</option>
+          ))}
+        </Select>
         <Input
           type="search"
           scale="sm"
@@ -1730,10 +2006,6 @@ function TokensView({ session }: { session: Session }) {
           onChange={(e) => setQuery(e.target.value)}
           className="w-44"
         />
-        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <Checkbox checked={showRevoked} onChange={(e) => setShowRevoked(e.target.checked)} />
-          显示已撤销（{revokedTotal}）
-        </label>
         <Button
           onClick={() => {
             setShowCreate((v) => !v)
@@ -1745,6 +2017,11 @@ function TokensView({ session }: { session: Session }) {
         </Button>
       </Toolbar>
       <ErrorBar msg={error} />
+      {batchNotice && (
+        <div className="mx-4 mt-3 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-foreground">
+          {batchNotice}
+        </div>
+      )}
 
       {showCreate && (
         <div data-assist-scope="" className="mx-4 mt-3 flex flex-col gap-3 rounded-lg border bg-muted/40 p-3">
@@ -1796,7 +2073,56 @@ function TokensView({ session }: { session: Session }) {
       )}
 
       <div className="space-y-3 p-4">
-        {groups.length > 0 ? (
+        {viewMode === "flat" ? (
+          allTokenItems.length > 0 ? (
+            <DataTable
+              density="compact"
+              paginate
+              initialPageSize={20}
+              stickyHeader
+              maxHeightClassName="max-h-[calc(100dvh-18rem)]"
+              columnToggle
+              data={allTokenItems}
+              getRowId={({ token }) => token.id}
+              selectedIds={selectedTokenIds}
+              onSelectedIdsChange={setSelectedTokenIds}
+              isRowSelectable={({ token, state }) => state !== "revoked" && token.id !== session.tokenId}
+              selectionUnit="个令牌"
+              rowClassName={({ state }) => (state === "active" ? undefined : "opacity-70")}
+              exportCsv={{
+                filename: "doops-tokens.csv",
+                columns: [
+                  { header: "用户", value: (r) => r.userName },
+                  { header: "备注名", value: (r) => r.token.name || "" },
+                  { header: "前缀(脱敏)", value: (r) => `${r.token.prefix}…` },
+                  { header: "状态", value: (r) => TOKEN_STATE_LABELS[r.state] },
+                  { header: "创建时间", value: (r) => r.token.created_at || "" },
+                  { header: "最近使用", value: (r) => r.token.last_used_at || "" },
+                  { header: "过期时间", value: (r) => r.token.expires_at || "不过期" },
+                ],
+              }}
+              toolbarMeta={
+                <span>
+                  匹配 <strong className="font-mono text-foreground">{allTokenItems.length}</strong> / {rows.length} 个令牌（仅导出脱敏前缀，不含明文）
+                </span>
+              }
+              batchBar={() => (
+                <Button
+                  size="sm"
+                  variant="danger-outline"
+                  className="h-7 px-2 text-xs"
+                  disabled={busy}
+                  onClick={() => setBatchRevokeOpen(true)}
+                >
+                  批量撤销
+                </Button>
+              )}
+              columns={tokenColumns}
+            />
+          ) : !loading ? (
+            <EmptyState title={rows.length ? "当前筛选条件下没有匹配的令牌" : "暂无令牌"} />
+          ) : null
+        ) : groups.length > 0 ? (
           groups.map((group) => {
             const collapsed = isTokenGroupCollapsed(group, toggled)
             return (
@@ -1820,98 +2146,23 @@ function TokensView({ session }: { session: Session }) {
                     density="compact"
                     data={group.rows}
                     getRowId={({ token }) => token.id}
+                    selectedIds={selectedTokenIds}
+                    onSelectedIdsChange={setSelectedTokenIds}
+                    isRowSelectable={({ token, state }) => state !== "revoked" && token.id !== session.tokenId}
+                    selectionUnit="个令牌"
                     rowClassName={({ state }) => (state === "active" ? undefined : "opacity-70")}
-                    columns={
-                      [
-                        {
-                          id: "name",
-                          accessorFn: ({ token }) => token.name || "",
-                          header: "备注名",
-                          meta: { cellClassName: "text-xs text-foreground" },
-                          cell: ({ row }) => {
-                            const { token: t } = row.original
-                            return (
-                              <>
-                                {t.name || "—"}
-                                {t.id === session.tokenId && <span className="ml-2 text-primary">当前登录</span>}
-                              </>
-                            )
-                          },
-                        },
-                        {
-                          id: "prefix",
-                          header: "前缀",
-                          meta: { cellClassName: "font-mono text-xs text-muted-foreground whitespace-nowrap" },
-                          cell: ({ row }) => `${row.original.token.prefix}…`,
-                        },
-                        {
-                          id: "state",
-                          accessorKey: "state",
-                          header: "状态",
-                          meta: { cellClassName: "whitespace-nowrap" },
-                          cell: ({ row }) => (
-                            <span className={`whitespace-nowrap text-xs ${TOKEN_STATE_TONE[row.original.state]}`}>
-                              {TOKEN_STATE_LABELS[row.original.state]}
-                            </span>
-                          ),
-                        },
-                        {
-                          id: "created_at",
-                          accessorFn: ({ token }) => token.created_at || "",
-                          header: ({ column }) => <DataTableColumnHeader column={column} title="创建时间" />,
-                          meta: { cellClassName: "text-xs text-muted-foreground whitespace-nowrap" },
-                          cell: ({ row }) => fmtTime(row.original.token.created_at),
-                        },
-                        {
-                          id: "last_used_at",
-                          header: "最近使用",
-                          meta: { cellClassName: "text-xs text-muted-foreground whitespace-nowrap" },
-                          cell: ({ row }) => {
-                            const { token: t } = row.original
-                            if (gatewayTime(t.last_used_at) === null && !t.last_used_ip) return "未使用"
-                            return (
-                              <div className="flex flex-col gap-0.5">
-                                <span>{gatewayTime(t.last_used_at) === null ? "—" : fmtTime(t.last_used_at)}</span>
-                                {t.last_used_ip && <span className="font-mono text-2xs text-muted-foreground">{t.last_used_ip}</span>}
-                              </div>
-                            )
-                          },
-                        },
-                        {
-                          id: "expires_at",
-                          header: "过期时间",
-                          meta: { cellClassName: "text-xs text-muted-foreground whitespace-nowrap" },
-                          cell: ({ row }) => {
-                            const { token: t } = row.original
-                            return gatewayTime(t.expires_at) === null ? "不过期" : fmtTime(t.expires_at)
-                          },
-                        },
-                        {
-                          id: "actions",
-                          header: "操作",
-                          enableSorting: false,
-                          meta: { align: "right", sticky: "right" },
-                          cell: ({ row }) => {
-                            const { token: t } = row.original
-                            if (t.revoked) return null
-                            return (
-                              <DataTableRowActions
-                                primary={[
-                                  {
-                                    key: "revoke",
-                                    label: "撤销",
-                                    variant: "danger-outline",
-                                    disabled: busy,
-                                    icon: <BanIcon width={12} height={12} />,
-                                    onClick: () => revoke(t.id),
-                                  },
-                                ]}
-                              />
-                            )
-                          },
-                        },
-                      ] satisfies ColumnDef<{ token: AdminToken; state: TokenState }, unknown>[]
-                    }
+                    batchBar={() => (
+                      <Button
+                        size="sm"
+                        variant="danger-outline"
+                        className="h-7 px-2 text-xs"
+                        disabled={busy}
+                        onClick={() => setBatchRevokeOpen(true)}
+                      >
+                        批量撤销
+                      </Button>
+                    )}
+                    columns={tokenColumns}
                   />
                 )}
               </section>
@@ -1919,10 +2170,26 @@ function TokensView({ session }: { session: Session }) {
           })
         ) : !loading ? (
           <EmptyState
-            title={rows.length ? "没有未撤销的令牌，已撤销令牌已隐藏" : "暂无令牌"}
+            title={rows.length ? "当前筛选条件下没有匹配的令牌" : "暂无令牌"}
           />
         ) : null}
       </div>
+      <Dialog open={batchRevokeOpen} onOpenChange={(open) => { if (!open && !busy) setBatchRevokeOpen(false) }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>确认批量撤销令牌？</DialogTitle>
+            <DialogDescription>
+              将立即撤销所选 <strong>{selectedTokenIds.filter((id) => id !== session.tokenId).length}</strong> 个令牌，撤销后立即失效且不可恢复（当前登录令牌已自动排除）。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button size="sm" disabled={busy} onClick={() => setBatchRevokeOpen(false)}>取消</Button>
+            <Button size="sm" variant="danger" disabled={busy} onClick={() => void confirmBatchRevoke()}>
+              {busy ? "撤销中…" : "确认撤销"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

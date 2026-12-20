@@ -6,7 +6,30 @@ import { formatCatalogAssetAddress } from "@/lib/asset-agent-link"
 import { assetKinds } from "@/lib/console-views"
 import type { Session, Target } from "@/lib/client"
 import { RepositoryReports } from "./repository-reports"
-import { Badge, Button, DataTable, DataTableColumnHeader, EmptyState, FilterBar, Input, PageHeader, Select, Skeleton, StatusBanner, type ColumnDef } from "./ui"
+import {
+  Badge,
+  Button,
+  DataTable,
+  DataTableColumnHeader,
+  DataTableEllipsis,
+  DataTableRowActions,
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  EmptyState,
+  FilterBar,
+  Input,
+  PageHeader,
+  Select,
+  Skeleton,
+  StatusBanner,
+  type ColumnDef,
+  type DataTableRowAction,
+} from "./ui"
 
 export type ResourceKind = "database" | "image" | "repository"
 export type CatalogRow = {
@@ -77,6 +100,14 @@ export function ResourceCatalogPanel({
   const [draft, edit] = useState<CatalogRow | null>(null)
   const [remove, setRemove] = useState<CatalogRow | null>(null)
   const [reports, setReports] = useState<CatalogRow | null>(null)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [batchRemoveOpen, setBatchRemoveOpen] = useState(false)
+  const [batchBusy, setBatchBusy] = useState(false)
+  const [notice, setNotice] = useState("")
+  const [agentFilter, setAgentFilter] = useState("")
+  const [envFilter, setEnvFilter] = useState("")
+  const [subFilter, setSubFilter] = useState("")
+  const [repoStatusFilter, setRepoStatusFilter] = useState("")
 
   const label = assetKinds[kind]
   const cols = fields[kind]
@@ -129,37 +160,98 @@ export function ResourceCatalogPanel({
     }
   }
 
-  const visible = useMemo(
-    () =>
-      rows?.filter((r) =>
-        [r.name, r.environment, r.cluster, r.instance, resourceAddress(r)]
-          .join(" ")
-          .toLowerCase()
-          .includes(query.trim().toLowerCase()),
-      ) ?? [],
-    [rows, query],
+  async function confirmBatchRemove() {
+    if (batchBusy || selectedIds.length === 0 || !rows) return
+    setBatchBusy(true)
+    setError("")
+    setNotice("")
+    const picked = rows.filter((r) => selectedIds.includes(r.id))
+    let ok = 0
+    const failedIds: string[] = []
+    const failures: string[] = []
+    for (const r of picked) {
+      try {
+        await assetPost("catalog", { ...r, op: "delete" })
+        ok++
+      } catch (e) {
+        failedIds.push(r.id)
+        failures.push(`${r.name}：${e instanceof Error ? e.message : "移除失败"}`)
+      }
+    }
+    setBatchBusy(false)
+    setBatchRemoveOpen(false)
+    setSelectedIds(failedIds)
+    if (failures.length > 0) {
+      setError(`批量移除部分失败（成功 ${ok}，失败 ${failures.length}）：${failures.join("；")}`)
+    } else {
+      setNotice(`已从目录移除 ${ok} 条${label}（未删除远端实际资源）。`)
+    }
+    refresh((x) => x + 1)
+  }
+
+  const envOptions = useMemo(
+    () => [...new Set((rows ?? []).map((r) => r.environment).filter(Boolean))].sort(),
+    [rows],
   )
+  const agentOptions = useMemo(
+    () => [...new Set((rows ?? []).map((r) => (r.cluster && r.instance ? `${r.cluster}/${r.instance}` : "")).filter(Boolean))].sort(),
+    [rows],
+  )
+  const subOptions = useMemo(() => {
+    const key = kind === "database" ? "engine" : kind === "repository" ? "provider" : ""
+    if (!key) return []
+    return [...new Set((rows ?? []).map((r) => r.details?.[key] || "").filter(Boolean))].sort()
+  }, [kind, rows])
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return (rows ?? []).filter((r) => {
+      if (envFilter && r.environment !== envFilter) return false
+      if (agentFilter === "__unassigned__") {
+        if (r.cluster) return false
+      } else if (agentFilter && `${r.cluster}/${r.instance}` !== agentFilter) {
+        return false
+      }
+      if (kind === "database" && subFilter && (r.details?.engine || "") !== subFilter) return false
+      if (kind === "repository" && subFilter && (r.details?.provider || "") !== subFilter) return false
+      if (kind === "repository" && repoStatusFilter) {
+        const st = typeof r.attributes?.repo_status === "string" ? r.attributes.repo_status : "active"
+        if (repoStatusFilter === "archived" && st !== "archived") return false
+        if (repoStatusFilter === "active" && st === "archived") return false
+      }
+      if (!q) return true
+      return [r.name, r.environment, r.cluster, r.instance, r.details?.default_branch, r.details?.credential_ref, resourceAddress(r)]
+        .join(" ")
+        .toLowerCase()
+        .includes(q)
+    })
+  }, [agentFilter, envFilter, kind, query, repoStatusFilter, rows, subFilter])
 
   const actionLabel =
     kind === "database"
-      ? "打开数据库操作"
+      ? "打开"
       : kind === "repository"
-        ? "AI 操作仓库"
-        : "打开镜像操作"
+        ? "AI 操作"
+        : "打开"
 
   const columns = useMemo<ColumnDef<CatalogRow, unknown>[]>(
     () => [
       {
         accessorKey: "name",
         header: ({ column }) => <DataTableColumnHeader column={column} title="名称 / 环境" />,
+        meta: { label: "名称 / 环境", cellClassName: "whitespace-nowrap" },
         cell: ({ row }) => {
           const r = row.original
           const repoStatus = typeof r.attributes?.repo_status === "string" ? r.attributes.repo_status : ""
           const visibility = typeof r.attributes?.visibility === "string" ? r.attributes.visibility : ""
           return (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="font-medium text-foreground">{r.name}</span>
+            <div className="flex items-center gap-1.5">
+              <DataTableEllipsis maxWidth="sm" title={r.name} className="font-medium text-foreground">
+                {r.name}
+              </DataTableEllipsis>
               {r.environment && <Badge variant="outline">{r.environment}</Badge>}
+              {kind === "database" && r.details?.engine && <Badge variant="outline">{r.details.engine}</Badge>}
+              {kind === "repository" && r.details?.provider && <Badge variant="outline">{r.details.provider}</Badge>}
               {kind === "repository" && repoStatus === "archived" && <Badge variant="warning">已归档</Badge>}
               {kind === "repository" && visibility && <Badge variant="outline">{visibility}</Badge>}
             </div>
@@ -170,12 +262,18 @@ export function ResourceCatalogPanel({
         id: "address",
         accessorFn: (r) => resourceAddress(r),
         header: ({ column }) => <DataTableColumnHeader column={column} title="连接位置" />,
-        cell: ({ row }) => <span className="break-all font-mono text-xs">{resourceAddress(row.original)}</span>,
+        meta: { label: "连接位置" },
+        cell: ({ row }) => (
+          <DataTableEllipsis maxWidth="md" mono title={resourceAddress(row.original)} className="text-xs">
+            {resourceAddress(row.original)}
+          </DataTableEllipsis>
+        ),
       },
       {
         id: "agent",
         accessorFn: (r) => (r.cluster ? `${r.cluster}/${r.instance}` : ""),
         header: ({ column }) => <DataTableColumnHeader column={column} title="归属 Agent" />,
+        meta: { label: "归属 Agent", cellClassName: "whitespace-nowrap" },
         cell: ({ row }) => {
           const r = row.original
           const target = targets.find(
@@ -189,57 +287,89 @@ export function ResourceCatalogPanel({
         },
       },
       {
+        id: "credential_ref",
+        accessorFn: (r) => r.details?.credential_ref || "",
+        header: "凭据引用",
+        enableSorting: false,
+        meta: { label: "凭据引用", defaultHidden: true, cellClassName: "font-mono text-xs text-muted-foreground whitespace-nowrap" },
+        cell: ({ row }) => row.original.details?.credential_ref || "—",
+      },
+      {
         id: "actions",
         header: () => <span className="block text-right">操作</span>,
         enableSorting: false,
+        meta: { align: "right", sticky: "right", hideable: false },
         cell: ({ row }) => {
           const r = row.original
           const target = targets.find(
             (t) => t.cluster === r.cluster && t.instance === r.instance && t.status !== "offline",
           )
+          const overflow: DataTableRowAction[] = []
+          if (kind !== "repository" && onAsk) {
+            overflow.push({
+              key: "ask",
+              label: "AI 排查",
+              disabled: !target || busy,
+              onClick: () => target && onAsk(r, target),
+            })
+          }
+          if (kind === "repository" && onBuildImage) {
+            overflow.push({
+              key: "build",
+              label: "构建镜像",
+              disabled: !target || busy,
+              onClick: () => target && onBuildImage(r, target),
+            })
+          }
+          if (kind === "repository" && onOpenCredentials) {
+            overflow.push({
+              key: "cred",
+              label: "Git 凭据",
+              disabled: !target || busy,
+              onClick: () => target && onOpenCredentials(r, target),
+            })
+          }
+          if (kind === "repository") {
+            overflow.push({
+              key: "reports",
+              label: "扫描报告",
+              onClick: () => setReports(r),
+            })
+          }
+          overflow.push({
+            key: "edit",
+            label: "编辑",
+            disabled: busy,
+            onClick: () => {
+              edit({ ...r, details: { ...r.details } })
+              setRemove(null)
+            },
+          })
+          overflow.push({
+            key: "delete",
+            label: "移除目录项",
+            destructive: true,
+            separatorBefore: true,
+            disabled: busy,
+            onClick: () => {
+              edit(null)
+              setRemove(r)
+            },
+          })
           return (
-            <div className="flex flex-wrap justify-end gap-1.5">
-              <Button size="sm" variant="primary" disabled={!target || busy} onClick={() => target && onOperate(r, target)}>
-                {actionLabel}
-              </Button>
-              {kind !== "repository" && onAsk && (
-                <Button size="sm" disabled={!target || busy} onClick={() => target && onAsk(r, target)}>
-                  AI 排查
-                </Button>
-              )}
-              {kind === "repository" && onBuildImage && (
-                <Button size="sm" disabled={!target || busy} onClick={() => target && onBuildImage(r, target)}>
-                  构建镜像
-                </Button>
-              )}
-              {kind === "repository" && onOpenCredentials && (
-                <Button size="sm" disabled={!target || busy} onClick={() => target && onOpenCredentials(r, target)}>
-                  Git 凭据
-                </Button>
-              )}
-              {kind === "repository" && <Button size="sm" variant="outline" onClick={() => setReports(r)}>扫描报告</Button>}
-              <Button
-                size="sm"
-                disabled={busy}
-                onClick={() => {
-                  edit({ ...r, details: { ...r.details } })
-                  setRemove(null)
-                }}
-              >
-                编辑
-              </Button>
-              <Button
-                size="sm"
-                variant="danger-outline"
-                disabled={busy}
-                onClick={() => {
-                  edit(null)
-                  setRemove(r)
-                }}
-              >
-                移除目录项
-              </Button>
-            </div>
+            <DataTableRowActions
+              primary={[
+                {
+                  key: "operate",
+                  label: actionLabel,
+                  variant: "primary",
+                  disabled: !target || busy,
+                  title: target ? undefined : "归属 Agent 当前离线或未绑定",
+                  onClick: () => target && onOperate(r, target),
+                },
+              ]}
+              items={overflow}
+            />
           )
         },
       },
@@ -296,6 +426,7 @@ export function ResourceCatalogPanel({
       )}
 
       {error && <StatusBanner tone="error">{error}</StatusBanner>}
+      {notice && <StatusBanner tone="success">{notice}</StatusBanner>}
       {reports && <RepositoryReports key={reports.id} session={session} row={reports} onClose={() => setReports(null)} />}
 
       {draft && (
@@ -418,10 +549,45 @@ export function ResourceCatalogPanel({
       )}
 
       <FilterBar>
+        {subOptions.length > 0 && (
+          <Select
+            scale="sm"
+            aria-label={kind === "database" ? "按引擎筛选" : "按托管平台筛选"}
+            value={subFilter}
+            onChange={(e) => setSubFilter(e.target.value)}
+          >
+            <option value="">{kind === "database" ? "全部引擎" : "全部平台"}</option>
+            {subOptions.map((opt) => (
+              <option key={opt} value={opt}>{opt}</option>
+            ))}
+          </Select>
+        )}
+        {envOptions.length > 0 && (
+          <Select scale="sm" aria-label="按环境筛选" value={envFilter} onChange={(e) => setEnvFilter(e.target.value)}>
+            <option value="">全部环境</option>
+            {envOptions.map((opt) => (
+              <option key={opt} value={opt}>{opt}</option>
+            ))}
+          </Select>
+        )}
+        <Select scale="sm" aria-label="按归属 Agent 筛选" value={agentFilter} onChange={(e) => setAgentFilter(e.target.value)}>
+          <option value="">全部归属 Agent</option>
+          <option value="__unassigned__">待接入</option>
+          {agentOptions.map((opt) => (
+            <option key={opt} value={opt}>{opt}</option>
+          ))}
+        </Select>
+        {kind === "repository" && (
+          <Select scale="sm" aria-label="按仓库状态筛选" value={repoStatusFilter} onChange={(e) => setRepoStatusFilter(e.target.value)}>
+            <option value="">全部状态</option>
+            <option value="active">正常</option>
+            <option value="archived">已归档</option>
+          </Select>
+        )}
         <Input
           type="search"
           scale="sm"
-          className="w-full sm:max-w-sm"
+          className="w-full sm:ml-auto sm:max-w-xs"
           aria-label="搜索资产"
           placeholder={
             kind === "database"
@@ -444,35 +610,93 @@ export function ResourceCatalogPanel({
       ) : rows && visible.length === 0 ? (
         <EmptyState
           role="status"
-          title={query ? "没有匹配的资源。" : `资源目录中暂无可见的${label}。`}
-          action={query ? <Button size="sm" onClick={() => setQuery("")}>清空筛选</Button> : undefined}
+          title={query || subFilter || envFilter || agentFilter || repoStatusFilter ? "没有匹配的资源。" : `资源目录中暂无可见的${label}。`}
+          action={
+            query || subFilter || envFilter || agentFilter || repoStatusFilter ? (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setQuery("")
+                  setSubFilter("")
+                  setEnvFilter("")
+                  setAgentFilter("")
+                  setRepoStatusFilter("")
+                }}
+              >
+                清空筛选
+              </Button>
+            ) : undefined
+          }
         />
       ) : rows ? (
-        <DataTable
-          density="compact"
-          stickyHeader
-          maxHeightClassName="max-h-[calc(100dvh-16rem)]"
-          columnToggle
-          columns={columns}
-          data={visible}
-          getRowId={(r) => r.id}
-          paginate={visible.length > 20}
-          initialPageSize={20}
-          toolbarMeta={
-            <span>
-              匹配 <strong className="font-mono text-foreground">{visible.length}</strong> / {rows.length} 条{label}
-            </span>
-          }
-          exportCsv={{
-            filename: `doops-catalog-${kind}.csv`,
-            columns: [
-              { header: "ID", value: (r) => r.id },
-              { header: "名称", value: (r) => r.name },
-              { header: "集群", value: (r) => r.cluster ?? "" },
-              { header: "实例", value: (r) => r.instance ?? "" },
-            ],
-          }}
-        />
+        <>
+          <DataTable
+            density="compact"
+            stickyHeader
+            maxHeightClassName="max-h-[calc(100dvh-16rem)]"
+            columnToggle
+            columns={columns}
+            data={visible}
+            getRowId={(r) => r.id}
+            selectedIds={selectedIds}
+            onSelectedIdsChange={setSelectedIds}
+            selectionUnit={kind === "repository" ? "个仓库" : kind === "database" ? "个数据库" : "项"}
+            batchBar={() => (
+              <Button
+                size="sm"
+                variant="danger-outline"
+                className="h-7 px-2 text-xs"
+                disabled={batchBusy || busy}
+                onClick={() => setBatchRemoveOpen(true)}
+              >
+                批量移除
+              </Button>
+            )}
+            paginate={visible.length > 20}
+            initialPageSize={20}
+            toolbarMeta={
+              <span>
+                匹配 <strong className="font-mono text-foreground">{visible.length}</strong> / {rows.length} 条{label}
+              </span>
+            }
+            exportCsv={{
+              filename: `doops-catalog-${kind}.csv`,
+              columns: [
+                { header: "ID", value: (r) => r.id },
+                { header: "名称", value: (r) => r.name },
+                { header: "环境", value: (r) => r.environment ?? "" },
+                { header: "连接位置", value: (r) => resourceAddress(r) },
+                ...(kind === "database"
+                  ? [{ header: "引擎", value: (r: CatalogRow) => r.details?.engine ?? "" }]
+                  : kind === "repository"
+                    ? [
+                        { header: "托管平台", value: (r: CatalogRow) => r.details?.provider ?? "" },
+                        { header: "默认分支", value: (r: CatalogRow) => r.details?.default_branch ?? "" },
+                        { header: "凭据引用名", value: (r: CatalogRow) => r.details?.credential_ref ?? "" },
+                      ]
+                    : []),
+                { header: "集群", value: (r) => r.cluster ?? "" },
+                { header: "实例", value: (r) => r.instance ?? "" },
+              ],
+            }}
+          />
+          <Dialog open={batchRemoveOpen} onOpenChange={(open) => { if (!open && !batchBusy) setBatchRemoveOpen(false) }}>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>确认批量移除{label}目录项？</DialogTitle>
+                <DialogDescription>
+                  将从 DoOps 资源目录移除所选 <strong>{selectedIds.length}</strong> 条登记，不会删除远端实际{label}或凭据。
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button size="sm" disabled={batchBusy} onClick={() => setBatchRemoveOpen(false)}>取消</Button>
+                <Button size="sm" variant="danger" disabled={batchBusy} onClick={() => void confirmBatchRemove()}>
+                  {batchBusy ? "正在移除…" : "确认批量移除"}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        </>
       ) : null}
     </>
   )

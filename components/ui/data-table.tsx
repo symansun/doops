@@ -17,7 +17,7 @@ import {
   type VisibilityState,
 } from "@tanstack/react-table"
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronLeft, ChevronRight, Download, MoreHorizontal, SlidersHorizontal } from "lucide-react"
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { cn } from "@/lib/cn"
 import { downloadCsv, type CsvColumn } from "@/lib/csv-export"
 import { Button, type ButtonVariant } from "./button"
@@ -435,6 +435,19 @@ export function DataTable<TData, TValue>({
 
   const selectionEnabled = Boolean(onSelectedIdsChange && getRowId)
   const selectedSet = useMemo(() => new Set(selectedIds ?? []), [selectedIds])
+  const latestSelectedRef = useRef<string[]>(selectedIds ?? [])
+
+  useEffect(() => {
+    latestSelectedRef.current = selectedIds ?? []
+  }, [selectedIds])
+
+  const commitSelectedIds = useCallback(
+    (next: string[]) => {
+      latestSelectedRef.current = next
+      onSelectedIdsChange?.(next)
+    },
+    [onSelectedIdsChange],
+  )
 
   const rowIdByData = useMemo(() => {
     if (!getRowId) return new Map<TData, string>()
@@ -470,13 +483,13 @@ export function DataTable<TData, TValue>({
             indeterminate={somePageChecked}
             onChange={(checked) => {
               if (!onSelectedIdsChange) return
-              const current = new Set(selectedIds ?? [])
+              const current = new Set(latestSelectedRef.current)
               if (checked) {
                 for (const id of pageIds) current.add(id)
               } else {
                 for (const id of pageIds) current.delete(id)
               }
-              onSelectedIdsChange([...current])
+              commitSelectedIds([...current])
             }}
           />
         )
@@ -492,8 +505,8 @@ export function DataTable<TData, TValue>({
               onChange={(e) => {
                 if (!onSelectedIdsChange) return
                 const checked = e.target.checked
-                const current = selectedIds ?? []
-                onSelectedIdsChange(
+                const current = latestSelectedRef.current
+                commitSelectedIds(
                   checked
                     ? current.includes(row.id)
                       ? current
@@ -507,7 +520,7 @@ export function DataTable<TData, TValue>({
       },
     }
     return [selectCol, ...columns]
-  }, [columns, hideSelectionColumn, isRowSelectable, onSelectedIdsChange, selectedIds, selectedSet, selectionEnabled])
+  }, [columns, commitSelectedIds, hideSelectionColumn, isRowSelectable, onSelectedIdsChange, selectedSet, selectionEnabled])
 
   const table = useReactTable({
     data,
@@ -584,8 +597,14 @@ export function DataTable<TData, TValue>({
   }
 
   const clearSelection = () => {
-    onSelectedIdsChange?.([])
+    commitSelectedIds([])
   }
+
+  const filteredIdSet = useMemo(() => new Set(selectableFilteredIds), [selectableFilteredIds])
+  const hiddenSelectedCount = useMemo(
+    () => (selectionEnabled ? activeSelectedIds.filter((id) => !filteredIdSet.has(id)).length : 0),
+    [activeSelectedIds, filteredIdSet, selectionEnabled],
+  )
 
   const tableEl = (
     <Table className={tableClassName} wrapperClassName={maxHeightClassName ? cn("max-h-full overflow-y-auto", maxHeightClassName) : undefined}>
@@ -755,6 +774,11 @@ export function DataTable<TData, TValue>({
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium text-foreground">
           已选 <strong className="font-mono">{activeSelectedIds.length}</strong> {selectionUnit}
+          {hiddenSelectedCount > 0 && (
+            <span className="ml-1.5 font-normal text-muted-foreground">
+              （含 <strong className="font-mono">{hiddenSelectedCount}</strong> 项在当前筛选外）
+            </span>
+          )}
         </span>
         {allPageSelected && !allFilteredSelected && selectableFilteredIds.length > activeSelectedIds.length && (
           <Button
@@ -762,7 +786,7 @@ export function DataTable<TData, TValue>({
             size="sm"
             variant="link"
             className="h-auto p-0 text-xs"
-            onClick={() => onSelectedIdsChange?.(selectableFilteredIds)}
+            onClick={() => commitSelectedIds(selectableFilteredIds)}
           >
             全选筛选结果全部 {selectableFilteredIds.length} {selectionUnit}
           </Button>

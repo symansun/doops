@@ -43,6 +43,7 @@ import {
   DataTableRowActions,
   Input,
   Modal,
+  Select,
   StatusBanner,
   Textarea,
   type DataTableRowAction,
@@ -182,6 +183,9 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
   const [deliveries, setDeliveries] = useState<AdminWebhookDelivery[]>([])
   const [deliveriesLoading, setDeliveriesLoading] = useState(false)
   const [deliveriesError, setDeliveriesError] = useState("")
+  const [selectedEndpointIds, setSelectedEndpointIds] = useState<string[]>([])
+  const [endpointStatusFilter, setEndpointStatusFilter] = useState<"all" | "enabled" | "disabled">("all")
+  const [deliveryStatusFilter, setDeliveryStatusFilter] = useState<"all" | "ok" | "failed">("all")
 
   const readonly = session.demo === true
   const isBusy = busyAction !== null
@@ -325,6 +329,41 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
       setBusyAction(null)
     }
   }, [busyAction, confirm, loadEndpoints, readonly, session])
+
+  const batchToggleEndpoints = useCallback(async (ids: string[], nextEnabled: boolean) => {
+    if (readonly || busyAction || ids.length === 0) return
+    setBusyAction("batch-toggle")
+    const map = new Map(endpoints.map((ep) => [ep.id, ep]))
+    const failedIds: string[] = []
+    for (const id of ids) {
+      const ep = map.get(id)
+      if (!ep || ep.enabled === nextEnabled) continue
+      try {
+        await updateWebhook(session, ep.id, { enabled: nextEnabled })
+      } catch {
+        failedIds.push(id)
+      }
+    }
+    setSelectedEndpointIds(failedIds)
+    setBusyAction(null)
+    await loadEndpoints()
+  }, [busyAction, endpoints, loadEndpoints, readonly, session])
+
+  const filteredEndpoints = useMemo(
+    () => endpoints.filter((ep) => (endpointStatusFilter === "all" ? true : endpointStatusFilter === "enabled" ? ep.enabled : !ep.enabled)),
+    [endpointStatusFilter, endpoints],
+  )
+
+  const filteredDeliveries = useMemo(
+    () =>
+      deliveries.filter((d) => {
+        if (deliveryStatusFilter === "all") return true
+        const st = (d.status || "").toLowerCase()
+        const isOk = st === "delivered" || st === "success" || st === "ok"
+        return deliveryStatusFilter === "ok" ? isOk : !isOk
+      }),
+    [deliveries, deliveryStatusFilter],
+  )
 
   const toggleEndpoint = useCallback(async (endpoint: AdminWebhookEndpoint) => {
     if (readonly || busyAction) return
@@ -488,8 +527,31 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
               <DataTable<AdminWebhookEndpoint, unknown>
                 bordered={false}
                 density="compact"
-                data={endpoints}
+                columnToggle
+                data={filteredEndpoints}
                 getRowId={(endpoint) => endpoint.id}
+                selectedIds={readonly ? undefined : selectedEndpointIds}
+                onSelectedIdsChange={readonly ? undefined : setSelectedEndpointIds}
+                selectionUnit="个端点"
+                toolbarMeta={
+                  <Select
+                    scale="sm"
+                    aria-label="按端点状态筛选"
+                    value={endpointStatusFilter}
+                    onChange={(e) => setEndpointStatusFilter(e.target.value as "all" | "enabled" | "disabled")}
+                    className="w-32"
+                  >
+                    <option value="all">全部状态</option>
+                    <option value="enabled">已启用</option>
+                    <option value="disabled">已停用</option>
+                  </Select>
+                }
+                batchBar={({ selectedIds: ids }) => (
+                  <>
+                    <Button size="sm" className="h-7 px-2 text-xs" disabled={isBusy} onClick={() => void batchToggleEndpoints(ids, true)}>批量启用</Button>
+                    <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={isBusy} onClick={() => void batchToggleEndpoints(ids, false)}>批量停用</Button>
+                  </>
+                )}
                 columns={[
                   {
                     id: "endpoint",
@@ -748,8 +810,31 @@ export function AdminWebhooksPanel({ session }: { session: Session }) {
             <DataTable<AdminWebhookDelivery, unknown>
               bordered={false}
               density="compact"
-              data={deliveries}
+              columnToggle
+              data={filteredDeliveries}
               getRowId={(delivery) => delivery.id}
+              toolbarMeta={
+                <Select
+                  scale="sm"
+                  aria-label="按投递状态筛选"
+                  value={deliveryStatusFilter}
+                  onChange={(e) => setDeliveryStatusFilter(e.target.value as "all" | "ok" | "failed")}
+                  className="w-32"
+                >
+                  <option value="all">全部状态</option>
+                  <option value="ok">成功</option>
+                  <option value="failed">失败 / 待重试</option>
+                </Select>
+              }
+              exportCsv={{
+                filename: "doops-webhook-deliveries.csv",
+                columns: [
+                  { header: "事件 ID", value: (d) => d.event_id },
+                  { header: "状态", value: (d) => deliveryStatusLabel(d.status) },
+                  { header: "尝试次数", value: (d) => d.attempt },
+                  { header: "HTTP 状态", value: (d) => d.response_status ?? "" },
+                ],
+              }}
               columns={[
                 {
                   id: "event_id",
