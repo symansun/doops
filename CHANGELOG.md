@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [Unreleased]
+
+### Fixed
+
+- **AI 助手误路由定位排查类问题与误报「没有访问该 Gateway 的权限」**：
+  - `lib/control-plane-ai.ts` 识别 `来自哪里 / 部署在哪 / 哪个节点 / 怎么 / 为什么 / 查一下 / 排查 / 定位` 等发现类问句，当未显式指定 URL 或强控制面资产名词时不再误拦截给控制面资产规划器，保留由节点 Agent 排查回答。
+  - `lib/server/gateway-errors.ts` 补齐 `terminal_ai_blocked_destination`、`terminal_ai_timeout`、`terminal_ai_upstream_failed`、`terminal_ai_rate_limited`、`control_plane_ai_rate_limited`、`sensitive_prompt_blocked` 等中文错误映射，避免内网模型域名被 Gateway SSRF 策略拦截（HTTP 403）时误显示为「没有访问该 Gateway 的权限」。
+
 ## [0.3.230] — 2026-12-20
 
 ### Added

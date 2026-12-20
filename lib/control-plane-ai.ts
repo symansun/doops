@@ -136,6 +136,8 @@ const CONTROL_PLANE_STRONG_NOUN_RE =
   /(资产台账|业务系统|机器资产|目录资产|定时巡检|巡检计划|告警规则|监控规则)/i
 const RUNTIME_WORKLOAD_NOUN_RE =
   /(\bpod\b|\bpods\b|\bdeployment\b|\bcontainer\b|\bdocker\b|\bhelm\b|容器|镜像缓存|磁盘|日志|缓存|进程|临时文件|\/tmp|\/var\/|nginx|systemd|k8s|kubectl)/i
+const DISCOVERY_QUESTION_RE =
+  /(来自哪里|来自哪|部署在哪|跑在哪|在哪台|哪个节点|哪个集群|哪个命名空间|哪台机器|是什么|怎么|为什么|查一下|排查|定位|来源)/i
 
 export function shouldRoutePromptToControlPlaneAI(raw: string): boolean {
   const text = raw.trim()
@@ -144,6 +146,7 @@ export function shouldRoutePromptToControlPlaneAI(raw: string): boolean {
   const hasUrl = extractFindingUrls(text).length > 0
   if (CONTROL_PLANE_STRONG_NOUN_RE.test(text)) return true
   if (CONTROL_PLANE_ASSET_NOUN_RE.test(text)) {
+    if (DISCOVERY_QUESTION_RE.test(text) && !hasUrl) return false
     if (hasUrl) return true
     if (!RUNTIME_WORKLOAD_NOUN_RE.test(text)) return true
   }
