@@ -841,6 +841,20 @@ export function FleetUpgradeCenter({
 
           <DataTable<FleetVersionMatrixItem, unknown>
             density="compact"
+            stickyHeader
+            maxHeightClassName="max-h-[calc(100dvh-20rem)]"
+            columnToggle
+            exportCsv={{
+              filename: "doops-fleet-versions.csv",
+              columns: [
+                { header: "目标", value: (a) => a.key },
+                { header: "集群", value: (a) => a.cluster },
+                { header: "实例", value: (a) => a.instance },
+                { header: "状态", value: (a) => a.status },
+                { header: "版本", value: (a) => a.release_version ?? "" },
+                { header: "Commit", value: (a) => a.release_commit ?? "" },
+              ],
+            }}
             data={filteredAgents}
             columns={matrixColumns}
             getRowId={(r) => r.key}

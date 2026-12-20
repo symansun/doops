@@ -15,6 +15,8 @@ import (
 type businessInventoryRequest struct {
 	Action           string               `json:"action"`
 	AssetID          string               `json:"asset_id,omitempty"`
+	AssetIDs         []string             `json:"asset_ids,omitempty"`
+	Active           *bool                `json:"active,omitempty"`
 	System           *businessSystemInput `json:"system"`
 	ExpectedRevision *int64               `json:"expected_revision"`
 }
@@ -47,8 +49,15 @@ func readBusinessRequest(w http.ResponseWriter, r *http.Request) (businessInvent
 		if req.System != nil || !safeMachineID(req.AssetID) || req.ExpectedRevision == nil || *req.ExpectedRevision < 1 {
 			return req, machineBadRequest("invalid_revision", "删除系统时须提供有效的 asset_id 与 expected_revision")
 		}
+	case "batch_set_active":
+		if req.System != nil || req.ExpectedRevision != nil || req.AssetID != "" || req.Active == nil {
+			return req, machineBadRequest("invalid_inventory_request", "批量启停系统须提供 asset_ids 与 active")
+		}
+		if _, err := normalizeBatchMachineIDs(req.AssetIDs, "batch_set_active"); err != nil {
+			return req, err
+		}
 	default:
-		return businessInventoryRequest{}, machineBadRequest("invalid_inventory_request", "请提交 create、update 或 delete 以及完整的系统信息")
+		return businessInventoryRequest{}, machineBadRequest("invalid_inventory_request", "请提交 create、update、delete 或 batch_set_active 以及完整的系统信息")
 	}
 	return req, nil
 }

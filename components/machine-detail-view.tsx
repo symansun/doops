@@ -228,6 +228,9 @@ export function MachineDetailView({
   onSelectMachine,
   onEdit,
   onDelete,
+  onToggleLifecycle,
+  lifecycleBusy,
+  lifecycleState,
   deleting,
   onBindCredential,
   onVerifySSH,
@@ -258,6 +261,9 @@ export function MachineDetailView({
   onSelectMachine: (id: string) => void
   onEdit?: () => void
   onDelete?: () => void
+  onToggleLifecycle?: () => void
+  lifecycleBusy?: boolean
+  lifecycleState?: "active" | "inactive" | "unknown"
   deleting?: boolean
   onBindCredential?: () => void
   onVerifySSH?: () => void
@@ -513,6 +519,15 @@ export function MachineDetailView({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               {onEdit && <DropdownMenuItem onSelect={onEdit}>编辑机器档案</DropdownMenuItem>}
+              {admin && onToggleLifecycle && (
+                <DropdownMenuItem disabled={lifecycleBusy} onSelect={onToggleLifecycle}>
+                  {lifecycleBusy
+                    ? "保存中…"
+                    : lifecycleState === "inactive"
+                      ? "恢复在用"
+                      : "标记下线（停用）"}
+                </DropdownMenuItem>
+              )}
               {admin && onBindCredential && (
                 <DropdownMenuItem onSelect={onBindCredential}>
                   {machine.ssh_credential ? "更换受管 SSH 凭据" : "绑定受管 SSH 凭据"}

@@ -950,7 +950,7 @@ func (s *MongoGatewayStore) PostBusinessInventory(ctx context.Context, auth Toke
 		return nil, errors.New("gateway_mongodb_store_uninitialized")
 	}
 	action := "request"
-	if req.Action == "create" || req.Action == "update" || req.Action == "delete" {
+	if req.Action == "create" || req.Action == "update" || req.Action == "delete" || req.Action == "batch_set_active" {
 		action = req.Action
 	}
 	event := AuditEvent{Action: GatewayAction("inventory:system:" + action), Session: "business-inventory-" + randomHex(10)}.withAuth(auth)
@@ -960,6 +960,8 @@ func (s *MongoGatewayStore) PostBusinessInventory(ctx context.Context, auth Toke
 	}
 	if safeMachineID(targetAssetID) {
 		event.CommandSummary = "asset_id=" + targetAssetID
+	} else if req.Action == "batch_set_active" && len(req.AssetIDs) > 0 && safeMachineID(req.AssetIDs[0]) {
+		event.CommandSummary = fmt.Sprintf("batch_count=%d first=%s", len(req.AssetIDs), req.AssetIDs[0])
 	}
 	auditFailure := machineInventoryProblem{503, "audit_unavailable", "审计暂不可用"}
 	auditID, err := s.StartAudit(event)
@@ -968,6 +970,7 @@ func (s *MongoGatewayStore) PostBusinessInventory(ctx context.Context, auth Toke
 	}
 
 	var revision int64
+	var batchResult map[string]any
 	err = s.WithTransaction(ctx, func(txCtx context.Context) error {
 		active, isAdmin, _, e := s.resolveMongoInventoryActor(txCtx, auth)
 		if e != nil {
@@ -980,6 +983,61 @@ func (s *MongoGatewayStore) PostBusinessInventory(ctx context.Context, auth Toke
 			return parseErr
 		}
 		assets := s.Collection("assets")
+		if req.Action == "batch_set_active" {
+			ids, normErr := normalizeBatchMachineIDs(req.AssetIDs, "batch_set_active")
+			if normErr != nil {
+				return normErr
+			}
+			now := time.Now().UTC().Format(time.RFC3339)
+			updatedIDs := make([]string, 0, len(ids))
+			unchanged := 0
+			missingIDs := []string{}
+			for _, id := range ids {
+				var existingDoc mongoBusinessSystemDoc
+				findErr := assets.FindOne(txCtx, bson.D{
+					{Key: "kind", Value: "inventory_business_system"},
+					{Key: "system.asset_id", Value: id},
+				}).Decode(&existingDoc)
+				if errors.Is(findErr, mongo.ErrNoDocuments) {
+					missingIDs = append(missingIDs, id)
+					continue
+				}
+				if findErr != nil {
+					return findErr
+				}
+				if existingDoc.System.Active == *req.Active {
+					unchanged++
+					continue
+				}
+				if _, updErr := assets.UpdateOne(txCtx, bson.D{
+					{Key: "kind", Value: "inventory_business_system"},
+					{Key: "system.asset_id", Value: id},
+				}, bson.D{
+					{Key: "$set", Value: bson.D{
+						{Key: "system.active", Value: *req.Active},
+						{Key: "updated_at", Value: now},
+					}},
+					{Key: "$inc", Value: bson.D{{Key: "system.revision", Value: 1}}},
+				}); updErr != nil {
+					return updErr
+				}
+				updatedIDs = append(updatedIDs, id)
+			}
+			if e := s.finishAuditInContext(txCtx, auditID, AuditFinish{
+				Status:         "success",
+				CommandSummary: fmt.Sprintf("active=%t updated=%d unchanged=%d missing=%d", *req.Active, len(updatedIDs), unchanged, len(missingIDs)),
+			}); e != nil {
+				return auditFailure
+			}
+			batchResult = map[string]any{
+				"active":      *req.Active,
+				"updated":     len(updatedIDs),
+				"unchanged":   unchanged,
+				"asset_ids":   updatedIDs,
+				"missing_ids": missingIDs,
+			}
+			return nil
+		}
 		if req.Action == "delete" {
 			var existingDoc mongoBusinessSystemDoc
 			findErr := assets.FindOne(txCtx, bson.D{
@@ -1116,6 +1174,9 @@ func (s *MongoGatewayStore) PostBusinessInventory(ctx context.Context, auth Toke
 			return nil, auditFailure
 		}
 		return nil, p
+	}
+	if req.Action == "batch_set_active" {
+		return batchResult, nil
 	}
 	if req.Action == "delete" {
 		return map[string]any{"asset_id": targetAssetID, "deleted": true}, nil

@@ -194,6 +194,9 @@ export function CredentialPanel({
   const effectiveIsAdmin = isAdmin ?? (session.isAdmin === true || (session.demo === true && session.isAdmin !== false))
   const [view, setView] = useState<"target" | "managed">(target ? initialView : "managed")
   const [typeFilter, setTypeFilter] = useState<CredentialType | "all">(initialTypeFilter)
+  const [stateFilter, setStateFilter] = useState<"all" | "active" | "pending" | "revoked">("all")
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [confirmBatchRevokeIds, setConfirmBatchRevokeIds] = useState<string[] | null>(null)
 
   useEffect(() => {
     setView((current) => {
@@ -437,15 +440,55 @@ export function CredentialPanel({
 
   const visibleRows = useMemo(() => {
     const byType = typeFilter === "all" ? rows : rows.filter((row) => row.type === typeFilter)
-    if (!searchQuery.trim()) return byType
-    return byType.filter((row) =>
+    const byState = byType.filter((row) => {
+      if (stateFilter === "all") return true
+      if (stateFilter === "revoked") return row.state !== "active"
+      if (stateFilter === "pending") {
+        if (row.state !== "active") return false
+        const ver = row.versions?.[0]
+        return !ver || ver.state === "staged"
+      }
+      return row.state === "active"
+    })
+    if (!searchQuery.trim()) return byState
+    return byState.filter((row) =>
       matchesCredentialQuery(
         row,
         searchQuery,
         machinesByCredential[row.id] ?? machinesByCredential[row.name] ?? [],
       ),
     )
-  }, [rows, typeFilter, searchQuery, machinesByCredential])
+  }, [rows, typeFilter, stateFilter, searchQuery, machinesByCredential])
+
+  async function batchRevoke(ids: string[]) {
+    if (mutationRef.current || !ids.length) return
+    mutationRef.current = true
+    setMutating(true)
+    setError("")
+    let ok = 0
+    const failed: string[] = []
+    try {
+      for (const id of ids) {
+        try {
+          await revokeCredential(session, id)
+          ok++
+        } catch (cause) {
+          failed.push(`${id}: ${cause instanceof Error ? cause.message : String(cause)}`)
+        }
+      }
+      setConfirmBatchRevokeIds(null)
+      setSelectedIds([])
+      await load()
+      if (failed.length) {
+        setError(`已吊销 ${ok} 条，失败 ${failed.length} 条：${failed.slice(0, 3).join("；")}`)
+      } else {
+        completed(`已批量吊销 ${ok} 条凭据`)
+      }
+    } finally {
+      mutationRef.current = false
+      setMutating(false)
+    }
+  }
 
   function completed(message: string) {
     setNotice(message)
@@ -651,12 +694,23 @@ export function CredentialPanel({
           })}
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Select
+            scale="sm"
+            aria-label="按状态筛选凭据"
+            value={stateFilter}
+            onChange={(event) => setStateFilter(event.target.value as "all" | "active" | "pending" | "revoked")}
+          >
+            <option value="all">全部状态</option>
+            <option value="active">已启用</option>
+            <option value="pending">待录入/待激活</option>
+            <option value="revoked">已吊销</option>
+          </Select>
           <Input
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
             placeholder="检索名称、备注、目标、机器名或 IP..."
             aria-label="检索凭据"
-            className="w-64"
+            className="w-60"
           />
           {searchQuery.trim() && (
             <>
@@ -708,9 +762,46 @@ export function CredentialPanel({
       <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
         <DataTable<CredentialResource, unknown>
           density="compact"
+          paginate
+          initialPageSize={20}
+          stickyHeader
+          maxHeightClassName="max-h-[calc(100dvh-16rem)]"
+          columnToggle
           headerClassName="bg-muted/30"
           data={loading && visibleRows.length === 0 ? [] : visibleRows}
           getRowId={(resource) => resource.id}
+          selectedIds={view === "managed" && !session.demo ? selectedIds : undefined}
+          onSelectedIdsChange={view === "managed" && !session.demo ? setSelectedIds : undefined}
+          isRowSelectable={(resource) => resource.state === "active"}
+          selectionUnit="条凭据"
+          toolbarMeta={
+            <span>
+              匹配 <strong className="font-mono text-foreground">{visibleRows.length}</strong> / {rows.length} 条凭据
+            </span>
+          }
+          exportCsv={{
+            filename: "doops-credentials-metadata.csv",
+            columns: [
+              { header: "名称", value: (r) => r.name },
+              { header: "类型", value: (r) => TYPE_LABELS[r.type] ?? r.type },
+              { header: "归属", value: (r) => r.scope },
+              { header: "状态", value: (r) => r.state },
+              { header: "绑定数", value: (r) => (r.bindings ?? []).filter((b) => b.state === "active").length },
+              { header: "备注", value: (r) => r.description ?? "" },
+            ],
+          }}
+          batchBar={({ selectedIds: ids }) => (
+            <Button
+              type="button"
+              size="sm"
+              variant="danger"
+              className="h-7 px-2 text-xs"
+              disabled={mutating}
+              onClick={() => setConfirmBatchRevokeIds(ids)}
+            >
+              批量吊销
+            </Button>
+          )}
           empty={
             loading ? (
               "正在加载凭据列表..."
@@ -1206,6 +1297,36 @@ export function CredentialPanel({
           }}
           onError={setError}
         />
+      )}
+      {confirmBatchRevokeIds && confirmBatchRevokeIds.length > 0 && (
+        <Modal
+          title={`批量吊销 ${confirmBatchRevokeIds.length} 条凭据？`}
+          description="吊销后所选凭据将进入终态，已绑定目标上的物化内容会被清理，无法恢复。"
+          size="md"
+          onClose={() => !mutating && setConfirmBatchRevokeIds(null)}
+          footer={
+            <div className="flex justify-end gap-2">
+              <Button type="button" disabled={mutating} onClick={() => setConfirmBatchRevokeIds(null)}>取消</Button>
+              <Button
+                type="button"
+                variant="danger"
+                disabled={mutating}
+                onClick={() => void batchRevoke(confirmBatchRevokeIds)}
+              >
+                {mutating ? "吊销中…" : "确认批量吊销"}
+              </Button>
+            </div>
+          }
+        >
+          <p className="text-xs text-muted-foreground">
+            涉及凭据：
+            {confirmBatchRevokeIds
+              .slice(0, 8)
+              .map((id) => rows.find((r) => r.id === id)?.name ?? id)
+              .join("、")}
+            {confirmBatchRevokeIds.length > 8 ? ` 等共 ${confirmBatchRevokeIds.length} 条` : ""}
+          </p>
+        </Modal>
       )}
       {action?.kind === "revoke" && (
         <Modal

@@ -13,7 +13,7 @@ import {
   Select,
   StatusBanner,
 } from "./ui"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { Session } from "@/lib/client"
 import { formatDateTime } from "@/lib/format"
 import {
@@ -196,6 +196,48 @@ export function ProxyRoutesPanel({ session }: { session: Session }) {
     }
   }
 
+  const [routeQuery, setRouteQuery] = useState("")
+  const [routeStatusFilter, setRouteStatusFilter] = useState<"all" | "enabled" | "disabled">("all")
+  const [selectedRouteIds, setSelectedRouteIds] = useState<string[]>([])
+  const [batchRouteBusy, setBatchRouteBusy] = useState(false)
+
+  const filteredRoutes = useMemo(() => {
+    const q = routeQuery.trim().toLowerCase()
+    return rows.filter((r) => {
+      if (routeStatusFilter === "enabled" && !r.enabled) return false
+      if (routeStatusFilter === "disabled" && r.enabled) return false
+      if (q && !`${r.host} ${r.cluster}/${r.instance} ${r.upstream} ${r.id}`.toLowerCase().includes(q)) return false
+      return true
+    })
+  }, [rows, routeQuery, routeStatusFilter])
+
+  async function batchToggleRoutes(ids: string[], enabled: boolean) {
+    if (batchRouteBusy || !ids.length) return
+    setBatchRouteBusy(true)
+    setError("")
+    setNotice("")
+    let ok = 0
+    const failed: string[] = []
+    try {
+      for (const id of ids) {
+        const target = rows.find((r) => r.id === id)
+        if (!target || target.enabled === enabled) continue
+        try {
+          await setProxyRoute(session, { ...proxyRouteForm(target), enabled })
+          ok++
+        } catch (e) {
+          failed.push(`${target.host}: ${(e as Error).message}`)
+        }
+      }
+      setSelectedRouteIds([])
+      await fetchRoutes()
+      if (failed.length) setError(`已处理 ${ok} 条路由，失败 ${failed.length} 条：${failed.slice(0, 3).join("；")}`)
+      else setNotice(`已批量${enabled ? "启用" : "停用"} ${ok} 条代理路由。`)
+    } finally {
+      setBatchRouteBusy(false)
+    }
+  }
+
   const listState = proxyRouteListState({ loading, loaded, failed, count: rows.length })
   const targetKey = form ? `${form.cluster}/${form.instance}` : ""
   const knownTarget = (instances || []).some((i) => `${i.cluster}/${i.instance}` === targetKey)
@@ -354,11 +396,61 @@ export function ProxyRoutesPanel({ session }: { session: Session }) {
             </Modal>
           )}
 
-          <div className="p-4">
+          <div className="space-y-3 p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                scale="sm"
+                aria-label="按路由状态筛选"
+                value={routeStatusFilter}
+                onChange={(e) => setRouteStatusFilter(e.target.value as "all" | "enabled" | "disabled")}
+                className="w-32 text-xs"
+              >
+                <option value="all">全部状态</option>
+                <option value="enabled">已启用</option>
+                <option value="disabled">已停用</option>
+              </Select>
+              <Input
+                type="search"
+                scale="sm"
+                aria-label="搜索代理路由"
+                placeholder="搜索域名、目标或上游"
+                value={routeQuery}
+                onChange={(e) => setRouteQuery(e.target.value)}
+                className="w-56"
+              />
+            </div>
             <DataTable<ProxyRoute, unknown>
               density="compact"
-              data={listState === "rows" ? rows : []}
+              paginate
+              initialPageSize={20}
+              stickyHeader
+              maxHeightClassName="max-h-[calc(100dvh-18rem)]"
+              columnToggle
+              data={listState === "rows" ? filteredRoutes : []}
               getRowId={(r) => r.id}
+              selectedIds={selectedRouteIds}
+              onSelectedIdsChange={setSelectedRouteIds}
+              selectionUnit="条路由"
+              exportCsv={{
+                filename: "doops-proxy-routes.csv",
+                columns: [
+                  { header: "域名", value: (r) => r.host },
+                  { header: "集群", value: (r) => r.cluster },
+                  { header: "实例", value: (r) => r.instance },
+                  { header: "上游", value: (r) => r.upstream },
+                  { header: "状态", value: (r) => (r.enabled ? "已启用" : "已停用") },
+                ],
+              }}
+              batchBar={({ selectedIds: ids }) => (
+                <>
+                  <Button size="sm" className="h-7 px-2 text-xs" disabled={batchRouteBusy} onClick={() => void batchToggleRoutes(ids, true)}>
+                    批量启用
+                  </Button>
+                  <Button size="sm" className="h-7 px-2 text-xs" disabled={batchRouteBusy} onClick={() => void batchToggleRoutes(ids, false)}>
+                    批量停用
+                  </Button>
+                </>
+              )}
               empty={
                 listState === "loading"
                   ? "加载中…"

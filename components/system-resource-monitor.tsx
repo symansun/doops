@@ -1122,9 +1122,31 @@ export function SystemResourceMonitor({
                 <DataTable
                   bordered={false}
                   density="compact"
+                  stickyHeader
+                  maxHeightClassName="max-h-[calc(100dvh-20rem)]"
+                  columnToggle
                   headerClassName="bg-muted/40"
                   data={pagedRows.items}
                   getRowId={(row) => row.rowKey}
+                  toolbarMeta={
+                    <span>
+                      当前筛选 <strong className="font-mono text-foreground">{filteredRows.length}</strong> 台机器
+                    </span>
+                  }
+                  exportCsv={{
+                    filename: "doops-machine-monitor.csv",
+                    rows: filteredRows,
+                    columns: [
+                      { header: "名称", value: (r) => r.name },
+                      { header: "IP", value: (r) => r.address },
+                      { header: "状态", value: (r) => r.lifecycle.label },
+                      { header: "连通性", value: (r) => r.connectivity.label },
+                      { header: "CPU%", value: (r) => (r.snapshot?.cpu_percent != null ? r.snapshot.cpu_percent.toFixed(1) : "") },
+                      { header: "内存%", value: (r) => (r.snapshot?.memory_percent != null ? r.snapshot.memory_percent.toFixed(1) : "") },
+                      { header: "磁盘%", value: (r) => (r.snapshot?.disk_percent != null ? r.snapshot.disk_percent.toFixed(1) : "") },
+                      { header: "目标", value: (r) => (r.cluster && r.instance ? `${r.cluster}/${r.instance}` : "") },
+                    ],
+                  }}
                   isRowExpanded={(row) => Boolean(row.snapshot && expandedKey === row.rowKey)}
                   renderSubRow={(row) =>
                     row.snapshot ? (

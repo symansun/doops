@@ -582,10 +582,40 @@ export function AuditPanel({
         {visibleEvents.length > 0 && (
           <DataTable<AuditEvent, unknown>
             density="compact"
+            stickyHeader
+            maxHeightClassName="max-h-[calc(100dvh-18rem)]"
+            columnToggle
             data={visibleEvents}
             getRowId={(e) => String(e.id)}
             onRowClick={(e) => setSelectedEvent(e)}
             rowClassName={(e) => (selectedEvent?.id === e.id ? "bg-primary/10" : undefined)}
+            toolbarMeta={
+              <span>
+                当前展示 <strong className="font-mono text-foreground">{visibleEvents.length}</strong> 条审计记录
+              </span>
+            }
+            exportCsv={{
+              filename: "doops-audit-events.csv",
+              columns: [
+                { header: "ID", value: (e) => e.id },
+                { header: "时间", value: (e) => e.started_at ?? "" },
+                { header: "状态", value: (e) => e.status },
+                { header: "动作", value: (e) => e.action },
+                { header: "用户", value: (e) => e.username ?? e.user_id ?? "" },
+                { header: "来源 IP", value: (e) => e.client_ip ?? "" },
+                { header: "目标", value: (e) => (e.cluster && e.instance ? `${e.cluster}/${e.instance}` : "") },
+                { header: "摘要", value: (e) => e.command_summary ?? "" },
+                { header: "错误", value: (e) => e.error ?? "" },
+                {
+                  header: "耗时ms",
+                  value: (e) => {
+                    const s = Date.parse(e.started_at || "")
+                    const end = Date.parse(e.ended_at || "")
+                    return Number.isFinite(s) && Number.isFinite(end) && end >= s ? end - s : ""
+                  },
+                },
+              ],
+            }}
             columns={
               [
                 {

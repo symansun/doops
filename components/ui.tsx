@@ -82,6 +82,8 @@ export {
   DataTableEllipsis,
   DataTableRowActions,
   type DataTableProps,
+  type DataTableBatchContext,
+  type DataTableExportCsvConfig,
   type DataTableColumnMeta,
   type DataTableDensity,
   type DataTableEllipsisWidth,

@@ -568,14 +568,14 @@ func (s *MongoGatewayStore) PostMachineInventory(ctx context.Context, auth Token
 	}
 	action := "request"
 	switch req.Action {
-	case "create", "update", "delete", "preview", "import", "bind_credential", "unbind_credential":
+	case "create", "update", "delete", "preview", "import", "bind_credential", "unbind_credential", "set_lifecycle", "set_tags":
 		action = req.Action
 	}
 	event := AuditEvent{Action: GatewayAction("inventory:machine:" + action), Session: "machine-inventory"}.withAuth(auth)
 	if req.Machine != nil && safeMachineID(req.Machine.AssetID) {
 		event.CommandSummary = "asset_id=" + req.Machine.AssetID
-	} else if req.Action == "delete" && len(req.AssetIDs) > 0 && safeMachineID(req.AssetIDs[0]) {
-		event.CommandSummary = fmt.Sprintf("delete_count=%d first=%s", len(req.AssetIDs), req.AssetIDs[0])
+	} else if (req.Action == "delete" || req.Action == "set_lifecycle" || req.Action == "set_tags") && len(req.AssetIDs) > 0 && safeMachineID(req.AssetIDs[0]) {
+		event.CommandSummary = fmt.Sprintf("%s_count=%d first=%s", req.Action, len(req.AssetIDs), req.AssetIDs[0])
 	}
 	auditID, err := s.StartAudit(event)
 	if err != nil {
@@ -641,6 +641,18 @@ func (s *MongoGatewayStore) PostMachineInventory(ctx context.Context, auth Token
 			}
 			finish.CommandSummary = fmt.Sprintf("deleted=%d asset_ids=%s", len(deleted), strings.Join(deleted, ","))
 			result = map[string]any{"deleted": len(deleted), "asset_ids": deleted}
+		case req.Action == "set_lifecycle":
+			res, fin, e := applyMongoMachineSetLifecycle(txCtx, s, req)
+			if e != nil {
+				return e
+			}
+			result, finish = res, fin
+		case req.Action == "set_tags":
+			res, fin, e := applyMongoMachineSetTags(txCtx, s, req)
+			if e != nil {
+				return e
+			}
+			result, finish = res, fin
 		case req.Action == "bind_credential":
 			res, fin, e := s.applyMongoMachineBindCredential(txCtx, auth, req)
 			if e != nil {
@@ -1585,4 +1597,199 @@ func backfillMongoMachineHardwareSpecs(ctx context.Context, s *MongoGatewayStore
 		}
 	}
 	return updated, nil
+}
+
+func stringSlicesEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func applyMachineLifecycleTags(existing []string, state string) ([]string, error) {
+	norm, err := normalizeMachineTags(existing)
+	if err != nil {
+		return nil, err
+	}
+	filtered := make([]string, 0, len(norm)+1)
+	hasActiveAlias := false
+	hasInactiveAlias := false
+	for _, t := range norm {
+		if state == "inactive" {
+			if t == "active" || t == "in-use" {
+				continue
+			}
+			if t == "inactive" || t == "retired" || t == "decommissioned" {
+				hasInactiveAlias = true
+			}
+			filtered = append(filtered, t)
+		} else {
+			if t == "inactive" || t == "retired" || t == "decommissioned" {
+				continue
+			}
+			if t == "active" || t == "in-use" {
+				hasActiveAlias = true
+			}
+			filtered = append(filtered, t)
+		}
+	}
+	if state == "inactive" && !hasInactiveAlias {
+		filtered = append(filtered, "inactive")
+	} else if state == "active" && !hasActiveAlias {
+		filtered = append(filtered, "active")
+	}
+	return normalizeMachineTags(filtered)
+}
+
+func applyMongoMachineSetLifecycle(txCtx context.Context, s *MongoGatewayStore, req machineInventoryRequest) (any, AuditFinish, error) {
+	ids, err := normalizeBatchMachineIDs(req.AssetIDs, "set_lifecycle")
+	if err != nil {
+		return nil, AuditFinish{}, err
+	}
+	assets := s.Collection("assets")
+	now := time.Now().UTC().Format(time.RFC3339)
+	updatedIDs := make([]string, 0, len(ids))
+	unchanged := 0
+	missingIDs := []string{}
+	for _, id := range ids {
+		var doc mongoInventoryMachineDoc
+		findErr := assets.FindOne(txCtx, bson.D{
+			{Key: "kind", Value: "inventory_machine"},
+			{Key: "machine.asset_id", Value: id},
+			{Key: "machine.active", Value: true},
+		}).Decode(&doc)
+		if errors.Is(findErr, mongo.ErrNoDocuments) {
+			missingIDs = append(missingIDs, id)
+			continue
+		}
+		if findErr != nil {
+			return nil, AuditFinish{}, findErr
+		}
+		before, normErr := normalizeMachineTags(doc.Machine.Tags)
+		if normErr != nil {
+			return nil, AuditFinish{}, normErr
+		}
+		after, tagErr := applyMachineLifecycleTags(before, req.LifecycleState)
+		if tagErr != nil {
+			return nil, AuditFinish{}, tagErr
+		}
+		if stringSlicesEqual(before, after) {
+			unchanged++
+			continue
+		}
+		if _, updErr := assets.UpdateOne(txCtx, bson.D{
+			{Key: "kind", Value: "inventory_machine"},
+			{Key: "machine.asset_id", Value: id},
+		}, bson.D{
+			{Key: "$set", Value: bson.D{
+				{Key: "machine.tags", Value: after},
+				{Key: "updated_at", Value: now},
+			}},
+			{Key: "$inc", Value: bson.D{{Key: "machine.revision", Value: 1}}},
+		}); updErr != nil {
+			return nil, AuditFinish{}, updErr
+		}
+		updatedIDs = append(updatedIDs, id)
+	}
+	finish := AuditFinish{
+		Status:         "success",
+		CommandSummary: fmt.Sprintf("state=%s updated=%d unchanged=%d missing=%d", req.LifecycleState, len(updatedIDs), unchanged, len(missingIDs)),
+	}
+	return map[string]any{
+		"lifecycle_state": req.LifecycleState,
+		"updated":         len(updatedIDs),
+		"unchanged":       unchanged,
+		"asset_ids":       updatedIDs,
+		"missing_ids":     missingIDs,
+	}, finish, nil
+}
+
+func applyMongoMachineSetTags(txCtx context.Context, s *MongoGatewayStore, req machineInventoryRequest) (any, AuditFinish, error) {
+	ids, err := normalizeBatchMachineIDs(req.AssetIDs, "set_tags")
+	if err != nil {
+		return nil, AuditFinish{}, err
+	}
+	addTags, err := normalizeMachineTags(req.AddTags)
+	if err != nil {
+		return nil, AuditFinish{}, err
+	}
+	removeTags, err := normalizeMachineTags(req.RemoveTags)
+	if err != nil {
+		return nil, AuditFinish{}, err
+	}
+	if len(addTags) == 0 && len(removeTags) == 0 {
+		return nil, AuditFinish{}, machineBadRequest("invalid_tags", "set_tags requires add_tags or remove_tags")
+	}
+	removeSet := make(map[string]struct{}, len(removeTags))
+	for _, t := range removeTags {
+		removeSet[t] = struct{}{}
+	}
+	assets := s.Collection("assets")
+	now := time.Now().UTC().Format(time.RFC3339)
+	updatedIDs := make([]string, 0, len(ids))
+	unchanged := 0
+	missingIDs := []string{}
+	for _, id := range ids {
+		var doc mongoInventoryMachineDoc
+		findErr := assets.FindOne(txCtx, bson.D{
+			{Key: "kind", Value: "inventory_machine"},
+			{Key: "machine.asset_id", Value: id},
+			{Key: "machine.active", Value: true},
+		}).Decode(&doc)
+		if errors.Is(findErr, mongo.ErrNoDocuments) {
+			missingIDs = append(missingIDs, id)
+			continue
+		}
+		if findErr != nil {
+			return nil, AuditFinish{}, findErr
+		}
+		before, normErr := normalizeMachineTags(doc.Machine.Tags)
+		if normErr != nil {
+			return nil, AuditFinish{}, normErr
+		}
+		merged := make([]string, 0, len(before)+len(addTags))
+		for _, t := range before {
+			if _, drop := removeSet[t]; drop {
+				continue
+			}
+			merged = append(merged, t)
+		}
+		merged = append(merged, addTags...)
+		after, tagErr := normalizeMachineTags(merged)
+		if tagErr != nil {
+			return nil, AuditFinish{}, tagErr
+		}
+		if stringSlicesEqual(before, after) {
+			unchanged++
+			continue
+		}
+		if _, updErr := assets.UpdateOne(txCtx, bson.D{
+			{Key: "kind", Value: "inventory_machine"},
+			{Key: "machine.asset_id", Value: id},
+		}, bson.D{
+			{Key: "$set", Value: bson.D{
+				{Key: "machine.tags", Value: after},
+				{Key: "updated_at", Value: now},
+			}},
+			{Key: "$inc", Value: bson.D{{Key: "machine.revision", Value: 1}}},
+		}); updErr != nil {
+			return nil, AuditFinish{}, updErr
+		}
+		updatedIDs = append(updatedIDs, id)
+	}
+	finish := AuditFinish{
+		Status:         "success",
+		CommandSummary: fmt.Sprintf("add=%d remove=%d updated=%d unchanged=%d missing=%d", len(addTags), len(removeTags), len(updatedIDs), unchanged, len(missingIDs)),
+	}
+	return map[string]any{
+		"updated":     len(updatedIDs),
+		"unchanged":   unchanged,
+		"asset_ids":   updatedIDs,
+		"missing_ids": missingIDs,
+	}, finish, nil
 }

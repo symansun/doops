@@ -12,9 +12,14 @@ import {
   DataTableColumnHeader,
   DataTableEllipsis,
   DataTableRowActions,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   EmptyState,
   FilterBar,
   Input,
+  Modal,
   PageHeader,
   SegmentedControl,
   Select,
@@ -23,6 +28,7 @@ import {
   type ColumnDef,
   type DataTableRowAction,
 } from "./ui"
+import { ChevronDown, Upload } from "lucide-react"
 import { formatMachineCreatedDate, resolveMachineCreatedAtPayload, toMachineDateInput } from "@/lib/machine-created-at"
 import {
   DEFAULT_MACHINE_PAGE_SIZE,
@@ -113,6 +119,7 @@ const lifecycleFilterOptions: readonly { value: MachineLifecycleFilter; label: s
   { value: "all", label: "全部" },
   { value: "active", label: "在用" },
   { value: "inactive", label: "已停用" },
+  { value: "unknown", label: "未标注" },
 ]
 const reachFilterOptions: readonly { value: MachineReachFilter; label: string }[] = [
   { value: "all", label: "全部连通性" },
@@ -120,6 +127,24 @@ const reachFilterOptions: readonly { value: MachineReachFilter; label: string }[
   { value: "unreachable", label: "不通/异常" },
   { value: "unprobed", label: "未探测" },
 ]
+const credFilterOptions = [
+  { value: "all", label: "全部凭据" },
+  { value: "bound", label: "已绑 SSH" },
+  { value: "unbound", label: "未绑 SSH" },
+] as const
+type MachineCredFilter = (typeof credFilterOptions)[number]["value"]
+
+function chunkIds(ids: string[], size = 100): string[][] {
+  const out: string[][] = []
+  for (let i = 0; i < ids.length; i += size) out.push(ids.slice(i, i + size))
+  return out
+}
+
+function shortTypeLabel(osLabel: string, kindLabel: string): string {
+  const os = osLabel === "Windows" ? "Win" : osLabel === "网络设备" ? "网络" : osLabel
+  const k = kindLabel === "虚拟机" ? "虚" : kindLabel === "物理机" ? "物" : kindLabel
+  return os === "网络" ? "网络" : `${os}·${k}`
+}
 const osFilterOptions: readonly { value: MachineOSFilter; label: string }[] = [
   { value: "all", label: "全部系统" },
   { value: "linux", label: "Linux" },
@@ -176,6 +201,8 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
   const [lifecycleFilter, setLifecycleFilter] = useState<MachineLifecycleFilter>("all")
   const [osFilter, setOsFilter] = useState<MachineOSFilter>("all")
   const [reachFilter, setReachFilter] = useState<MachineReachFilter>("all")
+  const [credFilter, setCredFilter] = useState<MachineCredFilter>("all")
+  const [targetFilter, setTargetFilter] = useState<string>("all")
   const [coreOnly, setCoreOnly] = useState(false)
   const [inspectingId, setInspectingId] = useState<string | null>(null)
   const [selectedTags, setSelectedTags] = useState<string[]>(initialPage?.tags ?? [])
@@ -189,6 +216,12 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
   const [credNotice, setCredNotice] = useState("")
   const [credError, setCredError] = useState("")
   const [verifyingSSH, setVerifyingSSH] = useState(false)
+  const [batchBusy, setBatchBusy] = useState(false)
+  const [lifecycleBusyId, setLifecycleBusyId] = useState<string | null>(null)
+  const [tagModalIds, setTagModalIds] = useState<string[] | null>(null)
+  const [tagAddInput, setTagAddInput] = useState("")
+  const [tagRemoveInput, setTagRemoveInput] = useState("")
+  const [confirmDeleteIds, setConfirmDeleteIds] = useState<string[] | null>(null)
   const [verifyResults, setVerifyResults] = useState<MachineSSHVerifyResult[] | null>(null)
   const [page, setPage] = useState<number>(initialPage?.page ?? 1)
   const [pageSize, setPageSize] = useState<number>(initialPage?.pageSize ?? DEFAULT_MACHINE_PAGE_SIZE)
@@ -235,10 +268,18 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
   }
   const back = () => setScreen({ page: "list" })
   const availableTags = [...new Set([...(machines ?? []).flatMap(m => m.tags ?? []), ...selectedTags])].sort()
+  const availableTargets = useMemo(() => {
+    const keys = new Set<string>()
+    for (const m of machines ?? []) {
+      if (m.cluster && m.instance) keys.add(`${m.cluster}/${m.instance}`)
+    }
+    return [...keys].sort()
+  }, [machines])
   const term = query.trim().toLowerCase()
   const fleetStats = useMemo(() => {
     let activeCount = 0
     let inactiveCount = 0
+    let unknownCount = 0
     let reachableCount = 0
     let unreachableCount = 0
     let unprobedCount = 0
@@ -246,12 +287,13 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
       const life = classifyMachineLifecycle(m.tags)
       if (life.bucket === "active") activeCount++
       else if (life.bucket === "inactive") inactiveCount++
+      else unknownCount++
       const conn = classifyMachineConnectivity(m, snapshotByAssetId.get(m.asset_id)?.snapshot)
       if (conn.bucket === "reachable") reachableCount++
       else if (conn.bucket === "unreachable") unreachableCount++
       else unprobedCount++
     }
-    return { activeCount, inactiveCount, reachableCount, unreachableCount, unprobedCount }
+    return { activeCount, inactiveCount, unknownCount, reachableCount, unreachableCount, unprobedCount }
   }, [machines, snapshotByAssetId])
 
   const filtered = screen.page === "list" ? (machines?.filter((m) => {
@@ -261,6 +303,12 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
     const assetType = classifyMachineAssetType(m)
     if (osFilter !== "all" && assetType.osBucket !== osFilter) return false
     if (coreOnly && !assetType.isCore) return false
+    const hasCred = Boolean(m.ssh_credential?.credential_id || m.login_accounts?.length)
+    if (credFilter === "bound" && !hasCred) return false
+    if (credFilter === "unbound" && hasCred) return false
+    const targetRef = m.cluster && m.instance ? `${m.cluster}/${m.instance}` : ""
+    if (targetFilter === "__unbound__" && targetRef) return false
+    if (targetFilter !== "all" && targetFilter !== "__unbound__" && targetRef !== targetFilter) return false
     if (reachFilter !== "all") {
       const conn = classifyMachineConnectivity(m, snapshotByAssetId.get(m.asset_id)?.snapshot)
       if (conn.bucket !== reachFilter) return false
@@ -322,26 +370,10 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
     }
   }
 
-  const selectedSet = new Set(selectedIds)
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
   const selectedMachines = (machines ?? []).filter((m) => selectedSet.has(m.asset_id))
-  const pageSelectableIds = paged.items.map((m) => m.asset_id)
-  const allPageSelected = pageSelectableIds.length > 0 && pageSelectableIds.every((id) => selectedSet.has(id))
-
-  function toggleRowSelection(assetId: string, checked: boolean) {
-    setSelectedIds((cur) => (checked ? (cur.includes(assetId) ? cur : [...cur, assetId]) : cur.filter((id) => id !== assetId)))
-  }
-
-  function togglePageSelection(checked: boolean) {
-    setSelectedIds((cur) => {
-      if (checked) {
-        const next = new Set(cur)
-        for (const id of pageSelectableIds) next.add(id)
-        return [...next]
-      }
-      const drop = new Set(pageSelectableIds)
-      return cur.filter((id) => !drop.has(id))
-    })
-  }
+  const allFilteredIds = useMemo(() => filtered.map((m) => m.asset_id), [filtered])
+  const anyBusy = verifyingSSH || batchBusy
 
   async function runVerifySSH(ids: string[]) {
     if (!ids.length || verifyingSSH) return
@@ -350,12 +382,22 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
     setCredNotice("")
     setVerifyResults(null)
     try {
-      const res = await assetPost<{ total: number; ok: number; failed: number; results: MachineSSHVerifyResult[] }>("machines", {
-        action: "verify_ssh",
-        asset_ids: ids,
-      })
-      setVerifyResults(res.results ?? [])
-      setCredNotice(`SSH 连通性验证完成：共 ${res.total} 台，通过 ${res.ok} 台，失败 ${res.failed} 台。`)
+      let total = 0
+      let ok = 0
+      let failed = 0
+      const merged: MachineSSHVerifyResult[] = []
+      for (const batch of chunkIds(ids)) {
+        const res = await assetPost<{ total: number; ok: number; failed: number; results: MachineSSHVerifyResult[] }>("machines", {
+          action: "verify_ssh",
+          asset_ids: batch,
+        })
+        total += res.total ?? batch.length
+        ok += res.ok ?? 0
+        failed += res.failed ?? 0
+        merged.push(...(res.results ?? []))
+      }
+      setVerifyResults(merged)
+      setCredNotice(`SSH 连通性验证完成：共 ${total} 台，通过 ${ok} 台，失败 ${failed} 台。`)
     } catch (cause) {
       setCredError(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -363,8 +405,76 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
     }
   }
 
+  async function runSetLifecycle(ids: string[], state: "active" | "inactive", singleId?: string) {
+    if (!ids.length || batchBusy) return
+    setBatchBusy(true)
+    if (singleId) setLifecycleBusyId(singleId)
+    setCredError("")
+    setCredNotice("")
+    try {
+      let updated = 0
+      let unchanged = 0
+      for (const batch of chunkIds(ids)) {
+        const res = await assetPost<{ updated: number; unchanged: number }>("machines", {
+          action: "set_lifecycle",
+          asset_ids: batch,
+          lifecycle_state: state,
+        })
+        updated += res.updated ?? 0
+        unchanged += res.unchanged ?? 0
+      }
+      setCredNotice(
+        `已${state === "inactive" ? "标记下线（已停用）" : "恢复在用"} ${updated} 台机器${unchanged > 0 ? `（${unchanged} 台原已是目标状态）` : ""}。`,
+      )
+      if (!singleId) setSelectedIds((cur) => cur.filter((id) => !ids.includes(id)))
+      refresh()
+    } catch (cause) {
+      setCredError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setBatchBusy(false)
+      setLifecycleBusyId(null)
+    }
+  }
+
+  async function runSetTags(ids: string[], addRaw: string, removeRaw: string) {
+    const parse = (raw: string) => raw.split(/[,，、\s]+/u).map((s) => s.trim()).filter(Boolean)
+    const addTags = parse(addRaw)
+    const removeTags = parse(removeRaw)
+    if (!addTags.length && !removeTags.length) {
+      setCredError("请至少填写要添加或要移除的标签。")
+      return
+    }
+    if (!ids.length || batchBusy) return
+    setBatchBusy(true)
+    setCredError("")
+    setCredNotice("")
+    try {
+      let updated = 0
+      let unchanged = 0
+      for (const batch of chunkIds(ids)) {
+        const res = await assetPost<{ updated: number; unchanged: number }>("machines", {
+          action: "set_tags",
+          asset_ids: batch,
+          ...(addTags.length ? { add_tags: addTags } : {}),
+          ...(removeTags.length ? { remove_tags: removeTags } : {}),
+        })
+        updated += res.updated ?? 0
+        unchanged += res.unchanged ?? 0
+      }
+      setTagModalIds(null)
+      setTagAddInput("")
+      setTagRemoveInput("")
+      setSelectedIds((cur) => cur.filter((id) => !ids.includes(id)))
+      setCredNotice(`已更新 ${updated} 台机器标签${unchanged > 0 ? `（${unchanged} 台无变化）` : ""}。`)
+      refresh()
+    } catch (cause) {
+      setCredError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setBatchBusy(false)
+    }
+  }
+
   const [deleting, setDeleting] = useState(false)
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
 
   async function runDeleteMachines(ids: string[]) {
     if (!ids.length || deleting) return
@@ -372,14 +482,18 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
     setCredError("")
     setCredNotice("")
     try {
-      const res = await assetPost<{ deleted: number; asset_ids?: string[] }>("machines", {
-        action: "delete",
-        asset_ids: ids,
-      })
-      setConfirmDeleteId(null)
+      let deleted = 0
+      for (const batch of chunkIds(ids)) {
+        const res = await assetPost<{ deleted: number; asset_ids?: string[] }>("machines", {
+          action: "delete",
+          asset_ids: batch,
+        })
+        deleted += res.deleted ?? 0
+      }
+      setConfirmDeleteIds(null)
       setSelectedIds((cur) => cur.filter((id) => !ids.includes(id)))
-      setCredNotice(`已删除 ${res.deleted} 台机器资产。`)
-      back()
+      setCredNotice(`已删除 ${deleted} 台机器资产。`)
+      if (screen.page === "detail") back()
       refresh()
     } catch (cause) {
       setCredError(cause instanceof Error ? cause.message : String(cause))
@@ -389,19 +503,26 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
   }
 
   async function runUnbindCredential(ids: string[]) {
-    if (!ids.length || verifyingSSH) return
+    if (!ids.length || anyBusy) return
+    setBatchBusy(true)
     setCredError("")
     setCredNotice("")
     try {
-      const res = await assetPost<{ unbound: number }>("machines", {
-        action: "unbind_credential",
-        asset_ids: ids,
-      })
-      setCredNotice(`已解除 ${res.unbound} 台机器的受管 SSH 凭据绑定。`)
+      let unbound = 0
+      for (const batch of chunkIds(ids)) {
+        const res = await assetPost<{ unbound: number }>("machines", {
+          action: "unbind_credential",
+          asset_ids: batch,
+        })
+        unbound += res.unbound ?? 0
+      }
+      setCredNotice(`已解除 ${unbound} 台机器的受管 SSH 凭据绑定。`)
       setSelectedIds((cur) => cur.filter((id) => !ids.includes(id)))
       refresh()
     } catch (cause) {
       setCredError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setBatchBusy(false)
     }
   }
 
@@ -417,15 +538,26 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
       <PageHeader
         title="机器资产"
         badge={machines ? <Badge variant="outline" className="font-mono">{machines.length}</Badge> : undefined}
-        description="平台长期登记的主机资产，维护归属、环境和标签。"
+        description="主机资产登记、连通探测与生命周期管理。"
         actions={
           <>
             {admin && screen.page === "create" && <Button size="sm" onClick={() => setScreen({ page: "text" })}>文本导入</Button>}
             {screen.page === "list" && <>
               <Button size="sm" onClick={refresh} disabled={Boolean(inspectingId) || (!machines && !readError)}>刷新</Button>
               {admin && <>
-                <Button size="sm" disabled={!machines} onClick={() => setScreen({ page: "text" })}>文本导入</Button>
-                <Button size="sm" disabled={!machines} onClick={() => setScreen({ page: "csv" })}>CSV 导入</Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="sm" disabled={!machines} className="gap-1">
+                      <Upload className="size-3.5" aria-hidden="true" />
+                      <span>导入</span>
+                      <ChevronDown className="size-3 opacity-70" aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => setScreen({ page: "csv" })}>CSV 导入</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => setScreen({ page: "text" })}>文本粘贴导入</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
                 <Button size="sm" variant="primary" disabled={!machines} onClick={() => setScreen({ page: "create" })}>手工新增</Button>
               </>}
             </>}
@@ -439,8 +571,8 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
       )}
       {admin && (screen.page === "csv" || screen.page === "text") && <MachineCsvImport key={screen.page} textMode={screen.page === "text"} machines={machines ?? []} onClose={back} onReadback={refresh} />}
       {machines && screen.page === "list" && <>
-        <FilterBar className="justify-between">
-          <div className="flex flex-wrap items-center gap-2">
+        <FilterBar className="justify-between gap-1.5 p-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <SegmentedControl ariaLabel="在用状态" value={lifecycleFilter} options={lifecycleFilterOptions} onChange={(next) => { setLifecycleFilter(next); setPage(1) }} />
             <SegmentedControl ariaLabel="连通性筛选" value={reachFilter} options={reachFilterOptions} onChange={(next) => { setReachFilter(next); setPage(1) }} />
             <Select scale="sm" aria-label="系统类型" value={osFilter} onChange={(e) => { setOsFilter(e.target.value as MachineOSFilter); setPage(1) }}>
@@ -449,38 +581,43 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
             <Select scale="sm" aria-label="机器形态" value={kind} onChange={(e) => { setKind(e.target.value as Machine["kind"] | "all"); setPage(1) }}>
               {kindSelectOptions.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
             </Select>
-            <label className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Select scale="sm" aria-label="SSH 凭据" value={credFilter} onChange={(e) => { setCredFilter(e.target.value as MachineCredFilter); setPage(1) }}>
+              {credFilterOptions.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+            </Select>
+            {availableTargets.length > 0 && (
+              <Select scale="sm" aria-label="关联 Agent" value={targetFilter} onChange={(e) => { setTargetFilter(e.target.value); setPage(1) }}>
+                <option value="all">全部目标</option>
+                <option value="__unbound__">未绑定目标</option>
+                {availableTargets.map((key) => <option key={key} value={key}>{key}</option>)}
+              </Select>
+            )}
+            <label className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               <Checkbox checked={coreOnly} onChange={(e) => { setCoreOnly(e.target.checked); setPage(1) }} />
-              <span>仅重点资产</span>
+              <span>仅重点</span>
             </label>
           </div>
-          <Input type="search" scale="sm" className="w-full sm:w-64" aria-label="搜索机器" placeholder="搜索名称、IP、系统、编号或标签" value={query} onChange={(e) => { setQuery(e.target.value); setPage(1) }} />
+          <Input type="search" scale="sm" className="w-full sm:w-56" aria-label="搜索机器" placeholder="搜索名称、IP、编号或标签" value={query} onChange={(e) => { setQuery(e.target.value); setPage(1) }} />
         </FilterBar>
         {availableTags.length > 0 && (
-          <details open={selectedTags.length > 0} className="rounded-lg border bg-background/40 px-3 py-2 text-xs">
-            <summary className="cursor-pointer select-none font-medium text-muted-foreground">
+          <details open={selectedTags.length > 0} className="text-xs text-muted-foreground">
+            <summary className="cursor-pointer select-none px-1 py-0.5 font-medium hover:text-foreground">
               按业务/区域标签筛选{selectedTags.length > 0 ? `（已选 ${selectedTags.length} 项）` : ""}
             </summary>
-            <div className="mt-2 space-y-2">
+            <div className="mt-1.5 space-y-1.5 border-b border-border/60 pb-2">
               {Object.entries(groupedTags).map(([group, groupItems]) => (
-                <div key={group} className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="font-mono text-xs text-muted-foreground">{group}：</span>
+                <div key={group} className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-mono text-muted-foreground">{group}：</span>
                   {groupItems.map(tag => {
                     const eq = tag.indexOf("=")
                     const display = eq > 0 ? tag.slice(eq + 1) : tag
-                    return <label key={tag} className="inline-flex items-center gap-1.5 text-sm"><Checkbox checked={selectedTags.includes(tag)} onChange={e => { setSelectedTags(current => e.target.checked ? [...current, tag] : current.filter(t => t !== tag)); setPage(1) }} /><span className="font-mono text-xs">{display}</span></label>
+                    return <label key={tag} className="inline-flex items-center gap-1 text-foreground"><Checkbox checked={selectedTags.includes(tag)} onChange={e => { setSelectedTags(current => e.target.checked ? [...current, tag] : current.filter(t => t !== tag)); setPage(1) }} /><span className="font-mono text-xs">{display}</span></label>
                   })}
                 </div>
               ))}
-              {selectedTags.length > 0 && <Button size="sm" onClick={() => { setSelectedTags([]); setPage(1) }}>清除标签</Button>}
+              {selectedTags.length > 0 && <Button size="sm" variant="ghost" onClick={() => { setSelectedTags([]); setPage(1) }}>清除标签</Button>}
             </div>
           </details>
         )}
-        <p className="text-xs text-muted-foreground">
-          共 {machines.length} 台（在用 {fleetStats.activeCount} · 已停用 {fleetStats.inactiveCount}）· 已连通 {fleetStats.reachableCount} 台 · 不通/异常 {fleetStats.unreachableCount} 台 · 未探测 {fleetStats.unprobedCount} 台
-          {filtered.length !== machines.length ? ` · 当前筛选 ${filtered.length} 台` : ""}
-          {paged.totalPages > 1 ? `（第 ${paged.page}/${paged.totalPages} 页）` : ""}。
-        </p>
         {credError && <StatusBanner tone="error">{credError}</StatusBanner>}
         {credNotice && (
           <StatusBanner tone="info" className="flex flex-wrap items-center justify-between gap-2">
@@ -562,115 +699,134 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
             />
           </Card>
         )}
-        {admin && selectedMachines.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/40 p-3 text-xs">
-            <span className="font-medium">已选 {selectedMachines.length} 台机器</span>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" variant="primary" disabled={verifyingSSH} onClick={() => setBindModalMachines(selectedMachines)}>
-                批量绑定受管 SSH 凭据
-              </Button>
-              <Button size="sm" variant="primary" disabled={verifyingSSH} onClick={() => setSshInspectModalMachines(selectedMachines)}>
-                批量 SSH 巡检
-              </Button>
-              <Button size="sm" disabled={verifyingSSH} onClick={() => void runVerifySSH(selectedMachines.map((m) => m.asset_id))}>
-                {verifyingSSH ? "验证中…" : "批量验证 SSH 连通"}
-              </Button>
-              <Button size="sm" variant="ghost" disabled={verifyingSSH} onClick={() => void runUnbindCredential(selectedMachines.map((m) => m.asset_id))}>
-                批量解绑凭据
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setSelectedIds([])}>清空选择</Button>
-            </div>
-          </div>
-        )}
         {filtered.length ? <>
           <DataTable<Machine, unknown>
             density="compact"
+            stickyHeader
+            maxHeightClassName="max-h-[calc(100dvh-16rem)]"
+            columnToggle
             headerClassName="bg-muted/40"
             data={paged.items}
             getRowId={(m) => m.asset_id}
+            selectedIds={admin ? selectedIds : undefined}
+            onSelectedIdsChange={admin ? setSelectedIds : undefined}
+            allFilteredIds={admin ? allFilteredIds : undefined}
+            selectionUnit="台机器"
+            toolbarMeta={
+              <span>
+                在用 <strong className="font-mono text-foreground">{fleetStats.activeCount}</strong> · 停用{" "}
+                <strong className="font-mono text-foreground">{fleetStats.inactiveCount}</strong>
+                {fleetStats.unknownCount > 0 && (
+                  <> · 未标注 <strong className="font-mono text-warning">{fleetStats.unknownCount}</strong></>
+                )}{" "}
+                · 连通 <strong className="font-mono text-success">{fleetStats.reachableCount}</strong> · 异常{" "}
+                <strong className="font-mono text-destructive">{fleetStats.unreachableCount}</strong>
+                {filtered.length !== machines.length ? ` · 筛选命中 ${filtered.length} 台` : ""}
+              </span>
+            }
+            exportCsv={{
+              filename: "doops-machines.csv",
+              rows: selectedMachines.length > 0 ? selectedMachines : filtered,
+              columns: [
+                { header: "资产编号", value: (m) => m.asset_id },
+                { header: "名称", value: (m) => m.name },
+                { header: "IP / 地址", value: (m) => m.address },
+                { header: "系统类型", value: (m) => classifyMachineAssetType(m).osLabel },
+                { header: "形态", value: (m) => kindLabel[m.kind] },
+                { header: "在用状态", value: (m) => classifyMachineLifecycle(m.tags).label },
+                { header: "连通性", value: (m) => classifyMachineConnectivity(m, snapshotByAssetId.get(m.asset_id)?.snapshot).label },
+                { header: "CPU%", value: (m) => { const v = snapshotByAssetId.get(m.asset_id)?.snapshot?.cpu_percent; return v != null ? v.toFixed(1) : "" } },
+                { header: "内存%", value: (m) => { const v = snapshotByAssetId.get(m.asset_id)?.snapshot?.memory_percent; return v != null ? v.toFixed(1) : "" } },
+                { header: "存储%", value: (m) => { const v = snapshotByAssetId.get(m.asset_id)?.snapshot?.disk_percent; return v != null ? v.toFixed(1) : "" } },
+                { header: "SSH 凭据", value: (m) => m.ssh_credential?.credential_name || "" },
+                { header: "关联 Agent", value: (m) => (m.cluster && m.instance ? `${m.cluster}/${m.instance}` : "") },
+                { header: "标签", value: (m) => (m.tags ?? []).join(" ") },
+                { header: "录入时间", value: (m) => formatMachineCreatedDate(m.created_at) },
+              ],
+            }}
+            batchBar={({ selectedIds: ids }) => (
+              <>
+                <Button size="sm" variant="primary" className="h-7 px-2 text-xs" disabled={anyBusy} onClick={() => setBindModalMachines(selectedMachines)}>
+                  绑定 SSH
+                </Button>
+                <Button size="sm" variant="primary" className="h-7 px-2 text-xs" disabled={anyBusy} onClick={() => setSshInspectModalMachines(selectedMachines)}>
+                  SSH 巡检
+                </Button>
+                <Button size="sm" className="h-7 px-2 text-xs" disabled={anyBusy} onClick={() => void runVerifySSH(ids)}>
+                  {verifyingSSH ? "验证中…" : "验证连通"}
+                </Button>
+                <Button size="sm" className="h-7 px-2 text-xs" disabled={anyBusy} onClick={() => void runSetLifecycle(ids, "inactive")}>
+                  标记下线
+                </Button>
+                <Button size="sm" className="h-7 px-2 text-xs" disabled={anyBusy} onClick={() => void runSetLifecycle(ids, "active")}>
+                  恢复在用
+                </Button>
+                <Button size="sm" className="h-7 px-2 text-xs" disabled={anyBusy} onClick={() => { setTagAddInput(""); setTagRemoveInput(""); setTagModalIds(ids) }}>
+                  打标签
+                </Button>
+                <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={anyBusy} onClick={() => void runUnbindCredential(ids)}>
+                  解绑凭据
+                </Button>
+                <Button size="sm" variant="danger" className="h-7 px-2 text-xs" disabled={anyBusy || deleting} onClick={() => setConfirmDeleteIds(ids)}>
+                  删除
+                </Button>
+              </>
+            )}
             columns={
               [
-                ...(admin
-                  ? [
-                      {
-                        id: "select",
-                        enableSorting: false,
-                        header: () => (
-                          <Checkbox
-                            aria-label="全选当前页机器"
-                            checked={allPageSelected}
-                            onChange={(e) => togglePageSelection(e.target.checked)}
-                          />
-                        ),
-                        meta: { headerClassName: "w-10", cellClassName: "w-10" },
-                        cell: ({ row }) => (
-                          <Checkbox
-                            aria-label={`选择 ${row.original.name}`}
-                            checked={selectedSet.has(row.original.asset_id)}
-                            onChange={(e) => toggleRowSelection(row.original.asset_id, e.target.checked)}
-                          />
-                        ),
-                      } satisfies ColumnDef<Machine, unknown>,
-                    ]
-                  : []),
                 {
                   id: "name",
                   accessorKey: "name",
                   header: ({ column }) => <DataTableColumnHeader column={column} title="机器 / IP" />,
-                  meta: { headerClassName: "max-w-44", cellClassName: "max-w-44" },
+                  meta: { label: "机器 / IP", hideable: false, cellClassName: "max-w-72" },
                   cell: ({ row }) => {
                     const m = row.original
                     const assetType = classifyMachineAssetType(m)
                     const displayTags = filterDisplayMachineTags(m.tags)
+                    const tip = `${m.name}\nIP：${m.address || "未登记"}\n编号：${m.asset_id}\n录入时间：${formatMachineCreatedDate(m.created_at)}${displayTags.length ? `\n标签：${displayTags.join(", ")}` : ""}`
                     return (
-                      <>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => detail(m.asset_id)}
-                            className="break-all text-left font-medium text-primary hover:underline"
-                          >
-                            {m.name}
-                          </button>
-                          {assetType.isCore && <Badge variant="warning">重点</Badge>}
-                        </div>
-                        <span
-                          className="block break-all font-mono text-xs text-foreground"
-                          title={`录入时间：${formatMachineCreatedDate(m.created_at)}`}
+                      <div className="flex min-w-0 items-center gap-1.5" title={tip}>
+                        <button
+                          type="button"
+                          onClick={() => detail(m.asset_id)}
+                          className="truncate text-left font-medium text-primary hover:underline"
                         >
-                          {m.address || "未登记 IP"}
+                          {m.name}
+                        </button>
+                        {assetType.isCore && <Badge variant="warning" className="shrink-0">重点</Badge>}
+                        <span className="hidden shrink-0 font-mono text-muted-foreground xl:inline">
+                          {m.address || "—"}
                         </span>
-                        {displayTags.length > 0 && (
-                          <div className="mt-1 flex flex-wrap gap-1">
-                            {displayTags.slice(0, 3).map((tag) => (
-                              <Badge key={tag} variant="outline">{tag}</Badge>
-                            ))}
-                          </div>
-                        )}
-                      </>
+                      </div>
                     )
                   },
                 },
                 {
+                  id: "address",
+                  accessorKey: "address",
+                  header: ({ column }) => <DataTableColumnHeader column={column} title="IP" />,
+                  meta: { label: "IP 地址", defaultHidden: true, cellClassName: "whitespace-nowrap font-mono text-xs" },
+                  cell: ({ row }) => row.original.address || "—",
+                },
+                {
                   id: "asset_type",
-                  header: "资产类型",
+                  header: "类型",
                   enableSorting: false,
-                  meta: { cellClassName: "whitespace-nowrap" },
+                  meta: { label: "系统 / 形态", cellClassName: "whitespace-nowrap" },
                   cell: ({ row }) => {
                     const assetType = classifyMachineAssetType(row.original)
                     return (
-                      <>
-                        <Badge variant={assetType.osBucket === "linux" ? "outline" : "warning"}>{assetType.osLabel}</Badge>
-                        <span className="mt-0.5 block text-xs text-muted-foreground">{assetType.kindLabel}</span>
-                      </>
+                      <Badge variant={assetType.osBucket === "linux" ? "outline" : "warning"} title={`${assetType.osLabel} · ${assetType.kindLabel}`}>
+                        {shortTypeLabel(assetType.osLabel, assetType.kindLabel)}
+                      </Badge>
                     )
                   },
                 },
                 {
                   id: "lifecycle",
-                  header: "在用状态",
+                  header: "状态",
                   enableSorting: false,
-                  meta: { cellClassName: "whitespace-nowrap" },
+                  meta: { label: "在用状态", cellClassName: "whitespace-nowrap" },
                   cell: ({ row }) => {
                     const lifecycle = classifyMachineLifecycle(row.original.tags)
                     return <Badge variant={lifecycle.variant}>{lifecycle.label}</Badge>
@@ -680,47 +836,32 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
                   id: "connectivity",
                   header: "连通性",
                   enableSorting: false,
-                  meta: { cellClassName: "whitespace-nowrap" },
+                  meta: { label: "连通性", cellClassName: "whitespace-nowrap" },
                   cell: ({ row }) => {
                     const m = row.original
                     const unified = snapshotByAssetId.get(m.asset_id)
                     const snap = unified?.snapshot ?? null
                     const connectivity = classifyMachineConnectivity(m, snap)
                     const collectedTitle = snap?.collected_at_ms
-                      ? `最近探测：${new Date(snap.collected_at_ms).toLocaleString("zh-CN", { hour12: false })}${typeof snap.details?.detail === "string" && snap.details.detail ? `\n${snap.details.detail}` : ""}`
+                      ? `${connectivity.subLabel ? `${connectivity.subLabel}\n` : ""}最近探测：${new Date(snap.collected_at_ms).toLocaleString("zh-CN", { hour12: false })}${typeof snap.details?.detail === "string" && snap.details.detail ? `\n${snap.details.detail}` : ""}`
                       : unified?.unsampledReason || "尚未执行连通性探测或 SSH 巡检"
-                    return (
-                      <>
-                        <Badge variant={connectivity.variant} title={collectedTitle}>{connectivity.label}</Badge>
-                        {connectivity.subLabel && (
-                          <DataTableEllipsis
-                            maxWidth="xs"
-                            mono
-                            title={collectedTitle}
-                            className="mt-0.5 text-xs text-muted-foreground"
-                          >
-                            {connectivity.subLabel}
-                          </DataTableEllipsis>
-                        )}
-                      </>
-                    )
+                    return <Badge variant={connectivity.variant} title={collectedTitle}>{connectivity.label}</Badge>
                   },
                 },
                 {
                   id: "cpu",
                   accessorFn: (m) => snapshotByAssetId.get(m.asset_id)?.snapshot?.cpu_percent ?? -1,
                   header: ({ column }) => <DataTableColumnHeader column={column} title="CPU" />,
-                  meta: { cellClassName: "whitespace-nowrap font-mono text-xs" },
+                  meta: { label: "CPU", align: "right", cellClassName: "whitespace-nowrap font-mono text-xs" },
                   cell: ({ row }) => {
                     const m = row.original
                     const snap = snapshotByAssetId.get(m.asset_id)?.snapshot ?? null
                     const cpuPct = snap?.cpu_percent ?? null
                     const cpuSub = snap?.cpu_total_cores != null ? `${snap.cpu_total_cores} 核` : m.cpu_count != null ? `${m.cpu_count} 核` : ""
                     return (
-                      <>
-                        <span className={metricToneClass(cpuPct)}>{cpuPct != null ? `${cpuPct.toFixed(1)}%` : "—"}</span>
-                        {cpuSub && <span className="block text-muted-foreground">{cpuSub}</span>}
-                      </>
+                      <span className={metricToneClass(cpuPct)} title={cpuSub || undefined}>
+                        {cpuPct != null ? `${cpuPct.toFixed(1)}%` : cpuSub || "—"}
+                      </span>
                     )
                   },
                 },
@@ -728,17 +869,16 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
                   id: "memory",
                   accessorFn: (m) => snapshotByAssetId.get(m.asset_id)?.snapshot?.memory_percent ?? -1,
                   header: ({ column }) => <DataTableColumnHeader column={column} title="内存" />,
-                  meta: { cellClassName: "whitespace-nowrap font-mono text-xs" },
+                  meta: { label: "内存", align: "right", cellClassName: "whitespace-nowrap font-mono text-xs" },
                   cell: ({ row }) => {
                     const m = row.original
                     const snap = snapshotByAssetId.get(m.asset_id)?.snapshot ?? null
                     const memPct = snap?.memory_percent ?? null
                     const memSub = formatGiBUsage(snap?.memory_used_bytes, snap?.memory_total_bytes) || (m.memory_gib != null ? `${m.memory_gib}G` : "")
                     return (
-                      <>
-                        <span className={metricToneClass(memPct)}>{memPct != null ? `${memPct.toFixed(1)}%` : "—"}</span>
-                        {memSub && <span className="block text-muted-foreground">{memSub}</span>}
-                      </>
+                      <span className={metricToneClass(memPct)} title={memSub || undefined}>
+                        {memPct != null ? `${memPct.toFixed(1)}%` : memSub || "—"}
+                      </span>
                     )
                   },
                 },
@@ -746,57 +886,86 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
                   id: "disk",
                   accessorFn: (m) => snapshotByAssetId.get(m.asset_id)?.snapshot?.disk_percent ?? -1,
                   header: ({ column }) => <DataTableColumnHeader column={column} title="存储" />,
-                  meta: { cellClassName: "whitespace-nowrap font-mono text-xs" },
+                  meta: { label: "存储", align: "right", cellClassName: "whitespace-nowrap font-mono text-xs" },
                   cell: ({ row }) => {
                     const m = row.original
                     const snap = snapshotByAssetId.get(m.asset_id)?.snapshot ?? null
                     const diskPct = snap?.disk_percent ?? null
                     const diskSub = formatGiBUsage(snap?.disk_used_bytes, snap?.disk_total_bytes) || (m.disk_gib != null ? `${m.disk_gib}G` : "")
                     return (
-                      <>
-                        <span className={metricToneClass(diskPct)}>{diskPct != null ? `${diskPct.toFixed(1)}%` : "—"}</span>
-                        {diskSub && <span className="block text-muted-foreground">{diskSub}</span>}
-                      </>
+                      <span className={metricToneClass(diskPct)} title={diskSub || undefined}>
+                        {diskPct != null ? `${diskPct.toFixed(1)}%` : diskSub || "—"}
+                      </span>
                     )
                   },
                 },
                 {
-                  id: "procs",
-                  header: "进程 / 开放端口",
+                  id: "tags",
+                  header: "标签",
                   enableSorting: false,
-                  meta: { cellClassName: "max-w-36 text-xs" },
+                  meta: { label: "标签", defaultHidden: true, cellClassName: "max-w-44 text-xs" },
+                  cell: ({ row }) => {
+                    const displayTags = filterDisplayMachineTags(row.original.tags)
+                    return displayTags.length ? (
+                      <DataTableEllipsis maxWidth="sm" mono title={displayTags.join(", ")}>
+                        {displayTags.join(" ")}
+                      </DataTableEllipsis>
+                    ) : <span className="text-muted-foreground">—</span>
+                  },
+                },
+                {
+                  id: "procs",
+                  header: "进程 / 端口",
+                  enableSorting: false,
+                  meta: { label: "进程 / 开放端口", defaultHidden: true, cellClassName: "max-w-40 text-xs" },
                   cell: ({ row }) => {
                     const m = row.original
                     const snap = snapshotByAssetId.get(m.asset_id)?.snapshot ?? null
                     const connectivity = classifyMachineConnectivity(m, snap)
                     const topProcs = extractTopProcesses(snap, 3)
                     if (topProcs.length > 0) {
-                      return (
-                        <div className="flex flex-wrap gap-1">
-                          {topProcs.map((proc) => <Badge key={proc} variant="outline" className="font-mono">{proc}</Badge>)}
-                        </div>
-                      )
+                      return <DataTableEllipsis maxWidth="sm" mono>{topProcs.join(" ")}</DataTableEllipsis>
                     }
                     if (connectivity.openPorts.length > 0) {
-                      return (
-                        <div className="flex flex-wrap gap-1">
-                          {connectivity.openPorts.slice(0, 5).map((port) => <Badge key={port} variant="outline" className="font-mono">:{port}</Badge>)}
-                        </div>
-                      )
+                      return <DataTableEllipsis maxWidth="sm" mono>{connectivity.openPorts.slice(0, 6).map((p) => `:${p}`).join(" ")}</DataTableEllipsis>
                     }
                     return <span className="text-muted-foreground">—</span>
                   },
                 },
                 {
+                  id: "ssh_cred",
+                  header: "SSH 凭据",
+                  enableSorting: false,
+                  meta: { label: "SSH 凭据", defaultHidden: true, cellClassName: "whitespace-nowrap font-mono text-xs" },
+                  cell: ({ row }) => row.original.ssh_credential?.credential_name || <span className="text-muted-foreground">未绑定</span>,
+                },
+                {
+                  id: "target",
+                  header: "关联 Agent",
+                  enableSorting: false,
+                  meta: { label: "关联 Agent", defaultHidden: true, cellClassName: "whitespace-nowrap font-mono text-xs" },
+                  cell: ({ row }) => row.original.cluster && row.original.instance
+                    ? `${row.original.cluster}/${row.original.instance}`
+                    : <span className="text-muted-foreground">—</span>,
+                },
+                {
+                  id: "created_at",
+                  accessorKey: "created_at",
+                  header: ({ column }) => <DataTableColumnHeader column={column} title="录入时间" />,
+                  meta: { label: "录入时间", defaultHidden: true, cellClassName: "whitespace-nowrap font-mono text-xs text-muted-foreground" },
+                  cell: ({ row }) => formatMachineCreatedDate(row.original.created_at),
+                },
+                {
                   id: "actions",
                   header: "操作",
                   enableSorting: false,
-                  meta: { align: "right", sticky: "right" },
+                  meta: { label: "操作", hideable: false, align: "right", sticky: "right" },
                   cell: ({ row }) => {
                     const m = row.original
                     const relayTarget = online.get(bindingKey(m))
                     const sshGate = canShowMachineSSHActions(m)
                     const canProbe = Boolean(relayTarget && m.address?.trim())
+                    const life = classifyMachineLifecycle(m.tags)
                     const primaryActions: DataTableRowAction[] = [
                       {
                         key: "inspect",
@@ -811,14 +980,22 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
                               : "立即发起 TCP 端口连通性探活",
                         onClick: () => void inspectSingleMachine(m),
                       },
+                    ]
+                    const overflowActions: DataTableRowAction[] = [
                       {
                         key: "detail",
-                        label: "详情",
-                        variant: "ghost",
+                        label: "查看详情",
                         onClick: () => detail(m.asset_id),
                       },
                     ]
-                    const overflowActions: DataTableRowAction[] = []
+                    if (admin) {
+                      overflowActions.push({
+                        key: "lifecycle",
+                        label: lifecycleBusyId === m.asset_id ? "保存中…" : life.bucket === "inactive" ? "恢复在用" : "标记下线",
+                        disabled: batchBusy,
+                        onClick: () => void runSetLifecycle([m.asset_id], life.bucket === "inactive" ? "active" : "inactive", m.asset_id),
+                      })
+                    }
                     if (onAskMachine) {
                       overflowActions.push({
                         key: "ask",
@@ -841,6 +1018,20 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
                         label: "文件浏览",
                         disabled: !relayTarget,
                         onClick: () => setSftpBrowserMachine(m),
+                      })
+                    }
+                    if (admin) {
+                      overflowActions.push({
+                        key: "bind",
+                        label: m.ssh_credential ? "更换 SSH 凭据" : "绑定 SSH 凭据",
+                        onClick: () => setBindModalMachines([m]),
+                      })
+                      overflowActions.push({
+                        key: "delete",
+                        label: "删除机器",
+                        destructive: true,
+                        separatorBefore: true,
+                        onClick: () => setConfirmDeleteIds([m.asset_id]),
                       })
                     }
                     return <DataTableRowActions primary={primaryActions} items={overflowActions} />
@@ -897,7 +1088,7 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
           role="status"
           title={machines.length ? "没有匹配的机器" : admin ? "尚未登记机器" : "当前账号没有可查看的机器"}
           description={machines.length ? "请调整筛选条件或清空关键词后重试。" : admin ? "可手工新增、粘贴文本或从 CSV 导入。" : undefined}
-          action={machines.length > 0 ? <Button size="sm" onClick={() => { setQuery(""); setKind("all"); setLifecycleFilter("all"); setOsFilter("all"); setReachFilter("all"); setCoreOnly(false); setSelectedTags([]); setPage(1) }}>清除筛选</Button> : undefined}
+          action={machines.length > 0 ? <Button size="sm" onClick={() => { setQuery(""); setKind("all"); setLifecycleFilter("all"); setOsFilter("all"); setReachFilter("all"); setCredFilter("all"); setTargetFilter("all"); setCoreOnly(false); setSelectedTags([]); setPage(1) }}>清除筛选</Button> : undefined}
         />}
       </>}
       {machines && "id" in screen && !selected && <div role="status" className="space-y-2 text-sm"><p>这台机器已不在当前可见资产中。</p><Button size="sm" onClick={back}>返回资产列表</Button></div>}
@@ -925,7 +1116,17 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
           onBack={back}
           onSelectMachine={detail}
           onEdit={(admin || Boolean(selected.cluster && selected.instance)) ? () => setScreen({ page: "edit", id: selected.asset_id }) : undefined}
-          onDelete={admin ? () => void runDeleteMachines([selected.asset_id]) : undefined}
+          onToggleLifecycle={
+            admin
+              ? () => {
+                  const life = classifyMachineLifecycle(selected.tags)
+                  void runSetLifecycle([selected.asset_id], life.bucket === "inactive" ? "active" : "inactive", selected.asset_id)
+                }
+              : undefined
+          }
+          lifecycleBusy={lifecycleBusyId === selected.asset_id}
+          lifecycleState={classifyMachineLifecycle(selected.tags).bucket}
+          onDelete={admin ? () => setConfirmDeleteIds([selected.asset_id]) : undefined}
           deleting={deleting}
           onBindCredential={admin ? () => setBindModalMachines([selected]) : undefined}
           onVerifySSH={admin ? () => void runVerifySSH([selected.asset_id]) : undefined}
@@ -987,6 +1188,72 @@ function Inventory({ session, targets, directory, initialPage, renderTargetActio
         machine={sftpBrowserMachine}
         onClose={() => setSftpBrowserMachine(null)}
       />
+      {admin && (
+        <Modal
+          open={Boolean(tagModalIds && tagModalIds.length > 0)}
+          onClose={() => !batchBusy && setTagModalIds(null)}
+          title={`批量编辑标签（${tagModalIds?.length ?? 0} 台机器）`}
+          description="空格或逗号分隔，支持标签或 key=value；单台机器最多 20 个标签。"
+          footer={
+            <>
+              <Button size="sm" disabled={batchBusy} onClick={() => setTagModalIds(null)}>取消</Button>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={batchBusy}
+                onClick={() => tagModalIds && void runSetTags(tagModalIds, tagAddInput, tagRemoveInput)}
+              >
+                {batchBusy ? "保存中…" : "应用标签变更"}
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-3 text-xs">
+            <label className="grid gap-1.5">
+              <span className="font-medium text-muted-foreground">添加标签</span>
+              <Input
+                placeholder="例如：sys=finance zone=dc-center"
+                value={tagAddInput}
+                onChange={(e) => setTagAddInput(e.target.value)}
+              />
+            </label>
+            <label className="grid gap-1.5">
+              <span className="font-medium text-muted-foreground">移除标签</span>
+              <Input
+                placeholder="例如：tier=temp old-tag"
+                value={tagRemoveInput}
+                onChange={(e) => setTagRemoveInput(e.target.value)}
+              />
+            </label>
+          </div>
+        </Modal>
+      )}
+      {admin && (
+        <Modal
+          open={Boolean(confirmDeleteIds && confirmDeleteIds.length > 0)}
+          onClose={() => !deleting && setConfirmDeleteIds(null)}
+          title={`确认删除 ${confirmDeleteIds?.length ?? 0} 台机器？`}
+          description="删除后将移除机器台账记录及关联的 SSH 凭据绑定，不影响目标服务器本身。"
+          footer={
+            <>
+              <Button size="sm" disabled={deleting} onClick={() => setConfirmDeleteIds(null)}>取消</Button>
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={deleting}
+                onClick={() => confirmDeleteIds && void runDeleteMachines(confirmDeleteIds)}
+              >
+                {deleting ? "删除中…" : "确认删除"}
+              </Button>
+            </>
+          }
+        >
+          <p className="text-xs text-muted-foreground">
+            涉及编号：{(confirmDeleteIds ?? []).slice(0, 8).join("、")}
+            {(confirmDeleteIds?.length ?? 0) > 8 ? ` 等共 ${confirmDeleteIds?.length} 台` : ""}
+          </p>
+        </Modal>
+      )}
     </section>
   )
 }

@@ -271,6 +271,8 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
   const [confirmDelete, setConfirmDelete] = useState<BusinessSystem | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [togglingId, setTogglingId] = useState<string | null>(null)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [batchBusy, setBatchBusy] = useState(false)
   const [webRunDetail, setWebRunDetail] = useState<MonitorRunDetailData | null>(null)
 
   const { data: overview, refresh: refreshOverview } = useMonitorOverview(session, { range: "24h" })
@@ -447,6 +449,33 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
       setTogglingId(null)
+    }
+  }
+
+  async function handleBatchSetActive(ids: string[], nextActive: boolean) {
+    if (!admin || !ids.length || batchBusy) return
+    setBatchBusy(true)
+    setError("")
+    setNotice("")
+    try {
+      let updated = 0
+      let unchanged = 0
+      for (let i = 0; i < ids.length; i += 100) {
+        const res = await assetPost<{ updated: number; unchanged: number }>("systems", {
+          action: "batch_set_active",
+          asset_ids: ids.slice(i, i + 100),
+          active: nextActive,
+        })
+        updated += res.updated ?? 0
+        unchanged += res.unchanged ?? 0
+      }
+      setSelectedIds((cur) => cur.filter((id) => !ids.includes(id)))
+      setNotice(`已批量将 ${updated} 个业务系统设为${nextActive ? "在用" : "已停用"}${unchanged > 0 ? `（${unchanged} 个无变化）` : ""}。`)
+      refresh()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setBatchBusy(false)
     }
   }
 
@@ -911,8 +940,43 @@ function Ledger({ session, targets, onOpenDeployment, onOpenWebsite }: Props) {
           {filtered.length ? (
             <DataTable<BusinessSystem, unknown>
               density="compact"
+              paginate
+              initialPageSize={20}
+              stickyHeader
+              maxHeightClassName="max-h-[calc(100dvh-18rem)]"
+              columnToggle
               data={filtered}
               getRowId={(s) => s.asset_id}
+              selectedIds={admin ? selectedIds : undefined}
+              onSelectedIdsChange={admin ? setSelectedIds : undefined}
+              selectionUnit="个系统"
+              toolbarMeta={
+                <span>
+                  匹配 <strong className="font-mono text-foreground">{filtered.length}</strong> / {(systems ?? []).length} 个系统
+                </span>
+              }
+              exportCsv={{
+                filename: "doops-business-systems.csv",
+                columns: [
+                  { header: "编号", value: (s) => s.asset_id },
+                  { header: "名称", value: (s) => s.name },
+                  { header: "在用状态", value: (s) => (isSystemInactive(s) ? "已停用" : "在用") },
+                  { header: "主入口", value: (s) => { const p = (s.websites ?? [])[0]; return p ? formatBusinessWebsiteUrl(p) : "" } },
+                  { header: "归属部门", value: (s) => formatOwnerLabel(s.owner) },
+                  { header: "暴露面", value: (s) => { const p = (s.websites ?? [])[0]; return p ? (isPublicWebsiteEnv(p.environment) ? "外网可见" : "仅内网") : "" } },
+                  { header: "标签", value: (s) => collectSystemTags(s).join(" ") },
+                ],
+              }}
+              batchBar={({ selectedIds: ids }) => (
+                <>
+                  <Button size="sm" variant="primary" className="h-7 px-2 text-xs" disabled={batchBusy} onClick={() => void handleBatchSetActive(ids, true)}>
+                    批量启用
+                  </Button>
+                  <Button size="sm" className="h-7 px-2 text-xs" disabled={batchBusy} onClick={() => void handleBatchSetActive(ids, false)}>
+                    批量停用
+                  </Button>
+                </>
+              )}
               columns={
                 [
                   {

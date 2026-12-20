@@ -6,6 +6,17 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.228] — 2026-12-20
+
+### Added
+
+- **统一 `DataTable` 表格组件批量操作、筛选密度与导出能力，并补齐机器下线与全站表格改造**：
+  - 增强通用 `DataTable`（`components/ui/data-table.tsx`）：内置可选行勾选与跨页全选（`allFilteredIds`）、扁平化批量操作栏（`batchBar`）、列显隐切换菜单（`columnToggle`）、吸顶表头与内部纵向滚动（`stickyHeader` / `maxHeightClassName`）、安全 CSV 导出（`lib/csv-export.ts`，含 UTF-8 BOM 与公式注入转义），并收紧 `compact` 密度行高以提升一屏可视行数。
+  - 后端 `/v1/assets/machines` 新增事务化且受审计的批量动作 `set_lifecycle`（`active` / `inactive`）与 `set_tags`（`add_tags` / `remove_tags`）；`/v1/assets/systems` 新增 `batch_set_active`；复用现有 `active`/`inactive` 标签契约且不增加 `MongoGatewayStore` 方法数。
+  - **机器资产**：在列表行操作菜单、详情页菜单及批量栏新增 **标记下线 / 恢复在用**，批量栏新增 **打标签**、**删除**（强二次确认，支持超过 100 台自动分批）；筛选栏补齐 **未标注** 状态、**SSH 凭据绑定** 与 **关联 Agent** 筛选；顶部合并 **导入** 下拉菜单（CSV / 文本），默认展示 7 个核心数据列 + 固定右侧操作列并收紧为单行紧凑布局（次要列收进「列设置」按需展开），解决一屏显示不全与右侧截断。
+  - **业务系统、凭据资源、平台管理（实例/用户/授权）、边缘代理路由**：统一接入分页、吸顶表头、列设置、CSV 导出与批量操作（业务系统批量启停；凭据增加状态筛选与批量吊销确认；平台管理增加用户搜索/状态筛选及实例批量归档恢复、用户批量启停、授权批量撤销；边缘代理增加搜索/状态筛选与批量启停）。
+  - **审计记录、机器资源监控、资源目录、自动升级中心**：统一接入吸顶表头、列设置与筛选结果 CSV 导出。
+
 ## [0.3.227] — 2026-12-20
 
 ### Changed

@@ -373,6 +373,8 @@ function InstancesView({
   const [showArchived, setShowArchived] = useState(false)
   const [busyKey, setBusyKey] = useState("")
   const [busyAction, setBusyAction] = useState<"" | "archive" | "delete" | "model">("")
+  const [selectedInstanceKeys, setSelectedInstanceKeys] = useState<string[]>([])
+  const [batchArchiveBusy, setBatchArchiveBusy] = useState(false)
   const [notice, setNotice] = useState("")
   const [modelPolicy, setModelPolicy] = useState<PlatformModelPolicy | null>(null)
   const archiveRef = useRef(false)
@@ -436,6 +438,34 @@ function InstancesView({
       archiveRef.current = false
       setBusyKey("")
       setBusyAction("")
+    }
+  }
+
+  async function batchChangeArchive(keys: string[], archive: boolean) {
+    if (batchArchiveBusy || !keys.length) return
+    setBatchArchiveBusy(true)
+    setError("")
+    setNotice("")
+    let ok = 0
+    const failed: string[] = []
+    try {
+      for (const key of keys) {
+        const target = all.find((item) => `${item.cluster}/${item.instance}` === key)
+        if (!target || Boolean(target.archived) === archive) continue
+        try {
+          if (archive) await archiveInstance(session, target)
+          else await unarchiveInstance(session, target)
+          ok++
+        } catch (err) {
+          failed.push(`${key}: ${(err as Error).message}`)
+        }
+      }
+      setSelectedInstanceKeys([])
+      await load()
+      if (failed.length) setError(`已处理 ${ok} 个实例，失败 ${failed.length} 个：${failed.slice(0, 3).join("；")}`)
+      else setNotice(`已批量${archive ? "归档" : "恢复"} ${ok} 个实例。`)
+    } finally {
+      setBatchArchiveBusy(false)
     }
   }
 
@@ -547,8 +577,37 @@ function InstancesView({
       <div className="p-4">
         <DataTable<AdminInstance, unknown>
           density="compact"
+          paginate
+          initialPageSize={20}
+          stickyHeader
+          maxHeightClassName="max-h-[calc(100dvh-18rem)]"
+          columnToggle
           data={rows}
           getRowId={(r) => `${r.cluster}/${r.instance}`}
+          selectedIds={selectedInstanceKeys}
+          onSelectedIdsChange={setSelectedInstanceKeys}
+          selectionUnit="个实例"
+          exportCsv={{
+            filename: "doops-instances.csv",
+            columns: [
+              { header: "集群", value: (r) => r.cluster },
+              { header: "实例", value: (r) => r.instance },
+              { header: "状态", value: (r) => (r.archived ? "已归档" : r.status) },
+              { header: "形态", value: (r) => r.mode ?? "" },
+              { header: "版本", value: (r) => r.release_version ?? r.release_commit ?? "" },
+              { header: "最后心跳", value: (r) => r.last_seen ?? "" },
+            ],
+          }}
+          batchBar={({ selectedIds: keys }) => (
+            <>
+              <Button size="sm" className="h-7 px-2 text-xs" disabled={batchArchiveBusy} onClick={() => void batchChangeArchive(keys, true)}>
+                批量归档
+              </Button>
+              <Button size="sm" className="h-7 px-2 text-xs" disabled={batchArchiveBusy} onClick={() => void batchChangeArchive(keys, false)}>
+                批量恢复
+              </Button>
+            </>
+          )}
           rowClassName={(r) => {
             const rowKey = `${r.cluster}/${r.instance}`
             return `${historyKeys.has(rowKey) ? "text-muted-foreground" : ""} ${archivedKeys.has(rowKey) ? "bg-muted/40 text-muted-foreground" : ""}`.trim() || undefined
@@ -780,6 +839,10 @@ function UsersView({
   const [busy, setBusy] = useState(false)
   const [busyUserId, setBusyUserId] = useState("")
   const [busyAction, setBusyAction] = useState<"" | "toggle" | "role" | "delete">("")
+  const [userQuery, setUserQuery] = useState("")
+  const [userFilter, setUserFilter] = useState<"all" | "active" | "disabled" | "admin">("all")
+  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([])
+  const [batchUserBusy, setBatchUserBusy] = useState(false)
   const actionRef = useRef(false)
   const { prompt, confirm, dialog } = useAppDialog()
 
@@ -912,7 +975,46 @@ function UsersView({
 
   const userSummary = useMemo(() => summarizeUsers(rows), [rows])
   // 已停用用户排到最后并淡化显示。
-  const displayRows = useMemo(() => sortUsersForDisplay(rows), [rows])
+  const displayRows = useMemo(() => {
+    const q = userQuery.trim().toLowerCase()
+    return sortUsersForDisplay(rows).filter((u) => {
+      if (userFilter === "active" && u.disabled) return false
+      if (userFilter === "disabled" && !u.disabled) return false
+      if (userFilter === "admin" && !u.is_admin) return false
+      if (q && !`${u.name} ${u.id}`.toLowerCase().includes(q)) return false
+      return true
+    })
+  }, [rows, userQuery, userFilter])
+
+  async function batchSetUsersDisabled(ids: string[], disabled: boolean) {
+    if (batchUserBusy || !ids.length) return
+    setBatchUserBusy(true)
+    setError("")
+    let ok = 0
+    let skipped = 0
+    const failed: string[] = []
+    try {
+      for (const id of ids) {
+        const u = rows.find((item) => item.id === id)
+        if (!u || Boolean(u.disabled) === disabled) { skipped++; continue }
+        const isSelf = Boolean((session.userId && session.userId === u.id) || (!session.userId && session.username && session.username === u.name))
+        if (disabled && isSelf) { skipped++; continue }
+        try {
+          await setUserDisabled(session, { user_id: u.id, disabled })
+          ok++
+        } catch (e) {
+          failed.push(`${u.name}: ${(e as Error).message}`)
+        }
+      }
+      setSelectedUserIds([])
+      await load()
+      if (failed.length) {
+        setError(`已处理 ${ok} 人${skipped ? `（跳过 ${skipped} 人）` : ""}，失败 ${failed.length} 人：${failed.slice(0, 3).join("；")}`)
+      }
+    } finally {
+      setBatchUserBusy(false)
+    }
+  }
 
   return (
     <div>
@@ -921,6 +1023,27 @@ function UsersView({
         onRefresh={load}
         loading={loading}
       >
+        <Select
+          scale="sm"
+          aria-label="筛选用户状态"
+          value={userFilter}
+          onChange={(e) => setUserFilter(e.target.value as "all" | "active" | "disabled" | "admin")}
+          className="w-32 text-xs"
+        >
+          <option value="all">全部用户</option>
+          <option value="active">正常</option>
+          <option value="disabled">已停用</option>
+          <option value="admin">管理员</option>
+        </Select>
+        <Input
+          type="search"
+          scale="sm"
+          aria-label="搜索用户"
+          placeholder="搜索用户名"
+          value={userQuery}
+          onChange={(e) => setUserQuery(e.target.value)}
+          className="w-40"
+        />
         <Button
           onClick={() => setShowCreate((v) => !v)}
           variant="primary" size="sm"
@@ -968,8 +1091,35 @@ function UsersView({
       <div className="p-4">
         <DataTable<AdminUser, unknown>
           density="compact"
+          paginate
+          initialPageSize={20}
+          stickyHeader
+          maxHeightClassName="max-h-[calc(100dvh-18rem)]"
+          columnToggle
           data={displayRows}
           getRowId={(u) => u.id}
+          selectedIds={selectedUserIds}
+          onSelectedIdsChange={setSelectedUserIds}
+          selectionUnit="名用户"
+          exportCsv={{
+            filename: "doops-users.csv",
+            columns: [
+              { header: "用户名", value: (u) => u.name },
+              { header: "角色", value: (u) => (u.is_admin ? "管理员" : "普通用户") },
+              { header: "状态", value: (u) => (u.disabled ? "已停用" : "正常") },
+              { header: "创建时间", value: (u) => u.created_at ?? "" },
+            ],
+          }}
+          batchBar={({ selectedIds: ids }) => (
+            <>
+              <Button size="sm" className="h-7 px-2 text-xs" disabled={batchUserBusy} onClick={() => void batchSetUsersDisabled(ids, false)}>
+                批量启用
+              </Button>
+              <Button size="sm" variant="danger" className="h-7 px-2 text-xs" disabled={batchUserBusy} onClick={() => void batchSetUsersDisabled(ids, true)}>
+                批量停用
+              </Button>
+            </>
+          )}
           rowClassName={(u) => (u.disabled ? "opacity-50" : undefined)}
           empty={loading ? "加载中…" : "暂无用户"}
           columns={[
@@ -1248,6 +1398,34 @@ function GrantsView({
     }
   }
 
+  const [selectedGrantIds, setSelectedGrantIds] = useState<string[]>([])
+  const [batchGrantBusy, setBatchGrantBusy] = useState(false)
+
+  async function batchRemoveGrants(ids: string[]) {
+    if (batchGrantBusy || !ids.length) return
+    setBatchGrantBusy(true)
+    setError("")
+    let ok = 0
+    const failed: string[] = []
+    try {
+      for (const rawId of ids) {
+        const id = Number(rawId)
+        if (!Number.isFinite(id)) continue
+        try {
+          await deleteGrant(session, id)
+          ok++
+        } catch (e) {
+          failed.push(`#${rawId}: ${(e as Error).message}`)
+        }
+      }
+      setSelectedGrantIds([])
+      await load()
+      if (failed.length) setError(`已撤销 ${ok} 条授权，失败 ${failed.length} 条：${failed.slice(0, 3).join("；")}`)
+    } finally {
+      setBatchGrantBusy(false)
+    }
+  }
+
   return (
     <div>
       <Toolbar
@@ -1365,8 +1543,30 @@ function GrantsView({
       <div className="p-4">
         <DataTable<AdminGrant, unknown>
           density="compact"
+          paginate
+          initialPageSize={20}
+          stickyHeader
+          maxHeightClassName="max-h-[calc(100dvh-18rem)]"
+          columnToggle
           data={filteredGrants}
           getRowId={(g) => String(g.id)}
+          selectedIds={selectedGrantIds}
+          onSelectedIdsChange={setSelectedGrantIds}
+          selectionUnit="条授权"
+          exportCsv={{
+            filename: "doops-grants.csv",
+            columns: [
+              { header: "用户", value: (g) => g.user_name ?? g.user_id },
+              { header: "集群", value: (g) => g.cluster },
+              { header: "实例", value: (g) => g.instance },
+              { header: "创建时间", value: (g) => g.created_at ?? "" },
+            ],
+          }}
+          batchBar={({ selectedIds: ids }) => (
+            <Button size="sm" variant="danger" className="h-7 px-2 text-xs" disabled={batchGrantBusy} onClick={() => void batchRemoveGrants(ids)}>
+              批量撤销
+            </Button>
+          )}
           empty={loading ? "加载中…" : grants.length ? "没有符合当前筛选条件的授权" : "暂无授权"}
           columns={[
             {

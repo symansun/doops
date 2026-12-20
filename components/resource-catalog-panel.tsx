@@ -449,11 +449,29 @@ export function ResourceCatalogPanel({
         />
       ) : rows ? (
         <DataTable
+          density="compact"
+          stickyHeader
+          maxHeightClassName="max-h-[calc(100dvh-16rem)]"
+          columnToggle
           columns={columns}
           data={visible}
           getRowId={(r) => r.id}
           paginate={visible.length > 20}
           initialPageSize={20}
+          toolbarMeta={
+            <span>
+              匹配 <strong className="font-mono text-foreground">{visible.length}</strong> / {rows.length} 条{label}
+            </span>
+          }
+          exportCsv={{
+            filename: `doops-catalog-${kind}.csv`,
+            columns: [
+              { header: "ID", value: (r) => r.id },
+              { header: "名称", value: (r) => r.name },
+              { header: "集群", value: (r) => r.cluster ?? "" },
+              { header: "实例", value: (r) => r.instance ?? "" },
+            ],
+          }}
         />
       ) : null}
     </>

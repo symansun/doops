@@ -28,6 +28,9 @@ type machineInventoryRequest struct {
 	Username         *string                `json:"username,omitempty"`
 	Cluster          *string                `json:"cluster,omitempty"`
 	Instance         *string                `json:"instance,omitempty"`
+	LifecycleState   string                 `json:"lifecycle_state,omitempty"`
+	AddTags          []string               `json:"add_tags,omitempty"`
+	RemoveTags       []string               `json:"remove_tags,omitempty"`
 }
 
 type machineInventoryProblem struct {
@@ -89,11 +92,31 @@ func readInventoryRequest(w http.ResponseWriter, r *http.Request) (machineInvent
 			return req, machineBadRequest("invalid_inventory_request", "unexpected field for bind_credential")
 		}
 	case "unbind_credential", "verify_ssh", "delete":
-		if req.Machine != nil || req.CSV != nil || req.PreviewToken != nil || req.Scope != nil || req.ExpectedRevision != nil || req.CredentialID != "" || req.SSHPort != nil || req.Username != nil || req.Cluster != nil || req.Instance != nil {
+		if req.Machine != nil || req.CSV != nil || req.PreviewToken != nil || req.Scope != nil || req.ExpectedRevision != nil || req.CredentialID != "" || req.SSHPort != nil || req.Username != nil || req.Cluster != nil || req.Instance != nil || req.LifecycleState != "" || len(req.AddTags) > 0 || len(req.RemoveTags) > 0 {
 			return req, machineBadRequest("invalid_inventory_request", "unexpected field for "+req.Action)
 		}
 		if req.Action == "delete" && len(req.AssetIDs) == 0 {
 			return req, machineBadRequest("invalid_inventory_request", "delete requires asset_ids")
+		}
+	case "set_lifecycle":
+		if req.Machine != nil || req.CSV != nil || req.PreviewToken != nil || req.Scope != nil || req.ExpectedRevision != nil || req.CredentialID != "" || req.SSHPort != nil || req.Username != nil || req.Cluster != nil || req.Instance != nil || len(req.AddTags) > 0 || len(req.RemoveTags) > 0 {
+			return req, machineBadRequest("invalid_inventory_request", "unexpected field for set_lifecycle")
+		}
+		if req.LifecycleState != "active" && req.LifecycleState != "inactive" {
+			return req, machineBadRequest("invalid_lifecycle_state", "lifecycle_state must be active or inactive")
+		}
+		if len(req.AssetIDs) == 0 {
+			return req, machineBadRequest("invalid_inventory_request", "set_lifecycle requires asset_ids")
+		}
+	case "set_tags":
+		if req.Machine != nil || req.CSV != nil || req.PreviewToken != nil || req.Scope != nil || req.ExpectedRevision != nil || req.CredentialID != "" || req.SSHPort != nil || req.Username != nil || req.Cluster != nil || req.Instance != nil || req.LifecycleState != "" {
+			return req, machineBadRequest("invalid_inventory_request", "unexpected field for set_tags")
+		}
+		if len(req.AssetIDs) == 0 {
+			return req, machineBadRequest("invalid_inventory_request", "set_tags requires asset_ids")
+		}
+		if len(req.AddTags) == 0 && len(req.RemoveTags) == 0 {
+			return req, machineBadRequest("invalid_tags", "set_tags requires add_tags or remove_tags")
 		}
 	default:
 		return machineInventoryRequest{}, machineBadRequest("invalid_inventory_request", "unsupported inventory action")
@@ -180,9 +203,9 @@ func (h *GatewayHub) HandleMachineInventory(w http.ResponseWriter, r *http.Reque
 
 // Only a validated scope and CSV can supply the audit correlation ID.
 
-func normalizeDeleteMachineIDs(raw []string) ([]string, error) {
+func normalizeBatchMachineIDs(raw []string, action string) ([]string, error) {
 	if len(raw) == 0 || len(raw) > 100 {
-		return nil, machineBadRequest("invalid_asset_ids", "delete requires between 1 and 100 asset_ids")
+		return nil, machineBadRequest("invalid_asset_ids", action+" requires between 1 and 100 asset_ids")
 	}
 	seen := make(map[string]struct{}, len(raw))
 	ids := make([]string, 0, len(raw))
@@ -198,4 +221,8 @@ func normalizeDeleteMachineIDs(raw []string) ([]string, error) {
 		ids = append(ids, id)
 	}
 	return ids, nil
+}
+
+func normalizeDeleteMachineIDs(raw []string) ([]string, error) {
+	return normalizeBatchMachineIDs(raw, "delete")
 }
