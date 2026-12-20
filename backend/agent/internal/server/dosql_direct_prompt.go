@@ -725,20 +725,30 @@ func handleDirectDoSQLAction(ctx context.Context, sessionID string, args api.Age
 		if err != nil {
 			committedPartial := !args.SQLDryRun && bfRes != nil && bfRes.Batches > 0
 			_ = recStore.Append(recorder.StatementRecord{
-				SessionID:    sessionID,
-				OperationID:  opID,
-				Engine:       target.Engine,
-				Database:     target.Database,
-				Credential:   binding.Name,
-				ReleaseTag:   strings.TrimSpace(args.SQLReleaseTag),
-				Mode:         bfMode,
-				Kind:         "backfill",
-				Statement:    sanitizeSecretText(fmt.Sprintf("BACKFILL %s SET %s WHERE %s", strings.TrimSpace(args.SQLBackfillTable), strings.TrimSpace(args.SQLBackfillSet), strings.TrimSpace(args.SQLBackfillWhere))),
-				AffectedRows: func() int64 { if bfRes != nil { return bfRes.TotalAffected }; return 0 }(),
-				DurationMS:   func() int64 { if bfRes != nil { return bfRes.DurationMS }; return 0 }(),
-				Status:       "failed",
-				Committed:    &committedPartial,
-				Error:        sanitizeSecretText(err.Error()),
+				SessionID:   sessionID,
+				OperationID: opID,
+				Engine:      target.Engine,
+				Database:    target.Database,
+				Credential:  binding.Name,
+				ReleaseTag:  strings.TrimSpace(args.SQLReleaseTag),
+				Mode:        bfMode,
+				Kind:        "backfill",
+				Statement:   sanitizeSecretText(fmt.Sprintf("BACKFILL %s SET %s WHERE %s", strings.TrimSpace(args.SQLBackfillTable), strings.TrimSpace(args.SQLBackfillSet), strings.TrimSpace(args.SQLBackfillWhere))),
+				AffectedRows: func() int64 {
+					if bfRes != nil {
+						return bfRes.TotalAffected
+					}
+					return 0
+				}(),
+				DurationMS: func() int64 {
+					if bfRes != nil {
+						return bfRes.DurationMS
+					}
+					return 0
+				}(),
+				Status:    "failed",
+				Committed: &committedPartial,
+				Error:     sanitizeSecretText(err.Error()),
 			})
 			_ = writeDirectDoSQLEvidence(sessionID, doSQLDirectReport{
 				OperationID: opID, Mode: bfMode, Engine: target.Engine, Database: target.Database,

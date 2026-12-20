@@ -35,22 +35,22 @@ type RowDiff struct {
 }
 
 type TableDataDiff struct {
-	Engine          string    `json:"engine"`
-	Table           string    `json:"table"`
-	KeyColumns      []string  `json:"key_columns"`
-	CompareColumns  []string  `json:"compare_columns"`
-	IgnoredColumns  []string  `json:"ignored_columns,omitempty"`
-	RedactedColumns []string  `json:"redacted_columns,omitempty"`
-	Strategy        string    `json:"strategy"` // key_digest | merkle_int | merkle_prefix
-	SourceRows      int64     `json:"source_rows"`
-	TargetRows      int64     `json:"target_rows"`
-	ChunksChecked   int       `json:"chunks_checked"`
-	ChunksMatched   int       `json:"chunks_matched"`
-	ChunksDiffed    int       `json:"chunks_diffed"`
-	Identical       bool      `json:"identical"`
-	MissingCount    int       `json:"missing_count"`
-	ExtraCount      int       `json:"extra_count"`
-	MismatchCount   int       `json:"mismatch_count"`
+	Engine             string    `json:"engine"`
+	Table              string    `json:"table"`
+	KeyColumns         []string  `json:"key_columns"`
+	CompareColumns     []string  `json:"compare_columns"`
+	IgnoredColumns     []string  `json:"ignored_columns,omitempty"`
+	RedactedColumns    []string  `json:"redacted_columns,omitempty"`
+	Strategy           string    `json:"strategy"` // key_digest | merkle_int | merkle_prefix
+	SourceRows         int64     `json:"source_rows"`
+	TargetRows         int64     `json:"target_rows"`
+	ChunksChecked      int       `json:"chunks_checked"`
+	ChunksMatched      int       `json:"chunks_matched"`
+	ChunksDiffed       int       `json:"chunks_diffed"`
+	Identical          bool      `json:"identical"`
+	MissingCount       int       `json:"missing_count"`
+	ExtraCount         int       `json:"extra_count"`
+	MismatchCount      int       `json:"mismatch_count"`
 	DiffCount          int       `json:"diff_count"`
 	EmittedCount       int       `json:"emitted_count,omitempty"`
 	OmittedCount       int       `json:"omitted_count,omitempty"`

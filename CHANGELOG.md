@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.233] — 2026-12-20
+
+### Fixed
+
+- **CI `gofmt` 格式检查修复**：格式化 `backend/dosqlir/datadiff.go`、`backend/agent/api/mcp.go`、`backend/agent/internal/server/dosql_direct_prompt.go`、`dosql_remediation_test.go` 与 `dosql_tool.go`。
+
 ## [0.3.232] — 2026-12-20
 
 ### Added

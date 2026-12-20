@@ -16,9 +16,9 @@ import (
 )
 
 // P0-1b & P0-2 & LOG-01:
-// 1. Migrate dry-run rolls back and leaves _dosql_schema_history untouched so real migrate still runs V001.
-// 2. Atomic transaction failure on statement 2 rolls back statement 1, records Applied=0 and Committed=false,
-//    so resuming re-executes BOTH statements and commits each exactly once.
+//  1. Migrate dry-run rolls back and leaves _dosql_schema_history untouched so real migrate still runs V001.
+//  2. Atomic transaction failure on statement 2 rolls back statement 1, records Applied=0 and Committed=false,
+//     so resuming re-executes BOTH statements and commits each exactly once.
 func TestDoSQLRemediationMigrateDryRunAndAtomicRollbackResume(t *testing.T) {
 	target := newDoSQLDirectTestTarget(t)
 	db, err := sql.Open("sqlite", target.DSN)
@@ -343,10 +343,10 @@ func TestDoSQLRemediationHistoryTruncationMetadata(t *testing.T) {
 }
 
 // AST-02 & AST-03:
-// 1. resolveCatalogDatabaseCredentials resolves real active use=database bindings (bound / ambiguous / unbound)
-//    instead of looking for non-existent catalog credential_ref.
-// 2. authorizeDoSQLDatabaseAssetForBinding permits a merged StatefulSet primary asset ID when the credential is
-//    bound to a verified same-owner member in RelatedAssetIDs, and rejects unrelated asset IDs.
+//  1. resolveCatalogDatabaseCredentials resolves real active use=database bindings (bound / ambiguous / unbound)
+//     instead of looking for non-existent catalog credential_ref.
+//  2. authorizeDoSQLDatabaseAssetForBinding permits a merged StatefulSet primary asset ID when the credential is
+//     bound to a verified same-owner member in RelatedAssetIDs, and rejects unrelated asset IDs.
 func TestDoSQLRemediationCatalogDatabaseBindingsAndRelatedAssetAuth(t *testing.T) {
 	// AST-02: bound (1 match), ambiguous (2 matches), unbound (0 matches)
 	c1 := &inventoryCredCandidate{
@@ -426,7 +426,7 @@ type stubAST01TargetStore struct {
 	targetPersistence
 }
 
-func (stubAST01TargetStore) UserIsPlatformAdmin(string) bool           { return false }
+func (stubAST01TargetStore) UserIsPlatformAdmin(string) bool              { return false }
 func (stubAST01TargetStore) UserCanUseTarget(string, string, string) bool { return false }
 
 // AST-01: inventory search reports unavailable/failed data sources via partial, source_statuses and source_errors.
