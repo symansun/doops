@@ -92,6 +92,9 @@ $:
         - name: prepare tools
           timeout: 5m
           script: apk add --no-cache bash curl docker-cli git python3
+        - name: build release web image
+          timeout: 15m
+          script: DOOPS_PUBLISH_LATEST=1 DOOPS_IMAGE_REGISTRY="${CNB_DOCKER_REGISTRY}" DOOPS_IMAGE_REPOSITORY="${CNB_REPO_SLUG_LOWERCASE}" DOOPS_SOURCE_COMMIT="${CNB_COMMIT}" DOOPS_IMAGE_TAG="${CNB_BRANCH}" bash backend/scripts/build-web-image.sh
         - name: resolve release agent base
           timeout: 15m
           script: |
@@ -114,6 +117,3 @@ $:
             DOOPS_SOURCE_COMMIT="${CNB_COMMIT}" \
             DOOPS_IMAGE_TAG="${CNB_BRANCH}" \
               bash backend/scripts/build-agent-image.sh
-        - name: build release web image
-          timeout: 15m
-          script: DOOPS_PUBLISH_LATEST=1 DOOPS_IMAGE_REGISTRY="${CNB_DOCKER_REGISTRY}" DOOPS_IMAGE_REPOSITORY="${CNB_REPO_SLUG_LOWERCASE}" DOOPS_SOURCE_COMMIT="${CNB_COMMIT}" DOOPS_IMAGE_TAG="${CNB_BRANCH}" bash backend/scripts/build-web-image.sh

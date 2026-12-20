@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.227] — 2026-12-20
+
+### Changed
+
+- **更新固定 DoAgent 运行时至 `0.3.4` 并调整发布镜像构建顺序**：
+  - 将 `backend/runtime-versions.env` 中已从制品库淘汰的 `doagent 0.2.47` 升级锁定至 `0.3.4`（`65f08a4f`），同步带来多租户符号链接逃逸防护、命令安全策略加固、多字节 UTF-8 截断修复与子进程管道回收改进。
+  - 调整 `.cnb.yml` 中 `api_trigger_release` 的阶段顺序，与 `push` 流水线保持一致先构建发布 `web` 镜像再构建 `agent` 镜像，避免 Agent 基础镜像拉取或重建异常连带跳过控制台镜像发布。
+
 ## [0.3.226] — 2026-12-20
 
 ### Fixed
