@@ -263,8 +263,8 @@ const CATEGORY_MESSAGES: Record<string, string> = {
   dosql_credential_not_bound: "目标节点未找到指定的数据库凭据绑定，请核对凭据名称或留空自动匹配",
   credential_version_not_found: "目标节点的数据库凭据尚未完成验证与发布（promote），请先发布后再试",
   credential_authorization_changed: "凭据授权状态已变更，本次对比已安全中止，请刷新后重试",
-  // 控制面 AI / 终端 AI
-  terminal_ai_blocked_destination: "模型服务地址不在 Gateway 允许访问范围内（如使用内网模型域名，请在 Gateway 配置 DOOPS_MODEL_ALLOWED_HOSTS）",
+  // 控制面 AI / 终端 AI（面向用户绝不回显模型上游地址或内部环境变量名）
+  terminal_ai_blocked_destination: "平台模型服务暂不可用，请联系平台管理员处理",
   terminal_ai_timeout: "单次模型调用超时，请重试",
   terminal_ai_canceled: "已取消模型调用",
   terminal_ai_upstream_failed: "Gateway 连接模型服务失败，请稍后重试",
