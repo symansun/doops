@@ -32,8 +32,9 @@ type platformMonitorClusterOption struct {
 }
 
 type platformMonitorVersionCount struct {
-	ReleaseCommit string `json:"release_commit"`
-	Count         int    `json:"count"`
+	ReleaseCommit  string `json:"release_commit"`
+	ReleaseVersion string `json:"release_version,omitempty"`
+	Count          int    `json:"count"`
 }
 
 type platformMonitorAgentSummary struct {
@@ -476,6 +477,7 @@ func (h *GatewayHub) buildPlatformMonitor(
 
 	var agentSummary platformMonitorAgentSummary
 	versionCounts := make(map[string]int)
+	versionLabels := make(map[string]string)
 	for _, a := range allVisibleAgents {
 		switch a.Activity {
 		case "online":
@@ -496,6 +498,9 @@ func (h *GatewayHub) buildPlatformMonitor(
 			agentSummary.ActiveSessions += len(a.Sessions)
 			agentSummary.ResourceLocks += len(a.Resources)
 			versionCounts[a.ReleaseCommit]++
+			if a.ReleaseVersion != "" && versionLabels[a.ReleaseCommit] == "" {
+				versionLabels[a.ReleaseCommit] = a.ReleaseVersion
+			}
 		case "recent_offline":
 			agentSummary.RecentOffline++
 		case "history":
@@ -525,8 +530,9 @@ func (h *GatewayHub) buildPlatformMonitor(
 	agentSummary.Versions = make([]platformMonitorVersionCount, 0, len(versionCounts))
 	for commit, count := range versionCounts {
 		agentSummary.Versions = append(agentSummary.Versions, platformMonitorVersionCount{
-			ReleaseCommit: commit,
-			Count:         count,
+			ReleaseCommit:  commit,
+			ReleaseVersion: versionLabels[commit],
+			Count:          count,
 		})
 	}
 	sort.Slice(agentSummary.Versions, func(i, j int) bool {

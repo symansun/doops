@@ -18,6 +18,7 @@ export interface PlatformClusterOption {
 
 export interface PlatformVersionCount {
   release_commit: string
+  release_version?: string
   count: number
 }
 
@@ -245,6 +246,7 @@ export type AgentQuickFilter = "all" | "drifted" | "offline"
 
 export interface VersionConsistencyOptions {
   gatewayReleaseCommit?: string
+  gatewayReleaseVersion?: string
   driftedOnline?: number
 }
 
@@ -329,6 +331,227 @@ const STATUS_META: Record<string, { label: string; variant: "success" | "warning
   error: { label: "执行失败", variant: "danger" },
   failed: { label: "执行失败", variant: "danger" },
   timeout: { label: "执行超时", variant: "danger" },
+}
+
+export interface AgentConnectionChurn {
+  severity: "none" | "info" | "warning"
+  label: string
+  detail: string
+}
+
+export interface PlatformAuditItemDescription {
+  headline: string
+  reason: string
+  technicalDetail: string
+  isUpgradeAdmission: boolean
+  categoryLabel: string
+  reasonShort: string
+}
+
+export function formatVersionLabel(commit?: string | null, version?: string | null): string {
+  const cleanVer = (version || "").trim()
+  const cleanCommit = (commit || "").trim()
+  const shortCommit = cleanCommit ? cleanCommit.slice(0, 8) : ""
+  const hasRealVer = Boolean(cleanVer && cleanVer.toLowerCase() !== "dev" && cleanVer.toLowerCase() !== "unknown")
+  if (hasRealVer && shortCommit) return `${cleanVer} (${shortCommit})`
+  if (hasRealVer) return cleanVer
+  if (shortCommit) return shortCommit
+  return "未上报版本"
+}
+
+/**
+ * Separates low-frequency reconnects (normal rolling upgrades / Gateway restarts)
+ * from genuine tunnel flapping so operators are not alarmed by 1 normal restart.
+ */
+export function classifyAgentConnectionChurn(
+  agent: Pick<PlatformMonitorAgent, "window_connects" | "window_disconnects">,
+): AgentConnectionChurn {
+  const connects = Number.isFinite(agent.window_connects) ? Math.max(0, agent.window_connects) : 0
+  const disconnects = Number.isFinite(agent.window_disconnects) ? Math.max(0, agent.window_disconnects) : 0
+  if (disconnects >= 2 || connects >= 5) {
+    return {
+      severity: "warning",
+      label: disconnects > 0 ? `频繁闪断 (${connects}连/${disconnects}断)` : `频繁重连 (${connects}次)`,
+      detail: `所选时窗内重连 ${connects} 次、断开 ${disconnects} 次，可能存在网络抖动、Pod 反复重启或隧道异常。`,
+    }
+  }
+  if (connects >= 2 || (connects >= 1 && disconnects >= 1)) {
+    return {
+      severity: "info",
+      label: disconnects > 0 ? `重连 ${connects} / 断 ${disconnects}` : `重连 ${connects} 次`,
+      detail: `所选时窗内重连 ${connects} 次、断开 ${disconnects} 次（低频重连常见于正常版本升级或控制面重启）。`,
+    }
+  }
+  return { severity: "none", label: "", detail: "" }
+}
+
+const UPGRADE_PHASE_LABELS: Record<string, string> = {
+  preflight: "升级预检",
+  apply: "执行升级",
+  rollback: "升级回滚",
+  verify: "升级验收",
+  observe: "观察升级进度",
+}
+
+function parseKVSummary(raw: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const part of raw.trim().split(/\s+/)) {
+    const eq = part.indexOf("=")
+    if (eq <= 0) continue
+    out[part.slice(0, eq)] = part.slice(eq + 1)
+  }
+  return out
+}
+
+function humanizeAuditError(errorText?: string, status?: string): { full: string; short: string } {
+  const raw = (errorText || "").trim()
+  const lower = raw.toLowerCase()
+  if (!raw) {
+    if (status === "outcome_unknown") {
+      return {
+        full: "终态回执丢失（网络或隧道中断），请先核对目标实际状态再决定是否重试。",
+        short: "结果未知",
+      }
+    }
+    if (status === "accepted") {
+      return {
+        full: "已提交异步受理回执（非实时失败，实际执行状态请查看「自动化升级中心」或「审计回执」）。",
+        short: "异步已受理",
+      }
+    }
+    return { full: "", short: "" }
+  }
+  if (lower === "tool returned an error") {
+    return {
+      full: "目标工具执行失败（旧记录未透传具体原因，常见于 SSH 不可达、鉴权失败或命令非零退出；请点击「审计回执」核查）。",
+      short: "目标工具执行失败",
+    }
+  }
+  if (lower.includes("ssh_host_key_mismatch") || lower.includes("host key")) {
+    return { full: "SSH 主机指纹不匹配（可能主机重装或密钥变更），请核验 known_hosts。", short: "SSH 主机指纹不匹配" }
+  }
+  if (lower.includes("ssh_auth_failed") || lower === "auth_failed" || lower.includes("unable to authenticate") || lower.includes("permission denied")) {
+    return { full: "SSH 鉴权失败，请检查受管凭据用户名/口令/密钥及主机授权。", short: "SSH 鉴权失败" }
+  }
+  if (lower.includes("ssh_connection_refused") || lower.includes("connection refused")) {
+    return { full: "SSH 端口连接被拒绝，请检查目标主机 sshd 服务与端口配置。", short: "SSH 连接被拒" }
+  }
+  if (lower.includes("ssh_no_route") || lower.includes("no route to host") || lower.includes("network is unreachable")) {
+    return { full: "网络不可达（无路由到目标主机），请检查网络路由与防火墙策略。", short: "网络不可达" }
+  }
+  if (lower.includes("ssh_connect_timeout") || lower.includes("operation_timeout") || lower.includes("timed out") || lower.includes("i/o timeout")) {
+    return { full: "连接或执行超时，请检查网络连通性、防火墙或目标节点负载。", short: "连接/执行超时" }
+  }
+  if (lower.includes("ssh_connection_reset") || lower.includes("connection reset")) {
+    return { full: "SSH 连接被对端重置，可能被防火墙拦截或并发连接受限。", short: "SSH 连接重置" }
+  }
+  if (lower.includes("ssh_unreachable") || lower.includes("dial tcp")) {
+    return { full: "目标 SSH 不可达，请检查主机地址、端口与网络策略。", short: "SSH 不可达" }
+  }
+  const exitMatch = raw.match(/ssh_(command|connect)_failed\s*\(exit=(\d+)\)/i)
+  if (exitMatch) {
+    const kind = exitMatch[1].toLowerCase() === "connect" ? "SSH 连接失败" : "远端 SSH 命令失败"
+    return { full: `${kind}（退出码 ${exitMatch[2]}），请点击「审计回执」查看详情。`, short: `${kind} (exit=${exitMatch[2]})` }
+  }
+  if (lower === "ssh_connect_failed") {
+    return { full: "SSH 连接建立失败，请检查网络与目标主机状态。", short: "SSH 连接失败" }
+  }
+  if (lower === "ssh_tool_error") {
+    return { full: "内部 SSH 调用失败，请点击「审计回执」查看详情。", short: "SSH 调用失败" }
+  }
+  if (lower === "operation_canceled") {
+    return { full: "操作已被取消。", short: "操作已取消" }
+  }
+  if (lower.includes("target busy") || lower.includes("target_busy")) {
+    return { full: "目标节点正被其他独占操作占用，请稍后重试。", short: "目标忙碌占用" }
+  }
+  if (lower.includes("outcome_unknown") || status === "outcome_unknown") {
+    return { full: `终态回执丢失，请先核对目标实际状态再重试（原始原因：${raw}）。`, short: "结果未知" }
+  }
+  return { full: raw, short: raw.length > 40 ? `${raw.slice(0, 40)}…` : raw }
+}
+
+/**
+ * Translates raw audit action/command/error records into plain-Chinese headlines
+ * and reasons while preserving the full original diagnostic text verbatim.
+ */
+export function describePlatformAuditItem(item: PlatformAuditItem): PlatformAuditItemDescription {
+  const cmd = (item.command_summary || "").trim()
+  const err = (item.error || "").trim()
+  const technicalParts: string[] = []
+  if (cmd) technicalParts.push(cmd)
+  if (err && err !== cmd) technicalParts.push(`error=${err}`)
+  const technicalDetail = technicalParts.join(" · ") || item.action || ""
+
+  const errInfo = humanizeAuditError(err, item.status)
+
+  if (item.action === "agent:upgrade" || cmd.startsWith("doops_agent_upgrade")) {
+    const kv = parseKVSummary(cmd)
+    const phaseLabel = UPGRADE_PHASE_LABELS[kv.phase || ""] || "升级操作"
+    const bits = [kv.release ? `实例 ${kv.release}` : "", kv.expected_release_commit ? `目标 ${kv.expected_release_commit.slice(0, 8)}` : ""].filter(Boolean)
+    return {
+      headline: bits.length > 0 ? `Agent ${phaseLabel}（${bits.join(" · ")}）` : `Agent ${phaseLabel}`,
+      reason: errInfo.full,
+      reasonShort: errInfo.short || phaseLabel,
+      technicalDetail,
+      isUpgradeAdmission: item.status === "accepted",
+      categoryLabel: `Agent ${phaseLabel}`,
+    }
+  }
+
+  if (cmd.startsWith("internal doops_ssh")) {
+    const kv = parseKVSummary(cmd)
+    const isMonitorSSH = Boolean(item.session && item.session.startsWith("ssh-mon-"))
+    const base = isMonitorSSH ? "SSH 主机巡检" : "内部 SSH 调用"
+    const hostSuffix = kv.host ? ` · ${kv.host}` : "（旧记录未含主机）"
+    return {
+      headline: `${base}${hostSuffix}`,
+      reason: errInfo.full,
+      reasonShort: errInfo.short || "SSH 失败",
+      technicalDetail,
+      isUpgradeAdmission: false,
+      categoryLabel: base,
+    }
+  }
+
+  const actionLabel = formatActionLabel(item.action)
+  return {
+    headline: actionLabel,
+    reason: errInfo.full || (cmd ? "" : "无附加错误信息"),
+    reasonShort: errInfo.short || actionLabel,
+    technicalDetail,
+    isUpgradeAdmission: false,
+    categoryLabel: actionLabel,
+  }
+}
+
+/**
+ * Produces a concise plain-Chinese overview of recent issues without dropping any row.
+ */
+export function summarizePlatformIssues(issues: PlatformAuditItem[], totalWindowFailed?: number): string {
+  if (!issues.length) return ""
+  const groups = new Map<string, { label: string; count: number; targets: Set<string> }>()
+  for (const item of issues) {
+    const desc = describePlatformAuditItem(item)
+    const label = `${desc.categoryLabel} · ${desc.reasonShort || describeAuditStatus(item.status).label}`
+    const g = groups.get(label) || { label, count: 0, targets: new Set<string>() }
+    g.count++
+    if (item.cluster && item.instance) g.targets.add(`${item.cluster}/${item.instance}`)
+    groups.set(label, g)
+  }
+  const top = [...groups.values()].sort((a, b) => b.count - a.count)
+  const parts = top.slice(0, 2).map((g) => {
+    const targetList = [...g.targets]
+    const targetHint =
+      targetList.length === 1 ? `（${targetList[0]}）` : targetList.length > 1 ? `（${targetList.length} 个目标）` : ""
+    return `${g.label} ${g.count} 条${targetHint}`
+  })
+  const extra = top.length > 2 ? `，另有 ${top.length - 2} 类异常` : ""
+  const windowHint =
+    typeof totalWindowFailed === "number" && totalWindowFailed > issues.length
+      ? `（展示最近 ${issues.length} 条，时窗累计失败 ${totalWindowFailed} 次）`
+      : ""
+  return `异常摘要${windowHint}：${parts.join("；")}${extra}`
 }
 
 export function formatActionLabel(action: string): string {
@@ -487,11 +710,12 @@ export function summarizeVersionConsistency(
   }
   const hasUnreported = versions.some((v) => !(v.release_commit || "").trim())
   if (baseline) {
+    const baselineLabel = formatVersionLabel(baseline, options?.gatewayReleaseVersion)
     if (driftedOnline > 0) {
       return {
         consistent: false,
         hasUnreported,
-        headline: `基线 ${baseline.slice(0, 8)} · ${driftedOnline} 台在线 Agent 版本漂移`,
+        headline: `基线 ${baselineLabel} · ${driftedOnline} 台在线 Agent 版本漂移`,
         baselineCommit: baseline,
         driftedOnline,
       }
@@ -499,7 +723,7 @@ export function summarizeVersionConsistency(
     return {
       consistent: true,
       hasUnreported: false,
-      headline: `基线 ${baseline.slice(0, 8)} · 版本一致`,
+      headline: `基线 ${baselineLabel} · 版本一致`,
       baselineCommit: baseline,
       driftedOnline: 0,
     }

@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -277,5 +278,50 @@ func TestPlatformMonitorHTTPReportsVersionDriftAndOfflineTotal(t *testing.T) {
 	}
 	if devView.AgentSummary.DriftedOnline != 2 {
 		t.Fatalf("dev build drifted_online = %d, want 2 (non-primary + unreported)", devView.AgentSummary.DriftedOnline)
+	}
+}
+
+func TestInternalCallCommandSummaryAndSSHErrorClassification(t *testing.T) {
+	summary := internalCallCommandSummary("doops_ssh", json.RawMessage(`{"host":"10.0.0.12","port":2222,"command":["uptime"]}`), map[string]interface{}{"host": "10.0.0.12", "port": float64(2222)})
+	if summary != "internal doops_ssh host=10.0.0.12:2222" {
+		t.Fatalf("summary = %q, want internal doops_ssh host=10.0.0.12:2222", summary)
+	}
+	if got := internalCallCommandSummary("doops_shell", json.RawMessage(`{"command":"echo secret"}`), map[string]interface{}{"command": "echo secret"}); got != "internal doops_shell" {
+		t.Fatalf("non-ssh summary = %q, want internal doops_shell", got)
+	}
+
+	cases := []struct {
+		name     string
+		text     string
+		streamed string
+		result   map[string]interface{}
+		want     string
+	}{
+		{name: "auth failed", text: "ssh: unable to authenticate, attempted methods [password]", want: "ssh_auth_failed"},
+		{name: "host key mismatch", text: "REMOTE HOST IDENTIFICATION HAS CHANGED known_hosts", want: "ssh_host_key_mismatch"},
+		{name: "connection refused", text: "dial tcp 10.0.0.12:22: connect: connection refused", want: "ssh_connection_refused"},
+		{name: "timeout", text: "dial tcp 10.0.0.12:22: i/o timeout", want: "ssh_connect_timeout"},
+		{name: "no route", text: "dial tcp 10.0.0.12:22: no route to host", want: "ssh_no_route"},
+		{name: "reset", text: "read tcp: connection reset by peer", want: "ssh_connection_reset"},
+		{name: "exit code without secret leak", text: "SUPER_SECRET_CANARY_DO_NOT_LEAK", result: map[string]interface{}{"sshExitCode": float64(127)}, want: "ssh_command_failed (exit=127)"},
+		{name: "pre-exec exit", text: "", result: map[string]interface{}{"sshExitCode": float64(255), "sshPreExecFailure": true}, want: "ssh_connect_failed (exit=255)"},
+		{name: "fallback", text: "arbitrary output", want: "ssh_tool_error"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := classifyInternalSSHError(tc.text, tc.streamed, tc.result)
+			if got != tc.want {
+				t.Fatalf("classifyInternalSSHError = %q, want %q", got, tc.want)
+			}
+			if strings.Contains(got, "SUPER_SECRET_CANARY_DO_NOT_LEAK") {
+				t.Fatalf("error category leaked command output: %q", got)
+			}
+		})
+	}
+	if got := classifySSHInspectionErrorReason("ssh_connection_refused"); got != "ssh_unreachable" {
+		t.Fatalf("classifySSHInspectionErrorReason(ssh_connection_refused) = %q, want ssh_unreachable", got)
+	}
+	if got := classifySSHInspectionErrorReason("ssh_auth_failed"); got != "auth_failed" {
+		t.Fatalf("classifySSHInspectionErrorReason(ssh_auth_failed) = %q, want auth_failed", got)
 	}
 }

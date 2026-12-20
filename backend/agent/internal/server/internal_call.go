@@ -98,10 +98,11 @@ func (h *ClientService) runInternalToolCall(ctx context.Context, cluster, instan
 	if operationUserID == "" {
 		operationUserID = "internal"
 	}
+	commandSummary := internalCallCommandSummary(tool, rawArgs, args)
 	auditID, err := h.store.StartAudit(AuditEvent{
 		UserID:  operationUserID,
 		Cluster: cluster, Instance: instance, Action: action, Session: extractSession(rawArgs),
-		CommandSummary: "internal " + tool,
+		CommandSummary: commandSummary,
 	}.withAuth(auth))
 	if err != nil {
 		return "", fmt.Errorf("execution_audit_unavailable")
@@ -117,7 +118,7 @@ func (h *ClientService) runInternalToolCall(ctx context.Context, cluster, instan
 		AuditID: auditID, UserID: operationUserID, TokenID: auth.TokenID,
 		Cluster: cluster, Instance: instance, Action: action,
 		Session: extractSession(rawArgs), Resource: resourceKey, Kind: "internal",
-		CommandSummary: "internal " + tool,
+		CommandSummary: commandSummary,
 	}, cancel, agent)
 	defer h.finishActiveOperation(opID)
 	// Check the exact selected Agent that will receive this call. A registry
@@ -268,6 +269,9 @@ func (h *ClientService) runInternalToolCall(ctx context.Context, cluster, instan
 					if (tool == "doops_agent_prompt" || tool == "doops_agent_delegate_upgrade" || tool == "doops_agent_upgrade") && text != "" {
 						return errors.New(sanitizeSecretText(text))
 					}
+					if tool == "doops_ssh" {
+						return fmt.Errorf("%s", classifyInternalSSHError(text, out.String(), result))
+					}
 					return fmt.Errorf("tool returned an error")
 				}
 			} else if rpcErr, ok := msg.Parsed["error"]; ok && rpcErr != nil {
@@ -289,6 +293,64 @@ func (h *ClientService) runInternalToolCall(ctx context.Context, cluster, instan
 		return nil
 	})
 	return out.String(), relayErr
+}
+
+func internalCallCommandSummary(tool string, rawArgs json.RawMessage, args map[string]interface{}) string {
+	summary := "internal " + tool
+	if tool == "doops_ssh" {
+		host := strings.TrimSpace(scrubAuditError(extractStringArg(rawArgs, "host")))
+		if host != "" {
+			if len(host) > 128 {
+				host = host[:128]
+			}
+			if port, ok := numericID(args["port"]); ok && port > 0 && port <= 65535 {
+				return fmt.Sprintf("internal doops_ssh host=%s:%d", host, port)
+			}
+			return "internal doops_ssh host=" + host
+		}
+	}
+	return summary
+}
+
+func classifyInternalSSHError(text, streamed string, result map[string]interface{}) string {
+	lower := strings.ToLower(strings.TrimSpace(text + "\n" + streamed))
+	switch {
+	case strings.Contains(lower, "host key"),
+		strings.Contains(lower, "known_hosts"),
+		strings.Contains(lower, "ssh_host_key"):
+		return "ssh_host_key_mismatch"
+	case strings.Contains(lower, "unable to authenticate"),
+		strings.Contains(lower, "auth_failed"),
+		strings.Contains(lower, "permission denied"),
+		strings.Contains(lower, "no supported methods remain"),
+		strings.Contains(lower, "publickey"):
+		return "ssh_auth_failed"
+	case strings.Contains(lower, "no route to host"),
+		strings.Contains(lower, "network is unreachable"):
+		return "ssh_no_route"
+	case strings.Contains(lower, "connection refused"):
+		return "ssh_connection_refused"
+	case strings.Contains(lower, "i/o timeout"),
+		strings.Contains(lower, "timed out"),
+		strings.Contains(lower, "context deadline exceeded"):
+		return "ssh_connect_timeout"
+	case strings.Contains(lower, "connection reset"),
+		strings.Contains(lower, "broken pipe"),
+		strings.Contains(lower, "handshake failed"):
+		return "ssh_connection_reset"
+	case strings.Contains(lower, "dial tcp"):
+		return "ssh_unreachable"
+	}
+	if exitCode, ok := numericID(result["sshExitCode"]); ok && exitCode != 0 {
+		if preExec, _ := result["sshPreExecFailure"].(bool); preExec {
+			return fmt.Sprintf("ssh_connect_failed (exit=%d)", exitCode)
+		}
+		return fmt.Sprintf("ssh_command_failed (exit=%d)", exitCode)
+	}
+	if preExec, _ := result["sshPreExecFailure"].(bool); preExec {
+		return "ssh_connect_failed"
+	}
+	return "ssh_tool_error"
 }
 
 func credentialToolErrorCategory(text string) string {

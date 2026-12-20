@@ -1011,6 +1011,7 @@ func classifySSHInspectionErrorReason(errText string) string {
 	switch {
 	case strings.Contains(lower, "unable to authenticate"),
 		strings.Contains(lower, "auth_failed"),
+		strings.Contains(lower, "ssh_auth_failed"),
 		strings.Contains(lower, "permission denied"):
 		return "auth_failed"
 	case strings.Contains(lower, "i/o timeout"),
@@ -1020,7 +1021,13 @@ func classifySSHInspectionErrorReason(errText string) string {
 		strings.Contains(lower, "no route to host"),
 		strings.Contains(lower, "network is unreachable"),
 		strings.Contains(lower, "connection reset"),
-		strings.Contains(lower, "dial tcp"):
+		strings.Contains(lower, "dial tcp"),
+		strings.Contains(lower, "ssh_unreachable"),
+		strings.Contains(lower, "ssh_connection_refused"),
+		strings.Contains(lower, "ssh_connect_timeout"),
+		strings.Contains(lower, "ssh_no_route"),
+		strings.Contains(lower, "ssh_connection_reset"),
+		strings.Contains(lower, "ssh_connect_failed"):
 		return "ssh_unreachable"
 	default:
 		return "ssh_skill_script_failed"

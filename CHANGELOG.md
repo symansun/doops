@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.226] — 2026-12-20
+
+### Fixed
+
+- **修复「Agent 连接与用量」运行与异常列表难以理解、陈旧升级回执误占「正在执行」的问题**：
+  - 后端 `LoadPlatformMonitorData` 过滤 `agent:upgrade` 不可变的 `accepted` 受理回执（与 `observing` 一致，原始审计记录仍保留在「审计记录」中），消除数天前的升级预检/执行回执长期占据「正在执行 30」并掩盖真实异常的问题。
+  - 后端内部 `doops_ssh` 调用在 `CommandSummary` 中补记脱敏后的目标 `host[:port]`，并将 `isError` 返回由笼统的 `tool returned an error` 升级为结构化安全错误分类（`ssh_auth_failed`、`ssh_connection_refused`、`ssh_connect_timeout`、`ssh_no_route`、`ssh_connection_reset`、`ssh_host_key_mismatch`、`ssh_command_failed (exit=N)` 等），避免将远端原始输出写入审计错误。
+  - `platform-monitor` 接口在版本聚合中补齐 `release_version`；前端「Agent 运行与版本状态」优先展示语义化版本号（如 `v0.3.225 (f7e7b36e)`），并将低频重连（如升级/重启）与高频 `频繁闪断` 区分展示；「近期异常与运行追踪」拆分「近期异常」（置顶 + 分类摘要 + 时窗累计提示）与「正在执行 / 待收口」，补充时间、耗时与中文可读原因，同时将完整原始诊断文本收纳于可展开详情中不丢失。
+
 ## [0.3.225] — 2026-12-19
 
 ### Fixed

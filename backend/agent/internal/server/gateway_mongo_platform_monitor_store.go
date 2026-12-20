@@ -268,7 +268,7 @@ func (s *MongoGatewayStore) LoadPlatformMonitorData(ctx context.Context, query p
 		{Key: "$nor", Value: bson.A{
 			bson.D{
 				{Key: "audit.action", Value: string(ActionAgentUpgrade)},
-				{Key: "status", Value: "observing"},
+				{Key: "status", Value: bson.D{{Key: "$in", Value: bson.A{"observing", "accepted"}}}},
 			},
 		}},
 	}

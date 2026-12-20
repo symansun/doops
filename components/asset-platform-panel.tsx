@@ -7,7 +7,9 @@ import { TOOLS } from "@/lib/gateway"
 import type { PlatformMonitorTab, TargetTab } from "@/lib/console-views"
 import {
   PLATFORM_MONITOR_RANGES,
+  classifyAgentConnectionChurn,
   describeAuditStatus,
+  describePlatformAuditItem,
   fetchPlatformMonitor,
   filterPlatformAgents,
   formatActionLabel,
@@ -15,9 +17,11 @@ import {
   formatDurationMs,
   formatSuccessRate,
   formatTokens,
+  formatVersionLabel,
   isAgentVersionDrifted,
   parseAdmissionSnapshot,
   resolveOfflineTotal,
+  summarizePlatformIssues,
   summarizeVersionConsistency,
   type AgentQuickFilter,
   type AgentVisibilityScope,
@@ -105,8 +109,14 @@ function busyReasonText(reason?: string): string {
   return reason
 }
 
-function isFlapping(agent: PlatformMonitorAgent): boolean {
-  return agent.window_connects >= 2 || (agent.window_connects >= 1 && agent.window_disconnects >= 1)
+function renderChurnBadge(agent: PlatformMonitorAgent) {
+  const churn = classifyAgentConnectionChurn(agent)
+  if (churn.severity === "none") return null
+  return (
+    <Badge variant={churn.severity === "warning" ? "warning" : "outline"} title={churn.detail}>
+      {churn.label}
+    </Badge>
+  )
 }
 
 function agentStateBadge(agent: PlatformMonitorAgent) {
@@ -528,8 +538,34 @@ export function AssetPlatformPanel({
     () =>
       summarizeVersionConsistency(data?.agent_summary.versions ?? [], {
         gatewayReleaseCommit: data?.agent_summary.gateway_release_commit,
+        gatewayReleaseVersion: data?.agent_summary.gateway_release_version,
         driftedOnline: data?.agent_summary.drifted_online,
       }),
+    [data],
+  )
+
+  const severeFlappingCount = useMemo(
+    () => (data?.agents ?? []).filter((a) => classifyAgentConnectionChurn(a).severity === "warning").length,
+    [data],
+  )
+
+  const versionLabelByCommit = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const v of data?.agent_summary.versions ?? []) {
+      if (v.release_commit && v.release_version) {
+        map.set(v.release_commit, v.release_version)
+      }
+    }
+    for (const a of data?.agents ?? []) {
+      if (a.release_commit && a.release_version && !map.has(a.release_commit)) {
+        map.set(a.release_commit, a.release_version)
+      }
+    }
+    return map
+  }, [data])
+
+  const issuesSummaryText = useMemo(
+    () => (data ? summarizePlatformIssues(data.recent_issues, data.usage_summary.failed) : ""),
     [data],
   )
 
@@ -762,9 +798,15 @@ export function AssetPlatformPanel({
             {data && offlineTotalCount > 0 && (
               <Badge variant="warning">离线目标 {offlineTotalCount} 台</Badge>
             )}
-            {data && data.agent_summary.flapping_agents > 0 && (
-              <Badge variant="warning">时窗重连波动 {data.agent_summary.flapping_agents} 台</Badge>
-            )}
+            {data && severeFlappingCount > 0 ? (
+              <Badge variant="warning" title="所选时窗内断开 ≥ 2 次或重连 ≥ 5 次的 Agent">
+                频繁闪断 {severeFlappingCount} 台
+              </Badge>
+            ) : data && data.agent_summary.flapping_agents > 0 ? (
+              <Badge variant="outline" title="所选时窗内存在低频重连（常见于升级或控制面重启）">
+                时窗重连 {data.agent_summary.flapping_agents} 台
+              </Badge>
+            ) : null}
           </>
         }
         description="查看 Agent 隧道连接、版本一致、调用量、Token 消耗与执行异常（机器/容器/K8s 时序与告警在「机器资源」）。"
@@ -835,13 +877,15 @@ export function AssetPlatformPanel({
               label="在线 Agent"
               value={data.agent_summary.online}
               icon={PlugIcon}
-              tone={driftedOnlineCount > 0 || data.agent_summary.unenrolled_online > 0 || data.agent_summary.flapping_agents > 0 || (data.agent_summary.online === 0 && offlineTotalCount > 0) ? "warning" : "primary"}
+              tone={driftedOnlineCount > 0 || data.agent_summary.unenrolled_online > 0 || severeFlappingCount > 0 || (data.agent_summary.online === 0 && offlineTotalCount > 0) ? "warning" : "primary"}
               hint={
                 driftedOnlineCount > 0
                   ? `版本漂移 ${driftedOnlineCount} · 离线目标 ${offlineTotalCount}`
                   : data.agent_summary.unenrolled_online > 0
                     ? `已注册 ${data.agent_summary.enrolled_online} · 未绑定凭证 ${data.agent_summary.unenrolled_online}`
-                    : `离线目标 ${offlineTotalCount}（近期 ${data.agent_summary.recent_offline}） · 重连波动 ${data.agent_summary.flapping_agents}`
+                    : severeFlappingCount > 0
+                      ? `离线目标 ${offlineTotalCount} · 频繁闪断 ${severeFlappingCount} 台`
+                      : `离线目标 ${offlineTotalCount}（近期 ${data.agent_summary.recent_offline}） · 重连 ${data.agent_summary.flapping_agents} 台`
               }
             />
             <MetricCard
@@ -1035,7 +1079,9 @@ export function AssetPlatformPanel({
                             className="inline-flex items-center gap-1.5 rounded-md border bg-background/60 px-2.5 py-1 text-xs"
                           >
                             <span className="text-muted-foreground">Gateway 基线</span>
-                            <span className="font-mono text-foreground">{versionInfo.baselineCommit.slice(0, 8)}</span>
+                            <span className="font-mono text-foreground">
+                              {formatVersionLabel(versionInfo.baselineCommit, data.agent_summary.gateway_release_version)}
+                            </span>
                           </span>
                         )}
                         {data.agent_summary.versions.map((v) => {
@@ -1043,6 +1089,7 @@ export function AssetPlatformPanel({
                             { activity: "online", release_commit: v.release_commit },
                             data.agent_summary,
                           )
+                          const resolvedVer = v.release_version || versionLabelByCommit.get(v.release_commit)
                           return (
                             <span
                               key={v.release_commit || "unreported"}
@@ -1050,7 +1097,7 @@ export function AssetPlatformPanel({
                               className="inline-flex items-center gap-1.5 rounded-md border bg-background/60 px-2.5 py-1 text-xs"
                             >
                               <span className="font-mono text-foreground">
-                                {v.release_commit ? v.release_commit.slice(0, 8) : "未上报版本"}
+                                {formatVersionLabel(v.release_commit, resolvedVer)}
                               </span>
                               <Badge variant={isDriftedVersion ? "warning" : versionInfo.baselineCommit ? "success" : "outline"}>
                                 {v.count} 台{isDriftedVersion && v.release_commit ? " · 漂移" : ""}
@@ -1083,17 +1130,17 @@ export function AssetPlatformPanel({
                                     variant="warning"
                                     title={
                                       versionInfo.baselineCommit
-                                        ? `相对 Gateway 基线 ${versionInfo.baselineCommit.slice(0, 8)} 存在版本漂移`
+                                        ? `当前 ${formatVersionLabel(agent.release_commit, agent.release_version)}，与 Gateway 基线 ${formatVersionLabel(versionInfo.baselineCommit, data.agent_summary.gateway_release_version)} 不一致，可在平台管理「Agent 版本升级」对齐`
                                         : "相对在线主版本存在版本漂移或未上报版本"
                                     }
                                   >
-                                    版本漂移
+                                    {agent.release_version && agent.release_version !== "dev" ? `漂移 ${agent.release_version}` : "版本漂移"}
                                   </Badge>
                                 )}
                                 {!agent.enrolled && agent.activity === "online" && (
                                   <Badge variant="warning">未绑定注册凭证</Badge>
                                 )}
-                                {isFlapping(agent) && <Badge variant="warning">闪断重连</Badge>}
+                                {renderChurnBadge(agent)}
                               </div>
                               <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
                                 <span>并发 {agent.active_ops} / 排队 {agent.queued_ops}</span>
@@ -1130,7 +1177,9 @@ export function AssetPlatformPanel({
                       <div>
                         <h2 className="text-base font-semibold text-foreground">近期异常与运行追踪</h2>
                         <p className="text-xs text-muted-foreground">
-                          正在执行 {data.running_ops.length} · 脱离后台 {runningDetached} · 时窗异常 {data.recent_issues.length}
+                          异常 {data.recent_issues.length}
+                          {data.usage_summary.failed > data.recent_issues.length ? ` / 时窗共 ${data.usage_summary.failed}` : ""}
+                          {" · "}正在执行 {data.running_ops.length} · 脱离后台 {runningDetached}
                         </p>
                       </div>
                       <Button size="sm" variant="ghost" onClick={() => setTab("operations")}>
@@ -1138,41 +1187,122 @@ export function AssetPlatformPanel({
                       </Button>
                     </div>
 
+                    {issuesSummaryText && (
+                      <p className="border-b pb-2.5 text-xs font-medium text-warning">
+                        {issuesSummaryText}
+                      </p>
+                    )}
+
                     {!data.recent_issues.length && !data.running_ops.length ? (
                       <p className="py-8 text-center text-sm text-muted-foreground">
                         当前没有执行中任务或未恢复异常记录
                       </p>
                     ) : (
-                      <div className="divide-y">
-                        {[...data.running_ops, ...data.recent_issues].map((item) => {
-                          const meta = describeAuditStatus(item.status)
-                          const detail = item.error || item.command_summary || item.action
-                          return (
-                            <div key={item.id} className="space-y-1 py-2.5 text-sm">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <Badge variant={meta.variant}>{meta.label}</Badge>
-                                  <span className="font-medium text-foreground">{formatActionLabel(item.action)}</span>
-                                  {item.cluster && item.instance && (
-                                    <span className="font-mono text-xs text-muted-foreground">
-                                      {item.cluster}/{item.instance}
-                                    </span>
-                                  )}
-                                </div>
-                                {onOpenTarget && item.cluster && item.instance && (
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => jumpToTarget(item.cluster!, item.instance!, "audit", item.correlation_id)}
-                                  >
-                                    审计回执
-                                  </Button>
-                                )}
-                              </div>
-                              <p className="break-words font-mono text-xs text-muted-foreground">{detail}</p>
+                      <div className="space-y-4">
+                        {data.recent_issues.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="text-xs font-medium text-destructive">
+                              近期异常（{data.recent_issues.length}）
                             </div>
-                          )
-                        })}
+                            <div className="divide-y">
+                              {data.recent_issues.map((item) => {
+                                const meta = describeAuditStatus(item.status)
+                                const desc = describePlatformAuditItem(item)
+                                return (
+                                  <div key={item.id} className="space-y-1 py-2.5 text-sm">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <Badge variant={meta.variant}>{meta.label}</Badge>
+                                        <span className="font-medium text-foreground">{desc.headline}</span>
+                                        {item.cluster && item.instance && (
+                                          <span className="font-mono text-xs text-muted-foreground">
+                                            {item.cluster}/{item.instance}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="flex items-center gap-2">
+                                        <span className="text-2xs text-muted-foreground" title={fmtStamp(item.started_at)}>
+                                          {fmtStamp(item.started_at)}
+                                          {item.duration_ms !== undefined ? ` · ${formatDurationMs(item.duration_ms)}` : ""}
+                                        </span>
+                                        {onOpenTarget && item.cluster && item.instance && (
+                                          <Button
+                                            size="sm"
+                                            variant="ghost"
+                                            onClick={() => jumpToTarget(item.cluster!, item.instance!, "audit", item.correlation_id)}
+                                          >
+                                            审计回执
+                                          </Button>
+                                        )}
+                                      </div>
+                                    </div>
+                                    {desc.reason && (
+                                      <p className="text-xs text-destructive">{desc.reason}</p>
+                                    )}
+                                    {desc.technicalDetail && (
+                                      <details className="text-2xs text-muted-foreground">
+                                        <summary className="cursor-pointer select-none hover:text-foreground">查看原始诊断信息</summary>
+                                        <p className="mt-1 break-words rounded bg-muted/40 p-2 font-mono">{desc.technicalDetail}</p>
+                                      </details>
+                                    )}
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {data.running_ops.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="text-xs font-medium text-muted-foreground">
+                              正在执行 / 待收口（{data.running_ops.length}）
+                            </div>
+                            <div className="divide-y">
+                              {data.running_ops.map((item) => {
+                                const meta = describeAuditStatus(item.status)
+                                const desc = describePlatformAuditItem(item)
+                                return (
+                                  <div key={item.id} className="space-y-1 py-2.5 text-sm">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <Badge variant={meta.variant}>{meta.label}</Badge>
+                                        <span className="font-medium text-foreground">{desc.headline}</span>
+                                        {item.cluster && item.instance && (
+                                          <span className="font-mono text-xs text-muted-foreground">
+                                            {item.cluster}/{item.instance}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="flex items-center gap-2">
+                                        <span className="text-2xs text-muted-foreground" title={fmtStamp(item.started_at)}>
+                                          {fmtStamp(item.started_at)}
+                                        </span>
+                                        {onOpenTarget && item.cluster && item.instance && (
+                                          <Button
+                                            size="sm"
+                                            variant="ghost"
+                                            onClick={() => jumpToTarget(item.cluster!, item.instance!, "audit", item.correlation_id)}
+                                          >
+                                            审计回执
+                                          </Button>
+                                        )}
+                                      </div>
+                                    </div>
+                                    {desc.reason && (
+                                      <p className="text-xs text-muted-foreground">{desc.reason}</p>
+                                    )}
+                                    {desc.technicalDetail && (
+                                      <details className="text-2xs text-muted-foreground">
+                                        <summary className="cursor-pointer select-none hover:text-foreground">查看原始参数</summary>
+                                        <p className="mt-1 break-words rounded bg-muted/40 p-2 font-mono">{desc.technicalDetail}</p>
+                                      </details>
+                                    )}
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                   </CardContent>
@@ -1217,7 +1347,7 @@ export function AssetPlatformPanel({
                 <Inline gap={2} className="flex-wrap text-xs text-muted-foreground">
                   {versionInfo.baselineCommit && (
                     <span className="font-mono" title={versionInfo.baselineCommit}>
-                      Gateway 基线 {versionInfo.baselineCommit.slice(0, 8)}
+                      Gateway 基线 {formatVersionLabel(versionInfo.baselineCommit, data.agent_summary.gateway_release_version)}
                     </span>
                   )}
                   {isAdmin && onOpenAdminInstances && (
@@ -1252,10 +1382,9 @@ export function AssetPlatformPanel({
                         {filteredAgents.map((agent) => {
                           const probe = probes[agent.key]
                           const staleHeartbeat = agent.activity === "online" && (agent.heartbeat_age_ms ?? 0) > 90_000
-                          const flapping = isFlapping(agent)
                           const drifted = isAgentVersionDrifted(agent, data.agent_summary)
                           const driftTitle = versionInfo.baselineCommit
-                            ? `相对 Gateway 基线 ${versionInfo.baselineCommit.slice(0, 8)} 存在版本漂移`
+                            ? `当前 ${formatVersionLabel(agent.release_commit, agent.release_version)}，相对 Gateway 基线 ${formatVersionLabel(versionInfo.baselineCommit, data.agent_summary.gateway_release_version)} 存在版本漂移`
                             : "相对在线主版本存在版本漂移或未上报版本"
                           return (
                             <Fragment key={agent.key}>
@@ -1268,7 +1397,7 @@ export function AssetPlatformPanel({
                                     ) : agent.activity === "online" ? (
                                       <Badge variant="warning">开放接入</Badge>
                                     ) : null}
-                                    {flapping && <Badge variant="warning">闪断重连</Badge>}
+                                    {renderChurnBadge(agent)}
                                   </div>
                                   {agent.busy_reason && (
                                     <div className="mt-1 text-2xs text-warning">{busyReasonText(agent.busy_reason)}</div>
@@ -1650,13 +1779,13 @@ export function AssetPlatformPanel({
 
               <div className="flex flex-wrap items-center gap-1.5">
                 {agentStateBadge(detailAgent)}
-                {isFlapping(detailAgent) && <Badge variant="warning">闪断重连</Badge>}
+                {renderChurnBadge(detailAgent)}
                 {data && isAgentVersionDrifted(detailAgent, data.agent_summary) && (
                   <Badge variant="warning">版本漂移</Badge>
                 )}
-                {detailAgent.release_commit && (
+                {(detailAgent.release_commit || detailAgent.release_version) && (
                   <Badge variant="outline" className="font-mono">
-                    {detailAgent.release_commit.slice(0, 8)}
+                    {formatVersionLabel(detailAgent.release_commit, detailAgent.release_version)}
                   </Badge>
                 )}
               </div>
@@ -1818,7 +1947,7 @@ function AuditItemsTable({
         <TableBody>
           {items.map((item) => {
             const meta = describeAuditStatus(item.status)
-            const summary = item.command_summary || item.action
+            const desc = describePlatformAuditItem(item)
             return (
               <TableRow key={item.id}>
                 <TableCell>
@@ -1839,12 +1968,21 @@ function AuditItemsTable({
                 </TableCell>
                 <TableCell className="text-xs text-foreground">{item.user_name || item.user_id || "—"}</TableCell>
                 <TableCell className="max-w-md">
-                  <div className="break-words font-mono text-xs text-foreground">{summary}</div>
+                  <div className="text-xs font-medium text-foreground">{desc.headline}</div>
                   {item.model && (
                     <div className="mt-0.5 font-mono text-2xs text-muted-foreground">模型 {item.model}</div>
                   )}
-                  {showError && item.error && (
-                    <div className="mt-1 break-words font-mono text-2xs text-destructive">{item.error}</div>
+                  {showError && desc.reason && (
+                    <div className="mt-1 text-2xs text-destructive">{desc.reason}</div>
+                  )}
+                  {!showError && desc.reason && (
+                    <div className="mt-1 text-2xs text-muted-foreground">{desc.reason}</div>
+                  )}
+                  {desc.technicalDetail && (
+                    <details className="mt-1 text-2xs text-muted-foreground">
+                      <summary className="cursor-pointer select-none hover:text-foreground">查看原始参数</summary>
+                      <div className="mt-1 break-words rounded bg-muted/40 p-1.5 font-mono">{desc.technicalDetail}</div>
+                    </details>
                   )}
                   {item.correlation_id && (
                     <div className="mt-0.5 font-mono text-2xs text-muted-foreground">操作 {item.correlation_id}</div>

@@ -133,4 +133,67 @@ func TestGatewayMongoPlatformMonitorAndResourceAuditIntegration(t *testing.T) {
 	if len(opData.WindowEvents) != 0 || len(opData.ConnectionEvents) != 0 || len(opData.LoadSamples) != 0 {
 		t.Fatalf("ungranted operator leaked data: %+v", opData)
 	}
+
+	// Immutable agent:upgrade admission/polling receipts must not pollute RunningOps,
+	// while real running exec calls and terminal upgrade failures remain visible.
+	acceptedUpgradeID, err := store.StartAudit(AuditEvent{
+		UserID: admin.ID, Username: admin.Name, Cluster: "zheyin", Instance: "admin",
+		Action: ActionAgentUpgrade, Session: "upg-acc", CorrelationID: "upgrade_acc_1",
+		Status: "accepted", CommandSummary: "doops_agent_upgrade phase=preflight", StartedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("StartAudit accepted upgrade: %v", err)
+	}
+	observingUpgradeID, err := store.StartAudit(AuditEvent{
+		UserID: admin.ID, Username: admin.Name, Cluster: "zheyin", Instance: "admin",
+		Action: ActionAgentUpgrade, Session: "upg-obs", CorrelationID: "upgrade_acc_1",
+		Status: "observing", CommandSummary: "doops_agent_upgrade phase=observe", StartedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("StartAudit observing upgrade: %v", err)
+	}
+	failedUpgradeID, err := store.StartAudit(AuditEvent{
+		UserID: admin.ID, Username: admin.Name, Cluster: "zheyin", Instance: "admin",
+		Action: ActionAgentUpgrade, Session: "upg-err", CorrelationID: "upgrade_err_1",
+		CommandSummary: "doops_agent_upgrade phase=apply", StartedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("StartAudit failed upgrade: %v", err)
+	}
+	if err := store.FinishAudit(failedUpgradeID, AuditFinish{Status: "error", Error: "upgrade_rollout_failed", EndedAt: now.Add(time.Second)}); err != nil {
+		t.Fatalf("FinishAudit failed upgrade: %v", err)
+	}
+	liveExecID, err := store.StartAudit(AuditEvent{
+		UserID: admin.ID, Username: admin.Name, Cluster: "zheyin", Instance: "admin",
+		Action: ActionExec, Session: "live-1", CommandSummary: "kubectl get pods", StartedAt: now,
+	})
+	if err != nil {
+		t.Fatalf("StartAudit live exec: %v", err)
+	}
+
+	afterData, err := store.LoadPlatformMonitorData(ctx, platformMonitorQuery{
+		FromMs:  now.Add(-time.Minute).UnixMilli(),
+		ToMs:    now.Add(time.Minute).UnixMilli(),
+		UserID:  admin.ID,
+		IsAdmin: true,
+	})
+	if err != nil {
+		t.Fatalf("LoadPlatformMonitorData after upgrade events: %v", err)
+	}
+	if len(afterData.RunningOps) != 1 || afterData.RunningOps[0].ID != liveExecID {
+		t.Fatalf("RunningOps = %+v, want only live exec %d (must exclude upgrade accepted=%d observing=%d)",
+			afterData.RunningOps, liveExecID, acceptedUpgradeID, observingUpgradeID)
+	}
+	var sawFailedUpgrade, sawAcceptedUpgrade bool
+	for _, ev := range afterData.WindowEvents {
+		if ev.ID == failedUpgradeID {
+			sawFailedUpgrade = true
+		}
+		if ev.ID == acceptedUpgradeID || ev.ID == observingUpgradeID {
+			sawAcceptedUpgrade = true
+		}
+	}
+	if !sawFailedUpgrade || sawAcceptedUpgrade {
+		t.Fatalf("WindowEvents filter mismatch: sawFailed=%v sawAcceptedOrObserving=%v", sawFailedUpgrade, sawAcceptedUpgrade)
+	}
 }
