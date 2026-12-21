@@ -57,9 +57,10 @@ export function installPdfWorkerUrlNormalizer(): Promise<void> {
   if (installPromise) return installPromise
   installPromise = import("pdfjs-dist/legacy/build/pdf.mjs")
     .then((pdfjs) => {
-      if (pdfjs && typeof pdfjs.GlobalWorkerOptions === "object" && pdfjs.GlobalWorkerOptions) {
+      const opts = pdfjs?.GlobalWorkerOptions as unknown
+      if (opts && (typeof opts === "object" || typeof opts === "function")) {
         wrapGlobalWorkerOptions(
-          pdfjs.GlobalWorkerOptions as unknown as Record<PropertyKey, unknown>,
+          opts as Record<PropertyKey, unknown>,
           () => window.location.origin,
         )
       }

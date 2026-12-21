@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.267] — 2026-12-22
+
+### Fixed
+
+- **修复 `installPdfWorkerUrlNormalizer` 对 ES6 `class GlobalWorkerOptions` 的类型判断**：`pdfjs-dist` 导出的 `GlobalWorkerOptions` 为 ES6 `class`（`typeof === "function"`），放宽判断为 `object || function` 并补齐真实导入单测，彻底修复 AI 助手右侧 PDF 成果内嵌画布预览。
+
 ## [0.3.266] — 2026-12-22
 
 ### Fixed
