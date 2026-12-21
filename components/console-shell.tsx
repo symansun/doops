@@ -90,7 +90,7 @@ import { ConsoleNav } from "./console-nav"
 import { SessionInput } from "./session-input"
 import { OnboardingGuide } from "./onboarding-guide"
 import { WhatsNewDialog, type WhatsNewMode } from "./whats-new-dialog"
-import { Button, SegmentedControl, SplitResizeHandle, StatusBanner } from "./ui"
+import { Button, ConsolePage, ConsoleSubBar, SegmentedControl, SplitResizeHandle, StatusBanner } from "./ui"
 import {
   SparkIcon,
   HistoryIcon,
@@ -1912,7 +1912,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       ) : view === "catalog" ? (
         catalogKind === "k8s" || catalogKind === "credentials" ? null : <PluginErrorBoundary pluginId={currentOwningPlugin?.id ?? catalogKind} pluginName={currentOwningPlugin?.name} onGoHome={() => openView(CONSOLE_HOME)}>
               {catalogKind === "database" && (
-                <div className="border-b bg-card px-4 py-2">
+                <ConsoleSubBar>
                   <SegmentedControl
                     value={databaseCatalogView}
                     ariaLabel="数据库平台视图"
@@ -1925,17 +1925,17 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                       { value: "compare", label: "数据库差异检查" },
                     ]}
                   />
-                </div>
+                </ConsoleSubBar>
               )}
               {catalogKind === "database" && databaseCatalogView === "compare" ? (
-                <div className="min-h-0 flex-1 overflow-y-auto p-4">
+                <ConsolePage>
                   <DatabaseCompare
                     key={`compare-${consoleScopeKey(session)}`}
                     session={session}
                     targets={directory}
                     defaultSourceTarget={onlineSelected}
                   />
-                </div>
+                </ConsolePage>
               ) : catalogKind === "image" ? (
                 <ImageLedgerPanel
                   key={`image-ledger-${consoleScopeKey(session)}`}
@@ -2002,14 +2002,12 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                 </>
               )}</PluginErrorBoundary>
       ) : view === "assets" && !isAdmin && isAdminDestination({ view: "assets", area: assetPage.section }) ? (
-        <section className="min-h-0 flex-1 overflow-auto p-6">
-          <div className="max-w-xl space-y-3">
-            <StatusBanner tone="warning">
-              当前账号不是平台管理员，无法访问该平台级页面。
-            </StatusBanner>
-            <Button size="sm" onClick={() => openView(CONSOLE_HOME)}>返回首页</Button>
-          </div>
-        </section>
+        <ConsolePage variant="prose" contentClassName="space-y-3">
+          <StatusBanner tone="warning">
+            当前账号不是平台管理员，无法访问该平台级页面。
+          </StatusBanner>
+          <Button size="sm" onClick={() => openView(CONSOLE_HOME)}>返回首页</Button>
+        </ConsolePage>
       ) : view === "assets" ? (
         <PluginErrorBoundary pluginId={currentOwningPlugin?.id ?? assetPage.section} pluginName={currentOwningPlugin?.name} onGoHome={() => openView(CONSOLE_HOME)}>
           <AssetInventory
@@ -2053,14 +2051,12 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           />
         </PluginErrorBoundary>
       ) : view === "observability" && !isAdmin && isAdminDestination({ view: "observability", area: observabilityPage.section }) ? (
-        <section className="min-h-0 flex-1 overflow-auto p-6">
-          <div className="max-w-xl space-y-3">
-            <StatusBanner tone="warning">
-              当前账号不是平台管理员，无法访问该平台级页面。
-            </StatusBanner>
-            <Button size="sm" onClick={() => openView(CONSOLE_HOME)}>返回首页</Button>
-          </div>
-        </section>
+        <ConsolePage variant="prose" contentClassName="space-y-3">
+          <StatusBanner tone="warning">
+            当前账号不是平台管理员，无法访问该平台级页面。
+          </StatusBanner>
+          <Button size="sm" onClick={() => openView(CONSOLE_HOME)}>返回首页</Button>
+        </ConsolePage>
       ) : view === "observability" ? (
         <PluginErrorBoundary pluginId={currentOwningPlugin?.id ?? observabilityPage.section} pluginName={currentOwningPlugin?.name} onGoHome={() => openView(CONSOLE_HOME)}>
           <ObservabilityHub
@@ -2168,7 +2164,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
         </PluginErrorBoundary>
       ) : view === "extensions" ? (
         <PluginErrorBoundary pluginId={currentOwningPlugin?.id ?? extensionPage.section} pluginName={currentOwningPlugin?.name} onGoHome={() => openView(CONSOLE_HOME)}>
-          <div className="min-h-0 flex-1 overflow-auto p-4">
+          <ConsolePage>
             <PluginCenterPanel
               key={consoleScopeKey(session)}
               session={session}
@@ -2196,7 +2192,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                   : undefined
               }
             />
-          </div>
+          </ConsolePage>
         </PluginErrorBoundary>
       ) : view === "deploy" ? (
         <PluginErrorBoundary pluginId={currentOwningPlugin?.id ?? deploySection} pluginName={currentOwningPlugin?.name} onGoHome={() => openView(CONSOLE_HOME)}>
@@ -2208,7 +2204,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
           const activeL2 = findPluginView(pluginState, activePluginId)
           if (!activeL2) {
             return (
-              <section className="min-h-0 flex-1 space-y-3 overflow-auto p-6">
+              <ConsolePage variant="prose" contentClassName="space-y-3">
                 <StatusBanner tone="warning">
                   未找到指定的场景插件（<code>{activePluginId || "未知"}</code>），请前往插件中心确认该应用是否已启用。
                 </StatusBanner>
@@ -2220,7 +2216,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                     前往场景装配
                   </Button>
                 </div>
-              </section>
+              </ConsolePage>
             )
           }
           return (
@@ -2265,12 +2261,12 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               }}
             />
           ) : (
-            <div className="max-w-xl space-y-3 p-6">
+            <ConsolePage variant="prose" contentClassName="space-y-3">
               <StatusBanner tone="warning">
                 当前账号不是平台管理员，无法访问「平台管理」页面。
               </StatusBanner>
               <Button size="sm" onClick={() => openView(CONSOLE_HOME)}>返回首页</Button>
-            </div>
+            </ConsolePage>
           )}
         </section>
       ) : null}
@@ -2285,7 +2281,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
 
           {tab === "tasks" ? (
-            <section className="min-h-0 flex-1 overflow-auto p-4">
+            <ConsolePage>
               <AutomationPanel
                 session={session}
                 targets={directory}
@@ -2317,7 +2313,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
                   selectTab("ask")
                 }}
               />
-            </section>
+            </ConsolePage>
           ) : tab === "audit" ? (
             <div className="flex min-h-0 flex-1 flex-col">
               <AuditPanel
@@ -2353,9 +2349,9 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               const targetPlugin = findPluginView(pluginState, targetPluginId)
               if (!targetPlugin) {
                 return (
-                  <section className="min-h-0 flex-1 overflow-auto p-6">
+                  <ConsolePage variant="prose">
                     <StatusBanner tone="warning">未找到对应的场景插件（{targetPluginId}）。</StatusBanner>
-                  </section>
+                  </ConsolePage>
                 )
               }
               return (
@@ -2387,18 +2383,18 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
               )
             })()
           ) : tab === "k8s" && clusterAvailable === false ? (
-            <section className="min-h-0 flex-1 space-y-3 overflow-auto p-4">
+            <ConsolePage variant="prose" contentClassName="space-y-3">
               <StatusBanner tone="warning">当前目标没有可用的 Kubernetes 集群。</StatusBanner>
               <Button size="sm" onClick={() => selectTab("overview")}>返回 Agent 概览</Button>
-            </section>
+            </ConsolePage>
           ) : !onlineSelected && tab !== "terminal" ? (
-            <section className="min-h-0 flex-1 overflow-auto p-4">
+            <ConsolePage variant="prose">
               <div className="card-surface space-y-3 p-5">
                 <h2 className="font-semibold">{targetTabLabel(tab)}</h2>
                 <p role="status" className="text-sm text-muted-foreground">{selected.instance} 当前离线。Agent 重新连接后即可使用此工具。</p>
                 <Button size="sm" disabled={loading} onClick={() => refresh("user")}>重新检查是否在线</Button>
               </div>
-            </section>
+            </ConsolePage>
           ) : tab === "ask" ? null : (
             <div className="min-h-0 flex-1">
               {tab === "database" && (

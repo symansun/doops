@@ -8,7 +8,7 @@ import { addAgentRunNote, addAgentRunOutput, addAgentRunResult, startAgentRun, t
 import { getTunnelStatus, isSafePreviewUrl, issueTunnelPreviewGrant } from "@/lib/tunnels"
 import { useLoader } from "@/lib/use-loader"
 import { AgentRunOutput } from "@/components/agent-run-output"
-import { Badge, Button, Input, Select, SegmentedControl, StatusBanner, Textarea } from "./ui"
+import { Badge, Button, ConsolePage, Input, Select, SegmentedControl, StatusBanner, Textarea } from "./ui"
 
 type WebsiteMode = "check" | "plan" | "apply"
 type SiteKind = "auto" | "static" | "proxy"
@@ -224,7 +224,7 @@ export function WebsitePanel({
   const tunnelConnected = Boolean(tunnelStatus?.configured && tunnelStatus?.connected)
 
   return (
-    <div className="h-full space-y-4 overflow-y-auto p-4">
+    <ConsolePage className="h-full" contentClassName="space-y-4">
       <section aria-label="在线端口与内部站点直达" className="card-surface space-y-3 p-4">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -483,7 +483,7 @@ export function WebsitePanel({
           </section>
         </div>
       </div>
-    </div>
+    </ConsolePage>
   )
 }
 

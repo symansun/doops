@@ -7,7 +7,7 @@ import { TOOLS } from "@/lib/gateway"
 import { addAgentRunNote, addAgentRunOutput, addAgentRunResult, startAgentRun, type AgentRun, type AgentRunNote } from "@/lib/agent-output"
 import { downloadTableCsv, downloadXlsx, extractTablesFromAgentText, unwrapAssistantText } from "@/lib/database-export"
 import { AgentRunOutput } from "@/components/agent-run-output"
-import { Badge, Button, Input, SegmentedControl, Select, StatusBanner, Switch, Textarea } from "./ui"
+import { Badge, Button, ConsolePage, Input, SegmentedControl, Select, StatusBanner, Switch, Textarea } from "./ui"
 import { DatabaseInventory, type DatabaseCandidate } from "./database-inventory"
 import { DatabaseExplorer, type DatabaseActiveContext } from "./database-explorer"
 
@@ -255,7 +255,7 @@ export function DatabasePanel({
   }
 
   return (
-    <div className="h-full w-full min-w-0 overflow-y-auto overflow-x-hidden p-4">
+    <ConsolePage className="h-full overflow-x-hidden">
       {onOpenCompare && !selectedAsset && (
         <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
           <Button size="sm" variant="outline" disabled={running || sqlRunning} onClick={onOpenCompare}>
@@ -475,7 +475,7 @@ export function DatabasePanel({
           </section>
         </fieldset>
       </details>
-    </div>
+    </ConsolePage>
   )
 }
 

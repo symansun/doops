@@ -109,6 +109,7 @@ import {
   TableHeader,
   TableRow,
   Textarea,
+  ConsolePage,
 } from "@/components/ui"
 
 type ExtractedMetric = {
@@ -798,7 +799,7 @@ export function SkillPluginHost({
 
   if (!manifest) {
     return (
-      <section className="min-h-0 flex-1 space-y-3 overflow-auto p-6">
+      <ConsolePage variant="prose" contentClassName="space-y-3">
         <StatusBanner tone="warning">
           插件「{plugin.name}」的配置文件不可用{plugin.manifest_error ? `：${plugin.manifest_error}` : ""}。
         </StatusBanner>
@@ -818,7 +819,7 @@ export function SkillPluginHost({
             )}
           </div>
         )}
-      </section>
+      </ConsolePage>
     )
   }
 
@@ -1004,8 +1005,7 @@ export function SkillPluginHost({
         className="bg-card/60 px-4 sm:px-6"
       />
 
-      <div className="min-h-0 flex-1 overflow-auto px-4 py-4 sm:px-6 sm:py-5">
-        <div className="w-full min-w-0 space-y-4">
+      <ConsolePage contentClassName="space-y-4">
           {error && <StatusBanner tone="error">{error}</StatusBanner>}
           {notice && (
             <StatusBanner tone="success" compact>
@@ -1505,8 +1505,7 @@ export function SkillPluginHost({
               )}
             </div>
           )}
-        </div>
-      </div>
+      </ConsolePage>
     </HostRoot>
   )
 }

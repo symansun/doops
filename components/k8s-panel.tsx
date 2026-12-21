@@ -23,7 +23,7 @@ import {
   type K8sOperation,
 } from "@/lib/k8s"
 import type { K8sOverviewKey, K8sResource } from "@/lib/k8s-overview"
-import { Button, Checkbox, Input, Select, StatusBanner } from "./ui"
+import { Button, Checkbox, ConsolePage, Input, Select, StatusBanner } from "./ui"
 import { K8sResourceOverview } from "./k8s-resource-overview"
 
 const READ_OPERATIONS = (Object.keys(K8S_OPERATIONS) as K8sOperation[]).filter((op) => !K8S_OPERATIONS[op].mutation)
@@ -201,7 +201,7 @@ export function K8sPanel({
   const helmRelease = input.operation.startsWith("helm-") && input.operation !== "helm-list"
 
   return (
-    <div className="h-full overflow-y-auto p-4">
+    <ConsolePage className="h-full">
       <K8sResourceOverview
         initialNamespace={initialNamespace}
         session={session}
@@ -318,7 +318,7 @@ export function K8sPanel({
           </pre>
         </div>
       </details>
-    </div>
+    </ConsolePage>
   )
 }
 

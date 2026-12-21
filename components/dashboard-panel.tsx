@@ -110,6 +110,7 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  ConsolePage,
 } from "./ui"
 
 const NODE_VIEW_STORAGE_KEY = "doops.console.homeNodeView.v1"
@@ -392,9 +393,8 @@ export function DashboardPanel({
   const primaryOnlineTarget = targets[0] ?? null
 
   return (
-    <section aria-label="控制台首页" className="min-h-0 flex-1 overflow-auto">
-      <div className="px-4 py-4">
-        <header className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
+    <ConsolePage aria-label="控制台首页">
+      <header className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             <h1 className="text-lg font-semibold text-foreground">运行总览</h1>
             <span className="inline-flex items-center gap-2 rounded-full border border-border/80 bg-card px-2.5 py-1 text-xs text-muted-foreground">
@@ -695,8 +695,7 @@ export function DashboardPanel({
             />
           </Stack>
         </div>}
-      </div>
-    </section>
+    </ConsolePage>
   )
 }
 

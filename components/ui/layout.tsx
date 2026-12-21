@@ -112,3 +112,81 @@ export const Container = forwardRef<HTMLDivElement, ContainerProps>(function Con
 export function Spacer({ className }: { className?: string }) {
   return <span aria-hidden="true" className={cn("flex-1", className)} />
 }
+
+export type ConsolePageVariant = "standard" | "wide" | "prose" | "immersive"
+
+const consolePageRailClass: Record<Exclude<ConsolePageVariant, "immersive">, string> = {
+  standard: "mx-auto w-full min-w-0 max-w-screen-2xl",
+  wide: "w-full min-w-0 max-w-none",
+  prose: "mx-auto w-full min-w-0 max-w-4xl",
+}
+
+export interface ConsolePageProps extends HTMLAttributes<HTMLDivElement> {
+  /**
+   * Unified console page frame:
+   * - `standard` (default): consistent scroll viewport padding (`px-4 py-4 sm:px-6 sm:py-5`)
+   *   and comfortable max-width rail (`max-w-screen-2xl`, 96rem) so all console pages align.
+   * - `wide`: same outer padding without a horizontal max-width cap for ultra-dense multi-column tables.
+   * - `prose`: same outer padding with a reading/form-focused rail (`max-w-4xl`).
+   * - `immersive`: full-viewport zero-padding workspace (`overflow-hidden`) for AI chat, terminal, or file browser.
+   */
+  variant?: ConsolePageVariant
+  /** When true, omits the outer scroll container and padding so nested/tabbed panels never double-pad. */
+  embedded?: boolean
+  /** Extra classes applied to the width-constrained inner content rail (e.g. `space-y-4`). */
+  contentClassName?: string
+  as?: ElementType
+}
+
+// Single Padding Owner for every console viewport. Top-level views wrap their
+// scroll area in <ConsolePage>; ConsoleShell must never add ad-hoc p-4/p-6.
+export const ConsolePage = forwardRef<HTMLDivElement, ConsolePageProps>(function ConsolePage(
+  { variant = "standard", embedded = false, contentClassName, as: Tag = "section", className, children, ...props },
+  ref,
+) {
+  if (embedded) {
+    return (
+      <Tag ref={ref} className={cn("min-w-0", contentClassName, className)} {...props}>
+        {children}
+      </Tag>
+    )
+  }
+  if (variant === "immersive") {
+    return (
+      <Tag ref={ref} className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden", className)} {...props}>
+        {children}
+      </Tag>
+    )
+  }
+  return (
+    <Tag
+      ref={ref}
+      className={cn("min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4 sm:px-6 sm:py-5", className)}
+      {...props}
+    >
+      <div className={cn(consolePageRailClass[variant], contentClassName)}>
+        {children}
+      </div>
+    </Tag>
+  )
+})
+
+export interface ConsoleSubBarProps extends HTMLAttributes<HTMLDivElement> {
+  variant?: Exclude<ConsolePageVariant, "immersive">
+  as?: ElementType
+}
+
+// Sticky sub-header bar (e.g., PageTabs / context strip) aligned to the exact
+// same horizontal padding and max-width rail as <ConsolePage>.
+export const ConsoleSubBar = forwardRef<HTMLDivElement, ConsoleSubBarProps>(function ConsoleSubBar(
+  { variant = "standard", as: Tag = "div", className, children, ...props },
+  ref,
+) {
+  return (
+    <Tag ref={ref} className={cn("shrink-0 border-b bg-card px-4 py-2 sm:px-6", className)} {...props}>
+      <div className={consolePageRailClass[variant]}>
+        {children}
+      </div>
+    </Tag>
+  )
+})

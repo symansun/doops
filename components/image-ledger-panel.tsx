@@ -15,6 +15,7 @@ import {
 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
+import { ConsolePage } from "@/components/ui"
 import type { ImageCatalogSubTab } from "@/lib/console-views"
 import { listCredentials, type CredentialResource } from "@/lib/credentials"
 import {
@@ -845,7 +846,7 @@ export function ImageLedgerPanel({
   }, [detailRepo])
 
   return (
-    <section aria-label="镜像管理" className="min-h-0 flex-1 space-y-4 overflow-auto p-4">
+    <ConsolePage aria-label="镜像管理" contentClassName="space-y-4">
       <PageHeader
         title="镜像台账"
         badge={
@@ -2008,6 +2009,6 @@ export function ImageLedgerPanel({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </section>
+    </ConsolePage>
   )
 }

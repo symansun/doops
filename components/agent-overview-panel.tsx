@@ -8,7 +8,7 @@ import type { PluginStateResponse } from "@/lib/plugins/types"
 import { CurrentMachineSection } from "./dashboard-panel"
 import { NodeInfoCard } from "./node-info-card"
 import { TargetManifestCard } from "./target-manifest-card"
-import { Button } from "./ui"
+import { Button, ConsolePage } from "./ui"
 
 export function AgentOverviewPanel({
   session,
@@ -48,7 +48,7 @@ export function AgentOverviewPanel({
         )}
       </div>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4 sm:p-6">
+      <ConsolePage contentClassName="space-y-4">
         <CurrentMachineSection selected={target} />
 
         {targetPlugins.length > 0 && (
@@ -86,7 +86,7 @@ export function AgentOverviewPanel({
           online={online}
           onRunningChange={onRunningChange}
         />
-      </div>
+      </ConsolePage>
     </div>
   )
 }

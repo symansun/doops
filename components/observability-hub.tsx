@@ -11,6 +11,7 @@ import { sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import { resolveTargetModel } from "@/lib/gateway"
 import { canNavigateDestination } from "@/lib/plugins/resolver"
 import type { PluginStateResponse } from "@/lib/plugins/types"
+import { ConsolePage } from "@/components/ui"
 
 const observabilityLoading = (label: string) => () => (
   <div role="status" className="flex min-h-48 items-center justify-center p-6 text-sm text-muted-foreground">
@@ -108,9 +109,8 @@ export function ObservabilityHub({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div
+      <ConsolePage
         key={JSON.stringify([scope, page.section, page.section === "monitor" ? "monitor" : page.section === "board" ? "board" : page])}
-        className="min-h-0 flex-1 overflow-auto p-4"
       >
         {page.section === "situation" ? (
           <SituationalDashboardPanel
@@ -210,7 +210,7 @@ export function ObservabilityHub({
             onRunningChange={onRunningChange}
           />
         )}
-      </div>
+      </ConsolePage>
     </div>
   )
 }

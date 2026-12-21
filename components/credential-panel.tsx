@@ -57,6 +57,7 @@ import {
   Textarea,
   type ColumnDef,
   type DataTableRowAction,
+  ConsolePage,
 } from "./ui"
 import {
   BanIcon,
@@ -763,7 +764,7 @@ export function CredentialPanel({
         />
       )}
 
-      <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
+      <ConsolePage>
         <DataTable<CredentialResource, unknown>
           density="compact"
           paginate
@@ -1174,7 +1175,7 @@ export function CredentialPanel({
             ] satisfies ColumnDef<CredentialResource, unknown>[]
           }
         />
-      </div>
+      </ConsolePage>
 
       {action?.kind === "payload" && (
         <PayloadDialog

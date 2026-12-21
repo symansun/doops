@@ -8,7 +8,7 @@ import { ASSET_LEDGER_SECTIONS } from "@/lib/console-views"
 import { fetchTargets, sessionIsAdmin, type Session, type Target } from "@/lib/client"
 import { canNavigateDestination } from "@/lib/plugins/resolver"
 import type { PluginStateResponse } from "@/lib/plugins/types"
-import { Button } from "./ui"
+import { Button, ConsolePage } from "./ui"
 
 const assetPluginLoading = (label: string) => () => (
   <div role="status" className="flex min-h-48 items-center justify-center p-6 text-sm text-muted-foreground">
@@ -159,7 +159,7 @@ export function AssetInventory({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div key={JSON.stringify([scope, page.section, page])} className="min-h-0 flex-1 overflow-auto p-4">
+      <ConsolePage key={JSON.stringify([scope, page.section, page])}>
         {page.section === "machines" && (
           <MachineAssetsPanel
             initialPage={"machineId" in page ? page : undefined}
@@ -209,7 +209,7 @@ export function AssetInventory({
             }}
           />
         )}
-      </div>
+      </ConsolePage>
     </div>
   )
 }

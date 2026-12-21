@@ -48,6 +48,7 @@ import {
   Skeleton,
   StatusBanner,
   type ColumnDef,
+  ConsolePage,
 } from "@/components/ui"
 import type { Session, Target } from "@/lib/client"
 import type { SecurityArea, SecurityPage } from "@/lib/console-views"
@@ -751,8 +752,8 @@ export function SecurityCenterHub({
         : `${score.grade} 级 · ${score.score} 分`
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
-      <div className="mx-auto max-w-7xl space-y-5">
+    <ConsolePage>
+      <div className="space-y-5">
         <PageHeader
           title="DoSecurity 安全中心"
           badge={
@@ -1561,6 +1562,6 @@ export function SecurityCenterHub({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </ConsolePage>
   )
 }

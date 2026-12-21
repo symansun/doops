@@ -6,7 +6,7 @@ import type { Session } from "@/lib/client"
 import { mutatePluginState } from "@/lib/plugins/client"
 import { formatScenarioName } from "@/lib/plugins/resolver"
 import type { PluginOwnerRef, PluginStateResponse } from "@/lib/plugins/types"
-import { Badge, Button, Card, CardContent, StatusBanner } from "@/components/ui"
+import { Badge, Button, Card, CardContent, ConsolePage, StatusBanner } from "@/components/ui"
 
 export function PluginDisabledState({
   session,
@@ -56,7 +56,7 @@ export function PluginDisabledState({
   }
 
   return (
-    <section aria-label="插件已停用" className="min-h-0 flex-1 overflow-auto p-6">
+    <ConsolePage aria-label="插件已停用" variant="prose">
       <Card className="mx-auto max-w-xl">
         <CardContent className="space-y-4 p-6">
           <div className="flex items-start gap-3">
@@ -100,6 +100,6 @@ export function PluginDisabledState({
           </div>
         </CardContent>
       </Card>
-    </section>
+    </ConsolePage>
   )
 }

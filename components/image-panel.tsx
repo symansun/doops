@@ -2,7 +2,7 @@
 
 import { Boxes, Send, Square } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
-import { Button, Card, CardContent, Checkbox, Input, Select, SegmentedControl, StatusBanner } from "./ui"
+import { Button, Card, CardContent, Checkbox, ConsolePage, Input, Select, SegmentedControl, StatusBanner } from "./ui"
 import { callTool, extractText, type Session, type Target, type ToolCancel } from "@/lib/client"
 import {
   appendImageOutput,
@@ -234,7 +234,7 @@ export function ImagePanel({
         />
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+      <ConsolePage>
         <Card>
           <CardContent className="p-4 sm:p-5">
             <form
@@ -391,7 +391,7 @@ export function ImagePanel({
             )}
           </div>
         )}
-      </div>
+      </ConsolePage>
     </div>
   )
 }

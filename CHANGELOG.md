@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.258] — 2026-12-21
+
+### Changed
+
+- **统一控制台全站页面边距与宽度标尺（`<ConsolePage>` + `<ConsoleSubBar>`，Single Padding Owner）**：
+  - 在 `components/ui/layout.tsx`（由 `@/components/ui` 导出）新增唯一控制台页面外壳 `<ConsolePage>`（支持 `standard` / `wide` / `prose` / `immersive` 四种标准模式及 `embedded` 嵌套免双层内距模式）与吸顶二级栏 `<ConsoleSubBar>`，全站标准视图统一 `px-4 py-4 sm:px-6 sm:py-5` 响应内距与 `max-w-screen-2xl` 居中内容轨；
+  - 收口 `ConsoleShell` 全部 9 处散落 `overflow-auto p-4/p-6` 分支及 15 个核心控制台顶层面板（运行总览、Agent 概览、资产台账、监控中心、凭据、镜像、目录、数据库、K8s、网站、场景插件、DoSecurity 安全中心与错误/停用态）；
+  - 同步更新 `DESIGN.md` 并在 `lib/console-guards.test.mjs` 新增静态门禁，防止后续页面再次出现内距与宽度漂移。
+
 ## [0.3.257] — 2026-12-21
 
 ### Fixed

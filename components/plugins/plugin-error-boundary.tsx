@@ -1,7 +1,7 @@
 "use client"
 
 import { Component, type ErrorInfo, type ReactNode } from "react"
-import { Button, Card, CardContent } from "@/components/ui"
+import { Button, Card, CardContent, ConsolePage } from "@/components/ui"
 
 interface Props {
   pluginId: string
@@ -41,7 +41,7 @@ export class PluginErrorBoundary extends Component<Props, State> {
     const label = this.props.pluginName || this.props.pluginId
     const isStaleChunk = CHUNK_LOAD_RE.test(this.state.message)
     return (
-      <section role="alert" className="min-h-0 flex-1 overflow-auto p-6">
+      <ConsolePage role="alert" variant="prose">
         <Card className="mx-auto max-w-xl">
           <CardContent className="space-y-4 p-6">
             <div className="space-y-1">
@@ -83,7 +83,7 @@ export class PluginErrorBoundary extends Component<Props, State> {
             </div>
           </CardContent>
         </Card>
-      </section>
+      </ConsolePage>
     )
   }
 }

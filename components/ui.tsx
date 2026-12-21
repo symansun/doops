@@ -92,7 +92,23 @@ export {
   type ColumnDef,
 } from "./ui/data-table"
 export { PortalContainer, PortalFrame, type PortalContainerProps, type PortalFrameProps } from "./ui/portal-shell"
-export { Stack, Inline, Grid, Container, Spacer, type Space, type StackProps, type InlineProps, type GridProps, type ContainerProps } from "./ui/layout"
+export {
+  Stack,
+  Inline,
+  Grid,
+  Container,
+  Spacer,
+  ConsolePage,
+  ConsoleSubBar,
+  type Space,
+  type StackProps,
+  type InlineProps,
+  type GridProps,
+  type ContainerProps,
+  type ConsolePageVariant,
+  type ConsolePageProps,
+  type ConsoleSubBarProps,
+} from "./ui/layout"
 export {
   DropdownMenu,
   DropdownMenuTrigger,

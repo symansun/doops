@@ -29,6 +29,7 @@ import {
   StatusBanner,
   type ColumnDef,
   type DataTableRowAction,
+  ConsolePage,
 } from "./ui"
 
 export type ResourceKind = "database" | "image" | "repository"
@@ -701,9 +702,9 @@ export function ResourceCatalogPanel({
     </>
   )
 
-  if (embedded) {
-    return <div className="min-w-0 space-y-4">{content}</div>
-  }
-
-  return <section className="min-h-0 flex-1 space-y-4 overflow-auto p-4">{content}</section>
+  return (
+    <ConsolePage embedded={embedded} contentClassName="space-y-4">
+      {content}
+    </ConsolePage>
+  )
 }
