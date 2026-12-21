@@ -51,7 +51,7 @@ type BuiltinPluginDefinition struct {
 	Tier               string   `json:"tier"` // always "builtin"
 	Name               string   `json:"name"`
 	Description        string   `json:"description"`
-	Category           string   `json:"category"` // observability | infrastructure | delivery | data | ops | security
+	Category           string   `json:"category"`         // observability | infrastructure | delivery | data | ops | security
 	Access             string   `json:"access,omitempty"` // target_member | platform_admin
 	NavIDs             []string `json:"nav_ids"`
 	TargetTabs         []string `json:"target_tabs"`

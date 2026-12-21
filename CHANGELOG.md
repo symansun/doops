@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.269] — 2026-12-22
+
+### Fixed
+
+- **补齐通用能力访问分级模型的 `gofmt` 与侧栏权限单测断言**：修正 `plugin_catalog.go` 格式化并更新 `lib/console-views.test.mjs`，将「安全中心」从普通用户侧栏列表移入管理员专属列表，使发布 CI 全线通过。
+
 ## [0.3.268] — 2026-12-22
 
 ### Security
