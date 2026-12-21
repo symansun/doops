@@ -205,8 +205,8 @@ func TestPluginReadETagAndUnconfiguredDefault(t *testing.T) {
 	if !state.Supported || state.Configured || state.ScenarioID != "all-in-one" || state.Revision != 0 || state.Customized {
 		t.Fatalf("unexpected default state: %+v", state)
 	}
-	if len(state.Scenarios) != 5 || len(state.Plugins) != 13 {
-		t.Fatalf("got %d scenarios, %d plugins, want 5 and 13 (8 L1 + 5 Core builtin L2+)", len(state.Scenarios), len(state.Plugins))
+	if len(state.Scenarios) != 5 || len(state.Plugins) != 15 {
+		t.Fatalf("got %d scenarios, %d plugins, want 5 and 15 (9 L1 + 6 Core builtin L2+)", len(state.Scenarios), len(state.Plugins))
 	}
 	for _, p := range state.Plugins {
 		if p.Manifest != nil && p.Manifest.Plugin.OptIn {
@@ -332,7 +332,7 @@ func TestPluginScenarioLifecycleDryRunOverridesConflictAuditAndSideEffectFree(t 
 	if err := json.Unmarshal(dryRec.Body.Bytes(), &dryResp); err != nil {
 		t.Fatalf("unmarshal dryResp: %v", err)
 	}
-	// host-security-ops hides 5 L1 plugins + 1 Core L2+ plugin (inspect-k8s-cluster) = 6 total, keeping the 4 Core host/web/security L2+ plugins active.
+	// host-security-ops hides 5 L1 plugins + 1 Core L2+ plugin (inspect-k8s-cluster) = 6 total, keeping doops.security and the 5 Core host/web/security L2+ plugins active.
 	if !dryResp.DryRun || dryResp.Revision != 0 || len(dryResp.Diff.Hide) != 6 {
 		t.Fatalf("unexpected dryResp: %+v", dryResp)
 	}

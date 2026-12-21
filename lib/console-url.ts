@@ -20,6 +20,8 @@ import {
   type ObservabilityPage,
   type PluginCenterSubTab,
   type ResourceMonitorSubTab,
+  type SecurityArea,
+  type SecurityPage,
   type SituationSubTab,
   type TargetTab,
 } from "./console-views.ts"
@@ -34,6 +36,7 @@ export interface ConsoleRouteState {
   adminTab?: AdminTab
   assetPage: AssetPage
   observabilityPage: ObservabilityPage
+  securityPage?: SecurityPage
   extensionPage: ExtensionPage
   deploySection: DeploySection
   catalogKind: CatalogKind
@@ -47,6 +50,7 @@ const VALID_VIEWS = new Set<ConsoleView>([
   "console",
   "assets",
   "observability",
+  "security",
   "extensions",
   "deploy",
   "admin",
@@ -58,6 +62,7 @@ const VALID_ADMIN_TABS = new Set<string>(ADMIN_TABS.map((item) => item.id))
 export const DEFAULT_ADMIN_TAB: AdminTab = "instances"
 const VALID_ASSET_AREAS = new Set<AssetArea>(["machines", "clusters", "systems"])
 const VALID_OBSERVABILITY_AREAS = new Set<ObservabilityArea>(["situation", "monitor", "board"])
+const VALID_SECURITY_AREAS = new Set<SecurityArea>(["overview", "findings", "skills", "reports"])
 const VALID_EXTENSION_AREAS = new Set<string>(["apps", "plugins"])
 const VALID_PLUGIN_SUBS = new Set<PluginCenterSubTab>(["apps", "scenarios", "skills", "mcp"])
 const VALID_MONITOR_SUBS = new Set<ResourceMonitorSubTab>(["fleet", "target"])
@@ -177,6 +182,7 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
   }
   let assetPage: AssetPage = { section: "machines" }
   let observabilityPage: ObservabilityPage = { section: "board" }
+  let securityPage: SecurityPage | undefined
   let extensionPage: ExtensionPage = { section: "plugins" }
   let tasksSub: AutomationSubTab | undefined
   let tasksRunId: string | undefined
@@ -244,6 +250,11 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
       ? (rawArea as ObservabilityArea)
       : "board"
     observabilityPage = parseObservabilityPage(params, area)
+  } else if (view === "security") {
+    const area: SecurityArea = VALID_SECURITY_AREAS.has(rawArea as SecurityArea)
+      ? (rawArea as SecurityArea)
+      : "overview"
+    securityPage = { section: area }
   } else if (view === "extensions") {
     const area = VALID_EXTENSION_AREAS.has(rawArea) ? rawArea : "plugins"
     extensionPage = parseExtensionPage(params, area)
@@ -312,6 +323,7 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
     ...(adminTab && adminTab !== DEFAULT_ADMIN_TAB ? { adminTab } : {}),
     assetPage,
     observabilityPage,
+    ...(securityPage ? { securityPage } : {}),
     extensionPage,
     deploySection,
     catalogKind,
@@ -392,6 +404,11 @@ export function buildConsoleSearch(currentSearch: string, state: ConsoleRouteSta
       }
     } else if (state.observabilityPage.section === "board" && state.observabilityPage.clusterId) {
       next.set("cluster", state.observabilityPage.clusterId)
+    }
+  } else if (state.view === "security") {
+    next.set("view", "security")
+    if (state.securityPage?.section && state.securityPage.section !== "overview") {
+      next.set("area", state.securityPage.section)
     }
   } else if (state.view === "extensions") {
     next.set("view", "extensions")

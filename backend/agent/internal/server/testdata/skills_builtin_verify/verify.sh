@@ -310,17 +310,19 @@ check_pkg() {
       ;;
   esac
 
-  if [ "$slug" = inspect-app-web ]; then
-    out3="$TMP/appweb.cred.md"
-    if ! docker_sh "$IMG_PY" "$out3" "sh /w/$slug/scripts/inspect.sh" -e "DOOPS_INSPECT_URLS=http://sb01user:$CANARY@127.0.0.1:9/health"; then
-      record FAIL "$slug" "$(($(now) - t0))" "凭据脱敏场景退出码非 0"
-      return
-    fi
-    if ! reason=$(run_assert "$out3" "$slug" --forbid-substring "$CANARY"); then
-      record FAIL "$slug" "$(($(now) - t0))" "凭据脱敏失败: $reason"
-      return
-    fi
-  fi
+  case "$slug" in
+    inspect-app-web|dosecurity-surface)
+      out3="$TMP/${slug}.cred.md"
+      if ! docker_sh "$IMG_PY" "$out3" "sh /w/$slug/scripts/inspect.sh" -e "DOOPS_INSPECT_URLS=http://sb01user:$CANARY@127.0.0.1:9/health"; then
+        record FAIL "$slug" "$(($(now) - t0))" "凭据脱敏场景退出码非 0"
+        return
+      fi
+      if ! reason=$(run_assert "$out3" "$slug" --forbid-substring "$CANARY"); then
+        record FAIL "$slug" "$(($(now) - t0))" "凭据脱敏失败: $reason"
+        return
+      fi
+      ;;
+  esac
 
   record PASS "$slug" "$(($(now) - t0))" ""
 }

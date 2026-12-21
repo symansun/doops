@@ -1,7 +1,7 @@
 // Single source of sidebar entries: tools open directly; the header selects the target.
 
 export const CONSOLE_HOME = "home"
-export type ConsoleView = typeof CONSOLE_HOME | "console" | "assets" | "observability" | "extensions" | "deploy" | "admin" | "catalog" | "plugin"
+export type ConsoleView = typeof CONSOLE_HOME | "console" | "assets" | "observability" | "security" | "extensions" | "deploy" | "admin" | "catalog" | "plugin"
 
 export const CORE_TARGET_TABS = ["overview", "ask", "terminal", "kb", "credentials", "audit"] as const
 export const BUILTIN_PLUGIN_TARGET_TABS = ["tasks", "database", "website", "k8s", "image", "files", "assets", "monitor"] as const
@@ -48,7 +48,12 @@ export type ImageCatalogSubTab = "projects" | "registries" | "schedules" | "manu
 // - ExtensionArea ("extensions" view): 统一插件中心 (plugins -> apps | scenarios | skills | mcp)
 export type AssetArea = "machines" | "clusters" | "systems"
 export type ObservabilityArea = "situation" | "monitor" | "board"
+export type SecurityArea = "overview" | "findings" | "skills" | "reports"
 export type ExtensionArea = "plugins"
+
+export interface SecurityPage {
+  section: SecurityArea
+}
 
 export type ObservabilityPage =
   | { section: "situation"; sub?: SituationSubTab; clusterId?: string }
@@ -133,6 +138,7 @@ export interface ConsoleNavEntry {
     | { view: "console"; tab: TargetTab }
     | { view: "assets"; area: AssetArea }
     | { view: "observability"; area: ObservabilityArea; monitorSub?: ResourceMonitorSubTab; situationSub?: SituationSubTab; targetKey?: string }
+    | { view: "security"; area?: SecurityArea }
     | { view: "extensions"; area: ExtensionArea; sub?: PluginCenterSubTab; slug?: string }
     | { view: "deploy"; section: DeploySection }
     | { view: "catalog"; kind: CatalogKind; sub?: DatabaseCatalogSubTab | ImageCatalogSubTab }
@@ -160,9 +166,10 @@ const NAV: ConsoleNavEntry[] = [
       id: kind, label, destination: { view: "catalog", kind: kind as CatalogKind },
     })),
 
-  // Unified observability (监控中心).
+  // Unified observability & DoSecurity center (监控中心).
   { id: "situational-awareness", label: "业务态势", admin: true, destination: { view: "observability", area: "situation" } },
   { id: "resource-monitor", label: "机器资源", destination: { view: "observability", area: "monitor" } },
+  { id: "security-center", label: "安全中心", destination: { view: "security", area: "overview" } },
   { id: "platform-monitor", label: "Agent 连接与用量", admin: true, destination: { view: "observability", area: "board" } },
 
   // Unified plugin center + CI/CD & platform governance (扩展与交付).
@@ -196,6 +203,7 @@ export function consoleNavGroupOf(entry: ConsoleNavEntry): ConsoleNavGroupId | n
     case "console":
       return "console"
     case "observability":
+    case "security":
       return "observability"
     case "assets":
       return "ledger"

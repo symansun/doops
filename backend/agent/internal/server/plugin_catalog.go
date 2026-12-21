@@ -155,6 +155,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 				Description: "启用全部内置功能插件，适合综合运维团队与存量实例平滑升级。",
 				Defaults: []string{
 					"doops.inspection",
+					"doops.security",
 					"doops.k8s",
 					"doops.delivery",
 					"doops.database",
@@ -170,6 +171,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 				Description: "聚焦 GPU 与 K8s 算力集群巡检、态势感知、机器资产与安全治理，隐藏低频业务交付入口。",
 				Defaults: []string{
 					"doops.inspection",
+					"doops.security",
 					"doops.k8s",
 					"doops.cmdb",
 					"doops.automation",
@@ -181,6 +183,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 				Description: "覆盖 Kubernetes、工作负载发布、数据库、网站、镜像与自动化巡检的全链路业务运维视图。",
 				Defaults: []string{
 					"doops.inspection",
+					"doops.security",
 					"doops.k8s",
 					"doops.delivery",
 					"doops.database",
@@ -195,6 +198,7 @@ func builtinPluginCatalog() PluginCatalogExport {
 				Description: "面向主机机群的资源监控、补丁合规与安全巡检，彻底隐藏 K8s 与镜像模块。",
 				Defaults: []string{
 					"doops.inspection",
+					"doops.security",
 					"doops.cmdb",
 					"doops.automation",
 				},
@@ -216,6 +220,17 @@ func builtinPluginCatalog() PluginCatalogExport {
 				NavIDs:         []string{"situational-awareness", "resource-monitor", "platform-monitor"},
 				TargetTabs:     []string{"monitor"},
 				RequiredSkills: []string{"inspect-host"},
+				RequiredMCP:    []string{},
+			},
+			{
+				ID:             "doops.security",
+				Tier:           "builtin",
+				Name:           "DoSecurity 安全中心",
+				Description:    "统一安全态势、Web/Actuator 暴露面与主机安全巡检技能族、跨技能风险治理与双轨合规安全报告。",
+				Category:       "security",
+				NavIDs:         []string{"security-center"},
+				TargetTabs:     []string{},
+				RequiredSkills: []string{"host-security", "dosecurity-surface"},
 				RequiredMCP:    []string{},
 			},
 			{

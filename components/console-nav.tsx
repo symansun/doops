@@ -100,6 +100,7 @@ export function ConsoleNav({
       case "console": return destination.tab === tab
       case "assets": return destination.area === assetArea
       case "observability": return destination.area === observabilityArea
+      case "security": return true
       case "extensions": return destination.area === extensionArea
       case "deploy": return destination.section === deploySection
       case "catalog": return destination.kind === catalogKind

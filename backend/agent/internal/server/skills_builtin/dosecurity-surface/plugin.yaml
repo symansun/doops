@@ -1,0 +1,253 @@
+apiVersion: doops.sh/v1alpha1
+kind: SkillPlugin
+plugin:
+  id: skill.dosecurity-surface
+  name: Web 暴露面与 Actuator 安全巡检
+  description: 低速只读扫描已登记站点的 SpringBoot Actuator 分级未授权访问、敏感路径/中间件控制台暴露、OWASP 安全响应头及 TLS/DNS 基线（抗 SPA 误报、零正文回显）
+  category: security
+  icon: radar
+  scenarios:
+    - ai-compute-cluster
+    - app-delivery-web
+    - host-security-ops
+    - all-in-one
+capabilities:
+  target_modes:
+    - kubernetes
+    - docker
+    - linux
+  requires_skills:
+    - dosecurity-surface
+  catalog_inputs:
+    - website_urls
+    - website_domains
+  companion_agent_skill: dosecurity
+ui:
+  slots:
+    sidebar:
+      enabled: true
+      label: Web 暴露面巡检
+      group: extensions
+      order: 22
+    target_tab:
+      enabled: true
+      label: 暴露面安全
+      order: 22
+    home_widget:
+      enabled: true
+      title: Web 暴露面与 Actuator 安全
+      span: 1
+      metrics:
+        - key: surface_risk_total
+          label: 安全风险合计
+          unit: "项"
+          aggregate: max
+        - key: surface_critical_high
+          label: 严重/高危风险
+          unit: "项"
+          aggregate: max
+        - key: surface_actuator_exposed
+          label: Actuator 暴露
+          unit: "处"
+          aggregate: max
+        - key: surface_exposed_paths
+          label: 敏感路径命中
+          unit: "处"
+          aggregate: max
+    ask_presets:
+      - title: 排查 Actuator 未授权暴露
+        description: 核查站点暴露的 Actuator 端点风险等级并生成网关阻断与 Spring 配置加固方案
+        prompt: 请使用 dosecurity Skill 结合 dosecurity-surface 巡检结果，只读分析已登记站点中暴露的 SpringBoot Actuator 端点（区分低危 health/info 与高危 mappings/env/heapdump）和敏感路径，输出 Nginx/Ingress 阻断规则与 Spring Boot 配置加固清单，严禁直接修改线上配置。
+  inputs:
+    - key: CHECK_ACTUATOR
+      label: SpringBoot Actuator 分级检测
+      description: 低速只读核查 /actuator 索引及 1.x/2.x/3.x 分级端点（heapdump 仅 HEAD 探活，绝不下载正文）
+      type: boolean
+      default: true
+    - key: CHECK_SENSITIVE_PATHS
+      label: 敏感路径与中间件控制台检测
+      description: 核查 .git/.env、Swagger/Knife4j、OpenAPI、Druid、Nacos 与 server-status 等暴露
+      type: boolean
+      default: true
+    - key: CHECK_SECURITY_HEADERS
+      label: OWASP 安全响应头与版本横幅
+      description: 核查 CSP、HSTS、X-Frame-Options、X-Content-Type-Options 等安全头及版本号泄露
+      type: boolean
+      default: true
+    - key: CHECK_DNS_TLS
+      label: TLS 协议与 DNS 卫生基线
+      description: 核查弱 TLS 协议、证书有效期及域名的 DNS 解析与 SPF/DMARC 记录
+      type: boolean
+      default: true
+    - key: CHECK_PORT_EXPOSURE
+      label: 本机高危端口全网监听检查
+      description: "核查本机 0.0.0.0/:: 上监听的数据库与中间件高危管理端口"
+      type: boolean
+      default: false
+    - key: SCAN_DEPTH
+      label: 探测深度档位
+      description: 标准档优先广度覆盖全站 Actuator 索引与核心高危路径；深度档额外扩展 Spring 1.x 与全量敏感路径
+      type: select
+      default: standard
+      options:
+        - value: standard
+          label: 标准全站广度（推荐）
+        - value: deep
+          label: 深度全量规则（含 1.x）
+    - key: REQUEST_DELAY_MS
+      label: 低速限流间隔 (ms)
+      description: 控制相邻探测请求的最小间隔，避免对校园/业务站点造成访问压力
+      type: number
+      default: 150
+      min: 20
+      max: 3000
+      unit: ms
+    - key: MAX_REQUESTS
+      label: 单次请求预算上限
+      description: 达到预算后立即停止并写入覆盖缺口，绝不无界发包
+      type: number
+      default: 400
+      min: 20
+      max: 5000
+      unit: 次
+  presets:
+    - id: surface-standard
+      title: 标准 Web 暴露面体检
+      description: 覆盖 SpringBoot Actuator 分级检测、敏感路径、安全响应头与 TLS/DNS 卫生
+      mode: script
+      inputs:
+        SCAN_DEPTH: standard
+        CHECK_ACTUATOR: true
+        CHECK_SENSITIVE_PATHS: true
+        CHECK_SECURITY_HEADERS: true
+        CHECK_DNS_TLS: true
+        CHECK_PORT_EXPOSURE: false
+        REQUEST_DELAY_MS: 150
+        MAX_REQUESTS: 400
+    - id: surface-actuator-focus
+      title: SpringBoot Actuator 专项排查
+      description: 聚焦全量站点的 Actuator 1.x/2.x/3.x 及子路径前缀未授权暴露排查
+      mode: script
+      inputs:
+        SCAN_DEPTH: deep
+        CHECK_ACTUATOR: true
+        CHECK_SENSITIVE_PATHS: false
+        CHECK_SECURITY_HEADERS: false
+        CHECK_DNS_TLS: false
+        CHECK_PORT_EXPOSURE: false
+        REQUEST_DELAY_MS: 100
+        MAX_REQUESTS: 1200
+    - id: surface-full-with-ports
+      title: 暴露面与本机监听端口联动体检
+      description: "同步核查网站暴露面与本机 0.0.0.0/:: 高危中间件端口监听"
+      mode: script
+      inputs:
+        SCAN_DEPTH: standard
+        CHECK_ACTUATOR: true
+        CHECK_SENSITIVE_PATHS: true
+        CHECK_SECURITY_HEADERS: true
+        CHECK_DNS_TLS: true
+        CHECK_PORT_EXPOSURE: true
+        REQUEST_DELAY_MS: 150
+        MAX_REQUESTS: 600
+    - id: surface-ai-deep-audit
+      title: AI 五层深度安全研判
+      description: 调用 DoSecurity AI 研判方法论，关联台账、暴露面证据与加固方案
+      mode: agent
+      prompt: 请使用 dosecurity Skill 遵循五层纵深只读审计清单，结合最新 dosecurity-surface 巡检产物，对所有暴露的 SpringBoot Actuator、敏感路径、弱 TLS 与缺失安全头做去重归因，分别输出内部技术复核要点与对外脱敏整改清单（严禁自动变更）。
+  actions:
+    - id: surface-verify-check
+      label: 只读复核暴露端点与反代配置
+      description: 核对命中站点在 Nginx/Ingress 中的路由暴露面与鉴权边界（只读）
+      mode: check
+      skill: dosecurity
+      prompt_template: 请使用 dosecurity Skill 只读复核所选站点命中的 SpringBoot Actuator 或敏感路径暴露记录，确认对应反向代理路由与公网/内网可达性，严禁执行变更或输出敏感正文。
+    - id: surface-harden-plan
+      label: 生成网关阻断与 Spring 加固方案
+      description: 输出 Nginx/Ingress 拦截规则、Spring Actuator 最小暴露配置与复验命令
+      mode: plan
+      skill: dosecurity
+      prompt_template: 请针对所选站点命中的暴露面风险，制定包含 Nginx/Ingress 阻断规则、Spring Boot management.endpoints.web.exposure 最小化配置、回滚步骤与复验命令的整改方案，严禁直接修改线上配置。
+  views:
+    - type: kpi_grid
+      title: Web 暴露面安全态势
+      items:
+        - key: surface_urls_scanned
+          label: 已扫描站点数
+          unit: "个"
+        - key: surface_risk_total
+          label: 安全风险合计
+          unit: "项"
+          warn_threshold: 1
+          crit_threshold: 5
+        - key: surface_critical_high
+          label: 严重/高危风险
+          unit: "项"
+          warn_threshold: 1
+          crit_threshold: 1
+        - key: surface_actuator_exposed
+          label: Actuator 暴露
+          unit: "处"
+          warn_threshold: 1
+          crit_threshold: 2
+        - key: surface_exposed_paths
+          label: 敏感路径命中
+          unit: "处"
+          warn_threshold: 1
+          crit_threshold: 1
+        - key: surface_missing_headers
+          label: 缺失安全响应头
+          unit: "项"
+          warn_threshold: 1
+          crit_threshold: 10
+    - type: findings_list
+      title: 暴露面安全发现清单（根因归并）
+    - type: resource_table
+      title: 命中暴露端点明细
+      source_key: exposed_endpoints
+      row_action_id: surface-harden-plan
+      columns:
+        - key: asset
+          label: 暴露地址
+          kind: code
+        - key: category
+          label: 类型
+          kind: badge
+        - key: severity
+          label: 级别
+          kind: badge
+        - key: status_code
+          label: 状态码
+          kind: number
+        - key: rule
+          label: 命中规则
+          kind: code
+        - key: detail
+          label: 脱敏说明
+          kind: text
+    - type: checks_table
+      title: 暴露面检查项明细
+    - type: trend_series
+      title: 暴露面风险趋势
+      metric_keys:
+        - surface_risk_total
+        - surface_critical_high
+        - surface_actuator_exposed
+        - surface_exposed_paths
+      range: 7d
+    - type: artifact_viewer
+      title: 完整暴露面安全报告
+schedule_template:
+  name: DoSecurity Web 暴露面与 Actuator 每日巡检
+  description: 每日低速只读巡检已登记站点的 SpringBoot Actuator 未授权访问、敏感路径、安全响应头与 TLS/DNS 卫生
+  interval_seconds: 86400
+  scope_mode: all_online
+  inputs:
+    SCAN_DEPTH: standard
+    CHECK_ACTUATOR: true
+    CHECK_SENSITIVE_PATHS: true
+    CHECK_SECURITY_HEADERS: true
+    CHECK_DNS_TLS: true
+    CHECK_PORT_EXPOSURE: false
+    REQUEST_DELAY_MS: 150
+    MAX_REQUESTS: 800

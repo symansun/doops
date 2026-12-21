@@ -55,6 +55,7 @@ export const CONSOLE_NAV_ICONS: Record<string, NavIconComponent> = {
   kb: FileTextIcon,
   "situational-awareness": Radar,
   "resource-monitor": Gauge,
+  "security-center": Shield,
   "smart-inspection": ClipboardCheck,
   "plugin-center": Puzzle,
   "skill-registry": Sparkles,
@@ -95,6 +96,7 @@ export const CONSOLE_NAV_ICONS: Record<string, NavIconComponent> = {
 // against lib/plugins/builtin-catalog.json so Go catalog and UI never drift.
 export const REGISTERED_BUILTIN_PLUGIN_IDS = [
   "doops.inspection",
+  "doops.security",
   "doops.k8s",
   "doops.delivery",
   "doops.database",

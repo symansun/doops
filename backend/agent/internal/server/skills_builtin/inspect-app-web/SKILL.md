@@ -7,7 +7,7 @@ entrypoint: scripts/inspect.sh
 # 应用服务与 Web 安全巡检 Skill
 
 ## 目的与边界
-- 查什么：本机 TCP 监听端口、Nginx 配置语法、资产目录已登记站点的 HTTP/HTTPS 可用性 / 延迟 / TLS 证书剩余天数 / 服务端时钟偏差、本机 Nginx `stub_status`，以及可选开启的 OWASP 安全头与 `.env`/`.git`/`swagger`/`actuator` 敏感路径暴露检查（已合并原 `attack-surface-scan`）。
+- 查什么：本机 TCP 监听端口、Nginx 配置语法、资产目录已登记站点的 HTTP/HTTPS 可用性 / 延迟 / TLS 证书剩余天数 / 服务端时钟偏差、本机 Nginx `stub_status`，以及向下兼容的可选轻量安全头检查（完整 SpringBoot Actuator 分级暴露面、中间件控制台与 DNS/TLS 安全审计由 DoSecurity 子模块内置技能 `dosecurity-surface` 承接）。
 - 不做什么：严格只读；探测请求不带凭据与查询串；不跟随 `stub_status` 重定向、不走代理；命中敏感路径绝不回显响应正文。
 
 ## 执行方式与输入

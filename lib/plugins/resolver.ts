@@ -314,6 +314,11 @@ export function pluginOwningObservabilityArea(area: ObservabilityArea): PluginOw
   }
 }
 
+export function pluginOwningSecurityArea(): PluginOwnerRef | null {
+  const p = PLUGIN_BY_ID.get("doops.security")
+  return p ? toOwnerRef(p) : null
+}
+
 export function pluginOwningExtensionArea(_area: ExtensionArea): PluginOwnerRef | null {
   return null
 }
@@ -357,6 +362,8 @@ export function pluginOwningDestination(
       return pluginOwningAssetArea(dest.area)
     case "observability":
       return pluginOwningObservabilityArea(dest.area)
+    case "security":
+      return pluginOwningSecurityArea()
     case "extensions":
       return pluginOwningExtensionArea(dest.area)
     case "catalog":
@@ -382,6 +389,8 @@ export function pluginOwningRoute(
       return pluginOwningAssetArea(route.assetPage.section)
     case "observability":
       return pluginOwningObservabilityArea(route.observabilityPage.section)
+    case "security":
+      return pluginOwningSecurityArea()
     case "extensions":
       return pluginOwningExtensionArea(route.extensionPage.section)
     case "catalog":

@@ -6,6 +6,20 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.244] — 2026-12-21
+
+### Added
+
+- **重构 DoSecurity 为 DoOps 第一方内置安全子模块（统一技能族 + 专属安全中心前端）**：
+  - **新增内置核心 L2+ 安全巡检技能 `dosecurity-surface`**：零第三方依赖 Python 3（缺失时 POSIX `sh` 降级）广度优先低速只读扫描，自动联动目标已登记网站与域名（`website_urls`/`website_domains`），覆盖 **SpringBoot Actuator 1.x/2.x/3.x 及站点子路径前缀分级未授权访问**（先读 `/actuator` `_links` 被动识别 `shutdown`/`restart`/`refresh` 等高危端点，`/actuator/heapdump` 仅 `HEAD` 探活绝不下载正文，区分 `low`/`medium`/`high`/`critical` 四级风险）、`.git`/`.env`/Swagger/Knife4j/OpenAPI/Druid/Nacos/`server-status`/`phpinfo` 暴露（抗 SPA Catch-All 误报、严格零正文回显）、OWASP 安全响应头、弱 TLS 协议/证书有效期、DNS 卫生及可选本机全网监听高危端口检查，并如实上报外部工具缺失与预算上限等 `coverage_gaps[]`。
+  - **升级 Agent 侧 `dosecurity` 交互技能**：引入五层纵深只读审计规范（`references/deep-audit-playbook.md`）、7 类安全工具分级边界矩阵（内置零依赖只读 vs 可选授权只读 vs 默认禁止的利用/嗅探/破坏能力）与分级 Actuator 评估规则。
+  - **新增第一方 L1 插件 `doops.security`（「DoSecurity 安全中心」，`?view=security`）**：零新增数据库集合与 God Object 方法，前端零硬编码内置技能 slug，动态聚合全部 `category=security` 的内置/外部/自定义安全技能，提供**安全态势（根因封顶评分与盲区）**、**跨技能风险与暴露面清单**、**安全技能族一键扫描与定时联动**、以及**双轨正式安全报告导出**（内部技术复核版 vs 对外脱敏通报版，内置内网 IP/CVE/源码行号/凭据自动脱敏与 QA 防泄露拦截，支持沙箱预览、HTML 下载与 A4 打印 PDF）。
+
+### Changed
+
+- **细化根因封顶评分规则**：在 `lib/inspection-scoring.ts` 中新增 `spring-actuator-critical/high/medium/low`、`middleware-console-exposure`、`tls-protocol-weak`、`port-exposure`、`dns-hygiene` 等独立根因扣分规则，精准区分低危信息暴露与高危配置/堆转储风险。
+- **理清 Web 可用性与安全暴露面职责边界**：`inspect-app-web` 聚焦站点可用性、响应延迟、TLS 证书与 Nginx 配置，完整 Web 暴露面与 Actuator 审计由 DoSecurity 子模块 `dosecurity-surface` 承接。
+
 ## [0.3.243] — 2026-12-21
 
 ### Fixed

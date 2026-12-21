@@ -1,7 +1,12 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { createHash } from "node:crypto"
-import { buildScanPlan, evaluateSensitiveExposure, normalizeAssets } from "./dosecurity_plan.mjs"
+import {
+  DOSECURITY_TOOL_MATRIX,
+  buildScanPlan,
+  evaluateSensitiveExposure,
+  normalizeAssets,
+} from "./dosecurity_plan.mjs"
 import { validateScanArtifactContract } from "./dosecurity_contract.mjs"
 
 test("buildScanPlan enforces domain scope, caps budget, and rejects embedded credentials", () => {
@@ -14,6 +19,10 @@ test("buildScanPlan enforces domain scope, caps budget, and rejects embedded cre
   assert.equal(plan.mode, "low-speed-readonly")
   assert.equal(plan.requestBudget.maxRequests, 200)
   assert.ok(plan.forbiddenCapabilities.includes("bruteforce"))
+  assert.ok(plan.forbiddenCapabilities.includes("metasploit"))
+  assert.ok(plan.forbiddenCapabilities.includes("ettercap"))
+  assert.ok(DOSECURITY_TOOL_MATRIX.builtin_readonly.length >= 3)
+  assert.ok(DOSECURITY_TOOL_MATRIX.forbidden_in_default_inspection.length >= 3)
 
   assert.throws(() => buildScanPlan({ rootUrl: "https://other.invalid", rootDomain: "example.com", authorizedBy: "sec" }), /outside authorized/)
   assert.throws(() => buildScanPlan({ rootUrl: "https://user:canary@app.example.com", rootDomain: "example.com", authorizedBy: "sec" }), /embedded credentials/)
@@ -47,6 +56,60 @@ test("evaluateSensitiveExposure blocks non-2xx, SPA fallback false positives, an
   assert.ok(hit)
   assert.equal(hit.severity, "critical")
   assert.ok(!JSON.stringify(hit).includes("CANARY_DOTENV_SECRET"), "secret body must never appear in finding evidence")
+})
+
+test("evaluateSensitiveExposure classifies tiered SpringBoot Actuator endpoints without body echo or heapdump download", () => {
+  const lowIndex = evaluateSensitiveExposure({
+    status: 200,
+    path: "/api/actuator",
+    bodySample: '{"_links":{"self":{"href":"https://app/api/actuator"},"health":{"href":"https://app/api/actuator/health"}}}',
+    contentType: "application/vnd.spring-boot.actuator.v3+json",
+  })
+  assert.equal(lowIndex?.severity, "low")
+  assert.equal(lowIndex?.root_cause, "spring-actuator-low")
+
+  const lowHealth = evaluateSensitiveExposure({
+    status: 200,
+    path: "/actuator/health",
+    bodySample: '{"status":"UP"}',
+    contentType: "application/json",
+  })
+  assert.equal(lowHealth?.severity, "low")
+  assert.equal(lowHealth?.root_cause, "spring-actuator-low")
+
+  const highMappings = evaluateSensitiveExposure({
+    status: 200,
+    path: "/actuator/mappings",
+    bodySample: '{"contexts":{"application":{"mappings":{"dispatcherServlets":{}}}}}',
+    contentType: "application/json",
+  })
+  assert.equal(highMappings?.severity, "high")
+  assert.equal(highMappings?.root_cause, "spring-actuator-high")
+
+  const critEnv = evaluateSensitiveExposure({
+    status: 200,
+    path: "/actuator/env",
+    bodySample: '{"activeProfiles":["prod"],"propertySources":[{"properties":{"DB_PASS":{"value":"CANARY_ACT_SECRET"}}}]}',
+    contentType: "application/json",
+  })
+  assert.equal(critEnv?.severity, "critical")
+  assert.equal(critEnv?.root_cause, "spring-actuator-critical")
+  assert.ok(!JSON.stringify(critEnv).includes("CANARY_ACT_SECRET"))
+
+  // Heapdump must only match HEAD probes and never GET body downloads.
+  assert.equal(
+    evaluateSensitiveExposure({ status: 200, method: "GET", path: "/actuator/heapdump", contentType: "application/octet-stream" }),
+    null,
+  )
+  const critHeap = evaluateSensitiveExposure({
+    status: 200,
+    method: "HEAD",
+    path: "/actuator/heapdump",
+    contentType: "application/octet-stream",
+    contentDisposition: 'attachment; filename="heapdump"',
+  })
+  assert.equal(critHeap?.severity, "critical")
+  assert.equal(critHeap?.root_cause, "spring-actuator-critical")
 })
 
 test("validateScanArtifactContract enforces finding schema and blocks secret leaks in artifacts", () => {

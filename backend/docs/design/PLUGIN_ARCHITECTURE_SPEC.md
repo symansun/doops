@@ -28,11 +28,12 @@ DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugi
 
 `home`（首页，顶置独立入口，不挂孤岛分组标题）、`overview`（Agent 概览）、`ask`（AI 助手）、`terminal`（终端）、`kb`（知识库，AI 助手默认启用 `mcp_doops_kb_read`）、`credentials`（凭据，归入「资源与凭据」分组）、`audit`（审计记录）、`app-center`（应用看板，`?view=extensions&area=apps`，面向全体已登录用户的消费态聚合画廊，统一承载全部已启用的声明式 L2 看板应用，保持左侧栏固定结构）、`plugin-center`（插件配置，`?view=extensions&area=plugins`，整合「场景装配」「技能包 (Skills)」「MCP 工具服务」3 个页签；管理员默认落「场景装配」，普通成员默认落「技能包 (Skills)」）、`deploy-onboard`（首次接入）、`deploy-upgrade`（升级 Agent，[AGENTS.md](../../../AGENTS.md) 强制保留的安全升级通道）、`platform-admin`（平台管理，仅管理员，归入「交付与管理」分组）。
 
-### 2.2 8 个 L1 第一方内置插件（`next/dynamic` 懒加载）
+### 2.2 9 个 L1 第一方内置插件（`next/dynamic` 懒加载）
 
 | 插件 ID | 名称 | 接管入口 | 目标页签 | 依赖能力（仅展示就绪态） | 能力过滤 |
 |---|---|---|---|---|---|
 | `doops.inspection` | 业务态势与监控 | 业务态势、机器资源、Agent 连接与用量 | `monitor` | Skill `inspect-host` | — |
+| `doops.security` | DoSecurity 安全中心 | 安全中心（`?view=security`，涵盖安全态势、跨技能风险与暴露面、安全技能族与双轨安全报告） | — | Skill `host-security`、`dosecurity-surface` | 动态聚合全部 `category=security` 内置/外部/自定义技能（零硬编码 slug） |
 | `doops.k8s` | Kubernetes 治理 | 集群资产（全局台账） | `k8s` | Skill `inspect-k8s-cluster`、MCP `doops` | 仅目标级 K8s 实时工作台与「发布工作负载」受 `kubernetes_available !== false` 门控，全局集群资产台账不受单目标状态禁用 |
 | `doops.delivery` | 应用发布与交付 | 代码仓库、发布工作负载、文件工作区、CI/CD 接入 | `files` | MCP `doops` | 发布工作负载需 K8s |
 | `doops.database` | 数据库治理 | 数据库 | `database` | Skill `inspect-database`、MCP `dosql` | — |
@@ -52,6 +53,7 @@ DoOps 采用 **极薄平台内核（Core Shell）+ 场景化全栈插件（Plugi
 | `skill.gpu-governance` | `gpu-governance`（`shell`） | `ai-compute-cluster`、`all-in-one` | ✓ | NVIDIA GPU 利用率/显存/温度/ECC、阈值表单、`gpus` 单卡资源表、`gpu-zombie-check`/`gpu-thermal-plan` |
 | `skill.inspect-k8s-cluster` | `inspect-k8s-cluster`（`k8s`） | `ai-compute-cluster`、`app-delivery-web`、`all-in-one` | ✓ | 仅 K8s 目标可见；Node/Pod/PVC/事件、可选 `NAMESPACE` 的 `pod_usage` Top100 资源表、`k8s-triage`/`k8s-remediate-plan` |
 | `skill.host-security` | `host-security`（`shell`） | `ai-compute-cluster`、`host-security-ops`、`all-in-one` | ✓ | 挖矿/代理/SSH/补丁综合治理、灵敏度枚举、`findings_list` 根因归并、`sec-triage/harden/contain` |
+| `skill.dosecurity-surface` | `dosecurity-surface`（`dosecurity`） | `ai-compute-cluster`、`app-delivery-web`、`host-security-ops`、`all-in-one` | ✓ | DoSecurity 暴露面与 Actuator 安全巡检：联动 `website_urls`/`website_domains`，广度优先低速只读检测 SpringBoot Actuator 1.x/2.x/3.x 分级未授权访问（`heapdump` 仅 `HEAD`）、`.env`/`.git`/Swagger/Knife4j/Druid/Nacos、OWASP 安全头与 TLS/DNS 卫生 |
 | `skill.inspect-container-runtime` | `inspect-container-runtime`（`shell`） | `app-delivery-web`、`host-security-ops`、`all-in-one` | ✓ | 仅 Docker/Linux 目标；`containers` 资源表、Top8 内存图、`container-inspect/ops-plan/ops-apply` |
 | `skill.inspect-app-web` | `inspect-app-web`（`doweb`） | `app-delivery-web`、`all-in-one` | ✓ | 联动 `website_urls` 探活 HTTP/TLS 证书与 `nginx -t`、`endpoints` 资源表、`web-avail-check`/`web-cert-plan` |
 | `skill.attack-surface-scan` | `attack-surface-scan`（`dosecurity`） | `host-security-ops`、`app-delivery-web`、`all-in-one` | ✓ | 联动 `website_urls` 低速只读扫描 OWASP 安全头、8 类敏感路径（抗 SPA 误报零回显）、根因评分与报告导出 |

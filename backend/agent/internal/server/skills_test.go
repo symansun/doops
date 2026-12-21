@@ -24,8 +24,8 @@ func TestPlatformSkillsCRUDPermissionsSyncAndInspectionDriver(t *testing.T) {
 	if err := json.Unmarshal(listRaw, &listResp); err != nil {
 		t.Fatalf("decode skills list: %v", err)
 	}
-	if len(listResp.Skills) != 5 {
-		t.Fatalf("expected 5 seeded builtin system skills, got %d", len(listResp.Skills))
+	if len(listResp.Skills) != 6 {
+		t.Fatalf("expected 6 seeded builtin system skills, got %d", len(listResp.Skills))
 	}
 	var foundVM bool
 	for _, sk := range listResp.Skills {

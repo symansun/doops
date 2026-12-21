@@ -16,7 +16,7 @@ import { assetGet, setDemoAssetsActive } from "@/lib/assets"
 import { buildCatalogAssetPrompt, buildManifestResourcePrompt } from "@/lib/asset-agent-link"
 import { isNetworkError, resolveConsoleErrorBanners, subscribeNetworkStatus } from "@/lib/network-error"
 import { invalidateMonitorOverviewCache } from "@/lib/use-monitor-overview"
-import { CONSOLE_HOME, assetKinds, credentialsDestination, defaultPluginCenterSubTab, targetTabLabel, type AdminTab, type AutomationSubTab, type CatalogKind, type AssetArea, type ConsoleNavEntry, type ConsoleView, type DatabaseCatalogSubTab, type DeploySection, type ExtensionArea, type ExtensionPage, type ImageCatalogSubTab, type ObservabilityArea, type ObservabilityPage, type PluginCenterSubTab, type ResourceMonitorSubTab, type SituationSubTab, type TargetTab as Tab } from "@/lib/console-views"
+import { CONSOLE_HOME, assetKinds, credentialsDestination, defaultPluginCenterSubTab, targetTabLabel, type AdminTab, type AutomationSubTab, type CatalogKind, type AssetArea, type ConsoleNavEntry, type ConsoleView, type DatabaseCatalogSubTab, type DeploySection, type ExtensionArea, type ExtensionPage, type ImageCatalogSubTab, type ObservabilityArea, type ObservabilityPage, type PluginCenterSubTab, type ResourceMonitorSubTab, type SecurityPage, type SituationSubTab, type TargetTab as Tab } from "@/lib/console-views"
 import { buildConsoleSearch, parseConsoleSearch, type ConsoleRouteState } from "@/lib/console-url"
 import {
   clearCachedPluginState,
@@ -118,6 +118,7 @@ const K8sPanel = dynamic(() => import("./k8s-panel").then((m) => m.K8sPanel), { 
 const ImagePanel = dynamic(() => import("./image-panel").then((m) => m.ImagePanel), { loading: pluginPanelLoading("镜像工作台") })
 const ImageLedgerPanel = dynamic(() => import("./image-ledger-panel").then((m) => m.ImageLedgerPanel), { loading: pluginPanelLoading("镜像台账") })
 const SkillPluginHost = dynamic(() => import("./plugins/skill-plugin-host").then((m) => m.SkillPluginHost), { loading: pluginPanelLoading("声明式插件工作台") })
+const SecurityCenterHub = dynamic(() => import("./security/security-center-hub").then((m) => m.SecurityCenterHub), { loading: pluginPanelLoading("DoSecurity 安全中心") })
 
 
 const GW_KEY = "doops.gateway"
@@ -247,6 +248,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
   const [assetOrigin, setAssetOrigin] = useState<{ origin: OriginContext; targetKey: string; scope: string } | null>(null)
   const [assetPage, setAssetPage] = useState<AssetPage>({ section: "machines" })
   const [observabilityPage, setObservabilityPage] = useState<ObservabilityPage>({ section: "board" })
+  const [securityPage, setSecurityPage] = useState<SecurityPage>({ section: "overview" })
   const [extensionPage, setExtensionPage] = useState<ExtensionPage>({ section: "plugins" })
   const [pluginState, setPluginState] = useState<PluginStateResponse | null>(null)
   const [pluginStatus, setPluginStatus] = useState<"loading" | "ready" | "unsupported" | "error">("loading")
@@ -268,6 +270,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     adminTab,
     assetPage,
     observabilityPage,
+    securityPage: view === "security" ? securityPage : undefined,
     extensionPage,
     deploySection,
     catalogKind,
@@ -283,6 +286,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     adminTab,
     assetPage,
     observabilityPage,
+    securityPage: view === "security" ? securityPage : undefined,
     extensionPage,
     deploySection,
     catalogKind,
@@ -817,6 +821,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     setAdminTab(parsed.adminTab)
     setAssetPage(parsed.assetPage)
     setObservabilityPage(nextObservabilityPage)
+    setSecurityPage(parsed.securityPage ?? { section: "overview" })
     setExtensionPage(nextExtensionPage)
     setDeploySection(parsed.deploySection)
     setCatalogKind(parsed.catalogKind)
@@ -856,6 +861,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       adminTab,
       assetPage,
       observabilityPage,
+      securityPage: view === "security" ? securityPage : undefined,
       extensionPage,
       deploySection,
       catalogKind,
@@ -866,7 +872,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     if (nextSearch !== window.location.search) {
       window.history.pushState(null, "", `${window.location.pathname}${nextSearch}`)
     }
-  }, [session, view, tab, tasksSub, tasksRunId, adminTab, assetPage, observabilityPage, extensionPage, deploySection, catalogKind, databaseCatalogView, imageCatalogSub, activePluginId, applyParsedRoute, selected])
+  }, [session, view, tab, tasksSub, tasksRunId, adminTab, assetPage, observabilityPage, securityPage, extensionPage, deploySection, catalogKind, databaseCatalogView, imageCatalogSub, activePluginId, applyParsedRoute, selected])
 
   useEffect(() => {
     if (!session || typeof window === "undefined") return
@@ -903,6 +909,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
     setCompareReturnTarget(false)
     setAssetPage({ section: "machines" })
     setObservabilityPage({ section: "board" })
+    setSecurityPage({ section: "overview" })
     setExtensionPage({ section: "plugins" })
     setAssetOrigin(null)
     invalidateMonitorOverviewCache()
@@ -1063,6 +1070,15 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
         situationSub: destination.situationSub,
         targetKey: destination.targetKey,
       })
+      return
+    }
+    if (destination.view === "security") {
+      if (view !== "security" && blockTerminalSwitch()) return
+      setError("")
+      setNeedsTarget(false)
+      setAssetOrigin(null)
+      setSecurityPage({ section: destination.area ?? "overview" })
+      setView("security")
       return
     }
     if (destination.view === "extensions") {
@@ -1481,6 +1497,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
       tab,
       assetPage,
       observabilityPage,
+      securityPage: view === "security" ? securityPage : undefined,
       extensionPage,
       deploySection,
       catalogKind,
@@ -2065,6 +2082,30 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
             }}
             onDeployAgent={openAgentSetup}
             onRunningChange={setSkillRunning}
+          />
+        </PluginErrorBoundary>
+      ) : view === "security" ? (
+        <PluginErrorBoundary pluginId={currentOwningPlugin?.id ?? "doops.security"} pluginName={currentOwningPlugin?.name ?? "DoSecurity 安全中心"} onGoHome={() => openView(CONSOLE_HOME)}>
+          <SecurityCenterHub
+            key={consoleScopeKey(session)}
+            session={session}
+            targets={directory}
+            selectedTarget={onlineSelected}
+            pluginState={pluginState}
+            page={securityPage}
+            onPage={setSecurityPage}
+            onOpenPlugin={(pluginId) => navigateDestination({ view: "plugin", pluginId })}
+            onOpenInspectionRun={
+              canNavigateDestination({ view: "console", tab: "tasks" }, pluginState, { isAdmin }).ok
+                ? (runId) => {
+                    setTasksSub("runs")
+                    setTasksRunId(runId)
+                    openView("console")
+                    selectTab("tasks")
+                  }
+                : undefined
+            }
+            onOpenAskWithPrompt={openAskWithPrompt}
           />
         </PluginErrorBoundary>
       ) : view === "extensions" ? (

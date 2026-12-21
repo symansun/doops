@@ -16,13 +16,14 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 	store, _, mux, adminTok, userTok := newPluginTestServer(t)
 	ctx := context.Background()
 
-	// 1. All 5 consolidated Core builtin system Skills must seed with valid L2+ plugin.yaml manifests and zero errors.
+	// 1. All 6 consolidated Core builtin system Skills must seed with valid L2+ plugin.yaml manifests and zero errors.
 	// Harbor (plugins/harbor), CNB (plugins/cnb), DNS (plugins/dodns), and Email (plugins/doemail) are decoupled external plugins.
 	builtinL2Slugs := []string{
 		"inspect-host",
 		"machine-workload-discovery",
 		"inspect-k8s-cluster",
 		"host-security",
+		"dosecurity-surface",
 		"inspect-app-web",
 	}
 	for _, slug := range builtinL2Slugs {
@@ -62,7 +63,7 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 		t.Fatalf("machine-workload-discovery must declare machine_tag_sync.enabled=true: %v", slots)
 	}
 
-	// 2. GET /v1/plugins exposes all 5 Core builtin declarative L2+ plugins with manifests and builtin=true.
+	// 2. GET /v1/plugins exposes all 6 Core builtin declarative L2+ plugins with manifests and builtin=true.
 	rec := doPluginRequest(t, mux, http.MethodGet, "/v1/plugins", userTok, nil, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /v1/plugins = %d (%s)", rec.Code, rec.Body.String())
@@ -96,7 +97,7 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 		}
 	}
 
-	// 3. Switching to host-security-ops hides inspect-k8s-cluster while keeping the 4 host/web/security L2+ plugins active.
+	// 3. Switching to host-security-ops hides inspect-k8s-cluster while keeping the 5 host/web/security L2+ plugins active.
 	sw := doPluginRequest(t, mux, http.MethodPost, "/v1/admin/plugins", adminTok, map[string]any{
 		"action":            "apply_scenario",
 		"scenario_id":       "host-security-ops",
@@ -116,6 +117,7 @@ func TestPluginPhase2BuiltinL2ManifestsAndSyncExclusion(t *testing.T) {
 		"skill.inspect-host",
 		"skill.machine-workload-discovery",
 		"skill.host-security",
+		"skill.dosecurity-surface",
 		"skill.inspect-app-web",
 	}
 	wantHiddenHostSec := []string{
