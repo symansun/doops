@@ -24,6 +24,7 @@ import type { PlatformSkillRecord } from "@/lib/skills-registry"
 import { ControlPlaneAssistantSheet } from "./control-plane-assistant-sheet"
 import { RefreshIcon } from "./icons"
 import { InspectionArtifactViewer } from "./inspection-artifact-viewer"
+import { Markdown } from "./markdown"
 import { Badge, Button, Card, CardContent, Inline, Select, Stack, StatusBanner } from "./ui"
 
 const fmtStamp = (ms?: number) => formatDateTime(ms || undefined, { unit: "ms" })
@@ -435,9 +436,7 @@ export function MonitorRunDetailView({
                     )}
                   </div>
                   {run.ai_analysis.status === "completed" && run.ai_analysis.summary ? (
-                    <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-foreground">
-                      {run.ai_analysis.summary}
-                    </pre>
+                    <Markdown content={run.ai_analysis.summary} variant="compact" allowImages={false} />
                   ) : (
                     <p className="text-muted-foreground">
                       {run.ai_analysis.error

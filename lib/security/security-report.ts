@@ -228,6 +228,13 @@ function formatReportTimestamp(isoOrMs: string | number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())} (${tzLabel})`
 }
 
+function formatReportDayStamp(isoOrMs: string | number): string {
+  const date = typeof isoOrMs === "number" ? new Date(isoOrMs) : new Date(isoOrMs)
+  if (!Number.isFinite(date.getTime())) return String(isoOrMs).slice(0, 10).replace(/-/g, "")
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}`
+}
+
 export function renderSecurityReport(
   posture: SecurityPostureSummary,
   options: SecurityReportOptions,
@@ -236,7 +243,7 @@ export function renderSecurityReport(
   const generatedAt = options.generatedAt || new Date().toISOString()
   const generatedAtDisplay = formatReportTimestamp(generatedAt)
   const cutoffDisplay = posture.lastCollectedAtMs > 0 ? formatReportTimestamp(posture.lastCollectedAtMs) : "暂无有效采集"
-  const dayStamp = generatedAt.slice(0, 10).replace(/-/g, "")
+  const dayStamp = formatReportDayStamp(generatedAt)
   const trackBadge = track === "notice" ? "对外脱敏通报版" : "内部技术复核版"
   const rawTitle = options.title?.trim() || (track === "notice" ? "信息系统网络安全风险整改通报" : "DoSecurity 多维安全态势与暴露面技术复核报告")
   const rawOrg = options.organization?.trim() || "信息中心 / 安全运维团队"
@@ -434,9 +441,9 @@ export function renderSecurityReport(
   .cover h1 { margin: 0 0 8px; font-size: 22px; }
   .cover p { margin: 0 0 12px; color: #cbd5e1; font-size: 13px; }
   .meta-row { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: #e2e8f0; }
-  .score-box { min-width: 140px; text-align: center; background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.22); border-radius: 12px; padding: 14px 18px; }
+  .score-box { min-width: 168px; flex-shrink: 0; text-align: center; background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.22); border-radius: 12px; padding: 14px 18px; }
   .score-num { font-size: 38px; font-weight: 700; line-height: 1.1; }
-  .score-grade { font-size: 13px; margin-top: 4px; opacity: 0.92; }
+  .score-grade { font-size: 12px; line-height: 1.4; margin-top: 6px; opacity: 0.94; white-space: nowrap; }
   .score-ok .score-num { color: #86efac; }
   .score-warn .score-num { color: #fde68a; }
   .score-crit .score-num { color: #fca5a5; }

@@ -1626,7 +1626,7 @@ export function SecurityCenterHub({
                     <p className="text-xs text-muted-foreground">
                       出具单位：{reportOrg.trim() || "信息中心"} · 轨道：
                       {reportTrack === "notice" ? "对外脱敏通报版" : "内部技术复核版"} · 文件名：
-                      {renderedReport.filename}
+                      {reportDepartmentUnselected ? "待选定对象后生成" : renderedReport.filename}
                     </p>
                   </div>
                   <Badge
@@ -1662,23 +1662,29 @@ export function SecurityCenterHub({
                   </div>
                   <div className="rounded-lg bg-muted/40 p-2.5">
                     <div className="text-muted-foreground">纳入风险条目</div>
-                    <div className="mt-0.5 font-mono font-semibold text-foreground">{renderedReport.findingCount} 项</div>
+                    <div className="mt-0.5 font-mono font-semibold text-foreground">
+                      {reportDepartmentUnselected ? "—" : `${renderedReport.findingCount} 项`}
+                    </div>
                   </div>
                   <div className="rounded-lg bg-muted/40 p-2.5">
                     <div className="text-muted-foreground">
                       {reportIncludesRuntime ? "主机安全覆盖" : "纳入安全能力"}
                     </div>
                     <div className="mt-0.5 font-mono font-semibold text-foreground">
-                      {reportIncludesRuntime
-                        ? reportCov.totalHostsInCmdb > 0
-                          ? `${reportCov.scannedHosts}/${reportCov.totalHostsInCmdb}`
-                          : "—"
-                        : `${reportPosture.skills.length} 项`}
+                      {reportDepartmentUnselected
+                        ? "—"
+                        : reportIncludesRuntime
+                          ? reportCov.totalHostsInCmdb > 0
+                            ? `${reportCov.scannedHosts}/${reportCov.totalHostsInCmdb}`
+                            : "—"
+                          : `${reportPosture.skills.length} 项`}
                     </div>
                   </div>
                   <div className="rounded-lg bg-muted/40 p-2.5">
                     <div className="text-muted-foreground">自动脱敏替换</div>
-                    <div className="mt-0.5 font-mono font-semibold text-foreground">{renderedReport.qa.redactionCount} 处</div>
+                    <div className="mt-0.5 font-mono font-semibold text-foreground">
+                      {reportDepartmentUnselected ? "—" : `${renderedReport.qa.redactionCount} 处`}
+                    </div>
                   </div>
                 </div>
                 <p className="text-xs text-muted-foreground">

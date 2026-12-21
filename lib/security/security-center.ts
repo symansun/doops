@@ -894,9 +894,11 @@ export function aggregateSecurityPosture(input: {
       0,
     )
     const headlineMetrics: SecurityMetricSample[] = []
-    const isDefenseSecurityMetric = (m: SecurityMetricSample) => {
-      if (pillarId !== "defense") return true
+    const isPillarHeadlineMetric = (m: SecurityMetricSample) => {
       const text = `${m.key} ${m.label}`.toLowerCase()
+      // Avoid stale single-host run risk_total=0 metrics contradicting aggregated pillar findings.
+      if (/(?:^|_)risk_total$|风险项?合计/.test(text) && m.value !== pFindings.length) return false
+      if (pillarId !== "defense") return true
       if (/(cpu|memory|mem_|disk|ssd|hdd|load|swap|temp|fan|power|uptime)/.test(text)) return false
       return /(threat|alert|block|attack|risk|vuln|external|site|pv|uv|user|online|device|db|database|waf|policy|威胁|告警|拦截|违规|外网|暴露|站点|访问量|用户|设备|纳管|策略|审计|风险)/.test(
         text,
@@ -904,7 +906,7 @@ export function aggregateSecurityPosture(input: {
     }
     for (const sk of pSkills) {
       for (const m of sk.latestMetrics) {
-        if (!isDefenseSecurityMetric(m)) continue
+        if (!isPillarHeadlineMetric(m)) continue
         if (headlineMetrics.length < 4) headlineMetrics.push(m)
       }
     }
