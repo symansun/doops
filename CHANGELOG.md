@@ -6,6 +6,14 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.239] — 2026-12-21
+
+### Fixed
+
+- **`monitor_read(overview)` 默认精简返回并消除状态口径歧义**：
+  - 默认省略庞大的全量 `resources` 明细与 `details` 载荷，改为返回 `summary`、`by_kind`、`status_breakdown`（明确区分在线严重 `online_critical`、离线资产 `offline_assets` 及离线快照原始 `critical` 计数 `offline_with_raw_critical_status` 与 `stale_assets`）、`top_cpu`/`top_memory`/`top_disk` 精简条目、`trends`、`threshold_alerts`、`recent_runs`（脱敏）与按严重度排序的 `attention_sample`，避免触发 260 KB 级工具输出截断。
+  - 新增可选 `include_resources` 与 `offset` 分页参数（支持 `status` 含 `online_critical`/`online_warning`/`offline` 与 `query` 关键字/标签过滤）。
+
 ## [0.3.238] — 2026-12-21
 
 ### Changed

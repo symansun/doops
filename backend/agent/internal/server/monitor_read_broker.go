@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -24,19 +25,21 @@ const (
 var monitorReadOperations = []string{"runs", "run_detail", "overview"}
 
 type monitorReadRequest struct {
-	Operation       string `json:"operation"`
-	RunID           string `json:"run_id,omitempty"`
-	Query           string `json:"query,omitempty"`
-	ScheduleID      string `json:"schedule_id,omitempty"`
-	Skill           string `json:"skill,omitempty"`
-	Status          string `json:"status,omitempty"`
-	Cluster         string `json:"cluster,omitempty"`
-	Instance        string `json:"instance,omitempty"`
-	Kind            string `json:"kind,omitempty"`
-	Tag             string `json:"tag,omitempty"`
-	Range           string `json:"range,omitempty"`
-	IncludeMarkdown bool   `json:"include_markdown,omitempty"`
-	Limit           int    `json:"limit,omitempty"`
+	Operation        string `json:"operation"`
+	RunID            string `json:"run_id,omitempty"`
+	Query            string `json:"query,omitempty"`
+	ScheduleID       string `json:"schedule_id,omitempty"`
+	Skill            string `json:"skill,omitempty"`
+	Status           string `json:"status,omitempty"`
+	Cluster          string `json:"cluster,omitempty"`
+	Instance         string `json:"instance,omitempty"`
+	Kind             string `json:"kind,omitempty"`
+	Tag              string `json:"tag,omitempty"`
+	Range            string `json:"range,omitempty"`
+	IncludeMarkdown  bool   `json:"include_markdown,omitempty"`
+	IncludeResources bool   `json:"include_resources,omitempty"`
+	Offset           int    `json:"offset,omitempty"`
+	Limit            int    `json:"limit,omitempty"`
 }
 
 type localMonitorReadBrokerRequest struct {
@@ -59,7 +62,7 @@ func monitorReadMCPToolDefinition() map[string]interface{} {
 				"operation": map[string]interface{}{
 					"type":        "string",
 					"enum":        monitorReadOperations,
-					"description": "Read operation: 'runs' lists recent inspection runs, 'run_detail' fetches findings for one run_id (optionally filtered by query), 'overview' returns resource/health overview.",
+					"description": "Read operation: 'runs' lists recent inspection runs, 'run_detail' fetches findings for one run_id (optionally filtered by query), 'overview' returns a compact resource/health overview with status_breakdown and top abnormal samples (never dumps all resources unless include_resources=true).",
 				},
 				"run_id": map[string]interface{}{
 					"type":        "string",
@@ -104,6 +107,14 @@ func monitorReadMCPToolDefinition() map[string]interface{} {
 				"include_markdown": map[string]interface{}{
 					"type":        "boolean",
 					"description": "For operation='run_detail', include redacted markdown report snippet (capped per item).",
+				},
+				"include_resources": map[string]interface{}{
+					"type":        "boolean",
+					"description": "For operation='overview', include a paginated slice of compact resource snapshots (filtered by optional status/query). Defaults to false to avoid oversized truncated payloads.",
+				},
+				"offset": map[string]interface{}{
+					"type":        "integer",
+					"description": "Optional zero-based offset for paginated overview resources (used with include_resources=true or status/query filters).",
 				},
 				"limit": map[string]interface{}{
 					"type":        "integer",
@@ -351,7 +362,7 @@ func executeGatewayMonitorRead(ctx context.Context, h *GatewayHub, auth TokenAut
 		if err != nil {
 			return nil, &api.RPCError{Code: -32000, Message: redactSecretText(err.Error())}
 		}
-		return resp, nil
+		return buildCompactMonitorOverview(resp, req, limit), nil
 
 	default:
 		return nil, &api.RPCError{Code: -32602, Message: "unsupported monitor_read operation: use runs, run_detail, or overview"}
@@ -371,6 +382,219 @@ func monitorItemMatchesQuery(it monitorRunItemRecord, qLower string) bool {
 		if strings.Contains(strings.ToLower(ck.ID), qLower) ||
 			strings.Contains(strings.ToLower(ck.Name), qLower) ||
 			strings.Contains(strings.ToLower(ck.Detail), qLower) {
+			return true
+		}
+	}
+	return false
+}
+
+func buildCompactMonitorOverview(resp monitorOverviewResponse, req monitorReadRequest, limit int) map[string]any {
+	rawStatusCounts := map[string]int{}
+	var onlineHealthy, onlineWarning, onlineCritical, offlineAssets int
+	var offlineRawCritical, offlineRawWarning, staleAssets int
+	attention := make([]monitorResourceSnapshot, 0)
+	for _, r := range resp.Resources {
+		st := strings.ToLower(strings.TrimSpace(r.Status))
+		if st == "" {
+			st = "unknown"
+		}
+		rawStatusCounts[st]++
+		if r.Stale {
+			staleAssets++
+		}
+		switch {
+		case !r.Online || st == "offline":
+			offlineAssets++
+			if st == "critical" || st == "error" {
+				offlineRawCritical++
+			} else if st == "warning" {
+				offlineRawWarning++
+			}
+		case st == "critical" || st == "error":
+			onlineCritical++
+			attention = append(attention, r)
+		case st == "warning":
+			onlineWarning++
+			attention = append(attention, r)
+		default:
+			onlineHealthy++
+		}
+	}
+
+	recentRuns := make([]monitorRunRecord, len(resp.RecentRuns))
+	copy(recentRuns, resp.RecentRuns)
+	for i := range recentRuns {
+		recentRuns[i].Summary = redactSecretText(recentRuns[i].Summary)
+	}
+
+	out := map[string]any{
+		"scope":   resp.Scope,
+		"range":   resp.Range,
+		"from_ms": resp.FromMs,
+		"to_ms":   resp.ToMs,
+		"summary": resp.Summary,
+		"by_kind": resp.ByKind,
+		"status_breakdown": map[string]any{
+			"online_healthy":                   onlineHealthy,
+			"online_warning":                   onlineWarning,
+			"online_critical":                  onlineCritical,
+			"offline_assets":                   offlineAssets,
+			"offline_with_raw_critical_status": offlineRawCritical,
+			"offline_with_raw_warning_status":  offlineRawWarning,
+			"stale_assets":                     staleAssets,
+			"raw_status_counts":                rawStatusCounts,
+			"note":                             "summary.critical_assets counts online critical/error assets only; assets with !online or status=='offline' are classified under summary.offline_assets even if their last raw snapshot status is critical/error.",
+		},
+		"top_cpu":          compactMonitorSnapshots(resp.TopCPU),
+		"top_memory":       compactMonitorSnapshots(resp.TopMemory),
+		"top_disk":         compactMonitorSnapshots(resp.TopDisk),
+		"trends":           resp.Trends,
+		"threshold_alerts": resp.ThresholdAlerts,
+		"recent_runs":      recentRuns,
+		"resources_total":  len(resp.Resources),
+	}
+
+	qLower := strings.ToLower(strings.TrimSpace(req.Query))
+	statusFilter := strings.ToLower(strings.TrimSpace(req.Status))
+	if req.IncludeResources || qLower != "" || statusFilter != "" {
+		matched := make([]monitorResourceSnapshot, 0)
+		for _, r := range resp.Resources {
+			if statusFilter != "" && !monitorSnapshotMatchesStatus(r, statusFilter) {
+				continue
+			}
+			if qLower != "" && !monitorSnapshotMatchesQuery(r, qLower) {
+				continue
+			}
+			matched = append(matched, r)
+		}
+		offset := req.Offset
+		if offset < 0 {
+			offset = 0
+		}
+		end := offset + limit
+		var page []monitorResourceSnapshot
+		if offset < len(matched) {
+			if end > len(matched) {
+				end = len(matched)
+			}
+			page = matched[offset:end]
+		}
+		out["resources_matched"] = len(matched)
+		out["resources_offset"] = offset
+		out["resources_returned"] = len(page)
+		out["resources_truncated"] = offset+len(page) < len(matched)
+		out["resources"] = compactMonitorSnapshots(page)
+		return out
+	}
+
+	sort.Slice(attention, func(i, j int) bool {
+		ri := monitorCheckStatusRank(strings.ToLower(attention[i].Status))
+		rj := monitorCheckStatusRank(strings.ToLower(attention[j].Status))
+		if ri != rj {
+			return ri > rj
+		}
+		return attention[i].CollectedAtMs > attention[j].CollectedAtMs
+	})
+	if len(attention) > limit {
+		out["attention_sample_truncated"] = true
+		attention = attention[:limit]
+	} else {
+		out["attention_sample_truncated"] = false
+	}
+	out["attention_sample"] = compactMonitorSnapshots(attention)
+	return out
+}
+
+func compactMonitorSnapshots(in []monitorResourceSnapshot) []map[string]any {
+	out := make([]map[string]any, 0, len(in))
+	for _, r := range in {
+		row := map[string]any{
+			"cluster":         r.Cluster,
+			"instance":        r.Instance,
+			"asset_id":        r.AssetID,
+			"asset_name":      r.AssetName,
+			"asset_kind":      r.AssetKind,
+			"strategy":        r.Strategy,
+			"status":          r.Status,
+			"online":          r.Online,
+			"stale":           r.Stale,
+			"collected_at_ms": r.CollectedAtMs,
+		}
+		if r.CollectorMethod != "" {
+			row["collector_method"] = r.CollectorMethod
+		}
+		if r.RunID != "" {
+			row["run_id"] = r.RunID
+		}
+		if r.CPUPercent != nil {
+			row["cpu_percent"] = *r.CPUPercent
+		}
+		if r.MemoryPercent != nil {
+			row["memory_percent"] = *r.MemoryPercent
+		}
+		if r.DiskPercent != nil {
+			row["disk_percent"] = *r.DiskPercent
+		}
+		if len(r.Tags) > 0 {
+			row["tags"] = r.Tags
+		}
+		if r.IssueSummary != "" {
+			row["issue_summary"] = redactSecretText(r.IssueSummary)
+		}
+		if len(r.Issues) > 0 {
+			issues := make([]map[string]any, 0, min(len(r.Issues), 8))
+			for _, iss := range r.Issues {
+				if len(issues) >= 8 {
+					break
+				}
+				issues = append(issues, map[string]any{
+					"id":       iss.ID,
+					"name":     iss.Name,
+					"category": iss.Category,
+					"status":   iss.Status,
+					"value":    redactSecretText(iss.Value),
+					"detail":   redactSecretText(iss.Detail),
+				})
+			}
+			row["issues"] = issues
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+func monitorSnapshotMatchesStatus(r monitorResourceSnapshot, statusFilter string) bool {
+	st := strings.ToLower(strings.TrimSpace(r.Status))
+	switch statusFilter {
+	case "offline":
+		return !r.Online || st == "offline"
+	case "online_critical":
+		return r.Online && (st == "critical" || st == "error")
+	case "online_warning":
+		return r.Online && st == "warning"
+	default:
+		return st == statusFilter
+	}
+}
+
+func monitorSnapshotMatchesQuery(r monitorResourceSnapshot, qLower string) bool {
+	if strings.Contains(strings.ToLower(r.AssetID), qLower) ||
+		strings.Contains(strings.ToLower(r.AssetName), qLower) ||
+		strings.Contains(strings.ToLower(r.Cluster), qLower) ||
+		strings.Contains(strings.ToLower(r.Instance), qLower) ||
+		strings.Contains(strings.ToLower(r.Strategy), qLower) ||
+		strings.Contains(strings.ToLower(r.IssueSummary), qLower) {
+		return true
+	}
+	for _, tag := range r.Tags {
+		if strings.Contains(strings.ToLower(tag), qLower) {
+			return true
+		}
+	}
+	for _, iss := range r.Issues {
+		if strings.Contains(strings.ToLower(iss.ID), qLower) ||
+			strings.Contains(strings.ToLower(iss.Name), qLower) ||
+			strings.Contains(strings.ToLower(iss.Detail), qLower) {
 			return true
 		}
 	}

@@ -80,3 +80,92 @@ func TestMonitorReadBrokerAndRedaction(t *testing.T) {
 		t.Fatal("monitor_read must remain strictly read-only")
 	}
 }
+
+func TestBuildCompactMonitorOverviewBreakdownAndPagination(t *testing.T) {
+	cpu := 42.5
+	resources := []monitorResourceSnapshot{
+		{
+			Cluster: "demo", Instance: "a", AssetID: "m-online-crit", AssetName: "online-crit",
+			AssetKind: "vm", Status: "critical", Online: true, CollectedAtMs: 2000,
+			CPUPercent: &cpu, Details: map[string]any{"huge": strings.Repeat("x", 2048)},
+			Issues: []monitorResourceIssue{{ID: "sec.auth", Name: "SSH", Status: "critical", Detail: "token=sk-1234567890abcdef1234567890"}},
+		},
+		{
+			Cluster: "demo", Instance: "a", AssetID: "m-online-warn", AssetName: "online-warn",
+			AssetKind: "vm", Status: "warning", Online: true, CollectedAtMs: 3000,
+			Tags: []string{"prod"},
+		},
+		{
+			Cluster: "demo", Instance: "a", AssetID: "m-offline-raw-crit", AssetName: "offline-crit",
+			AssetKind: "vm", Status: "critical", Online: false, Stale: true, CollectedAtMs: 1000,
+			Details: map[string]any{"huge": strings.Repeat("y", 2048)},
+		},
+		{
+			Cluster: "demo", Instance: "a", AssetID: "m-offline-norm", AssetName: "offline-norm",
+			AssetKind: "vm", Status: "offline", Online: false, CollectedAtMs: 1000,
+		},
+	}
+	// Inflate to ~400 assets to prove compact overview stays small.
+	for i := 0; i < 400; i++ {
+		resources = append(resources, monitorResourceSnapshot{
+			Cluster: "demo", Instance: "a", AssetID: "m-ok-" + string(rune('a'+(i%26))), AssetName: "ok-host",
+			AssetKind: "vm", Status: "healthy", Online: true, CollectedAtMs: 500,
+			Details: map[string]any{"blob": strings.Repeat("z", 1024)},
+		})
+	}
+	resp := monitorOverviewResponse{
+		Scope:     "global",
+		Range:     "24h",
+		Summary:   monitorOverviewSummary{TotalAssets: len(resources), CriticalAssets: 1, WarningAssets: 1, OfflineAssets: 2, HealthyAssets: 400},
+		ByKind:    map[string]int{"vm": len(resources)},
+		Resources: resources,
+		TopCPU:    resources[:1],
+		RecentRuns: []monitorRunRecord{
+			{ID: "run_1", Summary: "api_key=sk-1234567890abcdef1234567890"},
+		},
+	}
+
+	compact := buildCompactMonitorOverview(resp, monitorReadRequest{Operation: "overview"}, 10)
+	if _, hasResources := compact["resources"]; hasResources {
+		t.Fatal("default compact overview must omit full resources slice")
+	}
+	rawCompact, err := json.Marshal(compact)
+	if err != nil {
+		t.Fatalf("marshal compact overview: %v", err)
+	}
+	if len(rawCompact) > 32<<10 {
+		t.Fatalf("compact overview unexpectedly large: %d bytes", len(rawCompact))
+	}
+	if strings.Contains(string(rawCompact), "sk-1234567890abcdef1234567890") {
+		t.Fatal("compact overview leaked unredacted secret")
+	}
+	bd := compact["status_breakdown"].(map[string]any)
+	if bd["online_critical"] != 1 || bd["online_warning"] != 1 || bd["offline_assets"] != 2 || bd["offline_with_raw_critical_status"] != 1 || bd["stale_assets"] != 1 {
+		t.Fatalf("unexpected status_breakdown: %+v", bd)
+	}
+	rawCounts := bd["raw_status_counts"].(map[string]int)
+	if rawCounts["critical"] != 2 {
+		t.Fatalf("expected raw critical count 2, got %+v", rawCounts)
+	}
+	attn := compact["attention_sample"].([]map[string]any)
+	if len(attn) != 2 || attn[0]["asset_id"] != "m-online-crit" || attn[1]["asset_id"] != "m-online-warn" {
+		t.Fatalf("unexpected attention_sample ordering: %+v", attn)
+	}
+
+	paged := buildCompactMonitorOverview(resp, monitorReadRequest{Operation: "overview", IncludeResources: true, Status: "critical", Limit: 1, Offset: 1}, 1)
+	if paged["resources_matched"] != 2 || paged["resources_returned"] != 1 || paged["resources_truncated"] != false {
+		t.Fatalf("unexpected paginated metadata: %+v", paged)
+	}
+	rows := paged["resources"].([]map[string]any)
+	if rows[0]["asset_id"] != "m-offline-raw-crit" {
+		t.Fatalf("unexpected paginated row: %+v", rows[0])
+	}
+	if _, hasDetails := rows[0]["details"]; hasDetails {
+		t.Fatal("compact resource row must drop bulky details map")
+	}
+
+	filtered := buildCompactMonitorOverview(resp, monitorReadRequest{Operation: "overview", Query: "prod"}, 5)
+	if filtered["resources_matched"] != 1 || filtered["resources"].([]map[string]any)[0]["asset_id"] != "m-online-warn" {
+		t.Fatalf("unexpected tag query result: %+v", filtered)
+	}
+}
