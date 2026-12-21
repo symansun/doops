@@ -1,10 +1,14 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -15,9 +19,85 @@ const (
 	monitorAIAnalysisMaxDigestBytes  = 16 * 1024
 	monitorAIAnalysisMaxSummaryBytes = 12 * 1024
 	monitorAIAnalysisMaxSampleHosts  = 40
+	monitorAIHostClockSkewThreshold  = 10 * time.Minute
+	envMonitorAIModel                = "DOOPS_MONITOR_AI_MODEL"
 )
 
-var monitorDigestIPv4Pattern = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
+var monitorDigestIPv4Pattern = regexp.MustCompile(`(?:\d{1,3}\.){3}\d{1,3}`)
+
+func isASCIIIdentByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '-' || b == '_'
+}
+
+func isValidIPv4String(s string) bool {
+	parts := strings.Split(s, ".")
+	if len(parts) != 4 {
+		return false
+	}
+	for _, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 || n > 255 {
+			return false
+		}
+	}
+	return true
+}
+
+// extractNetworkIPv4s extracts standalone IPv4 literals while ignoring IPv4
+// fragments embedded inside hostnames or asset identifiers (such as
+// "cluster-node0013.172.16.50.247").
+func extractNetworkIPv4s(text string) []string {
+	indices := monitorDigestIPv4Pattern.FindAllStringIndex(text, -1)
+	if len(indices) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(indices))
+	for _, idx := range indices {
+		start, end := idx[0], idx[1]
+		if start > 0 && isASCIIIdentByte(text[start-1]) {
+			continue
+		}
+		if end < len(text) && isASCIIIdentByte(text[end]) {
+			continue
+		}
+		ip := text[start:end]
+		if !isValidIPv4String(ip) || ip == "0.0.0.0" || ip == "127.0.0.1" {
+			continue
+		}
+		out = append(out, ip)
+	}
+	return out
+}
+
+func detectHostClockSkewBlindSpot(label string, it monitorRunItemRecord) string {
+	if len(bytes.TrimSpace(it.ArtifactJSON)) == 0 || it.FinishedAtMs <= 0 {
+		return ""
+	}
+	var doc struct {
+		CollectedAt string `json:"collected_at"`
+	}
+	if json.Unmarshal(it.ArtifactJSON, &doc) != nil {
+		return ""
+	}
+	raw := strings.TrimSpace(doc.CollectedAt)
+	if raw == "" {
+		return ""
+	}
+	hostTime, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return ""
+	}
+	gwTime := time.UnixMilli(it.FinishedAtMs).UTC()
+	delta := hostTime.Sub(gwTime).Truncate(time.Second)
+	if delta < monitorAIHostClockSkewThreshold && delta > -monitorAIHostClockSkewThreshold {
+		return ""
+	}
+	sign := "+"
+	if delta < 0 {
+		sign = ""
+	}
+	return fmt.Sprintf("clock_skew:%s(host=%s,gateway=%s,delta=%s%s)", label, hostTime.UTC().Format(time.RFC3339), gwTime.Format(time.RFC3339), sign, delta.String())
+}
 
 type monitorIPHostCount struct {
 	IP     string
@@ -79,6 +159,9 @@ func buildMonitorBatchAnalysisDigest(run monitorRunRecord, items []monitorRunIte
 		if executedDurations >= 5 && it.Status != "offline" && it.Status != "skipped" && it.DurationMs >= 0 && it.DurationMs <= 200 {
 			blindSpots = append(blindSpots, fmt.Sprintf("fast_item:%s(%dms,check_cache_or_truncate)", label, it.DurationMs))
 		}
+		if skewNote := detectHostClockSkewBlindSpot(label, it); skewNote != "" {
+			blindSpots = append(blindSpots, skewNote)
+		}
 		var itemAbn []string
 		for _, ck := range it.Checks {
 			if ck.Status == "pass" {
@@ -105,10 +188,7 @@ func buildMonitorBatchAnalysisDigest(run monitorRunRecord, items []monitorRunIte
 			if ck.Status == "critical" || ck.Status == "warning" {
 				itemAbn = append(itemAbn, fmt.Sprintf("%s=%s(%s)", ck.ID, ck.Status, truncateUTF8Head(redactSecretText(ck.Value), 48)))
 				seenInItem := map[string]bool{}
-				for _, ip := range monitorDigestIPv4Pattern.FindAllString(cleanDetail, -1) {
-					if ip == "0.0.0.0" || ip == "127.0.0.1" {
-						continue
-					}
+				for _, ip := range extractNetworkIPv4s(cleanDetail) {
 					entry, exists := ipStats[ip]
 					if !exists {
 						entry = &monitorIPHostCount{IP: ip, Hosts: map[string]struct{}{}}
@@ -228,6 +308,7 @@ func buildMonitorBatchAnalysisInstruction(run monitorRunRecord, digest string) s
 		b.WriteString("3. 合理推测（如疑似批量扫描/配置误报/基线漂移）\n")
 		b.WriteString("4. 当前盲区（离线、采集失败、耗时异常或缺失的取证面）\n")
 		b.WriteString("5. 分级建议（P0/P1/P2 只读核验与处置建议）\n")
+		b.WriteString("证据纪律：当聚合证据缺少日志时间戳/时间窗、Accepted 成功登录记录或源主机取证数据时，严禁定性为“已确认活跃攻击/爆破”或断言“非历史未轮转日志”，必须将确定事实与待验证假设分开表述。\n")
 		b.WriteString("所有时间统一使用东八区 +08:00，控制总长度在 1200 字以内。\n")
 	}
 	b.WriteString("\n---\n")
@@ -239,7 +320,11 @@ func extractMonitorAIVerdict(summary string) string {
 	lines := strings.Split(summary, "\n")
 	for _, raw := range lines {
 		line := strings.TrimSpace(strings.TrimLeft(raw, "#*-0123456789. "))
-		if line == "" || strings.HasPrefix(line, "DoOps 巡检研判") ||
+		line = strings.TrimSpace(strings.Trim(line, "*"))
+		if line == "" ||
+			strings.HasPrefix(line, "DoOps 巡检研判") ||
+			strings.HasPrefix(line, "巡检研判") ||
+			strings.HasPrefix(line, "本轮巡检总结") ||
 			(strings.HasPrefix(line, "总体定性") && len([]rune(line)) <= 8) {
 			continue
 		}
@@ -344,6 +429,15 @@ func runBatchMonitorAIAnalysis(
 		AssetID:  "run-ai-analysis",
 		Evidence: map[string]any{},
 	}
+	configuredModel := strings.TrimSpace(os.Getenv(envMonitorAIModel))
+	promptArgs := map[string]any{
+		"session_id":  "run-ai-" + run.ID,
+		"instruction": instruction,
+		"operation":   "ask",
+	}
+	if configuredModel != "" {
+		promptArgs["model"] = configuredModel
+	}
 	callCtx, cancel := context.WithTimeout(contextWithInternalAuditAuth(ctx, plan.Auth), timeout)
 	defer cancel()
 	var (
@@ -362,11 +456,7 @@ func runBatchMonitorAIAnalysis(
 				break
 			}
 		}
-		rawOut, err = h.runMonitorTool(callCtx, &auditItem, "doops_agent_prompt", map[string]any{
-			"session_id":  "run-ai-" + run.ID,
-			"instruction": instruction,
-			"operation":   "ask",
-		}, "")
+		rawOut, err = h.runMonitorTool(callCtx, &auditItem, "doops_agent_prompt", promptArgs, "")
 		if err == nil || !isMonitorAITargetBusyErr(err) {
 			break
 		}
@@ -381,6 +471,7 @@ func runBatchMonitorAIAnalysis(
 		}
 		return &monitorRunAIAnalysis{
 			Status:       "degraded",
+			Model:        configuredModel,
 			Error:        errCode,
 			AnalyzedAtMs: time.Now().UnixMilli(),
 			DurationMs:   durationMs,
@@ -390,6 +481,7 @@ func runBatchMonitorAIAnalysis(
 	if cleaned == "" {
 		return &monitorRunAIAnalysis{
 			Status:       "degraded",
+			Model:        configuredModel,
 			Error:        "ai_analysis_empty",
 			AnalyzedAtMs: time.Now().UnixMilli(),
 			DurationMs:   durationMs,
@@ -397,6 +489,7 @@ func runBatchMonitorAIAnalysis(
 	}
 	return &monitorRunAIAnalysis{
 		Status:       "completed",
+		Model:        configuredModel,
 		Verdict:      extractMonitorAIVerdict(cleaned),
 		Summary:      cleaned,
 		AnalyzedAtMs: time.Now().UnixMilli(),

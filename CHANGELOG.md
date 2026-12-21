@@ -6,6 +6,22 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.251] — 2026-12-21
+
+### Added
+
+- **AI 助手与 `doops ask` 开放受管跨主机 SSH 执行工具 `mcp_doops_ssh_exec`**：沿用 Gateway 目标授权与受管 SSH 凭据隔离链路，支持按 `asset_id` / IP / 精确名称在授权机器上执行 `command` 或 `argv`（可选 `sudo`），不在代码里硬编码命令白名单，同时确保零明文凭据进入模型、提示词、日志或输出并保留审计。
+- **`monitor_ai_analysis` 支持可选 `DOOPS_MONITOR_AI_MODEL` 环境变量**：用户可显式指定自动批次研判模型，并将该模型名回填至 `ai_analysis.model`。
+
+### Fixed
+
+- **解除 `monitor_read` 过度受限的分页截断**：`runs` 与 `run_detail` 补齐 `offset`/`next_offset`（`runs` 同步支持 `before_ms`/`before_id` 游标），默认上限调至 50、单页上限放宽至 500，`artifact_markdown` 摘要放宽至 16 KB，本地 broker 读取缓冲放宽至 4 MB，避免全量排查时漏主机或靠关键字拼接。
+- **修复自动巡检研判（`monitor_ai_analysis.go`）多项缺陷**：
+  - `extractNetworkIPv4s` 排除镶嵌在主机名/资产标识中的 IPv4 片段，消除类似 `cluster-node0013.x.x.x.x` 被误聚为跨主机攻击源的假阳性；
+  - `extractMonitorAIVerdict` 跳过 `巡检研判*`、`本轮巡检总结*` 与粗体标题行；
+  - `detectHostClockSkewBlindSpot` 自动比对目标 `collected_at` 与 Gateway 完成时间，偏差 ≥ 10 分钟时显式列入盲区；
+  - 强化证据纪律提示，在缺少日志时间窗、成功登录记录或源主机取证数据时禁止直接定性为“已确认活跃攻击/爆破”或排除“历史未轮转日志”。
+
 ## [0.3.250] — 2026-12-21
 
 ### Added

@@ -1155,7 +1155,7 @@ func (s *MongoGatewayStore) ListMonitorRunsFiltered(ctx context.Context, auth To
 		return nil, errors.New("gateway_mongodb_store_uninitialized")
 	}
 	limit := filter.Limit
-	if limit <= 0 || limit > 200 {
+	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
 	isAdmin := s.UserIsPlatformAdmin(auth.UserID)

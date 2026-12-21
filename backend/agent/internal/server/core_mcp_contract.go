@@ -33,6 +33,7 @@ var coreMCPContracts = []coreMCPContract{
 			{Name: helmMCPToolName, KubernetesOnly: true},
 			{Name: kbReadMCPToolName, ReadOnly: true},
 			{Name: skillExecMCPToolName},
+			{Name: sshExecMCPToolName},
 		},
 	},
 	{
@@ -122,6 +123,8 @@ func coreMCPToolsForTarget(domain string, kubernetes bool) ([]interface{}, error
 			tools = append(tools, kbReadMCPToolDefinition())
 		case skillExecMCPToolName:
 			tools = append(tools, skillExecMCPToolDefinition())
+		case sshExecMCPToolName:
+			tools = append(tools, sshExecMCPToolDefinition())
 		case doSQLReadMCPToolName:
 			tools = append(tools, doSQLMCPToolDefinition(doSQLReadMCPToolName, doSQLReadOperations, "Run a Gateway-authorized, read-only DoSql operation (discover, query, inspect schema, versions, history, lint) through the unified Go database engine."))
 		case doSQLExecMCPToolName:

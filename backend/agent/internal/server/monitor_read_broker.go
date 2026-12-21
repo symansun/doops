@@ -40,6 +40,8 @@ type monitorReadRequest struct {
 	IncludeResources bool   `json:"include_resources,omitempty"`
 	Offset           int    `json:"offset,omitempty"`
 	Limit            int    `json:"limit,omitempty"`
+	BeforeStartedMs  int64  `json:"before_ms,omitempty"`
+	BeforeID         string `json:"before_id,omitempty"`
 }
 
 type localMonitorReadBrokerRequest struct {
@@ -114,11 +116,19 @@ func monitorReadMCPToolDefinition() map[string]interface{} {
 				},
 				"offset": map[string]interface{}{
 					"type":        "integer",
-					"description": "Optional zero-based offset for paginated overview resources (used with include_resources=true or status/query filters).",
+					"description": "Optional zero-based offset for paginated runs, run_detail items, or overview resources (with include_resources=true).",
 				},
 				"limit": map[string]interface{}{
 					"type":        "integer",
-					"description": "Maximum number of runs or matched items to return (default 15, max 50).",
+					"description": "Maximum number of runs or matched items to return (default 50, max 500).",
+				},
+				"before_ms": map[string]interface{}{
+					"type":        "integer",
+					"description": "Optional cursor timestamp (started_at_ms) for paging older runs in operation='runs'.",
+				},
+				"before_id": map[string]interface{}{
+					"type":        "string",
+					"description": "Optional cursor run ID paired with before_ms for operation='runs'.",
 				},
 			},
 			"required": []string{"operation"},
@@ -186,7 +196,7 @@ func callLocalMonitorReadBroker(ctx context.Context, boundSessionID string, req 
 		return nil, fmt.Errorf("monitor_read_unavailable: %v", err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return nil, err
 	}
@@ -244,10 +254,14 @@ func handleGatewayMonitorReadReverseRPC(h *GatewayHub, agent *GatewayAgent, id a
 func executeGatewayMonitorRead(ctx context.Context, h *GatewayHub, auth TokenAuth, req monitorReadRequest) (any, *api.RPCError) {
 	limit := req.Limit
 	if limit <= 0 {
-		limit = 15
-	}
-	if limit > 50 {
 		limit = 50
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	offset := req.Offset
+	if offset < 0 {
+		offset = 0
 	}
 	switch strings.ToLower(strings.TrimSpace(req.Operation)) {
 	case "runs":
@@ -263,19 +277,51 @@ func executeGatewayMonitorRead(ctx context.Context, h *GatewayHub, auth TokenAut
 		if skill != "" && !skillSlugPattern.MatchString(skill) {
 			return nil, &api.RPCError{Code: -32602, Message: "invalid skill slug"}
 		}
-		runs, err := h.monitorStore.ListMonitorRunsFiltered(ctx, auth, monitorRunListFilter{
+		fetchLimit := offset + limit + 1
+		if fetchLimit > 500 {
+			fetchLimit = 500
+		}
+		var before *monitorRunRecord
+		if req.BeforeStartedMs > 0 {
+			before = &monitorRunRecord{StartedAtMs: req.BeforeStartedMs, ID: strings.TrimSpace(req.BeforeID)}
+		}
+		allRuns, err := h.monitorStore.ListMonitorRunsFiltered(ctx, auth, monitorRunListFilter{
+			Before:     before,
 			ScheduleID: strings.TrimSpace(req.ScheduleID),
 			Skill:      skill,
 			Status:     strings.TrimSpace(req.Status),
 			Cluster:    cluster,
 			Instance:   instance,
-			Limit:      limit,
+			Limit:      fetchLimit,
 		})
 		if err != nil {
 			return nil, &api.RPCError{Code: -32000, Message: "monitor_runs_unavailable"}
 		}
+		hasMore := false
+		runs := allRuns
+		if offset >= len(runs) {
+			runs = []monitorRunRecord{}
+		} else {
+			runs = runs[offset:]
+			if len(runs) > limit {
+				runs = runs[:limit]
+				hasMore = true
+			}
+		}
 		compactMonitorRunRecords(runs)
-		return map[string]any{"runs": runs, "returned": len(runs)}, nil
+		resp := map[string]any{
+			"runs":      runs,
+			"offset":    offset,
+			"returned":  len(runs),
+			"truncated": hasMore,
+		}
+		if hasMore && len(runs) > 0 {
+			last := runs[len(runs)-1]
+			resp["next_offset"] = offset + len(runs)
+			resp["next_before_ms"] = last.StartedAtMs
+			resp["next_before_id"] = last.ID
+		}
+		return resp, nil
 
 	case "run_detail":
 		runID := strings.TrimSpace(req.RunID)
@@ -302,7 +348,7 @@ func executeGatewayMonitorRead(ctx context.Context, h *GatewayHub, auth TokenAut
 				continue
 			}
 			totalMatched++
-			if len(matched) >= limit {
+			if totalMatched <= offset || len(matched) >= limit {
 				continue
 			}
 			checks := make([]map[string]any, 0, len(it.Checks))
@@ -331,21 +377,27 @@ func executeGatewayMonitorRead(ctx context.Context, h *GatewayHub, auth TokenAut
 			}
 			if req.IncludeMarkdown && strings.TrimSpace(it.ArtifactMarkdown) != "" {
 				md := redactSecretText(it.ArtifactMarkdown)
-				if len(md) > 4096 {
-					md = md[:4096] + "\n...(truncated)"
+				if len(md) > 16384 {
+					md = truncateUTF8Head(md, 16384) + "\n...(truncated)"
 				}
 				row["artifact_markdown"] = md
 			}
 			matched = append(matched, row)
 		}
-		return map[string]any{
+		hasMore := offset+len(matched) < totalMatched
+		resp := map[string]any{
 			"run":           run,
 			"total_items":   len(items),
 			"total_matched": totalMatched,
+			"offset":        offset,
 			"returned":      len(matched),
-			"truncated":     totalMatched > len(matched),
+			"truncated":     hasMore,
 			"items":         matched,
-		}, nil
+		}
+		if hasMore {
+			resp["next_offset"] = offset + len(matched)
+		}
+		return resp, nil
 
 	case "overview":
 		rng := strings.TrimSpace(req.Range)

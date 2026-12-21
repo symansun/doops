@@ -163,6 +163,10 @@ func makeGatewayReverseRPCHandler(h *GatewayHub) func(*GatewayAgent, string, any
 			handleGatewayMonitorReadReverseRPC(h, agent, id, rawParams)
 			return
 		}
+		if method == gatewaySSHExecMethod {
+			handleGatewaySSHExecReverseRPC(h, agent, id, rawParams)
+			return
+		}
 		if method == gatewayOpaqueAcquireMethod {
 			handleGatewayOpaqueAcquireReverseRPC(h, agent, id, rawParams)
 			return

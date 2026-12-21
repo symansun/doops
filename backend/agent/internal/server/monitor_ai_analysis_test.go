@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -104,8 +105,43 @@ func TestRunBatchMonitorAIAnalysisDegradesHonestly(t *testing.T) {
 	if got := extractMonitorAIVerdict("## DoOps 巡检研判（run_1）\n**1. 总体定性**\n当期无活跃攻击，但存在历史扫描线索。\n"); got != "当期无活跃攻击，但存在历史扫描线索。" {
 		t.Fatalf("unexpected verdict: %q", got)
 	}
+	if got := extractMonitorAIVerdict("**巡检研判报告（run_2）**\n当期仅见告警。\n"); got != "当期仅见告警。" {
+		t.Fatalf("expected heading to be skipped, got: %q", got)
+	}
+	if got := extractMonitorAIVerdict("**本轮巡检总结（run_3）**\n一切正常。\n"); got != "一切正常。" {
+		t.Fatalf("expected summary heading to be skipped, got: %q", got)
+	}
 	dup := strings.Repeat("这是完整的一段研判正文内容，长度超过八十个字符以确保去重逻辑命中。", 3)
 	if got := dedupeRepeatedAIOutput(dup + "\n" + dup); got != dup {
 		t.Fatalf("expected repeated AI output to collapse, got len=%d want=%d", len(got), len(dup))
+	}
+}
+
+func TestExtractNetworkIPv4sAndClockSkewAndModelOverride(t *testing.T) {
+	// Embedded IPv4 fragments inside hostname/asset labels must not trigger fake correlation.
+	got := extractNetworkIPv4s("node cluster-node0013.172.16.50.247 vs Top IP: 10.20.30.40(853), 127.0.0.1, 0.0.0.0, 999.1.1.1")
+	if len(got) != 1 || got[0] != "10.20.30.40" {
+		t.Fatalf("unexpected extracted network IPs: %#v", got)
+	}
+
+	skewItem := monitorRunItemRecord{
+		FinishedAtMs: 1766306126000, // 2025-12-21T08:35:26Z
+		ArtifactJSON: json.RawMessage(`{"collected_at":"2025-12-21T16:46:26Z"}`),
+	}
+	skew := detectHostClockSkewBlindSpot("host-skew", skewItem)
+	if !strings.Contains(skew, "clock_skew:host-skew") || !strings.Contains(skew, "+8h11m0s") {
+		t.Fatalf("expected clock_skew blind spot, got %q", skew)
+	}
+
+	inst := buildMonitorBatchAnalysisInstruction(monitorRunRecord{ID: "run_x", FailedChecks: 1}, "digest")
+	if !strings.Contains(inst, "严禁定性为“已确认活跃攻击/爆破”") {
+		t.Fatalf("expected evidence grounding discipline in instruction: %s", inst)
+	}
+
+	t.Setenv(envMonitorAIModel, "custom-model-v1")
+	hub := &GatewayHub{client: NewClientService(nil, &AgentRegistry{}, GatewayHubOptions{})}
+	res := runBatchMonitorAIAnalysis(context.Background(), hub, monitorRunPlan{Auth: TokenAuth{UserID: "admin"}}, monitorRunRecord{ID: "run_m", WarningChecks: 1}, []monitorRunItemRecord{{Cluster: "demo", Instance: "a", AssetID: "h-1", Status: "warning"}}, map[string]struct{}{"demo/a": {}})
+	if res == nil || res.Model != "custom-model-v1" {
+		t.Fatalf("expected configured model recorded on result, got %+v", res)
 	}
 }

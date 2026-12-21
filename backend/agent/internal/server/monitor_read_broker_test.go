@@ -172,3 +172,72 @@ func TestBuildCompactMonitorOverviewBreakdownAndPagination(t *testing.T) {
 		t.Fatalf("unexpected tag query result: %+v", filtered)
 	}
 }
+
+func TestExecuteGatewayMonitorReadPaginationAndCap(t *testing.T) {
+	items := make([]monitorRunItemRecord, 0, 65)
+	for i := 0; i < 65; i++ {
+		items = append(items, monitorRunItemRecord{
+			AssetID: "m-" + string(rune('a'+(i%26))),
+			Status:  "warning",
+		})
+	}
+	runs := make([]monitorRunRecord, 0, 65)
+	for i := 0; i < 65; i++ {
+		runs = append(runs, monitorRunRecord{
+			ID:          "run_p_" + string(rune('a'+(i%26))),
+			StartedAtMs: int64(10000 - i),
+			Status:      "warning",
+		})
+	}
+	hub := &GatewayHub{monitorStore: &fakeMonitorReadStore{runs: runs, detailItems: items}}
+	auth := TokenAuth{UserID: "admin"}
+
+	page1, rpcErr := executeGatewayMonitorRead(context.Background(), hub, auth, monitorReadRequest{
+		Operation: "run_detail", RunID: "run_p_1", Limit: 60, Offset: 0,
+	})
+	if rpcErr != nil {
+		t.Fatalf("run_detail page1 failed: %v", rpcErr)
+	}
+	m1 := page1.(map[string]any)
+	if m1["returned"] != 60 || m1["total_matched"] != 65 || m1["truncated"] != true || m1["next_offset"] != 60 {
+		t.Fatalf("unexpected run_detail page1: %+v", m1)
+	}
+	page2, rpcErr := executeGatewayMonitorRead(context.Background(), hub, auth, monitorReadRequest{
+		Operation: "run_detail", RunID: "run_p_1", Limit: 60, Offset: 60,
+	})
+	if rpcErr != nil {
+		t.Fatalf("run_detail page2 failed: %v", rpcErr)
+	}
+	m2 := page2.(map[string]any)
+	if m2["returned"] != 5 || m2["truncated"] != false {
+		t.Fatalf("unexpected run_detail page2: %+v", m2)
+	}
+
+	runsRes, rpcErr := executeGatewayMonitorRead(context.Background(), hub, auth, monitorReadRequest{
+		Operation: "runs", Limit: 55, Offset: 5,
+	})
+	if rpcErr != nil {
+		t.Fatalf("runs page failed: %v", rpcErr)
+	}
+	rm := runsRes.(map[string]any)
+	if rm["returned"] != 55 || rm["offset"] != 5 || rm["truncated"] != true || rm["next_offset"] != 60 {
+		t.Fatalf("unexpected runs page: %+v", rm)
+	}
+}
+
+type fakeMonitorReadStore struct {
+	monitorPersistence
+	runs        []monitorRunRecord
+	detailItems []monitorRunItemRecord
+}
+
+func (f *fakeMonitorReadStore) UserIsPlatformAdmin(string) bool { return true }
+func (f *fakeMonitorReadStore) ListMonitorRunsFiltered(_ context.Context, _ TokenAuth, filter monitorRunListFilter) ([]monitorRunRecord, error) {
+	if filter.Limit <= 0 || filter.Limit >= len(f.runs) {
+		return append([]monitorRunRecord(nil), f.runs...), nil
+	}
+	return append([]monitorRunRecord(nil), f.runs[:filter.Limit]...), nil
+}
+func (f *fakeMonitorReadStore) GetMonitorRunDetail(_ context.Context, _ TokenAuth, runID string) (monitorRunRecord, []monitorRunItemRecord, error) {
+	return monitorRunRecord{ID: runID}, f.detailItems, nil
+}
