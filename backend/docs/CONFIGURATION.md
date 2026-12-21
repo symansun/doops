@@ -81,6 +81,7 @@
 | `DOOPS_MODEL_ALLOWED_CIDRS` | 否 | 空 | 逗号分隔的 CIDR 或单个 IP | 读自 `backend/agent/internal/server/terminal_ai_ssrf.go`。允许终端 AI 出站访问解析到私网、ULA 或回环的模型地址。公网地址默认可达。云元数据地址只有写明单主机（`/32` 或 `/128` 或精确 IP）才放行，宽网段不能放开它们。 |
 | `DOOPS_MODEL_ALLOWED_HOSTS` | 否 | 空 | 逗号分隔的主机名或 `*.后缀` | 读自 `backend/agent/internal/server/terminal_ai_ssrf.go`。允许列出的自建模型域名解析到私网、ULA 或回环。不放行 link-local、未指定地址和组播，也不替代云元数据的单主机限制。`*` 与 `*.` 被忽略。 |
 | `DOOPS_SYSTEM_PROMPT_PATH` | 否 | 空（依次尝试 `/app/skills/system_prompt.md`、技能根目录下的 `system_prompt.md`、`/app/self-docs/agent/skills/system_prompt.md`） | 可读的 Markdown 文件路径 | 读自 `backend/agent/internal/server/doagent_prompt.go`。指定 doagent 系统提示词文件。设置后优先读取该路径；读不到再按内置候选路径查找，都不存在时使用空提示词。 |
+| `DOOPS_MONITOR_AI_MODEL` | 否 | 空（沿用目标 Agent 默认模型） | 模型标识字符串 | 读自 `backend/agent/internal/server/monitor_ai_analysis.go`。可选指定自动巡检 Stage-2 批次研判调用的模型名，并将该值回填至 `ai_analysis.model`。未设置时由目标 Agent 当前默认模型决定。 |
 
 ### 2.6 巡检留存、目标资源同步与宿主机诊断
 

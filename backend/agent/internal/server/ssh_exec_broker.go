@@ -16,11 +16,11 @@ import (
 )
 
 const (
-	sshExecMCPToolName        = "ssh_exec"
-	gatewaySSHExecMethod      = "gateway/ssh/exec"
-	sshExecDefaultTimeoutSec  = 60
-	sshExecMaxTimeoutSec      = 300
-	sshExecMaxOutputBytes     = 256 * 1024
+	sshExecMCPToolName       = "ssh_exec"
+	gatewaySSHExecMethod     = "gateway/ssh/exec"
+	sshExecDefaultTimeoutSec = 60
+	sshExecMaxTimeoutSec     = 300
+	sshExecMaxOutputBytes    = 256 * 1024
 )
 
 type sshExecRequest struct {
