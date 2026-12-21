@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import {
   ExternalLink,
   FileText,
@@ -95,6 +95,9 @@ export function SecurityRiskSurfacesView({
   onExportSystemReport?: (systemName: string) => void
 }) {
   const [lens, setLensState] = useState<SecuritySurfaceLens>(initialLens)
+  useEffect(() => {
+    setLensState(initialLens)
+  }, [initialLens])
   const setLens = (next: SecuritySurfaceLens) => {
     setLensState(next)
     onLensChange?.(next)

@@ -166,20 +166,13 @@ export function SecurityCenterHub({
   const [skillQuery, setSkillQuery] = useState("")
   const [skillPillarFilter, setSkillPillarFilter] = useState<string>("all")
   const [triggeringSlug, setTriggeringSlug] = useState<string | null>(null)
-  const [surfaceLens, setSurfaceLens] = useState<SecuritySurfaceLens>(() => {
-    if (typeof window === "undefined") return "web"
-    const raw = new URLSearchParams(window.location.search).get("lens")
-    if (raw === "web" || raw === "hosts" || raw === "systems" || raw === "defenses") return raw
-    return "web"
-  })
-  const updateSurfaceLens = useCallback((next: SecuritySurfaceLens) => {
-    setSurfaceLens(next)
-    if (typeof window !== "undefined") {
-      const url = new URL(window.location.href)
-      url.searchParams.set("lens", next)
-      window.history.replaceState(null, "", url.toString())
-    }
-  }, [])
+  const surfaceLens: SecuritySurfaceLens = page.lens ?? "web"
+  const updateSurfaceLens = useCallback(
+    (next: SecuritySurfaceLens) => {
+      onPage(next === "web" ? { section: "surfaces" } : { section: "surfaces", lens: next })
+    },
+    [onPage],
+  )
 
   // Report Center controls
   const [reportTrack, setReportTrack] = useState<SecurityReportTrack>("technical")
@@ -299,7 +292,8 @@ export function SecurityCenterHub({
   )
 
   const reportDepartmentUnselected =
-    reportSliceMode === "owner" && (!reportSliceValue || reportSliceValue === "all")
+    (reportSliceMode === "owner" || reportSliceMode === "system") &&
+    (!reportSliceValue || reportSliceValue === "all")
 
   const reportPosture = useMemo(() => {
     if (reportSliceMode === "global" || !reportSliceValue || reportSliceValue === "all") return posture
@@ -322,6 +316,9 @@ export function SecurityCenterHub({
     const targetPrefix = targetFilter === "all" ? "全量已授权目标" : targetFilter
     if (reportSliceMode === "owner" && (!reportSliceValue || reportSliceValue === "all")) {
       return `${targetPrefix} · 请先选定归属部门`
+    }
+    if (reportSliceMode === "system" && (!reportSliceValue || reportSliceValue === "all")) {
+      return `${targetPrefix} · 请先选定业务系统`
     }
     if (reportSliceMode === "global" || !reportSliceValue || reportSliceValue === "all") {
       return `${targetPrefix} · 四大安全支柱全量态势`
@@ -378,15 +375,26 @@ export function SecurityCenterHub({
 
   const filteredSkills = useMemo(() => {
     const q = skillQuery.trim().toLowerCase()
-    return posture.skills.filter((sk) => {
-      if (skillPillarFilter !== "all" && sk.pillar !== skillPillarFilter) return false
-      if (!q) return true
-      return (
-        sk.name.toLowerCase().includes(q) ||
-        sk.slug.toLowerCase().includes(q) ||
-        sk.description.toLowerCase().includes(q)
-      )
-    })
+    const rankOf = (sk: SecuritySkillDescriptor): number => {
+      const st = String(sk.latestRun?.status || "").toLowerCase()
+      if (sk.enabled && (st === "failed" || st === "error" || st === "timeout")) return 0
+      if (sk.enabled && !sk.latestRun) return 1
+      if (sk.criticalHighCount > 0) return 2
+      if (sk.findingCount > 0 || sk.gapCount > 0) return 3
+      if (sk.enabled) return 4
+      return 5
+    }
+    return posture.skills
+      .filter((sk) => {
+        if (skillPillarFilter !== "all" && sk.pillar !== skillPillarFilter) return false
+        if (!q) return true
+        return (
+          sk.name.toLowerCase().includes(q) ||
+          sk.slug.toLowerCase().includes(q) ||
+          sk.description.toLowerCase().includes(q)
+        )
+      })
+      .sort((a, b) => rankOf(a) - rankOf(b) || a.name.localeCompare(b.name, "zh-CN"))
   }, [posture.skills, skillPillarFilter, skillQuery])
 
   async function handleRunSkillNow(skill: SecuritySkillDescriptor) {
@@ -779,10 +787,16 @@ export function SecurityCenterHub({
   const critHigh = brief.criticalHighCount
   const cov = posture.surfaces.coverage
   const defenseAlertCount = posture.pillars.find((p) => p.pillar === "defense")?.findingCount ?? 0
-  const riskSurfaceCount =
-    posture.surfaces.webExposures.length +
-    posture.surfaces.hostRisks.length +
-    posture.surfaces.defenses.length
+  const failedSkills = useMemo(
+    () =>
+      posture.skills.filter((s) => {
+        const st = String(s.latestRun?.status || "").toLowerCase()
+        return s.enabled && (st === "failed" || st === "error" || st === "timeout")
+      }),
+    [posture.skills],
+  )
+  const reportCov = reportPosture.surfaces.coverage
+  const reportIncludesRuntime = reportPosture.skills.some((s) => s.pillar === "runtime" && s.enabled)
 
   const verdictToneClasses =
     brief.level === "critical"
@@ -869,7 +883,7 @@ export function SecurityCenterHub({
           className="flex-wrap"
           options={[
             { value: "overview", label: "全局态势", icon: <Shield className="size-3.5" aria-hidden="true" /> },
-            { value: "surfaces", label: `安全风险面 (${riskSurfaceCount})`, icon: <Layers className="size-3.5" aria-hidden="true" /> },
+            { value: "surfaces", label: "按对象查看", icon: <Layers className="size-3.5" aria-hidden="true" /> },
             { value: "findings", label: `漏洞处置 (${posture.findings.length})`, icon: <ShieldAlert className="size-3.5" aria-hidden="true" /> },
             { value: "skills", label: `能力与规则 (${posture.skills.length})`, icon: <Play className="size-3.5" aria-hidden="true" /> },
             { value: "reports", label: "报告中心", icon: <FileText className="size-3.5" aria-hidden="true" /> },
@@ -971,10 +985,7 @@ export function SecurityCenterHub({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    updateSurfaceLens("web")
-                    onPage({ section: "surfaces" })
-                  }}
+                  onClick={() => updateSurfaceLens("web")}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted/60"
                 >
                   <span>对外暴露面</span>
@@ -986,10 +997,7 @@ export function SecurityCenterHub({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    updateSurfaceLens("hosts")
-                    onPage({ section: "surfaces" })
-                  }}
+                  onClick={() => updateSurfaceLens("hosts")}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted/60"
                 >
                   <span>涉险主机</span>
@@ -1005,10 +1013,7 @@ export function SecurityCenterHub({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    updateSurfaceLens("defenses")
-                    onPage({ section: "surfaces" })
-                  }}
+                  onClick={() => updateSurfaceLens("defenses")}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-background/80 px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-muted/60"
                 >
                   <span>安全防线</span>
@@ -1055,16 +1060,44 @@ export function SecurityCenterHub({
               }
             >
               {brief.topUrgent.length === 0 ? (
-                <EmptyState
-                  icon={<ShieldCheck className="size-8 text-muted-foreground" aria-hidden="true" />}
-                  title="当前暂无紧急待处置风险"
-                  description="已覆盖巡检未检出高危或暴露异常；可在「能力与规则」维护自定义关注漏洞规则并发起复测。"
-                  action={
-                    <Button type="button" size="sm" variant="default" onClick={() => onPage({ section: "skills" })}>
-                      管理关注规则与能力
-                    </Button>
-                  }
-                />
+                brief.level === "incomplete" || brief.level === "uncovered" || failedSkills.length > 0 || posture.coverageGaps.length > 0 ? (
+                  <EmptyState
+                    icon={<AlertTriangle className="size-8 text-warning" aria-hidden="true" />}
+                    title={
+                      failedSkills.length > 0
+                        ? `${failedSkills.length} 项安全检查最近执行失败`
+                        : "暂无已确认紧急风险，但当前评估尚未完整"
+                    }
+                    description={
+                      failedSkills.length > 0
+                        ? `失败能力：${failedSkills.map((s) => s.name).join("、")}。检查失败不代表无风险，请先查看执行状态与原因。`
+                        : `${brief.incompleteReasons.join("；") || "尚有能力未完成首次采集"}。补齐覆盖前不应视为全网安全。`
+                    }
+                    action={
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        <Button type="button" size="sm" variant="primary" onClick={() => onPage({ section: "skills" })}>
+                          查看能力与执行状态
+                        </Button>
+                        {posture.coverageGaps.length > 0 && (
+                          <Button type="button" size="sm" variant="default" onClick={() => onPage({ section: "findings" })}>
+                            查看覆盖盲区 ({posture.coverageGaps.length})
+                          </Button>
+                        )}
+                      </div>
+                    }
+                  />
+                ) : (
+                  <EmptyState
+                    icon={<ShieldCheck className="size-8 text-muted-foreground" aria-hidden="true" />}
+                    title="本次已覆盖检查未发现紧急风险"
+                    description="可在「能力与规则」维护自定义关注漏洞规则并发起复测。"
+                    action={
+                      <Button type="button" size="sm" variant="default" onClick={() => onPage({ section: "skills" })}>
+                        管理关注规则与能力
+                      </Button>
+                    }
+                  />
+                )
               ) : (
                 <div className="divide-y divide-border/60 rounded-xl border border-border bg-card">
                   {brief.topUrgent.map((item, idx) => {
@@ -1155,15 +1188,23 @@ export function SecurityCenterHub({
             <PageSection title="四大安全支柱概览">
               <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
                 {posture.pillars.map((p) => {
-                  const st = PILLAR_STATUS_BADGE[p.status]
+                  const isFailedOnly = p.failedSkillCount > 0 && p.findingCount === 0
+                  const st = isFailedOnly
+                    ? { label: "检查失败 · 查看原因", variant: "danger" as const }
+                    : PILLAR_STATUS_BADGE[p.status]
                   return (
                     <button
                       key={p.pillar}
                       type="button"
                       onClick={() => {
-                        setPillarFilter(p.pillar)
-                        setSeverityFilter("all")
-                        onPage({ section: "findings" })
+                        if (isFailedOnly || p.status === "uncovered" || p.findingCount === 0) {
+                          setSkillPillarFilter(p.pillar)
+                          onPage({ section: "skills" })
+                        } else {
+                          setPillarFilter(p.pillar)
+                          setSeverityFilter("all")
+                          onPage({ section: "findings" })
+                        }
                       }}
                       className="flex flex-col gap-2 rounded-xl border border-border bg-card p-3.5 text-left transition-colors hover:bg-muted/40"
                     >
@@ -1290,6 +1331,36 @@ export function SecurityCenterHub({
                           ? "当前仍有未完成检查或执行失败项，请先核查下方覆盖盲区或前往「自动化 → 执行记录」查看失败原因。"
                           : "可前往「能力与规则」查看各能力最近执行状态。"
                   }
+                  action={
+                    pillarFilter === "code" ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="default"
+                        onClick={() => {
+                          setSkillPillarFilter("code")
+                          onPage({ section: "skills" })
+                        }}
+                      >
+                        查看代码安全能力
+                      </Button>
+                    ) : findingQuery.trim() || severityFilter !== "all" || pillarFilter !== "all" || skillFilter !== "all" || exposureOnly !== "all" ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="default"
+                        onClick={() => {
+                          setFindingQuery("")
+                          setSeverityFilter("all")
+                          setPillarFilter("all")
+                          setSkillFilter("all")
+                          setExposureOnly("all")
+                        }}
+                      >
+                        清空筛选
+                      </Button>
+                    ) : undefined
+                  }
                 />
               ) : (
                 <DataTable
@@ -1313,6 +1384,41 @@ export function SecurityCenterHub({
           </div>
         ) : activeSection === "skills" ? (
           <div className="space-y-6">
+            <FilterBar>
+              <div className="relative min-w-56 flex-1">
+                <Search className="pointer-events-none absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" aria-hidden="true" />
+                <Input
+                  scale="sm"
+                  className="pl-8"
+                  placeholder="搜索安全能力名称、标识或说明…"
+                  value={skillQuery}
+                  onChange={(e) => setSkillQuery(e.target.value)}
+                />
+              </div>
+              <Select scale="sm" aria-label="按支柱筛选能力" value={skillPillarFilter} onChange={(e) => setSkillPillarFilter(e.target.value)}>
+                <option value="all">全部安全支柱</option>
+                <option value="surface">暴露面与关注漏洞</option>
+                <option value="runtime">主机与云原生运行态</option>
+                <option value="code">代码与供应链安全</option>
+                <option value="defense">安全防线与数据安全</option>
+              </Select>
+            </FilterBar>
+
+            <PageSection
+              title="四大支柱安全能力目录"
+              description="按失败与未执行优先展示各安全能力的最近扫描状态，支持立即扫描或进入专项配置工作台。"
+            >
+              {filteredSkills.length === 0 ? (
+                <EmptyState
+                  icon={<Shield className="size-8 text-muted-foreground" aria-hidden="true" />}
+                  title="未发现匹配的安全能力"
+                  description="可在「插件中心」启用内置安全技能或安装防火墙、审计、反代、数据安全与代码安全插件包。"
+                />
+              ) : (
+                <DataTable columns={skillColumns} data={filteredSkills} getRowId={(r) => r.slug} />
+              )}
+            </PageSection>
+
             {ruleSchemasSkills.length > 0 && (
               <PageSection
                 title="自定义关注漏洞与端口规则清单"
@@ -1350,47 +1456,12 @@ export function SecurityCenterHub({
                 </div>
               </details>
             )}
-
-            <FilterBar>
-              <div className="relative min-w-56 flex-1">
-                <Search className="pointer-events-none absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" aria-hidden="true" />
-                <Input
-                  scale="sm"
-                  className="pl-8"
-                  placeholder="搜索安全能力名称、标识或说明…"
-                  value={skillQuery}
-                  onChange={(e) => setSkillQuery(e.target.value)}
-                />
-              </div>
-              <Select scale="sm" aria-label="按支柱筛选能力" value={skillPillarFilter} onChange={(e) => setSkillPillarFilter(e.target.value)}>
-                <option value="all">全部安全支柱</option>
-                <option value="surface">暴露面与关注漏洞</option>
-                <option value="runtime">主机与云原生运行态</option>
-                <option value="code">代码与供应链安全</option>
-                <option value="defense">安全防线与数据安全</option>
-              </Select>
-            </FilterBar>
-
-            <PageSection
-              title="四大支柱安全能力目录"
-              description="自动发现所有已安装的内置、官方与厂商安全插件（category: security），支持一键扫描或进入专项配置工作台。"
-            >
-              {filteredSkills.length === 0 ? (
-                <EmptyState
-                  icon={<Shield className="size-8 text-muted-foreground" aria-hidden="true" />}
-                  title="未发现匹配的安全能力"
-                  description="可在「插件中心」启用内置安全技能或安装防火墙、审计、反代、数据安全与代码安全插件包。"
-                />
-              ) : (
-                <DataTable columns={skillColumns} data={filteredSkills} getRowId={(r) => r.slug} />
-              )}
-            </PageSection>
           </div>
         ) : (
           <div className="space-y-6">
             <PageSection
-              title="多维切片 × 双轨安全报告中心"
-              description="支持按全网、四大支柱、涉险业务系统、归属部门或单项安全能力切片导出：内部技术复核版保留完整只读证据，对外脱敏通报版自动剥离内网 IP、CVE 与代码行号。"
+              title="报告中心"
+              description="先选定用途与评估范围，核对评估结论与脱敏状态后预览或导出。"
             >
               <FilterBar>
                 <SegmentedControl<SecurityReportTrack>
@@ -1409,12 +1480,12 @@ export function SecurityCenterHub({
                   onChange={(e) => {
                     const next = e.target.value as "global" | "pillar" | "system" | "owner" | "skill"
                     setReportSliceMode(next)
-                    setReportSliceValue(next === "owner" ? "" : "all")
+                    setReportSliceValue(next === "owner" || next === "system" ? "" : "all")
                   }}
                 >
                   <option value="global">全网综合态势</option>
                   <option value="pillar">按四大安全支柱</option>
-                  <option value="system">按涉险业务系统</option>
+                  <option value="system">按业务系统</option>
                   <option value="owner">按归属部门</option>
                   <option value="skill">按单项安全能力</option>
                 </Select>
@@ -1428,11 +1499,13 @@ export function SecurityCenterHub({
                   </Select>
                 )}
                 {reportSliceMode === "system" && (
-                  <Select scale="sm" aria-label="选择涉险业务系统" value={reportSliceValue} onChange={(e) => setReportSliceValue(e.target.value)}>
-                    <option value="all">全部涉险系统</option>
-                    {posture.surfaces.systemRisks.map((sys) => (
-                      <option key={sys.uid} value={sys.systemName}>
-                        {sys.systemName}
+                  <Select scale="sm" aria-label="选择业务系统" value={reportSliceValue === "all" ? "" : reportSliceValue} onChange={(e) => setReportSliceValue(e.target.value)}>
+                    <option value="">
+                      {posture.availableSystems.length > 0 ? "请选择业务系统…" : "当前授权范围内无可选业务系统"}
+                    </option>
+                    {posture.availableSystems.map((sysName) => (
+                      <option key={sysName} value={sysName}>
+                        {sysName}
                       </option>
                     ))}
                   </Select>
@@ -1485,7 +1558,9 @@ export function SecurityCenterHub({
                 }
               >
                 {reportDepartmentUnselected ? (
-                  "请先选定具体归属部门再生成部门通报；如需全网综合报告，请主动切换为「全网综合态势」。"
+                  reportSliceMode === "owner"
+                    ? "请先选定具体归属部门再生成部门通报；如需全网综合报告，请主动切换为「全网综合态势」。"
+                    : "请先选定具体业务系统再生成系统报告；如需全网综合报告，请主动切换为「全网综合态势」。"
                 ) : (
                   <>
                     脱敏检查：{renderedReport.qa.leakedPatterns.length > 0 ? "已拦截" : "通过"}（替换{" "}
@@ -1566,7 +1641,9 @@ export function SecurityCenterHub({
                     {renderedReport.qa.status === "blocked"
                       ? "敏感内容拦截"
                       : reportDepartmentUnselected
-                        ? "待选定部门"
+                        ? reportSliceMode === "owner"
+                          ? "待选定部门"
+                          : "待选定系统"
                         : !renderedReport.qa.evaluationValid
                           ? renderedReport.qa.evaluationLabel
                           : "评估有效"}
@@ -1576,7 +1653,11 @@ export function SecurityCenterHub({
                   <div className="rounded-lg bg-muted/40 p-2.5">
                     <div className="text-muted-foreground">评估结论</div>
                     <div className="mt-0.5 font-semibold text-foreground">
-                      {reportDepartmentUnselected ? "待选定部门" : renderedReport.qa.evaluationLabel}
+                      {reportDepartmentUnselected
+                        ? reportSliceMode === "owner"
+                          ? "待选定部门"
+                          : "待选定系统"
+                        : renderedReport.qa.evaluationLabel}
                     </div>
                   </div>
                   <div className="rounded-lg bg-muted/40 p-2.5">
@@ -1584,9 +1665,15 @@ export function SecurityCenterHub({
                     <div className="mt-0.5 font-mono font-semibold text-foreground">{renderedReport.findingCount} 项</div>
                   </div>
                   <div className="rounded-lg bg-muted/40 p-2.5">
-                    <div className="text-muted-foreground">主机安全覆盖</div>
+                    <div className="text-muted-foreground">
+                      {reportIncludesRuntime ? "主机安全覆盖" : "纳入安全能力"}
+                    </div>
                     <div className="mt-0.5 font-mono font-semibold text-foreground">
-                      {cov.totalHostsInCmdb > 0 ? `${cov.scannedHosts}/${cov.totalHostsInCmdb}` : "—"}
+                      {reportIncludesRuntime
+                        ? reportCov.totalHostsInCmdb > 0
+                          ? `${reportCov.scannedHosts}/${reportCov.totalHostsInCmdb}`
+                          : "—"
+                        : `${reportPosture.skills.length} 项`}
                     </div>
                   </div>
                   <div className="rounded-lg bg-muted/40 p-2.5">
@@ -1595,7 +1682,9 @@ export function SecurityCenterHub({
                   </div>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  {brief.headline}。点击上方「全屏放大预览」查看完整排版版式，或直接导出 HTML / 打印 A4 PDF。
+                  {reportDepartmentUnselected
+                    ? "选定具体对象后即可预览、导出 HTML 或打印 A4 PDF。"
+                    : `评估范围：${reportScopeLabel} · ${renderedReport.qa.evaluationLabel}。点击上方「预览报告」查看完整排版版式，或直接导出 HTML / 打印 A4 PDF。`}
                 </p>
               </div>
             </PageSection>
@@ -1631,7 +1720,7 @@ export function SecurityCenterHub({
               title="DoSecurity 报告预览"
               sandbox=""
               srcDoc={renderedReport.html}
-              className="h-96 w-full rounded-md bg-background"
+              className="h-144 min-h-96 w-full rounded-md bg-background"
             />
           </DialogBody>
           <DialogFooter>

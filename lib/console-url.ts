@@ -22,6 +22,7 @@ import {
   type ResourceMonitorSubTab,
   type SecurityArea,
   type SecurityPage,
+  type SecuritySurfaceLens,
   type SituationSubTab,
   type TargetTab,
 } from "./console-views.ts"
@@ -63,6 +64,7 @@ export const DEFAULT_ADMIN_TAB: AdminTab = "instances"
 const VALID_ASSET_AREAS = new Set<AssetArea>(["machines", "clusters", "systems"])
 const VALID_OBSERVABILITY_AREAS = new Set<ObservabilityArea>(["situation", "monitor", "board"])
 const VALID_SECURITY_AREAS = new Set<SecurityArea>(["overview", "surfaces", "findings", "skills", "reports"])
+const VALID_SECURITY_LENSES = new Set<SecuritySurfaceLens>(["web", "hosts", "systems", "defenses"])
 const VALID_EXTENSION_AREAS = new Set<string>(["apps", "plugins"])
 const VALID_PLUGIN_SUBS = new Set<PluginCenterSubTab>(["apps", "scenarios", "skills", "mcp"])
 const VALID_MONITOR_SUBS = new Set<ResourceMonitorSubTab>(["fleet", "target"])
@@ -255,7 +257,12 @@ export function parseConsoleSearch(search: string): ConsoleRouteState {
     const area: SecurityArea = VALID_SECURITY_AREAS.has(normalizedArea as SecurityArea)
       ? (normalizedArea as SecurityArea)
       : "overview"
-    securityPage = { section: area }
+    const rawLens = params.get("lens") as SecuritySurfaceLens | null
+    const lens: SecuritySurfaceLens | undefined =
+      area === "surfaces" && rawLens && VALID_SECURITY_LENSES.has(rawLens) && rawLens !== "web"
+        ? rawLens
+        : undefined
+    securityPage = lens ? { section: area, lens } : { section: area }
   } else if (view === "extensions") {
     const area = VALID_EXTENSION_AREAS.has(rawArea) ? rawArea : "plugins"
     extensionPage = parseExtensionPage(params, area)
@@ -410,6 +417,13 @@ export function buildConsoleSearch(currentSearch: string, state: ConsoleRouteSta
     next.set("view", "security")
     if (state.securityPage?.section && state.securityPage.section !== "overview") {
       next.set("area", state.securityPage.section)
+    }
+    if (
+      state.securityPage?.section === "surfaces" &&
+      state.securityPage.lens &&
+      state.securityPage.lens !== "web"
+    ) {
+      next.set("lens", state.securityPage.lens)
     }
   } else if (state.view === "extensions") {
     next.set("view", "extensions")

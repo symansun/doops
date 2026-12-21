@@ -139,6 +139,7 @@ export interface SecurityPillarSummary {
   description: string
   skillCount: number
   enabledSkillCount: number
+  failedSkillCount: number
   activeScheduleCount: number
   findingCount: number
   criticalHighCount: number
@@ -267,6 +268,9 @@ export interface SecurityPostureSummary {
   surfaces: SecurityRiskSurfaces
   ownerLeaderboard: SecurityOwnerRiskSummary[]
   availableOwners: string[]
+  availableSystems: string[]
+  ownerAssetCounts: Record<string, { systems: number; websites: number; hosts: number; scannedHosts: number }>
+  systemAssetCounts: Record<string, { websites: number; hosts: number; scannedHosts: number }>
   scannedTargetCount: number
   activeScheduleCount: number
   enabledSkillCount: number
@@ -904,9 +908,11 @@ export function aggregateSecurityPosture(input: {
         if (headlineMetrics.length < 4) headlineMetrics.push(m)
       }
     }
-    const hasFailedRun = pSkills.some(
-      (s) => s.latestRun?.status === "failed" || s.latestRun?.status === "error",
-    )
+    const failedSkillCount = pSkills.filter((s) => {
+      const st = String(s.latestRun?.status || "").toLowerCase()
+      return s.enabled && (st === "failed" || st === "error" || st === "timeout")
+    }).length
+    const hasFailedRun = failedSkillCount > 0
     const status: SecurityPillarSummary["status"] =
       critHigh > 0
         ? "critical"
@@ -922,6 +928,7 @@ export function aggregateSecurityPosture(input: {
       description: meta.description,
       skillCount: pSkills.length,
       enabledSkillCount: pSkills.filter((s) => s.enabled).length,
+      failedSkillCount,
       activeScheduleCount: pSkills.reduce((acc, s) => acc + s.activeScheduleCount, 0),
       findingCount: pFindings.length,
       criticalHighCount: critHigh,
@@ -1212,22 +1219,75 @@ export function aggregateSecurityPosture(input: {
   // Authorized department / owner list from CMDB context unioned with risk owners.
   // Ensures departments with zero findings (or unassessed departments) stay selectable for reports.
   const ownerSet = new Set<string>()
+  const systemSet = new Set<string>()
+  const ownerAssetCounts: Record<string, { systems: number; websites: number; hosts: number; scannedHosts: number }> = {}
+  const systemAssetCounts: Record<string, { websites: number; hosts: number; scannedHosts: number }> = {}
+  const ensureOwnerBucket = (ownerName: string) => {
+    let b = ownerAssetCounts[ownerName]
+    if (!b) {
+      b = { systems: 0, websites: 0, hosts: 0, scannedHosts: 0 }
+      ownerAssetCounts[ownerName] = b
+    }
+    return b
+  }
+  const ensureSystemBucket = (sysName: string) => {
+    let b = systemAssetCounts[sysName]
+    if (!b) {
+      b = { websites: 0, hosts: 0, scannedHosts: 0 }
+      systemAssetCounts[sysName] = b
+    }
+    return b
+  }
   for (const sys of ctx.systems) {
     const o = (sys.owner || "").trim()
-    if (o) ownerSet.add(o)
+    if (o) {
+      ownerSet.add(o)
+      ensureOwnerBucket(o).systems += 1
+    }
+    const sn = (sys.name || "").trim()
+    if (sn) {
+      systemSet.add(sn)
+      ensureSystemBucket(sn)
+    }
   }
   for (const dom of ctx.domains.values()) {
     const o = (dom.owner || "").trim()
-    if (o) ownerSet.add(o)
+    if (o) {
+      ownerSet.add(o)
+      ensureOwnerBucket(o).websites += 1
+    }
+    const sn = (dom.systemName || "").trim()
+    if (sn) {
+      systemSet.add(sn)
+      ensureSystemBucket(sn).websites += 1
+    }
   }
   for (const host of ctx.hostsById.values()) {
+    const hostKeys = [host.assetId, host.name, host.ip].map((k) => k.trim().toLowerCase()).filter(Boolean)
+    const hostScanned = hostKeys.some((k) => scannedHostKeys.has(k))
     const o = (host.owner || "").trim()
-    if (o) ownerSet.add(o)
+    if (o) {
+      ownerSet.add(o)
+      const bucket = ensureOwnerBucket(o)
+      bucket.hosts += 1
+      if (hostScanned) bucket.scannedHosts += 1
+    }
+    const sn = (host.sysTag || "").trim()
+    if (sn) {
+      systemSet.add(sn)
+      const sysBucket = ensureSystemBucket(sn)
+      sysBucket.hosts += 1
+      if (hostScanned) sysBucket.scannedHosts += 1
+    }
   }
   for (const key of ownerMap.keys()) {
     if (key) ownerSet.add(key)
   }
+  for (const sr of systemRisks) {
+    if (sr.systemName) systemSet.add(sr.systemName)
+  }
   const availableOwners = [...ownerSet].sort((a, b) => a.localeCompare(b, "zh-CN"))
+  const availableSystems = [...systemSet].sort((a, b) => a.localeCompare(b, "zh-CN"))
 
   const coverage: SecurityCoverageSummary = {
     totalHostsInCmdb: ctx.totals.machines,
@@ -1266,6 +1326,9 @@ export function aggregateSecurityPosture(input: {
     },
     ownerLeaderboard,
     availableOwners,
+    availableSystems,
+    ownerAssetCounts,
+    systemAssetCounts,
     scannedTargetCount: scannedTargets.size,
     activeScheduleCount: matchedSchedules.filter((s) => s.enabled).length,
     enabledSkillCount: skills.filter((s) => s.enabled).length,
@@ -1296,13 +1359,150 @@ export function sliceSecurityPosture(
   )
   const coverageGaps = posture.coverageGaps.filter((g) => allowedSlugs.has(g.skillSlug))
   const scoreSummary = computeInspectionScore({ findings, coverage_gaps: coverageGaps })
+
+  // Recompute pillars strictly within the sliced scope so non-selected pillars never leak into the report.
+  const activePillars = slice.pillar
+    ? [slice.pillar]
+    : slice.skillSlug
+      ? [...new Set(skills.map((s) => s.pillar))]
+      : SECURITY_PILLAR_ORDER
+  const pillars: SecurityPillarSummary[] = activePillars.map((pillarId) => {
+    const prev = posture.pillars.find((p) => p.pillar === pillarId)
+    const meta = SECURITY_PILLAR_META[pillarId]
+    const pSkills = skills.filter((s) => s.pillar === pillarId)
+    const pFindings = findings.filter((f) => f.pillar === pillarId)
+    const pGaps = coverageGaps.filter((g) => g.pillar === pillarId)
+    const critHigh = pFindings.filter((f) => f.severity === "critical" || f.severity === "high").length
+    const failedSkillCount = pSkills.filter((s) => {
+      const st = String(s.latestRun?.status || "").toLowerCase()
+      return s.enabled && (st === "failed" || st === "error" || st === "timeout")
+    }).length
+    const hasRun = pSkills.some((s) => s.latestRun !== null || s.latestMetrics.length > 0)
+    const status: SecurityPillarSummary["status"] =
+      critHigh > 0
+        ? "critical"
+        : pFindings.length > 0 || pGaps.length > 0 || failedSkillCount > 0
+          ? "warning"
+          : hasRun
+            ? "pass"
+            : "uncovered"
+    return {
+      pillar: pillarId,
+      label: prev?.label ?? meta.label,
+      shortLabel: prev?.shortLabel ?? meta.shortLabel,
+      description: prev?.description ?? meta.description,
+      skillCount: pSkills.length,
+      enabledSkillCount: pSkills.filter((s) => s.enabled).length,
+      failedSkillCount,
+      activeScheduleCount: pSkills.reduce((acc, s) => acc + s.activeScheduleCount, 0),
+      findingCount: pFindings.length,
+      criticalHighCount: critHigh,
+      gapCount: pGaps.length,
+      status,
+      headlineMetrics: prev?.headlineMetrics ?? [],
+      lastCollectedAtMs: pSkills.reduce(
+        (max, s) => Math.max(max, s.latestRun?.finished_at_ms || s.latestRun?.started_at_ms || 0),
+        0,
+      ),
+    }
+  })
+
+  // Scope surfaces & coverage denominators when slicing by owner / system / pillar / skill.
+  const webExposures = posture.surfaces.webExposures.filter(
+    (w) =>
+      (!slice.owner || w.owner === slice.owner) &&
+      (!slice.systemName || w.systemName === slice.systemName),
+  )
+  const hostRisks = posture.surfaces.hostRisks.filter(
+    (h) =>
+      (!slice.owner || h.owner === slice.owner) &&
+      (!slice.systemName || h.sysTag === slice.systemName),
+  )
+  const systemRisks = posture.surfaces.systemRisks.filter(
+    (sr) =>
+      (!slice.owner || sr.owner === slice.owner) &&
+      (!slice.systemName || sr.systemName === slice.systemName),
+  )
+  const defenses = posture.surfaces.defenses.filter((d) => allowedSlugs.has(d.slug))
+
+  const baseCov = posture.surfaces.coverage
+  const ownerCounts = slice.owner ? posture.ownerAssetCounts?.[slice.owner] : undefined
+  const sysCounts = slice.systemName ? posture.systemAssetCounts?.[slice.systemName] : undefined
+  const includesRuntime = skills.some((s) => s.pillar === "runtime")
+  const includesSurface = skills.some((s) => s.pillar === "surface")
+  const coverage: SecurityCoverageSummary = slice.owner
+    ? {
+        totalHostsInCmdb: ownerCounts?.hosts ?? hostRisks.length,
+        scannedHosts: ownerCounts?.scannedHosts ?? hostRisks.length,
+        atRiskHosts: hostRisks.length,
+        totalWebsitesInCmdb: ownerCounts?.websites ?? webExposures.length,
+        externalExposedWebsites: webExposures.filter((w) => w.exposure === "external").length,
+        atRiskWebsites: webExposures.filter((w) => w.findingCount > 0).length,
+        totalSystemsInCmdb: ownerCounts?.systems ?? systemRisks.length,
+        atRiskSystems: systemRisks.length,
+        totalRepositoriesInCmdb: baseCov.totalRepositoriesInCmdb,
+        totalDefenses: defenses.length,
+        activeDefenses: defenses.filter((d) => d.status !== "uncovered").length,
+      }
+    : slice.systemName
+      ? {
+          totalHostsInCmdb: sysCounts?.hosts ?? hostRisks.length,
+          scannedHosts: sysCounts?.scannedHosts ?? hostRisks.length,
+          atRiskHosts: hostRisks.length,
+          totalWebsitesInCmdb: sysCounts?.websites ?? webExposures.length,
+          externalExposedWebsites: webExposures.filter((w) => w.exposure === "external").length,
+          atRiskWebsites: webExposures.filter((w) => w.findingCount > 0).length,
+          totalSystemsInCmdb: 1,
+          atRiskSystems: systemRisks.length,
+          totalRepositoriesInCmdb: baseCov.totalRepositoriesInCmdb,
+          totalDefenses: defenses.length,
+          activeDefenses: defenses.filter((d) => d.status !== "uncovered").length,
+        }
+      : {
+          ...baseCov,
+          totalHostsInCmdb: includesRuntime ? baseCov.totalHostsInCmdb : 0,
+          scannedHosts: includesRuntime ? baseCov.scannedHosts : 0,
+          atRiskHosts: includesRuntime ? hostRisks.length : 0,
+          totalWebsitesInCmdb: includesSurface ? baseCov.totalWebsitesInCmdb : 0,
+          externalExposedWebsites: includesSurface ? baseCov.externalExposedWebsites : 0,
+          atRiskWebsites: includesSurface ? baseCov.atRiskWebsites : 0,
+          totalDefenses: defenses.length,
+          activeDefenses: defenses.filter((d) => d.status !== "uncovered").length,
+        }
+
+  const anySkillRan = skills.some((s) => s.latestRun !== null)
+  const findingTargets = new Set(findings.map((f) => f.targetKey).filter((t) => t && t !== "—"))
+  const maxSkillTargets = skills.reduce((m, s) => Math.max(m, s.latestRun?.total_targets ?? 0), 0)
+  const scannedTargetCount = !anySkillRan
+    ? 0
+    : findingTargets.size > 0
+      ? findingTargets.size
+      : maxSkillTargets > 0
+        ? Math.min(posture.scannedTargetCount || maxSkillTargets, maxSkillTargets)
+        : posture.scannedTargetCount
+
+  const lastCollectedAtMs = skills.reduce(
+    (max, s) => Math.max(max, s.latestRun?.finished_at_ms || s.latestRun?.started_at_ms || 0),
+    0,
+  )
+
   return {
     ...posture,
     skills,
+    pillars,
     findings,
     urgentQueue: findings.slice(0, 10),
     coverageGaps,
     scoreSummary,
+    surfaces: {
+      webExposures,
+      hostRisks,
+      systemRisks,
+      defenses,
+      coverage,
+    },
+    scannedTargetCount,
+    lastCollectedAtMs,
   }
 }
 
@@ -1385,8 +1585,6 @@ export function buildSecurityExecutiveBrief(posture: SecurityPostureSummary): Se
   const subParts: string[] = []
   if (urgentKeyExternalCount > 0) subParts.push(`重点/外网关联 ${urgentKeyExternalCount} 项`)
   if (sev.medium + sev.low > 0) subParts.push(`中危 ${sev.medium} / 低危 ${sev.low}`)
-  if (cov.externalExposedWebsites > 0) subParts.push(`外网暴露 ${cov.externalExposedWebsites} 站`)
-  if (cov.totalHostsInCmdb > 0) subParts.push(`主机安全覆盖 ${cov.scannedHosts}/${cov.totalHostsInCmdb}`)
   if (failedDefenseCount > 0) subParts.push(`防线异常 ${failedDefenseCount} 项`)
   if (coverageGapCount > 0) subParts.push(`检测盲区 ${coverageGapCount} 项`)
 

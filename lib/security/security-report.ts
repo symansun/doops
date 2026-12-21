@@ -217,12 +217,25 @@ function renderSeveritySvgBar(counts: Record<FindingSeverity, number>): string {
     </div>`
 }
 
+function formatReportTimestamp(isoOrMs: string | number): string {
+  const date = typeof isoOrMs === "number" ? new Date(isoOrMs) : new Date(isoOrMs)
+  if (!Number.isFinite(date.getTime())) return String(isoOrMs)
+  const pad = (n: number) => String(n).padStart(2, "0")
+  const tzMinutes = -date.getTimezoneOffset()
+  const sign = tzMinutes >= 0 ? "+" : "-"
+  const absMin = Math.abs(tzMinutes)
+  const tzLabel = `UTC${sign}${pad(Math.floor(absMin / 60))}:${pad(absMin % 60)}`
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())} (${tzLabel})`
+}
+
 export function renderSecurityReport(
   posture: SecurityPostureSummary,
   options: SecurityReportOptions,
 ): RenderedSecurityReport {
   const track = options.track
   const generatedAt = options.generatedAt || new Date().toISOString()
+  const generatedAtDisplay = formatReportTimestamp(generatedAt)
+  const cutoffDisplay = posture.lastCollectedAtMs > 0 ? formatReportTimestamp(posture.lastCollectedAtMs) : "暂无有效采集"
   const dayStamp = generatedAt.slice(0, 10).replace(/-/g, "")
   const trackBadge = track === "notice" ? "对外脱敏通报版" : "内部技术复核版"
   const rawTitle = options.title?.trim() || (track === "notice" ? "信息系统网络安全风险整改通报" : "DoSecurity 多维安全态势与暴露面技术复核报告")
@@ -244,12 +257,17 @@ export function renderSecurityReport(
   const cov = posture.surfaces.coverage
   const enabledSkills = posture.skills.filter((s) => s.enabled)
   const evaluatedSkills = enabledSkills.filter((s) => Boolean(s.latestRun))
-  const failedOnly =
-    evaluatedSkills.length > 0 &&
-    evaluatedSkills.every((s) => {
-      const st = String(s.latestRun?.status || "").toLowerCase()
-      return st === "failed" || st === "error" || st === "timeout"
-    })
+  const failedSkills = evaluatedSkills.filter((s) => {
+    const st = String(s.latestRun?.status || "").toLowerCase()
+    return st === "failed" || st === "error" || st === "timeout"
+  })
+  const failedOnly = evaluatedSkills.length > 0 && failedSkills.length === evaluatedSkills.length
+  const includesRuntime = enabledSkills.some((s) => s.pillar === "runtime")
+  const hostCoveragePct =
+    includesRuntime && cov.totalHostsInCmdb > 0
+      ? Math.round((cov.scannedHosts / cov.totalHostsInCmdb) * 1000) / 10
+      : null
+  const hostCoverageLow = hostCoveragePct !== null && hostCoveragePct < 50
   let evaluationState: SecurityReportEvaluationState = "valid"
   let evaluationLabel = `安全评级 ${score.grade} 级`
   let scoreDisplay = String(score.score)
@@ -278,12 +296,16 @@ export function renderSecurityReport(
     scoreDisplay = "—"
     gradeTone = "score-crit"
     evaluationWarning = "当前范围最近检查执行失败，结果不可用于安全评级"
-  } else if (posture.coverageGaps.length > 0) {
+  } else if (failedSkills.length > 0 || hostCoverageLow || posture.coverageGaps.length > 0) {
     evaluationState = "incomplete"
     evaluationLabel = "评估不完整，暂无法评级"
     scoreDisplay = "—"
     gradeTone = "score-warn"
-    evaluationWarning = `当前范围存在 ${posture.coverageGaps.length} 项覆盖盲区，暂不给出安全 A 级或满分结论`
+    const reasons: string[] = []
+    if (failedSkills.length > 0) reasons.push(`${failedSkills.length} 项安全能力检查失败`)
+    if (hostCoverageLow) reasons.push(`主机安全覆盖仅 ${cov.scannedHosts}/${cov.totalHostsInCmdb}（${hostCoveragePct}%）`)
+    if (posture.coverageGaps.length > 0) reasons.push(`存在 ${posture.coverageGaps.length} 项覆盖盲区`)
+    evaluationWarning = `当前范围${reasons.join("、")}，暂不给出安全 A 级或满分结论`
   }
   const evaluationValid = evaluationState === "valid"
 
@@ -379,7 +401,9 @@ export function renderSecurityReport(
             <tbody>${findingsRowsHtml}</tbody>
           </table>
         </section>`
-      : `<section class="card"><h2>安全风险发现</h2><p class="muted">在当前已覆盖的安全巡检范围内未检出结构化风险发现。</p></section>`
+      : evaluationValid
+        ? `<section class="card"><h2>安全风险发现</h2><p class="muted">本次有效检查范围内未发现安全风险。</p></section>`
+        : `<section class="card"><h2>安全风险发现</h2><p class="muted">当前范围评估依据不足（${escapeHtml(evaluationLabel)}），暂无法得出“无风险”结论。</p></section>`
 
   const gapsHtml =
     posture.coverageGaps.length > 0
@@ -464,7 +488,8 @@ export function renderSecurityReport(
         <span>涉及目标：${posture.scannedTargetCount} 个</span>
         <span>涉险站点/主机：${cov.atRiskWebsites} / ${cov.atRiskHosts}</span>
         <span>风险发现：${posture.findings.length} 项</span>
-        <span>生成时间：${escapeHtml(generatedAt)}</span>
+        <span>数据截止：${escapeHtml(cutoffDisplay)}</span>
+        <span>生成时间：${escapeHtml(generatedAtDisplay)}</span>
       </div>
     </div>
     <div class="score-box ${gradeTone}">

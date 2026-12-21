@@ -6,6 +6,18 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.263] — 2026-12-22
+
+### Fixed
+
+- **DoSecurity 自查返工与第 3 批体验整改（R01/R03/R06/R07 漏洞补齐 + R09–R11）**：
+  - **R07 真正打通 `?lens=` URL 同步与前进/后退切换**：将 `lens`（`web`/`hosts`/`systems`/`defenses`）正式纳入 `SecurityPage`、`parseConsoleSearch` 与 `buildConsoleSearch`，并同步 `SecurityRiskSurfacesView` 受控状态；修复此前 `v0.3.261` 用 `history.replaceState` 写 `?lens=` 立即被 `ConsoleShell` 路由同步抹掉的缺陷。
+  - **R01 堵死低主机覆盖与部分失败场景下的报告 `100 / A` 漏网**：在 `renderSecurityReport` 中统一纳入主机覆盖 `< 50%` 与存在部分检查失败（`failedSkills`）的 `incomplete` 判定；评估无效且 0 发现时明确展示“暂无法得出‘无风险’结论”，并将报告摘要卡统一为切片范围结论。
+  - **R03 真正隔离部门/系统/支柱切片数据与分母**：`sliceSecurityPosture` 同步按归属部门、业务系统与安全支柱切片 `pillars`、`surfaces`、`scannedTargetCount`、`lastCollectedAtMs` 与按归属统计的 `scannedHosts` 分母；「按业务系统」与「按归属部门」均从授权 CMDB 聚合零发现候选并强制显式选择，禁止静默回退全网报告。
+  - **R06 / R09 首页信息层级与异常状态诚实化**：取消混合单位的 `安全风险面 (58)` 合计数字，改名为「按对象查看」；移除总览副标题重复计数；存在执行失败或评估不完整时，首页「此刻最需优先处置」不再展示“暂无紧急风险”，四大支柱卡片对检查失败显式标注「检查失败 · 查看原因」并直达对应能力状态页；风险筛选空态补齐「清空筛选」与代码安全直达入口。
+  - **R10 能力与规则页重排降噪**：将「四大支柱安全能力目录」提升至页面顶部，按失败/未执行/高危优先排序，移除 `(category: security)` 等内部字段术语，自定义规则与折叠设备台账顺次下置。
+  - **R11 报告时间戳可读化与预览体验改善**：标题区统一为「报告中心」，封面补充「数据截止」并将生成时间格式化为本地可读时间与时区（告别裸 ISO `...Z`），修正摘要区失效按钮文案并放大报告预览窗口高度。
+
 ## [0.3.262] — 2026-12-22
 
 ### Fixed

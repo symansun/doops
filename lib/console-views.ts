@@ -49,10 +49,12 @@ export type ImageCatalogSubTab = "projects" | "registries" | "schedules" | "manu
 export type AssetArea = "machines" | "clusters" | "systems"
 export type ObservabilityArea = "situation" | "monitor" | "board"
 export type SecurityArea = "overview" | "surfaces" | "findings" | "skills" | "reports"
+export type SecuritySurfaceLens = "web" | "hosts" | "systems" | "defenses"
 export type ExtensionArea = "plugins"
 
 export interface SecurityPage {
   section: SecurityArea
+  lens?: SecuritySurfaceLens
 }
 
 export type ObservabilityPage =
