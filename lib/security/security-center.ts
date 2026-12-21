@@ -266,6 +266,7 @@ export interface SecurityPostureSummary {
   scoreSummary: InspectionScoreSummary
   surfaces: SecurityRiskSurfaces
   ownerLeaderboard: SecurityOwnerRiskSummary[]
+  availableOwners: string[]
   scannedTargetCount: number
   activeScheduleCount: number
   enabledSkillCount: number
@@ -1192,6 +1193,26 @@ export function aggregateSecurityPosture(input: {
     )
     .slice(0, 12)
 
+  // Authorized department / owner list from CMDB context unioned with risk owners.
+  // Ensures departments with zero findings (or unassessed departments) stay selectable for reports.
+  const ownerSet = new Set<string>()
+  for (const sys of ctx.systems) {
+    const o = (sys.owner || "").trim()
+    if (o) ownerSet.add(o)
+  }
+  for (const dom of ctx.domains.values()) {
+    const o = (dom.owner || "").trim()
+    if (o) ownerSet.add(o)
+  }
+  for (const host of ctx.hostsById.values()) {
+    const o = (host.owner || "").trim()
+    if (o) ownerSet.add(o)
+  }
+  for (const key of ownerMap.keys()) {
+    if (key) ownerSet.add(key)
+  }
+  const availableOwners = [...ownerSet].sort((a, b) => a.localeCompare(b, "zh-CN"))
+
   const coverage: SecurityCoverageSummary = {
     totalHostsInCmdb: ctx.totals.machines,
     scannedHosts: scannedHostKeys.size,
@@ -1228,6 +1249,7 @@ export function aggregateSecurityPosture(input: {
       coverage,
     },
     ownerLeaderboard,
+    availableOwners,
     scannedTargetCount: scannedTargets.size,
     activeScheduleCount: matchedSchedules.filter((s) => s.enabled).length,
     enabledSkillCount: skills.filter((s) => s.enabled).length,

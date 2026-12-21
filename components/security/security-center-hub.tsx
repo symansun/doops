@@ -285,8 +285,11 @@ export function SecurityCenterHub({
     [posture.skills],
   )
 
+  const reportDepartmentUnselected =
+    reportSliceMode === "owner" && (!reportSliceValue || reportSliceValue === "all")
+
   const reportPosture = useMemo(() => {
-    if (reportSliceMode === "global" || reportSliceValue === "all") return posture
+    if (reportSliceMode === "global" || !reportSliceValue || reportSliceValue === "all") return posture
     if (reportSliceMode === "pillar") {
       return sliceSecurityPosture(posture, { pillar: reportSliceValue as SecurityPillar })
     }
@@ -304,7 +307,12 @@ export function SecurityCenterHub({
 
   const reportScopeLabel = useMemo(() => {
     const targetPrefix = targetFilter === "all" ? "全量已授权目标" : targetFilter
-    if (reportSliceMode === "global" || reportSliceValue === "all") return `${targetPrefix} · 四大安全支柱全量态势`
+    if (reportSliceMode === "owner" && (!reportSliceValue || reportSliceValue === "all")) {
+      return `${targetPrefix} · 请先选定归属部门`
+    }
+    if (reportSliceMode === "global" || !reportSliceValue || reportSliceValue === "all") {
+      return `${targetPrefix} · 四大安全支柱全量态势`
+    }
     if (reportSliceMode === "pillar") {
       return `${targetPrefix} · ${SECURITY_PILLAR_META[reportSliceValue as SecurityPillar]?.label ?? reportSliceValue}`
     }
@@ -316,6 +324,11 @@ export function SecurityCenterHub({
     return `${targetPrefix} · 业务系统：${reportSliceValue}`
   }, [posture.skills, reportSliceMode, reportSliceValue, targetFilter])
 
+  const reportScopeSlug = useMemo(() => {
+    if (reportSliceMode === "global" || !reportSliceValue || reportSliceValue === "all") return "global"
+    return `${reportSliceMode}-${reportSliceValue}`
+  }, [reportSliceMode, reportSliceValue])
+
   const renderedReport = useMemo(
     () =>
       renderSecurityReport(reportPosture, {
@@ -323,8 +336,9 @@ export function SecurityCenterHub({
         title: reportTitle || undefined,
         organization: reportOrg || undefined,
         scopeLabel: reportScopeLabel,
+        scopeSlug: reportScopeSlug,
       }),
-    [reportOrg, reportPosture, reportScopeLabel, reportTitle, reportTrack],
+    [reportOrg, reportPosture, reportScopeLabel, reportScopeSlug, reportTitle, reportTrack],
   )
 
   const filteredFindings = useMemo(() => {
@@ -1365,7 +1379,7 @@ export function SecurityCenterHub({
                   onChange={(e) => {
                     const next = e.target.value as "global" | "pillar" | "system" | "owner" | "skill"
                     setReportSliceMode(next)
-                    setReportSliceValue("all")
+                    setReportSliceValue(next === "owner" ? "" : "all")
                   }}
                 >
                   <option value="global">全网综合态势</option>
@@ -1394,11 +1408,13 @@ export function SecurityCenterHub({
                   </Select>
                 )}
                 {reportSliceMode === "owner" && (
-                  <Select scale="sm" aria-label="选择归属部门" value={reportSliceValue} onChange={(e) => setReportSliceValue(e.target.value)}>
-                    <option value="all">全部部门</option>
-                    {posture.ownerLeaderboard.map((o) => (
-                      <option key={o.owner} value={o.owner}>
-                        {o.owner}
+                  <Select scale="sm" aria-label="选择归属部门" value={reportSliceValue === "all" ? "" : reportSliceValue} onChange={(e) => setReportSliceValue(e.target.value)}>
+                    <option value="">
+                      {posture.availableOwners.length > 0 ? "请选择归属部门…" : "当前授权范围内无可选部门"}
+                    </option>
+                    {posture.availableOwners.map((ownerName) => (
+                      <option key={ownerName} value={ownerName}>
+                        {ownerName}
                       </option>
                     ))}
                   </Select>
@@ -1433,36 +1449,42 @@ export function SecurityCenterHub({
                 tone={
                   renderedReport.qa.status === "blocked"
                     ? "error"
-                    : renderedReport.qa.status === "warning" || brief.level === "incomplete"
+                    : reportDepartmentUnselected || !renderedReport.qa.evaluationValid || renderedReport.qa.status === "warning"
                       ? "warning"
                       : "success"
                 }
               >
-                报告质量与脱敏门禁：
-                {renderedReport.qa.status === "blocked"
-                  ? "已拦截"
-                  : renderedReport.qa.status === "warning" || brief.level === "incomplete"
-                    ? "可导出（含覆盖缺口提示）"
-                    : "通过"}
-                {" · "}纳入风险 {renderedReport.findingCount} 项、盲区 {renderedReport.gapCount} 项、自动脱敏替换{" "}
-                {renderedReport.qa.redactionCount} 处
-                {renderedReport.qa.warnings.length > 0
-                  ? ` — ${renderedReport.qa.warnings.join("；")}`
-                  : brief.incompleteReasons.length > 0
-                    ? ` — ${brief.incompleteReasons.join("、")}`
-                    : ""}
+                {reportDepartmentUnselected ? (
+                  "请先选定具体归属部门再生成部门通报；如需全网综合报告，请主动切换为「全网综合态势」。"
+                ) : (
+                  <>
+                    脱敏检查：{renderedReport.qa.leakedPatterns.length > 0 ? "已拦截" : "通过"}（替换{" "}
+                    {renderedReport.qa.redactionCount} 处）
+                    {" · "}评估结论：{renderedReport.qa.evaluationLabel}
+                    {" · "}纳入风险 {renderedReport.findingCount} 项、盲区 {renderedReport.gapCount} 项
+                    {renderedReport.qa.warnings.length > 0
+                      ? ` — ${renderedReport.qa.warnings.join("；")}`
+                      : ""}
+                  </>
+                )}
               </StatusBanner>
 
               <div className="flex flex-wrap items-center gap-2">
-                <Button type="button" size="sm" variant="default" onClick={() => setPreviewOpen(true)}>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="default"
+                  disabled={reportDepartmentUnselected}
+                  onClick={() => setPreviewOpen(true)}
+                >
                   <Eye className="size-3.5" aria-hidden="true" />
-                  全屏放大预览
+                  预览报告
                 </Button>
                 <Button
                   type="button"
                   size="sm"
                   variant="primary"
-                  disabled={renderedReport.qa.status === "blocked"}
+                  disabled={reportDepartmentUnselected || renderedReport.qa.status === "blocked"}
                   onClick={() => downloadSecurityReportHtml(renderedReport)}
                 >
                   <Download className="size-3.5" aria-hidden="true" />
@@ -1472,7 +1494,7 @@ export function SecurityCenterHub({
                   type="button"
                   size="sm"
                   variant="default"
-                  disabled={renderedReport.qa.status === "blocked"}
+                  disabled={reportDepartmentUnselected || renderedReport.qa.status === "blocked"}
                   onClick={() => {
                     const ok = printSecurityReportPdf(renderedReport)
                     if (!ok) setError("浏览器拦截了打印窗口，请允许弹窗或改用“导出单文件 HTML”。")
@@ -1506,22 +1528,26 @@ export function SecurityCenterHub({
                     variant={
                       renderedReport.qa.status === "blocked"
                         ? "danger"
-                        : renderedReport.qa.status === "warning" || brief.level === "incomplete"
+                        : reportDepartmentUnselected || !renderedReport.qa.evaluationValid || renderedReport.qa.status === "warning"
                           ? "warning"
                           : "success"
                     }
                   >
                     {renderedReport.qa.status === "blocked"
                       ? "敏感内容拦截"
-                      : renderedReport.qa.status === "warning" || brief.level === "incomplete"
-                        ? "存在覆盖缺口"
-                        : "完整性达标"}
+                      : reportDepartmentUnselected
+                        ? "待选定部门"
+                        : !renderedReport.qa.evaluationValid
+                          ? renderedReport.qa.evaluationLabel
+                          : "评估有效"}
                   </Badge>
                 </div>
                 <div className="grid gap-2.5 text-xs sm:grid-cols-2 lg:grid-cols-4">
                   <div className="rounded-lg bg-muted/40 p-2.5">
                     <div className="text-muted-foreground">评估结论</div>
-                    <div className="mt-0.5 font-semibold text-foreground">{gradeBadgeLabel}</div>
+                    <div className="mt-0.5 font-semibold text-foreground">
+                      {reportDepartmentUnselected ? "待选定部门" : renderedReport.qa.evaluationLabel}
+                    </div>
                   </div>
                   <div className="rounded-lg bg-muted/40 p-2.5">
                     <div className="text-muted-foreground">纳入风险条目</div>

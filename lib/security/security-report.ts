@@ -18,8 +18,16 @@ export interface SecurityReportOptions {
   title?: string
   organization?: string
   scopeLabel?: string
+  scopeSlug?: string
   generatedAt?: string
 }
+
+export type SecurityReportEvaluationState =
+  | "valid"
+  | "unconfigured"
+  | "unrun"
+  | "failed"
+  | "incomplete"
 
 export interface SecurityReportQaResult {
   status: "pass" | "warning" | "blocked"
@@ -27,6 +35,9 @@ export interface SecurityReportQaResult {
   checks: string[]
   warnings: string[]
   leakedPatterns: string[]
+  evaluationValid: boolean
+  evaluationState: SecurityReportEvaluationState
+  evaluationLabel: string
 }
 
 export interface RenderedSecurityReport {
@@ -97,6 +108,12 @@ export function auditSecurityReportOutput(
   track: SecurityReportTrack,
   redactionCount: number,
   gapCount: number,
+  evaluation: {
+    valid: boolean
+    state: SecurityReportEvaluationState
+    label: string
+    warning?: string
+  } = { valid: gapCount === 0, state: gapCount > 0 ? "incomplete" : "valid", label: gapCount > 0 ? "评估不完整" : "有效评估" },
 ): SecurityReportQaResult {
   const bodyOnly = html.replace(/<style[\s\S]*?<\/style>/gi, "")
   const checks = [
@@ -135,7 +152,9 @@ export function auditSecurityReportOutput(
     }
   }
 
-  if (gapCount > 0) {
+  if (!evaluation.valid && evaluation.warning) {
+    warnings.push(evaluation.warning)
+  } else if (gapCount > 0) {
     warnings.push(`存在 ${gapCount} 项覆盖盲区，高分仅代表已覆盖模块现状，不代表未覆盖项无风险`)
   }
 
@@ -148,6 +167,9 @@ export function auditSecurityReportOutput(
     checks,
     warnings,
     leakedPatterns,
+    evaluationValid: evaluation.valid,
+    evaluationState: evaluation.state,
+    evaluationLabel: evaluation.label,
   }
 }
 
@@ -220,12 +242,50 @@ export function renderSecurityReport(
 
   const score = posture.scoreSummary
   const cov = posture.surfaces.coverage
-  const gradeTone =
+  const enabledSkills = posture.skills.filter((s) => s.enabled)
+  const evaluatedSkills = enabledSkills.filter((s) => Boolean(s.latestRun))
+  const failedOnly =
+    evaluatedSkills.length > 0 &&
+    evaluatedSkills.every((s) => {
+      const st = String(s.latestRun?.status || "").toLowerCase()
+      return st === "failed" || st === "error" || st === "timeout"
+    })
+  let evaluationState: SecurityReportEvaluationState = "valid"
+  let evaluationLabel = `安全评级 ${score.grade} 级`
+  let scoreDisplay = String(score.score)
+  let evaluationWarning = ""
+  let gradeTone: "score-ok" | "score-warn" | "score-crit" =
     score.grade === "A" || score.grade === "B"
       ? "score-ok"
       : score.grade === "C"
         ? "score-warn"
         : "score-crit"
+  if (enabledSkills.length === 0) {
+    evaluationState = "unconfigured"
+    evaluationLabel = "未接入，无法评估"
+    scoreDisplay = "—"
+    gradeTone = "score-warn"
+    evaluationWarning = "当前范围暂无已启用的安全能力，暂无法给出安全评分或等级"
+  } else if (evaluatedSkills.length === 0) {
+    evaluationState = "unrun"
+    evaluationLabel = "待首次检查"
+    scoreDisplay = "—"
+    gradeTone = "score-warn"
+    evaluationWarning = "当前范围已接入安全能力但尚未完成首次检查，暂无法给出安全评分或等级"
+  } else if (failedOnly) {
+    evaluationState = "failed"
+    evaluationLabel = "检查失败，结果不可用"
+    scoreDisplay = "—"
+    gradeTone = "score-crit"
+    evaluationWarning = "当前范围最近检查执行失败，结果不可用于安全评级"
+  } else if (posture.coverageGaps.length > 0) {
+    evaluationState = "incomplete"
+    evaluationLabel = "评估不完整，暂无法评级"
+    scoreDisplay = "—"
+    gradeTone = "score-warn"
+    evaluationWarning = `当前范围存在 ${posture.coverageGaps.length} 项覆盖盲区，暂不给出安全 A 级或满分结论`
+  }
+  const evaluationValid = evaluationState === "valid"
 
   const pillarRowsHtml = posture.pillars
     .map((p) => {
@@ -408,8 +468,8 @@ export function renderSecurityReport(
       </div>
     </div>
     <div class="score-box ${gradeTone}">
-      <div class="score-num">${score.score}</div>
-      <div class="score-grade">安全评级 ${score.grade} 级</div>
+      <div class="score-num">${escapeHtml(scoreDisplay)}</div>
+      <div class="score-grade">${escapeHtml(evaluationLabel)}</div>
     </div>
   </header>
   __DOSECURITY_QA_BANNER__
@@ -449,14 +509,27 @@ export function renderSecurityReport(
 </body>
 </html>`
 
-  const qa = auditSecurityReportOutput(draftHtml, track, redactionCount, posture.coverageGaps.length)
+  const qa = auditSecurityReportOutput(draftHtml, track, redactionCount, posture.coverageGaps.length, {
+    valid: evaluationValid,
+    state: evaluationState,
+    label: evaluationLabel,
+    warning: evaluationWarning,
+  })
   const qaClass = qa.status === "blocked" ? "audit-block" : qa.status === "warning" ? "audit-warn" : "audit-pass"
-  const qaBanner = `<div class="${qaClass}"><strong>报告质量与脱敏门禁：${qa.status === "pass" ? "通过" : qa.status === "warning" ? "提示" : "已拦截"}</strong>（脱敏处理 ${qa.redactionCount} 处）${qa.warnings.length > 0 ? ` — ${escapeHtml(qa.warnings.join("；"))}` : " — 符合零明文凭据与双轨发布规范。"}</div>`
+  const redactionLabel = qa.leakedPatterns.length > 0 ? "已拦截" : "通过"
+  const qaBanner = `<div class="${qaClass}"><strong>脱敏检查：${redactionLabel}（替换 ${qa.redactionCount} 处）</strong> · <strong>评估结论：${escapeHtml(qa.evaluationLabel)}</strong>${qa.warnings.length > 0 ? ` — ${escapeHtml(qa.warnings.join("；"))}` : " — 符合零明文凭据与双轨发布规范。"}</div>`
   const html = draftHtml.replace("__DOSECURITY_QA_BANNER__", qaBanner)
+
+  const rawSlug = (options.scopeSlug || "global")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fa5._-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48) || "global"
 
   return {
     html,
-    filename: `dosecurity-${track}-report-${dayStamp}.html`,
+    filename: `dosecurity-${track}-${rawSlug}-${dayStamp}.html`,
     qa,
     findingCount: posture.findings.length,
     gapCount: posture.coverageGaps.length,

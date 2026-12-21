@@ -500,23 +500,6 @@ export function MonitorTaskWorkspace({
     }
   }
 
-  if (selectedRunId) {
-    return (
-      <MonitorRunDetailView
-        session={session}
-        runId={selectedRunId}
-        skillBySlug={skillBySlug}
-        scheduleById={scheduleById}
-        focusTarget={applyTargetFilter ? selectedTarget : null}
-        headingLabel="执行报告与产物"
-        backLabel={activeTab === "runs" ? "返回执行记录" : "返回定时任务"}
-        onBack={closeRun}
-        onSelectRun={openRun}
-        onRunCreated={reload}
-      />
-    )
-  }
-
   const canRunQuick =
     quickSkills.length > 0 ||
     Boolean(quickPrompt.trim()) ||
@@ -905,6 +888,23 @@ export function MonitorTaskWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [busy, isAdmin, selectedTarget, skillNameBySlug],
   )
+
+  if (selectedRunId) {
+    return (
+      <MonitorRunDetailView
+        session={session}
+        runId={selectedRunId}
+        skillBySlug={skillBySlug}
+        scheduleById={scheduleById}
+        focusTarget={applyTargetFilter ? selectedTarget : null}
+        headingLabel="执行报告与产物"
+        backLabel={activeTab === "runs" ? "返回执行记录" : "返回定时任务"}
+        onBack={closeRun}
+        onSelectRun={openRun}
+        onRunCreated={reload}
+      />
+    )
+  }
 
   return (
     <Stack gap={3}>
