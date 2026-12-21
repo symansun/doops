@@ -186,6 +186,9 @@ func (p upgradeProcess) startSelfUpgradeJob(ctx context.Context, args agentUpgra
 	if err := p.requireNoActiveUpgrade(ctx, namespace); err != nil {
 		return "", err
 	}
+	if err := p.checkDiskPressureBeforeUpgrade(ctx, pod); err != nil {
+		return "", err
+	}
 	manifest, err := selfUpgradeJobManifest(jobName, namespace, pod, selfUpgradePlan{
 		image:                        strings.TrimSpace(args.Image),
 		repository:                   repository,

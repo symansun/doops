@@ -18,6 +18,7 @@ import http.client
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import struct
@@ -589,9 +590,57 @@ def prune_old_backups(keep_names):
             continue
         candidates.append((item.get("Created", 0), item["Id"]))
     candidates.sort(reverse=True)
-    for _, cid in candidates[2:]:
+    for _, cid in candidates[1:]:
         try:
             docker_api("DELETE", "/containers/%s" % quote(cid, safe=""))
+        except Exception:
+            pass
+
+
+def prune_old_agent_images(keep_image_ids):
+    """Best-effort cleanup of historical DoOps Agent images after a verified apply.
+
+    Always preserves images referenced by any container (running or retained
+    rollback backup), explicitly protected image IDs, and the two newest images
+    from the same repository so the immediate rollback baseline stays available.
+    """
+    try:
+        repo, _, _ = parse_image_ref(REQUESTED_IMAGE)
+    except Exception:
+        return
+    protected = set(i for i in (keep_image_ids or ()) if i)
+    try:
+        for item in (docker_api("GET", "/containers/json?all=1") or []):
+            img_id = item.get("ImageID") or ""
+            if img_id:
+                protected.add(img_id)
+    except Exception:
+        return
+    try:
+        images = docker_api("GET", "/images/json") or []
+    except Exception:
+        return
+    repo_prefix = repo + ":"
+    digest_prefix = repo + "@sha256:"
+    candidates = []
+    for img in images:
+        img_id = img.get("Id") or ""
+        if not img_id:
+            continue
+        tags = img.get("RepoTags") or []
+        digests = img.get("RepoDigests") or []
+        if not (
+            any(t.startswith(repo_prefix) for t in tags if t)
+            or any(d.startswith(digest_prefix) for d in digests if d)
+        ):
+            continue
+        candidates.append((img.get("Created", 0), img_id))
+    candidates.sort(reverse=True)
+    for _, img_id in candidates[2:]:
+        if img_id in protected:
+            continue
+        try:
+            docker_api("DELETE", "/images/%s" % quote(img_id, safe=""))
         except Exception:
             pass
 
@@ -654,9 +703,31 @@ def restore_previous_container(old_id, backup_name, new_id):
         docker_api("POST", "/containers/%s/start" % quote(old_id, safe=""))
 
 
+def check_docker_disk_space():
+    min_free_bytes = int(os.environ.get("DOOPS_UPGRADE_MIN_FREE_BYTES", str(6 * 1024 * 1024 * 1024)))
+    if min_free_bytes <= 0:
+        return
+    try:
+        info = docker_api("GET", "/info") or {}
+    except Exception:
+        return
+    root_dir = (info.get("DockerRootDir") or "").strip()
+    if not root_dir or not os.path.exists(root_dir):
+        return
+    free_bytes = shutil.disk_usage(root_dir).free
+    if free_bytes < min_free_bytes:
+        free_gib = free_bytes / (1024 ** 3)
+        min_gib = min_free_bytes / (1024 ** 3)
+        raise ControllerError(
+            "disk_space_insufficient",
+            f"docker root {root_dir} has {free_gib:.1f} GiB free, below required {min_gib:.1f} GiB",
+        )
+
+
 def run_preflight(container_dir, platform, node):
     original = inspect_container(CONTAINER)
     validate_target_container(original)
+    check_docker_disk_space()
     image_info = pull_image(REQUESTED_IMAGE, platform)
     resolve_runtime_digest(REQUESTED_IMAGE, image_info)
     probe_image_commit(REQUESTED_IMAGE, image_info)
@@ -755,6 +826,7 @@ def run_apply(container_dir, platform, node):
         atomic_write_json(state_file, tx)
         write_receipt(container_dir, outcome="succeeded", verification=verification)
         prune_old_backups({backup_name})
+        prune_old_agent_images({image_info["Id"], old_image_id})
         print(f"self-upgrade complete image={REQUESTED_IMAGE} container={CONTAINER} id={new_id} revision={new_rev}")
     except BaseException as exc:
         fail_cat = exc.category if isinstance(exc, ControllerError) else "upgrade_apply_failed"

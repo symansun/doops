@@ -791,7 +791,7 @@ if [ -s "$stale_mounts" ]; then
   echo "stale_volume_mounts_removed workload=${workload}"
 fi
 failure_category=helm_upgrade_failed
-helm upgrade "$release" "$chart" -n "$ns" -f "$values" --timeout 180s --wait=false >/dev/null
+helm upgrade "$release" "$chart" -n "$ns" -f "$values" --history-max 5 --timeout 180s --wait=false >/dev/null
 failure_category=release_verification_failed
 deadline=$(( $(date +%s) + 600 ))
 while [ "$(date +%s)" -lt "$deadline" ]; do

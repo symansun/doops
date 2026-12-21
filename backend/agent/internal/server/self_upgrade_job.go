@@ -274,7 +274,7 @@ func selfUpgradeJobManifest(jobName, namespace string, pod selfUpgradePod, plan 
 	if len(pullSecrets) > 0 {
 		podSpec["imagePullSecrets"] = pullSecrets
 	}
-	if pod.nodeName != "" {
+	if pod.volume != nil && pod.nodeName != "" {
 		podSpec["nodeName"] = pod.nodeName
 	}
 	manifest := map[string]interface{}{
@@ -290,7 +290,7 @@ func selfUpgradeJobManifest(jobName, namespace string, pod selfUpgradePod, plan 
 		},
 		"spec": map[string]interface{}{
 			"backoffLimit":            0,
-			"ttlSecondsAfterFinished": 7 * 24 * 60 * 60,
+			"ttlSecondsAfterFinished": 24 * 60 * 60,
 			"activeDeadlineSeconds":   1200,
 			"template": map[string]interface{}{
 				"metadata": map[string]interface{}{
