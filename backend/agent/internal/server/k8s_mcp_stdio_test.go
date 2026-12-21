@@ -27,8 +27,8 @@ func TestK8SMCPStdioExposesBoundedDomainTools(t *testing.T) {
 	}
 	result, _ := response["result"].(map[string]interface{})
 	tools, _ := result["tools"].([]interface{})
-	if len(tools) != 4 {
-		t.Fatalf("expected inventory_search, monitor_read, helm and kb tools, got %#v", tools)
+	if len(tools) != 5 {
+		t.Fatalf("expected inventory_search, monitor_read, helm, kb_read and skill_exec tools, got %#v", tools)
 	}
 	names := make([]string, 0, len(tools))
 	for _, value := range tools {
@@ -42,6 +42,8 @@ func TestK8SMCPStdioExposesBoundedDomainTools(t *testing.T) {
 			expectedRequired = "operation,release,namespace"
 		} else if name == "inventory_search" {
 			expectedRequired = ""
+		} else if name == "skill_exec" {
+			expectedRequired = "skill,script"
 		}
 		if strings.Join(interfaceStrings(required), ",") != expectedRequired {
 			t.Fatalf("unexpected required fields for %s: %#v", name, required)
@@ -93,7 +95,7 @@ func TestK8SMCPStdioExposesBoundedDomainTools(t *testing.T) {
 			}
 		}
 	}
-	if strings.Join(names, ",") != "inventory_search,monitor_read,helm,kb_read" {
+	if strings.Join(names, ",") != "inventory_search,monitor_read,helm,kb_read,skill_exec" {
 		t.Fatalf("unexpected tools: %#v", names)
 	}
 }
@@ -115,7 +117,7 @@ func TestK8SMCPStdioHidesKubernetesToolsWhenAPIUnavailable(t *testing.T) {
 		tool, _ := value.(map[string]interface{})
 		names = append(names, tool["name"].(string))
 	}
-	if strings.Join(names, ",") != "inventory_search,monitor_read,kb_read" {
+	if strings.Join(names, ",") != "inventory_search,monitor_read,kb_read,skill_exec" {
 		t.Fatalf("unavailable Kubernetes target exposed Kubernetes tools: %#v", names)
 	}
 }
