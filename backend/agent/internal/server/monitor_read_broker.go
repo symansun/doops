@@ -275,7 +275,15 @@ func executeGatewayMonitorRead(ctx context.Context, h *GatewayHub, auth TokenAut
 			return nil, &api.RPCError{Code: -32000, Message: "monitor_runs_unavailable"}
 		}
 		for i := range runs {
-			runs[i].Summary = redactSecretText(runs[i].Summary)
+			runs[i].Summary = truncateUTF8Head(redactSecretText(runs[i].Summary), 512)
+			runs[i].Prompt = truncateUTF8Head(redactSecretText(runs[i].Prompt), 256)
+			runs[i].Command = truncateUTF8Head(redactSecretText(runs[i].Command), 256)
+			if runs[i].AIAnalysis != nil {
+				copied := *runs[i].AIAnalysis
+				copied.Verdict = truncateUTF8Head(redactSecretText(copied.Verdict), 280)
+				copied.Summary = ""
+				runs[i].AIAnalysis = &copied
+			}
 		}
 		return map[string]any{"runs": runs, "returned": len(runs)}, nil
 

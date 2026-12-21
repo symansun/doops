@@ -87,6 +87,15 @@ export interface MonitorRunRecord {
   finished_at_ms: number
   duration_ms: number
   summary?: string
+  ai_analysis?: {
+    status: "completed" | "degraded" | "skipped" | string
+    model?: string
+    verdict?: string
+    summary?: string
+    error?: string
+    analyzed_at_ms?: number
+    duration_ms?: number
+  }
   /** run 级产物可用状态聚合（SKILL_FIRST_INSPECTION_SPEC.md §3.2）；列表响应不含该字段。 */
   artifact_state?: "present" | "missing"
 }

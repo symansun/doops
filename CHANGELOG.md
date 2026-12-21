@@ -6,6 +6,19 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.240] — 2026-12-21
+
+### Added
+
+- **巡检升级为「确定性采集 + 批次级 AI 研判」两段式流水线**：
+  - 在 `monitor_engine_runner.go` 与新增 `monitor_ai_analysis.go` 中为每轮非纯提示词巡检接入 Stage 2 批次级只读 AI 研判：在 Stage 1 脚本采完后，先由确定性聚合器生成脱敏证据摘要（含跨主机重复 IP 关联、回环 `127.0.0.1` 信号、`ps rc=1`/耗时过短/离线盲区标记，上限 16 KiB），再通过既有受审计 `doops_agent_prompt` 通道调用 1 次模型生成结构化结论（`总体定性 / 已确认事实 / 合理推测 / 当前盲区 / 分级建议`），持久化至 `run.ai_analysis` 并在运行详情页展示；模型不可用时显式标记 `degraded` 而不丢弃原始采集证据。
+- **`modelProvider` 凭据支持透传 `max_tokens`**：`model_provider.go` 支持可选 `max_tokens`（0–262144）写入 `settings.json` 的 `api.max_tokens` 并在更新时保留，无需再为模型输出上限重建引擎镜像。
+
+### Fixed
+
+- **精简 `monitor_read(runs)` 列表返回字段**：在 `runs` 列表中对 `summary`/`prompt`/`command` 与 `ai_analysis.verdict` 做安全截断并省略列表态的 `ai_analysis.summary` 正文，避免列表查询触发返回体截断。
+- **修复 `monitor_read_broker_test.go` 触发 `gitleaks` 误报**：改为运行时动态构造合成测试 canary 字符串。
+
 ## [0.3.239] — 2026-12-21
 
 ### Fixed

@@ -142,31 +142,44 @@ const (
 )
 
 type monitorRunRecord struct {
-	ID             string   `json:"id" bson:"id"`
-	ScheduleID     string   `json:"schedule_id,omitempty" bson:"schedule_id,omitempty"`
-	ScheduleName   string   `json:"schedule_name,omitempty" bson:"schedule_name,omitempty"`
-	TriggerKind    string   `json:"trigger_kind" bson:"trigger_kind"` // scheduled | manual | retest
-	TriggeredBy    string   `json:"triggered_by,omitempty" bson:"triggered_by,omitempty"`
-	Status         string   `json:"status" bson:"status"` // running | success | warning | critical | partial | failed
-	Skills         []string `json:"skills,omitempty" bson:"skills,omitempty"`
-	Prompt         string   `json:"prompt,omitempty" bson:"prompt,omitempty"`
-	Command        string   `json:"command,omitempty" bson:"command,omitempty"`
-	TotalTargets   int      `json:"total_targets" bson:"total_targets"`
-	TotalAssets    int      `json:"total_assets" bson:"total_assets"`
-	PassedChecks   int      `json:"passed_checks" bson:"passed_checks"`
-	WarningChecks  int      `json:"warning_checks" bson:"warning_checks"`
-	FailedChecks   int      `json:"failed_checks" bson:"failed_checks"`
-	SkippedChecks  int      `json:"skipped_checks" bson:"skipped_checks"`
-	OfflineTargets int      `json:"offline_targets" bson:"offline_targets"`
-	MetricsWritten int      `json:"metrics_written" bson:"metrics_written"`
-	StartedAtMs    int64    `json:"started_at_ms" bson:"started_at_ms"`
-	FinishedAtMs   int64    `json:"finished_at_ms" bson:"finished_at_ms"`
-	DurationMs     int64    `json:"duration_ms" bson:"duration_ms"`
-	Summary        string   `json:"summary,omitempty" bson:"summary,omitempty"`
+	ID             string                `json:"id" bson:"id"`
+	ScheduleID     string                `json:"schedule_id,omitempty" bson:"schedule_id,omitempty"`
+	ScheduleName   string                `json:"schedule_name,omitempty" bson:"schedule_name,omitempty"`
+	TriggerKind    string                `json:"trigger_kind" bson:"trigger_kind"` // scheduled | manual | retest
+	TriggeredBy    string                `json:"triggered_by,omitempty" bson:"triggered_by,omitempty"`
+	Status         string                `json:"status" bson:"status"` // running | success | warning | critical | partial | failed
+	Skills         []string              `json:"skills,omitempty" bson:"skills,omitempty"`
+	Prompt         string                `json:"prompt,omitempty" bson:"prompt,omitempty"`
+	Command        string                `json:"command,omitempty" bson:"command,omitempty"`
+	TotalTargets   int                   `json:"total_targets" bson:"total_targets"`
+	TotalAssets    int                   `json:"total_assets" bson:"total_assets"`
+	PassedChecks   int                   `json:"passed_checks" bson:"passed_checks"`
+	WarningChecks  int                   `json:"warning_checks" bson:"warning_checks"`
+	FailedChecks   int                   `json:"failed_checks" bson:"failed_checks"`
+	SkippedChecks  int                   `json:"skipped_checks" bson:"skipped_checks"`
+	OfflineTargets int                   `json:"offline_targets" bson:"offline_targets"`
+	MetricsWritten int                   `json:"metrics_written" bson:"metrics_written"`
+	StartedAtMs    int64                 `json:"started_at_ms" bson:"started_at_ms"`
+	FinishedAtMs   int64                 `json:"finished_at_ms" bson:"finished_at_ms"`
+	DurationMs     int64                 `json:"duration_ms" bson:"duration_ms"`
+	Summary        string                `json:"summary,omitempty" bson:"summary,omitempty"`
+	AIAnalysis     *monitorRunAIAnalysis `json:"ai_analysis,omitempty" bson:"ai_analysis,omitempty"`
 	// ArtifactState is the run-level aggregate filled by GetMonitorRunDetail:
 	// missing when at least one item's file-backed payload is unreadable. It is
 	// omitted from list responses, which do not load items.
 	ArtifactState string `json:"artifact_state,omitempty" bson:"artifact_state,omitempty"`
+}
+
+// monitorRunAIAnalysis stores the Stage-2 batch AI synthesis generated after
+// Stage-1 deterministic collectors complete for a monitor run.
+type monitorRunAIAnalysis struct {
+	Status       string `json:"status" bson:"status"` // completed | degraded | skipped
+	Model        string `json:"model,omitempty" bson:"model,omitempty"`
+	Verdict      string `json:"verdict,omitempty" bson:"verdict,omitempty"`
+	Summary      string `json:"summary,omitempty" bson:"summary,omitempty"`
+	Error        string `json:"error,omitempty" bson:"error,omitempty"`
+	AnalyzedAtMs int64  `json:"analyzed_at_ms,omitempty" bson:"analyzed_at_ms,omitempty"`
+	DurationMs   int64  `json:"duration_ms,omitempty" bson:"duration_ms,omitempty"`
 }
 
 // monitorRunItemRecord is one asset row of a monitor run. A Skill row carries the

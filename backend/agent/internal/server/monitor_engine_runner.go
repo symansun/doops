@@ -622,6 +622,12 @@ func (h *GatewayHub) ExecuteMonitorRun(ctx context.Context, plan monitorRunPlan)
 		run.Summary = monitorRunSuccessSummary(run.PassedChecks, len(executedTargets), run.TotalTargets)
 	}
 
+	// Stage 2: run-level batch AI synthesis after Stage-1 deterministic collection.
+	// Skips pure-prompt runs (already AI-driven) and retests; degrades honestly when unavailable.
+	if executedItems > 0 && !hasPromptOnly && run.TriggerKind != "retest" {
+		run.AIAnalysis = runBatchMonitorAIAnalysis(ctx, h, plan, run, allItems, executedTargets)
+	}
+
 	var prevScheduleStatus string
 	if strings.TrimSpace(run.ScheduleID) != "" {
 		if sched, err := h.monitorStore.GetMonitorSchedule(ctx, run.ScheduleID); err == nil {

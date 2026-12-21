@@ -404,6 +404,49 @@ export function MonitorRunDetailView({
               )}
 
               {run.summary && <p className="text-sm font-medium text-foreground">{run.summary}</p>}
+              {run.ai_analysis && (
+                <div className="space-y-1.5 border-t pt-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-foreground">AI 批次研判</span>
+                      <Badge
+                        variant={
+                          run.ai_analysis.status === "completed"
+                            ? "success"
+                            : run.ai_analysis.status === "degraded"
+                              ? "warning"
+                              : "outline"
+                        }
+                      >
+                        {run.ai_analysis.status === "completed"
+                          ? "已研判"
+                          : run.ai_analysis.status === "degraded"
+                            ? "研判降级"
+                            : "已跳过"}
+                      </Badge>
+                      {run.ai_analysis.model && (
+                        <span className="font-mono text-2xs text-muted-foreground">{run.ai_analysis.model}</span>
+                      )}
+                    </div>
+                    {typeof run.ai_analysis.duration_ms === "number" && (
+                      <span className="font-mono text-2xs text-muted-foreground">
+                        耗时 {fmtDuration(run.ai_analysis.duration_ms)}
+                      </span>
+                    )}
+                  </div>
+                  {run.ai_analysis.status === "completed" && run.ai_analysis.summary ? (
+                    <pre className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-foreground">
+                      {run.ai_analysis.summary}
+                    </pre>
+                  ) : (
+                    <p className="text-muted-foreground">
+                      {run.ai_analysis.error
+                        ? `Stage 1 原始采集已完整落盘，批次 AI 研判暂不可用（${run.ai_analysis.error}）。`
+                        : "本轮未执行批次 AI 研判。"}
+                    </p>
+                  )}
+                </div>
+              )}
               <Inline gap={2} wrap>
                 <button
                   type="button"

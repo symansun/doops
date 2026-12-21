@@ -86,7 +86,12 @@ required_mcp: doops
 | **Agent 分析** | 有额外提示词，或显式声明 `exec_mode: agent`，或没有可用入口脚本 | 先 `doops_skill_sync`，再经 `doops_agent_prompt` 驱动 doagent 读取 `SKILL.md`，按需调用包内脚本和 MCP 工具 | 复杂根因分析、调用 `dosql`/`doops`/自定义 MCP、多源关联诊断 |
 
 `inputs`、资产目录和 `credential_ref` 通过结构化提示块交给 doagent。凭据只传递资源名，真实凭据仍通过受控凭据物化通道提供给目标 Agent。
-`inputs`、资产目录和 `credential_ref` 通过结构化提示块交给 doagent。凭据只传递资源名，真实凭据仍通过受控凭据物化通道提供给目标 Agent。
+
+### 2.4 两段式巡检流水线（确定性采集 + 批次级 AI 研判）
+
+确定性脚本采集与 AI 分析不再互斥，而是按批次串联执行：
+1. **Stage 1（确定性采集）**：每台主机仍通过 `scripts/inspect.sh` 精确采事实（指标、检查项、`artifact.json` 与 `diff`），保真、零幻觉；
+2. **Stage 2（批次级只读 AI 研判）**：非纯提示词且非复检的 `run` 在 Stage 1 完成并聚合后，先在 Go 侧生成脱敏摘要（含跨主机重复 IP 聚类、回环信号与 `ps rc=1`/耗时异常/离线盲区，上限 `16 KiB`），再经受审计的 `doops_agent_prompt` 调用 1 次模型生成结构化结论并持久化至 `run.ai_analysis`（`status`: `completed` | `degraded` | `skipped`）。模型不可用或超时时显式降级为 `degraded`，绝不丢弃 Stage 1 原始证据或伪造分析成功。
 
 Skill 包根目录可选附带 `plugin.yaml`（前端 L2 声明式工作台清单，仅在 Gateway 解析并校验）；同步到目标 Agent（`doops_skill_sync`）时由 Gateway 显式排除 `plugin.yaml`，不会写入目标主机的 `/root/.agent/skills/<slug>/`。
 

@@ -748,6 +748,7 @@ func (s *MongoGatewayStore) PersistMonitorRunResults(
 				{Key: "run.finished_at_ms", Value: run.FinishedAtMs},
 				{Key: "run.duration_ms", Value: run.DurationMs},
 				{Key: "run.summary", Value: run.Summary},
+				{Key: "run.ai_analysis", Value: run.AIAnalysis},
 			}}},
 		); err != nil {
 			return err

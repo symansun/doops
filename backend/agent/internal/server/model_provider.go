@@ -30,6 +30,7 @@ type modelProviderPayload struct {
 	Provider      map[string]json.RawMessage `json:"provider"`
 	ImageProvider string                     `json:"image_provider,omitempty"`
 	ImageModel    string                     `json:"image_model,omitempty"`
+	MaxTokens     int                        `json:"max_tokens,omitempty"`
 }
 
 func decodeModelProviderPayload(payload []byte) (modelProviderPayload, error) {
@@ -68,6 +69,9 @@ func decodeModelProviderPayload(payload []byte) (modelProviderPayload, error) {
 		if entry.Options.BaseURL != "" && !validCredentialEndpoint(entry.Options.BaseURL, false) {
 			return modelProviderPayload{}, ErrCredentialPayloadInvalid
 		}
+	}
+	if value.MaxTokens < 0 || value.MaxTokens > 262144 {
+		return modelProviderPayload{}, ErrCredentialPayloadInvalid
 	}
 	if value.ImageProvider != "" {
 		if _, exists := value.Provider[strings.TrimSpace(value.ImageProvider)]; !exists {
@@ -248,7 +252,7 @@ var doagentRuntimePermissions = map[string]any{
 }
 
 // modelSettingsKeys are the settings fields a modelProvider credential owns.
-var modelSettingsKeys = []string{"model", "provider", "model_tiers", "default_models", "image_provider", "image_model"}
+var modelSettingsKeys = []string{"model", "provider", "api", "model_tiers", "default_models", "image_provider", "image_model"}
 
 // EnsureDoagentBaseSettings writes doagent's fixed settings file with the
 // runtime MCP servers and permissions. Model fields survive only when a
@@ -453,6 +457,16 @@ func materializeModelProviderCredential(ctx context.Context, req CredentialMater
 			model["image_model"] = payload.ImageModel
 		} else {
 			delete(model, "image_model")
+		}
+		if payload.MaxTokens > 0 {
+			apiCfg, _ := model["api"].(map[string]any)
+			if apiCfg == nil {
+				apiCfg = map[string]any{}
+			}
+			apiCfg["max_tokens"] = payload.MaxTokens
+			model["api"] = apiCfg
+		} else {
+			delete(model, "api")
 		}
 		rec = modelProviderRecord{
 			CredentialID: req.CredentialID, GrantID: req.GrantID, VersionID: req.VersionID,

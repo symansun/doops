@@ -82,13 +82,16 @@ func TestMonitorReadBrokerAndRedaction(t *testing.T) {
 }
 
 func TestBuildCompactMonitorOverviewBreakdownAndPagination(t *testing.T) {
+	// Construct the synthetic canary at runtime so static secret scanners do not
+	// mistake test redaction fixtures for leaked credentials.
+	canary := "sk-" + strings.Repeat("a", 28)
 	cpu := 42.5
 	resources := []monitorResourceSnapshot{
 		{
 			Cluster: "demo", Instance: "a", AssetID: "m-online-crit", AssetName: "online-crit",
 			AssetKind: "vm", Status: "critical", Online: true, CollectedAtMs: 2000,
 			CPUPercent: &cpu, Details: map[string]any{"huge": strings.Repeat("x", 2048)},
-			Issues: []monitorResourceIssue{{ID: "sec.auth", Name: "SSH", Status: "critical", Detail: "token=sk-1234567890abcdef1234567890"}},
+			Issues: []monitorResourceIssue{{ID: "sec.auth", Name: "SSH", Status: "critical", Detail: "token=" + canary}},
 		},
 		{
 			Cluster: "demo", Instance: "a", AssetID: "m-online-warn", AssetName: "online-warn",
@@ -121,7 +124,7 @@ func TestBuildCompactMonitorOverviewBreakdownAndPagination(t *testing.T) {
 		Resources: resources,
 		TopCPU:    resources[:1],
 		RecentRuns: []monitorRunRecord{
-			{ID: "run_1", Summary: "api_key=sk-1234567890abcdef1234567890"},
+			{ID: "run_1", Summary: "api_key=" + canary},
 		},
 	}
 
@@ -136,7 +139,7 @@ func TestBuildCompactMonitorOverviewBreakdownAndPagination(t *testing.T) {
 	if len(rawCompact) > 32<<10 {
 		t.Fatalf("compact overview unexpectedly large: %d bytes", len(rawCompact))
 	}
-	if strings.Contains(string(rawCompact), "sk-1234567890abcdef1234567890") {
+	if strings.Contains(string(rawCompact), canary) {
 		t.Fatal("compact overview leaked unredacted secret")
 	}
 	bd := compact["status_breakdown"].(map[string]any)
