@@ -145,7 +145,15 @@ echo "b64=` + canaryB64 + `" >&2
 	if err != nil {
 		t.Fatalf("materializeRuntimeOpaqueCredential: %v", err)
 	}
-	defer shredRuntimeOpaqueDir(mat.ContextSocket, filepath.Dir(mat.ContextSocket))
+	defer func() {
+		_, _ = cleanupRuntimeOpaqueCredential(CredentialCleanupRequest{
+			SessionID:      "sess-skill-exec-test",
+			CredentialID:   "cred_test",
+			GrantID:        "grant_test",
+			VersionID:      "ver_test",
+			RuntimeEnvOnly: true,
+		})
+	}()
 
 	resp, err := executeSkillScriptWithOpaqueFiles(
 		context.Background(),
