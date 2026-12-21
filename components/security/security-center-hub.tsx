@@ -260,14 +260,16 @@ export function SecurityCenterHub({
     [assetContext, discoveredSkills, runDetails, runs, schedules, targetFilter],
   )
 
+  const isRuleSchema = (sc: { fields: Array<{ type: string }> }) =>
+    !sc.fields.some((f) => f.type === "ip" || f.type === "host") &&
+    sc.fields.some((f) => f.type === "path" || f.type === "port")
+
   const ruleSchemasSkills = useMemo(
     () =>
       posture.skills
         .map((sk) => ({
           ...sk,
-          ruleSchemas: sk.catalogSchemas.filter((sc) =>
-            sc.fields.some((f) => f.type === "path" || f.type === "port"),
-          ),
+          ruleSchemas: sk.catalogSchemas.filter((sc) => isRuleSchema(sc)),
         }))
         .filter((sk) => sk.ruleSchemas.length > 0),
     [posture.skills],
@@ -277,9 +279,7 @@ export function SecurityCenterHub({
       posture.skills
         .map((sk) => ({
           ...sk,
-          deviceSchemas: sk.catalogSchemas.filter(
-            (sc) => !sc.fields.some((f) => f.type === "path" || f.type === "port"),
-          ),
+          deviceSchemas: sk.catalogSchemas.filter((sc) => !isRuleSchema(sc)),
         }))
         .filter((sk) => sk.deviceSchemas.length > 0),
     [posture.skills],
@@ -385,8 +385,39 @@ export function SecurityCenterHub({
             skills: [skill.slug],
           }
       const res = await triggerMonitorRun(session, payload)
-      setNotice(`已触发「${skill.name}」安全扫描（运行编号 ${res.run.id}），正在刷新最新结果。`)
+      const runId = res.run.id
+      setNotice(`已启动「${skill.name}」安全扫描（${runId}），正在等待执行结果…`)
       await loadData(undefined, "refresh")
+
+      // Poll up to ~90s for completion and surface exact failure reason inline.
+      let finalRun: MonitorRunRecord | null = res.run
+      let failedDetail = ""
+      for (let attempt = 0; attempt < 18; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 5000))
+        try {
+          const detail = await fetchMonitorRunDetail(session, runId)
+          if (detail.run.status !== "running") {
+            finalRun = detail.run
+            const firstErrItem = (detail.items ?? []).find((it) => it.status === "critical" || it.status === "error" || it.status === "failed")
+            const firstErrCheck = firstErrItem?.checks?.find((c) => c.status === "critical" || c.status === "error" || c.status === "failed")
+            failedDetail = String(firstErrCheck?.detail ?? firstErrItem?.reason ?? "").trim()
+            break
+          }
+        } catch {
+          // transient poll failure — retry silently
+        }
+      }
+      await loadData(undefined, "refresh")
+      if (finalRun?.status === "failed" || finalRun?.status === "error") {
+        setNotice("")
+        setError(
+          `「${skill.name}」执行失败（${runId}）：${failedDetail || finalRun.summary || "请查看巡检记录了解详情"}`,
+        )
+      } else if (finalRun && finalRun.status !== "running") {
+        setNotice(`「${skill.name}」扫描已完成（${finalRun.summary || finalRun.status}）。`)
+      } else {
+        setNotice(`「${skill.name}」仍在后台运行（${runId}），稍后可点击「刷新」查看结果。`)
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : `触发「${skill.name}」失败`)
     } finally {
@@ -746,7 +777,9 @@ export function SecurityCenterHub({
 
   const gradeBadgeLabel =
     brief.level === "incomplete"
-      ? `评估不完整 · 已覆盖 ${score.score} 分`
+      ? brief.hostCoveragePct !== null
+        ? `评估不完整 · 主机覆盖 ${brief.hostCoveragePct}%`
+        : "评估不完整"
       : brief.level === "uncovered"
         ? "待首次采集"
         : `${score.grade} 级 · ${score.score} 分`

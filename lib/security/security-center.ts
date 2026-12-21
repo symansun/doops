@@ -873,11 +873,17 @@ export function aggregateSecurityPosture(input: {
       0,
     )
     const headlineMetrics: SecurityMetricSample[] = []
-    const isGenericHostNoise = (m: SecurityMetricSample) =>
-      pillarId === "defense" && /(cpu|memory|mem_|disk|load|swap)/i.test(`${m.key} ${m.label}`)
+    const isDefenseSecurityMetric = (m: SecurityMetricSample) => {
+      if (pillarId !== "defense") return true
+      const text = `${m.key} ${m.label}`.toLowerCase()
+      if (/(cpu|memory|mem_|disk|ssd|hdd|load|swap|temp|fan|power|uptime)/.test(text)) return false
+      return /(threat|alert|block|attack|risk|vuln|external|site|pv|uv|user|online|device|db|database|waf|policy|威胁|告警|拦截|违规|外网|暴露|站点|访问量|用户|设备|纳管|策略|审计|风险)/.test(
+        text,
+      )
+    }
     for (const sk of pSkills) {
       for (const m of sk.latestMetrics) {
-        if (isGenericHostNoise(m)) continue
+        if (!isDefenseSecurityMetric(m)) continue
         if (headlineMetrics.length < 4) headlineMetrics.push(m)
       }
     }
