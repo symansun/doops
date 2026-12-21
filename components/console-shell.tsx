@@ -1550,7 +1550,7 @@ export function ConsoleShell({ changelog = [] }: { changelog?: ChangelogRelease[
 
   return (
     <div className="flex h-dvh w-full flex-col overflow-hidden bg-background">
-      <header className="relative z-30 flex shrink-0 items-center gap-2 border-b border-border/50 bg-card/85 px-3 py-2 backdrop-blur sm:px-4">
+      <header className="relative z-30 flex shrink-0 items-center gap-2 border-b border-border/50 bg-card/85 px-4 py-2 backdrop-blur sm:px-6">
         <Button
           type="button"
           variant="secondary"

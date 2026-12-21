@@ -26,6 +26,7 @@ import {
   shouldSuppressWorkspaceError,
   workspaceArtifactsFromChanges,
 } from "@/lib/agent-code-workspace"
+import { installPdfWorkerUrlNormalizer } from "@/lib/pdf-worker-url"
 import { agentErrorMessage, createErrorMaskedRuntime, createVisibilityScopedRuntime } from "@/lib/agent-error"
 import {
   AGENT_WORKSPACE_ALLOWED_MODES,
@@ -339,6 +340,10 @@ export function AgentUiPanel({
       setCredLoading(false)
     }
   }, [session, target])
+
+  useEffect(() => {
+    void installPdfWorkerUrlNormalizer()
+  }, [])
 
   const modelError = useMemo(() => classifyAgentModelError(snapshot.error), [snapshot.error])
   const boundModelCredential = useMemo(

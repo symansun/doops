@@ -230,7 +230,7 @@ def build_html(spec, mode):
 <style>
   @page {{ size: A4; margin: 11mm 13mm 11mm 13mm; }}
   * {{ box-sizing: border-box; }}
-  html, body {{ margin: 0; padding: 0; background: #FFF; color: #1C2026; font-family: "Noto Sans CJK SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Heiti SC", sans-serif; font-size: 8.2pt; line-height: 1.46; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+  html, body {{ margin: 0; padding: 0; background: #FFF; color: #1C2026; font-family: "WenQuanYi Micro Hei", "Noto Sans CJK SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Heiti SC", sans-serif; font-size: 8.2pt; line-height: 1.46; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
   .page-break {{ page-break-before: always; break-before: page; }}
   .cover-wrap {{ border: 0.75pt solid #E3DFDA; min-height: 268mm; position: relative; display: flex; flex-direction: column; }}
   .cover-stripe {{ position: absolute; left: 0; top: 0; bottom: 0; width: 7mm; background: {esc(accent)}; }}
@@ -289,6 +289,14 @@ def build_html(spec, mode):
   .b-muted {{ background: #F1F2F4; color: #4B5563; border: 0.5pt solid #D5D9E0; }}
   .signoff {{ display: flex; justify-content: space-between; align-items: flex-end; border-top: 1pt solid #1C2026; padding-top: 7pt; margin-top: 10pt; font-size: 7.5pt; break-inside: avoid; }}
   .signoff-org {{ font-family: "Noto Serif CJK SC", "Songti SC", "STSong", serif; font-size: 10pt; font-weight: 700; color: {esc(accent)}; }}
+  @media screen {{
+    body {{ max-width: 100%; overflow-x: hidden; padding: 14px 16px; }}
+    .cover-wrap {{ min-height: auto; }}
+    .cover-inner {{ padding: 16px 18px; }}
+    .kpi-row {{ grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }}
+    .meta-box, .excluded-grid {{ grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }}
+    table {{ display: block; overflow-x: auto; max-width: 100%; }}
+  }}
 </style>
 </head>
 <body>

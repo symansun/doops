@@ -77,7 +77,7 @@ DoOps 采用**深色优先（Dark-first, `color-scheme: dark`）**的工业级�
   - **左侧导航栏（`ConsoleNav`）**：`≥768px` 渲染 shadcn `<Sidebar>`（`w-52 lg:w-56`），`<768px` 收起为 Radix `<Sheet side="left">` 侧滑抽屉（`id="console-nav-drawer"`，自带 Esc、遮罩关闭、焦点锁定与滚动锁定）。
   - **主工作区（Workspace）**：顶层固定承载离线横幅、中断命令「结果未知」横幅、错误提示与资产回跳上下文条；下方区域根据面板特性使用内部滚动或分栏滚动，禁止整页溢出裁切。
 - **控制台页面统一外壳（`<ConsolePage>` + `<ConsoleSubBar>`，Single Padding Owner）**：
-  - 控制台所有顶层视图必须使用 `@/components/ui` 导出的 `<ConsolePage>` 作为唯一滚动与外边距容器（严禁在 `ConsoleShell` 或业务面板顶层散写 `overflow-auto p-4` / `p-6` / `max-w-7xl`），全站仅允许 4 种明确模式：`standard`（默认，`px-4 py-4 sm:px-6 sm:py-5` + 居中 `max-w-screen-2xl` 内容轨）、`wide`（同内距、不设水平上限，供超宽表使用）、`prose`（同内距、`max-w-4xl` 聚焦阅读/提示/表单）与 `immersive`（零内距全视口，仅限 AI 助手、终端 PTY、文件工作区、拓扑画布）。
+  - 控制台所有顶层视图必须使用 `@/components/ui` 导出的 `<ConsolePage>` 作为唯一滚动与外边距容器（严禁在 `ConsoleShell` 或业务面板顶层散写 `overflow-auto p-4` / `p-6` / `max-w-7xl`），全站仅允许 4 种明确模式：`standard`（默认，全宽流式铺满、`px-4 py-4 sm:px-6 sm:py-5` + `[scrollbar-gutter:stable]`，左右边线严格对齐侧边栏与顶栏且切页无横向抖动）、`wide`（同内距、显式全宽模式，供超宽表使用）、`prose`（同内距、`max-w-4xl` 聚焦阅读/提示/表单）与 `immersive`（零内距全视口，仅限 AI 助手、终端 PTY、文件工作区、拓扑画布）。
   - 嵌入 Tab/子视图的可复用组件通过 `<ConsolePage embedded>` 自动去掉外层滚动与内距，彻底杜绝双重内距套娃；吸顶二级操作栏统一使用 `<ConsoleSubBar>` 对齐同一水平内距与宽度轨，并由 `lib/console-guards.test.mjs` 静态门禁强制守护。
 - **布局与数据原语优先**：在业务页面中优先组合 `ConsolePage`、`ConsoleSubBar`、`PageHeader`、`PageSection`、`StatCard`、`FilterBar`、`EmptyState`、`PortalContainer`、`DataTable`（TanStack Table v8）、`Stack`、`Inline`、`Grid`、`Container` 与 `ResizablePanelGroup`，避免散落手写复杂栅格字符串或像素列宽。
 - **间距阶梯**：以 `4px` 为基本单位：紧凑内联间距 `4px–8px`（`gap-1` / `gap-2`），表单与卡片内距 `12px–16px`（`p-3` / `p-4`），主要面板区块间距 `16px–24px`（`gap-4` / `gap-6`）。

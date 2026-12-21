@@ -6,6 +6,16 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.266] — 2026-12-22
+
+### Fixed
+
+- **控制台全宽对齐、切页防抖与报告预览样式整改**：
+  - **统一控制台全宽对齐与稳定滚动条槽**：`<ConsolePage>` 的 `standard` 模式改为全宽流式铺满（取消 `max-w-screen-2xl mx-auto` 宽屏大留白），并补充 `[scrollbar-gutter:stable]` 消除切页 `5px` 横向抖动；顶栏水平内距同步对齐为 `px-4 sm:px-6`，全站左右边线与侧边栏、顶栏严丝合缝。
+  - **规整安全报告中心筛选项布局**：修复「出具单位」输入框在宽屏下单独折行拉满的问题，与标题栏保持单行均衡排布。
+  - **修复 AI 助手右侧 PDF 成果内嵌画布预览**：新增 `lib/pdf-worker-url.ts` 在挂载时将 Next.js 16 打包改写的 `file:///_next/static/media/pdf.worker.min-*.mjs` 自动归一化为当前同源 URL，解决 `Setting up fake worker failed` 导致的「成果加载失败」。
+  - **优化 HTML 报告窄屏预览与默认 TrueType 字体**：`render-html-report-pdf.py` 优先使用内置 `WenQuanYi Micro Hei` 字体，并新增 `@media screen` 窄视口自适应样式，防止右侧「成果」预览框横向裁切。
+
 ## [0.3.265] — 2026-12-22
 
 ### Fixed

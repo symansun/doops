@@ -116,7 +116,7 @@ export function Spacer({ className }: { className?: string }) {
 export type ConsolePageVariant = "standard" | "wide" | "prose" | "immersive"
 
 const consolePageRailClass: Record<Exclude<ConsolePageVariant, "immersive">, string> = {
-  standard: "mx-auto w-full min-w-0 max-w-screen-2xl",
+  standard: "w-full min-w-0 max-w-none",
   wide: "w-full min-w-0 max-w-none",
   prose: "mx-auto w-full min-w-0 max-w-4xl",
 }
@@ -124,9 +124,10 @@ const consolePageRailClass: Record<Exclude<ConsolePageVariant, "immersive">, str
 export interface ConsolePageProps extends HTMLAttributes<HTMLDivElement> {
   /**
    * Unified console page frame:
-   * - `standard` (default): consistent scroll viewport padding (`px-4 py-4 sm:px-6 sm:py-5`)
-   *   and comfortable max-width rail (`max-w-screen-2xl`, 96rem) so all console pages align.
-   * - `wide`: same outer padding without a horizontal max-width cap for ultra-dense multi-column tables.
+   * - `standard` (default): full-width fluid workspace with consistent scroll viewport padding
+   *   (`px-4 py-4 sm:px-6 sm:py-5`) and stable scrollbar gutter so every page aligns flush with
+   *   the sidebar and top header on wide displays without horizontal tab-switch shift.
+   * - `wide`: alias for full-width fluid viewport (kept for explicit dense multi-column tables).
    * - `prose`: same outer padding with a reading/form-focused rail (`max-w-4xl`).
    * - `immersive`: full-viewport zero-padding workspace (`overflow-hidden`) for AI chat, terminal, or file browser.
    */
@@ -161,7 +162,7 @@ export const ConsolePage = forwardRef<HTMLDivElement, ConsolePageProps>(function
   return (
     <Tag
       ref={ref}
-      className={cn("min-h-0 min-w-0 flex-1 overflow-auto px-4 py-4 sm:px-6 sm:py-5", className)}
+      className={cn("min-h-0 min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable] px-4 py-4 sm:px-6 sm:py-5", className)}
       {...props}
     >
       <div className={cn(consolePageRailClass[variant], contentClassName)}>

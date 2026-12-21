@@ -1534,14 +1534,14 @@ export function SecurityCenterHub({
                 )}
                 <Input
                   scale="sm"
-                  className="min-w-48 flex-1"
+                  className="min-w-52 flex-1"
                   placeholder="自定义报告标题（留空使用默认）"
                   value={reportTitle}
                   onChange={(e) => setReportTitle(e.target.value)}
                 />
                 <Input
                   scale="sm"
-                  className="min-w-44"
+                  className="w-full sm:w-56 sm:shrink-0"
                   placeholder="出具单位（默认：信息中心）"
                   value={reportOrg}
                   onChange={(e) => setReportOrg(e.target.value)}
