@@ -367,3 +367,50 @@ func TestSkillExecInternalSystemEnvAllowlist(t *testing.T) {
 		t.Fatalf("DOOPS_CRED_FILE_* must never pass through buildMonitorSkillSystemEnv: %+v", env)
 	}
 }
+
+func TestSkillExecRedactionPreservesLargeOutputAndMetadataKeys(t *testing.T) {
+	canaryHost := "198.51.100.42"
+	canaryPass := "CanarySecretPass#998877"
+	mat, err := materializeRuntimeOpaqueCredential(context.Background(), CredentialMaterializeRequest{
+		SessionID:      "sess-redact-meta-test",
+		CredentialID:   "cred_test_redact_meta",
+		GrantID:        "grant_test_redact_meta",
+		VersionID:      "ver_test_redact_meta",
+		CredentialType: CredentialTypeOpaque,
+		RuntimeEnvOnly: true,
+		Scope:          CredentialGrantScope{Cluster: "cluster-a", Instance: "node-a", Namespace: "doops", Use: CredentialUseOpaqueSecret},
+	}, map[string]string{
+		"host":     canaryHost,
+		"username": "skill-robot",
+		"password": canaryPass,
+	}, runtimeOpaquePayloadDigest([]byte(canaryPass)))
+	if err != nil {
+		t.Fatalf("materializeRuntimeOpaqueCredential: %v", err)
+	}
+	defer func() {
+		_, _ = cleanupRuntimeOpaqueCredential(CredentialCleanupRequest{
+			SessionID:      "sess-redact-meta-test",
+			CredentialID:   "cred_test_redact_meta",
+			GrantID:        "grant_test_redact_meta",
+			VersionID:      "ver_test_redact_meta",
+			RuntimeEnvOnly: true,
+		})
+	}()
+
+	secrets := collectOpaqueSecretValues(map[string]string{"DEVICE_CRED": mat.ContextSocket})
+	prefix := strings.Repeat("A", 1600)
+	sample := prefix + "\nhost=" + canaryHost + " secret=" + canaryPass + "\n{\"status\":\"pass\"}"
+	out, hits := redactSkillExecOutput(sample, secrets)
+	if hits == 0 {
+		t.Fatalf("expected at least 1 secret redaction hit")
+	}
+	if strings.Contains(out, canaryPass) {
+		t.Fatalf("canary password leaked in output")
+	}
+	if !strings.Contains(out, canaryHost) {
+		t.Fatalf("expected non-secret host metadata %q to be preserved, got %q", canaryHost, out)
+	}
+	if !strings.HasPrefix(out, prefix) {
+		t.Fatalf("expected >1200-byte output not to be truncated (len=%d)", len(out))
+	}
+}

@@ -35,7 +35,7 @@ type executionManifestAudit struct {
 
 func usesExecutionManifest(tool string) bool {
 	switch tool {
-	case "doops_agent_prompt", "doops_shell", "doops_k8s", "doops_helm", "doops_bg", "doops_database_inventory":
+	case "doops_agent_prompt", "doops_shell", "doops_skill_exec", "doops_k8s", "doops_helm", "doops_bg", "doops_database_inventory":
 		return true
 	}
 	return false

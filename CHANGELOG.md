@@ -6,6 +6,15 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.253] — 2026-12-21
+
+### Fixed
+
+- **修复 `doops_skill_exec` 统一执行器在全量 CI 回归中暴露的 3 处边界问题**：
+  - `redactSkillExecOutput` 改用不截断的 `redactSecretText`（修复 `sanitizeSecretText` 误将超过 1200 字节的巡检 stdout 截断导致 JSON 产物不完整），且 `collectOpaqueSecretValues` 跳过非机密连接元数据字段（如 `host`、`base_url`、`username`），继续对 `password`/`token`/`secret` 等密文字段做值级脱敏；
+  - 将 `doops_skill_exec` 纳入 `usesExecutionManifest` 清单钉选与审计范围；
+  - 允许已持有目标锁的内部调用（如 SSH/SFTP 受管凭据链路）复用并发 `query:runtime-opaque:*` 物化，修复 `credential_target_lock_changed` 冲突。
+
 ## [0.3.252] — 2026-12-21
 
 ### Added

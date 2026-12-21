@@ -163,7 +163,7 @@ func (h *ClientService) runInternalToolCall(ctx context.Context, cluster, instan
 		return "", err
 	}
 	if ownsLock && internalCredentialTool(tool) {
-		if held.agent != agent || held.resourceKey != resourceKey {
+		if held.agent != agent || (held.resourceKey != resourceKey && !strings.HasPrefix(resourceKey, "query:runtime-opaque:")) {
 			return "", fmt.Errorf("credential_target_lock_changed")
 		}
 	} else if !inherited {

@@ -360,6 +360,17 @@ func (b *boundedOutputBuffer) Truncated() bool {
 	return b.truncated
 }
 
+func isNonSecretOpaqueMetadataKey(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "host", "hostname", "ip", "port", "url", "base_url", "baseurl", "endpoint", "scheme",
+		"username", "user", "account", "email", "database", "db", "db_name", "dbname",
+		"region", "zone", "namespace", "cluster", "instance", "project", "org", "tenant",
+		"type", "kind", "name", "label", "description":
+		return true
+	}
+	return false
+}
+
 func collectOpaqueSecretValues(credFiles map[string]string) []string {
 	seen := make(map[string]struct{})
 	addVal := func(v string) {
@@ -385,7 +396,10 @@ func collectOpaqueSecretValues(credFiles map[string]string) []string {
 		}
 		var data map[string]string
 		if json.Unmarshal(raw, &data) == nil {
-			for _, val := range data {
+			for k, val := range data {
+				if isNonSecretOpaqueMetadataKey(k) {
+					continue
+				}
 				addVal(val)
 			}
 		}
@@ -420,7 +434,7 @@ func redactSkillExecOutput(text string, secretValues []string) (string, int) {
 			out = strings.ReplaceAll(out, secret, "[REDACTED_CREDENTIAL]")
 		}
 	}
-	out = sanitizeSecretText(out)
+	out = redactSecretText(out)
 	return out, hits
 }
 
