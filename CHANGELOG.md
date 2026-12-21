@@ -6,6 +6,18 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.241] — 2026-12-21
+
+### Changed
+
+- **升级内置 DoAgent 运行时锁定至 `0.3.8`（`919d4169`）**：将默认 `max_tokens` 回退由 `4096` 提高至 `16384`、OpenAI 兼容请求在 `max_tokens == 0` 时不再强塞该字段，并补录 `deepseek-v4`/`deepseek-v4.1` 与 `qwen4` 模型目录行（`32,768` 输出上限）。
+
+### Fixed
+
+- **补齐受管 SSH 批量巡检的 Stage 2 批次级 AI 研判**：在 `monitor_ssh_machines.go` 接通 `runBatchMonitorAIAnalysis`，使百台级 SSH 巡检与 Agent 巡检统一产出 `run.ai_analysis`。
+- **修复 Stage 2 并发 `target busy` 降级与重复文本输出**：遇 `rejectWhenBusy` 自动退避重试（最多 4 次）并返回精确错误码 `ai_analysis_target_busy`；增加 `dedupeRepeatedAIOutput` 去重重复输出，并优化 `extractMonitorAIVerdict` 跳过报告标题行。
+- **进一步瘦身 `monitor_read(overview)` 返回体**：复用 `compactMonitorRunRecords` 省略 `recent_runs[].ai_analysis.summary`，限制 `top_*` 为 5 条、`attention_sample` 为 8 条、单条 `issues` 为 3 项并截断 `detail`，消除快照截断。
+
 ## [0.3.240] — 2026-12-21
 
 ### Added

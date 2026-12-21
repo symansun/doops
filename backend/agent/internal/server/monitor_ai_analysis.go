@@ -239,7 +239,8 @@ func extractMonitorAIVerdict(summary string) string {
 	lines := strings.Split(summary, "\n")
 	for _, raw := range lines {
 		line := strings.TrimSpace(strings.TrimLeft(raw, "#*-0123456789. "))
-		if line == "" || strings.HasPrefix(line, "总体定性") && len([]rune(line)) <= 8 {
+		if line == "" || strings.HasPrefix(line, "DoOps 巡检研判") ||
+			(strings.HasPrefix(line, "总体定性") && len([]rune(line)) <= 8) {
 			continue
 		}
 		if strings.HasPrefix(line, "总体定性：") || strings.HasPrefix(line, "总体定性:") {
@@ -250,6 +251,51 @@ func extractMonitorAIVerdict(summary string) string {
 		}
 	}
 	return ""
+}
+
+// dedupeRepeatedAIOutput collapses exact duplicated halves emitted when a
+// runtime appends the terminal assistant message twice.
+func dedupeRepeatedAIOutput(s string) string {
+	trimmed := strings.TrimSpace(s)
+	n := len(trimmed)
+	if n < 80 {
+		return trimmed
+	}
+	half := n / 2
+	// Fast path: exact even split or split around newline/whitespace boundary.
+	for delta := -2; delta <= 2; delta++ {
+		idx := half + delta
+		if idx <= 0 || idx >= n {
+			continue
+		}
+		left := strings.TrimSpace(trimmed[:idx])
+		right := strings.TrimSpace(trimmed[idx:])
+		if left != "" && left == right {
+			return left
+		}
+	}
+	return trimmed
+}
+
+func monitorExecutedTargetsFromItems(items []monitorRunItemRecord) map[string]struct{} {
+	out := make(map[string]struct{})
+	for _, it := range items {
+		if it.Status == "offline" || it.Status == "skipped" {
+			continue
+		}
+		if it.Cluster != "" && it.Instance != "" {
+			out[tunnelKey(it.Cluster, it.Instance)] = struct{}{}
+		}
+	}
+	return out
+}
+
+func isMonitorAITargetBusyErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "busy") || strings.Contains(msg, "in_progress")
 }
 
 func runBatchMonitorAIAnalysis(
@@ -300,16 +346,38 @@ func runBatchMonitorAIAnalysis(
 	}
 	callCtx, cancel := context.WithTimeout(contextWithInternalAuditAuth(ctx, plan.Auth), timeout)
 	defer cancel()
-	rawOut, err := h.runMonitorTool(callCtx, &auditItem, "doops_agent_prompt", map[string]any{
-		"session_id":  "run-ai-" + run.ID,
-		"instruction": instruction,
-		"operation":   "ask",
-	}, "")
+	var (
+		rawOut string
+		err    error
+	)
+	for attempt := 0; attempt < 4; attempt++ {
+		if attempt > 0 {
+			backoff := time.Duration(attempt*6) * time.Second
+			select {
+			case <-callCtx.Done():
+				err = callCtx.Err()
+			case <-time.After(backoff):
+			}
+			if err != nil {
+				break
+			}
+		}
+		rawOut, err = h.runMonitorTool(callCtx, &auditItem, "doops_agent_prompt", map[string]any{
+			"session_id":  "run-ai-" + run.ID,
+			"instruction": instruction,
+			"operation":   "ask",
+		}, "")
+		if err == nil || !isMonitorAITargetBusyErr(err) {
+			break
+		}
+	}
 	durationMs := time.Since(started).Milliseconds()
 	if err != nil {
 		errCode := "ai_analysis_unavailable"
 		if callCtx.Err() == context.DeadlineExceeded {
 			errCode = "ai_analysis_timeout"
+		} else if isMonitorAITargetBusyErr(err) {
+			errCode = "ai_analysis_target_busy"
 		}
 		return &monitorRunAIAnalysis{
 			Status:       "degraded",
@@ -318,7 +386,7 @@ func runBatchMonitorAIAnalysis(
 			DurationMs:   durationMs,
 		}
 	}
-	cleaned := truncateUTF8Head(strings.TrimSpace(redactSecretText(rawOut)), monitorAIAnalysisMaxSummaryBytes)
+	cleaned := truncateUTF8Head(dedupeRepeatedAIOutput(redactSecretText(rawOut)), monitorAIAnalysisMaxSummaryBytes)
 	if cleaned == "" {
 		return &monitorRunAIAnalysis{
 			Status:       "degraded",

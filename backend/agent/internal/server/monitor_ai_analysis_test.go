@@ -101,7 +101,11 @@ func TestRunBatchMonitorAIAnalysisDegradesHonestly(t *testing.T) {
 	if skipped == nil || skipped.Status != "skipped" {
 		t.Fatalf("expected skipped result with no target, got %+v", skipped)
 	}
-	if got := extractMonitorAIVerdict("## 总体定性\n\n当期无活跃攻击，但存在历史扫描线索。\n"); got != "当期无活跃攻击，但存在历史扫描线索。" {
+	if got := extractMonitorAIVerdict("## DoOps 巡检研判（run_1）\n**1. 总体定性**\n当期无活跃攻击，但存在历史扫描线索。\n"); got != "当期无活跃攻击，但存在历史扫描线索。" {
 		t.Fatalf("unexpected verdict: %q", got)
+	}
+	dup := strings.Repeat("这是完整的一段研判正文内容，长度超过八十个字符以确保去重逻辑命中。", 3)
+	if got := dedupeRepeatedAIOutput(dup + "\n" + dup); got != dup {
+		t.Fatalf("expected repeated AI output to collapse, got len=%d want=%d", len(got), len(dup))
 	}
 }

@@ -452,6 +452,9 @@ func (h *GatewayHub) executeSSHMachineMonitorRun(
 	}
 
 	allSnapshots = buildRemoteMachineResourceSnapshots(run, allItems, selectedSkills)
+	if executedTargets := monitorExecutedTargetsFromItems(allItems); len(executedTargets) > 0 && run.TriggerKind != "retest" {
+		run.AIAnalysis = runBatchMonitorAIAnalysis(ctx, h, plan, run, allItems, executedTargets)
+	}
 	written, err := persistMonitorRunResultsAfterExecution(ctx, h.monitorStore, run, allItems, allSnapshots, allSeries)
 	if err != nil {
 		if auditID > 0 {

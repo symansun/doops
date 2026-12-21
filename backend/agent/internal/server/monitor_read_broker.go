@@ -274,17 +274,7 @@ func executeGatewayMonitorRead(ctx context.Context, h *GatewayHub, auth TokenAut
 		if err != nil {
 			return nil, &api.RPCError{Code: -32000, Message: "monitor_runs_unavailable"}
 		}
-		for i := range runs {
-			runs[i].Summary = truncateUTF8Head(redactSecretText(runs[i].Summary), 512)
-			runs[i].Prompt = truncateUTF8Head(redactSecretText(runs[i].Prompt), 256)
-			runs[i].Command = truncateUTF8Head(redactSecretText(runs[i].Command), 256)
-			if runs[i].AIAnalysis != nil {
-				copied := *runs[i].AIAnalysis
-				copied.Verdict = truncateUTF8Head(redactSecretText(copied.Verdict), 280)
-				copied.Summary = ""
-				runs[i].AIAnalysis = &copied
-			}
-		}
+		compactMonitorRunRecords(runs)
 		return map[string]any{"runs": runs, "returned": len(runs)}, nil
 
 	case "run_detail":
@@ -431,8 +421,19 @@ func buildCompactMonitorOverview(resp monitorOverviewResponse, req monitorReadRe
 
 	recentRuns := make([]monitorRunRecord, len(resp.RecentRuns))
 	copy(recentRuns, resp.RecentRuns)
-	for i := range recentRuns {
-		recentRuns[i].Summary = redactSecretText(recentRuns[i].Summary)
+	compactMonitorRunRecords(recentRuns)
+
+	topCPU := resp.TopCPU
+	if len(topCPU) > 5 {
+		topCPU = topCPU[:5]
+	}
+	topMem := resp.TopMemory
+	if len(topMem) > 5 {
+		topMem = topMem[:5]
+	}
+	topDisk := resp.TopDisk
+	if len(topDisk) > 5 {
+		topDisk = topDisk[:5]
 	}
 
 	out := map[string]any{
@@ -453,9 +454,9 @@ func buildCompactMonitorOverview(resp monitorOverviewResponse, req monitorReadRe
 			"raw_status_counts":                rawStatusCounts,
 			"note":                             "summary.critical_assets counts online critical/error assets only; assets with !online or status=='offline' are classified under summary.offline_assets even if their last raw snapshot status is critical/error.",
 		},
-		"top_cpu":          compactMonitorSnapshots(resp.TopCPU),
-		"top_memory":       compactMonitorSnapshots(resp.TopMemory),
-		"top_disk":         compactMonitorSnapshots(resp.TopDisk),
+		"top_cpu":          compactMonitorSnapshots(topCPU),
+		"top_memory":       compactMonitorSnapshots(topMem),
+		"top_disk":         compactMonitorSnapshots(topDisk),
 		"trends":           resp.Trends,
 		"threshold_alerts": resp.ThresholdAlerts,
 		"recent_runs":      recentRuns,
@@ -503,14 +504,29 @@ func buildCompactMonitorOverview(resp monitorOverviewResponse, req monitorReadRe
 		}
 		return attention[i].CollectedAtMs > attention[j].CollectedAtMs
 	})
-	if len(attention) > limit {
+	attnLimit := min(limit, 8)
+	if len(attention) > attnLimit {
 		out["attention_sample_truncated"] = true
-		attention = attention[:limit]
+		attention = attention[:attnLimit]
 	} else {
 		out["attention_sample_truncated"] = false
 	}
 	out["attention_sample"] = compactMonitorSnapshots(attention)
 	return out
+}
+
+func compactMonitorRunRecords(runs []monitorRunRecord) {
+	for i := range runs {
+		runs[i].Summary = truncateUTF8Head(redactSecretText(runs[i].Summary), 512)
+		runs[i].Prompt = truncateUTF8Head(redactSecretText(runs[i].Prompt), 256)
+		runs[i].Command = truncateUTF8Head(redactSecretText(runs[i].Command), 256)
+		if runs[i].AIAnalysis != nil {
+			copied := *runs[i].AIAnalysis
+			copied.Verdict = truncateUTF8Head(redactSecretText(copied.Verdict), 240)
+			copied.Summary = ""
+			runs[i].AIAnalysis = &copied
+		}
+	}
 }
 
 func compactMonitorSnapshots(in []monitorResourceSnapshot) []map[string]any {
@@ -550,9 +566,9 @@ func compactMonitorSnapshots(in []monitorResourceSnapshot) []map[string]any {
 			row["issue_summary"] = redactSecretText(r.IssueSummary)
 		}
 		if len(r.Issues) > 0 {
-			issues := make([]map[string]any, 0, min(len(r.Issues), 8))
+			issues := make([]map[string]any, 0, min(len(r.Issues), 3))
 			for _, iss := range r.Issues {
-				if len(issues) >= 8 {
+				if len(issues) >= 3 {
 					break
 				}
 				issues = append(issues, map[string]any{
@@ -560,8 +576,8 @@ func compactMonitorSnapshots(in []monitorResourceSnapshot) []map[string]any {
 					"name":     iss.Name,
 					"category": iss.Category,
 					"status":   iss.Status,
-					"value":    redactSecretText(iss.Value),
-					"detail":   redactSecretText(iss.Detail),
+					"value":    truncateUTF8Head(redactSecretText(iss.Value), 64),
+					"detail":   truncateUTF8Head(redactSecretText(iss.Detail), 120),
 				})
 			}
 			row["issues"] = issues
