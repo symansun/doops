@@ -41,6 +41,15 @@ func extractStringArg(args json.RawMessage, key string) string {
 	return strings.TrimSpace(v)
 }
 
+func extractBoolArg(args json.RawMessage, key string) bool {
+	var m map[string]interface{}
+	if json.Unmarshal(args, &m) != nil {
+		return false
+	}
+	v, _ := m[key].(bool)
+	return v
+}
+
 func validateSession(sessionID string) error {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" || sessionID == "." || sessionID == "/" || strings.Contains(sessionID, "..") || strings.ContainsAny(sessionID, `/\`) {

@@ -69,6 +69,9 @@ func resourceKeyForTool(action GatewayAction, tool string, args json.RawMessage,
 			return "workspace:" + sessionID
 		}
 	case ActionCredentialUse, ActionCredentialRevoke:
+		if (tool == "doops_credential_materialize" || tool == "doops_credential_cleanup") && extractBoolArg(args, "runtime_env_only") {
+			return "query:runtime-opaque:" + cluster + "/" + instance + "/" + extractSession(args)
+		}
 		return targetMutation
 	case ActionAgentUpgrade:
 		if tool == delegateUpgradeTool {

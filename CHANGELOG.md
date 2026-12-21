@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.248] — 2026-12-21
+
+### Fixed
+
+- **修复交互式 AI 会话调用 `mcp_doops_skill_exec` 时的同会话锁自死锁**：`runtime_env_only=true` 的一次性 `/tmp/doops-runtime-opaque-*` 凭据物化与清理仅读写隔离临时文件、不修改共享集群状态，将其资源锁键收敛为并发 `query:runtime-opaque:*`（仍服从 Agent 升级排空），避免与外层 `doops_agent_prompt` 互斥死锁。
+
 ## [0.3.244] — 2026-12-21
 
 ### Added

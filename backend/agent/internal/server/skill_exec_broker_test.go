@@ -314,3 +314,26 @@ func TestParseTargetSkillRunPath(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimeOpaqueMaterializationAvoidsSessionSelfDeadlock(t *testing.T) {
+	// Given a runtime_env_only=true credential materialization/cleanup called while
+	// doops_agent_prompt already holds the session lease on the target Agent,
+	// When resourceKeyForTool resolves its lock key,
+	// Then it uses a concurrent query:runtime-opaque key instead of target-mutation
+	// so interactive AI chat mcp_doops_skill_exec never deadlocks against itself.
+	runtimeArgs := json.RawMessage(`{"session_id":"sess-1","runtime_env_only":true}`)
+	gotMat := resourceKeyForTool(ActionCredentialUse, "doops_credential_materialize", runtimeArgs, "cluster-a", "node-a")
+	if !strings.HasPrefix(gotMat, "query:runtime-opaque:") || !isConcurrentQuery(ActionCredentialUse, gotMat) {
+		t.Fatalf("expected concurrent runtime-opaque key, got %q", gotMat)
+	}
+	gotClean := resourceKeyForTool(ActionCredentialRevoke, "doops_credential_cleanup", runtimeArgs, "cluster-a", "node-a")
+	if !strings.HasPrefix(gotClean, "query:runtime-opaque:") || !isConcurrentQuery(ActionCredentialRevoke, gotClean) {
+		t.Fatalf("expected concurrent runtime-opaque cleanup key, got %q", gotClean)
+	}
+	// Non-runtime-env-only (K8s Secret) materialization keeps target-mutation exclusive lock.
+	secretArgs := json.RawMessage(`{"session_id":"sess-1"}`)
+	gotSecret := resourceKeyForTool(ActionCredentialUse, "doops_credential_materialize", secretArgs, "cluster-a", "node-a")
+	if gotSecret != "target-mutation:cluster-a/node-a" {
+		t.Fatalf("expected target-mutation for K8s Secret materialization, got %q", gotSecret)
+	}
+}
