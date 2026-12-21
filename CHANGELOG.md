@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.236] — 2026-12-21
+
+### Fixed
+
+- **补齐 `host-security` 测试覆盖环境变量文档**：在 `backend/docs/CONFIGURATION.md` 中登记 `DOOPS_SEC_OPT_ROOT`、`DOOPS_SEC_SYSTEMD_ROOTS`、`DOOPS_SEC_CHECK_DOCKER` 并同步更新 `mcp_doops_monitor_read` 工具说明，修复 `test_env_config_contract.py` 发布契约门禁。
+
 ## [0.3.235] — 2026-12-21
 
 ### Added
