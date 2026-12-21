@@ -6,6 +6,12 @@
 
 分类标题只使用 `### Added` / `### Changed` / `### Deprecated` / `### Removed` / `### Fixed` / `### Security`（可选 `### Performance`）；条目以 `- ` 开头，续行缩进；允许行内 `code`、**粗体** 与 Markdown 链接，不要使用表格或 HTML。
 
+## [0.3.243] — 2026-12-21
+
+### Fixed
+
+- **清理 `skill_exec` 工具描述与单测中的非占位示例域名**，全部替换为标准 RFC 占位符（`app.example.com` / `203.0.113.10` / `cluster-a/node-a`）以满足公开仓库防私网泄漏门禁。
+
 ## [0.3.242] — 2026-12-21
 
 ### Added

@@ -106,20 +106,20 @@ func TestSkillExecOpaqueInjectionDoubleRedactionAndTimeoutShred(t *testing.T) {
 	// Then the script can consume DOOPS_CRED_FILE_WRD_CREDENTIAL, any leaked raw/URL/base64 canary
 	// values in stdout/stderr are redacted, and timeout kills the process group cleanly.
 	root := t.TempDir()
-	scriptsDir := filepath.Join(root, "wangruida-reverse-proxy", "scripts")
+	scriptsDir := filepath.Join(root, "reverse-proxy-ops", "scripts")
 	if err := os.MkdirAll(scriptsDir, 0700); err != nil {
 		t.Fatal(err)
 	}
 
-	canaryPass := "synth-wrd-" + randomHex(8) + "+/="
+	canaryPass := "synth-proxy-" + randomHex(8) + "+/="
 	canaryURL := url.QueryEscape(canaryPass)
 	canaryB64 := base64.StdEncoding.EncodeToString([]byte(canaryPass))
 
 	scriptPath := filepath.Join(scriptsDir, "echo-check.sh")
 	scriptBody := `#!/bin/sh
 set -eu
-test -n "${DOOPS_CRED_FILE_WRD_CREDENTIAL:-}"
-cat "$DOOPS_CRED_FILE_WRD_CREDENTIAL"
+test -n "${DOOPS_CRED_FILE_PROXY_CREDENTIAL:-}"
+cat "$DOOPS_CRED_FILE_PROXY_CREDENTIAL"
 echo "arg1=$1"
 echo "raw=` + canaryPass + `"
 echo "url=` + canaryURL + `" >&2
@@ -136,9 +136,9 @@ echo "b64=` + canaryB64 + `" >&2
 		VersionID:      "ver_test",
 		CredentialType: CredentialTypeOpaque,
 		RuntimeEnvOnly: true,
-		Scope:          CredentialGrantScope{Cluster: "zheyin", Instance: "admin", Namespace: "doops", Use: CredentialUseOpaqueSecret},
+		Scope:          CredentialGrantScope{Cluster: "cluster-a", Instance: "node-a", Namespace: "doops", Use: CredentialUseOpaqueSecret},
 	}, map[string]string{
-		"base_url": "https://172.16.99.247:9443",
+		"base_url": "https://203.0.113.10:9443",
 		"username": "skill-robot",
 		"password": canaryPass,
 	}, runtimeOpaquePayloadDigest([]byte(canaryPass)))
@@ -151,13 +151,13 @@ echo "b64=` + canaryB64 + `" >&2
 		context.Background(),
 		root,
 		skillExecRequest{
-			Skill:          "wangruida-reverse-proxy",
+			Skill:          "reverse-proxy-ops",
 			Script:         "scripts/echo-check.sh",
-			Args:           []string{"jw.zjcm.edu.cn"},
+			Args:           []string{"app.example.com"},
 			TimeoutSeconds: 15,
 		},
-		map[string]string{"WRD_CREDENTIAL": mat.ContextSocket},
-		[]skillExecCredentialRefUsed{{EnvKey: "WRD_CREDENTIAL", Credential: "zjcm-wangruida-proxy"}},
+		map[string]string{"PROXY_CREDENTIAL": mat.ContextSocket},
+		[]skillExecCredentialRefUsed{{EnvKey: "PROXY_CREDENTIAL", Credential: "ops-reverse-proxy"}},
 	)
 	if err != nil {
 		t.Fatalf("executeSkillScriptWithOpaqueFiles: %v", err)
@@ -165,7 +165,7 @@ echo "b64=` + canaryB64 + `" >&2
 	if !resp.OK || resp.ExitCode != 0 {
 		t.Fatalf("expected exit 0, got ok=%v code=%d stderr=%q", resp.OK, resp.ExitCode, resp.Stderr)
 	}
-	if !strings.Contains(resp.Stdout, "arg1=jw.zjcm.edu.cn") {
+	if !strings.Contains(resp.Stdout, "arg1=app.example.com") {
 		t.Fatalf("expected arg1 in stdout, got %q", resp.Stdout)
 	}
 	for _, forbidden := range []string{canaryPass, canaryURL, canaryB64} {
@@ -187,7 +187,7 @@ echo "b64=` + canaryB64 + `" >&2
 	timeoutResp, err := executeSkillScriptWithOpaqueFiles(
 		ctx,
 		root,
-		skillExecRequest{Skill: "wangruida-reverse-proxy", Script: "scripts/slow.sh", TimeoutSeconds: 5},
+		skillExecRequest{Skill: "reverse-proxy-ops", Script: "scripts/slow.sh", TimeoutSeconds: 5},
 		nil,
 		nil,
 	)
@@ -209,13 +209,13 @@ func TestLocalSkillExecBrokerEndToEndAcquireExecuteShredRelease(t *testing.T) {
 	t.Cleanup(func() { _ = os.Remove(sockPath) })
 	t.Setenv(envInventorySearchSock, sockPath)
 
-	scriptsDir := filepath.Join(skillsRoot, "wangruida-reverse-proxy", "scripts")
+	scriptsDir := filepath.Join(skillsRoot, "reverse-proxy-ops", "scripts")
 	if err := os.MkdirAll(scriptsDir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	canaryVal := "broker-canary-" + randomHex(8)
-	scriptPath := filepath.Join(scriptsDir, "wrd-test.sh")
-	if err := os.WriteFile(scriptPath, []byte("#!/bin/sh\nset -eu\ntest -f \"$DOOPS_CRED_FILE_WRD_CREDENTIAL\"\necho \"domain=$1\"\ncat \"$DOOPS_CRED_FILE_WRD_CREDENTIAL\"\n"), 0700); err != nil {
+	scriptPath := filepath.Join(scriptsDir, "proxy-test.sh")
+	if err := os.WriteFile(scriptPath, []byte("#!/bin/sh\nset -eu\ntest -f \"$DOOPS_CRED_FILE_PROXY_CREDENTIAL\"\necho \"domain=$1\"\ncat \"$DOOPS_CRED_FILE_PROXY_CREDENTIAL\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 
@@ -229,12 +229,12 @@ func TestLocalSkillExecBrokerEndToEndAcquireExecuteShredRelease(t *testing.T) {
 			acquiredCalled = true
 			mat, err := materializeRuntimeOpaqueCredential(ctx, CredentialMaterializeRequest{
 				SessionID:      "sess-broker-1",
-				CredentialID:   "cred_wrd",
-				GrantID:        "grant_wrd",
-				VersionID:      "ver_wrd",
+				CredentialID:   "cred_proxy",
+				GrantID:        "grant_proxy",
+				VersionID:      "ver_proxy",
 				CredentialType: CredentialTypeOpaque,
 				RuntimeEnvOnly: true,
-				Scope:          CredentialGrantScope{Cluster: "zheyin", Instance: "admin", Namespace: "doops", Use: CredentialUseOpaqueSecret},
+				Scope:          CredentialGrantScope{Cluster: "cluster-a", Instance: "node-a", Namespace: "doops", Use: CredentialUseOpaqueSecret},
 			}, map[string]string{"password": canaryVal}, runtimeOpaquePayloadDigest([]byte(canaryVal)))
 			if err != nil {
 				return nil, err
@@ -243,11 +243,11 @@ func TestLocalSkillExecBrokerEndToEndAcquireExecuteShredRelease(t *testing.T) {
 			return json.Marshal(gatewayOpaqueAcquireResult{
 				Leases: []gatewayOpaqueLeaseDescriptor{{
 					LeaseID:        "oplease_1",
-					EnvKey:         "WRD_CREDENTIAL",
-					CredentialName: "zjcm-wangruida-proxy",
-					CredentialID:   "cred_wrd",
-					GrantID:        "grant_wrd",
-					VersionID:      "ver_wrd",
+					EnvKey:         "PROXY_CREDENTIAL",
+					CredentialName: "ops-reverse-proxy",
+					CredentialID:   "cred_proxy",
+					GrantID:        "grant_proxy",
+					VersionID:      "ver_proxy",
 					Namespace:      "doops",
 					FilePath:       mat.ContextSocket,
 				}},
@@ -267,10 +267,10 @@ func TestLocalSkillExecBrokerEndToEndAcquireExecuteShredRelease(t *testing.T) {
 	defer unbind()
 
 	rawArgs, _ := json.Marshal(skillExecRequest{
-		Skill:       "wangruida-reverse-proxy",
-		Script:      "scripts/wrd-test.sh",
-		Args:        []string{"jw.zjcm.edu.cn"},
-		Credentials: map[string]string{"WRD_CREDENTIAL": "zjcm-wangruida-proxy"},
+		Skill:       "reverse-proxy-ops",
+		Script:      "scripts/proxy-test.sh",
+		Args:        []string{"app.example.com"},
+		Credentials: map[string]string{"PROXY_CREDENTIAL": "ops-reverse-proxy"},
 	})
 	out, err := handleSkillExecMCPCall(context.Background(), "sess-broker-1", rawArgs)
 	if err != nil {
@@ -282,7 +282,7 @@ func TestLocalSkillExecBrokerEndToEndAcquireExecuteShredRelease(t *testing.T) {
 	if strings.Contains(out, canaryVal) {
 		t.Fatalf("canary secret leaked into MCP response: %s", out)
 	}
-	if !strings.Contains(out, "domain=jw.zjcm.edu.cn") || !strings.Contains(out, "[REDACTED_CREDENTIAL]") {
+	if !strings.Contains(out, "domain=app.example.com") || !strings.Contains(out, "[REDACTED_CREDENTIAL]") {
 		t.Fatalf("expected domain output and redaction marker, got: %s", out)
 	}
 	if _, statErr := os.Stat(acquiredFile); !os.IsNotExist(statErr) {
@@ -291,14 +291,14 @@ func TestLocalSkillExecBrokerEndToEndAcquireExecuteShredRelease(t *testing.T) {
 }
 
 func TestParseTargetSkillRunPath(t *testing.T) {
-	c, i, s, ok := parseTargetSkillRunPath("/v1/targets/zheyin/admin/skills/wangruida-reverse-proxy/run")
-	if !ok || c != "zheyin" || i != "admin" || s != "wangruida-reverse-proxy" {
+	c, i, s, ok := parseTargetSkillRunPath("/v1/targets/cluster-a/node-a/skills/reverse-proxy-ops/run")
+	if !ok || c != "cluster-a" || i != "node-a" || s != "reverse-proxy-ops" {
 		t.Fatalf("unexpected parse result: c=%q i=%q s=%q ok=%v", c, i, s, ok)
 	}
 	for _, bad := range []string{
-		"/v1/targets/zheyin/admin/skills/../run",
-		"/v1/targets/zheyin/admin/other/foo/run",
-		"/v1/targets/zheyin/admin/skills/BAD_SLUG/run",
+		"/v1/targets/cluster-a/node-a/skills/../run",
+		"/v1/targets/cluster-a/node-a/other/foo/run",
+		"/v1/targets/cluster-a/node-a/skills/BAD_SLUG/run",
 		"/v1/targets",
 	} {
 		if _, _, _, ok := parseTargetSkillRunPath(bad); ok {

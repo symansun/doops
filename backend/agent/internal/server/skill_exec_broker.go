@@ -155,21 +155,21 @@ func skillExecMCPToolDefinition() map[string]interface{} {
 			"properties": map[string]interface{}{
 				"skill": map[string]interface{}{
 					"type":        "string",
-					"description": "Synced Skill slug under /root/.agent/skills/<skill> (e.g. wangruida-reverse-proxy).",
+					"description": "Synced Skill slug under /root/.agent/skills/<skill> (e.g. reverse-proxy-ops).",
 				},
 				"script": map[string]interface{}{
 					"type":        "string",
-					"description": "Relative script path under the Skill's scripts/ directory (e.g. scripts/wrd.mjs or scripts/inspect.sh).",
+					"description": "Relative script path under the Skill's scripts/ directory (e.g. scripts/proxy.mjs or scripts/inspect.sh).",
 				},
 				"args": map[string]interface{}{
 					"type":        "array",
 					"items":       map[string]interface{}{"type": "string"},
-					"description": "Argument vector passed directly to the script without shell interpolation (e.g. [\"find\", \"--domain\", \"jw.zjcm.edu.cn\"]).",
+					"description": "Argument vector passed directly to the script without shell interpolation (e.g. [\"find\", \"--domain\", \"app.example.com\"]).",
 				},
 				"credentials": map[string]interface{}{
 					"type":                 "object",
 					"additionalProperties": map[string]interface{}{"type": "string"},
-					"description":          "Map of logical credential key to active DoOps opaqueSecret credential name bound to this target (e.g. {\"WRD_CREDENTIAL\": \"zjcm-wangruida-proxy\"} -> injects DOOPS_CRED_FILE_WRD_CREDENTIAL).",
+					"description":          "Map of logical credential key to active DoOps opaqueSecret credential name bound to this target (e.g. {\"PROXY_CREDENTIAL\": \"ops-reverse-proxy\"} -> injects DOOPS_CRED_FILE_PROXY_CREDENTIAL).",
 				},
 				"env": map[string]interface{}{
 					"type":                 "object",

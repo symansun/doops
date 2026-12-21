@@ -37,7 +37,7 @@ func TestRunSkillRunCommandCallsGatewayEndpointAndParsesResponse(t *testing.T) {
 			t.Fatalf("decode body: %v", err)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"ok":true,"skill":"wangruida-reverse-proxy","script":"scripts/wrd.mjs","exit_code":0,"duration_ms":42,"stdout":"domain=jw.zjcm.edu.cn"}`))
+		_, _ = w.Write([]byte(`{"ok":true,"skill":"reverse-proxy-ops","script":"scripts/proxy.mjs","exit_code":0,"duration_ms":42,"stdout":"domain=app.example.com"}`))
 	}))
 	defer srv.Close()
 
@@ -48,34 +48,34 @@ func TestRunSkillRunCommandCallsGatewayEndpointAndParsesResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	servers := []Server{{
-		Name:     "admin",
+		Name:     "node-a",
 		Gateway:  srv.URL,
-		Cluster:  "zheyin",
-		Instance: "admin",
+		Cluster:  "cluster-a",
+		Instance: "node-a",
 	}}
 	var out bytes.Buffer
 	err := runSkillCommand([]string{
 		"run",
-		"--target", "admin",
-		"--skill", "wangruida-reverse-proxy",
-		"--script", "scripts/wrd.mjs",
-		"--credential", "WRD_CREDENTIAL=zjcm-wangruida-proxy",
-		"--", "find", "--domain", "jw.zjcm.edu.cn",
+		"--target", "node-a",
+		"--skill", "reverse-proxy-ops",
+		"--script", "scripts/proxy.mjs",
+		"--credential", "PROXY_CREDENTIAL=ops-reverse-proxy",
+		"--", "find", "--domain", "app.example.com",
 	}, "sess-cli-test", servers, nil, &out)
 	if err != nil {
 		t.Fatalf("runSkillCommand failed: %v", err)
 	}
-	if gotPath != "/v1/targets/zheyin/admin/skills/wangruida-reverse-proxy/run" {
+	if gotPath != "/v1/targets/cluster-a/node-a/skills/reverse-proxy-ops/run" {
 		t.Fatalf("unexpected path: %s", gotPath)
 	}
-	if gotPayload["session_id"] != "sess-cli-test" || gotPayload["script"] != "scripts/wrd.mjs" {
+	if gotPayload["session_id"] != "sess-cli-test" || gotPayload["script"] != "scripts/proxy.mjs" {
 		t.Fatalf("unexpected payload: %+v", gotPayload)
 	}
 	creds, _ := gotPayload["credentials"].(map[string]any)
-	if creds["WRD_CREDENTIAL"] != "zjcm-wangruida-proxy" {
+	if creds["PROXY_CREDENTIAL"] != "ops-reverse-proxy" {
 		t.Fatalf("unexpected credentials map: %+v", creds)
 	}
-	if !strings.Contains(out.String(), "domain=jw.zjcm.edu.cn") {
+	if !strings.Contains(out.String(), "domain=app.example.com") {
 		t.Fatalf("unexpected stdout: %q", out.String())
 	}
 }
